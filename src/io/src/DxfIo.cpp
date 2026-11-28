@@ -1,4 +1,5 @@
 #include "DxfIo.hpp"
+#include "AcadMtextCodes.hpp"
 
 #include "LibreDwgCad.hpp"
 
@@ -695,97 +696,6 @@ std::string DxfPercentCodesToPlain(const std::string& in) {
     out.push_back(in[i]);
     ++i;
   }
-  return out;
-}
-
-// Convert AutoCAD MTEXT formatting to the GoSurvey rich wire ([[b]]/[[i]]/[[u]]/[[font:…]]), preserving
-// styling instead of discarding it. Handles \P (newline), \L/\l (underline on/off), \f…|bX|iX; (font +
-// bold/italic), { } scoping, and the %%u/%%d/%%p/%%c codes. Other codes are dropped.
-std::string DxfMtextToRichWire(const std::string& in) {
-  struct State { std::string font; bool b = false, i = false, u = false; };
-  State cur;
-  std::vector<State> scope;
-  std::string out;
-  bool haveOpen = false;
-  State open;
-  auto closeTags = [&]() {
-    if (!haveOpen) return;
-    if (open.u) out += "[[/u]]";
-    if (open.i) out += "[[/i]]";
-    if (open.b) out += "[[/b]]";
-    if (!open.font.empty()) out += "[[/font]]";
-    haveOpen = false;
-  };
-  auto openTags = [&]() {
-    if (haveOpen) return;
-    if (!cur.font.empty()) out += "[[font:" + cur.font + "]]";
-    if (cur.b) out += "[[b]]";
-    if (cur.i) out += "[[i]]";
-    if (cur.u) out += "[[u]]";
-    open = cur;
-    haveOpen = true;
-  };
-  auto sync = [&]() {
-    if (haveOpen && (open.font != cur.font || open.b != cur.b || open.i != cur.i || open.u != cur.u))
-      closeTags();
-    openTags();
-  };
-  auto emit = [&](char ch) { sync(); out.push_back(ch); };
-
-  for (size_t i = 0; i < in.size();) {
-    const char c = in[i];
-    if (c == '\\' && i + 1 < in.size()) {
-      const char n = in[i + 1];
-      switch (n) {
-        case 'P': case 'n': emit('\n'); i += 2; continue;
-        case '~': emit(' ');  i += 2; continue;
-        case '\\': emit('\\'); i += 2; continue;
-        case '{': emit('{'); i += 2; continue;
-        case '}': emit('}'); i += 2; continue;
-        case 'L': cur.u = true;  i += 2; continue;
-        case 'l': cur.u = false; i += 2; continue;
-        case 'f': case 'F': {
-          // \f FontName | b0/1 | i0/1 | c.. | p.. ;  — set current font + bold/italic.
-          size_t k = i + 2;
-          std::string name;
-          while (k < in.size() && in[k] != '|' && in[k] != ';') name.push_back(in[k++]);
-          while (k < in.size() && in[k] != ';') {
-            if (in[k] == '|' && k + 1 < in.size()) {
-              const char f = in[k + 1];
-              if (f == 'b') cur.b = (k + 2 < in.size() && in[k + 2] != '0');
-              else if (f == 'i') cur.i = (k + 2 < in.size() && in[k + 2] != '0');
-            }
-            ++k;
-          }
-          if (!name.empty()) cur.font = name;
-          i = (k < in.size()) ? k + 1 : k;  // skip ';'
-          continue;
-        }
-        case 'C': case 'c': case 'H': case 'W': case 'Q': case 'T': case 'A': case 'p': {
-          i += 2;
-          while (i < in.size() && in[i] != ';') ++i;
-          if (i < in.size()) ++i;
-          continue;
-        }
-        case 'O': case 'o': case 'K': case 'k': i += 2; continue;  // overline/strike — unsupported
-        default: emit(n); i += 2; continue;
-      }
-    }
-    if (c == '{') { scope.push_back(cur); ++i; continue; }
-    if (c == '}') { if (!scope.empty()) { cur = scope.back(); scope.pop_back(); } ++i; continue; }
-    if (c == '%' && i + 2 < in.size() && in[i + 1] == '%') {
-      const char code = static_cast<char>(std::tolower(static_cast<unsigned char>(in[i + 2])));
-      if (code == 'u') { cur.u = !cur.u; i += 3; continue; }
-      if (code == 'o' || code == 'k') { i += 3; continue; }
-      if (code == 'd') { sync(); out += "\xC2\xB0"; i += 3; continue; }
-      if (code == 'p') { sync(); out += "\xC2\xB1"; i += 3; continue; }
-      if (code == 'c') { sync(); out += "\xC3\x98"; i += 3; continue; }
-      if (code == '%') { emit('%'); i += 3; continue; }
-    }
-    emit(c);
-    ++i;
-  }
-  closeTags();
   return out;
 }
 
@@ -1950,7 +1860,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       // REQ-023: a survey-point label is regenerated from the reconstructed point;
       // skip the exported MTEXT so we don't create a duplicate/orphan annotation.
       if (isSurveyLabel) { i = j; continue; }
-      txt = DxfMtextToRichWire(txt);  // preserve \L underline, \f font, bold/italic as rich tags
+      txt = AcadMtextToRichWire(txt);  // preserve \L underline, \f font, bold/italic as rich tags
       if (txt.empty()) { i = j; continue; }
       std::string styleRef, styleFont;
       bool styleItalic = false;
@@ -6181,13 +6091,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(71, "1");
     emitPair(72, "1");
     // Hard line breaks become MTEXT paragraph codes (\P); the rich wire's styling tags are dropped.
-    std::string wire;
-    for (char c : MtextRichFlattenToPlain(an.text)) {
-      if (c == '\n')
-        wire += "\\P";
-      else if (c != '\r')
-        wire += c;
-    }
+    std::string wire = AcadMtextWireFromPlain(MtextRichFlattenToPlain(an.text));
     emitPair(1, wire);
   }
 

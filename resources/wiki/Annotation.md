@@ -293,6 +293,12 @@ the scale shown on the status bar.
 Objects that are not annotative keep the plot scale above. Paper space keeps its own viewport
 annotation scale. See [[Views and Navigation]].
 
+**Annotative model-space text in DWG files** opens at the size AutoCAD shows. GoSurvey reads the
+stored TEXT or MTEXT size using the object's default annotation scale when available, and otherwise
+uses the drawing's active annotation scale. GoSurvey saves the size at the annotation scale shown
+on the status bar and sizes MTEXT frames for each scale assigned to the object. Imported model-space
+MTEXT keeps its paragraph breaks and text style font, such as `romans.shx`.
+
 ---
 
 ## Tables

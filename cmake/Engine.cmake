@@ -207,6 +207,7 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
     src/io/src/WikiHelp.cpp
     src/io/src/SurveyCsv.cpp
     src/io/src/LandXmlIo.cpp
+    src/io/src/AcadMtextCodes.cpp
     src/io/src/DxfIo.cpp
     src/io/src/DwgIo.cpp
     src/io/src/DwgProbe.cpp
