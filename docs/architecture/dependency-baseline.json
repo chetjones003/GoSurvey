@@ -1445,13 +1445,6 @@
     },
     {
       "file": "src/qt/EditorWindow.cpp",
-      "include": "PdfWindow.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"PdfWindow.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
       "include": "CadBlocks.hpp",
       "target": "Commands",
       "rule": "private-header include",

@@ -1,4 +1,6 @@
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/PdfWindow.hpp"
+#include "PdfPlot.hpp"
 #include "EditorAutosave.hpp"
 #include "DwgIo.hpp"
 #include "GsIo.hpp"
@@ -32,6 +34,11 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QEvent>
+#include <QEventLoop>
+#include <QTemporaryDir>
 #include <QColorDialog>
 #include <QPixmap>
 #include <QSlider>
@@ -2846,4 +2853,122 @@ void EditorWindow::ShowAutosaveRecoveryDialog(const std::vector<autosave::Recove
         RecoverAutosaveEntry(entries[static_cast<std::size_t>(row)]);
     }
   }
+}
+
+// The viewer is its own top-level window, not an owned child: an owned window is kept above its owner, which stopped
+// the main window being focused (or alt-tabbed to) while a PDF was open. It closes with the main window; if the user
+// declines to discard unsaved marks the close is refused and the viewer stays open on its own, which keeps their work.
+void EditorWindow::ShowPdf() {
+  auto* window = new PdfWindow(nullptr);
+  window->SetEditor(this);
+  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
+  window->show();
+}
+
+// Opens one PDF from the Project tab in the PDF viewer (REQ-379 clause 5 and REQ-387).
+void EditorWindow::ShowPdfFile(const QString& path) {
+  auto* window = new PdfWindow(nullptr);
+  window->SetEditor(this);
+  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
+  window->show();
+  window->Open(path);
+}
+
+// REQ-486: preview the active layout through the same vector PDF path as PLOT. The viewer owns
+// the temporary directory until it closes, so PDFium's source remains available for annotations.
+void EditorWindow::PreviewActiveLayout() {
+  const int layoutIndex = m_State.activeSpaceIndex;
+  if (InFloatingModelSpace(m_State) || layoutIndex < 0 ||
+      static_cast<size_t>(layoutIndex) >= m_State.drawing.paperLayouts.size()) {
+    QMessageBox::information(this, "Plot Preview", "Switch to a paper layout first.");
+    return;
+  }
+
+  auto temporary = std::make_unique<QTemporaryDir>(QDir::tempPath() + "/GoSurvey-PlotPreview-XXXXXX");
+  if (!temporary->isValid()) {
+    QMessageBox::warning(this, "Plot Preview", "A temporary PDF preview could not be created.");
+    return;
+  }
+
+  const QString pdfPath = temporary->filePath("preview.pdf");
+  std::vector<std::string> plotLog;
+  if (!PlotLayoutsToPdf(m_State, {layoutIndex}, pdfPath.toUtf8().constData(), plotLog)) {
+    QString message = "The active layout could not be plotted.";
+    if (!plotLog.empty()) {
+      message += "\n\n";
+      for (size_t i = 0; i < plotLog.size(); ++i) {
+        if (i) message += "\n";
+        message += QString::fromUtf8(plotLog[i].c_str());
+      }
+    }
+    QMessageBox::warning(this, "Plot Preview", message);
+    return;
+  }
+
+  auto* window = new PdfWindow(nullptr);
+  window->SetEditor(this);
+  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
+  window->show();
+  window->OpenPlotPreview(pdfPath, std::move(temporary));
+}
+
+void EditorWindow::ShowPdfSplit() {
+  auto* viewer = m_LastActivePdf.data();
+  if (!viewer || !viewer->isVisible()) {
+    m_Log.push_back("PDFSPLIT — open or activate a PDF in the viewer first.");
+    return;
+  }
+  if (viewer->IsBusy() || viewer->IsSaving()) {
+    m_Log.push_back("PDFSPLIT — wait for the PDF viewer to finish its current operation.");
+    return;
+  }
+  if (!viewer->HasDocument()) {
+    m_Log.push_back("PDFSPLIT — open a PDF in the viewer first.");
+    return;
+  }
+  if (viewer->isMinimized()) viewer->setWindowState(viewer->windowState() & ~Qt::WindowMinimized);
+  viewer->SplitPages();
+}
+
+bool EditorWindow::RunPdfSmokeChecks(const QString& path, QString& error) {
+  auto pdf = pdfview::PdfDocument::Open(std::filesystem::path(path.toStdWString()));
+  pdfview::Bitmap bitmap;
+  if (!pdf.doc || pdf.doc->PageCount() != 1 ||
+      !pdf.doc->RenderPage(0, 256, 256, bitmap, [] { return false; }) || bitmap.bgra.empty()) {
+    error = "PDF open/render smoke test failed";
+    return false;
+  }
+
+  PdfWindow viewer(nullptr);
+  if (!viewer.LoadFile(path, error)) return false;
+  viewer.show();
+  QElapsedTimer renderWait;
+  renderWait.start();
+  while (viewer.IsBusy() && renderWait.elapsed() < 5000)
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+  if (viewer.IsBusy()) {
+    error = "PDF viewer smoke test timed out loading the page";
+    return false;
+  }
+  m_LastActivePdf = &viewer;
+  bool extractDialogOpened = false;
+  QTimer dismiss;
+  connect(&dismiss, &QTimer::timeout, &viewer, [&] {
+    if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+      extractDialogOpened = dialog->windowTitle() == "Extract PDF pages";
+      dialog->reject();
+    }
+  });
+  dismiss.start(1);
+  Submit("PDFSPLIT");
+  if (!extractDialogOpened) error = "PDFSPLIT did not open the page range dialog";
+  return extractDialogOpened;
+}
+
+void PdfWindow::changeEvent(QEvent* event) {
+  QMainWindow::changeEvent(event);
+  if (event->type() == QEvent::ActivationChange && isActiveWindow() && m_Editor)
+    m_Editor->m_LastActivePdf = this;
+  if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::StyleChange)
+    ApplyAppearance();
 }

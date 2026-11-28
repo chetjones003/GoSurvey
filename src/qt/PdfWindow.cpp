@@ -2845,12 +2845,6 @@ void PdfWindow::PollStrip() {
   }
 }
 
-void PdfWindow::changeEvent(QEvent* event) {
-  QMainWindow::changeEvent(event);
-  if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::StyleChange)
-    ApplyAppearance();
-}
-
 void PdfWindow::resizeEvent(QResizeEvent* event) {
   QMainWindow::resizeEvent(event);
   UpdateStatusBarLayout();

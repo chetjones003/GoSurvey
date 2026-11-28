@@ -57,6 +57,8 @@ public:
   bool LoadFile(const QString& path, QString& error);
   bool SaveFile(const QString& path, QString& error);
   bool IsBusy() const { return m_Work.valid() || m_OpenWork.valid(); }
+  bool HasDocument() const { return static_cast<bool>(m_Document); }
+  void SplitPages();
   bool IsSaving() const { return m_SaveWork.valid(); }
   bool HasUnsavedChanges() const { return m_Annotations.Dirty(); }
   bool AddAnnotation(const pdfview::Annot& annotation, QString& error);
@@ -293,7 +295,6 @@ private:
   void SaveAs();
   void StartSaveAs(const QString& path);
   void PollSave();
-  void SplitPages();
   bool ConfirmDiscard();
   pdfview::PageScale CurrentScale() const;
   /// Paints a dimension as it plots (REQ-391): the saved file's strokes, then its label turned along a Length's

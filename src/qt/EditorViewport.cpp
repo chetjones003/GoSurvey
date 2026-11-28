@@ -39,6 +39,7 @@ QString QtAsset(const QString& relative);
 #include <QOpenGLVertexArrayObject>
 #include <QApplication>
 #include <QPainter>
+#include <QElapsedTimer>
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QPixmap>
@@ -580,6 +581,8 @@ void EditorViewport::UpdateWindowResizePreviewGeometry() {
 }
 
 void EditorViewport::paintGL() {
+  QElapsedTimer frameTimer;
+  if (m_State.perfHudVisible) frameTimer.start();
   const int w = qRound(width() * devicePixelRatioF());
   const int h = qRound(height() * devicePixelRatioF());
   if (w <= 0 || h <= 0) return;
@@ -1590,6 +1593,14 @@ void EditorViewport::paintGL() {
       m_State.active != AppCommandState::Kind::Orbit &&
       !viewcube::Contains(cube, m_Last.x(), m_Last.y()))
     DrawCursor(painter);
+  if (frameTimer.isValid()) {
+    const QString text = QString("Viewport paint: %1 ms").arg(frameTimer.nsecsElapsed() / 1e6, 0, 'f', 2);
+    const QRect label = painter.fontMetrics().boundingRect(text).adjusted(-8, -4, 8, 4);
+    const QRect background = label.translated(12 - label.left(), 12 - label.top());
+    painter.fillRect(background, QColor(0, 0, 0, 200));
+    painter.setPen(Qt::white);
+    painter.drawText(background, Qt::AlignCenter, text);
+  }
 }
 
 // REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
