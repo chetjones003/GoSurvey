@@ -2619,9 +2619,7 @@ bool EditorWindow::AutosaveTabAtIndex(int index) {
       index >= static_cast<int>(m_State.documents.size()))
     return false;
 
-  // #1193: while BEDIT has swapped the model store, skip EVERY tab, not just the active one. Switching
-  // tabs mid-session snapshots the swapped-in model into the edited drawing's document, so an
-  // inactive tab can hold block-editor content too. Autosave resumes once the editor closes.
+  // Autosave pauses while BEDIT has swapped in the block model and resumes after BCLOSE.
   if (DrawingSaveRefusal(m_State))
     return false;
   const bool isActive = index == m_State.activeDrawingIdx;
@@ -2739,6 +2737,7 @@ void EditorWindow::ShutdownAutosave() {
 }
 
 bool EditorWindow::RecoverAutosaveEntry(const autosave::RecoveryEntry& entry) {
+  if (RefuseDrawingChangeDuringBlockEdit("Drawing Recovery")) return false;
   std::string json;
   std::string err;
   if (!autosave::ReadPayload(entry, &json, &err)) {
@@ -2758,7 +2757,7 @@ bool EditorWindow::RecoverAutosaveEntry(const autosave::RecoveryEntry& entry) {
   }
 
   const int previous = m_State.activeDrawingIdx;
-  CreateDrawingFromTemplate(projectUid);
+  if (!CreateDrawingFromTemplate(projectUid)) return false;
   auto& openingTab = m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)];
   openingTab.pointsMode = AppCommandState::DrawingTab::PointsMode::Unattached;
   openingTab.pointsBaseWorld.clear();

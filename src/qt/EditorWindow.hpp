@@ -114,9 +114,11 @@ private:
   void RefreshProperties();
   void Refresh();
   void NewDrawing(std::uint32_t projectUid = 0);
-  void CreateDrawingFromTemplate(std::uint32_t projectUid = 0, const QString& templatePath = {});
+  bool CreateDrawingFromTemplate(std::uint32_t projectUid = 0, const QString& templatePath = {});
+  bool RefuseDrawingChangeDuringBlockEdit(const QString& title);
+  bool WarnIfDrawingSaveRefused(const QString& title);
   void ShowDrawingTemplateChooser();
-  void SwitchDrawing(int index);
+  bool SwitchDrawing(int index);
   void CloseDrawing(int index);
   bool SaveDrawing(bool saveAs = false);
   bool SaveDrawingTemplate();
