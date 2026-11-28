@@ -442,7 +442,7 @@ std::vector<KindRow> BuildTable() {
       Applied(ExpectArcRot3d),
       Applied(ExpectArcScale),
       Duplicated(ExpectArcMirror),
-      // StretchOneArc moves start (16,12)->(21,15), keeps end (10,18), and refits centre/radius
+      // Document StretchArc moves start (16,12)->(21,15), keeps end (10,18), and refits centre/radius
       // preserving sweepRad = +pi/2 via RecomputeArcFromEndpoints -> centre (14,11), r = hypot(7,4).
       Applied([](const EntityProbe& p) -> EntityProbe {
         EntityProbe out = p;
