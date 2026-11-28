@@ -329,16 +329,17 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
 
 // RecomputeArcFromEndpoints is Document's (EntityKindEdit.hpp, ADR-0011).
 using GoSurvey::Document::RecomputeArcFromEndpoints;
-/// REQ-103 STRETCH, one arc against the plan box [mnX,mxX]x[mnY,mxY]: Document's
-/// GoSurvey::Document::StretchArc with that box. Paper space's STRETCH uses it; model space goes
-/// through GoSurvey::Document::StretchEntity (ADR-0011).
-void StretchOneArc(CadArc& arc, float mnX, float mxX, float mnY, float mxY, float dx, float dy,
-                   std::vector<std::string>& log);
 /// The Document entity kind a selection entry names, or nullopt for kinds with no EntityKind
 /// (PDF underlays, alignments, the section plane). Defined in modify/CadSelectionTransform.cpp.
 std::optional<EntityKind> EntityKindForSelection(SelectedEntity::Type t);
 /// The selection type of an entity of \p kind (the inverse of \ref EntityKindForSelection).
 SelectedEntity::Type SelectionTypeForEntityKind(EntityKind kind);
+/// The width TEXT \p a is drawn at in model units, measured the way picking and extents measure it.
+double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a);
+/// A dimension whose size changed re-measures and re-places its text from its style.
+/// \p unitsPerPlottedInch is the space the dimension is drawn in: 0 (the default) for model space's
+/// drawing scale, 1 for a paper sheet, whose geometry is in plotted inches.
+void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch = 0.0);
 /// REQ-103 STRETCH, model-space apply: each selected entity's points inside the window move by
 /// (dx,dy,dz). See the definition (CadCurveEditCommands.cpp) for the per-kind rule.
 void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, float mnX, float mxX,

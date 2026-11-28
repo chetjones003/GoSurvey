@@ -256,6 +256,8 @@ void TransformSelectedSurveyPointsInPlace(AppCommandState& st, const doc::Simila
       RepositionSurveyLabelMtextForPoint(st, static_cast<size_t>(i));
 }
 
+}  // namespace
+
 /// The width TEXT is drawn at, measured the way picking and extents measure it.
 double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a) {
   float xs[4] = {}, ys[4] = {};
@@ -264,14 +266,17 @@ double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a) {
 }
 
 /// A dimension whose size changed re-measures and re-places its text from its style.
-void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a) {
+void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch) {
   if (a.kind == CadAnnotation::Kind::DimAngular) {
-    CadDimAngularSyncTextPlacement(&a, st.drawing.modelUnitsPerPlottedInch);
+    const double upi = unitsPerPlottedInch > 0.0 ? unitsPerPlottedInch : st.drawing.modelUnitsPerPlottedInch;
+    CadDimAngularSyncTextPlacement(&a, static_cast<float>(upi));
     CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, CadAngleDisplaySettings(st));
   } else if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
     CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
   }
 }
+
+namespace {
 
 /// Removes the copy a failed duplicate-then-transform appended. Only a solid (the B-rep kernel can
 /// refuse) or a mesh with no payload can fail once `SupportsEntityTransform` has passed.

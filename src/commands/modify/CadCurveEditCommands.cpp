@@ -1840,16 +1840,6 @@ bool ApplyBreakToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, con
 // STRETCH (REQ-103 step 5, TASK-098)
 // ============================================================================
 
-void StretchOneArc(CadArc& arc, float mnX, float mxX, float mnY, float mxY, float dx, float dy,
-                   std::vector<std::string>& log) {
-  GoSurvey::Document::StretchArc(
-      arc,
-      [&](const ray3d::Vec3& p) {
-        return PointInsideClosedRect(static_cast<float>(p.x), static_cast<float>(p.y), mnX, mxX, mnY, mxY);
-      },
-      dx, dy, &log);
-}
-
 GoSurvey::Document::StretchWindow CadStretchWindow(const AppCommandState& st, float dx, float dy, float dz, float mnX,
                                                    float mxX, float mnY, float mxY, bool rectInUcsPlane) {
   GoSurvey::Document::StretchWindow w;
@@ -1950,103 +1940,6 @@ void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, 
     }
   }
   BumpCadGpuCache(st);
-}
-
-/// REQ-103 STRETCH, pure-paper-space path. Mirrors \c TranslateSelectedPaperEntities's one-loop-
-/// switch shape. If \c st.paperSelBoxLastValid, only each entity's definition point(s) that fall
-/// inside the last-captured box move (true partial stretch for Line/Polyline/Arc — Arc via the
-/// same \ref StretchOneArc the model path uses, since \c paperArcs is the same \c CadArc struct);
-/// otherwise every selected entity translates as a whole (a plain click-select carries no box to
-/// test against — degraded MOVE-equivalent, matching AutoCAD's own degradation for a non-crossing
-/// pickfirst set).
-void ApplyStretchToPaperSelection(AppCommandState& st, float dxIn, float dyIn, std::vector<std::string>& log) {
-  PaperLayout* L = ActivePaperGeometryTarget(st);
-  if (!L || st.selectedPaperEntities.empty())
-    return;
-  const bool haveBox = st.paperSelBoxLastValid;
-  const float mnX = st.paperSelBoxLastMnXIn, mxX = st.paperSelBoxLastMxXIn;
-  const float mnY = st.paperSelBoxLastMnYIn, mxY = st.paperSelBoxLastMxYIn;
-  auto inBox = [&](float x, float y) { return !haveBox || PointInsideClosedRect(x, y, mnX, mxX, mnY, mxY); };
-  PushUndoSnapshot(st, "Stretch paper geometry");
-  for (const PaperRef& r : st.selectedPaperEntities) {
-    switch (r.type) {
-    case PaperRef::Type::Line: {
-      const size_t i = static_cast<size_t>(r.index) * 6;
-      if (i + 5 >= L->paperLines.size())
-        break;
-      if (inBox(L->paperLines[i], L->paperLines[i + 1])) {
-        L->paperLines[i] += dxIn;
-        L->paperLines[i + 1] += dyIn;
-      }
-      if (inBox(L->paperLines[i + 3], L->paperLines[i + 4])) {
-        L->paperLines[i + 3] += dxIn;
-        L->paperLines[i + 4] += dyIn;
-      }
-      break;
-    }
-    case PaperRef::Type::Circle: {
-      const size_t i = static_cast<size_t>(r.index) * 3;
-      if (i + 2 >= L->paperCircles.size())
-        break;
-      if (inBox(L->paperCircles[i], L->paperCircles[i + 1])) {
-        L->paperCircles[i] += dxIn;
-        L->paperCircles[i + 1] += dyIn;
-      }
-      break;
-    }
-    case PaperRef::Type::Arc: {
-      if (r.index < 0 || static_cast<size_t>(r.index) >= L->paperArcs.size())
-        break;
-      CadArc& a = L->paperArcs[static_cast<size_t>(r.index)];
-      if (haveBox)
-        StretchOneArc(a, mnX, mxX, mnY, mxY, dxIn, dyIn, log);
-      else {
-        a.cx += dxIn;
-        a.cy += dyIn;
-      }
-      break;
-    }
-    case PaperRef::Type::Ellipse: {
-      if (r.index < 0 || static_cast<size_t>(r.index) >= L->paperEllipses.size())
-        break;
-      CadEllipse& e = L->paperEllipses[static_cast<size_t>(r.index)];
-      if (inBox(static_cast<float>(e.cx), static_cast<float>(e.cy))) {
-        e.cx += dxIn;
-        e.cy += dyIn;
-      }
-      break;
-    }
-    case PaperRef::Type::Polyline: {
-      const int pi = r.index;
-      if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L->paperPolyOffsets.size())
-        break;
-      const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-      const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-      for (int vi = v0; vi < v1; ++vi) {
-        const size_t b = static_cast<size_t>(vi) * 3;
-        if (inBox(L->paperPolyVerts[b], L->paperPolyVerts[b + 1])) {
-          L->paperPolyVerts[b] += dxIn;
-          L->paperPolyVerts[b + 1] += dyIn;
-        }
-      }
-      break;
-    }
-    case PaperRef::Type::Text: {
-      if (r.index < 0 || static_cast<size_t>(r.index) >= L->paperTexts.size())
-        break;
-      CadAnnotation& a = L->paperTexts[static_cast<size_t>(r.index)];
-      if (inBox(a.insX, a.insY)) {
-        a.insX += dxIn;
-        a.insY += dyIn;
-      }
-      break;
-    }
-    }
-  }
-  BumpCadGpuCache(st);
-  log.push_back(haveBox ? "STRETCH — paper object(s) stretched."
-                        : "STRETCH — paper object(s) moved (no crossing/window box on the current "
-                          "selection).");
 }
 
 void StartStretchCommand(AppCommandState& st, std::vector<std::string>& log) {

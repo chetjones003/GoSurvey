@@ -235,3 +235,22 @@ above.
   - An orbited box tests a point where it is drawn.
 - **Left over:** plan boxes are still projected at Z 0 when orbited, so an elevated insert, solid or
   table is tested away from where it is drawn. Meshes and pipe runs are still not window-selectable.
+
+## Amendment (2026-11-28): paper space (issue #1700 phase 6)
+
+- **Paper edits reuse the per-kind operations.** A sheet keeps its own arrays (paper inches, partly
+  `float`; ADR-009). Paper space does not get a second set of per-kind rules. Instead, MOVE, COPY,
+  ROTATE, SCALE, MIRROR and STRETCH work in three steps:
+  1. copy each selected object into a scratch Document store;
+  2. run `TransformEntity` or `StretchEntity` there;
+  3. write the result back over the object, or append it as a new one for COPY and MIRROR.
+
+  `CadPaperSpaceCommands.cpp` holds that adapter, and `DropPaperLeadersFromSelection` is gone.
+- **Behaviour that changed on the sheet:**
+  - Paper multileaders rotate, scale and mirror.
+  - STRETCH reaches inserts, multileaders, splines, tables and points.
+  - Mirrored text follows MIRRTEXT 0 (re-justified, readable).
+  - A scaled paper dimension re-measures.
+  - A copy's attributes land at its own index on a sheet whose attribute vectors are short.
+- **Left for a follow-up:** paper picking, window selection and erase still keep their own per-kind
+  code. They can reach the same operations through this adapter.
