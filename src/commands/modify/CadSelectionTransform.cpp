@@ -266,9 +266,10 @@ double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a) {
 }
 
 /// A dimension whose size changed re-measures and re-places its text from its style.
-void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a) {
+void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch) {
   if (a.kind == CadAnnotation::Kind::DimAngular) {
-    CadDimAngularSyncTextPlacement(&a, st.drawing.modelUnitsPerPlottedInch);
+    const double upi = unitsPerPlottedInch > 0.0 ? unitsPerPlottedInch : st.drawing.modelUnitsPerPlottedInch;
+    CadDimAngularSyncTextPlacement(&a, static_cast<float>(upi));
     CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, CadAngleDisplaySettings(st));
   } else if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
     CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));

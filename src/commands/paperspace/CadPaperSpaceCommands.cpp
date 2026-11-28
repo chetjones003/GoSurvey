@@ -1018,7 +1018,7 @@ void TransformSelectedPaper(AppCommandState& st, PaperLayout* L, const GoSurvey:
       continue;
     }
     if (ref.kind == EntityKind::Annotation && xf.scale() != 1.0)
-      RefreshScaledDimension(st, scratch.cadAnnotations[0]);  // a resized dimension re-measures
+      RefreshScaledDimension(st, scratch.cadAnnotations[0], 1.0);  // re-measured in paper inches
     if (!copy) {
       WritePaperEntityBack(scratch, L, r);
       continue;
