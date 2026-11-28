@@ -22,7 +22,7 @@
 
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Document/cadpiperun.hpp>
 #include <GoSurvey/Geometry/brep.hpp>
 #include <GoSurvey/Survey/AlignmentModel.hpp>

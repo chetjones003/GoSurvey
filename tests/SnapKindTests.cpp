@@ -9,6 +9,7 @@
 
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
+#include "CadCommandsInternal.hpp"  // ComputeSelectionFromRect
 #include "CadSnap.hpp"
 #include <GoSurvey/Document/cadpiperun.hpp>
 
@@ -507,4 +508,119 @@ TEST_CASE("Snap: the object being dragged still meets others at an intersection"
   ex.type = SelectedEntity::Type::LineSeg;
   ex.index = 1;
   CheckHit(Snap(st, 0.1, 0.1, SnapKind::Intersection, ex), SnapKind::Intersection, 0.0, 0.0, 0.0);
+}
+
+// --- Window and crossing selection (issue #1700 phase 5c) -----------------------------------------
+
+namespace {
+
+/// Box-select from (x0,y0) to (x1,y1) on a fresh selection; returns how many objects it picked.
+size_t BoxSelect(AppCommandState& st, float x0, float y0, float x1, float y1, bool window) {
+  st.selection.clear();
+  ComputeSelectionFromRect(st, x0, y0, 0.f, x1, y1, 0.f, /*subtract=*/false, window);
+  return st.selection.size();
+}
+
+}  // namespace
+
+TEST_CASE("Box select: each kind by window (all inside) and crossing (any touching)", "[snap][select][issue1700]") {
+  AppCommandState st;
+  SECTION("a line") {
+    AddLine(st);  // (10,12)-(20,12)
+    CHECK(BoxSelect(st, 9, 11, 21, 13, true) == 1);
+    CHECK(BoxSelect(st, 9, 11, 15, 13, true) == 0);
+    CHECK(BoxSelect(st, 9, 11, 15, 13, false) == 1);
+  }
+  SECTION("a circle, exactly in plan") {
+    st.drawing.pushCircle(CadCircleRecord{0.0, 0.0, 0.0, 2.0});
+    st.drawing.userCircleAttrs.push_back(EntityAttributes{});
+    CHECK(BoxSelect(st, -2.1f, -2.1f, 2.1f, 2.1f, true) == 1);
+    CHECK(BoxSelect(st, -1.f, -1.f, 1.f, 1.f, false) == 0);  // inside the hollow circle
+    CHECK(BoxSelect(st, 1.5f, -0.5f, 3.f, 0.5f, false) == 1);
+  }
+  SECTION("an arc by the curve it draws") {
+    CadArc a;
+    a.r = 2.0;
+    a.sweepRad = static_cast<float>(kPi);  // the upper half
+    st.drawing.userArcs.push_back(a);
+    st.drawing.userArcAttrs.push_back(EntityAttributes{});
+    CHECK(BoxSelect(st, -2.1f, -0.1f, 2.1f, 2.1f, true) == 1);
+    CHECK(BoxSelect(st, -1.f, -2.f, 1.f, -1.f, false) == 0);  // under it, where its circle would be
+  }
+  SECTION("a point, a table and an insert") {
+    st.drawing.cadPoints.push_back(CadPoint{5.0, 6.0, 0.0});
+    st.drawing.cadPointAttrs.push_back(EntityAttributes{});
+    CadTable t;
+    t.insX = 16.f;
+    t.insY = 12.f;
+    t.width = 4.f;
+    t.height = 2.f;
+    t.cols = 2;
+    t.cells = {"A", "B"};
+    st.drawing.cadTables.push_back(t);
+    st.drawing.cadTableAttrs.push_back(EntityAttributes{});
+    CHECK(BoxSelect(st, 4, 5, 6, 7, true) == 1);
+    CHECK(BoxSelect(st, 15, 9, 21, 13, true) == 1);   // the whole table
+    CHECK(BoxSelect(st, 15, 9, 17, 13, false) == 1);  // touching it
+    CHECK(BoxSelect(st, 15, 9, 17, 13, true) == 0);
+  }
+}
+
+TEST_CASE("Box select: a window must enclose a polyline's bulge too", "[snap][select][issue1700]") {
+  AppCommandState st;
+  st.drawing.userPolylineOffsets = {0, 2};
+  st.drawing.pushVertex(CadPolyVertex{0.0, 0.0, 0.0});
+  st.drawing.pushVertex(CadPolyVertex{4.0, 0.0, 0.0});
+  st.drawing.userPolylineVertsBulge = {1.f, 0.f};  // swings down to y = -2
+  st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+  st.drawing.userPolylineClosed = {0};
+  st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
+  CHECK(BoxSelect(st, -0.5f, -1.f, 4.5f, 1.f, true) == 0);   // both vertices inside, the arc is not
+  CHECK(BoxSelect(st, -0.5f, -2.5f, 4.5f, 1.f, true) == 1);
+  CHECK(BoxSelect(st, 1.5f, -2.5f, 2.5f, -1.5f, false) == 1);  // a crossing box on the bulge alone
+}
+
+TEST_CASE("Box select: a tilted circle is selected by the rim it draws, even in plan", "[snap][select][issue1700]") {
+  AppCommandState st;
+  st.drawing.pushCircle(CadCircleRecord{0.0, 0.0, 0.0, 2.0});
+  st.drawing.userCircleAttrs.push_back(EntityAttributes{});
+  st.drawing.userCircleNormals = {1.f, 0.f, 0.f};  // standing up: in plan it is the segment x = 0
+  CHECK(BoxSelect(st, -0.1f, -2.1f, 0.1f, 2.1f, true) == 1);
+  CHECK(BoxSelect(st, 1.5f, -0.5f, 2.5f, 0.5f, false) == 0);  // where a flat circle's rim would be
+}
+
+TEST_CASE("Box select: ellipses, inserts and a circle drawn with a -Z normal", "[snap][select][issue1700]") {
+  AppCommandState st;
+  SECTION("an ellipse by its curve") {
+    CadEllipse el;
+    el.majVx = 4.f;
+    el.ratio = 0.5f;
+    st.drawing.userEllipses.push_back(el);
+    st.drawing.userEllAttrs.push_back(EntityAttributes{});
+    CHECK(BoxSelect(st, -4.1f, -2.1f, 4.1f, 2.1f, true) == 1);
+    CHECK(BoxSelect(st, -1.f, -1.f, 1.f, 1.f, false) == 0);  // inside the hollow oval
+  }
+  SECTION("an insert by its block's box") {
+    AddBlockRef(st);  // content from (16,12) to (20,14)
+    CHECK(BoxSelect(st, 15, 11, 21, 15, true) == 1);
+    CHECK(BoxSelect(st, 15, 11, 18, 15, true) == 0);
+    CHECK(BoxSelect(st, 15, 11, 18, 15, false) == 1);
+  }
+  SECTION("a -Z circle keeps the exact plan test") {
+    st.drawing.pushCircle(CadCircleRecord{0.0, 0.0, 0.0, 1000.0});
+    st.drawing.userCircleAttrs.push_back(EntityAttributes{});
+    st.drawing.userCircleNormals = {0.f, 0.f, -1.f};
+    // A crossing box just touching the rim between two of a 48-chord rim's vertices.
+    const float a = static_cast<float>(1000.0 * std::cos(3.75 * kPi / 180.0));
+    CHECK(BoxSelect(st, a - 1.f, 999.f * std::sin(3.75f * static_cast<float>(kPi) / 180.f) - 1.f, a + 5.f,
+                    999.f * std::sin(3.75f * static_cast<float>(kPi) / 180.f) + 1.f, false) == 1);
+  }
+}
+
+TEST_CASE("Box select: a point at survey coordinates is tested without float rounding", "[snap][select][issue1700]") {
+  AppCommandState st;
+  st.drawing.cadPoints.push_back(CadPoint{500000.01, 5.0, 0.0});  // rounds to 500000 as a float
+  st.drawing.cadPointAttrs.push_back(EntityAttributes{});
+  CHECK(BoxSelect(st, 499999.f, 0.f, 500000.f, 10.f, true) == 0);
+  CHECK(BoxSelect(st, 499999.f, 0.f, 500000.f, 10.f, false) == 0);
 }
