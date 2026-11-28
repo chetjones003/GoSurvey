@@ -17,9 +17,7 @@
 
 // --- One transform path (ADR-0011 / issue #1577), defined in CadSelectionTransform.cpp ------------
 
-/// The Document entity kind a selection entry names, or nullopt for kinds with no EntityKind
-/// (PDF underlays, alignments, the section plane).
-std::optional<EntityKind> EntityKindForSelection(SelectedEntity::Type t);
+// EntityKindForSelection is declared in CadCommands.hpp (object snap uses it too).
 
 /// Remove every selected entry that cannot take \p xf under \p op, logging one line per kind
 /// ("<CMD> — N <kinds> excluded: <reason>", REQ-201). Returns how many were removed.

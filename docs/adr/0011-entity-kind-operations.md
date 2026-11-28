@@ -168,3 +168,28 @@ above.
   Moving it to `EntityBounds` would change that contract, so it would need its own issue.
 - **Window and crossing selection** test each object's own geometry against the window. That is
   hit testing, so it moves in phase 5.
+
+## Amendment (2026-11-28): object snap candidates (issue #1700 phase 5a)
+
+- **Document owns each kind's snap candidates**, in `EntityKindSnap.hpp`. `CollectEntitySnaps`
+  gives a kind's snap points (endpoint, midpoint, centre, quadrant, node, geometric centre, a
+  Position Marker's centre) and the chords that trace its drawn path. `EntityCenterPickDistSq`
+  gives the "cursor over the shape" test a circle, ellipse or closed polyline centre is accepted
+  by. The snap context says which features are wanted and the UCS quadrants follow, so expensive
+  kinds (inserts, splines) skip work nobody asked for.
+- **`CadSnap::FindBest` ranks them** in one loop over the Document kinds. Ranking, priorities and
+  the orbited-view rules stay in the viewport. So do the kinds other systems own (survey points,
+  alignments, surfaces, point clouds, PDF underlays), the ray-based 3D snaps of solids, and
+  intersections. The unused `GatherAllSnapsOfKind` second walk is deleted.
+- **Behaviour that changed:**
+  - Isolation and the grip-drag exclusion now apply to every kind. Before, a multileader, insert,
+    point, Position Marker or pipe run that was isolated out still offered snaps, and a dragged one
+    could snap to its own old position.
+  - Nearest, reached through the one-shot override, now lands on lines and straight polyline
+    segments as well as splines and alignments. It uses only chords on the drawn path (a sampled
+    arc or ellipse chord runs inside the curve). An orbited view measures it along the cursor ray,
+    so raised geometry snaps where it is.
+  - A flat elliptical arc offers midpoints and perpendicular feet only along the part it is drawn
+    to, as a tilted one already did.
+- **Left for phase 5b:** hit distance (picking and window selection) and the intersection
+  gathering (`GatherNearCursor`, which still walks the arrays and ignores isolation).

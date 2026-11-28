@@ -33,6 +33,7 @@ point lands on a real endpoint or intersection instead of near it.
 | **Geometric center** | The centroid of a closed polyline | **Off** | Medium |
 | **Apparent intersection** | Points where objects cross **as seen in the current view** but need not meet in space | **Off** | Medium |
 | **Perpendicular** | The foot of a perpendicular from a reference point onto an object | **On** | Lowest |
+| **Nearest** | The closest point of a line, straight polyline segment, spline or alignment (one-shot override only) | — | Lowest |
 
 **Geometric center** and **Apparent intersection** ship **off** — if you want either, tick it first.
 
@@ -68,18 +69,15 @@ offers nothing.
 
 ## One-shot snap override
 
-**Shift + right-click** in the viewport opens the *Snap once — choose type* menu.
+**Shift + right-click** in the viewport opens the *Snap once — next pick* menu.
 
-1. Pick a snap type from the list. Only the types you have enabled appear, and **Perpendicular**
-   appears only when the running command has a reference.
-2. The menu then lists **every snap of that type in the model**, sorted by distance from where you
-   clicked — not just the ones near the cursor.
-3. Click one to use it for this single pick.
+1. Pick a snap type. **Perpendicular** appears only when the running command has a reference point.
+2. Your next pick snaps to that type alone, whatever the running snaps are set to. The command line
+   says, for example, *"Midpoint snap locked for the next pick."*
 
-**Back** returns to the type list. If there are none, the menu says *"No matching snaps in the
-current geometry."*
-
-This is how you reach a snap that is buried under other geometry, or one that is off screen.
+This is how you reach a snap type you do not keep switched on, or one that a stronger snap keeps
+winning over. **Nearest** is reached only this way: it lands on the closest point of the line,
+straight polyline segment, spline or alignment under the cursor.
 
 ---
 
@@ -134,6 +132,7 @@ where the pick will actually go.
 | Problem | Cause | Solution |
 |---|---|---|
 | Nothing snaps | OSNAP is off | Press `F3`, or click the status-bar **OSNAP** button |
+| An object offers no snaps | It is hidden by isolation | Run `UNISOLATE` to show it and snap to it again |
 | It snaps, but never to the feature I want | That snap type is unticked | Right-click **OSNAP** and tick it |
 | It keeps grabbing the wrong feature | Two candidates are close and the wrong one has higher priority | Use **Shift + right-click** for a one-shot override |
 | Perpendicular offers nothing | The command has no reference point | Perpendicular needs a previous point; start from one |
