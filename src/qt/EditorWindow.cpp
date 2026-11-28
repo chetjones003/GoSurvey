@@ -2140,9 +2140,24 @@ void EditorWindow::EndInteractiveResize() {
   if (m_Viewport) m_Viewport->EndWindowResizePreview();
 }
 
-void EditorWindow::SwitchDrawing(int index) {
+bool EditorWindow::RefuseDrawingChangeDuringBlockEdit(const QString& title) {
+  if (!m_State.blockEditActive) return false;
+  QMessageBox::warning(this, title, "Run BCLOSE to close the block editor first.");
+  return true;
+}
+
+bool EditorWindow::SwitchDrawing(int index) {
+  if (index < 0 || index >= static_cast<int>(m_State.drawingTabs.size())) return false;
+  if (index == m_State.activeDrawingIdx) return true;
+  if (m_State.blockEditActive) {
+    {
+      const QSignalBlocker blocker(m_Tabs);
+      m_Tabs->setCurrentIndex(m_State.activeDrawingIdx);
+    }
+    RefuseDrawingChangeDuringBlockEdit("Switch drawing");
+    return false;
+  }
   ++m_DocumentGeneration;
-  if (index < 0 || index >= static_cast<int>(m_State.drawingTabs.size()) || index == m_State.activeDrawingIdx) return;
   CancelActiveCommand(m_State, m_Log);
   RefreshProjects();
   SaveDocumentToSnapshot(m_State, m_State.activeDrawingIdx);
@@ -2152,6 +2167,7 @@ void EditorWindow::SwitchDrawing(int index) {
   RefreshProjects();
   m_Viewport->InvalidateGeometry();
   Refresh();
+  return true;
 }
 
 void EditorWindow::NewDrawing(std::uint32_t projectUid) {
@@ -2175,7 +2191,8 @@ void EditorWindow::NewDrawing(std::uint32_t projectUid) {
   CreateDrawingFromTemplate(projectUid);
 }
 
-void EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QString& templatePath) {
+bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QString& templatePath) {
+  if (RefuseDrawingChangeDuringBlockEdit("New drawing")) return false;
   ++m_DocumentGeneration;
   RefreshProjects();
   const int previous = m_State.activeDrawingIdx;
@@ -2209,13 +2226,14 @@ void EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
       m_Viewport->InvalidateGeometry();
       Refresh();
       QMessageBox::warning(this, "New drawing", "The selected template could not be loaded or validated. See the command log.");
-      return;
+      return false;
     }
     m_State.activeDocFilePath.clear();
     m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   }
   m_Viewport->InvalidateGeometry();
   Refresh();
+  return true;
 }
 
 void EditorWindow::ShowDrawingTemplateChooser() {
@@ -2284,6 +2302,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
 }
 
 void EditorWindow::OpenDrawing(const QString& path) {
+  if (RefuseDrawingChangeDuringBlockEdit("Open drawing")) return;
   ++m_DocumentGeneration;
   const auto found = gsproj::FindProjectFor(std::filesystem::path(path.toStdWString()));
   std::uint32_t uid = 0;
@@ -2297,7 +2316,7 @@ void EditorWindow::OpenDrawing(const QString& path) {
   }
   const int previous = m_State.activeDrawingIdx;
   bool hasPdfPlacements = false;
-  CreateDrawingFromTemplate(uid);
+  if (!CreateDrawingFromTemplate(uid)) return;
   // Decide shared versus detached points from the loaded DWG to avoid treating opens as deletions.
   auto& openingTab = m_State.drawingTabs[m_State.activeDrawingIdx];
   openingTab.pointsMode = AppCommandState::DrawingTab::PointsMode::Unattached;
@@ -2328,13 +2347,17 @@ void EditorWindow::OpenDrawing(const QString& path) {
   Refresh();
 }
 
+bool EditorWindow::WarnIfDrawingSaveRefused(const QString& title) {
+  const char* refusal = DrawingSaveRefusal(m_State);
+  if (!refusal) return false;
+  m_Log.push_back(refusal);
+  QMessageBox::warning(this, title, QString::fromUtf8(refusal));
+  return true;
+}
+
 bool EditorWindow::SaveDrawing(bool saveAs) {
   if (m_State.activeDrawingIdx == 0) return true;
-  if (const char* refusal = DrawingSaveRefusal(m_State)) {  // #1193: before any path dialog
-    m_Log.push_back(refusal);
-    QMessageBox::warning(this, "Save drawing", QString::fromUtf8(refusal));
-    return false;
-  }
+  if (WarnIfDrawingSaveRefused("Save drawing")) return false;
   RefreshProjects();
   const auto projectUid = m_State.drawingTabs[m_State.activeDrawingIdx].projectUid;
   for (const auto& session : m_State.openProjects) {
@@ -2372,6 +2395,7 @@ bool EditorWindow::SaveDrawingTemplate() {
     QMessageBox::information(this, "Save as Template", "Open a drawing before saving a template.");
     return false;
   }
+  if (WarnIfDrawingSaveRefused("Save as Template")) return false;
 
   const auto userDataDirectory = UserDataDirectory();
   if (userDataDirectory.empty()) {
@@ -2425,7 +2449,7 @@ bool EditorWindow::ConfirmSave() {
 
 void EditorWindow::CloseDrawing(int index) {
   if (index <= 0) return;
-  SwitchDrawing(index);
+  if (RefuseDrawingChangeDuringBlockEdit("Close drawing") || !SwitchDrawing(index)) return;
   if (!ConfirmSave()) return;
   const auto uid = m_State.drawingTabs[index].projectUid;
   if (uid && !ProjectsWithUnsavedPoints(m_State, uid, m_Log).empty()) {
@@ -2452,6 +2476,7 @@ void EditorWindow::CloseDrawing(int index) {
 }
 
 void EditorWindow::closeEvent(QCloseEvent* event) {
+  if (RefuseDrawingChangeDuringBlockEdit("Exit GoSurvey")) { event->ignore(); return; }
   for (auto* child : findChildren<QMainWindow*>())
     if (child->parentWidget() == this && !child->close()) { event->ignore(); return; }
   const int previous = m_State.activeDrawingIdx;
@@ -3562,8 +3587,55 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (m_State.drawing.lineCount() != 1) { error = "REDO did not restore segment"; return false; }
   CreateDrawingFromTemplate();  // Open Drawing starts with an empty tab before loading the file.
   if (!m_State.drawing.userLinesFlat.empty()) { error = "New document inherited geometry"; return false; }
+  const int secondDrawing = m_State.activeDrawingIdx;
   SwitchDrawing(1);
   if (m_State.drawing.lineCount() != 1) { error = "Document switch lost geometry"; return false; }
+  CadBlockDefinition block;
+  block.name = "SMOKE_BLOCK_EDIT";
+  m_State.drawing.blockDefs.push_back(block);
+  Submit("BEDIT SMOKE_BLOCK_EDIT");
+  if (!m_State.blockEditActive || m_State.drawing.lineCount() != 0) {
+    error = "Smoke test could not enter the block editor"; return false;
+  }
+  const auto expectBlockEditRefusal = [&](auto action) {
+    bool refused = false;
+    QTimer dismiss;
+    connect(&dismiss, &QTimer::timeout, this, [&] {
+      if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+        const auto* warning = qobject_cast<QMessageBox*>(dialog);
+        refused = warning && warning->text().contains("BCLOSE") && !warning->button(QMessageBox::Save);
+        dialog->reject();
+      }
+    });
+    dismiss.start(1);
+    action();
+    return refused;
+  };
+  if (!expectBlockEditRefusal([&] { m_Tabs->setCurrentIndex(secondDrawing); }) ||
+      m_Tabs->currentIndex() != 1 || m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
+    error = "BEDIT did not keep the active drawing tab selected"; return false;
+  }
+  if (!expectBlockEditRefusal([&] { CreateDrawingFromTemplate(); }) ||
+      !expectBlockEditRefusal([&] { OpenDrawing("unused.dwg"); }) ||
+      m_State.drawingTabs.size() != 3 || m_State.activeDrawingIdx != 1) {
+    error = "BEDIT did not refuse new or open drawing"; return false;
+  }
+  if (!expectBlockEditRefusal([&] { RunRibbonAction("@exportDwg"); }) ||
+      !expectBlockEditRefusal([&] { RunRibbonAction("@exportDxf"); }) ||
+      !expectBlockEditRefusal([&] { SaveDrawingTemplate(); })) {
+    error = "BEDIT did not refuse a drawing export or template save"; return false;
+  }
+  if (!expectBlockEditRefusal([&] { CloseDrawing(1); }) ||
+      !expectBlockEditRefusal([&] { CloseDrawing(secondDrawing); }) ||
+      !expectBlockEditRefusal([&] { close(); }) || m_State.drawingTabs.size() != 3 ||
+      m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
+    error = "BEDIT did not refuse drawing or window close"; return false;
+  }
+  Submit("BCLOSE discard");
+  if (m_State.blockEditActive || !SwitchDrawing(secondDrawing) || m_State.drawing.lineCount() != 0 ||
+      !SwitchDrawing(1) || m_State.drawing.lineCount() != 1) {
+    error = "BCLOSE did not restore normal drawing tab behavior"; return false;
+  }
   QTemporaryDir temporary;
   if (!temporary.isValid()) { error = "Cannot create smoke-test temporary directory"; return false; }
   const QString drawingPath = temporary.filePath("roundtrip.dwg");

@@ -154,6 +154,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   const bool smoke = app.arguments().contains("--smoke-test");
+  if (smoke) app.setAttribute(Qt::AA_DontUseNativeDialogs);
 #ifdef _WIN32
   // REQ-456: a DWG handed over by Windows file association opens in the running GoSurvey from this
   // executable path. With no such window, or for any other launch, this process continues normally.
