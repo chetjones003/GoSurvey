@@ -1325,6 +1325,242 @@ TEST_CASE("Annotative MTEXT round-trips is_not_annotative in DWG (issue #622)", 
   CHECK(in.drawing.cadAnnotations[0].annotative);
 }
 
+namespace {
+std::string SamplePath(const char* name);
+
+const CadAnnotation* FindAnnotationText(const AppCommandState& st, const std::string& text) {
+  for (const CadAnnotation& a : st.drawing.cadAnnotations)
+    if (a.text == text) return &a;
+  return nullptr;
+}
+
+float ActiveAnnotativeMup(const AppCommandState& st, const CadAnnotation& a) {
+  return AnnotativeModelUnitsPerPlottedInch(a, nullptr, st.drawing.modelUnitsPerPlottedInch,
+                                            &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+}
+
+CadAnnotation AnnotationAsDrawn(const AppCommandState& st, const CadAnnotation& a) {
+  return CadAnnotationAsDrawn(a, nullptr, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
+                              st.currentAnnotationScaleIndex);
+}
+
+void SelectAnnotationScale(AppCommandState& st, const std::string& name) {
+  for (int i = 0; i < static_cast<int>(st.drawing.annotationScales.size()); ++i)
+    if (st.drawing.annotationScales[static_cast<size_t>(i)].name == name) st.currentAnnotationScaleIndex = i;
+}
+}  // namespace
+
+TEST_CASE("AutoCAD annotative MTEXT opens at its CANNOSCALE size (issue #1685)", "[dwg][libredwg][issue1685]") {
+  // samples/autocad-r2018-annotative-mtext.dwg, made by AutoCAD 2025: CANNOSCALE 1:20, paper height 0.1,
+  // width 30 at 1:20 (75 in its 1:50 context). No Civil drawing scale, so the plot scale stays the default 50.
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportDwgFile(st, SamplePath("autocad-r2018-annotative-mtext.dwg").c_str(), log));
+  const CadAnnotation* a = FindAnnotationText(st, "WRAPPING SAMPLE TEXT");
+  REQUIRE(a != nullptr);
+  CHECK(a->annotative);
+  CHECK(a->fontFamily == "romans.shx");  // it draws in its text style's font
+  CHECK(a->plottedHeightInches == Catch::Approx(0.1).epsilon(1e-4));
+  REQUIRE(st.currentAnnotationScaleIndex >= 0);
+  CHECK(st.drawing.annotationScales[static_cast<size_t>(st.currentAnnotationScaleIndex)].name == "1:20");
+  CHECK(CadAnnotationHeightWorld(*a, ActiveAnnotativeMup(st, *a)) == Catch::Approx(2.0).epsilon(1e-4));
+  const CadAnnotation drawn = AnnotationAsDrawn(st, *a);
+  CHECK(CadMtextFrameWidth(drawn) == Catch::Approx(30.0).epsilon(1e-4));
+  // The insertion (top-left attachment) stays where AutoCAD put it.
+  CHECK(drawn.boxMinX + st.drawing.worldDocumentOriginX == Catch::Approx(100.0).margin(1e-3));
+  CHECK(drawn.boxMaxY + st.drawing.worldDocumentOriginY == Catch::Approx(200.0).margin(1e-3));
+  // At 1:50 it is the size of AutoCAD's 1:50 context.
+  SelectAnnotationScale(st, "1:50");
+  CHECK(CadAnnotationHeightWorld(*a, ActiveAnnotativeMup(st, *a)) == Catch::Approx(5.0).epsilon(1e-4));
+  CHECK(CadMtextFrameWidth(AnnotationAsDrawn(st, *a)) == Catch::Approx(75.0).epsilon(1e-4));
+}
+
+TEST_CASE("AutoCAD annotative MTEXT keeps the size of its default scale when saved at another (issue #1685)",
+          "[dwg][libredwg][issue1685]") {
+  // samples/autocad-r2018-annotative-mtext-at-1-50.dwg: the same AutoCAD MTEXT, made at 1:20 (its default
+  // context) and saved with CANNOSCALE 1:50. The entity record keeps the 1:20 size (2.0 high, 30 wide); AutoCAD
+  // shows it 5.0 high and 75 wide at 1:50.
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportDwgFile(st, SamplePath("autocad-r2018-annotative-mtext-at-1-50.dwg").c_str(), log));
+  const CadAnnotation* a = FindAnnotationText(st, "WRAPPING SAMPLE TEXT");
+  REQUIRE(a != nullptr);
+  CHECK(a->plottedHeightInches == Catch::Approx(0.1).epsilon(1e-4));
+  REQUIRE(st.currentAnnotationScaleIndex >= 0);
+  CHECK(st.drawing.annotationScales[static_cast<size_t>(st.currentAnnotationScaleIndex)].name == "1:50");
+  CHECK(CadAnnotationHeightWorld(*a, ActiveAnnotativeMup(st, *a)) == Catch::Approx(5.0).epsilon(1e-4));
+  CHECK(CadMtextFrameWidth(AnnotationAsDrawn(st, *a)) == Catch::Approx(75.0).epsilon(1e-4));
+  SelectAnnotationScale(st, "1:20");
+  CHECK(CadAnnotationHeightWorld(*a, ActiveAnnotativeMup(st, *a)) == Catch::Approx(2.0).epsilon(1e-4));
+  CHECK(CadMtextFrameWidth(AnnotationAsDrawn(st, *a)) == Catch::Approx(30.0).epsilon(1e-4));
+}
+
+TEST_CASE("Annotative TEXT/MTEXT is written at the active annotation scale and reopens unchanged (issue #1685)",
+          "[dwg][libredwg][issue1685]") {
+  ScratchDir dir("dwg-annotative-scale-1685");
+  const auto p = (dir.path / "anno-scale.dwg").string();
+  AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2018;
+  st.drawing.modelUnitsPerPlottedInch = 50.f;
+  st.drawing.annotationScales = {CadAnnotationScale{"1:5", 1.f, 5.f}, CadAnnotationScale{"1:50", 1.f, 50.f}};
+  st.currentAnnotationScaleIndex = 0;
+  const auto addMtext = [&](const char* text, bool annotative) {
+    CadAnnotation m{};
+    m.kind = CadAnnotation::Kind::Mtext;
+    m.annotative = annotative;
+    m.text = text;
+    m.plottedHeightInches = 0.1f;
+    m.mtextAttach = 1;
+    m.insX = 10.f;
+    m.insY = 20.f;
+    // At 1:5 the annotative frame is narrower than one model unit and taller than the content.
+    CadMtextPlaceFrame(m, annotative ? 8.f : 20.f, annotative ? 24.f : 6.f);
+    st.drawing.cadAnnotations.push_back(m);
+    st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  };
+  addMtext("Annotative note", true);
+  addMtext("Plot scale note", false);
+  CadAnnotation t{};
+  t.kind = CadAnnotation::Kind::Text;
+  t.annotative = true;
+  t.text = "Annotative label";
+  t.plottedHeightInches = 0.08f;
+  t.insX = 5.f;
+  t.insY = 5.f;
+  st.drawing.cadAnnotations.push_back(t);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, p.c_str(), log));
+
+  Dwg_Data dwg{};
+  REQUIRE(dwg_read_file(p.c_str(), &dwg) < DWG_ERR_CRITICAL);
+  std::vector<double> contextWidths;
+  bool sawAnnotative = false, sawPlotScale = false, sawText = false;
+  for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+    const Dwg_Object& o = dwg.object[i];
+    if (o.fixedtype == DWG_TYPE_MTEXT && o.tio.entity != nullptr && o.tio.entity->tio.MTEXT != nullptr) {
+      const Dwg_Entity_MTEXT* e = o.tio.entity->tio.MTEXT;
+      if (e->is_not_annotative == 0) {
+        sawAnnotative = true;
+        CHECK(e->text_height == Catch::Approx(0.5).epsilon(1e-4));  // 0.1" at 1:5
+        CHECK(e->rect_width == Catch::Approx(0.8).epsilon(1e-4));
+        CHECK(e->rect_height == Catch::Approx(2.4).epsilon(1e-4));
+      } else {
+        sawPlotScale = true;
+        CHECK(e->text_height == Catch::Approx(5.0).epsilon(1e-4));  // 0.1" at the 1:50 plot scale
+        CHECK(e->rect_width == Catch::Approx(20.0).epsilon(1e-4));
+      }
+    } else if (o.fixedtype == DWG_TYPE_TEXT && o.tio.entity != nullptr && o.tio.entity->tio.TEXT != nullptr) {
+      sawText = true;
+      CHECK(o.tio.entity->tio.TEXT->height == Catch::Approx(0.4).epsilon(1e-4));  // 0.08" at 1:5
+    } else if (o.fixedtype == DWG_TYPE_MTEXTOBJECTCONTEXTDATA && o.tio.object != nullptr &&
+               o.tio.object->tio.MTEXTOBJECTCONTEXTDATA != nullptr) {
+      contextWidths.push_back(o.tio.object->tio.MTEXTOBJECTCONTEXTDATA->rect_width);
+    }
+  }
+  dwg_free(&dwg);
+  CHECK(sawAnnotative);
+  CHECK(sawPlotScale);
+  CHECK(sawText);
+  std::sort(contextWidths.begin(), contextWidths.end());
+  REQUIRE(contextWidths.size() == 2);  // one context per annotation scale, sized for that scale
+  CHECK(contextWidths[0] == Catch::Approx(0.8).epsilon(1e-4));
+  CHECK(contextWidths[1] == Catch::Approx(8.0).epsilon(1e-4));
+
+  AppCommandState in;
+  REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/false));  // the DWG records, not the trailer
+  CHECK(in.drawing.modelUnitsPerPlottedInch == Catch::Approx(50.f));
+  for (const auto& [text, annotative] : {std::pair{"Annotative note", true}, std::pair{"Plot scale note", false}}) {
+    const CadAnnotation* a = FindAnnotationText(in, text);
+    REQUIRE(a != nullptr);
+    CHECK(a->annotative == annotative);
+    CHECK(a->plottedHeightInches == Catch::Approx(0.1).epsilon(1e-4));
+    CHECK(CadMtextFrameWidth(*a) == Catch::Approx(annotative ? 8.0 : 20.0).epsilon(1e-4));
+    if (annotative)
+      CHECK(CadMtextFrameHeight(*a) == Catch::Approx(24.0).epsilon(1e-3));
+  }
+  const CadAnnotation* label = FindAnnotationText(in, "Annotative label");
+  REQUIRE(label != nullptr);
+  CHECK(label->plottedHeightInches == Catch::Approx(0.08).epsilon(1e-4));
+}
+
+TEST_CASE("MTEXT line breaks, braces and backslashes survive a DWG round trip (issue #1685)",
+          "[dwg][libredwg][issue1685]") {
+  ScratchDir dir("dwg-mtext-codes-1685");
+  const auto p = (dir.path / "mtext-codes.dwg").string();
+  AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2018;
+  CadAnnotation m{};
+  m.kind = CadAnnotation::Kind::Mtext;
+  m.text = "GT BASE\nANCHOR {A} C:\\temp";
+  m.plottedHeightInches = 0.1f;
+  m.mtextAttach = 1;
+  CadMtextPlaceFrame(m, 20.f, 6.f);
+  st.drawing.cadAnnotations.push_back(m);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, p.c_str(), log));
+  AppCommandState in;
+  REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/false));  // the DWG records, not the trailer
+  REQUIRE(in.drawing.cadAnnotations.size() == 1);
+  CHECK(in.drawing.cadAnnotations[0].text == m.text);
+}
+
+TEST_CASE("Annotative MTEXT with annotation scales but none current keeps the plot scale (issue #1685)",
+          "[dwg][libredwg][issue1685]") {
+  ScratchDir dir("dwg-annotative-nocurrent-1685");
+  const auto p = (dir.path / "anno-nocurrent.dwg").string();
+  AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2018;
+  // A DWG keeps no GoSurvey plot scale outside its GoSurvey trailer, so it reopens at the default 50.
+  st.drawing.modelUnitsPerPlottedInch = 50.f;
+  st.drawing.annotationScales = {CadAnnotationScale{"1:1", 1.f, 1.f}, CadAnnotationScale{"1:40", 1.f, 40.f}};
+  st.currentAnnotationScaleIndex = -1;  // no CANNOSCALE is written, so nothing claims the 1:1 scale
+  CadAnnotation m{};
+  m.kind = CadAnnotation::Kind::Mtext;
+  m.annotative = true;
+  m.text = "No current scale";
+  m.plottedHeightInches = 0.1f;
+  m.mtextAttach = 1;
+  CadMtextPlaceFrame(m, 20.f, 6.f);
+  st.drawing.cadAnnotations.push_back(m);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, p.c_str(), log));
+  AppCommandState in;
+  REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/false));
+  const CadAnnotation* a = FindAnnotationText(in, "No current scale");
+  REQUIRE(a != nullptr);
+  CHECK(a->plottedHeightInches == Catch::Approx(0.1).epsilon(1e-4));
+  CHECK(CadMtextFrameWidth(*a) == Catch::Approx(20.0).epsilon(1e-4));
+}
+
+TEST_CASE("Annotative MTEXT without an active annotation scale keeps the plot scale (issue #1685)",
+          "[dwg][libredwg][issue1685]") {
+  ScratchDir dir("dwg-annotative-noscale-1685");
+  const auto p = (dir.path / "anno-noscale.dwg").string();
+  AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2018;
+  st.drawing.modelUnitsPerPlottedInch = 50.f;
+  CadAnnotation m{};
+  m.kind = CadAnnotation::Kind::Mtext;
+  m.annotative = true;
+  m.text = "No scale";
+  m.plottedHeightInches = 0.1f;
+  m.mtextAttach = 1;
+  CadMtextPlaceFrame(m, 20.f, 6.f);
+  st.drawing.cadAnnotations.push_back(m);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, p.c_str(), log));
+  AppCommandState in;
+  REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/false));  // the DWG records, not the trailer
+  const CadAnnotation* a = FindAnnotationText(in, "No scale");
+  REQUIRE(a != nullptr);
+  CHECK(a->plottedHeightInches == Catch::Approx(0.1).epsilon(1e-4));
+  CHECK(CadMtextFrameWidth(*a) == Catch::Approx(20.0).epsilon(1e-4));
+}
+
 TEST_CASE("Annotative TEXT round-trips via GOSURVEY XDATA (issue #622)", "[dwg][libredwg][issue622]") {
   ScratchDir dir("dwg-text-annotative");
   const auto p = (dir.path / "txt-anno.dwg").string();
