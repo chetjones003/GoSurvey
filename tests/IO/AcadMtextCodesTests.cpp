@@ -24,6 +24,13 @@ TEST_CASE("MTEXT escapes and formatting codes read as text (issue #1685)", "[mte
   CHECK(AcadMtextToRichWire(R"(\U+zz)") == "U+zz");  // not a code point: read as text
 }
 
+TEST_CASE("MTEXT Unicode escapes decode UTF-16 surrogate pairs (issue #1685)", "[mtextcodes][issue1685]") {
+  CHECK(AcadMtextToRichWire(R"(\U+D83D\U+DE00)") == "\xF0\x9F\x98\x80");
+  CHECK(AcadMtextToRichWire(R"(\U+D83D\U+0041\U+DE00)") == "\xEF\xBF\xBD" "A" "\xEF\xBF\xBD");
+  CHECK(AcadMtextToRichWire(R"(X\U+D800)") == "X\xEF\xBF\xBD");
+  CHECK(AcadMtextToRichWire(R"(\U+0000)") == "\xEF\xBF\xBD");
+}
+
 TEST_CASE("MTEXT field codes pass through untouched (issue #1685)", "[mtextcodes][issue1685]") {
   const std::string field = R"(%<\AcVar Date \f "M/d/yyyy">%)";
   CHECK(AcadMtextToRichWire("Plotted " + field + R"(\Pend)") == "Plotted " + field + "\nend");
