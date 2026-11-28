@@ -9,6 +9,7 @@
 
 #include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/Document/cadpiperun.hpp>
+#include <GoSurvey/Geometry/curveintersect.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Math/ray3d.hpp>
@@ -694,6 +695,120 @@ inline void CollectEntitySnaps(const CadDrawingEntityStore& store, const EntityR
     break;
   }
   return entitysnap_detail::kHugePickDistSq;
+}
+
+// -----------------------------------------------------------------------------------------------
+// Intersection shapes (issue #1700 phase 5b)
+// -----------------------------------------------------------------------------------------------
+
+/// One exact flat curve an intersection snap crosses, with a bounding circle (\ref centre,
+/// \ref radius) the caller culls by.
+struct EntityIntersectionCurve {
+  curveisect::Conic k;
+  double z = 0.0;
+  ray3d::Vec3 centre{0.0, 0.0, 0.0};
+  double radius = 0.0;
+};
+
+/// A bound for culling an arc of radius \p r about (\p cx, \p cy) from \p a to \p b: a minor arc lies in
+/// the circle on its chord, a major one in its own circle.
+inline void ArcCullBound(double cx, double cy, double r, double sweep, const ray3d::Vec3& a, const ray3d::Vec3& b,
+                         ray3d::Vec3* centre, double* radius) {
+  if (std::fabs(sweep) <= 3.14159265358979323846) {
+    *centre = {0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z)};
+    *radius = 0.5 * std::hypot(b.x - a.x, b.y - a.y);
+    return;
+  }
+  *centre = {cx, cy, a.z};
+  *radius = r;
+}
+
+/// Append the pieces of \p ref's path that Intersection and Apparent Intersection cross (REQ-062):
+/// straight segments to \p segs, and flat circles, arcs, ellipses (over their drawn span) and
+/// polyline bulges as exact curves to \p curves. A tilted curve offers neither, so an intersection
+/// is never offered at a point that lies on neither object (REQ-312). Other kinds add nothing.
+inline void CollectEntityIntersectionShapes(const CadDrawingEntityStore& store, const EntityRef& ref,
+                                            std::vector<EntitySnapChord>* segs,
+                                            std::vector<EntityIntersectionCurve>* curves) {
+  if (!ref.valid() || !segs || !curves)
+    return;
+  const std::size_t i = static_cast<std::size_t>(ref.index);
+  switch (ref.kind) {
+  case EntityKind::Line:
+    if (store.lineStoreWellFormed() && i < store.lineCount()) {
+      const CadLineRecord ln = store.line(i);
+      segs->push_back(EntitySnapChord{{ln.x0, ln.y0, ln.z0}, {ln.x1, ln.y1, ln.z1}, true});
+    }
+    return;
+  case EntityKind::Polyline: {
+    if (i + 1 >= store.userPolylineOffsets.size())
+      return;
+    const int v0 = store.userPolylineOffsets[i];
+    const int v1 = store.userPolylineOffsets[i + 1];
+    const bool closed = i < store.userPolylineClosed.size() && store.userPolylineClosed[i];
+    const auto edge = [&](int ia, int ib) {
+      const CadPolyVertex a = store.vertex(static_cast<std::size_t>(ia));
+      const CadPolyVertex b = store.vertex(static_cast<std::size_t>(ib));
+      const std::size_t A = static_cast<std::size_t>(ia);
+      const float bulge = A < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[A] : 0.f;
+      if (bulge == 0.f) {
+        segs->push_back(EntitySnapChord{{a.x, a.y, a.z}, {b.x, b.y, b.z}, true});
+        return;
+      }
+      const bool flat = A * 3 + 2 >= store.userPolylineVertsNormal.size() ||
+                        IsFlatNormal(store.userPolylineVertsNormal[A * 3], store.userPolylineVertsNormal[A * 3 + 1],
+                                     store.userPolylineVertsNormal[A * 3 + 2]);
+      if (!flat)
+        return;  // a tilted bulge, like a tilted circle
+      const BulgeArcSpan arc = BulgeArc(a.x, a.y, b.x, b.y, static_cast<double>(bulge));
+      if (!arc.valid) {
+        segs->push_back(EntitySnapChord{{a.x, a.y, a.z}, {b.x, b.y, b.z}, true});
+        return;
+      }
+      EntityIntersectionCurve k{curveisect::MakeArc(arc.cx, arc.cy, arc.radius, arc.startAngle, arc.sweep), a.z};
+      ArcCullBound(arc.cx, arc.cy, arc.radius, arc.sweep, {a.x, a.y, a.z}, {b.x, b.y, b.z}, &k.centre, &k.radius);
+      curves->push_back(k);
+    };
+    for (int vi = v0; vi + 1 < v1; ++vi)
+      edge(vi, vi + 1);
+    if (closed && v1 - v0 >= 2)
+      edge(v1 - 1, v0);
+    return;
+  }
+  case EntityKind::Circle:
+    if (store.circleStoreWellFormed() && i < store.circleCount()) {
+      const CadCircleRecord c = store.circle(i);
+      if (c.r > 1.e-6f && CircleIsFlat(store.userCircleNormals, i))
+        curves->push_back(EntityIntersectionCurve{curveisect::MakeCircle(c.cx, c.cy, c.r), c.cz, {c.cx, c.cy, c.cz}, c.r});
+    }
+    return;
+  case EntityKind::Arc:
+    if (i < store.userArcs.size()) {
+      const CadArc& a = store.userArcs[i];
+      if (a.r > 1.e-6f && IsFlatNormal(a.nx, a.ny, a.nz)) {
+        EntityIntersectionCurve k{curveisect::MakeArc(a.cx, a.cy, a.r, a.startRad, a.sweepRad), a.z};
+        const double t0 = static_cast<double>(a.startRad), t1 = t0 + static_cast<double>(a.sweepRad);
+        ArcCullBound(a.cx, a.cy, a.r, a.sweepRad, {a.cx + a.r * std::cos(t0), a.cy + a.r * std::sin(t0), a.z},
+                     {a.cx + a.r * std::cos(t1), a.cy + a.r * std::sin(t1), a.z}, &k.centre, &k.radius);
+        curves->push_back(k);
+      }
+    }
+    return;
+  case EntityKind::Ellipse:
+    if (i < store.userEllipses.size()) {
+      const CadEllipse& el = store.userEllipses[i];
+      const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
+      if (ma >= 1.e-8 && EllipseIsFlat(el)) {
+        curveisect::Conic k = curveisect::MakeEllipse(el.cx, el.cy, el.majVx, el.majVy, el.ratio);
+        k.tStart = static_cast<double>(el.startRad);  // the conic's parameter is the ellipse's own
+        k.tSweep = static_cast<double>(el.sweepRad);
+        curves->push_back(EntityIntersectionCurve{k, el.z, {el.cx, el.cy, el.z}, ma});
+      }
+    }
+    return;
+  default:
+    return;
+  }
 }
 
 }  // namespace GoSurvey::Document

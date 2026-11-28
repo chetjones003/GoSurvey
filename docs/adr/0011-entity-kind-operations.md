@@ -193,3 +193,26 @@ above.
     to, as a tilted one already did.
 - **Left for phase 5b:** hit distance (picking and window selection) and the intersection
   gathering (`GatherNearCursor`, which still walks the arrays and ignores isolation).
+
+## Amendment (2026-11-28): hit distance and intersection shapes (issue #1700 phase 5b)
+
+- **Document owns each kind's hit distance**, in `EntityKindHit.hpp`. `EntityHitDistSq` measures
+  how far an `EntityHitProbe` (the cursor point, and the cursor ray when orbited) is from an entity.
+  `PickClosestCadEntity` measures every Document kind through it, in the order it always used, so
+  a tie between two equally near objects resolves as before. The marker and multileader hit tests
+  moved with it unchanged.
+- **Document owns each kind's intersection shapes**: `CollectEntityIntersectionShapes` gives
+  straight segments, and exact flat circles, arcs, ellipses and polyline bulges, each with a tight
+  bound to cull by. `GatherNearCursor` uses it for every Document kind. Three behaviour fixes come
+  with it:
+  - a polyline bulge meets other objects on its arc, not its chord;
+  - an elliptical arc meets them only where it is drawn;
+  - an isolated-out object takes no part.
+
+  The object being dragged still offers its intersections, as before.
+- **Left over**, recorded as follow-ups:
+  - window and crossing selection (`ComputeSelectionFromRect`) still walks the arrays;
+  - in plan, a tilted circle is still hit as if it were flat;
+  - orbited circles and arcs are measured against sample points rather than chords;
+  - elevated tables, markers and multileaders are tested at the work-plane crossing;
+  - solid-edge and table hits go through float.

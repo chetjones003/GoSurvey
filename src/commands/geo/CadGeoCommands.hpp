@@ -86,8 +86,8 @@ int PlacePositionMarkerAtLatLong(AppCommandState& st, double latitudeDeg, double
 
 void CadMultileaderTranslate(CadMultileader* ml, double dx, double dy, double dz);
 // CadMultileaderLocalBox is Document's (AnnotationBounds.hpp).
-[[nodiscard]] bool CadMultileaderHit(const CadMultileader& ml, double x, double y, float tolWorld,
-                                     double* distSq);
+// CadMultileaderHit is Document's (EntityKindHit.hpp, issue #1700 phase 5b).
+using GoSurvey::Document::CadMultileaderHit;
 
 void StartMleaderCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartMleaderAddLeaderCommand(AppCommandState& st, std::vector<std::string>& log);
