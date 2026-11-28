@@ -216,3 +216,22 @@ above.
   - orbited circles and arcs are measured against sample points rather than chords;
   - elevated tables, markers and multileaders are tested at the work-plane crossing;
   - solid-edge and table hits go through float.
+
+## Amendment (2026-11-28): window and crossing selection (issue #1700 phase 5c)
+
+- **Document owns the shape a selection window tests**, in `EntityKindHit.hpp`.
+  `EntitySelectShapeOf` gives one of four shapes: the drawn path (lines, arcs, ellipses, splines,
+  polylines with their bulge arcs, and tilted or orbited circles), an exact plan circle, a plan box
+  (tables, inserts, multileaders, Position Markers, solids, hatches) or a point.
+- **`ComputeSelectionFromRect` tests every Document kind through it**, in the order it always used.
+  Annotations are measured in Commands (their text needs the frontend's font), and so are the kinds
+  other systems own. With this, phase 5 is complete: snap, pick and window selection all go through
+  the per-kind operations. `CadSnap.cpp` walks no Document array of its own except the solids,
+  whose 3D snaps need the cursor ray.
+- **Behaviour that changed:**
+  - A window must enclose a polyline's bulge arcs, not only its vertices.
+  - An orbited crossing box tests a bulge's true arc instead of one rebuilt in screen space.
+  - In plan, a tilted circle is selected by the rim it draws.
+  - An orbited box tests a point where it is drawn.
+- **Left over:** plan boxes are still projected at Z 0 when orbited, so an elevated insert, solid or
+  table is tested away from where it is drawn. Meshes and pipe runs are still not window-selectable.

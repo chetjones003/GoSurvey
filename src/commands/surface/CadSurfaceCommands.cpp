@@ -10,7 +10,7 @@
 #include "TextStyle.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "CadLinetype.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Geometry/HatchBoundary.hpp>
 #include <GoSurvey/Geometry/FilletChamfer.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>

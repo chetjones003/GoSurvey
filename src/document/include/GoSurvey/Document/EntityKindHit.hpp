@@ -7,6 +7,7 @@
 /// systems (alignments, feature lines, surfaces, point clouds) are measured by the caller.
 
 #include <GoSurvey/Document/EntityKindSnap.hpp>
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Math/ray3d.hpp>
 #include <GoSurvey/Math/ucs.hpp>
@@ -406,6 +407,242 @@ inline double BlockRefDistSq(const CadDrawingEntityStore& store, std::size_t bi,
     return kEntityNoHitDistSq;
   }
   return kEntityNoHitDistSq;
+}
+
+// -----------------------------------------------------------------------------------------------
+// Window and crossing selection (issue #1700 phase 5c)
+// -----------------------------------------------------------------------------------------------
+
+/// What a selection window tests an entity against (`ComputeSelectionFromRect`). A window selects it
+/// when the whole shape is inside; a crossing box when any of it touches the box.
+struct EntitySelectShape {
+  enum class Form {
+    None,        ///< not selected by a window here (annotations are measured by the caller)
+    Path,        ///< the drawn path, \ref path in order (a closed one repeats its first point)
+    Point,       ///< one point, \ref a
+    Box,         ///< a plan box from \ref a (min) to \ref b (max)
+    PlanCircle,  ///< a flat circle in a plan view: centre \ref a, \ref radius (tested exactly)
+  };
+  Form form = Form::None;
+  std::vector<ray3d::Vec3> path;
+  ray3d::Vec3 a{0.0, 0.0, 0.0};
+  ray3d::Vec3 b{0.0, 0.0, 0.0};
+  double radius = 0.0;
+};
+
+/// Segments across a sweep: pi/24 steps, so a full circle is 48 and the chord stays within
+/// 0.0021*r of the curve, the tessellation the renderer draws.
+[[nodiscard]] inline int SelectCurveSegmentCount(double sweepRad) {
+  constexpr double kPi = 3.14159265358979323846;
+  return std::clamp(static_cast<int>(std::ceil(std::fabs(sweepRad) / (kPi / 24.0))), 8, 96);
+}
+
+namespace entityhit_detail {
+
+/// A polyline's drawn path: its vertices, and each bulge's arc sampled in the segment's own plane,
+/// flat or tilted (REQ-316 / ADR-047, REQ-325 / ADR-053).
+inline void PolylineSelectPath(const CadDrawingEntityStore& store, std::size_t pi, std::vector<ray3d::Vec3>* out) {
+  out->clear();
+  if (pi + 1 >= store.userPolylineOffsets.size())
+    return;
+  const int v0 = store.userPolylineOffsets[pi];
+  const int v1 = store.userPolylineOffsets[pi + 1];
+  if (v0 >= v1)
+    return;
+  const bool closed = pi < store.userPolylineClosed.size() && store.userPolylineClosed[pi];
+  const auto at = [&](int vi) {
+    const CadPolyVertex v = store.vertex(static_cast<std::size_t>(vi));
+    return ray3d::Vec3{v.x, v.y, v.z};
+  };
+  out->push_back(at(v0));
+  const auto edge = [&](int ia, int ib) {
+    const std::size_t A = static_cast<std::size_t>(ia);
+    const ray3d::Vec3 pa = at(ia), pb = at(ib);
+    const float bulge = A < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[A] : 0.f;
+    if (bulge != 0.f) {
+      float nx = 0.f, ny = 0.f, nz = 1.f;
+      if (A * 3 + 2 < store.userPolylineVertsNormal.size()) {
+        nx = store.userPolylineVertsNormal[A * 3];
+        ny = store.userPolylineVertsNormal[A * 3 + 1];
+        nz = store.userPolylineVertsNormal[A * 3 + 2];
+      }
+      const bool flat = IsFlatNormal(nx, ny, nz);
+      ucs::Ucs plane{};
+      BulgeArcSpan arc{};
+      if (flat) {
+        arc = BulgeArc(pa.x, pa.y, pb.x, pb.y, static_cast<double>(bulge));
+      } else if (ucs::FromNormal(pa, {static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz)},
+                                 &plane)) {
+        const ucs::Point2D p1 = ucs::WorldToPlane(plane, pb);
+        arc = BulgeArc(0.0, 0.0, p1.x, p1.y, static_cast<double>(bulge));
+      }
+      if (arc.valid) {
+        constexpr double kPi = 3.14159265358979323846;
+        const int ns = std::clamp(static_cast<int>(std::ceil(std::fabs(arc.sweep) / (kPi / 24.0))), 2, 96);
+        for (int k = 1; k < ns; ++k) {
+          const double u = arc.startAngle + arc.sweep * (static_cast<double>(k) / ns);
+          const double lx = arc.cx + arc.radius * std::cos(u), ly = arc.cy + arc.radius * std::sin(u);
+          // A flat bulge between vertices at different heights rises with its sweep.
+          const double z = pa.z + (pb.z - pa.z) * (static_cast<double>(k) / ns);
+          out->push_back(flat ? ray3d::Vec3{lx, ly, z} : ucs::PlaneToWorld(plane, ucs::Point2D{lx, ly}));
+        }
+      }
+    }
+    out->push_back(pb);
+  };
+  for (int vi = v0; vi + 1 < v1; ++vi)
+    edge(vi, vi + 1);
+  if (closed && v1 - v0 >= 2)
+    edge(v1 - 1, v0);
+}
+
+inline void SetBox(EntitySelectShape* out, double mnX, double mnY, double mxX, double mxY) {
+  out->form = EntitySelectShape::Form::Box;
+  out->a = {mnX, mnY, 0.0};
+  out->b = {mxX, mxY, 0.0};
+}
+
+}  // namespace entityhit_detail
+
+/// The shape a selection window tests \p ref against. \p orbited asks for the shapes a screen-space
+/// test needs (a circle's rim rather than its exact plan form). \p ctx sizes a Position Marker.
+/// Layer, isolation and solid visibility are the caller's to filter.
+inline void EntitySelectShapeOf(const CadDrawingEntityStore& store, const EntityRef& ref,
+                                const EntityBoundsContext& ctx, bool orbited, EntitySelectShape* out) {
+  namespace d = entityhit_detail;
+  using Form = EntitySelectShape::Form;
+  out->form = Form::None;
+  out->path.clear();
+  if (!ref.valid())
+    return;
+  const std::size_t i = static_cast<std::size_t>(ref.index);
+  switch (ref.kind) {
+  case EntityKind::Line:
+    if (store.lineStoreWellFormed() && i < store.lineCount()) {
+      const CadLineRecord ln = store.line(i);
+      out->form = Form::Path;
+      out->path = {{ln.x0, ln.y0, ln.z0}, {ln.x1, ln.y1, ln.z1}};
+    }
+    return;
+  case EntityKind::Circle: {
+    if (!store.circleStoreWellFormed() || i >= store.circleCount())
+      return;
+    const CadCircleRecord c = store.circle(i);
+    float cnx = 0.f, cny = 0.f, cnz = 1.f;
+    CircleNormalAt(store.userCircleNormals, i, &cnx, &cny, &cnz);
+    if (!orbited && cnx == 0.f && cny == 0.f) {  // +Z or -Z: the plan shape is the circle itself
+      // Plan view keeps the exact analytic tests; a tessellation would be a step backwards.
+      out->form = Form::PlanCircle;
+      out->a = {c.cx, c.cy, c.cz};
+      out->radius = c.r;
+      return;
+    }
+    // Orbited, or tilted: the rim it draws, in its own plane (REQ-312).
+    constexpr double kTwoPi = 6.28318530717958647692;
+    SampleCurveWorld(out->path,
+                     CurvePlane(c.cx, c.cy, c.cz, static_cast<double>(cnx), static_cast<double>(cny),
+                                static_cast<double>(cnz)),
+                     c.r, 0.0, kTwoPi, SelectCurveSegmentCount(kTwoPi));
+    out->form = Form::Path;
+    return;
+  }
+  case EntityKind::Arc:
+    if (i < store.userArcs.size()) {
+      const CadArc& a = store.userArcs[i];
+      if (!(a.r > 1e-12f))
+        return;
+      SampleCurveWorld(out->path, CurvePlane(a), static_cast<double>(a.r), static_cast<double>(a.startRad),
+                       static_cast<double>(a.sweepRad), SelectCurveSegmentCount(static_cast<double>(a.sweepRad)));
+      out->form = Form::Path;
+    }
+    return;
+  case EntityKind::Ellipse:
+    if (i < store.userEllipses.size()) {
+      const CadEllipse& el = store.userEllipses[i];
+      const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
+      if (ma < 1e-8)
+        return;
+      const int n = SelectCurveSegmentCount(std::fabs(static_cast<double>(el.sweepRad)));
+      for (int k = 0; k <= n; ++k)
+        out->path.push_back(EllipseWorldPointAt(el, EllipseSpanAngleAt(el, static_cast<double>(k) / n)));
+      out->form = Form::Path;
+    }
+    return;
+  case EntityKind::Spline:
+    if (i < store.cadSplines.size()) {
+      spline::Tessellate(store.cadSplines[i], kSplineSampleTolerance, &out->path);
+      out->form = Form::Path;
+    }
+    return;
+  case EntityKind::Polyline:
+    d::PolylineSelectPath(store, i, &out->path);
+    if (out->path.size() == 1) {
+      out->form = Form::Point;
+      out->a = out->path.front();
+    } else if (out->path.size() >= 2) {
+      out->form = Form::Path;
+    }
+    return;
+  case EntityKind::Point:
+    if (i < store.cadPoints.size()) {
+      const CadPoint& p = store.cadPoints[i];
+      out->form = Form::Point;
+      out->a = {p.x, p.y, p.z};
+    }
+    return;
+  case EntityKind::Table:
+    if (i < store.cadTables.size()) {
+      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      CadTableWorldAabb(store.cadTables[i], &mnX, &mnY, &mxX, &mxY);
+      d::SetBox(out, mnX, mnY, mxX, mxY);
+    }
+    return;
+  case EntityKind::PositionMarker:  // REQ-359: marker and label
+    if (i < store.cadPositionMarkers.size()) {
+      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      CadPositionMarkerBox(store.cadPositionMarkers[i], ctx.positionMarkerRadius, &mnX, &mnY, &mxX, &mxY);
+      d::SetBox(out, mnX, mnY, mxX, mxY);
+    }
+    return;
+  case EntityKind::Multileader:  // REQ-367: paths and label
+    if (i < store.cadMultileaders.size()) {
+      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      CadMultileaderLocalBox(store.cadMultileaders[i], &mnX, &mnY, &mxX, &mxY);
+      d::SetBox(out, mnX, mnY, mxX, mxY);
+    }
+    return;
+  case EntityKind::BlockRef:
+    if (i < store.cadBlockRefs.size()) {
+      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      CadBlockWorldAabb(store.blockDefs, store.cadBlockRefs[i], &mnX, &mnY, &mxX, &mxY);
+      d::SetBox(out, mnX, mnY, mxX, mxY);
+    }
+    return;
+  case EntityKind::Solid:
+    // The ANALYTIC bounds (REQ-313): a sphere has two stored vertices, so a box of points would
+    // enclose almost none of it.
+    if (i < store.cadSolids.size() && store.cadSolids[i]) {
+      const brep::Bounds bb = brep::ComputeBounds(*store.cadSolids[i]);
+      if (bb.valid)
+        d::SetBox(out, static_cast<float>(bb.mn.x), static_cast<float>(bb.mn.y), static_cast<float>(bb.mx.x),
+                  static_cast<float>(bb.mx.y));
+    }
+    return;
+  case EntityKind::FilledRegion:  // REQ-042: the outer loop's box
+    if (i < store.cadFilledRegions.size()) {
+      float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+      if (hatchgeom::OuterBounds(store.cadFilledRegions[i], &mnX, &mnY, &mxX, &mxY))
+        d::SetBox(out, mnX, mnY, mxX, mxY);
+    }
+    return;
+  case EntityKind::Annotation:
+  case EntityKind::Mesh:
+  case EntityKind::PipeRun:
+  case EntityKind::FeatureLine:
+  case EntityKind::Surface:
+  case EntityKind::PointCloud:
+    return;
+  }
 }
 
 }  // namespace GoSurvey::Document
