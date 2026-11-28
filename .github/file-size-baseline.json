@@ -4,7 +4,7 @@
   "src/io/src/GsIo.cpp": 5999,
   "src/io/src/LibreDwgCad.cpp": 9322,
   "src/qt/EditorWindow.cpp": 3671,
-  "src/qt/PdfWindow.cpp": 3295,
+  "src/qt/PdfWindow.cpp": 3289,
   "src/renderer/src/ViewportRenderer.cpp": 4099,
   "tests/BrepTests.cpp": 9427,
   "tests/IO/LibreDwgCadTests.cpp": 9308,

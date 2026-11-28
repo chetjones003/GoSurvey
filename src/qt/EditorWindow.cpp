@@ -29,8 +29,6 @@
 #include "EditorViewport.hpp"
 #include "AdjustmentWindow.hpp"
 #include "QtText.hpp"
-#include "PdfWindow.hpp"
-#include "PdfPlot.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "CadBlocks.hpp"
 #include "DwgIo.hpp"
@@ -1591,6 +1589,7 @@ void EditorWindow::Submit(const QString& command) {
   else if (verb == "SAVETEMPLATE") SaveDrawingTemplate();
   else if (verb == "DRAWINGRECOVERY" || verb == "RECOVER") ShowAutosaveRecoveryDialog(true);
   else if (verb == "PDFVIEW") ShowPdf();
+  else if (verb == "PDFSPLIT") ShowPdfSplit();
   else if (verb == "LSA" || verb == "TRAVERSE") ShowAdjustment();
   else if (verb == "POINTDATABASE") ShowPoints(true);
   else {
@@ -2931,7 +2930,15 @@ void EditorWindow::Refresh() {
   statusBar()->setVisible(drawingActive);
   for (auto* button : findChildren<QToolButton*>())
     if (button->objectName().startsWith("quick_")) button->setVisible(drawingActive);
+  const bool toolspaceRequested = m_State.toolspaceVisibilityRequested;
+  if (toolspaceRequested) {
+    m_State.toolspaceVisibilityRequested = false;
+    m_ToolspaceDockWanted = m_State.showToolspaceWindow;
+    m_ToolspaceDockExpandedCompact = m_ToolspaceDockWanted && width() < kAdaptiveDockWidthThreshold;
+    if (m_ToolspaceDockExpandedCompact) m_PropertiesDockExpandedCompact = false;
+  }
   UpdateAdaptiveDocks();
+  if (toolspaceRequested && drawingActive && m_ToolspaceDockWanted) m_ToolspaceDock->raise();
   bool compatibilityNoticeShown = false;
   while (m_LogShown < m_Log.size()) {
     QString line = QString::fromUtf8(m_Log[m_LogShown++].c_str());
@@ -3378,63 +3385,6 @@ void EditorWindow::RefreshRecentProjects() {
   }
 }
 
-// The viewer is its own top-level window, not an owned child: an owned window is kept above its owner, which stopped
-// the main window being focused (or alt-tabbed to) while a PDF was open. It closes with the main window; if the user
-// declines to discard unsaved marks the close is refused and the viewer stays open on its own, which keeps their work.
-void EditorWindow::ShowPdf() {
-  auto* window = new PdfWindow(nullptr);
-  window->SetEditor(this);
-  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
-  window->show();
-}
-
-// Opens one PDF from the Project tab in the PDF viewer (REQ-379 clause 5 and REQ-387).
-void EditorWindow::ShowPdfFile(const QString& path) {
-  auto* window = new PdfWindow(nullptr);
-  window->SetEditor(this);
-  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
-  window->show();
-  window->Open(path);
-}
-
-// REQ-486: preview the active layout through the same vector PDF path as PLOT. The viewer owns
-// the temporary directory until it closes, so PDFium's source remains available for annotations.
-void EditorWindow::PreviewActiveLayout() {
-  const int layoutIndex = m_State.activeSpaceIndex;
-  if (InFloatingModelSpace(m_State) || layoutIndex < 0 ||
-      static_cast<size_t>(layoutIndex) >= m_State.drawing.paperLayouts.size()) {
-    QMessageBox::information(this, "Plot Preview", "Switch to a paper layout first.");
-    return;
-  }
-
-  auto temporary = std::make_unique<QTemporaryDir>(QDir::tempPath() + "/GoSurvey-PlotPreview-XXXXXX");
-  if (!temporary->isValid()) {
-    QMessageBox::warning(this, "Plot Preview", "A temporary PDF preview could not be created.");
-    return;
-  }
-
-  const QString pdfPath = temporary->filePath("preview.pdf");
-  std::vector<std::string> plotLog;
-  if (!PlotLayoutsToPdf(m_State, {layoutIndex}, pdfPath.toUtf8().constData(), plotLog)) {
-    QString message = "The active layout could not be plotted.";
-    if (!plotLog.empty()) {
-      message += "\n\n";
-      for (size_t i = 0; i < plotLog.size(); ++i) {
-        if (i) message += "\n";
-        message += QString::fromUtf8(plotLog[i].c_str());
-      }
-    }
-    QMessageBox::warning(this, "Plot Preview", message);
-    return;
-  }
-
-  auto* window = new PdfWindow(nullptr);
-  window->SetEditor(this);
-  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
-  window->show();
-  window->OpenPlotPreview(pdfPath, std::move(temporary));
-}
-
 // REQ-487: display the active layout's effective settings without entering the mutable setup manager.
 void EditorWindow::ShowActiveLayoutDetails() {
   const int layoutIndex = m_State.activeSpaceIndex;
@@ -3578,6 +3528,31 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   while (!m_Viewport->IsRendererReady() && renderWait.elapsed() < 5000)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
   if (!m_Viewport->IsRendererReady()) { error = "OpenGL renderer failed to initialize"; return false; }
+  Submit("TS SETTINGS");
+  auto* toolspaceTabs = findChild<QTabWidget*>("toolspaceTabs");
+  if (!toolspaceTabs || m_ToolspaceDock->isHidden() || toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Settings") {
+    error = "TS SETTINGS did not open Toolspace on Settings"; return false;
+  }
+  Submit("TOOLSPACE CLOSE");
+  Submit("TOOLSPACE LIST");
+  if (!m_ToolspaceDock->isHidden()) { error = "TOOLSPACE did not stay closed after LIST"; return false; }
+  Submit("toolspace project");
+  if (m_ToolspaceDock->isHidden() || toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Project") {
+    error = "TOOLSPACE PROJECT did not reopen Toolspace on Project"; return false;
+  }
+  Submit("TOOLSPACE");
+  if (toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Prospector") {
+    error = "TOOLSPACE did not select Prospector by default"; return false;
+  }
+  const bool perfHudWasVisible = m_State.perfHudVisible;
+  Submit("PERFHUD");
+  if (m_State.perfHudVisible == perfHudWasVisible) { error = "PERFHUD did not toggle"; return false; }
+  Submit("FRAMESTATS");
+  if (m_State.perfHudVisible != perfHudWasVisible) { error = "FRAMESTATS did not toggle"; return false; }
+  Submit("PDFSPLIT");
+  if (m_Log.empty() || m_Log.back().find("open or activate a PDF") == std::string::npos) {
+    error = "PDFSPLIT did not explain that a viewer is required"; return false;
+  }
   Submit("LINE"); Submit("0,0"); Submit("10,0");
   CancelActiveCommand(m_State, m_Log);
   if (m_State.drawing.lineCount() != 1) { error = "LINE did not create one segment"; return false; }
@@ -3652,11 +3627,7 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
     QPainter painter(&writer);
     painter.drawText(100, 100, "GoSurvey Qt PDF smoke test");
   }
-  auto pdf = pdfview::PdfDocument::Open(std::filesystem::path(pdfPath.toStdWString()));
-  pdfview::Bitmap bitmap;
-  if (!pdf.doc || pdf.doc->PageCount() != 1 || !pdf.doc->RenderPage(0, 256, 256, bitmap, [] { return false; }) || bitmap.bgra.empty()) {
-    error = "PDF open/render smoke test failed"; return false;
-  }
+  if (!RunPdfSmokeChecks(pdfPath, error)) return false;
   TraverseData traverse;
   traverse.hasStartBearing = true;
   traverse.isClosedLoop = true;
