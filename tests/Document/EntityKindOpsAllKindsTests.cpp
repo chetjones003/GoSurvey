@@ -7,6 +7,7 @@
 // check: the transformed entity's points are the transform of the original's points.
 
 #include <GoSurvey/Document/EntityKindOps.hpp>
+#include <GoSurvey/Document/EntityKindSnap.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -768,5 +769,64 @@ TEST_CASE("EntityBounds boxes annotations, inserts, multileaders and Position Ma
     CHECK_FALSE(doc::EntityBounds(store, {EntityKind::BlockRef, 1}, ctx).valid);
     CHECK_FALSE(doc::EntityBounds(store, {EntityKind::Multileader, 1}, ctx).valid);
     CHECK_FALSE(doc::EntityBounds(store, {EntityKind::PositionMarker, 1}, ctx).valid);
+  }
+}
+
+TEST_CASE("CollectEntitySnaps gives only the wanted features, and chords only when asked", "[document][entitykindsnap]") {
+  using F = doc::EntitySnapFeature;
+  CadDrawingEntityStore store;
+  CadArc a;
+  a.cx = 16.0;
+  a.cy = 12.0;
+  a.z = 3.0;
+  a.r = 2.0;
+  a.sweepRad = static_cast<float>(kHalfPi);
+  store.userArcs.push_back(a);
+  store.userArcAttrs.push_back(EntityAttributes{});
+  const EntityRef ref{EntityKind::Arc, 0};
+  std::vector<doc::EntitySnapPoint> pts;
+  std::vector<doc::EntitySnapChord> chords;
+
+  doc::EntitySnapContext ctx;
+  ctx.features = doc::EntitySnapContext::SnapFeatureBit(F::Endpoint);
+  doc::CollectEntitySnaps(store, ref, ctx, &pts, &chords);
+  REQUIRE(pts.size() == 2);
+  CHECK(pts[0].feature == F::Endpoint);
+  CheckVecNear(pts[0].p, {18.0, 12.0, 3.0});
+  CheckVecNear(pts[1].p, {16.0, 14.0, 3.0});
+  CHECK(chords.empty());
+
+  pts.clear();
+  ctx.features = 0;
+  ctx.chords = true;
+  doc::CollectEntitySnaps(store, ref, ctx, &pts, &chords);
+  CHECK(pts.empty());
+  REQUIRE(chords.size() == 24);
+  CheckVecNear(chords.front().a, {18.0, 12.0, 3.0});
+  CheckVecNear(chords.back().b, {16.0, 14.0, 3.0});
+
+  SECTION("a circle's centre is offered from over its shape") {
+    store.pushCircle(CadCircleRecord{0.0, 0.0, 1.0, 2.0});
+    store.userCircleAttrs.push_back(EntityAttributes{});
+    const EntityRef c{EntityKind::Circle, 0};
+    pts.clear();
+    ctx.features = doc::EntitySnapContext::SnapFeatureBit(F::Center);
+    doc::CollectEntitySnaps(store, c, ctx, &pts, nullptr);
+    REQUIRE(pts.size() == 1);
+    CHECK(pts[0].overShape);
+    CHECK(doc::EntityCenterPickDistSq(store, c, 1.5, 0.0, 0.1) == 0.0);    // inside
+    CHECK(doc::EntityCenterPickDistSq(store, c, 2.05, 0.0, 0.1) == Catch::Approx(0.0025));
+    CHECK(doc::EntityCenterPickDistSq(store, c, 5.0, 0.0, 0.1) > 1e100);  // well outside
+  }
+
+  SECTION("kinds with no snap candidates, and bad indices, add nothing") {
+    pts.clear();
+    chords.clear();
+    ctx.features = ~0u;
+    doc::CollectEntitySnaps(store, {EntityKind::Annotation, 0}, ctx, &pts, &chords);
+    doc::CollectEntitySnaps(store, {EntityKind::Arc, 5}, ctx, &pts, &chords);
+    doc::CollectEntitySnaps(store, {EntityKind::Arc, -1}, ctx, &pts, &chords);
+    CHECK(pts.empty());
+    CHECK(chords.empty());
   }
 }

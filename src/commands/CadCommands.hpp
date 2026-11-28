@@ -333,6 +333,9 @@ using GoSurvey::Document::RecomputeArcFromEndpoints;
 /// through GoSurvey::Document::StretchEntity (ADR-0011).
 void StretchOneArc(CadArc& arc, float mnX, float mxX, float mnY, float mxY, float dx, float dy,
                    std::vector<std::string>& log);
+/// The Document entity kind a selection entry names, or nullopt for kinds with no EntityKind
+/// (PDF underlays, alignments, the section plane). Defined in modify/CadSelectionTransform.cpp.
+std::optional<EntityKind> EntityKindForSelection(SelectedEntity::Type t);
 /// REQ-103 STRETCH, model-space apply: each selected entity's points inside the window move by
 /// (dx,dy,dz). See the definition (CadCurveEditCommands.cpp) for the per-kind rule.
 void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, float mnX, float mxX,

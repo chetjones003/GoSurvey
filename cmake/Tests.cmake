@@ -184,6 +184,7 @@ add_executable(GoSurveyTests
   tests/EntityKindOpsTests.cpp
   tests/SelectionTransformTests.cpp
   tests/TransformPreviewTests.cpp
+  tests/SnapKindTests.cpp
   tests/CutClipboardTests.cpp
   # Commands, updates and crash reports
   tests/EditorInteractionTests.cpp
