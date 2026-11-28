@@ -1,4 +1,5 @@
 #include "LibreDwgCad.hpp"
+#include "AcadMtextCodes.hpp"
 #include "LibreDwgCivil.hpp"
 #include "ProjectPoints.hpp"
 
@@ -213,7 +214,28 @@ std::string FromT(const Dwg_Data* dwg, BITCODE_T t);
 struct LegacyLeaderScaleContext {
   double paperUnits = 0.0;
   double drawingUnits = 0.0;
+  std::uint64_t scaleHandle = 0;  ///< The CANNOSCALE SCALE object.
+  bool modelSpace = true;  ///< False while reading a layout sheet, where annotative objects are always 1:1.
 };
+
+/// Issue #1685: the annotation scale a top-level model-space annotative TEXT/MTEXT's stored height and frame
+/// belong to, as model units per paper inch. AutoCAD stores them at the entity's default context's scale;
+/// without one that names a scale, the current annotation scale (CANNOSCALE) is the best evidence, and
+/// \p fromCannoscale says so. 0 keeps the drawing plot scale.
+[[nodiscard]] double AnnotativeSourceUnitsPerPlottedInch(const Dwg_Data* dwg, const Dwg_Object_Entity* ent,
+                                                         const LegacyLeaderScaleContext& context, int depth,
+                                                         bool* fromCannoscale) {
+  *fromCannoscale = false;
+  if (depth != 0 || !context.modelSpace)
+    return 0.0;
+  if (const double mup = DwgImportDefaultContextUnitsPerPlottedInch(dwg, ent); mup > 0.0)
+    return mup;
+  if (!(context.paperUnits > 0.0) || !(context.drawingUnits > 0.0))
+    return 0.0;
+  const double mup = context.drawingUnits / context.paperUnits;
+  *fromCannoscale = std::isfinite(mup);
+  return *fromCannoscale ? mup : 0.0;
+}
 
 LegacyLeaderScaleContext ReadLegacyLeaderScaleContext(Dwg_Data* dwg) {
   LegacyLeaderScaleContext context;
@@ -233,6 +255,7 @@ LegacyLeaderScaleContext ReadLegacyLeaderScaleContext(Dwg_Data* dwg) {
       continue;
     context.paperUnits = scale->paper_units;
     context.drawingUnits = scale->drawing_units;
+    context.scaleHandle = object->handle.value;
     return context;
   }
   return context;
@@ -581,25 +604,40 @@ static void MergeDefaultTextContextIntoAnnotation(const Dwg_Data* dwg, const Dwg
 }
 
 // An imported MTEXT's frame (issue #1667): see CadMtextPlaceImportedFrame.
-struct ImportedMtextFrame { int attachment = 1; double definedWidth = 0, extentsWidth = 0, extentsHeight = 0; };
+struct ImportedMtextFrame {
+  int attachment = 1;
+  double definedWidth = 0.0;
+  double extentsWidth = 0.0;
+  double extentsHeight = 0.0;
+  double definedHeight = 0.0;
+};
 void LocalText(AppCommandState& st, double x, double y, double z, double height, double rotRad,
                const std::string& text, CadAnnotation::Kind kind, const EntityAttributes& at,
                bool annotative = false, const Dwg_Object_Entity* ownerEnt = nullptr,
                const Dwg_Data* dwg = nullptr, const Xf2* xf = nullptr,
-               const ImportedMtextFrame& frame = {}) {
+               const ImportedMtextFrame& frame = {}, double annotativeSourceMup = 0.0) {
   CadAnnotation a{};
   a.kind = kind;
   a.insX = x - st.drawing.worldDocumentOriginX;
   a.insY = y - st.drawing.worldDocumentOriginY;
   a.insZ = z;
   const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
-  a.plottedHeightInches = static_cast<float>(height / mup);
+  // Issue #1685: an annotative object's size is stored at the file's annotation scale.
+  const double sourceMup = annotative && annotativeSourceMup > 0.0 ? annotativeSourceMup : mup;
+  a.plottedHeightInches = static_cast<float>(height / sourceMup);
   a.rotationRad = static_cast<float>(rotRad);
   a.text = text;
   a.annotative = annotative;
   if (kind == CadAnnotation::Kind::Mtext) {
     // Issue #1667: the insertion is the DXF 71 attachment point of the frame, turned with the text.
     CadMtextPlaceImportedFrame(a, height, frame.attachment, frame.definedWidth, frame.extentsWidth, frame.extentsHeight);
+    // An annotative frame is kept at the drawing scale and drawn at the annotation scale (ADR 0013).
+    if (sourceMup != mup || frame.definedHeight > 0.0) {
+      const double toDrawingScale = mup / sourceMup;
+      const double frameHeight = frame.definedHeight > 0.0 ? frame.definedHeight : CadMtextFrameHeight(a);
+      CadMtextPlaceFrame(a, static_cast<float>(CadMtextFrameWidth(a) * toDrawingScale),
+                         static_cast<float>(frameHeight * toDrawingScale));
+    }
   }
   if (ownerEnt != nullptr)
     ImportAnnotativeVisibilityFromEntityEed(ownerEnt, &a.annotativeVisibleScaleNames);
@@ -3065,8 +3103,14 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     double x = 0, y = 0;
     xf.apply(e->ins_pt.x, e->ins_pt.y, &x, &y);
     const bool annotative = ImportEedMarksAnnotative(dwg, ent);
+    bool fromCannoscale = false;
+    const double sourceMup =
+        annotative ? AnnotativeSourceUnitsPerPlottedInch(dwg, ent, scaleContext, depth, &fromCannoscale) : 0.0;
     LocalText(st, x, y, e->elevation, e->height, e->rotation + xf.ang, FromT(dwg, e->text_value),
-              CadAnnotation::Kind::Text, at, annotative, ent, dwg, &xf);
+              CadAnnotation::Kind::Text, at, annotative, ent, dwg, &xf, {}, sourceMup);
+    // A linked style reapplies its fixed height. Keep the entity's height and take only its font.
+    if (depth == 0 && scaleContext.modelSpace)
+      st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
   if (ty == DWG_TYPE_MTEXT && ent->tio.MTEXT != nullptr) {
@@ -3081,10 +3125,29 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const auto axisScale = [](double s) { return std::isfinite(s) && s > 1e-12 ? s : 1.0; };
     const double ws = axisScale(std::hypot(xf.sx * e->x_axis_dir.x, xf.sy * e->x_axis_dir.y));
     const double hs = axisScale(std::hypot(xf.sx * -e->x_axis_dir.y, xf.sy * e->x_axis_dir.x));
-    const ImportedMtextFrame frame{static_cast<int>(e->attachment), e->rect_width * ws, e->extents_width * ws,
-                                   e->extents_height * hs};
-    LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, FromT(dwg, e->text),
-              CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame);
+    const bool topLevelModelText = depth == 0 && scaleContext.modelSpace;
+    ImportedMtextFrame frame{static_cast<int>(e->attachment), e->rect_width * ws, e->extents_width * ws,
+                             e->extents_height * hs};
+    if (annotative && topLevelModelText && std::isfinite(e->rect_height))
+      frame.definedHeight = e->rect_height * hs;
+    bool fromCannoscale = false;
+    const double sourceMup =
+        annotative ? AnnotativeSourceUnitsPerPlottedInch(dwg, ent, scaleContext, depth, &fromCannoscale) : 0.0;
+    // Issue #1685: with no usable default context the entity's own wrap width may belong to another scale;
+    // AutoCAD draws the context of the current scale, so its wrap width is the one to keep. Its cached
+    // extents are not kept with it (AutoCAD recomputes them), so the frame height is estimated from the text.
+    if (fromCannoscale) {
+      if (const auto* context = DwgImportMtextContextForScale(dwg, ent, scaleContext.scaleHandle);
+          context != nullptr && std::isfinite(context->rect_width) && context->rect_width > 0.0)
+        frame = ImportedMtextFrame{frame.attachment, context->rect_width * ws, 0.0, 0.0};
+    }
+    std::string text = FromT(dwg, e->text);
+    if (topLevelModelText)
+      text = AcadMtextToRichWire(text);
+    LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, text,
+              CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
+    if (topLevelModelText)
+      st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
   if (ty == DWG_TYPE_SPLINE && ent->tio.SPLINE != nullptr) {
@@ -7542,7 +7605,9 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
     // The model-space reader drops paper-space entities (entmode 1); this IS the sheet, so read it as model.
     const auto savedEntMode = ent->entmode;
     ent->entmode = 2;
-    ImportObject(scratch, dwg, obj, Xf2{}, 0, skipHist, degenerateExtrusions, nullptr, scaleContext);
+    LegacyLeaderScaleContext sheetContext = scaleContext;
+    sheetContext.modelSpace = false;  // issue #1685: annotative objects on a sheet are 1:1
+    ImportObject(scratch, dwg, obj, Xf2{}, 0, skipHist, degenerateExtrusions, nullptr, sheetContext);
     ent->entmode = savedEntMode;
     AppendScratchToPaperLayout(L, scratch);
     return;
@@ -8082,18 +8147,24 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
   DimWriteState dimState;
   int dimsWritten = 0;
   for (size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
-    const CadAnnotation& an = st.drawing.cadAnnotations[i];
-    if (an.surveyPointLabelForId >= 0)
+    const CadAnnotation& original = st.drawing.cadAnnotations[i];
+    if (original.surveyPointLabelForId >= 0)
       continue;
-    const double h = static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch));
     const EntityAttributes* at = AttrAt(st.drawing.cadAnnotationAttrs, i);
-    const BITCODE_BL styleId = tw.StyleObjId(an.styleName);
-    if (CadAnnotationIsDimension(an)) {
-      WriteDimensionAnnotation(dwg, hdr, tw, st, an, at, st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
-                               r2018Write, annotCtx, dimState);
+    if (CadAnnotationIsDimension(original)) {
+      WriteDimensionAnnotation(dwg, hdr, tw, st, original, at, st.drawing.worldDocumentOriginX,
+                               st.drawing.worldDocumentOriginY, r2018Write, annotCtx, dimState);
       ++dimsWritten;
       continue;
     }
+    // Issue #1685: AutoCAD reads an annotative object's height and frame at CANNOSCALE, which is written as
+    // the active annotation scale, so annotative TEXT/MTEXT is written as it is drawn at that scale.
+    const float writtenMup = AnnotativeModelUnitsPerPlottedInch(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
+                                                               &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+    const double h = CadAnnotationHeightWorld(original, writtenMup);
+    const CadAnnotation an = CadAnnotationAsDrawn(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
+                                                  &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+    const BITCODE_BL styleId = tw.StyleObjId(an.styleName);
     if (an.kind == CadAnnotation::Kind::Mtext) {
       // REQ-044 / REQ-170, issue #604: insertion point is the box corner/edge the attachment
       // selects — same convention DxfIo.cpp's MTEXT writer uses (group 71: col = (attach-1)%3,
@@ -8104,20 +8175,17 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       CadMtextInsertionFromBox(an, &insXl, &insYl);
       dwg_point_3d p{};
       world(insXl, insYl, an.insZ, &p);
-      const double bw = std::max(1.0, static_cast<double>(std::fabs(an.boxMaxX - an.boxMinX)));
+      const double frameWidth = CadMtextFrameWidth(an);
+      const double bw = an.annotative && frameWidth > 1e-9 ? frameWidth : std::max(1.0, frameWidth);
       const CadFieldContext fctx = CadFieldContextFromState(st);
       const std::string fieldText = CadFieldTextForDwgExport(
           st, an.text, fctx, fldCtx.enabled);
-      std::string wire;
-      for (char ch : MtextRichFlattenToPlain(SanitizeDwgTextSymbols(fieldText))) {
-        if (ch == '\n')
-          wire += "\\P";
-        else if (ch != '\r')
-          wire += ch;
-      }
+      std::string wire = AcadMtextWireFromPlain(MtextRichFlattenToPlain(SanitizeDwgTextSymbols(fieldText)));
       Dwg_Entity_MTEXT* e = dwg_add_MTEXT(hdr, &p, bw, wire.c_str());
       if (e != nullptr) {
         e->text_height = h;
+        if (an.annotative)
+          e->rect_height = CadMtextFrameHeight(an);
         e->attachment = static_cast<BITCODE_BS>(attach);
         const double rotRad = static_cast<double>(an.rotationRad);
         e->x_axis_dir.x = std::cos(rotRad);
@@ -8131,7 +8199,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           if (an.annotative && e->parent != nullptr)
             WriteAnnotativeEntityEed(dwg, e->parent, &an.annotativeVisibleScaleNames);
           if (an.annotative && e->parent != nullptr)
-            DwgExportAttachMtextAnnotationContext(&annotCtx, e->parent, e, an, st);
+            DwgExportAttachMtextAnnotationContext(&annotCtx, e->parent, e, an, st, writtenMup);
         }
         if (styleId != static_cast<BITCODE_BL>(-1))
           e->style = tw.RefObjId(styleId);
@@ -8139,13 +8207,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         if (fldCtx.enabled && e->parent != nullptr && CadTextContainsFieldCodes(an.text)) {
           const std::string nativeWire = DwgExportPrepareAnnotationFieldText(
               &fldCtx, dwg, st, an.text, fctx, e->parent, blockOwnerHandle);
-          std::string nativeFlat;
-          for (char ch : MtextRichFlattenToPlain(SanitizeDwgTextSymbols(nativeWire))) {
-            if (ch == '\n')
-              nativeFlat += "\\P";
-            else if (ch != '\r')
-              nativeFlat += ch;
-          }
+          std::string nativeFlat = AcadMtextWireFromPlain(MtextRichFlattenToPlain(SanitizeDwgTextSymbols(nativeWire)));
           if (!nativeFlat.empty())
             e->text = dwg_add_u8_input(dwg, nativeFlat.c_str());
         }

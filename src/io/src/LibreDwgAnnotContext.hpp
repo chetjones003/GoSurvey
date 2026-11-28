@@ -17,6 +17,7 @@ struct _dwg_entity_MTEXT;
 struct _dwg_entity_MULTILEADER;
 struct _dwg_entity_TEXT;
 struct _dwg_object_entity;
+struct _dwg_object_MTEXTOBJECTCONTEXTDATA;
 struct _dwg_object;
 struct _dwg_struct;
 
@@ -40,9 +41,11 @@ void DwgExportAnnotContextInit(DwgExportAnnotContext* ctx, _dwg_struct* dwg, boo
 void DwgExportAnnotContextRegisterScale(DwgExportAnnotContext* ctx, std::string_view scaleName,
                                         std::uint64_t absoluteRef);
 
+/// \p writtenUnitsPerPlottedInch is the annotation scale \p mtext was written at (issue #1685): each scale's
+/// context gets the frame sized for that scale. 0 copies the entity's frame into every context.
 bool DwgExportAttachMtextAnnotationContext(DwgExportAnnotContext* ctx, _dwg_object_entity* ent,
                                            const _dwg_entity_MTEXT* mtext, const CadAnnotation& an,
-                                           const AppCommandState& st);
+                                           const AppCommandState& st, double writtenUnitsPerPlottedInch = 0.0);
 
 bool DwgExportAttachTextAnnotationContext(DwgExportAnnotContext* ctx, _dwg_object_entity* ent,
                                           const _dwg_entity_TEXT* text, const CadAnnotation& an,
@@ -76,6 +79,13 @@ const _dwg_object* DwgImportResolveDefaultContextObject(const _dwg_struct* dwg,
                                                         const _dwg_object_entity* ent);
 void DwgImportAnnotativeScaleNames(const _dwg_struct* dwg, const _dwg_object_entity* ent,
                                    std::vector<std::string>* names);
+/// Issue #1685: an annotative TEXT/MTEXT stores its height and frame at the scale of its default context.
+/// Model units per paper unit of that scale, or 0 when the entity has no default context naming a scale.
+double DwgImportDefaultContextUnitsPerPlottedInch(const _dwg_struct* dwg, const _dwg_object_entity* ent);
+/// The entity's MTEXT context for the SCALE object \p scaleHandle, or null.
+const _dwg_object_MTEXTOBJECTCONTEXTDATA* DwgImportMtextContextForScale(const _dwg_struct* dwg,
+                                                                      const _dwg_object_entity* ent,
+                                                                      std::uint64_t scaleHandle);
 int DwgImportDefaultContextMergeCount();
 void DwgImportNoteDefaultContextMerged();
 
