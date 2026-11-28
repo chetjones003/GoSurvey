@@ -25,7 +25,7 @@ point lands on a real endpoint or intersection instead of near it.
 | Snap | Snaps to | Default | Priority |
 |---|---|---|---|
 | **Endpoint** | The ends of lines, arcs, polyline segments | **On** | Highest |
-| **Intersection** | Points where two objects **genuinely meet in 3D** — their paths cross in plan *and* their elevations agree there | **On** | Highest |
+| **Intersection** | Points where two objects **genuinely meet in 3D** — their paths cross in plan *and* their elevations agree there. Curves count where they are drawn: a polyline bulge along its arc, an elliptical arc only over its own part | **On** | Highest |
 | **Center** | The centre of a circle or ellipse | **On** | High |
 | **Survey point** | The marker position of a survey point | **On** | High |
 | **Midpoint** | The middle of a line or polyline segment | **On** | Medium |

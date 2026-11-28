@@ -316,3 +316,195 @@ TEST_CASE("Snap: a flat elliptical arc offers midpoints only along the part it i
   CHECK(Snap(st, 2.8, 1.4, SnapKind::Midpoint).valid);         // on the drawn quarter
   CHECK_FALSE(Snap(st, -2.8, -1.4, SnapKind::Midpoint).valid);  // the undrawn three quarters
 }
+
+// --- Hit distance (issue #1700 phase 5b): the nearest object a click picks ------------------------
+
+namespace {
+
+SelectedEntity::Type PickedType(AppCommandState& st, double x, double y, int* index = nullptr) {
+  SelectedEntity e{};
+  float d2 = 0.f;
+  if (!PickClosestCadEntity(st, x, y, kTol, &e, &d2))
+    return static_cast<SelectedEntity::Type>(255);
+  if (index)
+    *index = e.index;
+  return e.type;
+}
+
+constexpr auto kNone = static_cast<SelectedEntity::Type>(255);
+
+}  // namespace
+
+TEST_CASE("Pick: each kind is hit near its drawn path and missed away from it", "[snap][pick][issue1700]") {
+  AppCommandState st;
+  AddLine(st);                                                             // (10,12)-(20,12)
+  st.drawing.pushCircle(CadCircleRecord{40.0, 12.0, 0.0, 2.0});            // rim at x 42
+  st.drawing.userCircleAttrs.push_back(EntityAttributes{});
+  CadArc a;
+  a.cx = 60.0;
+  a.cy = 12.0;
+  a.r = 2.0;
+  a.sweepRad = static_cast<float>(0.5 * kPi);  // the quarter from (62,12) to (60,14)
+  st.drawing.userArcs.push_back(a);
+  st.drawing.userArcAttrs.push_back(EntityAttributes{});
+  st.drawing.cadPoints.push_back(CadPoint{80.0, 12.0, 0.0});
+  st.drawing.cadPointAttrs.push_back(EntityAttributes{});
+  AddMultileader(st);  // path (16,12)-(19,14), label box x 19.4..21
+  AddBlockRef(st);     // insertion (16,12,3), segment to (20,14)
+
+  using T = SelectedEntity::Type;
+  CHECK(PickedType(st, 12.0, 12.2) == T::LineSeg);
+  CHECK(PickedType(st, 42.2, 12.0) == T::Circle);
+  CHECK(PickedType(st, 40.0, 12.0) == kNone);  // the circle's middle is not on it
+  CHECK(PickedType(st, 61.414, 13.414) == T::Arc);
+  CHECK(PickedType(st, 58.0, 12.0) == kNone);  // the rest of the arc's circle
+  CHECK(PickedType(st, 80.1, 12.1) == T::Point);
+  CHECK(PickedType(st, 20.5, 14.0) == T::Multileader);  // inside the label box
+  CHECK(PickedType(st, 21.0, 15.5) == kNone);
+
+  SECTION("isolation hides an object from the pick") {
+    st.drawing.userCircleAttrs[0].id = 51;
+    st.hiddenEntityIds = {51};
+    CHECK(PickedType(st, 42.2, 12.0) == kNone);
+  }
+}
+
+TEST_CASE("Pick: a bulged polyline is hit on its arc, not its chord", "[snap][pick][issue1700]") {
+  AppCommandState st;
+  st.drawing.userPolylineOffsets = {0, 2};
+  st.drawing.pushVertex(CadPolyVertex{0.0, 0.0, 0.0});
+  st.drawing.pushVertex(CadPolyVertex{4.0, 0.0, 0.0});
+  st.drawing.userPolylineVertsBulge = {1.f, 0.f};  // a semicircle of radius 2 about (2, 0), below
+  st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+  st.drawing.userPolylineClosed = {0};
+  st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
+  CHECK(PickedType(st, 2.0, -2.1) == SelectedEntity::Type::Polyline);
+  CHECK(PickedType(st, 2.0, 0.0) == kNone);
+}
+
+// --- Intersection snaps (issue #1700 phase 5b) -------------------------------------------------
+
+TEST_CASE("Snap: Intersection uses each kind's exact path and skips hidden objects", "[snap][issue1700]") {
+  AppCommandState st;
+  st.drawing.pushLine(CadLineRecord{-5.0, -2.0, 0.0, 5.0, -2.0, 0.0});  // y = -2 across everything below
+  st.drawing.userLineAttrs.push_back(EntityAttributes{});
+
+  SECTION("a polyline bulge meets the line on its arc, not on its chord") {
+    st.drawing.userPolylineOffsets = {0, 2};
+    st.drawing.pushVertex(CadPolyVertex{-3.0, 0.0, 0.0});
+    st.drawing.pushVertex(CadPolyVertex{3.0, 0.0, 0.0});
+    st.drawing.userPolylineVertsBulge = {1.f, 0.f};  // radius 3 about the origin, swinging below
+    st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+    st.drawing.userPolylineClosed = {0};
+    st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
+    const double x = std::sqrt(9.0 - 4.0);  // where y = -2 meets the radius-3 circle
+    CheckHit(Snap(st, x + 0.1, -2.1, SnapKind::Intersection), SnapKind::Intersection, x, -2.0, 0.0);
+  }
+  SECTION("an elliptical arc meets the line only where it is drawn") {
+    CadEllipse el;
+    el.majVx = 4.f;
+    el.ratio = 0.75f;  // minor 3: crosses y = -2 at x = +/-4*sqrt(1 - 4/9)
+    el.startRad = 0.f;
+    el.sweepRad = static_cast<float>(kPi);  // the upper half only, so it never reaches y = -2
+    st.drawing.userEllipses.push_back(el);
+    st.drawing.userEllAttrs.push_back(EntityAttributes{});
+    const double x = 4.0 * std::sqrt(1.0 - 4.0 / 9.0);
+    CHECK_FALSE(Snap(st, x, -2.0, SnapKind::Intersection).valid);
+  }
+  SECTION("an isolated-out object takes no part") {
+    st.drawing.pushLine(CadLineRecord{0.0, -5.0, 0.0, 0.0, 5.0, 0.0});
+    st.drawing.userLineAttrs.push_back(EntityAttributes{});
+    CheckHit(Snap(st, 0.1, -2.1, SnapKind::Intersection), SnapKind::Intersection, 0.0, -2.0, 0.0);
+    st.drawing.userLineAttrs[1].id = 61;
+    st.hiddenEntityIds = {61};
+    CHECK_FALSE(Snap(st, 0.1, -2.1, SnapKind::Intersection).valid);
+  }
+}
+
+TEST_CASE("Pick: ellipses, splines, tables and Position Markers", "[snap][pick][issue1700]") {
+  AppCommandState st;
+  using T = SelectedEntity::Type;
+  SECTION("an ellipse on its curve") {
+    CadEllipse el;
+    el.majVx = 4.f;
+    el.ratio = 0.5f;
+    st.drawing.userEllipses.push_back(el);
+    st.drawing.userEllAttrs.push_back(EntityAttributes{});
+    CHECK(PickedType(st, 0.0, 2.1) == T::Ellipse);
+    CHECK(PickedType(st, 0.0, 0.0) == kNone);
+  }
+  SECTION("a spline on its curve") {
+    CadSpline sp;
+    sp.degree = 1;
+    sp.ctrl = {{10.0, 12.0, 3.0}, {20.0, 14.0, 4.0}};
+    sp.knots = {0.0, 0.0, 1.0, 1.0};
+    st.drawing.cadSplines.push_back(sp);
+    st.drawing.cadSplineAttrs.push_back(EntityAttributes{});
+    CHECK(PickedType(st, 15.0, 13.1) == T::Spline);
+    CHECK(PickedType(st, 15.0, 15.0) == kNone);
+  }
+  SECTION("a table anywhere inside it") {
+    CadTable t;
+    t.insX = 16.f;
+    t.insY = 12.f;
+    t.width = 4.f;
+    t.height = 2.f;
+    t.cols = 2;
+    t.cells = {"A", "B"};
+    st.drawing.cadTables.push_back(t);
+    st.drawing.cadTableAttrs.push_back(EntityAttributes{});
+    CHECK(PickedType(st, 18.0, 11.0) == T::Table);  // the body runs down from the insertion
+    CHECK(PickedType(st, 25.0, 11.0) == kNone);
+  }
+  SECTION("a Position Marker inside its circle") {
+    CadPositionMarker pm;
+    pm.x = 5.0;
+    pm.y = 6.0;
+    st.drawing.cadPositionMarkers.push_back(pm);
+    st.drawing.cadPositionMarkerAttrs.push_back(EntityAttributes{});
+    CHECK(PickedType(st, 5.0, 6.0) == T::PositionMarker);
+    CHECK(PickedType(st, 5.0 + PositionMarkerRadiusWorld(st) + 2.0, 6.0) == kNone);
+  }
+}
+
+TEST_CASE("Pick: an orbited click measures from the cursor ray", "[snap][pick][issue1700]") {
+  AppCommandState st;
+  st.drawing.pushLine(CadLineRecord{0.0, 0.0, 50.0, 10.0, 0.0, 50.0});
+  st.drawing.userLineAttrs.push_back(EntityAttributes{});
+  ray3d::Ray ray;
+  ray.origin = {5.0, -10.0, 60.0};
+  ray.dir = ray3d::Normalize(ray3d::Vec3{0.0, 10.0, -10.0});  // through (5, 0, 50)
+  const ray3d::Vec3 onPlane = ray.at(-ray.origin.z / ray.dir.z);
+  SelectedEntity e{};
+  float d2 = 0.f;
+  REQUIRE(PickClosestCadEntity(st, onPlane.x, onPlane.y, kTol, &e, &d2, &ray));
+  CHECK(e.type == SelectedEntity::Type::LineSeg);
+  CHECK(d2 == Approx(0.0).margin(1e-9));
+  CHECK_FALSE(PickClosestCadEntity(st, onPlane.x, onPlane.y, kTol, &e, &d2));  // in plan it is 50 away
+}
+
+TEST_CASE("Pick: two equally near objects resolve in the order they always did", "[snap][pick][issue1700]") {
+  AppCommandState st;
+  st.drawing.userPolylineOffsets = {0, 2};
+  st.drawing.pushVertex(CadPolyVertex{0.0, 0.0, 0.0});
+  st.drawing.pushVertex(CadPolyVertex{4.0, 0.0, 0.0});
+  st.drawing.userPolylineVertsBulge = {0.f, 0.f};
+  st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+  st.drawing.userPolylineClosed = {0};
+  st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
+  st.drawing.cadPoints.push_back(CadPoint{0.0, 0.0, 0.0});  // on the polyline's first vertex
+  st.drawing.cadPointAttrs.push_back(EntityAttributes{});
+  CHECK(PickedType(st, 0.0, 0.1) == SelectedEntity::Type::Point);
+}
+
+TEST_CASE("Snap: the object being dragged still meets others at an intersection", "[snap][issue1700]") {
+  AppCommandState st;
+  st.drawing.pushLine(CadLineRecord{-5.0, 0.0, 0.0, 5.0, 0.0, 0.0});
+  st.drawing.pushLine(CadLineRecord{0.0, -5.0, 0.0, 0.0, 5.0, 0.0});
+  st.drawing.userLineAttrs.resize(2);
+  CadSnap::SnapExclude ex;
+  ex.valid = true;
+  ex.type = SelectedEntity::Type::LineSeg;
+  ex.index = 1;
+  CheckHit(Snap(st, 0.1, 0.1, SnapKind::Intersection, ex), SnapKind::Intersection, 0.0, 0.0, 0.0);
+}

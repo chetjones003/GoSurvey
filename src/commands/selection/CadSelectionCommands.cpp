@@ -7,6 +7,7 @@
 #include <GoSurvey/Terrain/tinbuild.hpp>
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include <algorithm>
+#include <initializer_list>
 #include <array>
 #include <cassert>
 #include <cctype>
@@ -1620,148 +1621,34 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float
     }
   };
 
-  if (st.drawing.lineStoreWellFormed()) {
-    for (size_t i = 0; i < st.drawing.lineCount(); ++i) {
-      const CadLineRecord ln = st.drawing.line(i);
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::LineSeg;
-      e.index = static_cast<int>(i);
-      const double d2 = d2Segment(ln.x0, ln.y0, ln.z0, ln.x1, ln.y1, ln.z1);
-      consider(e, d2);
-    }
-  }
-  if (st.drawing.circleStoreWellFormed()) {
-    for (size_t ci = 0; ci < st.drawing.circleCount(); ++ci) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Circle;
-      e.index = static_cast<int>(ci);
-      const CadCircleRecord cr = st.drawing.circle(ci);
-      const double cx = cr.cx;
-      const double cy = cr.cy;
-      const double cz = cr.cz;
-      const double r = cr.r;
-      if (!useRay) {
-        // Plan view keeps the exact analytic distance-to-circumference — unchanged.
-        const double d = std::hypot(wx - cx, wy - cy);
-        const double dr = d - r;
-        consider(e, dr * dr);
-      } else {
-        // Orbited: sample the circumference on the circle's own plane. A tilted circle
-        // (userCircleNormals) was being sampled as if it lay flat in world XY regardless — the
-        // sample ring landed nowhere near the circle actually on screen, so a cursor visibly over
-        // a tilted circle in a 3D view never hit it (GUI pass, issue #486 follow-up).
-        double bestD2 = 1e300;
-        constexpr int n = 48;
-        constexpr double twopi = 6.28318530717958647692;
-        const size_t nIdx = ci * 3;
-        float nx = 0.f, ny = 0.f, nz = 1.f;
-        if (nIdx + 2 < st.drawing.userCircleNormals.size()) {
-          nx = st.drawing.userCircleNormals[nIdx];
-          ny = st.drawing.userCircleNormals[nIdx + 1];
-          nz = st.drawing.userCircleNormals[nIdx + 2];
-        }
-        ucs::Ucs plane;
-        const bool tilted = !IsFlatNormal(nx, ny, nz) &&
-                            ucs::FromNormal({cx, cy, cz}, {static_cast<double>(nx), static_cast<double>(ny),
-                                                            static_cast<double>(nz)}, &plane);
-        for (int i = 0; i < n; ++i) {
-          const double ang = twopi * static_cast<double>(i) / static_cast<double>(n);
-          if (tilted) {
-            const ucs::Vec3 p = ucs::PointOnPlaneCircle(plane, r, ang);
-            bestD2 = std::min(bestD2, d2Point(p.x, p.y, p.z));
-          } else {
-            bestD2 = std::min(bestD2, d2Point(cx + r * std::cos(ang), cy + r * std::sin(ang), cz));
-          }
-        }
-        consider(e, bestD2);
+  // Every Document kind is measured by its per-kind hit distance (ADR-0011, issue #1700 phase 5b):
+  // in plan from the cursor point, orbited from the cursor ray. Solids are gated one level earlier
+  // by `SolidVisible`, which carries the layer rule the renderer applies to them. Annotations,
+  // hatches and meshes are picked by their own tests, pipe runs by their solid under the cursor.
+  //
+  // The kinds are visited in the order this function always used, other systems' kinds in between:
+  // `consider` keeps the first of two equally near objects, so the order decides a tie.
+  namespace doc = GoSurvey::Document;
+  doc::EntityHitProbe probe;
+  probe.wx = wx;
+  probe.wy = wy;
+  probe.ray = useRay ? pickRay : nullptr;
+  probe.tolWorld = tolWorld;
+  const doc::EntityBoundsContext hitCtx = CadEntityBoundsContext(st);
+  const auto pickKinds = [&](std::initializer_list<EntityKind> kinds) {
+    for (EntityKind kind : kinds) {
+      const size_t n = doc::EntityCountForKind(st.drawing, kind);
+      for (size_t i = 0; i < n; ++i) {
+        if (kind == EntityKind::Solid && !SolidVisible(st, i))
+          continue;
+        SelectedEntity e{};
+        e.type = SelectionTypeForEntityKind(kind);
+        e.index = static_cast<int>(i);
+        consider(e, doc::EntityHitDistSq(st.drawing, EntityRef{kind, static_cast<int>(i)}, probe, hitCtx));
       }
     }
-  }
-  for (size_t ai = 0; ai < st.drawing.userArcs.size(); ++ai) {
-    const CadArc& a = st.drawing.userArcs[ai];
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::Arc;
-    e.index = static_cast<int>(ai);
-    double bestD2 = 1e300;
-    if (!useRay && IsFlatNormal(a.nx, a.ny, a.nz)) {
-      // Exact distance to the arc (REQ-316): a hover/pick aperture is the same on a curve as a line.
-      BulgeArcSpan span;
-      span.valid = true;
-      span.cx = a.cx;
-      span.cy = a.cy;
-      span.radius = a.r;
-      span.startAngle = a.startRad;
-      span.sweep = a.sweepRad;
-      bestD2 = PointArcDistanceSq(wx, wy, span);
-    } else {
-      // Orbited: same tilted-plane fix as the circle branch above — a tilted arc (a.nx/ny/nz) was
-      // being sampled flat in world XY, missing it entirely under an orbited view.
-      ucs::Ucs plane;
-      const bool tilted =
-          !IsFlatNormal(a.nx, a.ny, a.nz) &&
-          ucs::FromNormal({a.cx, a.cy, a.z},
-                          {static_cast<double>(a.nx), static_cast<double>(a.ny), static_cast<double>(a.nz)}, &plane);
-      constexpr int n = 36;
-      for (int i = 0; i <= n; ++i) {
-        const double u = static_cast<double>(i) / static_cast<double>(n);
-        const double ang = static_cast<double>(a.startRad) + static_cast<double>(a.sweepRad) * u;
-        if (tilted) {
-          const ucs::Vec3 p = ucs::PointOnPlaneCircle(plane, a.r, ang);
-          bestD2 = std::min(bestD2, d2Point(p.x, p.y, p.z));
-        } else {
-          const double x = static_cast<double>(a.cx) + static_cast<double>(a.r) * std::cos(ang);
-          const double y = static_cast<double>(a.cy) + static_cast<double>(a.r) * std::sin(ang);
-          bestD2 = std::min(bestD2, d2Point(x, y, static_cast<double>(a.z)));
-        }
-      }
-    }
-    consider(e, bestD2);
-  }
-  for (size_t ei = 0; ei < st.drawing.userEllipses.size(); ++ei) {
-    const CadEllipse& el = st.drawing.userEllipses[ei];
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::Ellipse;
-    e.index = static_cast<int>(ei);
-    const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-    double bestD2 = 1e300;
-    if (ma >= 1e-8) {
-      // Through the ellipse's own plane, over the span it actually draws — the same two facts the
-      // arc branch above honours, and the same ones the renderer and the snapper read. The points
-      // come from `EllipseWorldPointAt` so a fourth copy of the arithmetic cannot drift out of step.
-      //
-      // Measured against the CHORDS between the samples, not the samples themselves. Point sampling
-      // reads a click that lands squarely on the curve but between two samples as up to half a
-      // sample-step away — 0.8 world units on the 30-radius section oval — which at a tight pick
-      // aperture is a miss on the very curve you are pointing at. This is the same segment metric
-      // the polyline branch below uses, and it makes the answer independent of the sample count.
-      constexpr int n = 36;
-      ray3d::Vec3 prev = EllipseWorldPointAt(el, EllipseSpanAngleAt(el, 0.0));
-      for (int i = 1; i <= n; ++i) {
-        const double u = static_cast<double>(i) / static_cast<double>(n);
-        const ray3d::Vec3 p = EllipseWorldPointAt(el, EllipseSpanAngleAt(el, u));
-        bestD2 = std::min(bestD2, d2Segment(prev.x, prev.y, prev.z, p.x, p.y, p.z));
-        prev = p;
-      }
-    }
-    consider(e, bestD2);
-  }
-  // REQ-443: a spline is measured against the CHORDS of its tessellation, the metric the ellipse uses,
-  // so a click that lands squarely on the curve between two samples still hits it.
-  {
-    std::vector<ray3d::Vec3> sp;
-    for (size_t si = 0; si < st.drawing.cadSplines.size(); ++si) {
-      spline::Tessellate(st.drawing.cadSplines[si], kSplineSampleTolerance, &sp);
-      if (sp.size() < 2)
-        continue;
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Spline;
-      e.index = static_cast<int>(si);
-      double bestD2 = 1e300;
-      for (size_t i = 1; i < sp.size(); ++i)
-        bestD2 = std::min(bestD2, d2Segment(sp[i - 1].x, sp[i - 1].y, sp[i - 1].z, sp[i].x, sp[i].y, sp[i].z));
-      consider(e, bestD2);
-    }
-  }
+  };
+  pickKinds({EntityKind::Line, EntityKind::Circle, EntityKind::Arc, EntityKind::Ellipse, EntityKind::Spline});
   // REQ-480: an alignment is measured against the chords of its display sampling, the metric the spline uses.
   for (size_t ai = 0; ai < st.drawing.alignments.size(); ++ai) {
     if (st.drawing.alignments[ai].Empty())
@@ -1777,90 +1664,7 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float
       bestD2 = std::min(bestD2, d2Segment(ap[i - 1].x, ap[i - 1].y, 0.0, ap[i].x, ap[i].y, 0.0));
     consider(e, bestD2);
   }
-  for (size_t pi = 0; pi < st.drawing.cadPoints.size(); ++pi) {
-    const CadPoint& p = st.drawing.cadPoints[pi];
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::Point;
-    e.index = static_cast<int>(pi);
-    consider(e, d2Segment(p.x, p.y, p.z, p.x, p.y, p.z));
-  }
-  const int nPoly =
-      static_cast<int>(st.drawing.userPolylineOffsets.size() > 0 ? st.drawing.userPolylineOffsets.size() - 1 : 0);
-  for (int pi = 0; pi < nPoly; ++pi) {
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::Polyline;
-    e.index = pi;
-    double bestD2 = 1e300;
-    // REQ-316 / ADR-047: a curved segment is hit-tested against the ARC it draws, not its chord —
-    // so a click or hover on the bulge registers. Arc samples reuse the ARC entity's own metric.
-    auto polySegD2 = [&](int va, int vb) -> double {
-      const size_t A = static_cast<size_t>(va), B = static_cast<size_t>(vb);
-      const float bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
-                              ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] : 0.f;
-      auto chordD2 = [&]() {
-        return d2Segment(st.drawing.vertex(A).x, st.drawing.vertex(A).y, st.drawing.vertex(A).z,
-                         st.drawing.vertex(B).x, st.drawing.vertex(B).y, st.drawing.vertex(B).z);
-      };
-      if (bulge == 0.f)
-        return chordD2();
-      float nx = 0.f, ny = 0.f, nz = 1.f;
-      if (static_cast<size_t>(va) * 3 + 2 < st.drawing.userPolylineVertsNormal.size()) {
-        nx = st.drawing.userPolylineVertsNormal[static_cast<size_t>(va) * 3];
-        ny = st.drawing.userPolylineVertsNormal[static_cast<size_t>(va) * 3 + 1];
-        nz = st.drawing.userPolylineVertsNormal[static_cast<size_t>(va) * 3 + 2];
-      }
-      if (IsFlatNormal(nx, ny, nz)) {
-        const BulgeArcSpan arc = BulgeArc(st.drawing.vertex(A).x, st.drawing.vertex(A).y,
-                                          st.drawing.vertex(B).x, st.drawing.vertex(B).y,
-                                          static_cast<double>(bulge));
-        if (!arc.valid)
-          return chordD2();
-        if (!useRay)
-          return PointArcDistanceSq(wx, wy, arc);  // exact — the aperture means the same on a curve as a line
-        double d2 = 1e300;
-        constexpr int ns = 24;
-        const double za = static_cast<double>(st.drawing.vertex(A).z);
-        for (int s = 0; s <= ns; ++s) {
-          const double u = arc.startAngle + arc.sweep * (static_cast<double>(s) / ns);
-          d2 = std::min(d2, d2Point(arc.cx + arc.radius * std::cos(u), arc.cy + arc.radius * std::sin(u), za));
-        }
-        return d2;
-      }
-      // REQ-325 / ADR-053: a tilted segment's bulge is solved in ITS OWN plane's 2D coordinates —
-      // same technique as the tilted render branch above — then sampled back to world 3D, so both
-      // the plan-view flattened metric (d2Point with no ray) and the true ray-to-curve metric (with
-      // one) see the real tilted shape rather than a flat approximation.
-      const ray3d::Vec3 p0{st.drawing.vertex(A).x, st.drawing.vertex(A).y, st.drawing.vertex(A).z};
-      const ray3d::Vec3 p1{st.drawing.vertex(B).x, st.drawing.vertex(B).y, st.drawing.vertex(B).z};
-      ucs::Ucs plane{};
-      if (!ucs::FromNormal(p0, ray3d::Vec3{static_cast<double>(nx), static_cast<double>(ny),
-                                           static_cast<double>(nz)},
-                           &plane))
-        return chordD2();
-      const ucs::Point2D p1Local = ucs::WorldToPlane(plane, p1);
-      const BulgeArcSpan arc = BulgeArc(0.0, 0.0, p1Local.x, p1Local.y, static_cast<double>(bulge));
-      if (!arc.valid)
-        return chordD2();
-      double d2 = 1e300;
-      constexpr int ns = 24;
-      for (int s = 0; s <= ns; ++s) {
-        const double u = arc.startAngle + arc.sweep * (static_cast<double>(s) / ns);
-        const ray3d::Vec3 wp = ucs::PlaneToWorld(
-            plane, ucs::Point2D{arc.cx + arc.radius * std::cos(u), arc.cy + arc.radius * std::sin(u)});
-        d2 = std::min(d2, d2Point(wp.x, wp.y, wp.z));
-      }
-      return d2;
-    };
-    for (int vi = v0; vi + 1 < v1; ++vi)
-      bestD2 = std::min(bestD2, polySegD2(vi, vi + 1));
-    if (closed && v1 - v0 >= 2)
-      bestD2 = std::min(bestD2, polySegD2(v1 - 1, v0));
-    consider(e, bestD2);
-  }
+  pickKinds({EntityKind::Point, EntityKind::Polyline});
 
   // Feature lines (REQ-087) — identical segment walk, through the same `consider` funnel, which is
   // what makes a feature line compete with every other entity on distance rather than being picked
@@ -1938,42 +1742,7 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float
     consider(e, bestD2);
   }
 
-  // B-rep solids (REQ-313 / ADR-045) — a click near any EDGE selects the whole solid, which is the
-  // same "click a visible component, get the object" rule surfaces use above.
-  //
-  // Edges and not triangles, deliberately. A solid's edges are what is drawn in every visual style,
-  // so picking them is picking what the user can actually see — and in 2D Wireframe, the default,
-  // the edges are the ONLY thing on screen. Picking against the tessellation instead would make a
-  // solid clickable across its whole silhouette in Shaded and nowhere at all in wireframe.
-  //
-  // Layer and isolation are filtered here rather than in `consider`, for the reason the surface loop
-  // above gives: `SolidVisible` carries the layer rule the renderer applies, which `consider` does
-  // not know about.
-  for (size_t soi = 0; soi < st.drawing.cadSolids.size(); ++soi) {
-    if (!SolidVisible(st, soi))
-      continue;
-    const CadSolidPtr& sp = st.drawing.cadSolids[soi];
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::Solid;
-    e.index = static_cast<int>(soi);
-    double bestD2 = 1e300;
-    for (const brep::Edge& ed : sp->edges) {
-      // A line is one segment; an arc is walked in a fixed number of chords. Fixed and not
-      // tolerance-derived because this runs on hover: a solid's edge count is tens, not the 600k a
-      // surface can reach, so the cost is nowhere near the frame budget and a constant keeps the
-      // pick distance stable as the user zooms (REQ-100).
-      const int steps = ed.kind == brep::CurveKind::Arc ? 24 : 1;
-      ray3d::Vec3 prev = brep::EdgePointAt(*sp, ed, 0.0);
-      for (int i = 1; i <= steps; ++i) {
-        const ray3d::Vec3 next = brep::EdgePointAt(*sp, ed, static_cast<double>(i) / steps);
-        bestD2 = std::min(bestD2, d2Segment(static_cast<float>(prev.x), static_cast<float>(prev.y),
-                                            static_cast<float>(prev.z), static_cast<float>(next.x),
-                                            static_cast<float>(next.y), static_cast<float>(next.z)));
-        prev = next;
-      }
-    }
-    consider(e, bestD2);
-  }
+  pickKinds({EntityKind::Solid});
 
   // Point clouds (REQ-171 part 14) — walk the bounded PREVIEW sample only (`pc->pointsXyz`, capped
   // at `kPointCloudPreviewCap`), never the full out-of-core `.gscloud` cache. Hover runs this every
@@ -2009,87 +1778,7 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float
     consider(e, bestD2);
   }
 
-  for (size_t ti = 0; ti < st.drawing.cadTables.size(); ++ti) {
-    const CadTable& t = st.drawing.cadTables[ti];
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::Table;
-    e.index = static_cast<int>(ti);
-    float lx = 0.f, ly = 0.f;
-    CadTableWorldToLocal(t, static_cast<float>(wx), static_cast<float>(wy), &lx, &ly);
-    const float tw = std::max(t.width, 1.e-3f);
-    const float th = std::max(t.height, 1.e-3f);
-    double td2 = 1e300;
-    if (lx >= 0.f && lx <= tw && ly >= 0.f && ly <= th) {
-      td2 = 0.0;
-    } else {
-      for (int i = 0; i < 4; ++i) {
-        float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
-        CadTableWorldCorner(t, i, &ax, &ay);
-        CadTableWorldCorner(t, (i + 1) % 4, &bx, &by);
-        td2 = std::min(td2, d2Segment(ax, ay, t.insZ, bx, by, t.insZ));
-      }
-    }
-    consider(e, td2);
-  }
-
-  // Position Markers (REQ-359): the circle or the label box picks the one object. Plan-view test,
-  // like the table above (the marker is flat on its elevation).
-  for (size_t mi = 0; mi < st.drawing.cadPositionMarkers.size(); ++mi) {
-    double md2 = 0.0;
-    if (!CadPositionMarkerHit(st, mi, wx, wy, tolWorld, &md2))
-      continue;
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::PositionMarker;
-    e.index = static_cast<int>(mi);
-    consider(e, md2);
-  }
-
-  for (size_t li = 0; li < st.drawing.cadMultileaders.size(); ++li) {
-    double ld2 = 0.0;
-    if (!CadMultileaderHit(st.drawing.cadMultileaders[li], wx, wy, tolWorld, &ld2))
-      continue;
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::Multileader;
-    e.index = static_cast<int>(li);
-    consider(e, ld2);
-  }
-
-  for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
-    SelectedEntity e{};
-    e.type = SelectedEntity::Type::BlockRef;
-    e.index = static_cast<int>(bi);
-    std::vector<CadBlockWorldSeg> segs;
-    EntityAttributes dummy{};
-    if (static_cast<size_t>(bi) < st.drawing.cadBlockRefAttrs.size())
-      dummy = st.drawing.cadBlockRefAttrs[bi];
-    CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi], dummy, &segs);
-    double bd2 = d2Segment(st.drawing.cadBlockRefs[bi].xf.x, st.drawing.cadBlockRefs[bi].xf.y, st.drawing.cadBlockRefs[bi].xf.z,
-                           st.drawing.cadBlockRefs[bi].xf.x, st.drawing.cadBlockRefs[bi].xf.y, st.drawing.cadBlockRefs[bi].xf.z);
-    for (const CadBlockWorldSeg& s : segs)
-      bd2 = std::min(bd2, d2Segment(s.x0, s.y0, s.z0, s.x1, s.y1, s.z1));
-    // A fitting block whose content is entirely a 3D solid (a piping part, not a 2D symbol) had NO
-    // line segments to test above, so `bd2` fell back to the single insertion-origin point and the
-    // block was effectively unclickable across its whole visible body (issue #496 follow-up). Walk
-    // its solids' edges the same way the standalone-CadSolid loop above does.
-    std::vector<CadBlockWorldSolid> blockSolids;
-    CadBlockCollectWorldSolids(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi], dummy, &blockSolids);
-    for (const CadBlockWorldSolid& ws : blockSolids) {
-      if (!ws.solid)
-        continue;
-      for (const brep::Edge& ed : ws.solid->edges) {
-        const int steps = ed.kind == brep::CurveKind::Arc ? 24 : 1;
-        ray3d::Vec3 prev = brep::EdgePointAt(*ws.solid, ed, 0.0);
-        for (int i = 1; i <= steps; ++i) {
-          const ray3d::Vec3 next = brep::EdgePointAt(*ws.solid, ed, static_cast<double>(i) / steps);
-          bd2 = std::min(bd2, d2Segment(static_cast<float>(prev.x), static_cast<float>(prev.y),
-                                        static_cast<float>(prev.z), static_cast<float>(next.x),
-                                        static_cast<float>(next.y), static_cast<float>(next.z)));
-          prev = next;
-        }
-      }
-    }
-    consider(e, bd2);
-  }
+  pickKinds({EntityKind::Table, EntityKind::PositionMarker, EntityKind::Multileader, EntityKind::BlockRef});
 
   if (!any)
     return false;
