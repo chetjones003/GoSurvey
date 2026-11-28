@@ -3,7 +3,8 @@
 #include <cmath>
 #include <cstddef>
 
-#include "CadEntities.hpp"
+// CadFilledRegion comes in through cadblock.hpp, as for the rest of Document (ADR-0010).
+#include <GoSurvey/Document/cadblock.hpp>
 
 // Pure geometry helpers for filled regions (solid hatches), dependency-free so the command layer
 // (CadCommands.cpp) and the unit tests can both use them without linking the GUI (REQ-042, ADR-016).

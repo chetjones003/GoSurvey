@@ -1,7 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
@@ -268,14 +268,13 @@ namespace {
 ///        (world XY tested against a world rect). When the camera is orbited the caller supplies a
 ///        projection so vertices are tested in SCREEN space, where the drag rectangle actually is
 ///        (REQ-058). Per-vertex projection keeps the polyline test exact rather than conservative.
-/// Takes the three arrays explicitly so FEATURE LINES box-select through the identical test
-/// (REQ-087): same CSR shape, so a separate copy could only drift.
+/// FEATURE LINES box-select through this (REQ-087); a polyline is tested by its Document select
+/// shape (issue #1700 phase 5c), whose straight segments get the same test.
 template <class VT>
 bool ChainHitsRect(const std::vector<int>& OFF, const std::vector<VT>& V,
                    const std::vector<uint8_t>& CLOSED, int pi, float mnX, float mxX, float mnY,
                    float mxY, bool windowMode,
-                   const std::function<void(float, float, float, float*, float*)>* toTest,
-                   const std::vector<float>* BULGE = nullptr) {
+                   const std::function<void(float, float, float, float*, float*)>* toTest) {
   if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= OFF.size())
     return false;
   const int v0 = OFF[static_cast<size_t>(pi)];
@@ -304,30 +303,11 @@ bool ChainHitsRect(const std::vector<int>& OFF, const std::vector<VT>& V,
     }
     return true;
   }
-  // REQ-316 / ADR-047: a curved segment is tested against the ARC it draws, tessellated, so a
-  // crossing box over the bulge (and clear of every chord) still selects the polyline.
   auto segHitsRect = [&](int va, int vb) -> bool {
     float x0, y0, x1, y1;
     vert(va, &x0, &y0);
     vert(vb, &x1, &y1);
-    const float bulge = (BULGE && static_cast<size_t>(va) < BULGE->size()) ? (*BULGE)[static_cast<size_t>(va)] : 0.f;
-    const BulgeArcSpan arc = (bulge != 0.f) ? BulgeArc(x0, y0, x1, y1, static_cast<double>(bulge)) : BulgeArcSpan{};
-    if (!arc.valid)
-      return SegIntersectsAABB(x0, y0, x1, y1, mnX, mxX, mnY, mxY);
-    constexpr double kPi = 3.14159265358979323846;
-    const int ns = std::clamp(static_cast<int>(std::ceil(std::fabs(arc.sweep) / (kPi / 24.0))), 2, 96);
-    double px = x0, py = y0;
-    for (int s = 1; s <= ns; ++s) {
-      const double u = arc.startAngle + arc.sweep * (static_cast<double>(s) / ns);
-      const double qx = arc.cx + arc.radius * std::cos(u);
-      const double qy = arc.cy + arc.radius * std::sin(u);
-      if (SegIntersectsAABB(static_cast<float>(px), static_cast<float>(py), static_cast<float>(qx),
-                            static_cast<float>(qy), mnX, mxX, mnY, mxY))
-        return true;
-      px = qx;
-      py = qy;
-    }
-    return false;
+    return SegIntersectsAABB(x0, y0, x1, y1, mnX, mxX, mnY, mxY);
   };
   for (int vi = v0; vi + 1 < v1; ++vi)
     if (segHitsRect(vi, vi + 1))
@@ -356,7 +336,7 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
   // object whose box grazes the rect. Recorded as a limitation rather than hidden — but it is now
   // a limitation of the BOX-SHAPED entities only (annotations, tables, block references, PDF
   // underlays), whose footprint really is a rectangle. Everything the user draws as an outline is
-  // tested against its own geometry: lines endpoint-wise, polylines per vertex and per bulge arc,
+  // tested against its own geometry: lines endpoint-wise, polylines along their drawn path,
   // and circles / arcs / ellipses along the curve itself (2026-09-03 — a curve inside a box is a
   // bad approximation in both directions, and it was selecting circles a fence never touched).
   const bool proj = cam != nullptr && vpW > 0.f && vpH > 0.f;
@@ -445,77 +425,62 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     }
     return windowMode;
   };
-  // Segments across a sweep, matching ChainHitsRect's choice for a polyline bulge (pi/24 steps, so
-  // a full circle is 48). The chord then departs the true curve by r*(1-cos(3.75 deg)) = 0.0021*r,
-  // under a pixel for any circle that fits on screen — small beside the pick aperture, and small in
-  // the direction that matters: it is the tessellation the renderer draws that the user aims at.
-  auto CurveSegmentCount = [](double sweepRad) {
-    constexpr double kPi = 3.14159265358979323846;
-    return std::clamp(static_cast<int>(std::ceil(std::fabs(sweepRad) / (kPi / 24.0))), 8, 96);
-  };
 
   std::vector<SelectedEntity> hits;
   std::vector<int> surveyHits;
-  std::vector<ray3d::Vec3> curvePts;  // reused by the circle / arc / ellipse walks below
-  if (st.drawing.lineStoreWellFormed()) {
-    for (size_t li = 0; li < st.drawing.lineCount(); ++li) {
-      const CadLineRecord ln = st.drawing.line(li);
-      // Endpoint-wise projection keeps the line test EXACT in screen space (each endpoint carries
-      // its own Z, so a sloped line is tested where it actually appears).
-      float x0, y0, x1, y1;
-      SP(static_cast<float>(ln.x0), static_cast<float>(ln.y0), static_cast<float>(ln.z0), &x0, &y0);
-      SP(static_cast<float>(ln.x1), static_cast<float>(ln.y1), static_cast<float>(ln.z1), &x1, &y1);
-      bool hit = false;
-      if (windowMode)
-        hit = PointInsideClosedRect(x0, y0, mnX, mxX, mnY, mxY) &&
-              PointInsideClosedRect(x1, y1, mnX, mxX, mnY, mxY);
-      else
-        hit = SegIntersectsAABB(x0, y0, x1, y1, mnX, mxX, mnY, mxY);
-      if (hit) {
+  std::vector<ray3d::Vec3> curvePts;  // reused by the annotation and alignment walks below
+  // Every Document kind is tested against the shape its per-kind operation gives (ADR-0011, issue
+  // #1700 phase 5c): its drawn path, an exact plan circle, a box, or a point. Visited in the order
+  // this function always used, so the selection keeps its order. Annotations are measured here
+  // (their text needs the frontend's font), and so are the kinds other systems own.
+  namespace doc = GoSurvey::Document;
+  const doc::EntityBoundsContext selCtx = CadEntityBoundsContext(st);
+  doc::EntitySelectShape shape;
+  const auto shapeHitsRect = [&](const doc::EntitySelectShape& sh) -> bool {
+    using Form = doc::EntitySelectShape::Form;
+    switch (sh.form) {
+    case Form::None:
+      return false;
+    case Form::Path:
+      return CurveHitsRect(sh.path);
+    case Form::Point: {
+      float px = 0.f, py = 0.f;
+      SP(static_cast<float>(sh.a.x), static_cast<float>(sh.a.y), static_cast<float>(sh.a.z), &px, &py);
+      return PointInsideClosedRect(px, py, mnX, mxX, mnY, mxY);
+    }
+    case Form::Box: {
+      float bmnX = static_cast<float>(sh.a.x), bmnY = static_cast<float>(sh.a.y);
+      float bmxX = static_cast<float>(sh.b.x), bmxY = static_cast<float>(sh.b.y);
+      SPBox(bmnX, bmnY, bmxX, bmxY, &bmnX, &bmnY, &bmxX, &bmxY);  // screen space when orbited
+      return windowMode ? (bmnX >= mnX && bmxX <= mxX && bmnY >= mnY && bmxY <= mxY)
+                        : !(bmxX < mnX || bmnX > mxX || bmxY < mnY || bmnY > mxY);
+    }
+    case Form::PlanCircle: {
+      const float cx = static_cast<float>(sh.a.x), cy = static_cast<float>(sh.a.y);
+      const float r = static_cast<float>(sh.radius);
+      return windowMode ? CircleFullyInsideRect(cx, cy, r, mnX, mxX, mnY, mxY)
+                        : CircleIntersectsAABB(cx, cy, r, mnX, mxX, mnY, mxY);
+    }
+    }
+    return false;
+  };
+  const auto selectKinds = [&](std::initializer_list<EntityKind> kinds) {
+    for (EntityKind kind : kinds) {
+      const size_t n = doc::EntityCountForKind(st.drawing, kind);
+      for (size_t i = 0; i < n; ++i) {
+        if (kind == EntityKind::Solid && !SolidVisible(st, i))
+          continue;
+        doc::EntitySelectShapeOf(st.drawing, EntityRef{kind, static_cast<int>(i)}, selCtx, proj, &shape);
+        if (!shapeHitsRect(shape))
+          continue;
         SelectedEntity e{};
-        e.type = SelectedEntity::Type::LineSeg;
-        e.index = static_cast<int>(li);
+        e.type = SelectionTypeForEntityKind(kind);
+        e.index = static_cast<int>(i);
         hits.push_back(e);
       }
     }
-  }
-  if (st.drawing.circleStoreWellFormed()) {
-    for (size_t ci = 0; ci < st.drawing.circleCount(); ++ci) {
-      const CadCircleRecord cc = st.drawing.circle(ci);
-      const float cx = static_cast<float>(cc.cx);
-      const float cy = static_cast<float>(cc.cy);
-      const float r = static_cast<float>(cc.r);
-      bool hit = false;
-      if (proj) {
-        // Orbited: a circle projects to an ELLIPSE, so there is no analytic rim test to reach for —
-        // walk the rim in the circle's own plane (REQ-312) and project each vertex. This replaced
-        // the bounding box of the enclosing world square, which is what selected a circle from a
-        // fence that never touched it.
-        float cnx = 0.f;
-        float cny = 0.f;
-        float cnz = 1.f;
-        CircleNormalAt(st.drawing.userCircleNormals, ci, &cnx, &cny, &cnz);
-        constexpr double kTwoPi = 6.28318530717958647692;
-        SampleCurveWorld(curvePts,
-                         CurvePlane(static_cast<double>(cx), static_cast<double>(cy),
-                                    static_cast<double>(cc.cz), static_cast<double>(cnx),
-                                    static_cast<double>(cny), static_cast<double>(cnz)),
-                         static_cast<double>(r), 0.0, kTwoPi, CurveSegmentCount(kTwoPi));
-        hit = CurveHitsRect(curvePts);
-      } else if (windowMode)
-        // Plan view keeps its EXACT analytic tests. A tessellation would be a step backwards where
-        // a closed form is available, and REQ-058 holds the plan path unchanged on purpose.
-        hit = CircleFullyInsideRect(cx, cy, r, mnX, mxX, mnY, mxY);
-      else
-        hit = CircleIntersectsAABB(cx, cy, r, mnX, mxX, mnY, mxY);
-      if (hit) {
-        SelectedEntity e{};
-        e.type = SelectedEntity::Type::Circle;
-        e.index = static_cast<int>(ci);
-        hits.push_back(e);
-      }
-    }
-  }
+  };
+  selectKinds({EntityKind::Line, EntityKind::Circle});
   const size_t nAnn = st.drawing.cadAnnotations.size();
   for (size_t ai = 0; ai < nAnn; ++ai) {
     const auto& annotation = st.drawing.cadAnnotations[ai];
@@ -563,110 +528,8 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       hits.push_back(e);
     }
   }
-  for (size_t ti = 0; ti < st.drawing.cadTables.size(); ++ti) {
-    float tmnX = 0.f, tmnY = 0.f, tmxX = 0.f, tmxY = 0.f;
-    CadTableWorldAabb(st.drawing.cadTables[ti], &tmnX, &tmnY, &tmxX, &tmxY);
-    SPBox(tmnX, tmnY, tmxX, tmxY, &tmnX, &tmnY, &tmxX, &tmxY);
-    bool hit = false;
-    if (windowMode)
-      hit = tmnX >= mnX && tmxX <= mxX && tmnY >= mnY && tmxY <= mxY;
-    else
-      hit = !(tmxX < mnX || tmnX > mxX || tmxY < mnY || tmnY > mxY);
-    if (hit) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Table;
-      e.index = static_cast<int>(ti);
-      hits.push_back(e);
-    }
-  }
-  for (size_t mi = 0; mi < st.drawing.cadPositionMarkers.size(); ++mi) {  // REQ-359: marker + label
-    float mmnX = 0.f, mmnY = 0.f, mmxX = 0.f, mmxY = 0.f;
-    CadPositionMarkerLocalBox(st, mi, &mmnX, &mmnY, &mmxX, &mmxY);
-    SPBox(mmnX, mmnY, mmxX, mmxY, &mmnX, &mmnY, &mmxX, &mmxY);
-    bool hit = false;
-    if (windowMode)
-      hit = mmnX >= mnX && mmxX <= mxX && mmnY >= mnY && mmxY <= mxY;
-    else
-      hit = !(mmxX < mnX || mmnX > mxX || mmxY < mnY || mmnY > mxY);
-    if (hit) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::PositionMarker;
-      e.index = static_cast<int>(mi);
-      hits.push_back(e);
-    }
-  }
-  for (size_t li = 0; li < st.drawing.cadMultileaders.size(); ++li) {  // REQ-367: path + label
-    float lmnX = 0.f, lmnY = 0.f, lmxX = 0.f, lmxY = 0.f;
-    CadMultileaderLocalBox(st.drawing.cadMultileaders[li], &lmnX, &lmnY, &lmxX, &lmxY);
-    SPBox(lmnX, lmnY, lmxX, lmxY, &lmnX, &lmnY, &lmxX, &lmxY);
-    bool hit = false;
-    if (windowMode)
-      hit = lmnX >= mnX && lmxX <= mxX && lmnY >= mnY && lmxY <= mxY;
-    else
-      hit = !(lmxX < mnX || lmnX > mxX || lmxY < mnY || lmnY > mxY);
-    if (hit) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Multileader;
-      e.index = static_cast<int>(li);
-      hits.push_back(e);
-    }
-  }
-  for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
-    float bmnX = 0.f, bmnY = 0.f, bmxX = 0.f, bmxY = 0.f;
-    CadBlockWorldAabb(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi], &bmnX, &bmnY, &bmxX, &bmxY);
-    SPBox(bmnX, bmnY, bmxX, bmxY, &bmnX, &bmnY, &bmxX, &bmxY);
-    bool hit = false;
-    if (windowMode)
-      hit = bmnX >= mnX && bmxX <= mxX && bmnY >= mnY && bmxY <= mxY;
-    else
-      hit = !(bmxX < mnX || bmnX > mxX || bmxY < mnY || bmnY > mxY);
-    if (hit) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::BlockRef;
-      e.index = static_cast<int>(bi);
-      hits.push_back(e);
-    }
-  }
-  for (size_t ai = 0; ai < st.drawing.userArcs.size(); ++ai) {
-    // The arc it draws, in its own plane (REQ-312), in every view. An arc had no analytic fence
-    // test to lose: it was tested against its bounding box in PLAN view as well, and a box round
-    // a semicircle is mostly the empty space under it.
-    const CadArc& a = st.drawing.userArcs[ai];
-    if (!(a.r > 1e-12f))
-      continue;
-    SampleCurveWorld(curvePts, CurvePlane(a), static_cast<double>(a.r), static_cast<double>(a.startRad),
-                     static_cast<double>(a.sweepRad), CurveSegmentCount(static_cast<double>(a.sweepRad)));
-    if (CurveHitsRect(curvePts)) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Arc;
-      e.index = static_cast<int>(ai);
-      hits.push_back(e);
-    }
-  }
-  for (size_t ei = 0; ei < st.drawing.userEllipses.size(); ++ei) {
-    // The ellipse it draws, in every view — same story as the arc above. Its bounding box was the
-    // worst offender of the three: an ellipse fills pi/4 of its box and nothing of its middle.
-    // The count follows the DRAWN span, exactly as the arc's does, so a short elliptical arc is not
-    // sampled more coarsely than the whole oval it was cut from.
-    const CadEllipse& el = st.drawing.userEllipses[ei];
-    SampleEllipseWorld(curvePts, el, CurveSegmentCount(std::fabs(static_cast<double>(el.sweepRad))));
-    if (CurveHitsRect(curvePts)) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Ellipse;
-      e.index = static_cast<int>(ei);
-      hits.push_back(e);
-    }
-  }
-  // REQ-443: a spline is tested as the curve it draws, by the same rule as the arc and ellipse above.
-  for (size_t si = 0; si < st.drawing.cadSplines.size(); ++si) {
-    spline::Tessellate(st.drawing.cadSplines[si], kSplineSampleTolerance, &curvePts);
-    if (CurveHitsRect(curvePts)) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Spline;
-      e.index = static_cast<int>(si);
-      hits.push_back(e);
-    }
-  }
+  selectKinds({EntityKind::Table, EntityKind::PositionMarker, EntityKind::Multileader, EntityKind::BlockRef,
+               EntityKind::Arc, EntityKind::Ellipse, EntityKind::Spline});
   // REQ-480: an alignment is tested as the curve it draws (sampled to a hundredth of a unit), by the same rule as
   // the arc and spline above.
   for (size_t ai = 0; ai < st.drawing.alignments.size(); ++ai) {
@@ -682,33 +545,9 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       hits.push_back(e);
     }
   }
-  for (size_t pi = 0; pi < st.drawing.cadPoints.size(); ++pi) {
-    const CadPoint& p = st.drawing.cadPoints[pi];
-    bool hit = false;
-    if (windowMode)
-      hit = p.x >= mnX && p.x <= mxX && p.y >= mnY && p.y <= mxY;
-    else
-      hit = !(p.x < mnX || p.x > mxX || p.y < mnY || p.y > mxY);
-    if (hit) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Point;
-      e.index = static_cast<int>(pi);
-      hits.push_back(e);
-    }
-  }
-  const int nPoly =
-      static_cast<int>(st.drawing.userPolylineOffsets.size() > 0 ? st.drawing.userPolylineOffsets.size() - 1 : 0);
-  for (int pi = 0; pi < nPoly; ++pi) {
-    if (ChainHitsRect(st.drawing.userPolylineOffsets, st.drawing.userPolylineVerts, st.drawing.userPolylineClosed, pi, mnX, mxX,
-                      mnY, mxY, windowMode, proj ? &projFn : nullptr, &st.drawing.userPolylineVertsBulge)) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Polyline;
-      e.index = pi;
-      hits.push_back(e);
-    }
-  }
-  // Feature lines (REQ-087) — the same test, through the same `hits` list, so a box drag treats them
-  // exactly as it treats polylines. ADR-034 names this and PickClosestCadEntity as the two selection
+  selectKinds({EntityKind::Point, EntityKind::Polyline});
+  // Feature lines (REQ-087) — the same vertex and segment test as a polyline's straight path, through
+  // the same `hits` list. ADR-034 names this and PickClosestCadEntity as the two selection
   // funnels; both now know about feature lines.
   {
     const int nFl =
@@ -759,33 +598,7 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       hits.push_back(e);
     }
   }
-  // B-rep solids (REQ-313): hit-test the ANALYTIC bounding box, the same window/crossing rule every
-  // bbox-tested kind above uses.
-  //
-  // The analytic bounds and not the stored vertices, for the reason the extents walk gives: a sphere
-  // has two stored vertices and a torus four, so a bbox built from points would enclose almost none
-  // of the solid — a window drag right around a sphere would select it, and one around a quarter of
-  // it would too.
-  for (size_t soi = 0; soi < st.drawing.cadSolids.size(); ++soi) {
-    if (!SolidVisible(st, soi))
-      continue;
-    const brep::Bounds bb = brep::ComputeBounds(*st.drawing.cadSolids[soi]);
-    if (!bb.valid)
-      continue;
-    float bmnX = static_cast<float>(bb.mn.x);
-    float bmnY = static_cast<float>(bb.mn.y);
-    float bmxX = static_cast<float>(bb.mx.x);
-    float bmxY = static_cast<float>(bb.mx.y);
-    SPBox(bmnX, bmnY, bmxX, bmxY, &bmnX, &bmnY, &bmxX, &bmxY);  // screen space when orbited
-    const bool hit = windowMode ? (bmnX >= mnX && bmxX <= mxX && bmnY >= mnY && bmxY <= mxY)
-                                : !(bmxX < mnX || bmnX > mxX || bmxY < mnY || bmnY > mxY);
-    if (hit) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::Solid;
-      e.index = static_cast<int>(soi);
-      hits.push_back(e);
-    }
-  }
+  selectKinds({EntityKind::Solid});
 
   // Point clouds (REQ-171 part 14): bbox over the bounded PREVIEW sample only, mirroring the
   // zoom-extents box walk (same reasoning — the full out-of-core cache is not resident memory).
@@ -814,22 +627,7 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     }
   }
 
-  // Filled regions (REQ-042): hit-test the outer-loop bounding box, matching annotations/arcs/PDF — window
-  // requires the bbox fully inside; crossing requires the bbox to intersect the rect.
-  for (size_t fi = 0; fi < st.drawing.cadFilledRegions.size(); ++fi) {
-    float fmnX = 0.f, fmxX = 0.f, fmnY = 0.f, fmxY = 0.f;
-    if (!hatchgeom::OuterBounds(st.drawing.cadFilledRegions[fi], &fmnX, &fmnY, &fmxX, &fmxY))
-      continue;
-    SPBox(fmnX, fmnY, fmxX, fmxY, &fmnX, &fmnY, &fmxX, &fmxY);  // screen space when orbited
-    const bool hit = windowMode ? (fmnX >= mnX && fmxX <= mxX && fmnY >= mnY && fmxY <= mxY)
-                                : !(fmxX < mnX || fmnX > mxX || fmxY < mnY || fmnY > mxY);
-    if (hit) {
-      SelectedEntity e{};
-      e.type = SelectedEntity::Type::FilledRegion;
-      e.index = static_cast<int>(fi);
-      hits.push_back(e);
-    }
-  }
+  selectKinds({EntityKind::FilledRegion});
   if (includeSurveyPoints) {
     for (size_t si = 0; si < st.drawing.surveyPoints.size(); ++si) {
       const SurveyPoint& sp = st.drawing.surveyPoints[si];

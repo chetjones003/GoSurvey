@@ -1,4 +1,4 @@
-// Regression tests for filled-region (solid hatch) geometry helpers (commands/HatchGeom.hpp).
+// Regression tests for filled-region (solid hatch) geometry helpers (GoSurvey/Document/HatchGeom.hpp).
 // These back REQ-042: clicking inside a hatch selects it (point-in-polygon, holes excluded),
 // box-select uses the outer bounds, and MOVE translates every loop vertex. Pure compute — no
 // UI/GL, so they run in the GoSurveyTests target without linking the command layer (ADR-002/016).
@@ -8,7 +8,7 @@
 
 #include <vector>
 
-#include "commands/HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Geometry/HatchBoundary.hpp>
 #include "commands/HatchPat.hpp"
 #include "commands/HatchPattern.hpp"
