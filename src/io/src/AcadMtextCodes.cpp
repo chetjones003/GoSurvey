@@ -138,10 +138,21 @@ std::string AcadMtextToRichWire(const std::string& in) {
         case 'O': case 'o': case 'K': case 'k': i += 2; continue;  // overline/strike — unsupported
         case 'U':  // \U+XXXX: a Unicode character
           if (i + 2 < in.size() && in[i + 2] == '+') {
-            if (const long cp = HexValue(in, i + 3, 4); cp > 0) {
+            if (long cp = HexValue(in, i + 3, 4); cp >= 0) {
+              i += 7;
+              if (cp >= 0xD800 && cp <= 0xDBFF) {
+                const long low = in.compare(i, 3, "\\U+") == 0 ? HexValue(in, i + 3, 4) : -1;
+                if (low >= 0xDC00 && low <= 0xDFFF) {
+                  cp = 0x10000 + (cp - 0xD800) * 0x400 + (low - 0xDC00);
+                  i += 7;
+                } else {
+                  cp = 0xFFFD;
+                }
+              } else if (cp == 0 || (cp >= 0xDC00 && cp <= 0xDFFF)) {
+                cp = 0xFFFD;
+              }
               sync();
               AppendUtf8(&out, static_cast<unsigned long>(cp));
-              i += 7;
               continue;
             }
           }
