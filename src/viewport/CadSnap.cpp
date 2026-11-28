@@ -12,6 +12,7 @@
 #include "util/solidpick.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <cmath>
 #include <cstdint>
@@ -312,80 +313,35 @@ struct IsectConic {
 }
 
 /// Collect the segments and conics close enough to the cursor to take part in an intersection.
+/// \p skip says which Document entities take no part (isolated out).
 void GatherNearCursor(const AppCommandState& cmd, double wx, double wy, double tol, const ray3d::Ray* ray,
-                      std::vector<IsectSeg>* segs, std::vector<IsectConic>* conics) {
-  if (cmd.drawing.lineStoreWellFormed()) {
-    for (size_t i = 0; i < cmd.drawing.lineCount(); ++i) {
-      const CadLineRecord ln = cmd.drawing.line(i);
-      IsectSeg s{ln.x0, ln.y0, ln.z0, ln.x1, ln.y1, ln.z1};
-      const double mx = 0.5 * (s.x0 + s.x1);
-      const double my = 0.5 * (s.y0 + s.y1);
-      const double mz = 0.5 * (s.z0 + s.z1);
-      const double r = 0.5 * std::sqrt((s.x1 - s.x0) * (s.x1 - s.x0) + (s.y1 - s.y0) * (s.y1 - s.y0) +
-                                       (s.z1 - s.z0) * (s.z1 - s.z0));
-      if (NearCursor(ray, wx, wy, mx, my, mz, r, tol))
-        segs->push_back(s);
-    }
-  }
-
-  const int polyCount =
-      static_cast<int>(cmd.drawing.userPolylineOffsets.size() > 0 ? cmd.drawing.userPolylineOffsets.size() - 1 : 0);
-  for (int pi = 0; pi < polyCount; ++pi) {
-    const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() && cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    auto addEdge = [&](int ia, int ib) {
-      const auto& V = cmd.drawing.userPolylineVerts;
-      IsectSeg s{V[static_cast<size_t>(ia * 3)],     V[static_cast<size_t>(ia * 3 + 1)],
-                 V[static_cast<size_t>(ia * 3 + 2)], V[static_cast<size_t>(ib * 3)],
-                 V[static_cast<size_t>(ib * 3 + 1)], V[static_cast<size_t>(ib * 3 + 2)]};
-      const double mx = 0.5 * (s.x0 + s.x1);
-      const double my = 0.5 * (s.y0 + s.y1);
-      const double mz = 0.5 * (s.z0 + s.z1);
-      const double r = 0.5 * std::sqrt((s.x1 - s.x0) * (s.x1 - s.x0) + (s.y1 - s.y0) * (s.y1 - s.y0) +
-                                       (s.z1 - s.z0) * (s.z1 - s.z0));
-      if (NearCursor(ray, wx, wy, mx, my, mz, r, tol))
-        segs->push_back(s);
-    };
-    for (int vi = v0; vi + 1 < v1; ++vi)
-      addEdge(vi, vi + 1);
-    if (closed && v1 - v0 >= 2)
-      addEdge(v1 - 1, v0);
-  }
-
-  if (cmd.drawing.circleStoreWellFormed()) {
-    for (size_t i = 0; i < cmd.drawing.circleCount(); ++i) {
-      const CadCircleRecord c = cmd.drawing.circle(i);
-      if (c.r <= 1.e-6f)
+                      const std::function<bool(EntityKind, size_t)>& skip, std::vector<IsectSeg>* segs,
+                      std::vector<IsectConic>* conics) {
+  // Each Document kind's straight segments and exact flat curves (ADR-0011, issue #1700 phase 5b),
+  // culled to the ones whose bounding sphere reaches the cursor.
+  namespace doc = GoSurvey::Document;
+  std::vector<doc::EntitySnapChord> pieces;
+  std::vector<doc::EntityIntersectionCurve> curves;
+  doc::ForEachDocumentKind([&](EntityKind kind) {
+    const size_t n = doc::EntityCountForKind(cmd.drawing, kind);
+    for (size_t i = 0; i < n; ++i) {
+      if (skip && skip(kind, i))
         continue;
-      // A tilted circle (REQ-312) is not a planar-XY conic; see IsectConic. Skipped, so INTERSECTION
-      // offers nothing on it rather than offering a point that lies on neither curve.
-      if (!CircleIsFlat(cmd.drawing.userCircleNormals, i))
-        continue;
-      if (NearCursor(ray, wx, wy, c.cx, c.cy, c.cz, c.r, tol))
-        conics->push_back(IsectConic{curveisect::MakeCircle(c.cx, c.cy, c.r), c.cz});
+      pieces.clear();
+      curves.clear();
+      doc::CollectEntityIntersectionShapes(cmd.drawing, EntityRef{kind, static_cast<int>(i)}, &pieces, &curves);
+      for (const doc::EntitySnapChord& c : pieces) {
+        IsectSeg sg{c.a.x, c.a.y, c.a.z, c.b.x, c.b.y, c.b.z};
+        const double r = 0.5 * std::sqrt((sg.x1 - sg.x0) * (sg.x1 - sg.x0) + (sg.y1 - sg.y0) * (sg.y1 - sg.y0) +
+                                         (sg.z1 - sg.z0) * (sg.z1 - sg.z0));
+        if (NearCursor(ray, wx, wy, 0.5 * (sg.x0 + sg.x1), 0.5 * (sg.y0 + sg.y1), 0.5 * (sg.z0 + sg.z1), r, tol))
+          segs->push_back(sg);
+      }
+      for (const doc::EntityIntersectionCurve& k : curves)
+        if (NearCursor(ray, wx, wy, k.centre.x, k.centre.y, k.centre.z, k.radius, tol))
+          conics->push_back(IsectConic{k.k, k.z});
     }
-  }
-
-  for (const CadArc& a : cmd.drawing.userArcs) {
-    if (a.r <= 1.e-6f)
-      continue;
-    if (!IsFlatNormal(a.nx, a.ny, a.nz))  // same exclusion as tilted circles above
-      continue;
-    if (NearCursor(ray, wx, wy, a.cx, a.cy, a.z, a.r, tol))
-      conics->push_back(IsectConic{curveisect::MakeArc(a.cx, a.cy, a.r, a.startRad, a.sweepRad), a.z});
-  }
-
-  for (const CadEllipse& el : cmd.drawing.userEllipses) {
-    const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-    if (ma < 1.e-8)
-      continue;
-    if (!EllipseIsFlat(el))
-      continue;  // tilted: not this plan-space path (GitHub #531)
-    if (NearCursor(ray, wx, wy, el.cx, el.cy, el.z, ma, tol))
-      conics->push_back(IsectConic{curveisect::MakeEllipse(el.cx, el.cy, el.majVx, el.majVy, el.ratio), el.z});
-  }
+  });
 
   // REQ-490: alignments participate in INT/APPINT with lines, arcs and other alignments (exact geometry sampled to
   // segments only for display tolerance — same chord height as the viewport uses at this aperture).
@@ -973,7 +929,13 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   if (wantIntersection || wantApparentIntersection) {
     std::vector<IsectSeg> isectSegs;
     std::vector<IsectConic> isectConics;
-    GatherNearCursor(cmd, wx, wy, static_cast<double>(tolWorld), acc.ray, &isectSegs, &isectConics);
+    GatherNearCursor(
+        cmd, wx, wy, static_cast<double>(tolWorld), acc.ray,
+        [&](EntityKind kind, size_t i) {
+          const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(cmd.drawing, kind);
+          return attrs && isolatedOut(*attrs, i);  // the dragged object still crosses others
+        },
+        &isectSegs, &isectConics);
     if (isectSegs.size() + isectConics.size() >= 2) {
       std::vector<IsectCandidate> cand;
       if (wantIntersection) {

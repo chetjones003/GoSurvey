@@ -26,6 +26,32 @@ using doc::EntityKindCapabilities;
 using doc::EntityOp;
 using doc::OpSupport;
 
+SelectedEntity::Type SelectionTypeForEntityKind(EntityKind kind) {
+  using T = SelectedEntity::Type;
+  switch (kind) {
+  case EntityKind::Line:           return T::LineSeg;
+  case EntityKind::Circle:         return T::Circle;
+  case EntityKind::Arc:            return T::Arc;
+  case EntityKind::Ellipse:        return T::Ellipse;
+  case EntityKind::Polyline:       return T::Polyline;
+  case EntityKind::Annotation:     return T::Annotation;
+  case EntityKind::FilledRegion:   return T::FilledRegion;
+  case EntityKind::Mesh:           return T::Mesh;
+  case EntityKind::FeatureLine:    return T::FeatureLine;
+  case EntityKind::Surface:        return T::Surface;
+  case EntityKind::Table:          return T::Table;
+  case EntityKind::BlockRef:       return T::BlockRef;
+  case EntityKind::Solid:          return T::Solid;
+  case EntityKind::PipeRun:        return T::PipeRun;
+  case EntityKind::PointCloud:     return T::PointCloud;
+  case EntityKind::PositionMarker: return T::PositionMarker;
+  case EntityKind::Multileader:    return T::Multileader;
+  case EntityKind::Spline:         return T::Spline;
+  case EntityKind::Point:          return T::Point;
+  }
+  return T::LineSeg;
+}
+
 std::optional<EntityKind> EntityKindForSelection(SelectedEntity::Type t) {
   using T = SelectedEntity::Type;
   switch (t) {

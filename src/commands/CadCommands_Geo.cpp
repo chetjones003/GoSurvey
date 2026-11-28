@@ -675,22 +675,9 @@ void CadPositionMarkerLocalBox(const AppCommandState& st, size_t i, float* mnX, 
 bool CadPositionMarkerHit(const AppCommandState& st, size_t i, double x, double y, float tolWorld, double* distSq) {
   if (i >= st.drawing.cadPositionMarkers.size())
     return false;
-  const CadPositionMarker& m = st.drawing.cadPositionMarkers[i];
-  const double r = static_cast<double>(PositionMarkerRadiusWorld(st));
-  const double dx = x - m.x;
-  const double dy = y - m.y;
-  const double d = std::sqrt(dx * dx + dy * dy);
-  if (d <= r + tolWorld) {
-    *distSq = std::max(0.0, d - r) * std::max(0.0, d - r);  // inside the circle is a direct hit
-    return true;
-  }
-  const CadAnnotation& a = m.label;
-  if (x >= a.boxMinX - tolWorld && x <= a.boxMaxX + tolWorld && y >= a.boxMinY - tolWorld &&
-      y <= a.boxMaxY + tolWorld) {
-    *distSq = 0.0;
-    return true;
-  }
-  return false;
+  return GoSurvey::Document::PositionMarkerHit(st.drawing.cadPositionMarkers[i],
+                                               static_cast<double>(PositionMarkerRadiusWorld(st)), x, y, tolWorld,
+                                               distSq);
 }
 
 void OpenPositionMarkerLabelEditor(AppCommandState& st, int markerIndex, bool justPlaced) {
@@ -780,26 +767,6 @@ int PlacePositionMarkerAtLatLong(AppCommandState& st, double latitudeDeg, double
 // Multileaders (REQ-367 / issue #619)
 // ---------------------------------------------------------------------------
 
-namespace {
-
-double DistSqPointSegment2d(double px, double py, double ax, double ay, double bx, double by) {
-  const double vx = bx - ax;
-  const double vy = by - ay;
-  const double len2 = vx * vx + vy * vy;
-  if (len2 < 1e-24) {
-    const double dx = px - ax;
-    const double dy = py - ay;
-    return dx * dx + dy * dy;
-  }
-  const double t = std::clamp(((px - ax) * vx + (py - ay) * vy) / len2, 0.0, 1.0);
-  const double qx = ax + t * vx;
-  const double qy = ay + t * vy;
-  const double dx = px - qx;
-  const double dy = py - qy;
-  return dx * dx + dy * dy;
-}
-
-}  // namespace
 
 void CadMultileaderTranslate(CadMultileader* ml, double dx, double dy, double dz) {
   const float fx = static_cast<float>(dx);
@@ -825,35 +792,6 @@ void CadMultileaderTranslate(CadMultileader* ml, double dx, double dy, double dz
   ml->label.boxMinY += fy;
   ml->label.boxMaxY += fy;
 }
-
-bool CadMultileaderHit(const CadMultileader& ml, double x, double y, float tolWorld, double* distSq) {
-  const double tol2 = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
-  double best = 1e300;
-  auto walkPath = [&](const std::vector<float>& path) {
-    for (size_t i = 0; i + 5 < path.size(); i += 3) {
-      const double ax = static_cast<double>(path[i]);
-      const double ay = static_cast<double>(path[i + 1]);
-      const double bx = static_cast<double>(path[i + 3]);
-      const double by = static_cast<double>(path[i + 4]);
-      best = std::min(best, DistSqPointSegment2d(x, y, ax, ay, bx, by));
-    }
-  };
-  walkPath(ml.pathXyz);
-  for (const std::vector<float>& branch : ml.extraLeaderPaths)
-    walkPath(branch);
-  const CadAnnotation& a = ml.label;
-  if (x >= a.boxMinX - tolWorld && x <= a.boxMaxX + tolWorld && y >= a.boxMinY - tolWorld &&
-      y <= a.boxMaxY + tolWorld) {
-    *distSq = 0.0;
-    return true;
-  }
-  if (best <= tol2) {
-    *distSq = best;
-    return true;
-  }
-  return false;
-}
-
 
 // ---------------------------------------------------------------------------
 // GEOMARKPOINT / GEOMARKLATLONG / GEOREORIENTMARKER

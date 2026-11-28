@@ -11,6 +11,7 @@
 #include "DrawingContent.hpp"  // ADR-0010: the fields undo frames and tabs share
 #include <GoSurvey/Document/AnnotationBounds.hpp>  // ADR-0011: annotation, multileader and marker boxes
 #include <GoSurvey/Document/EntityKindEdit.hpp>  // ADR-0011: per-kind erase and stretch
+#include <GoSurvey/Document/EntityKindHit.hpp>  // ADR-0011: per-kind hit distance
 #include <GoSurvey/Terrain/surfacequery.hpp>  // ISurfaceQuery, for MakeSurfaceQueryForCommands (REQ-497)
 #include "GoSurvey/Survey/AlignmentModel.hpp"  // REQ-480 / ADR-075: per-drawing alignment store
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"  // REQ-517: view frame groups that follow an alignment
@@ -336,6 +337,8 @@ void StretchOneArc(CadArc& arc, float mnX, float mxX, float mnY, float mxY, floa
 /// The Document entity kind a selection entry names, or nullopt for kinds with no EntityKind
 /// (PDF underlays, alignments, the section plane). Defined in modify/CadSelectionTransform.cpp.
 std::optional<EntityKind> EntityKindForSelection(SelectedEntity::Type t);
+/// The selection type of an entity of \p kind (the inverse of \ref EntityKindForSelection).
+SelectedEntity::Type SelectionTypeForEntityKind(EntityKind kind);
 /// REQ-103 STRETCH, model-space apply: each selected entity's points inside the window move by
 /// (dx,dy,dz). See the definition (CadCurveEditCommands.cpp) for the per-kind rule.
 void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, float mnX, float mxX,
