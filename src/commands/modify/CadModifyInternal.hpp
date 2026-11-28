@@ -1,7 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
 #include <algorithm>
 #include <cmath>

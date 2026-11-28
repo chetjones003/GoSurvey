@@ -1,7 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "draw/CadDrawInternal.hpp"
 #include "CadCoordinateFrame.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include "HatchPattern.hpp"
 #include <GoSurvey/Geometry/HatchBoundary.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>

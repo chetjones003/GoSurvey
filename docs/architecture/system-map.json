@@ -15835,7 +15835,6 @@
         "src/commands/EntityId.cpp",
         "src/commands/EntityId.hpp",
         "src/geometry/include/GoSurvey/Geometry/HatchBoundary.hpp",
-        "src/commands/HatchGeom.hpp",
         "src/commands/HatchPat.hpp",
         "src/commands/HatchPattern.hpp",
         "src/commands/MultileaderStyle.hpp",

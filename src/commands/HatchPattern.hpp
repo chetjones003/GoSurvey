@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "CadEntities.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include "HatchPat.hpp"
 
 // Hatch line-pattern generation for the HATCH command (REQ-043, ADR-018). Given a filled region and a

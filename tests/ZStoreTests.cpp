@@ -18,7 +18,7 @@
 #include <vector>
 
 #include "commands/CadEntities.hpp"
-#include "commands/HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include "commands/PaperSpace.hpp"
 
 namespace {
