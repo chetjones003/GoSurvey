@@ -57,6 +57,10 @@ void PopulateQtText(QTextDocument& document, float pixels, const std::string& wi
   if (capHeight > 0.0)
     font.setPixelSize(std::clamp(qRound(targetCapHeight * targetCapHeight / capHeight), 1, 4096));
   document.setDefaultFont(font);
+  // Issue #1685: MTEXT wraps only between words, as AutoCAD does; a word wider than the frame stays whole.
+  QTextOption option = document.defaultTextOption();
+  option.setWrapMode(QTextOption::WordWrap);
+  document.setDefaultTextOption(option);
   QTextCursor cursor(&document);
   std::vector<MtextRichSpan> spans;
   MtextRichBuildSpans(wire, &spans);

@@ -120,6 +120,7 @@ gosurvey_public_consumer(Survey GoSurvey::Survey tests/Survey/SurveyPublicConsum
 add_executable(GoSurveyTests
   tests/TestSoundGuard.cpp
   # File formats
+  tests/IO/AcadMtextCodesTests.cpp
   tests/IO/AcisSatParserTests.cpp
   tests/IO/AutosaveTests.cpp
   tests/IO/BrepJsonTests.cpp
