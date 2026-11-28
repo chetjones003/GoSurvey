@@ -9,11 +9,8 @@ Opens the Toolspace, the drawing explorer.
 |---|---|
 | `TOOLSPACE` | Open on Prospector |
 | `TOOLSPACE PROJECT`, `PROSPECTOR` or `SETTINGS` | Open on that tab |
-| `TOOLSPACE LIST` | List the tabs |
+| `TOOLSPACE LIST` | Print the current tab and its tree in the command log |
 | `TOOLSPACE CLOSE` | Close it |
-
-> **Status:** the ribbon's Toolspace button opens it. Typed at the command line, this editor does not
-> open the panel yet. This is a known gap.
 
 ---
 

@@ -68,7 +68,7 @@ add_library(gosurvey_qt_frontend STATIC
   src/platform/CrashReporter.cpp
   src/platform/StartupFailure.cpp
   src/platform/FailureReportUi.cpp)
-target_include_directories(gosurvey_qt_frontend PRIVATE src/telemetry)
+target_include_directories(gosurvey_qt_frontend PRIVATE src/qt/include src/telemetry)
 target_link_libraries(gosurvey_qt_frontend PUBLIC
   gosurvey_domain gosurvey_qt_text Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL glew_static pdfium
   Windowscodecs winhttp bcrypt ws2_32 advapi32)

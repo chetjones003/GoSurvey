@@ -1,5 +1,6 @@
 #pragma once
 #include <QMainWindow>
+#include <QPointer>
 #include <functional>
 #include <memory>
 #include "CadCommands.hpp"
@@ -13,6 +14,7 @@ namespace autosave { struct RecoveryEntry; }
 struct EditorAutosaveState;
 
 class EditorViewport;
+class PdfWindow;
 class QTabBar;
 class QLineEdit;
 class QListView;
@@ -40,6 +42,7 @@ class QDockWidget;
 class QToolBar;
 
 class EditorWindow final : public QMainWindow {
+  friend class PdfWindow;
 public:
   explicit EditorWindow(QString developmentBranchLabel = {});
   ~EditorWindow() override;
@@ -128,6 +131,8 @@ private:
   void RefreshRecentProjects();
   void MaybeAutoOpenWhatsNew();
   void ShowPdf();
+  void ShowPdfSplit();
+  bool RunPdfSmokeChecks(const QString& path, QString& error);
   void ShowAdjustment();
   void ShowProjectSettings(std::uint32_t projectUid);
   /// REQ-358 / REQ-363 (issue #1083): load the bundled CS-MAP dictionary if it is not loaded yet.
@@ -256,6 +261,7 @@ private:
   QLabel* m_WindowTitle = nullptr;
   QDockWidget* m_PropertiesDock = nullptr;
   QDockWidget* m_ToolspaceDock = nullptr;
+  QPointer<PdfWindow> m_LastActivePdf;
   QToolBar* m_PropertiesRail = nullptr;
   QToolBar* m_ToolspaceRail = nullptr;
   bool m_PropertiesRailInstalled = false;
