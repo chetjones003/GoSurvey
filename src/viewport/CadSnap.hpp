@@ -77,11 +77,6 @@ struct Hit {
   bool solid = false;
 };
 
-struct SnapCandidateEntry {
-  Hit hit;
-  float distSq = 0.f;
-};
-
 /// Converts a pixel radius on the viewport image to world-space XY tolerance (vertical basis).
 [[nodiscard]] float WorldToleranceFromPixels(float viewportHeightPx, float orthoHalfHeightWorld,
                                              float pixels);
@@ -114,10 +109,6 @@ struct SnapExclude {
 /// Grip-only snap: checks grip points of all selected entities (CAD, MTEXT, survey points).
 /// Returns Kind::Grip. No glyph is drawn for this kind. Works regardless of OSNAP toggle.
 [[nodiscard]] Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld);
-
-/// All snap targets of a single \p kind in the drawing (no aperture). Sorted by distance to (\p sortWorldX,\p sortWorldY).
-void GatherAllSnapsOfKind(Kind kind, double sortWorldX, double sortWorldY, const AppCommandState& cmd,
-                          bool commandActive, std::vector<SnapCandidateEntry>& out);
 
 /// True when perpendicular snap has a command reference (same rules as object snap).
 /// \p ignoreToggle skips the persistent objectSnapPerpendicular preference check — used by the
