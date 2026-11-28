@@ -444,6 +444,8 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     case Form::Path:
       return CurveHitsRect(sh.path);
     case Form::Point: {
+      if (!proj)  // plan: compare the point's own doubles, as a point always was (no float rounding)
+        return sh.a.x >= mnX && sh.a.x <= mxX && sh.a.y >= mnY && sh.a.y <= mxY;
       float px = 0.f, py = 0.f;
       SP(static_cast<float>(sh.a.x), static_cast<float>(sh.a.y), static_cast<float>(sh.a.z), &px, &py);
       return PointInsideClosedRect(px, py, mnX, mxX, mnY, mxY);

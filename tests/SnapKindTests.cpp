@@ -616,3 +616,11 @@ TEST_CASE("Box select: ellipses, inserts and a circle drawn with a -Z normal", "
                     999.f * std::sin(3.75f * static_cast<float>(kPi) / 180.f) + 1.f, false) == 1);
   }
 }
+
+TEST_CASE("Box select: a point at survey coordinates is tested without float rounding", "[snap][select][issue1700]") {
+  AppCommandState st;
+  st.drawing.cadPoints.push_back(CadPoint{500000.01, 5.0, 0.0});  // rounds to 500000 as a float
+  st.drawing.cadPointAttrs.push_back(EntityAttributes{});
+  CHECK(BoxSelect(st, 499999.f, 0.f, 500000.f, 10.f, true) == 0);
+  CHECK(BoxSelect(st, 499999.f, 0.f, 500000.f, 10.f, false) == 0);
+}
