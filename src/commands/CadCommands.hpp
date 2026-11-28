@@ -337,7 +337,9 @@ SelectedEntity::Type SelectionTypeForEntityKind(EntityKind kind);
 /// The width TEXT \p a is drawn at in model units, measured the way picking and extents measure it.
 double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a);
 /// A dimension whose size changed re-measures and re-places its text from its style.
-void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a);
+/// \p unitsPerPlottedInch is the space the dimension is drawn in: 0 (the default) for model space's
+/// drawing scale, 1 for a paper sheet, whose geometry is in plotted inches.
+void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch = 0.0);
 /// REQ-103 STRETCH, model-space apply: each selected entity's points inside the window move by
 /// (dx,dy,dz). See the definition (CadCurveEditCommands.cpp) for the per-kind rule.
 void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, float mnX, float mxX,

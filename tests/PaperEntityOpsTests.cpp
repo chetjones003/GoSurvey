@@ -251,3 +251,30 @@ TEST_CASE("Paper COPY puts the copy's attributes at its own index on a legacy sh
   CHECK(Sheet(st).paperLineAttrs[1].layer != "A");  // line 1 keeps its own (default) attributes
   CHECK(Sheet(st).paperLineAttrs[2].layer == "A");   // the copy carries the source's
 }
+
+TEST_CASE("Paper SCALE places an angular dimension's text in paper inches", "[paper][issue1700]") {
+  AppCommandState st = PaperState();
+  st.drawing.modelUnitsPerPlottedInch = 50.f;  // a model drawing scale far from a sheet's 1
+  CadAnnotation d;
+  d.kind = CadAnnotation::Kind::DimAngular;
+  d.dimAngVertexX = 0.0;
+  d.dimAngVertexY = 0.0;
+  d.dimExt1X = 1.0;
+  d.dimExt1Y = 0.0;
+  d.dimExt2X = 0.0;
+  d.dimExt2Y = 1.0;
+  d.dimSignedOffset = 1.0;
+  d.plottedHeightInches = 0.1f;
+  st.drawing.paperLayouts[0].paperTexts.push_back(d);
+  st.drawing.paperLayouts[0].paperTextAttrs.resize(2);
+  st.selectedPaperEntities = {{PaperEntityRef::Type::Text, 1}};
+  std::vector<std::string> log;
+  ScaleSelectedPaperEntities(st, 0.f, 0.f, 2.f, log);
+  const CadAnnotation& after = Sheet(st).paperTexts[1];
+  CadAnnotation atPaper = after, atModel = after;
+  CadDimAngularSyncTextPlacement(&atPaper, 1.f);
+  CadDimAngularSyncTextPlacement(&atModel, 50.f);
+  CHECK(after.insX == Approx(atPaper.insX));  // lifted off the arc by a paper text height
+  CHECK(after.insY == Approx(atPaper.insY));
+  CHECK(after.insX != Approx(atModel.insX));
+}
