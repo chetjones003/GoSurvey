@@ -102,11 +102,14 @@ TEST_CASE("SupportsEntityTransform declares what each kind can represent", "[doc
   dim.kind = CadAnnotation::Kind::DimLinear;
   CHECK(doc::SupportsAnnotationTransform(text, tilted));
   CHECK(doc::SupportsAnnotationTransform(mtext, tilted));
-  CHECK(doc::SupportsAnnotationTransform(dim, tilted));  // linear and aligned lie in their own plane (#1700)
+  CHECK(doc::SupportsAnnotationTransform(dim, tilted));  // dimensions lie in their own plane (#1700)
   CadAnnotation angular;
   angular.kind = CadAnnotation::Kind::DimAngular;
-  CHECK_FALSE(doc::SupportsAnnotationTransform(angular, tilted));
-  CHECK(doc::SupportsAnnotationTransform(angular, planar));
+  CHECK(doc::SupportsAnnotationTransform(angular, tilted));
+  CadAnnotation label;
+  label.kind = CadAnnotation::Kind::Mtext;
+  label.surveyPointLabelForId = 3;  // a survey point's label stays in plan with its point
+  CHECK_FALSE(doc::SupportsAnnotationTransform(label, tilted));
   CHECK(doc::SupportsEntityTransform(EntityKind::PositionMarker, move));
   CHECK_FALSE(doc::SupportsEntityTransform(EntityKind::PositionMarker, planar));
   for (EntityKind k : {EntityKind::FeatureLine, EntityKind::Surface, EntityKind::PointCloud})
@@ -594,6 +597,70 @@ TEST_CASE("Dimensions follow AutoCAD under ROTATE, SCALE and MIRROR", "[document
     CHECK_FALSE(CadAnnotationTilted(back));
     CheckVecNear({back.dimExt1X, back.dimExt1Y, 0.0}, {16.0, 12.0, 0.0}, 1e-4);
     CHECK(back.dimSignedOffset == Catch::Approx(2.0).margin(1e-4));
+  }
+
+  SECTION("An angular dimension stands up rigidly in its own plane and back (issue #1700)") {
+    CadAnnotation g;
+    g.kind = CadAnnotation::Kind::DimAngular;
+    g.dimAngVertexX = 16.0;
+    g.dimAngVertexY = 12.0;
+    g.dimExt1X = 20.0;
+    g.dimExt1Y = 12.0;
+    g.dimExt2X = 16.0;
+    g.dimExt2Y = 16.0;
+    g.dimSignedOffset = 2.0;
+    g.insX = 18.f;
+    g.insY = 14.f;
+    store.cadAnnotations[0] = g;
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    REQUIRE(CadAnnotationTilted(a));
+    CheckVecNear({a.nx, a.ny, a.nz}, {1.0, 0.0, 0.0}, 1e-6);
+    CheckVecNear(CadAnnotationPlaneToLocal(a, a.dimAngVertexX, a.dimAngVertexY), {0.0, 12.0, -16.0}, 1e-4);
+    CheckVecNear(CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y), {0.0, 12.0, -20.0}, 1e-4);
+    CheckVecNear(CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y), {0.0, 16.0, -16.0}, 1e-4);
+    CHECK(a.dimSignedOffset == Catch::Approx(2.0));
+    const doc::EntityBounds3d b = doc::EntityBounds(store, ref, {});
+    CHECK(b.min.z <= -20.0 + 1e-4);
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, -kHalfPi)));
+    CHECK_FALSE(CadAnnotationTilted(store.cadAnnotations[0]));
+    CheckVecNear({store.cadAnnotations[0].dimAngVertexX, store.cadAnnotations[0].dimAngVertexY, 0.0}, {16.0, 12.0, 0.0}, 1e-4);
+    // Laid flat while tilted 30 degrees about X, it keeps its true angle and lands where it shows.
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kHalfPi / 3.0)));
+    CadAnnotation flat = store.cadAnnotations[0];
+    flat.text = "90%%d";
+    const ray3d::Vec3 v = CadAnnotationPlaneToLocal(flat, flat.dimAngVertexX, flat.dimAngVertexY);
+    CadAnnotationFlattenToPlan(flat);
+    CHECK_FALSE(CadAnnotationTilted(flat));
+    CHECK(flat.dimAngVertexX == Catch::Approx(v.x).margin(1e-4));
+    CHECK(flat.dimAngVertexY == Catch::Approx(v.y).margin(1e-4));
+    CHECK(flat.dimensionTextOverride == "90%%d");
+
+    // Stood upright (ROTATE3D X 90) its second ray runs along Z, a point in plan: laid flat it keeps its
+    // true right angle instead of collapsing.
+    store.cadAnnotations[0] = g;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kHalfPi)));
+    CadAnnotation upright = store.cadAnnotations[0];
+    CadAnnotationFlattenToPlan(upright);
+    const double r1x = upright.dimExt1X - upright.dimAngVertexX, r1y = upright.dimExt1Y - upright.dimAngVertexY;
+    const double r2x = upright.dimExt2X - upright.dimAngVertexX, r2y = upright.dimExt2Y - upright.dimAngVertexY;
+    CHECK(std::hypot(r2x, r2y) == Catch::Approx(4.0).margin(1e-4));
+    CHECK(std::fabs(r1x * r2x + r1y * r2y) < 1e-4);  // still a right angle
+
+    // A straight angle (rays along +Y and -Y) tilted 30 degrees about X is not edge-on: laid flat, its
+    // rays end where they show from above, not where its true shape would put them.
+    CadAnnotation straightAngle = g;
+    straightAngle.dimExt1X = 16.0;
+    straightAngle.dimExt1Y = 16.0;
+    straightAngle.dimExt2X = 16.0;
+    straightAngle.dimExt2Y = 8.0;
+    store.cadAnnotations[0] = straightAngle;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kHalfPi / 3.0)));
+    CadAnnotation s30 = store.cadAnnotations[0];
+    const ray3d::Vec3 sp1 = CadAnnotationPlaneToLocal(s30, s30.dimExt1X, s30.dimExt1Y);
+    CadAnnotationFlattenToPlan(s30);
+    CHECK(s30.dimExt1X == Catch::Approx(sp1.x).margin(1e-4));  // its projected ray end, not its true shape
+    CHECK(s30.dimExt1Y == Catch::Approx(sp1.y).margin(1e-4));
   }
 
   SECTION("A dimension laid flat lands where it shows from above (issue #1700)") {

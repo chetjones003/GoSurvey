@@ -272,7 +272,8 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
     case T::Annotation:
       if (k < st.drawing.cadAnnotations.size()) {
         const CadAnnotation& a = st.drawing.cadAnnotations[k];
-        if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned)) {  // its box where it stands (issue #1700)
+        if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
+                                       a.kind == CadAnnotation::Kind::DimAngular)) {  // its box where it stands (issue #1700)
           CadAnnotation inPlane = a;
           inPlane.nx = 0.f;
           inPlane.ny = 0.f;
@@ -280,8 +281,14 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
           float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
           CadAnnotationRoughBounds(inPlane, st.drawing.modelUnitsPerPlottedInch, &x0, &y0, &x1, &y1);
           for (const ray3d::Vec3& p : {CadAnnotationPlaneToLocal(a, x0, y0), CadAnnotationPlaneToLocal(a, x1, y0),
-                                       CadAnnotationPlaneToLocal(a, x1, y1), CadAnnotationPlaneToLocal(a, x0, y1)})
+                                       CadAnnotationPlaneToLocal(a, x1, y1), CadAnnotationPlaneToLocal(a, x0, y1),
+                                       CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y),
+                                       CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y)})
             grow(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+          if (a.kind == CadAnnotation::Kind::DimAngular) {  // and its vertex
+            const ray3d::Vec3 v = CadAnnotationPlaneToLocal(a, a.dimAngVertexX, a.dimAngVertexY);
+            grow(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
+          }
           break;
         }
         if (CadAnnotationTilted(a)) {  // its quad where it stands (issue #1700)
