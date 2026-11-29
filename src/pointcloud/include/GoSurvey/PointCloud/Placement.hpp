@@ -45,11 +45,17 @@ struct Placement {
         return false;
     const auto dot = [](const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
     const double s2 = dot(xAxis, xAxis);
+    // Every product must itself be finite: finite components can still square past the largest
+    // double, and an infinite length would compare equal to itself and pass.
+    const double terms[6] = {s2, dot(yAxis, yAxis), dot(zAxis, zAxis),
+                             dot(xAxis, yAxis), dot(xAxis, zAxis), dot(yAxis, zAxis)};
+    for (double t : terms)
+      if (!std::isfinite(t))
+        return false;
     if (!(s2 > 0.0))
       return false;
-    return std::fabs(dot(yAxis, yAxis) - s2) <= tol * s2 && std::fabs(dot(zAxis, zAxis) - s2) <= tol * s2 &&
-           std::fabs(dot(xAxis, yAxis)) <= tol * s2 && std::fabs(dot(xAxis, zAxis)) <= tol * s2 &&
-           std::fabs(dot(yAxis, zAxis)) <= tol * s2;
+    return std::fabs(terms[1] - s2) <= tol * s2 && std::fabs(terms[2] - s2) <= tol * s2 &&
+           std::fabs(terms[3]) <= tol * s2 && std::fabs(terms[4]) <= tol * s2 && std::fabs(terms[5]) <= tol * s2;
   }
 
   /// The drawing Z range of a cache-coordinate box (its 8 corners placed). Conservative for a

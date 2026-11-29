@@ -6884,6 +6884,34 @@ TEST_CASE("The document file keeps a point cloud's placement, and refuses a malf
   CHECK(std::any_of(badLog.begin(), badLog.end(),
                     [](const std::string& l) { return l.find("malformed placement") != std::string::npos; }));
 
+  // A placement that is present but not an object is malformed, not "unplaced".
+  for (const char* bogus : {"[]", "null", "3"}) {
+    nlohmann::json doc = nlohmann::json::parse(json);
+    int set = 0;
+    std::function<void(nlohmann::json&)> walk = [&](nlohmann::json& j) {
+      if (j.is_object()) {
+        if (j.contains("pointClouds") && j["pointClouds"].is_array())
+          for (auto& el : j["pointClouds"])
+            if (el.is_object() && el.contains("placement")) {
+              el["placement"] = nlohmann::json::parse(bogus);
+              ++set;
+            }
+        for (auto& [k, v] : j.items())
+          walk(v);
+      } else if (j.is_array()) {
+        for (auto& v : j)
+          walk(v);
+      }
+    };
+    walk(doc);
+    REQUIRE(set == 1);
+    AppCommandState bogusIn;
+    std::vector<std::string> bogusLog;
+    REQUIRE(LoadGoSurveyFromJsonUtf8(bogusIn, doc.dump(), bogusLog));
+    INFO(bogus);
+    CHECK(bogusIn.drawing.cadPointClouds.empty());
+  }
+
   // A skipped cloud does not shift the next cloud's layer onto it: the attrs stay with their clouds.
   AppCommandState two;
   auto first = std::make_shared<CadPointCloud>(*pc);

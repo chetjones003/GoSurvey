@@ -227,14 +227,15 @@ void TransformSelectedFeatureLines(AppCommandState& st, const doc::SimilarityTra
 std::shared_ptr<const CadPointCloud> TransformedPointCloud(const CadPointCloud& pc, const doc::SimilarityTransform& xf) {
   auto out = std::make_shared<CadPointCloud>(pc);
   pointcloud::Placement& p = out->placement;
-  const ray3d::Vec3 o{p.origin[0], p.origin[1], p.origin[2]};
-  const ray3d::Vec3 o2 = xf.applyPoint(o);
+  const ray3d::Vec3 o2 = xf.applyPoint({p.origin[0], p.origin[1], p.origin[2]});
+  // The axes are vectors: the transform's linear part alone, never a difference of two mapped
+  // points, which would lose the axes' precision to the translation at state-plane coordinates.
   double* axes[3] = {p.xAxis, p.yAxis, p.zAxis};
   for (double* a : axes) {
-    const ray3d::Vec3 tip = xf.applyPoint({o.x + a[0], o.y + a[1], o.z + a[2]});
-    a[0] = tip.x - o2.x;
-    a[1] = tip.y - o2.y;
-    a[2] = tip.z - o2.z;
+    const ray3d::Vec3 v = xf.applyVector({a[0], a[1], a[2]});
+    a[0] = v.x;
+    a[1] = v.y;
+    a[2] = v.z;
   }
   p.origin[0] = o2.x;
   p.origin[1] = o2.y;
