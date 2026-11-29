@@ -1688,7 +1688,7 @@ struct EntityBoundsContext {
   double mnZ = ml.label.insZ, mxZ = ml.label.insZ;
   if (CadAnnotationTilted(ml.label)) {  // the label's frame where it stands (issue #1700)
     ray3d::Vec3 q[4];
-    CadAnnotationFrameCornersLocal(ml.label, q);
+    CadMultileaderLabelCorners(ml, q);
     mnZ = mxZ = q[0].z;
     for (const ray3d::Vec3& v : q) {
       mnZ = std::min(mnZ, v.z);
