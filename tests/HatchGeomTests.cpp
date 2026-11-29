@@ -344,6 +344,9 @@ TEST_CASE("Hatch plane helpers: angle range, pattern direction, boundary plane (
   CHECK(hatchgeom::WrapPatternAngleDeg(180.0) == Catch::Approx(180.0));
   CHECK(hatchgeom::WrapPatternAngleDeg(-180.0) == Catch::Approx(180.0));
   CHECK(hatchgeom::WrapPatternAngleDeg(-75.0) == Catch::Approx(-75.0));
+  CHECK(hatchgeom::StoredPatternAngleDeg(-180.0) == 180.f);
+  CHECK(hatchgeom::StoredPatternAngleDeg(-179.999999999) == 180.f);  // rounds to -180.f as a float
+  CHECK(hatchgeom::StoredPatternAngleDeg(-179.5) == -179.5f);
 
   CadFilledRegion fr;  // a square standing in the plane x = 5
   fr.loopStart = {0};
@@ -366,6 +369,12 @@ TEST_CASE("Hatch plane helpers: angle range, pattern direction, boundary plane (
   CadFilledRegion draped = SquareWithHole();  // the outer loop, one corner lifted: no single plane
   draped.vertsXyz[8] = 3.0;
   CHECK_FALSE(hatchgeom::BoundaryPlaneNormal(draped, &n));
+  CadFilledRegion tiltedHole;  // a vertical outer square on x = 5 with a hole whose corner is off the plane
+  tiltedHole.loopStart = {0, 4};
+  tiltedHole.vertsXyz = {5, 0, 0, 5, 10, 0, 5, 10, 10, 5, 0, 10, 5, 3, 3, 5, 7, 3, 6, 7, 7, 5, 3, 7};
+  CHECK_FALSE(hatchgeom::BoundaryPlaneNormal(tiltedHole, &n));
+  tiltedHole.vertsXyz[18] = 5;  // back on the plane
+  CHECK(hatchgeom::BoundaryPlaneNormal(tiltedHole, &n));
   CadFilledRegion degenerate;
   degenerate.loopStart = {0};
   degenerate.vertsXyz = {0, 0, 0, 1, 1, 1, 2, 2, 2};

@@ -42,6 +42,13 @@ inline double WrapPatternAngleDeg(double deg) {
   return a;
 }
 
+/// The float a pattern angle is stored as, in (-180, 180] after the narrowing too (a value just
+/// above -180 rounds to -180.f, which AutoCAD writes as 180).
+inline float StoredPatternAngleDeg(double deg) {
+  const float f = static_cast<float>(WrapPatternAngleDeg(deg));
+  return f <= -180.f ? 180.f : f;
+}
+
 /// The pattern direction of \p fr in world: its angle measured from its OCS X axis (plan X when flat).
 inline ray3d::Vec3 PatternDirection(const CadFilledRegion& fr) {
   const double a = static_cast<double>(fr.patternAngleDeg) * 3.14159265358979323846 / 180.0;
@@ -52,8 +59,8 @@ inline ray3d::Vec3 PatternDirection(const CadFilledRegion& fr) {
 }
 
 /// The plane of the outer loop by Newell's method, oriented so Z (or else Y, or else X) is not
-/// negative. False when the loop has no area, or when its vertices are not all in one plane (a
-/// draped boundary has no plane). Used to recover the plane of a hatch saved before it had a
+/// negative. False when the loop has no area, or when any vertex of any loop (holes included) is
+/// off that plane (a draped boundary has no plane). Used to recover the plane of a hatch saved before it had a
 /// normal (issue #1700).
 inline bool BoundaryPlaneNormal(const CadFilledRegion& fr, ray3d::Vec3* out) {
   if (fr.loopStart.empty() || !out)
@@ -78,15 +85,13 @@ inline bool BoundaryPlaneNormal(const CadFilledRegion& fr, ray3d::Vec3* out) {
   n = ray3d::Scale(n, 1.0 / len);
   const std::size_t a0 = static_cast<std::size_t>(begin) * 3;
   const double d0 = n.x * fr.vertsXyz[a0] + n.y * fr.vertsXyz[a0 + 1] + n.z * fr.vertsXyz[a0 + 2];
-  double span = 0.0;  // the loop's size, for a relative planarity tolerance
-  for (int i = 1; i < cnt; ++i) {
-    const std::size_t a = static_cast<std::size_t>(begin + i) * 3;
-    span = std::max(span, std::fabs(fr.vertsXyz[a] - fr.vertsXyz[a0]) + std::fabs(fr.vertsXyz[a + 1] - fr.vertsXyz[a0 + 1]) +
-                              std::fabs(fr.vertsXyz[a + 2] - fr.vertsXyz[a0 + 2]));
-  }
-  for (int i = 1; i < cnt; ++i) {
-    const std::size_t a = static_cast<std::size_t>(begin + i) * 3;
-    const double d = n.x * fr.vertsXyz[a] + n.y * fr.vertsXyz[a + 1] + n.z * fr.vertsXyz[a + 2];
+  const std::size_t nv = fr.vertsXyz.size() / 3;  // every loop: holes lie in the same plane
+  double span = 0.0;  // the region's size, for a relative planarity tolerance
+  for (std::size_t i = 0; i < nv; ++i)
+    span = std::max(span, std::fabs(fr.vertsXyz[i * 3] - fr.vertsXyz[a0]) + std::fabs(fr.vertsXyz[i * 3 + 1] - fr.vertsXyz[a0 + 1]) +
+                              std::fabs(fr.vertsXyz[i * 3 + 2] - fr.vertsXyz[a0 + 2]));
+  for (std::size_t i = 0; i < nv; ++i) {
+    const double d = n.x * fr.vertsXyz[i * 3] + n.y * fr.vertsXyz[i * 3 + 1] + n.z * fr.vertsXyz[i * 3 + 2];
     if (std::fabs(d - d0) > 1e-6 * std::max(span, 1.0))
       return false;
   }

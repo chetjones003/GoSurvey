@@ -306,7 +306,9 @@ above.
   - MIRROR and MIRROR3D keep the angle's value (`MIRRHATCH 0`) even when the normal flips to -Z.
     MOVE and SCALE leave it as it is.
 - **CONVERT and a converting paste** turn a tilted hatch's normal and re-measure its pattern; a
-  hatch in plan still adds the turn. A hatch pasted onto a sheet becomes flat.
+  hatch in plan still adds the turn. A hatch pasted onto a sheet becomes flat and keeps its
+  pattern angle's value: seen from above, a tilted pattern's line families skew by different
+  amounts, so no single plan angle would show it.
 - **Files:** DWG reads and writes groups 210 and 30, turned through any insert the hatch sits in.
   DXF writes them (210 at full precision) and reads them back for solid fills, with a plan hatch's
   elevation. A normal turns through an insert by the inverse-transpose, so it stays square to the

@@ -2369,7 +2369,7 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
     if (!region.patternName.empty() && ray3d::Length(dir1) > 1e-12 &&
         ucs::FromNormal({0.0, 0.0, 0.0}, {region.nx, region.ny, region.nz}, &after))
       region.patternAngleDeg =
-          static_cast<float>(std::atan2(ray3d::Dot(dir1, after.yAxis), ray3d::Dot(dir1, after.xAxis)) * (180.0 / kPi));
+          hatchgeom::StoredPatternAngleDeg(std::atan2(ray3d::Dot(dir1, after.yAxis), ray3d::Dot(dir1, after.xAxis)) * (180.0 / kPi));
   }
   if (dwg->header.version >= R_2018 && h->paths != nullptr) {
     for (BITCODE_BL pi = 0; pi < h->num_paths; ++pi) {

@@ -572,6 +572,12 @@ TEST_CASE("Hatch fill follows AutoCAD: pattern turns with ROTATE, keeps its angl
     CHECK(ray3d::Dot(vert(0), ocs.zAxis) == Catch::Approx(3.0));  // group 30 of the header point
   }
 
+  SECTION("ROTATE -180 stores 180, never -180 (AutoCAD's (-180, 180])") {
+    store.cadFilledRegions[0].patternAngleDeg = 0.f;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationZ(0.0, 0.0, -kPi)));
+    CHECK(store.cadFilledRegions[0].patternAngleDeg == Catch::Approx(180.f));
+  }
+
   SECTION("MOVE leaves a pattern angle outside (-180, 180] as it is") {
     store.cadFilledRegions[0].patternAngleDeg = 200.f;
     REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::Translation({3, 4, 5})));
