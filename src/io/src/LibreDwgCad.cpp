@@ -2189,12 +2189,14 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
   // space: its points (groups 13, 14, 10) are world points and its text point (11) is in the OCS of
   // group 210. They are read in that plane's coordinates, written back here as if in plan (plus the
   // document origin, which the plan reading below takes off), so the plan reading applies unchanged.
-  BITCODE_3BD tiltX1{}, tiltX2{}, tiltDef{};
+  BITCODE_3BD tiltX1{}, tiltX2{}, tiltDef{}, tiltArc{};
   BITCODE_2RD tiltText{};
+  const BITCODE_3BD* arcPtIn = &common->def_pt;  // an angular dimension's arc point (group 10)
   const BITCODE_2RD* textMidIn = &common->text_midpt;
   const ray3d::Vec3 dn{common->extrusion.x, common->extrusion.y, common->extrusion.z};
   ucs::Ucs docs;
-  if (topLevelModel && xf.isIdentity() && (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR) &&
+  if (topLevelModel && xf.isIdentity() &&
+      (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR || ty == DWG_TYPE_DIMENSION_ANG3PT) &&
       xline1 != nullptr && xline2 != nullptr && centerOrDefPt != nullptr && std::isfinite(dn.x) &&
       std::isfinite(dn.y) && std::isfinite(dn.z) &&
       !IsFlatNormal(static_cast<float>(dn.x), static_cast<float>(dn.y), static_cast<float>(dn.z)) &&
@@ -2207,6 +2209,8 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     toPlane(*xline1, &tiltX1);
     toPlane(*xline2, &tiltX2);
     toPlane(*centerOrDefPt, &tiltDef);
+    toPlane(common->def_pt, &tiltArc);
+    arcPtIn = &tiltArc;
     const ray3d::Vec3 tw = ucs::UcsToWorld(docs, {common->text_midpt.x, common->text_midpt.y, common->elevation});
     BITCODE_3BD tp{};
     toPlane({tw.x, tw.y, tw.z}, &tp);
@@ -2295,7 +2299,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     a.dimExt2X = x2 - st.drawing.worldDocumentOriginX;
     a.dimExt2Y = y2 - st.drawing.worldDocumentOriginY;
     double dpx = 0, dpy = 0;
-    xf.apply(common->def_pt.x, common->def_pt.y, &dpx, &dpy);
+    xf.apply(arcPtIn->x, arcPtIn->y, &dpx, &dpy);
     dpx -= st.drawing.worldDocumentOriginX;
     dpy -= st.drawing.worldDocumentOriginY;
     a.dimSignedOffset = std::hypot(dpx - a.dimAngVertexX, dpy - a.dimAngVertexY);
@@ -7255,10 +7259,14 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
       auto* dimG = dwg_add_DIMENSION_ANG3PT(hdr, &center, &x1, &x2, &textMid);
       if (dimG != nullptr) {
         common = reinterpret_cast<Dwg_DIMENSION_common*>(dimG);
-        // The wrapper leaves the arc point (DXF 10) unset.
-        common->def_pt.x = center.x + static_cast<double>(bisx) * R;
-        common->def_pt.y = center.y + static_cast<double>(bisy) * R;
-        common->def_pt.z = center.z;
+        // The wrapper leaves the arc point (DXF 10) unset: on the bisector at the arc's radius, in the
+        // dimension's plane (placed where it stands when tilted, issue #1700).
+        dwg_point_3d arcPt{};
+        world(an.dimAngVertexX + static_cast<double>(bisx) * R, an.dimAngVertexY + static_cast<double>(bisy) * R,
+              an.insZ, &arcPt);
+        common->def_pt.x = arcPt.x;
+        common->def_pt.y = arcPt.y;
+        common->def_pt.z = arcPt.z;
         common->act_measurement = theta;
       }
     }

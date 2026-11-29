@@ -402,7 +402,7 @@ struct CadAnnotation {
   float plottedHeightInches = 0.125f;
   /// CCW from +X (math \c atan2); UI shows clockwise-from-north via \c BearingCwNorthDegFromMathAngleRad.
   float rotationRad = 0.f;
-  /// TEXT and MTEXT only (issue #1700): the normal of the plane the text lies in, AutoCAD's group 210.
+  /// TEXT, MTEXT and dimensions (issue #1700): the normal of the plane it lies in, AutoCAD's group 210.
   /// +Z for text in plan, which is every text before tilting existed. A tilted text keeps its
   /// insertion, its MTEXT box and \ref rotationRad in that plane's own coordinates (the Arbitrary
   /// Axis frame, \c ucs::FromNormal, as AutoCAD keeps TEXT groups 10 and 50), and \ref insZ is its
@@ -629,11 +629,12 @@ inline constexpr float kCadTextAdvanceFactor = 0.55f;
   return kCadTextAdvanceFactor * h * std::max(1.f, static_cast<float>(CadTextGlyphCount(text)));
 }
 
-/// True for a TEXT, MTEXT or linear or aligned dimension lying out of plan (issue #1700): its
-/// coordinates (insertion, box, extension points) are its plane's own.
+/// True for a TEXT, MTEXT or dimension lying out of plan (issue #1700): its coordinates (insertion,
+/// box, extension points, an angular dimension's vertex) are its plane's own.
 [[nodiscard]] inline bool CadAnnotationTilted(const CadAnnotation& a) {
   return (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ||
-          a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) &&
+          a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
+          a.kind == CadAnnotation::Kind::DimAngular) &&
          !(a.nx == 0.f && a.ny == 0.f && a.nz == 1.f);
 }
 
@@ -817,6 +818,61 @@ inline void CadMtextPlaceFrame(CadAnnotation& a, float w, float h) {
 inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
   if (!CadAnnotationTilted(a))
     return;
+  if (a.kind == CadAnnotation::Kind::DimAngular) {
+    // An angular dimension lands where its vertex and ray points show from above; its arc radius is
+    // re-measured to where the arc's point on its bisector shows, and it keeps its true angle.
+    const auto plan = [&](double x, double y) { return CadAnnotationPlaneToLocal(a, x, y); };
+    // The bisector of its rays, as CadDimAngularComputeFrame takes it: perpendicular to the first ray
+    // when they are opposite (a straight angle).
+    const double u1x = a.dimExt1X - a.dimAngVertexX, u1y = a.dimExt1Y - a.dimAngVertexY;
+    const double u2x = a.dimExt2X - a.dimAngVertexX, u2y = a.dimExt2Y - a.dimAngVertexY;
+    const double l1 = std::hypot(u1x, u1y), l2 = std::hypot(u2x, u2y);
+    double bx = (l1 > 1e-12 ? u1x / l1 : 1.0) + (l2 > 1e-12 ? u2x / l2 : 0.0);
+    double by = (l1 > 1e-12 ? u1y / l1 : 0.0) + (l2 > 1e-12 ? u2y / l2 : 0.0);
+    if (std::hypot(bx, by) < 1e-9) {
+      bx = l1 > 1e-12 ? -u1y / l1 : 0.0;
+      by = l1 > 1e-12 ? u1x / l1 : 1.0;
+    }
+    const double bl = std::hypot(bx, by);
+    bx /= bl;
+    by /= bl;
+    const ray3d::Vec3 v = plan(a.dimAngVertexX, a.dimAngVertexY);
+    ray3d::Vec3 e1 = plan(a.dimExt1X, a.dimExt1Y), e2 = plan(a.dimExt2X, a.dimExt2Y);
+    ray3d::Vec3 arc = plan(a.dimAngVertexX + a.dimSignedOffset * bx, a.dimAngVertexY + a.dimSignedOffset * by);
+    ray3d::Vec3 label = plan(a.insX, a.insY);
+    // Seen edge-on (a ray shrinks to its vertex or the rays line up in plan), the projection would
+    // leave no angle to draw: it lies flat in its true shape instead, its vertex where it shows.
+    const double p1x = e1.x - v.x, p1y = e1.y - v.y, p2x = e2.x - v.x, p2y = e2.y - v.y;
+    const double pl1 = std::hypot(p1x, p1y), pl2 = std::hypot(p2x, p2y);
+    const bool degenerate = pl1 < 1e-6 * std::max(l1, 1e-12) || pl2 < 1e-6 * std::max(l2, 1e-12) ||
+                            std::fabs(p1x * p2y - p1y * p2x) < 1e-6 * pl1 * pl2;
+    if (degenerate) {
+      const double sx = v.x - a.dimAngVertexX, sy = v.y - a.dimAngVertexY;
+      e1 = {a.dimExt1X + sx, a.dimExt1Y + sy, v.z};
+      e2 = {a.dimExt2X + sx, a.dimExt2Y + sy, v.z};
+      arc = {a.dimAngVertexX + a.dimSignedOffset * bx + sx, a.dimAngVertexY + a.dimSignedOffset * by + sy, v.z};
+      label = {a.insX + sx, a.insY + sy, v.z};
+    }
+    if (a.dimensionTextOverride.empty())
+      a.dimensionTextOverride = a.text;  // its true angle, not the one it shows in plan
+    a.nx = 0.f;
+    a.ny = 0.f;
+    a.nz = 1.f;
+    a.dimAngVertexX = v.x;
+    a.dimAngVertexY = v.y;
+    a.dimExt1X = e1.x;
+    a.dimExt1Y = e1.y;
+    a.dimExt2X = e2.x;
+    a.dimExt2Y = e2.y;
+    a.insX = static_cast<float>(label.x);
+    a.insY = static_cast<float>(label.y);
+    a.insZ = static_cast<float>(v.z);
+    const double r = std::hypot(arc.x - v.x, arc.y - v.y);
+    if (r > 1e-9)
+      a.dimSignedOffset = r;
+    a.rotationRad = 0.f;  // angular text is horizontal (REQ-477)
+    return;
+  }
   if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
     // A dimension lands where its points show from above: its extension points and label move to
     // their plan positions, a linear one turns to the plan direction its dimension line shows, and

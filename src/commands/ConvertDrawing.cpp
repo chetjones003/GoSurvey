@@ -158,8 +158,12 @@ void MoveAnnotations(std::vector<CadAnnotation>& annotations, const Xf& f, doubl
       if (a.kind == CadAnnotation::Kind::DimLinear)  // its dimension line turns with the drawing
         a.dimLinearRotationRad = CadDimLinearNormalizedAngle(a.dimLinearRotationRad + rotationRad);
     }
-    if (a.kind == CadAnnotation::Kind::DimAngular)
+    if (a.kind == CadAnnotation::Kind::DimAngular) {  // its vertex, rays and radius move together
       f.Pt(&a.dimAngVertexX, &a.dimAngVertexY);
+      f.Pt(&a.dimExt1X, &a.dimExt1Y);
+      f.Pt(&a.dimExt2X, &a.dimExt2Y);
+      a.dimSignedOffset *= f.s;
+    }
   }
 }
 
@@ -207,8 +211,8 @@ std::vector<std::string> UnconvertibleKinds(const AppCommandState& st, bool rota
   // A tilted text keeps plane coordinates (issue #1700); the conversion moves plan coordinates.
   const size_t tiltedText = static_cast<size_t>(std::count_if(st.drawing.cadAnnotations.begin(), st.drawing.cadAnnotations.end(),
                                                               [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
-  if (tiltedText > 0)
-    k.push_back(Plural(tiltedText, "text in a tilted plane", "texts in tilted planes"));
+  if (tiltedText > 0)  // text and dimensions alike
+    k.push_back(Plural(tiltedText, "annotation in a tilted plane", "annotations in tilted planes"));
   const size_t tiltedTables = static_cast<size_t>(std::count_if(st.drawing.cadTables.begin(), st.drawing.cadTables.end(),
                                                                 [](const CadTable& t) { return CadTableTilted(t); }));
   if (tiltedTables > 0)  // plane coordinates as well (issue #1700)
@@ -311,7 +315,7 @@ std::vector<std::string> UnconvertibleKinds(const CadClipboard& cb, bool rotates
   const size_t tiltedText = static_cast<size_t>(std::count_if(cb.content.cadAnnotations.begin(), cb.content.cadAnnotations.end(),
                                                               [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
   if (tiltedText > 0)  // plane coordinates (issue #1700), which the conversion does not move
-    k.push_back(Plural(tiltedText, "text in a tilted plane", "texts in tilted planes"));
+    k.push_back(Plural(tiltedText, "annotation in a tilted plane", "annotations in tilted planes"));
   const size_t tiltedTables = static_cast<size_t>(std::count_if(cb.content.cadTables.begin(), cb.content.cadTables.end(),
                                                                 [](const CadTable& t) { return CadTableTilted(t); }));
   if (tiltedTables > 0)

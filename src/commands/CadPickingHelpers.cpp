@@ -60,6 +60,11 @@ int TiltedTextPick(const AppCommandState& cmd, const CadAnnotation& a, float wx,
       outline.emplace_back(at(a.dimExt2X, a.dimExt2Y), at(sx2, sy2));
       outline.emplace_back(at(sx1, sy1), at(sx2, sy2));
     }
+    if (a.kind == CadAnnotation::Kind::DimAngular) {  // its rays, from the vertex
+      const ray3d::Vec3 v = CadAnnotationPlaneToLocal(a, a.dimAngVertexX, a.dimAngVertexY);
+      outline.emplace_back(v, CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y));
+      outline.emplace_back(v, CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y));
+    }
     auto across = [&](const ray3d::Vec3& p) {
       const ray3d::Vec3 r = ray3d::Sub(p, o);
       return ray3d::Sub(r, ray3d::Scale(dn, ray3d::Dot(r, dn)));

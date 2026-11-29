@@ -1106,8 +1106,7 @@ template <class T>
 /// A hatch takes any transform: it stores its plane's normal (issue #1700).
 ///
 /// An annotation is judged per entity (\ref SupportsAnnotationTransform): TEXT and MTEXT store their
-/// plane's normal and take any transform (issue #1700), and so do linear and aligned dimensions;
-/// angular dimensions do not yet. A multileader takes
+/// plane's normal and take any transform (issue #1700), and so do dimensions. A multileader takes
 /// any transform: its leader paths are 3D and its MTEXT label lies in its own plane. A table stores
 /// its plane's normal and takes any transform. A Position Marker is a
 /// surveyed position (REQ-359): it only moves. Kinds that other systems own (`FeatureLine`,
@@ -1168,10 +1167,11 @@ inline bool TransformEllipse(CadEntityStore& store, std::size_t index, const Sim
 [[nodiscard]] inline bool SupportsAnnotationTransform(const CadAnnotation& a, const SimilarityTransform& xf) {
   if (!xf.valid())
     return false;
-  // A survey point's label follows its point, which stays in plan. A linear or aligned dimension
-  // lies in its own plane too (issue #1700); an angular one does not yet.
+  // A survey point's label follows its point, which stays in plan. A dimension lies in its own
+  // plane too (issue #1700).
   if ((a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ||
-       a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) &&
+       a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
+       a.kind == CadAnnotation::Kind::DimAngular) &&
       a.surveyPointLabelForId < 0)
     return true;
   return xf.isPlanarZ();
@@ -1650,8 +1650,14 @@ struct EntityBoundsContext {
   if (index >= store.cadAnnotations.size())
     return b;
   const CadAnnotation& a = store.cadAnnotations[index];
-  if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned)) {
-    // A tilted dimension (issue #1700): its box in its own plane, where its corners stand.
+  if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
+                                 a.kind == CadAnnotation::Kind::DimAngular)) {
+    // A tilted dimension (issue #1700): its box in its own plane, where its corners stand, and its
+    // measured points (an angular dimension's vertex and rays).
+    if (a.kind == CadAnnotation::Kind::DimAngular)
+      b.expand(CadAnnotationPlaneToLocal(a, a.dimAngVertexX, a.dimAngVertexY));
+    b.expand(CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y));
+    b.expand(CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y));
     CadAnnotation inPlane = a;
     inPlane.nx = 0.f;
     inPlane.ny = 0.f;

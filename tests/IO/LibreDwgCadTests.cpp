@@ -7440,15 +7440,24 @@ TEST_CASE("A tilted table keeps its plane in the document file, writes its grid 
   CHECK(afterEdge.y - after0.y == Catch::Approx(beforeEdge.y - before0.y).margin(1e-4));
 }
 
-TEST_CASE("DWG and the document file keep a tilted linear and aligned dimension in its plane (issue #1700)",
+TEST_CASE("DWG and the document file keep a tilted linear, aligned and angular dimension in its plane (issue #1700)",
           "[dwg][gs][dimension][issue1700]") {
-  for (const CadAnnotation::Kind kind : {CadAnnotation::Kind::DimLinear, CadAnnotation::Kind::DimAligned}) {
+  for (const CadAnnotation::Kind kind :
+       {CadAnnotation::Kind::DimLinear, CadAnnotation::Kind::DimAligned, CadAnnotation::Kind::DimAngular}) {
     CadAnnotation d;
     d.kind = kind;
     d.dimExt1X = 16.0;
     d.dimExt1Y = 12.0;
     d.dimExt2X = 20.0;
     d.dimExt2Y = 12.0;
+    if (kind == CadAnnotation::Kind::DimAngular) {  // a right angle at (16,10)
+      d.dimAngVertexX = 16.0;
+      d.dimAngVertexY = 10.0;
+      d.dimExt1X = 20.0;
+      d.dimExt1Y = 10.0;
+      d.dimExt2X = 16.0;
+      d.dimExt2Y = 14.0;
+    }
     d.dimSignedOffset = 2.0;
     d.insX = 18.f;
     d.insY = 14.f;
@@ -7462,7 +7471,8 @@ TEST_CASE("DWG and the document file keep a tilted linear and aligned dimension 
     const CadAnnotation want = store.cadAnnotations[0];
     REQUIRE(CadAnnotationTilted(want));
     for (const bool dwg : {true, false}) {
-      INFO((kind == CadAnnotation::Kind::DimLinear ? "linear " : "aligned ") << (dwg ? "DWG" : ".gs"));
+      INFO((kind == CadAnnotation::Kind::DimLinear ? "linear " : kind == CadAnnotation::Kind::DimAligned ? "aligned " : "angular ")
+           << (dwg ? "DWG" : ".gs"));
       AppCommandState st;
       st.drawing.modelUnitsPerPlottedInch = 1.f;
       st.drawing.worldDocumentOriginX = 1000.0;
@@ -7499,6 +7509,13 @@ TEST_CASE("DWG and the document file keep a tilted linear and aligned dimension 
         CHECK(got.z == Catch::Approx(exp.z).margin(1e-4));
       }
       CHECK(back.dimSignedOffset == Catch::Approx(want.dimSignedOffset).margin(1e-4));
+      if (kind == CadAnnotation::Kind::DimAngular) {  // its vertex (group 15) through the plane too
+        const ray3d::Vec3 gv = CadAnnotationPlaneToLocal(back, back.dimAngVertexX, back.dimAngVertexY);
+        const ray3d::Vec3 ev = CadAnnotationPlaneToLocal(want, want.dimAngVertexX, want.dimAngVertexY);
+        CHECK(gv.x + in.drawing.worldDocumentOriginX == Catch::Approx(ev.x + 1000.0).margin(1e-3));
+        CHECK(gv.y + in.drawing.worldDocumentOriginY == Catch::Approx(ev.y + 2000.0).margin(1e-3));
+        CHECK(gv.z == Catch::Approx(ev.z).margin(1e-4));
+      }
       if (kind == CadAnnotation::Kind::DimLinear)
         CHECK(std::remainder(back.dimLinearRotationRad - want.dimLinearRotationRad, 2.0 * 3.14159265358979323846) ==
               Catch::Approx(0.0).margin(1e-4));
@@ -7546,7 +7563,7 @@ TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #170
   st.drawing.cadAnnotations.push_back(TiltedText(CadAnnotation::Kind::Mtext));
   st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
   const std::vector<std::string> kinds = UnconvertibleKinds(st, false);
-  CHECK(std::find(kinds.begin(), kinds.end(), "1 text in a tilted plane") != kinds.end());
+  CHECK(std::find(kinds.begin(), kinds.end(), "1 annotation in a tilted plane") != kinds.end());
 }
 
 TEST_CASE("CONVERT keeps a plan hatch's pattern angle in AutoCAD's (-180, 180] (issue #1700)", "[convert][issue1700]") {
