@@ -134,15 +134,9 @@ TEST_CASE("Capabilities declare refusal reasons for every unsupported op", "[doc
   // A multileader tips out of plan (issue #1700): its leaders are 3D and its label has a plane.
   CHECK(doc::CheckOpSupport(EntityKind::Multileader, doc::EntityOp::Rotate3d).supported);
 
-  // Kinds with no plane normal rotate, scale and mirror in plan but refuse a tilted ROTATE, by name.
-  for (EntityKind k : {EntityKind::Table}) {
-    CHECK(doc::CheckOpSupport(k, doc::EntityOp::RotatePlan).supported);
-    CHECK(doc::CheckOpSupport(k, doc::EntityOp::Scale).supported);
-    CHECK(doc::CheckOpSupport(k, doc::EntityOp::Mirror).supported);
-    const doc::OpSupport tilt = doc::CheckOpSupport(k, doc::EntityOp::Rotate3d);
-    CHECK_FALSE(tilt.supported);
-    CHECK(tilt.refusalReason.find("plane normal") != std::string_view::npos);
-  }
+  // A table stores its plane's normal and tips out of plan too (issue #1700).
+  CHECK(doc::CheckOpSupport(EntityKind::Table, doc::EntityOp::RotatePlan).supported);
+  CHECK(doc::CheckOpSupport(EntityKind::Table, doc::EntityOp::Rotate3d).supported);
 
   // STRETCH moves part of an object; kinds that can only move whole say so.
   for (EntityKind k : {EntityKind::Solid, EntityKind::PipeRun, EntityKind::Mesh}) {

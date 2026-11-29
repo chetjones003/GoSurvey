@@ -426,10 +426,10 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
     if (ix >= store.cadTables.size())
       return false;
     CadTable& t = store.cadTables[ix];
-    if (!w.contains({t.insX, t.insY, t.insZ}))
+    // Where the insertion stands, and the move read in the table's plane when tilted (issue #1700).
+    if (!w.contains(CadTablePlaneToLocal(t, t.insX, t.insY)))
       return false;
-    CadTableTranslate(&t, static_cast<float>(d.x), static_cast<float>(d.y));
-    t.insZ += static_cast<float>(d.z);
+    CadTableTranslate(&t, static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z));
     return true;
   }
   case EntityKind::FilledRegion: {

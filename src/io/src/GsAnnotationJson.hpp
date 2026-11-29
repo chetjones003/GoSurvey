@@ -216,6 +216,8 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   o["width"] = t.width;
   o["height"] = t.height;
   o["rotationRad"] = t.rotationRad;
+  if (CadTableTilted(t))  // omitted in plan, so a flat drawing's file is unchanged (issue #1700)
+    o["normal"] = {t.nx, t.ny, t.nz};
   if (t.localYFlipped)
     o["localYFlipped"] = true;
   o["cols"] = t.cols;
@@ -245,6 +247,17 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   t.width = o.value("width", t.width);
   t.height = o.value("height", t.height);
   t.rotationRad = o.value("rotationRad", t.rotationRad);
+  if (const auto nIt = o.find("normal"); nIt != o.end() && nIt->is_array() && nIt->size() == 3 &&
+                                          (*nIt)[0].is_number() && (*nIt)[1].is_number() && (*nIt)[2].is_number()) {
+    // A tilted table (issue #1700). A normal that is not a usable direction leaves it in plan.
+    const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
+    const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+    if (std::isfinite(len) && len > 0.5 && len < 2.0) {
+      t.nx = static_cast<float>(nx / len);
+      t.ny = static_cast<float>(ny / len);
+      t.nz = static_cast<float>(nz / len);
+    }
+  }
   t.localYFlipped = o.value("localYFlipped", t.localYFlipped);
   t.cols = o.value("cols", t.cols);
   if (o.contains("cells") && o["cells"].is_array())

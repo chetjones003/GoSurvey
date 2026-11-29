@@ -907,11 +907,14 @@ void AppendOverlayKindPreview(const AppCommandState& cmd, const DrawingContent& 
     if (k >= d.cadTables.size())
       return;
     const CadTable& t = d.cadTables[k];
-    float x[4], y[4];
+    // The corners where they stand: in the table's plane when tilted (issue #1700).
+    const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
+    const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+    ray3d::Vec3 q[4];
     for (int c = 0; c < 4; ++c)
-      CadTableWorldCorner(t, c, &x[c], &y[c]);
+      q[c] = CadTableLocalToPoint3(t, lx[c], ly[c]);
     for (int c = 0; c < 4; ++c)
-      AppendSeg(lines, x[c], y[c], t.insZ, x[(c + 1) % 4], y[(c + 1) % 4], t.insZ);
+      AppendSeg(lines, q[c].x, q[c].y, q[c].z, q[(c + 1) % 4].x, q[(c + 1) % 4].y, q[(c + 1) % 4].z);
   } else if (e.type == SelectedEntity::Type::Multileader) {
     if (k >= d.cadMultileaders.size())
       return;

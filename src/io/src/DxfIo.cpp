@@ -4257,7 +4257,10 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     CadTableWorldAabb(t, &tmnX, &tmnY, &tmxX, &tmxY);
     accExt(static_cast<double>(tmnX), static_cast<double>(tmnY));
     accExt(static_cast<double>(tmxX), static_cast<double>(tmxY));
-    accExtZ(static_cast<double>(t.insZ));
+    const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
+    const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+    for (int k = 0; k < 4; ++k)  // its corners' heights: in its plane when tilted (issue #1700)
+      accExtZ(CadTableLocalToPoint3(t, lx[k], ly[k]).z);
   }
   for (const SurveyPoint& p : st.drawing.surveyPoints) {
     // Same q6 reader-agreement technique as every other entity kind here (Phase B): the extent
@@ -6282,6 +6285,19 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.height = std::to_string(hWorld);
       rec.text = sanitizeDxfText(t.cells[ci]);
       rec.rotationDeg = std::to_string(rotDeg);
+      if (CadTableTilted(t)) {
+        // A tilted table (issue #1700): each cell's text in the table's plane, groups 10/20/30 and 50
+        // in the OCS of group 210, from the cell's top-left one text height down.
+        const CadTableCellRect local = CadTableLocalCellRect(t, static_cast<int>(ci));
+        const ray3d::Vec3 base = CadTableLocalToPoint3(t, local.x0, local.y0 + static_cast<float>(hWorld));
+        const ray3d::Vec3 q = ucs::WorldToUcs(CadTablePlaneAxes(t), {worldX(base.x), worldY(base.y), base.z});
+        rec.x = std::to_string(q.x);
+        rec.y = std::to_string(q.y);
+        rec.z = std::to_string(q.z);
+        rec.extrusionX = extrusionText(static_cast<double>(t.nx));
+        rec.extrusionY = extrusionText(static_cast<double>(t.ny));
+        rec.extrusionZ = extrusionText(static_cast<double>(t.nz));
+      }
       emitTextRecord(rec);
       ++nTextOut;
     }

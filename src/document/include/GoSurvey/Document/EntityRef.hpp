@@ -151,8 +151,6 @@ struct OpSupport {
       "Rotate about a UCS with an upright Z axis.";
   constexpr std::string_view kPositionMarkerReason =
       "a Position Marker can only be moved, copied or erased.";
-  constexpr std::string_view kNoPlaneNormalReason =
-      "it stores no plane normal, so it cannot be tipped out of plan yet. Use a UCS with an upright Z axis.";
   constexpr std::string_view kSurfaceReason =
       "a surface's shape comes from its definition, so moving it would be undone by the next rebuild. "
       "Edit its definition in the Surfaces panel instead.";
@@ -193,8 +191,9 @@ struct OpSupport {
     return {"surface", "surface(s)", false, false, false, false, false, false, false, false, false, true,
             kSurfaceReason, kSurfaceReason, kSurfaceReason, kSurfaceReason};
   case EntityKind::Table:
-    return {"table", "table(s)", true, false, true, true, true, false, true, true, true, true,
-            {}, kNoPlaneNormalReason, {}, {}};
+    // It stores its plane's normal, so it tips out of plan (issue #1700).
+    return {"table", "table(s)", true, false, true, true, true, true, true, true, true, true,
+            {}, {}, {}, {}};
   case EntityKind::BlockRef:
     // STRETCH moves an insert whose insertion point is inside the window, as AutoCAD's does.
     return {"block reference", "block reference(s)", true, false, true, true, true, true, true, true, true, true,

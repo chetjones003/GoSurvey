@@ -146,7 +146,8 @@ the way AutoCAD does. COPY, rotate-copy, MIRROR and ARRAY make the copies first,
 | Block references | Every command. A mirrored block gets a negative X scale, as AutoCAD stores it |
 | Hatch fills | Every command, including ROTATE about a tilted UCS axis and MIRROR across a tilted mirror plane. ROTATE turns the pattern with the boundary, SCALE scales the pattern spacing, and MIRROR keeps the pattern angle (AutoCAD's `MIRRHATCH 0`). A hatch stood up by `3DROTATE` keeps its own plane: its pattern is drawn in that plane, and DWG, DXF and `.gs` files keep the plane |
 | TEXT, MTEXT | Every command, including `3DROTATE`, ROTATE about a tilted UCS axis and MIRROR across a tilted plane: text tipped out of plan keeps its own plane, as in AutoCAD, and DWG, DXF and `.gs` files keep that plane. Copied onto a sheet, a tilted text lies flat where it shows from above. MIRROR keeps text readable (AutoCAD's `MIRRTEXT 0`): the text lands on the mirror image of where it was and reads normally. TEXT and MTEXT are turned end for end when the mirror reverses their left-to-right direction, and top for bottom otherwise, as in AutoCAD, so text mirrored across a horizontal line keeps its angle |
-| Dimensions, tables | Every command in plan. Their text is always turned end for end by MIRROR |
+| Tables | Every command, including `3DROTATE`, ROTATE about a tilted UCS axis and MIRROR across a tilted plane: the table stands in its own plane, turned rigidly, and `.gs` files keep that plane (DWG and DXF write its grid and cell text in that plane). A tilted table's cells are edited after turning it back into plan. MIRROR keeps it readable |
+| Dimensions | Every command in plan. Their text is always turned end for end by MIRROR |
 | Multileaders | Every command, including `3DROTATE`, ROTATE about a tilted UCS axis and MIRROR across a tilted plane: the leaders turn in 3D and the label stands in its own plane, as in AutoCAD, and DWG and `.gs` files keep that plane. The label stays readable under MIRROR, turned back the same way as MTEXT |
 | PDF underlays | MOVE, COPY, ROTATE, SCALE and MIRROR. A mirrored underlay shows its page mirrored, as AutoCAD stores it (a negative X scale) |
 | Position Markers | MOVE and COPY only (they mark a surveyed position) |
@@ -155,7 +156,7 @@ the way AutoCAD does. COPY, rotate-copy, MIRROR and ARRAY make the copies first,
 
 Anything a command cannot transform is left alone and named in the command line, for example
 `ROTATE — 1 dimension(s) excluded: it stores no plane normal, so it cannot be tipped out of plan yet.`
-Dimensions and tables cannot yet be rotated about a tilted UCS axis. A tilted MTEXT
+Dimensions cannot yet be rotated about a tilted UCS axis. A tilted MTEXT
 has no frame grips yet; edit it in plan, or move it with MOVE.
 
 ---

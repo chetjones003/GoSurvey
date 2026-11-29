@@ -1073,7 +1073,15 @@ std::vector<KindRow> BuildTable() {
         out.scalars[2] = p.scalars[2] - kHalfPi;
         return out;
       }),
-      Refused(),
+      // ROTATE3D stands the table up in the plane x = 3 (normal (1,0,0)), its rows running along -Z: a
+      // clean rigid turn (issue #1700, owner's decision over the AutoCAD console's placement). Its
+      // insertion is in that plane's coordinates (world y, z) at elevation 3: (16,12,3) stands at (3,12,-16).
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = p;
+        out.pts[0] = {12.0, -16.0, 3.0};
+        out.scalars[2] = -kHalfPi;
+        return out;
+      }),
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[0] = p.scalars[0] * kScaleFactor;

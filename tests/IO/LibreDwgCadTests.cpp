@@ -7332,6 +7332,89 @@ TEST_CASE("A multileader label turned 90 degrees in plan is picked and bounded a
   CHECK_FALSE(GoSurvey::Document::CadMultileaderHit(ml, 13.0, 10.25, 0.01f, &d2));  // empty space
 }
 
+TEST_CASE("A tilted table keeps its plane in the document file, writes its grid in 3D to DWG, and keeps CONVERT out (issue #1700)",
+          "[gs][dwg][table][issue1700]") {
+  CadTable t;
+  t.insX = 16.f;
+  t.insY = 12.f;
+  t.width = 5.f;
+  t.height = 2.f;
+  t.cols = 2;
+  t.cells = {"A", "B"};
+  CadDrawingEntityStore store;
+  store.cadTables.push_back(t);
+  store.cadTableAttrs.push_back(EntityAttributes{});
+  REQUIRE(GoSurvey::Document::TransformEntity(
+      store, {GoSurvey::Document::EntityKind::Table, 0},
+      GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, 3.14159265358979323846 / 2.0)));
+  const CadTable tilted = store.cadTables[0];
+
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  st.drawing.cadTables.push_back(tilted);
+  st.drawing.cadTableAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  AppCommandState in;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(in, SerializeGoSurveyJson(st), log));
+  REQUIRE(in.drawing.cadTables.size() == 1);
+  CHECK(in.drawing.cadTables[0].nx == Catch::Approx(1.f));
+  const ray3d::Vec3 at = CadTableLocalToPoint3(in.drawing.cadTables[0], 0.f, 0.f);
+  CHECK(at.x == Catch::Approx(0.0).margin(1e-4));
+  CHECK(at.z == Catch::Approx(-16.0).margin(1e-4));
+
+  // DWG has no TABLE writer: its grid goes out as LINEs, here standing in the plane x = 0.
+  ScratchDir dir("dwg-table-tilted");
+  const auto p = (dir.path / "t.dwg").string();
+  REQUIRE(ExportDwgFile(st, p.c_str(), log));
+  Dwg_Data dwg{};
+  REQUIRE(dwg_read_file(p.c_str(), &dwg) < DWG_ERR_CRITICAL);
+  int lines = 0, inPlane = 0;
+  for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+    const Dwg_Object& o = dwg.object[i];
+    if (o.fixedtype != DWG_TYPE_LINE || o.tio.entity == nullptr || o.tio.entity->tio.LINE == nullptr)
+      continue;
+    ++lines;
+    const Dwg_Entity_LINE* l = o.tio.entity->tio.LINE;
+    if (std::fabs(l->start.x) < 1e-4 && std::fabs(l->end.x) < 1e-4 && l->start.z <= 1e-4 && l->end.z <= 1e-4)
+      ++inPlane;
+  }
+  dwg_free(&dwg);
+  CHECK(lines > 0);
+  CHECK(inPlane == lines);
+
+  // CONVERT moves plan coordinates, so a tilted table keeps it out; a sheet lays it flat.
+  const std::vector<std::string> kinds = UnconvertibleKinds(st, false);
+  CHECK(std::find(kinds.begin(), kinds.end(), "1 table in a tilted plane") != kinds.end());
+  CadTable flat = tilted;
+  CadTableFlattenToPlan(flat);
+  CHECK_FALSE(CadTableTilted(flat));
+  CHECK(flat.insX == Catch::Approx(0.f).margin(1e-4));
+  CHECK(flat.insY == Catch::Approx(12.f).margin(1e-4));
+
+  // Facing down (MIRROR3D across XY): laid flat, its body stays on the side it shows from above.
+  CadDrawingEntityStore down;
+  down.cadTables.push_back(t);
+  down.cadTableAttrs.push_back(EntityAttributes{});
+  REQUIRE(GoSurvey::Document::TransformEntity(
+      down, {GoSurvey::Document::EntityKind::Table, 0},
+      GoSurvey::Document::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, {0, 0, 1})));
+  CadTable facingDown = down.cadTables[0];
+  const ray3d::Vec3 before0 = CadTableLocalToPoint3(facingDown, 0.f, 0.f);
+  const ray3d::Vec3 beforeBody = CadTableLocalToPoint3(facingDown, 0.f, 1.f);
+  const ray3d::Vec3 beforeEdge = CadTableLocalToPoint3(facingDown, 1.f, 0.f);
+  CadTableFlattenToPlan(facingDown);
+  CHECK_FALSE(CadTableTilted(facingDown));
+  const ray3d::Vec3 after0 = CadTableLocalToPoint3(facingDown, 0.f, 0.f);
+  const ray3d::Vec3 afterBody = CadTableLocalToPoint3(facingDown, 0.f, 1.f);
+  const ray3d::Vec3 afterEdge = CadTableLocalToPoint3(facingDown, 1.f, 0.f);
+  CHECK(after0.x == Catch::Approx(before0.x).margin(1e-4));
+  CHECK(after0.y == Catch::Approx(before0.y).margin(1e-4));
+  CHECK(afterBody.x - after0.x == Catch::Approx(beforeBody.x - before0.x).margin(1e-4));
+  CHECK(afterBody.y - after0.y == Catch::Approx(beforeBody.y - before0.y).margin(1e-4));
+  CHECK(afterEdge.x - after0.x == Catch::Approx(beforeEdge.x - before0.x).margin(1e-4));
+  CHECK(afterEdge.y - after0.y == Catch::Approx(beforeEdge.y - before0.y).margin(1e-4));
+}
+
 TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #1700)", "[paste][convert][issue1700]") {
   CadAnnotation t = TiltedText(CadAnnotation::Kind::Text);
   CadAnnotationFlattenToPlan(t);
