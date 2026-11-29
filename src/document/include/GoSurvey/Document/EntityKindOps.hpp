@@ -1106,9 +1106,10 @@ template <class T>
 /// A hatch takes any transform: it stores its plane's normal (issue #1700).
 ///
 /// An annotation is judged per entity (\ref SupportsAnnotationTransform): TEXT and MTEXT store their
-/// plane's normal and take any transform (issue #1700); dimensions do not yet. Tables and
-/// multileaders have no plane normal, so they take only transforms that keep world +Z (move, plan
-/// rotate, scale, mirror across a vertical plane). A Position Marker is a
+/// plane's normal and take any transform (issue #1700); dimensions do not yet. A multileader takes
+/// any transform: its leader paths are 3D and its MTEXT label lies in its own plane. Tables have no
+/// plane normal, so they take only transforms that keep world +Z (move, plan rotate, scale, mirror
+/// across a vertical plane). A Position Marker is a
 /// surveyed position (REQ-359): it only moves. Kinds that other systems own (`FeatureLine`,
 /// `Surface`, `PointCloud`) are not transformed here.
 [[nodiscard]] inline bool SupportsEntityTransform(EntityKind kind, const SimilarityTransform& xf) {
@@ -1117,8 +1118,9 @@ template <class T>
   switch (kind) {
   case EntityKind::Annotation:
     return xf.valid();  // per entity: SupportsAnnotationTransform
-  case EntityKind::Table:
   case EntityKind::Multileader:
+    return true;  // its leaders are 3D and its label stores its plane (issue #1700)
+  case EntityKind::Table:
     return xf.isPlanarZ();
   case EntityKind::PositionMarker:
     return xf.isTranslationOnly();
@@ -1483,8 +1485,10 @@ inline bool TransformPipeRun(CadDrawingEntityStore& store, std::size_t index, co
   return true;
 }
 
-/// Multileader under a transform that keeps world +Z: every leader path maps, the arrowhead and
-/// label scale, and the MTEXT label follows the MTEXT rules (readable under a mirror).
+/// Multileader under any similarity: every leader path maps in 3D, the arrowhead and label scale,
+/// and the MTEXT label follows the MTEXT rules (readable under a mirror). Out of plan (issue #1700)
+/// the label turns into its own plane, as TEXT and MTEXT do (AutoCAD 2025: ROTATE3D Y 90 gives the
+/// label normal (1,0,0) and reading direction (0,0,-1)).
 inline bool TransformMultileader(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf) {
   if (!SupportsEntityTransform(EntityKind::Multileader, xf) || index >= store.cadMultileaders.size())
     return false;
@@ -1493,8 +1497,14 @@ inline bool TransformMultileader(CadDrawingEntityStore& store, std::size_t index
   entityops_detail::MapXyzTriplets(xf, ml.pathXyz);
   for (std::vector<float>& branch : ml.extraLeaderPaths)
     entityops_detail::MapXyzTriplets(xf, branch);
-  entityops_detail::MapPlanZ(xf, &ml.label.insZ);
-  entityops_detail::TransformMtextFrame(ml.label, xf, p);
+  if (CadAnnotationTilted(ml.label) || !xf.isPlanarZ()) {
+    // The plane moves; in its own coordinates the label takes the plane's planar move.
+    const SimilarityTransform s2 = entityops_detail::PlaneMoveOfText(ml.label, xf);
+    entityops_detail::TransformMtextFrame(ml.label, s2, entityops_detail::DecomposePlanar(s2));
+  } else {
+    entityops_detail::MapPlanZ(xf, &ml.label.insZ);
+    entityops_detail::TransformMtextFrame(ml.label, xf, p);
+  }
   entityops_detail::ScalePlottedHeight(&ml.label.plottedHeightInches, p.scale);
   if (p.scale != 1.0) {
     const float s = static_cast<float>(p.scale);
@@ -1676,6 +1686,15 @@ struct EntityBoundsContext {
   float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
   CadMultileaderLocalBox(ml, &mnX, &mnY, &mxX, &mxY);
   double mnZ = ml.label.insZ, mxZ = ml.label.insZ;
+  if (CadAnnotationTilted(ml.label)) {  // the label's frame where it stands (issue #1700)
+    ray3d::Vec3 q[4];
+    CadAnnotationFrameCornersLocal(ml.label, q);
+    mnZ = mxZ = q[0].z;
+    for (const ray3d::Vec3& v : q) {
+      mnZ = std::min(mnZ, v.z);
+      mxZ = std::max(mxZ, v.z);
+    }
+  }
   const auto growZ = [&](const std::vector<float>& path) {
     for (std::size_t i = 2; i < path.size(); i += 3) {
       mnZ = std::min(mnZ, static_cast<double>(path[i]));

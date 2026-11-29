@@ -784,13 +784,16 @@ void CadMultileaderTranslate(CadMultileader* ml, double dx, double dy, double dz
       branch[i + 2] += fz;
     }
   }
-  ml->label.insX += fx;
-  ml->label.insY += fy;
-  ml->label.insZ += fz;
-  ml->label.boxMinX += fx;
-  ml->label.boxMaxX += fx;
-  ml->label.boxMinY += fy;
-  ml->label.boxMaxY += fy;
+  // The label moves in its own plane's coordinates when it is tilted (issue #1700).
+  float px = 0.f, py = 0.f, pz = 0.f;
+  CadAnnotationPlaneDelta(ml->label, fx, fy, fz, &px, &py, &pz);
+  ml->label.insX += px;
+  ml->label.insY += py;
+  ml->label.insZ += pz;
+  ml->label.boxMinX += px;
+  ml->label.boxMaxX += px;
+  ml->label.boxMinY += py;
+  ml->label.boxMaxY += py;
 }
 
 // ---------------------------------------------------------------------------

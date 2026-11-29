@@ -542,10 +542,8 @@ void FinishLeader(AppCommandState& st, std::vector<std::string>& log) {
     a.insX = static_cast<float>(land.x);
     a.insY = static_cast<float>(land.y);
     a.insZ = static_cast<float>(land.z);
-    a.boxMinX = a.insX;
-    a.boxMinY = a.insY;
-    a.boxMaxX = a.insX + 22.f * plotH * unit;
-    a.boxMaxY = a.insY + 2.6f * plotH * unit;
+    // The frame from the insertion at the landing and the label's attachment, as transforms read it.
+    CadMtextPlaceFrame(a, 22.f * plotH * unit, 2.6f * plotH * unit);
     a.text = "Leader";
     StampActiveTextStyleOnNewText(st, a);
   }

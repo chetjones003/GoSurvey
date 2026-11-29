@@ -719,6 +719,14 @@ inline void CadTextAnnotationQuad(const CadAnnotation& a, float heightUnits, flo
   }
 }
 
+/// The four corners of an MTEXT frame where it stands (issue #1700): its stored box turned by its
+/// angle, in its own plane when tilted, in the drawing's local coordinates.
+inline void CadAnnotationFrameCornersLocal(const CadAnnotation& a, ray3d::Vec3* out) {
+  float xs[4], ys[4];
+  CadTextAnnotationQuad(a, 0.f, xs, ys);
+  CadAnnotationQuadToLocal(a, xs, ys, out);
+}
+
 /// A model or block TEXT keeps AutoCAD's insertion, its baseline (DWG/DXF group 10). A sheet TEXT
 /// keeps its top-left (see \ref CadTextAnnotationQuad), one height \p h up its own Y axis from the
 /// baseline. \p toTop true moves a sheet TEXT read as a baseline to its top-left; false moves back.

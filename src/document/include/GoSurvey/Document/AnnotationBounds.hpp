@@ -114,8 +114,15 @@ inline void CadMultileaderLocalBox(const CadMultileader& ml, float* mnX, float* 
     for (size_t i = 0; i + 2 < branch.size(); i += 3)
       grow(branch[i], branch[i + 1]);
   }
-  grow(ml.label.boxMinX, ml.label.boxMinY);
-  grow(ml.label.boxMaxX, ml.label.boxMaxY);
+  if (CadAnnotationTilted(ml.label)) {  // the label's frame where it stands (issue #1700)
+    ray3d::Vec3 q[4];
+    CadAnnotationFrameCornersLocal(ml.label, q);
+    for (const ray3d::Vec3& v : q)
+      grow(static_cast<float>(v.x), static_cast<float>(v.y));
+  } else {
+    grow(ml.label.boxMinX, ml.label.boxMinY);
+    grow(ml.label.boxMaxX, ml.label.boxMaxY);
+  }
   if (!any) {
     *mnX = *mnY = *mxX = *mxY = 0.f;
   }

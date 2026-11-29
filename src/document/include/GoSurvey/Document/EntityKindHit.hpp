@@ -88,8 +88,30 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
   for (const std::vector<float>& branch : ml.extraLeaderPaths)
     walkPath(branch);
   const CadAnnotation& a = ml.label;
-  if (x >= a.boxMinX - tolWorld && x <= a.boxMaxX + tolWorld && y >= a.boxMinY - tolWorld &&
-      y <= a.boxMaxY + tolWorld) {
+  if (CadAnnotationTilted(a)) {
+    // The label's frame as it shows in plan (issue #1700): inside it, or near its outline when it
+    // stands edge-on there.
+    ray3d::Vec3 q[4];
+    CadAnnotationFrameCornersLocal(a, q);
+    double sign = 0.0;
+    bool inside = true;
+    for (int i = 0; i < 4; ++i) {
+      const ray3d::Vec3& p0 = q[i];
+      const ray3d::Vec3& p1 = q[(i + 1) % 4];
+      best = std::min(best, DistSqPointToSegment(x, y, p0.x, p0.y, p1.x, p1.y));
+      const double cross = (p1.x - p0.x) * (y - p0.y) - (p1.y - p0.y) * (x - p0.x);
+      if (std::fabs(cross) < 1e-12)
+        continue;
+      if (sign != 0.0 && sign * cross < 0.0)
+        inside = false;
+      sign = cross;
+    }
+    if (inside && sign != 0.0) {
+      *distSq = 0.0;
+      return true;
+    }
+  } else if (x >= a.boxMinX - tolWorld && x <= a.boxMaxX + tolWorld && y >= a.boxMinY - tolWorld &&
+             y <= a.boxMaxY + tolWorld) {
     *distSq = 0.0;
     return true;
   }
