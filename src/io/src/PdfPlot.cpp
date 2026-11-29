@@ -544,6 +544,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       std::string fontFamily;
       uint32_t rgb = 0;
       std::vector<std::array<float, 2>> clipPolygon;
+      bool baseline = false;  ///< (px, py) is the baseline start, not the text's top-left.
     };
     std::vector<VpDimLabel> vpDimLabels;
 
@@ -1025,6 +1026,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         lab.px = lpx;
         lab.py = lpy;
         lab.rot = ann.rotationRad;
+        lab.baseline = ann.kind == CadAnnotation::Kind::Text;  // a model TEXT's insertion is its baseline
         lab.Hin = (std::max)(0.01f, AnnotationPlottedHeightThroughViewport(ann, vp, st.drawing.modelUnitsPerPlottedInch));
         lab.text = ann.text;
         lab.fontFamily = ann.fontFamily;
@@ -1042,14 +1044,20 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         std::vector<CadTableCellRect> cells;
         CadTableLayoutWorldCells(tbl, &cells);
         for (size_t ci = 0; ci < cells.size() && ci < tbl.cells.size(); ++ci) {
-          float cpx = 0.f, cpy = 0.f;
-          m2p(static_cast<double>(cells[ci].x0) + oX, static_cast<double>(cells[ci].y1) + oY, &cpx, &cpy);
+          const CadTableCellRect local = CadTableLocalCellRect(tbl, static_cast<int>(ci));
+          if (local.x1 <= local.x0 || local.y1 <= local.y0)
+            continue;
+          float topX = 0.f, topY = 0.f, cpx = 0.f, cpy = 0.f;
+          VpDimLabel tlab;
+          CadTableCellPlanTextTop(tbl, local, 0.f, &topX, &topY, &tlab.rot);
+          m2p(static_cast<double>(topX) + oX, static_cast<double>(topY) + oY, &cpx, &cpy);
           if (cpx < vx0 || cpx > vx1 || cpy < vy0 || cpy > vy1)
             continue;
-          VpDimLabel tlab;
-          tlab.px = cpx;
-          tlab.py = cpy;
-          tlab.rot = tbl.rotationRad;
+          // The baseline, one text height down the cell as its text reads.
+          const float th = (std::max)(0.01f, tbl.plottedHeightInches);
+          tlab.px = cpx + th * std::sin(tlab.rot);
+          tlab.py = cpy - th * std::cos(tlab.rot);
+          tlab.baseline = true;
           tlab.Hin = (std::max)(0.01f, tbl.plottedHeightInches);
           tlab.text = tbl.cells[ci];
           tlab.fontFamily = tbl.fontFamily;
@@ -1433,9 +1441,11 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           cell.text = tb.cells[ci];
           cell.fontFamily = tb.fontFamily;
           cell.plottedHeightInches = tb.plottedHeightInches;
-          cell.rotationRad = tb.rotationRad;
-          cell.insX = cells[ci].x0 + 0.02f;  // a small inset keeps the glyphs off the cell border
-          cell.insY = cells[ci].y1 - 0.02f;
+          const CadTableCellRect local = CadTableLocalCellRect(tb, static_cast<int>(ci));
+          if (local.x1 <= local.x0 || local.y1 <= local.y0)
+            continue;
+          // A small inset keeps the glyphs off the cell border.
+          CadTableCellPlanTextTop(tb, local, 0.02f, &cell.insX, &cell.insY, &cell.rotationRad);
           tableCellTexts.push_back(std::move(cell));
           tableCellAttrs.push_back(ta);
         }
@@ -1505,7 +1515,8 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
             baseY -= lineH;
           }
         } else {
-          emitLine(a.text, a.insX, a.insY - H, a.rotationRad);
+          // A sheet TEXT's insertion is its top-left: its baseline is one height down its own Y axis.
+          emitLine(a.text, a.insX + H * std::sin(a.rotationRad), a.insY - H * std::cos(a.rotationRad), a.rotationRad);
         }
       }
       setDefaultStyle();  // viewport dimension and table labels carry no lineweight of their own
@@ -1522,10 +1533,11 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         FPDF_FONT tfont = shx ? nullptr : plotFont(lab.fontFamily);
         if (!shx && !tfont)
           continue;
+        const float baseY = lab.baseline ? lab.py : lab.py - H;
         if (shx)
-          emitShxLine(*sfont, lab.text, lab.px, lab.py - H, H, lab.rot);
+          emitShxLine(*sfont, lab.text, lab.px, baseY, H, lab.rot);
         else
-          emitTtfLine(tfont, lab.text, lab.px, lab.py - H, H, lab.rot, lab.rgb);
+          emitTtfLine(tfont, lab.text, lab.px, baseY, H, lab.rot, lab.rgb);
       }
     }
 

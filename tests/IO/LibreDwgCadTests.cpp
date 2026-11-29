@@ -7550,6 +7550,86 @@ TEST_CASE("A dimension standing upright is picked in plan by its extension line,
   CHECK(PickCadAnnotationAt(0.5f, 12.6f, st, 1.f, 1000.f) == -1);
 }
 
+TEST_CASE("A tilted multileader's arrowhead lies in its plane (issue #1700)", "[mleader][issue1700]") {
+  // Flat, then turned by ROTATE3D Y 90: the arrowhead turns with the leader, point for point.
+  CadMultileader flat;
+  flat.pathXyz = {16.f, 12.f, 0.f, 19.f, 14.f, 0.f};
+  flat.label.kind = CadAnnotation::Kind::Mtext;
+  const CadLeaderArrowHead f = CadMultileaderArrow(flat, flat.pathXyz, 0.5f);
+  REQUIRE(f.valid);
+  const CadMultileader tilted = TiltedMultileader();
+  const CadLeaderArrowHead t = CadMultileaderArrow(tilted, tilted.pathXyz, 0.5f);
+  REQUIRE(t.valid);
+  const auto turned = [](float x, float y, float z) { return ray3d::Vec3{z, y, -x}; };
+  const ray3d::Vec3 b1 = turned(f.b1x, f.b1y, f.b1z), b2 = turned(f.b2x, f.b2y, f.b2z), tip = turned(f.tipX, f.tipY, f.tipZ);
+  CHECK(t.tipZ == Catch::Approx(tip.z).margin(1e-4));
+  CHECK(t.b1x == Catch::Approx(b1.x).margin(1e-4));
+  CHECK(t.b1y == Catch::Approx(b1.y).margin(1e-4));
+  CHECK(t.b1z == Catch::Approx(b1.z).margin(1e-4));
+  CHECK(t.b2x == Catch::Approx(b2.x).margin(1e-4));
+  CHECK(t.b2y == Catch::Approx(b2.y).margin(1e-4));
+  CHECK(t.b2z == Catch::Approx(b2.z).margin(1e-4));
+  // A leader standing straight up, a point in plan, still has an arrowhead.
+  CadMultileader up = tilted;
+  up.pathXyz = {0.f, 12.f, -16.f, 0.f, 12.f, -19.f};
+  CHECK(CadMultileaderArrow(up, up.pathXyz, 0.5f).valid);
+}
+
+TEST_CASE("A table whose rows run up writes each cell's text inside its cell to DWG and DXF (issue #1700)",
+          "[dwg][dxf][table][issue1700]") {
+  for (const double deg : {0.0, 60.0}) {
+    INFO("rotation " << deg);
+    AppCommandState st;
+    st.drawing.modelUnitsPerPlottedInch = 1.f;
+    CadTable t;
+    t.insX = 10.f;
+    t.insY = 20.f;
+    t.width = 8.f;
+    t.height = 4.f;
+    t.cols = 2;
+    t.cells = {"AA", "BB", "CC", "DD"};
+    t.plottedHeightInches = 0.5f;
+    t.rotationRad = static_cast<float>(deg * 3.14159265358979323846 / 180.0);
+    t.localYFlipped = true;
+    st.drawing.cadTables.push_back(t);
+    st.drawing.cadTableAttrs.push_back(EntityAttributes{});
+    std::vector<std::string> log;
+    ScratchDir dir("table-up");
+    for (const bool dwg : {true, false}) {
+      INFO((dwg ? "DWG" : "DXF"));
+      const auto p = (dir.path / (dwg ? "t.dwg" : "t.dxf")).string();
+      REQUIRE((dwg ? ExportDwgFile(st, p.c_str(), log) : ExportDxfFile(st, p.c_str(), log)));
+      if (dwg)
+        StripGosurveyDwgTrailer(p);
+      AppCommandState in;
+      in.drawing.modelUnitsPerPlottedInch = 1.f;
+      REQUIRE((dwg ? ImportDwgFile(in, p.c_str(), log) : ImportDxfFile(in, p.c_str(), log)));
+      int seen = 0;
+      for (const CadAnnotation& a : in.drawing.cadAnnotations) {
+        const auto it = std::find(t.cells.begin(), t.cells.end(), a.text);
+        if (it == t.cells.end())
+          continue;
+        ++seen;
+        const CadTableCellRect r = CadTableLocalCellRect(t, static_cast<int>(it - t.cells.begin()));
+        // The middle of the text's height just inside its start, in the table's own coordinates.
+        const double along = 0.05, up = a.kind == CadAnnotation::Kind::Text ? 0.25 : -0.25;
+        const double cs = std::cos(a.rotationRad), sn = std::sin(a.rotationRad);
+        const double wx = a.insX + in.drawing.worldDocumentOriginX + along * cs - up * sn;
+        const double wy = a.insY + in.drawing.worldDocumentOriginY + along * sn + up * cs;
+        float lx = 0.f, ly = 0.f;
+        CadTableWorldToLocal(t, static_cast<float>(wx), static_cast<float>(wy), &lx, &ly);
+        INFO(a.text << " at " << lx << "," << ly << " cell " << r.x0 << ".." << r.x1 << " " << r.y0 << ".." << r.y1);
+        CHECK(lx > r.x0);
+        CHECK(lx < r.x1);
+        CHECK(ly > r.y0);
+        CHECK(ly < r.y1);
+        CHECK(ly > 0.5f * (r.y0 + r.y1));  // in its upper half on the page
+      }
+      CHECK(seen == 4);
+    }
+  }
+}
+
 TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #1700)", "[paste][convert][issue1700]") {
   CadAnnotation t = TiltedText(CadAnnotation::Kind::Text);
   CadAnnotationFlattenToPlan(t);

@@ -6239,9 +6239,13 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
     const int vertical = alignment.find("Middle") != std::string::npos ? 1 : alignment.find("Bottom") != std::string::npos ? 2 : 0;
     const float marginX = static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0) * modelUnitsPerPlottedInch);
     const float marginY = static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0) * modelUnitsPerPlottedInch);
+    // Down the page, whichever way the rows run (issue #1700).
+    const float marginDown = table.localYFlipped ? -marginY : marginY;
     dwg_point_3d p{};
     worldLocal(horizontal == 1 ? (local.x0 + local.x1) * .5f : horizontal == 2 ? local.x1 - marginX : local.x0 + marginX,
-               vertical == 1 ? (local.y0 + local.y1) * .5f : vertical == 2 ? local.y1 - marginY : local.y0 + marginY, &p);
+               vertical == 1 ? (local.y0 + local.y1) * .5f
+               : vertical == 2 ? CadTableCellTextBottom(table, local) - marginDown
+                               : CadTableCellTextTop(table, local) + marginDown, &p);
     const CadFieldContext fctx = CadFieldContextFromState(st);
     std::string wire = SanitizeDwgTextSymbols(table.cells[ci]);
     if (wire.empty())

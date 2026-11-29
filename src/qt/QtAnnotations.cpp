@@ -1364,7 +1364,9 @@ void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, flo
       const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
       if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
       if (ci >= table.cells.size() || table.cells[ci].empty()) continue;
-      const auto tl = cellProject(cell.x0, cell.y0), tr = cellProject(cell.x1, cell.y0);
+      // The cell's edges as its text reads: rows may run up from the top edge (issue #1700).
+      const float textTop = CadTableCellTextTop(table, cell), textBottom = CadTableCellTextBottom(table, cell);
+      const auto tl = cellProject(cell.x0, textTop), tr = cellProject(cell.x1, textTop);
       const std::size_t row = ci / static_cast<std::size_t>(table.cols);
       const std::string& textColorStorage = tableStyle == nullptr ? std::string{} :
           row == 0 && table.mergeTitleRow ? tableStyle->titleTextColor :
@@ -1378,25 +1380,44 @@ void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, flo
       const std::string styleName = StyleProperty(properties, kind + ".textStyle");
       if (const auto* style = TextStyles::Find(state.drawing.textStyles, styleName)) family = style->fontFamily;
       const float textWorld = std::max(textHeight * state.drawing.modelUnitsPerPlottedInch, 1.e-5f);
-      const auto cap = cellProject(cell.x0, cell.y0 + textWorld);
-      const float fontPx = static_cast<float>(std::hypot(cap.x() - tl.x(), cap.y() - tl.y()));
-      if (fontPx < .5f) continue;
+      const auto cap = cellProject(cell.x0, textTop + textWorld);
+      const double cellWidth = cell.x1 - cell.x0, cellHeight = cell.y1 - cell.y0;
+      const double pxDown = std::hypot(cap.x() - tl.x(), cap.y() - tl.y());
+      const double pxRow = std::hypot(tr.x() - tl.x(), tr.y() - tl.y()) * textWorld / cellWidth;
+      const double pxMax = std::max(pxDown, pxRow);
+      if (!(pxMax >= .5) || !std::isfinite(pxMax)) continue;
+      // Seen square on, the text is drawn at its size. Seen at an angle (a tilted table, or an orbited
+      // view), it is laid out at a whole pixel size and drawn through the cell's projected axes.
+      const double skew = std::fabs((tr.x() - tl.x()) * (cap.x() - tl.x()) + (tr.y() - tl.y()) * (cap.y() - tl.y())) *
+                          textWorld / cellWidth;
+      const bool squareOn = std::fabs(pxDown - pxRow) <= 1e-3 * pxMax && skew <= 1e-3 * pxMax * pxMax;
+      const float fontPx = squareOn ? static_cast<float>(pxDown) : static_cast<float>(std::clamp(qRound(pxMax), 1, 4096));
       QFont font(QString::fromUtf8(family.c_str()));
       font.setPixelSize(std::clamp(qRound(fontPx), 1, 4096));
       painter.save();
       painter.setFont(font);
-      painter.setPen(textColor);
+      QPen textPen(textColor);
+      textPen.setCosmetic(true);  // SHX strokes keep their width through the projected axes
+      painter.setPen(textPen);
       const auto alignment = StyleProperty(properties, kind + ".alignment", table.mergeTitleRow && row == 0 ? "Middle Center" : "Top Left");
       const bool centerInCell = alignment.find("Center") != std::string::npos;
-      const float boxWidth = static_cast<float>(std::hypot(tr.x() - tl.x(), tr.y() - tl.y()));
+      const auto bottom = cellProject(cell.x0, textBottom);
+      // One text pixel along the row and down the cell, as they project: the text lies in the table's
+      // surface in any view (issue #1700). In plan this is a plain rotation.
+      const double worldPerPixel = textWorld / fontPx;
+      const QPointF alongRow = (tr - tl) * (worldPerPixel / cellWidth), downCell = (bottom - tl) * (worldPerPixel / cellHeight);
+      if (!std::isfinite(alongRow.x()) || !std::isfinite(alongRow.y()) || !std::isfinite(downCell.x()) ||
+          !std::isfinite(downCell.y())) {
+        painter.restore();
+        continue;
+      }
+      const float boxWidth = static_cast<float>(cellWidth / worldPerPixel);
       const float pad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0)) * fontPx / textHeight);
       const float verticalPad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0)) * fontPx / textHeight);
-      const auto bottom = cellProject(cell.x0, cell.y1);
-      const float boxHeight = static_cast<float>(std::hypot(bottom.x() - tl.x(), bottom.y() - tl.y()));
-      const QPolygonF cellPoly{tl, tr, cellProject(cell.x1, cell.y1), cellProject(cell.x0, cell.y1)};
+      const float boxHeight = static_cast<float>(cellHeight / worldPerPixel);
+      const QPolygonF cellPoly{tl, tr, cellProject(cell.x1, textBottom), cellProject(cell.x0, textBottom)};
       painter.setClipRegion(QRegion(cellPoly.toPolygon()), Qt::IntersectClip);
-      painter.translate(tl);
-      painter.rotate(std::atan2(tr.y() - tl.y(), tr.x() - tl.x()) * 180.0 / 3.14159265358979323846);
+      painter.setWorldTransform(QTransform(alongRow.x(), alongRow.y(), downCell.x(), downCell.y(), tl.x(), tl.y()), true);
       const auto plain = MtextRichFlattenToPlain(table.cells[ci]);
       float textWidth = static_cast<float>(QFontMetricsF(font).horizontalAdvance(QString::fromUtf8(plain.c_str())));
       if (auto* shx = Shx::Resolve(family); shx && shx->valid())

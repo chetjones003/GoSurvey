@@ -87,7 +87,6 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
   walkPath(ml.pathXyz);
   for (const std::vector<float>& branch : ml.extraLeaderPaths)
     walkPath(branch);
-  const CadAnnotation& a = ml.label;
   {
     // The label's frame as it shows in plan, turned by its angle and in its own plane when tilted
     // (issue #1700): inside it, or near its outline (below), as when it stands edge-on.

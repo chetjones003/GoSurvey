@@ -1313,9 +1313,9 @@ inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index,
 }
 
 /// TABLE under any similarity: out of plan through its plane (\ref entityops_detail::PlaneMove, issue
-/// #1700), in plan directly. A reflection keeps the table readable, as AutoCAD
-/// does: the insertion (top-left) moves to the mirror image of the top-right corner and the table
-/// turns to the mirrored, reversed direction, so its box lands on the mirror image of the old box.
+/// #1700), in plan directly. A reflection keeps the table readable as AutoCAD 2025 does (measured by
+/// exploding mirrored tables at 5 angles across 4 lines): turned end for end when its rows would
+/// otherwise read more than 90 degrees from before, else with its rows running the other way.
 inline bool TransformTable(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf) {
   if (!SupportsEntityTransform(EntityKind::Table, xf) || index >= store.cadTables.size())
     return false;
@@ -1323,6 +1323,10 @@ inline bool TransformTable(CadDrawingEntityStore& store, std::size_t index, cons
   // Out of plan (issue #1700): the plane moves and, in its own coordinates, the table takes the
   // plane's planar move, as a tilted TEXT does. A clean rigid turn: AutoCAD 2025's console reports
   // a tilted table's corner at an unrotated place, which looks like a quirk (owner's decision).
+  const ucs::Ucs axes = CadTablePlaneAxes(t);
+  const ray3d::Vec3 rows = ray3d::Add(ray3d::Scale(axes.xAxis, std::cos(static_cast<double>(t.rotationRad))),
+                                      ray3d::Scale(axes.yAxis, std::sin(static_cast<double>(t.rotationRad))));
+  const bool turnsBack = ray3d::Dot(xf.applyUnitDirection(rows), rows) < -1e-6;
   SimilarityTransform pxf = xf;
   if (CadTableTilted(t) || !xf.isPlanarZ())
     pxf = entityops_detail::PlaneMove(&t.nx, &t.ny, &t.nz, &t.insZ, CadTablePlaneAxes(t), xf);
@@ -1330,13 +1334,24 @@ inline bool TransformTable(CadDrawingEntityStore& store, std::size_t index, cons
     entityops_detail::MapPlanZ(xf, &t.insZ);
   const entityops_detail::PlanarParts p = entityops_detail::DecomposePlanar(pxf);
   if (p.reflected) {
-    float trx = 0.f, try_ = 0.f;
-    CadTableLocalToPlane(t, std::max(t.width, 1.e-3f), 0.f, &trx, &try_);
-    entityops_detail::MapPlanPoint(pxf, &trx, &try_);
-    t.insX = trx;
-    t.insY = try_;
-    t.rotationRad =
-        static_cast<float>(entityops_detail::MirroredReadableAngle(p, static_cast<double>(t.rotationRad)));
+    const double before = static_cast<double>(t.rotationRad);
+    const double mirrored = entityops_detail::MapPlanAngle(p, before);
+    if (turnsBack) {
+      // Its rows would read more than 90 degrees from before (in the drawing, not in its plane's frame,
+      // which may turn too): turned end for end, its insertion the mirror image of its top-right corner.
+      float trx = 0.f, try_ = 0.f;
+      CadTableLocalToPlane(t, std::max(t.width, 1.e-3f), 0.f, &trx, &try_);
+      entityops_detail::MapPlanPoint(pxf, &trx, &try_);
+      t.insX = trx;
+      t.insY = try_;
+      t.rotationRad = static_cast<float>(entityops_detail::MirroredReadableAngle(p, before));
+    } else {
+      // Otherwise it keeps its mirrored direction and its rows run the other way from its insertion.
+      // Exactly 90 degrees is here: AutoCAD's own answer there is rounding noise.
+      entityops_detail::MapPlanPoint(pxf, &t.insX, &t.insY);
+      t.rotationRad = static_cast<float>(CadAngNormalizeMinusPiToPi(mirrored));
+      t.localYFlipped = !t.localYFlipped;
+    }
   } else {
     entityops_detail::MapPlanPoint(pxf, &t.insX, &t.insY);
     t.rotationRad = static_cast<float>(static_cast<double>(t.rotationRad) + p.angle);

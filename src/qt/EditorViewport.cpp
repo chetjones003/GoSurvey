@@ -1215,9 +1215,17 @@ void EditorViewport::paintGL() {
       painter.setFont(QFont(QString::fromUtf8(table.fontFamily.c_str()),
           std::max(1, qRound(std::clamp(table.plottedHeightInches * pxPerInch, 1.f, 160.f) * 0.75f))));
       for (std::size_t i = 0; i < cells.size() && i < table.cells.size(); ++i) {
-        const QPointF a = project(cells[i].x0, cells[i].y1), b = project(cells[i].x1, cells[i].y0);
-        painter.drawText(QRectF(a, b).normalized().adjusted(2, 1, -1, -1), Qt::AlignLeft | Qt::AlignVCenter,
-                         QString::fromUtf8(table.cells[i].c_str()));
+        // In its cell at any table angle, rows running either way (issue #1700).
+        const CadTableCellRect cell = CadTableLocalCellRect(table, static_cast<int>(i));
+        if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
+        float x = 0.f, y = 0.f, rot = 0.f;
+        CadTableCellPlanTextTop(table, cell, 0.f, &x, &y, &rot);
+        painter.save();
+        painter.translate(project(x, y));
+        painter.rotate(-rot * 180.0 / 3.14159265358979323846);
+        painter.drawText(QRectF(0, 0, (cell.x1 - cell.x0) * pxPerInch, (cell.y1 - cell.y0) * pxPerInch).adjusted(2, 1, -1, -1),
+                         Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(table.cells[i].c_str()));
+        painter.restore();
       }
     }
     for (const auto& leader : layout.paperMultileaders) {  // issue #768: leader paths + label
@@ -1272,7 +1280,13 @@ void EditorViewport::paintGL() {
       } else if (annotation.kind == CadAnnotation::Kind::Text || annotation.kind == CadAnnotation::Kind::Mtext) {
         painter.setPen(QColor("#20252a"));
         painter.setFont(QFont(QString::fromUtf8(annotation.fontFamily.c_str()), std::max(1, qRound(fontPx * 0.75f))));
-        painter.drawText(origin, QString::fromUtf8(annotation.text.c_str()));
+        // Its insertion (a TEXT's) or box corner (an MTEXT's) is the top-left, as it plots: the baseline is
+        // one text height down its own Y axis.
+        painter.save();
+        painter.translate(origin);
+        painter.rotate(-annotation.rotationRad * 180.0 / 3.14159265358979323846);
+        painter.drawText(QPointF(0, fontPx), QString::fromUtf8(annotation.text.c_str()));
+        painter.restore();
       }
     }
     for (const auto& viewport : layout.viewports) {
@@ -1318,13 +1332,16 @@ void EditorViewport::paintGL() {
         const float textPx = std::clamp(table.plottedHeightInches * pxPerInch, 1.f, 100.f);
         painter.setFont(QFont(QString::fromUtf8(table.fontFamily.c_str()), std::max(1, qRound(textPx * 0.75f))));
         for (int i = 0; i < static_cast<int>(table.cells.size()); ++i) {
-          const int row = i / std::max(1, table.cols), col = i % std::max(1, table.cols);
-          float x = 0.f, y = 0.f;
-          const float columnOffset = table.width * static_cast<float>(col) /
-              static_cast<float>(std::max(1, table.cols));
-          const float rowOffset = table.height * static_cast<float>(row) / static_cast<float>(rows);
-          CadTableLocalToWorld(table, columnOffset, rowOffset, &x, &y);
-          painter.drawText(modelProject(x, y), QString::fromUtf8(table.cells[static_cast<std::size_t>(i)].c_str()));
+          const CadTableCellRect cell = CadTableLocalCellRect(table, i);
+          if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
+          float x = 0.f, y = 0.f, rot = 0.f;
+          CadTableCellPlanTextTop(table, cell, 0.f, &x, &y, &rot);
+          const QPointF top = modelProject(x, y), along = modelProject(x + std::cos(rot), y + std::sin(rot));
+          painter.save();
+          painter.translate(top);
+          painter.rotate(std::atan2(along.y() - top.y(), along.x() - top.x()) * 180.0 / 3.14159265358979323846);
+          painter.drawText(QPointF(0, textPx), QString::fromUtf8(table.cells[static_cast<std::size_t>(i)].c_str()));
+          painter.restore();
         }
       }
       }

@@ -520,7 +520,8 @@ inline int CadMultileaderBranchCount(const CadMultileader& ml) {
 }
 
 /// Filled arrowhead at the tip of a leader path (first two XYZ triplets). Invalid when the path is
-/// too short, the size is not positive, or the first segment has no XY length.
+/// too short, the size is not positive, or the first segment has no XY length (no length in its
+/// plane, for a multileader tipped out of plan).
 struct CadLeaderArrowHead {
   bool valid = false;
   float tipX = 0.f;
@@ -546,6 +547,29 @@ struct CadLeaderArrowHead {
   const float z0 = pathXyz[2];
   const float dx = pathXyz[3] - x0;
   const float dy = pathXyz[4] - y0;
+  if (!(ml.label.nx == 0.f && ml.label.ny == 0.f && ml.label.nz == 1.f)) {
+    // A multileader tipped out of plan (issue #1700): the arrowhead lies in its plane, the label's.
+    const ray3d::Vec3 d{dx, dy, static_cast<double>(pathXyz[5]) - z0};
+    const ray3d::Vec3 n{ml.label.nx, ml.label.ny, ml.label.nz};
+    const ray3d::Vec3 side = ray3d::Cross(n, d);
+    if (!(ray3d::Length(d) > 1e-8) || !(ray3d::Length(side) > 1e-5 * ray3d::Length(d)))
+      return a;  // no length, or it runs along the normal
+    const ray3d::Vec3 along = ray3d::Scale(ray3d::Normalize(d), size);
+    const ray3d::Vec3 half = ray3d::Scale(ray3d::Normalize(side), size * 0.35);
+    const ray3d::Vec3 base = ray3d::Add({x0, y0, z0}, along);
+    const ray3d::Vec3 b1 = ray3d::Add(base, half), b2 = ray3d::Sub(base, half);
+    a.valid = true;
+    a.tipX = x0;
+    a.tipY = y0;
+    a.tipZ = z0;
+    a.b1x = static_cast<float>(b1.x);
+    a.b1y = static_cast<float>(b1.y);
+    a.b1z = static_cast<float>(b1.z);
+    a.b2x = static_cast<float>(b2.x);
+    a.b2y = static_cast<float>(b2.y);
+    a.b2z = static_cast<float>(b2.z);
+    return a;
+  }
   const float len = std::hypot(dx, dy);
   if (!(len > 1e-8f))
     return a;
