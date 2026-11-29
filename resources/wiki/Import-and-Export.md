@@ -101,6 +101,7 @@ Autodesk's object enabler. No third-party reader can reach them.
 - `SAVE` prompts for a DWG destination. For a named drawing it saves a copy and keeps the current drawing open under its original name. For an unnamed drawing it names and saves the current drawing.
 - `SAVEAS` prompts for a DWG destination and makes that file the current drawing.
 - The save dialog offers the DWG versions supported by GoSurvey's writer. `QSAVE` preserves the version of a named DWG when the writer supports it.
+- Set `FILEDIA` to `0` to use command-line prompts for drawing saves that need a destination. At the format prompt, press Enter to keep the default or enter a supported DWG release year. Paths can contain spaces. Enter `~` to open the save dialog, or set `FILEDIA` back to `1` to use dialogs by default.
 
 During Test Block, run `BCLOSE` to return to the block editor and again to return to the drawing before saving.
 
