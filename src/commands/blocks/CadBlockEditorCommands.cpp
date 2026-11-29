@@ -532,6 +532,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
         return true;
       }
     }
+    PushUndoSnapshot(st, "ATTDEF");
     st.drawing.blockDefs[static_cast<size_t>(di)].attrDefs.push_back(std::move(d));
     st.blockEditorDirty = true;
     log.push_back("ATTDEF — tag " + f[0] + ".");
@@ -807,13 +808,21 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BSETVIS — usage: BSETVIS <state> (selected references).");
       return true;
     }
+    bool changed = false;
     for (const SelectedEntity& e : st.selection) {
-      if (e.type != SelectedEntity::Type::BlockRef)
+      if (e.type != SelectedEntity::Type::BlockRef || e.index < 0 ||
+          static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
         continue;
-      if (e.index >= 0 && static_cast<size_t>(e.index) < st.drawing.cadBlockRefs.size())
-        st.drawing.cadBlockRefs[static_cast<size_t>(e.index)].visState = f[0];
+      CadBlockRef& ref = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)];
+      if (ref.visState == f[0])
+        continue;
+      if (!changed)
+        PushUndoSnapshot(st, "BSETVIS");
+      ref.visState = f[0];
+      changed = true;
     }
-    BumpCadGpuCache(st);
+    if (changed)
+      BumpCadGpuCache(st);
     log.push_back("BSETVIS — " + f[0] + ".");
     return true;
   }
@@ -829,13 +838,23 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BSETPARAM — value must be a number.");
       return true;
     }
+    bool changed = false;
     for (const SelectedEntity& e : st.selection) {
-      if (e.type != SelectedEntity::Type::BlockRef)
+      if (e.type != SelectedEntity::Type::BlockRef || e.index < 0 ||
+          static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
         continue;
-      if (e.index >= 0 && static_cast<size_t>(e.index) < st.drawing.cadBlockRefs.size())
-        CadBlockParamSet(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], f[0], v);
+      CadBlockRef& ref = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)];
+      const auto param = std::find_if(ref.paramState.begin(), ref.paramState.end(),
+                                     [&](const CadBlockParameter& p) { return CadBlockEqCi(p.name, f[0]); });
+      if (param != ref.paramState.end() && param->value == v)
+        continue;
+      if (!changed)
+        PushUndoSnapshot(st, "BSETPARAM");
+      CadBlockParamSet(&ref, f[0], v);
+      changed = true;
     }
-    BumpCadGpuCache(st);
+    if (changed)
+      BumpCadGpuCache(st);
     log.push_back("BSETPARAM — " + f[0] + "=" + f[1] + ".");
     return true;
   }
@@ -859,10 +878,10 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BEDITADD — x1, y1, x2, y2 must be numbers.");
       return true;
     }
+    PushUndoSnapshot(st, "BEDITADD");
     if (st.blockEditActive) {
       // ADR-043: an active session keeps the geometry in the model arrays; add there so it survives
       // the harvest on Save (and shows in the isolated view like any other draw).
-      const float seg[6] = {x1, y1, 0.f, x2, y2, 0.f};
       st.drawing.pushLine(CadLineRecord{x1, y1, 0.0, x2, y2, 0.0});
       st.drawing.userLineAttrs.push_back(EntityAttributes{});
     } else {
@@ -895,6 +914,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     CadBlockNested n;
     n.defName = st.drawing.blockDefs[static_cast<size_t>(ci)].name;
+    PushUndoSnapshot(st, "BLOCKNEST");
     st.drawing.blockDefs[static_cast<size_t>(hi)].content.nested.push_back(std::move(n));
     BumpCadGpuCache(st);
     log.push_back("BLOCKNEST — " + f[1] + " inside " + f[0] + ".");
@@ -928,7 +948,11 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BLOCKUNITS — no block named \"" + f[0] + "\".");
       return true;
     }
-    st.drawing.blockDefs[static_cast<size_t>(di)].units = f[1];
+    CadBlockDefinition& def = st.drawing.blockDefs[static_cast<size_t>(di)];
+    if (def.units != f[1]) {
+      PushUndoSnapshot(st, "BLOCKUNITS");
+      def.units = f[1];
+    }
     log.push_back("BLOCKUNITS — " + f[0] + " is " + f[1] + ".");
     return true;
   }
