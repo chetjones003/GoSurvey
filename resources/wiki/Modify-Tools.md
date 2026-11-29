@@ -149,7 +149,8 @@ the way AutoCAD does. COPY, rotate-copy, MIRROR and ARRAY make the copies first,
 | Multileaders | MOVE, COPY, ROTATE, SCALE and MIRROR. The label stays readable under MIRROR |
 | PDF underlays | MOVE, COPY, ROTATE, SCALE and MIRROR. A mirrored underlay shows its page mirrored, as AutoCAD stores it (a negative X scale) |
 | Position Markers | MOVE and COPY only (they mark a surveyed position) |
-| Surfaces, point clouds | Refused: a surface is rebuilt from its definition, and a point cloud is reference geometry |
+| Point clouds | MOVE, COPY, ROTATE, 3DROTATE, SCALE and ARRAY, as AutoCAD does: the scan is not rewritten, only where it sits in the drawing. MIRROR and STRETCH leave a point cloud where it is (AutoCAD does the same), and the command line says so |
+| Surfaces | Refused: a surface is rebuilt from its definition |
 
 Anything a command cannot transform is left alone and named in the command line, for example
 `ROTATE — 1 annotation(s) excluded: it stores no plane normal, so it cannot be tipped out of plan yet.`

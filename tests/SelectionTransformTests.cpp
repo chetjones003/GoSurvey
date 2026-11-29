@@ -13,11 +13,16 @@
 #include <vector>
 
 #include "CadCommands.hpp"
+#include <GoSurvey/Document/EntityRef.hpp>
 
 // MIRROR's commit (CadCommandsInternal.hpp, which holds internal-linkage helpers a test should not
 // pull in). Declared here so the degenerate-line guard can be driven directly.
 void FinishMirrorTransform(AppCommandState& st, float x0, float y0, float z0, float x1, float y1, float z1,
                            bool eraseSource, std::vector<std::string>& log);
+// The one transform path every modify command commits through (modify/CadModifyInternal.hpp).
+void TransformSelection(AppCommandState& st, const GoSurvey::Document::SimilarityTransform& xf,
+                        GoSurvey::Document::EntityOp op, const char* commandName, bool duplicate,
+                        std::vector<std::string>& log);
 
 namespace {
 
@@ -203,4 +208,125 @@ TEST_CASE("ARRAY copies hatch fills and multileaders, and refuses Position Marke
   CHECK(st.drawing.cadFilledRegions.size() == 4);
   CHECK(st.drawing.cadMultileaders.size() == 4);
   CHECK(st.drawing.cadPositionMarkers.size() == 1);
+}
+
+namespace {
+
+namespace pcdoc = GoSurvey::Document;
+
+// The oracle's point cloud: placed at (16,12,0) with unit axes; its preview holds the placement
+// origin and the cache point (4,3,2) placed.
+void AddOraclePointCloud(AppCommandState& st) {
+  auto pc = std::make_shared<CadPointCloud>();
+  pc->sourcePath = "scan.e57";
+  pc->placement.origin[0] = 16.0;
+  pc->placement.origin[1] = 12.0;
+  pc->pointsXyz = {16.0, 12.0, 0.0, 20.0, 15.0, 2.0};
+  st.drawing.cadPointClouds.push_back(pc);
+  st.drawing.cadPointCloudAttrs.push_back(EntityAttributes{});
+  st.selection = {{SelectedEntity::Type::PointCloud, 0}};
+}
+
+void CheckV3(const double* v, double x, double y, double z) {
+  CHECK(v[0] == Catch::Approx(x).margin(1e-9));
+  CHECK(v[1] == Catch::Approx(y).margin(1e-9));
+  CHECK(v[2] == Catch::Approx(z).margin(1e-9));
+}
+
+constexpr double kPcPi = 3.14159265358979323846;
+
+}  // namespace
+
+TEST_CASE("A point cloud's placement follows AutoCAD 2025's MOVE, ROTATE, ROTATE3D and SCALE",
+          "[issue1700][pointcloud]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  AddOraclePointCloud(st);
+  const auto placed = [&]() -> const pointcloud::Placement& { return st.drawing.cadPointClouds[0]->placement; };
+
+  SECTION("MOVE 3,4,5 -> origin (19,16,5)") {
+    TransformSelection(st, pcdoc::SimilarityTransform::Translation({3, 4, 5}), pcdoc::EntityOp::Move, "MOVE", false, log);
+    CheckV3(placed().origin, 19.0, 16.0, 5.0);
+    CheckV3(placed().xAxis, 1.0, 0.0, 0.0);
+    CHECK(st.drawing.cadPointClouds[0]->pointsXyz[3] == Catch::Approx(23.0));  // the preview follows
+  }
+  SECTION("ROTATE 30 about 0,0 -> origin (7.8564,18.3923,0), X axis (0.866,0.5,0)") {
+    TransformSelection(st, pcdoc::SimilarityTransform::RotationZ(0, 0, kPcPi / 6.0), pcdoc::EntityOp::RotatePlan, "ROTATE",
+                       false, log);
+    CheckV3(placed().origin, 7.85640646055102, 18.39230484541326, 0.0);
+    CheckV3(placed().xAxis, 0.8660254037844387, 0.5, 0.0);
+    CheckV3(placed().yAxis, -0.5, 0.8660254037844387, 0.0);
+    CheckV3(placed().zAxis, 0.0, 0.0, 1.0);
+  }
+  SECTION("ROTATE 185 -> X axis (-0.9962,-0.0872,0)") {
+    TransformSelection(st, pcdoc::SimilarityTransform::RotationZ(0, 0, 185.0 * kPcPi / 180.0), pcdoc::EntityOp::RotatePlan,
+                       "ROTATE", false, log);
+    CheckV3(placed().origin, -14.89324625649603, -13.34882826106347, 0.0);
+    CheckV3(placed().xAxis, -0.9961946980917455, -0.087155742747658, 0.0);
+  }
+  SECTION("SCALE 2 -> origin (32,24,0), every axis length 2") {
+    TransformSelection(st, pcdoc::SimilarityTransform::UniformScale({0, 0, 0}, 2.0), pcdoc::EntityOp::Scale, "SCALE", false,
+                       log);
+    CheckV3(placed().origin, 32.0, 24.0, 0.0);
+    CheckV3(placed().xAxis, 2.0, 0.0, 0.0);
+    CheckV3(placed().yAxis, 0.0, 2.0, 0.0);
+    CheckV3(placed().zAxis, 0.0, 0.0, 2.0);
+    CHECK(placed().scale() == Catch::Approx(2.0));
+  }
+  SECTION("ROTATE3D Y 90 -> origin (0,12,-16), X (0,0,-1), Z (1,0,0)") {
+    TransformSelection(st, pcdoc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, kPcPi / 2.0),
+                       pcdoc::EntityOp::Rotate3d, "3DROTATE", false, log);
+    CheckV3(placed().origin, 0.0, 12.0, -16.0);
+    CheckV3(placed().xAxis, 0.0, 0.0, -1.0);
+    CheckV3(placed().yAxis, 0.0, 1.0, 0.0);
+    CheckV3(placed().zAxis, 1.0, 0.0, 0.0);
+  }
+  SECTION("ROTATE3D X 30 -> origin (16,10.3923,6), Y (0,0.866,0.5), Z (0,-0.5,0.866)") {
+    TransformSelection(st, pcdoc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kPcPi / 6.0),
+                       pcdoc::EntityOp::Rotate3d, "3DROTATE", false, log);
+    CheckV3(placed().origin, 16.0, 10.39230484541326, 6.0);
+    CheckV3(placed().yAxis, 0.0, 0.8660254037844387, 0.5);
+    CheckV3(placed().zAxis, 0.0, -0.5, 0.8660254037844387);
+    // The cache point (4,3,2) is where the preview put it.
+    double q[3];
+    placed().toDrawing(4.0, 3.0, 2.0, q);
+    const auto& v = st.drawing.cadPointClouds[0]->pointsXyz;
+    CHECK(q[0] == Catch::Approx(v[3]));
+    CHECK(q[1] == Catch::Approx(v[4]));
+    CHECK(q[2] == Catch::Approx(v[5]));
+  }
+  SECTION("COPY makes a second cloud reading the same cache, with its own placement and a new id") {
+    st.drawing.cadPointCloudAttrs[0].id = 41;
+    TransformSelection(st, pcdoc::SimilarityTransform::Translation({3, 4, 0}), pcdoc::EntityOp::Copy, "COPY", true, log);
+    REQUIRE(st.drawing.cadPointClouds.size() == 2);
+    REQUIRE(st.drawing.cadPointCloudAttrs.size() == 2);
+    CheckV3(st.drawing.cadPointClouds[0]->placement.origin, 16.0, 12.0, 0.0);
+    CheckV3(st.drawing.cadPointClouds[1]->placement.origin, 19.0, 16.0, 0.0);
+    CHECK(st.drawing.cadPointClouds[1]->sourcePath == "scan.e57");
+    CHECK(st.drawing.cadPointCloudAttrs[1].id != 41u);
+  }
+}
+
+TEST_CASE("MIRROR and STRETCH leave a point cloud where it is, as AutoCAD 2025 does", "[issue1700][pointcloud]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  AddOraclePointCloud(st);
+  AddHatch(st, 16.0);
+  st.selection.push_back({SelectedEntity::Type::FilledRegion, 0});
+
+  REQUIRE(DispatchByPrimaryForTest("mirror", st, log));
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "0,10", log);
+  SubmitLine(st, "y", log);  // erase source: the cloud is not a source, so it stays
+
+  REQUIRE(st.drawing.cadPointClouds.size() == 1);
+  CheckV3(st.drawing.cadPointClouds[0]->placement.origin, 16.0, 12.0, 0.0);
+  CHECK(st.drawing.cadPointClouds[0]->pointsXyz[0] == Catch::Approx(16.0));
+  CHECK(CountLogLines(log, "AutoCAD does not mirror a point cloud") == 1);
+  REQUIRE(st.drawing.cadFilledRegions.size() == 1);
+  CHECK(st.drawing.cadFilledRegions[0].vertsXyz[0] == Catch::Approx(-16.0));  // the hatch did mirror
+
+  CHECK_FALSE(pcdoc::CheckOpSupport(pcdoc::EntityKind::PointCloud, pcdoc::EntityOp::Stretch).supported);
+  CHECK(pcdoc::CheckOpSupport(pcdoc::EntityKind::PointCloud, pcdoc::EntityOp::Array).supported);
+  CHECK(pcdoc::CheckOpSupport(pcdoc::EntityKind::PointCloud, pcdoc::EntityOp::Rotate3d).supported);
 }

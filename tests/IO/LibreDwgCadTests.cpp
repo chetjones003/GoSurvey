@@ -6840,6 +6840,70 @@ TEST_CASE("A hatch stood up before hatches had a plane takes its plane from its 
   CHECK(hatchgeom::IsFlat(flatIn.drawing.cadFilledRegions[0]));
 }
 
+TEST_CASE("The document file keeps a point cloud's placement, and refuses a malformed one (issue #1700)",
+          "[gs][pointcloud][issue1700]") {
+  AppCommandState st;
+  auto pc = std::make_shared<CadPointCloud>();
+  pc->pointsXyz = {0.0, 12.0, -16.0};
+  pc->placement.origin[1] = 12.0;
+  pc->placement.origin[2] = -16.0;
+  pc->placement.xAxis[0] = 0.0;
+  pc->placement.xAxis[2] = -1.0;
+  pc->placement.zAxis[0] = 1.0;
+  pc->placement.zAxis[2] = 0.0;
+  st.drawing.cadPointClouds.push_back(pc);
+  st.drawing.cadPointCloudAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  const std::string json = SerializeGoSurveyJson(st);
+  AppCommandState in;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(in, json, log));
+  REQUIRE(in.drawing.cadPointClouds.size() == 1);
+  const pointcloud::Placement& back = in.drawing.cadPointClouds[0]->placement;
+  CHECK(back.origin[1] == 12.0);
+  CHECK(back.origin[2] == -16.0);
+  CHECK(back.xAxis[2] == -1.0);
+  CHECK(back.zAxis[0] == 1.0);
+
+  // An unplaced cloud writes no placement key, so its file is unchanged.
+  AppCommandState plain;
+  auto pc0 = std::make_shared<CadPointCloud>();
+  pc0->pointsXyz = {1.0, 2.0, 3.0};
+  plain.drawing.cadPointClouds.push_back(pc0);
+  plain.drawing.cadPointCloudAttrs.push_back(EntityAttributes{});
+  CHECK(SerializeGoSurveyJson(plain).find("placement") == std::string::npos);
+
+  // A placement with a missing axis is refused with the cloud, and the log says why.
+  std::string bad = json;
+  const size_t at = bad.find("\"zAxis\"");
+  REQUIRE(at != std::string::npos);
+  bad.replace(at, 7, "\"zAxiz\"");
+  AppCommandState badIn;
+  std::vector<std::string> badLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(badIn, bad, badLog));
+  CHECK(badIn.drawing.cadPointClouds.empty());
+  CHECK(std::any_of(badLog.begin(), badLog.end(),
+                    [](const std::string& l) { return l.find("malformed placement") != std::string::npos; }));
+
+  // A skipped cloud does not shift the next cloud's layer onto it: the attrs stay with their clouds.
+  AppCommandState two;
+  auto first = std::make_shared<CadPointCloud>(*pc);
+  first->placement.yAxis[1] = 3.0;  // unequal axes: refused
+  auto second = std::make_shared<CadPointCloud>();
+  second->pointsXyz = {5.0, 6.0, 7.0};
+  two.drawing.cadPointClouds = {first, second};
+  EntityAttributes a0, a1;
+  a0.layer = "SKIPPED";
+  a1.layer = "KEPT";
+  two.drawing.cadPointCloudAttrs = {a0, a1};
+  AppCommandState twoIn;
+  std::vector<std::string> twoLog;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(twoIn, SerializeGoSurveyJson(two), twoLog));
+  REQUIRE(twoIn.drawing.cadPointClouds.size() == 1);
+  REQUIRE(twoIn.drawing.cadPointCloudAttrs.size() == 1);
+  CHECK(twoIn.drawing.cadPointCloudAttrs[0].layer == "KEPT");
+  CHECK(twoIn.drawing.cadPointClouds[0]->pointsXyz[0] == 5.0);
+}
+
 TEST_CASE("CONVERT keeps a plan hatch's pattern angle in AutoCAD's (-180, 180] (issue #1700)", "[convert][issue1700]") {
   AppCommandState st;
   CadFilledRegion flat = SquareHatchRegion(0.f, 0.f, 12.f);

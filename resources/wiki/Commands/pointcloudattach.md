@@ -7,6 +7,12 @@ Imports a point cloud as reference geometry. Formats: E57, PTS, PTX, LAS, LAZ.
 
 `POINTCLOUDATTACH "<path>"`, or `POINTCLOUDATTACH` alone to browse for the file.
 
+An attached point cloud can be moved, copied, rotated (in plan or with `3DROTATE`), scaled and
+arrayed like other objects, as in AutoCAD. Only its placement changes, so even a very large scan
+moves at once, and the drawing remembers the placement when it is saved. `MIRROR` and `STRETCH` leave
+a point cloud where it is, as AutoCAD does. `EXPORTPTS` and the other point-cloud exports write the
+points where the cloud now sits.
+
 ---
 
 ## Related
