@@ -7081,6 +7081,31 @@ TEST_CASE("Rebasing the document origin moves a tilted text with the drawing (is
   CHECK(CadMtextFrameWidth(a) == Catch::Approx(CadMtextFrameWidth(t)));
 }
 
+TEST_CASE("Rebasing far from the origin keeps a tilted table and text exact (issue #1700)", "[issue1700]") {
+  // A plane facing +X stores world X as its elevation: 10,000,000 shifted by -9,999,999.75 is 0.25,
+  // which a float shift (rounded to -10,000,000) would lose.
+  AppCommandState st;
+  CadTable t;
+  t.nx = 1.f;
+  t.ny = 0.f;
+  t.nz = 0.f;
+  t.insZ = 10000000.f;
+  st.drawing.cadTables.push_back(t);
+  st.drawing.cadTableAttrs.push_back(EntityAttributes{});
+  CadAnnotation a = TiltedText(CadAnnotation::Kind::Text);
+  a.nx = 1.f;
+  a.ny = 0.f;
+  a.nz = 0.f;
+  a.insZ = 10000000.f;
+  st.drawing.cadAnnotations.push_back(a);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  CadCoord::ShiftAllStorageBy(st, -9999999.75, 0.0);
+  CHECK(CadTablePlaneToLocal(st.drawing.cadTables[0], st.drawing.cadTables[0].insX, st.drawing.cadTables[0].insY).x ==
+        Catch::Approx(0.25).margin(1e-6));
+  const CadAnnotation& b = st.drawing.cadAnnotations[0];
+  CHECK(CadAnnotationPlaneToLocal(b, b.insX, b.insY).x == Catch::Approx(0.25).margin(1e-6));
+}
+
 TEST_CASE("A survey point's label stays in plan with its point (issue #1700)", "[issue1700]") {
   CadAnnotation label;
   label.kind = CadAnnotation::Kind::Mtext;
