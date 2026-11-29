@@ -1258,7 +1258,7 @@ inline bool TransformFilledRegion(CadDrawingEntityStore& store, std::size_t inde
     if (hatchgeom::Ocs(fr, &after)) {
       const ray3d::Vec3 dir1 = xf.applyUnitDirection(dir0);
       const double a1 = std::atan2(ray3d::Dot(dir1, after.yAxis), ray3d::Dot(dir1, after.xAxis));
-      fr.patternAngleDeg = static_cast<float>(a1 * 180.0 / entityops_detail::kPi);
+      fr.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(a1 * 180.0 / entityops_detail::kPi);
     }
   }
   if (xf.scale() != 1.0)

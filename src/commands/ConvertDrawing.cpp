@@ -109,8 +109,7 @@ void MoveFilledRegions(std::vector<CadFilledRegion>& regions, const Xf& f, doubl
     MovePolylineVerts(r.vertsXyz, f);
     r.patternScale *= static_cast<float>(f.s);
     if (!tilted) {
-      r.patternAngleDeg = static_cast<float>(
-          hatchgeom::WrapPatternAngleDeg(static_cast<double>(r.patternAngleDeg) + rotationRad * 180.0 / kPi));
+      r.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(static_cast<double>(r.patternAngleDeg) + rotationRad * 180.0 / kPi);
       continue;
     }
     f.Dir(&dir.x, &dir.y);
@@ -128,7 +127,7 @@ void MoveFilledRegions(std::vector<CadFilledRegion>& regions, const Xf& f, doubl
     if (!f.Turns() && f.sz == f.s)
       continue;  // nothing turned: the angle keeps its value
     if (hatchgeom::Ocs(r, &after))
-      r.patternAngleDeg = static_cast<float>(std::atan2(ray3d::Dot(dir, after.yAxis), ray3d::Dot(dir, after.xAxis)) * 180.0 / kPi);
+      r.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(std::atan2(ray3d::Dot(dir, after.yAxis), ray3d::Dot(dir, after.xAxis)) * 180.0 / kPi);
   }
 }
 

@@ -263,17 +263,15 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
   }
   for (size_t i = 0; i < cb.content.cadFilledRegions.size(); ++i) {  // solid fills onto the sheet (not selectable)
     CadFilledRegion fr = cb.content.cadFilledRegions[i];
-    if (!hatchgeom::IsFlat(fr)) {  // a tilted hatch keeps its pattern's direction, seen from above
-      const ray3d::Vec3 d = hatchgeom::PatternDirection(fr);
-      if (std::hypot(d.x, d.y) > 1e-9)
-        fr.patternAngleDeg = static_cast<float>(std::atan2(d.y, d.x) * 180.0 / 3.14159265358979323846);
-    }
     for (size_t v = 0; v + 2 < fr.vertsXyz.size(); v += 3) {
       fr.vertsXyz[v] += dx;
       fr.vertsXyz[v + 1] += dy;
       fr.vertsXyz[v + 2] = 0.f;  // landing on a sheet: paper space is 2D (ADR-025 (g))
     }
-    fr.nx = kFlatNormalX;  // ... so the hatch lies in the sheet's plane (issue #1700)
+    // ... so the hatch lies in the sheet's plane (issue #1700). Its pattern angle keeps its value, as
+    // a change of normal without a turn keeps AutoCAD's group 52: seen from above, a tilted
+    // pattern's line families are skewed by different amounts, so no single plan angle shows it.
+    fr.nx = kFlatNormalX;
     fr.ny = kFlatNormalY;
     fr.nz = kFlatNormalZ;
     L.paperFilledRegions.push_back(std::move(fr));
