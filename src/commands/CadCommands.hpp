@@ -336,6 +336,9 @@ std::optional<EntityKind> EntityKindForSelection(SelectedEntity::Type t);
 SelectedEntity::Type SelectionTypeForEntityKind(EntityKind kind);
 /// The width TEXT \p a is drawn at in model units, measured the way picking and extents measure it.
 double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a);
+/// The height \p a is drawn at in model units: its style, and the current annotation scale when it
+/// is annotative (what a mirrored TEXT is re-placed by, issue #1700).
+float CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a);
 /// A dimension whose size changed re-measures and re-places its text from its style.
 /// \p unitsPerPlottedInch is the space the dimension is drawn in: 0 (the default) for model space's
 /// drawing scale, 1 for a paper sheet, whose geometry is in plotted inches.
