@@ -893,7 +893,13 @@ std::vector<KindRow> BuildTable() {
         out.scalars[0] = p.scalars[0] - 90.0;
         return out;
       }),
-      Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
+      // AutoCAD 2025 (oracle hatch-rot3d): ROTATE3D 90 about Y tilts the hatch to normal (1,0,0) and
+      // turns its pattern with it, re-measured in the new OCS: 15 deg -> -75 deg (group 52 = -1.309).
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapRot3d);
+        out.scalars[0] = p.scalars[0] - 90.0;
+        return out;
+      }),
       // AutoCAD: SCALE 2 doubles the boundary and the pattern scale (2 -> 4); the angle stays 15 deg.
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapScale3d);

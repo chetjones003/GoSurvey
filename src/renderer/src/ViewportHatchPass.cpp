@@ -4,6 +4,8 @@
 // filters and uploads them, and only when something it reads has changed.
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 #include "ViewportRendererInternal.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
+#include <GoSurvey/Math/ucs.hpp>
 #include <GL/glew.h>
 #include <algorithm>
 #include <cctype>
@@ -204,15 +206,40 @@ void ViewportRenderer::DrawSolidFilledRegions(const SolidFillPassInput& in) {
     const float qx0 = static_cast<float>(mnx - in.viewAnchorX), qy0 = static_cast<float>(mny - in.viewAnchorY);
     const float qx1 = static_cast<float>(mxx - in.viewAnchorX), qy1 = static_cast<float>(mxy - in.viewAnchorY);
     const float qz = (zCount > 0) ? static_cast<float>(zSum / static_cast<double>(zCount)) : 0.f;
+    // The cover quad, corner by corner (view-relative). A flat hatch covers its plan bounds at its
+    // elevation; a tilted one (issue #1700) its bounds in its own plane, lifted back into the plane.
+    float cq[4][3] = {{qx0, qy0, qz}, {qx1, qy0, qz}, {qx1, qy1, qz}, {qx0, qy1, qz}};
+    float qn[3] = {0.f, 0.f, 1.f};
+    ucs::Ucs ocs;
+    if (!hatchgeom::IsFlat(fr) && hatchgeom::Ocs(fr, &ocs)) {
+      double omnx = 1e300, omxx = -1e300, omny = 1e300, omxy = -1e300;
+      for (std::size_t k = 0; k + 2 < fr.vertsXyz.size(); k += 3) {
+        const ucs::Point2D q = ucs::WorldToPlane(ocs, {fr.vertsXyz[k], fr.vertsXyz[k + 1], fr.vertsXyz[k + 2]});
+        omnx = std::min(omnx, q.x); omxx = std::max(omxx, q.x);
+        omny = std::min(omny, q.y); omxy = std::max(omxy, q.y);
+      }
+      const double ox[4] = {omnx, omxx, omxx, omnx}, oy[4] = {omny, omny, omxy, omxy};
+      for (int k = 0; k < 4; ++k) {
+        const ray3d::Vec3 w = ucs::PlaneToWorld(ocs, {ox[k], oy[k]});
+        cq[k][0] = static_cast<float>(w.x - in.viewAnchorX);
+        cq[k][1] = static_cast<float>(w.y - in.viewAnchorY);
+        cq[k][2] = static_cast<float>(w.z);
+      }
+      qn[0] = fr.nx; qn[1] = fr.ny; qn[2] = fr.nz;
+    }
 
     if (in.shadeSurfaces) {
       // Shaded: the same stencil-confined quad, through the lit program. A filled region is
       // planar and parallel to XY (ADR-025), so its normal is +Z — which is why this dims as the
       // view orbits toward edge-on, and is the visible proof that lighting is live before REQ-063
       // brings surfaces with varied normals.
-      const float sq[36] = {qx0, qy0, qz, 0.f, 0.f, 1.f, qx1, qy0, qz, 0.f, 0.f, 1.f,
-                            qx1, qy1, qz, 0.f, 0.f, 1.f, qx0, qy0, qz, 0.f, 0.f, 1.f,
-                            qx1, qy1, qz, 0.f, 0.f, 1.f, qx0, qy1, qz, 0.f, 0.f, 1.f};
+      const int tri[6] = {0, 1, 2, 0, 2, 3};
+      float sq[36];
+      for (int t = 0; t < 6; ++t) {
+        const float* q = cq[tri[t]];
+        const float v[6] = {q[0], q[1], q[2], qn[0], qn[1], qn[2]};
+        std::copy(v, v + 6, sq + t * 6);
+      }
       glUseProgram(shadedProgram_);
       glUniformMatrix4fv(glGetUniformLocation(shadedProgram_, "uMVP"), 1, GL_FALSE, in.mvp);
       glUniform4f(glGetUniformLocation(shadedProgram_, "uColor"), rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -232,8 +259,10 @@ void ViewportRenderer::DrawSolidFilledRegions(const SolidFillPassInput& in) {
       glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(float) * 3, nullptr);
     } else {
       glUniform4f(in.locCol, rgba[0], rgba[1], rgba[2], rgba[3]);
-      const float quad[18] = {qx0, qy0, qz, qx1, qy0, qz, qx1, qy1, qz,
-                              qx0, qy0, qz, qx1, qy1, qz, qx0, qy1, qz};
+      const int tri[6] = {0, 1, 2, 0, 2, 3};
+      float quad[18];
+      for (int t = 0; t < 6; ++t)
+        std::copy(cq[tri[t]], cq[tri[t]] + 3, quad + t * 3);
       glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STREAM_DRAW);
       glDrawArrays(GL_TRIANGLES, 0, 6);
     }
@@ -264,7 +293,7 @@ void ViewportRenderer::DrawHatchPatterns(const HatchPassInput& in) {
       for (std::size_t b = 0; b < size; ++b) { sig ^= bytes[b]; sig *= 1099511628211ull; }
     };
     for (std::size_t fi = 0; fi < filledRegions->size(); ++fi) {
-      if (hatchDisplay->segments[fi].size() < 4)
+      if (hatchDisplay->segments[fi].size() < 6)
         continue;
       const CadFilledRegion& fr = (*filledRegions)[fi];
       EntityAttributes attr{};
@@ -307,13 +336,14 @@ void ViewportRenderer::DrawHatchPatterns(const HatchPassInput& in) {
       hatchUpload_.clear();
       for (const HatchDraw& draw : draws) {
         const CadFilledRegion& fr = (*filledRegions)[draw.index];
-        const float z = static_cast<float>(fr.vertsXyz[2]);  // a hatch is planar at its boundary's elevation
         const std::vector<double>& segs = hatchDisplay->segments[draw.index];
-        // x0,y0,x1,y1 per segment: every coordinate pair is one GL_LINES vertex.
-        for (std::size_t s = 0; s + 1 < segs.size(); s += 2) {
+        // x,y,z per point, two points per segment, in the hatch's own plane (issue #1700): every
+        // point is one GL_LINES vertex.
+        for (std::size_t s = 0; s + 2 < segs.size(); s += 3) {
           float rx = 0.f, ry = 0.f;
           WorldToViewRelativeFloat(segs[s], segs[s + 1], panX, panY, &rx, &ry);
-          hatchUpload_.insert(hatchUpload_.end(), {rx, ry, z, draw.rgba[0], draw.rgba[1], draw.rgba[2], draw.rgba[3]});
+          hatchUpload_.insert(hatchUpload_.end(), {rx, ry, static_cast<float>(segs[s + 2]), draw.rgba[0], draw.rgba[1],
+                                                   draw.rgba[2], draw.rgba[3]});
         }
       }
       hatchVertCount_ = static_cast<int>(hatchUpload_.size() / 7);
