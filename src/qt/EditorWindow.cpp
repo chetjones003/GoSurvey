@@ -1621,7 +1621,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   }
   else if (verb == "OPENPACK") OpenPackedProject();
   else if (verb == "OPEN") {
-    const QString path = QFileDialog::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg)");
+    const QString path = QFileDialog::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg *.dxf)");
     if (!path.isEmpty()) OpenDrawing(path);
   } else if (verb == "QSAVE") SaveDrawing(DrawingSaveMode::QuickSave, true);
   else if (verb == "SAVE") SaveDrawing(DrawingSaveMode::SaveCopy, true);
@@ -2411,7 +2411,9 @@ void EditorWindow::SubmitDrawingSavePrompt(const QString& input) {
     return;
   }
   if (prompt.step == DrawingSavePrompt::Step::Format) {
-    if (!input.isEmpty()) {
+    if (input.compare("DXF", Qt::CaseInsensitive) == 0) {
+      prompt.dxf = true;
+    } else if (!input.isEmpty()) {
       size_t count = 0;
       const auto* formats = DwgExportFormatRows(&count);
       const auto* format = std::find_if(formats, formats + count, [&](const auto& row) {
@@ -2421,10 +2423,11 @@ void EditorWindow::SubmitDrawingSavePrompt(const QString& input) {
             input.compare(QString::fromUtf8(row.acTag), Qt::CaseInsensitive) == 0);
       });
       if (format == formats + count) {
-        m_Log.push_back("Enter a supported DWG version [2018/2013/2010/2004/2000], or ~ for the dialog.");
+        m_Log.push_back("Enter a supported format [2018/2013/2010/2004/2000/DXF], or ~ for the dialog.");
         return;
       }
       prompt.version = format->version;
+      prompt.dxf = false;
     }
     prompt.step = DrawingSavePrompt::Step::Filename;
     m_Log.push_back("Enter drawing filename, or ~ for the dialog:");
@@ -2438,9 +2441,11 @@ void EditorWindow::SubmitDrawingSavePrompt(const QString& input) {
       m_Log.push_back("Enter drawing filename, or ~ for the dialog:");
       return;
     }
-    if (QFileInfo(path).suffix().isEmpty()) path += ".dwg";
-    if (!path.endsWith(".dwg", Qt::CaseInsensitive)) {
-      m_Log.push_back("Choose a destination with the .dwg extension.");
+    const QString extension = prompt.dxf ? ".dxf" : ".dwg";
+    if (QFileInfo(path).suffix().isEmpty()) path += extension;
+    if (!path.endsWith(extension, Qt::CaseInsensitive)) {
+      m_Log.push_back(prompt.dxf ? "Choose a destination with the .dxf extension." :
+                                  "Choose a destination with the .dwg extension.");
       return;
     }
     prompt.path = QFileInfo(path).absoluteFilePath();
@@ -2490,6 +2495,7 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
     }
   }
   const bool saveCopy = mode == DrawingSaveMode::SaveCopy && !path.isEmpty();
+  const bool defaultDxf = destination ? destination->dxf : path.endsWith(".dxf", Qt::CaseInsensitive);
   if (destination) version = destination->version;
   if (destination && !destination->path.isEmpty()) {
     path = destination->path;
@@ -2497,16 +2503,20 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
     if (command && !QSettings().value("editor/fileDialog", true).toBool()) {
       CancelActiveCommand(m_State, m_Log);
       m_DrawingSavePrompt.emplace(DrawingSavePrompt{mode, DrawingSavePrompt::Step::Format, version,
-          m_State.drawingTabs[m_State.activeDrawingIdx].uid, {}});
-      m_Log.push_back("Enter file format [2018/2013/2010/2004/2000] <" +
-          std::string(DwgSaveVersionDisplayName(version)) + ">, or ~ for the dialog:");
+          m_State.drawingTabs[m_State.activeDrawingIdx].uid, {}, defaultDxf});
+      m_Log.push_back("Enter file format [2018/2013/2010/2004/2000/DXF] <" +
+          std::string(defaultDxf ? "DXF" : DwgSaveVersionDisplayName(version)) + ">, or ~ for the dialog:");
       m_Command->setFocus();
       return false;
     }
     const QString initial = path.isEmpty() ? QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.c_str()) : path;
     QFileDialog dialog(this, "Save Drawing As", initial);
     dialog.setAcceptMode(QFileDialog::AcceptSave);
-    dialog.setDefaultSuffix("dwg");
+    const QString dxfFilter = "AutoCAD 2018 ASCII DXF (*.dxf)";
+    const auto applySuffix = [&dialog, dxfFilter](const QString& filter) {
+      dialog.setDefaultSuffix(filter == dxfFilter ? "dxf" : "dwg");
+    };
+    connect(&dialog, &QFileDialog::filterSelected, &dialog, applySuffix);
     QStringList filters;
     std::vector<DwgSaveVersion> versions;
     for (size_t i = 0; i < formatCount; ++i) {
@@ -2514,20 +2524,30 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
       filters.push_back(QString::fromUtf8(formats[i].displayName) + " Drawing (*.dwg)");
       versions.push_back(formats[i].version);
     }
+    filters.push_back(dxfFilter);
     dialog.setNameFilters(filters);
     const auto currentVersion = std::find(versions.begin(), versions.end(), version);
-    if (currentVersion != versions.end())
+    if (defaultDxf)
+      dialog.selectNameFilter(dxfFilter);
+    else if (currentVersion != versions.end())
       dialog.selectNameFilter(filters.at(std::distance(versions.begin(), currentVersion)));
+    applySuffix(dialog.selectedNameFilter());
     if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return false;
     path = dialog.selectedFiles().first();
     const auto selectedFormat = filters.indexOf(dialog.selectedNameFilter());
-    if (selectedFormat >= 0)
+    if (selectedFormat >= 0 && static_cast<size_t>(selectedFormat) < versions.size())
       version = versions[static_cast<size_t>(selectedFormat)];
-    if (!path.endsWith(".dwg", Qt::CaseInsensitive)) {
-      QMessageBox::warning(this, "Save drawing", "Choose a destination with the .dwg extension.");
+    const QString extension = dialog.selectedNameFilter() == dxfFilter ? ".dxf" : ".dwg";
+    if (!path.endsWith(extension, Qt::CaseInsensitive)) {
+      QMessageBox::warning(this, "Save drawing", "Choose a filename ending in " + extension + ".");
       return false;
     }
   }
+  if (path.endsWith(".dxf", Qt::CaseInsensitive) &&
+      QMessageBox::warning(this, "Save DXF",
+          "DXF can omit GoSurvey-specific drawing data. Use DWG to keep the complete drawing. Save as DXF?",
+          QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
+    return false;
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
   const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log);
   m_State.dwgExportVersion = exportVersion;
@@ -3809,8 +3829,13 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
         dialog->selectFile(destination);
         QMetaObject::invokeMethod(dialog, "accept", Qt::QueuedConnection);
         QTimer::singleShot(2000, dialog, &QDialog::reject);
-      } else if (auto* unexpected = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
-        unexpected->reject();
+      } else if (auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+        auto* warning = qobject_cast<QMessageBox*>(modal);
+        if (destinationSelected && warning && warning->windowTitle() == "Save DXF" &&
+            warning->button(QMessageBox::Save))
+          warning->button(QMessageBox::Save)->click();
+        else
+          modal->reject();
       }
     });
     choose.start(1);
@@ -3881,6 +3906,43 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (!promptedSaveWorked || !overwriteDeclined) {
     error = "FILEDIA 0 did not save the requested DWG version or honor overwrite refusal"; return false;
   }
+  QTimer confirmDxf;
+  connect(&confirmDxf, &QTimer::timeout, this, [] {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (!box) return;
+    if (auto* save = box->button(QMessageBox::Save)) save->click();
+    else box->reject();
+  });
+  const QString dxfPath = temporary.filePath("saved.dxf");
+  submitWithDestination("SAVEAS", dxfPath, "AutoCAD 2018 ASCII DXF (*.dxf)");
+  confirmDxf.start(1);
+  const bool dxfAdopted = m_State.activeDocFilePath == dxfPath.toUtf8().toStdString();
+  if (dxfAdopted) {
+    Submit("MKLINE 7,7, 8,8");
+    Submit("QSAVE");
+  }
+  const QString dxfCopy = temporary.filePath(QString::fromUtf8(u8"copie d’été.dxf"));
+  Submit("FILEDIA 0");
+  Submit("SAVE");
+  Submit("DXF", true);
+  Submit(dxfCopy, true);
+  if (savedFileDialog.isValid()) saveSettings.setValue("editor/fileDialog", savedFileDialog);
+  else saveSettings.remove("editor/fileDialog");
+  confirmDxf.stop();
+  const auto reportDxfFailure = [&](const QString& step) {
+    error = step;
+    for (size_t i = m_Log.size() > 12 ? m_Log.size() - 12 : 0; i < m_Log.size(); ++i)
+      error += "\n" + QString::fromUtf8(m_Log[i].c_str());
+    return false;
+  };
+  if (!dxfAdopted)
+    return reportDxfFailure("DXF SAVEAS did not make the destination current");
+  if (m_State.activeDocFilePath != dxfPath.toUtf8().toStdString())
+    return reportDxfFailure("DXF SAVE changed the current drawing");
+  if (!OpenDrawingDocument(*loaded, dxfPath.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 4)
+    return reportDxfFailure(QString("DXF QSAVE round trip expected four lines and found %1").arg(loaded->drawing.lineCount()));
+  if (!OpenDrawingDocument(*loaded, dxfCopy.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 4)
+    return reportDxfFailure(QString("DXF SAVE copy expected four lines and found %1").arg(loaded->drawing.lineCount()));
   const QString pdfPath = temporary.filePath("viewer.pdf");
   {
     QPdfWriter writer(pdfPath);

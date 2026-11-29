@@ -11,6 +11,7 @@ CMD SELLINE
 CMD BLOCK TREE, 0, 0, CONVERT
 CMD MKLINE 5,5, 6,6
 SAVEAS %OUT%/drawing.dwg
+SAVEAS %OUT%/drawing.dxf
 
 CMD BEDIT TREE
 CMD BTESTBLOCK
@@ -30,7 +31,9 @@ EXPECT LINES 0
 CMD UNDO
 EXPECT LOG "Nothing to undo"
 SAVEAS REFUSED %OUT%/drawing.dwg
+SAVEAS REFUSED %OUT%/drawing.dxf
 SAVEAS REFUSED %OUT%/never-written.dwg
+SAVEAS REFUSED %OUT%/never-written.dxf
 EXPECT LOG "Test Block is active"
 EXPECT LOG "temporary model replaced the drawing model"
 EXPECT LOG "BCLOSE again to return to the drawing"
