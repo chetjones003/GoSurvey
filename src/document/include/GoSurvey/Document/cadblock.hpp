@@ -1566,19 +1566,21 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
       a.plottedHeightInches *= sc;
       const bool hasBox = t.boxMaxX > t.boxMinX && t.boxMaxY > t.boxMinY;
       if (hasBox && t.kind == CadAnnotation::Kind::Mtext) {
-        // Transform each text-frame axis independently so nonuniform block scales do not
-        // inflate the short axis to match the long one.
-        float ix = t.insX, iy = t.insY, iz = t.insZ;
-        xformLabel(t.insX, t.insY, t.insZ, group, &ix, &iy, &iz);
-        const float c = std::cos(t.rotationRad), s = std::sin(t.rotationRad);
-        float wx = t.insX + c, wy = t.insY + s, wz = t.insZ;
-        float hx = t.insX - s, hy = t.insY + c, hz = t.insZ;
-        xformLabel(wx, wy, wz, group, &wx, &wy, &wz);
-        xformLabel(hx, hy, hz, group, &hx, &hy, &hz);
-        const float wdx = wx - ix, wdy = wy - iy;
-        const float hdx = hx - ix, hdy = hy - iy;
-        a.insX = ix;
-        a.insY = iy;
+        // Evaluate actions at the local probes before taking their differences. Transform
+        // the two axes independently without the insertion translation, which can erase them.
+        double ix = t.insX, iy = t.insY;
+        const double angle = t.rotationRad;
+        const double c = std::cos(angle), s = std::sin(angle);
+        double wx = ix + c, wy = iy + s;
+        double hx = ix - s, hy = iy + c;
+        CadBlockApplyActionsToPoint(def, localRef, &ix, &iy, "labels", group);
+        CadBlockApplyActionsToPoint(def, localRef, &wx, &wy, "labels", group);
+        CadBlockApplyActionsToPoint(def, localRef, &hx, &hy, "labels", group);
+        float wdx = 0.f, wdy = 0.f, hdx = 0.f, hdy = 0.f;
+        CadBlockXformDirection(fr.xf, static_cast<float>(wx - ix), static_cast<float>(wy - iy), 0.f,
+                               &wdx, &wdy, nullptr);
+        CadBlockXformDirection(fr.xf, static_cast<float>(hx - ix), static_cast<float>(hy - iy), 0.f,
+                               &hdx, &hdy, nullptr);
         a.rotationRad = std::atan2(wdy, wdx);
         CadMtextPlaceFrame(a, CadMtextFrameWidth(t) * std::hypot(wdx, wdy),
                            CadMtextFrameHeight(t) * std::hypot(hdx, hdy));
