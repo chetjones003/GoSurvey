@@ -85,11 +85,12 @@ TEST_CASE("SupportsEntityTransform declares what each kind can represent", "[doc
   const auto planar = RotMinus90();
   const auto tilted = Rot3dY90();
   const auto move = doc::SimilarityTransform::Translation({1.0, 2.0, 3.0});
-  for (EntityKind k : {EntityKind::Table, EntityKind::Multileader}) {
-    CHECK(doc::SupportsEntityTransform(k, planar));
-    CHECK(doc::SupportsEntityTransform(k, MirrorY()));
-    CHECK_FALSE(doc::SupportsEntityTransform(k, tilted));
-  }
+  CHECK(doc::SupportsEntityTransform(EntityKind::Table, planar));
+  CHECK(doc::SupportsEntityTransform(EntityKind::Table, MirrorY()));
+  CHECK_FALSE(doc::SupportsEntityTransform(EntityKind::Table, tilted));
+  // A multileader's leaders are 3D and its label lies in its own plane (issue #1700).
+  CHECK(doc::SupportsEntityTransform(EntityKind::Multileader, planar));
+  CHECK(doc::SupportsEntityTransform(EntityKind::Multileader, tilted));
   // An annotation is judged per entity (issue #1700): TEXT and MTEXT lie in their own plane.
   CHECK(doc::SupportsEntityTransform(EntityKind::Annotation, tilted));
   CadAnnotation text;
@@ -997,9 +998,26 @@ TEST_CASE("Multileader follows AutoCAD; Position Marker only moves", "[document]
     CHECK(m.label.boxMinX == Catch::Approx(-20.36f));
   }
 
-  SECTION("A tilted axis is refused") {
-    CHECK_FALSE(doc::TransformEntity(store, ref, Rot3dY90()));
-    CHECK(store.cadMultileaders[0].pathXyz[0] == 16.f);
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 -> tip (0,12,-16), label normal (1,0,0) reading along -Z") {
+    // Oracle mleader-rot3d: leader points (0,12,-16) and (0,14,-19); text normal (11) (1,0,0),
+    // its location turned rigidly with it ((19.45,14.09,0) to (0,14.09,-19.45)), direction (13)
+    // (0,0,-1), angle (42) 4.71239 in the label's plane. Here the label's insertion is (19.36,14,0).
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    const CadMultileader& m = store.cadMultileaders[0];
+    CheckVecNear({m.pathXyz[0], m.pathXyz[1], m.pathXyz[2]}, {0.0, 12.0, -16.0});
+    CheckVecNear({m.pathXyz[3], m.pathXyz[4], m.pathXyz[5]}, {0.0, 14.0, -19.0});
+    REQUIRE(CadAnnotationTilted(m.label));
+    CheckVecNear({m.label.nx, m.label.ny, m.label.nz}, {1.0, 0.0, 0.0}, 1e-6);
+    CheckVecNear(CadAnnotationPlaneToLocal(m.label, m.label.insX, m.label.insY), {0.0, 14.0, -19.36}, 1e-4);
+    CheckAngleNear(m.label.rotationRad, 4.71239, 1e-4);
+    const ucs::Ucs plane = CadAnnotationPlaneAxes(m.label);
+    const double r = m.label.rotationRad;
+    CheckVecNear(ray3d::Add(ray3d::Scale(plane.xAxis, std::cos(r)), ray3d::Scale(plane.yAxis, std::sin(r))),
+                 {0.0, 0.0, -1.0}, 1e-6);
+    // Turned back, it is in plan again, exactly.
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, -kHalfPi)));
+    CHECK_FALSE(CadAnnotationTilted(store.cadMultileaders[0].label));
+    CheckVecNear({store.cadMultileaders[0].label.insX, store.cadMultileaders[0].label.insY, 0.0}, {19.36, 14.0, 0.0}, 1e-4);
   }
 
   SECTION("Position Marker: MOVE carries the label; ROTATE is refused (REQ-359)") {

@@ -474,8 +474,11 @@ void AppendScratchToPaperLayout(PaperLayout& L, const AppCommandState& scratch) 
                               scratch.drawing.cadFilledRegions.end());
   L.paperFilledRegionAttrs.insert(L.paperFilledRegionAttrs.end(), scratch.drawing.cadFilledRegionAttrs.begin(),
                                   scratch.drawing.cadFilledRegionAttrs.end());
+  const std::size_t firstLeader = L.paperMultileaders.size();
   L.paperMultileaders.insert(L.paperMultileaders.end(), scratch.drawing.cadMultileaders.begin(),
                              scratch.drawing.cadMultileaders.end());
+  for (std::size_t i = firstLeader; i < L.paperMultileaders.size(); ++i)
+    CadAnnotationFlattenToPlan(L.paperMultileaders[i].label);  // a sheet is flat (issue #1700)
   L.paperMultileaderAttrs.insert(L.paperMultileaderAttrs.end(), scratch.drawing.cadMultileaderAttrs.begin(),
                                  scratch.drawing.cadMultileaderAttrs.end());
   L.paperTables.insert(L.paperTables.end(), scratch.drawing.cadTables.begin(), scratch.drawing.cadTables.end());

@@ -1385,7 +1385,13 @@ std::vector<KindRow> BuildTable() {
       // AutoCAD: ROTATE turns the leader and its label: the insertion (19,13) turns to (13,-19).
       Applied([](const EntityProbe&) { return MultileaderRotated(); }),
       Duplicated([](const EntityProbe&) { return MultileaderRotated(); }),
-      Refused(), // No plane normal to tip (a known gap: AutoCAD ROTATE3D tilts a multileader).
+      // AutoCAD 2025 (oracle mleader-rot3d): ROTATE3D tilts the leader and stands its label up in the
+      // plane x = 3 (normal (1,0,0)), reading along -Z. The label's insertion and box are in that
+      // plane's coordinates (world y, z) at elevation 3: the insertion (19,13,3) stands at (3,13,-19).
+      Applied([](const EntityProbe&) {
+        return EntityProbe{{{3.0, 12.0, -16.0}, {3.0, 14.0, -19.0}, {13.0, -19.0, 3.0}, {15.0, -21.0, 3.0}, {18.0, -19.0, 3.0}},
+                           {0.5, -kHalfPi, 0.1}};
+      }),
       // AutoCAD: SCALE doubles the leader, the arrowhead and the text.
       Applied([](const EntityProbe&) {
         return EntityProbe{{{32.0, 24.0, 6.0}, {38.0, 28.0, 6.0}, {38.0, 26.0, 6.0}, {38.0, 26.0, 6.0}, {44.0, 30.0, 6.0}},

@@ -379,5 +379,10 @@ above.
   plane when tilted. A sheet TEXT keeps its top-left, one height up its own Y axis
   (`CadPaperTextBaselineShift`); DXF and DWG move it to and from the baseline on sheets only. (DXF
   had shifted every TEXT, DWG none; both now agree with AutoCAD 2025's DXFOUT.)
+- **Multileaders** take any transform: their leader paths are 3D points, and the MTEXT label keeps
+  its plane the way an MTEXT does (`TransformMultileader` through `PlaneMoveOfText`; AutoCAD 2025
+  ROTATE3D Y 90 gives label normal (1,0,0), direction (0,0,-1), angle 270 degrees). DWG writes the
+  content normal and angle (MLEADER groups 11/42) and reads them back at the top level of model
+  space; a sheet lays the label flat. DXF has no multileader writer yet.
 - **Not yet:** frame grips on a tilted MTEXT; tilted text inside a block definition or a block insert
-  read from a file keeps the plan reading; dimensions, tables and multileaders in a tilted plane.
+  read from a file keeps the plan reading; dimensions and tables in a tilted plane.

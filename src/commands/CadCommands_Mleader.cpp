@@ -30,10 +30,9 @@ void InitMultileaderLabelAtLanding(CadMultileader* ml, float landX, float landY,
   a.insX = landX;
   a.insY = landY;
   a.insZ = landZ;
-  a.boxMinX = landX;
-  a.boxMinY = landY;
-  a.boxMaxX = landX + 22.f * h;
-  a.boxMaxY = landY + 2.6f * h;
+  // The frame from the insertion at the landing and the label's attachment, as every transform
+  // reads it (a box placed above the landing jumped 2.6 heights on the first ROTATE).
+  CadMtextPlaceFrame(a, 22.f * h, 2.6f * h);
   a.text = StyleProperty(st.drawing.activeMultileaderStyle.props, "defaultText", "Multileader");
   StampActiveTextStyleOnNewText(st, a);
 }
