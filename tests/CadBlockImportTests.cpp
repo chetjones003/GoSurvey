@@ -578,6 +578,60 @@ TEST_CASE("BEDIT picker OK starts the editor", "[issue124][block][bedit]") {
   CHECK_FALSE(st.blockEditPickerOpen);
 }
 
+TEST_CASE("Saving block edits preserves line and circle visibility", "[issue1654][block][bedit]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "VISIBILITY_TEST";
+  def.visibilityStates = {"Open", "Closed"};
+  def.content.pushLine({0, 0, 0, 1, 0, 0});
+  def.content.pushLine({0, 1, 0, 1, 1, 0});
+  def.content.pushCircle({0, 0, 0, 1});
+  def.content.pushCircle({0, 2, 0, 2});
+  // Older definitions can have visibility assignments without entity attributes or IDs.
+  const std::vector<std::string> lineVis = {"Open", "Closed"};
+  const std::vector<std::string> circleVis = {"Closed", "Open"};
+  def.content.lineVis = lineVis;
+  def.content.circleVis = circleVis;
+  st.drawing.blockDefs.push_back(std::move(def));
+
+  std::vector<std::string> log;
+  std::istringstream beditArgs("VISIBILITY_TEST");
+  REQUIRE(CadBlocksTryIdleCommand(st, "bedit", beditArgs, log));
+  REQUIRE(st.blockEditActive);
+
+  SECTION("BSAVE without edits") {
+    std::istringstream bsaveArgs;
+    REQUIRE(CadBlocksTryIdleCommand(st, "bsave", bsaveArgs, log));
+    const int index = CadBlockFindDef(st.drawing.blockDefs, "VISIBILITY_TEST");
+    REQUIRE(index >= 0);
+    const auto& saved = st.drawing.blockDefs[static_cast<size_t>(index)].content;
+    CHECK(saved.lineVis == lineVis);
+    CHECK(saved.circleVis == circleVis);
+  }
+
+  SECTION("BCLOSE saves the visibility of surviving geometry after deletion") {
+    // Remove the first entity of each kind, shifting the survivors to index zero.
+    st.selection = {{SelectedEntity::Type::LineSeg, 0}, {SelectedEntity::Type::Circle, 0}};
+    char eraseCommand[32] = "ERASE";
+    ProcessCommandLineSubmit(eraseCommand, static_cast<int>(sizeof(eraseCommand)), st, log);
+    REQUIRE(st.drawing.lineCount() == 1);
+    REQUIRE(st.drawing.circleCount() == 1);
+
+    std::istringstream bcloseArgs("save");
+    REQUIRE(CadBlocksTryIdleCommand(st, "bclose", bcloseArgs, log));
+    CHECK_FALSE(st.blockEditActive);
+    const int index = CadBlockFindDef(st.drawing.blockDefs, "VISIBILITY_TEST");
+    REQUIRE(index >= 0);
+    const auto& saved = st.drawing.blockDefs[static_cast<size_t>(index)].content;
+    REQUIRE(saved.lineCount() == 1);
+    REQUIRE(saved.circleCount() == 1);
+    CHECK(saved.line(0).y0 == 1);
+    CHECK(saved.circle(0).r == 2);
+    CHECK(saved.lineVis == std::vector<std::string>{"Closed"});
+    CHECK(saved.circleVis == std::vector<std::string>{"Open"});
+  }
+}
+
 TEST_CASE("BEDIT loads and BSAVE harvests a block solid", "[issue475][block][bedit][solid]") {
   ucs::Ucs frame;
   brep::Solid box;
