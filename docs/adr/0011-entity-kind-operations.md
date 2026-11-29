@@ -315,3 +315,24 @@ above.
   boundary under an unequal scale. The `.gs` file saves `normal` only for a tilted hatch, so a
   hatch in plan saves byte for byte as before; an older file's stood-up hatch takes its plane from
   its boundary. A hatch turned back into plan is a plan hatch again (exact +Z).
+
+## Amendment (2026-11-29): point cloud placement (issue #1700 parity gap)
+
+- **A point cloud has a placement**, `pointcloud::Placement` in the PointCloud system: an origin
+  and three axes whose length is the cloud's scale, AutoCAD's POINTCLOUDEX groups 12 and
+  210/211/212. A cache point `p` is at `origin + p.x X + p.y Y + p.z Z` in the drawing. A new cloud's
+  placement is the identity, so nothing changes for a cloud that has not been moved.
+- **The transforms follow AutoCAD 2025** (`tools/autocad-transform-oracle/run-pointcloud-oracle.ps1`,
+  which splices a point cloud into a DXF because the console can neither entmake nor attach one):
+  - MOVE, ROTATE, ROTATE3D and SCALE map the origin and turn and scale the axes. ROTATE 30 about
+    0,0 takes origin (16,12,0) to (7.856,18.392,0) and X to (0.866,0.5,0); SCALE 2 makes every
+    axis 2 long.
+  - MIRROR and MIRROR3D leave the cloud exactly as it was, with or without erasing the source, and
+    STRETCH does not move it. GoSurvey refuses those two with a stated reason, so the cloud stays.
+  - COPY and ARRAY duplicate the cloud: both copies read the same cache.
+- **The cache is never rewritten.** The bounded preview sample is stored placed, so selection,
+  extents and box selection need nothing new. Every reader of the cache maps through the
+  placement: the renderer asks the octree with the camera taken into cache coordinates and places
+  each leaf it loads; object snap, EXTRACTCENTERLINE and the point-cloud exports do the same.
+- **The `.gs` payload** saves `placement` only for a placed cloud and refuses a malformed one with
+  its cloud. CONVERT still refuses point clouds: a different vertical scale is not a placement.

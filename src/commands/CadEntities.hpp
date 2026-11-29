@@ -18,6 +18,7 @@
 #include <GoSurvey/Document/AppearanceComponent.hpp>
 #include <GoSurvey/Survey/AlignmentStyleData.hpp>
 #include "GoSurvey/PointCloud/OctreeIndex.hpp"
+#include "GoSurvey/PointCloud/Placement.hpp"
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Math/ucs.hpp>
 
@@ -1241,7 +1242,7 @@ struct CadMesh {
 /// cloud's full extent and point count come from the octree/`.gscloud` cache
 /// (`src/util/pointcloudoctree.hpp`), not from this struct holding every point in memory.
 struct CadPointCloud {
-  /// A bounded **preview** sample — architecture §11.8 interleaved x,y,z, local storage +
+  /// A bounded **preview** sample, already placed (\ref placement) — architecture §11.8 interleaved x,y,z, local storage +
   /// `worldDocumentOrigin` (REQ-101) — used for extents, selection depth, `internal document payload` persistence, and
   /// the DXF/DWG exclusion count. **Not** the whole cloud: ADR-060's out-of-core cache
   /// (`cloudCachePath`/`octree` below) is what the LOD renderer actually pages full-density point
@@ -1268,6 +1269,10 @@ struct CadPointCloud {
   /// Total point count in the source scan (from the cache header) — may exceed
   /// `pointsXyz.size() / 3`, which is only the preview sample's count.
   std::int64_t totalPointCount = 0;
+  /// Where the cache's coordinates sit in the drawing (issue #1700; AutoCAD POINTCLOUDEX groups 12
+  /// and 210/211/212). MOVE, ROTATE, ROTATE3D and SCALE change this and \ref pointsXyz, never the
+  /// cache: every reader of the cache maps its points through it. Identity for a new cloud.
+  pointcloud::Placement placement;
 
   [[nodiscard]] int pointCount() const { return static_cast<int>(pointsXyz.size() / 3); }
   [[nodiscard]] bool hasColor() const { return !colorsRgb.empty(); }

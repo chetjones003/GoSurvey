@@ -156,8 +156,12 @@ struct OpSupport {
   constexpr std::string_view kSurfaceReason =
       "a surface's shape comes from its definition, so moving it would be undone by the next rebuild. "
       "Edit its definition in the Surfaces panel instead.";
-  constexpr std::string_view kPointCloudReason =
-      "point clouds are reference-only geometry and cannot be transformed.";
+  // AutoCAD 2025 (tools/autocad-transform-oracle/, issue #1700): MIRROR and MIRROR3D leave a point
+  // cloud exactly where it was, with no mirrored copy, and STRETCH does not move it.
+  constexpr std::string_view kPointCloudMirrorReason =
+      "AutoCAD does not mirror a point cloud; it stays where it is.";
+  constexpr std::string_view kPointCloudStretchReason =
+      "STRETCH does not move a point cloud, as in AutoCAD. Use MOVE.";
 
   switch (kind) {
   case EntityKind::Line:
@@ -197,8 +201,8 @@ struct OpSupport {
             {}, {}, {},
             "a solid can only be moved whole. Use MOVE, or edit its faces and edges directly."};
   case EntityKind::PointCloud:
-    return {"point cloud", "point cloud(s)", false, false, false, false, false, false, false, false, false, true,
-            kPointCloudReason, kPointCloudReason, kPointCloudReason, kPointCloudReason};
+    return {"point cloud", "point cloud(s)", false, false, true, true, true, true, true, false, false, true,
+            {}, {}, kPointCloudMirrorReason, kPointCloudStretchReason};
   case EntityKind::PositionMarker:
     return {"Position Marker", "Position Marker(s)", true, false, true, true, false, false, false, false, false, true,
             kPositionMarkerReason, kPositionMarkerReason, kPositionMarkerReason, kPositionMarkerReason};

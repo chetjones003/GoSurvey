@@ -2331,6 +2331,13 @@ json BuildRoot(const AppCommandState& st) {
       if (!pc->cloudCachePath.empty())
         c["cloudCache"] = pc->cloudCachePath;
       c["totalPointCount"] = pc->totalPointCount;
+      if (!pc->placement.isIdentity()) {  // omitted for an unplaced cloud, so its file is unchanged (issue #1700)
+        const pointcloud::Placement& pl = pc->placement;
+        c["placement"] = {{"origin", {pl.origin[0], pl.origin[1], pl.origin[2]}},
+                          {"xAxis", {pl.xAxis[0], pl.xAxis[1], pl.xAxis[2]}},
+                          {"yAxis", {pl.yAxis[0], pl.yAxis[1], pl.yAxis[2]}},
+                          {"zAxis", {pl.zAxis[0], pl.zAxis[1], pl.zAxis[2]}}};
+      }
       clouds.push_back(std::move(c));
     }
     doc["pointClouds"] = std::move(clouds);
@@ -4593,6 +4600,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   // truncated or misaligned channel.
   st.drawing.cadPointClouds.clear();
   st.drawing.cadPointCloudAttrs.clear();
+  // Which saved cloud each loaded one is, so `pointCloudAttrs` (a parallel array) stays aligned
+  // when a malformed cloud is skipped.
+  std::vector<size_t> loadedCloudSources;
   if (doc.contains("pointClouds") && doc["pointClouds"].is_array()) {
     int cloudIdx = 0;
     for (const auto& el : doc["pointClouds"]) {
@@ -4625,6 +4635,35 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       pc->totalPointCount = el.contains("totalPointCount")
                                  ? el["totalPointCount"].get<std::int64_t>()
                                  : static_cast<std::int64_t>(pc->pointsXyz.size() / 3);
+      if (const auto plIt = el.find("placement"); plIt != el.end() && plIt->is_object()) {
+        // Where the cache sits in the drawing (issue #1700). A malformed placement is refused with
+        // the cloud, as a malformed channel is below: drawing the cache somewhere else would be wrong.
+        pointcloud::Placement pl;
+        bool plOk = true;
+        const auto read3 = [&](const char* key, double* out) {
+          const auto it = plIt->find(key);
+          if (it == plIt->end() || !it->is_array() || it->size() != 3) {
+            plOk = false;
+            return;
+          }
+          for (size_t k = 0; k < 3; ++k) {
+            if (!(*it)[k].is_number() || !std::isfinite((*it)[k].get<double>())) {
+              plOk = false;
+              return;
+            }
+            out[k] = (*it)[k].get<double>();
+          }
+        };
+        read3("origin", pl.origin);
+        read3("xAxis", pl.xAxis);
+        read3("yAxis", pl.yAxis);
+        read3("zAxis", pl.zAxis);
+        if (!plOk || !pl.isSimilarity()) {
+          log.push_back("Point cloud " + std::to_string(cloudIdx) + " skipped — malformed placement.");
+          continue;
+        }
+        pc->placement = pl;
+      }
       const bool colorsOk = pc->colorsRgb.empty() || pc->colorsRgb.size() == pc->pointsXyz.size();
       const bool intensityOk =
           pc->intensity.empty() || pc->intensity.size() == pc->pointsXyz.size() / 3;
@@ -4634,11 +4673,15 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         continue;
       }
       st.drawing.cadPointClouds.push_back(std::move(pc));
+      loadedCloudSources.push_back(static_cast<size_t>(cloudIdx - 1));
     }
   }
-  if (doc.contains("pointCloudAttrs") && doc["pointCloudAttrs"].is_array())
-    for (const auto& o : doc["pointCloudAttrs"])
-      st.drawing.cadPointCloudAttrs.push_back(EntityAttributesFromJson(o));
+  if (doc.contains("pointCloudAttrs") && doc["pointCloudAttrs"].is_array()) {
+    const auto& attrs = doc["pointCloudAttrs"];
+    for (size_t src : loadedCloudSources)
+      st.drawing.cadPointCloudAttrs.push_back(src < attrs.size() ? EntityAttributesFromJson(attrs[src])
+                                                                 : EntityAttributes{});
+  }
   st.drawing.cadPointCloudAttrs.resize(st.drawing.cadPointClouds.size());  // keep the parallel arrays length-locked
 
   // B-rep solids (REQ-313 / ADR-045). Guarded, so a drawing written before them simply has none.
