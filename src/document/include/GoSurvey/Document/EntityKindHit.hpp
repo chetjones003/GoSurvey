@@ -317,18 +317,39 @@ inline double PolylineDistSq(const CadDrawingEntityStore& store, std::size_t pi,
 
 /// Inside the table is a hit; outside, the distance to its outline.
 inline double TableDistSq(const CadTable& t, const EntityHitProbe& probe) {
-  float lx = 0.f, ly = 0.f;
-  CadTableWorldToLocal(t, static_cast<float>(probe.wx), static_cast<float>(probe.wy), &lx, &ly);
   const float tw = std::max(t.width, 1.e-3f);
   const float th = std::max(t.height, 1.e-3f);
-  if (lx >= 0.f && lx <= tw && ly >= 0.f && ly <= th)
-    return 0.0;
+  const float lxs[4] = {0.f, tw, tw, 0.f}, lys[4] = {0.f, 0.f, th, th};
+  ray3d::Vec3 q[4];  // the corners where they stand: in its plane when tilted (issue #1700)
+  for (int i = 0; i < 4; ++i)
+    q[i] = CadTableLocalToPoint3(t, lxs[i], lys[i]);
+  if (!CadTableTilted(t)) {
+    float lx = 0.f, ly = 0.f;
+    CadTableWorldToLocal(t, static_cast<float>(probe.wx), static_cast<float>(probe.wy), &lx, &ly);
+    if (lx >= 0.f && lx <= tw && ly >= 0.f && ly <= th)
+      return 0.0;
+  } else {
+    // Inside the plan outline of the tilted table (a sliver when it stands edge-on).
+    double sign = 0.0;
+    bool inside = true;
+    for (int i = 0; i < 4; ++i) {
+      const ray3d::Vec3& a = q[i];
+      const ray3d::Vec3& b = q[(i + 1) % 4];
+      const double cross = (b.x - a.x) * (probe.wy - a.y) - (b.y - a.y) * (probe.wx - a.x);
+      if (std::fabs(cross) < 1e-12)
+        continue;
+      if (sign != 0.0 && sign * cross < 0.0)
+        inside = false;
+      sign = cross;
+    }
+    if (inside && sign != 0.0)
+      return 0.0;
+  }
   double d2 = kEntityNoHitDistSq;
   for (int i = 0; i < 4; ++i) {
-    float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
-    CadTableWorldCorner(t, i, &ax, &ay);
-    CadTableWorldCorner(t, (i + 1) % 4, &bx, &by);
-    d2 = std::min(d2, probe.d2Segment(ax, ay, t.insZ, bx, by, t.insZ));
+    const ray3d::Vec3& a = q[i];
+    const ray3d::Vec3& b = q[(i + 1) % 4];
+    d2 = std::min(d2, probe.d2Segment(a.x, a.y, a.z, b.x, b.y, b.z));
   }
   return d2;
 }

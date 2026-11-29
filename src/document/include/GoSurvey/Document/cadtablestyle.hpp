@@ -160,7 +160,8 @@ inline void CadTableApplyStyleSize(CadTable* t, const CadTableStyle& style, int 
 /// or the table has invalid dimensions. Outer edges are included; a merged title row maps to cell 0.
 inline int CadTableCellAtWorld(const CadTable& t, float wx, float wy) {
   const int rows = CadTableRowCount(t);
-  if (t.cols <= 0 || rows <= 0 || t.width <= 0.f || t.height <= 0.f)
+  // A tilted table's cells are edited in plan (issue #1700): it has no plan inverse.
+  if (t.cols <= 0 || rows <= 0 || t.width <= 0.f || t.height <= 0.f || CadTableTilted(t))
     return -1;
   float lx = 0.f;
   float ly = 0.f;

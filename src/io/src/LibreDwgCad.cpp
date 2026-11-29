@@ -3389,6 +3389,27 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       table.insY = static_cast<float>(iy - st.drawing.worldDocumentOriginY);
       table.insZ = static_cast<float>(tab->ins_pt.z);
       table.rotationRad = static_cast<float>(tab->rotation);
+      const ray3d::Vec3 tn{tab->extrusion.x, tab->extrusion.y, tab->extrusion.z};
+      ucs::Ucs tocs;
+      if (xf.isIdentity() && depth == 0 && scaleContext.modelSpace && std::isfinite(tn.x) && std::isfinite(tn.y) &&
+          std::isfinite(tn.z) &&
+          !IsFlatNormal(static_cast<float>(tn.x), static_cast<float>(tn.y), static_cast<float>(tn.z)) &&
+          ucs::FromNormal({0.0, 0.0, 0.0}, tn, &tocs)) {
+        // A tilted TABLE (issue #1700): its insertion (group 10) is in the OCS of group 210 and its
+        // rows run along group 11, a world direction; read at the top level of model space only.
+        const ray3d::Vec3 w = ucs::UcsToWorld(tocs, {tab->ins_pt.x, tab->ins_pt.y, tab->ins_pt.z});
+        const ray3d::Vec3 local{w.x - st.drawing.worldDocumentOriginX, w.y - st.drawing.worldDocumentOriginY, w.z};
+        const ray3d::Vec3 q = ucs::WorldToUcs(tocs, local);
+        table.nx = static_cast<float>(tocs.zAxis.x);
+        table.ny = static_cast<float>(tocs.zAxis.y);
+        table.nz = static_cast<float>(tocs.zAxis.z);
+        table.insX = static_cast<float>(q.x);
+        table.insY = static_cast<float>(q.y);
+        table.insZ = static_cast<float>(q.z);
+        const ray3d::Vec3 d{tab->horiz_direction.x, tab->horiz_direction.y, tab->horiz_direction.z};
+        if (ray3d::Length(d) > 1e-12)
+          table.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, tocs.yAxis), ray3d::Dot(d, tocs.xAxis)));
+      }
       if (tab->col_widths != nullptr && tab->num_cols > 0) {
         double sum = 0.0;
         for (BITCODE_BL c = 0; c < tab->num_cols; ++c)
@@ -6111,19 +6132,20 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
   const int rows = CadTableRowCount(table);
   const float w = std::max(table.width, 1.e-3f);
   const float h = std::max(table.height, 1.e-3f);
-  const double z = static_cast<double>(table.insZ);
   const auto* tableStyle = CadTableFindStyle(st.drawing.tableStyles, table.styleName);
   const std::map<std::string, std::string> emptyProperties;
   const auto& properties = tableStyle ? tableStyle->props : emptyProperties;
   const auto rowKind = [&](std::size_t row) -> std::string {
     return row == 0 && table.mergeTitleRow ? "Title" : row == static_cast<std::size_t>(table.mergeTitleRow ? 1 : 0) ? "Header" : "Data";
   };
+  // Where a table-local point stands: in the table's own plane when it is tilted (issue #1700).
+  const bool tiltedTable = CadTableTilted(table);
+  const ucs::Ucs tablePlane = CadTablePlaneAxes(table);
   auto worldLocal = [&](float lx, float ly, dwg_point_3d* p) {
-    float wx = 0.f, wy = 0.f;
-    CadTableLocalToWorld(table, lx, ly, &wx, &wy);
-    p->x = static_cast<double>(wx) + ox;
-    p->y = static_cast<double>(wy) + oy;
-    p->z = z;
+    const ray3d::Vec3 q = CadTableLocalToPoint3(table, lx, ly);
+    p->x = q.x + ox;
+    p->y = q.y + oy;
+    p->z = q.z;
   };
   auto seg = [&](float lx0, float ly0, float lx1, float ly1) {
     dwg_point_3d a{}, b{};
@@ -6182,9 +6204,13 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
           mt->style = dwg_add_handleref(tw.dwg, 5, reference->absolute_ref, nullptr);
       }
       const double textAngle = rotRad + StyleNumber(properties, kind + ".textAngle", 0) * kPi / 180.0;
-      mt->x_axis_dir.x = std::cos(textAngle);
-      mt->x_axis_dir.y = std::sin(textAngle);
-      mt->x_axis_dir.z = 0.0;
+      const ray3d::Vec3 textDir = ray3d::Add(ray3d::Scale(tablePlane.xAxis, std::cos(textAngle)),
+                                             ray3d::Scale(tablePlane.yAxis, std::sin(textAngle)));
+      mt->x_axis_dir.x = textDir.x;
+      mt->x_axis_dir.y = textDir.y;
+      mt->x_axis_dir.z = textDir.z;
+      if (tiltedTable)  // the cell text lies in the table's plane
+        mt->extrusion = {tablePlane.zAxis.x, tablePlane.zAxis.y, tablePlane.zAxis.z};
       EntityAttributes textAttributes = attr ? *attr : EntityAttributes{};
       const std::string color = StyleProperty(properties, kind + ".textColor");
       if (!color.empty()) textAttributes.color = color;

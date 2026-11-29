@@ -767,7 +767,10 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
         continue;
       cb.content.cadTables.push_back(st.drawing.cadTables[k]);
       cb.content.cadTableAttrs.push_back(k < st.drawing.cadTableAttrs.size() ? st.drawing.cadTableAttrs[k] : EntityAttributes{});
-      expandBbox(st.drawing.cadTables[k].insX, st.drawing.cadTables[k].insY);
+      // Where its insertion stands: a tilted table keeps plane coordinates (issue #1700).
+      const CadTable& copiedTable = st.drawing.cadTables[k];
+      const ray3d::Vec3 tableAt = CadTablePlaneToLocal(copiedTable, copiedTable.insX, copiedTable.insY);
+      expandBbox(static_cast<float>(tableAt.x), static_cast<float>(tableAt.y));
     } else if (e.type == SelectedEntity::Type::BlockRef) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadBlockRefs.size())

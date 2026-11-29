@@ -73,8 +73,12 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       add2(&an.dimExt2X, &an.dimExt2Y);
     }
   }
-  for (CadTable& t : st.drawing.cadTables)
-    add2(&t.insX, &t.insY);
+  for (CadTable& t : st.drawing.cadTables) {
+    if (CadTableTilted(t))  // plane coordinates (issue #1700): the plan shift, read in its plane
+      CadTableTranslate(&t, static_cast<float>(dx), static_cast<float>(dy));
+    else
+      add2(&t.insX, &t.insY);
+  }
   // Stride 3, but only X and Y are rebased — Z is absolute and never carries a document origin
   // (ADR-025 D2). The +2 slot is deliberately skipped.
   for (CadFilledRegion& fr : st.drawing.cadFilledRegions)
