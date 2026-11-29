@@ -161,3 +161,107 @@ TEST_CASE("Block commands reject invalid numeric fields before changing the draw
     CHECK(st.documents.front().redoStack.size() == redoDepth);
   }
 }
+
+TEST_CASE("Block authoring commands each undo and redo one edit", "[issue1659][block][undo]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+
+  CadBlockDefinition host;
+  host.name = "Host";
+  host.units = "feet";
+  st.drawing.blockDefs.push_back(host);
+  CadBlockDefinition child;
+  child.name = "Child";
+  st.drawing.blockDefs.push_back(child);
+
+  const auto checkUndoRedo = [&](const char* edit, const char* rejected, const auto& checkState) {
+    const auto before = CadActiveUndoStackSize(st);
+    submit(edit);
+    REQUIRE(CadActiveUndoStackSize(st) == before + 1);
+    checkState(true);
+    submit("UNDO");
+    REQUIRE(CadActiveUndoStackSize(st) == before);
+    checkState(false);
+    REQUIRE(CanRedo(st));
+    submit(rejected);
+    CHECK(CadActiveUndoStackSize(st) == before);
+    checkState(false);
+    REQUIRE(CanRedo(st));
+    submit("REDO");
+    REQUIRE(CadActiveUndoStackSize(st) == before + 1);
+    checkState(true);
+  };
+
+  SECTION("Visibility and parameter edits span all selected references") {
+    submit("INSERT Host, 0, 0");
+    submit("INSERT Host, 10, 0");
+    REQUIRE(st.drawing.cadBlockRefs.size() == 2);
+    const auto selectBoth = [&] {
+      st.selection = {{SelectedEntity::Type::BlockRef, 0}, {SelectedEntity::Type::BlockRef, 1}};
+    };
+    selectBoth();
+    checkUndoRedo("BSETVIS Open", "BSETVIS Closed", [&](bool edited) {
+      REQUIRE(st.drawing.cadBlockRefs.size() == 2);
+      for (const auto& ref : st.drawing.cadBlockRefs)
+        CHECK(ref.visState == (edited ? "Open" : ""));
+    });
+    selectBoth();
+    checkUndoRedo("BSETPARAM Width, 2", "BSETPARAM Width, invalid", [&](bool edited) {
+      REQUIRE(st.drawing.cadBlockRefs.size() == 2);
+      for (const auto& ref : st.drawing.cadBlockRefs) {
+        CHECK(ref.visState == "Open");
+        REQUIRE(ref.paramState.size() == (edited ? 1 : 0));
+        if (edited) {
+          CHECK(ref.paramState.front().name == "Width");
+          CHECK(ref.paramState.front().value == 2.f);
+        }
+      }
+    });
+    const auto before = CadActiveUndoStackSize(st);
+    submit("BSETPARAM Width, 3");  // Undo/Redo cleared selection.
+    selectBoth();
+    submit("BSETPARAM width, 2");
+    submit("BSETVIS Open");
+    CHECK(CadActiveUndoStackSize(st) == before);
+  }
+
+  SECTION("Nesting and units edits preserve earlier definition changes") {
+    checkUndoRedo("BLOCKNEST Host, Child", "BLOCKNEST Host, Host", [&](bool edited) {
+      const auto& nested = st.drawing.blockDefs.front().content.nested;
+      REQUIRE(nested.size() == (edited ? 1 : 0));
+      if (edited)
+        CHECK(nested.front().defName == "Child");
+    });
+    checkUndoRedo("BLOCKUNITS Host, inches", "BLOCKUNITS Missing, inches", [&](bool edited) {
+      const auto& def = st.drawing.blockDefs.front();
+      CHECK(def.units == (edited ? "inches" : "feet"));
+      REQUIRE(def.content.nested.size() == 1);
+      CHECK(def.content.nested.front().defName == "Child");
+    });
+    const auto before = CadActiveUndoStackSize(st);
+    submit("BLOCKUNITS Host, inches");
+    CHECK(CadActiveUndoStackSize(st) == before);
+  }
+
+  SECTION("Attribute and geometry edits undo independently inside BEDIT") {
+    submit("BEDIT Host");
+    REQUIRE(st.blockEditActive);
+    checkUndoRedo("ATTDEF ID, Number, n", "ATTDEF ID, Number, n, bad, 0", [&](bool edited) {
+      const auto& attrs = st.drawing.blockDefs.front().attrDefs;
+      REQUIRE(attrs.size() == (edited ? 1 : 0));
+      if (edited)
+        CHECK(attrs.front().tag == "ID");
+    });
+    checkUndoRedo("BEDITADD LINE, 0, 1, 2, 3", "BEDITADD LINE, 0, bad, 2, 3", [&](bool edited) {
+      CHECK(st.blockEditActive);
+      REQUIRE(st.drawing.blockDefs.front().attrDefs.size() == 1);
+      CHECK(st.drawing.blockDefs.front().attrDefs.front().tag == "ID");
+      CHECK(st.drawing.lineCount() == (edited ? 1 : 0));
+    });
+  }
+}
