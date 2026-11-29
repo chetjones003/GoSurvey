@@ -1650,6 +1650,12 @@ struct CadFilledRegion {
   std::string patternName;
   float patternAngleDeg = 0.f;   ///< Extra rotation added to the pattern's base direction(s).
   float patternScale = 1.f;      ///< Multiplies the line spacing (larger = sparser).
+  /// The hatch's plane normal, AutoCAD HATCH group 210 (issue #1700). +Z for every flat hatch, which
+  /// is every hatch drawn in plan. A tilted hatch lays its pattern out in its own OCS (the Arbitrary
+  /// Axis Algorithm frame), where \ref patternAngleDeg is measured, as AutoCAD does.
+  float nx = 0.f;
+  float ny = 0.f;
+  float nz = 1.f;
   /// When true, pattern spacing follows viewport scale (issue #622).
   bool annotative = false;
   /// When non-empty, draw only at these SCALE dictionary names; empty = every scale (issue #622).
@@ -1674,7 +1680,8 @@ static_assert(std::is_same_v<decltype(CadFilledRegion::vertsXyz)::value_type, do
 /// outside every undo snapshot, like the solid display cache. \ref RefreshHatchDisplayGeometry keeps it
 /// current; the renderer draws it as depth-tested lines.
 struct CadHatchDisplayGeometry {
-  /// Parallel to the drawing's filled regions: x0,y0,x1,y1 per segment in local coordinates, in double
+  /// Parallel to the drawing's filled regions: x0,y0,z0,x1,y1,z1 per segment in local coordinates, in
+  /// the hatch's own plane (issue #1700), in double
   /// until the GPU narrowing point (ADR-054). Empty for SOLID fills and unknown patterns.
   std::vector<std::vector<double>> segments;
   /// Per region, a fingerprint of everything its segments came from (boundary, pattern, scale, angle,

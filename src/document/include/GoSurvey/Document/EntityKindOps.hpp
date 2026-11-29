@@ -13,6 +13,7 @@
 
 #include <GoSurvey/Document/AngleNormalize.hpp>
 #include <GoSurvey/Document/AnnotationBounds.hpp>
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Document/EntityRef.hpp>
 #include <GoSurvey/Document/cadblock.hpp>
 #include <GoSurvey/Document/cadpiperun.hpp>
@@ -1232,17 +1233,33 @@ inline bool TransformBlockRef(CadDrawingEntityStore& store, std::size_t index, c
   return true;
 }
 
-/// HATCH fill. Every boundary vertex maps. In plan, the pattern turns with a rotation, keeps its
-/// angle under a mirror (MIRRHATCH 0), and its spacing scales with SCALE.
+/// HATCH fill. Every boundary vertex maps and the plane's normal turns with it (issue #1700). A
+/// rotation re-measures the pattern angle in the new OCS, a mirror keeps it (MIRRHATCH 0), and the
+/// spacing scales with SCALE.
 inline bool TransformFilledRegion(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf) {
   if (!xf.valid() || index >= store.cadFilledRegions.size())
     return false;
   CadFilledRegion& fr = store.cadFilledRegions[index];
+  const ray3d::Vec3 dir0 = hatchgeom::PatternDirection(fr);  // in world, before the boundary moves
   entityops_detail::MapXyzTriplets(xf, fr.vertsXyz);
-  if (xf.isPlanarZ()) {
-    const entityops_detail::PlanarParts p = entityops_detail::DecomposePlanar(xf);
-    if (!p.reflected && p.angle != 0.0)
-      fr.patternAngleDeg = static_cast<float>(static_cast<double>(fr.patternAngleDeg) + p.angle * 180.0 / entityops_detail::kPi);
+  // AutoCAD 2025 (tools/autocad-transform-oracle/): the plane normal (group 210) turns with the
+  // hatch, and a ROTATE or ROTATE3D turns the pattern with it, its angle measured afresh in the new
+  // OCS, in (-180, 180]: ROTATE3D 90 about Y takes a 15-degree pattern in plan to -75 degrees about
+  // normal (1,0,0), and ROTATE 185 takes it to -160. MIRROR and MIRROR3D keep the angle's value
+  // (MIRRHATCH 0) even when the normal flips, and MOVE and SCALE leave it alone.
+  const ray3d::Vec3 n2 = xf.applyUnitDirection({static_cast<double>(fr.nx), static_cast<double>(fr.ny), static_cast<double>(fr.nz)});
+  if (ray3d::Length(n2) > 0.5) {
+    // A hatch turned back into plan is a plan hatch again (exact +Z), so it saves as one.
+    const bool backInPlan = std::fabs(n2.x) <= 1e-6 && std::fabs(n2.y) <= 1e-6 && n2.z > 0.0;
+    entityops_detail::StoreUnitNormal(backInPlan ? ray3d::Vec3{0.0, 0.0, 1.0} : n2, true, &fr.nx, &fr.ny, &fr.nz);
+  }
+  if (!xf.isReflection() && !xf.isIdentityRotation()) {
+    ucs::Ucs after;
+    if (hatchgeom::Ocs(fr, &after)) {
+      const ray3d::Vec3 dir1 = xf.applyUnitDirection(dir0);
+      const double a1 = std::atan2(ray3d::Dot(dir1, after.yAxis), ray3d::Dot(dir1, after.xAxis));
+      fr.patternAngleDeg = static_cast<float>(a1 * 180.0 / entityops_detail::kPi);
+    }
   }
   if (xf.scale() != 1.0)
     fr.patternScale = static_cast<float>(static_cast<double>(fr.patternScale) * xf.scale());

@@ -292,3 +292,24 @@ above.
 - **GoSurvey stores that as `PdfAttachment::mirrored`.** `PdfPageToWorld` and `PdfWorldToPage` are
   the one placement mapping, and draw, pick, snap, box select, vectorize and the centroid all use
   it. The `.gs` placement JSON saves the flag. Rotations stay in AutoCAD's [0, 360).
+
+## Amendment (2026-11-28): hatches in a tilted plane (issue #1700 parity gap)
+
+- **A hatch stores its plane's normal**, `CadFilledRegion::nx/ny/nz` (AutoCAD HATCH group 210),
+  +Z for a hatch in plan. Its pattern is laid out in the plane's Arbitrary Axis frame (its OCS),
+  and `patternAngleDeg` is measured from that frame's X axis.
+- **The transforms follow AutoCAD 2025** (`tools/autocad-transform-oracle/`):
+  - The normal turns with the boundary under every transform.
+  - A turn measures the pattern angle afresh in the new OCS, in (-180, 180]: ROTATE3D 90 about Y
+    takes a 15-degree pattern to -75 about normal (1,0,0), ROTATE 185 gives -160, and a further
+    ROTATE3D 30 about X gives -45.
+  - MIRROR and MIRROR3D keep the angle's value (`MIRRHATCH 0`) even when the normal flips to -Z.
+    MOVE and SCALE leave it as it is.
+- **CONVERT and a converting paste** turn a tilted hatch's normal and re-measure its pattern; a
+  hatch in plan still adds the turn. A hatch pasted onto a sheet becomes flat.
+- **Files:** DWG reads and writes groups 210 and 30, turned through any insert the hatch sits in.
+  DXF writes them (210 at full precision) and reads them back for solid fills, with a plan hatch's
+  elevation. A normal turns through an insert by the inverse-transpose, so it stays square to the
+  boundary under an unequal scale. The `.gs` file saves `normal` only for a tilted hatch, so a
+  hatch in plan saves byte for byte as before; an older file's stood-up hatch takes its plane from
+  its boundary. A hatch turned back into plan is a plan hatch again (exact +Z).

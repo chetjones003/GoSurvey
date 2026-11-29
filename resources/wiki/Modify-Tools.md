@@ -144,7 +144,7 @@ the way AutoCAD does. COPY, rotate-copy, MIRROR and ARRAY make the copies first,
 |---|---|
 | Lines, circles, arcs, ellipses, polylines, splines, points, solids, pipe runs, imported models | Every command, including ROTATE about a tilted UCS axis and MIRROR across a tilted mirror plane |
 | Block references | Every command. A mirrored block gets a negative X scale, as AutoCAD stores it |
-| Hatch fills | Every command. ROTATE turns the pattern with the boundary, SCALE scales the pattern spacing, and MIRROR keeps the pattern angle (AutoCAD's `MIRRHATCH 0`) |
+| Hatch fills | Every command, including ROTATE about a tilted UCS axis and MIRROR across a tilted mirror plane. ROTATE turns the pattern with the boundary, SCALE scales the pattern spacing, and MIRROR keeps the pattern angle (AutoCAD's `MIRRHATCH 0`). A hatch stood up by `3DROTATE` keeps its own plane: its pattern is drawn in that plane, and DWG, DXF and `.gs` files keep the plane |
 | TEXT, MTEXT, dimensions, tables | Every command in plan. MIRROR keeps text readable (AutoCAD's `MIRRTEXT 0`): the text lands on the mirror image of where it was and still reads left to right |
 | Multileaders | MOVE, COPY, ROTATE, SCALE and MIRROR. The label stays readable under MIRROR |
 | PDF underlays | MOVE, COPY, ROTATE, SCALE and MIRROR. A mirrored underlay shows its page mirrored, as AutoCAD stores it (a negative X scale) |

@@ -13,6 +13,8 @@ Rotates the selected objects with an on-screen 3D gizmo. Works in model space on
 
 **Esc** cancels at any step.
 
+A hatch turned out of plan keeps its pattern in its own plane (see HATCH in [[Drawing Tools]]).
+
 ---
 
 ## Related

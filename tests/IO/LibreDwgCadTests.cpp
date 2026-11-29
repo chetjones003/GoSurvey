@@ -13,6 +13,8 @@
 
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
+#include "ConvertDrawing.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include "CadField.hpp"
 #include "CadDimStroke.hpp"
 #include "CadRubberPreview.hpp"
@@ -38,6 +40,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -6658,6 +6661,234 @@ TEST_CASE("DWG round-trips solid and pattern HATCH fills (REQ-170, issue #608)",
   }
   CHECK(nSolid == 1);
   CHECK(nPattern == 1);
+}
+
+TEST_CASE("DWG keeps a tilted HATCH in its plane: normal and boundary (issue #1700)", "[dwg][libredwg][issue1700]") {
+  ScratchDir dir("dwg-hatch-tilted");
+  const auto p = (dir.path / "hatch-tilted.dwg").string();
+  AppCommandState st;
+  CadFilledRegion fr;  // a 10x10 square standing in the plane x = 5
+  fr.loopStart = {0};
+  fr.vertsXyz = {5.0, 0.0, 0.0, 5.0, 10.0, 0.0, 5.0, 10.0, 10.0, 5.0, 0.0, 10.0};
+  fr.patternName = "ANSI31";
+  fr.patternAngleDeg = 30.f;
+  fr.nx = 1.f;
+  fr.ny = 0.f;
+  fr.nz = 0.f;
+  st.drawing.cadFilledRegions.push_back(fr);
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, p.c_str(), log));
+  StripGosurveyDwgTrailer(p);
+  AppCommandState in;
+  REQUIRE(ImportDwgFile(in, p.c_str(), log));
+  REQUIRE(in.drawing.cadFilledRegions.size() == 1);
+  const CadFilledRegion& back = in.drawing.cadFilledRegions[0];
+  CHECK(back.nx == Catch::Approx(1.f));
+  CHECK(back.nz == Catch::Approx(0.f).margin(1e-6));
+  CHECK(back.patternAngleDeg == Catch::Approx(30.f).margin(0.05f));
+  REQUIRE(back.vertsXyz.size() == 12);
+  for (size_t i = 0; i + 2 < back.vertsXyz.size(); i += 3)
+    CHECK(back.vertsXyz[i] + in.drawing.worldDocumentOriginX == Catch::Approx(5.0).margin(1e-6));  // still on x = 5
+  double zMax = 0.0;
+  for (size_t i = 2; i < back.vertsXyz.size(); i += 3)
+    zMax = std::max(zMax, back.vertsXyz[i]);
+  CHECK(zMax == Catch::Approx(10.0).margin(1e-6));
+}
+
+namespace {
+// A 10x10 square standing in the plane x = 5 (normal +X), with a 30-degree pattern in its OCS.
+CadFilledRegion TiltedSquareHatch(const char* pattern) {
+  CadFilledRegion fr;
+  fr.loopStart = {0};
+  fr.vertsXyz = {5.0, 0.0, 0.0, 5.0, 10.0, 0.0, 5.0, 10.0, 10.0, 5.0, 0.0, 10.0};
+  fr.patternName = pattern;
+  fr.patternAngleDeg = 30.f;
+  fr.nx = 1.f;
+  fr.ny = 0.f;
+  fr.nz = 0.f;
+  return fr;
+}
+}  // namespace
+
+TEST_CASE("DXF keeps a tilted solid HATCH in its plane: groups 30 and 210 (issue #1700)", "[dxf][issue1700]") {
+  ScratchDir dir("dxf-hatch-tilted");
+  const auto p = (dir.path / "hatch-tilted.dxf").string();
+  AppCommandState st;
+  st.drawing.cadFilledRegions.push_back(TiltedSquareHatch(""));
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDxfFile(st, p.c_str(), log));
+  AppCommandState in;
+  REQUIRE(ImportDxfFile(in, p.c_str(), log));
+  REQUIRE(in.drawing.cadFilledRegions.size() == 1);
+  const CadFilledRegion& back = in.drawing.cadFilledRegions[0];
+  CHECK(back.nx == Catch::Approx(1.f));
+  CHECK(back.ny == Catch::Approx(0.f).margin(1e-6));
+  CHECK(back.nz == Catch::Approx(0.f).margin(1e-6));
+  REQUIRE(back.vertsXyz.size() == 12);
+  double zMax = 0.0;
+  for (size_t i = 0; i + 2 < back.vertsXyz.size(); i += 3) {
+    CHECK(back.vertsXyz[i] + in.drawing.worldDocumentOriginX == Catch::Approx(5.0).margin(1e-6));  // still on x = 5
+    zMax = std::max(zMax, back.vertsXyz[i + 2]);
+  }
+  CHECK(zMax == Catch::Approx(10.0).margin(1e-6));
+}
+
+TEST_CASE("DXF import of a hatch in plan is unchanged by the plane work (issue #1700)", "[dxf][issue1700]") {
+  ScratchDir dir("dxf-hatch-flat");
+  const auto p = (dir.path / "hatch-flat.dxf").string();
+  AppCommandState st;
+  st.drawing.cadFilledRegions.push_back(SquareHatchRegion(0.f, 0.f, 12.f));
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDxfFile(st, p.c_str(), log));
+  AppCommandState in;
+  REQUIRE(ImportDxfFile(in, p.c_str(), log));
+  REQUIRE(in.drawing.cadFilledRegions.size() == 1);
+  CHECK(hatchgeom::IsFlat(in.drawing.cadFilledRegions[0]));
+  for (size_t i = 2; i < in.drawing.cadFilledRegions[0].vertsXyz.size(); i += 3)
+    CHECK(in.drawing.cadFilledRegions[0].vertsXyz[i] == 0.0);
+}
+
+TEST_CASE("DXF keeps a plan hatch's elevation both ways (issue #1700)", "[dxf][issue1700]") {
+  ScratchDir dir("dxf-hatch-elev");
+  const auto p = (dir.path / "hatch-elev.dxf").string();
+  AppCommandState st;
+  CadFilledRegion fr = SquareHatchRegion(0.f, 0.f, 12.f);
+  for (size_t i = 2; i < fr.vertsXyz.size(); i += 3)
+    fr.vertsXyz[i] = 5.0;
+  st.drawing.cadFilledRegions.push_back(fr);
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDxfFile(st, p.c_str(), log));
+  AppCommandState in;
+  REQUIRE(ImportDxfFile(in, p.c_str(), log));
+  REQUIRE(in.drawing.cadFilledRegions.size() == 1);
+  CHECK(hatchgeom::IsFlat(in.drawing.cadFilledRegions[0]));
+  for (size_t i = 2; i < in.drawing.cadFilledRegions[0].vertsXyz.size(); i += 3)
+    CHECK(in.drawing.cadFilledRegions[0].vertsXyz[i] == Catch::Approx(5.0));
+}
+
+TEST_CASE("DXF keeps a tilted hatch in place at state-plane coordinates (issue #1700)", "[dxf][issue1700]") {
+  ScratchDir dir("dxf-hatch-tilted-far");
+  const auto p = (dir.path / "hatch-tilted-far.dxf").string();
+  AppCommandState st;
+  st.drawing.worldDocumentOriginX = 2000000.0;
+  st.drawing.worldDocumentOriginY = 700000.0;
+  CadFilledRegion fr;  // a vertical square on the plane x = y, normal (0.7071068, -0.7071068, 0)
+  fr.loopStart = {0};
+  fr.vertsXyz = {0.0, 0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 10.0, 0.0, 0.0, 10.0};
+  fr.nx = 0.70710678f;
+  fr.ny = -0.70710678f;
+  fr.nz = 0.f;
+  st.drawing.cadFilledRegions.push_back(fr);
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  REQUIRE(ExportDxfFile(st, p.c_str(), log));
+  AppCommandState in;
+  REQUIRE(ImportDxfFile(in, p.c_str(), log));
+  REQUIRE(in.drawing.cadFilledRegions.size() == 1);
+  const CadFilledRegion& back = in.drawing.cadFilledRegions[0];
+  REQUIRE(back.vertsXyz.size() == fr.vertsXyz.size());
+  for (size_t i = 0; i + 2 < back.vertsXyz.size(); i += 3) {
+    CHECK(back.vertsXyz[i] + in.drawing.worldDocumentOriginX == Catch::Approx(fr.vertsXyz[i] + 2000000.0).margin(0.001));
+    CHECK(back.vertsXyz[i + 1] + in.drawing.worldDocumentOriginY == Catch::Approx(fr.vertsXyz[i + 1] + 700000.0).margin(0.001));
+    CHECK(back.vertsXyz[i + 2] == Catch::Approx(fr.vertsXyz[i + 2]).margin(0.001));
+  }
+}
+
+TEST_CASE("A hatch stood up before hatches had a plane takes its plane from its boundary (issue #1700)",
+          "[gs][issue1700]") {
+  AppCommandState st;
+  CadFilledRegion fr = TiltedSquareHatch("ANSI31");
+  st.drawing.cadFilledRegions.push_back(fr);
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  nlohmann::json doc = nlohmann::json::parse(SerializeGoSurveyJson(st));
+  // Find the saved hatch however deep the document nests it, and drop its normal, as an older file.
+  int dropped = 0;
+  std::function<void(nlohmann::json&)> strip = [&](nlohmann::json& j) {
+    if (j.is_object()) {
+      if (j.contains("filledRegions") && j["filledRegions"].is_array())
+        for (auto& el : j["filledRegions"])
+          if (el.is_object() && el.erase("normal") > 0)
+            ++dropped;
+      for (auto& [k, v] : j.items())
+        strip(v);
+    } else if (j.is_array()) {
+      for (auto& v : j)
+        strip(v);
+    }
+  };
+  strip(doc);
+  REQUIRE(dropped == 1);
+  AppCommandState in;
+  std::vector<std::string> log;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(in, doc.dump(), log));
+  REQUIRE(in.drawing.cadFilledRegions.size() == 1);
+  const CadFilledRegion& back = in.drawing.cadFilledRegions[0];
+  CHECK(back.nx == Catch::Approx(1.f));
+  CHECK(back.ny == Catch::Approx(0.f).margin(1e-6));
+  CHECK(back.nz == Catch::Approx(0.f).margin(1e-6));
+  // A hatch in plan stays one: no normal is invented for it.
+  AppCommandState flatSt;
+  flatSt.drawing.cadFilledRegions.push_back(SquareHatchRegion(0.f, 0.f, 12.f));
+  flatSt.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  AppCommandState flatIn;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(flatIn, SerializeGoSurveyJson(flatSt), log));
+  REQUIRE(flatIn.drawing.cadFilledRegions.size() == 1);
+  CHECK(hatchgeom::IsFlat(flatIn.drawing.cadFilledRegions[0]));
+}
+
+TEST_CASE("CONVERT keeps a plan hatch's pattern angle in AutoCAD's (-180, 180] (issue #1700)", "[convert][issue1700]") {
+  AppCommandState st;
+  CadFilledRegion flat = SquareHatchRegion(0.f, 0.f, 12.f);
+  flat.patternName = "ANSI31";
+  flat.patternAngleDeg = 15.f;
+  st.drawing.cadFilledRegions.push_back(flat);
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  geo::Similarity t;
+  t.rotationRad = 185.0 * 3.14159265358979323846 / 180.0;
+  std::vector<std::string> log;
+  ApplyDrawingConversion(st, t, log);
+  CHECK(st.drawing.cadFilledRegions[0].patternAngleDeg == Catch::Approx(-160.f).margin(1e-3));  // as ROTATE 185
+}
+
+TEST_CASE("CONVERT turns a tilted hatch's plane and re-measures its pattern (issue #1700)", "[convert][issue1700]") {
+  AppCommandState st;
+  st.drawing.cadFilledRegions.push_back(TiltedSquareHatch("ANSI31"));
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  CadFilledRegion flat = SquareHatchRegion(0.f, 0.f, 12.f);
+  flat.patternName = "ANSI31";
+  flat.patternAngleDeg = 30.f;
+  st.drawing.cadFilledRegions.push_back(flat);
+  st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+  // The pattern direction of the tilted hatch, in world, before the turn.
+  ucs::Ucs before;
+  REQUIRE(hatchgeom::Ocs(st.drawing.cadFilledRegions[0], &before));
+  const double a0 = 30.0 * 3.14159265358979323846 / 180.0;
+  const ray3d::Vec3 dir0 = ray3d::Add(ray3d::Scale(before.xAxis, std::cos(a0)), ray3d::Scale(before.yAxis, std::sin(a0)));
+
+  geo::Similarity t;
+  t.rotationRad = 3.14159265358979323846 / 2.0;  // a quarter turn about +Z
+  std::vector<std::string> log;
+  ApplyDrawingConversion(st, t, log);
+
+  const CadFilledRegion& r = st.drawing.cadFilledRegions[0];
+  CHECK(r.nx == Catch::Approx(0.f).margin(1e-6));  // +X turns to +Y
+  CHECK(r.ny == Catch::Approx(1.f));
+  CHECK(r.nz == Catch::Approx(0.f).margin(1e-6));
+  // The pattern is the same world direction turned with the drawing, read in the new OCS.
+  ucs::Ucs after;
+  REQUIRE(hatchgeom::Ocs(r, &after));
+  const ray3d::Vec3 dir1{-dir0.y, dir0.x, dir0.z};
+  const double a1 = std::atan2(ray3d::Dot(dir1, after.yAxis), ray3d::Dot(dir1, after.xAxis)) * 180.0 / 3.14159265358979323846;
+  CHECK(r.patternAngleDeg == Catch::Approx(a1).margin(1e-3));
+  for (size_t i = 0; i + 2 < r.vertsXyz.size(); i += 3)
+    CHECK(r.vertsXyz[i + 1] + st.drawing.worldDocumentOriginY == Catch::Approx(5.0).margin(1e-6));  // now on y = 5
+  // A hatch in plan still adds the turn to its angle and stays in plan.
+  CHECK(hatchgeom::IsFlat(st.drawing.cadFilledRegions[1]));
+  CHECK(st.drawing.cadFilledRegions[1].patternAngleDeg == Catch::Approx(120.f));
 }
 
 TEST_CASE("Annotative HATCH path flag round-trips on R2018 DWG (issue #622)", "[dwg][libredwg][issue622]") {

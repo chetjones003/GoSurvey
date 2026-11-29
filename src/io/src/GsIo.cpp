@@ -10,6 +10,7 @@
 #include "TextStyle.hpp"
 #include "DimensionStyle.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include <GoSurvey/Geometry/meshgeom.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
@@ -2188,6 +2189,8 @@ json BuildRoot(const AppCommandState& st) {
       o["annotative"] = true;
     if (!fr.annotativeVisibleScaleNames.empty())
       o["annotativeVisibleScaleNames"] = fr.annotativeVisibleScaleNames;
+    if (!hatchgeom::IsFlat(fr))  // omitted in plan, so a flat drawing's file is unchanged
+      o["normal"] = {fr.nx, fr.ny, fr.nz};
     fills.push_back(std::move(o));
   }
   doc["filledRegions"] = std::move(fills);
@@ -5322,6 +5325,22 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         fr.annotative = el.value("annotative", false);
         if (el.contains("annotativeVisibleScaleNames") && el["annotativeVisibleScaleNames"].is_array())
           fr.annotativeVisibleScaleNames = el["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
+        if (const auto nIt = el.find("normal");
+            nIt != el.end() && nIt->is_array() && nIt->size() == 3 && (*nIt)[0].is_number() &&
+            (*nIt)[1].is_number() && (*nIt)[2].is_number()) {
+          const float nx = (*nIt)[0].get<float>(), ny = (*nIt)[1].get<float>(), nz = (*nIt)[2].get<float>();
+          if (std::isfinite(nx) && std::isfinite(ny) && std::isfinite(nz) && nx * nx + ny * ny + nz * nz > 0.25f) {
+            fr.nx = nx;
+            fr.ny = ny;
+            fr.nz = nz;
+          }
+        } else if (ray3d::Vec3 n; hatchgeom::BoundaryPlaneNormal(fr, &n) && std::fabs(n.z) < 1.0 - 1e-9) {
+          // Saved before hatches had a plane (issue #1700), after ROTATE3D stood one up: its
+          // boundary still says which plane it is in.
+          fr.nx = static_cast<float>(n.x);
+          fr.ny = static_cast<float>(n.y);
+          fr.nz = static_cast<float>(n.z);
+        }
       } else if (el.is_array()) {
         // Legacy pre-multi-loop form: a bare flat XY array = one loop. Expand to XYZ at Z = 0.
         for (size_t i = 0; i + 1 < el.size(); i += 2) {
