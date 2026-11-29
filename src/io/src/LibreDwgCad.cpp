@@ -2179,12 +2179,47 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
                               const Dwg_DIMENSION_common* common, const BITCODE_3BD* xline1,
                               const BITCODE_3BD* xline2, const BITCODE_3BD* centerOrDefPt,
                               double dimRotation, const EntityAttributes& at,
-                              const Dwg_Object_Entity* ownerEnt) {
+                              const Dwg_Object_Entity* ownerEnt, bool topLevelModel) {
   if (common == nullptr)
     return false;
   CadAnnotation a{};
   a.insZ = common->elevation;
   a.rotationRad = static_cast<float>(common->text_rotation);
+  // A linear or aligned DIMENSION in a tilted plane (issue #1700), read at the top level of model
+  // space: its points (groups 13, 14, 10) are world points and its text point (11) is in the OCS of
+  // group 210. They are read in that plane's coordinates, written back here as if in plan (plus the
+  // document origin, which the plan reading below takes off), so the plan reading applies unchanged.
+  BITCODE_3BD tiltX1{}, tiltX2{}, tiltDef{};
+  BITCODE_2RD tiltText{};
+  const BITCODE_2RD* textMidIn = &common->text_midpt;
+  const ray3d::Vec3 dn{common->extrusion.x, common->extrusion.y, common->extrusion.z};
+  ucs::Ucs docs;
+  if (topLevelModel && xf.isIdentity() && (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR) &&
+      xline1 != nullptr && xline2 != nullptr && centerOrDefPt != nullptr && std::isfinite(dn.x) &&
+      std::isfinite(dn.y) && std::isfinite(dn.z) &&
+      !IsFlatNormal(static_cast<float>(dn.x), static_cast<float>(dn.y), static_cast<float>(dn.z)) &&
+      ucs::FromNormal({0.0, 0.0, 0.0}, dn, &docs)) {
+    const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
+    const auto toPlane = [&](const BITCODE_3BD& w, BITCODE_3BD* out) {
+      const ray3d::Vec3 q = ucs::WorldToUcs(docs, {w.x - ox, w.y - oy, w.z});
+      *out = {q.x + ox, q.y + oy, q.z};
+    };
+    toPlane(*xline1, &tiltX1);
+    toPlane(*xline2, &tiltX2);
+    toPlane(*centerOrDefPt, &tiltDef);
+    const ray3d::Vec3 tw = ucs::UcsToWorld(docs, {common->text_midpt.x, common->text_midpt.y, common->elevation});
+    BITCODE_3BD tp{};
+    toPlane({tw.x, tw.y, tw.z}, &tp);
+    tiltText = {tp.x, tp.y};
+    textMidIn = &tiltText;
+    xline1 = &tiltX1;
+    xline2 = &tiltX2;
+    centerOrDefPt = &tiltDef;
+    a.nx = static_cast<float>(docs.zAxis.x);
+    a.ny = static_cast<float>(docs.zAxis.y);
+    a.nz = static_cast<float>(docs.zAxis.z);
+    a.insZ = static_cast<float>(tiltDef.z);
+  }
   if (common->dimstyle != nullptr) {
     Dwg_Object* styleObject = dwg_resolve_handle_silent(dwg, common->dimstyle->absolute_ref);
     if (styleObject != nullptr && styleObject->fixedtype == DWG_TYPE_DIMSTYLE && styleObject->tio.object &&
@@ -2192,7 +2227,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       a.dimensionStyleName = FromT(dwg, styleObject->tio.object->tio.DIMSTYLE->name);
   }
   double tmx = 0.0, tmy = 0.0;
-  xf.apply(common->text_midpt.x, common->text_midpt.y, &tmx, &tmy);
+  xf.apply(textMidIn->x, textMidIn->y, &tmx, &tmy);
   a.insX = static_cast<float>(tmx - st.drawing.worldDocumentOriginX);
   a.insY = static_cast<float>(tmy - st.drawing.worldDocumentOriginY);
   a.dimTextUserPlaced = true;  // issue #1676: keep the file's text position as drawn
@@ -3488,7 +3523,8 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       xline2 = &ent->tio.DIMENSION_ANG3PT->xline2_pt;
       centerOrDef = &ent->tio.DIMENSION_ANG3PT->center_pt;
     }
-    if (!ImportSupportedDimension(st, dwg, xf, ty, common, xline1, xline2, centerOrDef, rot, at, ent))
+    if (!ImportSupportedDimension(st, dwg, xf, ty, common, xline1, xline2, centerOrDef, rot, at, ent,
+                                  depth == 0 && scaleContext.modelSpace))
       ExplodeDimensionBlock(st, dwg, common, depth, skipHist, degenerateExtrusions, scaleContext);
     return;
   }
@@ -5336,7 +5372,8 @@ Dwg_Object_DIMSTYLE* EnsureDimStyleNamed(Dwg_Data* dwg, const std::string& wante
 Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
                                                 const CadDimWorldStrokes& strokes, double z,
                                                 double originX, double originY,
-                                                const std::string& labelText, double labelHeight) {
+                                                const std::string& labelText, double labelHeight,
+                                                const CadAnnotation* plane = nullptr) {
   // Skip names already used: model space and sheets share one block table, and each keeps its own counter.
   std::string name;
   do {
@@ -5347,7 +5384,16 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     return nullptr;
   bh->anonymous = 1;
   dwg_add_BLOCK(bh, name.c_str());
+  // A tilted dimension's strokes are in its plane's coordinates (issue #1700): placed where they stand.
+  const bool tilted = plane != nullptr && CadAnnotationTilted(*plane);
   auto w = [&](float lx, float ly, dwg_point_3d* p) {
+    if (tilted) {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(*plane, lx, ly);
+      p->x = q.x + originX;
+      p->y = q.y + originY;
+      p->z = q.z;
+      return;
+    }
     p->x = static_cast<double>(lx) + originX;
     p->y = static_cast<double>(ly) + originY;
     p->z = z;
@@ -5373,8 +5419,17 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     dwg_point_3d lp{};
     w(strokes.labelX, strokes.labelY, &lp);
     if (Dwg_Entity_TEXT* e = dwg_add_TEXT(bh, SanitizeDwgTextSymbols(labelText).c_str(), &lp,
-                                          std::max(labelHeight, 1e-3)))
+                                          std::max(labelHeight, 1e-3))) {
       e->rotation = strokes.labelRotRad;
+      if (tilted) {  // TEXT keeps its insertion and elevation in the OCS of its extrusion
+        const ucs::Ucs ocs = CadAnnotationPlaneAxes(*plane);
+        const ray3d::Vec3 o = ucs::WorldToUcs(ocs, {lp.x, lp.y, lp.z});
+        e->ins_pt.x = o.x;
+        e->ins_pt.y = o.y;
+        e->elevation = o.z;
+        e->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
+      }
+    }
   }
   dwg_add_ENDBLK(bh);
   return bh;
@@ -7120,7 +7175,18 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
                                      const AppCommandState& st, const CadAnnotation& an,
                                      const EntityAttributes* at, double ox, double oy, bool r2018Write,
                                      DwgExportAnnotContext& annotCtx, DimWriteState& ds) {
+  // A tilted dimension's points are in its plane's coordinates (issue #1700): AutoCAD keeps the
+  // extension and dimension-line points (groups 13, 14, 10) in world coordinates, so they are placed
+  // where they stand; the text point and angle stay in the OCS of group 210 (below).
+  const bool tiltedDim = CadAnnotationTilted(an);
   auto world = [&](double lx, double ly, double z, dwg_point_3d* p) {  // double: dimension points (issue #1668)
+    if (tiltedDim) {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(an, lx, ly);
+      p->x = q.x + ox;
+      p->y = q.y + oy;
+      p->z = q.z;
+      return;
+    }
     p->x = lx + ox;
     p->y = ly + oy;
     p->z = z;
@@ -7138,7 +7204,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
   const double labelH = std::max(static_cast<double>(CadDimTextHeightWorld(an, &style, sp.modelUnitsPerPlottedInch)), 1e-3);
   Dwg_Object_BLOCK_HEADER* anonBlk = WriteDimAnonymousBlock(
       dwg, &ds.anonCounter, strokes, static_cast<double>(an.insZ), st.drawing.worldDocumentOriginX,
-      st.drawing.worldDocumentOriginY, CadAnnotationResolvedText(st, an), labelH);
+      st.drawing.worldDocumentOriginY, CadAnnotationResolvedText(st, an), labelH, &an);
   dwg_point_3d textMid{};
   world(strokes.ok ? strokes.labelX : an.insX, strokes.ok ? strokes.labelY : an.insY, an.insZ, &textMid);
   Dwg_DIMENSION_common* common = nullptr;
@@ -7204,6 +7270,15 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
     common->user_text = dwg_add_u8_input(dwg, SanitizeDwgTextSymbols(an.dimensionTextOverride).c_str());
     common->text_rotation = static_cast<double>(an.rotationRad);
     common->elevation = static_cast<double>(an.insZ);
+    if (tiltedDim) {
+      // The text point (group 11) in the OCS of the dimension's plane, and that plane (group 210).
+      const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
+      const ray3d::Vec3 o = ucs::WorldToUcs(ocs, {textMid.x, textMid.y, textMid.z});
+      common->text_midpt.x = o.x;
+      common->text_midpt.y = o.y;
+      common->elevation = o.z;
+      common->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
+    }
     if (anonBlk != nullptr) {
       BITCODE_H blkRef = dwg_find_tablehandle(dwg, (anonBlk->name != nullptr ? anonBlk->name : ""),
                                               "BLOCK");

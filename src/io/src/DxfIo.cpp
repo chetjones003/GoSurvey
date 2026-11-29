@@ -6083,14 +6083,16 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         emitPair(0, "LINE");
         emitEntityHeader(hb, layer, at, entAci, annLyr);
         emitPair(100, "AcDbLine");
-        // A dimension's strokes sit on the dimension's own plane (REQ-057).
-        const std::string dimZ = std::to_string(static_cast<double>(an.insZ));
-        emitPair(10, std::to_string(static_cast<double>(x0)));
-        emitPair(20, std::to_string(static_cast<double>(y0)));
-        emitPair(30, dimZ);
-        emitPair(11, std::to_string(static_cast<double>(x1)));
-        emitPair(21, std::to_string(static_cast<double>(y1)));
-        emitPair(31, dimZ);
+        // A dimension's strokes sit on the dimension's own plane (REQ-057): at its elevation in plan,
+        // in its tilted plane otherwise (issue #1700). Written in the drawing's world coordinates.
+        const ray3d::Vec3 p0 = CadAnnotationPlaneToLocal(an, x0, y0);
+        const ray3d::Vec3 p1 = CadAnnotationPlaneToLocal(an, x1, y1);
+        emitPair(10, std::to_string(worldX(p0.x)));
+        emitPair(20, std::to_string(worldY(p0.y)));
+        emitPair(30, std::to_string(p0.z));
+        emitPair(11, std::to_string(worldX(p1.x)));
+        emitPair(21, std::to_string(worldY(p1.y)));
+        emitPair(31, std::to_string(p1.z));
         emitPair(210, "0.0");
         emitPair(220, "0.0");
         emitPair(230, "1.0");
@@ -6118,9 +6120,20 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
                                                   &rec.transparency440);
       // The label goes where the stroke module puts it, not at the raw insertion point: for an
       // angular dimension those differ, the label riding the arc rather than sitting at insX/insY.
-      rec.x = std::to_string(static_cast<double>(strokes.labelX));
-      rec.y = std::to_string(static_cast<double>(strokes.labelY));
+      rec.x = std::to_string(worldX(strokes.labelX));
+      rec.y = std::to_string(worldY(strokes.labelY));
       rec.z = std::to_string(static_cast<double>(an.insZ));  // elevation (REQ-057)
+      if (CadAnnotationTilted(an)) {
+        // A tilted dimension's label (issue #1700): groups 10/20/30 and 50 in the OCS of group 210.
+        const ray3d::Vec3 lp = CadAnnotationPlaneToLocal(an, strokes.labelX, strokes.labelY);
+        const ray3d::Vec3 q = ucs::WorldToUcs(CadAnnotationPlaneAxes(an), {worldX(lp.x), worldY(lp.y), lp.z});
+        rec.x = std::to_string(q.x);
+        rec.y = std::to_string(q.y);
+        rec.z = std::to_string(q.z);
+        rec.extrusionX = extrusionText(static_cast<double>(an.nx));
+        rec.extrusionY = extrusionText(static_cast<double>(an.ny));
+        rec.extrusionZ = extrusionText(static_cast<double>(an.nz));
+      }
       rec.height = std::to_string(static_cast<double>(
           CadDimTextHeightWorld(an, &dimensionStyle, dxfDimParams.modelUnitsPerPlottedInch)));  // issue #1676
       rec.text = txt;

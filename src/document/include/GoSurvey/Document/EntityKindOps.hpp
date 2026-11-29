@@ -1106,7 +1106,8 @@ template <class T>
 /// A hatch takes any transform: it stores its plane's normal (issue #1700).
 ///
 /// An annotation is judged per entity (\ref SupportsAnnotationTransform): TEXT and MTEXT store their
-/// plane's normal and take any transform (issue #1700); dimensions do not yet. A multileader takes
+/// plane's normal and take any transform (issue #1700), and so do linear and aligned dimensions;
+/// angular dimensions do not yet. A multileader takes
 /// any transform: its leader paths are 3D and its MTEXT label lies in its own plane. A table stores
 /// its plane's normal and takes any transform. A Position Marker is a
 /// surveyed position (REQ-359): it only moves. Kinds that other systems own (`FeatureLine`,
@@ -1167,8 +1168,11 @@ inline bool TransformEllipse(CadEntityStore& store, std::size_t index, const Sim
 [[nodiscard]] inline bool SupportsAnnotationTransform(const CadAnnotation& a, const SimilarityTransform& xf) {
   if (!xf.valid())
     return false;
-  // A survey point's label follows its point, which stays in plan.
-  if ((a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext) && a.surveyPointLabelForId < 0)
+  // A survey point's label follows its point, which stays in plan. A linear or aligned dimension
+  // lies in its own plane too (issue #1700); an angular one does not yet.
+  if ((a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ||
+       a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) &&
+      a.surveyPointLabelForId < 0)
     return true;
   return xf.isPlanarZ();
 }
@@ -1646,6 +1650,20 @@ struct EntityBoundsContext {
   if (index >= store.cadAnnotations.size())
     return b;
   const CadAnnotation& a = store.cadAnnotations[index];
+  if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned)) {
+    // A tilted dimension (issue #1700): its box in its own plane, where its corners stand.
+    CadAnnotation inPlane = a;
+    inPlane.nx = 0.f;
+    inPlane.ny = 0.f;
+    inPlane.nz = 1.f;
+    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    CadAnnotationRoughBounds(inPlane, ctx.modelUnitsPerPlottedInch, &x0, &y0, &x1, &y1);
+    b.expand(CadAnnotationPlaneToLocal(a, x0, y0));
+    b.expand(CadAnnotationPlaneToLocal(a, x1, y0));
+    b.expand(CadAnnotationPlaneToLocal(a, x1, y1));
+    b.expand(CadAnnotationPlaneToLocal(a, x0, y1));
+    return b;
+  }
   if (CadAnnotationTilted(a)) {  // the text's quad where it stands in its own plane (issue #1700)
     float xs[4], ys[4];
     CadTextAnnotationQuad(a, CadAnnotationHeightWorld(a, ctx.modelUnitsPerPlottedInch), xs, ys);
