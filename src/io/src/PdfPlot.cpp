@@ -915,7 +915,15 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         }
       }
       for (size_t ai = 0; ai < st.drawing.cadAnnotations.size(); ++ai) {
-        const CadAnnotation& ann = st.drawing.cadAnnotations[ai];
+        // A viewport plots the plan: a tilted TEXT or MTEXT (issue #1700) plots where it shows from
+        // above, along the direction its baseline shows there (its glyphs are not foreshortened).
+        CadAnnotation planText;
+        const bool tiltedText = CadAnnotationTilted(st.drawing.cadAnnotations[ai]);
+        if (tiltedText) {
+          planText = st.drawing.cadAnnotations[ai];
+          CadAnnotationFlattenToPlan(planText);
+        }
+        const CadAnnotation& ann = tiltedText ? planText : st.drawing.cadAnnotations[ai];
         if (CadAnnotationIsDimension(ann) ||
             (ann.kind != CadAnnotation::Kind::Text && ann.kind != CadAnnotation::Kind::Mtext &&
              ann.kind != CadAnnotation::Kind::Table) ||

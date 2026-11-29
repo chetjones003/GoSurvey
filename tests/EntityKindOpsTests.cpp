@@ -605,7 +605,13 @@ std::vector<KindRow> BuildTable() {
         out.scalars[0] = p.scalars[0] - kHalfPi;
         return out;
       }),
-      Refused(), // No plane normal to tip (a known gap: AutoCAD ROTATE3D tilts TEXT).
+      // AutoCAD 2025 (issue #1700): ROTATE3D tilts TEXT into the plane with normal (1,0,0). The probe
+      // reads its plane coordinates: (x, y) goes to (y, -x) there, at elevation 3, turned -90 deg.
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, [](const ray3d::Vec3& v) { return ray3d::Vec3{v.y, -v.x, v.z}; });
+        out.scalars[0] = p.scalars[0] - kHalfPi;
+        return out;
+      }),
       Applied([](const EntityProbe& p) {  // AutoCAD: insertion (32,24,6), height x2
         EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[1] = p.scalars[1] * kScaleFactor;
@@ -659,7 +665,11 @@ std::vector<KindRow> BuildTable() {
       // ROTATE "90" turns it -90 deg; MIRROR keeps it upright (MIRRTEXT off, D-2026-08-23-j).
       Applied([](const EntityProbe& p) { return MapMtextFrame(p, MapRotPlan, -kHalfPi, 1.0); }),
       Duplicated([](const EntityProbe& p) { return MapMtextFrame(p, MapRotPlan, -kHalfPi, 1.0); }),
-      Refused(),
+      // AutoCAD 2025 (issue #1700): ROTATE3D tilts MTEXT into the plane with normal (1,0,0); in its
+      // plane coordinates the frame turns -90 deg about the mapped insertion, (x, y) -> (y, -x).
+      Applied([](const EntityProbe& p) {
+        return MapMtextFrame(p, [](const ray3d::Vec3& v) { return ray3d::Vec3{v.y, -v.x, v.z}; }, -kHalfPi, 1.0);
+      }),
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapMtextFrame(p, MapScale3d, 0.0, kScaleFactor);
         out.scalars[1] = p.scalars[1] * kScaleFactor;

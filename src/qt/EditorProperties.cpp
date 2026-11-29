@@ -679,9 +679,22 @@ void EditorWindow::RefreshProperties() {
                            ann.kind == CadAnnotation::Kind::DimAngular;
     const propedit::DimDerivedSizes dimSizes =
         dimension ? propedit::ReadDimensionSizes(m_State, ann) : propedit::DimDerivedSizes{};
-    number("Insertion X", "propTextInsertionX", F::InsertionX, fmt((dimension ? dimSizes.labelX : ann.insX) + ox), 'X');
-    number("Insertion Y", "propTextInsertionY", F::InsertionY, fmt((dimension ? dimSizes.labelY : ann.insY) + oy), 'Y');
-    number("Insertion Z", "propTextInsertionZ", F::InsertionZ, fmt(ann.insZ), 'Z');
+    if (CadAnnotationTilted(ann)) {
+      // A tilted TEXT or MTEXT (issue #1700) keeps its own plane's coordinates: show where its
+      // insertion stands. Move it with MOVE; the fields edit text in plan.
+      const ray3d::Vec3 at = CadAnnotationPlaneToLocal(ann, ann.insX, ann.insY);
+      readOnly(geometryRows, "Insertion X", fmt(at.x + ox), "propTextInsertionX");
+      readOnly(geometryRows, "Insertion Y", fmt(at.y + oy), "propTextInsertionY");
+      readOnly(geometryRows, "Insertion Z", fmt(at.z), "propTextInsertionZ");
+      readOnly(geometryRows, "Plane normal",
+               QString::asprintf("%.4f, %.4f, %.4f", static_cast<double>(ann.nx), static_cast<double>(ann.ny),
+                                 static_cast<double>(ann.nz)),
+               "propTextNormal");
+    } else {
+      number("Insertion X", "propTextInsertionX", F::InsertionX, fmt((dimension ? dimSizes.labelX : ann.insX) + ox), 'X');
+      number("Insertion Y", "propTextInsertionY", F::InsertionY, fmt((dimension ? dimSizes.labelY : ann.insY) + oy), 'Y');
+      number("Insertion Z", "propTextInsertionZ", F::InsertionZ, fmt(ann.insZ), 'Z');
+    }
     if (dimension) {
       // Issue #1676: one-off sizes in model units, the same at every annotation scale. Blank = style.
       auto overrideField = [&](const char* label, const char* name, F field, double value) {
@@ -698,7 +711,11 @@ void EditorWindow::RefreshProperties() {
     } else {
       number("Plotted height (in)", "propTextHeight", F::PlottedHeightInches, QString::asprintf("%.4f", static_cast<double>(ann.plottedHeightInches)));
     }
-    if (ann.kind == CadAnnotation::Kind::Text || ann.kind == CadAnnotation::Kind::Mtext)
+    if (CadAnnotationTilted(ann))  // an angle in its own plane, not a bearing (issue #1700)
+      readOnly(geometryRows, "Rotation in its plane",
+               QString::asprintf("%.2f", static_cast<double>(ann.rotationRad) * 180.0 / 3.14159265358979323846),
+               "propTextRotation");
+    else if (ann.kind == CadAnnotation::Kind::Text || ann.kind == CadAnnotation::Kind::Mtext)
       number("Rotation (CW from N)", "propTextRotation", F::RotationBearingDeg,
              QString::asprintf("%.2f", static_cast<double>(BearingCwNorthDegFromMathAngleRad(ann.rotationRad))));
     if (ann.kind == CadAnnotation::Kind::Mtext) {

@@ -2167,10 +2167,11 @@ ExtractRecord DataExtractRecord(const AppCommandState& st, const SelectedEntity&
   } else if (e.type == T::Annotation) {
     if (e.index >= 0 && static_cast<size_t>(e.index) < st.drawing.cadAnnotations.size()) {
       const CadAnnotation& a = st.drawing.cadAnnotations[static_cast<size_t>(e.index)];
+      const ray3d::Vec3 at = CadAnnotationPlaneToLocal(a, a.insX, a.insY);  // where it stands (issue #1700)
       r.hasPoint = true;
-      r.x = a.insX;
-      r.y = a.insY;
-      r.z = a.insZ;
+      r.x = at.x;
+      r.y = at.y;
+      r.z = at.z;
       r.hasText = true;
       r.text = a.text;
     }

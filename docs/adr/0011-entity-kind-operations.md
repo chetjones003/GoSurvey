@@ -352,3 +352,32 @@ above.
   `entityops_detail::MirrorFlipsTextEndForEnd` now decides, for TEXT, MTEXT and multileader labels.
 - **Tables** follow a different pattern in the oracle and still always turn end for end. That is a
   remaining gap, left for the table work.
+
+## Amendment (2026-11-29): TEXT and MTEXT in a tilted plane (issue #1700 parity gap)
+
+- **A TEXT or MTEXT stores its plane's normal**, `CadAnnotation::nx/ny/nz` (AutoCAD group 210),
+  +Z in plan. A tilted text keeps its insertion, its MTEXT box and its angle **in its plane's own
+  coordinates** (the Arbitrary Axis frame, as AutoCAD keeps TEXT groups 10 and 50 in the OCS), and
+  `insZ` is its elevation along the normal. In plan those coordinates are the drawing's, so text in
+  plan is unchanged. `CadAnnotationPlaneToLocal` / `LocalToPlane` / `PlaneDelta` map between them.
+- **Transforms** (`TransformAnnotation`, AutoCAD 2025 oracle): the normal turns with the text, and in
+  plane coordinates the move is a planar similarity from the old plane to the new one, which runs
+  through the same plan rules, so the MIRRTEXT 0 flip is judged in the plane. ROTATE3D 90 about Y
+  takes 30-degree TEXT at (16,12) to normal (1,0,0), insertion (12,-16), 300 degrees; MIRROR3D XY
+  gives normal (0,0,-1), (-17.4846,12.8571), 330 degrees. A text turned back into plan is exactly +Z.
+- **Dimensions** still store no plane normal: `SupportsAnnotationTransform` refuses a tilted
+  transform for them, by name, per entity.
+- **Readers of a tilted text** go through the plane: drawing (the glyph transform built from the
+  projected plane axes), picking (the camera ray or, in plan, the vertical line through the cursor
+  meets the plane; an edge-on text is picked by its outline), box selection, extents, STRETCH, PDF
+  plotting (laid flat where it shows from above), and DXF/DWG (TEXT in OCS with 210, MTEXT with a
+  world insertion and direction and 210), the origin rebase, ALIGN, UCS Object, LIST and the gizmo
+  bounds. Pasting onto a sheet, or BLOCK, lays it flat (BLOCK says so in the log); a block's content
+  and a sheet read from a file keep the plan reading. CONVERT refuses a drawing with tilted text: it
+  moves plan coordinates. A survey point's label stays in plan with its point.
+- **A TEXT's insertion is AutoCAD's group 10, its baseline**, in model space and in blocks, in its
+  plane when tilted. A sheet TEXT keeps its top-left, one height up its own Y axis
+  (`CadPaperTextBaselineShift`); DXF and DWG move it to and from the baseline on sheets only. (DXF
+  had shifted every TEXT, DWG none; both now agree with AutoCAD 2025's DXFOUT.)
+- **Not yet:** frame grips on a tilted MTEXT; tilted text inside a block definition or a block insert
+  read from a file keeps the plan reading; dimensions, tables and multileaders in a tilted plane.

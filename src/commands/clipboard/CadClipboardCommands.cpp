@@ -115,11 +115,15 @@ static void CommitPasteIntoModel(AppCommandState& st, double dx, double dy) {
     CadAnnotation a = cb.content.cadAnnotations[i];
     a.surveyPointLabelForId = -1;  // strip survey link so pasted labels are independent
     a.surveyLabelHasUserOffset = false;
-    a.insX += dx;
-    a.insY += dy;
+    // The paste offset in the text's own plane coordinates (the offset itself in plan; issue #1700).
+    float pdx = 0.f, pdy = 0.f, pdz = 0.f;
+    CadAnnotationPlaneDelta(a, static_cast<float>(dx), static_cast<float>(dy), 0.f, &pdx, &pdy, &pdz);
+    a.insX += pdx;
+    a.insY += pdy;
+    a.insZ += pdz;
     if (a.kind == CadAnnotation::Kind::Mtext) {
-      a.boxMinX += dx; a.boxMinY += dy;
-      a.boxMaxX += dx; a.boxMaxY += dy;
+      a.boxMinX += pdx; a.boxMinY += pdy;
+      a.boxMaxX += pdx; a.boxMaxY += pdy;
     } else if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear) {
       a.dimExt1X += dx; a.dimExt1Y += dy;
       a.dimExt2X += dx; a.dimExt2Y += dy;
@@ -246,6 +250,7 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
     CadAnnotation a = src;
     a.surveyPointLabelForId = -1;
     a.surveyLabelHasUserOffset = false;
+    CadAnnotationFlattenToPlan(a);  // a sheet is flat: a tilted text lands as it shows from above (#1700)
     a.insX += dx;
     a.insY += dy;
     if (a.kind == CadAnnotation::Kind::Mtext) {
@@ -752,7 +757,10 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
       cb.content.cadAnnotations.push_back(st.drawing.cadAnnotations[k]);
       cb.content.cadAnnotationAttrs.push_back(k < st.drawing.cadAnnotationAttrs.size()
                                        ? st.drawing.cadAnnotationAttrs[k] : EntityAttributes{});
-      expandBbox(st.drawing.cadAnnotations[k].insX, st.drawing.cadAnnotations[k].insY);
+      // Where it stands: a tilted text keeps plane coordinates (issue #1700).
+      const CadAnnotation& copied = st.drawing.cadAnnotations[k];
+      const ray3d::Vec3 at = CadAnnotationPlaneToLocal(copied, copied.insX, copied.insY);
+      expandBbox(static_cast<float>(at.x), static_cast<float>(at.y));
     } else if (e.type == SelectedEntity::Type::Table) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadTables.size())

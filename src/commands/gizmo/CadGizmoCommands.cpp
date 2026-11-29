@@ -272,6 +272,15 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
     case T::Annotation:
       if (k < st.drawing.cadAnnotations.size()) {
         const CadAnnotation& a = st.drawing.cadAnnotations[k];
+        if (CadAnnotationTilted(a)) {  // its quad where it stands (issue #1700)
+          float xs[4], ys[4];
+          CadTextAnnotationQuad(a, CadAnnotationHeightWorld(a, st.drawing.modelUnitsPerPlottedInch), xs, ys);
+          ray3d::Vec3 q[4];
+          CadAnnotationQuadToLocal(a, xs, ys, q);
+          for (const ray3d::Vec3& p : q)
+            grow(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+          break;
+        }
         float mnx = 0.f, mny = 0.f, mxx = 0.f, mxy = 0.f;
         CadAnnotationRoughBounds(a, st.drawing.modelUnitsPerPlottedInch, &mnx, &mny, &mxx, &mxy);
         grow(mnx, mny, a.insZ);

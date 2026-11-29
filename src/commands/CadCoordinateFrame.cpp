@@ -52,6 +52,19 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     st.drawing.setVertex(vi, pv);
   }
   for (CadAnnotation& an : st.drawing.cadAnnotations) {
+    if (CadAnnotationTilted(an)) {
+      // Plane coordinates (issue #1700): the plan shift, read in the text's plane.
+      float px = 0.f, py = 0.f, pz = 0.f;
+      CadAnnotationPlaneDelta(an, static_cast<float>(dx), static_cast<float>(dy), 0.f, &px, &py, &pz);
+      an.insX += px;
+      an.insY += py;
+      an.insZ += pz;
+      an.boxMinX += px;
+      an.boxMaxX += px;
+      an.boxMinY += py;
+      an.boxMaxY += py;
+      continue;
+    }
     add2(&an.insX, &an.insY);
     add2(&an.boxMinX, &an.boxMinY);
     add2(&an.boxMaxX, &an.boxMaxY);

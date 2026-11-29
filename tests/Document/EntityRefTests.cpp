@@ -127,8 +127,12 @@ TEST_CASE("Capabilities declare refusal reasons for every unsupported op", "[doc
     CHECK_FALSE(s.refusalReason.empty());
   }
 
+  // An annotation takes a tilted ROTATE as a kind (issue #1700): TEXT and MTEXT lie in their own
+  // plane, and a dimension is refused per entity (Document::SupportsAnnotationTransform).
+  CHECK(doc::CheckOpSupport(EntityKind::Annotation, doc::EntityOp::Rotate3d).supported);
+
   // Kinds with no plane normal rotate, scale and mirror in plan but refuse a tilted ROTATE, by name.
-  for (EntityKind k : {EntityKind::Annotation, EntityKind::Table, EntityKind::Multileader}) {
+  for (EntityKind k : {EntityKind::Table, EntityKind::Multileader}) {
     CHECK(doc::CheckOpSupport(k, doc::EntityOp::RotatePlan).supported);
     CHECK(doc::CheckOpSupport(k, doc::EntityOp::Scale).supported);
     CHECK(doc::CheckOpSupport(k, doc::EntityOp::Mirror).supported);
