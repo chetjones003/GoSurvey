@@ -1059,7 +1059,13 @@ static void AppendLocalPathPoint(CadMultileader& m, const AppCommandState& st, d
 
 [[nodiscard]] bool ImportEedMarksAnnotative(const Dwg_Data* dwg, const Dwg_Object_Entity* ent);
 
+// The label's MTEXT frame: its insertion is the attachment point, its box the frame turned by its
+// angle (the MTEXT convention every transform reads, CadMtextPlaceFrame), not a plan box around it.
 static void SetMultileaderLabelBounds(CadMultileader& m) {
+  CadMtextPlaceFrame(m.label, m.labelWidthWorld, m.labelHeightWorld);
+}
+
+[[maybe_unused]] static void SetMultileaderLabelPlanBox(CadMultileader& m) {
   const CadAnnotation& label = m.label;
   const double width = m.labelWidthWorld;
   const double height = m.labelHeightWorld;
@@ -1369,7 +1375,7 @@ static std::string ActiveMleaderStyleName(Dwg_Data* dwg,
 
 static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_MULTILEADER* ml,
                                     const Xf2& xf, const EntityAttributes& at,
-                                    const Dwg_Object_Entity* ownerEnt) {
+                                    const Dwg_Object_Entity* ownerEnt, bool topLevelModel) {
   if (ml == nullptr || dwg == nullptr)
     return false;
   if (ml->ctx.has_content_blk && !ml->ctx.has_content_txt)
@@ -1463,7 +1469,22 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
   const double heightScale = std::hypot(xf.sx * -txt.direction.y, xf.sy * txt.direction.x);
   m.labelWidthWorld = static_cast<float>(localWidth * widthScale);
   m.labelHeightWorld = static_cast<float>(th * heightScale);
-  SetMultileaderLabelBounds(m);
+  const BITCODE_3BD& n = txt.normal;
+  if (topLevelModel && std::isfinite(n.x) && std::isfinite(n.y) && std::isfinite(n.z) &&
+      !IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z))) {
+    // A label in a tilted plane (issue #1700): its location and reading direction are world points
+    // and its normal is the content's; it is read into its own plane, its frame in plane coordinates.
+    // At the top level nothing scales it, so its size is the file's (the plan scales above measure
+    // only the direction's plan part, which is zero for a label reading along Z).
+    m.labelWidthWorld = static_cast<float>(localWidth);
+    m.labelHeightWorld = static_cast<float>(th);
+    CadMtextPlaceFrame(an, m.labelWidthWorld, m.labelHeightWorld);
+    if (!PlaceTiltedImportedText(st, &an, n, {txt.location.x, txt.location.y, txt.location.z},
+                                 {txt.direction.x, txt.direction.y, txt.direction.z}))
+      SetMultileaderLabelBounds(m);
+  } else {
+    SetMultileaderLabelBounds(m);
+  }
 
   m.annotative = ml->is_annotative != 0;
   if (!m.annotative && ownerEnt != nullptr)
@@ -3283,7 +3304,8 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       NoteSkip(skipHist, "MULTILEADER(block content, issue #619)");
       return;
     }
-    if (ImportMultileaderEntity(st, dwg, ml, xf, at, ent))
+    // A label in a tilted plane is read at the top level of model space only (issue #1700).
+    if (ImportMultileaderEntity(st, dwg, ml, xf, at, ent, xf.isIdentity() && depth == 0 && scaleContext.modelSpace))
       return;
     NoteSkip(skipHist, "MULTILEADER(unsupported layout, issue #619)");
     return;
@@ -6866,8 +6888,14 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       tw.Apply(ent, *a);
   };
   const CadAnnotation& an = ml.label;
+  // Where the label stands and the way it reads: in its own plane when tilted (issue #1700).
+  const bool tiltedLabel = CadAnnotationTilted(an);
+  const ray3d::Vec3 labelAt = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
+  const ucs::Ucs labelPlane = CadAnnotationPlaneAxes(an);
+  const ray3d::Vec3 labelDir = ray3d::Add(ray3d::Scale(labelPlane.xAxis, std::cos(static_cast<double>(an.rotationRad))),
+                                          ray3d::Scale(labelPlane.yAxis, std::sin(static_cast<double>(an.rotationRad))));
   dwg_point_3d tp{};
-  world(an.insX, an.insY, an.insZ, &tp);
+  world(static_cast<float>(labelAt.x), static_cast<float>(labelAt.y), static_cast<float>(labelAt.z), &tp);
   std::string wire;
   for (char ch : MtextRichFlattenToPlain(an.text)) {
     if (ch == '\n')
@@ -6905,10 +6933,19 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     for (const std::vector<float>& extra : ml.extraLeaderPaths)
       appendBranch(extra);
     if (!branches.empty()) {
-      dwg_point_3d dir{std::cos(an.rotationRad), std::sin(an.rotationRad), 0.0};
+      dwg_point_3d dir{labelDir.x, labelDir.y, labelDir.z};
       if (Dwg_Entity_MULTILEADER* mld = dwg_add_MULTILEADER_branches(
               hdr, static_cast<unsigned>(branches.size()), branches.data(),
               wire.empty() ? " " : wire.c_str(), &tp, &dir, textH, width)) {
+        if (tiltedLabel) {
+          // The content's plane (AutoCAD's MLEADER groups 11 and 42): its normal, and the reading
+          // angle in that plane's own frame; the context plane runs along the text.
+          const ray3d::Vec3 up = ray3d::Cross(labelPlane.zAxis, labelDir);
+          mld->ctx.content.txt.normal = {labelPlane.zAxis.x, labelPlane.zAxis.y, labelPlane.zAxis.z};
+          mld->ctx.content.txt.rotation = static_cast<double>(an.rotationRad);
+          mld->ctx.base_dir = {labelDir.x, labelDir.y, labelDir.z};
+          mld->ctx.base_vert = {up.x, up.y, up.z};
+        }
         const BITCODE_BL styleId = tw.MleaderStyleObjId(ml.styleName);
         if (styleId >= 0) mld->mleaderstyle = tw.RefObjId(styleId);
         mld->is_annotative = ml.annotative ? 1 : 0;
@@ -6932,9 +6969,11 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
   if (mt != nullptr) {
     mt->text_height = textH;
     mt->attachment = static_cast<BITCODE_BS>(std::clamp(an.mtextAttach, 1, 9));
-    mt->x_axis_dir.x = std::cos(an.rotationRad);
-    mt->x_axis_dir.y = std::sin(an.rotationRad);
-    mt->x_axis_dir.z = 0.0;
+    mt->x_axis_dir.x = labelDir.x;
+    mt->x_axis_dir.y = labelDir.y;
+    mt->x_axis_dir.z = labelDir.z;
+    if (tiltedLabel)  // a tilted label's plane (issue #1700)
+      mt->extrusion = {labelPlane.zAxis.x, labelPlane.zAxis.y, labelPlane.zAxis.z};
     apply(mt->parent, at);
   }
   if (nPt >= 2) {

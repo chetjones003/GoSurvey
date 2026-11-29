@@ -14,8 +14,8 @@ Rotates the selected objects with an on-screen 3D gizmo. Works in model space on
 **Esc** cancels at any step.
 
 A hatch turned out of plan keeps its pattern in its own plane (see HATCH in [[Drawing Tools]]).
-TEXT and MTEXT stand up in their own plane, as in AutoCAD; dimensions, tables and multileaders stay
-in plan and the command line names them.
+TEXT, MTEXT and a multileader's label stand up in their own plane, as in AutoCAD; dimensions and
+tables stay in plan and the command line names them.
 
 ---
 

@@ -93,6 +93,29 @@ inline void CadPositionMarkerBox(const CadPositionMarker& m, float r, float* mnX
   *mxY = std::max(cy + r, m.label.boxMaxY);
 }
 
+/// The four corners of a multileader's label where it stands: its MTEXT frame turned by its angle,
+/// in its own plane when tilted (issue #1700). A label is always an MTEXT frame.
+inline void CadMultileaderLabelCorners(const CadMultileader& ml, ray3d::Vec3* out) {
+  CadAnnotation label = ml.label;
+  label.kind = CadAnnotation::Kind::Mtext;
+  CadAnnotationFrameCornersLocal(label, out);
+}
+
+/// Plan box of a multileader's label (ef CadMultileaderLabelCorners), not the stored box read as
+/// a plan box.
+inline void CadMultileaderLabelPlanBox(const CadMultileader& ml, float* mnX, float* mnY, float* mxX, float* mxY) {
+  ray3d::Vec3 q[4];
+  CadMultileaderLabelCorners(ml, q);
+  *mnX = *mxX = static_cast<float>(q[0].x);
+  *mnY = *mxY = static_cast<float>(q[0].y);
+  for (const ray3d::Vec3& v : q) {
+    *mnX = std::min(*mnX, static_cast<float>(v.x));
+    *mxX = std::max(*mxX, static_cast<float>(v.x));
+    *mnY = std::min(*mnY, static_cast<float>(v.y));
+    *mxY = std::max(*mxY, static_cast<float>(v.y));
+  }
+}
+
 /// Plan box of a multileader: its leader paths, extra branches and label frame.
 inline void CadMultileaderLocalBox(const CadMultileader& ml, float* mnX, float* mnY, float* mxX, float* mxY) {
   bool any = false;
@@ -114,8 +137,12 @@ inline void CadMultileaderLocalBox(const CadMultileader& ml, float* mnX, float* 
     for (size_t i = 0; i + 2 < branch.size(); i += 3)
       grow(branch[i], branch[i + 1]);
   }
-  grow(ml.label.boxMinX, ml.label.boxMinY);
-  grow(ml.label.boxMaxX, ml.label.boxMaxY);
+  {  // the label's frame where it stands (issue #1700)
+    ray3d::Vec3 q[4];
+    CadMultileaderLabelCorners(ml, q);
+    for (const ray3d::Vec3& v : q)
+      grow(static_cast<float>(v.x), static_cast<float>(v.y));
+  }
   if (!any) {
     *mnX = *mnY = *mxX = *mxY = 0.f;
   }

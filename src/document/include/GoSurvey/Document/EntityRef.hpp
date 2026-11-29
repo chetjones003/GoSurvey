@@ -210,8 +210,9 @@ struct OpSupport {
     return {"Position Marker", "Position Marker(s)", true, false, true, true, false, false, false, false, false, true,
             kPositionMarkerReason, kPositionMarkerReason, kPositionMarkerReason, kPositionMarkerReason};
   case EntityKind::Multileader:
-    return {"Multileader", "Multileader(s)", true, false, true, true, true, false, true, true, true, true,
-            {}, kNoPlaneNormalReason, {}, {}};
+    // Its leader paths are 3D and its label lies in its own plane, so it tips out of plan (issue #1700).
+    return {"Multileader", "Multileader(s)", true, false, true, true, true, true, true, true, true, true,
+            {}, {}, {}, {}};
   case EntityKind::Spline:
     return {"spline", "spline(s)", true, false, true, true, true, true, true, true, true, true, {}, {}, {}, {}};
   case EntityKind::Point:

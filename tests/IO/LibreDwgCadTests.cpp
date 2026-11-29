@@ -16,6 +16,7 @@
 #include "ConvertDrawing.hpp"
 #include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/Document/HatchGeom.hpp>
+#include <GoSurvey/Document/EntityKindEdit.hpp>
 #include "CadField.hpp"
 #include "CadDimStroke.hpp"
 #include "CadRubberPreview.hpp"
@@ -7182,6 +7183,155 @@ TEST_CASE("A sheet TEXT keeps its top-left and writes its baseline in DXF and DW
   }
 }
 
+namespace {
+// The oracle's MLEADER 16,12 -> 19,14 after ROTATE3D Y 90 about the origin: the leader in the plane
+// x = 0 and its label standing in it (normal (1,0,0)), reading along -Z.
+CadMultileader TiltedMultileader() {
+  CadDrawingEntityStore store;
+  CadMultileader ml;
+  ml.pathXyz = {16.f, 12.f, 0.f, 19.f, 14.f, 0.f};
+  ml.arrowSizeWorld = 0.18f;
+  ml.labelWidthWorld = 2.f;
+  ml.labelHeightWorld = 0.18f;
+  ml.label.kind = CadAnnotation::Kind::Mtext;
+  ml.label.text = "ML";
+  ml.label.mtextAttach = 1;
+  ml.label.plottedHeightInches = 0.18f;
+  ml.label.insX = 19.45f;
+  ml.label.insY = 14.09f;
+  CadMtextPlaceFrame(ml.label, 2.f, 0.18f);
+  store.cadMultileaders.push_back(ml);
+  store.cadMultileaderAttrs.push_back(EntityAttributes{});
+  REQUIRE(GoSurvey::Document::TransformEntity(
+      store, {GoSurvey::Document::EntityKind::Multileader, 0},
+      GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, 3.14159265358979323846 / 2.0)));
+  return store.cadMultileaders[0];
+}
+
+void CheckTiltedMultileaderBack(const CadMultileader& back, const CadMultileader& want, double ox, double oy) {
+  REQUIRE(back.pathXyz.size() >= 6);
+  CHECK(back.pathXyz[0] + ox == Catch::Approx(want.pathXyz[0] + 1000.0).margin(1e-3));
+  CHECK(back.pathXyz[1] + oy == Catch::Approx(want.pathXyz[1] + 2000.0).margin(1e-3));
+  CHECK(back.pathXyz[2] == Catch::Approx(want.pathXyz[2]).margin(1e-3));
+  REQUIRE(CadAnnotationTilted(back.label));
+  CHECK(back.label.nx == Catch::Approx(1.f).margin(1e-5));
+  const ray3d::Vec3 got = CadAnnotationPlaneToLocal(back.label, back.label.insX, back.label.insY);
+  const ray3d::Vec3 exp = CadAnnotationPlaneToLocal(want.label, want.label.insX, want.label.insY);
+  CHECK(got.x + ox == Catch::Approx(exp.x + 1000.0).margin(1e-3));
+  CHECK(got.y + oy == Catch::Approx(exp.y + 2000.0).margin(1e-3));
+  CHECK(got.z == Catch::Approx(exp.z).margin(1e-3));
+  CHECK(std::remainder(static_cast<double>(back.label.rotationRad - want.label.rotationRad), 2.0 * 3.14159265358979323846) ==
+        Catch::Approx(0.0).margin(1e-4));
+  // At its own size and frame, though it reads along Z.
+  CHECK(back.labelWidthWorld == Catch::Approx(want.labelWidthWorld).margin(1e-4));
+  CHECK(back.labelHeightWorld == Catch::Approx(want.labelHeightWorld).margin(1e-4));
+  CHECK(CadMtextFrameWidth(back.label) == Catch::Approx(CadMtextFrameWidth(want.label)).margin(1e-4));
+  CHECK(CadMtextFrameHeight(back.label) == Catch::Approx(CadMtextFrameHeight(want.label)).margin(1e-4));
+}
+}  // namespace
+
+TEST_CASE("DWG and the document file keep a tilted multileader's label in its plane (issue #1700)",
+          "[dwg][gs][mleader][issue1700]") {
+  // (DXF has no multileader writer yet, tilted or not.)
+  const CadMultileader want = TiltedMultileader();
+  for (const int format : {0, 2}) {
+    INFO((format == 0 ? "DWG" : format == 1 ? "DXF" : ".gs"));
+    ScratchDir dir(format == 0 ? "dwg-mleader-tilted" : format == 1 ? "dxf-mleader-tilted" : "gs-mleader-tilted");
+    AppCommandState st;
+    st.drawing.modelUnitsPerPlottedInch = 1.f;
+    st.drawing.worldDocumentOriginX = 1000.0;
+    st.drawing.worldDocumentOriginY = 2000.0;
+    st.drawing.cadMultileaders.push_back(want);
+    st.drawing.cadMultileaderAttrs.push_back(EntityAttributes{});
+    std::vector<std::string> log;
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    in.drawing.worldDocumentOriginX = 1000.0;
+    in.drawing.worldDocumentOriginY = 2000.0;
+    if (format == 2) {
+      REQUIRE(LoadGoSurveyFromJsonUtf8(in, SerializeGoSurveyJson(st), log));
+    } else {
+      const auto p = (dir.path / (format == 0 ? "m.dwg" : "m.dxf")).string();
+      REQUIRE((format == 0 ? ExportDwgFile(st, p.c_str(), log) : ExportDxfFile(st, p.c_str(), log)));
+      if (format == 0)
+        StripGosurveyDwgTrailer(p);  // read the DWG entities, not GoSurvey's own payload
+      REQUIRE((format == 0 ? ImportDwgFile(in, p.c_str(), log) : ImportDxfFile(in, p.c_str(), log)));
+    }
+    REQUIRE(in.drawing.cadMultileaders.size() == 1);
+    CheckTiltedMultileaderBack(in.drawing.cadMultileaders[0], want, in.drawing.worldDocumentOriginX,
+                               in.drawing.worldDocumentOriginY);
+  }
+}
+
+TEST_CASE("A tilted multileader is picked by its label where it stands, and STRETCH moves it in its plane (issue #1700)",
+          "[pick][mleader][issue1700]") {
+  CadMultileader ml = TiltedMultileader();
+  // Edge-on in plan: the label is a sliver along x = 0 (y 13.91..14.09), picked by its outline.
+  double d2 = 0.0;
+  CHECK(GoSurvey::Document::CadMultileaderHit(ml, 0.001, 14.05, 0.01f, &d2));
+  CHECK_FALSE(GoSurvey::Document::CadMultileaderHit(ml, 0.5, 14.05, 0.01f, &d2));
+  // Its plan box spans where it stands, not its plane coordinates.
+  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  CadMultileaderLocalBox(ml, &mnX, &mnY, &mxX, &mxY);
+  CHECK(mnX == Catch::Approx(0.f).margin(1e-3));
+  CHECK(mxX == Catch::Approx(0.f).margin(1e-3));
+  CHECK(mxY == Catch::Approx(14.09f).margin(1e-3));
+
+  // STRETCH with the landing inside moves the label with it, along the world delta.
+  const ray3d::Vec3 before = CadAnnotationPlaneToLocal(ml.label, ml.label.insX, ml.label.insY);
+  {
+    CadDrawingEntityStore store;
+    store.cadMultileaders.push_back(ml);
+    store.cadMultileaderAttrs.push_back(EntityAttributes{});
+    GoSurvey::Document::StretchWindow w;
+    w.contains = [](const ray3d::Vec3& p) { return p.z < -18.0; };  // the landing (0,14,-19), not the tip
+    w.delta = {2.0, 0.0, -1.0};
+    REQUIRE(GoSurvey::Document::StretchEntity(store, {GoSurvey::Document::EntityKind::Multileader, 0}, w));
+    const CadAnnotation& l = store.cadMultileaders[0].label;
+    const ray3d::Vec3 after = CadAnnotationPlaneToLocal(l, l.insX, l.insY);
+    CHECK(after.x == Catch::Approx(before.x + 2.0).margin(1e-4));
+    CHECK(after.y == Catch::Approx(before.y).margin(1e-4));
+    CHECK(after.z == Catch::Approx(before.z - 1.0).margin(1e-4));
+    CHECK(store.cadMultileaders[0].pathXyz[0] == Catch::Approx(ml.pathXyz[0]));  // the tip stays
+  }
+  // A move (CadMultileaderTranslate) carries the label the same way.
+  {
+    CadMultileader moved = ml;
+    CadMultileaderTranslate(&moved, 0.0, 3.0, 4.0);
+    const ray3d::Vec3 after = CadAnnotationPlaneToLocal(moved.label, moved.label.insX, moved.label.insY);
+    CHECK(after.x == Catch::Approx(before.x).margin(1e-4));
+    CHECK(after.y == Catch::Approx(before.y + 3.0).margin(1e-4));
+    CHECK(after.z == Catch::Approx(before.z + 4.0).margin(1e-4));
+  }
+  // A sheet is flat: pasted onto one, the label lies where it shows from above.
+  CadAnnotation flat = ml.label;
+  CadAnnotationFlattenToPlan(flat);
+  CHECK_FALSE(CadAnnotationTilted(flat));
+}
+
+TEST_CASE("A multileader label turned 90 degrees in plan is picked and bounded along its frame (issue #1700)",
+          "[pick][mleader][issue1700]") {
+  // A 4 x 0.5 label at (10,10), top-left attachment, reading along +Y: it spans x 10..10.5 and
+  // y 10..14 in plan (its frame), not the stored box read as x 10..14.
+  CadMultileader ml;
+  ml.pathXyz = {0.f, 0.f, 0.f, 10.f, 10.f, 0.f};
+  ml.label.kind = CadAnnotation::Kind::Mtext;
+  ml.label.mtextAttach = 1;
+  ml.label.insX = 10.f;
+  ml.label.insY = 10.f;
+  ml.label.rotationRad = static_cast<float>(3.14159265358979323846 / 2.0);
+  CadMtextPlaceFrame(ml.label, 4.f, 0.5f);
+  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  CadMultileaderLabelPlanBox(ml, &mnX, &mnY, &mxX, &mxY);
+  CHECK(mnX == Catch::Approx(10.f).margin(1e-4));
+  CHECK(mxX == Catch::Approx(10.5f).margin(1e-4));
+  CHECK(mnY == Catch::Approx(10.f).margin(1e-4));
+  CHECK(mxY == Catch::Approx(14.f).margin(1e-4));
+  double d2 = 0.0;
+  CHECK(GoSurvey::Document::CadMultileaderHit(ml, 10.25, 13.0, 0.01f, &d2));        // on the label
+  CHECK_FALSE(GoSurvey::Document::CadMultileaderHit(ml, 13.0, 10.25, 0.01f, &d2));  // empty space
+}
+
 TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #1700)", "[paste][convert][issue1700]") {
   CadAnnotation t = TiltedText(CadAnnotation::Kind::Text);
   CadAnnotationFlattenToPlan(t);
@@ -8156,10 +8306,16 @@ TEST_CASE("DWG import maps POINT LEADER SOLID 3DFACE and mesh (REQ-170, issue #6
   CHECK(st.drawing.cadMultileaders[0].arrowSizeWorld == Catch::Approx(0.25f));
   CHECK(st.drawing.cadMultileaders[0].labelWidthWorld == Catch::Approx(3.0f));
   CHECK(st.drawing.cadMultileaders[0].labelHeightWorld == Catch::Approx(0.25f));
-  CHECK(st.drawing.cadMultileaders[0].label.boxMinX == Catch::Approx(7.875f));
-  CHECK(st.drawing.cadMultileaders[0].label.boxMinY == Catch::Approx(5.0f));
-  CHECK(st.drawing.cadMultileaders[0].label.boxMaxX == Catch::Approx(8.125f));
-  CHECK(st.drawing.cadMultileaders[0].label.boxMaxY == Catch::Approx(8.0f));
+  // The label reads along +Y from its middle-right insertion: in plan it covers x 7.875..8.125,
+  // y 5..8. It is kept as its MTEXT frame (3 x 0.25), which every transform reads.
+  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  CadMultileaderLabelPlanBox(st.drawing.cadMultileaders[0], &mnX, &mnY, &mxX, &mxY);
+  CHECK(mnX == Catch::Approx(7.875f));
+  CHECK(mnY == Catch::Approx(5.0f));
+  CHECK(mxX == Catch::Approx(8.125f));
+  CHECK(mxY == Catch::Approx(8.0f));
+  CHECK(CadMtextFrameWidth(st.drawing.cadMultileaders[0].label) == Catch::Approx(3.0f));
+  CHECK(CadMtextFrameHeight(st.drawing.cadMultileaders[0].label) == Catch::Approx(0.25f));
 }
 
 TEST_CASE("DWG import maps POLYLINE_PFACE to CadMesh (REQ-170, issue #613)",

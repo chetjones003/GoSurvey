@@ -1051,8 +1051,8 @@ void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, flo
     const double c = std::cos(rotation), s = std::sin(rotation);
     const QPointF right = projectInPlane(x + c * worldPerPixel, y + s * worldPerPixel) - origin;
     const QPointF down = projectInPlane(x + s * worldPerPixel, y - c * worldPerPixel) - origin;
-    if (!std::isfinite(origin.x()) || !std::isfinite(origin.y()) ||
-        !std::isfinite(right.x()) || !std::isfinite(down.y())) continue;
+    if (!std::isfinite(origin.x()) || !std::isfinite(origin.y()) || !std::isfinite(right.x()) ||
+        !std::isfinite(right.y()) || !std::isfinite(down.x()) || !std::isfinite(down.y())) continue;
     if (std::hypot(right.x(), right.y()) * fontPixels < 1) continue;
     painter.save();
     painter.setWorldTransform(QTransform(right.x(), right.y(), down.x(), down.y(), origin.x(), origin.y()));
@@ -1220,12 +1220,38 @@ void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, flo
         label.fontFamily = textStyle ? textStyle->fontFamily : style.textFont;
       }
       const double textWorld = std::max(label.plottedHeightInches * mlMup, 1.e-6f);
-      const QPointF anchor = project(label.insX, label.insY, label.insZ);
-      const QPointF cap = project(label.insX, label.insY + textWorld, label.insZ);
-      const float pixels = static_cast<float>(std::hypot(cap.x() - anchor.x(), cap.y() - anchor.y()));
+      const bool tiltedLabel = CadAnnotationTilted(label);
+      float pixels = 0.f;
+      QTransform labelFrame;
+      if (tiltedLabel) {
+        // A label in its own plane (issue #1700): glyphs drawn through the projected plane axes, as
+        // tilted TEXT and MTEXT are, at a nominal font size.
+        constexpr double kFontPixels = 64.0;
+        const double worldPerPixel = textWorld / kFontPixels;
+        const auto projectInPlane = [&](double px, double py) {
+          const ray3d::Vec3 q = CadAnnotationPlaneToLocal(label, px, py);
+          return project(q.x, q.y, q.z);
+        };
+        const double x = label.insX, y = label.insY, rc = std::cos(label.rotationRad), rs = std::sin(label.rotationRad);
+        const QPointF origin = projectInPlane(x, y);
+        const QPointF right = projectInPlane(x + rc * worldPerPixel, y + rs * worldPerPixel) - origin;
+        const QPointF down = projectInPlane(x + rs * worldPerPixel, y - rc * worldPerPixel) - origin;
+        if (std::isfinite(origin.x()) && std::isfinite(origin.y()) && std::isfinite(right.x()) &&
+            std::isfinite(right.y()) && std::isfinite(down.x()) && std::isfinite(down.y()) &&
+            std::hypot(right.x(), right.y()) * kFontPixels >= .5) {
+          pixels = static_cast<float>(kFontPixels);
+          labelFrame = QTransform(right.x(), right.y(), down.x(), down.y(), origin.x(), origin.y());
+        }
+      } else {
+        const QPointF anchor = project(label.insX, label.insY, label.insZ);
+        const QPointF cap = project(label.insX, label.insY + textWorld, label.insZ);
+        pixels = static_cast<float>(std::hypot(cap.x() - anchor.x(), cap.y() - anchor.y()));
+        labelFrame.translate(anchor.x(), anchor.y());
+        labelFrame.rotate(-label.rotationRad * 180.0 / 3.14159265358979323846);
+      }
       if (pixels >= .5f) {
-        painter.save(); painter.translate(anchor);
-        painter.rotate(-label.rotationRad * 180.0 / 3.14159265358979323846);
+        painter.save();
+        painter.setWorldTransform(labelFrame, true);
         if (!StyleProperty(style.props, "textColor").empty()) {
           float rgbText[3]{1, 1, 1};
           CadColorResolveRgb(CadColorEffectiveStorage(StyleProperty(style.props, "textColor"), layer ? layer->color : "White"), 1, 1, 1, rgbText);
@@ -1535,8 +1561,8 @@ void DrawQtTransformAnnotationPreviews(QPainter& painter, const AppCommandState&
     const double c = std::cos(rotation), s = std::sin(rotation);
     const QPointF right = projectInPlane(x + c * worldPerPixel, y + s * worldPerPixel) - origin;
     const QPointF down = projectInPlane(x + s * worldPerPixel, y - c * worldPerPixel) - origin;
-    if (!std::isfinite(origin.x()) || !std::isfinite(origin.y()) ||
-        !std::isfinite(right.x()) || !std::isfinite(down.y()))
+    if (!std::isfinite(origin.x()) || !std::isfinite(origin.y()) || !std::isfinite(right.x()) ||
+        !std::isfinite(right.y()) || !std::isfinite(down.x()) || !std::isfinite(down.y()))
       continue;
     painter.save();
     painter.setWorldTransform(QTransform(right.x(), right.y(), down.x(), down.y(), origin.x(), origin.y()));
