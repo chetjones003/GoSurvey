@@ -1693,6 +1693,12 @@ void CadBlocksEnterNamedEditor(AppCommandState& st, std::string_view nameRaw, st
   st.blockEditPickerOpen = false;
   st.pendingZoomExtents = true;
   BumpCadGpuCache(st);
+  auto& edited = st.drawing.blockDefs[static_cast<size_t>(di)].content;
+  if (!edited.lineVis.empty() || !edited.circleVis.empty()) {
+    EnsureEntityIds(st);
+    edited.userLineAttrs = st.drawing.userLineAttrs;
+    edited.userCircleAttrs = st.drawing.userCircleAttrs;
+  }
   st.blockEditCleanRevision = st.cadGpuRevision;
   log.push_back("BEDIT — editing \"" + st.blockEditorName + "\" in local coordinates. BSAVE / BCLOSE.");
 }

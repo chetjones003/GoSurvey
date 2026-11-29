@@ -123,7 +123,8 @@ private:
   void ShowDrawingTemplateChooser();
   bool SwitchDrawing(int index);
   void CloseDrawing(int index);
-  bool SaveDrawing(bool saveAs = false);
+  enum class DrawingSaveMode { QuickSave, SaveCopy, SaveAs };
+  bool SaveDrawing(DrawingSaveMode mode = DrawingSaveMode::QuickSave);
   bool SaveDrawingTemplate();
   bool ConfirmSave();
   void ShowWhatsNew();
