@@ -1282,15 +1282,10 @@ inline void CadBlockShiftContent(CadBlockContent* c, float dx, float dy, float d
     c->setVertex(vi, v);
   }
   for (CadAnnotation& t : c->cadAnnotations) {
-    float px = 0.f, py = 0.f, pz = 0.f;  // in a tilted text's own plane coordinates (issue #1700)
+    // In a tilted annotation's own plane coordinates (issue #1700), and a dimension's points with it.
+    float px = 0.f, py = 0.f, pz = 0.f;
     CadAnnotationPlaneDelta(t, dx, dy, dz, &px, &py, &pz);
-    t.insX += px;
-    t.insY += py;
-    t.insZ += pz;
-    t.boxMinX += px;
-    t.boxMaxX += px;
-    t.boxMinY += py;
-    t.boxMaxY += py;
+    CadAnnotationShiftInPlane(t, px, py, pz);
   }
   for (CadBlockNested& n : c->nested) {
     n.xf.x += dx;

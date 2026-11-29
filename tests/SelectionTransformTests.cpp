@@ -341,7 +341,7 @@ TEST_CASE("MIRROR and STRETCH leave a point cloud where it is, as AutoCAD 2025 d
   CHECK(pcdoc::CheckOpSupport(pcdoc::EntityKind::PointCloud, pcdoc::EntityOp::Rotate3d).supported);
 }
 
-TEST_CASE("ROTATE3D tilts TEXT and a linear dimension, and names the angular ones it leaves in plan (issue #1700)",
+TEST_CASE("ROTATE3D tilts TEXT and every dimension kind into its own plane (issue #1700)",
           "[issue1700][annotation]") {
   AppCommandState st;
   std::vector<std::string> log;
@@ -374,6 +374,6 @@ TEST_CASE("ROTATE3D tilts TEXT and a linear dimension, and names the angular one
   CHECK(CadAnnotationTilted(st.drawing.cadAnnotations[0]));
   CHECK(st.drawing.cadAnnotations[0].nx == Catch::Approx(1.f));
   CHECK(CadAnnotationTilted(st.drawing.cadAnnotations[1]));  // a linear dimension stands up too
-  CHECK(st.drawing.cadAnnotations[2].dimExt1X == Catch::Approx(20.0));  // the angular one stays
-  CHECK(CountLogLines(log, "angular dimension(s) excluded") == 1);
+  CHECK(CadAnnotationTilted(st.drawing.cadAnnotations[2]));  // and so does an angular one
+  CHECK(CountLogLines(log, "excluded") == 0);
 }
