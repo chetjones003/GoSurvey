@@ -325,3 +325,19 @@ TEST_CASE("A vertical DIMLINEAR with no vertical span stays degenerate at any co
   REQUIRE(CadDimLinearGeometry(d, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
   CHECK(meas == 3.0);
 }
+
+#include <GoSurvey/IO/PdfPlacementJson.hpp>
+
+TEST_CASE("A PDF underlay's mirror survives the placement JSON", "[gsio][pdf][issue1700]") {
+  PdfAttachment a;
+  a.filePath = "sheet.pdf";
+  a.insertX = 16.f;
+  a.mirrored = true;
+  const nlohmann::json j = PdfPlacementToJson(a, 0.0, 0.0);
+  const std::optional<PdfAttachment> back = PdfPlacementFromJson(j, "sheet.pdf", 0.0, 0.0);
+  REQUIRE(back.has_value());
+  CHECK(back->mirrored);
+  nlohmann::json old = j;
+  old.erase("mirrored");  // a file saved before mirroring existed
+  CHECK_FALSE(PdfPlacementFromJson(old, "sheet.pdf", 0.0, 0.0)->mirrored);
+}

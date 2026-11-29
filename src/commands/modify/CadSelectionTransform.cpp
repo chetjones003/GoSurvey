@@ -88,7 +88,6 @@ constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 
 constexpr std::string_view kPlanOnlyReason =
     "it stores no plane normal, so it cannot be tipped out of plan yet. Use a UCS with an upright Z axis.";
-constexpr std::string_view kPdfMirrorReason = "an underlay's stored orientation cannot represent a reflection yet.";
 constexpr std::string_view kPdfTiltReason = "an underlay lies in plan; it cannot be tipped out of plan.";
 constexpr std::string_view kAlignmentTiltReason =
     "an alignment is horizontal; only a transform that keeps plan view can move it.";
@@ -109,8 +108,6 @@ Verdict JudgeSelected(SelectedEntity::Type t, EntityOp op, const doc::Similarity
       return {};
     if (!xf.isPlanarZ())
       return {"PDF underlay(s)", kPdfTiltReason};
-    if (xf.isReflection())
-      return {"PDF underlay(s)", kPdfMirrorReason};
     return {};
   }
   if (t == T::Alignment) {
@@ -159,9 +156,20 @@ std::vector<int> UniqueSelectedIndices(const AppCommandState& st, SelectedEntity
 
 // --- PDF underlays (Pdf owns the type; its placement is an insertion, a rotation and a scale) -----
 
+/// AutoCAD 2025 (tools/autocad-transform-oracle/): ROTATE adds its angle; SCALE scales; MIRROR
+/// reflects the insertion, negates the X scale (here: toggles \ref PdfAttachment::mirrored) and
+/// sets the rotation to 2*phi - theta + 180 degrees for a mirror line at phi. Across the Y axis an
+/// unrotated underlay keeps rotation 0; across the X axis it turns to 180; across y = x to 270.
 void TransformPdfUnderlay(PdfAttachment& att, const doc::SimilarityTransform& xf) {
   MapXY(xf, &att.insertX, &att.insertY);
-  att.rotationDeg = static_cast<float>(static_cast<double>(att.rotationDeg) + PlanAngle(xf) * kRadToDeg);
+  if (xf.isReflection()) {
+    // For a reflection the plan part maps a direction at angle a to (2*phi - a): PlanAngle is 2*phi.
+    att.rotationDeg = static_cast<float>(PlanAngle(xf) * kRadToDeg - static_cast<double>(att.rotationDeg) + 180.0);
+    att.mirrored = !att.mirrored;
+  } else {
+    att.rotationDeg = static_cast<float>(static_cast<double>(att.rotationDeg) + PlanAngle(xf) * kRadToDeg);
+  }
+  att.rotationDeg = PdfNormalizedRotationDeg(att.rotationDeg);
   att.scale = std::max(static_cast<float>(static_cast<double>(att.scale) * xf.scale()), 1e-9f);
 }
 

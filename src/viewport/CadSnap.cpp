@@ -1268,23 +1268,15 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       if (!att.snapEnabled || !att.snapData)
         continue;
       const PdfAttachment::SnapData& sd = *att.snapData;
-      const double cosR = std::cos(static_cast<double>(att.rotationDeg) * 3.14159265358979323846 / 180.0);
-      const double sinR = std::sin(static_cast<double>(att.rotationDeg) * 3.14159265358979323846 / 180.0);
       const double sc   = att.scale;
 
-      // Transform a PDF-space point to local (drawing / world) space.
-      auto pdfToLocal = [&](double px, double py, double* lx, double* ly) {
-        *lx = static_cast<double>(att.insertX) + (px * sc * cosR - py * sc * sinR);
-        *ly = static_cast<double>(att.insertY) + (px * sc * sinR + py * sc * cosR);
-      };
-
-      // Inverse: transform world cursor to PDF-page space for spatial queries.
-      // PDF rotation is counter-clockwise by att.rotationDeg.
-      // Inverse transform: rotate by -rotationDeg, then divide by scale.
-      const double dxW      = wx - static_cast<double>(att.insertX);
-      const double dyW      = wy - static_cast<double>(att.insertY);
-      const float pdfCurX   = static_cast<float>(( dxW * cosR + dyW * sinR) / sc);
-      const float pdfCurY   = static_cast<float>((-dxW * sinR + dyW * cosR) / sc);
+      // A PDF-space point to local (drawing) space, and the cursor back to the page, through the
+      // underlay's one placement mapping (mirror included).
+      auto pdfToLocal = [&](double px, double py, double* lx, double* ly) { PdfPageToWorld(att, px, py, lx, ly); };
+      double pdfCurXd = 0.0, pdfCurYd = 0.0;
+      PdfWorldToPage(att, wx, wy, &pdfCurXd, &pdfCurYd);
+      const float pdfCurX   = static_cast<float>(pdfCurXd);
+      const float pdfCurY   = static_cast<float>(pdfCurYd);
       const float pdfTol    = (sc > 1e-9) ? static_cast<float>(static_cast<double>(tolWorld) / sc) : 0.f;
 
       // ---- Calm snap (REQ-391): same SnapPoints + SnapIndex path as the PDF viewer ----
