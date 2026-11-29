@@ -101,7 +101,8 @@ struct Verdict {
   std::string_view reason;
 };
 
-Verdict JudgeSelected(SelectedEntity::Type t, EntityOp op, const doc::SimilarityTransform& xf) {
+Verdict JudgeSelected(SelectedEntity::Type t, EntityOp op, const doc::SimilarityTransform& xf,
+                      const CadAnnotation* annotation = nullptr) {
   using T = SelectedEntity::Type;
   if (t == T::PdfUnderlay) {
     if (op == EntityOp::Stretch)
@@ -128,6 +129,13 @@ Verdict JudgeSelected(SelectedEntity::Type t, EntityOp op, const doc::Similarity
     return {};
   if (*kind == EntityKind::FeatureLine)
     return xf.isPlanarZ() ? Verdict{} : Verdict{cap.pluralName, cap.tiltRotateRefusalReason};
+  // TEXT and MTEXT lie in their own plane and take any transform; a dimension does not yet (issue #1700).
+  if (*kind == EntityKind::Annotation && annotation && !doc::SupportsAnnotationTransform(*annotation, xf)) {
+    const std::string_view plural = annotation->kind == CadAnnotation::Kind::Table ? "table(s)"
+                                    : annotation->surveyPointLabelForId >= 0     ? "survey point label(s)"
+                                                                                 : "dimension(s)";
+    return {plural, kPlanOnlyReason};
+  }
   if (doc::HasEntityKindOps(*kind) && !doc::SupportsEntityTransform(*kind, xf)) {
     if (*kind == EntityKind::PositionMarker)
       return {cap.pluralName, cap.transformRefusalReason};
@@ -363,7 +371,12 @@ size_t RefuseSelectionForTransform(AppCommandState& st, EntityOp op, const doc::
   size_t refused = 0;
   st.selection.erase(std::remove_if(st.selection.begin(), st.selection.end(),
                                     [&](const SelectedEntity& e) {
-                                      const Verdict v = JudgeSelected(e.type, op, xf);
+                                      const CadAnnotation* ann =
+                                          e.type == SelectedEntity::Type::Annotation && e.index >= 0 &&
+                                                  static_cast<size_t>(e.index) < st.drawing.cadAnnotations.size()
+                                              ? &st.drawing.cadAnnotations[static_cast<size_t>(e.index)]
+                                              : nullptr;
+                                      const Verdict v = JudgeSelected(e.type, op, xf, ann);
                                       if (v.reason.empty())
                                         return false;
                                       const std::string key = std::string(v.plural) + " excluded: " + std::string(v.reason);

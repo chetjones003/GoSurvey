@@ -491,22 +491,46 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       float xs[4], ys[4];
       // Cheap reject: either selection mode needs the text to overlap the rectangle, and the padded
       // estimate contains the measured quad, so skip the Qt layout for text nowhere near it.
+      // The quad's corners where they stand: at insZ in plan, in the text's own plane when tilted
+      // (issue #1700).
+      float zs[4];
+      const auto place = [&]() {
+        ray3d::Vec3 q[4];
+        CadAnnotationQuadToLocal(annotation, xs, ys, q);
+        for (int i = 0; i < 4; ++i) {
+          xs[i] = static_cast<float>(q[i].x);
+          ys[i] = static_cast<float>(q[i].y);
+          zs[i] = static_cast<float>(q[i].z);
+        }
+      };
       CadAnnotationTextPickQuad(st, annotation, xs, ys, /*measure=*/false);
-      float emnX = *std::min_element(xs, xs + 4), emxX = *std::max_element(xs, xs + 4);
-      float emnY = *std::min_element(ys, ys + 4), emxY = *std::max_element(ys, ys + 4);
-      const float pad = std::max(emxX - emnX, emxY - emnY);
-      SPBox(emnX - pad, emnY - pad, emxX + pad, emxY + pad, &emnX, &emnY, &emxX, &emxY);
+      place();
+      // The padded box is the quad's in 3D, Z included: a text standing up spans Z, not plan.
+      const float bx0 = *std::min_element(xs, xs + 4), bx1 = *std::max_element(xs, xs + 4);
+      const float by0 = *std::min_element(ys, ys + 4), by1 = *std::max_element(ys, ys + 4);
+      const float bz0 = *std::min_element(zs, zs + 4), bz1 = *std::max_element(zs, zs + 4);
+      const float pad = std::max({bx1 - bx0, by1 - by0, bz1 - bz0});
+      float emnX = 1e30f, emnY = 1e30f, emxX = -1e30f, emxY = -1e30f;
+      for (int k = 0; k < 8; ++k) {
+        float sx = 0.f, sy = 0.f;
+        SP((k & 1) ? bx1 + pad : bx0 - pad, (k & 2) ? by1 + pad : by0 - pad, (k & 4) ? bz1 + pad : bz0 - pad, &sx, &sy);
+        emnX = std::min(emnX, sx);
+        emxX = std::max(emxX, sx);
+        emnY = std::min(emnY, sy);
+        emxY = std::max(emxY, sy);
+      }
       if (emxX < mnX || emnX > mxX || emxY < mnY || emnY > mxY) continue;
       CadAnnotationTextPickQuad(st, annotation, xs, ys);
+      place();
       curvePts.clear();
-      for (int i = 0; i <= 4; ++i) curvePts.push_back({xs[i % 4], ys[i % 4], annotation.insZ});
+      for (int i = 0; i <= 4; ++i) curvePts.push_back({xs[i % 4], ys[i % 4], zs[i % 4]});
       hit = CurveHitsRect(curvePts);
       if (!windowMode && !hit) {
         // A crossing rectangle wholly within the text box touches its interior, not its edges.
         const float cx = .5f * (mnX + mxX), cy = .5f * (mnY + mxY);
         float sign = 0.f;
         bool inside = true;
-        for (int i = 0; i < 4; ++i) SP(xs[i], ys[i], annotation.insZ, &xs[i], &ys[i]);
+        for (int i = 0; i < 4; ++i) SP(xs[i], ys[i], zs[i], &xs[i], &ys[i]);
         for (int i = 0; i < 4; ++i) {
           const int j = (i + 1) % 4;
           const float cross = (xs[j] - xs[i]) * (cy - ys[i]) - (ys[j] - ys[i]) * (cx - xs[i]);

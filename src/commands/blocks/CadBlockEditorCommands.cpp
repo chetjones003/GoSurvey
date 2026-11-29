@@ -260,7 +260,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     def.baseY = by;
     def.baseZ = bz;
     def.units = CadDrawingInsUnitsName(st.drawing.drawingInsUnits);
-    CaptureSelectionInto(st, &def.content, bx, by, bz);
+    CaptureSelectionInto(st, &def.content, bx, by, bz, &log, "BLOCK");
     CadBlockBakeBasePoint(&def);
     for (const CadBlockNested& n : def.content.nested) {
       if (CadBlockWouldCycle(st.drawing.blockDefs, def.name, n.defName)) {
@@ -499,7 +499,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     PushUndoSnapshot(st, "Blockredef");
     CadBlockContent c;
-    CaptureSelectionInto(st, &c, bx, by, bz);
+    CaptureSelectionInto(st, &c, bx, by, bz, &log, "BLOCKREDEF");
     st.drawing.blockDefs[static_cast<size_t>(di)].content = std::move(c);
     st.drawing.blockDefs[static_cast<size_t>(di)].baseX = 0.f;
     st.drawing.blockDefs[static_cast<size_t>(di)].baseY = 0.f;

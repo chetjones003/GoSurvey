@@ -146,8 +146,8 @@ CMD UCS
 CMD W
 CHECK ALL
 
-# --- Polar under a tilted axis still refuses Annotation (no stored plane normal, REQ-328 item 2) --
-# The circle in the same selection still arrays correctly; only the text is excluded, by name.
+# --- Polar under a tilted axis arrays TEXT too: it lies in its own plane, as in AutoCAD (#1700) ---
+# The circle and the text in the same selection both array; nothing is excluded.
 NEW
 CMD UCS
 CMD X
@@ -170,9 +170,10 @@ CLICKUCS 0 0
 CMD 4
 CMD 360
 CMD y
-EXPECT LOG "1 annotation(s) excluded"
+EXPECT NOLOG "excluded"
 EXPECT LOG "4 total instance(s) (polar)"
 EXPECT CIRCLES 4
+EXPECT ANNOTATIONS 4
 CMD UCS
 CMD W
 

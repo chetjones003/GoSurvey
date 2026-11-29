@@ -340,3 +340,28 @@ TEST_CASE("MIRROR and STRETCH leave a point cloud where it is, as AutoCAD 2025 d
   CHECK(pcdoc::CheckOpSupport(pcdoc::EntityKind::PointCloud, pcdoc::EntityOp::Array).supported);
   CHECK(pcdoc::CheckOpSupport(pcdoc::EntityKind::PointCloud, pcdoc::EntityOp::Rotate3d).supported);
 }
+
+TEST_CASE("ROTATE3D tilts TEXT and names the dimensions it leaves in plan (issue #1700)", "[issue1700][annotation]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Text;
+  t.insX = 16.f;
+  t.insY = 12.f;
+  t.text = "AB";
+  CadAnnotation d;
+  d.kind = CadAnnotation::Kind::DimLinear;
+  d.dimExt1X = 16.0;
+  d.dimExt1Y = 12.0;
+  d.dimExt2X = 20.0;
+  d.dimExt2Y = 12.0;
+  st.drawing.cadAnnotations = {t, d};
+  st.drawing.cadAnnotationAttrs.resize(2);
+  st.selection = {{SelectedEntity::Type::Annotation, 0}, {SelectedEntity::Type::Annotation, 1}};
+  TransformSelection(st, GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, 3.14159265358979323846 / 2.0),
+                     GoSurvey::Document::EntityOp::Rotate3d, "3DROTATE", false, log);
+  CHECK(CadAnnotationTilted(st.drawing.cadAnnotations[0]));
+  CHECK(st.drawing.cadAnnotations[0].nx == Catch::Approx(1.f));
+  CHECK(st.drawing.cadAnnotations[1].dimExt1X == Catch::Approx(16.0));  // the dimension stays
+  CHECK(CountLogLines(log, "dimension(s) excluded") == 1);
+}

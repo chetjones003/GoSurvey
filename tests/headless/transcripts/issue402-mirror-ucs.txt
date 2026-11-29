@@ -91,7 +91,7 @@ CMD W
 EXPECT CIRCLEXYZ 1 5 0 -5 2 0 -1 0
 CHECK ALL
 
-# --- Tilted UCS: text in the selection is refused by name; the line still mirrors ---------------
+# --- Tilted UCS: text in the selection mirrors with the line, in its own plane (#1700) --------
 NEW
 CMD UCS
 CMD X
@@ -114,7 +114,7 @@ CLICKUCS 10 0
 CMD
 CMD UCS
 CMD W
-EXPECT LOG "annotation(s) excluded"
+EXPECT NOLOG "excluded"
 EXPECT LINES 2
 EXPECT LINEXYZ 1 0 0 -5 10 0 -5
 CHECK ALL

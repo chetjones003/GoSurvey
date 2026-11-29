@@ -14,6 +14,7 @@
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "ConvertDrawing.hpp"
+#include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/Document/HatchGeom.hpp>
 #include "CadField.hpp"
 #include "CadDimStroke.hpp"
@@ -6930,6 +6931,271 @@ TEST_CASE("The document file keeps a point cloud's placement, and refuses a malf
   REQUIRE(twoIn.drawing.cadPointCloudAttrs.size() == 1);
   CHECK(twoIn.drawing.cadPointCloudAttrs[0].layer == "KEPT");
   CHECK(twoIn.drawing.cadPointClouds[0]->pointsXyz[0] == 5.0);
+}
+
+namespace {
+// A TEXT tilted by ROTATE3D X 30 about the origin: in the plane with normal (0,-0.5,0.866), plane
+// coordinates (16,12), reading along world +X; height 1 at drawing scale 1.
+CadAnnotation TiltedText(CadAnnotation::Kind kind) {
+  CadAnnotation a;
+  a.kind = kind;
+  a.text = "AB";
+  a.plottedHeightInches = 1.f;
+  a.insX = 16.f;
+  a.insY = 12.f;
+  a.nx = 0.f;
+  a.ny = -0.5f;
+  a.nz = 0.8660254f;
+  if (kind == CadAnnotation::Kind::Mtext) {
+    a.mtextAttach = 1;
+    a.boxMinX = 16.f;
+    a.boxMaxX = 20.f;
+    a.boxMinY = 9.f;
+    a.boxMaxY = 12.f;
+  }
+  return a;
+}
+
+void CheckTiltedTextBack(const AppCommandState& in, const CadAnnotation& want) {
+  REQUIRE(in.drawing.cadAnnotations.size() == 1);
+  const CadAnnotation& back = in.drawing.cadAnnotations[0];
+  CHECK(back.kind == want.kind);
+  CHECK(back.nx == Catch::Approx(want.nx).margin(1e-5));
+  CHECK(back.ny == Catch::Approx(want.ny).margin(1e-5));
+  CHECK(back.nz == Catch::Approx(want.nz).margin(1e-5));
+  const ray3d::Vec3 got = CadAnnotationPlaneToLocal(back, back.insX, back.insY);
+  const ray3d::Vec3 exp = CadAnnotationPlaneToLocal(want, want.insX, want.insY);
+  CHECK(got.x + in.drawing.worldDocumentOriginX == Catch::Approx(exp.x + 1000.0).margin(1e-3));
+  CHECK(got.y + in.drawing.worldDocumentOriginY == Catch::Approx(exp.y + 2000.0).margin(1e-3));
+  CHECK(got.z == Catch::Approx(exp.z).margin(1e-3));
+  CHECK(std::remainder(static_cast<double>(back.rotationRad - want.rotationRad), 2.0 * 3.14159265358979323846) ==
+        Catch::Approx(0.0).margin(1e-4));
+}
+}  // namespace
+
+TEST_CASE("DXF and DWG keep a tilted TEXT and MTEXT in their plane: group 210 (issue #1700)",
+          "[dxf][dwg][issue1700]") {
+  for (const CadAnnotation::Kind kind : {CadAnnotation::Kind::Text, CadAnnotation::Kind::Mtext}) {
+    for (const bool dxf : {true, false}) {
+      INFO((kind == CadAnnotation::Kind::Text ? "TEXT " : "MTEXT ") << (dxf ? "DXF" : "DWG"));
+      ScratchDir dir(dxf ? "dxf-text-tilted" : "dwg-text-tilted");
+      const auto p = (dir.path / (dxf ? "t.dxf" : "t.dwg")).string();
+      AppCommandState st;
+      st.drawing.modelUnitsPerPlottedInch = 1.f;
+      st.drawing.worldDocumentOriginX = 1000.0;  // plane coordinates are local: the origin must round-trip
+      st.drawing.worldDocumentOriginY = 2000.0;
+      const CadAnnotation want = TiltedText(kind);
+      st.drawing.cadAnnotations.push_back(want);
+      st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+      std::vector<std::string> log;
+      REQUIRE((dxf ? ExportDxfFile(st, p.c_str(), log) : ExportDwgFile(st, p.c_str(), log)));
+      if (!dxf)
+        StripGosurveyDwgTrailer(p);  // read the DWG entities, not GoSurvey's own payload
+      AppCommandState in;
+      in.drawing.modelUnitsPerPlottedInch = 1.f;
+      in.drawing.worldDocumentOriginX = 1000.0;
+      in.drawing.worldDocumentOriginY = 2000.0;
+      REQUIRE((dxf ? ImportDxfFile(in, p.c_str(), log) : ImportDwgFile(in, p.c_str(), log)));
+      CheckTiltedTextBack(in, want);
+    }
+  }
+}
+
+TEST_CASE("The document file keeps a tilted text's plane; text in plan saves as before (issue #1700)",
+          "[gs][issue1700]") {
+  AppCommandState st;
+  st.drawing.cadAnnotations.push_back(TiltedText(CadAnnotation::Kind::Text));
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  std::vector<std::string> log;
+  AppCommandState in;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(in, SerializeGoSurveyJson(st), log));
+  REQUIRE(in.drawing.cadAnnotations.size() == 1);
+  CHECK(in.drawing.cadAnnotations[0].ny == Catch::Approx(-0.5f));
+  CHECK(in.drawing.cadAnnotations[0].nz == Catch::Approx(0.8660254f));
+  AppCommandState flat;
+  CadAnnotation t = TiltedText(CadAnnotation::Kind::Text);
+  t.nx = 0.f;
+  t.ny = 0.f;
+  t.nz = 1.f;
+  flat.drawing.cadAnnotations.push_back(t);
+  flat.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  CHECK(SerializeGoSurveyJson(flat).find("\"normal\"") == std::string::npos);
+}
+
+TEST_CASE("Picking finds a tilted text where it stands, also edge-on in plan (issue #1700)", "[pick][issue1700]") {
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  st.drawing.cadAnnotations.push_back(TiltedText(CadAnnotation::Kind::Text));
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  // Its baseline starts at (16, 10.392, 6); half a height up its plane is (16.3, 10.825, 6.25).
+  CHECK(PickCadAnnotationAt(16.3f, 10.825f, st, 1.f, 1000.f) == 0);
+  CHECK(PickCadAnnotationAt(16.3f, 12.5f, st, 1.f, 1000.f) == -1);  // where it would be in plan
+  // Along a camera ray from the side: it is met in its own plane.
+  const ray3d::Ray side{{16.3, 10.825 - 0.5 * 10.0, 6.25 + 0.866 * 10.0}, ray3d::Normalize({0.0, 0.5, -0.866})};
+  CHECK(PickCadAnnotationAt(0.f, 0.f, st, 1.f, 1000.f, &side) == 0);
+
+  // Stood upright (ROTATE3D Y 90: the plane x = 0), it is a sliver in plan, picked by its outline.
+  AppCommandState up;
+  up.drawing.modelUnitsPerPlottedInch = 1.f;
+  CadAnnotation u;
+  u.kind = CadAnnotation::Kind::Text;
+  u.text = "AB";
+  u.plottedHeightInches = 1.f;
+  u.insX = 12.f;
+  u.insY = -16.f;
+  u.rotationRad = static_cast<float>(-3.14159265358979323846 / 2.0);
+  u.nx = 1.f;
+  u.ny = 0.f;
+  u.nz = 0.f;
+  up.drawing.cadAnnotations.push_back(u);
+  up.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  CHECK(PickCadAnnotationAt(0.001f, 12.5f, up, 1.f, 1000.f) == 0);
+  CHECK(PickCadAnnotationAt(0.5f, 12.5f, up, 1.f, 1000.f) == -1);
+
+  // A camera ray grazing its face at 2 degrees still meets it inside, and one along the plane
+  // itself picks it by its outline.
+  const double g = 2.0 * 3.14159265358979323846 / 180.0;
+  const ray3d::Vec3 inside{0.0, 12.5, -16.5};  // in the plane x = 0, within the text
+  const ray3d::Vec3 graze{std::sin(g), -std::cos(g), 0.0};
+  const ray3d::Ray grazing{ray3d::Sub(inside, ray3d::Scale(graze, 20.0)), graze};
+  CHECK(PickCadAnnotationAt(0.f, 0.f, up, 1.f, 1000.f, &grazing) == 0);
+  const ray3d::Ray along{{0.0, 30.0, -16.5}, {0.0, -1.0, 0.0}};
+  CHECK(PickCadAnnotationAt(0.f, 0.f, up, 1.f, 1000.f, &along) == 0);
+  const ray3d::Ray beside{{0.5, 30.0, -16.5}, {0.0, -1.0, 0.0}};
+  CHECK(PickCadAnnotationAt(0.f, 0.f, up, 1.f, 1000.f, &beside) == -1);
+}
+
+TEST_CASE("Rebasing the document origin moves a tilted text with the drawing (issue #1700)", "[issue1700]") {
+  AppCommandState st;
+  const CadAnnotation t = TiltedText(CadAnnotation::Kind::Mtext);
+  st.drawing.cadAnnotations.push_back(t);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  const ray3d::Vec3 before = CadAnnotationPlaneToLocal(t, t.insX, t.insY);
+  CadCoord::ShiftAllStorageBy(st, 3.0, -4.0);
+  const CadAnnotation& a = st.drawing.cadAnnotations[0];
+  const ray3d::Vec3 after = CadAnnotationPlaneToLocal(a, a.insX, a.insY);
+  CHECK(after.x == Catch::Approx(before.x + 3.0).margin(1e-4));
+  CHECK(after.y == Catch::Approx(before.y - 4.0).margin(1e-4));
+  CHECK(after.z == Catch::Approx(before.z).margin(1e-4));
+  CHECK(CadMtextFrameWidth(a) == Catch::Approx(CadMtextFrameWidth(t)));
+}
+
+TEST_CASE("A survey point's label stays in plan with its point (issue #1700)", "[issue1700]") {
+  CadAnnotation label;
+  label.kind = CadAnnotation::Kind::Mtext;
+  label.surveyPointLabelForId = 7;
+  const auto tilt = GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, 0.5);
+  CHECK_FALSE(GoSurvey::Document::SupportsAnnotationTransform(label, tilt));
+  CHECK(GoSurvey::Document::SupportsAnnotationTransform(label, GoSurvey::Document::SimilarityTransform::RotationZ(0, 0, 0.5)));
+}
+
+TEST_CASE("TEXT reads and writes AutoCAD's baseline insertion in DXF and DWG alike (issue #1700)",
+          "[dxf][dwg][issue1700]") {
+  // AutoCAD 2025 DXFOUT of `TEXT 10,20 2 0 AB`, and of `TEXT 16,12 1 0 CD` under `UCS X 30`.
+  ScratchDir dir("dxf-text-baseline");
+  const auto src = (dir.path / "acad.dxf").string();
+  {
+    std::ofstream out(src, std::ios::binary);
+    out << "  0\nSECTION\n  2\nENTITIES\n"
+           "  0\nTEXT\n  5\n8BFF\n100\nAcDbEntity\n  8\n0\n100\nAcDbText\n 10\n10.0\n 20\n20.0\n 30\n0.0\n 40\n2.0\n"
+           "  1\nAB\n100\nAcDbText\n"
+           "  0\nTEXT\n  5\n8C00\n100\nAcDbEntity\n  8\n0\n100\nAcDbText\n 10\n16.0\n 20\n12.0\n 30\n0.0\n 40\n1.0\n"
+           "  1\nCD\n210\n0.0\n220\n-0.5\n230\n0.8660254037844387\n100\nAcDbText\n"
+           "  0\nENDSEC\n  0\nEOF\n";
+  }
+  std::vector<std::string> log;
+  AppCommandState acad;
+  acad.drawing.modelUnitsPerPlottedInch = 1.f;
+  REQUIRE(ImportDxfFile(acad, src.c_str(), log));
+  REQUIRE(acad.drawing.cadAnnotations.size() == 2);
+  // A model TEXT's insertion is its baseline, where AutoCAD's group 10 is.
+  const CadAnnotation& flat = acad.drawing.cadAnnotations[0];
+  CHECK(flat.insX == Catch::Approx(10.f));
+  CHECK(flat.insY == Catch::Approx(20.f));
+  const CadAnnotation& tilted = acad.drawing.cadAnnotations[1];
+  REQUIRE(CadAnnotationTilted(tilted));
+  CHECK(tilted.insX == Catch::Approx(16.f).margin(1e-4));
+  CHECK(tilted.insY == Catch::Approx(12.f).margin(1e-4));
+
+  // Written back, to DXF and to DWG, and read again: each lands where AutoCAD put it.
+  for (const bool dxf : {true, false}) {
+    INFO((dxf ? "DXF" : "DWG"));
+    const auto p = (dir.path / (dxf ? "back.dxf" : "back.dwg")).string();
+    REQUIRE((dxf ? ExportDxfFile(acad, p.c_str(), log) : ExportDwgFile(acad, p.c_str(), log)));
+    if (!dxf)
+      StripGosurveyDwgTrailer(p);
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE((dxf ? ImportDxfFile(in, p.c_str(), log) : ImportDwgFile(in, p.c_str(), log)));
+    REQUIRE(in.drawing.cadAnnotations.size() == 2);
+    CHECK(in.drawing.cadAnnotations[0].insY == Catch::Approx(20.f).margin(1e-4));
+    CHECK(in.drawing.cadAnnotations[1].insY == Catch::Approx(12.f).margin(1e-4));
+  }
+}
+
+TEST_CASE("A sheet TEXT keeps its top-left and writes its baseline in DXF and DWG (issue #1700)",
+          "[dxf][dwg][paper][issue1700]") {
+  // A sheet TEXT's insertion is its top-left; the file's group 10 is one height down its own Y axis.
+  for (const bool dxf : {true, false}) {
+    INFO((dxf ? "DXF" : "DWG"));
+    ScratchDir dir(dxf ? "dxf-sheet-text" : "dwg-sheet-text");
+    const auto p = (dir.path / (dxf ? "s.dxf" : "s.dwg")).string();
+    AppCommandState st;
+    st.drawing.modelUnitsPerPlottedInch = 1.f;
+    PaperLayout L;
+    L.name = "Sheet";
+    for (const float rot : {0.f, static_cast<float>(3.14159265358979323846 / 2.0)}) {
+      CadAnnotation t;
+      t.kind = CadAnnotation::Kind::Text;
+      t.text = "AB";
+      t.plottedHeightInches = 0.25f;
+      t.insX = 5.f;
+      t.insY = 8.f;
+      t.rotationRad = rot;
+      L.paperTexts.push_back(t);
+      L.paperTextAttrs.push_back(EntityAttributes{});
+    }
+    st.drawing.paperLayouts.push_back(L);
+    std::vector<std::string> log;
+    REQUIRE((dxf ? ExportDxfFile(st, p.c_str(), log) : ExportDwgFile(st, p.c_str(), log)));
+    if (dxf) {
+      std::ifstream f(p, std::ios::binary);
+      const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      CHECK(text.find("\n7.75") != std::string::npos);   // upright: the baseline is 0.25 lower
+      CHECK(text.find("\n5.25") != std::string::npos);   // turned 90 degrees: 0.25 to its right
+    } else {
+      StripGosurveyDwgTrailer(p);
+    }
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE((dxf ? ImportDxfFile(in, p.c_str(), log) : ImportDwgFile(in, p.c_str(), log)));
+    const PaperLayout* back = nullptr;
+    for (const PaperLayout& l : in.drawing.paperLayouts)
+      if (l.name == "Sheet")
+        back = &l;
+    REQUIRE(back != nullptr);
+    REQUIRE(back->paperTexts.size() == 2);
+    for (const CadAnnotation& t : back->paperTexts) {
+      CHECK(t.insX == Catch::Approx(5.f).margin(1e-3));
+      CHECK(t.insY == Catch::Approx(8.f).margin(1e-3));
+    }
+  }
+}
+
+TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #1700)", "[paste][convert][issue1700]") {
+  CadAnnotation t = TiltedText(CadAnnotation::Kind::Text);
+  CadAnnotationFlattenToPlan(t);
+  CHECK_FALSE(CadAnnotationTilted(t));
+  CHECK(t.insX == Catch::Approx(16.f));
+  CHECK(t.insY == Catch::Approx(10.3923f).margin(1e-3));  // where it stands, seen from above
+  CHECK(t.insZ == Catch::Approx(6.f).margin(1e-3));
+  CHECK(t.rotationRad == Catch::Approx(0.f).margin(1e-6));  // its baseline shows along +X
+
+  AppCommandState st;
+  st.drawing.cadAnnotations.push_back(TiltedText(CadAnnotation::Kind::Mtext));
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  const std::vector<std::string> kinds = UnconvertibleKinds(st, false);
+  CHECK(std::find(kinds.begin(), kinds.end(), "1 text in a tilted plane") != kinds.end());
 }
 
 TEST_CASE("CONVERT keeps a plan hatch's pattern angle in AutoCAD's (-180, 180] (issue #1700)", "[convert][issue1700]") {
