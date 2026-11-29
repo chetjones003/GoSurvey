@@ -134,6 +134,26 @@ TEST_CASE("Paper MIRROR adds mirrored copies, keeps the sources, and selects the
   CHECK(st.selectedPaperEntities[0].index == 1);  // the copy of the line
 }
 
+TEST_CASE("Paper MIRROR re-places annotative text by its paper height, not an annotation scale", "[paper][issue1700]") {
+  AppCommandState st = PaperState();
+  st.drawing.modelUnitsPerPlottedInch = 50.f;  // drawing scale 1"=50'
+  CadAnnotationScale scale;                     // current annotation scale 1"=100'
+  scale.name = "1:100";
+  scale.paperUnits = 1.f;
+  scale.drawingUnits = 100.f;
+  st.drawing.annotationScales = {scale};
+  st.currentAnnotationScaleIndex = 0;
+  st.drawing.paperLayouts[0].paperTexts[0].annotative = true;
+  SelectAll(st);
+  std::vector<std::string> log;
+  MirrorSelectedPaperEntities(st, 0.f, 0.f, 1.f, 0.f, log);  // across the X axis: top for bottom
+  const PaperLayout& L = Sheet(st);
+  REQUIRE(L.paperTexts.size() == 2);
+  // The 0.125-inch text starts from the mirrored top of its start: (4, -0.125) on the sheet.
+  CHECK(L.paperTexts[1].insX == Approx(4.f));
+  CHECK(L.paperTexts[1].insY == Approx(-0.125f));
+}
+
 TEST_CASE("Paper MOVE and COPY", "[paper][issue1700]") {
   AppCommandState st = PaperState();
   SelectAll(st);

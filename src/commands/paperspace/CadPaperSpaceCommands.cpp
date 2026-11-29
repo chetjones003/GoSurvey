@@ -819,10 +819,18 @@ void TransformSelectedPaper(AppCommandState& st, PaperLayout* L, const GoSurvey:
   }
   GoSurvey::Document::EntityTransformContext ctx;
   ctx.textUnitsPerPlottedInch = 1.0;  // paper inches are plotted inches
-  // Text width grows with its height, so the model measurement scales down to paper inches.
+  // Text size grows with its height, so the model measurement scales down to paper inches. A sheet has
+  // no annotation scale, so the text is measured as plain (not annotative) text: at the drawing
+  // scale, exactly mup model units per paper inch.
   const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1.e-6);
-  ctx.textWidth = [&st, mup](const CadAnnotation& a) { return MeasuredTextWidth(st, a) / mup; };
-  ctx.textHeight = [&st, mup](const CadAnnotation& a) { return static_cast<double>(CadAnnotationDrawnTextHeight(st, a)) / mup; };
+  const auto onPaper = [](CadAnnotation a) {
+    a.annotative = false;
+    return a;
+  };
+  ctx.textWidth = [&st, mup, onPaper](const CadAnnotation& a) { return MeasuredTextWidth(st, onPaper(a)) / mup; };
+  ctx.textHeight = [&st, mup, onPaper](const CadAnnotation& a) {
+    return static_cast<double>(CadAnnotationDrawnTextHeight(st, onPaper(a))) / mup;
+  };
   std::vector<PaperRef> newSel;
   size_t refused = 0;
   for (const PaperRef& r : st.selectedPaperEntities) {
