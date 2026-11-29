@@ -573,7 +573,9 @@ static void ScaleCadDimLinearAroundBase(float bx, float by, float sc, CadAnnotat
   const double x1 = ann->dimExt1X, y1 = ann->dimExt1Y, x2 = ann->dimExt2X, y2 = ann->dimExt2Y;
   const double cmx = 0.5 * (x1 + x2);
   const double cmy = 0.5 * (y1 + y2);
-  const double nX = -std::sin(ann->dimLinearRotationRad), nY = std::cos(ann->dimLinearRotationRad);
+  double lux = 1.0, luy = 0.0;
+  CadDimLinearAxis(ann->dimLinearRotationRad, &lux, &luy);
+  const double nX = -luy, nY = lux;
   double dmx = cmx + nX * ann->dimSignedOffset;
   double dmy = cmy + nY * ann->dimSignedOffset;
   ScalePtAroundBase(bx, by, sc, &ann->dimExt1X, &ann->dimExt1Y);

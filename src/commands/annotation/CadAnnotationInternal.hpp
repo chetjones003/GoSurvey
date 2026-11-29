@@ -158,7 +158,8 @@ static void CommitDimLinearAt(AppCommandState& st, float lx, float ly, std::vect
   const double cmx = 0.5 * (x1 + x2);
   const double cmy = 0.5 * (y1 + y2);
   const double ang = ds->linearAngleRad();
-  const double ux = std::cos(ang), uy = std::sin(ang);
+  double ux = 1.0, uy = 0.0;
+  CadDimLinearAxis(ang, &ux, &uy);  // exact at H and V
   const double meas = std::fabs((x2 - x1) * ux + (y2 - y1) * uy);
   if (meas < 1e-8) {
     log.push_back(ds->linearRotated ? "DIMLINEAR — the extension points have no span along the rotated direction."

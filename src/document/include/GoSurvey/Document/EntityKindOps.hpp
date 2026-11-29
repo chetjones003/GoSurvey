@@ -880,7 +880,8 @@ inline void ScalePlottedHeight(float* plottedHeightInches, double s) {
 /// is the extension points' span along that direction, so it is unchanged by ROTATE and MIRROR and
 /// scales with SCALE.
 inline void TransformDimLinear(CadAnnotation& a, const SimilarityTransform& xf) {
-  const double ux = std::cos(a.dimLinearRotationRad), uy = std::sin(a.dimLinearRotationRad);
+  double ux = 1.0, uy = 0.0;
+  CadDimLinearAxis(a.dimLinearRotationRad, &ux, &uy);
   double dmx = 0.5 * (a.dimExt1X + a.dimExt2X) - uy * a.dimSignedOffset;  // the dimension line's point
   double dmy = 0.5 * (a.dimExt1Y + a.dimExt2Y) + ux * a.dimSignedOffset;
   MapPlanPoint(xf, &a.dimExt1X, &a.dimExt1Y);
@@ -892,7 +893,9 @@ inline void TransformDimLinear(CadAnnotation& a, const SimilarityTransform& xf) 
   a.dimLinearRotationRad = r;
   const double ncmx = 0.5 * (a.dimExt1X + a.dimExt2X);
   const double ncmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
-  a.dimSignedOffset = (dmx - ncmx) * -std::sin(r) + (dmy - ncmy) * std::cos(r);
+  double rx = 1.0, ry = 0.0;
+  CadDimLinearAxis(r, &rx, &ry);
+  a.dimSignedOffset = (dmx - ncmx) * -ry + (dmy - ncmy) * rx;
   // A linear dimension's text runs along its dimension line, read upright.
   double t = r;
   while (t > kPi / 2.0 + 1e-9)

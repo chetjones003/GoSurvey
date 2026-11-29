@@ -311,3 +311,17 @@ TEST_CASE("CadAnnotation JSON falls back when a DIMLINEAR angle is not a number"
   o["dimLinearRotation"] = nullptr;
   CHECK(CadAnnotationFromJson(o).dimLinearRotationRad == 0.0);
 }
+
+TEST_CASE("A vertical DIMLINEAR with no vertical span stays degenerate at any coordinate size", "[dimension][issue1700]") {
+  CadAnnotation d;
+  d.kind = CadAnnotation::Kind::DimLinear;
+  d.dimLinearRotationRad = 1.57079632679489661923;
+  d.dimExt1X = 0.0;
+  d.dimExt2X = 1000000000.0;  // the same Y: nothing to measure vertically
+  float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+  double meas = 0.0;
+  CHECK_FALSE(CadDimLinearGeometry(d, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
+  d.dimExt2Y = 3.0;  // a real vertical span measures exactly
+  REQUIRE(CadDimLinearGeometry(d, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
+  CHECK(meas == 3.0);
+}
