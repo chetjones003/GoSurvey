@@ -6387,7 +6387,7 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   linear.dimExt1X = 0.f;   linear.dimExt1Y = 0.f;
   linear.dimExt2X = 40.f;  linear.dimExt2Y = 7.f;
   linear.dimSignedOffset = 8.f;
-  linear.dimLinearVertical = false;
+  linear.dimLinearRotationRad = 0.0;
   linear.insZ = 2.f;
   st.drawing.cadAnnotations.push_back(linear);
   st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
@@ -6397,9 +6397,19 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   vlinear.dimExt1X = 0.f;   vlinear.dimExt1Y = 0.f;
   vlinear.dimExt2X = 3.f;   vlinear.dimExt2Y = 25.f;
   vlinear.dimSignedOffset = 6.f;
-  vlinear.dimLinearVertical = true;
+  vlinear.dimLinearRotationRad = 1.57079632679489661923;
   vlinear.insZ = 0.f;
   st.drawing.cadAnnotations.push_back(vlinear);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+
+  // A rotated linear dimension (AutoCAD group 50 = 30 degrees, issue #1700).
+  CadAnnotation rlinear{};
+  rlinear.kind = CadAnnotation::Kind::DimLinear;
+  rlinear.dimExt1X = 50.f;  rlinear.dimExt1Y = 0.f;
+  rlinear.dimExt2X = 60.f;  rlinear.dimExt2Y = 4.f;
+  rlinear.dimSignedOffset = 3.f;
+  rlinear.dimLinearRotationRad = 0.52359877559829887;
+  st.drawing.cadAnnotations.push_back(rlinear);
   st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
 
   CadAnnotation angular{};
@@ -6462,11 +6472,19 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   for (const CadAnnotation& a : in.drawing.cadAnnotations)
     if (CadAnnotationIsDimension(a))
       dims.push_back(&a);
-  REQUIRE(dims.size() == 4);
+  REQUIRE(dims.size() == 5);
 
-  auto findKind = [&](CadAnnotation::Kind k, bool vertical) -> const CadAnnotation* {
+  auto findLinear = [&](double rotation) -> const CadAnnotation* {
     for (const CadAnnotation* a : dims)
-      if (a->kind == k && (k != CadAnnotation::Kind::DimLinear || a->dimLinearVertical == vertical))
+      if (a->kind == CadAnnotation::Kind::DimLinear && std::fabs(a->dimLinearRotationRad - rotation) < 1e-6)
+        return a;
+    return nullptr;
+  };
+  auto findKind = [&](CadAnnotation::Kind k, bool vertical) -> const CadAnnotation* {
+    if (k == CadAnnotation::Kind::DimLinear)
+      return findLinear(vertical ? 1.57079632679489661923 : 0.0);
+    for (const CadAnnotation* a : dims)
+      if (a->kind == k)
         return a;
     return nullptr;
   };
@@ -6484,12 +6502,17 @@ TEST_CASE("DWG round-trips Aligned, Linear and Angular dimensions (REQ-366, issu
   REQUIRE(bl != nullptr);
   CHECK(bl->dimExt1X + in.drawing.worldDocumentOriginX == Catch::Approx(0.0).margin(0.02));
   CHECK(bl->dimExt2X + in.drawing.worldDocumentOriginX == Catch::Approx(40.0).margin(0.02));
-  CHECK_FALSE(bl->dimLinearVertical);
+  CHECK(bl->dimLinearRotationRad == Catch::Approx(0.0).margin(1e-9));
 
   const CadAnnotation* bv = findKind(CadAnnotation::Kind::DimLinear, true);
   REQUIRE(bv != nullptr);
-  CHECK(bv->dimLinearVertical);
+  CHECK(bv->dimSignedOffset == Catch::Approx(6.0).margin(0.02));
   CHECK(bv->dimExt2Y + in.drawing.worldDocumentOriginY == Catch::Approx(25.0).margin(0.02));
+
+  const CadAnnotation* br = findLinear(0.52359877559829887);  // group 50 kept exactly
+  REQUIRE(br != nullptr);
+  CHECK(br->dimSignedOffset == Catch::Approx(3.0).margin(0.02));
+  CHECK(br->dimExt2X + in.drawing.worldDocumentOriginX == Catch::Approx(60.0).margin(0.02));
 
   const CadAnnotation* bg = findKind(CadAnnotation::Kind::DimAngular, false);
   REQUIRE(bg != nullptr);
@@ -8990,7 +9013,7 @@ TEST_CASE("DWG writes and reads a sheet dimension natively (REQ-113, issue #1010
   lin.insX = 6.f;
   lin.insY = 4.f;
   lin.dimSignedOffset = 2.f;
-  lin.dimLinearVertical = false;
+  lin.dimLinearRotationRad = 0.0;
   lin.text = "8.00";
   lin.plottedHeightInches = 0.125f;
   sheet.paperTexts.push_back(lin);

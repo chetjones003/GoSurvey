@@ -114,7 +114,7 @@ bool CadDimAlignedBuildDraft(const AppCommandState& st, float cursorWx, float cu
 
 void CadDimLinearUpdateDraftOrientation(AppCommandState& st, float cursorWx, float cursorWy) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
-  if (!ds || !ds->linear || ds->phase != stepengine::DimPhase::WaitDimLinePt)
+  if (!ds || !ds->linear || ds->phase != stepengine::DimPhase::WaitDimLinePt || ds->linearRotated)
     return;
   const float cmx = 0.5f * (ds->e1x + ds->e2x);
   const float cmy = 0.5f * (ds->e1y + ds->e2y);
@@ -166,24 +166,17 @@ bool CadDimLinearBuildDraft(AppCommandState& st, float cursorWx, float cursorWy,
   const double x1 = ds->e1x, y1 = ds->e1y, x2 = ds->e2x, y2 = ds->e2y;
   const double cmx = 0.5 * (x1 + x2);
   const double cmy = 0.5 * (y1 + y2);
-  const bool vert = ds->linearDraftVertical;
-  const double meas = vert ? std::fabs(y2 - y1) : std::fabs(x2 - x1);
+  const double ang = ds->linearAngleRad();
+  double ux = 1.0, uy = 0.0;
+  CadDimLinearAxis(ang, &ux, &uy);  // exact at H and V
+  const double meas = std::fabs((x2 - x1) * ux + (y2 - y1) * uy);
   if (meas < 1.e-8)
     return false;
-  double dmx = cmx;
-  double dmy = cmy;
-  float n0x = 0.f;
-  float n0y = 1.f;
-  double dOff = 0.0;
-  if (!vert) {
-    dmy = cursorWy;
-    dOff = dmy - cmy;
-  } else {
-    dmx = cursorWx;
-    dOff = dmx - cmx;
-    n0x = 1.f;
-    n0y = 0.f;
-  }
+  const float n0x = static_cast<float>(-uy);
+  const float n0y = static_cast<float>(ux);
+  const double dOff = (cursorWx - cmx) * n0x + (cursorWy - cmy) * n0y;
+  const double dmx = cmx + n0x * dOff;
+  const double dmy = cmy + n0y * dOff;
   CadAnnotation d{};
   d.kind = CadAnnotation::Kind::DimLinear;
   d.dimensionStyleName = st.drawing.activeDimensionStyle.name;
@@ -193,18 +186,11 @@ bool CadDimLinearBuildDraft(AppCommandState& st, float cursorWx, float cursorWy,
   d.dimExt2X = x2;
   d.dimExt2Y = y2;
   d.dimSignedOffset = dOff;
-  d.dimLinearVertical = vert;
+  d.dimLinearRotationRad = ang;
   d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.e-6f);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
   d.text = DimensionStyles::FormatLinearDim(static_cast<double>(meas), st.drawing.activeDimensionStyle);
-  float tx = 0.f, ty = 0.f;
-  if (!vert) {
-    tx = (x2 >= x1) ? 1.f : -1.f;
-    ty = 0.f;
-  } else {
-    tx = 0.f;
-    ty = (y2 >= y1) ? 1.f : -1.f;
-  }
+  float tx = static_cast<float>(ux), ty = static_cast<float>(uy);
   d.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
   const float hWorld = CadAnnotationHeightWorld(d, st.drawing.modelUnitsPerPlottedInch);
   CadDimAlignedPlaceTextBeyondDimLine(cmx, cmy, dmx, dmy, n0x, n0y, hWorld, &d.insX, &d.insY);
