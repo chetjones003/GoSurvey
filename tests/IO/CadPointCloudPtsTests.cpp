@@ -16,6 +16,16 @@
 #include <vector>
 
 #include "io/src/CadPointCloudPts.hpp"
+#include "CadCommands.hpp"
+#include "CadSnap.hpp"
+#include "GoSurvey/IO/PointCloudCacheImport.hpp"
+#include "GoSurvey/PointCloud/CacheStorage.hpp"
+#include <GoSurvey/Document/EntityRef.hpp>
+
+// The one transform path every modify command commits through (modify/CadModifyInternal.hpp).
+void TransformSelection(AppCommandState& st, const GoSurvey::Document::SimilarityTransform& xf,
+                        GoSurvey::Document::EntityOp op, const char* commandName, bool duplicate,
+                        std::vector<std::string>& log);
 
 using Catch::Approx;
 
@@ -287,4 +297,62 @@ TEST_CASE("QuickPointCountEstimate: reads the header without validating the body
 
   CHECK(pointcloud_pts::QuickPointCountEstimate("Z:\\path\\that\\does\\not\\exist.pts") == 0);
   CHECK(pointcloud_pts::QuickPointCountEstimate("") == 0);
+}
+
+TEST_CASE("Object snap finds a moved point cloud's real scan points where the cloud now is (issue #1700)",
+          "[pointcloud][pts][snap][issue1700]") {
+  const auto src = TempPtsPath("gosurvey_test_pts_placed.pts");
+  const auto cache = TempPtsPath("gosurvey_test_pts_placed.pts.gscloud");
+  // Cache coordinates: one point near the origin and one far away.
+  const std::vector<double> xyz = {4.0, 3.0, 2.0, 40.0, 30.0, 20.0};
+  REQUIRE(pointcloud_pts::WritePtsFile(src.string(), xyz, {}, {}).ok);
+  std::vector<std::string> log;
+  std::string err;
+  REQUIRE(pointcloudcache_io::BuildFromPts(src.string(), cache.string(), log, &err));
+  const pointcloudcache::OpenResult opened = pointcloudcache::Open(cache.string());
+  REQUIRE(opened.ok);
+
+  AppCommandState st;
+  auto pc = std::make_shared<CadPointCloud>();
+  pc->sourcePath = src.string();
+  pc->cloudCachePath = cache.string();
+  pc->octree = opened.cache.octree;
+  pc->totalPointCount = opened.cache.totalPointCount;
+  pc->pointsXyz = {100.0, 100.0, 0.0};  // a preview far from both, so only the cache can answer
+  st.drawing.cadPointClouds.push_back(pc);
+  st.drawing.cadPointCloudAttrs.push_back(EntityAttributes{});
+  st.selection = {{SelectedEntity::Type::PointCloud, 0}};
+  st.objectSnapEnabled = true;
+  st.objectSnapPointCloud = true;
+
+  // ROTATE 90 about 0,0, then SCALE 2: the cache point (4,3,2) is now at (-6,8,4).
+  namespace gd = GoSurvey::Document;
+  TransformSelection(st, gd::SimilarityTransform::RotationZ(0.0, 0.0, 3.14159265358979323846 / 2.0),
+                     gd::EntityOp::RotatePlan, "ROTATE", false, log);
+  st.selection = {{SelectedEntity::Type::PointCloud, 0}};
+  TransformSelection(st, gd::SimilarityTransform::UniformScale({0.0, 0.0, 0.0}, 2.0), gd::EntityOp::Scale, "SCALE",
+                     false, log);
+  REQUIRE_FALSE(st.drawing.cadPointClouds[0]->placement.isIdentity());
+
+  const CadSnap::Kind only = CadSnap::Kind::PointCloud;
+  SECTION("in plan") {
+    const CadSnap::Hit hit = CadSnap::FindBest(-6.05, 8.05, st, true, 0.25f, {}, nullptr, &only);
+    REQUIRE(hit.valid);
+    CHECK(hit.x == Approx(-6.0).margin(1e-6));
+    CHECK(hit.y == Approx(8.0).margin(1e-6));
+    CHECK(hit.z == Approx(4.0).margin(1e-6));
+    // Where the point was before the move, there is nothing.
+    CHECK_FALSE(CadSnap::FindBest(4.0, 3.0, st, true, 0.25f, {}, nullptr, &only).valid);
+  }
+  SECTION("along a 3D pick ray") {
+    const ray3d::Ray ray{{-6.0, 8.0 - 10.0, 4.0 + 10.0}, ray3d::Normalize({0.0, 1.0, -1.0})};
+    const CadSnap::Hit hit = CadSnap::FindBest(-6.0, 8.0, st, true, 0.25f, {}, &ray, &only);
+    REQUIRE(hit.valid);
+    CHECK(hit.x == Approx(-6.0).margin(1e-6));
+    CHECK(hit.y == Approx(8.0).margin(1e-6));
+    CHECK(hit.z == Approx(4.0).margin(1e-6));
+  }
+  st.pointCloudOpenCaches.clear();  // release the cache file before removing it
+  RemoveWithRetry(src);
+  RemoveWithRetry(cache);
 }
