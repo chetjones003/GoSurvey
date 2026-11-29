@@ -102,8 +102,11 @@ TEST_CASE("SupportsEntityTransform declares what each kind can represent", "[doc
   dim.kind = CadAnnotation::Kind::DimLinear;
   CHECK(doc::SupportsAnnotationTransform(text, tilted));
   CHECK(doc::SupportsAnnotationTransform(mtext, tilted));
-  CHECK_FALSE(doc::SupportsAnnotationTransform(dim, tilted));
-  CHECK(doc::SupportsAnnotationTransform(dim, planar));
+  CHECK(doc::SupportsAnnotationTransform(dim, tilted));  // linear and aligned lie in their own plane (#1700)
+  CadAnnotation angular;
+  angular.kind = CadAnnotation::Kind::DimAngular;
+  CHECK_FALSE(doc::SupportsAnnotationTransform(angular, tilted));
+  CHECK(doc::SupportsAnnotationTransform(angular, planar));
   CHECK(doc::SupportsEntityTransform(EntityKind::PositionMarker, move));
   CHECK_FALSE(doc::SupportsEntityTransform(EntityKind::PositionMarker, planar));
   for (EntityKind k : {EntityKind::FeatureLine, EntityKind::Surface, EntityKind::PointCloud})
@@ -560,6 +563,51 @@ TEST_CASE("Dimensions follow AutoCAD under ROTATE, SCALE and MIRROR", "[document
     CHECK(a.dimSignedOffset == Catch::Approx(2.0));
     CheckVecNear({a.insX, a.insY, 0.0}, {14.0, -18.0, 0.0});
     CheckAngleNear(a.rotationRad, kHalfPi);
+  }
+
+  SECTION("AutoCAD 2025: DIMLINEAR ROTATE3D Y 90 stands it in the plane x = 0 (issue #1700)") {
+    // Oracle dimlinear-rot3d: groups 13 (0,12,-16) and 14 (0,12,-20), dimension-line point 10
+    // (0,14,-20), normal 210 (1,0,0) and angle 50 = 4.71239 in that plane.
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    REQUIRE(CadAnnotationTilted(a));
+    CheckVecNear({a.nx, a.ny, a.nz}, {1.0, 0.0, 0.0}, 1e-6);
+    CheckVecNear(CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y), {0.0, 12.0, -16.0}, 1e-4);
+    CheckVecNear(CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y), {0.0, 12.0, -20.0}, 1e-4);
+    CheckAngleNear(a.dimLinearRotationRad, 4.71239, 1e-4);
+    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
+    double meas = 0.0;
+    REQUIRE(CadDimLinearGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
+    CHECK(meas == Catch::Approx(4.0));
+    // The dimension line's ends stand at (0,14,-16) and (0,14,-20): AutoCAD's point 10 is one of them.
+    const ray3d::Vec3 l1 = CadAnnotationPlaneToLocal(a, sx1, sy1), l2 = CadAnnotationPlaneToLocal(a, sx2, sy2);
+    CHECK(l1.x == Catch::Approx(0.0).margin(1e-4));
+    CHECK(l1.y == Catch::Approx(14.0).margin(1e-4));
+    CHECK(l2.y == Catch::Approx(14.0).margin(1e-4));
+    CHECK(std::min(l1.z, l2.z) == Catch::Approx(-20.0).margin(1e-4));
+    const doc::EntityBounds3d b = doc::EntityBounds(store, ref, {});
+    CHECK(b.min.z <= -20.0 + 1e-4);
+    CHECK(b.max.z >= -16.0 - 1e-4);
+    // Turned back, it is in plan again, exactly.
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, -kHalfPi)));
+    const CadAnnotation& back = store.cadAnnotations[0];
+    CHECK_FALSE(CadAnnotationTilted(back));
+    CheckVecNear({back.dimExt1X, back.dimExt1Y, 0.0}, {16.0, 12.0, 0.0}, 1e-4);
+    CHECK(back.dimSignedOffset == Catch::Approx(2.0).margin(1e-4));
+  }
+
+  SECTION("A dimension laid flat lands where it shows from above (issue #1700)") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kHalfPi / 3.0)));
+    CadAnnotation flat = store.cadAnnotations[0];
+    const ray3d::Vec3 e1 = CadAnnotationPlaneToLocal(flat, flat.dimExt1X, flat.dimExt1Y);
+    flat.text = "4.00";
+    CadAnnotationFlattenToPlan(flat);
+    CHECK_FALSE(CadAnnotationTilted(flat));
+    CHECK(flat.dimExt1X == Catch::Approx(e1.x).margin(1e-4));
+    CHECK(flat.dimExt1Y == Catch::Approx(e1.y).margin(1e-4));
+    CHECK(flat.dimLinearRotationRad == 0.0);           // exact at a cardinal angle
+    CHECK(flat.dimensionTextOverride == "4.00");       // it still reads its true length
+    CheckAngleNear(flat.rotationRad, 0.0, 1e-6);       // its label reads along the line it shows
   }
 
   SECTION("AutoCAD 2025: DIMLINEAR MIRROR moves the text with the dimension, line at 180 degrees") {

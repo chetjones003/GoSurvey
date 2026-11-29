@@ -891,19 +891,31 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         CadDimWorldStrokes strokes;
         if (!CadDimBuildWorldStrokes(ann, dsp, &strokes))
           continue;
+        // A viewport plots the plan: a tilted dimension's strokes (issue #1700) where they show from above.
+        const auto plan = [&](float x, float y, float* px, float* py) {
+          const ray3d::Vec3 q = CadAnnotationPlaneToLocal(ann, x, y);
+          m2p(q.x + oX, q.y + oY, px, py);
+        };
         for (const CadDimWorldSeg& seg : strokes.segs) {
           float p0x = 0.f, p0y = 0.f, p1x = 0.f, p1y = 0.f;
-          m2p(static_cast<double>(seg.x0) + oX, static_cast<double>(seg.y0) + oY, &p0x, &p0y);
-          m2p(static_cast<double>(seg.x1) + oX, static_cast<double>(seg.y1) + oY, &p1x, &p1y);
+          plan(seg.x0, seg.y0, &p0x, &p0y);
+          plan(seg.x1, seg.y1, &p1x, &p1y);
           addChain({{p0x, p0y}, {p1x, p1y}}, false, &vpRect);
         }
         float lpx = 0.f, lpy = 0.f;
-        m2p(static_cast<double>(strokes.labelX) + oX, static_cast<double>(strokes.labelY) + oY, &lpx, &lpy);
+        plan(strokes.labelX, strokes.labelY, &lpx, &lpy);
         if (lpx >= vx0 && lpx <= vx1 && lpy >= vy0 && lpy <= vy1 && !ann.text.empty()) {
           VpDimLabel lab;
           lab.px = lpx;
           lab.py = lpy;
           lab.rot = strokes.labelRotRad;
+          if (CadAnnotationTilted(ann)) {  // the direction the label shows from above (issue #1700)
+            const ray3d::Vec3 l0 = CadAnnotationPlaneToLocal(ann, strokes.labelX, strokes.labelY);
+            const ray3d::Vec3 l1 = CadAnnotationPlaneToLocal(ann, strokes.labelX + std::cos(strokes.labelRotRad),
+                                                             strokes.labelY + std::sin(strokes.labelRotRad));
+            if (std::hypot(l1.x - l0.x, l1.y - l0.y) > 1e-9)
+              lab.rot = static_cast<float>(std::atan2(l1.y - l0.y, l1.x - l0.x));
+          }
           const float vpScale = vp.safeScale();  // model units per paper inch
           const float dimTextWorld = CadDimTextHeightWorld(ann, &dimensionStyle, dsp.modelUnitsPerPlottedInch);
           lab.Hin = (std::max)(0.01f, vpScale > 0.f ? dimTextWorld / vpScale : ann.plottedHeightInches);

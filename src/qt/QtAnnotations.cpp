@@ -959,19 +959,23 @@ void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, flo
       parameters.style = &dimStyle;
       CadDimWorldStrokes strokes;
       if (!CadDimBuildWorldStrokes(annotation, parameters, &strokes)) continue;
+      // Stroke points are in the dimension's plane: at insZ in plan, in its own plane when tilted.
+      const auto dimProject = [&](float px, float py) {
+        const ray3d::Vec3 q = CadAnnotationPlaneToLocal(annotation, px, py);
+        return project(q.x, q.y, q.z);
+      };
       for (const auto& segment : strokes.segs) {
         const bool extension = segment.kind == CadDimWorldSeg::Kind::Extension;
         painter.setPen(AnnotationStylePen(extension ? dimStyle.extLineColor :
             segment.kind == CadDimWorldSeg::Kind::Arrow ? dimStyle.arrowColor : dimStyle.dimLineColor,
             extension ? dimStyle.extLineType : dimStyle.dimLineType,
             StyleProperty(dimStyle.props, extension ? "extLineWeight" : "dimLineWeight"), layer, color, selected));
-        painter.drawLine(project(segment.x0, segment.y0, annotation.insZ), project(segment.x1, segment.y1, annotation.insZ));
+        painter.drawLine(dimProject(segment.x0, segment.y0), dimProject(segment.x1, segment.y1));
       }
       painter.setPen(AnnotationStylePen(dimStyle.arrowColor, "Continuous", "", layer, color, selected));
       painter.setBrush(painter.pen().color());
       for (const auto& arrow : strokes.arrows) painter.drawPolygon(QPolygonF{
-          project(arrow.x0, arrow.y0, annotation.insZ), project(arrow.x1, arrow.y1, annotation.insZ),
-          project(arrow.x2, arrow.y2, annotation.insZ)});
+          dimProject(arrow.x0, arrow.y0), dimProject(arrow.x1, arrow.y1), dimProject(arrow.x2, arrow.y2)});
       painter.setBrush(Qt::NoBrush);
       painter.setPen(textColor);
       x = strokes.labelX; y = strokes.labelY; rotation = strokes.labelRotRad;

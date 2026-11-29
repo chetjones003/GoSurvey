@@ -729,7 +729,13 @@ std::vector<KindRow> BuildTable() {
         out.scalars[1] = kHalfPi;
         return out;
       }),
-      Refused(),
+      // ROTATE3D stands it in the plane x = 3 (normal (1,0,0), issue #1700). In that plane's own
+      // coordinates (world y, z) the turn is the plan ROTATE -90 above, so the stored values match it.
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapRotPlan);
+        out.scalars[1] = kHalfPi;
+        return out;
+      }),
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[0] = p.scalars[0] * kScaleFactor;
@@ -793,7 +799,14 @@ std::vector<KindRow> BuildTable() {
         out.scalars[2] = kHalfPi;
         return out;
       }),
-      Refused(),
+      // ROTATE3D stands it in the plane x = 3 (normal (1,0,0), AutoCAD oracle dimlinear-rot3d: angle
+      // 4.71239 in that plane, issue #1700). In the plane's coordinates the turn is the plan ROTATE -90.
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapRotPlan);
+        out.scalars[1] = 3.0 * kHalfPi;
+        out.scalars[2] = kHalfPi;
+        return out;
+      }),
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[0] = p.scalars[0] * kScaleFactor;

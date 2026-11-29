@@ -118,19 +118,24 @@ static void CommitPasteIntoModel(AppCommandState& st, double dx, double dy) {
     // The paste offset in the text's own plane coordinates (the offset itself in plan; issue #1700).
     float pdx = 0.f, pdy = 0.f, pdz = 0.f;
     CadAnnotationPlaneDelta(a, static_cast<float>(dx), static_cast<float>(dy), 0.f, &pdx, &pdy, &pdz);
-    a.insX += pdx;
-    a.insY += pdy;
-    a.insZ += pdz;
-    if (a.kind == CadAnnotation::Kind::Mtext) {
-      a.boxMinX += pdx; a.boxMinY += pdy;
-      a.boxMaxX += pdx; a.boxMaxY += pdy;
-    } else if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear) {
-      a.dimExt1X += dx; a.dimExt1Y += dy;
-      a.dimExt2X += dx; a.dimExt2Y += dy;
-    } else if (a.kind == CadAnnotation::Kind::DimAngular) {
-      a.dimAngVertexX += dx; a.dimAngVertexY += dy;
-      a.dimExt1X += dx; a.dimExt1Y += dy;
-      a.dimExt2X += dx; a.dimExt2Y += dy;
+    if (CadAnnotationTilted(a)) {
+      // The paste offset in its own plane, for its insertion, box and a dimension's points alike.
+      CadAnnotationShiftInPlane(a, pdx, pdy, pdz);
+    } else {
+      a.insX += pdx;
+      a.insY += pdy;
+      a.insZ += pdz;
+      if (a.kind == CadAnnotation::Kind::Mtext) {
+        a.boxMinX += pdx; a.boxMinY += pdy;
+        a.boxMaxX += pdx; a.boxMaxY += pdy;
+      } else if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear) {
+        a.dimExt1X += dx; a.dimExt1Y += dy;
+        a.dimExt2X += dx; a.dimExt2Y += dy;
+      } else if (a.kind == CadAnnotation::Kind::DimAngular) {
+        a.dimAngVertexX += dx; a.dimAngVertexY += dy;
+        a.dimExt1X += dx; a.dimExt1Y += dy;
+        a.dimExt2X += dx; a.dimExt2Y += dy;
+      }
     }
     // Cross-space height (paper→model): paper text height is in paper inches, which transfer 1:1 to model units;
     // model text stores plotted-inches (× modelUnitsPerPlottedInch = model units), so divide by the factor.

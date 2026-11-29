@@ -392,5 +392,13 @@ above.
   but reports the corner at (12,16,0), not the rotated (0,12,-16), which looks like a quirk; GoSurvey
   does not copy it. DWG and DXF have no TABLE writer here: the grid (DWG) and cell text (both) go out
   in the table's plane. A tilted table's cells are edited in plan; CONVERT refuses it; a sheet lays it flat.
-- **Not yet:** frame grips on a tilted MTEXT; tilted text inside a block definition or a block insert
-  read from a file keeps the plan reading; dimensions in a tilted plane.
+- **Linear and aligned dimensions** keep their plane as TEXT does: `CadAnnotationTilted` covers them,
+  and their extension points, label and offset are in the plane's coordinates (`TransformAnnotation`
+  runs the plan rules there). AutoCAD 2025 ROTATE3D Y 90 of DIMLINEAR (16,12)-(20,12): groups 13
+  (0,12,-16), 14 (0,12,-20), 10 (0,14,-20), 210 (1,0,0), 50 = 4.71239. DWG writes 13/14/10 as world
+  points and 11 (text) in the OCS with 210, and reads them back at the top level of model space; DXF
+  writes the strokes in 3D and the label in the OCS. A flattened dimension lands where its points show
+  from above, its offset re-measured. Grips are off for a tilted dimension.
+- **Not yet:** frame grips on a tilted MTEXT and grips on a tilted dimension; tilted text inside a
+  block definition or a block insert read from a file keeps the plan reading; angular dimensions in a
+  tilted plane.
