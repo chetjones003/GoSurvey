@@ -664,19 +664,19 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
   }
 
   // PDF underlays: hit if the rotated bounding box intersects/is-contained-by the selection rect.
-  constexpr float kPdfPi = 3.14159265f;
   for (int pi = 0; pi < static_cast<int>(st.drawing.pdfAttachments.size()); ++pi) {
     const PdfAttachment& patt = st.drawing.pdfAttachments[static_cast<size_t>(pi)];
     if (patt.pageWidthPts <= 0.f || patt.pageHeightPts <= 0.f)
       continue;
-    const float W    = patt.pageWidthPts  * patt.scale;
-    const float H    = patt.pageHeightPts * patt.scale;
-    const float cosR = std::cos(patt.rotationDeg * kPdfPi / 180.f);
-    const float sinR = std::sin(patt.rotationDeg * kPdfPi / 180.f);
-    float cx[4] = {patt.insertX, patt.insertX + W * cosR, patt.insertX + W * cosR - H * sinR,
-                   patt.insertX - H * sinR};
-    float cy[4] = {patt.insertY, patt.insertY + W * sinR, patt.insertY + W * sinR + H * cosR,
-                   patt.insertY + H * cosR};
+    float cx[4], cy[4];
+    const double pgx[4] = {0.0, patt.pageWidthPts, patt.pageWidthPts, 0.0};
+    const double pgy[4] = {0.0, 0.0, patt.pageHeightPts, patt.pageHeightPts};
+    for (int k = 0; k < 4; ++k) {
+      double wx = 0.0, wy = 0.0;
+      PdfPageToWorld(patt, pgx[k], pgy[k], &wx, &wy);
+      cx[k] = static_cast<float>(wx);
+      cy[k] = static_cast<float>(wy);
+    }
     float pmnX = cx[0], pmxX = cx[0], pmnY = cy[0], pmxY = cy[0];
     for (int k = 1; k < 4; ++k) {
       pmnX = std::min(pmnX, cx[k]); pmxX = std::max(pmxX, cx[k]);
@@ -1627,20 +1627,13 @@ int PickFilledRegionAt(const AppCommandState& st, double wxIn, double wyIn, cons
 
 
 static int PickPdfUnderlayAt(const AppCommandState& st, double localX, double localY) {
-  constexpr float kPdfPi = 3.14159265f;
   for (int pi = static_cast<int>(st.drawing.pdfAttachments.size()) - 1; pi >= 0; --pi) {
     const PdfAttachment& att = st.drawing.pdfAttachments[static_cast<std::size_t>(pi)];
     if (att.pageWidthPts <= 0.f || att.pageHeightPts <= 0.f)
       continue;
-    const float W = att.pageWidthPts * att.scale;
-    const float H = att.pageHeightPts * att.scale;
-    const float cosR = std::cos(att.rotationDeg * kPdfPi / 180.f);
-    const float sinR = std::sin(att.rotationDeg * kPdfPi / 180.f);
-    const float dx = static_cast<float>(localX) - att.insertX;
-    const float dy = static_cast<float>(localY) - att.insertY;
-    const float px = dx * cosR + dy * sinR;
-    const float py = -dx * sinR + dy * cosR;
-    if (px >= 0.f && py >= 0.f && px <= W && py <= H)
+    double px = 0.0, py = 0.0;
+    PdfWorldToPage(att, localX, localY, &px, &py);
+    if (px >= 0.0 && py >= 0.0 && px <= att.pageWidthPts && py <= att.pageHeightPts)
       return pi;
   }
   return -1;

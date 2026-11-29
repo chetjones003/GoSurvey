@@ -11,7 +11,7 @@
 
 inline nlohmann::json PdfPlacementToJson(const PdfAttachment& a, double originX, double originY) {
   return {{"page", a.pageIndex}, {"x", originX + a.insertX}, {"y", originY + a.insertY},
-          {"scale", a.scale}, {"rotationDeg", a.rotationDeg}, {"dpi", a.rasterDpi},
+          {"scale", a.scale}, {"rotationDeg", a.rotationDeg}, {"mirrored", a.mirrored}, {"dpi", a.rasterDpi},
           {"pageWidthPts", a.pageWidthPts}, {"pageHeightPts", a.pageHeightPts},
           {"snapEnabled", a.snapEnabled}, {"snapLines", a.snapLines},
           {"snapCircles", a.snapCircles}, {"snapText", a.snapText},
@@ -43,6 +43,7 @@ inline std::optional<PdfAttachment> PdfPlacementFromJson(const nlohmann::json& j
     a.insertY = static_cast<float>(y);
     a.scale = j.value("scale", a.scale);
     a.rotationDeg = j.value("rotationDeg", a.rotationDeg);
+    a.mirrored = j.value("mirrored", a.mirrored);
     a.rasterDpi = j.value("dpi", a.rasterDpi);
     a.pageWidthPts = j.value("pageWidthPts", a.pageWidthPts);
     a.pageHeightPts = j.value("pageHeightPts", a.pageHeightPts);

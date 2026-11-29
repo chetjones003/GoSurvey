@@ -279,3 +279,16 @@ above.
   - The `.gs` file stores it as `dimLinearRotation`. An older file's vertical flag loads as 90
     degrees, with its offset converted.
 - **Extension lines** now run past the dimension line from each measured point's own side.
+
+## Amendment (2026-11-29): PDF underlay MIRROR (issue #1700 parity gap)
+
+- **AutoCAD 2025 mirrors a PDF underlay.** The oracle builds the `PDFUNDERLAY` with `entmake`,
+  because the console stops at `-PDFATTACH`. MIRROR makes a copy that does three things:
+  - it reflects the insertion point;
+  - it negates the X scale (group 41 = -1);
+  - it sets the rotation to `2*phi - theta + 180` for a mirror line at angle `phi`. Across Y the
+    rotation is 0, across X it is 180, across `y = x` it is 270, and a 30-degree underlay across Y
+    becomes 330.
+- **GoSurvey stores that as `PdfAttachment::mirrored`.** `PdfPageToWorld` and `PdfWorldToPage` are
+  the one placement mapping, and draw, pick, snap, box select, vectorize and the centroid all use
+  it. The `.gs` placement JSON saves the flag. Rotations stay in AutoCAD's [0, 360).
