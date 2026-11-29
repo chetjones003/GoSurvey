@@ -226,6 +226,8 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
       HelmertPt(a, b, tx, ty, &ann.dimExt1X, &ann.dimExt1Y);
       HelmertPt(a, b, tx, ty, &ann.dimExt2X, &ann.dimExt2Y);
       ann.dimSignedOffset *= sc;
+      if (ann.kind == CadAnnotation::Kind::DimLinear)  // its dimension line turns with the drawing
+        ann.dimLinearRotationRad = CadDimLinearNormalizedAngle(ann.dimLinearRotationRad + std::atan2(b, a));
       float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, ttx = 0.f, tty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
       if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &ttx, &tty, &nx, &ny, &ml))
         ann.rotationRad = CadDimReadableTextRotation(std::atan2(tty, ttx));

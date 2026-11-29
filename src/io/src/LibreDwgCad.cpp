@@ -2170,17 +2170,27 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       a.dimSignedOffset = (dpx - cmx) * n0x + (dpy - cmy) * n0y;
     } else {
       a.kind = CadAnnotation::Kind::DimLinear;
-      // AutoCAD rotated-linear convention: ~pi/2 (mod pi) = vertical dim line (matches the save
-      // side's `an.dimLinearVertical ? kPi*0.5 : 0.0`).
-      const double rotMod = std::fmod(std::fabs(dimRotation), kPi);
-      a.dimLinearVertical = rotMod > (kPi * 0.25) && rotMod < (kPi * 0.75);
+      // AutoCAD's rotated linear dimension: the dimension line's angle (group 50), turned through
+      // the insert it sits in (rotation and mirror), as its points are.
+      if (!std::isfinite(dimRotation))
+        return false;  // a corrupt angle: the *D block is exploded instead
+      double ox = 0, oy = 0, ux = 0, uy = 0;
+      xf.apply(0.0, 0.0, &ox, &oy);
+      xf.apply(std::cos(dimRotation), std::sin(dimRotation), &ux, &uy);
+      a.dimLinearRotationRad = CadDimLinearNormalizedAngle(std::atan2(uy - oy, ux - ox));
       double dpx = 0, dpy = 0;
       if (centerOrDefPt != nullptr)
         xf.apply(centerOrDefPt->x, centerOrDefPt->y, &dpx, &dpy);
       dpx -= st.drawing.worldDocumentOriginX;
       dpy -= st.drawing.worldDocumentOriginY;
       const double cmx = 0.5 * (a.dimExt1X + a.dimExt2X), cmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
-      a.dimSignedOffset = a.dimLinearVertical ? (dpx - cmx) : (dpy - cmy);
+      double lux = 1.0, luy = 0.0;
+      CadDimLinearAxis(a.dimLinearRotationRad, &lux, &luy);
+      a.dimSignedOffset = (dpx - cmx) * -luy + (dpy - cmy) * lux;
+      float gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0;
+      double gmeas = 0.0;
+      if (!CadDimLinearGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
+        return false;  // no measurable span along the stored angle
     }
   } else if (ty == DWG_TYPE_DIMENSION_ANG3PT) {
     if (centerOrDefPt == nullptr || xline1 == nullptr || xline2 == nullptr)
@@ -6960,9 +6970,8 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
       world(an.dimExt1X, an.dimExt1Y, an.insZ, &p1);
       world(an.dimExt2X, an.dimExt2Y, an.insZ, &p2);
       world(sx1, sy1, an.insZ, &pd);
-      // AutoCAD's rotated-linear convention: 0 = horizontal dim line, pi/2 = vertical — matches
-      // CadDimLinearGeometry's own dimLinearVertical branch, so OPEN can recover it losslessly.
-      auto* dimL = dwg_add_DIMENSION_LINEAR(hdr, &p1, &p2, &pd, an.dimLinearVertical ? (kPi * 0.5) : 0.0);
+      // AutoCAD's rotated linear dimension: the dimension line's angle, so OPEN recovers it exactly.
+      auto* dimL = dwg_add_DIMENSION_LINEAR(hdr, &p1, &p2, &pd, an.dimLinearRotationRad);
       if (dimL != nullptr) {
         common = reinterpret_cast<Dwg_DIMENSION_common*>(dimL);
         common->text_midpt.x = textMid.x;

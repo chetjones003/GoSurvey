@@ -261,3 +261,21 @@ above.
   - a window must enclose a polyline's bulges, and a spline is selected by its curve, not its control
     points' box.
 - **Paper ERASE keeps its own code**: it is index bookkeeping on the sheet's arrays, not geometry.
+
+## Amendment (2026-11-28): rotated linear dimensions (issue #1700 parity gap)
+
+- **A DIMLINEAR stores its dimension line's angle**, `CadAnnotation::dimLinearRotationRad` (AutoCAD
+  DIMENSION group 50), in place of the horizontal/vertical flag. It measures the extension points'
+  span projected onto that direction. Its offset is measured along the turned normal
+  `(-sin r, cos r)`.
+- **The transforms follow AutoCAD 2025** (`tools/autocad-transform-oracle/`):
+  - ROTATE 30 gives 30 degrees and ROTATE -90 gives 270, with the measurement unchanged.
+  - MIRROR across a vertical line gives 180.
+  - SCALE keeps the angle and scales the measurement.
+  - ALIGN and CONVERT turn the angle too.
+- **DIMLINEAR has AutoCAD's Rotated option** (`R`, "Specify angle of dimension line").
+- **Files:**
+  - DWG keeps the angle both ways, turned through any insert it sits in.
+  - The `.gs` file stores it as `dimLinearRotation`. An older file's vertical flag loads as 90
+    degrees, with its offset converted.
+- **Extension lines** now run past the dimension line from each measured point's own side.

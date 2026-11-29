@@ -277,7 +277,7 @@ TEST_CASE("Dimensions follow AutoCAD under ROTATE, SCALE and MIRROR", "[document
   SECTION("AutoCAD 2025: DIMLINEAR ROTATE -90 measures vertically, ext (12,-16) and (12,-20)") {
     REQUIRE(doc::TransformEntity(store, ref, RotMinus90()));
     const CadAnnotation& a = store.cadAnnotations[0];
-    CHECK(a.dimLinearVertical);
+    CheckAngleNear(a.dimLinearRotationRad, 3.0 * kHalfPi);  // AutoCAD group 50 = 4.71239
     CheckVecNear({a.dimExt1X, a.dimExt1Y, 0.0}, {12.0, -16.0, 0.0});
     CheckVecNear({a.dimExt2X, a.dimExt2Y, 0.0}, {12.0, -20.0, 0.0});
     // AutoCAD's dimension line passes through (14,-20): x = chord x 12 + offset 2.
@@ -286,14 +286,32 @@ TEST_CASE("Dimensions follow AutoCAD under ROTATE, SCALE and MIRROR", "[document
     CheckAngleNear(a.rotationRad, kHalfPi);
   }
 
-  SECTION("AutoCAD 2025: DIMLINEAR MIRROR moves the text with the dimension") {
+  SECTION("AutoCAD 2025: DIMLINEAR MIRROR moves the text with the dimension, line at 180 degrees") {
     REQUIRE(doc::TransformEntity(store, ref, MirrorY()));
     const CadAnnotation& a = store.cadAnnotations[0];
-    CHECK_FALSE(a.dimLinearVertical);
+    CheckAngleNear(a.dimLinearRotationRad, kPi);  // AutoCAD group 50 = 3.14159
     CheckVecNear({a.dimExt1X, a.dimExt1Y, 0.0}, {-16.0, 12.0, 0.0});
     CheckVecNear({a.dimExt2X, a.dimExt2Y, 0.0}, {-20.0, 12.0, 0.0});
     CheckVecNear({a.insX, a.insY, 0.0}, {-18.0, 14.0, 0.0});
-    CHECK(a.dimSignedOffset == Catch::Approx(2.0));
+    // The line stays at y = 14 (AutoCAD group 10 (-20,14)); along the turned normal (0,-1) that is -2.
+    CHECK(a.dimSignedOffset == Catch::Approx(-2.0));
+    CheckAngleNear(a.rotationRad, 0.0);  // the text still reads left to right
+  }
+
+  SECTION("AutoCAD 2025: DIMLINEAR ROTATE 30 becomes a rotated dimension that still measures 4") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationZ(0.0, 0.0, 30.0 * kDeg)));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckAngleNear(a.dimLinearRotationRad, 30.0 * kDeg);  // group 50 = 0.523599
+    CheckVecNear({a.dimExt1X, a.dimExt1Y, 0.0}, {7.85641, 18.3923, 0.0});   // group 13
+    CheckVecNear({a.dimExt2X, a.dimExt2Y, 0.0}, {11.3205, 20.3923, 0.0});   // group 14
+    float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+    double meas = 0.0;
+    REQUIRE(CadDimLinearGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
+    CHECK(meas == Catch::Approx(4.0));                                       // group 42
+    // The dimension line passes through AutoCAD's group 10 point (10.3205, 22.1244).
+    const double cross = (10.3205 - sx1) * (sy2 - sy1) - (22.1244 - sy1) * (sx2 - sx1);
+    CHECK(std::fabs(cross) / std::hypot(sx2 - sx1, sy2 - sy1) < 1e-3);
+    CheckAngleNear(a.rotationRad, 30.0 * kDeg);
   }
 
   SECTION("AutoCAD 2025: DIMLINEAR SCALE 2 doubles every point and the offset") {

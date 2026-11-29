@@ -1168,8 +1168,15 @@ StepDescriptor DimSession::currentStep(const AppCommandState&) const {
     prompt = linear ? "DIMLINEAR: Extension 2 | ESC cancel" : "DIMALIGNED: Extension 2 | ESC cancel";
     break;
   case DimPhase::WaitDimLinePt:
+    if (linear && awaitingRotationAngle) {
+      // AutoCAD DIMLINEAR Rotated: a typed angle, not a point (dynamic input must not build "x,y").
+      StepDynInputSpec angle;
+      angle.pointEntry = false;
+      return StepDescriptor::Point("DIMLINEAR: Specify angle of dimension line | ESC", angle,
+                                   BlankEnterPolicy::Custom);
+    }
     prompt = linear
-                 ? "DIMLINEAR: Line — dominant X vs Y from chord mid; [H] / [V] keys; X,Y | @ from chord mid | ESC"
+                 ? "DIMLINEAR: Line — dominant X vs Y from chord mid; [H] / [V] / [R]otated; X,Y | @ from chord mid | ESC"
                  : "DIMALIGNED: Offset — click | X,Y | @ from chord mid | ESC";
     break;
   }
@@ -1179,8 +1186,28 @@ StepDescriptor DimSession::currentStep(const AppCommandState&) const {
 StepSubmitResult DimSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                     std::vector<std::string>& log) {
   const std::string dimLow = StringUtil::toLowerAsciiCopy(trimmedLine);
+  if (linear && phase == DimPhase::WaitDimLinePt && awaitingRotationAngle) {
+    // AutoCAD DIMLINEAR Rotated: "Specify angle of dimension line".
+    double deg = 0.0, rad = 0.0;
+    if (!ParseAngleToken(trimmedLine, &deg, &rad)) {
+      log.push_back("DIMLINEAR — specify angle of dimension line:");
+      return StepSubmitResult::Handled;
+    }
+    awaitingRotationAngle = false;
+    linearRotated = true;
+    linearRotationRad = CadDimLinearNormalizedAngle(rad);
+    log.push_back("DIMLINEAR — rotated; pick dimension line position.");
+    BumpCadGpuCache(st);
+    return StepSubmitResult::Handled;
+  }
   if (linear && phase == DimPhase::WaitDimLinePt && (dimLow == "h" || dimLow == "v")) {
+    linearRotated = false;
     CadDimLinearApplyHVHotkey(st, dimLow == "v", log);
+    return StepSubmitResult::Handled;
+  }
+  if (linear && phase == DimPhase::WaitDimLinePt && (dimLow == "r" || dimLow == "rotated")) {
+    awaitingRotationAngle = true;
+    log.push_back("DIMLINEAR — specify angle of dimension line:");
     return StepSubmitResult::Handled;
   }
   double px = 0.0, py = 0.0;  // double: a typed extension point is a measured point (issue #1668)
@@ -1196,7 +1223,7 @@ StepSubmitResult DimSession::onText(AppCommandState& st, const std::string& trim
     ay = 0.5 * (e1y + e2y);
   }
   if (!ParseStoragePoint(st, trimmedLine, &px, &py, allowRel, ax, ay)) {
-    log.push_back(linear ? "DIMLINEAR — X,Y or @dx,dy from chord mid; H / V locks orientation."
+    log.push_back(linear ? "DIMLINEAR — X,Y or @dx,dy from chord mid; H / V locks orientation, R rotates it."
                          : "DIMALIGNED — X,Y or @dx,dy from chord mid.");
     return StepSubmitResult::Handled;
   }
@@ -1208,6 +1235,10 @@ StepSubmitResult DimSession::onText(AppCommandState& st, const std::string& trim
 }
 
 StepSubmitResult DimSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
+  if (phase == DimPhase::WaitDimLinePt && linear && awaitingRotationAngle) {
+    log.push_back("DIMLINEAR — specify angle of dimension line:");
+    return StepSubmitResult::Handled;
+  }
   if (phase == DimPhase::WaitDimLinePt) {
     float lx = 0.f, ly = 0.f;
     CadCoord::LocalFromWorld(st, static_cast<double>(st.uiCursorWorldX),
@@ -1238,12 +1269,16 @@ void DimSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
     if (linear) {
       linearOrientUserLock = false;
       CadDimLinearUpdateDraftOrientation(st, wx, wy);
-      log.push_back("DIMLINEAR — pick dimension line position (horizontal vs vertical follows cursor; H / V to lock); type X,Y or @dx,dy from chord mid.");
+      log.push_back("DIMLINEAR — pick dimension line position (horizontal vs vertical follows cursor; H / V to lock, R for Rotated); type X,Y or @dx,dy from chord mid.");
     } else {
       log.push_back("DIMALIGNED — pick dimension line position (offset from measured segment).");
     }
     break;
   case DimPhase::WaitDimLinePt:
+    if (linear && awaitingRotationAngle) {
+      log.push_back("DIMLINEAR — specify angle of dimension line:");  // the R option waits for its angle
+      break;
+    }
     if (linear)
       CommitDimLinearAt(st, wx, wy, log);
     else
