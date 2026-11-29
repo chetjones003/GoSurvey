@@ -209,6 +209,10 @@ std::vector<std::string> UnconvertibleKinds(const AppCommandState& st, bool rota
                                                               [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
   if (tiltedText > 0)
     k.push_back(Plural(tiltedText, "text in a tilted plane", "texts in tilted planes"));
+  const size_t tiltedTables = static_cast<size_t>(std::count_if(st.drawing.cadTables.begin(), st.drawing.cadTables.end(),
+                                                                [](const CadTable& t) { return CadTableTilted(t); }));
+  if (tiltedTables > 0)  // plane coordinates as well (issue #1700)
+    k.push_back(Plural(tiltedTables, "table in a tilted plane", "tables in tilted planes"));
   size_t viewports = 0;
   for (const PaperLayout& l : st.drawing.paperLayouts)
     viewports += l.viewports.size();
@@ -308,6 +312,10 @@ std::vector<std::string> UnconvertibleKinds(const CadClipboard& cb, bool rotates
                                                               [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
   if (tiltedText > 0)  // plane coordinates (issue #1700), which the conversion does not move
     k.push_back(Plural(tiltedText, "text in a tilted plane", "texts in tilted planes"));
+  const size_t tiltedTables = static_cast<size_t>(std::count_if(cb.content.cadTables.begin(), cb.content.cadTables.end(),
+                                                                [](const CadTable& t) { return CadTableTilted(t); }));
+  if (tiltedTables > 0)
+    k.push_back(Plural(tiltedTables, "table in a tilted plane", "tables in tilted planes"));
   if (rotates) {  // the same rule as for a drawing: a turn about the vertical axis cannot tilt an arc exactly
     size_t tilted = 0;
     for (const CadArc& a : cb.content.userArcs)

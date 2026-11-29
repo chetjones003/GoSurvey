@@ -85,9 +85,10 @@ TEST_CASE("SupportsEntityTransform declares what each kind can represent", "[doc
   const auto planar = RotMinus90();
   const auto tilted = Rot3dY90();
   const auto move = doc::SimilarityTransform::Translation({1.0, 2.0, 3.0});
+  // A table stores its plane's normal (issue #1700).
   CHECK(doc::SupportsEntityTransform(EntityKind::Table, planar));
   CHECK(doc::SupportsEntityTransform(EntityKind::Table, MirrorY()));
-  CHECK_FALSE(doc::SupportsEntityTransform(EntityKind::Table, tilted));
+  CHECK(doc::SupportsEntityTransform(EntityKind::Table, tilted));
   // A multileader's leaders are 3D and its label lies in its own plane (issue #1700).
   CHECK(doc::SupportsEntityTransform(EntityKind::Multileader, planar));
   CHECK(doc::SupportsEntityTransform(EntityKind::Multileader, tilted));
@@ -651,6 +652,30 @@ TEST_CASE("TABLE follows AutoCAD: ROTATE turns it, MIRROR keeps it readable", "[
     const doc::EntityBounds3d b = doc::EntityBounds(store, ref, {});
     CheckVecNear(b.min, {-21.0, 10.0, 0.0});
     CheckVecNear(b.max, {-16.0, 12.0, 0.0});
+  }
+
+  SECTION("ROTATE3D Y 90 stands it up in its own plane: a clean rigid turn (issue #1700)") {
+    // AutoCAD 2025 turns the normal to (1,0,0) and the rows to run along -Z; its console reports the
+    // corner at (12,16,0), which is not the rotated place, so GoSurvey turns the table rigidly
+    // (owner's decision): the top-left (16,12,0) stands at (0,12,-16).
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    const CadTable& m = store.cadTables[0];
+    REQUIRE(CadTableTilted(m));
+    CheckVecNear({m.nx, m.ny, m.nz}, {1.0, 0.0, 0.0}, 1e-6);
+    CheckVecNear(CadTableLocalToPoint3(m, 0.f, 0.f), {0.0, 12.0, -16.0}, 1e-4);
+    CheckVecNear(CadTableLocalToPoint3(m, 5.f, 0.f), {0.0, 12.0, -21.0}, 1e-4);  // the top edge runs along -Z
+    CheckVecNear(CadTableLocalToPoint3(m, 0.f, 2.f), {0.0, 10.0, -16.0}, 1e-4);  // and the body down -Y
+    const doc::EntityBounds3d b = doc::EntityBounds(store, ref, {});
+    CheckVecNear(b.min, {0.0, 10.0, -21.0}, 1e-4);
+    CheckVecNear(b.max, {0.0, 12.0, -16.0}, 1e-4);
+    // Its plan outline is the sliver x = 0, y 10..12: picked there, not where it was in plan.
+    CHECK(CadTableContainsLocal(m, 0.001f, 11.f, 0.01f));
+    CHECK_FALSE(CadTableContainsLocal(m, 18.f, 11.f, 0.01f));
+    // Turned back, it is in plan again, exactly, where it started.
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, -kHalfPi)));
+    CHECK_FALSE(CadTableTilted(store.cadTables[0]));
+    CheckVecNear({store.cadTables[0].insX, store.cadTables[0].insY, store.cadTables[0].insZ}, {16.0, 12.0, 0.0}, 1e-4);
+    CheckAngleNear(store.cadTables[0].rotationRad, 0.0, 1e-5);
   }
 
   SECTION("SCALE scales the size and the text") {

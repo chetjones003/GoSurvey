@@ -288,8 +288,20 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
       }
       break;
     case T::Table:
-      if (k < st.drawing.cadTables.size())
-        grow(st.drawing.cadTables[k].insX, st.drawing.cadTables[k].insY, st.drawing.cadTables[k].insZ);
+      if (k < st.drawing.cadTables.size()) {
+        // Its corners where they stand: in its plane when tilted (issue #1700).
+        const CadTable& t = st.drawing.cadTables[k];
+        if (!CadTableTilted(t)) {
+          grow(t.insX, t.insY, t.insZ);
+          break;
+        }
+        const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
+        const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+        for (int c = 0; c < 4; ++c) {
+          const ray3d::Vec3 q = CadTableLocalToPoint3(t, lx[c], ly[c]);
+          grow(static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z));
+        }
+      }
       break;
     case T::PdfUnderlay:
       if (k < st.drawing.pdfAttachments.size())

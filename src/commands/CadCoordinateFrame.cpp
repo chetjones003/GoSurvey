@@ -51,18 +51,21 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     add2(&pv.x, &pv.y);
     st.drawing.setVertex(vi, pv);
   }
+  // Plane coordinates (issue #1700): the plan shift read in a tilted plane's axes, in double precision
+  // and added to each stored value before it is rounded once, as add2 does in plan.
+  const auto addPlaneShift = [&](const ucs::Ucs& u, float* x, float* y, float* z) {
+    const auto add = [](float* v, double d) { *v = static_cast<float>(static_cast<double>(*v) + d); };
+    add(x, dx * u.xAxis.x + dy * u.xAxis.y);
+    add(y, dx * u.yAxis.x + dy * u.yAxis.y);
+    if (z != nullptr)
+      add(z, dx * u.zAxis.x + dy * u.zAxis.y);
+  };
   for (CadAnnotation& an : st.drawing.cadAnnotations) {
     if (CadAnnotationTilted(an)) {
-      // Plane coordinates (issue #1700): the plan shift, read in the text's plane.
-      float px = 0.f, py = 0.f, pz = 0.f;
-      CadAnnotationPlaneDelta(an, static_cast<float>(dx), static_cast<float>(dy), 0.f, &px, &py, &pz);
-      an.insX += px;
-      an.insY += py;
-      an.insZ += pz;
-      an.boxMinX += px;
-      an.boxMaxX += px;
-      an.boxMinY += py;
-      an.boxMaxY += py;
+      const ucs::Ucs u = CadAnnotationPlaneAxes(an);
+      addPlaneShift(u, &an.insX, &an.insY, &an.insZ);
+      addPlaneShift(u, &an.boxMinX, &an.boxMinY, nullptr);
+      addPlaneShift(u, &an.boxMaxX, &an.boxMaxY, nullptr);
       continue;
     }
     add2(&an.insX, &an.insY);
@@ -73,8 +76,12 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       add2(&an.dimExt2X, &an.dimExt2Y);
     }
   }
-  for (CadTable& t : st.drawing.cadTables)
-    add2(&t.insX, &t.insY);
+  for (CadTable& t : st.drawing.cadTables) {
+    if (CadTableTilted(t))
+      addPlaneShift(CadTablePlaneAxes(t), &t.insX, &t.insY, &t.insZ);
+    else
+      add2(&t.insX, &t.insY);
+  }
   // Stride 3, but only X and Y are rebased — Z is absolute and never carries a document origin
   // (ADR-025 D2). The +2 slot is deliberately skipped.
   for (CadFilledRegion& fr : st.drawing.cadFilledRegions)
