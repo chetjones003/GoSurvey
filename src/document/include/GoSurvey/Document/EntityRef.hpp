@@ -176,8 +176,11 @@ struct OpSupport {
     return {"polyline", "polyline(s)", true, true, true, true, true, true, true, true, true, true,
             {}, {}, {}, {}};
   case EntityKind::Annotation:
-    return {"annotation", "annotation(s)", true, true, true, true, true, false, true, true, true, true,
-            {}, kNoPlaneNormalReason, {}, {}};
+    // Tilted per entity: TEXT and MTEXT lie in their own plane (issue #1700); a dimension, a table
+    // annotation and a survey point's label refuse a tilted transform, named in the log
+    // (Document::SupportsAnnotationTransform, Commands' JudgeSelected).
+    return {"annotation", "annotation(s)", true, true, true, true, true, true, true, true, true, true,
+            {}, {}, {}, {}};
   case EntityKind::FilledRegion:
     return {"hatch fill", "hatch fill(s)", true, false, true, true, true, true, true, true, true, true, {}, {}, {}, {}};
   case EntityKind::Mesh:

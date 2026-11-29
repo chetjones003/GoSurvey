@@ -21,6 +21,46 @@ float CadGizmoOrthoHalfHeightWorld(const AppCommandState& st) {
   return (1.f / std::max(st.viewportZoom, 1.e-9f)) * 50.f;
 }
 
+/// Where a pick meets a tilted TEXT or MTEXT (issue #1700), in the text's plane coordinates: the
+/// camera ray, or in plan the vertical line through the cursor, meets the text's plane. Returns 1
+/// with \p px, \p py set; 2 when the text stands edge-on in plan and the cursor is within \p tol of
+/// its outline there (a hit); 0 for neither.
+int TiltedTextPick(const AppCommandState& cmd, const CadAnnotation& a, float wx, float wy, const ray3d::Ray* ray,
+                   float tol, float* px, float* py) {
+  const ucs::Ucs u = CadAnnotationPlaneAxes(a);
+  const double elev = static_cast<double>(a.insZ);
+  ray3d::Vec3 o{wx, wy, 0.0}, d{0.0, 0.0, -1.0};
+  if (ray) {
+    o = ray->origin;
+    d = ray->dir;
+  }
+  const double denom = ray3d::Dot(d, u.zAxis);
+  if (std::fabs(denom) > 0.05 * std::max(ray3d::Length(d), 1e-12)) {
+    const double t = (elev - ray3d::Dot(o, u.zAxis)) / denom;
+    const ucs::Point2D q = CadAnnotationLocalToPlane(a, ray3d::Add(o, ray3d::Scale(d, t)));
+    *px = static_cast<float>(q.x);
+    *py = static_cast<float>(q.y);
+    return 1;
+  }
+  if (ray)
+    return 0;
+  // Edge-on in plan: the text is a sliver there, so the cursor is tested against its outline.
+  float xs[4], ys[4];
+  CadAnnotationTextPickQuad(cmd, a, xs, ys);
+  ray3d::Vec3 q[4];
+  CadAnnotationQuadToLocal(a, xs, ys, q);
+  for (int i = 0; i < 4; ++i) {
+    const ray3d::Vec3& p0 = q[i];
+    const ray3d::Vec3& p1 = q[(i + 1) % 4];
+    const double vx = p1.x - p0.x, vy = p1.y - p0.y;
+    const double len2 = vx * vx + vy * vy;
+    const double t = len2 > 1e-18 ? std::clamp(((wx - p0.x) * vx + (wy - p0.y) * vy) / len2, 0.0, 1.0) : 0.0;
+    if (std::hypot(wx - (p0.x + t * vx), wy - (p0.y + t * vy)) <= tol)
+      return 2;
+  }
+  return 0;
+}
+
 } // namespace
 
 int PickCadAnnotationAt(float wxIn, float wyIn, const AppCommandState& cmd, float orthoHalfHeightWorld,
@@ -51,8 +91,15 @@ int PickCadAnnotationAt(float wxIn, float wyIn, const AppCommandState& cmd, floa
     const CadAnnotation& a = cmd.drawing.cadAnnotations[static_cast<size_t>(i)];
     float wx = wxIn;
     float wy = wyIn;
-    if (ray && !RayAtElevation(*ray, static_cast<double>(a.insZ), &wx, &wy))
+    if (CadAnnotationTilted(a)) {
+      const int met = TiltedTextPick(cmd, a, wxIn, wyIn, ray, tol, &wx, &wy);
+      if (met == 2)
+        return i;
+      if (met == 0)
+        continue;
+    } else if (ray && !RayAtElevation(*ray, static_cast<double>(a.insZ), &wx, &wy)) {
       continue;
+    }
     if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear) {
       float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, meas = 0.f;
       if (!CadDimAnyGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas))

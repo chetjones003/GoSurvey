@@ -1103,12 +1103,12 @@ template <class T>
 /// refuse a solid (\ref TransformSolid returns false), so a duplicate-then-transform caller must
 /// remove a solid copy whose transform failed.
 ///
-/// A hatch takes any transform because its boundary is bare points. It stores no plane normal, so
-/// after a tilted rotation its pattern is still laid out in plan, which is the existing ROTATE3D
-/// behaviour and a known gap against AutoCAD.
+/// A hatch takes any transform: it stores its plane's normal (issue #1700).
 ///
-/// Annotations, tables and multileaders have no plane normal, so they take only transforms that keep
-/// world +Z (move, plan rotate, scale, mirror across a vertical plane). A Position Marker is a
+/// An annotation is judged per entity (\ref SupportsAnnotationTransform): TEXT and MTEXT store their
+/// plane's normal and take any transform (issue #1700); dimensions do not yet. Tables and
+/// multileaders have no plane normal, so they take only transforms that keep world +Z (move, plan
+/// rotate, scale, mirror across a vertical plane). A Position Marker is a
 /// surveyed position (REQ-359): it only moves. Kinds that other systems own (`FeatureLine`,
 /// `Surface`, `PointCloud`) are not transformed here.
 [[nodiscard]] inline bool SupportsEntityTransform(EntityKind kind, const SimilarityTransform& xf) {
@@ -1116,6 +1116,7 @@ template <class T>
     return false;
   switch (kind) {
   case EntityKind::Annotation:
+    return xf.valid();  // per entity: SupportsAnnotationTransform
   case EntityKind::Table:
   case EntityKind::Multileader:
     return xf.isPlanarZ();
@@ -1159,10 +1160,93 @@ inline bool TransformEllipse(CadEntityStore& store, std::size_t index, const Sim
 /// TEXT, MTEXT and dimensions under a transform that keeps world +Z. Returns false otherwise (no
 /// plane normal to tip). The dimension measurement text is not refreshed here: it depends on the
 /// dimension style, which the caller resolves.
-inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf,
-                                const EntityTransformContext& ctx = {}) {
-  if (!SupportsEntityTransform(EntityKind::Annotation, xf) || index >= store.cadAnnotations.size())
+/// True when \p a can represent the result of \p xf: TEXT and MTEXT take any transform, out of plan
+/// too (issue #1700); a dimension stores no plane normal, so it takes only transforms that keep
+/// world +Z.
+[[nodiscard]] inline bool SupportsAnnotationTransform(const CadAnnotation& a, const SimilarityTransform& xf) {
+  if (!xf.valid())
     return false;
+  // A survey point's label follows its point, which stays in plan.
+  if ((a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext) && a.surveyPointLabelForId < 0)
+    return true;
+  return xf.isPlanarZ();
+}
+
+namespace entityops_detail {
+
+/// The planar similarity with linear part [[m00 m01] [m10 m11]] (a uniform scale times a rotation or
+/// a reflection) and translation (tx, ty).
+[[nodiscard]] inline SimilarityTransform PlanarSimilarity(double m00, double m01, double m10, double m11, double tx,
+                                                          double ty) {
+  const double s = std::hypot(m00, m10);
+  const double th = std::atan2(m10, m00);
+  SimilarityTransform lin = m00 * m11 - m01 * m10 < 0.0
+                                ? SimilarityTransform::ReflectionAcrossLineXY(0.0, 0.0, std::cos(0.5 * th), std::sin(0.5 * th))
+                                : SimilarityTransform::RotationZ(0.0, 0.0, th);
+  if (std::fabs(s - 1.0) > 1e-15)
+    lin = SimilarityTransform::Compose(SimilarityTransform::UniformScale({0.0, 0.0, 0.0}, s), lin);
+  return SimilarityTransform::Compose(SimilarityTransform::Translation({tx, ty, 0.0}), lin);
+}
+
+/// The text's plane goes where \p xf sends it (AutoCAD 2025, tools/autocad-transform-oracle/): the
+/// normal turns with the text, and in plane coordinates the move is a planar similarity from the old
+/// plane to the new one. That similarity runs through the same plan rules as text in plan, the
+/// MIRRTEXT 0 flip measured in the plane, so ROTATE3D 90 about Y takes 30-degree TEXT at (16,12)
+/// to normal (1,0,0), insertion (12,-16) and 300 degrees, as AutoCAD stores groups 210, 10 and 50.
+/// Returns the planar similarity; \p a then holds its new normal and elevation.
+[[nodiscard]] inline SimilarityTransform PlaneMoveOfText(CadAnnotation& a, const SimilarityTransform& xf) {
+  const ucs::Ucs u0 = CadAnnotationPlaneAxes(a);
+  const ray3d::Vec3 o0 = ray3d::Scale(u0.zAxis, static_cast<double>(a.insZ));  // the plane's origin point
+  ray3d::Vec3 n1 = xf.applyUnitDirection(u0.zAxis);
+  if (std::fabs(n1.x) <= 1e-6 && std::fabs(n1.y) <= 1e-6 && n1.z > 0.0)
+    n1 = {0.0, 0.0, 1.0};  // back in plan: exactly, so it saves and draws as text in plan
+  ucs::Ucs u1;
+  if (!(n1.x == 0.0 && n1.y == 0.0 && n1.z == 1.0) && !ucs::FromNormal({0.0, 0.0, 0.0}, n1, &u1))
+    u1 = ucs::Ucs{};
+  const ray3d::Vec3 o1 = xf.applyPoint(o0);
+  const ray3d::Vec3 ex = xf.applyVector(u0.xAxis);
+  const ray3d::Vec3 ey = xf.applyVector(u0.yAxis);
+  const SimilarityTransform s2 =
+      PlanarSimilarity(ray3d::Dot(ex, u1.xAxis), ray3d::Dot(ey, u1.xAxis), ray3d::Dot(ex, u1.yAxis), ray3d::Dot(ey, u1.yAxis),
+                       ray3d::Dot(o1, u1.xAxis), ray3d::Dot(o1, u1.yAxis));
+  a.nx = static_cast<float>(n1.x);
+  a.ny = static_cast<float>(n1.y);
+  a.nz = static_cast<float>(n1.z);
+  if (n1.x == 0.0 && n1.y == 0.0 && n1.z == 1.0) {
+    a.nx = 0.f;
+    a.ny = 0.f;
+    a.nz = 1.f;
+  }
+  a.insZ = static_cast<float>(ray3d::Dot(o1, u1.zAxis));
+  return s2;
+}
+
+}  // namespace entityops_detail
+
+inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf,
+                                const EntityTransformContext& ctx = {});
+
+inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf,
+                                const EntityTransformContext& ctx) {
+  if (index >= store.cadAnnotations.size() || !SupportsAnnotationTransform(store.cadAnnotations[index], xf))
+    return false;
+  CadAnnotation& a0 = store.cadAnnotations[index];
+  if (CadAnnotationTilted(a0) || !xf.isPlanarZ()) {
+    // Out of plan (issue #1700): move the plane, then apply the plane's own planar move, below.
+    const SimilarityTransform s2 = entityops_detail::PlaneMoveOfText(a0, xf);
+    const float elevation = a0.insZ;
+    const float n[3] = {a0.nx, a0.ny, a0.nz};
+    a0.nx = 0.f;  // in its own plane's coordinates the text is in plan: the planar branch below
+    a0.ny = 0.f;
+    a0.nz = 1.f;
+    const bool ok = TransformAnnotation(store, index, s2, ctx);
+    CadAnnotation& a = store.cadAnnotations[index];
+    a.insZ = elevation;
+    a.nx = n[0];
+    a.ny = n[1];
+    a.nz = n[2];
+    return ok;
+  }
   using entityops_detail::MapPlanPoint;
   CadAnnotation& a = store.cadAnnotations[index];
   const entityops_detail::PlanarParts p = entityops_detail::DecomposePlanar(xf);
@@ -1539,6 +1623,15 @@ struct EntityBoundsContext {
   if (index >= store.cadAnnotations.size())
     return b;
   const CadAnnotation& a = store.cadAnnotations[index];
+  if (CadAnnotationTilted(a)) {  // the text's quad where it stands in its own plane (issue #1700)
+    float xs[4], ys[4];
+    CadTextAnnotationQuad(a, CadAnnotationHeightWorld(a, ctx.modelUnitsPerPlottedInch), xs, ys);
+    ray3d::Vec3 q[4];
+    CadAnnotationQuadToLocal(a, xs, ys, q);
+    for (const ray3d::Vec3& p : q)
+      b.expand(p);
+    return b;
+  }
   float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
   CadAnnotationRoughBounds(a, ctx.modelUnitsPerPlottedInch, &mnX, &mnY, &mxX, &mxY);
   b.expand({mnX, mnY, a.insZ});

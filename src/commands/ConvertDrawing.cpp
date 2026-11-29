@@ -204,6 +204,11 @@ std::vector<std::string> UnconvertibleKinds(const AppCommandState& st, bool rota
     k.push_back(Plural(st.drawing.cadMultileaders.size(), "multileader", "multileaders"));
   if (!st.drawing.pdfAttachments.empty())
     k.push_back(Plural(st.drawing.pdfAttachments.size(), "PDF underlay", "PDF underlays"));
+  // A tilted text keeps plane coordinates (issue #1700); the conversion moves plan coordinates.
+  const size_t tiltedText = static_cast<size_t>(std::count_if(st.drawing.cadAnnotations.begin(), st.drawing.cadAnnotations.end(),
+                                                              [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
+  if (tiltedText > 0)
+    k.push_back(Plural(tiltedText, "text in a tilted plane", "texts in tilted planes"));
   size_t viewports = 0;
   for (const PaperLayout& l : st.drawing.paperLayouts)
     viewports += l.viewports.size();
@@ -299,6 +304,10 @@ void ApplyDrawingConversion(AppCommandState& st, const geo::Similarity& t, std::
 
 std::vector<std::string> UnconvertibleKinds(const CadClipboard& cb, bool rotates) {
   std::vector<std::string> k;
+  const size_t tiltedText = static_cast<size_t>(std::count_if(cb.content.cadAnnotations.begin(), cb.content.cadAnnotations.end(),
+                                                              [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
+  if (tiltedText > 0)  // plane coordinates (issue #1700), which the conversion does not move
+    k.push_back(Plural(tiltedText, "text in a tilted plane", "texts in tilted planes"));
   if (rotates) {  // the same rule as for a drawing: a turn about the vertical axis cannot tilt an arc exactly
     size_t tilted = 0;
     for (const CadArc& a : cb.content.userArcs)

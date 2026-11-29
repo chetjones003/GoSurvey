@@ -1041,10 +1041,16 @@ void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, flo
       painter.restore();
       continue;
     }
-    const QPointF origin = project(x, y, annotation.insZ);
+    // A point of the text's own plane, projected: text in plan is at insZ, and tilted TEXT and MTEXT
+    // (issue #1700) lie in their plane, so the same affine glyph transform draws both.
+    const auto projectInPlane = [&](double px, double py) {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(annotation, px, py);
+      return project(q.x, q.y, q.z);
+    };
+    const QPointF origin = projectInPlane(x, y);
     const double c = std::cos(rotation), s = std::sin(rotation);
-    const QPointF right = project(x + c * worldPerPixel, y + s * worldPerPixel, annotation.insZ) - origin;
-    const QPointF down = project(x + s * worldPerPixel, y - c * worldPerPixel, annotation.insZ) - origin;
+    const QPointF right = projectInPlane(x + c * worldPerPixel, y + s * worldPerPixel) - origin;
+    const QPointF down = projectInPlane(x + s * worldPerPixel, y - c * worldPerPixel) - origin;
     if (!std::isfinite(origin.x()) || !std::isfinite(origin.y()) ||
         !std::isfinite(right.x()) || !std::isfinite(down.y())) continue;
     if (std::hypot(right.x(), right.y()) * fontPixels < 1) continue;
@@ -1519,10 +1525,16 @@ void DrawQtTransformAnnotationPreviews(QPainter& painter, const AppCommandState&
       x = annotation.boxMinX;
       y = annotation.boxMaxY;
     }
-    const QPointF origin = project(x, y, annotation.insZ);
+    // A point of the text's own plane, projected: text in plan is at insZ, and tilted TEXT and MTEXT
+    // (issue #1700) lie in their plane, so the same affine glyph transform draws both.
+    const auto projectInPlane = [&](double px, double py) {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(annotation, px, py);
+      return project(q.x, q.y, q.z);
+    };
+    const QPointF origin = projectInPlane(x, y);
     const double c = std::cos(rotation), s = std::sin(rotation);
-    const QPointF right = project(x + c * worldPerPixel, y + s * worldPerPixel, annotation.insZ) - origin;
-    const QPointF down = project(x + s * worldPerPixel, y - c * worldPerPixel, annotation.insZ) - origin;
+    const QPointF right = projectInPlane(x + c * worldPerPixel, y + s * worldPerPixel) - origin;
+    const QPointF down = projectInPlane(x + s * worldPerPixel, y - c * worldPerPixel) - origin;
     if (!std::isfinite(origin.x()) || !std::isfinite(origin.y()) ||
         !std::isfinite(right.x()) || !std::isfinite(down.y()))
       continue;

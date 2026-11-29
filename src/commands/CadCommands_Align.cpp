@@ -202,6 +202,12 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
     if (ann.surveyPointLabelForId >= 0)
       continue;
     if (selective && !sAnns.count(static_cast<int>(ani))) continue;
+    if (CadAnnotationTilted(ann)) {
+      // Plane coordinates (issue #1700): the fit is a plan similarity, applied through the text's plane.
+      (void)GoSurvey::Document::TransformAnnotation(
+          st.drawing, ani, GoSurvey::Document::entityops_detail::PlanarSimilarity(a, -b, b, a, tx, ty));
+      continue;
+    }
     HelmertPt(a, b, tx, ty, &ann.insX, &ann.insY);
     switch (ann.kind) {
     case CadAnnotation::Kind::Text:
