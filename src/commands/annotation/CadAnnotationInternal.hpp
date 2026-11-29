@@ -157,27 +157,20 @@ static void CommitDimLinearAt(AppCommandState& st, float lx, float ly, std::vect
   const double x2 = ds->e2x, y2 = ds->e2y;
   const double cmx = 0.5 * (x1 + x2);
   const double cmy = 0.5 * (y1 + y2);
-  const bool vert = ds->linearDraftVertical;
-  const double meas = vert ? std::fabs(y2 - y1) : std::fabs(x2 - x1);
+  const double ang = ds->linearAngleRad();
+  const double ux = std::cos(ang), uy = std::sin(ang);
+  const double meas = std::fabs((x2 - x1) * ux + (y2 - y1) * uy);
   if (meas < 1e-8) {
-    log.push_back(vert ? "DIMLINEAR — extension points have the same Y (zero vertical span)."
-                       : "DIMLINEAR — extension points have the same X (zero horizontal span).");
+    log.push_back(ds->linearRotated ? "DIMLINEAR — the extension points have no span along the rotated direction."
+                  : ds->linearDraftVertical ? "DIMLINEAR — extension points have the same Y (zero vertical span)."
+                                            : "DIMLINEAR — extension points have the same X (zero horizontal span).");
     return;
   }
-  double dmx = cmx;
-  double dmy = cmy;
-  float n0x = 0.f;
-  float n0y = 1.f;
-  double dOff = 0.0;
-  if (!vert) {
-    dmy = ly;
-    dOff = dmy - cmy;
-  } else {
-    dmx = lx;
-    dOff = dmx - cmx;
-    n0x = 1.f;
-    n0y = 0.f;
-  }
+  const float n0x = static_cast<float>(-uy);
+  const float n0y = static_cast<float>(ux);
+  const double dOff = (lx - cmx) * n0x + (ly - cmy) * n0y;
+  const double dmx = cmx + n0x * dOff;
+  const double dmy = cmy + n0y * dOff;
   CadAnnotation ann;
   ann.kind = CadAnnotation::Kind::DimLinear;
   ann.dimensionStyleName = st.drawing.activeDimensionStyle.name;
@@ -187,16 +180,8 @@ static void CommitDimLinearAt(AppCommandState& st, float lx, float ly, std::vect
   ann.dimExt2X = x2;
   ann.dimExt2Y = y2;
   ann.dimSignedOffset = dOff;
-  ann.dimLinearVertical = vert;
-  float tx = 0.f, ty = 0.f;
-  if (!vert) {
-    tx = (x2 >= x1) ? 1.f : -1.f;
-    ty = 0.f;
-  } else {
-    tx = 0.f;
-    ty = (y2 >= y1) ? 1.f : -1.f;
-  }
-  ann.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
+  ann.dimLinearRotationRad = ang;
+  ann.rotationRad = CadDimReadableTextRotation(std::atan2(uy, ux));
   DimensionStyles::BakeTextOntoDimension(ann, st.drawing.activeDimensionStyle);
   CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(st, ann), CadAngleDisplaySettings(st));
   const float hWorld = CadAnnotationHeightWorld(ann, st.drawing.modelUnitsPerPlottedInch);

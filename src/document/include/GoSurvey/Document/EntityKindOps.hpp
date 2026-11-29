@@ -875,32 +875,31 @@ inline void ScalePlottedHeight(float* plottedHeightInches, double s) {
     *plottedHeightInches = std::max(static_cast<float>(*plottedHeightInches * s), 1.e-6f);
 }
 
-/// A linear dimension's measuring direction after \p xf: AutoCAD turns it with the dimension, so a
-/// quarter turn makes a horizontal dimension vertical. GoSurvey stores only horizontal or vertical,
-/// so the result snaps to whichever the turned direction is closer to.
-[[nodiscard]] inline bool MappedDimLinearVertical(const SimilarityTransform& xf, bool vertical) {
-  const ray3d::Vec3 d = xf.applyUnitDirection(vertical ? ray3d::Vec3{0.0, 1.0, 0.0} : ray3d::Vec3{1.0, 0.0, 0.0});
-  return std::fabs(d.y) > std::fabs(d.x);
-}
-
+/// AutoCAD 2025 (tools/autocad-transform-oracle/): a linear dimension's angle (group 50) turns with
+/// it, ROTATE 30 giving 30 degrees and MIRROR across a vertical line giving 180; the measured span
+/// is the extension points' span along that direction, so it is unchanged by ROTATE and MIRROR and
+/// scales with SCALE.
 inline void TransformDimLinear(CadAnnotation& a, const SimilarityTransform& xf) {
-  const double cmx = 0.5 * (a.dimExt1X + a.dimExt2X);
-  const double cmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
-  double dmx = cmx, dmy = cmy;
-  if (a.dimLinearVertical)
-    dmx += a.dimSignedOffset;
-  else
-    dmy += a.dimSignedOffset;
+  const double ux = std::cos(a.dimLinearRotationRad), uy = std::sin(a.dimLinearRotationRad);
+  double dmx = 0.5 * (a.dimExt1X + a.dimExt2X) - uy * a.dimSignedOffset;  // the dimension line's point
+  double dmy = 0.5 * (a.dimExt1Y + a.dimExt2Y) + ux * a.dimSignedOffset;
   MapPlanPoint(xf, &a.dimExt1X, &a.dimExt1Y);
   MapPlanPoint(xf, &a.dimExt2X, &a.dimExt2Y);
   MapPlanPoint(xf, &dmx, &dmy);
   MapPlanPoint(xf, &a.insX, &a.insY);
-  a.dimLinearVertical = MappedDimLinearVertical(xf, a.dimLinearVertical);
+  const ray3d::Vec3 u2 = xf.applyUnitDirection({ux, uy, 0.0});
+  const double r = CadDimLinearNormalizedAngle(std::atan2(u2.y, u2.x));
+  a.dimLinearRotationRad = r;
   const double ncmx = 0.5 * (a.dimExt1X + a.dimExt2X);
   const double ncmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
-  a.dimSignedOffset = a.dimLinearVertical ? dmx - ncmx : dmy - ncmy;
-  // A linear dimension's text runs along its measuring direction, read upright.
-  a.rotationRad = a.dimLinearVertical ? static_cast<float>(kPi / 2.0) : 0.f;
+  a.dimSignedOffset = (dmx - ncmx) * -std::sin(r) + (dmy - ncmy) * std::cos(r);
+  // A linear dimension's text runs along its dimension line, read upright.
+  double t = r;
+  while (t > kPi / 2.0 + 1e-9)
+    t -= kPi;
+  while (t <= -kPi / 2.0 + 1e-9)
+    t += kPi;
+  a.rotationRad = static_cast<float>(t);
 }
 
 inline void TransformDimAligned(CadAnnotation& a, const SimilarityTransform& xf, const PlanarParts& p) {

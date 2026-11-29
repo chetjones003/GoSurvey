@@ -254,3 +254,60 @@ TEST_CASE("Dimension text and arrows follow the same annotation scale; model ove
     CHECK(labelRadius == Catch::Approx(100.f + 1.12f * 4.f).epsilon(1e-3));
   }
 }
+
+TEST_CASE("CadAnnotation JSON keeps a rotated DIMLINEAR's angle, and reads an old vertical one", "[gsio][dimension][issue1700]") {
+  CadAnnotation d;
+  d.kind = CadAnnotation::Kind::DimLinear;
+  d.dimExt1X = 0.0;
+  d.dimExt2X = 10.0;
+  d.dimExt2Y = 4.0;
+  d.dimSignedOffset = 3.0;
+  d.dimLinearRotationRad = 0.5235987755982988;
+  nlohmann::json o;
+  CadAnnotationToJson(d, o);
+  const CadAnnotation back = CadAnnotationFromJson(o);
+  CHECK(back.dimLinearRotationRad == Catch::Approx(0.5235987755982988));
+  CHECK(back.dimSignedOffset == Catch::Approx(3.0));
+
+  // A file saved before the angle existed: vertical, offset measured along +X.
+  o.erase("dimLinearRotation");
+  o["dimLinearVertical"] = true;
+  o["dimSignedOffset"] = 2.0;
+  const CadAnnotation legacy = CadAnnotationFromJson(o);
+  CHECK(legacy.dimLinearRotationRad == Catch::Approx(1.5707963267948966));
+  CHECK(legacy.dimSignedOffset == Catch::Approx(-2.0));  // the same line, along the rotated normal (-1,0)
+}
+
+TEST_CASE("DIMLINEAR extension lines run past the dimension line from both sides", "[dimension][issue1700]") {
+  // ext1 (0,0) below the line at y = 3, ext2 (10,10) above it: AutoCAD runs each extension past
+  // the line, away from its own point.
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::DimLinear;
+  a.dimExt1X = 0.0;
+  a.dimExt1Y = 0.0;
+  a.dimExt2X = 10.0;
+  a.dimExt2Y = 10.0;
+  a.dimSignedOffset = -2.0;  // chord midpoint y 5, line at y 3
+  CadDimStrokeParams p;
+  p.modelUnitsPerPlottedInch = 1.f;
+  p.arrowSizeInches = 0.18f;
+  p.arrowScale = 1.f;
+  CadDimWorldStrokes s;
+  REQUIRE(CadDimBuildWorldStrokes(a, p, &s));
+  std::vector<CadDimWorldSeg> ext;
+  for (const CadDimWorldSeg& g : s.segs)
+    if (g.kind == CadDimWorldSeg::Kind::Extension)
+      ext.push_back(g);
+  REQUIRE(ext.size() == 2);
+  CHECK(ext[0].y1 > 3.f);  // from below, past the line upward
+  CHECK(ext[1].y1 < 3.f);  // from above, past the line downward
+}
+
+TEST_CASE("CadAnnotation JSON falls back when a DIMLINEAR angle is not a number", "[gsio][dimension][issue1700]") {
+  CadAnnotation d;
+  d.kind = CadAnnotation::Kind::DimLinear;
+  nlohmann::json o;
+  CadAnnotationToJson(d, o);
+  o["dimLinearRotation"] = nullptr;
+  CHECK(CadAnnotationFromJson(o).dimLinearRotationRad == 0.0);
+}

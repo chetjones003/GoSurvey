@@ -130,6 +130,8 @@ void MoveAnnotations(std::vector<CadAnnotation>& annotations, const Xf& f, doubl
       f.Pt(&a.dimExt1X, &a.dimExt1Y);
       f.Pt(&a.dimExt2X, &a.dimExt2Y);
       a.dimSignedOffset *= f.s;
+      if (a.kind == CadAnnotation::Kind::DimLinear)  // its dimension line turns with the drawing
+        a.dimLinearRotationRad = CadDimLinearNormalizedAngle(a.dimLinearRotationRad + rotationRad);
     }
     if (a.kind == CadAnnotation::Kind::DimAngular)
       f.Pt(&a.dimAngVertexX, &a.dimAngVertexY);

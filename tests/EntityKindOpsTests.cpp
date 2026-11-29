@@ -752,7 +752,7 @@ std::vector<KindRow> BuildTable() {
         a.dimExt2X = 20.f;
         a.dimExt2Y = 12.f;
         a.dimSignedOffset = 2.f;
-        a.dimLinearVertical = false;
+        a.dimLinearRotationRad = 0.0;
         a.rotationRad = 0.f;
         a.plottedHeightInches = 0.1f;
         st.drawing.cadAnnotations.push_back(a);
@@ -763,7 +763,7 @@ std::vector<KindRow> BuildTable() {
       [](const AppCommandState& st, size_t i) -> EntityProbe {
         const CadAnnotation& a = st.drawing.cadAnnotations[i];
         return {{{a.insX, a.insY, a.insZ}, {a.dimExt1X, a.dimExt1Y, a.insZ}, {a.dimExt2X, a.dimExt2Y, a.insZ}},
-                {a.dimSignedOffset, a.dimLinearVertical ? 1.0 : 0.0, a.rotationRad, a.plottedHeightInches}};
+                {a.dimSignedOffset, a.dimLinearRotationRad, a.rotationRad, a.plottedHeightInches}};
       },
       Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
@@ -771,13 +771,13 @@ std::vector<KindRow> BuildTable() {
       // passes x = 14, so the offset from the chord at x = 12 stays 2 and the text reads at 90 deg.
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapRotPlan);
-        out.scalars[1] = 1.0;
+        out.scalars[1] = 3.0 * kHalfPi;  // group 50 = 4.71239
         out.scalars[2] = kHalfPi;
         return out;
       }),
       Duplicated([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapRotPlan);
-        out.scalars[1] = 1.0;
+        out.scalars[1] = 3.0 * kHalfPi;  // group 50 = 4.71239
         out.scalars[2] = kHalfPi;
         return out;
       }),
@@ -788,8 +788,15 @@ std::vector<KindRow> BuildTable() {
         out.scalars[3] = p.scalars[3] * kScaleFactor;
         return out;
       }),
-      // AutoCAD: MIRROR moves the whole dimension, text included: (18,14) -> (-18,14).
-      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
+      // AutoCAD: MIRROR moves the whole dimension, text included: (18,14) -> (-18,14), and turns its
+      // line to 180 degrees (group 50 = 3.14159). The same line at y = 14 is then offset -2 along the
+      // turned normal (0,-1).
+      Duplicated([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapMirrorX);
+        out.scalars[0] = -p.scalars[0];
+        out.scalars[1] = 2.0 * kHalfPi;
+        return out;
+      }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       ExactExtents(16.0, 20.75, 9.0, 14.08, 3.0, 3.0),
@@ -1815,4 +1822,42 @@ TEST_CASE("The hover pick tolerance re-measures the drawing only when it changes
   CHECK(CadOffsetEntityPickTolWorld(st) == Catch::Approx(small));  // ...unannounced: the memo stands
   BumpCadGpuCache(st);
   CHECK(CadOffsetEntityPickTolWorld(st) == Catch::Approx(2.5e-5 * 10000.0).margin(1e-5));
+}
+
+TEST_CASE("DIMLINEAR Rotated (R) places a rotated linear dimension, as AutoCAD does", "[dimension][issue1700]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(DispatchByPrimaryForTest("dimlinear", st, log));
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "10,4", log);
+  SubmitLine(st, "R", log);
+  SubmitLine(st, "30", log);  // AutoCAD: "Specify angle of dimension line"
+  SubmitLine(st, "2,8", log);
+  REQUIRE(st.drawing.cadAnnotations.size() == 1);
+  const CadAnnotation& d = st.drawing.cadAnnotations[0];
+  REQUIRE(d.kind == CadAnnotation::Kind::DimLinear);
+  CHECK(d.dimLinearRotationRad == Catch::Approx(30.0 * (kPi / 180.0)));
+  float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+  double meas = 0.0;
+  REQUIRE(CadDimLinearGeometry(d, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
+  CHECK(meas == Catch::Approx(10.0 * std::cos(30.0 * (kPi / 180.0)) + 4.0 * std::sin(30.0 * (kPi / 180.0))));
+  // The dimension line passes through the picked point (2,8).
+  const double cross = (2.0 - sx1) * (sy2 - sy1) - (8.0 - sy1) * (sx2 - sx1);
+  CHECK(std::fabs(cross) / std::hypot(sx2 - sx1, sy2 - sy1) < 1e-4);
+}
+
+TEST_CASE("DIMLINEAR Rotated waits for its angle: a click or Enter does not place it", "[dimension][issue1700]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(DispatchByPrimaryForTest("dimlinear", st, log));
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "10,4", log);
+  SubmitLine(st, "R", log);
+  SubmitViewportPick(st, 2.f, 8.f, log, false, false);
+  SubmitLine(st, "", log);
+  CHECK(st.drawing.cadAnnotations.empty());
+  SubmitLine(st, "45", log);
+  SubmitLine(st, "2,8", log);
+  REQUIRE(st.drawing.cadAnnotations.size() == 1);
+  CHECK(st.drawing.cadAnnotations[0].dimLinearRotationRad == Catch::Approx(kPi / 4.0));
 }

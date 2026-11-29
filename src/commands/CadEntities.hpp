@@ -439,10 +439,12 @@ struct CadAnnotation {
   /// \c Kind::DimAngular — vertex (center) of the measured angle.
   double dimAngVertexX = 0.0;
   double dimAngVertexY = 0.0;
-  /// Signed distance from chord midpoint to dimension line: aligned uses N=(-T.y,T.x) with T=normalize(e2-e1); linear uses N=(0,1) for horizontal span or N=(1,0) for vertical span; angular uses arc radius (world units).
+  /// Signed distance from chord midpoint to dimension line: aligned uses N=(-T.y,T.x) with T=normalize(e2-e1); linear uses N=(-sin r, cos r) for its rotation r; angular uses arc radius (world units).
   double dimSignedOffset = 0.0;
-  /// \c Kind::DimLinear only — if true, measures |Y2−Y1| with a vertical dimension line; if false, |X2−X1| with horizontal dim line.
-  bool dimLinearVertical = false;
+  /// \c Kind::DimLinear only — the angle of the dimension line, AutoCAD's DIMENSION group 50 (issue
+  /// #1700): 0 is horizontal, pi/2 vertical, anything else a rotated linear dimension. It measures the
+  /// extension points' span projected onto that direction.
+  double dimLinearRotationRad = 0.0;
   /// Issue #1676: one-off sizes for this dimension, in MODEL units — the same size in the drawing at
   /// every annotation scale. 0 = follow the style (scaled by the annotation scale / Overall scale).
   double dimTextHeightModel = 0.0;
