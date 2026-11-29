@@ -11,7 +11,7 @@
   (setq d (entget e))
   (princ (strcat "\n### " tag " "))
   (foreach g d
-    (if (member (car g) '(0 2 10 11 12 13 14 40 41 42 43 50 52 53 71 72 210))
+    (if (member (car g) '(0 2 10 11 12 13 14 40 41 42 43 50 52 53 71 72 210 280))
       (progn (princ g) (princ " "))))
   (princ))
 
@@ -29,6 +29,22 @@
 (defun oracle-table () (command "_.-TABLE" "2" "2" "16,12") (entlast))
 (defun oracle-insert (rot) (command "_.-INSERT" "ORACLEBLK" "16,12" "1" "1" rot) (entlast))
 (defun oracle-ellipse () (command "_.ELLIPSE" "_C" "16,12" "19,12" "1.5") (entlast))
+
+;; A PDF underlay made directly (the console cannot run -PDFATTACH: it stops at the prompt). The
+;; definition need not point at a real file: MIRROR, ROTATE and SCALE act on the reference alone.
+(defun oracle-pdf ( / nod dict defn)
+  (setq nod (namedobjdict))
+  (setq dict (cdr (assoc -1 (dictsearch nod "ACAD_PDFDEFINITIONS"))))
+  (if (not dict)
+    (progn (setq dict (entmakex '((0 . "DICTIONARY") (100 . "AcDbDictionary"))))
+           (dictadd nod "ACAD_PDFDEFINITIONS" dict)))
+  (setq defn (entmakex '((0 . "PDFDEFINITION") (100 . "AcDbUnderlayDefinition") (1 . "oracle.pdf") (2 . "1"))))
+  (setq oracle-pdf-n (1+ (if oracle-pdf-n oracle-pdf-n 0)))  ; a unique name per definition
+  (dictadd dict (strcat "ORACLE" (itoa oracle-pdf-n)) defn)
+  (entmake (list '(0 . "PDFUNDERLAY") '(100 . "AcDbEntity") '(8 . "0") '(100 . "AcDbUnderlayReference")
+                 (cons 340 defn) '(10 16.0 12.0 0.0) '(41 . 1.0) '(42 . 1.0) '(43 . 1.0) '(50 . 0.0)
+                 '(210 0.0 0.0 1.0) '(280 . 2)))
+  (entlast))
 
 (defun oracle-stretch ( / ss)
   (setq ss (ssget "_C" '(25 25) '(14 5)))
@@ -107,5 +123,12 @@
   (oracle-case "text-stretch" '(oracle-text "0") '(oracle-stretch))
   (oracle-case "hatch-stretch" '(oracle-hatch) '(oracle-stretch))
   (oracle-case "ellipse-stretch" '(oracle-ellipse) '(oracle-stretch))
+  (oracle-case "pdf-mirror-y" '(oracle-pdf) '(command "_.MIRROR" e "" "0,0" "0,10" "_N"))
+  (oracle-case "pdf-mirror-x" '(oracle-pdf) '(command "_.MIRROR" e "" "0,0" "10,0" "_N"))
+  (oracle-case "pdf-mirror-diag" '(oracle-pdf) '(command "_.MIRROR" e "" "0,0" "10,10" "_N"))
+  (oracle-case "pdf-mirror-rotated" '(oracle-pdf)
+               '(progn (command "_.ROTATE" e "" "16,12" "30") (command "_.MIRROR" e "" "0,0" "0,10" "_N")))
+  (oracle-case "pdf-rotate30" '(oracle-pdf) '(command "_.ROTATE" e "" "0,0" "30"))
+  (oracle-case "pdf-scale2" '(oracle-pdf) '(command "_.SCALE" e "" "0,0" "2"))
   (princ "\n### done")
   (princ))

@@ -979,7 +979,9 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "File", Text(pdf.filePath), "propPdfFile");
         readOnly(details, "Page", QString::number(pdf.pageIndex + 1), "propPdfPage");
         readOnly(details, "Insertion", fmt(pdf.insertX + ox) + ", " + fmt(pdf.insertY + oy), "propPdfInsertion");
-        readOnly(details, "Scale", fmt(pdf.scale), "propPdfScale");
+        // AutoCAD shows a mirrored underlay as a negative X scale (issue #1700).
+        readOnly(details, "Scale", pdf.mirrored ? fmt(-pdf.scale) + " (X), " + fmt(pdf.scale) + " (Y)" : fmt(pdf.scale),
+                 "propPdfScale");
         readOnly(details, "Rotation", fmt(pdf.rotationDeg) + "°", "propPdfRotation");
         readOnly(details, "Page size", fmt(pdf.pageWidthPts * pdf.scale) + " × " + fmt(pdf.pageHeightPts * pdf.scale), "propPdfDimensions");
       } else if (e.type == SelectedEntity::Type::PointCloud && valid(st.drawing.cadPointClouds.size()) && st.drawing.cadPointClouds[static_cast<size_t>(i)]) {

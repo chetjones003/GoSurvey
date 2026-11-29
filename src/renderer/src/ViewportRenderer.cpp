@@ -1576,15 +1576,14 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glUniform1f(texTransparentBgLoc, att.showBackground ? 0.f : 1.f);
       glUniform1f(texDarkBgLoc,        att.snapVisDark ? 1.f : 0.f);
 
-      const float cosR = std::cos(att.rotationDeg * 3.14159265f / 180.f);
-      const float sinR = std::sin(att.rotationDeg * 3.14159265f / 180.f);
-      const float W    = att.pageWidthPts  * att.scale;
-      const float H    = att.pageHeightPts * att.scale;
+      const float W    = att.pageWidthPts;
+      const float H    = att.pageHeightPts;
 
-      // Four corners in local space; UV maps (0,0)=BL to (1,1)=TR.
+      // Four page corners (PDF points) placed by the underlay's one mapping, mirror included; UV
+      // maps (0,0)=BL to (1,1)=TR, so a mirrored underlay draws its page mirrored.
       auto corner = [&](float px, float py, float u, float v) -> std::array<float, 4> {
-        const float lx = att.insertX + px * cosR - py * sinR;
-        const float ly = att.insertY + px * sinR + py * cosR;
+        double lx = 0.0, ly = 0.0;
+        PdfPageToWorld(att, px, py, &lx, &ly);
         // Shift into view-relative space (subtract anchor).
         return {static_cast<float>(lx - viewAnchorX),
                 static_cast<float>(ly - viewAnchorY), u, v};

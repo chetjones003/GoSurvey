@@ -263,7 +263,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
   for (auto& att : st.drawing.pdfAttachments) {
     HelmertPt(a, b, tx, ty, &att.insertX, &att.insertY);
     att.scale      = std::max(att.scale * sc, 1e-9f);
-    att.rotationDeg += rad * kR2D;
+    att.rotationDeg = PdfNormalizedRotationDeg(static_cast<double>(att.rotationDeg) + rad * kR2D);
   }
 
   // Survey points

@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -821,18 +823,19 @@ std::vector<KindRow> BuildTable() {
       [](const AppCommandState& st) { return st.drawing.pdfAttachments.size(); },
       [](const AppCommandState& st, size_t i) -> EntityProbe {
         const PdfAttachment& p = st.drawing.pdfAttachments[i];
-        return {{{p.insertX, p.insertY, 0.0}}, {p.scale, p.rotationDeg, p.pageWidthPts, p.pageHeightPts}};
+        return {{{p.insertX, p.insertY, 0.0}},
+                {p.scale, p.rotationDeg, p.pageWidthPts, p.pageHeightPts, p.mirrored ? 1.0 : 0.0}};
       },
       Applied([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapRotPlan);
-        out.scalars[1] = p.scalars[1] - 90.0;
+        out.scalars[1] = p.scalars[1] + 270.0;  // ROTATE -90, kept in [0, 360) like AutoCAD's group 50
         return out;
       }),
       Duplicated([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapRotPlan);
-        out.scalars[1] = p.scalars[1] - 90.0;
+        out.scalars[1] = p.scalars[1] + 270.0;  // ROTATE -90, kept in [0, 360) like AutoCAD's group 50
         return out;
       }),
       Refused(),
@@ -841,7 +844,13 @@ std::vector<KindRow> BuildTable() {
         out.scalars[0] = p.scalars[0] * kScaleFactor;
         return out;
       }),
-      Refused(), // An underlay's placement cannot store a reflection yet (AutoCAD behaviour unconfirmed).
+      // AutoCAD 2025 (oracle pdf-mirror-y): MIRROR reflects the insertion and negates the X scale
+      // (group 41 = -1); across a vertical line an unrotated underlay keeps rotation 0.
+      Duplicated([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapMirrorX);
+        out.scalars[4] = 1.0;
+        return out;
+      }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       // Gap: PDF underlays are absent from ComputeWorldExtents / CollectEntityBoxes / ComputeWorldExtents3d.
@@ -1860,4 +1869,82 @@ TEST_CASE("DIMLINEAR Rotated waits for its angle: a click or Enter does not plac
   SubmitLine(st, "2,8", log);
   REQUIRE(st.drawing.cadAnnotations.size() == 1);
   CHECK(st.drawing.cadAnnotations[0].dimLinearRotationRad == Catch::Approx(kPi / 4.0));
+}
+
+TEST_CASE("PDF underlay MIRROR follows AutoCAD: reflected insertion, negated X scale, 2*phi - theta + 180",
+          "[pdf][issue1700]") {
+  // Expected values: AutoCAD 2025 accoreconsole, PDFUNDERLAY at (16,12), scale 1 (oracle pdf-mirror-*).
+  struct Case {
+    const char* name;
+    float rotationDeg;
+    const char* p1;
+    const char* p2;
+    double x, y, rot;
+  };
+  const Case cases[] = {
+      {"across Y", 0.f, "0,0", "0,10", -16.0, 12.0, 0.0},
+      {"across X", 0.f, "0,0", "10,0", 16.0, -12.0, 180.0},
+      {"across y = x", 0.f, "0,0", "10,10", 12.0, 16.0, 270.0},
+      {"a 30-degree underlay across Y", 30.f, "0,0", "0,10", -16.0, 12.0, 330.0},
+  };
+  for (const Case& k : cases) {
+    INFO(k.name);
+    AppCommandState st;
+    PdfAttachment pdf;
+    pdf.filePath = "test.pdf";
+    pdf.insertX = 16.f;
+    pdf.insertY = 12.f;
+    pdf.rotationDeg = k.rotationDeg;
+    pdf.pageWidthPts = 4.f;
+    pdf.pageHeightPts = 3.f;
+    st.drawing.pdfAttachments.push_back(pdf);
+    SelectOne(st, SelectedEntity::Type::PdfUnderlay);
+    std::vector<std::string> log;
+    REQUIRE(DispatchByPrimaryForTest("mirror", st, log));
+    SubmitLine(st, k.p1, log);
+    SubmitLine(st, k.p2, log);
+    SubmitLine(st, "n", log);
+    REQUIRE(st.drawing.pdfAttachments.size() == 2);
+    const PdfAttachment& m = st.drawing.pdfAttachments[1];
+    CHECK(m.insertX == Catch::Approx(k.x).margin(1e-4));
+    CHECK(m.insertY == Catch::Approx(k.y).margin(1e-4));
+    CHECK(std::fmod(m.rotationDeg + 360.0, 360.0) == Catch::Approx(k.rot).margin(1e-3));
+    CHECK(m.mirrored);  // AutoCAD group 41 = -1
+    CHECK_FALSE(st.drawing.pdfAttachments[0].mirrored);  // the source stays
+    // The mirrored page lies where the mirror image of the source page is: its far corner is the
+    // reflection of the source's.
+    double sx = 0, sy = 0, mx = 0, my = 0;
+    PdfPageToWorld(st.drawing.pdfAttachments[0], 4.0, 3.0, &sx, &sy);
+    PdfPageToWorld(m, 4.0, 3.0, &mx, &my);
+    const double ax = std::atof(k.p2) - std::atof(k.p1);  // the mirror line through the origin
+    const double ay = std::atof(std::strchr(k.p2, ',') + 1);
+    const double len = std::hypot(ax, ay), ux = ax / len, uy = ay / len;
+    const double d = sx * ux + sy * uy;
+    CHECK(mx == Catch::Approx(2.0 * d * ux - sx).margin(1e-3));
+    CHECK(my == Catch::Approx(2.0 * d * uy - sy).margin(1e-3));
+  }
+}
+
+TEST_CASE("Mirroring a mirrored PDF underlay mirrors it back", "[pdf][issue1700]") {
+  AppCommandState st;
+  PdfAttachment pdf;
+  pdf.filePath = "test.pdf";
+  pdf.insertX = 16.f;
+  pdf.insertY = 12.f;
+  pdf.pageWidthPts = 4.f;
+  pdf.pageHeightPts = 3.f;
+  st.drawing.pdfAttachments.push_back(pdf);
+  std::vector<std::string> log;
+  for (int pass = 0; pass < 2; ++pass) {
+    st.selection = {{SelectedEntity::Type::PdfUnderlay, static_cast<int>(st.drawing.pdfAttachments.size()) - 1}};
+    REQUIRE(DispatchByPrimaryForTest("mirror", st, log));
+    SubmitLine(st, "0,0", log);
+    SubmitLine(st, "0,10", log);
+    SubmitLine(st, "n", log);
+  }
+  REQUIRE(st.drawing.pdfAttachments.size() == 3);
+  const PdfAttachment& twice = st.drawing.pdfAttachments[2];
+  CHECK_FALSE(twice.mirrored);
+  CHECK(twice.insertX == Catch::Approx(16.0));
+  CHECK(twice.rotationDeg == Catch::Approx(0.0).margin(1e-4));
 }

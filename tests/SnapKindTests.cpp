@@ -624,3 +624,21 @@ TEST_CASE("Box select: a point at survey coordinates is tested without float rou
   CHECK(BoxSelect(st, 499999.f, 0.f, 500000.f, 10.f, true) == 0);
   CHECK(BoxSelect(st, 499999.f, 0.f, 500000.f, 10.f, false) == 0);
 }
+
+TEST_CASE("Box select finds a mirrored PDF underlay where its page is drawn", "[pdf][select][issue1700]") {
+  AppCommandState st;
+  PdfAttachment pdf;
+  pdf.filePath = "test.pdf";
+  pdf.insertX = 16.f;
+  pdf.insertY = 12.f;
+  pdf.pageWidthPts = 4.f;
+  pdf.pageHeightPts = 3.f;
+  pdf.mirrored = true;  // the page runs left of its insertion: x in [12, 16]
+  st.drawing.pdfAttachments.push_back(pdf);
+  double px = 0.0, py = 0.0;
+  PdfWorldToPage(pdf, 13.0, 13.0, &px, &py);  // inside the drawn page
+  CHECK(px == Catch::Approx(3.0));
+  CHECK(py == Catch::Approx(1.0));
+  CHECK(BoxSelect(st, 11.5f, 11.5f, 16.5f, 15.5f, true) == 1);
+  CHECK(BoxSelect(st, 16.5f, 11.5f, 20.5f, 15.5f, false) == 0);  // where an unmirrored page would be
+}
