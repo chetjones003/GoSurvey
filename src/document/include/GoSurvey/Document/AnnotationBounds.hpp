@@ -32,7 +32,9 @@ inline void CadAnnotationRoughBounds(const CadAnnotation& a, float modelUnitsPer
     CadTextAnnotationBounds(a, h, outMnX, outMnY, outMxX, outMxY);
     return;
   }
-  if ((a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear) && CadAnnotationTilted(a)) {
+  if ((a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear ||
+       a.kind == CadAnnotation::Kind::DimAngular) &&
+      CadAnnotationTilted(a)) {
     // A tilted dimension (issue #1700): its box in its own plane, where its corners show in plan.
     CadAnnotation inPlane = a;
     inPlane.nx = 0.f;
@@ -40,8 +42,11 @@ inline void CadAnnotationRoughBounds(const CadAnnotation& a, float modelUnitsPer
     inPlane.nz = 1.f;
     float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
     CadAnnotationRoughBounds(inPlane, modelUnitsPerPlottedInch, &x0, &y0, &x1, &y1);
-    const float xs[4] = {x0, x1, x1, x0}, ys[4] = {y0, y0, y1, y1};
-    for (int i = 0; i < 4; ++i) {
+    // Its box corners and its measured points (an angular dimension's vertex and rays).
+    const double xs[7] = {x0, x1, x1, x0, a.dimExt1X, a.dimExt2X, a.dimAngVertexX};
+    const double ys[7] = {y0, y0, y1, y1, a.dimExt1Y, a.dimExt2Y, a.dimAngVertexY};
+    const int n = a.kind == CadAnnotation::Kind::DimAngular ? 7 : 6;
+    for (int i = 0; i < n; ++i) {
       const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, xs[i], ys[i]);
       const float qx = static_cast<float>(q.x), qy = static_cast<float>(q.y);
       *outMnX = i == 0 ? qx : std::min(*outMnX, qx);

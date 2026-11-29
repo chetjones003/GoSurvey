@@ -67,19 +67,25 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       addPlaneShift(u, &an.insX, &an.insY, &an.insZ);
       addPlaneShift(u, &an.boxMinX, &an.boxMinY, nullptr);
       addPlaneShift(u, &an.boxMaxX, &an.boxMaxY, nullptr);
-      if (an.kind == CadAnnotation::Kind::DimAligned || an.kind == CadAnnotation::Kind::DimLinear) {
+      if (an.kind == CadAnnotation::Kind::DimAligned || an.kind == CadAnnotation::Kind::DimLinear ||
+          an.kind == CadAnnotation::Kind::DimAngular) {
         addPlaneShift(u, &an.dimExt1X, &an.dimExt1Y, nullptr);
         addPlaneShift(u, &an.dimExt2X, &an.dimExt2Y, nullptr);
       }
+      if (an.kind == CadAnnotation::Kind::DimAngular)
+        addPlaneShift(u, &an.dimAngVertexX, &an.dimAngVertexY, nullptr);
       continue;
     }
     add2(&an.insX, &an.insY);
     add2(&an.boxMinX, &an.boxMinY);
     add2(&an.boxMaxX, &an.boxMaxY);
-    if (an.kind == CadAnnotation::Kind::DimAligned || an.kind == CadAnnotation::Kind::DimLinear) {
+    if (an.kind == CadAnnotation::Kind::DimAligned || an.kind == CadAnnotation::Kind::DimLinear ||
+        an.kind == CadAnnotation::Kind::DimAngular) {
       add2(&an.dimExt1X, &an.dimExt1Y);
       add2(&an.dimExt2X, &an.dimExt2Y);
     }
+    if (an.kind == CadAnnotation::Kind::DimAngular)  // its vertex moves with its rays
+      add2(&an.dimAngVertexX, &an.dimAngVertexY);
   }
   for (CadTable& t : st.drawing.cadTables) {
     if (CadTableTilted(t))

@@ -399,6 +399,10 @@ above.
   points and 11 (text) in the OCS with 210, and reads them back at the top level of model space; DXF
   writes the strokes in 3D and the label in the OCS. A flattened dimension lands where its points show
   from above, its offset re-measured. Grips are off for a tilted dimension.
+- **Angular dimensions** keep their plane the same way: vertex, ray points and label in the plane's
+  coordinates, the arc radius unchanged by a rigid turn; DWG writes the vertex (15), ray points (13,
+  14) and arc point (10) as world points, the arc point on the bisector in the plane. Flattened, an
+  angular dimension keeps its true angle as its text and its radius is re-measured where its arc
+  shows. (The plan origin rebase now moves an angular dimension's vertex and rays too.)
 - **Not yet:** frame grips on a tilted MTEXT and grips on a tilted dimension; tilted text inside a
-  block definition or a block insert read from a file keeps the plan reading; angular dimensions in a
-  tilted plane.
+  block definition or a block insert read from a file keeps the plan reading.
