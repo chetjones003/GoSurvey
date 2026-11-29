@@ -1,0 +1,61 @@
+# Test Block previews unsaved editor geometry and keeps its undo and saves isolated.
+NEW
+CMD BTESTBLOCK
+EXPECT LOG "open a block with BEDIT first"
+CMD BEDIT EMPTY
+CMD BTESTBLOCK
+EXPECT LOG "the block has no objects to test"
+CMD BCLOSE DISCARD
+CMD MKLINE 0,0, 10,0
+CMD SELLINE
+CMD BLOCK TREE, 0, 0, CONVERT
+CMD MKLINE 5,5, 6,6
+SAVEAS %OUT%/drawing.dwg
+
+CMD BEDIT TREE
+CMD BTESTBLOCK
+CMD MKLINE 7,7, 8,8
+CMD BCLOSE
+CMD BCLOSE
+SAVEAS %OUT%/after-clean-test.dwg
+EXPECT SAMEFILE %OUT%/drawing.dwg %OUT%/after-clean-test.dwg
+
+CMD BEDIT TREE
+CMD MKLINE 0,1, 0,2
+CMD BPARAM WIDTH, LINEAR, 1
+CMD BVISIBILITY OPEN
+CMD BTESTBLOCK
+EXPECT LOG "testing"
+EXPECT LINES 0
+CMD UNDO
+EXPECT LOG "Nothing to undo"
+SAVEAS REFUSED %OUT%/drawing.dwg
+SAVEAS REFUSED %OUT%/never-written.dwg
+EXPECT LOG "Test Block is active"
+EXPECT LOG "temporary model replaced the drawing model"
+EXPECT LOG "BCLOSE again to return to the drawing"
+
+CMD SELBLOCK
+CMD BSETPARAM WIDTH, 2
+CMD BSETVIS OPEN
+CMD EXPLODE
+EXPECT LINES 2
+CMD BTESTBLOCK
+EXPECT LINES 0
+CMD BEDIT EMPTY
+EXPECT LOG "close the test block first"
+CMD BCLOSE SAVE
+EXPECT LOG "back in the block editor"
+EXPECT LINES 2
+SAVEAS REFUSED %OUT%/drawing.dwg
+EXPECT LOG "BEDIT is active"
+CMD BCLOSE
+EXPECT LOG "unsaved changes"
+CMD BCLOSE DISCARD
+EXPECT LINES 1
+SAVEAS %OUT%/restored.dwg
+OPEN %OUT%/restored.dwg
+EXPECT LINES 1
+CMD BEDIT TREE
+EXPECT LINES 1
+CMD BCLOSE

@@ -228,6 +228,9 @@ bool OpenDrawingDocument(AppCommandState& st, const char* pathUtf8, std::vector<
 }
 
 const char* DrawingSaveRefusal(const AppCommandState& st) {
+  if (st.blockTest)
+    return "Test Block is active. Its temporary model replaced the drawing model. "
+           "Run BCLOSE to end the test, then BCLOSE again to return to the drawing before saving.";
   if (st.blockEditActive)
     return kBeditDrawingSaveRefusal;
   return nullptr;

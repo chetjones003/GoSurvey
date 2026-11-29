@@ -97,6 +97,13 @@ Autodesk's object enabler. No third-party reader can reach them.
 
 ## DWG
 
+- `QSAVE` writes the current DWG. The File menu's **Save** action and Ctrl+S use this command.
+- `SAVE` prompts for a DWG destination. For a named drawing it saves a copy and keeps the current drawing open under its original name. For an unnamed drawing it names and saves the current drawing.
+- `SAVEAS` prompts for a DWG destination and makes that file the current drawing.
+- The save dialog offers the DWG versions supported by GoSurvey's writer. `QSAVE` preserves the version of a named DWG when the writer supports it.
+
+During Test Block, run `BCLOSE` to return to the block editor and again to return to the drawing before saving.
+
 **File → Import DWG… / Export DWG…**
 
 DWG goes through an **external converter**. The menu items stay disabled until one is found:
