@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 #include <cstdio>
 
 namespace CadCoord {
@@ -53,8 +54,8 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
   }
   // Plane coordinates (issue #1700): the plan shift read in a tilted plane's axes, in double precision
   // and added to each stored value before it is rounded once, as add2 does in plan.
-  const auto addPlaneShift = [&](const ucs::Ucs& u, float* x, float* y, float* z) {
-    const auto add = [](float* v, double d) { *v = static_cast<float>(static_cast<double>(*v) + d); };
+  const auto addPlaneShift = [&](const ucs::Ucs& u, auto* x, auto* y, float* z) {
+    const auto add = [](auto* v, double d) { *v = static_cast<std::remove_reference_t<decltype(*v)>>(static_cast<double>(*v) + d); };
     add(x, dx * u.xAxis.x + dy * u.xAxis.y);
     add(y, dx * u.yAxis.x + dy * u.yAxis.y);
     if (z != nullptr)
@@ -66,6 +67,10 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       addPlaneShift(u, &an.insX, &an.insY, &an.insZ);
       addPlaneShift(u, &an.boxMinX, &an.boxMinY, nullptr);
       addPlaneShift(u, &an.boxMaxX, &an.boxMaxY, nullptr);
+      if (an.kind == CadAnnotation::Kind::DimAligned || an.kind == CadAnnotation::Kind::DimLinear) {
+        addPlaneShift(u, &an.dimExt1X, &an.dimExt1Y, nullptr);
+        addPlaneShift(u, &an.dimExt2X, &an.dimExt2Y, nullptr);
+      }
       continue;
     }
     add2(&an.insX, &an.insY);

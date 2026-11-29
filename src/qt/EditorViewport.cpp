@@ -1448,7 +1448,7 @@ void EditorViewport::paintGL() {
           if (selected.index >= 0 && static_cast<std::size_t>(selected.index) < m_State.drawing.cadAnnotations.size()) {
             const CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(selected.index)];
             if (CadAnnotationTilted(ann)) {
-              // A tilted MTEXT (issue #1700) has no frame grips yet.
+              // A tilted MTEXT or dimension (issue #1700) has no grips yet.
             } else if (CadMtextHasFrameGrips(ann)) {
               // Issue #1667: the frame's corners as drawn (rotated, annotative-scaled), then the insertion.
               float xs[5], ys[5];
@@ -1923,7 +1923,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             m_GripMovedWithButton = false;
             if (changed) changed(); update(); return;
           }
-        } else if (annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear) {
+        } else if ((annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear) &&
+                   !CadAnnotationTilted(annotation)) {  // a tilted dimension has no grips yet (issue #1700)
           float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, measure = 0.f;
           if (CadDimAnyGeometry(annotation, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &measure)) {
             const float offset = annotation.dimSignedOffset;

@@ -629,9 +629,11 @@ inline constexpr float kCadTextAdvanceFactor = 0.55f;
   return kCadTextAdvanceFactor * h * std::max(1.f, static_cast<float>(CadTextGlyphCount(text)));
 }
 
-/// True for a TEXT or MTEXT lying out of plan (issue #1700): its coordinates are its plane's own.
+/// True for a TEXT, MTEXT or linear or aligned dimension lying out of plan (issue #1700): its
+/// coordinates (insertion, box, extension points) are its plane's own.
 [[nodiscard]] inline bool CadAnnotationTilted(const CadAnnotation& a) {
-  return (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext) &&
+  return (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ||
+          a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) &&
          !(a.nx == 0.f && a.ny == 0.f && a.nz == 1.f);
 }
 
@@ -681,6 +683,30 @@ inline void CadAnnotationPlaneDelta(const CadAnnotation& a, float dx, float dy, 
   *px = static_cast<float>(ray3d::Dot(d, u.xAxis));
   *py = static_cast<float>(ray3d::Dot(d, u.yAxis));
   *pz = static_cast<float>(ray3d::Dot(d, u.zAxis));
+}
+
+/// Moves \p a by (\p px, \p py) in its plane's coordinates and \p pz along its normal (a plan move
+/// read through \ref CadAnnotationPlaneDelta): its insertion, its box and a dimension's points.
+inline void CadAnnotationShiftInPlane(CadAnnotation& a, double px, double py, double pz) {
+  const auto add = [](auto* v, double d) { *v = static_cast<std::remove_reference_t<decltype(*v)>>(static_cast<double>(*v) + d); };
+  add(&a.insX, px);
+  add(&a.insY, py);
+  add(&a.insZ, pz);
+  add(&a.boxMinX, px);
+  add(&a.boxMaxX, px);
+  add(&a.boxMinY, py);
+  add(&a.boxMaxY, py);
+  if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear ||
+      a.kind == CadAnnotation::Kind::DimAngular) {
+    add(&a.dimExt1X, px);
+    add(&a.dimExt1Y, py);
+    add(&a.dimExt2X, px);
+    add(&a.dimExt2Y, py);
+    if (a.kind == CadAnnotation::Kind::DimAngular) {
+      add(&a.dimAngVertexX, px);
+      add(&a.dimAngVertexY, py);
+    }
+  }
 }
 
 /// The four corners of a text quad (plane coordinates, as \ref CadTextAnnotationQuad gives them) in
@@ -791,6 +817,69 @@ inline void CadMtextPlaceFrame(CadAnnotation& a, float w, float h) {
 inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
   if (!CadAnnotationTilted(a))
     return;
+  if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
+    // A dimension lands where its points show from above: its extension points and label move to
+    // their plan positions, a linear one turns to the plan direction its dimension line shows, and
+    // the offset is re-measured to where its dimension line shows.
+    const auto plan = [&](double x, double y) { return CadAnnotationPlaneToLocal(a, x, y); };
+    const ray3d::Vec3 e1 = plan(a.dimExt1X, a.dimExt1Y), e2 = plan(a.dimExt2X, a.dimExt2Y);
+    const ray3d::Vec3 label = plan(a.insX, a.insY);
+    const double tr = static_cast<double>(a.rotationRad);
+    const ray3d::Vec3 labelAlong = plan(a.insX + std::cos(tr), a.insY + std::sin(tr));
+    double ux = std::cos(a.dimLinearRotationRad), uy = std::sin(a.dimLinearRotationRad);
+    if (a.kind == CadAnnotation::Kind::DimAligned) {
+      const double tx = a.dimExt2X - a.dimExt1X, ty = a.dimExt2Y - a.dimExt1Y, tl = std::hypot(tx, ty);
+      ux = tl > 1e-12 ? tx / tl : 1.0;
+      uy = tl > 1e-12 ? ty / tl : 0.0;
+    }
+    const double mx = 0.5 * (a.dimExt1X + a.dimExt2X), my = 0.5 * (a.dimExt1Y + a.dimExt2Y);
+    const ray3d::Vec3 line0 = plan(mx - uy * a.dimSignedOffset, my + ux * a.dimSignedOffset);
+    const ray3d::Vec3 line1 = plan(mx - uy * a.dimSignedOffset + ux, my + ux * a.dimSignedOffset + uy);
+    a.nx = 0.f;
+    a.ny = 0.f;
+    a.nz = 1.f;
+    a.dimExt1X = e1.x;
+    a.dimExt1Y = e1.y;
+    a.dimExt2X = e2.x;
+    a.dimExt2Y = e2.y;
+    a.insX = static_cast<float>(label.x);
+    a.insY = static_cast<float>(label.y);
+    a.insZ = static_cast<float>(label.z);
+    // The label reads along the direction it shows from above.
+    if (std::hypot(labelAlong.x - label.x, labelAlong.y - label.y) > 1e-9)
+      a.rotationRad = static_cast<float>(std::atan2(labelAlong.y - label.y, labelAlong.x - label.x));
+    // The measured value stays the dimension's true length, not the shorter span it shows in plan.
+    if (a.dimensionTextOverride.empty())
+      a.dimensionTextOverride = a.text;
+    double px = line1.x - line0.x, py = line1.y - line0.y;
+    if (std::hypot(px, py) <= 1e-9) {  // its dimension line stands vertical: measure along its points
+      px = e2.x - e1.x;
+      py = e2.y - e1.y;
+    }
+    const double pl = std::hypot(px, py);
+    if (a.kind == CadAnnotation::Kind::DimLinear && pl > 1e-9) {
+      // Normalized to [0, 2 pi) and exact at the cardinal angles, as everywhere else.
+      const double twoPi = 6.283185307179586476925286766559;
+      double r = std::fmod(std::atan2(py, px), twoPi);
+      if (r < 0.0)
+        r += twoPi;
+      for (int k = 0; k <= 4; ++k)
+        if (std::fabs(r - k * 0.25 * twoPi) < 1e-9)
+          r = k == 4 ? 0.0 : k * 0.25 * twoPi;
+      a.dimLinearRotationRad = r;
+    }
+    if (a.kind == CadAnnotation::Kind::DimAligned) {
+      const double tx = e2.x - e1.x, ty = e2.y - e1.y, tl = std::hypot(tx, ty);
+      px = tl > 1e-12 ? tx : px;
+      py = tl > 1e-12 ? ty : py;
+    }
+    const double nl = std::hypot(px, py);
+    if (nl > 1e-12) {
+      const double nxp = -py / nl, nyp = px / nl;
+      a.dimSignedOffset = (line0.x - 0.5 * (e1.x + e2.x)) * nxp + (line0.y - 0.5 * (e1.y + e2.y)) * nyp;
+    }
+    return;
+  }
   const bool mtext = a.kind == CadAnnotation::Kind::Mtext;
   if (mtext)
     CadMtextSyncInsertion(a);

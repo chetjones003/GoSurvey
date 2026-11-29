@@ -38,7 +38,7 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
         ++tilted;
     if (tilted > 0)
       log->push_back(std::string(commandName) + " — " + std::to_string(tilted) +
-                     " text(s) in a tilted plane laid flat in the block: block content is drawn in plan.");
+                     " annotation(s) in a tilted plane laid flat in the block: block content is drawn in plan.");
   }
   for (const SelectedEntity& e : st.selection) {
     if (e.type == SelectedEntity::Type::LineSeg) {
@@ -84,6 +84,16 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       t.insX -= bx;
       t.insY -= by;
       t.insZ -= bz;
+      // A dimension's points move to the block's base point with its label.
+      if (t.kind == CadAnnotation::Kind::DimAligned || t.kind == CadAnnotation::Kind::DimLinear ||
+          t.kind == CadAnnotation::Kind::DimAngular) {
+        t.dimExt1X -= bx;
+        t.dimExt1Y -= by;
+        t.dimExt2X -= bx;
+        t.dimExt2Y -= by;
+        t.dimAngVertexX -= bx;
+        t.dimAngVertexY -= by;
+      }
       c->cadAnnotations.push_back(std::move(t));
       EntityAttributes a{};
       if (static_cast<size_t>(e.index) < st.drawing.cadAnnotationAttrs.size())

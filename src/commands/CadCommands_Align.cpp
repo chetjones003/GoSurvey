@@ -213,13 +213,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
       const double dz = z0 - CadAnnotationPlaneToLocal(moved, moved.insX, moved.insY).z;
       float px = 0.f, py = 0.f, pz = 0.f;
       CadAnnotationPlaneDelta(moved, 0.f, 0.f, static_cast<float>(dz), &px, &py, &pz);
-      moved.insX += px;
-      moved.insY += py;
-      moved.insZ += pz;
-      moved.boxMinX += px;
-      moved.boxMaxX += px;
-      moved.boxMinY += py;
-      moved.boxMaxY += py;
+      CadAnnotationShiftInPlane(moved, px, py, pz);  // a dimension's points move with its label
       continue;
     }
     HelmertPt(a, b, tx, ty, &ann.insX, &ann.insY);

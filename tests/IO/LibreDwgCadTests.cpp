@@ -7440,6 +7440,99 @@ TEST_CASE("A tilted table keeps its plane in the document file, writes its grid 
   CHECK(afterEdge.y - after0.y == Catch::Approx(beforeEdge.y - before0.y).margin(1e-4));
 }
 
+TEST_CASE("DWG and the document file keep a tilted linear and aligned dimension in its plane (issue #1700)",
+          "[dwg][gs][dimension][issue1700]") {
+  for (const CadAnnotation::Kind kind : {CadAnnotation::Kind::DimLinear, CadAnnotation::Kind::DimAligned}) {
+    CadAnnotation d;
+    d.kind = kind;
+    d.dimExt1X = 16.0;
+    d.dimExt1Y = 12.0;
+    d.dimExt2X = 20.0;
+    d.dimExt2Y = 12.0;
+    d.dimSignedOffset = 2.0;
+    d.insX = 18.f;
+    d.insY = 14.f;
+    d.plottedHeightInches = 0.1f;
+    CadDrawingEntityStore store;
+    store.cadAnnotations.push_back(d);
+    store.cadAnnotationAttrs.push_back(EntityAttributes{});
+    REQUIRE(GoSurvey::Document::TransformEntity(
+        store, {GoSurvey::Document::EntityKind::Annotation, 0},
+        GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, 3.14159265358979323846 / 2.0)));
+    const CadAnnotation want = store.cadAnnotations[0];
+    REQUIRE(CadAnnotationTilted(want));
+    for (const bool dwg : {true, false}) {
+      INFO((kind == CadAnnotation::Kind::DimLinear ? "linear " : "aligned ") << (dwg ? "DWG" : ".gs"));
+      AppCommandState st;
+      st.drawing.modelUnitsPerPlottedInch = 1.f;
+      st.drawing.worldDocumentOriginX = 1000.0;
+      st.drawing.worldDocumentOriginY = 2000.0;
+      st.drawing.cadAnnotations.push_back(want);
+      st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+      std::vector<std::string> log;
+      AppCommandState in;
+      in.drawing.modelUnitsPerPlottedInch = 1.f;
+      in.drawing.worldDocumentOriginX = 1000.0;
+      in.drawing.worldDocumentOriginY = 2000.0;
+      if (dwg) {
+        ScratchDir dir("dwg-dim-tilted");
+        const auto p = (dir.path / "d.dwg").string();
+        REQUIRE(ExportDwgFile(st, p.c_str(), log));
+        StripGosurveyDwgTrailer(p);  // read the DIMENSION entity, not GoSurvey's own payload
+        REQUIRE(ImportDwgFile(in, p.c_str(), log));
+      } else {
+        REQUIRE(LoadGoSurveyFromJsonUtf8(in, SerializeGoSurveyJson(st), log));
+      }
+      REQUIRE(in.drawing.cadAnnotations.size() == 1);
+      const CadAnnotation& back = in.drawing.cadAnnotations[0];
+      CHECK(back.kind == kind);
+      REQUIRE(CadAnnotationTilted(back));
+      CHECK(back.nx == Catch::Approx(1.f).margin(1e-5));
+      for (const int e : {1, 2}) {
+        const ray3d::Vec3 got = CadAnnotationPlaneToLocal(back, e == 1 ? back.dimExt1X : back.dimExt2X,
+                                                          e == 1 ? back.dimExt1Y : back.dimExt2Y);
+        const ray3d::Vec3 exp = CadAnnotationPlaneToLocal(want, e == 1 ? want.dimExt1X : want.dimExt2X,
+                                                          e == 1 ? want.dimExt1Y : want.dimExt2Y);
+        // In world coordinates: a DWG read sets its own document origin.
+        CHECK(got.x + in.drawing.worldDocumentOriginX == Catch::Approx(exp.x + 1000.0).margin(1e-3));
+        CHECK(got.y + in.drawing.worldDocumentOriginY == Catch::Approx(exp.y + 2000.0).margin(1e-3));
+        CHECK(got.z == Catch::Approx(exp.z).margin(1e-4));
+      }
+      CHECK(back.dimSignedOffset == Catch::Approx(want.dimSignedOffset).margin(1e-4));
+      if (kind == CadAnnotation::Kind::DimLinear)
+        CHECK(std::remainder(back.dimLinearRotationRad - want.dimLinearRotationRad, 2.0 * 3.14159265358979323846) ==
+              Catch::Approx(0.0).margin(1e-4));
+    }
+  }
+}
+
+TEST_CASE("A dimension standing upright is picked in plan by its extension line, not only its label (issue #1700)",
+          "[pick][dimension][issue1700]") {
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  CadAnnotation d;
+  d.kind = CadAnnotation::Kind::DimLinear;
+  d.dimExt1X = 16.0;
+  d.dimExt1Y = 12.0;
+  d.dimExt2X = 20.0;
+  d.dimExt2Y = 12.0;
+  d.dimSignedOffset = 2.0;
+  d.insX = 18.f;
+  d.insY = 14.f;
+  d.plottedHeightInches = 0.1f;
+  CadDrawingEntityStore store;
+  store.cadAnnotations.push_back(d);
+  store.cadAnnotationAttrs.push_back(EntityAttributes{});
+  REQUIRE(GoSurvey::Document::TransformEntity(
+      store, {GoSurvey::Document::EntityKind::Annotation, 0},
+      GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, 3.14159265358979323846 / 2.0)));
+  st.drawing.cadAnnotations = store.cadAnnotations;
+  st.drawing.cadAnnotationAttrs = store.cadAnnotationAttrs;
+  // It stands in the plane x = 0: its first extension line runs (0,12,-16) to (0,14,-16), a sliver in plan.
+  CHECK(PickCadAnnotationAt(0.001f, 12.6f, st, 1.f, 1000.f) == 0);
+  CHECK(PickCadAnnotationAt(0.5f, 12.6f, st, 1.f, 1000.f) == -1);
+}
+
 TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #1700)", "[paste][convert][issue1700]") {
   CadAnnotation t = TiltedText(CadAnnotation::Kind::Text);
   CadAnnotationFlattenToPlan(t);

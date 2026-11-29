@@ -136,8 +136,11 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.rotationRad = o.value("rotationRad", a.rotationRad);
   if (const auto nIt = o.find("normal"); nIt != o.end() && nIt->is_array() && nIt->size() == 3 &&
                                           (*nIt)[0].is_number() && (*nIt)[1].is_number() && (*nIt)[2].is_number() &&
-                                          (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext)) {
-    // A tilted TEXT or MTEXT (issue #1700). A normal that is not a usable direction leaves it in plan.
+                                          (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ||
+                                           a.kind == CadAnnotation::Kind::DimLinear ||
+                                           a.kind == CadAnnotation::Kind::DimAligned)) {
+    // A tilted TEXT, MTEXT or linear or aligned dimension (issue #1700). A normal that is not a usable
+    // direction leaves it in plan.
     const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
     const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
     if (std::isfinite(len) && len > 0.5 && len < 2.0) {
