@@ -388,6 +388,13 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       if (m_CommandBar) m_CommandBar->Append("Open or create a drawing before entering commands.");
       return true;
     }
+    if (widget == m_Command && (m_DrawingSavePrompt || m_SetFileDialogPending)) {
+      const QString line = m_Command->text();
+      if (m_CommandSuggestions) m_CommandSuggestions->hide();
+      m_Command->clear();
+      Submit(line, true);
+      return true;
+    }
     if (widget == m_Command && DynamicInputAcceptsInput()) return SubmitDraftingInput();
     if (m_CommandSuggestions && m_CommandSuggestions->isVisible() &&
         m_CommandSuggestionModel && m_CommandSuggestionModel->rowCount() > 0) {
@@ -400,7 +407,11 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       // OPEN and CUT are routed by EditorWindow::Submit rather than the command registry, so they need the
       // same exact-name precedence when a fuzzy suggestion such as OPENPACK or CREATEDATASHORTCUT is highlighted.
       const bool exactRoutedVerb = typedCommand.compare(QStringLiteral("OPEN"), Qt::CaseInsensitive) == 0 ||
-                                   typedCommand.compare(QStringLiteral("CUT"), Qt::CaseInsensitive) == 0;
+                                   typedCommand.compare(QStringLiteral("CUT"), Qt::CaseInsensitive) == 0 ||
+                                   typedCommand.compare(QStringLiteral("SAVE"), Qt::CaseInsensitive) == 0 ||
+                                   typedCommand.compare(QStringLiteral("SAVEAS"), Qt::CaseInsensitive) == 0 ||
+                                   typedCommand.compare(QStringLiteral("QSAVE"), Qt::CaseInsensitive) == 0 ||
+                                   typedCommand.compare(QStringLiteral("FILEDIA"), Qt::CaseInsensitive) == 0;
       const bool hasArguments = typedCommand.contains(' ') || typedCommand.contains('\t');
       QString command;
       if (exactRoutedVerb)

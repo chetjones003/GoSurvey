@@ -322,6 +322,7 @@ for a compact list inside the program.
 | `BCONNECTEDIT` | — | Edit or remove a connection port (in BEDIT) | [[Commands/bconnectedit]] |
 | `BCONNECTMODE` | — | Add, edit or remove a smart connection mode on a port (in BEDIT) | [[Commands/bconnectmode]] |
 | `BEDIT` | — | Open the block editor: BEDIT <name> | [[Commands/bedit]] |
+| `BTESTBLOCK` | — | Test the current block, including unsaved edits | [[Commands/btestblock]] |
 | `BEDITADD` | — | Add a line to the block being edited: BEDITADD LINE, x1, y1, x2, y2[, visState] | [[Commands/beditadd]] |
 | `BGRIP` | — | Dynamic-block grips on the selected insert | [[Commands/bgrip]] |
 | `BLOCK` | — | Define a block from the selection: BLOCK <name>, <x>, <y>[, CONVERT\|DELETE\|RETAIN] | [[Commands/block]] |
@@ -758,7 +759,7 @@ Some things are only reachable from the interface:
 
 | Feature | Where |
 |---|---|
-| New / Open / Save / Save As | **File** menu, `Ctrl+S` for Save |
+| New / Open / Save / Save As | **File** menu, `Ctrl+S` runs `QSAVE` |
 | Import and Export DXF / DWG | **File** menu |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Shift+Z`, Edit menu, ribbon |
 | Copy / Paste to clipboard | `Ctrl+C` / `Ctrl+V`, Edit menu, ribbon |

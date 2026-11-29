@@ -3,6 +3,18 @@
   // (src/commands/blocks/CadBlocksSessions.hpp).
 
   DrawingGeometrySnapshot blockEditModelStash;
+  struct BlockTestSession {
+    DrawingGeometrySnapshot editor;
+    std::vector<DrawingGeometrySnapshot> undo, redo;
+    std::vector<SelectedEntity> selection;
+    std::vector<std::uint64_t> hiddenEntities;
+    std::uint64_t nextEntityId;
+    double panX, panY, panZ;
+    float zoom, azimuth, elevation, roll, fov;
+    Camera::Projection projection;
+    bool pendingZoom, paletteOpen, connectionModesOpen, editorWasClean;
+  };
+  std::optional<BlockTestSession> blockTest;
   /// \c cadGpuRevision at the last clean point of the session (enter / BSAVE). A different value
   /// means unsaved edits — drives the BCLOSE Save/Don't-Save/Cancel prompt.
   std::uint32_t blockEditCleanRevision = 0;

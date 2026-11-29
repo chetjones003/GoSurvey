@@ -261,6 +261,7 @@ DEFINE_BLOCK_RUNNER(block, "block")
 DEFINE_BLOCK_RUNNER(insert, "insert")
 DEFINE_BLOCK_RUNNER(explode, "explode")
 DEFINE_BLOCK_RUNNER(bedit, "bedit")
+DEFINE_BLOCK_RUNNER(btestblock, "btestblock")
 DEFINE_BLOCK_RUNNER(bsave, "bsave")
 DEFINE_BLOCK_RUNNER(bclose, "bclose")
 DEFINE_BLOCK_RUNNER(bsaveas, "bsaveas")
@@ -325,6 +326,8 @@ void RegisterBlocksCommands(CommandRegistry& reg) {
            CadCommandKind::None, false, true, RunBlock_explode});
   reg.Add({"bedit", "", "Open the block editor: BEDIT <name>",
            CadCommandKind::None, false, true, RunBlock_bedit});
+  reg.Add({"btestblock", "", "Test the current block in an isolated preview",
+           CadCommandKind::None, false, true, RunBlock_btestblock});
   reg.Add({"bsave", "", "Save the block being edited",
            CadCommandKind::None, false, true, RunBlock_bsave});
   reg.Add({"bclose", "", "Close the block editor",

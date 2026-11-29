@@ -103,7 +103,7 @@ void EditorWindow::BuildTitleBar(QMenu* applicationMenu) {
   app->setMenu(applicationMenu); app->setPopupMode(QToolButton::InstantPopup);
   row->addWidget(app);
   connect(new QShortcut(QKeySequence("Alt+F"), this), &QShortcut::activated, app, &QToolButton::showMenu);
-  for (const auto& command : {"NEW", "OPEN", "SAVE", "UNDO", "REDO"}) {
+  for (const auto& command : {"NEW", "OPEN", "QSAVE", "UNDO", "REDO"}) {
     const auto actions = findChildren<QAction*>("command_" + QString(command));
     if (actions.empty()) continue;
     auto* tool = new QToolButton(strip); tool->setObjectName("quick_" + QString(command));

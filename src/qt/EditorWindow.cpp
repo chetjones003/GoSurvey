@@ -1073,7 +1073,7 @@ void EditorWindow::BuildRibbon() {
   file->setObjectName("fileMenu");
   file->addAction(CommandAction("&New", "New.png", "NEW", QKeySequence::New));
   file->addAction(CommandAction("&Open...", "Open.png", "OPEN", QKeySequence::Open));
-  file->addAction(CommandAction("&Save", "Save.png", "SAVE", QKeySequence::Save));
+  file->addAction(CommandAction("&Save", "Save.png", "QSAVE", QKeySequence::Save));
   file->addAction(CommandAction("Save &as...", "Save_As.png", "SAVEAS", QKeySequence::SaveAs));
   file->addAction(CommandAction("Save as &Template...", "Save_As.png", "SAVETEMPLATE")); file->addAction(CommandAction("Drawing &Recovery...", "Open.png", "DRAWINGRECOVERY"));
   file->addSeparator();
@@ -1351,6 +1351,10 @@ void EditorWindow::BuildDocks() {
       {"BSAVE", "Save.png"}, {"BSAVEAS", "Save_As.png"}};
   connect(m_Command, &QLineEdit::textEdited, this,
           [this, commandIcons, semanticIconNames](const QString& text) mutable {
+    if (m_DrawingSavePrompt || m_SetFileDialogPending) {
+      m_CommandSuggestions->hide();
+      return;
+    }
     if (DynamicInputAcceptsInput()) {
       m_CommandSuggestions->hide();
       UpdateDraftingInputFromCommandLine(text);
@@ -1474,7 +1478,7 @@ void EditorWindow::UpdateAdaptiveDocks() {
   if (layout()) layout()->activate();
 }
 
-void EditorWindow::Submit(const QString& command) {
+void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   ResetDraftingInput();
   if (!command.trimmed().isEmpty()) {
     if (m_CommandHistory.isEmpty() || m_CommandHistory.last() != command) m_CommandHistory.push_back(command);
@@ -1483,6 +1487,41 @@ void EditorWindow::Submit(const QString& command) {
     if (m_CommandBar) m_CommandBar->Append("Command: " + command.trimmed());
   }
   const QString verb = command.trimmed().toUpper();
+  if (!fromCommandLine && (m_DrawingSavePrompt || m_SetFileDialogPending)) {
+    m_DrawingSavePrompt.reset();
+    m_SetFileDialogPending = false;
+    m_Log.push_back("Command canceled.");
+  }
+  if (m_DrawingSavePrompt) {
+    SubmitDrawingSavePrompt(command.trimmed());
+    Refresh();
+    return;
+  }
+  if (m_SetFileDialogPending || verb == "FILEDIA" || verb.startsWith("FILEDIA ")) {
+    QSettings settings;
+    const bool current = settings.value("editor/fileDialog", true).toBool();
+    if (!m_SetFileDialogPending && verb == "FILEDIA") {
+      CancelActiveCommand(m_State, m_Log);
+      m_SetFileDialogPending = true;
+      m_Log.push_back(current ? "Enter new value for FILEDIA <1>:" :
+                               "Enter new value for FILEDIA <0>:");
+      m_Command->setFocus();
+      Refresh();
+      return;
+    }
+    const QString value = m_SetFileDialogPending ? verb : verb.mid(7).trimmed();
+    if (value == "0" || value == "1") {
+      settings.setValue("editor/fileDialog", value == "1");
+    } else if (!value.isEmpty()) {
+      m_Log.push_back("FILEDIA expects 0 or 1.");
+      Refresh();
+      return;
+    }
+    m_SetFileDialogPending = false;
+    m_Log.push_back(settings.value("editor/fileDialog", true).toBool() ? "FILEDIA = 1" : "FILEDIA = 0");
+    Refresh();
+    return;
+  }
   if (verb == "LAYOUT") { ShowLayoutManager(); return; }
   if (verb.startsWith("LAYOUT ")) {
     if (m_State.activeDrawingIdx == 0) { m_Log.push_back("LAYOUT - open a drawing first."); Refresh(); return; }
@@ -1582,10 +1621,11 @@ void EditorWindow::Submit(const QString& command) {
   }
   else if (verb == "OPENPACK") OpenPackedProject();
   else if (verb == "OPEN") {
-    const QString path = QFileDialog::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg)");
+    const QString path = QFileDialog::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg *.dxf)");
     if (!path.isEmpty()) OpenDrawing(path);
-  } else if (verb == "SAVE" || verb == "QSAVE") SaveDrawing();
-  else if (verb == "SAVEAS") SaveDrawing(true);
+  } else if (verb == "QSAVE") SaveDrawing(DrawingSaveMode::QuickSave, true);
+  else if (verb == "SAVE") SaveDrawing(DrawingSaveMode::SaveCopy, true);
+  else if (verb == "SAVEAS") SaveDrawing(DrawingSaveMode::SaveAs, true);
   else if (verb == "SAVETEMPLATE") SaveDrawingTemplate();
   else if (verb == "DRAWINGRECOVERY" || verb == "RECOVER") ShowAutosaveRecoveryDialog(true);
   else if (verb == "PDFVIEW") ShowPdf();
@@ -1594,7 +1634,7 @@ void EditorWindow::Submit(const QString& command) {
   else if (verb == "POINTDATABASE") ShowPoints(true);
   else {
     if (m_State.activeDrawingIdx == 0) NewDrawing();
-    const QByteArray input = command.toUtf8();
+    const QByteArray input = verb == "CLOSE" && m_State.blockTest ? QByteArray("BCLOSE") : command.toUtf8();
     std::vector<char> buffer(input.begin(), input.end());
     buffer.push_back('\0');
     ProcessCommandLineSubmit(buffer.data(), static_cast<int>(buffer.size()), m_State, m_Log);
@@ -1995,6 +2035,8 @@ bool EditorWindow::eventFilter(QObject* watched, QEvent* event) {
         return true;
       }
       m_State.showCreatePointsWindow = false;
+      m_DrawingSavePrompt.reset();
+      m_SetFileDialogPending = false;
       CancelActiveCommand(m_State, m_Log);
       m_Command->clear(); m_Viewport->InvalidateGeometry(); Refresh();
       return true;
@@ -2354,7 +2396,81 @@ bool EditorWindow::WarnIfDrawingSaveRefused(const QString& title) {
   return true;
 }
 
-bool EditorWindow::SaveDrawing(bool saveAs) {
+void EditorWindow::SubmitDrawingSavePrompt(const QString& input) {
+  auto& prompt = *m_DrawingSavePrompt;
+  if (m_State.activeDrawingIdx <= 0 ||
+      m_State.drawingTabs[m_State.activeDrawingIdx].uid != prompt.drawingUid) {
+    m_DrawingSavePrompt.reset();
+    m_Log.push_back("Save canceled because the active drawing changed.");
+    return;
+  }
+  if (input == "~" && prompt.step != DrawingSavePrompt::Step::Replace) {
+    const auto destination = std::move(prompt);
+    m_DrawingSavePrompt.reset();
+    SaveDrawing(destination.mode, false, &destination);
+    return;
+  }
+  if (prompt.step == DrawingSavePrompt::Step::Format) {
+    if (input.compare("DXF", Qt::CaseInsensitive) == 0) {
+      prompt.dxf = true;
+    } else if (!input.isEmpty()) {
+      size_t count = 0;
+      const auto* formats = DwgExportFormatRows(&count);
+      const auto* format = std::find_if(formats, formats + count, [&](const auto& row) {
+        const QString name = QString::fromUtf8(row.displayName);
+        return row.selectable && (input.compare(name, Qt::CaseInsensitive) == 0 ||
+            input.compare(name.section(' ', -1), Qt::CaseInsensitive) == 0 ||
+            input.compare(QString::fromUtf8(row.acTag), Qt::CaseInsensitive) == 0);
+      });
+      if (format == formats + count) {
+        m_Log.push_back("Enter a supported format [2018/2013/2010/2004/2000/DXF], or ~ for the dialog.");
+        return;
+      }
+      prompt.version = format->version;
+      prompt.dxf = false;
+    }
+    prompt.step = DrawingSavePrompt::Step::Filename;
+    m_Log.push_back("Enter drawing filename, or ~ for the dialog:");
+    return;
+  }
+  if (prompt.step == DrawingSavePrompt::Step::Filename) {
+    QString path = input;
+    if (path.size() >= 2 && path.startsWith('"') && path.endsWith('"'))
+      path = path.mid(1, path.size() - 2);
+    if (path.isEmpty()) {
+      m_Log.push_back("Enter drawing filename, or ~ for the dialog:");
+      return;
+    }
+    const QString extension = prompt.dxf ? ".dxf" : ".dwg";
+    if (QFileInfo(path).suffix().isEmpty()) path += extension;
+    if (!path.endsWith(extension, Qt::CaseInsensitive)) {
+      m_Log.push_back(prompt.dxf ? "Choose a destination with the .dxf extension." :
+                                  "Choose a destination with the .dwg extension.");
+      return;
+    }
+    prompt.path = QFileInfo(path).absoluteFilePath();
+    if (QFileInfo::exists(prompt.path)) {
+      prompt.step = DrawingSavePrompt::Step::Replace;
+      m_Log.push_back("Drawing already exists. Replace it? [Yes/No] <No>:");
+      return;
+    }
+  } else if (input.compare("Yes", Qt::CaseInsensitive) != 0 &&
+             input.compare("Y", Qt::CaseInsensitive) != 0) {
+    if (!input.isEmpty() && input.compare("No", Qt::CaseInsensitive) != 0 &&
+        input.compare("N", Qt::CaseInsensitive) != 0) {
+      m_Log.push_back("Replace the existing drawing? [Yes/No] <No>:");
+      return;
+    }
+    m_DrawingSavePrompt.reset();
+    m_Log.push_back("Save canceled.");
+    return;
+  }
+  const auto destination = std::move(prompt);
+  m_DrawingSavePrompt.reset();
+  SaveDrawing(destination.mode, false, &destination);
+}
+
+bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const DrawingSavePrompt* destination) {
   if (m_State.activeDrawingIdx == 0) return true;
   if (WarnIfDrawingSaveRefused("Save drawing")) return false;
   RefreshProjects();
@@ -2366,14 +2482,81 @@ bool EditorWindow::SaveDrawing(bool saveAs) {
     }
   }
   QString path = QString::fromUtf8(m_State.activeDocFilePath.c_str());
-  if (saveAs || path.isEmpty()) {
-    const QString initial = path.isEmpty() ? QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.c_str()) : path;
-    path = QFileDialog::getSaveFileName(this, "Save drawing", initial, "Drawing (*.dwg)");
-    if (path.isEmpty()) return false;
-    if (!path.endsWith(".dwg", Qt::CaseInsensitive)) path += ".dwg";
+  size_t formatCount = 0;
+  const auto* formats = DwgExportFormatRows(&formatCount);
+  DwgSaveVersion version = DwgSaveVersion::R2018;
+  if (!path.isEmpty()) {
+    const std::string versionName = DwgVersionName(m_State.activeDocFilePath.c_str());
+    for (size_t i = 0; i < formatCount; ++i) {
+      if (formats[i].selectable && versionName == formats[i].displayName) {
+        version = formats[i].version;
+        break;
+      }
+    }
   }
-  if (!SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log)) {
+  const bool saveCopy = mode == DrawingSaveMode::SaveCopy && !path.isEmpty();
+  const bool defaultDxf = destination ? destination->dxf : path.endsWith(".dxf", Qt::CaseInsensitive);
+  if (destination) version = destination->version;
+  if (destination && !destination->path.isEmpty()) {
+    path = destination->path;
+  } else if (mode != DrawingSaveMode::QuickSave || path.isEmpty()) {
+    if (command && !QSettings().value("editor/fileDialog", true).toBool()) {
+      CancelActiveCommand(m_State, m_Log);
+      m_DrawingSavePrompt.emplace(DrawingSavePrompt{mode, DrawingSavePrompt::Step::Format, version,
+          m_State.drawingTabs[m_State.activeDrawingIdx].uid, {}, defaultDxf});
+      m_Log.push_back("Enter file format [2018/2013/2010/2004/2000/DXF] <" +
+          std::string(defaultDxf ? "DXF" : DwgSaveVersionDisplayName(version)) + ">, or ~ for the dialog:");
+      m_Command->setFocus();
+      return false;
+    }
+    const QString initial = path.isEmpty() ? QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.c_str()) : path;
+    QFileDialog dialog(this, "Save Drawing As", initial);
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    const QString dxfFilter = "AutoCAD 2018 ASCII DXF (*.dxf)";
+    const auto applySuffix = [&dialog, dxfFilter](const QString& filter) {
+      dialog.setDefaultSuffix(filter == dxfFilter ? "dxf" : "dwg");
+    };
+    connect(&dialog, &QFileDialog::filterSelected, &dialog, applySuffix);
+    QStringList filters;
+    std::vector<DwgSaveVersion> versions;
+    for (size_t i = 0; i < formatCount; ++i) {
+      if (!formats[i].selectable) continue;
+      filters.push_back(QString::fromUtf8(formats[i].displayName) + " Drawing (*.dwg)");
+      versions.push_back(formats[i].version);
+    }
+    filters.push_back(dxfFilter);
+    dialog.setNameFilters(filters);
+    const auto currentVersion = std::find(versions.begin(), versions.end(), version);
+    if (defaultDxf)
+      dialog.selectNameFilter(dxfFilter);
+    else if (currentVersion != versions.end())
+      dialog.selectNameFilter(filters.at(std::distance(versions.begin(), currentVersion)));
+    applySuffix(dialog.selectedNameFilter());
+    if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return false;
+    path = dialog.selectedFiles().first();
+    const auto selectedFormat = filters.indexOf(dialog.selectedNameFilter());
+    if (selectedFormat >= 0 && static_cast<size_t>(selectedFormat) < versions.size())
+      version = versions[static_cast<size_t>(selectedFormat)];
+    const QString extension = dialog.selectedNameFilter() == dxfFilter ? ".dxf" : ".dwg";
+    if (!path.endsWith(extension, Qt::CaseInsensitive)) {
+      QMessageBox::warning(this, "Save drawing", "Choose a filename ending in " + extension + ".");
+      return false;
+    }
+  }
+  if (path.endsWith(".dxf", Qt::CaseInsensitive) &&
+      QMessageBox::warning(this, "Save DXF",
+          "DXF can omit GoSurvey-specific drawing data. Use DWG to keep the complete drawing. Save as DXF?",
+          QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
+    return false;
+  const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
+  const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log);
+  m_State.dwgExportVersion = exportVersion;
+  if (!saved) {
     QMessageBox::warning(this, "Save drawing", "The drawing could not be saved. See the command log."); Refresh(); return false;
+  }
+  if (saveCopy) {
+    Refresh();
+    return true;
   }
   m_State.activeDocFilePath = path.toUtf8().toStdString(); m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.clear(); OnDrawingSaved(m_State.drawingTabs[m_State.activeDrawingIdx].uid);
@@ -3572,13 +3755,14 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (!m_State.blockEditActive || m_State.drawing.lineCount() != 0) {
     error = "Smoke test could not enter the block editor"; return false;
   }
-  const auto expectBlockEditRefusal = [&](auto action) {
+  const auto expectBlockEditRefusal = [&](auto action, const QString& mode = "BCLOSE") {
     bool refused = false;
     QTimer dismiss;
     connect(&dismiss, &QTimer::timeout, this, [&] {
       if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
         const auto* warning = qobject_cast<QMessageBox*>(dialog);
-        refused = warning && warning->text().contains("BCLOSE") && !warning->button(QMessageBox::Save);
+        refused = warning && warning->text().contains(mode) && warning->text().contains("BCLOSE") &&
+                  !warning->button(QMessageBox::Save);
         dialog->reject();
       }
     });
@@ -3606,6 +3790,25 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
       m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
     error = "BEDIT did not refuse drawing or window close"; return false;
   }
+  Submit("MKLINE 0,0, 1,1");
+  RunRibbonAction("##BeTest");
+  if (!m_State.blockTest || m_State.drawing.cadBlockRefs.size() != 1 ||
+      m_State.drawing.lineCount() != 0) {
+    error = "BTESTBLOCK did not preview the unsaved block"; return false;
+  }
+  const auto quickSaveActions = findChildren<QAction*>("command_QSAVE");
+  const auto saveAsActions = findChildren<QAction*>("command_SAVEAS");
+  if (quickSaveActions.isEmpty() || saveAsActions.isEmpty() ||
+      !expectBlockEditRefusal([&] { quickSaveActions.first()->trigger(); }, "Test Block") ||
+      !expectBlockEditRefusal([&] { saveAsActions.first()->trigger(); }, "Test Block") ||
+      !expectBlockEditRefusal([&] { Submit("SAVE"); }, "Test Block") ||
+      !expectBlockEditRefusal([&] { Submit("SAVEAS"); }, "Test Block")) {
+    error = "Test Block did not refuse drawing saves from the menu or command line"; return false;
+  }
+  RunRibbonAction("##BeCloseTest");
+  if (m_State.blockTest || !m_State.blockEditActive || m_State.drawing.lineCount() != 1) {
+    error = "Closing Test Block did not restore the unsaved block editor"; return false;
+  }
   Submit("BCLOSE discard");
   if (m_State.blockEditActive || !SwitchDrawing(secondDrawing) || m_State.drawing.lineCount() != 0 ||
       !SwitchDrawing(1) || m_State.drawing.lineCount() != 1) {
@@ -3614,13 +3817,132 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   QTemporaryDir temporary;
   if (!temporary.isValid()) { error = "Cannot create smoke-test temporary directory"; return false; }
   const QString drawingPath = temporary.filePath("roundtrip.dwg");
-  if (!SaveDrawingDocument(m_State, drawingPath.toUtf8().constData(), m_Log)) {
-    error = "DWG smoke save failed"; return false;
+  const auto submitWithDestination = [&](const QString& command, const QString& destination,
+                                         const QString& format = {}) {
+    QTimer choose;
+    bool destinationSelected = false;
+    connect(&choose, &QTimer::timeout, this, [&] {
+      if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+        if (destinationSelected) return;
+        destinationSelected = true;
+        if (!format.isEmpty()) dialog->selectNameFilter(format);
+        dialog->selectFile(destination);
+        QMetaObject::invokeMethod(dialog, "accept", Qt::QueuedConnection);
+        QTimer::singleShot(2000, dialog, &QDialog::reject);
+      } else if (auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+        auto* warning = qobject_cast<QMessageBox*>(modal);
+        if (destinationSelected && warning && warning->windowTitle() == "Save DXF" &&
+            warning->button(QMessageBox::Save))
+          warning->button(QMessageBox::Save)->click();
+        else
+          modal->reject();
+      }
+    });
+    choose.start(1);
+    QSettings settings;
+    const auto fileDialog = settings.value("editor/fileDialog");
+    settings.setValue("editor/fileDialog", true);
+    Submit(command);
+    if (fileDialog.isValid()) settings.setValue("editor/fileDialog", fileDialog);
+    else settings.remove("editor/fileDialog");
+  };
+  submitWithDestination("SAVE", drawingPath);
+  if (m_State.activeDocFilePath != drawingPath.toUtf8().toStdString() ||
+      m_State.activeDocSavedRevision != m_State.cadGpuRevision) {
+    error = "First SAVE did not name the drawing and mark it saved"; return false;
   }
   auto loaded = std::make_unique<AppCommandState>();
   if (!OpenDrawingDocument(*loaded, drawingPath.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 1) {
     error = "DWG round trip lost line geometry"; return false;
   }
+  Submit("MKLINE 3,3, 4,4");
+  const auto savedRevision = m_State.activeDocSavedRevision;
+  const QString copyPath = temporary.filePath("copy.dwg");
+  submitWithDestination("SAVE", copyPath);
+  if (m_State.activeDocFilePath != drawingPath.toUtf8().toStdString() ||
+      m_State.activeDocSavedRevision != savedRevision ||
+      !OpenDrawingDocument(*loaded, copyPath.toUtf8().constData(), m_Log) ||
+      loaded->drawing.lineCount() != 2) {
+    error = "SAVE did not write a copy while keeping the original active and dirty"; return false;
+  }
+  const QString saveAsPath = temporary.filePath("renamed.dwg");
+  submitWithDestination("SAVEAS", saveAsPath, "AutoCAD 2013 Drawing (*.dwg)");
+  if (m_State.activeDocFilePath != saveAsPath.toUtf8().toStdString() ||
+      m_State.activeDocSavedRevision != m_State.cadGpuRevision ||
+      DwgVersionName(saveAsPath.toUtf8().constData()) != "AutoCAD 2013" ||
+      !OpenDrawingDocument(*loaded, saveAsPath.toUtf8().constData(), m_Log) ||
+      loaded->drawing.lineCount() != 2 ||
+      !OpenDrawingDocument(*loaded, drawingPath.toUtf8().constData(), m_Log) ||
+      loaded->drawing.lineCount() != 1) {
+    error = "SAVEAS did not rebind the drawing and preserve the old file"; return false;
+  }
+  Submit("MKLINE 5,5, 6,6");
+  quickSaveActions.first()->trigger();
+  if (m_State.activeDocSavedRevision != m_State.cadGpuRevision ||
+      DwgVersionName(saveAsPath.toUtf8().constData()) != "AutoCAD 2013" ||
+      !OpenDrawingDocument(*loaded, saveAsPath.toUtf8().constData(), m_Log) ||
+      loaded->drawing.lineCount() != 3) {
+    error = "The File menu's Save did not quick-save the current DWG in its existing version"; return false;
+  }
+  QSettings saveSettings;
+  const auto savedFileDialog = saveSettings.value("editor/fileDialog");
+  Submit("FILEDIA");
+  Submit("0", true);
+  const QString promptedPath = temporary.filePath("prompted copy.dwg");
+  Submit("SAVEAS");
+  Submit("2010", true);
+  m_Command->setText(QStringLiteral("\"%1\"").arg(promptedPath));
+  QKeyEvent acceptSavePath(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+  QApplication::sendEvent(m_Command, &acceptSavePath);
+  const bool promptedSaveWorked = m_State.activeDocFilePath == promptedPath.toUtf8().toStdString() &&
+      DwgVersionName(promptedPath.toUtf8().constData()) == "AutoCAD 2010";
+  Submit("SAVE");
+  Submit("", true);
+  Submit(promptedPath, true);
+  Submit("NO", true);
+  const bool overwriteDeclined = !m_DrawingSavePrompt && !m_Log.empty() && m_Log.back() == "Save canceled.";
+  if (savedFileDialog.isValid()) saveSettings.setValue("editor/fileDialog", savedFileDialog);
+  else saveSettings.remove("editor/fileDialog");
+  if (!promptedSaveWorked || !overwriteDeclined) {
+    error = "FILEDIA 0 did not save the requested DWG version or honor overwrite refusal"; return false;
+  }
+  QTimer confirmDxf;
+  connect(&confirmDxf, &QTimer::timeout, this, [] {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (!box) return;
+    if (auto* save = box->button(QMessageBox::Save)) save->click();
+    else box->reject();
+  });
+  const QString dxfPath = temporary.filePath("saved.dxf");
+  submitWithDestination("SAVEAS", dxfPath, "AutoCAD 2018 ASCII DXF (*.dxf)");
+  confirmDxf.start(1);
+  const bool dxfAdopted = m_State.activeDocFilePath == dxfPath.toUtf8().toStdString();
+  if (dxfAdopted) {
+    Submit("MKLINE 7,7, 8,8");
+    Submit("QSAVE");
+  }
+  const QString dxfCopy = temporary.filePath(QString::fromUtf8(u8"copie d’été.dxf"));
+  Submit("FILEDIA 0");
+  Submit("SAVE");
+  Submit("DXF", true);
+  Submit(dxfCopy, true);
+  if (savedFileDialog.isValid()) saveSettings.setValue("editor/fileDialog", savedFileDialog);
+  else saveSettings.remove("editor/fileDialog");
+  confirmDxf.stop();
+  const auto reportDxfFailure = [&](const QString& step) {
+    error = step;
+    for (size_t i = m_Log.size() > 12 ? m_Log.size() - 12 : 0; i < m_Log.size(); ++i)
+      error += "\n" + QString::fromUtf8(m_Log[i].c_str());
+    return false;
+  };
+  if (!dxfAdopted)
+    return reportDxfFailure("DXF SAVEAS did not make the destination current");
+  if (m_State.activeDocFilePath != dxfPath.toUtf8().toStdString())
+    return reportDxfFailure("DXF SAVE changed the current drawing");
+  if (!OpenDrawingDocument(*loaded, dxfPath.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 4)
+    return reportDxfFailure(QString("DXF QSAVE round trip expected four lines and found %1").arg(loaded->drawing.lineCount()));
+  if (!OpenDrawingDocument(*loaded, dxfCopy.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 4)
+    return reportDxfFailure(QString("DXF SAVE copy expected four lines and found %1").arg(loaded->drawing.lineCount()));
   const QString pdfPath = temporary.filePath("viewer.pdf");
   {
     QPdfWriter writer(pdfPath);

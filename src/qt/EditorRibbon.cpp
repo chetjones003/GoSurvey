@@ -1213,7 +1213,7 @@ void EditorWindow::BuildRibbonPages() {
   ribbon->setFixedHeight(kRibbonHeight);
   const QStringList names = {"Home", "Insert", "Annotate", "View", "Manage", "Output", "Survey", "Modeling",
       "Layout", "SurfaceCtx", "SurveyPointCtx", "PointCloudCtx", "BlockEditor", "GeolocationCtx", "PdfCtx", "HatchCtx",
-      "AlignmentCtx"};
+      "AlignmentCtx", "TestBlock"};
   for (const auto& name : names) {
     auto* page = new RibbonPage(ribbon); page->setObjectName("ribbonPage_" + name); page->setProperty("ribbonTab", name);
     QStringList panels;
@@ -1710,7 +1710,7 @@ void EditorWindow::RefreshRibbon() {
     if (item.type == SelectedEntity::Type::FilledRegion && item.index >= 0 && item.index < static_cast<int>(m_State.drawing.cadFilledRegions.size())) hatch = item.index;
   }
   const bool hatchActive = hatch >= 0 || m_State.active == AppCommandState::Kind::Hatch;
-  const QString desired = !m_State.blockEditorName.empty() ? "BlockEditor" : surface >= 0 ? "SurfaceCtx" : point >= 0 ? "SurveyPointCtx" : cloud >= 0 ? "PointCloudCtx" : hatchActive ? "HatchCtx" : alignment >= 0 ? "AlignmentCtx" : QString{};
+  const QString desired = m_State.blockTest ? "TestBlock" : !m_State.blockEditorName.empty() ? "BlockEditor" : surface >= 0 ? "SurfaceCtx" : point >= 0 ? "SurveyPointCtx" : cloud >= 0 ? "PointCloudCtx" : hatchActive ? "HatchCtx" : alignment >= 0 ? "AlignmentCtx" : QString{};
   const QString previous = ribbon->property("selectedContext").toString();
   const QString active = ribbon->currentWidget() ? ribbon->currentWidget()->property("ribbonTab").toString() : "Home";
   if (desired != previous && !desired.isEmpty() && previous.isEmpty()) ribbon->setProperty("beforeContext", active);
@@ -1718,7 +1718,8 @@ void EditorWindow::RefreshRibbon() {
   for (int i = 0; i < ribbon->count(); ++i) {
     auto* page = ribbon->widget(i); const QString name = page->property("ribbonTab").toString();
     const bool visible = name == "Layout" ? paper : name == "SurfaceCtx" ? surface >= 0 : name == "SurveyPointCtx" ? point >= 0 :
-        name == "PointCloudCtx" ? cloud >= 0 : name == "BlockEditor" ? !m_State.blockEditorName.empty() :
+        name == "PointCloudCtx" ? cloud >= 0 : name == "BlockEditor" ? !m_State.blockTest && !m_State.blockEditorName.empty() :
+        name == "TestBlock" ? m_State.blockTest.has_value() :
         name == "GeolocationCtx" ? GeolocationRibbonTabVisible(m_State) : name == "PdfCtx" ? pdf >= 0 : name == "HatchCtx" ? hatchActive :
         name == "AlignmentCtx" ? alignment >= 0 : true;
     ribbon->setTabVisible(i, visible); page->setEnabled(drawing);
@@ -1728,6 +1729,7 @@ void EditorWindow::RefreshRibbon() {
     else if (name == "SurveyPointCtx") label = point >= 0 ? QString("Survey Point: %1").arg(m_State.drawing.surveyPoints[point].id) : "Survey Point";
     else if (name == "PointCloudCtx") label = "Point Cloud";
     else if (name == "BlockEditor") label = "Block Editor";
+    else if (name == "TestBlock") label = "Test Block";
     else if (name == "GeolocationCtx") label = "Geolocation";
     else if (name == "PdfCtx") label = "PDF Underlay";
     else if (name == "HatchCtx") label = "Hatch";
@@ -1996,7 +1998,10 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     return;
   }
   if (id == "##ModPipeRun") { CancelActiveCommand(m_State, m_Log); StartPipeRunAtCurrentSize(m_State, m_Log); }
-  else if (id == "##RibbonInsEdit" || id == "##BeEdit") { CadBlocksOpenEditPicker(m_State, m_Log); ShowBlockEditorPicker(); }
+  else if (id == "##RibbonInsEdit" || id == "##BeEdit") {
+    if (m_State.blockTest) Submit("BEDIT");
+    else { CadBlocksOpenEditPicker(m_State, m_Log); ShowBlockEditorPicker(); }
+  }
   else if (command == "TOOLSPACE" || command == "@properties") {
     auto* dock = findChild<QDockWidget*>(command == "TOOLSPACE" ? "toolspaceDock" : "propertiesDock");
     if (dock) { dock->show(); dock->raise(); dock->widget()->setFocus(); }
