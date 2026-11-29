@@ -284,6 +284,10 @@ inline double PolylineDistSq(const CadDrawingEntityStore& store, std::size_t pi,
     return kEntityNoHitDistSq;
   const int v0 = store.userPolylineOffsets[pi];
   const int v1 = store.userPolylineOffsets[pi + 1];
+  if (v1 - v0 == 1) {  // a lone vertex is hit as a point, as a window selects it
+    const CadPolyVertex v = store.vertex(static_cast<std::size_t>(v0));
+    return probe.d2Point(v.x, v.y, v.z);
+  }
   const bool closed = pi < store.userPolylineClosed.size() && store.userPolylineClosed[pi];
   double best = kEntityNoHitDistSq;
   for (int vi = v0; vi + 1 < v1; ++vi)

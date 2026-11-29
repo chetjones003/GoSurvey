@@ -1,4 +1,5 @@
 #include "engine/StepEngine.hpp"
+#include "paperspace/PaperEntityStore.hpp"
 #include "engine/CommandRegistry.hpp"
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
