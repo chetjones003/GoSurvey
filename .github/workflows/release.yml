@@ -770,25 +770,3 @@ jobs:
       - name: Report that the version gate held
         if: github.ref_name == 'master' && needs.build.outputs.publish == 'false'
         run: echo "v${{ needs.build.outputs.version }} is already released. Bump project(VERSION) in CMakeLists.txt to ship a new one."
-
-  report-release-failure:
-    name: report release failure
-    needs: [build, package]
-    if: >-
-      always() &&
-      (needs.build.result == 'failure' || needs.package.result == 'failure') &&
-      (github.ref_name == 'beta' || github.ref_name == 'master') &&
-      inputs.beta_notes_validation != true
-    runs-on: [self-hosted, Windows, X64, gosurvey-victus-ci]
-    permissions:
-      actions: read
-      contents: read
-      issues: write
-    steps:
-      - name: Check out release workflow source
-        uses: actions/checkout@v4
-
-      - name: Create or update release failure issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: pwsh -NoLogo -NoProfile -File .github/scripts/report_release_failure.ps1
