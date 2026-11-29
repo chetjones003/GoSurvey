@@ -310,13 +310,17 @@ inline bool StretchMultileader(CadMultileader& ml, const StretchWindow& w) {
     moved = StretchXyzTriplets(branch, w) || moved;
   if (landingIn) {
     CadAnnotation& a = ml.label;
-    AddTo(&a.insX, w.delta.x);
-    AddTo(&a.insY, w.delta.y);
-    AddTo(&a.insZ, w.delta.z);
-    AddTo(&a.boxMinX, w.delta.x);
-    AddTo(&a.boxMaxX, w.delta.x);
-    AddTo(&a.boxMinY, w.delta.y);
-    AddTo(&a.boxMaxY, w.delta.y);
+    // In the label's plane coordinates when it is tilted (issue #1700).
+    float dx = 0.f, dy = 0.f, dz = 0.f;
+    CadAnnotationPlaneDelta(a, static_cast<float>(w.delta.x), static_cast<float>(w.delta.y),
+                            static_cast<float>(w.delta.z), &dx, &dy, &dz);
+    AddTo(&a.insX, dx);
+    AddTo(&a.insY, dy);
+    AddTo(&a.insZ, dz);
+    AddTo(&a.boxMinX, dx);
+    AddTo(&a.boxMaxX, dx);
+    AddTo(&a.boxMinY, dy);
+    AddTo(&a.boxMaxY, dy);
   }
   return moved;
 }
