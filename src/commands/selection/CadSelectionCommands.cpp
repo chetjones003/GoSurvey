@@ -505,10 +505,20 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       };
       CadAnnotationTextPickQuad(st, annotation, xs, ys, /*measure=*/false);
       place();
-      float emnX = *std::min_element(xs, xs + 4), emxX = *std::max_element(xs, xs + 4);
-      float emnY = *std::min_element(ys, ys + 4), emxY = *std::max_element(ys, ys + 4);
-      const float pad = std::max(emxX - emnX, emxY - emnY);
-      SPBox(emnX - pad, emnY - pad, emxX + pad, emxY + pad, &emnX, &emnY, &emxX, &emxY);
+      // The padded box is the quad's in 3D, Z included: a text standing up spans Z, not plan.
+      const float bx0 = *std::min_element(xs, xs + 4), bx1 = *std::max_element(xs, xs + 4);
+      const float by0 = *std::min_element(ys, ys + 4), by1 = *std::max_element(ys, ys + 4);
+      const float bz0 = *std::min_element(zs, zs + 4), bz1 = *std::max_element(zs, zs + 4);
+      const float pad = std::max({bx1 - bx0, by1 - by0, bz1 - bz0});
+      float emnX = 1e30f, emnY = 1e30f, emxX = -1e30f, emxY = -1e30f;
+      for (int k = 0; k < 8; ++k) {
+        float sx = 0.f, sy = 0.f;
+        SP((k & 1) ? bx1 + pad : bx0 - pad, (k & 2) ? by1 + pad : by0 - pad, (k & 4) ? bz1 + pad : bz0 - pad, &sx, &sy);
+        emnX = std::min(emnX, sx);
+        emxX = std::max(emxX, sx);
+        emnY = std::min(emnY, sy);
+        emxY = std::max(emxY, sy);
+      }
       if (emxX < mnX || emnX > mxX || emxY < mnY || emnY > mxY) continue;
       CadAnnotationTextPickQuad(st, annotation, xs, ys);
       place();

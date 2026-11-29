@@ -642,3 +642,35 @@ TEST_CASE("Box select finds a mirrored PDF underlay where its page is drawn", "[
   CHECK(BoxSelect(st, 11.5f, 11.5f, 16.5f, 15.5f, true) == 1);
   CHECK(BoxSelect(st, 16.5f, 11.5f, 20.5f, 15.5f, false) == 0);  // where an unmirrored page would be
 }
+
+TEST_CASE("Box select: a text standing upright is found where it shows in a side view (issue #1700)",
+          "[snap][select][issue1700]") {
+  // ROTATE3D Y 90 stands "AB" up in the plane x = 0: it spans y 12..13 and z -16..-17 or so, a sliver
+  // in plan, so its plan box is nowhere near where it shows from the side.
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  CadAnnotation u;
+  u.kind = CadAnnotation::Kind::Text;
+  u.text = "AB";
+  u.plottedHeightInches = 1.f;
+  u.insX = 12.f;
+  u.insY = -16.f;
+  u.rotationRad = static_cast<float>(-3.14159265358979323846 / 2.0);
+  u.nx = 1.f;
+  u.ny = 0.f;
+  u.nz = 0.f;
+  st.drawing.cadAnnotations.push_back(u);
+  st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  for (const float azimuth : {0.f, 90.f}) {
+    INFO("azimuth " << azimuth);
+    Camera cam = Camera::Plan(0.0, 12.5, 10.f);
+    cam.targetZ = -16.5;
+    cam.azimuthDeg = azimuth;
+    cam.elevationDeg = 0.f;
+    st.selection.clear();
+    // A small crossing box around the middle of the text, as seen from the side.
+    ComputeSelectionFromRect(st, -0.2f, 12.3f, -16.7f, 0.2f, 12.7f, -16.3f, /*subtract=*/false,
+                             /*windowMode=*/false, false, &cam, 1000.f, 1000.f);
+    CHECK(st.selection.size() == 1);
+  }
+}

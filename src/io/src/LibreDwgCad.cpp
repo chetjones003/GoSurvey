@@ -7364,6 +7364,9 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
   rest.userPolylineAttrs = L.paperPolyAttrs;
   rest.cadAnnotations = L.paperTexts;
   rest.cadAnnotationAttrs = L.paperTextAttrs;
+  // A sheet TEXT keeps its top-left; the block writer writes the baseline a TEXT insertion is.
+  for (CadAnnotation& an : rest.cadAnnotations)
+    CadPaperTextBaselineShift(an, std::max(an.plottedHeightInches, 1e-3f), false);
   WriteBlockDefinitionGeometry(ps, rest, tw);
   for (size_t i = 0; i < L.paperPoints.size(); ++i) {
     const CadPoint& p = L.paperPoints[i];
@@ -7751,6 +7754,9 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
     sheetContext.modelSpace = false;  // issue #1685: annotative objects on a sheet are 1:1
     ImportObject(scratch, dwg, obj, Xf2{}, 0, skipHist, degenerateExtrusions, nullptr, sheetContext);
     ent->entmode = savedEntMode;
+    // A sheet TEXT keeps its top-left; the file has its baseline (paper inches: 1 unit per inch).
+    for (CadAnnotation& an : scratch.drawing.cadAnnotations)
+      CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.f), true);
     AppendScratchToPaperLayout(L, scratch);
     return;
   }

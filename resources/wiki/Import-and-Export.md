@@ -43,6 +43,9 @@ per-point layer and ByLayer colour. Each carries its identity in `GOSURVEY` **XD
 label style, description — so a GoSurvey DXF round-trips with full survey identity, while any other
 DXF reader still sees a plain valid POINT.
 
+**Text** is placed by its baseline, as AutoCAD places it (TEXT group 10), in DXF and DWG alike: in
+model space, in blocks and on sheets, so text read from an AutoCAD file lands where AutoCAD shows it.
+
 The log reports `DXF export — wrote <path>`. Anything excluded is stated:
 `DXF export — excluded …`.
 

@@ -1849,16 +1849,17 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       const double px = useAlignPt ? ax : x;
       const double py = useAlignPt ? ay : y;
       const AnnXf a = xfAnnotation(px, py, h, rot * kDegToRad);
-      // The renderer draws TEXT downward from insX/insY (top-left), but DXF group 10/20 is the baseline
-      // (or the alignment point). Convert to the top so the glyphs sit above the baseline like AutoCAD.
+      // A model TEXT's insertion is its baseline, where DXF group 10/20 puts it (the model renderer
+      // draws the glyphs up from it). A middle or top alignment point is moved down to the baseline;
+      // a sheet moves its TEXT to the top-left after reading (CadPaperTextBaselineShift).
       const double worldH = h * a.scaleY;
-      double topY = a.insY + worldH;                 // valign 0 (baseline) / 1 (bottom)
-      if (valign == 2)      topY = a.insY + 0.5 * worldH;  // middle
-      else if (valign == 3) topY = a.insY;                 // top
+      double baseY = a.insY;                               // valign 0 (baseline) / 1 (bottom)
+      if (valign == 2)      baseY = a.insY - 0.5 * worldH;  // middle
+      else if (valign == 3) baseY = a.insY - worldH;        // top
       CadAnnotation an;
       an.kind = CadAnnotation::Kind::Text;
       an.insX = static_cast<float>(a.insX);
-      an.insY = static_cast<float>(topY);
+      an.insY = static_cast<float>(baseY);
       an.plottedHeightInches = a.plottedH;
       an.rotationRad = a.rotWorld;
       an.text = txt;
@@ -1870,16 +1871,16 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       an.styleName = styleRef;
       an.ovHeight = true;
       // A tilted TEXT (issue #1700): groups 10/20/30 and 50 are in its OCS, which is the text's own
-      // plane frame here, so they become its plane coordinates as they are, with the same baseline
-      // to top shift as in plan.
+      // plane frame here, so they become its plane coordinates as they are, with the same alignment
+      // shift as in plan.
       double planeX = 0.0, planeY = 0.0;
       if (std::isfinite(textNormal.x) && std::isfinite(textNormal.y) && std::isfinite(textNormal.z) &&
           placeTiltedText(an, px, py, z, textNormal, &planeX, &planeY)) {
-        double planeTop = planeY + worldH;
-        if (valign == 2)      planeTop = planeY + 0.5 * worldH;
-        else if (valign == 3) planeTop = planeY;
+        double planeBase = planeY;
+        if (valign == 2)      planeBase = planeY - 0.5 * worldH;
+        else if (valign == 3) planeBase = planeY - worldH;
         an.insX = static_cast<float>(planeX);
-        an.insY = static_cast<float>(planeTop);
+        an.insY = static_cast<float>(planeBase);
         an.rotationRad = static_cast<float>(rot * kDegToRad);
       }
       st.drawing.cadAnnotations.push_back(an);
@@ -2902,8 +2903,11 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     for (const auto& skipped : skipCounts)
       unsupportedPaperCounts[skipped.first] += skipped.second;
     malformedPaperCurves += degenerate;
-    for (CadAnnotation& an : scratch.drawing.cadAnnotations)  // a sheet is flat (issue #1700)
-      CadAnnotationFlattenToPlan(an);
+    for (CadAnnotation& an : scratch.drawing.cadAnnotations) {
+      CadAnnotationFlattenToPlan(an);  // a sheet is flat (issue #1700)
+      // A sheet TEXT keeps its top-left; the file has its baseline (paper inches: 1 unit per inch).
+      CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.f), true);
+    }
     AppendScratchToPaperLayout(L, scratch);
     for (size_t refIndex = 0; refIndex < scratch.drawing.cadBlockRefs.size(); ++refIndex) {
       const CadBlockRef& ref = scratch.drawing.cadBlockRefs[refIndex];
@@ -3328,7 +3332,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
                                   const std::unordered_map<std::string, std::string>& layerHandleHex,
                                   const std::unordered_set<std::string>& blockNames,
                                   uint64_t* nextHandle, std::vector<DxfOutPair>* out, size_t* nWritten,
-                                  size_t* nBlockRefsSkipped) {
+                                  size_t* nBlockRefsSkipped, bool textFromTop = true) {
   constexpr double kPiD = 3.14159265358979323846;
   auto num = [](double v) { return std::to_string(v); };
   struct Common {
@@ -3550,9 +3554,13 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       rec.lineweight370 = c.lw;
       rec.hasTransparency = c.hasTr;
       rec.transparency440 = c.tr;
-      // insX/insY is the top-left; DXF group 10/20 is the baseline (one text height lower).
-      rec.x = num(an.insX);
-      rec.y = num(static_cast<double>(an.insY) - h);
+      // DXF group 10/20 is the baseline. A sheet TEXT keeps its top-left, one height up its own Y
+      // axis; a block's TEXT (textFromTop false) keeps the baseline already.
+      CadAnnotation base = an;
+      if (textFromTop)
+        CadPaperTextBaselineShift(base, static_cast<float>(h), false);
+      rec.x = num(base.insX);
+      rec.y = num(base.insY);
       rec.z = "0.0";
       rec.height = num(h);
       rec.text = (an.underline ? std::string("%%u") : std::string()) + oneLine(an.text);
@@ -3840,7 +3848,7 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   size_t written = 0;
   size_t skippedNestedRefs = 0;
   DxfAppendPaperLayoutEntities(st, block, ownerHex, layerRgbHint, layerHandleHex, nestedBlockNames, nextHandle, &pairs,
-                               &written, &skippedNestedRefs);
+                               &written, &skippedNestedRefs, /*textFromTop=*/false);
   pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [](const DxfOutPair& p) {
                 return (p.code == 67 || p.code == 410) &&
                        (p.code != 410 || p.value.empty());
@@ -6012,9 +6020,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.lineweight370 = dxfEntityLineweight370Str(at);
       rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, annLyr),
                                                   &rec.transparency440);
-      // insX/insY is the top-left; DXF group 10/20 is the baseline (one text height lower).
+      // A model TEXT's insertion is its baseline, DXF group 10/20.
       rec.x = std::to_string(static_cast<double>(an.insX));
-      rec.y = std::to_string(static_cast<double>(an.insY) - hWorld);
+      rec.y = std::to_string(static_cast<double>(an.insY));
       rec.z = std::to_string(static_cast<double>(an.insZ));  // elevation (REQ-057)
       rec.height = std::to_string(hWorld);
       rec.text = txt;
@@ -6022,7 +6030,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       if (CadAnnotationTilted(an)) {
         // A tilted TEXT (issue #1700): groups 10/20/30 and 50 in its OCS, the frame of group 210.
         // The baseline point is mapped into the drawing (world coordinates), then into the OCS.
-        const ray3d::Vec3 base = CadAnnotationPlaneToLocal(an, an.insX, an.insY - hWorld);
+        const ray3d::Vec3 base = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
         const ray3d::Vec3 world{worldX(base.x), worldY(base.y), base.z};
         const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
         const ray3d::Vec3 q = ucs::WorldToUcs(ocs, world);
