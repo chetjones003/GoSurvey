@@ -45,6 +45,37 @@ TEST_CASE("Two references share one definition and keep independent transforms",
   CHECK(sb[0].x0 == Catch::Approx(48.f));
 }
 
+TEST_CASE("Block MTEXT keeps its frame at large insertion coordinates", "[issue1684][block][mtext]") {
+  std::vector<CadBlockDefinition> defs(1);
+  defs[0].name = "LABEL";
+  CadAnnotation label;
+  label.kind = CadAnnotation::Kind::Mtext;
+  label.text = "Site label";
+  CadMtextPlaceFrame(label, 100.f, 40.f);
+  defs[0].content.cadAnnotations.push_back(label);
+
+  CadBlockRef ref;
+  ref.defName = defs[0].name;
+  ref.xf.x = 16777216.0;
+  ref.xf.y = 16777216.0;
+  SECTION("Unscaled and unrotated") {}
+  SECTION("Rotated with different scales along each axis") {
+    ref.xf.sx = 2.f;
+    ref.xf.sy = 3.f;
+    ref.xf.rotZ = 0.4;
+  }
+
+  std::vector<CadAnnotation> annotations;
+  CadBlockCollectWorldAnnotations(defs, ref, &annotations);
+  REQUIRE(annotations.size() == 1);
+  const CadAnnotation& placed = annotations.front();
+  CHECK(placed.insX == ref.xf.x);
+  CHECK(placed.insY == ref.xf.y);
+  CHECK(CadMtextFrameWidth(placed) == Catch::Approx(100.f * ref.xf.sx));
+  CHECK(CadMtextFrameHeight(placed) == Catch::Approx(40.f * ref.xf.sy));
+  CHECK(placed.rotationRad == Catch::Approx(ref.xf.rotZ));
+}
+
 TEST_CASE("Circular nested blocks are refused", "[issue124][block]") {
   std::vector<CadBlockDefinition> defs(2);
   defs[0].name = "A";
