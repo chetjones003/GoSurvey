@@ -844,8 +844,11 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
     // leave no angle to draw: it lies flat in its true shape instead, its vertex where it shows.
     const double p1x = e1.x - v.x, p1y = e1.y - v.y, p2x = e2.x - v.x, p2y = e2.y - v.y;
     const double pl1 = std::hypot(p1x, p1y), pl2 = std::hypot(p2x, p2y);
+    // A straight angle's rays are collinear already: only collapsed when its rays shrink or meet.
+    const bool straight = std::fabs(u1x * u2y - u1y * u2x) < 1e-6 * l1 * l2 && u1x * u2x + u1y * u2y < 0.0;
+    const bool collinear = std::fabs(p1x * p2y - p1y * p2x) < 1e-6 * pl1 * pl2;
     const bool degenerate = pl1 < 1e-6 * std::max(l1, 1e-12) || pl2 < 1e-6 * std::max(l2, 1e-12) ||
-                            std::fabs(p1x * p2y - p1y * p2x) < 1e-6 * pl1 * pl2;
+                            (collinear && (!straight || p1x * p2x + p1y * p2y > 0.0));
     if (degenerate) {
       const double sx = v.x - a.dimAngVertexX, sy = v.y - a.dimAngVertexY;
       e1 = {a.dimExt1X + sx, a.dimExt1Y + sy, v.z};

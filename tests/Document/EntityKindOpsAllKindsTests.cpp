@@ -646,6 +646,21 @@ TEST_CASE("Dimensions follow AutoCAD under ROTATE, SCALE and MIRROR", "[document
     const double r2x = upright.dimExt2X - upright.dimAngVertexX, r2y = upright.dimExt2Y - upright.dimAngVertexY;
     CHECK(std::hypot(r2x, r2y) == Catch::Approx(4.0).margin(1e-4));
     CHECK(std::fabs(r1x * r2x + r1y * r2y) < 1e-4);  // still a right angle
+
+    // A straight angle (rays along +Y and -Y) tilted 30 degrees about X is not edge-on: laid flat, its
+    // rays end where they show from above, not where its true shape would put them.
+    CadAnnotation straightAngle = g;
+    straightAngle.dimExt1X = 16.0;
+    straightAngle.dimExt1Y = 16.0;
+    straightAngle.dimExt2X = 16.0;
+    straightAngle.dimExt2Y = 8.0;
+    store.cadAnnotations[0] = straightAngle;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kHalfPi / 3.0)));
+    CadAnnotation s30 = store.cadAnnotations[0];
+    const ray3d::Vec3 sp1 = CadAnnotationPlaneToLocal(s30, s30.dimExt1X, s30.dimExt1Y);
+    CadAnnotationFlattenToPlan(s30);
+    CHECK(s30.dimExt1X == Catch::Approx(sp1.x).margin(1e-4));  // its projected ray end, not its true shape
+    CHECK(s30.dimExt1Y == Catch::Approx(sp1.y).margin(1e-4));
   }
 
   SECTION("A dimension laid flat lands where it shows from above (issue #1700)") {
