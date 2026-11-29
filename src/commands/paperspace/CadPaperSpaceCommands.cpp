@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include "paperspace/PaperEntityStore.hpp"
 #include "paperspace/CadPaperSpaceInternal.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
@@ -431,15 +432,6 @@ void ClearPaperEntitySelection(AppCommandState& st) {
 }
 
 
-static float PaperPointSegDist2(float px, float py, float ax, float ay, float bx, float by) {
-  const float vx = bx - ax, vy = by - ay;
-  const float len2 = vx * vx + vy * vy;
-  float t = len2 > 1.e-12f ? ((px - ax) * vx + (py - ay) * vy) / len2 : 0.f;
-  t = std::clamp(t, 0.f, 1.f);
-  const float dx = px - (ax + t * vx), dy = py - (ay + t * vy);
-  return dx * dx + dy * dy;
-}
-
 // PaperTextBoundsIn (top-left text bounds, REQ-039) now lives in PaperSpace.hpp as an inline helper so the
 // header-only box-select + unit tests can share it.
 
@@ -497,142 +489,59 @@ void AppendScratchToPaperLayout(PaperLayout& L, const AppCommandState& scratch) 
 bool PickPaperEntityAt(const PaperLayout& L, float x, float y, float tolIn, PaperRef* out,
                        const std::vector<CadBlockDefinition>* blockDefs) {
   assert(out != nullptr);
+  // Kinds are tried in their priority order and, within a kind, newest first (topmost wins); the
+  // first one within the aperture is the pick. Inserts are tested against their block content and
+  // text against its sheet box; every other kind by Document's per-kind hit distance (issue #1700
+  // phase 6), the measure model space picks by.
   for (int bi = static_cast<int>(L.paperBlockRefs.size()) - 1; bi >= 0; --bi) {
     const CadBlockRef& br = L.paperBlockRefs[static_cast<size_t>(bi)];
-    bool hit = false;
-    if (blockDefs)
-      hit = CadBlockHitWorld(*blockDefs, br, x, y, tolIn);
+    bool hit = blockDefs && CadBlockHitWorld(*blockDefs, br, x, y, tolIn);
     const float dx = x - br.xf.x;
     const float dy = y - br.xf.y;
     if (!hit)
       hit = (dx * dx + dy * dy) <= tolIn * tolIn;
     if (hit) {
-      out->type = PaperRef::Type::Block;
-      out->index = bi;
+      *out = {PaperRef::Type::Block, bi};
       return true;
     }
   }
-  for (int ti = static_cast<int>(L.paperTables.size()) - 1; ti >= 0; --ti) {
-    const CadTable& tb = L.paperTables[static_cast<size_t>(ti)];
-    float lx = 0.f, ly = 0.f;
-    CadTableWorldToLocal(tb, x, y, &lx, &ly);
-    if (lx >= -tolIn && lx <= std::max(tb.width, 1.e-3f) + tolIn && ly >= -tolIn &&
-        ly <= std::max(tb.height, 1.e-3f) + tolIn) {
-      out->type = PaperRef::Type::Table;
-      out->index = ti;
-      return true;
+  GoSurvey::Document::EntityHitProbe probe;
+  probe.wx = x;
+  probe.wy = y;
+  probe.tolWorld = tolIn;
+  const double tol2 = static_cast<double>(tolIn) * static_cast<double>(tolIn);
+  const GoSurvey::Document::EntityBoundsContext ctx{};
+  CadDrawingEntityStore scratch;  // one store for the whole pick
+  const auto pickKind = [&](PaperRef::Type type, size_t n) {
+    for (int i = static_cast<int>(n) - 1; i >= 0; --i) {
+      const PaperRef r{type, i};
+      const EntityRef ref = CopyPaperEntityInto(L, r, &scratch);
+      if (ref.valid() && GoSurvey::Document::EntityHitDistSq(scratch, ref, probe, ctx) <= tol2) {
+        *out = r;
+        return true;
+      }
     }
-  }
-  for (int mi = static_cast<int>(L.paperMultileaders.size()) - 1; mi >= 0; --mi) {
-    double d2 = 0.0;
-    if (CadMultileaderHit(L.paperMultileaders[static_cast<size_t>(mi)], x, y, tolIn, &d2)) {
-      out->type = PaperRef::Type::Leader;
-      out->index = mi;
-      return true;
-    }
-  }
-  // Text first (it draws on top); topmost = last in the vector. Then lines by segment distance.
+    return false;
+  };
+  if (pickKind(PaperRef::Type::Table, L.paperTables.size()) ||
+      pickKind(PaperRef::Type::Leader, L.paperMultileaders.size()))
+    return true;
+  // Text draws on top of the linework below it.
   for (int ti = static_cast<int>(L.paperTexts.size()) - 1; ti >= 0; --ti) {
     float bx0, by0, bx1, by1;
     PaperTextBoundsIn(L.paperTexts[static_cast<size_t>(ti)], &bx0, &by0, &bx1, &by1);
     if (x >= bx0 - tolIn && x <= bx1 + tolIn && y >= by0 - tolIn && y <= by1 + tolIn) {
-      out->type = PaperRef::Type::Text;
-      out->index = ti;
+      *out = {PaperRef::Type::Text, ti};
       return true;
     }
   }
-  const float tol2 = tolIn * tolIn;
-  // Circles / arcs / ellipses / polylines (REQ-038, ADR-013) — newest first, topmost wins.
-  for (int ci = static_cast<int>(L.paperCircles.size() / 3) - 1; ci >= 0; --ci) {
-    const size_t i = static_cast<size_t>(ci) * 3;
-    const float dr = std::sqrt((x - L.paperCircles[i]) * (x - L.paperCircles[i]) +
-                               (y - L.paperCircles[i + 1]) * (y - L.paperCircles[i + 1])) - L.paperCircles[i + 2];
-    if (std::abs(dr) <= tolIn) {
-      out->type = PaperRef::Type::Circle;
-      out->index = ci;
-      return true;
-    }
-  }
-  for (int ai = static_cast<int>(L.paperArcs.size()) - 1; ai >= 0; --ai) {
-    const CadArc& a = L.paperArcs[static_cast<size_t>(ai)];
-    if (std::abs(std::sqrt((x - a.cx) * (x - a.cx) + (y - a.cy) * (y - a.cy)) - a.r) <= tolIn) {
-      out->type = PaperRef::Type::Arc;
-      out->index = ai;
-      return true;
-    }
-  }
-  for (int ei = static_cast<int>(L.paperEllipses.size()) - 1; ei >= 0; --ei) {
-    const CadEllipse& e = L.paperEllipses[static_cast<size_t>(ei)];
-    const float a = std::sqrt(e.majVx * e.majVx + e.majVy * e.majVy);
-    const float b = a * e.ratio;
-    if (a > 1.e-6f && b > 1.e-6f) {
-      const float dx = static_cast<float>(x - e.cx), dy = static_cast<float>(y - e.cy);
-      const float n = (dx * dx) / (a * a) + (dy * dy) / (b * b);
-      if (std::abs(n - 1.f) <= 0.15f) {  // proximity band around the rim
-        out->type = PaperRef::Type::Ellipse;
-        out->index = ei;
-        return true;
-      }
-    }
-  }
-  for (int pi = static_cast<int>(L.paperPolyOffsets.size()) - 2; pi >= 0; --pi) {
-    const int v0 = L.paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L.paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const bool closed = static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)] != 0;
-    const int nSeg = closed ? (v1 - v0) : (v1 - v0 - 1);
-    for (int s = 0; s < nSeg; ++s) {
-      const int ia = v0 + s;
-      const int ib = v0 + ((s + 1) % (v1 - v0));
-      const size_t a = static_cast<size_t>(ia) * 3, b = static_cast<size_t>(ib) * 3;
-      const float bulge = static_cast<size_t>(ia) < L.paperPolyVertsBulge.size() ? L.paperPolyVertsBulge[static_cast<size_t>(ia)] : 0.f;
-      if (std::fabs(bulge) > 1.e-8f) {
-        const BulgeArcSpan span = BulgeArc(L.paperPolyVerts[a], L.paperPolyVerts[a + 1], L.paperPolyVerts[b],
-                                           L.paperPolyVerts[b + 1], bulge);
-        if (span.valid && PointArcDistanceSq(x, y, span) <= static_cast<double>(tol2)) {
-          out->type = PaperRef::Type::Polyline;
-          out->index = pi;
-          return true;
-        }
-      } else if (PaperPointSegDist2(x, y, L.paperPolyVerts[a], L.paperPolyVerts[a + 1], L.paperPolyVerts[b],
-                                    L.paperPolyVerts[b + 1]) <= tol2) {
-        out->type = PaperRef::Type::Polyline;
-        out->index = pi;
-        return true;
-      }
-    }
-  }
-  for (int si = static_cast<int>(L.paperLines.size() / 6) - 1; si >= 0; --si) {
-    const size_t i = static_cast<size_t>(si) * 6;
-    if (PaperPointSegDist2(x, y, L.paperLines[i], L.paperLines[i + 1], L.paperLines[i + 3],
-                           L.paperLines[i + 4]) <= tol2) {
-      out->type = PaperRef::Type::Line;
-      out->index = si;
-      return true;
-    }
-  }
-  for (int pi = static_cast<int>(L.paperPoints.size()) - 1; pi >= 0; --pi) {
-    const CadPoint& p = L.paperPoints[static_cast<size_t>(pi)];
-    const float dx = x - static_cast<float>(p.x);
-    const float dy = y - static_cast<float>(p.y);
-    if (dx * dx + dy * dy <= tol2) {
-      out->type = PaperRef::Type::Point;
-      out->index = pi;
-      return true;
-    }
-  }
-  for (int si = static_cast<int>(L.paperSplines.size()) - 1; si >= 0; --si) {
-    std::vector<ray3d::Vec3> pts;
-    spline::Tessellate(L.paperSplines[static_cast<size_t>(si)], kSplineSampleTolerance, &pts);
-    for (size_t k = 1; k < pts.size(); ++k) {
-      if (PaperPointSegDist2(x, y, static_cast<float>(pts[k - 1].x), static_cast<float>(pts[k - 1].y),
-                             static_cast<float>(pts[k].x), static_cast<float>(pts[k].y)) <= tol2) {
-        out->type = PaperRef::Type::Spline;
-        out->index = si;
-        return true;
-      }
-    }
-  }
-  return false;
+  return pickKind(PaperRef::Type::Circle, L.paperCircles.size() / 3) ||
+         pickKind(PaperRef::Type::Arc, L.paperArcs.size()) ||
+         pickKind(PaperRef::Type::Ellipse, L.paperEllipses.size()) ||
+         pickKind(PaperRef::Type::Polyline, L.paperPolyOffsets.empty() ? 0 : L.paperPolyOffsets.size() - 1) ||
+         pickKind(PaperRef::Type::Line, L.paperLines.size() / 6) ||
+         pickKind(PaperRef::Type::Point, L.paperPoints.size()) ||
+         pickKind(PaperRef::Type::Spline, L.paperSplines.size());
 }
 
 void TogglePaperEntitySelection(AppCommandState& st, PaperRef ref, bool additive) {
@@ -745,99 +654,6 @@ void DeleteSelectedPaperEntities(AppCommandState& st, std::vector<std::string>& 
 // runs, and writes the result back in place, or appends it as a new paper object.
 
 namespace {
-
-/// Copy paper object \p r into the empty scratch \p s; returns its ref there (invalid when \p r does
-/// not resolve).
-EntityRef CopyPaperEntityInto(const PaperLayout& L, const PaperRef& r, CadDrawingEntityStore* s) {
-  const size_t i = static_cast<size_t>(r.index);
-  if (r.index < 0)
-    return {};
-  switch (r.type) {
-  case PaperRef::Type::Line:
-    if (i * 6 + 5 >= L.paperLines.size())
-      return {};
-    s->pushLine(CadLineRecord{L.paperLines[i * 6], L.paperLines[i * 6 + 1], L.paperLines[i * 6 + 2],
-                              L.paperLines[i * 6 + 3], L.paperLines[i * 6 + 4], L.paperLines[i * 6 + 5]});
-    s->userLineAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Line, 0};
-  case PaperRef::Type::Circle:
-    if (i * 3 + 2 >= L.paperCircles.size())
-      return {};
-    // A sheet has no elevation and is 2D (ADR-025 (g)): Z 0, world-XY plane.
-    s->pushCircle(CadCircleRecord{L.paperCircles[i * 3], L.paperCircles[i * 3 + 1], 0.0, L.paperCircles[i * 3 + 2]});
-    s->userCircleAttrs.push_back(EntityAttributes{});
-    PushCircleNormal(s->userCircleNormals);
-    return {EntityKind::Circle, 0};
-  case PaperRef::Type::Arc:
-    if (i >= L.paperArcs.size())
-      return {};
-    s->userArcs.push_back(L.paperArcs[i]);
-    s->userArcAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Arc, 0};
-  case PaperRef::Type::Ellipse:
-    if (i >= L.paperEllipses.size())
-      return {};
-    s->userEllipses.push_back(L.paperEllipses[i]);
-    s->userEllAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Ellipse, 0};
-  case PaperRef::Type::Polyline: {
-    if (i + 1 >= L.paperPolyOffsets.size())
-      return {};
-    const int v0 = L.paperPolyOffsets[i], v1 = L.paperPolyOffsets[i + 1];
-    if (v0 < 0 || v1 < v0 || static_cast<size_t>(v1) * 3 > L.paperPolyVerts.size())
-      return {};  // a corrupt offset table: leave the object alone
-    s->userPolylineOffsets = {0, v1 - v0};
-    for (int v = v0; v < v1; ++v) {
-      const size_t k = static_cast<size_t>(v) * 3;
-      s->pushVertex(CadPolyVertex{L.paperPolyVerts[k], L.paperPolyVerts[k + 1], L.paperPolyVerts[k + 2]});
-      s->userPolylineVertsBulge.push_back(static_cast<size_t>(v) < L.paperPolyVertsBulge.size()
-                                              ? L.paperPolyVertsBulge[static_cast<size_t>(v)]
-                                              : 0.f);
-      s->userPolylineVertsNormal.insert(s->userPolylineVertsNormal.end(), {0.f, 0.f, 1.f});
-    }
-    s->userPolylineClosed = {static_cast<uint8_t>(i < L.paperPolyClosed.size() ? L.paperPolyClosed[i] : 0u)};
-    s->userPolylineAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Polyline, 0};
-  }
-  case PaperRef::Type::Text:
-    if (i >= L.paperTexts.size())
-      return {};
-    s->cadAnnotations.push_back(L.paperTexts[i]);
-    s->cadAnnotationAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Annotation, 0};
-  case PaperRef::Type::Block:
-    if (i >= L.paperBlockRefs.size())
-      return {};
-    s->cadBlockRefs.push_back(L.paperBlockRefs[i]);
-    s->cadBlockRefAttrs.push_back(EntityAttributes{});
-    return {EntityKind::BlockRef, 0};
-  case PaperRef::Type::Leader:
-    if (i >= L.paperMultileaders.size())
-      return {};
-    s->cadMultileaders.push_back(L.paperMultileaders[i]);
-    s->cadMultileaderAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Multileader, 0};
-  case PaperRef::Type::Table:
-    if (i >= L.paperTables.size())
-      return {};
-    s->cadTables.push_back(L.paperTables[i]);
-    s->cadTableAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Table, 0};
-  case PaperRef::Type::Spline:
-    if (i >= L.paperSplines.size())
-      return {};
-    s->cadSplines.push_back(L.paperSplines[i]);
-    s->cadSplineAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Spline, 0};
-  case PaperRef::Type::Point:
-    if (i >= L.paperPoints.size())
-      return {};
-    s->cadPoints.push_back(L.paperPoints[i]);
-    s->cadPointAttrs.push_back(EntityAttributes{});
-    return {EntityKind::Point, 0};
-  }
-  return {};
-}
 
 /// Write scratch object 0 of \p s back over paper object \p r (an edit keeps its vertex count).
 void WritePaperEntityBack(const CadDrawingEntityStore& s, PaperLayout* L, const PaperRef& r) {

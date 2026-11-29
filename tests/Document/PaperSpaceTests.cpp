@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "CadCommands.hpp"
+#include "paperspace/PaperEntityStore.hpp"
 
 namespace {
 void SubmitText(AppCommandState& state, const char* text, std::vector<std::string>& log) {
