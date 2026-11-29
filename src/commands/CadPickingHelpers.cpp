@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -46,13 +48,25 @@ int TiltedTextPick(const AppCommandState& cmd, const CadAnnotation& a, float wx,
     CadAnnotationTextPickQuad(cmd, a, xs, ys);
     ray3d::Vec3 q[4];
     CadAnnotationQuadToLocal(a, xs, ys, q);
+    std::vector<std::pair<ray3d::Vec3, ray3d::Vec3>> outline;
+    for (int i = 0; i < 4; ++i)
+      outline.emplace_back(q[i], q[(i + 1) % 4]);
+    // A dimension is picked by its extension lines and dimension line too, not only its label.
+    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, meas = 0.f;
+    if ((a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) &&
+        CadDimAnyGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas)) {
+      const auto at = [&](double x, double y) { return CadAnnotationPlaneToLocal(a, x, y); };
+      outline.emplace_back(at(a.dimExt1X, a.dimExt1Y), at(sx1, sy1));
+      outline.emplace_back(at(a.dimExt2X, a.dimExt2Y), at(sx2, sy2));
+      outline.emplace_back(at(sx1, sy1), at(sx2, sy2));
+    }
     auto across = [&](const ray3d::Vec3& p) {
       const ray3d::Vec3 r = ray3d::Sub(p, o);
       return ray3d::Sub(r, ray3d::Scale(dn, ray3d::Dot(r, dn)));
     };
-    for (int i = 0; i < 4; ++i) {
-      const ray3d::Vec3 p0 = across(q[i]);
-      const ray3d::Vec3 v = ray3d::Sub(across(q[(i + 1) % 4]), p0);
+    for (const auto& edge : outline) {
+      const ray3d::Vec3 p0 = across(edge.first);
+      const ray3d::Vec3 v = ray3d::Sub(across(edge.second), p0);
       const double len2 = ray3d::Dot(v, v);
       const double t = len2 > 1e-18 ? std::clamp(-ray3d::Dot(p0, v) / len2, 0.0, 1.0) : 0.0;
       if (ray3d::Length(ray3d::Add(p0, ray3d::Scale(v, t))) <= tol)

@@ -341,7 +341,8 @@ TEST_CASE("MIRROR and STRETCH leave a point cloud where it is, as AutoCAD 2025 d
   CHECK(pcdoc::CheckOpSupport(pcdoc::EntityKind::PointCloud, pcdoc::EntityOp::Rotate3d).supported);
 }
 
-TEST_CASE("ROTATE3D tilts TEXT and names the dimensions it leaves in plan (issue #1700)", "[issue1700][annotation]") {
+TEST_CASE("ROTATE3D tilts TEXT and a linear dimension, and names the angular ones it leaves in plan (issue #1700)",
+          "[issue1700][annotation]") {
   AppCommandState st;
   std::vector<std::string> log;
   CadAnnotation t;
@@ -355,13 +356,24 @@ TEST_CASE("ROTATE3D tilts TEXT and names the dimensions it leaves in plan (issue
   d.dimExt1Y = 12.0;
   d.dimExt2X = 20.0;
   d.dimExt2Y = 12.0;
-  st.drawing.cadAnnotations = {t, d};
-  st.drawing.cadAnnotationAttrs.resize(2);
-  st.selection = {{SelectedEntity::Type::Annotation, 0}, {SelectedEntity::Type::Annotation, 1}};
+  CadAnnotation g;
+  g.kind = CadAnnotation::Kind::DimAngular;
+  g.dimAngVertexX = 16.0;
+  g.dimAngVertexY = 12.0;
+  g.dimExt1X = 20.0;
+  g.dimExt1Y = 12.0;
+  g.dimExt2X = 16.0;
+  g.dimExt2Y = 16.0;
+  g.dimSignedOffset = 2.0;
+  st.drawing.cadAnnotations = {t, d, g};
+  st.drawing.cadAnnotationAttrs.resize(3);
+  st.selection = {{SelectedEntity::Type::Annotation, 0}, {SelectedEntity::Type::Annotation, 1},
+                  {SelectedEntity::Type::Annotation, 2}};
   TransformSelection(st, GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, 3.14159265358979323846 / 2.0),
                      GoSurvey::Document::EntityOp::Rotate3d, "3DROTATE", false, log);
   CHECK(CadAnnotationTilted(st.drawing.cadAnnotations[0]));
   CHECK(st.drawing.cadAnnotations[0].nx == Catch::Approx(1.f));
-  CHECK(st.drawing.cadAnnotations[1].dimExt1X == Catch::Approx(16.0));  // the dimension stays
-  CHECK(CountLogLines(log, "dimension(s) excluded") == 1);
+  CHECK(CadAnnotationTilted(st.drawing.cadAnnotations[1]));  // a linear dimension stands up too
+  CHECK(st.drawing.cadAnnotations[2].dimExt1X == Catch::Approx(20.0));  // the angular one stays
+  CHECK(CountLogLines(log, "angular dimension(s) excluded") == 1);
 }

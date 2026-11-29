@@ -129,11 +129,12 @@ Verdict JudgeSelected(SelectedEntity::Type t, EntityOp op, const doc::Similarity
     return {};
   if (*kind == EntityKind::FeatureLine)
     return xf.isPlanarZ() ? Verdict{} : Verdict{cap.pluralName, cap.tiltRotateRefusalReason};
-  // TEXT and MTEXT lie in their own plane and take any transform; a dimension does not yet (issue #1700).
+  // TEXT, MTEXT and linear and aligned dimensions lie in their own plane and take any transform; an
+  // angular dimension does not yet (issue #1700).
   if (*kind == EntityKind::Annotation && annotation && !doc::SupportsAnnotationTransform(*annotation, xf)) {
     const std::string_view plural = annotation->kind == CadAnnotation::Kind::Table ? "table(s)"
                                     : annotation->surveyPointLabelForId >= 0     ? "survey point label(s)"
-                                                                                 : "dimension(s)";
+                                                                                 : "angular dimension(s)";
     return {plural, kPlanOnlyReason};
   }
   if (doc::HasEntityKindOps(*kind) && !doc::SupportsEntityTransform(*kind, xf)) {
