@@ -258,4 +258,7 @@ TEST_CASE("A point cloud placement maps cache coordinates to the drawing and bac
   pointcloud::Placement skewed;  // axes not square to each other
   skewed.yAxis[0] = 0.5;
   CHECK_FALSE(skewed.isSimilarity());
+  pointcloud::Placement huge;  // finite components whose squares overflow
+  huge.xAxis[0] = 1e200;
+  CHECK_FALSE(huge.isSimilarity());
 }

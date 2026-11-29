@@ -295,6 +295,16 @@ TEST_CASE("A point cloud's placement follows AutoCAD 2025's MOVE, ROTATE, ROTATE
     CHECK(q[1] == Catch::Approx(v[4]));
     CHECK(q[2] == Catch::Approx(v[5]));
   }
+  SECTION("SCALE 0.001 then a state-plane MOVE keeps the axes exact enough to reload") {
+    TransformSelection(st, pcdoc::SimilarityTransform::UniformScale({0, 0, 0}, 0.001), pcdoc::EntityOp::Scale, "SCALE",
+                       false, log);
+    st.selection = {{SelectedEntity::Type::PointCloud, 0}};
+    TransformSelection(st, pcdoc::SimilarityTransform::Translation({10000000.0, 20000000.0, 0.0}), pcdoc::EntityOp::Move,
+                       "MOVE", false, log);
+    CHECK(placed().isSimilarity(1e-12));
+    CHECK(placed().xAxis[0] == Catch::Approx(0.001).epsilon(1e-12));
+    CHECK(placed().yAxis[1] == Catch::Approx(0.001).epsilon(1e-12));
+  }
   SECTION("COPY makes a second cloud reading the same cache, with its own placement and a new id") {
     st.drawing.cadPointCloudAttrs[0].id = 41;
     TransformSelection(st, pcdoc::SimilarityTransform::Translation({3, 4, 0}), pcdoc::EntityOp::Copy, "COPY", true, log);

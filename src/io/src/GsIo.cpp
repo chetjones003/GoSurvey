@@ -4635,12 +4635,14 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       pc->totalPointCount = el.contains("totalPointCount")
                                  ? el["totalPointCount"].get<std::int64_t>()
                                  : static_cast<std::int64_t>(pc->pointsXyz.size() / 3);
-      if (const auto plIt = el.find("placement"); plIt != el.end() && plIt->is_object()) {
+      if (const auto plIt = el.find("placement"); plIt != el.end()) {
         // Where the cache sits in the drawing (issue #1700). A malformed placement is refused with
         // the cloud, as a malformed channel is below: drawing the cache somewhere else would be wrong.
         pointcloud::Placement pl;
-        bool plOk = true;
+        bool plOk = plIt->is_object();  // present but not an object is malformed, not "unplaced"
         const auto read3 = [&](const char* key, double* out) {
+          if (!plOk)
+            return;
           const auto it = plIt->find(key);
           if (it == plIt->end() || !it->is_array() || it->size() != 3) {
             plOk = false;
