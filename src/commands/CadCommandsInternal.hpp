@@ -573,21 +573,15 @@ static void ScaleCadDimLinearAroundBase(float bx, float by, float sc, CadAnnotat
   const double x1 = ann->dimExt1X, y1 = ann->dimExt1Y, x2 = ann->dimExt2X, y2 = ann->dimExt2Y;
   const double cmx = 0.5 * (x1 + x2);
   const double cmy = 0.5 * (y1 + y2);
-  double dmx = cmx;
-  double dmy = cmy;
-  if (!ann->dimLinearVertical)
-    dmy = cmy + ann->dimSignedOffset;
-  else
-    dmx = cmx + ann->dimSignedOffset;
+  const double nX = -std::sin(ann->dimLinearRotationRad), nY = std::cos(ann->dimLinearRotationRad);
+  double dmx = cmx + nX * ann->dimSignedOffset;
+  double dmy = cmy + nY * ann->dimSignedOffset;
   ScalePtAroundBase(bx, by, sc, &ann->dimExt1X, &ann->dimExt1Y);
   ScalePtAroundBase(bx, by, sc, &ann->dimExt2X, &ann->dimExt2Y);
   ScalePtAroundBase(bx, by, sc, &dmx, &dmy);
   const double ncmx = 0.5 * (ann->dimExt1X + ann->dimExt2X);
   const double ncmy = 0.5 * (ann->dimExt1Y + ann->dimExt2Y);
-  if (!ann->dimLinearVertical)
-    ann->dimSignedOffset = dmy - ncmy;
-  else
-    ann->dimSignedOffset = dmx - ncmx;
+  ann->dimSignedOffset = (dmx - ncmx) * nX + (dmy - ncmy) * nY;  // a scale keeps the direction
   float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
   if (CadDimLinearGeometry(*ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &ml))
     ann->rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));

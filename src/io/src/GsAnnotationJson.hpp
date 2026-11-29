@@ -6,6 +6,7 @@
 
 #include "CadEntities.hpp"
 #include "GoSurvey/Document/cadtable.hpp"
+#include <GoSurvey/Document/CadDimGeom.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -97,7 +98,7 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["dimAngVertexY"] = a.dimAngVertexY;
   o["dimSignedOffset"] = a.dimSignedOffset;
   if (a.kind == CadAnnotation::Kind::DimLinear)
-    o["dimLinearVertical"] = a.dimLinearVertical;
+    o["dimLinearRotation"] = a.dimLinearRotationRad;
   if (a.dimTextHeightModel > 0.0)  // issue #1676: one-off sizes, model units
     o["dimTextHeightModel"] = a.dimTextHeightModel;
   if (a.dimArrowSizeModel > 0.0)
@@ -162,7 +163,15 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.dimAngVertexY = o.value("dimAngVertexY", a.dimAngVertexY);
   a.dimSignedOffset = o.value("dimSignedOffset", a.dimSignedOffset);
   if (a.kind == CadAnnotation::Kind::DimLinear)
-    a.dimLinearVertical = o.value("dimLinearVertical", a.dimLinearVertical);
+    if (o.contains("dimLinearRotation")) {
+      const auto& r = o["dimLinearRotation"];
+      a.dimLinearRotationRad = r.is_number() ? CadDimLinearNormalizedAngle(r.get<double>()) : 0.0;
+    } else if (o.value("dimLinearVertical", false)) {
+      // Before issue #1700 a vertical dimension measured its offset along +X; the rotated frame's
+      // normal at pi/2 is -X.
+      a.dimLinearRotationRad = 1.57079632679489661923;
+      a.dimSignedOffset = -a.dimSignedOffset;
+    }
   // Issue #1676. Overrides must be positive and finite; anything else means "follow the style".
   const auto positiveOrZero = [](double v) { return std::isfinite(v) && v > 0.0 ? v : 0.0; };
   a.dimTextHeightModel = positiveOrZero(o.value("dimTextHeightModel", 0.0));

@@ -181,7 +181,7 @@ TEST_CASE("DIMLINEAR and DIMALIGNED keep double measurement precision at large s
   CadAnnotation linH;
   linH.kind = CadAnnotation::Kind::DimLinear;
   linH.dimensionStyleName = "Standard";
-  linH.dimLinearVertical = false;
+  linH.dimLinearRotationRad = 0.0;
   linH.dimExt1X = 500000.0;
   linH.dimExt1Y = 100000.0;
   linH.dimExt2X = 1500000.025;
@@ -198,7 +198,7 @@ TEST_CASE("DIMLINEAR and DIMALIGNED keep double measurement precision at large s
   CadAnnotation linV;
   linV.kind = CadAnnotation::Kind::DimLinear;
   linV.dimensionStyleName = "Standard";
-  linV.dimLinearVertical = true;
+  linV.dimLinearRotationRad = 1.57079632679489661923;
   linV.dimExt1X = 200000.0;
   linV.dimExt1Y = 500000.0;
   linV.dimExt2X = 200000.0;
