@@ -6,7 +6,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "CadCommands.hpp"
+#include "paperspace/PaperEntityStore.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -277,4 +279,64 @@ TEST_CASE("Paper SCALE places an angular dimension's text in paper inches", "[pa
   CHECK(after.insX == Approx(atPaper.insX));  // lifted off the arc by a paper text height
   CHECK(after.insY == Approx(atPaper.insY));
   CHECK(after.insX != Approx(atModel.insX));
+}
+
+TEST_CASE("Paper pick follows each object's drawn shape", "[paper][issue1700]") {
+  AppCommandState st = PaperState();
+  const PaperLayout& L = Sheet(st);
+  PaperEntityRef hit{};
+  SECTION("an arc is picked on its sweep, not anywhere on its circle") {
+    // The arc runs from (4,0) round to (3,1); (3,-1) is on its circle but not its sweep.
+    REQUIRE(PickPaperEntityAt(L, 3.70711f, 0.70711f, 0.05f, &hit));
+    CHECK(hit.type == PaperEntityRef::Type::Arc);
+    CHECK_FALSE(PickPaperEntityAt(L, 3.f, -1.f, 0.05f, &hit));
+  }
+  SECTION("a rotated ellipse is picked on its rim") {
+    CadEllipse e;
+    e.cx = 20.0;
+    e.cy = 20.0;
+    e.majVx = 0.f;
+    e.majVy = 2.f;  // major axis along Y
+    e.ratio = 0.5f;
+    st.drawing.paperLayouts[0].paperEllipses = {e};
+    st.drawing.paperLayouts[0].paperEllAttrs.resize(1);
+    REQUIRE(PickPaperEntityAt(Sheet(st), 20.f, 22.f, 0.05f, &hit));  // the end of its major axis
+    CHECK(hit.type == PaperEntityRef::Type::Ellipse);
+    CHECK_FALSE(PickPaperEntityAt(Sheet(st), 22.f, 20.f, 0.05f, &hit));  // where an unrotated one would be
+  }
+}
+
+TEST_CASE("Paper box select tests bulges and spline curves as drawn", "[paper][issue1700]") {
+  AppCommandState st = PaperState();
+  PaperLayout& L = st.drawing.paperLayouts[0];
+  std::vector<PaperEntityRef> hits;
+  SECTION("a window must enclose a polyline's bulge") {
+    // The polyline (1,1)-(3,1) with bulge 0.5 swings below y = 1.
+    SelectPaperEntitiesInBox(L, 0.5f, 0.9f, 3.5f, 1.5f, /*windowMode=*/true, hits);
+    CHECK(std::none_of(hits.begin(), hits.end(),
+                       [](const PaperEntityRef& r) { return r.type == PaperEntityRef::Type::Polyline; }));
+  }
+  SECTION("a spline is selected by its curve, not its control points' box") {
+    CadSpline sp;
+    sp.degree = 2;
+    sp.ctrl = {{10.0, 10.0, 0.0}, {12.0, 14.0, 0.0}, {14.0, 10.0, 0.0}};
+    sp.knots = {0.0, 0.0, 0.0, 1.0, 1.0, 1.0};  // the curve peaks at y = 12, under the control point
+    L.paperSplines = {sp};
+    L.paperSplineAttrs.resize(1);
+    SelectPaperEntitiesInBox(L, 11.5f, 13.f, 12.5f, 14.5f, /*windowMode=*/false, hits);  // only the control point
+    CHECK(std::none_of(hits.begin(), hits.end(),
+                       [](const PaperEntityRef& r) { return r.type == PaperEntityRef::Type::Spline; }));
+  }
+}
+
+TEST_CASE("Paper pick finds a one-vertex polyline at its vertex", "[paper][issue1700]") {
+  AppCommandState st = PaperState();
+  PaperLayout& L = st.drawing.paperLayouts[0];
+  L.paperPolyOffsets = {0, 1};
+  L.paperPolyVerts = {30.f, 30.f, 0.f};
+  L.paperPolyVertsBulge = {0.f};
+  L.paperPolyClosed = {1};
+  PaperEntityRef hit{};
+  REQUIRE(PickPaperEntityAt(L, 30.02f, 30.f, 0.05f, &hit));
+  CHECK(hit.type == PaperEntityRef::Type::Polyline);
 }

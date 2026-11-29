@@ -20,6 +20,7 @@
 #include "commands/CadEntities.hpp"
 #include <GoSurvey/Document/HatchGeom.hpp>
 #include "commands/PaperSpace.hpp"
+#include "commands/paperspace/PaperEntityStore.hpp"
 
 namespace {
 
