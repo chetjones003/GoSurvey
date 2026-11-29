@@ -41,6 +41,14 @@ Select one or more hatches and the same ribbon section returns, titled **Hatch (
 the controls edit the selected objects **live**, and each change is a single undo step — a slider drag applies once, when released (`Undo: Edit
 hatch`).
 
+### Hatches in 3D
+
+A hatch lies in a plane. HATCH makes it in plan; `3DROTATE`, or ROTATE about a tilted UCS axis,
+stands it up, and its pattern is then drawn in its new plane, as AutoCAD draws it. The pattern
+angle is measured in that plane the way AutoCAD measures it, so a hatch turned out of plan and
+back reads its original angle again. MIRROR keeps the pattern angle (AutoCAD's `MIRRHATCH 0`).
+A hatch pasted onto a sheet lies flat on the sheet.
+
 ### Common problems
 
 | Problem | Cause | Fix |

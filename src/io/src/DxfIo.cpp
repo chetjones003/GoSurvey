@@ -1176,19 +1176,45 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   // becomes one CadFilledRegion: line edges contribute their start vertex, arc edges are tessellated,
   // polyline boundaries contribute their listed vertices. Coordinates pass through the active INSERT
   // transform and are rebased to local storage, exactly like appendSegXF.
-  auto appendHatchSolidFills = [&](size_t lo, size_t hi, const EntityAttributes& at) {
+  // The boundary's 10/20 are in the hatch's OCS (group 210) at its elevation (group 30 of the header
+  // point). A hatch in plan keeps its boundary as written, at that elevation; a tilted one (issue
+  // #1700) is mapped to world through the Arbitrary Axis frame, and its normal turns with an INSERT.
+  auto appendHatchSolidFills = [&](size_t lo, size_t hi, const EntityAttributes& at, double elev,
+                                   const ray3d::Vec3& normal) {
     // Accumulate ALL boundary paths of one hatch into a single region: loop 0 outer, the rest holes.
     CadFilledRegion region;
+    ucs::Ucs ocs;
+    const bool tilted = !DxfExtrusionIsFlat(normal.x, normal.y, normal.z) &&
+                        ucs::FromNormal({0.0, 0.0, 0.0}, normal, &ocs);
+    if (tilted) {
+      // A normal takes the inverse-transpose of the INSERT's plan transform, so it stays square
+      // to the boundary under an unequal X/Y scale.
+      const double det = xf.m00 * xf.m11 - xf.m01 * xf.m10;
+      const ray3d::Vec3 n = std::fabs(det) > 1e-24
+                                ? ray3d::Vec3{(xf.m11 * ocs.zAxis.x - xf.m10 * ocs.zAxis.y) / det,
+                                              (-xf.m01 * ocs.zAxis.x + xf.m00 * ocs.zAxis.y) / det, ocs.zAxis.z}
+                                : ocs.zAxis;
+      const double len = ray3d::Length(n);
+      if (len > 1e-12 && std::isfinite(len)) {
+        region.nx = static_cast<float>(n.x / len);
+        region.ny = static_cast<float>(n.y / len);
+        region.nz = static_cast<float>(n.z / len);
+      }
+    }
     auto pushVertWorld = [&](double mx, double my) {
+      double mz = elev;  // a hatch in plan sits at its elevation (group 30)
+      if (tilted) {
+        const ray3d::Vec3 w = ucs::UcsToWorld(ocs, {mx, my, elev});
+        mx = w.x;
+        my = w.y;
+        mz = w.z;
+      }
       double ox = 0, oy = 0;
       xf.apply(mx, my, &ox, &oy);
       UpdateCoordMag(coordMagMax, ox, oy);
       region.vertsXyz.push_back(ox - st.drawing.worldDocumentOriginX);
       region.vertsXyz.push_back(oy - st.drawing.worldDocumentOriginY);
-      // Z: a HATCH's boundary vertices are 10/20 only — the elevation lives on the HATCH entity
-      // itself (group 30), which this parser does not yet read. Kept at 0 so widening the store
-      // is a pure refactor; real elevations land with the group-30 work (REQ-057, TASK-034 step 6).
-      region.vertsXyz.push_back(0.0);
+      region.vertsXyz.push_back(mz);
     };
     auto endLoop = [&]() {
       // Drop a just-finished loop that has fewer than 3 vertices (degenerate).
@@ -1977,17 +2003,29 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       EntityBase base;
       bool solid = false;
       std::string patName;
+      double elev = 0.0;                        // group 30 of the header point
+      ray3d::Vec3 normal{0.0, 0.0, 1.0};        // group 210, +Z when absent
+      bool inHeader = true;                     // the header ends at the boundary count (91)
       for (size_t k = i + 1; k < j; ++k) {
         const int c = t[k].code;
         const std::string& v = t[k].value;
         base.parse(c, v);
         if      (c == 70) { int f = 0; if (ParseIntFlexible(v, &f)) solid = (f != 0); } // 70 = solid-fill flag
         else if (c ==  2) patName = Trim(v);
+        else if (c == 91) inHeader = false;
+        else if (inHeader && c == 30) ParseDouble(v, &elev);
+        else if (inHeader && c == 210) ParseDouble(v, &normal.x);
+        else if (inHeader && c == 220) ParseDouble(v, &normal.y);
+        else if (inHeader && c == 230) ParseDouble(v, &normal.z);
       }
+      if (!std::isfinite(elev))
+        elev = 0.0;
+      if (!std::isfinite(normal.x) || !std::isfinite(normal.y) || !std::isfinite(normal.z))
+        normal = {0.0, 0.0, 1.0};
       const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
       // ADR-011: a SOLID-fill hatch becomes filled region(s); a pattern hatch keeps the boundary outline.
       if (solid || EqCiStr(patName, "SOLID"))
-        appendHatchSolidFills(i + 1, j, at);
+        appendHatchSolidFills(i + 1, j, at, elev, normal);
       else
         (void)hatchEmit(i + 1, j, at);
       i = j;
@@ -6147,15 +6185,39 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer);
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
+    // A tilted hatch (issue #1700) is written in its OCS: group 210 is its normal, the boundary its
+    // Arbitrary Axis Algorithm X/Y, and the elevation point its distance along the normal.
+    ucs::Ucs hatchOcs;
+    const bool hatchTilted =
+        !hatchgeom::IsFlat(fr) &&
+        ucs::FromNormal({0.0, 0.0, 0.0}, {static_cast<double>(fr.nx), static_cast<double>(fr.ny), static_cast<double>(fr.nz)},
+                        &hatchOcs);
+    const auto hatchPt = [&](size_t vi, double* x, double* y) {
+      const double wx = worldX(fr.vertsXyz[vi * 3]), wy = worldY(fr.vertsXyz[vi * 3 + 1]);
+      if (!hatchTilted) {
+        *x = wx;
+        *y = wy;
+        return;
+      }
+      const ucs::Point2D q = ucs::WorldToPlane(hatchOcs, {wx, wy, fr.vertsXyz[vi * 3 + 2]});
+      *x = q.x;
+      *y = q.y;
+    };
+    const double hatchElev =
+        hatchTilted ? ray3d::Dot({worldX(fr.vertsXyz[0]), worldY(fr.vertsXyz[1]), fr.vertsXyz[2]}, hatchOcs.zAxis)
+                    : (fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0);
     emitPair(0, "HATCH");
     emitEntityHeader(hb, layer, at, entAci, lyr);
     emitPair(100, "AcDbHatch");
     emitPair(10, "0.0");  // elevation point
     emitPair(20, "0.0");
-    emitPair(30, "0.0");
-    emitPair(210, "0.0");
-    emitPair(220, "0.0");
-    emitPair(230, "1.0");
+    // A flat hatch at Z 0 is written exactly as before this change, byte for byte. Group 210 is
+    // written at full precision, as for every tilted curve (REQ-312): the reader rebuilds the OCS
+    // from it, so six decimals would turn the boundary about the world origin.
+    emitPair(30, hatchTilted || hatchElev != 0.0 ? std::to_string(hatchElev) : std::string("0.0"));
+    emitPair(210, hatchTilted ? extrusionText(static_cast<double>(fr.nx)) : std::string("0.0"));
+    emitPair(220, hatchTilted ? extrusionText(static_cast<double>(fr.ny)) : std::string("0.0"));
+    emitPair(230, hatchTilted ? extrusionText(static_cast<double>(fr.nz)) : std::string("1.0"));
     emitPair(2, "SOLID");
     emitPair(70, "1");  // solid fill
     emitPair(71, "0");  // non-associative
@@ -6170,16 +6232,20 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       emitPair(73, "1");  // closed
       emitPair(93, std::to_string(cnt));
       for (int v = 0; v < cnt; ++v) {
-        emitPair(10, std::to_string(worldX(fr.vertsXyz[static_cast<size_t>(begin + v) * 3 + 0])));
-        emitPair(20, std::to_string(worldY(fr.vertsXyz[static_cast<size_t>(begin + v) * 3 + 1])));
+        double hx = 0.0, hy = 0.0;
+        hatchPt(static_cast<size_t>(begin + v), &hx, &hy);
+        emitPair(10, std::to_string(hx));
+        emitPair(20, std::to_string(hy));
       }
       emitPair(97, "0");  // number of source boundary objects
     }
     emitPair(75, "0");  // hatch style = normal
     emitPair(76, "1");  // predefined pattern type
     emitPair(98, "1");  // one seed point
-    emitPair(10, std::to_string(worldX(fr.vertsXyz[0])));
-    emitPair(20, std::to_string(worldY(fr.vertsXyz[1])));
+    double seedX = 0.0, seedY = 0.0;
+    hatchPt(0, &seedX, &seedY);
+    emitPair(10, std::to_string(seedX));
+    emitPair(20, std::to_string(seedY));
     ++nHatchOut;
   }
 

@@ -8,6 +8,7 @@
 
 #include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/Document/EntityKindSnap.hpp>
+#include <GoSurvey/Document/HatchGeom.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -470,10 +471,117 @@ TEST_CASE("Hatch fill follows AutoCAD: pattern turns with ROTATE, keeps its angl
     CHECK(store.cadFilledRegions[0].patternAngleDeg == Catch::Approx(15.f));
   }
 
-  SECTION("AutoCAD 2025: ROTATE3D Y 90 maps the boundary") {
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 tilts the hatch: normal (1,0,0), pattern -75 deg in its OCS") {
     REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
     CheckVecNear(vert(0), {0.0, 12.0, -16.0});
     CheckVecNear(vert(1), {0.0, 12.0, -20.0});
+    const CadFilledRegion& t = store.cadFilledRegions[0];
+    CheckVecNear({t.nx, t.ny, t.nz}, {1.0, 0.0, 0.0});            // group 210
+    CHECK(t.patternAngleDeg == Catch::Approx(-75.f).margin(1e-3));  // group 52 = -1.309
+    // AutoCAD stores the boundary in the hatch's OCS: (12,-16), (12,-20), (15,-16).
+    ucs::Ucs ocs;
+    REQUIRE(hatchgeom::Ocs(t, &ocs));
+    const ucs::Point2D q0 = ucs::WorldToPlane(ocs, vert(0));
+    const ucs::Point2D q2 = ucs::WorldToPlane(ocs, vert(2));
+    CHECK(q0.x == Catch::Approx(12.0));
+    CHECK(q0.y == Catch::Approx(-16.0));
+    CHECK(q2.x == Catch::Approx(15.0));
+    CHECK(q2.y == Catch::Approx(-16.0));
+    // Turning it back restores the plan hatch and its 15-degree pattern.
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, -kHalfPi)));
+    CheckVecNear({t.nx, t.ny, t.nz}, {0.0, 0.0, 1.0});
+    CHECK(hatchgeom::IsFlat(t));  // exactly +Z again, so it saves as a plan hatch
+    CHECK(t.patternAngleDeg == Catch::Approx(15.f).margin(1e-3));
+  }
+
+  SECTION("AutoCAD 2025: ROTATE 185 -> pattern -160 deg (group 52 = -2.79253, kept in (-180, 180])") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationZ(0.0, 0.0, 185.0 * kPi / 180.0)));
+    CheckVecNear(vert(0), {-14.8932, -13.3488, 0.0}, 1e-3);
+    CHECK(store.cadFilledRegions[0].patternAngleDeg == Catch::Approx(-160.f).margin(1e-3));
+  }
+
+  SECTION("AutoCAD 2025: MIRROR about 0,0-10,10 -> (12,16); pattern still 15 deg") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 10)));
+    CheckVecNear(vert(0), {12.0, 16.0, 0.0});
+    CHECK(store.cadFilledRegions[0].patternAngleDeg == Catch::Approx(15.f));
+  }
+
+  // MIRROR3D keeps the pattern angle's VALUE (MIRRHATCH 0) even when the normal flips: measured
+  // afresh, the world direction would read 165 degrees in the flipped OCS, which AutoCAD does not do.
+  SECTION("AutoCAD 2025: MIRROR3D XY -> normal (0,0,-1), OCS (-16,12), pattern still 15 deg") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, {0, 0, 1})));
+    const CadFilledRegion& t = store.cadFilledRegions[0];
+    CheckVecNear({t.nx, t.ny, t.nz}, {0.0, 0.0, -1.0});
+    CHECK(t.patternAngleDeg == Catch::Approx(15.f));
+    ucs::Ucs ocs;
+    REQUIRE(hatchgeom::Ocs(t, &ocs));
+    const ucs::Point2D q0 = ucs::WorldToPlane(ocs, vert(0));
+    CHECK(q0.x == Catch::Approx(-16.0));
+    CHECK(q0.y == Catch::Approx(12.0));
+  }
+
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 then MIRROR3D YZ -> normal (-1,0,0), OCS (-12,-16), -75 deg") {
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, {1, 0, 0})));
+    const CadFilledRegion& t = store.cadFilledRegions[0];
+    CheckVecNear({t.nx, t.ny, t.nz}, {-1.0, 0.0, 0.0});
+    CHECK(t.patternAngleDeg == Catch::Approx(-75.f).margin(1e-3));
+    ucs::Ucs ocs;
+    REQUIRE(hatchgeom::Ocs(t, &ocs));
+    const ucs::Point2D q0 = ucs::WorldToPlane(ocs, vert(0));
+    CHECK(q0.x == Catch::Approx(-12.0));
+    CHECK(q0.y == Catch::Approx(-16.0));
+  }
+
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 then MIRROR3D XY -> normal (1,0,0), OCS (12,16), -75 deg") {
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, {0, 0, 1})));
+    const CadFilledRegion& t = store.cadFilledRegions[0];
+    CheckVecNear({t.nx, t.ny, t.nz}, {1.0, 0.0, 0.0});
+    CHECK(t.patternAngleDeg == Catch::Approx(-75.f).margin(1e-3));
+    ucs::Ucs ocs;
+    REQUIRE(hatchgeom::Ocs(t, &ocs));
+    const ucs::Point2D q0 = ucs::WorldToPlane(ocs, vert(0));
+    CHECK(q0.x == Catch::Approx(12.0));
+    CHECK(q0.y == Catch::Approx(16.0));
+  }
+
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 then ROTATE3D X 30 -> pattern -45 deg (group 52 = -0.785398)") {
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kPi / 6.0)));
+    const CadFilledRegion& t = store.cadFilledRegions[0];
+    CheckVecNear({t.nx, t.ny, t.nz}, {1.0, 0.0, 0.0});
+    CHECK(t.patternAngleDeg == Catch::Approx(-45.f).margin(1e-3));
+    ucs::Ucs ocs;
+    REQUIRE(hatchgeom::Ocs(t, &ocs));
+    const ucs::Point2D q0 = ucs::WorldToPlane(ocs, vert(0));
+    CHECK(q0.x == Catch::Approx(18.3923).margin(1e-3));
+    CHECK(q0.y == Catch::Approx(-7.85641).margin(1e-3));
+  }
+
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 then MOVE 3,4,5 -> OCS (16,-11), elevation 3, -75 deg") {
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::Translation({3, 4, 5})));
+    const CadFilledRegion& t = store.cadFilledRegions[0];
+    CHECK(t.patternAngleDeg == Catch::Approx(-75.f).margin(1e-3));
+    ucs::Ucs ocs;
+    REQUIRE(hatchgeom::Ocs(t, &ocs));
+    const ucs::Point2D q0 = ucs::WorldToPlane(ocs, vert(0));
+    CHECK(q0.x == Catch::Approx(16.0));
+    CHECK(q0.y == Catch::Approx(-11.0));
+    CHECK(ray3d::Dot(vert(0), ocs.zAxis) == Catch::Approx(3.0));  // group 30 of the header point
+  }
+
+  SECTION("ROTATE -180 stores 180, never -180 (AutoCAD's (-180, 180])") {
+    store.cadFilledRegions[0].patternAngleDeg = 0.f;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationZ(0.0, 0.0, -kPi)));
+    CHECK(store.cadFilledRegions[0].patternAngleDeg == Catch::Approx(180.f));
+  }
+
+  SECTION("MOVE leaves a pattern angle outside (-180, 180] as it is") {
+    store.cadFilledRegions[0].patternAngleDeg = 200.f;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::Translation({3, 4, 5})));
+    CHECK(store.cadFilledRegions[0].patternAngleDeg == 200.f);
   }
 
   SECTION("Bounds and duplicate") {
