@@ -1183,7 +1183,32 @@ void EditorViewport::paintGL() {
         painter.drawPolyline(polyline);
     }
     const float pxPerInch = static_cast<float>(std::hypot(p1.x() - p0.x(), p1.y() - p0.y()) /
-        std::max<double>(layout.sheetWidthIn(), 1.e-6));
+        std::max(std::hypot(layout.sheetWidthIn(), layout.sheetHeightIn()), 1.e-6f));
+    // Sheet text as it plots (PdfPlot): its height is its cap height, 0.7 of the font's em.
+    auto sheetFont = [&](const std::string& family, float heightIn) {
+      QFont font(QString::fromUtf8(family.c_str()));
+      font.setPixelSize(std::clamp(qRound(heightIn * pxPerInch / 0.7f), 1, 230));
+      return font;
+    };
+    // An MTEXT frame's lines, aligned in it by its attachment, along its own axes.
+    auto drawSheetMtext = [&](const CadAnnotation& a) {
+      painter.save();
+      painter.setFont(sheetFont(a.fontFamily, a.plottedHeightInches));
+      painter.translate(project(std::min(a.boxMinX, a.boxMaxX), std::max(a.boxMinY, a.boxMaxY)));
+      painter.rotate(-a.rotationRad * 180.0 / 3.14159265358979323846);
+      const QStringList lines = QString::fromUtf8(MtextRichFlattenToPlain(a.text).c_str()).split('\n');
+      const QFontMetricsF metrics(painter.font());
+      const double height = a.plottedHeightInches * pxPerInch, pitch = 1.4 * height;
+      const double frameW = CadMtextFrameWidth(a) * pxPerInch, frameH = CadMtextFrameHeight(a) * pxPerInch;
+      const int attach = std::clamp(a.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
+      double baseline = height + (row == 0 ? 0.0 : (row == 1 ? 0.5 : 1.0) * (frameH - pitch * lines.size()));
+      for (const QString& line : lines) {
+        const double slack = frameW - metrics.horizontalAdvance(line);
+        painter.drawText(QPointF(column == 0 ? 0.0 : column == 1 ? 0.5 * slack : slack, baseline), line);
+        baseline += pitch;
+      }
+      painter.restore();
+    };
     for (const auto& table : layout.paperTables) {  // issue #768: first-class sheet tables
       painter.setPen(QPen(QColor("#303941"), 1));
       float cx[4], cy[4];
@@ -1212,19 +1237,17 @@ void EditorViewport::paintGL() {
       std::vector<CadTableCellRect> cells;
       CadTableLayoutWorldCells(table, &cells);
       painter.setPen(QColor("#20252a"));
-      painter.setFont(QFont(QString::fromUtf8(table.fontFamily.c_str()),
-          std::max(1, qRound(std::clamp(table.plottedHeightInches * pxPerInch, 1.f, 160.f) * 0.75f))));
+      painter.setFont(sheetFont(table.fontFamily, table.plottedHeightInches));
       for (std::size_t i = 0; i < cells.size() && i < table.cells.size(); ++i) {
         // In its cell at any table angle, rows running either way (issue #1700).
         const CadTableCellRect cell = CadTableLocalCellRect(table, static_cast<int>(i));
         if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
         float x = 0.f, y = 0.f, rot = 0.f;
-        CadTableCellPlanTextTop(table, cell, 0.f, &x, &y, &rot);
+        CadTableCellPlanTextTop(table, cell, 0.02f, &x, &y, &rot);  // the plot's inset
         painter.save();
         painter.translate(project(x, y));
         painter.rotate(-rot * 180.0 / 3.14159265358979323846);
-        painter.drawText(QRectF(0, 0, (cell.x1 - cell.x0) * pxPerInch, (cell.y1 - cell.y0) * pxPerInch).adjusted(2, 1, -1, -1),
-                         Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(table.cells[i].c_str()));
+        painter.drawText(QPointF(0, table.plottedHeightInches * pxPerInch), QString::fromUtf8(table.cells[i].c_str()));
         painter.restore();
       }
     }
@@ -1247,9 +1270,7 @@ void EditorViewport::paintGL() {
         drawPath(branch);
       const auto& label = leader.label;
       painter.setPen(QColor("#20252a"));
-      painter.setFont(QFont(QString::fromUtf8(label.fontFamily.c_str()),
-          std::max(1, qRound(std::clamp(label.plottedHeightInches * pxPerInch, 1.f, 160.f) * 0.75f))));
-      painter.drawText(project(label.boxMinX, label.boxMaxY), QString::fromUtf8(label.text.c_str()));
+      drawSheetMtext(label);
     }
     for (const auto& annotation : layout.paperTexts) {
       const QPointF origin = project(annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMinX : annotation.insX,
@@ -1277,15 +1298,17 @@ void EditorViewport::paintGL() {
           painter.drawText(cell.adjusted(2, 1, -1, -1), Qt::AlignLeft | Qt::AlignVCenter,
                            QString::fromUtf8(annotation.tableCells[static_cast<std::size_t>(i)].c_str()));
         }
-      } else if (annotation.kind == CadAnnotation::Kind::Text || annotation.kind == CadAnnotation::Kind::Mtext) {
+      } else if (annotation.kind == CadAnnotation::Kind::Mtext) {
         painter.setPen(QColor("#20252a"));
-        painter.setFont(QFont(QString::fromUtf8(annotation.fontFamily.c_str()), std::max(1, qRound(fontPx * 0.75f))));
-        // Its insertion (a TEXT's) or box corner (an MTEXT's) is the top-left, as it plots: the baseline is
-        // one text height down its own Y axis.
+        drawSheetMtext(annotation);
+      } else if (annotation.kind == CadAnnotation::Kind::Text) {
+        // Its insertion is its top-left, as it plots: the baseline is one text height down its own Y axis.
+        painter.setPen(QColor("#20252a"));
+        painter.setFont(sheetFont(annotation.fontFamily, annotation.plottedHeightInches));
         painter.save();
         painter.translate(origin);
         painter.rotate(-annotation.rotationRad * 180.0 / 3.14159265358979323846);
-        painter.drawText(QPointF(0, fontPx), QString::fromUtf8(annotation.text.c_str()));
+        painter.drawText(QPointF(0, annotation.plottedHeightInches * pxPerInch), QString::fromUtf8(annotation.text.c_str()));
         painter.restore();
       }
     }
@@ -1329,8 +1352,8 @@ void EditorViewport::paintGL() {
           CadTableLocalToWorld(table, table.width, rowOffset, &bx, &by);
           painter.drawLine(modelProject(ax, ay), modelProject(bx, by));
         }
-        const float textPx = std::clamp(table.plottedHeightInches * pxPerInch, 1.f, 100.f);
-        painter.setFont(QFont(QString::fromUtf8(table.fontFamily.c_str()), std::max(1, qRound(textPx * 0.75f))));
+        const float textPx = table.plottedHeightInches * pxPerInch;
+        painter.setFont(sheetFont(table.fontFamily, table.plottedHeightInches));
         for (int i = 0; i < static_cast<int>(table.cells.size()); ++i) {
           const CadTableCellRect cell = CadTableLocalCellRect(table, i);
           if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
