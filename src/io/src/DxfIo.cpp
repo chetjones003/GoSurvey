@@ -3759,9 +3759,10 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
         cell.text = tb.cells[ci];
         cell.fontFamily = tb.fontFamily;
         cell.plottedHeightInches = tb.plottedHeightInches;
-        cell.rotationRad = tb.rotationRad;
-        cell.insX = cells[ci].x0 + 0.02f;
-        cell.insY = cells[ci].y1 - 0.02f;
+        const CadTableCellRect local = CadTableLocalCellRect(tb, static_cast<int>(ci));
+        if (local.x1 <= local.x0 || local.y1 <= local.y0)
+          continue;
+        CadTableCellPlanTextTop(tb, local, 0.02f, &cell.insX, &cell.insY, &cell.rotationRad);
         parts.paperTexts.push_back(std::move(cell));
         parts.paperTextAttrs.push_back(at);
       }
@@ -6292,18 +6293,20 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.colorAci = std::to_string(entAci);
       rec.lineweight370 = dxfEntityLineweight370Str(at);
       rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, tblLyr), &rec.transparency440);
-      rec.x = std::to_string(worldX(cells[ci].x0));
-      rec.y = std::to_string(worldY(static_cast<float>(static_cast<double>(cells[ci].y1) - hWorld)));
+      // The baseline start: one text height down the cell from its text's top-left, at any table angle.
+      const CadTableCellRect cellRect = CadTableLocalCellRect(t, static_cast<int>(ci));
+      const float downCell = static_cast<float>(t.localYFlipped ? -hWorld : hWorld);
+      const ray3d::Vec3 cellBase = CadTableLocalToPoint3(t, cellRect.x0, CadTableCellTextTop(t, cellRect) + downCell);
+      rec.x = std::to_string(worldX(cellBase.x));
+      rec.y = std::to_string(worldY(cellBase.y));
       rec.z = std::to_string(static_cast<double>(t.insZ));
       rec.height = std::to_string(hWorld);
       rec.text = sanitizeDxfText(t.cells[ci]);
       rec.rotationDeg = std::to_string(rotDeg);
       if (CadTableTilted(t)) {
         // A tilted table (issue #1700): each cell's text in the table's plane, groups 10/20/30 and 50
-        // in the OCS of group 210, from the cell's top-left one text height down.
-        const CadTableCellRect local = CadTableLocalCellRect(t, static_cast<int>(ci));
-        const ray3d::Vec3 base = CadTableLocalToPoint3(t, local.x0, local.y0 + static_cast<float>(hWorld));
-        const ray3d::Vec3 q = ucs::WorldToUcs(CadTablePlaneAxes(t), {worldX(base.x), worldY(base.y), base.z});
+        // in the OCS of group 210.
+        const ray3d::Vec3 q = ucs::WorldToUcs(CadTablePlaneAxes(t), {worldX(cellBase.x), worldY(cellBase.y), cellBase.z});
         rec.x = std::to_string(q.x);
         rec.y = std::to_string(q.y);
         rec.z = std::to_string(q.z);

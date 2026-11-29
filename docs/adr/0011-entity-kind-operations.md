@@ -404,5 +404,18 @@ above.
   14) and arc point (10) as world points, the arc point on the bisector in the plane. Flattened, an
   angular dimension keeps its true angle as its text and its radius is re-measured where its arc
   shows. (The plan origin rebase now moves an angular dimension's vertex and rays too.)
+- **A mirrored table** (AutoCAD 2025, 22 tables mirrored and exploded): when its mirrored rows would
+  read more than 90 degrees from before it turns end for end (insertion at the mirror image of its
+  top-right corner); otherwise it keeps its mirrored direction and its rows run up from its insertion
+  (`localYFlipped`, AutoCAD's flow direction 70 = 1). At exactly 90 degrees AutoCAD answers by rounding
+  noise (a turn of 90 runs up, one of 270 turns); GoSurvey runs up. The text stays upright either way
+  (`CadTableCellTextTop`).
+- **Independent checks (2026-11-29).** A TABLE made in a tilted UCS, without ROTATE3D, keeps group 10
+  in the OCS ((12,-16) for world (0,12,-16)). ROTATE3D about X and about Y leave a TABLE's group 10 at
+  the same (16,0,12), so its placement there is not a rotation and is not copied. Linear, aligned and
+  angular dimensions under ROTATE3D and MIRROR3D, and DWGs saved by AutoCAD 2025 (2004 and 2018
+  formats) with tilted TEXT, dimensions and a multileader, match point for point. **LibreDWG does not
+  decode ACAD_TABLE cells, so no table, flat or tilted, is read from a DWG written by AutoCAD**; the
+  import names them as skipped.
 - **Not yet:** frame grips on a tilted MTEXT and grips on a tilted dimension; tilted text inside a
   block definition or a block insert read from a file keeps the plan reading.

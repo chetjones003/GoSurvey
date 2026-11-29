@@ -636,3 +636,108 @@ TEST_CASE("Off and hide-plot viewports emit no model content to PDF (REQ-482)", 
   state.drawing.paperLayouts[0].viewports[0].on = false;
   CHECK(PlotPathPoints(state, "req482-viewport-off").empty());
 }
+
+namespace {
+
+// Plots a landscape sheet and returns the baseline start of every text object, in sheet inches.
+std::vector<std::array<double, 2>> PlottedTextBaselines(AppCommandState& st, const std::string& tag) {
+  const auto path = std::filesystem::temp_directory_path() / ("gosurvey-text-anchor-" + tag + ".pdf");
+  std::vector<std::string> log;
+  FPDF_InitLibrary();
+  REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+  FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+  REQUIRE(doc != nullptr);
+  FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+  REQUIRE(page != nullptr);
+  std::vector<std::array<double, 2>> out;
+  for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+    FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+    FS_MATRIX m{};
+    if (FPDFPageObj_GetType(obj) == FPDF_PAGEOBJ_TEXT && FPDFPageObj_GetMatrix(obj, &m))
+      out.push_back({m.e / kPt, m.f / kPt});
+  }
+  FPDF_ClosePage(page);
+  FPDF_CloseDocument(doc);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  return out;
+}
+
+AppCommandState LandscapeSheet() {
+  AppCommandState st;
+  PaperLayout L;
+  L.name = "Sheet";
+  L.landscape = true;
+  L.portraitWidthIn = kSheetH;
+  L.portraitHeightIn = kSheetW;
+  st.drawing.paperLayouts.push_back(L);
+  return st;
+}
+
+}  // namespace
+
+TEST_CASE("A sheet TEXT plots its baseline one height down its own Y axis, at any angle (issue #1700)", "[plot][issue1700]") {
+  for (const double deg : {0.0, 30.0, 90.0, 180.0}) {
+    INFO("rotation " << deg);
+    const double r = deg * 3.14159265358979323846 / 180.0;
+    AppCommandState st = LandscapeSheet();
+    CadAnnotation t;
+    t.kind = CadAnnotation::Kind::Text;
+    t.text = "AB";
+    t.fontFamily = "Arial";
+    t.plottedHeightInches = 0.5f;
+    t.insX = 5.f;
+    t.insY = 4.f;
+    t.rotationRad = static_cast<float>(r);
+    st.drawing.paperLayouts[0].paperTexts = {t};
+    st.drawing.paperLayouts[0].paperTextAttrs.resize(1);
+    const auto got = PlottedTextBaselines(st, "sheet");
+    REQUIRE(got.size() == 1);
+    CHECK_THAT(got[0][0], WithinAbs(5.0 + 0.5 * std::sin(r), 0.01));
+    CHECK_THAT(got[0][1], WithinAbs(4.0 - 0.5 * std::cos(r), 0.01));
+  }
+}
+
+TEST_CASE("A model TEXT plots through a viewport on its baseline, where the model draws it (issue #1700)",
+          "[plot][issue1700]") {
+  AppCommandState st = LandscapeSheet();
+  Viewport vp;
+  vp.modelCenterX = 0.0;
+  vp.modelCenterY = 0.0;
+  vp.scaleModelPerPaperIn = 1.f;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  st.drawing.paperLayouts[0].viewports.push_back(vp);
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Text;
+  t.text = "AB";
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.25f;
+  st.drawing.cadAnnotations = {t};  // its baseline at the model point in the viewport's middle
+  st.drawing.cadAnnotationAttrs.resize(1);
+  const auto got = PlottedTextBaselines(st, "model");
+  REQUIRE(got.size() == 1);
+  CHECK_THAT(got[0][0], WithinAbs(vp.paperXIn + 0.5 * vp.paperWIn, 0.01));
+  CHECK_THAT(got[0][1], WithinAbs(vp.paperYIn + 0.5 * vp.paperHIn, 0.01));
+}
+
+TEST_CASE("A table whose rows run up plots each cell's text in its own cell (issue #1700)", "[plot][issue1700]") {
+  AppCommandState st = LandscapeSheet();
+  CadTable t;
+  t.insX = 2.f;
+  t.insY = 4.f;
+  t.width = 4.f;
+  t.height = 2.f;
+  t.cols = 1;
+  t.cells = {"A", "B"};
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.25f;
+  t.localYFlipped = true;  // rows up from y 4: A in 4..5, B in 5..6
+  st.drawing.paperLayouts[0].paperTables = {t};
+  st.drawing.paperLayouts[0].paperTableAttrs.resize(1);
+  const auto got = PlottedTextBaselines(st, "tableup");
+  REQUIRE(got.size() == 2);
+  CHECK_THAT(got[0][1], WithinAbs(5.0 - 0.02 - 0.25, 0.01));
+  CHECK_THAT(got[1][1], WithinAbs(6.0 - 0.02 - 0.25, 0.01));
+  for (const auto& b : got)
+    CHECK_THAT(b[0], WithinAbs(2.02, 0.01));
+}
