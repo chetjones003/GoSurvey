@@ -209,6 +209,107 @@ TEST_CASE("TEXT follows AutoCAD under ROTATE, SCALE and MIRROR (MIRRTEXT 0)", "[
     CHECK_FALSE(doc::TransformEntity(store, ref, Rot3dY90()));
     CHECK(store.cadAnnotations[0].insX == 16.f);
   }
+
+  // AutoCAD 2025 MIRRTEXT 0 across lines that are not vertical (issue #1700): the text flips top
+  // for bottom unless the mirror reverses the X component of its reading direction. Height 1.
+  SECTION("AutoCAD 2025: MIRROR across the X axis keeps 0-degree text horizontal: (16,-13) at 0 deg") {
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 0), ctx));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.insX, a.insY, 0.0}, {16.0, -13.0, 0.0});
+    CheckAngleNear(a.rotationRad, 0.0);
+  }
+  SECTION("AutoCAD 2025: 60-degree text across the X axis -> (15.134,-12.5) at 300 deg") {
+    store.cadAnnotations[0].rotationRad = static_cast<float>(60.0 * kDeg);
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 0), ctx));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.insX, a.insY, 0.0}, {15.1340, -12.5, 0.0}, 1e-3);
+    CheckAngleNear(a.rotationRad, 300.0 * kDeg, 1e-5);
+  }
+  SECTION("AutoCAD 2025: 100-degree text across the X axis -> (15.0152,-11.8264) at 260 deg") {
+    store.cadAnnotations[0].rotationRad = static_cast<float>(100.0 * kDeg);
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 0), ctx));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.insX, a.insY, 0.0}, {15.0152, -11.8264, 0.0}, 1e-3);
+    CheckAngleNear(a.rotationRad, 260.0 * kDeg, 1e-5);
+  }
+  SECTION("AutoCAD 2025: 0-degree text across a 30-degree line -> (19.2583,7.35641) at 60 deg") {
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    REQUIRE(doc::TransformEntity(
+        store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, std::cos(30 * kDeg), std::sin(30 * kDeg)), ctx));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.insX, a.insY, 0.0}, {19.2583, 7.35641, 0.0}, 1e-3);
+    CheckAngleNear(a.rotationRad, 60.0 * kDeg, 1e-5);
+  }
+  SECTION("AutoCAD 2025: 0-degree text across a 45-degree line -> (13,16) at 90 deg") {
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 10), ctx));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.insX, a.insY, 0.0}, {13.0, 16.0, 0.0}, 1e-4);
+    CheckAngleNear(a.rotationRad, 90.0 * kDeg, 1e-5);
+  }
+  SECTION("AutoCAD 2025: 0-degree text across a 60-degree line runs from the mirrored far end at 300 deg") {
+    // AutoCAD: (1.53516, 21.341) for its 1.7143-wide "AB"; here the same rule with GoSurvey's estimate.
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    const doc::SimilarityTransform m =
+        doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, std::cos(60 * kDeg), std::sin(60 * kDeg));
+    REQUIRE(doc::TransformEntity(store, ref, m, ctx));
+    const ray3d::Vec3 far = m.applyPoint({16.0 + CadTextEstimatedWidth("AB", 1.f), 12.0, 0.0});
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.insX, a.insY, 0.0}, {far.x, far.y, 0.0}, 1e-4);
+    CheckAngleNear(a.rotationRad, 300.0 * kDeg, 1e-5);
+  }
+  SECTION("AutoCAD 2025: vertical text (a float 90 or 270 deg) across the X axis keeps its angle") {
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    for (const double deg : {90.0, 270.0}) {
+      INFO(deg);
+      store.cadAnnotations[0] = MakeText(16.f, 12.f, 0.f);
+      store.cadAnnotations[0].rotationRad = static_cast<float>(deg * kDeg);
+      REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 0), ctx));
+      CheckAngleNear(store.cadAnnotations[0].rotationRad, deg * kDeg, 1e-5);
+    }
+  }
+  SECTION("A mirrored TEXT is re-placed by the height it is drawn at (annotative text at its scale)") {
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 50.0;                          // would put the top 50 above
+    ctx.textHeight = [](const CadAnnotation&) { return 2.0; };   // the drawn height
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 0), ctx));
+    CheckVecNear({store.cadAnnotations[0].insX, store.cadAnnotations[0].insY, 0.0}, {16.0, -14.0, 0.0});
+  }
+}
+
+TEST_CASE("Which way mirrored text turns back matches AutoCAD 2025 at every tested angle (issue #1700)",
+          "[document][entitykindops][issue1700]") {
+  // (mirror line angle, text angle, AutoCAD's resulting angle), all in degrees, from the oracle.
+  struct Case {
+    double phi, a, expected;
+  };
+  const Case cases[] = {
+      {0, 0, 0},       {0, 60, 300},    {0, 89, 271},    {0, 91, 269},     {0, 100, 260},   {0, 180, 180},
+      {0, 269, 91},    {0, 271, 89},    {0, 300, 60},    {90, 0, 0},       {90, 60, 300},   {90, 89, 271},
+      {90, 91, 269},   {90, 100, 260},  {90, 180, 180},  {90, 269, 91},    {90, 271, 89},   {90, 300, 60},
+      {1, 100, 262},   {1, 180, 182},   {1, 300, 62},    {30, 0, 60},      {30, 60, 0},     {45, 0, 90},
+      {45, 60, 30},    {60, 0, 300},    {60, 60, 60},    {89, 100, 258},   {89, 180, 178},  {89, 300, 58},
+      {91, 100, 262},  {91, 180, 182},  {91, 300, 62},   {120, 0, 60},     {120, 60, 0},    {150, 0, 300},
+      {150, 60, 60},   {179, 100, 258}, {179, 180, 178}, {179, 300, 58},   {0, 90, 90},     {90, 90, 90},
+      {120, 120, 120}, {30, 120, 120},  {0, 89.99, 270.01}, {60, 60.01, 59.99}, {150, 60.01, 59.99},
+      {60, 150, 150},  {45, 45, 45},    {45, 135, 135}};
+  for (const Case& k : cases) {
+    INFO("mirror line " << k.phi << " deg, text " << k.a << " deg");
+    const doc::SimilarityTransform m =
+        doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, std::cos(k.phi * kDeg), std::sin(k.phi * kDeg));
+    const double got = doc::entityops_detail::MirroredTextAngle(doc::entityops_detail::DecomposePlanar(m), k.a * kDeg);
+    CheckAngleNear(got, k.expected * kDeg, 1e-6);
+  }
 }
 
 TEST_CASE("MTEXT follows AutoCAD: mirrored frame stays readable", "[document][entitykindops]") {
@@ -246,6 +347,36 @@ TEST_CASE("MTEXT follows AutoCAD: mirrored frame stays readable", "[document][en
     CheckVecNear({m.insX, m.insY, 0.0}, {15.0, -16.0, 0.0});
     CheckAngleNear(m.rotationRad, 270.0 * kDeg);
     CHECK(m.mtextAttach == 1);
+  }
+
+  SECTION("AutoCAD 2025: MIRROR across the X axis -> insertion (16,-15), TL becomes BL, direction kept") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 0)));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CHECK(m.mtextAttach == 7);
+    CheckVecNear({m.insX, m.insY, 0.0}, {16.0, -15.0, 0.0});
+    CheckAngleNear(m.rotationRad, 0.0);
+    CHECK(m.boxMinX == Catch::Approx(16.f));  // the frame on the mirror image of the old one
+    CHECK(m.boxMaxX == Catch::Approx(20.f));
+    CHECK(m.boxMinY == Catch::Approx(-15.f));
+    CHECK(m.boxMaxY == Catch::Approx(-12.f));
+  }
+
+  SECTION("AutoCAD 2025: MIRROR across a 30-degree line -> insertion (20.9904,6.35641), BL, 60 deg") {
+    REQUIRE(doc::TransformEntity(
+        store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, std::cos(30 * kDeg), std::sin(30 * kDeg))));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CHECK(m.mtextAttach == 7);
+    CheckVecNear({m.insX, m.insY, 0.0}, {20.9904, 6.35641, 0.0}, 1e-3);
+    CheckAngleNear(m.rotationRad, 60.0 * kDeg, 1e-5);
+  }
+
+  SECTION("AutoCAD 2025: MIRROR across a 60-degree line -> insertion (4.99038,21.3564), TR, 300 deg") {
+    REQUIRE(doc::TransformEntity(
+        store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, std::cos(60 * kDeg), std::sin(60 * kDeg))));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CHECK(m.mtextAttach == 3);
+    CheckVecNear({m.insX, m.insY, 0.0}, {4.99038, 21.3564, 0.0}, 1e-3);
+    CheckAngleNear(m.rotationRad, 300.0 * kDeg, 1e-5);
   }
 
   SECTION("Mirroring twice restores the original frame") {
@@ -695,6 +826,23 @@ TEST_CASE("Multileader follows AutoCAD; Position Marker only moves", "[document]
     CheckVecNear({m.pathXyz[0], m.pathXyz[1], 0.0}, {32.0, 24.0, 0.0});
     CHECK(m.arrowSizeWorld == Catch::Approx(0.36f));
     CHECK(m.label.plottedHeightInches == Catch::Approx(0.36f));
+  }
+
+  SECTION("AutoCAD 2025: label at 100 deg across a 30-degree line reads at 140 deg (end for end)") {
+    // The oracle rotates the whole leader 100 degrees about its tip first.
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationZ(16.0, 12.0, 100.0 * kDeg)));
+    REQUIRE(doc::TransformEntity(
+        store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, std::cos(30 * kDeg), std::sin(30 * kDeg))));
+    CheckAngleNear(store.cadMultileaders[0].label.rotationRad, 140.0 * kDeg, 1e-5);
+    CheckVecNear({store.cadMultileaders[0].pathXyz[0], store.cadMultileaders[0].pathXyz[1], 0.0},
+                 {18.3923, 7.85641, 0.0}, 1e-3);
+  }
+
+  SECTION("AutoCAD 2025: label at 0 deg across the X axis keeps 0 deg (top for bottom)") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossLineXY(0, 0, 10, 0)));
+    CheckAngleNear(store.cadMultileaders[0].label.rotationRad, 0.0, 1e-6);
+    CheckVecNear({store.cadMultileaders[0].label.insX, store.cadMultileaders[0].label.insY, 0.0}, {19.36, -14.0, 0.0},
+                 1e-4);
   }
 
   SECTION("AutoCAD 2025: MIRROR -> landing (-19,14), label on the other side and readable") {

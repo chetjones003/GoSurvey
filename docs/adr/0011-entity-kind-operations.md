@@ -336,3 +336,19 @@ above.
   each leaf it loads; object snap, EXTRACTCENTERLINE and the point-cloud exports do the same.
 - **The `.gs` payload** saves `placement` only for a placed cloud and refuses a malformed one with
   its cloud. CONVERT still refuses point clouds: a different vertical scale is not a placement.
+
+## Amendment (2026-11-29): which way mirrored text turns back (issue #1700 parity gap)
+
+- **AutoCAD 2025 keeps mirrored TEXT, MTEXT and multileader labels readable in one of two ways**
+  (`MIRRTEXT 0`; oracle cases at text angles 0 to 300 degrees across mirror lines at 0, 1, 30, 45,
+  60, 89, 90, 91, 120, 150 and 179 degrees):
+  - It turns the text **end for end** when the mirror reverses the X component of its reading
+    direction: the angle is the mirrored direction plus half a turn, TEXT runs from the mirrored far
+    end of its baseline, and an MTEXT attachment swaps sides (TL 1 to TR 3).
+  - Otherwise it turns it **top for bottom**: the angle is the mirrored direction, TEXT starts from
+    the mirrored top of its start, and an MTEXT attachment swaps rows (TL 1 to BL 7).
+  - A direction with no X component before and after is judged by its Y component.
+- GoSurvey had always turned text end for end, which matches only for mirror lines near vertical.
+  `entityops_detail::MirrorFlipsTextEndForEnd` now decides, for TEXT, MTEXT and multileader labels.
+- **Tables** follow a different pattern in the oracle and still always turn end for end. That is a
+  remaining gap, left for the table work.

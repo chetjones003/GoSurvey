@@ -822,6 +822,7 @@ void TransformSelectedPaper(AppCommandState& st, PaperLayout* L, const GoSurvey:
   // Text width grows with its height, so the model measurement scales down to paper inches.
   const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1.e-6);
   ctx.textWidth = [&st, mup](const CadAnnotation& a) { return MeasuredTextWidth(st, a) / mup; };
+  ctx.textHeight = [&st, mup](const CadAnnotation& a) { return static_cast<double>(CadAnnotationDrawnTextHeight(st, a)) / mup; };
   std::vector<PaperRef> newSel;
   size_t refused = 0;
   for (const PaperRef& r : st.selectedPaperEntities) {
