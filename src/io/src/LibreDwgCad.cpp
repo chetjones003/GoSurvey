@@ -2184,7 +2184,9 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       dpx -= st.drawing.worldDocumentOriginX;
       dpy -= st.drawing.worldDocumentOriginY;
       const double cmx = 0.5 * (a.dimExt1X + a.dimExt2X), cmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
-      a.dimSignedOffset = (dpx - cmx) * -std::sin(a.dimLinearRotationRad) + (dpy - cmy) * std::cos(a.dimLinearRotationRad);
+      double lux = 1.0, luy = 0.0;
+      CadDimLinearAxis(a.dimLinearRotationRad, &lux, &luy);
+      a.dimSignedOffset = (dpx - cmx) * -luy + (dpy - cmy) * lux;
       float gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0;
       double gmeas = 0.0;
       if (!CadDimLinearGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))

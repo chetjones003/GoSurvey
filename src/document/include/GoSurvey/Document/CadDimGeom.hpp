@@ -65,6 +65,25 @@ inline bool CadDimAlignedGeometry(const CadAnnotation& a, float* sx1, float* sy1
   return r < 0.0 ? r + kTwoPi : r;
 }
 
+/// The unit direction of a linear dimension's line at angle \p r, exact at the four cardinal angles
+/// (cos(pi/2) is 6e-17, not 0): a horizontal or vertical dimension measures exactly its X or Y span,
+/// and a zero span stays zero at any coordinate size.
+inline void CadDimLinearAxis(double r, double* ux, double* uy) {
+  constexpr double kHalfPi = 1.57079632679489661923;
+  const double q = r / kHalfPi;
+  const double k = std::round(q);
+  if (std::fabs(q - k) < 1.e-12) {
+    switch ((static_cast<long long>(k) % 4 + 4) % 4) {
+    case 0: *ux = 1.0; *uy = 0.0; return;
+    case 1: *ux = 0.0; *uy = 1.0; return;
+    case 2: *ux = -1.0; *uy = 0.0; return;
+    default: *ux = 0.0; *uy = -1.0; return;
+    }
+  }
+  *ux = std::cos(r);
+  *uy = std::sin(r);
+}
+
 inline bool CadDimLinearGeometry(const CadAnnotation& a, float* sx1, float* sy1, float* sx2, float* sy2, float* tx,
                                  float* ty, float* nx, float* ny, double* measLen) {
   if (!sx1 || !sy1 || !sx2 || !sy2 || !tx || !ty || !nx || !ny || !measLen)
@@ -75,7 +94,8 @@ inline bool CadDimLinearGeometry(const CadAnnotation& a, float* sx1, float* sy1,
   // u = (cos r, sin r), offset along n = (-sin r, cos r) from the chord midpoint, and measures the
   // extension points' span projected onto u. r = 0 is horizontal, pi/2 vertical.
   const double x1 = a.dimExt1X, y1 = a.dimExt1Y, x2 = a.dimExt2X, y2 = a.dimExt2Y;  // issue #1668
-  const double ux = std::cos(a.dimLinearRotationRad), uy = std::sin(a.dimLinearRotationRad);
+  double ux = 1.0, uy = 0.0;
+  CadDimLinearAxis(a.dimLinearRotationRad, &ux, &uy);
   const double nX = -uy, nY = ux;
   const double along = (x2 - x1) * ux + (y2 - y1) * uy;
   const double span = std::fabs(along);
