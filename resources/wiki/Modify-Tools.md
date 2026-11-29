@@ -147,7 +147,7 @@ the way AutoCAD does. COPY, rotate-copy, MIRROR and ARRAY make the copies first,
 | Hatch fills | Every command. ROTATE turns the pattern with the boundary, SCALE scales the pattern spacing, and MIRROR keeps the pattern angle (AutoCAD's `MIRRHATCH 0`) |
 | TEXT, MTEXT, dimensions, tables | Every command in plan. MIRROR keeps text readable (AutoCAD's `MIRRTEXT 0`): the text lands on the mirror image of where it was and still reads left to right |
 | Multileaders | MOVE, COPY, ROTATE, SCALE and MIRROR. The label stays readable under MIRROR |
-| PDF underlays | MOVE, COPY, ROTATE and SCALE. MIRROR is refused |
+| PDF underlays | MOVE, COPY, ROTATE, SCALE and MIRROR. A mirrored underlay shows its page mirrored, as AutoCAD stores it (a negative X scale) |
 | Position Markers | MOVE and COPY only (they mark a surveyed position) |
 | Surfaces, point clouds | Refused: a surface is rebuilt from its definition, and a point cloud is reference geometry |
 

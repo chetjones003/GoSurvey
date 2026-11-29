@@ -92,6 +92,7 @@ static PdfAttachment PdfRenderCopy(const PdfAttachment& source) {
   result.insertY = source.insertY;
   result.scale = source.scale;
   result.rotationDeg = source.rotationDeg;
+  result.mirrored = source.mirrored;
   result.pageWidthPts = source.pageWidthPts;
   result.pageHeightPts = source.pageHeightPts;
   result.glTexId = source.glTexId;
@@ -169,8 +170,8 @@ static void AppendModifyPdfGhostPreviews(const AppCommandState& st, float curX, 
   assert(ghosts != nullptr);
   if (ghosts == nullptr)
     return;
-  // The placement the commit would give each selected underlay, per copy (issue #1700). What the
-  // commit refuses (MIRROR, a tilted turn) draws no ghost.
+  // The placement the commit would give each selected underlay, per copy (issue #1700), mirrored
+  // for MIRROR. What the commit refuses (a tilted turn) draws no ghost.
   CadTransformPreviewPlan plan;
   if (!CadActiveTransformPreviewPlan(st, curX, curY, &plan) && !CadGizmoDragPreviewPlan(st, &plan))
     return;
