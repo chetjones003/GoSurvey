@@ -1447,7 +1447,9 @@ void EditorViewport::paintGL() {
         case SelectedEntity::Type::Annotation: {
           if (selected.index >= 0 && static_cast<std::size_t>(selected.index) < m_State.drawing.cadAnnotations.size()) {
             const CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(selected.index)];
-            if (CadMtextHasFrameGrips(ann)) {
+            if (CadAnnotationTilted(ann)) {
+              // A tilted MTEXT (issue #1700) has no frame grips yet.
+            } else if (CadMtextHasFrameGrips(ann)) {
               // Issue #1667: the frame's corners as drawn (rotated, annotative-scaled), then the insertion.
               float xs[5], ys[5];
               CadMtextGripPoints(m_State, ann, xs, ys);
@@ -1887,7 +1889,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
           camera.WorldToScreen(x, y, 0.f, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
           return std::pow(sx - m_Last.x(), 2) + std::pow(sy - m_Last.y(), 2);
         };
-        if (annotation.kind == CadAnnotation::Kind::Mtext || annotation.kind == CadAnnotation::Kind::Table) {
+        // A tilted MTEXT (issue #1700) has no frame grips yet: its frame is edited in plan only.
+        if ((annotation.kind == CadAnnotation::Kind::Mtext || annotation.kind == CadAnnotation::Kind::Table) &&
+            !CadAnnotationTilted(annotation)) {
           // Issue #1667: a plain MTEXT's grips are its drawn (rotated, annotative-scaled) frame corners plus
           // the insertion; a table and a survey-point label keep their axis-aligned box.
           const bool frame = CadMtextHasFrameGrips(annotation);

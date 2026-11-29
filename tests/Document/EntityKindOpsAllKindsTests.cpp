@@ -6,6 +6,7 @@
 // command on the same entity (tools/autocad-transform-oracle/). Everything else is a property
 // check: the transformed entity's points are the transform of the original's points.
 
+#include <GoSurvey/Document/EntityKindEdit.hpp>
 #include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/Document/EntityKindSnap.hpp>
 #include <GoSurvey/Document/HatchGeom.hpp>
@@ -84,11 +85,23 @@ TEST_CASE("SupportsEntityTransform declares what each kind can represent", "[doc
   const auto planar = RotMinus90();
   const auto tilted = Rot3dY90();
   const auto move = doc::SimilarityTransform::Translation({1.0, 2.0, 3.0});
-  for (EntityKind k : {EntityKind::Annotation, EntityKind::Table, EntityKind::Multileader}) {
+  for (EntityKind k : {EntityKind::Table, EntityKind::Multileader}) {
     CHECK(doc::SupportsEntityTransform(k, planar));
     CHECK(doc::SupportsEntityTransform(k, MirrorY()));
     CHECK_FALSE(doc::SupportsEntityTransform(k, tilted));
   }
+  // An annotation is judged per entity (issue #1700): TEXT and MTEXT lie in their own plane.
+  CHECK(doc::SupportsEntityTransform(EntityKind::Annotation, tilted));
+  CadAnnotation text;
+  text.kind = CadAnnotation::Kind::Text;
+  CadAnnotation mtext;
+  mtext.kind = CadAnnotation::Kind::Mtext;
+  CadAnnotation dim;
+  dim.kind = CadAnnotation::Kind::DimLinear;
+  CHECK(doc::SupportsAnnotationTransform(text, tilted));
+  CHECK(doc::SupportsAnnotationTransform(mtext, tilted));
+  CHECK_FALSE(doc::SupportsAnnotationTransform(dim, tilted));
+  CHECK(doc::SupportsAnnotationTransform(dim, planar));
   CHECK(doc::SupportsEntityTransform(EntityKind::PositionMarker, move));
   CHECK_FALSE(doc::SupportsEntityTransform(EntityKind::PositionMarker, planar));
   for (EntityKind k : {EntityKind::FeatureLine, EntityKind::Surface, EntityKind::PointCloud})
@@ -205,9 +218,105 @@ TEST_CASE("TEXT follows AutoCAD under ROTATE, SCALE and MIRROR (MIRRTEXT 0)", "[
     CheckAngleNear(a.rotationRad, 330.0 * kDeg);
   }
 
-  SECTION("A tilted axis is refused and leaves the text unchanged") {
-    CHECK_FALSE(doc::TransformEntity(store, ref, Rot3dY90()));
-    CHECK(store.cadAnnotations[0].insX == 16.f);
+  // AutoCAD 2025 tilts TEXT (issue #1700). GoSurvey keeps a tilted text's insertion and angle in its
+  // plane's own coordinates, as AutoCAD keeps TEXT groups 10 and 50 in the OCS of group 210.
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 of 30-degree text -> normal (1,0,0), OCS (12,-16), 300 deg") {
+    store.cadAnnotations[0].rotationRad = static_cast<float>(30.0 * kDeg);
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    REQUIRE(CadAnnotationTilted(a));
+    CheckVecNear({a.nx, a.ny, a.nz}, {1.0, 0.0, 0.0});
+    CheckVecNear({a.insX, a.insY, a.insZ}, {12.0, -16.0, 0.0});
+    CheckAngleNear(a.rotationRad, 300.0 * kDeg, 1e-5);
+    CheckVecNear(CadAnnotationPlaneToLocal(a, a.insX, a.insY), {0.0, 12.0, -16.0});  // where it stands
+  }
+  SECTION("AutoCAD 2025: ROTATE3D X 30 -> normal (0,-0.5,0.866), OCS (16,12), 0 deg") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kPi / 6.0)));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.nx, a.ny, a.nz}, {0.0, -0.5, 0.866025});
+    CheckVecNear({a.insX, a.insY, a.insZ}, {16.0, 12.0, 0.0});
+    CheckAngleNear(a.rotationRad, 0.0, 1e-5);
+  }
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 and back -> text in plan again at (16,12), 30 deg") {
+    store.cadAnnotations[0].rotationRad = static_cast<float>(30.0 * kDeg);
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, -kHalfPi)));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CHECK_FALSE(CadAnnotationTilted(a));  // exactly +Z, so it saves as text in plan
+    CheckVecNear({a.insX, a.insY, a.insZ}, {16.0, 12.0, 0.0});
+    CheckAngleNear(a.rotationRad, 30.0 * kDeg, 1e-5);
+  }
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 then ROTATE 30 -> normal (0.866,0.5,0), OCS (12,-16), 300 deg") {
+    store.cadAnnotations[0].rotationRad = static_cast<float>(30.0 * kDeg);
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationZ(0, 0, kPi / 6.0)));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.nx, a.ny, a.nz}, {0.866025, 0.5, 0.0});
+    CheckVecNear({a.insX, a.insY, a.insZ}, {12.0, -16.0, 0.0});
+    CheckAngleNear(a.rotationRad, 300.0 * kDeg, 1e-5);
+  }
+  // MIRROR3D of text (MIRRTEXT 0): the same end-for-end / top-for-bottom rule, read in the plane.
+  // AutoCAD's "AB" is 1.71429 wide at height 1; the tests measure with that width.
+  SECTION("AutoCAD 2025: MIRROR3D XY of 30-degree text -> normal (0,0,-1), OCS (-17.4846,12.8571), 330 deg") {
+    store.cadAnnotations[0].rotationRad = static_cast<float>(30.0 * kDeg);
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    ctx.textWidth = [](const CadAnnotation&) { return 1.71429; };
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, {0, 0, 1}), ctx));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.nx, a.ny, a.nz}, {0.0, 0.0, -1.0});
+    CheckVecNear({a.insX, a.insY, a.insZ}, {-17.4846, 12.8571, 0.0}, 1e-3);
+    CheckAngleNear(a.rotationRad, 330.0 * kDeg, 1e-5);
+  }
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 then MIRROR across the Y axis -> normal (-1,0,0), OCS (-12.8571,-17.4846), 60 deg") {
+    store.cadAnnotations[0].rotationRad = static_cast<float>(30.0 * kDeg);
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    ctx.textWidth = [](const CadAnnotation&) { return 1.71429; };
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90(), ctx));
+    REQUIRE(doc::TransformEntity(store, ref, MirrorY(), ctx));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.nx, a.ny, a.nz}, {-1.0, 0.0, 0.0});
+    CheckVecNear({a.insX, a.insY, a.insZ}, {-12.8571, -17.4846, 0.0}, 1e-3);
+    CheckAngleNear(a.rotationRad, 60.0 * kDeg, 1e-5);
+  }
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 then MIRROR3D XY -> normal (1,0,0), OCS (12.866,15.5), 60 deg") {
+    store.cadAnnotations[0].rotationRad = static_cast<float>(30.0 * kDeg);
+    doc::EntityTransformContext ctx;
+    ctx.textUnitsPerPlottedInch = 1.0;
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90(), ctx));
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, {0, 0, 1}), ctx));
+    const CadAnnotation& a = store.cadAnnotations[0];
+    CheckVecNear({a.nx, a.ny, a.nz}, {1.0, 0.0, 0.0});
+    CheckVecNear({a.insX, a.insY, a.insZ}, {12.866, 15.5, 0.0}, 1e-3);
+    CheckAngleNear(a.rotationRad, 60.0 * kDeg, 1e-5);
+  }
+  SECTION("A tilted text's 3D extents are its quad where it stands") {
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    doc::EntityBoundsContext bctx;
+    bctx.modelUnitsPerPlottedInch = 1.f;
+    const doc::EntityBounds3d b = doc::EntityBounds(store, ref, bctx);
+    REQUIRE(b.valid);
+    // Standing in the plane x = 0 at (0,12,-16), reading down world -Z at 270 deg in its plane (as
+    // AutoCAD stores it), 1.1 wide (0.55 x 2 glyphs), with its height 1 along world +Y.
+    CHECK(b.min.x == Catch::Approx(0.0).margin(1e-5));
+    CHECK(b.max.x == Catch::Approx(0.0).margin(1e-5));
+    CHECK(b.min.y == Catch::Approx(12.0).margin(1e-4));
+    CHECK(b.max.y == Catch::Approx(13.0).margin(1e-4));
+    CHECK(b.min.z == Catch::Approx(-17.1).margin(1e-4));
+    CHECK(b.max.z == Catch::Approx(-16.0).margin(1e-4));
+  }
+  SECTION("STRETCH moves a tilted text whose insertion is in the window, where it stands") {
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    doc::StretchWindow w;
+    w.contains = [](const ray3d::Vec3& p) {
+      return p.x > -1.0 && p.x < 1.0 && p.y > 11.0 && p.y < 13.0 && p.z > -17.0 && p.z < -15.0;
+    };
+    w.delta = {0.0, 0.0, 5.0};
+    REQUIRE(doc::StretchEntity(store, ref, w));
+    CheckVecNear(CadAnnotationPlaneToLocal(store.cadAnnotations[0], store.cadAnnotations[0].insX,
+                                           store.cadAnnotations[0].insY),
+                 {0.0, 12.0, -11.0}, 1e-4);
   }
 
   // AutoCAD 2025 MIRRTEXT 0 across lines that are not vertical (issue #1700): the text flips top
@@ -377,6 +486,39 @@ TEST_CASE("MTEXT follows AutoCAD: mirrored frame stays readable", "[document][en
     CHECK(m.mtextAttach == 3);
     CheckVecNear({m.insX, m.insY, 0.0}, {4.99038, 21.3564, 0.0}, 1e-3);
     CheckAngleNear(m.rotationRad, 300.0 * kDeg, 1e-5);
+  }
+
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 -> normal (1,0,0), insertion (0,15,-16), direction (0,0,-1)") {
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CheckVecNear({m.nx, m.ny, m.nz}, {1.0, 0.0, 0.0});
+    CheckVecNear(CadAnnotationPlaneToLocal(m, m.insX, m.insY), {0.0, 15.0, -16.0});
+    CheckAngleNear(m.rotationRad, 270.0 * kDeg, 1e-5);  // group 11 (0,0,-1) in the OCS of (1,0,0)
+    CHECK(m.mtextAttach == 1);
+  }
+  SECTION("AutoCAD 2025: ROTATE3D X 30 -> normal (0,-0.5,0.866), insertion (16,12.9904,7.5)") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, kPi / 6.0)));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CheckVecNear({m.nx, m.ny, m.nz}, {0.0, -0.5, 0.866025});
+    CheckVecNear(CadAnnotationPlaneToLocal(m, m.insX, m.insY), {16.0, 12.9904, 7.5}, 1e-3);
+    CheckAngleNear(m.rotationRad, 0.0, 1e-5);
+  }
+  SECTION("AutoCAD 2025: MIRROR3D XY -> normal (0,0,-1), insertion (16,15,0), TR, direction (-1,0,0)") {
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, {0, 0, 1})));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CheckVecNear({m.nx, m.ny, m.nz}, {0.0, 0.0, -1.0});
+    CheckVecNear(CadAnnotationPlaneToLocal(m, m.insX, m.insY), {16.0, 15.0, 0.0});
+    CHECK(m.mtextAttach == 3);
+    const ucs::Ucs ocs = CadAnnotationPlaneAxes(m);
+    const ray3d::Vec3 dir = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(m.rotationRad)), ray3d::Scale(ocs.yAxis, std::sin(m.rotationRad)));
+    CheckVecNear(dir, {-1.0, 0.0, 0.0}, 1e-5);  // group 11
+  }
+  SECTION("AutoCAD 2025: ROTATE3D Y 90 then ROTATE 30 -> insertion (-7.5,12.9904,-16), normal (0.866,0.5,0)") {
+    REQUIRE(doc::TransformEntity(store, ref, Rot3dY90()));
+    REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationZ(0, 0, kPi / 6.0)));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CheckVecNear({m.nx, m.ny, m.nz}, {0.866025, 0.5, 0.0});
+    CheckVecNear(CadAnnotationPlaneToLocal(m, m.insX, m.insY), {-7.5, 12.9904, -16.0}, 1e-3);
   }
 
   SECTION("Mirroring twice restores the original frame") {

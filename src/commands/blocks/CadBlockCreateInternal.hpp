@@ -24,8 +24,22 @@ void NoteRecent(AppCommandState& st, const std::string& name) {
     st.blockRecent.resize(24);
 }
 
-void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float bx, float by, float bz) {
+/// Copies the selection into \p c relative to the base point. A block's content is drawn in plan, so a
+/// tilted TEXT or MTEXT (issue #1700) goes in laid flat; \p log, when given, says how many.
+void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float bx, float by, float bz,
+                          std::vector<std::string>* log = nullptr, const char* commandName = "BLOCK") {
   assert(c != nullptr);
+  if (log) {
+    size_t tilted = 0;
+    for (const SelectedEntity& e : st.selection)
+      if (e.type == SelectedEntity::Type::Annotation && e.index >= 0 &&
+          static_cast<size_t>(e.index) < st.drawing.cadAnnotations.size() &&
+          CadAnnotationTilted(st.drawing.cadAnnotations[static_cast<size_t>(e.index)]))
+        ++tilted;
+    if (tilted > 0)
+      log->push_back(std::string(commandName) + " — " + std::to_string(tilted) +
+                     " text(s) in a tilted plane laid flat in the block: block content is drawn in plan.");
+  }
   for (const SelectedEntity& e : st.selection) {
     if (e.type == SelectedEntity::Type::LineSeg) {
       const size_t li = static_cast<size_t>(e.index);
@@ -65,6 +79,8 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadAnnotations.size())
         continue;
       CadAnnotation t = st.drawing.cadAnnotations[static_cast<size_t>(e.index)];
+      // A block's content is drawn in plan: a tilted text goes in laid flat (issue #1700).
+      CadAnnotationFlattenToPlan(t);
       t.insX -= bx;
       t.insY -= by;
       t.insZ -= bz;

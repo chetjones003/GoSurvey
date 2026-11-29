@@ -402,6 +402,12 @@ struct CadAnnotation {
   float plottedHeightInches = 0.125f;
   /// CCW from +X (math \c atan2); UI shows clockwise-from-north via \c BearingCwNorthDegFromMathAngleRad.
   float rotationRad = 0.f;
+  /// TEXT and MTEXT only (issue #1700): the normal of the plane the text lies in, AutoCAD's group 210.
+  /// +Z for text in plan, which is every text before tilting existed. A tilted text keeps its
+  /// insertion, its MTEXT box and \ref rotationRad in that plane's own coordinates (the Arbitrary
+  /// Axis frame, \c ucs::FromNormal, as AutoCAD keeps TEXT groups 10 and 50), and \ref insZ is its
+  /// elevation along the normal. \ref CadAnnotationPlaneToLocal maps a plane point into the drawing.
+  float nx = 0.f, ny = 0.f, nz = 1.f;
   std::string text;
   float boxMinX = 0.f, boxMinY = 0.f, boxMaxX = 0.f, boxMaxY = 0.f;
   /// MTEXT attachment point (DXF group 71): 1=top-left … 5=middle-center … 9=bottom-right.
@@ -623,6 +629,67 @@ inline constexpr float kCadTextAdvanceFactor = 0.55f;
   return kCadTextAdvanceFactor * h * std::max(1.f, static_cast<float>(CadTextGlyphCount(text)));
 }
 
+/// True for a TEXT or MTEXT lying out of plan (issue #1700): its coordinates are its plane's own.
+[[nodiscard]] inline bool CadAnnotationTilted(const CadAnnotation& a) {
+  return (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext) &&
+         !(a.nx == 0.f && a.ny == 0.f && a.nz == 1.f);
+}
+
+/// The axes of \p a's plane (the Arbitrary Axis frame of its normal; world axes in plan), through the
+/// origin: a plane point (x, y) is at  x X + y Y + insZ Z  in the drawing.
+[[nodiscard]] inline ucs::Ucs CadAnnotationPlaneAxes(const CadAnnotation& a) {
+  ucs::Ucs u;
+  if (CadAnnotationTilted(a) &&
+      ucs::FromNormal({0.0, 0.0, 0.0}, {static_cast<double>(a.nx), static_cast<double>(a.ny), static_cast<double>(a.nz)}, &u))
+    return u;
+  return ucs::Ucs{};
+}
+
+/// A point (x, y) of \p a's plane in the drawing's local coordinates (exactly (x, y, insZ) in plan).
+[[nodiscard]] inline ray3d::Vec3 CadAnnotationPlaneToLocal(const CadAnnotation& a, double x, double y) {
+  if (!CadAnnotationTilted(a))
+    return {x, y, static_cast<double>(a.insZ)};
+  return ucs::UcsToWorld(CadAnnotationPlaneAxes(a), {x, y, static_cast<double>(a.insZ)});
+}
+
+/// A drawing point in \p a's plane coordinates; \p offset receives its height off the plane.
+[[nodiscard]] inline ucs::Point2D CadAnnotationLocalToPlane(const CadAnnotation& a, const ray3d::Vec3& p,
+                                                            double* offset = nullptr) {
+  if (!CadAnnotationTilted(a)) {
+    if (offset)
+      *offset = p.z - static_cast<double>(a.insZ);
+    return {p.x, p.y};
+  }
+  const ray3d::Vec3 q = ucs::WorldToUcs(CadAnnotationPlaneAxes(a), p);
+  if (offset)
+    *offset = q.z - static_cast<double>(a.insZ);
+  return {q.x, q.y};
+}
+
+/// A drawing move (\p dx, \p dy, \p dz) in \p a's plane coordinates: the change to its insertion and
+/// box (x, y) and elevation (z). The move itself in plan.
+inline void CadAnnotationPlaneDelta(const CadAnnotation& a, float dx, float dy, float dz, float* px, float* py,
+                                    float* pz) {
+  if (!CadAnnotationTilted(a)) {
+    *px = dx;
+    *py = dy;
+    *pz = dz;
+    return;
+  }
+  const ucs::Ucs u = CadAnnotationPlaneAxes(a);
+  const ray3d::Vec3 d{dx, dy, dz};
+  *px = static_cast<float>(ray3d::Dot(d, u.xAxis));
+  *py = static_cast<float>(ray3d::Dot(d, u.yAxis));
+  *pz = static_cast<float>(ray3d::Dot(d, u.zAxis));
+}
+
+/// The four corners of a text quad (plane coordinates, as \ref CadTextAnnotationQuad gives them) in
+/// the drawing, and their plan box. In plan the corners are the quad at insZ.
+inline void CadAnnotationQuadToLocal(const CadAnnotation& a, const float* xs, const float* ys, ray3d::Vec3* out) {
+  for (int i = 0; i < 4; ++i)
+    out[i] = CadAnnotationPlaneToLocal(a, xs[i], ys[i]);
+}
+
 /// The rectangle a TEXT-like annotation occupies, in whatever units \p heightUnits is expressed in —
 /// world units in model space, paper inches on a sheet. Outputs are a normalized AABB.
 ///
@@ -699,6 +766,32 @@ inline void CadMtextPlaceFrame(CadAnnotation& a, float w, float h) {
   a.boxMinY = top - h;
 }
 
+/// Lays a tilted TEXT or MTEXT flat where it shows from above (issue #1700): its insertion becomes the
+/// plan position of where it stands, its angle the plan direction its baseline shows, and its normal
+/// +Z. Used where a text lands somewhere flat, a sheet. A text in plan is left as it is.
+inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
+  if (!CadAnnotationTilted(a))
+    return;
+  const bool mtext = a.kind == CadAnnotation::Kind::Mtext;
+  if (mtext)
+    CadMtextSyncInsertion(a);
+  const float w = mtext ? CadMtextFrameWidth(a) : 0.f;
+  const float h = mtext ? CadMtextFrameHeight(a) : 0.f;
+  const double r = static_cast<double>(a.rotationRad);
+  const ray3d::Vec3 p = CadAnnotationPlaneToLocal(a, a.insX, a.insY);
+  const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, a.insX + std::cos(r), a.insY + std::sin(r));
+  const double dx = q.x - p.x, dy = q.y - p.y;
+  a.nx = 0.f;
+  a.ny = 0.f;
+  a.nz = 1.f;
+  a.insX = static_cast<float>(p.x);
+  a.insY = static_cast<float>(p.y);
+  a.insZ = static_cast<float>(p.z);
+  a.rotationRad = std::hypot(dx, dy) > 1e-9 ? static_cast<float>(std::atan2(dy, dx)) : 0.f;
+  if (mtext)
+    CadMtextPlaceFrame(a, w, h);
+}
+
 /// Applies a similarity transform to an MTEXT: \p mapPoint moves its insertion point, the frame turns by
 /// \p addRotationRad and its width/height scale by \p sizeScale (> 0). Attachment is preserved.
 template <class MapPoint>
@@ -748,6 +841,14 @@ inline void CadTextAnnotationBounds(const CadAnnotation& a, float heightUnits, f
                                     float* mxX, float* mxY, bool textBaseline = true) {
   float xs[4], ys[4];
   CadTextAnnotationQuad(a, heightUnits, xs, ys, -1.f, -1.f, textBaseline);
+  if (CadAnnotationTilted(a)) {  // the plan box of the quad where it stands (issue #1700)
+    ray3d::Vec3 q[4];
+    CadAnnotationQuadToLocal(a, xs, ys, q);
+    for (int i = 0; i < 4; ++i) {
+      xs[i] = static_cast<float>(q[i].x);
+      ys[i] = static_cast<float>(q[i].y);
+    }
+  }
   *mnX = *mxX = xs[0]; *mnY = *mxY = ys[0];
   for (int i = 1; i < 4; ++i) {
     *mnX = std::min(*mnX, xs[i]); *mxX = std::max(*mxX, xs[i]);

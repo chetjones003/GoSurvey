@@ -415,7 +415,8 @@ inline bool StretchEntity(CadDrawingEntityStore& store, const EntityRef& ref, co
       return false;
     CadAnnotation& a = store.cadAnnotations[ix];
     CadMtextSyncInsertion(a);
-    return w.contains({a.insX, a.insY, a.insZ}) && TransformEntity(store, ref, move);
+    // Where the insertion stands: in a tilted text's own plane (issue #1700).
+    return w.contains(CadAnnotationPlaneToLocal(a, a.insX, a.insY)) && TransformEntity(store, ref, move);
   }
   case EntityKind::Table: {
     if (ix >= store.cadTables.size())

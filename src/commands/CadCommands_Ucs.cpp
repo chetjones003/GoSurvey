@@ -507,9 +507,13 @@ static bool UcsFromObjectPick(const AppCommandState& st, const ray3d::Vec3& pick
       if (hit.index < 0 || static_cast<size_t>(hit.index) >= st.drawing.cadAnnotations.size())
         return false;
       const CadAnnotation& an = st.drawing.cadAnnotations[static_cast<size_t>(hit.index)];
-      const ray3d::Vec3 o = storageToWorld(an.insX, an.insY, an.insZ);
+      // Where the text stands and the way its baseline runs: in its own plane when tilted (issue #1700).
+      const ray3d::Vec3 at = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
+      const ray3d::Vec3 o = storageToWorld(static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z));
       const double rad = static_cast<double>(an.rotationRad);
-      if (!UcsAlignedToDirection(o, ray3d::Vec3{std::cos(rad), std::sin(rad), 0.0}, out)) {
+      const ucs::Ucs plane = CadAnnotationPlaneAxes(an);
+      const ray3d::Vec3 baseline = ray3d::Add(ray3d::Scale(plane.xAxis, std::cos(rad)), ray3d::Scale(plane.yAxis, std::sin(rad)));
+      if (!UcsAlignedToDirection(o, baseline, out)) {
         log.push_back("UCS Object - that text has no baseline direction to align to.");
         return false;
       }

@@ -147,7 +147,7 @@ EXPECT LINEXYZ 0 0 0 0 10 0 0
 EXPECT LINEXYZ 1 0 0 0 0 0 -10
 CHECK ALL
 
-# --- Tilted UCS: text in the selection is refused by name; the line still rotates -----------------
+# --- Tilted UCS: text in the selection rotates with the line, in its own plane (#1700) --------
 NEW
 CMD UCS
 CMD X
@@ -170,6 +170,6 @@ CMD 90
 ESC
 CMD UCS
 CMD W
-EXPECT LOG "annotation(s) excluded"
+EXPECT NOLOG "excluded"
 EXPECT LINEXYZ 0 0 0 0 0 0 -10
 CHECK ALL
