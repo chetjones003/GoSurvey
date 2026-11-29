@@ -166,7 +166,8 @@ int main(int argc, char** argv) {
       for (const QString& argument : app.arguments().mid(1)) {
         if (argument.startsWith('-'))
           continue;
-        if (argument.endsWith(".dwg", Qt::CaseInsensitive)) {
+        if (argument.endsWith(".dwg", Qt::CaseInsensitive) ||
+            argument.endsWith(".dxf", Qt::CaseInsensitive)) {
           // Resolve relative file-association/command-line arguments in the launching process;
           // the existing editor can have a different current working directory.
           const QString absolutePath = QFileInfo(argument).absoluteFilePath();

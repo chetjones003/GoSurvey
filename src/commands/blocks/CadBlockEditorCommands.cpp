@@ -19,18 +19,37 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace {
 
+std::vector<std::string> BlockVisibilityForEditedEntities(
+    const std::vector<EntityAttributes>& edited, const std::vector<EntityAttributes>& original,
+    const std::vector<std::string>& visibility, size_t count) {
+  std::unordered_map<std::uint64_t, std::string_view> visibilityById;
+  for (size_t i = 0; i < original.size() && i < visibility.size(); ++i) {
+    if (original[i].id != 0 && !visibility[i].empty())
+      visibilityById.emplace(original[i].id, visibility[i]);
+  }
+  std::vector<std::string> result(count);
+  for (size_t i = 0; i < count && i < edited.size(); ++i) {
+    if (const auto it = visibilityById.find(edited[i].id); it != visibilityById.end())
+      result[i] = it->second;
+  }
+  return result;
+}
+
 void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockContent* c) {
   assert(c != nullptr);
+  c->lineVis = BlockVisibilityForEditedEntities(st.drawing.userLineAttrs, c->userLineAttrs,
+                                               c->lineVis, st.drawing.lineCount());
+  c->circleVis = BlockVisibilityForEditedEntities(st.drawing.userCircleAttrs, c->userCircleAttrs,
+                                                 c->circleVis, st.drawing.circleCount());
   // Same entity store copy as CadBlockCaptureDrawing, then the attribute arrays are padded.
   static_cast<CadEntityStore&>(*c) = static_cast<const CadEntityStore&>(st.drawing);
   c->userLineAttrs.resize(st.drawing.lineCount());
-  c->lineVis.assign(st.drawing.lineCount(), "");
   c->userCircleAttrs.resize(st.drawing.circleCount());
-  c->circleVis.assign(st.drawing.circleCount(), "");
   EnsureCircleNormals(c->userCircleNormals, st.drawing.circleCount());
   c->userArcAttrs.resize(st.drawing.userArcs.size());
   c->userEllAttrs.resize(st.drawing.userEllipses.size());
@@ -39,6 +58,102 @@ void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockCont
   c->cadSolidAttrs.resize(st.drawing.cadSolids.size());
 }
 
+void CloseBlockTest(AppCommandState& st, std::vector<std::string>& log) {
+  CancelActiveCommand(st, log);
+  auto session = std::move(*st.blockTest);
+  CadRestoreGeometrySnapshot(st, session.editor);
+  auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+  doc.undoStack = std::move(session.undo);
+  doc.redoStack = std::move(session.redo);
+  ClearCadSelection(st);
+  st.selection = std::move(session.selection);
+  st.hiddenEntityIds = std::move(session.hiddenEntities);
+  st.nextEntityId = session.nextEntityId;
+  st.viewportPanX = session.panX;
+  st.viewportPanY = session.panY;
+  st.viewportPanZ = session.panZ;
+  st.viewportZoom = session.zoom;
+  st.viewportAzimuthDeg = session.azimuth;
+  st.viewportElevationDeg = session.elevation;
+  st.viewportRollDeg = session.roll;
+  st.viewportFovDeg = session.fov;
+  st.viewportProjection = session.projection;
+  st.pendingZoomExtents = session.pendingZoom;
+  st.blockAuthoringPaletteOpen = session.paletteOpen;
+  st.showConnectionModesWindow = session.connectionModesOpen;
+  st.blockEditCloseAsked = false;
+  st.blockTest.reset();
+  BumpCadGpuCache(st);
+  if (session.editorWasClean)
+    st.blockEditCleanRevision = st.cadGpuRevision;
+}
+
+void StartBlockTest(AppCommandState& st, std::vector<std::string>& log) {
+  if (!st.blockEditActive || st.blockEditorName.empty()) {
+    log.push_back("BTESTBLOCK — open a block with BEDIT first.");
+    return;
+  }
+  if (st.blockTest)
+    CloseBlockTest(st, log);
+  const int index = CadBlockFindDef(st.drawing.blockDefs, st.blockEditorName);
+  if (index < 0 || st.activeDrawingIdx < 0 ||
+      static_cast<size_t>(st.activeDrawingIdx) >= st.documents.size()) {
+    log.push_back("BTESTBLOCK — the block being edited is unavailable.");
+    return;
+  }
+
+  DrawingGeometrySnapshot preview;
+  preview.content.blockDefs = st.drawing.blockDefs;
+  auto& definition = preview.content.blockDefs[static_cast<size_t>(index)];
+  HarvestDrawingPrimitivesIntoContent(st, &definition.content);
+  const auto& content = definition.content;
+  if (content.lineCount() == 0 && content.circleCount() == 0 &&
+      content.userArcs.empty() && content.userEllipses.empty() &&
+      content.userPolylineOffsets.size() < 2 && content.cadAnnotations.empty() &&
+      content.cadMeshes.empty() && content.cadSolids.empty() &&
+      content.nested.empty() && definition.attrDefs.empty()) {
+    log.push_back("BTESTBLOCK — the block has no objects to test.");
+    return;
+  }
+
+  preview.content.drawingLayerTable = st.drawing.drawingLayerTable;
+  preview.content.textStyles = st.drawing.textStyles;
+  preview.content.dimensionStyles = st.drawing.dimensionStyles;
+  preview.content.multileaderStyles = st.drawing.multileaderStyles;
+  preview.content.drawingInsUnits = st.drawing.drawingInsUnits;
+  preview.content.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;
+  CadBlockRef reference;
+  reference.defName = definition.name;
+  for (const auto& attr : definition.attrDefs)
+    CadBlockAttrSet(&reference, attr.tag, attr.defaultValue);
+  if (!definition.visibilityStates.empty())
+    reference.visState = definition.visibilityStates.front();
+  preview.content.cadBlockRefs.push_back(std::move(reference));
+  preview.content.cadBlockRefAttrs.emplace_back();
+  preview.content.cadBlockRefAttrs.back().layer = "0";
+
+  CancelActiveCommand(st, log);
+  auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+  st.blockTest.emplace(AppCommandState::BlockTestSession{
+      CadCaptureGeometrySnapshot(st, "Test Block"), {}, {}, st.selection, st.hiddenEntityIds,
+      st.nextEntityId,
+      st.viewportPanX, st.viewportPanY, st.viewportPanZ, st.viewportZoom, st.viewportAzimuthDeg,
+      st.viewportElevationDeg, st.viewportRollDeg, st.viewportFovDeg, st.viewportProjection,
+      st.pendingZoomExtents, st.blockAuthoringPaletteOpen, st.showConnectionModesWindow,
+      st.blockEditCleanRevision == st.cadGpuRevision});
+  st.blockTest->undo.swap(doc.undoStack);
+  st.blockTest->redo.swap(doc.redoStack);
+  CadRestoreGeometrySnapshot(st, preview);
+  ClearCadSelection(st);
+  st.hiddenEntityIds.clear();
+  st.blockAuthoringPaletteOpen = false;
+  st.showConnectionModesWindow = false;
+  st.blockEditCloseAsked = false;
+  st.pendingZoomExtents = true;
+  BumpCadGpuCache(st);
+  EnsureEntityIds(st);
+  log.push_back("BTESTBLOCK — testing \"" + st.blockEditorName + "\". BCLOSE returns to the block editor.");
+}
 
 CadBlockParamKind ParseParamKind(const std::string& s) {
   const std::string l = StringUtil::toLowerAsciiCopy(s);
@@ -96,6 +211,24 @@ int PickCadBlockRefAt(float wx, float wy, const AppCommandState& st, float ortho
 bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, std::istream& args,
                              std::vector<std::string>& log) {
   const std::string tok = StringUtil::toLowerAsciiCopy(plotTok);
+
+  if (tok == "btestblock") {
+    StartBlockTest(st, log);
+    return true;
+  }
+  if (st.blockTest) {
+    if (tok == "bclose") {
+      CloseBlockTest(st, log);
+      log.push_back("BCLOSE — test block closed; back in the block editor.");
+      return true;
+    }
+    if (tok == "bedit" || tok == "bsave" || tok == "bsaveas" || tok == "bparam" ||
+        tok == "baction" || tok == "bvisibility" || tok == "attdef" || tok == "beditadd" ||
+        tok == "bconnect" || tok == "bconnectedit" || tok == "bconnectmode" || tok == "blockfitting") {
+      log.push_back(plotTok + " — close the test block first (BCLOSE).");
+      return true;
+    }
+  }
 
   if (tok == "block" || tok == "-block") {
     const std::vector<std::string> f = SplitCommaRest(args);

@@ -66,7 +66,7 @@ bool ExportDwgFile(const AppCommandState& st, const char* pathUtf8, std::vector<
 bool AppendGoSurveyPayloadToDwgFile(const char* pathUtf8, const AppCommandState& st,
                                     std::vector<std::string>& log);
 
-/// REQ-175: Open/Save a drawing path. `.dwg` carries the payload when present. Legacy standalone
+/// REQ-175: Open/Save a DWG or ASCII DXF drawing path. `.dwg` carries the payload when present. Legacy standalone
 /// `.gs` paths are rejected because issue #264 retired that file format. The payload JSON remains
 /// internal to the DWG trailer and template serializer.
 bool OpenDrawingDocument(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
@@ -75,8 +75,7 @@ inline constexpr char kBeditDrawingSaveRefusal[] =
     "BEDIT is active: the temporary editor model replaced the drawing model. Run BCLOSE to return to the drawing before saving.";
 /// Issue #1193: the one guard every drawing Save / Save As route asks before it persists anything.
 /// Null when the active model is the user's drawing; otherwise the refusal to show, naming the mode
-/// whose model-store swap replaced the drawing and how to return to it. A future mode that swaps
-/// the model store (Test Block, #808) adds its arm here so no save route can miss it.
+/// whose model-store swap replaced the drawing and how to return to it.
 const char* DrawingSaveRefusal(const AppCommandState& st);
 bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log);
 

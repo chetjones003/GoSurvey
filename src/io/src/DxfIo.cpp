@@ -2886,7 +2886,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   }
   std::vector<DxfPair> pairs;
   std::string err;
-  const std::filesystem::path p = std::filesystem::path(pathUtf8);
+  const std::filesystem::path p = std::filesystem::u8path(pathUtf8);
   if (!LoadDxfPairs(p, &pairs, &err)) {
     log.push_back(err);
     return false;
@@ -4383,7 +4383,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   const double vViewH = std::max(1.0, std::max(vW, vHspan) * 1.1 + 1.0);
   const double vAsp = (vHspan > 1e-12) ? (vW / vHspan) : 1.0;
 
-  std::ofstream out(std::filesystem::path(pathUtf8), std::ios::binary);
+  std::ofstream out(std::filesystem::u8path(pathUtf8), std::ios::binary);
   if (!out) {
     log.push_back("DXF export — could not open file for writing.");
     return false;
@@ -6447,6 +6447,11 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   emitPair(0, "ENDSEC");
 
   emitPair(0, "EOF");
+  out.close();
+  if (!out) {
+    log.push_back("DXF export — could not finish writing the file.");
+    return false;
+  }
 
   log.push_back("DXF export — wrote " + std::to_string(nSeg) + " LINE(s), " + std::to_string(nCirc) + " CIRCLE(s), " +
                 std::to_string(nPolyOut) + " LWPOLYLINE(s), " +
@@ -6498,7 +6503,7 @@ bool HasAutoCadViewportState(const char* pathUtf8, bool& hasState, std::string& 
     error = "DXF path is empty while checking native viewport state.";
     return false;
   }
-  std::ifstream input(pathUtf8, std::ios::binary);
+  std::ifstream input(std::filesystem::u8path(pathUtf8), std::ios::binary);
   if (!input) {
     error = "Could not read DXF while checking native viewport state.";
     return false;

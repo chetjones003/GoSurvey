@@ -46,7 +46,7 @@ class EditorWindow final : public QMainWindow {
 public:
   explicit EditorWindow(QString developmentBranchLabel = {});
   ~EditorWindow() override;
-  void Submit(const QString& command);
+  void Submit(const QString& command, bool fromCommandLine = false);
   void BeginInteractiveResize();
   void EndInteractiveResize();
   /// REQ-077: begins the unattended startup check. Called by the application entry
@@ -123,7 +123,21 @@ private:
   void ShowDrawingTemplateChooser();
   bool SwitchDrawing(int index);
   void CloseDrawing(int index);
-  bool SaveDrawing(bool saveAs = false);
+  enum class DrawingSaveMode { QuickSave, SaveCopy, SaveAs };
+  struct DrawingSavePrompt {
+    enum class Step { Format, Filename, Replace };
+    DrawingSaveMode mode;
+    Step step;
+    DwgSaveVersion version;
+    std::uint32_t drawingUid;
+    QString path;
+    bool dxf = false;
+  };
+  std::optional<DrawingSavePrompt> m_DrawingSavePrompt;
+  bool m_SetFileDialogPending = false;
+  bool SaveDrawing(DrawingSaveMode mode = DrawingSaveMode::QuickSave, bool command = false,
+                   const DrawingSavePrompt* destination = nullptr);
+  void SubmitDrawingSavePrompt(const QString& input);
   bool SaveDrawingTemplate();
   bool ConfirmSave();
   void ShowWhatsNew();
