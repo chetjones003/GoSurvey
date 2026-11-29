@@ -347,8 +347,10 @@ bool CadDimAngularBuildDraft(const AppCommandState& st, float cursorWx, float cu
 }
 
 
-void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a, float* xs, float* ys,
-                               bool measure) {
+namespace {
+
+/// \p a as it is drawn (style, annotation scale) and the height it is drawn at, in model units.
+CadAnnotation DrawnAnnotation(const AppCommandState& st, const CadAnnotation& a, bool measure, float* h) {
   // MTEXT occupies its content-fitted frame, at the current annotation scale when annotative (issue #1667).
   CadAnnotation fitted = a;
   CadMtextFitHeight(st, fitted, measure);
@@ -358,7 +360,23 @@ void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a
   if (style) TextStyles::RebakeAnnotation(effective, *style);
   const float mup = AnnotativeModelUnitsPerPlottedInch(effective, nullptr, st.drawing.modelUnitsPerPlottedInch,
       &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
-  const float h = CadAnnotationHeightWorld(effective, mup);
+  *h = CadAnnotationHeightWorld(effective, mup);
+  return effective;
+}
+
+}  // namespace
+
+float CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a) {
+  float h = 0.f;
+  (void)DrawnAnnotation(st, a, /*measure=*/false, &h);
+  return h;
+}
+
+void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a, float* xs, float* ys,
+                               bool measure) {
+  float h = 0.f;
+  CadAnnotation effective = DrawnAnnotation(st, a, measure, &h);
+  const auto* style = TextStyles::IsStyleableText(a) ? TextStyles::Find(st.drawing.textStyles, a.styleName) : nullptr;
   float w = -1.f, measuredHeight = -1.f;
   if (measure && effective.kind == CadAnnotation::Kind::Text && st.measureAnnotationText) {
     // Use the renderer's fixed layout size, then scale back into drawing coordinates.

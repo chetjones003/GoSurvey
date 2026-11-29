@@ -788,6 +788,9 @@ struct EntityTransformContext {
   /// The drawn width of a TEXT in model units, when the caller can measure it (Commands measures
   /// with the renderer's font). Empty: the width is estimated from \ref textUnitsPerPlottedInch.
   std::function<double(const CadAnnotation&)> textWidth;
+  /// The drawn height of a TEXT in model units (annotative text at the current annotation scale),
+  /// when the caller can resolve it. Empty: \c plottedHeightInches times \ref textUnitsPerPlottedInch.
+  std::function<double(const CadAnnotation&)> textHeight;
 };
 
 namespace entityops_detail {
@@ -815,6 +818,33 @@ struct PlanarParts {
 /// turn, so the text runs forwards in its mirrored box.
 [[nodiscard]] inline double MirroredReadableAngle(const PlanarParts& p, double a) {
   return CadAngNormalizeMinusPiToPi(p.angle - a + kPi);
+}
+
+/// Which way AutoCAD 2025 turns mirrored text back to read normally with MIRRTEXT 0 (issue #1700,
+/// tools/autocad-transform-oracle/: TEXT, MTEXT and multileader labels at many angles across mirror
+/// lines at 0, 1, 30, 45, 60, 89, 90, 91, 120, 150 and 179 degrees). It flips the text end for end
+/// (true) when the mirror reverses the X component of its reading direction, and top for bottom
+/// otherwise; a direction with no X component before and after is judged by its Y component instead.
+/// So a horizontal mirror line turns horizontal text upside down and back, keeping its angle, and a
+/// vertical one turns it end for end.
+[[nodiscard]] inline bool MirrorFlipsTextEndForEnd(const PlanarParts& p, double a) {
+  // A component this small is zero: text angles are stored as floats, so 90 degrees reads back as
+  // 1.5707964, whose cosine is -4.4e-8.
+  constexpr double kZero = 1e-6;
+  const double m = p.angle - a;  // the mirrored reading direction
+  const double dx = std::cos(a), mx = std::cos(m);
+  const bool dxZero = std::fabs(dx) <= kZero, mxZero = std::fabs(mx) <= kZero;
+  if (!dxZero && !mxZero)
+    return (dx < 0.0) != (mx < 0.0);
+  if (dxZero && mxZero)  // vertical before and after: judged by Y
+    return (std::sin(a) < 0.0) != (std::sin(m) < 0.0);
+  return false;  // vertical on one side only (a 45-degree mirror of horizontal text): not reversed
+}
+
+/// The angle mirrored text reads at (MIRRTEXT 0): the mirrored direction, turned half a turn when the
+/// text flips end for end (\ref MirrorFlipsTextEndForEnd).
+[[nodiscard]] inline double MirroredTextAngle(const PlanarParts& p, double a) {
+  return MirrorFlipsTextEndForEnd(p, a) ? MirroredReadableAngle(p, a) : CadAngNormalizeMinusPiToPi(p.angle - a);
 }
 
 template <class T>
@@ -853,9 +883,19 @@ inline void MapXyzTriplets(const SimilarityTransform& xf, Vec& xyz) {
   return (k - column) + (2 - column) + 1;
 }
 
+/// The attachment that keeps an MTEXT frame on the mirror image of itself when the text flips top
+/// for bottom: top and bottom rows swap (TL 1 <-> BL 7), as AutoCAD 2025 writes group 71.
+[[nodiscard]] inline int MirroredMtextAttachmentRows(int attach) {
+  const int k = std::clamp(attach, 1, 9) - 1;
+  const int column = k % 3;
+  const int row = k / 3;
+  return (2 - row) * 3 + column + 1;
+}
+
 /// MTEXT (or an MTEXT label) under a planar transform. The insertion maps, the frame scales, and the
-/// text turns with a rotation. Under a reflection it stays readable: the angle is mirrored and turned
-/// half a turn, and the attachment swaps sides, so the frame lands on the mirror image of the old one.
+/// text turns with a rotation. Under a reflection it stays readable the way AutoCAD's MIRRTEXT 0
+/// keeps it (\ref MirrorFlipsTextEndForEnd): flipped end for end, the attachment swaps sides; flipped
+/// top for bottom, it swaps rows. Either way the frame lands on the mirror image of the old one.
 inline void TransformMtextFrame(CadAnnotation& a, const SimilarityTransform& xf, const PlanarParts& p) {
   const float s = static_cast<float>(p.scale);
   if (!p.reflected) {
@@ -867,8 +907,10 @@ inline void TransformMtextFrame(CadAnnotation& a, const SimilarityTransform& xf,
   const float h = CadMtextFrameHeight(a) * s;
   CadMtextSyncInsertion(a);
   MapPlanPoint(xf, &a.insX, &a.insY);
-  a.rotationRad = static_cast<float>(MirroredReadableAngle(p, static_cast<double>(a.rotationRad)));
-  a.mtextAttach = MirroredMtextAttachment(a.mtextAttach);
+  const double a0 = static_cast<double>(a.rotationRad);
+  const bool endForEnd = MirrorFlipsTextEndForEnd(p, a0);
+  a.rotationRad = static_cast<float>(MirroredTextAngle(p, a0));
+  a.mtextAttach = endForEnd ? MirroredMtextAttachment(a.mtextAttach) : MirroredMtextAttachmentRows(a.mtextAttach);
   CadMtextPlaceFrame(a, w, h);
 }
 
@@ -1128,16 +1170,25 @@ inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index,
   switch (a.kind) {
   case CadAnnotation::Kind::Text:
     if (p.reflected) {
-      // MIRRTEXT 0: mirror the far end of the baseline and run the text forwards from there, so it
-      // reads normally in its mirrored box (AutoCAD moves the insertion the same way).
-      const double h = static_cast<double>(a.plottedHeightInches) * ctx.textUnitsPerPlottedInch;
-      const double w = ctx.textWidth ? ctx.textWidth(a) : CadTextEstimatedWidth(a.text, static_cast<float>(h));
+      // MIRRTEXT 0: the text reads normally in its mirrored box, as AutoCAD moves it. Flipped end for
+      // end, it runs forwards from the mirrored far end of its baseline; flipped top for bottom, from
+      // the mirrored top of its start (entityops_detail::MirrorFlipsTextEndForEnd).
+      const double h = ctx.textHeight ? ctx.textHeight(a)
+                                      : static_cast<double>(a.plottedHeightInches) * ctx.textUnitsPerPlottedInch;
       const double rot = static_cast<double>(a.rotationRad);
-      double fx = a.insX + w * std::cos(rot), fy = a.insY + w * std::sin(rot);
+      double fx = a.insX, fy = a.insY;
+      if (entityops_detail::MirrorFlipsTextEndForEnd(p, rot)) {
+        const double w = ctx.textWidth ? ctx.textWidth(a) : CadTextEstimatedWidth(a.text, static_cast<float>(h));
+        fx += w * std::cos(rot);
+        fy += w * std::sin(rot);
+      } else {
+        fx -= h * std::sin(rot);
+        fy += h * std::cos(rot);
+      }
       MapPlanPoint(xf, &fx, &fy);
       a.insX = static_cast<float>(fx);
       a.insY = static_cast<float>(fy);
-      a.rotationRad = static_cast<float>(entityops_detail::MirroredReadableAngle(p, rot));
+      a.rotationRad = static_cast<float>(entityops_detail::MirroredTextAngle(p, rot));
     } else {
       MapPlanPoint(xf, &a.insX, &a.insY);
       a.rotationRad = static_cast<float>(static_cast<double>(a.rotationRad) + p.angle);
