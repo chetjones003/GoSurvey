@@ -384,5 +384,13 @@ above.
   ROTATE3D Y 90 gives label normal (1,0,0), direction (0,0,-1), angle 270 degrees). DWG writes the
   content normal and angle (MLEADER groups 11/42) and reads them back at the top level of model
   space; a sheet lays the label flat. DXF has no multileader writer yet.
+- **Tables** store their plane's normal (`CadTable::nx/ny/nz`), with their insertion and angle in the
+  plane's coordinates and `insZ` the elevation, as a tilted TEXT. `CadTableLocalToWorld` gives a
+  point's plan position where it stands and `CadTableLocalToPoint3` its 3D place; `TransformTable`
+  goes through the generalized `PlaneMove`. **Decision (owner, 2026-11-29):** a tilted table turns
+  rigidly. The AutoCAD 2025 console turns the normal to (1,0,0) and the rows to -Z under ROTATE3D Y 90
+  but reports the corner at (12,16,0), not the rotated (0,12,-16), which looks like a quirk; GoSurvey
+  does not copy it. DWG and DXF have no TABLE writer here: the grid (DWG) and cell text (both) go out
+  in the table's plane. A tilted table's cells are edited in plan; CONVERT refuses it; a sheet lays it flat.
 - **Not yet:** frame grips on a tilted MTEXT; tilted text inside a block definition or a block insert
-  read from a file keeps the plan reading; dimensions and tables in a tilted plane.
+  read from a file keeps the plan reading; dimensions in a tilted plane.

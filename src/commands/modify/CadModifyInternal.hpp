@@ -289,16 +289,18 @@ static bool ComputeSelectionCentroidWorld(const AppCommandState& st, float* outC
       const size_t k = static_cast<size_t>(e.index);
       if (k < st.drawing.cadAnnotations.size()) {
         const CadAnnotation& a = st.drawing.cadAnnotations[k];
-        accx += static_cast<double>(a.insX);
-        accy += static_cast<double>(a.insY);
+        const ray3d::Vec3 at = CadAnnotationPlaneToLocal(a, a.insX, a.insY);  // where it stands (#1700)
+        accx += at.x;
+        accy += at.y;
         ++n;
       }
     } else if (e.type == SelectedEntity::Type::Table) {
       const size_t k = static_cast<size_t>(e.index);
       if (k < st.drawing.cadTables.size()) {
         const CadTable& t = st.drawing.cadTables[k];
-        accx += static_cast<double>(t.insX);
-        accy += static_cast<double>(t.insY);
+        const ray3d::Vec3 at = CadTablePlaneToLocal(t, t.insX, t.insY);  // where it stands (#1700)
+        accx += at.x;
+        accy += at.y;
         ++n;
       }
     } else if (e.type == SelectedEntity::Type::PdfUnderlay) {

@@ -1338,9 +1338,9 @@ void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, flo
     std::vector<CadTableCellRect> cells;
     CadTableLayoutWorldCells(table, &cells);
     const auto cellProject = [&](float x, float y) {
-      float wx = 0, wy = 0;
-      CadTableLocalToWorld(table, x, y, &wx, &wy);
-      return project(wx, wy, table.insZ);
+      // Where the point stands: in the table's own plane when it is tilted (issue #1700).
+      const ray3d::Vec3 q = CadTableLocalToPoint3(table, x, y);
+      return project(q.x, q.y, q.z);
     };
     for (std::size_t ci = 0; ci < cells.size(); ++ci) {
       const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));

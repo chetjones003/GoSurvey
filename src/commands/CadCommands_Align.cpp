@@ -204,8 +204,22 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
     if (selective && !sAnns.count(static_cast<int>(ani))) continue;
     if (CadAnnotationTilted(ann)) {
       // Plane coordinates (issue #1700): the fit is a plan similarity, applied through the text's plane.
+      // Its scale is uniform, so it would move the plane's elevation too; the fit is in plan, as for
+      // everything else, so the insertion keeps its world Z.
+      const double z0 = CadAnnotationPlaneToLocal(ann, ann.insX, ann.insY).z;
       (void)GoSurvey::Document::TransformAnnotation(
           st.drawing, ani, GoSurvey::Document::entityops_detail::PlanarSimilarity(a, -b, b, a, tx, ty));
+      CadAnnotation& moved = st.drawing.cadAnnotations[ani];
+      const double dz = z0 - CadAnnotationPlaneToLocal(moved, moved.insX, moved.insY).z;
+      float px = 0.f, py = 0.f, pz = 0.f;
+      CadAnnotationPlaneDelta(moved, 0.f, 0.f, static_cast<float>(dz), &px, &py, &pz);
+      moved.insX += px;
+      moved.insY += py;
+      moved.insZ += pz;
+      moved.boxMinX += px;
+      moved.boxMaxX += px;
+      moved.boxMinY += py;
+      moved.boxMaxY += py;
       continue;
     }
     HelmertPt(a, b, tx, ty, &ann.insX, &ann.insY);
@@ -257,6 +271,16 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
     if (selective && !sTables.count(static_cast<int>(ti)))
       continue;
     CadTable& t = st.drawing.cadTables[ti];
+    if (CadTableTilted(t)) {
+      // Plane coordinates (issue #1700): the fit is a plan similarity, applied through its plane, and
+      // its insertion keeps its world Z (the fit is in plan; its uniform scale would move the plane).
+      const double z0 = CadTablePlaneToLocal(t, t.insX, t.insY).z;
+      (void)GoSurvey::Document::TransformTable(
+          st.drawing, ti, GoSurvey::Document::entityops_detail::PlanarSimilarity(a, -b, b, a, tx, ty));
+      CadTable& moved = st.drawing.cadTables[ti];
+      CadTableTranslate(&moved, 0.f, 0.f, static_cast<float>(z0 - CadTablePlaneToLocal(moved, moved.insX, moved.insY).z));
+      continue;
+    }
     HelmertPt(a, b, tx, ty, &t.insX, &t.insY);
     t.rotationRad += rad;
     t.width = std::max(t.width * sc, 1.e-3f);

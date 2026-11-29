@@ -977,7 +977,9 @@ void EditorWindow::RefreshProperties() {
       } else if (e.type == SelectedEntity::Type::Table && valid(st.drawing.cadTables.size())) {
         const auto& table = st.drawing.cadTables[static_cast<size_t>(i)];
         readOnly(details, "Rows × columns", QString("%1 × %2").arg(CadTableRowCount(table)).arg(table.cols), "propTableSize");
-        readOnly(details, "Insertion", fmt(table.insX + ox) + ", " + fmt(table.insY + oy) + ", " + fmt(table.insZ), "propTableInsertion");
+        // Where it stands: a tilted table keeps plane coordinates (issue #1700).
+        const ray3d::Vec3 tableAt = CadTablePlaneToLocal(table, table.insX, table.insY);
+        readOnly(details, "Insertion", fmt(tableAt.x + ox) + ", " + fmt(tableAt.y + oy) + ", " + fmt(tableAt.z), "propTableInsertion");
         readOnly(details, "Width × height", fmt(table.width) + " × " + fmt(table.height), "propTableDimensions");
         readOnly(details, "Style", table.styleName.empty() ? QString("Standard") : Text(table.styleName), "propTableStyle");
       } else if (e.type == SelectedEntity::Type::FilledRegion && valid(st.drawing.cadFilledRegions.size())) {

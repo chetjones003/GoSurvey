@@ -1107,9 +1107,8 @@ template <class T>
 ///
 /// An annotation is judged per entity (\ref SupportsAnnotationTransform): TEXT and MTEXT store their
 /// plane's normal and take any transform (issue #1700); dimensions do not yet. A multileader takes
-/// any transform: its leader paths are 3D and its MTEXT label lies in its own plane. Tables have no
-/// plane normal, so they take only transforms that keep world +Z (move, plan rotate, scale, mirror
-/// across a vertical plane). A Position Marker is a
+/// any transform: its leader paths are 3D and its MTEXT label lies in its own plane. A table stores
+/// its plane's normal and takes any transform. A Position Marker is a
 /// surveyed position (REQ-359): it only moves. Kinds that other systems own (`FeatureLine`,
 /// `Surface`, `PointCloud`) are not transformed here.
 [[nodiscard]] inline bool SupportsEntityTransform(EntityKind kind, const SimilarityTransform& xf) {
@@ -1121,7 +1120,7 @@ template <class T>
   case EntityKind::Multileader:
     return true;  // its leaders are 3D and its label stores its plane (issue #1700)
   case EntityKind::Table:
-    return xf.isPlanarZ();
+    return true;  // it stores its plane's normal (issue #1700)
   case EntityKind::PositionMarker:
     return xf.isTranslationOnly();
   case EntityKind::FeatureLine:
@@ -1196,9 +1195,18 @@ namespace entityops_detail {
 /// MIRRTEXT 0 flip measured in the plane, so ROTATE3D 90 about Y takes 30-degree TEXT at (16,12)
 /// to normal (1,0,0), insertion (12,-16) and 300 degrees, as AutoCAD stores groups 210, 10 and 50.
 /// Returns the planar similarity; \p a then holds its new normal and elevation.
+[[nodiscard]] inline SimilarityTransform PlaneMove(float* nx, float* ny, float* nz, float* insZ, const ucs::Ucs& u0,
+                                                   const SimilarityTransform& xf);
+
 [[nodiscard]] inline SimilarityTransform PlaneMoveOfText(CadAnnotation& a, const SimilarityTransform& xf) {
-  const ucs::Ucs u0 = CadAnnotationPlaneAxes(a);
-  const ray3d::Vec3 o0 = ray3d::Scale(u0.zAxis, static_cast<double>(a.insZ));  // the plane's origin point
+  return PlaneMove(&a.nx, &a.ny, &a.nz, &a.insZ, CadAnnotationPlaneAxes(a), xf);
+}
+
+/// \ref PlaneMoveOfText for anything that keeps a plane normal, an elevation along it and plane
+/// coordinates in the Arbitrary Axis frame \p u0 (a tilted table, issue #1700).
+[[nodiscard]] inline SimilarityTransform PlaneMove(float* nx, float* ny, float* nz, float* insZ, const ucs::Ucs& u0,
+                                                   const SimilarityTransform& xf) {
+  const ray3d::Vec3 o0 = ray3d::Scale(u0.zAxis, static_cast<double>(*insZ));  // the plane's origin point
   ray3d::Vec3 n1 = xf.applyUnitDirection(u0.zAxis);
   if (std::fabs(n1.x) <= 1e-6 && std::fabs(n1.y) <= 1e-6 && n1.z > 0.0)
     n1 = {0.0, 0.0, 1.0};  // back in plan: exactly, so it saves and draws as text in plan
@@ -1211,15 +1219,15 @@ namespace entityops_detail {
   const SimilarityTransform s2 =
       PlanarSimilarity(ray3d::Dot(ex, u1.xAxis), ray3d::Dot(ey, u1.xAxis), ray3d::Dot(ex, u1.yAxis), ray3d::Dot(ey, u1.yAxis),
                        ray3d::Dot(o1, u1.xAxis), ray3d::Dot(o1, u1.yAxis));
-  a.nx = static_cast<float>(n1.x);
-  a.ny = static_cast<float>(n1.y);
-  a.nz = static_cast<float>(n1.z);
+  *nx = static_cast<float>(n1.x);
+  *ny = static_cast<float>(n1.y);
+  *nz = static_cast<float>(n1.z);
   if (n1.x == 0.0 && n1.y == 0.0 && n1.z == 1.0) {
-    a.nx = 0.f;
-    a.ny = 0.f;
-    a.nz = 1.f;
+    *nx = 0.f;
+    *ny = 0.f;
+    *nz = 1.f;
   }
-  a.insZ = static_cast<float>(ray3d::Dot(o1, u1.zAxis));
+  *insZ = static_cast<float>(ray3d::Dot(o1, u1.zAxis));
   return s2;
 }
 
@@ -1300,25 +1308,33 @@ inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index,
   return true;
 }
 
-/// TABLE under a transform that keeps world +Z. A reflection keeps the table readable, as AutoCAD
+/// TABLE under any similarity: out of plan through its plane (\ref entityops_detail::PlaneMove, issue
+/// #1700), in plan directly. A reflection keeps the table readable, as AutoCAD
 /// does: the insertion (top-left) moves to the mirror image of the top-right corner and the table
 /// turns to the mirrored, reversed direction, so its box lands on the mirror image of the old box.
 inline bool TransformTable(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf) {
   if (!SupportsEntityTransform(EntityKind::Table, xf) || index >= store.cadTables.size())
     return false;
   CadTable& t = store.cadTables[index];
-  const entityops_detail::PlanarParts p = entityops_detail::DecomposePlanar(xf);
-  entityops_detail::MapPlanZ(xf, &t.insZ);
+  // Out of plan (issue #1700): the plane moves and, in its own coordinates, the table takes the
+  // plane's planar move, as a tilted TEXT does. A clean rigid turn: AutoCAD 2025's console reports
+  // a tilted table's corner at an unrotated place, which looks like a quirk (owner's decision).
+  SimilarityTransform pxf = xf;
+  if (CadTableTilted(t) || !xf.isPlanarZ())
+    pxf = entityops_detail::PlaneMove(&t.nx, &t.ny, &t.nz, &t.insZ, CadTablePlaneAxes(t), xf);
+  else
+    entityops_detail::MapPlanZ(xf, &t.insZ);
+  const entityops_detail::PlanarParts p = entityops_detail::DecomposePlanar(pxf);
   if (p.reflected) {
     float trx = 0.f, try_ = 0.f;
-    CadTableLocalToWorld(t, std::max(t.width, 1.e-3f), 0.f, &trx, &try_);
-    entityops_detail::MapPlanPoint(xf, &trx, &try_);
+    CadTableLocalToPlane(t, std::max(t.width, 1.e-3f), 0.f, &trx, &try_);
+    entityops_detail::MapPlanPoint(pxf, &trx, &try_);
     t.insX = trx;
     t.insY = try_;
     t.rotationRad =
         static_cast<float>(entityops_detail::MirroredReadableAngle(p, static_cast<double>(t.rotationRad)));
   } else {
-    entityops_detail::MapPlanPoint(xf, &t.insX, &t.insY);
+    entityops_detail::MapPlanPoint(pxf, &t.insX, &t.insY);
     t.rotationRad = static_cast<float>(static_cast<double>(t.rotationRad) + p.angle);
   }
   if (p.scale != 1.0) {
@@ -1600,7 +1616,7 @@ inline bool TransformPositionMarker(CadDrawingEntityStore& store, std::size_t in
   return b;
 }
 
-/// The table's four corners at its insertion elevation.
+/// The table's four corners where they stand (in its plane when tilted, issue #1700).
 [[nodiscard]] inline EntityBounds3d TableBounds(const CadDrawingEntityStore& store, std::size_t index) {
   EntityBounds3d b;
   if (index >= store.cadTables.size())
@@ -1609,11 +1625,8 @@ inline bool TransformPositionMarker(CadDrawingEntityStore& store, std::size_t in
   const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
   const float lx[4] = {0.f, w, w, 0.f};
   const float ly[4] = {0.f, 0.f, h, h};
-  for (int i = 0; i < 4; ++i) {
-    float wx = 0.f, wy = 0.f;
-    CadTableLocalToWorld(t, lx[i], ly[i], &wx, &wy);
-    b.expand({wx, wy, static_cast<double>(t.insZ)});
-  }
+  for (int i = 0; i < 4; ++i)
+    b.expand(CadTableLocalToPoint3(t, lx[i], ly[i]));
   return b;
 }
 
