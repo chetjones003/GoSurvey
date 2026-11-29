@@ -183,8 +183,8 @@ inline void PadAttrs(std::vector<EntityAttributes>& attrs, std::size_t count) {
 }
 
 /// Mutable attribute array for a Document-owned \ref EntityKind in \p store, or `nullptr` for
-/// kinds owned by other systems (`FeatureLine`, `Surface`, `PointCloud`).
-[[nodiscard]] inline std::vector<EntityAttributes>* EntityAttrsForKind(CadDrawingEntityStore& store,
+/// kinds outside the given store.
+[[nodiscard]] inline std::vector<EntityAttributes>* EntityAttrsForKind(CadEntityStore& store,
                                                                        EntityKind kind) {
   switch (kind) {
   case EntityKind::Line:           return &store.userLineAttrs;
@@ -193,21 +193,30 @@ inline void PadAttrs(std::vector<EntityAttributes>& attrs, std::size_t count) {
   case EntityKind::Ellipse:        return &store.userEllAttrs;
   case EntityKind::Polyline:       return &store.userPolylineAttrs;
   case EntityKind::Annotation:     return &store.cadAnnotationAttrs;
-  case EntityKind::FilledRegion:   return &store.cadFilledRegionAttrs;
   case EntityKind::Mesh:           return &store.cadMeshAttrs;
+  case EntityKind::Solid:          return &store.cadSolidAttrs;
+  default:                         return nullptr;
+  }
+}
+
+[[nodiscard]] inline std::vector<EntityAttributes>* EntityAttrsForKind(CadDrawingEntityStore& store,
+                                                                       EntityKind kind) {
+  switch (kind) {
+  case EntityKind::FilledRegion:   return &store.cadFilledRegionAttrs;
   case EntityKind::Table:          return &store.cadTableAttrs;
   case EntityKind::BlockRef:       return &store.cadBlockRefAttrs;
-  case EntityKind::Solid:          return &store.cadSolidAttrs;
   case EntityKind::PositionMarker: return &store.cadPositionMarkerAttrs;
   case EntityKind::Multileader:    return &store.cadMultileaderAttrs;
   case EntityKind::Spline:         return &store.cadSplineAttrs;
   case EntityKind::Point:          return &store.cadPointAttrs;
   case EntityKind::PipeRun:        return &store.cadPipeRunAttrs;
-  case EntityKind::FeatureLine:
-  case EntityKind::Surface:
-  case EntityKind::PointCloud:     return nullptr;
+  default:                         return EntityAttrsForKind(static_cast<CadEntityStore&>(store), kind);
   }
-  return nullptr;
+}
+
+[[nodiscard]] inline const std::vector<EntityAttributes>* EntityAttrsForKind(
+    const CadEntityStore& store, EntityKind kind) {
+  return EntityAttrsForKind(const_cast<CadEntityStore&>(store), kind);
 }
 
 [[nodiscard]] inline const std::vector<EntityAttributes>* EntityAttrsForKind(
@@ -250,21 +259,13 @@ inline void ForEachDocumentKind(Fn&& fn) {
     fn(kind);
 }
 
-/// Invoke `fn(EntityKind, std::vector<EntityAttributes>&)` for every Document-owned entity kind.
+/// Invoke `fn(EntityKind, std::vector<EntityAttributes>&)` for every kind in the Document store.
 /// Enables store-wide attribute operations (such as layer rename, #1555) without hand-written
 /// per-kind loops that can drift out of sync.
-template <class Fn>
-inline void ForEachEntityAttrs(CadDrawingEntityStore& store, Fn&& fn) {
+template <class Store, class Fn>
+inline void ForEachEntityAttrs(Store& store, Fn&& fn) {
   for (EntityKind kind : kDocumentEntityKinds) {
-    if (std::vector<EntityAttributes>* attrs = EntityAttrsForKind(store, kind))
-      fn(kind, *attrs);
-  }
-}
-
-template <class Fn>
-inline void ForEachEntityAttrs(const CadDrawingEntityStore& store, Fn&& fn) {
-  for (EntityKind kind : kDocumentEntityKinds) {
-    if (const std::vector<EntityAttributes>* attrs = EntityAttrsForKind(store, kind))
+    if (auto* attrs = EntityAttrsForKind(store, kind))
       fn(kind, *attrs);
   }
 }
