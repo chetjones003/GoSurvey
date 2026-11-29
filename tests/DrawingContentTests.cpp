@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -275,6 +276,85 @@ void RequireSame(const Unserialized& a, const Unserialized& b) {
 }
 
 } // namespace
+
+TEST_CASE("Layer rename updates every entity kind and undo restores the layer", "[issue1555][layers]") {
+  AppCommandState st;
+  st.documents.resize(2);
+  st.activeDrawingIdx = 1;
+  FillEveryKind(st, 1);
+  auto& drawing = st.drawing;
+  const std::string original = "DC1-layer";
+  const std::string renamed = "Renamed";
+  drawing.currentLayer = original;
+
+  // List the model-space kinds independently of the production traversal.
+  const auto modelAttrs = [&] {
+    return std::array{
+        &drawing.userLineAttrs, &drawing.userCircleAttrs, &drawing.userArcAttrs, &drawing.userEllAttrs,
+        &drawing.userPolylineAttrs, &drawing.featureLineAttrs, &drawing.cadAnnotationAttrs,
+        &drawing.cadFilledRegionAttrs, &drawing.cadMeshAttrs, &drawing.cadPointCloudAttrs,
+        &drawing.cadSurfaceAttrs, &drawing.cadSolidAttrs, &drawing.cadTableAttrs,
+        &drawing.cadPositionMarkerAttrs, &drawing.cadMultileaderAttrs, &drawing.cadSplineAttrs,
+        &drawing.cadPointAttrs, &drawing.cadPipeRunAttrs, &drawing.cadBlockRefAttrs};
+  };
+  for (auto* attrs : modelAttrs()) {
+    REQUIRE(attrs->size() == 1);
+    attrs->front().layer = original;
+  }
+  drawing.surveyPoints.front().layer = original;
+
+  EntityAttributes attrs;
+  attrs.layer = original;
+  auto& block = drawing.blockDefs.front().content;
+  block.userLinesFlat = drawing.userLinesFlat;
+  block.userLineAttrs = {attrs};
+  block.nested.emplace_back().attrs = attrs;
+  auto& layout = drawing.paperLayouts.front();
+  layout.paperLines = {0.f, 0.f, 0.f, 1.f, 1.f, 0.f};
+  layout.paperLineAttrs = {attrs};
+  layout.paperImages = drawing.cadRasterImages;
+  layout.paperImageAttrs = {attrs};
+  layout.paperPoints = {CadPoint{}};
+  layout.paperPointAttrs = {EntityAttributes{}};
+  layout.paperPointAttrs.front().layer = "0";
+
+  const auto checkLayer = [&](const std::string& expected) {
+    for (auto* attrs : modelAttrs()) {
+      REQUIRE(attrs->size() == 1);
+      CHECK(attrs->front().layer == expected);
+    }
+    CHECK(drawing.surveyPoints.front().layer == expected);
+    CHECK(drawing.blockDefs.front().content.userLineAttrs.front().layer == expected);
+    CHECK(drawing.blockDefs.front().content.nested.front().attrs.layer == expected);
+    CHECK(drawing.paperLayouts.front().paperLineAttrs.front().layer == expected);
+    CHECK(drawing.paperLayouts.front().paperImageAttrs.front().layer == expected);
+    CHECK(drawing.paperLayouts.front().paperPointAttrs.front().layer == "0");
+    CHECK(drawing.currentLayer == expected);
+    CHECK(drawing.drawingLayerTable.at(1).name == expected);
+  };
+
+  std::string error;
+  std::vector<std::string> log;
+  REQUIRE(CadRenameDrawingLayer(st, original, renamed, &error));
+  checkLayer(renamed);
+  REQUIRE(DoUndo(st, log));
+  checkLayer(original);
+}
+
+TEST_CASE("Undo of layer deletion restores the current layer", "[issue1555][layers]") {
+  AppCommandState st;
+  st.documents.resize(2);
+  st.activeDrawingIdx = 1;
+  FillEveryKind(st, 1);
+  st.drawing.currentLayer = "DC1-layer";
+  std::string error;
+  REQUIRE(CadDeleteDrawingLayer(st, "DC1-layer", &error));
+  CHECK(st.drawing.currentLayer == "0");
+  std::vector<std::string> log;
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.currentLayer == "DC1-layer");
+  CHECK(st.drawing.drawingLayerTable.at(1).name == "DC1-layer");
+}
 
 TEST_CASE("Document drawing entity store stays separate from block content", "[issue1557][drawing-content]") {
   STATIC_REQUIRE(std::is_base_of_v<CadDrawingEntityStore, DrawingContent>);
