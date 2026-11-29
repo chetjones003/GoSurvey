@@ -2246,12 +2246,33 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
 
   CadFilledRegion region;
   const double elev = h->elevation;
+  // The boundary is in the hatch's OCS (group 210, issue #1700). A hatch in plan maps straight
+  // through; a tilted one goes through its Arbitrary Axis Algorithm frame into world coordinates
+  // and keeps its normal, so its pattern is laid out in its own plane.
+  ucs::Ucs ocs;
+  const ray3d::Vec3 extr{h->extrusion.x, h->extrusion.y, h->extrusion.z};
+  const bool tilted = std::isfinite(extr.x) && std::isfinite(extr.y) && std::isfinite(extr.z) &&
+                      !IsFlatNormal(static_cast<float>(extr.x), static_cast<float>(extr.y), static_cast<float>(extr.z)) &&
+                      ucs::FromNormal({0.0, 0.0, 0.0}, extr, &ocs);
+  if (tilted) {
+    region.nx = static_cast<float>(ocs.zAxis.x);
+    region.ny = static_cast<float>(ocs.zAxis.y);
+    region.nz = static_cast<float>(ocs.zAxis.z);
+  }
   auto pushWorld = [&](double wx, double wy) {
+    double wz = elev;
+    if (tilted) {
+      const ray3d::Vec3 w = ray3d::Add(ray3d::Add(ray3d::Scale(ocs.xAxis, wx), ray3d::Scale(ocs.yAxis, wy)),
+                                       ray3d::Scale(ocs.zAxis, elev));
+      wx = w.x;
+      wy = w.y;
+      wz = w.z;
+    }
     double ox = 0, oy = 0;
     xf.apply(wx, wy, &ox, &oy);
     region.vertsXyz.push_back(ox - st.drawing.worldDocumentOriginX);
     region.vertsXyz.push_back(oy - st.drawing.worldDocumentOriginY);
-    region.vertsXyz.push_back(elev);
+    region.vertsXyz.push_back(wz);
   };
   auto beginLoop = [&]() { region.loopStart.push_back(static_cast<int>(region.vertsXyz.size() / 3)); };
   auto endLoop = [&]() {
@@ -2313,6 +2334,42 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
       region.patternName = "ANSI31";
     region.patternAngleDeg = static_cast<float>(h->angle * (180.0 / kPi));
     region.patternScale = h->scale_spacing > 0.0 ? static_cast<float>(h->scale_spacing) : 1.f;
+  }
+  if (!xf.isIdentity()) {
+    // Inside a turned or scaled block insert (issue #1700) the hatch's plane and its pattern turn with
+    // the block: the normal and the pattern direction go through the insert's plan transform, and the
+    // angle is measured afresh in the new OCS (in plan that adds the insert's rotation).
+    auto turn = [&](const ray3d::Vec3& d) {
+      double ax = 0, ay = 0, bx = 0, by = 0;
+      xf.apply(0.0, 0.0, &ax, &ay);
+      xf.apply(d.x, d.y, &bx, &by);
+      return ray3d::Vec3{bx - ax, by - ay, d.z};
+    };
+    const double a0 = static_cast<double>(region.patternAngleDeg) * kPi / 180.0;
+    const ray3d::Vec3 dir0 = tilted ? ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(a0)), ray3d::Scale(ocs.yAxis, std::sin(a0)))
+                                    : ray3d::Vec3{std::cos(a0), std::sin(a0), 0.0};
+    const ray3d::Vec3 dir1 = turn(dir0);
+    if (tilted) {
+      // A normal takes the inverse-transpose of the insert's plan transform, so it stays square to
+      // the boundary under an unequal X/Y scale.
+      const double c0 = std::cos(xf.ang), s0 = std::sin(xf.ang);
+      const double ux = std::fabs(xf.sx) > 1e-12 ? ocs.zAxis.x / xf.sx : 0.0;
+      const double uy = std::fabs(xf.sy) > 1e-12 ? ocs.zAxis.y / xf.sy : 0.0;
+      const ray3d::Vec3 n{c0 * ux - s0 * uy, s0 * ux + c0 * uy, ocs.zAxis.z};
+      const double len = ray3d::Length(n);
+      if (len > 1e-12 && std::isfinite(len)) {
+        region.nx = static_cast<float>(n.x / len);
+        region.ny = static_cast<float>(n.y / len);
+        region.nz = static_cast<float>(n.z / len);
+      }
+    }
+    if (!region.patternName.empty())  // the spacing scales with the insert, as SCALE scales it
+      region.patternScale = static_cast<float>(static_cast<double>(region.patternScale) * std::sqrt(std::fabs(xf.sx * xf.sy)));
+    ucs::Ucs after;
+    if (!region.patternName.empty() && ray3d::Length(dir1) > 1e-12 &&
+        ucs::FromNormal({0.0, 0.0, 0.0}, {region.nx, region.ny, region.nz}, &after))
+      region.patternAngleDeg =
+          hatchgeom::StoredPatternAngleDeg(std::atan2(ray3d::Dot(dir1, after.yAxis), ray3d::Dot(dir1, after.xAxis)) * (180.0 / kPi));
   }
   if (dwg->header.version >= R_2018 && h->paths != nullptr) {
     for (BITCODE_BL pi = 0; pi < h->num_paths; ++pi) {
@@ -6657,6 +6714,19 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
   };
   if (fr.loopStart.empty() || fr.vertsXyz.size() < 9)
     return false;
+  // A tilted hatch (issue #1700) is written in its OCS: the Arbitrary Axis Algorithm frame of its
+  // normal through the world origin, its elevation along that normal.
+  ucs::Ucs hatchOcs;
+  const bool hatchTilted =
+      !hatchgeom::IsFlat(fr) &&
+      ucs::FromNormal({0.0, 0.0, 0.0}, {static_cast<double>(fr.nx), static_cast<double>(fr.ny), static_cast<double>(fr.nz)},
+                      &hatchOcs);
+  double hatchElev = 0.0;
+  if (hatchTilted) {
+    dwg_point_3d w0{};
+    world(static_cast<float>(fr.vertsXyz[0]), static_cast<float>(fr.vertsXyz[1]), fr.vertsXyz[2], &w0);
+    hatchElev = ray3d::Dot({w0.x, w0.y, w0.z}, hatchOcs.zAxis);
+  }
   std::vector<Dwg_Object*> pathObjs;
   pathObjs.reserve(fr.loopStart.size());
   bool pathsOk = true;
@@ -6673,6 +6743,11 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       dwg_point_3d wp{};
       world(static_cast<float>(fr.vertsXyz[k]), static_cast<float>(fr.vertsXyz[k + 1]),
             fr.vertsXyz[k + 2], &wp);
+      if (hatchTilted) {  // the boundary in the hatch's OCS (issue #1700)
+        const ucs::Point2D q = ucs::WorldToPlane(hatchOcs, {wp.x, wp.y, wp.z});
+        wp.x = q.x;
+        wp.y = q.y;
+      }
       pts[static_cast<size_t>(v)].x = wp.x;
       pts[static_cast<size_t>(v)].y = wp.y;
     }
@@ -6682,7 +6757,12 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       break;
     }
     lw->flag = static_cast<BITCODE_BS>(lw->flag | 512);  // closed
-    lw->elevation = fr.vertsXyz[static_cast<size_t>(begin) * 3 + 2];
+    lw->elevation = hatchTilted ? hatchElev : fr.vertsXyz[static_cast<size_t>(begin) * 3 + 2];
+    if (hatchTilted) {
+      lw->extrusion.x = fr.nx;
+      lw->extrusion.y = fr.ny;
+      lw->extrusion.z = fr.nz;
+    }
     lw->parent->invisible = 1;
     pathObjs.push_back(&dwg->object[lw->parent->objid]);
   }
@@ -6698,7 +6778,12 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       const_cast<const Dwg_Object**>(pathObjs.data()));
   if (hatch == nullptr)
     return false;
-  hatch->elevation = fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0;
+  hatch->elevation = hatchTilted ? hatchElev : (fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0);
+  if (hatchTilted) {  // AutoCAD group 210: the hatch's plane (issue #1700)
+    hatch->extrusion.x = fr.nx;
+    hatch->extrusion.y = fr.ny;
+    hatch->extrusion.z = fr.nz;
+  }
   if (!solid) {
     hatch->angle = static_cast<double>(fr.patternAngleDeg) * (kPi / 180.0);
     hatch->scale_spacing = fr.patternScale > 0.f ? static_cast<double>(fr.patternScale) : 1.0;

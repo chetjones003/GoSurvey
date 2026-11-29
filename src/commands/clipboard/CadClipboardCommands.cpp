@@ -4,6 +4,7 @@
 #include "ProjectWarnings.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -267,6 +268,12 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
       fr.vertsXyz[v + 1] += dy;
       fr.vertsXyz[v + 2] = 0.f;  // landing on a sheet: paper space is 2D (ADR-025 (g))
     }
+    // ... so the hatch lies in the sheet's plane (issue #1700). Its pattern angle keeps its value, as
+    // a change of normal without a turn keeps AutoCAD's group 52: seen from above, a tilted
+    // pattern's line families are skewed by different amounts, so no single plan angle shows it.
+    fr.nx = kFlatNormalX;
+    fr.ny = kFlatNormalY;
+    fr.nz = kFlatNormalZ;
     L.paperFilledRegions.push_back(std::move(fr));
     L.paperFilledRegionAttrs.push_back(cb.content.cadFilledRegionAttrs[i]);
   }

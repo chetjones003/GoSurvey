@@ -1,6 +1,7 @@
 #include "ConvertDrawing.hpp"
 
 #include "CadCoordinateFrame.hpp"
+#include "GoSurvey/Document/HatchGeom.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
 #include <algorithm>
@@ -98,11 +99,35 @@ template <class V> void MovePolylineVerts(V& verts, const Xf& f) {
   }
 }
 
+// A hatch in plan turns its pattern by the turn. A tilted one (issue #1700) turns its normal too, and
+// its pattern angle is measured afresh in its new OCS, as AutoCAD's ROTATE does.
 void MoveFilledRegions(std::vector<CadFilledRegion>& regions, const Xf& f, double rotationRad) {
+  constexpr double kPi = 3.14159265358979323846;
   for (CadFilledRegion& r : regions) {
+    const bool tilted = !hatchgeom::IsFlat(r);
+    ray3d::Vec3 dir = hatchgeom::PatternDirection(r);  // before the boundary moves
     MovePolylineVerts(r.vertsXyz, f);
-    r.patternAngleDeg += static_cast<float>(rotationRad * 180.0 / 3.14159265358979323846);
     r.patternScale *= static_cast<float>(f.s);
+    if (!tilted) {
+      r.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(static_cast<double>(r.patternAngleDeg) + rotationRad * 180.0 / kPi);
+      continue;
+    }
+    f.Dir(&dir.x, &dir.y);
+    dir.z *= f.sz / f.s;  // a direction in the plane: the vertical stretch tilts it as it tilts the plane
+    ray3d::Vec3 n{r.nx, r.ny, r.nz};
+    f.Dir(&n.x, &n.y);
+    n.z *= f.s / f.sz;  // a normal takes the inverse stretch, so it stays square to the stretched plane
+    const double len = ray3d::Length(n);
+    if (!(len > 1e-12) || !std::isfinite(len))
+      continue;
+    r.nx = static_cast<float>(n.x / len);
+    r.ny = static_cast<float>(n.y / len);
+    r.nz = static_cast<float>(n.z / len);
+    ucs::Ucs after;
+    if (!f.Turns() && f.sz == f.s)
+      continue;  // nothing turned: the angle keeps its value
+    if (hatchgeom::Ocs(r, &after))
+      r.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(std::atan2(ray3d::Dot(dir, after.yAxis), ray3d::Dot(dir, after.xAxis)) * 180.0 / kPi);
   }
 }
 
