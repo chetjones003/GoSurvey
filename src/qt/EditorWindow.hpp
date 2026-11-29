@@ -131,6 +131,7 @@ private:
     DwgSaveVersion version;
     std::uint32_t drawingUid;
     QString path;
+    bool dxf = false;
   };
   std::optional<DrawingSavePrompt> m_DrawingSavePrompt;
   bool m_SetFileDialogPending = false;

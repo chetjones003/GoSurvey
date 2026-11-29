@@ -21,6 +21,8 @@
 
 ## DXF
 
+Use `OPEN` to open an ASCII DXF as a drawing. The `SAVE` and `SAVEAS` dialogs offer AutoCAD 2018 ASCII DXF. With `FILEDIA` at `0`, enter `DXF` at the format prompt. `SAVEAS` makes the DXF current, so subsequent `QSAVE` commands write to it. DXF can omit GoSurvey-specific drawing data. Save to DWG to retain the complete drawing.
+
 The main exchange route with AutoCAD, Civil 3D, and everything else.
 
 ### Export — File → Export DXF…

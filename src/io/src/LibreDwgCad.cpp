@@ -8692,17 +8692,19 @@ std::string TrimAscii(const std::string& s) {
   return s.substr(a, b - a);
 }
 
-void BumpExportedDxfHandseed(const char* pathUtf8) {
-  std::ifstream in(pathUtf8, std::ios::binary);
+bool BumpExportedDxfHandseed(const char* pathUtf8) {
+  std::ifstream in(std::filesystem::u8path(pathUtf8), std::ios::binary);
   if (!in)
-    return;
+    return false;
   std::vector<std::string> lines;
   std::string line;
   while (std::getline(in, line))
     lines.push_back(line);
+  if (in.bad())
+    return false;
   in.close();
   if (lines.size() < 2)
-    return;
+    return false;
 
   unsigned long long maxH = 0;
   size_t seedValueIdx = static_cast<size_t>(-1);
@@ -8732,7 +8734,7 @@ void BumpExportedDxfHandseed(const char* pathUtf8) {
     }
   }
   if (seedValueIdx >= lines.size() || maxH == 0)
-    return;
+    return true;
   char buf[32];
   std::snprintf(buf, sizeof(buf), "%llX", static_cast<unsigned long long>(maxH + 1));
   std::string& seedLine = lines[seedValueIdx];
@@ -8741,25 +8743,29 @@ void BumpExportedDxfHandseed(const char* pathUtf8) {
   if (crlf)
     seedLine += '\r';
 
-  std::ofstream out(pathUtf8, std::ios::binary | std::ios::trunc);
+  std::ofstream out(std::filesystem::u8path(pathUtf8), std::ios::binary | std::ios::trunc);
   if (!out)
-    return;
+    return false;
   for (size_t i = 0; i < lines.size(); ++i) {
     out << lines[i];
     out.put('\n');
   }
+  out.close();
+  return static_cast<bool>(out);
 }
 
 // LibreDWG does not write the HEADER's $CTAB (current layout tab). Insert it before $CLAYER, or replace
 // an existing value, so a DXF round trip restores the active layout (REQ-113 acceptance 15).
-void SetExportedDxfCurrentTab(const char* pathUtf8, const std::string& tabName) {
-  std::ifstream in(pathUtf8, std::ios::binary);
+bool SetExportedDxfCurrentTab(const char* pathUtf8, const std::string& tabName) {
+  std::ifstream in(std::filesystem::u8path(pathUtf8), std::ios::binary);
   if (!in)
-    return;
+    return false;
   std::vector<std::string> lines;
   std::string line;
   while (std::getline(in, line))
     lines.push_back(line);
+  if (in.bad())
+    return false;
   in.close();
   const std::string eol = (!lines.empty() && !lines[0].empty() && lines[0].back() == '\r') ? "\r" : "";
   size_t clayerAt = static_cast<size_t>(-1);
@@ -8782,15 +8788,17 @@ void SetExportedDxfCurrentTab(const char* pathUtf8, const std::string& tabName) 
   }
   if (!replaced) {
     if (clayerAt == static_cast<size_t>(-1))
-      return;
+      return true;
     lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(clayerAt),
                  {std::string("  9") + eol, std::string("$CTAB") + eol, std::string("  1") + eol, tabName + eol});
   }
-  std::ofstream out(pathUtf8, std::ios::binary | std::ios::trunc);
+  std::ofstream out(std::filesystem::u8path(pathUtf8), std::ios::binary | std::ios::trunc);
   if (!out)
-    return;
+    return false;
   for (const std::string& l : lines)
     out << l << '\n';
+  out.close();
+  return static_cast<bool>(out);
 }
 
 bool WriteDxfFile(const char* pathUtf8, Dwg_Data* dwg, const std::string& currentTab,
@@ -8798,17 +8806,18 @@ bool WriteDxfFile(const char* pathUtf8, Dwg_Data* dwg, const std::string& curren
   // dwg_write_dxf walks BLOCK_HEADER.first_entity. A drawing built only with
   // dwg_add_* often encodes to DWG correctly but has an empty DXF ENTITIES
   // section until it is read back.
-  const std::filesystem::path tmp = std::string(pathUtf8) + ".gosurvey-tmp.dwg";
+  const auto output = std::filesystem::u8path(pathUtf8);
+  const auto tmp = std::filesystem::u8path(output.u8string() + ".gosurvey-tmp.dwg");
   std::error_code ec;
   std::filesystem::remove(tmp, ec);
-  if (dwg_write_file(tmp.string().c_str(), dwg) != DWG_NOERR) {
+  if (dwg_write_file(tmp.u8string().c_str(), dwg) != DWG_NOERR) {
     log.push_back("DXF export — LibreDWG could not encode an intermediate DWG.");
     std::filesystem::remove(tmp, ec);
     return false;
   }
   Dwg_Data loaded;
   std::memset(&loaded, 0, sizeof(loaded));
-  const int rd = dwg_read_file(tmp.string().c_str(), &loaded);
+  const int rd = dwg_read_file(tmp.u8string().c_str(), &loaded);
   std::filesystem::remove(tmp, ec);
   if (rd >= DWG_ERR_CRITICAL) {
     log.push_back("DXF export — LibreDWG could not re-read the intermediate DWG.");
@@ -8821,7 +8830,7 @@ bool WriteDxfFile(const char* pathUtf8, Dwg_Data* dwg, const std::string& curren
   dat.version = loaded.header.version;
   dat.from_version = loaded.header.from_version;
 #if defined(_MSC_VER)
-  if (fopen_s(&dat.fh, pathUtf8, "wb") != 0 || dat.fh == nullptr) {
+  if (_wfopen_s(&dat.fh, output.c_str(), L"wb") != 0 || dat.fh == nullptr) {
 #else
   dat.fh = std::fopen(pathUtf8, "wb");
   if (dat.fh == nullptr) {
@@ -8831,17 +8840,20 @@ bool WriteDxfFile(const char* pathUtf8, Dwg_Data* dwg, const std::string& curren
     return false;
   }
   const int err = dwg_write_dxf(&dat, &loaded);
-  std::fclose(dat.fh);
+  const int closeResult = std::fclose(dat.fh);
   if (dat.chain != nullptr)
     std::free(dat.chain);
   dwg_free(&loaded);
-  if (err >= DWG_ERR_CRITICAL) {
+  if (err >= DWG_ERR_CRITICAL || closeResult != 0) {
     log.push_back("DXF export — LibreDWG encode failed.");
-    std::filesystem::remove(pathUtf8, ec);
+    std::filesystem::remove(output, ec);
     return false;
   }
-  BumpExportedDxfHandseed(pathUtf8);
-  SetExportedDxfCurrentTab(pathUtf8, currentTab);
+  if (!BumpExportedDxfHandseed(pathUtf8) || !SetExportedDxfCurrentTab(pathUtf8, currentTab)) {
+    log.push_back("DXF export — could not finish writing drawing metadata.");
+    std::filesystem::remove(output, ec);
+    return false;
+  }
   return true;
 }
 
