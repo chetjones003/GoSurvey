@@ -17,7 +17,6 @@
 #include <GoSurvey/Document/EntityKindOps.hpp>
 #include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Document/EntityKindEdit.hpp>
-#include "geo/CadGeoCommands.hpp"
 #include "CadField.hpp"
 #include "CadDimStroke.hpp"
 #include "CadRubberPreview.hpp"
@@ -7310,6 +7309,29 @@ TEST_CASE("A tilted multileader is picked by its label where it stands, and STRE
   CHECK_FALSE(CadAnnotationTilted(flat));
 }
 
+TEST_CASE("A multileader label turned 90 degrees in plan is picked and bounded along its frame (issue #1700)",
+          "[pick][mleader][issue1700]") {
+  // A 4 x 0.5 label at (10,10), top-left attachment, reading along +Y: it spans x 10..10.5 and
+  // y 10..14 in plan (its frame), not the stored box read as x 10..14.
+  CadMultileader ml;
+  ml.pathXyz = {0.f, 0.f, 0.f, 10.f, 10.f, 0.f};
+  ml.label.kind = CadAnnotation::Kind::Mtext;
+  ml.label.mtextAttach = 1;
+  ml.label.insX = 10.f;
+  ml.label.insY = 10.f;
+  ml.label.rotationRad = static_cast<float>(3.14159265358979323846 / 2.0);
+  CadMtextPlaceFrame(ml.label, 4.f, 0.5f);
+  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  CadMultileaderLabelPlanBox(ml, &mnX, &mnY, &mxX, &mxY);
+  CHECK(mnX == Catch::Approx(10.f).margin(1e-4));
+  CHECK(mxX == Catch::Approx(10.5f).margin(1e-4));
+  CHECK(mnY == Catch::Approx(10.f).margin(1e-4));
+  CHECK(mxY == Catch::Approx(14.f).margin(1e-4));
+  double d2 = 0.0;
+  CHECK(GoSurvey::Document::CadMultileaderHit(ml, 10.25, 13.0, 0.01f, &d2));        // on the label
+  CHECK_FALSE(GoSurvey::Document::CadMultileaderHit(ml, 13.0, 10.25, 0.01f, &d2));  // empty space
+}
+
 TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #1700)", "[paste][convert][issue1700]") {
   CadAnnotation t = TiltedText(CadAnnotation::Kind::Text);
   CadAnnotationFlattenToPlan(t);
@@ -8284,10 +8306,16 @@ TEST_CASE("DWG import maps POINT LEADER SOLID 3DFACE and mesh (REQ-170, issue #6
   CHECK(st.drawing.cadMultileaders[0].arrowSizeWorld == Catch::Approx(0.25f));
   CHECK(st.drawing.cadMultileaders[0].labelWidthWorld == Catch::Approx(3.0f));
   CHECK(st.drawing.cadMultileaders[0].labelHeightWorld == Catch::Approx(0.25f));
-  CHECK(st.drawing.cadMultileaders[0].label.boxMinX == Catch::Approx(7.875f));
-  CHECK(st.drawing.cadMultileaders[0].label.boxMinY == Catch::Approx(5.0f));
-  CHECK(st.drawing.cadMultileaders[0].label.boxMaxX == Catch::Approx(8.125f));
-  CHECK(st.drawing.cadMultileaders[0].label.boxMaxY == Catch::Approx(8.0f));
+  // The label reads along +Y from its middle-right insertion: in plan it covers x 7.875..8.125,
+  // y 5..8. It is kept as its MTEXT frame (3 x 0.25), which every transform reads.
+  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  CadMultileaderLabelPlanBox(st.drawing.cadMultileaders[0], &mnX, &mnY, &mxX, &mxY);
+  CHECK(mnX == Catch::Approx(7.875f));
+  CHECK(mnY == Catch::Approx(5.0f));
+  CHECK(mxX == Catch::Approx(8.125f));
+  CHECK(mxY == Catch::Approx(8.0f));
+  CHECK(CadMtextFrameWidth(st.drawing.cadMultileaders[0].label) == Catch::Approx(3.0f));
+  CHECK(CadMtextFrameHeight(st.drawing.cadMultileaders[0].label) == Catch::Approx(0.25f));
 }
 
 TEST_CASE("DWG import maps POLYLINE_PFACE to CadMesh (REQ-170, issue #613)",

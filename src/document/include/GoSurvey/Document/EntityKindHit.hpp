@@ -88,11 +88,11 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
   for (const std::vector<float>& branch : ml.extraLeaderPaths)
     walkPath(branch);
   const CadAnnotation& a = ml.label;
-  if (CadAnnotationTilted(a)) {
-    // The label's frame as it shows in plan (issue #1700): inside it, or near its outline when it
-    // stands edge-on there.
+  {
+    // The label's frame as it shows in plan, turned by its angle and in its own plane when tilted
+    // (issue #1700): inside it, or near its outline (below), as when it stands edge-on.
     ray3d::Vec3 q[4];
-    CadAnnotationFrameCornersLocal(a, q);
+    CadMultileaderLabelCorners(ml, q);
     double sign = 0.0;
     bool inside = true;
     for (int i = 0; i < 4; ++i) {
@@ -110,10 +110,6 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
       *distSq = 0.0;
       return true;
     }
-  } else if (x >= a.boxMinX - tolWorld && x <= a.boxMaxX + tolWorld && y >= a.boxMinY - tolWorld &&
-             y <= a.boxMaxY + tolWorld) {
-    *distSq = 0.0;
-    return true;
   }
   if (best <= tol2) {
     *distSq = best;

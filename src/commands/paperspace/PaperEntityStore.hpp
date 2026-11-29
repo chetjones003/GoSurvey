@@ -208,10 +208,11 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, float bx0, float by0,
     path(ml.pathXyz);
     for (const std::vector<float>& branch : ml.extraLeaderPaths)
       path(branch);
-    const CadAnnotation& a = ml.label;
-    if (a.boxMinX <= bx1 && a.boxMaxX >= bx0 && a.boxMinY <= by1 && a.boxMaxY >= by0)
+    float lx0 = 0.f, ly0 = 0.f, lx1 = 0.f, ly1 = 0.f;  // the label's frame, turned by its angle
+    CadMultileaderLabelPlanBox(ml, &lx0, &ly0, &lx1, &ly1);
+    if (lx0 <= bx1 && lx1 >= bx0 && ly0 <= by1 && ly1 >= by0)
       touch = true;
-    if (!(a.boxMinX >= bx0 && a.boxMaxX <= bx1 && a.boxMinY >= by0 && a.boxMaxY <= by1))
+    if (!(lx0 >= bx0 && lx1 <= bx1 && ly0 >= by0 && ly1 <= by1))
       allIn = false;
     if (windowMode ? allIn : touch)
       out.push_back({T::Leader, mi});
