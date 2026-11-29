@@ -252,5 +252,12 @@ above.
   - Mirrored text follows MIRRTEXT 0 (re-justified, readable).
   - A scaled paper dimension re-measures.
   - A copy's attributes land at its own index on a sheet whose attribute vectors are short.
-- **Left for a follow-up:** paper picking, window selection and erase still keep their own per-kind
-  code. They can reach the same operations through this adapter.
+- **Paper picking and box selection use them too** (`paperspace/PaperEntityStore.hpp`). One scratch
+  store per call holds the sheet's objects, and `EntityHitDistSq` and `EntitySelectShapeOf` answer
+  for each. Inserts (block content) and text (its sheet box) keep their own tests, and so does a
+  multileader's box selection. This fixes three things:
+  - a paper arc is picked on its sweep, not anywhere on its circle;
+  - a rotated paper ellipse is picked on its rim;
+  - a window must enclose a polyline's bulges, and a spline is selected by its curve, not its control
+    points' box.
+- **Paper ERASE keeps its own code**: it is index bookkeeping on the sheet's arrays, not geometry.
