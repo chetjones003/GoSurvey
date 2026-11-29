@@ -375,5 +375,9 @@ above.
   bounds. Pasting onto a sheet, or BLOCK, lays it flat (BLOCK says so in the log); a block's content
   and a sheet read from a file keep the plan reading. CONVERT refuses a drawing with tilted text: it
   moves plan coordinates. A survey point's label stays in plan with its point.
+- **A TEXT's insertion is AutoCAD's group 10, its baseline**, in model space and in blocks, in its
+  plane when tilted. A sheet TEXT keeps its top-left, one height up its own Y axis
+  (`CadPaperTextBaselineShift`); DXF and DWG move it to and from the baseline on sheets only. (DXF
+  had shifted every TEXT, DWG none; both now agree with AutoCAD 2025's DXFOUT.)
 - **Not yet:** frame grips on a tilted MTEXT; tilted text inside a block definition or a block insert
   read from a file keeps the plan reading; dimensions, tables and multileaders in a tilted plane.

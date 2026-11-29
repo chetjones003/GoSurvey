@@ -7051,6 +7051,18 @@ TEST_CASE("Picking finds a tilted text where it stands, also edge-on in plan (is
   up.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
   CHECK(PickCadAnnotationAt(0.001f, 12.5f, up, 1.f, 1000.f) == 0);
   CHECK(PickCadAnnotationAt(0.5f, 12.5f, up, 1.f, 1000.f) == -1);
+
+  // A camera ray grazing its face at 2 degrees still meets it inside, and one along the plane
+  // itself picks it by its outline.
+  const double g = 2.0 * 3.14159265358979323846 / 180.0;
+  const ray3d::Vec3 inside{0.0, 12.5, -16.5};  // in the plane x = 0, within the text
+  const ray3d::Vec3 graze{std::sin(g), -std::cos(g), 0.0};
+  const ray3d::Ray grazing{ray3d::Sub(inside, ray3d::Scale(graze, 20.0)), graze};
+  CHECK(PickCadAnnotationAt(0.f, 0.f, up, 1.f, 1000.f, &grazing) == 0);
+  const ray3d::Ray along{{0.0, 30.0, -16.5}, {0.0, -1.0, 0.0}};
+  CHECK(PickCadAnnotationAt(0.f, 0.f, up, 1.f, 1000.f, &along) == 0);
+  const ray3d::Ray beside{{0.5, 30.0, -16.5}, {0.0, -1.0, 0.0}};
+  CHECK(PickCadAnnotationAt(0.f, 0.f, up, 1.f, 1000.f, &beside) == -1);
 }
 
 TEST_CASE("Rebasing the document origin moves a tilted text with the drawing (issue #1700)", "[issue1700]") {
@@ -7075,6 +7087,99 @@ TEST_CASE("A survey point's label stays in plan with its point (issue #1700)", "
   const auto tilt = GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, 0.5);
   CHECK_FALSE(GoSurvey::Document::SupportsAnnotationTransform(label, tilt));
   CHECK(GoSurvey::Document::SupportsAnnotationTransform(label, GoSurvey::Document::SimilarityTransform::RotationZ(0, 0, 0.5)));
+}
+
+TEST_CASE("TEXT reads and writes AutoCAD's baseline insertion in DXF and DWG alike (issue #1700)",
+          "[dxf][dwg][issue1700]") {
+  // AutoCAD 2025 DXFOUT of `TEXT 10,20 2 0 AB`, and of `TEXT 16,12 1 0 CD` under `UCS X 30`.
+  ScratchDir dir("dxf-text-baseline");
+  const auto src = (dir.path / "acad.dxf").string();
+  {
+    std::ofstream out(src, std::ios::binary);
+    out << "  0\nSECTION\n  2\nENTITIES\n"
+           "  0\nTEXT\n  5\n8BFF\n100\nAcDbEntity\n  8\n0\n100\nAcDbText\n 10\n10.0\n 20\n20.0\n 30\n0.0\n 40\n2.0\n"
+           "  1\nAB\n100\nAcDbText\n"
+           "  0\nTEXT\n  5\n8C00\n100\nAcDbEntity\n  8\n0\n100\nAcDbText\n 10\n16.0\n 20\n12.0\n 30\n0.0\n 40\n1.0\n"
+           "  1\nCD\n210\n0.0\n220\n-0.5\n230\n0.8660254037844387\n100\nAcDbText\n"
+           "  0\nENDSEC\n  0\nEOF\n";
+  }
+  std::vector<std::string> log;
+  AppCommandState acad;
+  acad.drawing.modelUnitsPerPlottedInch = 1.f;
+  REQUIRE(ImportDxfFile(acad, src.c_str(), log));
+  REQUIRE(acad.drawing.cadAnnotations.size() == 2);
+  // A model TEXT's insertion is its baseline, where AutoCAD's group 10 is.
+  const CadAnnotation& flat = acad.drawing.cadAnnotations[0];
+  CHECK(flat.insX == Catch::Approx(10.f));
+  CHECK(flat.insY == Catch::Approx(20.f));
+  const CadAnnotation& tilted = acad.drawing.cadAnnotations[1];
+  REQUIRE(CadAnnotationTilted(tilted));
+  CHECK(tilted.insX == Catch::Approx(16.f).margin(1e-4));
+  CHECK(tilted.insY == Catch::Approx(12.f).margin(1e-4));
+
+  // Written back, to DXF and to DWG, and read again: each lands where AutoCAD put it.
+  for (const bool dxf : {true, false}) {
+    INFO((dxf ? "DXF" : "DWG"));
+    const auto p = (dir.path / (dxf ? "back.dxf" : "back.dwg")).string();
+    REQUIRE((dxf ? ExportDxfFile(acad, p.c_str(), log) : ExportDwgFile(acad, p.c_str(), log)));
+    if (!dxf)
+      StripGosurveyDwgTrailer(p);
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE((dxf ? ImportDxfFile(in, p.c_str(), log) : ImportDwgFile(in, p.c_str(), log)));
+    REQUIRE(in.drawing.cadAnnotations.size() == 2);
+    CHECK(in.drawing.cadAnnotations[0].insY == Catch::Approx(20.f).margin(1e-4));
+    CHECK(in.drawing.cadAnnotations[1].insY == Catch::Approx(12.f).margin(1e-4));
+  }
+}
+
+TEST_CASE("A sheet TEXT keeps its top-left and writes its baseline in DXF and DWG (issue #1700)",
+          "[dxf][dwg][paper][issue1700]") {
+  // A sheet TEXT's insertion is its top-left; the file's group 10 is one height down its own Y axis.
+  for (const bool dxf : {true, false}) {
+    INFO((dxf ? "DXF" : "DWG"));
+    ScratchDir dir(dxf ? "dxf-sheet-text" : "dwg-sheet-text");
+    const auto p = (dir.path / (dxf ? "s.dxf" : "s.dwg")).string();
+    AppCommandState st;
+    st.drawing.modelUnitsPerPlottedInch = 1.f;
+    PaperLayout L;
+    L.name = "Sheet";
+    for (const float rot : {0.f, static_cast<float>(3.14159265358979323846 / 2.0)}) {
+      CadAnnotation t;
+      t.kind = CadAnnotation::Kind::Text;
+      t.text = "AB";
+      t.plottedHeightInches = 0.25f;
+      t.insX = 5.f;
+      t.insY = 8.f;
+      t.rotationRad = rot;
+      L.paperTexts.push_back(t);
+      L.paperTextAttrs.push_back(EntityAttributes{});
+    }
+    st.drawing.paperLayouts.push_back(L);
+    std::vector<std::string> log;
+    REQUIRE((dxf ? ExportDxfFile(st, p.c_str(), log) : ExportDwgFile(st, p.c_str(), log)));
+    if (dxf) {
+      std::ifstream f(p, std::ios::binary);
+      const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      CHECK(text.find("\n7.75") != std::string::npos);   // upright: the baseline is 0.25 lower
+      CHECK(text.find("\n5.25") != std::string::npos);   // turned 90 degrees: 0.25 to its right
+    } else {
+      StripGosurveyDwgTrailer(p);
+    }
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE((dxf ? ImportDxfFile(in, p.c_str(), log) : ImportDwgFile(in, p.c_str(), log)));
+    const PaperLayout* back = nullptr;
+    for (const PaperLayout& l : in.drawing.paperLayouts)
+      if (l.name == "Sheet")
+        back = &l;
+    REQUIRE(back != nullptr);
+    REQUIRE(back->paperTexts.size() == 2);
+    for (const CadAnnotation& t : back->paperTexts) {
+      CHECK(t.insX == Catch::Approx(5.f).margin(1e-3));
+      CHECK(t.insY == Catch::Approx(8.f).margin(1e-3));
+    }
+  }
 }
 
 TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #1700)", "[paste][convert][issue1700]") {

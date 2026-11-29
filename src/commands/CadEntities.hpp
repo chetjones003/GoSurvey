@@ -719,6 +719,17 @@ inline void CadTextAnnotationQuad(const CadAnnotation& a, float heightUnits, flo
   }
 }
 
+/// A model or block TEXT keeps AutoCAD's insertion, its baseline (DWG/DXF group 10). A sheet TEXT
+/// keeps its top-left (see \ref CadTextAnnotationQuad), one height \p h up its own Y axis from the
+/// baseline. \p toTop true moves a sheet TEXT read as a baseline to its top-left; false moves back.
+inline void CadPaperTextBaselineShift(CadAnnotation& a, float h, bool toTop) {
+  if (a.kind != CadAnnotation::Kind::Text)
+    return;
+  const float d = toTop ? h : -h;
+  a.insX -= d * std::sin(a.rotationRad);
+  a.insY += d * std::cos(a.rotationRad);
+}
+
 /// MTEXT frame (issue #1667). An MTEXT is its insertion point — the attachment point named by
 /// \c mtextAttach (DXF 71) — plus \c rotationRad and a frame width/height measured along the text's own
 /// axes. The stored box is DERIVED from those, not a world AABB: (boxMinX, boxMaxY) is the frame's
