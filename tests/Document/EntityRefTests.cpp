@@ -93,8 +93,19 @@ TEST_CASE("Capabilities declare refusal reasons for every unsupported op", "[doc
       CHECK(doc::CheckOpSupport(k, op).supported);
   }
 
-  // Surface and PointCloud are erasable only and state their refusal reason.
-  for (EntityKind k : {EntityKind::Surface, EntityKind::PointCloud}) {
+  // A point cloud takes what AutoCAD 2025 applies to one (issue #1700): MOVE, COPY, ROTATE,
+  // ROTATE3D, SCALE and ARRAY move its placement; MIRROR and STRETCH leave it, with a stated reason.
+  for (doc::EntityOp op : {doc::EntityOp::Move, doc::EntityOp::Copy, doc::EntityOp::RotatePlan,
+                           doc::EntityOp::Rotate3d, doc::EntityOp::Scale, doc::EntityOp::Array, doc::EntityOp::Erase})
+    CHECK(doc::CheckOpSupport(EntityKind::PointCloud, op).supported);
+  for (doc::EntityOp op : {doc::EntityOp::Mirror, doc::EntityOp::Stretch}) {
+    const doc::OpSupport s = doc::CheckOpSupport(EntityKind::PointCloud, op);
+    CHECK_FALSE(s.supported);
+    CHECK_FALSE(s.refusalReason.empty());
+  }
+
+  // A surface is erasable only and states its refusal reason.
+  for (EntityKind k : {EntityKind::Surface}) {
     CHECK(doc::CheckOpSupport(k, doc::EntityOp::Erase).supported);
     for (doc::EntityOp op : {doc::EntityOp::Move, doc::EntityOp::Copy, doc::EntityOp::RotatePlan,
                              doc::EntityOp::Rotate3d, doc::EntityOp::Scale, doc::EntityOp::Mirror,

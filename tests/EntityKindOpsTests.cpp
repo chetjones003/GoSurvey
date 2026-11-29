@@ -1248,14 +1248,15 @@ std::vector<KindRow> BuildTable() {
           p.pts.push_back({v[k], v[k + 1], v[k + 2]});
         return p;
       },
-      // Refused with a stated reason rather than skipped (REQ-201). Transforming a cloud needs a placement
-      // in the PointCloud system, a known gap against AutoCAD.
-      Refused(),
-      Refused(),
-      Refused(),
-      Refused(),
-      Refused(),
-      Refused(),
+      // AutoCAD 2025 (tools/autocad-transform-oracle/, issue #1700): MOVE, ROTATE, ROTATE3D and SCALE
+      // move the cloud's placement, so its points follow; MIRROR and STRETCH leave it where it is,
+      // which GoSurvey states in the log (REQ-201).
+      Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
       Refused(),
       Refused(),
       Outcome::Erased,

@@ -217,6 +217,57 @@ void TransformSelectedFeatureLines(AppCommandState& st, const doc::SimilarityTra
   });
 }
 
+// --- Point clouds (PointCloud owns the cache; the drawing holds a placement) ----------------------
+
+/// AutoCAD 2025 (tools/autocad-transform-oracle/, issue #1700): MOVE, ROTATE, ROTATE3D and SCALE
+/// change only the attachment's placement (POINTCLOUDEX groups 12, 210/211/212): the origin maps,
+/// and the axes turn and scale with the transform. ROTATE 30 about 0,0 takes origin (16,12,0) to
+/// (7.856,18.392,0) and the X axis to (0.866,0.5,0); SCALE 2 doubles each axis. The bounded preview
+/// sample maps with it, so selection and extents need nothing else. The cache is never rewritten.
+std::shared_ptr<const CadPointCloud> TransformedPointCloud(const CadPointCloud& pc, const doc::SimilarityTransform& xf) {
+  auto out = std::make_shared<CadPointCloud>(pc);
+  pointcloud::Placement& p = out->placement;
+  const ray3d::Vec3 o2 = xf.applyPoint({p.origin[0], p.origin[1], p.origin[2]});
+  // The axes are vectors: the transform's linear part alone, never a difference of two mapped
+  // points, which would lose the axes' precision to the translation at state-plane coordinates.
+  double* axes[3] = {p.xAxis, p.yAxis, p.zAxis};
+  for (double* a : axes) {
+    const ray3d::Vec3 v = xf.applyVector({a[0], a[1], a[2]});
+    a[0] = v.x;
+    a[1] = v.y;
+    a[2] = v.z;
+  }
+  p.origin[0] = o2.x;
+  p.origin[1] = o2.y;
+  p.origin[2] = o2.z;
+  for (size_t i = 0; i + 2 < out->pointsXyz.size(); i += 3) {
+    const ray3d::Vec3 q = xf.applyPoint({out->pointsXyz[i], out->pointsXyz[i + 1], out->pointsXyz[i + 2]});
+    out->pointsXyz[i] = q.x;
+    out->pointsXyz[i + 1] = q.y;
+    out->pointsXyz[i + 2] = q.z;
+  }
+  return out;
+}
+
+void TransformSelectedPointClouds(AppCommandState& st, const doc::SimilarityTransform& xf, bool duplicate) {
+  for (int i : UniqueSelectedIndices(st, SelectedEntity::Type::PointCloud, st.drawing.cadPointClouds.size())) {
+    const std::shared_ptr<const CadPointCloud>& src = st.drawing.cadPointClouds[static_cast<size_t>(i)];
+    if (!src)
+      continue;
+    std::shared_ptr<const CadPointCloud> moved = TransformedPointCloud(*src, xf);
+    if (!duplicate) {
+      st.drawing.cadPointClouds[static_cast<size_t>(i)] = std::move(moved);
+      continue;
+    }
+    const EntityAttributes at = static_cast<size_t>(i) < st.drawing.cadPointCloudAttrs.size()
+                                    ? st.drawing.cadPointCloudAttrs[static_cast<size_t>(i)]
+                                    : EntityAttributes{};
+    st.drawing.cadPointClouds.push_back(std::move(moved));
+    st.drawing.cadPointCloudAttrs.resize(st.drawing.cadPointClouds.size() - 1);
+    st.drawing.cadPointCloudAttrs.push_back(DuplicatedEntityAttrs(at));
+  }
+}
+
 // --- Alignments (Survey) --------------------------------------------------------------------------
 
 /// A plan transform (\p xf keeps world +Z) applied to one alignment: the plan transform about the
@@ -404,6 +455,7 @@ void TransformSelection(AppCommandState& st, const doc::SimilarityTransform& xf,
   // Kinds other systems own.
   TransformSelectedPdfUnderlays(st, xf, duplicate);
   TransformSelectedFeatureLines(st, xf, duplicate);
+  TransformSelectedPointClouds(st, xf, duplicate);
   TransformSelectedAlignmentsBy(st, xf, duplicate);
   if (!duplicate && !st.selectedSurveyPointIndices.empty()) {
     if (xf.isPlanarZ())

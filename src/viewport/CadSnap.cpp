@@ -1173,12 +1173,40 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       bool searchedRealDensity = false;
       if (pc->hasOutOfCoreCache()) {
         std::vector<std::int32_t> leaves;
-        if (acc.ray) {
-          const std::vector<pointcloud::CylinderLodLeaf> cl = pointcloud::SelectLodLeavesInCylinder(
-              pc->octree, acc.ray->origin.x, acc.ray->origin.y, acc.ray->origin.z, acc.ray->dir.x,
-              acc.ray->dir.y, acc.ray->dir.z, static_cast<double>(tolWorld), kMaxSnapProbeLeaves);
-          for (const pointcloud::CylinderLodLeaf& l : cl)
-            leaves.push_back(l.leafNodeIndex);
+        bool placementUnusable = false;
+        const pointcloud::Placement& place = pc->placement;
+        if (acc.ray || !place.isIdentity()) {
+          // The octree is in cache coordinates (issue #1700): the probe line goes into them through
+          // the cloud's placement. A placed cloud seen in plan is probed down the vertical line
+          // through the cursor, so the leaves nearest a viewer looking down come first.
+          double o[3] = {wx, wy, 0.0}, d[3] = {0.0, 0.0, -1.0};
+          if (acc.ray) {
+            o[0] = acc.ray->origin.x; o[1] = acc.ray->origin.y; o[2] = acc.ray->origin.z;
+            d[0] = acc.ray->dir.x; d[1] = acc.ray->dir.y; d[2] = acc.ray->dir.z;
+          }
+          double radius = static_cast<double>(tolWorld);
+          bool ok = true;
+          if (!place.isIdentity()) {
+            double co[3], cd[3];
+            const double sc = place.scale();
+            ok = place.toCache(o[0], o[1], o[2], co) && place.directionToCache(d[0], d[1], d[2], cd) && sc > 0.0;
+            if (ok) {
+              const double dl = std::sqrt(cd[0] * cd[0] + cd[1] * cd[1] + cd[2] * cd[2]);
+              for (int k = 0; k < 3; ++k) {
+                o[k] = co[k];
+                d[k] = dl > 0.0 ? cd[k] / dl : cd[k];
+              }
+              radius /= sc;
+            }
+          }
+          if (ok) {
+            const std::vector<pointcloud::CylinderLodLeaf> cl = pointcloud::SelectLodLeavesInCylinder(
+                pc->octree, o[0], o[1], o[2], d[0], d[1], d[2], radius, kMaxSnapProbeLeaves);
+            for (const pointcloud::CylinderLodLeaf& l : cl)
+              leaves.push_back(l.leafNodeIndex);
+          } else {
+            placementUnusable = true;  // search the placed preview below instead
+          }
         } else {
           // Plan view has no ray (REQ-058 parity) — cull by XY footprint alone, at any Z, which is
           // the only tolerance a plan cursor can express.
@@ -1194,7 +1222,9 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
               break;
           }
         }
-        if (leaves.empty()) {
+        if (placementUnusable) {
+          // leave searchedRealDensity false: the preview is searched
+        } else if (leaves.empty()) {
           searchedRealDensity = true;  // definitive: no candidate leaf near the cursor at all
         } else {
           const pointcloudcache::OpenCache* cache =
@@ -1210,6 +1240,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
               leafIntensity.clear();
               if (!pointcloudcache::ReadLeafPoints(*cache, leaf, leafXyz, leafColors, leafIntensity))
                 continue;
+              place.mapToDrawing(leafXyz);  // cache coordinates to the drawing (issue #1700)
               for (size_t i = 0; i + 2 < leafXyz.size(); i += 3) {
                 double d2;
                 if (acc.ray) {

@@ -7,6 +7,7 @@
 // only as "some scan points are invisible," which is exactly the class of silent-wrong-result
 // REQ-201 exists to prevent.
 
+#include "GoSurvey/PointCloud/Placement.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
@@ -209,4 +210,55 @@ TEST_CASE("SelectLodLeavesInCylinder: depth along the view axis is unbounded, la
   const auto none =
       pointcloud::SelectLodLeavesInCylinder(tree, 1000.0, 1000.0, 1000.0, 1.0, 0.0, 0.0, 1.0, 100);
   CHECK(none.empty());
+}
+
+TEST_CASE("A point cloud placement maps cache coordinates to the drawing and back (issue #1700)",
+          "[pointcloud][placement]") {
+  pointcloud::Placement p;
+  CHECK(p.isIdentity());
+  std::vector<double> pts = {1.0, 2.0, 3.0};
+  p.mapToDrawing(pts);
+  CHECK(pts == std::vector<double>{1.0, 2.0, 3.0});  // the identity leaves points bit for bit
+
+  // ROTATE3D Y 90 then SCALE 2: origin (0,24,-32), axes (0,0,-2), (0,2,0), (2,0,0).
+  p.origin[0] = 0.0; p.origin[1] = 24.0; p.origin[2] = -32.0;
+  p.xAxis[0] = 0.0; p.xAxis[1] = 0.0; p.xAxis[2] = -2.0;
+  p.yAxis[0] = 0.0; p.yAxis[1] = 2.0; p.yAxis[2] = 0.0;
+  p.zAxis[0] = 2.0; p.zAxis[1] = 0.0; p.zAxis[2] = 0.0;
+  CHECK_FALSE(p.isIdentity());
+  CHECK(p.scale() == Catch::Approx(2.0));
+  double w[3], back[3];
+  p.toDrawing(4.0, 3.0, 2.0, w);
+  CHECK(w[0] == Catch::Approx(4.0));
+  CHECK(w[1] == Catch::Approx(30.0));
+  CHECK(w[2] == Catch::Approx(-40.0));
+  REQUIRE(p.toCache(w[0], w[1], w[2], back));
+  CHECK(back[0] == Catch::Approx(4.0));
+  CHECK(back[1] == Catch::Approx(3.0));
+  CHECK(back[2] == Catch::Approx(2.0));
+  double d[3];
+  REQUIRE(p.directionToCache(0.0, 0.0, -2.0, d));  // a drawing step along the X axis
+  CHECK(d[0] == Catch::Approx(1.0));
+  CHECK(d[1] == Catch::Approx(0.0).margin(1e-12));
+  CHECK(d[2] == Catch::Approx(0.0).margin(1e-12));
+
+  CHECK(p.isSimilarity());
+  double zLo = 0.0, zHi = 0.0;
+  p.boxZRangeInDrawing(0.0, 0.0, 0.0, 4.0, 3.0, 2.0, &zLo, &zHi);  // X runs down: Z spans -40..-32
+  CHECK(zLo == Catch::Approx(-40.0));
+  CHECK(zHi == Catch::Approx(-32.0));
+
+  pointcloud::Placement degenerate;
+  degenerate.xAxis[0] = 0.0;
+  CHECK_FALSE(degenerate.toCache(1.0, 2.0, 3.0, back));
+  CHECK_FALSE(degenerate.isSimilarity());
+  pointcloud::Placement stretched;  // unequal axis lengths: not a placement AutoCAD makes
+  stretched.yAxis[1] = 2.0;
+  CHECK_FALSE(stretched.isSimilarity());
+  pointcloud::Placement skewed;  // axes not square to each other
+  skewed.yAxis[0] = 0.5;
+  CHECK_FALSE(skewed.isSimilarity());
+  pointcloud::Placement huge;  // finite components whose squares overflow
+  huge.xAxis[0] = 1e200;
+  CHECK_FALSE(huge.isSimilarity());
 }
