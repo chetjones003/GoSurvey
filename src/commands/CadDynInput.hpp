@@ -24,9 +24,12 @@ enum class Mode : unsigned char {
   Relative,       ///< @  ΔX  ΔY  (ΔZ) — from the prompt's base point
   Polar,          ///< Distance < Angle — from the frame origin
   RelativePolar,  ///< @  Distance < Angle — from the prompt's base point
+  Dimensions,     ///< Length  Width — the sides of a rectangle from the prompt's base point (RECT)
 };
 
-[[nodiscard]] inline bool IsRelative(Mode m) { return m == Mode::Relative || m == Mode::RelativePolar; }
+[[nodiscard]] inline bool IsRelative(Mode m) {
+  return m == Mode::Relative || m == Mode::RelativePolar || m == Mode::Dimensions;
+}
 [[nodiscard]] inline bool IsPolar(Mode m) { return m == Mode::Polar || m == Mode::RelativePolar; }
 
 struct Field {
@@ -70,18 +73,20 @@ struct Group {
 
 void Reset(Group& g, Mode initial, bool showZ);
 
-/// 2 in the polar modes; 2 or 3 in the cartesian ones, as `showZ` says.
+/// 2 in the polar and Length / Width modes; 2 or 3 in the cartesian ones, as `showZ` says.
 [[nodiscard]] int FieldCount(const Group& g);
 
-/// The label a field carries in the current mode: X / Y / Z, ΔX / ΔY / ΔZ (UTF-8), Distance / Angle.
+/// The label a field carries in the current mode: X / Y / Z, ΔX / ΔY / ΔZ (UTF-8), Distance / Angle,
+/// Length / Width.
 [[nodiscard]] std::string Label(const Group& g, int slot);
 
-/// Labels of every field shown, space-separated, with `@` in front in a relative mode and `<`
+/// Labels of every field shown, space-separated, with `@` in front of the relative coordinate and
+/// polar forms and `<`
 /// between the polar pair — what the transcript `EXPECT DYNLABELS` compares.
 [[nodiscard]] std::string LabelLine(const Group& g);
 
 /// The user's text for \p slot after an edit. A leading `@` switches to the relative form, a `<`
-/// to Distance < Angle, and a `,` moves on to the next field (or, in the Distance box, to X / Y —
+/// to Distance < Angle, and a `,` moves on to the next field (or, in the Distance or Length box, to X / Y —
 /// D-2026-09-28-j); the mode character is consumed, never left inside a number. Anything else
 /// locks the field to the text; an emptied field goes back to tracking the cursor.
 void EditText(Group& g, int slot, const std::string& text);
@@ -96,11 +101,19 @@ void TypeText(Group& g, const std::string& text);
 bool BackspaceAtEmpty(Group& g, int slot);
 
 /// Live cursor readings for the current mode, in field order: x, y, z (absolute, in the frame a
-/// typed point is read in); dx, dy, dz (relative, along that frame's axes); distance and the
+/// typed point is read in); dx, dy, dz (relative and Length / Width, SIGNED, along that frame's axes); distance and the
 /// internal math angle in degrees (polar). \p haveBase false leaves the relative readings at 0.
 struct Live {
   double v[3] = {0.0, 0.0, 0.0};
 };
+
+/// What an untouched field shows for \p live: a length or width is a size, so its sign is dropped.
+[[nodiscard]] double ShownValue(const Group& g, const Live& live, int slot);
+
+/// Length / Width mode: the signed offset from the base corner. A typed size goes to the side of the
+/// base the cursor is on; a typed sign fixes the side along that axis whatever the cursor does. False
+/// outside the mode and for a box that does not hold a number.
+[[nodiscard]] bool DimensionsDelta(const Group& g, const Live& live, double* dx, double* dy);
 
 /// The text the group submits: `x,y[,z]`, `@dx,dy[,dz]`, or a polar pair resolved to one of those
 /// (the command line has no polar grammar). Empty when nothing is typed — Enter then answers the
@@ -119,7 +132,7 @@ struct CadDynInputPrompt {
   bool ucsPolar = false;
   ray3d::Vec3 ucsPolarBase{};
   /// The layout the prompt opens in: Distance < Angle after an anchor (LINE's second point and
-  /// on), X / Y otherwise.
+  /// on), Length / Width at RECT's opposite corner, X / Y otherwise.
   dyninput::Mode initialMode = dyninput::Mode::Absolute;
   /// The point a relative entry is measured from, in TRUE world coordinates, when the command has
   /// one (a first point has none, and its command refuses `@`).
@@ -147,3 +160,9 @@ struct CadDynInputPrompt {
 /// The live readings for \p mode with the cursor at TRUE-world (\p wx, \p wy, \p wz).
 [[nodiscard]] dyninput::Live CadDynInputLive(const AppCommandState& cmd, const CadDynInputPrompt& prompt,
                                              dyninput::Mode mode, double wx, double wy, double wz);
+
+/// Where a typed Length / Width puts the opposite corner, in TRUE world coordinates, so the preview can
+/// draw the size the boxes show. False when no size is typed — the cursor itself is then the corner.
+[[nodiscard]] bool CadDynInputTypedCorner(const AppCommandState& cmd, const CadDynInputPrompt& prompt,
+                                          const dyninput::Group& g, const dyninput::Live& live,
+                                          ray3d::Vec3* world);
