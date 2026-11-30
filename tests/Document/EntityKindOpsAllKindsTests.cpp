@@ -741,6 +741,241 @@ TEST_CASE("Dimensions follow AutoCAD under ROTATE, SCALE and MIRROR", "[document
   }
 }
 
+TEST_CASE("A mirrored TABLE turns end for end or runs its rows up, as AutoCAD 2025 does (issue #1700)",
+          "[document][entitykindops][issue1700]") {
+  // -TABLE 16,12 (5 wide), ROTATE about its insertion, MIRROR across a line through the origin: the new
+  // insertion and row direction, and whether the rows run up (flow direction 70 = 1), measured in
+  // accoreconsole and confirmed by exploding each table.
+  struct Row {
+    double rot, line, insX, insY, dirX, dirY;
+    bool up;
+  };
+  const Row rows[] = {
+      {0, 0, 16, -12, 1, 0, true},
+      {0, 30, 18.392, 7.856, 0.5, 0.866, true},
+      {0, 60, -0.108, 24.187, 0.5, -0.866, false},
+      {0, 90, -21, 12, 1, 0, false},
+      {30, 0, 16, -12, 0.866, -0.5, true},
+      {30, 30, 18.392, 7.856, 0.866, 0.5, true},
+      {30, 60, 2.392, 19.856, 0, 1, true},
+      {30, 90, -20.33, 14.5, 0.866, -0.5, false},
+      {100, 0, 15.132, -16.924, 0.174, 0.985, false},
+      {100, 30, 22.223, 4.642, -0.766, 0.643, false},
+      {100, 60, 2.392, 19.856, 0.94, 0.342, true},
+      {100, 90, -16, 12, 0.174, 0.985, true},
+      {200, 0, 16, -12, -0.94, 0.342, true},
+      {200, 30, 18.392, 7.856, -0.766, -0.643, true},
+      {200, 60, 2.392, 19.856, 0.174, -0.985, true},
+      {200, 90, -11.302, 10.29, -0.94, 0.342, false},
+      {300, 0, 18.5, -7.67, -0.5, -0.866, false},
+      {300, 30, 15.892, 12.187, 0.5, -0.866, false},
+      {300, 60, -2.608, 19.856, 1, 0, false},
+      {300, 90, -16, 12, -0.5, -0.866, true},
+      {0, 44.9, 12.056, 15.958, 0.003, 1, true},
+      {0, 45.1, 11.927, 21.042, 0.003, -1, false}};
+  for (const Row& r : rows) {
+    INFO("rot " << r.rot << " line " << r.line);
+    CadDrawingEntityStore store;
+    CadTable t;
+    t.insX = 16.f;
+    t.insY = 12.f;
+    t.width = 5.f;
+    t.height = 2.f;
+    t.rotationRad = static_cast<float>(r.rot * kDeg);
+    store.cadTables.push_back(t);
+    store.cadTableAttrs.push_back(EntityAttributes{});
+    const doc::SimilarityTransform mirror = doc::SimilarityTransform::ReflectionAcrossLineXY(
+        0.0, 0.0, std::cos(r.line * kDeg), std::sin(r.line * kDeg));
+    REQUIRE(doc::TransformEntity(store, {EntityKind::Table, 0}, mirror));
+    const CadTable& m = store.cadTables[0];
+    CheckVecNear({m.insX, m.insY, 0.0}, {r.insX, r.insY, 0.0}, 2e-3);
+    CHECK(std::cos(m.rotationRad) == Catch::Approx(r.dirX).margin(2e-3));
+    CHECK(std::sin(m.rotationRad) == Catch::Approx(r.dirY).margin(2e-3));
+    CHECK(m.localYFlipped == r.up);
+    // Either way the table covers the mirror image of its old outline, and the same mirror undoes it.
+    const doc::EntityBounds3d got = doc::EntityBounds(store, {EntityKind::Table, 0}, {});
+    doc::EntityBounds3d want;
+    const float lx[4] = {0.f, 5.f, 5.f, 0.f}, ly[4] = {0.f, 0.f, 2.f, 2.f};
+    for (int k = 0; k < 4; ++k)
+      want.expand(mirror.applyPoint(CadTableLocalToPoint3(t, lx[k], ly[k])));
+    CheckVecNear(got.min, want.min, 1e-3);
+    CheckVecNear(got.max, want.max, 1e-3);
+    REQUIRE(doc::TransformEntity(store, {EntityKind::Table, 0}, mirror));
+    CheckVecNear({store.cadTables[0].insX, store.cadTables[0].insY, 0.0}, {16.0, 12.0, 0.0}, 1e-3);
+    CheckAngleNear(store.cadTables[0].rotationRad, r.rot * kDeg, 1e-4);
+    CHECK_FALSE(store.cadTables[0].localYFlipped);
+  }
+  // The text edge of a cell is its upper edge on the page, whichever way the rows run.
+  CadTable up;
+  up.localYFlipped = true;
+  CHECK(CadTableCellTextTop(up, {0.f, 1.f, 2.f, 3.f}) == 3.f);
+  CHECK(CadTableCellTextBottom(up, {0.f, 1.f, 2.f, 3.f}) == 1.f);
+}
+
+TEST_CASE("A tilted TABLE under MIRROR3D turns by its rows' direction in the drawing, as AutoCAD 2025 does (issue #1700)",
+          "[document][entitykindops][issue1700]") {
+  // -TABLE 16,12 made in a UCS turned about X or Y, ROTATE about its insertion, MIRROR3D: whether the rows
+  // run up (93 = 4, 70 = 1), and their direction (group 11, world). Where the mirror changes the plane the
+  // console misplaces the table (as ROTATE3D does); the placement here is the mirror's.
+  struct Row {
+    double ucsX, ucsY, rot;
+    ray3d::Vec3 mirrorNormal, at, dir;
+    bool up;
+  };
+  const Row rows[] = {
+      {0, 0, 0, {0, 0, 1}, {0, 0, 5}, {1, 0, 0}, true},            // flat-XY
+      {0, 0, 30, {0, 0, 1}, {0, 0, 5}, {.866, .5, 0}, true},       // flat30-XY
+      {90, 0, 0, {0, 0, 1}, {0, 0, 5}, {1, 0, 0}, true},           // x90-XY
+      {90, 0, 0, {1, 0, 0}, {0, 0, 0}, {1, 0, 0}, false},          // x90-YZ
+      {90, 0, 0, {0, 1, 0}, {0, 0, 0}, {1, 0, 0}, true},           // x90-ZX
+      {30, 0, 0, {0, 0, 1}, {0, 0, 5}, {1, 0, 0}, true},           // x30-XY
+      {30, 0, 0, {1, 0, 0}, {0, 0, 0}, {1, 0, 0}, false},          // x30-YZ
+      {30, 0, 0, {0, 1, 0}, {0, 0, 0}, {1, 0, 0}, true},           // x30-ZX
+      {0, 30, 90, {1, 0, 0}, {0, 0, 0}, {0, 1, 0}, true},          // y30r90-YZ
+      {0, 1.2, 90, {1, 0, 0}, {0, 0, 0}, {0, 1, 0}, true},         // y1r90-YZ
+      {0, 90, 0, {0, 0, 1}, {0, 0, 5}, {0, 0, -1}, false},         // y90-XY
+      {0, 90, 0, {0, 1, 0}, {0, 0, 0}, {0, 0, -1}, true}};         // y90-ZX
+  for (const Row& r : rows) {
+    INFO("ucs x " << r.ucsX << " y " << r.ucsY << " rot " << r.rot << " normal " << r.mirrorNormal.x << "," << r.mirrorNormal.y);
+    CadDrawingEntityStore store;
+    CadTable t;
+    t.insX = 16.f;
+    t.insY = 12.f;
+    t.width = 5.f;
+    t.height = 2.f;
+    t.rotationRad = static_cast<float>(r.rot * kDeg);
+    store.cadTables.push_back(t);
+    store.cadTableAttrs.push_back(EntityAttributes{});
+    const EntityRef ref{EntityKind::Table, 0};
+    if (r.ucsX != 0)
+      REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, r.ucsX * kDeg)));
+    if (r.ucsY != 0)
+      REQUIRE(doc::TransformEntity(store, ref, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, r.ucsY * kDeg)));
+    const CadTable before = store.cadTables[0];
+    const doc::SimilarityTransform mirror = doc::SimilarityTransform::ReflectionAcrossPlane(r.at, r.mirrorNormal);
+    REQUIRE(doc::TransformEntity(store, ref, mirror));
+    const CadTable& m = store.cadTables[0];
+    CheckVecNear(ray3d::Sub(CadTableLocalToPoint3(m, 1.f, 0.f), CadTableLocalToPoint3(m, 0.f, 0.f)), r.dir, 1e-3);
+    CHECK(m.localYFlipped == r.up);
+    doc::EntityBounds3d want;
+    const float lx[4] = {0.f, 5.f, 5.f, 0.f}, ly[4] = {0.f, 0.f, 2.f, 2.f};
+    for (int k = 0; k < 4; ++k)
+      want.expand(mirror.applyPoint(CadTableLocalToPoint3(before, lx[k], ly[k])));
+    const doc::EntityBounds3d got = doc::EntityBounds(store, ref, {});
+    CheckVecNear(got.min, want.min, 1e-3);
+    CheckVecNear(got.max, want.max, 1e-3);
+  }
+}
+
+TEST_CASE("A cell's text starts at the corner of its cell its text reads from, at any angle (issue #1700)",
+          "[document][table][issue1700]") {
+  const auto at = [](const CadTable& t, int cell) {
+    float x = 0.f, y = 0.f, rot = 0.f;
+    CadTableCellPlanTextTop(t, CadTableLocalCellRect(t, cell), 0.f, &x, &y, &rot);
+    return ray3d::Vec3{x, y, rot};
+  };
+  CadTable t;
+  t.insX = 10.f;
+  t.insY = 20.f;
+  t.width = 4.f;
+  t.height = 2.f;
+  t.cols = 2;
+  t.cells = {"a", "b", "c", "d"};
+  CheckVecNear(at(t, 0), {10.0, 20.0, 0.0}, 1e-5);
+  CheckVecNear(at(t, 3), {12.0, 19.0, 0.0}, 1e-5);
+  t.localYFlipped = true;  // rows run up from y 20: the first row's text starts at its upper edge, y 21
+  CheckVecNear(at(t, 0), {10.0, 21.0, 0.0}, 1e-5);
+  CheckVecNear(at(t, 3), {12.0, 22.0, 0.0}, 1e-5);
+  t.localYFlipped = false;
+  t.rotationRad = static_cast<float>(kHalfPi);  // rows along +Y, the body toward +X: text reads from the left edge
+  CheckVecNear(at(t, 0), {10.0, 20.0, kHalfPi}, 1e-5);
+  CheckVecNear(at(t, 3), {11.0, 22.0, kHalfPi}, 1e-5);
+}
+
+TEST_CASE("Dimensions under ROTATE3D and MIRROR3D: every measured point matches AutoCAD 2025 (issue #1700)",
+          "[document][entitykindops][issue1700]") {
+  const auto run = [](const CadAnnotation& d, const doc::SimilarityTransform& xf) {
+    CadDrawingEntityStore store;
+    store.cadAnnotations.push_back(d);
+    store.cadAnnotationAttrs.push_back(EntityAttributes{});
+    REQUIRE(doc::TransformEntity(store, {EntityKind::Annotation, 0}, xf));
+    return store.cadAnnotations[0];
+  };
+  const auto at = [](const CadAnnotation& a, double x, double y) { return CadAnnotationPlaneToLocal(a, x, y); };
+  const auto mirrorZ5 = doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 5}, {0, 0, 1});
+  const auto rotX30 = doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, 30.0 * kDeg);
+  CadAnnotation ang;  // DIMANGULAR vertex 16,12, rays 20,12 and 16,16
+  ang.kind = CadAnnotation::Kind::DimAngular;
+  ang.dimAngVertexX = 16.0;
+  ang.dimAngVertexY = 12.0;
+  ang.dimExt1X = 20.0;
+  ang.dimExt1Y = 12.0;
+  ang.dimExt2X = 16.0;
+  ang.dimExt2Y = 16.0;
+  ang.dimSignedOffset = 2.8284;
+  {
+    const CadAnnotation a = run(ang, Rot3dY90());  // ang-rot3dY90
+    CheckVecNear({a.nx, a.ny, a.nz}, {1.0, 0.0, 0.0}, 1e-5);
+    CheckVecNear(at(a, a.dimExt1X, a.dimExt1Y), {0.0, 12.0, -20.0}, 1e-3);
+    CheckVecNear(at(a, a.dimExt2X, a.dimExt2Y), {0.0, 16.0, -16.0}, 1e-3);
+    CheckVecNear(at(a, a.dimAngVertexX, a.dimAngVertexY), {0.0, 12.0, -16.0}, 1e-3);
+  }
+  {
+    const CadAnnotation a = run(ang, rotX30);  // ang-rot3dX30
+    CheckVecNear({a.nx, a.ny, a.nz}, {0.0, -0.5, 0.866025}, 1e-5);
+    CheckVecNear(at(a, a.dimExt1X, a.dimExt1Y), {20.0, 10.3923, 6.0}, 1e-3);
+    CheckVecNear(at(a, a.dimExt2X, a.dimExt2Y), {16.0, 13.8564, 8.0}, 1e-3);
+    CheckVecNear(at(a, a.dimAngVertexX, a.dimAngVertexY), {16.0, 10.3923, 6.0}, 1e-3);
+  }
+  {
+    const CadAnnotation a = run(ang, mirrorZ5);  // ang-mirror3dXY5: the angle stays 1.5708
+    CheckVecNear({a.nx, a.ny, a.nz}, {0.0, 0.0, -1.0}, 1e-5);
+    CheckVecNear(at(a, a.dimExt1X, a.dimExt1Y), {20.0, 12.0, 10.0}, 1e-3);
+    CheckVecNear(at(a, a.dimExt2X, a.dimExt2Y), {16.0, 16.0, 10.0}, 1e-3);
+    CheckVecNear(at(a, a.dimAngVertexX, a.dimAngVertexY), {16.0, 12.0, 10.0}, 1e-3);
+    float a1 = 0.f, a2 = 0.f, sweep = 0.f, bx = 0.f, by = 0.f;
+    double theta = 0.0;
+    REQUIRE(CadDimAngularComputeFrame(a, &a1, &a2, &sweep, &bx, &by, &theta));
+    CHECK(theta == Catch::Approx(1.5708).margin(1e-4));
+  }
+  CadAnnotation lin;  // DIMLINEAR 16,12 20,12 at 18,14
+  lin.kind = CadAnnotation::Kind::DimLinear;
+  lin.dimExt1X = 16.0;
+  lin.dimExt1Y = 12.0;
+  lin.dimExt2X = 20.0;
+  lin.dimExt2Y = 12.0;
+  lin.dimSignedOffset = 2.0;
+  {
+    const CadAnnotation a = run(lin, mirrorZ5);  // lin-mirror3dXY5: normal (0,0,-1), group 50 = pi
+    CheckVecNear({a.nx, a.ny, a.nz}, {0.0, 0.0, -1.0}, 1e-5);
+    CheckAngleNear(a.dimLinearRotationRad, 3.14159, 1e-4);
+    CheckVecNear(at(a, a.dimExt1X, a.dimExt1Y), {16.0, 12.0, 10.0}, 1e-3);
+    CheckVecNear(at(a, a.dimExt2X, a.dimExt2Y), {20.0, 12.0, 10.0}, 1e-3);
+    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
+    double meas = 0.0;
+    REQUIRE(CadDimLinearGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
+    CHECK(meas == Catch::Approx(4.0));
+    CheckVecNear(at(a, sx2, sy2), {20.0, 14.0, 10.0}, 1e-3);  // group 10
+  }
+  CadAnnotation ali;  // DIMALIGNED 16,12 20,15 at 17,15
+  ali.kind = CadAnnotation::Kind::DimAligned;
+  ali.dimExt1X = 16.0;
+  ali.dimExt1Y = 12.0;
+  ali.dimExt2X = 20.0;
+  ali.dimExt2Y = 15.0;
+  ali.dimSignedOffset = 1.8;
+  {
+    const CadAnnotation a = run(ali, rotX30);  // ali-rot3dX30
+    CheckVecNear(at(a, a.dimExt1X, a.dimExt1Y), {16.0, 10.3923, 6.0}, 1e-3);
+    CheckVecNear(at(a, a.dimExt2X, a.dimExt2Y), {20.0, 12.9904, 7.5}, 1e-3);
+    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
+    double meas = 0.0;
+    REQUIRE(CadDimAlignedGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
+    CHECK(meas == Catch::Approx(5.0));
+    CheckVecNear(at(a, sx2, sy2), {18.92, 14.2375, 8.22}, 1e-3);  // group 10
+  }
+}
+
 TEST_CASE("TABLE follows AutoCAD: ROTATE turns it, MIRROR keeps it readable", "[document][entitykindops]") {
   CadDrawingEntityStore store;
   CadTable t;
