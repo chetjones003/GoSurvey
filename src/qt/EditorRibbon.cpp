@@ -522,7 +522,7 @@ static QToolButton* CreateRibbonStyleGallery(QWidget* panel, const QString& obje
   button->setToolButtonStyle(Qt::ToolButtonTextOnly);
   button->setArrowType(Qt::DownArrow);
   button->setAutoRaise(true);
-  button->setFixedHeight(24);
+  button->setFixedHeight(20);
   button->setFixedWidth(kRibbonStyleGalleryWidth);
   button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
   auto* menu = new QMenu(button);
@@ -652,7 +652,7 @@ static QWidget* CreateRibbonHatchSliderRow(QWidget* panel, const QString& object
                                            int sliderMaximum, int pageStep,
                                            int (*toSlider)(double), double (*fromSlider)(int),
                                            std::function<void(double)> commit) {
-  auto* row = new QWidget(panel); row->setObjectName(objectName + "Row"); row->setFixedHeight(24);
+  auto* row = new QWidget(panel); row->setObjectName(objectName + "Row"); row->setFixedHeight(20);
   auto* layout = new QHBoxLayout(row); layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(6);
   auto* caption = new QLabel(label, row);
   caption->setFixedWidth(caption->fontMetrics().horizontalAdvance(label) + 2);
@@ -661,7 +661,7 @@ static QWidget* CreateRibbonHatchSliderRow(QWidget* panel, const QString& object
   slider->setRange(0, sliderMaximum); slider->setPageStep(pageStep);
   auto* value = new QDoubleSpinBox(row); value->setObjectName(objectName); value->setAccessibleName(label);
   value->setRange(minimum, maximum); value->setDecimals(decimals); value->setSuffix(suffix);
-  value->setButtonSymbols(QAbstractSpinBox::NoButtons); value->setKeyboardTracking(false); value->setFixedSize(68, 22);
+  value->setButtonSymbols(QAbstractSpinBox::NoButtons); value->setKeyboardTracking(false); value->setFixedSize(64, 20);
   value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   layout->addWidget(caption); layout->addWidget(slider); layout->addWidget(value);
   QObject::connect(slider, &QSlider::sliderMoved, value, [value, fromSlider](int position) {
@@ -714,8 +714,8 @@ static QToolButton* CreateRibbonHatchPatternGallery(QWidget* panel, AppCommandSt
   button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
   button->setPopupMode(QToolButton::InstantPopup);
   button->setAutoRaise(true);
-  button->setIconSize(QSize(32, 32));
-  button->setFixedSize(70, 73);
+  button->setIconSize(QSize(26, 26));
+  button->setFixedSize(62, 62);
   auto* menu = new QMenu(button);
   button->setMenu(menu);
   QObject::connect(menu, &QMenu::aboutToShow, button, [button, menu, &state, pick]() {
@@ -792,11 +792,11 @@ static void SyncRibbonHatchPatternButton(QToolButton* button, const std::vector<
 
 // Expanded panels use three short rows. At smaller widths whole panels become native
 // menus containing the very same actions, so resizing never clips or loses a command.
-constexpr int kRibbonPanelHeight = 98;
-constexpr int kRibbonPageHeight = 102;
-constexpr int kRibbonHeight = 130;
-constexpr int kRibbonCompactHeaderHeight = 26;
-constexpr int kRibbonCaptionBottomSpace = 4;
+constexpr int kRibbonPanelHeight = 80;
+constexpr int kRibbonPageHeight = 83;
+constexpr int kRibbonHeight = 106;
+constexpr int kRibbonCompactHeaderHeight = 22;
+constexpr int kRibbonCaptionBottomSpace = 1;
 
 static bool PanelHasStyleGallery(QWidget* panel) {
   for (auto* button : panel->findChildren<QToolButton*>()) {
@@ -830,10 +830,10 @@ class RibbonPage final : public QWidget {
 public:
   explicit RibbonPage(QWidget* parent) : QWidget(parent) {
     setMinimumWidth(0); setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); setFixedHeight(kRibbonPageHeight);
-    m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(3, 2, 3, 1); m_Row->setSpacing(2);
+    m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(2, 1, 2, 1); m_Row->setSpacing(2);
     m_More = new QToolButton(this); m_More->setObjectName("ribbonMore"); m_More->setText("More");
     m_More->setIcon(CadCommandIcon("layers.png")); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(62, 90);
+    m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(52, 76);
     m_Overflow = new QMenu(m_More); m_More->setMenu(m_Overflow); m_More->hide();
     m_Row->addWidget(m_More); m_Row->addStretch();
   }
@@ -845,8 +845,8 @@ public:
       panel->setFixedSize(panel->minimumWidth(), kRibbonPanelHeight);
     auto* collapsed = new QToolButton(this); collapsed->setObjectName("collapsed_" + panel->objectName());
     collapsed->setText(title); collapsed->setToolTip(title); collapsed->setAutoRaise(true);
-    collapsed->setFixedSize(std::clamp(fontMetrics().horizontalAdvance(title) + 22, 66, 155), 92);
-    collapsed->setIconSize(QSize(26, 26)); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    collapsed->setFixedSize(std::clamp(fontMetrics().horizontalAdvance(title) + 16, 56, 140), 78);
+    collapsed->setIconSize(QSize(22, 22)); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     // Make the full collapsed panel button open its menu; a split button leaves the
     // tiny, style-dependent arrow as the only reliable target at minimum width.
     collapsed->setPopupMode(QToolButton::InstantPopup);
@@ -1098,7 +1098,7 @@ QString PopupComboStyleSheet() {
   return QStringLiteral("QComboBox { combobox-popup: 0; }"
       "QComboBox QAbstractItemView { background:%1; color:%2; border:1px solid %3; outline:0; padding:2px; "
       "selection-background-color:%4; selection-color:%2; }"
-      "QComboBox QAbstractItemView::item { min-height:26px; padding:2px 8px; border-radius:3px; }"
+      "QComboBox QAbstractItemView::item { min-height:20px; padding:1px 6px; border-radius:3px; }"
       "QComboBox QAbstractItemView::item:hover { background:%5; }"
       "QComboBox QAbstractItemView QScrollBar:vertical { background:transparent; width:10px; margin:2px; }"
       "QComboBox QAbstractItemView QScrollBar::handle:vertical { background:%3; border-radius:3px; min-height:24px; }"
@@ -1197,15 +1197,15 @@ void EditorWindow::BuildRibbonPages() {
   auto* header = new QWidget(ribbonColumn); header->setObjectName("ribbonTabMenuHeader"); header->setFixedHeight(kRibbonCompactHeaderHeight);
   auto* headerLayout = new QHBoxLayout(header); headerLayout->setContentsMargins(4, 0, 4, 0); headerLayout->setSpacing(0);
   auto* tabMenu = new QToolButton(header); tabMenu->setObjectName("ribbonTabMenu"); tabMenu->setText(QString::fromUtf8("☰  Tabs"));
-  tabMenu->setAccessibleName("Ribbon tabs"); tabMenu->setToolTip("Choose a ribbon tab"); tabMenu->setPopupMode(QToolButton::InstantPopup); tabMenu->setAutoRaise(false); tabMenu->setFixedHeight(24);
+  tabMenu->setAccessibleName("Ribbon tabs"); tabMenu->setToolTip("Choose a ribbon tab"); tabMenu->setPopupMode(QToolButton::InstantPopup); tabMenu->setAutoRaise(false); tabMenu->setFixedHeight(20);
   auto* tabMenuItems = new QMenu(tabMenu); tabMenu->setMenu(tabMenuItems);
   headerLayout->addWidget(tabMenu); headerLayout->addStretch(); header->hide(); ribbonLayout->addWidget(header);
   auto* ribbon = new QTabWidget(ribbonColumn); ribbon->setObjectName("ribbon"); ribbonLayout->addWidget(ribbon, 1);
   ribbon->tabBar()->setMouseTracking(true);
   ribbon->tabBar()->setAttribute(Qt::WA_Hover, true);
   strip->addWidget(ribbonColumn, 1);
-  auto* shared = new QWidget(wrapper); shared->setObjectName("ribbonSharedArea"); shared->setFixedWidth(262);
-  auto* sharedColumn = new QVBoxLayout(shared); sharedColumn->setContentsMargins(0, 26, 0, 0); sharedColumn->setSpacing(0);
+  auto* shared = new QWidget(wrapper); shared->setObjectName("ribbonSharedArea"); shared->setFixedWidth(216);
+  auto* sharedColumn = new QVBoxLayout(shared); sharedColumn->setContentsMargins(0, 22, 0, 0); sharedColumn->setSpacing(0);
   auto* layerPage = new RibbonPage(shared); layerPage->setObjectName("ribbonSharedLayers"); sharedColumn->addWidget(layerPage);
   strip->addWidget(shared);
   ribbon->setUsesScrollButtons(false); ribbon->setElideMode(Qt::ElideNone);
@@ -1231,12 +1231,12 @@ void EditorWindow::BuildRibbonPages() {
     for (const auto& panelName : panels) {
       auto* panel = new QWidget(page); panel->setObjectName("ribbonPanel_" + name + "_" + panelName);
       panel->setAutoFillBackground(true);
-      auto* column = new QVBoxLayout(panel); column->setContentsMargins(5, 0, 5, kRibbonCaptionBottomSpace); column->setSpacing(1);
+      auto* column = new QVBoxLayout(panel); column->setContentsMargins(3, 0, 3, kRibbonCaptionBottomSpace); column->setSpacing(1);
       auto* grid = new QGridLayout; grid->setContentsMargins(0, 0, 0, 0); grid->setHorizontalSpacing(2); grid->setVerticalSpacing(0);
       column->addLayout(grid, 1); int col = 0, row = 0; QList<QAction*> actions;
       for (const auto& item : qtribbon::kButtons) {
         if (Text(item.tab) != name || Text(item.panel) != panelName) continue;
-        auto* action = new QAction(CadCommandIcon(Text(item.icon) + ".png"), Text(item.label), this);
+        auto* action = new QAction(CadCommandIcon(Text(item.icon) + ".png"), item.large ? Text(item.label) : Text(item.label).replace('\n', ' '), this);
         action->setObjectName("ribbon_" + Text(item.id).mid(2)); action->setProperty("ribbonId", Text(item.id));
         action->setProperty("ribbonCommand", Text(item.command)); action->setProperty("cadIcon", Text(item.icon) + ".png");
         action->setProperty("releasePlaceholder", item.placeholder);
@@ -1251,13 +1251,13 @@ void EditorWindow::BuildRibbonPages() {
         button->setAutoRaise(true); button->setAttribute(Qt::WA_AlwaysShowToolTips); button->setAccessibleName(Text(item.label).replace('\n', ' '));
         const bool iconOnly = name == "Home" && !item.large && (panelName == "Draw" || panelName == "Modify" || panelName == "Palettes");
         button->setToolButtonStyle(item.large ? Qt::ToolButtonTextUnderIcon : iconOnly ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
-        button->setIconSize(item.large ? QSize(30, 30) : QSize(18, 18));
+        button->setIconSize(item.large ? QSize(24, 24) : QSize(16, 16));
         if (item.large) {
           if (row) { ++col; row = 0; }
-          button->setMinimumWidth(58); button->setFixedHeight(73); grid->addWidget(button, 0, col++, 3, 1);
+          button->setMinimumWidth(48); button->setFixedHeight(62); grid->addWidget(button, 0, col++, 3, 1);
         } else {
-          if (iconOnly) button->setFixedWidth(30);
-          button->setFixedHeight(24); grid->addWidget(button, row++, col);
+          if (iconOnly) button->setFixedWidth(24);
+          button->setFixedHeight(20); grid->addWidget(button, row++, col);
           if (row == 3) { row = 0; ++col; }
         }
         // Release flyouts share command actions with the expanded panel and collapsed menu.
@@ -1321,10 +1321,11 @@ void EditorWindow::BuildRibbonPages() {
       }
       if (row) ++col;
       auto* caption = new QLabel(panelName, panel); caption->setObjectName("ribbonPanelLabel"); caption->setAlignment(Qt::AlignCenter);
+      caption->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); grid->setRowStretch(3, 1);
       column->addWidget(caption);
       // Live selectors are native Qt controls, kept next to their release commands.
       auto combo = [&](const QString& object, const QStringList& values) {
-        auto* result = new QComboBox(panel); result->setObjectName(object); result->addItems(values); result->setMinimumWidth(135); result->setMaximumWidth(170);
+        auto* result = new QComboBox(panel); result->setObjectName(object); result->addItems(values); result->setMinimumWidth(120); result->setMaximumWidth(150); result->setFixedHeight(20);
         result->setAccessibleName(object.mid(6)); result->setToolTip(object.mid(6));
         // A normal drop-down list (scrolls after a few rows) rather than a full-height popup.
         result->setMaxVisibleItems(14);
@@ -1534,20 +1535,20 @@ void EditorWindow::BuildRibbonPages() {
         panel->setMinimumWidth(220);
       }
       if (name == "HatchCtx") {
-        // Two columns of fixed 24 px rows beside the pattern gallery. Three rows with no gap fill the panel's
-        // 73 px content height exactly; any row spacing or a taller control pushes the third row into the caption.
+        // Two columns of fixed 20 px rows beside the pattern gallery. Three rows with no gap fill the panel's
+        // 62 px content height exactly; any row spacing or a taller control pushes the third row into the caption.
         EnsureQtHatchPatternLibrary(m_State);
         auto* pattern = CreateRibbonHatchPatternGallery(panel, m_State,
             [this](const QString& value) { EditRibbonHatch("pattern", value); });
         grid->addWidget(pattern, 0, col++, 3, 1);
         auto* layer = new QComboBox(panel); layer->setObjectName("ribbonHatchLayer"); layer->setAccessibleName("Hatch layer");
-        layer->setToolTip("Hatch layer"); layer->setFixedSize(200, 24); layer->setMaxVisibleItems(14);
+        layer->setToolTip("Hatch layer"); layer->setFixedSize(180, 20); layer->setMaxVisibleItems(14);
         layer->setStyleSheet(PopupComboStyleSheet());
         connect(layer, &QComboBox::textActivated, this, [this](const QString& value) { EditRibbonHatch("layer", value); });
         auto* color = new QToolButton(panel); color->setObjectName("ribbonHatchColor"); color->setText("Color");
         color->setAccessibleName("Hatch color"); color->setToolTip("Hatch color");
         color->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); color->setIconSize(QSize(14, 14));
-        color->setAutoRaise(true); color->setFixedSize(200, 24);
+        color->setAutoRaise(true); color->setFixedSize(180, 20);
         connect(color, &QToolButton::clicked, this, [this, color] {
           const auto selected = QColorDialog::getColor(color->property("hatchColor").value<QColor>(), this, "Hatch color");
           if (selected.isValid()) EditRibbonHatch("color", selected.name());
@@ -1563,9 +1564,9 @@ void EditorWindow::BuildRibbonPages() {
             [this](double value) { EditRibbonHatch("scale", QString::number(value, 'g', 15)); });
         grid->addWidget(layer, 0, col); grid->addWidget(color, 1, col); grid->addWidget(transparency, 2, col++);
         grid->addWidget(angle, 0, col); grid->addWidget(scale, 1, col++);
-        for (int r = 0; r < 3; ++r) grid->setRowMinimumHeight(r, 24);
+        for (int r = 0; r < 3; ++r) grid->setRowMinimumHeight(r, 20);
         grid->setHorizontalSpacing(10);
-        // The app theme pads inputs to ~33 px; compact them so each fits its 24 px ribbon row unclipped.
+        // The app theme pads inputs to 22 px; compact them so each fits its 20 px ribbon row unclipped.
         panel->setStyleSheet("QComboBox, QAbstractSpinBox { padding:1px 6px; min-height:0px; }");
       }
       if (name == "PointCloudCtx" && panelName == "Point Cloud Display") {

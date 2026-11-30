@@ -362,10 +362,10 @@ void EditorWindow::ShowContextualHelp(const QString& topicCommand, const QString
       " padding:3px 9px; font-size:15px; }"
       "QToolButton:hover { background:%6; } QToolButton:disabled { color:%3; }"
       "QLineEdit#manualSearch { background:%1; color:%5; border:1px solid %3; border-radius:6px;"
-      " padding:6px 9px; font-size:13px; margin:10px 10px 6px 10px; }"
+      " padding:3px 9px; font-size:13px; margin:10px 10px 6px 10px; }"
       "QLineEdit#manualSearch:focus { border-color:%7; }"
       "QListWidget#manualPages { background:%2; color:%5; border:none; outline:0; font-size:13px; padding:0 6px 10px 6px; }"
-      "QListWidget#manualPages::item { padding:5px 10px; border-radius:5px; }"
+      "QListWidget#manualPages::item { padding:3px 10px; border-radius:5px; }"
       "QListWidget#manualPages::item:hover { background:%6; }"
       "QListWidget#manualPages::item:selected { background:%8; color:%5; }"
       "QListWidget#manualPages::item:disabled { background:transparent; }"
@@ -378,7 +378,7 @@ void EditorWindow::ShowContextualHelp(const QString& topicCommand, const QString
 
   // Top bar: back / forward / home, then where you are.
   auto* topBar = new QWidget(&dialog); topBar->setObjectName("manualTopBar");
-  auto* topLayout = new QHBoxLayout(topBar); topLayout->setContentsMargins(10, 6, 10, 6); topLayout->setSpacing(2);
+  auto* topLayout = new QHBoxLayout(topBar); topLayout->setContentsMargins(6, 6, 6, 6); topLayout->setSpacing(2);
   auto* back = new QToolButton(topBar); back->setObjectName("manualBack"); back->setText("←"); back->setToolTip("Back (Alt+Left)");
   auto* forward = new QToolButton(topBar); forward->setObjectName("manualForward"); forward->setText("→"); forward->setToolTip("Forward (Alt+Right)");
   auto* home = new QToolButton(topBar); home->setObjectName("manualHome"); home->setText("⌂"); home->setToolTip("Manual home");

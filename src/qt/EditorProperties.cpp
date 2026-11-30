@@ -133,7 +133,7 @@ void EditorWindow::BuildPropertiesPanel() {
   m_PropertiesScroll->setObjectName("propertiesPanel");
   m_PropertiesScroll->setWidgetResizable(true);
   m_PropertiesScroll->setFrameShape(QFrame::NoFrame);
-  m_PropertiesScroll->setMinimumWidth(250);
+  m_PropertiesScroll->setMinimumWidth(200);
 }
 
 void EditorWindow::RefreshProperties() {
@@ -188,15 +188,15 @@ void EditorWindow::RefreshProperties() {
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
   body->setStyleSheet(QtApplyAccent(QString::fromLatin1(R"(
     #propertiesBody QLineEdit, #propertiesBody QComboBox, #propertiesBody QAbstractSpinBox {
-      min-height:18px; padding:1px 4px; border-radius:2px;
+      min-height:16px; padding:0 3px; border-radius:2px;
     }
     #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QAbstractSpinBox:focus {
       border:1px solid @strong@;
     }
   )"), darkTheme));
   auto* root = new QVBoxLayout(body);
-  root->setContentsMargins(4, 4, 4, 4);
-  root->setSpacing(3);
+  root->setContentsMargins(2, 2, 2, 2);
+  root->setSpacing(2);
   const int precision = st.displayLinearPrecision;
   auto fmt = [precision](double v) { return QString::fromStdString(FormatLinear(v, precision)); };
 
@@ -257,7 +257,7 @@ void EditorWindow::RefreshProperties() {
     auto* emptyState = new QLabel("Select an object in the drawing area to view its properties.", body);
     emptyState->setObjectName("propertiesEmptyState");
     emptyState->setWordWrap(true);
-    emptyState->setMargin(8);
+    emptyState->setMargin(5);
     emptyState->setStyleSheet("color:palette(text); background:palette(alternate-base); border:1px solid palette(mid); border-radius:4px;");
     root->addWidget(emptyState);
     auto* selectInDrawing = new QPushButton("Select in drawing area", body);
@@ -283,7 +283,7 @@ void EditorWindow::RefreshProperties() {
     box->setObjectName(name);
     auto* layout = new QVBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(2);
+    layout->setSpacing(1);
     auto* heading = new QLabel(title, box);
     heading->setObjectName("propertiesSectionHeading");
     QFont f = heading->font(); f.setBold(true); heading->setFont(f);
@@ -300,7 +300,7 @@ void EditorWindow::RefreshProperties() {
   auto addRow = [&](QVBoxLayout* grid, const QString& label, QWidget* field, char axis = 0) {
     auto* row = new QWidget(grid->parentWidget());
     auto* outer = new QHBoxLayout(row);
-    outer->setContentsMargins(4, 0, 4, 0);
+    outer->setContentsMargins(3, 0, 2, 0);
     outer->setSpacing(5);
     auto* caption = new QLabel(label, row);
     caption->setObjectName("propertiesRowLabel");
@@ -311,7 +311,7 @@ void EditorWindow::RefreshProperties() {
     fieldRow->setContentsMargins(0, 0, 0, 0); fieldRow->setSpacing(4);
     if (axis) {  // X/Y/Z badge on coordinate fields, as in the 0.7.4 panel (REQ-081)
       auto* badge = new QLabel(QString(QChar(axis)), row);
-      badge->setAlignment(Qt::AlignCenter); badge->setFixedWidth(16);
+      badge->setAlignment(Qt::AlignCenter); badge->setFixedWidth(14);
       badge->setProperty("propertiesAxisBadge", QString(QChar(axis)));
       const char* background = axis == 'X' ? (darkTheme ? "#492d2b" : "#f6ecea")
           : axis == 'Y' ? (darkTheme ? "#294033" : "#edf5ef")

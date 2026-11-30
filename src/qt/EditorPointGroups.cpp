@@ -41,7 +41,7 @@ QFrame* Section(QWidget* parent, const QString& title, QVBoxLayout*& contents) {
   frame->setObjectName("pointGroupSection");
   frame->setFrameShape(QFrame::StyledPanel);
   auto* layout = new QVBoxLayout(frame);
-  layout->setContentsMargins(12, 10, 12, 10);
+  layout->setContentsMargins(8, 6, 8, 6);
   layout->setSpacing(6);
   auto* heading = new QLabel(title, frame);
   QFont font = heading->font();
@@ -62,8 +62,8 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   dialog.resize(850, 610);
 
   auto* root = new QVBoxLayout(&dialog);
-  root->setContentsMargins(22, 18, 22, 16);
-  root->setSpacing(10);
+  root->setContentsMargins(10, 8, 10, 8);
+  root->setSpacing(6);
   auto* top = new QHBoxLayout;
   auto* heading = new QLabel("Point Groups", &dialog);
   QFont headingFont = heading->font();
@@ -83,9 +83,9 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   root->addLayout(top);
 
   auto* content = new QHBoxLayout;
-  content->setSpacing(12);
+  content->setSpacing(8);
   auto* editorColumn = new QVBoxLayout;
-  editorColumn->setSpacing(9);
+  editorColumn->setSpacing(6);
   auto* identityLayout = static_cast<QVBoxLayout*>(nullptr);
   auto* identity = Section(&dialog, "Identity", identityLayout);
   auto* name = new QLineEdit(&dialog);
@@ -104,7 +104,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   auto* rules = Section(&dialog, "Membership rules · any rule can match", rulesLayout);
   auto* form = new QFormLayout;
   form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-  form->setSpacing(8);
+  form->setSpacing(6);
   auto makeEdit = [&](const char* objectName, const QString& placeholder) {
     auto* edit = new QLineEdit(&dialog);
     edit->setObjectName(objectName);
@@ -146,7 +146,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   content->addLayout(editorColumn, 3);
 
   auto* previewColumn = new QVBoxLayout;
-  previewColumn->setSpacing(9);
+  previewColumn->setSpacing(6);
   auto* matchCount = new QLabel(&dialog);
   matchCount->setObjectName("pointGroupMatchCount");
   matchCount->setMinimumHeight(62);

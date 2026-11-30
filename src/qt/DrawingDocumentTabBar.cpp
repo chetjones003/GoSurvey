@@ -11,15 +11,15 @@
 #include <algorithm>
 
 namespace {
-constexpr double kTabRadius = 7.0;
-constexpr int kTabPadLeft = 14;
-constexpr int kTabPadRight = 10;
-constexpr int kCloseSize = 18;
+constexpr double kTabRadius = 5.0;
+constexpr int kTabPadLeft = 10;
+constexpr int kTabPadRight = 8;
+constexpr int kCloseSize = 16;
 
 // Flat-edged tab with two rounded corners; the active tab stands taller than the others. Document tabs
 // round the top corners, Space tabs (below the viewport) round the bottom ones.
 QPainterPath TabShape(const QRect& tab, bool selected, bool below) {
-  const double inset = selected ? 3.5 : 6.5;
+  const double inset = selected ? 1.5 : 3.5;
   QPainterPath shape;
   if (!below) {
     const QRectF rect = QRectF(tab).adjusted(1.5, inset, -1.5, -0.5);
@@ -44,7 +44,7 @@ QPainterPath TabShape(const QRect& tab, bool selected, bool below) {
 
 // Vertical band of the tab that holds the label and the close button.
 QRect TabContent(const QRect& tab, bool selected, bool below) {
-  const int margin = selected ? 4 : 7;
+  const int margin = selected ? 2 : 4;
   const int top = below ? tab.top() + 1 : tab.top() + margin;
   const int bottom = below ? tab.bottom() - margin : tab.bottom() - 1;
   return QRect(tab.left() + kTabPadLeft, top, tab.width() - kTabPadLeft - kTabPadRight, bottom - top);
@@ -84,7 +84,7 @@ DrawingDocumentTabBar::DrawingDocumentTabBar(QWidget* parent, Kind kind) : QTabB
   setTabsClosable(kind == Kind::Document);
   setElideMode(Qt::ElideRight);
   setUsesScrollButtons(true);
-  setFixedHeight(kind == Kind::Document ? 32 : 30);
+  setFixedHeight(kind == Kind::Document ? 25 : 23);
   if (kind == Kind::Space) setShape(QTabBar::RoundedSouth);
 }
 
@@ -93,8 +93,8 @@ QSize DrawingDocumentTabBar::tabSizeHint(int index) const {
   labelFont.setWeight(QFont::DemiBold);
   const int iconWidth = tabIcon(index).isNull() ? 0 : 22;
   const int closeWidth = m_Kind == Kind::Space || index == 0 ? 0 : 24;
-  const int width = QFontMetrics(labelFont).horizontalAdvance(tabText(index)) + iconWidth + closeWidth + 40;
-  return {std::clamp(width, m_Kind == Kind::Space ? 84 : index == 0 ? 90 : 130, 260), height()};
+  const int width = QFontMetrics(labelFont).horizontalAdvance(tabText(index)) + iconWidth + closeWidth + 28;
+  return {std::clamp(width, m_Kind == Kind::Space ? 64 : index == 0 ? 76 : 100, 240), height()};
 }
 
 void DrawingDocumentTabBar::tabInserted(int index) {

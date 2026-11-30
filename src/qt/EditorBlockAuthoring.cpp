@@ -158,8 +158,8 @@ void EditorWindow::ShowBlockAuthoringPalette() {
   dialog->setWindowTitle("Block Authoring");
   dialog->resize(680, 570);
   auto* root = new QVBoxLayout(dialog);
-  root->setContentsMargins(20, 18, 20, 18);
-  root->setSpacing(12);
+  root->setContentsMargins(10, 8, 10, 8);
+  root->setSpacing(8);
   auto* heading = new QLabel("Block Authoring", dialog);
   heading->setObjectName("blockAuthoringHeading");
   QFont headingFont = heading->font();
@@ -207,7 +207,7 @@ void EditorWindow::ShowBlockAuthoringPalette() {
                             const QString& objectName, const QString& command) {
     auto* button = new QPushButton(label);
     button->setObjectName(objectName);
-    button->setMinimumHeight(44);
+    button->setMinimumHeight(32);
     grid->addWidget(button, row, column++);
     if (column == 2) { column = 0; ++row; }
     connect(button, &QPushButton::clicked, this, [this, command] { Submit(command); });
@@ -254,7 +254,7 @@ void EditorWindow::ShowBlockAuthoringPalette() {
                                                const QStringList& commands) {
       auto* button = new QPushButton(label);
       button->setObjectName(objectName);
-      button->setMinimumHeight(48);
+      button->setMinimumHeight(32);
       grid->addWidget(button, row, column++);
       if (column == 2) { column = 0; ++row; }
       connect(button, &QPushButton::clicked, this, [this, commands] {
@@ -332,7 +332,7 @@ void EditorWindow::ShowConnectionModes() {
   dialog->setWindowTitle("Connection Modes");
   dialog->resize(1020, 560);
   auto* root = new QVBoxLayout(dialog);
-  root->setContentsMargins(20, 18, 20, 18);
+  root->setContentsMargins(10, 8, 10, 8);
   auto* heading = new QLabel("Connection Modes", dialog);
   heading->setObjectName("connectionModesHeading");
   QFont headingFont = heading->font();

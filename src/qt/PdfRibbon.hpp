@@ -29,10 +29,10 @@
 QIcon CadCommandIcon(const QString& icon); // EditorWindow.cpp: the application's command artwork
 
 namespace pdfribbon {
-constexpr int kPanelHeight = 98;
-constexpr int kPageHeight = 102;
-constexpr int kHeight = 130;
-constexpr int kCaptionBottomSpace = 4;
+constexpr int kPanelHeight = 80;
+constexpr int kPageHeight = 83;
+constexpr int kHeight = 106;
+constexpr int kCaptionBottomSpace = 1;
 
 class Page final : public QWidget {
   struct Panel { QWidget* expanded; QToolButton* collapsed; QMenu* menu; int priority; };
@@ -90,10 +90,10 @@ class Page final : public QWidget {
 public:
   explicit Page(QWidget* parent) : QWidget(parent) {
     setMinimumWidth(0); setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); setFixedHeight(kPageHeight);
-    m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(3, 2, 3, 1); m_Row->setSpacing(2);
+    m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(2, 1, 2, 1); m_Row->setSpacing(2);
     m_More = new QToolButton(this); m_More->setObjectName("pdfRibbonMore"); m_More->setText("More");
     m_More->setIcon(CadCommandIcon("layers.png")); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(62, 90);
+    m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(52, 76);
     m_Overflow = new QMenu(m_More); m_More->setMenu(m_Overflow); m_More->hide();
     m_Row->addWidget(m_More); m_Row->addStretch();
   }
@@ -102,8 +102,8 @@ public:
     panel->setFixedSize(panel->sizeHint().width(), kPanelHeight);
     auto* collapsed = new QToolButton(this); collapsed->setObjectName("collapsed_" + panel->objectName());
     collapsed->setText(title); collapsed->setToolTip(title); collapsed->setAutoRaise(true);
-    collapsed->setFixedSize(std::clamp(fontMetrics().horizontalAdvance(title) + 22, 66, 155), 92);
-    collapsed->setIconSize(QSize(26, 26)); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    collapsed->setFixedSize(std::clamp(fontMetrics().horizontalAdvance(title) + 16, 56, 140), 78);
+    collapsed->setIconSize(QSize(22, 22)); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     collapsed->setPopupMode(QToolButton::InstantPopup); // the whole button opens the menu, as in the main ribbon
     auto* menu = new QMenu(title, collapsed); menu->setToolTipsVisible(true); collapsed->setMenu(menu);
     if (!actions.empty()) { collapsed->setIcon(actions.front()->icon()); menu->setIcon(actions.front()->icon()); }
@@ -163,24 +163,25 @@ struct PanelBuilder {
 
   PanelBuilder(QWidget* parent, const QString& tab, const QString& name) : title(name) {
     panel = new QWidget(parent); panel->setObjectName("pdfRibbonPanel_" + tab + "_" + name);
-    auto* column = new QVBoxLayout(panel); column->setContentsMargins(5, 0, 5, kCaptionBottomSpace); column->setSpacing(1);
+    auto* column = new QVBoxLayout(panel); column->setContentsMargins(3, 0, 3, kCaptionBottomSpace); column->setSpacing(1);
     grid = new QGridLayout; grid->setContentsMargins(0, 0, 0, 0); grid->setHorizontalSpacing(2); grid->setVerticalSpacing(0);
     column->addLayout(grid, 1);
     auto* caption = new QLabel(name, panel); caption->setObjectName("ribbonPanelLabel"); caption->setAlignment(Qt::AlignCenter);
+      caption->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); grid->setRowStretch(3, 1);
     column->addWidget(caption);
   }
   QToolButton* Large(QAction* action) {
     auto* button = MakeButton(action);
-    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon); button->setIconSize(QSize(30, 30));
+    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon); button->setIconSize(QSize(24, 24));
     if (row) { ++col; row = 0; }
-    button->setMinimumWidth(58); button->setFixedHeight(73); grid->addWidget(button, 0, col++, 3, 1);
+    button->setMinimumWidth(48); button->setFixedHeight(62); grid->addWidget(button, 0, col++, 3, 1);
     return button;
   }
   QToolButton* Small(QAction* action, bool iconOnly = false) {
     auto* button = MakeButton(action);
-    button->setToolButtonStyle(iconOnly ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon); button->setIconSize(QSize(18, 18));
-    if (iconOnly) button->setFixedWidth(30);
-    button->setFixedHeight(24); Next(button);
+    button->setToolButtonStyle(iconOnly ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon); button->setIconSize(QSize(16, 16));
+    if (iconOnly) button->setFixedWidth(24);
+    button->setFixedHeight(20); Next(button);
     return button;
   }
   // A native control (spin box, combo, check box, label) occupies the next small cell.

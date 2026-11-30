@@ -194,7 +194,7 @@ void EditorWindow::ShowGradingTools() {
   dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
   auto* layout = new QVBoxLayout(dialog);
   layout->setAlignment(Qt::AlignTop);
-  layout->setSpacing(8);
+  layout->setSpacing(4);
   auto* intro = new QHBoxLayout;
   auto* introIcon = new QLabel(dialog);
   introIcon->setPixmap(GradingIcon(dialog, PaletteGlyph::Surface).pixmap(QSize(32, 32)));
