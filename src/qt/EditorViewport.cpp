@@ -555,15 +555,16 @@ bool EditorViewport::AnnotationGripCursor(const CadAnnotation& ann, double* x, d
   const bool datumBox = !CadMtextHasFrameGrips(ann) && ann.kind != CadAnnotation::Kind::DimAligned &&
       ann.kind != CadAnnotation::Kind::DimLinear;
   if (!CadAnnotationTilted(ann) && (datumBox || CadViewIsPlan(m_State))) return true;
+  const Camera camera = CadViewCamera(m_State);
+  if (!CadAnnotationRayInPlane(ann, camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
+          static_cast<float>(width()), static_cast<float>(height())), x, y))
+    return false;  // edge-on, snapped or not
   if (m_Snap.valid) {
     const ucs::Point2D q = CadAnnotationLocalToPlane(ann, m_Cursor);
     *x = q.x;
     *y = q.y;
-    return true;
   }
-  const Camera camera = CadViewCamera(m_State);
-  return CadAnnotationRayInPlane(ann, camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
-      static_cast<float>(width()), static_cast<float>(height())), x, y);
+  return true;
 }
 
 // Moves the MTEXT or dimension grip being dragged to the cursor.

@@ -7894,6 +7894,10 @@ TEST_CASE("The cursor is met in a tilted annotation's own plane (issue #1700)", 
   CHECK(y == Catch::Approx(3.0).margin(1e-6));
   ray.dir = CadAnnotationPlaneAxes(t).xAxis;  // edge-on
   CHECK_FALSE(CadAnnotationRayInPlane(t, ray, &x, &y));
+  // An annotation table has no plane of its own: its grips are its box's, on the datum.
+  CadAnnotation table = t;
+  table.kind = CadAnnotation::Kind::Table;
+  CHECK_FALSE(CadAnnotationTilted(table));
 }
 
 TEST_CASE("CONVERT keeps a plan hatch's pattern angle in AutoCAD's (-180, 180] (issue #1700)", "[convert][issue1700]") {
