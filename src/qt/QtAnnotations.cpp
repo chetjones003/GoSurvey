@@ -151,7 +151,8 @@ bool DrawStrokeMtext(QPainter& painter, const CadAnnotation& annotation, float p
   const float shear = std::tan(annotation.obliqueDeg * 3.14159265358979323846f / 180.f);
   const int attach = std::clamp(annotation.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
   const double pitch = pixels * 1.4;
-  const double blockHeight = StrokeBlockHeight(pixels, lines.size());
+  // From the top line's capitals to the last baseline, which AutoCAD puts on a bottom attachment (issue #1700).
+  const double blockHeight = pixels + pitch * (static_cast<double>(lines.size()) - 1.0);
   double y = pixels + (row == 1 ? (boxHeight - blockHeight) * 0.5 : row == 2 ? boxHeight - blockHeight : 0.0);
   for (const std::string& line : lines) {
     const double width = measure(line);
@@ -1133,8 +1134,12 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       auto option = document.defaultTextOption();
       option.setAlignment(attachment % 3 == 1 ? Qt::AlignHCenter : attachment % 3 == 2 ? Qt::AlignRight : Qt::AlignLeft);
       document.setDefaultTextOption(option);
-      const double offset = attachment / 3 == 1 ? (boxHeight - document.size().height()) * 0.5 :
-          attachment / 3 == 2 ? boxHeight - document.size().height() : 0;
+      // The text block runs from the top line's capitals to the last baseline (AutoCAD): the font's room
+      // above its capitals and below its baseline lies outside it.
+      const QFontMetricsF metrics(document.defaultFont());
+      const double above = metrics.ascent() - fontPixels;
+      const double block = document.size().height() - above - metrics.descent();
+      const double offset = .5 * (attachment / 3) * (boxHeight - block) - above;
       painter.translate(0, offset);
     } else {
       document.adjustSize();
@@ -1293,7 +1298,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
         if (shx && !shx->valid()) shx = nullptr;
         const int attach = std::clamp(label.mtextAttach, 1, 9) - 1;
         const double pitch = pixels * 1.4;
-        double baseline = pixels - .5 * (attach / 3) * pitch * static_cast<double>(lines.size());
+        double baseline = pixels - .5 * (attach / 3) * (pixels + pitch * static_cast<double>(lines.size() - 1));
         QRectF bounds;
         for (const QString& line : lines) {
           const std::string utf8 = line.toUtf8().toStdString();

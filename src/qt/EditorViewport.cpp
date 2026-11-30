@@ -1209,7 +1209,7 @@ void EditorViewport::paintGL() {
       const double height = a.plottedHeightInches * pxPerInch, pitch = 1.4 * height;
       const double frameW = CadMtextFrameWidth(a) * pxPerInch, frameH = CadMtextFrameHeight(a) * pxPerInch;
       const int attach = std::clamp(a.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
-      double baseline = height + (row == 0 ? 0.0 : (row == 1 ? 0.5 : 1.0) * (frameH - pitch * lines.size()));
+      double baseline = height + (row == 0 ? 0.0 : (row == 1 ? 0.5 : 1.0) * (frameH - height - pitch * (lines.size() - 1)));
       for (const QString& line : lines) {
         const double slack = frameW - metrics.horizontalAdvance(line);
         painter.drawText(QPointF(column == 0 ? 0.0 : column == 1 ? 0.5 * slack : slack, baseline), line);
