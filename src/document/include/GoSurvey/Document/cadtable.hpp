@@ -105,6 +105,16 @@ struct CadTable {
   return rect;
 }
 
+/// The table-local Y of cell \p r's top edge as the cell's text reads, and of its bottom edge. Rows run
+/// down from the top edge, or up from it when \ref CadTable::localYFlipped (AutoCAD's flow direction
+/// "up", which MIRROR gives; issue #1700): the text still reads upright.
+[[nodiscard]] inline float CadTableCellTextTop(const CadTable& t, const CadTableCellRect& r) {
+  return t.localYFlipped ? r.y1 : r.y0;
+}
+[[nodiscard]] inline float CadTableCellTextBottom(const CadTable& t, const CadTableCellRect& r) {
+  return t.localYFlipped ? r.y0 : r.y1;
+}
+
 /// True when \p t is tipped out of plan (issue #1700).
 [[nodiscard]] inline bool CadTableTilted(const CadTable& t) { return !(t.nx == 0.f && t.ny == 0.f && t.nz == 1.f); }
 
@@ -167,6 +177,24 @@ inline void CadTableLocalToWorld(const CadTable& t, float lx, float lyDown, floa
     *wx = static_cast<float>(q.x);
     *wy = static_cast<float>(q.y);
   }
+}
+
+/// Where the text of cell \p r starts as the table shows from above: the top-left corner of the cell
+/// as its text reads, moved \p inset into it, and the direction its row shows (\p rot). For a table in
+/// plan at any angle, rows running either way, and for a tilted one (issue #1700).
+inline void CadTableCellPlanTextTop(const CadTable& t, const CadTableCellRect& r, float inset, float* x, float* y,
+                                    float* rot) {
+  const ray3d::Vec3 a = CadTableLocalToPoint3(t, r.x0, r.y0), b = CadTableLocalToPoint3(t, r.x0, r.y1);
+  const ray3d::Vec3 e = CadTableLocalToPoint3(t, r.x0 + 1.f, r.y0);
+  double dx = e.x - a.x, dy = e.y - a.y;
+  const double len = std::hypot(dx, dy);
+  dx = len > 1e-9 ? dx / len : 1.0;
+  dy = len > 1e-9 ? dy / len : 0.0;
+  const bool aIsTop = (a.x - b.x) * -dy + (a.y - b.y) * dx >= 0.0;  // further up the page, across the row
+  const ray3d::Vec3& top = aIsTop ? a : b;
+  *x = static_cast<float>(top.x + inset * (dx + dy));
+  *y = static_cast<float>(top.y + inset * (dy - dx));
+  *rot = static_cast<float>(std::atan2(dy, dx));
 }
 
 /// Lays a tilted \p t flat where it shows from above (a sheet, a block's content): its insertion
