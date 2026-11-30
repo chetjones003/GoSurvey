@@ -889,8 +889,10 @@ json CadBlockRefToJson(const CadBlockRef& r) {
     json e;
     e["tag"] = v.tag;
     e["value"] = v.value;
-    if (v.placed) {
-      e["at"] = {v.localX, v.localY, v.localZ, v.height, v.rotationRad};
+    if (v.placed)
+      e["at"] = {v.localX, v.localY, v.localZ, v.height, v.rotationRad, v.nx, v.ny, v.nz};
+    if (v.ownLook) {
+      e["ownLook"] = true;
       if (v.invisible)
         e["invisible"] = true;
       EntityAttributesToJson(v.attrs, e["attrs"]);
@@ -926,13 +928,19 @@ CadBlockRef CadBlockRefFromJson(const json& o) {
       CadBlockAttrValue v;
       v.tag = e.value("tag", "");
       v.value = e.value("value", "");
-      if (e.contains("at") && e["at"].is_array() && e["at"].size() == 5) {
+      if (e.contains("at") && e["at"].is_array() && e["at"].size() == 8) {
         v.placed = true;
         v.localX = e["at"][0].get<float>();
         v.localY = e["at"][1].get<float>();
         v.localZ = e["at"][2].get<float>();
         v.height = e["at"][3].get<float>();
         v.rotationRad = e["at"][4].get<float>();
+        v.nx = e["at"][5].get<float>();
+        v.ny = e["at"][6].get<float>();
+        v.nz = e["at"][7].get<float>();
+      }
+      v.ownLook = e.value("ownLook", false);
+      if (v.ownLook) {
         v.invisible = e.value("invisible", false);
         if (e.contains("attrs"))
           v.attrs = EntityAttributesFromJson(e["attrs"]);
