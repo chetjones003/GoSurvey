@@ -7550,6 +7550,81 @@ TEST_CASE("A dimension standing upright is picked in plan by its extension line,
   CHECK(PickCadAnnotationAt(0.5f, 12.6f, st, 1.f, 1000.f) == -1);
 }
 
+TEST_CASE("Moving the document origin moves every kind of object with it (issue #1700)", "[issue1700]") {
+  AppCommandState st;
+  const double dx = -1234.5, dy = 987.25;
+  const CadMultileader flat = [] {
+    CadMultileader m;
+    m.pathXyz = {16.f, 12.f, 1.f, 19.f, 14.f, 2.f};
+    m.extraLeaderPaths = {{1.f, 2.f, 3.f, 19.f, 14.f, 2.f}};
+    m.label.kind = CadAnnotation::Kind::Mtext;
+    m.label.insX = 19.f;
+    m.label.insY = 14.f;
+    CadMtextPlaceFrame(m.label, 3.f, 1.f);
+    return m;
+  }();
+  st.drawing.cadMultileaders = {flat, TiltedMultileader()};
+  st.drawing.cadMultileaderAttrs.resize(2);
+  CadSpline sp;
+  sp.degree = 1;
+  sp.knots = {0, 0, 1, 1};
+  sp.ctrl = {{1, 2, 3}, {4, 5, 6}};
+  st.drawing.cadSplines = {sp};
+  st.drawing.cadSplineAttrs.resize(1);
+  st.drawing.cadPoints.push_back(CadPoint{7.0, 8.0, 9.0});
+  st.drawing.cadPointAttrs.resize(1);
+  CadBlockRef ref;
+  ref.defName = "B";
+  ref.xf.x = 3;
+  ref.xf.y = 4;
+  ref.xf.z = 5;
+  st.drawing.cadBlockRefs = {ref};
+  st.drawing.cadBlockRefAttrs.resize(1);
+  CadPositionMarker pm;
+  pm.x = 10.0;
+  pm.y = 20.0;
+  st.drawing.cadPositionMarkers = {pm};
+  st.drawing.cadPositionMarkerAttrs.resize(1);
+  PdfAttachment att;
+  att.insertX = 5.f;
+  att.insertY = 6.f;
+  st.drawing.pdfAttachments.push_back(att);
+  auto cloud = std::make_shared<CadPointCloud>();
+  cloud->placement.origin[0] = 100.0;
+  cloud->placement.origin[1] = 200.0;
+  cloud->pointsXyz = {1.0, 2.0, 3.0};
+  st.drawing.cadPointClouds.push_back(cloud);
+  const ray3d::Vec3 label = CadAnnotationPlaneToLocal(st.drawing.cadMultileaders[1].label, st.drawing.cadMultileaders[1].label.insX,
+                                                      st.drawing.cadMultileaders[1].label.insY);
+  const float tiltedTipX = st.drawing.cadMultileaders[1].pathXyz[0];
+
+  CadCoord::ShiftAllStorageBy(st, dx, dy);
+
+  const CadMultileader& m = st.drawing.cadMultileaders[0];
+  CHECK(m.pathXyz[0] == Catch::Approx(16.0 + dx));
+  CHECK(m.pathXyz[4] == Catch::Approx(14.0 + dy));
+  CHECK(m.pathXyz[5] == 2.f);  // elevations never carry the origin
+  CHECK(m.extraLeaderPaths[0][1] == Catch::Approx(2.0 + dy));
+  CHECK(m.label.insX == Catch::Approx(19.0 + dx));
+  CHECK(CadMtextFrameWidth(m.label) == Catch::Approx(3.f));
+  const CadMultileader& tm = st.drawing.cadMultileaders[1];
+  const ray3d::Vec3 moved = CadAnnotationPlaneToLocal(tm.label, tm.label.insX, tm.label.insY);
+  CHECK(moved.x == Catch::Approx(label.x + dx).margin(1e-3));
+  CHECK(moved.y == Catch::Approx(label.y + dy).margin(1e-3));
+  CHECK(moved.z == Catch::Approx(label.z).margin(1e-3));
+  CHECK(tm.pathXyz[0] == Catch::Approx(tiltedTipX + dx).margin(1e-3));
+  CHECK(st.drawing.cadSplines[0].ctrl[1].x == Catch::Approx(4.0 + dx));
+  CHECK(st.drawing.cadSplines[0].ctrl[1].z == Catch::Approx(6.0));
+  CHECK(st.drawing.cadPoints[0].y == Catch::Approx(8.0 + dy));
+  CHECK(st.drawing.cadBlockRefs[0].xf.x == Catch::Approx(3.0 + dx));
+  CHECK(st.drawing.cadBlockRefs[0].xf.z == Catch::Approx(5.0));
+  CHECK(st.drawing.cadPositionMarkers[0].x == Catch::Approx(10.0 + dx));
+  CHECK(st.drawing.pdfAttachments[0].insertX == Catch::Approx(5.0 + dx));
+  CHECK(st.drawing.cadPointClouds[0]->placement.origin[1] == Catch::Approx(200.0 + dy));
+  CHECK(st.drawing.cadPointClouds[0]->pointsXyz[0] == Catch::Approx(1.0 + dx));
+  CHECK(cloud->pointsXyz[0] == 1.0);  // the shared cloud itself is untouched
+}
+
 TEST_CASE("A tilted multileader's arrowhead lies in its plane (issue #1700)", "[mleader][issue1700]") {
   // Flat, then turned by ROTATE3D Y 90: the arrowhead turns with the leader, point for point.
   CadMultileader flat;

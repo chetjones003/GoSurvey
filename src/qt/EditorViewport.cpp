@@ -54,6 +54,18 @@ QString QtAsset(const QString& relative);
 
 namespace {
 
+// The camera a sheet viewport looks at the model through.
+static Camera PaperViewportCamera(const Viewport& viewport, const DrawingContent& drawing) {
+  Camera camera = Camera::Plan(viewport.modelCenterX - drawing.worldDocumentOriginX,
+      viewport.modelCenterY - drawing.worldDocumentOriginY, viewport.safeScale() * viewport.paperHIn * 0.5f);
+  camera.azimuthDeg = viewport.camAzimuthDeg;
+  camera.elevationDeg = viewport.camElevationDeg;
+  camera.rollDeg = viewport.camRollDeg;
+  camera.projection = viewport.camPerspective ? Camera::Projection::Perspective : Camera::Projection::Orthographic;
+  camera.fovDeg = viewport.camFovDeg;
+  return camera;
+}
+
 template <class Project>
 static QPainterPath PaperViewportShapePath(const Viewport& viewport, Project&& project) {
   QPainterPath path;
@@ -963,14 +975,7 @@ void EditorViewport::paintGL() {
       const int top = std::clamp(qRound((height() - rectPx.top()) * devicePixelRatioF()), 0, h);
       const int viewW = right - left, viewH = top - bottom;
       if (viewW <= 0 || viewH <= 0) continue;
-      Camera camera = Camera::Plan(viewport.modelCenterX - m_State.drawing.worldDocumentOriginX,
-          viewport.modelCenterY - m_State.drawing.worldDocumentOriginY,
-          viewport.safeScale() * viewport.paperHIn * 0.5f);
-      camera.azimuthDeg = viewport.camAzimuthDeg;
-      camera.elevationDeg = viewport.camElevationDeg;
-      camera.rollDeg = viewport.camRollDeg;
-      camera.projection = viewport.camPerspective ? Camera::Projection::Perspective : Camera::Projection::Orthographic;
-      camera.fovDeg = viewport.camFovDeg;
+      const Camera camera = PaperViewportCamera(viewport, m_State.drawing);
       RenderTuning tuning;
       // REQ-518 paper: white paper viewports (the sheet colour #f4f4f2), with near-white linework drawn in dark ink.
       tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f; tuning.paperInk = true;
@@ -1033,7 +1038,10 @@ void EditorViewport::paintGL() {
     painter.save();
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor(0, 0, 0, 80));
-    painter.drawRect(sheetRect.translated(5, 5));
+    QPainterPath shadow, sheetShape;  // beside the sheet: its viewports are holes the model shows through
+    shadow.addRect(sheetRect.translated(5, 5));
+    sheetShape.addRect(sheetRect);
+    painter.drawPath(shadow.subtracted(sheetShape));
     painter.setBrush(QColor("#f4f4f2"));
     painter.setPen(QPen(QColor("#33383d"), 1));
     QPainterPath sheetPath;
@@ -1201,7 +1209,7 @@ void EditorViewport::paintGL() {
       const double height = a.plottedHeightInches * pxPerInch, pitch = 1.4 * height;
       const double frameW = CadMtextFrameWidth(a) * pxPerInch, frameH = CadMtextFrameHeight(a) * pxPerInch;
       const int attach = std::clamp(a.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
-      double baseline = height + (row == 0 ? 0.0 : (row == 1 ? 0.5 : 1.0) * (frameH - pitch * lines.size()));
+      double baseline = height + (row == 0 ? 0.0 : (row == 1 ? 0.5 : 1.0) * (frameH - height - pitch * (lines.size() - 1)));
       for (const QString& line : lines) {
         const double slack = frameW - metrics.horizontalAdvance(line);
         painter.drawText(QPointF(column == 0 ? 0.0 : column == 1 ? 0.5 * slack : slack, baseline), line);
@@ -1321,51 +1329,24 @@ void EditorViewport::paintGL() {
       painter.setClipPath(viewportPath);
       painter.setClipRect(clippedViewport, Qt::IntersectClip);
       if (viewport.on) {
-      auto modelProject = [&](double x, double y) {
-        float paperX = 0.f, paperY = 0.f;
-        // Through the viewport's camera (REQ-518 rotated sheets): plan views take the same path as before.
-        ModelToPaperInThroughCamera(viewport, x + m_State.drawing.worldDocumentOriginX,
-            y + m_State.drawing.worldDocumentOriginY, 0.0, &paperX, &paperY);
-        return project(paperX, paperY);
-      };
-      painter.setPen(QPen(QColor("#394d5a"), 1));
-      for (const auto& table : m_State.drawing.cadTables) {
-        QPointF corners[4];
-        for (int c = 0; c < 4; ++c) {
-          float x = 0.f, y = 0.f;
-          CadTableWorldCorner(table, c, &x, &y);
-          corners[c] = modelProject(x, y);
+      // The model's annotations, on a transparent picture of the part of the viewport on screen.
+      const QRect area = clippedViewport.toAlignedRect();
+      const QRectF whole = viewportRect.normalized();
+      if (!area.isEmpty() && whole.width() >= 1.0 && whole.height() >= 1.0) {
+        const qreal dpr = devicePixelRatioF();
+        QImage ink(QSize(qCeil(area.width() * dpr), qCeil(area.height() * dpr)), QImage::Format_ARGB32_Premultiplied);
+        ink.setDevicePixelRatio(dpr);
+        ink.fill(Qt::transparent);
+        {
+          QPainter inkPainter(&ink);
+          const int w = qRound(whole.width()), h = qRound(whole.height());
+          // A view transform, which the painter's own glyph transforms leave alone.
+          inkPainter.setWindow(0, 0, w, h);
+          inkPainter.setViewport(qRound(whole.left()) - area.left(), qRound(whole.top()) - area.top(), w, h);
+          DrawQtViewportAnnotations(inkPainter, m_State, viewport, PaperViewportCamera(viewport, m_State.drawing),
+                                    static_cast<float>(w), static_cast<float>(h));
         }
-        painter.drawPolygon(QPolygonF{corners[0], corners[1], corners[2], corners[3]});
-        const int rows = CadTableRowCount(table);
-        for (int c = 1; c < table.cols; ++c) {
-          float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
-          const float columnOffset = table.width * static_cast<float>(c) / static_cast<float>(table.cols);
-          CadTableLocalToWorld(table, columnOffset, 0.f, &ax, &ay);
-          CadTableLocalToWorld(table, columnOffset, table.height, &bx, &by);
-          painter.drawLine(modelProject(ax, ay), modelProject(bx, by));
-        }
-        for (int r = 1; r < rows; ++r) {
-          float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
-          const float rowOffset = table.height * static_cast<float>(r) / static_cast<float>(rows);
-          CadTableLocalToWorld(table, 0.f, rowOffset, &ax, &ay);
-          CadTableLocalToWorld(table, table.width, rowOffset, &bx, &by);
-          painter.drawLine(modelProject(ax, ay), modelProject(bx, by));
-        }
-        const float textPx = table.plottedHeightInches * pxPerInch;
-        painter.setFont(sheetFont(table.fontFamily, table.plottedHeightInches));
-        for (int i = 0; i < static_cast<int>(table.cells.size()); ++i) {
-          const CadTableCellRect cell = CadTableLocalCellRect(table, i);
-          if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
-          float x = 0.f, y = 0.f, rot = 0.f;
-          CadTableCellPlanTextTop(table, cell, 0.f, &x, &y, &rot);
-          const QPointF top = modelProject(x, y), along = modelProject(x + std::cos(rot), y + std::sin(rot));
-          painter.save();
-          painter.translate(top);
-          painter.rotate(std::atan2(along.y() - top.y(), along.x() - top.x()) * 180.0 / 3.14159265358979323846);
-          painter.drawText(QPointF(0, textPx), QString::fromUtf8(table.cells[static_cast<std::size_t>(i)].c_str()));
-          painter.restore();
-        }
+        painter.drawImage(area.topLeft(), ink);
       }
       }
       painter.restore();
