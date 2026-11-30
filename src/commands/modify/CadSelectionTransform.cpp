@@ -406,6 +406,7 @@ void TransformSelection(AppCommandState& st, const doc::SimilarityTransform& xf,
   ctx.textUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;
   ctx.textWidth = [&st](const CadAnnotation& a) { return MeasuredTextWidth(st, a); };
   ctx.textHeight = [&st](const CadAnnotation& a) { return static_cast<double>(CadAnnotationDrawnTextHeight(st, a)); };
+  ctx.ucsAngle = doc::UcsAngleInItsPlane(CadActiveUcsStorage(st));
 
   // Document kinds, each once, in selection order.
   std::vector<EntityRef> refs;
@@ -758,6 +759,7 @@ void BuildCadTransformPreviewScratch(const AppCommandState& cmd, const CadTransf
   ctx.textUnitsPerPlottedInch = cmd.drawing.modelUnitsPerPlottedInch;
   ctx.textWidth = [&cmd](const CadAnnotation& a) { return MeasuredTextWidth(cmd, a); };
   ctx.textHeight = [&cmd](const CadAnnotation& a) { return static_cast<double>(CadAnnotationDrawnTextHeight(cmd, a)); };
+  ctx.ucsAngle = doc::UcsAngleInItsPlane(CadActiveUcsStorage(cmd));
 
   for (const doc::SimilarityTransform& xf : plan.instances) {
     if (!xf.valid())
