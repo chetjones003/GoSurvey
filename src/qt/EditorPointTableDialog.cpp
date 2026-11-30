@@ -56,7 +56,7 @@ void ShowAddPointTableDialog(QWidget* parent, AppCommandState& state, std::vecto
   QDialog dialog(parent);
   dialog.setObjectName("addPointTableDialog");
   dialog.setWindowTitle("Add Point Table");
-  dialog.resize(940, 760);
+  dialog.resize(820, 600);
   dialog.setStyleSheet("QDialog { background: #f0f0f0; color: #202020; }"
                        "QLabel, QCheckBox, QRadioButton, QGroupBox { color: #202020; }"
                        "QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox { background: #ffffff; color: #202020;"

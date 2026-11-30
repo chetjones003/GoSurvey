@@ -272,6 +272,7 @@ private:
   // REQ-387 clause 2 / REQ-429: the thumbnail strip.
   QDockWidget* m_ThumbDock = nullptr;
   QListView* m_ThumbView = nullptr;
+  QTimer* m_ThumbResize = nullptr;  ///< redraws the thumbnails once the panel has settled at a new width
   PdfThumbnails* m_Thumbs = nullptr;
   void PageClick(QPointF point, Qt::MouseButton button);
   void EditSelectedAnnotation();

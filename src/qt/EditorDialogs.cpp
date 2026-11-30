@@ -49,6 +49,7 @@
 #include <QComboBox>
 #include <QProxyStyle>
 #include <QCheckBox>
+#include <QScrollArea>
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QPlainTextEdit>
@@ -107,14 +108,14 @@ void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
   QDialog manager(parent);
   manager.setObjectName(spec.objectName);
   manager.setWindowTitle(spec.title);
-  manager.resize(780, 540);
+  manager.resize(760, 400);
   auto* root = new QVBoxLayout(&manager);
   auto* currentLabel = new QLabel(&manager);
   root->addWidget(currentLabel);
   auto* body = new QHBoxLayout;
   auto* list = new QListWidget(&manager);
   list->setObjectName(spec.listObjectName);
-  list->setMinimumWidth(220);
+  list->setMinimumWidth(150);
   body->addWidget(list, 1);
   auto* details = new QVBoxLayout;
   auto* preview = new QLabel(&manager);
@@ -229,7 +230,7 @@ void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
   connectAction(renameButton, spec.rename);
   connectAction(deleteButton, spec.remove);
   if (compareButton) QObject::connect(compareButton, &QPushButton::clicked, &manager, [&] {
-    QDialog compare(&manager); compare.setWindowTitle("Compare Dimension Styles"); compare.resize(740, 500);
+    QDialog compare(&manager); compare.setWindowTitle("Compare Dimension Styles"); compare.resize(640, 400);
     compare.setObjectName("dimensionStyleCompare");
     auto* layout = new QVBoxLayout(&compare);
     auto* selectors = new QHBoxLayout;
@@ -331,7 +332,7 @@ void EditorWindow::ShowSettings() {
   dialog->setObjectName("applicationSettings");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Settings");
-  dialog->resize(680, 620);
+  dialog->resize(600, 420);
   // REQ-449: a category sidebar over a stack of pages. Controls stage their edit as a "commit"
   // closure; Apply/OK run them all, Cancel runs none.
   auto *outer = new QVBoxLayout(dialog);
@@ -339,14 +340,14 @@ void EditorWindow::ShowSettings() {
   outer->addLayout(body, 1);
   auto *sidebar = new QListWidget(dialog);
   sidebar->setObjectName("settingsCategories");
-  sidebar->setFixedWidth(170);
+  sidebar->setFixedWidth(120);
   sidebar->setFrameShape(QFrame::NoFrame);
   sidebar->setFocusPolicy(Qt::NoFocus);
-  sidebar->setSpacing(2);
+  sidebar->setSpacing(0);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
   sidebar->setStyleSheet(QString(
-      "QListWidget { background:%1; border:1px solid %2; border-radius:10px; padding:3px; outline:0; }"
-      "QListWidget::item { padding:5px 10px; border-radius:7px; }"
+      "QListWidget { background:%1; border:1px solid %2; border-radius:4px; padding:2px; outline:0; }"
+      "QListWidget::item { padding:3px 8px; border-radius:3px; }"
       "QListWidget::item:hover:!selected { background:palette(midlight); }"
       "QListWidget::item:selected { background:palette(highlight); color:palette(highlighted-text); }")
       .arg(darkTheme ? "#202529" : "#e3e7eb", darkTheme ? "#3a4247" : "#c5cdd5"));
@@ -356,12 +357,16 @@ void EditorWindow::ShowSettings() {
   body->addWidget(pages, 1);
   auto commits = std::make_shared<std::vector<std::function<void()>>>();
   auto newPage = [&](const char *title, const char *name) {
-    auto *page = new QWidget(pages);
+    auto *scroll = new QScrollArea(pages); // a tall category scrolls, so it does not set every page's height
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto *page = new QWidget(scroll);
     page->setObjectName(name);
     auto *pageLayout = new QVBoxLayout(page);
     pageLayout->setContentsMargins(10, 8, 10, 8);
     pageLayout->setSpacing(8);
-    pages->addWidget(page);
+    scroll->setWidget(page);
+    pages->addWidget(scroll);
     sidebar->addItem(title);
     return pageLayout;
   };
@@ -792,7 +797,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
   dialog->setObjectName("surveyPointDisplay");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Survey point display");
-  dialog->resize(580, 520);
+  dialog->resize(480, 400);
   auto* layout = new QVBoxLayout(dialog);
   layout->setContentsMargins(10, 8, 10, 8);
   layout->setSpacing(8);
@@ -1040,7 +1045,7 @@ void EditorWindow::ShowFeatureLineElevations() {
         ? "Select a feature line before deleting an elevation point."
         : (m_Log.empty() ? "Only elevation points can be deleted here." : QString::fromUtf8(m_Log.back().c_str())));
   });
-  fill(); dialog->resize(900, 520); dialog->show();
+  fill(); dialog->resize(700, 360); dialog->show();
 }
 
 void EditorWindow::ShowAlignResultsDialog() {
@@ -1051,7 +1056,7 @@ void EditorWindow::ShowAlignResultsDialog() {
   dialog.setObjectName("alignResultsDialog");
   dialog.setWindowTitle("ALIGN — Helmert transformation");
   dialog.setWindowModality(Qt::ApplicationModal);
-  dialog.resize(680, 520);
+  dialog.resize(560, 400);
   auto* layout = new QVBoxLayout(&dialog);
   layout->setContentsMargins(10, 6, 10, 6);
   layout->setSpacing(6);
@@ -1182,7 +1187,7 @@ void EditorWindow::ServiceUiRequests() {
     QDialog dialog(this);
     dialog.setObjectName("insertTableDialog");
     dialog.setWindowTitle("Insert Table");
-    dialog.resize(940, 570);
+    dialog.resize(720, 400);
     auto* root = new QVBoxLayout(&dialog);
     auto* body = new QHBoxLayout;
     auto* left = new QVBoxLayout;
@@ -1212,7 +1217,7 @@ void EditorWindow::ServiceUiRequests() {
     left->addWidget(previewCheck);
     auto* preview = new QTableWidget(&dialog);
     preview->setObjectName("insertTablePreview");
-    preview->setMinimumSize(400, 260);
+    preview->setMinimumSize(320, 200);
     preview->setEditTriggers(QAbstractItemView::NoEditTriggers);
     preview->setSelectionMode(QAbstractItemView::NoSelection);
     preview->horizontalHeader()->hide();
@@ -1651,7 +1656,7 @@ void EditorWindow::ShowViewManager() {
   QDialog dialog(this);
   dialog.setObjectName("viewManagerDialog");
   dialog.setWindowTitle("Manage Views & UCS");
-  dialog.resize(650, 510);
+  dialog.resize(460, 320);
   auto* layout = new QVBoxLayout(&dialog);
   auto* current = new QLabel(&dialog);
   current->setObjectName("viewManagerCurrentView");
@@ -1983,14 +1988,14 @@ void EditorWindow::ShowUnits() {
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Drawing Settings - " + QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].name.c_str()));
   dialog->setWindowModality(Qt::WindowModal);
-  dialog->resize(970, 650);
+  dialog->resize(960, 400);
   DrawingSettings staged = m_State.drawing.drawingSettings;
   int stagedUnits = m_State.drawing.drawingInsUnits;
   auto* root = new QVBoxLayout(dialog);
   auto* body = new QHBoxLayout;
   auto* navigation = new QListWidget(dialog);
   navigation->setObjectName("drawingSettingsNavigation");
-  navigation->setFixedWidth(190);
+  navigation->setFixedWidth(120);
   navigation->addItems({"Units and Zone", "Transformation", "Object Layers"});
   navigation->setCurrentRow(0);
   auto* pages = new QStackedWidget(dialog);
@@ -2370,7 +2375,7 @@ void EditorWindow::ShowPageSetupManager(int layoutIndex) {
   m_State.pageSetupLayoutIdx = layoutIndex;
   const bool writable = !ActiveDrawingReadOnly();
   if (writable) EnsureStandardPageSetup(m_State);
-  QDialog dialog(this); dialog.setObjectName("pageSetupManager"); dialog.setWindowTitle("Page Setup Manager"); dialog.resize(650, 430);
+  QDialog dialog(this); dialog.setObjectName("pageSetupManager"); dialog.setWindowTitle("Page Setup Manager"); dialog.resize(540, 320);
   auto* outer = new QVBoxLayout(&dialog);
   auto* current = new QLabel("Current layout: “" + QString::fromUtf8(m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)].name.c_str()) + "”", &dialog);
   outer->addWidget(current);

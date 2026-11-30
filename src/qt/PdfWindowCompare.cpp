@@ -37,7 +37,7 @@ void PdfWindow::ShowComparePanel() {
   const int index = m_SidePages->indexOf(m_CompareScroll);
   m_SidePages->setCurrentIndex(index);
   if (auto* group = findChild<QButtonGroup*>("pdfSideGroup")) if (auto* tab = group->button(index)) tab->setChecked(true);
-  resizeDocks({m_ThumbDock}, {460}, Qt::Horizontal);
+  resizeDocks({m_ThumbDock}, {400}, Qt::Horizontal);
 }
 
 void PdfWindow::BeginCompare() {

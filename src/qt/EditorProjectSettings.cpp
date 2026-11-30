@@ -105,7 +105,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   dialog.setObjectName("projectSettingsDialog");
   dialog.setWindowTitle("Project Settings — " + Utf8(session->project.name));
   dialog.setWindowModality(Qt::WindowModal);
-  dialog.resize(1080, 720);
+  dialog.resize(920, 580);
   dialog.setMinimumSize(800, 520);
   QString projectStyle = darkTheme ? QString::fromLatin1(R"(
     QDialog#projectSettingsDialog { background:#1c2024; color:#edf2f7; }

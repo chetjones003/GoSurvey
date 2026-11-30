@@ -59,7 +59,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   dialog.setObjectName("pointGroupManager");
   dialog.setWindowTitle("Point Groups");
   dialog.setWindowModality(Qt::WindowModal);
-  dialog.resize(850, 610);
+  dialog.resize(760, 480);
 
   auto* root = new QVBoxLayout(&dialog);
   root->setContentsMargins(10, 8, 10, 8);

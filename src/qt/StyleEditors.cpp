@@ -661,7 +661,7 @@ bool EditTextStyleDialog(QWidget* parent, TextStyle* style, bool create) {
   QDialog dialog(parent);
   dialog.setObjectName("textStyleEditor");
   dialog.setWindowTitle(create ? "New Text Style" : "Modify Text Style: " + Q(style->name));
-  dialog.resize(630, 510);
+  dialog.resize(560, 420);
   auto* root = new QVBoxLayout(&dialog);
   if (create) { auto* name = b.Text(&dialog, "name", Q(style->name)); root->addWidget(name); }
   auto* font = Form();
@@ -731,7 +731,7 @@ bool EditMultileaderStyleDialog(QWidget* parent, MultileaderStyle* style, bool c
   QDialog dialog(parent);
   dialog.setObjectName("mleaderStyleEditor");
   dialog.setWindowTitle(create ? "New Multileader Style" : "Modify Multileader Style: " + Q(style->name));
-  dialog.resize(840, 640);
+  dialog.resize(740, 520);
   auto* root = new QVBoxLayout(&dialog);
   if (create) root->addWidget(b.Text(&dialog, "name", Q(style->name)));
   auto* tabs = new QTabWidget(&dialog);
@@ -844,7 +844,7 @@ bool EditTableStyleDialog(QWidget* parent, CadTableStyle* style, bool create, co
     return def;
   });
   QDialog dialog(parent); dialog.setObjectName("tableStyleEditor");
-  dialog.setWindowTitle(create ? "New Table Style" : "Modify Table Style: " + Q(style->name)); dialog.resize(840, 620);
+  dialog.setWindowTitle(create ? "New Table Style" : "Modify Table Style: " + Q(style->name)); dialog.resize(740, 520);
   auto* root = new QVBoxLayout(&dialog);
   if (create) root->addWidget(b.Text(&dialog, "name", Q(style->name)));
   auto* body = new QHBoxLayout;

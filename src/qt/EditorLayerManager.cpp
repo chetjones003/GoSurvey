@@ -283,7 +283,7 @@ void ShowLayerManager(QWidget* parent, AppCommandState& state, const std::functi
   dialog.setObjectName("layerManager");
   dialog.setWindowTitle("Layer Properties Manager");
   dialog.setSizeGripEnabled(true);
-  dialog.resize(1040, std::clamp(240 + static_cast<int>(state.drawing.drawingLayerTable.size()) * kRowHeight, 360, 580));
+  dialog.resize(820, std::clamp(150 + static_cast<int>(state.drawing.drawingLayerTable.size()) * kRowHeight, 280, 560));
   bool dark = dialog.palette().color(QPalette::Window).lightness() < 128;
   dialog.setStyleSheet(LayerManagerStyle(dark));
 
@@ -511,7 +511,7 @@ void ShowLayerManager(QWidget* parent, AppCommandState& state, const std::functi
     noMatches->setVisible(!filter->text().trimmed().isEmpty() && !anyVisible);
     fitVisibleRows();
     layout->activate();
-    dialog.resize(dialog.width(), std::clamp(layout->sizeHint().height(), 320, 580));
+    dialog.resize(dialog.width(), std::clamp(layout->sizeHint().height(), 260, 560));
     int visibleCount = 0;
     for (int i = 0; i < table->rowCount(); ++i) visibleCount += table->isRowHidden(i) ? 0 : 1;
     const int totalCount = table->rowCount();
