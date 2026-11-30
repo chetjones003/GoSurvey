@@ -10,6 +10,7 @@
 #include <GoSurvey/Document/cadtablestyle.hpp>
 #include <GoSurvey/Document/CadSolidPtr.hpp>
 #include <GoSurvey/Geometry/brep.hpp>
+#include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Math/ray3d.hpp>
 
 #include <algorithm>
@@ -53,13 +54,39 @@ struct CadBlockAttrDef {
   float localX = 0.f;
   float localY = 0.f;
   float localZ = 0.f;
+  /// Plotted inches, as a TEXT's height beside it (issue #1732).
   float height = 0.125f;
   float rotationRad = 0.f;
+  /// AutoCAD's attribute modes: an invisible one is never drawn; a constant one is drawn from here, its
+  /// insert carrying no value for it.
+  bool invisible = false;
+  bool constant = false;
+  /// Its own layer and colour, resolved against the insert's as a TEXT's are, and its style's font.
+  EntityAttributes attrs;
+  std::string fontFamily;
 };
 
 struct CadBlockAttrValue {
   std::string tag;
   std::string value;
+  /// Where this insert's own copy stands, in the definition's axes, when it was read from a file (issue
+  /// #1732): a centred value starts where its own length puts it. Unplaced, it stands as its definition does.
+  bool placed = false;
+  float localX = 0.f;
+  float localY = 0.f;
+  float localZ = 0.f;
+  float height = 0.f;
+  float rotationRad = 0.f;
+  /// Its own plane there, and the three above its plane coordinates, as a tilted TEXT's are: MIRROR leaves an
+  /// attribute readable on a mirrored insert.
+  float nx = 0.f;
+  float ny = 0.f;
+  float nz = 1.f;
+  /// When read from a file, its own look as \ref CadBlockAttrDef's, placed or not.
+  bool ownLook = false;
+  bool invisible = false;
+  EntityAttributes attrs;
+  std::string fontFamily;
 };
 
 enum class CadBlockParamKind : std::uint8_t {
@@ -655,6 +682,9 @@ struct CadBlockWorldSeg {
   double x0 = 0.0, y0 = 0.0, z0 = 0.0;
   double x1 = 0.0, y1 = 0.0, z1 = 0.0;
   EntityAttributes attr;
+  /// A chord of a curve (issue #1732): only the curve's own ends, and the middle of an arc, are snap points.
+  bool chord = false;
+  bool startsCurve = false, endsCurve = false, middleAtEnd = false;
 };
 
 struct CadBlockWorldPoint {
@@ -732,6 +762,26 @@ inline void CadBlockXformPoint(const CadBlockXform& xf, float lx, float ly, floa
   *wy = static_cast<float>(y);
   if (wz)
     *wz = static_cast<float>(z);
+}
+
+/// The definition point that \ref CadBlockXformPoint carries to (wx, wy, wz). An axis scaled to nothing
+/// gives 0 there.
+inline void CadBlockXformInversePoint(const CadBlockXform& xf, double wx, double wy, double wz, double* lx, double* ly,
+                                      double* lz) {
+  assert(lx != nullptr && ly != nullptr && lz != nullptr);
+  const auto turn = [](double angle, double* a, double* b) {
+    const double c = std::cos(angle), s = std::sin(angle), na = *a * c - *b * s, nb = *a * s + *b * c;
+    *a = na;
+    *b = nb;
+  };
+  double x = wx - xf.x, y = wy - xf.y, z = wz - xf.z;
+  turn(-static_cast<double>(xf.rotX), &y, &z);
+  turn(-static_cast<double>(xf.rotY), &z, &x);
+  turn(-xf.rotZ, &x, &y);
+  const auto over = [](double v, float scale) { return std::fabs(scale) > 1.e-12f ? v / static_cast<double>(scale) : 0.0; };
+  *lx = over(x, xf.sx);
+  *ly = over(y, xf.sy);
+  *lz = over(z, xf.sz);
 }
 
 /// Rotation part of \ref CadBlockXformPoint — scale then rotZ/rotY/rotX, no translation.
@@ -997,6 +1047,83 @@ inline bool CadBlockNameIsMatchline(std::string_view name) {
   return -1;
 }
 
+/// Capture the definitions reachable from the copied INSERTs, including dynamic source definitions.
+inline void CadBlockCaptureReferencedDefs(const std::vector<CadBlockDefinition>& source,
+                                          const std::vector<CadBlockRef>& refs,
+                                          std::vector<CadBlockDefinition>& captured) {
+  std::vector<int> pending;
+  std::vector<bool> seen(source.size());
+  const auto enqueue = [&](std::string_view name) {
+    if (name.empty())
+      return;
+    const int index = CadBlockFindDef(source, name);
+    if (index >= 0 && !seen[index]) {
+      seen[index] = true;
+      pending.push_back(index);
+    }
+  };
+  for (const CadBlockRef& ref : refs) {
+    enqueue(ref.defName);
+    enqueue(ref.dynamicCanonicalName);
+  }
+  for (size_t i = 0; i < pending.size(); ++i) {
+    const CadBlockDefinition& def = source[pending[i]];
+    captured.push_back(def);
+    for (const CadBlockNested& child : def.content.nested)
+      enqueue(child.defName);
+  }
+}
+
+/// Prepare private copies for insertion. Resolve all names before rewriting any references so
+/// shared dependencies use the same name and generated names cannot shadow a source definition.
+/// Returns the first missing geometry definition, or nullptr on success.
+[[nodiscard]] inline const std::string* CadBlockPreparePaste(
+    const std::vector<CadBlockDefinition>& destination, std::vector<CadBlockDefinition>& defs,
+    std::vector<CadBlockRef>& refs) {
+  for (const CadBlockRef& ref : refs) {
+    if (CadBlockFindDef(defs, ref.defName) < 0)
+      return &ref.defName;
+  }
+  for (const CadBlockDefinition& def : defs) {
+    for (const CadBlockNested& child : def.content.nested) {
+      if (CadBlockFindDef(defs, child.defName) < 0)
+        return &child.defName;
+    }
+  }
+
+  std::vector<std::string> names;
+  for (const CadBlockDefinition& def : defs) {
+    std::string name = def.name;
+    if (CadBlockFindDef(destination, name) >= 0) {
+      for (size_t suffix = 1;; ++suffix) {
+        name = def.name + "_paste" + std::to_string(suffix);
+        if (CadBlockFindDef(destination, name) < 0 && CadBlockFindDef(defs, name) < 0)
+          break;
+      }
+    }
+    names.push_back(std::move(name));
+  }
+
+  const auto remap = [&](std::string& name) {
+    const int index = CadBlockFindDef(defs, name);
+    if (index >= 0)
+      name = names[index];
+  };
+  for (CadBlockRef& ref : refs) {
+    remap(ref.defName);
+    if (!ref.dynamicCanonicalName.empty())
+      remap(ref.dynamicCanonicalName);
+  }
+  for (CadBlockDefinition& def : defs) {
+    def.id = 0;
+    for (CadBlockNested& child : def.content.nested)
+      remap(child.defName);
+  }
+  for (size_t i = 0; i < defs.size(); ++i)
+    defs[i].name = std::move(names[i]);
+  return nullptr;
+}
+
 [[nodiscard]] inline int CadBlockFindConnection(const CadBlockDefinition& def, std::string_view name) {
   for (int i = 0; i < static_cast<int>(def.connections.size()); ++i) {
     if (CadBlockEqCi(def.connections[static_cast<size_t>(i)].name, name))
@@ -1205,13 +1332,10 @@ inline void CadBlockShiftContent(CadBlockContent* c, float dx, float dy, float d
     c->setVertex(vi, v);
   }
   for (CadAnnotation& t : c->cadAnnotations) {
-    t.insX += dx;
-    t.insY += dy;
-    t.insZ += dz;
-    t.boxMinX += dx;
-    t.boxMaxX += dx;
-    t.boxMinY += dy;
-    t.boxMaxY += dy;
+    // In a tilted annotation's own plane coordinates (issue #1700), and a dimension's points with it.
+    float px = 0.f, py = 0.f, pz = 0.f;
+    CadAnnotationPlaneDelta(t, dx, dy, dz, &px, &py, &pz);
+    CadAnnotationShiftInPlane(t, px, py, pz);
   }
   for (CadBlockNested& n : c->nested) {
     n.xf.x += dx;
@@ -1264,6 +1388,19 @@ struct CadBlockWalkFrame {
 
 [[nodiscard]] inline std::string CadBlockAttrGet(const CadBlockRef& r, const CadBlockDefinition& def,
                                                  std::string_view tag);
+
+/// Marks the segments from \p first on as the chords of one curve: \p open gives it ends and a middle.
+inline void CadBlockMarkCurve(std::vector<CadBlockWorldSeg>* segs, size_t first, bool open) {
+  const size_t n = segs->size() - first;
+  for (size_t i = first; i < segs->size(); ++i)
+    (*segs)[i].chord = true;
+  if (!open || n == 0)
+    return;
+  (*segs)[first].startsCurve = true;
+  segs->back().endsCurve = true;
+  if (n % 2 == 0)
+    (*segs)[first + n / 2 - 1].middleAtEnd = true;
+}
 
 inline void CadBlockCollectWorldLines(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,
                                       const EntityAttributes& insertAttr, std::vector<CadBlockWorldSeg>* out) {
@@ -1349,7 +1486,7 @@ inline void CadBlockCollectWorldLines(const std::vector<CadBlockDefinition>& def
         stepPt(k, &bx, &by, &bz);
         double qx = 0.0, qy = 0.0, qz = 0.0;
         xformPt(bx, by, bz, &qx, &qy, &qz);
-        out->push_back(CadBlockWorldSeg{px, py, pz, qx, qy, qz, ra});
+        out->push_back(CadBlockWorldSeg{px, py, pz, qx, qy, qz, ra, true});
         px = qx;
         py = qy;
         pz = qz;
@@ -1364,29 +1501,63 @@ inline void CadBlockCollectWorldLines(const std::vector<CadBlockDefinition>& def
         if (static_cast<size_t>(p) < c.userPolylineAttrs.size())
           pa = c.userPolylineAttrs[static_cast<size_t>(p)];
         const EntityAttributes ra = CadBlockResolveAttr(pa, insertAttr);
-        for (int v = a; v + 1 < b; ++v) {
-          const size_t i0 = static_cast<size_t>(v);
-          const size_t i1 = static_cast<size_t>(v + 1);
-          if (i1 >= c.vertexCount())
-            break;
-          CadBlockWorldSeg s;
-          xformPt(c.vertex(i0).x, c.vertex(i0).y, c.vertex(i0).z, &s.x0, &s.y0, &s.z0);
-          xformPt(c.vertex(i1).x, c.vertex(i1).y, c.vertex(i1).z, &s.x1, &s.y1, &s.z1);
-          s.attr = ra;
-          out->push_back(s);
-        }
+        const auto edge = [&](size_t i0, size_t i1) {
+          if (i0 >= c.vertexCount() || i1 >= c.vertexCount())
+            return;
+          const CadPolyVertex v0 = c.vertex(i0), v1 = c.vertex(i1);
+          const double bulge = i0 < c.userPolylineVertsBulge.size() ? c.userPolylineVertsBulge[i0] : 0.f;
+          const auto add = [&](double ax, double ay, double az, double bx, double by, double bz) {
+            CadBlockWorldSeg s;
+            xformPt(ax, ay, az, &s.x0, &s.y0, &s.z0);
+            xformPt(bx, by, bz, &s.x1, &s.y1, &s.z1);
+            s.attr = ra;
+            out->push_back(s);
+          };
+          // An arc edge lies in plan at its vertices' elevation; one that climbs is drawn as its chord.
+          if (std::fabs(bulge) > 1.e-9 && v0.z == v1.z)
+          {
+            const size_t first = out->size();
+            ForEachBulgeChord(v0.x, v0.y, v1.x, v1.y, bulge, 16, [&](double ax, double ay, double bx, double by) {
+              add(ax, ay, v0.z, bx, by, v0.z);
+            });
+            CadBlockMarkCurve(out, first, true);
+          } else
+            add(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z);
+        };
+        for (int v = a; v + 1 < b; ++v)
+          edge(static_cast<size_t>(v), static_cast<size_t>(v + 1));
         const bool closed = static_cast<size_t>(p) < c.userPolylineClosed.size() && c.userPolylineClosed[static_cast<size_t>(p)] != 0;
-        if (closed && b - a >= 2) {
-          const size_t i0 = static_cast<size_t>(b - 1);
-          const size_t i1 = static_cast<size_t>(a);
-          CadBlockWorldSeg s;
-          xformPt(c.vertex(i0).x, c.vertex(i0).y, c.vertex(i0).z, &s.x0, &s.y0, &s.z0);
-          xformPt(c.vertex(i1).x, c.vertex(i1).y, c.vertex(i1).z, &s.x1, &s.y1, &s.z1);
-          s.attr = ra;
-          out->push_back(s);
-        }
+        if (closed && b - a >= 2)
+          edge(static_cast<size_t>(b - 1), static_cast<size_t>(a));
       }
     }
+    // Arcs and ellipses (issue #1732), each in its own plane.
+    const auto curve = [&](const EntityAttributes& ra, int segments, bool open, const auto& pointAt) {
+      const size_t first = out->size();
+      ray3d::Vec3 from = pointAt(0.0);
+      for (int k = 1; k <= segments; ++k) {
+        const ray3d::Vec3 to = pointAt(static_cast<double>(k) / segments);
+        CadBlockWorldSeg s;
+        xformPt(from.x, from.y, from.z, &s.x0, &s.y0, &s.z0);
+        xformPt(to.x, to.y, to.z, &s.x1, &s.y1, &s.z1);
+        s.attr = ra;
+        out->push_back(s);
+        from = to;
+      }
+      CadBlockMarkCurve(out, first, open);
+    };
+    for (size_t i = 0; i < c.userArcs.size(); ++i) {
+      const CadArc& arc = c.userArcs[i];
+      if (!(arc.r > 1.e-12) || !std::isfinite(arc.sweepRad))
+        continue;
+      const ucs::Ucs plane = CurvePlane(arc);
+      const int segments = 2 * std::clamp(static_cast<int>(std::fabs(arc.sweepRad) / 0.4f) + 1, 1, 32);
+      curve(CadBlockResolveAttr(i < c.userArcAttrs.size() ? c.userArcAttrs[i] : EntityAttributes{}, insertAttr), segments, true,
+            [&](double t) { return CurvePointAt(plane, arc.r, arc.startRad + static_cast<double>(arc.sweepRad) * t); });
+    }
+    for (size_t i = 0; i < c.userEllipses.size(); ++i)
+      curve(CadBlockResolveAttr(i < c.userEllAttrs.size() ? c.userEllAttrs[i] : EntityAttributes{}, insertAttr), 48, false,
+            [&](double t) { return EllipseWorldPointAt(c.userEllipses[i], 6.28318530717958647692 * t); });
     for (const CadBlockNested& child : c.nested) {
       if (n >= kCadBlockMaxNest)
         break;
@@ -1455,8 +1626,33 @@ inline void CadBlockCollectWorldCenters(const std::vector<CadBlockDefinition>& d
   }
 }
 
+/// For each definition, whether it or one nested in it holds text or an attribute: whether an insert of it
+/// is worth walking for its text.
+[[nodiscard]] inline std::vector<bool> CadBlocksWithText(const std::vector<CadBlockDefinition>& defs) {
+  std::vector<bool> has(defs.size());
+  for (size_t i = 0; i < defs.size(); ++i)
+    has[i] = !defs[i].content.cadAnnotations.empty() || !defs[i].attrDefs.empty();
+  bool changed = true;
+  for (int pass = 0; changed && pass < kCadBlockMaxNest; ++pass) {  // one nesting level each
+    changed = false;
+    for (size_t i = 0; i < defs.size(); ++i) {
+      for (const CadBlockNested& child : defs[i].content.nested) {
+        const int ci = has[i] ? -1 : CadBlockFindDef(defs, child.defName);
+        if (ci >= 0 && has[static_cast<size_t>(ci)])
+          has[i] = changed = true;
+      }
+    }
+  }
+  return has;
+}
+
+/// An insert's text in world coordinates. With \p shownAttrs it is what an insert with \p insertAttr shows
+/// (issue #1732), each text's attributes beside it: the attributes the insert carries and no invisible ones,
+/// and a mirroring insert's text in the plane that mirrors it. Without, it is what EXPLODE leaves: every
+/// attribute, and readable text.
 inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,
-                                            std::vector<CadAnnotation>* out) {
+                                            std::vector<CadAnnotation>* out, const EntityAttributes& insertAttr = {},
+                                            std::vector<EntityAttributes>* shownAttrs = nullptr) {
   assert(out != nullptr);
   const int root = CadBlockFindDef(defs, rootRef.defName);
   if (root < 0)
@@ -1478,8 +1674,74 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
       CadBlockApplyActionsToPoint(def, localRef, &ax, &ay, "labels", group);
       CadBlockXformPoint(fr.xf, ax, ay, lz, wx, wy, wz);
     };
-    for (const CadAnnotation& t : def.content.cadAnnotations) {
+    // Out of plan (issue #1700): the text stands in the plane the insert carries its own plane to, after the
+    // block's label actions when it lies in plan in the definition.
+    const auto placeOutOfPlan = [&](CadAnnotation& a) {
+      const bool inPlan = !CadAnnotationTilted(a);
+      const std::string group = CadBlockLabelGroupOf(a.text);
+      const double r = static_cast<double>(a.rotationRad);
+      const auto local = [&](double x, double y) {
+        if (inPlan)
+          CadBlockApplyActionsToPoint(def, localRef, &x, &y, "labels", group);
+        return CadAnnotationPlaneToLocal(a, x, y);
+      };
+      const ray3d::Vec3 at = local(a.insX, a.insY);
+      const auto carried = [&](double x, double y) {
+        const ray3d::Vec3 d = ray3d::Sub(local(a.insX + x, a.insY + y), at);
+        float wx = 0.f, wy = 0.f, wz = 0.f;
+        CadBlockXformDirection(fr.xf, static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z), &wx, &wy, &wz);
+        return ray3d::Vec3{wx, wy, wz};
+      };
+      const ray3d::Vec3 along = carried(std::cos(r), std::sin(r)), up = carried(-std::sin(r), std::cos(r));
+      const double alongLen = ray3d::Length(along);
+      ray3d::Vec3 n = ray3d::Cross(along, up);
+      const double nLen = ray3d::Length(n);
+      // Square to its baseline, as AutoCAD sizes text an uneven insert leans over (issue #1732).
+      const double upLen = alongLen > 1e-12 ? nLen / alongLen : ray3d::Length(up);
+      if (!(nLen > 1e-9 * alongLen * ray3d::Length(up)) || !std::isfinite(nLen))
+        n = {0.0, 0.0, 1.0};  // squashed to a line: it has no plane left, and lies flat
+      else
+        n = ray3d::Scale(n, 1.0 / nLen);
+      if (std::fabs(n.x) <= 1e-6 && std::fabs(n.y) <= 1e-6 && n.z > 0.0)
+        n = {0.0, 0.0, 1.0};  // turned back into plan, exactly
+      const float width = CadMtextFrameWidth(a), height = CadMtextFrameHeight(a);
+      double wx = 0.0, wy = 0.0, wz = 0.0;
+      CadBlockXformPoint(fr.xf, at.x, at.y, at.z, &wx, &wy, &wz);
+      a.nx = static_cast<float>(n.x);
+      a.ny = static_cast<float>(n.y);
+      a.nz = static_cast<float>(n.z);
+      const ucs::Ucs u = CadAnnotationPlaneAxes(a);
+      a.insZ = static_cast<float>(ray3d::Dot({wx, wy, wz}, u.zAxis));
+      const ucs::Point2D q = CadAnnotationLocalToPlane(a, {wx, wy, wz});
+      a.insX = static_cast<float>(q.x);
+      a.insY = static_cast<float>(q.y);
+      a.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(along, u.yAxis), ray3d::Dot(along, u.xAxis)));
+      a.plottedHeightInches *= static_cast<float>(upLen);
+      if (a.kind == CadAnnotation::Kind::Mtext) {
+        CadMtextPlaceFrame(a, width * static_cast<float>(alongLen), height * static_cast<float>(upLen));
+      } else {
+        a.boxMinX = a.boxMaxX = a.insX;
+        a.boxMinY = a.boxMaxY = a.insY;
+      }
+    };
+    const bool mirrors = (fr.xf.sx < 0.f) != (fr.xf.sy < 0.f);
+    const bool uneven = std::fabs(std::fabs(fr.xf.sx) - std::fabs(fr.xf.sy)) > 1.e-6f * std::fabs(fr.xf.sx);
+    const bool outOfPlan = fr.xf.rotX != 0.f || fr.xf.rotY != 0.f || (shownAttrs != nullptr ? mirrors || uneven : uneven && !mirrors);
+    for (size_t ti = 0; ti < def.content.cadAnnotations.size(); ++ti) {
+      const CadAnnotation& t = def.content.cadAnnotations[ti];
+      const bool text = t.kind == CadAnnotation::Kind::Text || t.kind == CadAnnotation::Kind::Mtext;
+      if (shownAttrs != nullptr) {
+        if (!text)
+          continue;
+        shownAttrs->push_back(CadBlockResolveAttr(
+            ti < def.content.cadAnnotationAttrs.size() ? def.content.cadAnnotationAttrs[ti] : EntityAttributes{}, insertAttr));
+      }
       CadAnnotation a = t;
+      if (text && (CadAnnotationTilted(t) || outOfPlan)) {
+        placeOutOfPlan(a);
+        out->push_back(std::move(a));
+        continue;
+      }
       const std::string group = CadBlockLabelGroupOf(t.text);
       xformLabel(t.insX, t.insY, t.insZ, group, &a.insX, &a.insY, &a.insZ);
       a.rotationRad += fr.xf.rotZ;
@@ -1487,19 +1749,21 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
       a.plottedHeightInches *= sc;
       const bool hasBox = t.boxMaxX > t.boxMinX && t.boxMaxY > t.boxMinY;
       if (hasBox && t.kind == CadAnnotation::Kind::Mtext) {
-        // Transform each text-frame axis independently so nonuniform block scales do not
-        // inflate the short axis to match the long one.
-        float ix = t.insX, iy = t.insY, iz = t.insZ;
-        xformLabel(t.insX, t.insY, t.insZ, group, &ix, &iy, &iz);
-        const float c = std::cos(t.rotationRad), s = std::sin(t.rotationRad);
-        float wx = t.insX + c, wy = t.insY + s, wz = t.insZ;
-        float hx = t.insX - s, hy = t.insY + c, hz = t.insZ;
-        xformLabel(wx, wy, wz, group, &wx, &wy, &wz);
-        xformLabel(hx, hy, hz, group, &hx, &hy, &hz);
-        const float wdx = wx - ix, wdy = wy - iy;
-        const float hdx = hx - ix, hdy = hy - iy;
-        a.insX = ix;
-        a.insY = iy;
+        // Evaluate actions at the local probes before taking their differences. Transform
+        // the two axes independently without the insertion translation, which can erase them.
+        double ix = t.insX, iy = t.insY;
+        const double angle = t.rotationRad;
+        const double c = std::cos(angle), s = std::sin(angle);
+        double wx = ix + c, wy = iy + s;
+        double hx = ix - s, hy = iy + c;
+        CadBlockApplyActionsToPoint(def, localRef, &ix, &iy, "labels", group);
+        CadBlockApplyActionsToPoint(def, localRef, &wx, &wy, "labels", group);
+        CadBlockApplyActionsToPoint(def, localRef, &hx, &hy, "labels", group);
+        float wdx = 0.f, wdy = 0.f, hdx = 0.f, hdy = 0.f;
+        CadBlockXformDirection(fr.xf, static_cast<float>(wx - ix), static_cast<float>(wy - iy), 0.f,
+                               &wdx, &wdy, nullptr);
+        CadBlockXformDirection(fr.xf, static_cast<float>(hx - ix), static_cast<float>(hy - iy), 0.f,
+                               &hdx, &hdy, nullptr);
         a.rotationRad = std::atan2(wdy, wdx);
         CadMtextPlaceFrame(a, CadMtextFrameWidth(t) * std::hypot(wdx, wdy),
                            CadMtextFrameHeight(t) * std::hypot(hdx, hdy));
@@ -1527,13 +1791,46 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
     }
     const CadBlockRef* valRef = fr.ref;
     for (const CadBlockAttrDef& ad : def.attrDefs) {
+      const CadBlockAttrValue* own = nullptr;
+      if (valRef)
+        for (const CadBlockAttrValue& v : valRef->attributes)
+          if (CadBlockEqCi(v.tag, ad.tag)) {
+            own = &v;
+            break;
+          }
+      const bool placed = own != nullptr && own->placed, ownLook = own != nullptr && own->ownLook;
+      if (shownAttrs != nullptr) {
+        const std::string& shown = own != nullptr ? own->value : ad.defaultValue;
+        if ((ownLook ? own->invisible : ad.invisible) || (own == nullptr && !ad.constant) || shown.empty())
+          continue;
+        shownAttrs->push_back(CadBlockResolveAttr(ownLook ? own->attrs : ad.attrs, insertAttr));
+      }
       CadAnnotation a;
       a.kind = CadAnnotation::Kind::Text;
-      xformLabel(ad.localX, ad.localY, ad.localZ, CadBlockLabelGroupOf(ad.tag), &a.insX, &a.insY, &a.insZ);
-      a.plottedHeightInches = ad.height * std::max(std::fabs(fr.xf.sx), std::fabs(fr.xf.sy));
-      a.rotationRad = ad.rotationRad + fr.xf.rotZ;
-      if (valRef)
-        a.text = CadBlockAttrGet(*valRef, def, ad.tag);
+      a.fontFamily = ownLook ? own->fontFamily : ad.fontFamily;
+      a.insX = placed ? own->localX : ad.localX;
+      a.insY = placed ? own->localY : ad.localY;
+      a.insZ = placed ? own->localZ : ad.localZ;
+      a.plottedHeightInches = placed ? own->height : ad.height;
+      a.rotationRad = placed ? own->rotationRad : ad.rotationRad;
+      if (placed) {
+        a.nx = own->nx;
+        a.ny = own->ny;
+        a.nz = own->nz;
+      }
+      if (outOfPlan || CadAnnotationTilted(a)) {  // it stands in the insert's plane, as its TEXT does (issue #1700)
+        a.text = ad.tag;  // the tag names its label group
+        placeOutOfPlan(a);
+      } else {
+        float x = 0.f, y = 0.f, z = 0.f;
+        xformLabel(a.insX, a.insY, a.insZ, CadBlockLabelGroupOf(ad.tag), &x, &y, &z);
+        a.insX = x;
+        a.insY = y;
+        a.insZ = z;
+        a.plottedHeightInches *= std::max(std::fabs(fr.xf.sx), std::fabs(fr.xf.sy));
+        a.rotationRad += static_cast<float>(fr.xf.rotZ);
+      }
+      a.text = valRef ? CadBlockAttrGet(*valRef, def, ad.tag) : std::string();
       if (a.text.empty())
         a.text = ad.defaultValue;
       out->push_back(std::move(a));
@@ -1620,6 +1917,36 @@ inline void CadBlockSetLocalZAxis(CadBlockXform* xf, float nx, float ny, float n
   return true;
 }
 
+/// The text of \p ref's value \p value where \p ref shows it, for a writer, hidden or not. False when
+/// \p def has no such attribute.
+[[nodiscard]] inline bool CadBlockAttrWorldText(const CadBlockDefinition& def, const CadBlockRef& ref,
+                                                const CadBlockAttrValue& value, CadAnnotation* out) {
+  assert(out != nullptr);
+  for (const CadBlockAttrDef& ad : def.attrDefs) {
+    if (!CadBlockEqCi(ad.tag, value.tag))
+      continue;
+    std::vector<CadBlockDefinition> one(1);
+    one[0].name = ref.defName;
+    one[0].parameters = def.parameters;
+    one[0].actions = def.actions;
+    one[0].attrDefs = {ad};
+    one[0].attrDefs[0].invisible = false;
+    CadBlockRef r = ref;
+    r.attributes = {value};
+    r.attributes[0].invisible = false;
+    r.attributes[0].value = "x";
+    std::vector<CadAnnotation> texts;
+    std::vector<EntityAttributes> attrs;
+    CadBlockCollectWorldAnnotations(one, r, &texts, {}, &attrs);
+    if (texts.empty())
+      return false;
+    *out = std::move(texts.front());
+    out->text = value.value;
+    return true;
+  }
+  return false;
+}
+
 inline void CadBlockCollectWorldSolids(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,
                                        const EntityAttributes& insertAttr, std::vector<CadBlockWorldSolid>* out) {
   assert(out != nullptr);
@@ -1676,9 +2003,12 @@ inline void CadBlockCollectSnapPoints(const std::vector<CadBlockDefinition>& def
   CadBlockCollectWorldLines(defs, rootRef, dummy, &segs);
   out->push_back(CadBlockWorldPoint{rootRef.xf.x, rootRef.xf.y, rootRef.xf.z});
   for (const CadBlockWorldSeg& s : segs) {
-    out->push_back(CadBlockWorldPoint{s.x0, s.y0, s.z0});
-    out->push_back(CadBlockWorldPoint{s.x1, s.y1, s.z1});
-    out->push_back(CadBlockWorldPoint{0.5 * (s.x0 + s.x1), 0.5 * (s.y0 + s.y1), 0.5 * (s.z0 + s.z1)});
+    if (!s.chord || s.startsCurve)
+      out->push_back(CadBlockWorldPoint{s.x0, s.y0, s.z0});
+    if (!s.chord || s.endsCurve || s.middleAtEnd)
+      out->push_back(CadBlockWorldPoint{s.x1, s.y1, s.z1});
+    if (!s.chord)
+      out->push_back(CadBlockWorldPoint{0.5 * (s.x0 + s.x1), 0.5 * (s.y0 + s.y1), 0.5 * (s.z0 + s.z1)});
   }
 }
 
@@ -1699,6 +2029,17 @@ inline void CadBlockWorldAabb(const std::vector<CadBlockDefinition>& defs, const
   std::vector<CadAnnotation> anns;
   CadBlockCollectWorldAnnotations(defs, ref, &anns);
   for (const CadAnnotation& a : anns) {
+    if (CadAnnotationTilted(a)) {  // where it stands, seen from above (issue #1700): TEXT by its insertion, as in plan
+      const ray3d::Vec3 at = CadAnnotationPlaneToLocal(a, a.insX, a.insY);
+      float x0 = static_cast<float>(at.x), y0 = static_cast<float>(at.y), x1 = x0, y1 = y0;
+      if (a.kind == CadAnnotation::Kind::Mtext && a.boxMaxX > a.boxMinX && a.boxMaxY > a.boxMinY)
+        CadTextAnnotationBounds(a, 0.f, &x0, &y0, &x1, &y1);
+      *mnX = std::min(*mnX, x0);
+      *mxX = std::max(*mxX, x1);
+      *mnY = std::min(*mnY, y0);
+      *mxY = std::max(*mxY, y1);
+      continue;
+    }
     *mnX = std::min(*mnX, a.insX);
     *mxX = std::max(*mxX, a.insX);
     *mnY = std::min(*mnY, a.insY);
@@ -1818,6 +2159,64 @@ inline void CadBlockMirror(CadBlockRef* r, float ax, float ay, float bx, float b
       return d.defaultValue;
   }
   return {};
+}
+
+/// Stands \p value, an ATTRIB read from a file, where the file has it in its insert \p xf (issue #1732):
+/// \p at, its baseline start, and \p rotationRad in the OCS of \p normal, both in the insert's own coordinates;
+/// \p height in drawing units. Left standing as its definition does when the insert has no such place.
+inline void CadBlockAttrPlace(CadBlockAttrValue* value, const CadBlockXform& xf, const ray3d::Vec3& at,
+                              const ray3d::Vec3& normal, double rotationRad, double height, double modelUnitsPerPlottedInch) {
+  assert(value != nullptr);
+  ucs::Ucs ocs;
+  if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z) || !std::isfinite(rotationRad) || !(height > 0.0) ||
+      !std::isfinite(height) || !ucs::FromNormal({0.0, 0.0, 0.0}, normal, &ocs))
+    return;
+  const double c = std::cos(rotationRad), s = std::sin(rotationRad);
+  const ray3d::Vec3 start = ucs::UcsToWorld(ocs, at);
+  const auto local = [&](const ray3d::Vec3& w) {
+    ray3d::Vec3 l;
+    CadBlockXformInversePoint(xf, w.x, w.y, w.z, &l.x, &l.y, &l.z);
+    return l;
+  };
+  const ray3d::Vec3 from = local(start);
+  const ray3d::Vec3 along = ray3d::Sub(
+      local(ray3d::Add(start, ray3d::Add(ray3d::Scale(ocs.xAxis, c), ray3d::Scale(ocs.yAxis, s)))), from);
+  const ray3d::Vec3 up = ray3d::Sub(
+      local(ray3d::Add(start, ray3d::Add(ray3d::Scale(ocs.xAxis, -s), ray3d::Scale(ocs.yAxis, c)))), from);
+  ray3d::Vec3 n = ray3d::Cross(along, up);
+  const double alongLen = ray3d::Length(along), nLen = ray3d::Length(n);
+  if (!(nLen > 1.e-9 * alongLen * ray3d::Length(up)) || !std::isfinite(nLen))
+    return;
+  n = ray3d::Scale(n, 1.0 / nLen);
+  if (std::fabs(n.x) <= 1.e-6 && std::fabs(n.y) <= 1.e-6)
+    n = {0.0, 0.0, n.z > 0.0 ? 1.0 : -1.0};  // the insert's own plane, exactly, or its back
+  CadAnnotation plane;
+  plane.kind = CadAnnotation::Kind::Text;
+  plane.nx = static_cast<float>(n.x);
+  plane.ny = static_cast<float>(n.y);
+  plane.nz = static_cast<float>(n.z);
+  const ucs::Ucs axes = CadAnnotationPlaneAxes(plane);
+  // How tall the insert shows a unit of height across that baseline: square to it, as it is collected.
+  const ray3d::Vec3 u = ray3d::Scale(along, 1.0 / alongLen), v = ray3d::Cross(n, u);
+  const auto carried = [&](const ray3d::Vec3& d) {
+    float x = 0.f, y = 0.f, z = 0.f;
+    CadBlockXformDirection(xf, static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z), &x, &y, &z);
+    return ray3d::Vec3{x, y, z};
+  };
+  const ray3d::Vec3 wu = carried(u);
+  const double size = ray3d::Length(ray3d::Cross(wu, carried(v))) / ray3d::Length(wu);
+  if (!(size > 1.e-9) || !std::isfinite(size))
+    return;
+  const ucs::Point2D q = CadAnnotationLocalToPlane(plane, from);
+  value->placed = true;
+  value->localX = static_cast<float>(q.x);
+  value->localY = static_cast<float>(q.y);
+  value->localZ = static_cast<float>(ray3d::Dot(from, axes.zAxis));
+  value->nx = plane.nx;
+  value->ny = plane.ny;
+  value->nz = plane.nz;
+  value->rotationRad = static_cast<float>(std::atan2(ray3d::Dot(along, axes.yAxis), ray3d::Dot(along, axes.xAxis)));
+  value->height = static_cast<float>(height / size / std::max(modelUnitsPerPlottedInch, 1.e-6));
 }
 
 inline void CadBlockAttrSet(CadBlockRef* r, std::string tag, std::string value) {

@@ -93,6 +93,10 @@ created on whatever layer is shown there.
 **Hover any ribbon button** for a tooltip that says what it does and gives the command-line
 equivalent. Tooltips can be turned off in **Settings → Display**.
 
+**Minimize the ribbon** to give its height to the drawing: double-click a ribbon tab, press `Ctrl+F1`,
+or click the arrow at the right of the tabs. Only the tabs stay. Click a tab, or use the arrow or
+`Ctrl+F1` again, to bring the ribbon back. GoSurvey remembers the choice.
+
 ---
 
 ## Drawing tabs
@@ -191,8 +195,8 @@ Bottom of the window.
 
 | Element | What it does |
 |---|---|
-| **☰ hamburger** | Layouts and spaces menu: Model space, each paper layout, New paper layout |
-| **Model** / layout tabs / **+** | Switch space; **+** adds a layout. **Right-click a layout tab** for Rename, Move or Copy…, Page Setup Manager…, Viewports…, Delete |
+| **Model** / layout tabs | Switch space. Tabs that do not fit scroll. **Right-click a layout tab** for Rename, Move or Copy…, Page Setup Manager…, Viewports…, Delete |
+| **☰** | Opens the Layout Manager |
 | **X / Y / Z readout** | Live crosshair coordinates at the display precision set in `UNITS` |
 | **UCS: World** / **UCS: Elev \<z\>** | The current work plane. Shows `World` on the world XY plane, otherwise the elevation new geometry will be drawn at |
 
@@ -208,6 +212,7 @@ Bottom of the window.
 | **POLAR** | Polar tracking — **the button toggles but has no effect yet** |
 | **Plot scale** | Annotation-scale dropdown, e.g. `1" = 50'`. Same as `PLOTSCALE` |
 | **Annotation scale** | Sets the scale that annotative objects are sized for, in model space and paper space. It never moves the view. A new drawing starts with AutoCAD's standard list. See [[Views and Navigation]] |
+| **MULTI** | Multi Selection: choose between objects that overlap where you click |
 | **SEL** | Opens the Selection panel, which lists the selected entities so you can toggle each one |
 
 ---

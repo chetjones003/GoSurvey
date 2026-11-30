@@ -90,8 +90,8 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
   dialog.setWindowModality(Qt::ApplicationModal);
   dialog.setMinimumWidth(620);
   auto* layout = new QVBoxLayout(&dialog);
-  layout->setContentsMargins(24, 20, 24, 18);
-  layout->setSpacing(10);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(6);
 
   auto label = [&](const QString& text, const char* name) {
     auto* value = new QLabel(text, &dialog);
@@ -103,10 +103,10 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
   auto button = [&](const char* name, const QString& text, bool primary) {
     auto* value = new QPushButton(text, &dialog);
     value->setObjectName(name);
-    value->setMinimumHeight(34);
+    value->setMinimumHeight(24);
     if (primary) {
       value->setDefault(true);
-      value->setStyleSheet(QString("QPushButton { background:%1; color:white; font-weight:600; padding:6px 18px; "
+      value->setStyleSheet(QString("QPushButton { background:%1; color:white; font-weight:600; padding:3px 10px; "
                                    "border:0; border-radius:4px; } QPushButton:hover { background:%2; }")
                                .arg(QtAccentFor(dark).fill, QtAccentFor(dark).fillHover));
     }
@@ -139,8 +139,8 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
     frame->setStyleSheet(QString("QFrame#%1 { background:%2; border:%3; border-radius:6px; }")
                              .arg(name, cardFill, recommended ? QString("2px solid %1").arg(QtAccentFor(dark).strong) : "1px solid " + border));
     auto* box = new QVBoxLayout(frame);
-    box->setContentsMargins(14, 12, 14, 12);
-    box->setSpacing(8);
+    box->setContentsMargins(8, 6, 8, 6);
+    box->setSpacing(6);
     auto* titleLabel = new QLabel(title, frame);
     titleLabel->setStyleSheet("font-size:14px;font-weight:600;");
     box->addWidget(titleLabel);
@@ -158,7 +158,7 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
   takeOverBox->addStretch();
   takeOverBox->addWidget(takeOver);
   auto* cards = new QHBoxLayout;
-  cards->setSpacing(12);
+  cards->setSpacing(8);
   cards->addWidget(readOnlyBox->parentWidget());
   cards->addWidget(takeOverBox->parentWidget());
   auto* footer = new QHBoxLayout;
@@ -288,7 +288,7 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
   auto* steps = new QLabel("1  Drawing     ›     2  Align     ›     3  Points     ›     4  Confirm", &dialog);
   steps->setObjectName("addDrawingSteps");
   steps->setTextFormat(Qt::RichText);
-  steps->setStyleSheet("font-size: 13px; padding: 8px;");
+  steps->setStyleSheet("font-size: 13px; padding: 3px;");
   root->addWidget(steps);
   auto* stack = new QStackedWidget(&dialog);
   stack->setObjectName("addDrawingPages");
@@ -498,7 +498,7 @@ void ApplyProjectWorkflowDarkStyle(QDialog& dialog) {
     }
     QPushButton {
       background: #383a3c; color: #edf2f7; border: 1px solid #4b4e50;
-      border-radius: 4px; padding: 6px 10px;
+      border-radius: 4px; padding: 3px 10px;
     }
     QPushButton:hover { background: #45484a; }
     QPushButton:pressed { background: #303234; }
@@ -625,7 +625,7 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
   auto* session = ProjectSession(m_State, uid); if (!session) return;
   if (session->readOnly) { QMessageBox::warning(this, "Create Turnover", "This project is read-only. Nothing was written."); return; }
   QDialog dialog(this); dialog.setObjectName("projectTurnoverDialog");
-  dialog.setWindowTitle("Create Turnover — " + QString::fromUtf8(session->project.name.c_str())); dialog.setMinimumSize(560, 520);
+  dialog.setWindowTitle("Create Turnover — " + QString::fromUtf8(session->project.name.c_str())); dialog.setMinimumSize(480, 400);
   ApplyProjectWorkflowDarkStyle(dialog);
   auto* layout = new QVBoxLayout(&dialog);
   auto* healthLabel = new QLabel(&dialog); healthLabel->setObjectName("projectTurnoverHealth"); healthLabel->setWordWrap(true); layout->addWidget(healthLabel);

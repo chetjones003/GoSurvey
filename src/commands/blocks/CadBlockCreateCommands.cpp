@@ -67,7 +67,7 @@ static bool CommitBlockCreateFromState(AppCommandState& st, std::vector<std::str
   std::string unitStr = StringUtil::trimCopy(std::string(st.blockCreateUnits));
   if (unitStr.empty()) unitStr = CadDrawingInsUnitsName(st.drawing.drawingInsUnits);
   def.units = unitStr;
-  CaptureSelectionInto(st, &def.content, bx, by, bz);
+  CaptureSelectionInto(st, &def.content, bx, by, bz, &log, "BLOCK");
   CadBlockBakeBasePoint(&def);
   for (const CadBlockNested& n : def.content.nested) {
     if (CadBlockWouldCycle(st.drawing.blockDefs, def.name, n.defName)) {
@@ -171,6 +171,7 @@ bool CadBlocksWriteBlockToFile(AppCommandState& st, std::string_view name, const
     return false;
   }
   AppCommandState tmp;
+  tmp.drawing.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;  // its text heights are at this scale
   tmp.drawing.blockDefs.push_back(st.drawing.blockDefs[static_cast<size_t>(di)]);
   if (!ExportDwgFile(tmp, pathUtf8, log)) {
     log.push_back("WBLOCK — could not write " + std::string(pathUtf8) + ".");

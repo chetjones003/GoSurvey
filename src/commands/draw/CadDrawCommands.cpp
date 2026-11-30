@@ -1,7 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "draw/CadDrawInternal.hpp"
 #include "CadCoordinateFrame.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include "HatchPattern.hpp"
 #include <GoSurvey/Geometry/HatchBoundary.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
@@ -943,6 +943,9 @@ void RefreshHatchDisplayGeometry(AppCommandState& st, std::uint64_t renderRevisi
       key = HashBytes(key, region.patternName.data(), region.patternName.size());
       key = HashBytes(key, &region.patternScale, sizeof(region.patternScale));
       key = HashBytes(key, &region.patternAngleDeg, sizeof(region.patternAngleDeg));
+      key = HashBytes(key, &region.nx, sizeof(region.nx));  // its plane (issue #1700)
+      key = HashBytes(key, &region.ny, sizeof(region.ny));
+      key = HashBytes(key, &region.nz, sizeof(region.nz));
       key |= 1;  // never 0, which marks "no pattern"
     }
     if (key == cache.keys[i]) continue;
@@ -950,7 +953,7 @@ void RefreshHatchDisplayGeometry(AppCommandState& st, std::uint64_t renderRevisi
     cache.segments[i].clear();
     if (key != 0)
       if (const hatchpat::Def* pattern = hatchpat::Find(st.hatchPatternLibrary, region.patternName))
-        hatchpattern::BuildSegments(region, *pattern, &cache.segments[i]);
+        hatchpattern::BuildSegmentsInPlane(region, *pattern, &cache.segments[i]);
     changed = true;
   }
   if (changed) ++cache.revision;

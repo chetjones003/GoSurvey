@@ -4,6 +4,7 @@
 #include "CadLinetype.hpp"
 #include "TextStyle.hpp"
 #include "ProjectSettings.hpp"
+#include "GoSurvey/Document/EntityKindOps.hpp"
 #include "GoSurvey/Document/PlotScales.hpp"
 #include <algorithm>
 #include <array>
@@ -343,26 +344,37 @@ bool CadRenameDrawingLayer(AppCommandState& st, const std::string& oldNameRaw, c
     return false;
   }
   PushUndoSnapshot(st, "Rename layer");
-  auto reassign = [&](std::string& L) {
-    if (L == oldN)
-      L = newN;
+  const auto reassign = [&](std::string& layer) {
+    if (layer == oldN)
+      layer = newN;
   };
-  for (auto& a : st.drawing.userLineAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.userCircleAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.userArcAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.userEllAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.userPolylineAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.cadAnnotationAttrs)
-    reassign(a.layer);
-  for (auto& p : st.drawing.surveyPoints)
-    reassign(p.layer);
-  if (st.drawing.currentLayer == oldN)
-    st.drawing.currentLayer = newN;
+  const auto reassignAttrs = [&](std::vector<EntityAttributes>& attrs) {
+    for (auto& attr : attrs)
+      reassign(attr.layer);
+  };
+  const auto reassignKind = [&](EntityKind, std::vector<EntityAttributes>& attrs) {
+    reassignAttrs(attrs);
+  };
+  GoSurvey::Document::ForEachEntityAttrs(st.drawing, reassignKind);
+  reassignAttrs(st.drawing.featureLineAttrs);
+  reassignAttrs(st.drawing.cadPointCloudAttrs);
+  reassignAttrs(st.drawing.cadSurfaceAttrs);
+  for (auto& point : st.drawing.surveyPoints)
+    reassign(point.layer);
+  for (auto& block : st.drawing.blockDefs) {
+    GoSurvey::Document::ForEachEntityAttrs(block.content, reassignKind);
+    for (auto& nested : block.content.nested)
+      reassign(nested.attrs.layer);
+  }
+  for (auto& layout : st.drawing.paperLayouts) {
+    for (auto* attrs : {&layout.paperLineAttrs, &layout.paperTextAttrs, &layout.paperCircleAttrs,
+                        &layout.paperArcAttrs, &layout.paperEllAttrs, &layout.paperImageAttrs,
+                        &layout.paperPolyAttrs, &layout.paperFilledRegionAttrs, &layout.paperBlockRefAttrs,
+                        &layout.paperMultileaderAttrs, &layout.paperTableAttrs, &layout.paperSplineAttrs,
+                        &layout.paperPointAttrs})
+      reassignAttrs(*attrs);
+  }
+  reassign(st.drawing.currentLayer);
   it->name = newN;
   BumpCadGpuCache(st);
   return true;

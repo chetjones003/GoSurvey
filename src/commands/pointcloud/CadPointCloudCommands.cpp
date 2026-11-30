@@ -309,6 +309,7 @@ void CollectSelectedPointCloudsForExport(AppCommandState& st, std::set<int>& res
         // full read of every leaf, reused rather than writing a second "read everything" loop.
         BuildPreviewFromCache(opened.cache, std::max<std::int64_t>(1, opened.cache.totalPointCount),
                               cloudXyz, cloudColors, cloudIntensity);
+        cloud->placement.mapToDrawing(cloudXyz);  // where the cloud is placed (issue #1700)
         cloudHasColor = opened.cache.hasColor;
         cloudHasIntensity = opened.cache.hasIntensity;
       }
@@ -432,11 +433,21 @@ const pointcloudcache::OpenCache* GetOrOpenPointCloudCache(AppCommandState& st, 
 
 // Reads every point within `radius` of (cx,cy,cz) from `cache`'s leaves near that point (ADR-060) —
 // real scan density, not the bounded REQ-171 preview sample.
-static void ReadExtractCenterlineNeighborhood(const pointcloudcache::OpenCache& cache, double cx,
+static void ReadExtractCenterlineNeighborhood(const pointcloudcache::OpenCache& cache,
+                                              const pointcloud::Placement& place, double cx,
                                               double cy, double cz, double radius,
                                               std::vector<double>& outNeighborhood) {
+  // The octree is in cache coordinates: the probe sphere goes into them through the placement
+  // (issue #1700), and every point read comes back out to the drawing.
+  double q[3] = {cx, cy, cz};
+  double qRadius = radius;
+  if (!place.isIdentity()) {
+    if (!place.toCache(cx, cy, cz, q) || !(place.scale() > 0.0))
+      return;
+    qRadius = radius / place.scale();
+  }
   const std::vector<std::int32_t> leaves =
-      pointcloud::QueryLeavesNearPoint(cache.octree, cx, cy, cz, radius);
+      pointcloud::QueryLeavesNearPoint(cache.octree, q[0], q[1], q[2], qRadius);
   const double r2 = radius * radius;
   std::vector<double> leafXyz;
   std::vector<float> leafColors, leafIntensity;
@@ -446,6 +457,7 @@ static void ReadExtractCenterlineNeighborhood(const pointcloudcache::OpenCache& 
     leafIntensity.clear();
     if (!pointcloudcache::ReadLeafPoints(cache, leafIdx, leafXyz, leafColors, leafIntensity))
       continue;
+    place.mapToDrawing(leafXyz);
     for (size_t i = 0; i + 2 < leafXyz.size(); i += 3) {
       const double dx = leafXyz[i] - cx, dy = leafXyz[i + 1] - cy, dz = leafXyz[i + 2] - cz;
       if (dx * dx + dy * dy + dz * dz <= r2) {
@@ -506,9 +518,24 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
         anyCacheOpenFailed = true;
       if (cache) {
         searchedRealDensity = true;
+        // Asked in cache coordinates, through the cloud's placement (issue #1700).
+        double o[3] = {ray.origin.x, ray.origin.y, ray.origin.z};
+        double d[3] = {ray.dir.x, ray.dir.y, ray.dir.z};
+        double probeRadius = radius;
+        if (!pc->placement.isIdentity()) {
+          double co[3], cd[3];
+          if (pc->placement.toCache(o[0], o[1], o[2], co) && pc->placement.directionToCache(d[0], d[1], d[2], cd) &&
+              pc->placement.scale() > 0.0) {
+            const double dl = std::sqrt(cd[0] * cd[0] + cd[1] * cd[1] + cd[2] * cd[2]);
+            for (int k = 0; k < 3; ++k) {
+              o[k] = co[k];
+              d[k] = dl > 0.0 ? cd[k] / dl : cd[k];
+            }
+            probeRadius = radius / pc->placement.scale();
+          }
+        }
         const std::vector<pointcloud::CylinderLodLeaf> leaves = pointcloud::SelectLodLeavesInCylinder(
-            cache->octree, ray.origin.x, ray.origin.y, ray.origin.z, ray.dir.x, ray.dir.y, ray.dir.z,
-            radius, kMaxProbeLeaves);
+            cache->octree, o[0], o[1], o[2], d[0], d[1], d[2], probeRadius, kMaxProbeLeaves);
         std::vector<double> leafXyz;
         std::vector<float> leafColors, leafIntensity;
         for (const pointcloud::CylinderLodLeaf& leaf : leaves) {
@@ -518,6 +545,7 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
           if (!pointcloudcache::ReadLeafPoints(*cache, leaf.leafNodeIndex, leafXyz, leafColors,
                                                leafIntensity))
             continue;
+          pc->placement.mapToDrawing(leafXyz);
           for (size_t i = 0; i + 2 < leafXyz.size(); i += 3) {
             const double d = ray3d::RayPointDistance(
                 ray, ray3d::Vec3{leafXyz[i], leafXyz[i + 1], leafXyz[i + 2]});
@@ -585,7 +613,8 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
     neighborhood = sess->lastNeighborhood;
   } else {
     if (cache)
-      ReadExtractCenterlineNeighborhood(*cache, cx, cy, cz, radius, neighborhood);
+      ReadExtractCenterlineNeighborhood(*cache, st.drawing.cadPointClouds[static_cast<size_t>(bestCloud)]->placement,
+                                        cx, cy, cz, radius, neighborhood);
     if (neighborhood.empty()) {
       // No cache, or no cached leaves fell in range — fall back to the bounded preview sample.
       const std::vector<double>& P = st.drawing.cadPointClouds[static_cast<size_t>(bestCloud)]->pointsXyz;

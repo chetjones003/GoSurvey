@@ -70,11 +70,11 @@ static QString PdfAttachDialogStyleSheet(bool dark) {
       "QDialog#pdfAttachDialog QComboBox,"
       "QDialog#pdfAttachDialog QDoubleSpinBox,"
       "QDialog#pdfAttachDialog QSpinBox {"
-      "  min-height:22px; padding:2px 6px; border:1px solid palette(mid); border-radius:2px; }"
+      "  min-height:18px; padding:1px 5px; border:1px solid palette(mid); border-radius:2px; }"
       "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
       "  background:palette(base); border:1px solid palette(mid); }"
       "QDialog#pdfAttachDialog QLabel#pdfAttachPreview {"
-      "  color:@quiet@; padding:24px; }"
+      "  color:@quiet@; padding:6px; }"
       "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:@quiet@; font-size:11px; }"
       "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:palette(windowText); }",
       dark);
@@ -98,12 +98,12 @@ QLabel* Text(const QString& text, QWidget* parent, const char* name = nullptr) {
 QPushButton* Button(const char* name, const QString& text, QWidget* parent, bool primary) {
   auto* button = new QPushButton(text, parent);
   button->setObjectName(name);
-  button->setMinimumHeight(34);
+  button->setMinimumHeight(24);
   if (primary) {
     const bool dark = parent->palette().color(QPalette::Window).lightness() < 128;
     button->setDefault(true);
     button->setStyleSheet(QString(
-        "QPushButton { background:%1; color:white; font-weight:600; padding:6px 18px; "
+        "QPushButton { background:%1; color:white; font-weight:600; padding:3px 10px; "
         "border:0; border-radius:4px; } QPushButton:hover { background:%2; }")
                               .arg(QtAccentFor(dark).fill, QtAccentFor(dark).fillHover));
   }
@@ -132,8 +132,8 @@ void EditorWindow::ShowProjectAttachPrompt() {
   dialog.setWindowModality(Qt::ApplicationModal);
   dialog.setMinimumWidth(640);
   auto* layout = new QVBoxLayout(&dialog);
-  layout->setContentsMargins(24, 20, 24, 18);
-  layout->setSpacing(10);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(6);
 
   auto* headline = Text(QString("Attach “%1” to project %2").arg(fileName, projectName), &dialog, "projectAttachHeadline");
   QFont headlineFont = headline->font();
@@ -168,8 +168,8 @@ void EditorWindow::ShowProjectAttachPrompt() {
     frame->setStyleSheet(QString("QFrame#%1 { background:%2; border:%3; border-radius:6px; }")
                              .arg(name, cardFill, recommended ? QString("2px solid %1").arg(QtAccentFor(dark).strong) : "1px solid " + border));
     auto* box = new QVBoxLayout(frame);
-    box->setContentsMargins(14, 12, 14, 12);
-    box->setSpacing(8);
+    box->setContentsMargins(8, 6, 8, 6);
+    box->setSpacing(6);
     auto* titleLabel = new QLabel(title, frame);
     titleLabel->setStyleSheet("font-size:14px;font-weight:600;");
     box->addWidget(titleLabel);
@@ -190,7 +190,7 @@ void EditorWindow::ShowProjectAttachPrompt() {
   linkBox->addWidget(link);
 
   auto* cards = new QHBoxLayout;
-  cards->setSpacing(12);
+  cards->setSpacing(8);
   cards->addWidget(copyCard);
   cards->addWidget(linkCard);
   auto* footer = new QHBoxLayout;
@@ -264,7 +264,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   dialog.setObjectName("pdfAttachDialog");
   dialog.setWindowTitle("Attach PDF Underlay");
   dialog.setWindowModality(Qt::ApplicationModal);
-  dialog.resize(920, 640);
+  dialog.resize(760, 500);
   const bool darkDialog = dialog.palette().color(QPalette::Window).lightness() < 128;
   dialog.setStyleSheet(PdfAttachDialogStyleSheet(darkDialog));
 
@@ -273,15 +273,15 @@ void EditorWindow::ShowPdfAttachDialog() {
   pathEdit->hide();
 
   auto* root = new QVBoxLayout(&dialog);
-  root->setContentsMargins(12, 12, 12, 10);
-  root->setSpacing(8);
+  root->setContentsMargins(8, 6, 8, 6);
+  root->setSpacing(6);
 
   auto* mainRow = new QHBoxLayout;
-  mainRow->setSpacing(12);
+  mainRow->setSpacing(8);
   root->addLayout(mainRow, 1);
 
   auto* leftColumn = new QVBoxLayout;
-  leftColumn->setSpacing(8);
+  leftColumn->setSpacing(6);
   mainRow->addLayout(leftColumn, 1);
 
   auto* browse = new QPushButton("Browse...", &dialog);
@@ -293,7 +293,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* nameLabel = new QLabel("Name:", &dialog);
   nameLabel->setFixedWidth(44);
   auto* nameRow = new QHBoxLayout;
-  nameRow->setSpacing(8);
+  nameRow->setSpacing(6);
   nameRow->addWidget(nameLabel);
   nameRow->addWidget(name, 1);
   nameRow->addWidget(browse);
@@ -309,7 +309,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* gridHost = new QWidget(thumbGridScroll);
   gridHost->setObjectName("pdfAttachPageStrip");
   auto* gridLayout = new QGridLayout(gridHost);
-  gridLayout->setContentsMargins(8, 8, 8, 8);
+  gridLayout->setContentsMargins(8, 6, 8, 6);
   gridLayout->setHorizontalSpacing(8);
   gridLayout->setVerticalSpacing(8);
   auto* gridPlaceholder = new QLabel("Choose a PDF to preview pages.", gridHost);
@@ -330,7 +330,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   settingsHost->setFixedWidth(268);
   auto* settingsLayout = new QVBoxLayout(settingsHost);
   settingsLayout->setContentsMargins(0, 0, 0, 0);
-  settingsLayout->setSpacing(8);
+  settingsLayout->setSpacing(6);
   mainRow->addWidget(settingsHost);
 
   auto* pageButtons = new QButtonGroup(&dialog);
@@ -477,7 +477,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* attach = buttons->addButton("OK", QDialogButtonBox::AcceptRole);
   attach->setObjectName("pdfAttachConfirm");
   attach->setDefault(true);
-  attach->setStyleSheet(QtApplyAccent("QPushButton { background:@fill@; color:white; font-weight:600; padding:6px 18px; border:0; border-radius:4px; }"
+  attach->setStyleSheet(QtApplyAccent("QPushButton { background:@fill@; color:white; font-weight:600; padding:3px 10px; border:0; border-radius:4px; }"
                                       "QPushButton:hover { background:@fillHover@; }",
                                       dialog.palette().color(QPalette::Window).lightness() < 128));
   auto* cancel = buttons->addButton(QDialogButtonBox::Cancel);

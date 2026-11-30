@@ -89,7 +89,8 @@ Reorder them first with **Move or Copy…** on the layout tab if the page order 
 | Paper-space geometry and text on the layout | Layers whose **Plot** flag is off |
 | Model geometry visible through each viewport, at that viewport's scale and framing | Viewport borders, when the viewport's layer is not plottable |
 | Layer colours, linetypes, and lineweights | Layers frozen in that viewport via **VP Freeze** |
-| TrueType and SHX text | |
+| TrueType and SHX text, with MTEXT along its own angle and by its attachment | |
+| Model tables with their grid, multileaders, and dimensions with filled arrowheads, seen through each viewport | |
 
 Per-viewport layer freezing and colour overrides are honoured — a layer frozen in one viewport does
 not appear in that viewport's page.
@@ -123,6 +124,9 @@ The layout's **Page Setup Manager** holds four placement options that the PDF pl
 | **Fit to paper** | Scales the sheet content until it fills the sheet in its limiting direction, with its lower-left corner at the sheet's corner |
 | **Center the plot** | Centres the sheet content on the sheet. The offsets are ignored while this is on |
 | **Plot offset X / Y** | Moves the sheet content by that many inches from the sheet's lower-left corner |
+
+Block inserts plot with their text and attribute values, on the sheet and through viewports. Invisible
+attributes do not plot, and a block inserted on a frozen layer does not plot at all.
 
 Fit and centre measure the content on the sheet: viewport frames, lines, circles, arcs, ellipses, fills, block references, polylines (including their
 bulges), splines, points, multileaders and text. Lineweights keep the width the layer or entity asks for.

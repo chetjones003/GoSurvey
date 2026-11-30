@@ -120,6 +120,7 @@ gosurvey_public_consumer(Survey GoSurvey::Survey tests/Survey/SurveyPublicConsum
 add_executable(GoSurveyTests
   tests/TestSoundGuard.cpp
   # File formats
+  tests/IO/AcadMtextCodesTests.cpp
   tests/IO/AcisSatParserTests.cpp
   tests/IO/AutosaveTests.cpp
   tests/IO/BrepJsonTests.cpp
@@ -175,11 +176,17 @@ add_executable(GoSurveyTests
   tests/CadPipeRunTests.cpp
   tests/Document/CadBlockTests.cpp
   tests/Document/EntityIdTests.cpp
+  tests/Document/EntityKindOpsAllKindsTests.cpp
   tests/Document/EntityKindOpsUnitTests.cpp
+  tests/Document/EntityKindEditUnitTests.cpp
   tests/Document/PaperSpaceTests.cpp
   tests/Document/DrawingSettingsTests.cpp
   tests/DrawingContentTests.cpp
   tests/EntityKindOpsTests.cpp
+  tests/SelectionTransformTests.cpp
+  tests/TransformPreviewTests.cpp
+  tests/SnapKindTests.cpp
+  tests/PaperEntityOpsTests.cpp
   tests/CutClipboardTests.cpp
   # Commands, updates and crash reports
   tests/EditorInteractionTests.cpp

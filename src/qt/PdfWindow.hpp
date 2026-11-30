@@ -57,6 +57,8 @@ public:
   bool LoadFile(const QString& path, QString& error);
   bool SaveFile(const QString& path, QString& error);
   bool IsBusy() const { return m_Work.valid() || m_OpenWork.valid(); }
+  bool HasDocument() const { return static_cast<bool>(m_Document); }
+  void SplitPages();
   bool IsSaving() const { return m_SaveWork.valid(); }
   bool HasUnsavedChanges() const { return m_Annotations.Dirty(); }
   bool AddAnnotation(const pdfview::Annot& annotation, QString& error);
@@ -269,7 +271,11 @@ private:
   int m_HitIndex = -1;
   // REQ-387 clause 2 / REQ-429: the thumbnail strip.
   QDockWidget* m_ThumbDock = nullptr;
+  int m_SidePanelWidth = 226;     ///< the side panel's width, and its wider one while Compare shows
+  int m_ComparePanelWidth = 400;
+  void ShowSidePage(int index);
   QListView* m_ThumbView = nullptr;
+  QTimer* m_ThumbResize = nullptr;  ///< redraws the thumbnails once the panel has settled at a new width
   PdfThumbnails* m_Thumbs = nullptr;
   void PageClick(QPointF point, Qt::MouseButton button);
   void EditSelectedAnnotation();
@@ -293,7 +299,6 @@ private:
   void SaveAs();
   void StartSaveAs(const QString& path);
   void PollSave();
-  void SplitPages();
   bool ConfirmDiscard();
   pdfview::PageScale CurrentScale() const;
   /// Paints a dimension as it plots (REQ-391): the saved file's strokes, then its label turned along a Length's

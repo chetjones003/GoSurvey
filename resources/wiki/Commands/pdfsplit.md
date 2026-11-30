@@ -3,10 +3,7 @@
 **Command:** `PDFSPLIT`
 **Category overview:** [[PDF Underlays]]
 
-Saves chosen pages of the PDF open in the built-in viewer as a new PDF. See [[Commands/pdfview]].
-
-> **Status:** this editor does not open the Split dialog from the command line yet. This is a known
-> gap.
+Saves chosen pages as a new PDF. Open a PDF in the built-in viewer, activate its window, then type `PDFSPLIT` in the editor command bar. You can also choose **Extract pages...** in the viewer. See [[Commands/pdfview]].
 
 ---
 

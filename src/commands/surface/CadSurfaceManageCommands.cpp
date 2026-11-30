@@ -1249,24 +1249,28 @@ void ExecuteToolspaceCommand(AppCommandState& st, const std::string& args, std::
   };
 
   if (verb.empty()) {
+    st.toolspaceVisibilityRequested = true;
     st.showToolspaceWindow = true;
     st.toolspaceTab = AppCommandState::ToolspaceTab::Prospector;
     log.push_back("TOOLSPACE — opened Prospector.");
     return;
   }
   if (verb == "prospector") {
+    st.toolspaceVisibilityRequested = true;
     st.showToolspaceWindow = true;
     st.toolspaceTab = AppCommandState::ToolspaceTab::Prospector;
     log.push_back("TOOLSPACE — Prospector.");
     return;
   }
   if (verb == "project") {
+    st.toolspaceVisibilityRequested = true;
     st.showToolspaceWindow = true;
     st.toolspaceTab = AppCommandState::ToolspaceTab::Project;
     log.push_back("TOOLSPACE — Project.");
     return;
   }
   if (verb == "settings") {
+    st.toolspaceVisibilityRequested = true;
     st.showToolspaceWindow = true;
     st.toolspaceTab = AppCommandState::ToolspaceTab::Settings;
     log.push_back("TOOLSPACE — Settings.");
@@ -1277,6 +1281,7 @@ void ExecuteToolspaceCommand(AppCommandState& st, const std::string& args, std::
     return;
   }
   if (verb == "close" || verb == "off") {
+    st.toolspaceVisibilityRequested = true;
     st.showToolspaceWindow = false;
     log.push_back("TOOLSPACE — closed.");
     return;

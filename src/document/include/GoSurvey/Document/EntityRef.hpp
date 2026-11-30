@@ -151,15 +151,15 @@ struct OpSupport {
       "Rotate about a UCS with an upright Z axis.";
   constexpr std::string_view kPositionMarkerReason =
       "a Position Marker can only be moved, copied or erased.";
-  constexpr std::string_view kMultileaderReason =
-      "a Multileader can only be moved, copied or erased.";
-  constexpr std::string_view kMeshReason =
-      "imported meshes are reference-only geometry and are never edited.";
   constexpr std::string_view kSurfaceReason =
       "a surface's shape comes from its definition, so moving it would be undone by the next rebuild. "
       "Edit its definition in the Surfaces panel instead.";
-  constexpr std::string_view kPointCloudReason =
-      "point clouds are reference-only geometry and cannot be transformed.";
+  // AutoCAD 2025 (tools/autocad-transform-oracle/, issue #1700): MIRROR and MIRROR3D leave a point
+  // cloud exactly where it was, with no mirrored copy, and STRETCH does not move it.
+  constexpr std::string_view kPointCloudMirrorReason =
+      "AutoCAD does not mirror a point cloud; it stays where it is.";
+  constexpr std::string_view kPointCloudStretchReason =
+      "STRETCH does not move a point cloud, as in AutoCAD. Use MOVE.";
 
   switch (kind) {
   case EntityKind::Line:
@@ -169,20 +169,21 @@ struct OpSupport {
   case EntityKind::Arc:
     return {"arc", "arc(s)", true, true, true, true, true, true, true, true, true, true, {}, {}, {}, {}};
   case EntityKind::Ellipse:
-    return {"ellipse", "ellipse(s)", true, true, true, true, true, false, true, true, true, true,
-            {}, kTiltedPlaneReason, {}, {}};
+    return {"ellipse", "ellipse(s)", true, true, true, true, true, true, true, true, true, true, {}, {}, {}, {}};
   case EntityKind::Polyline:
     return {"polyline", "polyline(s)", true, true, true, true, true, true, true, true, true, true,
             {}, {}, {}, {}};
   case EntityKind::Annotation:
-    return {"annotation", "annotation(s)", true, true, true, true, true, false, true, true, true, true,
-            {}, kTiltedPlaneReason, {}, {}};
+    // Tilted per entity: TEXT and MTEXT lie in their own plane (issue #1700); a dimension, a table
+    // annotation and a survey point's label refuse a tilted transform, named in the log
+    // (Document::SupportsAnnotationTransform, Commands' JudgeSelected).
+    return {"annotation", "annotation(s)", true, true, true, true, true, true, true, true, true, true,
+            {}, {}, {}, {}};
   case EntityKind::FilledRegion:
-    return {"hatch fill", "hatch fill(s)", true, false, true, true, true, true, true, false, true, true,
-            {}, {}, "mirroring solid fills is not supported yet.", {}};
+    return {"hatch fill", "hatch fill(s)", true, false, true, true, true, true, true, true, true, true, {}, {}, {}, {}};
   case EntityKind::Mesh:
-    return {"imported model", "imported model(s)", true, true, false, false, false, false, false, false, false, true,
-            kMeshReason, kMeshReason, kMeshReason, kMeshReason};
+    return {"imported model", "imported model(s)", true, true, true, true, true, true, true, true, false, true,
+            {}, {}, {}, "an imported model can only be moved whole. Use MOVE."};
   case EntityKind::FeatureLine:
     return {"feature line", "feature line(s)", false, false, true, true, true, false, true, true, true, true,
             {}, kTiltedPlaneReason, {}, {}};
@@ -190,33 +191,31 @@ struct OpSupport {
     return {"surface", "surface(s)", false, false, false, false, false, false, false, false, false, true,
             kSurfaceReason, kSurfaceReason, kSurfaceReason, kSurfaceReason};
   case EntityKind::Table:
-    return {"table", "table(s)", true, false, true, true, true, false, true, true, true, true,
-            {}, kTiltedPlaneReason, {}, {}};
+    // It stores its plane's normal, so it tips out of plan (issue #1700).
+    return {"table", "table(s)", true, false, true, true, true, true, true, true, true, true,
+            {}, {}, {}, {}};
   case EntityKind::BlockRef:
-    return {"block reference", "block reference(s)", true, false, true, true, true, false, true, true, false, true,
-            {}, kTiltedPlaneReason, {},
-            "a block reference can only be moved whole; explode or edit the block definition to stretch it."};
+    // STRETCH moves an insert whose insertion point is inside the window, as AutoCAD's does.
+    return {"block reference", "block reference(s)", true, false, true, true, true, true, true, true, true, true,
+            {}, {}, {}, {}};
   case EntityKind::Solid:
     return {"solid", "solid(s)", true, true, true, true, true, true, true, true, false, true,
             {}, {}, {},
             "a solid can only be moved whole. Use MOVE, or edit its faces and edges directly."};
   case EntityKind::PointCloud:
-    return {"point cloud", "point cloud(s)", false, false, false, false, false, false, false, false, false, true,
-            kPointCloudReason, kPointCloudReason, kPointCloudReason, kPointCloudReason};
+    return {"point cloud", "point cloud(s)", false, false, true, true, true, true, true, false, false, true,
+            {}, {}, kPointCloudMirrorReason, kPointCloudStretchReason};
   case EntityKind::PositionMarker:
     return {"Position Marker", "Position Marker(s)", true, false, true, true, false, false, false, false, false, true,
             kPositionMarkerReason, kPositionMarkerReason, kPositionMarkerReason, kPositionMarkerReason};
   case EntityKind::Multileader:
-    return {"Multileader", "Multileader(s)", true, false, true, true, false, false, false, false, false, true,
-            kMultileaderReason, kMultileaderReason, kMultileaderReason, kMultileaderReason};
+    // Its leader paths are 3D and its label lies in its own plane, so it tips out of plan (issue #1700).
+    return {"Multileader", "Multileader(s)", true, false, true, true, true, true, true, true, true, true,
+            {}, {}, {}, {}};
   case EntityKind::Spline:
-    return {"spline", "spline(s)", true, false, true, true, true, true, true, true, false, true,
-            {}, {}, {},
-            "splines cannot be stretched with STRETCH; edit control or fit points instead."};
+    return {"spline", "spline(s)", true, false, true, true, true, true, true, true, true, true, {}, {}, {}, {}};
   case EntityKind::Point:
-    return {"point", "point(s)", true, false, true, true, true, true, true, true, false, true,
-            {}, {}, {},
-            "CAD points can only be moved whole. Use MOVE."};
+    return {"point", "point(s)", true, false, true, true, true, true, true, true, true, true, {}, {}, {}, {}};
   case EntityKind::PipeRun:
     return {"pipe run", "pipe run(s)", true, false, true, true, true, true, true, true, false, true,
             {}, {}, {},
@@ -515,6 +514,10 @@ class SimilarityTransform {
   [[nodiscard]] ray3d::Vec3 applyUnitDirection(const ray3d::Vec3& u) const {
     return ray3d::Normalize(mulQ(u));
   }
+
+  /// Entry (\p row, \p col) of the orthogonal part `Q` (both in `[0, 2]`). Entity-kind operations read
+  /// it to carry an orientation that is not a point — an insert's Euler angles, a text angle in plan.
+  [[nodiscard]] double orthogonal(int row, int col) const { return q_[row][col]; }
 
   /// Determinant of the orthogonal part `Q`: `+1` for proper motions, `-1` for reflections.
   [[nodiscard]] double orthogonalDeterminant() const {

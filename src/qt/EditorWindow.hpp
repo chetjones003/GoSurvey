@@ -1,5 +1,6 @@
 #pragma once
 #include <QMainWindow>
+#include <QPointer>
 #include <functional>
 #include <memory>
 #include "CadCommands.hpp"
@@ -13,6 +14,7 @@ namespace autosave { struct RecoveryEntry; }
 struct EditorAutosaveState;
 
 class EditorViewport;
+class PdfWindow;
 class QTabBar;
 class QLineEdit;
 class QListView;
@@ -40,10 +42,11 @@ class QDockWidget;
 class QToolBar;
 
 class EditorWindow final : public QMainWindow {
+  friend class PdfWindow;
 public:
   explicit EditorWindow(QString developmentBranchLabel = {});
   ~EditorWindow() override;
-  void Submit(const QString& command);
+  void Submit(const QString& command, bool fromCommandLine = false);
   void BeginInteractiveResize();
   void EndInteractiveResize();
   /// REQ-077: begins the unattended startup check. Called by the application entry
@@ -77,6 +80,8 @@ protected:
 private:
   bool CreatePdfCoordinate(const pdfview::CoordCandidate& candidate); ///< creates the geometry; no redraw
   void FinishPdfCoordinates();                                         ///< frame the view, redraw, focus
+  /// Shows \p text in the status bar for a moment, beside its controls rather than over them.
+  void ShowStatusNotice(const QString& text, int milliseconds);
   QAction* CommandAction(const QString& label, const QString& icon, const QString& command,
                         const QKeySequence& shortcut = {});
   void BuildRibbon();
@@ -114,11 +119,27 @@ private:
   void RefreshProperties();
   void Refresh();
   void NewDrawing(std::uint32_t projectUid = 0);
-  void CreateDrawingFromTemplate(std::uint32_t projectUid = 0, const QString& templatePath = {});
+  bool CreateDrawingFromTemplate(std::uint32_t projectUid = 0, const QString& templatePath = {});
+  bool RefuseDrawingChangeDuringBlockEdit(const QString& title);
+  bool WarnIfDrawingSaveRefused(const QString& title);
   void ShowDrawingTemplateChooser();
-  void SwitchDrawing(int index);
+  bool SwitchDrawing(int index);
   void CloseDrawing(int index);
-  bool SaveDrawing(bool saveAs = false);
+  enum class DrawingSaveMode { QuickSave, SaveCopy, SaveAs };
+  struct DrawingSavePrompt {
+    enum class Step { Format, Filename, Replace };
+    DrawingSaveMode mode;
+    Step step;
+    DwgSaveVersion version;
+    std::uint32_t drawingUid;
+    QString path;
+    bool dxf = false;
+  };
+  std::optional<DrawingSavePrompt> m_DrawingSavePrompt;
+  bool m_SetFileDialogPending = false;
+  bool SaveDrawing(DrawingSaveMode mode = DrawingSaveMode::QuickSave, bool command = false,
+                   const DrawingSavePrompt* destination = nullptr);
+  void SubmitDrawingSavePrompt(const QString& input);
   bool SaveDrawingTemplate();
   bool ConfirmSave();
   void ShowWhatsNew();
@@ -126,6 +147,8 @@ private:
   void RefreshRecentProjects();
   void MaybeAutoOpenWhatsNew();
   void ShowPdf();
+  void ShowPdfSplit();
+  bool RunPdfSmokeChecks(const QString& path, QString& error);
   void ShowAdjustment();
   void ShowProjectSettings(std::uint32_t projectUid);
   /// REQ-358 / REQ-363 (issue #1083): load the bundled CS-MAP dictionary if it is not loaded yet.
@@ -254,6 +277,7 @@ private:
   QLabel* m_WindowTitle = nullptr;
   QDockWidget* m_PropertiesDock = nullptr;
   QDockWidget* m_ToolspaceDock = nullptr;
+  QPointer<PdfWindow> m_LastActivePdf;
   QToolBar* m_PropertiesRail = nullptr;
   QToolBar* m_ToolspaceRail = nullptr;
   bool m_PropertiesRailInstalled = false;

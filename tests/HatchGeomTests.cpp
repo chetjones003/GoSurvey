@@ -1,4 +1,4 @@
-// Regression tests for filled-region (solid hatch) geometry helpers (commands/HatchGeom.hpp).
+// Regression tests for filled-region (solid hatch) geometry helpers (GoSurvey/Document/HatchGeom.hpp).
 // These back REQ-042: clicking inside a hatch selects it (point-in-polygon, holes excluded),
 // box-select uses the outer bounds, and MOVE translates every loop vertex. Pure compute — no
 // UI/GL, so they run in the GoSurveyTests target without linking the command layer (ADR-002/016).
@@ -8,7 +8,7 @@
 
 #include <vector>
 
-#include "commands/HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Geometry/HatchBoundary.hpp>
 #include "commands/HatchPat.hpp"
 #include "commands/HatchPattern.hpp"
@@ -306,4 +306,77 @@ TEST_CASE("PAT parser: names, descriptions, family lines, dashes", "[hatch][patp
   REQUIRE(dash->lines[0].dashes.size() == 2);
   REQUIRE(dash->lines[0].dashes[0] == Catch::Approx(6.35));
   REQUIRE(dash->lines[0].dashes[1] == Catch::Approx(-3.175));
+}
+
+TEST_CASE("Pattern generation: a tilted hatch's pattern lies in its own plane", "[hatch][pattern][issue1700]") {
+  // A 10x10 square standing in the plane x = 5 (normal +X).
+  CadFilledRegion fr;
+  fr.vertsXyz = {5, 0, 0, 5, 10, 0, 5, 10, 10, 5, 0, 10};
+  fr.loopStart = {0};
+  fr.patternName = "ANSI31";
+  fr.nx = 1.f;
+  fr.ny = 0.f;
+  fr.nz = 0.f;
+  std::vector<double> segs;
+  const int n = hatchpattern::BuildSegmentsInPlane(fr, Ansi31Def(), &segs);
+  REQUIRE(n > 0);
+  REQUIRE(segs.size() == static_cast<size_t>(n) * 6);
+  for (size_t i = 0; i + 2 < segs.size(); i += 3) {
+    CHECK(segs[i] == Catch::Approx(5.0).margin(1e-9));  // on the plane
+    CHECK(segs[i + 1] >= -1e-3);
+    CHECK(segs[i + 1] <= 10.0 + 1e-3);
+    CHECK(segs[i + 2] >= -1e-3);
+    CHECK(segs[i + 2] <= 10.0 + 1e-3);
+  }
+  // The same square in plan yields as many segments: the pattern is the same, only its plane differs.
+  CadFilledRegion flat;
+  flat.vertsXyz = {0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0};
+  flat.loopStart = {0};
+  flat.patternName = "ANSI31";
+  std::vector<double> flatSegs;
+  CHECK(hatchpattern::BuildSegmentsInPlane(flat, Ansi31Def(), &flatSegs) == n);
+  for (size_t i = 2; i < flatSegs.size(); i += 3)
+    CHECK(flatSegs[i] == 0.0);
+}
+
+TEST_CASE("Hatch plane helpers: angle range, pattern direction, boundary plane (issue #1700)", "[hatch][issue1700]") {
+  CHECK(hatchgeom::WrapPatternAngleDeg(200.0) == Catch::Approx(-160.0));
+  CHECK(hatchgeom::WrapPatternAngleDeg(180.0) == Catch::Approx(180.0));
+  CHECK(hatchgeom::WrapPatternAngleDeg(-180.0) == Catch::Approx(180.0));
+  CHECK(hatchgeom::WrapPatternAngleDeg(-75.0) == Catch::Approx(-75.0));
+  CHECK(hatchgeom::StoredPatternAngleDeg(-180.0) == 180.f);
+  CHECK(hatchgeom::StoredPatternAngleDeg(-179.999999999) == 180.f);  // rounds to -180.f as a float
+  CHECK(hatchgeom::StoredPatternAngleDeg(-179.5) == -179.5f);
+
+  CadFilledRegion fr;  // a square standing in the plane x = 5
+  fr.loopStart = {0};
+  fr.vertsXyz = {5, 0, 0, 5, 10, 0, 5, 10, 10, 5, 0, 10};
+  ray3d::Vec3 n{};
+  REQUIRE(hatchgeom::BoundaryPlaneNormal(fr, &n));
+  CHECK(n.x == Catch::Approx(1.0));
+  CHECK(n.y == Catch::Approx(0.0).margin(1e-12));
+  CHECK(n.z == Catch::Approx(0.0).margin(1e-12));
+
+  fr.nx = 1.f;
+  fr.ny = 0.f;
+  fr.nz = 0.f;
+  fr.patternAngleDeg = 90.f;  // OCS Y for normal +X is world +Z
+  const ray3d::Vec3 d = hatchgeom::PatternDirection(fr);
+  CHECK(d.x == Catch::Approx(0.0).margin(1e-9));
+  CHECK(d.y == Catch::Approx(0.0).margin(1e-9));
+  CHECK(d.z == Catch::Approx(1.0));
+
+  CadFilledRegion draped = SquareWithHole();  // the outer loop, one corner lifted: no single plane
+  draped.vertsXyz[8] = 3.0;
+  CHECK_FALSE(hatchgeom::BoundaryPlaneNormal(draped, &n));
+  CadFilledRegion tiltedHole;  // a vertical outer square on x = 5 with a hole whose corner is off the plane
+  tiltedHole.loopStart = {0, 4};
+  tiltedHole.vertsXyz = {5, 0, 0, 5, 10, 0, 5, 10, 10, 5, 0, 10, 5, 3, 3, 5, 7, 3, 6, 7, 7, 5, 3, 7};
+  CHECK_FALSE(hatchgeom::BoundaryPlaneNormal(tiltedHole, &n));
+  tiltedHole.vertsXyz[18] = 5;  // back on the plane
+  CHECK(hatchgeom::BoundaryPlaneNormal(tiltedHole, &n));
+  CadFilledRegion degenerate;
+  degenerate.loopStart = {0};
+  degenerate.vertsXyz = {0, 0, 0, 1, 1, 1, 2, 2, 2};
+  CHECK_FALSE(hatchgeom::BoundaryPlaneNormal(degenerate, &n));
 }

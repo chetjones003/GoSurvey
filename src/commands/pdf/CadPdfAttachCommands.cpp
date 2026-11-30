@@ -102,6 +102,7 @@ void SubmitPdfAttachInsertPoint(AppCommandState& st, float wx, float wy, std::ve
     const int nSnapLines   = att.snapData ? static_cast<int>(att.snapData->snapLinesFlat.size())    / 4 : 0;
     const int nSnapCircles = att.snapData ? static_cast<int>(att.snapData->snapCirclesCxCyR.size()) / 3 : 0;
     const int nSnapText    = att.snapData ? static_cast<int>(att.snapData->snapTextPos.size())      / 2 : 0;
+    att.rasterDpi = st.pdfAttachRasterDpi;
     PushUndoSnapshot(st, "PDF attach");
     st.drawing.pdfAttachments.push_back(std::move(att));
     char snapMsg[128];
@@ -142,16 +143,14 @@ void VectorizePdfAttachmentLines(AppCommandState& st, int pdfIndex, std::vector<
   }
   const auto& snap = att.snapData->snapLinesFlat;
   PushUndoSnapshot(st, "Vectorize PDF");
-  constexpr float kPi = 3.14159265f;
-  const float cosR = std::cos(att.rotationDeg * kPi / 180.f);
-  const float sinR = std::sin(att.rotationDeg * kPi / 180.f);
   int n = 0;
   for (size_t i = 0; i + 3 < snap.size(); i += 4) {
-    const float sx1 = snap[i]     * att.scale, sy1 = snap[i + 1] * att.scale;
-    const float sx2 = snap[i + 2] * att.scale, sy2 = snap[i + 3] * att.scale;
+    double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    PdfPageToWorld(att, snap[i], snap[i + 1], &x1, &y1);  // mirrored with the underlay
+    PdfPageToWorld(att, snap[i + 2], snap[i + 3], &x2, &y2);
     // Z = 0 is correct here regardless of the UCS: a PDF underlay is a flat raster/vector
     // sheet with no elevation of its own.
-    st.drawing.pushLine(CadLineRecord{att.insertX + sx1 * cosR - sy1 * sinR, att.insertY + sx1 * sinR + sy1 * cosR, 0.f, att.insertX + sx2 * cosR - sy2 * sinR, att.insertY + sx2 * sinR + sy2 * cosR, 0.f});
+    st.drawing.pushLine(CadLineRecord{x1, y1, 0.0, x2, y2, 0.0});
     ++n;
   }
   EnsureAttrCounts(st);

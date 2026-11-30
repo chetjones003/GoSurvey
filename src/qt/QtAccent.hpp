@@ -44,12 +44,12 @@ inline QString QtInputSubcontrolStyle(bool dark) {
   const QString divider = dark ? "#424b51" : "#aeb4bc";
   const QString appearance = dark ? "dark" : "light";
   return QString(R"(
-    QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:24px; height:16px; border-left:1px solid %1; border-bottom:1px solid %1; background:transparent; }
-    QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:24px; height:16px; border-left:1px solid %1; background:transparent; }
-    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { width:12px; height:12px; image:url(%2spin_up_%3.svg); }
-    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { width:12px; height:12px; image:url(%2spin_down_%3.svg); }
-    QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:22px; border-left:1px solid %1; background:transparent; }
-    QComboBox::down-arrow { width:10px; height:10px; image:url(%2spin_down_%3.svg); }
+    QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:18px; height:10px; border-left:1px solid %1; border-bottom:1px solid %1; background:transparent; }
+    QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:18px; height:10px; border-left:1px solid %1; background:transparent; }
+    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { width:9px; height:9px; image:url(%2spin_up_%3.svg); }
+    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { width:9px; height:9px; image:url(%2spin_down_%3.svg); }
+    QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:18px; border-left:1px solid %1; background:transparent; }
+    QComboBox::down-arrow { width:9px; height:9px; image:url(%2spin_down_%3.svg); }
   )").arg(divider, icons, appearance);
 }
 
@@ -57,7 +57,7 @@ inline QString QtCheckBoxIndicatorStyle(bool dark) {
   const QString checkmark = QCoreApplication::applicationDirPath() + "/resources/icons/checkmark_white.svg";
   const QString edge = dark ? "#71808a" : "#87939f";
   const QString surface = dark ? "#15191c" : "#ffffff";
-  return QString("QCheckBox::indicator { width:16px; height:16px; border:1px solid %1; border-radius:3px; background:%2; }\n"
+  return QString("QCheckBox::indicator { width:14px; height:14px; border:1px solid %1; border-radius:3px; background:%2; }\n"
                  "QCheckBox::indicator:checked { background:%3; border-color:%4; image:url(%5); }")
       .arg(edge, surface, QtAccentFor(dark).fill, QtAccentFor(dark).strong, checkmark);
 }
@@ -71,6 +71,6 @@ inline QString QtTabCloseButtonStyle(bool dark) {
 
 inline QString QtPropertiesSectionHeadingStyle(bool dark) {
   return QtApplyAccent(dark
-      ? "background:#30373c; color:#f4f7f8; border-left:3px solid @strong@; padding:3px 8px;"
-      : "background:#fbebd7; color:#30353b; border-left:3px solid @strong@; padding:3px 8px;", dark);
+      ? "background:#30373c; color:#f4f7f8; border-left:3px solid @strong@; padding:1px 6px;"
+      : "background:#fbebd7; color:#30353b; border-left:3px solid @strong@; padding:1px 6px;", dark);
 }

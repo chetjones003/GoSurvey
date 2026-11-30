@@ -7,7 +7,7 @@
 // there; the Helmert solver and the geometry-walk helper are file-local statics.
 
 #include "CadCommands.hpp"
-#include "CadDimGeom.hpp"
+#include <GoSurvey/Document/CadDimGeom.hpp>
 #include "CadDimStroke.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
@@ -202,6 +202,20 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
     if (ann.surveyPointLabelForId >= 0)
       continue;
     if (selective && !sAnns.count(static_cast<int>(ani))) continue;
+    if (CadAnnotationTilted(ann)) {
+      // Plane coordinates (issue #1700): the fit is a plan similarity, applied through the text's plane.
+      // Its scale is uniform, so it would move the plane's elevation too; the fit is in plan, as for
+      // everything else, so the insertion keeps its world Z.
+      const double z0 = CadAnnotationPlaneToLocal(ann, ann.insX, ann.insY).z;
+      (void)GoSurvey::Document::TransformAnnotation(
+          st.drawing, ani, GoSurvey::Document::entityops_detail::PlanarSimilarity(a, -b, b, a, tx, ty));
+      CadAnnotation& moved = st.drawing.cadAnnotations[ani];
+      const double dz = z0 - CadAnnotationPlaneToLocal(moved, moved.insX, moved.insY).z;
+      float px = 0.f, py = 0.f, pz = 0.f;
+      CadAnnotationPlaneDelta(moved, 0.f, 0.f, static_cast<float>(dz), &px, &py, &pz);
+      CadAnnotationShiftInPlane(moved, px, py, pz);  // a dimension's points move with its label
+      continue;
+    }
     HelmertPt(a, b, tx, ty, &ann.insX, &ann.insY);
     switch (ann.kind) {
     case CadAnnotation::Kind::Text:
@@ -226,6 +240,8 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
       HelmertPt(a, b, tx, ty, &ann.dimExt1X, &ann.dimExt1Y);
       HelmertPt(a, b, tx, ty, &ann.dimExt2X, &ann.dimExt2Y);
       ann.dimSignedOffset *= sc;
+      if (ann.kind == CadAnnotation::Kind::DimLinear)  // its dimension line turns with the drawing
+        ann.dimLinearRotationRad = CadDimLinearNormalizedAngle(ann.dimLinearRotationRad + std::atan2(b, a));
       float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, ttx = 0.f, tty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
       if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &ttx, &tty, &nx, &ny, &ml))
         ann.rotationRad = CadDimReadableTextRotation(std::atan2(tty, ttx));
@@ -249,6 +265,16 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
     if (selective && !sTables.count(static_cast<int>(ti)))
       continue;
     CadTable& t = st.drawing.cadTables[ti];
+    if (CadTableTilted(t)) {
+      // Plane coordinates (issue #1700): the fit is a plan similarity, applied through its plane, and
+      // its insertion keeps its world Z (the fit is in plan; its uniform scale would move the plane).
+      const double z0 = CadTablePlaneToLocal(t, t.insX, t.insY).z;
+      (void)GoSurvey::Document::TransformTable(
+          st.drawing, ti, GoSurvey::Document::entityops_detail::PlanarSimilarity(a, -b, b, a, tx, ty));
+      CadTable& moved = st.drawing.cadTables[ti];
+      CadTableTranslate(&moved, 0.f, 0.f, static_cast<float>(z0 - CadTablePlaneToLocal(moved, moved.insX, moved.insY).z));
+      continue;
+    }
     HelmertPt(a, b, tx, ty, &t.insX, &t.insY);
     t.rotationRad += rad;
     t.width = std::max(t.width * sc, 1.e-3f);
@@ -261,7 +287,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
   for (auto& att : st.drawing.pdfAttachments) {
     HelmertPt(a, b, tx, ty, &att.insertX, &att.insertY);
     att.scale      = std::max(att.scale * sc, 1e-9f);
-    att.rotationDeg += rad * kR2D;
+    att.rotationDeg = PdfNormalizedRotationDeg(static_cast<double>(att.rotationDeg) + rad * kR2D);
   }
 
   // Survey points

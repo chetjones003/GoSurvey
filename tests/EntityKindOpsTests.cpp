@@ -4,14 +4,17 @@
 // via a tilted UCS), SCALE, MIRROR, STRETCH, ERASE, and extents via `DispatchByPrimaryForTest`,
 // recording today's exact behaviour — including every kind-coverage gap and silent skip.
 //
-// Phase 2a must keep this entire table green without changing a single row; phase 2b closes the
-// documented gaps one row at a time.
+// Issue #1577 PR 2 moved every transform command onto one path and set each row to AutoCAD 2025's
+// behaviour (ADR-0011 amendment). Rows marked "AutoCAD:" quote tools/autocad-transform-oracle/.
+// SCALE is uniform in X, Y and Z about the base point, as AutoCAD's is.
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -21,7 +24,7 @@
 
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <GoSurvey/Document/cadpiperun.hpp>
 #include <GoSurvey/Geometry/brep.hpp>
 #include <GoSurvey/Survey/AlignmentModel.hpp>
@@ -327,7 +330,7 @@ EntityProbe ExpectArcRot3d(const EntityProbe& p) {
   return out;
 }
 EntityProbe ExpectArcScale(const EntityProbe& p) {
-  EntityProbe out = MapPts(p, MapScaleXy);
+  EntityProbe out = MapPts(p, MapScale3d);
   out.scalars[0] = p.scalars[0] * kScaleFactor;
   return out;
 }
@@ -338,6 +341,12 @@ EntityProbe ExpectArcMirror(const EntityProbe& p) {
   out.pts[1] = MapMirrorX(p.pts[2]);
   out.pts[2] = MapMirrorX(p.pts[1]);
   return out;
+}
+
+// Multileader row after ROTATE "90" about the origin (see the row for why the label moves this way).
+EntityProbe MultileaderRotated() {
+  return {{{12.0, -16.0, 3.0}, {14.0, -19.0, 3.0}, {13.0, -19.0, 3.0}, {15.0, -21.0, 3.0}, {18.0, -19.0, 3.0}},
+          {0.5, -kHalfPi, 0.1}};
 }
 
 std::vector<KindRow> BuildTable() {
@@ -362,7 +371,7 @@ std::vector<KindRow> BuildTable() {
       Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
-      Applied([](const EntityProbe& p) { return MapPts(p, MapScaleXy); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),  // AutoCAD: z 3 -> 6, 4 -> 8
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchPoint); }),
       Outcome::Erased,
@@ -399,8 +408,8 @@ std::vector<KindRow> BuildTable() {
         out.scalars[3] = 0.0;
         return out;
       }),
-      Applied([](const EntityProbe& p) {
-        EntityProbe out = MapPts(p, MapScaleXy);
+      Applied([](const EntityProbe& p) {  // AutoCAD: centre (32,24,6), r 4
+        EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[0] = p.scalars[0] * kScaleFactor;
         return out;
       }),
@@ -435,7 +444,7 @@ std::vector<KindRow> BuildTable() {
       Applied(ExpectArcRot3d),
       Applied(ExpectArcScale),
       Duplicated(ExpectArcMirror),
-      // StretchOneArc moves start (16,12)->(21,15), keeps end (10,18), and refits centre/radius
+      // Document StretchArc moves start (16,12)->(21,15), keeps end (10,18), and refits centre/radius
       // preserving sweepRad = +pi/2 via RecomputeArcFromEndpoints -> centre (14,11), r = hypot(7,4).
       Applied([](const EntityProbe& p) -> EntityProbe {
         EntityProbe out = p;
@@ -446,13 +455,13 @@ std::vector<KindRow> BuildTable() {
         return out;
       }),
       Outcome::Erased,
-      // 2D ComputeWorldExtents samples the swept arc [10..16, 12..18];
-      // 3D ComputeWorldExtents3d (CollectEntityBoxes) uses the full-circle box [cx-r..cx+r, cy-r..cy+r].
-      {true, true, true, {10.0, 16.0, 12.0, 18.0}, {4.0, 16.0, 6.0, 18.0, 3.0, 3.0}},
+      // The swept arc [10..16, 12..18]: ComputeWorldExtents samples it and EntityBounds (behind
+      // ComputeWorldExtents3d) is exact, so both agree. CollectEntityBoxes took the full circle's box
+      // before issue #1700 phase 4.
+      ExactExtents(10.0, 16.0, 12.0, 18.0, 3.0, 3.0),
   });
 
   // 4. Ellipse: centre (16,12,3), major=(3,0), ratio=0.5 (minor=1.5), normal=(0,0,1), full turn.
-  const double kEllRrx = std::hypot(3.0, 1.5);
   rows.push_back(KindRow{
       "Ellipse",
       SelectedEntity::Type::Ellipse,
@@ -478,15 +487,30 @@ std::vector<KindRow> BuildTable() {
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
-      Refused(), // Tilted axis rotation refuses Ellipse (no 3D orientation path).
-      Applied([](const EntityProbe& p) { return MapPts(p, MapScaleXy); }),
+      // AutoCAD: ROTATE3D Y 90 -> centre (0,12,-16), major (0,0,-3), normal (1,0,0). The probe's second
+      // point is centre + (majVx, majVy) read in the new plane, whose X axis (arbitrary-axis rule for
+      // normal +X) is world +Y and Y axis world +Z: the major (0,0,-3) reads (0,-3).
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = p;
+        out.pts[0] = MapRot3d(p.pts[0]);
+        out.pts[1] = {out.pts[0].x, out.pts[0].y - 3.0, out.pts[0].z};
+        out.scalars[1] = 1.0;
+        out.scalars[2] = 0.0;
+        out.scalars[3] = 0.0;
+        return out;
+      }),
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = p;
+        out.pts[0] = MapScale3d(p.pts[0]);
+        out.pts[1] = {out.pts[0].x + 6.0, out.pts[0].y, out.pts[0].z};
+        return out;
+      }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
-      // 2D ComputeWorldExtents samples the ellipse [13..19, 10.5..13.5];
-      // 3D ComputeWorldExtents3d (CollectEntityBoxes) uses cx±hypot(ma,mb), cy±hypot(ma,mb).
-      {true, true, true, {13.0, 19.0, 10.5, 13.5},
-       {16.0 - kEllRrx, 16.0 + kEllRrx, 12.0 - kEllRrx, 12.0 + kEllRrx, 3.0, 3.0}},
+      // The ellipse [13..19, 10.5..13.5], sampled in 2D and exact in 3D (EntityBounds). Before
+      // issue #1700 phase 4 the 3D box was cx±hypot(ma,mb), cy±hypot(ma,mb).
+      ExactExtents(13.0, 19.0, 10.5, 13.5, 3.0, 3.0),
   });
 
   // 5. Polyline: (10,12,3) -> (15,12,3) -> (20,14,4). First vertex outside stretch box, last two inside.
@@ -538,9 +562,9 @@ std::vector<KindRow> BuildTable() {
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
-      // Today RotateSelectionInPlaceAboutAxis rotates polyline vertices but leaves vertex normals unchanged.
+      // A straight polyline's vertex normals are never consulted, so a tilted rotation leaves them (0,0,1).
       Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
-      Applied([](const EntityProbe& p) { return MapPts(p, MapScaleXy); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchPoint); }),
       Outcome::Erased,
@@ -581,14 +605,25 @@ std::vector<KindRow> BuildTable() {
         out.scalars[0] = p.scalars[0] - kHalfPi;
         return out;
       }),
-      Refused(), // Tilted-axis rotation refuses Annotation.
+      // AutoCAD 2025 (issue #1700): ROTATE3D tilts TEXT into the plane with normal (1,0,0). The probe
+      // reads its plane coordinates: (x, y) goes to (y, -x) there, at elevation 3, turned -90 deg.
       Applied([](const EntityProbe& p) {
-        EntityProbe out = MapPts(p, MapScaleXy);
+        EntityProbe out = MapPts(p, [](const ray3d::Vec3& v) { return ray3d::Vec3{v.y, -v.x, v.z}; });
+        out.scalars[0] = p.scalars[0] - kHalfPi;
+        return out;
+      }),
+      Applied([](const EntityProbe& p) {  // AutoCAD: insertion (32,24,6), height x2
+        EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[1] = p.scalars[1] * kScaleFactor;
         return out;
       }),
-      // MIRRTEXT-off: insertion reflects, rotation stays upright.
-      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
+      // AutoCAD (MIRRTEXT 0): the far end of the baseline mirrors and the text reads forwards from it.
+      // The string is 5.5 wide here (0.55 x h 5 x 2 glyphs), so the insertion lands at -(16 + 5.5).
+      Duplicated([](const EntityProbe& p) {
+        EntityProbe out = p;
+        out.pts[0] = {-(p.pts[0].x + 5.5), p.pts[0].y, p.pts[0].z};
+        return out;
+      }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       // Default modelUnitsPerPlottedInch = 50 -> h = 5.0, w = 0.55 * 5.0 * 2 = 5.5. The text stands on its
@@ -630,13 +665,25 @@ std::vector<KindRow> BuildTable() {
       // ROTATE "90" turns it -90 deg; MIRROR keeps it upright (MIRRTEXT off, D-2026-08-23-j).
       Applied([](const EntityProbe& p) { return MapMtextFrame(p, MapRotPlan, -kHalfPi, 1.0); }),
       Duplicated([](const EntityProbe& p) { return MapMtextFrame(p, MapRotPlan, -kHalfPi, 1.0); }),
-      Refused(),
+      // AutoCAD 2025 (issue #1700): ROTATE3D tilts MTEXT into the plane with normal (1,0,0); in its
+      // plane coordinates the frame turns -90 deg about the mapped insertion, (x, y) -> (y, -x).
       Applied([](const EntityProbe& p) {
-        EntityProbe out = MapMtextFrame(p, MapScaleXy, 0.0, kScaleFactor);
+        return MapMtextFrame(p, [](const ray3d::Vec3& v) { return ray3d::Vec3{v.y, -v.x, v.z}; }, -kHalfPi, 1.0);
+      }),
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapMtextFrame(p, MapScale3d, 0.0, kScaleFactor);
         out.scalars[1] = p.scalars[1] * kScaleFactor;
         return out;
       }),
-      Duplicated([](const EntityProbe& p) { return MapMtextFrame(p, MapMirrorX, 0.0, 1.0); }),
+      // AutoCAD: the insertion mirrors and the attachment swaps sides (bottom-left becomes bottom-right),
+      // so the frame lands on the mirror image of the old one, [-20,-16] x [12,15], reading forwards.
+      Duplicated([](const EntityProbe& p) {
+        EntityProbe out = p;
+        out.pts[0] = MapMirrorX(p.pts[0]);
+        out.pts[1] = {-20.0, 12.0, p.pts[0].z};
+        out.pts[2] = {-16.0, 15.0, p.pts[0].z};
+        return out;
+      }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       ExactExtents(16.0, 20.0, 12.0, 15.0, 3.0, 3.0),
@@ -682,14 +729,26 @@ std::vector<KindRow> BuildTable() {
         out.scalars[1] = kHalfPi;
         return out;
       }),
-      Refused(),
+      // ROTATE3D stands it in the plane x = 3 (normal (1,0,0), issue #1700). In that plane's own
+      // coordinates (world y, z) the turn is the plan ROTATE -90 above, so the stored values match it.
       Applied([](const EntityProbe& p) {
-        EntityProbe out = MapPts(p, MapScaleXy);
+        EntityProbe out = MapPts(p, MapRotPlan);
+        out.scalars[1] = kHalfPi;
+        return out;
+      }),
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[0] = p.scalars[0] * kScaleFactor;
         out.scalars[2] = p.scalars[2] * kScaleFactor;
         return out;
       }),
-      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
+      // The mirrored chord runs (-16,12) -> (-20,12), so its normal points down: the offset changes sign
+      // to keep the dimension line at y = 14, where the mirror puts it.
+      Duplicated([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapMirrorX);
+        out.scalars[0] = -p.scalars[0];
+        return out;
+      }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       // Exact CadAnnotationRoughBounds: ext lines [16..20] x [12.048..14.08] union text quad [18..20.75] x [9..14].
@@ -711,7 +770,7 @@ std::vector<KindRow> BuildTable() {
         a.dimExt2X = 20.f;
         a.dimExt2Y = 12.f;
         a.dimSignedOffset = 2.f;
-        a.dimLinearVertical = false;
+        a.dimLinearRotationRad = 0.0;
         a.rotationRad = 0.f;
         a.plottedHeightInches = 0.1f;
         st.drawing.cadAnnotations.push_back(a);
@@ -722,35 +781,45 @@ std::vector<KindRow> BuildTable() {
       [](const AppCommandState& st, size_t i) -> EntityProbe {
         const CadAnnotation& a = st.drawing.cadAnnotations[i];
         return {{{a.insX, a.insY, a.insZ}, {a.dimExt1X, a.dimExt1Y, a.insZ}, {a.dimExt2X, a.dimExt2Y, a.insZ}},
-                {a.dimSignedOffset, a.dimLinearVertical ? 1.0 : 0.0, a.rotationRad, a.plottedHeightInches}};
+                {a.dimSignedOffset, a.dimLinearRotationRad, a.rotationRad, a.plottedHeightInches}};
       },
       Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
-      // Rotating horizontal DimLinear by -90 deg rotates ins and ext1/ext2, keeps dimLinearVertical=false,
-      // recomputes dimSignedOffset = 0, and leaves rotationRad = 0 (degenerate horizontal span).
+      // AutoCAD: ROTATE -90 turns the dimension to measure vertically (group 50 = 270 deg); its line
+      // passes x = 14, so the offset from the chord at x = 12 stays 2 and the text reads at 90 deg.
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapRotPlan);
-        out.scalars[0] = 0.0;
+        out.scalars[1] = 3.0 * kHalfPi;  // group 50 = 4.71239
+        out.scalars[2] = kHalfPi;
         return out;
       }),
       Duplicated([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapRotPlan);
-        out.scalars[0] = 0.0;
+        out.scalars[1] = 3.0 * kHalfPi;  // group 50 = 4.71239
+        out.scalars[2] = kHalfPi;
         return out;
       }),
-      Refused(),
+      // ROTATE3D stands it in the plane x = 3 (normal (1,0,0), AutoCAD oracle dimlinear-rot3d: angle
+      // 4.71239 in that plane, issue #1700). In the plane's coordinates the turn is the plan ROTATE -90.
       Applied([](const EntityProbe& p) {
-        EntityProbe out = MapPts(p, MapScaleXy);
+        EntityProbe out = MapPts(p, MapRotPlan);
+        out.scalars[1] = 3.0 * kHalfPi;
+        out.scalars[2] = kHalfPi;
+        return out;
+      }),
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[0] = p.scalars[0] * kScaleFactor;
         out.scalars[3] = p.scalars[3] * kScaleFactor;
         return out;
       }),
-      // Existing quirk recorded for phase 0: DuplicateCadSelectionReflected calls ReflectCadDimLinearAcrossLine
-      // without reflecting insX/insY, so ext1/ext2 reflect while ins stays at (18,14,3).
+      // AutoCAD: MIRROR moves the whole dimension, text included: (18,14) -> (-18,14), and turns its
+      // line to 180 degrees (group 50 = 3.14159). The same line at y = 14 is then offset -2 along the
+      // turned normal (0,-1).
       Duplicated([](const EntityProbe& p) {
-        EntityProbe out = p;
-        out.pts[1] = MapMirrorX(p.pts[1]);
-        out.pts[2] = MapMirrorX(p.pts[2]);
+        EntityProbe out = MapPts(p, MapMirrorX);
+        out.scalars[0] = -p.scalars[0];
+        out.scalars[1] = 2.0 * kHalfPi;
         return out;
       }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
@@ -777,23 +846,34 @@ std::vector<KindRow> BuildTable() {
       [](const AppCommandState& st) { return st.drawing.pdfAttachments.size(); },
       [](const AppCommandState& st, size_t i) -> EntityProbe {
         const PdfAttachment& p = st.drawing.pdfAttachments[i];
-        return {{{p.insertX, p.insertY, 0.0}}, {p.scale, p.rotationDeg, p.pageWidthPts, p.pageHeightPts}};
+        return {{{p.insertX, p.insertY, 0.0}},
+                {p.scale, p.rotationDeg, p.pageWidthPts, p.pageHeightPts, p.mirrored ? 1.0 : 0.0}};
       },
       Applied([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
-      Skipped(), // Gap: COPY silently skips PDF underlays.
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapRotPlan);
-        out.scalars[1] = p.scalars[1] - 90.0;
+        out.scalars[1] = p.scalars[1] + 270.0;  // ROTATE -90, kept in [0, 360) like AutoCAD's group 50
         return out;
       }),
-      Skipped(), // Gap: ROTATE-copy silently skips PDF underlays.
+      Duplicated([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapRotPlan);
+        out.scalars[1] = p.scalars[1] + 270.0;  // ROTATE -90, kept in [0, 360) like AutoCAD's group 50
+        return out;
+      }),
       Refused(),
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapScaleXy);
         out.scalars[0] = p.scalars[0] * kScaleFactor;
         return out;
       }),
-      Refused(), // DropMirrorUnsupportedFromSelection refuses PDF underlays.
+      // AutoCAD 2025 (oracle pdf-mirror-y): MIRROR reflects the insertion and negates the X scale
+      // (group 41 = -1); across a vertical line an unrotated underlay keeps rotation 0.
+      Duplicated([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapMirrorX);
+        out.scalars[4] = 1.0;
+        return out;
+      }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       // Gap: PDF underlays are absent from ComputeWorldExtents / CollectEntityBoxes / ComputeWorldExtents3d.
@@ -825,11 +905,32 @@ std::vector<KindRow> BuildTable() {
       },
       Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
-      Skipped(), // Gap: plain ROTATE silently skips filled regions.
-      Skipped(), // Gap: ROTATE-copy silently skips filled regions.
-      Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
-      Skipped(), // Gap: plan SCALE silently skips filled regions.
-      Refused(), // DropMirrorUnsupportedFromSelection refuses filled regions.
+      // AutoCAD: ROTATE -90 turns the boundary and the pattern (15 deg -> -75 deg).
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapRotPlan);
+        out.scalars[0] = p.scalars[0] - 90.0;
+        return out;
+      }),
+      Duplicated([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapRotPlan);
+        out.scalars[0] = p.scalars[0] - 90.0;
+        return out;
+      }),
+      // AutoCAD 2025 (oracle hatch-rot3d): ROTATE3D 90 about Y tilts the hatch to normal (1,0,0) and
+      // turns its pattern with it, re-measured in the new OCS: 15 deg -> -75 deg (group 52 = -1.309).
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapRot3d);
+        out.scalars[0] = p.scalars[0] - 90.0;
+        return out;
+      }),
+      // AutoCAD: SCALE 2 doubles the boundary and the pattern scale (2 -> 4); the angle stays 15 deg.
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapScale3d);
+        out.scalars[1] = p.scalars[1] * kScaleFactor;
+        return out;
+      }),
+      // AutoCAD (MIRRHATCH 0): the boundary mirrors and the pattern keeps its 15 deg angle.
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       ExactExtents(16.0, 20.0, 12.0, 15.0, 3.0, 3.0),
@@ -855,13 +956,14 @@ std::vector<KindRow> BuildTable() {
           p.pts.push_back({v[k], v[k + 1], v[k + 2]});
         return p;
       },
-      Skipped(), // Gap: reference-only mesh silently skipped by MOVE/COPY/ROTATE/SCALE.
-      Skipped(),
-      Skipped(),
-      Skipped(),
-      Skipped(),
-      Skipped(),
-      Refused(),   // DropMirrorUnsupportedFromSelection refuses meshes.
+      // An imported model transforms like any AutoCAD mesh: its vertices map (the payload is replaced).
+      Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
       BoxMissed(), // Gap: ComputeSelectionFromRect does not select meshes.
       Outcome::Erased,
       ExactExtents(16.0, 20.0, 12.0, 15.0, 3.0, 4.0),
@@ -898,12 +1000,13 @@ std::vector<KindRow> BuildTable() {
         return p;
       },
       Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
-      // COPY uses AppendFeatureLineCopy which only maps XY (dz dropped — recorded here).
-      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
+      // COPY carries the elevation change, as MOVE does.
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Refused(), // Tilted-axis rotation refuses FeatureLine.
-      Applied([](const EntityProbe& p) { return MapPts(p, MapScaleXy); }),
+      // SCALE is uniform for a feature line too, so it stays on the CAD linework it was drawn from.
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchPoint); }),
       Outcome::Erased,
@@ -934,9 +1037,9 @@ std::vector<KindRow> BuildTable() {
         return p;
       },
       Refused(),
-      Skipped(), // Gap: DuplicateCadSelectionTranslated does not call DropSurfacesFromSelectionForTransform.
+      Refused(), // COPY refuses a surface with the same stated reason as MOVE (REQ-201).
       Refused(),
-      Skipped(), // Gap: DuplicateCadSelectionRotated does not call DropSurfacesFromSelectionForTransform.
+      Refused(),
       Refused(),
       Refused(),
       Refused(),
@@ -970,9 +1073,9 @@ std::vector<KindRow> BuildTable() {
         return {{{t.insX, t.insY, t.insZ}},
                 {t.width, t.height, t.rotationRad, t.localYFlipped ? 1.0 : 0.0, t.plottedHeightInches}};
       },
-      // Note: CadTableTranslate translates XY only (insZ unchanged in MOVE & COPY).
-      Applied([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
-      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
+      // MOVE and COPY carry the table's elevation, as AutoCAD's do.
+      Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapRotPlan);
         out.scalars[2] = p.scalars[2] - kHalfPi;
@@ -983,25 +1086,34 @@ std::vector<KindRow> BuildTable() {
         out.scalars[2] = p.scalars[2] - kHalfPi;
         return out;
       }),
-      Refused(),
+      // ROTATE3D stands the table up in the plane x = 3 (normal (1,0,0)), its rows running along -Z: a
+      // clean rigid turn (issue #1700, owner's decision over the AutoCAD console's placement). Its
+      // insertion is in that plane's coordinates (world y, z) at elevation 3: (16,12,3) stands at (3,12,-16).
       Applied([](const EntityProbe& p) {
-        EntityProbe out = MapPts(p, MapScaleXy);
+        EntityProbe out = p;
+        out.pts[0] = {12.0, -16.0, 3.0};
+        out.scalars[2] = -kHalfPi;
+        return out;
+      }),
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[0] = p.scalars[0] * kScaleFactor;
         out.scalars[1] = p.scalars[1] * kScaleFactor;
         out.scalars[4] = p.scalars[4] * kScaleFactor;
         return out;
       }),
+      // AutoCAD: MIRROR keeps the table readable. The insertion (top-left) goes to the mirror image of
+      // the top-right corner, (-(16 + 4), 12), and the table still runs along +X.
       Duplicated([](const EntityProbe& p) {
-        // Reflecting table (rot=0, width along +X) across Y-axis flips localYFlipped and sets rot=pi.
-        EntityProbe out = MapPts(p, MapMirrorX);
-        out.scalars[2] = kPi;
-        out.scalars[3] = 1.0;
+        EntityProbe out = p;
+        out.pts[0] = {-(p.pts[0].x + 4.0), p.pts[0].y, p.pts[0].z};
         return out;
       }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
-      // Table body extends down from insY: [16..20] x [10..12]; CollectEntityBoxes does not track table insZ (0..0).
-      ExactExtents(16.0, 20.0, 10.0, 12.0, 0.0, 0.0),
+      // Table body extends down from insY: [16..20] x [10..12], at its insertion elevation 3 (EntityBounds;
+      // CollectEntityBoxes dropped it to 0 before issue #1700 phase 4).
+      ExactExtents(16.0, 20.0, 10.0, 12.0, 3.0, 3.0),
   });
 
   // 13. BlockRef: insertion (16,12,3), scale=(1,1,1), rot=(0,0,0), def has line (0,0)->(4,2).
@@ -1046,16 +1158,21 @@ std::vector<KindRow> BuildTable() {
         out.scalars[5] = p.scalars[5] - kHalfPi;
         return out;
       }),
-      Refused(),
+      // AutoCAD: ROTATE3D tilts the insert. About +Y by 90 deg that is rotY = 90 deg.
       Applied([](const EntityProbe& p) {
-        EntityProbe out = MapPts(p, MapScaleXy);
+        EntityProbe out = MapPts(p, MapRot3d);
+        out.scalars[4] = kHalfPi;
+        return out;
+      }),
+      Applied([](const EntityProbe& p) {
+        EntityProbe out = MapPts(p, MapScale3d);
         out.scalars[0] = p.scalars[0] * kScaleFactor;
         out.scalars[1] = p.scalars[1] * kScaleFactor;
         out.scalars[2] = p.scalars[2] * kScaleFactor;
         return out;
       }),
       Duplicated([](const EntityProbe& p) {
-        // CadBlockMirror across the Y-axis negates sx and keeps sy=1, sz=1, rot=(0,0,0).
+        // AutoCAD: a mirrored insert gets X scale -1; across the Y axis at rotation 0 the rotation stays 0.
         EntityProbe out = MapPts(p, MapMirrorX);
         out.scalars[0] = -1.0;
         out.scalars[1] = 1.0;
@@ -1063,7 +1180,9 @@ std::vector<KindRow> BuildTable() {
         out.scalars[5] = 0.0;
         return out;
       }),
-      Skipped(), // Gap: STRETCH selects BlockRef via crossing box but ApplyStretchToSelection skips it.
+      // AutoCAD: an insert whose insertion point is inside the window moves whole (oracle
+      // insert-stretch-in: (16,12) -> (21,15); insert-stretch-out at (13.5,12) stays).
+      Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       ExactExtents(16.0, 20.0, 12.0, 14.0, 3.0, 3.0),
   });
@@ -1096,7 +1215,7 @@ std::vector<KindRow> BuildTable() {
       // Solids scale uniformly in all 3 axes even under plan SCALE (REQ-332).
       Applied([](const EntityProbe& p) { return MapAabb3d(p, MapScale3d); }),
       Duplicated([](const EntityProbe& p) { return MapAabb3d(p, MapMirrorX); }),
-      Refused(), // DropSolidsFromSelectionForTransform refuses solids under STRETCH.
+      Refused(), // A solid can only be moved whole (its declared capability).
       Outcome::Erased,
       ExactExtents(16.0, 20.0, 12.0, 14.0, 3.0, 5.0),
   });
@@ -1135,9 +1254,9 @@ std::vector<KindRow> BuildTable() {
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
       BoxMissed(), // Gap: ComputeSelectionFromRect skips cadPipeRuns.
       Outcome::Erased,
-      // Gap: ComputeRobustWorldExtents (2D) misses PipeRun; ComputeWorldExtents3d (and zoomextents fallback) sees it.
-      {false, true, true, {},
-       {10.0 - 0.1875, 20.0 + 0.1875, 12.0 - 0.1875, 12.0 + 0.1875, 3.0 - 0.1875, 4.0 + 0.1875}},
+      // The centreline widened by the pipe's radius, in 2D and 3D (2D missed pipe runs before issue
+      // #1700 phase 4).
+      ExactExtents(10.0 - 0.1875, 20.0 + 0.1875, 12.0 - 0.1875, 12.0 + 0.1875, 3.0 - 0.1875, 4.0 + 0.1875),
   });
 
   // 16. PointCloud: two resident points (16,12,3) and (20,14,4). Display-and-erase only.
@@ -1160,14 +1279,17 @@ std::vector<KindRow> BuildTable() {
           p.pts.push_back({v[k], v[k + 1], v[k + 2]});
         return p;
       },
-      Skipped(), // Gap: display-only point cloud is silently skipped by all transforms.
-      Skipped(),
-      Skipped(),
-      Skipped(),
-      Skipped(),
-      Skipped(),
-      Skipped(),
-      Skipped(),
+      // AutoCAD 2025 (tools/autocad-transform-oracle/, issue #1700): MOVE, ROTATE, ROTATE3D and SCALE
+      // move the cloud's placement, so its points follow; MIRROR and STRETCH leave it where it is,
+      // which GoSurvey states in the log (REQ-201).
+      Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
+      Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
+      Refused(),
+      Refused(),
       Outcome::Erased,
       ExactExtents(16.0, 20.0, 12.0, 14.0, 3.0, 4.0),
   });
@@ -1235,7 +1357,7 @@ std::vector<KindRow> BuildTable() {
       Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Refused(),
-      Skipped(), // Gap: DuplicateCadSelectionRotated does not call DropPositionMarkersFromSelection.
+      Refused(), // Rotate-copy refuses it with the same reason as ROTATE (REQ-359).
       Refused(),
       Refused(),
       Refused(),
@@ -1254,6 +1376,7 @@ std::vector<KindRow> BuildTable() {
         ml.pathXyz = {16.f, 12.f, 3.f, 19.f, 14.f, 3.f};
         ml.arrowSizeWorld = 0.5f;
         ml.label.kind = CadAnnotation::Kind::Mtext;
+        ml.label.mtextAttach = 7;  // bottom-left: the insertion (19,13) is the box's bottom-left corner
         ml.label.insX = 19.f;
         ml.label.insY = 13.f;
         ml.label.insZ = 3.f;
@@ -1280,12 +1403,29 @@ std::vector<KindRow> BuildTable() {
       },
       Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
-      Refused(),
-      Skipped(), // Gap: DuplicateCadSelectionRotated does not call DropMultileadersFromSelection.
-      Refused(),
-      Refused(),
-      Refused(),
-      Refused(),
+      // AutoCAD: ROTATE turns the leader and its label: the insertion (19,13) turns to (13,-19).
+      Applied([](const EntityProbe&) { return MultileaderRotated(); }),
+      Duplicated([](const EntityProbe&) { return MultileaderRotated(); }),
+      // AutoCAD 2025 (oracle mleader-rot3d): ROTATE3D tilts the leader and stands its label up in the
+      // plane x = 3 (normal (1,0,0)), reading along -Z. The label's insertion and box are in that
+      // plane's coordinates (world y, z) at elevation 3: the insertion (19,13,3) stands at (3,13,-19).
+      Applied([](const EntityProbe&) {
+        return EntityProbe{{{3.0, 12.0, -16.0}, {3.0, 14.0, -19.0}, {13.0, -19.0, 3.0}, {15.0, -21.0, 3.0}, {18.0, -19.0, 3.0}},
+                           {0.5, -kHalfPi, 0.1}};
+      }),
+      // AutoCAD: SCALE doubles the leader, the arrowhead and the text.
+      Applied([](const EntityProbe&) {
+        return EntityProbe{{{32.0, 24.0, 6.0}, {38.0, 28.0, 6.0}, {38.0, 26.0, 6.0}, {38.0, 26.0, 6.0}, {44.0, 30.0, 6.0}},
+                           {1.0, 0.0, 0.2}};
+      }),
+      // AutoCAD: MIRROR keeps the label readable on the other side of the landing (attachment BL -> BR).
+      Duplicated([](const EntityProbe&) {
+        return EntityProbe{{{-16.0, 12.0, 3.0}, {-19.0, 14.0, 3.0}, {-19.0, 13.0, 3.0}, {-22.0, 13.0, 3.0}, {-19.0, 15.0, 3.0}},
+                           {0.5, 0.0, 0.1}};
+      }),
+      // AutoCAD: each leader point inside the window moves, and the label moves with the landing
+      // (oracle mleader-stretch-all). Both points are inside here, so the whole leader moves.
+      Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
       Outcome::Erased,
       ExactExtents(16.0, 22.0, 12.0, 15.0, 3.0, 3.0),
   });
@@ -1313,9 +1453,11 @@ std::vector<KindRow> BuildTable() {
       Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
-      Applied([](const EntityProbe& p) { return MapPts(p, MapScaleXy); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
-      Skipped(), // Gap: STRETCH selects Spline via crossing box but ApplyStretchToSelection skips it.
+      // AutoCAD: STRETCH moves the control points (a CV spline) or fit points inside the window
+      // (oracle spline-stretch). Here (10,12,3) is outside and (20,14,4) inside.
+      Applied([](const EntityProbe& p) { return MapPts(p, MapStretchPoint); }),
       Outcome::Erased,
       ExactExtents(10.0, 20.0, 12.0, 14.0, 3.0, 4.0),
   });
@@ -1339,9 +1481,9 @@ std::vector<KindRow> BuildTable() {
       Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
-      Applied([](const EntityProbe& p) { return MapPts(p, MapScaleXy); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
-      Skipped(), // Gap: STRETCH selects Point via crossing box but ApplyStretchToSelection skips it.
+      Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),  // AutoCAD: (16,12) -> (21,15)
       Outcome::Erased,
       ExactExtents(16.0, 16.0, 12.0, 12.0, 3.0, 3.0),
   });
@@ -1369,14 +1511,14 @@ std::vector<KindRow> BuildTable() {
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
-      Skipped(), // Gap: tilted-axis RotateSelectedAlignments returns early silently.
+      Refused(), // An alignment is horizontal; a tilted axis is refused by name (REQ-201).
       Applied([](const EntityProbe& p) {
         EntityProbe out = MapPts(p, MapScaleXy);
         out.scalars[0] = p.scalars[0] * kScaleFactor;
         return out;
       }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
-      Skipped(), // Gap: STRETCH selects Alignment via crossing box but ApplyStretchToSelection skips it.
+      Refused(), // STRETCH refuses an alignment by name; edit its PIs instead.
       Outcome::Erased,
       // Exact AlignmentLabelSets::LabelledBounds for (10,12)->(20,12) with default "Standard" label set at scale 50.
       ExactExtents(-35.0, 65.0, -33.0, 74.5, 0.0, 0.0),
@@ -1401,14 +1543,14 @@ std::vector<KindRow> BuildTable() {
         const SurveyPoint& sp = st.drawing.surveyPoints[i];
         return {{{sp.easting, sp.northing, sp.elevation}}, {}};
       },
-      // MOVE translates XY only (elevation unchanged).
-      Applied([](const EntityProbe& p) { return MapPts(p, MapMoveXy); }),
+      // MOVE carries the elevation change, as COPY's duplicate modal already did.
+      Applied([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       // COPY opens survey duplicate modal; applying it translates XYZ.
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMove3d); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapRotPlan); }),
       Refused(), // Tilted-axis ROTATE refuses survey points with an explicit message.
-      Applied([](const EntityProbe& p) { return MapPts(p, MapScaleXy); }),
+      Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),  // uniform, like every kind
       // MIRROR in world XY opens survey duplicate modal; applying it reflects XY.
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapStretchWhole); }),
@@ -1622,7 +1764,7 @@ TEST_CASE("EntityKindOps phase 0: every entity kind across MOVE, COPY, ROTATE, 3
       // Right-to-left crossing box [14, 25] x [5, 25].
       SubmitViewportPick(st, kStretchBoxMinX, kStretchBoxMinY, log, /*subtract=*/false, /*windowMode=*/false);
       // Assert crossing-selection outcome immediately before submitting the stretch vector, so
-      // selected-but-skipped kinds (BlockRef, Spline, Point, Alignment, PointCloud) cannot silently
+      // selected-but-refused kinds (Alignment, PointCloud) cannot silently
       // pass if crossing-box selection regresses.
       const size_t pickedCount = st.selection.size() + st.selectedSurveyPointIndices.size();
       if (row.stretch.outcome == Outcome::BoxMissed) {
@@ -1642,4 +1784,211 @@ TEST_CASE("EntityKindOps phase 0: every entity kind across MOVE, COPY, ROTATE, 3
 
     CheckExtentsOp(row);
   }
+}
+
+TEST_CASE("Robust ZOOM EXTENTS boxes every Document kind through EntityBounds (issue #1700 phase 4)",
+          "[entitykindops][extents][issue1700]") {
+  // Sixteen lines fill [0,10] x [0,10], enough for the robust path's outlier statistic. Before
+  // phase 4 that path never counted inserts, hatches or pipe runs, so ZOOM EXTENTS cut off an
+  // insert drawn beside the linework.
+  AppCommandState st;
+  for (int i = 0; i < 16; ++i) {
+    const double t = static_cast<double>(i) * (10.0 / 15.0);
+    st.drawing.pushLine(CadLineRecord{t, 0.0, 0.0, t, 10.0, 0.0});
+    st.drawing.userLineAttrs.push_back(EntityAttributes{});
+  }
+  CadBlockDefinition def;
+  def.name = "UNITBLK";
+  def.content.pushLine(CadLineRecord{0.0, 0.0, 0.0, 4.0, 2.0, 0.0});
+  def.content.userLineAttrs.push_back(EntityAttributes{});
+  st.drawing.blockDefs.push_back(def);
+  CadBlockRef ref;
+  ref.defName = "UNITBLK";
+  ref.xf.x = 30.0;
+  ref.xf.y = 4.0;
+  ref.xf.z = 6.0;
+  st.drawing.cadBlockRefs.push_back(ref);
+  st.drawing.cadBlockRefAttrs.push_back(EntityAttributes{});
+  CadPipeRun run;
+  run.name = "P1";
+  run.nominalSize = "4in";  // radius 0.1875 ft
+  run.vertsXyz = {2.0, -8.0, -1.0, 8.0, -8.0, -1.0};
+  st.drawing.cadPipeRuns.push_back(run);
+  st.drawing.cadPipeRunAttrs.push_back(EntityAttributes{});
+
+  double mnX = 0., mxX = 0., mnY = 0., mxY = 0.;
+  int skipped = -1;
+  REQUIRE(ComputeRobustWorldExtents(st, &mnX, &mxX, &mnY, &mxY, &skipped));
+  CHECK(skipped == 0);
+  CHECK(mnX == Catch::Approx(0.0).margin(1e-6));
+  CHECK(mxX == Catch::Approx(34.0).margin(1e-6));  // the insert's far end
+  CHECK(mnY == Catch::Approx(-8.1875).margin(1e-6));  // the pipe's wall
+  CHECK(mxY == Catch::Approx(10.0).margin(1e-6));
+
+  ray3d::Vec3 bmn{}, bmx{};
+  REQUIRE(ComputeWorldExtents3d(st, &bmn, &bmx, &skipped));
+  CHECK(bmn.x == Catch::Approx(mnX).margin(1e-6));
+  CHECK(bmx.x == Catch::Approx(mxX).margin(1e-6));
+  CHECK(bmn.y == Catch::Approx(mnY).margin(1e-6));
+  CHECK(bmx.y == Catch::Approx(mxY).margin(1e-6));
+  CHECK(bmn.z == Catch::Approx(-1.1875).margin(1e-6));
+  CHECK(bmx.z == Catch::Approx(6.0).margin(1e-6));
+}
+
+TEST_CASE("Robust ZOOM EXTENTS sizes a Position Marker at the current annotation scale", "[entitykindops][extents][issue1700]") {
+  AppCommandState st;
+  for (int i = 0; i < 16; ++i) {
+    const double t = static_cast<double>(i) * (10.0 / 15.0);
+    st.drawing.pushLine(CadLineRecord{t, 0.0, 0.0, t, 10.0, 0.0});
+    st.drawing.userLineAttrs.push_back(EntityAttributes{});
+  }
+  CadPositionMarker pm;
+  pm.x = 20.0;
+  pm.y = 5.0;
+  pm.label.boxMinX = pm.label.boxMaxX = 20.f;  // a label that adds nothing beyond the circle
+  pm.label.boxMinY = pm.label.boxMaxY = 5.f;
+  st.drawing.cadPositionMarkers.push_back(pm);
+  st.drawing.cadPositionMarkerAttrs.push_back(EntityAttributes{});
+  const float r = PositionMarkerRadiusWorld(st);
+  REQUIRE(r > 0.f);
+  CHECK(CadEntityBoundsContext(st).positionMarkerRadius == Catch::Approx(r));
+  double mnX = 0., mxX = 0., mnY = 0., mxY = 0.;
+  int skipped = -1;
+  REQUIRE(ComputeRobustWorldExtents(st, &mnX, &mxX, &mnY, &mxY, &skipped));
+  CHECK(skipped == 0);
+  CHECK(mxX == Catch::Approx(20.0 + r).margin(1e-5));
+}
+
+TEST_CASE("The hover pick tolerance re-measures the drawing only when it changes", "[entitykindops][extents][issue1700]") {
+  AppCommandState st;
+  st.objectSnapAperturePx = 0.f;  // leave the drawing-size floor as the whole tolerance
+  for (int i = 0; i < 16; ++i) {
+    const double t = static_cast<double>(i) * (1000.0 / 15.0);
+    st.drawing.pushLine(CadLineRecord{t, 0.0, 0.0, t, 1000.0, 0.0});
+    st.drawing.userLineAttrs.push_back(EntityAttributes{});
+  }
+  const float small = CadOffsetEntityPickTolWorld(st);
+  CHECK(small == Catch::Approx(2.5e-5 * 1000.0).margin(1e-6));
+  for (int i = 0; i < 16; ++i)  // the drawing grows tenfold...
+    st.drawing.pushLine(CadLineRecord{static_cast<double>(i) * (10000.0 / 15.0), 0.0, 0.0, 10000.0, 10000.0, 0.0});
+  st.drawing.userLineAttrs.resize(st.drawing.lineCount());
+  CHECK(CadOffsetEntityPickTolWorld(st) == Catch::Approx(small));  // ...unannounced: the memo stands
+  BumpCadGpuCache(st);
+  CHECK(CadOffsetEntityPickTolWorld(st) == Catch::Approx(2.5e-5 * 10000.0).margin(1e-5));
+}
+
+TEST_CASE("DIMLINEAR Rotated (R) places a rotated linear dimension, as AutoCAD does", "[dimension][issue1700]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(DispatchByPrimaryForTest("dimlinear", st, log));
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "10,4", log);
+  SubmitLine(st, "R", log);
+  SubmitLine(st, "30", log);  // AutoCAD: "Specify angle of dimension line"
+  SubmitLine(st, "2,8", log);
+  REQUIRE(st.drawing.cadAnnotations.size() == 1);
+  const CadAnnotation& d = st.drawing.cadAnnotations[0];
+  REQUIRE(d.kind == CadAnnotation::Kind::DimLinear);
+  CHECK(d.dimLinearRotationRad == Catch::Approx(30.0 * (kPi / 180.0)));
+  float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+  double meas = 0.0;
+  REQUIRE(CadDimLinearGeometry(d, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
+  CHECK(meas == Catch::Approx(10.0 * std::cos(30.0 * (kPi / 180.0)) + 4.0 * std::sin(30.0 * (kPi / 180.0))));
+  // The dimension line passes through the picked point (2,8).
+  const double cross = (2.0 - sx1) * (sy2 - sy1) - (8.0 - sy1) * (sx2 - sx1);
+  CHECK(std::fabs(cross) / std::hypot(sx2 - sx1, sy2 - sy1) < 1e-4);
+}
+
+TEST_CASE("DIMLINEAR Rotated waits for its angle: a click or Enter does not place it", "[dimension][issue1700]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(DispatchByPrimaryForTest("dimlinear", st, log));
+  SubmitLine(st, "0,0", log);
+  SubmitLine(st, "10,4", log);
+  SubmitLine(st, "R", log);
+  SubmitViewportPick(st, 2.f, 8.f, log, false, false);
+  SubmitLine(st, "", log);
+  CHECK(st.drawing.cadAnnotations.empty());
+  SubmitLine(st, "45", log);
+  SubmitLine(st, "2,8", log);
+  REQUIRE(st.drawing.cadAnnotations.size() == 1);
+  CHECK(st.drawing.cadAnnotations[0].dimLinearRotationRad == Catch::Approx(kPi / 4.0));
+}
+
+TEST_CASE("PDF underlay MIRROR follows AutoCAD: reflected insertion, negated X scale, 2*phi - theta + 180",
+          "[pdf][issue1700]") {
+  // Expected values: AutoCAD 2025 accoreconsole, PDFUNDERLAY at (16,12), scale 1 (oracle pdf-mirror-*).
+  struct Case {
+    const char* name;
+    float rotationDeg;
+    const char* p1;
+    const char* p2;
+    double x, y, rot;
+  };
+  const Case cases[] = {
+      {"across Y", 0.f, "0,0", "0,10", -16.0, 12.0, 0.0},
+      {"across X", 0.f, "0,0", "10,0", 16.0, -12.0, 180.0},
+      {"across y = x", 0.f, "0,0", "10,10", 12.0, 16.0, 270.0},
+      {"a 30-degree underlay across Y", 30.f, "0,0", "0,10", -16.0, 12.0, 330.0},
+  };
+  for (const Case& k : cases) {
+    INFO(k.name);
+    AppCommandState st;
+    PdfAttachment pdf;
+    pdf.filePath = "test.pdf";
+    pdf.insertX = 16.f;
+    pdf.insertY = 12.f;
+    pdf.rotationDeg = k.rotationDeg;
+    pdf.pageWidthPts = 4.f;
+    pdf.pageHeightPts = 3.f;
+    st.drawing.pdfAttachments.push_back(pdf);
+    SelectOne(st, SelectedEntity::Type::PdfUnderlay);
+    std::vector<std::string> log;
+    REQUIRE(DispatchByPrimaryForTest("mirror", st, log));
+    SubmitLine(st, k.p1, log);
+    SubmitLine(st, k.p2, log);
+    SubmitLine(st, "n", log);
+    REQUIRE(st.drawing.pdfAttachments.size() == 2);
+    const PdfAttachment& m = st.drawing.pdfAttachments[1];
+    CHECK(m.insertX == Catch::Approx(k.x).margin(1e-4));
+    CHECK(m.insertY == Catch::Approx(k.y).margin(1e-4));
+    CHECK(std::fmod(m.rotationDeg + 360.0, 360.0) == Catch::Approx(k.rot).margin(1e-3));
+    CHECK(m.mirrored);  // AutoCAD group 41 = -1
+    CHECK_FALSE(st.drawing.pdfAttachments[0].mirrored);  // the source stays
+    // The mirrored page lies where the mirror image of the source page is: its far corner is the
+    // reflection of the source's.
+    double sx = 0, sy = 0, mx = 0, my = 0;
+    PdfPageToWorld(st.drawing.pdfAttachments[0], 4.0, 3.0, &sx, &sy);
+    PdfPageToWorld(m, 4.0, 3.0, &mx, &my);
+    const double ax = std::atof(k.p2) - std::atof(k.p1);  // the mirror line through the origin
+    const double ay = std::atof(std::strchr(k.p2, ',') + 1);
+    const double len = std::hypot(ax, ay), ux = ax / len, uy = ay / len;
+    const double d = sx * ux + sy * uy;
+    CHECK(mx == Catch::Approx(2.0 * d * ux - sx).margin(1e-3));
+    CHECK(my == Catch::Approx(2.0 * d * uy - sy).margin(1e-3));
+  }
+}
+
+TEST_CASE("Mirroring a mirrored PDF underlay mirrors it back", "[pdf][issue1700]") {
+  AppCommandState st;
+  PdfAttachment pdf;
+  pdf.filePath = "test.pdf";
+  pdf.insertX = 16.f;
+  pdf.insertY = 12.f;
+  pdf.pageWidthPts = 4.f;
+  pdf.pageHeightPts = 3.f;
+  st.drawing.pdfAttachments.push_back(pdf);
+  std::vector<std::string> log;
+  for (int pass = 0; pass < 2; ++pass) {
+    st.selection = {{SelectedEntity::Type::PdfUnderlay, static_cast<int>(st.drawing.pdfAttachments.size()) - 1}};
+    REQUIRE(DispatchByPrimaryForTest("mirror", st, log));
+    SubmitLine(st, "0,0", log);
+    SubmitLine(st, "0,10", log);
+    SubmitLine(st, "n", log);
+  }
+  REQUIRE(st.drawing.pdfAttachments.size() == 3);
+  const PdfAttachment& twice = st.drawing.pdfAttachments[2];
+  CHECK_FALSE(twice.mirrored);
+  CHECK(twice.insertX == Catch::Approx(16.0));
+  CHECK(twice.rotationDeg == Catch::Approx(0.0).margin(1e-4));
 }

@@ -1,13 +1,13 @@
-# GoSurvey 0.8.13
+# GoSurvey 0.8.39
 
-## New in 0.8.13
+## New in 0.8.39
 
-- Crash-recovery autosave with a Drawing Recovery dialog.
-- New TEXT and MTEXT is annotative by default; MTEXT rotation, grips and scaling are consistent.
-- Per-dimension text and arrow size overrides with unified annotation scaling.
-- Exact rotations and dimension measurements at survey coordinates.
-- Fixed UI freezes and memory spikes while drafting.
-- Improved hatch slider controls and translucent fills.
+- Blocks show and plot their text, attributes, arcs and ellipses.
+- A more compact interface with a larger drawing area and a minimizable ribbon (Ctrl+F1).
+- Move, copy, rotate, scale, mirror, array and stretch work consistently across more objects.
+- Text, tables, hatches, multileaders and dimensions can be tilted out of plan.
+- More accurate picking, snaps and selection; sheet viewports show model annotations.
+- Block Editor: preview with BTESTBLOCK, undo, and protection against overwriting your drawing.
 
 ---
 
@@ -39,4 +39,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.13 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.13) for the full list of changes.
+See the [0.8.39 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.39) for the full list of changes.

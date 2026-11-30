@@ -188,10 +188,10 @@ DIMALIGNED — extension 1, extension 2, then offset (point away from measured l
 
 **Ribbon:** Annotate → Dimensions → Linear
 
-Measures the **horizontal or vertical** component between two points.
+Measures the **horizontal, vertical or rotated** component between two points, as AutoCAD does.
 
 ```
-DIMLINEAR — ortho distance in X or Y between extension points; third pick sets dimension line
+DIMLINEAR — distance between extension points along the dimension line; third pick sets the line
 ```
 
 1. **First extension point**
@@ -199,6 +199,12 @@ DIMLINEAR — ortho distance in X or Y between extension points; third pick sets
 3. **Dimension line position** — a live dimension preview follows the cursor. Moving the cursor chooses
    the orientation. Typing **`H`** locks it horizontal and **`V`** locks it vertical; moving the cursor
    again unlocks.
+   Typing **`R`** (Rotated) asks for the **angle of the dimension line**; the dimension then measures
+   the distance along that angle, wherever you place the line.
+
+A linear dimension keeps its line's angle as AutoCAD does: `ROTATE` turns it (a horizontal dimension
+rotated 30° measures along 30°), `MIRROR` turns it to the mirrored direction, `SCALE` keeps it, and the
+measurement stays the distance along that angle.
 
 ### Dimension styles
 
@@ -292,6 +298,12 @@ the scale shown on the status bar.
 
 Objects that are not annotative keep the plot scale above. Paper space keeps its own viewport
 annotation scale. See [[Views and Navigation]].
+
+**Annotative model-space text in DWG files** opens at the size AutoCAD shows. GoSurvey reads the
+stored TEXT or MTEXT size using the object's default annotation scale when available, and otherwise
+uses the drawing's active annotation scale. GoSurvey saves the size at the annotation scale shown
+on the status bar and sizes MTEXT frames for each scale assigned to the object. Imported model-space
+MTEXT keeps its paragraph breaks and text style font, such as `romans.shx`.
 
 ---
 

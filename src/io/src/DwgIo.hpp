@@ -57,7 +57,8 @@ const DwgConverter& FindDwgConverter(bool forceRescan = false);
 std::string DwgVersionNameFromTag(const std::string& tag6);
 std::string DwgVersionName(const char* pathUtf8);
 
-bool ImportDwgFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log);
+bool ImportDwgFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
+                   bool* hasPdfPlacements = nullptr);
 bool ExportDwgFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log);
 
 /// Append the GoSurvey JSON trailer to an on-disk DWG (LibreDWG bytes only). Used by ExportDwgFile;
@@ -65,12 +66,17 @@ bool ExportDwgFile(const AppCommandState& st, const char* pathUtf8, std::vector<
 bool AppendGoSurveyPayloadToDwgFile(const char* pathUtf8, const AppCommandState& st,
                                     std::vector<std::string>& log);
 
-/// REQ-175: Open/Save a drawing path. `.dwg` carries the payload when present. Legacy standalone
+/// REQ-175: Open/Save a DWG or ASCII DXF drawing path. `.dwg` carries the payload when present. Legacy standalone
 /// `.gs` paths are rejected because issue #264 retired that file format. The payload JSON remains
 /// internal to the DWG trailer and template serializer.
-bool OpenDrawingDocument(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log);
+bool OpenDrawingDocument(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
+                         bool* hasPdfPlacements = nullptr);
 inline constexpr char kBeditDrawingSaveRefusal[] =
     "BEDIT is active: the temporary editor model replaced the drawing model. Run BCLOSE to return to the drawing before saving.";
+/// Issue #1193: the one guard every drawing Save / Save As route asks before it persists anything.
+/// Null when the active model is the user's drawing; otherwise the refusal to show, naming the mode
+/// whose model-store swap replaced the drawing and how to return to it.
+const char* DrawingSaveRefusal(const AppCommandState& st);
 bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log);
 
 /// REQ-378 (#696 P5): copies the DWG at \p srcUtf8 to \p dstUtf8 byte for byte, except that its

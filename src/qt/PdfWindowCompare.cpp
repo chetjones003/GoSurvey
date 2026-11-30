@@ -34,10 +34,18 @@
 // Shows the Compare tab of the side panel, wide enough for its list.
 void PdfWindow::ShowComparePanel() {
   m_ThumbDock->show();
-  const int index = m_SidePages->indexOf(m_CompareScroll);
+  ShowSidePage(m_SidePages->indexOf(m_CompareScroll));
+}
+
+// Compare's controls need more width than the other pages; each keeps the width the user gave it.
+void PdfWindow::ShowSidePage(int index) {
+  const bool wasCompare = m_SidePages->currentWidget() == m_CompareScroll;
   m_SidePages->setCurrentIndex(index);
   if (auto* group = findChild<QButtonGroup*>("pdfSideGroup")) if (auto* tab = group->button(index)) tab->setChecked(true);
-  resizeDocks({m_ThumbDock}, {460}, Qt::Horizontal);
+  const bool isCompare = m_SidePages->currentWidget() == m_CompareScroll;
+  if (isCompare == wasCompare) return;
+  (wasCompare ? m_ComparePanelWidth : m_SidePanelWidth) = m_ThumbDock->width();
+  resizeDocks({m_ThumbDock}, {isCompare ? m_ComparePanelWidth : m_SidePanelWidth}, Qt::Horizontal);
 }
 
 void PdfWindow::BeginCompare() {

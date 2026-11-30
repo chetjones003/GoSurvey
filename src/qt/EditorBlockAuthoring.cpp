@@ -156,14 +156,14 @@ void EditorWindow::ShowBlockAuthoringPalette() {
   dialog->setObjectName("blockAuthoringPalette");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Block Authoring");
-  dialog->resize(680, 570);
+  dialog->resize(580, 460);
   auto* root = new QVBoxLayout(dialog);
-  root->setContentsMargins(20, 18, 20, 18);
-  root->setSpacing(12);
+  root->setContentsMargins(10, 8, 10, 8);
+  root->setSpacing(8);
   auto* heading = new QLabel("Block Authoring", dialog);
   heading->setObjectName("blockAuthoringHeading");
   QFont headingFont = heading->font();
-  headingFont.setPointSize(17);
+  headingFont.setPointSize(12);
   headingFont.setBold(true);
   heading->setFont(headingFont);
   root->addWidget(heading);
@@ -207,7 +207,7 @@ void EditorWindow::ShowBlockAuthoringPalette() {
                             const QString& objectName, const QString& command) {
     auto* button = new QPushButton(label);
     button->setObjectName(objectName);
-    button->setMinimumHeight(44);
+    button->setMinimumHeight(32);
     grid->addWidget(button, row, column++);
     if (column == 2) { column = 0; ++row; }
     connect(button, &QPushButton::clicked, this, [this, command] { Submit(command); });
@@ -254,7 +254,7 @@ void EditorWindow::ShowBlockAuthoringPalette() {
                                                const QStringList& commands) {
       auto* button = new QPushButton(label);
       button->setObjectName(objectName);
-      button->setMinimumHeight(48);
+      button->setMinimumHeight(32);
       grid->addWidget(button, row, column++);
       if (column == 2) { column = 0; ++row; }
       connect(button, &QPushButton::clicked, this, [this, commands] {
@@ -330,13 +330,13 @@ void EditorWindow::ShowConnectionModes() {
   dialog->setObjectName("connectionModes");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Connection Modes");
-  dialog->resize(1020, 560);
+  dialog->resize(860, 440);
   auto* root = new QVBoxLayout(dialog);
-  root->setContentsMargins(20, 18, 20, 18);
+  root->setContentsMargins(10, 8, 10, 8);
   auto* heading = new QLabel("Connection Modes", dialog);
   heading->setObjectName("connectionModesHeading");
   QFont headingFont = heading->font();
-  headingFont.setPointSize(17);
+  headingFont.setPointSize(12);
   headingFont.setBold(true);
   heading->setFont(headingFont);
   root->addWidget(heading);

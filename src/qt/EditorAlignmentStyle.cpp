@@ -47,7 +47,7 @@ void ShowAlignmentStyleDialog(QWidget* parent, AppCommandState& state, std::vect
   QDialog dialog(parent);
   dialog.setObjectName("alignmentStyleDialog");
   dialog.setWindowTitle("Alignment Style");
-  dialog.resize(640, 520);
+  dialog.resize(540, 420);
   auto* root = new QVBoxLayout(&dialog);
 
   // --- style picker and the New / Delete actions ---

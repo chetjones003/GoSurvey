@@ -5,15 +5,18 @@
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include "GoSurvey/Document/cadblock.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
+#include <GoSurvey/Document/EntityKindSnap.hpp>
 #include <GoSurvey/Geometry/curveintersect.hpp>
 #include "GoSurvey/PointCloud/CacheStorage.hpp"
 #include "GoSurvey/PointCloud/OctreeIndex.hpp"
 #include "util/solidpick.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace CadSnap {
@@ -26,43 +29,9 @@ float WorldToleranceFromPixels(float viewportHeightPx, float orthoHalfHeightWorl
 
 namespace {
 
-constexpr double kHugePickDistSq = 1.e300;
-
-/// Closest point in plan view on a spline's adaptive chord list, carrying Z along the chosen chord.
-[[nodiscard]] spline::Vec3 ClosestOnSplineChords(const std::vector<spline::Vec3>& points, double x, double y) {
-  spline::Vec3 nearest = points.front();
-  double best = std::numeric_limits<double>::infinity();
-  for (std::size_t i = 1; i < points.size(); ++i) {
-    const auto& a = points[i - 1];
-    const auto& b = points[i];
-    const double dx = b.x - a.x, dy = b.y - a.y;
-    const double len2 = dx * dx + dy * dy;
-    const double t = len2 > 1e-18 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / len2, 0.0, 1.0) : 0.0;
-    const spline::Vec3 q{a.x + t * dx, a.y + t * dy, a.z + t * (b.z - a.z)};
-    const double ex = q.x - x, ey = q.y - y;
-    const double dist2 = ex * ex + ey * ey;
-    if (dist2 < best) { best = dist2; nearest = q; }
-  }
-  return nearest;
-}
-
-[[nodiscard]] double DistSqPointToSegment(double px, double py, double ax, double ay, double bx, double by) {
-  const double vx = bx - ax;
-  const double vy = by - ay;
-  const double len2 = vx * vx + vy * vy;
-  if (len2 < 1.e-24) {
-    const double dx = px - ax;
-    const double dy = py - ay;
-    return dx * dx + dy * dy;
-  }
-  double t = ((px - ax) * vx + (py - ay) * vy) / len2;
-  t = std::clamp(t, 0.0, 1.0);
-  const double qx = ax + t * vx;
-  const double qy = ay + t * vy;
-  const double dx = px - qx;
-  const double dy = py - qy;
-  return dx * dx + dy * dy;
-}
+// Shared with Document's per-kind snap candidates (EntityKindSnap.hpp, issue #1700 phase 5).
+using GoSurvey::Document::CircleCenterPickDistSq;
+using GoSurvey::Document::DistSqPointToSegment;
 
 [[nodiscard]] double MinDistSqToSurveyMarker(double wx, double wy, double e, double n, double halfArmWorld) {
   const double s = std::max(halfArmWorld, 1.e-8);
@@ -71,272 +40,24 @@ constexpr double kHugePickDistSq = 1.e300;
   return std::min(d1, d2);
 }
 
-/// An arc's plane, and whether it is the flat one (REQ-312).
-///
-/// True means the arc lies in a plane parallel to world XY -- every arc that predates the normal --
-/// and \p outPlane is left alone so the caller keeps its existing two-dimensional arithmetic, bit
-/// for bit. Otherwise the arc's own frame is built here, once per arc rather than once per sample.
-[[nodiscard]] bool ArcSnapPlane(const CadArc& a, ucs::Ucs* outPlane) {
-  if (IsFlatNormal(a.nx, a.ny, a.nz))
-    return true;
-  if (outPlane)
-    *outPlane = CurvePlane(a);
-  return false;
-}
-
-/// The point at angle \p t on an arc, in the plane the arc actually lies in.
-///
-/// A snap has to offer points that are ON the drawn curve. A tilted arc walked in the XY projection
-/// puts every candidate somewhere the curve does not go, so the glyph marks empty space and a click
-/// commits to a point that is not on the object it claims to have snapped to (REQ-062, REQ-201).
-void ArcSnapPoint(const CadArc& a, const ucs::Ucs& plane, bool flat, double t, double* ox, double* oy, double* oz) {
-  if (flat) {
-    CirclePointWorld(a.cx, a.cy, a.r, t, ox, oy);
-    *oz = a.z;
-    return;
+/// The point of chord AB nearest the cursor: in plan the foot from (\p wx, \p wy); with an orbited
+/// \p ray, the point of AB closest to the ray in 3D, so raised geometry is measured where it is.
+[[nodiscard]] ray3d::Vec3 NearestOnChord(const ray3d::Ray* ray, double wx, double wy, const ray3d::Vec3& a,
+                                         const ray3d::Vec3& b) {
+  const ray3d::Vec3 u = ray3d::Sub(b, a);
+  double t = 0.0;
+  if (ray) {
+    const ray3d::Vec3 w0 = ray3d::Sub(a, ray->origin);
+    const double uu = ray3d::Dot(u, u), ud = ray3d::Dot(u, ray->dir), dd = ray3d::Dot(ray->dir, ray->dir);
+    const double uw = ray3d::Dot(u, w0), dw = ray3d::Dot(ray->dir, w0);
+    const double den = uu * dd - ud * ud;
+    t = den > 1e-18 ? (ud * dw - dd * uw) / den : 0.0;
+  } else {
+    const double len2 = u.x * u.x + u.y * u.y;
+    t = len2 > 1e-18 ? ((wx - a.x) * u.x + (wy - a.y) * u.y) / len2 : 0.0;
   }
-  const ray3d::Vec3 p = CurvePointAt(plane, a.r, t);
-  *ox = p.x;
-  *oy = p.y;
-  *oz = p.z;
-}
-
-// --- Quadrant snap (REQ-330) -------------------------------------------------------------------
-
-/// True when angle \p t (radians) lies within the arc sweep [\p startRad, \p startRad+\p sweepRad],
-/// handling a negative sweep and wrap-around. A (near-)full turn contains every angle.
-[[nodiscard]] bool AngleWithinSweep(double startRad, double sweepRad, double t) {
-  constexpr double kTwoPi = 6.28318530717958647692;
-  if (std::fabs(sweepRad) >= kTwoPi - 1.e-9)
-    return true;
-  double rel = std::fmod((sweepRad >= 0.0 ? t - startRad : startRad - t), kTwoPi);
-  if (rel < 0.0)
-    rel += kTwoPi;
-  return rel <= std::fabs(sweepRad) + 1.e-9;
-}
-
-/// The four world-space unit directions from a circle/arc centre to its quadrant points: the active
-/// UCS X and Y axes projected onto the curve's plane \p curvePlane, normalised, as `+X, +Y, -X, -Y`.
-///
-/// When the curve plane is perpendicular to the UCS plane the two projected axes collapse onto one
-/// line (near-zero length, or near-parallel) — only two distinct points. \p dir is then filled with
-/// the curve plane's OWN local axes instead, so four evenly spaced on-curve points are always
-/// returned (REQ-330 / D-2026-09-08-d). Returns true when the UCS projection was used, false on the
-/// documented fallback.
-bool QuadrantDirections(const ucs::Ucs& curvePlane, const ucs::Ucs& activeUcs, ray3d::Vec3 dir[4]) {
-  const ray3d::Vec3 n = curvePlane.zAxis;
-  const auto projectOntoPlane = [&](const ray3d::Vec3& d) {
-    return ray3d::Sub(d, ray3d::Scale(n, ray3d::Dot(d, n)));
-  };
-  ray3d::Vec3 px = projectOntoPlane(activeUcs.xAxis);
-  ray3d::Vec3 py = projectOntoPlane(activeUcs.yAxis);
-  const double lx = ray3d::Length(px);
-  const double ly = ray3d::Length(py);
-  bool degenerate = lx < 1.e-6 || ly < 1.e-6;
-  if (!degenerate) {
-    px = ray3d::Scale(px, 1.0 / lx);
-    py = ray3d::Scale(py, 1.0 / ly);
-    // Curve plane perpendicular to the UCS plane also shows up here as the two projected axes
-    // being (anti)parallel — still just two distinct points, so take the same fallback.
-    if (std::fabs(ray3d::Dot(px, py)) > 0.9999)
-      degenerate = true;
-  }
-  if (degenerate) {
-    dir[0] = curvePlane.xAxis;
-    dir[1] = curvePlane.yAxis;
-    dir[2] = ray3d::Scale(curvePlane.xAxis, -1.0);
-    dir[3] = ray3d::Scale(curvePlane.yAxis, -1.0);
-    return false;
-  }
-  dir[0] = px;
-  dir[1] = py;
-  dir[2] = ray3d::Scale(px, -1.0);
-  dir[3] = ray3d::Scale(py, -1.0);
-  return true;
-}
-
-/// The plane a standalone circle lies in (REQ-312 side-car normal), world +Z for a flat circle.
-[[nodiscard]] ucs::Ucs CircleSnapPlane(const std::vector<float>& circleNormals, size_t circleIdx, double cx,
-                                       double cy, double cz) {
-  float nx = kFlatNormalX;
-  float ny = kFlatNormalY;
-  float nz = kFlatNormalZ;
-  CircleNormalAt(circleNormals, circleIdx, &nx, &ny, &nz);
-  return CurvePlane(cx, cy, cz, static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz));
-}
-
-[[nodiscard]] double CircleCenterPickDistSq(double wx, double wy, double cx, double cy, double r, double tolWorld) {
-  if (r <= 1.e-6)
-    return kHugePickDistSq;
-  const double d = std::hypot(wx - cx, wy - cy);
-  if (d <= r)
-    return 0.0;
-  const double out = d - r;
-  if (out <= tolWorld)
-    return out * out;
-  return kHugePickDistSq;
-}
-
-[[nodiscard]] bool EllipseContainsPoint(double wx, double wy, const CadEllipse& el) {
-  if (!EllipseIsFlat(el))
-    return false;  // a tilted ellipse is not picked in plan (GitHub #531)
-  const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-  if (ma < 1.e-8)
-    return false;
-  const double ux = static_cast<double>(el.majVx) / ma;
-  const double uy = static_cast<double>(el.majVy) / ma;
-  const double px = -uy;
-  const double py = ux;
-  const double mb = ma * static_cast<double>(el.ratio);
-  const double dx = wx - el.cx;
-  const double dy = wy - el.cy;
-  const double u = dx * ux + dy * uy;
-  const double v = dx * px + dy * py;
-  const double uu = u / std::max(ma, 1.e-8);
-  const double vv = v / std::max(mb, 1.e-8);
-  return (uu * uu + vv * vv) <= 1.0 + 1.e-5;
-}
-
-[[nodiscard]] double EllipseCenterPickDistSq(double wx, double wy, const CadEllipse& el, double tolWorld) {
-  if (EllipseContainsPoint(wx, wy, el))
-    return 0.0;
-  constexpr int kSeg = 48;
-  constexpr double kTwoPi = 6.28318530717958647692;
-  if (!EllipseIsFlat(el))
-    return kHugePickDistSq;  // a tilted ellipse is not picked in plan (GitHub #531)
-  const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-  if (ma < 1.e-8)
-    return kHugePickDistSq;
-  const double ux = static_cast<double>(el.majVx) / ma;
-  const double uy = static_cast<double>(el.majVy) / ma;
-  const double px = -uy;
-  const double py = ux;
-  const double mb = ma * static_cast<double>(el.ratio);
-  double minD2 = kHugePickDistSq;
-  for (int i = 0; i < kSeg; ++i) {
-    const double ang0 = kTwoPi * static_cast<double>(i) / static_cast<double>(kSeg);
-    const double ang1 = kTwoPi * static_cast<double>(i + 1) / static_cast<double>(kSeg);
-    const double c0 = std::cos(ang0);
-    const double s0 = std::sin(ang0);
-    const double c1 = std::cos(ang1);
-    const double s1 = std::sin(ang1);
-    const double x0 = el.cx + ux * (ma * c0) + px * (mb * s0);
-    const double y0 = el.cy + uy * (ma * c0) + py * (mb * s0);
-    const double x1 = el.cx + ux * (ma * c1) + px * (mb * s1);
-    const double y1 = el.cy + uy * (ma * c1) + py * (mb * s1);
-    minD2 = std::min(minD2, DistSqPointToSegment(wx, wy, x0, y0, x1, y1));
-  }
-  const double md = std::sqrt(std::min(std::max(minD2, 0.0), 1.e200));
-  if (md <= tolWorld)
-    return minD2;
-  return kHugePickDistSq;
-}
-
-template <class VT>
-[[nodiscard]] bool PointInClosedPoly(double wx, double wy, const std::vector<VT>& V, int v0, int v1) {
-  const int n = v1 - v0;
-  if (n < 3)
-    return false;
-  bool c = false;
-  for (int i = 0, j = n - 1; i < n; j = i++) {
-    const double yi = static_cast<double>(V[static_cast<size_t>((v0 + i) * 3 + 1)]);
-    const double yj = static_cast<double>(V[static_cast<size_t>((v0 + j) * 3 + 1)]);
-    if ((yi > wy) == (yj > wy))
-      continue;
-    const double xi = static_cast<double>(V[static_cast<size_t>((v0 + i) * 3)]);
-    const double xj = static_cast<double>(V[static_cast<size_t>((v0 + j) * 3)]);
-    const double t = (yj - yi);
-    const double xInt = (t > 1.e-12 || t < -1.e-12) ? (xj - xi) * (wy - yi) / t + xi : xi;
-    if (wx < xInt)
-      c = !c;
-  }
-  return c;
-}
-
-template <class VT>
-[[nodiscard]] double ClosedPolyGeometricPickDistSq(double wx, double wy, const std::vector<VT>& V, int v0,
-                                                   int v1) {
-  const int n = v1 - v0;
-  if (n < 3)
-    return kHugePickDistSq;
-  double minD2 = kHugePickDistSq;
-  for (int i = 0; i < n; ++i) {
-    const int ia = v0 + i;
-    const int ib = v0 + ((i + 1) % n);
-    const double ax = static_cast<double>(V[static_cast<size_t>(ia * 3)]);
-    const double ay = static_cast<double>(V[static_cast<size_t>(ia * 3 + 1)]);
-    const double bx = static_cast<double>(V[static_cast<size_t>(ib * 3)]);
-    const double by = static_cast<double>(V[static_cast<size_t>(ib * 3 + 1)]);
-    minD2 = std::min(minD2, DistSqPointToSegment(wx, wy, ax, ay, bx, by));
-  }
-  if (PointInClosedPoly(wx, wy, V, v0, v1))
-    return 0.0;
-  return minD2;
-}
-
-template <class VT>
-[[nodiscard]] bool ClosedPolylineCentroid(const std::vector<VT>& V, int v0, int v1, double* outCx,
-                                          double* outCy) {
-  const int n = v1 - v0;
-  if (n < 3 || !outCx || !outCy)
-    return false;
-  const double ox = static_cast<double>(V[static_cast<size_t>(v0 * 3)]);
-  const double oy = static_cast<double>(V[static_cast<size_t>(v0 * 3 + 1)]);
-  double a2 = 0.0;
-  double cxa = 0.0;
-  double cya = 0.0;
-  for (int i = 0; i < n; ++i) {
-    const int ia = v0 + i;
-    const int ib = v0 + ((i + 1) % n);
-    const double xi = static_cast<double>(V[static_cast<size_t>(ia * 3)]) - ox;
-    const double yi = static_cast<double>(V[static_cast<size_t>(ia * 3 + 1)]) - oy;
-    const double xj = static_cast<double>(V[static_cast<size_t>(ib * 3)]) - ox;
-    const double yj = static_cast<double>(V[static_cast<size_t>(ib * 3 + 1)]) - oy;
-    const double cross = xi * yj - xj * yi;
-    a2 += cross;
-    cxa += (xi + xj) * cross;
-    cya += (yi + yj) * cross;
-  }
-  if (std::fabs(a2) < 1.e-12) {
-    double sx = 0.0, sy = 0.0;
-    for (int i = 0; i < n; ++i) {
-      sx += static_cast<double>(V[static_cast<size_t>((v0 + i) * 3)]) - ox;
-      sy += static_cast<double>(V[static_cast<size_t>((v0 + i) * 3 + 1)]) - oy;
-    }
-    *outCx = ox + sx / static_cast<double>(n);
-    *outCy = oy + sy / static_cast<double>(n);
-    return true;
-  }
-  const double inv = 1.0 / (3.0 * a2);
-  *outCx = ox + cxa * inv;
-  *outCy = oy + cya * inv;
-  return std::isfinite(*outCx) && std::isfinite(*outCy);
-}
-
-// Does polyline \p pi bound an area, so a geometric center is meaningful? Two ways to be closed: the
-// explicit closed flag (RECT and CLOSE set it), or vertices drawn back onto the start point — a "joined"
-// polyline, which AutoCAD also gives a geometric center. The coincidence test is relative to the polyline's
-// own extent so it holds at survey-scale and at millimetre-scale alike.
-[[nodiscard]] bool PolylineBoundsArea(const AppCommandState& cmd, int pi, int v0, int v1) {
-  if (v1 - v0 < 3)
-    return false;
-  if (static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() && cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)])
-    return true;
-  if (v1 - v0 < 4)
-    return false;  // first == last leaves only two distinct corners — no area
-  const std::vector<double>& V = cmd.drawing.userPolylineVerts;
-  double mnX = V[static_cast<size_t>(v0 * 3)], mxX = mnX;
-  double mnY = V[static_cast<size_t>(v0 * 3 + 1)], mxY = mnY;
-  for (int i = v0; i < v1; ++i) {
-    mnX = std::min(mnX, V[static_cast<size_t>(i * 3)]);
-    mxX = std::max(mxX, V[static_cast<size_t>(i * 3)]);
-    mnY = std::min(mnY, V[static_cast<size_t>(i * 3 + 1)]);
-    mxY = std::max(mxY, V[static_cast<size_t>(i * 3 + 1)]);
-  }
-  const double tol = std::max<double>(1.e-6 * std::hypot(mxX - mnX, mxY - mnY), 1.e-9);
-  const double dx = V[static_cast<size_t>((v1 - 1) * 3)] - V[static_cast<size_t>(v0 * 3)];
-  const double dy = V[static_cast<size_t>((v1 - 1) * 3 + 1)] - V[static_cast<size_t>(v0 * 3 + 1)];
-  return std::hypot(dx, dy) <= tol;
+  t = std::clamp(t, 0.0, 1.0);
+  return ray3d::Add(a, ray3d::Scale(u, t));
 }
 
 struct SnapPickAccum {
@@ -470,20 +191,6 @@ void Consider(SnapPickAccum* acc, double wx, double wy, double px, double py, Ki
   ConsiderSnap(acc, wx, wy, px, py, kind, dx * dx + dy * dy, tolWorld, pz, /*heuristicAccept=*/false, solid);
 }
 
-/// Mean vertex elevation of polyline loop [\p v0,\p v1) — the elevation of its geometric centre.
-///
-/// A centroid has no single Z once the loop is non-planar, so it gets the same averaging the
-/// centroid already is in X and Y (REQ-058). Exact for the planar case, which is every rectangle
-/// and every pre-3D polyline.
-template <class VT>
-[[nodiscard]] double PolylineLoopMeanZ(const std::vector<VT>& verts, int v0, int v1) {
-  if (v1 <= v0)
-    return 0.0;
-  double zSum = 0.;
-  for (int vi = v0; vi < v1; ++vi)
-    zSum += static_cast<double>(verts[static_cast<size_t>(vi * 3 + 2)]);
-  return zSum / static_cast<double>(v1 - v0);
-}
 
 /// Where the cursor ray crosses the horizontal plane z = \p planeZ, as XY. Returns false when the
 /// ray is (near-)parallel to that plane or the crossing is behind the camera.
@@ -606,80 +313,35 @@ struct IsectConic {
 }
 
 /// Collect the segments and conics close enough to the cursor to take part in an intersection.
+/// \p skip says which Document entities take no part (isolated out).
 void GatherNearCursor(const AppCommandState& cmd, double wx, double wy, double tol, const ray3d::Ray* ray,
-                      std::vector<IsectSeg>* segs, std::vector<IsectConic>* conics) {
-  if (cmd.drawing.lineStoreWellFormed()) {
-    for (size_t i = 0; i < cmd.drawing.lineCount(); ++i) {
-      const CadLineRecord ln = cmd.drawing.line(i);
-      IsectSeg s{ln.x0, ln.y0, ln.z0, ln.x1, ln.y1, ln.z1};
-      const double mx = 0.5 * (s.x0 + s.x1);
-      const double my = 0.5 * (s.y0 + s.y1);
-      const double mz = 0.5 * (s.z0 + s.z1);
-      const double r = 0.5 * std::sqrt((s.x1 - s.x0) * (s.x1 - s.x0) + (s.y1 - s.y0) * (s.y1 - s.y0) +
-                                       (s.z1 - s.z0) * (s.z1 - s.z0));
-      if (NearCursor(ray, wx, wy, mx, my, mz, r, tol))
-        segs->push_back(s);
-    }
-  }
-
-  const int polyCount =
-      static_cast<int>(cmd.drawing.userPolylineOffsets.size() > 0 ? cmd.drawing.userPolylineOffsets.size() - 1 : 0);
-  for (int pi = 0; pi < polyCount; ++pi) {
-    const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() && cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    auto addEdge = [&](int ia, int ib) {
-      const auto& V = cmd.drawing.userPolylineVerts;
-      IsectSeg s{V[static_cast<size_t>(ia * 3)],     V[static_cast<size_t>(ia * 3 + 1)],
-                 V[static_cast<size_t>(ia * 3 + 2)], V[static_cast<size_t>(ib * 3)],
-                 V[static_cast<size_t>(ib * 3 + 1)], V[static_cast<size_t>(ib * 3 + 2)]};
-      const double mx = 0.5 * (s.x0 + s.x1);
-      const double my = 0.5 * (s.y0 + s.y1);
-      const double mz = 0.5 * (s.z0 + s.z1);
-      const double r = 0.5 * std::sqrt((s.x1 - s.x0) * (s.x1 - s.x0) + (s.y1 - s.y0) * (s.y1 - s.y0) +
-                                       (s.z1 - s.z0) * (s.z1 - s.z0));
-      if (NearCursor(ray, wx, wy, mx, my, mz, r, tol))
-        segs->push_back(s);
-    };
-    for (int vi = v0; vi + 1 < v1; ++vi)
-      addEdge(vi, vi + 1);
-    if (closed && v1 - v0 >= 2)
-      addEdge(v1 - 1, v0);
-  }
-
-  if (cmd.drawing.circleStoreWellFormed()) {
-    for (size_t i = 0; i < cmd.drawing.circleCount(); ++i) {
-      const CadCircleRecord c = cmd.drawing.circle(i);
-      if (c.r <= 1.e-6f)
+                      const std::function<bool(EntityKind, size_t)>& skip, std::vector<IsectSeg>* segs,
+                      std::vector<IsectConic>* conics) {
+  // Each Document kind's straight segments and exact flat curves (ADR-0011, issue #1700 phase 5b),
+  // culled to the ones whose bounding sphere reaches the cursor.
+  namespace doc = GoSurvey::Document;
+  std::vector<doc::EntitySnapChord> pieces;
+  std::vector<doc::EntityIntersectionCurve> curves;
+  doc::ForEachDocumentKind([&](EntityKind kind) {
+    const size_t n = doc::EntityCountForKind(cmd.drawing, kind);
+    for (size_t i = 0; i < n; ++i) {
+      if (skip && skip(kind, i))
         continue;
-      // A tilted circle (REQ-312) is not a planar-XY conic; see IsectConic. Skipped, so INTERSECTION
-      // offers nothing on it rather than offering a point that lies on neither curve.
-      if (!CircleIsFlat(cmd.drawing.userCircleNormals, i))
-        continue;
-      if (NearCursor(ray, wx, wy, c.cx, c.cy, c.cz, c.r, tol))
-        conics->push_back(IsectConic{curveisect::MakeCircle(c.cx, c.cy, c.r), c.cz});
+      pieces.clear();
+      curves.clear();
+      doc::CollectEntityIntersectionShapes(cmd.drawing, EntityRef{kind, static_cast<int>(i)}, &pieces, &curves);
+      for (const doc::EntitySnapChord& c : pieces) {
+        IsectSeg sg{c.a.x, c.a.y, c.a.z, c.b.x, c.b.y, c.b.z};
+        const double r = 0.5 * std::sqrt((sg.x1 - sg.x0) * (sg.x1 - sg.x0) + (sg.y1 - sg.y0) * (sg.y1 - sg.y0) +
+                                         (sg.z1 - sg.z0) * (sg.z1 - sg.z0));
+        if (NearCursor(ray, wx, wy, 0.5 * (sg.x0 + sg.x1), 0.5 * (sg.y0 + sg.y1), 0.5 * (sg.z0 + sg.z1), r, tol))
+          segs->push_back(sg);
+      }
+      for (const doc::EntityIntersectionCurve& k : curves)
+        if (NearCursor(ray, wx, wy, k.centre.x, k.centre.y, k.centre.z, k.radius, tol))
+          conics->push_back(IsectConic{k.k, k.z});
     }
-  }
-
-  for (const CadArc& a : cmd.drawing.userArcs) {
-    if (a.r <= 1.e-6f)
-      continue;
-    if (!IsFlatNormal(a.nx, a.ny, a.nz))  // same exclusion as tilted circles above
-      continue;
-    if (NearCursor(ray, wx, wy, a.cx, a.cy, a.z, a.r, tol))
-      conics->push_back(IsectConic{curveisect::MakeArc(a.cx, a.cy, a.r, a.startRad, a.sweepRad), a.z});
-  }
-
-  for (const CadEllipse& el : cmd.drawing.userEllipses) {
-    const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-    if (ma < 1.e-8)
-      continue;
-    if (!EllipseIsFlat(el))
-      continue;  // tilted: not this plan-space path (GitHub #531)
-    if (NearCursor(ray, wx, wy, el.cx, el.cy, el.z, ma, tol))
-      conics->push_back(IsectConic{curveisect::MakeEllipse(el.cx, el.cy, el.majVx, el.majVy, el.ratio), el.z});
-  }
+  });
 
   // REQ-490: alignments participate in INT/APPINT with lines, arcs and other alignments (exact geometry sampled to
   // segments only for display tolerance — same chord height as the viewport uses at this aperture).
@@ -1119,185 +781,6 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
              tolWorld, pls->draftVerts[2]);
   }
 
-  if (cmd.drawing.lineStoreWellFormed()) {
-    for (size_t i = 0; i < cmd.drawing.lineCount(); ++i) {
-      const CadLineRecord ln = cmd.drawing.line(i);
-      if (isolatedOut(cmd.drawing.userLineAttrs, i)) continue;
-      if (exclude.valid && exclude.type == SelectedEntity::Type::LineSeg &&
-          exclude.index == static_cast<int>(i)) continue;
-      const double x0 = ln.x0;
-      const double y0 = ln.y0;
-      const double x1 = ln.x1;
-      const double y1 = ln.y1;
-      const double z0 = ln.z0;
-      const double z1 = ln.z1;
-      if (wantEndpoint) {
-        Consider(&acc, wx, wy, x0, y0, Kind::Endpoint, tolWorld, z0);
-        Consider(&acc, wx, wy, x1, y1, Kind::Endpoint, tolWorld, z1);
-      }
-      if (wantMidpoint)
-        Consider(&acc, wx, wy, 0.5 * (x0 + x1), 0.5 * (y0 + y1), Kind::Midpoint, tolWorld, 0.5 * (z0 + z1));
-      if (havePerpRef)
-        AppendPerpendicularFromRef(refPx, refPy, wx, wy, x0, y0, x1, y1, tolWorld, &acc, z0, z1);
-    }
-  }
-
-  // CadPipeRun ends (issue #486, user-specified follow-up): a pipe run is a swept SOLID, not a
-  // bare line, so it never fell into the `userLinesFlat` loop above — meaning it offered no
-  // endpoint snap candidate at all, and a connection-port pick near it resolved to a work-plane
-  // guess nowhere near the actual pipe surface. Offered the same way a bare line's endpoints are
-  // (Kind::Endpoint, gated on the same `wantEndpoint` toggle), reading the run's ACTUAL end-face
-  // centre (`CadPipeRunEndPorts`, cadpiperun.hpp) — the same geometry the rendered pipe and the
-  // BCONNECT/INSERT "pipe end" target (`FindNearestPipeEndpoint`, CadBlocks.cpp) both already read,
-  // so this is the third and last place that geometry needed to be reachable from, not a fourth
-  // independently-derived one.
-  if (wantEndpoint) {
-    for (const CadPipeRun& run : cmd.drawing.cadPipeRuns) {
-      CadPipeRunEndPort start, end;
-      if (!CadPipeRunEndPorts(run, &start, &end))
-        continue;
-      Consider(&acc, wx, wy, start.point.x, start.point.y, Kind::Endpoint, tolWorld, start.point.z);
-      Consider(&acc, wx, wy, end.point.x, end.point.y, Kind::Endpoint, tolWorld, end.point.z);
-    }
-  }
-
-  if (cmd.drawing.circleStoreWellFormed() && (wantCenter || wantQuadrant)) {
-    for (size_t i = 0; i < cmd.drawing.circleCount(); ++i) {
-      if (isolatedOut(cmd.drawing.userCircleAttrs, i)) continue;
-      if (exclude.valid && exclude.type == SelectedEntity::Type::Circle &&
-          exclude.index == static_cast<int>(i)) continue;
-      const CadCircleRecord c = cmd.drawing.circle(i);
-      const double cx = c.cx;
-      const double cy = c.cy;
-      const double cz = c.cz;
-      const double r = c.r;
-      if (wantCenter) {
-        double hx = 0.0;
-        double hy = 0.0;
-        const bool heur = CenterHeuristicPoint(acc, wx, wy, cz, &hx, &hy);
-        const double p2 = CircleCenterPickDistSq(hx, hy, cx, cy, r, tolWorld);
-        ConsiderSnap(&acc, wx, wy, cx, cy, Kind::Center, p2, tolWorld, cz, /*heuristicAccept=*/heur);
-      }
-      if (wantQuadrant && r > 1.e-6) {
-        // REQ-330: four points one radius out along the active UCS X/Y axes projected onto the
-        // circle's own plane (REQ-312) — so they land exactly on the circle at any orientation.
-        const ucs::Ucs plane = CircleSnapPlane(cmd.drawing.userCircleNormals, i, cx, cy, cz);
-        ray3d::Vec3 dir[4];
-        QuadrantDirections(plane, cmd.activeUcs, dir);
-        for (const ray3d::Vec3& d : dir) {
-          Consider(&acc, wx, wy, cx + r * d.x, cy + r * d.y, Kind::Quadrant, tolWorld, cz + r * d.z);
-        }
-      }
-    }
-  }
-
-  const int polyCount =
-      static_cast<int>(cmd.drawing.userPolylineOffsets.size() > 0 ? cmd.drawing.userPolylineOffsets.size() - 1 : 0);
-  for (int pi = 0; pi < polyCount; ++pi) {
-    if (isolatedOut(cmd.drawing.userPolylineAttrs, static_cast<size_t>(pi))) continue;
-    if (exclude.valid && exclude.type == SelectedEntity::Type::Polyline && exclude.index == pi) continue;
-    const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() && cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    auto considerEdge = [&](int ia, int ib) {
-      const CadPolyVertex va = cmd.drawing.vertex(static_cast<size_t>(ia));
-      const CadPolyVertex vb = cmd.drawing.vertex(static_cast<size_t>(ib));
-      const double ax = va.x;
-      const double ay = va.y;
-      const double bx = vb.x;
-      const double by = vb.y;
-      const double az = va.z;
-      const double bz = vb.z;
-      if (wantEndpoint) {
-        Consider(&acc, wx, wy, ax, ay, Kind::Endpoint, tolWorld, az);
-        Consider(&acc, wx, wy, bx, by, Kind::Endpoint, tolWorld, bz);
-      }
-      const float bulge = static_cast<size_t>(ia) < cmd.drawing.userPolylineVertsBulge.size()
-                              ? cmd.drawing.userPolylineVertsBulge[static_cast<size_t>(ia)] : 0.f;
-      if (bulge == 0.f) {
-        if (wantMidpoint)
-          Consider(&acc, wx, wy, 0.5 * (ax + bx), 0.5 * (ay + by), Kind::Midpoint, tolWorld, 0.5 * (az + bz));
-        if (havePerpRef)
-          AppendPerpendicularFromRef(refPx, refPy, wx, wy, ax, ay, bx, by, tolWorld, &acc, az, bz);
-        return;
-      }
-      // REQ-325 / ADR-053 increment 3: a curved segment's own Midpoint candidates follow the TRUE
-      // curve (flat or tilted), the same dense chord-sampling the standalone ARC entity already
-      // offers below (kArcSnapSeg) — not the single straight-chord point every polyline bulge
-      // segment silently fell back to before, which was wrong even for a flat arc.
-      float nx = 0.f, ny = 0.f, nz = 1.f;
-      if (static_cast<size_t>(ia) * 3 + 2 < cmd.drawing.userPolylineVertsNormal.size()) {
-        nx = cmd.drawing.userPolylineVertsNormal[static_cast<size_t>(ia) * 3];
-        ny = cmd.drawing.userPolylineVertsNormal[static_cast<size_t>(ia) * 3 + 1];
-        nz = cmd.drawing.userPolylineVertsNormal[static_cast<size_t>(ia) * 3 + 2];
-      }
-      const bool flat = IsFlatNormal(nx, ny, nz);
-      ucs::Ucs plane{};
-      BulgeArcSpan arc{};
-      if (flat) {
-        arc = BulgeArc(ax, ay, bx, by, static_cast<double>(bulge));
-      } else if (ucs::FromNormal(ray3d::Vec3{ax, ay, az},
-                                 ray3d::Vec3{static_cast<double>(nx), static_cast<double>(ny),
-                                             static_cast<double>(nz)},
-                                 &plane)) {
-        const ucs::Point2D p1Local = ucs::WorldToPlane(plane, ray3d::Vec3{bx, by, bz});
-        arc = BulgeArc(0.0, 0.0, p1Local.x, p1Local.y, static_cast<double>(bulge));
-      }
-      if (!arc.valid) {
-        // Degenerate bulge or plane — same fallback the chord path above already uses.
-        if (wantMidpoint)
-          Consider(&acc, wx, wy, 0.5 * (ax + bx), 0.5 * (ay + by), Kind::Midpoint, tolWorld, 0.5 * (az + bz));
-        if (havePerpRef)
-          AppendPerpendicularFromRef(refPx, refPy, wx, wy, ax, ay, bx, by, tolWorld, &acc, az, bz);
-        return;
-      }
-      auto sampleWorld = [&](double u, double* ox, double* oy, double* oz) {
-        const double lx = arc.cx + arc.radius * std::cos(u);
-        const double ly = arc.cy + arc.radius * std::sin(u);
-        if (flat) {
-          *ox = lx;
-          *oy = ly;
-          *oz = az;  // both ends share Z on a flat (world +Z) segment
-          return;
-        }
-        const ray3d::Vec3 wp = ucs::PlaneToWorld(plane, ucs::Point2D{lx, ly});
-        *ox = wp.x;
-        *oy = wp.y;
-        *oz = wp.z;
-      };
-      constexpr int kPolyArcSnapSeg = 24;  // matches the standalone ARC entity's own kArcSnapSeg
-      for (int i = 0; i < kPolyArcSnapSeg; ++i) {
-        const double t0 = arc.startAngle + arc.sweep * (static_cast<double>(i) / kPolyArcSnapSeg);
-        const double t1 = arc.startAngle + arc.sweep * (static_cast<double>(i + 1) / kPolyArcSnapSeg);
-        double x0 = 0.0, y0 = 0.0, z0 = 0.0, x1 = 0.0, y1 = 0.0, z1 = 0.0;
-        sampleWorld(t0, &x0, &y0, &z0);
-        sampleWorld(t1, &x1, &y1, &z1);
-        if (wantMidpoint)
-          Consider(&acc, wx, wy, 0.5 * (x0 + x1), 0.5 * (y0 + y1), Kind::Midpoint, tolWorld, 0.5 * (z0 + z1));
-        if (havePerpRef)
-          AppendPerpendicularFromRef(refPx, refPy, wx, wy, x0, y0, x1, y1, tolWorld, &acc, z0, z1);
-      }
-    };
-    for (int vi = v0; vi + 1 < v1; ++vi)
-      considerEdge(vi, vi + 1);
-    if (closed && v1 - v0 >= 2)
-      considerEdge(v1 - 1, v0);
-
-    if (wantGeometricCenter && PolylineBoundsArea(cmd, pi, v0, v1)) {
-      double gcx = 0.0;
-      double gcy = 0.0;
-      if (ClosedPolylineCentroid(cmd.drawing.userPolylineVerts, v0, v1, &gcx, &gcy)) {
-        const double meanZ = PolylineLoopMeanZ(cmd.drawing.userPolylineVerts, v0, v1);
-        double hx = 0.0;
-        double hy = 0.0;
-        const bool heur = CenterHeuristicPoint(acc, wx, wy, meanZ, &hx, &hy);
-        const double p2 = ClosedPolyGeometricPickDistSq(hx, hy, cmd.drawing.userPolylineVerts, v0, v1);
-        ConsiderSnap(&acc, wx, wy, gcx, gcy, Kind::GeometricCenter, p2, tolWorld, meanZ, /*heuristicAccept=*/heur);
-      }
-    }
-  }
-
   // REQ-303 (issue #80): while POLYLINE/3DPOLY is actively drawing (they share one state machine —
   // polylineDraft3d only changes the label and Z handling), its own start point is offered as an
   // ordinary Endpoint snap, so the "click to close" cue is the same glyph/priority/tolerance as any
@@ -1312,154 +795,87 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
              pls->draftVerts[2]);
   }
 
-  constexpr int kArcSnapSeg = 24;
-  for (size_t arcIdx = 0; arcIdx < cmd.drawing.userArcs.size(); ++arcIdx) {
-    if (isolatedOut(cmd.drawing.userArcAttrs, arcIdx)) continue;
-    if (exclude.valid && exclude.type == SelectedEntity::Type::Arc &&
-        exclude.index == static_cast<int>(arcIdx)) continue;
-    const CadArc& a = cmd.drawing.userArcs[arcIdx];
-    if (a.r <= 1e-6)
-      continue;
-    ucs::Ucs arcPlane;
-    const bool arcFlat = ArcSnapPlane(a, &arcPlane);
-    const double tEnd = static_cast<double>(a.startRad) + static_cast<double>(a.sweepRad);
-    if (wantEndpoint) {
-      double ex = 0.0;
-      double ey = 0.0;
-      double ez = 0.0;
-      ArcSnapPoint(a, arcPlane, arcFlat, static_cast<double>(a.startRad), &ex, &ey, &ez);
-      Consider(&acc, wx, wy, ex, ey, Kind::Endpoint, tolWorld, ez);
-      ArcSnapPoint(a, arcPlane, arcFlat, tEnd, &ex, &ey, &ez);
-      Consider(&acc, wx, wy, ex, ey, Kind::Endpoint, tolWorld, ez);
-    }
-    if (wantQuadrant) {
-      // REQ-330: the circle's four quadrant points, kept only where they fall inside the sweep.
-      // The angle test is in the arc's own plane frame, so it works for a tilted arc too.
-      const ucs::Ucs plane = CurvePlane(a);
-      ray3d::Vec3 dir[4];
-      QuadrantDirections(plane, cmd.activeUcs, dir);
-      const ray3d::Vec3 c{a.cx, a.cy, a.z};
-      for (const ray3d::Vec3& d : dir) {
-        const ray3d::Vec3 p = ray3d::Add(c, ray3d::Scale(d, a.r));
-        const ucs::Point2D local = ucs::WorldToPlane(plane, p);
-        const double phi = std::atan2(local.y, local.x);
-        if (!AngleWithinSweep(static_cast<double>(a.startRad), static_cast<double>(a.sweepRad), phi))
-          continue;
-        Consider(&acc, wx, wy, p.x, p.y, Kind::Quadrant, tolWorld, p.z);
-      }
-    }
-    for (int i = 0; i < kArcSnapSeg; ++i) {
-      const double t0 = CurveSampleAngle(static_cast<double>(a.startRad), static_cast<double>(a.sweepRad), i,
-                                         kArcSnapSeg);
-      const double t1 = CurveSampleAngle(static_cast<double>(a.startRad), static_cast<double>(a.sweepRad), i + 1,
-                                         kArcSnapSeg);
-      double x0 = 0.0, y0 = 0.0, z0 = 0.0;
-      double x1 = 0.0, y1 = 0.0, z1 = 0.0;
-      ArcSnapPoint(a, arcPlane, arcFlat, t0, &x0, &y0, &z0);
-      ArcSnapPoint(a, arcPlane, arcFlat, t1, &x1, &y1, &z1);
-      if (wantMidpoint)
-        // The chord's own midpoint, elevation included. On a flat arc both ends share a.z and this
-        // is the previous value exactly; on a tilted one the two ends genuinely differ in Z.
-        Consider(&acc, wx, wy, 0.5 * (x0 + x1), 0.5 * (y0 + y1), Kind::Midpoint, tolWorld,
-                 0.5 * (z0 + z1));
-      if (havePerpRef)
-        AppendPerpendicularFromRef(refPx, refPy, wx, wy, x0, y0, x1, y1, tolWorld, &acc, z0, z1);
-    }
-  }
-
-  constexpr int kEllSnapSeg = 36;
-  constexpr double kTwoPi = 6.28318530717958647692;
-  for (size_t ellIdx = 0; ellIdx < cmd.drawing.userEllipses.size(); ++ellIdx) {
-    if (isolatedOut(cmd.drawing.userEllAttrs, ellIdx)) continue;
-    if (exclude.valid && exclude.type == SelectedEntity::Type::Ellipse &&
-        exclude.index == static_cast<int>(ellIdx)) continue;
-    const CadEllipse& el = cmd.drawing.userEllipses[ellIdx];
-    const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-    if (ma < 1e-8)
-      continue;
-    // A TILTED ellipse (GitHub #531) is walked in the plane it actually lies in, the way a tilted arc
-    // is: a snap has to offer points that are ON the drawn curve, and the XY projection of this one
-    // passes through nothing the user can see (REQ-062, REQ-201). Its centre is a real point either
-    // way; its curve samples carry their own height.
-    const bool ellFlat = EllipseIsFlat(el);
-    if (wantCenter) {
-      double hx = 0.0;
-      double hy = 0.0;
-      const bool heur = CenterHeuristicPoint(acc, wx, wy, el.z, &hx, &hy);
-      const double p2 = ellFlat ? EllipseCenterPickDistSq(hx, hy, el, tolWorld)
-                                : (hx - el.cx) * (hx - el.cx) + (hy - el.cy) * (hy - el.cy);
-      ConsiderSnap(&acc, wx, wy, el.cx, el.cy, Kind::Center, p2, tolWorld, el.z, /*heuristicAccept=*/heur);
-    }
-    if (!ellFlat) {
-      // Sampled through the ellipse's own plane; each candidate carries the height it really has.
-      // An elliptical ARC is walked over its own span only, not the whole turn.
-      for (int i = 0; i < kEllSnapSeg; ++i) {
-        const double a0 = EllipseSpanAngleAt(el, static_cast<double>(i) / kEllSnapSeg);
-        const double a1 = EllipseSpanAngleAt(el, static_cast<double>(i + 1) / kEllSnapSeg);
-        const ray3d::Vec3 p0 = EllipseWorldPointAt(el, a0);
-        const ray3d::Vec3 p1 = EllipseWorldPointAt(el, a1);
-        if (wantMidpoint)
-          Consider(&acc, wx, wy, 0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y), Kind::Midpoint, tolWorld,
-                   0.5 * (p0.z + p1.z));
-        if (havePerpRef)
-          AppendPerpendicularFromRef(refPx, refPy, wx, wy, p0.x, p0.y, p1.x, p1.y, tolWorld, &acc, p0.z, p1.z);
-      }
-      continue;
-    }
-    const double ux = static_cast<double>(el.majVx) / ma;
-    const double uy = static_cast<double>(el.majVy) / ma;
-    const double px = -uy;
-    const double py = ux;
-    const double mb = ma * static_cast<double>(el.ratio);
-    for (int i = 0; i < kEllSnapSeg; ++i) {
-      const double ang0 = kTwoPi * static_cast<double>(i) / static_cast<double>(kEllSnapSeg);
-      const double ang1 = kTwoPi * static_cast<double>(i + 1) / static_cast<double>(kEllSnapSeg);
-      const double c0 = std::cos(ang0);
-      const double s0 = std::sin(ang0);
-      const double c1 = std::cos(ang1);
-      const double s1 = std::sin(ang1);
-      const double x0 = el.cx + ux * (ma * c0) + px * (mb * s0);
-      const double y0 = el.cy + uy * (ma * c0) + py * (mb * s0);
-      const double x1 = el.cx + ux * (ma * c1) + px * (mb * s1);
-      const double y1 = el.cy + uy * (ma * c1) + py * (mb * s1);
-      if (wantMidpoint)
-        Consider(&acc, wx, wy, 0.5 * (x0 + x1), 0.5 * (y0 + y1), Kind::Midpoint, tolWorld,
-                 el.z);  // the ellipse's plane, same as its centre candidate above
-      if (havePerpRef)
-        AppendPerpendicularFromRef(refPx, refPy, wx, wy, x0, y0, x1, y1, tolWorld, &acc, el.z, el.z);
-    }
-  }
-
-  // REQ-443: a spline's editable fit/CV points and its true curve ends participate in Endpoint;
-  // perpendicular candidates are projected onto its adaptive tessellation chords.
-  for (size_t splineIdx = 0; splineIdx < cmd.drawing.cadSplines.size(); ++splineIdx) {
-    if (isolatedOut(cmd.drawing.cadSplineAttrs, splineIdx)) continue;
-    if (exclude.valid && exclude.type == SelectedEntity::Type::Spline &&
-        exclude.index == static_cast<int>(splineIdx)) continue;
-    const CadSpline& sp = cmd.drawing.cadSplines[splineIdx];
-    if (wantEndpoint) {
-      for (size_t p = 0; p < spline::EditablePointCount(sp); ++p) {
-        const auto v = spline::EditablePoint(sp, p);
-        Consider(&acc, wx, wy, v.x, v.y, Kind::Endpoint, tolWorld, v.z);
-      }
-      if (!sp.periodic) {
-        const auto a = spline::Evaluate(sp, spline::DomainMin(sp));
-        const auto b = spline::Evaluate(sp, spline::DomainMax(sp));
-        Consider(&acc, wx, wy, a.x, a.y, Kind::Endpoint, tolWorld, a.z);
-        Consider(&acc, wx, wy, b.x, b.y, Kind::Endpoint, tolWorld, b.z);
-      }
-    }
-    if (havePerpRef || wantNearest) {
-      std::vector<spline::Vec3> points;
-      spline::Tessellate(sp, kSplineSampleTolerance, &points);
-      if (wantNearest && !points.empty()) {
-        const spline::Vec3 nearest = ClosestOnSplineChords(points, wx, wy);
-        Consider(&acc, wx, wy, nearest.x, nearest.y, Kind::Nearest, tolWorld, nearest.z);
-      }
-      if (!havePerpRef) continue;
-      for (size_t p = 1; p < points.size(); ++p)
-        AppendPerpendicularFromRef(refPx, refPy, wx, wy, points[p - 1].x, points[p - 1].y,
-                                   points[p].x, points[p].y, tolWorld, &acc, points[p - 1].z, points[p].z);
+  // Every Document kind's snap candidates come from its per-kind operation (ADR-0011, issue #1700
+  // phase 5): points ranked here as before, and the path's chords for Perpendicular and Nearest.
+  // Isolation and SnapExclude apply to every kind alike.
+  {
+    namespace doc = GoSurvey::Document;
+    using F = doc::EntitySnapFeature;
+    doc::EntitySnapContext snapCtx;
+    snapCtx.activeUcs = cmd.activeUcs;
+    const auto bit = [](F f) { return doc::EntitySnapContext::SnapFeatureBit(f); };
+    snapCtx.features = (wantEndpoint ? bit(F::Endpoint) : 0u) | (wantMidpoint ? bit(F::Midpoint) : 0u) |
+                       (wantCenter ? bit(F::Center) : 0u) | (wantQuadrant ? bit(F::Quadrant) : 0u) |
+                       (wantNode ? bit(F::Node) : 0u) | (wantGeometricCenter ? bit(F::GeometricCenter) : 0u) |
+                       (wantSurveyPoint || wantCenter ? bit(F::MarkerCenter) : 0u);
+    snapCtx.chords = havePerpRef || wantNearest;
+    const std::optional<EntityKind> excludedKind =
+        exclude.valid ? EntityKindForSelection(exclude.type) : std::nullopt;
+    std::vector<doc::EntitySnapPoint> pts;
+    std::vector<doc::EntitySnapChord> chords;
+    if (snapCtx.features != 0u || snapCtx.chords) {
+      doc::ForEachDocumentKind([&](EntityKind kind) {
+        const std::vector<EntityAttributes>* attrs = doc::EntityAttrsForKind(cmd.drawing, kind);
+        const size_t n = doc::EntityCountForKind(cmd.drawing, kind);
+        for (size_t i = 0; i < n; ++i) {
+          if (attrs && isolatedOut(*attrs, i))
+            continue;
+          if (excludedKind && *excludedKind == kind && exclude.index == static_cast<int>(i))
+            continue;
+          const EntityRef ref{kind, static_cast<int>(i)};
+          pts.clear();
+          chords.clear();
+          doc::CollectEntitySnaps(cmd.drawing, ref, snapCtx, &pts, &chords);
+          for (const doc::EntitySnapPoint& sp : pts) {
+            Kind k = Kind::Endpoint;
+            switch (sp.feature) {
+            case F::Endpoint:        k = Kind::Endpoint; break;
+            case F::Midpoint:        k = Kind::Midpoint; break;
+            case F::Center:          k = Kind::Center; break;
+            case F::Quadrant:        k = Kind::Quadrant; break;
+            case F::Node:            k = Kind::Node; break;
+            case F::GeometricCenter: k = Kind::GeometricCenter; break;
+            case F::MarkerCenter:    k = wantSurveyPoint ? Kind::SurveyCenter : Kind::Center; break;
+            }
+            if (!sp.overShape) {
+              Consider(&acc, wx, wy, sp.p.x, sp.p.y, k, tolWorld, sp.p.z);
+              continue;
+            }
+            // A centre offered from anywhere over its shape, judged in the shape's own plane once
+            // the view is orbited (issue #372).
+            double hx = 0.0;
+            double hy = 0.0;
+            const bool heur = CenterHeuristicPoint(acc, wx, wy, sp.p.z, &hx, &hy);
+            const double p2 = doc::EntityCenterPickDistSq(cmd.drawing, ref, hx, hy, tolWorld);
+            ConsiderSnap(&acc, wx, wy, sp.p.x, sp.p.y, k, p2, tolWorld, sp.p.z, /*heuristicAccept=*/heur);
+          }
+          if (chords.empty())
+            continue;
+          if (havePerpRef)
+            for (const doc::EntitySnapChord& c : chords)
+              AppendPerpendicularFromRef(refPx, refPy, wx, wy, c.a.x, c.a.y, c.b.x, c.b.y, tolWorld, &acc, c.a.z,
+                                         c.b.z);
+          if (wantNearest) {  // REQ-443: the one point of the drawn path nearest the cursor
+            bool found = false;
+            double best = std::numeric_limits<double>::infinity();
+            ray3d::Vec3 q{};
+            for (const doc::EntitySnapChord& c : chords) {
+              if (!c.exact)
+                continue;  // a sampled curve's chord runs inside the curve
+              const ray3d::Vec3 f = NearestOnChord(acc.ray, wx, wy, c.a, c.b);
+              const double d2 = acc.ray ? ray3d::RayPointDistance(*acc.ray, f) * ray3d::RayPointDistance(*acc.ray, f)
+                                        : (f.x - wx) * (f.x - wx) + (f.y - wy) * (f.y - wy);
+              if (d2 < best) {
+                best = d2;
+                q = f;
+                found = true;
+              }
+            }
+            if (found)
+              Consider(&acc, wx, wy, q.x, q.y, Kind::Nearest, tolWorld, q.z);
+          }
+        }
+      });
     }
   }
 
@@ -1508,25 +924,18 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
     }
   }
 
-  if (wantEndpoint || wantNode) {
-    for (size_t pi = 0; pi < cmd.drawing.cadPoints.size(); ++pi) {
-      if (exclude.valid && exclude.type == SelectedEntity::Type::Point &&
-          exclude.index == static_cast<int>(pi))
-        continue;
-      const CadPoint& p = cmd.drawing.cadPoints[pi];
-      if (wantEndpoint)
-        Consider(&acc, wx, wy, p.x, p.y, Kind::Endpoint, tolWorld, p.z);
-      if (wantNode)
-        Consider(&acc, wx, wy, p.x, p.y, Kind::Node, tolWorld, p.z);
-    }
-  }
-
   // Intersection / apparent intersection (REQ-062). Gathered once and shared: both walk the same
   // near-cursor object list, and the cull is the only thing that keeps a pairwise snap affordable.
   if (wantIntersection || wantApparentIntersection) {
     std::vector<IsectSeg> isectSegs;
     std::vector<IsectConic> isectConics;
-    GatherNearCursor(cmd, wx, wy, static_cast<double>(tolWorld), acc.ray, &isectSegs, &isectConics);
+    GatherNearCursor(
+        cmd, wx, wy, static_cast<double>(tolWorld), acc.ray,
+        [&](EntityKind kind, size_t i) {
+          const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(cmd.drawing, kind);
+          return attrs && isolatedOut(*attrs, i);  // the dragged object still crosses others
+        },
+        &isectSegs, &isectConics);
     if (isectSegs.size() + isectConics.size() >= 2) {
       std::vector<IsectCandidate> cand;
       if (wantIntersection) {
@@ -1567,65 +976,6 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       ConsiderSnap(&acc, wx, wy, ex, ey, Kind::SurveyCenter,
                    p2, tolWorld, ez,
                    /*heuristicAccept=*/heur);  // elevation IS the point's Z (REQ-057)
-    }
-  }
-
-  // --- Position Markers (REQ-359 item 3): the centre is the marker's node. It answers the survey-point
-  // (node) snap, and the Center snap as the centre of its circle.
-  if (wantSurveyPoint || wantCenter) {
-    for (const CadPositionMarker& m : cmd.drawing.cadPositionMarkers) {
-      Consider(&acc, wx, wy, m.x, m.y, wantSurveyPoint ? Kind::SurveyCenter : Kind::Center, tolWorld, m.z);
-    }
-  }
-
-  // --- Multileaders (REQ-367): path vertices offer Endpoint snap.
-  if (wantEndpoint) {
-    for (const CadMultileader& ml : cmd.drawing.cadMultileaders) {
-      auto snapPath = [&](const std::vector<float>& path) {
-        for (size_t i = 0; i + 2 < path.size(); i += 3)
-          Consider(&acc, wx, wy, path[i], path[i + 1], Kind::Endpoint, tolWorld, path[i + 2]);
-      };
-      snapPath(ml.pathXyz);
-      for (const std::vector<float>& branch : ml.extraLeaderPaths)
-        snapPath(branch);
-    }
-  }
-
-  // --- Placed block instances (REQ-107, D-2026-08-29-i) ---
-  // Expand each INSERT to world geometry and offer Endpoint on its segment ends and its insertion
-  // point, Midpoint on its segment midpoints, and Center on its circles/arcs/ellipses — same
-  // Consider/ConsiderSnap path, tolerance and ranking as native entities. The ghost being inserted
-  // lives only in the rubber preview, never in cadBlockRefs, so it cannot snap to itself.
-  if (wantEndpoint || wantMidpoint || wantCenter) {
-    std::vector<CadBlockWorldSeg> bsegs;
-    std::vector<CadBlockWorldPoint> bctr;
-    for (const CadBlockRef& br : cmd.drawing.cadBlockRefs) {
-      if (wantEndpoint)
-        Consider(&acc, wx, wy, br.xf.x, br.xf.y, Kind::Endpoint, tolWorld, br.xf.z);
-      if (wantEndpoint || wantMidpoint) {
-        bsegs.clear();
-        CadBlockCollectWorldLines(cmd.drawing.blockDefs, br, EntityAttributes{}, &bsegs);
-        for (const CadBlockWorldSeg& s : bsegs) {
-          if (wantEndpoint) {
-            Consider(&acc, wx, wy, s.x0, s.y0, Kind::Endpoint, tolWorld, s.z0);
-            Consider(&acc, wx, wy, s.x1, s.y1, Kind::Endpoint, tolWorld, s.z1);
-          }
-          if (wantMidpoint)
-            Consider(&acc, wx, wy, 0.5 * (s.x0 + s.x1), 0.5 * (s.y0 + s.y1), Kind::Midpoint, tolWorld,
-                     0.5 * (s.z0 + s.z1));
-        }
-      }
-      if (wantCenter) {
-        bctr.clear();
-        CadBlockCollectWorldCenters(cmd.drawing.blockDefs, br, &bctr);
-        // Only the centre POINTS are collected, not each shape's radius/extent, so a block circle's
-        // CENTRE cannot get the "cursor is over the shape" acceptance native circles get under an
-        // orbited camera (issue #372) — it resolves only when the ray passes near the centre point
-        // itself. Widening CadBlockCollectWorldCenters is a separate change; #372's repro is a
-        // native CIRCLE.
-        for (const CadBlockWorldPoint& p : bctr)
-          Consider(&acc, wx, wy, p.x, p.y, Kind::Center, tolWorld, p.z);
-      }
     }
   }
 
@@ -1823,12 +1173,40 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       bool searchedRealDensity = false;
       if (pc->hasOutOfCoreCache()) {
         std::vector<std::int32_t> leaves;
-        if (acc.ray) {
-          const std::vector<pointcloud::CylinderLodLeaf> cl = pointcloud::SelectLodLeavesInCylinder(
-              pc->octree, acc.ray->origin.x, acc.ray->origin.y, acc.ray->origin.z, acc.ray->dir.x,
-              acc.ray->dir.y, acc.ray->dir.z, static_cast<double>(tolWorld), kMaxSnapProbeLeaves);
-          for (const pointcloud::CylinderLodLeaf& l : cl)
-            leaves.push_back(l.leafNodeIndex);
+        bool placementUnusable = false;
+        const pointcloud::Placement& place = pc->placement;
+        if (acc.ray || !place.isIdentity()) {
+          // The octree is in cache coordinates (issue #1700): the probe line goes into them through
+          // the cloud's placement. A placed cloud seen in plan is probed down the vertical line
+          // through the cursor, so the leaves nearest a viewer looking down come first.
+          double o[3] = {wx, wy, 0.0}, d[3] = {0.0, 0.0, -1.0};
+          if (acc.ray) {
+            o[0] = acc.ray->origin.x; o[1] = acc.ray->origin.y; o[2] = acc.ray->origin.z;
+            d[0] = acc.ray->dir.x; d[1] = acc.ray->dir.y; d[2] = acc.ray->dir.z;
+          }
+          double radius = static_cast<double>(tolWorld);
+          bool ok = true;
+          if (!place.isIdentity()) {
+            double co[3], cd[3];
+            const double sc = place.scale();
+            ok = place.toCache(o[0], o[1], o[2], co) && place.directionToCache(d[0], d[1], d[2], cd) && sc > 0.0;
+            if (ok) {
+              const double dl = std::sqrt(cd[0] * cd[0] + cd[1] * cd[1] + cd[2] * cd[2]);
+              for (int k = 0; k < 3; ++k) {
+                o[k] = co[k];
+                d[k] = dl > 0.0 ? cd[k] / dl : cd[k];
+              }
+              radius /= sc;
+            }
+          }
+          if (ok) {
+            const std::vector<pointcloud::CylinderLodLeaf> cl = pointcloud::SelectLodLeavesInCylinder(
+                pc->octree, o[0], o[1], o[2], d[0], d[1], d[2], radius, kMaxSnapProbeLeaves);
+            for (const pointcloud::CylinderLodLeaf& l : cl)
+              leaves.push_back(l.leafNodeIndex);
+          } else {
+            placementUnusable = true;  // search the placed preview below instead
+          }
         } else {
           // Plan view has no ray (REQ-058 parity) — cull by XY footprint alone, at any Z, which is
           // the only tolerance a plan cursor can express.
@@ -1844,7 +1222,9 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
               break;
           }
         }
-        if (leaves.empty()) {
+        if (placementUnusable) {
+          // leave searchedRealDensity false: the preview is searched
+        } else if (leaves.empty()) {
           searchedRealDensity = true;  // definitive: no candidate leaf near the cursor at all
         } else {
           const pointcloudcache::OpenCache* cache =
@@ -1860,6 +1240,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
               leafIntensity.clear();
               if (!pointcloudcache::ReadLeafPoints(*cache, leaf, leafXyz, leafColors, leafIntensity))
                 continue;
+              place.mapToDrawing(leafXyz);  // cache coordinates to the drawing (issue #1700)
               for (size_t i = 0; i + 2 < leafXyz.size(); i += 3) {
                 double d2;
                 if (acc.ray) {
@@ -1918,23 +1299,15 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       if (!att.snapEnabled || !att.snapData)
         continue;
       const PdfAttachment::SnapData& sd = *att.snapData;
-      const double cosR = std::cos(static_cast<double>(att.rotationDeg) * 3.14159265358979323846 / 180.0);
-      const double sinR = std::sin(static_cast<double>(att.rotationDeg) * 3.14159265358979323846 / 180.0);
       const double sc   = att.scale;
 
-      // Transform a PDF-space point to local (drawing / world) space.
-      auto pdfToLocal = [&](double px, double py, double* lx, double* ly) {
-        *lx = static_cast<double>(att.insertX) + (px * sc * cosR - py * sc * sinR);
-        *ly = static_cast<double>(att.insertY) + (px * sc * sinR + py * sc * cosR);
-      };
-
-      // Inverse: transform world cursor to PDF-page space for spatial queries.
-      // PDF rotation is counter-clockwise by att.rotationDeg.
-      // Inverse transform: rotate by -rotationDeg, then divide by scale.
-      const double dxW      = wx - static_cast<double>(att.insertX);
-      const double dyW      = wy - static_cast<double>(att.insertY);
-      const float pdfCurX   = static_cast<float>(( dxW * cosR + dyW * sinR) / sc);
-      const float pdfCurY   = static_cast<float>((-dxW * sinR + dyW * cosR) / sc);
+      // A PDF-space point to local (drawing) space, and the cursor back to the page, through the
+      // underlay's one placement mapping (mirror included).
+      auto pdfToLocal = [&](double px, double py, double* lx, double* ly) { PdfPageToWorld(att, px, py, lx, ly); };
+      double pdfCurXd = 0.0, pdfCurYd = 0.0;
+      PdfWorldToPage(att, wx, wy, &pdfCurXd, &pdfCurYd);
+      const float pdfCurX   = static_cast<float>(pdfCurXd);
+      const float pdfCurY   = static_cast<float>(pdfCurYd);
       const float pdfTol    = (sc > 1e-9) ? static_cast<float>(static_cast<double>(tolWorld) / sc) : 0.f;
 
       // ---- Calm snap (REQ-391): same SnapPoints + SnapIndex path as the PDF viewer ----
@@ -2111,425 +1484,6 @@ bool CommandHasPerpendicularSnapReference(const AppCommandState& cmd, bool comma
   return PerpendicularReference(cmd, &rx, &ry);
 }
 
-/// \param pz the candidate's elevation (REQ-058). The picker hands its chosen entry straight back
-///        as the snap result, so an entry built without a Z commits on the datum however carefully
-///        FindBest resolves elevation for the same point.
-void PushSnapPickerEntry(double px, double py, Kind kind, double sortWx, double sortWy,
-                         std::vector<SnapCandidateEntry>& out, double pz = 0.0) {
-  SnapCandidateEntry e;
-  e.hit.valid = true;
-  e.hit.kind = kind;
-  e.hit.x = px;
-  e.hit.y = py;
-  e.hit.z = pz;
-  const double dx = px - sortWx;
-  const double dy = py - sortWy;
-  e.distSq = static_cast<float>(dx * dx + dy * dy);
-  out.push_back(e);
-}
-
-void PushPerpFootEntry(double refX, double refY, double ax, double ay, double bx, double by, double sortWx,
-                       double sortWy, std::vector<SnapCandidateEntry>& out, double az = 0.0, double bz = 0.0) {
-  const double vx = bx - ax;
-  const double vy = by - ay;
-  const double len2 = vx * vx + vy * vy;
-  if (len2 < 1.e-18)
-    return;
-  double t = ((refX - ax) * vx + (refY - ay) * vy) / len2;
-  t = std::clamp(t, 0.0, 1.0);
-  const double qx = ax + t * vx;
-  const double qy = ay + t * vy;
-  PushSnapPickerEntry(qx, qy, Kind::Perpendicular, sortWx, sortWy, out, az + t * (bz - az));
-}
-
-void SortDedupeSnapPicker(std::vector<SnapCandidateEntry>& v) {
-  std::sort(v.begin(), v.end(),
-            [](const SnapCandidateEntry& a, const SnapCandidateEntry& b) { return a.distSq < b.distSq; });
-  std::vector<SnapCandidateEntry> u;
-  u.reserve(v.size());
-  for (const auto& c : v) {
-    bool dup = false;
-    for (const auto& p : u) {
-      if (p.hit.kind == c.hit.kind && std::fabs(p.hit.x - c.hit.x) < 1e-5 &&
-          std::fabs(p.hit.y - c.hit.y) < 1e-5) {
-        dup = true;
-        break;
-      }
-    }
-    if (!dup)
-      u.push_back(c);
-  }
-  v.swap(u);
-}
-
-void GatherAllSnapsOfKind(Kind kind, double sortWorldX, double sortWorldY, const AppCommandState& cmd,
-                          bool commandActive, std::vector<SnapCandidateEntry>& out) {
-  out.clear();
-  double refPx = 0.0;
-  double refPy = 0.0;
-  const bool havePerpRef = commandActive && cmd.objectSnapPerpendicular && PerpendicularReference(cmd, &refPx, &refPy);
-
-  switch (kind) {
-  case Kind::Endpoint: {
-    if (cmd.drawing.lineStoreWellFormed()) {
-      for (size_t i = 0; i < cmd.drawing.lineCount(); ++i) {
-        const CadLineRecord ln = cmd.drawing.line(i);
-        PushSnapPickerEntry(ln.x0, ln.y0, Kind::Endpoint, sortWorldX, sortWorldY, out, ln.z0);
-        PushSnapPickerEntry(ln.x1, ln.y1, Kind::Endpoint, sortWorldX, sortWorldY, out, ln.z1);
-      }
-    }
-    for (const CadBlockRef& br : cmd.drawing.cadBlockRefs) {
-      PushSnapPickerEntry(br.xf.x, br.xf.y, Kind::Endpoint, sortWorldX, sortWorldY, out, br.xf.z);
-      std::vector<CadBlockWorldSeg> segs;
-      CadBlockCollectWorldLines(cmd.drawing.blockDefs, br, EntityAttributes{}, &segs);
-      for (const CadBlockWorldSeg& s : segs) {
-        PushSnapPickerEntry(s.x0, s.y0, Kind::Endpoint, sortWorldX, sortWorldY, out, s.z0);
-        PushSnapPickerEntry(s.x1, s.y1, Kind::Endpoint, sortWorldX, sortWorldY, out, s.z1);
-      }
-    }
-    const int polyCount =
-        static_cast<int>(cmd.drawing.userPolylineOffsets.size() > 0 ? cmd.drawing.userPolylineOffsets.size() - 1 : 0);
-    for (int pi = 0; pi < polyCount; ++pi) {
-      const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-      const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
-      const bool closed =
-          static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() && cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-      auto pushEdge = [&](int ia, int ib) {
-        const CadPolyVertex va = cmd.drawing.vertex(static_cast<size_t>(ia));
-        const CadPolyVertex vb = cmd.drawing.vertex(static_cast<size_t>(ib));
-        PushSnapPickerEntry(va.x, va.y, Kind::Endpoint, sortWorldX, sortWorldY, out, va.z);
-        PushSnapPickerEntry(vb.x, vb.y, Kind::Endpoint, sortWorldX, sortWorldY, out, vb.z);
-      };
-      for (int vi = v0; vi + 1 < v1; ++vi)
-        pushEdge(vi, vi + 1);
-      if (closed && v1 - v0 >= 2)
-        pushEdge(v1 - 1, v0);
-    }
-    for (const CadArc& a : cmd.drawing.userArcs) {
-      if (a.r <= 1e-6)
-        continue;
-      // Through the arc's own plane (REQ-312), and through the same walk the live snap uses. This
-      // list and the live accumulator previously computed the same two endpoints in different
-      // precisions, which is the shape of defect the shared parametrisation exists to remove.
-      ucs::Ucs arcPlane;
-      const bool arcFlat = ArcSnapPlane(a, &arcPlane);
-      double ex = 0.0, ey = 0.0, ez = 0.0;
-      ArcSnapPoint(a, arcPlane, arcFlat, static_cast<double>(a.startRad), &ex, &ey, &ez);
-      PushSnapPickerEntry(ex, ey, Kind::Endpoint, sortWorldX, sortWorldY, out, ez);
-      ArcSnapPoint(a, arcPlane, arcFlat, static_cast<double>(a.startRad) + static_cast<double>(a.sweepRad), &ex,
-                   &ey, &ez);
-      PushSnapPickerEntry(ex, ey, Kind::Endpoint, sortWorldX, sortWorldY, out, ez);
-    }
-    break;
-  }
-  case Kind::Midpoint: {
-    if (cmd.drawing.lineStoreWellFormed()) {
-      for (size_t i = 0; i < cmd.drawing.lineCount(); ++i) {
-        const CadLineRecord ln = cmd.drawing.line(i);
-        PushSnapPickerEntry(0.5 * (ln.x0 + ln.x1), 0.5 * (ln.y0 + ln.y1), Kind::Midpoint, sortWorldX, sortWorldY,
-                            out, 0.5 * (ln.z0 + ln.z1));
-      }
-    }
-    for (const CadBlockRef& br : cmd.drawing.cadBlockRefs) {
-      std::vector<CadBlockWorldSeg> segs;
-      CadBlockCollectWorldLines(cmd.drawing.blockDefs, br, EntityAttributes{}, &segs);
-      for (const CadBlockWorldSeg& s : segs)
-        PushSnapPickerEntry(0.5 * (s.x0 + s.x1), 0.5 * (s.y0 + s.y1), Kind::Midpoint, sortWorldX, sortWorldY,
-                            out, 0.5 * (s.z0 + s.z1));
-    }
-    const int polyCount =
-        static_cast<int>(cmd.drawing.userPolylineOffsets.size() > 0 ? cmd.drawing.userPolylineOffsets.size() - 1 : 0);
-    for (int pi = 0; pi < polyCount; ++pi) {
-      const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-      const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
-      const bool closed =
-          static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() && cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-      auto pushEdgeMid = [&](int ia, int ib) {
-        const CadPolyVertex va = cmd.drawing.vertex(static_cast<size_t>(ia));
-        const CadPolyVertex vb = cmd.drawing.vertex(static_cast<size_t>(ib));
-        PushSnapPickerEntry(0.5 * (va.x + vb.x), 0.5 * (va.y + vb.y), Kind::Midpoint, sortWorldX, sortWorldY, out,
-                            0.5 * (va.z + vb.z));
-      };
-      for (int vi = v0; vi + 1 < v1; ++vi)
-        pushEdgeMid(vi, vi + 1);
-      if (closed && v1 - v0 >= 2)
-        pushEdgeMid(v1 - 1, v0);
-    }
-    constexpr int kArcSnapSeg = 24;
-    for (const CadArc& a : cmd.drawing.userArcs) {
-      if (a.r <= 1e-6)
-        continue;
-      ucs::Ucs arcPlane;
-      const bool arcFlat = ArcSnapPlane(a, &arcPlane);
-      for (int i = 0; i < kArcSnapSeg; ++i) {
-        const double t0 = CurveSampleAngle(static_cast<double>(a.startRad), static_cast<double>(a.sweepRad), i,
-                                           kArcSnapSeg);
-        const double t1 = CurveSampleAngle(static_cast<double>(a.startRad), static_cast<double>(a.sweepRad), i + 1,
-                                           kArcSnapSeg);
-        double x0 = 0.0, y0 = 0.0, z0 = 0.0;
-        double x1 = 0.0, y1 = 0.0, z1 = 0.0;
-        ArcSnapPoint(a, arcPlane, arcFlat, t0, &x0, &y0, &z0);
-        ArcSnapPoint(a, arcPlane, arcFlat, t1, &x1, &y1, &z1);
-        PushSnapPickerEntry(0.5 * (x0 + x1), 0.5 * (y0 + y1), Kind::Midpoint, sortWorldX, sortWorldY, out,
-                            0.5 * (z0 + z1));
-      }
-    }
-    constexpr int kEllSnapSeg = 36;
-    constexpr double kTwoPi = 6.283185307179586;
-    for (const CadEllipse& el : cmd.drawing.userEllipses) {
-      const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-      if (ma < 1e-12)
-        continue;
-      if (!EllipseIsFlat(el))
-        continue;  // tilted: not this plan-space path (GitHub #531)
-      const double ux = static_cast<double>(el.majVx) / ma;
-      const double uy = static_cast<double>(el.majVy) / ma;
-      const double px = -uy;
-      const double py = ux;
-      const double mb = ma * static_cast<double>(el.ratio);
-      const double ecx = el.cx;
-      const double ecy = el.cy;
-      for (int i = 0; i < kEllSnapSeg; ++i) {
-        const double ang0 = kTwoPi * static_cast<double>(i) / static_cast<double>(kEllSnapSeg);
-        const double ang1 = kTwoPi * static_cast<double>(i + 1) / static_cast<double>(kEllSnapSeg);
-        const double c0 = std::cos(ang0);
-        const double s0 = std::sin(ang0);
-        const double c1 = std::cos(ang1);
-        const double s1 = std::sin(ang1);
-        const double x0 = ecx + ux * (ma * c0) + px * (mb * s0);
-        const double y0 = ecy + uy * (ma * c0) + py * (mb * s0);
-        const double x1 = ecx + ux * (ma * c1) + px * (mb * s1);
-        const double y1 = ecy + uy * (ma * c1) + py * (mb * s1);
-        PushSnapPickerEntry(0.5 * (x0 + x1), 0.5 * (y0 + y1), Kind::Midpoint, sortWorldX, sortWorldY, out, el.z);
-      }
-    }
-    break;
-  }
-  case Kind::Center: {
-    if (cmd.drawing.circleStoreWellFormed()) {
-      for (size_t i = 0; i < cmd.drawing.circleCount(); ++i) {
-        const CadCircleRecord c = cmd.drawing.circle(i);
-        PushSnapPickerEntry(c.cx, c.cy, Kind::Center, sortWorldX, sortWorldY, out, c.cz);
-      }
-    }
-    for (const CadEllipse& el : cmd.drawing.userEllipses) {
-      const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-      if (ma < 1e-8)
-        continue;
-      if (!EllipseIsFlat(el))
-        continue;  // tilted: not this plan-space path (GitHub #531)
-      PushSnapPickerEntry(el.cx, el.cy, Kind::Center, sortWorldX, sortWorldY, out, el.z);
-    }
-    break;
-  }
-  case Kind::Quadrant: {
-    // REQ-330: every circle's four quadrant points, and every arc's in-sweep subset.
-    if (cmd.drawing.circleStoreWellFormed()) {
-      for (size_t i = 0; i < cmd.drawing.circleCount(); ++i) {
-        const CadCircleRecord c = cmd.drawing.circle(i);
-        if (c.r <= 1e-6)
-          continue;
-        const ucs::Ucs plane = CircleSnapPlane(cmd.drawing.userCircleNormals, i, c.cx, c.cy, c.cz);
-        ray3d::Vec3 dir[4];
-        QuadrantDirections(plane, cmd.activeUcs, dir);
-        for (const ray3d::Vec3& d : dir)
-          PushSnapPickerEntry(c.cx + c.r * d.x, c.cy + c.r * d.y, Kind::Quadrant,
-                              sortWorldX, sortWorldY, out, c.cz + c.r * d.z);
-      }
-    }
-    for (const CadArc& a : cmd.drawing.userArcs) {
-      if (a.r <= 1e-6)
-        continue;
-      const ucs::Ucs plane = CurvePlane(a);
-      ray3d::Vec3 dir[4];
-      QuadrantDirections(plane, cmd.activeUcs, dir);
-      const ray3d::Vec3 c{a.cx, a.cy, a.z};
-      for (const ray3d::Vec3& d : dir) {
-        const ray3d::Vec3 p = ray3d::Add(c, ray3d::Scale(d, a.r));
-        const ucs::Point2D local = ucs::WorldToPlane(plane, p);
-        if (!AngleWithinSweep(static_cast<double>(a.startRad), static_cast<double>(a.sweepRad),
-                              std::atan2(local.y, local.x)))
-          continue;
-        PushSnapPickerEntry(p.x, p.y, Kind::Quadrant, sortWorldX, sortWorldY, out, p.z);
-      }
-    }
-    break;
-  }
-  case Kind::Station:
-    for (const alignment::Alignment& al : cmd.drawing.alignments) {
-      if (al.Empty())
-        continue;
-      if (!cmd.objectSnapStationDisplayedValid)
-        break;
-      const std::vector<double> raws = al.RawStationsForDisplayed(cmd.objectSnapStationDisplayed);
-      for (const double raw : raws) {
-        const alignment::Point2 p = al.GetPointAtStation(raw);
-        PushSnapPickerEntry(p.x, p.y, Kind::Station, sortWorldX, sortWorldY, out, 0.0);
-      }
-    }
-    break;
-  case Kind::Node:  // REQ-490.2: drawing points, and every PI and spiral PI of an alignment
-    for (const CadPoint& p : cmd.drawing.cadPoints)
-      PushSnapPickerEntry(p.x, p.y, Kind::Node, sortWorldX, sortWorldY, out, p.z);
-    for (const alignment::Alignment& al : cmd.drawing.alignments) {
-      for (const alignment::GeometryPoint& gp : al.GeometryPoints()) {
-        using GC = alignment::GeometryPointCode;
-        if (gp.code != GC::TanTan && gp.code != GC::CurvePI && gp.code != GC::SpiralPI) continue;
-        PushSnapPickerEntry(gp.point.x, gp.point.y, Kind::Node, sortWorldX, sortWorldY, out, 0.0);
-      }
-    }
-    break;
-  case Kind::Nearest:
-    for (const CadSpline& sp : cmd.drawing.cadSplines) {
-      std::vector<spline::Vec3> points;
-      spline::Tessellate(sp, kSplineSampleTolerance, &points);
-      if (points.empty()) continue;
-      const spline::Vec3 nearest = ClosestOnSplineChords(points, sortWorldX, sortWorldY);
-      PushSnapPickerEntry(nearest.x, nearest.y, Kind::Nearest, sortWorldX, sortWorldY, out, nearest.z);
-    }
-    break;
-  case Kind::Perpendicular: {
-    if (!havePerpRef)
-      break;
-    if (cmd.drawing.lineStoreWellFormed()) {
-      for (size_t i = 0; i < cmd.drawing.lineCount(); ++i) {
-        const CadLineRecord ln = cmd.drawing.line(i);
-        PushPerpFootEntry(refPx, refPy, ln.x0, ln.y0, ln.x1, ln.y1, sortWorldX, sortWorldY, out, ln.z0,
-                          ln.z1);
-      }
-    }
-    const int polyCount =
-        static_cast<int>(cmd.drawing.userPolylineOffsets.size() > 0 ? cmd.drawing.userPolylineOffsets.size() - 1 : 0);
-    for (int pi = 0; pi < polyCount; ++pi) {
-      const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-      const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
-      const bool closed =
-          static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() && cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-      auto pushEdgePerp = [&](int ia, int ib) {
-        const CadPolyVertex va = cmd.drawing.vertex(static_cast<size_t>(ia));
-        const CadPolyVertex vb = cmd.drawing.vertex(static_cast<size_t>(ib));
-        PushPerpFootEntry(refPx, refPy, va.x, va.y, vb.x, vb.y, sortWorldX, sortWorldY, out, va.z, vb.z);
-      };
-      for (int vi = v0; vi + 1 < v1; ++vi)
-        pushEdgePerp(vi, vi + 1);
-      if (closed && v1 - v0 >= 2)
-        pushEdgePerp(v1 - 1, v0);
-    }
-    constexpr int kArcSnapSeg = 24;
-    for (const CadArc& a : cmd.drawing.userArcs) {
-      if (a.r <= 1e-6)
-        continue;
-      ucs::Ucs arcPlane;
-      const bool arcFlat = ArcSnapPlane(a, &arcPlane);
-      for (int i = 0; i < kArcSnapSeg; ++i) {
-        const double t0 = CurveSampleAngle(static_cast<double>(a.startRad), static_cast<double>(a.sweepRad), i,
-                                           kArcSnapSeg);
-        const double t1 = CurveSampleAngle(static_cast<double>(a.startRad), static_cast<double>(a.sweepRad), i + 1,
-                                           kArcSnapSeg);
-        double x0 = 0.0, y0 = 0.0, z0 = 0.0;
-        double x1 = 0.0, y1 = 0.0, z1 = 0.0;
-        ArcSnapPoint(a, arcPlane, arcFlat, t0, &x0, &y0, &z0);
-        ArcSnapPoint(a, arcPlane, arcFlat, t1, &x1, &y1, &z1);
-        PushPerpFootEntry(refPx, refPy, x0, y0, x1, y1, sortWorldX, sortWorldY, out, z0, z1);
-      }
-    }
-    constexpr int kEllSnapSeg = 36;
-    constexpr double kTwoPi = 6.28318530717958647692;
-    for (const CadEllipse& el : cmd.drawing.userEllipses) {
-      const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-      if (ma < 1e-8)
-        continue;
-      if (!EllipseIsFlat(el))
-        continue;  // tilted: not this plan-space path (GitHub #531)
-      const double ux = static_cast<double>(el.majVx) / ma;
-      const double uy = static_cast<double>(el.majVy) / ma;
-      const double px = -uy;
-      const double py = ux;
-      const double mb = ma * static_cast<double>(el.ratio);
-      for (int i = 0; i < kEllSnapSeg; ++i) {
-        const double ang0 = kTwoPi * static_cast<double>(i) / static_cast<double>(kEllSnapSeg);
-        const double ang1 = kTwoPi * static_cast<double>(i + 1) / static_cast<double>(kEllSnapSeg);
-        const double c0 = std::cos(ang0);
-        const double s0 = std::sin(ang0);
-        const double c1 = std::cos(ang1);
-        const double s1 = std::sin(ang1);
-        const double x0 = el.cx + ux * (ma * c0) + px * (mb * s0);
-        const double y0 = el.cy + uy * (ma * c0) + py * (mb * s0);
-        const double x1 = el.cx + ux * (ma * c1) + px * (mb * s1);
-        const double y1 = el.cy + uy * (ma * c1) + py * (mb * s1);
-        PushPerpFootEntry(refPx, refPy, x0, y0, x1, y1, sortWorldX, sortWorldY, out, el.z, el.z);
-      }
-    }
-    break;
-  }
-  case Kind::GeometricCenter: {
-    const int polyCount =
-        static_cast<int>(cmd.drawing.userPolylineOffsets.size() > 0 ? cmd.drawing.userPolylineOffsets.size() - 1 : 0);
-    for (int pi = 0; pi < polyCount; ++pi) {
-      const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-      const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(pi + 1)];
-      if (!PolylineBoundsArea(cmd, pi, v0, v1))
-        continue;
-      double gcx = 0.0;
-      double gcy = 0.0;
-      if (ClosedPolylineCentroid(cmd.drawing.userPolylineVerts, v0, v1, &gcx, &gcy))
-        PushSnapPickerEntry(gcx, gcy, Kind::GeometricCenter, sortWorldX, sortWorldY, out,
-                            PolylineLoopMeanZ(cmd.drawing.userPolylineVerts, v0, v1));
-    }
-    break;
-  }
-  case Kind::SurveyCenter:
-    for (const SurveyPoint& sp : cmd.drawing.surveyPoints)
-      PushSnapPickerEntry(sp.easting, sp.northing, Kind::SurveyCenter,
-                          sortWorldX, sortWorldY, out, sp.elevation);  // elevation IS the point's Z (REQ-057)
-    break;
-  case Kind::Intersection:
-  case Kind::ApparentIntersection: {
-    // Unlike every other kind, these are PAIRWISE — "all in the model" would be O(n²) over the
-    // whole drawing, which on a real topo is unbounded work for a menu. So the list is the
-    // intersections within roughly one screen height of the click, which is the neighbourhood the
-    // user is choosing from anyway. The menu title says "all in model"; for these two it is not,
-    // and that is a deliberate trade rather than an oversight.
-    const double searchR = static_cast<double>(1.f / std::max(cmd.viewportZoom, 1.e-9f)) * 50.0;
-    std::vector<IsectSeg> segs;
-    std::vector<IsectConic> conics;
-    GatherNearCursor(cmd, sortWorldX, sortWorldY, searchR, nullptr, &segs, &conics);
-    if (segs.size() + conics.size() < 2)
-      break;
-    std::vector<IsectCandidate> cand;
-    if (kind == Kind::Intersection)
-      ComputeTrueIntersections(segs, conics, &cand);
-    else
-      ComputeApparentIntersections(CadViewCamera(cmd), segs, conics, &cand);
-    for (const IsectCandidate& c : cand)
-      PushSnapPickerEntry(c.x, c.y, kind, sortWorldX, sortWorldY, out, c.z);
-    break;
-  }
-  case Kind::Grip:
-    break; // grip snap points are per-selection, not gathered globally
-  // A solid's edge and face have no global list to gather: both are resolved from the cursor RAY
-  // against the solid under it, so there is no aperture-free "every one of these in the drawing"
-  // for the snap picker to enumerate. Listed explicitly rather than left to a default, so adding
-  // a Kind later is a compile error here rather than a silently missing entry.
-  case Kind::Edge:
-  case Kind::Face:
-  case Kind::CenterOfFace:
-  case Kind::Knot:
-    break;
-  // Same reasoning as Edge/Face: resolved from the cursor ray against the octree, not enumerable
-  // as an aperture-free "every point in the cloud" list (REQ-348).
-  case Kind::PointCloud:
-    break;
-  case Kind::Surface: {
-    float z = 0.f;
-    if (SurfaceSnapElevation(cmd, sortWorldX, sortWorldY, &z))
-      PushSnapPickerEntry(sortWorldX, sortWorldY, Kind::Surface, sortWorldX, sortWorldY, out, z);
-    break;
-  }
-  }
-  SortDedupeSnapPicker(out);
-}
-
 Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld) {
   SnapPickAccum acc{};
   const double tol2 = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
@@ -2607,7 +1561,10 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
             // Issue #1667: the grips the viewport draws — drawn frame corners plus the insertion.
             float xs[5], ys[5];
             CadMtextGripPoints(cmd, a, xs, ys);
-            for (int g = 0; g < 5; ++g) gripCandidate(xs[g], ys[g], a.insZ);
+            for (int g = 0; g < 5; ++g) {  // where they stand: in its own plane when tilted (issue #1700)
+              const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, xs[g], ys[g]);
+              gripCandidate(q.x, q.y, q.z);
+            }
           }
         }
       }

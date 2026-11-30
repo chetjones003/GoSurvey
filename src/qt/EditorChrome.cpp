@@ -95,28 +95,28 @@ private:
 
 void EditorWindow::BuildTitleBar(QMenu* applicationMenu) {
   auto* strip = new TitleStrip(this);
-  strip->setFixedHeight(42);
-  auto* row = new QHBoxLayout(strip); row->setContentsMargins(12, 0, 8, 0); row->setSpacing(8);
+  strip->setFixedHeight(28);
+  auto* row = new QHBoxLayout(strip); row->setContentsMargins(4, 0, 0, 0); row->setSpacing(2);
   auto* app = new QToolButton(strip); app->setObjectName("applicationMenu");
   app->setAccessibleName("GoSurvey application menu"); app->setToolTip("GoSurvey application menu (Alt+F)");
-  app->setIcon(windowIcon()); app->setIconSize(QSize(28, 28)); app->setFixedSize(40, 34); app->setAutoRaise(true);
+  app->setIcon(windowIcon()); app->setIconSize(QSize(20, 20)); app->setFixedSize(28, 24); app->setAutoRaise(true);
   app->setMenu(applicationMenu); app->setPopupMode(QToolButton::InstantPopup);
   row->addWidget(app);
   connect(new QShortcut(QKeySequence("Alt+F"), this), &QShortcut::activated, app, &QToolButton::showMenu);
-  for (const auto& command : {"NEW", "OPEN", "SAVE", "UNDO", "REDO"}) {
+  for (const auto& command : {"NEW", "OPEN", "QSAVE", "UNDO", "REDO"}) {
     const auto actions = findChildren<QAction*>("command_" + QString(command));
     if (actions.empty()) continue;
     auto* tool = new QToolButton(strip); tool->setObjectName("quick_" + QString(command));
-    tool->setDefaultAction(actions.first()); tool->setIconSize(QSize(19, 19)); tool->setFixedSize(30, 30); tool->setAutoRaise(true);
+    tool->setDefaultAction(actions.first()); tool->setIconSize(QSize(16, 16)); tool->setFixedSize(26, 24); tool->setAutoRaise(true);
     row->addWidget(tool);
   }
-  row->addSpacing(16);
+  row->addSpacing(8);
   m_WindowTitle = new QLabel(windowTitle(), strip); m_WindowTitle->setAttribute(Qt::WA_TransparentForMouseEvents);
   m_WindowTitle->setObjectName("windowBrandTitle");
   m_WindowTitle->setMinimumWidth(0); row->addWidget(m_WindowTitle, 1);
   auto control = [&](const char* name, const char* label, const char* glyph) {
     auto* button = new QToolButton(strip); button->setObjectName(name); button->setAccessibleName(label); button->setToolTip(label);
-    button->setText(QString::fromUtf8(glyph)); button->setFont(QFont("Segoe UI", 13)); button->setFixedSize(46, 42); button->setAutoRaise(true); row->addWidget(button); return button;
+    button->setText(QString::fromUtf8(glyph)); button->setFont(QFont("Segoe UI", 11)); button->setFixedSize(42, 28); button->setAutoRaise(true); row->addWidget(button); return button;
   };
   connect(control("windowMinimize", "Minimize", "−"), &QToolButton::clicked, this, &QWidget::showMinimized);
   auto* maximize = control("windowMaximize", "Maximize / Restore", "□");
@@ -229,12 +229,12 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   setObjectName("floatingCommandBar"); setAttribute(Qt::WA_StyledBackground);
   setMouseTracking(true);
   setCursor(Qt::ArrowCursor);
-  if (!qApp->property("defaultQtStyle").toBool()) setStyleSheet("#floatingCommandBar { background:transparent; border:0; } #commandRow { background:#343b45; border:1px solid #596572; border-radius:4px; } #commandInput { background:#f4f5f6; color:#20262d; border:0; border-radius:2px; padding:6px; } #commandRecent { color:#cdd7e2; background:#29313b; padding:5px 9px; border-radius:3px; } QToolButton { border:0; padding:3px; }");
-  auto* layout = new QVBoxLayout(this); layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(8);
+  if (!qApp->property("defaultQtStyle").toBool()) setStyleSheet("#floatingCommandBar { background:transparent; border:0; } #commandRow { background:#343b45; border:1px solid #596572; border-radius:4px; } #commandInput { background:#f4f5f6; color:#20262d; border:0; border-radius:2px; padding:6px; } #commandRecent { color:#cdd7e2; background:#29313b; padding:3px 9px; border-radius:3px; } QToolButton { border:0; padding:3px; }");
+  auto* layout = new QVBoxLayout(this); layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(3);
   m_Transcript = new QPlainTextEdit(this); m_Transcript->setObjectName("commandConsole");
-  m_Transcript->setReadOnly(true); m_Transcript->setMaximumBlockCount(5000); m_Transcript->setLineWrapMode(QPlainTextEdit::WidgetWidth); m_Transcript->setFixedHeight(200);
+  m_Transcript->setReadOnly(true); m_Transcript->setMaximumBlockCount(5000); m_Transcript->setLineWrapMode(QPlainTextEdit::WidgetWidth); m_Transcript->setFixedHeight(150);
   m_Transcript->setCursor(Qt::IBeamCursor);
-  m_Transcript->setFont(QFont("Consolas", 10)); m_Transcript->hide(); layout->addWidget(m_Transcript);
+  m_Transcript->setFont(QFont("Consolas", 9)); m_Transcript->hide(); layout->addWidget(m_Transcript);
   m_Recent = new QLabel(this); m_Recent->setObjectName("commandRecent"); m_Recent->setTextFormat(Qt::PlainText);
   m_Recent->setWordWrap(true);
   m_Recent->setToolTip("Recent command message. Expand command history or press F2 to view the full transcript.");
@@ -257,7 +257,7 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   m_Hint->hide(); layout->addWidget(m_Hint);
   auto* bar = new QFrame(this); bar->setObjectName("commandRow"); bar->setAutoFillBackground(true);
   bar->setCursor(Qt::ArrowCursor);
-  auto* row = new QHBoxLayout(bar); row->setContentsMargins(3, 3, 3, 3); row->setSpacing(5);
+  auto* row = new QHBoxLayout(bar); row->setContentsMargins(2, 1, 2, 1); row->setSpacing(3);
   auto* grip = new QLabel("⠿", bar); grip->setToolTip("Drag horizontally to move the command line"); grip->setCursor(Qt::SizeHorCursor);
   m_Grip = grip; grip->setObjectName("commandDragGrip"); row->addWidget(grip); grip->installEventFilter(this);
   auto* options = new QToolButton(bar); options->setIcon(QIcon(QtAsset("icons/c3d_dwgsettings.png"))); options->setIconSize(QSize(16, 16)); options->setAutoRaise(true); options->setAccessibleName("Command line options");
@@ -285,20 +285,22 @@ void FloatingCommandBar::Place() {
   const int width = compactHistory ? std::min(380, availableWidth) : m_AdaptiveFullWidth ? availableWidth :
       std::clamp(m_PreferredWidth, std::min(320, availableWidth), availableWidth);
   setFixedWidth(width); layout()->activate();
-  const int height = sizeHint().height(); resize(width, height);
+  // Wrapped lines make the height depend on the width; the plain size hint leaves the command row stretched.
+  const int height = layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(width) : sizeHint().height();
+  resize(width, height);
   if (compactHistory) {
     // Keep expanded history in the upper-left so drawing geometry and the ViewCube stay visible.
     move(12, 12);
   } else {
     move(12 + qRound(std::clamp(m_Anchor, 0.0, 1.0) * std::max(0, parentWidget()->width() - width - 24)),
-         std::max(0, parentWidget()->height() - height - 12));
+         std::max(0, parentWidget()->height() - height - 6));
   }
   raise();
 }
 void FloatingCommandBar::SetAdaptiveFullWidth(bool enabled) {
   if (m_AdaptiveFullWidth == enabled) return;
   m_AdaptiveFullWidth = enabled;
-  m_Transcript->setFixedHeight(enabled ? 96 : 200);
+  m_Transcript->setFixedHeight(enabled ? 84 : 150);
   m_Grip->setVisible(!enabled);
   m_SizeGrip->setVisible(!enabled);
   if (!m_Recent->isHidden() && !m_Lines.isEmpty())

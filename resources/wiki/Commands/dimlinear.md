@@ -5,7 +5,16 @@
 **Command:** `DIMLINEAR` — aliases: `DLI`
 **Category overview:** [[Annotation]]
 
-Linear dimension
+Linear dimension: the distance between two points measured along the dimension line, which is
+horizontal, vertical, or at an angle you type.
+
+| Option | Does |
+|---|---|
+| `H` | Horizontal dimension line |
+| `V` | Vertical dimension line |
+| `R` | Rotated: asks for the angle of the dimension line, then measures along it |
+
+`ROTATE`, `MIRROR` and `ALIGN` turn the dimension line's angle with the dimension, as AutoCAD does.
 
 See [[Annotation]] for related tools and workflows.
 

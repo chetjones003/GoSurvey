@@ -1576,15 +1576,14 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glUniform1f(texTransparentBgLoc, att.showBackground ? 0.f : 1.f);
       glUniform1f(texDarkBgLoc,        att.snapVisDark ? 1.f : 0.f);
 
-      const float cosR = std::cos(att.rotationDeg * 3.14159265f / 180.f);
-      const float sinR = std::sin(att.rotationDeg * 3.14159265f / 180.f);
-      const float W    = att.pageWidthPts  * att.scale;
-      const float H    = att.pageHeightPts * att.scale;
+      const float W    = att.pageWidthPts;
+      const float H    = att.pageHeightPts;
 
-      // Four corners in local space; UV maps (0,0)=BL to (1,1)=TR.
+      // Four page corners (PDF points) placed by the underlay's one mapping, mirror included; UV
+      // maps (0,0)=BL to (1,1)=TR, so a mirrored underlay draws its page mirrored.
       auto corner = [&](float px, float py, float u, float v) -> std::array<float, 4> {
-        const float lx = att.insertX + px * cosR - py * sinR;
-        const float ly = att.insertY + px * sinR + py * cosR;
+        double lx = 0.0, ly = 0.0;
+        PdfPageToWorld(att, px, py, &lx, &ly);
         // Shift into view-relative space (subtract anchor).
         return {static_cast<float>(lx - viewAnchorX),
                 static_cast<float>(ly - viewAnchorY), u, v};
@@ -1947,8 +1946,15 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   // clouds are present, so a frame with none drawn correctly reports zero rather than stale state.
   pointCloudLeafDiskReadsThisFrame_ = 0;
   if (pointClouds && !pointClouds->empty()) {
+    // An entry is released once its cloud is gone OR no longer drawn: MOVE replaces a cloud with a
+    // placed copy (issue #1700) while undo keeps the old one alive, and its buffers must not pile up.
+    const auto inDrawing = [&](const PointCloudGpuEntry& e) {
+      const std::shared_ptr<const CadPointCloud> live = e.cloud.lock();
+      return live && std::any_of(pointClouds->begin(), pointClouds->end(),
+                                 [&](const std::shared_ptr<const CadPointCloud>& p) { return p.get() == live.get(); });
+    };
     for (size_t i = 0; i < pointCloudGpu_.size();) {
-      if (pointCloudGpu_[i].cloud.expired()) {
+      if (!inDrawing(pointCloudGpu_[i])) {
         if (pointCloudGpu_[i].vbo) glDeleteBuffers(1, &pointCloudGpu_[i].vbo);
         if (pointCloudGpu_[i].vao) glDeleteVertexArrays(1, &pointCloudGpu_[i].vao);
         for (PointCloudGpuEntry::LeafGpuEntry& leaf : pointCloudGpu_[i].leafGpu) {
@@ -2015,9 +2021,15 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       // Z range for the Elevation scheme — from the octree root bounds when available (cheap, no
       // disk read) rather than re-walking the preview a second time.
       float cloudMinZ = 0.f, cloudMaxZ = 0.f;
+      // The octree's bounds are in cache coordinates: a placed cloud (issue #1700) takes the Z range
+      // of the root box's corners placed, still without walking the preview.
       if (!pc->octree.nodes.empty()) {
-        cloudMinZ = static_cast<float>(pc->octree.nodes[0].bounds.minZ);
-        cloudMaxZ = static_cast<float>(pc->octree.nodes[0].bounds.maxZ);
+        const pointcloud::Bounds& rb = pc->octree.nodes[0].bounds;
+        double zLo = rb.minZ, zHi = rb.maxZ;
+        if (!pc->placement.isIdentity())
+          pc->placement.boxZRangeInDrawing(rb.minX, rb.minY, rb.minZ, rb.maxX, rb.maxY, rb.maxZ, &zLo, &zHi);
+        cloudMinZ = static_cast<float>(zLo);
+        cloudMaxZ = static_cast<float>(zHi);
       } else if (pc->pointsXyz.size() >= 3) {
         cloudMinZ = cloudMaxZ = static_cast<float>(pc->pointsXyz[2]);
         for (size_t v = 0; v + 2 < pc->pointsXyz.size(); v += 3) {
@@ -2173,10 +2185,28 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           bool refreshAllResident = anchorStale || colorSchemeStale;
 
           if (needsReselect) {
+            // The octree is in cache coordinates: ask it with the camera taken into them through
+            // the cloud's placement (issue #1700). A placement only turns, moves and scales, so the
+            // cylinder stays a cylinder and its near-to-far order is kept.
+            double qFocus[3] = {cam.targetX, cam.targetY, cam.targetZ};
+            double qDir[3] = {viewDir.x, viewDir.y, viewDir.z};
+            double qRadius = lateralRadius;
+            if (!pc->placement.isIdentity()) {
+              double f[3], d[3];
+              const double s = pc->placement.scale();
+              if (pc->placement.toCache(cam.targetX, cam.targetY, cam.targetZ, f) &&
+                  pc->placement.directionToCache(viewDir.x, viewDir.y, viewDir.z, d) && s > 0.0) {
+                const double dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                for (int k = 0; k < 3; ++k) {
+                  qFocus[k] = f[k];
+                  qDir[k] = dl > 0.0 ? d[k] / dl : qDir[k];
+                }
+                qRadius = lateralRadius / s;
+              }
+            }
             const std::vector<pointcloud::CylinderLodLeaf> candidates =
-                pointcloud::SelectLodLeavesInCylinder(entry->diskCache.octree, cam.targetX,
-                                                       cam.targetY, cam.targetZ, viewDir.x, viewDir.y,
-                                                       viewDir.z, lateralRadius, kMaxLodLeafCandidates);
+                pointcloud::SelectLodLeavesInCylinder(entry->diskCache.octree, qFocus[0], qFocus[1], qFocus[2],
+                                                       qDir[0], qDir[1], qDir[2], qRadius, kMaxLodLeafCandidates);
             entry->lodFocusX = cam.targetX;
             entry->lodFocusY = cam.targetY;
             entry->lodFocusZ = cam.targetZ;
@@ -2250,6 +2280,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           // changed does not need to be re-issued; the raw points it already fetched are still good.
           for (PointCloudGpuEntry::LeafReadResult& r : entry->prefetch->Drain()) {
             if (!r.ok) continue;
+            pc->placement.mapToDrawing(r.xyz);  // cache coordinates to the drawing (issue #1700)
             const size_t rawCount = r.xyz.size() / 3;
             if (rawCount == 0) continue;
             if (!entry->wantedLeaves.count(r.leafNodeIndex))
@@ -2869,6 +2900,10 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
             if (extended->blockRefAttrs && bi < extended->blockRefAttrs->size())
               ia = (*extended->blockRefAttrs)[bi];
             if (CadEntityIdHidden(hiddenIds, ia.id))
+              continue;
+            // An insert on a frozen layer hides its whole block (issue #1732), whatever its content's layers.
+            const CadLayerRow* insertLayer = LookupLayerRowCi(drawingLayers, ia.layer.empty() ? std::string("0") : ia.layer);
+            if (insertLayer != nullptr && insertLayer->frozen)
               continue;
             const CadBlockRef& srcRef = (*extended->blockRefs)[bi];
             if (!CadAnnotativeVisibleAtActiveScale(

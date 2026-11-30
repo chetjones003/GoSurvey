@@ -3,6 +3,9 @@
 /// Drawing TABLE layout helpers (REQ-148). Header-only so Catch2 can cover cell geometry without GL.
 /// CadTable is a first-class entity (D-2026-08-28-i): insertion, size, rotation, and cell strings.
 
+#include <GoSurvey/Math/ray3d.hpp>
+#include <GoSurvey/Math/ucs.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -22,10 +25,16 @@ struct CadTableCellRect {
 ///   wy = insY + lx * sin(r) - lyDown * cos(r)
 /// When \ref localYFlipped is true the \c lyDown terms are negated so the body lies on the opposite
 /// side of the top edge (needed after an odd number of reflections).
+///
+/// A table tipped out of plan (issue #1700) stores its plane's normal (\ref nx, \ref ny, \ref nz,
+/// AutoCAD group 210; +Z in plan). Its insertion and angle are then in that plane's own
+/// coordinates (the Arbitrary Axis frame of the normal) and \ref insZ is its elevation along the
+/// normal, as for a tilted TEXT. In plan those coordinates are the drawing's.
 struct CadTable {
   float insX = 0.f;
   float insY = 0.f;
   float insZ = 0.f;
+  float nx = 0.f, ny = 0.f, nz = 1.f;
   float width = 48.f;
   float height = 4.f;
   float rotationRad = 0.f;
@@ -96,16 +105,123 @@ struct CadTable {
   return rect;
 }
 
-inline void CadTableLocalToWorld(const CadTable& t, float lx, float lyDown, float* wx, float* wy) {
-  if (!wx || !wy)
+/// The table-local Y of cell \p r's top edge as the cell's text reads, and of its bottom edge. Rows run
+/// down from the top edge, or up from it when \ref CadTable::localYFlipped (AutoCAD's flow direction
+/// "up", which MIRROR gives; issue #1700): the text still reads upright.
+[[nodiscard]] inline float CadTableCellTextTop(const CadTable& t, const CadTableCellRect& r) {
+  return t.localYFlipped ? r.y1 : r.y0;
+}
+[[nodiscard]] inline float CadTableCellTextBottom(const CadTable& t, const CadTableCellRect& r) {
+  return t.localYFlipped ? r.y0 : r.y1;
+}
+
+/// True when \p t is tipped out of plan (issue #1700).
+[[nodiscard]] inline bool CadTableTilted(const CadTable& t) { return !(t.nx == 0.f && t.ny == 0.f && t.nz == 1.f); }
+
+/// The axes of \p t's plane through the origin (world axes in plan).
+[[nodiscard]] inline ucs::Ucs CadTablePlaneAxes(const CadTable& t) {
+  ucs::Ucs u;
+  if (CadTableTilted(t) &&
+      ucs::FromNormal({0.0, 0.0, 0.0}, {static_cast<double>(t.nx), static_cast<double>(t.ny), static_cast<double>(t.nz)}, &u))
+    return u;
+  return ucs::Ucs{};
+}
+
+/// A point of \p t's plane (plane coordinates \p x, \p y) where it stands in the drawing.
+[[nodiscard]] inline ray3d::Vec3 CadTablePlaneToLocal(const CadTable& t, double x, double y) {
+  if (!CadTableTilted(t))
+    return {x, y, static_cast<double>(t.insZ)};
+  return ucs::UcsToWorld(CadTablePlaneAxes(t), {x, y, static_cast<double>(t.insZ)});
+}
+
+/// A drawing displacement read in \p t's plane coordinates (and along its normal, \p pz).
+inline void CadTablePlaneDelta(const CadTable& t, float dx, float dy, float dz, float* px, float* py, float* pz) {
+  if (!CadTableTilted(t)) {
+    *px = dx;
+    *py = dy;
+    *pz = dz;
+    return;
+  }
+  const ucs::Ucs u = CadTablePlaneAxes(t);
+  const ray3d::Vec3 d{dx, dy, dz};
+  *px = static_cast<float>(ray3d::Dot(d, u.xAxis));
+  *py = static_cast<float>(ray3d::Dot(d, u.yAxis));
+  *pz = static_cast<float>(ray3d::Dot(d, u.zAxis));
+}
+
+/// A table-local point (\p lx along the top edge, \p lyDown toward the bottom) in plane coordinates.
+inline void CadTableLocalToPlane(const CadTable& t, float lx, float lyDown, float* px, float* py) {
+  if (!px || !py)
     return;
   const float c = std::cos(t.rotationRad);
   const float s = std::sin(t.rotationRad);
   const float ly = t.localYFlipped ? -lyDown : lyDown;
-  *wx = t.insX + lx * c + ly * s;
-  *wy = t.insY + lx * s - ly * c;
+  *px = t.insX + lx * c + ly * s;
+  *py = t.insY + lx * s - ly * c;
 }
 
+/// A table-local point where it stands in the drawing, in 3D (in its plane when tilted).
+[[nodiscard]] inline ray3d::Vec3 CadTableLocalToPoint3(const CadTable& t, float lx, float lyDown) {
+  float px = 0.f, py = 0.f;
+  CadTableLocalToPlane(t, lx, lyDown, &px, &py);
+  return CadTablePlaneToLocal(t, px, py);
+}
+
+/// A table-local point in plan: where it stands, seen from above (its plane coordinates in plan).
+inline void CadTableLocalToWorld(const CadTable& t, float lx, float lyDown, float* wx, float* wy) {
+  if (!wx || !wy)
+    return;
+  CadTableLocalToPlane(t, lx, lyDown, wx, wy);
+  if (CadTableTilted(t)) {
+    const ray3d::Vec3 q = CadTablePlaneToLocal(t, *wx, *wy);
+    *wx = static_cast<float>(q.x);
+    *wy = static_cast<float>(q.y);
+  }
+}
+
+/// Where the text of cell \p r starts as the table shows from above: the top-left corner of the cell
+/// as its text reads, moved \p inset into it, and the direction its row shows (\p rot). For a table in
+/// plan at any angle, rows running either way, and for a tilted one (issue #1700).
+inline void CadTableCellPlanTextTop(const CadTable& t, const CadTableCellRect& r, float inset, float* x, float* y,
+                                    float* rot) {
+  const ray3d::Vec3 a = CadTableLocalToPoint3(t, r.x0, r.y0), b = CadTableLocalToPoint3(t, r.x0, r.y1);
+  const ray3d::Vec3 e = CadTableLocalToPoint3(t, r.x0 + 1.f, r.y0);
+  double dx = e.x - a.x, dy = e.y - a.y;
+  const double len = std::hypot(dx, dy);
+  dx = len > 1e-9 ? dx / len : 1.0;
+  dy = len > 1e-9 ? dy / len : 0.0;
+  const bool aIsTop = (a.x - b.x) * -dy + (a.y - b.y) * dx >= 0.0;  // further up the page, across the row
+  const ray3d::Vec3& top = aIsTop ? a : b;
+  *x = static_cast<float>(top.x + inset * (dx + dy));
+  *y = static_cast<float>(top.y + inset * (dy - dx));
+  *rot = static_cast<float>(std::atan2(dy, dx));
+}
+
+/// Lays a tilted \p t flat where it shows from above (a sheet, a block's content): its insertion
+/// where its top-left stands, its angle the plan direction its top edge shows, its normal +Z.
+inline void CadTableFlattenToPlan(CadTable& t) {
+  if (!CadTableTilted(t))
+    return;
+  const ray3d::Vec3 p = CadTableLocalToPoint3(t, 0.f, 0.f);
+  const ray3d::Vec3 q = CadTableLocalToPoint3(t, 1.f, 0.f);
+  const ray3d::Vec3 down = CadTableLocalToPoint3(t, 0.f, 1.f);  // the body's side of the top edge
+  t.nx = 0.f;
+  t.ny = 0.f;
+  t.nz = 1.f;
+  t.insX = static_cast<float>(p.x);
+  t.insY = static_cast<float>(p.y);
+  t.insZ = static_cast<float>(p.z);
+  if (std::hypot(q.x - p.x, q.y - p.y) > 1e-9)
+    t.rotationRad = static_cast<float>(std::atan2(q.y - p.y, q.x - p.x));
+  // Seen from above a plane facing down is mirrored: keep the body on the side it shows.
+  const double s = std::sin(static_cast<double>(t.rotationRad)), c = std::cos(static_cast<double>(t.rotationRad));
+  const double bodyAlong = (down.x - p.x) * s - (down.y - p.y) * c;  // > 0: the unflipped side
+  if (std::fabs(bodyAlong) > 1e-9 && (bodyAlong > 0.0) == t.localYFlipped)
+    t.localYFlipped = !t.localYFlipped;
+}
+
+/// A plan point in table-local coordinates. For a table in plan only: a tilted table has no plan
+/// inverse (it may stand edge-on), so callers test it through its corners.
 inline void CadTableWorldToLocal(const CadTable& t, float wx, float wy, float* lx, float* lyDown) {
   if (!lx || !lyDown)
     return;
@@ -292,6 +408,32 @@ inline void CadTableFitToContent(CadTable* t, float modelUnitsPerPlottedInch) {
 }
 
 [[nodiscard]] inline bool CadTableContainsLocal(const CadTable& t, float wx, float wy, float tol) {
+  if (CadTableTilted(t)) {
+    // Its plan outline where it stands (issue #1700): inside, or within tol of an edge (a sliver
+    // when it stands edge-on).
+    const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
+    const float lxs[4] = {0.f, w, w, 0.f}, lys[4] = {0.f, 0.f, h, h};
+    ray3d::Vec3 q[4];
+    for (int i = 0; i < 4; ++i)
+      q[i] = CadTableLocalToPoint3(t, lxs[i], lys[i]);
+    double sign = 0.0;
+    bool inside = true;
+    for (int i = 0; i < 4; ++i) {
+      const ray3d::Vec3& a = q[i];
+      const ray3d::Vec3& b = q[(i + 1) % 4];
+      const double vx = b.x - a.x, vy = b.y - a.y, len2 = vx * vx + vy * vy;
+      const double u = len2 > 1e-18 ? std::clamp(((wx - a.x) * vx + (wy - a.y) * vy) / len2, 0.0, 1.0) : 0.0;
+      if (std::hypot(wx - (a.x + u * vx), wy - (a.y + u * vy)) <= tol)
+        return true;
+      const double cross = vx * (wy - a.y) - vy * (wx - a.x);
+      if (std::fabs(cross) < 1e-12)
+        continue;
+      if (sign != 0.0 && sign * cross < 0.0)
+        inside = false;
+      sign = cross;
+    }
+    return inside && sign != 0.0;
+  }
   float lx = 0.f, ly = 0.f;
   CadTableWorldToLocal(t, wx, wy, &lx, &ly);
   const float w = std::max(t.width, 1.e-3f);
@@ -301,7 +443,7 @@ inline void CadTableFitToContent(CadTable* t, float modelUnitsPerPlottedInch) {
 
 /// Row-major cell index, or -1 if the point is outside the table.
 [[nodiscard]] inline int CadTableHitCell(const CadTable& t, float wx, float wy) {
-  if (t.cols <= 0)
+  if (t.cols <= 0 || CadTableTilted(t))  // a tilted table's cells are edited in plan (issue #1700)
     return -1;
   float lx = 0.f, ly = 0.f;
   CadTableWorldToLocal(t, wx, wy, &lx, &ly);
@@ -359,11 +501,15 @@ inline void CadTableEnsurePointTableLayout(CadTable* t, float modelUnitsPerPlott
   return t;
 }
 
-inline void CadTableTranslate(CadTable* t, float dx, float dy) {
+/// Moves \p t by a plan displacement (and \p dz up), in its plane's coordinates when tilted.
+inline void CadTableTranslate(CadTable* t, float dx, float dy, float dz = 0.f) {
   if (!t)
     return;
-  t->insX += dx;
-  t->insY += dy;
+  float px = 0.f, py = 0.f, pz = 0.f;
+  CadTablePlaneDelta(*t, dx, dy, dz, &px, &py, &pz);
+  t->insX += px;
+  t->insY += py;
+  t->insZ += pz;
 }
 
 inline void CadTableRotateAround(CadTable* t, float bx, float by, float rad) {
