@@ -1,10 +1,14 @@
 #include "CompactStyle.hpp"
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
 #include <QApplication>
+#include <QComboBox>
 #include <QDialog>
 #include <QEvent>
 #include <QMainWindow>
 #include <QPointer>
 #include <QScreen>
+#include <QScrollBar>
 #include <algorithm>
 
 CompactStyle::CompactStyle() : QProxyStyle("Fusion") {}
@@ -69,6 +73,19 @@ private:
     window.move(frame.topLeft());
   }
 };
+
+class WheelNeedsFocus final : public QObject {
+public:
+  using QObject::QObject;
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    auto* field = qobject_cast<QWidget*>(watched);
+    if (event->type() != QEvent::Wheel || !field || field->hasFocus()) return QObject::eventFilter(watched, event);
+    event->ignore(); // on to the page
+    return true;
+  }
+};
 }  // namespace
 
 void InstallWindowScreenFit() {
@@ -76,4 +93,15 @@ void InstallWindowScreenFit() {
   if (installed) return;
   installed = new WindowScreenFit(qApp);
   qApp->installEventFilter(installed);
+}
+
+void KeepWheelForScrolling(QWidget* page) {
+  auto* filter = new WheelNeedsFocus(page);
+  for (auto* field : page->findChildren<QWidget*>()) {
+    const bool takesWheel = qobject_cast<QAbstractSpinBox*>(field) || qobject_cast<QComboBox*>(field) ||
+                            qobject_cast<QAbstractSlider*>(field);
+    if (!takesWheel || qobject_cast<QScrollBar*>(field)) continue;
+    field->setFocusPolicy(Qt::StrongFocus);
+    field->installEventFilter(filter);
+  }
 }

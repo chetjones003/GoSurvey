@@ -12,3 +12,7 @@ public:
 /// Keeps every dialog and tool window inside its screen's work area when it opens: a size or minimum size
 /// meant for a large monitor must not push its buttons off a small one. Installs once per application.
 void InstallWindowScreenFit();
+
+/// For a page of fields that scrolls: the wheel passes over a field on to the page unless the user has chosen that
+/// field, so scrolling never changes a value.
+void KeepWheelForScrolling(QWidget* page);

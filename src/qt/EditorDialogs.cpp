@@ -1,4 +1,5 @@
 #include "EditorWindow.hpp"
+#include "CompactStyle.hpp"
 #include "GoSurvey/Qt/PdfWindow.hpp"
 #include "PdfPlot.hpp"
 #include "EditorAutosave.hpp"
@@ -49,10 +50,7 @@
 #include <QComboBox>
 #include <QProxyStyle>
 #include <QCheckBox>
-#include <QAbstractSlider>
-#include <QAbstractSpinBox>
 #include <QScrollArea>
-#include <QScrollBar>
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QPlainTextEdit>
@@ -275,21 +273,6 @@ void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
   QObject::connect(close, &QPushButton::clicked, &manager, &QDialog::accept);
   manager.exec();
 }
-
-// The Settings pages scroll, so the wheel may pass over a field on its way down: only a field the user has chosen
-// takes it, so scrolling never changes a setting.
-class WheelNeedsFocus final : public QObject {
-public:
-  using QObject::QObject;
-
-protected:
-  bool eventFilter(QObject* watched, QEvent* event) override {
-    auto* field = qobject_cast<QWidget*>(watched);
-    if (event->type() != QEvent::Wheel || !field || field->hasFocus()) return QObject::eventFilter(watched, event);
-    event->ignore(); // on to the page
-    return true;
-  }
-};
 
 class CoordinateSystemPopupStyle final : public QProxyStyle {
 public:
@@ -770,14 +753,7 @@ void EditorWindow::ShowSettings() {
   connect(surveyDisplay, &QPushButton::clicked, this, &EditorWindow::ShowSurveyPointDisplay);
   layout->addStretch();
 
-  auto *wheelNeedsFocus = new WheelNeedsFocus(dialog);
-  for (auto *field : pages->findChildren<QWidget *>())
-    if (qobject_cast<QAbstractSpinBox *>(field) || qobject_cast<QComboBox *>(field) || qobject_cast<QAbstractSlider *>(field)) {
-      if (qobject_cast<QScrollBar *>(field)) continue;
-      field->setFocusPolicy(Qt::StrongFocus);
-      field->installEventFilter(wheelNeedsFocus);
-    }
-
+  KeepWheelForScrolling(pages);
   auto saveStatus = new QLabel(dialog);
   saveStatus->setObjectName("settingsSaveStatus");
   saveStatus->setWordWrap(true);
