@@ -103,7 +103,7 @@ const char* kNoteStyle = "color:#9fb0b8;";
 const char* kDialogStyle =
     "QDialog { background:#303940; color:#f4f3ef; } QLabel { color:#f4f3ef; }"
     "QLineEdit,QComboBox { background:#3c464f; color:#f4f3ef; border:1px solid #64717b; padding:4px; }"
-    "QPushButton { background:#3c464f; color:#f4f3ef; border:1px solid #64717b; padding:6px 14px; border-radius:4px; }"
+    "QPushButton { background:#3c464f; color:#f4f3ef; border:1px solid #64717b; padding:3px 10px; border-radius:4px; }"
     "QPushButton:default { background:#e6a64b; color:#202b35; font-weight:700; border:0; }"
     "QPushButton:default:disabled { background:#3c464f; color:#7d878d; border:1px solid #64717b; font-weight:400; }"
     "QFrame#pointCloudCard { background:#3a444c; border:1px solid #64717b; border-left:3px solid #e6a64b; border-radius:6px; }"
@@ -131,7 +131,7 @@ void EditorWindow::ShowPointCloudAttach() {
   dialog.setWindowModality(Qt::ApplicationModal);
   dialog.setMinimumWidth(560);
   auto* root = new QVBoxLayout(&dialog);
-  root->setSpacing(10);
+  root->setSpacing(6);
   auto* intro = new QLabel("Attach a laser scan to this drawing as reference geometry. GoSurvey indexes large scans in the background so the drawing stays responsive.", &dialog);
   intro->setObjectName("pointCloudAttachIntro");
   intro->setWordWrap(true);
@@ -150,7 +150,7 @@ void EditorWindow::ShowPointCloudAttach() {
   auto* card = new QFrame(&dialog);
   card->setObjectName("pointCloudCard");
   auto* cardLayout = new QVBoxLayout(card);
-  cardLayout->setContentsMargins(12, 8, 12, 8);
+  cardLayout->setContentsMargins(8, 6, 8, 6);
   auto* details = new QLabel("Choose a scan to see its format, size and point count.", card);
   details->setObjectName("pointCloudAttachDetails");
   details->setWordWrap(true);
@@ -233,11 +233,11 @@ void EditorWindow::ShowPointCloudExport(int formatIndex) {
   dialog.setWindowModality(Qt::ApplicationModal);
   dialog.setMinimumWidth(560);
   auto* root = new QVBoxLayout(&dialog);
-  root->setSpacing(10);
+  root->setSpacing(6);
   auto* card = new QFrame(&dialog);
   card->setObjectName("pointCloudCard");
   auto* cardLayout = new QVBoxLayout(card);
-  cardLayout->setContentsMargins(12, 8, 12, 8);
+  cardLayout->setContentsMargins(8, 6, 8, 6);
   auto* summary = new QLabel(card);
   summary->setObjectName("pointCloudExportSummary");
   summary->setWordWrap(true);
@@ -364,7 +364,7 @@ void EditorWindow::ServicePointCloudImport() {
       progressDialog->setWindowModality(Qt::WindowModal);
       progressDialog->setMinimumWidth(460);
       auto* layout = new QVBoxLayout(progressDialog);
-      layout->setSpacing(8);
+      layout->setSpacing(6);
       auto* file = new QLabel(progressDialog);
       file->setObjectName("pointCloudImportFile");
       file->setText(QFileInfo(QString::fromUtf8(job->sourcePath.c_str())).fileName());

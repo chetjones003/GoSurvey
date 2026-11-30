@@ -278,7 +278,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
 
   QDialog dialog(this);
   dialog.setObjectName("surfacePropertiesDialog");
-  dialog.resize(680, 600);
+  dialog.resize(600, 480);
   auto* root = new QVBoxLayout(&dialog);
   auto* banner = surfaceui::AddBanner(root, &dialog, "Surface Properties", "Name, definition, analysis and statistics.");
   auto* tabs = new QTabWidget(&dialog);

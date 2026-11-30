@@ -49,6 +49,7 @@
 #include <QComboBox>
 #include <QProxyStyle>
 #include <QCheckBox>
+#include <QScrollArea>
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QPlainTextEdit>
@@ -107,14 +108,14 @@ void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
   QDialog manager(parent);
   manager.setObjectName(spec.objectName);
   manager.setWindowTitle(spec.title);
-  manager.resize(780, 540);
+  manager.resize(760, 400);
   auto* root = new QVBoxLayout(&manager);
   auto* currentLabel = new QLabel(&manager);
   root->addWidget(currentLabel);
   auto* body = new QHBoxLayout;
   auto* list = new QListWidget(&manager);
   list->setObjectName(spec.listObjectName);
-  list->setMinimumWidth(220);
+  list->setMinimumWidth(150);
   body->addWidget(list, 1);
   auto* details = new QVBoxLayout;
   auto* preview = new QLabel(&manager);
@@ -229,7 +230,7 @@ void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
   connectAction(renameButton, spec.rename);
   connectAction(deleteButton, spec.remove);
   if (compareButton) QObject::connect(compareButton, &QPushButton::clicked, &manager, [&] {
-    QDialog compare(&manager); compare.setWindowTitle("Compare Dimension Styles"); compare.resize(740, 500);
+    QDialog compare(&manager); compare.setWindowTitle("Compare Dimension Styles"); compare.resize(640, 400);
     compare.setObjectName("dimensionStyleCompare");
     auto* layout = new QVBoxLayout(&compare);
     auto* selectors = new QHBoxLayout;
@@ -288,10 +289,13 @@ public:
 class CoordinateSystemComboBox final : public QComboBox {
 public:
   explicit CoordinateSystemComboBox(QWidget* parent) : QComboBox(parent) {
-    auto* popupStyle = new CoordinateSystemPopupStyle(QApplication::style()->name());
+    auto* popupStyle = new CoordinateSystemPopupStyle("Fusion");
     popupStyle->setParent(this);
     setStyle(popupStyle);
     setMaxVisibleItems(8);
+    // Coordinate system names are long; the widest one must not set the dialog's minimum width.
+    setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    setMinimumContentsLength(30);
     // SH_ComboBox_Popup can leave this scrollbar hidden from the style used during base
     // construction, so select a normal viewport scrollbar explicitly for long lists.
     view()->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -328,7 +332,7 @@ void EditorWindow::ShowSettings() {
   dialog->setObjectName("applicationSettings");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Settings");
-  dialog->resize(780, 820);
+  dialog->resize(600, 420);
   // REQ-449: a category sidebar over a stack of pages. Controls stage their edit as a "commit"
   // closure; Apply/OK run them all, Cancel runs none.
   auto *outer = new QVBoxLayout(dialog);
@@ -336,14 +340,14 @@ void EditorWindow::ShowSettings() {
   outer->addLayout(body, 1);
   auto *sidebar = new QListWidget(dialog);
   sidebar->setObjectName("settingsCategories");
-  sidebar->setFixedWidth(170);
+  sidebar->setFixedWidth(120);
   sidebar->setFrameShape(QFrame::NoFrame);
   sidebar->setFocusPolicy(Qt::NoFocus);
-  sidebar->setSpacing(2);
+  sidebar->setSpacing(0);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
   sidebar->setStyleSheet(QString(
-      "QListWidget { background:%1; border:1px solid %2; border-radius:10px; padding:8px; outline:0; }"
-      "QListWidget::item { padding:9px 12px; border-radius:7px; }"
+      "QListWidget { background:%1; border:1px solid %2; border-radius:4px; padding:2px; outline:0; }"
+      "QListWidget::item { padding:3px 8px; border-radius:3px; }"
       "QListWidget::item:hover:!selected { background:palette(midlight); }"
       "QListWidget::item:selected { background:palette(highlight); color:palette(highlighted-text); }")
       .arg(darkTheme ? "#202529" : "#e3e7eb", darkTheme ? "#3a4247" : "#c5cdd5"));
@@ -353,12 +357,17 @@ void EditorWindow::ShowSettings() {
   body->addWidget(pages, 1);
   auto commits = std::make_shared<std::vector<std::function<void()>>>();
   auto newPage = [&](const char *title, const char *name) {
-    auto *page = new QWidget(pages);
+    auto *scroll = new QScrollArea(pages); // a tall category scrolls, so it does not set every page's height
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setProperty("wheelNeedsFocus", true); // scrolling never changes a setting (CompactStyle.cpp)
+    auto *page = new QWidget(scroll);
     page->setObjectName(name);
     auto *pageLayout = new QVBoxLayout(page);
-    pageLayout->setContentsMargins(20, 18, 20, 16);
-    pageLayout->setSpacing(12);
-    pages->addWidget(page);
+    pageLayout->setContentsMargins(10, 8, 10, 8);
+    pageLayout->setSpacing(8);
+    scroll->setWidget(page);
+    pages->addWidget(scroll);
     sidebar->addItem(title);
     return pageLayout;
   };
@@ -484,7 +493,7 @@ void EditorWindow::ShowSettings() {
                                         AppCommandState::kAutosaveMinIntervalMinutes,
                                         AppCommandState::kAutosaveMaxIntervalMinutes));
   autosaveInterval->setSuffix(" min");
-  autosaveInterval->setMinimumHeight(26);
+  autosaveInterval->setMinimumHeight(24);
   autosaveInterval->setKeyboardTracking(false);
   autosaveInterval->setEnabled(autosaveEnabledBox->isChecked());
   autosaveForm->addRow("Autosave interval", autosaveInterval);
@@ -537,7 +546,7 @@ void EditorWindow::ShowSettings() {
   auto intField = [&](QFormLayout *form, const char *name, const QString &title, int *value, int lo, int hi, const QString &suffix = {}) {
     auto *field = new QSpinBox(dialog);
     field->setObjectName(name); field->setRange(lo, hi); field->setValue(*value); field->setSuffix(suffix);
-    field->setMinimumHeight(26);
+    field->setMinimumHeight(24);
     field->setKeyboardTracking(false);
     form->addRow(title, field);
     commits->push_back([field, value] { *value = field->value(); });
@@ -546,7 +555,7 @@ void EditorWindow::ShowSettings() {
   auto floatField = [&](QFormLayout *form, const char *name, const QString &title, float *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
     auto *field = new QDoubleSpinBox(dialog);
     field->setObjectName(name); field->setRange(lo, hi); field->setDecimals(decimals);
-    field->setMinimumHeight(26);
+    field->setMinimumHeight(24);
     field->setSingleStep(step); field->setSuffix(suffix); field->setValue(static_cast<double>(*value));
     field->setKeyboardTracking(false);
     form->addRow(title, field);
@@ -566,7 +575,7 @@ void EditorWindow::ShowSettings() {
   auto *angleType = new QComboBox(dialog);
   angleType->setObjectName("settingsAngleType");
   angleType->addItems({"Decimal degrees", "Degrees / minutes / seconds", "Surveyor units"});
-  angleType->setMinimumHeight(26);
+  angleType->setMinimumHeight(24);
   angleType->setCurrentIndex(m_State.angleDisplayType);
   displayForm->addRow("Angle format", angleType);
   commits->push_back([this, angleType] { m_State.angleDisplayType = angleType->currentIndex(); });
@@ -583,7 +592,7 @@ void EditorWindow::ShowSettings() {
   auto *angleBase = new QDoubleSpinBox(dialog);
   angleBase->setObjectName("settingsAngleBase");
   angleBase->setRange(0.0, 360.0); angleBase->setDecimals(4); angleBase->setSuffix(" deg");
-  angleBase->setMinimumHeight(26);
+  angleBase->setMinimumHeight(24);
   angleBase->setValue(m_State.angleDisplayBaseDeg);
   displayForm->addRow("Zero direction (clockwise from north)", angleBase);
   commits->push_back([this, angleBase] { m_State.angleDisplayBaseDeg = angleBase->value(); });
@@ -604,7 +613,7 @@ void EditorWindow::ShowSettings() {
   auto savedLook = std::make_shared<CursorLook>(readCursorLook());
   auto *colorButton = new QPushButton(dialog);
   colorButton->setObjectName("settingsCrosshairColor");
-  colorButton->setMinimumHeight(26);
+  colorButton->setMinimumHeight(24);
   auto paintSwatch = [this, colorButton] {
     const QColor color = QColor::fromRgbF(m_State.viewportCrosshairR, m_State.viewportCrosshairG, m_State.viewportCrosshairB);
     QPixmap swatch(28, 16);
@@ -627,7 +636,7 @@ void EditorWindow::ShowSettings() {
   });
   auto *armLength = new QSlider(Qt::Horizontal, dialog);
   armLength->setObjectName("settingsCrosshairSize");
-  armLength->setMinimumHeight(26);
+  armLength->setMinimumHeight(24);
   armLength->setRange(1, 100); armLength->setValue(m_State.displayCrosshairSizePct);
   auto *armText = new QLabel(QString("%1%").arg(armLength->value()), dialog);
   armText->setObjectName("settingsCrosshairSizeText");
@@ -644,7 +653,7 @@ void EditorWindow::ShowSettings() {
   auto *pickbox = new QSpinBox(dialog);
   pickbox->setObjectName("settingsPickboxSize");
   pickbox->setRange(2, 20); pickbox->setValue(static_cast<int>(std::lround(m_State.viewportCrosshairPickHalfPxX)));
-  pickbox->setSuffix(" px"); pickbox->setKeyboardTracking(false); pickbox->setMinimumHeight(26);
+  pickbox->setSuffix(" px"); pickbox->setKeyboardTracking(false); pickbox->setMinimumHeight(24);
   cursorForm->addRow("Pickbox size (half-width)", pickbox);
   connect(pickbox, &QSpinBox::valueChanged, dialog, [this](int value) {
     m_State.viewportCrosshairPickHalfPxX = m_State.viewportCrosshairPickHalfPxY = static_cast<float>(value);
@@ -789,12 +798,12 @@ void EditorWindow::ShowSurveyPointDisplay() {
   dialog->setObjectName("surveyPointDisplay");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Survey point display");
-  dialog->resize(580, 520);
+  dialog->resize(480, 400);
   auto* layout = new QVBoxLayout(dialog);
-  layout->setContentsMargins(20, 18, 20, 16);
-  layout->setSpacing(14);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(8);
   auto* heading = new QLabel("Survey point display", dialog);
-  heading->setStyleSheet(QString("font-size:20px; font-weight:600; color:%1;")
+  heading->setStyleSheet(QString("font-size:15px; font-weight:600; color:%1;")
                              .arg(QtAccentFor(palette().color(QPalette::Window).lightness() < 128).link));
   layout->addWidget(heading);
   auto* note = new QLabel("Changes appear immediately. Close keeps your changes.\n"
@@ -803,7 +812,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
   layout->addWidget(note);
   auto* groups = new QBoxLayout(QBoxLayout::TopToBottom);
   groups->setObjectName("surveyDisplayGroups");
-  groups->setSpacing(14);
+  groups->setSpacing(8);
   layout->addLayout(groups);
   auto* markers = new QGroupBox("Point markers", dialog);
   auto* labels = new QGroupBox("Linked labels", dialog);
@@ -1037,7 +1046,7 @@ void EditorWindow::ShowFeatureLineElevations() {
         ? "Select a feature line before deleting an elevation point."
         : (m_Log.empty() ? "Only elevation points can be deleted here." : QString::fromUtf8(m_Log.back().c_str())));
   });
-  fill(); dialog->resize(900, 520); dialog->show();
+  fill(); dialog->resize(700, 360); dialog->show();
 }
 
 void EditorWindow::ShowAlignResultsDialog() {
@@ -1048,10 +1057,10 @@ void EditorWindow::ShowAlignResultsDialog() {
   dialog.setObjectName("alignResultsDialog");
   dialog.setWindowTitle("ALIGN — Helmert transformation");
   dialog.setWindowModality(Qt::ApplicationModal);
-  dialog.resize(680, 520);
+  dialog.resize(560, 400);
   auto* layout = new QVBoxLayout(&dialog);
-  layout->setContentsMargins(16, 14, 16, 12);
-  layout->setSpacing(10);
+  layout->setContentsMargins(10, 6, 10, 6);
+  layout->setSpacing(6);
   auto* summary = new QLabel(&dialog);
   summary->setObjectName("alignResultsSummary");
   summary->setWordWrap(true);
@@ -1179,7 +1188,7 @@ void EditorWindow::ServiceUiRequests() {
     QDialog dialog(this);
     dialog.setObjectName("insertTableDialog");
     dialog.setWindowTitle("Insert Table");
-    dialog.resize(940, 570);
+    dialog.resize(720, 400);
     auto* root = new QVBoxLayout(&dialog);
     auto* body = new QHBoxLayout;
     auto* left = new QVBoxLayout;
@@ -1209,7 +1218,7 @@ void EditorWindow::ServiceUiRequests() {
     left->addWidget(previewCheck);
     auto* preview = new QTableWidget(&dialog);
     preview->setObjectName("insertTablePreview");
-    preview->setMinimumSize(400, 260);
+    preview->setMinimumSize(320, 200);
     preview->setEditTriggers(QAbstractItemView::NoEditTriggers);
     preview->setSelectionMode(QAbstractItemView::NoSelection);
     preview->horizontalHeader()->hide();
@@ -1648,14 +1657,14 @@ void EditorWindow::ShowViewManager() {
   QDialog dialog(this);
   dialog.setObjectName("viewManagerDialog");
   dialog.setWindowTitle("Manage Views & UCS");
-  dialog.resize(650, 510);
+  dialog.resize(460, 320);
   auto* layout = new QVBoxLayout(&dialog);
   auto* current = new QLabel(&dialog);
   current->setObjectName("viewManagerCurrentView");
   const bool darkViews = palette().color(QPalette::Window).lightness() < 128;
   current->setStyleSheet(darkViews
-      ? QtApplyAccent("background:#30373c;color:#f4f7fb;border-left:3px solid @strong@;padding:10px 12px;font-weight:600;border-radius:5px;", true)
-      : "background:#243a53;color:#f4f7fb;padding:10px 12px;font-weight:600;border-radius:5px;");
+      ? QtApplyAccent("background:#30373c;color:#f4f7fb;border-left:3px solid @strong@;padding:5px 10px;font-weight:600;border-radius:5px;", true)
+      : "background:#243a53;color:#f4f7fb;padding:5px 10px;font-weight:600;border-radius:5px;");
   layout->addWidget(current);
 
   auto* tabs = new QTabWidget(&dialog);
@@ -1665,8 +1674,8 @@ void EditorWindow::ShowViewManager() {
   views->setSelectionMode(QAbstractItemView::SingleSelection);
   views->setSpacing(6);
   views->setStyleSheet(darkViews
-      ? QtApplyAccent("QListWidget{border:0;background:transparent} QListWidget::item{background:#292f34;border:1px solid #3c444a;border-radius:5px;padding:10px;color:#e7ecee} QListWidget::item:selected{background:@tint@;border:1px solid @strong@;color:#ffffff}", true)
-      : QtApplyAccent("QListWidget{border:0;background:transparent} QListWidget::item{background:#f3f6f8;border:1px solid #d7dee5;border-radius:5px;padding:10px;color:#202a33} QListWidget::item:selected{background:@tint@;border:1px solid @strong@;color:#202020}", false));
+      ? QtApplyAccent("QListWidget{border:0;background:transparent} QListWidget::item{background:#292f34;border:1px solid #3c444a;border-radius:5px;padding:5px;color:#e7ecee} QListWidget::item:selected{background:@tint@;border:1px solid @strong@;color:#ffffff}", true)
+      : QtApplyAccent("QListWidget{border:0;background:transparent} QListWidget::item{background:#f3f6f8;border:1px solid #d7dee5;border-radius:5px;padding:5px;color:#202a33} QListWidget::item:selected{background:@tint@;border:1px solid @strong@;color:#202020}", false));
   auto* ucsList = new QListWidget(tabs);
   ucsList->setObjectName("viewManagerSavedUcs");
   ucsList->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -1980,14 +1989,14 @@ void EditorWindow::ShowUnits() {
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Drawing Settings - " + QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].name.c_str()));
   dialog->setWindowModality(Qt::WindowModal);
-  dialog->resize(970, 650);
+  dialog->resize(960, 400);
   DrawingSettings staged = m_State.drawing.drawingSettings;
   int stagedUnits = m_State.drawing.drawingInsUnits;
   auto* root = new QVBoxLayout(dialog);
   auto* body = new QHBoxLayout;
   auto* navigation = new QListWidget(dialog);
   navigation->setObjectName("drawingSettingsNavigation");
-  navigation->setFixedWidth(190);
+  navigation->setFixedWidth(120);
   navigation->addItems({"Units and Zone", "Transformation", "Object Layers"});
   navigation->setCurrentRow(0);
   auto* pages = new QStackedWidget(dialog);
@@ -2106,7 +2115,9 @@ void EditorWindow::ShowUnits() {
   auto* transformOn = new QCheckBox("Apply transform settings", transformPage); transformOn->setChecked(staged.transform.apply);
   auto* seaLevel = new QCheckBox("Apply sea level scale factor", transformPage); seaLevel->setChecked(staged.transform.applySeaLevel);
   auto number = [transformPage](const QString& name, double value) {
-    auto* field = new QDoubleSpinBox(transformPage); field->setObjectName(name); field->setRange(-1.e12, 1.e12); field->setDecimals(8); field->setValue(value); return field;
+    auto* field = new QDoubleSpinBox(transformPage); field->setObjectName(name); field->setRange(-1.e12, 1.e12); field->setDecimals(8); field->setValue(value);
+    field->setMinimumWidth(90);  // five share a row; their full-range size hints would set the dialog's minimum width
+    return field;
   };
   auto* elevation = number("transformElevation", staged.transform.elevation);
   auto* radius = number("transformRadius", staged.transform.spheroidRadiusM);
@@ -2116,13 +2127,13 @@ void EditorWindow::ShowUnits() {
   auto* refLocalY = number("transformRefLocalY", staged.transform.refLocalY);
   auto* refGridE = number("transformRefGridE", staged.transform.refGridE);
   auto* refGridN = number("transformRefGridN", staged.transform.refGridN);
-  auto* refPoint = new QSpinBox(transformPage); refPoint->setRange(0, INT_MAX); refPoint->setValue(staged.transform.refPointNumber);
+  auto* refPoint = new QSpinBox(transformPage); refPoint->setRange(0, INT_MAX); refPoint->setMinimumWidth(60); refPoint->setValue(staged.transform.refPointNumber);
   auto* rotation = new QComboBox(transformPage); rotation->addItems({"Rotation point", "Specify grid rotation angle"}); rotation->setCurrentIndex(static_cast<int>(staged.transform.rotation));
   auto* rotLocalX = number("transformRotLocalX", staged.transform.rotLocalX);
   auto* rotLocalY = number("transformRotLocalY", staged.transform.rotLocalY);
   auto* rotGridE = number("transformRotGridE", staged.transform.rotGridE);
   auto* rotGridN = number("transformRotGridN", staged.transform.rotGridN);
-  auto* rotPoint = new QSpinBox(transformPage); rotPoint->setRange(0, INT_MAX); rotPoint->setValue(staged.transform.rotPointNumber);
+  auto* rotPoint = new QSpinBox(transformPage); rotPoint->setRange(0, INT_MAX); rotPoint->setMinimumWidth(60); rotPoint->setValue(staged.transform.rotPointNumber);
   auto* toNorth = number("transformToNorth", staged.transform.toNorthDeg);
   auto* localAzimuth = number("transformLocalAzimuth", staged.transform.localAzimuthDeg);
   auto* gridAzimuth = number("transformGridAzimuth", staged.transform.gridAzimuthDeg);
@@ -2365,7 +2376,7 @@ void EditorWindow::ShowPageSetupManager(int layoutIndex) {
   m_State.pageSetupLayoutIdx = layoutIndex;
   const bool writable = !ActiveDrawingReadOnly();
   if (writable) EnsureStandardPageSetup(m_State);
-  QDialog dialog(this); dialog.setObjectName("pageSetupManager"); dialog.setWindowTitle("Page Setup Manager"); dialog.resize(650, 430);
+  QDialog dialog(this); dialog.setObjectName("pageSetupManager"); dialog.setWindowTitle("Page Setup Manager"); dialog.resize(540, 320);
   auto* outer = new QVBoxLayout(&dialog);
   auto* current = new QLabel("Current layout: “" + QString::fromUtf8(m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)].name.c_str()) + "”", &dialog);
   outer->addWidget(current);
@@ -2672,8 +2683,7 @@ bool EditorWindow::AutosaveTabAtIndex(int index) {
   if (!autosave::WriteEntry(m_Autosave->rootDir, m_Autosave->sessionId, m_Autosave->pid,
                             m_Autosave->startedAtUnix, meta, payload, &err)) {
     m_Log.push_back("Autosave failed for " + tab.name + (err.empty() ? "." : ": " + err));
-    if (statusBar())
-      statusBar()->showMessage("Autosave failed for " + QString::fromUtf8(tab.name.c_str()), 5000);
+    ShowStatusNotice("Autosave failed for " + QString::fromUtf8(tab.name.c_str()), 5000);
     return false;
   }
 
@@ -2703,11 +2713,11 @@ void EditorWindow::RunAutosavePass() {
       savedNames << QString::fromUtf8(m_State.drawingTabs[static_cast<std::size_t>(i)].name.c_str());
   }
 
-  if (!savedNames.isEmpty() && statusBar()) {
+  if (!savedNames.isEmpty()) {
     const QString msg = savedNames.size() == 1
                             ? QString("Autosaved %1").arg(savedNames.front())
                             : QString("Autosaved %1 drawings").arg(savedNames.size());
-    statusBar()->showMessage(msg, 4000);
+    ShowStatusNotice(msg, 4000);
   }
 }
 

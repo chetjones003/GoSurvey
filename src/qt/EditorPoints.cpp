@@ -63,7 +63,7 @@ void EditorWindow::ShowPoints(bool database) {
   QDialog dialog(this);
   dialog.setObjectName("surveyPointGrid");
   dialog.setWindowTitle(database ? "Survey Point Database" : "Drawing Survey Points");
-  dialog.resize(1100, 600);
+  dialog.resize(860, 420);
   auto* layout = new QVBoxLayout(&dialog);
   if (PointsReadOnly(m_State)) layout->addWidget(new QLabel("This project is open read-only. Point values cannot be changed.", &dialog));
   auto* filter = new QLineEdit(&dialog); filter->setPlaceholderText("Filter points…");

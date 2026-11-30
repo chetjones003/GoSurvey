@@ -42,7 +42,7 @@ void StylePrimary(QPushButton* button) {
   button->setPalette(palette);
   button->setStyleSheet(QString(
       "QPushButton#failureReportSend { background-color:%1; font-weight:600; "
-      "padding:6px 18px; border:0; border-radius:4px; } "
+      "padding:3px 10px; border:0; border-radius:4px; } "
       "QPushButton#failureReportSend:hover { background-color:%2; }")
                             .arg(QtAccentFor(dark).fill, QtAccentFor(dark).fillHover));
 }
@@ -56,7 +56,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   dialog->setObjectName("failureReport");
   dialog->setWindowTitle(title);
   dialog->setWindowIcon(QIcon(QtAsset("icons/app.ico")));
-  dialog->setMinimumSize(820, 560);
+  dialog->setMinimumSize(640, 420);
 
   const bool darkAppearance = qApp->palette().color(QPalette::Window).lightness() < 128;
   const QString window = qApp->palette().color(QPalette::Window).name();
@@ -79,8 +79,8 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
                                                     darkAppearance ? "#3d474e" : "#dce3e8"),
       darkAppearance));
   auto* bannerLayout = new QHBoxLayout(banner);
-  bannerLayout->setContentsMargins(22, 16, 26, 16);
-  bannerLayout->setSpacing(16);
+  bannerLayout->setContentsMargins(10, 8, 10, 8);
+  bannerLayout->setSpacing(8);
   auto* logo = new QLabel(banner);
   logo->setPixmap(QIcon(QtAsset("icons/app.ico")).pixmap(42, 42));
   bannerLayout->addWidget(logo, 0, Qt::AlignVCenter);
@@ -95,7 +95,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
                              .arg(QtAccentFor(darkAppearance).strong));
   auto* heading = new QLabel(title, headingBlock);
   heading->setObjectName("failureReportHeading");
-  heading->setStyleSheet(QString("color:%1; font-size:21px; font-weight:700;").arg(textColor));
+  heading->setStyleSheet(QString("color:%1; font-size:16px; font-weight:700;").arg(textColor));
   headingLayout->addWidget(eyebrow);
   headingLayout->addWidget(heading);
   bannerLayout->addWidget(headingBlock, 1, Qt::AlignVCenter);
@@ -107,29 +107,29 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   text->setFont(ReportFont());
   text->setPlainText(report);
   text->setStyleSheet(QString("QPlainTextEdit { background:%1; color:%2; border:1px solid %3; "
-                              "border-radius:6px; padding:10px; selection-background-color:%4; }")
+                              "border-radius:6px; padding:5px; selection-background-color:%4; }")
                           .arg(base, textColor, edge, QtAccentFor(darkAppearance).tint));
   auto* send = new QPushButton("Send This Report", dialog);
   send->setObjectName("failureReportSend");
-  send->setMinimumHeight(32);
+  send->setMinimumHeight(24);
   send->setAutoDefault(false);
   auto* close = new QPushButton("Close", dialog);
   close->setObjectName("failureReportClose");
-  close->setMinimumHeight(32);
+  close->setMinimumHeight(24);
   close->setMinimumWidth(100);
   close->setDefault(true);
 
   auto* content = new QWidget(dialog);
   auto* layout = new QVBoxLayout(content);
-  layout->setContentsMargins(24, 18, 24, 20);
-  layout->setSpacing(12);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(8);
   auto* explanation = new QFrame(content);
   explanation->setObjectName("failureReportNextSteps");
   explanation->setStyleSheet(QString("QFrame#failureReportNextSteps { background:%1; border:1px solid %2; "
                                      "border-radius:6px; }")
                                  .arg(darkAppearance ? "#252e33" : "#f7f8fa", edge));
   auto* explanationLayout = new QVBoxLayout(explanation);
-  explanationLayout->setContentsMargins(14, 10, 14, 10);
+  explanationLayout->setContentsMargins(8, 6, 8, 6);
   explanationLayout->setSpacing(4);
   auto* nextSteps = new QLabel("What happens next", explanation);
   nextSteps->setObjectName("failureReportNextStepsHeading");
@@ -146,9 +146,9 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   layout->addWidget(explanation);
   layout->addWidget(text, 1);
   auto* row = new QHBoxLayout();
-  row->setSpacing(8);
+  row->setSpacing(6);
   row->addStretch();
-  close->setStyleSheet(QString("QPushButton { background:%1; color:%2; padding:6px 18px; "
+  close->setStyleSheet(QString("QPushButton { background:%1; color:%2; padding:3px 10px; "
                                 "border:1px solid %3; border-radius:4px; }")
                            .arg(buttonSurface, textColor, edge));
   row->addWidget(close);

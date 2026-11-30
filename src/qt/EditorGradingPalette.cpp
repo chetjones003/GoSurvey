@@ -194,7 +194,7 @@ void EditorWindow::ShowGradingTools() {
   dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
   auto* layout = new QVBoxLayout(dialog);
   layout->setAlignment(Qt::AlignTop);
-  layout->setSpacing(8);
+  layout->setSpacing(4);
   auto* intro = new QHBoxLayout;
   auto* introIcon = new QLabel(dialog);
   introIcon->setPixmap(GradingIcon(dialog, PaletteGlyph::Surface).pixmap(QSize(32, 32)));
@@ -569,6 +569,6 @@ void EditorWindow::ShowGradingTools() {
     if (!SelectFeature(*this, line)) { status->setText("Select a feature line to delete."); return; }
     Submit("ERASE"); RefreshFeatureLines(*this, line, 0); status->setText(m_Log.empty() ? "No delete result." : QString::fromUtf8(m_Log.back().c_str()));
   });
-  dialog->resize(520, 620);
+  dialog->resize(420, 600);
   dialog->show(); dialog->raise();
 }
