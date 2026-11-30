@@ -10862,3 +10862,417 @@ TEST_CASE("DXF import orders layouts by tab value and falls back to Model for an
   CHECK(in.drawing.paperLayouts[2].name == "Third");
   CHECK(in.activeSpaceIndex == kModelSpaceIndex);
 }
+
+namespace {
+// The insert of the AutoCAD 2025 probe behind these numbers: 2x, turned 30 degrees, at (50, 20).
+CadBlockDefinition AttributeBlock() {
+  CadBlockDefinition def;
+  def.name = "ATB";
+  def.content.pushLine({0, 0, 0, 16, 0, 0});
+  def.content.userLineAttrs.push_back({});
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Text;
+  t.text = "TXT";
+  t.insX = 1.f;
+  t.insY = 5.f;
+  t.plottedHeightInches = 0.2f;
+  def.content.cadAnnotations = {t};
+  def.content.cadAnnotationAttrs.resize(1);
+  CadBlockAttrDef left;
+  left.tag = "LEFT";
+  left.defaultValue = "DEFL";
+  left.localX = 1.f;
+  left.localY = 1.f;
+  left.height = 0.2f;
+  CadBlockAttrDef mid = left;
+  mid.tag = "MID";
+  mid.localX = 7.14286f;
+  mid.localY = 2.5f;
+  mid.height = 0.1f;
+  CadBlockAttrDef hidden = left;
+  hidden.tag = "HID";
+  hidden.invisible = true;
+  CadBlockAttrDef constant = left;
+  constant.tag = "CON";
+  constant.defaultValue = "CONST";
+  constant.constant = true;
+  def.attrDefs = {left, mid, hidden, constant};
+  return def;
+}
+
+CadBlockRef AttributeRef() {
+  CadBlockRef ref;
+  ref.defName = "ATB";
+  ref.xf.x = 50.0;
+  ref.xf.y = 20.0;
+  ref.xf.sx = ref.xf.sy = ref.xf.sz = 2.f;
+  ref.xf.rotZ = 0.5235987756;
+  CadBlockAttrSet(&ref, "LEFT", "A-17");
+  CadBlockAttrSet(&ref, "MID", "A LONGER VALUE");
+  CadBlockAttrSet(&ref, "HID", "SECRET");
+  // Centred, so its own length sets where it starts: from AutoCAD's ATTRIB.
+  CadBlockAttrPlace(&ref.attributes[1], ref.xf, {49.97436, 25.75870, 0.0}, {0.0, 0.0, 1.0}, 0.5235987756, 2.0, 10.0);
+  return ref;
+}
+
+const CadAnnotation* ShownText(const std::vector<CadAnnotation>& texts, const std::string& text) {
+  for (const CadAnnotation& a : texts)
+    if (a.text == text)
+      return &a;
+  return nullptr;
+}
+
+void CheckShownAttributes(const CadBlockDefinition& def, const CadBlockRef& ref) {
+  std::vector<CadAnnotation> texts;
+  std::vector<EntityAttributes> attrs;
+  CadBlockCollectWorldAnnotations({def}, ref, &texts, {}, &attrs);
+  REQUIRE(texts.size() == attrs.size());
+  CHECK(texts.size() == 4);
+  CHECK(ShownText(texts, "SECRET") == nullptr);
+  CHECK(ShownText(texts, "CONST") != nullptr);
+  const CadAnnotation* txt = ShownText(texts, "TXT");
+  const CadAnnotation* left = ShownText(texts, "A-17");
+  const CadAnnotation* mid = ShownText(texts, "A LONGER VALUE");
+  REQUIRE(txt != nullptr);
+  REQUIRE(left != nullptr);
+  REQUIRE(mid != nullptr);
+  CHECK(txt->plottedHeightInches == Catch::Approx(0.4f).margin(1e-4));
+  CHECK(left->insX == Catch::Approx(50.73205f).margin(1e-3));
+  CHECK(left->insY == Catch::Approx(22.73205f).margin(1e-3));
+  CHECK(left->plottedHeightInches == Catch::Approx(0.4f).margin(1e-4));
+  CHECK(left->rotationRad == Catch::Approx(0.5236f).margin(1e-4));
+  CHECK(mid->insX == Catch::Approx(49.97436f).margin(1e-3));
+  CHECK(mid->insY == Catch::Approx(25.75870f).margin(1e-3));
+  CHECK(mid->plottedHeightInches == Catch::Approx(0.2f).margin(1e-4));
+}
+}  // namespace
+
+TEST_CASE("An insert shows its text and its own attribute values, where AutoCAD 2025 has them (issue #1732)", "[block][issue1732]") {
+  CheckShownAttributes(AttributeBlock(), AttributeRef());
+  // An attribute the insert does not carry is not shown, and neither is one left empty.
+  CadBlockRef bare = AttributeRef();
+  bare.attributes = {};
+  CadBlockAttrSet(&bare, "LEFT", "");
+  std::vector<CadAnnotation> texts;
+  std::vector<EntityAttributes> attrs;
+  CadBlockCollectWorldAnnotations({AttributeBlock()}, bare, &texts, {}, &attrs);
+  CHECK(texts.size() == 2);  // the TEXT and the constant
+  // An attribute has its own layer, colour and font, and one insert's copy its own again, hidden or not.
+  CadBlockDefinition own = AttributeBlock();
+  own.attrDefs[0].attrs.layer = "ELEV";
+  own.attrDefs[0].attrs.color = "Green";
+  own.attrDefs[0].fontFamily = "Arial";
+  CadBlockRef styled = AttributeRef();
+  styled.attributes[1].ownLook = true;
+  styled.attributes[1].attrs.layer = "OWN";
+  styled.attributes[1].attrs.color = "ByBlock";
+  EntityAttributes blue;
+  blue.color = "Blue";
+  texts.clear();
+  attrs.clear();
+  CadBlockCollectWorldAnnotations({own}, styled, &texts, blue, &attrs);
+  REQUIRE(texts.size() == 4);
+  for (std::size_t i = 0; i < texts.size(); ++i) {
+    if (texts[i].text == "A-17") {
+      CHECK(attrs[i].layer == "ELEV");
+      CHECK(attrs[i].color == "Green");
+      CHECK(texts[i].fontFamily == "Arial");
+    } else if (texts[i].text == "A LONGER VALUE") {
+      CHECK(attrs[i].layer == "OWN");
+      CHECK(attrs[i].color == "Blue");
+    }
+  }
+  styled.attributes[1].invisible = true;
+  texts.clear();
+  attrs.clear();
+  CadBlockCollectWorldAnnotations({own}, styled, &texts, blue, &attrs);
+  CHECK(ShownText(texts, "A LONGER VALUE") == nullptr);
+  styled.attributes[1].placed = false;  // hidden whether or not its place was read
+  texts.clear();
+  attrs.clear();
+  CadBlockCollectWorldAnnotations({own}, styled, &texts, blue, &attrs);
+  CHECK(ShownText(texts, "A LONGER VALUE") == nullptr);
+  // A nested block's text shows through the block that holds it.
+  CadBlockDefinition host;
+  host.name = "HOST";
+  CadBlockNested nested;
+  nested.defName = "ATB";
+  nested.xf.x = 100.0;
+  host.content.nested = {nested};
+  CadBlockRef hostRef;
+  hostRef.defName = "HOST";
+  EntityAttributes insert;
+  insert.layer = "L";
+  insert.color = "Red";
+  texts.clear();
+  attrs.clear();
+  CadBlockCollectWorldAnnotations({host, AttributeBlock()}, hostRef, &texts, insert, &attrs);
+  REQUIRE(texts.size() == 2);
+  REQUIRE(ShownText(texts, "TXT") != nullptr);
+  CHECK(ShownText(texts, "TXT")->insX == Catch::Approx(101.f));
+  CHECK(attrs[0].layer == "L");
+  CHECK(attrs[0].color == "Red");
+  CHECK(CadBlocksWithText({host, AttributeBlock()}) == std::vector<bool>{true, true});
+  CHECK(CadBlocksWithText({host}) == std::vector<bool>{false});
+}
+
+TEST_CASE("A mirrored insert mirrors its text, as AutoCAD 2025 does its ATTRIBs (issue #1732)", "[block][issue1732]") {
+  CadBlockRef ref;
+  ref.defName = "ATB";
+  ref.xf.x = 90.0;
+  ref.xf.y = 20.0;
+  ref.xf.sx = -1.f;
+  CadBlockAttrSet(&ref, "LEFT", "A-17");
+  std::vector<CadAnnotation> texts;
+  std::vector<EntityAttributes> attrs;
+  CadBlockCollectWorldAnnotations({AttributeBlock()}, ref, &texts, {}, &attrs);
+  const CadAnnotation* left = ShownText(texts, "A-17");
+  REQUIRE(left != nullptr);
+  CHECK(left->nz == Catch::Approx(-1.f).margin(1e-6));
+  CHECK(left->insX == Catch::Approx(-89.f).margin(1e-4));
+  CHECK(left->insY == Catch::Approx(21.f).margin(1e-4));
+  CHECK(left->rotationRad == Catch::Approx(0.f).margin(1e-5));
+  // EXPLODE still leaves it readable.
+  texts.clear();
+  CadBlockCollectWorldAnnotations({AttributeBlock()}, ref, &texts);
+  for (const CadAnnotation& a : texts)
+    CHECK_FALSE(CadAnnotationTilted(a));
+  // The file's own place for it reads back to where the definition has it.
+  CadBlockAttrValue value;
+  CadBlockAttrPlace(&value, ref.xf, {-89.0, 21.0, 0.0}, {0.0, 0.0, -1.0}, 0.0, 2.0, 10.0);
+  CHECK(value.placed);
+  CHECK(value.localX == Catch::Approx(1.f).margin(1e-5));
+  CHECK(value.localY == Catch::Approx(1.f).margin(1e-5));
+  CHECK(value.rotationRad == Catch::Approx(0.f).margin(1e-5));
+  CHECK(value.height == Catch::Approx(0.2f).margin(1e-5));
+}
+
+TEST_CASE("Text and attributes on uneven and mirrored inserts stand as AutoCAD 2025 has them (issue #1732)", "[dwg][block][issue1732]") {
+  // AutoCAD 2025: inserted 2 by 1 at 20 degrees, texts at 0, 30 and 90 degrees in the block; and one mirrored by
+  // MIRROR with MIRRTEXT 0, which leaves its attributes readable.
+  CadBlockDefinition def;
+  def.name = "NUB";
+  def.content.pushLine({0, 0, 0, 16, 0, 0});
+  def.content.userLineAttrs.push_back({});
+  struct Row { const char* tag; float x, y, deg; double ax, ay, height, rot; };
+  const Row texts[] = {{"TXT", 1, 5, 0, 50.16928, 25.38250, 2.0, 0.34907},
+                       {"VERT", 1, 8, 90, 49.14322, 28.20158, 4.0, 1.91986},
+                       {"SLANT", 1, 11, 30, 48.11716, 31.02066, 2.21880, 0.63010}};
+  const Row attribs[] = {{"LEFT", 1, 1, 0, 51.53737, 21.62373, 2.0, 0.34907},
+                         {"SL", 4, 1, 30, 57.17552, 23.67585, 2.21880, 0.63010},
+                         {"VE", 8, 1, 90, 64.69306, 26.41201, 4.0, 1.91986}};
+  const Row mirrored[] = {{"LEFT", 1, 1, 0, 132.33333, 21.0, 2.0, 0.0},
+                          {"SL", 4, 1, 30, 131.62863, 23.52381, 2.0, 5.75959},
+                          {"VE", 8, 1, 90, 134.0, 21.0, 2.0, 1.57080}};
+  for (const Row& r : texts) {
+    CadAnnotation t;
+    t.kind = CadAnnotation::Kind::Text;
+    t.text = r.tag;
+    t.insX = r.x;
+    t.insY = r.y;
+    t.rotationRad = r.deg * 0.01745329252f;
+    t.plottedHeightInches = 0.2f;
+    def.content.cadAnnotations.push_back(t);
+    def.content.cadAnnotationAttrs.emplace_back();
+  }
+  for (const Row& r : attribs) {
+    CadBlockAttrDef d;
+    d.tag = r.tag;
+    d.localX = r.x;
+    d.localY = r.y;
+    d.rotationRad = r.deg * 0.01745329252f;
+    d.height = 0.2f;
+    def.attrDefs.push_back(d);
+  }
+  CadBlockRef uneven;
+  uneven.defName = "NUB";
+  uneven.xf.x = 50.0;
+  uneven.xf.y = 20.0;
+  uneven.xf.sx = 2.f;
+  uneven.xf.rotZ = 0.3490658504;
+  CadBlockRef mirror;
+  mirror.defName = "NUB";
+  mirror.xf.x = 140.0;
+  mirror.xf.y = 20.0;
+  mirror.xf.sx = -1.f;
+  for (const Row& r : attribs)
+    CadBlockAttrSet(&uneven, r.tag, r.tag);
+  for (const Row& r : mirrored)
+    CadBlockAttrSet(&mirror, r.tag, r.tag);
+  const auto check = [](const CadBlockDefinition& d, const CadBlockRef& ref, const Row& r) {
+    INFO(r.tag);
+    std::vector<CadAnnotation> shown;
+    std::vector<EntityAttributes> attrs;
+    CadBlockCollectWorldAnnotations({d}, ref, &shown, {}, &attrs);
+    const CadAnnotation* a = ShownText(shown, r.tag);
+    REQUIRE(a != nullptr);
+    CHECK_FALSE(CadAnnotationTilted(*a));
+    CHECK(a->insX == Catch::Approx(r.ax).margin(1e-3));
+    CHECK(a->insY == Catch::Approx(r.ay).margin(1e-3));
+    CHECK(a->plottedHeightInches * 10.f == Catch::Approx(r.height).margin(1e-3));
+    CHECK(std::cos(a->rotationRad - r.rot) == Catch::Approx(1.0).margin(1e-6));
+  };
+  for (const Row& r : texts)
+    check(def, uneven, r);
+  for (const Row& r : attribs)  // from the definition
+    check(def, uneven, r);
+  for (std::size_t i = 0; i < 3; ++i) {  // and each placed where its file has it
+    const Row &a = attribs[i], &m = mirrored[i];
+    CadBlockAttrPlace(&uneven.attributes[i], uneven.xf, {a.ax, a.ay, 0.0}, {0.0, 0.0, 1.0}, a.rot, a.height, 10.0);
+    CadBlockAttrPlace(&mirror.attributes[i], mirror.xf, {m.ax, m.ay, 0.0}, {0.0, 0.0, 1.0}, m.rot, m.height, 10.0);
+    CHECK(mirror.attributes[i].nz == -1.f);
+    check(def, uneven, a);
+    check(def, mirror, m);
+  }
+  // Through DWG and back.
+  ScratchDir dir("unevenblk");
+  const std::string path = (dir.path / "u.dwg").string();
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 10.f;
+  st.drawing.blockDefs = {def};
+  st.drawing.cadBlockRefs = {uneven, mirror};
+  st.drawing.cadBlockRefAttrs.resize(2);
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, path.c_str(), log));
+  AppCommandState in;
+  in.drawing.modelUnitsPerPlottedInch = 10.f;
+  REQUIRE(ImportDwgFile(in, path.c_str(), log));
+  REQUIRE(in.drawing.cadBlockRefs.size() == 2);
+  const int di = CadBlockFindDef(in.drawing.blockDefs, "NUB");
+  REQUIRE(di >= 0);
+  for (std::size_t k = 0; k < 2; ++k) {
+    CadBlockRef ref = in.drawing.cadBlockRefs[k];
+    ref.xf.x += in.drawing.worldDocumentOriginX;
+    ref.xf.y += in.drawing.worldDocumentOriginY;
+    for (const Row& r : k == 0 ? attribs : mirrored)
+      check(in.drawing.blockDefs[static_cast<std::size_t>(di)], ref, r);
+  }
+  // An attribute standing upright on a flat insert keeps its plane.
+  CadBlockAttrValue upright;
+  upright.tag = "LEFT";
+  upright.value = "UP";
+  CadBlockRef flat;
+  flat.defName = "NUB";
+  CadBlockAttrPlace(&upright, flat.xf, {3.0, 4.0, 5.0}, {0.0, 1.0, 0.0}, 0.0, 2.0, 10.0);
+  flat.attributes = {upright};
+  std::vector<CadAnnotation> shown;
+  std::vector<EntityAttributes> attrs;
+  CadBlockCollectWorldAnnotations({def}, flat, &shown, {}, &attrs);
+  const CadAnnotation* up = ShownText(shown, "UP");
+  REQUIRE(up != nullptr);
+  CHECK(up->ny == Catch::Approx(1.f).margin(1e-5));
+  CHECK(up->insX == Catch::Approx(3.f).margin(1e-4));
+  CHECK(up->insY == Catch::Approx(4.f).margin(1e-4));
+  CHECK(up->insZ == Catch::Approx(5.f).margin(1e-4));
+  CHECK(up->plottedHeightInches == Catch::Approx(0.2f).margin(1e-5));
+}
+
+TEST_CASE("Block text and attributes round-trip through DWG at their size and place (issue #1732)", "[dwg][block][issue1732]") {
+  ScratchDir dir("attrblk");
+  const std::string path = (dir.path / "a.dwg").string();
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 10.f;
+  st.drawing.blockDefs.push_back(AttributeBlock());
+  st.drawing.cadBlockRefs.push_back(AttributeRef());
+  st.drawing.cadBlockRefs[0].attributes[1].ownLook = true;
+  st.drawing.cadBlockRefs[0].attributes[1].attrs.color = "Green";
+  st.drawing.cadBlockRefAttrs.resize(1);
+  // The same insert again, its own copy of a visible attribute hidden.
+  st.drawing.cadBlockRefs.push_back(st.drawing.cadBlockRefs[0]);
+  st.drawing.cadBlockRefs[1].attributes[1].invisible = true;
+  st.drawing.cadBlockRefAttrs.resize(2);
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, path.c_str(), log));
+  AppCommandState in;
+  in.drawing.modelUnitsPerPlottedInch = 10.f;
+  REQUIRE(ImportDwgFile(in, path.c_str(), log));
+  REQUIRE(in.drawing.cadBlockRefs.size() == 2);
+  REQUIRE(in.drawing.cadBlockRefs[0].attributes.size() == 3);
+  CHECK(in.drawing.cadBlockRefs[0].attributes[1].attrs.color == "Green");
+  CHECK_FALSE(in.drawing.cadBlockRefs[0].attributes[1].invisible);
+  CHECK(in.drawing.cadBlockRefs[1].attributes[1].invisible);
+  const int di = CadBlockFindDef(in.drawing.blockDefs, "ATB");
+  REQUIRE(di >= 0);
+  const CadBlockDefinition& def = in.drawing.blockDefs[static_cast<std::size_t>(di)];
+  REQUIRE(def.attrDefs.size() == 4);
+  CHECK(def.attrDefs[2].invisible);
+  CHECK(def.attrDefs[3].constant);
+  CadBlockRef ref = in.drawing.cadBlockRefs[0];
+  ref.xf.x += in.drawing.worldDocumentOriginX;
+  ref.xf.y += in.drawing.worldDocumentOriginY;
+  CheckShownAttributes(def, ref);
+}
+
+TEST_CASE("A DXF insert's ATTRIBs are read, in model space and on a sheet, and block text keeps its height (issue #1732)",
+          "[dxf][block][issue1732]") {
+  ScratchDir dir("attrdxf");
+  const std::string path = (dir.path / "a.dxf").string();
+  const std::string insert = "  0\nINSERT\n  8\n0\n 66\n1\n  2\nATB\n 10\n50.0\n 20\n20.0\n 41\n2.0\n 42\n2.0\n 43\n2.0\n 50\n30.0\n";
+  const std::string attrib = "  0\nATTRIB\n  8\n0\n 10\n49.97436\n 20\n25.75870\n 40\n2.0\n  1\nA LONGER VALUE\n  2\nMID\n 70\n0\n 50\n30.0\n"
+                             "101\nEmbedded Object\n 10\n0.0\n 40\n9.0\n  1\nEMBEDDED\n 70\n1\n"
+                             "  0\nATTRIB\n  8\nELEV\n 10\n50.0\n 20\n20.0\n 40\n2.0\n  1\n45%%d\n  2\nANGLE\n 70\n1\n"
+                             "  0\nSEQEND\n  8\n0\n";
+  const std::string line = "  0\nLINE\n  8\n0\n 10\n0.0\n 20\n0.0\n 11\n1.0\n 21\n0.0\n";
+  std::string sheet = insert + attrib;
+  for (std::size_t at = 0; (at = sheet.find("  8\n0\n", at)) != std::string::npos; at += 12)
+    sheet.insert(at, " 67\n1\n");
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << "  0\nSECTION\n  2\nBLOCKS\n  0\nBLOCK\n  8\n0\n  2\nATB\n 70\n2\n 10\n3.0\n 20\n0.0\n"  // the base point
+        << line << "  0\nTEXT\n  8\n0\n 10\n4.0\n 20\n5.0\n 40\n2.0\n  1\nTXT\n"
+        << "  0\nATTDEF\n  8\n0\n 10\n10.14286\n 20\n2.5\n 40\n1.0\n  1\nAB\n  3\np\n  2\nMID\n 70\n0\n"
+        << "101\nEmbedded Object\n 70\n1\n"
+        << "  0\nATTDEF\n  8\nELEV\n 10\n4.0\n 20\n7.0\n 40\n1.0\n  1\nH\n  3\np\n  2\nHID\n 70\n1\n"
+        << "  0\nENDBLK\n  8\n0\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n" << insert << attrib << line << sheet
+        << "  0\nENDSEC\n  0\nEOF\n";
+  }
+  AppCommandState in;
+  in.drawing.modelUnitsPerPlottedInch = 10.f;
+  std::vector<std::string> log;
+  REQUIRE(ImportDxfFile(in, path.c_str(), log));
+  const int di = CadBlockFindDef(in.drawing.blockDefs, "ATB");
+  REQUIRE(di >= 0);
+  const CadBlockDefinition& def = in.drawing.blockDefs[static_cast<std::size_t>(di)];
+  REQUIRE(def.attrDefs.size() == 2);
+  CHECK_FALSE(def.attrDefs[0].invisible);
+  CHECK(def.attrDefs[1].invisible);
+  CHECK(def.attrDefs[1].attrs.layer == "ELEV");
+  CHECK(def.attrDefs[0].localX == Catch::Approx(7.14286f));
+  CHECK(def.content.line(0).x0 == Catch::Approx(-3.0));
+  REQUIRE(in.drawing.cadBlockRefs.size() == 1);
+  REQUIRE(in.drawing.paperLayouts.size() == 1);
+  REQUIRE(in.drawing.paperLayouts[0].paperBlockRefs.size() == 1);
+  for (CadBlockRef ref : {in.drawing.cadBlockRefs[0], in.drawing.paperLayouts[0].paperBlockRefs[0]}) {
+    REQUIRE(ref.attributes.size() == 2);
+    CHECK(ref.attributes[0].value == "A LONGER VALUE");
+    CHECK_FALSE(ref.attributes[0].invisible);
+    CHECK(ref.attributes[1].value == "45\xC2\xB0");
+    CHECK(ref.attributes[1].invisible);
+    CHECK(ref.attributes[1].attrs.layer == "ELEV");
+    ref.xf.x = 50.0;
+    ref.xf.y = 20.0;
+    std::vector<CadAnnotation> texts;
+    std::vector<EntityAttributes> attrs;
+    CadBlockCollectWorldAnnotations({def}, ref, &texts, {}, &attrs);
+    REQUIRE(texts.size() == 2);
+    const CadAnnotation* txt = ShownText(texts, "TXT");
+    const CadAnnotation* mid = ShownText(texts, "A LONGER VALUE");
+    REQUIRE(txt != nullptr);
+    REQUIRE(mid != nullptr);
+    CHECK(txt->insX == Catch::Approx(50.0 + 2.0 * (std::cos(0.5235988) - 5.0 * std::sin(0.5235988))).margin(1e-3));
+    CHECK(txt->plottedHeightInches == Catch::Approx(0.4f).margin(1e-4));
+    CHECK(mid->plottedHeightInches == Catch::Approx(0.2f).margin(1e-4));
+    CHECK(mid->insX == Catch::Approx(49.97436f).margin(1e-2));
+    CHECK(mid->insY == Catch::Approx(25.75870f).margin(1e-2));
+  }
+  // Written back, the block's text keeps its height in drawing units.
+  const std::string again = (dir.path / "b.dxf").string();
+  REQUIRE(ExportDxfFile(in, again.c_str(), log));
+  AppCommandState back;
+  back.drawing.modelUnitsPerPlottedInch = 10.f;
+  REQUIRE(ImportDxfFile(back, again.c_str(), log));
+  const int bi = CadBlockFindDef(back.drawing.blockDefs, "ATB");
+  REQUIRE(bi >= 0);
+  REQUIRE(back.drawing.blockDefs[static_cast<std::size_t>(bi)].content.cadAnnotations.size() == 1);
+  CHECK(back.drawing.blockDefs[static_cast<std::size_t>(bi)].content.cadAnnotations[0].plottedHeightInches == Catch::Approx(0.2f).margin(1e-4));
+}

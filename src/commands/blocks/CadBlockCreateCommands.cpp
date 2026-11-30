@@ -171,6 +171,7 @@ bool CadBlocksWriteBlockToFile(AppCommandState& st, std::string_view name, const
     return false;
   }
   AppCommandState tmp;
+  tmp.drawing.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;  // its text heights are at this scale
   tmp.drawing.blockDefs.push_back(st.drawing.blockDefs[static_cast<size_t>(di)]);
   if (!ExportDwgFile(tmp, pathUtf8, log)) {
     log.push_back("WBLOCK — could not write " + std::string(pathUtf8) + ".");

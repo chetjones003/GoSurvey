@@ -192,3 +192,63 @@ TEST_CASE("An out-of-range pipeRunIndices entry is dropped rather than trusted",
 
   std::filesystem::remove(path);
 }
+
+TEST_CASE("Attribute modes and an insert's own attribute places survive save and load (issue #1732)", "[payload][block][issue1732]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "B";
+  CadBlockAttrDef hidden;
+  hidden.tag = "H";
+  hidden.invisible = true;
+  CadBlockAttrDef constant;
+  constant.tag = "C";
+  constant.constant = true;
+  def.attrDefs = {hidden, constant, CadBlockAttrDef{}};
+  st.drawing.blockDefs = {def};
+  CadBlockRef ref;
+  ref.defName = "B";
+  CadBlockAttrSet(&ref, "PLAIN", "p");
+  CadBlockAttrSet(&ref, "PLACED", "v");
+  CadBlockAttrValue& v = ref.attributes[1];
+  v.placed = true;
+  v.localX = 1.f;
+  v.localY = 2.f;
+  v.localZ = 3.f;
+  v.height = 0.25f;
+  v.rotationRad = 0.5f;
+  v.nz = -1.f;
+  ref.attributes[0].ownLook = true;  // its look without a place
+  ref.attributes[0].invisible = true;
+  ref.attributes[0].attrs.layer = "L";
+  st.drawing.cadBlockRefs = {ref};
+  st.drawing.cadBlockRefAttrs.resize(1);
+  const std::filesystem::path path = UniqueGsPath("attributes");
+  std::vector<std::string> log;
+  REQUIRE(SaveGoSurveyDocumentJsonForTest(st, path, log));
+  AppCommandState in;
+  REQUIRE(LoadGoSurveyDocumentJsonForTest(in, path, log));
+  const int di = CadBlockFindDef(in.drawing.blockDefs, "B");
+  REQUIRE(di >= 0);
+  const auto& defs = in.drawing.blockDefs[static_cast<std::size_t>(di)].attrDefs;
+  REQUIRE(defs.size() == 3);
+  CHECK(defs[0].invisible);
+  CHECK_FALSE(defs[0].constant);
+  CHECK(defs[1].constant);
+  CHECK_FALSE(defs[2].invisible);
+  REQUIRE(in.drawing.cadBlockRefs.size() == 1);
+  const auto& values = in.drawing.cadBlockRefs[0].attributes;
+  REQUIRE(values.size() == 2);
+  CHECK_FALSE(values[0].placed);
+  CHECK(values[1].placed);
+  CHECK(values[1].localX == 1.f);
+  CHECK(values[1].localY == 2.f);
+  CHECK(values[1].localZ == 3.f);
+  CHECK(values[1].height == 0.25f);
+  CHECK(values[1].rotationRad == 0.5f);
+  CHECK(values[1].nz == -1.f);
+  CHECK_FALSE(values[1].ownLook);
+  CHECK(values[0].ownLook);
+  CHECK(values[0].invisible);
+  CHECK(values[0].attrs.layer == "L");
+  std::filesystem::remove(path);
+}

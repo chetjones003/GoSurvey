@@ -702,6 +702,13 @@ json CadBlockDefToJson(const CadBlockDefinition& d) {
     aj["localZ"] = a.localZ;
     aj["height"] = a.height;
     aj["rotationRad"] = a.rotationRad;
+    if (a.invisible)
+      aj["invisible"] = true;
+    if (a.constant)
+      aj["constant"] = true;
+    EntityAttributesToJson(a.attrs, aj["attrs"]);
+    if (!a.fontFamily.empty())
+      aj["font"] = a.fontFamily;
     ads.push_back(std::move(aj));
   }
   o["attrDefs"] = std::move(ads);
@@ -797,6 +804,11 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       a.localZ = aj.value("localZ", 0.f);
       a.height = aj.value("height", 0.125f);
       a.rotationRad = aj.value("rotationRad", 0.f);
+      a.invisible = aj.value("invisible", false);
+      a.constant = aj.value("constant", false);
+      if (aj.contains("attrs"))
+        a.attrs = EntityAttributesFromJson(aj["attrs"]);
+      a.fontFamily = aj.value("font", "");
       d.attrDefs.push_back(std::move(a));
     }
   }
@@ -877,6 +889,16 @@ json CadBlockRefToJson(const CadBlockRef& r) {
     json e;
     e["tag"] = v.tag;
     e["value"] = v.value;
+    if (v.placed)
+      e["at"] = {v.localX, v.localY, v.localZ, v.height, v.rotationRad, v.nx, v.ny, v.nz};
+    if (v.ownLook) {
+      e["ownLook"] = true;
+      if (v.invisible)
+        e["invisible"] = true;
+      EntityAttributesToJson(v.attrs, e["attrs"]);
+      if (!v.fontFamily.empty())
+        e["font"] = v.fontFamily;
+    }
     av.push_back(std::move(e));
   }
   o["attributes"] = std::move(av);
@@ -902,8 +924,30 @@ CadBlockRef CadBlockRefFromJson(const json& o) {
   if (o.contains("annotativeVisibleScaleNames") && o["annotativeVisibleScaleNames"].is_array())
     r.annotativeVisibleScaleNames = o["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
   if (o.contains("attributes") && o["attributes"].is_array()) {
-    for (const auto& e : o["attributes"])
-      r.attributes.push_back(CadBlockAttrValue{e.value("tag", ""), e.value("value", "")});
+    for (const auto& e : o["attributes"]) {
+      CadBlockAttrValue v;
+      v.tag = e.value("tag", "");
+      v.value = e.value("value", "");
+      if (e.contains("at") && e["at"].is_array() && e["at"].size() == 8) {
+        v.placed = true;
+        v.localX = e["at"][0].get<float>();
+        v.localY = e["at"][1].get<float>();
+        v.localZ = e["at"][2].get<float>();
+        v.height = e["at"][3].get<float>();
+        v.rotationRad = e["at"][4].get<float>();
+        v.nx = e["at"][5].get<float>();
+        v.ny = e["at"][6].get<float>();
+        v.nz = e["at"][7].get<float>();
+      }
+      v.ownLook = e.value("ownLook", false);
+      if (v.ownLook) {
+        v.invisible = e.value("invisible", false);
+        if (e.contains("attrs"))
+          v.attrs = EntityAttributesFromJson(e["attrs"]);
+        v.fontFamily = e.value("font", "");
+      }
+      r.attributes.push_back(std::move(v));
+    }
   }
   if (o.contains("paramState") && o["paramState"].is_array()) {
     for (const auto& e : o["paramState"]) {

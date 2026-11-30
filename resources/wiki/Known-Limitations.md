@@ -58,8 +58,11 @@ available (issue #1019). `POINT` is a CAD marker, not a survey point — use `CR
 
 ### Blocks
 
-`BLOCK` · `INSERT` · `WBLOCK` · `ATTDEF` · block attributes · dynamic blocks · block libraries.
-**There is no block support at all.** DWG export writes geometry exploded for this reason.
+- A block's dimensions, tables, multileaders and hatches are not drawn until it is exploded.
+- DXF export does not write attributes.
+- A drawing saved by an older version can hold an attribute height read from a DWG in drawing units; it now
+  shows too large by the drawing scale. Import the block again to correct it.
+- A block's text is picked by its linework or insertion point, not by the text itself.
 
 ### Inquiry
 

@@ -1279,20 +1279,43 @@ void EditorViewport::paintGL() {
       if (polyline.size() > 1)
         painter.drawPolyline(polyline);
     }
+    // Block inserts on the sheet (issue #1732); their texts are drawn with the sheet's own.
+    const auto sheetLayerShown = [&](const std::string& name) {
+      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
+      return layer == nullptr || (layer->on && !layer->frozen);
+    };
+    const auto sheetLayerFrozen = [&](const std::string& name) {  // a frozen insert hides its whole block
+      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
+      return layer != nullptr && layer->frozen;
+    };
+    const auto blockHighlighted = [&](int index) {
+      return isTrimHighlighted(PaperEntityRef::Type::Block, index);
+    };
+    for (std::size_t bi = 0; bi < layout.paperBlockRefs.size(); ++bi) {
+      const bool highlighted = blockHighlighted(static_cast<int>(bi));
+      painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
+      const EntityAttributes insert = bi < layout.paperBlockRefAttrs.size() ? layout.paperBlockRefAttrs[bi] : EntityAttributes{};
+      if (sheetLayerFrozen(insert.layer)) continue;
+      std::vector<CadBlockWorldSeg> segments;
+      CadBlockCollectWorldLines(m_State.drawing.blockDefs, layout.paperBlockRefs[bi], insert, &segments);
+      for (const CadBlockWorldSeg& s : segments)
+        if (sheetLayerShown(s.attr.layer)) painter.drawLine(project(s.x0, s.y0), project(s.x1, s.y1));
+    }
     const float pxPerInch = static_cast<float>(std::hypot(p1.x() - p0.x(), p1.y() - p0.y()) /
         std::max(std::hypot(layout.sheetWidthIn(), layout.sheetHeightIn()), 1.e-6f));
     // Sheet text as it plots (PdfPlot): its height is its cap height, 0.7 of the font's em.
     auto sheetFont = [&](const std::string& family, float heightIn) {
-      QFont font(QString::fromUtf8(family.c_str()));
+      QFont font(family.empty() ? QStringLiteral("Arial") : QString::fromUtf8(family.c_str()));
       font.setPixelSize(std::clamp(qRound(heightIn * pxPerInch / 0.7f), 1, 230));
       return font;
     };
     // An MTEXT frame's lines, aligned in it by its attachment, along its own axes.
-    auto drawSheetMtext = [&](const CadAnnotation& a) {
+    auto drawSheetMtext = [&](const CadAnnotation& a, bool behind = false) {
       painter.save();
       painter.setFont(sheetFont(a.fontFamily, a.plottedHeightInches));
       painter.translate(project(std::min(a.boxMinX, a.boxMaxX), std::max(a.boxMinY, a.boxMaxY)));
       painter.rotate(-a.rotationRad * 180.0 / 3.14159265358979323846);
+      if (behind) painter.scale(1, -1);
       const QStringList lines = QString::fromUtf8(MtextRichFlattenToPlain(a.text).c_str()).split('\n');
       const QFontMetricsF metrics(painter.font());
       const double height = a.plottedHeightInches * pxPerInch, pitch = 1.4 * height;
@@ -1369,7 +1392,16 @@ void EditorViewport::paintGL() {
       painter.setPen(QColor("#20252a"));
       drawSheetMtext(label);
     }
-    for (const auto& annotation : layout.paperTexts) {
+    const std::vector<CadBlockShownText> sheetBlockTexts =
+        CadBlockSheetTexts(m_State.drawing.blockDefs, layout, m_State.drawing.modelUnitsPerPlottedInch);
+    for (std::size_t ti = 0; ti < layout.paperTexts.size() + sheetBlockTexts.size(); ++ti) {
+      const CadBlockShownText* blockText = ti < layout.paperTexts.size() ? nullptr : &sheetBlockTexts[ti - layout.paperTexts.size()];
+      if (blockText && (!sheetLayerShown(blockText->attr.layer) || sheetLayerFrozen(blockText->insertLayer))) continue;
+      CadAnnotation annotation = blockText ? blockText->text : layout.paperTexts[ti];
+      if (blockText) {  // its text style's font, as in the model view
+        if (const auto* style = TextStyles::Find(m_State.drawing.textStyles, annotation.styleName)) annotation.fontFamily = style->fontFamily;
+      }
+      const QColor ink(blockText && blockHighlighted(blockText->ref) ? "#00a8ff" : "#20252a");
       const QPointF origin = project(annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMinX : annotation.insX,
                                       annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMaxY : annotation.insY);
       const float fontPx = std::clamp(annotation.plottedHeightInches * pxPerInch, 1.f, 160.f);
@@ -1396,15 +1428,16 @@ void EditorViewport::paintGL() {
                            QString::fromUtf8(annotation.tableCells[static_cast<std::size_t>(i)].c_str()));
         }
       } else if (annotation.kind == CadAnnotation::Kind::Mtext) {
-        painter.setPen(QColor("#20252a"));
-        drawSheetMtext(annotation);
+        painter.setPen(ink);
+        drawSheetMtext(annotation, blockText && blockText->behind);
       } else if (annotation.kind == CadAnnotation::Kind::Text) {
         // Its insertion is its top-left, as it plots: the baseline is one text height down its own Y axis.
-        painter.setPen(QColor("#20252a"));
+        painter.setPen(ink);
         painter.setFont(sheetFont(annotation.fontFamily, annotation.plottedHeightInches));
         painter.save();
         painter.translate(origin);
         painter.rotate(-annotation.rotationRad * 180.0 / 3.14159265358979323846);
+        if (blockText && blockText->behind) painter.scale(1, -1);
         painter.drawText(QPointF(0, annotation.plottedHeightInches * pxPerInch), QString::fromUtf8(annotation.text.c_str()));
         painter.restore();
       }

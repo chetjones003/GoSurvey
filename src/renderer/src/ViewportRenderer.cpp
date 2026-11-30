@@ -2901,6 +2901,10 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
               ia = (*extended->blockRefAttrs)[bi];
             if (CadEntityIdHidden(hiddenIds, ia.id))
               continue;
+            // An insert on a frozen layer hides its whole block (issue #1732), whatever its content's layers.
+            const CadLayerRow* insertLayer = LookupLayerRowCi(drawingLayers, ia.layer.empty() ? std::string("0") : ia.layer);
+            if (insertLayer != nullptr && insertLayer->frozen)
+              continue;
             const CadBlockRef& srcRef = (*extended->blockRefs)[bi];
             if (!CadAnnotativeVisibleAtActiveScale(
                     srcRef.annotative, srcRef.annotativeVisibleScaleNames, extended->annotationScales,

@@ -125,6 +125,9 @@ The layout's **Page Setup Manager** holds four placement options that the PDF pl
 | **Center the plot** | Centres the sheet content on the sheet. The offsets are ignored while this is on |
 | **Plot offset X / Y** | Moves the sheet content by that many inches from the sheet's lower-left corner |
 
+Block inserts plot with their text and attribute values, on the sheet and through viewports. Invisible
+attributes do not plot, and a block inserted on a frozen layer does not plot at all.
+
 Fit and centre measure the content on the sheet: viewport frames, lines, circles, arcs, ellipses, fills, block references, polylines (including their
 bulges), splines, points, multileaders and text. Lineweights keep the width the layer or entity asks for.
 

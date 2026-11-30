@@ -1076,6 +1076,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       dwgPath = dir / (def.name + ".dwg");
     }
     AppCommandState tmp;
+    tmp.drawing.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;  // its text heights are at this scale
     tmp.drawing.blockDefs.push_back(def);
     if (!ExportDwgFile(tmp, dwgPath.u8string().c_str(), log)) {
       log.push_back("LIBEXPORT — could not write " + dwgPath.u8string() + ".");
