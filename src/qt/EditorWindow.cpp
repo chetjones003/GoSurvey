@@ -512,7 +512,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     card->setObjectName(name);
     card->setAccessibleName(titleText);
     card->setCursor(Qt::PointingHandCursor);
-    card->setMinimumHeight(72);
+    card->setMinimumHeight(48);
     card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     card->setStyleSheet(QString(
         "QPushButton#%1 { text-align:left; background:%2; border:1px solid %3; border-left:3px solid %4; border-radius:8px; padding:0; }"
@@ -520,23 +520,23 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
         "QPushButton#%1:pressed { background:%7; }")
         .arg(name, cardColor, edgeColor, accent,
              "palette(midlight)", accent, "palette(mid)"));
-    auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(10, 6, 10, 6);
-    cardLayout->setSpacing(3);
-    auto* top = new QHBoxLayout();
+    auto* top = new QHBoxLayout(card);
+    top->setContentsMargins(8, 4, 8, 4);
+    top->setSpacing(8);
     auto* icon = new QLabel(card);
     icon->setObjectName(name + "Icon");
     icon->setProperty("cadIcon", iconName);
-    icon->setProperty("cadIconSize", QSize(34, 34));
-    icon->setPixmap(CadCommandIcon(iconName).pixmap(34, 34));
+    icon->setProperty("cadIconSize", QSize(26, 26));
+    icon->setPixmap(CadCommandIcon(iconName).pixmap(26, 26));
     icon->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(icon);
-    top->addStretch();
+    auto* cardLayout = new QVBoxLayout();
+    cardLayout->setSpacing(0);
+    top->addLayout(cardLayout, 1);
     auto* arrow = new QLabel("→", card);
     arrow->setStyleSheet(QString("font-size:15px; color:%1; border:0;").arg(mutedColor));
     arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(arrow);
-    cardLayout->addLayout(top);
     auto* heading = new QLabel(titleText, card);
     heading->setStyleSheet(QString("font-size:14px; font-weight:650; color:%1; border:0;").arg(textColor));
     heading->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -870,32 +870,39 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   modelLayout->addWidget(m_Viewport, 1);
   m_Pages->addWidget(modelPage);
   centerLayout->addWidget(m_Pages, 1);
-  auto* spaceBar = new QWidget(center);
+  // The layout tabs share the status bar's row, so the drawing keeps the height of a row of their own.
+  auto* spaceBar = new QWidget(this);
   spaceBar->setObjectName("paperSpaceBar");
   spaceBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  spaceBar->setMinimumHeight(24);
   auto* spaceRow = new QHBoxLayout(spaceBar);
-  spaceRow->setContentsMargins(6, 0, 6, 0);
-  spaceRow->setSpacing(4);
+  spaceRow->setContentsMargins(0, 0, 4, 0);
+  spaceRow->setSpacing(2);
   m_SpaceTabs = new DrawingDocumentTabBar(spaceBar, DrawingDocumentTabBar::Kind::Space);
   m_SpaceTabs->setObjectName("paperSpaceTabs");
   m_SpaceTabs->setContextMenuPolicy(Qt::CustomContextMenu);
-  spaceRow->addWidget(m_SpaceTabs, 1);
+  spaceRow->addWidget(m_SpaceTabs);
   auto* manageLayouts = new QToolButton(spaceBar);
   manageLayouts->setObjectName("manageLayoutsButton");
-  manageLayouts->setText("Manage layouts…");
+  manageLayouts->setText("☰");
+  manageLayouts->setToolTip("Manage layouts");
+  manageLayouts->setAccessibleName("Manage layouts");
+  manageLayouts->setFixedSize(20, 18);
   manageLayouts->setAutoRaise(true);
   spaceRow->addWidget(manageLayouts);
-  centerLayout->addWidget(spaceBar);
+  spaceRow->addStretch(1);
   setCentralWidget(center);
   BuildRibbon();
   BuildDocks();
   UpdateChromeIcons();
   m_Coordinates = new QLabel(this);
   statusBar()->setMinimumHeight(24);
+  statusBar()->addWidget(spaceBar, 1);
+  m_Coordinates->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  m_Coordinates->setMinimumWidth(0);
+  m_Coordinates->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // the readout gives way, never the tools
   statusBar()->setSizeGripEnabled(false);
-  statusBar()->addPermanentWidget(new VisibleSizeGrip(this));
   statusBar()->addPermanentWidget(m_Coordinates, 1);
+  statusBar()->addPermanentWidget(new VisibleSizeGrip(this));
   BuildDraftingInput();
   auto* grid = new QToolButton(this);
   grid->setObjectName("draftGrid"); grid->setText("GRID"); grid->setCheckable(true); grid->setChecked(true);
@@ -904,7 +911,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   connect(grid, &QToolButton::toggled, this, [this](bool on) { m_Viewport->SetGrid(on); });
   auto* annotationScale = new QComboBox(this);
   annotationScale->setObjectName("statusAnnotationScale");
-  annotationScale->setMinimumWidth(96);
+  annotationScale->setMinimumWidth(80);
   annotationScale->setAccessibleName("Annotation scale");
   annotationScale->setToolTip("Current annotation scale");
   annotationScale->setMaxVisibleItems(14);
@@ -919,10 +926,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   // The model-space zoom presets (REQ-458) are replaced by the annotation scale control (D-2026-11-06-a):
   // choosing a scale resizes annotative objects and never moves the view.
   auto* multiSelect = new QToolButton(this);
-  multiSelect->setText("Multi Selection"); multiSelect->setCheckable(true);
+  multiSelect->setText("MULTI"); multiSelect->setCheckable(true);
   multiSelect->setProperty("draftingMode", true);
   multiSelect->setChecked(m_State.multiSelectionEnabled);
-  multiSelect->setToolTip("Disambiguate overlapping linework picks.");
+  multiSelect->setAccessibleName("Multi Selection");
+  multiSelect->setToolTip("Multi Selection: disambiguate overlapping linework picks.");
   statusBar()->addWidget(multiSelect);
   connect(multiSelect, &QToolButton::toggled, this, [this](bool on) {
     m_State.multiSelectionEnabled = on;
@@ -1242,7 +1250,6 @@ void EditorWindow::BuildDocks() {
     toggle->setText(title);
     toggle->setProperty("cadIcon", iconName);
     toggle->setToolTip(QString("Show or hide the %1 panel").arg(title));
-    toggle->setStatusTip(QString("Show or hide the %1 panel").arg(title));
     QIcon railIcon = CadCommandIcon(iconName);
     if (railIcon.isNull())
       railIcon = style()->standardIcon(dock == m_PropertiesDock
@@ -1694,7 +1701,7 @@ void EditorWindow::CutSelection() {
 
 void EditorWindow::ShowLayoutManager() {
   if (m_State.activeDrawingIdx == 0) { QMessageBox::information(this, "Layout Manager", "Open a drawing to manage its layouts."); return; }
-  QDialog dialog(this); dialog.setObjectName("layoutManager"); dialog.setWindowTitle("Layout Manager"); dialog.resize(520, 380);
+  QDialog dialog(this); dialog.setObjectName("layoutManager"); dialog.setWindowTitle("Layout Manager"); dialog.resize(420, 260);
   auto* outer = new QVBoxLayout(&dialog);
   auto* description = new QLabel("Switch between model space and paper layouts, or manage the drawing’s sheets.", &dialog);
   description->setWordWrap(true); outer->addWidget(description);
@@ -2113,7 +2120,7 @@ void EditorWindow::showEvent(QShowEvent* event) {
   if (auto* grip = findChild<QSizeGrip*>("editorResizeGrip"))
     grip->setVisible(!isMaximized() && !isFullScreen());
   if (statusBar() != nullptr && statusBar()->layout() != nullptr)
-    statusBar()->layout()->setContentsMargins(4, 1, 4, 1);
+    statusBar()->layout()->setContentsMargins(2, 1, 2, 1);
   m_Tabs->updateGeometry();
   if (centralWidget()->layout()) centralWidget()->layout()->activate();
   m_Tabs->update();
@@ -3171,7 +3178,7 @@ void EditorWindow::ShowWhatsNew() {
   dialog->setObjectName("whatsNewDialog");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("What's New in GoSurvey");
-  dialog->resize(820, 610);
+  dialog->resize(680, 500);
   auto* layout = new QVBoxLayout(dialog);
   layout->setContentsMargins(10, 8, 10, 8);
   layout->setSpacing(8);

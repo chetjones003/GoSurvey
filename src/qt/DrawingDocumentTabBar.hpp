@@ -14,6 +14,8 @@ class DrawingDocumentTabBar final : public QTabBar {
  protected:
   void paintEvent(QPaintEvent* event) override;
   QSize tabSizeHint(int index) const override;
+  QSize sizeHint() const override;
+  QSize minimumSizeHint() const override;
   void mousePressEvent(QMouseEvent* event) override;
   void tabInserted(int index) override;
   void mouseMoveEvent(QMouseEvent* event) override;

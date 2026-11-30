@@ -156,7 +156,7 @@ void EditorWindow::ShowBlockAuthoringPalette() {
   dialog->setObjectName("blockAuthoringPalette");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Block Authoring");
-  dialog->resize(680, 570);
+  dialog->resize(580, 460);
   auto* root = new QVBoxLayout(dialog);
   root->setContentsMargins(10, 8, 10, 8);
   root->setSpacing(8);
@@ -330,7 +330,7 @@ void EditorWindow::ShowConnectionModes() {
   dialog->setObjectName("connectionModes");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Connection Modes");
-  dialog->resize(1020, 560);
+  dialog->resize(860, 440);
   auto* root = new QVBoxLayout(dialog);
   root->setContentsMargins(10, 8, 10, 8);
   auto* heading = new QLabel("Connection Modes", dialog);

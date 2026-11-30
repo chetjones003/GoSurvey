@@ -353,7 +353,7 @@ void EditorWindow::ShowContextualHelp(const QString& topicCommand, const QString
   const QtAccent& accent = QtAccentFor(dark);
 
   QDialog dialog(this); dialog.setObjectName("contextualHelpDialog");
-  dialog.setWindowTitle("GoSurvey User Manual"); dialog.resize(1200, 800);
+  dialog.setWindowTitle("GoSurvey User Manual"); dialog.resize(1000, 640);
   dialog.setStyleSheet(QString(
       "QDialog#contextualHelpDialog { background:%1; }"
       "QWidget#manualTopBar { background:%2; border-bottom:1px solid %3; }"

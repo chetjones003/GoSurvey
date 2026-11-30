@@ -70,7 +70,7 @@ static QString PdfAttachDialogStyleSheet(bool dark) {
       "QDialog#pdfAttachDialog QComboBox,"
       "QDialog#pdfAttachDialog QDoubleSpinBox,"
       "QDialog#pdfAttachDialog QSpinBox {"
-      "  min-height:22px; padding:2px 6px; border:1px solid palette(mid); border-radius:2px; }"
+      "  min-height:18px; padding:1px 5px; border:1px solid palette(mid); border-radius:2px; }"
       "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
       "  background:palette(base); border:1px solid palette(mid); }"
       "QDialog#pdfAttachDialog QLabel#pdfAttachPreview {"
@@ -264,7 +264,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   dialog.setObjectName("pdfAttachDialog");
   dialog.setWindowTitle("Attach PDF Underlay");
   dialog.setWindowModality(Qt::ApplicationModal);
-  dialog.resize(920, 640);
+  dialog.resize(760, 500);
   const bool darkDialog = dialog.palette().color(QPalette::Window).lightness() < 128;
   dialog.setStyleSheet(PdfAttachDialogStyleSheet(darkDialog));
 

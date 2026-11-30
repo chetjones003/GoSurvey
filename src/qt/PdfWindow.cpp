@@ -185,7 +185,7 @@ QIcon NavIcon(const QString& kind) {
 // at once and a full one replaces it later. A page that cannot be drawn keeps its blank sheet.
 class PdfThumbnails final : public QAbstractListModel {
 public:
-  static constexpr int kBox = 150;             ///< the longer side of a thumbnail, in pixels
+  static constexpr int kDefaultBox = 190;      ///< a thumbnail's longer side until the panel is laid out
   static constexpr std::size_t kMaxKept = 120; ///< thumbnails kept at once (the cache bound)
   static constexpr int kDraftBudgetMs = 300;
 
@@ -212,6 +212,18 @@ public:
     endResetModel();
     if (m_Doc) m_Pump.start(); else m_Pump.stop();
   }
+  /// The longer side of a thumbnail: the width the panel has for it. Pictures already drawn are shown scaled until
+  /// redrawn at the new size.
+  void SetBox(int box) {
+    if (box == m_Box) return;
+    m_Box = box;
+    m_Blank.clear();
+    for (auto& kept : m_Kept) kept.second.partial = true;
+    if (m_Doc && m_Doc->PageCount() > 0) {
+      Q_EMIT layoutChanged();
+      m_Pump.start();
+    }
+  }
   std::function<std::pair<int, int>()> visibleRows; ///< first and last row on screen; set by the owner
 
   int rowCount(const QModelIndex& parent = {}) const override {
@@ -221,6 +233,7 @@ public:
     if (!index.isValid() || !m_Doc || index.row() >= m_Doc->PageCount()) return {};
     if (role == Qt::DisplayRole) return QString::number(index.row() + 1);
     if (role == Qt::ToolTipRole) return QString("Page %1").arg(index.row() + 1);
+    if (role == Qt::SizeHintRole) return FitSize(index.row()) + QSize(8, 22);
     if (role != Qt::DecorationRole) return {};
     const auto found = m_Kept.find(index.row());
     if (found != m_Kept.end()) return found->second.pixmap;
@@ -235,7 +248,7 @@ private:
 
   QSize FitSize(int row) const {
     const auto size = m_Doc->Sizes()[static_cast<std::size_t>(row)];
-    const double scale = std::min(kBox / size.wPt, kBox / size.hPt);
+    const double scale = std::min(m_Box / size.wPt, m_Box / size.hPt);
     return {std::max(8, qRound(size.wPt * scale)), std::max(8, qRound(size.hPt * scale))};
   }
   QPixmap Blank(int row) const {
@@ -268,7 +281,9 @@ private:
         if (result.ok && result.bitmap.w > 0) {
           QImage image(result.bitmap.bgra.data(), result.bitmap.w, result.bitmap.h,
                        static_cast<qsizetype>(result.bitmap.w) * 4, QImage::Format_ARGB32);
-          m_Kept[row] = {QPixmap::fromImage(image.copy()), result.bitmap.partial};
+          QPixmap picture = QPixmap::fromImage(image.copy());
+          picture.setDevicePixelRatio(m_WorkRatio);
+          m_Kept[row] = {picture, result.bitmap.partial || m_WorkBox != m_Box};
           dataChanged(index(row), index(row));
           const auto range = visibleRows ? visibleRows() : std::pair<int, int>{row, row};
           Evict((range.first + range.second) / 2);
@@ -290,7 +305,9 @@ private:
       if (kept != m_Kept.end() && kept->second.partial) { next = row; refine = true; }
     }
     if (next < 0) { m_Pump.stop(); return; }
-    const QSize size = FitSize(next);
+    m_WorkRatio = qApp->devicePixelRatio(); // one picture pixel per screen pixel, so the sheet stays crisp
+    const QSize size = FitSize(next) * m_WorkRatio;
+    m_WorkBox = m_Box;
     m_WorkRow = next;
     pdfview::PdfDocument* document = m_Doc;
     m_Work = std::async(std::launch::async, [this, document, next, size, refine] {
@@ -310,36 +327,43 @@ private:
   mutable std::map<std::pair<int, int>, QPixmap> m_Blank;
   std::future<Result> m_Work;
   int m_WorkRow = 0;
+  int m_Box = kDefaultBox;
+  int m_WorkBox = kDefaultBox;
+  qreal m_WorkRatio = 1.0;
   std::atomic<bool> m_Cancel{false};
   QTimer m_Pump;
 };
+
+constexpr int kPdfSidePanelWidth = 226; // wide enough for the panel's four tabs
+constexpr int kPdfComparePanelWidth = 400;
 
 // A thumbnail cell: the page picture centred above its number, the current page framed.
 class PdfThumbDelegate final : public QStyledItemDelegate {
 public:
   using QStyledItemDelegate::QStyledItemDelegate;
-  QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const override {
-    return {PdfThumbnails::kBox + 20, PdfThumbnails::kBox + 38};
+  QSize sizeHint(const QStyleOptionViewItem&, const QModelIndex& index) const override {
+    return index.data(Qt::SizeHintRole).toSize();
   }
   void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
     const bool selected = option.state & QStyle::State_Selected;
-    const QRectF cell = QRectF(option.rect).adjusted(3, 3, -3, -3);
+    const QRectF cell = QRectF(option.rect).adjusted(1, 1, -1, -1);
     if (selected) {
       painter->setPen(QPen(option.palette.highlight().color(), 2));
       painter->setBrush(Qt::NoBrush);
       painter->drawRoundedRect(cell, 4, 4);
     }
     const QPixmap picture = index.data(Qt::DecorationRole).value<QPixmap>();
-    const QRectF art(cell.left() + (cell.width() - picture.width()) / 2,
-                     cell.top() + 6 + (PdfThumbnails::kBox - picture.height()) / 2.0, picture.width(), picture.height());
-    painter->drawPixmap(art.topLeft(), picture);
+    const QSize sheet = index.data(Qt::SizeHintRole).toSize() - QSize(8, 22);
+    const QRectF art(cell.left() + (cell.width() - sheet.width()) / 2, cell.top() + 3, sheet.width(), sheet.height());
+    painter->setRenderHint(QPainter::SmoothPixmapTransform);
+    painter->drawPixmap(art, picture, QRectF(picture.rect()));
     painter->setPen(QPen(QColor(120, 120, 120), 1));
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(art);
     painter->setPen(option.palette.text().color());
-    painter->drawText(QRectF(cell.left(), cell.bottom() - 22, cell.width(), 20), Qt::AlignCenter,
+    painter->drawText(QRectF(cell.left(), art.bottom() + 1, cell.width(), 15), Qt::AlignCenter,
                       index.data(Qt::DisplayRole).toString());
     painter->restore();
   }
@@ -358,28 +382,28 @@ constexpr const char* kPdfWindowStyle = // scoped to the window's own chrome so 
     "#pdfRibbon QTabBar::tab{background:#1b2023;color:#dce2e5;border:1px solid #353d42;border-bottom:2px solid transparent;padding:1px 10px;margin-right:1px;}"
     "#pdfRibbon QTabBar::tab:selected{background:#2a3035;color:#f4f7f8;border-bottom:2px solid @strong@;}"
     "#pdfRibbon QTabBar::tab:hover:!selected{background:#30373c;}"
-    "#pdfRibbon QToolButton{font-size:11px;padding:1px 3px;border-radius:4px;color:#e8eef9;border:1px solid transparent;}"
+    "#pdfRibbon QToolButton{font-size:11px;padding:0 3px;border-radius:3px;color:#e8eef9;border:1px solid transparent;}"
     "#pdfRibbon QToolButton:hover{background:#343c41;border-color:@edge@;}"
     "#pdfRibbon QToolButton:pressed,#pdfRibbon QToolButton:checked{background:@tint@;border-color:@strong@;}"
     "#pdfRibbon QToolButton:disabled{color:#78858a;}"
     "#pdfRibbon QWidget[ribbonPanel=\"true\"]{border-right:1px solid #3a4247;}"
     "#ribbonPanelLabel{color:#b5c0c5;font-size:10px;border-top:1px solid #3a4247;padding-top:0;}"
     "#pdfRibbon QLabel,#pdfRibbon QCheckBox{color:#e8eef9;}"
-    "#pdfRibbon QSpinBox,#pdfRibbon QDoubleSpinBox,#pdfRibbon QComboBox{background:#15191c;border:1px solid #424b51;border-radius:4px;padding:1px 5px;color:#fff;}"
+    "#pdfRibbon QSpinBox,#pdfRibbon QDoubleSpinBox,#pdfRibbon QComboBox{background:#15191c;border:1px solid #424b51;border-radius:3px;padding:0 4px;min-height:16px;font-size:11px;color:#fff;}"
     "#pdfRibbon QPushButton{background:#2a3035;border:1px solid #41494e;border-radius:4px;padding:3px 10px;color:#e8eef9;}"
     "#pdfRibbon QPushButton:hover{background:#343c41;} #pdfRibbon QPushButton:disabled{color:#89979a;}"
-    "#pdfSideStrip{background:#1b2023;border-right:1px solid #30373c;}"
-    "#pdfSideStrip QToolButton{font-size:11px;color:#cfd8da;border:1px solid transparent;border-radius:4px;padding:3px 2px;}"
+    "#pdfSideStrip{background:#1b2023;border-bottom:1px solid #30373c;}"
+    "#pdfSideStrip QToolButton{font-size:11px;color:#cfd8da;border:1px solid transparent;border-radius:0;padding:0 5px;}"
     "#pdfSideStrip QToolButton:hover{background:#30373c;border-color:@edge@;}"
-    "#pdfSideStrip QToolButton:checked{background:#2a3035;color:#fff;border-left:3px solid @strong@;}"
+    "#pdfSideStrip QToolButton:checked{background:#2a3035;color:#fff;border-bottom:2px solid @strong@;}"
     "#pdfToolChest,#pdfProperties{background:#202529;}"
-    "#pdfToolChest QToolButton{color:#e8eef9;border:1px solid transparent;border-radius:4px;padding:2px 5px;}"
+    "#pdfToolChest QToolButton{color:#e8eef9;font-size:11px;border:1px solid transparent;border-radius:3px;padding:0 2px;}"
     "#pdfToolChest QToolButton:hover{background:#343c41;border-color:@edge@;} #pdfToolChest QToolButton:checked{background:@tint@;border-color:@strong@;}"
     "#pdfToolChest QLabel,#pdfProperties QLabel{color:#e8eef9;}"
-    "#pdfPanelHeading{color:#b5c0c5;font-size:11px;font-weight:600;border-bottom:1px solid #3a4247;padding:4px 0 2px 0;}"
-    "QStatusBar QToolButton{color:#e8eef9;padding:2px;border-radius:4px;border:1px solid transparent;} QStatusBar QToolButton:hover{background:#343c41;border-color:@edge@;}"
-    "QStatusBar QLabel{color:#e8eef9;}"
-    "QStatusBar QSpinBox{background:#15191c;border:1px solid #424b51;border-radius:4px;padding:1px 5px;color:#fff;}"
+    "#pdfPanelHeading{color:#b5c0c5;font-size:11px;font-weight:600;border-bottom:1px solid #3a4247;padding:1px 0;}"
+    "QStatusBar QToolButton{color:#e8eef9;padding:0;border-radius:3px;border:1px solid transparent;} QStatusBar QToolButton:hover{background:#343c41;border-color:@edge@;}"
+    "QStatusBar{min-height:20px;padding:0 2px;} QStatusBar QLabel{color:#e8eef9;font-size:11px;}"
+    "QStatusBar QSpinBox{background:#15191c;border:1px solid #424b51;border-radius:4px;padding:0 2px;min-height:14px;font-size:11px;color:#fff;}"
     "#pdfScaleLabel{background:#30373c;border:1px solid #41494e;border-radius:8px;padding:0 10px;color:#d8e3e4;font-weight:600;}"
     "#pdfSnapStatus{color:#f5b73a;}";
 
@@ -415,7 +439,7 @@ constexpr const char* kPdfWorkflowDialogStyle =
     "QCheckBox::indicator:checked{background:@fill@;border-color:@fill@;image:url(@checkmark@);}"
     "QPushButton{background:#2a3035;border:1px solid #41494e;border-radius:5px;padding:3px 10px;color:#e8eef9;}"
     "QPushButton:hover{background:#343c41;} QPushButton:disabled{color:#89979a;background:#242a2f;}"
-    "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:#15191c;border:1px solid #424b51;border-radius:4px;padding:3px 6px;color:#fff;selection-background-color:@fill@;selection-color:white;}"
+    "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:#15191c;border:1px solid #424b51;border-radius:4px;padding:1px 5px;color:#fff;selection-background-color:@fill@;selection-color:white;}"
     "QLineEdit:focus,QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus{border:1px solid @strong@;}"
     "QComboBox QAbstractItemView{background:#15191c;color:#fff;selection-background-color:@fill@;}"
     "QTableWidget{background:#202529;alternate-background-color:#242a2f;border:1px solid #41494e;color:#cfd8da;selection-background-color:@tint@;selection-color:white;}"
@@ -742,10 +766,15 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_ThumbView->setObjectName("pdfThumbnailList");
   m_ThumbView->setModel(m_Thumbs);
   m_ThumbView->setItemDelegate(new PdfThumbDelegate(m_ThumbView));
-  m_ThumbView->setUniformItemSizes(true);
+  m_ThumbView->setUniformItemSizes(false); // each cell is the shape of its page
+  m_ThumbView->setFrameShape(QFrame::NoFrame);
+  m_ThumbView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn); // its coming and going must not change the width
   m_ThumbView->setSelectionMode(QAbstractItemView::SingleSelection);
   m_ThumbView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-  m_ThumbView->setMinimumWidth(PdfThumbnails::kBox + 40);
+  m_ThumbView->setMinimumWidth(110);
+  m_ThumbView->viewport()->installEventFilter(this); // the sheets follow the panel's width
+  m_ThumbResize = new QTimer(this); m_ThumbResize->setSingleShot(true); m_ThumbResize->setInterval(120);
+  connect(m_ThumbResize, &QTimer::timeout, this, [this] { m_Thumbs->SetBox(std::clamp(m_ThumbView->viewport()->width() - 10, 90, 400)); });
   m_Thumbs->visibleRows = [this] {
     if (!m_ThumbView->isVisible()) return std::make_pair(0, -1); // a hidden strip renders nothing
     const QModelIndex top = m_ThumbView->indexAt({4, 4});
@@ -755,24 +784,24 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   connect(m_ThumbView->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex& current) {
     if (current.isValid() && current.row() + 1 != m_PageNumber->value()) m_PageNumber->setValue(current.row() + 1);
   });
-  // REQ-455: the side panel. A column of labelled buttons (Thumbnails, Tool Chest, Properties) chooses what the
-  // panel beside it shows; the buttons say what they are, not just an icon.
+  // REQ-455: the side panel. A row of named tabs in its title bar (Thumbnails, Tool Chest, Properties, Compare)
+  // chooses what the panel under it shows, so the tabs take no width from the panel.
   const auto heading = [](const QString& text, QWidget* parent) {
     auto* label = new QLabel(text, parent); label->setObjectName("pdfPanelHeading"); return label;
   };
   const auto chestButton = [](QAction* tool, QWidget* parent) {
     auto* button = new QToolButton(parent); button->setObjectName("pdfChest_" + tool->text().remove(' ').remove('.'));
-    button->setDefaultAction(tool); button->setAutoRaise(true); button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    button->setIconSize(QSize(20, 20)); button->setFixedSize(64, 44); return button;
+    button->setDefaultAction(tool); button->setAutoRaise(true); button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    button->setIconSize(QSize(16, 16)); button->setFixedHeight(20); button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); return button;
   };
   auto* chestPage = new QWidget(this);
   chestPage->setObjectName("pdfToolChest");
-  auto* chest = new QVBoxLayout(chestPage); chest->setContentsMargins(8, 6, 8, 6); chest->setSpacing(4);
+  auto* chest = new QVBoxLayout(chestPage); chest->setContentsMargins(3, 1, 3, 2); chest->setSpacing(2);
   const auto chestSection = [&](const QString& title, const QList<QAction*>& tools) {
     chest->addWidget(heading(title, chestPage));
-    auto* grid = new QGridLayout; grid->setSpacing(2); int index = 0;
-    for (auto* tool : tools) { grid->addWidget(chestButton(tool, chestPage), index / 3, index % 3); ++index; }
-    grid->setColumnStretch(3, 1); chest->addLayout(grid);
+    auto* grid = new QGridLayout; grid->setSpacing(0); int index = 0;
+    for (auto* tool : tools) { grid->addWidget(chestButton(tool, chestPage), index / 2, index % 2); ++index; }
+    grid->setColumnStretch(0, 1); grid->setColumnStretch(1, 1); chest->addLayout(grid);
   };
   chestSection("Markup", {toolActions[kToolSelect], toolActions[kToolBrowse],
       toolActions[static_cast<int>(pdfview::Annot::Kind::Text)], toolActions[static_cast<int>(pdfview::Annot::Kind::Line)],
@@ -784,7 +813,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   // Properties: what the open document and the current page are (read-only; UpdatePropertiesPanel keeps it current).
   auto* propertiesPage = new QWidget(this);
   propertiesPage->setObjectName("pdfProperties");
-  auto* properties = new QVBoxLayout(propertiesPage); properties->setContentsMargins(8, 6, 8, 6); properties->setSpacing(4);
+  auto* properties = new QVBoxLayout(propertiesPage); properties->setContentsMargins(3, 1, 3, 2); properties->setSpacing(2);
   properties->addWidget(heading("Document", propertiesPage));
   auto* documentForm = new QFormLayout; documentForm->setLabelAlignment(Qt::AlignLeft);
   for (const char* row : {"File", "Pages"}) {
@@ -804,7 +833,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_SidePages->setObjectName("pdfSidePages");
   auto* sideStrip = new QWidget(this);
   sideStrip->setObjectName("pdfSideStrip");
-  auto* stripLayout = new QVBoxLayout(sideStrip); stripLayout->setContentsMargins(2, 4, 2, 4); stripLayout->setSpacing(2);
+  auto* stripLayout = new QHBoxLayout(sideStrip); stripLayout->setContentsMargins(0, 0, 0, 0); stripLayout->setSpacing(0);
   auto* sideGroup = new QButtonGroup(this);
   sideGroup->setObjectName("pdfSideGroup");
   sideGroup->setExclusive(true);
@@ -815,22 +844,29 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     auto* button = new QToolButton(sideStrip);
     button->setObjectName(QString("pdfSideButton_") + QString(name).remove(' '));
     button->setText(name); button->setToolTip(QString("Show the ") + QString(name).toLower());
-    button->setIcon(CadCommandIcon(icon)); button->setProperty("cadIcon", icon); button->setIconSize(QSize(20, 20));
-    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon); button->setCheckable(true); button->setAutoRaise(true);
-    button->setFixedSize(68, 46); button->setChecked(index == 0);
+    button->setIcon(CadCommandIcon(icon)); button->setProperty("cadIcon", icon);
+    button->setToolButtonStyle(Qt::ToolButtonTextOnly); button->setCheckable(true); button->setAutoRaise(true);
+    button->setFixedHeight(20); button->setChecked(index == 0);
     sideGroup->addButton(button, index); stripLayout->addWidget(button);
   }
   stripLayout->addStretch(1);
-  connect(sideGroup, &QButtonGroup::idClicked, m_SidePages, &QStackedWidget::setCurrentIndex);
+  connect(sideGroup, &QButtonGroup::idClicked, this, [this](int index) {
+    const bool wasCompare = m_SidePages->currentWidget() == m_CompareScroll;
+    m_SidePages->setCurrentIndex(index);
+    const bool isCompare = m_SidePages->currentWidget() == m_CompareScroll; // its controls need more width than the rest
+    if (isCompare != wasCompare)
+      resizeDocks({m_ThumbDock}, {isCompare ? kPdfComparePanelWidth : kPdfSidePanelWidth}, Qt::Horizontal);
+  });
   auto* sidePanel = new QWidget(this);
   sidePanel->setObjectName("pdfSidePanel");
   auto* sideLayout = new QHBoxLayout(sidePanel); sideLayout->setContentsMargins(0, 0, 0, 0); sideLayout->setSpacing(0);
-  sideLayout->addWidget(sideStrip); sideLayout->addWidget(m_SidePages, 1);
+  sideLayout->addWidget(m_SidePages, 1);
   m_ThumbDock = new QDockWidget("Panels", this);
   m_ThumbDock->setObjectName("pdfThumbnails");
+  m_ThumbDock->setTitleBarWidget(sideStrip); // dragging the strip still moves or floats the panel
   m_ThumbDock->setWidget(sidePanel);
   addDockWidget(Qt::LeftDockWidgetArea, m_ThumbDock);
-  resizeDocks({m_ThumbDock}, {PdfThumbnails::kBox + 100}, Qt::Horizontal);
+  resizeDocks({m_ThumbDock}, {kPdfSidePanelWidth}, Qt::Horizontal);
   auto* thumbnailsAction = m_ThumbDock->toggleViewAction();
   thumbnailsAction->setObjectName("pdfThumbnailsAction");
   thumbnailsAction->setIcon(CadCommandIcon("Sheet.png"));
@@ -857,13 +893,13 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   addPage("Open/View", [&](pdfribbon::Page* page) {
     const QString tab = tabKey("Open/View");
     pdfribbon::PanelBuilder file(page, tab, "File");
-    file.Large(openAction); file.Small(saveAsAction); file.Small(extractPagesAction); file.Finish(page, 10);
+    file.Small(openAction); file.Small(saveAsAction); file.Small(extractPagesAction); file.Finish(page, 10);
     pdfribbon::PanelBuilder view(page, tab, "View"); // page navigation and zoom live on the bottom bar
     view.Widget(m_LayoutBox); view.Finish(page, 10);
     pdfribbon::PanelBuilder search(page, tab, "Search");
-    search.Large(findAction); search.Finish(page, 5);
+    search.Small(findAction); search.Finish(page, 5);
     pdfribbon::PanelBuilder palettes(page, tab, "Palettes");
-    palettes.Large(thumbnailsAction); palettes.Finish(page, 5);
+    palettes.Small(thumbnailsAction); palettes.Finish(page, 5);
   });
   addPage("Annotate", [&](pdfribbon::Page* page) {
     const QString tab = tabKey("Annotate");
@@ -876,7 +912,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
         button->setObjectName("pdfCloudButton");
         button->setMenu(cloudMenu); button->setPopupMode(QToolButton::MenuButtonPopup);
         // Wide enough for the longer label, so neither mode is elided.
-        button->setFixedWidth(button->fontMetrics().horizontalAdvance("Polygon cloud") + 18 + 34);
+        button->setFixedWidth(button->fontMetrics().horizontalAdvance("Polygon cloud") + 18 + 20);
       }
     }
     tools.Finish(page, 10);
@@ -887,7 +923,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     pdfribbon::PanelBuilder edit(page, tab, "Edit");
     edit.Small(undoAction); edit.Small(redoAction); edit.Finish(page, 5);
     pdfribbon::PanelBuilder dimensions(page, tab, "Dimensions");
-    dimensions.Large(toolActions[static_cast<int>(pdfview::Annot::Kind::Length)]);
+    dimensions.Small(toolActions[static_cast<int>(pdfview::Annot::Kind::Length)]);
     dimensions.Small(toolActions[static_cast<int>(pdfview::Annot::Kind::Angle)]);
     dimensions.Finish(page, 10);
   });
@@ -905,7 +941,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   });
   addPage("Review", [&](pdfribbon::Page* page) {
     pdfribbon::PanelBuilder review(page, tabKey("Review"), "Review");
-    review.Large(extract); review.Large(audit); review.Large(compare); review.Finish(page, 10);
+    review.Small(extract); review.Small(audit); review.Small(compare); review.Finish(page, 10);
   });
   auto* ribbonBar = addToolBar("PDF ribbon");
   ribbonBar->setObjectName("pdfCommandBar");
@@ -922,7 +958,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   const auto statusButton = [this](QAction* action) {
     auto* button = new QToolButton(this); button->setObjectName("pdfStatus_" + action->objectName());
     button->setDefaultAction(action); button->setAutoRaise(true); button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    button->setIconSize(QSize(18, 18)); button->setFixedSize(26, 24); return button;
+    button->setIconSize(QSize(14, 14)); button->setFixedSize(20, 18); return button;
   };
   auto* firstAction = makeAction("pdfFirstPage", "First page", "Back.png", "First page (Home)", [this] { m_PageNumber->setValue(1); });
   auto* lastAction = makeAction("pdfLastPage", "Last page", "Front.png", "Last page (End)", [this] { m_PageNumber->setValue(m_PageNumber->maximum()); });
@@ -933,12 +969,13 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_PageNumber->setObjectName("pdfPageNumber");
   m_PageNumber->setKeyboardTracking(false);
   m_PageNumber->setToolTip("Go to a page");
-  m_PageNumber->setMinimumSize(60, 22);
+  // Previous/next page and zoom in/out sit beside these boxes, so they need no arrows of their own.
+  for (QSpinBox* box : {m_PageNumber, m_ZoomBox}) {
+    box->setButtonSymbols(QAbstractSpinBox::NoButtons); box->setAlignment(Qt::AlignCenter); box->setFixedHeight(18);
+  }
   m_StatusPageCount = new QLabel("of 1", this);
   m_StatusPageCount->setObjectName("pdfStatusPageCount");
-  m_StatusPageCount->setMinimumWidth(48);
-  m_ZoomBox->setMinimumSize(80, 22);
-  statusBar()->addPermanentWidget(statusButton(firstAction));
+  statusBar()->setSizeGripEnabled(false);
   m_ToolStatus = new QLabel(this);
   m_ToolStatus->setObjectName("pdfActiveTool");
   m_ToolStatus->setMinimumWidth(0);
@@ -948,6 +985,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   auto* pageLabel = new QLabel("Page", this);
   pageLabel->setObjectName("pdfStatusPageLabel");
   statusBar()->addPermanentWidget(pageLabel);
+  statusBar()->addPermanentWidget(statusButton(firstAction));
   statusBar()->addPermanentWidget(statusButton(previousAction));
   statusBar()->addPermanentWidget(m_PageNumber);
   statusBar()->addPermanentWidget(statusButton(nextAction));
@@ -961,8 +999,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_StatusMore->setToolTip("More page and zoom commands");
   m_StatusMore->setIcon(CadCommandIcon("layers.png"));
   m_StatusMore->setProperty("cadIcon", "layers.png");
-  m_StatusMore->setIconSize(QSize(18, 18));
-  m_StatusMore->setFixedSize(26, 24);
+  m_StatusMore->setIconSize(QSize(14, 14));
+  m_StatusMore->setFixedSize(20, 18);
   m_StatusMore->setAutoRaise(true);
   m_StatusMore->setPopupMode(QToolButton::InstantPopup);
   auto* statusMoreMenu = new QMenu(m_StatusMore);
@@ -1145,10 +1183,10 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_CompareScroll->setObjectName("pdfCompareScroll");
   m_CompareScroll->setWidgetResizable(true);
   m_CompareScroll->setFrameShape(QFrame::NoFrame);
-  m_CompareScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  m_CompareScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
   m_CompareScroll->setWidget(m_ComparePanel);
   auto* compareLayout = new QVBoxLayout(m_ComparePanel);
-  compareLayout->setContentsMargins(8, 6, 8, 6);
+  compareLayout->setContentsMargins(4, 2, 4, 4);
   compareLayout->addWidget(new QLabel("Compare revisions", m_ComparePanel));
   compareLayout->itemAt(0)->widget()->setObjectName("pdfPanelHeading");
   m_CompareStatus = new QLabel("Choose a revision PDF to begin. The open PDF remains the base and is never modified.", m_ComparePanel);
@@ -1158,11 +1196,11 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_CompareProgress->setRange(0, 0); m_CompareProgress->hide(); compareLayout->addWidget(m_CompareProgress);
   auto* pageControls = new QHBoxLayout;
   m_CompareBasePage = new QSpinBox(m_ComparePanel); m_CompareBasePage->setObjectName("pdfCompareBasePage");
-  m_CompareBasePage->setMinimumHeight(24);
+  m_CompareBasePage->setMinimumHeight(20);
   m_CompareBasePage->setKeyboardTracking(false);
   m_CompareBasePage->setPrefix("Base page "); m_CompareBasePage->setRange(1, 1);
   m_CompareRevisionPage = new QSpinBox(m_ComparePanel); m_CompareRevisionPage->setObjectName("pdfCompareRevisionPage");
-  m_CompareRevisionPage->setMinimumHeight(24);
+  m_CompareRevisionPage->setMinimumHeight(20);
   m_CompareRevisionPage->setKeyboardTracking(false);
   m_CompareRevisionPage->setPrefix("Revision page "); m_CompareRevisionPage->setRange(1, 1);
   pageControls->addWidget(m_CompareBasePage); pageControls->addWidget(m_CompareRevisionPage); pageControls->addStretch();
@@ -1187,12 +1225,12 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   compareLayout->addLayout(viewControls);
   auto* diffControls = new QHBoxLayout;
   m_CompareTolerance = new QDoubleSpinBox(m_ComparePanel); m_CompareTolerance->setObjectName("pdfCompareTolerance");
-  m_CompareTolerance->setMinimumHeight(24);
+  m_CompareTolerance->setMinimumHeight(20);
   m_CompareTolerance->setKeyboardTracking(false);
   m_CompareTolerance->setRange(0.0, 25.0); m_CompareTolerance->setSingleStep(0.25); m_CompareTolerance->setSuffix(" mm");
   m_CompareTolerance->setValue(pdfdiff::Settings{}.toleranceMm);
   m_CompareMinRegion = new QDoubleSpinBox(m_ComparePanel); m_CompareMinRegion->setObjectName("pdfCompareMinRegion");
-  m_CompareMinRegion->setMinimumHeight(24);
+  m_CompareMinRegion->setMinimumHeight(20);
   m_CompareMinRegion->setKeyboardTracking(false);
   m_CompareMinRegion->setRange(0.0, 100.0); m_CompareMinRegion->setSingleStep(0.5); m_CompareMinRegion->setSuffix(" mm");
   m_CompareMinRegion->setValue(pdfdiff::Settings{}.minSizeMm);
@@ -1246,7 +1284,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   saveChanges->setObjectName("pdfCompareSaveChanges"); cancelCompare->setObjectName("pdfCompareCancel");
   for (auto* button : {chooseRevision, alignAuto, pickOne, pickTwo, resetAlign, findChanges,
                        previousChange, nextChange, saveChanges, cancelCompare, closeCompare}) {
-    button->setMinimumHeight(24);
+    button->setMinimumHeight(20);
     button->setMaximumHeight(30);
   }
   cancelCompare->hide();
@@ -1326,7 +1364,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     else { StopCompareDetail(); m_Compare.reset(); m_Page->update(); }
     m_SidePages->setCurrentIndex(0); // back to the thumbnails
     if (auto* group = findChild<QButtonGroup*>("pdfSideGroup")) if (auto* thumbs = group->button(0)) thumbs->setChecked(true);
-    resizeDocks({m_ThumbDock}, {PdfThumbnails::kBox + 100}, Qt::Horizontal);
+    resizeDocks({m_ThumbDock}, {kPdfSidePanelWidth}, Qt::Horizontal);
   });
   m_CompareDetailTimer = new QTimer(this); m_CompareDetailTimer->setSingleShot(true); m_CompareDetailTimer->setInterval(150);
   connect(m_CompareDetailTimer, &QTimer::timeout, this, [this] { RequestCompareDetail(); });
@@ -1345,9 +1383,9 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     button->setText("Compare"); button->setToolTip("Show the revision comparison");
     button->setIcon(CadCommandIcon("DWG_Compare.png"));
     button->setProperty("cadIcon", "DWG_Compare.png");
-    button->setIconSize(QSize(20, 20)); button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    button->setCheckable(true); button->setAutoRaise(true); button->setFixedSize(68, 46);
-    auto* layout = static_cast<QVBoxLayout*>(strip->layout());
+    button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    button->setCheckable(true); button->setAutoRaise(true); button->setFixedHeight(20);
+    auto* layout = static_cast<QHBoxLayout*>(strip->layout());
     layout->insertWidget(layout->count() - 1, button); // before the stretch
     group->addButton(button, index);
   }
@@ -2874,6 +2912,7 @@ void PdfWindow::RefreshSnap() {
 }
 
 bool PdfWindow::eventFilter(QObject* watched, QEvent* event) {
+  if (m_ThumbView && watched == m_ThumbView->viewport() && event->type() == QEvent::Resize) m_ThumbResize->start();
   if (m_AuditTable && watched == m_AuditTable->viewport() && event->type() == QEvent::Resize && m_AuditTableStatus)
     m_AuditTableStatus->setGeometry(m_AuditTable->viewport()->rect());
   if ((watched == m_Page || (m_Scroll && watched == m_Scroll->viewport())) && HandleViewportEvent(watched, event)) return true;

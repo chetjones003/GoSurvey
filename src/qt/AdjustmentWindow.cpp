@@ -200,7 +200,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   m_State.measureAnnotationText = MeasureQtText;
   setAttribute(Qt::WA_DeleteOnClose);
   setWindowTitle("GoSurvey | Least-squares adjustment[*]");
-  resize(1200, 800);
+  resize(1040, 640);
   auto* toolbar = addToolBar("Adjustment");
   toolbar->setObjectName("adjustmentToolbar");
   toolbar->setMovable(false);

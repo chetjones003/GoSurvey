@@ -95,11 +95,11 @@ private:
 
 void EditorWindow::BuildTitleBar(QMenu* applicationMenu) {
   auto* strip = new TitleStrip(this);
-  strip->setFixedHeight(30);
+  strip->setFixedHeight(28);
   auto* row = new QHBoxLayout(strip); row->setContentsMargins(4, 0, 0, 0); row->setSpacing(2);
   auto* app = new QToolButton(strip); app->setObjectName("applicationMenu");
   app->setAccessibleName("GoSurvey application menu"); app->setToolTip("GoSurvey application menu (Alt+F)");
-  app->setIcon(windowIcon()); app->setIconSize(QSize(20, 20)); app->setFixedSize(30, 26); app->setAutoRaise(true);
+  app->setIcon(windowIcon()); app->setIconSize(QSize(20, 20)); app->setFixedSize(28, 24); app->setAutoRaise(true);
   app->setMenu(applicationMenu); app->setPopupMode(QToolButton::InstantPopup);
   row->addWidget(app);
   connect(new QShortcut(QKeySequence("Alt+F"), this), &QShortcut::activated, app, &QToolButton::showMenu);
@@ -116,7 +116,7 @@ void EditorWindow::BuildTitleBar(QMenu* applicationMenu) {
   m_WindowTitle->setMinimumWidth(0); row->addWidget(m_WindowTitle, 1);
   auto control = [&](const char* name, const char* label, const char* glyph) {
     auto* button = new QToolButton(strip); button->setObjectName(name); button->setAccessibleName(label); button->setToolTip(label);
-    button->setText(QString::fromUtf8(glyph)); button->setFont(QFont("Segoe UI", 11)); button->setFixedSize(44, 30); button->setAutoRaise(true); row->addWidget(button); return button;
+    button->setText(QString::fromUtf8(glyph)); button->setFont(QFont("Segoe UI", 11)); button->setFixedSize(42, 28); button->setAutoRaise(true); row->addWidget(button); return button;
   };
   connect(control("windowMinimize", "Minimize", "−"), &QToolButton::clicked, this, &QWidget::showMinimized);
   auto* maximize = control("windowMaximize", "Maximize / Restore", "□");
@@ -285,7 +285,9 @@ void FloatingCommandBar::Place() {
   const int width = compactHistory ? std::min(380, availableWidth) : m_AdaptiveFullWidth ? availableWidth :
       std::clamp(m_PreferredWidth, std::min(320, availableWidth), availableWidth);
   setFixedWidth(width); layout()->activate();
-  const int height = sizeHint().height(); resize(width, height);
+  // Wrapped lines make the height depend on the width; the plain size hint leaves the command row stretched.
+  const int height = layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(width) : sizeHint().height();
+  resize(width, height);
   if (compactHistory) {
     // Keep expanded history in the upper-left so drawing geometry and the ViewCube stay visible.
     move(12, 12);
