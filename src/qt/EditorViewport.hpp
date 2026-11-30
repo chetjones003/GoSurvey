@@ -116,6 +116,8 @@ private:
   int m_LastCaptureTotal = -1;
   QPointF m_Last;
   ray3d::Vec3 m_Cursor;
+  void DragAnnotationGrip(bool leftHeld);
+  bool AnnotationGripCursor(const CadAnnotation& ann, double* x, double* y) const;
   CadSnap::Hit m_Snap;
   bool m_Ready = false;
   bool m_CleanupComplete = false;

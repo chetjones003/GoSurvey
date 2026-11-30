@@ -24,8 +24,13 @@ void NoteRecent(AppCommandState& st, const std::string& name) {
     st.blockRecent.resize(24);
 }
 
-/// Copies the selection into \p c relative to the base point. A block's content is drawn in plan, so a
-/// tilted TEXT or MTEXT (issue #1700) goes in laid flat; \p log, when given, says how many.
+/// TEXT or MTEXT, the annotations a block keeps in a tilted plane (issue #1700).
+[[nodiscard]] inline bool IsPlainText(const CadAnnotation& a) {
+  return a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext;
+}
+
+/// Copies the selection into \p c relative to the base point. A tilted TEXT or MTEXT keeps its
+/// plane; a tilted dimension (issue #1700) goes in laid flat, and \p log, when given, says how many.
 void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float bx, float by, float bz,
                           std::vector<std::string>* log = nullptr, const char* commandName = "BLOCK") {
   assert(c != nullptr);
@@ -34,11 +39,12 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
     for (const SelectedEntity& e : st.selection)
       if (e.type == SelectedEntity::Type::Annotation && e.index >= 0 &&
           static_cast<size_t>(e.index) < st.drawing.cadAnnotations.size() &&
-          CadAnnotationTilted(st.drawing.cadAnnotations[static_cast<size_t>(e.index)]))
+          CadAnnotationTilted(st.drawing.cadAnnotations[static_cast<size_t>(e.index)]) &&
+          !IsPlainText(st.drawing.cadAnnotations[static_cast<size_t>(e.index)]))
         ++tilted;
     if (tilted > 0)
       log->push_back(std::string(commandName) + " — " + std::to_string(tilted) +
-                     " annotation(s) in a tilted plane laid flat in the block: block content is drawn in plan.");
+                     " dimension(s) in a tilted plane laid flat in the block: a block's dimensions are in plan.");
   }
   for (const SelectedEntity& e : st.selection) {
     if (e.type == SelectedEntity::Type::LineSeg) {
@@ -79,21 +85,12 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadAnnotations.size())
         continue;
       CadAnnotation t = st.drawing.cadAnnotations[static_cast<size_t>(e.index)];
-      // A block's content is drawn in plan: a tilted text goes in laid flat (issue #1700).
-      CadAnnotationFlattenToPlan(t);
-      t.insX -= bx;
-      t.insY -= by;
-      t.insZ -= bz;
-      // A dimension's points move to the block's base point with its label.
-      if (t.kind == CadAnnotation::Kind::DimAligned || t.kind == CadAnnotation::Kind::DimLinear ||
-          t.kind == CadAnnotation::Kind::DimAngular) {
-        t.dimExt1X -= bx;
-        t.dimExt1Y -= by;
-        t.dimExt2X -= bx;
-        t.dimExt2Y -= by;
-        t.dimAngVertexX -= bx;
-        t.dimAngVertexY -= by;
-      }
+      if (!IsPlainText(t))
+        CadAnnotationFlattenToPlan(t);  // a block's dimensions are in plan (issue #1700)
+      // Everything it keeps, an MTEXT's frame and a dimension's points too, moves to the block's base point.
+      float px = 0.f, py = 0.f, pz = 0.f;
+      CadAnnotationPlaneDelta(t, -bx, -by, -bz, &px, &py, &pz);
+      CadAnnotationShiftInPlane(t, px, py, pz);
       c->cadAnnotations.push_back(std::move(t));
       EntityAttributes a{};
       if (static_cast<size_t>(e.index) < st.drawing.cadAnnotationAttrs.size())
