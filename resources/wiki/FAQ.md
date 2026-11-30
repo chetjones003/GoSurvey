@@ -145,7 +145,7 @@ grades off a surface. `ELEV` sets the elevation new geometry is drawn at, shown 
 
 ### Does GoSurvey have blocks?
 
-No. There is no BLOCK, INSERT, or attribute support. DWG export writes geometry exploded.
+Yes: `BLOCK`, `INSERT`, `BEDIT`, `WBLOCK` and attributes. See [[Commands/insert]].
 
 ### Does GoSurvey have MIRROR?
 

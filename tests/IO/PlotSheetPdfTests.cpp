@@ -1025,3 +1025,172 @@ TEST_CASE("MTEXT and leader labels stand on their attachment as AutoCAD's do (is
       CHECK(onSheet == lines);
     }
 }
+
+TEST_CASE("Block inserts plot: text through a viewport, and text on a sheet (issue #1732)", "[plot][block][issue1732]") {
+  CadBlockDefinition def;
+  def.name = "B";
+  def.content.pushLine({0, 0, 0, 1, 0, 0});
+  def.content.userLineAttrs.push_back({});
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Text;
+  t.text = "AB";
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.25f;
+  t.insX = 0.5f;
+  t.insY = 0.25f;
+  def.content.cadAnnotations = {t};
+  def.content.cadAnnotationAttrs.resize(1);
+  CadBlockAttrDef hidden;
+  hidden.tag = "H";
+  hidden.defaultValue = "H";
+  hidden.invisible = true;
+  def.attrDefs = {hidden};
+  CadBlockRef ref;
+  ref.defName = "B";
+  CadBlockAttrSet(&ref, "H", "H");
+
+  SECTION("through a viewport, unless its layer is frozen there") {
+    AppCommandState st = LandscapeSheet();
+    Viewport vp;
+    vp.scaleModelPerPaperIn = 1.f;
+    const double cx = vp.paperXIn + 0.5 * vp.paperWIn, cy = vp.paperYIn + 0.5 * vp.paperHIn;
+    st.drawing.modelUnitsPerPlottedInch = 1.f;
+    st.drawing.blockDefs = {def};
+    st.drawing.cadBlockRefs = {ref};
+    st.drawing.cadBlockRefAttrs.resize(1);
+    st.drawing.cadBlockRefAttrs[0].layer = "BLK";
+    st.drawing.paperLayouts[0].viewports.push_back(vp);
+    const auto got = PlottedTextBaselines(st, "blockvp");
+    REQUIRE(got.size() == 1);
+    CHECK_THAT(got[0][0], WithinAbs(cx + 0.5, 0.01));
+    CHECK_THAT(got[0][1], WithinAbs(cy + 0.25, 0.01));
+    // Mirrored: its text runs back from the mirrored point.
+    st.drawing.cadBlockRefs[0].xf.sx = -1.f;
+    const auto mirrored = PlottedTextBaselines(st, "blockmir");
+    REQUIRE(mirrored.size() == 1);
+    CHECK_THAT(mirrored[0][0], WithinAbs(cx - 0.5, 0.01));
+    CHECK_THAT(mirrored[0][1], WithinAbs(cy + 0.25, 0.01));
+    // An insert on a frozen layer hides content on its own layers too.
+    st.drawing.blockDefs[0].content.cadAnnotationAttrs[0].layer = "OTHER";
+    CHECK(PlottedTextBaselines(st, "blockown").size() == 1);
+    st.drawing.paperLayouts[0].viewports[0].frozenLayers = {"BLK"};
+    CHECK(PlottedTextBaselines(st, "blockfrz").empty());
+  }
+  SECTION("on a sheet, at its size in drawing units") {
+    AppCommandState st = LandscapeSheet();
+    st.drawing.modelUnitsPerPlottedInch = 2.f;
+    st.drawing.blockDefs = {def};
+    ref.xf.x = 4.0;
+    ref.xf.y = 3.0;
+    st.drawing.paperLayouts[0].paperBlockRefs = {ref};
+    st.drawing.paperLayouts[0].paperBlockRefAttrs.resize(1);
+    for (const float sy : {1.f, -1.f}) {
+      st.drawing.paperLayouts[0].paperBlockRefs[0].xf.sy = sy;
+      const auto got = PlottedTextBaselines(st, "blocksheet");
+      REQUIRE(got.size() == 1);
+      CHECK_THAT(got[0][0], WithinAbs(4.5, 0.01));
+      CHECK_THAT(got[0][1], WithinAbs(3.0 + 0.25 * sy, 0.01));
+      const auto texts = CadBlockSheetTexts(st.drawing.blockDefs, st.drawing.paperLayouts[0], 2.f);
+      REQUIRE(texts.size() == 1);
+      CHECK(texts[0].behind == (sy < 0.f));
+      CHECK_THAT(texts[0].text.plottedHeightInches, WithinAbs(0.5, 1e-5));
+    }
+  }
+}
+
+TEST_CASE("A mirrored block's MTEXT frame starts where its top-left corner shows (issue #1732)", "[plot][block][issue1732]") {
+  CadBlockDefinition def;
+  def.name = "B";
+  CadAnnotation m;
+  m.kind = CadAnnotation::Kind::Mtext;
+  m.text = "AB\nCD";
+  m.plottedHeightInches = 0.2f;
+  m.insX = 2.f;
+  m.insY = 3.f;
+  m.mtextAttach = 5;
+  CadMtextPlaceFrame(m, 4.f, 2.f);  // its top-left corner at (0, 4)
+  def.content.cadAnnotations = {m};
+  def.content.cadAnnotationAttrs.resize(1);
+  CadBlockRef ref;
+  ref.defName = "B";
+  ref.xf.sx = -1.f;
+  std::vector<CadAnnotation> texts;
+  std::vector<EntityAttributes> attrs;
+  CadBlockCollectWorldAnnotations({def}, ref, &texts, {}, &attrs);
+  REQUIRE(texts.size() == 1);
+  CHECK(CadAnnotationFlattenShown(texts[0]));
+  CHECK_THAT(texts[0].boxMinX, WithinAbs(0.0, 1e-4));
+  CHECK_THAT(texts[0].boxMaxY, WithinAbs(4.0, 1e-4));
+  CHECK_THAT(CadMtextFrameWidth(texts[0]), WithinAbs(4.0, 1e-4));
+  CHECK_THAT(std::cos(texts[0].rotationRad), WithinAbs(-1.0, 1e-4));
+}
+
+TEST_CASE("A block's arcs, ellipses and arc edges are drawn and plot through a viewport (issue #1732)", "[plot][block][issue1732]") {
+  CadBlockDefinition def;
+  def.name = "B";
+  CadArc arc;
+  arc.r = 1.0;
+  arc.sweepRad = 3.1415927f;
+  def.content.userArcs = {arc};
+  CadEllipse ellipse;
+  ellipse.majVx = 2.f;
+  ellipse.ratio = 0.5f;
+  def.content.userEllipses = {ellipse};
+  def.content.userPolylineOffsets = {0, 2};
+  def.content.userPolylineVerts = {-3.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+  def.content.userPolylineVertsBulge = {1.f, 0.f};  // a half circle below its chord
+  def.content.userPolylineClosed = {0};
+  CadBlockRef ref;
+  ref.defName = "B";
+  std::vector<CadBlockWorldSeg> segs;
+  CadBlockCollectWorldLines({def}, ref, {}, &segs);
+  double top = 0.0, bottom = 0.0, right = 0.0;
+  for (const CadBlockWorldSeg& s : segs) {
+    top = std::max(top, s.y1);
+    bottom = std::min(bottom, s.y1);
+    right = std::max(right, s.x1);
+  }
+  CHECK_THAT(top, WithinAbs(1.0, 0.01));
+  CHECK_THAT(bottom, WithinAbs(-3.0, 0.01));
+  CHECK_THAT(right, WithinAbs(3.0, 0.01));
+  // A curve's chords offer no snap points but its own ends.
+  std::vector<CadBlockWorldPoint> snaps;
+  CadBlockCollectSnapPoints({def}, ref, &snaps);
+  int ends = 0, middles = 0;
+  for (const CadBlockWorldPoint& p : snaps) {
+    ends += std::fabs(p.y) < 1e-6 && (std::fabs(std::fabs(p.x) - 1.0) < 1e-6 || std::fabs(std::fabs(p.x) - 3.0) < 1e-6);
+    middles += std::fabs(p.x) < 1e-6 && (std::fabs(p.y - 1.0) < 1e-6 || std::fabs(p.y + 3.0) < 1e-6);
+  }
+  CHECK(snaps.size() == 7);  // the insertion point, and two ends and a middle of the arc and of the bulged edge
+  CHECK(ends == 4);
+  CHECK(middles == 2);
+  AppCommandState st = LandscapeSheet();
+  Viewport vp;
+  vp.scaleModelPerPaperIn = 4.f;
+  st.drawing.paperLayouts[0].viewports.push_back(vp);
+  st.drawing.blockDefs = {def};
+  const auto plottedSegments = [&](const char* tag) {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / (std::string("gosurvey-blk-") + tag + ".pdf");
+    std::vector<std::string> log;
+    FPDF_InitLibrary();
+    REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+    FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+    REQUIRE(doc != nullptr);
+    FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+    int n = 0;
+    for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+      FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+      if (FPDFPageObj_GetType(obj) == FPDF_PAGEOBJ_PATH)
+        n += FPDFPath_CountSegments(obj);
+    }
+    FPDF_ClosePage(page);
+    FPDF_CloseDocument(doc);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    return n;
+  };
+  const int before = plottedSegments("none");
+  st.drawing.cadBlockRefs = {ref};
+  st.drawing.cadBlockRefAttrs.resize(1);
+  CHECK(plottedSegments("block") >= before + 2 * static_cast<int>(segs.size()));
+}

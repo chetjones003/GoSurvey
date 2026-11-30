@@ -1788,7 +1788,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       EntityBase base;
       double x = 0, y = 0, z = 0, ax = 0, ay = 0, h = 2.5, rot = 0;
       ray3d::Vec3 textNormal{0.0, 0.0, 1.0};  // group 210 (issue #1700)
-      int halign = 0, valign = 0;
+      int halign = 0, valign = 0, attrFlags = 0;
       bool haveAlign = false;
       std::string txt, styleName, attrTag, attrPrompt;
       for (size_t k = i + 1; k < j; ++k) {
@@ -1811,6 +1811,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (c == 74) ParseIntFlexible(v, &valign);  // ATTDEF vertical alignment
         else if (c ==  1) txt = v;
         else if (c ==  2 && typ == "ATTDEF") attrTag = Trim(v);
+        else if (c == 70 && typ == "ATTDEF") ParseIntFlexible(v, &attrFlags);
+        else if (c == 101 && typ == "ATTDEF") break;  // the embedded MTEXT of a multiline one
         else if (c ==  3) attrPrompt = v;
       }
       if (typ == "ATTDEF") {
@@ -1821,11 +1823,17 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         CadBlockAttrDef ad;
         ad.tag = attrTag.empty() ? std::string("TAG") : attrTag;
         ad.prompt = attrPrompt;
-        ad.defaultValue = txt;
+        ad.defaultValue = DxfPercentCodesToPlain(txt);
+        std::string attrStyle;
+        bool attrItalic = false;
+        resolveStyle(styleName, &attrStyle, &ad.fontFamily, &attrItalic);
+        ad.attrs = base.makeAttr(layerRgb, plotStyleNamesByHandle);
         ad.localX = static_cast<float>(a.insX);
         ad.localY = static_cast<float>(a.insY);
         ad.height = (a.plottedH > 1.e-6f) ? a.plottedH : 0.125f;
         ad.rotationRad = a.rotWorld;
+        ad.invisible = (attrFlags & 1) != 0;
+        ad.constant = (attrFlags & 2) != 0;
         st.importedDxfAttrDefs.push_back(std::move(ad));
         i = j;
         continue;
@@ -2108,6 +2116,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       double ix = 0, iy = 0, iz = 0, sx = 1, sy = 1, sz = 1, rot = 0;
       double nx = 0, ny = 0, nz = 1;
       bool has41 = false, has42 = false, has43 = false;
+      int hasAttribs = 0;
       for (size_t k = i + 1; k < j; ++k) {
         const int c = t[k].code;
         const std::string& v = t[k].value;
@@ -2119,6 +2128,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (c == 41) { ParseDouble(v, &sx); has41 = true; }
         else if (c == 42) { ParseDouble(v, &sy); has42 = true; }
         else if (c == 43) { ParseDouble(v, &sz); has43 = true; }
+        else if (c == 66) ParseIntFlexible(v, &hasAttribs);
         else if (c == 50) ParseDouble(v, &rot);
         else if (c == 210) ParseDouble(v, &nx);
         else if (c == 220) ParseDouble(v, &ny);
@@ -2187,6 +2197,58 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         ref.xf.sx = static_cast<float>(sx);
         ref.xf.sy = static_cast<float>(sy);
         ref.xf.sz = static_cast<float>(sz);
+        // The ATTRIBs that follow it up to SEQEND are its attribute values (issue #1732).
+        CadBlockXform fileXf = ref.xf;
+        fileXf.x = worldInsert.x;
+        fileXf.y = worldInsert.y;
+        while (hasAttribs != 0 && j < entEnd && t[j].code == 0 && EqCiNorm(t[j].value, "ATTRIB")) {
+          size_t next = j + 1;
+          CadBlockAttrValue value;
+          ray3d::Vec3 at10, normal{0.0, 0.0, 1.0};
+          double height = 0.0, rotDeg = 0.0;
+          int flags = 0;
+          bool embedded = false;  // the embedded MTEXT of a multiline one repeats these groups
+          EntityBase attribBase;
+          std::string style;
+          for (; next < entEnd && t[next].code != 0; ++next) {
+            const std::string& v = t[next].value;
+            if (embedded)
+              continue;
+            attribBase.parse(t[next].code, v);
+            switch (t[next].code) {
+            case 101: embedded = true; break;
+            case 7: style = Trim(v); break;
+            case 70: ParseIntFlexible(v, &flags); break;
+            case 1: value.value = DxfPercentCodesToPlain(v); break;
+            case 2: value.tag = Trim(v); break;
+            case 10: ParseDouble(v, &at10.x); break;
+            case 20: ParseDouble(v, &at10.y); break;
+            case 30: ParseDouble(v, &at10.z); break;
+            case 40: ParseDouble(v, &height); break;
+            case 50: ParseDouble(v, &rotDeg); break;
+            case 210: ParseDouble(v, &normal.x); break;
+            case 220: ParseDouble(v, &normal.y); break;
+            case 230: ParseDouble(v, &normal.z); break;
+            default: break;
+            }
+          }
+          if (!value.tag.empty()) {
+            std::string styleOut;
+            bool italic = false;
+            resolveStyle(style, &styleOut, &value.fontFamily, &italic);
+            value.invisible = (flags & 1) != 0;
+            value.attrs = attribBase.makeAttr(layerRgb, plotStyleNamesByHandle);
+            CadBlockAttrPlace(&value, fileXf, at10, normal, rotDeg * kDegToRad, height,
+                              static_cast<double>(st.drawing.modelUnitsPerPlottedInch));
+            ref.attributes.push_back(std::move(value));
+          }
+          j = next;
+        }
+        if (hasAttribs != 0 && j < entEnd && t[j].code == 0 && EqCiNorm(t[j].value, "SEQEND")) {
+          do
+            ++j;
+          while (j < entEnd && t[j].code != 0);
+        }
         st.drawing.cadBlockRefs.push_back(std::move(ref));
         st.drawing.cadBlockRefAttrs.push_back(at);
         i = j;
@@ -2381,7 +2443,7 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
     AppCommandState scratch;
     scratch.drawing.worldDocumentOriginX = 0.0;
     scratch.drawing.worldDocumentOriginY = 0.0;
-    scratch.drawing.modelUnitsPerPlottedInch = 1.f;
+    scratch.drawing.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;  // text heights in its plotted inches
     double mag = 0.0;
     int skPaper = 0, skVp = 0, skUnknown = 0, degenerate = 0;
     std::unordered_map<std::string, int> skipCounts;
@@ -2425,6 +2487,7 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
       skUnknown += splineCount;
       skipCounts["SPLINE"] += splineCount;
     }
+    def.attrDefs = std::move(scratch.importedDxfAttrDefs);
     auto& content = def.content;
     content.userLinesFlat.assign(scratch.drawing.userLinesFlat.begin(), scratch.drawing.userLinesFlat.end());
     content.userLineAttrs = std::move(scratch.drawing.userLineAttrs);
@@ -2462,6 +2525,7 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
                     (skippedTypes.empty() ? std::string{} : " (" + skippedTypes + ")") +
                     " and refused " + std::to_string(degenerate) + " malformed curve(s).");
     }
+    CadBlockBakeBasePoint(&def);  // its content from its base, as the world walkers read it (issue #1732)
     st.drawing.blockDefs.push_back(std::move(def));
     ++imported;
   }
@@ -2884,9 +2948,21 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     }
     // Everything else: read it with the model-space reader, with the paper-space tags removed so the
     // reader does not skip it, into a scratch state at origin 0 and one unit per plotted inch.
+    if (EqCiNorm(recordType, "ATTRIB") || EqCiNorm(recordType, "SEQEND"))
+      continue;  // read with its INSERT
+    size_t hi = r.hi;
+    if (EqCiNorm(recordType, "INSERT"))
+      while (hi < t.size() && t[hi].code == 0 && (EqCiNorm(t[hi].value, "ATTRIB") || EqCiNorm(t[hi].value, "SEQEND"))) {
+        const bool last = EqCiNorm(t[hi].value, "SEQEND");
+        do
+          ++hi;
+        while (hi < t.size() && t[hi].code != 0);
+        if (last)
+          break;
+      }
     std::vector<DxfPair> sub;
-    sub.reserve(r.hi - r.lo);
-    for (size_t k = r.lo; k < r.hi; ++k)
+    sub.reserve(hi - r.lo);
+    for (size_t k = r.lo; k < hi; ++k)
       if (!(t[k].code == 67 || t[k].code == 410))
         sub.push_back(t[k]);
     AppCommandState scratch;
@@ -2908,7 +2984,9 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     }
     AppendScratchToPaperLayout(L, scratch);
     for (size_t refIndex = 0; refIndex < scratch.drawing.cadBlockRefs.size(); ++refIndex) {
-      const CadBlockRef& ref = scratch.drawing.cadBlockRefs[refIndex];
+      CadBlockRef& ref = scratch.drawing.cadBlockRefs[refIndex];
+      for (CadBlockAttrValue& value : ref.attributes)  // the definitions' text heights are at the drawing's scale
+        value.height /= std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
       L.paperBlockRefs.push_back(ref);
       if (refIndex < scratch.drawing.cadBlockRefAttrs.size())
         L.paperBlockRefAttrs.push_back(scratch.drawing.cadBlockRefAttrs[refIndex]);
@@ -3858,6 +3936,8 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   block.paperPolyClosed = src.userPolylineClosed;
   block.paperPolyAttrs = src.userPolylineAttrs;
   block.paperTexts = src.cadAnnotations;
+  for (CadAnnotation& an : block.paperTexts)  // the sheet writer writes plotted inches; a block is in drawing units
+    an.plottedHeightInches = CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch);
   block.paperTextAttrs = src.cadAnnotationAttrs;
   block.paperBlockRefs.reserve(src.nested.size());
   for (const CadBlockNested& nested : src.nested) {
