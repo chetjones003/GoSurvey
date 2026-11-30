@@ -1552,8 +1552,62 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
       CadBlockApplyActionsToPoint(def, localRef, &ax, &ay, "labels", group);
       CadBlockXformPoint(fr.xf, ax, ay, lz, wx, wy, wz);
     };
+    // Out of plan (issue #1700): the text stands in the plane the insert carries its own plane to, after the
+    // block's label actions when it lies in plan in the definition.
+    const auto placeOutOfPlan = [&](CadAnnotation& a) {
+      const bool inPlan = !CadAnnotationTilted(a);
+      const std::string group = CadBlockLabelGroupOf(a.text);
+      const double r = static_cast<double>(a.rotationRad);
+      const auto local = [&](double x, double y) {
+        if (inPlan)
+          CadBlockApplyActionsToPoint(def, localRef, &x, &y, "labels", group);
+        return CadAnnotationPlaneToLocal(a, x, y);
+      };
+      const ray3d::Vec3 at = local(a.insX, a.insY);
+      const auto carried = [&](double x, double y) {
+        const ray3d::Vec3 d = ray3d::Sub(local(a.insX + x, a.insY + y), at);
+        float wx = 0.f, wy = 0.f, wz = 0.f;
+        CadBlockXformDirection(fr.xf, static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z), &wx, &wy, &wz);
+        return ray3d::Vec3{wx, wy, wz};
+      };
+      const ray3d::Vec3 along = carried(std::cos(r), std::sin(r)), up = carried(-std::sin(r), std::cos(r));
+      const double alongLen = ray3d::Length(along), upLen = ray3d::Length(up);
+      ray3d::Vec3 n = ray3d::Cross(along, up);
+      const double nLen = ray3d::Length(n);
+      if (!(nLen > 1e-9 * alongLen * upLen) || !std::isfinite(nLen))
+        n = {0.0, 0.0, 1.0};  // squashed to a line: it has no plane left, and lies flat
+      else
+        n = ray3d::Scale(n, 1.0 / nLen);
+      if (std::fabs(n.x) <= 1e-6 && std::fabs(n.y) <= 1e-6 && n.z > 0.0)
+        n = {0.0, 0.0, 1.0};  // turned back into plan, exactly
+      const float width = CadMtextFrameWidth(a), height = CadMtextFrameHeight(a);
+      double wx = 0.0, wy = 0.0, wz = 0.0;
+      CadBlockXformPoint(fr.xf, at.x, at.y, at.z, &wx, &wy, &wz);
+      a.nx = static_cast<float>(n.x);
+      a.ny = static_cast<float>(n.y);
+      a.nz = static_cast<float>(n.z);
+      const ucs::Ucs u = CadAnnotationPlaneAxes(a);
+      a.insZ = static_cast<float>(ray3d::Dot({wx, wy, wz}, u.zAxis));
+      const ucs::Point2D q = CadAnnotationLocalToPlane(a, {wx, wy, wz});
+      a.insX = static_cast<float>(q.x);
+      a.insY = static_cast<float>(q.y);
+      a.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(along, u.yAxis), ray3d::Dot(along, u.xAxis)));
+      a.plottedHeightInches *= static_cast<float>(upLen);
+      if (a.kind == CadAnnotation::Kind::Mtext) {
+        CadMtextPlaceFrame(a, width * static_cast<float>(alongLen), height * static_cast<float>(upLen));
+      } else {
+        a.boxMinX = a.boxMaxX = a.insX;
+        a.boxMinY = a.boxMaxY = a.insY;
+      }
+    };
     for (const CadAnnotation& t : def.content.cadAnnotations) {
       CadAnnotation a = t;
+      if ((t.kind == CadAnnotation::Kind::Text || t.kind == CadAnnotation::Kind::Mtext) &&
+          (CadAnnotationTilted(t) || fr.xf.rotX != 0.f || fr.xf.rotY != 0.f)) {
+        placeOutOfPlan(a);
+        out->push_back(std::move(a));
+        continue;
+      }
       const std::string group = CadBlockLabelGroupOf(t.text);
       xformLabel(t.insX, t.insY, t.insZ, group, &a.insX, &a.insY, &a.insZ);
       a.rotationRad += fr.xf.rotZ;
@@ -1605,6 +1659,20 @@ inline void CadBlockCollectWorldAnnotations(const std::vector<CadBlockDefinition
     for (const CadBlockAttrDef& ad : def.attrDefs) {
       CadAnnotation a;
       a.kind = CadAnnotation::Kind::Text;
+      if (fr.xf.rotX != 0.f || fr.xf.rotY != 0.f) {  // it stands in the insert's plane, as its TEXT does (issue #1700)
+        a.text = ad.tag;  // the tag names its label group
+        a.insX = ad.localX;
+        a.insY = ad.localY;
+        a.insZ = ad.localZ;
+        a.plottedHeightInches = ad.height;
+        a.rotationRad = ad.rotationRad;
+        placeOutOfPlan(a);
+        a.text = valRef ? CadBlockAttrGet(*valRef, def, ad.tag) : std::string();
+        if (a.text.empty())
+          a.text = ad.defaultValue;
+        out->push_back(std::move(a));
+        continue;
+      }
       xformLabel(ad.localX, ad.localY, ad.localZ, CadBlockLabelGroupOf(ad.tag), &a.insX, &a.insY, &a.insZ);
       a.plottedHeightInches = ad.height * std::max(std::fabs(fr.xf.sx), std::fabs(fr.xf.sy));
       a.rotationRad = ad.rotationRad + fr.xf.rotZ;
@@ -1775,6 +1843,17 @@ inline void CadBlockWorldAabb(const std::vector<CadBlockDefinition>& defs, const
   std::vector<CadAnnotation> anns;
   CadBlockCollectWorldAnnotations(defs, ref, &anns);
   for (const CadAnnotation& a : anns) {
+    if (CadAnnotationTilted(a)) {  // where it stands, seen from above (issue #1700): TEXT by its insertion, as in plan
+      const ray3d::Vec3 at = CadAnnotationPlaneToLocal(a, a.insX, a.insY);
+      float x0 = static_cast<float>(at.x), y0 = static_cast<float>(at.y), x1 = x0, y1 = y0;
+      if (a.kind == CadAnnotation::Kind::Mtext && a.boxMaxX > a.boxMinX && a.boxMaxY > a.boxMinY)
+        CadTextAnnotationBounds(a, 0.f, &x0, &y0, &x1, &y1);
+      *mnX = std::min(*mnX, x0);
+      *mxX = std::max(*mxX, x1);
+      *mnY = std::min(*mnY, y0);
+      *mxY = std::max(*mxY, y1);
+      continue;
+    }
     *mnX = std::min(*mnX, a.insX);
     *mxX = std::max(*mxX, a.insX);
     *mnY = std::min(*mnY, a.insY);

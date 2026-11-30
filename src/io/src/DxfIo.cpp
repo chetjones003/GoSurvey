@@ -872,7 +872,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   // A TEXT or MTEXT in a tilted plane (issue #1700), read at the top level: \p ocsX, \p ocsY and
   // \p elev are its group 10/20/30 in its OCS (TEXT) and \p normal its group 210. Sets \p an's plane,
   // its plane coordinates (of the drawing's local storage) and its elevation. False when the
-  // normal is in plan or degenerate, or the text sits inside a block insert, which keeps the plan
+  // normal is in plan or degenerate, or the text sits inside an exploded insert, which keeps the plan
   // reading.
   auto placeTiltedText = [&](CadAnnotation& an, double ocsX, double ocsY, double elev, const ray3d::Vec3& normal,
                              double* planeX, double* planeY) -> bool {
@@ -2442,8 +2442,6 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
     content.userPolylineAttrs = std::move(scratch.drawing.userPolylineAttrs);
     content.cadAnnotations = std::move(scratch.drawing.cadAnnotations);
     content.cadAnnotationAttrs = std::move(scratch.drawing.cadAnnotationAttrs);
-    for (CadAnnotation& an : content.cadAnnotations)  // a block's content is drawn in plan (issue #1700)
-      CadAnnotationFlattenToPlan(an);
     for (size_t refIndex = 0; refIndex < scratch.drawing.cadBlockRefs.size(); ++refIndex) {
       const CadBlockRef& ref = scratch.drawing.cadBlockRefs[refIndex];
       CadBlockNested nested;
@@ -3521,6 +3519,11 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     flat(v);
     flush(v);
   }
+  const auto exactText = [](float v) {  // a normal is an angle: every digit counts (REQ-312)
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "%.17g", static_cast<double>(v));
+    return std::string(buf);
+  };
   for (size_t i = 0; i < L.paperTexts.size(); ++i) {
     const CadAnnotation& an = L.paperTexts[i];
     const Common c = commonOf(attrAt(L.paperTextAttrs, i));
@@ -3531,17 +3534,36 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       std::vector<DxfOutPair> v;
       begin(v, "MTEXT", c);
       v.push_back({100, "AcDbMText"});
-      v.push_back({10, num(an.insX)});
-      v.push_back({20, num(an.insY)});
-      v.push_back({30, "0.0"});
+      // The insertion is the attachment point on the frame (group 71), as in model space.
+      float insX = an.insX, insY = an.insY;
+      if (an.boxMaxX > an.boxMinX && an.boxMaxY > an.boxMinY)
+        CadMtextInsertionFromBox(an, &insX, &insY);
+      const bool tilted = !textFromTop && CadAnnotationTilted(an);  // in a block definition (issue #1700)
+      const ucs::Ucs plane = CadAnnotationPlaneAxes(an);
+      const double rot = static_cast<double>(an.rotationRad);
+      ray3d::Vec3 at{insX, insY, textFromTop ? 0.0 : static_cast<double>(an.insZ)};
+      ray3d::Vec3 dir{std::cos(rot), std::sin(rot), 0.0};
+      if (tilted) {
+        at = CadAnnotationPlaneToLocal(an, insX, insY);
+        dir = ray3d::Add(ray3d::Scale(plane.xAxis, std::cos(rot)), ray3d::Scale(plane.yAxis, std::sin(rot)));
+      }
+      v.push_back({10, num(at.x)});
+      v.push_back({20, num(at.y)});
+      v.push_back({30, num(at.z)});
       v.push_back({40, num(h)});
       v.push_back({41, num(std::max(1.0, std::fabs(static_cast<double>(an.boxMaxX - an.boxMinX))))});
-      v.push_back({71, "1"});  // top-left: insX/insY is the box's top-left corner
+      v.push_back({71, std::to_string(std::clamp(an.mtextAttach, 1, 9))});
       v.push_back({72, "0"});
-      v.push_back({11, num(std::cos(static_cast<double>(an.rotationRad)))});
-      v.push_back({21, num(std::sin(static_cast<double>(an.rotationRad)))});
-      v.push_back({31, "0.0"});  // direction vector carries the rotation; LibreDWG rejects group 50 here
-      flat(v);
+      v.push_back({11, num(dir.x)});
+      v.push_back({21, num(dir.y)});
+      v.push_back({31, num(dir.z)});  // direction vector carries the rotation; LibreDWG rejects group 50 here
+      if (tilted) {
+        v.push_back({210, exactText(an.nx)});
+        v.push_back({220, exactText(an.ny)});
+        v.push_back({230, exactText(an.nz)});
+      } else {
+        flat(v);
+      }
       v.push_back({1, oneLine(MtextRichFlattenToPlain(an.text))});
       flush(v);
     } else if (an.kind == CadAnnotation::Kind::Text) {
@@ -3561,7 +3583,12 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
         CadPaperTextBaselineShift(base, static_cast<float>(h), false);
       rec.x = num(base.insX);
       rec.y = num(base.insY);
-      rec.z = "0.0";
+      rec.z = textFromTop ? std::string("0.0") : num(base.insZ);
+      if (!textFromTop && CadAnnotationTilted(an)) {  // its OCS is its plane's own coordinates (issue #1700)
+        rec.extrusionX = exactText(an.nx);
+        rec.extrusionY = exactText(an.ny);
+        rec.extrusionZ = exactText(an.nz);
+      }
       rec.height = num(h);
       rec.text = (an.underline ? std::string("%%u") : std::string()) + oneLine(an.text);
       rec.rotationDeg = num(rotDeg);
