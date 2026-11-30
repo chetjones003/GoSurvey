@@ -606,9 +606,14 @@ inline void BlockRefSnaps(const CadDrawingEntityStore& store, std::size_t i, con
     CadBlockCollectWorldLines(store.blockDefs, br, EntityAttributes{}, &segs);
     for (const CadBlockWorldSeg& g : segs) {
       const ray3d::Vec3 a{g.x0, g.y0, g.z0}, b{g.x1, g.y1, g.z1};
-      s.point(EntitySnapFeature::Endpoint, a);
-      s.point(EntitySnapFeature::Endpoint, b);
-      s.point(EntitySnapFeature::Midpoint, {0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z)});
+      if (!g.chord || g.startsCurve)
+        s.point(EntitySnapFeature::Endpoint, a);
+      if (!g.chord || g.endsCurve)
+        s.point(EntitySnapFeature::Endpoint, b);
+      if (g.middleAtEnd)
+        s.point(EntitySnapFeature::Midpoint, b);
+      else if (!g.chord)
+        s.point(EntitySnapFeature::Midpoint, {0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z)});
     }
   }
   if (ctx.wants(EntitySnapFeature::Center)) {

@@ -999,6 +999,24 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
     CadMtextPlaceFrame(a, w, h);
 }
 
+/// Lays a TEXT or MTEXT flat as it shows from above, for a plot or a sheet (issue #1732). True when it is seen
+/// from behind, as in a mirrored block: its glyphs and lines then run up its own plan Y axis instead of down
+/// it, and an MTEXT's frame starts where its top-left corner shows.
+[[nodiscard]] inline bool CadAnnotationFlattenShown(CadAnnotation& a) {
+  const bool mtext = a.kind == CadAnnotation::Kind::Mtext;
+  const bool behind = CadAnnotationTilted(a) && a.nz < 0.f && (mtext || a.kind == CadAnnotation::Kind::Text);
+  const float w = CadMtextFrameWidth(a), h = CadMtextFrameHeight(a);
+  const ray3d::Vec3 corner = CadAnnotationPlaneToLocal(a, std::min(a.boxMinX, a.boxMaxX), std::max(a.boxMinY, a.boxMaxY));
+  CadAnnotationFlattenToPlan(a);
+  if (behind && mtext) {
+    a.boxMinX = static_cast<float>(corner.x);
+    a.boxMaxX = a.boxMinX + w;
+    a.boxMaxY = static_cast<float>(corner.y);
+    a.boxMinY = a.boxMaxY - h;
+  }
+  return behind;
+}
+
 /// Applies a similarity transform to an MTEXT: \p mapPoint moves its insertion point, the frame turns by
 /// \p addRotationRad and its width/height scale by \p sizeScale (> 0). Attachment is preserved.
 template <class MapPoint>

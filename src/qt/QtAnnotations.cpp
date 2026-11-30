@@ -929,8 +929,14 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
   };
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing);
-  for (std::size_t i = 0; i < state.drawing.cadAnnotations.size(); ++i) {
-    CadAnnotation annotation = state.drawing.cadAnnotations[i];
+  // The drawing's annotations, then the texts its block inserts show (issue #1732).
+  const std::vector<CadBlockShownText> blockTexts =
+      CadBlockShownTexts(state.drawing.blockDefs, state.drawing.cadBlockRefs, state.drawing.cadBlockRefAttrs, vp,
+                         state.drawing.modelUnitsPerPlottedInch, &state.drawing.annotationScales, state.currentAnnotationScaleIndex);
+  const std::size_t ownCount = state.drawing.cadAnnotations.size();
+  for (std::size_t i = 0; i < ownCount + blockTexts.size(); ++i) {
+    const CadBlockShownText* blockText = i >= ownCount ? &blockTexts[i - ownCount] : nullptr;
+    CadAnnotation annotation = blockText ? blockText->text : state.drawing.cadAnnotations[i];
     if (CadAnnotationIsDimension(annotation)) {
       const auto& style = CadDimensionStyleForAnnotation(state, annotation);
       // Size (style height, Overall scale, annotation scale, overrides) is resolved below by
@@ -944,10 +950,17 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       // Native zero-height styles leave each entity's chosen height intact.
       const float height = annotation.plottedHeightInches;
       TextStyles::RebakeAnnotation(annotation, *style);
-      if (style->heightInches == 0) annotation.plottedHeightInches = height;
+      // A block's text keeps the height its insert's scale gives it.
+      if (style->heightInches == 0 || blockText) annotation.plottedHeightInches = height;
     }
-    const auto* attrs = i < state.drawing.cadAnnotationAttrs.size() ? &state.drawing.cadAnnotationAttrs[i] : nullptr;
+    const auto* attrs = blockText ? &blockText->attr
+        : i < state.drawing.cadAnnotationAttrs.size() ? &state.drawing.cadAnnotationAttrs[i] : nullptr;
     if (attrs && CadEntityIdHidden(&state.hiddenEntityIds, attrs->id)) continue;
+    if (blockText) {  // an insert on a frozen layer hides its whole block
+      const std::string insertLayer = blockText->insertLayer.empty() ? "0" : blockText->insertLayer;
+      const CadLayerRow* row = FindDrawingLayerRowCi(state, insertLayer);
+      if ((row && row->frozen) || (vp != nullptr && IsLayerFrozenInViewport(*vp, insertLayer))) continue;
+    }
     if (annotation.annotative && !annotation.annotativeVisibleScaleNames.empty() && !activeScaleName.empty() &&
         std::find(annotation.annotativeVisibleScaleNames.begin(), annotation.annotativeVisibleScaleNames.end(), activeScaleName) ==
             annotation.annotativeVisibleScaleNames.end()) continue;
@@ -973,7 +986,8 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       }
     }
     const bool selected = vp == nullptr && std::any_of(state.selection.begin(), state.selection.end(), [&](const auto& value) {
-      return value.type == SelectedEntity::Type::Annotation && value.index == static_cast<int>(i);
+      return blockText ? value.type == SelectedEntity::Type::BlockRef && value.index == blockText->ref
+                       : value.type == SelectedEntity::Type::Annotation && value.index == static_cast<int>(i);
     });
     if (selected) color = textColor = QColor("#62aaff");
     QPen pen(color, 1.2); pen.setCosmetic(true);
