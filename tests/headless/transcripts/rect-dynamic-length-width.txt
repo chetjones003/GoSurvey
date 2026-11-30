@@ -1,0 +1,182 @@
+# RECT's opposite corner opens its dynamic input on Length / Width, so a size can be typed at the cursor.
+# A typed size goes to the side of the first corner the cursor is on; a typed sign fixes the side.
+
+NEW
+CMD RECT
+EXPECT DYNLABELS X Y
+DYN 10,20
+DYNKEY ENTER
+
+# --- Length, Tab, Width; cursor up-right -----------------------------------------------------------
+EXPECT DYNLABELS Length Width
+HOVER 60 70
+DYN 200
+DYNKEY TAB
+DYN 150
+EXPECT DYNLABELS Length Width
+DYNKEY ENTER
+CHECK ALL
+EXPECT LOG "200 x 150 rectangle created."
+EXPECT POLYVERT 0 0 10 20 0
+EXPECT POLYVERT 0 2 210 170 0
+
+# --- cursor down-left: the same sizes go the other way ----------------------------------------------
+CMD RECT
+CMD 0,0
+HOVER -5 -5
+DYN 30
+DYNKEY TAB
+DYN 12.5
+DYNKEY ENTER
+EXPECT POLYVERT 1 0 -30 -12.5 0
+EXPECT POLYVERT 1 2 0 0 0
+
+# --- one size typed: the other side follows the cursor ----------------------------------------------
+CMD RECT
+CMD 0,0
+HOVER 8 -6
+DYN 30
+DYNKEY ENTER
+EXPECT POLYVERT 2 0 0 -6 0
+EXPECT POLYVERT 2 2 30 0 0
+
+# --- a typed sign wins over the cursor ---------------------------------------------------------------
+CMD RECT
+CMD 0,0
+HOVER -5 -5
+DYN +30
+DYNKEY TAB
+DYN -10
+DYNKEY ENTER
+EXPECT POLYVERT 3 0 0 -10 0
+EXPECT POLYVERT 3 2 30 0 0
+
+# --- a comma is a coordinate and @ an offset, as at every other prompt ------------------------------
+CMD RECT
+CMD 100,100
+DYN 130,140
+EXPECT DYNLABELS X Y
+DYNKEY ENTER
+EXPECT POLYVERT 4 2 130 140 0
+CMD RECT
+CMD 100,100
+HOVER 0 0
+DYN @
+EXPECT DYNLABELS @ ΔX ΔY
+DYNKEY BACKSPACE
+EXPECT DYNLABELS Length Width
+DYN @7,-8
+DYNKEY ENTER
+EXPECT POLYVERT 5 0 100 92 0
+
+# --- the command line itself is unchanged -----------------------------------------------------------
+CMD RECT
+CMD 0,0
+CMD @4,5
+EXPECT POLYVERT 6 2 4 5 0
+
+# --- refused: a zero side, and text that is not a number --------------------------------------------
+CMD RECT
+CMD 0,0
+HOVER 5 5
+DYN 0
+DYNKEY ENTER
+EXPECT LOG "zero-width or zero-height"
+EXPECT POLYLINES 7
+CMD 0,0
+HOVER 5 5
+DYN 12..5
+DYNKEY ENTER
+EXPECT LOG "could not parse point"
+EXPECT POLYLINES 7
+ESC
+
+# --- a UCS turned about Z: the sides run along its axes, at the size typed, in preview and commit ----
+CMD UCS
+CMD Z
+CMD 90
+CMD RECT
+CMD 0,0
+EXPECT DYNLABELS Length Width
+HOVER -5 5
+EXPECT PREVIEWBOUNDS -5 0 0 0 5 0
+DYN 30
+DYNKEY TAB
+DYN 10
+DYNKEY ENTER
+EXPECT LOG "30 x 10 rectangle created."
+EXPECT POLYVERT 7 0 0 0 0
+EXPECT POLYVERT 7 2 -10 30 0
+CMD UCS
+CMD W
+
+CMD UCS
+CMD Z
+CMD 30
+CMD RECT
+CMD 0,0
+HOVER 5 20
+DYN 20
+DYNKEY TAB
+DYN 10
+DYNKEY ENTER
+EXPECT LOG "20 x 10 rectangle created."
+EXPECT POLYVERT 8 1 17.320508 10 0
+EXPECT POLYVERT 8 3 -5 8.660254 0
+CHECK ALL
+# a zero side along the turned axis is still refused
+CMD RECT
+CMD 0,0
+CMD @20,0
+EXPECT LOG "zero-width or zero-height"
+ESC
+CMD UCS
+CMD W
+
+# --- a turned UCS far from the origin: a large X does not hide a short side along Y, and a zero side is
+# --- still refused in either direction ----------------------------------------------------------------
+NEW
+CMD RECT
+CMD 0,0
+CMD @1,1
+CMD UCS
+CMD Z
+CMD 90
+CMD RECT
+CMD 0,-5000
+CMD @0.0004,1
+EXPECT LOG "0.0004 x 1 rectangle created."
+EXPECT POLYLINES 2
+CMD RECT
+CMD 0,-5000
+CMD @0.0004,0
+EXPECT LOG "zero-width or zero-height"
+CMD 0,-5000
+CMD @0,1
+EXPECT POLYLINES 2
+ESC
+CMD UCS
+CMD W
+CMD UCS
+CMD Z
+CMD 30
+CMD RECT
+CMD 5000,0
+CMD @20,0
+CMD 5000,0
+CMD @0,20
+EXPECT POLYLINES 2
+CMD 5000,0
+CMD @20,10
+EXPECT POLYLINES 3
+CMD UCS
+CMD W
+
+# --- a tilted work plane keeps X / Y (with the Z box of a view that is not plan to it) ----------------------------------------------------------------
+CMD UCS
+CMD X
+CMD 45
+CMD RECT
+CMD 0,0
+EXPECT DYNLABELS X Y Z
+ESC

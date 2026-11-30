@@ -143,6 +143,9 @@ The fields take your typing as soon as a point is asked for — from the drawing
 command line (where the cursor stays after you type the command), or from any panel you are not
 typing into. **Space** still acts as Enter there.
 
+At the opposite corner of `RECT` the two fields are **Length** and **Width** instead, and the preview
+draws the size you type. Typing a comma switches them to **X** and **Y**. See [[Drawing Tools]].
+
 Prompts that expect a bearing, angle, distance, option, or command name show a **single** field
 instead of two.
 

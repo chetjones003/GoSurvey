@@ -30,7 +30,7 @@ for a compact list inside the program.
 | `PDSIZE` | — | CAD point display size | [[Commands/pdsize]] |
 | `POINT` | — | Place CAD point markers (`PDMODE` / `PDSIZE`) | [[Commands/point]] |
 | `POLYLINE` | `PL` | Draw a connected polyline | [[Commands/polyline]] |
-| `RECT` | `RECTANG`, `RECTANGLE` | Draw a rectangle (two opposite corners) | [[Commands/rect]] |
+| `RECT` | `RECTANG`, `RECTANGLE` | Draw a rectangle (two opposite corners, or a corner with a length and width) | [[Commands/rect]] |
 | `REVCLOUD` | — | Revision cloud: click corners round an area, or convert a closed shape | [[Commands/revcloud]] |
 | `SPLINE` | `SPL` | Draw a NURBS spline (Fit or CV) | [[Commands/spline]] |
 
