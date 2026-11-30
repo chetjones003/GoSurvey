@@ -285,3 +285,32 @@ TEST_CASE("MTEXT frame: the height follows the wrapped content, so grips enclose
   CadMtextFitHeight(st, a, false);
   CHECK(CadMtextFrameHeight(a) == Catch::Approx(h * 1.3f));
 }
+
+TEST_CASE("RECT previews the typed length and width from the first corner", "[editor][rect]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  StartRectCommand(st, log);
+  SubmitViewportPick(st, 10, 20, log);
+  const auto prompt = CadDynInputPromptFor(st);
+  REQUIRE(prompt.haveBase);
+  REQUIRE(prompt.initialMode == dyninput::Mode::Dimensions);
+
+  dyninput::Group g;
+  dyninput::Reset(g, prompt.initialMode, /*showZ=*/true);
+  CHECK(dyninput::FieldCount(g) == 2);
+  const auto live = CadDynInputLive(st, prompt, g.mode, 4, 50, 0);
+  CHECK(dyninput::ShownValue(g, live, 0) == 6);
+  CHECK(dyninput::ShownValue(g, live, 1) == 30);
+
+  ray3d::Vec3 corner{};
+  CHECK_FALSE(CadDynInputTypedCorner(st, prompt, g, live, &corner));  // nothing typed: the cursor is the corner
+  dyninput::EditText(g, 0, "200");
+  REQUIRE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
+  CHECK(corner.x == -190);
+  CHECK(corner.y == 50);
+  dyninput::EditText(g, 1, "-5");
+  REQUIRE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
+  CHECK(corner.y == 15);
+  dyninput::EditText(g, 1, "abc");
+  CHECK_FALSE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
+}

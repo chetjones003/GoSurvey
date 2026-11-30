@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include "CadCommands.hpp"
 
@@ -43,6 +44,8 @@ public:
   std::function<void(const QPoint& globalPosition)> contextMenuRequested;
   std::function<void(const QPoint& globalPosition)> snapMenuRequested;
   std::function<bool()> submitLockedInput;
+  /// The opposite corner a typed Length / Width gives RECT (storage space); drawn to in place of the cursor.
+  std::optional<ray3d::Vec3> draftCorner;
   void SetOrientation(float azimuth, float elevation);
   /// Refreshes the native cursor after command state changes outside a mouse event.
   void RefreshCommandCursor();

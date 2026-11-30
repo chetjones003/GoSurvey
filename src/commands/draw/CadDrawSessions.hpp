@@ -178,6 +178,12 @@ class RectSession final : public CommandSession {
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;
 };
 
+/// The rectangle RECT draws between two opposite corners, as counter-clockwise storage-space corners,
+/// with its sides along the active UCS axes (a drawing under the WCS, a paper sheet and a tilted work
+/// plane use the storage axes). The commit and the preview both read this. False when it has no area.
+[[nodiscard]] bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, float y2, float outX[4],
+                                  float outY[4], double* length, double* width);
+
 class SplineSession final : public CommandSession {
  public:
   SplineMethod method = SplineMethod::Fit;

@@ -718,7 +718,8 @@ void EditorViewport::paintGL() {
     m_State.viewportLastSurveyLayoutHeightPx = static_cast<float>(std::max(1, height()));
     std::vector<float> rubber, preview, previewCircles, highlightCircles;
     std::vector<double> highlight;
-    AppendCadDraftRubberLines(m_State, m_Cursor.x, m_Cursor.y, m_State.orthoMode,
+    const ray3d::Vec3 draftPoint = draftCorner.value_or(m_Cursor);
+    AppendCadDraftRubberLines(m_State, draftPoint.x, draftPoint.y, m_State.orthoMode,
         camera.targetX, camera.targetY, camera.orthoHalfH, h, rubber);
     std::vector<float> trimRemovalLines;
     // Before the first trim-line point (or while picking pieces), preview the piece under the cursor.
