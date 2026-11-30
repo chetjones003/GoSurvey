@@ -4,6 +4,7 @@
 #include "ProjectWarnings.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -114,18 +115,27 @@ static void CommitPasteIntoModel(AppCommandState& st, double dx, double dy) {
     CadAnnotation a = cb.content.cadAnnotations[i];
     a.surveyPointLabelForId = -1;  // strip survey link so pasted labels are independent
     a.surveyLabelHasUserOffset = false;
-    a.insX += dx;
-    a.insY += dy;
-    if (a.kind == CadAnnotation::Kind::Mtext) {
-      a.boxMinX += dx; a.boxMinY += dy;
-      a.boxMaxX += dx; a.boxMaxY += dy;
-    } else if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear) {
-      a.dimExt1X += dx; a.dimExt1Y += dy;
-      a.dimExt2X += dx; a.dimExt2Y += dy;
-    } else if (a.kind == CadAnnotation::Kind::DimAngular) {
-      a.dimAngVertexX += dx; a.dimAngVertexY += dy;
-      a.dimExt1X += dx; a.dimExt1Y += dy;
-      a.dimExt2X += dx; a.dimExt2Y += dy;
+    // The paste offset in the text's own plane coordinates (the offset itself in plan; issue #1700).
+    float pdx = 0.f, pdy = 0.f, pdz = 0.f;
+    CadAnnotationPlaneDelta(a, static_cast<float>(dx), static_cast<float>(dy), 0.f, &pdx, &pdy, &pdz);
+    if (CadAnnotationTilted(a)) {
+      // The paste offset in its own plane, for its insertion, box and a dimension's points alike.
+      CadAnnotationShiftInPlane(a, pdx, pdy, pdz);
+    } else {
+      a.insX += pdx;
+      a.insY += pdy;
+      a.insZ += pdz;
+      if (a.kind == CadAnnotation::Kind::Mtext) {
+        a.boxMinX += pdx; a.boxMinY += pdy;
+        a.boxMaxX += pdx; a.boxMaxY += pdy;
+      } else if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear) {
+        a.dimExt1X += dx; a.dimExt1Y += dy;
+        a.dimExt2X += dx; a.dimExt2Y += dy;
+      } else if (a.kind == CadAnnotation::Kind::DimAngular) {
+        a.dimAngVertexX += dx; a.dimAngVertexY += dy;
+        a.dimExt1X += dx; a.dimExt1Y += dy;
+        a.dimExt2X += dx; a.dimExt2Y += dy;
+      }
     }
     // Cross-space height (paper→model): paper text height is in paper inches, which transfer 1:1 to model units;
     // model text stores plotted-inches (× modelUnitsPerPlottedInch = model units), so divide by the factor.
@@ -245,6 +255,7 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
     CadAnnotation a = src;
     a.surveyPointLabelForId = -1;
     a.surveyLabelHasUserOffset = false;
+    CadAnnotationFlattenToPlan(a);  // a sheet is flat: a tilted text lands as it shows from above (#1700)
     a.insX += dx;
     a.insY += dy;
     if (a.kind == CadAnnotation::Kind::Mtext) {
@@ -267,6 +278,12 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
       fr.vertsXyz[v + 1] += dy;
       fr.vertsXyz[v + 2] = 0.f;  // landing on a sheet: paper space is 2D (ADR-025 (g))
     }
+    // ... so the hatch lies in the sheet's plane (issue #1700). Its pattern angle keeps its value, as
+    // a change of normal without a turn keeps AutoCAD's group 52: seen from above, a tilted
+    // pattern's line families are skewed by different amounts, so no single plan angle shows it.
+    fr.nx = kFlatNormalX;
+    fr.ny = kFlatNormalY;
+    fr.nz = kFlatNormalZ;
     L.paperFilledRegions.push_back(std::move(fr));
     L.paperFilledRegionAttrs.push_back(cb.content.cadFilledRegionAttrs[i]);
   }
@@ -745,14 +762,20 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
       cb.content.cadAnnotations.push_back(st.drawing.cadAnnotations[k]);
       cb.content.cadAnnotationAttrs.push_back(k < st.drawing.cadAnnotationAttrs.size()
                                        ? st.drawing.cadAnnotationAttrs[k] : EntityAttributes{});
-      expandBbox(st.drawing.cadAnnotations[k].insX, st.drawing.cadAnnotations[k].insY);
+      // Where it stands: a tilted text keeps plane coordinates (issue #1700).
+      const CadAnnotation& copied = st.drawing.cadAnnotations[k];
+      const ray3d::Vec3 at = CadAnnotationPlaneToLocal(copied, copied.insX, copied.insY);
+      expandBbox(static_cast<float>(at.x), static_cast<float>(at.y));
     } else if (e.type == SelectedEntity::Type::Table) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadTables.size())
         continue;
       cb.content.cadTables.push_back(st.drawing.cadTables[k]);
       cb.content.cadTableAttrs.push_back(k < st.drawing.cadTableAttrs.size() ? st.drawing.cadTableAttrs[k] : EntityAttributes{});
-      expandBbox(st.drawing.cadTables[k].insX, st.drawing.cadTables[k].insY);
+      // Where its insertion stands: a tilted table keeps plane coordinates (issue #1700).
+      const CadTable& copiedTable = st.drawing.cadTables[k];
+      const ray3d::Vec3 tableAt = CadTablePlaneToLocal(copiedTable, copiedTable.insX, copiedTable.insY);
+      expandBbox(static_cast<float>(tableAt.x), static_cast<float>(tableAt.y));
     } else if (e.type == SelectedEntity::Type::BlockRef) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadBlockRefs.size())
@@ -784,6 +807,7 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
   // selection bbox (e.g. a title block's logo hatch carried with its linework — ADR-013 addendum), skipping
   // the ones already taken so they aren't duplicated.
   CopyEnclosedFilledRegions(cb, st.drawing.cadFilledRegions, st.drawing.cadFilledRegionAttrs, mnX, mnY, mxX, mxY, &directFills);
+  CadBlockCaptureReferencedDefs(st.drawing.blockDefs, cb.content.cadBlockRefs, cb.content.blockDefs);
 
   if (mnX > mxX) {
     cb.basePtX = 0.f;

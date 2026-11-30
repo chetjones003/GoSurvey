@@ -1,6 +1,7 @@
 #include "ConvertDrawing.hpp"
 
 #include "CadCoordinateFrame.hpp"
+#include "GoSurvey/Document/HatchGeom.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
 #include <algorithm>
@@ -98,11 +99,35 @@ template <class V> void MovePolylineVerts(V& verts, const Xf& f) {
   }
 }
 
+// A hatch in plan turns its pattern by the turn. A tilted one (issue #1700) turns its normal too, and
+// its pattern angle is measured afresh in its new OCS, as AutoCAD's ROTATE does.
 void MoveFilledRegions(std::vector<CadFilledRegion>& regions, const Xf& f, double rotationRad) {
+  constexpr double kPi = 3.14159265358979323846;
   for (CadFilledRegion& r : regions) {
+    const bool tilted = !hatchgeom::IsFlat(r);
+    ray3d::Vec3 dir = hatchgeom::PatternDirection(r);  // before the boundary moves
     MovePolylineVerts(r.vertsXyz, f);
-    r.patternAngleDeg += static_cast<float>(rotationRad * 180.0 / 3.14159265358979323846);
     r.patternScale *= static_cast<float>(f.s);
+    if (!tilted) {
+      r.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(static_cast<double>(r.patternAngleDeg) + rotationRad * 180.0 / kPi);
+      continue;
+    }
+    f.Dir(&dir.x, &dir.y);
+    dir.z *= f.sz / f.s;  // a direction in the plane: the vertical stretch tilts it as it tilts the plane
+    ray3d::Vec3 n{r.nx, r.ny, r.nz};
+    f.Dir(&n.x, &n.y);
+    n.z *= f.s / f.sz;  // a normal takes the inverse stretch, so it stays square to the stretched plane
+    const double len = ray3d::Length(n);
+    if (!(len > 1e-12) || !std::isfinite(len))
+      continue;
+    r.nx = static_cast<float>(n.x / len);
+    r.ny = static_cast<float>(n.y / len);
+    r.nz = static_cast<float>(n.z / len);
+    ucs::Ucs after;
+    if (!f.Turns() && f.sz == f.s)
+      continue;  // nothing turned: the angle keeps its value
+    if (hatchgeom::Ocs(r, &after))
+      r.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(std::atan2(ray3d::Dot(dir, after.yAxis), ray3d::Dot(dir, after.xAxis)) * 180.0 / kPi);
   }
 }
 
@@ -130,9 +155,15 @@ void MoveAnnotations(std::vector<CadAnnotation>& annotations, const Xf& f, doubl
       f.Pt(&a.dimExt1X, &a.dimExt1Y);
       f.Pt(&a.dimExt2X, &a.dimExt2Y);
       a.dimSignedOffset *= f.s;
+      if (a.kind == CadAnnotation::Kind::DimLinear)  // its dimension line turns with the drawing
+        a.dimLinearRotationRad = CadDimLinearNormalizedAngle(a.dimLinearRotationRad + rotationRad);
     }
-    if (a.kind == CadAnnotation::Kind::DimAngular)
+    if (a.kind == CadAnnotation::Kind::DimAngular) {  // its vertex, rays and radius move together
       f.Pt(&a.dimAngVertexX, &a.dimAngVertexY);
+      f.Pt(&a.dimExt1X, &a.dimExt1Y);
+      f.Pt(&a.dimExt2X, &a.dimExt2Y);
+      a.dimSignedOffset *= f.s;
+    }
   }
 }
 
@@ -177,6 +208,15 @@ std::vector<std::string> UnconvertibleKinds(const AppCommandState& st, bool rota
     k.push_back(Plural(st.drawing.cadMultileaders.size(), "multileader", "multileaders"));
   if (!st.drawing.pdfAttachments.empty())
     k.push_back(Plural(st.drawing.pdfAttachments.size(), "PDF underlay", "PDF underlays"));
+  // A tilted text keeps plane coordinates (issue #1700); the conversion moves plan coordinates.
+  const size_t tiltedText = static_cast<size_t>(std::count_if(st.drawing.cadAnnotations.begin(), st.drawing.cadAnnotations.end(),
+                                                              [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
+  if (tiltedText > 0)  // text and dimensions alike
+    k.push_back(Plural(tiltedText, "annotation in a tilted plane", "annotations in tilted planes"));
+  const size_t tiltedTables = static_cast<size_t>(std::count_if(st.drawing.cadTables.begin(), st.drawing.cadTables.end(),
+                                                                [](const CadTable& t) { return CadTableTilted(t); }));
+  if (tiltedTables > 0)  // plane coordinates as well (issue #1700)
+    k.push_back(Plural(tiltedTables, "table in a tilted plane", "tables in tilted planes"));
   size_t viewports = 0;
   for (const PaperLayout& l : st.drawing.paperLayouts)
     viewports += l.viewports.size();
@@ -272,6 +312,14 @@ void ApplyDrawingConversion(AppCommandState& st, const geo::Similarity& t, std::
 
 std::vector<std::string> UnconvertibleKinds(const CadClipboard& cb, bool rotates) {
   std::vector<std::string> k;
+  const size_t tiltedText = static_cast<size_t>(std::count_if(cb.content.cadAnnotations.begin(), cb.content.cadAnnotations.end(),
+                                                              [](const CadAnnotation& a) { return CadAnnotationTilted(a); }));
+  if (tiltedText > 0)  // plane coordinates (issue #1700), which the conversion does not move
+    k.push_back(Plural(tiltedText, "annotation in a tilted plane", "annotations in tilted planes"));
+  const size_t tiltedTables = static_cast<size_t>(std::count_if(cb.content.cadTables.begin(), cb.content.cadTables.end(),
+                                                                [](const CadTable& t) { return CadTableTilted(t); }));
+  if (tiltedTables > 0)
+    k.push_back(Plural(tiltedTables, "table in a tilted plane", "tables in tilted planes"));
   if (rotates) {  // the same rule as for a drawing: a turn about the vertical axis cannot tilt an arc exactly
     size_t tilted = 0;
     for (const CadArc& a : cb.content.userArcs)

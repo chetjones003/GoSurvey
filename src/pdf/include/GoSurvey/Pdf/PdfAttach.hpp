@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "GoSurvey/Pdf/PdfSnap.hpp"
 #include <cstdint>
 #include <memory>
@@ -21,6 +23,11 @@ struct PdfAttachment {
   /// Counter-clockwise rotation in degrees from +X axis (math convention).
   float rotationDeg = 0.f;
 
+  /// True for a mirrored underlay: AutoCAD stores it as a negative X scale (PDFUNDERLAY group 41),
+  /// so the page runs to the left of its insertion point before the rotation (issue #1700). MIRROR
+  /// sets it; the page itself is never flipped on disk.
+  bool mirrored = false;
+
   /// Page dimensions in PDF points (1 pt = 1/72 inch).
   float pageWidthPts = 0.f;
   float pageHeightPts = 0.f;
@@ -29,6 +36,8 @@ struct PdfAttachment {
   unsigned int glTexId = 0;
   int texW = 0;
   int texH = 0;
+  float rasterDpi = 150.f;
+  bool needsReload = false; ///< Placement was loaded from disk and is awaiting viewport resources.
 
   bool snapEnabled = true; ///< Master underlay snap toggle (ribbon Enable Snap).
   bool snapLines   = true;
@@ -75,6 +84,37 @@ struct PdfAttachment {
   std::shared_ptr<const SnapData> snapData;
   bool snapVisDark = false;         ///< true when foreground = bright (dark-bg PDF)
 };
+
+/// An underlay rotation in [0, 360) degrees, AutoCAD's range for group 50.
+inline float PdfNormalizedRotationDeg(double deg) {
+  if (!std::isfinite(deg))
+    return 0.f;
+  const float r = static_cast<float>(std::fmod(std::fmod(deg, 360.0) + 360.0, 360.0));
+  return r >= 360.f ? 0.f : r;  // a value an ulp under 360 rounds to 360 as a float
+}
+
+/// Page point (\p pageX, \p pageY) in PDF points, from the page's lower-left corner, to drawing
+/// coordinates: scaled, mirrored across the page's own Y axis when \ref PdfAttachment::mirrored,
+/// rotated by \ref PdfAttachment::rotationDeg and moved to the insertion point. The one placement
+/// every draw, pick, snap and box test uses, so they cannot disagree.
+inline void PdfPageToWorld(const PdfAttachment& a, double pageX, double pageY, double* wx, double* wy) {
+  const double r = static_cast<double>(a.rotationDeg) * 3.14159265358979323846 / 180.0;
+  const double cs = std::cos(r), sn = std::sin(r);
+  const double lx = pageX * a.scale * (a.mirrored ? -1.0 : 1.0);
+  const double ly = pageY * a.scale;
+  *wx = static_cast<double>(a.insertX) + lx * cs - ly * sn;
+  *wy = static_cast<double>(a.insertY) + lx * sn + ly * cs;
+}
+
+/// The inverse of \ref PdfPageToWorld: a drawing point to PDF points on the page.
+inline void PdfWorldToPage(const PdfAttachment& a, double wx, double wy, double* pageX, double* pageY) {
+  const double r = static_cast<double>(a.rotationDeg) * 3.14159265358979323846 / 180.0;
+  const double cs = std::cos(r), sn = std::sin(r);
+  const double dx = wx - static_cast<double>(a.insertX), dy = wy - static_cast<double>(a.insertY);
+  const double sc = a.scale > 1e-12f ? static_cast<double>(a.scale) : 1e-12;
+  *pageX = (dx * cs + dy * sn) / sc * (a.mirrored ? -1.0 : 1.0);
+  *pageY = (-dx * sn + dy * cs) / sc;
+}
 
 /// Opaque per-document draft cache used by the PDFATTACH dialog.
 struct PdfDraftCache;
@@ -165,6 +205,9 @@ bool PdfAttach_FinishBuild(const PdfAttachPixelResult& res, const char* filePath
 
 /// Release the GL texture held by an attachment (safe to call on default-init).
 void PdfAttach_ReleaseTexture(PdfAttachment& att);
+
+/// Rebuild a saved placement's runtime resources with the viewport GL context current.
+bool PdfAttach_Reload(PdfAttachment& att);
 
 /// Page dimensions in PDF points from the draft cache (0 on bad index or null cache).
 float PdfDraftCache_PageWidthPts (const PdfDraftCache* cache, int pageIndex);

@@ -1,43 +1,15 @@
 #pragma once
 
-#include "CadEntities.hpp"
+// CadAnnotation comes in through cadblock.hpp, as for the rest of Document (ADR-0010).
+#include <GoSurvey/Document/cadblock.hpp>
+#include <GoSurvey/Document/AngleNormalize.hpp>
 
 #include <algorithm>
 #include <cmath>
 
-/// Header-only dimension frame geometry (issue #110). Same math previously lived in CadCommands.cpp;
-/// tests and the paper-viewport overlay need it without linking the command layer.
-
-template <class T>
-inline T CadAngNormalizeMinusPiToPiT(T a) {
-  constexpr T kPi = static_cast<T>(3.14159265358979323846);
-  for (int n = 0; n < 16; ++n) {
-    if (a > kPi)
-      a -= 2 * kPi;
-    else if (a < -kPi)
-      a += 2 * kPi;
-    else
-      break;
-  }
-  return a;
-}
-
-inline float CadAngNormalizeMinusPiToPi(float a) { return CadAngNormalizeMinusPiToPiT(a); }
-/// Double overload for the angular frame, which measures in double (issue #1668).
-inline double CadAngNormalizeMinusPiToPi(double a) { return CadAngNormalizeMinusPiToPiT(a); }
-
-/// Makes a dimension text rotation readable (REQ-477, issue #804). For an input in [-pi, pi]
-/// radians, the result is in (-pi/2, pi/2], undoing the flip caused by reversing extension points.
-/// Normalization performs at most 16 full turns, so larger inputs may remain outside that range.
-inline float CadDimReadableTextRotation(float a) {
-  constexpr float kHalfPi = 1.57079632679489661923f;
-  float r = CadAngNormalizeMinusPiToPi(a);
-  if (r > kHalfPi)
-    r -= 2.f * kHalfPi;
-  else if (r <= -kHalfPi)
-    r += 2.f * kHalfPi;
-  return r;
-}
+/// Header-only dimension frame geometry (issue #110). Document owns it (ADR-0011): an annotation's
+/// box (AnnotationBounds.hpp) is built from it, and tests and the paper-viewport overlay need it
+/// without linking the command layer.
 
 inline bool CadDimAlignedGeometry(const CadAnnotation& a, float* sx1, float* sy1, float* sx2, float* sy2, float* tx,
                                   float* ty, float* nx, float* ny, double* measLen) {
@@ -84,44 +56,65 @@ inline bool CadDimAlignedGeometry(const CadAnnotation& a, float* sx1, float* sy1
   return true;
 }
 
+/// A linear dimension's line angle (group 50) in [0, 2pi), the range AutoCAD reports.
+[[nodiscard]] inline double CadDimLinearNormalizedAngle(double r) {
+  constexpr double kTwoPi = 6.28318530717958647692;
+  if (!std::isfinite(r))
+    return 0.0;
+  r = std::fmod(r, kTwoPi);
+  return r < 0.0 ? r + kTwoPi : r;
+}
+
+/// The unit direction of a linear dimension's line at angle \p r, exact at the four cardinal angles
+/// (cos(pi/2) is 6e-17, not 0): a horizontal or vertical dimension measures exactly its X or Y span,
+/// and a zero span stays zero at any coordinate size.
+inline void CadDimLinearAxis(double r, double* ux, double* uy) {
+  constexpr double kHalfPi = 1.57079632679489661923;
+  const double q = r / kHalfPi;
+  const double k = std::round(q);
+  if (std::fabs(q - k) < 1.e-12) {
+    switch ((static_cast<long long>(k) % 4 + 4) % 4) {
+    case 0: *ux = 1.0; *uy = 0.0; return;
+    case 1: *ux = 0.0; *uy = 1.0; return;
+    case 2: *ux = -1.0; *uy = 0.0; return;
+    default: *ux = 0.0; *uy = -1.0; return;
+    }
+  }
+  *ux = std::cos(r);
+  *uy = std::sin(r);
+}
+
 inline bool CadDimLinearGeometry(const CadAnnotation& a, float* sx1, float* sy1, float* sx2, float* sy2, float* tx,
                                  float* ty, float* nx, float* ny, double* measLen) {
   if (!sx1 || !sy1 || !sx2 || !sy2 || !tx || !ty || !nx || !ny || !measLen)
     return false;
   if (a.kind != CadAnnotation::Kind::DimLinear)
     return false;
+  // AutoCAD's rotated linear dimension (DIMENSION group 50): the dimension line runs along
+  // u = (cos r, sin r), offset along n = (-sin r, cos r) from the chord midpoint, and measures the
+  // extension points' span projected onto u. r = 0 is horizontal, pi/2 vertical.
   const double x1 = a.dimExt1X, y1 = a.dimExt1Y, x2 = a.dimExt2X, y2 = a.dimExt2Y;  // issue #1668
-  const double cmx = 0.5 * (x1 + x2);
-  const double cmy = 0.5 * (y1 + y2);
-  if (!a.dimLinearVertical) {
-    const double span = std::fabs(x2 - x1);
-    if (span < 1.e-8)
-      return false;
-    const double dmy = cmy + a.dimSignedOffset;
-    *sx1 = static_cast<float>(x1);
-    *sy1 = static_cast<float>(dmy);
-    *sx2 = static_cast<float>(x2);
-    *sy2 = static_cast<float>(dmy);
-    *tx = (x2 >= x1) ? 1.f : -1.f;
-    *ty = 0.f;
-    *nx = 0.f;
-    *ny = 1.f;
-    *measLen = span;
-  } else {
-    const double span = std::fabs(y2 - y1);
-    if (span < 1.e-8)
-      return false;
-    const double dmx = cmx + a.dimSignedOffset;
-    *sx1 = static_cast<float>(dmx);
-    *sy1 = static_cast<float>(y1);
-    *sx2 = static_cast<float>(dmx);
-    *sy2 = static_cast<float>(y2);
-    *tx = 0.f;
-    *ty = (y2 >= y1) ? 1.f : -1.f;
-    *nx = 1.f;
-    *ny = 0.f;
-    *measLen = span;
-  }
+  double ux = 1.0, uy = 0.0;
+  CadDimLinearAxis(a.dimLinearRotationRad, &ux, &uy);
+  const double nX = -uy, nY = ux;
+  const double along = (x2 - x1) * ux + (y2 - y1) * uy;
+  const double span = std::fabs(along);
+  if (!(span >= 1.e-8) || !std::isfinite(span) || !std::isfinite(a.dimSignedOffset))
+    return false;
+  const double cmx = 0.5 * (x1 + x2), cmy = 0.5 * (y1 + y2);
+  const double lx = cmx + nX * a.dimSignedOffset, ly = cmy + nY * a.dimSignedOffset;  // on the dimension line
+  const double t1 = (x1 - cmx) * ux + (y1 - cmy) * uy;
+  const double t2 = (x2 - cmx) * ux + (y2 - cmy) * uy;
+  *sx1 = static_cast<float>(lx + ux * t1);
+  *sy1 = static_cast<float>(ly + uy * t1);
+  *sx2 = static_cast<float>(lx + ux * t2);
+  *sy2 = static_cast<float>(ly + uy * t2);
+  const double sgn = along >= 0.0 ? 1.0 : -1.0;
+  *tx = static_cast<float>(ux * sgn);
+  *ty = static_cast<float>(uy * sgn);
+  *nx = static_cast<float>(nX);
+  *ny = static_cast<float>(nY);
+  *measLen = span;
   return true;
 }
 

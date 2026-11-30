@@ -2,9 +2,11 @@
 
 #include "CadCommands.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
+#include <GoSurvey/Document/EntityKindOps.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 #include <cstdio>
 
 namespace CadCoord {
@@ -51,17 +53,47 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     add2(&pv.x, &pv.y);
     st.drawing.setVertex(vi, pv);
   }
+  // Plane coordinates (issue #1700): the plan shift read in a tilted plane's axes, in double precision
+  // and added to each stored value before it is rounded once, as add2 does in plan.
+  const auto addPlaneShift = [&](const ucs::Ucs& u, auto* x, auto* y, float* z) {
+    const auto add = [](auto* v, double d) { *v = static_cast<std::remove_reference_t<decltype(*v)>>(static_cast<double>(*v) + d); };
+    add(x, dx * u.xAxis.x + dy * u.xAxis.y);
+    add(y, dx * u.yAxis.x + dy * u.yAxis.y);
+    if (z != nullptr)
+      add(z, dx * u.zAxis.x + dy * u.zAxis.y);
+  };
   for (CadAnnotation& an : st.drawing.cadAnnotations) {
+    if (CadAnnotationTilted(an)) {
+      const ucs::Ucs u = CadAnnotationPlaneAxes(an);
+      addPlaneShift(u, &an.insX, &an.insY, &an.insZ);
+      addPlaneShift(u, &an.boxMinX, &an.boxMinY, nullptr);
+      addPlaneShift(u, &an.boxMaxX, &an.boxMaxY, nullptr);
+      if (an.kind == CadAnnotation::Kind::DimAligned || an.kind == CadAnnotation::Kind::DimLinear ||
+          an.kind == CadAnnotation::Kind::DimAngular) {
+        addPlaneShift(u, &an.dimExt1X, &an.dimExt1Y, nullptr);
+        addPlaneShift(u, &an.dimExt2X, &an.dimExt2Y, nullptr);
+      }
+      if (an.kind == CadAnnotation::Kind::DimAngular)
+        addPlaneShift(u, &an.dimAngVertexX, &an.dimAngVertexY, nullptr);
+      continue;
+    }
     add2(&an.insX, &an.insY);
     add2(&an.boxMinX, &an.boxMinY);
     add2(&an.boxMaxX, &an.boxMaxY);
-    if (an.kind == CadAnnotation::Kind::DimAligned || an.kind == CadAnnotation::Kind::DimLinear) {
+    if (an.kind == CadAnnotation::Kind::DimAligned || an.kind == CadAnnotation::Kind::DimLinear ||
+        an.kind == CadAnnotation::Kind::DimAngular) {
       add2(&an.dimExt1X, &an.dimExt1Y);
       add2(&an.dimExt2X, &an.dimExt2Y);
     }
+    if (an.kind == CadAnnotation::Kind::DimAngular)  // its vertex moves with its rays
+      add2(&an.dimAngVertexX, &an.dimAngVertexY);
   }
-  for (CadTable& t : st.drawing.cadTables)
-    add2(&t.insX, &t.insY);
+  for (CadTable& t : st.drawing.cadTables) {
+    if (CadTableTilted(t))
+      addPlaneShift(CadTablePlaneAxes(t), &t.insX, &t.insY, &t.insZ);
+    else
+      add2(&t.insX, &t.insY);
+  }
   // Stride 3, but only X and Y are rebased — Z is absolute and never carries a document origin
   // (ADR-025 D2). The +2 slot is deliberately skipped.
   for (CadFilledRegion& fr : st.drawing.cadFilledRegions)
@@ -112,6 +144,36 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       add2(&moved.toX, &moved.toY);
     }
   }
+  // The kinds whose plan move is their own operation: every point they store goes with it.
+  namespace doc = GoSurvey::Document;
+  const auto shift = doc::SimilarityTransform::Translation({dx, dy, 0.0});
+  for (doc::EntityKind kind : {doc::EntityKind::Multileader, doc::EntityKind::Spline, doc::EntityKind::Point,
+                               doc::EntityKind::BlockRef, doc::EntityKind::Mesh, doc::EntityKind::PipeRun,
+                               doc::EntityKind::PositionMarker}) {
+    const size_t count = doc::EntityCountForKind(st.drawing, kind);
+    for (size_t i = 0; i < count; ++i)
+      (void)doc::TransformEntity(st.drawing, {kind, static_cast<int>(i)}, shift);
+  }
+  for (PdfAttachment& att : st.drawing.pdfAttachments)
+    add2(&att.insertX, &att.insertY);
+  // A point cloud's placement and preview sample, in a shifted copy: the cloud itself is shared.
+  for (auto& cloud : st.drawing.cadPointClouds) {
+    if (!cloud)
+      continue;
+    auto moved = std::make_shared<CadPointCloud>(*cloud);
+    add2(&moved->placement.origin[0], &moved->placement.origin[1]);
+    for (size_t i = 0; i + 2 < moved->pointsXyz.size(); i += 3)
+      add2(&moved->pointsXyz[i], &moved->pointsXyz[i + 1]);
+    cloud = std::move(moved);
+  }
+  for (alignment::ViewFrameGroup& group : st.drawing.viewFrameGroups)
+    for (alignment::ViewFrame& frame : group.frames) {
+      add2(&frame.centre.x, &frame.centre.y);
+      for (auto& corner : frame.corner)
+        add2(&corner.x, &corner.y);
+    }
+  for (alignment::SampleLine& line : st.drawing.sampleLines)
+    add2(&line.origin.x, &line.origin.y);
 }
 
 void ApplyDocumentOriginRebase(AppCommandState& st, double newOriginX, double newOriginY,

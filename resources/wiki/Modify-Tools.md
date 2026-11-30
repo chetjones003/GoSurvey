@@ -25,8 +25,20 @@ MOVE/COPY: Second point — click or X,Y or @dx,dy from base | ESC cancel
 2. **Base point** — click or type `X,Y`. Snap to a corner or a survey point for an exact move.
 3. **Second point** — click, type `X,Y`, or type `@dx,dy` for an exact displacement from the base.
 
-Text and MTEXT show a live transform preview while choosing the destination, as linework does.
-Selected PDF underlays also preview MOVE, COPY, SCALE and ROTATE.
+**Live preview.** MOVE, COPY, ROTATE, SCALE, MIRROR, ARRAY, STRETCH and the gizmo show a ghost of
+the result while you pick. The ghost is the command's own operation applied to a copy of the
+selection, so it shows what the click will produce: SCALE grows the elevation too, a tilted ROTATE
+or polar ARRAY turns about the UCS Z axis, and anything the command refuses (for example text under
+a tilted rotation) is left out of the ghost. Linework, curves, splines, hatch outlines, block
+inserts, solids, pipe runs, imported models, feature lines and alignments draw as wireframe; tables
+draw their outline, multileaders their leaders, and points and Position Markers their marker; TEXT
+and MTEXT draw as ghost text; PDF underlays draw as a faded copy of the page.
+
+Two things the ghost cannot know in advance: a solid the modelling kernel rejects at the click is
+still drawn, and the click then reports it unchanged. A very large ARRAY ghost stops adding copies
+at about a million segments, so the viewport stays responsive; the array itself is complete.
+PASTE shows the clipboard's objects at the cursor too, but text copied from a sheet previews at
+its sheet height and is resized only when it lands in model space.
 
 **Example — shift everything 5 feet east and 2 feet north:**
 
@@ -116,6 +128,37 @@ SCALE ref: Second point of new length (preview) | ESC cancel
 
 Pick two points across something whose real length you know, then type that real length. This is
 how you scale a traced or imported drawing to a known dimension.
+
+SCALE is uniform in X, Y **and Z** about the base point, as in AutoCAD. A line at elevation 3 scaled
+by 2 from a base at elevation 0 ends up at elevation 6. Survey points and feature lines scale with
+everything else, so a breakline stays on the linework it was traced from.
+
+---
+
+## What MOVE, COPY, ROTATE, SCALE, MIRROR and ARRAY do to each object
+
+Every one of these commands applies the same move, turn, resize or flip to every selected object,
+the way AutoCAD does. COPY, rotate-copy, MIRROR and ARRAY make the copies first, then transform them.
+
+| Object | Behaviour |
+|---|---|
+| Lines, circles, arcs, ellipses, polylines, splines, points, solids, pipe runs, imported models | Every command, including ROTATE about a tilted UCS axis and MIRROR across a tilted mirror plane |
+| Block references | Every command. A mirrored block gets a negative X scale, as AutoCAD stores it |
+| Hatch fills | Every command, including ROTATE about a tilted UCS axis and MIRROR across a tilted mirror plane. ROTATE turns the pattern with the boundary, SCALE scales the pattern spacing, and MIRROR keeps the pattern angle (AutoCAD's `MIRRHATCH 0`). A hatch stood up by `3DROTATE` keeps its own plane: its pattern is drawn in that plane, and DWG, DXF and `.gs` files keep the plane |
+| TEXT, MTEXT | Every command, including `3DROTATE`, ROTATE about a tilted UCS axis and MIRROR across a tilted plane: text tipped out of plan keeps its own plane, as in AutoCAD, and DWG, DXF and `.gs` files keep that plane. Copied onto a sheet, a tilted text lies flat where it shows from above. MIRROR keeps text readable (AutoCAD's `MIRRTEXT 0`): the text lands on the mirror image of where it was and reads normally. TEXT and MTEXT are turned end for end when the mirror reverses their left-to-right direction, and top for bottom otherwise, as in AutoCAD, so text mirrored across a horizontal line keeps its angle. As in AutoCAD, TEXT is judged in its own plane, while MTEXT is judged against the current UCS |
+| Tables | Every command, including `3DROTATE`, ROTATE about a tilted UCS axis and MIRROR across a tilted plane: the table stands in its own plane, turned rigidly, and `.gs` files keep that plane (DWG and DXF write its grid and cell text in that plane). A tilted table's cells are edited after turning it back into plan. MIRROR keeps it readable, as AutoCAD does: turned end for end when its rows would otherwise read more than 90 degrees from before, else with its rows running up from its title |
+| Dimensions | Linear, aligned and angular dimensions take every command, including `3DROTATE`, ROTATE about a tilted UCS axis and MIRROR across a tilted plane: they stand in their own plane, as in AutoCAD, and DWG, DXF and `.gs` files keep that plane. A tilted linear or aligned dimension's grips drag in its own plane. Their text is always turned end for end by MIRROR |
+| Multileaders | Every command, including `3DROTATE`, ROTATE about a tilted UCS axis and MIRROR across a tilted plane: the leaders turn in 3D and the label stands in its own plane, as in AutoCAD, and DWG and `.gs` files keep that plane. The label stays readable under MIRROR, turned back the same way as MTEXT |
+| PDF underlays | MOVE, COPY, ROTATE, SCALE and MIRROR. A mirrored underlay shows its page mirrored, as AutoCAD stores it (a negative X scale) |
+| Position Markers | MOVE and COPY only (they mark a surveyed position) |
+| Point clouds | MOVE, COPY, ROTATE, 3DROTATE, SCALE and ARRAY, as AutoCAD does: the scan is not rewritten, only where it sits in the drawing. MIRROR and STRETCH leave a point cloud where it is (AutoCAD does the same), and the command line says so |
+| Surfaces | Refused: a surface is rebuilt from its definition |
+
+Anything a command cannot transform is left alone and named in the command line, for example
+`ROTATE — 1 survey point label(s) excluded: it stores no plane normal, so it cannot be tipped out of plan yet.`
+A survey point's label stays in plan with its point. A tilted MTEXT's or dimension's grips drag in
+its own plane, except while you look at that plane edge-on. A block keeps tilted TEXT and MTEXT as they
+stand; a tilted dimension goes into a block laid flat.
 
 ---
 
@@ -253,6 +296,9 @@ are reported in the command log.
 | **Paste** | `Ctrl+V` | Edit ▸ Paste, ribbon Paste | `PASTE` |
 | **Paste at Original Coordinates** | — | Right-click ▸ Clipboard ▸ Paste at Original Coordinates | `PASTEORIG`, `PO` |
 | **Paste Special** | — | Home ribbon ▸ Clipboard ▸ Paste Special: Paste Block References, or Paste at Original Coordinates | `PASTEBLOCK`, `PASTEORIG` |
+
+**Paste Block References** imports the definitions used by the copied blocks, including nested
+blocks. GoSurvey gives imported definitions unique names when those names are already in use.
 
 > **Note on Cut** — Cut copies the selection to the clipboard, then erases it, so one Undo brings
 > the objects back. It needs a selection. Cut works only when the clipboard can carry every selected

@@ -636,3 +636,561 @@ TEST_CASE("Off and hide-plot viewports emit no model content to PDF (REQ-482)", 
   state.drawing.paperLayouts[0].viewports[0].on = false;
   CHECK(PlotPathPoints(state, "req482-viewport-off").empty());
 }
+
+namespace {
+
+// Plots a landscape sheet and returns the baseline start of every text object, in sheet inches.
+std::vector<std::array<double, 2>> PlottedTextBaselines(AppCommandState& st, const std::string& tag) {
+  const auto path = std::filesystem::temp_directory_path() / ("gosurvey-text-anchor-" + tag + ".pdf");
+  std::vector<std::string> log;
+  FPDF_InitLibrary();
+  REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+  FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+  REQUIRE(doc != nullptr);
+  FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+  REQUIRE(page != nullptr);
+  std::vector<std::array<double, 2>> out;
+  for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+    FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+    FS_MATRIX m{};
+    if (FPDFPageObj_GetType(obj) == FPDF_PAGEOBJ_TEXT && FPDFPageObj_GetMatrix(obj, &m))
+      out.push_back({m.e / kPt, m.f / kPt});
+  }
+  FPDF_ClosePage(page);
+  FPDF_CloseDocument(doc);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  return out;
+}
+
+AppCommandState LandscapeSheet() {
+  AppCommandState st;
+  PaperLayout L;
+  L.name = "Sheet";
+  L.landscape = true;
+  L.portraitWidthIn = kSheetH;
+  L.portraitHeightIn = kSheetW;
+  st.drawing.paperLayouts.push_back(L);
+  return st;
+}
+
+}  // namespace
+
+TEST_CASE("A sheet TEXT plots its baseline one height down its own Y axis, at any angle (issue #1700)", "[plot][issue1700]") {
+  for (const double deg : {0.0, 30.0, 90.0, 180.0}) {
+    INFO("rotation " << deg);
+    const double r = deg * 3.14159265358979323846 / 180.0;
+    AppCommandState st = LandscapeSheet();
+    CadAnnotation t;
+    t.kind = CadAnnotation::Kind::Text;
+    t.text = "AB";
+    t.fontFamily = "Arial";
+    t.plottedHeightInches = 0.5f;
+    t.insX = 5.f;
+    t.insY = 4.f;
+    t.rotationRad = static_cast<float>(r);
+    st.drawing.paperLayouts[0].paperTexts = {t};
+    st.drawing.paperLayouts[0].paperTextAttrs.resize(1);
+    const auto got = PlottedTextBaselines(st, "sheet");
+    REQUIRE(got.size() == 1);
+    CHECK_THAT(got[0][0], WithinAbs(5.0 + 0.5 * std::sin(r), 0.01));
+    CHECK_THAT(got[0][1], WithinAbs(4.0 - 0.5 * std::cos(r), 0.01));
+  }
+}
+
+TEST_CASE("A model TEXT plots through a viewport on its baseline, where the model draws it (issue #1700)",
+          "[plot][issue1700]") {
+  AppCommandState st = LandscapeSheet();
+  Viewport vp;
+  vp.modelCenterX = 0.0;
+  vp.modelCenterY = 0.0;
+  vp.scaleModelPerPaperIn = 1.f;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  st.drawing.paperLayouts[0].viewports.push_back(vp);
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Text;
+  t.text = "AB";
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.25f;
+  st.drawing.cadAnnotations = {t};  // its baseline at the model point in the viewport's middle
+  st.drawing.cadAnnotationAttrs.resize(1);
+  const auto got = PlottedTextBaselines(st, "model");
+  REQUIRE(got.size() == 1);
+  CHECK_THAT(got[0][0], WithinAbs(vp.paperXIn + 0.5 * vp.paperWIn, 0.01));
+  CHECK_THAT(got[0][1], WithinAbs(vp.paperYIn + 0.5 * vp.paperHIn, 0.01));
+}
+
+TEST_CASE("A table whose rows run up plots each cell's text in its own cell (issue #1700)", "[plot][issue1700]") {
+  AppCommandState st = LandscapeSheet();
+  CadTable t;
+  t.insX = 2.f;
+  t.insY = 4.f;
+  t.width = 4.f;
+  t.height = 2.f;
+  t.cols = 1;
+  t.cells = {"A", "B"};
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.25f;
+  t.localYFlipped = true;  // rows up from y 4: A in 4..5, B in 5..6
+  st.drawing.paperLayouts[0].paperTables = {t};
+  st.drawing.paperLayouts[0].paperTableAttrs.resize(1);
+  const auto got = PlottedTextBaselines(st, "tableup");
+  REQUIRE(got.size() == 2);
+  CHECK_THAT(got[0][1], WithinAbs(5.0 - 0.02 - 0.25, 0.01));
+  CHECK_THAT(got[1][1], WithinAbs(6.0 - 0.02 - 0.25, 0.01));
+  for (const auto& b : got)
+    CHECK_THAT(b[0], WithinAbs(2.02, 0.01));
+}
+
+namespace {
+
+// A sheet with one viewport centred on model (0,0), 10 model units per sheet inch.
+AppCommandState SheetWithViewport(Viewport* vpOut) {
+  AppCommandState st = LandscapeSheet();
+  Viewport vp;
+  vp.modelCenterX = 0.0;
+  vp.modelCenterY = 0.0;
+  vp.scaleModelPerPaperIn = 10.f;
+  st.drawing.modelUnitsPerPlottedInch = 10.f;
+  st.drawing.paperLayouts[0].viewports.push_back(vp);
+  *vpOut = vp;
+  return st;
+}
+
+// Every stroked segment's ends on the plotted sheet, in sheet inches.
+std::vector<std::array<double, 4>> PlottedSegments(AppCommandState& st, const std::string& tag) {
+  const auto path = std::filesystem::temp_directory_path() / ("gosurvey-text-anchor-" + tag + ".pdf");
+  std::vector<std::string> log;
+  FPDF_InitLibrary();
+  REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+  FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+  REQUIRE(doc != nullptr);
+  FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+  REQUIRE(page != nullptr);
+  std::vector<std::array<double, 4>> out;
+  for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+    FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+    if (FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_PATH)
+      continue;
+    float px = 0.f, py = 0.f;
+    for (int k = 0; k < FPDFPath_CountSegments(obj); ++k) {
+      FPDF_PATHSEGMENT seg = FPDFPath_GetPathSegment(obj, k);
+      float x = 0.f, y = 0.f;
+      FPDFPathSegment_GetPoint(seg, &x, &y);
+      if (FPDFPathSegment_GetType(seg) == FPDF_SEGMENT_LINETO)
+        out.push_back({px / kPt, py / kPt, x / kPt, y / kPt});
+      px = x;
+      py = y;
+    }
+  }
+  FPDF_ClosePage(page);
+  FPDF_CloseDocument(doc);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  return out;
+}
+
+bool HasSegment(const std::vector<std::array<double, 4>>& segs, double x0, double y0, double x1, double y1) {
+  const auto close = [](double a, double b) { return std::fabs(a - b) < 0.01; };
+  return std::any_of(segs.begin(), segs.end(), [&](const auto& s) {
+    return (close(s[0], x0) && close(s[1], y0) && close(s[2], x1) && close(s[3], y1)) ||
+           (close(s[2], x0) && close(s[3], y0) && close(s[0], x1) && close(s[1], y1));
+  });
+}
+
+}  // namespace
+
+TEST_CASE("MTEXT plots along its own axes, line under line, on a sheet and through a viewport (issue #1700)", "[plot][issue1700]") {
+  for (const double deg : {0.0, 90.0, 210.0}) {
+    INFO("rotation " << deg);
+    const double r = deg * 3.14159265358979323846 / 180.0, cr = std::cos(r), sr = std::sin(r);
+    Viewport vp;
+    AppCommandState st = SheetWithViewport(&vp);
+    CadAnnotation m;
+    m.kind = CadAnnotation::Kind::Mtext;
+    m.text = "one\ntwo";
+    m.fontFamily = "Arial";
+    m.plottedHeightInches = 0.2f;
+    m.mtextAttach = 1;
+    m.rotationRad = static_cast<float>(r);
+    const bool sheet = deg != 210.0;
+    if (sheet) {
+      m.insX = 5.f;
+      m.insY = 4.f;
+      CadMtextPlaceFrame(m, 2.f, 1.f);
+      st.drawing.paperLayouts[0].paperTexts = {m};
+      st.drawing.paperLayouts[0].paperTextAttrs.resize(1);
+    } else {
+      CadMtextPlaceFrame(m, 20.f, 10.f);  // top left at model (0,0)
+      st.drawing.cadAnnotations = {m};
+      st.drawing.cadAnnotationAttrs.resize(1);
+    }
+    const double ox = sheet ? 5.0 : vp.paperXIn + 0.5 * vp.paperWIn, oy = sheet ? 4.0 : vp.paperYIn + 0.5 * vp.paperHIn;
+    const auto got = PlottedTextBaselines(st, "mtext");
+    REQUIRE(got.size() == 2);
+    for (int line = 0; line < 2; ++line) {
+      const double down = 0.2 + 0.28 * line;
+      CHECK_THAT(got[static_cast<std::size_t>(line)][0], WithinAbs(ox + down * sr, 0.01));
+      CHECK_THAT(got[static_cast<std::size_t>(line)][1], WithinAbs(oy - down * cr, 0.01));
+    }
+  }
+}
+
+TEST_CASE("A model table plots its grid through a viewport, its text at its model size (issue #1700)", "[plot][issue1700]") {
+  Viewport vp;
+  AppCommandState st = SheetWithViewport(&vp);
+  st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn = 20.f;  // half the drawing scale
+  CadTable t;
+  t.width = 20.f;
+  t.height = 8.f;
+  t.cols = 2;
+  t.cells = {"TITLE", "", "A", "B"};
+  t.mergeTitleRow = true;
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.2f;
+  st.drawing.cadTables = {t};
+  st.drawing.cadTableAttrs.resize(1);
+  const double cx = vp.paperXIn + 0.5 * vp.paperWIn, cy = vp.paperYIn + 0.5 * vp.paperHIn;
+  const auto segs = PlottedSegments(st, "tablegrid");
+  CHECK(HasSegment(segs, cx, cy, cx + 1.0, cy));                    // top
+  CHECK(HasSegment(segs, cx, cy - 0.2, cx + 1.0, cy - 0.2));        // under the title
+  CHECK(HasSegment(segs, cx, cy - 0.4, cx + 0.5, cy - 0.4));        // bottom, cell by cell
+  CHECK(HasSegment(segs, cx + 0.5, cy - 0.4, cx + 1.0, cy - 0.4));
+  CHECK(HasSegment(segs, cx + 0.5, cy - 0.2, cx + 0.5, cy - 0.4));  // between the columns, below the merged title
+  CHECK_FALSE(HasSegment(segs, cx + 0.5, cy, cx + 0.5, cy - 0.4));
+  const auto text = PlottedTextBaselines(st, "tabletext");
+  REQUIRE(text.size() == 3);
+  CHECK_THAT(text[0][1], WithinAbs(cy - 0.5 * (0.2 + 0.1), 0.01));  // the title, 0.1 in high here, in the middle of its row
+  CHECK(text[0][0] < cx + 0.5);                                     // and centred across it
+  CHECK(text[0][0] > cx + 0.2);
+  CHECK_THAT(text[1][0], WithinAbs(cx, 0.01));
+  CHECK_THAT(text[1][1], WithinAbs(cy - 0.2 - 0.1, 0.01));
+}
+
+TEST_CASE("A model multileader plots through a viewport: leader, arrowhead and label (issue #1700)", "[plot][issue1700]") {
+  Viewport vp;
+  AppCommandState st = SheetWithViewport(&vp);
+  CadMultileader m;
+  m.pathXyz = {0.f, 0.f, 0.f, 10.f, 0.f, 0.f};
+  m.arrowSizeWorld = 2.f;
+  m.label.kind = CadAnnotation::Kind::Mtext;
+  m.label.text = "Note";
+  m.label.fontFamily = "Arial";
+  m.label.plottedHeightInches = 0.2f;
+  m.label.ovHeight = true;
+  m.label.insX = 10.f;
+  CadMtextPlaceFrame(m.label, 10.f, 2.f);
+  st.drawing.cadMultileaders = {m};
+  st.drawing.cadMultileaderAttrs.resize(1);
+  const double cx = vp.paperXIn + 0.5 * vp.paperWIn, cy = vp.paperYIn + 0.5 * vp.paperHIn;
+  const auto segs = PlottedSegments(st, "mleader");
+  CHECK(HasSegment(segs, cx, cy, cx + 1.0, cy));
+  CHECK(HasSegment(segs, cx, cy, cx + 0.2, cy + 0.07));
+  const auto text = PlottedTextBaselines(st, "mleadertext");
+  REQUIRE(text.size() == 1);
+  CHECK_THAT(text[0][0], WithinAbs(cx + 1.0, 0.01));
+  CHECK_THAT(text[0][1], WithinAbs(cy - 0.2, 0.01));
+  // Frozen in the viewport, it does not plot.
+  st.drawing.cadMultileaderAttrs[0].layer = "NOTES";
+  CadLayerRow row;
+  row.name = "NOTES";
+  st.drawing.drawingLayerTable.push_back(row);
+  st.drawing.paperLayouts[0].viewports[0].frozenLayers.push_back("NOTES");
+  CHECK(PlottedTextBaselines(st, "mleaderfrozen").empty());
+}
+
+TEST_CASE("A dimension plots through a viewport with filled arrowheads and its label centred on its point (issue #1700)", "[plot][issue1700]") {
+  Viewport vp;
+  AppCommandState st = SheetWithViewport(&vp);
+  CadAnnotation d;
+  d.kind = CadAnnotation::Kind::DimLinear;
+  d.dimExt1X = -10.0;
+  d.dimExt2X = 10.0;
+  d.dimSignedOffset = 4.0;
+  d.insY = 4.f;
+  d.text = "20.00";
+  d.fontFamily = "Arial";
+  d.plottedHeightInches = 0.2f;
+  st.drawing.cadAnnotations = {d};
+  st.drawing.cadAnnotationAttrs.resize(1);
+  const double cx = vp.paperXIn + 0.5 * vp.paperWIn;
+  const auto text = PlottedTextBaselines(st, "dimlabel");
+  REQUIRE(text.size() == 1);
+  CHECK(text[0][0] < cx - 0.05);  // the label starts half its width back of the middle
+  CHECK(text[0][0] > cx - 0.5);
+  const auto path = std::filesystem::temp_directory_path() / "gosurvey-dim-arrows.pdf";
+  std::vector<std::string> log;
+  REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+  FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+  REQUIRE(doc != nullptr);
+  FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+  REQUIRE(page != nullptr);
+  int filled = 0;
+  for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+    FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+    int fill = 0;
+    FPDF_BOOL stroke = 0;
+    if (FPDFPageObj_GetType(obj) == FPDF_PAGEOBJ_PATH && FPDFPath_GetDrawMode(obj, &fill, &stroke) && fill != 0)
+      ++filled;
+  }
+  FPDF_ClosePage(page);
+  FPDF_CloseDocument(doc);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  CHECK(filled == 2);
+}
+
+TEST_CASE("Text seen through a twisted viewport plots turned with the view (issue #1700)", "[plot][issue1700]") {
+  Viewport vp;
+  AppCommandState st = SheetWithViewport(&vp);
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Mtext;
+  t.text = "ONE\nTWO";
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.2f;
+  CadMtextPlaceFrame(t, 20.f, 6.f);
+  st.drawing.cadAnnotations = {t};
+  st.drawing.cadAnnotationAttrs.resize(1);
+  const auto plan = PlottedTextBaselines(st, "twistplan");
+  st.drawing.paperLayouts[0].viewports[0].camRollDeg = 30.f;
+  const auto twisted = PlottedTextBaselines(st, "twisted");
+  REQUIRE(plan.size() == 2);
+  REQUIRE(twisted.size() == 2);
+  // The lines stay one pitch apart, square to the direction they read in.
+  const double pitch = plan[0][1] - plan[1][1];
+  const double dx = twisted[1][0] - twisted[0][0], dy = twisted[1][1] - twisted[0][1];
+  CHECK_THAT(std::hypot(dx, dy), WithinAbs(pitch, 1e-3));
+  CHECK_THAT(std::fabs(dx), WithinAbs(pitch * 0.5, 1e-3));
+}
+
+TEST_CASE("A table tipped out of plan plots its cell text inside its own cells (issue #1700)", "[plot][issue1700]") {
+  Viewport vp;
+  AppCommandState st = SheetWithViewport(&vp);
+  CadTable t;
+  t.width = 20.f;
+  t.height = 8.f;
+  t.cols = 1;
+  t.cells = {"A", "B"};
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.1f;
+  st.drawing.cadTables = {t};
+  st.drawing.cadTableAttrs.resize(1);
+  REQUIRE(GoSurvey::Document::TransformEntity(st.drawing, {GoSurvey::Document::EntityKind::Table, 0},
+                               GoSurvey::Document::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, 1.0471975511965976)));
+  const double cy = vp.paperYIn + 0.5 * vp.paperHIn;
+  const auto text = PlottedTextBaselines(st, "tilttable");
+  REQUIRE(text.size() == 2);
+  CHECK_THAT(text[0][1], WithinAbs(cy - 0.05, 0.005));  // one text height down its cell, seen at 60 degrees
+  CHECK_THAT(text[1][1], WithinAbs(cy - 0.25, 0.005));
+}
+
+TEST_CASE("MTEXT and leader labels stand on their attachment as AutoCAD's do (issue #1700)", "[plot][issue1700]") {
+  // -MTEXT exploded in AutoCAD 2025: bottom, the last baseline on the insertion; middle, half the block from
+  // the first line's capitals to the last baseline; top, the first baseline one height down.
+  for (int attach : {1, 4, 7})
+    for (int lines : {1, 2}) {
+      INFO("attach " << attach << " lines " << lines);
+      Viewport vp;
+      AppCommandState st = SheetWithViewport(&vp);
+      CadAnnotation m;
+      m.kind = CadAnnotation::Kind::Mtext;
+      m.text = lines == 1 ? "AB" : "AB\nCD";
+      m.fontFamily = "Arial";
+      m.plottedHeightInches = 0.2f;
+      m.mtextAttach = attach;
+      CadMtextPlaceFrame(m, 20.f, 6.f);
+      st.drawing.cadAnnotations = {m};
+      st.drawing.cadAnnotationAttrs.resize(1);
+      CadMultileader ml;
+      ml.pathXyz = {0.f, 0.f, 0.f, 5.f, 0.f, 0.f};
+      ml.label = m;
+      ml.label.ovHeight = ml.label.ovFont = true;
+      st.drawing.cadMultileaders = {ml};
+      st.drawing.cadMultileaderAttrs.resize(1);
+      CadAnnotation sheet = m;
+      sheet.insX = 0.5f;
+      sheet.insY = 0.5f;
+      CadMtextPlaceFrame(sheet, 2.f, 0.6f);
+      st.drawing.paperLayouts[0].paperTexts.push_back(sheet);
+      st.drawing.paperLayouts[0].paperTextAttrs.push_back({});
+      const double cy = vp.paperYIn + 0.5 * vp.paperHIn, h = 0.2, pitch = 1.4 * h;
+      const double first = attach == 1 ? -h : attach == 4 ? 0.5 * (h + (lines - 1) * pitch) - h : (lines - 1) * pitch;
+      int inViewport = 0, onSheet = 0;
+      for (const auto& t : PlottedTextBaselines(st, "attach"))
+        for (int l = 0; l < lines; ++l) {
+          inViewport += std::fabs(t[1] - (cy + first - l * pitch)) < 0.005;
+          onSheet += std::fabs(t[1] - (0.5 + first - l * pitch)) < 0.005;
+        }
+      CHECK(inViewport == 2 * lines);  // the MTEXT and the leader label
+      CHECK(onSheet == lines);
+    }
+}
+
+TEST_CASE("Block inserts plot: text through a viewport, and text on a sheet (issue #1732)", "[plot][block][issue1732]") {
+  CadBlockDefinition def;
+  def.name = "B";
+  def.content.pushLine({0, 0, 0, 1, 0, 0});
+  def.content.userLineAttrs.push_back({});
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Text;
+  t.text = "AB";
+  t.fontFamily = "Arial";
+  t.plottedHeightInches = 0.25f;
+  t.insX = 0.5f;
+  t.insY = 0.25f;
+  def.content.cadAnnotations = {t};
+  def.content.cadAnnotationAttrs.resize(1);
+  CadBlockAttrDef hidden;
+  hidden.tag = "H";
+  hidden.defaultValue = "H";
+  hidden.invisible = true;
+  def.attrDefs = {hidden};
+  CadBlockRef ref;
+  ref.defName = "B";
+  CadBlockAttrSet(&ref, "H", "H");
+
+  SECTION("through a viewport, unless its layer is frozen there") {
+    AppCommandState st = LandscapeSheet();
+    Viewport vp;
+    vp.scaleModelPerPaperIn = 1.f;
+    const double cx = vp.paperXIn + 0.5 * vp.paperWIn, cy = vp.paperYIn + 0.5 * vp.paperHIn;
+    st.drawing.modelUnitsPerPlottedInch = 1.f;
+    st.drawing.blockDefs = {def};
+    st.drawing.cadBlockRefs = {ref};
+    st.drawing.cadBlockRefAttrs.resize(1);
+    st.drawing.cadBlockRefAttrs[0].layer = "BLK";
+    st.drawing.paperLayouts[0].viewports.push_back(vp);
+    const auto got = PlottedTextBaselines(st, "blockvp");
+    REQUIRE(got.size() == 1);
+    CHECK_THAT(got[0][0], WithinAbs(cx + 0.5, 0.01));
+    CHECK_THAT(got[0][1], WithinAbs(cy + 0.25, 0.01));
+    // Mirrored: its text runs back from the mirrored point.
+    st.drawing.cadBlockRefs[0].xf.sx = -1.f;
+    const auto mirrored = PlottedTextBaselines(st, "blockmir");
+    REQUIRE(mirrored.size() == 1);
+    CHECK_THAT(mirrored[0][0], WithinAbs(cx - 0.5, 0.01));
+    CHECK_THAT(mirrored[0][1], WithinAbs(cy + 0.25, 0.01));
+    // An insert on a frozen layer hides content on its own layers too.
+    st.drawing.blockDefs[0].content.cadAnnotationAttrs[0].layer = "OTHER";
+    CHECK(PlottedTextBaselines(st, "blockown").size() == 1);
+    st.drawing.paperLayouts[0].viewports[0].frozenLayers = {"BLK"};
+    CHECK(PlottedTextBaselines(st, "blockfrz").empty());
+  }
+  SECTION("on a sheet, at its size in drawing units") {
+    AppCommandState st = LandscapeSheet();
+    st.drawing.modelUnitsPerPlottedInch = 2.f;
+    st.drawing.blockDefs = {def};
+    ref.xf.x = 4.0;
+    ref.xf.y = 3.0;
+    st.drawing.paperLayouts[0].paperBlockRefs = {ref};
+    st.drawing.paperLayouts[0].paperBlockRefAttrs.resize(1);
+    for (const float sy : {1.f, -1.f}) {
+      st.drawing.paperLayouts[0].paperBlockRefs[0].xf.sy = sy;
+      const auto got = PlottedTextBaselines(st, "blocksheet");
+      REQUIRE(got.size() == 1);
+      CHECK_THAT(got[0][0], WithinAbs(4.5, 0.01));
+      CHECK_THAT(got[0][1], WithinAbs(3.0 + 0.25 * sy, 0.01));
+      const auto texts = CadBlockSheetTexts(st.drawing.blockDefs, st.drawing.paperLayouts[0], 2.f);
+      REQUIRE(texts.size() == 1);
+      CHECK(texts[0].behind == (sy < 0.f));
+      CHECK_THAT(texts[0].text.plottedHeightInches, WithinAbs(0.5, 1e-5));
+    }
+  }
+}
+
+TEST_CASE("A mirrored block's MTEXT frame starts where its top-left corner shows (issue #1732)", "[plot][block][issue1732]") {
+  CadBlockDefinition def;
+  def.name = "B";
+  CadAnnotation m;
+  m.kind = CadAnnotation::Kind::Mtext;
+  m.text = "AB\nCD";
+  m.plottedHeightInches = 0.2f;
+  m.insX = 2.f;
+  m.insY = 3.f;
+  m.mtextAttach = 5;
+  CadMtextPlaceFrame(m, 4.f, 2.f);  // its top-left corner at (0, 4)
+  def.content.cadAnnotations = {m};
+  def.content.cadAnnotationAttrs.resize(1);
+  CadBlockRef ref;
+  ref.defName = "B";
+  ref.xf.sx = -1.f;
+  std::vector<CadAnnotation> texts;
+  std::vector<EntityAttributes> attrs;
+  CadBlockCollectWorldAnnotations({def}, ref, &texts, {}, &attrs);
+  REQUIRE(texts.size() == 1);
+  CHECK(CadAnnotationFlattenShown(texts[0]));
+  CHECK_THAT(texts[0].boxMinX, WithinAbs(0.0, 1e-4));
+  CHECK_THAT(texts[0].boxMaxY, WithinAbs(4.0, 1e-4));
+  CHECK_THAT(CadMtextFrameWidth(texts[0]), WithinAbs(4.0, 1e-4));
+  CHECK_THAT(std::cos(texts[0].rotationRad), WithinAbs(-1.0, 1e-4));
+}
+
+TEST_CASE("A block's arcs, ellipses and arc edges are drawn and plot through a viewport (issue #1732)", "[plot][block][issue1732]") {
+  CadBlockDefinition def;
+  def.name = "B";
+  CadArc arc;
+  arc.r = 1.0;
+  arc.sweepRad = 3.1415927f;
+  def.content.userArcs = {arc};
+  CadEllipse ellipse;
+  ellipse.majVx = 2.f;
+  ellipse.ratio = 0.5f;
+  def.content.userEllipses = {ellipse};
+  def.content.userPolylineOffsets = {0, 2};
+  def.content.userPolylineVerts = {-3.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+  def.content.userPolylineVertsBulge = {1.f, 0.f};  // a half circle below its chord
+  def.content.userPolylineClosed = {0};
+  CadBlockRef ref;
+  ref.defName = "B";
+  std::vector<CadBlockWorldSeg> segs;
+  CadBlockCollectWorldLines({def}, ref, {}, &segs);
+  double top = 0.0, bottom = 0.0, right = 0.0;
+  for (const CadBlockWorldSeg& s : segs) {
+    top = std::max(top, s.y1);
+    bottom = std::min(bottom, s.y1);
+    right = std::max(right, s.x1);
+  }
+  CHECK_THAT(top, WithinAbs(1.0, 0.01));
+  CHECK_THAT(bottom, WithinAbs(-3.0, 0.01));
+  CHECK_THAT(right, WithinAbs(3.0, 0.01));
+  // A curve's chords offer no snap points but its own ends.
+  std::vector<CadBlockWorldPoint> snaps;
+  CadBlockCollectSnapPoints({def}, ref, &snaps);
+  int ends = 0, middles = 0;
+  for (const CadBlockWorldPoint& p : snaps) {
+    ends += std::fabs(p.y) < 1e-6 && (std::fabs(std::fabs(p.x) - 1.0) < 1e-6 || std::fabs(std::fabs(p.x) - 3.0) < 1e-6);
+    middles += std::fabs(p.x) < 1e-6 && (std::fabs(p.y - 1.0) < 1e-6 || std::fabs(p.y + 3.0) < 1e-6);
+  }
+  CHECK(snaps.size() == 7);  // the insertion point, and two ends and a middle of the arc and of the bulged edge
+  CHECK(ends == 4);
+  CHECK(middles == 2);
+  AppCommandState st = LandscapeSheet();
+  Viewport vp;
+  vp.scaleModelPerPaperIn = 4.f;
+  st.drawing.paperLayouts[0].viewports.push_back(vp);
+  st.drawing.blockDefs = {def};
+  const auto plottedSegments = [&](const char* tag) {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / (std::string("gosurvey-blk-") + tag + ".pdf");
+    std::vector<std::string> log;
+    FPDF_InitLibrary();
+    REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+    FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+    REQUIRE(doc != nullptr);
+    FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+    int n = 0;
+    for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+      FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+      if (FPDFPageObj_GetType(obj) == FPDF_PAGEOBJ_PATH)
+        n += FPDFPath_CountSegments(obj);
+    }
+    FPDF_ClosePage(page);
+    FPDF_CloseDocument(doc);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    return n;
+  };
+  const int before = plottedSegments("none");
+  st.drawing.cadBlockRefs = {ref};
+  st.drawing.cadBlockRefAttrs.resize(1);
+  CHECK(plottedSegments("block") >= before + 2 * static_cast<int>(segs.size()));
+}

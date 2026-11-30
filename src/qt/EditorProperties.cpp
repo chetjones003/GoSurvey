@@ -133,7 +133,7 @@ void EditorWindow::BuildPropertiesPanel() {
   m_PropertiesScroll->setObjectName("propertiesPanel");
   m_PropertiesScroll->setWidgetResizable(true);
   m_PropertiesScroll->setFrameShape(QFrame::NoFrame);
-  m_PropertiesScroll->setMinimumWidth(250);
+  m_PropertiesScroll->setMinimumWidth(200);
 }
 
 void EditorWindow::RefreshProperties() {
@@ -188,15 +188,15 @@ void EditorWindow::RefreshProperties() {
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
   body->setStyleSheet(QtApplyAccent(QString::fromLatin1(R"(
     #propertiesBody QLineEdit, #propertiesBody QComboBox, #propertiesBody QAbstractSpinBox {
-      min-height:18px; padding:1px 4px; border-radius:2px;
+      min-height:16px; padding:0 3px; border-radius:2px;
     }
     #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QAbstractSpinBox:focus {
       border:1px solid @strong@;
     }
   )"), darkTheme));
   auto* root = new QVBoxLayout(body);
-  root->setContentsMargins(4, 4, 4, 4);
-  root->setSpacing(3);
+  root->setContentsMargins(2, 2, 2, 2);
+  root->setSpacing(2);
   const int precision = st.displayLinearPrecision;
   auto fmt = [precision](double v) { return QString::fromStdString(FormatLinear(v, precision)); };
 
@@ -257,7 +257,7 @@ void EditorWindow::RefreshProperties() {
     auto* emptyState = new QLabel("Select an object in the drawing area to view its properties.", body);
     emptyState->setObjectName("propertiesEmptyState");
     emptyState->setWordWrap(true);
-    emptyState->setMargin(8);
+    emptyState->setMargin(5);
     emptyState->setStyleSheet("color:palette(text); background:palette(alternate-base); border:1px solid palette(mid); border-radius:4px;");
     root->addWidget(emptyState);
     auto* selectInDrawing = new QPushButton("Select in drawing area", body);
@@ -283,7 +283,7 @@ void EditorWindow::RefreshProperties() {
     box->setObjectName(name);
     auto* layout = new QVBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(2);
+    layout->setSpacing(1);
     auto* heading = new QLabel(title, box);
     heading->setObjectName("propertiesSectionHeading");
     QFont f = heading->font(); f.setBold(true); heading->setFont(f);
@@ -300,7 +300,7 @@ void EditorWindow::RefreshProperties() {
   auto addRow = [&](QVBoxLayout* grid, const QString& label, QWidget* field, char axis = 0) {
     auto* row = new QWidget(grid->parentWidget());
     auto* outer = new QHBoxLayout(row);
-    outer->setContentsMargins(4, 0, 4, 0);
+    outer->setContentsMargins(3, 0, 2, 0);
     outer->setSpacing(5);
     auto* caption = new QLabel(label, row);
     caption->setObjectName("propertiesRowLabel");
@@ -311,7 +311,7 @@ void EditorWindow::RefreshProperties() {
     fieldRow->setContentsMargins(0, 0, 0, 0); fieldRow->setSpacing(4);
     if (axis) {  // X/Y/Z badge on coordinate fields, as in the 0.7.4 panel (REQ-081)
       auto* badge = new QLabel(QString(QChar(axis)), row);
-      badge->setAlignment(Qt::AlignCenter); badge->setFixedWidth(16);
+      badge->setAlignment(Qt::AlignCenter); badge->setFixedWidth(14);
       badge->setProperty("propertiesAxisBadge", QString(QChar(axis)));
       const char* background = axis == 'X' ? (darkTheme ? "#492d2b" : "#f6ecea")
           : axis == 'Y' ? (darkTheme ? "#294033" : "#edf5ef")
@@ -679,9 +679,22 @@ void EditorWindow::RefreshProperties() {
                            ann.kind == CadAnnotation::Kind::DimAngular;
     const propedit::DimDerivedSizes dimSizes =
         dimension ? propedit::ReadDimensionSizes(m_State, ann) : propedit::DimDerivedSizes{};
-    number("Insertion X", "propTextInsertionX", F::InsertionX, fmt((dimension ? dimSizes.labelX : ann.insX) + ox), 'X');
-    number("Insertion Y", "propTextInsertionY", F::InsertionY, fmt((dimension ? dimSizes.labelY : ann.insY) + oy), 'Y');
-    number("Insertion Z", "propTextInsertionZ", F::InsertionZ, fmt(ann.insZ), 'Z');
+    if (CadAnnotationTilted(ann)) {
+      // A tilted TEXT or MTEXT (issue #1700) keeps its own plane's coordinates: show where its
+      // insertion stands. Move it with MOVE; the fields edit text in plan.
+      const ray3d::Vec3 at = CadAnnotationPlaneToLocal(ann, ann.insX, ann.insY);
+      readOnly(geometryRows, "Insertion X", fmt(at.x + ox), "propTextInsertionX");
+      readOnly(geometryRows, "Insertion Y", fmt(at.y + oy), "propTextInsertionY");
+      readOnly(geometryRows, "Insertion Z", fmt(at.z), "propTextInsertionZ");
+      readOnly(geometryRows, "Plane normal",
+               QString::asprintf("%.4f, %.4f, %.4f", static_cast<double>(ann.nx), static_cast<double>(ann.ny),
+                                 static_cast<double>(ann.nz)),
+               "propTextNormal");
+    } else {
+      number("Insertion X", "propTextInsertionX", F::InsertionX, fmt((dimension ? dimSizes.labelX : ann.insX) + ox), 'X');
+      number("Insertion Y", "propTextInsertionY", F::InsertionY, fmt((dimension ? dimSizes.labelY : ann.insY) + oy), 'Y');
+      number("Insertion Z", "propTextInsertionZ", F::InsertionZ, fmt(ann.insZ), 'Z');
+    }
     if (dimension) {
       // Issue #1676: one-off sizes in model units, the same at every annotation scale. Blank = style.
       auto overrideField = [&](const char* label, const char* name, F field, double value) {
@@ -698,7 +711,11 @@ void EditorWindow::RefreshProperties() {
     } else {
       number("Plotted height (in)", "propTextHeight", F::PlottedHeightInches, QString::asprintf("%.4f", static_cast<double>(ann.plottedHeightInches)));
     }
-    if (ann.kind == CadAnnotation::Kind::Text || ann.kind == CadAnnotation::Kind::Mtext)
+    if (CadAnnotationTilted(ann))  // an angle in its own plane, not a bearing (issue #1700)
+      readOnly(geometryRows, "Rotation in its plane",
+               QString::asprintf("%.2f", static_cast<double>(ann.rotationRad) * 180.0 / 3.14159265358979323846),
+               "propTextRotation");
+    else if (ann.kind == CadAnnotation::Kind::Text || ann.kind == CadAnnotation::Kind::Mtext)
       number("Rotation (CW from N)", "propTextRotation", F::RotationBearingDeg,
              QString::asprintf("%.2f", static_cast<double>(BearingCwNorthDegFromMathAngleRad(ann.rotationRad))));
     if (ann.kind == CadAnnotation::Kind::Mtext) {
@@ -960,7 +977,9 @@ void EditorWindow::RefreshProperties() {
       } else if (e.type == SelectedEntity::Type::Table && valid(st.drawing.cadTables.size())) {
         const auto& table = st.drawing.cadTables[static_cast<size_t>(i)];
         readOnly(details, "Rows × columns", QString("%1 × %2").arg(CadTableRowCount(table)).arg(table.cols), "propTableSize");
-        readOnly(details, "Insertion", fmt(table.insX + ox) + ", " + fmt(table.insY + oy) + ", " + fmt(table.insZ), "propTableInsertion");
+        // Where it stands: a tilted table keeps plane coordinates (issue #1700).
+        const ray3d::Vec3 tableAt = CadTablePlaneToLocal(table, table.insX, table.insY);
+        readOnly(details, "Insertion", fmt(tableAt.x + ox) + ", " + fmt(tableAt.y + oy) + ", " + fmt(tableAt.z), "propTableInsertion");
         readOnly(details, "Width × height", fmt(table.width) + " × " + fmt(table.height), "propTableDimensions");
         readOnly(details, "Style", table.styleName.empty() ? QString("Standard") : Text(table.styleName), "propTableStyle");
       } else if (e.type == SelectedEntity::Type::FilledRegion && valid(st.drawing.cadFilledRegions.size())) {
@@ -979,7 +998,9 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "File", Text(pdf.filePath), "propPdfFile");
         readOnly(details, "Page", QString::number(pdf.pageIndex + 1), "propPdfPage");
         readOnly(details, "Insertion", fmt(pdf.insertX + ox) + ", " + fmt(pdf.insertY + oy), "propPdfInsertion");
-        readOnly(details, "Scale", fmt(pdf.scale), "propPdfScale");
+        // AutoCAD shows a mirrored underlay as a negative X scale (issue #1700).
+        readOnly(details, "Scale", pdf.mirrored ? fmt(-pdf.scale) + " (X), " + fmt(pdf.scale) + " (Y)" : fmt(pdf.scale),
+                 "propPdfScale");
         readOnly(details, "Rotation", fmt(pdf.rotationDeg) + "°", "propPdfRotation");
         readOnly(details, "Page size", fmt(pdf.pageWidthPts * pdf.scale) + " × " + fmt(pdf.pageHeightPts * pdf.scale), "propPdfDimensions");
       } else if (e.type == SelectedEntity::Type::PointCloud && valid(st.drawing.cadPointClouds.size()) && st.drawing.cadPointClouds[static_cast<size_t>(i)]) {

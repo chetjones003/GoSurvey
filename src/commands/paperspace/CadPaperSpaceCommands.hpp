@@ -104,11 +104,9 @@ bool ApplyExtendToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, fl
 /// (from the entity-selecting pick); this call resolves the second point at (pickXIn,pickYIn) itself.
 bool ApplyBreakToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, const BreakPoint& p1,
                              float pickXIn, float pickYIn, std::vector<std::string>& log);
-/// REQ-103 STRETCH, pure-paper-space path. Translates every entity in \c st.selectedPaperEntities
-/// by (dxIn,dyIn); if \c st.paperSelBoxLastValid, only each entity's definition points that fall
-/// inside the last-captured box move (true partial stretch for Line/Polyline/Arc — Arc via
-/// \c RecomputeArcFromEndpoints, shared with the model-space path), otherwise every entity
-/// translates as a whole (degraded MOVE-equivalent, matching a non-crossing pickfirst set).
+/// REQ-103 STRETCH on the active sheet: each selected object goes through Document's per-kind STRETCH
+/// with the selection's crossing box as the window (the same AutoCAD rules as model space, every
+/// kind included); with no box the objects move whole.
 void ApplyStretchToPaperSelection(AppCommandState& st, float dxIn, float dyIn,
                                   std::vector<std::string>& log);
 /// REQ-103 FILLET, pure-paper-space path (step 6a) — full parity with model space, a two-phase

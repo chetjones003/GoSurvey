@@ -278,7 +278,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
 
   QDialog dialog(this);
   dialog.setObjectName("surfacePropertiesDialog");
-  dialog.resize(680, 600);
+  dialog.resize(600, 480);
   auto* root = new QVBoxLayout(&dialog);
   auto* banner = surfaceui::AddBanner(root, &dialog, "Surface Properties", "Name, definition, analysis and statistics.");
   auto* tabs = new QTabWidget(&dialog);
@@ -702,7 +702,9 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
   } else if (kind == "projectDrawing") {
     const int index = item->data(0, Qt::UserRole).toInt();
     add("Switch to Drawing", "toolspaceSwitchDrawing", true, [this, index] { SwitchDrawing(index); });
-    add("Drawing Settings...", "toolspaceDrawingSettingsOf", true, [this, index] { SwitchDrawing(index); Submit("DRAWINGSETTINGS"); });
+    add("Drawing Settings...", "toolspaceDrawingSettingsOf", true, [this, index] {
+      if (SwitchDrawing(index)) Submit("DRAWINGSETTINGS");
+    });
   } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "pointStyle" || kind == "pointLabelStyle" || kind == "tableStylesFolder" ||
              kind == "tableStyle") {
     // Civil-style Settings folders without their own manager yet: the drawing's settings are the one place to edit them.

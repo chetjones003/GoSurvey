@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CadDimGeom.hpp"
+#include <GoSurvey/Document/CadDimGeom.hpp>
 #include "DimensionStyle.hpp"
 #include "PaperSpace.hpp"
 
@@ -196,10 +196,18 @@ inline bool CadDimBuildLinearStrokes(const CadAnnotation& a, const CadDimStrokeP
   const float u2 = leg2 > 1.e-8f ? (fixed >= 0 ? std::max(0.f, leg2 - fixed) : std::min(gap, leg2)) / leg2 : 0.f;
   const float ex2 = a.dimExt2X + (sx2 - a.dimExt2X) * u2;
   const float ey2 = a.dimExt2Y + (sy2 - a.dimExt2Y) * u2;
+  // Each extension line runs past the dimension line, away from its own measured point (AutoCAD
+  // DIMEXE). A linear dimension's two points can lie on opposite sides of its line.
+  const auto sideOf = [&](double px, double py, float lx, float ly) {
+    const double d = (lx - px) * nx + (ly - py) * ny;
+    return d < -1.e-12 ? -1.f : d > 1.e-12 ? 1.f : (a.dimSignedOffset < 0.0 ? -1.f : 1.f);
+  };
+  const float side1 = sideOf(a.dimExt1X, a.dimExt1Y, sx1, sy1);
+  const float side2 = sideOf(a.dimExt2X, a.dimExt2Y, sx2, sy2);
   if (!p.style || !StyleFlag(p.style->props, "suppressExt1"))
-    CadDimPushSeg(out, ex1, ey1, sx1 + nx * over, sy1 + ny * over, CadDimWorldSeg::Kind::Extension);
+    CadDimPushSeg(out, ex1, ey1, sx1 + nx * side1 * over, sy1 + ny * side1 * over, CadDimWorldSeg::Kind::Extension);
   if (!p.style || !StyleFlag(p.style->props, "suppressExt2"))
-    CadDimPushSeg(out, ex2, ey2, sx2 + nx * over, sy2 + ny * over, CadDimWorldSeg::Kind::Extension);
+    CadDimPushSeg(out, ex2, ey2, sx2 + nx * side2 * over, sy2 + ny * side2 * over, CadDimWorldSeg::Kind::Extension);
   const float styleArrowWorld = p.arrowSizeInches * (std::max)(p.modelUnitsPerPlottedInch, 1.e-6f);
   const float alenW = (std::isfinite(a.dimArrowSizeModel) && a.dimArrowSizeModel > 0.0)
       ? static_cast<float>(a.dimArrowSizeModel)  // issue #1676

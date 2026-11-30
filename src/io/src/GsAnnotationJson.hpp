@@ -6,6 +6,7 @@
 
 #include "CadEntities.hpp"
 #include "GoSurvey/Document/cadtable.hpp"
+#include <GoSurvey/Document/CadDimGeom.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -53,6 +54,8 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
     o["insZ"] = a.insZ;
   o["plottedHeightInches"] = a.plottedHeightInches;
   o["rotationRad"] = a.rotationRad;
+  if (CadAnnotationTilted(a))  // omitted in plan, so a flat drawing's file is unchanged (issue #1700)
+    o["normal"] = {a.nx, a.ny, a.nz};
   o["text"] = a.text;
   o["boxMinX"] = a.boxMinX;
   o["boxMinY"] = a.boxMinY;
@@ -97,7 +100,7 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["dimAngVertexY"] = a.dimAngVertexY;
   o["dimSignedOffset"] = a.dimSignedOffset;
   if (a.kind == CadAnnotation::Kind::DimLinear)
-    o["dimLinearVertical"] = a.dimLinearVertical;
+    o["dimLinearRotation"] = a.dimLinearRotationRad;
   if (a.dimTextHeightModel > 0.0)  // issue #1676: one-off sizes, model units
     o["dimTextHeightModel"] = a.dimTextHeightModel;
   if (a.dimArrowSizeModel > 0.0)
@@ -131,6 +134,22 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.insZ = o.value("insZ", a.insZ);
   a.plottedHeightInches = o.value("plottedHeightInches", a.plottedHeightInches);
   a.rotationRad = o.value("rotationRad", a.rotationRad);
+  if (const auto nIt = o.find("normal"); nIt != o.end() && nIt->is_array() && nIt->size() == 3 &&
+                                          (*nIt)[0].is_number() && (*nIt)[1].is_number() && (*nIt)[2].is_number() &&
+                                          (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ||
+                                           a.kind == CadAnnotation::Kind::DimLinear ||
+                                           a.kind == CadAnnotation::Kind::DimAligned ||
+                                           a.kind == CadAnnotation::Kind::DimAngular)) {
+    // A tilted TEXT, MTEXT or dimension (issue #1700). A normal that is not a usable direction leaves
+    // it in plan.
+    const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
+    const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+    if (std::isfinite(len) && len > 0.5 && len < 2.0) {
+      a.nx = static_cast<float>(nx / len);
+      a.ny = static_cast<float>(ny / len);
+      a.nz = static_cast<float>(nz / len);
+    }
+  }
   a.text = o.value("text", a.text);
   a.boxMinX = o.value("boxMinX", a.boxMinX);
   a.boxMinY = o.value("boxMinY", a.boxMinY);
@@ -162,7 +181,15 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.dimAngVertexY = o.value("dimAngVertexY", a.dimAngVertexY);
   a.dimSignedOffset = o.value("dimSignedOffset", a.dimSignedOffset);
   if (a.kind == CadAnnotation::Kind::DimLinear)
-    a.dimLinearVertical = o.value("dimLinearVertical", a.dimLinearVertical);
+    if (o.contains("dimLinearRotation")) {
+      const auto& r = o["dimLinearRotation"];
+      a.dimLinearRotationRad = r.is_number() ? CadDimLinearNormalizedAngle(r.get<double>()) : 0.0;
+    } else if (o.value("dimLinearVertical", false)) {
+      // Before issue #1700 a vertical dimension measured its offset along +X; the rotated frame's
+      // normal at pi/2 is -X.
+      a.dimLinearRotationRad = 1.57079632679489661923;
+      a.dimSignedOffset = -a.dimSignedOffset;
+    }
   // Issue #1676. Overrides must be positive and finite; anything else means "follow the style".
   const auto positiveOrZero = [](double v) { return std::isfinite(v) && v > 0.0 ? v : 0.0; };
   a.dimTextHeightModel = positiveOrZero(o.value("dimTextHeightModel", 0.0));
@@ -193,6 +220,8 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   o["width"] = t.width;
   o["height"] = t.height;
   o["rotationRad"] = t.rotationRad;
+  if (CadTableTilted(t))  // omitted in plan, so a flat drawing's file is unchanged (issue #1700)
+    o["normal"] = {t.nx, t.ny, t.nz};
   if (t.localYFlipped)
     o["localYFlipped"] = true;
   o["cols"] = t.cols;
@@ -222,6 +251,17 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   t.width = o.value("width", t.width);
   t.height = o.value("height", t.height);
   t.rotationRad = o.value("rotationRad", t.rotationRad);
+  if (const auto nIt = o.find("normal"); nIt != o.end() && nIt->is_array() && nIt->size() == 3 &&
+                                          (*nIt)[0].is_number() && (*nIt)[1].is_number() && (*nIt)[2].is_number()) {
+    // A tilted table (issue #1700). A normal that is not a usable direction leaves it in plan.
+    const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
+    const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+    if (std::isfinite(len) && len > 0.5 && len < 2.0) {
+      t.nx = static_cast<float>(nx / len);
+      t.ny = static_cast<float>(ny / len);
+      t.nz = static_cast<float>(nz / len);
+    }
+  }
   t.localYFlipped = o.value("localYFlipped", t.localYFlipped);
   t.cols = o.value("cols", t.cols);
   if (o.contains("cells") && o["cells"].is_array())

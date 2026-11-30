@@ -29,8 +29,6 @@
 #include "EditorViewport.hpp"
 #include "AdjustmentWindow.hpp"
 #include "QtText.hpp"
-#include "PdfWindow.hpp"
-#include "PdfPlot.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "CadBlocks.hpp"
 #include "DwgIo.hpp"
@@ -416,7 +414,7 @@ void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs) {
   newDrawingTab->setObjectName("drawingTabNew");
   newDrawingTab->setText("+");
   newDrawingTab->setToolTip("New drawing");
-  newDrawingTab->setFixedSize(26, 26);
+  newDrawingTab->setFixedSize(22, 22);
   newDrawingTab->setAutoRaise(true);
   docLayout->addWidget(newDrawingTab, 0, Qt::AlignVCenter);
   docLayout->addStretch(1);
@@ -462,7 +460,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
 
   auto* center = new QWidget(this);
   auto* centerLayout = new QVBoxLayout(center);
-  centerLayout->setContentsMargins(0, 0, 0, 6);
+  centerLayout->setContentsMargins(0, 0, 0, 0);
   centerLayout->setSpacing(0);
   m_Tabs = new DrawingDocumentTabBar(this);
   m_Tabs->setObjectName("drawingTabs");
@@ -472,7 +470,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   auto* start = new QWidget(m_Pages);
   start->setObjectName("startScreen");
   auto* startLayout = new QVBoxLayout(start);
-  startLayout->setContentsMargins(9, 8, 9, 8);
+  startLayout->setContentsMargins(6, 6, 6, 6);
   startLayout->setSpacing(0);
   const QString cardColor = "palette(alternate-base)";
   const QString edgeColor = "palette(mid)";
@@ -488,11 +486,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   pageScroll->setFrameShape(QFrame::NoFrame);
   pageScroll->setWidgetResizable(true);
   pageScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  pageScroll->setStyleSheet("QScrollArea#startPageScroll { border:1px solid palette(mid); border-radius:12px; background:palette(window); }");
+  pageScroll->setStyleSheet("QScrollArea#startPageScroll { border:1px solid palette(mid); border-radius:6px; background:palette(window); }");
   auto* body = new TopographicStartBody(pageScroll);
   body->setObjectName("startPageBody");
   auto* bodyLayout = new QVBoxLayout(body);
-  bodyLayout->setContentsMargins(24, 7, 24, 6);
+  bodyLayout->setContentsMargins(10, 7, 10, 6);
   bodyLayout->setSpacing(6);
 
   auto* welcome = new QWidget(body);
@@ -501,12 +499,12 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   welcomeLayout->setSpacing(1);
   auto* welcomeTitle = new QLabel("Welcome to GoSurvey", welcome);
   welcomeTitle->setObjectName("startWelcomeTitle");
-  welcomeTitle->setStyleSheet(QString("font-size:34px; font-weight:700; color:%1; border:0;").arg(textColor));
+  welcomeTitle->setStyleSheet(QString("font-size:22px; font-weight:700; color:%1; border:0;").arg(textColor));
   welcomeLayout->addWidget(welcomeTitle);
   bodyLayout->addWidget(welcome);
 
   auto* actionRow = new QHBoxLayout();
-  actionRow->setSpacing(14);
+  actionRow->setSpacing(8);
   auto addActionCard = [&](const QString& name, const QString& iconName, const QString& titleText,
                            const QString& description, const QString& accent,
                            std::function<void()> action) {
@@ -514,7 +512,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     card->setObjectName(name);
     card->setAccessibleName(titleText);
     card->setCursor(Qt::PointingHandCursor);
-    card->setMinimumHeight(104);
+    card->setMinimumHeight(48);
     card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     card->setStyleSheet(QString(
         "QPushButton#%1 { text-align:left; background:%2; border:1px solid %3; border-left:3px solid %4; border-radius:8px; padding:0; }"
@@ -522,25 +520,25 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
         "QPushButton#%1:pressed { background:%7; }")
         .arg(name, cardColor, edgeColor, accent,
              "palette(midlight)", accent, "palette(mid)"));
-    auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(16, 10, 16, 10);
-    cardLayout->setSpacing(3);
-    auto* top = new QHBoxLayout();
+    auto* top = new QHBoxLayout(card);
+    top->setContentsMargins(8, 4, 8, 4);
+    top->setSpacing(8);
     auto* icon = new QLabel(card);
     icon->setObjectName(name + "Icon");
     icon->setProperty("cadIcon", iconName);
-    icon->setProperty("cadIconSize", QSize(34, 34));
-    icon->setPixmap(CadCommandIcon(iconName).pixmap(34, 34));
+    icon->setProperty("cadIconSize", QSize(26, 26));
+    icon->setPixmap(CadCommandIcon(iconName).pixmap(26, 26));
     icon->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(icon);
-    top->addStretch();
+    auto* cardLayout = new QVBoxLayout();
+    cardLayout->setSpacing(0);
+    top->addLayout(cardLayout, 1);
     auto* arrow = new QLabel("→", card);
-    arrow->setStyleSheet(QString("font-size:20px; color:%1; border:0;").arg(mutedColor));
+    arrow->setStyleSheet(QString("font-size:15px; color:%1; border:0;").arg(mutedColor));
     arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(arrow);
-    cardLayout->addLayout(top);
     auto* heading = new QLabel(titleText, card);
-    heading->setStyleSheet(QString("font-size:18px; font-weight:650; color:%1; border:0;").arg(textColor));
+    heading->setStyleSheet(QString("font-size:14px; font-weight:650; color:%1; border:0;").arg(textColor));
     heading->setAttribute(Qt::WA_TransparentForMouseEvents);
     cardLayout->addWidget(heading);
     auto* copy = new QLabel(description, card);
@@ -567,7 +565,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
 
   auto* columns = new QBoxLayout(QBoxLayout::LeftToRight);
   columns->setObjectName("startContentColumns");
-  columns->setSpacing(18);
+  columns->setSpacing(8);
   auto* drawingsPanel = new QWidget(body);
   drawingsPanel->setObjectName("startRecentDrawingsPanel");
   auto* drawingsLayout = new QVBoxLayout(drawingsPanel);
@@ -575,7 +573,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   drawingsLayout->setSpacing(6);
   auto* recentHeader = new QHBoxLayout();
   auto* drawingsHeading = new QLabel("Recent drawings", drawingsPanel);
-  drawingsHeading->setStyleSheet(QString("font-size:21px; font-weight:650; color:%1;").arg(textColor));
+  drawingsHeading->setStyleSheet(QString("font-size:15px; font-weight:650; color:%1;").arg(textColor));
   recentHeader->addWidget(drawingsHeading, 1);
   m_RecentSearch = new QLineEdit(drawingsPanel);
   m_RecentSearch->setObjectName("recentDrawingSearch");
@@ -673,7 +671,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   m_RecentTiles->setAutoFillBackground(false);
   recentScroll->viewport()->setAutoFillBackground(false);
   recentScroll->setStyleSheet("QScrollArea#recentDrawingsScroll { background:transparent; border:0; }");
-  recentScroll->setMinimumHeight(72);
+  recentScroll->setMinimumHeight(54);
   recentScroll->setMaximumHeight(80);
   recentScroll->setMaximumHeight(QWIDGETSIZE_MAX);
   drawingsLayout->addWidget(recentScroll, 1);
@@ -683,7 +681,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
 
   auto* sidePanel = new QWidget(body);
   sidePanel->setObjectName("startRightColumn");
-  sidePanel->setMinimumWidth(360);
+  sidePanel->setMinimumWidth(340);
   sidePanel->setMaximumWidth(560);
   auto* sideColumn = new QVBoxLayout(sidePanel);
   sideColumn->setContentsMargins(0, 0, 0, 0);
@@ -693,11 +691,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   projectsCard->setObjectName("startProjectsCard");
   projectsCard->setStyleSheet(QString("QFrame#startProjectsCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* projectsLayout = new QVBoxLayout(projectsCard);
-  projectsLayout->setContentsMargins(9, 5, 9, 5);
+  projectsLayout->setContentsMargins(6, 5, 6, 5);
   projectsLayout->setSpacing(3);
   auto* projectsHeader = new QHBoxLayout();
   auto* projectsHeading = new QLabel("Projects", projectsCard);
-  projectsHeading->setStyleSheet(QString("font-size:16px; font-weight:650; color:%1; border:0;").arg(textColor));
+  projectsHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
   projectsHeader->addWidget(projectsHeading, 1);
   auto* projectsSeeAll = new QToolButton(projectsCard);
   projectsSeeAll->setObjectName("projectsSeeAll");
@@ -733,7 +731,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   projectsScroll->setFrameShape(QFrame::NoFrame);
   projectsScroll->viewport()->setAutoFillBackground(false);
   projectsScroll->setStyleSheet("QScrollArea#recentProjectsScroll { background:transparent; border:0; }");
-  projectsScroll->setMinimumHeight(80);
+  projectsScroll->setMinimumHeight(54);
   projectsScroll->setMaximumHeight(90);
   projectsLayout->addWidget(projectsScroll);
   connect(projectSearch, &QLineEdit::textChanged, this, [this] { RefreshRecentProjects(); });
@@ -748,10 +746,10 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   quickCard->setObjectName("startQuickLinksCard");
   quickCard->setStyleSheet(QString("QFrame#startQuickLinksCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* quickLayout = new QVBoxLayout(quickCard);
-  quickLayout->setContentsMargins(9, 5, 9, 5);
+  quickLayout->setContentsMargins(6, 5, 6, 5);
   quickLayout->setSpacing(3);
   auto* quickHeading = new QLabel("Quick links", quickCard);
-  quickHeading->setStyleSheet(QString("font-size:16px; font-weight:650; color:%1; border:0;").arg(textColor));
+  quickHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
   quickLayout->addWidget(quickHeading);
   auto* quickGrid = new QGridLayout();
   quickGrid->setSpacing(5);
@@ -768,10 +766,10 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     link->setToolTip(label + " — " + detail);
     link->setIcon(CadCommandIcon(icon));
     link->setProperty("cadIcon", icon);
-    link->setIconSize(QSize(23, 23));
-    link->setMinimumHeight(54);
+    link->setIconSize(QSize(20, 20));
+    link->setMinimumHeight(44);
     link->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  link->setStyleSheet(QString("QToolButton { color:%1; background:transparent; border:0; border-radius:6px; padding:5px 3px; font-size:12px; font-weight:600; } QToolButton:hover { background:palette(midlight); border:0; }")
+  link->setStyleSheet(QString("QToolButton { color:%1; background:transparent; border:0; border-radius:6px; padding:3px 3px; font-size:12px; font-weight:600; } QToolButton:hover { background:palette(midlight); border:0; }")
                             .arg(textColor, accent));
     connect(link, &QToolButton::clicked, this, [action = std::move(action)] { action(); });
     quickGrid->addWidget(link, 0, column);
@@ -791,11 +789,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   resourcesCard->setObjectName("startLearningCard");
   resourcesCard->setStyleSheet(QString("QFrame#startLearningCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* resourcesLayout = new QVBoxLayout(resourcesCard);
-  resourcesLayout->setContentsMargins(9, 5, 9, 5);
+  resourcesLayout->setContentsMargins(6, 5, 6, 5);
   resourcesLayout->setSpacing(1);
   auto* resourcesHeader = new QHBoxLayout();
   auto* resourcesHeading = new QLabel("Learning resources", resourcesCard);
-  resourcesHeading->setStyleSheet(QString("font-size:16px; font-weight:650; color:%1; border:0;").arg(textColor));
+  resourcesHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
   resourcesHeader->addWidget(resourcesHeading, 1);
   auto* resourcesSeeAll = new QToolButton(resourcesCard);
   resourcesSeeAll->setText("View all  ›");
@@ -817,7 +815,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     link->setToolTip(title + " — " + detail);
     link->setAccessibleName(title);
     link->setAccessibleDescription(detail);
-    link->setMinimumHeight(27);
+    link->setMinimumHeight(24);
     link->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     link->setStyleSheet(QString("QToolButton { text-align:left; color:%1; background:transparent; border:0;  padding:1px 4px; font-size:12px; font-weight:550; } QToolButton:hover { background:%2; }")
                             .arg(textColor, "palette(midlight)", secondaryAccent));
@@ -864,54 +862,67 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   m_Viewport->cursorChanged = [this](double x, double y, double z) {
     m_DynamicCursor = {x + m_State.drawing.worldDocumentOriginX, y + m_State.drawing.worldDocumentOriginY, z};
     const auto local = ucs::WorldToUcs(m_State.activeUcs, m_DynamicCursor);
-    m_Coordinates->setText(QString("%1  X %2   Y %3   Z %4").arg(CadUcsIsWorld(m_State) ? "WCS" : "UCS")
+    const QString readout = QString("%1  X %2   Y %3   Z %4").arg(CadUcsIsWorld(m_State) ? "WCS" : "UCS")
         .arg(local.x, 0, 'f', 4).arg(local.y, 0, 'f', 4).arg(local.z, 0, 'f', 4)
-        + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   |   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str())));
+        + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   |   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
+    // Elided, never clipped: a coordinate missing its first digits would read as a valid one.
+    m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->width()));
+    m_Coordinates->setToolTip(readout);
     RefreshDraftingInput();
   };
   modelLayout->addWidget(m_Viewport, 1);
   m_Pages->addWidget(modelPage);
   centerLayout->addWidget(m_Pages, 1);
-  auto* spaceBar = new QWidget(center);
+  // The layout tabs share the status bar's row, so the drawing keeps the height of a row of their own.
+  auto* spaceBar = new QWidget(this);
   spaceBar->setObjectName("paperSpaceBar");
   spaceBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  spaceBar->setMinimumHeight(34);
   auto* spaceRow = new QHBoxLayout(spaceBar);
-  spaceRow->setContentsMargins(6, 0, 6, 0);
-  spaceRow->setSpacing(4);
+  spaceRow->setContentsMargins(0, 0, 4, 0);
+  spaceRow->setSpacing(2);
   m_SpaceTabs = new DrawingDocumentTabBar(spaceBar, DrawingDocumentTabBar::Kind::Space);
   m_SpaceTabs->setObjectName("paperSpaceTabs");
   m_SpaceTabs->setContextMenuPolicy(Qt::CustomContextMenu);
-  spaceRow->addWidget(m_SpaceTabs, 1);
+  spaceRow->addWidget(m_SpaceTabs);
   auto* manageLayouts = new QToolButton(spaceBar);
   manageLayouts->setObjectName("manageLayoutsButton");
-  manageLayouts->setText("Manage layouts…");
+  manageLayouts->setText("☰");
+  manageLayouts->setToolTip("Manage layouts");
+  manageLayouts->setAccessibleName("Manage layouts");
+  manageLayouts->setFixedSize(20, 18);
   manageLayouts->setAutoRaise(true);
   spaceRow->addWidget(manageLayouts);
-  centerLayout->addWidget(spaceBar);
+  spaceRow->addStretch(1);
   setCentralWidget(center);
   BuildRibbon();
   BuildDocks();
   UpdateChromeIcons();
   m_Coordinates = new QLabel(this);
-  statusBar()->setMinimumHeight(34);
+  statusBar()->setMinimumHeight(24);
+  // All permanent: QStatusBar hides its other items while a message shows, and the layout tabs must stay.
+  statusBar()->addPermanentWidget(spaceBar, 1);
+  auto* notice = new QLabel(this);
+  notice->setObjectName("statusNotice");
+  notice->hide();
+  statusBar()->addPermanentWidget(notice);
+  m_Coordinates->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  m_Coordinates->setMinimumWidth(0);
+  m_Coordinates->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // the readout gives way, never the tools
   statusBar()->setSizeGripEnabled(false);
-  statusBar()->addPermanentWidget(new VisibleSizeGrip(this));
-  statusBar()->addPermanentWidget(m_Coordinates, 1);
   BuildDraftingInput();
   auto* grid = new QToolButton(this);
   grid->setObjectName("draftGrid"); grid->setText("GRID"); grid->setCheckable(true); grid->setChecked(true);
   grid->setProperty("draftingMode", true);
-  statusBar()->addWidget(grid);
+  statusBar()->addPermanentWidget(grid);
   connect(grid, &QToolButton::toggled, this, [this](bool on) { m_Viewport->SetGrid(on); });
   auto* annotationScale = new QComboBox(this);
   annotationScale->setObjectName("statusAnnotationScale");
-  annotationScale->setMinimumWidth(110);
+  annotationScale->setMinimumWidth(80);
   annotationScale->setAccessibleName("Annotation scale");
   annotationScale->setToolTip("Current annotation scale");
   annotationScale->setMaxVisibleItems(14);
   annotationScale->setStyleSheet(PopupComboStyleSheet());
-  statusBar()->addWidget(annotationScale);
+  statusBar()->addPermanentWidget(annotationScale);
   connect(annotationScale, &QComboBox::activated, this, [this](int index) {
     if (index < 0 || index >= static_cast<int>(m_State.drawing.annotationScales.size()) ||
         index == m_State.currentAnnotationScaleIndex) return;
@@ -921,16 +932,19 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   // The model-space zoom presets (REQ-458) are replaced by the annotation scale control (D-2026-11-06-a):
   // choosing a scale resizes annotative objects and never moves the view.
   auto* multiSelect = new QToolButton(this);
-  multiSelect->setText("Multi Selection"); multiSelect->setCheckable(true);
+  multiSelect->setText("MULTI"); multiSelect->setCheckable(true);
   multiSelect->setProperty("draftingMode", true);
   multiSelect->setChecked(m_State.multiSelectionEnabled);
-  multiSelect->setToolTip("Disambiguate overlapping linework picks.");
-  statusBar()->addWidget(multiSelect);
+  multiSelect->setAccessibleName("Multi Selection");
+  multiSelect->setToolTip("Multi Selection: disambiguate overlapping linework picks.");
+  statusBar()->addPermanentWidget(multiSelect);
   connect(multiSelect, &QToolButton::toggled, this, [this](bool on) {
     m_State.multiSelectionEnabled = on;
     if (!on) { m_State.viewportPickCandidates.clear(); m_State.viewportPickAmbiguous = false; }
     m_Viewport->update();
   });
+  statusBar()->addPermanentWidget(m_Coordinates, 1);
+  statusBar()->addPermanentWidget(new VisibleSizeGrip(this));
   connect(new QShortcut(QKeySequence(Qt::Key_F7), this), &QShortcut::activated, grid, &QToolButton::toggle);
   auto* service = new QTimer(this);
   service->setInterval(33);
@@ -991,9 +1005,25 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   connect(manageLayouts, &QToolButton::clicked, this, &EditorWindow::ShowLayoutManager);
   QSettings settings;
   restoreGeometry(settings.value("editor/geometry").toByteArray());
+  // Narrow side panels by default; a saved layout keeps the widths the user chose.
+  resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {210, 210}, Qt::Horizontal);
   restoreState(settings.value("editor/layout").toByteArray(), 2);
   Refresh();
   qApp->installEventFilter(this);
+}
+
+void EditorWindow::ShowStatusNotice(const QString& text, int milliseconds) {
+  auto* notice = findChild<QLabel*>("statusNotice");
+  if (!notice) return;
+  notice->setText(text);
+  notice->show();
+  auto* timer = notice->findChild<QTimer*>();
+  if (!timer) {
+    timer = new QTimer(notice);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, notice, &QWidget::hide);
+  }
+  timer->start(milliseconds);
 }
 
 QAction* EditorWindow::CommandAction(const QString& label, const QString& icon,
@@ -1075,7 +1105,7 @@ void EditorWindow::BuildRibbon() {
   file->setObjectName("fileMenu");
   file->addAction(CommandAction("&New", "New.png", "NEW", QKeySequence::New));
   file->addAction(CommandAction("&Open...", "Open.png", "OPEN", QKeySequence::Open));
-  file->addAction(CommandAction("&Save", "Save.png", "SAVE", QKeySequence::Save));
+  file->addAction(CommandAction("&Save", "Save.png", "QSAVE", QKeySequence::Save));
   file->addAction(CommandAction("Save &as...", "Save_As.png", "SAVEAS", QKeySequence::SaveAs));
   file->addAction(CommandAction("Save as &Template...", "Save_As.png", "SAVETEMPLATE")); file->addAction(CommandAction("Drawing &Recovery...", "Open.png", "DRAWINGRECOVERY"));
   file->addSeparator();
@@ -1191,20 +1221,20 @@ void EditorWindow::BuildDocks() {
   auto* projectPage = new QWidget(this);
   projectPage->setObjectName("toolspaceProjectPage");
   auto* projectLayout = new QVBoxLayout(projectPage);
-  auto* projectButtons = new QHBoxLayout();
+  projectLayout->setContentsMargins(2, 2, 2, 2);
+  auto* projectButtons = new QGridLayout();  // two rows, so the buttons do not set the dock's width
   m_ToolspaceRefresh = new QPushButton("Refresh", projectPage);
   m_ToolspaceRefresh->setObjectName("toolspaceRefresh");
   connect(m_ToolspaceRefresh, &QPushButton::clicked, this, [this] { Submit("REFRESH"); });
   m_ToolspaceProjectHealth = new QPushButton("Project Health", projectPage);
   m_ToolspaceProjectHealth->setObjectName("toolspaceProjectHealth");
   connect(m_ToolspaceProjectHealth, &QPushButton::clicked, this, [this] { Submit("PROJECTHEALTH"); });
-  projectButtons->addWidget(m_ToolspaceRefresh);
-  projectButtons->addWidget(m_ToolspaceProjectHealth);
+  projectButtons->addWidget(m_ToolspaceRefresh, 0, 0);
+  projectButtons->addWidget(m_ToolspaceProjectHealth, 1, 0, 1, 2);
   m_ToolspaceAddPdf = new QPushButton("Add PDF...", projectPage);
   m_ToolspaceAddPdf->setObjectName("toolspaceAddPdf");
   connect(m_ToolspaceAddPdf, &QPushButton::clicked, this, [this] { Submit("ADDPDFTOPROJECT"); });
-  projectButtons->addWidget(m_ToolspaceAddPdf);
-  projectButtons->addStretch();
+  projectButtons->addWidget(m_ToolspaceAddPdf, 0, 1);
   projectLayout->addLayout(projectButtons);
   projectLayout->addWidget(m_ToolspaceProject);
   auto* toolspaceTabs = new QTabWidget(this);
@@ -1231,18 +1261,17 @@ void EditorWindow::BuildDocks() {
     rail->setOrientation(Qt::Vertical);
     rail->setToolButtonStyle(Qt::ToolButtonIconOnly);
     rail->setIconSize(QSize(18, 18));
-    rail->setMinimumWidth(44);
-    rail->setMaximumWidth(44);
+    rail->setMinimumWidth(28);
+    rail->setMaximumWidth(28);
     rail->setStyleSheet(
-        "QToolBar#adaptivePropertiesRail, QToolBar#adaptiveToolspaceRail { border:0; padding:3px 1px; spacing:4px; background:palette(window); }"
-        "QToolBar#adaptivePropertiesRail QToolButton, QToolBar#adaptiveToolspaceRail QToolButton { min-width:30px; min-height:34px; padding:5px; border:1px solid palette(mid); border-radius:5px; background:palette(button); }"
+        "QToolBar#adaptivePropertiesRail, QToolBar#adaptiveToolspaceRail { border:0; padding:2px 1px; spacing:2px; background:palette(window); }"
+        "QToolBar#adaptivePropertiesRail QToolButton, QToolBar#adaptiveToolspaceRail QToolButton { min-width:20px; min-height:22px; padding:2px; border:1px solid palette(mid); border-radius:5px; background:palette(button); }"
         "QToolBar#adaptivePropertiesRail QToolButton:hover, QToolBar#adaptiveToolspaceRail QToolButton:hover { border-color:palette(highlight); background:palette(midlight); }");
     auto* toggle = dock->toggleViewAction();
     const QString iconName = dock == m_PropertiesDock ? "c3d_properties.png" : "toolspace.png";
     toggle->setText(title);
     toggle->setProperty("cadIcon", iconName);
     toggle->setToolTip(QString("Show or hide the %1 panel").arg(title));
-    toggle->setStatusTip(QString("Show or hide the %1 panel").arg(title));
     QIcon railIcon = CadCommandIcon(iconName);
     if (railIcon.isNull())
       railIcon = style()->standardIcon(dock == m_PropertiesDock
@@ -1305,7 +1334,7 @@ void EditorWindow::BuildDocks() {
   m_CommandSuggestions->setStyleSheet(
       "QListView#commandSuggestionPopup { background: palette(base); color: palette(text); "
       "border: 1px solid palette(mid); border-radius: 8px; padding: 4px; outline: none; }"
-      "QListView#commandSuggestionPopup::item { padding: 6px 9px; min-height: 22px; border-radius: 4px; }"
+      "QListView#commandSuggestionPopup::item { padding: 3px 9px; min-height: 18px; border-radius: 4px; }"
       "QListView#commandSuggestionPopup::item:selected { background: palette(highlight); "
       "color: palette(highlighted-text); }");
   m_CommandSuggestionModel = new QStandardItemModel(m_CommandSuggestions);
@@ -1353,6 +1382,10 @@ void EditorWindow::BuildDocks() {
       {"BSAVE", "Save.png"}, {"BSAVEAS", "Save_As.png"}};
   connect(m_Command, &QLineEdit::textEdited, this,
           [this, commandIcons, semanticIconNames](const QString& text) mutable {
+    if (m_DrawingSavePrompt || m_SetFileDialogPending) {
+      m_CommandSuggestions->hide();
+      return;
+    }
     if (DynamicInputAcceptsInput()) {
       m_CommandSuggestions->hide();
       UpdateDraftingInputFromCommandLine(text);
@@ -1451,8 +1484,8 @@ void EditorWindow::UpdateAdaptiveDocks() {
   auto updateRail = [this](QToolBar* rail, Qt::ToolBarArea area, bool shouldShow, bool& installed) {
     if (!rail) return;
     if (shouldShow && !installed) {
-      rail->setMinimumWidth(44);
-      rail->setMaximumWidth(44);
+      rail->setMinimumWidth(28);
+      rail->setMaximumWidth(28);
       addToolBar(area, rail);
       installed = true;
     } else if (!shouldShow && installed) {
@@ -1476,7 +1509,7 @@ void EditorWindow::UpdateAdaptiveDocks() {
   if (layout()) layout()->activate();
 }
 
-void EditorWindow::Submit(const QString& command) {
+void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   ResetDraftingInput();
   if (!command.trimmed().isEmpty()) {
     if (m_CommandHistory.isEmpty() || m_CommandHistory.last() != command) m_CommandHistory.push_back(command);
@@ -1485,6 +1518,41 @@ void EditorWindow::Submit(const QString& command) {
     if (m_CommandBar) m_CommandBar->Append("Command: " + command.trimmed());
   }
   const QString verb = command.trimmed().toUpper();
+  if (!fromCommandLine && (m_DrawingSavePrompt || m_SetFileDialogPending)) {
+    m_DrawingSavePrompt.reset();
+    m_SetFileDialogPending = false;
+    m_Log.push_back("Command canceled.");
+  }
+  if (m_DrawingSavePrompt) {
+    SubmitDrawingSavePrompt(command.trimmed());
+    Refresh();
+    return;
+  }
+  if (m_SetFileDialogPending || verb == "FILEDIA" || verb.startsWith("FILEDIA ")) {
+    QSettings settings;
+    const bool current = settings.value("editor/fileDialog", true).toBool();
+    if (!m_SetFileDialogPending && verb == "FILEDIA") {
+      CancelActiveCommand(m_State, m_Log);
+      m_SetFileDialogPending = true;
+      m_Log.push_back(current ? "Enter new value for FILEDIA <1>:" :
+                               "Enter new value for FILEDIA <0>:");
+      m_Command->setFocus();
+      Refresh();
+      return;
+    }
+    const QString value = m_SetFileDialogPending ? verb : verb.mid(7).trimmed();
+    if (value == "0" || value == "1") {
+      settings.setValue("editor/fileDialog", value == "1");
+    } else if (!value.isEmpty()) {
+      m_Log.push_back("FILEDIA expects 0 or 1.");
+      Refresh();
+      return;
+    }
+    m_SetFileDialogPending = false;
+    m_Log.push_back(settings.value("editor/fileDialog", true).toBool() ? "FILEDIA = 1" : "FILEDIA = 0");
+    Refresh();
+    return;
+  }
   if (verb == "LAYOUT") { ShowLayoutManager(); return; }
   if (verb.startsWith("LAYOUT ")) {
     if (m_State.activeDrawingIdx == 0) { m_Log.push_back("LAYOUT - open a drawing first."); Refresh(); return; }
@@ -1584,18 +1652,20 @@ void EditorWindow::Submit(const QString& command) {
   }
   else if (verb == "OPENPACK") OpenPackedProject();
   else if (verb == "OPEN") {
-    const QString path = QFileDialog::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg)");
+    const QString path = QFileDialog::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg *.dxf)");
     if (!path.isEmpty()) OpenDrawing(path);
-  } else if (verb == "SAVE" || verb == "QSAVE") SaveDrawing();
-  else if (verb == "SAVEAS") SaveDrawing(true);
+  } else if (verb == "QSAVE") SaveDrawing(DrawingSaveMode::QuickSave, true);
+  else if (verb == "SAVE") SaveDrawing(DrawingSaveMode::SaveCopy, true);
+  else if (verb == "SAVEAS") SaveDrawing(DrawingSaveMode::SaveAs, true);
   else if (verb == "SAVETEMPLATE") SaveDrawingTemplate();
   else if (verb == "DRAWINGRECOVERY" || verb == "RECOVER") ShowAutosaveRecoveryDialog(true);
   else if (verb == "PDFVIEW") ShowPdf();
+  else if (verb == "PDFSPLIT") ShowPdfSplit();
   else if (verb == "LSA" || verb == "TRAVERSE") ShowAdjustment();
   else if (verb == "POINTDATABASE") ShowPoints(true);
   else {
     if (m_State.activeDrawingIdx == 0) NewDrawing();
-    const QByteArray input = command.toUtf8();
+    const QByteArray input = verb == "CLOSE" && m_State.blockTest ? QByteArray("BCLOSE") : command.toUtf8();
     std::vector<char> buffer(input.begin(), input.end());
     buffer.push_back('\0');
     ProcessCommandLineSubmit(buffer.data(), static_cast<int>(buffer.size()), m_State, m_Log);
@@ -1653,7 +1723,7 @@ void EditorWindow::CutSelection() {
 
 void EditorWindow::ShowLayoutManager() {
   if (m_State.activeDrawingIdx == 0) { QMessageBox::information(this, "Layout Manager", "Open a drawing to manage its layouts."); return; }
-  QDialog dialog(this); dialog.setObjectName("layoutManager"); dialog.setWindowTitle("Layout Manager"); dialog.resize(520, 380);
+  QDialog dialog(this); dialog.setObjectName("layoutManager"); dialog.setWindowTitle("Layout Manager"); dialog.resize(420, 260);
   auto* outer = new QVBoxLayout(&dialog);
   auto* description = new QLabel("Switch between model space and paper layouts, or manage the drawing’s sheets.", &dialog);
   description->setWordWrap(true); outer->addWidget(description);
@@ -1996,6 +2066,8 @@ bool EditorWindow::eventFilter(QObject* watched, QEvent* event) {
         return true;
       }
       m_State.showCreatePointsWindow = false;
+      m_DrawingSavePrompt.reset();
+      m_SetFileDialogPending = false;
       CancelActiveCommand(m_State, m_Log);
       m_Command->clear(); m_Viewport->InvalidateGeometry(); Refresh();
       return true;
@@ -2070,7 +2142,7 @@ void EditorWindow::showEvent(QShowEvent* event) {
   if (auto* grip = findChild<QSizeGrip*>("editorResizeGrip"))
     grip->setVisible(!isMaximized() && !isFullScreen());
   if (statusBar() != nullptr && statusBar()->layout() != nullptr)
-    statusBar()->layout()->setContentsMargins(4, 3, 6, 8);
+    statusBar()->layout()->setContentsMargins(2, 1, 2, 1);
   m_Tabs->updateGeometry();
   if (centralWidget()->layout()) centralWidget()->layout()->activate();
   m_Tabs->update();
@@ -2125,8 +2197,8 @@ void EditorWindow::resizeEvent(QResizeEvent* event) {
     if (columns->direction() != direction) columns->setDirection(direction);
   }
   if (auto* sidePanel = findChild<QWidget*>("startRightColumn")) {
-    const int maximum = compact ? QWIDGETSIZE_MAX : 560;
-    const int minimum = compact ? 0 : 430;
+    const int maximum = compact ? QWIDGETSIZE_MAX : 460;
+    const int minimum = compact ? 0 : 340;
     if (sidePanel->maximumWidth() != maximum) sidePanel->setMaximumWidth(maximum);
     if (sidePanel->minimumWidth() != minimum) sidePanel->setMinimumWidth(minimum);
   }
@@ -2140,9 +2212,24 @@ void EditorWindow::EndInteractiveResize() {
   if (m_Viewport) m_Viewport->EndWindowResizePreview();
 }
 
-void EditorWindow::SwitchDrawing(int index) {
+bool EditorWindow::RefuseDrawingChangeDuringBlockEdit(const QString& title) {
+  if (!m_State.blockEditActive) return false;
+  QMessageBox::warning(this, title, "Run BCLOSE to close the block editor first.");
+  return true;
+}
+
+bool EditorWindow::SwitchDrawing(int index) {
+  if (index < 0 || index >= static_cast<int>(m_State.drawingTabs.size())) return false;
+  if (index == m_State.activeDrawingIdx) return true;
+  if (m_State.blockEditActive) {
+    {
+      const QSignalBlocker blocker(m_Tabs);
+      m_Tabs->setCurrentIndex(m_State.activeDrawingIdx);
+    }
+    RefuseDrawingChangeDuringBlockEdit("Switch drawing");
+    return false;
+  }
   ++m_DocumentGeneration;
-  if (index < 0 || index >= static_cast<int>(m_State.drawingTabs.size()) || index == m_State.activeDrawingIdx) return;
   CancelActiveCommand(m_State, m_Log);
   RefreshProjects();
   SaveDocumentToSnapshot(m_State, m_State.activeDrawingIdx);
@@ -2152,6 +2239,7 @@ void EditorWindow::SwitchDrawing(int index) {
   RefreshProjects();
   m_Viewport->InvalidateGeometry();
   Refresh();
+  return true;
 }
 
 void EditorWindow::NewDrawing(std::uint32_t projectUid) {
@@ -2175,7 +2263,8 @@ void EditorWindow::NewDrawing(std::uint32_t projectUid) {
   CreateDrawingFromTemplate(projectUid);
 }
 
-void EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QString& templatePath) {
+bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QString& templatePath) {
+  if (RefuseDrawingChangeDuringBlockEdit("New drawing")) return false;
   ++m_DocumentGeneration;
   RefreshProjects();
   const int previous = m_State.activeDrawingIdx;
@@ -2209,23 +2298,24 @@ void EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
       m_Viewport->InvalidateGeometry();
       Refresh();
       QMessageBox::warning(this, "New drawing", "The selected template could not be loaded or validated. See the command log.");
-      return;
+      return false;
     }
     m_State.activeDocFilePath.clear();
     m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   }
   m_Viewport->InvalidateGeometry();
   Refresh();
+  return true;
 }
 
 void EditorWindow::ShowDrawingTemplateChooser() {
   QDialog dialog(this);
   dialog.setObjectName("drawingTemplateDialog");
   dialog.setWindowTitle("New Drawing");
-  dialog.setMinimumSize(720, 430);
+  dialog.setMinimumSize(540, 300);
   auto* layout = new QVBoxLayout(&dialog);
   auto* heading = new QLabel("New Drawing", &dialog);
-  heading->setStyleSheet("font-size:20px; font-weight:600;");
+  heading->setStyleSheet("font-size:15px; font-weight:600;");
   layout->addWidget(heading);
   auto* intro = new QLabel("Choose a blank drawing or start from a template.", &dialog);
   layout->addWidget(intro);
@@ -2241,7 +2331,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
   list->hide();
   auto* tiles = new QWidget(&dialog);
   auto* grid = new QGridLayout(tiles);
-  grid->setSpacing(12);
+  grid->setSpacing(8);
   // Let the empty-state card fill the viewport so no bare scroll-area strip is left below it.
   grid->setAlignment(Qt::AlignLeft);
   auto* group = new QButtonGroup(tiles);
@@ -2252,9 +2342,9 @@ void EditorWindow::ShowDrawingTemplateChooser() {
         "Start with an empty drawing" : "Use this drawing template"), tiles);
     tile->setObjectName(QString("drawingTemplateTile%1").arg(row));
     tile->setCheckable(true);
-    tile->setFixedSize(228, 124);
+    tile->setFixedSize(168, 84);
     tile->setIcon(style()->standardIcon(choice.blank ? QStyle::SP_FileIcon : QStyle::SP_DirIcon));
-    tile->setIconSize(QSize(34, 34));
+    tile->setIconSize(QSize(24, 24));
     group->addButton(tile, row);
     grid->addWidget(tile, row / 3, row % 3);
     connect(tile, &QPushButton::clicked, &dialog, [list, row] { list->setCurrentRow(row); });
@@ -2284,6 +2374,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
 }
 
 void EditorWindow::OpenDrawing(const QString& path) {
+  if (RefuseDrawingChangeDuringBlockEdit("Open drawing")) return;
   ++m_DocumentGeneration;
   const auto found = gsproj::FindProjectFor(std::filesystem::path(path.toStdWString()));
   std::uint32_t uid = 0;
@@ -2296,14 +2387,14 @@ void EditorWindow::OpenDrawing(const QString& path) {
     if (!uid) return;
   }
   const int previous = m_State.activeDrawingIdx;
-  CreateDrawingFromTemplate(uid);
-  // Decide shared versus detached points from the loaded DWG, never from the
-  // empty tab's initial database view. Otherwise opening could look like deletions.
+  bool hasPdfPlacements = false;
+  if (!CreateDrawingFromTemplate(uid)) return;
+  // Decide shared versus detached points from the loaded DWG to avoid treating opens as deletions.
   auto& openingTab = m_State.drawingTabs[m_State.activeDrawingIdx];
   openingTab.pointsMode = AppCommandState::DrawingTab::PointsMode::Unattached;
   openingTab.pointsBaseWorld.clear();
   openingTab.pointsRevision = 0;
-  if (!OpenDrawingDocument(m_State, path.toUtf8().constData(), m_Log)) {
+  if (!OpenDrawingDocument(m_State, path.toUtf8().constData(), m_Log, &hasPdfPlacements)) {
     m_State.drawingTabs.pop_back();
     m_State.documents.pop_back();
     RestoreDocumentFromSnapshot(m_State, previous);
@@ -2313,7 +2404,7 @@ void EditorWindow::OpenDrawing(const QString& path) {
   } else {
     m_State.activeDocFilePath = path.toUtf8().toStdString();
     if (uid) {
-      ApplyProjectFilesOnOpen(m_State, uid, m_State.activeDocFilePath, m_Log);
+      ApplyProjectFilesOnOpen(m_State, uid, m_State.activeDocFilePath, m_Log, hasPdfPlacements);
       RefreshProjectSurfaceReferences(m_State, uid, m_Log);
     }
     m_State.activeDocSavedRevision = m_State.cadGpuRevision;
@@ -2328,13 +2419,91 @@ void EditorWindow::OpenDrawing(const QString& path) {
   Refresh();
 }
 
-bool EditorWindow::SaveDrawing(bool saveAs) {
-  if (m_State.activeDrawingIdx == 0) return true;
-  if (m_State.blockEditActive) {
-    m_Log.push_back(kBeditDrawingSaveRefusal);
-    QMessageBox::warning(this, "Save drawing", QString::fromUtf8(kBeditDrawingSaveRefusal));
-    return false;
+bool EditorWindow::WarnIfDrawingSaveRefused(const QString& title) {
+  const char* refusal = DrawingSaveRefusal(m_State);
+  if (!refusal) return false;
+  m_Log.push_back(refusal);
+  QMessageBox::warning(this, title, QString::fromUtf8(refusal));
+  return true;
+}
+
+void EditorWindow::SubmitDrawingSavePrompt(const QString& input) {
+  auto& prompt = *m_DrawingSavePrompt;
+  if (m_State.activeDrawingIdx <= 0 ||
+      m_State.drawingTabs[m_State.activeDrawingIdx].uid != prompt.drawingUid) {
+    m_DrawingSavePrompt.reset();
+    m_Log.push_back("Save canceled because the active drawing changed.");
+    return;
   }
+  if (input == "~" && prompt.step != DrawingSavePrompt::Step::Replace) {
+    const auto destination = std::move(prompt);
+    m_DrawingSavePrompt.reset();
+    SaveDrawing(destination.mode, false, &destination);
+    return;
+  }
+  if (prompt.step == DrawingSavePrompt::Step::Format) {
+    if (input.compare("DXF", Qt::CaseInsensitive) == 0) {
+      prompt.dxf = true;
+    } else if (!input.isEmpty()) {
+      size_t count = 0;
+      const auto* formats = DwgExportFormatRows(&count);
+      const auto* format = std::find_if(formats, formats + count, [&](const auto& row) {
+        const QString name = QString::fromUtf8(row.displayName);
+        return row.selectable && (input.compare(name, Qt::CaseInsensitive) == 0 ||
+            input.compare(name.section(' ', -1), Qt::CaseInsensitive) == 0 ||
+            input.compare(QString::fromUtf8(row.acTag), Qt::CaseInsensitive) == 0);
+      });
+      if (format == formats + count) {
+        m_Log.push_back("Enter a supported format [2018/2013/2010/2004/2000/DXF], or ~ for the dialog.");
+        return;
+      }
+      prompt.version = format->version;
+      prompt.dxf = false;
+    }
+    prompt.step = DrawingSavePrompt::Step::Filename;
+    m_Log.push_back("Enter drawing filename, or ~ for the dialog:");
+    return;
+  }
+  if (prompt.step == DrawingSavePrompt::Step::Filename) {
+    QString path = input;
+    if (path.size() >= 2 && path.startsWith('"') && path.endsWith('"'))
+      path = path.mid(1, path.size() - 2);
+    if (path.isEmpty()) {
+      m_Log.push_back("Enter drawing filename, or ~ for the dialog:");
+      return;
+    }
+    const QString extension = prompt.dxf ? ".dxf" : ".dwg";
+    if (QFileInfo(path).suffix().isEmpty()) path += extension;
+    if (!path.endsWith(extension, Qt::CaseInsensitive)) {
+      m_Log.push_back(prompt.dxf ? "Choose a destination with the .dxf extension." :
+                                  "Choose a destination with the .dwg extension.");
+      return;
+    }
+    prompt.path = QFileInfo(path).absoluteFilePath();
+    if (QFileInfo::exists(prompt.path)) {
+      prompt.step = DrawingSavePrompt::Step::Replace;
+      m_Log.push_back("Drawing already exists. Replace it? [Yes/No] <No>:");
+      return;
+    }
+  } else if (input.compare("Yes", Qt::CaseInsensitive) != 0 &&
+             input.compare("Y", Qt::CaseInsensitive) != 0) {
+    if (!input.isEmpty() && input.compare("No", Qt::CaseInsensitive) != 0 &&
+        input.compare("N", Qt::CaseInsensitive) != 0) {
+      m_Log.push_back("Replace the existing drawing? [Yes/No] <No>:");
+      return;
+    }
+    m_DrawingSavePrompt.reset();
+    m_Log.push_back("Save canceled.");
+    return;
+  }
+  const auto destination = std::move(prompt);
+  m_DrawingSavePrompt.reset();
+  SaveDrawing(destination.mode, false, &destination);
+}
+
+bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const DrawingSavePrompt* destination) {
+  if (m_State.activeDrawingIdx == 0) return true;
+  if (WarnIfDrawingSaveRefused("Save drawing")) return false;
   RefreshProjects();
   const auto projectUid = m_State.drawingTabs[m_State.activeDrawingIdx].projectUid;
   for (const auto& session : m_State.openProjects) {
@@ -2344,14 +2513,81 @@ bool EditorWindow::SaveDrawing(bool saveAs) {
     }
   }
   QString path = QString::fromUtf8(m_State.activeDocFilePath.c_str());
-  if (saveAs || path.isEmpty()) {
-    const QString initial = path.isEmpty() ? QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.c_str()) : path;
-    path = QFileDialog::getSaveFileName(this, "Save drawing", initial, "Drawing (*.dwg)");
-    if (path.isEmpty()) return false;
-    if (!path.endsWith(".dwg", Qt::CaseInsensitive)) path += ".dwg";
+  size_t formatCount = 0;
+  const auto* formats = DwgExportFormatRows(&formatCount);
+  DwgSaveVersion version = DwgSaveVersion::R2018;
+  if (!path.isEmpty()) {
+    const std::string versionName = DwgVersionName(m_State.activeDocFilePath.c_str());
+    for (size_t i = 0; i < formatCount; ++i) {
+      if (formats[i].selectable && versionName == formats[i].displayName) {
+        version = formats[i].version;
+        break;
+      }
+    }
   }
-  if (!SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log)) {
+  const bool saveCopy = mode == DrawingSaveMode::SaveCopy && !path.isEmpty();
+  const bool defaultDxf = destination ? destination->dxf : path.endsWith(".dxf", Qt::CaseInsensitive);
+  if (destination) version = destination->version;
+  if (destination && !destination->path.isEmpty()) {
+    path = destination->path;
+  } else if (mode != DrawingSaveMode::QuickSave || path.isEmpty()) {
+    if (command && !QSettings().value("editor/fileDialog", true).toBool()) {
+      CancelActiveCommand(m_State, m_Log);
+      m_DrawingSavePrompt.emplace(DrawingSavePrompt{mode, DrawingSavePrompt::Step::Format, version,
+          m_State.drawingTabs[m_State.activeDrawingIdx].uid, {}, defaultDxf});
+      m_Log.push_back("Enter file format [2018/2013/2010/2004/2000/DXF] <" +
+          std::string(defaultDxf ? "DXF" : DwgSaveVersionDisplayName(version)) + ">, or ~ for the dialog:");
+      m_Command->setFocus();
+      return false;
+    }
+    const QString initial = path.isEmpty() ? QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.c_str()) : path;
+    QFileDialog dialog(this, "Save Drawing As", initial);
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    const QString dxfFilter = "AutoCAD 2018 ASCII DXF (*.dxf)";
+    const auto applySuffix = [&dialog, dxfFilter](const QString& filter) {
+      dialog.setDefaultSuffix(filter == dxfFilter ? "dxf" : "dwg");
+    };
+    connect(&dialog, &QFileDialog::filterSelected, &dialog, applySuffix);
+    QStringList filters;
+    std::vector<DwgSaveVersion> versions;
+    for (size_t i = 0; i < formatCount; ++i) {
+      if (!formats[i].selectable) continue;
+      filters.push_back(QString::fromUtf8(formats[i].displayName) + " Drawing (*.dwg)");
+      versions.push_back(formats[i].version);
+    }
+    filters.push_back(dxfFilter);
+    dialog.setNameFilters(filters);
+    const auto currentVersion = std::find(versions.begin(), versions.end(), version);
+    if (defaultDxf)
+      dialog.selectNameFilter(dxfFilter);
+    else if (currentVersion != versions.end())
+      dialog.selectNameFilter(filters.at(std::distance(versions.begin(), currentVersion)));
+    applySuffix(dialog.selectedNameFilter());
+    if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return false;
+    path = dialog.selectedFiles().first();
+    const auto selectedFormat = filters.indexOf(dialog.selectedNameFilter());
+    if (selectedFormat >= 0 && static_cast<size_t>(selectedFormat) < versions.size())
+      version = versions[static_cast<size_t>(selectedFormat)];
+    const QString extension = dialog.selectedNameFilter() == dxfFilter ? ".dxf" : ".dwg";
+    if (!path.endsWith(extension, Qt::CaseInsensitive)) {
+      QMessageBox::warning(this, "Save drawing", "Choose a filename ending in " + extension + ".");
+      return false;
+    }
+  }
+  if (path.endsWith(".dxf", Qt::CaseInsensitive) &&
+      QMessageBox::warning(this, "Save DXF",
+          "DXF can omit GoSurvey-specific drawing data. Use DWG to keep the complete drawing. Save as DXF?",
+          QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
+    return false;
+  const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
+  const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log);
+  m_State.dwgExportVersion = exportVersion;
+  if (!saved) {
     QMessageBox::warning(this, "Save drawing", "The drawing could not be saved. See the command log."); Refresh(); return false;
+  }
+  if (saveCopy) {
+    Refresh();
+    return true;
   }
   m_State.activeDocFilePath = path.toUtf8().toStdString(); m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.clear(); OnDrawingSaved(m_State.drawingTabs[m_State.activeDrawingIdx].uid);
@@ -2372,6 +2608,7 @@ bool EditorWindow::SaveDrawingTemplate() {
     QMessageBox::information(this, "Save as Template", "Open a drawing before saving a template.");
     return false;
   }
+  if (WarnIfDrawingSaveRefused("Save as Template")) return false;
 
   const auto userDataDirectory = UserDataDirectory();
   if (userDataDirectory.empty()) {
@@ -2425,7 +2662,7 @@ bool EditorWindow::ConfirmSave() {
 
 void EditorWindow::CloseDrawing(int index) {
   if (index <= 0) return;
-  SwitchDrawing(index);
+  if (RefuseDrawingChangeDuringBlockEdit("Close drawing") || !SwitchDrawing(index)) return;
   if (!ConfirmSave()) return;
   const auto uid = m_State.drawingTabs[index].projectUid;
   if (uid && !ProjectsWithUnsavedPoints(m_State, uid, m_Log).empty()) {
@@ -2452,6 +2689,7 @@ void EditorWindow::CloseDrawing(int index) {
 }
 
 void EditorWindow::closeEvent(QCloseEvent* event) {
+  if (RefuseDrawingChangeDuringBlockEdit("Exit GoSurvey")) { event->ignore(); return; }
   for (auto* child : findChildren<QMainWindow*>())
     if (child->parentWidget() == this && !child->close()) { event->ignore(); return; }
   const int previous = m_State.activeDrawingIdx;
@@ -2906,7 +3144,15 @@ void EditorWindow::Refresh() {
   statusBar()->setVisible(drawingActive);
   for (auto* button : findChildren<QToolButton*>())
     if (button->objectName().startsWith("quick_")) button->setVisible(drawingActive);
+  const bool toolspaceRequested = m_State.toolspaceVisibilityRequested;
+  if (toolspaceRequested) {
+    m_State.toolspaceVisibilityRequested = false;
+    m_ToolspaceDockWanted = m_State.showToolspaceWindow;
+    m_ToolspaceDockExpandedCompact = m_ToolspaceDockWanted && width() < kAdaptiveDockWidthThreshold;
+    if (m_ToolspaceDockExpandedCompact) m_PropertiesDockExpandedCompact = false;
+  }
   UpdateAdaptiveDocks();
+  if (toolspaceRequested && drawingActive && m_ToolspaceDockWanted) m_ToolspaceDock->raise();
   bool compatibilityNoticeShown = false;
   while (m_LogShown < m_Log.size()) {
     QString line = QString::fromUtf8(m_Log[m_LogShown++].c_str());
@@ -2954,14 +3200,14 @@ void EditorWindow::ShowWhatsNew() {
   dialog->setObjectName("whatsNewDialog");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("What's New in GoSurvey");
-  dialog->resize(820, 610);
+  dialog->resize(680, 500);
   auto* layout = new QVBoxLayout(dialog);
-  layout->setContentsMargins(24, 20, 24, 16);
-  layout->setSpacing(12);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(8);
   auto* heading = new QLabel("What's New", dialog);
   heading->setObjectName("whatsNewHeading");
   QFont headingFont = heading->font();
-  headingFont.setPointSize(20);
+  headingFont.setPointSize(14);
   headingFont.setBold(true);
   heading->setFont(headingFont);
   layout->addWidget(heading);
@@ -3049,7 +3295,7 @@ void EditorWindow::RefreshRecentDrawings() {
     seeAll->setVisible(!entries.empty());
   if (auto* scroll = findChild<QScrollArea*>("recentDrawingsScroll")) {
     const bool hasVisibleRecentDrawings = visibleEntries > 0;
-    scroll->setMinimumHeight(hasVisibleRecentDrawings ? 300 : 72);
+    scroll->setMinimumHeight(hasVisibleRecentDrawings ? 200 : 54);
     scroll->setMaximumHeight(hasVisibleRecentDrawings ? QWIDGETSIZE_MAX : 80);
     if (auto* panel = findChild<QWidget*>("startRecentDrawingsPanel"); panel && panel->layout())
       panel->layout()->setAlignment(scroll, hasVisibleRecentDrawings ? Qt::Alignment{} : Qt::AlignTop);
@@ -3139,8 +3385,8 @@ void EditorWindow::RefreshRecentDrawings() {
       tile->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
       tile->setText(name + "\n" + opened.toString("d MMM yyyy"));
       tile->setIcon(QIcon(thumbnail));
-      tile->setIconSize(QSize(144, 58));
-      tile->setFixedSize(170, 130);
+      tile->setIconSize(QSize(132, 52));
+      tile->setFixedSize(150, 104);
       tile->setStyleSheet(QString("QToolButton#recentDrawingTile { border:1px solid %1; border-radius:7px; background:%2; padding:7px; } QToolButton#recentDrawingTile:hover { border-color:%4; background:%3; }")
                               .arg(cardEdge, cardBg, cardHover, QtAccentFor(dark).strong));
       tile->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -3156,13 +3402,13 @@ void EditorWindow::RefreshRecentDrawings() {
     tile->setObjectName("recentDrawingTile");
     tile->setCursor(Qt::PointingHandCursor);
     tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    tile->setMinimumHeight(64);
+    tile->setMinimumHeight(44);
     tile->setMaximumHeight(68);
     tile->setStyleSheet(QString("QToolButton#recentDrawingTile { text-align:left; border:1px solid %1; border-radius:7px; background:%2; padding:0; } QToolButton#recentDrawingTile:hover { border-color:%4; background:%3; }")
                             .arg(cardEdge, cardBg, cardHover, QtAccentFor(dark).strong));
     auto* row = new QHBoxLayout(tile);
-    row->setContentsMargins(9, 4, 7, 4);
-    row->setSpacing(9);
+    row->setContentsMargins(6, 4, 7, 4);
+    row->setSpacing(6);
     auto* fileIcon = new QLabel(tile);
     fileIcon->setPixmap(CadCommandIcon("Active_File.png").pixmap(24, 24));
     fileIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -3181,7 +3427,7 @@ void EditorWindow::RefreshRecentDrawings() {
     identityLayout->addWidget(fileName);
     row->addWidget(identity, 2);
     auto* preview = new QLabel(tile);
-    preview->setFixedSize(120, 46);
+    preview->setFixedSize(92, 36);
     preview->setPixmap(thumbnail.scaled(preview->size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
     preview->setAlignment(Qt::AlignCenter);
     preview->setStyleSheet(QString("background:%1; border:1px solid %2; border-radius:5px;").arg(dark ? "#171b1e" : "#edf1f4", cardEdge));
@@ -3229,7 +3475,7 @@ void EditorWindow::RefreshRecentDrawings() {
         : "No recent drawings yet. Choose Open drawing above to get started.", m_RecentTiles);
     empty->setObjectName("recentDrawingEmptyState");
     empty->setWordWrap(true);
-    empty->setStyleSheet(QString("color:%1; background:%2; border:1px solid %3; border-radius:7px; padding:16px; font-size:13px;")
+    empty->setStyleSheet(QString("color:%1; background:%2; border:1px solid %3; border-radius:7px; padding:6px; font-size:13px;")
         .arg(dark ? "#c0cbd2" : "#4e5963", cardBg, cardEdge));
     rows->addWidget(empty);
   } else {
@@ -3295,14 +3541,14 @@ void EditorWindow::RefreshRecentProjects() {
                                                                Qt::ElideMiddle, 270);
     tile->setText(name + "\n" + folderLabel + " · " + lastOpened);
     tile->setIcon(style()->standardIcon(QStyle::SP_DirIcon));
-    tile->setIconSize(QSize(26, 26));
-    tile->setMinimumHeight(46);
+    tile->setIconSize(QSize(20, 20));
+    tile->setMinimumHeight(34);
     tile->setMaximumHeight(48);
     tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     const bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
     tile->setStyleSheet(dark
-        ? QtApplyAccent("QToolButton { text-align:left; padding:6px 8px; border:0; border-bottom:1px solid #3c444a; border-radius:0; background:transparent; } QToolButton:hover { background:#30373c; }", true)
-        : "QToolButton { text-align:left; padding:6px 8px; border:1px solid #c5c8cb; border-radius:6px; background:#ffffff; } QToolButton:hover { border-color:#92979c; background:#f0f1f2; }");
+        ? QtApplyAccent("QToolButton { text-align:left; padding:3px 8px; border:0; border-bottom:1px solid #3c444a; border-radius:0; background:transparent; } QToolButton:hover { background:#30373c; }", true)
+        : "QToolButton { text-align:left; padding:3px 8px; border:1px solid #c5c8cb; border-radius:6px; background:#ffffff; } QToolButton:hover { border-color:#92979c; background:#f0f1f2; }");
     tile->setToolTip(name + "\n" + projectFolder + "\n" + lastOpened);
     const auto openRecentProject = [this, path, recentProjectStore]() noexcept {
       RunUiActionSafely([&] {
@@ -3348,66 +3594,9 @@ void EditorWindow::RefreshRecentProjects() {
     empty->setMaximumHeight(54);
     empty->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
     empty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    empty->setStyleSheet("padding:8px; color:palette(text); background:palette(base); border:1px solid palette(mid); border-radius:6px;");
+    empty->setStyleSheet("padding:3px; color:palette(text); background:palette(base); border:1px solid palette(mid); border-radius:6px;");
     grid->addWidget(empty, 0, 0);
   }
-}
-
-// The viewer is its own top-level window, not an owned child: an owned window is kept above its owner, which stopped
-// the main window being focused (or alt-tabbed to) while a PDF was open. It closes with the main window; if the user
-// declines to discard unsaved marks the close is refused and the viewer stays open on its own, which keeps their work.
-void EditorWindow::ShowPdf() {
-  auto* window = new PdfWindow(nullptr);
-  window->SetEditor(this);
-  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
-  window->show();
-}
-
-// Opens one PDF from the Project tab in the PDF viewer (REQ-379 clause 5 and REQ-387).
-void EditorWindow::ShowPdfFile(const QString& path) {
-  auto* window = new PdfWindow(nullptr);
-  window->SetEditor(this);
-  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
-  window->show();
-  window->Open(path);
-}
-
-// REQ-486: preview the active layout through the same vector PDF path as PLOT. The viewer owns
-// the temporary directory until it closes, so PDFium's source remains available for annotations.
-void EditorWindow::PreviewActiveLayout() {
-  const int layoutIndex = m_State.activeSpaceIndex;
-  if (InFloatingModelSpace(m_State) || layoutIndex < 0 ||
-      static_cast<size_t>(layoutIndex) >= m_State.drawing.paperLayouts.size()) {
-    QMessageBox::information(this, "Plot Preview", "Switch to a paper layout first.");
-    return;
-  }
-
-  auto temporary = std::make_unique<QTemporaryDir>(QDir::tempPath() + "/GoSurvey-PlotPreview-XXXXXX");
-  if (!temporary->isValid()) {
-    QMessageBox::warning(this, "Plot Preview", "A temporary PDF preview could not be created.");
-    return;
-  }
-
-  const QString pdfPath = temporary->filePath("preview.pdf");
-  std::vector<std::string> plotLog;
-  if (!PlotLayoutsToPdf(m_State, {layoutIndex}, pdfPath.toUtf8().constData(), plotLog)) {
-    QString message = "The active layout could not be plotted.";
-    if (!plotLog.empty()) {
-      message += "\n\n";
-      for (size_t i = 0; i < plotLog.size(); ++i) {
-        if (i) message += "\n";
-        message += QString::fromUtf8(plotLog[i].c_str());
-      }
-    }
-    QMessageBox::warning(this, "Plot Preview", message);
-    return;
-  }
-
-  auto* window = new PdfWindow(nullptr);
-  window->SetEditor(this);
-  connect(this, &QObject::destroyed, window, [window] { window->SetEditor(nullptr); window->close(); });
-  window->show();
-  window->OpenPlotPreview(pdfPath, std::move(temporary));
 }
 
 // REQ-487: display the active layout's effective settings without entering the mutable setup manager.
@@ -3553,6 +3742,31 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   while (!m_Viewport->IsRendererReady() && renderWait.elapsed() < 5000)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
   if (!m_Viewport->IsRendererReady()) { error = "OpenGL renderer failed to initialize"; return false; }
+  Submit("TS SETTINGS");
+  auto* toolspaceTabs = findChild<QTabWidget*>("toolspaceTabs");
+  if (!toolspaceTabs || m_ToolspaceDock->isHidden() || toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Settings") {
+    error = "TS SETTINGS did not open Toolspace on Settings"; return false;
+  }
+  Submit("TOOLSPACE CLOSE");
+  Submit("TOOLSPACE LIST");
+  if (!m_ToolspaceDock->isHidden()) { error = "TOOLSPACE did not stay closed after LIST"; return false; }
+  Submit("toolspace project");
+  if (m_ToolspaceDock->isHidden() || toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Project") {
+    error = "TOOLSPACE PROJECT did not reopen Toolspace on Project"; return false;
+  }
+  Submit("TOOLSPACE");
+  if (toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Prospector") {
+    error = "TOOLSPACE did not select Prospector by default"; return false;
+  }
+  const bool perfHudWasVisible = m_State.perfHudVisible;
+  Submit("PERFHUD");
+  if (m_State.perfHudVisible == perfHudWasVisible) { error = "PERFHUD did not toggle"; return false; }
+  Submit("FRAMESTATS");
+  if (m_State.perfHudVisible != perfHudWasVisible) { error = "FRAMESTATS did not toggle"; return false; }
+  Submit("PDFSPLIT");
+  if (m_Log.empty() || m_Log.back().find("open or activate a PDF") == std::string::npos) {
+    error = "PDFSPLIT did not explain that a viewer is required"; return false;
+  }
   Submit("LINE"); Submit("0,0"); Submit("10,0");
   CancelActiveCommand(m_State, m_Log);
   if (m_State.drawing.lineCount() != 1) { error = "LINE did not create one segment"; return false; }
@@ -3562,29 +3776,211 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (m_State.drawing.lineCount() != 1) { error = "REDO did not restore segment"; return false; }
   CreateDrawingFromTemplate();  // Open Drawing starts with an empty tab before loading the file.
   if (!m_State.drawing.userLinesFlat.empty()) { error = "New document inherited geometry"; return false; }
+  const int secondDrawing = m_State.activeDrawingIdx;
   SwitchDrawing(1);
   if (m_State.drawing.lineCount() != 1) { error = "Document switch lost geometry"; return false; }
+  CadBlockDefinition block;
+  block.name = "SMOKE_BLOCK_EDIT";
+  m_State.drawing.blockDefs.push_back(block);
+  Submit("BEDIT SMOKE_BLOCK_EDIT");
+  if (!m_State.blockEditActive || m_State.drawing.lineCount() != 0) {
+    error = "Smoke test could not enter the block editor"; return false;
+  }
+  const auto expectBlockEditRefusal = [&](auto action, const QString& mode = "BCLOSE") {
+    bool refused = false;
+    QTimer dismiss;
+    connect(&dismiss, &QTimer::timeout, this, [&] {
+      if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+        const auto* warning = qobject_cast<QMessageBox*>(dialog);
+        refused = warning && warning->text().contains(mode) && warning->text().contains("BCLOSE") &&
+                  !warning->button(QMessageBox::Save);
+        dialog->reject();
+      }
+    });
+    dismiss.start(1);
+    action();
+    return refused;
+  };
+  if (!expectBlockEditRefusal([&] { m_Tabs->setCurrentIndex(secondDrawing); }) ||
+      m_Tabs->currentIndex() != 1 || m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
+    error = "BEDIT did not keep the active drawing tab selected"; return false;
+  }
+  if (!expectBlockEditRefusal([&] { CreateDrawingFromTemplate(); }) ||
+      !expectBlockEditRefusal([&] { OpenDrawing("unused.dwg"); }) ||
+      m_State.drawingTabs.size() != 3 || m_State.activeDrawingIdx != 1) {
+    error = "BEDIT did not refuse new or open drawing"; return false;
+  }
+  if (!expectBlockEditRefusal([&] { RunRibbonAction("@exportDwg"); }) ||
+      !expectBlockEditRefusal([&] { RunRibbonAction("@exportDxf"); }) ||
+      !expectBlockEditRefusal([&] { SaveDrawingTemplate(); })) {
+    error = "BEDIT did not refuse a drawing export or template save"; return false;
+  }
+  if (!expectBlockEditRefusal([&] { CloseDrawing(1); }) ||
+      !expectBlockEditRefusal([&] { CloseDrawing(secondDrawing); }) ||
+      !expectBlockEditRefusal([&] { close(); }) || m_State.drawingTabs.size() != 3 ||
+      m_State.activeDrawingIdx != 1 || !m_State.blockEditActive) {
+    error = "BEDIT did not refuse drawing or window close"; return false;
+  }
+  Submit("MKLINE 0,0, 1,1");
+  RunRibbonAction("##BeTest");
+  if (!m_State.blockTest || m_State.drawing.cadBlockRefs.size() != 1 ||
+      m_State.drawing.lineCount() != 0) {
+    error = "BTESTBLOCK did not preview the unsaved block"; return false;
+  }
+  const auto quickSaveActions = findChildren<QAction*>("command_QSAVE");
+  const auto saveAsActions = findChildren<QAction*>("command_SAVEAS");
+  if (quickSaveActions.isEmpty() || saveAsActions.isEmpty() ||
+      !expectBlockEditRefusal([&] { quickSaveActions.first()->trigger(); }, "Test Block") ||
+      !expectBlockEditRefusal([&] { saveAsActions.first()->trigger(); }, "Test Block") ||
+      !expectBlockEditRefusal([&] { Submit("SAVE"); }, "Test Block") ||
+      !expectBlockEditRefusal([&] { Submit("SAVEAS"); }, "Test Block")) {
+    error = "Test Block did not refuse drawing saves from the menu or command line"; return false;
+  }
+  RunRibbonAction("##BeCloseTest");
+  if (m_State.blockTest || !m_State.blockEditActive || m_State.drawing.lineCount() != 1) {
+    error = "Closing Test Block did not restore the unsaved block editor"; return false;
+  }
+  Submit("BCLOSE discard");
+  if (m_State.blockEditActive || !SwitchDrawing(secondDrawing) || m_State.drawing.lineCount() != 0 ||
+      !SwitchDrawing(1) || m_State.drawing.lineCount() != 1) {
+    error = "BCLOSE did not restore normal drawing tab behavior"; return false;
+  }
   QTemporaryDir temporary;
   if (!temporary.isValid()) { error = "Cannot create smoke-test temporary directory"; return false; }
   const QString drawingPath = temporary.filePath("roundtrip.dwg");
-  if (!SaveDrawingDocument(m_State, drawingPath.toUtf8().constData(), m_Log)) {
-    error = "DWG smoke save failed"; return false;
+  const auto submitWithDestination = [&](const QString& command, const QString& destination,
+                                         const QString& format = {}) {
+    QTimer choose;
+    bool destinationSelected = false;
+    connect(&choose, &QTimer::timeout, this, [&] {
+      if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+        if (destinationSelected) return;
+        destinationSelected = true;
+        if (!format.isEmpty()) dialog->selectNameFilter(format);
+        dialog->selectFile(destination);
+        QMetaObject::invokeMethod(dialog, "accept", Qt::QueuedConnection);
+        QTimer::singleShot(2000, dialog, &QDialog::reject);
+      } else if (auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+        auto* warning = qobject_cast<QMessageBox*>(modal);
+        if (destinationSelected && warning && warning->windowTitle() == "Save DXF" &&
+            warning->button(QMessageBox::Save))
+          warning->button(QMessageBox::Save)->click();
+        else
+          modal->reject();
+      }
+    });
+    choose.start(1);
+    QSettings settings;
+    const auto fileDialog = settings.value("editor/fileDialog");
+    settings.setValue("editor/fileDialog", true);
+    Submit(command);
+    if (fileDialog.isValid()) settings.setValue("editor/fileDialog", fileDialog);
+    else settings.remove("editor/fileDialog");
+  };
+  submitWithDestination("SAVE", drawingPath);
+  if (m_State.activeDocFilePath != drawingPath.toUtf8().toStdString() ||
+      m_State.activeDocSavedRevision != m_State.cadGpuRevision) {
+    error = "First SAVE did not name the drawing and mark it saved"; return false;
   }
   auto loaded = std::make_unique<AppCommandState>();
   if (!OpenDrawingDocument(*loaded, drawingPath.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 1) {
     error = "DWG round trip lost line geometry"; return false;
   }
+  Submit("MKLINE 3,3, 4,4");
+  const auto savedRevision = m_State.activeDocSavedRevision;
+  const QString copyPath = temporary.filePath("copy.dwg");
+  submitWithDestination("SAVE", copyPath);
+  if (m_State.activeDocFilePath != drawingPath.toUtf8().toStdString() ||
+      m_State.activeDocSavedRevision != savedRevision ||
+      !OpenDrawingDocument(*loaded, copyPath.toUtf8().constData(), m_Log) ||
+      loaded->drawing.lineCount() != 2) {
+    error = "SAVE did not write a copy while keeping the original active and dirty"; return false;
+  }
+  const QString saveAsPath = temporary.filePath("renamed.dwg");
+  submitWithDestination("SAVEAS", saveAsPath, "AutoCAD 2013 Drawing (*.dwg)");
+  if (m_State.activeDocFilePath != saveAsPath.toUtf8().toStdString() ||
+      m_State.activeDocSavedRevision != m_State.cadGpuRevision ||
+      DwgVersionName(saveAsPath.toUtf8().constData()) != "AutoCAD 2013" ||
+      !OpenDrawingDocument(*loaded, saveAsPath.toUtf8().constData(), m_Log) ||
+      loaded->drawing.lineCount() != 2 ||
+      !OpenDrawingDocument(*loaded, drawingPath.toUtf8().constData(), m_Log) ||
+      loaded->drawing.lineCount() != 1) {
+    error = "SAVEAS did not rebind the drawing and preserve the old file"; return false;
+  }
+  Submit("MKLINE 5,5, 6,6");
+  quickSaveActions.first()->trigger();
+  if (m_State.activeDocSavedRevision != m_State.cadGpuRevision ||
+      DwgVersionName(saveAsPath.toUtf8().constData()) != "AutoCAD 2013" ||
+      !OpenDrawingDocument(*loaded, saveAsPath.toUtf8().constData(), m_Log) ||
+      loaded->drawing.lineCount() != 3) {
+    error = "The File menu's Save did not quick-save the current DWG in its existing version"; return false;
+  }
+  QSettings saveSettings;
+  const auto savedFileDialog = saveSettings.value("editor/fileDialog");
+  Submit("FILEDIA");
+  Submit("0", true);
+  const QString promptedPath = temporary.filePath("prompted copy.dwg");
+  Submit("SAVEAS");
+  Submit("2010", true);
+  m_Command->setText(QStringLiteral("\"%1\"").arg(promptedPath));
+  QKeyEvent acceptSavePath(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+  QApplication::sendEvent(m_Command, &acceptSavePath);
+  const bool promptedSaveWorked = m_State.activeDocFilePath == promptedPath.toUtf8().toStdString() &&
+      DwgVersionName(promptedPath.toUtf8().constData()) == "AutoCAD 2010";
+  Submit("SAVE");
+  Submit("", true);
+  Submit(promptedPath, true);
+  Submit("NO", true);
+  const bool overwriteDeclined = !m_DrawingSavePrompt && !m_Log.empty() && m_Log.back() == "Save canceled.";
+  if (savedFileDialog.isValid()) saveSettings.setValue("editor/fileDialog", savedFileDialog);
+  else saveSettings.remove("editor/fileDialog");
+  if (!promptedSaveWorked || !overwriteDeclined) {
+    error = "FILEDIA 0 did not save the requested DWG version or honor overwrite refusal"; return false;
+  }
+  QTimer confirmDxf;
+  connect(&confirmDxf, &QTimer::timeout, this, [] {
+    auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (!box) return;
+    if (auto* save = box->button(QMessageBox::Save)) save->click();
+    else box->reject();
+  });
+  const QString dxfPath = temporary.filePath("saved.dxf");
+  submitWithDestination("SAVEAS", dxfPath, "AutoCAD 2018 ASCII DXF (*.dxf)");
+  confirmDxf.start(1);
+  const bool dxfAdopted = m_State.activeDocFilePath == dxfPath.toUtf8().toStdString();
+  if (dxfAdopted) {
+    Submit("MKLINE 7,7, 8,8");
+    Submit("QSAVE");
+  }
+  const QString dxfCopy = temporary.filePath(QString::fromUtf8(u8"copie d’été.dxf"));
+  Submit("FILEDIA 0");
+  Submit("SAVE");
+  Submit("DXF", true);
+  Submit(dxfCopy, true);
+  if (savedFileDialog.isValid()) saveSettings.setValue("editor/fileDialog", savedFileDialog);
+  else saveSettings.remove("editor/fileDialog");
+  confirmDxf.stop();
+  const auto reportDxfFailure = [&](const QString& step) {
+    error = step;
+    for (size_t i = m_Log.size() > 12 ? m_Log.size() - 12 : 0; i < m_Log.size(); ++i)
+      error += "\n" + QString::fromUtf8(m_Log[i].c_str());
+    return false;
+  };
+  if (!dxfAdopted)
+    return reportDxfFailure("DXF SAVEAS did not make the destination current");
+  if (m_State.activeDocFilePath != dxfPath.toUtf8().toStdString())
+    return reportDxfFailure("DXF SAVE changed the current drawing");
+  if (!OpenDrawingDocument(*loaded, dxfPath.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 4)
+    return reportDxfFailure(QString("DXF QSAVE round trip expected four lines and found %1").arg(loaded->drawing.lineCount()));
+  if (!OpenDrawingDocument(*loaded, dxfCopy.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 4)
+    return reportDxfFailure(QString("DXF SAVE copy expected four lines and found %1").arg(loaded->drawing.lineCount()));
   const QString pdfPath = temporary.filePath("viewer.pdf");
   {
     QPdfWriter writer(pdfPath);
     QPainter painter(&writer);
     painter.drawText(100, 100, "GoSurvey Qt PDF smoke test");
   }
-  auto pdf = pdfview::PdfDocument::Open(std::filesystem::path(pdfPath.toStdWString()));
-  pdfview::Bitmap bitmap;
-  if (!pdf.doc || pdf.doc->PageCount() != 1 || !pdf.doc->RenderPage(0, 256, 256, bitmap, [] { return false; }) || bitmap.bgra.empty()) {
-    error = "PDF open/render smoke test failed"; return false;
-  }
+  if (!RunPdfSmokeChecks(pdfPath, error)) return false;
   TraverseData traverse;
   traverse.hasStartBearing = true;
   traverse.isClosedLoop = true;

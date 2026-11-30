@@ -268,6 +268,21 @@ int ImportCadBlocksFromPathImpl(AppCommandState& dest, const char* pathUtf8, std
   // already delivers the solid straight into that block's content (ADR-043 aliases dest.cadSolids
   // to it during a block-edit session). Skipping the wrap-definition branch below avoids also
   // spawning a redundant second, unrelated block definition with the same content every time.
+  // Text heights are plotted inches: those of the file's drawing scale become this drawing's, so a block's
+  // text keeps its size in the block's own units (issue #1732).
+  const float toDestScale = scratch.drawing.modelUnitsPerPlottedInch / std::max(dest.drawing.modelUnitsPerPlottedInch, 1.e-6f);
+  if (std::isfinite(toDestScale) && toDestScale > 0.f && toDestScale != 1.f) {
+    for (CadAnnotation& a : scratch.drawing.cadAnnotations)
+      a.plottedHeightInches *= toDestScale;
+    for (CadBlockAttrDef& a : scratch.importedDxfAttrDefs)
+      a.height *= toDestScale;
+    for (CadBlockDefinition& d : scratch.drawing.blockDefs) {
+      for (CadAnnotation& a : d.content.cadAnnotations)
+        a.plottedHeightInches *= toDestScale;
+      for (CadBlockAttrDef& a : d.attrDefs)
+        a.height *= toDestScale;
+    }
+  }
   const bool skipWrapDuringBedit = ext == ".sat" && dest.blockEditActive && dropLooseSatGeometry;
   int n = 0;
   for (CadBlockDefinition& d : scratch.drawing.blockDefs)
@@ -1693,6 +1708,12 @@ void CadBlocksEnterNamedEditor(AppCommandState& st, std::string_view nameRaw, st
   st.blockEditPickerOpen = false;
   st.pendingZoomExtents = true;
   BumpCadGpuCache(st);
+  auto& edited = st.drawing.blockDefs[static_cast<size_t>(di)].content;
+  if (!edited.lineVis.empty() || !edited.circleVis.empty()) {
+    EnsureEntityIds(st);
+    edited.userLineAttrs = st.drawing.userLineAttrs;
+    edited.userCircleAttrs = st.drawing.userCircleAttrs;
+  }
   st.blockEditCleanRevision = st.cadGpuRevision;
   log.push_back("BEDIT — editing \"" + st.blockEditorName + "\" in local coordinates. BSAVE / BCLOSE.");
 }

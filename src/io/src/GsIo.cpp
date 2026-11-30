@@ -1,5 +1,6 @@
 #include "GsIo.hpp"
 #include "GsAnnotationJson.hpp"
+#include "GoSurvey/IO/PdfPlacementJson.hpp"
 
 #include "CadCommands.hpp"
 #include <GoSurvey/Survey/AlignmentLabelSetPublic.hpp>
@@ -9,6 +10,7 @@
 #include "TextStyle.hpp"
 #include "DimensionStyle.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include <GoSurvey/Geometry/meshgeom.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
@@ -700,6 +702,13 @@ json CadBlockDefToJson(const CadBlockDefinition& d) {
     aj["localZ"] = a.localZ;
     aj["height"] = a.height;
     aj["rotationRad"] = a.rotationRad;
+    if (a.invisible)
+      aj["invisible"] = true;
+    if (a.constant)
+      aj["constant"] = true;
+    EntityAttributesToJson(a.attrs, aj["attrs"]);
+    if (!a.fontFamily.empty())
+      aj["font"] = a.fontFamily;
     ads.push_back(std::move(aj));
   }
   o["attrDefs"] = std::move(ads);
@@ -795,6 +804,11 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       a.localZ = aj.value("localZ", 0.f);
       a.height = aj.value("height", 0.125f);
       a.rotationRad = aj.value("rotationRad", 0.f);
+      a.invisible = aj.value("invisible", false);
+      a.constant = aj.value("constant", false);
+      if (aj.contains("attrs"))
+        a.attrs = EntityAttributesFromJson(aj["attrs"]);
+      a.fontFamily = aj.value("font", "");
       d.attrDefs.push_back(std::move(a));
     }
   }
@@ -875,6 +889,16 @@ json CadBlockRefToJson(const CadBlockRef& r) {
     json e;
     e["tag"] = v.tag;
     e["value"] = v.value;
+    if (v.placed)
+      e["at"] = {v.localX, v.localY, v.localZ, v.height, v.rotationRad, v.nx, v.ny, v.nz};
+    if (v.ownLook) {
+      e["ownLook"] = true;
+      if (v.invisible)
+        e["invisible"] = true;
+      EntityAttributesToJson(v.attrs, e["attrs"]);
+      if (!v.fontFamily.empty())
+        e["font"] = v.fontFamily;
+    }
     av.push_back(std::move(e));
   }
   o["attributes"] = std::move(av);
@@ -900,8 +924,30 @@ CadBlockRef CadBlockRefFromJson(const json& o) {
   if (o.contains("annotativeVisibleScaleNames") && o["annotativeVisibleScaleNames"].is_array())
     r.annotativeVisibleScaleNames = o["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
   if (o.contains("attributes") && o["attributes"].is_array()) {
-    for (const auto& e : o["attributes"])
-      r.attributes.push_back(CadBlockAttrValue{e.value("tag", ""), e.value("value", "")});
+    for (const auto& e : o["attributes"]) {
+      CadBlockAttrValue v;
+      v.tag = e.value("tag", "");
+      v.value = e.value("value", "");
+      if (e.contains("at") && e["at"].is_array() && e["at"].size() == 8) {
+        v.placed = true;
+        v.localX = e["at"][0].get<float>();
+        v.localY = e["at"][1].get<float>();
+        v.localZ = e["at"][2].get<float>();
+        v.height = e["at"][3].get<float>();
+        v.rotationRad = e["at"][4].get<float>();
+        v.nx = e["at"][5].get<float>();
+        v.ny = e["at"][6].get<float>();
+        v.nz = e["at"][7].get<float>();
+      }
+      v.ownLook = e.value("ownLook", false);
+      if (v.ownLook) {
+        v.invisible = e.value("invisible", false);
+        if (e.contains("attrs"))
+          v.attrs = EntityAttributesFromJson(e["attrs"]);
+        v.fontFamily = e.value("font", "");
+      }
+      r.attributes.push_back(std::move(v));
+    }
   }
   if (o.contains("paramState") && o["paramState"].is_array()) {
     for (const auto& e : o["paramState"]) {
@@ -2187,6 +2233,8 @@ json BuildRoot(const AppCommandState& st) {
       o["annotative"] = true;
     if (!fr.annotativeVisibleScaleNames.empty())
       o["annotativeVisibleScaleNames"] = fr.annotativeVisibleScaleNames;
+    if (!hatchgeom::IsFlat(fr))  // omitted in plan, so a flat drawing's file is unchanged
+      o["normal"] = {fr.nx, fr.ny, fr.nz};
     fills.push_back(std::move(o));
   }
   doc["filledRegions"] = std::move(fills);
@@ -2327,6 +2375,13 @@ json BuildRoot(const AppCommandState& st) {
       if (!pc->cloudCachePath.empty())
         c["cloudCache"] = pc->cloudCachePath;
       c["totalPointCount"] = pc->totalPointCount;
+      if (!pc->placement.isIdentity()) {  // omitted for an unplaced cloud, so its file is unchanged (issue #1700)
+        const pointcloud::Placement& pl = pc->placement;
+        c["placement"] = {{"origin", {pl.origin[0], pl.origin[1], pl.origin[2]}},
+                          {"xAxis", {pl.xAxis[0], pl.xAxis[1], pl.xAxis[2]}},
+                          {"yAxis", {pl.yAxis[0], pl.yAxis[1], pl.yAxis[2]}},
+                          {"zAxis", {pl.zAxis[0], pl.zAxis[1], pl.zAxis[2]}}};
+      }
       clouds.push_back(std::move(c));
     }
     doc["pointClouds"] = std::move(clouds);
@@ -2780,6 +2835,7 @@ json BuildRoot(const AppCommandState& st) {
     }
     doc["modelImages"] = std::move(images);
   }
+  doc["pdfAttachments"] = PdfAttachmentsToJson(st.drawing.pdfAttachments);
   json fillAttrs = json::array();
   for (const auto& a : st.drawing.cadFilledRegionAttrs) {
     json o;
@@ -3369,6 +3425,9 @@ void ApplySettingsFromJson(AppCommandState& st, const json& s) {
 
 void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std::string>& log) {
   st.drawing.worldDocumentOriginX = doc.value("worldDocumentOriginX", 0.0);
+  const auto pdfs = doc.find("pdfAttachments");
+  st.drawing.pdfAttachments = pdfs == doc.end() ? std::vector<PdfAttachment>{}
+      : PdfAttachmentsFromJson(*pdfs, log);
   st.drawing.alignmentStationFormat = alignment::StationFormat{};
   if (doc.contains("stationFormat") && doc["stationFormat"].is_object()) {  // REQ-483.4
     const json& sf = doc["stationFormat"];
@@ -4585,6 +4644,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   // truncated or misaligned channel.
   st.drawing.cadPointClouds.clear();
   st.drawing.cadPointCloudAttrs.clear();
+  // Which saved cloud each loaded one is, so `pointCloudAttrs` (a parallel array) stays aligned
+  // when a malformed cloud is skipped.
+  std::vector<size_t> loadedCloudSources;
   if (doc.contains("pointClouds") && doc["pointClouds"].is_array()) {
     int cloudIdx = 0;
     for (const auto& el : doc["pointClouds"]) {
@@ -4617,6 +4679,37 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       pc->totalPointCount = el.contains("totalPointCount")
                                  ? el["totalPointCount"].get<std::int64_t>()
                                  : static_cast<std::int64_t>(pc->pointsXyz.size() / 3);
+      if (const auto plIt = el.find("placement"); plIt != el.end()) {
+        // Where the cache sits in the drawing (issue #1700). A malformed placement is refused with
+        // the cloud, as a malformed channel is below: drawing the cache somewhere else would be wrong.
+        pointcloud::Placement pl;
+        bool plOk = plIt->is_object();  // present but not an object is malformed, not "unplaced"
+        const auto read3 = [&](const char* key, double* out) {
+          if (!plOk)
+            return;
+          const auto it = plIt->find(key);
+          if (it == plIt->end() || !it->is_array() || it->size() != 3) {
+            plOk = false;
+            return;
+          }
+          for (size_t k = 0; k < 3; ++k) {
+            if (!(*it)[k].is_number() || !std::isfinite((*it)[k].get<double>())) {
+              plOk = false;
+              return;
+            }
+            out[k] = (*it)[k].get<double>();
+          }
+        };
+        read3("origin", pl.origin);
+        read3("xAxis", pl.xAxis);
+        read3("yAxis", pl.yAxis);
+        read3("zAxis", pl.zAxis);
+        if (!plOk || !pl.isSimilarity()) {
+          log.push_back("Point cloud " + std::to_string(cloudIdx) + " skipped — malformed placement.");
+          continue;
+        }
+        pc->placement = pl;
+      }
       const bool colorsOk = pc->colorsRgb.empty() || pc->colorsRgb.size() == pc->pointsXyz.size();
       const bool intensityOk =
           pc->intensity.empty() || pc->intensity.size() == pc->pointsXyz.size() / 3;
@@ -4626,11 +4719,15 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         continue;
       }
       st.drawing.cadPointClouds.push_back(std::move(pc));
+      loadedCloudSources.push_back(static_cast<size_t>(cloudIdx - 1));
     }
   }
-  if (doc.contains("pointCloudAttrs") && doc["pointCloudAttrs"].is_array())
-    for (const auto& o : doc["pointCloudAttrs"])
-      st.drawing.cadPointCloudAttrs.push_back(EntityAttributesFromJson(o));
+  if (doc.contains("pointCloudAttrs") && doc["pointCloudAttrs"].is_array()) {
+    const auto& attrs = doc["pointCloudAttrs"];
+    for (size_t src : loadedCloudSources)
+      st.drawing.cadPointCloudAttrs.push_back(src < attrs.size() ? EntityAttributesFromJson(attrs[src])
+                                                                 : EntityAttributes{});
+  }
   st.drawing.cadPointCloudAttrs.resize(st.drawing.cadPointClouds.size());  // keep the parallel arrays length-locked
 
   // B-rep solids (REQ-313 / ADR-045). Guarded, so a drawing written before them simply has none.
@@ -5317,6 +5414,22 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         fr.annotative = el.value("annotative", false);
         if (el.contains("annotativeVisibleScaleNames") && el["annotativeVisibleScaleNames"].is_array())
           fr.annotativeVisibleScaleNames = el["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
+        if (const auto nIt = el.find("normal");
+            nIt != el.end() && nIt->is_array() && nIt->size() == 3 && (*nIt)[0].is_number() &&
+            (*nIt)[1].is_number() && (*nIt)[2].is_number()) {
+          const float nx = (*nIt)[0].get<float>(), ny = (*nIt)[1].get<float>(), nz = (*nIt)[2].get<float>();
+          if (std::isfinite(nx) && std::isfinite(ny) && std::isfinite(nz) && nx * nx + ny * ny + nz * nz > 0.25f) {
+            fr.nx = nx;
+            fr.ny = ny;
+            fr.nz = nz;
+          }
+        } else if (ray3d::Vec3 n; hatchgeom::BoundaryPlaneNormal(fr, &n) && std::fabs(n.z) < 1.0 - 1e-9) {
+          // Saved before hatches had a plane (issue #1700), after ROTATE3D stood one up: its
+          // boundary still says which plane it is in.
+          fr.nx = static_cast<float>(n.x);
+          fr.ny = static_cast<float>(n.y);
+          fr.nz = static_cast<float>(n.z);
+        }
       } else if (el.is_array()) {
         // Legacy pre-multi-loop form: a bare flat XY array = one loop. Expand to XYZ at Z = 0.
         for (size_t i = 0; i + 1 < el.size(); i += 2) {
@@ -5797,23 +5910,19 @@ bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, s
   try {
     json root = BuildRoot(st);
     json& doc = root["document"];
-    // A .gst carries reusable standards, setup, and vector linework. Keep this list in sync with
-    // BuildRoot whenever a new entity store is added; only non-linework drawing content is removed.
+    // Strip non-linework drawing content from the reusable template.
     for (const char* key : {
              "annotations",
              "annotationAttrs", "tables", "tableAttrs", "positionMarkers", "positionMarkerAttrs", "multileaders",
              "multileaderAttrs", "cadPoints", "cadPointAttrs", "blockRefs", "blockRefAttrs", "filledRegions",
              "filledRegionAttrs", "meshes", "meshAttrs", "pointClouds",
              "pointCloudAttrs", "solids", "solidAttrs", "pipeRuns", "pipeRunAttrs", "pipingSystems", "alignments", "viewFrameGroups", "sampleLines", "designProfiles", "surfaceProfiles", "surfaces",
-             "surfaceAttrs", "surveyPoints", "modelImages", "blockFavorites", "blockRecent"})
+             "surfaceAttrs", "surveyPoints", "modelImages", "pdfAttachments", "blockFavorites", "blockRecent"})
       doc[key] = json::array();
-
     // Captured map tiles are source-drawing imagery, not reusable template settings.
     if (doc.contains("drawingSettings") && doc["drawingSettings"].is_object())
       doc["drawingSettings"].erase("capturedAreas");
-
-    // Keep named views and named UCS definitions as reusable drawing standards, but do not carry
-    // over the source drawing's current camera, projection, active view, or current UCS.
+    // Keep named views and named UCS definitions as reusable drawing standards.
     if (doc.contains("view") && doc["view"].is_object()) {
       json reusableViews = json::object();
       if (doc["view"].contains("namedViews")) reusableViews["namedViews"] = doc["view"]["namedViews"];
@@ -5822,8 +5931,6 @@ bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, s
     } else {
       doc.erase("view");
     }
-
-    // Keep reusable view/settings state and entity ID counters with the retained linework.
     // Block definitions are limited to dependencies of paper-space border inserts and point-style markers.
     std::set<std::string> neededBlocks;
     auto collectBlock = [&](const json& value, const char* field) {
@@ -5876,7 +5983,6 @@ bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, s
           layout[key] = json::array();
       }
     }
-
     std::ofstream f(std::filesystem::path(pathUtf8), std::ios::binary);
     if (!f) {
       log.push_back(std::string("Could not open for write: ") + pathUtf8);
@@ -5895,7 +6001,8 @@ bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, s
   }
 }
 
-bool LoadGoSurveyFromJsonUtf8(AppCommandState& st, std::string_view jsonUtf8, std::vector<std::string>& log) {
+bool LoadGoSurveyFromJsonUtf8(AppCommandState& st, std::string_view jsonUtf8, std::vector<std::string>& log,
+                             bool* hasPdfPlacements) {
   json root;
   try {
     root = json::parse(std::string(jsonUtf8));
@@ -5973,6 +6080,7 @@ bool LoadGoSurveyFromJsonUtf8(AppCommandState& st, std::string_view jsonUtf8, st
                     " survey-point label(s) whose link did not resolve on load.");
     RepositionAllSurveyPointLabels(st);
     BumpCadGpuCache(st);
+    if (hasPdfPlacements) *hasPdfPlacements = doc.contains("pdfAttachments");
     log.push_back("Opened GoSurvey document.");
     return true;
   } catch (const std::exception& e) {

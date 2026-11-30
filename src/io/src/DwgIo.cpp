@@ -1,4 +1,6 @@
 #include "DwgIo.hpp"
+#include "DxfIo.hpp"
+#include <GoSurvey/Core/StringUtil.hpp>
 
 #include "CadCommands.hpp"
 #include "GsIo.hpp"
@@ -158,7 +160,9 @@ bool TryGoSurveyDwgPayloadFromBytes(std::string_view fileBytes, std::string& jso
   return true;
 }
 
-bool ImportDwgFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {
+bool ImportDwgFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
+                   bool* hasPdfPlacements) {
+  if (hasPdfPlacements) *hasPdfPlacements = false;
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back("DWG import — no path.");
     return false;
@@ -172,7 +176,7 @@ bool ImportDwgFile(AppCommandState& st, const char* pathUtf8, std::vector<std::s
   std::string json;
   if (TryGoSurveyDwgPayloadFromBytes(bytes, json)) {
     log.push_back(std::string("DWG open — GoSurvey document in ") + pathUtf8);
-    if (!LoadGoSurveyFromJsonUtf8(st, json, log))
+    if (!LoadGoSurveyFromJsonUtf8(st, json, log, hasPdfPlacements))
       return false;
     return true;
   }
@@ -216,22 +220,60 @@ bool ExportDwgFile(const AppCommandState& st, const char* pathUtf8, std::vector<
   return true;
 }
 
-bool OpenDrawingDocument(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {
+bool OpenDrawingDocument(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
+                         bool* hasPdfPlacements) {
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back("Open drawing — no path.");
     return false;
   }
-  return ImportDwgFile(st, pathUtf8, log);
+  if (StringUtil::toLowerAsciiCopy(std::filesystem::u8path(pathUtf8).extension().u8string()) == ".dxf") {
+    if (hasPdfPlacements) *hasPdfPlacements = false;
+    return ImportDxfFile(st, pathUtf8, log);
+  }
+  return ImportDwgFile(st, pathUtf8, log, hasPdfPlacements);
+}
+
+const char* DrawingSaveRefusal(const AppCommandState& st) {
+  if (st.blockTest)
+    return "Test Block is active. Its temporary model replaced the drawing model. "
+           "Run BCLOSE to end the test, then BCLOSE again to return to the drawing before saving.";
+  if (st.blockEditActive)
+    return kBeditDrawingSaveRefusal;
+  return nullptr;
 }
 
 bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {
-  if (st.blockEditActive) {
-    log.push_back(kBeditDrawingSaveRefusal);
+  if (const char* refusal = DrawingSaveRefusal(st)) {
+    log.push_back(refusal);
     return false;
   }
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back("Save drawing — no path.");
     return false;
+  }
+  const auto dst = std::filesystem::u8path(pathUtf8);
+  if (StringUtil::toLowerAsciiCopy(dst.extension().u8string()) == ".dxf") {
+    // Write beside the destination so a failed export cannot truncate the current drawing.
+    const auto staging = std::filesystem::u8path(dst.u8string() + ".gosurvey-save");
+    std::error_code ec;
+    if (!std::filesystem::create_directory(staging, ec)) {
+      log.push_back("DXF save — could not create a staging directory beside the destination.");
+      return false;
+    }
+    const auto stagedFile = staging / "drawing.dxf";
+    bool saved = ExportDxfFile(st, stagedFile.u8string().c_str(), log);
+    if (saved) {
+#ifdef _WIN32
+      saved = MoveFileExW(stagedFile.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+      std::filesystem::rename(stagedFile, dst, ec);
+      saved = !ec;
+#endif
+      if (!saved) log.push_back("DXF save — could not replace the drawing destination.");
+    }
+    std::filesystem::remove(stagedFile, ec);
+    std::filesystem::remove(staging, ec);
+    return saved;
   }
   return ExportDwgFile(st, pathUtf8, log);
 }

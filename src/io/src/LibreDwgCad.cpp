@@ -1,4 +1,5 @@
 #include "LibreDwgCad.hpp"
+#include "AcadMtextCodes.hpp"
 #include "LibreDwgCivil.hpp"
 #include "ProjectPoints.hpp"
 
@@ -18,7 +19,7 @@
 #include <GoSurvey/Core/ShxFont.hpp>
 #include "CadCoordinateFrame.hpp"
 #include "ViewportZoomScale.hpp"
-#include "CadDimGeom.hpp"
+#include <GoSurvey/Document/CadDimGeom.hpp>
 #include "CadDimStroke.hpp"
 #include "PolylineTiltedArc.hpp"
 #include "DxfColors.hpp"
@@ -213,7 +214,28 @@ std::string FromT(const Dwg_Data* dwg, BITCODE_T t);
 struct LegacyLeaderScaleContext {
   double paperUnits = 0.0;
   double drawingUnits = 0.0;
+  std::uint64_t scaleHandle = 0;  ///< The CANNOSCALE SCALE object.
+  bool modelSpace = true;  ///< False while reading a layout sheet, where annotative objects are always 1:1.
 };
+
+/// Issue #1685: the annotation scale a top-level model-space annotative TEXT/MTEXT's stored height and frame
+/// belong to, as model units per paper inch. AutoCAD stores them at the entity's default context's scale;
+/// without one that names a scale, the current annotation scale (CANNOSCALE) is the best evidence, and
+/// \p fromCannoscale says so. 0 keeps the drawing plot scale.
+[[nodiscard]] double AnnotativeSourceUnitsPerPlottedInch(const Dwg_Data* dwg, const Dwg_Object_Entity* ent,
+                                                         const LegacyLeaderScaleContext& context, int depth,
+                                                         bool* fromCannoscale) {
+  *fromCannoscale = false;
+  if (depth != 0 || !context.modelSpace)
+    return 0.0;
+  if (const double mup = DwgImportDefaultContextUnitsPerPlottedInch(dwg, ent); mup > 0.0)
+    return mup;
+  if (!(context.paperUnits > 0.0) || !(context.drawingUnits > 0.0))
+    return 0.0;
+  const double mup = context.drawingUnits / context.paperUnits;
+  *fromCannoscale = std::isfinite(mup);
+  return *fromCannoscale ? mup : 0.0;
+}
 
 LegacyLeaderScaleContext ReadLegacyLeaderScaleContext(Dwg_Data* dwg) {
   LegacyLeaderScaleContext context;
@@ -233,6 +255,7 @@ LegacyLeaderScaleContext ReadLegacyLeaderScaleContext(Dwg_Data* dwg) {
       continue;
     context.paperUnits = scale->paper_units;
     context.drawingUnits = scale->drawing_units;
+    context.scaleHandle = object->handle.value;
     return context;
   }
   return context;
@@ -581,25 +604,40 @@ static void MergeDefaultTextContextIntoAnnotation(const Dwg_Data* dwg, const Dwg
 }
 
 // An imported MTEXT's frame (issue #1667): see CadMtextPlaceImportedFrame.
-struct ImportedMtextFrame { int attachment = 1; double definedWidth = 0, extentsWidth = 0, extentsHeight = 0; };
+struct ImportedMtextFrame {
+  int attachment = 1;
+  double definedWidth = 0.0;
+  double extentsWidth = 0.0;
+  double extentsHeight = 0.0;
+  double definedHeight = 0.0;
+};
 void LocalText(AppCommandState& st, double x, double y, double z, double height, double rotRad,
                const std::string& text, CadAnnotation::Kind kind, const EntityAttributes& at,
                bool annotative = false, const Dwg_Object_Entity* ownerEnt = nullptr,
                const Dwg_Data* dwg = nullptr, const Xf2* xf = nullptr,
-               const ImportedMtextFrame& frame = {}) {
+               const ImportedMtextFrame& frame = {}, double annotativeSourceMup = 0.0) {
   CadAnnotation a{};
   a.kind = kind;
   a.insX = x - st.drawing.worldDocumentOriginX;
   a.insY = y - st.drawing.worldDocumentOriginY;
   a.insZ = z;
   const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
-  a.plottedHeightInches = static_cast<float>(height / mup);
+  // Issue #1685: an annotative object's size is stored at the file's annotation scale.
+  const double sourceMup = annotative && annotativeSourceMup > 0.0 ? annotativeSourceMup : mup;
+  a.plottedHeightInches = static_cast<float>(height / sourceMup);
   a.rotationRad = static_cast<float>(rotRad);
   a.text = text;
   a.annotative = annotative;
   if (kind == CadAnnotation::Kind::Mtext) {
     // Issue #1667: the insertion is the DXF 71 attachment point of the frame, turned with the text.
     CadMtextPlaceImportedFrame(a, height, frame.attachment, frame.definedWidth, frame.extentsWidth, frame.extentsHeight);
+    // An annotative frame is kept at the drawing scale and drawn at the annotation scale (ADR 0013).
+    if (sourceMup != mup || frame.definedHeight > 0.0) {
+      const double toDrawingScale = mup / sourceMup;
+      const double frameHeight = frame.definedHeight > 0.0 ? frame.definedHeight : CadMtextFrameHeight(a);
+      CadMtextPlaceFrame(a, static_cast<float>(CadMtextFrameWidth(a) * toDrawingScale),
+                         static_cast<float>(frameHeight * toDrawingScale));
+    }
   }
   if (ownerEnt != nullptr)
     ImportAnnotativeVisibilityFromEntityEed(ownerEnt, &a.annotativeVisibleScaleNames);
@@ -612,6 +650,37 @@ void LocalText(AppCommandState& st, double x, double y, double z, double height,
     else if (kind == CadAnnotation::Kind::Text)
       MergeDefaultTextContextIntoAnnotation(dwg, ownerEnt, *xf, st, back);
   }
+}
+
+// A TEXT or MTEXT standing in a tilted plane (issue #1700), read at the top level: \p a is put in
+// the plane of \p extrusion, its insertion \p worldIns (world coordinates) and its reading direction
+// \p worldDir read in that plane. False, leaving \p a in plan, for a normal in plan or a degenerate one.
+static bool PlaceTiltedImportedText(const AppCommandState& st, CadAnnotation* a, const BITCODE_3BD& extrusion,
+                                    const ray3d::Vec3& worldIns, const ray3d::Vec3& worldDir) {
+  const ray3d::Vec3 n{extrusion.x, extrusion.y, extrusion.z};
+  if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z) ||
+      IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)))
+    return false;
+  ucs::Ucs ocs;
+  if (!ucs::FromNormal({0.0, 0.0, 0.0}, n, &ocs))
+    return false;
+  const bool mtext = a->kind == CadAnnotation::Kind::Mtext;
+  const float w = mtext ? CadMtextFrameWidth(*a) : 0.f;
+  const float h = mtext ? CadMtextFrameHeight(*a) : 0.f;
+  const ray3d::Vec3 local{worldIns.x - st.drawing.worldDocumentOriginX, worldIns.y - st.drawing.worldDocumentOriginY,
+                          worldIns.z};
+  a->nx = static_cast<float>(ocs.zAxis.x);
+  a->ny = static_cast<float>(ocs.zAxis.y);
+  a->nz = static_cast<float>(ocs.zAxis.z);
+  a->insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+  const ucs::Point2D q = CadAnnotationLocalToPlane(*a, local);
+  a->insX = static_cast<float>(q.x);
+  a->insY = static_cast<float>(q.y);
+  if (ray3d::Length(worldDir) > 1e-12)
+    a->rotationRad = static_cast<float>(std::atan2(ray3d::Dot(worldDir, ocs.yAxis), ray3d::Dot(worldDir, ocs.xAxis)));
+  if (mtext)
+    CadMtextPlaceFrame(*a, w, h);
+  return true;
 }
 
 // REQ-443 / #803: preserve DWG SPLINE data as a native curve.
@@ -990,7 +1059,13 @@ static void AppendLocalPathPoint(CadMultileader& m, const AppCommandState& st, d
 
 [[nodiscard]] bool ImportEedMarksAnnotative(const Dwg_Data* dwg, const Dwg_Object_Entity* ent);
 
+// The label's MTEXT frame: its insertion is the attachment point, its box the frame turned by its
+// angle (the MTEXT convention every transform reads, CadMtextPlaceFrame), not a plan box around it.
 static void SetMultileaderLabelBounds(CadMultileader& m) {
+  CadMtextPlaceFrame(m.label, m.labelWidthWorld, m.labelHeightWorld);
+}
+
+[[maybe_unused]] static void SetMultileaderLabelPlanBox(CadMultileader& m) {
   const CadAnnotation& label = m.label;
   const double width = m.labelWidthWorld;
   const double height = m.labelHeightWorld;
@@ -1300,7 +1375,7 @@ static std::string ActiveMleaderStyleName(Dwg_Data* dwg,
 
 static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_MULTILEADER* ml,
                                     const Xf2& xf, const EntityAttributes& at,
-                                    const Dwg_Object_Entity* ownerEnt) {
+                                    const Dwg_Object_Entity* ownerEnt, bool topLevelModel) {
   if (ml == nullptr || dwg == nullptr)
     return false;
   if (ml->ctx.has_content_blk && !ml->ctx.has_content_txt)
@@ -1394,7 +1469,22 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
   const double heightScale = std::hypot(xf.sx * -txt.direction.y, xf.sy * txt.direction.x);
   m.labelWidthWorld = static_cast<float>(localWidth * widthScale);
   m.labelHeightWorld = static_cast<float>(th * heightScale);
-  SetMultileaderLabelBounds(m);
+  const BITCODE_3BD& n = txt.normal;
+  if (topLevelModel && std::isfinite(n.x) && std::isfinite(n.y) && std::isfinite(n.z) &&
+      !IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z))) {
+    // A label in a tilted plane (issue #1700): its location and reading direction are world points
+    // and its normal is the content's; it is read into its own plane, its frame in plane coordinates.
+    // At the top level nothing scales it, so its size is the file's (the plan scales above measure
+    // only the direction's plan part, which is zero for a label reading along Z).
+    m.labelWidthWorld = static_cast<float>(localWidth);
+    m.labelHeightWorld = static_cast<float>(th);
+    CadMtextPlaceFrame(an, m.labelWidthWorld, m.labelHeightWorld);
+    if (!PlaceTiltedImportedText(st, &an, n, {txt.location.x, txt.location.y, txt.location.z},
+                                 {txt.direction.x, txt.direction.y, txt.direction.z}))
+      SetMultileaderLabelBounds(m);
+  } else {
+    SetMultileaderLabelBounds(m);
+  }
 
   m.annotative = ml->is_annotative != 0;
   if (!m.annotative && ownerEnt != nullptr)
@@ -1636,8 +1726,8 @@ static void CaptureScratchIntoBlockContent(const AppCommandState& st, CadBlockCo
   }
 }
 
-void ImportAttdefIntoDefinition(const Dwg_Data* dwg, const Dwg_Entity_ATTDEF* ad, CadBlockDefinition& def,
-                                double originX, double originY) {
+void ImportAttdefIntoDefinition(Dwg_Data* dwg, const Dwg_Entity_ATTDEF* ad, CadBlockDefinition& def,
+                                double originX, double originY, double modelUnitsPerPlottedInch) {
   if (ad == nullptr)
     return;
   CadBlockAttrDef d;
@@ -1649,8 +1739,16 @@ void ImportAttdefIntoDefinition(const Dwg_Data* dwg, const Dwg_Entity_ATTDEF* ad
   d.localX = static_cast<float>(ad->ins_pt.x - originX);
   d.localY = static_cast<float>(ad->ins_pt.y - originY);
   d.localZ = static_cast<float>(ad->elevation);
-  d.height = static_cast<float>(ad->height > 0.0 ? ad->height : 0.125);
+  // Plotted inches, as a TEXT's height (issue #1732).
+  d.height = ad->height > 0.0 ? static_cast<float>(ad->height / std::max(modelUnitsPerPlottedInch, 1e-6)) : 0.125f;
   d.rotationRad = static_cast<float>(ad->rotation);
+  d.invisible = (ad->flags & 1) != 0;
+  d.constant = (ad->flags & 2) != 0;
+  if (ad->parent != nullptr) {
+    d.attrs = AttrFromEnt(dwg, ad->parent);
+    d.attrs.id = 0;
+  }
+  d.fontFamily = ImportTextStyleFontFamily(dwg, ad->style);
   def.attrDefs.push_back(std::move(d));
 }
 
@@ -1692,7 +1790,8 @@ bool EnsureDwgBlockDefinitionImported(AppCommandState& st, Dwg_Data* dwg, Dwg_Ob
   for (Dwg_Object* e = get_first_owned_entity(blkHeaderObj); e != nullptr;
        e = get_next_owned_entity(blkHeaderObj, e)) {
     if (e->fixedtype == DWG_TYPE_ATTDEF && e->tio.entity != nullptr && e->tio.entity->tio.ATTDEF != nullptr)
-      ImportAttdefIntoDefinition(dwg, e->tio.entity->tio.ATTDEF, def, hdr->base_pt.x, hdr->base_pt.y);
+      ImportAttdefIntoDefinition(dwg, e->tio.entity->tio.ATTDEF, def, hdr->base_pt.x, hdr->base_pt.y,
+                                 static_cast<double>(st.drawing.modelUnitsPerPlottedInch));
   }
   CaptureScratchIntoBlockContent(scratch, &def.content);
   CadBlockBakeBasePoint(&def);
@@ -1906,7 +2005,7 @@ bool ObjectStyleIsAnnotative(const Dwg_Data* dwg, const Dwg_Object_Object* objec
   return {};
 }
 
-void CollectInsertAttributes(const Dwg_Data* dwg, const Dwg_Entity_INSERT* ins,
+void CollectInsertAttributes(Dwg_Data* dwg, const Dwg_Entity_INSERT* ins, double modelUnitsPerPlottedInch,
                              std::vector<CadBlockAttrValue>& out) {
   if (ins == nullptr || ins->attribs == nullptr || ins->num_owned == 0)
     return;
@@ -1921,7 +2020,29 @@ void CollectInsertAttributes(const Dwg_Data* dwg, const Dwg_Entity_INSERT* ins,
     const std::string tag = FromT(dwg, at->tag);
     if (tag.empty())
       continue;
-    out.push_back(CadBlockAttrValue{tag, FromT(dwg, at->text_value)});
+    CadBlockAttrValue value;
+    value.tag = tag;
+    value.value = FromT(dwg, at->text_value);
+    // Its own place, against the insert as it is read: in the file's coordinates, in plan.
+    CadBlockXform xf;
+    xf.x = ins->ins_pt.x;
+    xf.y = ins->ins_pt.y;
+    xf.z = ins->ins_pt.z;
+    xf.sx = ins->scale.x != 0.0 ? static_cast<float>(ins->scale.x) : 1.f;
+    xf.sy = ins->scale.y != 0.0 ? static_cast<float>(ins->scale.y) : 1.f;
+    xf.sz = ins->scale.z != 0.0 ? static_cast<float>(ins->scale.z) : 1.f;
+    xf.rotZ = ins->rotation;
+    value.ownLook = true;
+    value.invisible = (at->flags & 1) != 0;
+    value.attrs = AttrFromEnt(dwg, ao->tio.entity);
+    value.attrs.id = 0;
+    value.fontFamily = ImportTextStyleFontFamily(dwg, at->style);
+    // An insert flipped or tilted by its extrusion is not read in that plane yet, so its attributes stay with it.
+    if (IsFlatNormal(static_cast<float>(ins->extrusion.x), static_cast<float>(ins->extrusion.y), static_cast<float>(ins->extrusion.z)))
+      CadBlockAttrPlace(&value, xf, {at->ins_pt.x, at->ins_pt.y, at->elevation},
+                      {at->extrusion.x, at->extrusion.y, at->extrusion.z}, at->rotation, at->height,
+                        modelUnitsPerPlottedInch);
+    out.push_back(std::move(value));
   }
 }
 
@@ -1962,7 +2083,7 @@ static bool ImportNamedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg_
   ref.xf.rotZ = ins->rotation;
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);
-  CollectInsertAttributes(dwg, ins, ref.attributes);
+  CollectInsertAttributes(dwg, ins, static_cast<double>(catalog.drawing.modelUnitsPerPlottedInch), ref.attributes);
   if (!CadBlockNameIsDynamicAnonymous(name)) {
     const int di = CadBlockFindDef(catalog.drawing.blockDefs, name);
     if (di >= 0) {
@@ -2014,7 +2135,7 @@ static bool ImportNestedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg
   ref.xf.rotZ = ins->rotation + xf.ang;
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);
-  CollectInsertAttributes(dwg, ins, ref.attributes);
+  CollectInsertAttributes(dwg, ins, static_cast<double>(catalog.drawing.modelUnitsPerPlottedInch), ref.attributes);
   if (!CadBlockNameIsDynamicAnonymous(name)) {
     const int di = CadBlockFindDef(catalog.drawing.blockDefs, name);
     if (di >= 0) {
@@ -2089,12 +2210,51 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
                               const Dwg_DIMENSION_common* common, const BITCODE_3BD* xline1,
                               const BITCODE_3BD* xline2, const BITCODE_3BD* centerOrDefPt,
                               double dimRotation, const EntityAttributes& at,
-                              const Dwg_Object_Entity* ownerEnt) {
+                              const Dwg_Object_Entity* ownerEnt, bool topLevelModel) {
   if (common == nullptr)
     return false;
   CadAnnotation a{};
   a.insZ = common->elevation;
   a.rotationRad = static_cast<float>(common->text_rotation);
+  // A linear or aligned DIMENSION in a tilted plane (issue #1700), read at the top level of model
+  // space: its points (groups 13, 14, 10) are world points and its text point (11) is in the OCS of
+  // group 210. They are read in that plane's coordinates, written back here as if in plan (plus the
+  // document origin, which the plan reading below takes off), so the plan reading applies unchanged.
+  BITCODE_3BD tiltX1{}, tiltX2{}, tiltDef{}, tiltArc{};
+  BITCODE_2RD tiltText{};
+  const BITCODE_3BD* arcPtIn = &common->def_pt;  // an angular dimension's arc point (group 10)
+  const BITCODE_2RD* textMidIn = &common->text_midpt;
+  const ray3d::Vec3 dn{common->extrusion.x, common->extrusion.y, common->extrusion.z};
+  ucs::Ucs docs;
+  if (topLevelModel && xf.isIdentity() &&
+      (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR || ty == DWG_TYPE_DIMENSION_ANG3PT) &&
+      xline1 != nullptr && xline2 != nullptr && centerOrDefPt != nullptr && std::isfinite(dn.x) &&
+      std::isfinite(dn.y) && std::isfinite(dn.z) &&
+      !IsFlatNormal(static_cast<float>(dn.x), static_cast<float>(dn.y), static_cast<float>(dn.z)) &&
+      ucs::FromNormal({0.0, 0.0, 0.0}, dn, &docs)) {
+    const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
+    const auto toPlane = [&](const BITCODE_3BD& w, BITCODE_3BD* out) {
+      const ray3d::Vec3 q = ucs::WorldToUcs(docs, {w.x - ox, w.y - oy, w.z});
+      *out = {q.x + ox, q.y + oy, q.z};
+    };
+    toPlane(*xline1, &tiltX1);
+    toPlane(*xline2, &tiltX2);
+    toPlane(*centerOrDefPt, &tiltDef);
+    toPlane(common->def_pt, &tiltArc);
+    arcPtIn = &tiltArc;
+    const ray3d::Vec3 tw = ucs::UcsToWorld(docs, {common->text_midpt.x, common->text_midpt.y, common->elevation});
+    BITCODE_3BD tp{};
+    toPlane({tw.x, tw.y, tw.z}, &tp);
+    tiltText = {tp.x, tp.y};
+    textMidIn = &tiltText;
+    xline1 = &tiltX1;
+    xline2 = &tiltX2;
+    centerOrDefPt = &tiltDef;
+    a.nx = static_cast<float>(docs.zAxis.x);
+    a.ny = static_cast<float>(docs.zAxis.y);
+    a.nz = static_cast<float>(docs.zAxis.z);
+    a.insZ = static_cast<float>(tiltDef.z);
+  }
   if (common->dimstyle != nullptr) {
     Dwg_Object* styleObject = dwg_resolve_handle_silent(dwg, common->dimstyle->absolute_ref);
     if (styleObject != nullptr && styleObject->fixedtype == DWG_TYPE_DIMSTYLE && styleObject->tio.object &&
@@ -2102,7 +2262,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       a.dimensionStyleName = FromT(dwg, styleObject->tio.object->tio.DIMSTYLE->name);
   }
   double tmx = 0.0, tmy = 0.0;
-  xf.apply(common->text_midpt.x, common->text_midpt.y, &tmx, &tmy);
+  xf.apply(textMidIn->x, textMidIn->y, &tmx, &tmy);
   a.insX = static_cast<float>(tmx - st.drawing.worldDocumentOriginX);
   a.insY = static_cast<float>(tmy - st.drawing.worldDocumentOriginY);
   a.dimTextUserPlaced = true;  // issue #1676: keep the file's text position as drawn
@@ -2132,17 +2292,27 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       a.dimSignedOffset = (dpx - cmx) * n0x + (dpy - cmy) * n0y;
     } else {
       a.kind = CadAnnotation::Kind::DimLinear;
-      // AutoCAD rotated-linear convention: ~pi/2 (mod pi) = vertical dim line (matches the save
-      // side's `an.dimLinearVertical ? kPi*0.5 : 0.0`).
-      const double rotMod = std::fmod(std::fabs(dimRotation), kPi);
-      a.dimLinearVertical = rotMod > (kPi * 0.25) && rotMod < (kPi * 0.75);
+      // AutoCAD's rotated linear dimension: the dimension line's angle (group 50), turned through
+      // the insert it sits in (rotation and mirror), as its points are.
+      if (!std::isfinite(dimRotation))
+        return false;  // a corrupt angle: the *D block is exploded instead
+      double ox = 0, oy = 0, ux = 0, uy = 0;
+      xf.apply(0.0, 0.0, &ox, &oy);
+      xf.apply(std::cos(dimRotation), std::sin(dimRotation), &ux, &uy);
+      a.dimLinearRotationRad = CadDimLinearNormalizedAngle(std::atan2(uy - oy, ux - ox));
       double dpx = 0, dpy = 0;
       if (centerOrDefPt != nullptr)
         xf.apply(centerOrDefPt->x, centerOrDefPt->y, &dpx, &dpy);
       dpx -= st.drawing.worldDocumentOriginX;
       dpy -= st.drawing.worldDocumentOriginY;
       const double cmx = 0.5 * (a.dimExt1X + a.dimExt2X), cmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
-      a.dimSignedOffset = a.dimLinearVertical ? (dpx - cmx) : (dpy - cmy);
+      double lux = 1.0, luy = 0.0;
+      CadDimLinearAxis(a.dimLinearRotationRad, &lux, &luy);
+      a.dimSignedOffset = (dpx - cmx) * -luy + (dpy - cmy) * lux;
+      float gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0;
+      double gmeas = 0.0;
+      if (!CadDimLinearGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
+        return false;  // no measurable span along the stored angle
     }
   } else if (ty == DWG_TYPE_DIMENSION_ANG3PT) {
     if (centerOrDefPt == nullptr || xline1 == nullptr || xline2 == nullptr)
@@ -2160,7 +2330,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     a.dimExt2X = x2 - st.drawing.worldDocumentOriginX;
     a.dimExt2Y = y2 - st.drawing.worldDocumentOriginY;
     double dpx = 0, dpy = 0;
-    xf.apply(common->def_pt.x, common->def_pt.y, &dpx, &dpy);
+    xf.apply(arcPtIn->x, arcPtIn->y, &dpx, &dpy);
     dpx -= st.drawing.worldDocumentOriginX;
     dpy -= st.drawing.worldDocumentOriginY;
     a.dimSignedOffset = std::hypot(dpx - a.dimAngVertexX, dpy - a.dimAngVertexY);
@@ -2198,12 +2368,33 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
 
   CadFilledRegion region;
   const double elev = h->elevation;
+  // The boundary is in the hatch's OCS (group 210, issue #1700). A hatch in plan maps straight
+  // through; a tilted one goes through its Arbitrary Axis Algorithm frame into world coordinates
+  // and keeps its normal, so its pattern is laid out in its own plane.
+  ucs::Ucs ocs;
+  const ray3d::Vec3 extr{h->extrusion.x, h->extrusion.y, h->extrusion.z};
+  const bool tilted = std::isfinite(extr.x) && std::isfinite(extr.y) && std::isfinite(extr.z) &&
+                      !IsFlatNormal(static_cast<float>(extr.x), static_cast<float>(extr.y), static_cast<float>(extr.z)) &&
+                      ucs::FromNormal({0.0, 0.0, 0.0}, extr, &ocs);
+  if (tilted) {
+    region.nx = static_cast<float>(ocs.zAxis.x);
+    region.ny = static_cast<float>(ocs.zAxis.y);
+    region.nz = static_cast<float>(ocs.zAxis.z);
+  }
   auto pushWorld = [&](double wx, double wy) {
+    double wz = elev;
+    if (tilted) {
+      const ray3d::Vec3 w = ray3d::Add(ray3d::Add(ray3d::Scale(ocs.xAxis, wx), ray3d::Scale(ocs.yAxis, wy)),
+                                       ray3d::Scale(ocs.zAxis, elev));
+      wx = w.x;
+      wy = w.y;
+      wz = w.z;
+    }
     double ox = 0, oy = 0;
     xf.apply(wx, wy, &ox, &oy);
     region.vertsXyz.push_back(ox - st.drawing.worldDocumentOriginX);
     region.vertsXyz.push_back(oy - st.drawing.worldDocumentOriginY);
-    region.vertsXyz.push_back(elev);
+    region.vertsXyz.push_back(wz);
   };
   auto beginLoop = [&]() { region.loopStart.push_back(static_cast<int>(region.vertsXyz.size() / 3)); };
   auto endLoop = [&]() {
@@ -2265,6 +2456,42 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
       region.patternName = "ANSI31";
     region.patternAngleDeg = static_cast<float>(h->angle * (180.0 / kPi));
     region.patternScale = h->scale_spacing > 0.0 ? static_cast<float>(h->scale_spacing) : 1.f;
+  }
+  if (!xf.isIdentity()) {
+    // Inside a turned or scaled block insert (issue #1700) the hatch's plane and its pattern turn with
+    // the block: the normal and the pattern direction go through the insert's plan transform, and the
+    // angle is measured afresh in the new OCS (in plan that adds the insert's rotation).
+    auto turn = [&](const ray3d::Vec3& d) {
+      double ax = 0, ay = 0, bx = 0, by = 0;
+      xf.apply(0.0, 0.0, &ax, &ay);
+      xf.apply(d.x, d.y, &bx, &by);
+      return ray3d::Vec3{bx - ax, by - ay, d.z};
+    };
+    const double a0 = static_cast<double>(region.patternAngleDeg) * kPi / 180.0;
+    const ray3d::Vec3 dir0 = tilted ? ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(a0)), ray3d::Scale(ocs.yAxis, std::sin(a0)))
+                                    : ray3d::Vec3{std::cos(a0), std::sin(a0), 0.0};
+    const ray3d::Vec3 dir1 = turn(dir0);
+    if (tilted) {
+      // A normal takes the inverse-transpose of the insert's plan transform, so it stays square to
+      // the boundary under an unequal X/Y scale.
+      const double c0 = std::cos(xf.ang), s0 = std::sin(xf.ang);
+      const double ux = std::fabs(xf.sx) > 1e-12 ? ocs.zAxis.x / xf.sx : 0.0;
+      const double uy = std::fabs(xf.sy) > 1e-12 ? ocs.zAxis.y / xf.sy : 0.0;
+      const ray3d::Vec3 n{c0 * ux - s0 * uy, s0 * ux + c0 * uy, ocs.zAxis.z};
+      const double len = ray3d::Length(n);
+      if (len > 1e-12 && std::isfinite(len)) {
+        region.nx = static_cast<float>(n.x / len);
+        region.ny = static_cast<float>(n.y / len);
+        region.nz = static_cast<float>(n.z / len);
+      }
+    }
+    if (!region.patternName.empty())  // the spacing scales with the insert, as SCALE scales it
+      region.patternScale = static_cast<float>(static_cast<double>(region.patternScale) * std::sqrt(std::fabs(xf.sx * xf.sy)));
+    ucs::Ucs after;
+    if (!region.patternName.empty() && ray3d::Length(dir1) > 1e-12 &&
+        ucs::FromNormal({0.0, 0.0, 0.0}, {region.nx, region.ny, region.nz}, &after))
+      region.patternAngleDeg =
+          hatchgeom::StoredPatternAngleDeg(std::atan2(ray3d::Dot(dir1, after.yAxis), ray3d::Dot(dir1, after.xAxis)) * (180.0 / kPi));
   }
   if (dwg->header.version >= R_2018 && h->paths != nullptr) {
     for (BITCODE_BL pi = 0; pi < h->num_paths; ++pi) {
@@ -3060,13 +3287,34 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     LocalPolyline(st, xyz, closed, at);
     return;
   }
+  // Text keeps a tilted plane (issue #1700) at the top level of model space and directly in a block
+  // definition being read; an exploded insert's content and a sheet are drawn in plan.
+  const bool keepsTiltedText = depth == 0 ? scaleContext.modelSpace : depth == 1 && blockDefCatalog != nullptr;
   if (ty == DWG_TYPE_TEXT && ent->tio.TEXT != nullptr) {
     const Dwg_Entity_TEXT* e = ent->tio.TEXT;
     double x = 0, y = 0;
     xf.apply(e->ins_pt.x, e->ins_pt.y, &x, &y);
     const bool annotative = ImportEedMarksAnnotative(dwg, ent);
+    bool fromCannoscale = false;
+    const double sourceMup =
+        annotative ? AnnotativeSourceUnitsPerPlottedInch(dwg, ent, scaleContext, depth, &fromCannoscale) : 0.0;
     LocalText(st, x, y, e->elevation, e->height, e->rotation + xf.ang, FromT(dwg, e->text_value),
-              CadAnnotation::Kind::Text, at, annotative, ent, dwg, &xf);
+              CadAnnotation::Kind::Text, at, annotative, ent, dwg, &xf, {}, sourceMup);
+    if (xf.isIdentity() && keepsTiltedText) {
+      // A tilted TEXT (issue #1700): its insertion, elevation and angle are in the OCS of its extrusion.
+      ucs::Ucs ocs;
+      const ray3d::Vec3 n{e->extrusion.x, e->extrusion.y, e->extrusion.z};
+      if (std::isfinite(n.x) && std::isfinite(n.y) && std::isfinite(n.z) &&
+          !IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)) &&
+          ucs::FromNormal({0.0, 0.0, 0.0}, n, &ocs)) {
+        const ray3d::Vec3 w = ucs::UcsToWorld(ocs, {e->ins_pt.x, e->ins_pt.y, e->elevation});
+        const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(e->rotation)), ray3d::Scale(ocs.yAxis, std::sin(e->rotation)));
+        (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion, w, d);
+      }
+    }
+    // A linked style reapplies its fixed height. Keep the entity's height and take only its font.
+    if (keepsTiltedText)
+      st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
   if (ty == DWG_TYPE_MTEXT && ent->tio.MTEXT != nullptr) {
@@ -3079,12 +3327,37 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         (dwg->header.version >= R_2018 && e->is_not_annotative == 0);
     // The frame scales with the block transform along the text's own axes (as the multileader label does).
     const auto axisScale = [](double s) { return std::isfinite(s) && s > 1e-12 ? s : 1.0; };
-    const double ws = axisScale(std::hypot(xf.sx * e->x_axis_dir.x, xf.sy * e->x_axis_dir.y));
-    const double hs = axisScale(std::hypot(xf.sx * -e->x_axis_dir.y, xf.sy * e->x_axis_dir.x));
-    const ImportedMtextFrame frame{static_cast<int>(e->attachment), e->rect_width * ws, e->extents_width * ws,
-                                   e->extents_height * hs};
-    LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, FromT(dwg, e->text),
-              CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame);
+    // A tilted MTEXT's direction is foreshortened in plan, which is not a scale (issue #1700).
+    const double planLength = axisScale(std::hypot(e->x_axis_dir.x, e->x_axis_dir.y));
+    const double ws = axisScale(std::hypot(xf.sx * e->x_axis_dir.x, xf.sy * e->x_axis_dir.y) / planLength);
+    const double hs = axisScale(std::hypot(xf.sx * -e->x_axis_dir.y, xf.sy * e->x_axis_dir.x) / planLength);
+    const bool topLevelModelText = depth == 0 && scaleContext.modelSpace;
+    ImportedMtextFrame frame{static_cast<int>(e->attachment), e->rect_width * ws, e->extents_width * ws,
+                             e->extents_height * hs};
+    if (annotative && topLevelModelText && std::isfinite(e->rect_height))
+      frame.definedHeight = e->rect_height * hs;
+    bool fromCannoscale = false;
+    const double sourceMup =
+        annotative ? AnnotativeSourceUnitsPerPlottedInch(dwg, ent, scaleContext, depth, &fromCannoscale) : 0.0;
+    // Issue #1685: with no usable default context the entity's own wrap width may belong to another scale;
+    // AutoCAD draws the context of the current scale, so its wrap width is the one to keep. Its cached
+    // extents are not kept with it (AutoCAD recomputes them), so the frame height is estimated from the text.
+    if (fromCannoscale) {
+      if (const auto* context = DwgImportMtextContextForScale(dwg, ent, scaleContext.scaleHandle);
+          context != nullptr && std::isfinite(context->rect_width) && context->rect_width > 0.0)
+        frame = ImportedMtextFrame{frame.attachment, context->rect_width * ws, 0.0, 0.0};
+    }
+    std::string text = FromT(dwg, e->text);
+    if (topLevelModelText || keepsTiltedText)
+      text = AcadMtextToRichWire(text);
+    LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, text,
+              CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
+    if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
+      (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion,
+                                    {e->ins_pt.x, e->ins_pt.y, e->ins_pt.z},
+                                    {e->x_axis_dir.x, e->x_axis_dir.y, e->x_axis_dir.z});
+    if (topLevelModelText || keepsTiltedText)
+      st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
   if (ty == DWG_TYPE_SPLINE && ent->tio.SPLINE != nullptr) {
@@ -3105,7 +3378,8 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       NoteSkip(skipHist, "MULTILEADER(block content, issue #619)");
       return;
     }
-    if (ImportMultileaderEntity(st, dwg, ml, xf, at, ent))
+    // A label in a tilted plane is read at the top level of model space only (issue #1700).
+    if (ImportMultileaderEntity(st, dwg, ml, xf, at, ent, xf.isIdentity() && depth == 0 && scaleContext.modelSpace))
       return;
     NoteSkip(skipHist, "MULTILEADER(unsupported layout, issue #619)");
     return;
@@ -3189,6 +3463,27 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       table.insY = static_cast<float>(iy - st.drawing.worldDocumentOriginY);
       table.insZ = static_cast<float>(tab->ins_pt.z);
       table.rotationRad = static_cast<float>(tab->rotation);
+      const ray3d::Vec3 tn{tab->extrusion.x, tab->extrusion.y, tab->extrusion.z};
+      ucs::Ucs tocs;
+      if (xf.isIdentity() && depth == 0 && scaleContext.modelSpace && std::isfinite(tn.x) && std::isfinite(tn.y) &&
+          std::isfinite(tn.z) &&
+          !IsFlatNormal(static_cast<float>(tn.x), static_cast<float>(tn.y), static_cast<float>(tn.z)) &&
+          ucs::FromNormal({0.0, 0.0, 0.0}, tn, &tocs)) {
+        // A tilted TABLE (issue #1700): its insertion (group 10) is in the OCS of group 210 and its
+        // rows run along group 11, a world direction; read at the top level of model space only.
+        const ray3d::Vec3 w = ucs::UcsToWorld(tocs, {tab->ins_pt.x, tab->ins_pt.y, tab->ins_pt.z});
+        const ray3d::Vec3 local{w.x - st.drawing.worldDocumentOriginX, w.y - st.drawing.worldDocumentOriginY, w.z};
+        const ray3d::Vec3 q = ucs::WorldToUcs(tocs, local);
+        table.nx = static_cast<float>(tocs.zAxis.x);
+        table.ny = static_cast<float>(tocs.zAxis.y);
+        table.nz = static_cast<float>(tocs.zAxis.z);
+        table.insX = static_cast<float>(q.x);
+        table.insY = static_cast<float>(q.y);
+        table.insZ = static_cast<float>(q.z);
+        const ray3d::Vec3 d{tab->horiz_direction.x, tab->horiz_direction.y, tab->horiz_direction.z};
+        if (ray3d::Length(d) > 1e-12)
+          table.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, tocs.yAxis), ray3d::Dot(d, tocs.xAxis)));
+      }
       if (tab->col_widths != nullptr && tab->num_cols > 0) {
         double sum = 0.0;
         for (BITCODE_BL c = 0; c < tab->num_cols; ++c)
@@ -3267,7 +3562,8 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       xline2 = &ent->tio.DIMENSION_ANG3PT->xline2_pt;
       centerOrDef = &ent->tio.DIMENSION_ANG3PT->center_pt;
     }
-    if (!ImportSupportedDimension(st, dwg, xf, ty, common, xline1, xline2, centerOrDef, rot, at, ent))
+    if (!ImportSupportedDimension(st, dwg, xf, ty, common, xline1, xline2, centerOrDef, rot, at, ent,
+                                  depth == 0 && scaleContext.modelSpace))
       ExplodeDimensionBlock(st, dwg, common, depth, skipHist, degenerateExtrusions, scaleContext);
     return;
   }
@@ -4794,7 +5090,7 @@ void WriteAnnotativeEntityEed(Dwg_Data* dwg, Dwg_Object_Entity* ent,
                               const std::vector<std::string>* visibleScaleNames = nullptr);
 void ImportAnnotativeVisibilityFromEntityEed(const Dwg_Object_Entity* ent, std::vector<std::string>* out);
 void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
-                                  const CadBlockContent& content, TableWriter& tw) {
+                                  const CadBlockContent& content, TableWriter& tw, float modelUnitsPerPlottedInch) {
   auto apply = [&](Dwg_Object_Entity* ent, const EntityAttributes* a) {
     if (a != nullptr)
       tw.Apply(ent, *a);
@@ -4919,6 +5215,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
   }
   for (size_t i = 0; i < content.cadAnnotations.size(); ++i) {
     const CadAnnotation& an = content.cadAnnotations[i];
+    const double textHeight = std::max(static_cast<double>(CadAnnotationHeightWorld(an, modelUnitsPerPlottedInch)), 1e-3);
     dwg_point_3d p{an.insX, an.insY, an.insZ};
     const EntityAttributes* at = AttrAt(content.cadAnnotationAttrs, i);
     if (an.kind == CadAnnotation::Kind::Mtext) {
@@ -4933,9 +5230,18 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
       float insX = an.insX, insY = an.insY;  // issue #1667: the attachment point of the rotated frame
       CadMtextInsertionFromBox(an, &insX, &insY); p.x = insX; p.y = insY;
       if (Dwg_Entity_MTEXT* e = dwg_add_MTEXT(blkhdr, &p, bw, wire.c_str())) {
-        e->text_height = std::max(static_cast<double>(an.plottedHeightInches), 1e-3);
+        e->text_height = textHeight;
         e->attachment = static_cast<BITCODE_BS>(std::clamp(an.mtextAttach, 1, 9));
         e->x_axis_dir = {std::cos(static_cast<double>(an.rotationRad)), std::sin(static_cast<double>(an.rotationRad)), 0.0};
+        if (CadAnnotationTilted(an)) {  // its point and X direction in the block's axes, and its plane (issue #1700)
+          const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
+          const double rot = static_cast<double>(an.rotationRad);
+          const ray3d::Vec3 q = CadAnnotationPlaneToLocal(an, insX, insY);
+          const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(rot)), ray3d::Scale(ocs.yAxis, std::sin(rot)));
+          e->ins_pt = {q.x, q.y, q.z};
+          e->x_axis_dir = {d.x, d.y, d.z};
+          e->extrusion = {an.nx, an.ny, an.nz};
+        }
         if (tw.dwg != nullptr && tw.dwg->header.version >= R_2018) {
           if (an.annotative)
             e->is_not_annotative = 0;
@@ -4950,9 +5256,14 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
         apply(e->parent, at);
       }
     } else if (an.kind == CadAnnotation::Kind::Text) {
-      if (Dwg_Entity_TEXT* e = dwg_add_TEXT(blkhdr, SanitizeDwgTextSymbols(an.text).c_str(), &p,
-                                            std::max(static_cast<double>(an.plottedHeightInches), 1e-3))) {
+      if (Dwg_Entity_TEXT* e = dwg_add_TEXT(blkhdr, SanitizeDwgTextSymbols(an.text).c_str(), &p, textHeight)) {
         e->rotation = static_cast<double>(an.rotationRad);
+        if (CadAnnotationTilted(an)) {  // its plane coordinates are its OCS (issue #1700)
+          e->ins_pt.x = an.insX;
+          e->ins_pt.y = an.insY;
+          e->elevation = an.insZ;
+          e->extrusion = {an.nx, an.ny, an.nz};
+        }
         if (tw.dwg != nullptr && tw.dwg->header.version >= R_2018 && an.annotative && e->parent != nullptr)
           WriteAnnotativeEntityEed(tw.dwg, e->parent, &an.annotativeVisibleScaleNames);
         if (an.annotative && e->parent != nullptr && tw.annotContext != nullptr && tw.layerState != nullptr)
@@ -5115,7 +5426,8 @@ Dwg_Object_DIMSTYLE* EnsureDimStyleNamed(Dwg_Data* dwg, const std::string& wante
 Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
                                                 const CadDimWorldStrokes& strokes, double z,
                                                 double originX, double originY,
-                                                const std::string& labelText, double labelHeight) {
+                                                const std::string& labelText, double labelHeight,
+                                                const CadAnnotation* plane = nullptr) {
   // Skip names already used: model space and sheets share one block table, and each keeps its own counter.
   std::string name;
   do {
@@ -5126,7 +5438,16 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     return nullptr;
   bh->anonymous = 1;
   dwg_add_BLOCK(bh, name.c_str());
+  // A tilted dimension's strokes are in its plane's coordinates (issue #1700): placed where they stand.
+  const bool tilted = plane != nullptr && CadAnnotationTilted(*plane);
   auto w = [&](float lx, float ly, dwg_point_3d* p) {
+    if (tilted) {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(*plane, lx, ly);
+      p->x = q.x + originX;
+      p->y = q.y + originY;
+      p->z = q.z;
+      return;
+    }
     p->x = static_cast<double>(lx) + originX;
     p->y = static_cast<double>(ly) + originY;
     p->z = z;
@@ -5152,8 +5473,17 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
     dwg_point_3d lp{};
     w(strokes.labelX, strokes.labelY, &lp);
     if (Dwg_Entity_TEXT* e = dwg_add_TEXT(bh, SanitizeDwgTextSymbols(labelText).c_str(), &lp,
-                                          std::max(labelHeight, 1e-3)))
+                                          std::max(labelHeight, 1e-3))) {
       e->rotation = strokes.labelRotRad;
+      if (tilted) {  // TEXT keeps its insertion and elevation in the OCS of its extrusion
+        const ucs::Ucs ocs = CadAnnotationPlaneAxes(*plane);
+        const ray3d::Vec3 o = ucs::WorldToUcs(ocs, {lp.x, lp.y, lp.z});
+        e->ins_pt.x = o.x;
+        e->ins_pt.y = o.y;
+        e->elevation = o.z;
+        e->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
+      }
+    }
   }
   dwg_add_ENDBLK(bh);
   return bh;
@@ -5911,19 +6241,20 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
   const int rows = CadTableRowCount(table);
   const float w = std::max(table.width, 1.e-3f);
   const float h = std::max(table.height, 1.e-3f);
-  const double z = static_cast<double>(table.insZ);
   const auto* tableStyle = CadTableFindStyle(st.drawing.tableStyles, table.styleName);
   const std::map<std::string, std::string> emptyProperties;
   const auto& properties = tableStyle ? tableStyle->props : emptyProperties;
   const auto rowKind = [&](std::size_t row) -> std::string {
     return row == 0 && table.mergeTitleRow ? "Title" : row == static_cast<std::size_t>(table.mergeTitleRow ? 1 : 0) ? "Header" : "Data";
   };
+  // Where a table-local point stands: in the table's own plane when it is tilted (issue #1700).
+  const bool tiltedTable = CadTableTilted(table);
+  const ucs::Ucs tablePlane = CadTablePlaneAxes(table);
   auto worldLocal = [&](float lx, float ly, dwg_point_3d* p) {
-    float wx = 0.f, wy = 0.f;
-    CadTableLocalToWorld(table, lx, ly, &wx, &wy);
-    p->x = static_cast<double>(wx) + ox;
-    p->y = static_cast<double>(wy) + oy;
-    p->z = z;
+    const ray3d::Vec3 q = CadTableLocalToPoint3(table, lx, ly);
+    p->x = q.x + ox;
+    p->y = q.y + oy;
+    p->z = q.z;
   };
   auto seg = [&](float lx0, float ly0, float lx1, float ly1) {
     dwg_point_3d a{}, b{};
@@ -5958,9 +6289,13 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
     const int vertical = alignment.find("Middle") != std::string::npos ? 1 : alignment.find("Bottom") != std::string::npos ? 2 : 0;
     const float marginX = static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0) * modelUnitsPerPlottedInch);
     const float marginY = static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0) * modelUnitsPerPlottedInch);
+    // Down the page, whichever way the rows run (issue #1700).
+    const float marginDown = table.localYFlipped ? -marginY : marginY;
     dwg_point_3d p{};
     worldLocal(horizontal == 1 ? (local.x0 + local.x1) * .5f : horizontal == 2 ? local.x1 - marginX : local.x0 + marginX,
-               vertical == 1 ? (local.y0 + local.y1) * .5f : vertical == 2 ? local.y1 - marginY : local.y0 + marginY, &p);
+               vertical == 1 ? (local.y0 + local.y1) * .5f
+               : vertical == 2 ? CadTableCellTextBottom(table, local) - marginDown
+                               : CadTableCellTextTop(table, local) + marginDown, &p);
     const CadFieldContext fctx = CadFieldContextFromState(st);
     std::string wire = SanitizeDwgTextSymbols(table.cells[ci]);
     if (wire.empty())
@@ -5982,9 +6317,13 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
           mt->style = dwg_add_handleref(tw.dwg, 5, reference->absolute_ref, nullptr);
       }
       const double textAngle = rotRad + StyleNumber(properties, kind + ".textAngle", 0) * kPi / 180.0;
-      mt->x_axis_dir.x = std::cos(textAngle);
-      mt->x_axis_dir.y = std::sin(textAngle);
-      mt->x_axis_dir.z = 0.0;
+      const ray3d::Vec3 textDir = ray3d::Add(ray3d::Scale(tablePlane.xAxis, std::cos(textAngle)),
+                                             ray3d::Scale(tablePlane.yAxis, std::sin(textAngle)));
+      mt->x_axis_dir.x = textDir.x;
+      mt->x_axis_dir.y = textDir.y;
+      mt->x_axis_dir.z = textDir.z;
+      if (tiltedTable)  // the cell text lies in the table's plane
+        mt->extrusion = {tablePlane.zAxis.x, tablePlane.zAxis.y, tablePlane.zAxis.z};
       EntityAttributes textAttributes = attr ? *attr : EntityAttributes{};
       const std::string color = StyleProperty(properties, kind + ".textColor");
       if (!color.empty()) textAttributes.color = color;
@@ -6539,20 +6878,37 @@ static void WriteBlockRefInsertToHeader(Dwg_Object_BLOCK_HEADER* hdr, TableWrite
     const CadBlockAttrDef* ad = nullptr;
     if (def != nullptr) {
       for (const CadBlockAttrDef& d : def->attrDefs)
-        if (d.tag == av.tag) {
+        if (CadBlockEqCi(d.tag, av.tag)) {
           ad = &d;
           break;
         }
     }
+    // Where the insert shows it (issue #1732), in the OCS of the plane it stands in there.
     dwg_point_3d ap = ins;
-    const double h = ad != nullptr ? std::max(static_cast<double>(ad->height), 1e-3) : 0.125;
+    const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
+    double h = ad != nullptr ? std::max(static_cast<double>(ad->height) * mup, 1e-3) : 0.125;
+    CadAnnotation placed;
+    const bool isPlaced = def != nullptr && CadBlockAttrWorldText(*def, ref, av, &placed);
+    if (isPlaced) {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(placed, placed.insX, placed.insY);
+      const ray3d::Vec3 o = ucs::WorldToUcs(CadAnnotationPlaneAxes(placed), {q.x + insOriginAddX, q.y + insOriginAddY, q.z});
+      ap = {o.x, o.y, o.z};
+      h = std::max(static_cast<double>(placed.plottedHeightInches) * mup, 1e-3);
+    }
     const CadFieldContext fctx = CadFieldContextFromState(st);
     const std::string attrText =
         fldCtx != nullptr && fldCtx->enabled
             ? CadFieldTextForDwgExport(st, av.value, fctx, true)
             : SanitizeDwgTextSymbols(av.value);
     Dwg_Entity_ATTRIB* atEnt =
-        dwg_add_ATTRIB(e0, h, 0, &ap, av.tag.c_str(), attrText.c_str());
+        dwg_add_ATTRIB(e0, h, (av.ownLook ? av.invisible : ad != nullptr && ad->invisible) ? 1 : 0, &ap, av.tag.c_str(), attrText.c_str());
+    if (atEnt != nullptr && isPlaced) {
+      atEnt->rotation = static_cast<double>(placed.rotationRad);
+      atEnt->elevation = ap.z;
+      atEnt->extrusion = {placed.nx, placed.ny, placed.nz};
+      if (atEnt->parent != nullptr)
+        tw.Apply(atEnt->parent, av.ownLook ? av.attrs : ad != nullptr ? ad->attrs : EntityAttributes{});
+    }
     if (atEnt != nullptr && fldCtx != nullptr && fldCtx->enabled && atEnt->parent != nullptr &&
         CadTextContainsFieldCodes(av.value)) {
       const std::string nativeText = DwgExportPrepareAnnotationFieldText(
@@ -6584,6 +6940,19 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
   };
   if (fr.loopStart.empty() || fr.vertsXyz.size() < 9)
     return false;
+  // A tilted hatch (issue #1700) is written in its OCS: the Arbitrary Axis Algorithm frame of its
+  // normal through the world origin, its elevation along that normal.
+  ucs::Ucs hatchOcs;
+  const bool hatchTilted =
+      !hatchgeom::IsFlat(fr) &&
+      ucs::FromNormal({0.0, 0.0, 0.0}, {static_cast<double>(fr.nx), static_cast<double>(fr.ny), static_cast<double>(fr.nz)},
+                      &hatchOcs);
+  double hatchElev = 0.0;
+  if (hatchTilted) {
+    dwg_point_3d w0{};
+    world(static_cast<float>(fr.vertsXyz[0]), static_cast<float>(fr.vertsXyz[1]), fr.vertsXyz[2], &w0);
+    hatchElev = ray3d::Dot({w0.x, w0.y, w0.z}, hatchOcs.zAxis);
+  }
   std::vector<Dwg_Object*> pathObjs;
   pathObjs.reserve(fr.loopStart.size());
   bool pathsOk = true;
@@ -6600,6 +6969,11 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       dwg_point_3d wp{};
       world(static_cast<float>(fr.vertsXyz[k]), static_cast<float>(fr.vertsXyz[k + 1]),
             fr.vertsXyz[k + 2], &wp);
+      if (hatchTilted) {  // the boundary in the hatch's OCS (issue #1700)
+        const ucs::Point2D q = ucs::WorldToPlane(hatchOcs, {wp.x, wp.y, wp.z});
+        wp.x = q.x;
+        wp.y = q.y;
+      }
       pts[static_cast<size_t>(v)].x = wp.x;
       pts[static_cast<size_t>(v)].y = wp.y;
     }
@@ -6609,7 +6983,12 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       break;
     }
     lw->flag = static_cast<BITCODE_BS>(lw->flag | 512);  // closed
-    lw->elevation = fr.vertsXyz[static_cast<size_t>(begin) * 3 + 2];
+    lw->elevation = hatchTilted ? hatchElev : fr.vertsXyz[static_cast<size_t>(begin) * 3 + 2];
+    if (hatchTilted) {
+      lw->extrusion.x = fr.nx;
+      lw->extrusion.y = fr.ny;
+      lw->extrusion.z = fr.nz;
+    }
     lw->parent->invisible = 1;
     pathObjs.push_back(&dwg->object[lw->parent->objid]);
   }
@@ -6625,7 +7004,12 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       const_cast<const Dwg_Object**>(pathObjs.data()));
   if (hatch == nullptr)
     return false;
-  hatch->elevation = fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0;
+  hatch->elevation = hatchTilted ? hatchElev : (fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0);
+  if (hatchTilted) {  // AutoCAD group 210: the hatch's plane (issue #1700)
+    hatch->extrusion.x = fr.nx;
+    hatch->extrusion.y = fr.ny;
+    hatch->extrusion.z = fr.nz;
+  }
   if (!solid) {
     hatch->angle = static_cast<double>(fr.patternAngleDeg) * (kPi / 180.0);
     hatch->scale_spacing = fr.patternScale > 0.f ? static_cast<double>(fr.patternScale) : 1.0;
@@ -6660,8 +7044,14 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       tw.Apply(ent, *a);
   };
   const CadAnnotation& an = ml.label;
+  // Where the label stands and the way it reads: in its own plane when tilted (issue #1700).
+  const bool tiltedLabel = CadAnnotationTilted(an);
+  const ray3d::Vec3 labelAt = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
+  const ucs::Ucs labelPlane = CadAnnotationPlaneAxes(an);
+  const ray3d::Vec3 labelDir = ray3d::Add(ray3d::Scale(labelPlane.xAxis, std::cos(static_cast<double>(an.rotationRad))),
+                                          ray3d::Scale(labelPlane.yAxis, std::sin(static_cast<double>(an.rotationRad))));
   dwg_point_3d tp{};
-  world(an.insX, an.insY, an.insZ, &tp);
+  world(static_cast<float>(labelAt.x), static_cast<float>(labelAt.y), static_cast<float>(labelAt.z), &tp);
   std::string wire;
   for (char ch : MtextRichFlattenToPlain(an.text)) {
     if (ch == '\n')
@@ -6699,10 +7089,19 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     for (const std::vector<float>& extra : ml.extraLeaderPaths)
       appendBranch(extra);
     if (!branches.empty()) {
-      dwg_point_3d dir{std::cos(an.rotationRad), std::sin(an.rotationRad), 0.0};
+      dwg_point_3d dir{labelDir.x, labelDir.y, labelDir.z};
       if (Dwg_Entity_MULTILEADER* mld = dwg_add_MULTILEADER_branches(
               hdr, static_cast<unsigned>(branches.size()), branches.data(),
               wire.empty() ? " " : wire.c_str(), &tp, &dir, textH, width)) {
+        if (tiltedLabel) {
+          // The content's plane (AutoCAD's MLEADER groups 11 and 42): its normal, and the reading
+          // angle in that plane's own frame; the context plane runs along the text.
+          const ray3d::Vec3 up = ray3d::Cross(labelPlane.zAxis, labelDir);
+          mld->ctx.content.txt.normal = {labelPlane.zAxis.x, labelPlane.zAxis.y, labelPlane.zAxis.z};
+          mld->ctx.content.txt.rotation = static_cast<double>(an.rotationRad);
+          mld->ctx.base_dir = {labelDir.x, labelDir.y, labelDir.z};
+          mld->ctx.base_vert = {up.x, up.y, up.z};
+        }
         const BITCODE_BL styleId = tw.MleaderStyleObjId(ml.styleName);
         if (styleId >= 0) mld->mleaderstyle = tw.RefObjId(styleId);
         mld->is_annotative = ml.annotative ? 1 : 0;
@@ -6726,9 +7125,11 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
   if (mt != nullptr) {
     mt->text_height = textH;
     mt->attachment = static_cast<BITCODE_BS>(std::clamp(an.mtextAttach, 1, 9));
-    mt->x_axis_dir.x = std::cos(an.rotationRad);
-    mt->x_axis_dir.y = std::sin(an.rotationRad);
-    mt->x_axis_dir.z = 0.0;
+    mt->x_axis_dir.x = labelDir.x;
+    mt->x_axis_dir.y = labelDir.y;
+    mt->x_axis_dir.z = labelDir.z;
+    if (tiltedLabel)  // a tilted label's plane (issue #1700)
+      mt->extrusion = {labelPlane.zAxis.x, labelPlane.zAxis.y, labelPlane.zAxis.z};
     apply(mt->parent, at);
   }
   if (nPt >= 2) {
@@ -6849,7 +7250,18 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
                                      const AppCommandState& st, const CadAnnotation& an,
                                      const EntityAttributes* at, double ox, double oy, bool r2018Write,
                                      DwgExportAnnotContext& annotCtx, DimWriteState& ds) {
+  // A tilted dimension's points are in its plane's coordinates (issue #1700): AutoCAD keeps the
+  // extension and dimension-line points (groups 13, 14, 10) in world coordinates, so they are placed
+  // where they stand; the text point and angle stay in the OCS of group 210 (below).
+  const bool tiltedDim = CadAnnotationTilted(an);
   auto world = [&](double lx, double ly, double z, dwg_point_3d* p) {  // double: dimension points (issue #1668)
+    if (tiltedDim) {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(an, lx, ly);
+      p->x = q.x + ox;
+      p->y = q.y + oy;
+      p->z = q.z;
+      return;
+    }
     p->x = lx + ox;
     p->y = ly + oy;
     p->z = z;
@@ -6867,7 +7279,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
   const double labelH = std::max(static_cast<double>(CadDimTextHeightWorld(an, &style, sp.modelUnitsPerPlottedInch)), 1e-3);
   Dwg_Object_BLOCK_HEADER* anonBlk = WriteDimAnonymousBlock(
       dwg, &ds.anonCounter, strokes, static_cast<double>(an.insZ), st.drawing.worldDocumentOriginX,
-      st.drawing.worldDocumentOriginY, CadAnnotationResolvedText(st, an), labelH);
+      st.drawing.worldDocumentOriginY, CadAnnotationResolvedText(st, an), labelH, &an);
   dwg_point_3d textMid{};
   world(strokes.ok ? strokes.labelX : an.insX, strokes.ok ? strokes.labelY : an.insY, an.insZ, &textMid);
   Dwg_DIMENSION_common* common = nullptr;
@@ -6897,9 +7309,8 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
       world(an.dimExt1X, an.dimExt1Y, an.insZ, &p1);
       world(an.dimExt2X, an.dimExt2Y, an.insZ, &p2);
       world(sx1, sy1, an.insZ, &pd);
-      // AutoCAD's rotated-linear convention: 0 = horizontal dim line, pi/2 = vertical — matches
-      // CadDimLinearGeometry's own dimLinearVertical branch, so OPEN can recover it losslessly.
-      auto* dimL = dwg_add_DIMENSION_LINEAR(hdr, &p1, &p2, &pd, an.dimLinearVertical ? (kPi * 0.5) : 0.0);
+      // AutoCAD's rotated linear dimension: the dimension line's angle, so OPEN recovers it exactly.
+      auto* dimL = dwg_add_DIMENSION_LINEAR(hdr, &p1, &p2, &pd, an.dimLinearRotationRad);
       if (dimL != nullptr) {
         common = reinterpret_cast<Dwg_DIMENSION_common*>(dimL);
         common->text_midpt.x = textMid.x;
@@ -6919,10 +7330,14 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
       auto* dimG = dwg_add_DIMENSION_ANG3PT(hdr, &center, &x1, &x2, &textMid);
       if (dimG != nullptr) {
         common = reinterpret_cast<Dwg_DIMENSION_common*>(dimG);
-        // The wrapper leaves the arc point (DXF 10) unset.
-        common->def_pt.x = center.x + static_cast<double>(bisx) * R;
-        common->def_pt.y = center.y + static_cast<double>(bisy) * R;
-        common->def_pt.z = center.z;
+        // The wrapper leaves the arc point (DXF 10) unset: on the bisector at the arc's radius, in the
+        // dimension's plane (placed where it stands when tilted, issue #1700).
+        dwg_point_3d arcPt{};
+        world(an.dimAngVertexX + static_cast<double>(bisx) * R, an.dimAngVertexY + static_cast<double>(bisy) * R,
+              an.insZ, &arcPt);
+        common->def_pt.x = arcPt.x;
+        common->def_pt.y = arcPt.y;
+        common->def_pt.z = arcPt.z;
         common->act_measurement = theta;
       }
     }
@@ -6934,6 +7349,15 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
     common->user_text = dwg_add_u8_input(dwg, SanitizeDwgTextSymbols(an.dimensionTextOverride).c_str());
     common->text_rotation = static_cast<double>(an.rotationRad);
     common->elevation = static_cast<double>(an.insZ);
+    if (tiltedDim) {
+      // The text point (group 11) in the OCS of the dimension's plane, and that plane (group 210).
+      const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
+      const ray3d::Vec3 o = ucs::WorldToUcs(ocs, {textMid.x, textMid.y, textMid.z});
+      common->text_midpt.x = o.x;
+      common->text_midpt.y = o.y;
+      common->elevation = o.z;
+      common->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
+    }
     if (anonBlk != nullptr) {
       BITCODE_H blkRef = dwg_find_tablehandle(dwg, (anonBlk->name != nullptr ? anonBlk->name : ""),
                                               "BLOCK");
@@ -7159,7 +7583,10 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
   rest.userPolylineAttrs = L.paperPolyAttrs;
   rest.cadAnnotations = L.paperTexts;
   rest.cadAnnotationAttrs = L.paperTextAttrs;
-  WriteBlockDefinitionGeometry(ps, rest, tw);
+  // A sheet TEXT keeps its top-left; the block writer writes the baseline a TEXT insertion is.
+  for (CadAnnotation& an : rest.cadAnnotations)
+    CadPaperTextBaselineShift(an, std::max(an.plottedHeightInches, 1e-3f), false);
+  WriteBlockDefinitionGeometry(ps, rest, tw, 1.f);
   for (size_t i = 0; i < L.paperPoints.size(); ++i) {
     const CadPoint& p = L.paperPoints[i];
     dwg_point_3d pt{p.x, p.y, 0.0};
@@ -7542,8 +7969,13 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
     // The model-space reader drops paper-space entities (entmode 1); this IS the sheet, so read it as model.
     const auto savedEntMode = ent->entmode;
     ent->entmode = 2;
-    ImportObject(scratch, dwg, obj, Xf2{}, 0, skipHist, degenerateExtrusions, nullptr, scaleContext);
+    LegacyLeaderScaleContext sheetContext = scaleContext;
+    sheetContext.modelSpace = false;  // issue #1685: annotative objects on a sheet are 1:1
+    ImportObject(scratch, dwg, obj, Xf2{}, 0, skipHist, degenerateExtrusions, nullptr, sheetContext);
     ent->entmode = savedEntMode;
+    // A sheet TEXT keeps its top-left; the file has its baseline (paper inches: 1 unit per inch).
+    for (CadAnnotation& an : scratch.drawing.cadAnnotations)
+      CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.f), true);
     AppendScratchToPaperLayout(L, scratch);
     return;
   }
@@ -8082,18 +8514,24 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
   DimWriteState dimState;
   int dimsWritten = 0;
   for (size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
-    const CadAnnotation& an = st.drawing.cadAnnotations[i];
-    if (an.surveyPointLabelForId >= 0)
+    const CadAnnotation& original = st.drawing.cadAnnotations[i];
+    if (original.surveyPointLabelForId >= 0)
       continue;
-    const double h = static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch));
     const EntityAttributes* at = AttrAt(st.drawing.cadAnnotationAttrs, i);
-    const BITCODE_BL styleId = tw.StyleObjId(an.styleName);
-    if (CadAnnotationIsDimension(an)) {
-      WriteDimensionAnnotation(dwg, hdr, tw, st, an, at, st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
-                               r2018Write, annotCtx, dimState);
+    if (CadAnnotationIsDimension(original)) {
+      WriteDimensionAnnotation(dwg, hdr, tw, st, original, at, st.drawing.worldDocumentOriginX,
+                               st.drawing.worldDocumentOriginY, r2018Write, annotCtx, dimState);
       ++dimsWritten;
       continue;
     }
+    // Issue #1685: AutoCAD reads an annotative object's height and frame at CANNOSCALE, which is written as
+    // the active annotation scale, so annotative TEXT/MTEXT is written as it is drawn at that scale.
+    const float writtenMup = AnnotativeModelUnitsPerPlottedInch(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
+                                                               &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+    const double h = CadAnnotationHeightWorld(original, writtenMup);
+    const CadAnnotation an = CadAnnotationAsDrawn(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
+                                                  &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+    const BITCODE_BL styleId = tw.StyleObjId(an.styleName);
     if (an.kind == CadAnnotation::Kind::Mtext) {
       // REQ-044 / REQ-170, issue #604: insertion point is the box corner/edge the attachment
       // selects — same convention DxfIo.cpp's MTEXT writer uses (group 71: col = (attach-1)%3,
@@ -8103,26 +8541,41 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       float insXl = 0.f, insYl = 0.f;
       CadMtextInsertionFromBox(an, &insXl, &insYl);
       dwg_point_3d p{};
-      world(insXl, insYl, an.insZ, &p);
-      const double bw = std::max(1.0, static_cast<double>(std::fabs(an.boxMaxX - an.boxMinX)));
+      const bool tilted = CadAnnotationTilted(an);
+      if (tilted) {  // the insertion where it stands in its tilted plane (issue #1700)
+        const ray3d::Vec3 q = CadAnnotationPlaneToLocal(an, insXl, insYl);
+        p.x = q.x + st.drawing.worldDocumentOriginX;
+        p.y = q.y + st.drawing.worldDocumentOriginY;
+        p.z = q.z;
+      } else {
+        world(insXl, insYl, an.insZ, &p);
+      }
+      const double frameWidth = CadMtextFrameWidth(an);
+      const double bw = an.annotative && frameWidth > 1e-9 ? frameWidth : std::max(1.0, frameWidth);
       const CadFieldContext fctx = CadFieldContextFromState(st);
       const std::string fieldText = CadFieldTextForDwgExport(
           st, an.text, fctx, fldCtx.enabled);
-      std::string wire;
-      for (char ch : MtextRichFlattenToPlain(SanitizeDwgTextSymbols(fieldText))) {
-        if (ch == '\n')
-          wire += "\\P";
-        else if (ch != '\r')
-          wire += ch;
-      }
+      std::string wire = AcadMtextWireFromPlain(MtextRichFlattenToPlain(SanitizeDwgTextSymbols(fieldText)));
       Dwg_Entity_MTEXT* e = dwg_add_MTEXT(hdr, &p, bw, wire.c_str());
       if (e != nullptr) {
         e->text_height = h;
+        if (an.annotative)
+          e->rect_height = CadMtextFrameHeight(an);
         e->attachment = static_cast<BITCODE_BS>(attach);
         const double rotRad = static_cast<double>(an.rotationRad);
         e->x_axis_dir.x = std::cos(rotRad);
         e->x_axis_dir.y = std::sin(rotRad);
         e->x_axis_dir.z = 0.0;
+        if (tilted) {  // the X direction in world coordinates, and the plane (issue #1700)
+          const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
+          const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(rotRad)), ray3d::Scale(ocs.yAxis, std::sin(rotRad)));
+          e->x_axis_dir.x = d.x;
+          e->x_axis_dir.y = d.y;
+          e->x_axis_dir.z = d.z;
+          e->extrusion.x = an.nx;
+          e->extrusion.y = an.ny;
+          e->extrusion.z = an.nz;
+        }
         if (r2018Write) {
           if (an.annotative)
             e->is_not_annotative = 0;
@@ -8131,7 +8584,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           if (an.annotative && e->parent != nullptr)
             WriteAnnotativeEntityEed(dwg, e->parent, &an.annotativeVisibleScaleNames);
           if (an.annotative && e->parent != nullptr)
-            DwgExportAttachMtextAnnotationContext(&annotCtx, e->parent, e, an, st);
+            DwgExportAttachMtextAnnotationContext(&annotCtx, e->parent, e, an, st, writtenMup);
         }
         if (styleId != static_cast<BITCODE_BL>(-1))
           e->style = tw.RefObjId(styleId);
@@ -8139,13 +8592,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         if (fldCtx.enabled && e->parent != nullptr && CadTextContainsFieldCodes(an.text)) {
           const std::string nativeWire = DwgExportPrepareAnnotationFieldText(
               &fldCtx, dwg, st, an.text, fctx, e->parent, blockOwnerHandle);
-          std::string nativeFlat;
-          for (char ch : MtextRichFlattenToPlain(SanitizeDwgTextSymbols(nativeWire))) {
-            if (ch == '\n')
-              nativeFlat += "\\P";
-            else if (ch != '\r')
-              nativeFlat += ch;
-          }
+          std::string nativeFlat = AcadMtextWireFromPlain(MtextRichFlattenToPlain(SanitizeDwgTextSymbols(nativeWire)));
           if (!nativeFlat.empty())
             e->text = dwg_add_u8_input(dwg, nativeFlat.c_str());
         }
@@ -8159,6 +8606,18 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       Dwg_Entity_TEXT* e = dwg_add_TEXT(hdr, SanitizeDwgTextSymbols(textOut).c_str(), &p, h);
       if (e != nullptr) {
         e->rotation = static_cast<double>(an.rotationRad);
+        if (CadAnnotationTilted(an)) {
+          // A tilted TEXT (issue #1700): insertion, elevation and angle in the OCS of its extrusion.
+          const ray3d::Vec3 q = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
+          const ray3d::Vec3 w{q.x + st.drawing.worldDocumentOriginX, q.y + st.drawing.worldDocumentOriginY, q.z};
+          const ray3d::Vec3 o = ucs::WorldToUcs(CadAnnotationPlaneAxes(an), w);
+          e->ins_pt.x = o.x;
+          e->ins_pt.y = o.y;
+          e->elevation = o.z;
+          e->extrusion.x = an.nx;
+          e->extrusion.y = an.ny;
+          e->extrusion.z = an.nz;
+        }
         if (r2018Write && an.annotative && e->parent != nullptr)
           WriteAnnotativeEntityEed(dwg, e->parent, &an.annotativeVisibleScaleNames);
         if (annotCtx.enabled && an.annotative && e->parent != nullptr)
@@ -8235,15 +8694,23 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     if (def.dynamicAnonymous)
       bh->anonymous = 1;
     dwg_add_BLOCK(bh, def.name.c_str());
-    WriteBlockDefinitionGeometry(bh, def.content, tw);
+    WriteBlockDefinitionGeometry(bh, def.content, tw, st.drawing.modelUnitsPerPlottedInch);
     for (const CadBlockAttrDef& ad : def.attrDefs) {
       if (ad.tag.empty())
         continue;
       dwg_point_3d ap{static_cast<double>(ad.localX), static_cast<double>(ad.localY),
                       static_cast<double>(ad.localZ)};
-      dwg_add_ATTDEF(bh, std::max(static_cast<double>(ad.height), 1e-3), 0,
-                     ad.prompt.empty() ? ad.tag.c_str() : ad.prompt.c_str(), &ap, ad.tag.c_str(),
-                     ad.defaultValue.c_str());
+      const int mode = (ad.invisible ? 1 : 0) | (ad.constant ? 2 : 0);
+      const double attdefHeight = static_cast<double>(ad.height) * std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
+      if (Dwg_Entity_ATTDEF* e = dwg_add_ATTDEF(bh, std::max(attdefHeight, 1e-3), mode,
+                                                ad.prompt.empty() ? ad.tag.c_str() : ad.prompt.c_str(), &ap,
+                                                ad.tag.c_str(), ad.defaultValue.c_str())) {
+        e->rotation = static_cast<double>(ad.rotationRad);
+        e->elevation = ap.z;
+        e->flags = static_cast<BITCODE_RC>(mode);
+        if (e->parent != nullptr)
+          tw.Apply(e->parent, ad.attrs);
+      }
     }
     blockDefByName[def.name] = &def;
     blockHdrByName[def.name] = bh;
@@ -8536,17 +9003,19 @@ std::string TrimAscii(const std::string& s) {
   return s.substr(a, b - a);
 }
 
-void BumpExportedDxfHandseed(const char* pathUtf8) {
-  std::ifstream in(pathUtf8, std::ios::binary);
+bool BumpExportedDxfHandseed(const char* pathUtf8) {
+  std::ifstream in(std::filesystem::u8path(pathUtf8), std::ios::binary);
   if (!in)
-    return;
+    return false;
   std::vector<std::string> lines;
   std::string line;
   while (std::getline(in, line))
     lines.push_back(line);
+  if (in.bad())
+    return false;
   in.close();
   if (lines.size() < 2)
-    return;
+    return false;
 
   unsigned long long maxH = 0;
   size_t seedValueIdx = static_cast<size_t>(-1);
@@ -8576,7 +9045,7 @@ void BumpExportedDxfHandseed(const char* pathUtf8) {
     }
   }
   if (seedValueIdx >= lines.size() || maxH == 0)
-    return;
+    return true;
   char buf[32];
   std::snprintf(buf, sizeof(buf), "%llX", static_cast<unsigned long long>(maxH + 1));
   std::string& seedLine = lines[seedValueIdx];
@@ -8585,25 +9054,29 @@ void BumpExportedDxfHandseed(const char* pathUtf8) {
   if (crlf)
     seedLine += '\r';
 
-  std::ofstream out(pathUtf8, std::ios::binary | std::ios::trunc);
+  std::ofstream out(std::filesystem::u8path(pathUtf8), std::ios::binary | std::ios::trunc);
   if (!out)
-    return;
+    return false;
   for (size_t i = 0; i < lines.size(); ++i) {
     out << lines[i];
     out.put('\n');
   }
+  out.close();
+  return static_cast<bool>(out);
 }
 
 // LibreDWG does not write the HEADER's $CTAB (current layout tab). Insert it before $CLAYER, or replace
 // an existing value, so a DXF round trip restores the active layout (REQ-113 acceptance 15).
-void SetExportedDxfCurrentTab(const char* pathUtf8, const std::string& tabName) {
-  std::ifstream in(pathUtf8, std::ios::binary);
+bool SetExportedDxfCurrentTab(const char* pathUtf8, const std::string& tabName) {
+  std::ifstream in(std::filesystem::u8path(pathUtf8), std::ios::binary);
   if (!in)
-    return;
+    return false;
   std::vector<std::string> lines;
   std::string line;
   while (std::getline(in, line))
     lines.push_back(line);
+  if (in.bad())
+    return false;
   in.close();
   const std::string eol = (!lines.empty() && !lines[0].empty() && lines[0].back() == '\r') ? "\r" : "";
   size_t clayerAt = static_cast<size_t>(-1);
@@ -8626,15 +9099,17 @@ void SetExportedDxfCurrentTab(const char* pathUtf8, const std::string& tabName) 
   }
   if (!replaced) {
     if (clayerAt == static_cast<size_t>(-1))
-      return;
+      return true;
     lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(clayerAt),
                  {std::string("  9") + eol, std::string("$CTAB") + eol, std::string("  1") + eol, tabName + eol});
   }
-  std::ofstream out(pathUtf8, std::ios::binary | std::ios::trunc);
+  std::ofstream out(std::filesystem::u8path(pathUtf8), std::ios::binary | std::ios::trunc);
   if (!out)
-    return;
+    return false;
   for (const std::string& l : lines)
     out << l << '\n';
+  out.close();
+  return static_cast<bool>(out);
 }
 
 bool WriteDxfFile(const char* pathUtf8, Dwg_Data* dwg, const std::string& currentTab,
@@ -8642,17 +9117,18 @@ bool WriteDxfFile(const char* pathUtf8, Dwg_Data* dwg, const std::string& curren
   // dwg_write_dxf walks BLOCK_HEADER.first_entity. A drawing built only with
   // dwg_add_* often encodes to DWG correctly but has an empty DXF ENTITIES
   // section until it is read back.
-  const std::filesystem::path tmp = std::string(pathUtf8) + ".gosurvey-tmp.dwg";
+  const auto output = std::filesystem::u8path(pathUtf8);
+  const auto tmp = std::filesystem::u8path(output.u8string() + ".gosurvey-tmp.dwg");
   std::error_code ec;
   std::filesystem::remove(tmp, ec);
-  if (dwg_write_file(tmp.string().c_str(), dwg) != DWG_NOERR) {
+  if (dwg_write_file(tmp.u8string().c_str(), dwg) != DWG_NOERR) {
     log.push_back("DXF export — LibreDWG could not encode an intermediate DWG.");
     std::filesystem::remove(tmp, ec);
     return false;
   }
   Dwg_Data loaded;
   std::memset(&loaded, 0, sizeof(loaded));
-  const int rd = dwg_read_file(tmp.string().c_str(), &loaded);
+  const int rd = dwg_read_file(tmp.u8string().c_str(), &loaded);
   std::filesystem::remove(tmp, ec);
   if (rd >= DWG_ERR_CRITICAL) {
     log.push_back("DXF export — LibreDWG could not re-read the intermediate DWG.");
@@ -8665,7 +9141,7 @@ bool WriteDxfFile(const char* pathUtf8, Dwg_Data* dwg, const std::string& curren
   dat.version = loaded.header.version;
   dat.from_version = loaded.header.from_version;
 #if defined(_MSC_VER)
-  if (fopen_s(&dat.fh, pathUtf8, "wb") != 0 || dat.fh == nullptr) {
+  if (_wfopen_s(&dat.fh, output.c_str(), L"wb") != 0 || dat.fh == nullptr) {
 #else
   dat.fh = std::fopen(pathUtf8, "wb");
   if (dat.fh == nullptr) {
@@ -8675,17 +9151,20 @@ bool WriteDxfFile(const char* pathUtf8, Dwg_Data* dwg, const std::string& curren
     return false;
   }
   const int err = dwg_write_dxf(&dat, &loaded);
-  std::fclose(dat.fh);
+  const int closeResult = std::fclose(dat.fh);
   if (dat.chain != nullptr)
     std::free(dat.chain);
   dwg_free(&loaded);
-  if (err >= DWG_ERR_CRITICAL) {
+  if (err >= DWG_ERR_CRITICAL || closeResult != 0) {
     log.push_back("DXF export — LibreDWG encode failed.");
-    std::filesystem::remove(pathUtf8, ec);
+    std::filesystem::remove(output, ec);
     return false;
   }
-  BumpExportedDxfHandseed(pathUtf8);
-  SetExportedDxfCurrentTab(pathUtf8, currentTab);
+  if (!BumpExportedDxfHandseed(pathUtf8) || !SetExportedDxfCurrentTab(pathUtf8, currentTab)) {
+    log.push_back("DXF export — could not finish writing drawing metadata.");
+    std::filesystem::remove(output, ec);
+    return false;
+  }
   return true;
 }
 

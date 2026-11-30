@@ -60,7 +60,7 @@ void EditorWindow::ShowSurveyReports() {
 void EditorWindow::ShowPointTransfer(bool importing) {
   m_ModalOpen = true;
   QDialog dialog(this); dialog.setObjectName(importing ? "importSurveyPoints" : "exportSurveyPoints");
-  dialog.setWindowTitle(importing ? "Import Survey Points" : "Export Survey Points"); dialog.resize(850, 650);
+  dialog.setWindowTitle(importing ? "Import Survey Points" : "Export Survey Points"); dialog.resize(640, 420);
   auto* layout = new QVBoxLayout(&dialog);
   auto* fields = new QFormLayout;
   auto* fileRow = new QHBoxLayout;

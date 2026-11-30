@@ -349,6 +349,8 @@ static std::uint64_t BlockRefWorldSolidsSig(const AppCommandState& st) {
       mix(0);
       for (unsigned char c : st.drawing.cadBlockRefAttrs[bi].color)
         mix(c);
+      const CadLayerRow* layer = FindDrawingLayerRowCi(st, st.drawing.cadBlockRefAttrs[bi].layer);
+      mix(layer != nullptr && layer->frozen ? 1 : 0);
     }
   }
   for (const CadBlockDefinition& d : st.drawing.blockDefs)
@@ -366,6 +368,9 @@ static void RebuildBlockRefWorldSolids(AppCommandState& st) {
   for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
     const EntityAttributes insertAttr =
         bi < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[bi] : EntityAttributes{};
+    const CadLayerRow* layer = FindDrawingLayerRowCi(st, insertAttr.layer);
+    if (layer != nullptr && layer->frozen)  // a frozen insert hides its whole block (issue #1732)
+      continue;
     std::vector<CadBlockWorldSolid> ws;
     CadBlockCollectWorldSolids(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi], insertAttr, &ws);
     for (CadBlockWorldSolid& w : ws) {

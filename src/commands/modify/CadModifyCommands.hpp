@@ -119,11 +119,9 @@ void ApplyTranslationToSelection(AppCommandState& st, float dx, float dy, float 
 /// ACTIVE UCS Z — the complete typed-ROTATE transform, dispatch included (REQ-329 increment 2,
 /// REQ-332 increment 2). The caller owns the undo snapshot.
 ///
-/// Declared here, and extracted out of `FinishRotateCommand`, for REQ-060's reason: typed ROTATE
-/// does not call one function, it CHOOSES between two — `ApplyRotationToSelection` when the UCS Z is
-/// world-Z-parallel and `RotateSelectionInPlaceAboutAxis` when it is tilted. A gizmo that called
-/// only the inner function would agree with the typed command in plan view and diverge from it under
-/// a tilted UCS, which is the half-agreement a tolerance-based acceptance would never catch.
+/// Declared here for REQ-060's reason: a gizmo drag and the typed command must agree, so both call
+/// this. It builds one rotation about the UCS Z axis and hands it to `TransformSelection`, the path
+/// every transform command shares (ADR-0011 / issue #1577).
 void ApplyRotationAboutUcsZ(AppCommandState& st, double bx, double by, double bz, double rad,
                             std::vector<std::string>& log);
 
@@ -136,8 +134,70 @@ void ApplyRotationAboutAxis(AppCommandState& st, const ray3d::Vec3& axisPoint,
 /// Scale the whole selection uniformly by \p sc about (\p bx, \p by, \p bz) — the complete typed
 /// SCALE transform (REQ-329 increment 3, REQ-332 increment 2). The caller owns the undo snapshot.
 ///
-/// Extracted for the same reason as \ref ApplyRotationAboutUcsZ: typed SCALE calls
-/// `ApplyScaleToSelection` and THEN, only under a tilted UCS, `ScaleSelectionZAboutBase`. Both steps
-/// are the command, so both belong behind one name the gizmo can call too.
+/// Uniform in X, Y and Z about the base point, as AutoCAD's SCALE is (issue #1577). Declared for the
+/// same reason as \ref ApplyRotationAboutUcsZ: the scale gizmo calls it too.
 void ApplyUniformScaleAboutBase(AppCommandState& st, float bx, float by, float bz, float sc,
                                 std::vector<std::string>& log);
+
+// --- The transform preview (ADR-0011 / issue #1700 phase 3) -------------------------------------
+//
+// The preview is the commit applied to a scratch copy. The active command says which transform(s)
+// a pick at the cursor would commit, the selection is copied into a scratch store, and the same
+// Document operation the commit runs (`TransformEntity`) transforms the copies. The viewport then
+// draws the scratch store as a wireframe, so the ghost cannot disagree with the result.
+
+/// The transform(s) a pick would commit: one for MOVE, COPY, PASTE, ROTATE, SCALE and MIRROR, one per
+/// copy for ARRAY. \p op is the operation the commit checks kinds against.
+struct CadTransformPreviewPlan {
+  GoSurvey::Document::EntityOp op = GoSurvey::Document::EntityOp::Move;
+  std::vector<GoSurvey::Document::SimilarityTransform> instances;
+  bool fromClipboard = false;  ///< PASTE: the clipboard's content, not the selection
+};
+
+/// The plan for the active MOVE/COPY, PASTE, ARRAY, SCALE, MIRROR or ROTATE step if the cursor at
+/// (\p curX, \p curY) were picked. False when no such step is waiting for that pick.
+bool CadActiveTransformPreviewPlan(const AppCommandState& cmd, float curX, float curY, CadTransformPreviewPlan* plan);
+
+/// The plan for an armed gizmo drag (the same transform `CommitGizmoDrag` applies). False when no
+/// whole-object drag is armed, or it would change nothing.
+bool CadGizmoDragPreviewPlan(const AppCommandState& cmd, CadTransformPreviewPlan* plan);
+
+/// The selection transformed by a plan, in a scratch store.
+struct CadTransformPreviewScratch {
+  /// One transformed copy per selected entity per plan instance. Survey points, PDF underlays and
+  /// surfaces are not copied; the editor draws a PDF ghost from \ref CadTransformPdfUnderlayPlacement.
+  DrawingContent drawing;
+  /// The copies, as handles into \ref drawing.
+  std::vector<SelectedEntity> entities;
+  /// Solids, pipe runs and meshes: a handle into \ref source and the transform to draw its existing
+  /// display tessellation with.
+  struct CachedDisplay {
+    SelectedEntity entity;
+    GoSurvey::Document::SimilarityTransform xf;
+  };
+  std::vector<CachedDisplay> cached;
+  /// Where the copies came from (the drawing, or the clipboard for PASTE): block definitions and the
+  /// cached handles resolve against it.
+  const DrawingContent* source = nullptr;
+};
+
+/// Copy what the commit would transform into \p out and transform it with the commit's operations.
+/// Kinds the commit refuses for an instance are left out of that instance. \p only restricts the
+/// copy to one selection type (the editor's text overlay wants annotations only).
+void BuildCadTransformPreviewScratch(const AppCommandState& cmd, const CadTransformPreviewPlan& plan,
+                                     CadTransformPreviewScratch* out,
+                                     std::optional<SelectedEntity::Type> only = std::nullopt);
+
+/// The active STRETCH's result if the cursor at (\p curX, \p curY) were picked as the destination:
+/// the selection copied into \p out and stretched by the commit's own window and per-kind STRETCH
+/// (issue #1700 phase 4). False when no STRETCH is waiting for its destination. Copies the kinds the
+/// wireframe draws; PDF underlays and survey points are not copied.
+bool BuildCadStretchPreviewScratch(const AppCommandState& cmd, float curX, float curY,
+                                   CadTransformPreviewScratch* out);
+
+/// True when the commit would transform a selected entry of type \p type by \p xf under \p op.
+bool CadSelectionTakesTransform(SelectedEntity::Type type, GoSurvey::Document::EntityOp op,
+                                const GoSurvey::Document::SimilarityTransform& xf);
+
+/// The placement the commit gives a PDF underlay under \p xf (insertion, rotation, scale).
+void CadTransformPdfUnderlayPlacement(PdfAttachment& att, const GoSurvey::Document::SimilarityTransform& xf);

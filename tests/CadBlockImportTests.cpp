@@ -1,6 +1,7 @@
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
 #include "CadRubberPreview.hpp"
+#include "io/src/DwgIo.hpp"
 #include "HeadlessFileDialogs.hpp"
 #include "io/src/GsIo.hpp"
 #include <GoSurvey/Geometry/brep.hpp>
@@ -41,6 +42,45 @@ TEST_CASE("DXF model-space drawing imports as a named block definition", "[issue
   REQUIRE_FALSE(d.attrDefs.empty());
   CHECK(d.attrDefs[0].tag == "EASTING");
   CHECK(st.drawing.cadBlockRefs.empty());
+}
+
+TEST_CASE("BLOCKIMPORT keeps a block's text height in drawing units at any drawing scale (issue #1732)", "[issue1732][blockimport]") {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "gosurvey-blockimport";
+  fs::create_directories(dir);
+  const fs::path dxf = dir / "SCALED.dxf";
+  {
+    std::ofstream f(dxf, std::ios::binary);
+    f << "0\nSECTION\n2\nENTITIES\n"
+         "0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n30\n0.0\n11\n1.0\n21\n0.0\n31\n0.0\n"
+         "0\nTEXT\n8\n0\n10\n0.0\n20\n0.0\n40\n2.0\n1\nT\n"
+         "0\nATTDEF\n8\n0\n10\n0.0\n20\n0.5\n40\n4.0\n1\nD\n2\nTAG\n3\np\n"
+         "0\nENDSEC\n0\nEOF\n";
+  }
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 20.f;
+  std::vector<std::string> log;
+  REQUIRE(ImportCadBlocksFromPath(st, dxf.u8string().c_str(), log));
+  const int di = CadBlockFindDef(st.drawing.blockDefs, "SCALED");
+  REQUIRE(di >= 0);
+  const CadBlockDefinition& d = st.drawing.blockDefs[static_cast<size_t>(di)];
+  REQUIRE(d.content.cadAnnotations.size() == 1);
+  REQUIRE(d.attrDefs.size() == 1);
+  CHECK(d.content.cadAnnotations[0].plottedHeightInches * 20.f == Catch::Approx(2.f));
+  CHECK(d.attrDefs[0].height * 20.f == Catch::Approx(4.f));
+  // Through WBLOCK and back, into a drawing at another scale again.
+  const fs::path dwg = dir / "SCALED.dwg";
+  REQUIRE(CadBlocksWriteBlockToFile(st, "SCALED", dwg.u8string().c_str(), log));
+  AppCommandState back;
+  back.drawing.modelUnitsPerPlottedInch = 5.f;
+  REQUIRE(ImportCadBlocksFromPath(back, dwg.u8string().c_str(), log));
+  const int bi = CadBlockFindDef(back.drawing.blockDefs, "SCALED");
+  REQUIRE(bi >= 0);
+  const CadBlockDefinition& b = back.drawing.blockDefs[static_cast<size_t>(bi)];
+  REQUIRE(b.content.cadAnnotations.size() == 1);
+  REQUIRE(b.attrDefs.size() == 1);
+  CHECK(b.content.cadAnnotations[0].plottedHeightInches * 5.f == Catch::Approx(2.f));
+  CHECK(b.attrDefs[0].height * 5.f == Catch::Approx(4.f));
 }
 
 TEST_CASE("WBLOCK writes a definition to .dwg and BLOCKIMPORT reads it back", "[issue284][wblock][blockimport]") {
@@ -519,6 +559,43 @@ TEST_CASE("INSERT matchline at 90 degrees opens attributes and lays the line hor
   CHECK(segs[0].y0 == Catch::Approx(segs[0].y1).margin(0.05f));
 }
 
+TEST_CASE("the drawing-save guard refuses only while BEDIT has replaced the model",
+          "[issue1193][block][bedit][dwgio]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "GUARD";
+  def.content.userLinesFlat = {0.f, 0.f, 0.f, 1.f, 0.f, 0.f};
+  st.drawing.blockDefs.push_back(def);
+  CHECK(DrawingSaveRefusal(st) == nullptr);  // an ordinary drawing saves
+
+  std::vector<std::string> log;
+  std::istringstream beditArgs("GUARD");
+  REQUIRE(CadBlocksTryIdleCommand(st, "bedit", beditArgs, log));
+  REQUIRE(st.blockEditActive);
+  const char* refusal = DrawingSaveRefusal(st);
+  REQUIRE(refusal != nullptr);
+  const std::string why(refusal);
+  CHECK(why.find("BEDIT") != std::string::npos);  // names the mode
+  CHECK(why.find("replaced the drawing model") != std::string::npos);  // says why
+  CHECK(why.find("BCLOSE") != std::string::npos);  // says how to get back
+
+  // The save seam itself reports the same refusal and writes nothing.
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "gosurvey-issue1193-guard-never-written.dwg";
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  log.clear();
+  CHECK_FALSE(SaveDrawingDocument(st, path.string().c_str(), log));
+  CHECK_FALSE(std::filesystem::exists(path));
+  REQUIRE_FALSE(log.empty());
+  CHECK(log.back() == why);
+
+  std::istringstream bcloseArgs("discard");
+  REQUIRE(CadBlocksTryIdleCommand(st, "bclose", bcloseArgs, log));
+  CHECK_FALSE(st.blockEditActive);
+  CHECK(DrawingSaveRefusal(st) == nullptr);  // leaving BEDIT makes the drawing savable again
+}
+
 TEST_CASE("BEDIT with no name opens the definition picker", "[issue124][block][bedit]") {
   AppCommandState st;
   std::istringstream args("");
@@ -538,6 +615,60 @@ TEST_CASE("BEDIT picker OK starts the editor", "[issue124][block][bedit]") {
   CadBlocksCommitEditPicker(st, log);
   CHECK(st.blockEditorName == "HYDRANT");
   CHECK_FALSE(st.blockEditPickerOpen);
+}
+
+TEST_CASE("Saving block edits preserves line and circle visibility", "[issue1654][block][bedit]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "VISIBILITY_TEST";
+  def.visibilityStates = {"Open", "Closed"};
+  def.content.pushLine({0, 0, 0, 1, 0, 0});
+  def.content.pushLine({0, 1, 0, 1, 1, 0});
+  def.content.pushCircle({0, 0, 0, 1});
+  def.content.pushCircle({0, 2, 0, 2});
+  // Older definitions can have visibility assignments without entity attributes or IDs.
+  const std::vector<std::string> lineVis = {"Open", "Closed"};
+  const std::vector<std::string> circleVis = {"Closed", "Open"};
+  def.content.lineVis = lineVis;
+  def.content.circleVis = circleVis;
+  st.drawing.blockDefs.push_back(std::move(def));
+
+  std::vector<std::string> log;
+  std::istringstream beditArgs("VISIBILITY_TEST");
+  REQUIRE(CadBlocksTryIdleCommand(st, "bedit", beditArgs, log));
+  REQUIRE(st.blockEditActive);
+
+  SECTION("BSAVE without edits") {
+    std::istringstream bsaveArgs;
+    REQUIRE(CadBlocksTryIdleCommand(st, "bsave", bsaveArgs, log));
+    const int index = CadBlockFindDef(st.drawing.blockDefs, "VISIBILITY_TEST");
+    REQUIRE(index >= 0);
+    const auto& saved = st.drawing.blockDefs[static_cast<size_t>(index)].content;
+    CHECK(saved.lineVis == lineVis);
+    CHECK(saved.circleVis == circleVis);
+  }
+
+  SECTION("BCLOSE saves the visibility of surviving geometry after deletion") {
+    // Remove the first entity of each kind, shifting the survivors to index zero.
+    st.selection = {{SelectedEntity::Type::LineSeg, 0}, {SelectedEntity::Type::Circle, 0}};
+    char eraseCommand[32] = "ERASE";
+    ProcessCommandLineSubmit(eraseCommand, static_cast<int>(sizeof(eraseCommand)), st, log);
+    REQUIRE(st.drawing.lineCount() == 1);
+    REQUIRE(st.drawing.circleCount() == 1);
+
+    std::istringstream bcloseArgs("save");
+    REQUIRE(CadBlocksTryIdleCommand(st, "bclose", bcloseArgs, log));
+    CHECK_FALSE(st.blockEditActive);
+    const int index = CadBlockFindDef(st.drawing.blockDefs, "VISIBILITY_TEST");
+    REQUIRE(index >= 0);
+    const auto& saved = st.drawing.blockDefs[static_cast<size_t>(index)].content;
+    REQUIRE(saved.lineCount() == 1);
+    REQUIRE(saved.circleCount() == 1);
+    CHECK(saved.line(0).y0 == 1);
+    CHECK(saved.circle(0).r == 2);
+    CHECK(saved.lineVis == std::vector<std::string>{"Closed"});
+    CHECK(saved.circleVis == std::vector<std::string>{"Open"});
+  }
 }
 
 TEST_CASE("BEDIT loads and BSAVE harvests a block solid", "[issue475][block][bedit][solid]") {

@@ -83,8 +83,29 @@ TEST_CASE("Capabilities declare refusal reasons for every unsupported op", "[doc
     CHECK(doc::CheckOpSupport(k, doc::EntityOp::Erase).supported);
   }
 
-  // Surface, Mesh and PointCloud are erasable only and state their refusal reason.
-  for (EntityKind k : {EntityKind::Surface, EntityKind::Mesh, EntityKind::PointCloud}) {
+  // AutoCAD parity (issue #1577): ellipses, hatch fills, imported models, inserts, splines, points,
+  // solids and pipe runs take every whole-object transform, including a tilted ROTATE and MIRROR.
+  for (EntityKind k : {EntityKind::Ellipse, EntityKind::FilledRegion, EntityKind::Mesh, EntityKind::BlockRef,
+                       EntityKind::Spline, EntityKind::Point, EntityKind::Solid, EntityKind::PipeRun}) {
+    for (doc::EntityOp op : {doc::EntityOp::Move, doc::EntityOp::Copy, doc::EntityOp::RotatePlan,
+                             doc::EntityOp::Rotate3d, doc::EntityOp::Scale, doc::EntityOp::Mirror,
+                             doc::EntityOp::Array, doc::EntityOp::Erase})
+      CHECK(doc::CheckOpSupport(k, op).supported);
+  }
+
+  // A point cloud takes what AutoCAD 2025 applies to one (issue #1700): MOVE, COPY, ROTATE,
+  // ROTATE3D, SCALE and ARRAY move its placement; MIRROR and STRETCH leave it, with a stated reason.
+  for (doc::EntityOp op : {doc::EntityOp::Move, doc::EntityOp::Copy, doc::EntityOp::RotatePlan,
+                           doc::EntityOp::Rotate3d, doc::EntityOp::Scale, doc::EntityOp::Array, doc::EntityOp::Erase})
+    CHECK(doc::CheckOpSupport(EntityKind::PointCloud, op).supported);
+  for (doc::EntityOp op : {doc::EntityOp::Mirror, doc::EntityOp::Stretch}) {
+    const doc::OpSupport s = doc::CheckOpSupport(EntityKind::PointCloud, op);
+    CHECK_FALSE(s.supported);
+    CHECK_FALSE(s.refusalReason.empty());
+  }
+
+  // A surface is erasable only and states its refusal reason.
+  for (EntityKind k : {EntityKind::Surface}) {
     CHECK(doc::CheckOpSupport(k, doc::EntityOp::Erase).supported);
     for (doc::EntityOp op : {doc::EntityOp::Move, doc::EntityOp::Copy, doc::EntityOp::RotatePlan,
                              doc::EntityOp::Rotate3d, doc::EntityOp::Scale, doc::EntityOp::Mirror,
@@ -95,32 +116,37 @@ TEST_CASE("Capabilities declare refusal reasons for every unsupported op", "[doc
     }
   }
 
-  // PositionMarker and Multileader move, copy and erase; refuse rotate/scale/mirror/stretch/array.
-  for (EntityKind k : {EntityKind::PositionMarker, EntityKind::Multileader}) {
-    CHECK(doc::CheckOpSupport(k, doc::EntityOp::Move).supported);
-    CHECK(doc::CheckOpSupport(k, doc::EntityOp::Copy).supported);
-    CHECK(doc::CheckOpSupport(k, doc::EntityOp::Erase).supported);
-    for (doc::EntityOp op : {doc::EntityOp::RotatePlan, doc::EntityOp::Rotate3d, doc::EntityOp::Scale,
-                             doc::EntityOp::Mirror, doc::EntityOp::Stretch, doc::EntityOp::Array}) {
-      const doc::OpSupport s = doc::CheckOpSupport(k, op);
-      CHECK_FALSE(s.supported);
-      CHECK_FALSE(s.refusalReason.empty());
-    }
+  // A Position Marker moves, copies and erases only (REQ-359).
+  CHECK(doc::CheckOpSupport(EntityKind::PositionMarker, doc::EntityOp::Move).supported);
+  CHECK(doc::CheckOpSupport(EntityKind::PositionMarker, doc::EntityOp::Copy).supported);
+  CHECK(doc::CheckOpSupport(EntityKind::PositionMarker, doc::EntityOp::Erase).supported);
+  for (doc::EntityOp op : {doc::EntityOp::RotatePlan, doc::EntityOp::Rotate3d, doc::EntityOp::Scale,
+                           doc::EntityOp::Mirror, doc::EntityOp::Stretch, doc::EntityOp::Array}) {
+    const doc::OpSupport s = doc::CheckOpSupport(EntityKind::PositionMarker, op);
+    CHECK_FALSE(s.supported);
+    CHECK_FALSE(s.refusalReason.empty());
   }
 
-  // Solid, PipeRun, Spline, Point support 3D transforms and mirror, but refuse stretch with a reason.
-  for (EntityKind k : {EntityKind::Solid, EntityKind::PipeRun, EntityKind::Spline, EntityKind::Point}) {
-    CHECK(doc::CheckOpSupport(k, doc::EntityOp::Rotate3d).supported);
-    CHECK(doc::CheckOpSupport(k, doc::EntityOp::Mirror).supported);
+  // An annotation takes a tilted ROTATE as a kind (issue #1700): TEXT and MTEXT lie in their own
+  // plane, and a dimension is refused per entity (Document::SupportsAnnotationTransform).
+  CHECK(doc::CheckOpSupport(EntityKind::Annotation, doc::EntityOp::Rotate3d).supported);
+
+  // A multileader tips out of plan (issue #1700): its leaders are 3D and its label has a plane.
+  CHECK(doc::CheckOpSupport(EntityKind::Multileader, doc::EntityOp::Rotate3d).supported);
+
+  // A table stores its plane's normal and tips out of plan too (issue #1700).
+  CHECK(doc::CheckOpSupport(EntityKind::Table, doc::EntityOp::RotatePlan).supported);
+  CHECK(doc::CheckOpSupport(EntityKind::Table, doc::EntityOp::Rotate3d).supported);
+
+  // STRETCH moves part of an object; kinds that can only move whole say so.
+  for (EntityKind k : {EntityKind::Solid, EntityKind::PipeRun, EntityKind::Mesh}) {
     const doc::OpSupport stretch = doc::CheckOpSupport(k, doc::EntityOp::Stretch);
     CHECK_FALSE(stretch.supported);
     CHECK_FALSE(stretch.refusalReason.empty());
   }
-
-  // FilledRegion refuses Mirror with a reason.
-  const doc::OpSupport frMirror = doc::CheckOpSupport(EntityKind::FilledRegion, doc::EntityOp::Mirror);
-  CHECK_FALSE(frMirror.supported);
-  CHECK(frMirror.refusalReason.find("mirroring") != std::string_view::npos);
+  // AutoCAD stretches these (issue #1700 phase 4, tools/autocad-transform-oracle/).
+  for (EntityKind k : {EntityKind::Point, EntityKind::Spline, EntityKind::BlockRef, EntityKind::Multileader})
+    CHECK(doc::CheckOpSupport(k, doc::EntityOp::Stretch).supported);
 }
 
 TEST_CASE("EntityBounds3d expands points, ignores non-finite values, and merges boxes",

@@ -231,10 +231,10 @@ void EditorWindow::ShowPipeFittingPalette() {
     dialog = new QDialog(this, Qt::Tool);
     dialog->setObjectName("pipeFittingPalette");
     dialog->setWindowTitle("Pipe Fittings");
-    dialog->resize(340, 540);
+    dialog->resize(300, 440);
     auto* root = new QVBoxLayout(dialog);
-    root->setContentsMargins(10, 10, 10, 10);
-    root->setSpacing(8);
+    root->setContentsMargins(6, 6, 6, 6);
+    root->setSpacing(6);
 
     auto* header = new QHBoxLayout;
     auto* runLabel = new QLabel(dialog);

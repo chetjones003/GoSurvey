@@ -263,8 +263,8 @@ void EditorWindow::ShowRightClickCustomization() {
     auto* banner = new QLabel("<b style='font-size:15px'>Right-Click Customization</b><br>Choose what right-click does, and whether a quick click means ENTER.", dialog);
     banner->setObjectName("rightClickBanner");
     banner->setStyleSheet(palette().color(QPalette::Window).lightness() < 128
-        ? QtApplyAccent("background:#30373c; color:#ffffff; border-bottom:2px solid @strong@; padding:12px 16px; font-size:13px;", true)
-        : QtApplyAccent("background:#fbebd7; color:#30353b; border-bottom:2px solid @strong@; padding:12px 16px; font-size:13px;", false));
+        ? QtApplyAccent("background:#30373c; color:#ffffff; border-bottom:2px solid @strong@; padding:6px 10px; font-size:13px;", true)
+        : QtApplyAccent("background:#fbebd7; color:#30353b; border-bottom:2px solid @strong@; padding:6px 10px; font-size:13px;", false));
     layout->addWidget(banner);
   }
   // Everything is staged in the widgets; nothing reaches the preferences until Apply & Close.

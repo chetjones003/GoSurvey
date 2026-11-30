@@ -9,13 +9,16 @@
 #include "engine/StepEngine.hpp"
 #include "modify/CadModifySessions.hpp"
 #include "DrawingContent.hpp"  // ADR-0010: the fields undo frames and tabs share
+#include <GoSurvey/Document/AnnotationBounds.hpp>  // ADR-0011: annotation, multileader and marker boxes
+#include <GoSurvey/Document/EntityKindEdit.hpp>  // ADR-0011: per-kind erase and stretch
+#include <GoSurvey/Document/EntityKindHit.hpp>  // ADR-0011: per-kind hit distance
 #include <GoSurvey/Terrain/surfacequery.hpp>  // ISurfaceQuery, for MakeSurfaceQueryForCommands (REQ-497)
 #include "GoSurvey/Survey/AlignmentModel.hpp"  // REQ-480 / ADR-075: per-drawing alignment store
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"  // REQ-517: view frame groups that follow an alignment
 #include "GoSurvey/Survey/AlignmentSampleLines.hpp"  // REQ-519: sample lines and their sections
 #include "GoSurvey/Survey/AlignmentProfile.hpp"  // REQ-521: design vertical profiles along alignments
 #include "GoSurvey/Survey/AlignmentDesign.hpp"  // REQ-502: check sets
-#include "CadDimGeom.hpp"
+#include <GoSurvey/Document/CadDimGeom.hpp>
 #include "EntityId.hpp"
 // TextStyles::DefaultTextStyles, for AppCommandState's textStyles seed (issue #57). Pure and
 // dependency-free (string/vector/CadEntities.hpp), so this adds no cycle and no weight.
@@ -151,10 +154,10 @@ struct SelectedEntity {
     SectionPlane = 16,
     /// Position Marker (REQ-359 item 3, D-2026-09-29-e). Appended so existing type values stay
     /// stable. MOVE / COPY / ERASE act on marker + label together; ROTATE / SCALE / MIRROR /
-    /// STRETCH refuse it by name (\ref DropPositionMarkersFromSelection).
+    /// STRETCH refuse it by name (its declared capabilities, ADR-0011).
     PositionMarker = 17,
     /// Multileader callout (REQ-367 / issue #619). MOVE / COPY / ERASE act on path + label together;
-    /// ROTATE / SCALE / MIRROR / STRETCH refuse it by name (\ref DropMultileadersFromSelection).
+    /// ROTATE / SCALE / MIRROR transform it like AutoCAD does; STRETCH refuses it by name (ADR-0011).
     Multileader = 18,
     /// Spline (REQ-443 / issue #803): an editable 3D NURBS curve. Selects, erases, moves, copies,
     /// rotates, scales and mirrors; TRIM / EXTEND / OFFSET / FILLET / CHAMFER / JOIN / EXPLODE /
@@ -324,72 +327,24 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
 
 // CadArc and CadEllipse are defined in CadEntities.hpp (shared with PaperSpace.hpp, ADR-013).
 
-/// REQ-103 STRETCH. Recomputes \p arc's center/radius/startRad so it passes through
-/// (newStartX,newStartY) and (newEndX,newEndY) while preserving the arc's original signed sweep
-/// (included angle + rotational sense) — true AutoCAD-parity arc stretch. Degenerates to a pure
-/// translation when both new endpoints are offset from the originals by the same amount. Returns
-/// false (arc left unchanged, optional \p log gets a stated reason) if the new chord cannot
-/// support the preserved sweep without the radius collapsing toward zero. Not for full-circle-sweep
-/// arcs — callers route those through \ref StretchOneArc's center-only rule instead.
-///
-/// Inline and header-only (pure — only <cmath> and CadArc, both dependency-free, ADR-013) so this,
-/// the one genuinely new piece of geometry in TASK-098, is unit-testable (tests/StretchGeomTests.cpp)
-/// without linking CadCommands.cpp's whole command layer — the same reasoning `KindName` above and
-/// architecture's other pure-math extractions (EntityId.cpp, curveintersect.cpp) already follow.
-///
-/// Hand-derived: given original endpoints P_start = C + r(cos a, sin a), P_end = C + r(cos(a+s),
-/// sin(a+s)) (a=startRad, s=sweepRad), and new (possibly moved) endpoints P_start', P_end', with
-/// V' = P_end' - P_start', M' = midpoint(P_start', P_end'), Rot90CW(x,y) = (y,-x):
-///   C' = M' - (1/2)*cot(s/2)*Rot90CW(V')
-/// preserves s exactly (verified against a worked numeric example before being trusted — see
-/// spec/project.md D-2026-08-24-d and tests/StretchGeomTests.cpp's own pinned cases).
-inline bool RecomputeArcFromEndpoints(CadArc& arc, float newStartX, float newStartY, float newEndX,
-                                      float newEndY, std::vector<std::string>* log) {
-  const float s = arc.sweepRad;
-  const float halfS = 0.5f * s;
-  const float sinHalf = std::sin(halfS);
-  if (std::fabs(sinHalf) < 1e-6f) {
-    if (log)
-      log->push_back("STRETCH — arc endpoint stretch skipped (degenerate sweep); object unchanged.");
-    return false;
-  }
-  const float vx = newEndX - newStartX, vy = newEndY - newStartY;
-  const float chordLen = std::hypot(vx, vy);
-  if (chordLen < 1e-4f) {
-    if (log)
-      log->push_back("STRETCH — arc endpoints would coincide; object left unchanged.");
-    return false;
-  }
-  const float mx = 0.5f * (newStartX + newEndX);
-  const float my = 0.5f * (newStartY + newEndY);
-  const float rvx = vy, rvy = -vx;  // Rot90CW(V')
-  const float cotHalf = std::cos(halfS) / sinHalf;
-  const float cx = mx - 0.5f * cotHalf * rvx;
-  const float cy = my - 0.5f * cotHalf * rvy;
-  const float r = std::hypot(newStartX - cx, newStartY - cy);
-  if (r < 1e-4f) {
-    if (log)
-      log->push_back("STRETCH — arc stretch would collapse its radius; object left unchanged.");
-    return false;
-  }
-  arc.cx = cx;
-  arc.cy = cy;
-  arc.r = r;
-  arc.startRad = std::atan2(newStartY - cy, newStartX - cx);
-  // arc.sweepRad is unchanged by design — the included angle is preserved exactly.
-  return true;
-}
-/// REQ-103 STRETCH, one arc (model or paper — same \c CadArc struct either way). Tests both
-/// endpoints against [mnX,mxX]x[mnY,mxY] independently: 0/2 in-box -> no-op / whole-arc translate
-/// (falls out of \ref RecomputeArcFromEndpoints automatically); exactly 1 in-box -> true partial
-/// stretch. A full-circle-sweep arc is exempt (its two endpoints coincide) and instead moves as a
-/// whole only when its CENTER is in-box, matching the Circle rule. Shared by the model apply, the
-/// paper apply, and the live drag preview — three concrete callers.
-void StretchOneArc(CadArc& arc, float mnX, float mxX, float mnY, float mxY, float dx, float dy,
-                   std::vector<std::string>& log);
-/// REQ-103 STRETCH, model-space apply — see the definition's comment (CadCommands.cpp) for the
-/// full per-type rule. Declared here (not just in the .cpp) because the viewport-pick and typed-text
-/// dispatch sites that call it appear earlier in CadCommands.cpp than its own definition.
+// RecomputeArcFromEndpoints is Document's (EntityKindEdit.hpp, ADR-0011).
+using GoSurvey::Document::RecomputeArcFromEndpoints;
+/// The Document entity kind a selection entry names, or nullopt for kinds with no EntityKind
+/// (PDF underlays, alignments, the section plane). Defined in modify/CadSelectionTransform.cpp.
+std::optional<EntityKind> EntityKindForSelection(SelectedEntity::Type t);
+/// The selection type of an entity of \p kind (the inverse of \ref EntityKindForSelection).
+SelectedEntity::Type SelectionTypeForEntityKind(EntityKind kind);
+/// The width TEXT \p a is drawn at in model units, measured the way picking and extents measure it.
+double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a);
+/// The height \p a is drawn at in model units: its style, and the current annotation scale when it
+/// is annotative (what a mirrored TEXT is re-placed by, issue #1700).
+float CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a);
+/// A dimension whose size changed re-measures and re-places its text from its style.
+/// \p unitsPerPlottedInch is the space the dimension is drawn in: 0 (the default) for model space's
+/// drawing scale, 1 for a paper sheet, whose geometry is in plotted inches.
+void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch = 0.0);
+/// REQ-103 STRETCH, model-space apply: each selected entity's points inside the window move by
+/// (dx,dy,dz). See the definition (CadCurveEditCommands.cpp) for the per-kind rule.
 void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, float mnX, float mxX,
                              float mnY, float mxY, bool rectInUcsPlane, std::vector<std::string>& log);
 
@@ -543,15 +498,6 @@ inline bool CadRightClickHoldIsMenu(double heldMs, int thresholdMs) {
 }
 
 
-inline float CadAnnotationHeightWorld(const CadAnnotation& a, float modelUnitsPerPlottedInch) {
-  // Issue #1676: a dimension's model-unit text override is the same size at every scale.
-  if (std::isfinite(a.dimTextHeightModel) && a.dimTextHeightModel > 0.0 &&
-      (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear ||
-       a.kind == CadAnnotation::Kind::DimAngular))
-    return static_cast<float>(a.dimTextHeightModel);
-  return a.plottedHeightInches * std::max(modelUnitsPerPlottedInch, 1.e-6f);
-}
-
 /// Visible text footprint using the frontend's font measurement when available.
 /// \p measure false skips the renderer measurement and returns the cheap estimated quad, for rejecting
 /// far-away text before paying for a Qt layout (hover picks run this for every annotation).
@@ -582,9 +528,7 @@ void CadMtextGripPoints(const AppCommandState& st, const CadAnnotation& a, float
 /// rotated MTEXT keeps its rotation and attachment. \p displayFactor comes from CadMtextModelDisplayFactor.
 void CadMtextResizeFromGrip(CadAnnotation& a, float displayFactor, float fixedX, float fixedY, float cursorX,
                             float cursorY);
-/// Axis-aligned rough bounds for hit-testing / zoom (TEXT uses estimated glyph width).
-void CadAnnotationRoughBounds(const CadAnnotation& a, float modelUnitsPerPlottedInch, float* outMnX, float* outMnY,
-                              float* outMxX, float* outMxY);
+// CadAnnotationHeightWorld and CadAnnotationRoughBounds are Document's (AnnotationBounds.hpp).
 
 /// Top-most annotation under point; -1 if none. Uses pixel tolerance from viewport half-height.
 /// \param ray When non-null (an orbited view), each annotation is tested where the camera ray meets
@@ -594,20 +538,20 @@ int PickCadAnnotationAt(float wx, float wy, const AppCommandState& cmd, float or
                         float viewportHeightPx, const ray3d::Ray* ray = nullptr);
 int PickCadTableAt(float wx, float wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
                    float viewportHeightPx);
-void CadTableCollectTransformPreviews(const AppCommandState& cmd, float curX, float curY,
-                                      std::vector<CadTable>* out);
 void OpenTableCellEditor(AppCommandState& st, int tableIndex, int cellIndex);
 void CommitTableCellEditor(AppCommandState& st, std::vector<std::string>& log);
 void CancelTableCellEditor(AppCommandState& st);
 void MigrateLegacyAnnotationTables(AppCommandState& st);
 
-/// ROTATE live preview angle (rad) about \ref AppCommandState::rotateBase when cursor drives preview.
-bool CadRotatePreviewTheta(const AppCommandState& cmd, float curX, float curY, float* outThetaRad);
+/// ROTATE live preview angle (rad) about the base point: the angle a pick at the cursor would commit
+/// (RotateSession::onViewportPick), measured in the work plane.
+bool CadRotatePreviewTheta(const AppCommandState& cmd, float curX, float curY, double* outThetaRad);
 /// \c Kind::Scale, \c modifyPhase == NeedDestination — live scale from cursor (see \ref AppCommandState::scalePhase).
 bool CadScalePreviewFactor(const AppCommandState& cmd, float curX, float curY, float* outScale);
 
-/// MOVE/COPY destination drag or ROTATE angle preview — ghost annotations for the viewport overlay.
-/// New CAD entities: mirror this pattern — GL rubber (\p main.cpp) + \ref CadAnnotationCollectTransformPreviews / UI overlay (\p CadUi.cpp) + grips (\p CadUi.cpp).
+/// The annotations a pick at the cursor would leave under the active MOVE/COPY, PASTE, ARRAY, SCALE,
+/// MIRROR or ROTATE step: ghost text for the viewport overlay, from the same scratch copy the
+/// wireframe preview draws (\ref BuildCadTransformPreviewScratch, issue #1700).
 void CadAnnotationCollectTransformPreviews(const AppCommandState& cmd, float curX, float curY,
                                            std::vector<CadAnnotation>* out);
 
@@ -617,9 +561,9 @@ struct CadClipboard {
   double basePtX = 0.0; ///< Bounding-box center X used as paste anchor (local space).
   double basePtY = 0.0;
 
-  /// The copied entities, in the shape a drawing holds them (ADR-0010 / #1557 phase 2). Only the
-  /// entity fields are filled by a copy; the rest of \ref DrawingContent stays at its defaults and
-  /// is never read. A copy from paper space stores z = 0 in `userCirclesCxCyZR`, and a paste into
+  /// The copied entities and the definitions their block references depend on, in the shape a
+  /// drawing holds them (ADR-0010 / #1557 phase 2). A copy from paper space stores z = 0 in
+  /// `userCirclesCxCyZR`, and a paste into
   /// paper space drops z: the sheet is 2D (ADR-025 (g)), so Z collapses at that boundary.
   /// `userCircleNormals` (REQ-312) flattens to world +Z at the same boundary. A copy does not carry
   /// `userPolylineVertsNormal` (REQ-325) yet, so a pasted bulged segment on a tilted plane comes back flat.
@@ -638,7 +582,7 @@ struct CadClipboard {
   double      srcOriginX = 0.0, srcOriginY = 0.0;  ///< the source drawing's document origin: world = local + origin
 
   bool empty() const {
-    // Only the entity fields count: the non-entity fields of DrawingContent are never copied. Keep this
+    // Only the entity fields count. Keep this
     // list in step with the entity fields of DrawingContent, or a new kind will look empty.
     return content.userLinesFlat.empty() && content.userCirclesCxCyZR.empty() && content.userArcs.empty() &&
            content.userEllipses.empty() && (content.userPolylineOffsets.size() <= 1) && content.cadSplines.empty() &&
@@ -2025,20 +1969,30 @@ std::string ActiveCommandPromptHint(const AppCommandState& st);
 /// keeps exactly the behaviour it had.** It is deliberately a filter on VISIBILITY, not on entity
 /// kind: the viewport renderer currently draws only lines / polylines / circles / arcs / survey
 /// points, and encoding that gap here would freeze a renderer limitation into the extents math.
+///
+/// Keeps its own per-kind sampling rather than GoSurvey::Document::EntityBounds: the DXF writer's
+/// `$EXTMIN`/`$EXTMAX` sweep (DxfIo.cpp) copies it exactly so that export, import and export settle
+/// (REQ-204, issues #111 and #113). Change the two together or not at all.
 bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outMxX, double* outMnY, double* outMxY,
                          const Viewport* vpFilter = nullptr);
+/// The drawing state GoSurvey::Document::EntityBounds sizes annotations and Position Markers from:
+/// the drawing scale and the marker radius at the current annotation scale (ADR-0011).
+GoSurvey::Document::EntityBoundsContext CadEntityBoundsContext(const AppCommandState& st);
 /// Robust extents that drop far-outlier entities (DXFs often contain stray geometry at world (0,0) such as
 /// defpoints, block-insert origins, or leftover construction). On success, \p outSkipped is the number of
-/// entities discarded; 0 means the answer equals \ref ComputeWorldExtents.
+/// entities discarded. Below 16 entities the answer is \ref ComputeWorldExtents. From 16 on, each Document
+/// entity is boxed by GoSurvey::Document::EntityBounds (issue #1700 phase 4), which is exact where
+/// \ref ComputeWorldExtents samples (arcs, ellipses, polyline bulges, tilted circles), so with nothing
+/// skipped the two can still differ by that sampling.
 bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double* outMxX, double* outMnY,
                                double* outMxY, int* outSkipped, const Viewport* vpFilter = nullptr);
 // The camera side of zoom-extents is `zoomframing::FrameWorldRect` (ZoomFraming.hpp) — pure, shared
 // by every fit path, and tested there (REQ-122).
 
 /// The drawing's TRUE 3D extents, in storage coordinates, for framing an orbited view (GitHub issue
-/// #564 §1, D-2026-09-28-d): every store ZOOM EXTENTS already sweeps, each with its elevation range,
-/// plus filled regions, block references and pipe runs. Far outliers are dropped by the same
-/// plan-centre rule \ref ComputeRobustWorldExtents uses. False when there is nothing to frame.
+/// #564 §1, D-2026-09-28-d): the same per-entity boxes \ref ComputeRobustWorldExtents collects, each
+/// with its elevation range. Far outliers are dropped by the same plan-centre rule. False when there
+/// is nothing to frame.
 bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax,
                            int* outSkipped);
 

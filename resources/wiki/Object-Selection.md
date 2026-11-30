@@ -34,8 +34,10 @@ TRIM and OFFSET are different — they take individual picks as part of their ow
 than a window.
 
 A left-to-right window selects fully enclosed objects. A right-to-left crossing box also selects
-objects it touches. Rotated text is tested against its rotated footprint, and objects on off or
-frozen layers are excluded.
+objects it touches. Curves are tested by the line they draw: a window must enclose a polyline's
+curved segments as well as its corners, and a circle standing on edge is selected by the line it
+shows as in plan. Rotated text is tested against its rotated footprint, and objects on off or
+frozen layers, or hidden by isolation, are excluded.
 
 ---
 

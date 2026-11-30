@@ -52,6 +52,13 @@ objects. Undo and redo work as usual.
 
 ### Editing paper-space geometry
 
+`MOVE`, `COPY`, `ROTATE`, `SCALE`, `MIRROR` and `STRETCH` treat sheet objects exactly as they treat
+the same objects in model space: a multileader rotates, scales and mirrors, mirrored text stays
+readable, a scaled dimension re-measures, and `STRETCH` moves an insert, multileader, spline or
+table by the same rules (see [[Commands/stretch]]). `MIRROR` on a sheet always keeps the source.
+Picking and box selection follow each object's drawn shape too: an arc is picked on its sweep, and a
+window must enclose a polyline's curved segments.
+
 `ARRAY` can duplicate selected objects on the active layout with rectangular or polar spacing. One
 undo restores the sheet before the array. `OVERKILL` cleans supported duplicate and degenerate
 geometry on the active layout. Neither command changes model geometry or other layouts.
@@ -134,7 +141,8 @@ content (viewport frames, lines, circles, polylines and text anchors). Lineweigh
 
 ## Viewports
 
-A viewport is a rectangular window on the sheet showing model space at a fixed scale.
+A viewport is a rectangular window on the sheet showing model space at a fixed scale. Its text,
+dimensions, multileaders and tables show on the sheet as they plot.
 
 ### Creating one
 

@@ -18,6 +18,7 @@
 #include <GoSurvey/Document/AppearanceComponent.hpp>
 #include <GoSurvey/Survey/AlignmentStyleData.hpp>
 #include "GoSurvey/PointCloud/OctreeIndex.hpp"
+#include "GoSurvey/PointCloud/Placement.hpp"
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Math/ucs.hpp>
 
@@ -401,6 +402,12 @@ struct CadAnnotation {
   float plottedHeightInches = 0.125f;
   /// CCW from +X (math \c atan2); UI shows clockwise-from-north via \c BearingCwNorthDegFromMathAngleRad.
   float rotationRad = 0.f;
+  /// TEXT, MTEXT and dimensions (issue #1700): the normal of the plane it lies in, AutoCAD's group 210.
+  /// +Z for text in plan, which is every text before tilting existed. A tilted text keeps its
+  /// insertion, its MTEXT box and \ref rotationRad in that plane's own coordinates (the Arbitrary
+  /// Axis frame, \c ucs::FromNormal, as AutoCAD keeps TEXT groups 10 and 50), and \ref insZ is its
+  /// elevation along the normal. \ref CadAnnotationPlaneToLocal maps a plane point into the drawing.
+  float nx = 0.f, ny = 0.f, nz = 1.f;
   std::string text;
   float boxMinX = 0.f, boxMinY = 0.f, boxMaxX = 0.f, boxMaxY = 0.f;
   /// MTEXT attachment point (DXF group 71): 1=top-left … 5=middle-center … 9=bottom-right.
@@ -439,10 +446,12 @@ struct CadAnnotation {
   /// \c Kind::DimAngular — vertex (center) of the measured angle.
   double dimAngVertexX = 0.0;
   double dimAngVertexY = 0.0;
-  /// Signed distance from chord midpoint to dimension line: aligned uses N=(-T.y,T.x) with T=normalize(e2-e1); linear uses N=(0,1) for horizontal span or N=(1,0) for vertical span; angular uses arc radius (world units).
+  /// Signed distance from chord midpoint to dimension line: aligned uses N=(-T.y,T.x) with T=normalize(e2-e1); linear uses N=(-sin r, cos r) for its rotation r; angular uses arc radius (world units).
   double dimSignedOffset = 0.0;
-  /// \c Kind::DimLinear only — if true, measures |Y2−Y1| with a vertical dimension line; if false, |X2−X1| with horizontal dim line.
-  bool dimLinearVertical = false;
+  /// \c Kind::DimLinear only — the angle of the dimension line, AutoCAD's DIMENSION group 50 (issue
+  /// #1700): 0 is horizontal, pi/2 vertical, anything else a rotated linear dimension. It measures the
+  /// extension points' span projected onto that direction.
+  double dimLinearRotationRad = 0.0;
   /// Issue #1676: one-off sizes for this dimension, in MODEL units — the same size in the drawing at
   /// every annotation scale. 0 = follow the style (scaled by the annotation scale / Overall scale).
   double dimTextHeightModel = 0.0;
@@ -511,7 +520,8 @@ inline int CadMultileaderBranchCount(const CadMultileader& ml) {
 }
 
 /// Filled arrowhead at the tip of a leader path (first two XYZ triplets). Invalid when the path is
-/// too short, the size is not positive, or the first segment has no XY length.
+/// too short, the size is not positive, or the first segment has no XY length (no length in its
+/// plane, for a multileader tipped out of plan).
 struct CadLeaderArrowHead {
   bool valid = false;
   float tipX = 0.f;
@@ -537,6 +547,29 @@ struct CadLeaderArrowHead {
   const float z0 = pathXyz[2];
   const float dx = pathXyz[3] - x0;
   const float dy = pathXyz[4] - y0;
+  if (!(ml.label.nx == 0.f && ml.label.ny == 0.f && ml.label.nz == 1.f)) {
+    // A multileader tipped out of plan (issue #1700): the arrowhead lies in its plane, the label's.
+    const ray3d::Vec3 d{dx, dy, static_cast<double>(pathXyz[5]) - z0};
+    const ray3d::Vec3 n{ml.label.nx, ml.label.ny, ml.label.nz};
+    const ray3d::Vec3 side = ray3d::Cross(n, d);
+    if (!(ray3d::Length(d) > 1e-8) || !(ray3d::Length(side) > 1e-5 * ray3d::Length(d)))
+      return a;  // no length, or it runs along the normal
+    const ray3d::Vec3 along = ray3d::Scale(ray3d::Normalize(d), size);
+    const ray3d::Vec3 half = ray3d::Scale(ray3d::Normalize(side), size * 0.35);
+    const ray3d::Vec3 base = ray3d::Add({x0, y0, z0}, along);
+    const ray3d::Vec3 b1 = ray3d::Add(base, half), b2 = ray3d::Sub(base, half);
+    a.valid = true;
+    a.tipX = x0;
+    a.tipY = y0;
+    a.tipZ = z0;
+    a.b1x = static_cast<float>(b1.x);
+    a.b1y = static_cast<float>(b1.y);
+    a.b1z = static_cast<float>(b1.z);
+    a.b2x = static_cast<float>(b2.x);
+    a.b2y = static_cast<float>(b2.y);
+    a.b2z = static_cast<float>(b2.z);
+    return a;
+  }
   const float len = std::hypot(dx, dy);
   if (!(len > 1e-8f))
     return a;
@@ -620,6 +653,110 @@ inline constexpr float kCadTextAdvanceFactor = 0.55f;
   return kCadTextAdvanceFactor * h * std::max(1.f, static_cast<float>(CadTextGlyphCount(text)));
 }
 
+/// True for a TEXT, MTEXT or dimension lying out of plan (issue #1700): its coordinates (insertion,
+/// box, extension points, an angular dimension's vertex) are its plane's own.
+[[nodiscard]] inline bool CadAnnotationTilted(const CadAnnotation& a) {
+  return (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ||
+          a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
+          a.kind == CadAnnotation::Kind::DimAngular) &&
+         !(a.nx == 0.f && a.ny == 0.f && a.nz == 1.f);
+}
+
+/// The axes of \p a's plane (the Arbitrary Axis frame of its normal; world axes in plan), through the
+/// origin: a plane point (x, y) is at  x X + y Y + insZ Z  in the drawing.
+[[nodiscard]] inline ucs::Ucs CadAnnotationPlaneAxes(const CadAnnotation& a) {
+  ucs::Ucs u;
+  if (CadAnnotationTilted(a) &&
+      ucs::FromNormal({0.0, 0.0, 0.0}, {static_cast<double>(a.nx), static_cast<double>(a.ny), static_cast<double>(a.nz)}, &u))
+    return u;
+  return ucs::Ucs{};
+}
+
+/// A point (x, y) of \p a's plane in the drawing's local coordinates (exactly (x, y, insZ) in plan).
+[[nodiscard]] inline ray3d::Vec3 CadAnnotationPlaneToLocal(const CadAnnotation& a, double x, double y) {
+  if (!CadAnnotationTilted(a))
+    return {x, y, static_cast<double>(a.insZ)};
+  return ucs::UcsToWorld(CadAnnotationPlaneAxes(a), {x, y, static_cast<double>(a.insZ)});
+}
+
+/// A drawing point in \p a's plane coordinates; \p offset receives its height off the plane.
+[[nodiscard]] inline ucs::Point2D CadAnnotationLocalToPlane(const CadAnnotation& a, const ray3d::Vec3& p,
+                                                            double* offset = nullptr) {
+  if (!CadAnnotationTilted(a)) {
+    if (offset)
+      *offset = p.z - static_cast<double>(a.insZ);
+    return {p.x, p.y};
+  }
+  const ray3d::Vec3 q = ucs::WorldToUcs(CadAnnotationPlaneAxes(a), p);
+  if (offset)
+    *offset = q.z - static_cast<double>(a.insZ);
+  return {q.x, q.y};
+}
+
+/// Where a sight ray meets \p a's plane, in plane coordinates. False when the plane is seen edge-on.
+[[nodiscard]] inline bool CadAnnotationRayInPlane(const CadAnnotation& a, const ray3d::Ray& ray, double* px, double* py) {
+  const ucs::Ucs u = CadAnnotationPlaneAxes(a);
+  const double length = ray3d::Length(ray.dir);
+  const double facing = ray3d::Dot(ray.dir, u.zAxis);
+  if (!(length > 1e-12) || std::fabs(facing) < 1e-3 * length)
+    return false;
+  const double t = (static_cast<double>(a.insZ) - ray3d::Dot(ray.origin, u.zAxis)) / facing;
+  const ucs::Point2D q = CadAnnotationLocalToPlane(a, ray3d::Add(ray.origin, ray3d::Scale(ray.dir, t)));
+  if (!std::isfinite(q.x) || !std::isfinite(q.y))
+    return false;
+  *px = q.x;
+  *py = q.y;
+  return true;
+}
+
+/// A drawing move (\p dx, \p dy, \p dz) in \p a's plane coordinates: the change to its insertion and
+/// box (x, y) and elevation (z). The move itself in plan.
+inline void CadAnnotationPlaneDelta(const CadAnnotation& a, float dx, float dy, float dz, float* px, float* py,
+                                    float* pz) {
+  if (!CadAnnotationTilted(a)) {
+    *px = dx;
+    *py = dy;
+    *pz = dz;
+    return;
+  }
+  const ucs::Ucs u = CadAnnotationPlaneAxes(a);
+  const ray3d::Vec3 d{dx, dy, dz};
+  *px = static_cast<float>(ray3d::Dot(d, u.xAxis));
+  *py = static_cast<float>(ray3d::Dot(d, u.yAxis));
+  *pz = static_cast<float>(ray3d::Dot(d, u.zAxis));
+}
+
+/// Moves \p a by (\p px, \p py) in its plane's coordinates and \p pz along its normal (a plan move
+/// read through \ref CadAnnotationPlaneDelta): its insertion, its box and a dimension's points.
+inline void CadAnnotationShiftInPlane(CadAnnotation& a, double px, double py, double pz) {
+  const auto add = [](auto* v, double d) { *v = static_cast<std::remove_reference_t<decltype(*v)>>(static_cast<double>(*v) + d); };
+  add(&a.insX, px);
+  add(&a.insY, py);
+  add(&a.insZ, pz);
+  add(&a.boxMinX, px);
+  add(&a.boxMaxX, px);
+  add(&a.boxMinY, py);
+  add(&a.boxMaxY, py);
+  if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear ||
+      a.kind == CadAnnotation::Kind::DimAngular) {
+    add(&a.dimExt1X, px);
+    add(&a.dimExt1Y, py);
+    add(&a.dimExt2X, px);
+    add(&a.dimExt2Y, py);
+    if (a.kind == CadAnnotation::Kind::DimAngular) {
+      add(&a.dimAngVertexX, px);
+      add(&a.dimAngVertexY, py);
+    }
+  }
+}
+
+/// The four corners of a text quad (plane coordinates, as \ref CadTextAnnotationQuad gives them) in
+/// the drawing, and their plan box. In plan the corners are the quad at insZ.
+inline void CadAnnotationQuadToLocal(const CadAnnotation& a, const float* xs, const float* ys, ray3d::Vec3* out) {
+  for (int i = 0; i < 4; ++i)
+    out[i] = CadAnnotationPlaneToLocal(a, xs[i], ys[i]);
+}
+
 /// The rectangle a TEXT-like annotation occupies, in whatever units \p heightUnits is expressed in —
 /// world units in model space, paper inches on a sheet. Outputs are a normalized AABB.
 ///
@@ -647,6 +784,25 @@ inline void CadTextAnnotationQuad(const CadAnnotation& a, float heightUnits, flo
     xs[i] = x + lx[i] * c - ly[i] * s;
     ys[i] = y + lx[i] * s + ly[i] * c;
   }
+}
+
+/// The four corners of an MTEXT frame where it stands (issue #1700): its stored box turned by its
+/// angle, in its own plane when tilted, in the drawing's local coordinates.
+inline void CadAnnotationFrameCornersLocal(const CadAnnotation& a, ray3d::Vec3* out) {
+  float xs[4], ys[4];
+  CadTextAnnotationQuad(a, 0.f, xs, ys);
+  CadAnnotationQuadToLocal(a, xs, ys, out);
+}
+
+/// A model or block TEXT keeps AutoCAD's insertion, its baseline (DWG/DXF group 10). A sheet TEXT
+/// keeps its top-left (see \ref CadTextAnnotationQuad), one height \p h up its own Y axis from the
+/// baseline. \p toTop true moves a sheet TEXT read as a baseline to its top-left; false moves back.
+inline void CadPaperTextBaselineShift(CadAnnotation& a, float h, bool toTop) {
+  if (a.kind != CadAnnotation::Kind::Text)
+    return;
+  const float d = toTop ? h : -h;
+  a.insX -= d * std::sin(a.rotationRad);
+  a.insY += d * std::cos(a.rotationRad);
 }
 
 /// MTEXT frame (issue #1667). An MTEXT is its insertion point — the attachment point named by
@@ -694,6 +850,171 @@ inline void CadMtextPlaceFrame(CadAnnotation& a, float w, float h) {
   a.boxMaxX = left + w;
   a.boxMaxY = top;
   a.boxMinY = top - h;
+}
+
+/// Lays a tilted TEXT or MTEXT flat where it shows from above (issue #1700): its insertion becomes the
+/// plan position of where it stands, its angle the plan direction its baseline shows, and its normal
+/// +Z. Used where a text lands somewhere flat, a sheet. A text in plan is left as it is.
+inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
+  if (!CadAnnotationTilted(a))
+    return;
+  if (a.kind == CadAnnotation::Kind::DimAngular) {
+    // An angular dimension lands where its vertex and ray points show from above; its arc radius is
+    // re-measured to where the arc's point on its bisector shows, and it keeps its true angle.
+    const auto plan = [&](double x, double y) { return CadAnnotationPlaneToLocal(a, x, y); };
+    // The bisector of its rays, as CadDimAngularComputeFrame takes it: perpendicular to the first ray
+    // when they are opposite (a straight angle).
+    const double u1x = a.dimExt1X - a.dimAngVertexX, u1y = a.dimExt1Y - a.dimAngVertexY;
+    const double u2x = a.dimExt2X - a.dimAngVertexX, u2y = a.dimExt2Y - a.dimAngVertexY;
+    const double l1 = std::hypot(u1x, u1y), l2 = std::hypot(u2x, u2y);
+    double bx = (l1 > 1e-12 ? u1x / l1 : 1.0) + (l2 > 1e-12 ? u2x / l2 : 0.0);
+    double by = (l1 > 1e-12 ? u1y / l1 : 0.0) + (l2 > 1e-12 ? u2y / l2 : 0.0);
+    if (std::hypot(bx, by) < 1e-9) {
+      bx = l1 > 1e-12 ? -u1y / l1 : 0.0;
+      by = l1 > 1e-12 ? u1x / l1 : 1.0;
+    }
+    const double bl = std::hypot(bx, by);
+    bx /= bl;
+    by /= bl;
+    const ray3d::Vec3 v = plan(a.dimAngVertexX, a.dimAngVertexY);
+    ray3d::Vec3 e1 = plan(a.dimExt1X, a.dimExt1Y), e2 = plan(a.dimExt2X, a.dimExt2Y);
+    ray3d::Vec3 arc = plan(a.dimAngVertexX + a.dimSignedOffset * bx, a.dimAngVertexY + a.dimSignedOffset * by);
+    ray3d::Vec3 label = plan(a.insX, a.insY);
+    // Seen edge-on (a ray shrinks to its vertex or the rays line up in plan), the projection would
+    // leave no angle to draw: it lies flat in its true shape instead, its vertex where it shows.
+    const double p1x = e1.x - v.x, p1y = e1.y - v.y, p2x = e2.x - v.x, p2y = e2.y - v.y;
+    const double pl1 = std::hypot(p1x, p1y), pl2 = std::hypot(p2x, p2y);
+    // A straight angle's rays are collinear already: only collapsed when its rays shrink or meet.
+    const bool straight = std::fabs(u1x * u2y - u1y * u2x) < 1e-6 * l1 * l2 && u1x * u2x + u1y * u2y < 0.0;
+    const bool collinear = std::fabs(p1x * p2y - p1y * p2x) < 1e-6 * pl1 * pl2;
+    const bool degenerate = pl1 < 1e-6 * std::max(l1, 1e-12) || pl2 < 1e-6 * std::max(l2, 1e-12) ||
+                            (collinear && (!straight || p1x * p2x + p1y * p2y > 0.0));
+    if (degenerate) {
+      const double sx = v.x - a.dimAngVertexX, sy = v.y - a.dimAngVertexY;
+      e1 = {a.dimExt1X + sx, a.dimExt1Y + sy, v.z};
+      e2 = {a.dimExt2X + sx, a.dimExt2Y + sy, v.z};
+      arc = {a.dimAngVertexX + a.dimSignedOffset * bx + sx, a.dimAngVertexY + a.dimSignedOffset * by + sy, v.z};
+      label = {a.insX + sx, a.insY + sy, v.z};
+    }
+    if (a.dimensionTextOverride.empty())
+      a.dimensionTextOverride = a.text;  // its true angle, not the one it shows in plan
+    a.nx = 0.f;
+    a.ny = 0.f;
+    a.nz = 1.f;
+    a.dimAngVertexX = v.x;
+    a.dimAngVertexY = v.y;
+    a.dimExt1X = e1.x;
+    a.dimExt1Y = e1.y;
+    a.dimExt2X = e2.x;
+    a.dimExt2Y = e2.y;
+    a.insX = static_cast<float>(label.x);
+    a.insY = static_cast<float>(label.y);
+    a.insZ = static_cast<float>(v.z);
+    const double r = std::hypot(arc.x - v.x, arc.y - v.y);
+    if (r > 1e-9)
+      a.dimSignedOffset = r;
+    a.rotationRad = 0.f;  // angular text is horizontal (REQ-477)
+    return;
+  }
+  if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
+    // A dimension lands where its points show from above: its extension points and label move to
+    // their plan positions, a linear one turns to the plan direction its dimension line shows, and
+    // the offset is re-measured to where its dimension line shows.
+    const auto plan = [&](double x, double y) { return CadAnnotationPlaneToLocal(a, x, y); };
+    const ray3d::Vec3 e1 = plan(a.dimExt1X, a.dimExt1Y), e2 = plan(a.dimExt2X, a.dimExt2Y);
+    const ray3d::Vec3 label = plan(a.insX, a.insY);
+    const double tr = static_cast<double>(a.rotationRad);
+    const ray3d::Vec3 labelAlong = plan(a.insX + std::cos(tr), a.insY + std::sin(tr));
+    double ux = std::cos(a.dimLinearRotationRad), uy = std::sin(a.dimLinearRotationRad);
+    if (a.kind == CadAnnotation::Kind::DimAligned) {
+      const double tx = a.dimExt2X - a.dimExt1X, ty = a.dimExt2Y - a.dimExt1Y, tl = std::hypot(tx, ty);
+      ux = tl > 1e-12 ? tx / tl : 1.0;
+      uy = tl > 1e-12 ? ty / tl : 0.0;
+    }
+    const double mx = 0.5 * (a.dimExt1X + a.dimExt2X), my = 0.5 * (a.dimExt1Y + a.dimExt2Y);
+    const ray3d::Vec3 line0 = plan(mx - uy * a.dimSignedOffset, my + ux * a.dimSignedOffset);
+    const ray3d::Vec3 line1 = plan(mx - uy * a.dimSignedOffset + ux, my + ux * a.dimSignedOffset + uy);
+    a.nx = 0.f;
+    a.ny = 0.f;
+    a.nz = 1.f;
+    a.dimExt1X = e1.x;
+    a.dimExt1Y = e1.y;
+    a.dimExt2X = e2.x;
+    a.dimExt2Y = e2.y;
+    a.insX = static_cast<float>(label.x);
+    a.insY = static_cast<float>(label.y);
+    a.insZ = static_cast<float>(label.z);
+    // The label reads along the direction it shows from above.
+    if (std::hypot(labelAlong.x - label.x, labelAlong.y - label.y) > 1e-9)
+      a.rotationRad = static_cast<float>(std::atan2(labelAlong.y - label.y, labelAlong.x - label.x));
+    // The measured value stays the dimension's true length, not the shorter span it shows in plan.
+    if (a.dimensionTextOverride.empty())
+      a.dimensionTextOverride = a.text;
+    double px = line1.x - line0.x, py = line1.y - line0.y;
+    if (std::hypot(px, py) <= 1e-9) {  // its dimension line stands vertical: measure along its points
+      px = e2.x - e1.x;
+      py = e2.y - e1.y;
+    }
+    const double pl = std::hypot(px, py);
+    if (a.kind == CadAnnotation::Kind::DimLinear && pl > 1e-9) {
+      // Normalized to [0, 2 pi) and exact at the cardinal angles, as everywhere else.
+      const double twoPi = 6.283185307179586476925286766559;
+      double r = std::fmod(std::atan2(py, px), twoPi);
+      if (r < 0.0)
+        r += twoPi;
+      for (int k = 0; k <= 4; ++k)
+        if (std::fabs(r - k * 0.25 * twoPi) < 1e-9)
+          r = k == 4 ? 0.0 : k * 0.25 * twoPi;
+      a.dimLinearRotationRad = r;
+    }
+    if (a.kind == CadAnnotation::Kind::DimAligned) {
+      const double tx = e2.x - e1.x, ty = e2.y - e1.y, tl = std::hypot(tx, ty);
+      px = tl > 1e-12 ? tx : px;
+      py = tl > 1e-12 ? ty : py;
+    }
+    const double nl = std::hypot(px, py);
+    if (nl > 1e-12) {
+      const double nxp = -py / nl, nyp = px / nl;
+      a.dimSignedOffset = (line0.x - 0.5 * (e1.x + e2.x)) * nxp + (line0.y - 0.5 * (e1.y + e2.y)) * nyp;
+    }
+    return;
+  }
+  const bool mtext = a.kind == CadAnnotation::Kind::Mtext;
+  if (mtext)
+    CadMtextSyncInsertion(a);
+  const float w = mtext ? CadMtextFrameWidth(a) : 0.f;
+  const float h = mtext ? CadMtextFrameHeight(a) : 0.f;
+  const double r = static_cast<double>(a.rotationRad);
+  const ray3d::Vec3 p = CadAnnotationPlaneToLocal(a, a.insX, a.insY);
+  const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, a.insX + std::cos(r), a.insY + std::sin(r));
+  const double dx = q.x - p.x, dy = q.y - p.y;
+  a.nx = 0.f;
+  a.ny = 0.f;
+  a.nz = 1.f;
+  a.insX = static_cast<float>(p.x);
+  a.insY = static_cast<float>(p.y);
+  a.insZ = static_cast<float>(p.z);
+  a.rotationRad = std::hypot(dx, dy) > 1e-9 ? static_cast<float>(std::atan2(dy, dx)) : 0.f;
+  if (mtext)
+    CadMtextPlaceFrame(a, w, h);
+}
+
+/// Lays a TEXT or MTEXT flat as it shows from above, for a plot or a sheet (issue #1732). True when it is seen
+/// from behind, as in a mirrored block: its glyphs and lines then run up its own plan Y axis instead of down
+/// it, and an MTEXT's frame starts where its top-left corner shows.
+[[nodiscard]] inline bool CadAnnotationFlattenShown(CadAnnotation& a) {
+  const bool mtext = a.kind == CadAnnotation::Kind::Mtext;
+  const bool behind = CadAnnotationTilted(a) && a.nz < 0.f && (mtext || a.kind == CadAnnotation::Kind::Text);
+  const float w = CadMtextFrameWidth(a), h = CadMtextFrameHeight(a);
+  const ray3d::Vec3 corner = CadAnnotationPlaneToLocal(a, std::min(a.boxMinX, a.boxMaxX), std::max(a.boxMinY, a.boxMaxY));
+  CadAnnotationFlattenToPlan(a);
+  if (behind && mtext) {
+    a.boxMinX = static_cast<float>(corner.x);
+    a.boxMaxX = a.boxMinX + w;
+    a.boxMaxY = static_cast<float>(corner.y);
+    a.boxMinY = a.boxMaxY - h;
+  }
+  return behind;
 }
 
 /// Applies a similarity transform to an MTEXT: \p mapPoint moves its insertion point, the frame turns by
@@ -745,6 +1066,14 @@ inline void CadTextAnnotationBounds(const CadAnnotation& a, float heightUnits, f
                                     float* mxX, float* mxY, bool textBaseline = true) {
   float xs[4], ys[4];
   CadTextAnnotationQuad(a, heightUnits, xs, ys, -1.f, -1.f, textBaseline);
+  if (CadAnnotationTilted(a)) {  // the plan box of the quad where it stands (issue #1700)
+    ray3d::Vec3 q[4];
+    CadAnnotationQuadToLocal(a, xs, ys, q);
+    for (int i = 0; i < 4; ++i) {
+      xs[i] = static_cast<float>(q[i].x);
+      ys[i] = static_cast<float>(q[i].y);
+    }
+  }
   *mnX = *mxX = xs[0]; *mnY = *mxY = ys[0];
   for (int i = 1; i < 4; ++i) {
     *mnX = std::min(*mnX, xs[i]); *mxX = std::max(*mxX, xs[i]);
@@ -930,18 +1259,6 @@ inline void RotateNormalAboutZ(float rad, float* nx, float* ny) {
   const float dy = *ny;
   *nx = c * dx - s * dy;
   *ny = s * dx + c * dy;
-}
-
-inline void ReflectNormalAcrossLine(float x0, float y0, float x1, float y1, float* nx, float* ny) {
-  if (!nx || !ny)
-    return;
-  const float phi = std::atan2(y1 - y0, x1 - x0);
-  const float c = std::cos(2.f * phi);
-  const float s = std::sin(2.f * phi);
-  const float dx = *nx;
-  const float dy = *ny;
-  *nx = c * dx + s * dy;
-  *ny = s * dx - c * dy;
 }
 
 /// The plane a curve carrying a normal lies in (REQ-311 / REQ-312): `ucs::FromNormal` at its centre.
@@ -1251,7 +1568,7 @@ struct CadMesh {
 /// cloud's full extent and point count come from the octree/`.gscloud` cache
 /// (`src/util/pointcloudoctree.hpp`), not from this struct holding every point in memory.
 struct CadPointCloud {
-  /// A bounded **preview** sample — architecture §11.8 interleaved x,y,z, local storage +
+  /// A bounded **preview** sample, already placed (\ref placement) — architecture §11.8 interleaved x,y,z, local storage +
   /// `worldDocumentOrigin` (REQ-101) — used for extents, selection depth, `internal document payload` persistence, and
   /// the DXF/DWG exclusion count. **Not** the whole cloud: ADR-060's out-of-core cache
   /// (`cloudCachePath`/`octree` below) is what the LOD renderer actually pages full-density point
@@ -1278,6 +1595,10 @@ struct CadPointCloud {
   /// Total point count in the source scan (from the cache header) — may exceed
   /// `pointsXyz.size() / 3`, which is only the preview sample's count.
   std::int64_t totalPointCount = 0;
+  /// Where the cache's coordinates sit in the drawing (issue #1700; AutoCAD POINTCLOUDEX groups 12
+  /// and 210/211/212). MOVE, ROTATE, ROTATE3D and SCALE change this and \ref pointsXyz, never the
+  /// cache: every reader of the cache maps its points through it. Identity for a new cloud.
+  pointcloud::Placement placement;
 
   [[nodiscard]] int pointCount() const { return static_cast<int>(pointsXyz.size() / 3); }
   [[nodiscard]] bool hasColor() const { return !colorsRgb.empty(); }
@@ -1660,6 +1981,12 @@ struct CadFilledRegion {
   std::string patternName;
   float patternAngleDeg = 0.f;   ///< Extra rotation added to the pattern's base direction(s).
   float patternScale = 1.f;      ///< Multiplies the line spacing (larger = sparser).
+  /// The hatch's plane normal, AutoCAD HATCH group 210 (issue #1700). +Z for every flat hatch, which
+  /// is every hatch drawn in plan. A tilted hatch lays its pattern out in its own OCS (the Arbitrary
+  /// Axis Algorithm frame), where \ref patternAngleDeg is measured, as AutoCAD does.
+  float nx = 0.f;
+  float ny = 0.f;
+  float nz = 1.f;
   /// When true, pattern spacing follows viewport scale (issue #622).
   bool annotative = false;
   /// When non-empty, draw only at these SCALE dictionary names; empty = every scale (issue #622).
@@ -1684,7 +2011,8 @@ static_assert(std::is_same_v<decltype(CadFilledRegion::vertsXyz)::value_type, do
 /// outside every undo snapshot, like the solid display cache. \ref RefreshHatchDisplayGeometry keeps it
 /// current; the renderer draws it as depth-tested lines.
 struct CadHatchDisplayGeometry {
-  /// Parallel to the drawing's filled regions: x0,y0,x1,y1 per segment in local coordinates, in double
+  /// Parallel to the drawing's filled regions: x0,y0,z0,x1,y1,z1 per segment in local coordinates, in
+  /// the hatch's own plane (issue #1700), in double
   /// until the GPU narrowing point (ADR-054). Empty for SOLID fills and unknown patterns.
   std::vector<std::vector<double>> segments;
   /// Per region, a fingerprint of everything its segments came from (boundary, pattern, scale, angle,

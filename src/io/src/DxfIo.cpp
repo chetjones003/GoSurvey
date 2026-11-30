@@ -1,4 +1,5 @@
 #include "DxfIo.hpp"
+#include "AcadMtextCodes.hpp"
 
 #include "LibreDwgCad.hpp"
 
@@ -698,97 +699,6 @@ std::string DxfPercentCodesToPlain(const std::string& in) {
   return out;
 }
 
-// Convert AutoCAD MTEXT formatting to the GoSurvey rich wire ([[b]]/[[i]]/[[u]]/[[font:…]]), preserving
-// styling instead of discarding it. Handles \P (newline), \L/\l (underline on/off), \f…|bX|iX; (font +
-// bold/italic), { } scoping, and the %%u/%%d/%%p/%%c codes. Other codes are dropped.
-std::string DxfMtextToRichWire(const std::string& in) {
-  struct State { std::string font; bool b = false, i = false, u = false; };
-  State cur;
-  std::vector<State> scope;
-  std::string out;
-  bool haveOpen = false;
-  State open;
-  auto closeTags = [&]() {
-    if (!haveOpen) return;
-    if (open.u) out += "[[/u]]";
-    if (open.i) out += "[[/i]]";
-    if (open.b) out += "[[/b]]";
-    if (!open.font.empty()) out += "[[/font]]";
-    haveOpen = false;
-  };
-  auto openTags = [&]() {
-    if (haveOpen) return;
-    if (!cur.font.empty()) out += "[[font:" + cur.font + "]]";
-    if (cur.b) out += "[[b]]";
-    if (cur.i) out += "[[i]]";
-    if (cur.u) out += "[[u]]";
-    open = cur;
-    haveOpen = true;
-  };
-  auto sync = [&]() {
-    if (haveOpen && (open.font != cur.font || open.b != cur.b || open.i != cur.i || open.u != cur.u))
-      closeTags();
-    openTags();
-  };
-  auto emit = [&](char ch) { sync(); out.push_back(ch); };
-
-  for (size_t i = 0; i < in.size();) {
-    const char c = in[i];
-    if (c == '\\' && i + 1 < in.size()) {
-      const char n = in[i + 1];
-      switch (n) {
-        case 'P': case 'n': emit('\n'); i += 2; continue;
-        case '~': emit(' ');  i += 2; continue;
-        case '\\': emit('\\'); i += 2; continue;
-        case '{': emit('{'); i += 2; continue;
-        case '}': emit('}'); i += 2; continue;
-        case 'L': cur.u = true;  i += 2; continue;
-        case 'l': cur.u = false; i += 2; continue;
-        case 'f': case 'F': {
-          // \f FontName | b0/1 | i0/1 | c.. | p.. ;  — set current font + bold/italic.
-          size_t k = i + 2;
-          std::string name;
-          while (k < in.size() && in[k] != '|' && in[k] != ';') name.push_back(in[k++]);
-          while (k < in.size() && in[k] != ';') {
-            if (in[k] == '|' && k + 1 < in.size()) {
-              const char f = in[k + 1];
-              if (f == 'b') cur.b = (k + 2 < in.size() && in[k + 2] != '0');
-              else if (f == 'i') cur.i = (k + 2 < in.size() && in[k + 2] != '0');
-            }
-            ++k;
-          }
-          if (!name.empty()) cur.font = name;
-          i = (k < in.size()) ? k + 1 : k;  // skip ';'
-          continue;
-        }
-        case 'C': case 'c': case 'H': case 'W': case 'Q': case 'T': case 'A': case 'p': {
-          i += 2;
-          while (i < in.size() && in[i] != ';') ++i;
-          if (i < in.size()) ++i;
-          continue;
-        }
-        case 'O': case 'o': case 'K': case 'k': i += 2; continue;  // overline/strike — unsupported
-        default: emit(n); i += 2; continue;
-      }
-    }
-    if (c == '{') { scope.push_back(cur); ++i; continue; }
-    if (c == '}') { if (!scope.empty()) { cur = scope.back(); scope.pop_back(); } ++i; continue; }
-    if (c == '%' && i + 2 < in.size() && in[i + 1] == '%') {
-      const char code = static_cast<char>(std::tolower(static_cast<unsigned char>(in[i + 2])));
-      if (code == 'u') { cur.u = !cur.u; i += 3; continue; }
-      if (code == 'o' || code == 'k') { i += 3; continue; }
-      if (code == 'd') { sync(); out += "\xC2\xB0"; i += 3; continue; }
-      if (code == 'p') { sync(); out += "\xC2\xB1"; i += 3; continue; }
-      if (code == 'c') { sync(); out += "\xC3\x98"; i += 3; continue; }
-      if (code == '%') { emit('%'); i += 3; continue; }
-    }
-    emit(c);
-    ++i;
-  }
-  closeTags();
-  return out;
-}
-
 void CollectBlockDefinitions(const std::vector<DxfPair>& t,
                              std::unordered_map<std::string, std::pair<size_t, size_t>>* defsOut) {
   defsOut->clear();
@@ -959,6 +869,30 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   // document's local frame, producing the annotation fields. plottedHeightInches is set so that
   // CadAnnotationHeightWorld(...) reproduces the model height (round-trips DXF group 40 exactly).
   struct AnnXf { double insX, insY; float plottedH; float rotWorld; double scaleX, scaleY; };
+  // A TEXT or MTEXT in a tilted plane (issue #1700), read at the top level: \p ocsX, \p ocsY and
+  // \p elev are its group 10/20/30 in its OCS (TEXT) and \p normal its group 210. Sets \p an's plane,
+  // its plane coordinates (of the drawing's local storage) and its elevation. False when the
+  // normal is in plan or degenerate, or the text sits inside an exploded insert, which keeps the plan
+  // reading.
+  auto placeTiltedText = [&](CadAnnotation& an, double ocsX, double ocsY, double elev, const ray3d::Vec3& normal,
+                             double* planeX, double* planeY) -> bool {
+    if (!xf.isIdentity() || DxfExtrusionIsFlat(normal.x, normal.y, normal.z))
+      return false;
+    ucs::Ucs ocs;
+    if (!ucs::FromNormal({0.0, 0.0, 0.0}, normal, &ocs))
+      return false;
+    const ray3d::Vec3 world = ucs::UcsToWorld(ocs, {ocsX, ocsY, elev});
+    const ray3d::Vec3 local{world.x - st.drawing.worldDocumentOriginX, world.y - st.drawing.worldDocumentOriginY, world.z};
+    an.nx = static_cast<float>(ocs.zAxis.x);
+    an.ny = static_cast<float>(ocs.zAxis.y);
+    an.nz = static_cast<float>(ocs.zAxis.z);
+    an.insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+    const ucs::Point2D q = CadAnnotationLocalToPlane(an, local);
+    *planeX = q.x;
+    *planeY = q.y;
+    UpdateCoordMag(coordMagMax, world.x, world.y);
+    return true;
+  };
   auto xfAnnotation = [&](double x, double y, double hModel, double rotModel) -> AnnXf {
     double ox = 0, oy = 0;
     xf.apply(x, y, &ox, &oy);
@@ -1266,19 +1200,45 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   // becomes one CadFilledRegion: line edges contribute their start vertex, arc edges are tessellated,
   // polyline boundaries contribute their listed vertices. Coordinates pass through the active INSERT
   // transform and are rebased to local storage, exactly like appendSegXF.
-  auto appendHatchSolidFills = [&](size_t lo, size_t hi, const EntityAttributes& at) {
+  // The boundary's 10/20 are in the hatch's OCS (group 210) at its elevation (group 30 of the header
+  // point). A hatch in plan keeps its boundary as written, at that elevation; a tilted one (issue
+  // #1700) is mapped to world through the Arbitrary Axis frame, and its normal turns with an INSERT.
+  auto appendHatchSolidFills = [&](size_t lo, size_t hi, const EntityAttributes& at, double elev,
+                                   const ray3d::Vec3& normal) {
     // Accumulate ALL boundary paths of one hatch into a single region: loop 0 outer, the rest holes.
     CadFilledRegion region;
+    ucs::Ucs ocs;
+    const bool tilted = !DxfExtrusionIsFlat(normal.x, normal.y, normal.z) &&
+                        ucs::FromNormal({0.0, 0.0, 0.0}, normal, &ocs);
+    if (tilted) {
+      // A normal takes the inverse-transpose of the INSERT's plan transform, so it stays square
+      // to the boundary under an unequal X/Y scale.
+      const double det = xf.m00 * xf.m11 - xf.m01 * xf.m10;
+      const ray3d::Vec3 n = std::fabs(det) > 1e-24
+                                ? ray3d::Vec3{(xf.m11 * ocs.zAxis.x - xf.m10 * ocs.zAxis.y) / det,
+                                              (-xf.m01 * ocs.zAxis.x + xf.m00 * ocs.zAxis.y) / det, ocs.zAxis.z}
+                                : ocs.zAxis;
+      const double len = ray3d::Length(n);
+      if (len > 1e-12 && std::isfinite(len)) {
+        region.nx = static_cast<float>(n.x / len);
+        region.ny = static_cast<float>(n.y / len);
+        region.nz = static_cast<float>(n.z / len);
+      }
+    }
     auto pushVertWorld = [&](double mx, double my) {
+      double mz = elev;  // a hatch in plan sits at its elevation (group 30)
+      if (tilted) {
+        const ray3d::Vec3 w = ucs::UcsToWorld(ocs, {mx, my, elev});
+        mx = w.x;
+        my = w.y;
+        mz = w.z;
+      }
       double ox = 0, oy = 0;
       xf.apply(mx, my, &ox, &oy);
       UpdateCoordMag(coordMagMax, ox, oy);
       region.vertsXyz.push_back(ox - st.drawing.worldDocumentOriginX);
       region.vertsXyz.push_back(oy - st.drawing.worldDocumentOriginY);
-      // Z: a HATCH's boundary vertices are 10/20 only — the elevation lives on the HATCH entity
-      // itself (group 30), which this parser does not yet read. Kept at 0 so widening the store
-      // is a pure refactor; real elevations land with the group-30 work (REQ-057, TASK-034 step 6).
-      region.vertsXyz.push_back(0.0);
+      region.vertsXyz.push_back(mz);
     };
     auto endLoop = [&]() {
       // Drop a just-finished loop that has fewer than 3 vertices (degenerate).
@@ -1826,8 +1786,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
 
     if (typ == "TEXT" || typ == "ATTDEF") {
       EntityBase base;
-      double x = 0, y = 0, ax = 0, ay = 0, h = 2.5, rot = 0;
-      int halign = 0, valign = 0;
+      double x = 0, y = 0, z = 0, ax = 0, ay = 0, h = 2.5, rot = 0;
+      ray3d::Vec3 textNormal{0.0, 0.0, 1.0};  // group 210 (issue #1700)
+      int halign = 0, valign = 0, attrFlags = 0;
       bool haveAlign = false;
       std::string txt, styleName, attrTag, attrPrompt;
       for (size_t k = i + 1; k < j; ++k) {
@@ -1836,6 +1797,10 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         base.parse(c, v);
         if      (c == 10) ParseDouble(v, &x);
         else if (c == 20) ParseDouble(v, &y);
+        else if (c == 30) ParseDouble(v, &z);
+        else if (c == 210) ParseDouble(v, &textNormal.x);
+        else if (c == 220) ParseDouble(v, &textNormal.y);
+        else if (c == 230) ParseDouble(v, &textNormal.z);
         else if (c == 11) { ParseDouble(v, &ax); haveAlign = true; }
         else if (c == 21) { ParseDouble(v, &ay); haveAlign = true; }
         else if (c == 40) ParseDouble(v, &h);
@@ -1846,6 +1811,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (c == 74) ParseIntFlexible(v, &valign);  // ATTDEF vertical alignment
         else if (c ==  1) txt = v;
         else if (c ==  2 && typ == "ATTDEF") attrTag = Trim(v);
+        else if (c == 70 && typ == "ATTDEF") ParseIntFlexible(v, &attrFlags);
+        else if (c == 101 && typ == "ATTDEF") break;  // the embedded MTEXT of a multiline one
         else if (c ==  3) attrPrompt = v;
       }
       if (typ == "ATTDEF") {
@@ -1856,11 +1823,17 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         CadBlockAttrDef ad;
         ad.tag = attrTag.empty() ? std::string("TAG") : attrTag;
         ad.prompt = attrPrompt;
-        ad.defaultValue = txt;
+        ad.defaultValue = DxfPercentCodesToPlain(txt);
+        std::string attrStyle;
+        bool attrItalic = false;
+        resolveStyle(styleName, &attrStyle, &ad.fontFamily, &attrItalic);
+        ad.attrs = base.makeAttr(layerRgb, plotStyleNamesByHandle);
         ad.localX = static_cast<float>(a.insX);
         ad.localY = static_cast<float>(a.insY);
         ad.height = (a.plottedH > 1.e-6f) ? a.plottedH : 0.125f;
         ad.rotationRad = a.rotWorld;
+        ad.invisible = (attrFlags & 1) != 0;
+        ad.constant = (attrFlags & 2) != 0;
         st.importedDxfAttrDefs.push_back(std::move(ad));
         i = j;
         continue;
@@ -1884,16 +1857,17 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       const double px = useAlignPt ? ax : x;
       const double py = useAlignPt ? ay : y;
       const AnnXf a = xfAnnotation(px, py, h, rot * kDegToRad);
-      // The renderer draws TEXT downward from insX/insY (top-left), but DXF group 10/20 is the baseline
-      // (or the alignment point). Convert to the top so the glyphs sit above the baseline like AutoCAD.
+      // A model TEXT's insertion is its baseline, where DXF group 10/20 puts it (the model renderer
+      // draws the glyphs up from it). A middle or top alignment point is moved down to the baseline;
+      // a sheet moves its TEXT to the top-left after reading (CadPaperTextBaselineShift).
       const double worldH = h * a.scaleY;
-      double topY = a.insY + worldH;                 // valign 0 (baseline) / 1 (bottom)
-      if (valign == 2)      topY = a.insY + 0.5 * worldH;  // middle
-      else if (valign == 3) topY = a.insY;                 // top
+      double baseY = a.insY;                               // valign 0 (baseline) / 1 (bottom)
+      if (valign == 2)      baseY = a.insY - 0.5 * worldH;  // middle
+      else if (valign == 3) baseY = a.insY - worldH;        // top
       CadAnnotation an;
       an.kind = CadAnnotation::Kind::Text;
       an.insX = static_cast<float>(a.insX);
-      an.insY = static_cast<float>(topY);
+      an.insY = static_cast<float>(baseY);
       an.plottedHeightInches = a.plottedH;
       an.rotationRad = a.rotWorld;
       an.text = txt;
@@ -1904,6 +1878,19 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       // height is per-text, so it is an override (ovHeight) — a style edit changes font/italic, not height.
       an.styleName = styleRef;
       an.ovHeight = true;
+      // A tilted TEXT (issue #1700): groups 10/20/30 and 50 are in its OCS, which is the text's own
+      // plane frame here, so they become its plane coordinates as they are, with the same alignment
+      // shift as in plan.
+      double planeX = 0.0, planeY = 0.0;
+      if (std::isfinite(textNormal.x) && std::isfinite(textNormal.y) && std::isfinite(textNormal.z) &&
+          placeTiltedText(an, px, py, z, textNormal, &planeX, &planeY)) {
+        double planeBase = planeY;
+        if (valign == 2)      planeBase = planeY - 0.5 * worldH;
+        else if (valign == 3) planeBase = planeY - worldH;
+        an.insX = static_cast<float>(planeX);
+        an.insY = static_cast<float>(planeBase);
+        an.rotationRad = static_cast<float>(rot * kDegToRad);
+      }
       st.drawing.cadAnnotations.push_back(an);
       st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
       i = j;
@@ -1912,7 +1899,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
 
     if (typ == "MTEXT") {
       EntityBase base;
-      double ix = 0, iy = 0, h = 3, refW = 0, rot = 0, dirX = 0, dirY = 0;
+      double ix = 0, iy = 0, iz = 0, h = 3, refW = 0, rot = 0, dirX = 0, dirY = 0, dirZ = 0;
+      ray3d::Vec3 mtextNormal{0.0, 0.0, 1.0};  // group 210 (issue #1700)
       int attach = 1;  // 1 = top-left (DXF default)
       bool haveDir = false, haveRot = false;
       std::string txt, styleName;
@@ -1937,8 +1925,13 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         base.parse(c, v);
         if      (c == 10) ParseDouble(v, &ix);
         else if (c == 20) ParseDouble(v, &iy);
+        else if (c == 30) ParseDouble(v, &iz);
         else if (c == 11) { ParseDouble(v, &dirX); haveDir = true; }
         else if (c == 21) { ParseDouble(v, &dirY); haveDir = true; }
+        else if (c == 31) ParseDouble(v, &dirZ);
+        else if (c == 210) ParseDouble(v, &mtextNormal.x);
+        else if (c == 220) ParseDouble(v, &mtextNormal.y);
+        else if (c == 230) ParseDouble(v, &mtextNormal.z);
         else if (c == 40) ParseDouble(v, &h);
         else if (c == 41) ParseDouble(v, &refW);
         else if (c == 50) { ParseDouble(v, &rot); haveRot = true; } // group 50 is DEGREES
@@ -1950,7 +1943,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       // REQ-023: a survey-point label is regenerated from the reconstructed point;
       // skip the exported MTEXT so we don't create a duplicate/orphan annotation.
       if (isSurveyLabel) { i = j; continue; }
-      txt = DxfMtextToRichWire(txt);  // preserve \L underline, \f font, bold/italic as rich tags
+      txt = AcadMtextToRichWire(txt);  // preserve \L underline, \f font, bold/italic as rich tags
       if (txt.empty()) { i = j; continue; }
       std::string styleRef, styleFont;
       bool styleItalic = false;
@@ -1988,6 +1981,27 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       // Issue #1667: the insertion is the group-71 attachment point; the frame turns with the text.
       an.insX = static_cast<float>(a.insX);
       an.insY = static_cast<float>(a.insY);
+      // A tilted MTEXT (issue #1700): group 10 and the X direction (11) are in world coordinates and
+      // group 210 names its plane; the insertion and direction are read in that plane.
+      if (std::isfinite(mtextNormal.x) && std::isfinite(mtextNormal.y) && std::isfinite(mtextNormal.z) &&
+          xf.isIdentity() && !DxfExtrusionIsFlat(mtextNormal.x, mtextNormal.y, mtextNormal.z)) {
+        ucs::Ucs ocs;
+        if (ucs::FromNormal({0.0, 0.0, 0.0}, mtextNormal, &ocs)) {
+          const ray3d::Vec3 local{ix - st.drawing.worldDocumentOriginX, iy - st.drawing.worldDocumentOriginY, iz};
+          an.nx = static_cast<float>(ocs.zAxis.x);
+          an.ny = static_cast<float>(ocs.zAxis.y);
+          an.nz = static_cast<float>(ocs.zAxis.z);
+          an.insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+          const ucs::Point2D q = CadAnnotationLocalToPlane(an, local);
+          an.insX = static_cast<float>(q.x);
+          an.insY = static_cast<float>(q.y);
+          const ray3d::Vec3 d{dirX, dirY, dirZ};
+          if (haveDir && ray3d::Length(d) > 1e-12)
+            an.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, ocs.yAxis), ray3d::Dot(d, ocs.xAxis)));
+          else if (haveRot)
+            an.rotationRad = static_cast<float>(rot * kDegToRad);
+        }
+      }
       CadMtextPlaceFrame(an, static_cast<float>(boxW), static_cast<float>(boxH));
       st.drawing.cadAnnotations.push_back(an);
       st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
@@ -2067,17 +2081,29 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       EntityBase base;
       bool solid = false;
       std::string patName;
+      double elev = 0.0;                        // group 30 of the header point
+      ray3d::Vec3 normal{0.0, 0.0, 1.0};        // group 210, +Z when absent
+      bool inHeader = true;                     // the header ends at the boundary count (91)
       for (size_t k = i + 1; k < j; ++k) {
         const int c = t[k].code;
         const std::string& v = t[k].value;
         base.parse(c, v);
         if      (c == 70) { int f = 0; if (ParseIntFlexible(v, &f)) solid = (f != 0); } // 70 = solid-fill flag
         else if (c ==  2) patName = Trim(v);
+        else if (c == 91) inHeader = false;
+        else if (inHeader && c == 30) ParseDouble(v, &elev);
+        else if (inHeader && c == 210) ParseDouble(v, &normal.x);
+        else if (inHeader && c == 220) ParseDouble(v, &normal.y);
+        else if (inHeader && c == 230) ParseDouble(v, &normal.z);
       }
+      if (!std::isfinite(elev))
+        elev = 0.0;
+      if (!std::isfinite(normal.x) || !std::isfinite(normal.y) || !std::isfinite(normal.z))
+        normal = {0.0, 0.0, 1.0};
       const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
       // ADR-011: a SOLID-fill hatch becomes filled region(s); a pattern hatch keeps the boundary outline.
       if (solid || EqCiStr(patName, "SOLID"))
-        appendHatchSolidFills(i + 1, j, at);
+        appendHatchSolidFills(i + 1, j, at, elev, normal);
       else
         (void)hatchEmit(i + 1, j, at);
       i = j;
@@ -2090,6 +2116,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       double ix = 0, iy = 0, iz = 0, sx = 1, sy = 1, sz = 1, rot = 0;
       double nx = 0, ny = 0, nz = 1;
       bool has41 = false, has42 = false, has43 = false;
+      int hasAttribs = 0;
       for (size_t k = i + 1; k < j; ++k) {
         const int c = t[k].code;
         const std::string& v = t[k].value;
@@ -2101,6 +2128,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (c == 41) { ParseDouble(v, &sx); has41 = true; }
         else if (c == 42) { ParseDouble(v, &sy); has42 = true; }
         else if (c == 43) { ParseDouble(v, &sz); has43 = true; }
+        else if (c == 66) ParseIntFlexible(v, &hasAttribs);
         else if (c == 50) ParseDouble(v, &rot);
         else if (c == 210) ParseDouble(v, &nx);
         else if (c == 220) ParseDouble(v, &ny);
@@ -2169,6 +2197,59 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         ref.xf.sx = static_cast<float>(sx);
         ref.xf.sy = static_cast<float>(sy);
         ref.xf.sz = static_cast<float>(sz);
+        // The ATTRIBs that follow it up to SEQEND are its attribute values (issue #1732).
+        CadBlockXform fileXf = ref.xf;
+        fileXf.x = worldInsert.x;
+        fileXf.y = worldInsert.y;
+        while (hasAttribs != 0 && j < entEnd && t[j].code == 0 && EqCiNorm(t[j].value, "ATTRIB")) {
+          size_t next = j + 1;
+          CadBlockAttrValue value;
+          ray3d::Vec3 at10, normal{0.0, 0.0, 1.0};
+          double height = 0.0, rotDeg = 0.0;
+          int flags = 0;
+          bool embedded = false;  // the embedded MTEXT of a multiline one repeats these groups
+          EntityBase attribBase;
+          std::string style;
+          for (; next < entEnd && t[next].code != 0; ++next) {
+            const std::string& v = t[next].value;
+            if (embedded)
+              continue;
+            attribBase.parse(t[next].code, v);
+            switch (t[next].code) {
+            case 101: embedded = true; break;
+            case 7: style = Trim(v); break;
+            case 70: ParseIntFlexible(v, &flags); break;
+            case 1: value.value = DxfPercentCodesToPlain(v); break;
+            case 2: value.tag = Trim(v); break;
+            case 10: ParseDouble(v, &at10.x); break;
+            case 20: ParseDouble(v, &at10.y); break;
+            case 30: ParseDouble(v, &at10.z); break;
+            case 40: ParseDouble(v, &height); break;
+            case 50: ParseDouble(v, &rotDeg); break;
+            case 210: ParseDouble(v, &normal.x); break;
+            case 220: ParseDouble(v, &normal.y); break;
+            case 230: ParseDouble(v, &normal.z); break;
+            default: break;
+            }
+          }
+          if (!value.tag.empty()) {
+            std::string styleOut;
+            bool italic = false;
+            resolveStyle(style, &styleOut, &value.fontFamily, &italic);
+            value.ownLook = true;
+            value.invisible = (flags & 1) != 0;
+            value.attrs = attribBase.makeAttr(layerRgb, plotStyleNamesByHandle);
+            CadBlockAttrPlace(&value, fileXf, at10, normal, rotDeg * kDegToRad, height,
+                              static_cast<double>(st.drawing.modelUnitsPerPlottedInch));
+            ref.attributes.push_back(std::move(value));
+          }
+          j = next;
+        }
+        if (hasAttribs != 0 && j < entEnd && t[j].code == 0 && EqCiNorm(t[j].value, "SEQEND")) {
+          do
+            ++j;
+          while (j < entEnd && t[j].code != 0);
+        }
         st.drawing.cadBlockRefs.push_back(std::move(ref));
         st.drawing.cadBlockRefAttrs.push_back(at);
         i = j;
@@ -2363,7 +2444,7 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
     AppCommandState scratch;
     scratch.drawing.worldDocumentOriginX = 0.0;
     scratch.drawing.worldDocumentOriginY = 0.0;
-    scratch.drawing.modelUnitsPerPlottedInch = 1.f;
+    scratch.drawing.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;  // text heights in its plotted inches
     double mag = 0.0;
     int skPaper = 0, skVp = 0, skUnknown = 0, degenerate = 0;
     std::unordered_map<std::string, int> skipCounts;
@@ -2407,6 +2488,7 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
       skUnknown += splineCount;
       skipCounts["SPLINE"] += splineCount;
     }
+    def.attrDefs = std::move(scratch.importedDxfAttrDefs);
     auto& content = def.content;
     content.userLinesFlat.assign(scratch.drawing.userLinesFlat.begin(), scratch.drawing.userLinesFlat.end());
     content.userLineAttrs = std::move(scratch.drawing.userLineAttrs);
@@ -2444,6 +2526,7 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
                     (skippedTypes.empty() ? std::string{} : " (" + skippedTypes + ")") +
                     " and refused " + std::to_string(degenerate) + " malformed curve(s).");
     }
+    CadBlockBakeBasePoint(&def);  // its content from its base, as the world walkers read it (issue #1732)
     st.drawing.blockDefs.push_back(std::move(def));
     ++imported;
   }
@@ -2866,9 +2949,21 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     }
     // Everything else: read it with the model-space reader, with the paper-space tags removed so the
     // reader does not skip it, into a scratch state at origin 0 and one unit per plotted inch.
+    if (EqCiNorm(recordType, "ATTRIB") || EqCiNorm(recordType, "SEQEND"))
+      continue;  // read with its INSERT
+    size_t hi = r.hi;
+    if (EqCiNorm(recordType, "INSERT"))
+      while (hi < t.size() && t[hi].code == 0 && (EqCiNorm(t[hi].value, "ATTRIB") || EqCiNorm(t[hi].value, "SEQEND"))) {
+        const bool last = EqCiNorm(t[hi].value, "SEQEND");
+        do
+          ++hi;
+        while (hi < t.size() && t[hi].code != 0);
+        if (last)
+          break;
+      }
     std::vector<DxfPair> sub;
-    sub.reserve(r.hi - r.lo);
-    for (size_t k = r.lo; k < r.hi; ++k)
+    sub.reserve(hi - r.lo);
+    for (size_t k = r.lo; k < hi; ++k)
       if (!(t[k].code == 67 || t[k].code == 410))
         sub.push_back(t[k]);
     AppCommandState scratch;
@@ -2883,9 +2978,16 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
     for (const auto& skipped : skipCounts)
       unsupportedPaperCounts[skipped.first] += skipped.second;
     malformedPaperCurves += degenerate;
+    for (CadAnnotation& an : scratch.drawing.cadAnnotations) {
+      CadAnnotationFlattenToPlan(an);  // a sheet is flat (issue #1700)
+      // A sheet TEXT keeps its top-left; the file has its baseline (paper inches: 1 unit per inch).
+      CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.f), true);
+    }
     AppendScratchToPaperLayout(L, scratch);
     for (size_t refIndex = 0; refIndex < scratch.drawing.cadBlockRefs.size(); ++refIndex) {
-      const CadBlockRef& ref = scratch.drawing.cadBlockRefs[refIndex];
+      CadBlockRef& ref = scratch.drawing.cadBlockRefs[refIndex];
+      for (CadBlockAttrValue& value : ref.attributes)  // the definitions' text heights are at the drawing's scale
+        value.height /= std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
       L.paperBlockRefs.push_back(ref);
       if (refIndex < scratch.drawing.cadBlockRefAttrs.size())
         L.paperBlockRefAttrs.push_back(scratch.drawing.cadBlockRefAttrs[refIndex]);
@@ -2938,7 +3040,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   }
   std::vector<DxfPair> pairs;
   std::string err;
-  const std::filesystem::path p = std::filesystem::path(pathUtf8);
+  const std::filesystem::path p = std::filesystem::u8path(pathUtf8);
   if (!LoadDxfPairs(p, &pairs, &err)) {
     log.push_back(err);
     return false;
@@ -3307,7 +3409,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
                                   const std::unordered_map<std::string, std::string>& layerHandleHex,
                                   const std::unordered_set<std::string>& blockNames,
                                   uint64_t* nextHandle, std::vector<DxfOutPair>* out, size_t* nWritten,
-                                  size_t* nBlockRefsSkipped) {
+                                  size_t* nBlockRefsSkipped, bool textFromTop = true) {
   constexpr double kPiD = 3.14159265358979323846;
   auto num = [](double v) { return std::to_string(v); };
   struct Common {
@@ -3496,6 +3598,11 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     flat(v);
     flush(v);
   }
+  const auto exactText = [](float v) {  // a normal is an angle: every digit counts (REQ-312)
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "%.17g", static_cast<double>(v));
+    return std::string(buf);
+  };
   for (size_t i = 0; i < L.paperTexts.size(); ++i) {
     const CadAnnotation& an = L.paperTexts[i];
     const Common c = commonOf(attrAt(L.paperTextAttrs, i));
@@ -3506,17 +3613,36 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       std::vector<DxfOutPair> v;
       begin(v, "MTEXT", c);
       v.push_back({100, "AcDbMText"});
-      v.push_back({10, num(an.insX)});
-      v.push_back({20, num(an.insY)});
-      v.push_back({30, "0.0"});
+      // The insertion is the attachment point on the frame (group 71), as in model space.
+      float insX = an.insX, insY = an.insY;
+      if (an.boxMaxX > an.boxMinX && an.boxMaxY > an.boxMinY)
+        CadMtextInsertionFromBox(an, &insX, &insY);
+      const bool tilted = !textFromTop && CadAnnotationTilted(an);  // in a block definition (issue #1700)
+      const ucs::Ucs plane = CadAnnotationPlaneAxes(an);
+      const double rot = static_cast<double>(an.rotationRad);
+      ray3d::Vec3 at{insX, insY, textFromTop ? 0.0 : static_cast<double>(an.insZ)};
+      ray3d::Vec3 dir{std::cos(rot), std::sin(rot), 0.0};
+      if (tilted) {
+        at = CadAnnotationPlaneToLocal(an, insX, insY);
+        dir = ray3d::Add(ray3d::Scale(plane.xAxis, std::cos(rot)), ray3d::Scale(plane.yAxis, std::sin(rot)));
+      }
+      v.push_back({10, num(at.x)});
+      v.push_back({20, num(at.y)});
+      v.push_back({30, num(at.z)});
       v.push_back({40, num(h)});
       v.push_back({41, num(std::max(1.0, std::fabs(static_cast<double>(an.boxMaxX - an.boxMinX))))});
-      v.push_back({71, "1"});  // top-left: insX/insY is the box's top-left corner
+      v.push_back({71, std::to_string(std::clamp(an.mtextAttach, 1, 9))});
       v.push_back({72, "0"});
-      v.push_back({11, num(std::cos(static_cast<double>(an.rotationRad)))});
-      v.push_back({21, num(std::sin(static_cast<double>(an.rotationRad)))});
-      v.push_back({31, "0.0"});  // direction vector carries the rotation; LibreDWG rejects group 50 here
-      flat(v);
+      v.push_back({11, num(dir.x)});
+      v.push_back({21, num(dir.y)});
+      v.push_back({31, num(dir.z)});  // direction vector carries the rotation; LibreDWG rejects group 50 here
+      if (tilted) {
+        v.push_back({210, exactText(an.nx)});
+        v.push_back({220, exactText(an.ny)});
+        v.push_back({230, exactText(an.nz)});
+      } else {
+        flat(v);
+      }
       v.push_back({1, oneLine(MtextRichFlattenToPlain(an.text))});
       flush(v);
     } else if (an.kind == CadAnnotation::Kind::Text) {
@@ -3529,10 +3655,19 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       rec.lineweight370 = c.lw;
       rec.hasTransparency = c.hasTr;
       rec.transparency440 = c.tr;
-      // insX/insY is the top-left; DXF group 10/20 is the baseline (one text height lower).
-      rec.x = num(an.insX);
-      rec.y = num(static_cast<double>(an.insY) - h);
-      rec.z = "0.0";
+      // DXF group 10/20 is the baseline. A sheet TEXT keeps its top-left, one height up its own Y
+      // axis; a block's TEXT (textFromTop false) keeps the baseline already.
+      CadAnnotation base = an;
+      if (textFromTop)
+        CadPaperTextBaselineShift(base, static_cast<float>(h), false);
+      rec.x = num(base.insX);
+      rec.y = num(base.insY);
+      rec.z = textFromTop ? std::string("0.0") : num(base.insZ);
+      if (!textFromTop && CadAnnotationTilted(an)) {  // its OCS is its plane's own coordinates (issue #1700)
+        rec.extrusionX = exactText(an.nx);
+        rec.extrusionY = exactText(an.ny);
+        rec.extrusionZ = exactText(an.nz);
+      }
       rec.height = num(h);
       rec.text = (an.underline ? std::string("%%u") : std::string()) + oneLine(an.text);
       rec.rotationDeg = num(rotDeg);
@@ -3730,9 +3865,10 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
         cell.text = tb.cells[ci];
         cell.fontFamily = tb.fontFamily;
         cell.plottedHeightInches = tb.plottedHeightInches;
-        cell.rotationRad = tb.rotationRad;
-        cell.insX = cells[ci].x0 + 0.02f;
-        cell.insY = cells[ci].y1 - 0.02f;
+        const CadTableCellRect local = CadTableLocalCellRect(tb, static_cast<int>(ci));
+        if (local.x1 <= local.x0 || local.y1 <= local.y0)
+          continue;
+        CadTableCellPlanTextTop(tb, local, 0.02f, &cell.insX, &cell.insY, &cell.rotationRad);
         parts.paperTexts.push_back(std::move(cell));
         parts.paperTextAttrs.push_back(at);
       }
@@ -3801,6 +3937,8 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   block.paperPolyClosed = src.userPolylineClosed;
   block.paperPolyAttrs = src.userPolylineAttrs;
   block.paperTexts = src.cadAnnotations;
+  for (CadAnnotation& an : block.paperTexts)  // the sheet writer writes plotted inches; a block is in drawing units
+    an.plottedHeightInches = CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch);
   block.paperTextAttrs = src.cadAnnotationAttrs;
   block.paperBlockRefs.reserve(src.nested.size());
   for (const CadBlockNested& nested : src.nested) {
@@ -3819,7 +3957,7 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   size_t written = 0;
   size_t skippedNestedRefs = 0;
   DxfAppendPaperLayoutEntities(st, block, ownerHex, layerRgbHint, layerHandleHex, nestedBlockNames, nextHandle, &pairs,
-                               &written, &skippedNestedRefs);
+                               &written, &skippedNestedRefs, /*textFromTop=*/false);
   pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [](const DxfOutPair& p) {
                 return (p.code == 67 || p.code == 410) &&
                        (p.code != 410 || p.value.empty());
@@ -4228,7 +4366,10 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     CadTableWorldAabb(t, &tmnX, &tmnY, &tmxX, &tmxY);
     accExt(static_cast<double>(tmnX), static_cast<double>(tmnY));
     accExt(static_cast<double>(tmxX), static_cast<double>(tmxY));
-    accExtZ(static_cast<double>(t.insZ));
+    const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
+    const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+    for (int k = 0; k < 4; ++k)  // its corners' heights: in its plane when tilted (issue #1700)
+      accExtZ(CadTableLocalToPoint3(t, lx[k], ly[k]).z);
   }
   for (const SurveyPoint& p : st.drawing.surveyPoints) {
     // Same q6 reader-agreement technique as every other entity kind here (Phase B): the extent
@@ -4435,7 +4576,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   const double vViewH = std::max(1.0, std::max(vW, vHspan) * 1.1 + 1.0);
   const double vAsp = (vHspan > 1e-12) ? (vW / vHspan) : 1.0;
 
-  std::ofstream out(std::filesystem::path(pathUtf8), std::ios::binary);
+  std::ofstream out(std::filesystem::u8path(pathUtf8), std::ios::binary);
   if (!out) {
     log.push_back("DXF export — could not open file for writing.");
     return false;
@@ -5991,13 +6132,27 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.lineweight370 = dxfEntityLineweight370Str(at);
       rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, annLyr),
                                                   &rec.transparency440);
-      // insX/insY is the top-left; DXF group 10/20 is the baseline (one text height lower).
+      // A model TEXT's insertion is its baseline, DXF group 10/20.
       rec.x = std::to_string(static_cast<double>(an.insX));
-      rec.y = std::to_string(static_cast<double>(an.insY) - hWorld);
+      rec.y = std::to_string(static_cast<double>(an.insY));
       rec.z = std::to_string(static_cast<double>(an.insZ));  // elevation (REQ-057)
       rec.height = std::to_string(hWorld);
       rec.text = txt;
       rec.rotationDeg = std::to_string(rotRad * (180.0 / kPi)); // DXF group 50 is DEGREES
+      if (CadAnnotationTilted(an)) {
+        // A tilted TEXT (issue #1700): groups 10/20/30 and 50 in its OCS, the frame of group 210.
+        // The baseline point is mapped into the drawing (world coordinates), then into the OCS.
+        const ray3d::Vec3 base = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
+        const ray3d::Vec3 world{worldX(base.x), worldY(base.y), base.z};
+        const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
+        const ray3d::Vec3 q = ucs::WorldToUcs(ocs, world);
+        rec.x = std::to_string(q.x);
+        rec.y = std::to_string(q.y);
+        rec.z = std::to_string(q.z);
+        rec.extrusionX = extrusionText(static_cast<double>(an.nx));
+        rec.extrusionY = extrusionText(static_cast<double>(an.ny));
+        rec.extrusionZ = extrusionText(static_cast<double>(an.nz));
+      }
       emitTextRecord(rec);
       ++nTextOut;
     } else if (an.kind == CadAnnotation::Kind::Table && an.tableCols > 0) {
@@ -6037,14 +6192,16 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         emitPair(0, "LINE");
         emitEntityHeader(hb, layer, at, entAci, annLyr);
         emitPair(100, "AcDbLine");
-        // A dimension's strokes sit on the dimension's own plane (REQ-057).
-        const std::string dimZ = std::to_string(static_cast<double>(an.insZ));
-        emitPair(10, std::to_string(static_cast<double>(x0)));
-        emitPair(20, std::to_string(static_cast<double>(y0)));
-        emitPair(30, dimZ);
-        emitPair(11, std::to_string(static_cast<double>(x1)));
-        emitPair(21, std::to_string(static_cast<double>(y1)));
-        emitPair(31, dimZ);
+        // A dimension's strokes sit on the dimension's own plane (REQ-057): at its elevation in plan,
+        // in its tilted plane otherwise (issue #1700). Written in the drawing's world coordinates.
+        const ray3d::Vec3 p0 = CadAnnotationPlaneToLocal(an, x0, y0);
+        const ray3d::Vec3 p1 = CadAnnotationPlaneToLocal(an, x1, y1);
+        emitPair(10, std::to_string(worldX(p0.x)));
+        emitPair(20, std::to_string(worldY(p0.y)));
+        emitPair(30, std::to_string(p0.z));
+        emitPair(11, std::to_string(worldX(p1.x)));
+        emitPair(21, std::to_string(worldY(p1.y)));
+        emitPair(31, std::to_string(p1.z));
         emitPair(210, "0.0");
         emitPair(220, "0.0");
         emitPair(230, "1.0");
@@ -6072,9 +6229,20 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
                                                   &rec.transparency440);
       // The label goes where the stroke module puts it, not at the raw insertion point: for an
       // angular dimension those differ, the label riding the arc rather than sitting at insX/insY.
-      rec.x = std::to_string(static_cast<double>(strokes.labelX));
-      rec.y = std::to_string(static_cast<double>(strokes.labelY));
+      rec.x = std::to_string(worldX(strokes.labelX));
+      rec.y = std::to_string(worldY(strokes.labelY));
       rec.z = std::to_string(static_cast<double>(an.insZ));  // elevation (REQ-057)
+      if (CadAnnotationTilted(an)) {
+        // A tilted dimension's label (issue #1700): groups 10/20/30 and 50 in the OCS of group 210.
+        const ray3d::Vec3 lp = CadAnnotationPlaneToLocal(an, strokes.labelX, strokes.labelY);
+        const ray3d::Vec3 q = ucs::WorldToUcs(CadAnnotationPlaneAxes(an), {worldX(lp.x), worldY(lp.y), lp.z});
+        rec.x = std::to_string(q.x);
+        rec.y = std::to_string(q.y);
+        rec.z = std::to_string(q.z);
+        rec.extrusionX = extrusionText(static_cast<double>(an.nx));
+        rec.extrusionY = extrusionText(static_cast<double>(an.ny));
+        rec.extrusionZ = extrusionText(static_cast<double>(an.nz));
+      }
       rec.height = std::to_string(static_cast<double>(
           CadDimTextHeightWorld(an, &dimensionStyle, dxfDimParams.modelUnitsPerPlottedInch)));  // issue #1676
       rec.text = txt;
@@ -6108,20 +6276,42 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       const int attach = std::clamp(an.mtextAttach, 1, 9);
       float insXf = 0.f, insYf = 0.f;
       CadMtextInsertionFromBox(an, &insXf, &insYf);
-      emitPair(10, std::to_string(static_cast<double>(insXf)));
-      emitPair(20, std::to_string(static_cast<double>(insYf)));
-      emitPair(30, std::to_string(static_cast<double>(an.insZ)));  // elevation (REQ-057)
+      const bool tiltedMtext = CadAnnotationTilted(an);
+      if (tiltedMtext) {
+        // A tilted MTEXT (issue #1700): group 10 and the X direction in world coordinates, group 210
+        // its plane.
+        const ray3d::Vec3 p = CadAnnotationPlaneToLocal(an, insXf, insYf);
+        emitPair(10, std::to_string(worldX(p.x)));
+        emitPair(20, std::to_string(worldY(p.y)));
+        emitPair(30, std::to_string(p.z));
+      } else {
+        emitPair(10, std::to_string(static_cast<double>(insXf)));
+        emitPair(20, std::to_string(static_cast<double>(insYf)));
+        emitPair(30, std::to_string(static_cast<double>(an.insZ)));  // elevation (REQ-057)
+      }
       emitPair(40, std::to_string(static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch))));
       emitPair(41, std::to_string(static_cast<double>(bw)));
       emitPair(71, std::to_string(attach));
       emitPair(72, "0");
-      emitPair(11, std::to_string(m11));
-      emitPair(21, std::to_string(m21));
-      emitPair(31, "0.0");
-      emitPair(50, std::to_string(rotRad * (180.0 / kPi))); // DXF group 50 is DEGREES
-      emitPair(210, "0.0");
-      emitPair(220, "0.0");
-      emitPair(230, "1.0");
+      if (tiltedMtext) {
+        const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
+        const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, m11), ray3d::Scale(ocs.yAxis, m21));
+        emitPair(11, extrusionText(d.x));
+        emitPair(21, extrusionText(d.y));
+        emitPair(31, extrusionText(d.z));
+        emitPair(50, std::to_string(rotRad * (180.0 / kPi)));  // in its OCS, DEGREES
+        emitPair(210, extrusionText(static_cast<double>(an.nx)));
+        emitPair(220, extrusionText(static_cast<double>(an.ny)));
+        emitPair(230, extrusionText(static_cast<double>(an.nz)));
+      } else {
+        emitPair(11, std::to_string(m11));
+        emitPair(21, std::to_string(m21));
+        emitPair(31, "0.0");
+        emitPair(50, std::to_string(rotRad * (180.0 / kPi))); // DXF group 50 is DEGREES
+        emitPair(210, "0.0");
+        emitPair(220, "0.0");
+        emitPair(230, "1.0");
+      }
       emitPair(1, txt);
       // Survey-point label marker (REQ-023): import skips these and lets the
       // reconstructed point regenerate its own linked label (avoids duplicates).
@@ -6181,13 +6371,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(71, "1");
     emitPair(72, "1");
     // Hard line breaks become MTEXT paragraph codes (\P); the rich wire's styling tags are dropped.
-    std::string wire;
-    for (char c : MtextRichFlattenToPlain(an.text)) {
-      if (c == '\n')
-        wire += "\\P";
-      else if (c != '\r')
-        wire += c;
-    }
+    std::string wire = AcadMtextWireFromPlain(MtextRichFlattenToPlain(an.text));
     emitPair(1, wire);
   }
 
@@ -6217,12 +6401,27 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.colorAci = std::to_string(entAci);
       rec.lineweight370 = dxfEntityLineweight370Str(at);
       rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, tblLyr), &rec.transparency440);
-      rec.x = std::to_string(worldX(cells[ci].x0));
-      rec.y = std::to_string(worldY(static_cast<float>(static_cast<double>(cells[ci].y1) - hWorld)));
+      // The baseline start: one text height down the cell from its text's top-left, at any table angle.
+      const CadTableCellRect cellRect = CadTableLocalCellRect(t, static_cast<int>(ci));
+      const float downCell = static_cast<float>(t.localYFlipped ? -hWorld : hWorld);
+      const ray3d::Vec3 cellBase = CadTableLocalToPoint3(t, cellRect.x0, CadTableCellTextTop(t, cellRect) + downCell);
+      rec.x = std::to_string(worldX(cellBase.x));
+      rec.y = std::to_string(worldY(cellBase.y));
       rec.z = std::to_string(static_cast<double>(t.insZ));
       rec.height = std::to_string(hWorld);
       rec.text = sanitizeDxfText(t.cells[ci]);
       rec.rotationDeg = std::to_string(rotDeg);
+      if (CadTableTilted(t)) {
+        // A tilted table (issue #1700): each cell's text in the table's plane, groups 10/20/30 and 50
+        // in the OCS of group 210.
+        const ray3d::Vec3 q = ucs::WorldToUcs(CadTablePlaneAxes(t), {worldX(cellBase.x), worldY(cellBase.y), cellBase.z});
+        rec.x = std::to_string(q.x);
+        rec.y = std::to_string(q.y);
+        rec.z = std::to_string(q.z);
+        rec.extrusionX = extrusionText(static_cast<double>(t.nx));
+        rec.extrusionY = extrusionText(static_cast<double>(t.ny));
+        rec.extrusionZ = extrusionText(static_cast<double>(t.nz));
+      }
       emitTextRecord(rec);
       ++nTextOut;
     }
@@ -6243,15 +6442,39 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer);
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
+    // A tilted hatch (issue #1700) is written in its OCS: group 210 is its normal, the boundary its
+    // Arbitrary Axis Algorithm X/Y, and the elevation point its distance along the normal.
+    ucs::Ucs hatchOcs;
+    const bool hatchTilted =
+        !hatchgeom::IsFlat(fr) &&
+        ucs::FromNormal({0.0, 0.0, 0.0}, {static_cast<double>(fr.nx), static_cast<double>(fr.ny), static_cast<double>(fr.nz)},
+                        &hatchOcs);
+    const auto hatchPt = [&](size_t vi, double* x, double* y) {
+      const double wx = worldX(fr.vertsXyz[vi * 3]), wy = worldY(fr.vertsXyz[vi * 3 + 1]);
+      if (!hatchTilted) {
+        *x = wx;
+        *y = wy;
+        return;
+      }
+      const ucs::Point2D q = ucs::WorldToPlane(hatchOcs, {wx, wy, fr.vertsXyz[vi * 3 + 2]});
+      *x = q.x;
+      *y = q.y;
+    };
+    const double hatchElev =
+        hatchTilted ? ray3d::Dot({worldX(fr.vertsXyz[0]), worldY(fr.vertsXyz[1]), fr.vertsXyz[2]}, hatchOcs.zAxis)
+                    : (fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0);
     emitPair(0, "HATCH");
     emitEntityHeader(hb, layer, at, entAci, lyr);
     emitPair(100, "AcDbHatch");
     emitPair(10, "0.0");  // elevation point
     emitPair(20, "0.0");
-    emitPair(30, "0.0");
-    emitPair(210, "0.0");
-    emitPair(220, "0.0");
-    emitPair(230, "1.0");
+    // A flat hatch at Z 0 is written exactly as before this change, byte for byte. Group 210 is
+    // written at full precision, as for every tilted curve (REQ-312): the reader rebuilds the OCS
+    // from it, so six decimals would turn the boundary about the world origin.
+    emitPair(30, hatchTilted || hatchElev != 0.0 ? std::to_string(hatchElev) : std::string("0.0"));
+    emitPair(210, hatchTilted ? extrusionText(static_cast<double>(fr.nx)) : std::string("0.0"));
+    emitPair(220, hatchTilted ? extrusionText(static_cast<double>(fr.ny)) : std::string("0.0"));
+    emitPair(230, hatchTilted ? extrusionText(static_cast<double>(fr.nz)) : std::string("1.0"));
     emitPair(2, "SOLID");
     emitPair(70, "1");  // solid fill
     emitPair(71, "0");  // non-associative
@@ -6266,16 +6489,20 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       emitPair(73, "1");  // closed
       emitPair(93, std::to_string(cnt));
       for (int v = 0; v < cnt; ++v) {
-        emitPair(10, std::to_string(worldX(fr.vertsXyz[static_cast<size_t>(begin + v) * 3 + 0])));
-        emitPair(20, std::to_string(worldY(fr.vertsXyz[static_cast<size_t>(begin + v) * 3 + 1])));
+        double hx = 0.0, hy = 0.0;
+        hatchPt(static_cast<size_t>(begin + v), &hx, &hy);
+        emitPair(10, std::to_string(hx));
+        emitPair(20, std::to_string(hy));
       }
       emitPair(97, "0");  // number of source boundary objects
     }
     emitPair(75, "0");  // hatch style = normal
     emitPair(76, "1");  // predefined pattern type
     emitPair(98, "1");  // one seed point
-    emitPair(10, std::to_string(worldX(fr.vertsXyz[0])));
-    emitPair(20, std::to_string(worldY(fr.vertsXyz[1])));
+    double seedX = 0.0, seedY = 0.0;
+    hatchPt(0, &seedX, &seedY);
+    emitPair(10, std::to_string(seedX));
+    emitPair(20, std::to_string(seedY));
     ++nHatchOut;
   }
 
@@ -6477,6 +6704,11 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   emitPair(0, "ENDSEC");
 
   emitPair(0, "EOF");
+  out.close();
+  if (!out) {
+    log.push_back("DXF export — could not finish writing the file.");
+    return false;
+  }
 
   log.push_back("DXF export — wrote " + std::to_string(nSeg) + " LINE(s), " + std::to_string(nCirc) + " CIRCLE(s), " +
                 std::to_string(nPolyOut) + " LWPOLYLINE(s), " +
@@ -6528,7 +6760,7 @@ bool HasAutoCadViewportState(const char* pathUtf8, bool& hasState, std::string& 
     error = "DXF path is empty while checking native viewport state.";
     return false;
   }
-  std::ifstream input(pathUtf8, std::ios::binary);
+  std::ifstream input(std::filesystem::u8path(pathUtf8), std::ios::binary);
   if (!input) {
     error = "Could not read DXF while checking native viewport state.";
     return false;

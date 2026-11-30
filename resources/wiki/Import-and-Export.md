@@ -21,6 +21,8 @@
 
 ## DXF
 
+Use `OPEN` to open an ASCII DXF as a drawing. The `SAVE` and `SAVEAS` dialogs offer AutoCAD 2018 ASCII DXF. With `FILEDIA` at `0`, enter `DXF` at the format prompt. `SAVEAS` makes the DXF current, so subsequent `QSAVE` commands write to it. DXF can omit GoSurvey-specific drawing data. Save to DWG to retain the complete drawing.
+
 The main exchange route with AutoCAD, Civil 3D, and everything else.
 
 ### Export — File → Export DXF…
@@ -42,6 +44,9 @@ independent annotative scale. DXF export uses the R2018 format so this viewport 
 per-point layer and ByLayer colour. Each carries its identity in `GOSURVEY` **XDATA** — point ID,
 label style, description — so a GoSurvey DXF round-trips with full survey identity, while any other
 DXF reader still sees a plain valid POINT.
+
+**Text** is placed by its baseline, as AutoCAD places it (TEXT group 10), in DXF and DWG alike: in
+model space, in blocks and on sheets, so text read from an AutoCAD file lands where AutoCAD shows it.
 
 The log reports `DXF export — wrote <path>`. Anything excluded is stated:
 `DXF export — excluded …`.
@@ -96,6 +101,14 @@ Autodesk's object enabler. No third-party reader can reach them.
 ---
 
 ## DWG
+
+- `QSAVE` writes the current DWG. The File menu's **Save** action and Ctrl+S use this command.
+- `SAVE` prompts for a DWG destination. For a named drawing it saves a copy and keeps the current drawing open under its original name. For an unnamed drawing it names and saves the current drawing.
+- `SAVEAS` prompts for a DWG destination and makes that file the current drawing.
+- The save dialog offers the DWG versions supported by GoSurvey's writer. `QSAVE` preserves the version of a named DWG when the writer supports it.
+- Set `FILEDIA` to `0` to use command-line prompts for drawing saves that need a destination. At the format prompt, press Enter to keep the default or enter a supported DWG release year. Paths can contain spaces. Enter `~` to open the save dialog, or set `FILEDIA` back to `1` to use dialogs by default.
+
+During Test Block, run `BCLOSE` to return to the block editor and again to return to the drawing before saving.
 
 **File → Import DWG… / Export DWG…**
 

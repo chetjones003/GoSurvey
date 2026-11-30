@@ -39,6 +39,7 @@ QString QtAsset(const QString& relative);
 #include <QOpenGLVertexArrayObject>
 #include <QApplication>
 #include <QPainter>
+#include <QElapsedTimer>
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QPixmap>
@@ -52,6 +53,18 @@ QString QtAsset(const QString& relative);
 #include "GoSurvey/Pdf/PdfAttach.hpp"
 
 namespace {
+
+// The camera a sheet viewport looks at the model through.
+static Camera PaperViewportCamera(const Viewport& viewport, const DrawingContent& drawing) {
+  Camera camera = Camera::Plan(viewport.modelCenterX - drawing.worldDocumentOriginX,
+      viewport.modelCenterY - drawing.worldDocumentOriginY, viewport.safeScale() * viewport.paperHIn * 0.5f);
+  camera.azimuthDeg = viewport.camAzimuthDeg;
+  camera.elevationDeg = viewport.camElevationDeg;
+  camera.rollDeg = viewport.camRollDeg;
+  camera.projection = viewport.camPerspective ? Camera::Projection::Perspective : Camera::Projection::Orthographic;
+  camera.fovDeg = viewport.camFovDeg;
+  return camera;
+}
 
 template <class Project>
 static QPainterPath PaperViewportShapePath(const Viewport& viewport, Project&& project) {
@@ -91,6 +104,7 @@ static PdfAttachment PdfRenderCopy(const PdfAttachment& source) {
   result.insertY = source.insertY;
   result.scale = source.scale;
   result.rotationDeg = source.rotationDeg;
+  result.mirrored = source.mirrored;
   result.pageWidthPts = source.pageWidthPts;
   result.pageHeightPts = source.pageHeightPts;
   result.glTexId = source.glTexId;
@@ -98,15 +112,6 @@ static PdfAttachment PdfRenderCopy(const PdfAttachment& source) {
   result.showBackground = source.showBackground;
   result.snapVisDark = source.snapVisDark;
   return result;
-}
-
-static void RotatePdfInsertAroundBase(float bx, float by, float rad, float* x, float* y) {
-  const float c = std::cos(rad);
-  const float s = std::sin(rad);
-  const float dx = *x - bx;
-  const float dy = *y - by;
-  *x = bx + dx * c - dy * s;
-  *y = by + dx * s + dy * c;
 }
 
 static void AppendDashedPreviewSegment(std::vector<float>& lines, double ax, double ay, double az,
@@ -133,11 +138,6 @@ static void AppendDashedPreviewSegment(std::vector<float>& lines, double ax, dou
                                static_cast<float>(az + dz * t0), static_cast<float>(ax + dx * t1),
                                static_cast<float>(ay + dy * t1), static_cast<float>(az + dz * t1)});
   }
-}
-
-static void ScalePdfInsertAroundBase(float bx, float by, float sc, float* x, float* y) {
-  *x = bx + sc * (*x - bx);
-  *y = by + sc * (*y - by);
 }
 
 /// REQ-356: dismiss the grip menu once the pointer has been off it for one second. Polled rather than
@@ -182,54 +182,22 @@ static void AppendModifyPdfGhostPreviews(const AppCommandState& st, float curX, 
   assert(ghosts != nullptr);
   if (ghosts == nullptr)
     return;
-  using MP = stepengine::ModifyPhase;
+  // The placement the commit would give each selected underlay, per copy (issue #1700), mirrored
+  // for MIRROR. What the commit refuses (a tilted turn) draws no ghost.
+  CadTransformPreviewPlan plan;
+  if (!CadActiveTransformPreviewPlan(st, curX, curY, &plan) && !CadGizmoDragPreviewPlan(st, &plan))
+    return;
+  if (plan.fromClipboard)
+    return;
   const int count = static_cast<int>(st.drawing.pdfAttachments.size());
-  if (const auto* mc = st.sessionAs<stepengine::MoveCopySession>()) {
-    if (mc->phase != MP::NeedDestination)
-      return;
-    const float dx = curX - mc->baseX;
-    const float dy = curY - mc->baseY;
+  for (const GoSurvey::Document::SimilarityTransform& xf : plan.instances) {
+    if (!CadSelectionTakesTransform(SelectedEntity::Type::PdfUnderlay, plan.op, xf))
+      continue;
     for (int pi = 0; pi < count; ++pi) {
       if (!SelectionIncludesPdfUnderlay(st, pi))
         continue;
       PdfAttachment ghost = PdfRenderCopy(st.drawing.pdfAttachments[static_cast<std::size_t>(pi)]);
-      ghost.insertX += dx;
-      ghost.insertY += dy;
-      ghosts->push_back(ghost);
-    }
-    return;
-  }
-  if (const auto* rs = st.sessionAs<stepengine::RotateSession>()) {
-    float theta = 0.f;
-    if (!CadRotatePreviewTheta(st, curX, curY, &theta))
-      return;
-    const float bx = rs->baseX;
-    const float by = rs->baseY;
-    constexpr float kPdfRadToDeg = 180.f / 3.14159265f;
-    for (int pi = 0; pi < count; ++pi) {
-      if (!SelectionIncludesPdfUnderlay(st, pi))
-        continue;
-      PdfAttachment ghost = PdfRenderCopy(st.drawing.pdfAttachments[static_cast<std::size_t>(pi)]);
-      RotatePdfInsertAroundBase(bx, by, theta, &ghost.insertX, &ghost.insertY);
-      ghost.rotationDeg += theta * kPdfRadToDeg;
-      ghosts->push_back(ghost);
-    }
-    return;
-  }
-  if (const auto* ss = st.sessionAs<stepengine::ScaleSession>()) {
-    if (ss->phase != MP::NeedDestination)
-      return;
-    float sc = 1.f;
-    if (!CadScalePreviewFactor(st, curX, curY, &sc))
-      return;
-    const float bx = ss->baseX;
-    const float by = ss->baseY;
-    for (int pi = 0; pi < count; ++pi) {
-      if (!SelectionIncludesPdfUnderlay(st, pi))
-        continue;
-      PdfAttachment ghost = PdfRenderCopy(st.drawing.pdfAttachments[static_cast<std::size_t>(pi)]);
-      ScalePdfInsertAroundBase(bx, by, sc, &ghost.insertX, &ghost.insertY);
-      ghost.scale = std::max(ghost.scale * sc, 1e-9f);
+      CadTransformPdfUnderlayPlacement(ghost, xf);
       ghosts->push_back(ghost);
     }
   }
@@ -578,6 +546,95 @@ bool EditorViewport::CancelGripEdit() {
   return true;
 }
 
+// The cursor in the annotation's own plane (issue #1700): the snapped point dropped onto it, else where the
+// line of sight meets it. The plan cursor for one in plan seen in plan, and for a box gripped on the datum.
+// False when its plane is seen edge-on.
+bool EditorViewport::AnnotationGripCursor(const CadAnnotation& ann, double* x, double* y) const {
+  *x = m_Cursor.x;
+  *y = m_Cursor.y;
+  const bool datumBox = !CadMtextHasFrameGrips(ann) && ann.kind != CadAnnotation::Kind::DimAligned &&
+      ann.kind != CadAnnotation::Kind::DimLinear;
+  if (!CadAnnotationTilted(ann) && (datumBox || CadViewIsPlan(m_State))) return true;
+  const Camera camera = CadViewCamera(m_State);
+  if (!CadAnnotationRayInPlane(ann, camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
+          static_cast<float>(width()), static_cast<float>(height())), x, y))
+    return false;  // edge-on, snapped or not
+  if (m_Snap.valid) {
+    const ucs::Point2D q = CadAnnotationLocalToPlane(ann, m_Cursor);
+    *x = q.x;
+    *y = q.y;
+  }
+  return true;
+}
+
+// Moves the MTEXT or dimension grip being dragged to the cursor.
+void EditorViewport::DragAnnotationGrip(bool leftHeld) {
+  if (m_State.mtextGripMoveActive && m_State.mtextGripAnnotationIndex >= 0 &&
+      static_cast<std::size_t>(m_State.mtextGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
+    CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.mtextGripAnnotationIndex)];
+    if (leftHeld) m_GripMovedWithButton = true;
+    double gripX = m_Cursor.x, gripY = m_Cursor.y;
+    if (!AnnotationGripCursor(ann, &gripX, &gripY)) {  // its plane went edge-on: hold it where it is
+      return;
+    }
+    if (ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0) {
+      // Issue #1667: move by the insertion grip, resize in the text's own frame by a corner.
+      if (m_State.mtextGripCorner == 4) {
+        const float dx = static_cast<float>(gripX) - m_State.mtextGripDownWorldX;
+        const float dy = static_cast<float>(gripY) - m_State.mtextGripDownWorldY;
+        ann.boxMinX = m_State.mtextGripOrigBoxMinX + dx; ann.boxMaxX = m_State.mtextGripOrigBoxMaxX + dx;
+        ann.boxMinY = m_State.mtextGripOrigBoxMinY + dy; ann.boxMaxY = m_State.mtextGripOrigBoxMaxY + dy;
+        CadMtextSyncInsertion(ann);
+      } else {
+        CadMtextResizeFromGrip(ann, CadMtextModelDisplayFactor(m_State, ann), m_State.mtextGripFixedCornerX,
+                               m_State.mtextGripFixedCornerY, static_cast<float>(gripX),
+                               static_cast<float>(gripY));
+        CadMtextFitHeight(m_State, ann);  // the corner sets the wrap width; the height follows the text
+      }
+      BumpCadGpuCache(m_State);
+    } else if (m_State.mtextGripCorner == 4 && ann.surveyPointLabelForId >= 0) {
+      const float dx = static_cast<float>(gripX) - m_State.mtextGripDownWorldX;
+      const float dy = static_cast<float>(gripY) - m_State.mtextGripDownWorldY;
+      ann.boxMinX = m_State.mtextGripOrigBoxMinX + dx; ann.boxMaxX = m_State.mtextGripOrigBoxMaxX + dx;
+      ann.boxMinY = m_State.mtextGripOrigBoxMinY + dy; ann.boxMaxY = m_State.mtextGripOrigBoxMaxY + dy;
+    } else {
+      ann.boxMinX = std::min(m_State.mtextGripFixedCornerX, static_cast<float>(gripX));
+      ann.boxMaxX = std::max(m_State.mtextGripFixedCornerX, static_cast<float>(gripX));
+      ann.boxMinY = std::min(m_State.mtextGripFixedCornerY, static_cast<float>(gripY));
+      ann.boxMaxY = std::max(m_State.mtextGripFixedCornerY, static_cast<float>(gripY));
+    }
+    if (!(ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0)) {
+      ann.insX = ann.boxMinX; ann.insY = ann.boxMinY; BumpCadGpuCache(m_State);
+    }
+  }
+  if (m_State.dimGripMoveActive && m_State.dimGripAnnotationIndex >= 0 &&
+      static_cast<std::size_t>(m_State.dimGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
+    CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.dimGripAnnotationIndex)];
+    if (leftHeld) m_GripMovedWithButton = true;
+    double gripX = m_Cursor.x, gripY = m_Cursor.y;
+    if (!AnnotationGripCursor(ann, &gripX, &gripY)) {  // its plane went edge-on: hold it where it is
+      return;
+    }
+    const double x = gripX, y = gripY;
+    switch (m_State.dimGripWhich) {
+      case 0: ann.dimExt1X = gripX; ann.dimExt1Y = gripY; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
+      case 1: ann.dimExt2X = gripX; ann.dimExt2Y = gripY; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
+      case 2: case 3:
+        ann.dimSignedOffset = m_State.dimGripOrigSignedOffset + (x - m_State.dimGripDownWorldX) * m_State.dimGripDragNx + (y - m_State.dimGripDownWorldY) * m_State.dimGripDragNy;
+        CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
+      case 4:
+        ann.insX = m_State.dimGripOrigInsX + (x - m_State.dimGripDownWorldX); ann.insY = m_State.dimGripOrigInsY + (y - m_State.dimGripDownWorldY);
+        ann.dimTextUserPlaced = true;  // issue #1676: a dragged label keeps its spot at every scale
+        break;
+      default: break;
+    }
+    CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(m_State, ann), CadAngleDisplaySettings(m_State));
+    float sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
+    if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length)) ann.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
+    BumpCadGpuCache(m_State);
+  }
+}
+
 void EditorViewport::ClearTransientInput() {
   m_Snap = {};
   m_State.viewportSnapPickValid = false;
@@ -626,11 +683,14 @@ void EditorViewport::UpdateWindowResizePreviewGeometry() {
 }
 
 void EditorViewport::paintGL() {
+  QElapsedTimer frameTimer;
+  if (m_State.perfHudVisible) frameTimer.start();
   const int w = qRound(width() * devicePixelRatioF());
   const int h = qRound(height() * devicePixelRatioF());
   if (w <= 0 || h <= 0) return;
-  // New entities still have id zero after their command's pre-edit undo snapshot.
-  // Assign identities before display caches and selection overlays consume them (REQ-076).
+  for (auto& pdf : m_State.drawing.pdfAttachments)
+    if (pdf.needsReload && !PdfAttach_Reload(pdf))
+      m_Log.push_back("Could not reload PDF underlay: " + pdf.filePath);
   EnsureEntityIds(m_State);
   // A named-view restore starts an orientation animation without going through this widget; make
   // sure something is ticking it (REQ-059).
@@ -890,7 +950,8 @@ void EditorViewport::paintGL() {
         m_State.pdfAttachPreviewReady;
     const bool modifyingPdf = (m_State.active == AppCommandState::Kind::Move ||
         m_State.active == AppCommandState::Kind::Copy || m_State.active == AppCommandState::Kind::Scale ||
-        m_State.active == AppCommandState::Kind::Rotate) &&
+        m_State.active == AppCommandState::Kind::Rotate || m_State.active == AppCommandState::Kind::Array ||
+        m_State.gizmoDragActive) &&
         std::any_of(m_State.selection.begin(), m_State.selection.end(), [](const SelectedEntity& e) {
           return e.type == SelectedEntity::Type::PdfUnderlay;
         });
@@ -1003,14 +1064,7 @@ void EditorViewport::paintGL() {
       const int top = std::clamp(qRound((height() - rectPx.top()) * devicePixelRatioF()), 0, h);
       const int viewW = right - left, viewH = top - bottom;
       if (viewW <= 0 || viewH <= 0) continue;
-      Camera camera = Camera::Plan(viewport.modelCenterX - m_State.drawing.worldDocumentOriginX,
-          viewport.modelCenterY - m_State.drawing.worldDocumentOriginY,
-          viewport.safeScale() * viewport.paperHIn * 0.5f);
-      camera.azimuthDeg = viewport.camAzimuthDeg;
-      camera.elevationDeg = viewport.camElevationDeg;
-      camera.rollDeg = viewport.camRollDeg;
-      camera.projection = viewport.camPerspective ? Camera::Projection::Perspective : Camera::Projection::Orthographic;
-      camera.fovDeg = viewport.camFovDeg;
+      const Camera camera = PaperViewportCamera(viewport, m_State.drawing);
       RenderTuning tuning;
       // REQ-518 paper: white paper viewports (the sheet colour #f4f4f2), with near-white linework drawn in dark ink.
       tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f; tuning.paperInk = true;
@@ -1073,7 +1127,10 @@ void EditorViewport::paintGL() {
     painter.save();
     painter.setPen(Qt::NoPen);
     painter.setBrush(QColor(0, 0, 0, 80));
-    painter.drawRect(sheetRect.translated(5, 5));
+    QPainterPath shadow, sheetShape;  // beside the sheet: its viewports are holes the model shows through
+    shadow.addRect(sheetRect.translated(5, 5));
+    sheetShape.addRect(sheetRect);
+    painter.drawPath(shadow.subtracted(sheetShape));
     painter.setBrush(QColor("#f4f4f2"));
     painter.setPen(QPen(QColor("#33383d"), 1));
     QPainterPath sheetPath;
@@ -1222,8 +1279,56 @@ void EditorViewport::paintGL() {
       if (polyline.size() > 1)
         painter.drawPolyline(polyline);
     }
+    // Block inserts on the sheet (issue #1732); their texts are drawn with the sheet's own.
+    const auto sheetLayerShown = [&](const std::string& name) {
+      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
+      return layer == nullptr || (layer->on && !layer->frozen);
+    };
+    const auto sheetLayerFrozen = [&](const std::string& name) {  // a frozen insert hides its whole block
+      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
+      return layer != nullptr && layer->frozen;
+    };
+    const auto blockHighlighted = [&](int index) {
+      return isTrimHighlighted(PaperEntityRef::Type::Block, index);
+    };
+    for (std::size_t bi = 0; bi < layout.paperBlockRefs.size(); ++bi) {
+      const bool highlighted = blockHighlighted(static_cast<int>(bi));
+      painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
+      const EntityAttributes insert = bi < layout.paperBlockRefAttrs.size() ? layout.paperBlockRefAttrs[bi] : EntityAttributes{};
+      if (sheetLayerFrozen(insert.layer)) continue;
+      std::vector<CadBlockWorldSeg> segments;
+      CadBlockCollectWorldLines(m_State.drawing.blockDefs, layout.paperBlockRefs[bi], insert, &segments);
+      for (const CadBlockWorldSeg& s : segments)
+        if (sheetLayerShown(s.attr.layer)) painter.drawLine(project(s.x0, s.y0), project(s.x1, s.y1));
+    }
     const float pxPerInch = static_cast<float>(std::hypot(p1.x() - p0.x(), p1.y() - p0.y()) /
-        std::max<double>(layout.sheetWidthIn(), 1.e-6));
+        std::max(std::hypot(layout.sheetWidthIn(), layout.sheetHeightIn()), 1.e-6f));
+    // Sheet text as it plots (PdfPlot): its height is its cap height, 0.7 of the font's em.
+    auto sheetFont = [&](const std::string& family, float heightIn) {
+      QFont font(family.empty() ? QStringLiteral("Arial") : QString::fromUtf8(family.c_str()));
+      font.setPixelSize(std::clamp(qRound(heightIn * pxPerInch / 0.7f), 1, 230));
+      return font;
+    };
+    // An MTEXT frame's lines, aligned in it by its attachment, along its own axes.
+    auto drawSheetMtext = [&](const CadAnnotation& a, bool behind = false) {
+      painter.save();
+      painter.setFont(sheetFont(a.fontFamily, a.plottedHeightInches));
+      painter.translate(project(std::min(a.boxMinX, a.boxMaxX), std::max(a.boxMinY, a.boxMaxY)));
+      painter.rotate(-a.rotationRad * 180.0 / 3.14159265358979323846);
+      if (behind) painter.scale(1, -1);
+      const QStringList lines = QString::fromUtf8(MtextRichFlattenToPlain(a.text).c_str()).split('\n');
+      const QFontMetricsF metrics(painter.font());
+      const double height = a.plottedHeightInches * pxPerInch, pitch = 1.4 * height;
+      const double frameW = CadMtextFrameWidth(a) * pxPerInch, frameH = CadMtextFrameHeight(a) * pxPerInch;
+      const int attach = std::clamp(a.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
+      double baseline = height + (row == 0 ? 0.0 : (row == 1 ? 0.5 : 1.0) * (frameH - height - pitch * (lines.size() - 1)));
+      for (const QString& line : lines) {
+        const double slack = frameW - metrics.horizontalAdvance(line);
+        painter.drawText(QPointF(column == 0 ? 0.0 : column == 1 ? 0.5 * slack : slack, baseline), line);
+        baseline += pitch;
+      }
+      painter.restore();
+    };
     for (const auto& table : layout.paperTables) {  // issue #768: first-class sheet tables
       painter.setPen(QPen(QColor("#303941"), 1));
       float cx[4], cy[4];
@@ -1252,12 +1357,18 @@ void EditorViewport::paintGL() {
       std::vector<CadTableCellRect> cells;
       CadTableLayoutWorldCells(table, &cells);
       painter.setPen(QColor("#20252a"));
-      painter.setFont(QFont(QString::fromUtf8(table.fontFamily.c_str()),
-          std::max(1, qRound(std::clamp(table.plottedHeightInches * pxPerInch, 1.f, 160.f) * 0.75f))));
+      painter.setFont(sheetFont(table.fontFamily, table.plottedHeightInches));
       for (std::size_t i = 0; i < cells.size() && i < table.cells.size(); ++i) {
-        const QPointF a = project(cells[i].x0, cells[i].y1), b = project(cells[i].x1, cells[i].y0);
-        painter.drawText(QRectF(a, b).normalized().adjusted(2, 1, -1, -1), Qt::AlignLeft | Qt::AlignVCenter,
-                         QString::fromUtf8(table.cells[i].c_str()));
+        // In its cell at any table angle, rows running either way (issue #1700).
+        const CadTableCellRect cell = CadTableLocalCellRect(table, static_cast<int>(i));
+        if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
+        float x = 0.f, y = 0.f, rot = 0.f;
+        CadTableCellPlanTextTop(table, cell, 0.02f, &x, &y, &rot);  // the plot's inset
+        painter.save();
+        painter.translate(project(x, y));
+        painter.rotate(-rot * 180.0 / 3.14159265358979323846);
+        painter.drawText(QPointF(0, table.plottedHeightInches * pxPerInch), QString::fromUtf8(table.cells[i].c_str()));
+        painter.restore();
       }
     }
     for (const auto& leader : layout.paperMultileaders) {  // issue #768: leader paths + label
@@ -1279,11 +1390,18 @@ void EditorViewport::paintGL() {
         drawPath(branch);
       const auto& label = leader.label;
       painter.setPen(QColor("#20252a"));
-      painter.setFont(QFont(QString::fromUtf8(label.fontFamily.c_str()),
-          std::max(1, qRound(std::clamp(label.plottedHeightInches * pxPerInch, 1.f, 160.f) * 0.75f))));
-      painter.drawText(project(label.boxMinX, label.boxMaxY), QString::fromUtf8(label.text.c_str()));
+      drawSheetMtext(label);
     }
-    for (const auto& annotation : layout.paperTexts) {
+    const std::vector<CadBlockShownText> sheetBlockTexts =
+        CadBlockSheetTexts(m_State.drawing.blockDefs, layout, m_State.drawing.modelUnitsPerPlottedInch);
+    for (std::size_t ti = 0; ti < layout.paperTexts.size() + sheetBlockTexts.size(); ++ti) {
+      const CadBlockShownText* blockText = ti < layout.paperTexts.size() ? nullptr : &sheetBlockTexts[ti - layout.paperTexts.size()];
+      if (blockText && (!sheetLayerShown(blockText->attr.layer) || sheetLayerFrozen(blockText->insertLayer))) continue;
+      CadAnnotation annotation = blockText ? blockText->text : layout.paperTexts[ti];
+      if (blockText) {  // its text style's font, as in the model view
+        if (const auto* style = TextStyles::Find(m_State.drawing.textStyles, annotation.styleName)) annotation.fontFamily = style->fontFamily;
+      }
+      const QColor ink(blockText && blockHighlighted(blockText->ref) ? "#00a8ff" : "#20252a");
       const QPointF origin = project(annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMinX : annotation.insX,
                                       annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMaxY : annotation.insY);
       const float fontPx = std::clamp(annotation.plottedHeightInches * pxPerInch, 1.f, 160.f);
@@ -1309,10 +1427,19 @@ void EditorViewport::paintGL() {
           painter.drawText(cell.adjusted(2, 1, -1, -1), Qt::AlignLeft | Qt::AlignVCenter,
                            QString::fromUtf8(annotation.tableCells[static_cast<std::size_t>(i)].c_str()));
         }
-      } else if (annotation.kind == CadAnnotation::Kind::Text || annotation.kind == CadAnnotation::Kind::Mtext) {
-        painter.setPen(QColor("#20252a"));
-        painter.setFont(QFont(QString::fromUtf8(annotation.fontFamily.c_str()), std::max(1, qRound(fontPx * 0.75f))));
-        painter.drawText(origin, QString::fromUtf8(annotation.text.c_str()));
+      } else if (annotation.kind == CadAnnotation::Kind::Mtext) {
+        painter.setPen(ink);
+        drawSheetMtext(annotation, blockText && blockText->behind);
+      } else if (annotation.kind == CadAnnotation::Kind::Text) {
+        // Its insertion is its top-left, as it plots: the baseline is one text height down its own Y axis.
+        painter.setPen(ink);
+        painter.setFont(sheetFont(annotation.fontFamily, annotation.plottedHeightInches));
+        painter.save();
+        painter.translate(origin);
+        painter.rotate(-annotation.rotationRad * 180.0 / 3.14159265358979323846);
+        if (blockText && blockText->behind) painter.scale(1, -1);
+        painter.drawText(QPointF(0, annotation.plottedHeightInches * pxPerInch), QString::fromUtf8(annotation.text.c_str()));
+        painter.restore();
       }
     }
     for (const auto& viewport : layout.viewports) {
@@ -1324,48 +1451,24 @@ void EditorViewport::paintGL() {
       painter.setClipPath(viewportPath);
       painter.setClipRect(clippedViewport, Qt::IntersectClip);
       if (viewport.on) {
-      auto modelProject = [&](double x, double y) {
-        float paperX = 0.f, paperY = 0.f;
-        // Through the viewport's camera (REQ-518 rotated sheets): plan views take the same path as before.
-        ModelToPaperInThroughCamera(viewport, x + m_State.drawing.worldDocumentOriginX,
-            y + m_State.drawing.worldDocumentOriginY, 0.0, &paperX, &paperY);
-        return project(paperX, paperY);
-      };
-      painter.setPen(QPen(QColor("#394d5a"), 1));
-      for (const auto& table : m_State.drawing.cadTables) {
-        QPointF corners[4];
-        for (int c = 0; c < 4; ++c) {
-          float x = 0.f, y = 0.f;
-          CadTableWorldCorner(table, c, &x, &y);
-          corners[c] = modelProject(x, y);
+      // The model's annotations, on a transparent picture of the part of the viewport on screen.
+      const QRect area = clippedViewport.toAlignedRect();
+      const QRectF whole = viewportRect.normalized();
+      if (!area.isEmpty() && whole.width() >= 1.0 && whole.height() >= 1.0) {
+        const qreal dpr = devicePixelRatioF();
+        QImage ink(QSize(qCeil(area.width() * dpr), qCeil(area.height() * dpr)), QImage::Format_ARGB32_Premultiplied);
+        ink.setDevicePixelRatio(dpr);
+        ink.fill(Qt::transparent);
+        {
+          QPainter inkPainter(&ink);
+          const int w = qRound(whole.width()), h = qRound(whole.height());
+          // A view transform, which the painter's own glyph transforms leave alone.
+          inkPainter.setWindow(0, 0, w, h);
+          inkPainter.setViewport(qRound(whole.left()) - area.left(), qRound(whole.top()) - area.top(), w, h);
+          DrawQtViewportAnnotations(inkPainter, m_State, viewport, PaperViewportCamera(viewport, m_State.drawing),
+                                    static_cast<float>(w), static_cast<float>(h));
         }
-        painter.drawPolygon(QPolygonF{corners[0], corners[1], corners[2], corners[3]});
-        const int rows = CadTableRowCount(table);
-        for (int c = 1; c < table.cols; ++c) {
-          float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
-          const float columnOffset = table.width * static_cast<float>(c) / static_cast<float>(table.cols);
-          CadTableLocalToWorld(table, columnOffset, 0.f, &ax, &ay);
-          CadTableLocalToWorld(table, columnOffset, table.height, &bx, &by);
-          painter.drawLine(modelProject(ax, ay), modelProject(bx, by));
-        }
-        for (int r = 1; r < rows; ++r) {
-          float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
-          const float rowOffset = table.height * static_cast<float>(r) / static_cast<float>(rows);
-          CadTableLocalToWorld(table, 0.f, rowOffset, &ax, &ay);
-          CadTableLocalToWorld(table, table.width, rowOffset, &bx, &by);
-          painter.drawLine(modelProject(ax, ay), modelProject(bx, by));
-        }
-        const float textPx = std::clamp(table.plottedHeightInches * pxPerInch, 1.f, 100.f);
-        painter.setFont(QFont(QString::fromUtf8(table.fontFamily.c_str()), std::max(1, qRound(textPx * 0.75f))));
-        for (int i = 0; i < static_cast<int>(table.cells.size()); ++i) {
-          const int row = i / std::max(1, table.cols), col = i % std::max(1, table.cols);
-          float x = 0.f, y = 0.f;
-          const float columnOffset = table.width * static_cast<float>(col) /
-              static_cast<float>(std::max(1, table.cols));
-          const float rowOffset = table.height * static_cast<float>(row) / static_cast<float>(rows);
-          CadTableLocalToWorld(table, columnOffset, rowOffset, &x, &y);
-          painter.drawText(modelProject(x, y), QString::fromUtf8(table.cells[static_cast<std::size_t>(i)].c_str()));
-        }
+        painter.drawImage(area.topLeft(), ink);
       }
       }
       painter.restore();
@@ -1491,7 +1594,7 @@ void EditorViewport::paintGL() {
               // Issue #1667: the frame's corners as drawn (rotated, annotative-scaled), then the insertion.
               float xs[5], ys[5];
               CadMtextGripPoints(m_State, ann, xs, ys);
-              for (int g = 0; g < 5; ++g) grips.push_back({xs[g], ys[g], ann.insZ});
+              for (int g = 0; g < 5; ++g) grips.push_back(CadAnnotationPlaneToLocal(ann, xs[g], ys[g]));
             } else if (ann.kind == CadAnnotation::Kind::Mtext || ann.kind == CadAnnotation::Kind::Table) {
               grips = {{ann.boxMinX, ann.boxMinY, 0}, {ann.boxMaxX, ann.boxMinY, 0},
                        {ann.boxMaxX, ann.boxMaxY, 0}, {ann.boxMinX, ann.boxMaxY, 0}};
@@ -1499,12 +1602,14 @@ void EditorViewport::paintGL() {
             } else if (ann.kind == CadAnnotation::Kind::DimAligned || ann.kind == CadAnnotation::Kind::DimLinear) {
               float sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
               if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length)) {
-                const float offset = ann.dimSignedOffset;
                 double labelX = 0.0, labelY = 0.0;  // the label as drawn (issue #1676)
                 CadDimModelSpaceLabelPosition(m_State, ann, &labelX, &labelY);
-                grips = {{ann.dimExt1X, ann.dimExt1Y, 0}, {ann.dimExt2X, ann.dimExt2Y, 0},
-                         {sx1 + nx * offset, sy1 + ny * offset, 0}, {sx2 + nx * offset, sy2 + ny * offset, 0},
-                         {labelX, labelY, 0}};
+                // In the dimension's own plane (issue #1700): at its elevation when it lies in plan.
+                grips = {CadAnnotationPlaneToLocal(ann, ann.dimExt1X, ann.dimExt1Y),
+                         CadAnnotationPlaneToLocal(ann, ann.dimExt2X, ann.dimExt2Y),
+                         CadAnnotationPlaneToLocal(ann, sx1, sy1),  // the dimension line ends there
+                         CadAnnotationPlaneToLocal(ann, sx2, sy2),
+                         CadAnnotationPlaneToLocal(ann, labelX, labelY)};
               }
             }
           }
@@ -1634,6 +1739,14 @@ void EditorViewport::paintGL() {
       m_State.active != AppCommandState::Kind::Orbit &&
       !viewcube::Contains(cube, m_Last.x(), m_Last.y()))
     DrawCursor(painter);
+  if (frameTimer.isValid()) {
+    const QString text = QString("Viewport paint: %1 ms").arg(frameTimer.nsecsElapsed() / 1e6, 0, 'f', 2);
+    const QRect label = painter.fontMetrics().boundingRect(text).adjusted(-8, -4, 8, 4);
+    const QRect background = label.translated(12 - label.left(), 12 - label.top());
+    painter.fillRect(background, QColor(0, 0, 0, 200));
+    painter.setPen(Qt::white);
+    painter.drawText(background, Qt::AlignCenter, text);
+  }
 }
 
 // REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
@@ -1916,10 +2029,18 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         CadAnnotation& annotation = m_State.drawing.cadAnnotations[static_cast<std::size_t>(annotationIndex)];
         auto screenDistanceSq = [&](double x, double y) {
           float sx = 0.f, sy = 0.f;
-          camera.WorldToScreen(x, y, 0.f, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+          // Where its grips are drawn: in its own plane (issue #1700); a box drawn on the datum stays there.
+          const bool inPlane = CadMtextHasFrameGrips(annotation) ||
+              annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear;
+          const ray3d::Vec3 q = inPlane ? CadAnnotationPlaneToLocal(annotation, x, y) : ray3d::Vec3{x, y, 0.0};
+          camera.WorldToScreen(q.x, q.y, q.z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
           return std::pow(sx - m_Last.x(), 2) + std::pow(sy - m_Last.y(), 2);
         };
-        if (annotation.kind == CadAnnotation::Kind::Mtext || annotation.kind == CadAnnotation::Kind::Table) {
+        double downX = m_Cursor.x, downY = m_Cursor.y;  // the press, in the annotation's plane coordinates
+        const bool reachable = AnnotationGripCursor(annotation, &downX, &downY);
+        if (!reachable) {
+          // Seen edge-on: there is no point of its plane under the cursor to drag.
+        } else if (annotation.kind == CadAnnotation::Kind::Mtext || annotation.kind == CadAnnotation::Kind::Table) {
           // Issue #1667: a plain MTEXT's grips are its drawn (rotated, annotative-scaled) frame corners plus
           // the insertion; a table and a survey-point label keep their axis-aligned box.
           const bool frame = CadMtextHasFrameGrips(annotation);
@@ -1942,7 +2063,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             m_State.mtextGripOrigBoxMinX = annotation.boxMinX; m_State.mtextGripOrigBoxMaxX = annotation.boxMaxX;
             m_State.mtextGripOrigBoxMinY = annotation.boxMinY; m_State.mtextGripOrigBoxMaxY = annotation.boxMaxY;
             m_State.mtextGripAnnotationIndex = annotationIndex; m_State.mtextGripCorner = grip;
-            m_State.mtextGripDownWorldX = static_cast<float>(m_Cursor.x); m_State.mtextGripDownWorldY = static_cast<float>(m_Cursor.y);
+            m_State.mtextGripDownWorldX = static_cast<float>(downX); m_State.mtextGripDownWorldY = static_cast<float>(downY);
             if (grip < 4) {
               const int opposite[] = {2, 3, 0, 1};
               m_State.mtextGripFixedCornerX = xs[opposite[grip]]; m_State.mtextGripFixedCornerY = ys[opposite[grip]];
@@ -1954,11 +2075,10 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         } else if (annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear) {
           float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, measure = 0.f;
           if (CadDimAnyGeometry(annotation, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &measure)) {
-            const float offset = annotation.dimSignedOffset;
             double labelX = 0.0, labelY = 0.0;  // the label as drawn (issue #1676)
             CadDimModelSpaceLabelPosition(m_State, annotation, &labelX, &labelY);
-            const double gx[] = {annotation.dimExt1X, annotation.dimExt2X, sx1 + nx * offset, sx2 + nx * offset, labelX};
-            const double gy[] = {annotation.dimExt1Y, annotation.dimExt2Y, sy1 + ny * offset, sy2 + ny * offset, labelY};
+            const double gx[] = {annotation.dimExt1X, annotation.dimExt2X, sx1, sx2, labelX};
+            const double gy[] = {annotation.dimExt1Y, annotation.dimExt2Y, sy1, sy2, labelY};
             int grip = -1; double nearest = 100.0;
             for (int i = 0; i < 5; ++i) { const double d = screenDistanceSq(gx[i], gy[i]); if (d < nearest) { nearest = d; grip = i; } }
             if (grip >= 0 && nearest <= 100.0) {
@@ -1973,7 +2093,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
               const float dmx = .5f * (sx1 + sx2), dmy = .5f * (sy1 + sy2);
               m_State.dimGripTextAlongN = (annotation.insX - dmx) * nx + (annotation.insY - dmy) * ny;
               m_State.dimGripTextAlongT = (annotation.insX - dmx) * tx + (annotation.insY - dmy) * ty;
-              m_State.dimGripDownWorldX = m_Cursor.x; m_State.dimGripDownWorldY = m_Cursor.y;
+              m_State.dimGripDownWorldX = downX; m_State.dimGripDownWorldY = downY;
               m_State.dimGripMoveActive = true;
               m_GripMovedWithButton = false;
               if (changed) changed(); update(); return;
@@ -2549,64 +2669,13 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
       ApplyAlignmentLabelDrag(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y));
     }
-    if (m_State.mtextGripMoveActive && m_State.mtextGripAnnotationIndex >= 0 &&
-        static_cast<std::size_t>(m_State.mtextGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
-      CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.mtextGripAnnotationIndex)];
-      if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
-      if (ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0) {
-        // Issue #1667: move by the insertion grip, resize in the text's own frame by a corner.
-        if (m_State.mtextGripCorner == 4) {
-          const float dx = static_cast<float>(m_Cursor.x) - m_State.mtextGripDownWorldX;
-          const float dy = static_cast<float>(m_Cursor.y) - m_State.mtextGripDownWorldY;
-          ann.boxMinX = m_State.mtextGripOrigBoxMinX + dx; ann.boxMaxX = m_State.mtextGripOrigBoxMaxX + dx;
-          ann.boxMinY = m_State.mtextGripOrigBoxMinY + dy; ann.boxMaxY = m_State.mtextGripOrigBoxMaxY + dy;
-          CadMtextSyncInsertion(ann);
-        } else {
-          CadMtextResizeFromGrip(ann, CadMtextModelDisplayFactor(m_State, ann), m_State.mtextGripFixedCornerX,
-                                 m_State.mtextGripFixedCornerY, static_cast<float>(m_Cursor.x),
-                                 static_cast<float>(m_Cursor.y));
-          CadMtextFitHeight(m_State, ann);  // the corner sets the wrap width; the height follows the text
-        }
-        BumpCadGpuCache(m_State);
-      } else if (m_State.mtextGripCorner == 4 && ann.surveyPointLabelForId >= 0) {
-        const float dx = static_cast<float>(m_Cursor.x) - m_State.mtextGripDownWorldX;
-        const float dy = static_cast<float>(m_Cursor.y) - m_State.mtextGripDownWorldY;
-        ann.boxMinX = m_State.mtextGripOrigBoxMinX + dx; ann.boxMaxX = m_State.mtextGripOrigBoxMaxX + dx;
-        ann.boxMinY = m_State.mtextGripOrigBoxMinY + dy; ann.boxMaxY = m_State.mtextGripOrigBoxMaxY + dy;
-      } else {
-        ann.boxMinX = std::min(m_State.mtextGripFixedCornerX, static_cast<float>(m_Cursor.x));
-        ann.boxMaxX = std::max(m_State.mtextGripFixedCornerX, static_cast<float>(m_Cursor.x));
-        ann.boxMinY = std::min(m_State.mtextGripFixedCornerY, static_cast<float>(m_Cursor.y));
-        ann.boxMaxY = std::max(m_State.mtextGripFixedCornerY, static_cast<float>(m_Cursor.y));
-      }
-      if (!(ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0)) {
-        ann.insX = ann.boxMinX; ann.insY = ann.boxMinY; BumpCadGpuCache(m_State);
-      }
-    }
-    if (m_State.dimGripMoveActive && m_State.dimGripAnnotationIndex >= 0 &&
-        static_cast<std::size_t>(m_State.dimGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
-      CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.dimGripAnnotationIndex)];
-      if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
-      const double x = m_Cursor.x, y = m_Cursor.y;
-      switch (m_State.dimGripWhich) {
-        case 0: ann.dimExt1X = m_Cursor.x; ann.dimExt1Y = m_Cursor.y; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-        case 1: ann.dimExt2X = m_Cursor.x; ann.dimExt2Y = m_Cursor.y; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-        case 2: case 3:
-          ann.dimSignedOffset = m_State.dimGripOrigSignedOffset + (x - m_State.dimGripDownWorldX) * m_State.dimGripDragNx + (y - m_State.dimGripDownWorldY) * m_State.dimGripDragNy;
-          CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-        case 4:
-          ann.insX = m_State.dimGripOrigInsX + (x - m_State.dimGripDownWorldX); ann.insY = m_State.dimGripOrigInsY + (y - m_State.dimGripDownWorldY);
-          ann.dimTextUserPlaced = true;  // issue #1676: a dragged label keeps its spot at every scale
-          break;
-        default: break;
-      }
-      CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(m_State, ann), CadAngleDisplaySettings(m_State));
-      float sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
-      if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length)) ann.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
-      BumpCadGpuCache(m_State);
-    }
+    DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
+  } else if (m_State.mtextGripMoveActive || m_State.dimGripMoveActive) {
+    // The work plane is edge-on (text standing in a front view): the grip's own plane may still be in sight.
+    m_Snap = {};
+    DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
   }
   update();
 }

@@ -289,6 +289,15 @@ class DimSession final : public CommandSession {
   bool linearDraftVertical = false;
   bool linearOrientUserLock = false;
   float lockCursorWx = 0.f, lockCursorWy = 0.f;
+  /// DIMLINEAR Rotated (AutoCAD's R option): a fixed angle for the dimension line, in radians.
+  bool linearRotated = false;
+  double linearRotationRad = 0.0;
+  bool awaitingRotationAngle = false;
+
+  /// The dimension line's angle the draft and the commit use: the Rotated angle, else H or V.
+  [[nodiscard]] double linearAngleRad() const {
+    return linearRotated ? linearRotationRad : (linearDraftVertical ? 1.57079632679489661923 : 0.0);
+  }
 
   void resetDraft() {
     phase = DimPhase::WaitExt1;
@@ -296,6 +305,9 @@ class DimSession final : public CommandSession {
     linearDraftVertical = false;
     linearOrientUserLock = false;
     lockCursorWx = lockCursorWy = 0.f;
+    linearRotated = false;
+    linearRotationRad = 0.0;
+    awaitingRotationAngle = false;
   }
 
   [[nodiscard]] CadCommandKind kind() const override {

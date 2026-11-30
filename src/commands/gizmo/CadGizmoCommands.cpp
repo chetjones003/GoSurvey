@@ -272,6 +272,34 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
     case T::Annotation:
       if (k < st.drawing.cadAnnotations.size()) {
         const CadAnnotation& a = st.drawing.cadAnnotations[k];
+        if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
+                                       a.kind == CadAnnotation::Kind::DimAngular)) {  // its box where it stands (issue #1700)
+          CadAnnotation inPlane = a;
+          inPlane.nx = 0.f;
+          inPlane.ny = 0.f;
+          inPlane.nz = 1.f;
+          float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+          CadAnnotationRoughBounds(inPlane, st.drawing.modelUnitsPerPlottedInch, &x0, &y0, &x1, &y1);
+          for (const ray3d::Vec3& p : {CadAnnotationPlaneToLocal(a, x0, y0), CadAnnotationPlaneToLocal(a, x1, y0),
+                                       CadAnnotationPlaneToLocal(a, x1, y1), CadAnnotationPlaneToLocal(a, x0, y1),
+                                       CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y),
+                                       CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y)})
+            grow(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+          if (a.kind == CadAnnotation::Kind::DimAngular) {  // and its vertex
+            const ray3d::Vec3 v = CadAnnotationPlaneToLocal(a, a.dimAngVertexX, a.dimAngVertexY);
+            grow(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
+          }
+          break;
+        }
+        if (CadAnnotationTilted(a)) {  // its quad where it stands (issue #1700)
+          float xs[4], ys[4];
+          CadTextAnnotationQuad(a, CadAnnotationHeightWorld(a, st.drawing.modelUnitsPerPlottedInch), xs, ys);
+          ray3d::Vec3 q[4];
+          CadAnnotationQuadToLocal(a, xs, ys, q);
+          for (const ray3d::Vec3& p : q)
+            grow(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+          break;
+        }
         float mnx = 0.f, mny = 0.f, mxx = 0.f, mxy = 0.f;
         CadAnnotationRoughBounds(a, st.drawing.modelUnitsPerPlottedInch, &mnx, &mny, &mxx, &mxy);
         grow(mnx, mny, a.insZ);
@@ -279,8 +307,20 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
       }
       break;
     case T::Table:
-      if (k < st.drawing.cadTables.size())
-        grow(st.drawing.cadTables[k].insX, st.drawing.cadTables[k].insY, st.drawing.cadTables[k].insZ);
+      if (k < st.drawing.cadTables.size()) {
+        // Its corners where they stand: in its plane when tilted (issue #1700).
+        const CadTable& t = st.drawing.cadTables[k];
+        if (!CadTableTilted(t)) {
+          grow(t.insX, t.insY, t.insZ);
+          break;
+        }
+        const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
+        const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+        for (int c = 0; c < 4; ++c) {
+          const ray3d::Vec3 q = CadTableLocalToPoint3(t, lx[c], ly[c]);
+          grow(static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z));
+        }
+      }
       break;
     case T::PdfUnderlay:
       if (k < st.drawing.pdfAttachments.size())

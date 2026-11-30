@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <string_view>
 #include <vector>
 
@@ -141,46 +142,62 @@ const Dwg_Object* ContextDictionaryItem(const Dwg_Data& dwg, const Dwg_Object_DI
   return nullptr;
 }
 
-[[nodiscard]] const Dwg_Object* ResolveDefaultContextFromManager(const Dwg_Data* dwg,
-                                                                 const Dwg_Object* mgrShell) {
+/// The annotation context objects of an entity's context manager, in stored order: AutoCAD's
+/// dictionary form (ACDB_ANNOTATIONSCALES) or LibreDWG's CONTEXTDATAMANAGER form.
+[[nodiscard]] std::vector<const Dwg_Object*> ContextObjectsFromManager(const Dwg_Data* dwg,
+                                                                       const Dwg_Object* mgrShell) {
   assert(dwg != nullptr && mgrShell != nullptr);
+  std::vector<const Dwg_Object*> out;
+  const auto add = [&](const BITCODE_H ref) {
+    if (ref == nullptr || ref->absolute_ref == 0) return;
+    const Dwg_Object* context = dwg_resolve_handle_silent(const_cast<Dwg_Data*>(dwg), ref->absolute_ref);
+    if (context != nullptr && IsAnnotationContextType(context->fixedtype)) out.push_back(context);
+  };
   if (mgrShell->fixedtype == DWG_TYPE_DICTIONARY && mgrShell->tio.object) {
     const auto* scales = ContextDictionaryItem(*dwg, *mgrShell->tio.object->tio.DICTIONARY,
                                               "ACDB_ANNOTATIONSCALES");
-    if (!scales || scales->fixedtype != DWG_TYPE_DICTIONARY || !scales->tio.object) return nullptr;
+    if (!scales || scales->fixedtype != DWG_TYPE_DICTIONARY || !scales->tio.object) return out;
     const auto* dictionary = scales->tio.object->tio.DICTIONARY;
-    const Dwg_Object* fallback = nullptr;
-    for (BITCODE_BL i = 0; i < dictionary->numitems; ++i) {
-      if (!dictionary->itemhandles || !dictionary->itemhandles[i]) continue;
-      const auto* context = dwg_resolve_handle_silent(const_cast<Dwg_Data*>(dwg), dictionary->itemhandles[i]->absolute_ref);
-      if (!context || !IsAnnotationContextType(context->fixedtype)) continue;
-      if (ContextObjectIsDefault(context)) return context;
-      if (!fallback) fallback = context;
-    }
-    return fallback;
+    if (dictionary->itemhandles != nullptr)
+      for (BITCODE_BL i = 0; i < dictionary->numitems; ++i) add(dictionary->itemhandles[i]);
+    return out;
   }
   if (mgrShell->fixedtype != DWG_TYPE_CONTEXTDATAMANAGER || mgrShell->tio.object == nullptr)
-    return nullptr;
+    return out;
   const Dwg_Object_CONTEXTDATAMANAGER* mgr = mgrShell->tio.object->tio.CONTEXTDATAMANAGER;
   if (mgr == nullptr || mgr->num_submgrs < 1 || mgr->submgrs == nullptr)
-    return nullptr;
+    return out;
   const Dwg_CONTEXTDATA_submgr& sub = mgr->submgrs[0];
-  if (sub.num_entries < 1 || sub.entries == nullptr)
+  if (sub.entries != nullptr)
+    for (BITCODE_BL i = 0; i < sub.num_entries; ++i) add(sub.entries[i].itemhandle);
+  return out;
+}
+
+[[nodiscard]] const Dwg_Object* ResolveDefaultContextFromManager(const Dwg_Data* dwg,
+                                                                 const Dwg_Object* mgrShell) {
+  const std::vector<const Dwg_Object*> contexts = ContextObjectsFromManager(dwg, mgrShell);
+  for (const Dwg_Object* context : contexts)
+    if (ContextObjectIsDefault(context)) return context;
+  return contexts.empty() ? nullptr : contexts.front();
+}
+
+/// The SCALE an MTEXT or TEXT context names, or null.
+[[nodiscard]] const Dwg_Object_SCALE* ContextScale(const Dwg_Data* dwg, const Dwg_Object* context,
+                                                  std::uint64_t* scaleHandle) {
+  assert(dwg != nullptr && context != nullptr && context->tio.object != nullptr);
+  BITCODE_H ref = nullptr;
+  if (context->fixedtype == DWG_TYPE_MTEXTOBJECTCONTEXTDATA && context->tio.object->tio.MTEXTOBJECTCONTEXTDATA)
+    ref = context->tio.object->tio.MTEXTOBJECTCONTEXTDATA->scale;
+  else if (context->fixedtype == DWG_TYPE_TEXTOBJECTCONTEXTDATA && context->tio.object->tio.TEXTOBJECTCONTEXTDATA)
+    ref = context->tio.object->tio.TEXTOBJECTCONTEXTDATA->scale;
+  if (ref == nullptr || ref->absolute_ref == 0)
     return nullptr;
-  const Dwg_Object* fallback = nullptr;
-  for (BITCODE_BL i = 0; i < sub.num_entries; ++i) {
-    if (sub.entries[i].itemhandle == nullptr || sub.entries[i].itemhandle->absolute_ref == 0)
-      continue;
-    Dwg_Object* ctxObj =
-        dwg_resolve_handle_silent(const_cast<Dwg_Data*>(dwg), sub.entries[i].itemhandle->absolute_ref);
-    if (ctxObj == nullptr || !IsAnnotationContextType(ctxObj->fixedtype))
-      continue;
-    if (ContextObjectIsDefault(ctxObj))
-      return ctxObj;
-    if (fallback == nullptr)
-      fallback = ctxObj;
-  }
-  return fallback;
+  const Dwg_Object* scale = dwg_resolve_handle_silent(const_cast<Dwg_Data*>(dwg), ref->absolute_ref);
+  if (scale == nullptr || scale->fixedtype != DWG_TYPE_SCALE || scale->tio.object == nullptr)
+    return nullptr;
+  if (scaleHandle != nullptr)
+    *scaleHandle = scale->handle.value;
+  return scale->tio.object->tio.SCALE;
 }
 
 [[nodiscard]] int CountContextObjectsImpl(const Dwg_Data* dwg) {
@@ -369,7 +386,7 @@ void InitAnnotScaleBase(Dwg_Data* dwg, Dwg_Object* ctxObj, BITCODE_HV scaleAbsRe
 }
 
 [[nodiscard]] Dwg_Object* AppendMtextContextObject(Dwg_Data* dwg, const Dwg_Entity_MTEXT* src,
-                                                   BITCODE_HV scaleAbsRef, bool isDefault) {
+                                                   BITCODE_HV scaleAbsRef, bool isDefault, double sizeFactor) {
   assert(dwg != nullptr && src != nullptr);
   const int classNumber = EnsureMtextContextClass(dwg);
   if (classNumber < 0)
@@ -386,10 +403,11 @@ void InitAnnotScaleBase(Dwg_Data* dwg, Dwg_Object* ctxObj, BITCODE_HV scaleAbsRe
   ctx->attachment = src->attachment;
   ctx->ins_pt = src->ins_pt;
   ctx->x_axis_dir = src->x_axis_dir;
-  ctx->rect_width = src->rect_width;
-  ctx->rect_height = src->rect_height;
-  ctx->extents_width = src->extents_width > 0.0 ? src->extents_width : src->rect_width;
-  ctx->extents_height = src->extents_height > 0.0 ? src->extents_height : src->rect_height;
+  // Issue #1685: a context holds the frame as it is at its own scale.
+  ctx->rect_width = src->rect_width * sizeFactor;
+  ctx->rect_height = src->rect_height * sizeFactor;
+  ctx->extents_width = (src->extents_width > 0.0 ? src->extents_width : src->rect_width) * sizeFactor;
+  ctx->extents_height = (src->extents_height > 0.0 ? src->extents_height : src->rect_height) * sizeFactor;
   ctx->column_type = src->column_type;
   return obj;
 }
@@ -644,6 +662,7 @@ struct ContextSource {
   const Dwg_Entity_INSERT* insert;
   const Dwg_DIMENSION_common* dimension;
   const Dwg_Entity_MULTILEADER* mleader = nullptr;
+  double writtenUnitsPerPlottedInch = 0.0;  ///< MTEXT: scale the entity was written at; 0 = same frame everywhere
 };
 
 struct ContextPair {
@@ -652,11 +671,15 @@ struct ContextPair {
 };
 
 [[nodiscard]] Dwg_Object* MakeContextObject(Dwg_Data* dwg, const ContextSource& src, BITCODE_HV scaleAbsRef,
-                                            bool isDefault) {
+                                            bool isDefault, const CadAnnotationScale& scale) {
   assert(dwg != nullptr);
   switch (src.kind) {
-  case CtxObjectKind::Mtext:
-    return AppendMtextContextObject(dwg, src.mtext, scaleAbsRef, isDefault);
+  case CtxObjectKind::Mtext: {
+    const double scaleMup = CadAnnotationScaleModelUnitsPerPlottedInch(scale);
+    const double factor = src.writtenUnitsPerPlottedInch > 0.0 && scaleMup > 0.0
+        ? scaleMup / src.writtenUnitsPerPlottedInch : 1.0;
+    return AppendMtextContextObject(dwg, src.mtext, scaleAbsRef, isDefault, std::isfinite(factor) ? factor : 1.0);
+  }
   case CtxObjectKind::Text:
     return AppendTextContextObject(dwg, src.text, scaleAbsRef, isDefault);
   case CtxObjectKind::Blkref:
@@ -697,7 +720,7 @@ struct ContextPair {
     if (it == ctx->scaleNameToHandle.end() || it->second == 0)
       continue;
     const bool isDefault = !defaultScaleName.empty() && sc->name == defaultScaleName;
-    Dwg_Object* ctxObj = MakeContextObject(dwg, src, it->second, isDefault);
+    Dwg_Object* ctxObj = MakeContextObject(dwg, src, it->second, isDefault, *sc);
     if (ctxObj == nullptr)
       return false;
     pairs.push_back(ContextPair{sc, ctxObj->index});
@@ -762,9 +785,9 @@ void DwgExportAnnotContextRegisterScale(DwgExportAnnotContext* ctx, std::string_
 
 bool DwgExportAttachMtextAnnotationContext(DwgExportAnnotContext* ctx, Dwg_Object_Entity* ent,
                                          const Dwg_Entity_MTEXT* mtext, const CadAnnotation& an,
-                                         const AppCommandState& st) {
+                                         const AppCommandState& st, double writtenUnitsPerPlottedInch) {
   assert(mtext != nullptr);
-  const ContextSource src{CtxObjectKind::Mtext, mtext, nullptr, nullptr, nullptr};
+  const ContextSource src{CtxObjectKind::Mtext, mtext, nullptr, nullptr, nullptr, nullptr, writtenUnitsPerPlottedInch};
   return AttachContextObjects(ctx, ent, st, an, src, &ctx->mtextContextObjectsWritten);
 }
 
@@ -928,6 +951,41 @@ const Dwg_Object* DwgImportResolveDefaultContextObject(const Dwg_Data* dwg, cons
   if (mgrShell == nullptr)
     return nullptr;
   return ResolveDefaultContextFromManager(dwg, mgrShell);
+}
+
+double DwgImportDefaultContextUnitsPerPlottedInch(const Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
+  assert(dwg != nullptr && ent != nullptr);
+  const Dwg_Object* mgrShell = ResolveContextManagerObject(dwg, ent);
+  if (mgrShell == nullptr)
+    return 0.0;
+  for (const Dwg_Object* context : ContextObjectsFromManager(dwg, mgrShell)) {
+    if (!ContextObjectIsDefault(context))
+      continue;
+    const Dwg_Object_SCALE* scale = ContextScale(dwg, context, nullptr);
+    if (scale == nullptr || !(scale->paper_units > 0.0) || !(scale->drawing_units > 0.0))
+      return 0.0;
+    const double mup = scale->drawing_units / scale->paper_units;
+    return std::isfinite(mup) ? mup : 0.0;
+  }
+  return 0.0;
+}
+
+const Dwg_Object_MTEXTOBJECTCONTEXTDATA* DwgImportMtextContextForScale(const Dwg_Data* dwg,
+                                                                      const Dwg_Object_Entity* ent,
+                                                                      std::uint64_t scaleHandle) {
+  assert(dwg != nullptr && ent != nullptr);
+  if (scaleHandle == 0)
+    return nullptr;
+  const Dwg_Object* mgrShell = ResolveContextManagerObject(dwg, ent);
+  if (mgrShell == nullptr)
+    return nullptr;
+  for (const Dwg_Object* context : ContextObjectsFromManager(dwg, mgrShell)) {
+    std::uint64_t handle = 0;
+    if (context->fixedtype == DWG_TYPE_MTEXTOBJECTCONTEXTDATA && ContextScale(dwg, context, &handle) != nullptr &&
+        handle == scaleHandle)
+      return context->tio.object->tio.MTEXTOBJECTCONTEXTDATA;
+  }
+  return nullptr;
 }
 
 void DwgImportAnnotativeScaleNames(const Dwg_Data* dwg, const Dwg_Object_Entity* ent,

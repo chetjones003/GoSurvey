@@ -97,6 +97,7 @@
   /// REQ-142 Toolspace (Prospector / Settings). Session-only; not written to `internal document payload`.
   enum class ToolspaceTab : std::uint8_t { Prospector = 0, Settings = 1, Project = 2 };
   bool showToolspaceWindow = true;
+  bool toolspaceVisibilityRequested = false;  ///< Apply the next explicit command to the editor dock.
   /// View Manager (REQ-106) — the dialog half of "a VIEW command/dialog". Session-only, like the
   /// other manager windows: which panels are open is not a property of the drawing.
   bool showViewManagerWindow = false;

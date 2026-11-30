@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "CadEntities.hpp"
-#include "HatchGeom.hpp"
+#include <GoSurvey/Document/HatchGeom.hpp>
 #include "HatchPat.hpp"
 
 // Hatch line-pattern generation for the HATCH command (REQ-043, ADR-018). Given a filled region and a
@@ -177,6 +177,37 @@ inline int BuildSegments(const CadFilledRegion& fr, const hatchpat::Def& def, st
     }
   }
   return count;
+}
+
+/// The pattern as 3D segments (x0,y0,z0,x1,y1,z1 per segment) lying in the hatch's own plane
+/// (issue #1700). A flat hatch is \ref BuildSegments at its elevation; a tilted one is built in its
+/// OCS, where AutoCAD lays the pattern out, and placed back in the plane. Returns the segment count.
+inline int BuildSegmentsInPlane(const CadFilledRegion& fr, const hatchpat::Def& def, std::vector<double>* out) {
+  if (!out)
+    return 0;
+  std::vector<double> flat;
+  ucs::Ucs ocs;
+  if (hatchgeom::IsFlat(fr) || !hatchgeom::Ocs(fr, &ocs)) {
+    const int n = BuildSegments(fr, def, &flat);
+    const double z = fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0;
+    for (std::size_t k = 0; k + 3 < flat.size(); k += 4)
+      out->insert(out->end(), {flat[k], flat[k + 1], z, flat[k + 2], flat[k + 3], z});
+    return n;
+  }
+  CadFilledRegion local = fr;  // the boundary in OCS X/Y, where the planar generator works
+  for (std::size_t k = 0; k + 2 < local.vertsXyz.size(); k += 3) {
+    const ucs::Point2D q = ucs::WorldToPlane(ocs, {fr.vertsXyz[k], fr.vertsXyz[k + 1], fr.vertsXyz[k + 2]});
+    local.vertsXyz[k] = q.x;
+    local.vertsXyz[k + 1] = q.y;
+    local.vertsXyz[k + 2] = 0.0;
+  }
+  const int n = BuildSegments(local, def, &flat);
+  for (std::size_t k = 0; k + 3 < flat.size(); k += 4) {
+    const ray3d::Vec3 a = ucs::PlaneToWorld(ocs, {flat[k], flat[k + 1]});
+    const ray3d::Vec3 b = ucs::PlaneToWorld(ocs, {flat[k + 2], flat[k + 3]});
+    out->insert(out->end(), {a.x, a.y, a.z, b.x, b.y, b.z});
+  }
+  return n;
 }
 
 }  // namespace hatchpattern

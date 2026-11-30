@@ -19,18 +19,37 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace {
 
+std::vector<std::string> BlockVisibilityForEditedEntities(
+    const std::vector<EntityAttributes>& edited, const std::vector<EntityAttributes>& original,
+    const std::vector<std::string>& visibility, size_t count) {
+  std::unordered_map<std::uint64_t, std::string_view> visibilityById;
+  for (size_t i = 0; i < original.size() && i < visibility.size(); ++i) {
+    if (original[i].id != 0 && !visibility[i].empty())
+      visibilityById.emplace(original[i].id, visibility[i]);
+  }
+  std::vector<std::string> result(count);
+  for (size_t i = 0; i < count && i < edited.size(); ++i) {
+    if (const auto it = visibilityById.find(edited[i].id); it != visibilityById.end())
+      result[i] = it->second;
+  }
+  return result;
+}
+
 void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockContent* c) {
   assert(c != nullptr);
+  c->lineVis = BlockVisibilityForEditedEntities(st.drawing.userLineAttrs, c->userLineAttrs,
+                                               c->lineVis, st.drawing.lineCount());
+  c->circleVis = BlockVisibilityForEditedEntities(st.drawing.userCircleAttrs, c->userCircleAttrs,
+                                                 c->circleVis, st.drawing.circleCount());
   // Same entity store copy as CadBlockCaptureDrawing, then the attribute arrays are padded.
   static_cast<CadEntityStore&>(*c) = static_cast<const CadEntityStore&>(st.drawing);
   c->userLineAttrs.resize(st.drawing.lineCount());
-  c->lineVis.assign(st.drawing.lineCount(), "");
   c->userCircleAttrs.resize(st.drawing.circleCount());
-  c->circleVis.assign(st.drawing.circleCount(), "");
   EnsureCircleNormals(c->userCircleNormals, st.drawing.circleCount());
   c->userArcAttrs.resize(st.drawing.userArcs.size());
   c->userEllAttrs.resize(st.drawing.userEllipses.size());
@@ -39,6 +58,102 @@ void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockCont
   c->cadSolidAttrs.resize(st.drawing.cadSolids.size());
 }
 
+void CloseBlockTest(AppCommandState& st, std::vector<std::string>& log) {
+  CancelActiveCommand(st, log);
+  auto session = std::move(*st.blockTest);
+  CadRestoreGeometrySnapshot(st, session.editor);
+  auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+  doc.undoStack = std::move(session.undo);
+  doc.redoStack = std::move(session.redo);
+  ClearCadSelection(st);
+  st.selection = std::move(session.selection);
+  st.hiddenEntityIds = std::move(session.hiddenEntities);
+  st.nextEntityId = session.nextEntityId;
+  st.viewportPanX = session.panX;
+  st.viewportPanY = session.panY;
+  st.viewportPanZ = session.panZ;
+  st.viewportZoom = session.zoom;
+  st.viewportAzimuthDeg = session.azimuth;
+  st.viewportElevationDeg = session.elevation;
+  st.viewportRollDeg = session.roll;
+  st.viewportFovDeg = session.fov;
+  st.viewportProjection = session.projection;
+  st.pendingZoomExtents = session.pendingZoom;
+  st.blockAuthoringPaletteOpen = session.paletteOpen;
+  st.showConnectionModesWindow = session.connectionModesOpen;
+  st.blockEditCloseAsked = false;
+  st.blockTest.reset();
+  BumpCadGpuCache(st);
+  if (session.editorWasClean)
+    st.blockEditCleanRevision = st.cadGpuRevision;
+}
+
+void StartBlockTest(AppCommandState& st, std::vector<std::string>& log) {
+  if (!st.blockEditActive || st.blockEditorName.empty()) {
+    log.push_back("BTESTBLOCK — open a block with BEDIT first.");
+    return;
+  }
+  if (st.blockTest)
+    CloseBlockTest(st, log);
+  const int index = CadBlockFindDef(st.drawing.blockDefs, st.blockEditorName);
+  if (index < 0 || st.activeDrawingIdx < 0 ||
+      static_cast<size_t>(st.activeDrawingIdx) >= st.documents.size()) {
+    log.push_back("BTESTBLOCK — the block being edited is unavailable.");
+    return;
+  }
+
+  DrawingGeometrySnapshot preview;
+  preview.content.blockDefs = st.drawing.blockDefs;
+  auto& definition = preview.content.blockDefs[static_cast<size_t>(index)];
+  HarvestDrawingPrimitivesIntoContent(st, &definition.content);
+  const auto& content = definition.content;
+  if (content.lineCount() == 0 && content.circleCount() == 0 &&
+      content.userArcs.empty() && content.userEllipses.empty() &&
+      content.userPolylineOffsets.size() < 2 && content.cadAnnotations.empty() &&
+      content.cadMeshes.empty() && content.cadSolids.empty() &&
+      content.nested.empty() && definition.attrDefs.empty()) {
+    log.push_back("BTESTBLOCK — the block has no objects to test.");
+    return;
+  }
+
+  preview.content.drawingLayerTable = st.drawing.drawingLayerTable;
+  preview.content.textStyles = st.drawing.textStyles;
+  preview.content.dimensionStyles = st.drawing.dimensionStyles;
+  preview.content.multileaderStyles = st.drawing.multileaderStyles;
+  preview.content.drawingInsUnits = st.drawing.drawingInsUnits;
+  preview.content.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;
+  CadBlockRef reference;
+  reference.defName = definition.name;
+  for (const auto& attr : definition.attrDefs)
+    CadBlockAttrSet(&reference, attr.tag, attr.defaultValue);
+  if (!definition.visibilityStates.empty())
+    reference.visState = definition.visibilityStates.front();
+  preview.content.cadBlockRefs.push_back(std::move(reference));
+  preview.content.cadBlockRefAttrs.emplace_back();
+  preview.content.cadBlockRefAttrs.back().layer = "0";
+
+  CancelActiveCommand(st, log);
+  auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+  st.blockTest.emplace(AppCommandState::BlockTestSession{
+      CadCaptureGeometrySnapshot(st, "Test Block"), {}, {}, st.selection, st.hiddenEntityIds,
+      st.nextEntityId,
+      st.viewportPanX, st.viewportPanY, st.viewportPanZ, st.viewportZoom, st.viewportAzimuthDeg,
+      st.viewportElevationDeg, st.viewportRollDeg, st.viewportFovDeg, st.viewportProjection,
+      st.pendingZoomExtents, st.blockAuthoringPaletteOpen, st.showConnectionModesWindow,
+      st.blockEditCleanRevision == st.cadGpuRevision});
+  st.blockTest->undo.swap(doc.undoStack);
+  st.blockTest->redo.swap(doc.redoStack);
+  CadRestoreGeometrySnapshot(st, preview);
+  ClearCadSelection(st);
+  st.hiddenEntityIds.clear();
+  st.blockAuthoringPaletteOpen = false;
+  st.showConnectionModesWindow = false;
+  st.blockEditCloseAsked = false;
+  st.pendingZoomExtents = true;
+  BumpCadGpuCache(st);
+  EnsureEntityIds(st);
+  log.push_back("BTESTBLOCK — testing \"" + st.blockEditorName + "\". BCLOSE returns to the block editor.");
+}
 
 CadBlockParamKind ParseParamKind(const std::string& s) {
   const std::string l = StringUtil::toLowerAsciiCopy(s);
@@ -97,9 +212,27 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
                              std::vector<std::string>& log) {
   const std::string tok = StringUtil::toLowerAsciiCopy(plotTok);
 
+  if (tok == "btestblock") {
+    StartBlockTest(st, log);
+    return true;
+  }
+  if (st.blockTest) {
+    if (tok == "bclose") {
+      CloseBlockTest(st, log);
+      log.push_back("BCLOSE — test block closed; back in the block editor.");
+      return true;
+    }
+    if (tok == "bedit" || tok == "bsave" || tok == "bsaveas" || tok == "bparam" ||
+        tok == "baction" || tok == "bvisibility" || tok == "attdef" || tok == "beditadd" ||
+        tok == "bconnect" || tok == "bconnectedit" || tok == "bconnectmode" || tok == "blockfitting") {
+      log.push_back(plotTok + " — close the test block first (BCLOSE).");
+      return true;
+    }
+  }
+
   if (tok == "block" || tok == "-block") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 3) {
+    if (f.size() < 3 || f.size() > 5) {
       log.push_back("BLOCK — usage: BLOCK <name>, <baseX>, <baseY>[, RETAIN|DELETE|CONVERT][, <baseZ>].");
       return true;
     }
@@ -112,12 +245,8 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     float bx = 0.f, by = 0.f, bz = 0.f;
-    try {
-      bx = std::stof(f[1]);
-      by = std::stof(f[2]);
-      if (f.size() >= 5)
-        bz = std::stof(f[4]);
-    } catch (...) {
+    if (!TryParseF(f[1], bx) || !TryParseF(f[2], by) ||
+        (f.size() == 5 && !TryParseF(f[4], bz))) {
       log.push_back("BLOCK — base point must be numbers.");
       return true;
     }
@@ -131,7 +260,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     def.baseY = by;
     def.baseZ = bz;
     def.units = CadDrawingInsUnitsName(st.drawing.drawingInsUnits);
-    CaptureSelectionInto(st, &def.content, bx, by, bz);
+    CaptureSelectionInto(st, &def.content, bx, by, bz, &log, "BLOCK");
     CadBlockBakeBasePoint(&def);
     for (const CadBlockNested& n : def.content.nested) {
       if (CadBlockWouldCycle(st.drawing.blockDefs, def.name, n.defName)) {
@@ -162,28 +291,29 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "insert") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 3) {
+    if (f.size() < 2) {
       StartInsertBlockCommand(st, log);
       return true;
     }
+    if (f.size() < 3 || f.size() == 4 || f.size() > 8) {
+      log.push_back("INSERT — usage: INSERT <name>, <x>, <y>[, <sx>, <sy>[, <rotation>[, <sz>[, <z>]]]].");
+      return true;
+    }
     CadBlockXform xf;
-    try {
-      xf.x = std::stof(f[1]);
-      xf.y = std::stof(f[2]);
-      if (f.size() >= 5) {
-        xf.sx = std::stof(f[3]);
-        xf.sy = std::stof(f[4]);
-      }
-      if (f.size() >= 6)
-        xf.rotZ = InsertRotZFromCwNorthDeg(std::stof(f[5]));
-      if (f.size() >= 7)
-        xf.sz = std::stof(f[6]);
-      if (f.size() >= 8)
-        xf.z = std::stof(f[7]);
-    } catch (...) {
+    float x = 0.f, y = 0.f, z = 0.f, rotationDeg = 0.f;
+    if (!TryParseF(f[1], x) || !TryParseF(f[2], y) ||
+        (f.size() >= 5 && (!TryParseF(f[3], xf.sx) || !TryParseF(f[4], xf.sy))) ||
+        (f.size() >= 6 && !TryParseF(f[5], rotationDeg)) ||
+        (f.size() >= 7 && !TryParseF(f[6], xf.sz)) ||
+        (f.size() == 8 && !TryParseF(f[7], z))) {
       log.push_back("INSERT — coordinates and scales must be numbers.");
       return true;
     }
+    xf.x = x;
+    xf.y = y;
+    xf.z = z;
+    if (f.size() >= 6)
+      xf.rotZ = InsertRotZFromCwNorthDeg(rotationDeg);
     std::snprintf(st.insertBlockName, sizeof(st.insertBlockName), "%s", f[0].c_str());
     st.insertBlockExplode = false;
     if (CadBlockPlaceInsert(st, f[0], xf, false, log))
@@ -369,7 +499,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     PushUndoSnapshot(st, "Blockredef");
     CadBlockContent c;
-    CaptureSelectionInto(st, &c, bx, by, bz);
+    CaptureSelectionInto(st, &c, bx, by, bz, &log, "BLOCKREDEF");
     st.drawing.blockDefs[static_cast<size_t>(di)].content = std::move(c);
     st.drawing.blockDefs[static_cast<size_t>(di)].baseX = 0.f;
     st.drawing.blockDefs[static_cast<size_t>(di)].baseY = 0.f;
@@ -402,6 +532,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
         return true;
       }
     }
+    PushUndoSnapshot(st, "ATTDEF");
     st.drawing.blockDefs[static_cast<size_t>(di)].attrDefs.push_back(std::move(d));
     st.blockEditorDirty = true;
     log.push_back("ATTDEF — tag " + f[0] + ".");
@@ -677,13 +808,21 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BSETVIS — usage: BSETVIS <state> (selected references).");
       return true;
     }
+    bool changed = false;
     for (const SelectedEntity& e : st.selection) {
-      if (e.type != SelectedEntity::Type::BlockRef)
+      if (e.type != SelectedEntity::Type::BlockRef || e.index < 0 ||
+          static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
         continue;
-      if (e.index >= 0 && static_cast<size_t>(e.index) < st.drawing.cadBlockRefs.size())
-        st.drawing.cadBlockRefs[static_cast<size_t>(e.index)].visState = f[0];
+      CadBlockRef& ref = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)];
+      if (ref.visState == f[0])
+        continue;
+      if (!changed)
+        PushUndoSnapshot(st, "BSETVIS");
+      ref.visState = f[0];
+      changed = true;
     }
-    BumpCadGpuCache(st);
+    if (changed)
+      BumpCadGpuCache(st);
     log.push_back("BSETVIS — " + f[0] + ".");
     return true;
   }
@@ -699,13 +838,23 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BSETPARAM — value must be a number.");
       return true;
     }
+    bool changed = false;
     for (const SelectedEntity& e : st.selection) {
-      if (e.type != SelectedEntity::Type::BlockRef)
+      if (e.type != SelectedEntity::Type::BlockRef || e.index < 0 ||
+          static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
         continue;
-      if (e.index >= 0 && static_cast<size_t>(e.index) < st.drawing.cadBlockRefs.size())
-        CadBlockParamSet(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], f[0], v);
+      CadBlockRef& ref = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)];
+      const auto param = std::find_if(ref.paramState.begin(), ref.paramState.end(),
+                                     [&](const CadBlockParameter& p) { return CadBlockEqCi(p.name, f[0]); });
+      if (param != ref.paramState.end() && param->value == v)
+        continue;
+      if (!changed)
+        PushUndoSnapshot(st, "BSETPARAM");
+      CadBlockParamSet(&ref, f[0], v);
+      changed = true;
     }
-    BumpCadGpuCache(st);
+    if (changed)
+      BumpCadGpuCache(st);
     log.push_back("BSETPARAM — " + f[0] + "=" + f[1] + ".");
     return true;
   }
@@ -729,10 +878,10 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BEDITADD — x1, y1, x2, y2 must be numbers.");
       return true;
     }
+    PushUndoSnapshot(st, "BEDITADD");
     if (st.blockEditActive) {
       // ADR-043: an active session keeps the geometry in the model arrays; add there so it survives
       // the harvest on Save (and shows in the isolated view like any other draw).
-      const float seg[6] = {x1, y1, 0.f, x2, y2, 0.f};
       st.drawing.pushLine(CadLineRecord{x1, y1, 0.0, x2, y2, 0.0});
       st.drawing.userLineAttrs.push_back(EntityAttributes{});
     } else {
@@ -765,6 +914,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     CadBlockNested n;
     n.defName = st.drawing.blockDefs[static_cast<size_t>(ci)].name;
+    PushUndoSnapshot(st, "BLOCKNEST");
     st.drawing.blockDefs[static_cast<size_t>(hi)].content.nested.push_back(std::move(n));
     BumpCadGpuCache(st);
     log.push_back("BLOCKNEST — " + f[1] + " inside " + f[0] + ".");
@@ -798,7 +948,11 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BLOCKUNITS — no block named \"" + f[0] + "\".");
       return true;
     }
-    st.drawing.blockDefs[static_cast<size_t>(di)].units = f[1];
+    CadBlockDefinition& def = st.drawing.blockDefs[static_cast<size_t>(di)];
+    if (def.units != f[1]) {
+      PushUndoSnapshot(st, "BLOCKUNITS");
+      def.units = f[1];
+    }
     log.push_back("BLOCKUNITS — " + f[0] + " is " + f[1] + ".");
     return true;
   }
@@ -922,6 +1076,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       dwgPath = dir / (def.name + ".dwg");
     }
     AppCommandState tmp;
+    tmp.drawing.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;  // its text heights are at this scale
     tmp.drawing.blockDefs.push_back(def);
     if (!ExportDwgFile(tmp, dwgPath.u8string().c_str(), log)) {
       log.push_back("LIBEXPORT — could not write " + dwgPath.u8string() + ".");
@@ -994,24 +1149,22 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "mkline") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 4) {
+    if (f.size() != 4) {
       log.push_back("MKLINE — usage: MKLINE <x0>, <y0>, <x1>, <y1>.");
       return true;
     }
-    try {
-      const float x0 = std::stof(f[0]);
-      const float y0 = std::stof(f[1]);
-      const float x1 = std::stof(f[2]);
-      const float y1 = std::stof(f[3]);
-      PushUndoSnapshot(st, "Mkline");
-      st.drawing.pushLine(CadLineRecord{x0, y0, 0.0, x1, y1, 0.0});
-      st.drawing.userLineAttrs.push_back(NewBlockAttr(st));
-      EnsureEntityIds(st);
-      BumpCadGpuCache(st);
-      log.push_back("MKLINE — added.");
-    } catch (...) {
+    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    if (!TryParseF(f[0], x0) || !TryParseF(f[1], y0) ||
+        !TryParseF(f[2], x1) || !TryParseF(f[3], y1)) {
       log.push_back("MKLINE — coordinates must be numbers.");
+      return true;
     }
+    PushUndoSnapshot(st, "Mkline");
+    st.drawing.pushLine(CadLineRecord{x0, y0, 0.0, x1, y1, 0.0});
+    st.drawing.userLineAttrs.push_back(NewBlockAttr(st));
+    EnsureEntityIds(st);
+    BumpCadGpuCache(st);
+    log.push_back("MKLINE — added.");
     return true;
   }
 
@@ -1041,41 +1194,36 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "movesel") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 2) {
+    if (f.size() != 2) {
       log.push_back("MOVESEL — usage: MOVESEL <dx>, <dy>.");
       return true;
     }
-    try {
-      const float dx = std::stof(f[0]);
-      const float dy = std::stof(f[1]);
-      PushUndoSnapshot(st, "Movesel");
-      for (const SelectedEntity& e : st.selection) {
-        if (e.type != SelectedEntity::Type::BlockRef)
-          continue;
-        if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
-          continue;
-        CadBlockTranslate(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], dx, dy, 0.f);
-      }
-      BumpCadGpuCache(st);
-      log.push_back("MOVESEL — done.");
-    } catch (...) {
+    float dx = 0.f, dy = 0.f;
+    if (!TryParseF(f[0], dx) || !TryParseF(f[1], dy)) {
       log.push_back("MOVESEL — offsets must be numbers.");
+      return true;
     }
+    PushUndoSnapshot(st, "Movesel");
+    for (const SelectedEntity& e : st.selection) {
+      if (e.type != SelectedEntity::Type::BlockRef)
+        continue;
+      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
+        continue;
+      CadBlockTranslate(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], dx, dy, 0.f);
+    }
+    BumpCadGpuCache(st);
+    log.push_back("MOVESEL — done.");
     return true;
   }
 
   if (tok == "copysel") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 2) {
+    if (f.size() != 2) {
       log.push_back("COPYSEL — usage: COPYSEL <dx>, <dy>.");
       return true;
     }
-    float dx = 0.f;
-    float dy = 0.f;
-    try {
-      dx = std::stof(f[0]);
-      dy = std::stof(f[1]);
-    } catch (...) {
+    float dx = 0.f, dy = 0.f;
+    if (!TryParseF(f[0], dx) || !TryParseF(f[1], dy)) {
       log.push_back("COPYSEL — offsets must be numbers.");
       return true;
     }
@@ -1108,80 +1256,75 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "rotatesel") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 3) {
+    if (f.size() != 3) {
       log.push_back("ROTATESEL — usage: ROTATESEL <baseX>, <baseY>, <deg>.");
       return true;
     }
-    try {
-      const float bx = std::stof(f[0]);
-      const float by = std::stof(f[1]);
-      const float rad = std::stof(f[2]) * 0.01745329252f;
-      PushUndoSnapshot(st, "Rotatesel");
-      for (const SelectedEntity& e : st.selection) {
-        if (e.type != SelectedEntity::Type::BlockRef)
-          continue;
-        if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
-          continue;
-        CadBlockRotateZ(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], bx, by, rad);
-      }
-      BumpCadGpuCache(st);
-      log.push_back("ROTATESEL — done.");
-    } catch (...) {
+    float bx = 0.f, by = 0.f, degrees = 0.f;
+    if (!TryParseF(f[0], bx) || !TryParseF(f[1], by) || !TryParseF(f[2], degrees)) {
       log.push_back("ROTATESEL — values must be numbers.");
+      return true;
     }
+    const float rad = degrees * 0.01745329252f;
+    PushUndoSnapshot(st, "Rotatesel");
+    for (const SelectedEntity& e : st.selection) {
+      if (e.type != SelectedEntity::Type::BlockRef)
+        continue;
+      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
+        continue;
+      CadBlockRotateZ(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], bx, by, rad);
+    }
+    BumpCadGpuCache(st);
+    log.push_back("ROTATESEL — done.");
     return true;
   }
 
   if (tok == "scalesel") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 3) {
+    if (f.size() != 3) {
       log.push_back("SCALESEL — usage: SCALESEL <baseX>, <baseY>, <factor>.");
       return true;
     }
-    try {
-      const float bx = std::stof(f[0]);
-      const float by = std::stof(f[1]);
-      const float sc = std::stof(f[2]);
-      PushUndoSnapshot(st, "Scalesel");
-      for (const SelectedEntity& e : st.selection) {
-        if (e.type != SelectedEntity::Type::BlockRef)
-          continue;
-        if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
-          continue;
-        CadBlockScaleAbout(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], bx, by, sc);
-      }
-      BumpCadGpuCache(st);
-      log.push_back("SCALESEL — done.");
-    } catch (...) {
+    float bx = 0.f, by = 0.f, sc = 0.f;
+    if (!TryParseF(f[0], bx) || !TryParseF(f[1], by) || !TryParseF(f[2], sc)) {
       log.push_back("SCALESEL — values must be numbers.");
+      return true;
     }
+    PushUndoSnapshot(st, "Scalesel");
+    for (const SelectedEntity& e : st.selection) {
+      if (e.type != SelectedEntity::Type::BlockRef)
+        continue;
+      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
+        continue;
+      CadBlockScaleAbout(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], bx, by, sc);
+    }
+    BumpCadGpuCache(st);
+    log.push_back("SCALESEL — done.");
     return true;
   }
 
   if (tok == "mirrorsel") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 4) {
+    if (f.size() != 4) {
       log.push_back("MIRRORSEL — usage: MIRRORSEL <x0>, <y0>, <x1>, <y1>.");
       return true;
     }
-    try {
-      const float x0 = std::stof(f[0]);
-      const float y0 = std::stof(f[1]);
-      const float x1 = std::stof(f[2]);
-      const float y1 = std::stof(f[3]);
-      PushUndoSnapshot(st, "Mirrorsel");
-      for (const SelectedEntity& e : st.selection) {
-        if (e.type != SelectedEntity::Type::BlockRef)
-          continue;
-        if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
-          continue;
-        CadBlockMirror(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], x0, y0, x1, y1);
-      }
-      BumpCadGpuCache(st);
-      log.push_back("MIRRORSEL — done.");
-    } catch (...) {
+    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    if (!TryParseF(f[0], x0) || !TryParseF(f[1], y0) ||
+        !TryParseF(f[2], x1) || !TryParseF(f[3], y1)) {
       log.push_back("MIRRORSEL — coordinates must be numbers.");
+      return true;
     }
+    PushUndoSnapshot(st, "Mirrorsel");
+    for (const SelectedEntity& e : st.selection) {
+      if (e.type != SelectedEntity::Type::BlockRef)
+        continue;
+      if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
+        continue;
+      CadBlockMirror(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], x0, y0, x1, y1);
+    }
+    BumpCadGpuCache(st);
+    log.push_back("MIRRORSEL — done.");
     return true;
   }
 
@@ -1203,14 +1346,9 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     const std::vector<std::string> f = SplitCommaRest(args);
     float dx = 0.f;
     float dy = 0.f;
-    if (f.size() >= 2) {
-      try {
-        dx = std::stof(f[0]);
-        dy = std::stof(f[1]);
-      } catch (...) {
-        log.push_back("PASTEBLOCK — offsets must be numbers.");
-        return true;
-      }
+    if (!f.empty() && (f.size() != 2 || !TryParseF(f[0], dx) || !TryParseF(f[1], dy))) {
+      log.push_back("PASTEBLOCK — offsets must be numbers.");
+      return true;
     }
     // Issue #805: Paste Special's menu runs this command from the ribbon, so it takes the same guards as
     // PASTE and PASTEORIG. A stale layout index refuses (as Cut does), and a coordinate-system mismatch refuses
@@ -1232,9 +1370,17 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
                     " Paste (Ctrl+V) shows the warning, but it pastes the whole clipboard, not only block references.");
       return true;
     }
+    auto defs = st.clipboard.content.blockDefs;
+    auto refs = st.clipboard.content.cadBlockRefs;
+    if (const std::string* missing = CadBlockPreparePaste(st.drawing.blockDefs, defs, refs)) {
+      log.push_back("PASTEBLOCK — missing clipboard definition \"" + *missing + "\".");
+      return true;
+    }
     PushUndoSnapshot(st, "Pasteblock");
-    for (size_t i = 0; i < st.clipboard.content.cadBlockRefs.size(); ++i) {
-      CadBlockRef r = st.clipboard.content.cadBlockRefs[i];
+    for (CadBlockDefinition& def : defs)
+      st.drawing.blockDefs.push_back(std::move(def));
+    for (size_t i = 0; i < refs.size(); ++i) {
+      CadBlockRef& r = refs[i];
       CadBlockTranslate(&r, dx, dy, 0.f);
       // REQ-076: a paste gets new entity ids, so the copied source's id is cleared on both sheet and model.
       EntityAttributes a = i < st.clipboard.content.cadBlockRefAttrs.size() ? st.clipboard.content.cadBlockRefAttrs[i]
