@@ -997,7 +997,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         const float left = (std::min)(ann.boxMinX, ann.boxMaxX), top = (std::max)(ann.boxMinY, ann.boxMaxY);
         const float cr = std::cos(ann.rotationRad), sr = std::sin(ann.rotationRad);
         const float lx = 0.5f * static_cast<float>(column) * frameW;
-        float down = Hm + 0.5f * static_cast<float>(row) * (frameH - pitch * static_cast<float>(lines.size()));
+        float down = Hm + 0.5f * static_cast<float>(row) * (frameH - Hm - pitch * static_cast<float>(lines.size() - 1));  // a bottom line's baseline is on the frame's bottom
         for (const std::string& ln : lines) {
           float lpx = 0.f, lpy = 0.f;
           m2p(static_cast<double>(left + lx * cr + down * sr) + oX, static_cast<double>(top + lx * sr - down * cr) + oY, &lpx, &lpy);
@@ -1695,7 +1695,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
             return shx ? Shx::MeasureWidthPx(*sfont, s, H) : measureTtfWidthIn(tfont, s, H);
           };
           // The baseline of the top line, one cap-height below the top of the block of lines.
-          float down = H + 0.5f * static_cast<float>(arow) * (boxH - static_cast<float>(lines.size()) * lineH);
+          float down = H + 0.5f * static_cast<float>(arow) * (boxH - H - static_cast<float>(lines.size() - 1) * lineH);  // as AutoCAD: the last baseline on the bottom
           for (const std::string& ln : lines) {
             if (!ln.empty()) {
               const float lx = 0.5f * static_cast<float>(acol) * (boxW - lineWidthIn(ln));

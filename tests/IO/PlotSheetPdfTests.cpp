@@ -983,3 +983,45 @@ TEST_CASE("A table tipped out of plan plots its cell text inside its own cells (
   CHECK_THAT(text[0][1], WithinAbs(cy - 0.05, 0.005));  // one text height down its cell, seen at 60 degrees
   CHECK_THAT(text[1][1], WithinAbs(cy - 0.25, 0.005));
 }
+
+TEST_CASE("MTEXT and leader labels stand on their attachment as AutoCAD's do (issue #1700)", "[plot][issue1700]") {
+  // -MTEXT exploded in AutoCAD 2025: bottom, the last baseline on the insertion; middle, half the block from
+  // the first line's capitals to the last baseline; top, the first baseline one height down.
+  for (int attach : {1, 4, 7})
+    for (int lines : {1, 2}) {
+      INFO("attach " << attach << " lines " << lines);
+      Viewport vp;
+      AppCommandState st = SheetWithViewport(&vp);
+      CadAnnotation m;
+      m.kind = CadAnnotation::Kind::Mtext;
+      m.text = lines == 1 ? "AB" : "AB\nCD";
+      m.fontFamily = "Arial";
+      m.plottedHeightInches = 0.2f;
+      m.mtextAttach = attach;
+      CadMtextPlaceFrame(m, 20.f, 6.f);
+      st.drawing.cadAnnotations = {m};
+      st.drawing.cadAnnotationAttrs.resize(1);
+      CadMultileader ml;
+      ml.pathXyz = {0.f, 0.f, 0.f, 5.f, 0.f, 0.f};
+      ml.label = m;
+      ml.label.ovHeight = ml.label.ovFont = true;
+      st.drawing.cadMultileaders = {ml};
+      st.drawing.cadMultileaderAttrs.resize(1);
+      CadAnnotation sheet = m;
+      sheet.insX = 0.5f;
+      sheet.insY = 0.5f;
+      CadMtextPlaceFrame(sheet, 2.f, 0.6f);
+      st.drawing.paperLayouts[0].paperTexts.push_back(sheet);
+      st.drawing.paperLayouts[0].paperTextAttrs.push_back({});
+      const double cy = vp.paperYIn + 0.5 * vp.paperHIn, h = 0.2, pitch = 1.4 * h;
+      const double first = attach == 1 ? -h : attach == 4 ? 0.5 * (h + (lines - 1) * pitch) - h : (lines - 1) * pitch;
+      int inViewport = 0, onSheet = 0;
+      for (const auto& t : PlottedTextBaselines(st, "attach"))
+        for (int l = 0; l < lines; ++l) {
+          inViewport += std::fabs(t[1] - (cy + first - l * pitch)) < 0.005;
+          onSheet += std::fabs(t[1] - (0.5 + first - l * pitch)) < 0.005;
+        }
+      CHECK(inViewport == 2 * lines);  // the MTEXT and the leader label
+      CHECK(onSheet == lines);
+    }
+}
