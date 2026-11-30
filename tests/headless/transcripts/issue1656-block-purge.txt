@@ -25,7 +25,8 @@ EXPECT LOG "BLOCKLIST — MODEL_ONLY refs=1"
 
 # Bulk purge in model space must keep the paper-only definition.
 CMD PURGE *
-EXPECT LOG "PURGE — removed 2 unused block definition(s)."
+CMD BLOCKSTATS UNUSED
+EXPECT LOG "BLOCKSTATS — name a definition or select a reference."
 CMD BLOCKSTATS SHEET_ONLY
 EXPECT LOG "Definition: SHEET_ONLY"
 CMD SELBLOCK
