@@ -518,11 +518,16 @@ bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, flo
     *length = u1 - u0;
     *width = v1 - v0;
   }
-  // Under a turned UCS a zero side comes back as float noise, not 0, so the floor scales with the point.
-  const double noise = turned ? 1.e-7 * std::max({1.0, std::abs(double(x1)), std::abs(double(y1)), std::abs(double(x2)),
-                                                  std::abs(double(y2))})
-                              : 1.e-9;
-  return !(*length < noise) && !(*width < noise);
+  // Under a turned UCS a zero side comes back as the storage rounding of the second corner, not as 0. Each
+  // side's share of it is measured along that side, so a large X does not hide a short side along Y.
+  const auto degenerate = [&](double side, const ray3d::Vec3& axis) {
+    if (!turned)
+      return side < 1.e-9;
+    const double halfUlp = 0.5 * std::numeric_limits<float>::epsilon();
+    const double rounding = halfUlp * (std::abs(axis.x * x2) + std::abs(axis.y * y2));
+    return side <= std::max(1.e-7, rounding);
+  };
+  return !degenerate(*length, st.activeUcs.xAxis) && !degenerate(*width, st.activeUcs.yAxis);
 }
 
 }  // namespace stepengine
