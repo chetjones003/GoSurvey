@@ -80,10 +80,28 @@ public:
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override {
-    auto* field = qobject_cast<QWidget*>(watched);
-    if (event->type() != QEvent::Wheel || !field || field->hasFocus()) return QObject::eventFilter(watched, event);
+    if ((event->type() != QEvent::Wheel && event->type() != QEvent::Polish) || !TakesWheel(watched))
+      return QObject::eventFilter(watched, event);
+    auto* field = static_cast<QWidget*>(watched);
+    if (!OnMarkedPage(field)) return QObject::eventFilter(watched, event);
+    if (event->type() == QEvent::Polish) {
+      field->setFocusPolicy(Qt::StrongFocus); // or the wheel itself would give it the focus
+      return QObject::eventFilter(watched, event);
+    }
+    if (field->hasFocus()) return QObject::eventFilter(watched, event);
     event->ignore(); // on to the page
     return true;
+  }
+
+private:
+  static bool TakesWheel(QObject* object) {
+    return qobject_cast<QAbstractSpinBox*>(object) || qobject_cast<QComboBox*>(object) ||
+           (qobject_cast<QAbstractSlider*>(object) && !qobject_cast<QScrollBar*>(object));
+  }
+  static bool OnMarkedPage(const QWidget* widget) {
+    for (; widget && !widget->isWindow(); widget = widget->parentWidget())
+      if (widget->property("wheelNeedsFocus").toBool()) return true;
+    return false;
   }
 };
 }  // namespace
@@ -95,13 +113,9 @@ void InstallWindowScreenFit() {
   qApp->installEventFilter(installed);
 }
 
-void KeepWheelForScrolling(QWidget* page) {
-  auto* filter = new WheelNeedsFocus(page);
-  for (auto* field : page->findChildren<QWidget*>()) {
-    const bool takesWheel = qobject_cast<QAbstractSpinBox*>(field) || qobject_cast<QComboBox*>(field) ||
-                            qobject_cast<QAbstractSlider*>(field);
-    if (!takesWheel || qobject_cast<QScrollBar*>(field)) continue;
-    field->setFocusPolicy(Qt::StrongFocus);
-    field->installEventFilter(filter);
-  }
+void InstallWheelNeedsFocus() {
+  static QPointer<QObject> installed;
+  if (installed) return;
+  installed = new WheelNeedsFocus(qApp);
+  qApp->installEventFilter(installed);
 }
