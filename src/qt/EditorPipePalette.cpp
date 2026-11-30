@@ -233,8 +233,8 @@ void EditorWindow::ShowPipeFittingPalette() {
     dialog->setWindowTitle("Pipe Fittings");
     dialog->resize(340, 540);
     auto* root = new QVBoxLayout(dialog);
-    root->setContentsMargins(10, 10, 10, 10);
-    root->setSpacing(8);
+    root->setContentsMargins(6, 6, 6, 6);
+    root->setSpacing(6);
 
     auto* header = new QHBoxLayout;
     auto* runLabel = new QLabel(dialog);

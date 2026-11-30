@@ -1,0 +1,77 @@
+#include "CompactStyle.hpp"
+#include <QApplication>
+#include <QDialog>
+#include <QEvent>
+#include <QMainWindow>
+#include <QPointer>
+#include <QScreen>
+#include <algorithm>
+
+CompactStyle::CompactStyle() : QProxyStyle("Fusion") {}
+
+int CompactStyle::pixelMetric(PixelMetric metric, const QStyleOption* option, const QWidget* widget) const {
+  switch (metric) {
+    case PM_LayoutLeftMargin:
+    case PM_LayoutTopMargin:
+    case PM_LayoutRightMargin:
+    case PM_LayoutBottomMargin:
+      return 6;
+    case PM_LayoutHorizontalSpacing:
+    case PM_LayoutVerticalSpacing:
+      return 4;
+    case PM_ToolBarIconSize:
+      return 18;
+    case PM_DockWidgetTitleMargin:
+      return 1;
+    case PM_DockWidgetTitleBarButtonMargin:
+      return 0;
+    default:
+      return QProxyStyle::pixelMetric(metric, option, widget);
+  }
+}
+
+namespace {
+// Room for the native frame, which frameGeometry() only reports once the window is on screen.
+constexpr int kFrameWidth = 16;
+constexpr int kFrameHeight = 40;
+
+class WindowScreenFit final : public QObject {
+public:
+  using QObject::QObject;
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event->type() == QEvent::Show && !event->spontaneous()) {
+      auto* window = qobject_cast<QWidget*>(watched);
+      if (window && window->isWindow() && (qobject_cast<QDialog*>(window) || qobject_cast<QMainWindow*>(window)) &&
+          !window->isMaximized() && !window->isFullScreen() && !window->windowFlags().testFlag(Qt::FramelessWindowHint))
+        Fit(*window);
+    }
+    return QObject::eventFilter(watched, event);
+  }
+
+private:
+  static void Fit(QWidget& window) {
+    const QScreen* screen = window.parentWidget() ? window.parentWidget()->screen() : window.screen();
+    if (!screen) return;
+    const QRect work = screen->availableGeometry();
+    const QSize limit(std::max(1, work.width() - kFrameWidth), std::max(1, work.height() - kFrameHeight));
+    if (window.minimumWidth() > limit.width()) window.setMinimumWidth(limit.width());
+    if (window.minimumHeight() > limit.height()) window.setMinimumHeight(limit.height());
+    const QSize fitted = window.size().boundedTo(limit);
+    if (fitted == window.size()) return;
+    window.resize(fitted);
+    QRect frame(window.pos(), window.size() + QSize(kFrameWidth, kFrameHeight));
+    frame.moveLeft(std::clamp(frame.left(), work.left(), std::max(work.left(), work.right() + 1 - frame.width())));
+    frame.moveTop(std::clamp(frame.top(), work.top(), std::max(work.top(), work.bottom() + 1 - frame.height())));
+    window.move(frame.topLeft());
+  }
+};
+}  // namespace
+
+void InstallWindowScreenFit() {
+  static QPointer<QObject> installed;
+  if (installed) return;
+  installed = new WindowScreenFit(qApp);
+  qApp->installEventFilter(installed);
+}

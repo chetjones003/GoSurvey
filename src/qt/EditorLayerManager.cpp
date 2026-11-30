@@ -51,7 +51,7 @@ enum Column : std::uint8_t { Name, On, Frozen, Locked, Color, Linetype, Lineweig
 constexpr const char* kHeaders[ColumnCount] = {"Name", "On", "Frozen", "Locked", "Color", "Linetype",
                                                "Lineweight (mm)", "VP Freeze", "VP Color"};
 constexpr int kColumnWidth[ColumnCount] = {200, 56, 70, 70, 130, 170, 130, 90, 130};
-constexpr int kRowHeight = 36;
+constexpr int kRowHeight = 24;
 constexpr QSize kSwatch{30, 16};
 
 class PaletteRefreshFilter final : public QObject {
@@ -73,25 +73,25 @@ class PaletteRefreshFilter final : public QObject {
 
 QString LayerManagerStyle(bool dark) {
   QString style = QtApplyAccent(
-      "QLabel#layerManagerTitle { font-size:15px; font-weight:600; }"
+      "QLabel#layerManagerTitle { font-size:13px; font-weight:600; }"
       "QLabel#layerManagerSubtitle, QLabel#layerManagerHint { color:@quiet@; }",
       dark) + (dark ? QString("QPushButton:disabled { color:#89979a; background:#242a2f; border:1px solid #343c41; }")
                     : QString("QPushButton:disabled { color:#68727b; background:#edf0f2; border:1px solid #cbd2d8; }")) +
       (dark ? QString() : QString("QLabel#layerManagerSubtitle, QLabel#layerManagerHint { color:#3f4952; }")) +
       QtApplyAccent(
       "QLabel#layerManagerCurrent { font-weight:600; }"
-      "QPushButton[primary=\"true\"] { background:@fill@; color:white; font-weight:600; padding:6px 16px; border:0; border-radius:4px; }"
+      "QPushButton[primary=\"true\"] { background:@fill@; color:white; font-weight:600; padding:3px 10px; border:0; border-radius:4px; }"
       "QPushButton[primary=\"true\"]:hover { background:@fillHover@; }"
       "QPushButton:disabled { color:palette(placeholder-text); background:palette(alternate-base); border-color:palette(midlight); }"
       "QPushButton[primary=\"true\"]:disabled { color:palette(placeholder-text); background:palette(alternate-base); }"
       "QTableWidget { border:1px solid palette(midlight); border-radius:6px; background:palette(base); outline:0; }"
-      "QTableWidget::item { padding:0 12px; border-bottom:1px solid palette(midlight); }"
+      "QTableWidget::item { padding:0 6px; border-bottom:1px solid palette(midlight); }"
       "QTableWidget::item:hover { background:palette(alternate-base); }"
       "QTableWidget::item:selected { background:palette(alternate-base); color:palette(text); }"
       "QTableWidget QLineEdit { border:1px solid palette(mid); border-radius:3px; padding:0 4px; }"
       "QTableWidget QLineEdit:focus { border:1px solid @strong@; }"
       "QHeaderView { background:palette(base); }"
-      "QHeaderView::section { background:palette(base); color:palette(placeholder-text); font-weight:600; padding:8px 12px; "
+      "QHeaderView::section { background:palette(base); color:palette(placeholder-text); font-weight:600; padding:3px 10px; "
       "border:0; border-bottom:1px solid palette(mid); }"
       "QHeaderView::section:hover { color:palette(text); }", dark);
   style += dark
@@ -291,8 +291,8 @@ void ShowLayerManager(QWidget* parent, AppCommandState& state, const std::functi
   // The dialog may never be smaller than its contents need: a squeezed layout overlaps the hint and the buttons
   // onto the table. The table is the part that gives (it scrolls), so it asks for only a couple of rows.
   layout->setSizeConstraint(QLayout::SetMinimumSize);
-  layout->setContentsMargins(16, 10, 16, 10);
-  layout->setSpacing(8);
+  layout->setContentsMargins(10, 6, 10, 6);
+  layout->setSpacing(6);
   // Two compact rows above the table, so it gets the height: the title with the layer count and the current
   // layer beside it, then the layer buttons with the filter filling the rest of that row.
   auto* title = new QLabel("Layer Properties Manager", &dialog);
@@ -300,14 +300,14 @@ void ShowLayerManager(QWidget* parent, AppCommandState& state, const std::functi
   auto* subtitle = new QLabel(&dialog);
   subtitle->setObjectName("layerManagerSubtitle");
   auto* heading = new QHBoxLayout;
-  heading->setSpacing(10);
+  heading->setSpacing(6);
   heading->addWidget(title);
   heading->addWidget(subtitle, 0, Qt::AlignBaseline);
   heading->addStretch();
   layout->addLayout(heading);
 
   auto* toolbar = new QHBoxLayout;
-  toolbar->setSpacing(8);
+  toolbar->setSpacing(6);
   auto* add = new QPushButton(QIcon(QtAsset("icons/New_Layer.png")), "New layer", &dialog);
   add->setObjectName("layerNew");
   add->setProperty("primary", true);
@@ -399,7 +399,7 @@ void ShowLayerManager(QWidget* parent, AppCommandState& state, const std::functi
   hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
   auto* footer = new QHBoxLayout;
-  footer->setSpacing(12);
+  footer->setSpacing(8);
   footer->addWidget(hint, 1);
   footer->addWidget(buttons);
   layout->addLayout(footer);

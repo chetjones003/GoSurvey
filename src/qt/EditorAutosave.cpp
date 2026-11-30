@@ -55,8 +55,8 @@ AutosaveRecoveryChoice RunAutosaveRecoveryDialog(QWidget* parent,
   dialog.setMinimumSize(680, 380);
 
   auto* layout = new QVBoxLayout(&dialog);
-  layout->setContentsMargins(20, 18, 20, 16);
-  layout->setSpacing(12);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(8);
 
   auto* heading = new QLabel(
       userInitiated ? "Autosaved drawings available for recovery"
@@ -115,7 +115,7 @@ AutosaveRecoveryChoice RunAutosaveRecoveryDialog(QWidget* parent,
   layout->addWidget(table, 1);
 
   auto* buttonRow = new QHBoxLayout();
-  buttonRow->setSpacing(8);
+  buttonRow->setSpacing(6);
 
   auto* openFolderBtn = new QPushButton("Open Autosave Folder", &dialog);
   openFolderBtn->setObjectName("autosaveOpenFolderButton");
@@ -141,7 +141,7 @@ AutosaveRecoveryChoice RunAutosaveRecoveryDialog(QWidget* parent,
   recoverBtn->setDefault(true);
   recoverBtn->setStyleSheet(
       "QPushButton { background:palette(highlight); color:palette(highlighted-text); font-weight:600; "
-      "padding:6px 16px; border:0; border-radius:4px; }"
+      "padding:3px 10px; border:0; border-radius:4px; }"
       "QPushButton:disabled { background:palette(mid); color:palette(window-text); }");
   buttonRow->addWidget(recoverBtn);
   layout->addLayout(buttonRow);

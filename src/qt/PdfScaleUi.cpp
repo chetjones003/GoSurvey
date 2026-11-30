@@ -174,9 +174,9 @@ QString DialogStyle() {
       "QCheckBox::indicator{width:15px;height:15px;border:2px solid #59646a;border-radius:3px;background:#171b1e;}"
       "QCheckBox::indicator:checked{background:@strong@;border-color:@strong@;image:url(@checkmark@);}"
       "QDialog{background:#22272b;} QLabel{color:#e8eef9;} QLabel:disabled{color:#9aa5aa;} QCheckBox,QRadioButton{color:#e8eef9;}"
-      "QGroupBox{background:#292f34;border:1px solid #3c444a;border-radius:8px;margin-top:14px;padding:10px;color:#e8eef9;}"
+      "QGroupBox{background:#292f34;border:1px solid #3c444a;border-radius:8px;margin-top:14px;padding:5px;color:#e8eef9;}"
       "QGroupBox::title{subcontrol-origin:margin;left:12px;padding:0 6px;color:@strong@;font-weight:600;}"
-      "QPushButton{background:#30373c;border:1px solid #41494e;border-radius:5px;padding:6px 14px;color:#e8eef9;}"
+      "QPushButton{background:#30373c;border:1px solid #41494e;border-radius:5px;padding:3px 10px;color:#e8eef9;}"
       "QPushButton:hover{background:#3a4247;} QPushButton:disabled{color:#899398;background:#242a2f;}"
       "QPushButton:default{background:@fill@;color:white;border-color:@strong@;font-weight:600;}"
       "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:#171b1e;border:1px solid #41494e;border-radius:4px;padding:3px 6px;color:#fff;}"
@@ -184,8 +184,8 @@ QString DialogStyle() {
       "QComboBox QAbstractItemView{background:#171b1e;color:#fff;selection-background-color:@fill@;}"
       "QTableWidget{background:#22272b;alternate-background-color:#292f34;border:1px solid #3c444a;color:#cfd8da;"
       "selection-background-color:@tint@;selection-color:white;}"
-      "QHeaderView::section{background:#30373c;color:#e8eef9;padding:5px 8px;border:0;border-right:1px solid #41494e;font-weight:600;}"
-      "QTabWidget::pane{border:1px solid #3c444a;background:#22272b;} QTabBar::tab{padding:7px 16px;background:#292f34;color:#cfd8da;"
+      "QHeaderView::section{background:#30373c;color:#e8eef9;padding:3px 8px;border:0;border-right:1px solid #41494e;font-weight:600;}"
+      "QTabWidget::pane{border:1px solid #3c444a;background:#22272b;} QTabBar::tab{padding:3px 10px;background:#292f34;color:#cfd8da;"
       "border-top-left-radius:6px;border-top-right-radius:6px;margin-right:2px;}"
       "QTabBar::tab:selected{background:#30373c;color:white;border-bottom:2px solid @strong@;font-weight:600;}");
   if (!dark) {
@@ -221,7 +221,7 @@ void StyleDialog(QDialog& dialog, QVBoxLayout* layout) {
     bool m_Updating = false;
   };
   dialog.installEventFilter(new PaletteRefreshFilter(&dialog));
-  layout->setSpacing(10);
+  layout->setSpacing(6);
 }
 
 }  // namespace

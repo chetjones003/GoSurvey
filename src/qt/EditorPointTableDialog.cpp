@@ -61,7 +61,7 @@ void ShowAddPointTableDialog(QWidget* parent, AppCommandState& state, std::vecto
                        "QLabel, QCheckBox, QRadioButton, QGroupBox { color: #202020; }"
                        "QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox { background: #ffffff; color: #202020;"
                        " border: 1px solid #aab1b5; padding: 3px; }"
-                       "QPushButton { background: #f8f8f8; color: #202020; border: 1px solid #aab1b5; padding: 5px 10px; }"
+                       "QPushButton { background: #f8f8f8; color: #202020; border: 1px solid #aab1b5; padding: 3px 10px; }"
                        "QGroupBox { border: 1px solid #b8b8b8; margin-top: 8px; padding-top: 8px; }"
                        "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 3px; }"
                        "QTableWidget { background: #ffffff; alternate-background-color: #f5f5f5;"
@@ -69,8 +69,8 @@ void ShowAddPointTableDialog(QWidget* parent, AppCommandState& state, std::vecto
                        "QHeaderView::section { background: #e7e7e7; color: #202020; padding: 4px; }");
 
   auto* root = new QVBoxLayout(&dialog);
-  root->setContentsMargins(18, 16, 18, 14);
-  root->setSpacing(10);
+  root->setContentsMargins(10, 8, 10, 6);
+  root->setSpacing(6);
 
   auto* controls = new QHBoxLayout;
   controls->addWidget(new QLabel("Table style:", &dialog));

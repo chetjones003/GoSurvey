@@ -537,7 +537,7 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
   QMenu menu(this); menu.setObjectName("snapOverrideMenu");
   if (palette().color(QPalette::Window).lightness() < 128)
     menu.setStyleSheet(QtApplyAccent("QMenu { background:#252b2f; color:#edf1f3; border:1px solid #454e53; padding:2px; }"
-        "QMenu::item { padding:4px 24px; background:transparent; } QMenu::item:selected { background:@tint@; color:#ffffff; }"
+        "QMenu::item { padding:3px 20px; background:transparent; } QMenu::item:selected { background:@tint@; color:#ffffff; }"
         "QMenu::separator { height:1px; background:#454e53; margin:4px 8px; }", true));
   menu.addSection("Snap once — next pick");
   const std::pair<const char*, CadSnap::Kind> kinds[] = {
@@ -566,9 +566,9 @@ void EditorWindow::ShowPolarSettings() {
     dialog.setStyleSheet(QtApplyAccent("QDialog#polarSettingsDialog { background:#22272b; color:#edf1f3; }"
         "QLabel { color:#dce2e5; background:transparent; }"
         "QComboBox, QLineEdit { background:#171b1e; color:#edf1f3; border:1px solid #424b51; border-radius:5px; "
-        "padding:5px 8px; selection-background-color:@fill@; }"
+        "padding:3px 8px; selection-background-color:@fill@; }"
         "QComboBox:focus, QLineEdit:focus { border-color:@strong@; }"
-        "QPushButton { background:#2a3035; color:#eaf0f2; border:1px solid #41494e; border-radius:5px; padding:6px 10px; }"
+        "QPushButton { background:#2a3035; color:#eaf0f2; border:1px solid #41494e; border-radius:5px; padding:3px 10px; }"
         "QPushButton:hover { background:#343c41; border-color:@edge@; }"
         "QPushButton:pressed { background:@tint@; border-color:@strong@; }", true));
   auto* layout = new QVBoxLayout(&dialog);

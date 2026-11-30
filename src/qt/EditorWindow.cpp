@@ -414,7 +414,7 @@ void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs) {
   newDrawingTab->setObjectName("drawingTabNew");
   newDrawingTab->setText("+");
   newDrawingTab->setToolTip("New drawing");
-  newDrawingTab->setFixedSize(26, 26);
+  newDrawingTab->setFixedSize(22, 22);
   newDrawingTab->setAutoRaise(true);
   docLayout->addWidget(newDrawingTab, 0, Qt::AlignVCenter);
   docLayout->addStretch(1);
@@ -460,7 +460,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
 
   auto* center = new QWidget(this);
   auto* centerLayout = new QVBoxLayout(center);
-  centerLayout->setContentsMargins(0, 0, 0, 6);
+  centerLayout->setContentsMargins(0, 0, 0, 0);
   centerLayout->setSpacing(0);
   m_Tabs = new DrawingDocumentTabBar(this);
   m_Tabs->setObjectName("drawingTabs");
@@ -470,7 +470,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   auto* start = new QWidget(m_Pages);
   start->setObjectName("startScreen");
   auto* startLayout = new QVBoxLayout(start);
-  startLayout->setContentsMargins(9, 8, 9, 8);
+  startLayout->setContentsMargins(6, 6, 6, 6);
   startLayout->setSpacing(0);
   const QString cardColor = "palette(alternate-base)";
   const QString edgeColor = "palette(mid)";
@@ -486,11 +486,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   pageScroll->setFrameShape(QFrame::NoFrame);
   pageScroll->setWidgetResizable(true);
   pageScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  pageScroll->setStyleSheet("QScrollArea#startPageScroll { border:1px solid palette(mid); border-radius:12px; background:palette(window); }");
+  pageScroll->setStyleSheet("QScrollArea#startPageScroll { border:1px solid palette(mid); border-radius:6px; background:palette(window); }");
   auto* body = new TopographicStartBody(pageScroll);
   body->setObjectName("startPageBody");
   auto* bodyLayout = new QVBoxLayout(body);
-  bodyLayout->setContentsMargins(24, 7, 24, 6);
+  bodyLayout->setContentsMargins(10, 7, 10, 6);
   bodyLayout->setSpacing(6);
 
   auto* welcome = new QWidget(body);
@@ -499,12 +499,12 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   welcomeLayout->setSpacing(1);
   auto* welcomeTitle = new QLabel("Welcome to GoSurvey", welcome);
   welcomeTitle->setObjectName("startWelcomeTitle");
-  welcomeTitle->setStyleSheet(QString("font-size:34px; font-weight:700; color:%1; border:0;").arg(textColor));
+  welcomeTitle->setStyleSheet(QString("font-size:22px; font-weight:700; color:%1; border:0;").arg(textColor));
   welcomeLayout->addWidget(welcomeTitle);
   bodyLayout->addWidget(welcome);
 
   auto* actionRow = new QHBoxLayout();
-  actionRow->setSpacing(14);
+  actionRow->setSpacing(8);
   auto addActionCard = [&](const QString& name, const QString& iconName, const QString& titleText,
                            const QString& description, const QString& accent,
                            std::function<void()> action) {
@@ -512,7 +512,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     card->setObjectName(name);
     card->setAccessibleName(titleText);
     card->setCursor(Qt::PointingHandCursor);
-    card->setMinimumHeight(104);
+    card->setMinimumHeight(72);
     card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     card->setStyleSheet(QString(
         "QPushButton#%1 { text-align:left; background:%2; border:1px solid %3; border-left:3px solid %4; border-radius:8px; padding:0; }"
@@ -521,7 +521,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
         .arg(name, cardColor, edgeColor, accent,
              "palette(midlight)", accent, "palette(mid)"));
     auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(16, 10, 16, 10);
+    cardLayout->setContentsMargins(10, 6, 10, 6);
     cardLayout->setSpacing(3);
     auto* top = new QHBoxLayout();
     auto* icon = new QLabel(card);
@@ -533,12 +533,12 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     top->addWidget(icon);
     top->addStretch();
     auto* arrow = new QLabel("→", card);
-    arrow->setStyleSheet(QString("font-size:20px; color:%1; border:0;").arg(mutedColor));
+    arrow->setStyleSheet(QString("font-size:15px; color:%1; border:0;").arg(mutedColor));
     arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(arrow);
     cardLayout->addLayout(top);
     auto* heading = new QLabel(titleText, card);
-    heading->setStyleSheet(QString("font-size:18px; font-weight:650; color:%1; border:0;").arg(textColor));
+    heading->setStyleSheet(QString("font-size:14px; font-weight:650; color:%1; border:0;").arg(textColor));
     heading->setAttribute(Qt::WA_TransparentForMouseEvents);
     cardLayout->addWidget(heading);
     auto* copy = new QLabel(description, card);
@@ -565,7 +565,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
 
   auto* columns = new QBoxLayout(QBoxLayout::LeftToRight);
   columns->setObjectName("startContentColumns");
-  columns->setSpacing(18);
+  columns->setSpacing(8);
   auto* drawingsPanel = new QWidget(body);
   drawingsPanel->setObjectName("startRecentDrawingsPanel");
   auto* drawingsLayout = new QVBoxLayout(drawingsPanel);
@@ -573,7 +573,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   drawingsLayout->setSpacing(6);
   auto* recentHeader = new QHBoxLayout();
   auto* drawingsHeading = new QLabel("Recent drawings", drawingsPanel);
-  drawingsHeading->setStyleSheet(QString("font-size:21px; font-weight:650; color:%1;").arg(textColor));
+  drawingsHeading->setStyleSheet(QString("font-size:15px; font-weight:650; color:%1;").arg(textColor));
   recentHeader->addWidget(drawingsHeading, 1);
   m_RecentSearch = new QLineEdit(drawingsPanel);
   m_RecentSearch->setObjectName("recentDrawingSearch");
@@ -671,7 +671,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   m_RecentTiles->setAutoFillBackground(false);
   recentScroll->viewport()->setAutoFillBackground(false);
   recentScroll->setStyleSheet("QScrollArea#recentDrawingsScroll { background:transparent; border:0; }");
-  recentScroll->setMinimumHeight(72);
+  recentScroll->setMinimumHeight(54);
   recentScroll->setMaximumHeight(80);
   recentScroll->setMaximumHeight(QWIDGETSIZE_MAX);
   drawingsLayout->addWidget(recentScroll, 1);
@@ -681,7 +681,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
 
   auto* sidePanel = new QWidget(body);
   sidePanel->setObjectName("startRightColumn");
-  sidePanel->setMinimumWidth(360);
+  sidePanel->setMinimumWidth(300);
   sidePanel->setMaximumWidth(560);
   auto* sideColumn = new QVBoxLayout(sidePanel);
   sideColumn->setContentsMargins(0, 0, 0, 0);
@@ -691,11 +691,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   projectsCard->setObjectName("startProjectsCard");
   projectsCard->setStyleSheet(QString("QFrame#startProjectsCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* projectsLayout = new QVBoxLayout(projectsCard);
-  projectsLayout->setContentsMargins(9, 5, 9, 5);
+  projectsLayout->setContentsMargins(6, 5, 6, 5);
   projectsLayout->setSpacing(3);
   auto* projectsHeader = new QHBoxLayout();
   auto* projectsHeading = new QLabel("Projects", projectsCard);
-  projectsHeading->setStyleSheet(QString("font-size:16px; font-weight:650; color:%1; border:0;").arg(textColor));
+  projectsHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
   projectsHeader->addWidget(projectsHeading, 1);
   auto* projectsSeeAll = new QToolButton(projectsCard);
   projectsSeeAll->setObjectName("projectsSeeAll");
@@ -731,7 +731,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   projectsScroll->setFrameShape(QFrame::NoFrame);
   projectsScroll->viewport()->setAutoFillBackground(false);
   projectsScroll->setStyleSheet("QScrollArea#recentProjectsScroll { background:transparent; border:0; }");
-  projectsScroll->setMinimumHeight(80);
+  projectsScroll->setMinimumHeight(54);
   projectsScroll->setMaximumHeight(90);
   projectsLayout->addWidget(projectsScroll);
   connect(projectSearch, &QLineEdit::textChanged, this, [this] { RefreshRecentProjects(); });
@@ -746,10 +746,10 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   quickCard->setObjectName("startQuickLinksCard");
   quickCard->setStyleSheet(QString("QFrame#startQuickLinksCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* quickLayout = new QVBoxLayout(quickCard);
-  quickLayout->setContentsMargins(9, 5, 9, 5);
+  quickLayout->setContentsMargins(6, 5, 6, 5);
   quickLayout->setSpacing(3);
   auto* quickHeading = new QLabel("Quick links", quickCard);
-  quickHeading->setStyleSheet(QString("font-size:16px; font-weight:650; color:%1; border:0;").arg(textColor));
+  quickHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
   quickLayout->addWidget(quickHeading);
   auto* quickGrid = new QGridLayout();
   quickGrid->setSpacing(5);
@@ -766,10 +766,10 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     link->setToolTip(label + " — " + detail);
     link->setIcon(CadCommandIcon(icon));
     link->setProperty("cadIcon", icon);
-    link->setIconSize(QSize(23, 23));
-    link->setMinimumHeight(54);
+    link->setIconSize(QSize(20, 20));
+    link->setMinimumHeight(44);
     link->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  link->setStyleSheet(QString("QToolButton { color:%1; background:transparent; border:0; border-radius:6px; padding:5px 3px; font-size:12px; font-weight:600; } QToolButton:hover { background:palette(midlight); border:0; }")
+  link->setStyleSheet(QString("QToolButton { color:%1; background:transparent; border:0; border-radius:6px; padding:3px 3px; font-size:12px; font-weight:600; } QToolButton:hover { background:palette(midlight); border:0; }")
                             .arg(textColor, accent));
     connect(link, &QToolButton::clicked, this, [action = std::move(action)] { action(); });
     quickGrid->addWidget(link, 0, column);
@@ -789,11 +789,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   resourcesCard->setObjectName("startLearningCard");
   resourcesCard->setStyleSheet(QString("QFrame#startLearningCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* resourcesLayout = new QVBoxLayout(resourcesCard);
-  resourcesLayout->setContentsMargins(9, 5, 9, 5);
+  resourcesLayout->setContentsMargins(6, 5, 6, 5);
   resourcesLayout->setSpacing(1);
   auto* resourcesHeader = new QHBoxLayout();
   auto* resourcesHeading = new QLabel("Learning resources", resourcesCard);
-  resourcesHeading->setStyleSheet(QString("font-size:16px; font-weight:650; color:%1; border:0;").arg(textColor));
+  resourcesHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
   resourcesHeader->addWidget(resourcesHeading, 1);
   auto* resourcesSeeAll = new QToolButton(resourcesCard);
   resourcesSeeAll->setText("View all  ›");
@@ -815,7 +815,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     link->setToolTip(title + " — " + detail);
     link->setAccessibleName(title);
     link->setAccessibleDescription(detail);
-    link->setMinimumHeight(27);
+    link->setMinimumHeight(24);
     link->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     link->setStyleSheet(QString("QToolButton { text-align:left; color:%1; background:transparent; border:0;  padding:1px 4px; font-size:12px; font-weight:550; } QToolButton:hover { background:%2; }")
                             .arg(textColor, "palette(midlight)", secondaryAccent));
@@ -873,7 +873,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   auto* spaceBar = new QWidget(center);
   spaceBar->setObjectName("paperSpaceBar");
   spaceBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  spaceBar->setMinimumHeight(34);
+  spaceBar->setMinimumHeight(24);
   auto* spaceRow = new QHBoxLayout(spaceBar);
   spaceRow->setContentsMargins(6, 0, 6, 0);
   spaceRow->setSpacing(4);
@@ -892,7 +892,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   BuildDocks();
   UpdateChromeIcons();
   m_Coordinates = new QLabel(this);
-  statusBar()->setMinimumHeight(34);
+  statusBar()->setMinimumHeight(24);
   statusBar()->setSizeGripEnabled(false);
   statusBar()->addPermanentWidget(new VisibleSizeGrip(this));
   statusBar()->addPermanentWidget(m_Coordinates, 1);
@@ -904,7 +904,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   connect(grid, &QToolButton::toggled, this, [this](bool on) { m_Viewport->SetGrid(on); });
   auto* annotationScale = new QComboBox(this);
   annotationScale->setObjectName("statusAnnotationScale");
-  annotationScale->setMinimumWidth(110);
+  annotationScale->setMinimumWidth(96);
   annotationScale->setAccessibleName("Annotation scale");
   annotationScale->setToolTip("Current annotation scale");
   annotationScale->setMaxVisibleItems(14);
@@ -989,6 +989,8 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   connect(manageLayouts, &QToolButton::clicked, this, &EditorWindow::ShowLayoutManager);
   QSettings settings;
   restoreGeometry(settings.value("editor/geometry").toByteArray());
+  // Narrow side panels by default; a saved layout keeps the widths the user chose.
+  resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {210, 210}, Qt::Horizontal);
   restoreState(settings.value("editor/layout").toByteArray(), 2);
   Refresh();
   qApp->installEventFilter(this);
@@ -1189,20 +1191,20 @@ void EditorWindow::BuildDocks() {
   auto* projectPage = new QWidget(this);
   projectPage->setObjectName("toolspaceProjectPage");
   auto* projectLayout = new QVBoxLayout(projectPage);
-  auto* projectButtons = new QHBoxLayout();
+  projectLayout->setContentsMargins(2, 2, 2, 2);
+  auto* projectButtons = new QGridLayout();  // two rows, so the buttons do not set the dock's width
   m_ToolspaceRefresh = new QPushButton("Refresh", projectPage);
   m_ToolspaceRefresh->setObjectName("toolspaceRefresh");
   connect(m_ToolspaceRefresh, &QPushButton::clicked, this, [this] { Submit("REFRESH"); });
   m_ToolspaceProjectHealth = new QPushButton("Project Health", projectPage);
   m_ToolspaceProjectHealth->setObjectName("toolspaceProjectHealth");
   connect(m_ToolspaceProjectHealth, &QPushButton::clicked, this, [this] { Submit("PROJECTHEALTH"); });
-  projectButtons->addWidget(m_ToolspaceRefresh);
-  projectButtons->addWidget(m_ToolspaceProjectHealth);
+  projectButtons->addWidget(m_ToolspaceRefresh, 0, 0);
+  projectButtons->addWidget(m_ToolspaceProjectHealth, 1, 0, 1, 2);
   m_ToolspaceAddPdf = new QPushButton("Add PDF...", projectPage);
   m_ToolspaceAddPdf->setObjectName("toolspaceAddPdf");
   connect(m_ToolspaceAddPdf, &QPushButton::clicked, this, [this] { Submit("ADDPDFTOPROJECT"); });
-  projectButtons->addWidget(m_ToolspaceAddPdf);
-  projectButtons->addStretch();
+  projectButtons->addWidget(m_ToolspaceAddPdf, 0, 1);
   projectLayout->addLayout(projectButtons);
   projectLayout->addWidget(m_ToolspaceProject);
   auto* toolspaceTabs = new QTabWidget(this);
@@ -1229,11 +1231,11 @@ void EditorWindow::BuildDocks() {
     rail->setOrientation(Qt::Vertical);
     rail->setToolButtonStyle(Qt::ToolButtonIconOnly);
     rail->setIconSize(QSize(18, 18));
-    rail->setMinimumWidth(44);
-    rail->setMaximumWidth(44);
+    rail->setMinimumWidth(28);
+    rail->setMaximumWidth(28);
     rail->setStyleSheet(
-        "QToolBar#adaptivePropertiesRail, QToolBar#adaptiveToolspaceRail { border:0; padding:3px 1px; spacing:4px; background:palette(window); }"
-        "QToolBar#adaptivePropertiesRail QToolButton, QToolBar#adaptiveToolspaceRail QToolButton { min-width:30px; min-height:34px; padding:5px; border:1px solid palette(mid); border-radius:5px; background:palette(button); }"
+        "QToolBar#adaptivePropertiesRail, QToolBar#adaptiveToolspaceRail { border:0; padding:2px 1px; spacing:2px; background:palette(window); }"
+        "QToolBar#adaptivePropertiesRail QToolButton, QToolBar#adaptiveToolspaceRail QToolButton { min-width:20px; min-height:22px; padding:2px; border:1px solid palette(mid); border-radius:5px; background:palette(button); }"
         "QToolBar#adaptivePropertiesRail QToolButton:hover, QToolBar#adaptiveToolspaceRail QToolButton:hover { border-color:palette(highlight); background:palette(midlight); }");
     auto* toggle = dock->toggleViewAction();
     const QString iconName = dock == m_PropertiesDock ? "c3d_properties.png" : "toolspace.png";
@@ -1303,7 +1305,7 @@ void EditorWindow::BuildDocks() {
   m_CommandSuggestions->setStyleSheet(
       "QListView#commandSuggestionPopup { background: palette(base); color: palette(text); "
       "border: 1px solid palette(mid); border-radius: 8px; padding: 4px; outline: none; }"
-      "QListView#commandSuggestionPopup::item { padding: 6px 9px; min-height: 22px; border-radius: 4px; }"
+      "QListView#commandSuggestionPopup::item { padding: 3px 9px; min-height: 18px; border-radius: 4px; }"
       "QListView#commandSuggestionPopup::item:selected { background: palette(highlight); "
       "color: palette(highlighted-text); }");
   m_CommandSuggestionModel = new QStandardItemModel(m_CommandSuggestions);
@@ -1453,8 +1455,8 @@ void EditorWindow::UpdateAdaptiveDocks() {
   auto updateRail = [this](QToolBar* rail, Qt::ToolBarArea area, bool shouldShow, bool& installed) {
     if (!rail) return;
     if (shouldShow && !installed) {
-      rail->setMinimumWidth(44);
-      rail->setMaximumWidth(44);
+      rail->setMinimumWidth(28);
+      rail->setMaximumWidth(28);
       addToolBar(area, rail);
       installed = true;
     } else if (!shouldShow && installed) {
@@ -2111,7 +2113,7 @@ void EditorWindow::showEvent(QShowEvent* event) {
   if (auto* grip = findChild<QSizeGrip*>("editorResizeGrip"))
     grip->setVisible(!isMaximized() && !isFullScreen());
   if (statusBar() != nullptr && statusBar()->layout() != nullptr)
-    statusBar()->layout()->setContentsMargins(4, 3, 6, 8);
+    statusBar()->layout()->setContentsMargins(4, 1, 4, 1);
   m_Tabs->updateGeometry();
   if (centralWidget()->layout()) centralWidget()->layout()->activate();
   m_Tabs->update();
@@ -2166,8 +2168,8 @@ void EditorWindow::resizeEvent(QResizeEvent* event) {
     if (columns->direction() != direction) columns->setDirection(direction);
   }
   if (auto* sidePanel = findChild<QWidget*>("startRightColumn")) {
-    const int maximum = compact ? QWIDGETSIZE_MAX : 560;
-    const int minimum = compact ? 0 : 430;
+    const int maximum = compact ? QWIDGETSIZE_MAX : 460;
+    const int minimum = compact ? 0 : 340;
     if (sidePanel->maximumWidth() != maximum) sidePanel->setMaximumWidth(maximum);
     if (sidePanel->minimumWidth() != minimum) sidePanel->setMinimumWidth(minimum);
   }
@@ -2284,7 +2286,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
   dialog.setMinimumSize(720, 430);
   auto* layout = new QVBoxLayout(&dialog);
   auto* heading = new QLabel("New Drawing", &dialog);
-  heading->setStyleSheet("font-size:20px; font-weight:600;");
+  heading->setStyleSheet("font-size:15px; font-weight:600;");
   layout->addWidget(heading);
   auto* intro = new QLabel("Choose a blank drawing or start from a template.", &dialog);
   layout->addWidget(intro);
@@ -2300,7 +2302,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
   list->hide();
   auto* tiles = new QWidget(&dialog);
   auto* grid = new QGridLayout(tiles);
-  grid->setSpacing(12);
+  grid->setSpacing(8);
   // Let the empty-state card fill the viewport so no bare scroll-area strip is left below it.
   grid->setAlignment(Qt::AlignLeft);
   auto* group = new QButtonGroup(tiles);
@@ -3171,12 +3173,12 @@ void EditorWindow::ShowWhatsNew() {
   dialog->setWindowTitle("What's New in GoSurvey");
   dialog->resize(820, 610);
   auto* layout = new QVBoxLayout(dialog);
-  layout->setContentsMargins(24, 20, 24, 16);
-  layout->setSpacing(12);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(8);
   auto* heading = new QLabel("What's New", dialog);
   heading->setObjectName("whatsNewHeading");
   QFont headingFont = heading->font();
-  headingFont.setPointSize(20);
+  headingFont.setPointSize(14);
   headingFont.setBold(true);
   heading->setFont(headingFont);
   layout->addWidget(heading);
@@ -3264,7 +3266,7 @@ void EditorWindow::RefreshRecentDrawings() {
     seeAll->setVisible(!entries.empty());
   if (auto* scroll = findChild<QScrollArea*>("recentDrawingsScroll")) {
     const bool hasVisibleRecentDrawings = visibleEntries > 0;
-    scroll->setMinimumHeight(hasVisibleRecentDrawings ? 300 : 72);
+    scroll->setMinimumHeight(hasVisibleRecentDrawings ? 200 : 54);
     scroll->setMaximumHeight(hasVisibleRecentDrawings ? QWIDGETSIZE_MAX : 80);
     if (auto* panel = findChild<QWidget*>("startRecentDrawingsPanel"); panel && panel->layout())
       panel->layout()->setAlignment(scroll, hasVisibleRecentDrawings ? Qt::Alignment{} : Qt::AlignTop);
@@ -3371,13 +3373,13 @@ void EditorWindow::RefreshRecentDrawings() {
     tile->setObjectName("recentDrawingTile");
     tile->setCursor(Qt::PointingHandCursor);
     tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    tile->setMinimumHeight(64);
+    tile->setMinimumHeight(44);
     tile->setMaximumHeight(68);
     tile->setStyleSheet(QString("QToolButton#recentDrawingTile { text-align:left; border:1px solid %1; border-radius:7px; background:%2; padding:0; } QToolButton#recentDrawingTile:hover { border-color:%4; background:%3; }")
                             .arg(cardEdge, cardBg, cardHover, QtAccentFor(dark).strong));
     auto* row = new QHBoxLayout(tile);
-    row->setContentsMargins(9, 4, 7, 4);
-    row->setSpacing(9);
+    row->setContentsMargins(6, 4, 7, 4);
+    row->setSpacing(6);
     auto* fileIcon = new QLabel(tile);
     fileIcon->setPixmap(CadCommandIcon("Active_File.png").pixmap(24, 24));
     fileIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -3396,7 +3398,7 @@ void EditorWindow::RefreshRecentDrawings() {
     identityLayout->addWidget(fileName);
     row->addWidget(identity, 2);
     auto* preview = new QLabel(tile);
-    preview->setFixedSize(120, 46);
+    preview->setFixedSize(92, 36);
     preview->setPixmap(thumbnail.scaled(preview->size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
     preview->setAlignment(Qt::AlignCenter);
     preview->setStyleSheet(QString("background:%1; border:1px solid %2; border-radius:5px;").arg(dark ? "#171b1e" : "#edf1f4", cardEdge));
@@ -3444,7 +3446,7 @@ void EditorWindow::RefreshRecentDrawings() {
         : "No recent drawings yet. Choose Open drawing above to get started.", m_RecentTiles);
     empty->setObjectName("recentDrawingEmptyState");
     empty->setWordWrap(true);
-    empty->setStyleSheet(QString("color:%1; background:%2; border:1px solid %3; border-radius:7px; padding:16px; font-size:13px;")
+    empty->setStyleSheet(QString("color:%1; background:%2; border:1px solid %3; border-radius:7px; padding:6px; font-size:13px;")
         .arg(dark ? "#c0cbd2" : "#4e5963", cardBg, cardEdge));
     rows->addWidget(empty);
   } else {
@@ -3510,14 +3512,14 @@ void EditorWindow::RefreshRecentProjects() {
                                                                Qt::ElideMiddle, 270);
     tile->setText(name + "\n" + folderLabel + " · " + lastOpened);
     tile->setIcon(style()->standardIcon(QStyle::SP_DirIcon));
-    tile->setIconSize(QSize(26, 26));
-    tile->setMinimumHeight(46);
+    tile->setIconSize(QSize(20, 20));
+    tile->setMinimumHeight(34);
     tile->setMaximumHeight(48);
     tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     const bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
     tile->setStyleSheet(dark
-        ? QtApplyAccent("QToolButton { text-align:left; padding:6px 8px; border:0; border-bottom:1px solid #3c444a; border-radius:0; background:transparent; } QToolButton:hover { background:#30373c; }", true)
-        : "QToolButton { text-align:left; padding:6px 8px; border:1px solid #c5c8cb; border-radius:6px; background:#ffffff; } QToolButton:hover { border-color:#92979c; background:#f0f1f2; }");
+        ? QtApplyAccent("QToolButton { text-align:left; padding:3px 8px; border:0; border-bottom:1px solid #3c444a; border-radius:0; background:transparent; } QToolButton:hover { background:#30373c; }", true)
+        : "QToolButton { text-align:left; padding:3px 8px; border:1px solid #c5c8cb; border-radius:6px; background:#ffffff; } QToolButton:hover { border-color:#92979c; background:#f0f1f2; }");
     tile->setToolTip(name + "\n" + projectFolder + "\n" + lastOpened);
     const auto openRecentProject = [this, path, recentProjectStore]() noexcept {
       RunUiActionSafely([&] {
@@ -3563,7 +3565,7 @@ void EditorWindow::RefreshRecentProjects() {
     empty->setMaximumHeight(54);
     empty->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
     empty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    empty->setStyleSheet("padding:8px; color:palette(text); background:palette(base); border:1px solid palette(mid); border-radius:6px;");
+    empty->setStyleSheet("padding:3px; color:palette(text); background:palette(base); border:1px solid palette(mid); border-radius:6px;");
     grid->addWidget(empty, 0, 0);
   }
 }

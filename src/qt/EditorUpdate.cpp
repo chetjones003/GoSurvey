@@ -36,12 +36,12 @@ QPushButton* AddButton(QHBoxLayout* row, QWidget* parent, const char* name, cons
                        bool primary) {
   auto* button = new QPushButton(text, parent);
   button->setObjectName(name);
-  button->setMinimumHeight(34);
+  button->setMinimumHeight(24);
   if (primary) {
     button->setDefault(true);
     const bool dark = parent->palette().color(QPalette::Window).lightness() < 128;
     button->setStyleSheet(QString(
-        "QPushButton { background:%1; color:white; font-weight:600; padding:6px 18px; "
+        "QPushButton { background:%1; color:white; font-weight:600; padding:3px 10px; "
         "border:0; border-radius:4px; } QPushButton:hover { background:%2; }"
         "QPushButton:disabled { background:palette(mid); }")
                               .arg(QtAccentFor(dark).fill, QtAccentFor(dark).fillHover));
@@ -117,8 +117,8 @@ void EditorWindow::ShowUpdateDialog() {
   dialog->setWindowFlag(Qt::WindowCloseButtonHint, false);
   auto* content = new QWidget(dialog);
   auto* layout = new QVBoxLayout(content);
-  layout->setContentsMargins(26, 22, 26, 20);
-  layout->setSpacing(10);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(6);
   auto* headline = new QLabel(dialog);
   headline->setObjectName("updateHeadline");
   QFont headlineFont = headline->font();
@@ -143,7 +143,7 @@ void EditorWindow::ShowUpdateDialog() {
   migrationNotice->setWordWrap(true);
   migrationNotice->setTextFormat(Qt::RichText);
   migrationNotice->setStyleSheet(
-      "border: 1px solid palette(mid); border-radius: 6px; padding: 8px;");
+      "border: 1px solid palette(mid); border-radius: 6px; padding: 3px;");
   layout->addWidget(migrationNotice);
   auto* notesCaption = new QLabel("What's new:", dialog);
   notesCaption->setObjectName("updateNotesCaption");
@@ -168,7 +168,7 @@ void EditorWindow::ShowUpdateDialog() {
   layout->addWidget(footnote);
 
   auto* row = new QHBoxLayout();
-  row->setSpacing(8);
+  row->setSpacing(6);
   auto* updateNow = AddButton(row, dialog, "updateNowButton", "Update Now", true);
   auto* remindLater = AddButton(row, dialog, "updateRemindButton", "Remind Me Later", false);
   auto* skipVersion = AddButton(row, dialog, "updateSkipButton", "Skip This Version", false);
@@ -341,7 +341,7 @@ void EditorWindow::ShowUpdateDialog() {
       ? QtApplyAccent("QWidget { background:#30373c; border-bottom:2px solid @strong@; }", true)
       : "QWidget { background:#243a53; }");
   auto* bannerLayout = new QHBoxLayout(banner);
-  bannerLayout->setContentsMargins(26, 10, 26, 10);
+  bannerLayout->setContentsMargins(10, 6, 10, 6);
   auto* logo = new QLabel(banner);
   logo->setPixmap(QIcon(QtAsset("icons/app.ico")).pixmap(48, 48));
   bannerLayout->addWidget(logo);

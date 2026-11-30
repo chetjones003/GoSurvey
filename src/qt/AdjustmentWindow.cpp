@@ -160,11 +160,11 @@ QString AddDirectiveSuggestion(const QString& error) {
 
 QString AdjustmentChromeStyle(bool dark) {
   QString style =
-      "QGroupBox { border:1px solid palette(mid); border-radius:6px; margin-top:12px; padding:6px 8px 4px; }"
+      "QGroupBox { border:1px solid palette(mid); border-radius:6px; margin-top:9px; padding:6px 8px 4px; }"
       "QGroupBox::title { subcontrol-origin:margin; left:10px; padding:0 5px; color:palette(window-text); font-weight:600; }"
       "QCheckBox#adjustmentCurvRefr::indicator, QCheckBox#adjustmentScaleFactor::indicator { width:15px; height:15px; border:1px solid palette(mid); border-radius:3px; background:palette(base); }"
       "QCheckBox#adjustmentCurvRefr::indicator:checked, QCheckBox#adjustmentScaleFactor::indicator:checked { background:@fill@; border-color:@fill@; image:url(@checkmark@); }";
-  style += "QPushButton#issue915ApplySettings { background:@fill@; color:white; border:1px solid @fill@; font-weight:600; padding:6px 14px; }"
+  style += "QPushButton#issue915ApplySettings { background:@fill@; color:white; border:1px solid @fill@; font-weight:600; padding:3px 10px; }"
            "QPushButton#issue915ApplySettings:hover { background:@fillHover@; border-color:@fillHover@; }";
   style += dark
       ? "QPushButton:disabled { color:#a2b3be; background:#242a2f; border-color:#41494e; }"
@@ -181,7 +181,7 @@ QString AdjustmentToolbarStyle(bool dark) {
   const QString toolbarDisabled = dark ? "#7e898f" : "#697680";
   const QString accent = dark ? "#c97716" : "#a85b08";
   return QString(
-      "QToolButton { background:%1; color:%2; border:1px solid %3; border-radius:4px; padding:5px 9px; }"
+      "QToolButton { background:%1; color:%2; border:1px solid %3; border-radius:4px; padding:3px 9px; }"
       "QToolButton:hover:!disabled { background:%4; border-color:%5; }"
       "QToolButton:pressed { background:%5; }"
       "QToolButton:disabled { background:transparent; color:%6; border-color:transparent; }")
@@ -246,7 +246,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   // Keep the Session/Settings context beside a full-width Commands/Results workspace.
   auto* contextTabs = new QTabWidget(splitter);
   contextTabs->setObjectName("adjustmentContextTabs");
-  contextTabs->setStyleSheet("QTabBar::tab { padding-top:3px; padding-bottom:3px; }");
+  contextTabs->setStyleSheet("QTabBar::tab { padding-top:1px; padding-bottom:1px; }");
   m_ContextTabs = contextTabs;
   contextTabs->setMinimumWidth(350);
   auto* left = new QWidget(contextTabs);
@@ -292,7 +292,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   leftLayout->addWidget(summary, 1);
   auto* workspaceTabs = new QTabWidget(splitter);
   workspaceTabs->setObjectName("adjustmentWorkspace");
-  workspaceTabs->setStyleSheet("QTabBar::tab { padding-top:3px; padding-bottom:3px; }");
+  workspaceTabs->setStyleSheet("QTabBar::tab { padding-top:1px; padding-bottom:1px; }");
   m_WorkspaceTabs = workspaceTabs;
   m_Editor = new AdjustmentCodeEdit(workspaceTabs);
   m_Editor->setObjectName("adjustmentCommands");
@@ -301,10 +301,10 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   workspaceTabs->addTab(m_Editor, "Commands");
   auto* results = new QTabWidget(workspaceTabs);
   results->setObjectName("adjustmentResults");
-  results->setStyleSheet("QTabBar::tab { padding-top:3px; padding-bottom:3px; }");
+  results->setStyleSheet("QTabBar::tab { padding-top:1px; padding-bottom:1px; }");
   workspaceTabs->addTab(results, "Results");
   auto* reportPage = new QWidget(results);
-  reportPage->setStyleSheet("QPushButton#issue915ExportTxt, QPushButton#issue915ExportRtf, QPushButton#issue915ExportPdf { padding-top:3px; padding-bottom:3px; }");
+  reportPage->setStyleSheet("QPushButton#issue915ExportTxt, QPushButton#issue915ExportRtf, QPushButton#issue915ExportPdf { padding-top:1px; padding-bottom:1px; }");
   auto* reportLayout = new QVBoxLayout(reportPage);
   reportLayout->setContentsMargins(8, 0, 8, 0);
   reportLayout->setSpacing(0);
@@ -369,7 +369,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   settingsScroll->setWidgetResizable(true);
   settingsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   auto* settingsPage = new QWidget(settingsScroll);
-  settingsPage->setStyleSheet("QComboBox, QAbstractSpinBox { padding-top:4px; padding-bottom:4px; min-height:20px; }");
+  settingsPage->setStyleSheet("QComboBox, QAbstractSpinBox { padding-top:1px; padding-bottom:1px; min-height:18px; }");
   auto* settingsLayout = new QVBoxLayout(settingsPage);
   settingsLayout->setContentsMargins(8, 0, 8, 0);
   settingsLayout->setSpacing(2);
@@ -393,7 +393,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   projectForm->addRow(adjustmentTypeLabel, m_SettingsAdjustmentType);
   m_SettingsMaxIterations = new QSpinBox(projectOptions);
   m_SettingsMaxIterations->setObjectName("issue915MaxIterations");
-  m_SettingsMaxIterations->setFixedHeight(32);
+  m_SettingsMaxIterations->setFixedHeight(22);
   m_SettingsMaxIterations->setRange(1, std::numeric_limits<int>::max());
   auto* maxIterationsLabel = new QLabel("Maximum iterations", projectOptions);
   maxIterationsLabel->setMinimumWidth(settingsLabelWidth);
@@ -401,15 +401,15 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   auto* convergence = new ConvergenceSpinBox(projectOptions);
   convergence->setObjectName("issue915ConvergenceLimit");
   convergence->setDecimals(12); convergence->setRange(1.e-12, 1.0);
-  convergence->setMinimumHeight(26);
-  convergence->setFixedHeight(32);
+  convergence->setMinimumHeight(24);
+  convergence->setFixedHeight(22);
   auto* convergenceLabel = new QLabel("Convergence limit", projectOptions);
   convergenceLabel->setMinimumWidth(settingsLabelWidth);
   projectForm->addRow(convergenceLabel, convergence);
   auto* refraction = new ConciseDoubleSpinBox(projectOptions);
   refraction->setObjectName("issue915RefractionCoefficient");
   refraction->setDecimals(6); refraction->setRange(0.0, 1.0);
-  refraction->setFixedHeight(32);
+  refraction->setFixedHeight(22);
   refraction->setToolTip("Least-squares observation weighting. This is separate from the traverse curvature correction k above.");
   auto* refractionLabel = new QLabel("LSA refraction coefficient", projectOptions);
   refractionLabel->setMinimumWidth(settingsLabelWidth);
@@ -417,7 +417,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   settingsLayout->addWidget(projectOptions);
   auto* instrumentOptions = new QGroupBox("Instrument standard errors", settingsPage);
   auto* instrumentForm = new QFormLayout(instrumentOptions);
-  instrumentForm->setContentsMargins(9, 7, 9, 7);
+  instrumentForm->setContentsMargins(6, 7, 6, 7);
   instrumentForm->setVerticalSpacing(2);
   instrumentForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   instrumentForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
@@ -440,7 +440,7 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
     editor->setObjectName(field.name);
     editor->setDecimals(field.decimals);
     editor->setRange(field.minimum, field.maximum);
-    editor->setFixedHeight(32);
+    editor->setFixedHeight(22);
     QString label = QString::fromUtf8(field.label);
     if (field.linear) label += " (" + UnitSuffix() + ")";
     auto* fieldLabel = new QLabel(label, instrumentOptions);
@@ -605,7 +605,7 @@ QString AdjustmentWindow::UnitSuffix() const {
 void AdjustmentWindow::BuildOptionsBar(QWidget* parent) {
   m_OptionsBar = new QWidget(parent);
   m_OptionsBar->setObjectName("adjustmentOptions");
-  m_OptionsBar->setStyleSheet("QComboBox, QAbstractSpinBox { padding-top:4px; padding-bottom:4px; min-height:20px; }");
+  m_OptionsBar->setStyleSheet("QComboBox, QAbstractSpinBox { padding-top:1px; padding-bottom:1px; min-height:18px; }");
   auto* row = new QHBoxLayout(m_OptionsBar);
   row->setContentsMargins(8, 4, 8, 4);
   m_UnitsLabel = new QLabel(m_OptionsBar);
