@@ -546,6 +546,94 @@ bool EditorViewport::CancelGripEdit() {
   return true;
 }
 
+// The cursor in the annotation's own plane (issue #1700): the snapped point dropped onto it, else where the
+// line of sight meets it. The plan cursor for one in plan seen in plan, and for a box gripped on the datum.
+// False when its plane is seen edge-on.
+bool EditorViewport::AnnotationGripCursor(const CadAnnotation& ann, double* x, double* y) const {
+  *x = m_Cursor.x;
+  *y = m_Cursor.y;
+  const bool datumBox = !CadMtextHasFrameGrips(ann) && ann.kind != CadAnnotation::Kind::DimAligned &&
+      ann.kind != CadAnnotation::Kind::DimLinear;
+  if (!CadAnnotationTilted(ann) && (datumBox || CadViewIsPlan(m_State))) return true;
+  if (m_Snap.valid) {
+    const ucs::Point2D q = CadAnnotationLocalToPlane(ann, m_Cursor);
+    *x = q.x;
+    *y = q.y;
+    return true;
+  }
+  const Camera camera = CadViewCamera(m_State);
+  return CadAnnotationRayInPlane(ann, camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
+      static_cast<float>(width()), static_cast<float>(height())), x, y);
+}
+
+// Moves the MTEXT or dimension grip being dragged to the cursor.
+void EditorViewport::DragAnnotationGrip(bool leftHeld) {
+  if (m_State.mtextGripMoveActive && m_State.mtextGripAnnotationIndex >= 0 &&
+      static_cast<std::size_t>(m_State.mtextGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
+    CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.mtextGripAnnotationIndex)];
+    if (leftHeld) m_GripMovedWithButton = true;
+    double gripX = m_Cursor.x, gripY = m_Cursor.y;
+    if (!AnnotationGripCursor(ann, &gripX, &gripY)) {  // its plane went edge-on: hold it where it is
+      return;
+    }
+    if (ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0) {
+      // Issue #1667: move by the insertion grip, resize in the text's own frame by a corner.
+      if (m_State.mtextGripCorner == 4) {
+        const float dx = static_cast<float>(gripX) - m_State.mtextGripDownWorldX;
+        const float dy = static_cast<float>(gripY) - m_State.mtextGripDownWorldY;
+        ann.boxMinX = m_State.mtextGripOrigBoxMinX + dx; ann.boxMaxX = m_State.mtextGripOrigBoxMaxX + dx;
+        ann.boxMinY = m_State.mtextGripOrigBoxMinY + dy; ann.boxMaxY = m_State.mtextGripOrigBoxMaxY + dy;
+        CadMtextSyncInsertion(ann);
+      } else {
+        CadMtextResizeFromGrip(ann, CadMtextModelDisplayFactor(m_State, ann), m_State.mtextGripFixedCornerX,
+                               m_State.mtextGripFixedCornerY, static_cast<float>(gripX),
+                               static_cast<float>(gripY));
+        CadMtextFitHeight(m_State, ann);  // the corner sets the wrap width; the height follows the text
+      }
+      BumpCadGpuCache(m_State);
+    } else if (m_State.mtextGripCorner == 4 && ann.surveyPointLabelForId >= 0) {
+      const float dx = static_cast<float>(gripX) - m_State.mtextGripDownWorldX;
+      const float dy = static_cast<float>(gripY) - m_State.mtextGripDownWorldY;
+      ann.boxMinX = m_State.mtextGripOrigBoxMinX + dx; ann.boxMaxX = m_State.mtextGripOrigBoxMaxX + dx;
+      ann.boxMinY = m_State.mtextGripOrigBoxMinY + dy; ann.boxMaxY = m_State.mtextGripOrigBoxMaxY + dy;
+    } else {
+      ann.boxMinX = std::min(m_State.mtextGripFixedCornerX, static_cast<float>(gripX));
+      ann.boxMaxX = std::max(m_State.mtextGripFixedCornerX, static_cast<float>(gripX));
+      ann.boxMinY = std::min(m_State.mtextGripFixedCornerY, static_cast<float>(gripY));
+      ann.boxMaxY = std::max(m_State.mtextGripFixedCornerY, static_cast<float>(gripY));
+    }
+    if (!(ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0)) {
+      ann.insX = ann.boxMinX; ann.insY = ann.boxMinY; BumpCadGpuCache(m_State);
+    }
+  }
+  if (m_State.dimGripMoveActive && m_State.dimGripAnnotationIndex >= 0 &&
+      static_cast<std::size_t>(m_State.dimGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
+    CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.dimGripAnnotationIndex)];
+    if (leftHeld) m_GripMovedWithButton = true;
+    double gripX = m_Cursor.x, gripY = m_Cursor.y;
+    if (!AnnotationGripCursor(ann, &gripX, &gripY)) {  // its plane went edge-on: hold it where it is
+      return;
+    }
+    const double x = gripX, y = gripY;
+    switch (m_State.dimGripWhich) {
+      case 0: ann.dimExt1X = gripX; ann.dimExt1Y = gripY; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
+      case 1: ann.dimExt2X = gripX; ann.dimExt2Y = gripY; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
+      case 2: case 3:
+        ann.dimSignedOffset = m_State.dimGripOrigSignedOffset + (x - m_State.dimGripDownWorldX) * m_State.dimGripDragNx + (y - m_State.dimGripDownWorldY) * m_State.dimGripDragNy;
+        CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
+      case 4:
+        ann.insX = m_State.dimGripOrigInsX + (x - m_State.dimGripDownWorldX); ann.insY = m_State.dimGripOrigInsY + (y - m_State.dimGripDownWorldY);
+        ann.dimTextUserPlaced = true;  // issue #1676: a dragged label keeps its spot at every scale
+        break;
+      default: break;
+    }
+    CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(m_State, ann), CadAngleDisplaySettings(m_State));
+    float sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
+    if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length)) ann.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
+    BumpCadGpuCache(m_State);
+  }
+}
+
 void EditorViewport::ClearTransientInput() {
   m_Snap = {};
   m_State.viewportSnapPickValid = false;
@@ -1468,13 +1556,11 @@ void EditorViewport::paintGL() {
         case SelectedEntity::Type::Annotation: {
           if (selected.index >= 0 && static_cast<std::size_t>(selected.index) < m_State.drawing.cadAnnotations.size()) {
             const CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(selected.index)];
-            if (CadAnnotationTilted(ann)) {
-              // A tilted MTEXT or dimension (issue #1700) has no grips yet.
-            } else if (CadMtextHasFrameGrips(ann)) {
+            if (CadMtextHasFrameGrips(ann)) {
               // Issue #1667: the frame's corners as drawn (rotated, annotative-scaled), then the insertion.
               float xs[5], ys[5];
               CadMtextGripPoints(m_State, ann, xs, ys);
-              for (int g = 0; g < 5; ++g) grips.push_back({xs[g], ys[g], ann.insZ});
+              for (int g = 0; g < 5; ++g) grips.push_back(CadAnnotationPlaneToLocal(ann, xs[g], ys[g]));
             } else if (ann.kind == CadAnnotation::Kind::Mtext || ann.kind == CadAnnotation::Kind::Table) {
               grips = {{ann.boxMinX, ann.boxMinY, 0}, {ann.boxMaxX, ann.boxMinY, 0},
                        {ann.boxMaxX, ann.boxMaxY, 0}, {ann.boxMinX, ann.boxMaxY, 0}};
@@ -1482,12 +1568,14 @@ void EditorViewport::paintGL() {
             } else if (ann.kind == CadAnnotation::Kind::DimAligned || ann.kind == CadAnnotation::Kind::DimLinear) {
               float sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
               if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length)) {
-                const float offset = ann.dimSignedOffset;
                 double labelX = 0.0, labelY = 0.0;  // the label as drawn (issue #1676)
                 CadDimModelSpaceLabelPosition(m_State, ann, &labelX, &labelY);
-                grips = {{ann.dimExt1X, ann.dimExt1Y, 0}, {ann.dimExt2X, ann.dimExt2Y, 0},
-                         {sx1 + nx * offset, sy1 + ny * offset, 0}, {sx2 + nx * offset, sy2 + ny * offset, 0},
-                         {labelX, labelY, 0}};
+                // In the dimension's own plane (issue #1700): at its elevation when it lies in plan.
+                grips = {CadAnnotationPlaneToLocal(ann, ann.dimExt1X, ann.dimExt1Y),
+                         CadAnnotationPlaneToLocal(ann, ann.dimExt2X, ann.dimExt2Y),
+                         CadAnnotationPlaneToLocal(ann, sx1, sy1),  // the dimension line ends there
+                         CadAnnotationPlaneToLocal(ann, sx2, sy2),
+                         CadAnnotationPlaneToLocal(ann, labelX, labelY)};
               }
             }
           }
@@ -1907,12 +1995,18 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         CadAnnotation& annotation = m_State.drawing.cadAnnotations[static_cast<std::size_t>(annotationIndex)];
         auto screenDistanceSq = [&](double x, double y) {
           float sx = 0.f, sy = 0.f;
-          camera.WorldToScreen(x, y, 0.f, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+          // Where its grips are drawn: in its own plane (issue #1700); a box drawn on the datum stays there.
+          const bool inPlane = CadMtextHasFrameGrips(annotation) ||
+              annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear;
+          const ray3d::Vec3 q = inPlane ? CadAnnotationPlaneToLocal(annotation, x, y) : ray3d::Vec3{x, y, 0.0};
+          camera.WorldToScreen(q.x, q.y, q.z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
           return std::pow(sx - m_Last.x(), 2) + std::pow(sy - m_Last.y(), 2);
         };
-        // A tilted MTEXT (issue #1700) has no frame grips yet: its frame is edited in plan only.
-        if ((annotation.kind == CadAnnotation::Kind::Mtext || annotation.kind == CadAnnotation::Kind::Table) &&
-            !CadAnnotationTilted(annotation)) {
+        double downX = m_Cursor.x, downY = m_Cursor.y;  // the press, in the annotation's plane coordinates
+        const bool reachable = AnnotationGripCursor(annotation, &downX, &downY);
+        if (!reachable) {
+          // Seen edge-on: there is no point of its plane under the cursor to drag.
+        } else if (annotation.kind == CadAnnotation::Kind::Mtext || annotation.kind == CadAnnotation::Kind::Table) {
           // Issue #1667: a plain MTEXT's grips are its drawn (rotated, annotative-scaled) frame corners plus
           // the insertion; a table and a survey-point label keep their axis-aligned box.
           const bool frame = CadMtextHasFrameGrips(annotation);
@@ -1935,7 +2029,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             m_State.mtextGripOrigBoxMinX = annotation.boxMinX; m_State.mtextGripOrigBoxMaxX = annotation.boxMaxX;
             m_State.mtextGripOrigBoxMinY = annotation.boxMinY; m_State.mtextGripOrigBoxMaxY = annotation.boxMaxY;
             m_State.mtextGripAnnotationIndex = annotationIndex; m_State.mtextGripCorner = grip;
-            m_State.mtextGripDownWorldX = static_cast<float>(m_Cursor.x); m_State.mtextGripDownWorldY = static_cast<float>(m_Cursor.y);
+            m_State.mtextGripDownWorldX = static_cast<float>(downX); m_State.mtextGripDownWorldY = static_cast<float>(downY);
             if (grip < 4) {
               const int opposite[] = {2, 3, 0, 1};
               m_State.mtextGripFixedCornerX = xs[opposite[grip]]; m_State.mtextGripFixedCornerY = ys[opposite[grip]];
@@ -1944,15 +2038,13 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             m_GripMovedWithButton = false;
             if (changed) changed(); update(); return;
           }
-        } else if ((annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear) &&
-                   !CadAnnotationTilted(annotation)) {  // a tilted dimension has no grips yet (issue #1700)
+        } else if (annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear) {
           float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, measure = 0.f;
           if (CadDimAnyGeometry(annotation, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &measure)) {
-            const float offset = annotation.dimSignedOffset;
             double labelX = 0.0, labelY = 0.0;  // the label as drawn (issue #1676)
             CadDimModelSpaceLabelPosition(m_State, annotation, &labelX, &labelY);
-            const double gx[] = {annotation.dimExt1X, annotation.dimExt2X, sx1 + nx * offset, sx2 + nx * offset, labelX};
-            const double gy[] = {annotation.dimExt1Y, annotation.dimExt2Y, sy1 + ny * offset, sy2 + ny * offset, labelY};
+            const double gx[] = {annotation.dimExt1X, annotation.dimExt2X, sx1, sx2, labelX};
+            const double gy[] = {annotation.dimExt1Y, annotation.dimExt2Y, sy1, sy2, labelY};
             int grip = -1; double nearest = 100.0;
             for (int i = 0; i < 5; ++i) { const double d = screenDistanceSq(gx[i], gy[i]); if (d < nearest) { nearest = d; grip = i; } }
             if (grip >= 0 && nearest <= 100.0) {
@@ -1967,7 +2059,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
               const float dmx = .5f * (sx1 + sx2), dmy = .5f * (sy1 + sy2);
               m_State.dimGripTextAlongN = (annotation.insX - dmx) * nx + (annotation.insY - dmy) * ny;
               m_State.dimGripTextAlongT = (annotation.insX - dmx) * tx + (annotation.insY - dmy) * ty;
-              m_State.dimGripDownWorldX = m_Cursor.x; m_State.dimGripDownWorldY = m_Cursor.y;
+              m_State.dimGripDownWorldX = downX; m_State.dimGripDownWorldY = downY;
               m_State.dimGripMoveActive = true;
               m_GripMovedWithButton = false;
               if (changed) changed(); update(); return;
@@ -2543,64 +2635,13 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
       ApplyAlignmentLabelDrag(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y));
     }
-    if (m_State.mtextGripMoveActive && m_State.mtextGripAnnotationIndex >= 0 &&
-        static_cast<std::size_t>(m_State.mtextGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
-      CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.mtextGripAnnotationIndex)];
-      if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
-      if (ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0) {
-        // Issue #1667: move by the insertion grip, resize in the text's own frame by a corner.
-        if (m_State.mtextGripCorner == 4) {
-          const float dx = static_cast<float>(m_Cursor.x) - m_State.mtextGripDownWorldX;
-          const float dy = static_cast<float>(m_Cursor.y) - m_State.mtextGripDownWorldY;
-          ann.boxMinX = m_State.mtextGripOrigBoxMinX + dx; ann.boxMaxX = m_State.mtextGripOrigBoxMaxX + dx;
-          ann.boxMinY = m_State.mtextGripOrigBoxMinY + dy; ann.boxMaxY = m_State.mtextGripOrigBoxMaxY + dy;
-          CadMtextSyncInsertion(ann);
-        } else {
-          CadMtextResizeFromGrip(ann, CadMtextModelDisplayFactor(m_State, ann), m_State.mtextGripFixedCornerX,
-                                 m_State.mtextGripFixedCornerY, static_cast<float>(m_Cursor.x),
-                                 static_cast<float>(m_Cursor.y));
-          CadMtextFitHeight(m_State, ann);  // the corner sets the wrap width; the height follows the text
-        }
-        BumpCadGpuCache(m_State);
-      } else if (m_State.mtextGripCorner == 4 && ann.surveyPointLabelForId >= 0) {
-        const float dx = static_cast<float>(m_Cursor.x) - m_State.mtextGripDownWorldX;
-        const float dy = static_cast<float>(m_Cursor.y) - m_State.mtextGripDownWorldY;
-        ann.boxMinX = m_State.mtextGripOrigBoxMinX + dx; ann.boxMaxX = m_State.mtextGripOrigBoxMaxX + dx;
-        ann.boxMinY = m_State.mtextGripOrigBoxMinY + dy; ann.boxMaxY = m_State.mtextGripOrigBoxMaxY + dy;
-      } else {
-        ann.boxMinX = std::min(m_State.mtextGripFixedCornerX, static_cast<float>(m_Cursor.x));
-        ann.boxMaxX = std::max(m_State.mtextGripFixedCornerX, static_cast<float>(m_Cursor.x));
-        ann.boxMinY = std::min(m_State.mtextGripFixedCornerY, static_cast<float>(m_Cursor.y));
-        ann.boxMaxY = std::max(m_State.mtextGripFixedCornerY, static_cast<float>(m_Cursor.y));
-      }
-      if (!(ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0)) {
-        ann.insX = ann.boxMinX; ann.insY = ann.boxMinY; BumpCadGpuCache(m_State);
-      }
-    }
-    if (m_State.dimGripMoveActive && m_State.dimGripAnnotationIndex >= 0 &&
-        static_cast<std::size_t>(m_State.dimGripAnnotationIndex) < m_State.drawing.cadAnnotations.size()) {
-      CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(m_State.dimGripAnnotationIndex)];
-      if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
-      const double x = m_Cursor.x, y = m_Cursor.y;
-      switch (m_State.dimGripWhich) {
-        case 0: ann.dimExt1X = m_Cursor.x; ann.dimExt1Y = m_Cursor.y; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-        case 1: ann.dimExt2X = m_Cursor.x; ann.dimExt2Y = m_Cursor.y; CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-        case 2: case 3:
-          ann.dimSignedOffset = m_State.dimGripOrigSignedOffset + (x - m_State.dimGripDownWorldX) * m_State.dimGripDragNx + (y - m_State.dimGripDownWorldY) * m_State.dimGripDragNy;
-          CadDimAlignedApplyInsFromLocalOffset(&ann, m_State.dimGripTextAlongN, m_State.dimGripTextAlongT); break;
-        case 4:
-          ann.insX = m_State.dimGripOrigInsX + (x - m_State.dimGripDownWorldX); ann.insY = m_State.dimGripOrigInsY + (y - m_State.dimGripDownWorldY);
-          ann.dimTextUserPlaced = true;  // issue #1676: a dragged label keeps its spot at every scale
-          break;
-        default: break;
-      }
-      CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(m_State, ann), CadAngleDisplaySettings(m_State));
-      float sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
-      if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length)) ann.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
-      BumpCadGpuCache(m_State);
-    }
+    DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
+  } else if (m_State.mtextGripMoveActive || m_State.dimGripMoveActive) {
+    // The work plane is edge-on (text standing in a front view): the grip's own plane may still be in sight.
+    m_Snap = {};
+    DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
   }
   update();
 }

@@ -405,7 +405,7 @@ above.
   (0,12,-16), 14 (0,12,-20), 10 (0,14,-20), 210 (1,0,0), 50 = 4.71239. DWG writes 13/14/10 as world
   points and 11 (text) in the OCS with 210, and reads them back at the top level of model space; DXF
   writes the strokes in 3D and the label in the OCS. A flattened dimension lands where its points show
-  from above, its offset re-measured. Grips are off for a tilted dimension.
+  from above, its offset re-measured. Its grips drag in its own plane.
 - **Angular dimensions** keep their plane the same way: vertex, ray points and label in the plane's
   coordinates, the arc radius unchanged by a rigid turn; DWG writes the vertex (15), ray points (13,
   14) and arc point (10) as world points, the arc point on the bisector in the plane. Flattened, an
@@ -428,5 +428,11 @@ above.
   formats) with tilted TEXT, dimensions and a multileader, match point for point. **LibreDWG does not
   decode ACAD_TABLE cells, so no table, flat or tilted, is read from a DWG written by AutoCAD**; the
   import names them as skipped.
-- **Not yet:** frame grips on a tilted MTEXT and grips on a tilted dimension; tilted text inside a
-  block definition or a block insert read from a file keeps the plan reading.
+- **Grips** of a tilted MTEXT or dimension are drawn, hit and dragged in its plane: the cursor is the
+  snapped point dropped onto the plane, else where the line of sight meets it (`CadAnnotationRayInPlane`).
+- **Blocks** keep tilted TEXT and MTEXT, in memory, DWG, DXF and `.gs`. An insert carries a text's plane
+  with it, and one turned out of plan stands its flat text and attributes up too. AutoCAD 2025: a block
+  with base (1,2,3), inserted at (50,20,5), scale 2, 30 degrees, explodes its tilted TEXT to
+  (83.30127,17.29423,9.61474) in the OCS of (0.43301,-0.75,0.5). A dimension goes into a block laid flat.
+- **Separate from this decision:** a block insert's text is not drawn until it is exploded (tilted or
+  not), and tables are not read from AutoCAD DWGs.

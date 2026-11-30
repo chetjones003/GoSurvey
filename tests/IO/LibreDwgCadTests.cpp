@@ -7721,6 +7721,181 @@ TEST_CASE("A tilted text lands flat on a sheet and keeps CONVERT out (issue #170
   CHECK(std::find(kinds.begin(), kinds.end(), "1 annotation in a tilted plane") != kinds.end());
 }
 
+namespace {
+// TEXT and MTEXT made in a UCS turned 60 about X, blocked with base (1,2,3) in AutoCAD 2025: its groups.
+CadBlockDefinition TiltedTextBlock() {
+  CadBlockDefinition def;
+  def.name = "TILTBLK";
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Text;
+  t.text = "TXT";
+  t.fontFamily = "Arial";
+  t.nx = 0.f;
+  t.ny = -0.8660254f;
+  t.nz = 0.5f;
+  t.insX = 15.f;
+  t.insY = 8.40192f;
+  t.insZ = 0.23205f;
+  t.rotationRad = 0.5235988f;
+  t.plottedHeightInches = 1.f;
+  CadAnnotation m = t;
+  m.kind = CadAnnotation::Kind::Mtext;
+  m.text = "MTX";
+  m.mtextAttach = 5;
+  const ucs::Point2D at = CadAnnotationLocalToPlane(m, {19.0, 1.0, 2.19615});
+  m.insX = static_cast<float>(at.x);
+  m.insY = static_cast<float>(at.y);
+  m.insZ = static_cast<float>(ray3d::Dot({19.0, 1.0, 2.19615}, CadAnnotationPlaneAxes(m).zAxis));
+  m.rotationRad = 0.3490659f;
+  CadMtextPlaceFrame(m, 8.f, 1.f);
+  def.content.cadAnnotations = {t, m};
+  def.content.cadAnnotationAttrs.resize(2);
+  return def;
+}
+
+void CheckTiltedTextBlock(const CadBlockDefinition& def) {
+  REQUIRE(def.content.cadAnnotations.size() == 2);
+  for (const CadAnnotation& a : def.content.cadAnnotations) {
+    CHECK(a.nx == Catch::Approx(0.f).margin(1e-5));
+    CHECK(a.ny == Catch::Approx(-0.8660254f).margin(1e-4));
+    CHECK(a.nz == Catch::Approx(0.5f).margin(1e-4));
+    const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, a.insX, a.insY);
+    if (a.kind == CadAnnotation::Kind::Text) {
+      CHECK(a.insX == Catch::Approx(15.f).margin(1e-3));
+      CHECK(a.insY == Catch::Approx(8.40192f).margin(1e-3));
+      CHECK(a.insZ == Catch::Approx(0.23205f).margin(1e-3));
+      CHECK(a.rotationRad == Catch::Approx(0.5235988f).margin(1e-4));
+    } else {
+      CHECK(a.mtextAttach == 5);
+      CHECK(q.x == Catch::Approx(19.0).margin(1e-3));
+      CHECK(q.y == Catch::Approx(1.0).margin(1e-3));
+      CHECK(q.z == Catch::Approx(2.19615).margin(1e-3));
+      CHECK(a.rotationRad == Catch::Approx(0.3490659f).margin(1e-4));
+      CHECK(CadMtextFrameWidth(a) == Catch::Approx(8.f).margin(1e-3));
+    }
+  }
+}
+}  // namespace
+
+TEST_CASE("Tilted text in a block definition round-trips through DWG and DXF (issue #1700)", "[dwg][dxf][block][issue1700]") {
+  for (const bool dxf : {false, true}) {
+    INFO((dxf ? "DXF" : "DWG"));
+    ScratchDir dir(dxf ? "tiltblk-dxf" : "tiltblk-dwg");
+    const std::string path = (dir.path / (dxf ? "b.dxf" : "b.dwg")).string();
+    AppCommandState st;
+    st.drawing.modelUnitsPerPlottedInch = 1.f;
+    st.drawing.blockDefs.push_back(TiltedTextBlock());
+    CadBlockRef ref;
+    ref.defName = "TILTBLK";
+    st.drawing.cadBlockRefs.push_back(ref);
+    st.drawing.cadBlockRefAttrs.resize(1);
+    std::vector<std::string> log;
+    REQUIRE((dxf ? ExportDxfFile(st, path.c_str(), log) : ExportDwgFile(st, path.c_str(), log)));
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE((dxf ? ImportDxfFile(in, path.c_str(), log) : ImportDwgFile(in, path.c_str(), log)));
+    const int di = CadBlockFindDef(in.drawing.blockDefs, "TILTBLK");
+    REQUIRE(di >= 0);
+    CheckTiltedTextBlock(in.drawing.blockDefs[static_cast<std::size_t>(di)]);
+  }
+}
+
+TEST_CASE("Tilted text in an insert stands where AutoCAD 2025 explodes it (issue #1700)", "[block][issue1700]") {
+  CadBlockRef ref;
+  ref.defName = "TILTBLK";
+  ref.xf.x = 50.0;
+  ref.xf.y = 20.0;
+  ref.xf.z = 5.0;
+  ref.xf.sx = ref.xf.sy = ref.xf.sz = 2.f;
+  ref.xf.rotZ = 30.0 * 3.14159265358979323846 / 180.0;
+  const std::vector<CadBlockDefinition> defs{TiltedTextBlock()};
+  std::vector<CadAnnotation> out;
+  CadBlockCollectWorldAnnotations(defs, ref, &out);
+  REQUIRE(out.size() == 2);
+  for (const CadAnnotation& a : out) {
+    CHECK(a.nx == Catch::Approx(0.43301f).margin(1e-4));
+    CHECK(a.ny == Catch::Approx(-0.75f).margin(1e-4));
+    CHECK(a.nz == Catch::Approx(0.5f).margin(1e-4));
+    CHECK(a.plottedHeightInches == Catch::Approx(2.f).margin(1e-4));
+    if (a.kind == CadAnnotation::Kind::Text) {
+      CHECK(a.insX == Catch::Approx(83.30127f).margin(1e-3));
+      CHECK(a.insY == Catch::Approx(17.29423f).margin(1e-3));
+      CHECK(a.insZ == Catch::Approx(9.61474f).margin(1e-3));
+      CHECK(a.rotationRad == Catch::Approx(0.5236f).margin(1e-4));
+    } else {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, a.insX, a.insY);
+      CHECK(q.x == Catch::Approx(81.90897).margin(1e-3));
+      CHECK(q.y == Catch::Approx(40.73205).margin(1e-3));
+      CHECK(q.z == Catch::Approx(9.39230).margin(1e-3));
+      CHECK(a.rotationRad == Catch::Approx(0.34907f).margin(1e-4));
+      CHECK(CadMtextFrameWidth(a) == Catch::Approx(16.f).margin(1e-3));
+    }
+  }
+}
+
+TEST_CASE("An insert turned out of plan carries its text with it, and back (issue #1700)", "[block][issue1700]") {
+  CadBlockDefinition def;
+  def.name = "B";
+  CadAnnotation t;
+  t.kind = CadAnnotation::Kind::Text;
+  t.text = "T";
+  t.insX = 4.f;
+  t.insY = 2.f;
+  t.plottedHeightInches = 1.f;
+  def.content.cadAnnotations = {t};
+  def.content.cadAnnotationAttrs.resize(1);
+  CadBlockRef ref;
+  ref.defName = "B";
+  ref.xf.rotX = 1.5707964f;
+  std::vector<CadAnnotation> out;
+  CadBlockCollectWorldAnnotations({def}, ref, &out);
+  REQUIRE(out.size() == 1);
+  CHECK(out[0].ny == Catch::Approx(-1.f).margin(1e-5));
+  const ray3d::Vec3 q = CadAnnotationPlaneToLocal(out[0], out[0].insX, out[0].insY);
+  CHECK(q.x == Catch::Approx(4.0).margin(1e-5));
+  CHECK(q.y == Catch::Approx(0.0).margin(1e-5));
+  CHECK(q.z == Catch::Approx(2.0).margin(1e-5));
+  // An attribute stands with the text beside it.
+  CadBlockAttrDef attribute;
+  attribute.tag = "TAG";
+  attribute.defaultValue = "V";
+  attribute.localX = 4.f;
+  attribute.localY = 2.f;
+  attribute.height = 1.f;
+  CadBlockDefinition withAttribute = def;
+  withAttribute.attrDefs.push_back(attribute);
+  std::vector<CadAnnotation> pair;
+  CadBlockCollectWorldAnnotations({withAttribute}, ref, &pair);
+  REQUIRE(pair.size() == 2);
+  CHECK(pair[1].text == "V");
+  CHECK(pair[1].ny == Catch::Approx(pair[0].ny));
+  CHECK(pair[1].insX == Catch::Approx(pair[0].insX).margin(1e-5));
+  CHECK(pair[1].insY == Catch::Approx(pair[0].insY).margin(1e-5));
+  // A block whose text stands upright, laid down by its insert: text in plan again, exactly.
+  def.content.cadAnnotations = {out[0]};
+  ref.xf.rotX = -1.5707964f;
+  std::vector<CadAnnotation> flat;
+  CadBlockCollectWorldAnnotations({def}, ref, &flat);
+  REQUIRE(flat.size() == 1);
+  CHECK_FALSE(CadAnnotationTilted(flat[0]));
+  CHECK(flat[0].insX == Catch::Approx(4.f).margin(1e-5));
+  CHECK(flat[0].insY == Catch::Approx(2.f).margin(1e-5));
+}
+
+TEST_CASE("The cursor is met in a tilted annotation's own plane (issue #1700)", "[grips][issue1700]") {
+  const CadAnnotation t = TiltedText(CadAnnotation::Kind::Mtext);
+  const ray3d::Vec3 want = CadAnnotationPlaneToLocal(t, 7.0, 3.0);
+  ray3d::Ray ray;
+  ray.dir = {0.2, 0.5, -1.0};
+  ray.origin = ray3d::Sub(want, ray3d::Scale(ray.dir, 40.0));
+  double x = 0.0, y = 0.0;
+  REQUIRE(CadAnnotationRayInPlane(t, ray, &x, &y));
+  CHECK(x == Catch::Approx(7.0).margin(1e-6));
+  CHECK(y == Catch::Approx(3.0).margin(1e-6));
+  ray.dir = CadAnnotationPlaneAxes(t).xAxis;  // edge-on
+  CHECK_FALSE(CadAnnotationRayInPlane(t, ray, &x, &y));
+}
+
 TEST_CASE("CONVERT keeps a plan hatch's pattern angle in AutoCAD's (-180, 180] (issue #1700)", "[convert][issue1700]") {
   AppCommandState st;
   CadFilledRegion flat = SquareHatchRegion(0.f, 0.f, 12.f);

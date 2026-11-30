@@ -215,7 +215,8 @@ void DrawPointMarkerBlock(QPainter& painter, const AppCommandState& state, const
   }
   std::vector<CadAnnotation> labels;
   CadBlockCollectWorldAnnotations(state.drawing.blockDefs, reference, &labels);
-  for (const auto& label : labels) {
+  for (CadAnnotation& label : labels) {
+    CadAnnotationFlattenToPlan(label);  // a marker's text faces the screen
     float x = 0, y = 0, ex = 0, ey = 0;
     const double size = label.plottedHeightInches * state.drawing.modelUnitsPerPlottedInch;
     camera.WorldToScreen(label.insX, label.insY, label.insZ, width, height, &x, &y);
