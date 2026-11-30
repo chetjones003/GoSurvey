@@ -105,8 +105,8 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   dialog.setObjectName("projectSettingsDialog");
   dialog.setWindowTitle("Project Settings — " + Utf8(session->project.name));
   dialog.setWindowModality(Qt::WindowModal);
-  dialog.resize(1080, 720);
-  dialog.setMinimumSize(960, 650);
+  dialog.resize(920, 580);
+  dialog.setMinimumSize(800, 520);
   QString projectStyle = darkTheme ? QString::fromLatin1(R"(
     QDialog#projectSettingsDialog { background:#1c2024; color:#edf2f7; }
     QListWidget#projectSettingsNavigation { background:#202529; border:1px solid #3a4247; border-radius:6px; padding:5px; }
@@ -121,7 +121,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
     QTableWidget#projectObjectLayers { background:#15191c; alternate-background-color:#202529; color:#edf2f7; gridline-color:#3a4247; border:1px solid #3a4247; }
     QHeaderView::section { background:#292f34; color:#f2f6fa; border:0; border-right:1px solid #3a4247; border-bottom:1px solid #41494e; padding:6px; }
     QCheckBox { spacing:7px; }
-    QPushButton { padding:5px 12px; }
+    QPushButton { padding:3px 10px; }
     QWidget:disabled { color:#a9afb3; }
   )") : QtApplyAccent(R"(
     QDialog#projectSettingsDialog { background:#f0f3f6; color:#202b36; }
@@ -137,25 +137,25 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
     QTableWidget#projectObjectLayers { background:#ffffff; alternate-background-color:#f0f4f7; color:#202b36; gridline-color:#c5d0da; border:1px solid #bdc8d3; }
     QHeaderView::section { background:#e1e8ee; color:#202b36; border:0; border-right:1px solid #c5d0da; border-bottom:1px solid #bdc8d3; padding:6px; }
     QCheckBox { spacing:7px; }
-    QPushButton { padding:5px 12px; }
+    QPushButton { padding:3px 10px; }
   )", false);
   projectStyle += QtInputSubcontrolStyle(darkTheme) + QtCheckBoxIndicatorStyle(darkTheme);
   projectStyle += darkTheme
-      ? "QPushButton[projectPrimaryAction=\"true\"]{background:#a95a08;color:white;border:1px solid #f29b44;font-weight:600;padding:6px 14px;}"
+      ? "QPushButton[projectPrimaryAction=\"true\"]{background:#a95a08;color:white;border:1px solid #f29b44;font-weight:600;padding:3px 10px;}"
         "QPushButton[projectPrimaryAction=\"true\"]:hover{background:#b5600a;}"
-      : "QPushButton[projectPrimaryAction=\"true\"]{background:#a95a08;color:white;border:1px solid #9d5407;font-weight:600;padding:6px 14px;}"
+      : "QPushButton[projectPrimaryAction=\"true\"]{background:#a95a08;color:white;border:1px solid #9d5407;font-weight:600;padding:3px 10px;}"
         "QPushButton[projectPrimaryAction=\"true\"]:hover{background:#8f4c06;}";
   dialog.setStyleSheet(projectStyle);
 
   auto* outer = new QVBoxLayout(&dialog);
-  outer->setContentsMargins(22, 18, 22, 16);
-  outer->setSpacing(12);
+  outer->setContentsMargins(10, 8, 10, 8);
+  outer->setSpacing(8);
   auto* heading = SectionTitle("Project Settings", &dialog);
   heading->setObjectName("projectSettingsHeading");
   outer->addWidget(heading);
 
   auto* body = new QHBoxLayout();
-  body->setSpacing(14);
+  body->setSpacing(8);
   outer->addLayout(body, 1);
 
   auto* navigation = new QListWidget(&dialog);
@@ -175,7 +175,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   impact->setFrameShape(QFrame::StyledPanel);
   impact->setFixedWidth(205);
   auto* impactLayout = new QVBoxLayout(impact);
-  impactLayout->setContentsMargins(14, 14, 14, 14);
+  impactLayout->setContentsMargins(8, 6, 8, 6);
   auto* impactTitle = SectionTitle("Project-wide effect", impact);
   impactLayout->addWidget(impactTitle);
   auto* enforcedNote = new QLabel("Linear units and the coordinate system are enforced in every project drawing.", impact);
@@ -198,15 +198,15 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   // Units and Zone page: values are staged together so Cancel cannot partially update the project.
   auto* unitsPage = new QWidget(pages);
   auto* unitsLayout = new QVBoxLayout(unitsPage);
-  unitsLayout->setContentsMargins(12, 10, 12, 10);
-  unitsLayout->setSpacing(9);
+  unitsLayout->setContentsMargins(8, 6, 8, 6);
+  unitsLayout->setSpacing(6);
   unitsLayout->addWidget(SectionTitle("Coordinate system", unitsPage));
   auto* enforcedText = new QLabel("These two values are enforced by the project.", unitsPage);
   enforcedText->setStyleSheet(QString("color:%1;").arg(secondaryText));
   unitsLayout->addWidget(enforcedText);
 
   auto* coordinateGrid = new QGridLayout();
-  coordinateGrid->setContentsMargins(12, 0, 12, 0);
+  coordinateGrid->setContentsMargins(8, 0, 8, 0);
   coordinateGrid->setColumnStretch(1, 1);
   coordinateGrid->setColumnMinimumWidth(0, 170);
   coordinateGrid->setColumnMinimumWidth(2, 90);
@@ -251,7 +251,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   defaultsFrame->setObjectName("projectSettingsDefaults");
   defaultsFrame->setFrameShape(QFrame::StyledPanel);
   auto* defaultsLayout = new QVBoxLayout(defaultsFrame);
-  defaultsLayout->setContentsMargins(12, 10, 12, 10);
+  defaultsLayout->setContentsMargins(8, 6, 8, 6);
   defaultsLayout->addWidget(SectionTitle("Defaults for project drawings", defaultsFrame));
   auto* defaultsGrid = new QGridLayout();
   defaultsGrid->setHorizontalSpacing(8);
@@ -305,7 +305,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   // Object Layers page: this edits the same eight project defaults as the 0.7.4 settings window.
   auto* layersPage = new QWidget(pages);
   auto* layersLayout = new QVBoxLayout(layersPage);
-  layersLayout->setContentsMargins(12, 10, 12, 10);
+  layersLayout->setContentsMargins(8, 6, 8, 6);
   layersLayout->addWidget(SectionTitle("Object Layers", layersPage));
   auto* layersHelp = new QLabel("Choose the layer and optional name prefix or suffix used when each object is created.", layersPage);
   layersHelp->setWordWrap(true);
@@ -316,7 +316,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   layers->verticalHeader()->hide();
   layers->setAlternatingRowColors(true);
   layers->setSelectionBehavior(QAbstractItemView::SelectRows);
-  layers->setMinimumHeight(370);
+  layers->setMinimumHeight(220);
   layers->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
   layers->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
   layers->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);

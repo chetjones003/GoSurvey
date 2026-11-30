@@ -10,7 +10,8 @@ of where you scroll so scrolling stays smooth.
 - Scroll to move, **Ctrl + wheel** to zoom, drag to pan.
 - Page box, `<` / `>`, Page Up / Page Down, Home / End to change page.
 - **Fit width**, **Fit page**, a typed zoom %, **Continuous** (one long scroll) or single page.
-- A **Thumbnails** strip on the left.
+- A side panel on the left with **Thumbnails**, **Tool Chest**, **Properties** and **Compare** tabs. Thumbnails
+  follow the panel's width. **Side panel** on the Open/View tab hides and shows it.
 
 `BENCH PDFVIEW [pages]` times the viewer on a generated PDF (default 500 pages).
 

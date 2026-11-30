@@ -80,6 +80,8 @@ protected:
 private:
   bool CreatePdfCoordinate(const pdfview::CoordCandidate& candidate); ///< creates the geometry; no redraw
   void FinishPdfCoordinates();                                         ///< frame the view, redraw, focus
+  /// Shows \p text in the status bar for a moment, beside its controls rather than over them.
+  void ShowStatusNotice(const QString& text, int milliseconds);
   QAction* CommandAction(const QString& label, const QString& icon, const QString& command,
                         const QKeySequence& shortcut = {});
   void BuildRibbon();

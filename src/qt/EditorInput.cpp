@@ -71,7 +71,7 @@ void EditorWindow::BuildDraftingInput() {
     button->setProperty("draftingMode", true);
     button->setToolTip(QString("%1 (F%2)").arg(label).arg(key - Qt::Key_F1 + 1));
     button->setProperty("draftingKey", key);
-    statusBar()->addWidget(button);
+    statusBar()->addPermanentWidget(button);
     connect(button, &QToolButton::clicked, this, [this, member](bool on) {
       m_State.*member = on;
       if (on && member == &AppCommandState::orthoMode) m_State.polarMode = false;
@@ -336,6 +336,7 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       (widget == m_CommandSuggestions || m_CommandSuggestions->isAncestorOf(widget));
   const bool ownSuggestionsPopup = QApplication::activePopupWidget() == m_CommandSuggestions;
   if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_F1 &&
+      !(static_cast<QKeyEvent*>(event)->modifiers() & Qt::ControlModifier) && // Ctrl+F1 minimizes the ribbon
       !QApplication::activeModalWidget()) {
     // F1 over a ribbon flyout entry documents that entry; the menus must close before the modal opens.
     auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -470,7 +471,7 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
     CancelDraftingInput(); key->accept(); return true;
   }
   if (event->type() != QEvent::KeyPress) return false;
-  if (key->key() == Qt::Key_F1) {
+  if (key->key() == Qt::Key_F1 && !(key->modifiers() & Qt::ControlModifier)) {
     // The highlighted (or hovered) fuzzy match wins while the command line is offering suggestions;
     // otherwise document whatever is under the cursor, then the running or last command.
     if (m_CommandSuggestions && m_CommandSuggestions->isVisible() && m_CommandSuggestionModel &&
@@ -537,7 +538,7 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
   QMenu menu(this); menu.setObjectName("snapOverrideMenu");
   if (palette().color(QPalette::Window).lightness() < 128)
     menu.setStyleSheet(QtApplyAccent("QMenu { background:#252b2f; color:#edf1f3; border:1px solid #454e53; padding:2px; }"
-        "QMenu::item { padding:4px 24px; background:transparent; } QMenu::item:selected { background:@tint@; color:#ffffff; }"
+        "QMenu::item { padding:3px 20px; background:transparent; } QMenu::item:selected { background:@tint@; color:#ffffff; }"
         "QMenu::separator { height:1px; background:#454e53; margin:4px 8px; }", true));
   menu.addSection("Snap once — next pick");
   const std::pair<const char*, CadSnap::Kind> kinds[] = {
@@ -566,9 +567,9 @@ void EditorWindow::ShowPolarSettings() {
     dialog.setStyleSheet(QtApplyAccent("QDialog#polarSettingsDialog { background:#22272b; color:#edf1f3; }"
         "QLabel { color:#dce2e5; background:transparent; }"
         "QComboBox, QLineEdit { background:#171b1e; color:#edf1f3; border:1px solid #424b51; border-radius:5px; "
-        "padding:5px 8px; selection-background-color:@fill@; }"
+        "padding:3px 8px; selection-background-color:@fill@; }"
         "QComboBox:focus, QLineEdit:focus { border-color:@strong@; }"
-        "QPushButton { background:#2a3035; color:#eaf0f2; border:1px solid #41494e; border-radius:5px; padding:6px 10px; }"
+        "QPushButton { background:#2a3035; color:#eaf0f2; border:1px solid #41494e; border-radius:5px; padding:3px 10px; }"
         "QPushButton:hover { background:#343c41; border-color:@edge@; }"
         "QPushButton:pressed { background:@tint@; border-color:@strong@; }", true));
   auto* layout = new QVBoxLayout(&dialog);

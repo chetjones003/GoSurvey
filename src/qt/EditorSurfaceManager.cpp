@@ -103,7 +103,7 @@ void EditorWindow::ShowSurfaceManager() {
   dialog->setObjectName("surfaceManager");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Surfaces");
-  dialog->resize(960, 620);
+  dialog->resize(720, 440);
   auto state = std::make_shared<ManagerState>();
   auto* root = new QVBoxLayout(dialog);
   surfaceui::AddBanner(root, dialog, "Surfaces",

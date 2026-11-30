@@ -72,7 +72,7 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
   QDialog dialog(this);
   dialog.setObjectName("surfaceStyleDialog");
   dialog.setWindowTitle(surfacesTitle ? "Surfaces" : "Surface Style");
-  dialog.resize(1000, 600);
+  dialog.resize(860, 500);
   auto* root = new QVBoxLayout(&dialog);
   surfaceui::AddBanner(root, &dialog, "Surface Style", "How a surface is drawn: contours, borders, triangles, points and analysis.");
   auto* body = new QHBoxLayout;
