@@ -89,7 +89,8 @@ Reorder them first with **Move or Copy…** on the layout tab if the page order 
 | Paper-space geometry and text on the layout | Layers whose **Plot** flag is off |
 | Model geometry visible through each viewport, at that viewport's scale and framing | Viewport borders, when the viewport's layer is not plottable |
 | Layer colours, linetypes, and lineweights | Layers frozen in that viewport via **VP Freeze** |
-| TrueType and SHX text | |
+| TrueType and SHX text, with MTEXT along its own angle and by its attachment | |
+| Model tables with their grid, multileaders, and dimensions with filled arrowheads, seen through each viewport | |
 
 Per-viewport layer freezing and colour overrides are honoured — a layer frozen in one viewport does
 not appear in that viewport's page.

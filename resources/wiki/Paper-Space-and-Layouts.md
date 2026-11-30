@@ -141,7 +141,8 @@ content (viewport frames, lines, circles, polylines and text anchors). Lineweigh
 
 ## Viewports
 
-A viewport is a rectangular window on the sheet showing model space at a fixed scale.
+A viewport is a rectangular window on the sheet showing model space at a fixed scale. Its text,
+dimensions, multileaders and tables show on the sheet as they plot.
 
 ### Creating one
 

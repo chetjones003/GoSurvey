@@ -347,7 +347,14 @@ above.
     end of its baseline, and an MTEXT attachment swaps sides (TL 1 to TR 3).
   - Otherwise it turns it **top for bottom**: the angle is the mirrored direction, TEXT starts from
     the mirrored top of its start, and an MTEXT attachment swaps rows (TL 1 to BL 7).
-  - A direction with no X component before and after is judged by its Y component.
+  - A vertical direction reads forwards going up and backwards going down: the text turns end for end
+    when the mirror turns forwards into backwards or the other way round.
+  - **TEXT is judged by its angle in its own plane. MTEXT and multileader labels are judged by that
+    angle less the UCS's**: the angle of the UCS X axis in the plane frame (Arbitrary Axis) of the UCS
+    Z axis, `UcsAngleInItsPlane`. This matches 432 of 432 MTEXT and multileader labels mirrored in plan
+    with the UCS turned 0 to 180 degrees about X and about Y, and all 336 with it turned about Z.
+  - MIRROR is the reference. AutoCAD's MIRROR3D works in a UCS of its own and can answer differently
+    for rotated MTEXT; GoSurvey mirrors across a tilted plane with the UCS the command runs in.
 - GoSurvey had always turned text end for end, which matches only for mirror lines near vertical.
   `entityops_detail::MirrorFlipsTextEndForEnd` now decides, for TEXT, MTEXT and multileader labels.
 - **Tables** follow a different pattern in the oracle and still always turn end for end. That is a
@@ -410,6 +417,10 @@ above.
   (`localYFlipped`, AutoCAD's flow direction 70 = 1). At exactly 90 degrees AutoCAD answers by rounding
   noise (a turn of 90 runs up, one of 270 turns); GoSurvey runs up. The text stays upright either way
   (`CadTableCellTextTop`).
+- **Sheets.** A sheet viewport draws the model's annotations on screen with the model view's own code
+  (`DrawQtViewportAnnotations`), at the viewport's annotation scale, so screen and plot agree. Table
+  cells and multileader labels are sized by cap height, as TEXT and MTEXT are, and a multileader label
+  hangs about its insertion by its attachment (it was drawn with its baseline on the insertion).
 - **Independent checks (2026-11-29).** A TABLE made in a tilted UCS, without ROTATE3D, keeps group 10
   in the OCS ((12,-16) for world (0,12,-16)). ROTATE3D about X and about Y leave a TABLE's group 10 at
   the same (16,0,12), so its placement there is not a rotation and is not copied. Linear, aligned and

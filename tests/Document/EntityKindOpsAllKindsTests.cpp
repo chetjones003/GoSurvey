@@ -812,6 +812,349 @@ TEST_CASE("A mirrored TABLE turns end for end or runs its rows up, as AutoCAD 20
   CHECK(CadTableCellTextBottom(up, {0.f, 1.f, 2.f, 3.f}) == 1.f);
 }
 
+TEST_CASE("TEXT and MTEXT made in a tilted plane mirror as AutoCAD 2025's do (issue #1700)",
+          "[document][entitykindops][issue1700]") {
+  // accoreconsole, MIRRTEXT 0: TEXT (height 1, "AB", 1.71429 wide) and MTEXT (4 wide, top left) at 16,12 in a
+  // UCS turned about X or Y, at an angle in it, then MIRROR in that UCS across its Y (1) or X (2) axis.
+  // (MIRROR3D turns rotated MTEXT the other way, in plan too; GoSurvey has no MIRROR3D and follows MIRROR.)
+  // TEXT: groups 10 and 50 in the OCS of 210. MTEXT: 10 and 11 in world, 71 the attachment.
+  const auto madeIn = [](CadDrawingEntityStore& store, double ucsX, double ucsY) {
+    if (ucsX != 0)
+      REQUIRE(doc::TransformEntity(store, {EntityKind::Annotation, 0}, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, ucsX * kDeg)));
+    if (ucsY != 0)
+      REQUIRE(doc::TransformEntity(store, {EntityKind::Annotation, 0}, doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, ucsY * kDeg)));
+  };
+  const auto mirror = [](double ucsX, double ucsY, double axis) {
+    const auto x = doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, ucsX * kDeg);
+    const auto y = doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, ucsY * kDeg);
+    const ray3d::Vec3 n = axis == 1 ? ray3d::Vec3{1, 0, 0} : ray3d::Vec3{0, 1, 0};
+    return doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, y.applyVector(x.applyVector(n)));
+  };
+  doc::EntityTransformContext ctx;
+  ctx.textWidth = [](const CadAnnotation&) { return 1.7142857; };
+  ctx.textHeight = [](const CadAnnotation&) { return 1.0; };
+  const auto inUcs = [&](double ucsX, double ucsY) {
+    const auto x = doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {1, 0, 0}, ucsX * kDeg);
+    const auto y = doc::SimilarityTransform::RotationAboutAxis({0, 0, 0}, {0, 1, 0}, ucsY * kDeg);
+    ucs::Ucs u;
+    u.xAxis = y.applyVector(x.applyVector({1, 0, 0}));
+    u.yAxis = y.applyVector(x.applyVector({0, 1, 0}));
+    u.zAxis = y.applyVector(x.applyVector({0, 0, 1}));
+    ctx.ucsAngle = doc::UcsAngleInItsPlane(u);
+  };
+  // ucsX, ucsY, rot, axis, 10, 210, 50
+  const double text[][11] = {
+      {0, 0, 0, 1, -17.7143, 12, 0, 0, 0, 1, 0},
+      {0, 0, 0, 2, 16, -13, 0, 0, 0, 1, 0},
+      {0, 0, 30, 1, -17.4846, 12.8571, 0, 0, 0, 1, 5.75959},
+      {0, 0, 30, 2, 15.5, -12.866, 0, 0, 0, 1, 5.75959},
+      {0, 0, 100, 1, -15.7023, 13.6882, 0, 0, 0, 1, 4.53786},
+      {0, 0, 100, 2, 15.0152, -11.8263, 0, 0, 0, 1, 4.53786},
+      {0, 0, 200, 1, -14.3891, 11.4137, 0, 0, 0, 1, 2.79253},
+      {0, 0, 200, 2, 16.342, -11.0603, 0, 0, 0, 1, 2.79253},
+      {0, 0, 300, 1, -16.8571, 10.5154, 0, 0, 0, 1, 1.0472},
+      {0, 0, 300, 2, 16.866, -12.5, 0, 0, 0, 1, 1.0472},
+      {30, 0, 0, 1, -17.7143, 12, 0, 0, -0.5, 0.86603, 0},
+      {30, 0, 0, 2, 16, -13, 0, 0, -0.5, 0.86603, 0},
+      {30, 0, 30, 1, -17.4846, 12.8571, 0, 0, -0.5, 0.86603, 5.75959},
+      {30, 0, 30, 2, 15.5, -12.866, 0, 0, -0.5, 0.86603, 5.75959},
+      {30, 0, 100, 1, -15.7023, 13.6882, 0, 0, -0.5, 0.86603, 4.53786},
+      {30, 0, 100, 2, 15.0152, -11.8263, 0, 0, -0.5, 0.86603, 4.53786},
+      {30, 0, 200, 1, -14.3891, 11.4137, 0, 0, -0.5, 0.86603, 2.79253},
+      {30, 0, 200, 2, 16.342, -11.0603, 0, 0, -0.5, 0.86603, 2.79253},
+      {30, 0, 300, 1, -16.8571, 10.5154, 0, 0, -0.5, 0.86603, 1.0472},
+      {30, 0, 300, 2, 16.866, -12.5, 0, 0, -0.5, 0.86603, 1.0472},
+      {90, 0, 0, 1, -17.7143, 12, 0, 0, -1, 0, 0},
+      {90, 0, 0, 2, 16, -13, 0, 0, -1, 0, 0},
+      {90, 0, 30, 1, -17.4846, 12.8571, 0, 0, -1, 0, 5.75959},
+      {90, 0, 30, 2, 15.5, -12.866, 0, 0, -1, 0, 5.75959},
+      {90, 0, 100, 1, -15.7023, 13.6882, 0, 0, -1, 0, 4.53786},
+      {90, 0, 100, 2, 15.0152, -11.8263, 0, 0, -1, 0, 4.53786},
+      {90, 0, 200, 1, -14.3891, 11.4137, 0, 0, -1, 0, 2.79253},
+      {90, 0, 200, 2, 16.342, -11.0603, 0, 0, -1, 0, 2.79253},
+      {90, 0, 300, 1, -16.8571, 10.5154, 0, 0, -1, 0, 1.0472},
+      {90, 0, 300, 2, 16.866, -12.5, 0, 0, -1, 0, 1.0472},
+      {0, 30, 0, 1, 12, 17.7143, 0, 0.5, 0, 0.86603, 4.71239},
+      {0, 30, 0, 2, -13, -16, 0, 0.5, 0, 0.86603, 4.71239},
+      {0, 30, 30, 1, 12.866, 15.5, 0, 0.5, 0, 0.86603, 1.0472},
+      {0, 30, 30, 2, -12.8571, -17.4846, 0, 0.5, 0, 0.86603, 1.0472},
+      {0, 30, 100, 1, 11.8263, 15.0152, 0, 0.5, 0, 0.86603, 6.10865},
+      {0, 30, 100, 2, -13.6882, -15.7023, 0, 0.5, 0, 0.86603, 6.10865},
+      {0, 30, 200, 1, 11.0603, 16.342, 0, 0.5, 0, 0.86603, 4.36332},
+      {0, 30, 200, 2, -11.4137, -14.3891, 0, 0.5, 0, 0.86603, 4.36332},
+      {0, 30, 300, 1, 12.5, 16.866, 0, 0.5, 0, 0.86603, 2.61799},
+      {0, 30, 300, 2, -10.5154, -16.8571, 0, 0.5, 0, 0.86603, 2.61799},
+      {0, 90, 0, 1, 12, 17.7143, 0, 1, 0, 0, 4.71239},
+      {0, 90, 0, 2, -13, -16, 0, 1, 0, 0, 4.71239},
+      {0, 90, 30, 1, 12.866, 15.5, 0, 1, 0, 0, 1.0472},
+      {0, 90, 30, 2, -12.8571, -17.4846, 0, 1, 0, 0, 1.0472},
+      {0, 90, 100, 1, 11.8263, 15.0152, 0, 1, 0, 0, 6.10865},
+      {0, 90, 100, 2, -13.6882, -15.7023, 0, 1, 0, 0, 6.10865},
+      {0, 90, 200, 1, 11.0603, 16.342, 0, 1, 0, 0, 4.36332},
+      {0, 90, 200, 2, -11.4137, -14.3891, 0, 1, 0, 0, 4.36332},
+      {0, 90, 300, 1, 12.5, 16.866, 0, 1, 0, 0, 2.61799},
+      {0, 90, 300, 2, -10.5154, -16.8571, 0, 1, 0, 0, 2.61799},
+      {0, 1.2, 0, 1, 12, 17.7143, 0, 0.02094, 0, 0.99978, 4.71239},
+      {0, 1.2, 0, 2, -13, -16, 0, 0.02094, 0, 0.99978, 4.71239},
+      {0, 1.2, 30, 1, 12.866, 15.5, 0, 0.02094, 0, 0.99978, 1.0472},
+      {0, 1.2, 30, 2, -12.8571, -17.4846, 0, 0.02094, 0, 0.99978, 1.0472},
+      {0, 1.2, 100, 1, 11.8263, 15.0152, 0, 0.02094, 0, 0.99978, 6.10865},
+      {0, 1.2, 100, 2, -13.6882, -15.7023, 0, 0.02094, 0, 0.99978, 6.10865},
+      {0, 1.2, 200, 1, 11.0603, 16.342, 0, 0.02094, 0, 0.99978, 4.36332},
+      {0, 1.2, 200, 2, -11.4137, -14.3891, 0, 0.02094, 0, 0.99978, 4.36332},
+      {0, 1.2, 300, 1, 12.5, 16.866, 0, 0.02094, 0, 0.99978, 2.61799},
+      {0, 1.2, 300, 2, -10.5154, -16.8571, 0, 0.02094, 0, 0.99978, 2.61799},
+      {0, -90, 0, 1, -12, -17.7143, 0, -1, 0, 0, 1.5708},
+      {0, -90, 0, 2, 13, 16, 0, -1, 0, 0, 1.5708},
+      {0, -90, 30, 1, -12.866, -15.5, 0, -1, 0, 0, 4.18879},
+      {0, -90, 30, 2, 12.8571, 17.4846, 0, -1, 0, 0, 4.18879},
+      {0, -90, 100, 1, -11.8263, -15.0152, 0, -1, 0, 0, 2.96706},
+      {0, -90, 100, 2, 13.6882, 15.7023, 0, -1, 0, 0, 2.96706},
+      {0, -90, 200, 1, -11.0603, -16.342, 0, -1, 0, 0, 1.22173},
+      {0, -90, 200, 2, 11.4137, 14.3891, 0, -1, 0, 0, 1.22173},
+      {0, -90, 300, 1, -12.5, -16.866, 0, -1, 0, 0, 5.75959},
+      {0, -90, 300, 2, 10.5154, 16.8571, 0, -1, 0, 0, 5.75959}};
+  for (const auto& r : text) {
+    INFO("TEXT ucs x " << r[0] << " y " << r[1] << " rot " << r[2] << " mirror " << r[3]);
+    CadDrawingEntityStore store;
+    CadAnnotation a;
+    a.kind = CadAnnotation::Kind::Text;
+    a.text = "AB";
+    a.plottedHeightInches = 1.f;
+    a.insX = 16.f;
+    a.insY = 12.f;
+    a.rotationRad = static_cast<float>(r[2] * kDeg);
+    store.cadAnnotations.push_back(a);
+    store.cadAnnotationAttrs.push_back(EntityAttributes{});
+    madeIn(store, r[0], r[1]);
+    inUcs(r[0], r[1]);
+    REQUIRE(doc::TransformAnnotation(store, 0, mirror(r[0], r[1], r[3]), ctx));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CheckVecNear({m.nx, m.ny, m.nz}, {r[7], r[8], r[9]}, 1e-4);
+    CheckAngleNear(m.rotationRad, r[10], 1e-3);
+    CheckVecNear({m.insX, m.insY, m.insZ}, {r[4], r[5], r[6]}, 2e-3);
+  }
+  // ucsX, ucsY, rot, plane, 10, 210, 11, 71
+  const double mtext[][14] = {
+      {0, 0, 0, 1, -16, 12, 0, 0, 0, 1, 1, 0, 0, 3},
+      {0, 0, 0, 2, 16, -12, 0, 0, 0, 1, 1, 0, 0, 7},
+      {0, 0, 30, 1, -16, 12, 0, 0, 0, 1, 0.86603, -0.5, 0, 3},
+      {0, 0, 30, 2, 16, -12, 0, 0, 0, 1, 0.86603, -0.5, 0, 7},
+      {0, 0, 100, 1, -16, 12, 0, 0, 0, 1, -0.17365, -0.98481, 0, 3},
+      {0, 0, 100, 2, 16, -12, 0, 0, 0, 1, -0.17365, -0.98481, 0, 7},
+      {0, 0, 200, 1, -16, 12, 0, 0, 0, 1, -0.93969, 0.34202, 0, 3},
+      {0, 0, 200, 2, 16, -12, 0, 0, 0, 1, -0.93969, 0.34202, 0, 7},
+      {0, 0, 300, 1, -16, 12, 0, 0, 0, 1, 0.5, 0.86603, 0, 3},
+      {0, 0, 300, 2, 16, -12, 0, 0, 0, 1, 0.5, 0.86603, 0, 7},
+      {30, 0, 0, 1, -16, 10.3923, 6, 0, -0.5, 0.86603, 1, 0, 0, 3},
+      {30, 0, 0, 2, 16, -10.3923, -6, 0, -0.5, 0.86603, 1, 0, 0, 7},
+      {30, 0, 30, 1, -16, 10.3923, 6, 0, -0.5, 0.86603, 0.86603, -0.43301, -0.25, 3},
+      {30, 0, 30, 2, 16, -10.3923, -6, 0, -0.5, 0.86603, 0.86603, -0.43301, -0.25, 7},
+      {30, 0, 100, 1, -16, 10.3923, 6, 0, -0.5, 0.86603, -0.17365, -0.85287, -0.4924, 3},
+      {30, 0, 100, 2, 16, -10.3923, -6, 0, -0.5, 0.86603, -0.17365, -0.85287, -0.4924, 7},
+      {30, 0, 200, 1, -16, 10.3923, 6, 0, -0.5, 0.86603, -0.93969, 0.2962, 0.17101, 3},
+      {30, 0, 200, 2, 16, -10.3923, -6, 0, -0.5, 0.86603, -0.93969, 0.2962, 0.17101, 7},
+      {30, 0, 300, 1, -16, 10.3923, 6, 0, -0.5, 0.86603, 0.5, 0.75, 0.43301, 3},
+      {30, 0, 300, 2, 16, -10.3923, -6, 0, -0.5, 0.86603, 0.5, 0.75, 0.43301, 7},
+      {90, 0, 0, 1, -16, 0, 12, 0, -1, 0, 1, 0, 0, 3},
+      {90, 0, 0, 2, 16, 0, -12, 0, -1, 0, 1, 0, 0, 7},
+      {90, 0, 30, 1, -16, 0, 12, 0, -1, 0, 0.86603, 0, -0.5, 3},
+      {90, 0, 30, 2, 16, 0, -12, 0, -1, 0, 0.86603, 0, -0.5, 7},
+      {90, 0, 100, 1, -16, 0, 12, 0, -1, 0, -0.17365, 0, -0.98481, 3},
+      {90, 0, 100, 2, 16, 0, -12, 0, -1, 0, -0.17365, 0, -0.98481, 7},
+      {90, 0, 200, 1, -16, 0, 12, 0, -1, 0, -0.93969, 0, 0.34202, 3},
+      {90, 0, 200, 2, 16, 0, -12, 0, -1, 0, -0.93969, 0, 0.34202, 7},
+      {90, 0, 300, 1, -16, 0, 12, 0, -1, 0, 0.5, 0, 0.86603, 3},
+      {90, 0, 300, 2, 16, 0, -12, 0, -1, 0, 0.5, 0, 0.86603, 7},
+      {0, 30, 0, 1, -13.8564, 12, 8, 0.5, 0, 0.86603, 0.86603, 0, -0.5, 3},
+      {0, 30, 0, 2, 13.8564, -12, -8, 0.5, 0, 0.86603, 0.86603, 0, -0.5, 7},
+      {0, 30, 30, 1, -13.8564, 12, 8, 0.5, 0, 0.86603, 0.75, -0.5, -0.43301, 3},
+      {0, 30, 30, 2, 13.8564, -12, -8, 0.5, 0, 0.86603, 0.75, -0.5, -0.43301, 7},
+      {0, 30, 100, 1, -13.8564, 12, 8, 0.5, 0, 0.86603, -0.15038, -0.98481, 0.08682, 3},
+      {0, 30, 100, 2, 13.8564, -12, -8, 0.5, 0, 0.86603, -0.15038, -0.98481, 0.08682, 7},
+      {0, 30, 200, 1, -13.8564, 12, 8, 0.5, 0, 0.86603, -0.8138, 0.34202, 0.46985, 3},
+      {0, 30, 200, 2, 13.8564, -12, -8, 0.5, 0, 0.86603, -0.8138, 0.34202, 0.46985, 7},
+      {0, 30, 300, 1, -13.8564, 12, 8, 0.5, 0, 0.86603, 0.43301, 0.86603, -0.25, 3},
+      {0, 30, 300, 2, 13.8564, -12, -8, 0.5, 0, 0.86603, 0.43301, 0.86603, -0.25, 7},
+      {0, 90, 0, 1, 0, 12, 16, 1, 0, 0, 0, 0, -1, 3},
+      {0, 90, 0, 2, 0, -12, -16, 1, 0, 0, 0, 0, -1, 7},
+      {0, 90, 30, 1, 0, 12, 16, 1, 0, 0, 0, -0.5, -0.86603, 3},
+      {0, 90, 30, 2, 0, -12, -16, 1, 0, 0, 0, -0.5, -0.86603, 7},
+      {0, 90, 100, 1, 0, 12, 16, 1, 0, 0, 0, -0.98481, 0.17365, 3},
+      {0, 90, 100, 2, 0, -12, -16, 1, 0, 0, 0, -0.98481, 0.17365, 7},
+      {0, 90, 200, 1, 0, 12, 16, 1, 0, 0, 0, 0.34202, 0.93969, 3},
+      {0, 90, 200, 2, 0, -12, -16, 1, 0, 0, 0, 0.34202, 0.93969, 7},
+      {0, 90, 300, 1, 0, 12, 16, 1, 0, 0, 0, 0.86603, -0.5, 3},
+      {0, 90, 300, 2, 0, -12, -16, 1, 0, 0, 0, 0.86603, -0.5, 7},
+      {0, 1.2, 0, 1, -15.9965, 12, 0.33508, 0.02094, 0, 0.99978, 0.99978, 0, -0.02094, 3},
+      {0, 1.2, 0, 2, 15.9965, -12, -0.33508, 0.02094, 0, 0.99978, 0.99978, 0, -0.02094, 7},
+      {0, 1.2, 30, 1, -15.9965, 12, 0.33508, 0.02094, 0, 0.99978, 0.86584, -0.5, -0.01814, 3},
+      {0, 1.2, 30, 2, 15.9965, -12, -0.33508, 0.02094, 0, 0.99978, 0.86584, -0.5, -0.01814, 7},
+      {0, 1.2, 100, 1, -15.9965, 12, 0.33508, 0.02094, 0, 0.99978, -0.17361, -0.98481, 0.00364, 3},
+      {0, 1.2, 100, 2, 15.9965, -12, -0.33508, 0.02094, 0, 0.99978, -0.17361, -0.98481, 0.00364, 7},
+      {0, 1.2, 200, 1, -15.9965, 12, 0.33508, 0.02094, 0, 0.99978, -0.93949, 0.34202, 0.01968, 3},
+      {0, 1.2, 200, 2, 15.9965, -12, -0.33508, 0.02094, 0, 0.99978, -0.93949, 0.34202, 0.01968, 7},
+      {0, 1.2, 300, 1, -15.9965, 12, 0.33508, 0.02094, 0, 0.99978, 0.49989, 0.86603, -0.01047, 3},
+      {0, 1.2, 300, 2, 15.9965, -12, -0.33508, 0.02094, 0, 0.99978, 0.49989, 0.86603, -0.01047, 7},
+      {0, -90, 0, 1, 0, 12, -16, -1, 0, 0, 0, 0, 1, 3},
+      {0, -90, 0, 2, 0, -12, 16, -1, 0, 0, 0, 0, 1, 7},
+      {0, -90, 30, 1, 0, 12, -16, -1, 0, 0, 0, -0.5, 0.86603, 3},
+      {0, -90, 30, 2, 0, -12, 16, -1, 0, 0, 0, -0.5, 0.86603, 7},
+      {0, -90, 100, 1, 0, 12, -16, -1, 0, 0, 0, -0.98481, -0.17365, 3},
+      {0, -90, 100, 2, 0, -12, 16, -1, 0, 0, 0, -0.98481, -0.17365, 7},
+      {0, -90, 200, 1, 0, 12, -16, -1, 0, 0, 0, 0.34202, -0.93969, 3},
+      {0, -90, 200, 2, 0, -12, 16, -1, 0, 0, 0, 0.34202, -0.93969, 7},
+      {0, -90, 300, 1, 0, 12, -16, -1, 0, 0, 0, 0.86603, 0.5, 3},
+      {0, -90, 300, 2, 0, -12, 16, -1, 0, 0, 0, 0.86603, 0.5, 7}};
+  for (const auto& r : mtext) {
+    INFO("MTEXT ucs x " << r[0] << " y " << r[1] << " rot " << r[2] << " mirror " << r[3]);
+    CadDrawingEntityStore store;
+    CadAnnotation a;
+    a.kind = CadAnnotation::Kind::Mtext;
+    a.text = "AB";
+    a.plottedHeightInches = 1.f;
+    a.insX = 16.f;
+    a.insY = 12.f;
+    a.mtextAttach = 1;
+    a.rotationRad = static_cast<float>(r[2] * kDeg);
+    CadMtextPlaceFrame(a, 4.f, 1.f);
+    store.cadAnnotations.push_back(a);
+    store.cadAnnotationAttrs.push_back(EntityAttributes{});
+    madeIn(store, r[0], r[1]);
+    inUcs(r[0], r[1]);
+    REQUIRE(doc::TransformAnnotation(store, 0, mirror(r[0], r[1], r[3]), ctx));
+    const CadAnnotation& m = store.cadAnnotations[0];
+    CheckVecNear({m.nx, m.ny, m.nz}, {r[7], r[8], r[9]}, 1e-4);
+    CheckVecNear(CadAnnotationPlaneToLocal(m, m.insX, m.insY), {r[4], r[5], r[6]}, 2e-3);
+    const ray3d::Vec3 d = ray3d::Sub(CadAnnotationPlaneToLocal(m, m.insX + std::cos(m.rotationRad), m.insY + std::sin(m.rotationRad)),
+                                     CadAnnotationPlaneToLocal(m, m.insX, m.insY));
+    CheckVecNear(d, {r[10], r[11], r[12]}, 1e-3);
+    CHECK(m.mtextAttach == static_cast<int>(r[13]));
+  }
+}
+
+TEST_CASE("MTEXT and multileader labels are mirrored by the current UCS, TEXT by its plane, as in AutoCAD 2025 (issue #1700)",
+          "[document][entitykindops][issue1700]") {
+  // accoreconsole: text in plan at each angle, MIRROR (MIRRTEXT 0) with the UCS turned about Z, across a line
+  // through the origin. F: turned end for end. One row per UCS angle, one group per text angle, one letter
+  // per line angle. Exactly vertical directions follow AutoCAD too: up reads forwards, down backwards.
+  const int ucsDeg[] = {0, 30, 90, 150, 200, 270};
+  const int textDeg[] = {0, 20, 50, 100, 130, 200, 300};
+  const int lineDeg[] = {0, 35, 90, 110};
+  const char* mtext[] = {
+      "..FF ..FF ..FF .FF. .FFF ..FF .FF.",
+      "..FF ..FF ..FF F... ..FF ..FF F...",
+      ".FF. F..F F... FF.. FF.. F..F FF..",
+      ".FFF ..FF ..FF FF.. .FF. ..FF .FF.",
+      "..FF ..FF ..FF F..F .FFF ..FF .FFF",
+      ".FF. F..F F... FF.. FF.. F..F FF.."};
+  const char* text[] = {
+      "..FF ..FF ..FF .FF. .FFF ..FF .FF.",
+      "..FF ..FF ..FF .FF. .FFF ..FF .FF.",
+      "..FF ..FF ..FF .FF. .FFF ..FF .FF.",
+      "..FF ..FF ..FF .FF. .FFF ..FF .FF.",
+      "..FF ..FF ..FF .FF. .FFF ..FF .FF.",
+      "..FF ..FF ..FF .FF. .FFF ..FF .FF."};
+  for (int u = 0; u < 6; ++u)
+    for (int r = 0; r < 7; ++r)
+      for (int l = 0; l < 4; ++l) {
+        INFO("ucs " << ucsDeg[u] << " text " << textDeg[r] << " line " << lineDeg[l]);
+        const double ua = ucsDeg[u] * kDeg, ra = textDeg[r] * kDeg, la = lineDeg[l] * kDeg;
+        const auto mirror = doc::SimilarityTransform::ReflectionAcrossLineXY(0.0, 0.0, std::cos(la), std::sin(la));
+        doc::EntityTransformContext ctx;
+        ucs::Ucs turned;
+        turned.xAxis = {std::cos(ua), std::sin(ua), 0.0};
+        turned.yAxis = {-std::sin(ua), std::cos(ua), 0.0};
+        ctx.ucsAngle = doc::UcsAngleInItsPlane(turned);
+        CadDrawingEntityStore store;
+        CadAnnotation m;
+        m.kind = CadAnnotation::Kind::Mtext;
+        m.text = "AB";
+        m.rotationRad = static_cast<float>(ra);
+        CadMtextPlaceFrame(m, 4.f, 1.f);
+        CadAnnotation t = m;
+        t.kind = CadAnnotation::Kind::Text;
+        store.cadAnnotations = {m, t};
+        store.cadAnnotationAttrs.resize(2);
+        CadMultileader ml;
+        ml.pathXyz = {0.f, 0.f, 0.f, 1.f, 1.f, 0.f};
+        ml.label = m;
+        store.cadMultileaders.push_back(ml);
+        store.cadMultileaderAttrs.resize(1);
+        REQUIRE(doc::TransformEntity(store, {EntityKind::Annotation, 0}, mirror, ctx));
+        REQUIRE(doc::TransformEntity(store, {EntityKind::Annotation, 1}, mirror, ctx));
+        REQUIRE(doc::TransformEntity(store, {EntityKind::Multileader, 0}, mirror, ctx));
+        const bool mFlip = mtext[u][r * 5 + l] == 'F', tFlip = text[u][r * 5 + l] == 'F';
+        CheckAngleNear(store.cadAnnotations[0].rotationRad, 2.0 * la - ra + (mFlip ? kPi : 0.0), 1e-4);
+        CHECK(store.cadAnnotations[0].mtextAttach == (mFlip ? 3 : 7));
+        CheckAngleNear(store.cadAnnotations[1].rotationRad, 2.0 * la - ra + (tFlip ? kPi : 0.0), 1e-4);
+        CheckAngleNear(store.cadMultileaders[0].label.rotationRad, 2.0 * la - ra + (mFlip ? kPi : 0.0), 1e-4);
+      }
+}
+
+TEST_CASE("MTEXT and multileader labels in plan, mirrored in a UCS turned about X or Y, read as AutoCAD 2025's (issue #1700)",
+          "[document][entitykindops][issue1700]") {
+  // accoreconsole: MIRROR (MIRRTEXT 0) in the turned UCS, across a line through the origin of its XY plane.
+  // F: turned end for end. One group per text angle, one letter per line angle.
+  struct Row {
+    double ucsX, ucsY;
+    const char* flips;
+  };
+  const Row rows[] = {
+      {0, 0, "..FF ..FF .FF. .FFF ..FF .FF."},
+      {60, 0, "..F. ..FF .FF. .FF. ..FF .FF."},
+      {90, 0, "F.FF F.FF FFF. FFF. F.FF FFF."},
+      {120, 0, "FFFF FFFF FFF. FFF. FFFF FFF."},
+      {180, 0, "..FF .FFF ..FF ..FF .FFF ..FF"},
+      {0, 60, ".FFF FF.. FFF. FFFF FF.. FFF."},
+      {0, 90, "..FF FF.. FF.. FF.. FF.. FF.."},
+      {0, 120, ".... FFFF FF.. FF.. FFFF FF.."},
+      {0, 180, "..FF .FFF ..FF ..FF .FFF ..FF"}};
+  const int textDeg[] = {0, 20, 100, 130, 200, 300};
+  const int lineDeg[] = {0, 35, 90, 110};
+  for (const Row& row : rows)
+    for (int r = 0; r < 6; ++r)
+      for (int l = 0; l < 4; ++l) {
+        INFO("ucs x " << row.ucsX << " y " << row.ucsY << " text " << textDeg[r] << " line " << lineDeg[l]);
+        const auto turn = doc::SimilarityTransform::RotationAboutAxis(
+            {0, 0, 0}, row.ucsY != 0 ? ray3d::Vec3{0, 1, 0} : ray3d::Vec3{1, 0, 0}, (row.ucsX + row.ucsY) * kDeg);
+        ucs::Ucs u;
+        u.xAxis = turn.applyVector({1, 0, 0});
+        u.yAxis = turn.applyVector({0, 1, 0});
+        u.zAxis = turn.applyVector({0, 0, 1});
+        const double la = lineDeg[l] * kDeg, ra = textDeg[r] * kDeg;
+        const ray3d::Vec3 mirrorNormal = turn.applyVector({-std::sin(la), std::cos(la), 0});
+        const auto mirror = doc::SimilarityTransform::ReflectionAcrossPlane({0, 0, 0}, mirrorNormal);
+        doc::EntityTransformContext ctx;
+        ctx.ucsAngle = doc::UcsAngleInItsPlane(u);
+        CadDrawingEntityStore store;
+        CadAnnotation a;
+        a.kind = CadAnnotation::Kind::Mtext;
+        a.text = "AB";
+        a.rotationRad = static_cast<float>(ra);
+        CadMtextPlaceFrame(a, 4.f, 1.f);
+        store.cadAnnotations.push_back(a);
+        store.cadAnnotationAttrs.resize(1);
+        CadMultileader ml;
+        ml.pathXyz = {0.f, 0.f, 0.f, 1.f, 1.f, 0.f};
+        ml.label = a;
+        store.cadMultileaders.push_back(ml);
+        store.cadMultileaderAttrs.resize(1);
+        REQUIRE(doc::TransformEntity(store, {EntityKind::Annotation, 0}, mirror, ctx));
+        REQUIRE(doc::TransformEntity(store, {EntityKind::Multileader, 0}, mirror, ctx));
+        const bool flip = row.flips[r * 5 + l] == 'F';
+        const ray3d::Vec3 expected =
+            ray3d::Scale(mirror.applyVector({std::cos(ra), std::sin(ra), 0}), flip ? -1.0 : 1.0);
+        for (const CadAnnotation* m : {&store.cadAnnotations[0], &store.cadMultileaders[0].label}) {
+          const ray3d::Vec3 d = ray3d::Sub(
+              CadAnnotationPlaneToLocal(*m, m->insX + std::cos(m->rotationRad), m->insY + std::sin(m->rotationRad)),
+              CadAnnotationPlaneToLocal(*m, m->insX, m->insY));
+          CheckVecNear(d, expected, 1e-4);
+          CHECK(m->mtextAttach == (flip ? 3 : 7));
+        }
+      }
+}
+
 TEST_CASE("A tilted TABLE under MIRROR3D turns by its rows' direction in the drawing, as AutoCAD 2025 does (issue #1700)",
           "[document][entitykindops][issue1700]") {
   // -TABLE 16,12 made in a UCS turned about X or Y, ROTATE about its insertion, MIRROR3D: whether the rows
