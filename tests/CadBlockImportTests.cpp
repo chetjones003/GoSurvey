@@ -44,6 +44,45 @@ TEST_CASE("DXF model-space drawing imports as a named block definition", "[issue
   CHECK(st.drawing.cadBlockRefs.empty());
 }
 
+TEST_CASE("BLOCKIMPORT keeps a block's text height in drawing units at any drawing scale (issue #1732)", "[issue1732][blockimport]") {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "gosurvey-blockimport";
+  fs::create_directories(dir);
+  const fs::path dxf = dir / "SCALED.dxf";
+  {
+    std::ofstream f(dxf, std::ios::binary);
+    f << "0\nSECTION\n2\nENTITIES\n"
+         "0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n30\n0.0\n11\n1.0\n21\n0.0\n31\n0.0\n"
+         "0\nTEXT\n8\n0\n10\n0.0\n20\n0.0\n40\n2.0\n1\nT\n"
+         "0\nATTDEF\n8\n0\n10\n0.0\n20\n0.5\n40\n4.0\n1\nD\n2\nTAG\n3\np\n"
+         "0\nENDSEC\n0\nEOF\n";
+  }
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 20.f;
+  std::vector<std::string> log;
+  REQUIRE(ImportCadBlocksFromPath(st, dxf.u8string().c_str(), log));
+  const int di = CadBlockFindDef(st.drawing.blockDefs, "SCALED");
+  REQUIRE(di >= 0);
+  const CadBlockDefinition& d = st.drawing.blockDefs[static_cast<size_t>(di)];
+  REQUIRE(d.content.cadAnnotations.size() == 1);
+  REQUIRE(d.attrDefs.size() == 1);
+  CHECK(d.content.cadAnnotations[0].plottedHeightInches * 20.f == Catch::Approx(2.f));
+  CHECK(d.attrDefs[0].height * 20.f == Catch::Approx(4.f));
+  // Through WBLOCK and back, into a drawing at another scale again.
+  const fs::path dwg = dir / "SCALED.dwg";
+  REQUIRE(CadBlocksWriteBlockToFile(st, "SCALED", dwg.u8string().c_str(), log));
+  AppCommandState back;
+  back.drawing.modelUnitsPerPlottedInch = 5.f;
+  REQUIRE(ImportCadBlocksFromPath(back, dwg.u8string().c_str(), log));
+  const int bi = CadBlockFindDef(back.drawing.blockDefs, "SCALED");
+  REQUIRE(bi >= 0);
+  const CadBlockDefinition& b = back.drawing.blockDefs[static_cast<size_t>(bi)];
+  REQUIRE(b.content.cadAnnotations.size() == 1);
+  REQUIRE(b.attrDefs.size() == 1);
+  CHECK(b.content.cadAnnotations[0].plottedHeightInches * 5.f == Catch::Approx(2.f));
+  CHECK(b.attrDefs[0].height * 5.f == Catch::Approx(4.f));
+}
+
 TEST_CASE("WBLOCK writes a definition to .dwg and BLOCKIMPORT reads it back", "[issue284][wblock][blockimport]") {
   namespace fs = std::filesystem;
   const fs::path dir = fs::temp_directory_path() / "gosurvey-wblock";

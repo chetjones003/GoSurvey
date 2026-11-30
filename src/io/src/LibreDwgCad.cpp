@@ -1726,8 +1726,8 @@ static void CaptureScratchIntoBlockContent(const AppCommandState& st, CadBlockCo
   }
 }
 
-void ImportAttdefIntoDefinition(const Dwg_Data* dwg, const Dwg_Entity_ATTDEF* ad, CadBlockDefinition& def,
-                                double originX, double originY) {
+void ImportAttdefIntoDefinition(Dwg_Data* dwg, const Dwg_Entity_ATTDEF* ad, CadBlockDefinition& def,
+                                double originX, double originY, double modelUnitsPerPlottedInch) {
   if (ad == nullptr)
     return;
   CadBlockAttrDef d;
@@ -1739,8 +1739,16 @@ void ImportAttdefIntoDefinition(const Dwg_Data* dwg, const Dwg_Entity_ATTDEF* ad
   d.localX = static_cast<float>(ad->ins_pt.x - originX);
   d.localY = static_cast<float>(ad->ins_pt.y - originY);
   d.localZ = static_cast<float>(ad->elevation);
-  d.height = static_cast<float>(ad->height > 0.0 ? ad->height : 0.125);
+  // Plotted inches, as a TEXT's height (issue #1732).
+  d.height = ad->height > 0.0 ? static_cast<float>(ad->height / std::max(modelUnitsPerPlottedInch, 1e-6)) : 0.125f;
   d.rotationRad = static_cast<float>(ad->rotation);
+  d.invisible = (ad->flags & 1) != 0;
+  d.constant = (ad->flags & 2) != 0;
+  if (ad->parent != nullptr) {
+    d.attrs = AttrFromEnt(dwg, ad->parent);
+    d.attrs.id = 0;
+  }
+  d.fontFamily = ImportTextStyleFontFamily(dwg, ad->style);
   def.attrDefs.push_back(std::move(d));
 }
 
@@ -1782,7 +1790,8 @@ bool EnsureDwgBlockDefinitionImported(AppCommandState& st, Dwg_Data* dwg, Dwg_Ob
   for (Dwg_Object* e = get_first_owned_entity(blkHeaderObj); e != nullptr;
        e = get_next_owned_entity(blkHeaderObj, e)) {
     if (e->fixedtype == DWG_TYPE_ATTDEF && e->tio.entity != nullptr && e->tio.entity->tio.ATTDEF != nullptr)
-      ImportAttdefIntoDefinition(dwg, e->tio.entity->tio.ATTDEF, def, hdr->base_pt.x, hdr->base_pt.y);
+      ImportAttdefIntoDefinition(dwg, e->tio.entity->tio.ATTDEF, def, hdr->base_pt.x, hdr->base_pt.y,
+                                 static_cast<double>(st.drawing.modelUnitsPerPlottedInch));
   }
   CaptureScratchIntoBlockContent(scratch, &def.content);
   CadBlockBakeBasePoint(&def);
@@ -1996,7 +2005,7 @@ bool ObjectStyleIsAnnotative(const Dwg_Data* dwg, const Dwg_Object_Object* objec
   return {};
 }
 
-void CollectInsertAttributes(const Dwg_Data* dwg, const Dwg_Entity_INSERT* ins,
+void CollectInsertAttributes(Dwg_Data* dwg, const Dwg_Entity_INSERT* ins, double modelUnitsPerPlottedInch,
                              std::vector<CadBlockAttrValue>& out) {
   if (ins == nullptr || ins->attribs == nullptr || ins->num_owned == 0)
     return;
@@ -2011,7 +2020,29 @@ void CollectInsertAttributes(const Dwg_Data* dwg, const Dwg_Entity_INSERT* ins,
     const std::string tag = FromT(dwg, at->tag);
     if (tag.empty())
       continue;
-    out.push_back(CadBlockAttrValue{tag, FromT(dwg, at->text_value)});
+    CadBlockAttrValue value;
+    value.tag = tag;
+    value.value = FromT(dwg, at->text_value);
+    // Its own place, against the insert as it is read: in the file's coordinates, in plan.
+    CadBlockXform xf;
+    xf.x = ins->ins_pt.x;
+    xf.y = ins->ins_pt.y;
+    xf.z = ins->ins_pt.z;
+    xf.sx = ins->scale.x != 0.0 ? static_cast<float>(ins->scale.x) : 1.f;
+    xf.sy = ins->scale.y != 0.0 ? static_cast<float>(ins->scale.y) : 1.f;
+    xf.sz = ins->scale.z != 0.0 ? static_cast<float>(ins->scale.z) : 1.f;
+    xf.rotZ = ins->rotation;
+    value.ownLook = true;
+    value.invisible = (at->flags & 1) != 0;
+    value.attrs = AttrFromEnt(dwg, ao->tio.entity);
+    value.attrs.id = 0;
+    value.fontFamily = ImportTextStyleFontFamily(dwg, at->style);
+    // An insert flipped or tilted by its extrusion is not read in that plane yet, so its attributes stay with it.
+    if (IsFlatNormal(static_cast<float>(ins->extrusion.x), static_cast<float>(ins->extrusion.y), static_cast<float>(ins->extrusion.z)))
+      CadBlockAttrPlace(&value, xf, {at->ins_pt.x, at->ins_pt.y, at->elevation},
+                      {at->extrusion.x, at->extrusion.y, at->extrusion.z}, at->rotation, at->height,
+                        modelUnitsPerPlottedInch);
+    out.push_back(std::move(value));
   }
 }
 
@@ -2052,7 +2083,7 @@ static bool ImportNamedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg_
   ref.xf.rotZ = ins->rotation;
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);
-  CollectInsertAttributes(dwg, ins, ref.attributes);
+  CollectInsertAttributes(dwg, ins, static_cast<double>(catalog.drawing.modelUnitsPerPlottedInch), ref.attributes);
   if (!CadBlockNameIsDynamicAnonymous(name)) {
     const int di = CadBlockFindDef(catalog.drawing.blockDefs, name);
     if (di >= 0) {
@@ -2104,7 +2135,7 @@ static bool ImportNestedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg
   ref.xf.rotZ = ins->rotation + xf.ang;
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);
-  CollectInsertAttributes(dwg, ins, ref.attributes);
+  CollectInsertAttributes(dwg, ins, static_cast<double>(catalog.drawing.modelUnitsPerPlottedInch), ref.attributes);
   if (!CadBlockNameIsDynamicAnonymous(name)) {
     const int di = CadBlockFindDef(catalog.drawing.blockDefs, name);
     if (di >= 0) {
@@ -3282,7 +3313,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       }
     }
     // A linked style reapplies its fixed height. Keep the entity's height and take only its font.
-    if (depth == 0 && scaleContext.modelSpace)
+    if (keepsTiltedText)
       st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
@@ -3317,7 +3348,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         frame = ImportedMtextFrame{frame.attachment, context->rect_width * ws, 0.0, 0.0};
     }
     std::string text = FromT(dwg, e->text);
-    if (topLevelModelText)
+    if (topLevelModelText || keepsTiltedText)
       text = AcadMtextToRichWire(text);
     LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
@@ -3325,7 +3356,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion,
                                     {e->ins_pt.x, e->ins_pt.y, e->ins_pt.z},
                                     {e->x_axis_dir.x, e->x_axis_dir.y, e->x_axis_dir.z});
-    if (topLevelModelText)
+    if (topLevelModelText || keepsTiltedText)
       st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
@@ -5059,7 +5090,7 @@ void WriteAnnotativeEntityEed(Dwg_Data* dwg, Dwg_Object_Entity* ent,
                               const std::vector<std::string>* visibleScaleNames = nullptr);
 void ImportAnnotativeVisibilityFromEntityEed(const Dwg_Object_Entity* ent, std::vector<std::string>* out);
 void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
-                                  const CadBlockContent& content, TableWriter& tw) {
+                                  const CadBlockContent& content, TableWriter& tw, float modelUnitsPerPlottedInch) {
   auto apply = [&](Dwg_Object_Entity* ent, const EntityAttributes* a) {
     if (a != nullptr)
       tw.Apply(ent, *a);
@@ -5184,6 +5215,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
   }
   for (size_t i = 0; i < content.cadAnnotations.size(); ++i) {
     const CadAnnotation& an = content.cadAnnotations[i];
+    const double textHeight = std::max(static_cast<double>(CadAnnotationHeightWorld(an, modelUnitsPerPlottedInch)), 1e-3);
     dwg_point_3d p{an.insX, an.insY, an.insZ};
     const EntityAttributes* at = AttrAt(content.cadAnnotationAttrs, i);
     if (an.kind == CadAnnotation::Kind::Mtext) {
@@ -5198,7 +5230,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
       float insX = an.insX, insY = an.insY;  // issue #1667: the attachment point of the rotated frame
       CadMtextInsertionFromBox(an, &insX, &insY); p.x = insX; p.y = insY;
       if (Dwg_Entity_MTEXT* e = dwg_add_MTEXT(blkhdr, &p, bw, wire.c_str())) {
-        e->text_height = std::max(static_cast<double>(an.plottedHeightInches), 1e-3);
+        e->text_height = textHeight;
         e->attachment = static_cast<BITCODE_BS>(std::clamp(an.mtextAttach, 1, 9));
         e->x_axis_dir = {std::cos(static_cast<double>(an.rotationRad)), std::sin(static_cast<double>(an.rotationRad)), 0.0};
         if (CadAnnotationTilted(an)) {  // its point and X direction in the block's axes, and its plane (issue #1700)
@@ -5224,8 +5256,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
         apply(e->parent, at);
       }
     } else if (an.kind == CadAnnotation::Kind::Text) {
-      if (Dwg_Entity_TEXT* e = dwg_add_TEXT(blkhdr, SanitizeDwgTextSymbols(an.text).c_str(), &p,
-                                            std::max(static_cast<double>(an.plottedHeightInches), 1e-3))) {
+      if (Dwg_Entity_TEXT* e = dwg_add_TEXT(blkhdr, SanitizeDwgTextSymbols(an.text).c_str(), &p, textHeight)) {
         e->rotation = static_cast<double>(an.rotationRad);
         if (CadAnnotationTilted(an)) {  // its plane coordinates are its OCS (issue #1700)
           e->ins_pt.x = an.insX;
@@ -6847,20 +6878,37 @@ static void WriteBlockRefInsertToHeader(Dwg_Object_BLOCK_HEADER* hdr, TableWrite
     const CadBlockAttrDef* ad = nullptr;
     if (def != nullptr) {
       for (const CadBlockAttrDef& d : def->attrDefs)
-        if (d.tag == av.tag) {
+        if (CadBlockEqCi(d.tag, av.tag)) {
           ad = &d;
           break;
         }
     }
+    // Where the insert shows it (issue #1732), in the OCS of the plane it stands in there.
     dwg_point_3d ap = ins;
-    const double h = ad != nullptr ? std::max(static_cast<double>(ad->height), 1e-3) : 0.125;
+    const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
+    double h = ad != nullptr ? std::max(static_cast<double>(ad->height) * mup, 1e-3) : 0.125;
+    CadAnnotation placed;
+    const bool isPlaced = def != nullptr && CadBlockAttrWorldText(*def, ref, av, &placed);
+    if (isPlaced) {
+      const ray3d::Vec3 q = CadAnnotationPlaneToLocal(placed, placed.insX, placed.insY);
+      const ray3d::Vec3 o = ucs::WorldToUcs(CadAnnotationPlaneAxes(placed), {q.x + insOriginAddX, q.y + insOriginAddY, q.z});
+      ap = {o.x, o.y, o.z};
+      h = std::max(static_cast<double>(placed.plottedHeightInches) * mup, 1e-3);
+    }
     const CadFieldContext fctx = CadFieldContextFromState(st);
     const std::string attrText =
         fldCtx != nullptr && fldCtx->enabled
             ? CadFieldTextForDwgExport(st, av.value, fctx, true)
             : SanitizeDwgTextSymbols(av.value);
     Dwg_Entity_ATTRIB* atEnt =
-        dwg_add_ATTRIB(e0, h, 0, &ap, av.tag.c_str(), attrText.c_str());
+        dwg_add_ATTRIB(e0, h, (av.ownLook ? av.invisible : ad != nullptr && ad->invisible) ? 1 : 0, &ap, av.tag.c_str(), attrText.c_str());
+    if (atEnt != nullptr && isPlaced) {
+      atEnt->rotation = static_cast<double>(placed.rotationRad);
+      atEnt->elevation = ap.z;
+      atEnt->extrusion = {placed.nx, placed.ny, placed.nz};
+      if (atEnt->parent != nullptr)
+        tw.Apply(atEnt->parent, av.ownLook ? av.attrs : ad != nullptr ? ad->attrs : EntityAttributes{});
+    }
     if (atEnt != nullptr && fldCtx != nullptr && fldCtx->enabled && atEnt->parent != nullptr &&
         CadTextContainsFieldCodes(av.value)) {
       const std::string nativeText = DwgExportPrepareAnnotationFieldText(
@@ -7538,7 +7586,7 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
   // A sheet TEXT keeps its top-left; the block writer writes the baseline a TEXT insertion is.
   for (CadAnnotation& an : rest.cadAnnotations)
     CadPaperTextBaselineShift(an, std::max(an.plottedHeightInches, 1e-3f), false);
-  WriteBlockDefinitionGeometry(ps, rest, tw);
+  WriteBlockDefinitionGeometry(ps, rest, tw, 1.f);
   for (size_t i = 0; i < L.paperPoints.size(); ++i) {
     const CadPoint& p = L.paperPoints[i];
     dwg_point_3d pt{p.x, p.y, 0.0};
@@ -8646,15 +8694,23 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     if (def.dynamicAnonymous)
       bh->anonymous = 1;
     dwg_add_BLOCK(bh, def.name.c_str());
-    WriteBlockDefinitionGeometry(bh, def.content, tw);
+    WriteBlockDefinitionGeometry(bh, def.content, tw, st.drawing.modelUnitsPerPlottedInch);
     for (const CadBlockAttrDef& ad : def.attrDefs) {
       if (ad.tag.empty())
         continue;
       dwg_point_3d ap{static_cast<double>(ad.localX), static_cast<double>(ad.localY),
                       static_cast<double>(ad.localZ)};
-      dwg_add_ATTDEF(bh, std::max(static_cast<double>(ad.height), 1e-3), 0,
-                     ad.prompt.empty() ? ad.tag.c_str() : ad.prompt.c_str(), &ap, ad.tag.c_str(),
-                     ad.defaultValue.c_str());
+      const int mode = (ad.invisible ? 1 : 0) | (ad.constant ? 2 : 0);
+      const double attdefHeight = static_cast<double>(ad.height) * std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
+      if (Dwg_Entity_ATTDEF* e = dwg_add_ATTDEF(bh, std::max(attdefHeight, 1e-3), mode,
+                                                ad.prompt.empty() ? ad.tag.c_str() : ad.prompt.c_str(), &ap,
+                                                ad.tag.c_str(), ad.defaultValue.c_str())) {
+        e->rotation = static_cast<double>(ad.rotationRad);
+        e->elevation = ap.z;
+        e->flags = static_cast<BITCODE_RC>(mode);
+        if (e->parent != nullptr)
+          tw.Apply(e->parent, ad.attrs);
+      }
     }
     blockDefByName[def.name] = &def;
     blockHdrByName[def.name] = bh;

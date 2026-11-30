@@ -3,6 +3,7 @@
 #include "CadEntities.hpp"
 #include "GoSurvey/Document/cadblock.hpp"
 #include "GoSurvey/Document/cadtable.hpp"
+#include <GoSurvey/Document/AnnotationBounds.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>  // the shared segment/circle-vs-box tests the model-space fence uses
 #include <GoSurvey/Math/ucs.hpp>  // REQ-155: per-viewport active UCS frame (pure value type, ray3d only)
 
@@ -530,6 +531,73 @@ struct PaperLayout {
   float sheetWidthIn() const { return landscape ? portraitHeightIn : portraitWidthIn; }
   float sheetHeightIn() const { return landscape ? portraitWidthIn : portraitHeightIn; }
 };
+
+/// A text a block insert shows (issue #1732), the attributes it is drawn with, and its insert's index.
+struct CadBlockShownText {
+  CadAnnotation text;
+  EntityAttributes attr;
+  int ref = -1;
+  std::string insertLayer;  ///< The insert's own layer: frozen, it hides the whole block.
+  bool behind = false;  ///< On a sheet: laid flat from behind (\ref CadAnnotationFlattenShown).
+};
+
+/// The texts the block inserts \p refs show in the model view or, with \p vp, through a sheet viewport.
+[[nodiscard]] inline std::vector<CadBlockShownText> CadBlockShownTexts(
+    const std::vector<CadBlockDefinition>& defs, const std::vector<CadBlockRef>& refs,
+    const std::vector<EntityAttributes>& refAttrs, const Viewport* vp, float drawingModelUnitsPerPlottedInch,
+    const std::vector<CadAnnotationScale>* scales, int currentScaleIndex) {
+  std::vector<CadBlockShownText> out;
+  if (refs.empty())
+    return out;
+  const std::vector<bool> hasText = CadBlocksWithText(defs);
+  std::vector<CadAnnotation> texts;
+  std::vector<EntityAttributes> attrs;
+  for (size_t i = 0; i < refs.size(); ++i) {
+    const CadBlockRef& ref = refs[i];
+    const int di = CadBlockFindDef(defs, ref.defName);
+    if (di < 0 || !hasText[static_cast<size_t>(di)] ||
+        !CadAnnotativeVisibleAtActiveScale(ref.annotative, ref.annotativeVisibleScaleNames, scales, currentScaleIndex, vp,
+                                           drawingModelUnitsPerPlottedInch))
+      continue;
+    const EntityAttributes insert = i < refAttrs.size() ? refAttrs[i] : EntityAttributes{};
+    texts.clear();
+    attrs.clear();
+    CadBlockCollectWorldAnnotations(
+        defs, CadBlockRefForAnnotativeDisplay(ref, vp, drawingModelUnitsPerPlottedInch, scales, currentScaleIndex), &texts,
+        insert, &attrs);
+    for (size_t k = 0; k < texts.size(); ++k)
+      out.push_back({std::move(texts[k]), std::move(attrs[k]), static_cast<int>(i), insert.layer});
+  }
+  return out;
+}
+
+/// The texts the block inserts of sheet \p L show, as sheet texts: in plotted inches, a TEXT by its top-left,
+/// laid flat. A block's content is in drawing units, one to a sheet inch.
+[[nodiscard]] inline std::vector<CadBlockShownText> CadBlockSheetTexts(const std::vector<CadBlockDefinition>& defs,
+                                                                       const PaperLayout& L,
+                                                                       float drawingModelUnitsPerPlottedInch) {
+  std::vector<CadBlockShownText> out;
+  const std::vector<bool> hasText = CadBlocksWithText(defs);
+  std::vector<CadAnnotation> texts;
+  std::vector<EntityAttributes> attrs;
+  for (size_t i = 0; i < L.paperBlockRefs.size(); ++i) {
+    const int di = CadBlockFindDef(defs, L.paperBlockRefs[i].defName);
+    if (di < 0 || !hasText[static_cast<size_t>(di)])
+      continue;
+    const EntityAttributes insert = i < L.paperBlockRefAttrs.size() ? L.paperBlockRefAttrs[i] : EntityAttributes{};
+    texts.clear();
+    attrs.clear();
+    CadBlockCollectWorldAnnotations(defs, L.paperBlockRefs[i], &texts, insert, &attrs);
+    for (size_t k = 0; k < texts.size(); ++k) {
+      CadAnnotation& t = texts[k];
+      const bool behind = CadAnnotationFlattenShown(t);
+      t.plottedHeightInches = CadAnnotationHeightWorld(t, drawingModelUnitsPerPlottedInch);
+      CadPaperTextBaselineShift(t, t.plottedHeightInches, !behind);
+      out.push_back({std::move(t), std::move(attrs[k]), static_cast<int>(i), insert.layer, behind});
+    }
+  }
+  return out;
+}
 
 // Object snapping for native paper-space geometry (REQ-037, paper-only). Returns the nearest snap point —
 // a paper line's endpoint or midpoint, or a text insertion point — within \p tolIn of (px,py), all in paper
