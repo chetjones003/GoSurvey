@@ -71,7 +71,7 @@ void EditorWindow::BuildDraftingInput() {
     button->setProperty("draftingMode", true);
     button->setToolTip(QString("%1 (F%2)").arg(label).arg(key - Qt::Key_F1 + 1));
     button->setProperty("draftingKey", key);
-    statusBar()->addWidget(button);
+    statusBar()->addPermanentWidget(button);
     connect(button, &QToolButton::clicked, this, [this, member](bool on) {
       m_State.*member = on;
       if (on && member == &AppCommandState::orthoMode) m_State.polarMode = false;
@@ -336,6 +336,7 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       (widget == m_CommandSuggestions || m_CommandSuggestions->isAncestorOf(widget));
   const bool ownSuggestionsPopup = QApplication::activePopupWidget() == m_CommandSuggestions;
   if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_F1 &&
+      !(static_cast<QKeyEvent*>(event)->modifiers() & Qt::ControlModifier) && // Ctrl+F1 minimizes the ribbon
       !QApplication::activeModalWidget()) {
     // F1 over a ribbon flyout entry documents that entry; the menus must close before the modal opens.
     auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -470,7 +471,7 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
     CancelDraftingInput(); key->accept(); return true;
   }
   if (event->type() != QEvent::KeyPress) return false;
-  if (key->key() == Qt::Key_F1) {
+  if (key->key() == Qt::Key_F1 && !(key->modifiers() & Qt::ControlModifier)) {
     // The highlighted (or hovered) fuzzy match wins while the command line is offering suggestions;
     // otherwise document whatever is under the cursor, then the running or last command.
     if (m_CommandSuggestions && m_CommandSuggestions->isVisible() && m_CommandSuggestionModel &&

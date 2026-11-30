@@ -271,6 +271,9 @@ private:
   int m_HitIndex = -1;
   // REQ-387 clause 2 / REQ-429: the thumbnail strip.
   QDockWidget* m_ThumbDock = nullptr;
+  int m_SidePanelWidth = 226;     ///< the side panel's width, and its wider one while Compare shows
+  int m_ComparePanelWidth = 400;
+  void ShowSidePage(int index);
   QListView* m_ThumbView = nullptr;
   QTimer* m_ThumbResize = nullptr;  ///< redraws the thumbnails once the panel has settled at a new width
   PdfThumbnails* m_Thumbs = nullptr;

@@ -61,6 +61,8 @@ private:
     const QSize fitted = window.size().boundedTo(limit);
     if (fitted == window.size()) return;
     window.resize(fitted);
+    // Qt centres a dialog that nobody has placed on its parent; moving it here would stop that.
+    if (qobject_cast<QDialog*>(&window) && !window.testAttribute(Qt::WA_Moved)) return;
     QRect frame(window.pos(), window.size() + QSize(kFrameWidth, kFrameHeight));
     frame.moveLeft(std::clamp(frame.left(), work.left(), std::max(work.left(), work.right() + 1 - frame.width())));
     frame.moveTop(std::clamp(frame.top(), work.top(), std::max(work.top(), work.bottom() + 1 - frame.height())));

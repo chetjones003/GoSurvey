@@ -330,12 +330,12 @@ void EditorWindow::ShowUpdateDialog() {
       dialog->move(geometry().center() - QPoint(dialog->width() / 2, dialog->height() / 2));
   };
   // A navy banner carries the branding; the content sits beneath it.
-  dialog->setFixedWidth(720);
+  dialog->setFixedWidth(600);
   auto* outer = new QVBoxLayout(dialog);
   outer->setContentsMargins(0, 0, 0, 0);
   outer->setSpacing(0);
   auto* banner = new QWidget(dialog);
-  banner->setFixedHeight(76);
+  banner->setFixedHeight(44);
   const bool darkAppearance = palette().color(QPalette::Window).lightness() < 128;
   banner->setStyleSheet(darkAppearance
       ? QtApplyAccent("QWidget { background:#30373c; border-bottom:2px solid @strong@; }", true)
@@ -343,10 +343,10 @@ void EditorWindow::ShowUpdateDialog() {
   auto* bannerLayout = new QHBoxLayout(banner);
   bannerLayout->setContentsMargins(10, 6, 10, 6);
   auto* logo = new QLabel(banner);
-  logo->setPixmap(QIcon(QtAsset("icons/app.ico")).pixmap(48, 48));
+  logo->setPixmap(QIcon(QtAsset("icons/app.ico")).pixmap(28, 28));
   bannerLayout->addWidget(logo);
   auto* bannerText = new QLabel("GoSurvey Software Update", banner);
-  bannerText->setStyleSheet("color:#f4f7fb; font-size:20px; font-weight:700;");
+  bannerText->setStyleSheet("color:#f4f7fb; font-size:15px; font-weight:700;");
   bannerLayout->addWidget(bannerText, 1);
   outer->addWidget(banner);
   outer->addWidget(content, 1);

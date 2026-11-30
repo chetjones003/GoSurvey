@@ -49,7 +49,10 @@
 #include <QComboBox>
 #include <QProxyStyle>
 #include <QCheckBox>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QPlainTextEdit>
@@ -272,6 +275,21 @@ void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
   QObject::connect(close, &QPushButton::clicked, &manager, &QDialog::accept);
   manager.exec();
 }
+
+// The Settings pages scroll, so the wheel may pass over a field on its way down: only a field the user has chosen
+// takes it, so scrolling never changes a setting.
+class WheelNeedsFocus final : public QObject {
+public:
+  using QObject::QObject;
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    auto* field = qobject_cast<QWidget*>(watched);
+    if (event->type() != QEvent::Wheel || !field || field->hasFocus()) return QObject::eventFilter(watched, event);
+    event->ignore(); // on to the page
+    return true;
+  }
+};
 
 class CoordinateSystemPopupStyle final : public QProxyStyle {
 public:
@@ -752,6 +770,14 @@ void EditorWindow::ShowSettings() {
   connect(surveyDisplay, &QPushButton::clicked, this, &EditorWindow::ShowSurveyPointDisplay);
   layout->addStretch();
 
+  auto *wheelNeedsFocus = new WheelNeedsFocus(dialog);
+  for (auto *field : pages->findChildren<QWidget *>())
+    if (qobject_cast<QAbstractSpinBox *>(field) || qobject_cast<QComboBox *>(field) || qobject_cast<QAbstractSlider *>(field)) {
+      if (qobject_cast<QScrollBar *>(field)) continue;
+      field->setFocusPolicy(Qt::StrongFocus);
+      field->installEventFilter(wheelNeedsFocus);
+    }
+
   auto saveStatus = new QLabel(dialog);
   saveStatus->setObjectName("settingsSaveStatus");
   saveStatus->setWordWrap(true);
@@ -802,7 +828,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
   layout->setContentsMargins(10, 8, 10, 8);
   layout->setSpacing(8);
   auto* heading = new QLabel("Survey point display", dialog);
-  heading->setStyleSheet(QString("font-size:20px; font-weight:600; color:%1;")
+  heading->setStyleSheet(QString("font-size:15px; font-weight:600; color:%1;")
                              .arg(QtAccentFor(palette().color(QPalette::Window).lightness() < 128).link));
   layout->addWidget(heading);
   auto* note = new QLabel("Changes appear immediately. Close keeps your changes.\n"
@@ -2682,8 +2708,7 @@ bool EditorWindow::AutosaveTabAtIndex(int index) {
   if (!autosave::WriteEntry(m_Autosave->rootDir, m_Autosave->sessionId, m_Autosave->pid,
                             m_Autosave->startedAtUnix, meta, payload, &err)) {
     m_Log.push_back("Autosave failed for " + tab.name + (err.empty() ? "." : ": " + err));
-    if (statusBar())
-      statusBar()->showMessage("Autosave failed for " + QString::fromUtf8(tab.name.c_str()), 5000);
+    ShowStatusNotice("Autosave failed for " + QString::fromUtf8(tab.name.c_str()), 5000);
     return false;
   }
 
@@ -2713,11 +2738,11 @@ void EditorWindow::RunAutosavePass() {
       savedNames << QString::fromUtf8(m_State.drawingTabs[static_cast<std::size_t>(i)].name.c_str());
   }
 
-  if (!savedNames.isEmpty() && statusBar()) {
+  if (!savedNames.isEmpty()) {
     const QString msg = savedNames.size() == 1
                             ? QString("Autosaved %1").arg(savedNames.front())
                             : QString("Autosaved %1 drawings").arg(savedNames.size());
-    statusBar()->showMessage(msg, 4000);
+    ShowStatusNotice(msg, 4000);
   }
 }
 

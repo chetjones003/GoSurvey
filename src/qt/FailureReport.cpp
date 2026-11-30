@@ -56,7 +56,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   dialog->setObjectName("failureReport");
   dialog->setWindowTitle(title);
   dialog->setWindowIcon(QIcon(QtAsset("icons/app.ico")));
-  dialog->setMinimumSize(820, 560);
+  dialog->setMinimumSize(640, 420);
 
   const bool darkAppearance = qApp->palette().color(QPalette::Window).lightness() < 128;
   const QString window = qApp->palette().color(QPalette::Window).name();
@@ -95,7 +95,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
                              .arg(QtAccentFor(darkAppearance).strong));
   auto* heading = new QLabel(title, headingBlock);
   heading->setObjectName("failureReportHeading");
-  heading->setStyleSheet(QString("color:%1; font-size:21px; font-weight:700;").arg(textColor));
+  heading->setStyleSheet(QString("color:%1; font-size:16px; font-weight:700;").arg(textColor));
   headingLayout->addWidget(eyebrow);
   headingLayout->addWidget(heading);
   bannerLayout->addWidget(headingBlock, 1, Qt::AlignVCenter);

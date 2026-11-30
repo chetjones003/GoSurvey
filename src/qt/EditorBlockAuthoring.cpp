@@ -163,7 +163,7 @@ void EditorWindow::ShowBlockAuthoringPalette() {
   auto* heading = new QLabel("Block Authoring", dialog);
   heading->setObjectName("blockAuthoringHeading");
   QFont headingFont = heading->font();
-  headingFont.setPointSize(17);
+  headingFont.setPointSize(12);
   headingFont.setBold(true);
   heading->setFont(headingFont);
   root->addWidget(heading);
@@ -336,7 +336,7 @@ void EditorWindow::ShowConnectionModes() {
   auto* heading = new QLabel("Connection Modes", dialog);
   heading->setObjectName("connectionModesHeading");
   QFont headingFont = heading->font();
-  headingFont.setPointSize(17);
+  headingFont.setPointSize(12);
   headingFont.setBold(true);
   heading->setFont(headingFont);
   root->addWidget(heading);
