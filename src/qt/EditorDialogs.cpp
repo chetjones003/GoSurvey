@@ -1,5 +1,4 @@
 #include "EditorWindow.hpp"
-#include "CompactStyle.hpp"
 #include "GoSurvey/Qt/PdfWindow.hpp"
 #include "PdfPlot.hpp"
 #include "EditorAutosave.hpp"
@@ -361,6 +360,7 @@ void EditorWindow::ShowSettings() {
     auto *scroll = new QScrollArea(pages); // a tall category scrolls, so it does not set every page's height
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setProperty("wheelNeedsFocus", true); // scrolling never changes a setting (CompactStyle.cpp)
     auto *page = new QWidget(scroll);
     page->setObjectName(name);
     auto *pageLayout = new QVBoxLayout(page);
@@ -753,7 +753,6 @@ void EditorWindow::ShowSettings() {
   connect(surveyDisplay, &QPushButton::clicked, this, &EditorWindow::ShowSurveyPointDisplay);
   layout->addStretch();
 
-  KeepWheelForScrolling(pages);
   auto saveStatus = new QLabel(dialog);
   saveStatus->setObjectName("settingsSaveStatus");
   saveStatus->setWordWrap(true);

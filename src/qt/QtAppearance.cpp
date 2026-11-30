@@ -8,6 +8,7 @@
 void ApplyQtAppearance(QApplication& app, bool light) {
   app.setStyle(new CompactStyle);
   InstallWindowScreenFit();
+  InstallWheelNeedsFocus();
   app.setFont(QFont("Segoe UI", 9));
   app.setProperty("defaultQtStyle", true);
   app.setProperty("cadLightTheme", light);
