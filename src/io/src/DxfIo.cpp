@@ -2236,6 +2236,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
             std::string styleOut;
             bool italic = false;
             resolveStyle(style, &styleOut, &value.fontFamily, &italic);
+            value.ownLook = true;
             value.invisible = (flags & 1) != 0;
             value.attrs = attribBase.makeAttr(layerRgb, plotStyleNamesByHandle);
             CadBlockAttrPlace(&value, fileXf, at10, normal, rotDeg * kDegToRad, height,

@@ -10963,6 +10963,7 @@ TEST_CASE("An insert shows its text and its own attribute values, where AutoCAD 
   own.attrDefs[0].attrs.color = "Green";
   own.attrDefs[0].fontFamily = "Arial";
   CadBlockRef styled = AttributeRef();
+  styled.attributes[1].ownLook = true;
   styled.attributes[1].attrs.layer = "OWN";
   styled.attributes[1].attrs.color = "ByBlock";
   EntityAttributes blue;
@@ -10982,6 +10983,11 @@ TEST_CASE("An insert shows its text and its own attribute values, where AutoCAD 
     }
   }
   styled.attributes[1].invisible = true;
+  texts.clear();
+  attrs.clear();
+  CadBlockCollectWorldAnnotations({own}, styled, &texts, blue, &attrs);
+  CHECK(ShownText(texts, "A LONGER VALUE") == nullptr);
+  styled.attributes[1].placed = false;  // hidden whether or not its place was read
   texts.clear();
   attrs.clear();
   CadBlockCollectWorldAnnotations({own}, styled, &texts, blue, &attrs);
@@ -11041,6 +11047,126 @@ TEST_CASE("A mirrored insert mirrors its text, as AutoCAD 2025 does its ATTRIBs 
   CHECK(value.height == Catch::Approx(0.2f).margin(1e-5));
 }
 
+TEST_CASE("Text and attributes on uneven and mirrored inserts stand as AutoCAD 2025 has them (issue #1732)", "[dwg][block][issue1732]") {
+  // AutoCAD 2025: inserted 2 by 1 at 20 degrees, texts at 0, 30 and 90 degrees in the block; and one mirrored by
+  // MIRROR with MIRRTEXT 0, which leaves its attributes readable.
+  CadBlockDefinition def;
+  def.name = "NUB";
+  def.content.pushLine({0, 0, 0, 16, 0, 0});
+  def.content.userLineAttrs.push_back({});
+  struct Row { const char* tag; float x, y, deg; double ax, ay, height, rot; };
+  const Row texts[] = {{"TXT", 1, 5, 0, 50.16928, 25.38250, 2.0, 0.34907},
+                       {"VERT", 1, 8, 90, 49.14322, 28.20158, 4.0, 1.91986},
+                       {"SLANT", 1, 11, 30, 48.11716, 31.02066, 2.21880, 0.63010}};
+  const Row attribs[] = {{"LEFT", 1, 1, 0, 51.53737, 21.62373, 2.0, 0.34907},
+                         {"SL", 4, 1, 30, 57.17552, 23.67585, 2.21880, 0.63010},
+                         {"VE", 8, 1, 90, 64.69306, 26.41201, 4.0, 1.91986}};
+  const Row mirrored[] = {{"LEFT", 1, 1, 0, 132.33333, 21.0, 2.0, 0.0},
+                          {"SL", 4, 1, 30, 131.62863, 23.52381, 2.0, 5.75959},
+                          {"VE", 8, 1, 90, 134.0, 21.0, 2.0, 1.57080}};
+  for (const Row& r : texts) {
+    CadAnnotation t;
+    t.kind = CadAnnotation::Kind::Text;
+    t.text = r.tag;
+    t.insX = r.x;
+    t.insY = r.y;
+    t.rotationRad = r.deg * 0.01745329252f;
+    t.plottedHeightInches = 0.2f;
+    def.content.cadAnnotations.push_back(t);
+    def.content.cadAnnotationAttrs.emplace_back();
+  }
+  for (const Row& r : attribs) {
+    CadBlockAttrDef d;
+    d.tag = r.tag;
+    d.localX = r.x;
+    d.localY = r.y;
+    d.rotationRad = r.deg * 0.01745329252f;
+    d.height = 0.2f;
+    def.attrDefs.push_back(d);
+  }
+  CadBlockRef uneven;
+  uneven.defName = "NUB";
+  uneven.xf.x = 50.0;
+  uneven.xf.y = 20.0;
+  uneven.xf.sx = 2.f;
+  uneven.xf.rotZ = 0.3490658504;
+  CadBlockRef mirror;
+  mirror.defName = "NUB";
+  mirror.xf.x = 140.0;
+  mirror.xf.y = 20.0;
+  mirror.xf.sx = -1.f;
+  for (const Row& r : attribs)
+    CadBlockAttrSet(&uneven, r.tag, r.tag);
+  for (const Row& r : mirrored)
+    CadBlockAttrSet(&mirror, r.tag, r.tag);
+  const auto check = [](const CadBlockDefinition& d, const CadBlockRef& ref, const Row& r) {
+    INFO(r.tag);
+    std::vector<CadAnnotation> shown;
+    std::vector<EntityAttributes> attrs;
+    CadBlockCollectWorldAnnotations({d}, ref, &shown, {}, &attrs);
+    const CadAnnotation* a = ShownText(shown, r.tag);
+    REQUIRE(a != nullptr);
+    CHECK_FALSE(CadAnnotationTilted(*a));
+    CHECK(a->insX == Catch::Approx(r.ax).margin(1e-3));
+    CHECK(a->insY == Catch::Approx(r.ay).margin(1e-3));
+    CHECK(a->plottedHeightInches * 10.f == Catch::Approx(r.height).margin(1e-3));
+    CHECK(std::cos(a->rotationRad - r.rot) == Catch::Approx(1.0).margin(1e-6));
+  };
+  for (const Row& r : texts)
+    check(def, uneven, r);
+  for (const Row& r : attribs)  // from the definition
+    check(def, uneven, r);
+  for (std::size_t i = 0; i < 3; ++i) {  // and each placed where its file has it
+    const Row &a = attribs[i], &m = mirrored[i];
+    CadBlockAttrPlace(&uneven.attributes[i], uneven.xf, {a.ax, a.ay, 0.0}, {0.0, 0.0, 1.0}, a.rot, a.height, 10.0);
+    CadBlockAttrPlace(&mirror.attributes[i], mirror.xf, {m.ax, m.ay, 0.0}, {0.0, 0.0, 1.0}, m.rot, m.height, 10.0);
+    CHECK(mirror.attributes[i].nz == -1.f);
+    check(def, uneven, a);
+    check(def, mirror, m);
+  }
+  // Through DWG and back.
+  ScratchDir dir("unevenblk");
+  const std::string path = (dir.path / "u.dwg").string();
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 10.f;
+  st.drawing.blockDefs = {def};
+  st.drawing.cadBlockRefs = {uneven, mirror};
+  st.drawing.cadBlockRefAttrs.resize(2);
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, path.c_str(), log));
+  AppCommandState in;
+  in.drawing.modelUnitsPerPlottedInch = 10.f;
+  REQUIRE(ImportDwgFile(in, path.c_str(), log));
+  REQUIRE(in.drawing.cadBlockRefs.size() == 2);
+  const int di = CadBlockFindDef(in.drawing.blockDefs, "NUB");
+  REQUIRE(di >= 0);
+  for (std::size_t k = 0; k < 2; ++k) {
+    CadBlockRef ref = in.drawing.cadBlockRefs[k];
+    ref.xf.x += in.drawing.worldDocumentOriginX;
+    ref.xf.y += in.drawing.worldDocumentOriginY;
+    for (const Row& r : k == 0 ? attribs : mirrored)
+      check(in.drawing.blockDefs[static_cast<std::size_t>(di)], ref, r);
+  }
+  // An attribute standing upright on a flat insert keeps its plane.
+  CadBlockAttrValue upright;
+  upright.tag = "LEFT";
+  upright.value = "UP";
+  CadBlockRef flat;
+  flat.defName = "NUB";
+  CadBlockAttrPlace(&upright, flat.xf, {3.0, 4.0, 5.0}, {0.0, 1.0, 0.0}, 0.0, 2.0, 10.0);
+  flat.attributes = {upright};
+  std::vector<CadAnnotation> shown;
+  std::vector<EntityAttributes> attrs;
+  CadBlockCollectWorldAnnotations({def}, flat, &shown, {}, &attrs);
+  const CadAnnotation* up = ShownText(shown, "UP");
+  REQUIRE(up != nullptr);
+  CHECK(up->ny == Catch::Approx(1.f).margin(1e-5));
+  CHECK(up->insX == Catch::Approx(3.f).margin(1e-4));
+  CHECK(up->insY == Catch::Approx(4.f).margin(1e-4));
+  CHECK(up->insZ == Catch::Approx(5.f).margin(1e-4));
+  CHECK(up->plottedHeightInches == Catch::Approx(0.2f).margin(1e-5));
+}
+
 TEST_CASE("Block text and attributes round-trip through DWG at their size and place (issue #1732)", "[dwg][block][issue1732]") {
   ScratchDir dir("attrblk");
   const std::string path = (dir.path / "a.dwg").string();
@@ -11048,6 +11174,7 @@ TEST_CASE("Block text and attributes round-trip through DWG at their size and pl
   st.drawing.modelUnitsPerPlottedInch = 10.f;
   st.drawing.blockDefs.push_back(AttributeBlock());
   st.drawing.cadBlockRefs.push_back(AttributeRef());
+  st.drawing.cadBlockRefs[0].attributes[1].ownLook = true;
   st.drawing.cadBlockRefs[0].attributes[1].attrs.color = "Green";
   st.drawing.cadBlockRefAttrs.resize(1);
   // The same insert again, its own copy of a visible attribute hidden.

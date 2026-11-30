@@ -2032,6 +2032,7 @@ void CollectInsertAttributes(Dwg_Data* dwg, const Dwg_Entity_INSERT* ins, double
     xf.sy = ins->scale.y != 0.0 ? static_cast<float>(ins->scale.y) : 1.f;
     xf.sz = ins->scale.z != 0.0 ? static_cast<float>(ins->scale.z) : 1.f;
     xf.rotZ = ins->rotation;
+    value.ownLook = true;
     value.invisible = (at->flags & 1) != 0;
     value.attrs = AttrFromEnt(dwg, ao->tio.entity);
     value.attrs.id = 0;
@@ -6900,13 +6901,13 @@ static void WriteBlockRefInsertToHeader(Dwg_Object_BLOCK_HEADER* hdr, TableWrite
             ? CadFieldTextForDwgExport(st, av.value, fctx, true)
             : SanitizeDwgTextSymbols(av.value);
     Dwg_Entity_ATTRIB* atEnt =
-        dwg_add_ATTRIB(e0, h, (av.placed ? av.invisible : ad != nullptr && ad->invisible) ? 1 : 0, &ap, av.tag.c_str(), attrText.c_str());
+        dwg_add_ATTRIB(e0, h, (av.ownLook ? av.invisible : ad != nullptr && ad->invisible) ? 1 : 0, &ap, av.tag.c_str(), attrText.c_str());
     if (atEnt != nullptr && isPlaced) {
       atEnt->rotation = static_cast<double>(placed.rotationRad);
       atEnt->elevation = ap.z;
       atEnt->extrusion = {placed.nx, placed.ny, placed.nz};
       if (atEnt->parent != nullptr)
-        tw.Apply(atEnt->parent, av.placed ? av.attrs : ad != nullptr ? ad->attrs : EntityAttributes{});
+        tw.Apply(atEnt->parent, av.ownLook ? av.attrs : ad != nullptr ? ad->attrs : EntityAttributes{});
     }
     if (atEnt != nullptr && fldCtx != nullptr && fldCtx->enabled && atEnt->parent != nullptr &&
         CadTextContainsFieldCodes(av.value)) {

@@ -216,6 +216,10 @@ TEST_CASE("Attribute modes and an insert's own attribute places survive save and
   v.localZ = 3.f;
   v.height = 0.25f;
   v.rotationRad = 0.5f;
+  v.nz = -1.f;
+  ref.attributes[0].ownLook = true;  // its look without a place
+  ref.attributes[0].invisible = true;
+  ref.attributes[0].attrs.layer = "L";
   st.drawing.cadBlockRefs = {ref};
   st.drawing.cadBlockRefAttrs.resize(1);
   const std::filesystem::path path = UniqueGsPath("attributes");
@@ -241,5 +245,10 @@ TEST_CASE("Attribute modes and an insert's own attribute places survive save and
   CHECK(values[1].localZ == 3.f);
   CHECK(values[1].height == 0.25f);
   CHECK(values[1].rotationRad == 0.5f);
+  CHECK(values[1].nz == -1.f);
+  CHECK_FALSE(values[1].ownLook);
+  CHECK(values[0].ownLook);
+  CHECK(values[0].invisible);
+  CHECK(values[0].attrs.layer == "L");
   std::filesystem::remove(path);
 }
