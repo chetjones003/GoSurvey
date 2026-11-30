@@ -67,7 +67,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   auto* top = new QHBoxLayout;
   auto* heading = new QLabel("Point Groups", &dialog);
   QFont headingFont = heading->font();
-  headingFont.setPointSize(16);
+  headingFont.setPointSize(12);
   headingFont.setBold(true);
   heading->setFont(headingFont);
   top->addWidget(heading);

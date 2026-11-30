@@ -681,7 +681,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
 
   auto* sidePanel = new QWidget(body);
   sidePanel->setObjectName("startRightColumn");
-  sidePanel->setMinimumWidth(300);
+  sidePanel->setMinimumWidth(340);
   sidePanel->setMaximumWidth(560);
   auto* sideColumn = new QVBoxLayout(sidePanel);
   sideColumn->setContentsMargins(0, 0, 0, 0);
@@ -862,9 +862,12 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   m_Viewport->cursorChanged = [this](double x, double y, double z) {
     m_DynamicCursor = {x + m_State.drawing.worldDocumentOriginX, y + m_State.drawing.worldDocumentOriginY, z};
     const auto local = ucs::WorldToUcs(m_State.activeUcs, m_DynamicCursor);
-    m_Coordinates->setText(QString("%1  X %2   Y %3   Z %4").arg(CadUcsIsWorld(m_State) ? "WCS" : "UCS")
+    const QString readout = QString("%1  X %2   Y %3   Z %4").arg(CadUcsIsWorld(m_State) ? "WCS" : "UCS")
         .arg(local.x, 0, 'f', 4).arg(local.y, 0, 'f', 4).arg(local.z, 0, 'f', 4)
-        + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   |   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str())));
+        + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   |   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
+    // Elided, never clipped: a coordinate missing its first digits would read as a valid one.
+    m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->width()));
+    m_Coordinates->setToolTip(readout);
     RefreshDraftingInput();
   };
   modelLayout->addWidget(m_Viewport, 1);
@@ -896,18 +899,21 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   UpdateChromeIcons();
   m_Coordinates = new QLabel(this);
   statusBar()->setMinimumHeight(24);
-  statusBar()->addWidget(spaceBar, 1);
+  // All permanent: QStatusBar hides its other items while a message shows, and the layout tabs must stay.
+  statusBar()->addPermanentWidget(spaceBar, 1);
+  auto* notice = new QLabel(this);
+  notice->setObjectName("statusNotice");
+  notice->hide();
+  statusBar()->addPermanentWidget(notice);
   m_Coordinates->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   m_Coordinates->setMinimumWidth(0);
   m_Coordinates->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // the readout gives way, never the tools
   statusBar()->setSizeGripEnabled(false);
-  statusBar()->addPermanentWidget(m_Coordinates, 1);
-  statusBar()->addPermanentWidget(new VisibleSizeGrip(this));
   BuildDraftingInput();
   auto* grid = new QToolButton(this);
   grid->setObjectName("draftGrid"); grid->setText("GRID"); grid->setCheckable(true); grid->setChecked(true);
   grid->setProperty("draftingMode", true);
-  statusBar()->addWidget(grid);
+  statusBar()->addPermanentWidget(grid);
   connect(grid, &QToolButton::toggled, this, [this](bool on) { m_Viewport->SetGrid(on); });
   auto* annotationScale = new QComboBox(this);
   annotationScale->setObjectName("statusAnnotationScale");
@@ -916,7 +922,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   annotationScale->setToolTip("Current annotation scale");
   annotationScale->setMaxVisibleItems(14);
   annotationScale->setStyleSheet(PopupComboStyleSheet());
-  statusBar()->addWidget(annotationScale);
+  statusBar()->addPermanentWidget(annotationScale);
   connect(annotationScale, &QComboBox::activated, this, [this](int index) {
     if (index < 0 || index >= static_cast<int>(m_State.drawing.annotationScales.size()) ||
         index == m_State.currentAnnotationScaleIndex) return;
@@ -931,12 +937,14 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   multiSelect->setChecked(m_State.multiSelectionEnabled);
   multiSelect->setAccessibleName("Multi Selection");
   multiSelect->setToolTip("Multi Selection: disambiguate overlapping linework picks.");
-  statusBar()->addWidget(multiSelect);
+  statusBar()->addPermanentWidget(multiSelect);
   connect(multiSelect, &QToolButton::toggled, this, [this](bool on) {
     m_State.multiSelectionEnabled = on;
     if (!on) { m_State.viewportPickCandidates.clear(); m_State.viewportPickAmbiguous = false; }
     m_Viewport->update();
   });
+  statusBar()->addPermanentWidget(m_Coordinates, 1);
+  statusBar()->addPermanentWidget(new VisibleSizeGrip(this));
   connect(new QShortcut(QKeySequence(Qt::Key_F7), this), &QShortcut::activated, grid, &QToolButton::toggle);
   auto* service = new QTimer(this);
   service->setInterval(33);
@@ -1002,6 +1010,20 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   restoreState(settings.value("editor/layout").toByteArray(), 2);
   Refresh();
   qApp->installEventFilter(this);
+}
+
+void EditorWindow::ShowStatusNotice(const QString& text, int milliseconds) {
+  auto* notice = findChild<QLabel*>("statusNotice");
+  if (!notice) return;
+  notice->setText(text);
+  notice->show();
+  auto* timer = notice->findChild<QTimer*>();
+  if (!timer) {
+    timer = new QTimer(notice);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, notice, &QWidget::hide);
+  }
+  timer->start(milliseconds);
 }
 
 QAction* EditorWindow::CommandAction(const QString& label, const QString& icon,
@@ -2290,7 +2312,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
   QDialog dialog(this);
   dialog.setObjectName("drawingTemplateDialog");
   dialog.setWindowTitle("New Drawing");
-  dialog.setMinimumSize(720, 430);
+  dialog.setMinimumSize(540, 300);
   auto* layout = new QVBoxLayout(&dialog);
   auto* heading = new QLabel("New Drawing", &dialog);
   heading->setStyleSheet("font-size:15px; font-weight:600;");
@@ -2320,9 +2342,9 @@ void EditorWindow::ShowDrawingTemplateChooser() {
         "Start with an empty drawing" : "Use this drawing template"), tiles);
     tile->setObjectName(QString("drawingTemplateTile%1").arg(row));
     tile->setCheckable(true);
-    tile->setFixedSize(228, 124);
+    tile->setFixedSize(168, 84);
     tile->setIcon(style()->standardIcon(choice.blank ? QStyle::SP_FileIcon : QStyle::SP_DirIcon));
-    tile->setIconSize(QSize(34, 34));
+    tile->setIconSize(QSize(24, 24));
     group->addButton(tile, row);
     grid->addWidget(tile, row / 3, row % 3);
     connect(tile, &QPushButton::clicked, &dialog, [list, row] { list->setCurrentRow(row); });
@@ -3363,8 +3385,8 @@ void EditorWindow::RefreshRecentDrawings() {
       tile->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
       tile->setText(name + "\n" + opened.toString("d MMM yyyy"));
       tile->setIcon(QIcon(thumbnail));
-      tile->setIconSize(QSize(144, 58));
-      tile->setFixedSize(170, 130);
+      tile->setIconSize(QSize(132, 52));
+      tile->setFixedSize(150, 104);
       tile->setStyleSheet(QString("QToolButton#recentDrawingTile { border:1px solid %1; border-radius:7px; background:%2; padding:7px; } QToolButton#recentDrawingTile:hover { border-color:%4; background:%3; }")
                               .arg(cardEdge, cardBg, cardHover, QtAccentFor(dark).strong));
       tile->setContextMenuPolicy(Qt::CustomContextMenu);

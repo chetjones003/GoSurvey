@@ -17,7 +17,6 @@
 #include <QColorDialog>
 #include <QAction>
 #include <QApplication>
-#include <QApplication>
 #include <QCheckBox>
 #include <QElapsedTimer>
 #include <QSettings>
@@ -859,7 +858,7 @@ public:
       panel->setFixedSize(panel->minimumWidth(), kRibbonPanelHeight);
     auto* collapsed = new QToolButton(this); collapsed->setObjectName("collapsed_" + panel->objectName());
     const QString label = TwoLineTitle(title);
-    collapsed->setText(label); collapsed->setToolTip(title); collapsed->setAccessibleName(title); collapsed->setAutoRaise(true);
+    collapsed->setText(QString(label).replace('&', "&&")); collapsed->setToolTip(title); collapsed->setAccessibleName(title); collapsed->setAutoRaise(true);
     collapsed->setFixedSize(std::clamp(fontMetrics().size(0, label).width() + 12, 44, 110), 68);
     collapsed->setIconSize(QSize(20, 20)); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     // Make the full collapsed panel button open its menu; a split button leaves the
@@ -1009,7 +1008,7 @@ void SetRibbonMinimized(QWidget* wrapper, bool minimized) {
   if (wrapper->property("ribbonMinimized").toBool() == minimized) return;
   wrapper->setProperty("ribbonMinimized", minimized);
   QSettings().setValue("editor/ribbonMinimized", minimized);
-  if (auto* toggle = wrapper->findChild<QToolButton*>("ribbonMinimize")) {
+  for (auto* toggle : wrapper->findChildren<QToolButton*>("ribbonMinimize")) {
     toggle->setArrowType(minimized ? Qt::DownArrow : Qt::UpArrow);
     toggle->setToolTip(minimized ? "Expand the ribbon (Ctrl+F1)" : "Minimize the ribbon (Ctrl+F1)");
   }
@@ -1062,16 +1061,25 @@ void FitRibbonChrome(QWidget* wrapper) {
   }
   if (visibleCount > 1) needed += (visibleCount - 1) * tabs->style()->pixelMetric(QStyle::PM_TabBarTabHSpace);
   if (needed <= 0) needed = tabs->sizeHint().width();
+  if (auto* corner = ribbon->cornerWidget(Qt::TopRightCorner)) needed += corner->width() + 4;
 
   const int sharedWidth = shared->sizeHint().width();
   const int gap = 2;
   const bool sharedFits = wrapper->width() >= needed + sharedWidth + gap;
   const bool compact = !sharedFits;
   const bool minimized = wrapper->property("ribbonMinimized").toBool();
+  const int full = compact ? kRibbonHeight - kRibbonCompactHeaderHeight : kRibbonHeight;
+  const int ribbonHeight = !minimized ? full : compact ? 0 : tabs->sizeHint().height();
+  if (ribbon->height() != ribbonHeight || wrapper->property("ribbonChromeCompact").toBool() != compact) {
+    ribbon->setFixedHeight(ribbonHeight);
+    wrapper->setProperty("ribbonChromeCompact", compact);
+    if (auto* docRow = wrapper->findChild<QWidget*>("drawingTabRow"))
+      wrapper->setMinimumHeight(ribbon->height() + docRow->height());
+  }
   // Line the shared Layers panel up with the ribbon pane beside it: same top edge, same height.
   if (auto* current = ribbon->currentWidget(); current && shared->layout() && !minimized) {
     const int top = std::max(0, current->mapTo(wrapper, QPoint(0, 0)).y() - 1);
-    const int height = std::max(1, ribbon->mapTo(wrapper, QPoint(0, ribbon->height())).y() - top);
+    const int height = std::max(1, ribbon->mapTo(wrapper, QPoint(0, ribbonHeight)).y() - top);
     if (shared->layout()->contentsMargins().top() != top)
       shared->layout()->setContentsMargins(0, top, 0, 0);
     if (auto* layers = shared->findChild<QWidget*>("ribbonSharedLayers"); layers && layers->height() != height)
@@ -1082,14 +1090,6 @@ void FitRibbonChrome(QWidget* wrapper) {
   if (header->isHidden() == compact) header->setVisible(compact);
   if (compactLayers->isHidden() == compact) compactLayers->setVisible(compact);
   if (tabs->isHidden() == !compact) tabs->setVisible(!compact);
-  const int full = compact ? kRibbonHeight - kRibbonCompactHeaderHeight : kRibbonHeight;
-  const int height = !minimized ? full : compact ? 0 : tabs->sizeHint().height();
-  if (ribbon->height() != height || wrapper->property("ribbonChromeCompact").toBool() != compact) {
-    ribbon->setFixedHeight(height);
-    wrapper->setProperty("ribbonChromeCompact", compact);
-    if (auto* docRow = wrapper->findChild<QWidget*>("drawingTabRow"))
-      wrapper->setMinimumHeight(ribbon->height() + docRow->height());
-  }
   UpdateRibbonTabMenu(wrapper);
 }
 
@@ -1646,18 +1646,25 @@ void EditorWindow::BuildRibbonPages() {
   });
   QObject::connect(tabMenuItems, &QMenu::aboutToShow, wrapper, [wrapper] { UpdateRibbonTabMenu(wrapper); });
   auto* resizeFilter = new RibbonResizeFilter(wrapper); wrapper->installEventFilter(resizeFilter); resizeFilter->Schedule();
-  auto* minimize = new QToolButton(ribbon); minimize->setObjectName("ribbonMinimize"); minimize->setAutoRaise(true);
-  minimize->setFixedSize(18, 18); minimize->setArrowType(Qt::UpArrow);
-  minimize->setAccessibleName("Minimize ribbon"); minimize->setToolTip("Minimize the ribbon (Ctrl+F1)");
-  ribbon->setCornerWidget(minimize, Qt::TopRightCorner);
-  const auto toggleMinimized = [wrapper] { SetRibbonMinimized(wrapper, !wrapper->property("ribbonMinimized").toBool()); };
-  connect(minimize, &QToolButton::clicked, wrapper, toggleMinimized);
+  const auto toggleMinimized = [wrapper] {
+    if (wrapper->isVisible()) SetRibbonMinimized(wrapper, !wrapper->property("ribbonMinimized").toBool()); // not on Start
+  };
+  const auto minimizeButton = [this, wrapper, toggleMinimized](QWidget* parent) {
+    auto* button = new QToolButton(parent); button->setObjectName("ribbonMinimize"); button->setAutoRaise(true);
+    button->setFixedSize(18, 18); button->setArrowType(Qt::UpArrow);
+    button->setAccessibleName("Minimize ribbon"); button->setToolTip("Minimize the ribbon (Ctrl+F1)");
+    connect(button, &QToolButton::clicked, wrapper, toggleMinimized);
+    return button;
+  };
+  // One beside the tabs and one beside the Tabs menu that replaces them in a narrow window.
+  ribbon->setCornerWidget(minimizeButton(ribbon), Qt::TopRightCorner);
+  headerLayout->addWidget(minimizeButton(header));
   connect(new QShortcut(QKeySequence("Ctrl+F1"), this), &QShortcut::activated, wrapper, toggleMinimized);
   // A click on a tab of a minimized ribbon expands it; a double click minimizes it. The first click of a double
   // click may already have expanded it, and that double click must not minimize it again.
   auto expandedAt = std::make_shared<QElapsedTimer>();
   connect(ribbon->tabBar(), &QTabBar::tabBarClicked, wrapper, [wrapper, expandedAt](int index) {
-    if (index < 0 || !wrapper->property("ribbonMinimized").toBool()) return;
+    if (index < 0 || !wrapper->property("ribbonMinimized").toBool() || !(QGuiApplication::mouseButtons() & Qt::LeftButton)) return;
     SetRibbonMinimized(wrapper, false);
     expandedAt->start();
   });

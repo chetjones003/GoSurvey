@@ -625,7 +625,7 @@ void EditorWindow::ShowProjectTurnover(std::uint32_t uid) {
   auto* session = ProjectSession(m_State, uid); if (!session) return;
   if (session->readOnly) { QMessageBox::warning(this, "Create Turnover", "This project is read-only. Nothing was written."); return; }
   QDialog dialog(this); dialog.setObjectName("projectTurnoverDialog");
-  dialog.setWindowTitle("Create Turnover — " + QString::fromUtf8(session->project.name.c_str())); dialog.setMinimumSize(560, 520);
+  dialog.setWindowTitle("Create Turnover — " + QString::fromUtf8(session->project.name.c_str())); dialog.setMinimumSize(480, 400);
   ApplyProjectWorkflowDarkStyle(dialog);
   auto* layout = new QVBoxLayout(&dialog);
   auto* healthLabel = new QLabel(&dialog); healthLabel->setObjectName("projectTurnoverHealth"); healthLabel->setWordWrap(true); layout->addWidget(healthLabel);
