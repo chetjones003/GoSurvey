@@ -3256,6 +3256,9 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     LocalPolyline(st, xyz, closed, at);
     return;
   }
+  // Text keeps a tilted plane (issue #1700) at the top level of model space and directly in a block
+  // definition being read; an exploded insert's content and a sheet are drawn in plan.
+  const bool keepsTiltedText = depth == 0 ? scaleContext.modelSpace : depth == 1 && blockDefCatalog != nullptr;
   if (ty == DWG_TYPE_TEXT && ent->tio.TEXT != nullptr) {
     const Dwg_Entity_TEXT* e = ent->tio.TEXT;
     double x = 0, y = 0;
@@ -3266,9 +3269,8 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         annotative ? AnnotativeSourceUnitsPerPlottedInch(dwg, ent, scaleContext, depth, &fromCannoscale) : 0.0;
     LocalText(st, x, y, e->elevation, e->height, e->rotation + xf.ang, FromT(dwg, e->text_value),
               CadAnnotation::Kind::Text, at, annotative, ent, dwg, &xf, {}, sourceMup);
-    if (xf.isIdentity() && depth == 0 && scaleContext.modelSpace) {
+    if (xf.isIdentity() && keepsTiltedText) {
       // A tilted TEXT (issue #1700): its insertion, elevation and angle are in the OCS of its extrusion.
-      // Read at the top level of model space only: a block's content and a sheet are drawn in plan.
       ucs::Ucs ocs;
       const ray3d::Vec3 n{e->extrusion.x, e->extrusion.y, e->extrusion.z};
       if (std::isfinite(n.x) && std::isfinite(n.y) && std::isfinite(n.z) &&
@@ -3294,8 +3296,10 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         (dwg->header.version >= R_2018 && e->is_not_annotative == 0);
     // The frame scales with the block transform along the text's own axes (as the multileader label does).
     const auto axisScale = [](double s) { return std::isfinite(s) && s > 1e-12 ? s : 1.0; };
-    const double ws = axisScale(std::hypot(xf.sx * e->x_axis_dir.x, xf.sy * e->x_axis_dir.y));
-    const double hs = axisScale(std::hypot(xf.sx * -e->x_axis_dir.y, xf.sy * e->x_axis_dir.x));
+    // A tilted MTEXT's direction is foreshortened in plan, which is not a scale (issue #1700).
+    const double planLength = axisScale(std::hypot(e->x_axis_dir.x, e->x_axis_dir.y));
+    const double ws = axisScale(std::hypot(xf.sx * e->x_axis_dir.x, xf.sy * e->x_axis_dir.y) / planLength);
+    const double hs = axisScale(std::hypot(xf.sx * -e->x_axis_dir.y, xf.sy * e->x_axis_dir.x) / planLength);
     const bool topLevelModelText = depth == 0 && scaleContext.modelSpace;
     ImportedMtextFrame frame{static_cast<int>(e->attachment), e->rect_width * ws, e->extents_width * ws,
                              e->extents_height * hs};
@@ -3317,7 +3321,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       text = AcadMtextToRichWire(text);
     LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
-    if (xf.isIdentity() && topLevelModelText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
+    if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
       (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion,
                                     {e->ins_pt.x, e->ins_pt.y, e->ins_pt.z},
                                     {e->x_axis_dir.x, e->x_axis_dir.y, e->x_axis_dir.z});
@@ -5197,6 +5201,15 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
         e->text_height = std::max(static_cast<double>(an.plottedHeightInches), 1e-3);
         e->attachment = static_cast<BITCODE_BS>(std::clamp(an.mtextAttach, 1, 9));
         e->x_axis_dir = {std::cos(static_cast<double>(an.rotationRad)), std::sin(static_cast<double>(an.rotationRad)), 0.0};
+        if (CadAnnotationTilted(an)) {  // its point and X direction in the block's axes, and its plane (issue #1700)
+          const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
+          const double rot = static_cast<double>(an.rotationRad);
+          const ray3d::Vec3 q = CadAnnotationPlaneToLocal(an, insX, insY);
+          const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(rot)), ray3d::Scale(ocs.yAxis, std::sin(rot)));
+          e->ins_pt = {q.x, q.y, q.z};
+          e->x_axis_dir = {d.x, d.y, d.z};
+          e->extrusion = {an.nx, an.ny, an.nz};
+        }
         if (tw.dwg != nullptr && tw.dwg->header.version >= R_2018) {
           if (an.annotative)
             e->is_not_annotative = 0;
@@ -5214,6 +5227,12 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
       if (Dwg_Entity_TEXT* e = dwg_add_TEXT(blkhdr, SanitizeDwgTextSymbols(an.text).c_str(), &p,
                                             std::max(static_cast<double>(an.plottedHeightInches), 1e-3))) {
         e->rotation = static_cast<double>(an.rotationRad);
+        if (CadAnnotationTilted(an)) {  // its plane coordinates are its OCS (issue #1700)
+          e->ins_pt.x = an.insX;
+          e->ins_pt.y = an.insY;
+          e->elevation = an.insZ;
+          e->extrusion = {an.nx, an.ny, an.nz};
+        }
         if (tw.dwg != nullptr && tw.dwg->header.version >= R_2018 && an.annotative && e->parent != nullptr)
           WriteAnnotativeEntityEed(tw.dwg, e->parent, &an.annotativeVisibleScaleNames);
         if (an.annotative && e->parent != nullptr && tw.annotContext != nullptr && tw.layerState != nullptr)

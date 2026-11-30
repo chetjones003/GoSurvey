@@ -693,6 +693,22 @@ inline constexpr float kCadTextAdvanceFactor = 0.55f;
   return {q.x, q.y};
 }
 
+/// Where a sight ray meets \p a's plane, in plane coordinates. False when the plane is seen edge-on.
+[[nodiscard]] inline bool CadAnnotationRayInPlane(const CadAnnotation& a, const ray3d::Ray& ray, double* px, double* py) {
+  const ucs::Ucs u = CadAnnotationPlaneAxes(a);
+  const double length = ray3d::Length(ray.dir);
+  const double facing = ray3d::Dot(ray.dir, u.zAxis);
+  if (!(length > 1e-12) || std::fabs(facing) < 1e-3 * length)
+    return false;
+  const double t = (static_cast<double>(a.insZ) - ray3d::Dot(ray.origin, u.zAxis)) / facing;
+  const ucs::Point2D q = CadAnnotationLocalToPlane(a, ray3d::Add(ray.origin, ray3d::Scale(ray.dir, t)));
+  if (!std::isfinite(q.x) || !std::isfinite(q.y))
+    return false;
+  *px = q.x;
+  *py = q.y;
+  return true;
+}
+
 /// A drawing move (\p dx, \p dy, \p dz) in \p a's plane coordinates: the change to its insertion and
 /// box (x, y) and elevation (z). The move itself in plan.
 inline void CadAnnotationPlaneDelta(const CadAnnotation& a, float dx, float dy, float dz, float* px, float* py,

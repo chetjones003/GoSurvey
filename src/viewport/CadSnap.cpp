@@ -1554,14 +1554,17 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
     } else if (sel.type == SelectedEntity::Type::Annotation) {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.cadAnnotations.size()) {
         const CadAnnotation& a = cmd.drawing.cadAnnotations[static_cast<size_t>(sel.index)];
-        if (a.kind == CadAnnotation::Kind::Mtext && !CadAnnotationTilted(a)) {  // no grips when tilted (#1700)
+        if (a.kind == CadAnnotation::Kind::Mtext) {
           if (a.surveyPointLabelForId >= 0) {
             gripCandidate(0.5 * (a.boxMinX + a.boxMaxX), 0.5 * (a.boxMinY + a.boxMaxY), a.insZ);
           } else {
             // Issue #1667: the grips the viewport draws — drawn frame corners plus the insertion.
             float xs[5], ys[5];
             CadMtextGripPoints(cmd, a, xs, ys);
-            for (int g = 0; g < 5; ++g) gripCandidate(xs[g], ys[g], a.insZ);
+            for (int g = 0; g < 5; ++g) {  // where they stand: in its own plane when tilted (issue #1700)
+              const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, xs[g], ys[g]);
+              gripCandidate(q.x, q.y, q.z);
+            }
           }
         }
       }
