@@ -2,6 +2,7 @@
 
 #include "CadCommands.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
+#include <GoSurvey/Document/EntityKindOps.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -143,6 +144,36 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
       add2(&moved.toX, &moved.toY);
     }
   }
+  // The kinds whose plan move is their own operation: every point they store goes with it.
+  namespace doc = GoSurvey::Document;
+  const auto shift = doc::SimilarityTransform::Translation({dx, dy, 0.0});
+  for (doc::EntityKind kind : {doc::EntityKind::Multileader, doc::EntityKind::Spline, doc::EntityKind::Point,
+                               doc::EntityKind::BlockRef, doc::EntityKind::Mesh, doc::EntityKind::PipeRun,
+                               doc::EntityKind::PositionMarker}) {
+    const size_t count = doc::EntityCountForKind(st.drawing, kind);
+    for (size_t i = 0; i < count; ++i)
+      (void)doc::TransformEntity(st.drawing, {kind, static_cast<int>(i)}, shift);
+  }
+  for (PdfAttachment& att : st.drawing.pdfAttachments)
+    add2(&att.insertX, &att.insertY);
+  // A point cloud's placement and preview sample, in a shifted copy: the cloud itself is shared.
+  for (auto& cloud : st.drawing.cadPointClouds) {
+    if (!cloud)
+      continue;
+    auto moved = std::make_shared<CadPointCloud>(*cloud);
+    add2(&moved->placement.origin[0], &moved->placement.origin[1]);
+    for (size_t i = 0; i + 2 < moved->pointsXyz.size(); i += 3)
+      add2(&moved->pointsXyz[i], &moved->pointsXyz[i + 1]);
+    cloud = std::move(moved);
+  }
+  for (alignment::ViewFrameGroup& group : st.drawing.viewFrameGroups)
+    for (alignment::ViewFrame& frame : group.frames) {
+      add2(&frame.centre.x, &frame.centre.y);
+      for (auto& corner : frame.corner)
+        add2(&corner.x, &corner.y);
+    }
+  for (alignment::SampleLine& line : st.drawing.sampleLines)
+    add2(&line.origin.x, &line.origin.y);
 }
 
 void ApplyDocumentOriginRebase(AppCommandState& st, double newOriginX, double newOriginY,

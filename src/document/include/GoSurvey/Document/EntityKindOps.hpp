@@ -780,6 +780,15 @@ inline bool TransformPoint(CadDrawingEntityStore& store, std::size_t index,
 // X, Y and Z about the base point.
 // -----------------------------------------------------------------------------------------------
 
+/// The angle of a UCS's X axis in the plane frame (Arbitrary Axis) of its Z axis: 0 in the world UCS and
+/// for any turn about X, the turn itself for a turn about Z.
+[[nodiscard]] inline double UcsAngleInItsPlane(const ucs::Ucs& u) {
+  ucs::Ucs plane;
+  if (!ucs::FromNormal({0.0, 0.0, 0.0}, u.zAxis, &plane))
+    return 0.0;
+  return std::atan2(ray3d::Dot(u.xAxis, plane.yAxis), ray3d::Dot(u.xAxis, plane.xAxis));
+}
+
 /// What an entity-kind operation needs to know beyond the transform itself.
 struct EntityTransformContext {
   /// Model units per plotted inch for annotation text. MIRROR re-justifies single-line TEXT around its
@@ -791,6 +800,9 @@ struct EntityTransformContext {
   /// The drawn height of a TEXT in model units (annotative text at the current annotation scale),
   /// when the caller can resolve it. Empty: \c plottedHeightInches times \ref textUnitsPerPlottedInch.
   std::function<double(const CadAnnotation&)> textHeight;
+  /// The UCS the command runs in, as \ref UcsAngleInItsPlane: mirrored MTEXT and multileader labels are
+  /// judged against it (AutoCAD 2025). 0 in the world UCS.
+  double ucsAngle = 0.0;
 };
 
 namespace entityops_detail {
@@ -820,25 +832,25 @@ struct PlanarParts {
   return CadAngNormalizeMinusPiToPi(p.angle - a + kPi);
 }
 
-/// Which way AutoCAD 2025 turns mirrored text back to read normally with MIRRTEXT 0 (issue #1700,
-/// tools/autocad-transform-oracle/: TEXT, MTEXT and multileader labels at many angles across mirror
-/// lines at 0, 1, 30, 45, 60, 89, 90, 91, 120, 150 and 179 degrees). It flips the text end for end
-/// (true) when the mirror reverses the X component of its reading direction, and top for bottom
-/// otherwise; a direction with no X component before and after is judged by its Y component instead.
-/// So a horizontal mirror line turns horizontal text upside down and back, keeping its angle, and a
-/// vertical one turns it end for end.
-[[nodiscard]] inline bool MirrorFlipsTextEndForEnd(const PlanarParts& p, double a) {
+/// True when a direction reads forwards: rightwards, or straight up. Straight down reads backwards.
+[[nodiscard]] inline bool ReadsForwards(double x, double y) {
   // A component this small is zero: text angles are stored as floats, so 90 degrees reads back as
   // 1.5707964, whose cosine is -4.4e-8.
   constexpr double kZero = 1e-6;
-  const double m = p.angle - a;  // the mirrored reading direction
-  const double dx = std::cos(a), mx = std::cos(m);
-  const bool dxZero = std::fabs(dx) <= kZero, mxZero = std::fabs(mx) <= kZero;
-  if (!dxZero && !mxZero)
-    return (dx < 0.0) != (mx < 0.0);
-  if (dxZero && mxZero)  // vertical before and after: judged by Y
-    return (std::sin(a) < 0.0) != (std::sin(m) < 0.0);
-  return false;  // vertical on one side only (a 45-degree mirror of horizontal text): not reversed
+  return x > kZero || (x >= -kZero && y > 0.0);
+}
+
+/// Which way AutoCAD 2025 turns mirrored text back to read normally with MIRRTEXT 0 (issue #1700,
+/// tools/autocad-transform-oracle/ and over 1,000 mirrored TEXT, MTEXT and multileader labels, in plan,
+/// in tilted planes and in turned UCSs). It flips the text end for end (true) when the mirror turns a
+/// forwards reading direction backwards or the other way round, and top for bottom otherwise. So a
+/// horizontal mirror line turns horizontal text upside down and back, keeping its angle, and a vertical
+/// one turns it end for end. The direction is the angle in the text's own plane, for MTEXT and
+/// multileader labels less \p ucsAngle (\ref UcsAngleInItsPlane); TEXT takes no account of the UCS.
+[[nodiscard]] inline bool MirrorFlipsTextEndForEnd(const PlanarParts& p, double a, double ucsAngle = 0.0) {
+  const double d = a - ucsAngle;
+  const double m = p.angle - a - ucsAngle;  // the mirrored reading direction
+  return ReadsForwards(std::cos(d), std::sin(d)) != ReadsForwards(std::cos(m), std::sin(m));
 }
 
 /// The angle mirrored text reads at (MIRRTEXT 0): the mirrored direction, turned half a turn when the
@@ -896,7 +908,8 @@ inline void MapXyzTriplets(const SimilarityTransform& xf, Vec& xyz) {
 /// text turns with a rotation. Under a reflection it stays readable the way AutoCAD's MIRRTEXT 0
 /// keeps it (\ref MirrorFlipsTextEndForEnd): flipped end for end, the attachment swaps sides; flipped
 /// top for bottom, it swaps rows. Either way the frame lands on the mirror image of the old one.
-inline void TransformMtextFrame(CadAnnotation& a, const SimilarityTransform& xf, const PlanarParts& p) {
+inline void TransformMtextFrame(CadAnnotation& a, const SimilarityTransform& xf, const PlanarParts& p,
+                                double ucsAngle) {
   const float s = static_cast<float>(p.scale);
   if (!p.reflected) {
     CadMtextTransform(a, [&](float* x, float* y) { MapPlanPoint(xf, x, y); },
@@ -908,8 +921,8 @@ inline void TransformMtextFrame(CadAnnotation& a, const SimilarityTransform& xf,
   CadMtextSyncInsertion(a);
   MapPlanPoint(xf, &a.insX, &a.insY);
   const double a0 = static_cast<double>(a.rotationRad);
-  const bool endForEnd = MirrorFlipsTextEndForEnd(p, a0);
-  a.rotationRad = static_cast<float>(MirroredTextAngle(p, a0));
+  const bool endForEnd = MirrorFlipsTextEndForEnd(p, a0, ucsAngle);
+  a.rotationRad = static_cast<float>(endForEnd ? MirroredReadableAngle(p, a0) : CadAngNormalizeMinusPiToPi(p.angle - a0));
   a.mtextAttach = endForEnd ? MirroredMtextAttachment(a.mtextAttach) : MirroredMtextAttachmentRows(a.mtextAttach);
   CadMtextPlaceFrame(a, w, h);
 }
@@ -1293,7 +1306,7 @@ inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index,
     }
     break;
   case CadAnnotation::Kind::Mtext:
-    entityops_detail::TransformMtextFrame(a, xf, p);
+    entityops_detail::TransformMtextFrame(a, xf, p, ctx.ucsAngle);
     break;
   case CadAnnotation::Kind::DimLinear:
     entityops_detail::TransformDimLinear(a, xf);
@@ -1524,7 +1537,8 @@ inline bool TransformPipeRun(CadDrawingEntityStore& store, std::size_t index, co
 /// and the MTEXT label follows the MTEXT rules (readable under a mirror). Out of plan (issue #1700)
 /// the label turns into its own plane, as TEXT and MTEXT do (AutoCAD 2025: ROTATE3D Y 90 gives the
 /// label normal (1,0,0) and reading direction (0,0,-1)).
-inline bool TransformMultileader(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf) {
+inline bool TransformMultileader(CadDrawingEntityStore& store, std::size_t index, const SimilarityTransform& xf,
+                                 const EntityTransformContext& ctx = {}) {
   if (!SupportsEntityTransform(EntityKind::Multileader, xf) || index >= store.cadMultileaders.size())
     return false;
   CadMultileader& ml = store.cadMultileaders[index];
@@ -1535,10 +1549,10 @@ inline bool TransformMultileader(CadDrawingEntityStore& store, std::size_t index
   if (CadAnnotationTilted(ml.label) || !xf.isPlanarZ()) {
     // The plane moves; in its own coordinates the label takes the plane's planar move.
     const SimilarityTransform s2 = entityops_detail::PlaneMoveOfText(ml.label, xf);
-    entityops_detail::TransformMtextFrame(ml.label, s2, entityops_detail::DecomposePlanar(s2));
+    entityops_detail::TransformMtextFrame(ml.label, s2, entityops_detail::DecomposePlanar(s2), ctx.ucsAngle);
   } else {
     entityops_detail::MapPlanZ(xf, &ml.label.insZ);
-    entityops_detail::TransformMtextFrame(ml.label, xf, p);
+    entityops_detail::TransformMtextFrame(ml.label, xf, p, ctx.ucsAngle);
   }
   entityops_detail::ScalePlottedHeight(&ml.label.plottedHeightInches, p.scale);
   if (p.scale != 1.0) {
@@ -1883,7 +1897,7 @@ inline bool TransformEntity(CadDrawingEntityStore& store, const EntityRef& ref, 
   case EntityKind::BlockRef:       return TransformBlockRef(store, ix, xf);
   case EntityKind::Solid:          return TransformSolid(store, ix, xf);
   case EntityKind::PositionMarker: return TransformPositionMarker(store, ix, xf);
-  case EntityKind::Multileader:    return TransformMultileader(store, ix, xf);
+  case EntityKind::Multileader:    return TransformMultileader(store, ix, xf, ctx);
   case EntityKind::Spline:         return TransformSpline(store, ix, xf);
   case EntityKind::Point:          return TransformPoint(store, ix, xf);
   case EntityKind::PipeRun:        return TransformPipeRun(store, ix, xf);

@@ -46,17 +46,21 @@ QString QtFontFamilyForCadFont(const std::string& fontName) {
   return input;
 }
 
-void PopulateQtText(QTextDocument& document, float pixels, const std::string& wire,
-                    const std::string& family, const QColor& color, bool inheritColor) {
-  document.clear();
-  document.setDocumentMargin(0);
+QFont QtCapHeightFont(const std::string& family, float pixels) {
   QFont font(family.empty() ? QStringLiteral("Segoe UI") : QtFontFamilyForCadFont(family));
   const int targetCapHeight = std::clamp(qRound(std::isfinite(pixels) ? pixels : 12), 1, 4096);
   font.setPixelSize(targetCapHeight);
   const qreal capHeight = QFontMetricsF(font).capHeight();
   if (capHeight > 0.0)
     font.setPixelSize(std::clamp(qRound(targetCapHeight * targetCapHeight / capHeight), 1, 4096));
-  document.setDefaultFont(font);
+  return font;
+}
+
+void PopulateQtText(QTextDocument& document, float pixels, const std::string& wire,
+                    const std::string& family, const QColor& color, bool inheritColor) {
+  document.clear();
+  document.setDocumentMargin(0);
+  document.setDefaultFont(QtCapHeightFont(family, pixels));
   // Issue #1685: MTEXT wraps only between words, as AutoCAD does; a word wider than the frame stays whole.
   QTextOption option = document.defaultTextOption();
   option.setWrapMode(QTextOption::WordWrap);

@@ -2,10 +2,16 @@
 #include <string>
 class QPainter;
 struct AppCommandState;
+struct Viewport;
+struct Camera;
 /// Laid-out height (pixels) of MTEXT \p wire at \p pixels text height wrapped at \p wrapWidthPx, using the
 /// renderer's own layout (SHX strokes or a Qt text document). Installed as AppCommandState::measureMtextHeight.
 float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::string& family, float wrapWidthPx);
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, float width, float height);
+/// The model's text, dimensions, multileaders and tables as \p viewport shows them on its sheet, into a
+/// \p width x \p height area, through \p camera. Near-white ink is drawn dark, as the sheet's linework is.
+void DrawQtViewportAnnotations(QPainter& painter, const AppCommandState& state, const Viewport& viewport,
+                               const Camera& camera, float width, float height);
 /// Ghost annotation previews for MOVE/COPY/SCALE/ROTATE/MIRROR transform steps.
 void DrawQtTransformAnnotationPreviews(QPainter& painter, const AppCommandState& state, float cursorLocalX,
                                        float cursorLocalY, float width, float height);
