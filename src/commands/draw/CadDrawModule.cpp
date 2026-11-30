@@ -739,9 +739,15 @@ StepDescriptor RectSession::currentStep(const AppCommandState& st) const {
   if (phase == RectPhase::WaitSecondCorner) {
     dyn.haveBase = true;
     dyn.basePoint = ray3d::Vec3{x1, y1, CadWorkPlaneElevation(st)};
+    // The boxes promise the rectangle's own sides, so they open on Length / Width only where the typed
+    // frame's axes are the ones CadRectCorners draws along.
+    dyn.initialDimensions =
+        CadUcsIsWorld(st) || (CadWorkPlaneIsWorldXy(st) && ActivePaperGeometryTarget(st) == nullptr);
   }
   const char* prompt = (phase == RectPhase::WaitFirstCorner)
                            ? "RECT: First corner — click or X,Y | ESC cancel"
+                       : dyn.initialDimensions
+                           ? "RECT: Opposite corner — click, or type Length, Tab, Width, Enter | X,Y | @dx,dy | ESC cancel"
                            : "RECT: Opposite corner — click or X,Y / @dx,dy | ESC cancel";
   return StepDescriptor::Point(prompt, dyn, BlankEnterPolicy::Custom);
 }
@@ -1775,7 +1781,7 @@ void RegisterDrawCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartPolyline3dCommand(st, log);
            }});
-  reg.Add({"rect", "rectang, rectangle", "Draw a rectangle (two opposite corners)", CadCommandKind::Rect, true, true,
+  reg.Add({"rect", "rectang, rectangle", "Draw a rectangle (two opposite corners, or a corner with a length and width)", CadCommandKind::Rect, true, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartRectCommand(st, log);
            }});

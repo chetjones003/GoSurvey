@@ -1,4 +1,4 @@
-/// RECT (REQ-053): two opposite corners create an axis-aligned rectangle.
+/// RECT (REQ-053): two opposite corners create a rectangle square to the active UCS.
 void StartRectCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Store the rectangle spanned by the two corners as a 4-vertex closed polyline, ending the command.
 /// Degenerate corners (zero width or height) are rejected and the command restarts at the first corner.

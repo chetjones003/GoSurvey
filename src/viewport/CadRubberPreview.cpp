@@ -367,12 +367,19 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     }
   }
 
-  // RECT (REQ-053): after the first corner, rubber-band the axis-aligned rectangle to the cursor. ORTHO is
+  // RECT (REQ-053): after the first corner, rubber-band the rectangle the commit would build. ORTHO is
   // deliberately NOT applied — it would collapse the rectangle to a line, and the shape is already
-  // axis-aligned, which is what ORTHO is for.
+  // square to the axes, which is what ORTHO is for.
   if (const auto* rs = cmd.sessionAs<stepengine::RectSession>();
-      rs && rs->phase == stepengine::RectPhase::WaitSecondCorner)
-    AppendWorldRectRubberViewRel(rubberLines, rs->x1, rs->y1, curXf, curYf, 0., 0., zc);
+      rs && rs->phase == stepengine::RectPhase::WaitSecondCorner) {
+    float xs[4], ys[4];
+    double length = 0.0, width = 0.0;
+    (void)stepengine::CadRectCorners(cmd, rs->x1, rs->y1, curXf, curYf, xs, ys, &length, &width);
+    for (int i = 0; i < 4; ++i) {
+      const int j = (i + 1) % 4;
+      PushRubberSegViewRel(rubberLines, xs[i], ys[i], xs[j], ys[j], 0., 0., zc, zc);
+    }
+  }
 
   if (const auto* as = cmd.sessionAs<stepengine::ArcSession>()) {
     using AP = stepengine::ArcPhase;

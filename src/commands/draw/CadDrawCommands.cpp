@@ -486,21 +486,57 @@ void StartRectCommand(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back("RECT — pick the first corner (or type X,Y):");
 }
 
+namespace stepengine {
+
+bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, float y2, float outX[4], float outY[4],
+                    double* length, double* width) {
+  // Square to the UCS only where one turned about Z is in force; the storage-axis path stays exact.
+  const bool turned = !CadUcsIsWorld(st) && CadWorkPlaneIsWorldXy(st) && !ActivePaperGeometryTarget(st);
+  if (!turned) {
+    const float mnX = std::min(x1, x2);
+    const float mxX = std::max(x1, x2);
+    const float mnY = std::min(y1, y2);
+    const float mxY = std::max(y1, y2);
+    const float xs[4] = {mnX, mxX, mxX, mnX};
+    const float ys[4] = {mnY, mnY, mxY, mxY};
+    std::copy(xs, xs + 4, outX);
+    std::copy(ys, ys + 4, outY);
+    *length = static_cast<double>(mxX - mnX);
+    *width = static_cast<double>(mxY - mnY);
+  } else {
+    const ucs::Ucs& u = st.activeUcs;
+    const ray3d::Vec3 d =
+        ucs::WorldVectorToUcs(u, {static_cast<double>(x2) - x1, static_cast<double>(y2) - y1, 0.0});
+    const double u0 = std::min(0.0, d.x), u1 = std::max(0.0, d.x);
+    const double v0 = std::min(0.0, d.y), v1 = std::max(0.0, d.y);
+    const double us[4] = {u0, u1, u1, u0};
+    const double vs[4] = {v0, v0, v1, v1};
+    for (int i = 0; i < 4; ++i) {
+      outX[i] = static_cast<float>(x1 + u.xAxis.x * us[i] + u.yAxis.x * vs[i]);
+      outY[i] = static_cast<float>(y1 + u.xAxis.y * us[i] + u.yAxis.y * vs[i]);
+    }
+    *length = u1 - u0;
+    *width = v1 - v0;
+  }
+  // Under a turned UCS a zero side comes back as float noise, not 0, so the floor scales with the point.
+  const double noise = turned ? 1.e-7 * std::max({1.0, std::abs(double(x1)), std::abs(double(y1)), std::abs(double(x2)),
+                                                  std::abs(double(y2))})
+                              : 1.e-9;
+  return !(*length < noise) && !(*width < noise);
+}
+
+}  // namespace stepengine
+
 void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2,
                      std::vector<std::string>& log) {
-  const float mnX = std::min(x1, x2);
-  const float mxX = std::max(x1, x2);
-  const float mnY = std::min(y1, y2);
-  const float mxY = std::max(y1, y2);
-  if (mxX - mnX < 1.e-9f || mxY - mnY < 1.e-9f) {
+  float xs[4], ys[4];
+  double length = 0.0, width = 0.0;
+  if (!stepengine::CadRectCorners(st, x1, y1, x2, y2, xs, ys, &length, &width)) {
     log.push_back("RECT — corners give a zero-width or zero-height rectangle; pick again.");
     if (auto* rs = st.sessionAs<stepengine::RectSession>())
       rs->phase = stepengine::RectPhase::WaitFirstCorner;
     return;
   }
-
-  const float xs[4] = {mnX, mxX, mxX, mnX};
-  const float ys[4] = {mnY, mnY, mxY, mxY};
 
   PushUndoSnapshot(st, "Rectangle");
   if (PaperLayout* L = ActivePaperGeometryTarget(st)) {
@@ -529,8 +565,7 @@ void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2
   }
 
   char msg[128];
-  std::snprintf(msg, sizeof(msg), "RECT — %.6g x %.6g rectangle created.",
-                static_cast<double>(mxX - mnX), static_cast<double>(mxY - mnY));
+  std::snprintf(msg, sizeof(msg), "RECT — %.6g x %.6g rectangle created.", length, width);
   log.push_back(msg);
 
   stepengine::EndSession(st);
