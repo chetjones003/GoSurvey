@@ -305,10 +305,21 @@ private:
   /// line and centred on the shared anchor. \p toCanvas maps page points; \p pixelsPerPoint sizes the text.
   void PaintDimension(QPainter& painter, const pdfview::Annot& a, const std::function<QPointF(float, float)>& toCanvas,
                       double pixelsPerPoint) const;
+  /// What to do next with \p tool once \p picks points are placed, for the bottom bar.
+  QString ToolPrompt(int tool, std::size_t picks) const;
+  /// Whether the active dimension tool can label a dimension on this page; offers Set scale when it cannot.
+  bool DimensionScaleReady();
+  /// How many picks the active tool needs before Enter finishes it; SIZE_MAX for a tool Enter does not finish.
+  std::size_t EnterFinishPoints() const;
 
   // REQ-430: scale display, calibration, scale checks and snapping (src/qt/PdfScaleUi.cpp).
   friend class PdfScaleDialogs;
   static constexpr int kToolSelect = -2, kToolBrowse = -1;
+  static constexpr int kPdfToolCallout = static_cast<int>(pdfview::Annot::Kind::Leader);
+  static constexpr int kPdfToolRevisionCloud = static_cast<int>(pdfview::Annot::Kind::RevCloud);
+  static constexpr int kDimensionTools[] = {
+      static_cast<int>(pdfview::Annot::Kind::Length), static_cast<int>(pdfview::Annot::Kind::PolyLength),
+      static_cast<int>(pdfview::Annot::Kind::Area), static_cast<int>(pdfview::Annot::Kind::Angle)};
   static constexpr int kToolCalibrate = 20; ///< m_Tool values beyond the annotation kinds
   static constexpr int kToolCheck = 21;
   struct SnapPage {
