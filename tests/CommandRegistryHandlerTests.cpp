@@ -162,6 +162,88 @@ TEST_CASE("Block commands reject invalid numeric fields before changing the draw
   }
 }
 
+TEST_CASE("BLOCKREDEF rejects circular references before recording an edit", "[issue1655][block][undo]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    log.clear();
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+
+  submit("MKLINE 1,2, 3,4");
+  submit("SELLINE");
+  submit("BLOCK Host, 1, 2, RETAIN");
+  submit("MAKEBLOCK Middle");
+  submit("MAKEBLOCK Child");
+  REQUIRE(st.drawing.blockDefs.size() == 3);
+
+  bool expectCycle = true;
+  SECTION("Direct reference with case-insensitive lookup") {
+    submit("INSERT Host, 10, 20");
+  }
+  SECTION("Indirect reference through two definitions") {
+    submit("BLOCKNEST Child, Middle");
+    submit("BLOCKNEST Middle, Host");
+    submit("INSERT Child, 10, 20");
+  }
+  SECTION("Acyclic reference is accepted") {
+    expectCycle = false;
+    submit("INSERT Child, 10, 20");
+  }
+  REQUIRE(st.drawing.cadBlockRefs.size() == 1);
+
+  submit("MKLINE 8,9, 10,11");
+  submit("UNDO");
+  st.selection.clear();
+  submit("SELBLOCK");
+  const auto before = st.drawing.blockDefs;
+  const auto undoDepth = st.documents.front().undoStack.size();
+  const auto redoDepth = st.documents.front().redoStack.size();
+  REQUIRE(undoDepth > 0);
+  REQUIRE(redoDepth > 0);
+
+  submit("BLOCKREDEF host, 4, 5");
+  const auto& after = st.drawing.blockDefs;
+  REQUIRE(after.size() == before.size());
+  if (expectCycle) {
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().find("circular reference") != std::string::npos);
+    for (size_t i = 0; i < before.size(); ++i) {
+      CHECK(after[i].name == before[i].name);
+      CHECK(after[i].baseX == before[i].baseX);
+      CHECK(after[i].baseY == before[i].baseY);
+      CHECK(after[i].baseZ == before[i].baseZ);
+      CHECK(after[i].content.userLinesFlat == before[i].content.userLinesFlat);
+      REQUIRE(after[i].content.nested.size() == before[i].content.nested.size());
+      for (size_t j = 0; j < before[i].content.nested.size(); ++j)
+        CHECK(after[i].content.nested[j].defName == before[i].content.nested[j].defName);
+    }
+    CHECK(st.documents.front().undoStack.size() == undoDepth);
+    CHECK(st.documents.front().redoStack.size() == redoDepth);
+  } else {
+    REQUIRE(after.front().content.nested.size() == 1);
+    CHECK(after.front().content.nested.front().defName == "Child");
+    CHECK(st.documents.front().undoStack.size() == undoDepth + 1);
+    CHECK(st.documents.front().redoStack.empty());
+  }
+}
+
+TEST_CASE("Block cycle detection follows shared dependencies without exhausting the walk budget", "[issue1655][block]") {
+  std::vector<CadBlockDefinition> defs(19);
+  for (size_t i = 0; i < defs.size(); ++i)
+    defs[i].name = "Block" + std::to_string(i);
+
+  defs[0].content.nested.push_back({defs.back().name});
+  for (size_t i = 0; i < defs.size() - 2; ++i) {
+    defs[i].content.nested.push_back({defs[i + 1].name});
+    defs[i].content.nested.push_back({defs[i + 1].name});
+  }
+  CHECK(CadBlockWouldCycle(defs, defs.back().name, defs.front().name));
+  CHECK_FALSE(CadBlockWouldCycle(defs, "Unrelated", defs.front().name));
+}
+
 TEST_CASE("Block authoring commands each undo and redo one edit", "[issue1659][block][undo]") {
   AppCommandState st;
   st.documents.resize(1);
