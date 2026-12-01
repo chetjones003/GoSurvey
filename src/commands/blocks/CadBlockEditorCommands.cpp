@@ -419,7 +419,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     st.blockEditCloseAsked = false;
     const int di = CadBlockFindDef(st.drawing.blockDefs, st.blockEditorName);
     if (discard) {
-      if (di >= 0)
+      if (di >= 0 && CadBlockEqCi(st.blockEditorSnapshot.name, st.blockEditorName))
         st.drawing.blockDefs[static_cast<size_t>(di)] = st.blockEditorSnapshot;
       log.push_back("BCLOSE — discarded edits to \"" + st.blockEditorName + "\".");
     } else {
@@ -446,6 +446,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     ClearCadSelection(st);
     st.blockEditorName.clear();
+    st.blockEditorSnapshot = CadBlockDefinition{};
     st.blockEditorDirty = false;
     st.blockAuthoringPaletteOpen = false;
     BumpCadGpuCache(st);
@@ -454,7 +455,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "bsaveas") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (st.blockEditorName.empty() || f.empty()) {
+    if (st.blockEditorName.empty() || f.empty() || f[0].empty()) {
       log.push_back("BSAVEAS — usage: BSAVEAS <newname> (while BEDIT is open).");
       return true;
     }
@@ -469,14 +470,18 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     PushUndoSnapshot(st, "Bsaveas");
     CadBlockDefinition copy = st.drawing.blockDefs[static_cast<size_t>(di)];
-    if (st.blockEditActive)
+    if (st.blockEditActive)  // ADR-043: fold the model arrays into the saved copy
       HarvestDrawingPrimitivesIntoContent(st, &copy.content);
     copy.name = f[0];
     copy.id = 0;
+    if (CadBlockEqCi(st.blockEditorSnapshot.name, st.blockEditorName))
+      st.drawing.blockDefs[static_cast<size_t>(di)] = st.blockEditorSnapshot;
     st.drawing.blockDefs.push_back(std::move(copy));
     st.blockEditorName = f[0];
     st.blockEditorSnapshot = st.drawing.blockDefs.back();
     st.blockEditorDirty = false;
+    st.blockEditCloseAsked = false;
+    BumpCadGpuCache(st);
     st.blockEditCleanRevision = st.cadGpuRevision;
     log.push_back("BSAVEAS — copied to \"" + f[0] + "\".");
     return true;

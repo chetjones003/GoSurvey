@@ -347,3 +347,190 @@ TEST_CASE("Block authoring commands each undo and redo one edit", "[issue1659][b
     });
   }
 }
+
+TEST_CASE("BSAVEAS updates the discard snapshot and preserves distinct definitions",
+          "[issue1657][block][bedit][bsaveas]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+  const auto countNamed = [&](const char* name) {
+    int count = 0;
+    for (const auto& def : st.drawing.blockDefs) {
+      if (CadBlockEqCi(def.name, name))
+        ++count;
+    }
+    return count;
+  };
+  const auto findDef = [&](const char* name) -> const CadBlockDefinition& {
+    const int idx = CadBlockFindDef(st.drawing.blockDefs, name);
+    REQUIRE(idx >= 0);
+    return st.drawing.blockDefs[static_cast<size_t>(idx)];
+  };
+
+  CadBlockDefinition defA;
+  defA.name = "A";
+  defA.id = 42;
+  defA.content.pushLine({0, 0, 0, 1, 0, 0});
+  st.drawing.blockDefs.push_back(std::move(defA));
+
+  SECTION("BEDIT A, BSAVEAS B, BCLOSE DISCARD keeps A and B distinct and named") {
+    submit("BEDIT A");
+    REQUIRE(st.blockEditActive);
+    REQUIRE(st.blockEditorName == "A");
+    const size_t defsAfterBedit = st.drawing.blockDefs.size();
+
+    submit("BSAVEAS B");
+    REQUIRE(st.blockEditorName == "B");
+    CHECK(st.blockEditorSnapshot.name == "B");
+
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(st.blockEditorName.empty());
+    CHECK(st.blockEditorSnapshot.name.empty());
+    REQUIRE(st.drawing.blockDefs.size() == defsAfterBedit + 1);
+    CHECK(countNamed("A") == 1);
+    CHECK(countNamed("B") == 1);
+    CHECK(findDef("A").name == "A");
+    CHECK(findDef("B").name == "B");
+    CHECK(findDef("A").content.lineCount() == 1);
+    CHECK(findDef("B").content.lineCount() == 1);
+  }
+
+  SECTION("BSAVEAS saves pre-save edits to B, leaves A at its last saved state, and discards later edits to B") {
+    submit("BEDIT A");
+    REQUIRE(st.blockEditActive);
+    const size_t defsAfterBedit = st.drawing.blockDefs.size();
+
+    // Unsaved geometry + metadata edits before BSAVEAS must land in B, not leak into A.
+    submit("BEDITADD LINE, 0, 1, 2, 1");
+    submit("BPARAM Width, linear, 10");
+    submit("ATTDEF TAG1, Prompt1, Default1");
+    submit("BSAVEAS B");
+    REQUIRE(st.blockEditorName == "B");
+    CHECK_FALSE(st.blockEditorDirty);
+
+    // Further edits to B must be dropped by BCLOSE DISCARD.
+    submit("BEDITADD LINE, 0, 2, 2, 2");
+    submit("BPARAM Height, linear, 20");
+    submit("ATTDEF TAG2, Prompt2, Default2");
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+
+    REQUIRE(st.drawing.blockDefs.size() == defsAfterBedit + 1);
+    CHECK(countNamed("A") == 1);
+    CHECK(countNamed("B") == 1);
+
+    const auto& a = findDef("A");
+    CHECK(a.name == "A");
+    CHECK(a.id == 42);
+    CHECK(a.content.lineCount() == 1);
+    CHECK(a.parameters.empty());
+    CHECK(a.attrDefs.empty());
+
+    const auto& b = findDef("B");
+    CHECK(b.name == "B");
+    CHECK(b.id == 0);
+    CHECK(b.content.lineCount() == 2);
+    REQUIRE(b.parameters.size() == 1);
+    CHECK(b.parameters.front().name == "Width");
+    REQUIRE(b.attrDefs.size() == 1);
+    CHECK(b.attrDefs.front().tag == "TAG1");
+  }
+
+  SECTION("BSAVE before BSAVEAS preserves A's saved baseline and chained BSAVEAS keeps each baseline") {
+    submit("BEDIT A");
+    const size_t defsAfterBedit = st.drawing.blockDefs.size();
+    submit("BEDITADD LINE, 0, 1, 1, 1");
+    submit("BSAVE");
+
+    submit("BEDITADD LINE, 0, 2, 1, 2");
+    submit("BSAVEAS B");
+
+    submit("BEDITADD LINE, 0, 3, 1, 3");
+    submit("BSAVEAS C");
+
+    submit("BEDITADD LINE, 0, 4, 1, 4");
+    submit("BCLOSE DISCARD");
+
+    REQUIRE(st.drawing.blockDefs.size() == defsAfterBedit + 2);
+    CHECK(countNamed("A") == 1);
+    CHECK(countNamed("B") == 1);
+    CHECK(countNamed("C") == 1);
+    CHECK(findDef("A").content.lineCount() == 2);
+    CHECK(findDef("B").content.lineCount() == 3);
+    CHECK(findDef("C").content.lineCount() == 4);
+  }
+
+  SECTION("BSAVEAS marks B clean for BCLOSE and rejected BSAVEAS leaves state intact") {
+    submit("BEDIT A");
+    const size_t defsAfterBedit = st.drawing.blockDefs.size();
+    submit("BEDITADD LINE, 0, 1, 1, 1");
+
+    // Rejected calls must not change blockEditorName, blockEditorSnapshot, or blockDefs.
+    submit("BSAVEAS a");
+    CHECK(st.blockEditorName == "A");
+    CHECK(st.blockEditorSnapshot.name == "A");
+    CHECK(st.drawing.blockDefs.size() == defsAfterBedit);
+    submit("BSAVEAS , ,");
+    CHECK(st.blockEditorName == "A");
+    CHECK(st.blockEditorSnapshot.name == "A");
+    CHECK(st.drawing.blockDefs.size() == defsAfterBedit);
+
+    // After BSAVEAS B, B is clean so plain BCLOSE closes without prompting.
+    submit("BSAVEAS B");
+    CHECK(st.blockEditorName == "B");
+    submit("BCLOSE");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(findDef("A").content.lineCount() == 1);
+    CHECK(findDef("B").content.lineCount() == 2);
+
+    // Editing B after BSAVEAS C makes C dirty again until saved.
+    submit("BEDIT B");
+    submit("BSAVEAS C");
+    submit("BEDITADD LINE, 0, 5, 1, 5");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE SAVE");
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(findDef("B").content.lineCount() == 2);
+    CHECK(findDef("C").content.lineCount() == 3);
+  }
+
+  SECTION("BSAVEAS preserves surviving entity visibility and discard keeps both A and B consistent") {
+    st.drawing.blockDefs.clear();
+    CadBlockDefinition visDef;
+    visDef.name = "VIS_A";
+    visDef.visibilityStates = {"Open", "Closed"};
+    visDef.content.pushLine({0, 0, 0, 1, 0, 0});
+    visDef.content.pushLine({0, 1, 0, 1, 1, 0});
+    visDef.content.lineVis = {"Open", "Closed"};
+    st.drawing.blockDefs.push_back(std::move(visDef));
+
+    submit("BEDIT VIS_A");
+    const size_t defsAfterBedit = st.drawing.blockDefs.size();
+    st.selection = {{SelectedEntity::Type::LineSeg, 0}};
+    submit("ERASE");
+    REQUIRE(st.drawing.lineCount() == 1);
+
+    submit("BSAVEAS VIS_B");
+    submit("BEDITADD LINE, 0, 2, 1, 2");
+    submit("BCLOSE DISCARD");
+
+    REQUIRE(st.drawing.blockDefs.size() == defsAfterBedit + 1);
+    CHECK(countNamed("VIS_A") == 1);
+    CHECK(countNamed("VIS_B") == 1);
+    const auto& a = findDef("VIS_A");
+    CHECK(a.content.lineCount() == 2);
+    CHECK(a.content.lineVis == std::vector<std::string>{"Open", "Closed"});
+
+    const auto& b = findDef("VIS_B");
+    CHECK(b.content.lineCount() == 1);
+    CHECK(b.content.lineVis == std::vector<std::string>{"Closed"});
+  }
+}

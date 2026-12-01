@@ -486,6 +486,7 @@ void ClearCadGeometry(AppCommandState& st) {
   st.pipeRunWorldSolidOwnerIndex.clear();
   st.pipeRunWorldSolidsSig = 0;
   st.blockEditorName.clear();
+  st.blockEditorSnapshot = CadBlockDefinition{};
   st.importedDxfAttrDefs.clear();
   ClearPendingOneShotObjectSnap(st);
   ClearCadSelection(st);
