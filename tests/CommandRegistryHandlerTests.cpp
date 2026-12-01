@@ -15,6 +15,7 @@
 // Linked into GoSurveySnapTests: needs gosurvey_domain for ProcessCommandLineSubmit / CadCommands.cpp.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 #include <cstdio>
@@ -159,6 +160,80 @@ TEST_CASE("Block commands reject invalid numeric fields before changing the draw
     CHECK(st.drawing.cadBlockRefs.size() == 1);
     CHECK(st.documents.front().undoStack.size() == undoDepth);
     CHECK(st.documents.front().redoStack.size() == redoDepth);
+  }
+}
+
+TEST_CASE("BLOCK treats a blank mode as CONVERT and rejects an unknown one", "[commands][issue1663][block][undo]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    log.clear();
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+  const auto checkUnchanged = [&](const auto& lines, size_t undoDepth, size_t redoDepth) {
+    CHECK(st.drawing.userLinesFlat == lines);
+    CHECK(st.drawing.blockDefs.empty());
+    CHECK(st.drawing.cadBlockRefs.empty());
+    CHECK(st.drawing.cadBlockRefAttrs.empty());
+    REQUIRE(st.selection.size() == 1);
+    CHECK(st.selection.front().type == SelectedEntity::Type::LineSeg);
+    CHECK(st.documents.front().undoStack.size() == undoDepth);
+    CHECK(st.documents.front().redoStack.size() == redoDepth);
+  };
+
+  // An extra line that is undone leaves a redo entry, so a stray undo snapshot would also show there.
+  submit("MKLINE 1,2, 3,4");
+  submit("MKLINE 0,0, 1,1");
+  submit("UNDO");
+  REQUIRE(st.drawing.lineCount() == 1);
+  submit("SELLINE");
+  REQUIRE(st.selection.size() == 1);
+  const auto lines = st.drawing.userLinesFlat;
+  const auto undoDepth = st.documents.front().undoStack.size();
+  const auto redoDepth = st.documents.front().redoStack.size();
+  REQUIRE(undoDepth > 0);
+  REQUIRE(redoDepth > 0);
+
+  SECTION("Omitted, blank and explicit CONVERT all replace the source with one reference") {
+    const std::string command = GENERATE(as<std::string>{}, "BLOCK A,0,0", "BLOCK A,0,0,", "BLOCK A,0,0,   ", "BLOCK A,0,0,,0",
+                                         "BLOCK A,0,0,  ,5", "-BLOCK A,0,0,,0", "BLOCK A,0,0,Convert");
+    CAPTURE(command);
+    submit(command);
+    REQUIRE(st.drawing.blockDefs.size() == 1);
+    CHECK(st.drawing.blockDefs.front().content.lineCount() == 1);
+    CHECK(st.drawing.lineCount() == 0);
+    CHECK(st.drawing.cadBlockRefs.size() == 1);
+    CHECK(st.documents.front().undoStack.size() == undoDepth + 1);
+    submit("UNDO");
+    CHECK(st.drawing.userLinesFlat == lines);
+    CHECK(st.drawing.blockDefs.empty());
+    CHECK(st.drawing.cadBlockRefs.empty());
+  }
+
+  SECTION("RETAIN keeps the source and inserts nothing") {
+    submit("BLOCK A,0,0,retain");
+    CHECK(st.drawing.blockDefs.size() == 1);
+    CHECK(st.drawing.userLinesFlat == lines);
+    CHECK(st.drawing.cadBlockRefs.empty());
+  }
+
+  SECTION("DELETE erases the source and inserts nothing") {
+    submit("BLOCK A,0,0,Delete,0");
+    CHECK(st.drawing.blockDefs.size() == 1);
+    CHECK(st.drawing.lineCount() == 0);
+    CHECK(st.drawing.cadBlockRefs.empty());
+  }
+
+  SECTION("An unrecognized mode changes neither the drawing nor undo history") {
+    const std::string command = GENERATE(as<std::string>{}, "BLOCK A,0,0,bogus", "BLOCK A,0,0,bogus,0", "-BLOCK A,0,0,bogus",
+                                         "BLOCK A,0,0,conv", "BLOCK A,0,0,converts", "BLOCK A,0,0,0");
+    CAPTURE(command);
+    submit(command);
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().find("unknown mode") != std::string::npos);
+    checkUnchanged(lines, undoDepth, redoDepth);
   }
 }
 
