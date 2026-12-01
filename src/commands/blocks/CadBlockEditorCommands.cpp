@@ -469,10 +469,15 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     PushUndoSnapshot(st, "Bsaveas");
     CadBlockDefinition copy = st.drawing.blockDefs[static_cast<size_t>(di)];
+    if (st.blockEditActive)
+      HarvestDrawingPrimitivesIntoContent(st, &copy.content);
     copy.name = f[0];
     copy.id = 0;
     st.drawing.blockDefs.push_back(std::move(copy));
     st.blockEditorName = f[0];
+    st.blockEditorSnapshot = st.drawing.blockDefs.back();
+    st.blockEditorDirty = false;
+    st.blockEditCleanRevision = st.cadGpuRevision;
     log.push_back("BSAVEAS — copied to \"" + f[0] + "\".");
     return true;
   }
