@@ -393,4 +393,20 @@ TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dim
           std::hypot(seg.x1, seg.y1) == Catch::Approx(5.f);
     }));
   }
+  SECTION("Angular fit includes the inward corners of the arrowheads") {
+    a.kind = CadAnnotation::Kind::DimAngular;
+    a.dimSignedOffset = 10.f;
+    a.dimExt1X = 10.f;
+    a.dimExt2X = 8.660254;
+    a.dimExt2Y = 5.f;
+    a.dimArrowSizeModel = 2.6;
+    REQUIRE(CadDimBuildWorldStrokes(a, p, &s));
+    REQUIRE(s.arrows.size() == 2);
+    CHECK((s.arrows[0].y1 + s.arrows[0].y2) * .5f == Catch::Approx(-2.6f));
+
+    a.dimArrowSizeModel = 2.5;
+    REQUIRE(CadDimBuildWorldStrokes(a, p, &s));
+    REQUIRE(s.arrows.size() == 2);
+    CHECK((s.arrows[0].y1 + s.arrows[0].y2) * .5f == Catch::Approx(2.5f));
+  }
 }

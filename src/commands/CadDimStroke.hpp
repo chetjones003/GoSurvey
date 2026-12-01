@@ -132,17 +132,22 @@ inline void CadDimPushSeg(CadDimWorldStrokes* out, float x0, float y0, float x1,
   out->segs.push_back(s);
 }
 
+inline float CadDimArrowHalfWidth(DimArrowType type, float length) {
+  // AutoCAD's built-in closed arrowheads are one third as wide as they are long.
+  if (type == DimArrowType::ClosedFilled || type == DimArrowType::ClosedBlank)
+    return length / 6.f;
+  return length * 0.48f;
+}
+
 inline void CadDimPushArrow(CadDimWorldStrokes* out, DimArrowType type, float tipx, float tipy, float dirx, float diry,
-                            float alen, float hw) {
+                            float alen) {
   if (!out)
     return;
   const float len = std::hypot(dirx, diry);
   if (len < 1.e-8f)
     return;
   const float ux = dirx / len, uy = diry / len;
-  // AutoCAD's built-in closed arrowheads are one third as wide as they are long.
-  if (type == DimArrowType::ClosedFilled || type == DimArrowType::ClosedBlank)
-    hw = alen / 6.f;
+  const float hw = CadDimArrowHalfWidth(type, alen);
   const float ox = -uy * hw, oy = ux * hw;
   const float bx = tipx + ux * alen, by = tipy + uy * alen;
   if (type == DimArrowType::None)
@@ -259,11 +264,10 @@ inline bool CadDimBuildLinearStrokes(const CadAnnotation& a, const CadDimStrokeP
       else if (second) CadDimPushSeg(out, mx, my, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
     }
     const float dir = outside ? -1.f : 1.f;
-    const float hw = arrowLength * 0.48f;
     if (first && arrowLength > 0.f)
-      CadDimPushArrow(out, p.arrowType, sx1, sy1, ux * dir, uy * dir, arrowLength, hw);
+      CadDimPushArrow(out, p.arrowType, sx1, sy1, ux * dir, uy * dir, arrowLength);
     if (second && arrowLength > 0.f)
-      CadDimPushArrow(out, secondArrow, sx2, sy2, -ux * dir, -uy * dir, arrowLength, hw);
+      CadDimPushArrow(out, secondArrow, sx2, sy2, -ux * dir, -uy * dir, arrowLength);
   }
   return true;
 }
@@ -316,7 +320,13 @@ inline bool CadDimBuildAngularStrokes(const CadAnnotation& a, const CadDimStroke
   const float arrowLength = (std::max)(0.f, arrowWorld);
   const float firstLength = first && CadDimDirectionalArrow(p.arrowType) ? arrowLength : 0.f;
   const float secondLength = second && CadDimDirectionalArrow(secondArrow) ? arrowLength : 0.f;
-  const bool outside = firstLength + secondLength > arcLen;
+  // The arrowheads follow the endpoint tangents. Their projections onto the chord
+  // must fit without crossing, including the inward corner of each arrowhead.
+  const float halfSweep = 0.5f * std::fabs(sweep);
+  const float sinHalf = std::sin(halfSweep);
+  const float widths = CadDimArrowHalfWidth(p.arrowType, firstLength) + CadDimArrowHalfWidth(secondArrow, secondLength);
+  const float combinedReach = (firstLength + secondLength) * std::cos(halfSweep) + widths * sinHalf;
+  const bool outside = firstLength + secondLength > arcLen || combinedReach > 2.f * R * sinHalf;
   const float dir = sweep < 0.f ? -1.f : 1.f;
   const float t1x = -std::sin(a1) * dir, t1y = std::cos(a1) * dir;
   const float t2x = std::sin(a2) * dir, t2y = -std::cos(a2) * dir;
@@ -329,11 +339,10 @@ inline bool CadDimBuildAngularStrokes(const CadAnnotation& a, const CadDimStroke
       CadDimPushSeg(out, x2 - t2x * secondLength, y2 - t2y * secondLength, x2, y2, CadDimWorldSeg::Kind::DimLine);
   }
   const float arrowDir = outside ? -1.f : 1.f;
-  const float hw = arrowLength * 0.48f;
   if (first && arrowLength > 0.f)
-    CadDimPushArrow(out, p.arrowType, x1, y1, t1x * arrowDir, t1y * arrowDir, arrowLength, hw);
+    CadDimPushArrow(out, p.arrowType, x1, y1, t1x * arrowDir, t1y * arrowDir, arrowLength);
   if (second && arrowLength > 0.f)
-    CadDimPushArrow(out, secondArrow, x2, y2, t2x * arrowDir, t2y * arrowDir, arrowLength, hw);
+    CadDimPushArrow(out, secondArrow, x2, y2, t2x * arrowDir, t2y * arrowDir, arrowLength);
   return true;
 }
 
