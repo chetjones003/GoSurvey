@@ -589,9 +589,14 @@ TEST_CASE("BLOCKRENAME updates model, paper, nested, stashed, and active BEDIT r
 
   if (!st.drawing.surveyPointStyles.empty())
     st.drawing.surveyPointStyles[0].markerBlockName = "CHILD";
+  st.drawing.activeMultileaderStyle.props["blockName"] = "CHILD";
+  st.mleaderStyleDraft = st.drawing.activeMultileaderStyle;
   st.blockRecent = {"CHILD", "HOST"};
   st.blockFavorites = {"CHILD"};
+  st.pipeFittingThumbStale = {"CHILD"};
   std::snprintf(st.insertBlockName, sizeof(st.insertBlockName), "%s", "CHILD");
+  std::snprintf(st.blockEditPickerName, sizeof(st.blockEditPickerName), "%s", "CHILD");
+  std::snprintf(st.wblockName, sizeof(st.wblockName), "%s", "CHILD");
 
   SECTION("Outside BEDIT: updates model, paper, nested, and style references and supports UNDO/REDO") {
     submit("BLOCKRENAME child, CHILD_RENAMED");
@@ -606,22 +611,61 @@ TEST_CASE("BLOCKRENAME updates model, paper, nested, stashed, and active BEDIT r
     CHECK(findDef("HOST").content.nested[0].defName == "CHILD_RENAMED");
     if (!st.drawing.surveyPointStyles.empty())
       CHECK(st.drawing.surveyPointStyles[0].markerBlockName == "CHILD_RENAMED");
-    CHECK(st.blockRecent[0] == "CHILD_RENAMED");
-    CHECK(st.blockFavorites[0] == "CHILD_RENAMED");
+    CHECK(st.drawing.activeMultileaderStyle.props["blockName"] == "CHILD_RENAMED");
+    CHECK(st.mleaderStyleDraft.props["blockName"] == "CHILD_RENAMED");
+    CHECK(st.blockRecent == std::vector<std::string>{"CHILD_RENAMED", "HOST"});
+    CHECK(st.blockFavorites == std::vector<std::string>{"CHILD_RENAMED"});
+    CHECK(st.pipeFittingThumbStale == std::vector<std::string>{"CHILD_RENAMED"});
     CHECK(std::string(st.insertBlockName) == "CHILD_RENAMED");
+    CHECK(std::string(st.blockEditPickerName) == "CHILD_RENAMED");
+    CHECK(std::string(st.wblockName) == "CHILD_RENAMED");
+
+    // Unrelated favorite added after rename stays intact when UNDO reverses the rename.
+    st.blockFavorites.push_back("HOST");
 
     submit("UNDO");
     CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD") >= 0);
     CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD_RENAMED") < 0);
     CHECK(st.drawing.cadBlockRefs[1].defName == "CHILD");
+    CHECK(st.drawing.cadBlockRefs[1].dynamicCanonicalName == "CHILD");
     CHECK(st.drawing.paperLayouts[0].paperBlockRefs[1].defName == "CHILD");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[1].dynamicCanonicalName == "CHILD");
     CHECK(findDef("HOST").content.nested[0].defName == "CHILD");
+    if (!st.drawing.surveyPointStyles.empty())
+      CHECK(st.drawing.surveyPointStyles[0].markerBlockName == "CHILD");
+    CHECK(st.drawing.activeMultileaderStyle.props["blockName"] == "CHILD");
+    CHECK(st.mleaderStyleDraft.props["blockName"] == "CHILD");
+    CHECK(st.blockRecent == std::vector<std::string>{"CHILD", "HOST"});
+    CHECK(st.blockFavorites == std::vector<std::string>{"CHILD", "HOST"});
+    CHECK(st.pipeFittingThumbStale == std::vector<std::string>{"CHILD"});
+    CHECK(std::string(st.insertBlockName) == "CHILD");
+    CHECK(std::string(st.blockEditPickerName) == "CHILD");
+    CHECK(std::string(st.wblockName) == "CHILD");
 
     submit("REDO");
     CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD_RENAMED") >= 0);
     CHECK(st.drawing.cadBlockRefs[1].defName == "CHILD_RENAMED");
     CHECK(st.drawing.paperLayouts[0].paperBlockRefs[1].defName == "CHILD_RENAMED");
     CHECK(findDef("HOST").content.nested[0].defName == "CHILD_RENAMED");
+    CHECK(st.drawing.activeMultileaderStyle.props["blockName"] == "CHILD_RENAMED");
+    CHECK(st.mleaderStyleDraft.props["blockName"] == "CHILD_RENAMED");
+    CHECK(st.blockRecent == std::vector<std::string>{"CHILD_RENAMED", "HOST"});
+    CHECK(st.blockFavorites == std::vector<std::string>{"CHILD_RENAMED", "HOST"});
+    CHECK(st.pipeFittingThumbStale == std::vector<std::string>{"CHILD_RENAMED"});
+    CHECK(std::string(st.insertBlockName) == "CHILD_RENAMED");
+    CHECK(std::string(st.blockEditPickerName) == "CHILD_RENAMED");
+    CHECK(std::string(st.wblockName) == "CHILD_RENAMED");
+
+    // A second UNDO after REDO reverses cleanly again.
+    submit("UNDO");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD") >= 0);
+    CHECK(st.blockRecent == std::vector<std::string>{"CHILD", "HOST"});
+    CHECK(st.blockFavorites == std::vector<std::string>{"CHILD", "HOST"});
+    CHECK(st.pipeFittingThumbStale == std::vector<std::string>{"CHILD"});
+    CHECK(std::string(st.insertBlockName) == "CHILD");
+    CHECK(std::string(st.blockEditPickerName) == "CHILD");
+    CHECK(std::string(st.wblockName) == "CHILD");
+    CHECK(st.mleaderStyleDraft.props["blockName"] == "CHILD");
   }
 
   SECTION("During BEDIT: renaming the edited definition updates stash, editor state, and BCLOSE DISCARD") {
@@ -672,24 +716,63 @@ TEST_CASE("BLOCKRENAME updates model, paper, nested, stashed, and active BEDIT r
     CHECK(st.drawing.cadBlockRefs[0].defName == "HOST_CLEAN");
     CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST_CLEAN");
 
-    // Re-enter, edit, rename, and save.
+    // Re-enter, edit, chain two renames, and save; verify session fields reverse and replay on UNDO/REDO.
+    st.blockRecent = {"HOST_CLEAN"};
+    st.blockFavorites = {"HOST_CLEAN"};
+    st.pipeFittingThumbStale = {"HOST_CLEAN"};
+    std::snprintf(st.insertBlockName, sizeof(st.insertBlockName), "%s", "HOST_CLEAN");
+    std::snprintf(st.blockEditPickerName, sizeof(st.blockEditPickerName), "%s", "HOST_CLEAN");
+    std::snprintf(st.wblockName, sizeof(st.wblockName), "%s", "HOST_CLEAN");
+    st.drawing.activeMultileaderStyle.props["blockName"] = "HOST_CLEAN";
+    st.mleaderStyleDraft = st.drawing.activeMultileaderStyle;
+
     submit("BEDIT HOST_CLEAN");
     REQUIRE(st.blockEditActive);
     submit("BEDITADD LINE, 0, 2, 3, 2");
-    submit("BLOCKRENAME HOST_CLEAN, HOST_SAVED");
+    submit("BLOCKRENAME HOST_CLEAN, HOST_MID");
+    submit("BLOCKRENAME HOST_MID, HOST_SAVED");
     submit("BCLOSE SAVE");
     CHECK_FALSE(st.blockEditActive);
     CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST_CLEAN") < 0);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST_MID") < 0);
     CHECK(findDef("HOST_SAVED").content.lineCount() == 2);
     CHECK(st.drawing.cadBlockRefs[0].defName == "HOST_SAVED");
     CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST_SAVED");
+    CHECK(st.blockRecent == std::vector<std::string>{"HOST_SAVED"});
+    CHECK(st.blockFavorites == std::vector<std::string>{"HOST_SAVED"});
+    CHECK(st.pipeFittingThumbStale == std::vector<std::string>{"HOST_SAVED"});
+    CHECK(std::string(st.insertBlockName) == "HOST_SAVED");
+    CHECK(std::string(st.blockEditPickerName) == "HOST_SAVED");
+    CHECK(std::string(st.wblockName) == "HOST_SAVED");
+    CHECK(st.mleaderStyleDraft.props["blockName"] == "HOST_SAVED");
 
-    // UNDO after BCLOSE rewinds the entire BEDIT session back to HOST_CLEAN consistently.
+    // UNDO after BCLOSE rewinds the entire BEDIT session (including session fields) back to HOST_CLEAN.
     submit("UNDO");
     CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST_SAVED") < 0);
     CHECK(findDef("HOST_CLEAN").content.lineCount() == 1);
     CHECK(st.drawing.cadBlockRefs[0].defName == "HOST_CLEAN");
     CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST_CLEAN");
+    CHECK(st.blockRecent == std::vector<std::string>{"HOST_CLEAN"});
+    CHECK(st.blockFavorites == std::vector<std::string>{"HOST_CLEAN"});
+    CHECK(st.pipeFittingThumbStale == std::vector<std::string>{"HOST_CLEAN"});
+    CHECK(std::string(st.insertBlockName) == "HOST_CLEAN");
+    CHECK(std::string(st.blockEditPickerName) == "HOST_CLEAN");
+    CHECK(std::string(st.wblockName) == "HOST_CLEAN");
+    CHECK(st.mleaderStyleDraft.props["blockName"] == "HOST_CLEAN");
+
+    // REDO after UNDO replays the chained renames forward onto HOST_SAVED consistently.
+    submit("REDO");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST_CLEAN") < 0);
+    CHECK(findDef("HOST_SAVED").content.lineCount() == 2);
+    CHECK(st.drawing.cadBlockRefs[0].defName == "HOST_SAVED");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST_SAVED");
+    CHECK(st.blockRecent == std::vector<std::string>{"HOST_SAVED"});
+    CHECK(st.blockFavorites == std::vector<std::string>{"HOST_SAVED"});
+    CHECK(st.pipeFittingThumbStale == std::vector<std::string>{"HOST_SAVED"});
+    CHECK(std::string(st.insertBlockName) == "HOST_SAVED");
+    CHECK(std::string(st.blockEditPickerName) == "HOST_SAVED");
+    CHECK(std::string(st.wblockName) == "HOST_SAVED");
+    CHECK(st.mleaderStyleDraft.props["blockName"] == "HOST_SAVED");
   }
 
   SECTION("During BEDIT: renaming a nested child keeps snapshot, stash, and UNDO consistent") {
