@@ -688,12 +688,22 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
   }
 
   if (tok == "purge" || tok == "-purge") {
+    // During BEDIT, the model references are stashed and the open definition may have no inserts.
+    if (st.blockEditActive) {
+      log.push_back("PURGE — BEDIT is active. Close the block editor before purging.");
+      return true;
+    }
     const std::vector<std::string> f = SplitCommaRest(args);
     PushUndoSnapshot(st, "Purge");
     int n = 0;
     for (int i = static_cast<int>(st.drawing.blockDefs.size()) - 1; i >= 0; --i) {
       const std::string& nm = st.drawing.blockDefs[static_cast<size_t>(i)].name;
       if (CadBlockCountRefs(st.drawing.cadBlockRefs, nm) > 0 || CadBlockDefUsedBy(st.drawing.blockDefs, nm))
+        continue;
+      if (std::any_of(st.drawing.paperLayouts.begin(), st.drawing.paperLayouts.end(),
+                      [&nm](const PaperLayout& layout) {
+                        return CadBlockCountRefs(layout.paperBlockRefs, nm) > 0;
+                      }))
         continue;
       if (!f.empty() && !CadBlockEqCi(f[0], "blocks") && !CadBlockEqCi(f[0], nm) &&
           !CadBlockEqCi(f[0], "*"))
