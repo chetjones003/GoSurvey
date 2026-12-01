@@ -34,7 +34,10 @@ TRIM and OFFSET are different — they take individual picks as part of their ow
 than a window.
 
 A left-to-right window selects fully enclosed objects. A right-to-left crossing box also selects
-objects it touches. Curves are tested by the line they draw: a window must enclose a polyline's
+objects it touches. While the box is open, the objects it would select are highlighted. Pan or zoom
+between the two corners if you need to: the first corner stays where it is in the drawing. A block,
+hatch or dimension is crossed only where something is drawn, not anywhere in its extents. Pipe runs
+and imported meshes are included. Curves are tested by the line they draw: a window must enclose a polyline's
 curved segments as well as its corners, and a circle standing on edge is selected by the line it
 shows as in plan. Rotated text is tested against its rotated footprint, and objects on off or
 frozen layers, or hidden by isolation, are excluded.
