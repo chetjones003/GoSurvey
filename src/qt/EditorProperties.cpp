@@ -145,6 +145,8 @@ void EditorWindow::RefreshProperties() {
   auto mix = [&fp](std::uint64_t v) { fp = (fp ^ v) * 1099511628211ull; };
   for (const auto& e : st.selection) { mix(static_cast<std::uint64_t>(e.type)); mix(static_cast<std::uint64_t>(e.index)); }
   for (int i : st.selectedSurveyPointIndices) mix(static_cast<std::uint64_t>(i) + 977);
+  for (int i : st.selectedViewports) mix(static_cast<std::uint64_t>(i) + 4099);
+  mix(static_cast<std::uint64_t>(st.activeSpaceIndex + 2)); mix(static_cast<std::uint64_t>(st.floatingViewportIndex + 2));
   mix(st.cadGpuRevision); mix(static_cast<std::uint64_t>(st.displayLinearPrecision));
   mix(qApp->property("cadLightTheme").toBool() ? 1u : 0u);
   mix(static_cast<std::uint64_t>(std::llround(st.drawing.worldDocumentOriginX * 1000))); mix(static_cast<std::uint64_t>(std::llround(st.drawing.worldDocumentOriginY * 1000)));
@@ -253,6 +255,13 @@ void EditorWindow::RefreshProperties() {
   note->setVisible(!m_PropertiesNote.isEmpty());
   root->addWidget(note);
 
+  if (total == 0 && st.selectedSurveyPointIndices.empty() && FillViewportProperties(body, root)) {
+    root->addStretch(1);
+    if (auto* old = m_PropertiesScroll->takeWidget()) old->deleteLater();
+    m_PropertiesScroll->setWidget(body);
+    static_cast<AdaptivePropertiesScrollArea*>(m_PropertiesScroll)->UpdateRowWidths();
+    return;
+  }
   if (total == 0 && st.selectedSurveyPointIndices.empty()) {
     auto* emptyState = new QLabel("Select an object in the drawing area to view its properties.", body);
     emptyState->setObjectName("propertiesEmptyState");

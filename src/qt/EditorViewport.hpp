@@ -80,6 +80,13 @@ private:
   void DrawCursor(QPainter& painter);
   viewcube::Scene CubeScene() const;
   bool OverViewCube(QPointF point) const;
+  /// Model space, or a layout viewport being edited in place.
+  bool InModel() const { return m_State.activeSpaceIndex == kModelSpaceIndex || InFloatingModelSpace(m_State); }
+  QRectF ViewportScreenRect(const Viewport& viewport) const;
+  int ViewportAt(QPointF point) const;
+  bool SheetTextAt(QPointF point) const;
+  Viewport* NavigatedViewport();
+  bool CameraPoint(const Camera& camera, QPointF point, ray3d::Vec3& world) const;
   bool SelectViewportFrameAt(QPointF point, bool toggle);
   void StartViewAnimationClock();
   void StepViewAnimation();

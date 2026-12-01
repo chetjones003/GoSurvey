@@ -31,6 +31,7 @@ class QLabel;
 class QStackedWidget;
 class QAction;
 class QMenu;
+class QVBoxLayout;
 class QPoint;
 class QGridLayout;
 class QWidget;
@@ -217,6 +218,8 @@ private:
   void ShowBlockAuthoringPalette();
   // Issue #1084: the REQ-350 Pipe Fittings palette (EditorPipePalette.cpp).
   void ShowPipeFittingPalette();
+  /// Properties of the selected layout viewports, or of the one being edited. False when there are none.
+  bool FillViewportProperties(QWidget* body, QVBoxLayout* root);
   /// The ribbon's Fitting drop-down: a picture of every library part that fits the pipe size, by category.
   void FillPipeFittingMenu(QMenu* menu);
   /// The dialog PIPERUN opens when it is run alone: size, pressure class and wall from drop-downs. Returns the

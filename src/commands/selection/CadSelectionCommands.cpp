@@ -1899,7 +1899,7 @@ bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocal
                                             float viewportWidthPx, float viewportHeightPx, float orthoHalfH,
                                             std::vector<std::string>& log, bool beginBoxOnMiss) {
   using K = AppCommandState::Kind;
-  const bool modelSpace = st.activeSpaceIndex == kModelSpaceIndex;
+  const bool modelSpace = st.activeSpaceIndex == kModelSpaceIndex || InFloatingModelSpace(st);
   const auto* gizmoSess = st.sessionAs<stepengine::GizmoCmdSession>();
   const bool gizmoMoveSubObject =
       gizmoSess && st.active == K::Move3d && gizmoSess->phase == stepengine::GizmoCmdPhase::SelectObjects;

@@ -109,11 +109,10 @@ void main() {
 const std::string kShadedFs = std::string("#version 330 core\nin vec3 vNormal;\nuniform vec4 uColor;\n"
                               "uniform vec3 uViewDir;   // world-space direction the camera looks ALONG\n"
                               "uniform float uAmbient;\nout vec4 FragColor;\n") +
-                              kPaperInkGlsl +
                               "void main() {\n  vec3 n = normalize(vNormal);\n"
                               "  float d = abs(dot(n, normalize(uViewDir)));\n"
                               "  float i = uAmbient + (1.0 - uAmbient) * d;\n"
-                              "  FragColor = PaperInk(vec4(uColor.rgb * i, uColor.a));\n}\n";
+                              "  FragColor = vec4(uColor.rgb * i, uColor.a);\n}\n";
 
 // Textured geometry — used for PDF underlays and terrain drapes. The VAO chooses vec2 XY for
 // underlays/map tiles (Z defaults to zero) or vec3 XYZ for draped TIN triangles.
@@ -1245,12 +1244,12 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
                                    const std::vector<std::shared_ptr<const CadPointCloud>>* pointClouds,
                                    const std::vector<EntityAttributes>* pointCloudAttrs,
                                    const PointCloudDisplaySettings* pointCloudDisplay) {
-  // REQ-518 paper ink (kPaperInkGlsl): on for this scene only, so model space keeps its colours. The caller's
+  // REQ-518 paper ink (kPaperInkGlsl), for linework only (a lit face is not ink): on for this scene only, so model space keeps its colours. The caller's
   // program is restored each time, so the flag and the bound program never leak past this call.
   const auto setPaperInk = [this](bool on) {
     GLint previousProgram = 0;
     glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
-    for (GLuint program : {lineProgram_, vcLineProgram_, shadedProgram_}) {
+    for (GLuint program : {lineProgram_, vcLineProgram_}) {
       glUseProgram(program);
       glUniform1f(glGetUniformLocation(program, "uPaperInk"), on ? 1.f : 0.f);
     }
