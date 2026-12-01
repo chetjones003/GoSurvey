@@ -341,3 +341,46 @@ TEST_CASE("A PDF underlay's mirror survives the placement JSON", "[gsio][pdf][is
   old.erase("mirrored");  // a file saved before mirroring existed
   CHECK_FALSE(PdfPlacementFromJson(old, "sheet.pdf", 0.0, 0.0)->mirrored);
 }
+
+TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dimension][issue1676]") {
+  DimensionStyle style;
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::DimLinear;
+  a.dimExt2X = 10.0;
+  a.dimSignedOffset = 5.0;
+  a.dimArrowSizeModel = 8.0;
+  a.dimTextHeightModel = 2.0;
+  const auto p = CadDimStrokeParamsFor(a, style, 120.f, nullptr, 0, nullptr, true, 3.f);
+
+  CadDimWorldStrokes s;
+  REQUIRE(CadDimBuildWorldStrokes(a, p, &s));
+  REQUIRE(s.arrows.size() == 2);
+  CHECK(s.arrows[0].x0 == Catch::Approx(0.f));
+  CHECK((s.arrows[0].x1 + s.arrows[0].x2) * .5f == Catch::Approx(-8.f));
+  CHECK(s.arrows[1].x0 == Catch::Approx(10.f));
+  CHECK((s.arrows[1].x1 + s.arrows[1].x2) * .5f == Catch::Approx(18.f));
+  CHECK(CadDimTextHeightWorld(a, &style, p.modelUnitsPerPlottedInch) == Catch::Approx(2.f));
+
+  SECTION("Arrows remain inside a wide span") {
+    a.dimExt2X = 40.f;
+    REQUIRE(CadDimBuildWorldStrokes(a, p, &s));
+    REQUIRE(s.arrows.size() == 2);
+    CHECK((s.arrows[0].x1 + s.arrows[0].x2) * .5f == Catch::Approx(8.f));
+  }
+  SECTION("A suppressed second arrow does not consume space") {
+    style.props["suppressDim2"] = "1";
+    REQUIRE(CadDimBuildWorldStrokes(a, p, &s));
+    REQUIRE(s.arrows.size() == 1);
+    CHECK((s.arrows[0].x1 + s.arrows[0].x2) * .5f == Catch::Approx(8.f));
+  }
+  SECTION("Angular arrows also keep their length outside a short arc") {
+    a.kind = CadAnnotation::Kind::DimAngular;
+    a.dimExt1X = 10.f;
+    a.dimExt2X = 0.f;
+    a.dimExt2Y = 10.f;
+    REQUIRE(CadDimBuildWorldStrokes(a, p, &s));
+    REQUIRE(s.arrows.size() == 2);
+    CHECK(s.arrows[0].x0 == Catch::Approx(5.f));
+    CHECK((s.arrows[0].y1 + s.arrows[0].y2) * .5f == Catch::Approx(-8.f));
+  }
+}
