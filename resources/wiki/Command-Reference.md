@@ -325,7 +325,7 @@ for a compact list inside the program.
 | `BTESTBLOCK` | — | Test the current block, including unsaved edits | [[Commands/btestblock]] |
 | `BEDITADD` | — | Add a line to the block being edited: BEDITADD LINE, x1, y1, x2, y2[, visState] | [[Commands/beditadd]] |
 | `BGRIP` | — | Dynamic-block grips on the selected insert | [[Commands/bgrip]] |
-| `BLOCK` | — | Define a block from the selection: BLOCK <name>, <x>, <y>[, CONVERT\|DELETE\|RETAIN] | [[Commands/block]] |
+| `BLOCK` | — | Define a block from the selection: BLOCK <name>, <x>, <y>[, CONVERT\|DELETE\|RETAIN][, <z>] | [[Commands/block]] |
 | `BLOCKFAV` | — | Favorite blocks | [[Commands/blockfav]] |
 | `BLOCKFITTING` | — | Tag the block being edited as a piping fitting (in BEDIT) | [[Commands/blockfitting]] |
 | `BLOCKIMPORT` | — | Import block definitions (.dxf/.dwg/.sat); omit the path to browse | [[Commands/blockimport]] |

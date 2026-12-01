@@ -317,7 +317,7 @@ DEFINE_BLOCK_RUNNER(redo, "redo")
 
 void RegisterBlocksCommands(CommandRegistry& reg) {
   reg.Add({"block", "-block",
-           "Define a block from the selection: BLOCK <name>, <x>, <y>[, CONVERT|DELETE|RETAIN]",
+           "Define a block from the selection: BLOCK <name>, <x>, <y>[, CONVERT|DELETE|RETAIN][, <z>]",
            CadCommandKind::None, false, true, RunBlock_block});
   reg.Add({"insert", "i",
            "Insert a block (dialog); or INSERT <name>, <x>, <y>[, sx, sy, rotDeg[, sz, z]]",
