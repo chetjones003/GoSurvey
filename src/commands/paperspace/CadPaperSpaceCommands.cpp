@@ -108,6 +108,10 @@ static void FitViewToSheet(AppCommandState& cmd, const PaperLayout& pl) {
 void SetActiveSpace(AppCommandState& cmd, int spaceIndex) {
   if (cmd.blockEditActive)  // ADR-043: a block-edit session is model-space only
     return;
+  if (InFloatingModelSpace(cmd)) {
+    std::vector<std::string> quiet;
+    ExitFloatingModelSpace(cmd, quiet);
+  }
   const int prev = cmd.activeSpaceIndex;
   // Save the view of the space we're leaving so each space keeps its own pan/zoom.
   if (prev == kModelSpaceIndex) {
@@ -404,6 +408,37 @@ void ProcessPaperDeleteWaitingSelectionEnter(AppCommandState& st, std::vector<st
 // inside the viewport by the paper overlay, so entering does not change the view.
 
 bool InFloatingModelSpace(const AppCommandState& cmd) { return cmd.floatingViewportIndex >= 0; }
+
+const Viewport* CadFloatingViewport(const AppCommandState& cmd) {
+  if (cmd.floatingViewportIndex < 0 || cmd.floatingViewportLayout < 0 ||
+      static_cast<size_t>(cmd.floatingViewportLayout) >= cmd.drawing.paperLayouts.size())
+    return nullptr;
+  const std::vector<Viewport>& all = cmd.drawing.paperLayouts[static_cast<size_t>(cmd.floatingViewportLayout)].viewports;
+  return static_cast<size_t>(cmd.floatingViewportIndex) < all.size() ? &all[static_cast<size_t>(cmd.floatingViewportIndex)] : nullptr;
+}
+
+Viewport* CadFloatingViewport(AppCommandState& cmd) {
+  return const_cast<Viewport*>(CadFloatingViewport(static_cast<const AppCommandState&>(cmd)));
+}
+
+void CadSyncFloatingView(AppCommandState& cmd) {
+  Viewport* vp = CadFloatingViewport(cmd);
+  if (!vp)
+    return;
+  if (vp->locked) {
+    cmd.viewportAzimuthDeg = vp->camAzimuthDeg;
+    cmd.viewportElevationDeg = vp->camElevationDeg;
+    cmd.viewportRollDeg = vp->camRollDeg;
+    return;
+  }
+  if (vp->camAzimuthDeg == cmd.viewportAzimuthDeg && vp->camElevationDeg == cmd.viewportElevationDeg &&
+      vp->camRollDeg == cmd.viewportRollDeg)
+    return;
+  vp->camAzimuthDeg = cmd.viewportAzimuthDeg;
+  vp->camElevationDeg = cmd.viewportElevationDeg;
+  vp->camRollDeg = cmd.viewportRollDeg;
+  ++cmd.cadGpuRevision;  // the drawing changed; its geometry did not
+}
 
 const PaperLayout* ActivePaperGeometryTarget(const AppCommandState& st) {
   // REQ-037 / ADR-009: a draw/edit command writes to the active layout's paper store when a paper
@@ -943,6 +978,16 @@ void EnterFloatingModelSpace(AppCommandState& cmd, int layoutIdx, int vpIdx, std
     cmd.activeUcs = L.viewports[static_cast<size_t>(vpIdx)].activeUcs;
     cmd.floatingUcsSwapActive = true;
   }
+  const Viewport& entered = L.viewports[static_cast<size_t>(vpIdx)];
+  cmd.floatingStashAzimuthDeg = cmd.viewportAzimuthDeg;
+  cmd.floatingStashElevationDeg = cmd.viewportElevationDeg;
+  cmd.floatingStashRollDeg = cmd.viewportRollDeg;
+  cmd.floatingStashFovDeg = cmd.viewportFovDeg;
+  cmd.floatingStashProjection = cmd.viewportProjection;
+  cmd.viewportAzimuthDeg = entered.camAzimuthDeg;
+  cmd.viewportElevationDeg = entered.camElevationDeg;
+  cmd.viewportRollDeg = entered.camRollDeg;
+  cmd.viewAnimActive = false;
   log.push_back("Floating model space — editing viewport " + std::to_string(vpIdx + 1) +
                 " in place; Esc / FLOAT button / PSPACE returns to paper editing.");
   BumpCadGpuCache(cmd);
@@ -964,9 +1009,17 @@ void ExitFloatingModelSpace(AppCommandState& cmd, std::vector<std::string>& log)
     cmd.activeUcs = cmd.drawingActiveUcsStash;
     cmd.floatingUcsSwapActive = false;
   }
+  CadSyncFloatingView(cmd);
+  cmd.viewportAzimuthDeg = cmd.floatingStashAzimuthDeg;
+  cmd.viewportElevationDeg = cmd.floatingStashElevationDeg;
+  cmd.viewportRollDeg = cmd.floatingStashRollDeg;
+  cmd.viewportFovDeg = cmd.floatingStashFovDeg;
+  cmd.viewportProjection = cmd.floatingStashProjection;
+  cmd.viewAnimActive = false;
   cmd.floatingViewportLayout = -1;
   cmd.floatingViewportIndex = -1;
   stepengine::EndSession(cmd);
+  ClearCadSelection(cmd);  // picked in the model; the sheet does not show it as selected
   log.push_back("Returned to paper space.");
   BumpCadGpuCache(cmd);
 }
