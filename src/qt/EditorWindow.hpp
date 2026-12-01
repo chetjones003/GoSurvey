@@ -217,6 +217,11 @@ private:
   void ShowBlockAuthoringPalette();
   // Issue #1084: the REQ-350 Pipe Fittings palette (EditorPipePalette.cpp).
   void ShowPipeFittingPalette();
+  /// The ribbon's Fitting drop-down: a picture of every library part that fits the pipe size, by category.
+  void FillPipeFittingMenu(QMenu* menu);
+  /// The dialog PIPERUN opens when it is run alone: size, pressure class and wall from drop-downs. Returns the
+  /// PIPERUN command those answers make, so the typed and the dialog forms share one path; empty when cancelled.
+  [[nodiscard]] QString RunPipeRunDialog();
   void RefreshPipeFittingPalette(QDialog* dialog);
   void ShowBlockEditorPicker();
   void ShowConnectionModes();
