@@ -140,6 +140,9 @@ inline void CadDimPushArrow(CadDimWorldStrokes* out, DimArrowType type, float ti
   if (len < 1.e-8f)
     return;
   const float ux = dirx / len, uy = diry / len;
+  // AutoCAD's built-in closed arrowheads are one third as wide as they are long.
+  if (type == DimArrowType::ClosedFilled || type == DimArrowType::ClosedBlank)
+    hw = alen / 6.f;
   const float ox = -uy * hw, oy = ux * hw;
   const float bx = tipx + ux * alen, by = tipy + uy * alen;
   if (type == DimArrowType::None)
@@ -239,19 +242,21 @@ inline bool CadDimBuildLinearStrokes(const CadAnnotation& a, const CadDimStrokeP
     const float secondLength = second && CadDimDirectionalArrow(secondArrow) ? arrowLength : 0.f;
     // Fit by moving directional arrows outside the extension lines, preserving their size.
     const bool outside = firstLength + secondLength > dlen;
-    const float base1x = outside ? sx1 : sx1 + ux * firstLength;
-    const float base1y = outside ? sy1 : sy1 + uy * firstLength;
-    const float base2x = outside ? sx2 : sx2 - ux * secondLength;
-    const float base2y = outside ? sy2 : sy2 - uy * secondLength;
-    const float mx = (base1x + base2x) * .5f, my = (base1y + base2y) * .5f;
-    if (first && second) CadDimPushSeg(out, base1x, base1y, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
-    else if (first) CadDimPushSeg(out, base1x, base1y, mx, my, CadDimWorldSeg::Kind::DimLine);
-    else if (second) CadDimPushSeg(out, mx, my, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
     if (outside) {
+      // Leave a dimension-line stub one arrow length beyond each outside arrow's base.
       if (firstLength > 0.f)
-        CadDimPushSeg(out, sx1 - ux * firstLength, sy1 - uy * firstLength, sx1, sy1, CadDimWorldSeg::Kind::DimLine);
+        CadDimPushSeg(out, sx1 - ux * 2.f * firstLength, sy1 - uy * 2.f * firstLength,
+                     sx1 - ux * firstLength, sy1 - uy * firstLength, CadDimWorldSeg::Kind::DimLine);
       if (secondLength > 0.f)
-        CadDimPushSeg(out, sx2, sy2, sx2 + ux * secondLength, sy2 + uy * secondLength, CadDimWorldSeg::Kind::DimLine);
+        CadDimPushSeg(out, sx2 + ux * secondLength, sy2 + uy * secondLength,
+                     sx2 + ux * 2.f * secondLength, sy2 + uy * 2.f * secondLength, CadDimWorldSeg::Kind::DimLine);
+    } else {
+      const float base1x = sx1 + ux * firstLength, base1y = sy1 + uy * firstLength;
+      const float base2x = sx2 - ux * secondLength, base2y = sy2 - uy * secondLength;
+      const float mx = (base1x + base2x) * .5f, my = (base1y + base2y) * .5f;
+      if (first && second) CadDimPushSeg(out, base1x, base1y, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
+      else if (first) CadDimPushSeg(out, base1x, base1y, mx, my, CadDimWorldSeg::Kind::DimLine);
+      else if (second) CadDimPushSeg(out, mx, my, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
     }
     const float dir = outside ? -1.f : 1.f;
     const float hw = arrowLength * 0.48f;
@@ -285,7 +290,8 @@ inline bool CadDimBuildAngularStrokes(const CadAnnotation& a, const CadDimStroke
     CadDimPushSeg(out, vx + std::cos(a2) * startWorld, vy + std::sin(a2) * startWorld, vx + std::cos(a2) * (R + overWorld),
                 vy + std::sin(a2) * (R + overWorld), CadDimWorldSeg::Kind::Extension);
   constexpr int kSegs = 32;
-  const float gapAng = (hWorld * 1.8f) / (std::max)(R, 1.e-6f);
+  const bool centeredText = p.style && StyleProperty(p.style->props, "textVertical") == "Centered";
+  const float gapAng = centeredText ? (hWorld * 1.8f) / R : 0.f;
   const float mid = a1 + sweep * 0.5f;
   for (int i = 0; i < kSegs; ++i) {
     if (p.style && StyleFlag(p.style->props, i < kSegs / 2 ? "suppressDim1" : "suppressDim2")) continue;
@@ -293,7 +299,7 @@ inline bool CadDimBuildAngularStrokes(const CadAnnotation& a, const CadDimStroke
     const float ab = a1 + sweep * (static_cast<float>(i + 1) / kSegs);
     if (std::fabs(aa - mid) < gapAng * 0.5f || std::fabs(ab - mid) < gapAng * 0.5f)
       continue;
-    if ((aa < mid && ab > mid) || (aa > mid && ab < mid))
+    if (centeredText && ((aa < mid && ab > mid) || (aa > mid && ab < mid)))
       continue;
     CadDimPushSeg(out, vx + std::cos(aa) * R, vy + std::sin(aa) * R, vx + std::cos(ab) * R, vy + std::sin(ab) * R,
                   CadDimWorldSeg::Kind::DimLine);
