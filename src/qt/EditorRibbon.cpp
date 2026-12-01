@@ -1307,7 +1307,7 @@ void EditorWindow::BuildRibbonPages() {
           };
           const auto id = Text(item.id);
           if (id.endsWith("Isolate")) { add("Isolate Objects", "ISOLATEOBJECTS"); add("Hide Objects", "HIDEOBJECTS"); add("End Object Isolation", "UNISOLATEOBJECTS"); }
-          else if (id == "##ModPipeFit") for (const auto* part : modelingribbon::kPipeFitPartTypes) add(Text(part), "PIPEFIT " + Text(part));
+          else if (id == "##ModPipeFit") connect(menu, &QMenu::aboutToShow, this, [this, menu] { FillPipeFittingMenu(menu); });
           else if (id == "##GeoMap") for (const auto& map : kOnlineMaps) add(Text(map.label), "@map:" + QString::number(static_cast<int>(map.map)), Text(map.icon));
           else if (id == "##GeoEditLocation") { add("Edit Location", "@drawingSettings"); add("Edit Geographic Marker", "@geoReorient"); }
           else if (id == "##GeoMarkPosition") { add("Lat-Long", "GEOMARKLATLONG"); add("Point", "GEOMARKPOINT"); }
@@ -1376,12 +1376,12 @@ void EditorWindow::BuildRibbonPages() {
       }
       if (name == "View" && panelName == "View") {
         auto* style = combo("ribbonVisualStyle", {"2D Wireframe", "Hidden", "Shaded"});
-        connect(style, &QComboBox::activated, this, [this](int index) { Submit(QString("VISUALSTYLE %1").arg(QStringList{"2D", "HIDDEN", "SHADED"}[index])); });
+        connect(style, &QComboBox::activated, this, [this](int index) { ApplyVisualStyleValue(m_State, std::to_string(index), m_Log); Refresh(); });
         auto* projection = combo("ribbonProjection", {"Orthographic", "Perspective"});
-        connect(projection, &QComboBox::activated, this, [this](int index) { Submit(index ? "PERSPECTIVE ON" : "PERSPECTIVE OFF"); });
+        connect(projection, &QComboBox::activated, this, [this](int index) { ApplyProjectionValue(m_State, index ? "ON" : "OFF", m_Log); Refresh(); });
         auto* fov = new QSpinBox(panel); fov->setObjectName("ribbonFov"); fov->setRange(1, 179); fov->setPrefix("FOV ");
         fov->setSuffix(" deg"); grid->addWidget(fov, 1, col - 1);
-        connect(fov, &QSpinBox::valueChanged, this, [this](int value) { Submit(QString("FOV %1").arg(value)); });
+        connect(fov, &QSpinBox::valueChanged, this, [this](int value) { ApplyFovValue(m_State, std::to_string(value), m_Log); Refresh(); });
       }
       if (name == "View" && panelName == "Named Views") {
         auto* views = combo("ribbonNamedView", {"Top", "Bottom", "Left", "Right", "Front", "Back", "SW Isometric", "SE Isometric", "NE Isometric", "NW Isometric"});

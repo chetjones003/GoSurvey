@@ -213,6 +213,7 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   setMouseTracking(true);
   setMinimumSize(240, 180);
   setCursor(Qt::CrossCursor);
+  BuildViewControls();
   m_RightTimer.setSingleShot(true);
   m_GripMenuTimer.setSingleShot(true);
   m_GripMenuTimer.setInterval(500);
@@ -683,6 +684,8 @@ void EditorViewport::UpdateWindowResizePreviewGeometry() {
 }
 
 void EditorViewport::paintGL() {
+  // After this paint: changing a child widget inside it would ask for another one.
+  QTimer::singleShot(0, this, [this] { SyncViewControls(); });
   QElapsedTimer frameTimer;
   if (m_State.perfHudVisible) frameTimer.start();
   const int w = qRound(width() * devicePixelRatioF());
@@ -1024,9 +1027,12 @@ void EditorViewport::paintGL() {
       paperCamera.WorldToScreen(x, y, 0.f, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
       return QPointF(sx, sy);
     };
+    RefreshSolidDisplayGeometry(m_State);  // a drawing opened on a layout has built none yet
+    RefreshSurfaceDisplayGeometry(m_State);
     EnsureQtHatchPatternLibrary(m_State);
     RefreshHatchDisplayGeometry(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     CadExtendedGeometryInput ext;
+    ext.hiddenEntityIds = &m_State.hiddenEntityIds;
     ext.hatchDisplay = &m_State.hatchDisplayGeometry;
     ext.arcs = &m_State.drawing.userArcs; ext.arcAttrs = &m_State.drawing.userArcAttrs;
     ext.circleNormals = &m_State.drawing.userCircleNormals;
@@ -1065,12 +1071,39 @@ void EditorViewport::paintGL() {
       const int top = std::clamp(qRound((height() - rectPx.top()) * devicePixelRatioF()), 0, h);
       const int viewW = right - left, viewH = top - bottom;
       if (viewW <= 0 || viewH <= 0) continue;
-      const Camera camera = PaperViewportCamera(viewport, m_State.drawing);
+      Camera camera = PaperViewportCamera(viewport, m_State.drawing);
+      // Only the part of the viewport on screen is rendered: aim the camera at that part, at the same scale.
+      if (camera.projection == Camera::Projection::Orthographic) {
+        const double dpr = devicePixelRatioF();
+        const double fullH = std::max(1.0, rectPx.height() * dpr);
+        const double worldPerPx = 2.0 * static_cast<double>(camera.orthoHalfH) / fullH;
+        const double shiftX = (0.5 * (left + right) - rectPx.center().x() * dpr) * worldPerPx;
+        const double shiftY = (0.5 * (bottom + top) - (height() - rectPx.center().y()) * dpr) * worldPerPx;
+        const ray3d::Vec3 across = camera.RightWorld(), up = camera.UpWorld();
+        camera.targetX += across.x * shiftX + up.x * shiftY;
+        camera.targetY += across.y * shiftX + up.y * shiftY;
+        camera.targetZ += static_cast<decltype(camera.targetZ)>(across.z * shiftX + up.z * shiftY);
+        camera.orthoHalfH = static_cast<float>(0.5 * viewH * worldPerPx);
+      }
       RenderTuning tuning;
-      // REQ-518 paper: white paper viewports (the sheet colour #f4f4f2), with near-white linework drawn in dark ink.
-      tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f; tuning.paperInk = true;
       tuning.visualStyle = viewport.visualStyle;
       ext.viewportFrozenLayers = &viewport.frozenLayers;
+      // A layout is one page: the part of a viewport off the sheet shows on the background, not on more paper.
+      const QPointF s0 = paperPoint(0, 0), s1 = paperPoint(layout.sheetWidthIn(), layout.sheetHeightIn());
+      const int sheetL = qRound(std::min(s0.x(), s1.x()) * devicePixelRatioF());
+      const int sheetR = qRound(std::max(s0.x(), s1.x()) * devicePixelRatioF());
+      const int sheetB = qRound((height() - std::max(s0.y(), s1.y())) * devicePixelRatioF());
+      const int sheetT = qRound((height() - std::min(s0.y(), s1.y())) * devicePixelRatioF());
+      const QRect shown(left, bottom, viewW, viewH);
+      const QRect onSheet = shown.intersected(QRect(sheetL, sheetB, sheetR - sheetL, sheetT - sheetB));
+      std::vector<QRect> offSheet;
+      for (const QRect& part : QRegion(shown).subtracted(QRegion(onSheet))) offSheet.push_back(part);
+      for (const bool paper : {true, false}) {
+      const std::vector<QRect> parts = paper ? std::vector<QRect>{onSheet} : offSheet;
+      if (parts.empty() || (paper && onSheet.isEmpty())) continue;
+      // REQ-518 paper: white paper viewports (the sheet colour #f4f4f2), with near-white linework drawn in dark ink.
+      tuning.paperInk = paper;
+      tuning.bgR = paper ? 0.957f : 0.09f; tuning.bgG = paper ? 0.957f : 0.105f; tuning.bgB = paper ? 0.949f : 0.12f;
       m_Renderer->SetSize(viewW, viewH);
       m_Renderer->RenderScene(camera, viewW, viewH, m_State.drawing.userLinesFlat, m_State.drawing.userCirclesCxCyZR,
           m_State.cadGpuCacheRevision + m_RenderRevision, {}, nullptr, 6.f, nullptr, nullptr, nullptr, nullptr,
@@ -1085,6 +1118,9 @@ void EditorViewport::paintGL() {
       glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
           m_Renderer->ColorTexture(), 0);
       glBindFramebuffer(GL_DRAW_FRAMEBUFFER, defaultFramebufferObject());
+      glEnable(GL_SCISSOR_TEST);
+      for (const QRect& part : parts) {
+      glScissor(part.x(), part.y(), part.width(), part.height());
       if (viewport.clipBoundary.size() >= 3 && m_TextureBlitter) {
         const QPainterPath clipPath = PaperViewportShapePath(viewport, paperPoint);
         if (DrawPaperViewportClipMask(clipPath, w, h)) {
@@ -1100,8 +1136,11 @@ void EditorViewport::paintGL() {
       } else {
         glBlitFramebuffer(0, 0, viewW, viewH, left, bottom, right, top, GL_COLOR_BUFFER_BIT, GL_NEAREST);
       }
+      }
+      glDisable(GL_SCISSOR_TEST);
       glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
       glDeleteFramebuffers(1, &readFbo);
+      }
     }
   }
   // REQ-350 (e): the Pipe Fittings palette's part pictures are rendered here, after the scene pass
@@ -1443,7 +1482,8 @@ void EditorViewport::paintGL() {
         painter.restore();
       }
     }
-    for (const auto& viewport : layout.viewports) {
+    for (std::size_t vi = 0; vi < layout.viewports.size(); ++vi) {
+      const auto& viewport = layout.viewports[vi];
       const QRectF viewportRect(project(viewport.paperXIn, viewport.paperYIn),
           project(viewport.paperXIn + viewport.paperWIn, viewport.paperYIn + viewport.paperHIn));
       const QPainterPath viewportPath = PaperViewportShapePath(viewport, project);
@@ -1473,9 +1513,14 @@ void EditorViewport::paintGL() {
       }
       }
       painter.restore();
-      painter.setPen(QPen(QColor("#4d738b"), 1));
+      painter.save();
+      painter.setClipping(false);  // a frame off the page still shows
+      const bool selected = std::find(m_State.selectedViewports.begin(), m_State.selectedViewports.end(),
+                                      static_cast<int>(vi)) != m_State.selectedViewports.end();
+      painter.setPen(selected ? QPen(QColor("#3b82f6"), 2, Qt::DashLine) : QPen(QColor("#4d738b"), 1));
       painter.setBrush(Qt::NoBrush);
       painter.drawPath(viewportPath);
+      painter.restore();
     }
     painter.restore();
   } else {
@@ -1722,7 +1767,6 @@ void EditorViewport::paintGL() {
     }
   }
   painter.setPen(QColor("#bcc6d3"));
-  painter.drawText(16, 26, paperSpace ? "[Paper]" : "[Model]  [Orthographic]");
   if (!paperSpace && m_OnlineMap && m_OnlineMap->Drawing()) {
     painter.fillRect(QRectF(width() - 268, height() - 36, 252, 26), QColor(20, 24, 28, 190));
     painter.setPen(QColor("#f4f4f4"));
@@ -1733,12 +1777,12 @@ void EditorViewport::paintGL() {
   painter.setPen(QColor("#7593ad"));
   if (!paperSpace) painter.drawText(18, height() - 20, "WCS");
   const viewcube::Scene cube = CubeScene();
-  PaintViewCube(painter, cube, m_PointerInside ? viewcube::HitTest(cube, m_Last.x(), m_Last.y()) : viewcube::Hit{});
+  if (!paperSpace) PaintViewCube(painter, cube, m_PointerInside ? viewcube::HitTest(cube, m_Last.x(), m_Last.y()) : viewcube::Hit{});
   // PAN and ORBIT show their own native cursor (RefreshCommandCursor); painting the crosshair too would
   // draw two cursors.
   if (m_Ready && m_PointerInside && m_State.active != AppCommandState::Kind::Pan &&
       m_State.active != AppCommandState::Kind::Orbit &&
-      !viewcube::Contains(cube, m_Last.x(), m_Last.y()))
+      (paperSpace || !viewcube::Contains(cube, m_Last.x(), m_Last.y())))
     DrawCursor(painter);
   if (frameTimer.isValid()) {
     const QString text = QString("Viewport paint: %1 ms").arg(frameTimer.nsecsElapsed() / 1e6, 0, 'f', 2);
@@ -1879,7 +1923,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
   };
   // REQ-059: a press anywhere on the ViewCube (face, arrow, home or the gaps between) belongs to the
   // widget and never reaches the viewport behind it. Middle stays navigation (pan / orbit).
-  if (event->button() != Qt::MiddleButton && viewcube::Contains(CubeScene(), m_Last.x(), m_Last.y())) {
+  if (event->button() != Qt::MiddleButton && OverViewCube(m_Last)) {
     m_CubePressed = true;
     if (event->button() == Qt::LeftButton) ClickViewCube(m_Last);
     event->accept();
@@ -1973,6 +2017,13 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         m_State.activeSpaceIndex >= 0 && !InFloatingModelSpace(m_State)) {
       SubmitViewportPick(m_State, m_Cursor.x, m_Cursor.y, m_Log, event->modifiers() & Qt::ShiftModifier,
           false, CadViewIsPlan(m_State) ? nullptr : &ray);
+      if (changed) changed();
+      update();
+      event->accept();
+      return;
+    }
+    if (m_State.active == AppCommandState::Kind::None && CadViewIsSheet(m_State) &&
+        SelectViewportFrameAt(m_Last, event->modifiers() & Qt::ShiftModifier)) {
       if (changed) changed();
       update();
       event->accept();
@@ -2291,7 +2342,7 @@ void EditorViewport::mouseDoubleClickEvent(QMouseEvent* event) {
     return;
   }
   // Qt delivers a quick second press as a double click; over the ViewCube it is just another click.
-  if (viewcube::Contains(CubeScene(), event->position().x(), event->position().y())) {
+  if (OverViewCube(event->position())) {
     mousePressEvent(event);
     return;
   }
@@ -2446,7 +2497,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       (event->modifiers() & Qt::ShiftModifier);
   const bool panDrag = (leftCommandDrag && m_State.active == AppCommandState::Kind::Pan) ||
       ((event->buttons() & Qt::MiddleButton) && !(event->modifiers() & Qt::ShiftModifier));
-  if (!floatingLocked && (middleOrbitDrag || (commandOrbitDrag && m_State.activeSpaceIndex == kModelSpaceIndex))) {
+  if (!floatingLocked && !CadViewIsSheet(m_State) && (middleOrbitDrag || (commandOrbitDrag && m_State.activeSpaceIndex == kModelSpaceIndex))) {
     m_State.viewAnimActive = false;  // A manual ORBIT takes over from any ViewCube animation (REQ-059).
     m_State.viewportAzimuthDeg += static_cast<float>(delta.x()) * 0.4f;
     m_State.viewportElevationDeg = std::clamp(m_State.viewportElevationDeg +
@@ -2463,7 +2514,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
   // Over the ViewCube the pointer is the widget's, not the drawing's: arrow cursor, hover highlight on
   // the control, and nothing picked or snapped behind it. A held button (box select, grip drag) keeps
   // tracking so a gesture that started in the drawing is not interrupted.
-  const bool overCube = viewcube::Contains(CubeScene(), m_Last.x(), m_Last.y());
+  const bool overCube = OverViewCube(m_Last);
   RefreshCommandCursor();
   if (overCube && event->buttons() == Qt::NoButton) {
     update();
@@ -2884,7 +2935,7 @@ void EditorViewport::keyReleaseEvent(QKeyEvent* event) {
 
 void EditorViewport::SetOrientation(float azimuth, float elevation) {
   const Viewport* floatingViewport = CurrentViewport(m_State);
-  if (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked)
+  if (CadViewIsSheet(m_State) || (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked))
     return;
   m_State.viewportAzimuthDeg = azimuth;
   m_State.viewportElevationDeg = elevation;
@@ -2909,7 +2960,7 @@ void EditorViewport::RefreshCommandCursor() {
       }
     }
   }
-  const bool overCube = viewcube::Contains(CubeScene(), m_Last.x(), m_Last.y());
+  const bool overCube = OverViewCube(m_Last);
   if (!overCube && m_PointerInside && m_State.active == AppCommandState::Kind::Orbit) {
     // Qt has no orbit shape, so draw the 3D Orbit symbol (an axis ringed by an arrowed orbit) at cursor
     // size: white over a dark outline, readable on light and dark drawings alike. Hotspot at the centre.
@@ -2942,7 +2993,7 @@ void EditorViewport::RefreshCommandCursor() {
 // REQ-059: the widget's orientation changes ease to the target instead of snapping.
 void EditorViewport::AnimateToOrientation(float azimuth, float elevation) {
   const Viewport* floatingViewport = CurrentViewport(m_State);
-  if (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked)
+  if (CadViewIsSheet(m_State) || (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked))
     return;
   CadStartViewAnimation(m_State, azimuth, elevation);
   StartViewAnimationClock();
@@ -2959,6 +3010,40 @@ void EditorViewport::StepViewAnimation() {
   CadTickViewAnimation(m_State, static_cast<float>(m_ViewAnimClock.restart()) / 1000.f);
   if (!m_State.viewAnimActive) m_ViewAnimTimer.stop();
   update();
+}
+
+// A click on a viewport's frame selects it; Shift adds or removes it. Any other click on the sheet clears them.
+bool EditorViewport::SelectViewportFrameAt(QPointF point, bool toggle) {
+  const auto& layout = m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)];
+  const Camera camera = CadViewCamera(m_State);
+  const auto project = [&](double x, double y) {
+    float sx = 0.f, sy = 0.f;
+    camera.WorldToScreen(x, y, 0.f, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+    return QPointF(sx, sy);
+  };
+  QPainterPathStroker reach;
+  reach.setWidth(12.0);
+  auto& chosen = m_State.selectedViewports;
+  for (std::size_t i = layout.viewports.size(); i-- > 0;) {
+    if (!reach.createStroke(PaperViewportShapePath(layout.viewports[i], project)).contains(point)) continue;
+    const int index = static_cast<int>(i);
+    const auto at = std::find(chosen.begin(), chosen.end(), index);
+    if (!toggle) chosen.assign(1, index);
+    else if (at != chosen.end()) chosen.erase(at);
+    else chosen.push_back(index);
+    m_State.selectedViewportIndex = chosen.empty() ? -1 : chosen.back();
+    m_State.selectedViewportLayout = chosen.empty() ? -1 : m_State.activeSpaceIndex;
+    return true;
+  }
+  if (!toggle && !chosen.empty()) {
+    chosen.clear();
+    m_State.selectedViewportIndex = m_State.selectedViewportLayout = -1;
+  }
+  return false;
+}
+
+bool EditorViewport::OverViewCube(QPointF point) const {
+  return !CadViewIsSheet(m_State) && viewcube::Contains(CubeScene(), point.x(), point.y());  // a sheet has no cube
 }
 
 viewcube::Scene EditorViewport::CubeScene() const {
