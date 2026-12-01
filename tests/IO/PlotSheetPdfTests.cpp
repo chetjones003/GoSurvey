@@ -143,6 +143,94 @@ TEST_CASE("Page Setup default plot leaves the line where the layout puts it (REQ
   CHECK_THAT(b.bottom, WithinAbs(1.f * kPt, 0.5));
 }
 
+TEST_CASE("PDF sheet fills preserve entity and ByLayer opacity", "[plot][hatch][issue1672]") {
+  AppCommandState st;
+  CadLayerRow layer;
+  layer.name = "Hatches";
+  layer.color = "#00ff00";
+  layer.transparency = 0.25f;
+  st.drawing.drawingLayerTable.push_back(layer);
+
+  PaperLayout layout;
+  layout.name = "Sheet";
+  for (int i = 0; i < 4; ++i) {
+    const float x = 1.f + 2.f * i;
+    CadFilledRegion fill;
+    fill.loopStart = {0};
+    fill.vertsXyz = {x, 1.f, 0.f, x + 1.f, 1.f, 0.f, x + 1.f, 2.f, 0.f, x, 2.f, 0.f};
+    layout.paperFilledRegions.push_back(std::move(fill));
+  }
+  // Leave the 4th region without attributes to check the opaque default fallback.
+  layout.paperFilledRegionAttrs.resize(3);
+  for (auto& attrs : layout.paperFilledRegionAttrs)
+    attrs.layer = "hatches";
+  layout.paperFilledRegionAttrs[0].color = "#ff0000";
+  layout.paperFilledRegionAttrs[0].transparency = 0.60f;
+  layout.paperFilledRegionAttrs[2].transparency = 0.f;
+  st.drawing.paperLayouts.push_back(std::move(layout));
+
+  const auto path = std::filesystem::temp_directory_path() / "gosurvey-plotsheet-hatch-opacity.pdf";
+  std::vector<std::string> log;
+  FPDF_InitLibrary();
+  REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+  FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+  REQUIRE(doc != nullptr);
+  FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+  REQUIRE(page != nullptr);
+
+  std::vector<std::array<unsigned int, 4>> fills;
+  for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+    FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+    int fillMode = 0;
+    FPDF_BOOL stroke = 0;
+    if (FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_PATH ||
+        !FPDFPath_GetDrawMode(obj, &fillMode, &stroke) || fillMode != FPDF_FILLMODE_ALTERNATE)
+      continue;
+    std::array<unsigned int, 4> rgba{};
+    if (FPDFPageObj_GetFillColor(obj, &rgba[0], &rgba[1], &rgba[2], &rgba[3]))
+      fills.push_back(rgba);
+  }
+
+  // Render at 10 px/in onto white to confirm the saved PDF blends fill opacity, not just metadata.
+  constexpr int kPpi = 10;
+  const int bw = static_cast<int>(std::lround(FPDF_GetPageWidthF(page) / kPt * kPpi));
+  const int bh = static_cast<int>(std::lround(FPDF_GetPageHeightF(page) / kPt * kPpi));
+  REQUIRE(bw > 8 * kPpi);
+  REQUIRE(bh > 2 * kPpi);
+  std::vector<uint8_t> bgra(static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u, 0xffu);
+  FPDF_BITMAP bm = FPDFBitmap_CreateEx(bw, bh, FPDFBitmap_BGRA, bgra.data(), bw * 4);
+  REQUIRE(bm != nullptr);
+  FPDFBitmap_FillRect(bm, 0, 0, bw, bh, 0xFFFFFFFFu);
+  FPDF_RenderPageBitmap(bm, page, 0, 0, bw, bh, 0, 0);
+  FPDFBitmap_Destroy(bm);
+
+  auto sampleRgb = [&](float xIn, float yIn) -> std::array<int, 3> {
+    const int px = static_cast<int>(std::lround(xIn * kPpi));
+    const int py = bh - 1 - static_cast<int>(std::lround(yIn * kPpi));
+    const size_t off = (static_cast<size_t>(py) * static_cast<size_t>(bw) + static_cast<size_t>(px)) * 4u;
+    return {bgra[off + 2], bgra[off + 1], bgra[off + 0]};
+  };
+  const auto red60 = sampleRgb(1.5f, 1.5f);    // 40% red over white -> ~(255, 153, 153)
+  const auto green25 = sampleRgb(3.5f, 1.5f);  // 75% green over white -> ~(64, 255, 64)
+  const auto green0 = sampleRgb(5.5f, 1.5f);   // opaque green -> (0, 255, 0)
+
+  FPDF_ClosePage(page);
+  FPDF_CloseDocument(doc);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+
+  const std::vector<std::array<unsigned int, 4>> expected = {
+      {255u, 0u, 0u, 102u}, {0u, 255u, 0u, 191u}, {0u, 255u, 0u, 255u}, {216u, 216u, 216u, 255u}};
+  CHECK(fills == expected);
+  CHECK(red60[0] == 255);
+  CHECK(std::abs(red60[1] - 153) <= 2);
+  CHECK(std::abs(red60[2] - 153) <= 2);
+  CHECK(std::abs(green25[0] - 64) <= 2);
+  CHECK(green25[1] == 255);
+  CHECK(std::abs(green25[2] - 64) <= 2);
+  CHECK(green0 == std::array<int, 3>{0, 255, 0});
+}
+
 TEST_CASE("Page Setup offset changes the PDF output by the stated amount (REQ-445 a, measured)", "[plot][req445]") {
   plotsheet::Settings s;
   s.offsetXIn = 2.f;
