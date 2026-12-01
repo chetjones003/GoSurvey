@@ -1704,6 +1704,7 @@ void CadBlocksEnterNamedEditor(AppCommandState& st, std::string_view nameRaw, st
   LoadBlockPrimitivesIntoDrawing(st, st.drawing.blockDefs[static_cast<size_t>(di)].content);
   st.blockEditActive = true;
   st.blockEditorDirty = false;
+  st.blockEditAddedLineVis.clear();
   st.blockAuthoringPaletteOpen = true;
   st.blockEditPickerOpen = false;
   st.pendingZoomExtents = true;
