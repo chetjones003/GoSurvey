@@ -863,11 +863,18 @@ void EditorViewport::paintGL() {
     // Before the first trim-line point (or while picking pieces), preview the piece under the cursor.
     if (const auto* trimHover = m_State.sessionAs<stepengine::TrimSession>();
         m_PointerInside && trimHover &&
-        (trimHover->phase == stepengine::TrimPhase::CuttingLine_WaitP1 ||
-         trimHover->phase == stepengine::TrimPhase::SelectTrimTargets) &&
+        trimHover->phase == stepengine::TrimPhase::CuttingLine_WaitP1 &&
         InModel()) {
       const float x = static_cast<float>(m_Cursor.x), y = static_cast<float>(m_Cursor.y);
       CadTrimAppendCutLineRemovedPreview(m_State, x, y, x, y, x, y, &trimRemovalLines);
+    }
+    if (const auto* trimQuick = m_State.sessionAs<stepengine::TrimSession>(); m_PointerInside && trimQuick && InModel()) {
+      const auto ray = camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
+          static_cast<float>(width()), static_cast<float>(height()));
+      CadTrimAppendQuickPreview(m_State, m_Cursor.x, m_Cursor.y, CadViewIsPlan(m_State) ? nullptr : &ray, &trimRemovalLines);
+      if (trimQuick->phase == stepengine::TrimPhase::Quick && trimQuick->fence)
+        AppendDashedPreviewSegment(rubber, static_cast<float>(trimQuick->fenceX), static_cast<float>(trimQuick->fenceY), 0.f,
+            static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y), 0.f, camera.orthoHalfH, h);
     }
     if (const auto* trimSess = m_State.sessionAs<stepengine::TrimSession>();
         trimSess && trimSess->phase == stepengine::TrimPhase::CuttingLine_WaitP2 &&
@@ -2333,6 +2340,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         m_LeftDragSelection = true;
       }
     } else if (m_State.active != AppCommandState::Kind::None || m_State.selBoxWaitingSecond) {
+      m_SelectionPress = m_Last;
       const double pickX = m_State.selBoxWaitingSecond || m_State.active == AppCommandState::Kind::Zoom ? rawCursor.x : m_Cursor.x;
       const double pickY = m_State.selBoxWaitingSecond || m_State.active == AppCommandState::Kind::Zoom ? rawCursor.y : m_Cursor.y;
       SubmitViewportPick(m_State, pickX, pickY, m_Log, event->modifiers() & Qt::ShiftModifier,
@@ -2898,6 +2906,17 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     m_SurveySelectionBeforePendingClick.clear();
     m_SubObjectSelectionBeforePendingClick.clear();
     m_PendingIdlePick = {};
+  }
+  // Quick TRIM: a fence dragged out from empty space ends where the button is released.
+  if (const auto* trim = m_State.sessionAs<stepengine::TrimSession>();
+      event->button() == Qt::LeftButton && trim && trim->phase == stepengine::TrimPhase::Quick && trim->fence &&
+      (event->position() - m_SelectionPress).manhattanLength() > 5.0) {
+    ray3d::Vec3 point;
+    if (WorldPoint(event->position(), point)) {
+      SubmitViewportPick(m_State, point.x, point.y, m_Log, false, false, nullptr);
+      if (changed) changed();
+      update();
+    }
   }
   if (event->button() == Qt::LeftButton && m_LeftDragSelection) {
     const QPointF delta = event->position() - m_SelectionPress;
