@@ -14,12 +14,17 @@ HATCH — pick an internal point inside a closed area (Esc to cancel).
 ```
 
 **Pick a point inside the area you want filled.** GoSurvey traces the boundary from the
-surrounding geometry and creates a filled region.
+surrounding geometry and creates a filled region. As you move the cursor, the area under it and its
+pattern are previewed, so you see what a click will fill. Object snaps are off during the pick: it
+chooses an area, not a point. **Enter** or **Esc** ends the command without hatching.
+
+Closed shapes inside the area (islands) are left open. Click inside an island to hatch it instead.
 
 The boundary can be drawn the way real linework usually is: lines that cross each other, end partway
 along another line, or overshoot a corner all still close an area, and short spurs and tick marks
-are ignored. Polyline arcs are followed along the curve, and the linework inside blocks counts as a
-boundary too.
+are ignored. Polyline arcs, splines and elliptical arcs are followed along the curve, and the
+linework inside blocks counts as a boundary too. Objects you cannot see — on an off or frozen layer,
+or hidden by isolation — do not bound a hatch.
 
 ### The Hatch ribbon section
 

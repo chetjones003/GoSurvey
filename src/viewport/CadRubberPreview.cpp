@@ -862,6 +862,27 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     cmd.pipeRunPerf.ghost.Add(ghostMs.count());
   }
 
+  // HATCH: the area under the cursor, exactly as a click would fill it.
+  if (const auto* hs = cmd.sessionAs<stepengine::HatchSession>()) {
+    CadHatchUpdateHover(cmd, curX, curY);
+    if (hs->hoverValid) {
+      const std::vector<double>& v = hs->hoverRegion.vertsXyz;
+      for (std::size_t k = 0; k < hs->hoverRegion.loopStart.size(); ++k) {
+        const std::size_t first = static_cast<std::size_t>(hs->hoverRegion.loopStart[k]);
+        const std::size_t end = k + 1 < hs->hoverRegion.loopStart.size()
+                                    ? static_cast<std::size_t>(hs->hoverRegion.loopStart[k + 1]) : v.size() / 3;
+        for (std::size_t i = first, j = end - 1; i < end; j = i++)
+          PushRubberSegViewRel(rubberLines, v[j * 3], v[j * 3 + 1], v[i * 3], v[i * 3 + 1], 0., 0.,
+                               static_cast<float>(v[j * 3 + 2]), static_cast<float>(v[i * 3 + 2]));
+      }
+      const std::vector<double>& p = hs->hoverPattern;
+      if (p.size() <= 20000u * 6u)
+        for (std::size_t i = 0; i + 5 < p.size(); i += 6)
+          PushRubberSegViewRel(rubberLines, p[i], p[i + 1], p[i + 3], p[i + 4], 0., 0.,
+                               static_cast<float>(p[i + 2]), static_cast<float>(p[i + 5]));
+    }
+  }
+
   // EXTRACTCENTERLINE (REQ-347): the preview is exactly the hover's already-computed fit — no
   // cursor-driven construction, unlike every command above it, so this is the one branch that reads
   // no local pick state at all.

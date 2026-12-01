@@ -839,7 +839,7 @@ void SplineSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 // ============================================================================
 
 StepDescriptor HatchSession::currentStep(const AppCommandState&) const {
-  return StepDescriptor::Custom("HATCH: Pick an internal point inside a closed area | ESC cancel",
+  return StepDescriptor::Custom("HATCH: Pick an internal point inside a closed area | ENTER or ESC to end",
                                 StepClickRoute::HatchPick, BlankEnterPolicy::Custom);
 }
 
@@ -847,14 +847,15 @@ StepSubmitResult HatchSession::onText(AppCommandState&, const std::string&, std:
   return StepSubmitResult::Unparsed;
 }
 
-StepSubmitResult HatchSession::onBlankEnter(AppCommandState&, std::vector<std::string>&) {
+StepSubmitResult HatchSession::onBlankEnter(AppCommandState& st, std::vector<std::string>&) {
+  EndSession(st);
   return StepSubmitResult::Handled;
 }
 
 void HatchSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                   std::vector<std::string>& log) {
-  std::vector<float> loop;
-  if (CadHatchTraceAt(st, pick.localX, pick.localY, &loop) && CadHatchCommitLoop(st, loop, log)) {
+  CadFilledRegion region;
+  if (CadHatchTraceAt(st, pick.localX, pick.localY, &region) && CadHatchCommitRegion(st, std::move(region), log)) {
     EndSession(st);
   } else {
     log.push_back("HATCH — no closed boundary found there; click inside a closed area (Esc to cancel).");
