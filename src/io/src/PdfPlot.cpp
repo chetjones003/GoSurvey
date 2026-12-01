@@ -1365,35 +1365,43 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       };
 
       // Solid sheet fills (REQ-049 — closes the ADR-011 plot gap). Every native filled region plots as a
-      // solid fill in its resolved entity/layer color, matching the on-screen paper overlay (which
+      // solid fill in its resolved entity/layer color and opacity, matching the on-screen paper overlay (which
       // scanline-fills every region regardless of pattern). One PDF path per region, all loops closed and
       // filled even-odd so concave outlines and island holes render correctly. Inserted first so fills sit
       // under the linework, as on screen. No REQ-048 white/black adaptation here — fills carry their true
       // color (the overlay does not adapt them either).
-      auto fillRgb = [&](size_t fi) -> uint32_t {
+      struct FillColor {
+        uint32_t rgb = 0xd8d8d8u;
+        unsigned int alpha = 255u;
+      };
+      auto fillColor = [&](size_t fi) -> FillColor {
         float rgba[4] = {0.85f, 0.85f, 0.85f, 1.f};  // on-screen default when a region has no attrs
         if (fi < L.paperFilledRegionAttrs.size()) {
           const EntityAttributes& fa = L.paperFilledRegionAttrs[fi];
+          const CadLayerRow* layer = FindDrawingLayerRowCi(st, fa.layer.empty() ? "0" : fa.layer);
           std::string col = fa.color;
           if (col.empty() || col == "ByLayer") {
-            const CadLayerRow* lr = FindDrawingLayerRowCi(st, fa.layer.empty() ? std::string("0") : fa.layer);
-            col = (lr && !lr->color.empty() && lr->color != "ByLayer") ? lr->color : "White";
+            col = (layer && !layer->color.empty() && layer->color != "ByLayer") ? layer->color : "White";
           }
-          ResolveStoredColorForViewport(col, 0.f, 0.f, 0.f, 0.f, rgba);
+          ResolveStoredColorForViewport(col, EffectiveEntityTransparency01(fa, layer), 0.f, 0.f, 0.f, rgba);
+          const unsigned int alpha =
+              std::isfinite(rgba[3])
+                  ? static_cast<unsigned int>(std::clamp(static_cast<int>(std::lround(rgba[3] * 255.f)), 0, 255))
+                  : 255u;
           uint32_t rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
                          static_cast<uint32_t>(rgba[2] * 255.f);
           if (pagePlotStyles != nullptr) {
-            const CadLayerRow* lr = FindDrawingLayerRowCi(st, fa.layer);
             const std::string styleName = (fa.plotStyleName.empty() || fa.plotStyleName == "ByLayer")
-                                              ? (lr ? lr->plotStyleName : std::string("Normal")) : fa.plotStyleName;
+                                              ? (layer ? layer->plotStyleName : std::string("Normal")) : fa.plotStyleName;
             int aci = 7;
-            (void)CadColorTryGetAci(CadColorEffectiveStorage(fa.color, lr ? lr->color : "White"), &aci);
+            (void)CadColorTryGetAci(CadColorEffectiveStorage(fa.color, layer ? layer->color : "White"), &aci);
             rgb = plotstyle::ApplyColor(*pagePlotStyles, plotstyle::Find(*pagePlotStyles, aci, styleName), rgb);
           }
-          return rgb;
+          return {rgb, alpha};
         }
-        return (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
-               static_cast<uint32_t>(rgba[2] * 255.f);
+        const uint32_t rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) |
+                             (static_cast<uint32_t>(rgba[1] * 255.f) << 8) | static_cast<uint32_t>(rgba[2] * 255.f);
+        return {rgb, 255u};
       };
       for (size_t fi = 0; fi < L.paperFilledRegions.size(); ++fi) {
         const CadFilledRegion& fr = L.paperFilledRegions[fi];
@@ -1425,8 +1433,8 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         }
         if (!fillObj)
           continue;
-        const uint32_t rgb = fillRgb(fi);
-        FPDFPageObj_SetFillColor(fillObj, (rgb >> 16) & 0xffu, (rgb >> 8) & 0xffu, rgb & 0xffu, 255u);
+        const FillColor fc = fillColor(fi);
+        FPDFPageObj_SetFillColor(fillObj, (fc.rgb >> 16) & 0xffu, (fc.rgb >> 8) & 0xffu, fc.rgb & 0xffu, fc.alpha);
         FPDFPath_SetDrawMode(fillObj, FPDF_FILLMODE_ALTERNATE, /*stroke=*/0);
         FPDFPage_InsertObject(page, fillObj);
       }
