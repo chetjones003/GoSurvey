@@ -302,6 +302,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/modify/CadOffsetCommands.cpp
   src/commands/modify/CadCurveEditCommands.cpp
   src/commands/modify/CadFilletChamferCommands.cpp
+  src/commands/modify/CadQuickTrim.cpp
   src/commands/modify/CadTrimCommands.cpp
   src/commands/modify/CadJoinOverkillCommands.cpp
   src/commands/CadCommands_Align.cpp

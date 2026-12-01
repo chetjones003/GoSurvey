@@ -104,26 +104,48 @@ TEST_CASE("Rotated text picking and crossing boxes reject empty AABB corners", "
   CHECK(st.selBoxPreview.empty());
 }
 
-TEST_CASE("TRIM previews the hovered removal before the first fence point", "[editor][issue1624]") {
+TEST_CASE("Quick TRIM previews and removes the piece under the pick, exactly", "[editor][issue1624]") {
   AppCommandState st;
   st.drawing.userLinesFlat = {0,0,0, 10,0,0, 5,-5,0, 5,5,0};
-  st.viewportLastSurveyLayoutHeightPx = 1000;
-  st.viewportLastSurveyLayoutOrthoHalfH = 10;
+  st.drawing.pushCircle(CadCircleRecord{5, 0, 0, 2});
   std::vector<std::string> log;
   StartTrimCommand(st, log);
-  std::vector<float> preview;
-  CadTrimAppendCutLineRemovedPreview(st, 2, 0, 2, 0, 2, 0, &preview);
-  REQUIRE(preview.size() == 6);
-  CHECK(preview[0] == 0);
-  CHECK(preview[3] == 5);
-  CHECK(st.drawing.line(0).x0 == 0);
-  CHECK(st.drawing.line(0).x1 == 10);
-  const auto* trim = st.sessionAs<stepengine::TrimSession>();
-  REQUIRE(trim);
-  CHECK(trim->phase == stepengine::TrimPhase::CuttingLine_WaitP1);
-  preview.clear();
-  CadTrimAppendCutLineRemovedPreview(st, 2, 3, 2, 3, 2, 3, &preview);
-  CHECK(preview.empty());
+  REQUIRE(st.sessionAs<stepengine::TrimSession>());
+  CHECK(st.sessionAs<stepengine::TrimSession>()->phase == stepengine::TrimPhase::Quick);
+  // Line 0 is crossed at x = 3 (circle), 5 (line 1) and 7 (circle): a pick at 4 takes 3..5.
+  REQUIRE(SubmitTrimViewportPick(st, 4.f, 0.f, 0.1f, log));
+  REQUIRE(st.drawing.lineCount() == 3);
+  CHECK(st.drawing.line(0).x1 == Catch::Approx(3.0).margin(1e-9));
+  CHECK(st.drawing.line(2).x0 == Catch::Approx(5.0).margin(1e-9));
+  CHECK(st.drawing.line(2).x1 == Catch::Approx(10.0));
+  // The circle between the top of line 1 and the line to its right: a quarter goes, three quarters stay.
+  REQUIRE(SubmitTrimViewportPick(st, 5.f + 1.41421356f, 1.41421356f, 0.1f, log));
+  CHECK(st.drawing.circleCount() == 0);
+  REQUIRE(st.drawing.userArcs.size() == 1);
+  CHECK(st.drawing.userArcs[0].r == Catch::Approx(2.0));
+  CHECK(st.drawing.userArcs[0].startRad == Catch::Approx(1.5707963268).margin(1e-6));
+  CHECK(st.drawing.userArcs[0].sweepRad == Catch::Approx(4.7123889804).margin(1e-6));
+  CHECK(st.active == AppCommandState::Kind::Trim);  // stays active for the next piece
+}
+
+TEST_CASE("Quick TRIM keeps a polyline's arc and splits it", "[editor][issue1624]") {
+  AppCommandState st;
+  // (0,0) -> (4,0), a half circle to (4,2), back to (0,2); a vertical line at x = 2 crosses both legs.
+  st.drawing.userPolylineOffsets = {0, 4};
+  st.drawing.userPolylineVerts = {0,0,1, 4,0,1, 4,2,1, 0,2,1};
+  st.drawing.userPolylineVertsBulge = {0, 1, 0, 0};
+  st.drawing.userPolylineClosed = {0};
+  st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
+  st.drawing.userLinesFlat = {2,-5,0, 2,5,0};
+  std::vector<std::string> log;
+  StartTrimCommand(st, log);
+  REQUIRE(SubmitTrimViewportPick(st, 1.f, 0.f, 0.1f, log));
+  REQUIRE(st.drawing.userPolylineOffsets.size() == 2);
+  REQUIRE(st.drawing.userPolylineOffsets.back() == 4);
+  CHECK(st.drawing.vertex(0).x == Catch::Approx(2.0));
+  CHECK(st.drawing.vertex(0).z == Catch::Approx(1.0));
+  CHECK(st.drawing.userPolylineVertsBulge[1] == Catch::Approx(1.0).margin(1e-6));
+  CHECK(st.drawing.vertex(3).x == Catch::Approx(0.0));
 }
 
 TEST_CASE("Box selection excludes off and frozen layers", "[editor][issue1624]") {
