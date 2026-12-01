@@ -534,3 +534,109 @@ TEST_CASE("BSAVEAS updates the discard snapshot and preserves distinct definitio
     CHECK(b.content.lineVis == std::vector<std::string>{"Closed"});
   }
 }
+
+TEST_CASE("BEDITADD records the requested visibility state", "[issue1666][block][bedit]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+  const auto content = [&](const char* name) -> const CadBlockContent& {
+    const int idx = CadBlockFindDef(st.drawing.blockDefs, name);
+    REQUIRE(idx >= 0);
+    return st.drawing.blockDefs[static_cast<size_t>(idx)].content;
+  };
+  const auto visibleLines = [&](const char* name, const char* state) {
+    CadBlockRef ref;
+    ref.defName = name;
+    ref.visState = state;
+    std::vector<CadBlockWorldSeg> segs;
+    CadBlockCollectWorldLines(st.drawing.blockDefs, ref, EntityAttributes{}, &segs);
+    return segs.size();
+  };
+  using Vis = std::vector<std::string>;
+
+  CadBlockDefinition def;
+  def.name = "Host";
+  def.visibilityStates = {"StateA", "StateB"};
+  def.content.pushLine({0, 5, 0, 1, 5, 0});  // no attributes or tags, as in older definitions
+  st.drawing.blockDefs.push_back(std::move(def));
+
+  SECTION("active session, BSAVE then BCLOSE") {
+    submit("BEDIT Host");
+    REQUIRE(st.blockEditActive);
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    submit("BEDITADD LINE,0,0,1,2");
+    submit("BSAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA", ""});
+    submit("BSAVE");
+    submit("BCLOSE");
+    REQUIRE_FALSE(st.blockEditActive);
+    CHECK(content("Host").lineVis == Vis{"", "StateA", ""});
+    CHECK(visibleLines("Host", "StateA") == 3);
+    CHECK(visibleLines("Host", "StateB") == 2);
+
+    // A later session keeps the saved tag and can add to it.
+    submit("BEDIT Host");
+    submit("BEDITADD LINE,0,0,1,3,StateB");
+    submit("BCLOSE SAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA", "", "StateB"});
+    CHECK(visibleLines("Host", "StateA") == 3);
+    CHECK(visibleLines("Host", "StateB") == 3);
+  }
+
+  SECTION("active session, tag follows its line through erase, undo and redo") {
+    submit("BEDIT Host");
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    submit("BEDITADD LINE,0,0,1,2,StateB");
+    st.selection = {{SelectedEntity::Type::LineSeg, 0}, {SelectedEntity::Type::LineSeg, 1}};
+    submit("ERASE");
+    REQUIRE(st.drawing.lineCount() == 1);
+    submit("BSAVE");
+    CHECK(content("Host").lineVis == Vis{"StateB"});
+    REQUIRE(DoUndo(st, log));
+    REQUIRE(st.drawing.lineCount() == 3);
+    REQUIRE(DoUndo(st, log));
+    REQUIRE(st.drawing.lineCount() == 2);
+    submit("BSAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA"});
+    REQUIRE(DoRedo(st, log));
+    submit("BCLOSE SAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA", "StateB"});
+  }
+
+  SECTION("active session, undone line does not tag its replacement") {
+    submit("BEDIT Host");
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    REQUIRE(DoUndo(st, log));
+    submit("BEDITADD LINE,0,0,1,2");
+    submit("BCLOSE SAVE");
+    CHECK(content("Host").lineVis == Vis{"", ""});
+  }
+
+  SECTION("active session, BSAVEAS tags only the copy and DISCARD drops later tags") {
+    submit("BEDIT Host");
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    submit("BSAVEAS Copy");
+    submit("BEDITADD LINE,0,0,1,2,StateB");
+    submit("BCLOSE DISCARD");
+    CHECK(content("Host").lineCount() == 1);
+    CHECK(content("Host").lineVis.empty());
+    CHECK(content("Copy").lineVis == Vis{"", "StateA"});
+  }
+
+  SECTION("inactive path tags the added line, not an earlier untagged one") {
+    st.blockEditorName = "Host";
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    submit("BEDITADD LINE,0,0,1,2");
+    REQUIRE_FALSE(st.blockEditActive);
+    CHECK(content("Host").lineVis == Vis{"", "StateA", ""});
+    CHECK(content("Host").userLineAttrs.size() == 3);
+    submit("BSAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA", ""});
+    CHECK(visibleLines("Host", "StateA") == 3);
+    CHECK(visibleLines("Host", "StateB") == 2);
+  }
+}
