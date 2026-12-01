@@ -1560,6 +1560,11 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     HandleLayoutCommand(command.mid(7).toUtf8().toStdString(), m_State, m_Log); Refresh(); return;
   }
   if (verb == "PAGESETUP") { StartPageSetupCommand(m_State, m_Log); if (m_State.showPageSetupManager) ShowPageSetupManager(); else Refresh(); return; }
+  if ((verb == "PIPERUN" || verb == "PIPE") && m_State.active == AppCommandState::Kind::None && m_State.activeDrawingIdx > 0) {
+    const QString commandText = RunPipeRunDialog();  // no arguments opens the dialog; it submits the command
+    if (!commandText.isEmpty()) Submit(commandText);
+    return;
+  }
   if (verb == "CREATEVIEWFRAMES") {  // REQ-517.1: no arguments opens the dialog; the dialog then submits the command
     if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATEVIEWFRAMES - open a drawing first."); Refresh(); return; }
     if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "View frames cannot be created in a read-only drawing."); return; }

@@ -879,6 +879,28 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
     }
   }
 
+  if (want(Kind::Connection, cmd.objectSnap3dEnabled)) {
+    std::vector<CadBlockWorldConnection> ports;
+    for (size_t i = 0; i < cmd.drawing.cadBlockRefs.size(); ++i) {
+      if (isolatedOut(cmd.drawing.cadBlockRefAttrs, i) ||
+          (exclude.valid && exclude.type == SelectedEntity::Type::BlockRef && exclude.index == static_cast<int>(i)))
+        continue;
+      ports.clear();
+      CadBlockCollectWorldConnections(cmd.drawing.blockDefs, cmd.drawing.cadBlockRefs[i], static_cast<int>(i), &ports);
+      for (const CadBlockWorldConnection& p : ports)
+        Consider(&acc, wx, wy, p.x, p.y, Kind::Connection, tolWorld, p.z, true);
+    }
+    const auto* routing = cmd.sessionAs<stepengine::PipeRunSession>();
+    for (size_t i = 0; i < cmd.drawing.cadPipeRuns.size(); ++i) {
+      CadPipeRunEndPort start, end;
+      if (isolatedOut(cmd.drawing.cadPipeRunAttrs, i) || (routing && routing->liveIndex == static_cast<int>(i)) ||
+          !CadPipeRunEndPorts(cmd.drawing.cadPipeRuns[i], &start, &end))
+        continue;
+      for (const CadPipeRunEndPort* p : {&start, &end})
+        Consider(&acc, wx, wy, p->point.x, p->point.y, Kind::Connection, tolWorld, p->point.z, true);
+    }
+  }
+
   // REQ-490 alignments (issue #121 Phase 1): the geometry points a designer snaps to - beginning, end, PC, PT,
   // PI (a point no geometry passes through), curve centre and midpoints - plus Nearest on the true curve.
   // Computed from the exact geometry, never from a tessellation.
@@ -1005,7 +1027,11 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   // face"). Face/CenterOfFace/Knot all need a pick ray and are skipped without one: in a plan view
   // with no ray there is no "under the cursor" to resolve, and answering with the work-plane point
   // would be an invention.
-  if (!cmd.drawing.cadSolids.empty() && cmd.objectSnap3dEnabled) {
+  //
+  // A pipe run's and a block's solids answer the face kinds only (issue #1624): their seam vertices and
+  // edges are artefacts of how the shape is built, and their own ends and ports already snap as points.
+  // Of all the faces under the cursor, the nearest one to the viewer answers.
+  if (cmd.objectSnap3dEnabled || onlyKind) {
     const bool wantSolidVertex = want(Kind::Endpoint, cmd.objectSnap3dVertex);
     const bool wantSolidMidpoint = want(Kind::Midpoint, cmd.objectSnap3dMidpointEdge);
     const bool wantSolidNearest = want(Kind::Face, cmd.objectSnap3dNearestFace) ||
@@ -1013,6 +1039,45 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
     const bool wantSolidCenterFace = wantCenterOfFace;
     const bool wantSolidKnot = wantKnot;
     const ray3d::Vec3 cursor{wx, wy, acc.ray ? acc.ray->origin.z : 0.0};
+    double nearestFaceT = std::numeric_limits<double>::max();
+    const brep::Solid* nearestSolid = nullptr;
+    const brep::Face* nearestFace = nullptr;
+    ray3d::Vec3 nearestHit{};
+    const auto considerFaces = [&](const CadSolidPtr& sp) {
+      if (!(wantSolidNearest || wantSolidCenterFace || have3dPerpRef) || !acc.ray)
+        return;
+      // Reject the whole solid before touching its triangles — see RayNearBounds. Hover runs this
+      // every frame, and the walk below is O(triangles).
+      if (!RayNearBounds(*acc.ray, brep::ComputeBounds(*sp), static_cast<double>(tolWorld)))
+        return;
+      const auto it = std::find_if(cmd.solidDisplayCache.begin(), cmd.solidDisplayCache.end(),
+                                   [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
+      if (it == cmd.solidDisplayCache.end() || it->triVerts.empty())
+        return;
+      ray3d::Vec3 hit{};
+      int faceIndex = -1;
+      if (!RayHitSolidFace(*acc.ray, it->triVerts, it->triFaceIds, &hit, &faceIndex) || faceIndex < 0 ||
+          static_cast<size_t>(faceIndex) >= sp->faces.size())
+        return;
+      if (acc.clip.active && !acc.clip.KeepsWorldPoint(hit.x, hit.y, hit.z))
+        return;
+      const double t = ray3d::Dot(ray3d::Sub(hit, acc.ray->origin), acc.ray->dir);
+      if (t >= nearestFaceT)
+        return;
+      nearestFaceT = t;
+      nearestSolid = sp.get();
+      nearestFace = &sp->faces[static_cast<size_t>(faceIndex)];
+      nearestHit = hit;
+    };
+    for (size_t i = 0; i < cmd.blockRefWorldSolids.size(); ++i)
+      if (BlockRefWorldSolidVisible(cmd, i))
+        considerFaces(cmd.blockRefWorldSolids[i]);
+    const auto* routing = cmd.sessionAs<stepengine::PipeRunSession>();
+    for (size_t i = 0; i < cmd.pipeRunWorldSolids.size(); ++i) {
+      const int owner = i < cmd.pipeRunWorldSolidOwnerIndex.size() ? cmd.pipeRunWorldSolidOwnerIndex[i] : -1;
+      if (PipeRunWorldSolidVisible(cmd, i) && !(routing && owner >= 0 && owner == routing->liveIndex))
+        considerFaces(cmd.pipeRunWorldSolids[i]);
+    }
 
     for (size_t si = 0; si < cmd.drawing.cadSolids.size(); ++si) {
       if (!SolidVisible(cmd, si))
@@ -1051,97 +1116,73 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         }
       }
 
-      if ((wantSolidNearest || wantSolidCenterFace || wantSolidKnot || have3dPerpRef) && acc.ray) {
-        // Reject the whole solid before touching its triangles — see RayNearBounds. Hover runs this
-        // every frame, and the walk below is O(triangles).
-        if (!RayNearBounds(*acc.ray, brep::ComputeBounds(*sp), static_cast<double>(tolWorld)))
-          continue;
-        const auto it = std::find_if(cmd.solidDisplayCache.begin(), cmd.solidDisplayCache.end(),
-                                     [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-        const bool tessellated = it != cmd.solidDisplayCache.end() && !it->triVerts.empty();
+      considerFaces(sp);
 
-        if (wantSolidNearest && tessellated) {
-          ray3d::Vec3 hit{};
-          int faceIndex = -1;
-          if (RayHitSolidFace(*acc.ray, it->triVerts, it->triFaceIds, &hit, &faceIndex) && faceIndex >= 0 &&
-              static_cast<size_t>(faceIndex) < sp->faces.size()) {
-            // The triangle told us WHICH face; the surface tells us WHERE on it.
-            const ray3d::Vec3 exact = brep::ClosestPointOnSurface(sp->faces[static_cast<size_t>(faceIndex)].surface, hit);
-            Consider(&acc, wx, wy, exact.x, exact.y, Kind::Face, tolWorld, exact.z, true);
-          }
-        }
-
-        // Center of face and Perpendicular both need to know WHICH face is under the cursor, the
-        // same ray/triangle test Nearest-to-face uses above — resolved independently here so either
-        // mode works even when Nearest-to-face itself is toggled off.
-        if ((wantSolidCenterFace || have3dPerpRef) && tessellated) {
-          ray3d::Vec3 hit{};
-          int faceIndex = -1;
-          if (RayHitSolidFace(*acc.ray, it->triVerts, it->triFaceIds, &hit, &faceIndex) && faceIndex >= 0 &&
-              static_cast<size_t>(faceIndex) < sp->faces.size()) {
-            const brep::Face& face = sp->faces[static_cast<size_t>(faceIndex)];
-
-            if (wantSolidCenterFace) {
-              ray3d::Vec3 c{};
-              if (face.surface.kind == brep::SurfaceKind::Plane) {
-                c = brep::PlanarFaceCentroid(*sp, face);
-              } else {
-                // Curved (and Nurbs) faces: the parameter-domain midpoint, NOT an area-weighted
-                // triangle centroid. A full-revolution face (e.g. a cylinder's whole lateral
-                // surface) is rotationally symmetric about its axis, so a triangle-area centroid
-                // averages to a point ON THE AXIS — a degenerate input to `ClosestPointOnSurface`,
-                // which for a Cylinder/Cone returns that axis point UNPROJECTED (there is no single
-                // nearest point on the surface from the axis itself), landing the glyph nowhere
-                // near the visible face. `CurvedFaceMidpoint` evaluates the surface directly at its
-                // own (u, v) midpoint instead, which has no such degeneracy.
-                c = brep::CurvedFaceMidpoint(face);
-              }
-              // heuristicAccept: the cursor ray already hit THIS face (that is what put us inside
-              // this block), so — matching AutoCAD, and the same "cursor anywhere over the shape"
-              // treatment CENTER already gets on a circle (issue #372) — Center of face is offered
-              // no matter where on the face the cursor sits, not only when it happens to land within
-              // the ordinary aperture of the centroid itself. pickDistSq=0 always clears the
-              // tolerance test; ranking against other candidates still uses the true ray distance to
-              // the centroid, so a genuinely closer Endpoint/Edge on the same face still wins.
-              ConsiderSnap(&acc, wx, wy, c.x, c.y, Kind::CenterOfFace, 0.0, tolWorld, c.z,
-                           /*heuristicAccept=*/true, /*solid=*/true);
+      if (wantSolidKnot && acc.ray && RayNearBounds(*acc.ray, brep::ComputeBounds(*sp), static_cast<double>(tolWorld))) {
+        for (const brep::Face& face : sp->faces) {
+          if (face.surface.kind != brep::SurfaceKind::Nurbs)
+            continue;
+          const nurbs::Patch& patch = face.surface.patch;
+          auto distinctKnots = [](const std::vector<double>& knots, double lo, double hi) {
+            std::vector<double> out;
+            for (double k : knots) {
+              if (k < lo - 1e-9 || k > hi + 1e-9)
+                continue;
+              if (out.empty() || std::fabs(out.back() - k) > 1e-9)
+                out.push_back(k);
             }
-
-            if (have3dPerpRef && face.surface.kind == brep::SurfaceKind::Plane) {
-              // A true 90-degree foot only exists for a planar feature; curved faces have no single
-              // well-defined "perpendicular" point in general, matching AutoCAD's own 3D Perpendicular.
-              const ray3d::Vec3 refW{refPx, refPy, 0.0};
-              const ray3d::Vec3 foot = brep::ClosestPointOnSurface(face.surface, refW);
-              Consider(&acc, wx, wy, foot.x, foot.y, Kind::Perpendicular, tolWorld, foot.z, true);
+            return out;
+          };
+          const std::vector<double> us = distinctKnots(patch.knotsU, face.uStart, face.uEnd);
+          const std::vector<double> vs = distinctKnots(patch.knotsV, face.vStart, face.vEnd);
+          for (double u : us) {
+            for (double v : vs) {
+              const ray3d::Vec3 p = nurbs::Evaluate(patch, u, v);
+              Consider(&acc, wx, wy, p.x, p.y, Kind::Knot, tolWorld, p.z, true);
             }
           }
         }
+      }
+    }
 
-        if (wantSolidKnot) {
-          for (const brep::Face& face : sp->faces) {
-            if (face.surface.kind != brep::SurfaceKind::Nurbs)
-              continue;
-            const nurbs::Patch& patch = face.surface.patch;
-            auto distinctKnots = [](const std::vector<double>& knots, double lo, double hi) {
-              std::vector<double> out;
-              for (double k : knots) {
-                if (k < lo - 1e-9 || k > hi + 1e-9)
-                  continue;
-                if (out.empty() || std::fabs(out.back() - k) > 1e-9)
-                  out.push_back(k);
-              }
-              return out;
-            };
-            const std::vector<double> us = distinctKnots(patch.knotsU, face.uStart, face.uEnd);
-            const std::vector<double> vs = distinctKnots(patch.knotsV, face.vStart, face.vEnd);
-            for (double u : us) {
-              for (double v : vs) {
-                const ray3d::Vec3 p = nurbs::Evaluate(patch, u, v);
-                Consider(&acc, wx, wy, p.x, p.y, Kind::Knot, tolWorld, p.z, true);
-              }
-            }
-          }
+    if (nearestFace) {
+      const brep::Face& face = *nearestFace;
+      if (wantSolidNearest) {
+        // The triangle told us WHICH face; the surface tells us WHERE on it.
+        const ray3d::Vec3 exact = brep::ClosestPointOnSurface(face.surface, nearestHit);
+        Consider(&acc, wx, wy, exact.x, exact.y, Kind::Face, tolWorld, exact.z, true);
+      }
+      if (wantSolidCenterFace) {
+        ray3d::Vec3 c{};
+        if (face.surface.kind == brep::SurfaceKind::Plane) {
+          c = brep::PlanarFaceCentroid(*nearestSolid, face);
+        } else {
+          // Curved (and Nurbs) faces: the parameter-domain midpoint, NOT an area-weighted
+          // triangle centroid. A full-revolution face (e.g. a cylinder's whole lateral
+          // surface) is rotationally symmetric about its axis, so a triangle-area centroid
+          // averages to a point ON THE AXIS — a degenerate input to `ClosestPointOnSurface`,
+          // which for a Cylinder/Cone returns that axis point UNPROJECTED (there is no single
+          // nearest point on the surface from the axis itself), landing the glyph nowhere
+          // near the visible face. `CurvedFaceMidpoint` evaluates the surface directly at its
+          // own (u, v) midpoint instead, which has no such degeneracy.
+          c = brep::CurvedFaceMidpoint(face);
         }
+        // heuristicAccept: the cursor ray already hit THIS face (that is what put us inside
+        // this block), so — matching AutoCAD, and the same "cursor anywhere over the shape"
+        // treatment CENTER already gets on a circle (issue #372) — Center of face is offered
+        // no matter where on the face the cursor sits, not only when it happens to land within
+        // the ordinary aperture of the centroid itself. pickDistSq=0 always clears the
+        // tolerance test; ranking against other candidates still uses the true ray distance to
+        // the centroid, so a genuinely closer Endpoint/Edge on the same face still wins.
+        ConsiderSnap(&acc, wx, wy, c.x, c.y, Kind::CenterOfFace, 0.0, tolWorld, c.z,
+                     /*heuristicAccept=*/true, /*solid=*/true);
+      }
+      if (have3dPerpRef && face.surface.kind == brep::SurfaceKind::Plane) {
+        // A true 90-degree foot only exists for a planar feature; curved faces have no single
+        // well-defined "perpendicular" point in general, matching AutoCAD's own 3D Perpendicular.
+        const ray3d::Vec3 refW{refPx, refPy, 0.0};
+        const ray3d::Vec3 foot = brep::ClosestPointOnSurface(face.surface, refW);
+        Consider(&acc, wx, wy, foot.x, foot.y, Kind::Perpendicular, tolWorld, foot.z, true);
       }
     }
   }

@@ -15,19 +15,30 @@
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 #include <GoSurvey/Geometry/brep.hpp>
 
+#include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QPainter>
 #include <QPixmap>
 #include <QAbstractItemView>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QTabWidget>
+#include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 #include <algorithm>
 #include <memory>
@@ -35,9 +46,14 @@
 
 namespace {
 
-/// Thumbnail edge length, in pixels. Big enough to tell a weld-neck flange from a blind one, small
+/// Thumbnail edge length on screen. Big enough to tell a weld-neck flange from a blind one, small
 /// enough that a tab full of parts is a short list rather than a slideshow.
-constexpr int kPipeFittingThumbPx = 64;
+constexpr int kPipeFittingThumbPx = 84;
+/// The size each part is pictured at: scaled down to the screen size, so it stays sharp on a high-DPI display.
+constexpr int kPipeFittingRenderPx = 256;
+/// The Fitting drop-down's tiles.
+constexpr int kPipeFittingTilePx = 104;
+constexpr int kPipeFittingTileColumns = 3;
 
 /// How many thumbnails may be rendered in one paint (ADR-062). Each is a small offscreen pass, and
 /// they are one-off — but a library of a hundred matching parts must not turn the first paint into a
@@ -210,7 +226,7 @@ bool ServicePipeFittingThumbnails(AppCommandState& cmd, ViewportRenderer& render
 
     std::vector<unsigned char> rgba;
     int px = 0;
-    if (renderer.EnsurePartThumbnail(name, in, kPipeFittingThumbPx) &&
+    if (renderer.EnsurePartThumbnail(name, in, kPipeFittingRenderPx) &&
         renderer.ReadPartThumbnailPixels(name, &rgba, &px) && px > 0) {
       // The renderer's pixels are only valid for this call, so the image owns a copy.
       images[name] = QImage(rgba.data(), px, px, px * 4, QImage::Format_RGBA8888).copy();
@@ -409,4 +425,167 @@ void EditorWindow::RefreshPipeFittingPalette(QDialog* dialog) {
   }
   // The pictures are made inside the viewport's paint, so ask for one.
   if (requested) m_Viewport->update();
+}
+
+void EditorWindow::FillPipeFittingMenu(QMenu* menu) {
+  menu->clear();
+  if (m_Viewport == nullptr) return;
+  const std::string size = m_State.pipeRunNominalSize;
+  const CadPipePressureClass runClass = ParseCadPipePressureClass(m_State.pipeRunPressureClassTag);
+  if (!m_State.pipeFittingLibraryCacheValid) {
+    CadBlocksCollectLibraryEntries(m_State, &m_State.pipeFittingLibraryCache);
+    m_State.pipeFittingLibraryCacheValid = true;
+  }
+  auto* host = new QWidget(menu);
+  auto* layout = new QVBoxLayout(host);
+  layout->setContentsMargins(8, 8, 8, 6);
+  layout->setSpacing(4);
+  const QIcon placeholder = PlaceholderIcon(menu->palette().color(QPalette::Mid));
+  bool any = false;
+  std::vector<std::pair<std::string, QToolButton*>> waiting;
+  for (int i = 0; i < kCadPipePaletteCategoryCount; ++i) {
+    const auto category = static_cast<CadPipePaletteCategory>(i);
+    std::vector<CadBlockLibraryEntry> rows;
+    CadPipePaletteCollectRows(m_State.pipeFittingLibraryCache, size, runClass, category, &rows);
+    if (rows.empty()) continue;
+    any = true;
+    auto* heading = new QLabel(QString::fromUtf8(std::string(CadPipePaletteCategoryLabel(category)).c_str()) + "  " +
+                                   QString::fromUtf8(size.c_str()), host);
+    QFont bold = heading->font();
+    bold.setBold(true);
+    heading->setFont(bold);
+    layout->addWidget(heading);
+    auto* grid = new QGridLayout;
+    grid->setSpacing(6);
+    layout->addLayout(grid);
+    int at = 0;
+    for (const CadBlockLibraryEntry& e : rows) {
+      auto* tile = new QToolButton(host);
+      tile->setAutoRaise(true);
+      tile->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+      tile->setIconSize(QSize(kPipeFittingTilePx, kPipeFittingTilePx));
+      tile->setFixedSize(kPipeFittingTilePx + 36, kPipeFittingTilePx + 30);
+      const QString name = QString::fromUtf8(e.name.c_str());
+      tile->setText(tile->fontMetrics().elidedText(name, Qt::ElideMiddle, kPipeFittingTilePx + 26));
+      tile->setToolTip(name + "\n" + RowSubtitle(e));
+      const auto& images = m_Viewport->PartThumbnails();
+      if (const auto picture = images.find(e.name); picture != images.end()) {
+        tile->setIcon(QIcon(QPixmap::fromImage(picture->second)));
+      } else {
+        tile->setIcon(placeholder);
+        if (!Contains(m_State.pipeFittingThumbUnavailable, e.name)) {
+          if (!Contains(m_State.pipeFittingThumbRequests, e.name)) m_State.pipeFittingThumbRequests.push_back(e.name);
+          waiting.emplace_back(e.name, tile);
+        }
+      }
+      connect(tile, &QToolButton::clicked, this, [this, e, menu] {
+        menu->close();
+        if (auto* parent = qobject_cast<QMenu*>(menu->parentWidget())) parent->close();
+        (void)CadPipePaletteArmPart(m_State, e, m_Log);  // refusals are logged there (REQ-201)
+        m_State.pipeFittingLibraryCacheValid = false;
+        Refresh();
+        if (m_Viewport) m_Viewport->setFocus();
+      });
+      grid->addWidget(tile, at / kPipeFittingTileColumns, at % kPipeFittingTileColumns);
+      ++at;
+    }
+    grid->setColumnStretch(kPipeFittingTileColumns, 1);
+  }
+  if (!any) {
+    auto* none = new QLabel(size.empty() ? QString("Choose a pipe size first.")
+                                         : QString("The library has no parts for %1 pipe.").arg(QString::fromUtf8(size.c_str())), host);
+    layout->addWidget(none);
+  }
+  auto* scroll = new QScrollArea(menu);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setWidgetResizable(true);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  scroll->setWidget(host);
+  const QSize want = host->sizeHint();
+  scroll->setFixedSize(want.width() + scroll->verticalScrollBar()->sizeHint().width(), std::min(want.height(), 560));
+  auto* content = new QWidgetAction(menu);
+  content->setDefaultWidget(scroll);
+  menu->addAction(content);
+  menu->addSeparator();
+  connect(menu->addAction("Show Pipe Fittings palette"), &QAction::triggered, this, [this] {
+    CadPipePaletteSetOpen(m_State, true, m_Log);
+    Refresh();
+  });
+  if (waiting.empty()) return;
+  // The pictures are made inside the viewport's paint; show each as it arrives. The timer goes with the tiles.
+  auto* timer = new QTimer(host);
+  connect(timer, &QTimer::timeout, host, [this, timer, waiting]() mutable {
+    const auto& images = m_Viewport->PartThumbnails();
+    waiting.erase(std::remove_if(waiting.begin(), waiting.end(), [&](const auto& w) {
+      const auto picture = images.find(w.first);
+      if (picture != images.end()) w.second->setIcon(QIcon(QPixmap::fromImage(picture->second)));
+      return picture != images.end() || Contains(m_State.pipeFittingThumbUnavailable, w.first);
+    }), waiting.end());
+    if (waiting.empty()) timer->stop();
+    else m_Viewport->update();
+  });
+  timer->start(60);
+  m_Viewport->update();
+}
+
+QString EditorWindow::RunPipeRunDialog() {
+  QDialog dialog(this);
+  dialog.setObjectName("pipeRunDialog");
+  dialog.setWindowTitle("Pipe Run");
+  auto* form = new QFormLayout;
+
+  auto* size = new QComboBox(&dialog);
+  size->setObjectName("pipeRunSize");
+  for (const CadPipeNpsEntry& entry : kCadPipeNpsTable)
+    size->addItem(QString::number(entry.nps) + "in");
+  size->setCurrentText(QString::fromStdString(m_State.pipeRunNominalSize));
+  form->addRow("Nominal size:", size);
+
+  auto* pressureClass = new QComboBox(&dialog);
+  pressureClass->setObjectName("pipeRunClass");
+  pressureClass->addItem("None", QString());
+  pressureClass->addItem("CS150", QStringLiteral("CS150"));
+  pressureClass->addItem("CS300", QStringLiteral("CS300"));
+  pressureClass->setCurrentIndex(
+      std::max(0, pressureClass->findData(QString::fromStdString(m_State.pipeRunPressureClassTag))));
+  form->addRow("Pressure class:", pressureClass);
+
+  auto* wall = new QComboBox(&dialog);
+  wall->setObjectName("pipeRunWall");
+  wall->addItems({QString(), "Custom"});
+  form->addRow("Wall:", wall);
+  auto* thickness = new QDoubleSpinBox(&dialog);
+  thickness->setObjectName("pipeRunThickness");
+  thickness->setDecimals(3);
+  thickness->setSingleStep(0.01);
+  thickness->setSuffix(" in");
+  thickness->setEnabled(false);
+  form->addRow("Thickness:", thickness);
+
+  // A wall must leave a bore: less than half the outside diameter.
+  const auto sizeChanged = [&] {
+    const CadPipeNpsEntry& entry = kCadPipeNpsTable[std::max(0, size->currentIndex())];
+    wall->setItemText(0, QString("Schedule 40 (%1 in)").arg(entry.sch40WallIn, 0, 'f', 3));
+    thickness->setRange(0.001, entry.odIn * 0.5 - 0.001);
+    if (wall->currentIndex() == 0) thickness->setValue(entry.sch40WallIn);
+  };
+  sizeChanged();
+  QObject::connect(size, &QComboBox::currentIndexChanged, &dialog, sizeChanged);
+  QObject::connect(wall, &QComboBox::currentIndexChanged, &dialog, [&](int index) {
+    thickness->setEnabled(index == 1);
+    sizeChanged();
+  });
+
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  auto* layout = new QVBoxLayout(&dialog);
+  layout->addLayout(form);
+  layout->addWidget(buttons);
+  if (dialog.exec() != QDialog::Accepted) return {};
+
+  QStringList parts{"PIPERUN", size->currentText()};
+  if (const QString tag = pressureClass->currentData().toString(); !tag.isEmpty()) parts << tag;
+  parts << (wall->currentIndex() == 1 ? QString::number(thickness->value(), 'f', 3) : QStringLiteral("SCH40"));
+  return parts.join(' ');
 }

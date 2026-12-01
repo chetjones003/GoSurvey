@@ -146,8 +146,6 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
   return true;
 }
 
-static bool PipeRunWorldSolidVisible(const AppCommandState& st, size_t solidIndex);
-
 /// The nearest PIPE RUN solid under \p ray, as a `SelectedEntity` of `Type::PipeRun` (issue #486).
 /// A whole-entity pick only — deliberately NOT routed through `PickSubObjectAcrossSolids`/
 /// `SelectedSubObject`, which is scoped to `st.drawing.cadSolids` throughout the sub-object selection
@@ -312,7 +310,7 @@ bool SolidVisible(const AppCommandState& st, size_t solidIndex) {
 }
 
 
-static bool BlockRefWorldSolidVisible(const AppCommandState& st, size_t solidIndex) {
+bool BlockRefWorldSolidVisible(const AppCommandState& st, size_t solidIndex) {
   if (solidIndex >= st.blockRefWorldSolids.size())
     return false;
   if (!st.blockRefWorldSolids[solidIndex])
@@ -382,7 +380,7 @@ static void RebuildBlockRefWorldSolids(AppCommandState& st) {
   }
 }
 
-static bool PipeRunWorldSolidVisible(const AppCommandState& st, size_t solidIndex) {
+bool PipeRunWorldSolidVisible(const AppCommandState& st, size_t solidIndex) {
   if (solidIndex >= st.pipeRunWorldSolids.size())
     return false;
   if (!st.pipeRunWorldSolids[solidIndex])

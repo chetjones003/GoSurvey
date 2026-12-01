@@ -1,6 +1,7 @@
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
 #include "CadRubberPreview.hpp"
+#include <GoSurvey/Document/CadPipePorts.hpp>
 #include "io/src/DwgIo.hpp"
 #include "HeadlessFileDialogs.hpp"
 #include "io/src/GsIo.hpp"
@@ -2857,7 +2858,7 @@ TEST_CASE("With nothing in reach the palette places the part at the point and sa
   REQUIRE(PlacedPortOf(st, "2IN_BLIND_FLANGE", 0, &placed));
   CHECK(placed.x == Catch::Approx(100.0).margin(1e-3));
   CHECK(placed.y == Catch::Approx(100.0).margin(1e-3));
-  CHECK(PaletteLogHas(log, "nothing within 2 ft for its connection point to mate with"));
+  CHECK(PaletteLogHas(log, "no connection point there for it to mate with"));
 }
 
 TEST_CASE("A part that cannot splice still lands where it was clicked",
@@ -2943,4 +2944,25 @@ TEST_CASE("CadBlockPlaceInsert routes a reference to the active paper layout",
   CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].xf.y == Catch::Approx(20.f));
   CHECK(st.drawing.paperLayouts[0].paperBlockRefAttrs.size() == 1);
   CHECK(st.drawing.cadBlockRefs.empty());
+}
+
+TEST_CASE("A flange imported from SAT gets its ports from its faces (issue #1624)", "[issue1624][blockimport]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  const std::string path = std::string(GOSURVEY_SAMPLES_DIR) + "/../resources/blocks/fittings/CJ_4in_WELD_NECK_FLANGE.sat";
+  REQUIRE(ImportCadBlocksFromPath(st, path.c_str(), log));
+  const int di = CadBlockFindDef(st.drawing.blockDefs, "CJ_4in_WELD_NECK_FLANGE");
+  REQUIRE(di >= 0);
+  CadBlockDefinition& d = st.drawing.blockDefs[static_cast<size_t>(di)];
+  REQUIRE(CadBlockDerivePipePorts(&d));
+  REQUIRE(d.connections.size() == 2);
+  CHECK(CadBlockConnectionHasExactMode(d.connections[0], CadConnectionModeTarget::PipeEnd));
+  CHECK(CadBlockConnectionHasExactMode(d.connections[1], CadConnectionModeTarget::FlangeFace));
+  // The weld neck and the raised face look opposite ways along one axis, 0.25 ft apart.
+  const CadBlockConnection& weld = d.connections[0];
+  const CadBlockConnection& face = d.connections[1];
+  CHECK(weld.nx * face.nx + weld.ny * face.ny + weld.nz * face.nz == Catch::Approx(-1.0f).margin(1e-4));
+  const float dx = weld.x - face.x, dy = weld.y - face.y, dz = weld.z - face.z;
+  CHECK(dx * weld.nx + dy * weld.ny + dz * weld.nz == Catch::Approx(0.25f).margin(1e-3));
+  CHECK(std::sqrt(dx * dx + dy * dy + dz * dz) == Catch::Approx(0.25f).margin(1e-3));
 }

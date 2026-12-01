@@ -750,6 +750,11 @@ void BuildSnapOverlayLines(const CadSnap::Hit& snap, const Camera& cam, float ha
     AppendSnapSquareOutline(out, f, mh);
     AppendSnapDiamondOutline(out, f, mh * 0.55f);
     break;
+  case CadSnap::Kind::Connection:
+    // A target: two rings (issue #1624).
+    AppendSnapCircle(out, f, mh, snapCircSegs);
+    AppendSnapCircle(out, f, mh * 0.5f, snapCircSegs);
+    break;
   case CadSnap::Kind::Grip:
     break; // grip snap is silent — no glyph drawn
   case CadSnap::Kind::PointCloud:
