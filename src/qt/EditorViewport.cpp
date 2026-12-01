@@ -1937,7 +1937,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     const bool createPointsPlacement = m_State.showCreatePointsWindow &&
                                        m_State.active == AppCommandState::Kind::None;
     const bool midCmdUsesSnap = (m_State.active != AppCommandState::Kind::None || gripActive || paperModifyActive ||
-                                 createPointsPlacement) && !objectSelectionStep;
+                                 createPointsPlacement) && !objectSelectionStep &&
+                                // HATCH picks an area: a snap would move the pick onto its boundary.
+                                m_State.active != AppCommandState::Kind::Hatch;
     m_Snap = midCmdUsesSnap ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State,
         true, camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height())), exclude,
         &ray, onlyKind) : CadSnap::Hit{};
@@ -2504,7 +2506,9 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
                                        m_State.active == AppCommandState::Kind::None;
     const bool gripDrag = m_State.entityGripMoveActive || m_State.dimGripMoveActive || m_State.mtextGripMoveActive;
     const bool midCmdUsesSnap = (m_State.active != AppCommandState::Kind::None || gripDrag || sectionGripDrag ||
-                                 paperModifyActive || createPointsPlacement) && !objectSelectionStep;
+                                 paperModifyActive || createPointsPlacement) && !objectSelectionStep &&
+                                // HATCH picks an area: a snap would move the pick onto its boundary.
+                                m_State.active != AppCommandState::Kind::Hatch;
     m_Snap = midCmdUsesSnap
         ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State, true,
             camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height())), {},
