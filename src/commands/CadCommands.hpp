@@ -624,6 +624,14 @@ inline constexpr int kPolyBulgeGripBase = 1 << 20;
 struct ProjectSettings;  // ProjectSettings.hpp (REQ-375)
 struct AddDrawingPlan;   // ProjectAddFlow.hpp (REQ-378)
 
+/// One reversible block-name rename recorded for session-only block fields (favorites, recents,
+/// picker targets, stale thumbnail names) so Undo/Redo reverses renames without reverting unrelated
+/// tab-only state.
+struct BlockSessionRename {
+  std::string fromName;
+  std::string toName;
+};
+
 /// One undo/redo frame: the drawing content plus the face-derived section plane. PDF glTexId is
 /// zeroed to avoid stale GPU references. The block editor (CadBlocks.cpp, ADR-043) also uses one to
 /// stash the model drawing while a block definition is open.
@@ -640,6 +648,9 @@ struct DrawingGeometrySnapshot {
   double              sectionPlaneOffset = 0.0;
   bool                sectionPlaneFlip = false;
   SectionPlaneExtent  sectionPlaneExtent{};
+  /// Session-field block renames performed after this snapshot was captured (oldest first).
+  /// Replayed in reverse on Undo and forward on Redo; empty for all other undo frames.
+  std::vector<BlockSessionRename> blockSessionRenames;
   std::string description;
 };
 
@@ -1551,6 +1562,7 @@ void PushUndoSnapshot(AppCommandState& st, const std::string& description);
 [[nodiscard]] DrawingGeometrySnapshot CadCaptureGeometrySnapshot(const AppCommandState& st,
                                                                  const std::string& description);
 void CadRestoreGeometrySnapshot(AppCommandState& st, const DrawingGeometrySnapshot& snap);
+void CadRenameBlockSessionFields(AppCommandState& st, std::string_view oldName, const std::string& newName);
 [[nodiscard]] std::size_t CadActiveUndoStackSize(const AppCommandState& st);
 void CadTruncateActiveUndoStack(AppCommandState& st, std::size_t n);
 /// Undo: restore previous geometry snapshot; push current to redo stack. Returns true if an undo was performed.
