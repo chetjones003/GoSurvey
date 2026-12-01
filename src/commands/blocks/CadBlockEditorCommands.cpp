@@ -63,6 +63,11 @@ void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockCont
   c->cadSolidAttrs.resize(st.drawing.cadSolids.size());
 }
 
+bool BlockEditorHasUnsavedEdits(const AppCommandState& st) {
+  return st.blockEditActive &&
+         (st.blockEditorDirty || st.cadGpuRevision != st.blockEditCleanRevision);
+}
+
 void CloseBlockTest(AppCommandState& st, std::vector<std::string>& log) {
   CancelActiveCommand(st, log);
   auto session = std::move(*st.blockTest);
@@ -89,8 +94,10 @@ void CloseBlockTest(AppCommandState& st, std::vector<std::string>& log) {
   st.blockEditCloseAsked = false;
   st.blockTest.reset();
   BumpCadGpuCache(st);
-  if (session.editorWasClean)
+  if (session.editorWasClean) {
     st.blockEditCleanRevision = st.cadGpuRevision;
+    st.blockEditorDirty = false;
+  }
 }
 
 void StartBlockTest(AppCommandState& st, std::vector<std::string>& log) {
@@ -145,7 +152,7 @@ void StartBlockTest(AppCommandState& st, std::vector<std::string>& log) {
       st.viewportPanX, st.viewportPanY, st.viewportPanZ, st.viewportZoom, st.viewportAzimuthDeg,
       st.viewportElevationDeg, st.viewportRollDeg, st.viewportFovDeg, st.viewportProjection,
       st.pendingZoomExtents, st.blockAuthoringPaletteOpen, st.showConnectionModesWindow,
-      st.blockEditCleanRevision == st.cadGpuRevision});
+      !BlockEditorHasUnsavedEdits(st)});
   st.blockTest->undo.swap(doc.undoStack);
   st.blockTest->redo.swap(doc.redoStack);
   CadRestoreGeometrySnapshot(st, preview);
@@ -416,9 +423,14 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     const std::string f0 = f.empty() ? std::string() : StringUtil::toLowerAsciiCopy(f[0]);
+    if (f0 == "cancel") {
+      st.blockEditCloseAsked = false;
+      log.push_back("BCLOSE — canceled; still editing \"" + st.blockEditorName + "\".");
+      return true;
+    }
     const bool discard = f0 == "discard";
     const bool saveArg = f0 == "save";
-    const bool dirty = st.blockEditActive && st.cadGpuRevision != st.blockEditCleanRevision;
+    const bool dirty = BlockEditorHasUnsavedEdits(st);
     if (dirty && !discard && !saveArg) {
       st.blockEditCloseAsked = true;  // CadUi raises the Save / Don't Save / Cancel modal
       log.push_back("BCLOSE — unsaved changes to \"" + st.blockEditorName +
@@ -560,6 +572,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     PushUndoSnapshot(st, "ATTDEF");
     st.drawing.blockDefs[static_cast<size_t>(di)].attrDefs.push_back(std::move(d));
     st.blockEditorDirty = true;
+    BumpCadGpuCache(st);
     log.push_back("ATTDEF — tag " + f[0] + ".");
     return true;
   }
@@ -961,9 +974,17 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     CadBlockNested n;
     n.defName = st.drawing.blockDefs[static_cast<size_t>(ci)].name;
+    const bool editingThisBlock =
+        st.blockEditActive && CadBlockEqCi(st.drawing.blockDefs[static_cast<size_t>(hi)].name, st.blockEditorName);
+    const bool preserveClean =
+        st.blockEditActive && !editingThisBlock && !BlockEditorHasUnsavedEdits(st);
     PushUndoSnapshot(st, "BLOCKNEST");
     st.drawing.blockDefs[static_cast<size_t>(hi)].content.nested.push_back(std::move(n));
+    if (editingThisBlock)
+      st.blockEditorDirty = true;
     BumpCadGpuCache(st);
+    if (preserveClean)
+      st.blockEditCleanRevision = st.cadGpuRevision;
     log.push_back("BLOCKNEST — " + f[1] + " inside " + f[0] + ".");
     return true;
   }
@@ -997,8 +1018,17 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     CadBlockDefinition& def = st.drawing.blockDefs[static_cast<size_t>(di)];
     if (def.units != f[1]) {
+      const bool editingThisBlock =
+          st.blockEditActive && CadBlockEqCi(def.name, st.blockEditorName);
+      const bool preserveClean =
+          st.blockEditActive && !editingThisBlock && !BlockEditorHasUnsavedEdits(st);
       PushUndoSnapshot(st, "BLOCKUNITS");
       def.units = f[1];
+      if (editingThisBlock)
+        st.blockEditorDirty = true;
+      BumpCadGpuCache(st);
+      if (preserveClean)
+        st.blockEditCleanRevision = st.cadGpuRevision;
     }
     log.push_back("BLOCKUNITS — " + f[0] + " is " + f[1] + ".");
     return true;
