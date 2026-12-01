@@ -1430,6 +1430,11 @@ Viewport* CurrentViewport(AppCommandState& st) {
 VisualStyle EffectiveVisualStyle(const AppCommandState& st) {
   // CurrentViewport only finds the viewport; it changes nothing.
   const Viewport* viewport = CurrentViewport(const_cast<AppCommandState&>(st));
+  if (!viewport && st.activeSpaceIndex >= 0 && st.activeSpaceIndex < static_cast<int>(st.drawing.paperLayouts.size())) {
+    const std::vector<Viewport>& all = st.drawing.paperLayouts[static_cast<size_t>(st.activeSpaceIndex)].viewports;
+    if (all.size() == 1)
+      viewport = &all.front();  // the one ApplyVisualStyleValue sets
+  }
   return viewport ? viewport->visualStyle : st.viewportVisualStyle;
 }
 

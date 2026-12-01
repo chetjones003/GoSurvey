@@ -47,6 +47,8 @@ public:
   /// The opposite corner a typed Length / Width gives RECT (storage space); drawn to in place of the cursor.
   std::optional<ray3d::Vec3> draftCorner;
   void SetOrientation(float azimuth, float elevation);
+  /// Brings the top-left view controls up to date with the state. Called on every refresh and view change.
+  void SyncViewControls();
   /// Refreshes the native cursor after command state changes outside a mouse event.
   void RefreshCommandCursor();
   /// Eases the view to an orientation over a fraction of a second (REQ-059); SetOrientation snaps.
@@ -77,6 +79,8 @@ protected:
 private:
   void DrawCursor(QPainter& painter);
   viewcube::Scene CubeScene() const;
+  bool OverViewCube(QPointF point) const;
+  bool SelectViewportFrameAt(QPointF point, bool toggle);
   void StartViewAnimationClock();
   void StepViewAnimation();
   void Cleanup();
@@ -113,6 +117,8 @@ private:
   SelectedEntity::Type m_GripMenuType = SelectedEntity::Type::LineSeg;
   ray3d::Vec3 m_GripMenuPoint{};
   QElapsedTimer m_ViewAnimClock;
+  void BuildViewControls();
+  QWidget* m_ViewControls = nullptr;
   bool m_CubePressed = false;  ///< The press in progress was consumed by the ViewCube.
   std::size_t m_LastMapLogSize = 0;
   int m_LastCaptureGathered = -1;

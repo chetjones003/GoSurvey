@@ -513,11 +513,8 @@ void HandleGradingPick(AppCommandState& st, double wx, double wy, std::vector<st
 void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job);
 void CollectSelectedPointCloudsForExport(AppCommandState& st, std::set<int>& resolved, std::vector<double>& xyz, std::vector<float>& colors, std::vector<float>& intensity, std::int64_t& totalCount);
 const char* PointCloudExportCommandName(PointCloudExportFormat format);
-bool ApplyVisualStyleValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
 bool ApplyCrosshair3dValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
 const char* ProjectionName(Camera::Projection p);
-bool ApplyProjectionValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
-bool ApplyFovValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
 void CommitCircle(AppCommandState& st, float cx, float cy, float cz, float r, float nx, float ny, float nz, std::vector<std::string>& log);
 void ExecuteCenterMarkFromSelection(AppCommandState& st, std::vector<std::string>& log);
 void ExecuteCenterlineFromSelection(AppCommandState& st, std::vector<std::string>& log);

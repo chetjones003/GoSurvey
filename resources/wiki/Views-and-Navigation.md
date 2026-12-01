@@ -107,6 +107,10 @@ To get back to plan view, click **TOP**.
 
 **Ribbon:** View → Visual style **Command:** `VISUALSTYLE`, `VS`, `VSCURRENT`
 
+The top-left corner of the drawing area shows the space, view, projection and visual style in force.
+Click any of them to change it, even in the middle of a command. On a layout, the style applies to the
+selected viewports, or to the only one; with several and none selected, select one first.
+
 How the viewport draws. Inside a layout viewport (model space through a paper-space viewport), the
 style applies to **that viewport**; in model space it applies to the model view.
 
