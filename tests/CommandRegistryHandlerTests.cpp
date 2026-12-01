@@ -610,6 +610,282 @@ TEST_CASE("BSAVEAS updates the discard snapshot and preserves distinct definitio
   }
 }
 
+TEST_CASE("BCLOSE prompts on metadata-only block edits and preserves Save, Discard, and Cancel",
+          "[issue1661][block][bedit][bclose]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+  const auto findDef = [&](const char* name) -> const CadBlockDefinition& {
+    const int idx = CadBlockFindDef(st.drawing.blockDefs, name);
+    REQUIRE(idx >= 0);
+    return st.drawing.blockDefs[static_cast<size_t>(idx)];
+  };
+
+  // One model-space line outside the block so we can verify BCLOSE restores the drawing stash.
+  st.drawing.pushLine({10.0, 10.0, 0.0, 20.0, 10.0, 0.0});
+  st.drawing.userLineAttrs.emplace_back();
+
+  CadBlockDefinition defA;
+  defA.name = "A";
+  defA.units = "feet";
+  defA.content.pushLine({0.0, 0.0, 0.0, 1.0, 0.0, 0.0});
+  st.drawing.blockDefs.push_back(std::move(defA));
+
+  CadBlockDefinition defB;
+  defB.name = "B";
+  defB.units = "feet";
+  defB.content.pushLine({0.0, 0.0, 0.0, 2.0, 0.0, 0.0});
+  st.drawing.blockDefs.push_back(std::move(defB));
+
+  SECTION("ATTDEF without geometry changes prompts on bare BCLOSE and honors Cancel, Save, and Discard") {
+    submit("BEDIT A");
+    REQUIRE(st.blockEditActive);
+    REQUIRE(st.drawing.lineCount() == 1);
+
+    submit("ATTDEF TAG1, Prompt1, Default1");
+    CHECK(st.blockEditorDirty);
+    CHECK(st.cadGpuRevision != st.blockEditCleanRevision);
+
+    // Bare BCLOSE must prompt instead of closing silently.
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().find("unsaved changes") != std::string::npos);
+    CHECK(log.back().find("Save, Don't Save, or Cancel") != std::string::npos);
+
+    // Cancel keeps BEDIT open with the edit intact and still dirty.
+    submit("BCLOSE CANCEL");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    REQUIRE(findDef("A").attrDefs.size() == 1);
+    CHECK(findDef("A").attrDefs.front().tag == "TAG1");
+
+    // Bare BCLOSE prompts again after Cancel; Save closes and preserves TAG1.
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE SAVE");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+    CHECK_FALSE(st.blockEditorDirty);
+    CHECK(st.drawing.lineCount() == 1);
+    REQUIRE(st.drawing.userLinesFlat.size() == 6);
+    CHECK(st.drawing.userLinesFlat[0] == 10.0);
+    REQUIRE(findDef("A").attrDefs.size() == 1);
+    CHECK(findDef("A").attrDefs.front().tag == "TAG1");
+
+    // Re-open, add TAG2, prompt on bare BCLOSE, then Discard reverts back to TAG1.
+    submit("BEDIT A");
+    REQUIRE(st.blockEditActive);
+    submit("ATTDEF TAG2, Prompt2, Default2");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+    CHECK_FALSE(st.blockEditorDirty);
+    REQUIRE(findDef("A").attrDefs.size() == 1);
+    CHECK(findDef("A").attrDefs.front().tag == "TAG1");
+
+    // BSAVE clears dirty state so bare BCLOSE closes cleanly.
+    submit("BEDIT A");
+    submit("ATTDEF TAG3, Prompt3, Default3");
+    submit("BSAVE");
+    CHECK_FALSE(st.blockEditorDirty);
+    submit("BCLOSE");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+    REQUIRE(findDef("A").attrDefs.size() == 2);
+    CHECK(findDef("A").attrDefs[1].tag == "TAG3");
+
+    // BTESTBLOCK round-trip preserves metadata-only dirty state.
+    submit("BEDIT A");
+    submit("ATTDEF TAG4, Prompt4, Default4");
+    submit("BTESTBLOCK");
+    REQUIRE(st.blockTest.has_value());
+    submit("BCLOSE");
+    CHECK_FALSE(st.blockTest.has_value());
+    REQUIRE(st.blockEditActive);
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    REQUIRE(findDef("A").attrDefs.size() == 2);
+  }
+
+  SECTION("BLOCKUNITS without geometry changes prompts on bare BCLOSE and honors Cancel, Save, and Discard") {
+    // Outside BEDIT, changing units still advances cadGpuRevision for drawing dirty tracking.
+    const uint32_t revOutside = st.cadGpuRevision;
+    submit("BLOCKUNITS B, meters");
+    CHECK(findDef("B").units == "meters");
+    CHECK(st.cadGpuRevision != revOutside);
+
+    submit("BEDIT A");
+    REQUIRE(st.blockEditActive);
+
+    // No-op units change does not dirty the session.
+    submit("BLOCKUNITS A, feet");
+    CHECK_FALSE(st.blockEditorDirty);
+    submit("BCLOSE");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+
+    // Changing a different block's units while A is clean does not falsely prompt for A.
+    submit("BEDIT A");
+    REQUIRE(st.blockEditActive);
+    submit("BLOCKUNITS B, inches");
+    CHECK(findDef("B").units == "inches");
+    CHECK_FALSE(st.blockEditorDirty);
+    submit("BCLOSE");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(findDef("B").units == "inches");
+
+    // Changing the open block's units (case-insensitive name) dirties the session and prompts.
+    submit("BEDIT A");
+    REQUIRE(st.blockEditActive);
+    submit("BLOCKUNITS a, inches");
+    CHECK(st.blockEditorDirty);
+    CHECK(st.cadGpuRevision != st.blockEditCleanRevision);
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+
+    // Cancel keeps the editor open and preserves the pending units change.
+    submit("BCLOSE CANCEL");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    CHECK(findDef("A").units == "inches");
+
+    // Save persists the units change.
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    submit("BCLOSE SAVE");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(findDef("A").units == "inches");
+
+    // Discard reverts the units change back to the snapshot.
+    submit("BEDIT A");
+    submit("BLOCKUNITS A, millimeters");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(findDef("A").units == "inches");
+  }
+
+  SECTION("Connection and fitting metadata-only edits prompt on bare BCLOSE and discard cleanly") {
+    submit("BEDIT A");
+    REQUIRE(st.blockEditActive);
+
+    // BLOCKFITTING with all defaults (no change) stays clean.
+    submit("BLOCKFITTING");
+    submit("");
+    submit("");
+    submit("");
+    submit("");
+    CHECK_FALSE(st.blockEditorDirty);
+    submit("BCLOSE");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+
+    // BLOCKFITTING changing metadata dirties and prompts; Discard reverts it.
+    submit("BEDIT A");
+    submit("BLOCKFITTING");
+    submit("elbow-90");
+    submit("4in");
+    submit("CS150");
+    submit("E90-4");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(findDef("A").partType == CadPipePartType::None);
+    CHECK(findDef("A").nominalSize.empty());
+
+    // BCONNECT adding a port dirties and prompts; Save persists it.
+    submit("BEDIT A");
+    submit("BCONNECT P1");
+    submit("4in");
+    submit("inlet");
+    submit("0.25");
+    submit("class150");
+    submit("0, 0, 0, 0, 0, 1");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE SAVE");
+    CHECK_FALSE(st.blockEditActive);
+    REQUIRE(findDef("A").connections.size() == 1);
+
+    // BCONNECTMODE adding a mode dirties and prompts; Save persists it.
+    submit("BEDIT A");
+    submit("BCONNECTMODE P1");
+    submit("pipe");
+    submit("pipe-end");
+    submit("inlet");
+    submit("0.25");
+    submit("");
+    submit("y");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE SAVE");
+    CHECK_FALSE(st.blockEditActive);
+    REQUIRE(findDef("A").connections[0].modes.size() == 1);
+
+    // BCONNECTMODE removing a mode dirties and prompts; Discard restores it.
+    submit("BEDIT A");
+    submit("BCONNECTMODE P1");
+    submit("pipe");
+    submit("y");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    REQUIRE(findDef("A").connections[0].modes.size() == 1);
+
+    // BCONNECTEDIT updating a port dirties and prompts; Discard reverts it.
+    submit("BEDIT A");
+    submit("BCONNECTEDIT P1");
+    submit("n");
+    submit("6in");
+    submit("outlet");
+    submit("0.5");
+    submit("class300");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(findDef("A").connections[0].nominalSize == "4in");
+    CHECK(findDef("A").connections[0].role == CadBlockConnectionRole::Inlet);
+
+    // BCONNECTEDIT removing a port dirties and prompts; Discard restores it.
+    submit("BEDIT A");
+    submit("BCONNECTEDIT P1");
+    submit("y");
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    REQUIRE(findDef("A").connections.size() == 1);
+  }
+}
+
 TEST_CASE("BEDITADD records the requested visibility state", "[issue1666][block][bedit]") {
   AppCommandState st;
   st.documents.resize(1);
