@@ -357,8 +357,13 @@ TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dim
   REQUIRE(s.arrows.size() == 2);
   CHECK(s.arrows[0].x0 == Catch::Approx(0.f));
   CHECK((s.arrows[0].x1 + s.arrows[0].x2) * .5f == Catch::Approx(-8.f));
+  CHECK(std::abs(s.arrows[0].y1 - s.arrows[0].y2) == Catch::Approx(8.f / 3.f));
   CHECK(s.arrows[1].x0 == Catch::Approx(10.f));
   CHECK((s.arrows[1].x1 + s.arrows[1].x2) * .5f == Catch::Approx(18.f));
+  CHECK(std::any_of(s.segs.begin(), s.segs.end(), [](const CadDimWorldSeg& seg) {
+    return seg.kind == CadDimWorldSeg::Kind::DimLine &&
+        seg.x0 == Catch::Approx(-16.f) && seg.x1 == Catch::Approx(-8.f);
+  }));
   CHECK(CadDimTextHeightWorld(a, &style, p.modelUnitsPerPlottedInch) == Catch::Approx(2.f));
 
   SECTION("Arrows remain inside a wide span") {
@@ -382,5 +387,10 @@ TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dim
     REQUIRE(s.arrows.size() == 2);
     CHECK(s.arrows[0].x0 == Catch::Approx(5.f));
     CHECK((s.arrows[0].y1 + s.arrows[0].y2) * .5f == Catch::Approx(-8.f));
+    CHECK(std::any_of(s.segs.begin(), s.segs.end(), [](const CadDimWorldSeg& seg) {
+      return seg.kind == CadDimWorldSeg::Kind::DimLine &&
+          std::hypot(seg.x0, seg.y0) == Catch::Approx(5.f) &&
+          std::hypot(seg.x1, seg.y1) == Catch::Approx(5.f);
+    }));
   }
 }
