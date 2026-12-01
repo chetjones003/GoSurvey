@@ -228,27 +228,6 @@ void RenameBlockInDrawingContent(DrawingContent& content, std::string_view oldNa
   RenameMultileaderStyleBlock(content.activeMultileaderStyle, oldName, newName);
 }
 
-void RenameBlockNameInList(std::vector<std::string>& names, std::string_view oldName, const std::string& newName) {
-  bool replaced = false;
-  for (std::string& entry : names) {
-    if (CadBlockEqCi(entry, oldName)) {
-      entry = newName;
-      replaced = true;
-    }
-  }
-  if (!replaced)
-    return;
-  std::vector<std::string> deduped;
-  deduped.reserve(names.size());
-  for (std::string& entry : names) {
-    const bool seen = std::any_of(deduped.begin(), deduped.end(),
-                                  [&](const std::string& existing) { return CadBlockEqCi(existing, entry); });
-    if (!seen)
-      deduped.push_back(std::move(entry));
-  }
-  names = std::move(deduped);
-}
-
 } // namespace
 
 int PickCadBlockRefAt(float wx, float wy, const AppCommandState& st, float orthoHalfHeightWorld) {
@@ -795,13 +774,22 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     const std::string old = st.drawing.blockDefs[static_cast<size_t>(di)].name;
     const std::string& newName = f[1];
     const bool editorWasClean = st.blockEditActive && st.cadGpuRevision == st.blockEditCleanRevision;
-    if (!st.blockEditActive)
+    if (!st.blockEditActive) {
       PushUndoSnapshot(st, "Blockrename");
+      if (st.activeDrawingIdx >= 0 && static_cast<size_t>(st.activeDrawingIdx) < st.documents.size()) {
+        auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+        if (!doc.undoStack.empty())
+          doc.undoStack.back().blockSessionRenames.push_back({old, newName});
+      }
+    }
     RenameBlockInDrawingContent(st.drawing, old, newName);
     if (st.blockEditActive) {
       RenameBlockInDrawingContent(st.blockEditModelStash.content, old, newName);
       if (st.activeDrawingIdx >= 0 && static_cast<size_t>(st.activeDrawingIdx) < st.documents.size()) {
         auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+        if (st.blockEditUndoMark > 0 && st.blockEditUndoMark <= doc.undoStack.size() &&
+            doc.undoStack[st.blockEditUndoMark - 1].description == "Bedit")
+          doc.undoStack[st.blockEditUndoMark - 1].blockSessionRenames.push_back({old, newName});
         for (size_t i = st.blockEditUndoMark; i < doc.undoStack.size(); ++i)
           RenameBlockInDrawingContent(doc.undoStack[i].content, old, newName);
         for (DrawingGeometrySnapshot& snap : doc.redoStack)
@@ -813,16 +801,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     if (!st.blockEditorSnapshot.name.empty() && CadBlockEqCi(st.blockEditorSnapshot.name, old))
       st.blockEditorSnapshot.name = newName;
     RenameBlockNestedRefs(st.blockEditorSnapshot.content.nested, old, newName);
-    RenameMultileaderStyleBlock(st.mleaderStyleDraft, old, newName);
-    RenameBlockNameInList(st.blockRecent, old, newName);
-    RenameBlockNameInList(st.blockFavorites, old, newName);
-    RenameBlockNameInList(st.pipeFittingThumbStale, old, newName);
-    if (CadBlockEqCi(st.insertBlockName, old))
-      std::snprintf(st.insertBlockName, sizeof(st.insertBlockName), "%s", newName.c_str());
-    if (CadBlockEqCi(st.blockEditPickerName, old))
-      std::snprintf(st.blockEditPickerName, sizeof(st.blockEditPickerName), "%s", newName.c_str());
-    if (CadBlockEqCi(st.wblockName, old))
-      std::snprintf(st.wblockName, sizeof(st.wblockName), "%s", newName.c_str());
+    CadRenameBlockSessionFields(st, old, newName);
     BumpCadGpuCache(st);
     if (editorWasClean)
       st.blockEditCleanRevision = st.cadGpuRevision;
