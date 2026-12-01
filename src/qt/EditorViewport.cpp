@@ -1161,13 +1161,15 @@ void EditorViewport::paintGL() {
         path.addPolygon(loop);
         path.closeSubpath();
       }
-      QColor color("#d9d9d9");
+      constexpr float gray = 217.f / 255.f;
+      float rgba[4] = {gray, gray, gray, 1.f};
       if (fi < layout.paperFilledRegionAttrs.size()) {
-        const QColor entityColor(QString::fromUtf8(layout.paperFilledRegionAttrs[fi].color.c_str()));
-        if (entityColor.isValid()) color = entityColor;
+        const EntityAttributes& attr = layout.paperFilledRegionAttrs[fi];
+        const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, attr.layer.empty() ? "0" : attr.layer);
+        ResolveEntityRgbaForViewport(attr, layer, gray, gray, gray, rgba);
       }
       painter.setPen(Qt::NoPen);
-      painter.setBrush(color);
+      painter.setBrush(QColor::fromRgbF(rgba[0], rgba[1], rgba[2], rgba[3]));
       painter.drawPath(path);
     }
     painter.setBrush(Qt::NoBrush);

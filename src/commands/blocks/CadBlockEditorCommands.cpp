@@ -46,6 +46,11 @@ void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockCont
                                                c->lineVis, st.drawing.lineCount());
   c->circleVis = BlockVisibilityForEditedEntities(st.drawing.userCircleAttrs, c->userCircleAttrs,
                                                  c->circleVis, st.drawing.circleCount());
+  for (size_t i = 0; i < c->lineVis.size() && i < st.drawing.userLineAttrs.size(); ++i) {
+    if (const auto it = st.blockEditAddedLineVis.find(st.drawing.userLineAttrs[i].id);
+        it != st.blockEditAddedLineVis.end())
+      c->lineVis[i] = it->second;
+  }
   // Same entity store copy as CadBlockCaptureDrawing, then the attribute arrays are padded.
   static_cast<CadEntityStore&>(*c) = static_cast<const CadEntityStore&>(st.drawing);
   c->userLineAttrs.resize(st.drawing.lineCount());
@@ -258,8 +263,12 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     std::string mode = "convert";
-    if (f.size() >= 4)
+    if (f.size() >= 4 && !f[3].empty())
       mode = StringUtil::toLowerAsciiCopy(f[3]);
+    if (mode != "convert" && mode != "delete" && mode != "retain") {
+      log.push_back("BLOCK — unknown mode \"" + f[3] + "\"; use RETAIN, DELETE or CONVERT.");
+      return true;
+    }
     PushUndoSnapshot(st, "Block");
     CadBlockDefinition def;
     def.name = f[0];
@@ -279,7 +288,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     if (mode == "delete" || mode == "convert")
       EraseSelectedSources(st);
     st.selection.clear();
-    if (mode == "convert" || mode.empty()) {
+    if (mode == "convert") {
       CadBlockRef r;
       r.defName = f[0];
       r.xf.x = bx;
@@ -917,17 +926,29 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BEDITADD — x1, y1, x2, y2 must be numbers.");
       return true;
     }
+    const std::string visState = f.size() >= 6 ? f[5] : std::string();
     PushUndoSnapshot(st, "BEDITADD");
     if (st.blockEditActive) {
       // ADR-043: an active session keeps the geometry in the model arrays; add there so it survives
       // the harvest on Save (and shows in the isolated view like any other draw).
       st.drawing.pushLine(CadLineRecord{x1, y1, 0.0, x2, y2, 0.0});
-      st.drawing.userLineAttrs.push_back(EntityAttributes{});
+      EntityAttributes attrs{};
+      if (!visState.empty()) {
+        // The harvest matches visibility by entity id, so the line needs its id now.
+        EnsureEntityIds(st);
+        attrs.id = AllocEntityId(st);
+        st.blockEditAddedLineVis.insert_or_assign(attrs.id, visState);
+      }
+      st.drawing.userLineAttrs.push_back(std::move(attrs));
     } else {
       CadBlockContent& c = st.drawing.blockDefs[static_cast<size_t>(di)].content;
       c.pushLine(CadLineRecord{x1, y1, 0.0, x2, y2, 0.0});
-      c.userLineAttrs.push_back(EntityAttributes{});
-      c.lineVis.push_back(f.size() >= 6 ? f[5] : std::string());
+      // Older definitions can have fewer attributes or tags than lines; resize so the new entries land
+      // on the line just added.
+      c.userLineAttrs.resize(c.lineCount());
+      c.userLineAttrs.back() = EntityAttributes{};
+      c.lineVis.resize(c.lineCount());
+      c.lineVis.back() = visState;
     }
     st.blockEditorDirty = true;
     BumpCadGpuCache(st);
