@@ -886,6 +886,16 @@ float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::str
   return static_cast<float>(document.size().height());
 }
 
+// Whether the object \p is names shows as selected: picked, under the cursor, or caught by the open selection
+// box. Only where it can be picked: model space, or the layout viewport being edited.
+template <class Is>
+static bool AnyLit(const AppCommandState& state, const Viewport* vp, const Is& is) {
+  if (vp != nullptr && vp != CadFloatingViewport(state)) return false;
+  return std::any_of(state.selection.begin(), state.selection.end(), is) ||
+         (state.viewportHoverEntityValid && is(state.viewportHoverEntity)) ||
+         (state.selBoxWaitingSecond && std::any_of(state.selBoxPreview.begin(), state.selBoxPreview.end(), is));
+}
+
 // The model view, or with \p vp a sheet viewport's: its annotation scale and frozen layers apply, and the
 // selection, drafts and drawing aids of the model view are left out.
 static void DrawAnnotations(QPainter& painter, const AppCommandState& state, float width, float height,
@@ -985,7 +995,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
         textColor = ink(QColor::fromRgbF(trgb[0], trgb[1], trgb[2]));
       }
     }
-    const bool selected = vp == nullptr && std::any_of(state.selection.begin(), state.selection.end(), [&](const auto& value) {
+    const bool selected = AnyLit(state, vp, [&](const SelectedEntity& value) {
       return blockText ? value.type == SelectedEntity::Type::BlockRef && value.index == blockText->ref
                        : value.type == SelectedEntity::Type::Annotation && value.index == static_cast<int>(i);
     });
@@ -1260,8 +1270,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
     float rgb[3]{1.f, 1.f, 1.f};
     if (attrs) CadColorResolveRgb(storedColor(attrs->color, layer), 1, 1, 1, rgb);
     QColor color = ink(QColor::fromRgbF(rgb[0], rgb[1], rgb[2]));
-    for (const auto& selected : state.selection)
-      if (vp == nullptr && selected.type == SelectedEntity::Type::Multileader && selected.index == static_cast<int>(i))
+    if (AnyLit(state, vp, [i](const SelectedEntity& e) { return e.type == SelectedEntity::Type::Multileader && e.index == static_cast<int>(i); }))
         color = QColor("#62aaff");
     if (!StyleProperty(style.props, "leaderColor").empty()) {
       float rgbStyle[3] = {color.redF(), color.greenF(), color.blueF()};
@@ -1348,8 +1357,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
                                   0.9f, 0.9f, 0.9f, rgb);
     QColor color = QColor::fromRgbF(rgb[0], rgb[1], rgb[2]);
     bool selected = false;
-    for (const auto& entity : state.selection)
-      selected |= vp == nullptr && entity.type == SelectedEntity::Type::PositionMarker && entity.index == static_cast<int>(i);
+    selected = AnyLit(state, vp, [i](const SelectedEntity& e) { return e.type == SelectedEntity::Type::PositionMarker && e.index == static_cast<int>(i); });
     const QPointF center = project(marker.x, marker.y, marker.z);
     const QPointF edge = project(marker.x + markerRadius, marker.y, marker.z);
     const double radius = std::max(4.0, std::hypot(edge.x() - center.x(), edge.y() - center.y()));
@@ -1377,7 +1385,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
     if (attrs) for (const auto& row : state.drawing.drawingLayerTable) if (row.name == attrs->layer) { layer = &row; break; }
     if (!shown(layer)) continue;
     layer = inViewport(layer);
-    const bool selected = vp == nullptr && std::any_of(state.selection.begin(), state.selection.end(), [ti](const SelectedEntity& e) {
+    const bool selected = AnyLit(state, vp, [ti](const SelectedEntity& e) {
       return e.type == SelectedEntity::Type::Table && e.index == static_cast<int>(ti);
     });
     const CadTableStyle* tableStyle = CadTableFindStyle(state.drawing.tableStyles, table.styleName);

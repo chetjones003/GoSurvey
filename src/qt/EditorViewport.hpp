@@ -58,6 +58,7 @@ public:
   void SetGrid(bool enabled) { m_Grid = enabled; update(); }
   void InvalidateGeometry();
   void CancelSelectionBox();
+  void SyncSelectionBoxAnchor();
   bool CancelGripEdit();
   bool IsRendererReady() const { return m_Ready; }
   void BeginWindowResizePreview();
@@ -145,7 +146,6 @@ private:
   bool m_Grid = true;
   bool m_LeftDragSelection = false;
   bool m_PendingIdleSelectionClick = false;
-  bool m_IdleBoxFirstClickPending = false;
   bool m_HasSelectionBoxSnapshot = false;
   std::vector<SelectedEntity> m_SelectionBeforeBox;
   std::vector<int> m_SurveySelectionBeforeBox;

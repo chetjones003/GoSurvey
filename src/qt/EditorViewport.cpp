@@ -511,7 +511,6 @@ void EditorViewport::CancelSelectionBox() {
   m_State.selBoxWaitingSecond = false;
   m_State.selBoxPreview.clear();
   m_LeftDragSelection = false;
-  m_IdleBoxFirstClickPending = false;
   if (changed) changed();
   update();
 }
@@ -921,6 +920,11 @@ void EditorViewport::paintGL() {
     // The object under the cursor, in the renderer's hover channel (the sub-object hover shares it).
     std::vector<float> hoverLines, hoverCircles;
     if (m_PointerInside) BuildHoverHighlight(m_State, &hoverLines, &hoverCircles);
+    // What the open selection box would select, in the same channel.
+    std::vector<float> boxLines, boxCircles;
+    BuildBoxPreviewHighlight(m_State, &boxLines, &boxCircles);
+    hoverLines.insert(hoverLines.end(), boxLines.begin(), boxLines.end());
+    hoverCircles.insert(hoverCircles.end(), boxCircles.begin(), boxCircles.end());
     subHoverLines.insert(subHoverLines.end(), hoverLines.begin(), hoverLines.end());
     RefreshSolidDisplayGeometry(m_State);
     RefreshSurfaceDisplayGeometry(m_State);
@@ -1740,6 +1744,7 @@ void EditorViewport::paintGL() {
     painter.restore();
   }
   if (m_State.selBoxWaitingSecond) {
+    SyncSelectionBoxAnchor();
     const bool window = m_Last.x() >= m_State.selBoxAnchorScreenX;
     const QColor color = window ? QColor(70, 140, 220) : QColor(65, 190, 125);
     painter.setPen(QPen(color, 1, window ? Qt::SolidLine : Qt::DashLine));
@@ -1971,11 +1976,22 @@ void EditorViewport::CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modif
   if (changed) changed();
 }
 
+// The box's first corner is a place in the drawing: after a pan or zoom it is somewhere else on screen.
+void EditorViewport::SyncSelectionBoxAnchor() {
+  if (!m_State.selBoxWaitingSecond) return;
+  float x = 0.f, y = 0.f;
+  CadViewCamera(m_State).WorldToScreen(m_State.selBoxAnchorX, m_State.selBoxAnchorY, m_State.selBoxAnchorZ,
+      static_cast<float>(width()), static_cast<float>(height()), &x, &y);
+  if (!std::isfinite(x) || !std::isfinite(y)) return;
+  m_State.selBoxAnchorScreenX = x;
+  m_State.selBoxAnchorScreenY = y;
+}
+
 void EditorViewport::mousePressEvent(QMouseEvent* event) {
   setFocus();
+  SyncSelectionBoxAnchor();
   if (event->button() == Qt::LeftButton) {
     m_PendingIdleSelectionClick = false;
-    m_IdleBoxFirstClickPending = false;
   }
   m_Last = event->position();
   const auto projectReadOnly = [this] {
@@ -2400,7 +2416,11 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         m_SelectionBeforeBox = m_State.selection;
         m_SurveySelectionBeforeBox = m_State.selectedSurveyPointIndices;
         m_HasSelectionBoxSnapshot = true;
-        m_IdleBoxFirstClickPending = true;
+        // The box opens on the press: a drag ends it on the release, a click waits for the second corner.
+        BeginSelectionBoxCorner(m_State, static_cast<float>(rawCursor.x), static_cast<float>(rawCursor.y),
+            static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()));
+        m_SelectionPress = m_Last;
+        m_LeftDragSelection = true;
       }
     }
   }
@@ -2746,7 +2766,8 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     m_State.uiCursorWorldX = static_cast<float>(CadCoord::WorldXFromLocal(m_State, m_Cursor.x));
     m_State.uiCursorWorldY = static_cast<float>(CadCoord::WorldYFromLocal(m_State, m_Cursor.y));
     m_State.uiCursorWorldZ = static_cast<float>(m_Cursor.z);
-    if (m_State.selBoxWaitingSecond) UpdateSelectionBoxPreview(m_State, static_cast<float>(m_Cursor.x),
+    SyncSelectionBoxAnchor();
+    if (m_State.selBoxWaitingSecond && InModel()) UpdateSelectionBoxPreview(m_State, static_cast<float>(m_Cursor.x),
         static_cast<float>(m_Cursor.y), m_Last.x() >= m_State.selBoxAnchorScreenX,
         CadViewIsPlan(m_State) ? nullptr : &camera, static_cast<float>(width()), static_cast<float>(height()));
     const auto route = ViewportClickRouteFor(m_State);
@@ -2878,17 +2899,6 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     m_SubObjectSelectionBeforePendingClick.clear();
     m_PendingIdlePick = {};
   }
-  if (event->button() == Qt::LeftButton && m_IdleBoxFirstClickPending &&
-      m_State.active == AppCommandState::Kind::None && !InFloatingModelSpace(m_State)) {
-    m_IdleBoxFirstClickPending = false;
-    ray3d::Vec3 point;
-    if (WorldPoint(event->position(), point)) {
-      BeginSelectionBoxCorner(m_State, static_cast<float>(point.x), static_cast<float>(point.y),
-          static_cast<float>(event->position().x()), static_cast<float>(event->position().y()));
-    } else {
-      CancelSelectionBox();
-    }
-  }
   if (event->button() == Qt::LeftButton && m_LeftDragSelection) {
     const QPointF delta = event->position() - m_SelectionPress;
     if (std::abs(delta.x()) + std::abs(delta.y()) > 3.0 && m_State.selBoxWaitingSecond) {
@@ -2897,7 +2907,7 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
         const Camera camera = CadViewCamera(m_State);
         const auto ray = camera.ScreenRay(event->position().x(), event->position().y(), width(), height());
         SubmitViewportPick(m_State, point.x, point.y, m_Log, event->modifiers() & Qt::ShiftModifier,
-            event->position().x() >= m_SelectionPress.x(), CadViewIsPlan(m_State) ? nullptr : &ray);
+            event->position().x() >= m_State.selBoxAnchorScreenX, CadViewIsPlan(m_State) ? nullptr : &ray);
         m_HasSelectionBoxSnapshot = false;
         m_SelectionBeforeBox.clear();
         m_SurveySelectionBeforeBox.clear();
