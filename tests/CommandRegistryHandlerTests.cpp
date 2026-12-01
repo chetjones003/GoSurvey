@@ -15,6 +15,7 @@
 // Linked into GoSurveySnapTests: needs gosurvey_domain for ProcessCommandLineSubmit / CadCommands.cpp.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 #include <cstdio>
@@ -159,6 +160,80 @@ TEST_CASE("Block commands reject invalid numeric fields before changing the draw
     CHECK(st.drawing.cadBlockRefs.size() == 1);
     CHECK(st.documents.front().undoStack.size() == undoDepth);
     CHECK(st.documents.front().redoStack.size() == redoDepth);
+  }
+}
+
+TEST_CASE("BLOCK treats a blank mode as CONVERT and rejects an unknown one", "[commands][issue1663][block][undo]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    log.clear();
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+  const auto checkUnchanged = [&](const auto& lines, size_t undoDepth, size_t redoDepth) {
+    CHECK(st.drawing.userLinesFlat == lines);
+    CHECK(st.drawing.blockDefs.empty());
+    CHECK(st.drawing.cadBlockRefs.empty());
+    CHECK(st.drawing.cadBlockRefAttrs.empty());
+    REQUIRE(st.selection.size() == 1);
+    CHECK(st.selection.front().type == SelectedEntity::Type::LineSeg);
+    CHECK(st.documents.front().undoStack.size() == undoDepth);
+    CHECK(st.documents.front().redoStack.size() == redoDepth);
+  };
+
+  // An extra line that is undone leaves a redo entry, so a stray undo snapshot would also show there.
+  submit("MKLINE 1,2, 3,4");
+  submit("MKLINE 0,0, 1,1");
+  submit("UNDO");
+  REQUIRE(st.drawing.lineCount() == 1);
+  submit("SELLINE");
+  REQUIRE(st.selection.size() == 1);
+  const auto lines = st.drawing.userLinesFlat;
+  const auto undoDepth = st.documents.front().undoStack.size();
+  const auto redoDepth = st.documents.front().redoStack.size();
+  REQUIRE(undoDepth > 0);
+  REQUIRE(redoDepth > 0);
+
+  SECTION("Omitted, blank and explicit CONVERT all replace the source with one reference") {
+    const std::string command = GENERATE(as<std::string>{}, "BLOCK A,0,0", "BLOCK A,0,0,", "BLOCK A,0,0,   ", "BLOCK A,0,0,,0",
+                                         "BLOCK A,0,0,  ,5", "-BLOCK A,0,0,,0", "BLOCK A,0,0,Convert");
+    CAPTURE(command);
+    submit(command);
+    REQUIRE(st.drawing.blockDefs.size() == 1);
+    CHECK(st.drawing.blockDefs.front().content.lineCount() == 1);
+    CHECK(st.drawing.lineCount() == 0);
+    CHECK(st.drawing.cadBlockRefs.size() == 1);
+    CHECK(st.documents.front().undoStack.size() == undoDepth + 1);
+    submit("UNDO");
+    CHECK(st.drawing.userLinesFlat == lines);
+    CHECK(st.drawing.blockDefs.empty());
+    CHECK(st.drawing.cadBlockRefs.empty());
+  }
+
+  SECTION("RETAIN keeps the source and inserts nothing") {
+    submit("BLOCK A,0,0,retain");
+    CHECK(st.drawing.blockDefs.size() == 1);
+    CHECK(st.drawing.userLinesFlat == lines);
+    CHECK(st.drawing.cadBlockRefs.empty());
+  }
+
+  SECTION("DELETE erases the source and inserts nothing") {
+    submit("BLOCK A,0,0,Delete,0");
+    CHECK(st.drawing.blockDefs.size() == 1);
+    CHECK(st.drawing.lineCount() == 0);
+    CHECK(st.drawing.cadBlockRefs.empty());
+  }
+
+  SECTION("An unrecognized mode changes neither the drawing nor undo history") {
+    const std::string command = GENERATE(as<std::string>{}, "BLOCK A,0,0,bogus", "BLOCK A,0,0,bogus,0", "-BLOCK A,0,0,bogus",
+                                         "BLOCK A,0,0,conv", "BLOCK A,0,0,converts", "BLOCK A,0,0,0");
+    CAPTURE(command);
+    submit(command);
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().find("unknown mode") != std::string::npos);
+    checkUnchanged(lines, undoDepth, redoDepth);
   }
 }
 
@@ -808,5 +883,111 @@ TEST_CASE("BCLOSE prompts on metadata-only block edits and preserves Save, Disca
     submit("BCLOSE DISCARD");
     CHECK_FALSE(st.blockEditActive);
     REQUIRE(findDef("A").connections.size() == 1);
+  }
+}
+
+TEST_CASE("BEDITADD records the requested visibility state", "[issue1666][block][bedit]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+  const auto content = [&](const char* name) -> const CadBlockContent& {
+    const int idx = CadBlockFindDef(st.drawing.blockDefs, name);
+    REQUIRE(idx >= 0);
+    return st.drawing.blockDefs[static_cast<size_t>(idx)].content;
+  };
+  const auto visibleLines = [&](const char* name, const char* state) {
+    CadBlockRef ref;
+    ref.defName = name;
+    ref.visState = state;
+    std::vector<CadBlockWorldSeg> segs;
+    CadBlockCollectWorldLines(st.drawing.blockDefs, ref, EntityAttributes{}, &segs);
+    return segs.size();
+  };
+  using Vis = std::vector<std::string>;
+
+  CadBlockDefinition def;
+  def.name = "Host";
+  def.visibilityStates = {"StateA", "StateB"};
+  def.content.pushLine({0, 5, 0, 1, 5, 0});  // no attributes or tags, as in older definitions
+  st.drawing.blockDefs.push_back(std::move(def));
+
+  SECTION("active session, BSAVE then BCLOSE") {
+    submit("BEDIT Host");
+    REQUIRE(st.blockEditActive);
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    submit("BEDITADD LINE,0,0,1,2");
+    submit("BSAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA", ""});
+    submit("BSAVE");
+    submit("BCLOSE");
+    REQUIRE_FALSE(st.blockEditActive);
+    CHECK(content("Host").lineVis == Vis{"", "StateA", ""});
+    CHECK(visibleLines("Host", "StateA") == 3);
+    CHECK(visibleLines("Host", "StateB") == 2);
+
+    // A later session keeps the saved tag and can add to it.
+    submit("BEDIT Host");
+    submit("BEDITADD LINE,0,0,1,3,StateB");
+    submit("BCLOSE SAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA", "", "StateB"});
+    CHECK(visibleLines("Host", "StateA") == 3);
+    CHECK(visibleLines("Host", "StateB") == 3);
+  }
+
+  SECTION("active session, tag follows its line through erase, undo and redo") {
+    submit("BEDIT Host");
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    submit("BEDITADD LINE,0,0,1,2,StateB");
+    st.selection = {{SelectedEntity::Type::LineSeg, 0}, {SelectedEntity::Type::LineSeg, 1}};
+    submit("ERASE");
+    REQUIRE(st.drawing.lineCount() == 1);
+    submit("BSAVE");
+    CHECK(content("Host").lineVis == Vis{"StateB"});
+    REQUIRE(DoUndo(st, log));
+    REQUIRE(st.drawing.lineCount() == 3);
+    REQUIRE(DoUndo(st, log));
+    REQUIRE(st.drawing.lineCount() == 2);
+    submit("BSAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA"});
+    REQUIRE(DoRedo(st, log));
+    submit("BCLOSE SAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA", "StateB"});
+  }
+
+  SECTION("active session, undone line does not tag its replacement") {
+    submit("BEDIT Host");
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    REQUIRE(DoUndo(st, log));
+    submit("BEDITADD LINE,0,0,1,2");
+    submit("BCLOSE SAVE");
+    CHECK(content("Host").lineVis == Vis{"", ""});
+  }
+
+  SECTION("active session, BSAVEAS tags only the copy and DISCARD drops later tags") {
+    submit("BEDIT Host");
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    submit("BSAVEAS Copy");
+    submit("BEDITADD LINE,0,0,1,2,StateB");
+    submit("BCLOSE DISCARD");
+    CHECK(content("Host").lineCount() == 1);
+    CHECK(content("Host").lineVis.empty());
+    CHECK(content("Copy").lineVis == Vis{"", "StateA"});
+  }
+
+  SECTION("inactive path tags the added line, not an earlier untagged one") {
+    st.blockEditorName = "Host";
+    submit("BEDITADD LINE,0,0,1,1,StateA");
+    submit("BEDITADD LINE,0,0,1,2");
+    REQUIRE_FALSE(st.blockEditActive);
+    CHECK(content("Host").lineVis == Vis{"", "StateA", ""});
+    CHECK(content("Host").userLineAttrs.size() == 3);
+    submit("BSAVE");
+    CHECK(content("Host").lineVis == Vis{"", "StateA", ""});
+    CHECK(visibleLines("Host", "StateA") == 3);
+    CHECK(visibleLines("Host", "StateB") == 2);
   }
 }
