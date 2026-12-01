@@ -534,3 +534,222 @@ TEST_CASE("BSAVEAS updates the discard snapshot and preserves distinct definitio
     CHECK(b.content.lineVis == std::vector<std::string>{"Closed"});
   }
 }
+
+TEST_CASE("BLOCKRENAME updates model, paper, nested, stashed, and active BEDIT references",
+          "[issue1662][block][blockrename][bedit]") {
+  AppCommandState st;
+  st.documents.resize(1);
+  st.activeDrawingIdx = 0;
+  std::vector<std::string> log;
+  const auto submit = [&](std::string command) {
+    ProcessCommandLineSubmit(command.data(), static_cast<int>(command.size() + 1), st, log);
+  };
+  const auto findDef = [&](const char* name) -> const CadBlockDefinition& {
+    const int idx = CadBlockFindDef(st.drawing.blockDefs, name);
+    REQUIRE(idx >= 0);
+    return st.drawing.blockDefs[static_cast<size_t>(idx)];
+  };
+
+  CadBlockDefinition childDef;
+  childDef.name = "CHILD";
+  childDef.content.pushLine({0, 0, 0, 2, 0, 0});
+  st.drawing.blockDefs.push_back(std::move(childDef));
+
+  CadBlockDefinition hostDef;
+  hostDef.name = "HOST";
+  hostDef.content.pushLine({0, 0, 0, 1, 0, 0});
+  CadBlockNested nestedChild;
+  nestedChild.defName = "CHILD";
+  hostDef.content.nested.push_back(std::move(nestedChild));
+  st.drawing.blockDefs.push_back(std::move(hostDef));
+
+  CadBlockRef modelHost;
+  modelHost.defName = "HOST";
+  st.drawing.cadBlockRefs.push_back(modelHost);
+  st.drawing.cadBlockRefAttrs.emplace_back();
+
+  CadBlockRef modelChild;
+  modelChild.defName = "CHILD";
+  modelChild.dynamicCanonicalName = "CHILD";
+  st.drawing.cadBlockRefs.push_back(modelChild);
+  st.drawing.cadBlockRefAttrs.emplace_back();
+
+  AddPaperLayout(st);
+  REQUIRE_FALSE(st.drawing.paperLayouts.empty());
+  CadBlockRef paperHost;
+  paperHost.defName = "HOST";
+  st.drawing.paperLayouts[0].paperBlockRefs.push_back(paperHost);
+  st.drawing.paperLayouts[0].paperBlockRefAttrs.emplace_back();
+
+  CadBlockRef paperChild;
+  paperChild.defName = "CHILD";
+  paperChild.dynamicCanonicalName = "CHILD";
+  st.drawing.paperLayouts[0].paperBlockRefs.push_back(paperChild);
+  st.drawing.paperLayouts[0].paperBlockRefAttrs.emplace_back();
+
+  if (!st.drawing.surveyPointStyles.empty())
+    st.drawing.surveyPointStyles[0].markerBlockName = "CHILD";
+  st.blockRecent = {"CHILD", "HOST"};
+  st.blockFavorites = {"CHILD"};
+  std::snprintf(st.insertBlockName, sizeof(st.insertBlockName), "%s", "CHILD");
+
+  SECTION("Outside BEDIT: updates model, paper, nested, and style references and supports UNDO/REDO") {
+    submit("BLOCKRENAME child, CHILD_RENAMED");
+
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD") < 0);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD_RENAMED") >= 0);
+    CHECK(st.drawing.cadBlockRefs[1].defName == "CHILD_RENAMED");
+    CHECK(st.drawing.cadBlockRefs[1].dynamicCanonicalName == "CHILD_RENAMED");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[1].defName == "CHILD_RENAMED");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[1].dynamicCanonicalName == "CHILD_RENAMED");
+    REQUIRE(findDef("HOST").content.nested.size() == 1);
+    CHECK(findDef("HOST").content.nested[0].defName == "CHILD_RENAMED");
+    if (!st.drawing.surveyPointStyles.empty())
+      CHECK(st.drawing.surveyPointStyles[0].markerBlockName == "CHILD_RENAMED");
+    CHECK(st.blockRecent[0] == "CHILD_RENAMED");
+    CHECK(st.blockFavorites[0] == "CHILD_RENAMED");
+    CHECK(std::string(st.insertBlockName) == "CHILD_RENAMED");
+
+    submit("UNDO");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD") >= 0);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD_RENAMED") < 0);
+    CHECK(st.drawing.cadBlockRefs[1].defName == "CHILD");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[1].defName == "CHILD");
+    CHECK(findDef("HOST").content.nested[0].defName == "CHILD");
+
+    submit("REDO");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD_RENAMED") >= 0);
+    CHECK(st.drawing.cadBlockRefs[1].defName == "CHILD_RENAMED");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[1].defName == "CHILD_RENAMED");
+    CHECK(findDef("HOST").content.nested[0].defName == "CHILD_RENAMED");
+  }
+
+  SECTION("During BEDIT: renaming the edited definition updates stash, editor state, and BCLOSE DISCARD") {
+    submit("BEDIT HOST");
+    REQUIRE(st.blockEditActive);
+    REQUIRE(st.blockEditorName == "HOST");
+    REQUIRE(st.blockEditorSnapshot.name == "HOST");
+
+    // Unsaved geometry edit before renaming must still be discarded on BCLOSE DISCARD.
+    submit("BEDITADD LINE, 0, 1, 2, 1");
+    submit("BLOCKRENAME HOST, HOST_V2");
+
+    CHECK(st.blockEditorName == "HOST_V2");
+    CHECK(st.blockEditorSnapshot.name == "HOST_V2");
+    CHECK(st.blockEditModelStash.content.cadBlockRefs[0].defName == "HOST_V2");
+    CHECK(st.blockEditModelStash.content.paperLayouts[0].paperBlockRefs[0].defName == "HOST_V2");
+
+    // Plain BCLOSE must still prompt because of the unsaved BEDITADD edit.
+    submit("BCLOSE");
+    CHECK(st.blockEditCloseAsked);
+    CHECK(st.blockEditActive);
+
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(st.blockEditorName.empty());
+    CHECK(st.blockEditorSnapshot.name.empty());
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST") < 0);
+    CHECK(findDef("HOST_V2").content.lineCount() == 1);
+    REQUIRE(st.drawing.cadBlockRefs.size() == 2);
+    CHECK(st.drawing.cadBlockRefs[0].defName == "HOST_V2");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, st.drawing.cadBlockRefs[0].defName) >= 0);
+    REQUIRE(st.drawing.paperLayouts[0].paperBlockRefs.size() == 2);
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST_V2");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, st.drawing.paperLayouts[0].paperBlockRefs[0].defName) >= 0);
+  }
+
+  SECTION("During BEDIT: renaming the edited definition with BCLOSE SAVE and clean plain BCLOSE") {
+    submit("BEDIT HOST");
+    REQUIRE(st.blockEditActive);
+
+    // Clean rename preserves clean status so plain BCLOSE closes without prompting.
+    submit("BLOCKRENAME HOST, HOST_CLEAN");
+    CHECK(st.blockEditorName == "HOST_CLEAN");
+    submit("BCLOSE");
+    CHECK_FALSE(st.blockEditCloseAsked);
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST") < 0);
+    CHECK(st.drawing.cadBlockRefs[0].defName == "HOST_CLEAN");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST_CLEAN");
+
+    // Re-enter, edit, rename, and save.
+    submit("BEDIT HOST_CLEAN");
+    REQUIRE(st.blockEditActive);
+    submit("BEDITADD LINE, 0, 2, 3, 2");
+    submit("BLOCKRENAME HOST_CLEAN, HOST_SAVED");
+    submit("BCLOSE SAVE");
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST_CLEAN") < 0);
+    CHECK(findDef("HOST_SAVED").content.lineCount() == 2);
+    CHECK(st.drawing.cadBlockRefs[0].defName == "HOST_SAVED");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST_SAVED");
+
+    // UNDO after BCLOSE rewinds the entire BEDIT session back to HOST_CLEAN consistently.
+    submit("UNDO");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST_SAVED") < 0);
+    CHECK(findDef("HOST_CLEAN").content.lineCount() == 1);
+    CHECK(st.drawing.cadBlockRefs[0].defName == "HOST_CLEAN");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST_CLEAN");
+  }
+
+  SECTION("During BEDIT: renaming a nested child keeps snapshot, stash, and UNDO consistent") {
+    submit("BEDIT HOST");
+    REQUIRE(st.blockEditActive);
+    submit("BEDITADD LINE, 0, 3, 3, 3");
+    submit("BLOCKRENAME CHILD, CHILD_V2");
+
+    CHECK(st.blockEditorName == "HOST");
+    CHECK(st.blockEditorSnapshot.name == "HOST");
+    REQUIRE(st.blockEditorSnapshot.content.nested.size() == 1);
+    CHECK(st.blockEditorSnapshot.content.nested[0].defName == "CHILD_V2");
+    CHECK(st.blockEditModelStash.content.cadBlockRefs[1].defName == "CHILD_V2");
+    CHECK(st.blockEditModelStash.content.paperLayouts[0].paperBlockRefs[1].defName == "CHILD_V2");
+
+    // UNDO inside BEDIT rewinds BEDITADD LINE without reverting blockDefs back to stale CHILD.
+    submit("UNDO");
+    CHECK(st.drawing.lineCount() == 1);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD") < 0);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD_V2") >= 0);
+
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD") < 0);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD_V2") >= 0);
+    REQUIRE(findDef("HOST").content.nested.size() == 1);
+    CHECK(findDef("HOST").content.nested[0].defName == "CHILD_V2");
+    CHECK(st.drawing.cadBlockRefs[1].defName == "CHILD_V2");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[1].defName == "CHILD_V2");
+  }
+
+  SECTION("Rejected inputs and BTESTBLOCK leave definitions and editor state untouched") {
+    submit("BEDIT HOST");
+    REQUIRE(st.blockEditActive);
+
+    submit("BLOCKRENAME HOST");
+    submit("BLOCKRENAME HOST, ");
+    submit("BLOCKRENAME , NEWNAME");
+    submit("BLOCKRENAME HOST, A, B");
+    submit("BLOCKRENAME MISSING, NEWNAME");
+    submit("BLOCKRENAME HOST, host");
+    submit("BLOCKRENAME HOST, CHILD");
+    CHECK(st.blockEditorName == "HOST");
+    CHECK(st.blockEditorSnapshot.name == "HOST");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST") >= 0);
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "CHILD") >= 0);
+
+    submit("BTESTBLOCK");
+    REQUIRE(st.blockTest.has_value());
+    submit("BLOCKRENAME HOST, HOST_TEST");
+    CHECK(st.blockEditorName == "HOST");
+    CHECK(CadBlockFindDef(st.drawing.blockDefs, "HOST_TEST") < 0);
+    CHECK(st.blockEditModelStash.content.cadBlockRefs[0].defName == "HOST");
+
+    submit("BCLOSE");
+    CHECK_FALSE(st.blockTest.has_value());
+    CHECK(st.blockEditActive);
+    submit("BCLOSE DISCARD");
+    CHECK_FALSE(st.blockEditActive);
+    CHECK(st.drawing.cadBlockRefs[0].defName == "HOST");
+    CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].defName == "HOST");
+  }
+}

@@ -187,6 +187,67 @@ CadBlockActionKind ParseActionKind(const std::string& s) {
   return CadBlockActionKind::Stretch;
 }
 
+void RenameBlockRefs(std::vector<CadBlockRef>& refs, std::string_view oldName, const std::string& newName) {
+  for (CadBlockRef& r : refs) {
+    if (CadBlockEqCi(r.defName, oldName))
+      r.defName = newName;
+    if (!r.dynamicCanonicalName.empty() && CadBlockEqCi(r.dynamicCanonicalName, oldName))
+      r.dynamicCanonicalName = newName;
+  }
+}
+
+void RenameBlockNestedRefs(std::vector<CadBlockNested>& nested, std::string_view oldName,
+                           const std::string& newName) {
+  for (CadBlockNested& n : nested) {
+    if (CadBlockEqCi(n.defName, oldName))
+      n.defName = newName;
+  }
+}
+
+void RenameMultileaderStyleBlock(MultileaderStyle& style, std::string_view oldName, const std::string& newName) {
+  const auto it = style.props.find("blockName");
+  if (it != style.props.end() && !it->second.empty() && CadBlockEqCi(it->second, oldName))
+    it->second = newName;
+}
+
+void RenameBlockInDrawingContent(DrawingContent& content, std::string_view oldName, const std::string& newName) {
+  for (CadBlockDefinition& d : content.blockDefs) {
+    if (CadBlockEqCi(d.name, oldName))
+      d.name = newName;
+    RenameBlockNestedRefs(d.content.nested, oldName, newName);
+  }
+  RenameBlockRefs(content.cadBlockRefs, oldName, newName);
+  for (PaperLayout& layout : content.paperLayouts)
+    RenameBlockRefs(layout.paperBlockRefs, oldName, newName);
+  for (SurveyPointStyleDefinition& style : content.surveyPointStyles) {
+    if (!style.markerBlockName.empty() && CadBlockEqCi(style.markerBlockName, oldName))
+      style.markerBlockName = newName;
+  }
+  for (MultileaderStyle& style : content.multileaderStyles)
+    RenameMultileaderStyleBlock(style, oldName, newName);
+  RenameMultileaderStyleBlock(content.activeMultileaderStyle, oldName, newName);
+}
+
+void RenameBlockNameInList(std::vector<std::string>& names, std::string_view oldName, const std::string& newName) {
+  bool replaced = false;
+  for (std::string& entry : names) {
+    if (CadBlockEqCi(entry, oldName)) {
+      entry = newName;
+      replaced = true;
+    }
+  }
+  if (!replaced)
+    return;
+  std::vector<std::string> deduped;
+  deduped.reserve(names.size());
+  for (std::string& entry : names) {
+    const bool seen = std::any_of(deduped.begin(), deduped.end(),
+                                  [&](const std::string& existing) { return CadBlockEqCi(existing, entry); });
+    if (!seen)
+      deduped.push_back(std::move(entry));
+  }
+  names = std::move(deduped);
+}
 
 } // namespace
 
@@ -224,7 +285,8 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     if (tok == "bedit" || tok == "bsave" || tok == "bsaveas" || tok == "bparam" ||
         tok == "baction" || tok == "bvisibility" || tok == "attdef" || tok == "beditadd" ||
-        tok == "bconnect" || tok == "bconnectedit" || tok == "bconnectmode" || tok == "blockfitting") {
+        tok == "bconnect" || tok == "bconnectedit" || tok == "bconnectmode" || tok == "blockfitting" ||
+        tok == "blockrename") {
       log.push_back(plotTok + " — close the test block first (BCLOSE).");
       return true;
     }
@@ -717,7 +779,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "blockrename") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 2) {
+    if (f.size() != 2 || f[0].empty() || f[1].empty()) {
       log.push_back("BLOCKRENAME — usage: BLOCKRENAME <old>, <new>.");
       return true;
     }
@@ -730,20 +792,41 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BLOCKRENAME — \"" + f[1] + "\" is already used.");
       return true;
     }
-    PushUndoSnapshot(st, "Blockrename");
     const std::string old = st.drawing.blockDefs[static_cast<size_t>(di)].name;
-    st.drawing.blockDefs[static_cast<size_t>(di)].name = f[1];
-    for (CadBlockRef& r : st.drawing.cadBlockRefs) {
-      if (CadBlockEqCi(r.defName, old))
-        r.defName = f[1];
-    }
-    for (CadBlockDefinition& d : st.drawing.blockDefs) {
-      for (CadBlockNested& n : d.content.nested) {
-        if (CadBlockEqCi(n.defName, old))
-          n.defName = f[1];
+    const std::string& newName = f[1];
+    const bool editorWasClean = st.blockEditActive && st.cadGpuRevision == st.blockEditCleanRevision;
+    if (!st.blockEditActive)
+      PushUndoSnapshot(st, "Blockrename");
+    RenameBlockInDrawingContent(st.drawing, old, newName);
+    if (st.blockEditActive) {
+      RenameBlockInDrawingContent(st.blockEditModelStash.content, old, newName);
+      if (st.activeDrawingIdx >= 0 && static_cast<size_t>(st.activeDrawingIdx) < st.documents.size()) {
+        auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+        for (size_t i = st.blockEditUndoMark; i < doc.undoStack.size(); ++i)
+          RenameBlockInDrawingContent(doc.undoStack[i].content, old, newName);
+        for (DrawingGeometrySnapshot& snap : doc.redoStack)
+          RenameBlockInDrawingContent(snap.content, old, newName);
       }
     }
-    log.push_back("BLOCKRENAME — " + old + " -> " + f[1] + ".");
+    if (!st.blockEditorName.empty() && CadBlockEqCi(st.blockEditorName, old))
+      st.blockEditorName = newName;
+    if (!st.blockEditorSnapshot.name.empty() && CadBlockEqCi(st.blockEditorSnapshot.name, old))
+      st.blockEditorSnapshot.name = newName;
+    RenameBlockNestedRefs(st.blockEditorSnapshot.content.nested, old, newName);
+    RenameMultileaderStyleBlock(st.mleaderStyleDraft, old, newName);
+    RenameBlockNameInList(st.blockRecent, old, newName);
+    RenameBlockNameInList(st.blockFavorites, old, newName);
+    RenameBlockNameInList(st.pipeFittingThumbStale, old, newName);
+    if (CadBlockEqCi(st.insertBlockName, old))
+      std::snprintf(st.insertBlockName, sizeof(st.insertBlockName), "%s", newName.c_str());
+    if (CadBlockEqCi(st.blockEditPickerName, old))
+      std::snprintf(st.blockEditPickerName, sizeof(st.blockEditPickerName), "%s", newName.c_str());
+    if (CadBlockEqCi(st.wblockName, old))
+      std::snprintf(st.wblockName, sizeof(st.wblockName), "%s", newName.c_str());
+    BumpCadGpuCache(st);
+    if (editorWasClean)
+      st.blockEditCleanRevision = st.cadGpuRevision;
+    log.push_back("BLOCKRENAME — " + old + " -> " + newName + ".");
     return true;
   }
 
