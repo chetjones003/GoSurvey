@@ -1275,21 +1275,22 @@ inline void CadBlockApplyActionsToPoint(const CadBlockDefinition& def, const Cad
   assert(!host.empty());
   if (CadBlockEqCi(host, nested))
     return true;
-  std::array<std::string, kCadBlockMaxNest> stack{};
-  int n = 0;
-  stack[static_cast<size_t>(n++)] = std::string(nested);
-  for (int step = 0; step < kCadBlockMaxWalk && n > 0; ++step) {
-    const std::string cur = stack[static_cast<size_t>(--n)];
-    if (CadBlockEqCi(cur, host))
-      return true;
-    const int di = CadBlockFindDef(defs, cur);
-    if (di < 0)
-      continue;
-    const CadBlockDefinition& d = defs[static_cast<size_t>(di)];
-    for (const CadBlockNested& ch : d.content.nested) {
-      if (n >= kCadBlockMaxNest)
+  std::vector<int> pending;
+  std::vector<bool> seen(defs.size());
+  const auto enqueue = [&](std::string_view name) {
+    const int index = CadBlockFindDef(defs, name);
+    if (index >= 0 && !seen[index]) {
+      seen[index] = true;
+      pending.push_back(index);
+    }
+  };
+  enqueue(nested);
+  for (size_t i = 0; i < pending.size(); ++i) {
+    const CadBlockDefinition& def = defs[pending[i]];
+    for (const CadBlockNested& child : def.content.nested) {
+      if (CadBlockEqCi(child.defName, host))
         return true;
-      stack[static_cast<size_t>(n++)] = ch.defName;
+      enqueue(child.defName);
     }
   }
   return false;

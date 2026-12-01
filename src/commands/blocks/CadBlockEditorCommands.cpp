@@ -507,9 +507,15 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BLOCKREDEF — base Z must be a number.");
       return true;
     }
-    PushUndoSnapshot(st, "Blockredef");
     CadBlockContent c;
     CaptureSelectionInto(st, &c, bx, by, bz, &log, "BLOCKREDEF");
+    for (const CadBlockNested& nested : c.nested) {
+      if (CadBlockWouldCycle(st.drawing.blockDefs, f[0], nested.defName)) {
+        log.push_back("BLOCKREDEF — refused: nested block would create a circular reference.");
+        return true;
+      }
+    }
+    PushUndoSnapshot(st, "Blockredef");
     st.drawing.blockDefs[static_cast<size_t>(di)].content = std::move(c);
     st.drawing.blockDefs[static_cast<size_t>(di)].baseX = 0.f;
     st.drawing.blockDefs[static_cast<size_t>(di)].baseY = 0.f;
