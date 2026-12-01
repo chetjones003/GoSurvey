@@ -256,8 +256,12 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     std::string mode = "convert";
-    if (f.size() >= 4)
+    if (f.size() >= 4 && !f[3].empty())
       mode = StringUtil::toLowerAsciiCopy(f[3]);
+    if (mode != "convert" && mode != "delete" && mode != "retain") {
+      log.push_back("BLOCK — unknown mode \"" + f[3] + "\"; use RETAIN, DELETE or CONVERT.");
+      return true;
+    }
     PushUndoSnapshot(st, "Block");
     CadBlockDefinition def;
     def.name = f[0];
@@ -277,7 +281,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     if (mode == "delete" || mode == "convert")
       EraseSelectedSources(st);
     st.selection.clear();
-    if (mode == "convert" || mode.empty()) {
+    if (mode == "convert") {
       CadBlockRef r;
       r.defName = f[0];
       r.xf.x = bx;
