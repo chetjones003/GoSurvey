@@ -135,7 +135,8 @@ The dialog reports the result: `Plot size: 17.00 x 11.00 inches (ANSI B (11" x 1
 
 Fit to paper, centre, offset and the plot ratio all act on the PDF. Fit and centre measure the sheet's
 content (viewport frames, lines, circles, polylines and text anchors). Lineweights keep their width.
-**Plot transparency** and **Plot paperspace last** are recorded but not yet acted on by the PDF writer.
+PDF plots preserve the transparency of solid fills on the sheet. The page setup options
+**Plot transparency** and **Plot paperspace last** are recorded for future use.
 
 ---
 
