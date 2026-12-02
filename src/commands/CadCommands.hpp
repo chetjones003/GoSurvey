@@ -299,22 +299,22 @@ inline void ResolveEntityColorForViewport(const EntityAttributes& attr, float de
 // live in CadDimGeom.hpp (header-only for issue #110 viewport tests).
 
 /// Live DIMALIGNED preview after extension points are set (\p st.dimPhase == WaitDimLinePt).
-bool CadDimAlignedBuildDraft(const AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out);
+bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 
 /// Updates \p st.dimLinearDraftVertical from cursor vs chord midpoint unless user locked with H/V.
-void CadDimLinearUpdateDraftOrientation(AppCommandState& st, float cursorWx, float cursorWy);
+void CadDimLinearUpdateDraftOrientation(AppCommandState& st, double cursorWx, double cursorWy);
 /// \p vertical true = measure |ΔY| (vertical dimension line); false = measure |ΔX| (horizontal dim line).
 /// Locks orientation until the crosshair moves enough to clear the user lock.
 void CadDimLinearApplyHVHotkey(AppCommandState& st, bool vertical, std::vector<std::string>& log);
 /// Live DIMLINEAR preview (\p st.active == DimLinear, \p st.dimPhase == WaitDimLinePt).
-bool CadDimLinearBuildDraft(AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out);
+bool CadDimLinearBuildDraft(AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 /// Format a positive angle (radians) as \c D°M'S" with decimal seconds (survey style).
 std::string CadFormatAngleDegMinSecFromRad(float angleRad);
 /// Whole-circle bearing in **degrees** clockwise from north (e.g. from \ref BearingCwNorthDegFromMathAngleRad) as
 /// \c D°M'S" with decimal seconds; normalized to \c [0,360).
 std::string CadFormatBearingCwNorthDegMinSec(float bearingDegClockwiseFromNorth);
 /// Live DIMANGULAR preview (\p st.active == DimAngular, \p dimAngularPhase == WaitArc).
-bool CadDimAngularBuildDraft(const AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out);
+bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 /// After vertex / ray / radius edits, re-place label along the angle bisector.
 void CadDimAngularSyncTextPlacement(CadAnnotation* ann, float modelUnitsPerPlottedInch);
 /// Issue #1676: where a dimension's label is drawn in model space at the current annotation scale —

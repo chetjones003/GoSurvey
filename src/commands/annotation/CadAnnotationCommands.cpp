@@ -67,7 +67,7 @@ void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, float alongN, floa
   ann->insY = dmy + ny * alongN + ty * alongT;
 }
 
-bool CadDimAlignedBuildDraft(const AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out) {
+bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out) {
   const auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!out || !ds || ds->linear || ds->phase != stepengine::DimPhase::WaitDimLinePt)
     return false;
@@ -80,19 +80,13 @@ bool CadDimAlignedBuildDraft(const AppCommandState& st, float cursorWx, float cu
     return false;
   vx /= len;
   vy /= len;
-  const double t1 = (x1 - lx) * vx + (y1 - ly) * vy;
-  const double t2 = (x2 - lx) * vx + (y2 - ly) * vy;
-  const double sx1 = lx + vx * t1;
-  const double sy1 = ly + vy * t1;
-  const double sx2 = lx + vx * t2;
-  const double sy2 = ly + vy * t2;
   const double cmx = 0.5 * (x1 + x2);
   const double cmy = 0.5 * (y1 + y2);
   const double n0x = -vy;
   const double n0y = vx;
-  const double dmx = 0.5 * (sx1 + sx2);
-  const double dmy = 0.5 * (sy1 + sy2);
-  const double dOff = (dmx - cmx) * n0x + (dmy - cmy) * n0y;
+  const double dOff = (lx - cmx) * n0x + (ly - cmy) * n0y;
+  const double dmx = cmx + n0x * dOff;
+  const double dmy = cmy + n0y * dOff;
   CadAnnotation d{};
   d.kind = CadAnnotation::Kind::DimAligned;
   d.dimensionStyleName = st.drawing.activeDimensionStyle.name;
@@ -112,14 +106,14 @@ bool CadDimAlignedBuildDraft(const AppCommandState& st, float cursorWx, float cu
   return true;
 }
 
-void CadDimLinearUpdateDraftOrientation(AppCommandState& st, float cursorWx, float cursorWy) {
+void CadDimLinearUpdateDraftOrientation(AppCommandState& st, double cursorWx, double cursorWy) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!ds || !ds->linear || ds->phase != stepengine::DimPhase::WaitDimLinePt || ds->linearRotated)
     return;
-  const float cmx = 0.5f * (ds->e1x + ds->e2x);
-  const float cmy = 0.5f * (ds->e1y + ds->e2y);
-  const float chord = std::hypot(ds->e2x - ds->e1x, ds->e2y - ds->e1y);
-  const float unlockTol = 1.e-3f * std::max(1.f, chord);
+  const double cmx = 0.5 * (ds->e1x + ds->e2x);
+  const double cmy = 0.5 * (ds->e1y + ds->e2y);
+  const double chord = std::hypot(ds->e2x - ds->e1x, ds->e2y - ds->e1y);
+  const double unlockTol = 1.e-3 * std::max(1.0, chord);
 
   const double dxSpan = std::fabs(ds->e2x - ds->e1x);
   const double dySpan = std::fabs(ds->e2y - ds->e1y);
@@ -139,8 +133,8 @@ void CadDimLinearUpdateDraftOrientation(AppCommandState& st, float cursorWx, flo
       ds->linearOrientUserLock = false;
   }
   if (!ds->linearOrientUserLock) {
-    const float adx = std::fabs(cursorWx - cmx);
-    const float ady = std::fabs(cursorWy - cmy);
+    const double adx = std::fabs(cursorWx - cmx);
+    const double ady = std::fabs(cursorWy - cmy);
     ds->linearDraftVertical = adx > ady;
   }
 }
@@ -158,7 +152,7 @@ void CadDimLinearApplyHVHotkey(AppCommandState& st, bool vertical, std::vector<s
   BumpCadGpuCache(st);
 }
 
-bool CadDimLinearBuildDraft(AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out) {
+bool CadDimLinearBuildDraft(AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!out || !ds || !ds->linear || ds->phase != stepengine::DimPhase::WaitDimLinePt)
     return false;
@@ -172,8 +166,8 @@ bool CadDimLinearBuildDraft(AppCommandState& st, float cursorWx, float cursorWy,
   const double meas = std::fabs((x2 - x1) * ux + (y2 - y1) * uy);
   if (meas < 1.e-8)
     return false;
-  const float n0x = static_cast<float>(-uy);
-  const float n0y = static_cast<float>(ux);
+  const double n0x = -uy;
+  const double n0y = ux;
   const double dOff = (cursorWx - cmx) * n0x + (cursorWy - cmy) * n0y;
   const double dmx = cmx + n0x * dOff;
   const double dmy = cmy + n0y * dOff;
@@ -314,7 +308,7 @@ void CadDimModelSpaceLabelPosition(const AppCommandState& st, const CadAnnotatio
   }
 }
 
-bool CadDimAngularBuildDraft(const AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out) {
+bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out) {
   const auto* ds = st.sessionAs<stepengine::DimAngularSession>();
   if (!out || !ds || ds->phase != stepengine::DimAngularPhase::WaitArc)
     return false;
@@ -329,15 +323,14 @@ bool CadDimAngularBuildDraft(const AppCommandState& st, float cursorWx, float cu
   d.dimExt1Y = ds->e1y;
   d.dimExt2X = ds->e2x;
   d.dimExt2Y = ds->e2y;
-  float a1 = 0.f, a2 = 0.f, sweep = 0.f, bisx = 0.f, bisy = 0.f;
+  double a1 = 0.0, a2 = 0.0, sweep = 0.0, bisx = 0.0, bisy = 0.0;
   double theta = 0.0;
   if (!CadDimAngularComputeFrame(d, &a1, &a2, &sweep, &bisx, &bisy, &theta))
     return false;
-  const float leg = std::min(std::hypot(d.dimExt1X - vx, d.dimExt1Y - vy), std::hypot(d.dimExt2X - vx, d.dimExt2Y - vy));
-  const float rMax = std::max(1.e-4f, 0.92f * leg);
-  const float rMin = std::max(1.e-4f, 0.02f * leg);
-  const float R = CadDimAngularPickRadius(vx, vy, bisx, bisy, cursorWx, cursorWy, rMin, rMax);
-  d.dimSignedOffset = R;
+  const double leg = std::min(std::hypot(d.dimExt1X - vx, d.dimExt1Y - vy), std::hypot(d.dimExt2X - vx, d.dimExt2Y - vy));
+  const double rMax = std::max(1.e-4, 0.92 * leg);
+  const double rMin = std::max(1.e-4, 0.02 * leg);
+  d.dimSignedOffset = CadDimAngularPickRadius(vx, vy, bisx, bisy, cursorWx, cursorWy, rMin, rMax);
   d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.e-6f);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
   d.text = FormatSweptAngle(theta * (180.0 / 3.14159265358979323846), CadAngleDisplaySettings(st));

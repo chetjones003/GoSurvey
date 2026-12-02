@@ -1368,8 +1368,8 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       (angSess && angSess->phase == stepengine::DimAngularPhase::WaitArc))) {
     CadAnnotation draft{};
     bool hasDraft = false;
-    float cursorLocalX = 0.f;
-    float cursorLocalY = 0.f;
+    double cursorLocalX = 0.0;
+    double cursorLocalY = 0.0;
     CadCoord::LocalFromWorld(state, static_cast<double>(state.uiCursorWorldX),
                              static_cast<double>(state.uiCursorWorldY), &cursorLocalX, &cursorLocalY);
     if (state.active == AppCommandState::Kind::DimAligned)

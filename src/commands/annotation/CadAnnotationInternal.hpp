@@ -6,14 +6,14 @@
 #include <vector>
 
 
-static float CadDimAngularPickRadius(float vx, float vy, float bisx, float bisy, float pickx, float picky, float rMin,
-                                     float rMax) {
-  const float wx = pickx - vx;
-  const float wy = picky - vy;
-  float t = wx * bisx + wy * bisy;
-  if (t <= 1.e-8f) {
+static double CadDimAngularPickRadius(double vx, double vy, double bisx, double bisy, double pickx, double picky,
+                                      double rMin, double rMax) {
+  const double wx = pickx - vx;
+  const double wy = picky - vy;
+  double t = wx * bisx + wy * bisy;
+  if (t <= 1.e-8) {
     t = wx * -bisx + wy * -bisy;
-    if (t <= 1.e-8f)
+    if (t <= 1.e-8)
       t = rMin;
   }
   return std::clamp(t, rMin, rMax);
@@ -35,7 +35,7 @@ static void CadDimAlignedPlaceTextBeyondDimLine(float chordMidX, float chordMidY
 }
 
 
-static void CommitDimAngularAt(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+static void CommitDimAngularAt(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ds = st.sessionAs<stepengine::DimAngularSession>();
   if (!ds)
     return;
@@ -49,7 +49,7 @@ static void CommitDimAngularAt(AppCommandState& st, float wx, float wy, std::vec
   d.dimExt1Y = ds->e1y;
   d.dimExt2X = ds->e2x;
   d.dimExt2Y = ds->e2y;
-  float a1 = 0.f, a2 = 0.f, sweep = 0.f, bisx = 0.f, bisy = 0.f;
+  double a1 = 0.0, a2 = 0.0, sweep = 0.0, bisx = 0.0, bisy = 0.0;
   double theta = 0.0;
   if (!CadDimAngularComputeFrame(d, &a1, &a2, &sweep, &bisx, &bisy, &theta)) {
     log.push_back("DIMANGULAR — points are degenerate or collinear.");
@@ -60,11 +60,10 @@ static void CommitDimAngularAt(AppCommandState& st, float wx, float wy, std::vec
     return;
   }
   const double vx = ds->vx, vy = ds->vy;
-  const float leg = std::min(std::hypot(ds->e1x - vx, ds->e1y - vy), std::hypot(ds->e2x - vx, ds->e2y - vy));
-  const float rMax = std::max(1.e-4f, 0.92f * leg);
-  const float rMin = std::max(1.e-4f, 0.02f * leg);
-  const float R = CadDimAngularPickRadius(vx, vy, bisx, bisy, wx, wy, rMin, rMax);
-  d.dimSignedOffset = R;
+  const double leg = std::min(std::hypot(ds->e1x - vx, ds->e1y - vy), std::hypot(ds->e2x - vx, ds->e2y - vy));
+  const double rMax = std::max(1.e-4, 0.92 * leg);
+  const double rMin = std::max(1.e-4, 0.02 * leg);
+  d.dimSignedOffset = CadDimAngularPickRadius(vx, vy, bisx, bisy, wx, wy, rMin, rMax);
   d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.e-6f);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
   d.text = FormatSweptAngle(theta * (180.0 / 3.14159265358979323846), CadAngleDisplaySettings(st));
@@ -89,7 +88,7 @@ static std::string DimStyleEntityColor(const DimensionStyle& sty, const EntityAt
   return std::string("ByLayer");
 }
 
-static void CommitDimAlignedAt(AppCommandState& st, float lx, float ly, std::vector<std::string>& log) {
+static void CommitDimAlignedAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!ds)
     return;
@@ -104,19 +103,13 @@ static void CommitDimAlignedAt(AppCommandState& st, float lx, float ly, std::vec
   }
   vx /= len;
   vy /= len;
-  const double t1 = (x1 - lx) * vx + (y1 - ly) * vy;
-  const double t2 = (x2 - lx) * vx + (y2 - ly) * vy;
-  const double sx1 = lx + vx * t1;
-  const double sy1 = ly + vy * t1;
-  const double sx2 = lx + vx * t2;
-  const double sy2 = ly + vy * t2;
   const double cmx = 0.5 * (x1 + x2);
   const double cmy = 0.5 * (y1 + y2);
   const double n0x = -vy;
   const double n0y = vx;
-  const double dmx = 0.5 * (sx1 + sx2);
-  const double dmy = 0.5 * (sy1 + sy2);
-  const double dOff = (dmx - cmx) * n0x + (dmy - cmy) * n0y;
+  const double dOff = (lx - cmx) * n0x + (ly - cmy) * n0y;
+  const double dmx = cmx + n0x * dOff;
+  const double dmy = cmy + n0y * dOff;
   CadAnnotation ann;
   ann.kind = CadAnnotation::Kind::DimAligned;
   ann.dimensionStyleName = st.drawing.activeDimensionStyle.name;
@@ -148,7 +141,7 @@ static void CommitDimAlignedAt(AppCommandState& st, float lx, float ly, std::vec
   log.push_back("DIMALIGNED — extension 1, extension 2, then offset. ESC to exit.");
 }
 
-static void CommitDimLinearAt(AppCommandState& st, float lx, float ly, std::vector<std::string>& log) {
+static void CommitDimLinearAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!ds)
     return;
@@ -167,8 +160,8 @@ static void CommitDimLinearAt(AppCommandState& st, float lx, float ly, std::vect
                                             : "DIMLINEAR — extension points have the same X (zero horizontal span).");
     return;
   }
-  const float n0x = static_cast<float>(-uy);
-  const float n0y = static_cast<float>(ux);
+  const double n0x = -uy;
+  const double n0y = ux;
   const double dOff = (lx - cmx) * n0x + (ly - cmy) * n0y;
   const double dmx = cmx + n0x * dOff;
   const double dmy = cmy + n0y * dOff;
