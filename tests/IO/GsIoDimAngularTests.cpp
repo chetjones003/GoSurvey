@@ -413,7 +413,8 @@ TEST_CASE("Dimension placement keeps the final pick in double precision", "[payl
   CHECK(st.drawing.cadAnnotations.back().dimSignedOffset ==
         Catch::Approx(std::sqrt(2.0) * offset).margin(1e-11).epsilon(0));
 
-  auto roundTrip = [&](const char* extension) {
+  st.drawing.cadAnnotations.back().dimensionTextOverride = std::string(600, ' ') + "angle check";
+  auto roundTrip = [&](const char* extension, bool checkExtendedData = false) {
     auto path = UniqueGsPath("dimension-offset");
     path.replace_extension(extension);
     const auto filename = path.string();
@@ -433,10 +434,12 @@ TEST_CASE("Dimension placement keeps the final pick in double precision", "[payl
       CHECK(reopened.dimExt2X == Catch::Approx(saved.dimExt2X).margin(1e-9).epsilon(0));
       CHECK(reopened.dimExt2Y == Catch::Approx(saved.dimExt2Y).margin(1e-9).epsilon(0));
       CHECK(reopened.dimSignedOffset == Catch::Approx(saved.dimSignedOffset).margin(1e-9).epsilon(0));
+      if (checkExtendedData)
+        CHECK(reopened.dimensionTextOverride == saved.dimensionTextOverride);
     }
   };
   roundTrip(".dwg");
-  roundTrip(".dxf");
+  roundTrip(".dxf", true);
 
   // A per-viewport annotation scale selects the native DXF writer.
   PaperLayout layout;
@@ -445,4 +448,36 @@ TEST_CASE("Dimension placement keeps the final pick in double precision", "[payl
   layout.viewports.back().annotationScaleName = "1:1";
   st.drawing.paperLayouts.push_back(std::move(layout));
   roundTrip(".dxf");
+}
+
+TEST_CASE("Typed ROTATE preserves a 45 degree line through DWG save and reopen", "[rotate][dwg]") {
+  constexpr double x = 3230.0, y = 5290.0;
+  AppCommandState st;
+  st.drawing.pushLine(CadLineRecord{x, y, 0.0, x + 2.0, y, 0.0});
+  st.drawing.userLineAttrs.emplace_back();
+  st.selection.push_back({SelectedEntity::Type::LineSeg, 0});
+  std::vector<std::string> log;
+  for (const char* text : {"ROTATE", "3230,5290", "45"}) {
+    char command[64];
+    std::snprintf(command, sizeof(command), "%s", text);
+    ProcessCommandLineSubmit(command, static_cast<int>(sizeof(command)), st, log);
+  }
+
+  const CadLineRecord rotated = st.drawing.line(0);
+  const auto angle = [](const CadLineRecord& line) {
+    return std::atan2(line.y0 - line.y1, line.x1 - line.x0) * 180.0 / std::acos(-1.0);
+  };
+  REQUIRE(angle(rotated) == Catch::Approx(45.0).margin(1e-9).epsilon(0));
+
+  auto path = UniqueGsPath("rotate-45-survey-coordinates");
+  path.replace_extension(".dwg");
+  const auto filename = path.string();
+  REQUIRE(SaveDrawingDocument(st, filename.c_str(), log));
+  AppCommandState reopened;
+  const bool loaded = OpenDrawingDocument(reopened, filename.c_str(), log);
+  std::error_code error;
+  std::filesystem::remove(path, error);
+  REQUIRE(loaded);
+  REQUIRE(reopened.drawing.lineCount() == 1);
+  CHECK(angle(reopened.drawing.line(0)) == Catch::Approx(45.0).margin(1e-9).epsilon(0));
 }

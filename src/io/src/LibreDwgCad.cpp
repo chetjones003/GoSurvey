@@ -8168,9 +8168,9 @@ static void WriteViewportZoomScalesFromState(const AppCommandState& st, Dwg_Data
 
 void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr,
                    std::vector<std::string>& log, DwgSaveVersion outputVersion, bool asDxf) {
-  auto world = [&](float lx, float ly, double z, dwg_point_3d* p) {
-    p->x = static_cast<double>(lx) + st.drawing.worldDocumentOriginX;
-    p->y = static_cast<double>(ly) + st.drawing.worldDocumentOriginY;
+  auto world = [&](double lx, double ly, double z, dwg_point_3d* p) {
+    p->x = lx + st.drawing.worldDocumentOriginX;
+    p->y = ly + st.drawing.worldDocumentOriginY;
     p->z = z;
   };
 

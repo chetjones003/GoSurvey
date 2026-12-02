@@ -34,7 +34,7 @@ void WriteDefinition(const CadAnnotation& annotation, double originX, double ori
   for (const char c : data.dump(-1, ' ', true, nlohmann::json::error_handler_t::replace)) {
     // The DXF tokenizer trims values, including spaces at the ends of chunks.
     if (c == ' ')
-      payload += R"( )";
+      payload += R"(\u0020)";
     else
       payload += c;
   }
@@ -65,14 +65,16 @@ std::string ReadData(const Pairs& pairs, size_t start, size_t end) {
   return {};
 }
 
-template <typename Pairs>
-std::unordered_map<std::string, Definition> ReadDefinitions(const Pairs& pairs, size_t begin, size_t end) {
+template <typename Pairs, typename PaperSpacePredicate>
+std::unordered_map<std::string, Definition> ReadDefinitions(const Pairs& pairs, size_t begin, size_t end,
+                                                            PaperSpacePredicate isPaperSpace) {
   std::unordered_map<std::string, Definition> definitions;
   for (size_t start = begin; start < end;) {
     size_t next = start + 1;
     while (next < end && pairs[next].code != 0)
       ++next;
-    if (pairs[start].code == 0 && pairs[start].value == "TEXT") {
+    if (pairs[start].code == 0 && pairs[start].value == "TEXT" &&
+        !isPaperSpace(pairs, start + 1, next)) {
       const std::string payload = ReadData(pairs, start + 1, next);
       if (!payload.empty()) {
         try {
