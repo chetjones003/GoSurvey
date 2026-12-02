@@ -29,6 +29,8 @@ void AppendNewObjectAttrs(AppCommandState& st, std::vector<EntityAttributes>& at
 bool CadRenameDrawingLayer(AppCommandState& st, const std::string& oldName, const std::string& newName, std::string* err);
 
 bool CadDeleteDrawingLayer(AppCommandState& st, const std::string& name, std::string* err);
+/// The layers something in the drawing is on, by the layer table's own spelling.
+void CadCollectUsedLayers(const AppCommandState& st, std::set<std::string>* out);
 
 // --- Drawing Settings (REQ-357, GitHub issue #582) --------------------------------------------
 

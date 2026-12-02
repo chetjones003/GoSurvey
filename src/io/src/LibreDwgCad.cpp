@@ -13,6 +13,7 @@
 #include "LibreDwgMaterial.hpp"
 #include "LibreDwgPlant.hpp"
 #include "LibreDwgVisualStyle.hpp"
+#include "LinetypeIo.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
 #include "GoSurvey/Document/cadtablestyle.hpp"
 #include "GoSurvey/Document/styleproperty.hpp"
@@ -4477,6 +4478,9 @@ struct TableWriter {
     if (lt == nullptr || lt->parent == nullptr)
       return nullptr;
     ltypes[key] = lt->parent->objid;
+    if (layerState != nullptr)
+      for (const CadLinetypeDef& def : layerState->drawing.linetypes)
+        if (LowerAscii(def.name) == key) DwgWriteLinetypePattern(lt, def);
     return ObjectAt(lt->parent->objid);
   }
 
@@ -9480,6 +9484,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
     CadCoord::ApplyDocumentOriginRebase(st, 0.5 * (minX + maxX), 0.5 * (minY + maxY), &log);
 
   ImportLayers(st, &dwg, log);
+  st.drawing.linetypes = DwgReadLinetypes(&dwg, [&](char* t) { return FromT(&dwg, reinterpret_cast<BITCODE_T>(t)); });
   ImportStyles(st, &dwg);
   std::unordered_map<std::string, int> skipHist;
   int degenerateExtrusions = 0;

@@ -148,3 +148,25 @@ TEST_CASE("Linetype tessellator handles extreme ratios, cycle boundaries, and BO
   CadTessellateLinetypeChainVc(borderLine, 2, 0.f, false, "BORDER", 1.f, kBlack, &borderOut);
   REQUIRE(borderOut.size() / kStride >= 4);
 }
+
+TEST_CASE("A drawing's own linetype draws its pattern and text, and a .lin definition parses (issue #1624)",
+          "[issue1624][linetype]") {
+  const auto defs = CadLinetypeParseLin(";; comment\n*GAS_LINE,Gas line ----GAS----GAS----\n"
+                                        "A,.5,-.2,[\"GAS\",STANDARD,S=.1,R=0.0,X=-0.1,Y=-.05],-.25\n");
+  REQUIRE(defs.size() == 1);
+  CHECK(defs[0].name == "GAS_LINE");
+  CHECK(defs[0].elements == std::vector<double>{0.5, -0.2, -0.25});
+  REQUIRE(defs[0].embeds.size() == 1);
+  CHECK(defs[0].embeds[0].text == "GAS");
+  CHECK(defs[0].embeds[0].afterElement == 1);
+  CHECK(defs[0].embeds[0].offsetY == -0.05);
+
+  std::vector<float> plain, withText;
+  CadTessellateLinetypeSegmentVc(0.f, 0.f, 0.f, 10.f, 0.f, 0.f, "GAS_LINE", 1.f, kBlack, &plain);
+  CHECK(plain.size() == kStride);  // unknown here: one solid run
+  CHECK(CadLinetypeUseDrawing(defs));
+  CHECK_FALSE(CadLinetypeUseDrawing(defs));  // unchanged: nothing to rebuild
+  CadTessellateLinetypeSegmentVc(0.f, 0.f, 0.f, 10.f, 0.f, 0.f, "gas_line", 1.f, kBlack, &withText);
+  CHECK(withText.size() > 10 * kStride);  // dashes plus the strokes of the letters
+  CHECK(CadLinetypeUseDrawing({}));
+}

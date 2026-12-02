@@ -15,7 +15,7 @@ Current as of **version 0.7.6**.
 | **MIRROR** | Modify ribbon | Button is **disabled**. *"Mirror — flip selection across a mirror line (not implemented yet)"* |
 | **Poly VP** | Layout ribbon | Button is **disabled**. *"Polygonal viewport — coming in a later increment"* |
 | **POLAR** | Status bar | Toggles and lights up; **polar tracking is not implemented**. *"Polar tracking (UI only for now)"* |
-| **Layer On / Freeze / Lock** | Layer Manager | Stored and round-tripped, **not enforced**. *"On / Freeze / Lock are stored for future visibility and editing rules; all layers still draw"* |
+| **Layer Lock** | Layer Properties Manager | Stored and round-tripped, **not enforced**: objects on a locked layer can still be selected and edited |
 | **Insert Field…** (`Ctrl+F`) | MTEXT editor | *"Fields are not supported yet"* |
 | **Background Mask…** | MTEXT editor | *"Background masking is not supported yet"* |
 | **Paragraph…**, Paragraph Alignment, Bullets and Lists, Columns, Combine Paragraphs | MTEXT editor | *"Paragraph and column properties are not stored yet"* |

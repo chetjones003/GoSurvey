@@ -1,6 +1,7 @@
 #include "EditorWindow.hpp"
 #include "EditorViewport.hpp"
 #include "RibbonCatalog.hpp"
+#include "EditorLayerManager.hpp"
 #include "ModelingRibbon.hpp"
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
@@ -140,65 +141,10 @@ static QIcon RibbonLayerRowIcon(const CadLayerRow& row) {
   pixmap.fill(Qt::transparent);
   QPainter painter(&pixmap);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  const QColor lit(QStringLiteral("#f2c14e")), dim(QStringLiteral("#6c757c")), ice(QStringLiteral("#7cc4ff"));
   const auto cell = [&](int index) { return QRectF(index * (kGlyph + kGap), 0, kGlyph, kGlyph); };
-
-  // Bulb: on = lit glass, off = grey outline.
-  {
-    const QRectF r = cell(0);
-    const QColor c = row.on ? lit : dim;
-    painter.setPen(QPen(c, 1.2));
-    painter.setBrush(row.on ? QBrush(c) : Qt::NoBrush);
-    painter.drawEllipse(QRectF(r.left() + 3.5, r.top() + 1.5, 9, 9));
-    painter.setPen(QPen(c, 1.4));
-    painter.drawLine(QPointF(r.left() + 6, r.top() + 12.5), QPointF(r.left() + 10, r.top() + 12.5));
-    painter.drawLine(QPointF(r.left() + 6.5, r.top() + 14.5), QPointF(r.left() + 9.5, r.top() + 14.5));
-  }
-  // Thawed = sun, frozen = snowflake.
-  {
-    const QRectF r = cell(1);
-    const QPointF c = r.center();
-    if (row.frozen) {
-      painter.setPen(QPen(ice, 1.3));
-      for (int i = 0; i < 3; ++i) {
-        const qreal a = i * 3.14159265358979323846 / 3.0;
-        painter.drawLine(QPointF(c.x() - 6 * std::cos(a), c.y() - 6 * std::sin(a)),
-                         QPointF(c.x() + 6 * std::cos(a), c.y() + 6 * std::sin(a)));
-      }
-    } else {
-      painter.setPen(QPen(lit, 1.3));
-      painter.setBrush(lit);
-      painter.drawEllipse(c, 3.2, 3.2);
-      for (int i = 0; i < 8; ++i) {
-        const qreal a = i * 3.14159265358979323846 / 4.0;
-        painter.drawLine(QPointF(c.x() + 5 * std::cos(a), c.y() + 5 * std::sin(a)),
-                         QPointF(c.x() + 7.2 * std::cos(a), c.y() + 7.2 * std::sin(a)));
-      }
-    }
-  }
-  // Padlock: closed shackle when locked, open when not.
-  {
-    const QRectF r = cell(2);
-    const QColor c = row.locked ? lit : QColor(QStringLiteral("#d9a93c"));
-    painter.setPen(QPen(c, 1.5));
-    painter.setBrush(Qt::NoBrush);
-    QPainterPath shackle;
-    if (row.locked) {
-      shackle.moveTo(r.left() + 5, r.top() + 7);
-      shackle.lineTo(r.left() + 5, r.top() + 5);
-      shackle.arcTo(QRectF(r.left() + 5, r.top() + 1.5, 6, 7), 180, -180);
-      shackle.lineTo(r.left() + 11, r.top() + 7);
-    } else {
-      shackle.moveTo(r.left() + 5, r.top() + 7);
-      shackle.lineTo(r.left() + 5, r.top() + 5);
-      shackle.arcTo(QRectF(r.left() + 5, r.top() + 1.5, 6, 7), 180, -180);
-      shackle.lineTo(r.left() + 11, r.top() + 3.5);
-    }
-    painter.drawPath(shackle);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(c);
-    painter.drawRoundedRect(QRectF(r.left() + 3, r.top() + 7, 10, 7.5), 1.5, 1.5);
-  }
+  PaintLayerGlyph(painter, cell(0), LayerGlyph::On, row.on);
+  PaintLayerGlyph(painter, cell(1), LayerGlyph::Frozen, row.frozen);
+  PaintLayerGlyph(painter, cell(2), LayerGlyph::Locked, row.locked);
   // Layer colour swatch.
   {
     const QRectF r = cell(3);
@@ -1583,8 +1529,11 @@ void EditorWindow::BuildRibbonPages() {
         color->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); color->setIconSize(QSize(14, 14));
         color->setAutoRaise(true); color->setFixedSize(170, 18);
         connect(color, &QToolButton::clicked, this, [this, color] {
-          const auto selected = QColorDialog::getColor(color->property("hatchColor").value<QColor>(), this, "Hatch color");
-          if (selected.isValid()) EditRibbonHatch("color", selected.name());
+          std::string storage = CadColorStorageFromRgbPacked(color->property("hatchColor").value<QColor>().rgb() & 0xFFFFFFu);
+          if (!PickCadColor(this, "Hatch color", &storage, false)) return;
+          float rgb[3] = {1.f, 1.f, 1.f};
+          CadColorResolveRgb(storage, 1.f, 1.f, 1.f, rgb);
+          EditRibbonHatch("color", QColor::fromRgbF(rgb[0], rgb[1], rgb[2]).name());
         });
         auto* transparency = CreateRibbonHatchSliderRow(panel, "ribbonHatchTransparency", "Transparency", 0, 100, 0, " %", 100, 10,
             HatchTransparencyToSlider, HatchTransparencyFromSlider,

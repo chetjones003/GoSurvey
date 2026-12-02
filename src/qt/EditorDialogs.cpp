@@ -1969,11 +1969,10 @@ void EditorWindow::ShowQuickSelect() {
 }
 
 void EditorWindow::ShowLayers() {
-  m_ModalOpen = true;
-  ShowLayerManager(this, m_State, [this] { Refresh(); });
-  m_ModalOpen = false;
-  Refresh();
+  ShowLayerManager(this, m_State, [this] { return ActiveDrawingReadOnly(); }, [this] { Refresh(); });
 }
+
+void EditorWindow::RefreshLayers() { RefreshLayerManager(this); }
 
 void EditorWindow::ShowUnits() {
   if (auto* existing = findChild<QDialog*>("drawingSettingsDialog")) {

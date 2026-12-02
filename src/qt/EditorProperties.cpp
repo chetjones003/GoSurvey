@@ -453,12 +453,11 @@ void EditorWindow::RefreshProperties() {
     }
     if (!general.colorMixed && colorIndex < 0 && !general.color.empty()) { colors.append(Text(general.color)); colorIndex = colors.size() - 1; }
     colors.append("More colors...");
-    auto* color = pickCombo("propColor", colors, colorIndex, general.colorMixed, [this, finish, colors](int index) {
+    auto* color = pickCombo("propColor", colors, colorIndex, general.colorMixed, [this, finish, colors, general](int index) {
       std::string storage = colors.at(index).toStdString();
       if (colors.at(index) == "More colors...") {
-        const QColor picked = QColorDialog::getColor(Qt::white, this, "Object color");
-        if (!picked.isValid()) { finish({}); return; }
-        storage = picked.name().toStdString();
+        storage = general.colorMixed ? std::string("ByLayer") : general.color;
+        if (!EditorWindow::PickCadColor(this, "Object color", &storage, true)) { finish({}); return; }
       }
       if (CadApplyColorToSelection(m_State, storage) > 0) m_Log.push_back("COLOR — set to " + storage + ".");
       finish({});

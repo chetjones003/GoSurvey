@@ -71,6 +71,8 @@ public:
   void PickRibbonAnnotStyle(const QString& galleryObjectName, const QString& styleName);
   void OpenRibbonStyleManager(const QString& galleryObjectName);
   void ShowTableStyles();
+  /// Select Color (EditorColorDialog) for a CadColor storage string, defined in EditorLayerManager.cpp.
+  static bool PickCadColor(QWidget* parent, const QString& title, std::string* storage, bool byLayerAndBlock);
 protected:
   void closeEvent(QCloseEvent* event) override;
   void changeEvent(QEvent* event) override;
@@ -166,6 +168,7 @@ private:
   void RefreshProjects();
   void ServiceUiRequests();
   void ShowLayers();
+  void RefreshLayers();
   void ShowUnits();
   void ShowQuickSelect();
   void ShowViewManager();

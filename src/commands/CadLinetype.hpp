@@ -1,7 +1,21 @@
 #pragma once
 
+#include <GoSurvey/Document/Linetype.hpp>
+
 #include <string>
 #include <vector>
+
+/// Draw with \p defs, the active drawing's own linetypes. Returns whether they changed, in which case whatever
+/// was tessellated with the old ones is out of date.
+bool CadLinetypeUseDrawing(const std::vector<CadLinetypeDef>& defs);
+/// The bundled library, used for names the drawing does not define.
+void CadLinetypeUseLibrary(const std::vector<CadLinetypeDef>& defs);
+/// The definitions in the text of a .lin file.
+std::vector<CadLinetypeDef> CadLinetypeParseLin(const std::string& text);
+/// Every linetype that can be chosen, Continuous first: the drawing's, the library's and the built-in ones.
+std::vector<std::string> CadLinetypeNames();
+/// One repeat of \p name, in pattern units; 0 when it is drawn solid.
+double CadLinetypeCycle(const std::string& name);
 
 /// Canonical AutoCAD linetype names used in DXF group 6 (mixed case is accepted by most readers).
 bool CadLinetypeNameEqCi(const std::string& a, const std::string& b);
