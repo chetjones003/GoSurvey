@@ -28,5 +28,8 @@ writes one automatically; a part dropped in by hand needs one written by hand:
 - `pressureClass` — `CS150` or `CS300`. **Omit it** when the real class is unknown: an untagged part
   matches a run of either class, whereas a wrong tag hides the part from half of them.
 
+A `.sat` part carries no connection points, so a sized one gets them from its flat, round faces: each face as wide as the pipe is a pipe end, and a flange's opposite face is its gasket face.
+Points authored with `BCONNECT` are kept as they are.
+
 A part with no sidecar still lists in the INSERT library pane — it just has no type, size or class,
 so nothing can filter it and the Pipe Fittings palette cannot show it under a category.

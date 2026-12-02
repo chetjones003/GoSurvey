@@ -380,3 +380,33 @@ TEST_CASE("Hatch plane helpers: angle range, pattern direction, boundary plane (
   degenerate.vertsXyz = {0, 0, 0, 1, 1, 1, 2, 2, 2};
   CHECK_FALSE(hatchgeom::BoundaryPlaneNormal(degenerate, &n));
 }
+
+TEST_CASE("TraceIslands: outermost closed linework inside the boundary (issue #1624)", "[hatch][boundary]") {
+  std::vector<hatchboundary::Seg> segs;
+  const auto rect = [&](double x0, double y0, double x1, double y1) {
+    segs.push_back({x0, y0, x1, y0});
+    segs.push_back({x1, y0, x1, y1});
+    segs.push_back({x1, y1, x0, y1});
+    segs.push_back({x0, y1, x0, y0});
+  };
+  rect(0, 0, 20, 10);
+  rect(2, 2, 8, 8);    // an island...
+  rect(4, 4, 6, 6);    // ...with another inside it
+  rect(12, 3, 16, 7);  // an island split in two by a divider
+  segs.push_back({14, 3, 14, 7});
+  rect(30, 0, 40, 10);          // outside
+  segs.push_back({0, 9, 1, 9});  // a tick on the boundary
+
+  std::vector<float> outer;
+  REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 10, 5, &outer));
+  CHECK(hatchboundary::detail::LoopAreaAbs(outer) == Catch::Approx(200.0));
+  const auto islands = hatchboundary::TraceIslands(segs, outer);
+  REQUIRE(islands.size() == 2);
+  CHECK(hatchboundary::detail::LoopAreaAbs(islands[0]) + hatchboundary::detail::LoopAreaAbs(islands[1]) ==
+        Catch::Approx(52.0));
+
+  REQUIRE(hatchboundary::TraceEnclosingLoop(segs, 3, 5, &outer));
+  const auto nested = hatchboundary::TraceIslands(segs, outer);
+  REQUIRE(nested.size() == 1);
+  CHECK(hatchboundary::detail::LoopAreaAbs(nested[0]) == Catch::Approx(4.0));
+}

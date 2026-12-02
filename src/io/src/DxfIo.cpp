@@ -1943,7 +1943,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       // REQ-023: a survey-point label is regenerated from the reconstructed point;
       // skip the exported MTEXT so we don't create a duplicate/orphan annotation.
       if (isSurveyLabel) { i = j; continue; }
-      txt = AcadMtextToRichWire(txt);  // preserve \L underline, \f font, bold/italic as rich tags
+      txt = AcadMtextToRichWire(txt, h);  // preserve \L underline, \f font, bold/italic as rich tags
       if (txt.empty()) { i = j; continue; }
       std::string styleRef, styleFont;
       bool styleItalic = false;
@@ -6370,8 +6370,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(41, std::to_string(static_cast<double>(std::max(1.f, std::fabs(an.boxMaxX - an.boxMinX)))));
     emitPair(71, "1");
     emitPair(72, "1");
-    // Hard line breaks become MTEXT paragraph codes (\P); the rich wire's styling tags are dropped.
-    std::string wire = AcadMtextWireFromPlain(MtextRichFlattenToPlain(an.text));
+    // The rich wire as AutoCAD codes: line breaks as \P, formatting kept (issue #1624).
+    std::string wire = AcadMtextWireFromRich(an.text, an.fontFamily,
+                                             CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch));
     emitPair(1, wire);
   }
 

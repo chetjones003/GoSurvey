@@ -172,11 +172,13 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.viewportPanY = cmd.viewportPanY;
   doc.viewportZoom = cmd.viewportZoom;
   doc.viewportPanZ = cmd.viewportPanZ;
-  doc.viewportAzimuthDeg = cmd.viewportAzimuthDeg;
-  doc.viewportElevationDeg = cmd.viewportElevationDeg;
-  doc.viewportRollDeg = cmd.viewportRollDeg;
-  doc.viewportProjection = cmd.viewportProjection;
-  doc.viewportFovDeg = cmd.viewportFovDeg;
+  // Inside a layout viewport the live direction is that viewport's; the model's own is parked.
+  const bool floating = InFloatingModelSpace(cmd);
+  doc.viewportAzimuthDeg = floating ? cmd.floatingStashAzimuthDeg : cmd.viewportAzimuthDeg;
+  doc.viewportElevationDeg = floating ? cmd.floatingStashElevationDeg : cmd.viewportElevationDeg;
+  doc.viewportRollDeg = floating ? cmd.floatingStashRollDeg : cmd.viewportRollDeg;
+  doc.viewportProjection = floating ? cmd.floatingStashProjection : cmd.viewportProjection;
+  doc.viewportFovDeg = floating ? cmd.floatingStashFovDeg : cmd.viewportFovDeg;
   doc.viewportSectionClip = cmd.viewportSectionClip;
   doc.viewportSectionClipOffset = cmd.viewportSectionClipOffset;
   doc.viewportSectionClipFlip = cmd.viewportSectionClipFlip;

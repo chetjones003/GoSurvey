@@ -7,42 +7,34 @@
 
 **Ribbon:** Modify → Trim **Command:** `TRIM`, `TR`
 
-TRIM has **two modes**, controlled by the `TRIMSTATE` system variable.
-
-### TRIMSTATE
-
-| Value | TRIM starts by | Default |
-|---|---|---|
-| `0` | Asking you to **draw a trim line** — two clicks | ✔ |
-| `1` | Asking you to **pick cutting edges**, Civil 3D style | |
-
-Set it with `TRIMSTATE 1` on one line, or type `TRIMSTATE` alone for a prompt (blank Enter keeps the
-current value).
-
-### Mode 0 — draw the trim line
-
 ```
-TRIM: First point of the trim line | type T — pick cutting edges instead | ESC cancel
-TRIM: Second point — dashed = removed part (midpoint picks side) | Ortho | ESC
+TRIM: Click a piece to remove it, or click empty space for a fence | Shift+click extends | [T] cutting edges [L] trim line | Enter done
 ```
 
-Draw a line across what you want cut. The **dashed** part of the preview is the part that will be
-removed — the midpoint of your trim line decides which side goes. Ortho applies.
+Every visible object is a cutting edge. Move over an object and the piece that would go is highlighted.
 
-### Mode 1 — pick cutting edges
+- **Click** a piece to remove it: from the pick to the nearest crossing on either side.
+- **Click empty space** and click again, or drag, for a **fence**: every piece it crosses goes.
+- **Shift+click** an object near its end to extend it to the next object instead.
+- **Enter** ends the command. **Enter** again repeats it.
 
-```
-TRIM: Pick cutting edges (hover highlights) | Enter | type L — draw the trim line | ESC cancel
-TRIM: Click segment near end to remove | Enter done | ESC cancel
-```
+Lines, polylines (arcs included), circles, arcs and ellipses can be trimmed, and end exactly on the object
+that cut them. A circle or closed shape must be crossed at least twice. An object nothing crosses is
+erased. Splines and blocks cut but are not trimmed. Objects on off, frozen or locked layers are left alone.
 
-1. Click the objects that act as cutting edges — hovering highlights them.
-2. Press **Enter**.
-3. Click each segment **near the end you want removed**.
-4. Press **Enter** when done.
+### Choosing the cutting edges
 
-Typing `L` at the cutting-edge prompt switches to the draw-a-line mode; typing `T` at the trim-line
-prompt switches back.
+Type `T` at the prompt, or set `TRIMSTATE 1` to always start this way. Click the objects that cut, press
+**Enter**, then click each piece to remove. Only the chosen edges cut, and nothing is erased.
+
+### Drawing a trim line
+
+Type `L` and draw a line along the piece to remove; the dashed part of the preview goes.
+
+| `TRIMSTATE` | TRIM starts by |
+|---|---|
+| `0` (default) | Removing the pieces you click |
+| `1` | Asking for cutting edges first |
 
 ---
 

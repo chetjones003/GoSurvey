@@ -78,8 +78,6 @@ namespace {
 constexpr double kGripPickDip = 7.0;
 constexpr double kMarkPickDip = 5.0;
 constexpr double kMinDragDip = 4.0;
-constexpr int kPdfToolCallout = static_cast<int>(pdfview::Annot::Kind::Leader);
-constexpr int kPdfToolRevisionCloud = static_cast<int>(pdfview::Annot::Kind::RevCloud);
 void ResizeCoordinateReviewRows(QTableWidget* table, int availableTextWidth = -1) {
   if (!table) return;
   for (int row = 0; row < table->rowCount(); ++row) {
@@ -627,11 +625,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     toolActions[kind.id] = tool;
     connect(tool, &QAction::triggered, this, [this, kind] {
       m_CheckTarget = 0;
-      if (kind.id == kToolCheck) SetTool(kToolCheck, "Check: click the two ends of a dimension the drawing states.");
-      else SetTool(kind.id, kind.id == kToolSelect ? "Select an annotation; drag it or a grip to edit." :
-          kind.id == kToolBrowse ? "Browse pages" : kind.id == kPdfToolCallout ? "Click the thing to point at, then click where the note goes." :
-          kind.id == kPdfToolRevisionCloud ? (m_CloudPolygon ? "Click the corners of the cloud. Enter finishes; Esc cancels." : "Click two opposite corners of the cloud.") :
-          "Click points on the page. Right-click finishes a polyline/area/cloud or cancels a draft.");
+      SetTool(kind.id, ToolPrompt(kind.id, 0));
     });
   }
   // The revision-cloud button has two commands: a rectangle (two clicks) and a polygon (Enter finishes). The button
@@ -913,14 +907,14 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     pdfribbon::PanelBuilder edit(page, tab, "Edit");
     edit.Small(undoAction); edit.Small(redoAction); edit.Finish(page, 5);
     pdfribbon::PanelBuilder dimensions(page, tab, "Dimensions");
-    dimensions.Small(toolActions[static_cast<int>(pdfview::Annot::Kind::Length)]);
-    dimensions.Small(toolActions[static_cast<int>(pdfview::Annot::Kind::Angle)]);
+    for (const int id : kDimensionTools) dimensions.Small(toolActions[id]);
     dimensions.Finish(page, 10);
   });
   addPage("Measure", [&](pdfribbon::Page* page) {
     const QString tab = tabKey("Measure");
     pdfribbon::PanelBuilder measure(page, tab, "Measure");
-    for (const int id : {5, 6, 7, 8, int(kToolCheck)}) measure.Small(toolActions[id]);
+    for (const int id : kDimensionTools) measure.Small(toolActions[id]);
+    measure.Small(toolActions[kToolCheck]);
     measure.Finish(page, 10);
     pdfribbon::PanelBuilder scale(page, tab, "Scale");
     scale.Small(m_SetScaleAction); scale.Widget(m_ScaleLabel); scale.Widget(m_ChecksButton); scale.Widget(m_ShowChecksBox); scale.Finish(page, 9);
@@ -1794,13 +1788,14 @@ void PdfWindow::PageClick(QPointF point, Qt::MouseButton button) {
     if (m_Tool == kToolCalibrate) FinishCalibrationPicks(); else FinishCheckPicks();
     return;
   }
+  if (button == Qt::LeftButton && m_Draft.empty() && !DimensionScaleReady()) return;
   float dimensionOffset = 0.f;
   if (button == Qt::LeftButton) { const auto pagePoint = CanvasToPage(point);
     const bool lengthOffsetPick = m_Tool == static_cast<int>(pdfview::Annot::Kind::Length) && m_Draft.size() == 2;
     m_Draft.emplace_back(!lengthOffsetPick && m_SnapHit ? m_SnapX : static_cast<float>(pagePoint.x()),
                          !lengthOffsetPick && m_SnapHit ? m_SnapY : static_cast<float>(pagePoint.y()));
     if (m_Tool == static_cast<int>(pdfview::Annot::Kind::Length) && m_Draft.size() == 2) {
-      statusBar()->showMessage("Click where the dimension line should sit."); m_Page->update(); return;
+      statusBar()->showMessage(ToolPrompt(m_Tool, 2)); m_Page->update(); return;
     }
     if (m_Tool == static_cast<int>(pdfview::Annot::Kind::Length) && m_Draft.size() == 3) {
       pdfview::Annot baseline; baseline.kind = pdfview::Annot::Kind::Length; baseline.pts = {m_Draft[0], m_Draft[1]};
@@ -1814,7 +1809,7 @@ void PdfWindow::PageClick(QPointF point, Qt::MouseButton button) {
   const bool multi = kind == pdfview::Annot::Kind::PolyLength || kind == pdfview::Annot::Kind::Area || polygonCloud;
   const std::size_t required = kind == pdfview::Annot::Kind::Angle || kind == pdfview::Annot::Kind::Area || polygonCloud ? 3 : 2;
   if (button == Qt::RightButton && (!multi || m_Draft.size() < required)) { m_Draft.clear(); m_Page->update(); return; }
-  if (m_Draft.size() < required || (multi && button != Qt::RightButton)) { m_Page->update(); return; }
+  if (m_Draft.size() < required || (multi && button != Qt::RightButton)) { statusBar()->showMessage(ToolPrompt(m_Tool, m_Draft.size())); m_Page->update(); return; }
   pdfview::Annot annotation;
   annotation.kind = kind; annotation.page = ActivePage();
   ApplyAnnotationStyle(annotation);
@@ -1848,7 +1843,7 @@ void PdfWindow::PageClick(QPointF point, Qt::MouseButton button) {
   }
   QString error;
   if (!AddAnnotation(annotation, error)) QMessageBox::warning(this, "PDF annotation", error);
-  m_Draft.clear(); m_Page->update();
+  m_Draft.clear(); statusBar()->showMessage(ToolPrompt(m_Tool, 0)); m_Page->update();
 }
 
 void PdfWindow::DrawExtractOverlay(QPainter& painter) {
@@ -2391,10 +2386,10 @@ bool PdfWindow::ConfirmDiscard() {
   return answer == QMessageBox::Discard;
 }
 
-// Enter finishes a polygon revision cloud that has its three corners.
+// Enter finishes a polygon revision cloud, polyline length or area that has the points it needs.
 void PdfWindow::keyPressEvent(QKeyEvent* event) {
   const bool enter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
-  if (enter && m_Tool == static_cast<int>(pdfview::Annot::Kind::RevCloud) && m_CloudPolygon && m_Draft.size() >= 3) {
+  if (enter && !m_Draft.empty() && m_Draft.size() >= EnterFinishPoints()) {
     PageScope scope(*this, m_Layout == Layout::Continuous ? m_DraftPage : -1);
     PageClick(m_LastPointer, Qt::RightButton);
     event->accept();

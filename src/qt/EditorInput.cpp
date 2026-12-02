@@ -334,7 +334,16 @@ void EditorWindow::CancelDraftingInput() {
   else if (m_State.active != AppCommandState::Kind::None || m_State.paperLengthenPhase || m_State.paperExtendPhase ||
            m_State.paperBreakPhase || m_State.paperStretchPhase || m_State.paperFilletPhase || m_State.paperChamferPhase)
     CancelActiveCommand(m_State, m_Log);
-  else { ClearSelection(m_State); ClearPendingViewportZoom(m_State); }
+  else if (InFloatingModelSpace(m_State) && m_State.selection.empty() && m_State.selectedSurveyPointIndices.empty()) {
+    ExitFloatingModelSpace(m_State, m_Log);
+  } else {
+    ClearSelection(m_State);
+    ClearPendingViewportZoom(m_State);
+    if (CadViewIsSheet(m_State)) {
+      m_State.selectedViewports.clear();
+      m_State.selectedViewportIndex = m_State.selectedViewportLayout = -1;
+    }
+  }
   ClearPendingOneShotObjectSnap(m_State);
   ResetDraftingInput(); m_Command->clear(); m_Viewport->InvalidateGeometry(); Refresh();
 }
@@ -557,7 +566,8 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
       {"Perpendicular", CadSnap::Kind::Perpendicular}, {"Survey", CadSnap::Kind::SurveyCenter},
       {"Geometric center", CadSnap::Kind::GeometricCenter}, {"Intersection", CadSnap::Kind::Intersection},
       {"Apparent intersection", CadSnap::Kind::ApparentIntersection}, {"Surface", CadSnap::Kind::Surface},
-      {"Solid edge", CadSnap::Kind::Edge}, {"Solid face", CadSnap::Kind::Face}, {"Point cloud", CadSnap::Kind::PointCloud},
+      {"Solid edge", CadSnap::Kind::Edge}, {"Solid face", CadSnap::Kind::Face},
+      {"Center of face", CadSnap::Kind::CenterOfFace}, {"Connection point", CadSnap::Kind::Connection}, {"Point cloud", CadSnap::Kind::PointCloud},
       {"Nearest", CadSnap::Kind::Nearest}};
   for (const auto& [label, kind] : kinds) {
     if (kind == CadSnap::Kind::Perpendicular && !CadSnap::CommandHasPerpendicularSnapReference(m_State, true, true)) continue;

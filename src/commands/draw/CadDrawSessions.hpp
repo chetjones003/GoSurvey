@@ -4,6 +4,7 @@
 
 #include "engine/CommandSession.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -201,9 +202,13 @@ class SplineSession final : public CommandSession {
 
 class HatchSession final : public CommandSession {
  public:
-  /// Boundary loop traced under the cursor while HATCH is active (flat local x,y); valid drives the preview.
-  std::vector<float> previewLoop;
-  bool previewValid = false;
+  /// The area under the cursor and its pattern lines (x,y,z pairs), as a click would hatch it.
+  CadFilledRegion hoverRegion;
+  std::vector<double> hoverPattern;
+  bool hoverValid = false;
+  double hoverX = 0.0, hoverY = 0.0;                        ///< the point last traced
+  std::uint64_t hoverRevision = ~0ull;                      ///< drawing revision it was traced in
+  std::chrono::steady_clock::time_point hoverNotBefore{};  ///< earliest next trace
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Hatch; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;

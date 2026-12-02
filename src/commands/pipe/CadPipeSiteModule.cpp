@@ -532,7 +532,7 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
              StartRevcloudCommand(st, log);
            }});
   reg.Add({"piperun", "pipe",
-           "Route a pipe run: PIPERUN, nominal size [class], wall thickness (Enter = schedule 40), then points (U undo, END/Enter finishes)",
+           "Route a pipe run: PIPERUN <size> [CS150|CS300] [wall in inches|SCH40], then points (U undo, END/Enter finishes). Alone, it opens a dialog",
            CadCommandKind::PipeRun, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              StartPipeRunCommand(st, log);

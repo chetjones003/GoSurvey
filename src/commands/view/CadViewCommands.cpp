@@ -757,13 +757,31 @@ bool ApplyVisualStyleValue(AppCommandState& st, const std::string& raw, std::vec
   }
   // Like AutoCAD's VSCURRENT, the style belongs to the viewport being worked in: a layout viewport (floating
   // model space, or the one selected on the sheet) carries its own, and it is what that viewport draws with.
-  if (Viewport* viewport = CurrentViewport(st)) {
-    if (viewport->visualStyle != s) {
+  if (st.activeSpaceIndex >= 0 && st.activeSpaceIndex < static_cast<int>(st.drawing.paperLayouts.size())) {
+    std::vector<Viewport>& all = st.drawing.paperLayouts[static_cast<size_t>(st.activeSpaceIndex)].viewports;
+    std::vector<Viewport*> targets;
+    if (Viewport* viewport = CurrentViewport(st)) {
+      targets.push_back(viewport);
+    } else if (!st.selectedViewports.empty()) {
+      for (int i : st.selectedViewports)
+        if (i >= 0 && i < static_cast<int>(all.size()))
+          targets.push_back(&all[static_cast<size_t>(i)]);
+    } else if (all.size() == 1) {
+      targets.push_back(&all.front());
+    }
+    if (targets.empty()) {
+      // Setting model space's style from here would change nothing on the sheet.
+      log.push_back("VISUALSTYLE — select a viewport, or double-click inside one, first.");
+      return false;
+    }
+    if (std::any_of(targets.begin(), targets.end(), [&](const Viewport* v) { return v->visualStyle != s; })) {
       PushUndoSnapshot(st, "Viewport visual style");
-      viewport->visualStyle = s;
+      for (Viewport* v : targets)
+        v->visualStyle = s;
       BumpCadGpuCache(st);
     }
-    log.push_back(std::string("Viewport visual style = ") + VisualStyleName(s) + ".");
+    log.push_back(std::string(targets.size() > 1 ? "Viewports' visual style = " : "Viewport visual style = ") +
+                  VisualStyleName(s) + ".");
     return true;
   }
   st.viewportVisualStyle = s;

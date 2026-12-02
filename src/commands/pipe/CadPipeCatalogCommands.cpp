@@ -80,29 +80,16 @@ void CadPipePaletteCollectRows(const std::vector<CadBlockLibraryEntry>& entries,
   if (runClass == CadPipePressureClass::None)
     return;  // the run states no class, so every size match stands
 
-  // `CadPipeCatalogFind`'s precedence, scoped per part type (see the header's note on why not per
-  // tab). O(n^2) over the handful of parts one tab shows, which is cheaper to read than a grouping
-  // pass and measurably free at this size.
-  std::vector<CadBlockLibraryEntry> kept;
-  kept.reserve(out->size());
-  for (const CadBlockLibraryEntry& e : *out) {
-    if (e.pressureClass == runClass) {
-      kept.push_back(e);
-      continue;
-    }
-    if (e.pressureClass != CadPipePressureClass::None)
-      continue;  // tagged for a DIFFERENT class — never a match, same as the catalog lookup
-    bool exactExists = false;
-    for (const CadBlockLibraryEntry& o : *out) {
-      if (o.partType == e.partType && o.pressureClass == runClass) {
-        exactExists = true;
-        break;
-      }
-    }
-    if (!exactExists)
-      kept.push_back(e);
-  }
-  *out = std::move(kept);
+  // A part tagged for another class never fits. An untagged one fits any class, and stays listed beside an
+  // exact match: hiding it made a blind flange vanish once a classed weld neck was in the drawing (#1624).
+  out->erase(std::remove_if(out->begin(), out->end(),
+                            [&](const CadBlockLibraryEntry& e) {
+                              return e.pressureClass != CadPipePressureClass::None && e.pressureClass != runClass;
+                            }),
+             out->end());
+  std::stable_sort(out->begin(), out->end(), [&](const CadBlockLibraryEntry& a, const CadBlockLibraryEntry& b) {
+    return a.pressureClass == runClass && b.pressureClass != runClass;
+  });
 }
 
 std::string CadPipePaletteEmptyReason(CadPipePaletteCategory category, std::string_view runNominalSize) {

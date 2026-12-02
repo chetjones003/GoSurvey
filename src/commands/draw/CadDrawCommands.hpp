@@ -21,12 +21,14 @@ void StartIdPointCommand(AppCommandState& st, std::vector<std::string>& log);
 bool CadFilledRegionContainsPoint(const CadFilledRegion& fr, double x, double y);
 /// HATCH command (REQ-043): begin picking an internal point.
 void StartHatchCommand(AppCommandState& st, std::vector<std::string>& log);
-/// Trace the smallest closed boundary enclosing (wx,wy) from existing model geometry (lines/polylines/arcs/
-/// circles/ellipses). Returns the ordered loop (flat local x,y) or false when no closed region contains it.
-bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, std::vector<float>* outLoop);
-/// Create a solid filled region from \p loop using the live HATCH appearance; selects it. Caller-agnostic of
-/// the undo snapshot? No — this pushes its own snapshot. Returns false if the loop is degenerate.
-bool CadHatchCommitLoop(AppCommandState& st, const std::vector<float>& loop, std::vector<std::string>& log);
+/// Trace the smallest closed boundary enclosing (wx,wy) from the visible model geometry, with the islands
+/// inside it as holes, into a region carrying the live HATCH pattern. False when nothing encloses the point.
+bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, CadFilledRegion* out);
+/// Keep the running HATCH session's hover preview up to date with the cursor.
+void CadHatchUpdateHover(AppCommandState& st, double wx, double wy);
+/// Place \p region with the live HATCH layer, colour and transparency, as one undo step; selects it.
+/// Returns false if the region is degenerate.
+bool CadHatchCommitRegion(AppCommandState& st, CadFilledRegion region, std::vector<std::string>& log);
 /// Index of the smallest-area filled region containing (wx,wy), or -1. Lowest pick priority (fills sit under
 /// linework) — the click handler calls this only after geometry/annotation picks miss (REQ-042).
 /// \param ray As \ref PickCadAnnotationAt: when non-null, each region is tested where the ray meets

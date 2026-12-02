@@ -8,6 +8,7 @@
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <GoSurvey/Renderer/CadSolidDisplay.hpp>
 #include "GoSurvey/Document/cadpiperun.hpp"  // CadPipeRunEndPorts (issue #486, "pipe end" connection port)
+#include "GoSurvey/Document/CadPipePorts.hpp"
 #include "util/solidpick.hpp"
 #include "GsIo.hpp"
 #include "DxfIo.hpp"
@@ -909,36 +910,34 @@ static bool FindNearestPipeEndpoint(const AppCommandState& st, float px, float p
   return any;
 }
 
-bool SubmitInsertBlockConnectorPick(AppCommandState& st, float wx, float wy, float wz, std::vector<std::string>& log,
-                                    bool optional) {
-  using Ph = stepengine::InsertBlockPhase;
-  const auto* sess = st.sessionAs<stepengine::InsertBlockSession>();
-  if (!sess || sess->phase != Ph::WaitConnectorTarget)
-    return false;
+namespace {
 
+/// Where the block being inserted goes when it joins the connection point nearest (wx, wy, wz).
+struct InsertConnectorSnap {
+  CadBlockXform xf;   ///< at the block's drawn size, unit scale included
+  int pipeRun = -1;   ///< the run whose end it joins, or -1
+  std::string message;
+};
+
+/// Shared by the click and the ghost, so the preview is the placement. False, with the reason in \p why
+/// (empty when there is simply nothing in reach), when nothing within reach can be joined.
+bool ResolveInsertConnector(const AppCommandState& st, float wx, float wy, float wz, float reach,
+                            InsertConnectorSnap* out, std::string* why) {
   const int di = CadBlockFindDef(st.drawing.blockDefs, st.insertBlockName);
   if (di < 0 || st.drawing.blockDefs[static_cast<size_t>(di)].connections.empty()) {
-    log.push_back("INSERT — the block being inserted has no connection ports.");
+    *why = "INSERT — \"" + std::string(st.insertBlockName) + "\" has no connection points; add them with BCONNECT.";
     return false;
   }
   const CadBlockDefinition& insertedDef = st.drawing.blockDefs[static_cast<size_t>(di)];
 
-  constexpr float kSnap = 2.f;
   CadBlockWorldConnection tgt;
-  const bool foundPortRaw = FindNearestDrawingConnector(st, wx, wy, wz, kSnap, &tgt);
+  const bool foundPortRaw = FindNearestDrawingConnector(st, wx, wy, wz, reach, &tgt);
   float pipeX = 0.f, pipeY = 0.f, pipeZ = 0.f, pipeNx = 0.f, pipeNy = 0.f, pipeNz = 0.f;
   int pipeRun = -1;
-  const bool foundPipeEndRaw = FindNearestPipeEndpoint(st, wx, wy, wz, kSnap, &pipeX, &pipeY, &pipeZ, &pipeNx,
+  const bool foundPipeEndRaw = FindNearestPipeEndpoint(st, wx, wy, wz, reach, &pipeX, &pipeY, &pipeZ, &pipeNx,
                                                        &pipeNy, &pipeNz, &pipeRun);
-  if (!foundPortRaw && !foundPipeEndRaw) {
-    // `optional` is the Pipe Fittings palette asking "snap if there is anything to snap to"
-    // (REQ-350 (f)): a part staged beside the line is a placement, not a failure, so the
-    // caller places it plainly and says so. Every other caller asked for a snap and gets the
-    // refusal by name (REQ-201).
-    if (!optional)
-      log.push_back("INSERT — no connection port near that point (within 2 ft).");
+  if (!foundPortRaw && !foundPipeEndRaw)
     return false;
-  }
   const CadConnectionModeTarget portTarget = CadBlockClassifyPortTarget(tgt.ownerPartType);
   const float portD2 = (tgt.x - wx) * (tgt.x - wx) + (tgt.y - wy) * (tgt.y - wy) + (tgt.z - wz) * (tgt.z - wz);
   const float pipeD2 =
@@ -954,7 +953,7 @@ bool SubmitInsertBlockConnectorPick(AppCommandState& st, float wx, float wy, flo
   if (st.insertBlockConnectorName[0] != '\0') {
     const int ci = CadBlockFindConnection(insertedDef, st.insertBlockConnectorName);
     if (ci < 0) {
-      log.push_back("INSERT — the selected connection point was not found on this block.");
+      *why = "INSERT — the selected connection point was not found on this block.";
       return false;
     }
     candidates.push_back(&insertedDef.connections[static_cast<size_t>(ci)]);
@@ -996,20 +995,21 @@ bool SubmitInsertBlockConnectorPick(AppCommandState& st, float wx, float wy, flo
     }
   }
   if (!src) {
-    if (!optional)
-      log.push_back(insertedDef.connections.size() > 1
-                        ? "INSERT — nothing near that point matches any of this block's connection points."
-                        : "INSERT — nothing near that point matches this connection point's configured mode(s).");
+    *why = insertedDef.connections.size() > 1
+               ? "INSERT — nothing near that point matches any of this block's connection points."
+               : "INSERT — nothing near that point matches this connection point's configured mode(s).";
     return false;
   }
 
   const CadConnectionModeTarget target = usePipeEnd ? CadConnectionModeTarget::PipeEnd : portTarget;
   const CadBlockConnectionMode* mode = CadBlockResolveMode(*src, target);
 
+  // Joined at the size it is drawn at: CadBlockPlaceInsert applies this unit scale too.
+  const float us = CadBlockInsertUnitsScale(st, insertedDef);
   CadBlockXform xf;
-  xf.sx = st.insertBlockSx;
-  xf.sy = st.insertBlockSy;
-  xf.sz = st.insertBlockSz;
+  xf.sx = st.insertBlockSx * us;
+  xf.sy = st.insertBlockSy * us;
+  xf.sz = st.insertBlockSz * us;
   ApplyInsertDialogRotations(st, &xf);
   const float tX = usePipeEnd ? pipeX : tgt.x;
   const float tY = usePipeEnd ? pipeY : tgt.y;
@@ -1019,14 +1019,67 @@ bool SubmitInsertBlockConnectorPick(AppCommandState& st, float wx, float wy, flo
   const float tNz = usePipeEnd ? pipeNz : tgt.nz;
   CadBlockSnapInsertToConnection(*src, tX, tY, tZ, tNx, tNy, tNz, &xf);
   CadBlockApplyConnectionModeOffset(*src, mode, &xf);
-  ApplyInsertXformToDialog(xf, st);
-  st.insertBlockSnappedPipeRun = usePipeEnd ? pipeRun : -1;
-  const std::string targetName = usePipeEnd ? std::string("pipe end") : tgt.name;
-  std::string msg = "INSERT — snapped to " + targetName + " (" + std::string(CadConnectionModeTargetTag(target)) + ")";
+  out->xf = xf;
+  out->pipeRun = usePipeEnd ? pipeRun : -1;
+  out->message = "INSERT — snapped to " + (usePipeEnd ? std::string("pipe end") : tgt.name) + " (" +
+                 std::string(CadConnectionModeTargetTag(target)) + ")";
   if (mode)
-    msg += ", mode \"" + mode->name + "\"";
-  msg += ".";
-  log.push_back(msg);
+    out->message += ", mode \"" + mode->name + "\"";
+  out->message += ".";
+  return true;
+}
+
+/// How far from a connection point a click at the insertion-point step still joins it: the cursor has to be
+/// on it. (The INSERT dialog's connection-point step, which asks for nothing else, reaches 2 ft.)
+float InsertConnectorReach(const AppCommandState& st) { return std::min(2.f, CadHoverEntityPickTolWorld(st)); }
+
+/// True when a click at the insertion-point step should join a connection point rather than just drop the
+/// block: a part from the Pipe Fittings palette, or an object snap that landed on a connection point.
+bool InsertJoinsConnector(const AppCommandState& st, float wx, float wy, float wz) {
+  if (st.insertBlockPipeSpliceArmed)
+    return true;
+  if (!st.viewportSnapPickValid)
+    return false;
+  constexpr float kOnPoint = 1.e-3f;
+  CadBlockWorldConnection port;
+  float x = 0.f, y = 0.f, z = 0.f, nx = 0.f, ny = 0.f, nz = 0.f;
+  int run = -1;
+  return FindNearestDrawingConnector(st, wx, wy, wz, kOnPoint, &port) ||
+         (FindNearestPipeEndpoint(st, wx, wy, wz, kOnPoint, &x, &y, &z, &nx, &ny, &nz, &run) && run >= 0);
+}
+
+}  // namespace
+
+bool SubmitInsertBlockConnectorPick(AppCommandState& st, float wx, float wy, float wz, std::vector<std::string>& log,
+                                    bool optional) {
+  using Ph = stepengine::InsertBlockPhase;
+  const auto* sess = st.sessionAs<stepengine::InsertBlockSession>();
+  if (!sess || sess->phase != Ph::WaitConnectorTarget)
+    return false;
+  const int di = CadBlockFindDef(st.drawing.blockDefs, st.insertBlockName);
+  if (di >= 0)  // a drawing made before parts derived their ports
+    (void)CadBlockDerivePipePorts(&st.drawing.blockDefs[static_cast<size_t>(di)]);
+  InsertConnectorSnap snap;
+  std::string why;
+  if (!ResolveInsertConnector(st, wx, wy, wz, optional ? InsertConnectorReach(st) : 2.f, &snap, &why)) {
+    // `optional` is the Pipe Fittings palette asking "snap if there is anything to snap to"
+    // (REQ-350 (f)): a part staged beside the line is a placement, not a failure, so the
+    // caller places it plainly and says so. Every other caller asked for a snap and gets the
+    // refusal by name (REQ-201).
+    if (!optional)
+      log.push_back(why.empty() ? "INSERT — no connection port near that point (within 2 ft)." : why);
+    return false;
+  }
+  CadBlockXform dialogXf = snap.xf;
+  const float us = CadBlockInsertUnitsScale(st, st.drawing.blockDefs[static_cast<size_t>(di)]);
+  if (us > 0.f) {
+    dialogXf.sx /= us;
+    dialogXf.sy /= us;
+    dialogXf.sz /= us;
+  }
+  ApplyInsertXformToDialog(dialogXf, st);
+  st.insertBlockSnappedPipeRun = snap.pipeRun;
+  log.push_back(snap.message);
   InsertAdvanceAfterPoint(st, log);
   return true;
 }
@@ -1445,8 +1498,22 @@ bool CadBlockInsertPreviewXform(const AppCommandState& st, float curX, float cur
   if (di < 0)
     return false;
 
+  if (phase == Ph::WaitConnectorTarget || (phase == Ph::WaitInsertPoint && InsertJoinsConnector(st, curX, curY, curZ))) {
+    InsertConnectorSnap snap;
+    std::string why;
+    int run = -1;
+    const ray3d::Vec3 cur{curX, curY, curZ};
+    const bool splices = phase == Ph::WaitInsertPoint && st.insertBlockPipeSpliceArmed &&
+                         CadPipeRunUnderPick(st, cur, &run) && !CadPipeRunEndUnderPick(st, run, cur);
+    if (!splices && ResolveInsertConnector(st, curX, curY, curZ,
+                                            phase == Ph::WaitConnectorTarget ? 2.f : InsertConnectorReach(st), &snap, &why)) {
+      *out = snap.xf;
+      return true;
+    }
+  }
+
   CadBlockXform xf;
-  if (phase == Ph::WaitInsertPoint) {
+  if (phase == Ph::WaitInsertPoint || phase == Ph::WaitConnectorTarget) {
     xf.x = curX;
     xf.y = curY;
     xf.z = curZ;
@@ -1529,7 +1596,9 @@ void SubmitInsertBlockPick(AppCommandState& st, float wx, float wy, float wz, st
       const ray3d::Vec3 pick{static_cast<double>(wx), static_cast<double>(wy), static_cast<double>(wz)};
       const std::string armed = st.insertBlockName;
       int runIdx = -1;
-      if (CadPipeRunUnderPick(st, pick, &runIdx)) {
+      // At a run's END the part joins the pipe there (step 2): splicing would cut the pipe and leave a
+      // sliver beyond the part.
+      if (CadPipeRunUnderPick(st, pick, &runIdx) && !CadPipeRunEndUnderPick(st, runIdx, pick)) {
         st.insertBlockPipeSpliceArmed = false;
         stepengine::EndSession(st);
         if (CadPipeFitNamedAtPick(st, runIdx, armed, pick, log))
@@ -1546,12 +1615,17 @@ void SubmitInsertBlockPick(AppCommandState& st, float wx, float wy, float wz, st
         return;  // snapped and placed
       sess->phase = Ph::WaitInsertPoint;
       // The REASON, not the outcome: `InsertAdvanceAfterPoint` below is what actually places
-      // it, and "within 2 ft" covers both "nothing there" and "nothing there this part can
-      // mate with" — the snap refuses for either, and the user needs to know only that it
-      // went down with the orientation it was authored with.
+      // it, and this covers both "nothing there" and "nothing there this part can mate with" —
+      // the snap refuses for either, and the user needs to know only that it went down with the
+      // orientation it was authored with.
       log.push_back("Pipe Fittings — \"" + armed +
-                    "\": nothing within 2 ft for its connection point to mate with; placing "
-                    "it as authored.");
+                    "\": no connection point there for it to mate with; placing it as authored.");
+    }
+    if (InsertJoinsConnector(st, wx, wy, wz)) {
+      sess->phase = Ph::WaitConnectorTarget;
+      if (SubmitInsertBlockConnectorPick(st, wx, wy, wz, log, /*optional=*/true))
+        return;
+      sess->phase = Ph::WaitInsertPoint;
     }
     InsertAdvanceAfterPoint(st, log);
     return;
