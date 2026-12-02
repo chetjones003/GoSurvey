@@ -472,14 +472,22 @@ TEST_CASE("Crossing selection tests the text inside a text-only block", "[editor
   CadAnnotation label;
   label.kind = CadAnnotation::Kind::Text;
   label.text = "A";
+  EntityAttributes textAttrs;
+  textAttrs.layer = "LABEL_TEXT";
   label.plottedHeightInches = 0.1f;
   def.content.cadAnnotations.push_back(label);
+  def.content.cadAnnotationAttrs.push_back(textAttrs);
   label.insX = 100.f;
   def.content.cadAnnotations.push_back(label);
+  def.content.cadAnnotationAttrs.push_back(textAttrs);
   st.drawing.blockDefs.push_back(std::move(def));
   CadBlockRef ref;
   ref.defName = "LABELS";
   st.drawing.cadBlockRefs.push_back(ref);
+  EntityAttributes insertAttrs;
+  insertAttrs.id = 42;
+  insertAttrs.layer = "INSERTS";
+  st.drawing.cadBlockRefAttrs.push_back(insertAttrs);
 
   const auto select = [&](float x) {
     st.selection.clear();
@@ -488,4 +496,14 @@ TEST_CASE("Crossing selection tests the text inside a text-only block", "[editor
   };
   CHECK_FALSE(select(50.f));
   CHECK(select(0.f));
+
+  st.hiddenEntityIds = {insertAttrs.id};
+  CHECK_FALSE(select(0.f));
+  st.hiddenEntityIds.clear();
+
+  CadLayerRow layer;
+  layer.name = insertAttrs.layer;
+  layer.on = false;
+  st.drawing.drawingLayerTable.push_back(layer);
+  CHECK_FALSE(select(0.f));
 }
