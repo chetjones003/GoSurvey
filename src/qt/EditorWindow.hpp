@@ -1,5 +1,8 @@
 #pragma once
 #include <QMainWindow>
+#include <QColor>
+#include <QPoint>
+#include <QPointF>
 #include <QPointer>
 #include <functional>
 #include <memory>
@@ -22,6 +25,12 @@ class QStandardItemModel;
 class QResizeEvent;
 class QEvent;
 class QPlainTextEdit;
+class QTextEdit;
+class QGridLayout;
+class QToolButton;
+class QDoubleSpinBox;
+class QComboBox;
+class QFontComboBox;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QPushButton;
@@ -31,6 +40,7 @@ class QLabel;
 class QStackedWidget;
 class QAction;
 class QMenu;
+class QVBoxLayout;
 class QPoint;
 class QGridLayout;
 class QWidget;
@@ -70,6 +80,10 @@ public:
   void PickRibbonAnnotStyle(const QString& galleryObjectName, const QString& styleName);
   void OpenRibbonStyleManager(const QString& galleryObjectName);
   void ShowTableStyles();
+  /// Select Color (EditorColorDialog) for a CadColor storage string, defined in EditorLayerManager.cpp.
+  static bool PickCadColor(QWidget* parent, const QString& title, std::string* storage, bool byLayerAndBlock);
+  /// The colour a CadColor storage string names; false for ByLayer and ByBlock, which name none of their own.
+  static bool CadColorOf(const std::string& storage, QColor* color);
 protected:
   void closeEvent(QCloseEvent* event) override;
   void changeEvent(QEvent* event) override;
@@ -113,7 +127,42 @@ private:
   /// The user manual, open at `topicCommand`'s page, else the page for the hovered control's
   /// `uiTooltip`, else (both empty) the running or last command's.
   void ShowContextualHelp(const QString& topicCommand = {}, const QString& uiTooltip = {});
-  void ShowTextEditor();
+  /// The in-place text editor and its Text Editor ribbon tab (EditorTextEditor.cpp, issue #1624).
+  struct InPlaceFrame {
+    QPointF topLeft;
+    double fontPx = 0, widthPx = 0, heightWorld = 0, pxPerWorld = 0;
+    float unitsPerInch = 1.f;
+    std::string family, styleName;
+    int attach = 1;
+    bool annotative = false, paper = false;
+    QColor ink;
+  };
+  bool InPlaceTextFrame(InPlaceFrame* out) const;
+  void OpenInPlaceTextEditor();
+  void PlaceInPlaceTextEditor();
+  void CloseInPlaceTextEditor(bool commit);
+  bool InPlaceTextEditorEvent(QObject* watched, QEvent* event);
+  void FillTextEditorPanel(const QString& panelName, QWidget* panel, QGridLayout* grid);
+  void SyncTextEditorRibbon();
+  void ShowTextFindReplace();
+  // Its controls (EditorTextEditorTools.cpp): the ribbon tab and the floating Text Formatting toolbar run the
+  // same tools by name.
+  void RunTextEditorTool(const QString& id, bool on);
+  void SetTextEditorFactor(int which, double value);
+  QToolButton* TextEditorButton(QWidget* parent, const char* id, bool large = false, int rowHeight = 18,
+                                bool showText = false);
+  QToolButton* TextEditorMenuButton(QWidget* parent, const char* objectName, const char* icon, const QString& text,
+                                    const QString& tip, const std::vector<std::pair<QString, QString>>& items,
+                                    bool large = false, int rowHeight = 18);
+  QToolButton* TextJustifyButton(QWidget* parent, bool large, int rowHeight = 18);
+  void FillTextSymbolMenu(QToolButton* button);
+  QComboBox* TextEditorStyleBox(QWidget* parent, int width, int rowHeight);
+  QWidget* TextEditorFactorBox(QWidget* parent, int which, int rowHeight);
+  QComboBox* TextEditorHeightBox(QWidget* parent, int width, int rowHeight);
+  QFontComboBox* TextEditorFontBox(QWidget* parent, int width, int rowHeight);
+  QToolButton* TextEditorColorButton(QWidget* parent, int rowHeight);
+  void BuildTextFormattingToolbar();
+  void PlaceTextFormattingToolbar(const QRect& editor, double tickPx);
   void PropertiesInputEvent(QObject* watched, QEvent* event);
   void BuildPropertiesPanel();
   void RefreshProperties();
@@ -165,6 +214,7 @@ private:
   void RefreshProjects();
   void ServiceUiRequests();
   void ShowLayers();
+  void RefreshLayers();
   void ShowUnits();
   void ShowQuickSelect();
   void ShowViewManager();
@@ -217,6 +267,13 @@ private:
   void ShowBlockAuthoringPalette();
   // Issue #1084: the REQ-350 Pipe Fittings palette (EditorPipePalette.cpp).
   void ShowPipeFittingPalette();
+  /// Properties of the selected layout viewports, or of the one being edited. False when there are none.
+  bool FillViewportProperties(QWidget* body, QVBoxLayout* root);
+  /// The ribbon's Fitting drop-down: a picture of every library part that fits the pipe size, by category.
+  void FillPipeFittingMenu(QMenu* menu);
+  /// The dialog PIPERUN opens when it is run alone: size, pressure class and wall from drop-downs. Returns the
+  /// PIPERUN command those answers make, so the typed and the dialog forms share one path; empty when cancelled.
+  [[nodiscard]] QString RunPipeRunDialog();
   void RefreshPipeFittingPalette(QDialog* dialog);
   void ShowBlockEditorPicker();
   void ShowConnectionModes();
@@ -299,6 +356,17 @@ private:
   bool m_PropertiesDockExpandedCompact = false;
   bool m_ToolspaceDockExpandedCompact = false;
   bool m_TextDialogOpen = false;
+  QPointer<QTextEdit> m_InPlaceText;
+  QPointer<QWidget> m_TextToolbar, m_TextRuler;
+  QPoint m_TextToolbarAt{-1, -1};  ///< where the floating toolbar was dragged, or (-1, -1)
+  /// Object settings chosen on the Text Editor tab, applied when the edit is kept.
+  struct TextEditChoices {
+    std::string styleName;
+    double heightWorld = 0, widthWorld = 0;
+    float unitsPerInch = 1.f;
+    int attach = 0;
+    bool annotativeSet = false, annotative = false;
+  } m_TextEdit;
   bool m_StartupInitialized = false;
   bool m_WhatsNewAutoOpened = false;
   bool m_InitialUpdateOfferDue = false;   ///< #1202: the one-second wait after the window appeared has elapsed

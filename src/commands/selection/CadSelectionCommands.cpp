@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include "CadDimStroke.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
 #include <GoSurvey/Document/HatchGeom.hpp>
@@ -466,6 +467,119 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     }
     return false;
   };
+  // A set of separate strokes: window mode wants every one inside, crossing mode any one touched.
+  using Stroke = std::pair<ray3d::Vec3, ray3d::Vec3>;
+  std::vector<Stroke> strokes;  // reused
+  const auto strokesHitRect = [&](const std::vector<Stroke>& set) -> bool {
+    for (const Stroke& s : set) {
+      curvePts.assign({s.first, s.second});
+      if (CurveHitsRect(curvePts) != windowMode)
+        return !windowMode;
+    }
+    return windowMode && !set.empty();
+  };
+  const auto appendSolidEdges = [&](const brep::Solid& solid) {
+    for (const brep::Edge& ed : solid.edges) {
+      const int steps = ed.kind == brep::CurveKind::Line ? 1 : 24;
+      ray3d::Vec3 prev = brep::EdgePointAt(solid, ed, 0.0);
+      for (int i = 1; i <= steps; ++i) {
+        const ray3d::Vec3 next = brep::EdgePointAt(solid, ed, static_cast<double>(i) / steps);
+        strokes.emplace_back(prev, next);
+        prev = next;
+      }
+    }
+  };
+  const auto layerVisible = [&](const std::string& layerName) {
+    const CadLayerRow* row = FindDrawingLayerRowCi(st, layerName.empty() ? std::string("0") : layerName);
+    return !row || (row->on && !row->frozen);
+  };
+  // A block, a hatch or a dimension is a box only until something is drawn in it: the empty part of the box
+  // selects nothing (issue #1624). True when the kind is judged by its strokes, gathered in `strokes`.
+  const auto drawnStrokes = [&](EntityKind kind, size_t i) -> bool {
+    strokes.clear();
+    if (kind == EntityKind::BlockRef) {
+      const CadBlockRef& ref = st.drawing.cadBlockRefs[i];
+      const EntityAttributes attr = i < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[i] : EntityAttributes{};
+      std::vector<CadBlockWorldSeg> segs;
+      CadBlockCollectWorldLines(st.drawing.blockDefs, ref, attr, &segs);
+      for (const CadBlockWorldSeg& s : segs)
+        if (layerVisible(s.attr.layer))
+          strokes.emplace_back(ray3d::Vec3{s.x0, s.y0, s.z0}, ray3d::Vec3{s.x1, s.y1, s.z1});
+      std::vector<CadBlockWorldSolid> solids;
+      CadBlockCollectWorldSolids(st.drawing.blockDefs, ref, attr, &solids);
+      for (const CadBlockWorldSolid& s : solids)
+        if (s.solid && layerVisible(s.attr.layer))
+          appendSolidEdges(*s.solid);
+      // If the block has line/solid sub-entities, judge strictly by its visible strokes (even if all are hidden).
+      return !segs.empty() || !solids.empty();
+    } else if (kind == EntityKind::FilledRegion) {
+      const CadFilledRegion& fr = st.drawing.cadFilledRegions[i];
+      for (size_t k = 0; k < fr.loopStart.size(); ++k) {
+        const int begin = fr.loopStart[k], n = fr.loopCount(k);
+        for (int v = 0; v < n; ++v) {
+          const size_t a = static_cast<size_t>(begin + v) * 3, b = static_cast<size_t>(begin + (v + 1) % n) * 3;
+          strokes.emplace_back(ray3d::Vec3{fr.vertsXyz[a], fr.vertsXyz[a + 1], fr.vertsXyz[a + 2]},
+                               ray3d::Vec3{fr.vertsXyz[b], fr.vertsXyz[b + 1], fr.vertsXyz[b + 2]});
+        }
+      }
+    }
+    return !strokes.empty();
+  };
+  const auto textHitsRect = [&](const CadAnnotation& annotation) {
+    float xs[4], ys[4];
+    // Cheap reject: either selection mode needs the text to overlap the rectangle, and the padded
+    // estimate contains the measured quad, so skip the Qt layout for text nowhere near it.
+    // The quad's corners where they stand: at insZ in plan, in the text's own plane when tilted
+    // (issue #1700).
+    float zs[4];
+    const auto place = [&]() {
+      ray3d::Vec3 q[4];
+      CadAnnotationQuadToLocal(annotation, xs, ys, q);
+      for (int i = 0; i < 4; ++i) {
+        xs[i] = static_cast<float>(q[i].x);
+        ys[i] = static_cast<float>(q[i].y);
+        zs[i] = static_cast<float>(q[i].z);
+      }
+    };
+    CadAnnotationTextPickQuad(st, annotation, xs, ys, /*measure=*/false);
+    place();
+    // The padded box is the quad's in 3D, Z included: a text standing up spans Z, not plan.
+    const float bx0 = *std::min_element(xs, xs + 4), bx1 = *std::max_element(xs, xs + 4);
+    const float by0 = *std::min_element(ys, ys + 4), by1 = *std::max_element(ys, ys + 4);
+    const float bz0 = *std::min_element(zs, zs + 4), bz1 = *std::max_element(zs, zs + 4);
+    const float pad = std::max({bx1 - bx0, by1 - by0, bz1 - bz0});
+    float emnX = 1e30f, emnY = 1e30f, emxX = -1e30f, emxY = -1e30f;
+    for (int k = 0; k < 8; ++k) {
+      float sx = 0.f, sy = 0.f;
+      SP((k & 1) ? bx1 + pad : bx0 - pad, (k & 2) ? by1 + pad : by0 - pad, (k & 4) ? bz1 + pad : bz0 - pad, &sx, &sy);
+      emnX = std::min(emnX, sx);
+      emxX = std::max(emxX, sx);
+      emnY = std::min(emnY, sy);
+      emxY = std::max(emxY, sy);
+    }
+    if (emxX < mnX || emnX > mxX || emxY < mnY || emnY > mxY) return false;
+    CadAnnotationTextPickQuad(st, annotation, xs, ys);
+    place();
+    curvePts.clear();
+    for (int i = 0; i <= 4; ++i) curvePts.push_back({xs[i % 4], ys[i % 4], zs[i % 4]});
+    bool hit = CurveHitsRect(curvePts);
+    if (!windowMode && !hit) {
+      // A crossing rectangle wholly within the text box touches its interior, not its edges.
+      const float cx = .5f * (mnX + mxX), cy = .5f * (mnY + mxY);
+      float sign = 0.f;
+      bool inside = true;
+      for (int i = 0; i < 4; ++i) SP(xs[i], ys[i], zs[i], &xs[i], &ys[i]);
+      for (int i = 0; i < 4; ++i) {
+        const int j = (i + 1) % 4;
+        const float cross = (xs[j] - xs[i]) * (cy - ys[i]) - (ys[j] - ys[i]) * (cx - xs[i]);
+        if (std::fabs(cross) < 1.e-8f) continue;
+        if (sign && sign * cross < 0.f) { inside = false; break; }
+        sign = cross;
+      }
+      hit = inside && sign != 0.f;
+    }
+    return hit;
+  };
   const auto selectKinds = [&](std::initializer_list<EntityKind> kinds) {
     for (EntityKind kind : kinds) {
       const size_t n = doc::EntityCountForKind(st.drawing, kind);
@@ -473,7 +587,32 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
         if (kind == EntityKind::Solid && !SolidVisible(st, i))
           continue;
         doc::EntitySelectShapeOf(st.drawing, EntityRef{kind, static_cast<int>(i)}, selCtx, proj, &shape);
-        if (!shapeHitsRect(shape))
+        if (!windowMode && kind == EntityKind::BlockRef) {
+          const bool hasStrokes = drawnStrokes(kind, i);
+          if (!hasStrokes || !strokesHitRect(strokes)) {
+            std::vector<CadAnnotation> annotations;
+            std::vector<EntityAttributes> attrs;
+            const EntityAttributes insert = i < st.drawing.cadBlockRefAttrs.size()
+                                                ? st.drawing.cadBlockRefAttrs[i] : EntityAttributes{};
+            CadBlockCollectWorldAnnotations(st.drawing.blockDefs, st.drawing.cadBlockRefs[i], &annotations, insert, &attrs);
+            bool hitsText = false;
+            for (size_t j = 0; j < annotations.size(); ++j) {
+              if (layerVisible(attrs[j].layer) && textHitsRect(annotations[j])) {
+                hitsText = true;
+                break;
+              }
+            }
+            if (!hitsText && (hasStrokes || !annotations.empty() || !shapeHitsRect(shape)))
+              continue;
+          }
+        } else if (!shapeHitsRect(shape)) {
+          continue;
+        }
+        if (!windowMode && kind == EntityKind::FilledRegion && drawnStrokes(kind, i) &&
+            !strokesHitRect(strokes) &&
+            // A crossing box wholly inside a hatch touches its fill.
+            !(!proj &&
+              hatchgeom::ContainsPoint(st.drawing.cadFilledRegions[i], .5 * (mnX + mxX), .5 * (mnY + mxY))))
           continue;
         SelectedEntity e{};
         e.type = SelectionTypeForEntityKind(kind);
@@ -488,58 +627,26 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     const auto& annotation = st.drawing.cadAnnotations[ai];
     bool hit = false;
     if (annotation.kind == CadAnnotation::Kind::Text || annotation.kind == CadAnnotation::Kind::Mtext) {
+      hit = textHitsRect(annotation);
+    } else if (CadDimWorldStrokes dim; CadAnnotationIsDimension(annotation) &&
+               CadDimBuildWorldStrokes(annotation,
+                                       CadDimStrokeParamsFor(annotation, CadDimensionStyleForAnnotation(st, annotation),
+                                                             st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
+                                                             st.currentAnnotationScaleIndex, nullptr, true,
+                                                             st.viewportDimArrowScale),
+                                       &dim)) {
+      // A dimension's lines and the outline of its text, as they are drawn.
+      strokes.clear();
+      const auto at = [&](double x, double y) { return CadAnnotationPlaneToLocal(annotation, x, y); };
+      for (const CadDimWorldSeg& s : dim.segs)
+        strokes.emplace_back(at(s.x0, s.y0), at(s.x1, s.y1));
       float xs[4], ys[4];
-      // Cheap reject: either selection mode needs the text to overlap the rectangle, and the padded
-      // estimate contains the measured quad, so skip the Qt layout for text nowhere near it.
-      // The quad's corners where they stand: at insZ in plan, in the text's own plane when tilted
-      // (issue #1700).
-      float zs[4];
-      const auto place = [&]() {
-        ray3d::Vec3 q[4];
-        CadAnnotationQuadToLocal(annotation, xs, ys, q);
-        for (int i = 0; i < 4; ++i) {
-          xs[i] = static_cast<float>(q[i].x);
-          ys[i] = static_cast<float>(q[i].y);
-          zs[i] = static_cast<float>(q[i].z);
-        }
-      };
-      CadAnnotationTextPickQuad(st, annotation, xs, ys, /*measure=*/false);
-      place();
-      // The padded box is the quad's in 3D, Z included: a text standing up spans Z, not plan.
-      const float bx0 = *std::min_element(xs, xs + 4), bx1 = *std::max_element(xs, xs + 4);
-      const float by0 = *std::min_element(ys, ys + 4), by1 = *std::max_element(ys, ys + 4);
-      const float bz0 = *std::min_element(zs, zs + 4), bz1 = *std::max_element(zs, zs + 4);
-      const float pad = std::max({bx1 - bx0, by1 - by0, bz1 - bz0});
-      float emnX = 1e30f, emnY = 1e30f, emxX = -1e30f, emxY = -1e30f;
-      for (int k = 0; k < 8; ++k) {
-        float sx = 0.f, sy = 0.f;
-        SP((k & 1) ? bx1 + pad : bx0 - pad, (k & 2) ? by1 + pad : by0 - pad, (k & 4) ? bz1 + pad : bz0 - pad, &sx, &sy);
-        emnX = std::min(emnX, sx);
-        emxX = std::max(emxX, sx);
-        emnY = std::min(emnY, sy);
-        emxY = std::max(emxY, sy);
-      }
-      if (emxX < mnX || emnX > mxX || emxY < mnY || emnY > mxY) continue;
+      ray3d::Vec3 q[4];
       CadAnnotationTextPickQuad(st, annotation, xs, ys);
-      place();
-      curvePts.clear();
-      for (int i = 0; i <= 4; ++i) curvePts.push_back({xs[i % 4], ys[i % 4], zs[i % 4]});
-      hit = CurveHitsRect(curvePts);
-      if (!windowMode && !hit) {
-        // A crossing rectangle wholly within the text box touches its interior, not its edges.
-        const float cx = .5f * (mnX + mxX), cy = .5f * (mnY + mxY);
-        float sign = 0.f;
-        bool inside = true;
-        for (int i = 0; i < 4; ++i) SP(xs[i], ys[i], zs[i], &xs[i], &ys[i]);
-        for (int i = 0; i < 4; ++i) {
-          const int j = (i + 1) % 4;
-          const float cross = (xs[j] - xs[i]) * (cy - ys[i]) - (ys[j] - ys[i]) * (cx - xs[i]);
-          if (std::fabs(cross) < 1.e-8f) continue;
-          if (sign && sign * cross < 0.f) { inside = false; break; }
-          sign = cross;
-        }
-        hit = inside && sign != 0.f;
-      }
+      CadAnnotationQuadToLocal(annotation, xs, ys, q);
+      for (int i = 0; i < 4; ++i)
+        strokes.emplace_back(q[i], q[(i + 1) % 4]);
+      hit = strokesHitRect(strokes);
     } else {
       float amnX, amnY, amxX, amxY;
       CadAnnotationRoughBounds(annotation, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
@@ -625,6 +732,41 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     }
   }
   selectKinds({EntityKind::Solid});
+  // Pipe runs, by the edges of the pipe each one draws (issue #1624).
+  for (size_t ri = 0; ri < st.drawing.cadPipeRuns.size(); ++ri) {
+    strokes.clear();
+    for (size_t si = 0; si < st.pipeRunWorldSolids.size(); ++si)
+      if (si < st.pipeRunWorldSolidOwnerIndex.size() && st.pipeRunWorldSolidOwnerIndex[si] == static_cast<int>(ri) &&
+          PipeRunWorldSolidVisible(st, si))
+        appendSolidEdges(*st.pipeRunWorldSolids[si]);
+    if (strokesHitRect(strokes)) {
+      SelectedEntity e{};
+      e.type = SelectedEntity::Type::PipeRun;
+      e.index = static_cast<int>(ri);
+      hits.push_back(e);
+    }
+  }
+  // Imported meshes, by their bounding box like a surface.
+  for (size_t mi = 0; mi < st.drawing.cadMeshes.size(); ++mi) {
+    const auto& mesh = st.drawing.cadMeshes[mi];
+    if (!mesh || mesh->vertsXyz.size() < 3)
+      continue;
+    float bx0 = 1e30f, by0 = 1e30f, bx1 = -1e30f, by1 = -1e30f;
+    for (size_t v = 0; v + 2 < mesh->vertsXyz.size(); v += 3) {
+      float sx = 0.f, sy = 0.f;
+      SP(static_cast<float>(mesh->vertsXyz[v]), static_cast<float>(mesh->vertsXyz[v + 1]),
+         static_cast<float>(mesh->vertsXyz[v + 2]), &sx, &sy);
+      bx0 = std::min(bx0, sx); bx1 = std::max(bx1, sx);
+      by0 = std::min(by0, sy); by1 = std::max(by1, sy);
+    }
+    if (windowMode ? (bx0 >= mnX && bx1 <= mxX && by0 >= mnY && by1 <= mxY)
+                   : !(bx1 < mnX || bx0 > mxX || by1 < mnY || by0 > mxY)) {
+      SelectedEntity e{};
+      e.type = SelectedEntity::Type::Mesh;
+      e.index = static_cast<int>(mi);
+      hits.push_back(e);
+    }
+  }
 
   // Point clouds (REQ-171 part 14): bbox over the bounded PREVIEW sample only, mirroring the
   // zoom-extents box walk (same reasoning — the full out-of-core cache is not resident memory).
@@ -1899,7 +2041,7 @@ bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocal
                                             float viewportWidthPx, float viewportHeightPx, float orthoHalfH,
                                             std::vector<std::string>& log, bool beginBoxOnMiss) {
   using K = AppCommandState::Kind;
-  const bool modelSpace = st.activeSpaceIndex == kModelSpaceIndex;
+  const bool modelSpace = st.activeSpaceIndex == kModelSpaceIndex || InFloatingModelSpace(st);
   const auto* gizmoSess = st.sessionAs<stepengine::GizmoCmdSession>();
   const bool gizmoMoveSubObject =
       gizmoSess && st.active == K::Move3d && gizmoSess->phase == stepengine::GizmoCmdPhase::SelectObjects;

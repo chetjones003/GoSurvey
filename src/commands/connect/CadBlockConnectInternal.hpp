@@ -43,6 +43,7 @@ void BConnectModeCommit(AppCommandState& st, const stepengine::BConnectModeSessi
   else
     conn.modes.push_back(mode);
   st.blockEditorDirty = true;
+  BumpCadGpuCache(st);
 }
 
 } // namespace

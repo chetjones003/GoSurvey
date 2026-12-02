@@ -4,6 +4,7 @@
 
 #include "engine/CommandSession.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -178,6 +179,12 @@ class RectSession final : public CommandSession {
   void onCancel(AppCommandState& st, std::vector<std::string>& log) override;
 };
 
+/// The rectangle RECT draws between two opposite corners, as counter-clockwise storage-space corners,
+/// with its sides along the active UCS axes (a drawing under the WCS, a paper sheet and a tilted work
+/// plane use the storage axes). The commit and the preview both read this. False when it has no area.
+[[nodiscard]] bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, float y2, float outX[4],
+                                  float outY[4], double* length, double* width);
+
 class SplineSession final : public CommandSession {
  public:
   SplineMethod method = SplineMethod::Fit;
@@ -195,9 +202,13 @@ class SplineSession final : public CommandSession {
 
 class HatchSession final : public CommandSession {
  public:
-  /// Boundary loop traced under the cursor while HATCH is active (flat local x,y); valid drives the preview.
-  std::vector<float> previewLoop;
-  bool previewValid = false;
+  /// The area under the cursor and its pattern lines (x,y,z pairs), as a click would hatch it.
+  CadFilledRegion hoverRegion;
+  std::vector<double> hoverPattern;
+  bool hoverValid = false;
+  double hoverX = 0.0, hoverY = 0.0;                        ///< the point last traced
+  std::uint64_t hoverRevision = ~0ull;                      ///< drawing revision it was traced in
+  std::chrono::steady_clock::time_point hoverNotBefore{};  ///< earliest next trace
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Hatch; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;

@@ -8,9 +8,11 @@
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -138,6 +140,27 @@ auto* AttrsForKind(StateT& st, EntityKind k) {
   return &st.drawing.userLineAttrs;
 }
 
+void RenameBlockNameInList(std::vector<std::string>& names, std::string_view oldName, const std::string& newName) {
+  bool replaced = false;
+  for (std::string& entry : names) {
+    if (CadBlockEqCi(entry, oldName)) {
+      entry = newName;
+      replaced = true;
+    }
+  }
+  if (!replaced)
+    return;
+  std::vector<std::string> deduped;
+  deduped.reserve(names.size());
+  for (std::string& entry : names) {
+    const bool seen = std::any_of(deduped.begin(), deduped.end(),
+                                  [&](const std::string& existing) { return CadBlockEqCi(existing, entry); });
+    if (!seen)
+      deduped.push_back(std::move(entry));
+  }
+  names = std::move(deduped);
+}
+
 } // namespace
 
 void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
@@ -149,11 +172,13 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.viewportPanY = cmd.viewportPanY;
   doc.viewportZoom = cmd.viewportZoom;
   doc.viewportPanZ = cmd.viewportPanZ;
-  doc.viewportAzimuthDeg = cmd.viewportAzimuthDeg;
-  doc.viewportElevationDeg = cmd.viewportElevationDeg;
-  doc.viewportRollDeg = cmd.viewportRollDeg;
-  doc.viewportProjection = cmd.viewportProjection;
-  doc.viewportFovDeg = cmd.viewportFovDeg;
+  // Inside a layout viewport the live direction is that viewport's; the model's own is parked.
+  const bool floating = InFloatingModelSpace(cmd);
+  doc.viewportAzimuthDeg = floating ? cmd.floatingStashAzimuthDeg : cmd.viewportAzimuthDeg;
+  doc.viewportElevationDeg = floating ? cmd.floatingStashElevationDeg : cmd.viewportElevationDeg;
+  doc.viewportRollDeg = floating ? cmd.floatingStashRollDeg : cmd.viewportRollDeg;
+  doc.viewportProjection = floating ? cmd.floatingStashProjection : cmd.viewportProjection;
+  doc.viewportFovDeg = floating ? cmd.floatingStashFovDeg : cmd.viewportFovDeg;
   doc.viewportSectionClip = cmd.viewportSectionClip;
   doc.viewportSectionClipOffset = cmd.viewportSectionClipOffset;
   doc.viewportSectionClipFlip = cmd.viewportSectionClipFlip;
@@ -265,6 +290,21 @@ void CadRestoreGeometrySnapshot(AppCommandState& st, const DrawingGeometrySnapsh
   RestoreGeometrySnapshot(st, snap);
 }
 
+void CadRenameBlockSessionFields(AppCommandState& st, std::string_view oldName, const std::string& newName) {
+  if (const auto it = st.mleaderStyleDraft.props.find("blockName");
+      it != st.mleaderStyleDraft.props.end() && !it->second.empty() && CadBlockEqCi(it->second, oldName))
+    it->second = newName;
+  RenameBlockNameInList(st.blockRecent, oldName, newName);
+  RenameBlockNameInList(st.blockFavorites, oldName, newName);
+  RenameBlockNameInList(st.pipeFittingThumbStale, oldName, newName);
+  if (CadBlockEqCi(st.insertBlockName, oldName))
+    std::snprintf(st.insertBlockName, sizeof(st.insertBlockName), "%s", newName.c_str());
+  if (CadBlockEqCi(st.blockEditPickerName, oldName))
+    std::snprintf(st.blockEditPickerName, sizeof(st.blockEditPickerName), "%s", newName.c_str());
+  if (CadBlockEqCi(st.wblockName, oldName))
+    std::snprintf(st.wblockName, sizeof(st.wblockName), "%s", newName.c_str());
+}
+
 std::size_t CadActiveUndoStackSize(const AppCommandState& st) {
   const int idx = st.activeDrawingIdx;
   if (idx < 0 || static_cast<std::size_t>(idx) >= st.documents.size())
@@ -346,10 +386,14 @@ bool DoUndo(AppCommandState& st, std::vector<std::string>& log) {
     return false;
   }
   DrawingGeometrySnapshot current = CaptureGeometrySnapshot(st, "");
-  doc.redoStack.push_back(std::move(current));
   const DrawingGeometrySnapshot& frame = doc.undoStack.back();
   const std::string desc = frame.description;
   RestoreGeometrySnapshot(st, frame);
+  for (auto it = frame.blockSessionRenames.rbegin(); it != frame.blockSessionRenames.rend(); ++it) {
+    CadRenameBlockSessionFields(st, it->toName, it->fromName);
+    current.blockSessionRenames.push_back({it->toName, it->fromName});
+  }
+  doc.redoStack.push_back(std::move(current));
   doc.undoStack.pop_back();
   BumpCadGpuCache(st);
   stepengine::ResetActiveSession(st);
@@ -371,10 +415,14 @@ bool DoRedo(AppCommandState& st, std::vector<std::string>& log) {
     return false;
   }
   DrawingGeometrySnapshot current = CaptureGeometrySnapshot(st, "");
-  doc.undoStack.push_back(std::move(current));
   const DrawingGeometrySnapshot& frame = doc.redoStack.back();
   const std::string desc = frame.description;
   RestoreGeometrySnapshot(st, frame);
+  for (auto it = frame.blockSessionRenames.rbegin(); it != frame.blockSessionRenames.rend(); ++it) {
+    CadRenameBlockSessionFields(st, it->toName, it->fromName);
+    current.blockSessionRenames.push_back({it->toName, it->fromName});
+  }
+  doc.undoStack.push_back(std::move(current));
   doc.redoStack.pop_back();
   BumpCadGpuCache(st);
   stepengine::ResetActiveSession(st);
@@ -486,6 +534,9 @@ void ClearCadGeometry(AppCommandState& st) {
   st.pipeRunWorldSolidOwnerIndex.clear();
   st.pipeRunWorldSolidsSig = 0;
   st.blockEditorName.clear();
+  st.blockEditorSnapshot = CadBlockDefinition{};
+  st.blockEditorDirty = false;
+  st.blockEditCloseAsked = false;
   st.importedDxfAttrDefs.clear();
   ClearPendingOneShotObjectSnap(st);
   ClearCadSelection(st);

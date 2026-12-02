@@ -1560,6 +1560,11 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     HandleLayoutCommand(command.mid(7).toUtf8().toStdString(), m_State, m_Log); Refresh(); return;
   }
   if (verb == "PAGESETUP") { StartPageSetupCommand(m_State, m_Log); if (m_State.showPageSetupManager) ShowPageSetupManager(); else Refresh(); return; }
+  if ((verb == "PIPERUN" || verb == "PIPE") && m_State.active == AppCommandState::Kind::None && m_State.activeDrawingIdx > 0) {
+    const QString commandText = RunPipeRunDialog();  // no arguments opens the dialog; it submits the command
+    if (!commandText.isEmpty()) Submit(commandText);
+    return;
+  }
   if (verb == "CREATEVIEWFRAMES") {  // REQ-517.1: no arguments opens the dialog; the dialog then submits the command
     if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATEVIEWFRAMES - open a drawing first."); Refresh(); return; }
     if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "View frames cannot be created in a read-only drawing."); return; }
@@ -2045,6 +2050,7 @@ void EditorWindow::ShowViewportsManager() {
 }
 
 bool EditorWindow::eventFilter(QObject* watched, QEvent* event) {
+  if (InPlaceTextEditorEvent(watched, event)) return true;
   PropertiesInputEvent(watched, event);
   if (event->type() == QEvent::MouseButtonPress && m_CommandSuggestions && m_CommandSuggestions->isVisible()) {
     auto* clicked = qobject_cast<QWidget*>(watched);
@@ -3180,13 +3186,14 @@ void EditorWindow::Refresh() {
     m_WindowTitle->setText(title); setWindowTitle(title);
   }
   RefreshProperties();
+  RefreshLayers();
   RefreshToolspace();
   RefreshRibbon();
   m_Viewport->RefreshCommandCursor();
   m_Viewport->update();
   m_Refreshing = false;
   ServiceUiRequests();
-  if (m_State.mtextRichEditorOpen && !m_TextDialogOpen) ShowTextEditor();
+  if (m_State.mtextRichEditorOpen && !m_TextDialogOpen) OpenInPlaceTextEditor();
 }
 
 void EditorWindow::ShowWhatsNew() {
@@ -3997,71 +4004,19 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   auto* adjustment = new AdjustmentWindow(m_State, m_Log, this);
   if (!adjustment->RunSmokeChecks(error)) { delete adjustment; return false; }
   delete adjustment;
+  // Verify the in-place MTEXT editor, floating Text Formatting toolbar, ruler and contextual ribbon tab.
+  Submit("MTEXT");
+  Submit("-15,12");
+  Submit("35,0");
+  QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+  if (!m_InPlaceText || !m_TextToolbar || !m_TextRuler) {
+    error = "MTEXT did not open the in-place editor, toolbar and ruler"; return false;
+  }
+  m_InPlaceText->setPlainText("WARNING: Survey Note 1/2\nSecond line of MTEXT");
+  QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+  if (const QString shot = qEnvironmentVariable("GOSURVEY_CAPTURE_MTEXT_PNG"); !shot.isEmpty())
+    grab().save(shot);
+  CloseInPlaceTextEditor(false);
   Refresh();
   return true;
-}
-
-void EditorWindow::ShowTextEditor() {
-  m_TextDialogOpen = true;
-  QDialog dialog(this);
-  dialog.setObjectName("mtextEditor");
-  dialog.setWindowTitle(m_State.mtextRichEditorPlain ? "Edit text" : "Text formatting");
-  dialog.resize(700, 360);
-  auto* layout = new QVBoxLayout(&dialog);
-  auto* editor = new QTextEdit(&dialog);
-  editor->setObjectName("mtextContents");
-  const bool plain = m_State.mtextRichEditorPlain;
-  editor->setAcceptRichText(!plain);
-  if (plain) editor->setPlainText(QString::fromUtf8(m_State.mtextRichEditorBuf.c_str()));
-  else {
-    const auto* target = MtextRichEditorTargetAnnotation(m_State);
-    PopulateQtText(*editor->document(), 18, m_State.mtextRichEditorBuf,
-        target ? target->fontFamily : "Arial", dialog.palette().color(QPalette::Text), true);
-  }
-  editor->document()->setModified(false);
-  if (!plain) {
-    auto* tools = new QHBoxLayout;
-    auto* family = new QFontComboBox(&dialog);
-    family->setObjectName("mtextFont"); family->setToolTip("Font for the selected text");
-    tools->addWidget(family, 1);
-    connect(family, &QFontComboBox::currentFontChanged, editor, [editor](const QFont& font) {
-      QTextCharFormat format; format.setFontFamilies({font.family()}); editor->mergeCurrentCharFormat(format);
-    });
-    const auto toggle = [&](const QString& label, const QString& name, auto apply) {
-      auto* button = new QToolButton(&dialog); button->setText(label); button->setObjectName(name);
-      button->setCheckable(true); button->setFocusPolicy(Qt::NoFocus); tools->addWidget(button);
-      connect(button, &QToolButton::clicked, editor, [editor, apply](bool on) {
-        QTextCharFormat format; apply(format, on); editor->mergeCurrentCharFormat(format);
-      });
-      return button;
-    };
-    auto* bold = toggle("Bold", "mtextBold", [](auto& f, bool on) { f.setFontWeight(on ? QFont::Bold : QFont::Normal); });
-    auto* italic = toggle("Italic", "mtextItalic", [](auto& f, bool on) { f.setFontItalic(on); });
-    auto* underline = toggle("Underline", "mtextUnderline", [](auto& f, bool on) { f.setFontUnderline(on); });
-    const auto syncFormat = [=](const QTextCharFormat& format) {  // the controls show the text's format
-      const QSignalBlocker b(bold), i(italic), u(underline), f(family);
-      bold->setChecked(format.fontWeight() >= QFont::Bold); italic->setChecked(format.fontItalic());
-      underline->setChecked(format.fontUnderline()); family->setCurrentFont(format.font());
-    };
-    connect(editor, &QTextEdit::currentCharFormatChanged, &dialog, syncFormat); syncFormat(editor->currentCharFormat());
-    auto* color = new QPushButton("Color...", &dialog); tools->addWidget(color);
-    connect(color, &QPushButton::clicked, &dialog, [editor, &dialog] {
-      const auto chosen = QColorDialog::getColor(editor->textColor(), &dialog, "Text color");
-      if (chosen.isValid()) editor->setTextColor(chosen);
-    });
-    layout->addLayout(tools);
-  }
-  layout->addWidget(editor, 1);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept); connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  editor->setFocus();
-  if (dialog.exec() == QDialog::Accepted) {
-    // A Save without edits preserves original wire tags and inherited appearance exactly.
-    if (editor->document()->isModified()) m_State.mtextRichEditorBuf = plain
-        ? editor->toPlainText().toUtf8().toStdString() : QtTextToMtextWire(*editor->document());
-    CommitMtextRichEditor(m_State, m_Log);
-  } else CancelMtextRichEditor(m_State, &m_Log);
-  m_TextDialogOpen = false;
-  Refresh();
 }

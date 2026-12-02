@@ -1,6 +1,7 @@
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
 #include "CadRubberPreview.hpp"
+#include <GoSurvey/Document/CadPipePorts.hpp>
 #include "io/src/DwgIo.hpp"
 #include "HeadlessFileDialogs.hpp"
 #include "io/src/GsIo.hpp"
@@ -669,6 +670,50 @@ TEST_CASE("Saving block edits preserves line and circle visibility", "[issue1654
     CHECK(saved.lineVis == std::vector<std::string>{"Closed"});
     CHECK(saved.circleVis == std::vector<std::string>{"Open"});
   }
+}
+
+TEST_CASE("BSAVEAS copies unsaved editor geometry", "[issue1664][block][bedit]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "ORIGINAL";
+  def.content.pushLine({0, 0, 0, 1, 0, 0});
+  def.content.pushLine({0, 2, 0, 3, 2, 0});
+  st.drawing.blockDefs.push_back(std::move(def));
+
+  std::vector<std::string> log;
+  char editCommand[32] = "BEDIT ORIGINAL";
+  ProcessCommandLineSubmit(editCommand, sizeof(editCommand), st, log);
+  REQUIRE(st.blockEditActive);
+  REQUIRE(st.drawing.lineCount() == 2);
+
+  st.selection = {{SelectedEntity::Type::LineSeg, 0}};
+  char eraseCommand[32] = "ERASE";
+  ProcessCommandLineSubmit(eraseCommand, sizeof(eraseCommand), st, log);
+  REQUIRE(st.drawing.lineCount() == 1);
+  REQUIRE(st.drawing.blockDefs.front().content.lineCount() == 2);
+
+  char copyCommand[32] = "BSAVEAS COPY";
+  ProcessCommandLineSubmit(copyCommand, sizeof(copyCommand), st, log);
+  REQUIRE(st.blockEditorName == "COPY");
+  CHECK(st.drawing.blockDefs.front().content.lineCount() == 2);
+  const int copyIndex = CadBlockFindDef(st.drawing.blockDefs, "COPY");
+  REQUIRE(copyIndex >= 0);
+  const auto& copied = st.drawing.blockDefs[static_cast<size_t>(copyIndex)].content;
+  REQUIRE(copied.lineCount() == 1);
+  CHECK(copied.line(0).y0 == 2);
+  CHECK(copied.line(0).x1 == 3);
+
+  st.selection = {{SelectedEntity::Type::LineSeg, 0}};
+  char eraseCopyCommand[32] = "ERASE";
+  ProcessCommandLineSubmit(eraseCopyCommand, sizeof(eraseCopyCommand), st, log);
+  REQUIRE(st.drawing.lineCount() == 0);
+
+  char closeCommand[32] = "BCLOSE DISCARD";
+  ProcessCommandLineSubmit(closeCommand, sizeof(closeCommand), st, log);
+  CHECK_FALSE(st.blockEditActive);
+  const int index = CadBlockFindDef(st.drawing.blockDefs, "COPY");
+  REQUIRE(index >= 0);
+  CHECK(st.drawing.blockDefs[static_cast<size_t>(index)].content.lineCount() == 1);
 }
 
 TEST_CASE("BEDIT loads and BSAVE harvests a block solid", "[issue475][block][bedit][solid]") {
@@ -2857,7 +2902,7 @@ TEST_CASE("With nothing in reach the palette places the part at the point and sa
   REQUIRE(PlacedPortOf(st, "2IN_BLIND_FLANGE", 0, &placed));
   CHECK(placed.x == Catch::Approx(100.0).margin(1e-3));
   CHECK(placed.y == Catch::Approx(100.0).margin(1e-3));
-  CHECK(PaletteLogHas(log, "nothing within 2 ft for its connection point to mate with"));
+  CHECK(PaletteLogHas(log, "no connection point there for it to mate with"));
 }
 
 TEST_CASE("A part that cannot splice still lands where it was clicked",
@@ -2943,4 +2988,25 @@ TEST_CASE("CadBlockPlaceInsert routes a reference to the active paper layout",
   CHECK(st.drawing.paperLayouts[0].paperBlockRefs[0].xf.y == Catch::Approx(20.f));
   CHECK(st.drawing.paperLayouts[0].paperBlockRefAttrs.size() == 1);
   CHECK(st.drawing.cadBlockRefs.empty());
+}
+
+TEST_CASE("A flange imported from SAT gets its ports from its faces (issue #1624)", "[issue1624][blockimport]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  const std::string path = std::string(GOSURVEY_SAMPLES_DIR) + "/../resources/blocks/fittings/CJ_4in_WELD_NECK_FLANGE.sat";
+  REQUIRE(ImportCadBlocksFromPath(st, path.c_str(), log));
+  const int di = CadBlockFindDef(st.drawing.blockDefs, "CJ_4in_WELD_NECK_FLANGE");
+  REQUIRE(di >= 0);
+  CadBlockDefinition& d = st.drawing.blockDefs[static_cast<size_t>(di)];
+  REQUIRE(CadBlockDerivePipePorts(&d));
+  REQUIRE(d.connections.size() == 2);
+  CHECK(CadBlockConnectionHasExactMode(d.connections[0], CadConnectionModeTarget::PipeEnd));
+  CHECK(CadBlockConnectionHasExactMode(d.connections[1], CadConnectionModeTarget::FlangeFace));
+  // The weld neck and the raised face look opposite ways along one axis, 0.25 ft apart.
+  const CadBlockConnection& weld = d.connections[0];
+  const CadBlockConnection& face = d.connections[1];
+  CHECK(weld.nx * face.nx + weld.ny * face.ny + weld.nz * face.nz == Catch::Approx(-1.0f).margin(1e-4));
+  const float dx = weld.x - face.x, dy = weld.y - face.y, dz = weld.z - face.z;
+  CHECK(dx * weld.nx + dy * weld.ny + dz * weld.nz == Catch::Approx(0.25f).margin(1e-3));
+  CHECK(std::sqrt(dx * dx + dy * dy + dz * dz) == Catch::Approx(0.25f).margin(1e-3));
 }

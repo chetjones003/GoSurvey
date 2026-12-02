@@ -551,7 +551,7 @@ void StartMtextCommand(AppCommandState& st, std::vector<std::string>& log) {
   ClearPendingViewportZoom(st);
   st.selectedSurveyPointIndices.clear();
   stepengine::BeginSession(st, std::make_unique<stepengine::MtextSession>(), /*recordAsLastCommand=*/false);
-  log.push_back("MTEXT — two corners for box, then type in the on-screen editor (Ctrl+Enter reformats; Save to place). ESC cancels.");
+  log.push_back("MTEXT — two corners for the box, then type in it; Ctrl+Enter or a click outside places it. Esc cancels.");
 }
 
 void OpenMtextRichEditorForPlacement(AppCommandState& st, std::vector<std::string>* log) {
@@ -562,7 +562,7 @@ void OpenMtextRichEditorForPlacement(AppCommandState& st, std::vector<std::strin
   st.mtextRichEditorOpen = true;
   st.mtextRichEditorFocusRequest = true;
   if (log)
-    log->push_back("MTEXT — type in the box; Ctrl+Enter reformats; Save to place; Esc to cancel.");
+    log->push_back("MTEXT — type in the box; Ctrl+Enter or a click outside places it; Esc cancels.");
 }
 
 void OpenMtextRichEditorForAnnotation(AppCommandState& st, int annIndex, std::vector<std::string>* log) {
@@ -583,8 +583,8 @@ void OpenMtextRichEditorForAnnotation(AppCommandState& st, int annIndex, std::ve
   st.mtextRichEditorFocusRequest = true;
   if (log)
     log->push_back(st.mtextRichEditorPlain
-                       ? "TEXT — edit the contents; Enter or Save to update; Esc to cancel."
-                       : "MTEXT — edit in the box; Ctrl+Enter reformats; Save to update; Esc to cancel.");
+                       ? "TEXT — edit in place; Enter or a click outside keeps it; Esc cancels."
+                       : "MTEXT — edit in place; Ctrl+Enter or a click outside keeps it; Esc cancels.");
 }
 
 // In-place editor for a native paper-space text (REQ-039 phase 2): the SAME editor as model text, retargeted
@@ -607,8 +607,8 @@ void OpenPaperTextEditor(AppCommandState& st, int layoutIndex, int textIndex, st
   st.mtextRichEditorFocusRequest = true;
   if (log)
     log->push_back(st.mtextRichEditorPlain
-                       ? "Paper text — edit the contents; Enter or Save to update; Esc to cancel."
-                       : "Paper MTEXT — edit in the box; Ctrl+Enter reformats; Save to update; Esc to cancel.");
+                       ? "Paper text — edit in place; Enter or a click outside keeps it; Esc cancels."
+                       : "Paper MTEXT — edit in place; Ctrl+Enter or a click outside keeps it; Esc cancels.");
 }
 
 void CommitMtextRichEditor(AppCommandState& st, std::vector<std::string>& log) {

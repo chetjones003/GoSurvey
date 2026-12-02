@@ -1,3 +1,18 @@
+/// True on a layout's sheet (not inside one of its viewports). A sheet is flat, so it is always looked at
+/// straight on, whatever direction the model was left in (issue #1624).
+inline bool CadViewIsSheet(const AppCommandState& st) {
+  return st.activeSpaceIndex >= 0 && st.activeSpaceIndex < static_cast<int>(st.drawing.paperLayouts.size()) &&
+         !InFloatingModelSpace(st);
+}
+
+/// The camera a layout's sheet is looked at with, in paper inches, whether or not a viewport is being edited.
+inline Camera CadSheetCamera(const AppCommandState& st) {
+  Camera c = Camera::Plan(st.viewportPanX, st.viewportPanY, (1.f / std::max(st.viewportZoom, 1.e-9f)) * 50.f);
+  c.nearZ = -100000.f;
+  c.farZ = 100000.f;
+  return c;
+}
+
 /// Build the model viewport's camera from the canonical view state (REQ-058 / ADR-025 (c)).
 ///
 /// The camera is **derived, never stored**: pan is the target, zoom is the ortho half-height, and
@@ -14,24 +29,50 @@
 /// affect visibility at all. Widening costs nothing: depth testing is off (draw order decides), so
 /// the range only ever determines what survives clipping.
 inline Camera CadViewCamera(const AppCommandState& st) {
-  Camera c = Camera::Plan(st.viewportPanX, st.viewportPanY,
-                          (1.f / std::max(st.viewportZoom, 1.e-9f)) * 50.f);
+  Camera c = CadSheetCamera(st);
+  if (CadViewIsSheet(st))
+    return c;
+  if (const Viewport* vp = CadFloatingViewport(st)) {
+    // Editing the model in place: aimed so that each model point lands where the viewport shows it on the
+    // sheet. Always parallel, which is how the sheet's scale is defined.
+    const double scale = static_cast<double>(vp->safeScale());
+    const double offX = static_cast<double>(c.targetX) - (static_cast<double>(vp->paperXIn) + 0.5 * static_cast<double>(vp->paperWIn));
+    const double offY = static_cast<double>(c.targetY) - (static_cast<double>(vp->paperYIn) + 0.5 * static_cast<double>(vp->paperHIn));
+    c.orthoHalfH = static_cast<float>(static_cast<double>(c.orthoHalfH) * scale);
+    c.azimuthDeg = st.viewportAzimuthDeg;
+    c.elevationDeg = st.viewportElevationDeg;
+    c.rollDeg = st.viewportRollDeg;
+    const ray3d::Vec3 across = c.RightWorld(), up = c.UpWorld();
+    c.targetX = vp->modelCenterX - st.drawing.worldDocumentOriginX + (across.x * offX + up.x * offY) * scale;
+    c.targetY = vp->modelCenterY - st.drawing.worldDocumentOriginY + (across.y * offX + up.y * offY) * scale;
+    c.targetZ = static_cast<decltype(c.targetZ)>((across.z * offX + up.z * offY) * scale);
+    return c;
+  }
   c.targetZ = st.viewportPanZ;
   c.azimuthDeg = st.viewportAzimuthDeg;
   c.elevationDeg = st.viewportElevationDeg;
   c.rollDeg = st.viewportRollDeg;  // #153: nonzero only under a tilted-UCS PLAN
   c.projection = st.viewportProjection;
   c.fovDeg = st.viewportFovDeg;
-  c.nearZ = -100000.f;
-  c.farZ = 100000.f;
   return c;
+}
+
+/// Slide the model under the viewport being edited so that what it shows moves by \p delta (model units).
+inline void CadPanFloatingView(Viewport& vp, const Camera& camera, const ray3d::Vec3& delta) {
+  ray3d::Vec3 d = delta;
+  const ray3d::Vec3 fwd = camera.ForwardWorld();
+  if (std::fabs(fwd.z) > 1e-6)  // a viewport's centre lies at elevation 0: follow the line of sight back to it
+    d = ray3d::Sub(d, ray3d::Scale(fwd, d.z / fwd.z));
+  vp.modelCenterX += d.x;
+  vp.modelCenterY += d.y;
 }
 
 /// True when the model view is unrotated — the case in which every pre-3D screen/world mapping,
 /// pick test and snap remains exactly valid and is therefore used unchanged (REQ-058 acceptance:
 /// "plan view renders pixel-comparable to the pre-change build").
 inline bool CadViewIsPlan(const AppCommandState& st) {
-  return std::fabs(st.viewportElevationDeg - 90.f) < 1e-4f && std::fabs(st.viewportAzimuthDeg) < 1e-4f;
+  return CadViewIsSheet(st) ||
+         (std::fabs(st.viewportElevationDeg - 90.f) < 1e-4f && std::fabs(st.viewportAzimuthDeg) < 1e-4f);
 }
 
 /// True when model-space Qt overlay and linework should show geometry on \p layerName.
@@ -279,3 +320,9 @@ struct CadCircleSolution {
 inline float CadUcsViewAzimuthOffsetDeg(const AppCommandState& st) {
   return -ucs::AzimuthAboutWorldZDeg(st.activeUcs);
 }
+
+/// Set the visual style, projection or field of view without disturbing a running command. A layout sets its
+/// current, selected or only viewport's style. False, with the reason logged, when the value is refused.
+bool ApplyVisualStyleValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
+bool ApplyProjectionValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
+bool ApplyFovValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);

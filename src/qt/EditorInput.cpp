@@ -38,6 +38,8 @@
 #include <QCursor>
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <utility>
 
 namespace {
 
@@ -139,6 +141,7 @@ bool EditorWindow::DynamicInputAcceptsInput() const {
 void EditorWindow::ResetDraftingInput() {
   m_DynamicReset = true;
   for (auto& field : m_DynamicGroup.f) field = {};
+  m_Viewport->draftCorner.reset();
 }
 
 void EditorWindow::UpdateDraftingInputFromCommandLine(const QString& text) {
@@ -214,6 +217,7 @@ void EditorWindow::UpdateCommandLineFromDraftingInput() {
 
 void EditorWindow::RefreshDraftingInput(const QString& hint) {
   if (!m_DynamicInput) return;
+  const auto previousCorner = std::exchange(m_Viewport->draftCorner, std::nullopt);
   for (const auto& entry : {std::pair{"draftOrtho", m_State.orthoMode}, {"draftPolar", m_State.polarMode},
                            {"draftOsnap", m_State.objectSnapEnabled}, {"draft3dSnap", m_State.objectSnap3dEnabled}}) {
     auto* button = findChild<QToolButton*>(entry.first);
@@ -276,6 +280,11 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
   }
   const auto live = CadDynInputLive(m_State, prompt, m_DynamicGroup.mode,
       m_DynamicCursor.x, m_DynamicCursor.y, m_DynamicCursor.z);
+  // RECT's preview draws the typed size rather than the cursor, so Enter holds no surprise.
+  if (ray3d::Vec3 corner{}; CadDynInputTypedCorner(m_State, prompt, m_DynamicGroup, live, &corner))
+    m_Viewport->draftCorner = ray3d::Vec3{corner.x - m_State.drawing.worldDocumentOriginX,
+        corner.y - m_State.drawing.worldDocumentOriginY, corner.z};
+  if (m_Viewport->draftCorner || previousCorner) m_Viewport->update();
   for (int i = 0; i < 3; ++i) {
     auto* edit = m_DynamicFields[i];
     edit->setVisible(i < count); m_DynamicLabels[i]->setVisible(i < count && prompt.pointEntry);
@@ -284,7 +293,7 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
     if (prompt.pointEntry) {
       m_DynamicLabels[i]->setText(QString::fromUtf8(dyninput::Label(m_DynamicGroup, i).c_str()));
       const auto& field = m_DynamicGroup.f[i];
-      double value = live.v[i];
+      double value = dyninput::ShownValue(m_DynamicGroup, live, i);
       if (dyninput::IsPolar(m_DynamicGroup.mode) && i == 1) value = std::fmod(450.0 - value, 360.0);
       text = field.locked ? QString::fromUtf8(field.text.c_str())
                           : QString::number(value, 'f', m_State.displayLinearPrecision);
@@ -325,7 +334,16 @@ void EditorWindow::CancelDraftingInput() {
   else if (m_State.active != AppCommandState::Kind::None || m_State.paperLengthenPhase || m_State.paperExtendPhase ||
            m_State.paperBreakPhase || m_State.paperStretchPhase || m_State.paperFilletPhase || m_State.paperChamferPhase)
     CancelActiveCommand(m_State, m_Log);
-  else { ClearSelection(m_State); ClearPendingViewportZoom(m_State); }
+  else if (InFloatingModelSpace(m_State) && m_State.selection.empty() && m_State.selectedSurveyPointIndices.empty()) {
+    ExitFloatingModelSpace(m_State, m_Log);
+  } else {
+    ClearSelection(m_State);
+    ClearPendingViewportZoom(m_State);
+    if (CadViewIsSheet(m_State)) {
+      m_State.selectedViewports.clear();
+      m_State.selectedViewportIndex = m_State.selectedViewportLayout = -1;
+    }
+  }
   ClearPendingOneShotObjectSnap(m_State);
   ResetDraftingInput(); m_Command->clear(); m_Viewport->InvalidateGeometry(); Refresh();
 }
@@ -548,7 +566,8 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
       {"Perpendicular", CadSnap::Kind::Perpendicular}, {"Survey", CadSnap::Kind::SurveyCenter},
       {"Geometric center", CadSnap::Kind::GeometricCenter}, {"Intersection", CadSnap::Kind::Intersection},
       {"Apparent intersection", CadSnap::Kind::ApparentIntersection}, {"Surface", CadSnap::Kind::Surface},
-      {"Solid edge", CadSnap::Kind::Edge}, {"Solid face", CadSnap::Kind::Face}, {"Point cloud", CadSnap::Kind::PointCloud},
+      {"Solid edge", CadSnap::Kind::Edge}, {"Solid face", CadSnap::Kind::Face},
+      {"Center of face", CadSnap::Kind::CenterOfFace}, {"Connection point", CadSnap::Kind::Connection}, {"Point cloud", CadSnap::Kind::PointCloud},
       {"Nearest", CadSnap::Kind::Nearest}};
   for (const auto& [label, kind] : kinds) {
     if (kind == CadSnap::Kind::Perpendicular && !CadSnap::CommandHasPerpendicularSnapReference(m_State, true, true)) continue;

@@ -43,6 +43,9 @@ enum class Kind {
   /// meaningful for `brep::SurfaceKind::Nurbs` faces — the distinct knot values of the patch's U and
   /// V knot vectors, evaluated on the surface.
   Knot,
+  /// A connection point (issue #1624): a placed fitting's port, or the end of a pipe run. Placing a
+  /// fitting on one joins the two and turns the fitting to line up.
+  Connection,
   /// The nearest REAL point of a resident point cloud (REQ-171/172, REQ-348) to the cursor ray —
   /// not an interpolated surface, an actual scanned sample. Uses the same out-of-core octree
   /// ray-cylinder culling as REQ-347's EXTRACTCENTERLINE hover query, so it never linear-scans a
@@ -178,6 +181,8 @@ struct SnapExclude {
     return 0;  ///< Same tier as Face: a computed point on the same face, not a stronger claim.
   case Kind::Knot:
     return 1;  ///< A named parametric feature of the surface — as strong a claim as an edge midpoint.
+  case Kind::Connection:
+    return 4; ///< Beats the endpoint or face centre that sits on the same spot.
   case Kind::Grip:
     return 4; ///< Beats all geometry snaps; no glyph is drawn for this kind.
   case Kind::PointCloud:

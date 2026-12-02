@@ -739,9 +739,15 @@ StepDescriptor RectSession::currentStep(const AppCommandState& st) const {
   if (phase == RectPhase::WaitSecondCorner) {
     dyn.haveBase = true;
     dyn.basePoint = ray3d::Vec3{x1, y1, CadWorkPlaneElevation(st)};
+    // The boxes promise the rectangle's own sides, so they open on Length / Width only where the typed
+    // frame's axes are the ones CadRectCorners draws along.
+    dyn.initialDimensions =
+        CadUcsIsWorld(st) || (CadWorkPlaneIsWorldXy(st) && ActivePaperGeometryTarget(st) == nullptr);
   }
   const char* prompt = (phase == RectPhase::WaitFirstCorner)
                            ? "RECT: First corner — click or X,Y | ESC cancel"
+                       : dyn.initialDimensions
+                           ? "RECT: Opposite corner — click, or type Length, Tab, Width, Enter | X,Y | @dx,dy | ESC cancel"
                            : "RECT: Opposite corner — click or X,Y / @dx,dy | ESC cancel";
   return StepDescriptor::Point(prompt, dyn, BlankEnterPolicy::Custom);
 }
@@ -833,7 +839,7 @@ void SplineSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 // ============================================================================
 
 StepDescriptor HatchSession::currentStep(const AppCommandState&) const {
-  return StepDescriptor::Custom("HATCH: Pick an internal point inside a closed area | ESC cancel",
+  return StepDescriptor::Custom("HATCH: Pick an internal point inside a closed area | ENTER or ESC to end",
                                 StepClickRoute::HatchPick, BlankEnterPolicy::Custom);
 }
 
@@ -841,14 +847,15 @@ StepSubmitResult HatchSession::onText(AppCommandState&, const std::string&, std:
   return StepSubmitResult::Unparsed;
 }
 
-StepSubmitResult HatchSession::onBlankEnter(AppCommandState&, std::vector<std::string>&) {
+StepSubmitResult HatchSession::onBlankEnter(AppCommandState& st, std::vector<std::string>&) {
+  EndSession(st);
   return StepSubmitResult::Handled;
 }
 
 void HatchSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                   std::vector<std::string>& log) {
-  std::vector<float> loop;
-  if (CadHatchTraceAt(st, pick.localX, pick.localY, &loop) && CadHatchCommitLoop(st, loop, log)) {
+  CadFilledRegion region;
+  if (CadHatchTraceAt(st, pick.localX, pick.localY, &region) && CadHatchCommitRegion(st, std::move(region), log)) {
     EndSession(st);
   } else {
     log.push_back("HATCH — no closed boundary found there; click inside a closed area (Esc to cancel).");
@@ -996,7 +1003,7 @@ StepDescriptor MtextSession::currentStep(const AppCommandState&) const {
   switch (phase) {
   case MtextPhase::WaitCorner1: prompt = "MTEXT: First corner | ESC cancel"; break;
   case MtextPhase::WaitCorner2: prompt = "MTEXT: Opposite corner | ESC cancel"; break;
-  case MtextPhase::WaitString:  prompt = "MTEXT: Edit in drawing box — Ctrl+Enter reformats | Save to place | Esc cancel"; break;
+  case MtextPhase::WaitString:  prompt = "MTEXT: Type in the box — Ctrl+Enter or click outside to place | Esc cancel"; break;
   }
   return StepDescriptor::Custom(prompt, StepClickRoute::SnappedPointPick, BlankEnterPolicy::Custom,
                                 false, false, dyn);
@@ -1005,7 +1012,7 @@ StepDescriptor MtextSession::currentStep(const AppCommandState&) const {
 StepSubmitResult MtextSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                       std::vector<std::string>& log) {
   if (phase == MtextPhase::WaitString) {
-    log.push_back("MTEXT — type in the on-screen editor over the box (Ctrl+Enter reformats; Save to place).");
+    log.push_back("MTEXT — type in the box over the drawing; Ctrl+Enter or a click outside places it.");
     return StepSubmitResult::Handled;
   }
   float px = 0.f, py = 0.f;
@@ -1063,7 +1070,7 @@ StepDescriptor MleaderSession::currentStep(const AppCommandState&) const {
   switch (phase) {
   case MleaderPhase::WaitArrowTip: prompt = "MLEADER: Arrowhead location | ESC cancel"; break;
   case MleaderPhase::WaitLanding:  prompt = "MLEADER: Landing location (text side) | ESC cancel"; break;
-  case MleaderPhase::WaitLabel:    prompt = "MLEADER: Edit label — Save to place | Esc cancel"; break;
+  case MleaderPhase::WaitLabel:    prompt = "MLEADER: Type the label — Ctrl+Enter or click outside to place | Esc cancel"; break;
   }
   return StepDescriptor::Custom(prompt,
                                 phase == MleaderPhase::WaitLabel ? StepClickRoute::Ignore
@@ -1775,7 +1782,7 @@ void RegisterDrawCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartPolyline3dCommand(st, log);
            }});
-  reg.Add({"rect", "rectang, rectangle", "Draw a rectangle (two opposite corners)", CadCommandKind::Rect, true, true,
+  reg.Add({"rect", "rectang, rectangle", "Draw a rectangle (two opposite corners, or a corner with a length and width)", CadCommandKind::Rect, true, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartRectCommand(st, log);
            }});
