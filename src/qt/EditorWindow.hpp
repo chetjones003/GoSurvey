@@ -1,6 +1,7 @@
 #pragma once
 #include <QMainWindow>
 #include <QColor>
+#include <QPoint>
 #include <QPointF>
 #include <QPointer>
 #include <functional>
@@ -26,6 +27,10 @@ class QEvent;
 class QPlainTextEdit;
 class QTextEdit;
 class QGridLayout;
+class QToolButton;
+class QDoubleSpinBox;
+class QComboBox;
+class QFontComboBox;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QPushButton;
@@ -125,7 +130,7 @@ private:
   /// The in-place text editor and its Text Editor ribbon tab (EditorTextEditor.cpp, issue #1624).
   struct InPlaceFrame {
     QPointF topLeft;
-    double fontPx = 0, widthPx = 0, heightWorld = 0;
+    double fontPx = 0, widthPx = 0, heightWorld = 0, pxPerWorld = 0;
     float unitsPerInch = 1.f;
     std::string family, styleName;
     int attach = 1;
@@ -140,6 +145,24 @@ private:
   void FillTextEditorPanel(const QString& panelName, QWidget* panel, QGridLayout* grid);
   void SyncTextEditorRibbon();
   void ShowTextFindReplace();
+  // Its controls (EditorTextEditorTools.cpp): the ribbon tab and the floating Text Formatting toolbar run the
+  // same tools by name.
+  void RunTextEditorTool(const QString& id, bool on);
+  void SetTextEditorFactor(int which, double value);
+  QToolButton* TextEditorButton(QWidget* parent, const char* id, bool large = false, int rowHeight = 18,
+                                bool showText = false);
+  QToolButton* TextEditorMenuButton(QWidget* parent, const char* objectName, const char* icon, const QString& text,
+                                    const QString& tip, const std::vector<std::pair<QString, QString>>& items,
+                                    bool large = false, int rowHeight = 18);
+  QToolButton* TextJustifyButton(QWidget* parent, bool large, int rowHeight = 18);
+  void FillTextSymbolMenu(QToolButton* button);
+  QComboBox* TextEditorStyleBox(QWidget* parent, int width, int rowHeight);
+  QWidget* TextEditorFactorBox(QWidget* parent, int which, int rowHeight);
+  QComboBox* TextEditorHeightBox(QWidget* parent, int width, int rowHeight);
+  QFontComboBox* TextEditorFontBox(QWidget* parent, int width, int rowHeight);
+  QToolButton* TextEditorColorButton(QWidget* parent, int rowHeight);
+  void BuildTextFormattingToolbar();
+  void PlaceTextFormattingToolbar(const QRect& editor, double tickPx);
   void PropertiesInputEvent(QObject* watched, QEvent* event);
   void BuildPropertiesPanel();
   void RefreshProperties();
@@ -334,10 +357,12 @@ private:
   bool m_ToolspaceDockExpandedCompact = false;
   bool m_TextDialogOpen = false;
   QPointer<QTextEdit> m_InPlaceText;
+  QPointer<QWidget> m_TextToolbar, m_TextRuler;
+  QPoint m_TextToolbarAt{-1, -1};  ///< where the floating toolbar was dragged, or (-1, -1)
   /// Object settings chosen on the Text Editor tab, applied when the edit is kept.
   struct TextEditChoices {
     std::string styleName;
-    double heightWorld = 0;
+    double heightWorld = 0, widthWorld = 0;
     float unitsPerInch = 1.f;
     int attach = 0;
     bool annotativeSet = false, annotative = false;

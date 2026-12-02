@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -14,6 +16,11 @@
 //   [[b]] [[/b]]  [[i]] [[/i]]  [[u]] [[/u]]  [[caps]] [[/caps]]
 //   [[color:RRGGBB]] [[/color]]   — 6 hex digits
 //   [[font:Family]] [[/font]]
+// Issue #1624 adds AutoCAD's other run formats, each a pair:
+//   [[o]] overline  [[s]] strikethrough  [[sup]] superscript  [[sub]] subscript  [[stack]]a/b[[/stack]]
+//   [[h:F]] height factor of the object's height  [[q:D]] oblique degrees  [[t:F]] tracking  [[w:F]] width factor
+// and two paragraph tags, written at the start of a paragraph and lasting to its line break:
+//   [[pa:X]] alignment, X one of l c r j d    [[li:X]] list, X one of bullet number lower upper
 
 /// One run of user text, with **where it came from**. \c rawBegin/rawEnd are byte offsets into the wire
 /// bounding this span's text; the tags that produced its styling lie outside that range. The WYSIWYG
@@ -29,6 +36,17 @@ struct MtextRichSpan {
   bool hasColor = false;
   uint32_t color = 0;  ///< 0xRRGGBB, valid only when \c hasColor
   std::string font;    ///< per-run typeface override; empty = the base font
+  bool overline = false;
+  bool strike = false;
+  bool superscript = false;
+  bool subscript = false;
+  bool stack = false;          ///< the text is "top/bottom", "top#bottom" or "top^bottom", drawn stacked
+  float heightFactor = 1.f;    ///< of the object's text height
+  float obliqueDeg = 0.f;
+  float tracking = 1.f;        ///< letter spacing factor
+  float widthFactor = 1.f;
+  char paraAlign = 0;          ///< paragraph alignment: 0 = the object's, or one of l c r j d
+  std::string paraList;        ///< paragraph list: empty, bullet, number, lower or upper
 };
 
 namespace mtextspans_detail {
@@ -62,10 +80,50 @@ inline bool TryParseColorOpen(const std::string& s, size_t i, size_t* outEnd, ui
 
 /// Nesting depth of each toggle, plus the colour/font stacks (innermost wins).
 struct StyleDepth {
-  int b = 0, i = 0, u = 0, c = 0;
+  int b = 0, i = 0, u = 0, c = 0, o = 0, s = 0, sup = 0, sub = 0, stack = 0;
   std::vector<uint32_t> colorStack;
   std::vector<std::string> fontStack;
+  std::vector<float> hStack, qStack, tStack, wStack;
+  char paraAlign = 0;
+  std::string paraList;
 };
+
+/// `[[<name>:<number>]]` at \p i: the number, and \p outEnd past the tag.
+inline bool TryParseNumberTag(const std::string& s, size_t i, const char* name, size_t* outEnd, float* out) {
+  const std::string open = std::string("[[") + name + ":";
+  if (!Starts(s, i, open.c_str()))
+    return false;
+  const size_t start = i + open.size(), close = s.find("]]", start);
+  if (close == std::string::npos || close == start || close - start > 24)
+    return false;
+  const std::string number = s.substr(start, close - start);
+  char* end = nullptr;
+  const double v = std::strtod(number.c_str(), &end);
+  if (end != number.c_str() + number.size() || !(v == v) || v > 1e6 || v < -1e6)
+    return false;
+  *out = static_cast<float>(v);
+  *outEnd = close + 2;
+  return true;
+}
+
+/// `[[<name>:<word>]]` at \p i, the word one of \p words.
+inline bool TryParseWordTag(const std::string& s, size_t i, const char* name, std::initializer_list<const char*> words,
+                            size_t* outEnd, std::string* out) {
+  const std::string open = std::string("[[") + name + ":";
+  if (!Starts(s, i, open.c_str()))
+    return false;
+  const size_t start = i + open.size(), close = s.find("]]", start);
+  if (close == std::string::npos)
+    return false;
+  const std::string word = s.substr(start, close - start);
+  for (const char* w : words)
+    if (word == w) {
+      *out = word;
+      *outEnd = close + 2;
+      return true;
+    }
+  return false;
+}
 
 }  // namespace mtextspans_detail
 
@@ -101,6 +159,17 @@ inline void MtextRichBuildSpans(const std::string& wire, std::vector<MtextRichSp
     }
     if (!st.fontStack.empty())
       s.font = st.fontStack.back();
+    s.overline = st.o > 0;
+    s.strike = st.s > 0;
+    s.superscript = st.sup > 0;
+    s.subscript = st.sub > 0;
+    s.stack = st.stack > 0;
+    if (!st.hStack.empty()) s.heightFactor = st.hStack.back();
+    if (!st.qStack.empty()) s.obliqueDeg = st.qStack.back();
+    if (!st.tStack.empty()) s.tracking = st.tStack.back();
+    if (!st.wStack.empty()) s.widthFactor = st.wStack.back();
+    s.paraAlign = st.paraAlign;
+    s.paraList = st.paraList;
     out->push_back(std::move(s));
     accLen = 0;
   };
@@ -120,6 +189,20 @@ inline void MtextRichBuildSpans(const std::string& wire, std::vector<MtextRichSp
       else if (Starts(wire, i, "[[u]]"))     { flush(); ++st.u; i += 5; hit = true; }
       else if (Starts(wire, i, "[[/u]]"))    { flush(); st.u = std::max(0, st.u - 1); i += 6; hit = true; }
       else if (Starts(wire, i, "[[caps]]"))  { flush(); ++st.c; i += 8; hit = true; }
+      else if (Starts(wire, i, "[[o]]"))     { flush(); ++st.o; i += 5; hit = true; }
+      else if (Starts(wire, i, "[[/o]]"))    { flush(); st.o = std::max(0, st.o - 1); i += 6; hit = true; }
+      else if (Starts(wire, i, "[[s]]"))     { flush(); ++st.s; i += 5; hit = true; }
+      else if (Starts(wire, i, "[[/s]]"))    { flush(); st.s = std::max(0, st.s - 1); i += 6; hit = true; }
+      else if (Starts(wire, i, "[[sup]]"))   { flush(); ++st.sup; i += 7; hit = true; }
+      else if (Starts(wire, i, "[[/sup]]"))  { flush(); st.sup = std::max(0, st.sup - 1); i += 8; hit = true; }
+      else if (Starts(wire, i, "[[sub]]"))   { flush(); ++st.sub; i += 7; hit = true; }
+      else if (Starts(wire, i, "[[/sub]]"))  { flush(); st.sub = std::max(0, st.sub - 1); i += 8; hit = true; }
+      else if (Starts(wire, i, "[[stack]]")) { flush(); ++st.stack; i += 9; hit = true; }
+      else if (Starts(wire, i, "[[/stack]]")) { flush(); st.stack = std::max(0, st.stack - 1); i += 10; hit = true; }
+      else if (Starts(wire, i, "[[/h]]"))    { flush(); if (!st.hStack.empty()) st.hStack.pop_back(); i += 6; hit = true; }
+      else if (Starts(wire, i, "[[/q]]"))    { flush(); if (!st.qStack.empty()) st.qStack.pop_back(); i += 6; hit = true; }
+      else if (Starts(wire, i, "[[/t]]"))    { flush(); if (!st.tStack.empty()) st.tStack.pop_back(); i += 6; hit = true; }
+      else if (Starts(wire, i, "[[/w]]"))    { flush(); if (!st.wStack.empty()) st.wStack.pop_back(); i += 6; hit = true; }
       else if (Starts(wire, i, "[[/caps]]")) { flush(); st.c = std::max(0, st.c - 1); i += 9; hit = true; }
       else if (Starts(wire, i, "[[/color]]")) {
         flush();
@@ -145,17 +228,37 @@ inline void MtextRichBuildSpans(const std::string& wire, std::vector<MtextRichSp
       } else {
         size_t afterTag = 0;
         uint32_t rgb = 0;
+        float number = 0.f;
+        std::string word;
         if (TryParseColorOpen(wire, i, &afterTag, &rgb)) {
           flush();
           st.colorStack.push_back(rgb);
           i = afterTag;
           hit = true;
+        } else if (TryParseNumberTag(wire, i, "h", &afterTag, &number) && number > 0.f) {
+          flush(); st.hStack.push_back(number); i = afterTag; hit = true;
+        } else if (TryParseNumberTag(wire, i, "q", &afterTag, &number) && number > -85.f && number < 85.f) {
+          flush(); st.qStack.push_back(number); i = afterTag; hit = true;
+        } else if (TryParseNumberTag(wire, i, "t", &afterTag, &number) && number > 0.f) {
+          flush(); st.tStack.push_back(number); i = afterTag; hit = true;
+        } else if (TryParseNumberTag(wire, i, "w", &afterTag, &number) && number > 0.f) {
+          flush(); st.wStack.push_back(number); i = afterTag; hit = true;
+        } else if (TryParseWordTag(wire, i, "pa", {"l", "c", "r", "j", "d"}, &afterTag, &word)) {
+          flush(); st.paraAlign = word[0]; i = afterTag; hit = true;
+        } else if (TryParseWordTag(wire, i, "li", {"bullet", "number", "lower", "upper"}, &afterTag, &word)) {
+          flush(); st.paraList = word; i = afterTag; hit = true;
         }
       }
       if (!hit) {
         take(i);  // an unrecognised "[[" is literal text, never dropped
         ++i;
       }
+    } else if (wire[i] == '\n' && (st.paraAlign != 0 || !st.paraList.empty())) {
+      take(i);  // the line break ends its paragraph's alignment and list
+      ++i;
+      flush();
+      st.paraAlign = 0;
+      st.paraList.clear();
     } else {
       take(i);
       ++i;

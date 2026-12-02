@@ -12,6 +12,7 @@
 #include <GoSurvey/Core/CadFontName.hpp>
 #include <GoSurvey/Core/ShxFont.hpp>
 #include "GoSurvey/Document/MtextRichFormat.hpp"
+#include <QLineF>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
@@ -101,43 +102,238 @@ bool DrawStrokeText(QPainter& painter, const CadAnnotation& annotation, float pi
   return true;
 }
 
-/// SHX MTEXT inside its frame (issue #1667): word-wraps at \p boxWidth and places the block by the
-/// attachment — horizontally per line, vertically within \p boxHeight — as the Qt-document path does.
-/// Painter coordinates start at the frame's top-left, y down, in the same pixels as \p pixels.
-/// Greedy word wrap of SHX MTEXT at \p boxWidth pixels; a word wider than the box gets a line of its own.
-std::vector<std::string> WrapStrokeLines(Shx::Font& font, float pixels, const std::string& text, double boxWidth) {
-  const auto measure = [&](const std::string& s) { return static_cast<double>(Shx::MeasureWidthPx(font, s, pixels)); };
-  std::vector<std::string> lines;
-  const std::string plain = MtextRichFlattenToPlain(text);
-  std::size_t start = 0;
-  while (start <= plain.size()) {
-    const std::size_t end = std::min(plain.find('\n', start), plain.size());
-    const std::string paragraph = plain.substr(start, end - start);
-    std::string line;
-    std::size_t pos = 0;
-    while (pos < paragraph.size()) {  // greedy word wrap; a word wider than the box gets a line of its own
-      const std::size_t space = paragraph.find(' ', pos);
-      const std::size_t wordEnd = space == std::string::npos ? paragraph.size() : space;
-      const std::string word = paragraph.substr(pos, wordEnd - pos);
-      const std::string candidate = line.empty() ? word : line + " " + word;
-      if (!line.empty() && boxWidth > 0 && measure(candidate) > boxWidth) {
-        lines.push_back(line);
-        line = word;
-      } else {
-        line = candidate;
-      }
-      pos = wordEnd + 1;
+/// SHX MTEXT laid out run by run (issue #1624): each run keeps its height, width, oblique and tracking factors,
+/// superscript and subscript, its colour and its underline, overline and strikethrough; a stack is drawn as a
+/// fraction; paragraphs keep their own alignment and list. Painter coordinates start at the frame's top-left, y
+/// down, in the same pixels as \p pixels.
+struct StrokeItem {
+  unsigned code = 0;  // looked up when drawn: the font's glyph cache moves its glyphs as it grows
+  double x = 0, y = 0, sx = 1, sy = 1, shear = 0;  // glyph origin on the baseline, and its scales
+  int run = -1;
+};
+struct StrokeDeco {
+  double x0, x1, y;
+  int run;
+};
+struct StrokeLayout {
+  std::vector<StrokeItem> items;
+  std::vector<StrokeDeco> decos;
+  std::vector<QLineF> bars;  // stack bars and bullets
+  double height = 0;         // from the top line's capitals to the last baseline
+};
+
+StrokeLayout LayoutStrokeMtext(Shx::Font& font, float pixels, const std::string& wire, double boxWidth, int attach,
+                               float objectObliqueDeg) {
+  std::vector<MtextRichSpan> spans;
+  MtextRichBuildSpans(wire, &spans);
+  const double unit = pixels / font.capHeight();
+  struct Piece {  // one character, or a whole stack
+    unsigned code = 0;
+    std::string top, bottom;
+    char bar = 0;
+    double advance = 0, scale = 1, shift = 0, sx = 1, shear = 0;
+    int run = -1;
+    bool space = false;
+  };
+  struct Para {
+    std::vector<Piece> pieces;
+    char align = 0;
+    std::string list;
+  };
+  std::vector<Para> paras(1);
+  const auto stackWidth = [&](const std::string& s, double scale) {
+    double w = 0;
+    for (unsigned char c : s) if (const auto* g = font.glyph(c)) w += g->advance * unit * scale;
+    return w;
+  };
+  for (std::size_t r = 0; r < spans.size(); ++r) {
+    const MtextRichSpan& span = spans[r];
+    std::string text = wire.substr(span.rawBegin, span.rawEnd - span.rawBegin);
+    if (span.caps) MtextRichApplyCapsAscii(&text);
+    if (paras.back().pieces.empty()) {
+      paras.back().align = span.paraAlign;
+      paras.back().list = span.paraList;
     }
-    lines.push_back(line);
-    if (end >= plain.size()) break;
-    start = end + 1;
+    const double scale = span.heightFactor * (span.superscript || span.subscript ? 0.7 : 1.0);
+    const double shift = span.superscript ? -0.5 * pixels * span.heightFactor : span.subscript ? 0.25 * pixels * span.heightFactor : 0.0;
+    const double shear = std::tan((objectObliqueDeg + span.obliqueDeg) * 3.14159265358979323846 / 180.0);
+    if (span.stack) {
+      const std::size_t at = text.find_first_of("/#^");
+      Piece p;
+      p.top = at == std::string::npos ? text : text.substr(0, at);
+      p.bottom = at == std::string::npos ? std::string() : text.substr(at + 1);
+      p.bar = at == std::string::npos ? 0 : text[at];
+      p.scale = span.heightFactor * 0.6;
+      p.advance = std::max(stackWidth(p.top, p.scale), stackWidth(p.bottom, p.scale)) * span.widthFactor + pixels * 0.1;
+      p.sx = span.widthFactor;
+      p.run = static_cast<int>(r);
+      paras.back().pieces.push_back(p);
+      continue;
+    }
+    for (unsigned char c : text) {
+      if (c == '\n') {
+        paras.emplace_back();
+        continue;
+      }
+      Piece p;
+      p.code = c == '\t' ? ' ' : c;
+      const Shx::Glyph* glyph = font.glyph(p.code);
+      p.space = c == ' ' || c == '\t';
+      p.scale = scale;
+      p.shift = shift;
+      p.sx = span.widthFactor;
+      p.shear = shear;
+      p.run = static_cast<int>(r);
+      const double glyphAdvance = glyph ? glyph->advance * unit : pixels * 0.5;
+      p.advance = glyphAdvance * scale * span.widthFactor * span.tracking * (c == '\t' ? 4 : 1);
+      if (!glyph && !p.space) continue;
+      paras.back().pieces.push_back(p);
+    }
   }
-  return lines;
+
+  StrokeLayout out;
+  const double pitch = pixels * 1.4;
+  const int column = (std::clamp(attach, 1, 9) - 1) % 3;
+  double baseline = pixels;
+  bool firstLine = true;
+  int number = 0;
+  std::string lastList;
+  for (const Para& para : paras) {
+    if (para.list != lastList) number = 0;
+    lastList = para.list;
+    const double indent = para.list.empty() ? 0.0 : pixels * 1.6;
+    // Words: runs of non-space pieces with the spaces after them.
+    struct Word { std::size_t begin, end; double width, trailing; };
+    std::vector<Word> words;
+    for (std::size_t i = 0; i < para.pieces.size();) {
+      Word w{i, i, 0, 0};
+      while (w.end < para.pieces.size() && !para.pieces[w.end].space) w.width += para.pieces[w.end++].advance;
+      std::size_t next = w.end;
+      while (next < para.pieces.size() && para.pieces[next].space) w.trailing += para.pieces[next++].advance;
+      words.push_back(w);
+      i = next;
+    }
+    if (words.empty()) words.push_back(Word{0, 0, 0, 0});
+    std::vector<std::pair<std::size_t, std::size_t>> lines;  // word ranges
+    for (std::size_t w = 0; w < words.size();) {
+      std::size_t end = w;
+      double width = 0;
+      while (end < words.size()) {
+        const double add = (end > w ? words[end - 1].trailing : 0) + words[end].width;
+        if (end > w && boxWidth > 0 && indent + width + add > boxWidth) break;
+        width += add;
+        ++end;
+      }
+      lines.emplace_back(w, end);
+      w = end;
+    }
+    char align = para.align;
+    if (align == 0) align = column == 1 ? 'c' : column == 2 ? 'r' : 'l';
+    for (std::size_t li = 0; li < lines.size(); ++li) {
+      if (!firstLine) baseline += pitch;
+      firstLine = false;
+      const auto [wb, we] = lines[li];
+      double width = 0;
+      std::size_t gaps = 0, glyphs = 0;
+      for (std::size_t w = wb; w < we; ++w) {
+        width += words[w].width + (w + 1 < we ? words[w].trailing : 0);
+        gaps += w + 1 < we ? 1 : 0;
+        glyphs += words[w].end - words[w].begin;
+      }
+      const double room = boxWidth > 0 ? boxWidth - indent - width : 0;
+      const bool last = li + 1 == lines.size();
+      double x = indent, wordGap = 0, charGap = 0;
+      if (align == 'c') x += room * 0.5;
+      else if (align == 'r') x += room;
+      else if (align == 'j' && !last && gaps > 0 && room > 0) wordGap = room / gaps;
+      else if (align == 'd' && glyphs > 1 && room > 0) charGap = room / static_cast<double>(glyphs - 1);
+      if (li == 0 && !para.list.empty()) {  // the bullet or number, in the indent
+        ++number;
+        if (para.list == "bullet") {
+          const double r = pixels * 0.15, cx = pixels * 0.5, cy = baseline - pixels * 0.45;
+          for (int k = 0; k < 8; ++k)
+            out.bars.emplace_back(QPointF(cx + r * std::cos(k * 0.785398), cy + r * std::sin(k * 0.785398)),
+                                  QPointF(cx + r * std::cos((k + 1) * 0.785398), cy + r * std::sin((k + 1) * 0.785398)));
+        } else {
+          std::string label = para.list == "number" ? std::to_string(number)
+                              : std::string(1, static_cast<char>((para.list == "lower" ? 'a' : 'A') + (number - 1) % 26));
+          label += '.';
+          double lx = 0;
+          for (unsigned char c : label)
+            if (const auto* g = font.glyph(c)) {
+              out.items.push_back(StrokeItem{c, lx, baseline, unit, unit, 0, -1});
+              lx += g->advance * unit;
+            }
+        }
+      }
+      for (std::size_t w = wb; w < we; ++w) {
+        const std::size_t stop = w + 1 < we ? words[w + 1].begin : words[w].end;
+        for (std::size_t i = words[w].begin; i < stop; ++i) {
+          const Piece& p = para.pieces[i];
+          if (!p.top.empty() || !p.bottom.empty()) {  // a stack: top over bottom, around the line's middle
+            const double mid = baseline - pixels * 0.5, h = pixels * p.scale / 0.6 * 0.6;
+            const double topWidth = stackWidth(p.top, p.scale) * p.sx, bottomWidth = stackWidth(p.bottom, p.scale) * p.sx;
+            double tx = x + (p.advance - topWidth) * 0.5, bx = x + (p.advance - bottomWidth) * 0.5;
+            for (unsigned char c : p.top)
+              if (const auto* g = font.glyph(c)) {
+                out.items.push_back(StrokeItem{c, tx, mid - h * 0.25, unit * p.scale * p.sx, unit * p.scale, 0, p.run});
+                tx += g->advance * unit * p.scale * p.sx;
+              }
+            for (unsigned char c : p.bottom)
+              if (const auto* g = font.glyph(c)) {
+                out.items.push_back(StrokeItem{c, bx, mid + h * 1.15, unit * p.scale * p.sx, unit * p.scale, 0, p.run});
+                bx += g->advance * unit * p.scale * p.sx;
+              }
+            if (p.bar == '/') out.bars.emplace_back(QPointF(x, mid), QPointF(x + p.advance - pixels * 0.1, mid));
+            if (p.bar == '#')
+              out.bars.emplace_back(QPointF(x, mid + h * 1.15), QPointF(x + p.advance - pixels * 0.1, mid - h * 0.85));
+          } else if (!p.space) {
+            out.items.push_back(StrokeItem{p.code, x, baseline + p.shift, unit * p.scale * p.sx, unit * p.scale, p.shear, p.run});
+          }
+          const double advance = p.advance + (p.space ? wordGap / std::max<std::size_t>(1, stop - words[w].end) : 0) +
+                                 (p.space ? 0 : charGap);
+          out.decos.push_back(StrokeDeco{x, x + advance, baseline, p.run});
+          x += advance;
+        }
+      }
+    }
+  }
+  out.height = baseline;
+  return out;
 }
 
-/// Height of \p lineCount SHX lines: cap height, 1.4 × pitch between baselines, room for descenders.
-double StrokeBlockHeight(float pixels, std::size_t lineCount) {
-  return pixels * (1.3 + 1.4 * static_cast<double>(std::max<std::size_t>(lineCount, 1) - 1));
+void DrawStrokeLayout(QPainter& painter, Shx::Font& font, const StrokeLayout& layout,
+                      const std::vector<MtextRichSpan>& spans, float pixels, double dx, double dy) {
+  const QPen base = painter.pen();
+  const auto penFor = [&](int run) {
+    QPen pen = base;
+    if (run >= 0 && static_cast<std::size_t>(run) < spans.size() && spans[static_cast<std::size_t>(run)].hasColor &&
+        base.color() != QColor("#62aaff"))
+      pen.setColor(QColor::fromRgb(spans[static_cast<std::size_t>(run)].color));
+    return pen;
+  };
+  for (const StrokeItem& item : layout.items) {
+    const Shx::Glyph* glyph = font.glyph(item.code);
+    if (!glyph) continue;
+    painter.setPen(penFor(item.run));
+    for (const auto& stroke : glyph->strokes) {
+      QPolygonF path;
+      for (const auto& point : stroke)
+        path << QPointF(dx + item.x + (point.x * item.sx + item.shear * point.y * item.sy), dy + item.y - point.y * item.sy);
+      if (path.size() > 1) painter.drawPolyline(path);
+    }
+  }
+  for (const StrokeDeco& deco : layout.decos) {
+    if (deco.run < 0 || static_cast<std::size_t>(deco.run) >= spans.size()) continue;
+    const MtextRichSpan& span = spans[static_cast<std::size_t>(deco.run)];
+    painter.setPen(penFor(deco.run));
+    const double h = pixels * span.heightFactor;
+    if (span.underline) painter.drawLine(QPointF(dx + deco.x0, dy + deco.y + h * 0.2), QPointF(dx + deco.x1, dy + deco.y + h * 0.2));
+    if (span.overline) painter.drawLine(QPointF(dx + deco.x0, dy + deco.y - h * 1.2), QPointF(dx + deco.x1, dy + deco.y - h * 1.2));
+    if (span.strike) painter.drawLine(QPointF(dx + deco.x0, dy + deco.y - h * 0.5), QPointF(dx + deco.x1, dy + deco.y - h * 0.5));
+  }
+  painter.setPen(base);
+  for (const QLineF& bar : layout.bars) painter.drawLine(bar.translated(dx, dy));
 }
 
 bool DrawStrokeMtext(QPainter& painter, const CadAnnotation& annotation, float pixels, const std::string& text,
@@ -145,30 +341,13 @@ bool DrawStrokeMtext(QPainter& painter, const CadAnnotation& annotation, float p
   if (!cadfont::PreferShxStrokes(annotation.fontFamily, text)) return false;
   auto* font = Shx::Resolve(annotation.fontFamily);
   if (!font || !font->valid()) return false;
-  const auto measure = [&](const std::string& s) { return static_cast<double>(Shx::MeasureWidthPx(*font, s, pixels)); };
-  const std::vector<std::string> lines = WrapStrokeLines(*font, pixels, text, boxWidth);
-  const float scale = pixels / font->capHeight();
-  const float shear = std::tan(annotation.obliqueDeg * 3.14159265358979323846f / 180.f);
-  const int attach = std::clamp(annotation.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
-  const double pitch = pixels * 1.4;
+  const StrokeLayout layout = LayoutStrokeMtext(*font, pixels, text, boxWidth, annotation.mtextAttach, annotation.obliqueDeg);
+  std::vector<MtextRichSpan> spans;
+  MtextRichBuildSpans(text, &spans);
+  const int row = (std::clamp(annotation.mtextAttach, 1, 9) - 1) / 3;
   // From the top line's capitals to the last baseline, which AutoCAD puts on a bottom attachment (issue #1700).
-  const double blockHeight = pixels + pitch * (static_cast<double>(lines.size()) - 1.0);
-  double y = pixels + (row == 1 ? (boxHeight - blockHeight) * 0.5 : row == 2 ? boxHeight - blockHeight : 0.0);
-  for (const std::string& line : lines) {
-    const double width = measure(line);
-    double x = column == 1 ? (boxWidth - width) * 0.5 : column == 2 ? boxWidth - width : 0.0;
-    for (const unsigned char character : line) {
-      const auto* glyph = font->glyph(character);
-      if (!glyph) continue;
-      for (const auto& stroke : glyph->strokes) {
-        QPolygonF path;
-        for (const auto& point : stroke) path << QPointF(x + (point.x + shear * point.y) * scale, y - point.y * scale);
-        if (path.size() > 1) painter.drawPolyline(path);
-      }
-      x += glyph->advance * scale;
-    }
-    y += pitch;
-  }
+  const double dy = row == 1 ? (boxHeight - layout.height) * 0.5 : row == 2 ? boxHeight - layout.height : 0.0;
+  DrawStrokeLayout(painter, *font, layout, spans, pixels, 0.0, dy);
   return true;
 }
 
@@ -879,7 +1058,7 @@ float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::str
   // The same two layouts DrawQtModelAnnotations draws with: SHX strokes, else a Qt text document.
   if (cadfont::PreferShxStrokes(family, wire))
     if (auto* font = Shx::Resolve(family); font && font->valid())
-      return static_cast<float>(StrokeBlockHeight(pixels, WrapStrokeLines(*font, pixels, wire, wrapWidthPx).size()));
+      return static_cast<float>(LayoutStrokeMtext(*font, pixels, wire, wrapWidthPx, 1, 0.f).height + pixels * 0.3);
   QTextDocument document;
   PopulateQtText(document, pixels, wire, family);
   document.setTextWidth(std::max(1.f, wrapWidthPx));
