@@ -3777,6 +3777,16 @@ void ImportLayers(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& 
       st.drawing.drawingLayerTable.push_back(row);
     ++imported;
   }
+  // The drawing's current layer (CLAYER). Left at 0, new objects could land on a frozen layer 0 (issue #1624):
+  // drawn, but left out of every box selection.
+  if (Dwg_Object* clayer = dwg->header_vars.CLAYER ? dwg_ref_object(dwg, dwg->header_vars.CLAYER) : nullptr;
+      clayer != nullptr && clayer->fixedtype == DWG_TYPE_LAYER && clayer->tio.object != nullptr &&
+      clayer->tio.object->tio.LAYER != nullptr) {
+    const std::string name = LayoutNameFromT(dwg, clayer->tio.object->tio.LAYER->name);
+    if (std::any_of(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
+                    [&name](const CadLayerRow& layer) { return layer.name == name && !layer.frozen; }))
+      st.drawing.currentLayer = name;
+  }
   log.push_back("DWG import — " + std::to_string(imported) + " layer(s).");
   if (undecoded > 0)
     log.push_back("  skipped " + std::to_string(undecoded) + " layer(s) whose name could not be decoded");
