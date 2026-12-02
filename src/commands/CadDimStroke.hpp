@@ -132,14 +132,22 @@ inline void CadDimPushSeg(CadDimWorldStrokes* out, float x0, float y0, float x1,
   out->segs.push_back(s);
 }
 
+inline float CadDimArrowHalfWidth(DimArrowType type, float length) {
+  // AutoCAD's built-in closed arrowheads are one third as wide as they are long.
+  if (type == DimArrowType::ClosedFilled || type == DimArrowType::ClosedBlank)
+    return length / 6.f;
+  return length * 0.48f;
+}
+
 inline void CadDimPushArrow(CadDimWorldStrokes* out, DimArrowType type, float tipx, float tipy, float dirx, float diry,
-                            float alen, float hw) {
+                            float alen) {
   if (!out)
     return;
   const float len = std::hypot(dirx, diry);
   if (len < 1.e-8f)
     return;
   const float ux = dirx / len, uy = diry / len;
+  const float hw = CadDimArrowHalfWidth(type, alen);
   const float ox = -uy * hw, oy = ux * hw;
   const float bx = tipx + ux * alen, by = tipy + uy * alen;
   if (type == DimArrowType::None)
@@ -171,6 +179,21 @@ inline void CadDimPushArrow(CadDimWorldStrokes* out, DimArrowType type, float ti
   CadDimPushSeg(out, t.x0, t.y0, t.x1, t.y1, CadDimWorldSeg::Kind::Arrow);
   if (type != DimArrowType::Open) CadDimPushSeg(out, t.x1, t.y1, t.x2, t.y2, CadDimWorldSeg::Kind::Arrow);
   CadDimPushSeg(out, t.x2, t.y2, t.x0, t.y0, CadDimWorldSeg::Kind::Arrow);
+}
+
+inline bool CadDimDirectionalArrow(DimArrowType type) {
+  return type == DimArrowType::ClosedFilled || type == DimArrowType::ClosedBlank || type == DimArrowType::Open;
+}
+
+inline DimArrowType CadDimSecondArrowType(const CadDimStrokeParams& p) {
+  if (p.style) {
+    const auto name = StyleProperty(p.style->props, "arrow2");
+    for (int i = 0; i <= static_cast<int>(DimArrowType::None); ++i) {
+      const auto type = static_cast<DimArrowType>(i);
+      if (name == DimArrowTypeName(type)) return type;
+    }
+  }
+  return p.arrowType;
 }
 
 inline bool CadDimBuildLinearStrokes(const CadAnnotation& a, const CadDimStrokeParams& p, CadDimWorldStrokes* out) {
@@ -216,27 +239,35 @@ inline bool CadDimBuildLinearStrokes(const CadAnnotation& a, const CadDimStrokeP
   const float dlen = std::hypot(sx2 - sx1, sy2 - sy1);
   if (dlen > 1.e-6f) {
     const float ux = (sx2 - sx1) / dlen, uy = (sy2 - sy1) / dlen;
-    const float tipInset = std::clamp(0.18f * alenW, 1.e-7f * meas, (std::max)(1.e-6f, 0.22f * dlen));
-    const float maxAlen = 0.47f * (std::max)(0.f, dlen - 2.f * tipInset);
-    const float alenUse = (std::max)(1.e-6f, (std::min)(alenW, maxAlen));
-    const float tip1x = sx1 + ux * tipInset, tip1y = sy1 + uy * tipInset;
-    const float tip2x = sx2 - ux * tipInset, tip2y = sy2 - uy * tipInset;
-    const float base1x = tip1x + ux * alenUse, base1y = tip1y + uy * alenUse;
-    const float base2x = tip2x - ux * alenUse, base2y = tip2y - uy * alenUse;
-    if (std::hypot(base2x - base1x, base2y - base1y) > 1.e-5f) {
-      const bool first = p.style && StyleFlag(p.style->props, "suppressDim1");
-      const bool second = p.style && StyleFlag(p.style->props, "suppressDim2");
+    const bool first = !p.style || !StyleFlag(p.style->props, "suppressDim1");
+    const bool second = !p.style || !StyleFlag(p.style->props, "suppressDim2");
+    const DimArrowType secondArrow = CadDimSecondArrowType(p);
+    const float arrowLength = (std::max)(0.f, alenW);
+    const float firstLength = first && CadDimDirectionalArrow(p.arrowType) ? arrowLength : 0.f;
+    const float secondLength = second && CadDimDirectionalArrow(secondArrow) ? arrowLength : 0.f;
+    // Fit by moving directional arrows outside the extension lines, preserving their size.
+    const bool outside = firstLength + secondLength > dlen;
+    if (outside) {
+      // Leave a dimension-line stub one arrow length beyond each outside arrow's base.
+      if (firstLength > 0.f)
+        CadDimPushSeg(out, sx1 - ux * 2.f * firstLength, sy1 - uy * 2.f * firstLength,
+                     sx1 - ux * firstLength, sy1 - uy * firstLength, CadDimWorldSeg::Kind::DimLine);
+      if (secondLength > 0.f)
+        CadDimPushSeg(out, sx2 + ux * secondLength, sy2 + uy * secondLength,
+                     sx2 + ux * 2.f * secondLength, sy2 + uy * 2.f * secondLength, CadDimWorldSeg::Kind::DimLine);
+    } else {
+      const float base1x = sx1 + ux * firstLength, base1y = sy1 + uy * firstLength;
+      const float base2x = sx2 - ux * secondLength, base2y = sy2 - uy * secondLength;
       const float mx = (base1x + base2x) * .5f, my = (base1y + base2y) * .5f;
-      if (!first && !second) CadDimPushSeg(out, base1x, base1y, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
-      else if (!first) CadDimPushSeg(out, base1x, base1y, mx, my, CadDimWorldSeg::Kind::DimLine);
-      else if (!second) CadDimPushSeg(out, mx, my, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
+      if (first && second) CadDimPushSeg(out, base1x, base1y, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
+      else if (first) CadDimPushSeg(out, base1x, base1y, mx, my, CadDimWorldSeg::Kind::DimLine);
+      else if (second) CadDimPushSeg(out, mx, my, base2x, base2y, CadDimWorldSeg::Kind::DimLine);
     }
-    const float hw = alenUse * 0.48f;
-    DimArrowType secondArrow = p.arrowType;
-    if (p.style) for (int i = 0; i <= static_cast<int>(DimArrowType::None); ++i)
-      if (StyleProperty(p.style->props, "arrow2") == DimArrowTypeName(static_cast<DimArrowType>(i))) secondArrow = static_cast<DimArrowType>(i);
-    if (!p.style || !StyleFlag(p.style->props, "suppressDim1")) CadDimPushArrow(out, p.arrowType, tip1x, tip1y, ux, uy, alenUse, hw);
-    if (!p.style || !StyleFlag(p.style->props, "suppressDim2")) CadDimPushArrow(out, secondArrow, tip2x, tip2y, -ux, -uy, alenUse, hw);
+    const float dir = outside ? -1.f : 1.f;
+    if (first && arrowLength > 0.f)
+      CadDimPushArrow(out, p.arrowType, sx1, sy1, ux * dir, uy * dir, arrowLength);
+    if (second && arrowLength > 0.f)
+      CadDimPushArrow(out, secondArrow, sx2, sy2, -ux * dir, -uy * dir, arrowLength);
   }
   return true;
 }
@@ -263,7 +294,8 @@ inline bool CadDimBuildAngularStrokes(const CadAnnotation& a, const CadDimStroke
     CadDimPushSeg(out, vx + std::cos(a2) * startWorld, vy + std::sin(a2) * startWorld, vx + std::cos(a2) * (R + overWorld),
                 vy + std::sin(a2) * (R + overWorld), CadDimWorldSeg::Kind::Extension);
   constexpr int kSegs = 32;
-  const float gapAng = (hWorld * 1.8f) / (std::max)(R, 1.e-6f);
+  const bool centeredText = p.style && StyleProperty(p.style->props, "textVertical") == "Centered";
+  const float gapAng = centeredText ? (hWorld * 1.8f) / R : 0.f;
   const float mid = a1 + sweep * 0.5f;
   for (int i = 0; i < kSegs; ++i) {
     if (p.style && StyleFlag(p.style->props, i < kSegs / 2 ? "suppressDim1" : "suppressDim2")) continue;
@@ -271,7 +303,7 @@ inline bool CadDimBuildAngularStrokes(const CadAnnotation& a, const CadDimStroke
     const float ab = a1 + sweep * (static_cast<float>(i + 1) / kSegs);
     if (std::fabs(aa - mid) < gapAng * 0.5f || std::fabs(ab - mid) < gapAng * 0.5f)
       continue;
-    if ((aa < mid && ab > mid) || (aa > mid && ab < mid))
+    if (centeredText && ((aa < mid && ab > mid) || (aa > mid && ab < mid)))
       continue;
     CadDimPushSeg(out, vx + std::cos(aa) * R, vy + std::sin(aa) * R, vx + std::cos(ab) * R, vy + std::sin(ab) * R,
                   CadDimWorldSeg::Kind::DimLine);
@@ -282,19 +314,35 @@ inline bool CadDimBuildAngularStrokes(const CadAnnotation& a, const CadDimStroke
       ? static_cast<float>(a.dimArrowSizeModel)  // issue #1676
       : p.style ? styleArrowWorld * p.arrowScale :
       (std::max)(styleArrowWorld * p.arrowScale * 0.10f, p.arrowScale * 0.012f * arcLen);
-  const float maxArrowForArc = 0.47f * (std::max)(0.f, R * std::fabs(sweep) - 0.15f * arrowWorld);
-  const float alenUse = (std::max)(1.e-6f, (std::min)(arrowWorld, maxArrowForArc));
-  const float sgn = (sweep >= 0.f) ? 1.f : -1.f;
-  const float t1x = -std::sin(a1) * sgn, t1y = std::cos(a1) * sgn;
-  const float t2x = std::sin(a2) * sgn, t2y = -std::cos(a2) * sgn;
-  const float hw = alenUse * 0.48f;
-  DimArrowType secondArrow = p.arrowType;
-  if (p.style) for (int i = 0; i <= static_cast<int>(DimArrowType::None); ++i)
-    if (StyleProperty(p.style->props, "arrow2") == DimArrowTypeName(static_cast<DimArrowType>(i))) secondArrow = static_cast<DimArrowType>(i);
-  if (!p.style || !StyleFlag(p.style->props, "suppressDim1"))
-    CadDimPushArrow(out, p.arrowType, vx + std::cos(a1) * R, vy + std::sin(a1) * R, t1x, t1y, alenUse, hw);
-  if (!p.style || !StyleFlag(p.style->props, "suppressDim2"))
-    CadDimPushArrow(out, secondArrow, vx + std::cos(a2) * R, vy + std::sin(a2) * R, t2x, t2y, alenUse, hw);
+  const bool first = !p.style || !StyleFlag(p.style->props, "suppressDim1");
+  const bool second = !p.style || !StyleFlag(p.style->props, "suppressDim2");
+  const DimArrowType secondArrow = CadDimSecondArrowType(p);
+  const float arrowLength = (std::max)(0.f, arrowWorld);
+  const float firstLength = first && CadDimDirectionalArrow(p.arrowType) ? arrowLength : 0.f;
+  const float secondLength = second && CadDimDirectionalArrow(secondArrow) ? arrowLength : 0.f;
+  // The arrowheads follow the endpoint tangents. Their projections onto the chord
+  // must fit without crossing, including the inward corner of each arrowhead.
+  const float halfSweep = 0.5f * std::fabs(sweep);
+  const float sinHalf = std::sin(halfSweep);
+  const float widths = CadDimArrowHalfWidth(p.arrowType, firstLength) + CadDimArrowHalfWidth(secondArrow, secondLength);
+  const float combinedReach = (firstLength + secondLength) * std::cos(halfSweep) + widths * sinHalf;
+  const bool outside = firstLength + secondLength > arcLen || combinedReach > 2.f * R * sinHalf;
+  const float dir = sweep < 0.f ? -1.f : 1.f;
+  const float t1x = -std::sin(a1) * dir, t1y = std::cos(a1) * dir;
+  const float t2x = std::sin(a2) * dir, t2y = -std::cos(a2) * dir;
+  const float x1 = vx + std::cos(a1) * R, y1 = vy + std::sin(a1) * R;
+  const float x2 = vx + std::cos(a2) * R, y2 = vy + std::sin(a2) * R;
+  if (outside) {
+    if (firstLength > 0.f)
+      CadDimPushSeg(out, x1 - t1x * firstLength, y1 - t1y * firstLength, x1, y1, CadDimWorldSeg::Kind::DimLine);
+    if (secondLength > 0.f)
+      CadDimPushSeg(out, x2 - t2x * secondLength, y2 - t2y * secondLength, x2, y2, CadDimWorldSeg::Kind::DimLine);
+  }
+  const float arrowDir = outside ? -1.f : 1.f;
+  if (first && arrowLength > 0.f)
+    CadDimPushArrow(out, p.arrowType, x1, y1, t1x * arrowDir, t1y * arrowDir, arrowLength);
+  if (second && arrowLength > 0.f)
+    CadDimPushArrow(out, secondArrow, x2, y2, t2x * arrowDir, t2y * arrowDir, arrowLength);
   return true;
 }
 

@@ -672,6 +672,50 @@ TEST_CASE("Saving block edits preserves line and circle visibility", "[issue1654
   }
 }
 
+TEST_CASE("BSAVEAS copies unsaved editor geometry", "[issue1664][block][bedit]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "ORIGINAL";
+  def.content.pushLine({0, 0, 0, 1, 0, 0});
+  def.content.pushLine({0, 2, 0, 3, 2, 0});
+  st.drawing.blockDefs.push_back(std::move(def));
+
+  std::vector<std::string> log;
+  char editCommand[32] = "BEDIT ORIGINAL";
+  ProcessCommandLineSubmit(editCommand, sizeof(editCommand), st, log);
+  REQUIRE(st.blockEditActive);
+  REQUIRE(st.drawing.lineCount() == 2);
+
+  st.selection = {{SelectedEntity::Type::LineSeg, 0}};
+  char eraseCommand[32] = "ERASE";
+  ProcessCommandLineSubmit(eraseCommand, sizeof(eraseCommand), st, log);
+  REQUIRE(st.drawing.lineCount() == 1);
+  REQUIRE(st.drawing.blockDefs.front().content.lineCount() == 2);
+
+  char copyCommand[32] = "BSAVEAS COPY";
+  ProcessCommandLineSubmit(copyCommand, sizeof(copyCommand), st, log);
+  REQUIRE(st.blockEditorName == "COPY");
+  CHECK(st.drawing.blockDefs.front().content.lineCount() == 2);
+  const int copyIndex = CadBlockFindDef(st.drawing.blockDefs, "COPY");
+  REQUIRE(copyIndex >= 0);
+  const auto& copied = st.drawing.blockDefs[static_cast<size_t>(copyIndex)].content;
+  REQUIRE(copied.lineCount() == 1);
+  CHECK(copied.line(0).y0 == 2);
+  CHECK(copied.line(0).x1 == 3);
+
+  st.selection = {{SelectedEntity::Type::LineSeg, 0}};
+  char eraseCopyCommand[32] = "ERASE";
+  ProcessCommandLineSubmit(eraseCopyCommand, sizeof(eraseCopyCommand), st, log);
+  REQUIRE(st.drawing.lineCount() == 0);
+
+  char closeCommand[32] = "BCLOSE DISCARD";
+  ProcessCommandLineSubmit(closeCommand, sizeof(closeCommand), st, log);
+  CHECK_FALSE(st.blockEditActive);
+  const int index = CadBlockFindDef(st.drawing.blockDefs, "COPY");
+  REQUIRE(index >= 0);
+  CHECK(st.drawing.blockDefs[static_cast<size_t>(index)].content.lineCount() == 1);
+}
+
 TEST_CASE("BEDIT loads and BSAVE harvests a block solid", "[issue475][block][bedit][solid]") {
   ucs::Ucs frame;
   brep::Solid box;

@@ -1150,11 +1150,19 @@ void BlockFittingSubmitLine(AppCommandState& st, const std::string& lineIn, std:
   if (sess->phase == Ph::WaitPartNumber) {
     if (!line.empty())
       sess->partNumberPending = line;
-    def.partType = sess->partTypePending;
-    def.nominalSize = sess->nominalSizePending;
-    def.pressureClass = sess->pressureClassPending;
-    def.partNumber = sess->partNumberPending;
-    st.blockEditorDirty = true;
+    const bool changed =
+        def.partType != sess->partTypePending ||
+        def.nominalSize != sess->nominalSizePending ||
+        def.pressureClass != sess->pressureClassPending ||
+        def.partNumber != sess->partNumberPending;
+    if (changed) {
+      def.partType = sess->partTypePending;
+      def.nominalSize = sess->nominalSizePending;
+      def.pressureClass = sess->pressureClassPending;
+      def.partNumber = sess->partNumberPending;
+      st.blockEditorDirty = true;
+      BumpCadGpuCache(st);
+    }
     log.push_back("BLOCKFITTING — updated \"" + def.name + "\".");
     stepengine::EndSession(st);
     return;
@@ -1241,6 +1249,7 @@ bool SubmitBconnectFacePick(AppCommandState& st, const ray3d::Ray& ray, const so
   const std::string addedName = conn.name;
   st.drawing.blockDefs[static_cast<size_t>(di)].connections.push_back(std::move(conn));
   st.blockEditorDirty = true;
+  BumpCadGpuCache(st);
   // The BCONNECT wizard (issue #496) keeps st.active == Kind::BConnect through the face-pick step
   // so ESC still cancels it as one command; release it now that the pick has committed.
   stepengine::EndSession(st);
@@ -1778,6 +1787,7 @@ void CadBlocksEnterNamedEditor(AppCommandState& st, std::string_view nameRaw, st
   LoadBlockPrimitivesIntoDrawing(st, st.drawing.blockDefs[static_cast<size_t>(di)].content);
   st.blockEditActive = true;
   st.blockEditorDirty = false;
+  st.blockEditAddedLineVis.clear();
   st.blockAuthoringPaletteOpen = true;
   st.blockEditPickerOpen = false;
   st.pendingZoomExtents = true;

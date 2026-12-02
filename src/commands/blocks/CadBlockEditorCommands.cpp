@@ -46,6 +46,11 @@ void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockCont
                                                c->lineVis, st.drawing.lineCount());
   c->circleVis = BlockVisibilityForEditedEntities(st.drawing.userCircleAttrs, c->userCircleAttrs,
                                                  c->circleVis, st.drawing.circleCount());
+  for (size_t i = 0; i < c->lineVis.size() && i < st.drawing.userLineAttrs.size(); ++i) {
+    if (const auto it = st.blockEditAddedLineVis.find(st.drawing.userLineAttrs[i].id);
+        it != st.blockEditAddedLineVis.end())
+      c->lineVis[i] = it->second;
+  }
   // Same entity store copy as CadBlockCaptureDrawing, then the attribute arrays are padded.
   static_cast<CadEntityStore&>(*c) = static_cast<const CadEntityStore&>(st.drawing);
   c->userLineAttrs.resize(st.drawing.lineCount());
@@ -56,6 +61,11 @@ void HarvestDrawingPrimitivesIntoContent(const AppCommandState& st, CadBlockCont
   c->cadAnnotationAttrs.resize(st.drawing.cadAnnotations.size());
   c->cadMeshAttrs.resize(st.drawing.cadMeshes.size());
   c->cadSolidAttrs.resize(st.drawing.cadSolids.size());
+}
+
+bool BlockEditorHasUnsavedEdits(const AppCommandState& st) {
+  return st.blockEditActive &&
+         (st.blockEditorDirty || st.cadGpuRevision != st.blockEditCleanRevision);
 }
 
 void CloseBlockTest(AppCommandState& st, std::vector<std::string>& log) {
@@ -84,8 +94,10 @@ void CloseBlockTest(AppCommandState& st, std::vector<std::string>& log) {
   st.blockEditCloseAsked = false;
   st.blockTest.reset();
   BumpCadGpuCache(st);
-  if (session.editorWasClean)
+  if (session.editorWasClean) {
     st.blockEditCleanRevision = st.cadGpuRevision;
+    st.blockEditorDirty = false;
+  }
 }
 
 void StartBlockTest(AppCommandState& st, std::vector<std::string>& log) {
@@ -140,7 +152,7 @@ void StartBlockTest(AppCommandState& st, std::vector<std::string>& log) {
       st.viewportPanX, st.viewportPanY, st.viewportPanZ, st.viewportZoom, st.viewportAzimuthDeg,
       st.viewportElevationDeg, st.viewportRollDeg, st.viewportFovDeg, st.viewportProjection,
       st.pendingZoomExtents, st.blockAuthoringPaletteOpen, st.showConnectionModesWindow,
-      st.blockEditCleanRevision == st.cadGpuRevision});
+      !BlockEditorHasUnsavedEdits(st)});
   st.blockTest->undo.swap(doc.undoStack);
   st.blockTest->redo.swap(doc.redoStack);
   CadRestoreGeometrySnapshot(st, preview);
@@ -187,6 +199,46 @@ CadBlockActionKind ParseActionKind(const std::string& s) {
   return CadBlockActionKind::Stretch;
 }
 
+void RenameBlockRefs(std::vector<CadBlockRef>& refs, std::string_view oldName, const std::string& newName) {
+  for (CadBlockRef& r : refs) {
+    if (CadBlockEqCi(r.defName, oldName))
+      r.defName = newName;
+    if (!r.dynamicCanonicalName.empty() && CadBlockEqCi(r.dynamicCanonicalName, oldName))
+      r.dynamicCanonicalName = newName;
+  }
+}
+
+void RenameBlockNestedRefs(std::vector<CadBlockNested>& nested, std::string_view oldName,
+                           const std::string& newName) {
+  for (CadBlockNested& n : nested) {
+    if (CadBlockEqCi(n.defName, oldName))
+      n.defName = newName;
+  }
+}
+
+void RenameMultileaderStyleBlock(MultileaderStyle& style, std::string_view oldName, const std::string& newName) {
+  const auto it = style.props.find("blockName");
+  if (it != style.props.end() && !it->second.empty() && CadBlockEqCi(it->second, oldName))
+    it->second = newName;
+}
+
+void RenameBlockInDrawingContent(DrawingContent& content, std::string_view oldName, const std::string& newName) {
+  for (CadBlockDefinition& d : content.blockDefs) {
+    if (CadBlockEqCi(d.name, oldName))
+      d.name = newName;
+    RenameBlockNestedRefs(d.content.nested, oldName, newName);
+  }
+  RenameBlockRefs(content.cadBlockRefs, oldName, newName);
+  for (PaperLayout& layout : content.paperLayouts)
+    RenameBlockRefs(layout.paperBlockRefs, oldName, newName);
+  for (SurveyPointStyleDefinition& style : content.surveyPointStyles) {
+    if (!style.markerBlockName.empty() && CadBlockEqCi(style.markerBlockName, oldName))
+      style.markerBlockName = newName;
+  }
+  for (MultileaderStyle& style : content.multileaderStyles)
+    RenameMultileaderStyleBlock(style, oldName, newName);
+  RenameMultileaderStyleBlock(content.activeMultileaderStyle, oldName, newName);
+}
 
 } // namespace
 
@@ -224,7 +276,8 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     if (tok == "bedit" || tok == "bsave" || tok == "bsaveas" || tok == "bparam" ||
         tok == "baction" || tok == "bvisibility" || tok == "attdef" || tok == "beditadd" ||
-        tok == "bconnect" || tok == "bconnectedit" || tok == "bconnectmode" || tok == "blockfitting") {
+        tok == "bconnect" || tok == "bconnectedit" || tok == "bconnectmode" || tok == "blockfitting" ||
+        tok == "blockrename") {
       log.push_back(plotTok + " — close the test block first (BCLOSE).");
       return true;
     }
@@ -251,8 +304,12 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     std::string mode = "convert";
-    if (f.size() >= 4)
+    if (f.size() >= 4 && !f[3].empty())
       mode = StringUtil::toLowerAsciiCopy(f[3]);
+    if (mode != "convert" && mode != "delete" && mode != "retain") {
+      log.push_back("BLOCK — unknown mode \"" + f[3] + "\"; use RETAIN, DELETE or CONVERT.");
+      return true;
+    }
     PushUndoSnapshot(st, "Block");
     CadBlockDefinition def;
     def.name = f[0];
@@ -272,7 +329,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     if (mode == "delete" || mode == "convert")
       EraseSelectedSources(st);
     st.selection.clear();
-    if (mode == "convert" || mode.empty()) {
+    if (mode == "convert") {
       CadBlockRef r;
       r.defName = f[0];
       r.xf.x = bx;
@@ -407,9 +464,14 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     const std::string f0 = f.empty() ? std::string() : StringUtil::toLowerAsciiCopy(f[0]);
+    if (f0 == "cancel") {
+      st.blockEditCloseAsked = false;
+      log.push_back("BCLOSE — canceled; still editing \"" + st.blockEditorName + "\".");
+      return true;
+    }
     const bool discard = f0 == "discard";
     const bool saveArg = f0 == "save";
-    const bool dirty = st.blockEditActive && st.cadGpuRevision != st.blockEditCleanRevision;
+    const bool dirty = BlockEditorHasUnsavedEdits(st);
     if (dirty && !discard && !saveArg) {
       st.blockEditCloseAsked = true;  // CadUi raises the Save / Don't Save / Cancel modal
       log.push_back("BCLOSE — unsaved changes to \"" + st.blockEditorName +
@@ -419,7 +481,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     st.blockEditCloseAsked = false;
     const int di = CadBlockFindDef(st.drawing.blockDefs, st.blockEditorName);
     if (discard) {
-      if (di >= 0)
+      if (di >= 0 && CadBlockEqCi(st.blockEditorSnapshot.name, st.blockEditorName))
         st.drawing.blockDefs[static_cast<size_t>(di)] = st.blockEditorSnapshot;
       log.push_back("BCLOSE — discarded edits to \"" + st.blockEditorName + "\".");
     } else {
@@ -446,6 +508,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     ClearCadSelection(st);
     st.blockEditorName.clear();
+    st.blockEditorSnapshot = CadBlockDefinition{};
     st.blockEditorDirty = false;
     st.blockAuthoringPaletteOpen = false;
     BumpCadGpuCache(st);
@@ -454,7 +517,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "bsaveas") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (st.blockEditorName.empty() || f.empty()) {
+    if (st.blockEditorName.empty() || f.empty() || f[0].empty()) {
       log.push_back("BSAVEAS — usage: BSAVEAS <newname> (while BEDIT is open).");
       return true;
     }
@@ -469,10 +532,19 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     PushUndoSnapshot(st, "Bsaveas");
     CadBlockDefinition copy = st.drawing.blockDefs[static_cast<size_t>(di)];
+    if (st.blockEditActive)  // ADR-043: fold the model arrays into the saved copy
+      HarvestDrawingPrimitivesIntoContent(st, &copy.content);
     copy.name = f[0];
     copy.id = 0;
+    if (CadBlockEqCi(st.blockEditorSnapshot.name, st.blockEditorName))
+      st.drawing.blockDefs[static_cast<size_t>(di)] = st.blockEditorSnapshot;
     st.drawing.blockDefs.push_back(std::move(copy));
     st.blockEditorName = f[0];
+    st.blockEditorSnapshot = st.drawing.blockDefs.back();
+    st.blockEditorDirty = false;
+    st.blockEditCloseAsked = false;
+    BumpCadGpuCache(st);
+    st.blockEditCleanRevision = st.cadGpuRevision;
     log.push_back("BSAVEAS — copied to \"" + f[0] + "\".");
     return true;
   }
@@ -497,9 +569,15 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BLOCKREDEF — base Z must be a number.");
       return true;
     }
-    PushUndoSnapshot(st, "Blockredef");
     CadBlockContent c;
     CaptureSelectionInto(st, &c, bx, by, bz, &log, "BLOCKREDEF");
+    for (const CadBlockNested& nested : c.nested) {
+      if (CadBlockWouldCycle(st.drawing.blockDefs, f[0], nested.defName)) {
+        log.push_back("BLOCKREDEF — refused: nested block would create a circular reference.");
+        return true;
+      }
+    }
+    PushUndoSnapshot(st, "Blockredef");
     st.drawing.blockDefs[static_cast<size_t>(di)].content = std::move(c);
     st.drawing.blockDefs[static_cast<size_t>(di)].baseX = 0.f;
     st.drawing.blockDefs[static_cast<size_t>(di)].baseY = 0.f;
@@ -535,6 +613,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     PushUndoSnapshot(st, "ATTDEF");
     st.drawing.blockDefs[static_cast<size_t>(di)].attrDefs.push_back(std::move(d));
     st.blockEditorDirty = true;
+    BumpCadGpuCache(st);
     log.push_back("ATTDEF — tag " + f[0] + ".");
     return true;
   }
@@ -672,12 +751,22 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
   }
 
   if (tok == "purge" || tok == "-purge") {
+    // During BEDIT, the model references are stashed and the open definition may have no inserts.
+    if (st.blockEditActive) {
+      log.push_back("PURGE — BEDIT is active. Close the block editor before purging.");
+      return true;
+    }
     const std::vector<std::string> f = SplitCommaRest(args);
     PushUndoSnapshot(st, "Purge");
     int n = 0;
     for (int i = static_cast<int>(st.drawing.blockDefs.size()) - 1; i >= 0; --i) {
       const std::string& nm = st.drawing.blockDefs[static_cast<size_t>(i)].name;
       if (CadBlockCountRefs(st.drawing.cadBlockRefs, nm) > 0 || CadBlockDefUsedBy(st.drawing.blockDefs, nm))
+        continue;
+      if (std::any_of(st.drawing.paperLayouts.begin(), st.drawing.paperLayouts.end(),
+                      [&nm](const PaperLayout& layout) {
+                        return CadBlockCountRefs(layout.paperBlockRefs, nm) > 0;
+                      }))
         continue;
       if (!f.empty() && !CadBlockEqCi(f[0], "blocks") && !CadBlockEqCi(f[0], nm) &&
           !CadBlockEqCi(f[0], "*"))
@@ -691,7 +780,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "blockrename") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    if (f.size() < 2) {
+    if (f.size() != 2 || f[0].empty() || f[1].empty()) {
       log.push_back("BLOCKRENAME — usage: BLOCKRENAME <old>, <new>.");
       return true;
     }
@@ -704,20 +793,41 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BLOCKRENAME — \"" + f[1] + "\" is already used.");
       return true;
     }
-    PushUndoSnapshot(st, "Blockrename");
     const std::string old = st.drawing.blockDefs[static_cast<size_t>(di)].name;
-    st.drawing.blockDefs[static_cast<size_t>(di)].name = f[1];
-    for (CadBlockRef& r : st.drawing.cadBlockRefs) {
-      if (CadBlockEqCi(r.defName, old))
-        r.defName = f[1];
-    }
-    for (CadBlockDefinition& d : st.drawing.blockDefs) {
-      for (CadBlockNested& n : d.content.nested) {
-        if (CadBlockEqCi(n.defName, old))
-          n.defName = f[1];
+    const std::string& newName = f[1];
+    const bool editorWasClean = st.blockEditActive && !BlockEditorHasUnsavedEdits(st);
+    if (!st.blockEditActive) {
+      PushUndoSnapshot(st, "Blockrename");
+      if (st.activeDrawingIdx >= 0 && static_cast<size_t>(st.activeDrawingIdx) < st.documents.size()) {
+        auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+        if (!doc.undoStack.empty())
+          doc.undoStack.back().blockSessionRenames.push_back({old, newName});
       }
     }
-    log.push_back("BLOCKRENAME — " + old + " -> " + f[1] + ".");
+    RenameBlockInDrawingContent(st.drawing, old, newName);
+    if (st.blockEditActive) {
+      RenameBlockInDrawingContent(st.blockEditModelStash.content, old, newName);
+      if (st.activeDrawingIdx >= 0 && static_cast<size_t>(st.activeDrawingIdx) < st.documents.size()) {
+        auto& doc = st.documents[static_cast<size_t>(st.activeDrawingIdx)];
+        if (st.blockEditUndoMark > 0 && st.blockEditUndoMark <= doc.undoStack.size() &&
+            doc.undoStack[st.blockEditUndoMark - 1].description == "Bedit")
+          doc.undoStack[st.blockEditUndoMark - 1].blockSessionRenames.push_back({old, newName});
+        for (size_t i = st.blockEditUndoMark; i < doc.undoStack.size(); ++i)
+          RenameBlockInDrawingContent(doc.undoStack[i].content, old, newName);
+        for (DrawingGeometrySnapshot& snap : doc.redoStack)
+          RenameBlockInDrawingContent(snap.content, old, newName);
+      }
+    }
+    if (!st.blockEditorName.empty() && CadBlockEqCi(st.blockEditorName, old))
+      st.blockEditorName = newName;
+    if (!st.blockEditorSnapshot.name.empty() && CadBlockEqCi(st.blockEditorSnapshot.name, old))
+      st.blockEditorSnapshot.name = newName;
+    RenameBlockNestedRefs(st.blockEditorSnapshot.content.nested, old, newName);
+    CadRenameBlockSessionFields(st, old, newName);
+    BumpCadGpuCache(st);
+    if (editorWasClean)
+      st.blockEditCleanRevision = st.cadGpuRevision;
+    log.push_back("BLOCKRENAME — " + old + " -> " + newName + ".");
     return true;
   }
 
@@ -878,17 +988,29 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BEDITADD — x1, y1, x2, y2 must be numbers.");
       return true;
     }
+    const std::string visState = f.size() >= 6 ? f[5] : std::string();
     PushUndoSnapshot(st, "BEDITADD");
     if (st.blockEditActive) {
       // ADR-043: an active session keeps the geometry in the model arrays; add there so it survives
       // the harvest on Save (and shows in the isolated view like any other draw).
       st.drawing.pushLine(CadLineRecord{x1, y1, 0.0, x2, y2, 0.0});
-      st.drawing.userLineAttrs.push_back(EntityAttributes{});
+      EntityAttributes attrs{};
+      if (!visState.empty()) {
+        // The harvest matches visibility by entity id, so the line needs its id now.
+        EnsureEntityIds(st);
+        attrs.id = AllocEntityId(st);
+        st.blockEditAddedLineVis.insert_or_assign(attrs.id, visState);
+      }
+      st.drawing.userLineAttrs.push_back(std::move(attrs));
     } else {
       CadBlockContent& c = st.drawing.blockDefs[static_cast<size_t>(di)].content;
       c.pushLine(CadLineRecord{x1, y1, 0.0, x2, y2, 0.0});
-      c.userLineAttrs.push_back(EntityAttributes{});
-      c.lineVis.push_back(f.size() >= 6 ? f[5] : std::string());
+      // Older definitions can have fewer attributes or tags than lines; resize so the new entries land
+      // on the line just added.
+      c.userLineAttrs.resize(c.lineCount());
+      c.userLineAttrs.back() = EntityAttributes{};
+      c.lineVis.resize(c.lineCount());
+      c.lineVis.back() = visState;
     }
     st.blockEditorDirty = true;
     BumpCadGpuCache(st);
@@ -914,9 +1036,17 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     CadBlockNested n;
     n.defName = st.drawing.blockDefs[static_cast<size_t>(ci)].name;
+    const bool editingThisBlock =
+        st.blockEditActive && CadBlockEqCi(st.drawing.blockDefs[static_cast<size_t>(hi)].name, st.blockEditorName);
+    const bool preserveClean =
+        st.blockEditActive && !editingThisBlock && !BlockEditorHasUnsavedEdits(st);
     PushUndoSnapshot(st, "BLOCKNEST");
     st.drawing.blockDefs[static_cast<size_t>(hi)].content.nested.push_back(std::move(n));
+    if (editingThisBlock)
+      st.blockEditorDirty = true;
     BumpCadGpuCache(st);
+    if (preserveClean)
+      st.blockEditCleanRevision = st.cadGpuRevision;
     log.push_back("BLOCKNEST — " + f[1] + " inside " + f[0] + ".");
     return true;
   }
@@ -950,8 +1080,17 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     CadBlockDefinition& def = st.drawing.blockDefs[static_cast<size_t>(di)];
     if (def.units != f[1]) {
+      const bool editingThisBlock =
+          st.blockEditActive && CadBlockEqCi(def.name, st.blockEditorName);
+      const bool preserveClean =
+          st.blockEditActive && !editingThisBlock && !BlockEditorHasUnsavedEdits(st);
       PushUndoSnapshot(st, "BLOCKUNITS");
       def.units = f[1];
+      if (editingThisBlock)
+        st.blockEditorDirty = true;
+      BumpCadGpuCache(st);
+      if (preserveClean)
+        st.blockEditCleanRevision = st.cadGpuRevision;
     }
     log.push_back("BLOCKUNITS — " + f[0] + " is " + f[1] + ".");
     return true;

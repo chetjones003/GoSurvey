@@ -54,6 +54,9 @@ angle is measured in that plane the way AutoCAD measures it, so a hatch turned o
 back reads its original angle again. MIRROR keeps the pattern angle (AutoCAD's `MIRRHATCH 0`).
 A hatch pasted onto a sheet lies flat on the sheet.
 
+Solid fills on a sheet use the hatch's colour and transparency in the layout and in PDF plots.
+Properties set to **ByLayer** use the hatch layer's values.
+
 ### Common problems
 
 | Problem | Cause | Fix |
