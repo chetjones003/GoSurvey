@@ -15,6 +15,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, CadFilledRegion* out);
+
 TEST_CASE("TRIM records and repeats its command", "[editor][issue1624]") {
   AppCommandState st;
   std::vector<std::string> log;
@@ -447,4 +449,61 @@ TEST_CASE("Layer rename and delete match case-insensitively and bulk delete is o
   CHECK(FindDrawingLayerRowCi(st, "TempB") != nullptr);
   CHECK(st.drawing.userLineAttrs[1].layer == "tempa");
   CHECK(st.drawing.userLineAttrs[2].layer == "TEMPB");
+}
+
+TEST_CASE("HATCH traces only boundaries at the work-plane elevation", "[editor][hatch]") {
+  AppCommandState st;
+  st.drawing.pushCircle(CadCircleRecord{0, 0, 0, 10});
+  CadFilledRegion region;
+  REQUIRE(CadHatchTraceAt(st, 0, 0, &region));
+
+  st.drawing.userCircleNormals = {0.f, 0.6f, 0.8f};
+  CHECK_FALSE(CadHatchTraceAt(st, 0, 0, &region));
+
+  AppCommandState elevated;
+  elevated.drawing.pushCircle(CadCircleRecord{0, 0, 5, 10});
+  CHECK_FALSE(CadHatchTraceAt(elevated, 0, 0, &region));
+}
+
+TEST_CASE("Crossing selection tests the text inside a text-only block", "[editor][selection]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "LABELS";
+  CadAnnotation label;
+  label.kind = CadAnnotation::Kind::Text;
+  label.text = "A";
+  EntityAttributes textAttrs;
+  textAttrs.layer = "LABEL_TEXT";
+  label.plottedHeightInches = 0.1f;
+  def.content.cadAnnotations.push_back(label);
+  def.content.cadAnnotationAttrs.push_back(textAttrs);
+  label.insX = 100.f;
+  def.content.cadAnnotations.push_back(label);
+  def.content.cadAnnotationAttrs.push_back(textAttrs);
+  st.drawing.blockDefs.push_back(std::move(def));
+  CadBlockRef ref;
+  ref.defName = "LABELS";
+  st.drawing.cadBlockRefs.push_back(ref);
+  EntityAttributes insertAttrs;
+  insertAttrs.id = 42;
+  insertAttrs.layer = "INSERTS";
+  st.drawing.cadBlockRefAttrs.push_back(insertAttrs);
+
+  const auto select = [&](float x) {
+    st.selection.clear();
+    ComputeSelectionFromRect(st, x - 1.f, -1.f, 0.f, x + 1.f, 1.f, 0.f, false, false, false, nullptr, 0, 0);
+    return !st.selection.empty();
+  };
+  CHECK_FALSE(select(50.f));
+  CHECK(select(0.f));
+
+  st.hiddenEntityIds = {insertAttrs.id};
+  CHECK_FALSE(select(0.f));
+  st.hiddenEntityIds.clear();
+
+  CadLayerRow layer;
+  layer.name = insertAttrs.layer;
+  layer.on = false;
+  st.drawing.drawingLayerTable.push_back(layer);
+  CHECK_FALSE(select(0.f));
 }

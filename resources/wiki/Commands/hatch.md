@@ -24,7 +24,7 @@ The boundary can be drawn the way real linework usually is: lines that cross eac
 along another line, or overshoot a corner all still close an area, and short spurs and tick marks
 are ignored. Polyline arcs, splines and elliptical arcs are followed along the curve, and the
 linework inside blocks counts as a boundary too. Objects you cannot see — on an off or frozen layer,
-or hidden by isolation — do not bound a hatch.
+or hidden by isolation — do not bound a hatch. Boundary geometry must lie at the current hatch elevation.
 
 ### The Hatch ribbon section
 
