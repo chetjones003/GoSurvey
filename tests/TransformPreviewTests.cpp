@@ -16,7 +16,9 @@
 #include <vector>
 
 #include "CadCommands.hpp"
+#include "CadCoordinateFrame.hpp"
 #include "viewport/TransformPreview.hpp"
+#include <GoSurvey/Document/CadDimGeom.hpp>
 
 namespace {
 
@@ -298,6 +300,70 @@ TEST_CASE("the gizmo's scale ghost is the committed result", "[issue1700][previe
   REQUIRE(CommitGizmoDrag(st, log));
   CHECK(st.drawing.line(0).z0 == Catch::Approx(4.0));
   CheckSamePicture(ghost, Wireframe(st, SelectEverything(st)));
+}
+
+TEST_CASE("Angular dimension translations preserve the definition points and measured angle",
+          "[issue1674][annotation][preview]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  CadAnnotation dim;
+  dim.kind = CadAnnotation::Kind::DimAngular;
+  dim.insX = 3232.f;
+  dim.insY = 5292.f;
+  dim.dimAngVertexX = 3230.125;
+  dim.dimAngVertexY = 5290.25;
+  dim.dimExt1X = 3232.125;
+  dim.dimExt1Y = 5290.25;
+  dim.dimExt2X = 3231.125;
+  dim.dimExt2Y = 5291.75;
+  dim.dimSignedOffset = 2.0;
+  st.drawing.cadAnnotations.push_back(dim);
+  st.drawing.cadAnnotationAttrs.emplace_back();
+  st.selection = {{SelectedEntity::Type::Annotation, 0}};
+
+  const auto checkTranslation = [&](const CadAnnotation& result, double dx, double dy) {
+    CHECK(result.insX == dim.insX + dx);
+    CHECK(result.insY == dim.insY + dy);
+    CHECK(result.dimAngVertexX == dim.dimAngVertexX + dx);
+    CHECK(result.dimAngVertexY == dim.dimAngVertexY + dy);
+    CHECK(result.dimExt1X == dim.dimExt1X + dx);
+    CHECK(result.dimExt1Y == dim.dimExt1Y + dy);
+    CHECK(result.dimExt2X == dim.dimExt2X + dx);
+    CHECK(result.dimExt2Y == dim.dimExt2Y + dy);
+    float ray1, ray2, sweep, bisectorX, bisectorY;
+    double angle;
+    REQUIRE(CadDimAngularComputeFrame(result, &ray1, &ray2, &sweep, &bisectorX, &bisectorY, &angle));
+    CHECK(angle == Catch::Approx(std::atan2(1.5, 1.0)).epsilon(1e-12));
+  };
+
+  SECTION("MOVE preview and commit") {
+    REQUIRE(DispatchByPrimaryForTest("move", st, log));
+    SubmitViewportPick(st, 0.0, 0.0, log);
+    std::vector<CadAnnotation> ghosts;
+    CadAnnotationCollectTransformPreviews(st, 17.f, -28.f, &ghosts);
+    REQUIRE(ghosts.size() == 1);
+    checkTranslation(ghosts.front(), 17.0, -28.0);
+    checkTranslation(st.drawing.cadAnnotations.front(), 0.0, 0.0);
+
+    SubmitViewportPick(st, 17.0, -28.0, log);
+    REQUIRE(st.drawing.cadAnnotations.size() == 1);
+    checkTranslation(st.drawing.cadAnnotations.front(), 17.0, -28.0);
+  }
+  SECTION("COPY keeps the source") {
+    REQUIRE(DispatchByPrimaryForTest("copy", st, log));
+    SubmitLine(st, "0,0", log);
+    SubmitLine(st, "17,-28", log);
+    REQUIRE(st.drawing.cadAnnotations.size() == 2);
+    checkTranslation(st.drawing.cadAnnotations[0], 0.0, 0.0);
+    checkTranslation(st.drawing.cadAnnotations[1], 17.0, -28.0);
+  }
+  SECTION("Rebase shifts stored coordinates") {
+    CadCoord::ApplyDocumentOriginRebase(st, 3200.0, 5200.0, &log);
+    CHECK(CadCoord::WorldOriginX(st) == 3200.0);
+    CHECK(CadCoord::WorldOriginY(st) == 5200.0);
+    REQUIRE(st.drawing.cadAnnotations.size() == 1);
+    checkTranslation(st.drawing.cadAnnotations.front(), -3200.0, -5200.0);
+  }
 }
 
 TEST_CASE("the text ghost is the annotation the commit leaves", "[issue1700][preview]") {

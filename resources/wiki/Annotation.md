@@ -240,7 +240,12 @@ dimension text is always horizontal, and an angular dimension measures up to 180
 ### Editing dimensions
 
 Select a dimension and drag its grips to move the dimension line or the text. Properties shows its
-layer, colour, and geometry.
+layer, colour, label position, and optional one-off **Text height** and **Arrow size** overrides in
+**model units** (leave blank to follow the dimension style). Overrides stay fixed in model units at
+every annotation scale, and undo restores any override change. See [[Properties]].
+
+Directional arrowheads keep their resolved size. On short spans, they move outside the extension
+lines if they cannot fit inside.
 
 > **DXF note** — aligned dimensions are written to DXF as **exploded lines plus text**, not as
 > associative `DIMENSION` entities. They will look right in another CAD program but will not be

@@ -76,7 +76,9 @@ presets
 ### Other
 
 `XREF` / external references · `LAYOUT` command (layouts are managed from the status bar) ·
-`PURGE` · `AUDIT` · `RECOVER` · `SCRIPT` · `LISP` or any scripting
+`AUDIT` · `RECOVER` · `SCRIPT` · `LISP` or any scripting
+
+`PURGE` removes unused block definitions and requires the Block Editor to be closed.
 
 ---
 
