@@ -914,7 +914,9 @@ private:
     }
     if (!valid) { QMessageBox::warning(this, "Layer property", problem); Populate(); return; }
     if (column == Frozen && checked &&
-        std::find(targets.begin(), targets.end(), m_State.drawing.currentLayer) != targets.end()) {
+        std::any_of(targets.begin(), targets.end(), [&](const std::string& t) {
+          return FromUtf8(t).compare(FromUtf8(m_State.drawing.currentLayer), Qt::CaseInsensitive) == 0;
+        })) {
       QMessageBox::information(this, "Freeze layer", "The current layer cannot be frozen. Make another layer current first.");
       Populate();
       return;
@@ -1019,13 +1021,14 @@ private:
         QMessageBox::question(this, "Delete layer", QString("%1 of the selected layers %2 objects. Delete, and move those objects to layer 0?")
                                   .arg(withObjects).arg(withObjects == 1 ? "has" : "have")) != QMessageBox::Yes)
       return;
-    QStringList problems;
-    for (const auto& name : names) {
-      std::string error;
-      if (!CadDeleteDrawingLayer(m_State, name, &error)) problems << FromUtf8(name) + ": " + FromUtf8(error);
-    }
+    std::vector<std::string> errors;
+    CadDeleteDrawingLayers(m_State, names, &errors);
     Done();
-    if (!problems.isEmpty()) QMessageBox::warning(this, "Delete layer", problems.join("\n"));
+    if (!errors.empty()) {
+      QStringList problems;
+      for (const auto& error : errors) problems << FromUtf8(error);
+      QMessageBox::warning(this, "Delete layer", problems.join("\n"));
+    }
   }
 
   void SetStateOfAll(const char* what, const std::function<void(CadLayerRow&, bool selected)>& apply) {

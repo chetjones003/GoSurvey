@@ -11284,3 +11284,71 @@ TEST_CASE("A DWG opens on its own current layer, not a frozen layer 0 (issue #16
   // Layer 0 is frozen in this drawing; objects drawn on it would show in no box selection.
   CHECK(state.drawing.currentLayer == "0MISCTOPO");
 }
+
+TEST_CASE("DWG save preserves linetype embedded text and shapes (issue #1624)", "[dwg][libredwg][issue1624]") {
+  ScratchDir dir("ltype-embeds");
+  AppCommandState out;
+  std::vector<std::string> log;
+  CadLinetypeDef gas;
+  gas.name = "GAS_LINE";
+  gas.elements = {0.5, -0.2, -0.25};
+  CadLinetypeEmbed gasText;
+  gasText.afterElement = 1;
+  gasText.text = "GAS";
+  gasText.scale = 0.15;
+  gasText.rotationRad = 0.25;
+  gasText.absoluteRotation = true;
+  gasText.offsetX = -0.1;
+  gasText.offsetY = -0.05;
+  gas.embeds.push_back(gasText);
+  out.drawing.linetypes.push_back(gas);
+
+  CadLinetypeDef batt;
+  batt.name = "BATT_SHAPE";
+  batt.elements = {0.0, -0.1, -0.1};
+  CadLinetypeEmbed battShape;
+  battShape.afterElement = 1;
+  battShape.shape = 132;
+  battShape.scale = 0.2;
+  battShape.offsetX = 0.05;
+  batt.embeds.push_back(battShape);
+  out.drawing.linetypes.push_back(batt);
+
+  CadLayerRow l1;
+  l1.name = "GAS";
+  l1.linetype = "GAS_LINE";
+  out.drawing.drawingLayerTable.push_back(l1);
+  CadLayerRow l2;
+  l2.name = "BATT";
+  l2.linetype = "BATT_SHAPE";
+  out.drawing.drawingLayerTable.push_back(l2);
+
+  const std::string path = (dir.path / "ltype-embeds.dwg").string();
+  REQUIRE(ExportDwgFile(out, path.c_str(), log));
+
+  AppCommandState in;
+  REQUIRE(ImportLibreCadFile(in, path.c_str(), log, /*asDxf=*/false));
+  const auto findLt = [&](const std::string& name) -> const CadLinetypeDef* {
+    for (const auto& def : in.drawing.linetypes)
+      if (def.name == name) return &def;
+    return nullptr;
+  };
+  const CadLinetypeDef* gasIn = findLt("GAS_LINE");
+  REQUIRE(gasIn != nullptr);
+  REQUIRE(gasIn->embeds.size() == 1);
+  CHECK(gasIn->embeds[0].afterElement == 1);
+  CHECK(gasIn->embeds[0].text == "GAS");
+  CHECK(gasIn->embeds[0].scale == Catch::Approx(0.15).margin(1e-4));
+  CHECK(gasIn->embeds[0].rotationRad == Catch::Approx(0.25).margin(1e-4));
+  CHECK(gasIn->embeds[0].absoluteRotation);
+  CHECK(gasIn->embeds[0].offsetX == Catch::Approx(-0.1).margin(1e-4));
+  CHECK(gasIn->embeds[0].offsetY == Catch::Approx(-0.05).margin(1e-4));
+
+  const CadLinetypeDef* battIn = findLt("BATT_SHAPE");
+  REQUIRE(battIn != nullptr);
+  REQUIRE(battIn->embeds.size() == 1);
+  CHECK(battIn->embeds[0].afterElement == 1);
+  CHECK(battIn->embeds[0].shape == 132);
+  CHECK(battIn->embeds[0].scale == Catch::Approx(0.2).margin(1e-4));
+  CHECK(battIn->embeds[0].offsetX == Catch::Approx(0.05).margin(1e-4));
+}

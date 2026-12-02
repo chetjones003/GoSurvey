@@ -489,6 +489,10 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       }
     }
   };
+  const auto layerVisible = [&](const std::string& layerName) {
+    const CadLayerRow* row = FindDrawingLayerRowCi(st, layerName.empty() ? std::string("0") : layerName);
+    return !row || (row->on && !row->frozen);
+  };
   // A block, a hatch or a dimension is a box only until something is drawn in it: the empty part of the box
   // selects nothing (issue #1624). True when the kind is judged by its strokes, gathered in `strokes`.
   const auto drawnStrokes = [&](EntityKind kind, size_t i) -> bool {
@@ -499,12 +503,15 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       std::vector<CadBlockWorldSeg> segs;
       CadBlockCollectWorldLines(st.drawing.blockDefs, ref, attr, &segs);
       for (const CadBlockWorldSeg& s : segs)
-        strokes.emplace_back(ray3d::Vec3{s.x0, s.y0, s.z0}, ray3d::Vec3{s.x1, s.y1, s.z1});
+        if (layerVisible(s.attr.layer))
+          strokes.emplace_back(ray3d::Vec3{s.x0, s.y0, s.z0}, ray3d::Vec3{s.x1, s.y1, s.z1});
       std::vector<CadBlockWorldSolid> solids;
       CadBlockCollectWorldSolids(st.drawing.blockDefs, ref, attr, &solids);
       for (const CadBlockWorldSolid& s : solids)
-        if (s.solid)
+        if (s.solid && layerVisible(s.attr.layer))
           appendSolidEdges(*s.solid);
+      // If the block has line/solid sub-entities, judge strictly by its visible strokes (even if all are hidden).
+      return !segs.empty() || !solids.empty();
     } else if (kind == EntityKind::FilledRegion) {
       const CadFilledRegion& fr = st.drawing.cadFilledRegions[i];
       for (size_t k = 0; k < fr.loopStart.size(); ++k) {
