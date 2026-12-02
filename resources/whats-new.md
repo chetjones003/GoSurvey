@@ -1,6 +1,6 @@
-# GoSurvey 0.8.44
+# GoSurvey 0.8.45
 
-## New in 0.8.44
+## New in 0.8.45
 
 - Edit TEXT and MTEXT in place, with a formatting toolbar and ruler for MTEXT.
 - Type a rectangle’s exact length and width at the cursor and see the preview update.
@@ -38,4 +38,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.44 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.44) for the full list of changes.
+See the [0.8.45 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.45) for the full list of changes.

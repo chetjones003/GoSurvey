@@ -19,7 +19,7 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
-## 0.8.44
+## 0.8.45
 
 - RECT now lets you enter a rectangle’s length and width at the cursor, with the preview matching the typed dimensions and sides aligned to the UCS for a Z-rotated UCS.
 - BLOCKREDEF now rejects replacement block content that contains direct or indirect circular references.
