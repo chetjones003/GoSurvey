@@ -1,5 +1,7 @@
 #pragma once
 #include <QMainWindow>
+#include <QColor>
+#include <QPointF>
 #include <QPointer>
 #include <functional>
 #include <memory>
@@ -22,6 +24,8 @@ class QStandardItemModel;
 class QResizeEvent;
 class QEvent;
 class QPlainTextEdit;
+class QTextEdit;
+class QGridLayout;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QPushButton;
@@ -73,6 +77,8 @@ public:
   void ShowTableStyles();
   /// Select Color (EditorColorDialog) for a CadColor storage string, defined in EditorLayerManager.cpp.
   static bool PickCadColor(QWidget* parent, const QString& title, std::string* storage, bool byLayerAndBlock);
+  /// The colour a CadColor storage string names; false for ByLayer and ByBlock, which name none of their own.
+  static bool CadColorOf(const std::string& storage, QColor* color);
 protected:
   void closeEvent(QCloseEvent* event) override;
   void changeEvent(QEvent* event) override;
@@ -116,7 +122,24 @@ private:
   /// The user manual, open at `topicCommand`'s page, else the page for the hovered control's
   /// `uiTooltip`, else (both empty) the running or last command's.
   void ShowContextualHelp(const QString& topicCommand = {}, const QString& uiTooltip = {});
-  void ShowTextEditor();
+  /// The in-place text editor and its Text Editor ribbon tab (EditorTextEditor.cpp, issue #1624).
+  struct InPlaceFrame {
+    QPointF topLeft;
+    double fontPx = 0, widthPx = 0, heightWorld = 0;
+    float unitsPerInch = 1.f;
+    std::string family, styleName;
+    int attach = 1;
+    bool annotative = false, paper = false;
+    QColor ink;
+  };
+  bool InPlaceTextFrame(InPlaceFrame* out) const;
+  void OpenInPlaceTextEditor();
+  void PlaceInPlaceTextEditor();
+  void CloseInPlaceTextEditor(bool commit);
+  bool InPlaceTextEditorEvent(QObject* watched, QEvent* event);
+  void FillTextEditorPanel(const QString& panelName, QWidget* panel, QGridLayout* grid);
+  void SyncTextEditorRibbon();
+  void ShowTextFindReplace();
   void PropertiesInputEvent(QObject* watched, QEvent* event);
   void BuildPropertiesPanel();
   void RefreshProperties();
@@ -310,6 +333,15 @@ private:
   bool m_PropertiesDockExpandedCompact = false;
   bool m_ToolspaceDockExpandedCompact = false;
   bool m_TextDialogOpen = false;
+  QPointer<QTextEdit> m_InPlaceText;
+  /// Object settings chosen on the Text Editor tab, applied when the edit is kept.
+  struct TextEditChoices {
+    std::string styleName;
+    double heightWorld = 0;
+    float unitsPerInch = 1.f;
+    int attach = 0;
+    bool annotativeSet = false, annotative = false;
+  } m_TextEdit;
   bool m_StartupInitialized = false;
   bool m_WhatsNewAutoOpened = false;
   bool m_InitialUpdateOfferDue = false;   ///< #1202: the one-second wait after the window appeared has elapsed

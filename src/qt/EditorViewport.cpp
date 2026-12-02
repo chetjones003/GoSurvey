@@ -1470,6 +1470,8 @@ void EditorViewport::paintGL() {
     for (std::size_t ti = 0; ti < layout.paperTexts.size() + sheetBlockTexts.size(); ++ti) {
       const CadBlockShownText* blockText = ti < layout.paperTexts.size() ? nullptr : &sheetBlockTexts[ti - layout.paperTexts.size()];
       if (blockText && (!sheetLayerShown(blockText->attr.layer) || sheetLayerFrozen(blockText->insertLayer))) continue;
+      if (!blockText && m_State.mtextRichEditorOpen && m_State.mtextRichEditorPaper &&
+          m_State.mtextRichEditorAnnIndex == static_cast<int>(ti)) continue;  // shown by the in-place editor
       CadAnnotation annotation = blockText ? blockText->text : layout.paperTexts[ti];
       if (blockText) {  // its text style's font, as in the model view
         if (const auto* style = TextStyles::Find(m_State.drawing.textStyles, annotation.styleName)) annotation.fontFamily = style->fontFamily;

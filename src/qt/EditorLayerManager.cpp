@@ -1183,6 +1183,14 @@ bool EditorWindow::PickCadColor(QWidget* parent, const QString& title, std::stri
   return PickColorStorage(parent, title, storage, byLayerAndBlock, codec);
 }
 
+bool EditorWindow::CadColorOf(const std::string& storage, QColor* color) {
+  if (CadColorIsByLayer(storage) || CadColorIsByBlock(storage)) return false;
+  float rgb[3] = {1.f, 1.f, 1.f};
+  CadColorResolveRgb(storage, 1.f, 1.f, 1.f, rgb);
+  *color = QColor::fromRgbF(rgb[0], rgb[1], rgb[2]);
+  return true;
+}
+
 bool SyncQtLinetypes(const AppCommandState& state, const std::filesystem::path& library) {
   static bool loaded = false;
   if (!loaded) {

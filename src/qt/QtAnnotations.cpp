@@ -963,6 +963,11 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       // A block's text keeps the height its insert's scale gives it.
       if (style->heightInches == 0 || blockText) annotation.plottedHeightInches = height;
     }
+    // The text being edited in place is shown by its editor (issue #1624).
+    if (!blockText && state.mtextRichEditorOpen && !state.mtextRichEditorPaper && !state.mtextRichEditorPlacement &&
+        state.mtextRichEditorMarkerIndex < 0 && state.mtextRichEditorMultileaderIndex < 0 &&
+        state.mtextRichEditorAnnIndex == static_cast<int>(i))
+      continue;
     const auto* attrs = blockText ? &blockText->attr
         : i < state.drawing.cadAnnotationAttrs.size() ? &state.drawing.cadAnnotationAttrs[i] : nullptr;
     if (attrs && CadEntityIdHidden(&state.hiddenEntityIds, attrs->id)) continue;

@@ -1003,7 +1003,7 @@ StepDescriptor MtextSession::currentStep(const AppCommandState&) const {
   switch (phase) {
   case MtextPhase::WaitCorner1: prompt = "MTEXT: First corner | ESC cancel"; break;
   case MtextPhase::WaitCorner2: prompt = "MTEXT: Opposite corner | ESC cancel"; break;
-  case MtextPhase::WaitString:  prompt = "MTEXT: Edit in drawing box — Ctrl+Enter reformats | Save to place | Esc cancel"; break;
+  case MtextPhase::WaitString:  prompt = "MTEXT: Type in the box — Ctrl+Enter or click outside to place | Esc cancel"; break;
   }
   return StepDescriptor::Custom(prompt, StepClickRoute::SnappedPointPick, BlankEnterPolicy::Custom,
                                 false, false, dyn);
@@ -1012,7 +1012,7 @@ StepDescriptor MtextSession::currentStep(const AppCommandState&) const {
 StepSubmitResult MtextSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                       std::vector<std::string>& log) {
   if (phase == MtextPhase::WaitString) {
-    log.push_back("MTEXT — type in the on-screen editor over the box (Ctrl+Enter reformats; Save to place).");
+    log.push_back("MTEXT — type in the box over the drawing; Ctrl+Enter or a click outside places it.");
     return StepSubmitResult::Handled;
   }
   float px = 0.f, py = 0.f;
@@ -1070,7 +1070,7 @@ StepDescriptor MleaderSession::currentStep(const AppCommandState&) const {
   switch (phase) {
   case MleaderPhase::WaitArrowTip: prompt = "MLEADER: Arrowhead location | ESC cancel"; break;
   case MleaderPhase::WaitLanding:  prompt = "MLEADER: Landing location (text side) | ESC cancel"; break;
-  case MleaderPhase::WaitLabel:    prompt = "MLEADER: Edit label — Save to place | Esc cancel"; break;
+  case MleaderPhase::WaitLabel:    prompt = "MLEADER: Type the label — Ctrl+Enter or click outside to place | Esc cancel"; break;
   }
   return StepDescriptor::Custom(prompt,
                                 phase == MleaderPhase::WaitLabel ? StepClickRoute::Ignore
