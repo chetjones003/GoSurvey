@@ -6,6 +6,7 @@
 #include "EditorWindow.hpp"
 #include "QtAccent.hpp"
 #include "QtText.hpp"
+#include "TextEditOps.hpp"
 
 
 #include <QAction>
@@ -40,8 +41,7 @@
 
 namespace {
 
-constexpr double kMinEditorFontPx = 13.0;
-void ChangeFormat(QTextEdit* edit, const std::function<void(QTextCharFormat&)>& change);  // smaller text is enlarged while it is edited, as AutoCAD does
+constexpr double kMinEditorFontPx = 13.0;  // smaller text is enlarged while it is edited, as AutoCAD does
 
 /// The editor box. Keys that end the edit go to the window; the wheel still zooms the drawing behind it.
 class InPlaceText final : public QTextEdit {
@@ -81,68 +81,6 @@ protected:
                           event->modifiers(), event->phase(), event->inverted());
     QApplication::sendEvent(view, &forwarded);
   }
-};
-
-/// Every fragment of the selection gets \p change; with no selection, the format typing continues in.
-void ChangeFormat(QTextEdit* edit, const std::function<void(QTextCharFormat&)>& change) {
-  QTextCursor cursor = edit->textCursor();
-  if (!cursor.hasSelection()) {
-    QTextCharFormat format = edit->currentCharFormat();
-    change(format);
-    edit->setCurrentCharFormat(format);
-    return;
-  }
-  const int begin = cursor.selectionStart(), end = cursor.selectionEnd();
-  cursor.beginEditBlock();
-  for (QTextBlock block = edit->document()->findBlock(begin); block.isValid() && block.position() <= end;
-       block = block.next())
-    for (auto it = block.begin(); !it.atEnd(); ++it) {
-      const QTextFragment fragment = it.fragment();
-      const int a = std::max(begin, fragment.position()), b = std::min(end, fragment.position() + fragment.length());
-      if (a >= b) continue;
-      QTextCursor part(edit->document());
-      part.setPosition(a);
-      part.setPosition(b, QTextCursor::KeepAnchor);
-      QTextCharFormat format = fragment.charFormat();
-      change(format);
-      part.setCharFormat(format);
-    }
-  cursor.endEditBlock();
-}
-
-/// Replaces the selected text, or the word at the caret, with \p convert of it, keeping each run's format.
-void ChangeText(QTextEdit* edit, const std::function<QString(const QString&)>& convert) {
-  QTextCursor cursor = edit->textCursor();
-  if (!cursor.hasSelection()) cursor.select(QTextCursor::WordUnderCursor);
-  const int begin = cursor.selectionStart(), end = cursor.selectionEnd();
-  cursor.beginEditBlock();
-  for (QTextBlock block = edit->document()->findBlock(begin); block.isValid() && block.position() <= end;
-       block = block.next())
-    for (auto it = block.begin(); !it.atEnd(); ++it) {
-      const QTextFragment fragment = it.fragment();
-      const int a = std::max(begin, fragment.position()), b = std::min(end, fragment.position() + fragment.length());
-      if (a >= b) continue;
-      QTextCursor part(edit->document());
-      part.setPosition(a);
-      part.setPosition(b, QTextCursor::KeepAnchor);
-      part.insertText(convert(part.selectedText()), fragment.charFormat());
-    }
-  cursor.endEditBlock();
-}
-
-struct Symbol {
-  const char* name;
-  const char* text;
-};
-// AutoCAD's Symbol menu, in its order.
-constexpr Symbol kSymbols[] = {
-    {"Degree", "\xC2\xB0"},           {"Plus/Minus", "\xC2\xB1"},        {"Diameter", "\xC3\x98"},
-    {"Almost Equal", "\xE2\x89\x88"}, {"Angle", "\xE2\x88\xA0"},         {"Boundary Line", "\xEE\x84\x80"},
-    {"Center Line", "\xE2\x84\x84"},  {"Delta", "\xCE\x94"},             {"Electrical Phase", "\xCF\x86"},
-    {"Flow Line", "\xEE\x84\x81"},    {"Identity", "\xE2\x89\xA1"},      {"Initial Length", "\xEE\x88\x80"},
-    {"Monument Line", "\xEE\x84\x82"}, {"Not Equal", "\xE2\x89\xA0"},    {"Ohm", "\xE2\x84\xA6"},
-    {"Omega", "\xCE\xA9"},            {"Property Line", "\xE2\x85\x8A"}, {"Subscript 2", "\xE2\x82\x82"},
-    {"Squared", "\xC2\xB2"},          {"Cubed", "\xC2\xB3"},             {"Non-breaking Space", "\xC2\xA0"},
 };
 
 }  // namespace
@@ -202,7 +140,9 @@ bool EditorWindow::InPlaceTextFrame(InPlaceFrame* out) const {
   if (!std::isfinite(pxPerWorld) || pxPerWorld <= 0) return false;
   out->topLeft = origin;
   out->fontPx = textWorld * pxPerWorld;
-  out->widthPx = mtext ? std::max(1.0, (a.boxMaxX - a.boxMinX) * pxPerWorld) : 0.0;
+  const double widthWorld = m_TextEdit.widthWorld > 0 ? m_TextEdit.widthWorld : a.boxMaxX - a.boxMinX;
+  out->widthPx = mtext ? std::max(1.0, widthWorld * pxPerWorld) : 0.0;
+  out->pxPerWorld = pxPerWorld;
   out->family = a.fontFamily;
   out->unitsPerInch = unitsPerInch;
   out->heightWorld = textWorld;
@@ -232,6 +172,7 @@ void EditorWindow::OpenInPlaceTextEditor() {
   m_TextEdit.unitsPerInch = frame.unitsPerInch;
   auto* edit = new InPlaceText(m_Viewport);
   edit->setObjectName("mtextInPlaceEditor");
+  edit->setCursor(Qt::IBeamCursor);
   edit->plain = m_State.mtextRichEditorPlain;
   edit->setAcceptRichText(false);
   edit->setFrameShape(QFrame::NoFrame);
@@ -270,9 +211,12 @@ void EditorWindow::OpenInPlaceTextEditor() {
   connect(edit, &QTextEdit::currentCharFormatChanged, this, [this] { SyncTextEditorRibbon(); });
   connect(edit, &QTextEdit::cursorPositionChanged, this, [this] { SyncTextEditorRibbon(); });
   m_InPlaceText = edit;
+  if (!edit->plain) BuildTextFormattingToolbar();
   m_Viewport->installEventFilter(this);
   PlaceInPlaceTextEditor();
   edit->show();
+  if (m_TextRuler && m_TextRuler->isVisible()) m_TextRuler->raise();
+  if (m_TextToolbar && m_TextToolbar->isVisible()) m_TextToolbar->raise();
   edit->setFocus();
   edit->moveCursor(QTextCursor::End);
   RefreshRibbon();
@@ -289,7 +233,10 @@ void EditorWindow::PlaceInPlaceTextEditor() {
   const double fontPx = frame.fontPx * grow;
   QTextDocument* document = m_InPlaceText->document();
   const QFont font = QtCapHeightFont(frame.family, static_cast<float>(fontPx));
-  if (document->defaultFont() != font) document->setDefaultFont(font);
+  if (document->defaultFont() != font) {
+    document->setDefaultFont(font);
+    QtRescaleRuns(*document);  // sized runs follow
+  }
   QTextOption option = document->defaultTextOption();
   const int column = (frame.attach - 1) % 3;
   const Qt::Alignment align = column == 1 ? Qt::AlignHCenter : column == 2 ? Qt::AlignRight : Qt::AlignLeft;
@@ -313,6 +260,7 @@ void EditorWindow::PlaceInPlaceTextEditor() {
   const int height = std::max(lineHeight + margin, static_cast<int>(std::ceil(document->size().height())) + 2);
   const QRect rect(QPoint(qRound(frame.topLeft.x()) - margin / 2, qRound(frame.topLeft.y()) - margin / 2), QSize(width, height));
   if (m_InPlaceText->geometry() != rect) m_InPlaceText->setGeometry(rect);
+  PlaceTextFormattingToolbar(rect, fontPx);
 }
 
 void EditorWindow::CloseInPlaceTextEditor(bool commit) {
@@ -320,6 +268,8 @@ void EditorWindow::CloseInPlaceTextEditor(bool commit) {
   QPointer<QTextEdit> edit = m_InPlaceText;
   m_InPlaceText = nullptr;
   m_Viewport->removeEventFilter(this);
+  if (m_TextToolbar) m_TextToolbar->deleteLater();
+  if (m_TextRuler) m_TextRuler->deleteLater();
   const bool plain = m_State.mtextRichEditorPlain;
   if (commit) {
     if (edit->document()->isModified())
@@ -328,7 +278,7 @@ void EditorWindow::CloseInPlaceTextEditor(bool commit) {
     const std::size_t before = m_State.drawing.cadAnnotations.size();
     CadAnnotation* existing = placing ? nullptr : MtextRichEditorTargetAnnotation(m_State);
     const bool objectChanged = m_TextEdit.heightWorld > 0 || m_TextEdit.attach > 0 || !m_TextEdit.styleName.empty() ||
-        m_TextEdit.annotativeSet;
+        m_TextEdit.annotativeSet || m_TextEdit.widthWorld > 0;
     if (existing && objectChanged && !edit->document()->isModified()) m_State.mtextRichEditorBuf = existing->text;
     CommitMtextRichEditor(m_State, m_Log);
     // The object's own settings from the ribbon go on with the edit, in the same undo step.
@@ -349,6 +299,11 @@ void EditorWindow::CloseInPlaceTextEditor(bool commit) {
         annotation->ovHeight = true;
       }
       if (m_TextEdit.attach > 0 && annotation->kind == CadAnnotation::Kind::Mtext) annotation->mtextAttach = m_TextEdit.attach;
+      if (m_TextEdit.widthWorld > 0 && annotation->kind == CadAnnotation::Kind::Mtext) {  // the ruler's width
+        const float shown = m_State.mtextRichEditorPaper ? 1.f : CadMtextModelDisplayFactor(m_State, *annotation);
+        annotation->boxMaxX = annotation->boxMinX + static_cast<float>(m_TextEdit.widthWorld / std::max(shown, 1e-6f));
+        CadMtextSyncInsertion(*annotation);
+      }
       if (annotation->kind == CadAnnotation::Kind::Mtext && !m_State.mtextRichEditorPaper) CadMtextFitHeight(m_State, *annotation);
       BumpCadGpuCache(m_State);
     }
@@ -370,244 +325,16 @@ bool EditorWindow::InPlaceTextEditorEvent(QObject* watched, QEvent* event) {
   }
   if (event->type() == QEvent::MouseButtonPress) {
     const auto* mouse = static_cast<QMouseEvent*>(event);
-    if (mouse->button() == Qt::LeftButton && !m_InPlaceText->geometry().contains(mouse->position().toPoint())) {
+    const QPoint pt = mouse->position().toPoint();
+    const bool onOverlay = m_InPlaceText->geometry().contains(pt) ||
+        (m_TextToolbar && m_TextToolbar->isVisible() && m_TextToolbar->geometry().contains(pt)) ||
+        (m_TextRuler && m_TextRuler->isVisible() && m_TextRuler->geometry().contains(pt));
+    if (mouse->button() == Qt::LeftButton && !onOverlay) {
       CloseInPlaceTextEditor(true);  // a click elsewhere in the drawing keeps the edit, as in AutoCAD
       return true;
     }
   }
   return false;
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The Text Editor ribbon tab
-
-void EditorWindow::FillTextEditorPanel(const QString& panelName, QWidget* panel, QGridLayout* grid) {
-  const auto tool = [&](const char* objectName, const QString& text, const QString& tip, int row, int col,
-                        bool checkable = false) {
-    auto* button = new QToolButton(panel);
-    button->setObjectName(objectName);
-    button->setText(text);
-    button->setToolTip(tip);
-    button->setAutoRaise(true);
-    button->setCheckable(checkable);
-    button->setFocusPolicy(Qt::NoFocus);
-    button->setFixedHeight(18);
-    grid->addWidget(button, row, col);
-    return button;
-  };
-  const auto edit = [this] { return m_InPlaceText.data(); };
-  const auto keepFocus = [this] { if (m_InPlaceText) m_InPlaceText->setFocus(); };
-  panel->setStyleSheet("QComboBox, QAbstractSpinBox { padding:1px 6px; min-height:0px; }"
-                       "QToolButton { padding:0 5px; }");
-  if (panelName == "Style") {
-    auto* style = new QComboBox(panel);
-    style->setObjectName("textEdStyle");
-    style->setToolTip("Text style");
-    style->setFixedSize(150, 18);
-    style->setFocusPolicy(Qt::NoFocus);
-    grid->addWidget(style, 0, 0);
-    connect(style, &QComboBox::activated, this, [this, style, keepFocus](int) {
-      m_TextEdit.styleName = style->currentText().toStdString();
-      if (const auto* found = TextStyles::Find(m_State.drawing.textStyles, m_TextEdit.styleName); found && m_InPlaceText) {
-        QTextCharFormat format;
-        format.setFontFamilies({QtFontFamilyForCadFont(found->fontFamily)});
-        QTextCursor all(m_InPlaceText->document());
-        all.select(QTextCursor::Document);
-        all.mergeCharFormat(format);
-      }
-      PlaceInPlaceTextEditor();
-      keepFocus();
-    });
-    auto* annotative = new QCheckBox("Annotative", panel);
-    annotative->setObjectName("textEdAnnotative");
-    annotative->setFocusPolicy(Qt::NoFocus);
-    grid->addWidget(annotative, 1, 0);
-    connect(annotative, &QCheckBox::toggled, this, [this, keepFocus](bool on) {
-      m_TextEdit.annotativeSet = true;
-      m_TextEdit.annotative = on;
-      keepFocus();
-    });
-    auto* height = new QComboBox(panel);
-    height->setObjectName("textEdHeight");
-    height->setEditable(true);
-    height->setToolTip("Text height, in drawing units");
-    height->setFixedSize(150, 18);
-    grid->addWidget(height, 2, 0);
-    connect(height->lineEdit(), &QLineEdit::editingFinished, this, [this, height, keepFocus] {
-      bool ok = false;
-      const double value = height->currentText().toDouble(&ok);
-      if (!ok || !(value > 0) || !std::isfinite(value)) return;
-      m_TextEdit.heightWorld = value;
-      PlaceInPlaceTextEditor();
-      keepFocus();
-    });
-    connect(height, &QComboBox::activated, height->lineEdit(), &QLineEdit::editingFinished);
-    return;
-  }
-  if (panelName == "Formatting") {
-    const auto toggle = [&](const char* name, const QString& text, const QString& tip, int row, int col,
-                            std::function<void(QTextCharFormat&, bool)> apply) {
-      auto* button = tool(name, text, tip, row, col, true);
-      connect(button, &QToolButton::clicked, this, [edit, apply, keepFocus](bool on) {
-        if (QTextEdit* e = edit()) ChangeFormat(e, [&](QTextCharFormat& f) { apply(f, on); });
-        keepFocus();
-      });
-      QFont font = button->font();
-      if (text == "B") font.setBold(true);
-      if (text == "I") font.setItalic(true);
-      if (text == "U") font.setUnderline(true);
-      button->setFont(font);
-      return button;
-    };
-    toggle("textEdBold", "B", "Bold (Ctrl+B)", 0, 0, [](QTextCharFormat& f, bool on) { f.setFontWeight(on ? QFont::Bold : QFont::Normal); });
-    toggle("textEdItalic", "I", "Italic (Ctrl+I)", 0, 1, [](QTextCharFormat& f, bool on) { f.setFontItalic(on); });
-    toggle("textEdUnderline", "U", "Underline (Ctrl+U)", 0, 2, [](QTextCharFormat& f, bool on) { f.setFontUnderline(on); });
-    toggle("textEdCaps", "ABC", "All caps: shown in capitals, typed casing kept", 0, 3,
-           [](QTextCharFormat& f, bool on) { f.setFontCapitalization(on ? QFont::AllUppercase : QFont::MixedCase); });
-    auto* family = new QFontComboBox(panel);
-    family->setObjectName("textEdFont");
-    family->setToolTip("Font for the selected text");
-    family->setFixedSize(170, 18);
-    family->setFocusPolicy(Qt::NoFocus);
-    grid->addWidget(family, 1, 0, 1, 4);
-    connect(family, &QFontComboBox::activated, this, [edit, family, keepFocus](int) {
-      if (QTextEdit* e = edit()) ChangeFormat(e, [&](QTextCharFormat& f) { f.setFontFamilies({family->currentFont().family()}); });
-      keepFocus();
-    });
-    auto* color = tool("textEdColor", "Color", "Color of the selected text", 2, 0);
-    grid->addWidget(color, 2, 0, 1, 2);
-    connect(color, &QToolButton::clicked, this, [this, edit, keepFocus] {
-      QTextEdit* e = edit();
-      if (!e) return;
-      const QBrush brush = e->currentCharFormat().foreground();
-      std::string storage = brush.style() == Qt::NoBrush ? std::string("ByLayer")
-                                                         : "#" + brush.color().name().mid(1).toUpper().toStdString();
-      if (!PickCadColor(this, "Text color", &storage, true)) { keepFocus(); return; }
-      QColor chosen;
-      const bool inherit = !CadColorOf(storage, &chosen);
-      ChangeFormat(e, [&](QTextCharFormat& f) {
-        if (inherit) f.clearForeground();
-        else f.setForeground(chosen);
-      });
-      keepFocus();
-    });
-    auto* textCase = tool("textEdCase", "Aa", "Change case of the selection", 2, 2);
-    grid->addWidget(textCase, 2, 2, 1, 2);
-    auto* caseMenu = new QMenu(textCase);
-    connect(caseMenu->addAction("UPPERCASE"), &QAction::triggered, this, [edit, keepFocus] {
-      if (QTextEdit* e = edit()) ChangeText(e, [](const QString& s) { return s.toUpper(); });
-      keepFocus();
-    });
-    connect(caseMenu->addAction("lowercase"), &QAction::triggered, this, [edit, keepFocus] {
-      if (QTextEdit* e = edit()) ChangeText(e, [](const QString& s) { return s.toLower(); });
-      keepFocus();
-    });
-    textCase->setMenu(caseMenu);
-    textCase->setPopupMode(QToolButton::InstantPopup);
-    return;
-  }
-  if (panelName == "Paragraph") {
-    auto* justify = tool("textEdJustify", "Justification", "Where the text hangs from its insertion point", 0, 0);
-    auto* menu = new QMenu(justify);
-    const char* names[] = {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right",
-                           "Bottom Left", "Bottom Center", "Bottom Right"};
-    for (int i = 0; i < 9; ++i) {
-      auto* action = menu->addAction(names[i]);
-      action->setCheckable(true);
-      action->setData(i + 1);
-      connect(action, &QAction::triggered, this, [this, i, keepFocus] {
-        m_TextEdit.attach = i + 1;
-        PlaceInPlaceTextEditor();
-        SyncTextEditorRibbon();
-        keepFocus();
-      });
-    }
-    justify->setMenu(menu);
-    justify->setPopupMode(QToolButton::InstantPopup);
-    return;
-  }
-  if (panelName == "Insert") {
-    auto* symbol = tool("textEdSymbol", "Symbol", "Insert a symbol at the caret", 0, 0);
-    auto* menu = new QMenu(symbol);
-    for (const Symbol& s : kSymbols) {
-      const QString text = QString::fromUtf8(s.text);
-      connect(menu->addAction(QString("%1\t%2").arg(s.name, text)), &QAction::triggered, this, [edit, text, keepFocus] {
-        if (QTextEdit* e = edit()) e->textCursor().insertText(text);
-        keepFocus();
-      });
-    }
-    symbol->setMenu(menu);
-    symbol->setPopupMode(QToolButton::InstantPopup);
-    return;
-  }
-  if (panelName == "Tools") {
-    auto* find = tool("textEdFind", "Find and Replace", "Find and replace text in this object (Ctrl+R)", 0, 0);
-    connect(find, &QToolButton::clicked, this, [this] { ShowTextFindReplace(); });
-    return;
-  }
-  if (panelName == "Options") {
-    auto* undo = tool("textEdUndo", "Undo", "Undo (Ctrl+Z)", 0, 0);
-    auto* redo = tool("textEdRedo", "Redo", "Redo (Ctrl+Y)", 1, 0);
-    connect(undo, &QToolButton::clicked, this, [edit, keepFocus] { if (QTextEdit* e = edit()) e->undo(); keepFocus(); });
-    connect(redo, &QToolButton::clicked, this, [edit, keepFocus] { if (QTextEdit* e = edit()) e->redo(); keepFocus(); });
-    return;
-  }
-  if (panelName == "Close") {
-    auto* close = new QToolButton(panel);
-    close->setObjectName("textEdClose");
-    close->setText("Close\nText Editor");
-    close->setToolTip("Keep the edit and close the editor (Ctrl+Enter)");
-    close->setAutoRaise(true);
-    close->setFocusPolicy(Qt::NoFocus);
-    close->setFixedHeight(56);
-    grid->addWidget(close, 0, 0, 3, 1);
-    connect(close, &QToolButton::clicked, this, [this] { CloseInPlaceTextEditor(true); });
-  }
-}
-
-void EditorWindow::SyncTextEditorRibbon() {
-  QTextEdit* edit = m_InPlaceText.data();
-  if (!edit) return;
-  const QTextCharFormat format = edit->currentCharFormat();
-  const auto check = [this](const char* name, bool on) {
-    if (auto* button = findChild<QToolButton*>(name)) {
-      const QSignalBlocker block(button);
-      button->setChecked(on);
-    }
-  };
-  check("textEdBold", format.fontWeight() >= QFont::Bold);
-  check("textEdItalic", format.fontItalic());
-  check("textEdUnderline", format.fontUnderline());
-  check("textEdCaps", format.fontCapitalization() == QFont::AllUppercase);
-  InPlaceFrame frame;
-  const bool haveFrame = InPlaceTextFrame(&frame);
-  if (auto* family = findChild<QFontComboBox*>("textEdFont")) {
-    const QSignalBlocker block(family);
-    const QStringList families = format.fontFamilies().toStringList();
-    family->setCurrentFont(QFont(!families.isEmpty() ? families.front()
-                                                     : haveFrame ? QtFontFamilyForCadFont(frame.family) : QString()));
-  }
-  if (auto* style = findChild<QComboBox*>("textEdStyle"); style && haveFrame) {
-    const QSignalBlocker block(style);
-    style->clear();
-    for (const TextStyle& s : m_State.drawing.textStyles) style->addItem(QString::fromStdString(s.name));
-    style->setCurrentText(QString::fromStdString(m_TextEdit.styleName.empty() ? frame.styleName : m_TextEdit.styleName));
-  }
-  if (auto* annotative = findChild<QCheckBox*>("textEdAnnotative"); annotative && haveFrame) {
-    const QSignalBlocker block(annotative);
-    annotative->setChecked(m_TextEdit.annotativeSet ? m_TextEdit.annotative : frame.annotative);
-  }
-  if (auto* height = findChild<QComboBox*>("textEdHeight"); height && haveFrame && !height->lineEdit()->hasFocus()) {
-    const QSignalBlocker block(height);
-    if (height->count() == 0)
-      for (double h : {0.08, 0.1, 0.125, 0.15, 0.2, 0.25, 0.3, 0.5, 1.0, 2.0, 2.5, 3.0, 5.0, 10.0})
-        height->addItem(QString::number(h * frame.unitsPerInch / (frame.paper ? 1.0 : 1.0), 'g', 6));
-    height->setEditText(QString::number(frame.heightWorld, 'g', 6));
-  }
-  if (auto* justify = findChild<QToolButton*>("textEdJustify"); justify && justify->menu() && haveFrame)
-    for (QAction* action : justify->menu()->actions()) action->setChecked(action->data().toInt() == frame.attach);
-  if (auto* undo = findChild<QToolButton*>("textEdUndo")) undo->setEnabled(edit->document()->isUndoAvailable());
-  if (auto* redo = findChild<QToolButton*>("textEdRedo")) redo->setEnabled(edit->document()->isRedoAvailable());
 }
 
 void EditorWindow::ShowTextFindReplace() {

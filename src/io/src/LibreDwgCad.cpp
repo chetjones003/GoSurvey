@@ -3350,7 +3350,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     }
     std::string text = FromT(dwg, e->text);
     if (topLevelModelText || keepsTiltedText)
-      text = AcadMtextToRichWire(text);
+      text = AcadMtextToRichWire(text, e->text_height);
     LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
     if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
@@ -8569,7 +8569,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       const CadFieldContext fctx = CadFieldContextFromState(st);
       const std::string fieldText = CadFieldTextForDwgExport(
           st, an.text, fctx, fldCtx.enabled);
-      std::string wire = AcadMtextWireFromPlain(MtextRichFlattenToPlain(SanitizeDwgTextSymbols(fieldText)));
+      std::string wire = AcadMtextWireFromRich(SanitizeDwgTextSymbols(fieldText), an.fontFamily, h);
       Dwg_Entity_MTEXT* e = dwg_add_MTEXT(hdr, &p, bw, wire.c_str());
       if (e != nullptr) {
         e->text_height = h;
@@ -8606,7 +8606,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         if (fldCtx.enabled && e->parent != nullptr && CadTextContainsFieldCodes(an.text)) {
           const std::string nativeWire = DwgExportPrepareAnnotationFieldText(
               &fldCtx, dwg, st, an.text, fctx, e->parent, blockOwnerHandle);
-          std::string nativeFlat = AcadMtextWireFromPlain(MtextRichFlattenToPlain(SanitizeDwgTextSymbols(nativeWire)));
+          std::string nativeFlat = AcadMtextWireFromRich(SanitizeDwgTextSymbols(nativeWire), an.fontFamily, h);
           if (!nativeFlat.empty())
             e->text = dwg_add_u8_input(dwg, nativeFlat.c_str());
         }

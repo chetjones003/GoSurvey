@@ -50,64 +50,39 @@ Multiline text inside a frame, edited **on the drawing** in a WYSIWYG editor.
 ```
 MTEXT: First corner | ESC cancel
 MTEXT: Opposite corner | ESC cancel
-MTEXT: Edit in drawing box — Ctrl+Enter reformats | Save to place | Esc cancel
+MTEXT: Type in the box — Ctrl+Enter or click outside to place | Esc cancel
 ```
 
 1. **Two corners** define the frame.
-2. The rich-text editor opens **in place** on the drawing.
-3. Type. **Enter** breaks a line; **Ctrl+Enter** reformats; **Save** places the text; **Esc**
-   cancels.
+2. The rich-text editor opens **in place** on the drawing, with the contextual **Text Editor**
+   ribbon tab, the draggable **Text Formatting** toolbar (with title bar and close button), and the
+   **Ruler**.
+3. Type. **Enter** breaks a line; **Ctrl+Enter**, **OK** / **Close Text Editor**, or clicking
+   outside the box keeps the edit; **Esc** cancels.
 
-**Double-click an existing MTEXT** to reopen the editor on it.
+**Double-click an existing MTEXT** (or single-line **TEXT**) to reopen the in-place editor on it.
 
-### The Text Formatting toolbar
+### The Text Editor ribbon tab & floating Text Formatting toolbar
 
-Above the editing box:
-
-| Control | What it does |
+| Group / Control | What it does |
 |---|---|
-| **Font** | Font for the selection, or for what you type next |
-| **Height** | Text height |
-| **B / I / U** | Bold, italic, underline |
-| **Colour** | Text colour |
-| **Justification** | Top/Middle/Bottom × Left/Center/Right — nine positions |
+| **Style** | Text style, **Annotative** toggle, and **Height** (selection height or whole-object height) |
+| **Formatting** | **Bold** (`Ctrl+B`), **Italic** (`Ctrl+I`), **Strikethrough**, **Underline** (`Ctrl+U`), **Overline**, **Superscript** / **Subscript**, **Stack** (`1/2`, `1#2`, `1^2`), **All Caps**, **Change Case**, **Font**, **Color** (Select Color / `ByLayer`), **Oblique**, **Tracking**, and **Width** factor |
+| **Paragraph** | **Justification** (9 attachment points), **Bullets and Numbering**, and paragraph alignment (**Default**, **Left**, **Center**, **Right**, **Justify**, **Distribute**) |
+| **Insert / Tools** | **Symbol** menu and **Find and Replace…** (`Ctrl+R`) |
+| **Options / Close** | **More** (Remove Formatting, Combine Paragraphs, Show Text Formatting Toolbar), **Ruler** toggle (with right-end width drag handle), **Undo** / **Redo**, and **Close Text Editor** / **OK** |
 
-> Select characters first to apply a font, colour, or B/I/U to **just them**. With no selection, the
-> setting applies to what you type next.
-
-Two optional rows are toggled from **Options ▸ Editor Settings**: **Show Options Row** and
-**Show Ruler**.
-
-### The Options menu
-
-| Item | Shortcut | Notes |
-|---|---|---|
-| **Import Text…** | — | Inserts the contents of a text file at the caret |
-| **Find and Replace…** | `Ctrl+R` | Within the MTEXT being edited |
-| **Change Case ▸ UPPERCASE / lowercase** | — | Applies to the selection |
-| **All CAPS** | — | Type new ASCII in all capitals |
-| **Autocorrect cAPS Lock** | — | Fixes a word typed with Caps Lock inverted — `hELLO` becomes `Hello` |
-| **Character Set ▸** | — | Choose the character set |
-| **Remove Formatting ▸ From selected text / From the whole MTEXT** | — | Strips styling |
-| **Editor Settings ▸ Show Options Row / Show Ruler** | — | Editor chrome |
-| **Help** | `F1` | — |
-
-### Items present but not functional
-
-These appear on the Options menu and do nothing yet — the editor says so when you use them:
-
-| Item | Message |
-|---|---|
-| **Insert Field…** (`Ctrl+F`) | *Fields are not supported yet* |
-| **Background Mask…** | *Background masking is not supported yet* |
-| **Paragraph…**, **Paragraph Alignment**, **Bullets and Lists**, **Columns**, **Combine Paragraphs** | *Paragraph and column properties are not stored yet* |
+> Select characters first to apply character formatting to **just them**. With no selection, the
+> setting applies to what you type next. Formatting round-trips through DWG and DXF MTEXT codes.
 
 ### Editing keys
 
 | Key | Effect |
 |---|---|
 | `Enter` | New line |
-| `Ctrl+Enter` | Reformat |
+| `Ctrl+Enter` | Keep edit and close editor |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / Italic / Underline |
+| `Ctrl+R` | Find and Replace |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo **inside the text box** |
 | `Ctrl+C` / `Ctrl+X` | Copy / cut **inside the text box** |
 | `Esc` | Cancel the edit |

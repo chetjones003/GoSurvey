@@ -1826,6 +1826,7 @@ void EditorViewport::paintGL() {
   // draw two cursors.
   if (m_Ready && m_PointerInside && m_State.active != AppCommandState::Kind::Pan &&
       m_State.active != AppCommandState::Kind::Orbit &&
+      !childAt(mapFromGlobal(QCursor::pos())) &&
       (paperSpace || !viewcube::Contains(cube, m_Last.x(), m_Last.y())))
     DrawCursor(painter);
   if (frameTimer.isValid()) {
@@ -3083,21 +3084,19 @@ void EditorViewport::SetOrientation(float azimuth, float elevation) {
 }
 
 void EditorViewport::RefreshCommandCursor() {
-  if (QWidget* bar = findChild<QWidget*>(QStringLiteral("floatingCommandBar"))) {
-    if (bar->isVisible()) {
-      const QPoint local = mapFromGlobal(QCursor::pos());
-      if (bar->geometry().contains(local)) {
-        QWidget* under = bar->childAt(bar->mapFromGlobal(QCursor::pos()));
-        for (QWidget* widget = under; widget && widget != bar; widget = widget->parentWidget()) {
-          if (qobject_cast<QLineEdit*>(widget) || qobject_cast<QPlainTextEdit*>(widget)) {
-            setCursor(Qt::IBeamCursor);
-            return;
-          }
-        }
-        setCursor(Qt::ArrowCursor);
+  if (QWidget* under = childAt(mapFromGlobal(QCursor::pos()))) {
+    for (QWidget* widget = under; widget && widget != this; widget = widget->parentWidget()) {
+      if (qobject_cast<QLineEdit*>(widget) || qobject_cast<QPlainTextEdit*>(widget) || widget->inherits("QTextEdit")) {
+        setCursor(Qt::IBeamCursor);
+        return;
+      }
+      if (widget->testAttribute(Qt::WA_SetCursor)) {
+        setCursor(widget->cursor());
         return;
       }
     }
+    setCursor(Qt::ArrowCursor);
+    return;
   }
   const bool overCube = OverViewCube(m_Last);
   if (!overCube && m_PointerInside && m_State.active == AppCommandState::Kind::Orbit) {

@@ -4004,7 +4004,19 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   auto* adjustment = new AdjustmentWindow(m_State, m_Log, this);
   if (!adjustment->RunSmokeChecks(error)) { delete adjustment; return false; }
   delete adjustment;
+  // Verify the in-place MTEXT editor, floating Text Formatting toolbar, ruler and contextual ribbon tab.
+  Submit("MTEXT");
+  Submit("-15,12");
+  Submit("35,0");
+  QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+  if (!m_InPlaceText || !m_TextToolbar || !m_TextRuler) {
+    error = "MTEXT did not open the in-place editor, toolbar and ruler"; return false;
+  }
+  m_InPlaceText->setPlainText("WARNING: Survey Note 1/2\nSecond line of MTEXT");
+  QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+  if (const QString shot = qEnvironmentVariable("GOSURVEY_CAPTURE_MTEXT_PNG"); !shot.isEmpty())
+    grab().save(shot);
+  CloseInPlaceTextEditor(false);
   Refresh();
   return true;
 }
-

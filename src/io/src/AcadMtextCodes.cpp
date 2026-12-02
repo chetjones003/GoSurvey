@@ -1,7 +1,13 @@
 #include "AcadMtextCodes.hpp"
 
+#include "DxfColors.hpp"
+#include "GoSurvey/Document/MtextRichSpans.hpp"
+
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -48,36 +54,95 @@ void AppendUtf8(std::string* out, unsigned long cp) {
 
 }  // namespace
 
-std::string AcadMtextToRichWire(const std::string& in) {
-  struct State { std::string font; bool b = false, i = false, u = false; };
+std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
+  struct State {
+    std::string font;
+    bool b = false, i = false, u = false, o = false, k = false;
+    bool hasColor = false;
+    uint32_t color = 0;
+    double h = 1, w = 1, q = 0, t = 1;
+    bool operator!=(const State& x) const {
+      return font != x.font || b != x.b || i != x.i || u != x.u || o != x.o || k != x.k || hasColor != x.hasColor ||
+             color != x.color || h != x.h || w != x.w || q != x.q || t != x.t;
+    }
+  };
+  const auto number = [](double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%g", v);
+    return std::string(buf);
+  };
   State cur;
   std::vector<State> scope;
   std::string out;
   bool haveOpen = false;
   State open;
+  std::size_t paraStart = 0;
+  bool paraTagged = false;
   auto closeTags = [&]() {
     if (!haveOpen) return;
+    if (open.k) out += "[[/s]]";
+    if (open.o) out += "[[/o]]";
     if (open.u) out += "[[/u]]";
     if (open.i) out += "[[/i]]";
     if (open.b) out += "[[/b]]";
+    if (open.hasColor) out += "[[/color]]";
     if (!open.font.empty()) out += "[[/font]]";
+    if (open.t != 1) out += "[[/t]]";
+    if (open.q != 0) out += "[[/q]]";
+    if (open.w != 1) out += "[[/w]]";
+    if (open.h != 1) out += "[[/h]]";
     haveOpen = false;
   };
   auto openTags = [&]() {
     if (haveOpen) return;
+    if (cur.h != 1) out += "[[h:" + number(cur.h) + "]]";
+    if (cur.w != 1) out += "[[w:" + number(cur.w) + "]]";
+    if (cur.q != 0) out += "[[q:" + number(cur.q) + "]]";
+    if (cur.t != 1) out += "[[t:" + number(cur.t) + "]]";
     if (!cur.font.empty()) out += "[[font:" + cur.font + "]]";
+    if (cur.hasColor) {
+      char buf[20];
+      std::snprintf(buf, sizeof(buf), "[[color:%06X]]", static_cast<unsigned>(cur.color & 0xFFFFFFu));
+      out += buf;
+    }
     if (cur.b) out += "[[b]]";
     if (cur.i) out += "[[i]]";
     if (cur.u) out += "[[u]]";
+    if (cur.o) out += "[[o]]";
+    if (cur.k) out += "[[s]]";
     open = cur;
     haveOpen = true;
   };
   auto sync = [&]() {
-    if (haveOpen && (open.font != cur.font || open.b != cur.b || open.i != cur.i || open.u != cur.u))
-      closeTags();
+    if (haveOpen && open != cur) closeTags();
     openTags();
   };
-  auto emit = [&](char ch) { sync(); out.push_back(ch); };
+  auto emit = [&](char ch) {
+    sync();
+    out.push_back(ch);
+    if (ch == '\n') {
+      closeTags();  // a paragraph's tags start fresh after its line break
+      paraStart = out.size();
+      paraTagged = false;
+    }
+  };
+  // The value of a code ending in ';' starting at \p k, and where it ends.
+  const auto codeValue = [&](std::size_t k, std::size_t* end) {
+    std::string v;
+    while (k < in.size() && in[k] != ';') v.push_back(in[k++]);
+    *end = k < in.size() ? k + 1 : k;
+    return v;
+  };
+  const auto factor = [](const std::string& v, double current, double object, bool* ok) {
+    const bool relative = !v.empty() && (v.back() == 'x' || v.back() == 'X');
+    char* stop = nullptr;
+    const std::string digits = relative ? v.substr(0, v.size() - 1) : v;
+    const double value = std::strtod(digits.c_str(), &stop);
+    *ok = stop != digits.c_str() && value > 0 && value < 1e6;
+    if (!*ok) return current;
+    if (relative) return current * value;
+    return object > 0 ? value / object : current;
+  };
 
   for (std::size_t i = 0; i < in.size();) {
     const char c = in[i];
@@ -92,6 +157,7 @@ std::string AcadMtextToRichWire(const std::string& in) {
     }
     if (c == '\\' && i + 1 < in.size()) {
       const char n = in[i + 1];
+      std::size_t end = 0;
       switch (n) {
         case 'P': case 'n': emit('\n'); i += 2; continue;
         case '~': emit(' ');  i += 2; continue;
@@ -100,6 +166,10 @@ std::string AcadMtextToRichWire(const std::string& in) {
         case '}': emit('}'); i += 2; continue;
         case 'L': cur.u = true;  i += 2; continue;
         case 'l': cur.u = false; i += 2; continue;
+        case 'O': cur.o = true;  i += 2; continue;
+        case 'o': cur.o = false; i += 2; continue;
+        case 'K': cur.k = true;  i += 2; continue;
+        case 'k': cur.k = false; i += 2; continue;
         case 'f': case 'F': {
           // \f FontName | b0/1 | i0/1 | c.. | p.. ;  — set current font + bold/italic.
           std::size_t k = i + 2;
@@ -117,25 +187,70 @@ std::string AcadMtextToRichWire(const std::string& in) {
           i = (k < in.size()) ? k + 1 : k;  // skip ';'
           continue;
         }
+        case 'H': case 'W': case 'Q': case 'T': {
+          const std::string v = codeValue(i + 2, &end);
+          bool ok = false;
+          if (n == 'H') cur.h = factor(v, cur.h, objectHeight, &ok);
+          if (n == 'W') cur.w = factor(v, cur.w, 1.0, &ok);
+          if (n == 'T') cur.t = factor(v, cur.t, 1.0, &ok);
+          if (n == 'Q') {
+            const double deg = std::strtod(v.c_str(), nullptr);
+            if (deg > -85 && deg < 85) cur.q = deg;
+          }
+          i = end;
+          continue;
+        }
+        case 'C': {  // an index colour
+          const int aci = std::atoi(codeValue(i + 2, &end).c_str());
+          cur.hasColor = aci >= 1 && aci <= 255;
+          if (cur.hasColor) cur.color = DxfRgbPackedFromAci(aci);
+          i = end;
+          continue;
+        }
+        case 'c': {  // a true colour, as one number
+          const long rgb = std::atol(codeValue(i + 2, &end).c_str());
+          cur.hasColor = rgb >= 0;
+          cur.color = static_cast<uint32_t>(rgb) & 0xFFFFFFu;
+          i = end;
+          continue;
+        }
+        case 'p': {  // paragraph: its alignment (qX) is kept; tabs and indents are not
+          const std::string v = codeValue(i + 2, &end);
+          const std::size_t q = v.find('q');
+          if (q != std::string::npos && q + 1 < v.size() && !paraTagged) {
+            const char a = v[q + 1];
+            if (a == 'l' || a == 'c' || a == 'r' || a == 'j' || a == 'd') {
+              out.insert(paraStart, std::string("[[pa:") + a + "]]");
+              paraTagged = true;
+            }
+          }
+          i = end;
+          continue;
+        }
         case 'S': {
-          // \S top^bottom;  \S top/bottom;  \S top#bottom;  — a stacked fraction, read as top/bottom.
+          // \S top^bottom;  \S top/bottom;  \S top#bottom;  — a stack. "top^" is a superscript, "^bottom" a subscript.
           std::size_t k = i + 2;
+          std::string top, bottom;
+          char bar = 0;
           while (k < in.size() && in[k] != ';') {
-            const char s = in[k] == '^' || in[k] == '#' ? '/' : in[k];
-            if (s == '\\' && k + 1 < in.size() && in[k + 1] != ';') { emit(in[k + 1]); k += 2; continue; }
-            emit(s);
+            if (in[k] == '\\' && k + 1 < in.size() && in[k + 1] != ';') { (bar ? bottom : top).push_back(in[k + 1]); k += 2; continue; }
+            if (!bar && (in[k] == '^' || in[k] == '/' || in[k] == '#')) bar = in[k];
+            else (bar ? bottom : top).push_back(in[k]);
             ++k;
           }
           i = (k < in.size()) ? k + 1 : k;
+          sync();
+          if (bar == '^' && bottom.empty()) out += "[[sup]]" + top + "[[/sup]]";
+          else if (bar == '^' && top.empty()) out += "[[sub]]" + bottom + "[[/sub]]";
+          else if (bar) out += "[[stack]]" + top + bar + bottom + "[[/stack]]";
+          else out += top;
           continue;
         }
-        case 'C': case 'c': case 'H': case 'W': case 'Q': case 'T': case 'A': case 'p': {
-          i += 2;
-          while (i < in.size() && in[i] != ';') ++i;
-          if (i < in.size()) ++i;
+        case 'A': {
+          codeValue(i + 2, &end);
+          i = end;
           continue;
         }
-        case 'O': case 'o': case 'K': case 'k': i += 2; continue;  // overline/strike — unsupported
         case 'U':  // \U+XXXX: a Unicode character
           if (i + 2 < in.size() && in[i + 2] == '+') {
             if (long cp = HexValue(in, i + 3, 4); cp >= 0) {
@@ -172,7 +287,8 @@ std::string AcadMtextToRichWire(const std::string& in) {
     if (c == '%' && i + 2 < in.size() && in[i + 1] == '%') {
       const char code = static_cast<char>(std::tolower(static_cast<unsigned char>(in[i + 2])));
       if (code == 'u') { cur.u = !cur.u; i += 3; continue; }
-      if (code == 'o' || code == 'k') { i += 3; continue; }
+      if (code == 'o') { cur.o = !cur.o; i += 3; continue; }
+      if (code == 'k') { cur.k = !cur.k; i += 3; continue; }
       if (code == 'd') { sync(); out += "\xC2\xB0"; i += 3; continue; }
       if (code == 'p') { sync(); out += "\xC2\xB1"; i += 3; continue; }
       if (code == 'c') { sync(); out += "\xC3\x98"; i += 3; continue; }
@@ -182,6 +298,82 @@ std::string AcadMtextToRichWire(const std::string& in) {
     ++i;
   }
   closeTags();
+  return out;
+}
+
+std::string AcadMtextWireFromRich(const std::string& wire, const std::string& baseFont, double objectHeight) {
+  (void)objectHeight;
+  std::vector<MtextRichSpan> spans;
+  MtextRichBuildSpans(wire, &spans);
+  const auto number = [](double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%g", v);
+    return std::string(buf);
+  };
+  std::string out;
+  bool paragraphStart = true;
+  int listNumber = 0;
+  std::string lastList;
+  for (const MtextRichSpan& span : spans) {
+    std::string text = wire.substr(span.rawBegin, span.rawEnd - span.rawBegin);
+    if (span.caps) MtextRichApplyCapsAscii(&text);  // AutoCAD has no caps code: the text is written in capitals
+    if (paragraphStart) {
+      if (span.paraList != lastList) listNumber = 0;
+      lastList = span.paraList;
+      if (span.paraAlign != 0) out += std::string("\\pxq") + span.paraAlign + ";";
+      if (!span.paraList.empty()) {  // AutoCAD's list: a hanging indent, the marker and a tab
+        ++listNumber;
+        out += "\\pxi-3,l3,t3;";
+        if (span.paraList == "bullet") out += "\\U+2022";
+        else if (span.paraList == "number") out += std::to_string(listNumber) + ".";
+        else out += std::string(1, static_cast<char>((span.paraList == "lower" ? 'a' : 'A') + (listNumber - 1) % 26)) + ".";
+        out += "^I";
+      }
+    }
+    paragraphStart = !text.empty() && text.back() == '\n';
+    std::string codes;
+    if (!span.font.empty() || span.bold || span.italic)
+      codes += "\\f" + (span.font.empty() ? baseFont : span.font) + "|b" + (span.bold ? "1" : "0") + "|i" +
+               (span.italic ? "1" : "0") + ";";
+    if (span.hasColor) codes += "\\c" + std::to_string(span.color & 0xFFFFFFu) + ";";
+    if (span.heightFactor != 1.f) codes += "\\H" + number(span.heightFactor) + "x;";
+    if (span.widthFactor != 1.f) codes += "\\W" + number(span.widthFactor) + ";";
+    if (span.obliqueDeg != 0.f) codes += "\\Q" + number(span.obliqueDeg) + ";";
+    if (span.tracking != 1.f) codes += "\\T" + number(span.tracking) + ";";
+    if (span.underline) codes += "\\L";
+    if (span.overline) codes += "\\O";
+    if (span.strike) codes += "\\K";
+    // The text, escaped, with line breaks as \P and fields copied as they are.
+    std::string body;
+    for (std::size_t i = 0; i < text.size();) {
+      const char c = text[i];
+      if (c == '%' && i + 1 < text.size() && text[i + 1] == '<') {
+        const std::size_t end = FieldEnd(text, i);
+        if (end != std::string::npos) {
+          body.append(text, i, end - i);
+          i = end;
+          continue;
+        }
+      }
+      if (c == '\n') body += "\\P";
+      else if (c == '\\' || c == '{' || c == '}') { body += '\\'; body += c; }
+      else if (span.stack || span.superscript || span.subscript) {
+        if (c == ';') body += "\;";
+        else body += c;
+      } else if (c != '\r') body += c;
+      ++i;
+    }
+    if (span.stack) {
+      const std::size_t at = body.find_first_of("/#^");
+      body = "\\S" + (at == std::string::npos ? body + "/" : body) + ";";
+    } else if (span.superscript) {
+      body = "\\S" + body + "^;";
+    } else if (span.subscript) {
+      body = "\\S^" + body + ";";
+    }
+    if (codes.empty()) out += body;
+    else out += "{" + codes + body + "}";
+  }
   return out;
 }
 
