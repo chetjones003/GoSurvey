@@ -3,6 +3,7 @@
 #include "RibbonCatalog.hpp"
 #include "EditorLayerManager.hpp"
 #include "ModelingRibbon.hpp"
+#include <QTextEdit>
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QLineEdit>
@@ -1192,7 +1193,7 @@ void EditorWindow::BuildRibbonPages() {
   ribbon->setFixedHeight(kRibbonHeight);
   const QStringList names = {"Home", "Insert", "Annotate", "View", "Manage", "Output", "Survey", "Modeling",
       "Layout", "SurfaceCtx", "SurveyPointCtx", "PointCloudCtx", "BlockEditor", "GeolocationCtx", "PdfCtx", "HatchCtx",
-      "AlignmentCtx", "TestBlock"};
+      "AlignmentCtx", "TextEditorCtx", "TestBlock"};
   for (const auto& name : names) {
     auto* page = new RibbonPage(ribbon); page->setObjectName("ribbonPage_" + name); page->setProperty("ribbonTab", name);
     QStringList panels;
@@ -1205,6 +1206,7 @@ void EditorWindow::BuildRibbonPages() {
     if (name == "PointCloudCtx") panels.prepend("Point Cloud Display");
     if (name == "PointCloudCtx") panels.append("Centerline Fit");
     if (name == "HatchCtx") panels.append("Hatch");
+    if (name == "TextEditorCtx") panels = {"Style", "Formatting", "Paragraph", "Insert", "Tools", "Options", "Close"};
     if (name == "Modeling") panels = {"Primitives", "Create", "Booleans", "Edit", "3D Modify", "Piping"};
     if (name == "PdfCtx") panels = {"Adjust", "Clipping", "Options", "Import"};
     for (const auto& panelName : panels) {
@@ -1551,6 +1553,7 @@ void EditorWindow::BuildRibbonPages() {
         // The app theme pads inputs to 22 px; compact them so each fits its 18 px ribbon row unclipped.
         panel->setStyleSheet("QComboBox, QAbstractSpinBox { padding:1px 6px; min-height:0px; }");
       }
+      if (name == "TextEditorCtx") FillTextEditorPanel(panelName, panel, grid);
       if (name == "PointCloudCtx" && panelName == "Point Cloud Display") {
         auto* size = new QDoubleSpinBox(panel); size->setObjectName("ribbonPointSize"); size->setRange(1, 10); size->setSingleStep(0.5); size->setPrefix("Size "); grid->addWidget(size, 0, col);
         connect(size, &QDoubleSpinBox::valueChanged, this, [this](double value) { m_State.pointCloudDisplay.pointSizePx = static_cast<float>(value); m_Viewport->update(); });
@@ -1723,7 +1726,8 @@ void EditorWindow::RefreshRibbon() {
     if (item.type == SelectedEntity::Type::FilledRegion && item.index >= 0 && item.index < static_cast<int>(m_State.drawing.cadFilledRegions.size())) hatch = item.index;
   }
   const bool hatchActive = hatch >= 0 || m_State.active == AppCommandState::Kind::Hatch;
-  const QString desired = m_State.blockTest ? "TestBlock" : !m_State.blockEditorName.empty() ? "BlockEditor" : surface >= 0 ? "SurfaceCtx" : point >= 0 ? "SurveyPointCtx" : cloud >= 0 ? "PointCloudCtx" : hatchActive ? "HatchCtx" : alignment >= 0 ? "AlignmentCtx" : QString{};
+  const bool textEditing = m_InPlaceText && !m_State.mtextRichEditorPlain;
+  const QString desired = textEditing ? "TextEditorCtx" : m_State.blockTest ? "TestBlock" : !m_State.blockEditorName.empty() ? "BlockEditor" : surface >= 0 ? "SurfaceCtx" : point >= 0 ? "SurveyPointCtx" : cloud >= 0 ? "PointCloudCtx" : hatchActive ? "HatchCtx" : alignment >= 0 ? "AlignmentCtx" : QString{};
   const QString previous = ribbon->property("selectedContext").toString();
   const QString active = ribbon->currentWidget() ? ribbon->currentWidget()->property("ribbonTab").toString() : "Home";
   if (desired != previous && !desired.isEmpty() && previous.isEmpty()) ribbon->setProperty("beforeContext", active);
@@ -1734,7 +1738,7 @@ void EditorWindow::RefreshRibbon() {
         name == "PointCloudCtx" ? cloud >= 0 : name == "BlockEditor" ? !m_State.blockTest && !m_State.blockEditorName.empty() :
         name == "TestBlock" ? m_State.blockTest.has_value() :
         name == "GeolocationCtx" ? GeolocationRibbonTabVisible(m_State) : name == "PdfCtx" ? pdf >= 0 : name == "HatchCtx" ? hatchActive :
-        name == "AlignmentCtx" ? alignment >= 0 : true;
+        name == "AlignmentCtx" ? alignment >= 0 : name == "TextEditorCtx" ? textEditing : true;
     ribbon->setTabVisible(i, visible); page->setEnabled(drawing);
     if (name == desired) desiredIndex = i;
     QString label = name;
@@ -1746,6 +1750,7 @@ void EditorWindow::RefreshRibbon() {
     else if (name == "GeolocationCtx") label = "Geolocation";
     else if (name == "PdfCtx") label = "PDF Underlay";
     else if (name == "HatchCtx") label = "Hatch";
+    else if (name == "TextEditorCtx") label = "Text Editor";
     else if (name == "AlignmentCtx")
       label = alignment >= 0 ? "Alignment: " + Text(m_State.drawing.alignments[static_cast<std::size_t>(alignment)].name.c_str()) : "Alignment";
     ribbon->setTabText(i, label);
