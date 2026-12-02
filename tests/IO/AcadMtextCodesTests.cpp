@@ -56,6 +56,12 @@ TEST_CASE("MTEXT formatting is read from AutoCAD codes and written back (issue #
   CHECK(AcadMtextToRichWire(R"(m\S2^;)") == "m[[sup]]2[[/sup]]");
   CHECK(AcadMtextToRichWire(R"(H\S^2;O)") == "H[[sub]]2[[/sub]]O");
   CHECK(AcadMtextToRichWire(R"(\pxqc;Centered\PLeft)") == "[[pa:c]]Centered\nLeft");
+  // AutoCAD \c uses 24-bit BGR (red = 255, blue = 16711680); malformed \c; is ignored.
+  CHECK(AcadMtextToRichWire(R"({\c255;red}{\c16711680;blue}{\c;plain})") ==
+        "[[color:FF0000]]red[[/color]][[color:0000FF]]blue[[/color]]plain");
+  CHECK(AcadMtextWireFromRich("[[color:FF0000]]red[[/color]]", "Arial", 2.5) == R"({\c255;red})");
+  // A line break right after a superscript stays outside \S...;.
+  CHECK(AcadMtextWireFromRich("m[[sup]]2\n[[/sup]]next", "Arial", 2.5) == R"(m\S2^;\Pnext)");
 
   // A formatted wire written for AutoCAD and read back is the same wire.
   const std::string wire =

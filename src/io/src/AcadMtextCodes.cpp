@@ -194,8 +194,9 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
           if (n == 'W') cur.w = factor(v, cur.w, 1.0, &ok);
           if (n == 'T') cur.t = factor(v, cur.t, 1.0, &ok);
           if (n == 'Q') {
-            const double deg = std::strtod(v.c_str(), nullptr);
-            if (deg > -85 && deg < 85) cur.q = deg;
+            char* stop = nullptr;
+            const double deg = std::strtod(v.c_str(), &stop);
+            if (stop != v.c_str() && deg > -85 && deg < 85) cur.q = deg;
           }
           i = end;
           continue;
@@ -207,10 +208,15 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
           i = end;
           continue;
         }
-        case 'c': {  // a true colour, as one number
-          const long rgb = std::atol(codeValue(i + 2, &end).c_str());
-          cur.hasColor = rgb >= 0;
-          cur.color = static_cast<uint32_t>(rgb) & 0xFFFFFFu;
+        case 'c': {  // AutoCAD MTEXT true colour: 24-bit BGR integer (R | G<<8 | B<<16)
+          const std::string v = codeValue(i + 2, &end);
+          char* stop = nullptr;
+          const long bgr = std::strtol(v.c_str(), &stop, 10);
+          if (stop != v.c_str() && bgr >= 0 && bgr <= 0xFFFFFFL) {
+            const uint32_t u = static_cast<uint32_t>(bgr);
+            cur.hasColor = true;
+            cur.color = ((u & 0xFFu) << 16) | (u & 0xFF00u) | ((u >> 16) & 0xFFu);
+          }
           i = end;
           continue;
         }
@@ -335,7 +341,11 @@ std::string AcadMtextWireFromRich(const std::string& wire, const std::string& ba
     if (!span.font.empty() || span.bold || span.italic)
       codes += "\\f" + (span.font.empty() ? baseFont : span.font) + "|b" + (span.bold ? "1" : "0") + "|i" +
                (span.italic ? "1" : "0") + ";";
-    if (span.hasColor) codes += "\\c" + std::to_string(span.color & 0xFFFFFFu) + ";";
+    if (span.hasColor) {
+      const uint32_t rgb = span.color & 0xFFFFFFu;
+      const uint32_t bgr = ((rgb & 0xFFu) << 16) | (rgb & 0xFF00u) | ((rgb >> 16) & 0xFFu);
+      codes += "\\c" + std::to_string(bgr) + ";";
+    }
     if (span.heightFactor != 1.f) codes += "\\H" + number(span.heightFactor) + "x;";
     if (span.widthFactor != 1.f) codes += "\\W" + number(span.widthFactor) + ";";
     if (span.obliqueDeg != 0.f) codes += "\\Q" + number(span.obliqueDeg) + ";";
@@ -358,18 +368,26 @@ std::string AcadMtextWireFromRich(const std::string& wire, const std::string& ba
       if (c == '\n') body += "\\P";
       else if (c == '\\' || c == '{' || c == '}') { body += '\\'; body += c; }
       else if (span.stack || span.superscript || span.subscript) {
-        if (c == ';') body += "\;";
+        if (c == ';') body += "\\;";
         else body += c;
       } else if (c != '\r') body += c;
       ++i;
     }
-    if (span.stack) {
-      const std::size_t at = body.find_first_of("/#^");
-      body = "\\S" + (at == std::string::npos ? body + "/" : body) + ";";
-    } else if (span.superscript) {
-      body = "\\S" + body + "^;";
-    } else if (span.subscript) {
-      body = "\\S^" + body + ";";
+    if (span.stack || span.superscript || span.subscript) {
+      std::string trailingBreaks;
+      while (body.size() >= 2 && body.compare(body.size() - 2, 2, "\\P") == 0) {
+        trailingBreaks += "\\P";
+        body.resize(body.size() - 2);
+      }
+      if (span.stack) {
+        const std::size_t at = body.find_first_of("/#^");
+        body = "\\S" + (at == std::string::npos ? body + "/" : body) + ";";
+      } else if (span.superscript) {
+        body = "\\S" + body + "^;";
+      } else {
+        body = "\\S^" + body + ";";
+      }
+      body += trailingBreaks;
     }
     if (codes.empty()) out += body;
     else out += "{" + codes + body + "}";
