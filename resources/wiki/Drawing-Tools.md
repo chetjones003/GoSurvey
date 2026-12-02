@@ -235,7 +235,7 @@ A ratio of `1` gives a circle-shaped ellipse. Ellipses can be offset.
 Fills a closed area.
 
 ```
-HATCH — pick an internal point inside a closed area (Esc to cancel).
+HATCH — pick an internal point inside a closed area (Esc to cancel). The boundary must lie at the current hatch elevation.
 ```
 
 **Pick a point inside the area you want filled.** GoSurvey traces the boundary from the
