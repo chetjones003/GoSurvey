@@ -84,7 +84,12 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log);
 /// TRIM — pick cutting edges, Enter, trim clicks; or \p L then two points: draws the segment to trim (nearest edge),
 /// trims once at nearest crossing (fence disambiguates), then TRIM ends.
 bool SubmitTrimViewportPick(AppCommandState& st, float wx, float wy, float tolWorld, std::vector<std::string>& log,
-                            const ray3d::Ray* pickRay = nullptr);
+                            const ray3d::Ray* pickRay = nullptr, bool extend = false);
+/// What a click (or an open fence) in TRIM would remove at (x, y), as line segments.
+void CadTrimAppendQuickPreview(const AppCommandState& st, double x, double y, const ray3d::Ray* ray,
+                               std::vector<float>* out);
+/// EXTEND the object at (wx, wy) to the nearest visible object, at the end nearest the pick.
+void CadExtendEntityAt(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
 /// Preview for TRIM \p L rubber phase; pass the drawn segment midpoint as \p pickPreview (same side rule as commit).
 void CadTrimAppendCutLineRemovedPreview(const AppCommandState& st, float fenceP1x, float fenceP1y, float fenceP2x,
                                         float fenceP2y, float pickPreviewX, float pickPreviewY,

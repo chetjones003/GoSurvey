@@ -181,6 +181,8 @@ struct StepDynInputSpec {
   ray3d::Vec3 basePoint{};
   /// True to open in Distance < Angle relative-polar mode (e.g. LINE/POLYLINE/PIPERUN next point).
   bool initialRelativePolar = false;
+  /// True to open on Length / Width, the sides of a rectangle from basePoint (RECT's opposite corner).
+  bool initialDimensions = false;
   /// True when a bare number commits along the command's own direction (ORTHO or PIPERUN compass).
   bool directDistance = false;
 };

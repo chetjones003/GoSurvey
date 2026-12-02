@@ -23,6 +23,53 @@ namespace {
 void RemoveLivePipeRun(AppCommandState& st);
 }  // namespace
 
+// The size as typed, in the form the size table reads: `4`, `4"`, `4 in`, `1/2` and `1-1/2in` all become
+// the `4in` / `0.5in` / `1.5in` label. Anything else comes back unchanged for the caller to refuse.
+static std::string NormalizeTypedPipeSize(const std::string& typed) {
+  std::string t = StringUtil::toLowerAsciiCopy(typed);
+  if (t.size() > 1 && t.back() == '"')
+    t.pop_back();
+  else if (t.size() > 2 && t.compare(t.size() - 2, 2, "in") == 0)
+    t.resize(t.size() - 2);
+  double whole = 0.0, num = 0.0, den = 1.0;
+  int used = 0;
+  const int len = static_cast<int>(t.size());
+  if (std::sscanf(t.c_str(), "%lf-%lf/%lf%n", &whole, &num, &den, &used) == 3 && used == len) {
+  } else if (whole = 0.0, std::sscanf(t.c_str(), "%lf/%lf%n", &num, &den, &used) == 2 && used == len) {
+  } else if (den = 1.0, std::sscanf(t.c_str(), "%lf%n", &num, &used) == 1 && used == len) {
+  } else {
+    return typed;
+  }
+  const double size = den > 0.0 ? whole + num / den : 0.0;
+  if (!(size > 0.0) || !std::isfinite(size))
+    return typed;
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%.6gin", size);
+  return buf;
+}
+
+// `@distance<bearing`, the `@` optional, from the last vertex: the text the dynamic polar boxes put on the
+// command line, so the bearing is in degrees clockwise from north (of the active UCS), as theirs is.
+static bool ParsePipeRunPolar(const AppCommandState& st, const std::string& line, const ray3d::Vec3& from,
+                              ray3d::Vec3* out) {
+  const std::string body = !line.empty() && line[0] == '@' ? line.substr(1) : line;
+  const size_t lt = body.find('<');
+  if (lt == std::string::npos)
+    return false;
+  const auto number = [](const std::string& raw, double* v) {
+    const std::string s = StringUtil::trimCopy(raw);
+    char* end = nullptr;
+    *v = std::strtod(s.c_str(), &end);
+    return !s.empty() && end && *end == '\0' && std::isfinite(*v);
+  };
+  double dist = 0.0, bearing = 0.0;
+  if (!number(body.substr(0, lt), &dist) || !number(body.substr(lt + 1), &bearing))
+    return false;
+  const double rad = bearing * 3.14159265358979323846 / 180.0;
+  *out = ray3d::Add(from, ucs::UcsVectorToWorld(st.activeUcs, {dist * std::sin(rad), dist * std::cos(rad), 0.0}));
+  return true;
+}
+
 void CancelPipeRunCommand(AppCommandState& st) {
   RemoveLivePipeRun(st);
   if (auto* ps = st.sessionAs<stepengine::PipeRunSession>()) {
@@ -792,7 +839,21 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
     std::istringstream iss(line);
     std::string sizeTok;
     std::string classTok;
+    std::string wallTok;  // optional: `4in CS150 0.237`, `4in SCH40`
     iss >> sizeTok >> classTok;
+    if (StringUtil::toLowerAsciiCopy(classTok) == "in") {  // `4 in CS150`
+      classTok.clear();
+      iss >> classTok;
+    }
+    for (char& c : classTok)
+      c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    if (classTok == "SCH40" || (classTok.find('.') != std::string::npos)) {  // a wall with no class
+      wallTok = classTok;
+      classTok.clear();
+    } else {
+      iss >> wallTok;
+    }
+    sizeTok = NormalizeTypedPipeSize(sizeTok);
     double odFeet = 0.0;
     if (!CadPipeNominalOdFeet(sizeTok, &odFeet)) {
       log.push_back("PIPERUN - unknown nominal size \"" + sizeTok +
@@ -811,6 +872,8 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
     st.pipeRunNominalSize = sizeTok;
     st.pipeRunPressureClassTag = classTag;
     ps->phase = PRP::WaitWallThickness;
+    if (!wallTok.empty())
+      return HandlePipeRunTextInput(wallTok, st, log);
     log.push_back(CadPipeRunPromptText(st));
     return true;
   }
@@ -824,7 +887,7 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
     }
     const double odIn = odFeet * 12.0;
     double wallIn = 0.0;
-    if (line.empty()) {
+    if (line.empty() || StringUtil::toLowerAsciiCopy(line) == "sch40") {
       if (!CadPipeStandardWallThicknessInches(st.pipeRunNominalSize, &wallIn)) {
         log.push_back("PIPERUN - no standard wall is known for " + st.pipeRunNominalSize +
                       "; type a wall thickness in inches.");
@@ -889,7 +952,17 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
     return true;
   }
 
-  if (ps->phase == PRP::WaitNextPoint && st.pipeRunCompassOn && ps->draftVerts.size() >= 3) {
+  if (ps->phase == PRP::WaitNextPoint && ps->draftVerts.size() >= 3) {
+    const size_t last = ps->draftVerts.size() - 3;
+    const ray3d::Vec3 from{ps->draftVerts[last], ps->draftVerts[last + 1], ps->draftVerts[last + 2]};
+    if (line.find('<') != std::string::npos) {
+      ray3d::Vec3 polar{};
+      if (ParsePipeRunPolar(st, line, from, &polar))
+        AddPipeRunPoint(st, polar, log);
+      else
+        log.push_back("PIPERUN — could not read the point. Use distance<bearing, with the bearing in degrees.");
+      return true;
+    }
     char* distEnd = nullptr;
     const double dist = std::strtod(line.c_str(), &distEnd);
     if (distEnd && *distEnd == '\0' && !line.empty() && std::isfinite(dist) && dist > 0.0) {
@@ -904,7 +977,9 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
       const float targetZ = static_cast<float>(CadCommitElevation(st));
       // A live object snap sets the direction exactly, as it does for a click; only a free cursor
       // is locked to the compass.
-      if (!st.viewportSnapPickValid)
+      if (st.viewportSnapPickValid || !st.pipeRunCompassOn)
+        wz = targetZ;
+      else
         ApplyPipeRunCompassFromAnchor(st, lastX, lastY, &wx, &wy, /*compass=*/true, lastZ, targetZ, &wz);
       const double dx = static_cast<double>(wx) - lastX;
       const double dy = static_cast<double>(wy) - lastY;
@@ -1358,6 +1433,19 @@ bool CadPipeRunUnderPick(const AppCommandState& st, const ray3d::Vec3& pick, int
     }
   }
   return *outRunIdx >= 0;
+}
+
+bool CadPipeRunEndUnderPick(const AppCommandState& st, int runIdx, const ray3d::Vec3& pick) {
+  if (runIdx < 0 || static_cast<size_t>(runIdx) >= st.drawing.cadPipeRuns.size())
+    return false;
+  const CadPipeRun& run = st.drawing.cadPipeRuns[static_cast<size_t>(runIdx)];
+  CadPipeRunEndPort start, end;
+  double odFeet = 0.0;
+  if (!CadPipeNominalOdFeet(run.nominalSize, &odFeet) || !CadPipeRunEndPorts(run, &start, &end))
+    return false;
+  // The centre of the end, or a point on its rim.
+  const double reach = odFeet * 0.5 * kCadPipeRunPickRadiusSlack;
+  return ray3d::Length(ray3d::Sub(pick, start.point)) <= reach || ray3d::Length(ray3d::Sub(pick, end.point)) <= reach;
 }
 
 bool CadPipeFitNamedAtPick(AppCommandState& st, int runIdx, const std::string& blockName,

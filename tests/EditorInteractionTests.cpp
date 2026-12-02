@@ -1,4 +1,5 @@
 #include "CadCommands.hpp"
+#include "CadCommandsInternal.hpp"  // ComputeSelectionFromRect
 #include "CadDynInput.hpp"
 #include "CadPropertyEdit.hpp"
 #include "CadRubberPreview.hpp"
@@ -7,11 +8,14 @@
 #include "engine/StepEngine.hpp"
 #include "modify/CadModifyRestSessions.hpp"
 #include "modify/CadModifySessions.hpp"
+#include "modify/CadQuickTrim.hpp"
 #include "pipe/CadPipeSiteSessions.hpp"
 #include <limits>
 #include <memory>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+
+bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, CadFilledRegion* out);
 
 TEST_CASE("TRIM records and repeats its command", "[editor][issue1624]") {
   AppCommandState st;
@@ -104,26 +108,48 @@ TEST_CASE("Rotated text picking and crossing boxes reject empty AABB corners", "
   CHECK(st.selBoxPreview.empty());
 }
 
-TEST_CASE("TRIM previews the hovered removal before the first fence point", "[editor][issue1624]") {
+TEST_CASE("Quick TRIM previews and removes the piece under the pick, exactly", "[editor][issue1624]") {
   AppCommandState st;
   st.drawing.userLinesFlat = {0,0,0, 10,0,0, 5,-5,0, 5,5,0};
-  st.viewportLastSurveyLayoutHeightPx = 1000;
-  st.viewportLastSurveyLayoutOrthoHalfH = 10;
+  st.drawing.pushCircle(CadCircleRecord{5, 0, 0, 2});
   std::vector<std::string> log;
   StartTrimCommand(st, log);
-  std::vector<float> preview;
-  CadTrimAppendCutLineRemovedPreview(st, 2, 0, 2, 0, 2, 0, &preview);
-  REQUIRE(preview.size() == 6);
-  CHECK(preview[0] == 0);
-  CHECK(preview[3] == 5);
-  CHECK(st.drawing.line(0).x0 == 0);
-  CHECK(st.drawing.line(0).x1 == 10);
-  const auto* trim = st.sessionAs<stepengine::TrimSession>();
-  REQUIRE(trim);
-  CHECK(trim->phase == stepengine::TrimPhase::CuttingLine_WaitP1);
-  preview.clear();
-  CadTrimAppendCutLineRemovedPreview(st, 2, 3, 2, 3, 2, 3, &preview);
-  CHECK(preview.empty());
+  REQUIRE(st.sessionAs<stepengine::TrimSession>());
+  CHECK(st.sessionAs<stepengine::TrimSession>()->phase == stepengine::TrimPhase::Quick);
+  // Line 0 is crossed at x = 3 (circle), 5 (line 1) and 7 (circle): a pick at 4 takes 3..5.
+  REQUIRE(SubmitTrimViewportPick(st, 4.f, 0.f, 0.1f, log));
+  REQUIRE(st.drawing.lineCount() == 3);
+  CHECK(st.drawing.line(0).x1 == Catch::Approx(3.0).margin(1e-9));
+  CHECK(st.drawing.line(2).x0 == Catch::Approx(5.0).margin(1e-9));
+  CHECK(st.drawing.line(2).x1 == Catch::Approx(10.0));
+  // The circle between the top of line 1 and the line to its right: a quarter goes, three quarters stay.
+  REQUIRE(SubmitTrimViewportPick(st, 5.f + 1.41421356f, 1.41421356f, 0.1f, log));
+  CHECK(st.drawing.circleCount() == 0);
+  REQUIRE(st.drawing.userArcs.size() == 1);
+  CHECK(st.drawing.userArcs[0].r == Catch::Approx(2.0));
+  CHECK(st.drawing.userArcs[0].startRad == Catch::Approx(1.5707963268).margin(1e-6));
+  CHECK(st.drawing.userArcs[0].sweepRad == Catch::Approx(4.7123889804).margin(1e-6));
+  CHECK(st.active == AppCommandState::Kind::Trim);  // stays active for the next piece
+}
+
+TEST_CASE("Quick TRIM keeps a polyline's arc and splits it", "[editor][issue1624]") {
+  AppCommandState st;
+  // (0,0) -> (4,0), a half circle to (4,2), back to (0,2); a vertical line at x = 2 crosses both legs.
+  st.drawing.userPolylineOffsets = {0, 4};
+  st.drawing.userPolylineVerts = {0,0,1, 4,0,1, 4,2,1, 0,2,1};
+  st.drawing.userPolylineVertsBulge = {0, 1, 0, 0};
+  st.drawing.userPolylineClosed = {0};
+  st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
+  st.drawing.userLinesFlat = {2,-5,0, 2,5,0};
+  std::vector<std::string> log;
+  StartTrimCommand(st, log);
+  REQUIRE(SubmitTrimViewportPick(st, 1.f, 0.f, 0.1f, log));
+  REQUIRE(st.drawing.userPolylineOffsets.size() == 2);
+  REQUIRE(st.drawing.userPolylineOffsets.back() == 4);
+  CHECK(st.drawing.vertex(0).x == Catch::Approx(2.0));
+  CHECK(st.drawing.vertex(0).z == Catch::Approx(1.0));
+  CHECK(st.drawing.userPolylineVertsBulge[1] == Catch::Approx(1.0).margin(1e-6));
+  CHECK(st.drawing.vertex(3).x == Catch::Approx(0.0));
 }
 
 TEST_CASE("Box selection excludes off and frozen layers", "[editor][issue1624]") {
@@ -284,4 +310,200 @@ TEST_CASE("MTEXT frame: the height follows the wrapped content, so grips enclose
   CadMtextPlaceFrame(a, 100.f, CadMtextFrameHeight(a));
   CadMtextFitHeight(st, a, false);
   CHECK(CadMtextFrameHeight(a) == Catch::Approx(h * 1.3f));
+}
+
+TEST_CASE("RECT previews the typed length and width from the first corner", "[editor][rect]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  StartRectCommand(st, log);
+  SubmitViewportPick(st, 10, 20, log);
+  const auto prompt = CadDynInputPromptFor(st);
+  REQUIRE(prompt.haveBase);
+  REQUIRE(prompt.initialMode == dyninput::Mode::Dimensions);
+
+  dyninput::Group g;
+  dyninput::Reset(g, prompt.initialMode, /*showZ=*/true);
+  CHECK(dyninput::FieldCount(g) == 2);
+  const auto live = CadDynInputLive(st, prompt, g.mode, 4, 50, 0);
+  CHECK(dyninput::ShownValue(g, live, 0) == 6);
+  CHECK(dyninput::ShownValue(g, live, 1) == 30);
+
+  ray3d::Vec3 corner{};
+  CHECK_FALSE(CadDynInputTypedCorner(st, prompt, g, live, &corner));  // nothing typed: the cursor is the corner
+  dyninput::EditText(g, 0, "200");
+  REQUIRE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
+  CHECK(corner.x == -190);
+  CHECK(corner.y == 50);
+  dyninput::EditText(g, 1, "-5");
+  REQUIRE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
+  CHECK(corner.y == 15);
+  dyninput::EditText(g, 1, "abc");
+  CHECK_FALSE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
+}
+
+TEST_CASE("Quick TRIM and box selection ignore hidden-layer linework inside visible blocks (issue #1624)",
+          "[editor][issue1624]") {
+  AppCommandState st;
+  CadLayerRow off; off.name = "OffLayer"; off.on = false;
+  CadLayerRow frz; frz.name = "FrozenLayer"; frz.frozen = true;
+  CadLayerRow vis; vis.name = "VisibleLayer";
+  st.drawing.drawingLayerTable.push_back(off);
+  st.drawing.drawingLayerTable.push_back(frz);
+  st.drawing.drawingLayerTable.push_back(vis);
+
+  CadBlockDefinition def;
+  def.name = "MIXED_LAYERS";
+  const auto addBlockLine = [&](float x, const char* layer) {
+    def.content.userLinesFlat.insert(def.content.userLinesFlat.end(), {x, 0.f, 0.f, x, 10.f, 0.f});
+    EntityAttributes a;
+    a.layer = layer;
+    def.content.userLineAttrs.push_back(a);
+  };
+  addBlockLine(5.f, "OffLayer");
+  addBlockLine(8.f, "FrozenLayer");
+  addBlockLine(12.f, "0");  // inherits visible block ref layer
+  st.drawing.blockDefs.push_back(def);
+
+  CadBlockRef ref;
+  ref.defName = "MIXED_LAYERS";
+  st.drawing.cadBlockRefs.push_back(ref);
+  EntityAttributes refAttr;
+  refAttr.layer = "VisibleLayer";
+  st.drawing.cadBlockRefAttrs.push_back(refAttr);
+
+  // Target line crossing all three block lines at y = 5.
+  st.drawing.userLinesFlat.insert(st.drawing.userLinesFlat.end(), {0.f, 5.f, 0.f, 20.f, 5.f, 0.f});
+  EntityAttributes lineAttr;
+  lineAttr.layer = "VisibleLayer";
+  st.drawing.userLineAttrs.push_back(lineAttr);
+
+  QuickTrimPlan plan;
+  std::string why;
+  REQUIRE(CadQuickTrimPlan(st, 2.0, 5.0, 1.0f, nullptr, nullptr, &plan, &why));
+  REQUIRE_FALSE(plan.whole);
+  // Hidden cutters at x=5 and x=8 must be ignored; trim reaches the visible cutter at x=12 (t = 12/20 = 0.6).
+  CHECK(plan.lo == Catch::Approx(0.0).margin(1e-4));
+  CHECK(plan.hi == Catch::Approx(0.6).margin(1e-4));
+
+  // Crossing box over only the hidden line at x=5 must not select the block; crossing x=12 selects it.
+  st.selection.clear();
+  ComputeSelectionFromRect(st, 4.f, 4.f, 0.f, 6.f, 6.f, 0.f, /*subtract=*/false, /*windowMode=*/false, false, nullptr, 0, 0);
+  const bool selectedHidden = std::any_of(st.selection.begin(), st.selection.end(), [](const SelectedEntity& e) {
+    return e.type == SelectedEntity::Type::BlockRef;
+  });
+  CHECK_FALSE(selectedHidden);
+  st.selection.clear();
+  ComputeSelectionFromRect(st, 11.f, 4.f, 0.f, 13.f, 6.f, 0.f, /*subtract=*/false, /*windowMode=*/false, false, nullptr, 0, 0);
+  const bool selectedVisible = std::any_of(st.selection.begin(), st.selection.end(), [](const SelectedEntity& e) {
+    return e.type == SelectedEntity::Type::BlockRef;
+  });
+  CHECK(selectedVisible);
+}
+
+TEST_CASE("Layer rename and delete match case-insensitively and bulk delete is one undo step (issue #1624)",
+          "[editor][issue1624]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  std::string err;
+  REQUIRE(CadAddDrawingLayer(st, "Roads", &err));
+  REQUIRE(CadAddDrawingLayer(st, "TempA", &err));
+  REQUIRE(CadAddDrawingLayer(st, "TempB", &err));
+
+  st.drawing.userLinesFlat.insert(st.drawing.userLinesFlat.end(), {0, 0, 0, 10, 0, 0,  0, 1, 0, 10, 1, 0,  0, 2, 0, 10, 2, 0});
+  EntityAttributes a0; a0.layer = "roads";
+  EntityAttributes a1; a1.layer = "tempa";
+  EntityAttributes a2; a2.layer = "TEMPB";
+  st.drawing.userLineAttrs = {a0, a1, a2};
+
+  decltype(st.drawing.alignments)::value_type al;
+  al.name = "CL";
+  al.layer = "ROADS";
+  st.drawing.alignments.push_back(al);
+  PaperLayout layout;
+  layout.name = "Layout1";
+  Viewport vp;
+  vp.layer = "rOaDs";
+  layout.viewports.push_back(vp);
+  st.drawing.paperLayouts.push_back(layout);
+
+  // Case-insensitive rename reassigns model entities, alignments, and paper viewports.
+  REQUIRE(CadRenameDrawingLayer(st, "Roads", "Streets", &err));
+  CHECK(st.drawing.userLineAttrs[0].layer == "Streets");
+  CHECK(st.drawing.alignments[0].layer == "Streets");
+  CHECK(st.drawing.paperLayouts[0].viewports[0].layer == "Streets");
+
+  // Bulk delete removes both TempA and TempB in a single undo step and reports refusal for layer 0.
+  const std::size_t undoBefore = CadActiveUndoStackSize(st);
+  std::vector<std::string> errors;
+  CHECK(CadDeleteDrawingLayers(st, {"0", "TempA", "TempB"}, &errors) == 2);
+  CHECK(errors.size() == 1);
+  CHECK(CadActiveUndoStackSize(st) == undoBefore + 1);
+  CHECK(FindDrawingLayerRowCi(st, "TempA") == nullptr);
+  CHECK(FindDrawingLayerRowCi(st, "TempB") == nullptr);
+  CHECK(st.drawing.userLineAttrs[1].layer == "0");
+  CHECK(st.drawing.userLineAttrs[2].layer == "0");
+
+  // One undo restores both deleted layers and both reassigned entities.
+  REQUIRE(DoUndo(st, log));
+  CHECK(FindDrawingLayerRowCi(st, "TempA") != nullptr);
+  CHECK(FindDrawingLayerRowCi(st, "TempB") != nullptr);
+  CHECK(st.drawing.userLineAttrs[1].layer == "tempa");
+  CHECK(st.drawing.userLineAttrs[2].layer == "TEMPB");
+}
+
+TEST_CASE("HATCH traces only boundaries at the work-plane elevation", "[editor][hatch]") {
+  AppCommandState st;
+  st.drawing.pushCircle(CadCircleRecord{0, 0, 0, 10});
+  CadFilledRegion region;
+  REQUIRE(CadHatchTraceAt(st, 0, 0, &region));
+
+  st.drawing.userCircleNormals = {0.f, 0.6f, 0.8f};
+  CHECK_FALSE(CadHatchTraceAt(st, 0, 0, &region));
+
+  AppCommandState elevated;
+  elevated.drawing.pushCircle(CadCircleRecord{0, 0, 5, 10});
+  CHECK_FALSE(CadHatchTraceAt(elevated, 0, 0, &region));
+}
+
+TEST_CASE("Crossing selection tests the text inside a text-only block", "[editor][selection]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "LABELS";
+  CadAnnotation label;
+  label.kind = CadAnnotation::Kind::Text;
+  label.text = "A";
+  EntityAttributes textAttrs;
+  textAttrs.layer = "LABEL_TEXT";
+  label.plottedHeightInches = 0.1f;
+  def.content.cadAnnotations.push_back(label);
+  def.content.cadAnnotationAttrs.push_back(textAttrs);
+  label.insX = 100.f;
+  def.content.cadAnnotations.push_back(label);
+  def.content.cadAnnotationAttrs.push_back(textAttrs);
+  st.drawing.blockDefs.push_back(std::move(def));
+  CadBlockRef ref;
+  ref.defName = "LABELS";
+  st.drawing.cadBlockRefs.push_back(ref);
+  EntityAttributes insertAttrs;
+  insertAttrs.id = 42;
+  insertAttrs.layer = "INSERTS";
+  st.drawing.cadBlockRefAttrs.push_back(insertAttrs);
+
+  const auto select = [&](float x) {
+    st.selection.clear();
+    ComputeSelectionFromRect(st, x - 1.f, -1.f, 0.f, x + 1.f, 1.f, 0.f, false, false, false, nullptr, 0, 0);
+    return !st.selection.empty();
+  };
+  CHECK_FALSE(select(50.f));
+  CHECK(select(0.f));
+
+  st.hiddenEntityIds = {insertAttrs.id};
+  CHECK_FALSE(select(0.f));
+  st.hiddenEntityIds.clear();
+
+  CadLayerRow layer;
+  layer.name = insertAttrs.layer;
+  layer.on = false;
+  st.drawing.drawingLayerTable.push_back(layer);
+  CHECK_FALSE(select(0.f));
 }

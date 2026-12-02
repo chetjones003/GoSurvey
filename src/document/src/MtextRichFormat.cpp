@@ -9,15 +9,10 @@
 
 namespace {
 
-struct RichRun {
+struct RichRun : MtextRichSpan {
   std::string text;
-  bool bold = false;
-  bool italic = false;
-  bool underline = false;
-  bool caps = false;
   bool hasColorOverride = false;
   uint32_t colorOverride = 0; // 0xRRGGBB
-  std::string font;           // per-run typeface override; empty = base font
 };
 
 
@@ -32,22 +27,42 @@ void BuildRuns(const std::string& wire, std::vector<RichRun>* outRuns) {
   outRuns->reserve(spans.size());
   for (const MtextRichSpan& s : spans) {
     RichRun r;
+    static_cast<MtextRichSpan&>(r) = s;
     r.text = wire.substr(s.rawBegin, s.rawEnd - s.rawBegin);
-    r.bold = s.bold;
-    r.italic = s.italic;
-    r.underline = s.underline;
-    r.caps = s.caps;
     r.hasColorOverride = s.hasColor;
     r.colorOverride = s.color;
-    r.font = s.font;
     outRuns->push_back(std::move(r));
   }
 }
 
 
+std::string Number(float v) {
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
+  return buf;
+}
+
 void SerializeRuns(const std::vector<RichRun>& runs, std::string* out) {
   out->clear();
+  bool paragraphStart = true;
   for (const RichRun& r : runs) {
+    if (paragraphStart) {
+      if (r.paraAlign != 0)
+        *out += std::string("[[pa:") + r.paraAlign + "]]";
+      if (!r.paraList.empty())
+        *out += "[[li:" + r.paraList + "]]";
+    }
+    paragraphStart = !r.text.empty() && r.text.back() == 0x0A;  // after a line break
+    const bool h = r.heightFactor != 1.f, q = r.obliqueDeg != 0.f, t = r.tracking != 1.f, w = r.widthFactor != 1.f;
+    if (h) *out += "[[h:" + Number(r.heightFactor) + "]]";
+    if (w) *out += "[[w:" + Number(r.widthFactor) + "]]";
+    if (q) *out += "[[q:" + Number(r.obliqueDeg) + "]]";
+    if (t) *out += "[[t:" + Number(r.tracking) + "]]";
+    if (r.overline) *out += "[[o]]";
+    if (r.strike) *out += "[[s]]";
+    if (r.superscript) *out += "[[sup]]";
+    if (r.subscript) *out += "[[sub]]";
+    if (r.stack) *out += "[[stack]]";
     if (!r.font.empty())
       *out += "[[font:" + r.font + "]]";
     if (r.hasColorOverride) {
@@ -68,6 +83,15 @@ void SerializeRuns(const std::vector<RichRun>& runs, std::string* out) {
       *out += "[[/color]]";
     if (!r.font.empty())
       *out += "[[/font]]";
+    if (r.stack) *out += "[[/stack]]";
+    if (r.subscript) *out += "[[/sub]]";
+    if (r.superscript) *out += "[[/sup]]";
+    if (r.strike) *out += "[[/s]]";
+    if (r.overline) *out += "[[/o]]";
+    if (t) *out += "[[/t]]";
+    if (q) *out += "[[/q]]";
+    if (w) *out += "[[/w]]";
+    if (h) *out += "[[/h]]";
   }
 }
 

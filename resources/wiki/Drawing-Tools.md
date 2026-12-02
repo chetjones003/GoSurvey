@@ -125,7 +125,17 @@ RECT — pick the first corner (or type X,Y):
 ```
 
 1. **First corner** — click or type `X,Y`.
-2. **Opposite corner** — click, type `X,Y`, or type `@dx,dy` for an exact size.
+2. **Opposite corner** — click, type a size, or type a point:
+   - **Length and Width.** The boxes beside the cursor open on **Length** and **Width** and show the
+     size as you move. Type the length, press `Tab`, type the width, press `Enter`. The preview draws
+     the size you type, on the side of the first corner the cursor is on. Type only one and click: the
+     other follows the cursor. A typed sign fixes the side instead: `-150` goes left or down, `+150`
+     goes right or up.
+   - **A point.** Type `X,Y` — the comma switches the boxes to **X** and **Y** — or `@dx,dy` for an
+     offset from the first corner.
+
+Length runs along X and Width along Y. Under a UCS turned about Z the rectangle is square to the UCS.
+On a tilted UCS the boxes stay **X** and **Y**.
 
 If the two corners give a zero width or zero height, the log says
 `RECT — corners give a zero-width or zero-height rectangle; pick again.` and you pick again.
@@ -137,6 +147,9 @@ RECT
 1000,2000
 @200,150
 ```
+
+**Example — the same size at the cursor:** start `RECT`, click the first corner, move the cursor up and
+to the right, then type `200`, `Tab`, `150`, `Enter`.
 
 ---
 
@@ -222,7 +235,7 @@ A ratio of `1` gives a circle-shaped ellipse. Ellipses can be offset.
 Fills a closed area.
 
 ```
-HATCH — pick an internal point inside a closed area (Esc to cancel).
+HATCH — pick an internal point inside a closed area (Esc to cancel). The boundary must lie at the current hatch elevation.
 ```
 
 **Pick a point inside the area you want filled.** GoSurvey traces the boundary from the
@@ -247,6 +260,9 @@ defaults:
 Select one or more hatches and the same ribbon section returns, titled **Hatch (selected)**. Now
 the controls edit the selected objects **live**, and each change is a single undo step — a slider drag applies once, when released (`Undo: Edit
 hatch`).
+
+Solid fills on a sheet use the hatch's colour and transparency in the layout and in PDF plots.
+Properties set to **ByLayer** use the hatch layer's values.
 
 ### Common problems
 

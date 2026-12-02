@@ -486,21 +486,62 @@ void StartRectCommand(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back("RECT — pick the first corner (or type X,Y):");
 }
 
+namespace stepengine {
+
+bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, float y2, float outX[4], float outY[4],
+                    double* length, double* width) {
+  // Square to the UCS only where one turned about Z is in force; the storage-axis path stays exact.
+  const bool turned = !CadUcsIsWorld(st) && CadWorkPlaneIsWorldXy(st) && !ActivePaperGeometryTarget(st);
+  if (!turned) {
+    const float mnX = std::min(x1, x2);
+    const float mxX = std::max(x1, x2);
+    const float mnY = std::min(y1, y2);
+    const float mxY = std::max(y1, y2);
+    const float xs[4] = {mnX, mxX, mxX, mnX};
+    const float ys[4] = {mnY, mnY, mxY, mxY};
+    std::copy(xs, xs + 4, outX);
+    std::copy(ys, ys + 4, outY);
+    *length = static_cast<double>(mxX - mnX);
+    *width = static_cast<double>(mxY - mnY);
+  } else {
+    const ucs::Ucs& u = st.activeUcs;
+    const ray3d::Vec3 d =
+        ucs::WorldVectorToUcs(u, {static_cast<double>(x2) - x1, static_cast<double>(y2) - y1, 0.0});
+    const double u0 = std::min(0.0, d.x), u1 = std::max(0.0, d.x);
+    const double v0 = std::min(0.0, d.y), v1 = std::max(0.0, d.y);
+    const double us[4] = {u0, u1, u1, u0};
+    const double vs[4] = {v0, v0, v1, v1};
+    for (int i = 0; i < 4; ++i) {
+      outX[i] = static_cast<float>(x1 + u.xAxis.x * us[i] + u.yAxis.x * vs[i]);
+      outY[i] = static_cast<float>(y1 + u.xAxis.y * us[i] + u.yAxis.y * vs[i]);
+    }
+    *length = u1 - u0;
+    *width = v1 - v0;
+  }
+  // Under a turned UCS a zero side comes back as the storage rounding of the second corner, not as 0. Each
+  // side's share of it is measured along that side, so a large X does not hide a short side along Y.
+  const auto degenerate = [&](double side, const ray3d::Vec3& axis) {
+    if (!turned)
+      return side < 1.e-9;
+    const double halfUlp = 0.5 * std::numeric_limits<float>::epsilon();
+    const double rounding = halfUlp * (std::abs(axis.x * x2) + std::abs(axis.y * y2));
+    return side <= std::max(1.e-7, rounding);
+  };
+  return !degenerate(*length, st.activeUcs.xAxis) && !degenerate(*width, st.activeUcs.yAxis);
+}
+
+}  // namespace stepengine
+
 void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2,
                      std::vector<std::string>& log) {
-  const float mnX = std::min(x1, x2);
-  const float mxX = std::max(x1, x2);
-  const float mnY = std::min(y1, y2);
-  const float mxY = std::max(y1, y2);
-  if (mxX - mnX < 1.e-9f || mxY - mnY < 1.e-9f) {
+  float xs[4], ys[4];
+  double length = 0.0, width = 0.0;
+  if (!stepengine::CadRectCorners(st, x1, y1, x2, y2, xs, ys, &length, &width)) {
     log.push_back("RECT — corners give a zero-width or zero-height rectangle; pick again.");
     if (auto* rs = st.sessionAs<stepengine::RectSession>())
       rs->phase = stepengine::RectPhase::WaitFirstCorner;
     return;
   }
-
-  const float xs[4] = {mnX, mxX, mxX, mnX};
-  const float ys[4] = {mnY, mnY, mxY, mxY};
 
   PushUndoSnapshot(st, "Rectangle");
   if (PaperLayout* L = ActivePaperGeometryTarget(st)) {
@@ -529,8 +570,7 @@ void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2
   }
 
   char msg[128];
-  std::snprintf(msg, sizeof(msg), "RECT — %.6g x %.6g rectangle created.",
-                static_cast<double>(mxX - mnX), static_cast<double>(mxY - mnY));
+  std::snprintf(msg, sizeof(msg), "RECT — %.6g x %.6g rectangle created.", length, width);
   log.push_back(msg);
 
   stepengine::EndSession(st);
@@ -545,26 +585,52 @@ void StartHatchCommand(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back("HATCH — pick an internal point inside a closed area (Esc to cancel).");
 }
 
-// Gather every model boundary segment into \p out (local coordinates): line segments, polyline edges
-// (closing edge when closed), and tessellated arcs/circles/ellipses. Used by the HATCH boundary trace.
+// Gather every visible model boundary segment into \p out (local coordinates): line segments, polyline
+// edges (closing edge when closed), block linework, and tessellated circles/arcs/ellipses/splines, each in
+// its own plane. Objects on off or frozen layers, and objects hidden by isolation, bound nothing.
 static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<hatchboundary::Seg>* out) {
+  const double elevation = CadCommitElevation(st);
+  const auto onHatchPlane = [elevation](double z) { return std::fabs(z - elevation) <= 1e-6; };
+  std::unordered_map<std::string, bool> layerShown;
+  const auto layerVisible = [&](const std::string& name) {
+    const auto [it, added] = layerShown.try_emplace(name, true);
+    if (added) {
+      const CadLayerRow* row = FindDrawingLayerRowCi(st, name);
+      it->second = !row || (row->on && !row->frozen);
+    }
+    return it->second;
+  };
+  const auto shown = [&](const std::vector<EntityAttributes>& attrs, size_t i) {
+    return i >= attrs.size() ||
+           (layerVisible(attrs[i].layer) && !CadEntityIdHidden(&st.hiddenEntityIds, attrs[i].id));
+  };
+
   for (size_t li = 0; li < st.drawing.lineCount(); ++li) {
+    if (!shown(st.drawing.userLineAttrs, li))
+      continue;
     const CadLineRecord ln = st.drawing.line(li);
-    out->push_back({ln.x0, ln.y0, ln.x1, ln.y1});
+    if (onHatchPlane(ln.z0) && onHatchPlane(ln.z1))
+      out->push_back({ln.x0, ln.y0, ln.x1, ln.y1});
   }
 
   // A polyline edge with a bulge is an arc: follow it, not its chord, or a rounded corner leaves a sliver
   // outside the hatch (and a chord can cross a neighbour the arc never touches).
   const auto polylineEdge = [&](size_t a, size_t b) {
+    if (!onHatchPlane(st.drawing.vertex(a).z) || !onHatchPlane(st.drawing.vertex(b).z))
+      return;
     const double x0 = st.drawing.vertex(a).x, y0 = st.drawing.vertex(a).y;
     const double x1 = st.drawing.vertex(b).x, y1 = st.drawing.vertex(b).y;
     const float bulge = a < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[a] : 0.f;
+    const auto& normals = st.drawing.userPolylineVertsNormal;
+    if (std::fabs(bulge) > 1e-6f && a * 3 + 2 < normals.size() &&
+        std::hypot(normals[a * 3], normals[a * 3 + 1]) > 1e-6f)
+      return;
     const BulgeArcSpan span = std::fabs(bulge) > 1e-6f ? BulgeArc(x0, y0, x1, y1, bulge) : BulgeArcSpan{};
     if (!span.valid) {
       out->push_back({x0, y0, x1, y1});
       return;
     }
-    const int n = std::clamp(static_cast<int>(std::ceil(std::fabs(span.sweep) / (3.14159265358979323846 / 24.0))), 2, 96);
+    const int n = std::clamp(static_cast<int>(std::ceil(std::fabs(span.sweep) / (3.14159265358979323846 / 48.0))), 2, 96);
     double px = x0, py = y0;
     for (int i = 1; i <= n; ++i) {
       const double t = span.startAngle + span.sweep * i / n;
@@ -577,6 +643,8 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
   };
   const int nPoly = static_cast<int>(st.drawing.userPolylineOffsets.size() > 0 ? st.drawing.userPolylineOffsets.size() - 1 : 0);
   for (int pi = 0; pi < nPoly; ++pi) {
+    if (!shown(st.drawing.userPolylineAttrs, static_cast<size_t>(pi)))
+      continue;
     const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
     const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
     for (int vi = v0; vi + 1 < v1; ++vi)
@@ -589,83 +657,149 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
 
   // Linework inside block references bounds areas too (imported drawings put pads and outlines in blocks).
   std::vector<CadBlockWorldSeg> blockSegs;
-  for (const CadBlockRef& ref : st.drawing.cadBlockRefs) {
+  for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
+    if (!shown(st.drawing.cadBlockRefAttrs, bi))
+      continue;
     blockSegs.clear();
-    CadBlockCollectWorldLines(st.drawing.blockDefs, ref, EntityAttributes{}, &blockSegs);
+    CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi],
+                              bi < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[bi] : EntityAttributes{},
+                              &blockSegs);
     for (const CadBlockWorldSeg& s : blockSegs)
-      out->push_back({static_cast<float>(s.x0), static_cast<float>(s.y0), static_cast<float>(s.x1), static_cast<float>(s.y1)});
+      if (layerVisible(s.attr.layer) && onHatchPlane(s.z0) && onHatchPlane(s.z1))
+        out->push_back({s.x0, s.y0, s.x1, s.y1});
   }
 
-  auto tessellate = [&](auto pointAt, int n) {
-    float px = 0.f, py = 0.f;
-    for (int i = 0; i <= n; ++i) {
-      float x = 0.f, y = 0.f;
-      pointAt(i, &x, &y);
-      if (i > 0)
-        out->push_back({px, py, x, y});
-      px = x;
-      py = y;
+  // \p pointAt takes 0..1 along the curve. A full curve ends exactly where it started.
+  const auto tessellate = [&](const auto& pointAt, double sweep, bool full) {
+    const int n = std::clamp(static_cast<int>(std::ceil(std::fabs(sweep) / 6.283185307179586 * 96.0)), 4, 96);
+    const ray3d::Vec3 start = pointAt(0.0);
+    if (!onHatchPlane(start.z))
+      return;
+    const size_t firstSegment = out->size();
+    ray3d::Vec3 prev = start;
+    for (int i = 1; i <= n; ++i) {
+      const ray3d::Vec3 p = full && i == n ? start : pointAt(static_cast<double>(i) / n);
+      if (!onHatchPlane(p.z)) {
+        out->resize(firstSegment);
+        return;
+      }
+      out->push_back({prev.x, prev.y, p.x, p.y});
+      prev = p;
     }
   };
+  constexpr double kTwoPi = 6.283185307179586;
   for (size_t ci = 0; ci < st.drawing.circleCount(); ++ci) {
-    const CadCircleRecord cr = st.drawing.circle(ci);
-    const float cx = static_cast<float>(cr.cx), cy = static_cast<float>(cr.cy), r = static_cast<float>(cr.r);
-    tessellate([&](int i, float* x, float* y) {
-      const double a = 6.283185307179586 * i / 48.0;
-      *x = cx + r * static_cast<float>(std::cos(a));
-      *y = cy + r * static_cast<float>(std::sin(a));
-    }, 48);
-  }
-  for (const CadArc& a : st.drawing.userArcs) {
-    tessellate([&](int i, float* x, float* y) {
-      const double t = static_cast<double>(a.startRad) + static_cast<double>(a.sweepRad) * (i / 48.0);
-      *x = static_cast<float>(a.cx + a.r * static_cast<float>(std::cos(t)));
-      *y = static_cast<float>(a.cy + a.r * static_cast<float>(std::sin(t)));
-    }, 48);
-  }
-  for (const CadEllipse& el : st.drawing.userEllipses) {
-    const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-    if (ma < 1e-8)
+    if (!shown(st.drawing.userCircleAttrs, ci))
       continue;
-    const double ux = el.majVx / ma, uy = el.majVy / ma;
-    const double mb = ma * static_cast<double>(el.ratio);
-    tessellate([&](int i, float* x, float* y) {
-      const double t = 6.283185307179586 * i / 64.0;
-      const double cc = std::cos(t), ss = std::sin(t);
-      *x = static_cast<float>(el.cx + static_cast<float>(ux * ma * cc - uy * mb * ss));
-      *y = static_cast<float>(el.cy + static_cast<float>(uy * ma * cc + ux * mb * ss));
-    }, 64);
+    const CadCircleRecord cr = st.drawing.circle(ci);
+    double nx = 0.0, ny = 0.0, nz = 1.0;
+    if (ci * 3 + 2 < st.drawing.userCircleNormals.size()) {
+      nx = st.drawing.userCircleNormals[ci * 3];
+      ny = st.drawing.userCircleNormals[ci * 3 + 1];
+      nz = st.drawing.userCircleNormals[ci * 3 + 2];
+    }
+    const ucs::Ucs plane = CurvePlane(cr.cx, cr.cy, cr.cz, nx, ny, nz);
+    tessellate([&](double t) { return CurvePointAt(plane, cr.r, kTwoPi * t); }, kTwoPi, true);
+  }
+  for (size_t ai = 0; ai < st.drawing.userArcs.size(); ++ai) {
+    if (!shown(st.drawing.userArcAttrs, ai))
+      continue;
+    const CadArc& a = st.drawing.userArcs[ai];
+    const ucs::Ucs plane = CurvePlane(a);
+    const double start = a.startRad, sweep = a.sweepRad;
+    tessellate([&](double t) { return CurvePointAt(plane, a.r, start + sweep * t); }, sweep, false);
+  }
+  for (size_t ei = 0; ei < st.drawing.userEllipses.size(); ++ei) {
+    const CadEllipse& el = st.drawing.userEllipses[ei];
+    if (!shown(st.drawing.userEllAttrs, ei) ||
+        std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy)) < 1e-8)
+      continue;
+    tessellate([&](double t) { return EllipseWorldPointAt(el, EllipseSpanAngleAt(el, t)); }, el.sweepRad,
+               EllipseIsFullTurn(el));
+  }
+  std::vector<ray3d::Vec3> pts;
+  for (size_t si = 0; si < st.drawing.cadSplines.size(); ++si) {
+    if (!shown(st.drawing.cadSplineAttrs, si))
+      continue;
+    pts.clear();
+    spline::Tessellate(st.drawing.cadSplines[si], kSplineSampleTolerance, &pts);
+    if (!std::all_of(pts.begin(), pts.end(), [&](const auto& p) { return onHatchPlane(p.z); }))
+      continue;
+    for (size_t i = 1; i < pts.size(); ++i)
+      out->push_back({pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y});
   }
 }
 
-bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, std::vector<float>* outLoop) {
-  if (!outLoop)
+bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, CadFilledRegion* out) {
+  if (!out)
     return false;
   std::vector<hatchboundary::Seg> segs;
   CadCollectBoundarySegments(st, &segs);
-  return hatchboundary::TraceEnclosingLoop(segs, wx, wy, outLoop);
+  std::vector<float> outer;
+  if (!hatchboundary::TraceEnclosingLoop(segs, wx, wy, &outer))
+    return false;
+  *out = CadFilledRegion{};
+  // The loops are flat local x,y pairs; the store is interleaved x,y,z (ADR-025 (a)). The region lands on
+  // the work plane like every other created entity (REQ-058).
+  const double z = CadCommitElevation(st);
+  const auto addLoop = [&](const std::vector<float>& loop) {
+    out->loopStart.push_back(static_cast<int>(out->vertsXyz.size() / 3));
+    for (size_t i = 0; i + 1 < loop.size(); i += 2)
+      out->vertsXyz.insert(out->vertsXyz.end(), {loop[i], loop[i + 1], z});
+  };
+  addLoop(outer);
+  for (const std::vector<float>& island : hatchboundary::TraceIslands(segs, outer))
+    addLoop(island);
+  out->patternName = st.hatchPatternName;  // "" / "SOLID" = solid; else a line pattern (ADR-018)
+  out->patternAngleDeg = st.hatchAngleDeg;
+  out->patternScale = std::max(0.01f, st.hatchScale);
+  return true;
 }
 
-bool CadHatchCommitLoop(AppCommandState& st, const std::vector<float>& loop, std::vector<std::string>& log) {
-  if (loop.size() < 6)
+void CadHatchUpdateHover(AppCommandState& st, double wx, double wy) {
+  auto* hs = st.sessionAs<stepengine::HatchSession>();
+  if (!hs)
+    return;
+  const bool sameLook = hs->hoverRegion.patternName == st.hatchPatternName &&
+                        hs->hoverRegion.patternAngleDeg == st.hatchAngleDeg &&
+                        hs->hoverRegion.patternScale == std::max(0.01f, st.hatchScale);
+  if (hs->hoverRevision == st.cadGpuCacheRevision) {
+    if (hs->hoverValid && sameLook && hatchgeom::ContainsPoint(hs->hoverRegion, wx, wy))
+      return;
+    if (!hs->hoverValid && hs->hoverX == wx && hs->hoverY == wy)
+      return;
+  }
+  // Tracing a large drawing is slow: leave the interface most of the time between traces.
+  const auto now = std::chrono::steady_clock::now();
+  if (now < hs->hoverNotBefore) {
+    if (!hatchgeom::ContainsPoint(hs->hoverRegion, wx, wy)) {
+      hs->hoverValid = false;
+      hs->hoverRevision = ~0ull;  // this point has not been traced yet
+    }
+    return;
+  }
+  hs->hoverX = wx;
+  hs->hoverY = wy;
+  hs->hoverRevision = st.cadGpuCacheRevision;
+  hs->hoverPattern.clear();
+  hs->hoverValid = CadHatchTraceAt(st, wx, wy, &hs->hoverRegion);
+  if (hs->hoverValid) {
+    if (const hatchpat::Def* def = hatchpat::Find(st.hatchPatternLibrary, hs->hoverRegion.patternName))
+      hatchpattern::BuildSegmentsInPlane(hs->hoverRegion, *def, &hs->hoverPattern);
+  }
+  const auto done = std::chrono::steady_clock::now();
+  hs->hoverNotBefore = done + 4 * (done - now);
+}
+
+bool CadHatchCommitRegion(AppCommandState& st, CadFilledRegion fr, std::vector<std::string>& log) {
+  if (fr.loopStart.empty() || fr.vertsXyz.size() < 9)
     return false;
   PushUndoSnapshot(st, "Hatch");
-  CadFilledRegion fr;
-  // \p loop is the traced boundary as flat local x,y pairs; the store is interleaved x,y,z
-  // (ADR-025 (a)). The work plane exists now, so the region lands on it like every other created
-  // entity (REQ-058) rather than always on the datum. The tracer works in XY and returns no
-  // elevations, so all vertices share one Z — a hatch is planar anyway.
-  const float hatchZ = CadCommitElevation(st);
-  fr.vertsXyz.reserve(loop.size() / 2 * 3);
-  for (size_t i = 0; i + 1 < loop.size(); i += 2) {
-    fr.vertsXyz.push_back(loop[i + 0]);
-    fr.vertsXyz.push_back(loop[i + 1]);
-    fr.vertsXyz.push_back(hatchZ);
-  }
-  fr.loopStart = {0};
-  fr.patternName = st.hatchPatternName;  // "" / "SOLID" = solid; else a line pattern (ADR-018)
-  fr.patternAngleDeg = st.hatchAngleDeg;
-  fr.patternScale = std::max(0.01f, st.hatchScale);
+  const size_t islands = fr.loopStart.size() - 1;
+  const bool solid = fr.patternName.empty() || fr.patternName == "SOLID";
+  std::string msg = "HATCH — " + (solid ? std::string("solid fill") : fr.patternName) + " placed";
+  if (islands > 0)
+    msg += ", leaving " + std::to_string(islands) + (islands == 1 ? " island open" : " islands open");
   EntityAttributes at = MakeNewEntityAttrs(st);
   if (!st.hatchLayer.empty())
     at.layer = st.hatchLayer;
@@ -681,7 +815,7 @@ bool CadHatchCommitLoop(AppCommandState& st, const std::vector<float>& loop, std
   st.selection.push_back({SelectedEntity::Type::FilledRegion,
                           static_cast<int>(st.drawing.cadFilledRegions.size()) - 1});
   BumpCadGpuCache(st);
-  log.push_back("HATCH — solid fill placed.");
+  log.push_back(msg + ".");
   return true;
 }
 

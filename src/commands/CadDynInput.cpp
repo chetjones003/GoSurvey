@@ -79,7 +79,7 @@ void Reset(Group& g, Mode initial, bool showZ) {
 }
 
 int FieldCount(const Group& g) {
-  if (IsPolar(g.mode))
+  if (IsPolar(g.mode) || g.mode == Mode::Dimensions)
     return 2;
   return (g.showZ || g.zRevealed) ? 3 : 2;
 }
@@ -87,13 +87,15 @@ int FieldCount(const Group& g) {
 std::string Label(const Group& g, int slot) {
   if (IsPolar(g.mode))
     return slot == 0 ? "Distance" : "Angle";
+  if (g.mode == Mode::Dimensions)
+    return slot == 0 ? "Length" : "Width";
   static const char* kAxis[3] = {"X", "Y", "Z"};
   const std::string axis = kAxis[slot < 0 ? 0 : (slot > 2 ? 2 : slot)];
   return g.mode == Mode::Relative ? std::string("\xce\x94") + axis : axis;  // U+0394 GREEK CAPITAL DELTA
 }
 
 std::string LabelLine(const Group& g) {
-  std::string s = IsRelative(g.mode) ? "@ " : "";
+  std::string s = IsRelative(g.mode) && g.mode != Mode::Dimensions ? "@ " : "";
   const int n = FieldCount(g);
   for (int i = 0; i < n; ++i) {
     if (i > 0)
@@ -120,8 +122,10 @@ void EditText(Group& g, int slot, const std::string& textIn) {
       next = Mode::RelativePolar;
     else if (g.mode == Mode::RelativePolar && !g.atTyped)
       next = Mode::Relative;  // LINE's own Distance < Angle: `@` asks for ΔX / ΔY (issue #564 §5)
+    else if (g.mode == Mode::Dimensions)
+      next = Mode::Relative;
     if (next != g.mode) {
-      const bool layoutChanged = IsPolar(next) != IsPolar(g.mode);
+      const bool layoutChanged = IsPolar(next) != IsPolar(g.mode) || g.mode == Mode::Dimensions;
       PushTransition(g, slot, layoutChanged);
       g.mode = next;
       if (layoutChanged)
@@ -155,12 +159,12 @@ void EditText(Group& g, int slot, const std::string& textIn) {
   if (comma != std::string::npos) {
     const std::string left = text.substr(0, comma);
     const std::string right = text.substr(comma + 1);
-    if (IsPolar(g.mode)) {
+    if (IsPolar(g.mode) || g.mode == Mode::Dimensions) {
       if (slot != 0) {
         g.f[static_cast<size_t>(slot)] = FieldFrom(WithoutChar(text, ','));
         return;
       }
-      // A comma after a number in the Distance box makes it a coordinate: absolute X / Y, the
+      // A comma after a number in the Distance or Length box makes it a coordinate: absolute X / Y, the
       // command line's own reading of `5,5` — or ΔX / ΔY once `@` was typed (D-2026-09-28-j).
       PushTransition(g, 1, true);
       g.mode = g.atTyped ? Mode::Relative : Mode::Absolute;
@@ -219,6 +223,31 @@ bool BackspaceAtEmpty(Group& g, int slot) {
   return true;
 }
 
+double ShownValue(const Group& g, const Live& live, int slot) {
+  const double v = live.v[slot];
+  return g.mode == Mode::Dimensions ? std::fabs(v) : v;
+}
+
+bool DimensionsDelta(const Group& g, const Live& live, double* dx, double* dy) {
+  if (g.mode != Mode::Dimensions)
+    return false;
+  double out[2] = {live.v[0], live.v[1]};
+  for (int i = 0; i < 2; ++i) {
+    const Field& f = g.f[static_cast<size_t>(i)];
+    if (!f.locked)
+      continue;
+    double typed = 0.0;
+    if (!ParseNumber(f.text, &typed))
+      return false;
+    const char sign = StringUtil::trimCopy(f.text)[0];
+    const bool signTyped = sign == '+' || sign == '-';
+    out[i] = (!signTyped && live.v[i] < 0.0) ? -typed : typed;
+  }
+  *dx = out[0];
+  *dy = out[1];
+  return true;
+}
+
 std::string Compose(const Group& g, const Live& live, bool directDistance) {
   const int n = FieldCount(g);
   bool anyLocked = false;
@@ -239,6 +268,14 @@ std::string Compose(const Group& g, const Live& live, bool directDistance) {
     const Field& f = g.f[static_cast<size_t>(i)];
     return f.locked ? StringUtil::trimCopy(f.text) : Fmt(live.v[i]);
   };
+
+  if (g.mode == Mode::Dimensions) {
+    double dx = 0.0, dy = 0.0;
+    // Led by a word so the command refuses it (REQ-201): the point parser would read `12..5` as 12 and .5.
+    if (!DimensionsDelta(g, live, &dx, &dy))
+      return "Length " + value(0) + ", Width " + value(1);
+    return at + Fmt(dx) + "," + Fmt(dy);
+  }
 
   if (!IsPolar(g.mode)) {
     std::string s = at + value(0) + "," + value(1);
@@ -324,6 +361,7 @@ dyninput::Live CadDynInputLive(const AppCommandState& cmd, const CadDynInputProm
     live.v[2] = abs.z;
     break;
   case Mode::Relative:
+  case Mode::Dimensions:
     live.v[0] = rel.x;
     live.v[1] = rel.y;
     live.v[2] = rel.z;
@@ -336,4 +374,13 @@ dyninput::Live CadDynInputLive(const AppCommandState& cmd, const CadDynInputProm
     break;
   }
   return live;
+}
+
+bool CadDynInputTypedCorner(const AppCommandState& cmd, const CadDynInputPrompt& prompt, const dyninput::Group& g,
+                            const dyninput::Live& live, ray3d::Vec3* world) {
+  double dx = 0.0, dy = 0.0;
+  if (!prompt.haveBase || (!g.f[0].locked && !g.f[1].locked) || !dyninput::DimensionsDelta(g, live, &dx, &dy))
+    return false;
+  *world = ray3d::Add(prompt.baseWorld, ucs::UcsVectorToWorld(cmd.activeUcs, {dx, dy, 0.0}));
+  return true;
 }

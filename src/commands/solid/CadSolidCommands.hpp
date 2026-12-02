@@ -6,6 +6,9 @@
 /// \ref SurfaceVisible gives for itself: "invisible" and "unclickable" must not be able to disagree
 /// (REQ-084 (d)).
 [[nodiscard]] bool SolidVisible(const AppCommandState& st, size_t solidIndex);
+/// The same for the solids derived from block references and from pipe runs.
+[[nodiscard]] bool BlockRefWorldSolidVisible(const AppCommandState& st, size_t solidIndex);
+[[nodiscard]] bool PipeRunWorldSolidVisible(const AppCommandState& st, size_t solidIndex);
 
 /// True when point cloud \p index is drawn AND clickable, mirroring \ref SolidVisible exactly
 /// (REQ-171 part 14: point clouds had no candidate-generation in either pick path before this).

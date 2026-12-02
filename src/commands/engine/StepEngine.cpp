@@ -229,6 +229,8 @@ CadDynInputPrompt ActiveDynInputPromptFor(const AppCommandState& st) {
   }
   if (dyn.initialRelativePolar)
     p.initialMode = dyninput::Mode::RelativePolar;
+  else if (dyn.initialDimensions && dyn.haveBase)
+    p.initialMode = dyninput::Mode::Dimensions;
   p.directDistance = dyn.directDistance;
   return p;
 }

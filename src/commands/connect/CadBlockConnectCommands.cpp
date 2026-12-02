@@ -127,6 +127,7 @@ void BConnectModeSubmitLine(AppCommandState& st, const std::string& lineIn, std:
       if (mi >= 0) {
         conn.modes.erase(conn.modes.begin() + mi);
         st.blockEditorDirty = true;
+        BumpCadGpuCache(st);
         log.push_back("BCONNECTMODE — removed mode \"" + sess->modeName + "\".");
       }
       stepengine::EndSession(st);
@@ -311,6 +312,7 @@ void BConnectSubmitLine(AppCommandState& st, const std::string& lineIn, std::vec
     const std::string addedName = conn.name;
     st.drawing.blockDefs[static_cast<size_t>(di)].connections.push_back(std::move(conn));
     st.blockEditorDirty = true;
+    BumpCadGpuCache(st);
     log.push_back("BCONNECT — added connection \"" + addedName + "\".");
     stepengine::EndSession(st);
     return;
@@ -393,6 +395,7 @@ void BConnectEditSubmitLine(AppCommandState& st, const std::string& lineIn, std:
     if (CadBlockEqCi(line, "y") || CadBlockEqCi(line, "yes")) {
       def.connections.erase(def.connections.begin() + ci);
       st.blockEditorDirty = true;
+      BumpCadGpuCache(st);
       log.push_back("BCONNECTEDIT — removed \"" + sess->connName + "\".");
       stepengine::EndSession(st);
       return;
@@ -442,11 +445,19 @@ void BConnectEditSubmitLine(AppCommandState& st, const std::string& lineIn, std:
       sess->compatTagPending.clear();
     else if (!line.empty())
       sess->compatTagPending = line;
-    c.nominalSize = sess->nominalSizePending;
-    c.role = sess->rolePending;
-    c.engagementLength = sess->engagementPending;
-    c.compatibilityTag = sess->compatTagPending;
-    st.blockEditorDirty = true;
+    const bool changed =
+        c.nominalSize != sess->nominalSizePending ||
+        c.role != sess->rolePending ||
+        c.engagementLength != sess->engagementPending ||
+        c.compatibilityTag != sess->compatTagPending;
+    if (changed) {
+      c.nominalSize = sess->nominalSizePending;
+      c.role = sess->rolePending;
+      c.engagementLength = sess->engagementPending;
+      c.compatibilityTag = sess->compatTagPending;
+      st.blockEditorDirty = true;
+      BumpCadGpuCache(st);
+    }
     log.push_back("BCONNECTEDIT — updated \"" + sess->connName + "\".");
     stepengine::EndSession(st);
     return;

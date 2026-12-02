@@ -1,7 +1,9 @@
 #include "EditorWindow.hpp"
 #include "EditorViewport.hpp"
 #include "RibbonCatalog.hpp"
+#include "EditorLayerManager.hpp"
 #include "ModelingRibbon.hpp"
+#include <QTextEdit>
 #include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QLineEdit>
@@ -140,65 +142,10 @@ static QIcon RibbonLayerRowIcon(const CadLayerRow& row) {
   pixmap.fill(Qt::transparent);
   QPainter painter(&pixmap);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  const QColor lit(QStringLiteral("#f2c14e")), dim(QStringLiteral("#6c757c")), ice(QStringLiteral("#7cc4ff"));
   const auto cell = [&](int index) { return QRectF(index * (kGlyph + kGap), 0, kGlyph, kGlyph); };
-
-  // Bulb: on = lit glass, off = grey outline.
-  {
-    const QRectF r = cell(0);
-    const QColor c = row.on ? lit : dim;
-    painter.setPen(QPen(c, 1.2));
-    painter.setBrush(row.on ? QBrush(c) : Qt::NoBrush);
-    painter.drawEllipse(QRectF(r.left() + 3.5, r.top() + 1.5, 9, 9));
-    painter.setPen(QPen(c, 1.4));
-    painter.drawLine(QPointF(r.left() + 6, r.top() + 12.5), QPointF(r.left() + 10, r.top() + 12.5));
-    painter.drawLine(QPointF(r.left() + 6.5, r.top() + 14.5), QPointF(r.left() + 9.5, r.top() + 14.5));
-  }
-  // Thawed = sun, frozen = snowflake.
-  {
-    const QRectF r = cell(1);
-    const QPointF c = r.center();
-    if (row.frozen) {
-      painter.setPen(QPen(ice, 1.3));
-      for (int i = 0; i < 3; ++i) {
-        const qreal a = i * 3.14159265358979323846 / 3.0;
-        painter.drawLine(QPointF(c.x() - 6 * std::cos(a), c.y() - 6 * std::sin(a)),
-                         QPointF(c.x() + 6 * std::cos(a), c.y() + 6 * std::sin(a)));
-      }
-    } else {
-      painter.setPen(QPen(lit, 1.3));
-      painter.setBrush(lit);
-      painter.drawEllipse(c, 3.2, 3.2);
-      for (int i = 0; i < 8; ++i) {
-        const qreal a = i * 3.14159265358979323846 / 4.0;
-        painter.drawLine(QPointF(c.x() + 5 * std::cos(a), c.y() + 5 * std::sin(a)),
-                         QPointF(c.x() + 7.2 * std::cos(a), c.y() + 7.2 * std::sin(a)));
-      }
-    }
-  }
-  // Padlock: closed shackle when locked, open when not.
-  {
-    const QRectF r = cell(2);
-    const QColor c = row.locked ? lit : QColor(QStringLiteral("#d9a93c"));
-    painter.setPen(QPen(c, 1.5));
-    painter.setBrush(Qt::NoBrush);
-    QPainterPath shackle;
-    if (row.locked) {
-      shackle.moveTo(r.left() + 5, r.top() + 7);
-      shackle.lineTo(r.left() + 5, r.top() + 5);
-      shackle.arcTo(QRectF(r.left() + 5, r.top() + 1.5, 6, 7), 180, -180);
-      shackle.lineTo(r.left() + 11, r.top() + 7);
-    } else {
-      shackle.moveTo(r.left() + 5, r.top() + 7);
-      shackle.lineTo(r.left() + 5, r.top() + 5);
-      shackle.arcTo(QRectF(r.left() + 5, r.top() + 1.5, 6, 7), 180, -180);
-      shackle.lineTo(r.left() + 11, r.top() + 3.5);
-    }
-    painter.drawPath(shackle);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(c);
-    painter.drawRoundedRect(QRectF(r.left() + 3, r.top() + 7, 10, 7.5), 1.5, 1.5);
-  }
+  PaintLayerGlyph(painter, cell(0), LayerGlyph::On, row.on);
+  PaintLayerGlyph(painter, cell(1), LayerGlyph::Frozen, row.frozen);
+  PaintLayerGlyph(painter, cell(2), LayerGlyph::Locked, row.locked);
   // Layer colour swatch.
   {
     const QRectF r = cell(3);
@@ -1246,7 +1193,7 @@ void EditorWindow::BuildRibbonPages() {
   ribbon->setFixedHeight(kRibbonHeight);
   const QStringList names = {"Home", "Insert", "Annotate", "View", "Manage", "Output", "Survey", "Modeling",
       "Layout", "SurfaceCtx", "SurveyPointCtx", "PointCloudCtx", "BlockEditor", "GeolocationCtx", "PdfCtx", "HatchCtx",
-      "AlignmentCtx", "TestBlock"};
+      "AlignmentCtx", "TextEditorCtx", "TestBlock"};
   for (const auto& name : names) {
     auto* page = new RibbonPage(ribbon); page->setObjectName("ribbonPage_" + name); page->setProperty("ribbonTab", name);
     QStringList panels;
@@ -1259,6 +1206,7 @@ void EditorWindow::BuildRibbonPages() {
     if (name == "PointCloudCtx") panels.prepend("Point Cloud Display");
     if (name == "PointCloudCtx") panels.append("Centerline Fit");
     if (name == "HatchCtx") panels.append("Hatch");
+    if (name == "TextEditorCtx") panels = {"Style", "Formatting", "Paragraph", "Insert", "Tools", "Options", "Close"};
     if (name == "Modeling") panels = {"Primitives", "Create", "Booleans", "Edit", "3D Modify", "Piping"};
     if (name == "PdfCtx") panels = {"Adjust", "Clipping", "Options", "Import"};
     for (const auto& panelName : panels) {
@@ -1307,7 +1255,7 @@ void EditorWindow::BuildRibbonPages() {
           };
           const auto id = Text(item.id);
           if (id.endsWith("Isolate")) { add("Isolate Objects", "ISOLATEOBJECTS"); add("Hide Objects", "HIDEOBJECTS"); add("End Object Isolation", "UNISOLATEOBJECTS"); }
-          else if (id == "##ModPipeFit") for (const auto* part : modelingribbon::kPipeFitPartTypes) add(Text(part), "PIPEFIT " + Text(part));
+          else if (id == "##ModPipeFit") connect(menu, &QMenu::aboutToShow, this, [this, menu] { FillPipeFittingMenu(menu); });
           else if (id == "##GeoMap") for (const auto& map : kOnlineMaps) add(Text(map.label), "@map:" + QString::number(static_cast<int>(map.map)), Text(map.icon));
           else if (id == "##GeoEditLocation") { add("Edit Location", "@drawingSettings"); add("Edit Geographic Marker", "@geoReorient"); }
           else if (id == "##GeoMarkPosition") { add("Lat-Long", "GEOMARKLATLONG"); add("Point", "GEOMARKPOINT"); }
@@ -1376,12 +1324,12 @@ void EditorWindow::BuildRibbonPages() {
       }
       if (name == "View" && panelName == "View") {
         auto* style = combo("ribbonVisualStyle", {"2D Wireframe", "Hidden", "Shaded"});
-        connect(style, &QComboBox::activated, this, [this](int index) { Submit(QString("VISUALSTYLE %1").arg(QStringList{"2D", "HIDDEN", "SHADED"}[index])); });
+        connect(style, &QComboBox::activated, this, [this](int index) { ApplyVisualStyleValue(m_State, std::to_string(index), m_Log); Refresh(); });
         auto* projection = combo("ribbonProjection", {"Orthographic", "Perspective"});
-        connect(projection, &QComboBox::activated, this, [this](int index) { Submit(index ? "PERSPECTIVE ON" : "PERSPECTIVE OFF"); });
+        connect(projection, &QComboBox::activated, this, [this](int index) { ApplyProjectionValue(m_State, index ? "ON" : "OFF", m_Log); Refresh(); });
         auto* fov = new QSpinBox(panel); fov->setObjectName("ribbonFov"); fov->setRange(1, 179); fov->setPrefix("FOV ");
         fov->setSuffix(" deg"); grid->addWidget(fov, 1, col - 1);
-        connect(fov, &QSpinBox::valueChanged, this, [this](int value) { Submit(QString("FOV %1").arg(value)); });
+        connect(fov, &QSpinBox::valueChanged, this, [this](int value) { ApplyFovValue(m_State, std::to_string(value), m_Log); Refresh(); });
       }
       if (name == "View" && panelName == "Named Views") {
         auto* views = combo("ribbonNamedView", {"Top", "Bottom", "Left", "Right", "Front", "Back", "SW Isometric", "SE Isometric", "NE Isometric", "NW Isometric"});
@@ -1583,8 +1531,11 @@ void EditorWindow::BuildRibbonPages() {
         color->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); color->setIconSize(QSize(14, 14));
         color->setAutoRaise(true); color->setFixedSize(170, 18);
         connect(color, &QToolButton::clicked, this, [this, color] {
-          const auto selected = QColorDialog::getColor(color->property("hatchColor").value<QColor>(), this, "Hatch color");
-          if (selected.isValid()) EditRibbonHatch("color", selected.name());
+          std::string storage = CadColorStorageFromRgbPacked(color->property("hatchColor").value<QColor>().rgb() & 0xFFFFFFu);
+          if (!PickCadColor(this, "Hatch color", &storage, false)) return;
+          float rgb[3] = {1.f, 1.f, 1.f};
+          CadColorResolveRgb(storage, 1.f, 1.f, 1.f, rgb);
+          EditRibbonHatch("color", QColor::fromRgbF(rgb[0], rgb[1], rgb[2]).name());
         });
         auto* transparency = CreateRibbonHatchSliderRow(panel, "ribbonHatchTransparency", "Transparency", 0, 100, 0, " %", 100, 10,
             HatchTransparencyToSlider, HatchTransparencyFromSlider,
@@ -1602,6 +1553,7 @@ void EditorWindow::BuildRibbonPages() {
         // The app theme pads inputs to 22 px; compact them so each fits its 18 px ribbon row unclipped.
         panel->setStyleSheet("QComboBox, QAbstractSpinBox { padding:1px 6px; min-height:0px; }");
       }
+      if (name == "TextEditorCtx") FillTextEditorPanel(panelName, panel, grid);
       if (name == "PointCloudCtx" && panelName == "Point Cloud Display") {
         auto* size = new QDoubleSpinBox(panel); size->setObjectName("ribbonPointSize"); size->setRange(1, 10); size->setSingleStep(0.5); size->setPrefix("Size "); grid->addWidget(size, 0, col);
         connect(size, &QDoubleSpinBox::valueChanged, this, [this](double value) { m_State.pointCloudDisplay.pointSizePx = static_cast<float>(value); m_Viewport->update(); });
@@ -1774,7 +1726,8 @@ void EditorWindow::RefreshRibbon() {
     if (item.type == SelectedEntity::Type::FilledRegion && item.index >= 0 && item.index < static_cast<int>(m_State.drawing.cadFilledRegions.size())) hatch = item.index;
   }
   const bool hatchActive = hatch >= 0 || m_State.active == AppCommandState::Kind::Hatch;
-  const QString desired = m_State.blockTest ? "TestBlock" : !m_State.blockEditorName.empty() ? "BlockEditor" : surface >= 0 ? "SurfaceCtx" : point >= 0 ? "SurveyPointCtx" : cloud >= 0 ? "PointCloudCtx" : hatchActive ? "HatchCtx" : alignment >= 0 ? "AlignmentCtx" : QString{};
+  const bool textEditing = m_InPlaceText && !m_State.mtextRichEditorPlain;
+  const QString desired = textEditing ? "TextEditorCtx" : m_State.blockTest ? "TestBlock" : !m_State.blockEditorName.empty() ? "BlockEditor" : surface >= 0 ? "SurfaceCtx" : point >= 0 ? "SurveyPointCtx" : cloud >= 0 ? "PointCloudCtx" : hatchActive ? "HatchCtx" : alignment >= 0 ? "AlignmentCtx" : QString{};
   const QString previous = ribbon->property("selectedContext").toString();
   const QString active = ribbon->currentWidget() ? ribbon->currentWidget()->property("ribbonTab").toString() : "Home";
   if (desired != previous && !desired.isEmpty() && previous.isEmpty()) ribbon->setProperty("beforeContext", active);
@@ -1785,7 +1738,7 @@ void EditorWindow::RefreshRibbon() {
         name == "PointCloudCtx" ? cloud >= 0 : name == "BlockEditor" ? !m_State.blockTest && !m_State.blockEditorName.empty() :
         name == "TestBlock" ? m_State.blockTest.has_value() :
         name == "GeolocationCtx" ? GeolocationRibbonTabVisible(m_State) : name == "PdfCtx" ? pdf >= 0 : name == "HatchCtx" ? hatchActive :
-        name == "AlignmentCtx" ? alignment >= 0 : true;
+        name == "AlignmentCtx" ? alignment >= 0 : name == "TextEditorCtx" ? textEditing : true;
     ribbon->setTabVisible(i, visible); page->setEnabled(drawing);
     if (name == desired) desiredIndex = i;
     QString label = name;
@@ -1797,6 +1750,7 @@ void EditorWindow::RefreshRibbon() {
     else if (name == "GeolocationCtx") label = "Geolocation";
     else if (name == "PdfCtx") label = "PDF Underlay";
     else if (name == "HatchCtx") label = "Hatch";
+    else if (name == "TextEditorCtx") label = "Text Editor";
     else if (name == "AlignmentCtx")
       label = alignment >= 0 ? "Alignment: " + Text(m_State.drawing.alignments[static_cast<std::size_t>(alignment)].name.c_str()) : "Alignment";
     ribbon->setTabText(i, label);

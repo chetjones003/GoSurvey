@@ -219,6 +219,7 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
     src/io/src/LibreDwgMaterial.cpp
     src/io/src/LibreDwgAnnotContext.cpp
     src/io/src/LibreDwgVisualStyle.cpp
+    src/io/src/LinetypeIo.cpp
     src/io/src/LibreDwgLights.cpp
     src/io/src/LibreDwgPlant.cpp
     src/io/src/DxfColors.cpp
@@ -302,6 +303,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/modify/CadOffsetCommands.cpp
   src/commands/modify/CadCurveEditCommands.cpp
   src/commands/modify/CadFilletChamferCommands.cpp
+  src/commands/modify/CadQuickTrim.cpp
   src/commands/modify/CadTrimCommands.cpp
   src/commands/modify/CadJoinOverkillCommands.cpp
   src/commands/CadCommands_Align.cpp

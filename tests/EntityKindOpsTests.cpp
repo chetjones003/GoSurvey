@@ -964,7 +964,7 @@ std::vector<KindRow> BuildTable() {
       Applied([](const EntityProbe& p) { return MapPts(p, MapRot3d); }),
       Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
-      BoxMissed(), // Gap: ComputeSelectionFromRect does not select meshes.
+      Refused(), // An imported mesh has no vertices to stretch.
       Outcome::Erased,
       ExactExtents(16.0, 20.0, 12.0, 15.0, 3.0, 4.0),
   });
@@ -1252,7 +1252,7 @@ std::vector<KindRow> BuildTable() {
       // PipeRun scales its 3D route uniformly even in plan SCALE, leaving nominal pipe OD unchanged (REQ-351).
       Applied([](const EntityProbe& p) { return MapPts(p, MapScale3d); }),
       Duplicated([](const EntityProbe& p) { return MapPts(p, MapMirrorX); }),
-      BoxMissed(), // Gap: ComputeSelectionFromRect skips cadPipeRuns.
+      BoxMissed(), // Picked by the edges of the pipe it draws, and a headless run draws none.
       Outcome::Erased,
       // The centreline widened by the pipe's radius, in 2D and 3D (2D missed pipe runs before issue
       // #1700 phase 4).

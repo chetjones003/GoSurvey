@@ -103,6 +103,7 @@ Type: files; Name: "{app}\GoSurvey.exe"
 ; app assets only — user data lives in %APPDATA%\GoSurvey and is untouched.
 Type: filesandordirs; Name: "{app}\resources\icons"
 Type: filesandordirs; Name: "{app}\resources\hatches"
+Type: filesandordirs; Name: "{app}\resources\linetypes"
 Type: filesandordirs; Name: "{app}\resources\blocks"
 ; The licence texts are rebuilt each release (REQ-520), so a licence removed between releases must not linger.
 Type: filesandordirs; Name: "{app}\licenses"

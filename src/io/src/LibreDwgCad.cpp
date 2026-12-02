@@ -13,6 +13,7 @@
 #include "LibreDwgMaterial.hpp"
 #include "LibreDwgPlant.hpp"
 #include "LibreDwgVisualStyle.hpp"
+#include "LinetypeIo.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
 #include "GoSurvey/Document/cadtablestyle.hpp"
 #include "GoSurvey/Document/styleproperty.hpp"
@@ -3349,7 +3350,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     }
     std::string text = FromT(dwg, e->text);
     if (topLevelModelText || keepsTiltedText)
-      text = AcadMtextToRichWire(text);
+      text = AcadMtextToRichWire(text, e->text_height);
     LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
     if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
@@ -3775,6 +3776,16 @@ void ImportLayers(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& 
     else
       st.drawing.drawingLayerTable.push_back(row);
     ++imported;
+  }
+  // The drawing's current layer (CLAYER). Left at 0, new objects could land on a frozen layer 0 (issue #1624):
+  // drawn, but left out of every box selection.
+  if (Dwg_Object* clayer = dwg->header_vars.CLAYER ? dwg_ref_object(dwg, dwg->header_vars.CLAYER) : nullptr;
+      clayer != nullptr && clayer->fixedtype == DWG_TYPE_LAYER && clayer->tio.object != nullptr &&
+      clayer->tio.object->tio.LAYER != nullptr) {
+    const std::string name = LayoutNameFromT(dwg, clayer->tio.object->tio.LAYER->name);
+    if (std::any_of(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
+                    [&name](const CadLayerRow& layer) { return layer.name == name && !layer.frozen; }))
+      st.drawing.currentLayer = name;
   }
   log.push_back("DWG import — " + std::to_string(imported) + " layer(s).");
   if (undecoded > 0)
@@ -4477,6 +4488,9 @@ struct TableWriter {
     if (lt == nullptr || lt->parent == nullptr)
       return nullptr;
     ltypes[key] = lt->parent->objid;
+    if (layerState != nullptr)
+      for (const CadLinetypeDef& def : layerState->drawing.linetypes)
+        if (LowerAscii(def.name) == key) DwgWriteLinetypePattern(dwg, lt, def);
     return ObjectAt(lt->parent->objid);
   }
 
@@ -8555,7 +8569,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       const CadFieldContext fctx = CadFieldContextFromState(st);
       const std::string fieldText = CadFieldTextForDwgExport(
           st, an.text, fctx, fldCtx.enabled);
-      std::string wire = AcadMtextWireFromPlain(MtextRichFlattenToPlain(SanitizeDwgTextSymbols(fieldText)));
+      std::string wire = AcadMtextWireFromRich(SanitizeDwgTextSymbols(fieldText), an.fontFamily, h);
       Dwg_Entity_MTEXT* e = dwg_add_MTEXT(hdr, &p, bw, wire.c_str());
       if (e != nullptr) {
         e->text_height = h;
@@ -8592,7 +8606,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         if (fldCtx.enabled && e->parent != nullptr && CadTextContainsFieldCodes(an.text)) {
           const std::string nativeWire = DwgExportPrepareAnnotationFieldText(
               &fldCtx, dwg, st, an.text, fctx, e->parent, blockOwnerHandle);
-          std::string nativeFlat = AcadMtextWireFromPlain(MtextRichFlattenToPlain(SanitizeDwgTextSymbols(nativeWire)));
+          std::string nativeFlat = AcadMtextWireFromRich(SanitizeDwgTextSymbols(nativeWire), an.fontFamily, h);
           if (!nativeFlat.empty())
             e->text = dwg_add_u8_input(dwg, nativeFlat.c_str());
         }
@@ -9480,6 +9494,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
     CadCoord::ApplyDocumentOriginRebase(st, 0.5 * (minX + maxX), 0.5 * (minY + maxY), &log);
 
   ImportLayers(st, &dwg, log);
+  st.drawing.linetypes = DwgReadLinetypes(&dwg, [&](char* t) { return FromT(&dwg, reinterpret_cast<BITCODE_T>(t)); });
   ImportStyles(st, &dwg);
   std::unordered_map<std::string, int> skipHist;
   int degenerateExtrusions = 0;
