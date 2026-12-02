@@ -589,6 +589,8 @@ void StartHatchCommand(AppCommandState& st, std::vector<std::string>& log) {
 // edges (closing edge when closed), block linework, and tessellated circles/arcs/ellipses/splines, each in
 // its own plane. Objects on off or frozen layers, and objects hidden by isolation, bound nothing.
 static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<hatchboundary::Seg>* out) {
+  const double elevation = CadCommitElevation(st);
+  const auto onHatchPlane = [elevation](double z) { return std::fabs(z - elevation) <= 1e-6; };
   std::unordered_map<std::string, bool> layerShown;
   const auto layerVisible = [&](const std::string& name) {
     const auto [it, added] = layerShown.try_emplace(name, true);
@@ -607,15 +609,22 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
     if (!shown(st.drawing.userLineAttrs, li))
       continue;
     const CadLineRecord ln = st.drawing.line(li);
-    out->push_back({ln.x0, ln.y0, ln.x1, ln.y1});
+    if (onHatchPlane(ln.z0) && onHatchPlane(ln.z1))
+      out->push_back({ln.x0, ln.y0, ln.x1, ln.y1});
   }
 
   // A polyline edge with a bulge is an arc: follow it, not its chord, or a rounded corner leaves a sliver
   // outside the hatch (and a chord can cross a neighbour the arc never touches).
   const auto polylineEdge = [&](size_t a, size_t b) {
+    if (!onHatchPlane(st.drawing.vertex(a).z) || !onHatchPlane(st.drawing.vertex(b).z))
+      return;
     const double x0 = st.drawing.vertex(a).x, y0 = st.drawing.vertex(a).y;
     const double x1 = st.drawing.vertex(b).x, y1 = st.drawing.vertex(b).y;
     const float bulge = a < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[a] : 0.f;
+    const auto& normals = st.drawing.userPolylineVertsNormal;
+    if (std::fabs(bulge) > 1e-6f && a * 3 + 2 < normals.size() &&
+        std::hypot(normals[a * 3], normals[a * 3 + 1]) > 1e-6f)
+      return;
     const BulgeArcSpan span = std::fabs(bulge) > 1e-6f ? BulgeArc(x0, y0, x1, y1, bulge) : BulgeArcSpan{};
     if (!span.valid) {
       out->push_back({x0, y0, x1, y1});
@@ -656,7 +665,7 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
                               bi < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[bi] : EntityAttributes{},
                               &blockSegs);
     for (const CadBlockWorldSeg& s : blockSegs)
-      if (layerVisible(s.attr.layer))
+      if (layerVisible(s.attr.layer) && onHatchPlane(s.z0) && onHatchPlane(s.z1))
         out->push_back({s.x0, s.y0, s.x1, s.y1});
   }
 
@@ -664,9 +673,16 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
   const auto tessellate = [&](const auto& pointAt, double sweep, bool full) {
     const int n = std::clamp(static_cast<int>(std::ceil(std::fabs(sweep) / 6.283185307179586 * 96.0)), 4, 96);
     const ray3d::Vec3 start = pointAt(0.0);
+    if (!onHatchPlane(start.z))
+      return;
+    const size_t firstSegment = out->size();
     ray3d::Vec3 prev = start;
     for (int i = 1; i <= n; ++i) {
       const ray3d::Vec3 p = full && i == n ? start : pointAt(static_cast<double>(i) / n);
+      if (!onHatchPlane(p.z)) {
+        out->resize(firstSegment);
+        return;
+      }
       out->push_back({prev.x, prev.y, p.x, p.y});
       prev = p;
     }
@@ -707,6 +723,8 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
       continue;
     pts.clear();
     spline::Tessellate(st.drawing.cadSplines[si], kSplineSampleTolerance, &pts);
+    if (!std::all_of(pts.begin(), pts.end(), [&](const auto& p) { return onHatchPlane(p.z); }))
+      continue;
     for (size_t i = 1; i < pts.size(); ++i)
       out->push_back({pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y});
   }

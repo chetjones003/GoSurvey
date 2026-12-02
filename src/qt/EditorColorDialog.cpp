@@ -165,6 +165,8 @@ bool PickColorStorage(QWidget* parent, const QString& title, std::string* storag
   QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
+  auto* ok = buttons->button(QDialogButtonBox::Ok);
+
   // The index colour \p value is exactly, or 0: a true colour that matches the palette is that index colour,
   // and AutoCAD names it by its number.
   const auto exactAci = [&](const std::string& value) {
@@ -178,6 +180,7 @@ bool PickColorStorage(QWidget* parent, const QString& title, std::string* storag
     const bool isIndex = aci > 0;
     if (isIndex) value = codec.fromAci(aci);
     chosen = value;
+    ok->setEnabled(true);
     syncing = true;
     grid->selected = standard->selected = greys->selected = isIndex ? aci : 0;
     grid->update();
@@ -207,8 +210,10 @@ bool PickColorStorage(QWidget* parent, const QString& title, std::string* storag
   if (byBlock) QObject::connect(byBlock, &QPushButton::clicked, &dialog, [&] { show("ByBlock", false); });
   QObject::connect(entry, &QLineEdit::textEdited, &dialog, [&](const QString& text) {
     std::string typed;
-    if (!codec.fromTyped(text.trimmed().toStdString(), &typed)) return;
-    if (!byLayerAndBlock && (codec.isByLayer(typed) || codec.isByBlock(typed))) return;
+    const bool valid = codec.fromTyped(text.trimmed().toStdString(), &typed) &&
+                       (byLayerAndBlock || (!codec.isByLayer(typed) && !codec.isByBlock(typed)));
+    ok->setEnabled(valid);
+    if (!valid) return;
     show(typed, true);
   });
   QObject::connect(trueColor, &QColorDialog::currentColorChanged, &dialog, [&](const QColor& color) {
@@ -216,6 +221,7 @@ bool PickColorStorage(QWidget* parent, const QString& title, std::string* storag
     const std::string packed = codec.fromRgbPacked(color.rgb() & 0xFFFFFFu);
     const int aci = exactAci(packed);
     chosen = aci > 0 ? codec.fromAci(aci) : packed;
+    ok->setEnabled(true);
     grid->selected = standard->selected = greys->selected = aci;
     grid->update();
     standard->update();
