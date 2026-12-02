@@ -219,6 +219,7 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
     src/io/src/LibreDwgMaterial.cpp
     src/io/src/LibreDwgAnnotContext.cpp
     src/io/src/LibreDwgVisualStyle.cpp
+    src/io/src/LinetypeIo.cpp
     src/io/src/LibreDwgLights.cpp
     src/io/src/LibreDwgPlant.cpp
     src/io/src/DxfColors.cpp

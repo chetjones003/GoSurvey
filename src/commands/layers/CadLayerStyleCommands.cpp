@@ -315,6 +315,77 @@ void AppendNewObjectAttrs(AppCommandState& st, std::vector<EntityAttributes>& at
 }
 
 
+void CadCollectUsedLayers(const AppCommandState& st, std::set<std::string>* out) {
+  // Names are matched to the table's own spelling, as everything that resolves a layer does.
+  std::set<std::string> raw;
+  const auto add = [&](const std::string& layer) { raw.insert(layer.empty() ? std::string("0") : layer); };
+  const auto addAttrs = [&](const std::vector<EntityAttributes>& attrs) {
+    for (const EntityAttributes& a : attrs)
+      add(a.layer);
+  };
+  const auto addKind = [&](EntityKind, const std::vector<EntityAttributes>& attrs) { addAttrs(attrs); };
+  auto& drawing = const_cast<AppCommandState&>(st).drawing;  // only read: ForEachEntityAttrs has no const form
+  GoSurvey::Document::ForEachEntityAttrs(drawing, addKind);
+  addAttrs(drawing.featureLineAttrs);
+  addAttrs(drawing.cadPointCloudAttrs);
+  addAttrs(drawing.cadSurfaceAttrs);
+  for (const auto& point : drawing.surveyPoints)
+    add(point.layer);
+  for (const auto& al : drawing.alignments)
+    add(al.layer);
+  for (auto& block : drawing.blockDefs)
+    GoSurvey::Document::ForEachEntityAttrs(block.content, addKind);
+  for (const auto& layout : drawing.paperLayouts) {
+    for (const auto* attrs : {&layout.paperLineAttrs, &layout.paperTextAttrs, &layout.paperCircleAttrs,
+                              &layout.paperArcAttrs, &layout.paperEllAttrs, &layout.paperImageAttrs,
+                              &layout.paperPolyAttrs, &layout.paperFilledRegionAttrs, &layout.paperBlockRefAttrs,
+                              &layout.paperMultileaderAttrs, &layout.paperTableAttrs, &layout.paperSplineAttrs,
+                              &layout.paperPointAttrs})
+      addAttrs(*attrs);
+    for (const auto& vp : layout.viewports)
+      add(vp.layer);
+  }
+  for (const std::string& name : raw)
+    if (const CadLayerRow* row = FindDrawingLayerRowCi(st, name))
+      out->insert(row->name);
+}
+
+// Move everything on layer \p from to layer \p to: every object, in model space, blocks and layouts, and the
+// current layer. The layer table itself is the caller's.
+static void ReassignLayerEverywhere(AppCommandState& st, const std::string& from, const std::string& to) {
+  const auto reassign = [&](std::string& layer) {
+    if (layer == from)
+      layer = to;
+  };
+  const auto reassignAttrs = [&](std::vector<EntityAttributes>& attrs) {
+    for (auto& attr : attrs)
+      reassign(attr.layer);
+  };
+  const auto reassignKind = [&](EntityKind, std::vector<EntityAttributes>& attrs) {
+    reassignAttrs(attrs);
+  };
+  GoSurvey::Document::ForEachEntityAttrs(st.drawing, reassignKind);
+  reassignAttrs(st.drawing.featureLineAttrs);
+  reassignAttrs(st.drawing.cadPointCloudAttrs);
+  reassignAttrs(st.drawing.cadSurfaceAttrs);
+  for (auto& point : st.drawing.surveyPoints)
+    reassign(point.layer);
+  for (auto& block : st.drawing.blockDefs) {
+    GoSurvey::Document::ForEachEntityAttrs(block.content, reassignKind);
+    for (auto& nested : block.content.nested)
+      reassign(nested.attrs.layer);
+  }
+  for (auto& layout : st.drawing.paperLayouts) {
+    for (auto* attrs : {&layout.paperLineAttrs, &layout.paperTextAttrs, &layout.paperCircleAttrs,
+                        &layout.paperArcAttrs, &layout.paperEllAttrs, &layout.paperImageAttrs,
+                        &layout.paperPolyAttrs, &layout.paperFilledRegionAttrs, &layout.paperBlockRefAttrs,
+                        &layout.paperMultileaderAttrs, &layout.paperTableAttrs, &layout.paperSplineAttrs,
+                        &layout.paperPointAttrs})
+      reassignAttrs(*attrs);
+  }
+  reassign(st.drawing.currentLayer);
+}
+
 bool CadRenameDrawingLayer(AppCommandState& st, const std::string& oldNameRaw, const std::string& newNameRaw,
                            std::string* err) {
   const std::string oldN = StringUtil::trimCopy(oldNameRaw);
@@ -344,37 +415,7 @@ bool CadRenameDrawingLayer(AppCommandState& st, const std::string& oldNameRaw, c
     return false;
   }
   PushUndoSnapshot(st, "Rename layer");
-  const auto reassign = [&](std::string& layer) {
-    if (layer == oldN)
-      layer = newN;
-  };
-  const auto reassignAttrs = [&](std::vector<EntityAttributes>& attrs) {
-    for (auto& attr : attrs)
-      reassign(attr.layer);
-  };
-  const auto reassignKind = [&](EntityKind, std::vector<EntityAttributes>& attrs) {
-    reassignAttrs(attrs);
-  };
-  GoSurvey::Document::ForEachEntityAttrs(st.drawing, reassignKind);
-  reassignAttrs(st.drawing.featureLineAttrs);
-  reassignAttrs(st.drawing.cadPointCloudAttrs);
-  reassignAttrs(st.drawing.cadSurfaceAttrs);
-  for (auto& point : st.drawing.surveyPoints)
-    reassign(point.layer);
-  for (auto& block : st.drawing.blockDefs) {
-    GoSurvey::Document::ForEachEntityAttrs(block.content, reassignKind);
-    for (auto& nested : block.content.nested)
-      reassign(nested.attrs.layer);
-  }
-  for (auto& layout : st.drawing.paperLayouts) {
-    for (auto* attrs : {&layout.paperLineAttrs, &layout.paperTextAttrs, &layout.paperCircleAttrs,
-                        &layout.paperArcAttrs, &layout.paperEllAttrs, &layout.paperImageAttrs,
-                        &layout.paperPolyAttrs, &layout.paperFilledRegionAttrs, &layout.paperBlockRefAttrs,
-                        &layout.paperMultileaderAttrs, &layout.paperTableAttrs, &layout.paperSplineAttrs,
-                        &layout.paperPointAttrs})
-      reassignAttrs(*attrs);
-  }
-  reassign(st.drawing.currentLayer);
+  ReassignLayerEverywhere(st, oldN, newN);
   it->name = newN;
   BumpCadGpuCache(st);
   return true;
@@ -395,26 +436,7 @@ bool CadDeleteDrawingLayer(AppCommandState& st, const std::string& nameRaw, std:
     return false;
   }
   PushUndoSnapshot(st, "Delete layer");
-  auto reassign = [&](std::string& L) {
-    if (L == name)
-      L = "0";
-  };
-  for (auto& a : st.drawing.userLineAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.userCircleAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.userArcAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.userEllAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.userPolylineAttrs)
-    reassign(a.layer);
-  for (auto& a : st.drawing.cadAnnotationAttrs)
-    reassign(a.layer);
-  for (auto& p : st.drawing.surveyPoints)
-    reassign(p.layer);
-  if (st.drawing.currentLayer == name)
-    st.drawing.currentLayer = "0";
+  ReassignLayerEverywhere(st, name, "0");
   st.drawing.drawingLayerTable.erase(itRow);
   BumpCadGpuCache(st);
   return true;

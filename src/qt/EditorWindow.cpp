@@ -3185,6 +3185,7 @@ void EditorWindow::Refresh() {
     m_WindowTitle->setText(title); setWindowTitle(title);
   }
   RefreshProperties();
+  RefreshLayers();
   RefreshToolspace();
   RefreshRibbon();
   m_Viewport->RefreshCommandCursor();

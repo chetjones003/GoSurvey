@@ -1,4 +1,5 @@
 #include "GsIo.hpp"
+#include "LinetypeIo.hpp"
 #include "GsAnnotationJson.hpp"
 #include "GoSurvey/IO/PdfPlacementJson.hpp"
 
@@ -2239,6 +2240,7 @@ json BuildRoot(const AppCommandState& st) {
   }
   doc["filledRegions"] = std::move(fills);
 
+  if (!st.drawing.linetypes.empty()) LinetypesToJson(st.drawing.linetypes, &doc["linetypes"]);
   if (!st.drawing.annotationScales.empty()) {
     json scales = json::array();
     for (const CadAnnotationScale& s : st.drawing.annotationScales) {
@@ -5449,6 +5451,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       st.drawing.cadFilledRegionAttrs.push_back(EntityAttributesFromJson(o));
   }
 
+  if (doc.contains("linetypes")) st.drawing.linetypes = LinetypesFromJson(doc["linetypes"]);  // else the DWG's table stands
   st.drawing.annotationScales.clear();
   if (doc.contains("annotationScales") && doc["annotationScales"].is_array()) {
     for (const auto& el : doc["annotationScales"]) {

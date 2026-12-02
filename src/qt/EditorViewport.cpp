@@ -1,6 +1,7 @@
 // GLEW must precede Qt's OpenGL headers.
 #include <GL/glew.h>
 #include "EditorViewport.hpp"
+#include "EditorLayerManager.hpp"
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 #include <GoSurvey/Renderer/ViewportProjection.hpp>  // REQ-061/REQ-518: viewport overlay through its camera
 #include "CadRubberPreview.hpp"
@@ -48,6 +49,7 @@ QString QtAsset(const QString& relative);
 #include <QLayout>
 #include <QWheelEvent>
 #include <algorithm>
+#include <fstream>
 #include <cassert>
 #include "CadCommands.hpp"
 #include "GoSurvey/Pdf/PdfAttach.hpp"
@@ -708,6 +710,7 @@ void EditorViewport::paintGL() {
   ProcessPendingViewportZoom(m_State, nullptr, nullptr, nullptr, w, h,
       static_cast<float>(width()) / static_cast<float>(std::max(1, height())), m_Log);
   CadSyncFloatingView(m_State);
+  if (SyncQtLinetypes(m_State, ResolveBundledAssetPath(std::filesystem::path("resources") / "linetypes" / "acad.lin"))) ++m_RenderRevision;
   // On a layout the sheet is drawn; editing inside one of its viewports draws the live model over that
   // viewport as well.
   const bool sheet = m_State.activeSpaceIndex >= 0 &&
