@@ -19,6 +19,23 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
+## 0.8.44
+
+- RECT now lets you enter a rectangle’s length and width at the cursor, with the preview matching the typed dimensions and sides aligned to the UCS for a Z-rotated UCS.
+- BLOCKREDEF now rejects replacement block content that contains direct or indirect circular references.
+- BSAVEAS now saves the live geometry from the block editor into the new block definition.
+- BSAVEAS now keeps the new definition and its saved state when you discard edits after switching blocks in BEDIT.
+- PURGE and -PURGE now refuse to remove block definitions while BEDIT is open and check references on every paper layout before removing a definition.
+- Dimension arrowheads now retain their resolved size on short linear, aligned, and angular dimensions, moving outside extension lines when they do not fit inside.
+- BEDITADD now preserves visibility states for lines added during an active block-edit session and for lines added to existing definitions.
+- Paper-space solid fills and PDF output now honor entity and ByLayer colors and transparency.
+- BLOCK now treats an omitted or blank mode as CONVERT and rejects modes other than CONVERT, DELETE, or RETAIN before changing the drawing.
+- BCLOSE now recognizes metadata changes as unsaved block edits and prompts you to save, discard, or cancel before closing.
+- BLOCKRENAME now updates references to the renamed definition in model space, paper layouts, nested blocks, styles, and active BEDIT sessions.
+- Edit TEXT and MTEXT directly in the drawing, with a formatting toolbar and ruler for MTEXT.
+- HATCH previews the area and pattern under the cursor before you click, and ignores hidden objects when finding boundaries.
+- Keep the Layer Properties Manager open while you draw and dock it to the window edge.
+
 ## 0.8.39
 
 - Blocks now show and plot their text, attributes, arcs and ellipses in the model, through viewports and on sheets, and keep attribute placement and heights through DWG.
