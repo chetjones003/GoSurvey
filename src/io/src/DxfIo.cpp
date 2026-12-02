@@ -746,7 +746,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
                        std::vector<SurveyPoint>* embeddedPointsLocal,
                        const std::unordered_map<std::string, DxfTextStyle>* textStyles,
                        int* degenerateExtrusionsOut, bool preserveInsertRefs = false,
-                       const NativeDxfDimensions* nativeDimensions = nullptr) {
+                       const NativeDxfDimensions* nativeDimensions = nullptr,
+                       bool restoreExportedDimensions = false) {
   // Counted here, reported once by the caller, in the shape the other four counters already use.
   const auto refuseDegenerateExtrusion = [&]() {
     if (degenerateExtrusionsOut)
@@ -1387,7 +1388,10 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     std::vector<double> vb;  // group 42 bulge, one per vertex (0 = the edge leaving it is straight)
   };
 
-  const auto dimensionDefinitions = dxf_dimension::ReadDefinitions(t, entBegin, entEnd);
+  // Only the exported model-space LINE/TEXT group has a definition in this coordinate frame.
+  std::unordered_map<std::string, dxf_dimension::Definition> dimensionDefinitions;
+  if (restoreExportedDimensions)
+    dimensionDefinitions = dxf_dimension::ReadDefinitions(t, entBegin, entEnd, EntityRangeIsPaperSpace);
   size_t i = entBegin;
   while (i < entEnd) {
     if (t[i].code != 0) {
@@ -1397,29 +1401,6 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     const std::string& typ = t[i].value;
     size_t j = entEnd;
     collectEntityRange(i, &j);
-
-    if (!dimensionDefinitions.empty() && typ == "LINE" &&
-        dimensionDefinitions.count(dxf_dimension::ReadData(t, i + 1, j))) {
-      i = j;
-      continue;
-    }
-    if (!dimensionDefinitions.empty() && typ == "TEXT") {
-      EntityBase base;
-      std::string handle;
-      for (size_t k = i + 1; k < j; ++k) {
-        base.parse(t[k].code, t[k].value);
-        if (t[k].code == 5)
-          handle = t[k].value;
-      }
-      if (const auto definition = dimensionDefinitions.find(handle); definition != dimensionDefinitions.end()) {
-        st.drawing.cadAnnotations.push_back(dxf_dimension::InDrawingFrame(
-            definition->second.annotation, definition->second.originX - st.drawing.worldDocumentOriginX,
-            definition->second.originY - st.drawing.worldDocumentOriginY));
-        st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
-        i = j;
-        continue;
-      }
-    }
 
     if (EqCiNorm(typ, "VIEWPORT")) {
       (*skippedViewport)++;
@@ -1493,6 +1474,29 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       (*skippedPaper)++;
       i = j;
       continue;
+    }
+
+    if (!dimensionDefinitions.empty() && typ == "LINE" &&
+        dimensionDefinitions.count(dxf_dimension::ReadData(t, i + 1, j))) {
+      i = j;
+      continue;
+    }
+    if (!dimensionDefinitions.empty() && typ == "TEXT") {
+      EntityBase base;
+      std::string handle;
+      for (size_t k = i + 1; k < j; ++k) {
+        base.parse(t[k].code, t[k].value);
+        if (t[k].code == 5)
+          handle = t[k].value;
+      }
+      if (const auto definition = dimensionDefinitions.find(handle); definition != dimensionDefinitions.end()) {
+        st.drawing.cadAnnotations.push_back(dxf_dimension::InDrawingFrame(
+            definition->second.annotation, definition->second.originX - st.drawing.worldDocumentOriginX,
+            definition->second.originY - st.drawing.worldDocumentOriginY));
+        st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
+        i = j;
+        continue;
+      }
     }
 
     if (typ == "LINE") {
@@ -3256,7 +3260,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   if (hasEntitiesSec)
     ParseEntityRegion(pairs, eb, ee, st, layerRgb, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &coordMagMax, &skippedPaper,
                       &skippedViewport, &skipped, &skipHist, &embeddedPoints, &textStyles,
-                      &degenerateExtrusions, /*preserveInsertRefs=*/true, nativeDimensions);
+                      &degenerateExtrusions, /*preserveInsertRefs=*/true, nativeDimensions, /*restoreExportedDimensions=*/true);
 
   // Polylines count as geometry. Before they had a sink of their own, a file holding nothing but
   // polylines still filled userLinesFlat; now it does not, and without this a polyline-only DXF
@@ -3278,7 +3282,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
       log.push_back("DXF import — ENTITIES empty after model-space filter; reading geometry from *MODEL_SPACE block.");
     ParseEntityRegion(pairs, mb, me, st, layerRgb, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &coordMagMax, &skippedPaper,
                       &skippedViewport, &skipped, &skipHist, &embeddedPoints, &textStyles,
-                      &degenerateExtrusions, /*preserveInsertRefs=*/true, nativeDimensions);
+                      &degenerateExtrusions, /*preserveInsertRefs=*/true, nativeDimensions, /*restoreExportedDimensions=*/true);
   }
 
   const size_t nLines = st.drawing.lineCount();
