@@ -29,6 +29,9 @@ void AppendNewObjectAttrs(AppCommandState& st, std::vector<EntityAttributes>& at
 bool CadRenameDrawingLayer(AppCommandState& st, const std::string& oldName, const std::string& newName, std::string* err);
 
 bool CadDeleteDrawingLayer(AppCommandState& st, const std::string& name, std::string* err);
+/// Delete one or more layers as a single undo step, reassigning their objects to layer "0".
+/// Returns the number of layers deleted; any refused layer adds "<name>: <reason>" to \p errors.
+int CadDeleteDrawingLayers(AppCommandState& st, const std::vector<std::string>& names, std::vector<std::string>* errors);
 /// The layers something in the drawing is on, by the layer table's own spelling.
 void CadCollectUsedLayers(const AppCommandState& st, std::set<std::string>* out);
 

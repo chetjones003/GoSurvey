@@ -350,11 +350,12 @@ void CadCollectUsedLayers(const AppCommandState& st, std::set<std::string>* out)
       out->insert(row->name);
 }
 
-// Move everything on layer \p from to layer \p to: every object, in model space, blocks and layouts, and the
-// current layer. The layer table itself is the caller's.
+// Move everything on layer \p from (case-insensitive) to layer \p to: every object, in model space, blocks and
+// layouts, and the current layer. The layer table itself is the caller's.
 static void ReassignLayerEverywhere(AppCommandState& st, const std::string& from, const std::string& to) {
+  const std::string fromLow = StringUtil::toLowerAsciiCopy(from);
   const auto reassign = [&](std::string& layer) {
-    if (layer == from)
+    if (StringUtil::toLowerAsciiCopy(layer) == fromLow)
       layer = to;
   };
   const auto reassignAttrs = [&](std::vector<EntityAttributes>& attrs) {
@@ -370,6 +371,8 @@ static void ReassignLayerEverywhere(AppCommandState& st, const std::string& from
   reassignAttrs(st.drawing.cadSurfaceAttrs);
   for (auto& point : st.drawing.surveyPoints)
     reassign(point.layer);
+  for (auto& al : st.drawing.alignments)
+    reassign(al.layer);
   for (auto& block : st.drawing.blockDefs) {
     GoSurvey::Document::ForEachEntityAttrs(block.content, reassignKind);
     for (auto& nested : block.content.nested)
@@ -382,6 +385,8 @@ static void ReassignLayerEverywhere(AppCommandState& st, const std::string& from
                         &layout.paperMultileaderAttrs, &layout.paperTableAttrs, &layout.paperSplineAttrs,
                         &layout.paperPointAttrs})
       reassignAttrs(*attrs);
+    for (auto& vp : layout.viewports)
+      reassign(vp.layer);
   }
   reassign(st.drawing.currentLayer);
 }
@@ -402,23 +407,62 @@ bool CadRenameDrawingLayer(AppCommandState& st, const std::string& oldNameRaw, c
   }
   if (newN == oldN)
     return true;
-  if (LayerNameExistsCi(st, newN) && StringUtil::toLowerAsciiCopy(newN) != StringUtil::toLowerAsciiCopy(oldN)) {
+  const std::string oldLow = StringUtil::toLowerAsciiCopy(oldN);
+  if (LayerNameExistsCi(st, newN) && StringUtil::toLowerAsciiCopy(newN) != oldLow) {
     if (err)
       *err = "A layer with that name already exists.";
     return false;
   }
   auto it = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
-                         [&](const CadLayerRow& r) { return r.name == oldN; });
+                         [&](const CadLayerRow& r) { return StringUtil::toLowerAsciiCopy(r.name) == oldLow; });
   if (it == st.drawing.drawingLayerTable.end()) {
     if (err)
       *err = "Layer not found in table.";
     return false;
   }
   PushUndoSnapshot(st, "Rename layer");
-  ReassignLayerEverywhere(st, oldN, newN);
+  ReassignLayerEverywhere(st, it->name, newN);
   it->name = newN;
   BumpCadGpuCache(st);
   return true;
+}
+
+int CadDeleteDrawingLayers(AppCommandState& st, const std::vector<std::string>& namesRaw,
+                           std::vector<std::string>* errors) {
+  std::vector<std::string> targets;
+  std::set<std::string> seenLow;
+  for (const std::string& raw : namesRaw) {
+    const std::string name = StringUtil::trimCopy(raw);
+    const std::string low = StringUtil::toLowerAsciiCopy(name);
+    if (!seenLow.insert(low).second)
+      continue;
+    if (name == "0") {
+      if (errors)
+        errors->push_back(name + ": Layer 0 cannot be deleted.");
+      continue;
+    }
+    const auto itRow = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
+                                    [&](const CadLayerRow& r) { return StringUtil::toLowerAsciiCopy(r.name) == low; });
+    if (itRow == st.drawing.drawingLayerTable.end()) {
+      if (errors)
+        errors->push_back(name + ": Layer not found.");
+      continue;
+    }
+    targets.push_back(itRow->name);
+  }
+  if (targets.empty())
+    return 0;
+  PushUndoSnapshot(st, targets.size() == 1 ? "Delete layer" : "Delete layers");
+  for (const std::string& name : targets) {
+    ReassignLayerEverywhere(st, name, "0");
+    const std::string low = StringUtil::toLowerAsciiCopy(name);
+    st.drawing.drawingLayerTable.erase(
+        std::remove_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
+                       [&](const CadLayerRow& r) { return StringUtil::toLowerAsciiCopy(r.name) == low; }),
+        st.drawing.drawingLayerTable.end());
+  }
+  BumpCadGpuCache(st);
+  return static_cast<int>(targets.size());
 }
 
 bool CadDeleteDrawingLayer(AppCommandState& st, const std::string& nameRaw, std::string* err) {
@@ -428,18 +472,16 @@ bool CadDeleteDrawingLayer(AppCommandState& st, const std::string& nameRaw, std:
       *err = "Layer 0 cannot be deleted.";
     return false;
   }
+  const std::string low = StringUtil::toLowerAsciiCopy(name);
   const auto itRow = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
-                                  [&](const CadLayerRow& r) { return r.name == name; });
+                                  [&](const CadLayerRow& r) { return StringUtil::toLowerAsciiCopy(r.name) == low; });
   if (itRow == st.drawing.drawingLayerTable.end()) {
     if (err)
       *err = "Layer not found.";
     return false;
   }
-  PushUndoSnapshot(st, "Delete layer");
-  ReassignLayerEverywhere(st, name, "0");
-  st.drawing.drawingLayerTable.erase(itRow);
-  BumpCadGpuCache(st);
-  return true;
+  std::vector<std::string> errors;
+  return CadDeleteDrawingLayers(st, {name}, &errors) > 0;
 }
 
 

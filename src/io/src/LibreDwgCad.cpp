@@ -4490,7 +4490,7 @@ struct TableWriter {
     ltypes[key] = lt->parent->objid;
     if (layerState != nullptr)
       for (const CadLinetypeDef& def : layerState->drawing.linetypes)
-        if (LowerAscii(def.name) == key) DwgWriteLinetypePattern(lt, def);
+        if (LowerAscii(def.name) == key) DwgWriteLinetypePattern(dwg, lt, def);
     return ObjectAt(lt->parent->objid);
   }
 

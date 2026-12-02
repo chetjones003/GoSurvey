@@ -1,4 +1,5 @@
 #include "CadCommands.hpp"
+#include "CadCommandsInternal.hpp"  // ComputeSelectionFromRect
 #include "CadDynInput.hpp"
 #include "CadPropertyEdit.hpp"
 #include "CadRubberPreview.hpp"
@@ -7,6 +8,7 @@
 #include "engine/StepEngine.hpp"
 #include "modify/CadModifyRestSessions.hpp"
 #include "modify/CadModifySessions.hpp"
+#include "modify/CadQuickTrim.hpp"
 #include "pipe/CadPipeSiteSessions.hpp"
 #include <limits>
 #include <memory>
@@ -335,4 +337,114 @@ TEST_CASE("RECT previews the typed length and width from the first corner", "[ed
   CHECK(corner.y == 15);
   dyninput::EditText(g, 1, "abc");
   CHECK_FALSE(CadDynInputTypedCorner(st, prompt, g, live, &corner));
+}
+
+TEST_CASE("Quick TRIM and box selection ignore hidden-layer linework inside visible blocks (issue #1624)",
+          "[editor][issue1624]") {
+  AppCommandState st;
+  CadLayerRow off; off.name = "OffLayer"; off.on = false;
+  CadLayerRow frz; frz.name = "FrozenLayer"; frz.frozen = true;
+  CadLayerRow vis; vis.name = "VisibleLayer";
+  st.drawing.drawingLayerTable.push_back(off);
+  st.drawing.drawingLayerTable.push_back(frz);
+  st.drawing.drawingLayerTable.push_back(vis);
+
+  CadBlockDefinition def;
+  def.name = "MIXED_LAYERS";
+  const auto addBlockLine = [&](float x, const char* layer) {
+    def.content.userLinesFlat.insert(def.content.userLinesFlat.end(), {x, 0.f, 0.f, x, 10.f, 0.f});
+    EntityAttributes a;
+    a.layer = layer;
+    def.content.userLineAttrs.push_back(a);
+  };
+  addBlockLine(5.f, "OffLayer");
+  addBlockLine(8.f, "FrozenLayer");
+  addBlockLine(12.f, "0");  // inherits visible block ref layer
+  st.drawing.blockDefs.push_back(def);
+
+  CadBlockRef ref;
+  ref.defName = "MIXED_LAYERS";
+  st.drawing.cadBlockRefs.push_back(ref);
+  EntityAttributes refAttr;
+  refAttr.layer = "VisibleLayer";
+  st.drawing.cadBlockRefAttrs.push_back(refAttr);
+
+  // Target line crossing all three block lines at y = 5.
+  st.drawing.userLinesFlat.insert(st.drawing.userLinesFlat.end(), {0.f, 5.f, 0.f, 20.f, 5.f, 0.f});
+  EntityAttributes lineAttr;
+  lineAttr.layer = "VisibleLayer";
+  st.drawing.userLineAttrs.push_back(lineAttr);
+
+  QuickTrimPlan plan;
+  std::string why;
+  REQUIRE(CadQuickTrimPlan(st, 2.0, 5.0, 1.0f, nullptr, nullptr, &plan, &why));
+  REQUIRE_FALSE(plan.whole);
+  // Hidden cutters at x=5 and x=8 must be ignored; trim reaches the visible cutter at x=12 (t = 12/20 = 0.6).
+  CHECK(plan.lo == Catch::Approx(0.0).margin(1e-4));
+  CHECK(plan.hi == Catch::Approx(0.6).margin(1e-4));
+
+  // Crossing box over only the hidden line at x=5 must not select the block; crossing x=12 selects it.
+  st.selection.clear();
+  ComputeSelectionFromRect(st, 4.f, 4.f, 0.f, 6.f, 6.f, 0.f, /*subtract=*/false, /*windowMode=*/false, false, nullptr, 0, 0);
+  const bool selectedHidden = std::any_of(st.selection.begin(), st.selection.end(), [](const SelectedEntity& e) {
+    return e.type == SelectedEntity::Type::BlockRef;
+  });
+  CHECK_FALSE(selectedHidden);
+  st.selection.clear();
+  ComputeSelectionFromRect(st, 11.f, 4.f, 0.f, 13.f, 6.f, 0.f, /*subtract=*/false, /*windowMode=*/false, false, nullptr, 0, 0);
+  const bool selectedVisible = std::any_of(st.selection.begin(), st.selection.end(), [](const SelectedEntity& e) {
+    return e.type == SelectedEntity::Type::BlockRef;
+  });
+  CHECK(selectedVisible);
+}
+
+TEST_CASE("Layer rename and delete match case-insensitively and bulk delete is one undo step (issue #1624)",
+          "[editor][issue1624]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  std::string err;
+  REQUIRE(CadAddDrawingLayer(st, "Roads", &err));
+  REQUIRE(CadAddDrawingLayer(st, "TempA", &err));
+  REQUIRE(CadAddDrawingLayer(st, "TempB", &err));
+
+  st.drawing.userLinesFlat.insert(st.drawing.userLinesFlat.end(), {0, 0, 0, 10, 0, 0,  0, 1, 0, 10, 1, 0,  0, 2, 0, 10, 2, 0});
+  EntityAttributes a0; a0.layer = "roads";
+  EntityAttributes a1; a1.layer = "tempa";
+  EntityAttributes a2; a2.layer = "TEMPB";
+  st.drawing.userLineAttrs = {a0, a1, a2};
+
+  decltype(st.drawing.alignments)::value_type al;
+  al.name = "CL";
+  al.layer = "ROADS";
+  st.drawing.alignments.push_back(al);
+  PaperLayout layout;
+  layout.name = "Layout1";
+  Viewport vp;
+  vp.layer = "rOaDs";
+  layout.viewports.push_back(vp);
+  st.drawing.paperLayouts.push_back(layout);
+
+  // Case-insensitive rename reassigns model entities, alignments, and paper viewports.
+  REQUIRE(CadRenameDrawingLayer(st, "Roads", "Streets", &err));
+  CHECK(st.drawing.userLineAttrs[0].layer == "Streets");
+  CHECK(st.drawing.alignments[0].layer == "Streets");
+  CHECK(st.drawing.paperLayouts[0].viewports[0].layer == "Streets");
+
+  // Bulk delete removes both TempA and TempB in a single undo step and reports refusal for layer 0.
+  const std::size_t undoBefore = CadActiveUndoStackSize(st);
+  std::vector<std::string> errors;
+  CHECK(CadDeleteDrawingLayers(st, {"0", "TempA", "TempB"}, &errors) == 2);
+  CHECK(errors.size() == 1);
+  CHECK(CadActiveUndoStackSize(st) == undoBefore + 1);
+  CHECK(FindDrawingLayerRowCi(st, "TempA") == nullptr);
+  CHECK(FindDrawingLayerRowCi(st, "TempB") == nullptr);
+  CHECK(st.drawing.userLineAttrs[1].layer == "0");
+  CHECK(st.drawing.userLineAttrs[2].layer == "0");
+
+  // One undo restores both deleted layers and both reassigned entities.
+  REQUIRE(DoUndo(st, log));
+  CHECK(FindDrawingLayerRowCi(st, "TempA") != nullptr);
+  CHECK(FindDrawingLayerRowCi(st, "TempB") != nullptr);
+  CHECK(st.drawing.userLineAttrs[1].layer == "tempa");
+  CHECK(st.drawing.userLineAttrs[2].layer == "TEMPB");
 }

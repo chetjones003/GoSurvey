@@ -209,9 +209,13 @@ void CollectCutters(const AppCommandState& st, const SelectedEntity& target, con
       }
       if (kind == EntityKind::BlockRef) {
         blockSegs.clear();
-        CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[i], EntityAttributes{}, &blockSegs);
-        for (const CadBlockWorldSeg& s : blockSegs)
-          out->segs.push_back({{s.x0, s.y0}, {s.x1, s.y1}});
+        const EntityAttributes refAttr = attrs && i < attrs->size() ? (*attrs)[i] : EntityAttributes{};
+        CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[i], refAttr, &blockSegs);
+        for (const CadBlockWorldSeg& s : blockSegs) {
+          const CadLayerRow* layer = FindDrawingLayerRowCi(st, s.attr.layer);
+          if (!layer || (layer->on && !layer->frozen))
+            out->segs.push_back({{s.x0, s.y0}, {s.x1, s.y1}});
+        }
         continue;
       }
       if (kind == EntityKind::Spline) {
