@@ -19,6 +19,31 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
+## 0.8.39
+
+- Blocks now show and plot their text, attributes, arcs and ellipses in the model, through viewports and on sheets, and keep attribute placement and heights through DWG.
+- The whole program is more compact on low-resolution screens: a larger drawing area, a ribbon you can minimize (Ctrl+F1), and dialogs that fit the screen.
+- MOVE, COPY, ROTATE, SCALE, MIRROR, ARRAY and STRETCH now work consistently across more object types, with previews that match the result; objects that cannot be changed are named with a reason.
+- Text, MTEXT, multileaders, tables, hatches and dimensions can be tilted out of plan and keep their own plane; tilted MTEXT and dimensions have grips.
+- Mirrored text, multileader labels and tables stay readable, as in AutoCAD.
+- DIMLINEAR has a Rotated option, PDF underlays can be mirrored, and point clouds can be moved, rotated, scaled, copied and arrayed.
+- Picking, window selection, object snaps and ZOOM EXTENTS follow the drawn shape of arcs, ellipses, splines and bulges more accurately, in model and paper space.
+- Sheet viewports display model annotations, and plots include table grids, fills, borders and multileaders.
+- PDF underlays keep their source, page, placement and display settings in DWG, and annotative text scales correctly in DWG.
+- BTESTBLOCK previews a block while you edit it, and block commands can be undone.
+- GoSurvey refuses drawing saves and file operations during BEDIT until you run BCLOSE, so a block edit cannot overwrite your drawing.
+- PASTEBLOCK brings in nested blocks and resolves name collisions, and block and modify commands reject malformed numbers.
+- Renaming a layer updates objects in the model, blocks and sheets, and MTEXT frames in blocks keep their shape at large coordinates.
+
+## 0.8.13
+
+- GoSurvey now autosaves open drawings and offers to recover them in a Drawing Recovery dialog after a crash.
+- New TEXT and MTEXT is annotative by default, and MTEXT rotation, grips, scaling and height now behave consistently.
+- Dimensions share one annotation scaling model and can override their own text and arrow sizes.
+- Rotations and dimension measurements stay exact at large survey coordinates.
+- Fixed UI freezes and large memory spikes while drafting.
+- Hatch slider controls commit drags correctly, no longer overlap, and translucent solid fills draw in the right order.
+
 ## 0.8.9
 
 - Editor interaction improvements include clearer TRIM previews, object-snapped PIPERUN input, more accurate text selection and editing, ORTHO-aware previews, and patterned hatch display.
