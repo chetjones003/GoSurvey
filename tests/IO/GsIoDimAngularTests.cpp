@@ -18,6 +18,7 @@
 #include <GoSurvey/Document/CadDimGeom.hpp>
 #include "CadField.hpp"
 #include "CadSnap.hpp"
+#include "DwgIo.hpp"
 #include "GsAnnotationJson.hpp"
 #include "GsIo.hpp"
 #include "GsIoTestSupport.hpp"
@@ -159,6 +160,7 @@ TEST_CASE("DIMANGULAR at state-plane-sized coordinates measures and saves exactl
   CHECK(b.dimExt1Y == a.dimExt1Y);
   CHECK(b.dimExt2X == a.dimExt2X);
   CHECK(b.dimExt2Y == a.dimExt2Y);
+  CHECK(b.dimSignedOffset == a.dimSignedOffset);
 
   std::error_code ec;
   std::filesystem::remove(path, ec);
@@ -379,4 +381,68 @@ TEST_CASE("OSNAP + ROTATE + DIMANGULAR stay exact at survey-scale coordinates (i
   REQUIRE(centers.size() == 1);
   const double blockAngleDeg = std::atan2(centers[0].x - cx, centers[0].y - cy) * 180.0 / kPi;
   CHECK(std::fabs(blockAngleDeg - 62.0) * 3600.0 < 1e-5);
+}
+
+TEST_CASE("Dimension placement keeps the final pick in double precision", "[payload][dimangular]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  auto submit = [&](const char* command) {
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%s", command);
+    ProcessCommandLineSubmit(buffer, static_cast<int>(sizeof(buffer)), st, log);
+  };
+
+  constexpr double x = 3230.9697, y = 5290.5486;
+  constexpr double offset = 0.3123456789;
+  for (const char* command : {"DIMLINEAR", "DIMALIGNED"}) {
+    submit(command);
+    SubmitViewportPick(st, x, y, log);
+    SubmitViewportPick(st, x + 1.0, y, log);
+    SubmitViewportPick(st, x + 0.5, y - offset, log);
+    REQUIRE_FALSE(st.drawing.cadAnnotations.empty());
+    CHECK(st.drawing.cadAnnotations.back().dimSignedOffset == Catch::Approx(-offset).margin(1e-11).epsilon(0));
+    CancelActiveCommand(st, log);
+  }
+
+  submit("DIMANGULAR");
+  SubmitViewportPick(st, x, y, log);
+  SubmitViewportPick(st, x + 1.0, y, log);
+  SubmitViewportPick(st, x, y + 1.0, log);
+  SubmitViewportPick(st, x + offset, y + offset, log);
+  REQUIRE(st.drawing.cadAnnotations.size() == 3);
+  CHECK(st.drawing.cadAnnotations.back().dimSignedOffset ==
+        Catch::Approx(std::sqrt(2.0) * offset).margin(1e-11).epsilon(0));
+
+  auto roundTrip = [&](const char* extension) {
+    auto path = UniqueGsPath("dimension-offset");
+    path.replace_extension(extension);
+    const auto filename = path.string();
+    REQUIRE(SaveDrawingDocument(st, filename.c_str(), log));
+    AppCommandState loaded;
+    REQUIRE(OpenDrawingDocument(loaded, filename.c_str(), log));
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    REQUIRE(loaded.drawing.cadAnnotations.size() == st.drawing.cadAnnotations.size());
+    CHECK(loaded.drawing.lineCount() == 0);
+    for (size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
+      const auto& saved = st.drawing.cadAnnotations[i];
+      const auto& reopened = loaded.drawing.cadAnnotations[i];
+      CHECK(reopened.kind == saved.kind);
+      CHECK(reopened.dimExt1X == Catch::Approx(saved.dimExt1X).margin(1e-9).epsilon(0));
+      CHECK(reopened.dimExt1Y == Catch::Approx(saved.dimExt1Y).margin(1e-9).epsilon(0));
+      CHECK(reopened.dimExt2X == Catch::Approx(saved.dimExt2X).margin(1e-9).epsilon(0));
+      CHECK(reopened.dimExt2Y == Catch::Approx(saved.dimExt2Y).margin(1e-9).epsilon(0));
+      CHECK(reopened.dimSignedOffset == Catch::Approx(saved.dimSignedOffset).margin(1e-9).epsilon(0));
+    }
+  };
+  roundTrip(".dwg");
+  roundTrip(".dxf");
+
+  // A per-viewport annotation scale selects the native DXF writer.
+  PaperLayout layout;
+  layout.name = "Sheet1";
+  layout.viewports.emplace_back();
+  layout.viewports.back().annotationScaleName = "1:1";
+  st.drawing.paperLayouts.push_back(std::move(layout));
+  roundTrip(".dxf");
 }

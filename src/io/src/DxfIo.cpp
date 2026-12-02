@@ -9,6 +9,7 @@
 #include "CadDimStroke.hpp"  // one source for dimension geometry, shared with the viewport and the plot
 #include "CadLinetype.hpp"
 #include "DxfColors.hpp"
+#include "DxfDimensionXdata.hpp"
 #include "DxfEntityEmit.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include "TextStyle.hpp"
@@ -16,6 +17,7 @@
 #include <GoSurvey/Math/ucs.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cctype>
 #include <cstddef>
@@ -730,6 +732,11 @@ void CollectBlockDefinitions(const std::vector<DxfPair>& t,
   }
 }
 
+struct NativeDxfDimensions {
+  const AppCommandState& source;
+  std::unordered_map<uint64_t, size_t> indexByHandle;
+};
+
 void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t entEnd, AppCommandState& st,
                        const std::unordered_map<std::string, uint32_t>& layerRgb,
                        const std::unordered_map<std::string, std::string>& plotStyleNamesByHandle,
@@ -738,7 +745,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
                        int* skippedUnknown, std::unordered_map<std::string, int>* skipCounts,
                        std::vector<SurveyPoint>* embeddedPointsLocal,
                        const std::unordered_map<std::string, DxfTextStyle>* textStyles,
-                       int* degenerateExtrusionsOut, bool preserveInsertRefs = false) {
+                       int* degenerateExtrusionsOut, bool preserveInsertRefs = false,
+                       const NativeDxfDimensions* nativeDimensions = nullptr) {
   // Counted here, reported once by the caller, in the shape the other four counters already use.
   const auto refuseDegenerateExtrusion = [&]() {
     if (degenerateExtrusionsOut)
@@ -1379,6 +1387,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     std::vector<double> vb;  // group 42 bulge, one per vertex (0 = the edge leaving it is straight)
   };
 
+  const auto dimensionDefinitions = dxf_dimension::ReadDefinitions(t, entBegin, entEnd);
   size_t i = entBegin;
   while (i < entEnd) {
     if (t[i].code != 0) {
@@ -1388,6 +1397,29 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     const std::string& typ = t[i].value;
     size_t j = entEnd;
     collectEntityRange(i, &j);
+
+    if (!dimensionDefinitions.empty() && typ == "LINE" &&
+        dimensionDefinitions.count(dxf_dimension::ReadData(t, i + 1, j))) {
+      i = j;
+      continue;
+    }
+    if (!dimensionDefinitions.empty() && typ == "TEXT") {
+      EntityBase base;
+      std::string handle;
+      for (size_t k = i + 1; k < j; ++k) {
+        base.parse(t[k].code, t[k].value);
+        if (t[k].code == 5)
+          handle = t[k].value;
+      }
+      if (const auto definition = dimensionDefinitions.find(handle); definition != dimensionDefinitions.end()) {
+        st.drawing.cadAnnotations.push_back(dxf_dimension::InDrawingFrame(
+            definition->second.annotation, definition->second.originX - st.drawing.worldDocumentOriginX,
+            definition->second.originY - st.drawing.worldDocumentOriginY));
+        st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
+        i = j;
+        continue;
+      }
+    }
 
     if (EqCiNorm(typ, "VIEWPORT")) {
       (*skippedViewport)++;
@@ -2013,10 +2045,13 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       EntityBase base;
       double px10 = NAN, py10 = NAN, px13 = NAN, py13 = NAN, px14 = NAN, py14 = NAN,
              px15 = NAN, py15 = NAN, px16 = NAN, py16 = NAN;
+      uint64_t handle = 0;
       for (size_t k = i + 1; k < j; ++k) {
         const int c = t[k].code;
         const std::string& v = t[k].value;
         base.parse(c, v);
+        if (c == 5 && nativeDimensions)
+          std::from_chars(v.data(), v.data() + v.size(), handle, 16);
         if      (c == 10) ParseDouble(v, &px10);
         else if (c == 20) ParseDouble(v, &py10);
         else if (c == 13) ParseDouble(v, &px13);
@@ -2029,6 +2064,18 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         else if (c == 26) ParseDouble(v, &py16);
       }
       const auto at = base.makeAttr(layerRgb, plotStyleNamesByHandle);
+      if (nativeDimensions) {
+        const auto index = nativeDimensions->indexByHandle.find(handle);
+        if (index != nativeDimensions->indexByHandle.end()) {
+          const auto& drawing = nativeDimensions->source.drawing;
+          st.drawing.cadAnnotations.push_back(dxf_dimension::InDrawingFrame(
+              drawing.cadAnnotations[index->second], drawing.worldDocumentOriginX - st.drawing.worldDocumentOriginX,
+              drawing.worldDocumentOriginY - st.drawing.worldDocumentOriginY));
+          st.drawing.cadAnnotationAttrs.push_back(at);
+          i = j;
+          continue;
+        }
+      }
       auto finitePair = [](double x, double y) { return std::isfinite(x) && std::isfinite(y); };
       if (finitePair(px13, py13) && finitePair(px14, py14))
         appendSegXF(px13, py13, px14, py14, at);
@@ -3033,7 +3080,8 @@ void ActivateDxfCurrentTab(const std::vector<DxfPair>& t, AppCommandState& st) {
   st.lastPaperLayoutIndex = std::max(0, active);
 }
 
-bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {
+bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
+                        const NativeDxfDimensions* nativeDimensions = nullptr) {
   if (!pathUtf8 || pathUtf8[0] == '\0') {
     log.push_back("DXF import — no path.");
     return false;
@@ -3208,7 +3256,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   if (hasEntitiesSec)
     ParseEntityRegion(pairs, eb, ee, st, layerRgb, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &coordMagMax, &skippedPaper,
                       &skippedViewport, &skipped, &skipHist, &embeddedPoints, &textStyles,
-                      &degenerateExtrusions, /*preserveInsertRefs=*/true);
+                      &degenerateExtrusions, /*preserveInsertRefs=*/true, nativeDimensions);
 
   // Polylines count as geometry. Before they had a sink of their own, a file holding nothing but
   // polylines still filled userLinesFlat; now it does not, and without this a polyline-only DXF
@@ -3218,7 +3266,9 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   // see them and did not need to. Now that they have stores of their own, a DXF holding nothing but
   // arcs would otherwise be judged empty and read a SECOND time from the *MODEL_SPACE block —
   // duplicating every entity in it.
-  const bool noGeom = st.drawing.userLinesFlat.empty() && st.drawing.userCirclesCxCyZR.empty() &&
+  const bool noDimensions = std::none_of(st.drawing.cadAnnotations.begin(), st.drawing.cadAnnotations.end(),
+                                         CadAnnotationIsDimension);
+  const bool noGeom = noDimensions && st.drawing.userLinesFlat.empty() && st.drawing.userCirclesCxCyZR.empty() &&
                       st.drawing.userPolylineOffsets.empty() && st.drawing.userArcs.empty() && st.drawing.userEllipses.empty() &&
                       st.drawing.cadSplines.empty() && st.drawing.cadPoints.empty();
   if ((!hasEntitiesSec || noGeom) && hasModelSpace) {
@@ -3228,7 +3278,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
       log.push_back("DXF import — ENTITIES empty after model-space filter; reading geometry from *MODEL_SPACE block.");
     ParseEntityRegion(pairs, mb, me, st, layerRgb, plotStyleNamesByHandle, &blockDefs, xfRoot, 0, &coordMagMax, &skippedPaper,
                       &skippedViewport, &skipped, &skipHist, &embeddedPoints, &textStyles,
-                      &degenerateExtrusions, /*preserveInsertRefs=*/true);
+                      &degenerateExtrusions, /*preserveInsertRefs=*/true, nativeDimensions);
   }
 
   const size_t nLines = st.drawing.lineCount();
@@ -6186,6 +6236,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       const CadDimStrokeParams dxfDimParams = dxfDimParamsFor(an, dimensionStyle);
       if (!CadDimBuildWorldStrokes(an, dxfDimParams, &strokes))
         continue;
+      char labelHandle[24];
+      std::snprintf(labelHandle, sizeof(labelHandle), "%llX",
+                    static_cast<unsigned long long>(entHandle + strokes.segs.size()));
       auto emitLine = [&](float x0, float y0, float x1, float y1) {
         char hb[24];
         std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
@@ -6205,6 +6258,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         emitPair(210, "0.0");
         emitPair(220, "0.0");
         emitPair(230, "1.0");
+        emitPair(1001, "GOSURVEY");
+        emitPair(1000, dxf_dimension::kMarker);
+        emitPair(1000, labelHandle);
         ++nDimExplodedLines;
       };
       // Every stroke, including the arrowhead outlines. The stroke module emits each arrowhead as
@@ -6249,6 +6305,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.rotationDeg =
           std::to_string(static_cast<double>(strokes.labelRotRad) * (180.0 / kPi)); // group 50 is DEGREES
       emitTextRecord(rec);
+      dxf_dimension::WriteDefinition(an, st.drawing.worldDocumentOriginX,
+                                     st.drawing.worldDocumentOriginY, emitPair);
       ++nTextOut;
     } else {
       char hb[24];
@@ -6755,8 +6813,8 @@ bool HasAutoCadViewportState(const AppCommandState& st) {
   return false;
 }
 
-bool HasAutoCadViewportState(const char* pathUtf8, bool& hasState, std::string& error) {
-  hasState = false;
+bool FindNativeDxfData(const char* pathUtf8, bool& hasViewportState, bool& hasDimensions, std::string& error) {
+  hasDimensions = false;
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     error = "DXF path is empty while checking native viewport state.";
     return false;
@@ -6771,11 +6829,8 @@ bool HasAutoCadViewportState(const char* pathUtf8, bool& hasState, std::string& 
     error = "Failed while reading DXF native viewport state.";
     return false;
   }
-  if (text.find("ASDK_XREC_ANNOTATION_SCALE_INFO") != std::string::npos ||
-      text.find("ADSK_XREC_LAYER_COLOR_OVR") != std::string::npos) {
-    hasState = true;
-    return true;
-  }
+  hasViewportState = text.find("ASDK_XREC_ANNOTATION_SCALE_INFO") != std::string::npos ||
+                     text.find("ADSK_XREC_LAYER_COLOR_OVR") != std::string::npos;
 
   // Camera projection and UCS are native VIEWPORT fields and do not require XRECORDs.
   // Detect those fields within VIEWPORT entities so the native-property overlay below runs
@@ -6814,10 +6869,8 @@ bool HasAutoCadViewportState(const char* pathUtf8, bool& hasState, std::string& 
       return false;
     }
     if (code == 0) {
-      if (inViewport && (perspective || (ucsViewport && viewportUcsData))) {
-        hasState = true;
-        return true;
-      }
+      hasViewportState |= inViewport && (perspective || (ucsViewport && viewportUcsData));
+      hasDimensions |= valueLine == "DIMENSION";
       inViewport = valueLine == "VIEWPORT";
       perspective = false;
       ucsViewport = false;
@@ -6845,7 +6898,7 @@ bool HasAutoCadViewportState(const char* pathUtf8, bool& hasState, std::string& 
       viewportUcsData = true;
     }
   }
-  hasState = inViewport && (perspective || (ucsViewport && viewportUcsData));
+  hasViewportState |= inViewport && (perspective || (ucsViewport && viewportUcsData));
   return true;
 }
 
@@ -6853,23 +6906,25 @@ bool HasAutoCadViewportState(const char* pathUtf8, bool& hasState, std::string& 
 
 bool ImportDxfFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {
   bool hasNativeViewportState = false;
-  std::string viewportStateError;
-  if (!HasAutoCadViewportState(pathUtf8, hasNativeViewportState, viewportStateError)) {
-    log.push_back("DXF import failed: " + viewportStateError);
+  bool hasNativeDimensions = false;
+  std::string scanError;
+  if (!FindNativeDxfData(pathUtf8, hasNativeViewportState, hasNativeDimensions, scanError)) {
+    log.push_back("DXF import failed: " + scanError);
     return false;
   }
-  if (!ImportDxfFile_Impl(st, pathUtf8, log))
+  if (!hasNativeViewportState && !hasNativeDimensions)
+    return ImportDxfFile_Impl(st, pathUtf8, log);
+
+  // Use LibreDWG for native viewport and dimension data; keep the established reader for other entities.
+  AppCommandState nativeState;
+  NativeDxfDimensions nativeDimensions{nativeState, {}};
+  std::vector<std::string> nativeLog;
+  if (!ImportLibreCadFile(nativeState, pathUtf8, nativeLog, true, &nativeDimensions.indexByHandle))
+    return !hasNativeViewportState && ImportDxfFile_Impl(st, pathUtf8, log);
+  if (!ImportDxfFile_Impl(st, pathUtf8, log, &nativeDimensions))
     return false;
   if (!hasNativeViewportState)
     return true;
-
-  // Keep all ordinary entities from the established GoSurvey reader, whose entity coverage is
-  // broader. LibreDWG supplies only the viewport-native state that the established reader cannot
-  // yet decode: independent annotation scale, layer colors, UCS and camera projection/lens.
-  AppCommandState nativeState;
-  std::vector<std::string> nativeLog;
-  if (!ImportLibreCadFile(nativeState, pathUtf8, nativeLog, true))
-    return false;
   for (PaperLayout& layout : st.drawing.paperLayouts) {
     const auto nativeLayout = std::find_if(nativeState.drawing.paperLayouts.begin(), nativeState.drawing.paperLayouts.end(),
                                            [&](const PaperLayout& candidate) {

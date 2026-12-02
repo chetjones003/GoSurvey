@@ -7298,7 +7298,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
   world(strokes.ok ? strokes.labelX : an.insX, strokes.ok ? strokes.labelY : an.insY, an.insZ, &textMid);
   Dwg_DIMENSION_common* common = nullptr;
   if (an.kind == CadAnnotation::Kind::DimAligned) {
-    float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+    double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
     double meas = 0.0;
     if (CadDimAlignedGeometry(an, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas)) {
       dwg_point_3d p1{}, p2{};
@@ -7316,7 +7316,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
       }
     }
   } else if (an.kind == CadAnnotation::Kind::DimLinear) {
-    float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+    double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
     double meas = 0.0;
     if (CadDimLinearGeometry(an, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas)) {
       dwg_point_3d p1{}, p2{}, pd{};
@@ -7333,7 +7333,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
       }
     }
   } else if (an.kind == CadAnnotation::Kind::DimAngular) {
-    float a1 = 0, a2 = 0, sweep = 0, bisx = 0, bisy = 0;
+    double a1 = 0, a2 = 0, sweep = 0, bisx = 0, bisy = 0;
     double theta = 0.0;
     if (CadDimAngularComputeFrame(an, &a1, &a2, &sweep, &bisx, &bisy, &theta)) {
       const double R = std::max(an.dimSignedOffset, 1e-6);
@@ -7347,7 +7347,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
         // The wrapper leaves the arc point (DXF 10) unset: on the bisector at the arc's radius, in the
         // dimension's plane (placed where it stands when tilted, issue #1700).
         dwg_point_3d arcPt{};
-        world(an.dimAngVertexX + static_cast<double>(bisx) * R, an.dimAngVertexY + static_cast<double>(bisy) * R,
+        world(an.dimAngVertexX + bisx * R, an.dimAngVertexY + bisy * R,
               an.insZ, &arcPt);
         common->def_pt.x = arcPt.x;
         common->def_pt.y = arcPt.y;
@@ -9426,7 +9426,8 @@ void ImportViewportZoomScales(AppCommandState& st, Dwg_Data* dwg) {
   }
 }
 
-bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log, bool asDxf) {
+bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log, bool asDxf,
+                        std::unordered_map<uint64_t, size_t>* dimensionIndicesByHandle) {
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back(asDxf ? "DXF import — no path." : "DWG import — no path.");
     return false;
@@ -9579,6 +9580,15 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   }
 
   const Xf2 id{};
+  const auto importModelEntity = [&](Dwg_Object* entity) {
+    const size_t index = st.drawing.cadAnnotations.size();
+    ImportObject(st, &dwg, entity, id, 0, &skipHist, &degenerateExtrusions, nullptr, legacyLeaderScale);
+    if (dimensionIndicesByHandle && st.drawing.cadAnnotations.size() == index + 1 &&
+        CadAnnotationIsDimension(st.drawing.cadAnnotations.back()) &&
+        (entity->fixedtype == DWG_TYPE_DIMENSION_LINEAR || entity->fixedtype == DWG_TYPE_DIMENSION_ALIGNED ||
+         entity->fixedtype == DWG_TYPE_DIMENSION_ANG3PT))
+      dimensionIndicesByHandle->emplace(entity->handle.value, index);
+  };
   std::vector<TaggedAlignment> taggedAlignments;  // REQ-496.2: GoSurvey alignment entities, rebuilt below
   const std::unordered_set<BITCODE_RLL> civilAlignments = ImportCivilAlignments(st, &dwg, log);  // REQ-496.3
   Dwg_Object* mspace = dwg_model_space_object(&dwg);
@@ -9587,7 +9597,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
       if (IsPaperLayoutEntity(&dwg, e) || civilAlignments.count(e->handle.value) != 0 ||
           CollectTaggedAlignmentEntity(st, &dwg, e, &taggedAlignments))
         continue;
-      ImportObject(st, &dwg, e, id, 0, &skipHist, &degenerateExtrusions, nullptr, legacyLeaderScale);
+      importModelEntity(e);
     }
     ImportPlantParts(st, &dwg, mspace, &skipHist);
   }
@@ -9612,7 +9622,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
         continue;
       if (ty == DWG_TYPE_POLYLINE_PFACE || ty == DWG_TYPE_POLYLINE_MESH || ty == DWG_TYPE__3DFACE)
         continue;
-      ImportObject(st, &dwg, o, id, 0, &skipHist, &degenerateExtrusions, nullptr, legacyLeaderScale);
+      importModelEntity(o);
     }
   }
   if (st.drawing.cadMeshes.empty()) {
