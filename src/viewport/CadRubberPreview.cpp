@@ -5,6 +5,7 @@
 #include "CadDimStroke.hpp"
 #include "CadCoordinateFrame.hpp"
 #include <GoSurvey/Geometry/geom2d.hpp>
+#include "GoSurvey/Document/CadPipePorts.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"  // CadBuildPipeRunSolids (issue #486 increment B2 / REQ-345)
 
 #include <vector>
@@ -569,18 +570,60 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     }
   }
 
-  if (const auto* is = cmd.sessionAs<stepengine::InsertBlockSession>()) {
+  // Connection points, while a block or a pipe is being placed: a ring facing along the point's outward
+  // direction, and a short line out of it (issue #1624).
+  const auto portMarker = [&](const ray3d::Vec3& p, const ray3d::Vec3& outward) {
+    const double px = 2.0 * static_cast<double>(orthoHalfH) / std::max(1, fbHeightPx);
+    const ucs::Ucs ring = CurvePlane(p.x, p.y, p.z, outward.x, outward.y, outward.z);
+    ray3d::Vec3 prev = CurvePointAt(ring, 7.0 * px, 0.0);
+    for (int i = 1; i <= 16; ++i) {
+      const ray3d::Vec3 q = CurvePointAt(ring, 7.0 * px, 6.283185307179586 * i / 16.0);
+      PushRubberSegViewRel(rubberLines, prev.x, prev.y, q.x, q.y, 0., 0., static_cast<float>(prev.z),
+                           static_cast<float>(q.z));
+      prev = q;
+    }
+    const ray3d::Vec3 tip = ray3d::Add(p, ray3d::Scale(ring.zAxis, 18.0 * px));
+    PushRubberSegViewRel(rubberLines, p.x, p.y, tip.x, tip.y, 0., 0., static_cast<float>(p.z), static_cast<float>(tip.z));
+  };
+  const auto blockPorts = [&](const CadBlockRef& ref) {
+    std::vector<CadBlockWorldConnection> ports;
+    CadBlockCollectWorldConnections(cmd.drawing.blockDefs, ref, -1, &ports);
+    for (const CadBlockWorldConnection& c : ports)
+      portMarker({c.x, c.y, c.z}, {c.nx, c.ny, c.nz});
+  };
+  const auto* routing = cmd.sessionAs<stepengine::PipeRunSession>();
+  const auto* inserting = cmd.sessionAs<stepengine::InsertBlockSession>();
+  if (routing || inserting) {
+    for (CadBlockDefinition& d : cmd.drawing.blockDefs)
+      (void)CadBlockDerivePipePorts(&d);
+    const int insertDef = CadBlockFindDef(cmd.drawing.blockDefs, cmd.insertBlockName);
+    if (routing || (insertDef >= 0 && !cmd.drawing.blockDefs[static_cast<size_t>(insertDef)].connections.empty())) {
+      for (size_t i = 0; i < cmd.drawing.cadBlockRefs.size(); ++i)
+        if (i >= cmd.drawing.cadBlockRefAttrs.size() ||
+            !CadEntityIdHidden(&cmd.hiddenEntityIds, cmd.drawing.cadBlockRefAttrs[i].id))
+          blockPorts(cmd.drawing.cadBlockRefs[i]);
+      for (size_t i = 0; i < cmd.drawing.cadPipeRuns.size(); ++i) {
+        CadPipeRunEndPort start, end;
+        if ((routing && routing->liveIndex == static_cast<int>(i)) ||
+            !CadPipeRunEndPorts(cmd.drawing.cadPipeRuns[i], &start, &end))
+          continue;
+        portMarker(start.point, start.outwardNormal);
+        portMarker(end.point, end.outwardNormal);
+      }
+    }
+  }
+  if (const auto* is = inserting) {
     using IPh = stepengine::InsertBlockPhase;
-    if (is->phase == IPh::WaitInsertPoint || is->phase == IPh::WaitScale ||
+    if (is->phase == IPh::WaitInsertPoint || is->phase == IPh::WaitScale || is->phase == IPh::WaitConnectorTarget ||
         is->phase == IPh::WaitRotation || is->phase == IPh::WaitAlignFace) {
       float pickZ = zc;
-      if (is->phase == IPh::WaitInsertPoint || is->phase == IPh::WaitScale) {
+      if (is->phase == IPh::WaitInsertPoint || is->phase == IPh::WaitScale || is->phase == IPh::WaitConnectorTarget) {
         pickZ = cmd.uiCursorWorldZ;
         if (cmd.viewportSnapPickValid)
           pickZ = cmd.viewportSnapPickLocalZ;
       }
       // Drag indicator from the fixed insertion point to the cursor during scale/rotation/align picks.
-      if (is->phase != IPh::WaitInsertPoint) {
+      if (is->phase != IPh::WaitInsertPoint && is->phase != IPh::WaitConnectorTarget) {
         float lx = curXf;
         float ly = curYf;
         float lz = pickZ;
@@ -592,7 +635,13 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       // Live ghost: 2D linework + B-rep wireframe edges at the committed transform (issue #475 inc3).
       CadBlockXform gxf;
       if (CadBlockInsertPreviewXform(cmd, curXf, curYf, pickZ, &gxf))
+      {
         AppendInsertBlockGhostRubber(cmd, gxf, rubberLines);
+        CadBlockRef ghost;
+        ghost.defName = cmd.insertBlockName;
+        ghost.xf = gxf;
+        blockPorts(ghost);
+      }
     }
   }
 
@@ -860,6 +909,27 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     }
     const std::chrono::duration<double, std::milli> ghostMs = std::chrono::steady_clock::now() - ghostT0;
     cmd.pipeRunPerf.ghost.Add(ghostMs.count());
+  }
+
+  // HATCH: the area under the cursor, exactly as a click would fill it.
+  if (const auto* hs = cmd.sessionAs<stepengine::HatchSession>()) {
+    CadHatchUpdateHover(cmd, curX, curY);
+    if (hs->hoverValid) {
+      const std::vector<double>& v = hs->hoverRegion.vertsXyz;
+      for (std::size_t k = 0; k < hs->hoverRegion.loopStart.size(); ++k) {
+        const std::size_t first = static_cast<std::size_t>(hs->hoverRegion.loopStart[k]);
+        const std::size_t end = k + 1 < hs->hoverRegion.loopStart.size()
+                                    ? static_cast<std::size_t>(hs->hoverRegion.loopStart[k + 1]) : v.size() / 3;
+        for (std::size_t i = first, j = end - 1; i < end; j = i++)
+          PushRubberSegViewRel(rubberLines, v[j * 3], v[j * 3 + 1], v[i * 3], v[i * 3 + 1], 0., 0.,
+                               static_cast<float>(v[j * 3 + 2]), static_cast<float>(v[i * 3 + 2]));
+      }
+      const std::vector<double>& p = hs->hoverPattern;
+      if (p.size() <= 20000u * 6u)
+        for (std::size_t i = 0; i + 5 < p.size(); i += 6)
+          PushRubberSegViewRel(rubberLines, p[i], p[i + 1], p[i + 3], p[i + 4], 0., 0.,
+                               static_cast<float>(p[i + 2]), static_cast<float>(p[i + 5]));
+    }
   }
 
   // EXTRACTCENTERLINE (REQ-347): the preview is exactly the hover's already-computed fit — no

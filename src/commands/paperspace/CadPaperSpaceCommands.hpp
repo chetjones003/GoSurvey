@@ -52,6 +52,12 @@ void StartVpThawCommand(AppCommandState& st, std::vector<std::string>& log);
 
 // --- Floating model space (REQ-036) ---
 bool InFloatingModelSpace(const AppCommandState& cmd);
+/// The viewport being edited in place, or null.
+const Viewport* CadFloatingViewport(const AppCommandState& cmd);
+Viewport* CadFloatingViewport(AppCommandState& cmd);
+/// Write the live view direction back to the viewport being edited, or, when its display is locked, put the
+/// viewport's direction back in the live fields. Called once a frame.
+void CadSyncFloatingView(AppCommandState& cmd);
 
 /// REQ-036: grab the nearest grip of a selected entity within \p tolWorld of (lx,ly) in LOCAL model coords;
 /// arms the grip drag and stores originals (for the floating viewport, where the screen-space grab cannot be

@@ -21,6 +21,7 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/QtViewCube.cpp
   src/qt/QtAnnotations.cpp
   src/qt/EditorViewport.cpp
+  src/qt/EditorViewportControls.cpp
   src/qt/EditorProjects.cpp
   src/qt/EditorProjectSettings.cpp
   src/qt/EditorProjectAttach.cpp
@@ -40,6 +41,10 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorPointTableDialog.cpp
   src/qt/EditorLayerManager.cpp
+  src/qt/EditorColorDialog.cpp
+  src/qt/EditorTextEditor.cpp
+  src/qt/EditorTextEditorTools.cpp
+  src/qt/TextEditorIcons.cpp
   src/qt/EditorProperties.cpp
   src/qt/EditorSurfaces.cpp
   src/qt/EditorSurfaceManager.cpp
@@ -102,7 +107,7 @@ add_custom_command(TARGET GoSurveyQt POST_BUILD
 set(_res "${CMAKE_SOURCE_DIR}/resources")
 set(_out "$<TARGET_FILE_DIR:GoSurveyQt>/resources")
 set(GOSURVEY_RESOURCE_FILES default-template.gst whats-new.md whats-new-bg.png splash-bg.png qt-splash-bg.png)
-set(GOSURVEY_RESOURCE_DIRS icons hatches blocks fonts drawing-templates wiki whats-new)
+set(GOSURVEY_RESOURCE_DIRS icons hatches linetypes blocks fonts drawing-templates wiki whats-new)
 foreach(_file IN LISTS GOSURVEY_RESOURCE_FILES ITEMS wiki/Home.md)
   if(NOT EXISTS "${_res}/${_file}")
     message(FATAL_ERROR "resources/${_file} is required.")

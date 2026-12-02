@@ -56,6 +56,7 @@ enum class ChamferPhase : std::uint8_t {
 };
 
 enum class TrimPhase : std::uint8_t {
+  Quick,  ///< every object cuts; a click removes the piece under it
   SelectCuttingEdges,
   CuttingLine_WaitP1,
   CuttingLine_WaitP2,
@@ -239,6 +240,9 @@ class TrimSession final : public CommandSession {
   TrimPhase phase = TrimPhase::SelectCuttingEdges;
   std::vector<SelectedEntity> cutters;
   std::vector<PaperEntityRef> paperCutters;
+  /// Quick: a first fence point has been picked in empty space; the next click trims what the fence crosses.
+  bool fence = false;
+  double fenceX = 0.0, fenceY = 0.0;
   float cutInfP1x = 0.f;
   float cutInfP1y = 0.f;
   float cutInfP1z = 0.f;

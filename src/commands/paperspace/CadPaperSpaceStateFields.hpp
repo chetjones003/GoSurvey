@@ -107,6 +107,11 @@
   // the paper layout (sheet + viewports stay visible); model edit/snap/draw is routed through the viewport.
   int    floatingViewportLayout = -1;   ///< paper layout of the floating viewport, or -1 if not floating.
   int    floatingViewportIndex = -1;    ///< viewport being edited in place, or -1.
+  /// The model view's own direction and projection, parked while a viewport is edited in place: the live
+  /// fields then hold that viewport's (issue #1624).
+  float floatingStashAzimuthDeg = 0.f, floatingStashElevationDeg = 90.f, floatingStashRollDeg = 0.f;
+  float floatingStashFovDeg = 45.f;
+  Camera::Projection floatingStashProjection = Camera::Projection::Orthographic;
   /// REQ-155 (issue #155): while floating model space is entered, \ref activeUcs holds that
   /// VIEWPORT's active UCS (so coordinate entry / grid / ORTHO / readout / UCSFOLLOW resolve
   /// against the viewport's frame). The drawing-scoped UCS is parked here for the duration and

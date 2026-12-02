@@ -1,5 +1,6 @@
 #pragma once
 
+#include <GoSurvey/Document/Linetype.hpp>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -115,6 +116,7 @@ struct DrawingContent : CadDrawingEntityStore {
   /// Annotation scales (issue #622) and viewport scale presets are drawing settings, not entity
   /// collections, so they remain part of the Commands-owned drawing content.
   std::vector<CadAnnotationScale> annotationScales;
+  std::vector<CadLinetypeDef> linetypes;  ///< the drawing's own linetype table (issue #1624)
   std::vector<CadAnnotationScale> viewportZoomScales;
   std::vector<alignment::Alignment> alignments;  ///< REQ-480: horizontal alignments, drawing-local doubles
   std::vector<alignment::ViewFrameGroup> viewFrameGroups;  ///< REQ-517: view frame groups that follow an alignment
@@ -231,6 +233,7 @@ struct DrawingContent : CadDrawingEntityStore {
     cadFilledRegions.clear();
     cadFilledRegionAttrs.clear();
     annotationScales.clear();
+    linetypes.clear();
     viewportZoomScales.clear();
     cadMeshes.clear();
     cadMeshAttrs.clear();

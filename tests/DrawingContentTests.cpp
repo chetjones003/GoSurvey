@@ -16,6 +16,7 @@
 
 #include "CadCommands.hpp"
 #include "GsIo.hpp"
+#include "LinetypeIo.hpp"
 #include <GoSurvey/Geometry/brep.hpp>
 
 namespace {
@@ -952,4 +953,16 @@ TEST_CASE("ARRAY rejects runaway instance counts before allocating", "[array][me
   submit("200");  // 200 x 200 = 40,000 exceeds 10,000 cap
   CHECK(state.drawing.circleCount() == 1);
   CHECK(log.back().find("cannot exceed") != std::string::npos);
+}
+
+TEST_CASE("A drawing's linetype definitions survive the document payload (issue #1624)", "[issue1624][linetype]") {
+  CadLinetypeDef def;
+  def.name = "FENCE";
+  def.elements = {0.25, -0.1, 0.0, -0.1};
+  def.embeds.push_back({1, "X", 0, 0.1, 0.5, true, -0.05, 0.02});
+  nlohmann::json payload;
+  LinetypesToJson({def}, &payload);
+  const auto back = LinetypesFromJson(payload);
+  REQUIRE(back.size() == 1);
+  CHECK(back[0] == def);
 }

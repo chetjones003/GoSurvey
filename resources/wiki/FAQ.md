@@ -51,10 +51,10 @@ Set the current layer in the dropdown at the right end of the ribbon before you 
 existing object, select it and use **Layer** in the Properties panel. `LAYER` (`LA`) opens the Layer
 Manager. See [[Layers]].
 
-### I turned a layer off and nothing happened. Why?
+### I locked a layer and can still edit it. Why?
 
-Layer **On / Freeze / Lock are stored but not enforced yet** — the Layer Manager says so. To hide
-things today, use `HIDEOBJECTS` / `ISOLATEOBJECTS`, or **VP Freeze** in a paper layout.
+Layer **Lock is stored but not enforced yet**. **On** and **Freeze** do hide a layer. To keep a
+layer's objects safe while you work, freeze it or turn it off.
 
 ### How do I undo?
 

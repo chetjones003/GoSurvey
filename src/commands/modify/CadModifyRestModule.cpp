@@ -433,6 +433,10 @@ StepDescriptor TrimSession::currentStep(const AppCommandState&) const {
   dyn.pointEntry = (phase == TrimPhase::CuttingLine_WaitP1 || phase == TrimPhase::CuttingLine_WaitP2);
   const char* prompt = "";
   switch (phase) {
+  case TrimPhase::Quick:
+    prompt = fence ? "TRIM: Other end of the fence | ESC cancel"
+                   : "TRIM: Click a piece to remove it, or click empty space for a fence | Shift+click extends | [T] cutting edges [L] trim line | Enter done";
+    break;
   case TrimPhase::SelectCuttingEdges:
     prompt = "TRIM: Pick cutting edges (hover highlights) | Enter | [L] — draw the trim line | ESC cancel";
     break;
@@ -481,6 +485,11 @@ StepSubmitResult TrimSession::onText(AppCommandState&, const std::string& trimme
 
 StepSubmitResult TrimSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
   const bool paperTrim = st.activeSpaceIndex != kModelSpaceIndex && !InFloatingModelSpace(st);
+  if (phase == TrimPhase::Quick && fence) {
+    fence = false;
+    log.push_back("TRIM — fence dropped.");
+    return StepSubmitResult::Handled;
+  }
   if (phase == TrimPhase::SelectCuttingEdges) {
     if (paperTrim ? paperCutters.empty() : cutters.empty()) {
       log.push_back("TRIM — pick at least one cutting edge before pressing Enter.");
@@ -502,7 +511,7 @@ StepSubmitResult TrimSession::onBlankEnter(AppCommandState& st, std::vector<std:
 void TrimSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                  std::vector<std::string>& log) {
   (void)SubmitTrimViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY),
-                               CadOffsetEntityPickTolWorld(st), log, pick.pickRay);
+                               CadOffsetEntityPickTolWorld(st), log, pick.pickRay, pick.windowSelectionSubtract);
 }
 
 void TrimSession::onCancel(AppCommandState&, std::vector<std::string>& log) {

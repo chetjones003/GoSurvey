@@ -20,7 +20,7 @@ float WorldToleranceFromPixels(float viewportHeightPx, float orthoHalfHeightWorl
 }
 
 float CadGizmoOrthoHalfHeightWorld(const AppCommandState& st) {
-  return (1.f / std::max(st.viewportZoom, 1.e-9f)) * 50.f;
+  return CadViewCamera(st).orthoHalfH;
 }
 
 /// Where a pick meets a tilted TEXT or MTEXT (issue #1700), in the text's plane coordinates: the

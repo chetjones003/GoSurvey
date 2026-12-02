@@ -43,6 +43,8 @@ void ExpandTessellation(const brep::Tessellation& t, std::vector<float>* verts, 
 /// centreline wins. This is what decides whether a part armed from the Pipe Fittings palette splices
 /// into a run or is placed as a free INSERT.
 [[nodiscard]] bool CadPipeRunUnderPick(const AppCommandState& st, const ray3d::Vec3& pick, int* outRunIdx);
+/// True when \p pick is within half the pipe's diameter of either end of run \p runIdx.
+[[nodiscard]] bool CadPipeRunEndUnderPick(const AppCommandState& st, int runIdx, const ray3d::Vec3& pick);
 
 /// REQ-350 (f) — splice the NAMED library part into `st.drawing.cadPipeRuns[runIdx]` at the point nearest
 /// \p pick: exactly what `PIPEFIT <part type>` does after its catalog lookup, including the

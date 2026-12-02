@@ -625,48 +625,9 @@ void HandleLengthenViewportPick(AppCommandState& st, float wx, float wy, std::ve
   }
 }
 
-void HandleExtendViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
-  auto* ext = st.sessionAs<stepengine::ExtendSession>();
-  if (!ext)
-    return;
-  using EP = stepengine::ExtendPhase;
-  if (ext->phase == EP::SelectBoundaries) {
-    SelectedEntity hit{};
-    float d2 = 0.f;
-    if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
-      log.push_back("EXTEND — no object at pick.");
-      return;
-    }
-    if (hit.type == SelectedEntity::Type::Annotation) {
-      log.push_back("EXTEND — use a line, circle, arc, ellipse, or polyline as a boundary edge.");
-      return;
-    }
-    if (hit.type == SelectedEntity::Type::FeatureLine) {
-      log.push_back("EXTEND — 1 feature line ignored: a feature line cannot be a boundary edge. Use "
-                    "a line, circle, arc, ellipse, or polyline.");
-      return;
-    }
-    if (hit.type == SelectedEntity::Type::Surface) {
-      log.push_back("EXTEND — 1 surface ignored: a surface cannot be a boundary edge. Use a line, "
-                    "circle, arc, ellipse, or polyline.");
-      return;
-    }
-    if (hit.type == SelectedEntity::Type::Spline) {
-      log.push_back("EXTEND — splines cannot be boundary edges; nothing changed.");
-      return;
-    }
-    for (const auto& c : ext->boundaries) {
-      if (c.type == hit.type && c.index == hit.index) {
-        log.push_back("EXTEND — already a boundary edge.");
-        return;
-      }
-    }
-    ext->boundaries.push_back(hit);
-    log.push_back("EXTEND — boundary edge added.");
-    return;
-  }
-
-  // SelectTargets.
+// Extend the object under (wx, wy), at its end nearest the pick, to the nearest of \p boundaries.
+static void ExtendEntityToBoundaries(AppCommandState& st, float wx, float wy, const std::vector<SelectedEntity>& boundaries,
+                                     std::vector<std::string>& log) {
   SelectedEntity hit{};
   float d2 = 0.f;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
@@ -680,7 +641,7 @@ void HandleExtendViewportPick(AppCommandState& st, float wx, float wy, std::vect
 
   std::vector<curveisect::Seg> segs;
   std::vector<curveisect::Conic> conics;
-  for (const auto& b : ext->boundaries)
+  for (const auto& b : boundaries)
     AppendModelBoundaryShapes(st, b, &segs, &conics);
 
   float newLen = 0.f;
@@ -723,6 +684,69 @@ void HandleExtendViewportPick(AppCommandState& st, float wx, float wy, std::vect
     log.push_back("EXTEND — extended to the boundary.");
     BumpCadGpuCache(st);
   }
+}
+
+void CadExtendEntityAt(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+  std::vector<SelectedEntity> boundaries;
+  for (const EntityKind kind : {EntityKind::Line, EntityKind::Polyline, EntityKind::Circle, EntityKind::Arc, EntityKind::Ellipse}) {
+    const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(st.drawing, kind);
+    for (size_t i = 0; i < GoSurvey::Document::EntityCountForKind(st.drawing, kind); ++i) {
+      if (attrs && i < attrs->size()) {
+        const CadLayerRow* layer = FindDrawingLayerRowCi(st, (*attrs)[i].layer);
+        if (CadEntityIdHidden(&st.hiddenEntityIds, (*attrs)[i].id) || (layer && (!layer->on || layer->frozen)))
+          continue;
+      }
+      SelectedEntity e{};
+      e.type = SelectionTypeForEntityKind(kind);
+      e.index = static_cast<int>(i);
+      boundaries.push_back(e);
+    }
+  }
+  ExtendEntityToBoundaries(st, wx, wy, boundaries, log);
+}
+
+void HandleExtendViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+  auto* ext = st.sessionAs<stepengine::ExtendSession>();
+  if (!ext)
+    return;
+  using EP = stepengine::ExtendPhase;
+  if (ext->phase == EP::SelectBoundaries) {
+    SelectedEntity hit{};
+    float d2 = 0.f;
+    if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
+      log.push_back("EXTEND — no object at pick.");
+      return;
+    }
+    if (hit.type == SelectedEntity::Type::Annotation) {
+      log.push_back("EXTEND — use a line, circle, arc, ellipse, or polyline as a boundary edge.");
+      return;
+    }
+    if (hit.type == SelectedEntity::Type::FeatureLine) {
+      log.push_back("EXTEND — 1 feature line ignored: a feature line cannot be a boundary edge. Use "
+                    "a line, circle, arc, ellipse, or polyline.");
+      return;
+    }
+    if (hit.type == SelectedEntity::Type::Surface) {
+      log.push_back("EXTEND — 1 surface ignored: a surface cannot be a boundary edge. Use a line, "
+                    "circle, arc, ellipse, or polyline.");
+      return;
+    }
+    if (hit.type == SelectedEntity::Type::Spline) {
+      log.push_back("EXTEND — splines cannot be boundary edges; nothing changed.");
+      return;
+    }
+    for (const auto& c : ext->boundaries) {
+      if (c.type == hit.type && c.index == hit.index) {
+        log.push_back("EXTEND — already a boundary edge.");
+        return;
+      }
+    }
+    ext->boundaries.push_back(hit);
+    log.push_back("EXTEND — boundary edge added.");
+    return;
+  }
+
+  ExtendEntityToBoundaries(st, wx, wy, ext->boundaries, log);
   // Stays in SelectTargets — loop back for the next object, same shape as TRIM/OFFSET targets.
 }
 

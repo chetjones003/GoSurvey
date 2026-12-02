@@ -585,10 +585,27 @@ void StartHatchCommand(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back("HATCH — pick an internal point inside a closed area (Esc to cancel).");
 }
 
-// Gather every model boundary segment into \p out (local coordinates): line segments, polyline edges
-// (closing edge when closed), and tessellated arcs/circles/ellipses. Used by the HATCH boundary trace.
+// Gather every visible model boundary segment into \p out (local coordinates): line segments, polyline
+// edges (closing edge when closed), block linework, and tessellated circles/arcs/ellipses/splines, each in
+// its own plane. Objects on off or frozen layers, and objects hidden by isolation, bound nothing.
 static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<hatchboundary::Seg>* out) {
+  std::unordered_map<std::string, bool> layerShown;
+  const auto layerVisible = [&](const std::string& name) {
+    const auto [it, added] = layerShown.try_emplace(name, true);
+    if (added) {
+      const CadLayerRow* row = FindDrawingLayerRowCi(st, name);
+      it->second = !row || (row->on && !row->frozen);
+    }
+    return it->second;
+  };
+  const auto shown = [&](const std::vector<EntityAttributes>& attrs, size_t i) {
+    return i >= attrs.size() ||
+           (layerVisible(attrs[i].layer) && !CadEntityIdHidden(&st.hiddenEntityIds, attrs[i].id));
+  };
+
   for (size_t li = 0; li < st.drawing.lineCount(); ++li) {
+    if (!shown(st.drawing.userLineAttrs, li))
+      continue;
     const CadLineRecord ln = st.drawing.line(li);
     out->push_back({ln.x0, ln.y0, ln.x1, ln.y1});
   }
@@ -604,7 +621,7 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
       out->push_back({x0, y0, x1, y1});
       return;
     }
-    const int n = std::clamp(static_cast<int>(std::ceil(std::fabs(span.sweep) / (3.14159265358979323846 / 24.0))), 2, 96);
+    const int n = std::clamp(static_cast<int>(std::ceil(std::fabs(span.sweep) / (3.14159265358979323846 / 48.0))), 2, 96);
     double px = x0, py = y0;
     for (int i = 1; i <= n; ++i) {
       const double t = span.startAngle + span.sweep * i / n;
@@ -617,6 +634,8 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
   };
   const int nPoly = static_cast<int>(st.drawing.userPolylineOffsets.size() > 0 ? st.drawing.userPolylineOffsets.size() - 1 : 0);
   for (int pi = 0; pi < nPoly; ++pi) {
+    if (!shown(st.drawing.userPolylineAttrs, static_cast<size_t>(pi)))
+      continue;
     const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
     const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
     for (int vi = v0; vi + 1 < v1; ++vi)
@@ -629,83 +648,140 @@ static void CadCollectBoundarySegments(const AppCommandState& st, std::vector<ha
 
   // Linework inside block references bounds areas too (imported drawings put pads and outlines in blocks).
   std::vector<CadBlockWorldSeg> blockSegs;
-  for (const CadBlockRef& ref : st.drawing.cadBlockRefs) {
+  for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
+    if (!shown(st.drawing.cadBlockRefAttrs, bi))
+      continue;
     blockSegs.clear();
-    CadBlockCollectWorldLines(st.drawing.blockDefs, ref, EntityAttributes{}, &blockSegs);
+    CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi],
+                              bi < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[bi] : EntityAttributes{},
+                              &blockSegs);
     for (const CadBlockWorldSeg& s : blockSegs)
-      out->push_back({static_cast<float>(s.x0), static_cast<float>(s.y0), static_cast<float>(s.x1), static_cast<float>(s.y1)});
+      if (layerVisible(s.attr.layer))
+        out->push_back({s.x0, s.y0, s.x1, s.y1});
   }
 
-  auto tessellate = [&](auto pointAt, int n) {
-    float px = 0.f, py = 0.f;
-    for (int i = 0; i <= n; ++i) {
-      float x = 0.f, y = 0.f;
-      pointAt(i, &x, &y);
-      if (i > 0)
-        out->push_back({px, py, x, y});
-      px = x;
-      py = y;
+  // \p pointAt takes 0..1 along the curve. A full curve ends exactly where it started.
+  const auto tessellate = [&](const auto& pointAt, double sweep, bool full) {
+    const int n = std::clamp(static_cast<int>(std::ceil(std::fabs(sweep) / 6.283185307179586 * 96.0)), 4, 96);
+    const ray3d::Vec3 start = pointAt(0.0);
+    ray3d::Vec3 prev = start;
+    for (int i = 1; i <= n; ++i) {
+      const ray3d::Vec3 p = full && i == n ? start : pointAt(static_cast<double>(i) / n);
+      out->push_back({prev.x, prev.y, p.x, p.y});
+      prev = p;
     }
   };
+  constexpr double kTwoPi = 6.283185307179586;
   for (size_t ci = 0; ci < st.drawing.circleCount(); ++ci) {
-    const CadCircleRecord cr = st.drawing.circle(ci);
-    const float cx = static_cast<float>(cr.cx), cy = static_cast<float>(cr.cy), r = static_cast<float>(cr.r);
-    tessellate([&](int i, float* x, float* y) {
-      const double a = 6.283185307179586 * i / 48.0;
-      *x = cx + r * static_cast<float>(std::cos(a));
-      *y = cy + r * static_cast<float>(std::sin(a));
-    }, 48);
-  }
-  for (const CadArc& a : st.drawing.userArcs) {
-    tessellate([&](int i, float* x, float* y) {
-      const double t = static_cast<double>(a.startRad) + static_cast<double>(a.sweepRad) * (i / 48.0);
-      *x = static_cast<float>(a.cx + a.r * static_cast<float>(std::cos(t)));
-      *y = static_cast<float>(a.cy + a.r * static_cast<float>(std::sin(t)));
-    }, 48);
-  }
-  for (const CadEllipse& el : st.drawing.userEllipses) {
-    const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-    if (ma < 1e-8)
+    if (!shown(st.drawing.userCircleAttrs, ci))
       continue;
-    const double ux = el.majVx / ma, uy = el.majVy / ma;
-    const double mb = ma * static_cast<double>(el.ratio);
-    tessellate([&](int i, float* x, float* y) {
-      const double t = 6.283185307179586 * i / 64.0;
-      const double cc = std::cos(t), ss = std::sin(t);
-      *x = static_cast<float>(el.cx + static_cast<float>(ux * ma * cc - uy * mb * ss));
-      *y = static_cast<float>(el.cy + static_cast<float>(uy * ma * cc + ux * mb * ss));
-    }, 64);
+    const CadCircleRecord cr = st.drawing.circle(ci);
+    double nx = 0.0, ny = 0.0, nz = 1.0;
+    if (ci * 3 + 2 < st.drawing.userCircleNormals.size()) {
+      nx = st.drawing.userCircleNormals[ci * 3];
+      ny = st.drawing.userCircleNormals[ci * 3 + 1];
+      nz = st.drawing.userCircleNormals[ci * 3 + 2];
+    }
+    const ucs::Ucs plane = CurvePlane(cr.cx, cr.cy, cr.cz, nx, ny, nz);
+    tessellate([&](double t) { return CurvePointAt(plane, cr.r, kTwoPi * t); }, kTwoPi, true);
+  }
+  for (size_t ai = 0; ai < st.drawing.userArcs.size(); ++ai) {
+    if (!shown(st.drawing.userArcAttrs, ai))
+      continue;
+    const CadArc& a = st.drawing.userArcs[ai];
+    const ucs::Ucs plane = CurvePlane(a);
+    const double start = a.startRad, sweep = a.sweepRad;
+    tessellate([&](double t) { return CurvePointAt(plane, a.r, start + sweep * t); }, sweep, false);
+  }
+  for (size_t ei = 0; ei < st.drawing.userEllipses.size(); ++ei) {
+    const CadEllipse& el = st.drawing.userEllipses[ei];
+    if (!shown(st.drawing.userEllAttrs, ei) ||
+        std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy)) < 1e-8)
+      continue;
+    tessellate([&](double t) { return EllipseWorldPointAt(el, EllipseSpanAngleAt(el, t)); }, el.sweepRad,
+               EllipseIsFullTurn(el));
+  }
+  std::vector<ray3d::Vec3> pts;
+  for (size_t si = 0; si < st.drawing.cadSplines.size(); ++si) {
+    if (!shown(st.drawing.cadSplineAttrs, si))
+      continue;
+    pts.clear();
+    spline::Tessellate(st.drawing.cadSplines[si], kSplineSampleTolerance, &pts);
+    for (size_t i = 1; i < pts.size(); ++i)
+      out->push_back({pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y});
   }
 }
 
-bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, std::vector<float>* outLoop) {
-  if (!outLoop)
+bool CadHatchTraceAt(const AppCommandState& st, double wx, double wy, CadFilledRegion* out) {
+  if (!out)
     return false;
   std::vector<hatchboundary::Seg> segs;
   CadCollectBoundarySegments(st, &segs);
-  return hatchboundary::TraceEnclosingLoop(segs, wx, wy, outLoop);
+  std::vector<float> outer;
+  if (!hatchboundary::TraceEnclosingLoop(segs, wx, wy, &outer))
+    return false;
+  *out = CadFilledRegion{};
+  // The loops are flat local x,y pairs; the store is interleaved x,y,z (ADR-025 (a)). The region lands on
+  // the work plane like every other created entity (REQ-058).
+  const double z = CadCommitElevation(st);
+  const auto addLoop = [&](const std::vector<float>& loop) {
+    out->loopStart.push_back(static_cast<int>(out->vertsXyz.size() / 3));
+    for (size_t i = 0; i + 1 < loop.size(); i += 2)
+      out->vertsXyz.insert(out->vertsXyz.end(), {loop[i], loop[i + 1], z});
+  };
+  addLoop(outer);
+  for (const std::vector<float>& island : hatchboundary::TraceIslands(segs, outer))
+    addLoop(island);
+  out->patternName = st.hatchPatternName;  // "" / "SOLID" = solid; else a line pattern (ADR-018)
+  out->patternAngleDeg = st.hatchAngleDeg;
+  out->patternScale = std::max(0.01f, st.hatchScale);
+  return true;
 }
 
-bool CadHatchCommitLoop(AppCommandState& st, const std::vector<float>& loop, std::vector<std::string>& log) {
-  if (loop.size() < 6)
+void CadHatchUpdateHover(AppCommandState& st, double wx, double wy) {
+  auto* hs = st.sessionAs<stepengine::HatchSession>();
+  if (!hs)
+    return;
+  const bool sameLook = hs->hoverRegion.patternName == st.hatchPatternName &&
+                        hs->hoverRegion.patternAngleDeg == st.hatchAngleDeg &&
+                        hs->hoverRegion.patternScale == std::max(0.01f, st.hatchScale);
+  if (hs->hoverRevision == st.cadGpuCacheRevision) {
+    if (hs->hoverValid && sameLook && hatchgeom::ContainsPoint(hs->hoverRegion, wx, wy))
+      return;
+    if (!hs->hoverValid && hs->hoverX == wx && hs->hoverY == wy)
+      return;
+  }
+  // Tracing a large drawing is slow: leave the interface most of the time between traces.
+  const auto now = std::chrono::steady_clock::now();
+  if (now < hs->hoverNotBefore) {
+    if (!hatchgeom::ContainsPoint(hs->hoverRegion, wx, wy)) {
+      hs->hoverValid = false;
+      hs->hoverRevision = ~0ull;  // this point has not been traced yet
+    }
+    return;
+  }
+  hs->hoverX = wx;
+  hs->hoverY = wy;
+  hs->hoverRevision = st.cadGpuCacheRevision;
+  hs->hoverPattern.clear();
+  hs->hoverValid = CadHatchTraceAt(st, wx, wy, &hs->hoverRegion);
+  if (hs->hoverValid) {
+    if (const hatchpat::Def* def = hatchpat::Find(st.hatchPatternLibrary, hs->hoverRegion.patternName))
+      hatchpattern::BuildSegmentsInPlane(hs->hoverRegion, *def, &hs->hoverPattern);
+  }
+  const auto done = std::chrono::steady_clock::now();
+  hs->hoverNotBefore = done + 4 * (done - now);
+}
+
+bool CadHatchCommitRegion(AppCommandState& st, CadFilledRegion fr, std::vector<std::string>& log) {
+  if (fr.loopStart.empty() || fr.vertsXyz.size() < 9)
     return false;
   PushUndoSnapshot(st, "Hatch");
-  CadFilledRegion fr;
-  // \p loop is the traced boundary as flat local x,y pairs; the store is interleaved x,y,z
-  // (ADR-025 (a)). The work plane exists now, so the region lands on it like every other created
-  // entity (REQ-058) rather than always on the datum. The tracer works in XY and returns no
-  // elevations, so all vertices share one Z — a hatch is planar anyway.
-  const float hatchZ = CadCommitElevation(st);
-  fr.vertsXyz.reserve(loop.size() / 2 * 3);
-  for (size_t i = 0; i + 1 < loop.size(); i += 2) {
-    fr.vertsXyz.push_back(loop[i + 0]);
-    fr.vertsXyz.push_back(loop[i + 1]);
-    fr.vertsXyz.push_back(hatchZ);
-  }
-  fr.loopStart = {0};
-  fr.patternName = st.hatchPatternName;  // "" / "SOLID" = solid; else a line pattern (ADR-018)
-  fr.patternAngleDeg = st.hatchAngleDeg;
-  fr.patternScale = std::max(0.01f, st.hatchScale);
+  const size_t islands = fr.loopStart.size() - 1;
+  const bool solid = fr.patternName.empty() || fr.patternName == "SOLID";
+  std::string msg = "HATCH — " + (solid ? std::string("solid fill") : fr.patternName) + " placed";
+  if (islands > 0)
+    msg += ", leaving " + std::to_string(islands) + (islands == 1 ? " island open" : " islands open");
   EntityAttributes at = MakeNewEntityAttrs(st);
   if (!st.hatchLayer.empty())
     at.layer = st.hatchLayer;
@@ -721,7 +797,7 @@ bool CadHatchCommitLoop(AppCommandState& st, const std::vector<float>& loop, std
   st.selection.push_back({SelectedEntity::Type::FilledRegion,
                           static_cast<int>(st.drawing.cadFilledRegions.size()) - 1});
   BumpCadGpuCache(st);
-  log.push_back("HATCH — solid fill placed.");
+  log.push_back(msg + ".");
   return true;
 }
 

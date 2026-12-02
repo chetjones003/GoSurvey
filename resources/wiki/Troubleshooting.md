@@ -141,7 +141,7 @@ Press `F2` for the full console and scroll back — most of the answers below ar
 | Diagonal lines look jagged | Line smoothing is off | **Settings → System → Smooth line display** |
 | Panels are in the wrong place | Layout drift | **View → Reset layout** |
 | The command bar is gone | Hidden | `Ctrl+9`, or **View → Command line** |
-| Turning a layer **On** off changes nothing | On/Freeze/Lock are stored but **not enforced yet** | Use `HIDEOBJECTS` / `ISOLATEOBJECTS`, or **VP Freeze** in a layout |
+| A locked layer can still be edited | Lock is stored but **not enforced yet** | Freeze or turn off the layer while you work |
 
 ---
 

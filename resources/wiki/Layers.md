@@ -15,66 +15,80 @@ The dropdown lists every layer present in the drawing.
 
 ---
 
-## Layer Manager
+## Layer Properties Manager
 
 **Command:** `LAYER`, `LA`
 
-> *Layers group objects for display and DXF. New geometry uses the current layer from the ribbon
-> (top right). Layer 0 cannot be renamed or deleted.*
+The Layer Properties Manager is a panel that stays open while you draw. It floats at first; drag
+it to an edge of the window to dock it. It remembers its size and place.
 
-![Layer Manager](wiki-img:03-layer-manager.png)
+### Toolbar
 
-*The Layer Manager. **VP Freeze** and **VP Color** are greyed out here because this is model
-space — they act on the current viewport in a paper layout.*
+| Button | Keys | What it does |
+|---|---|---|
+| **New** | `Alt+N` | Adds a layer with the selected layer's properties and starts renaming it |
+| **New VP frozen** | — | Adds a layer frozen in every layout viewport |
+| **Delete** | `Alt+D` | Deletes the selected layers. Their objects move to layer `0` |
+| **Set current** | `Alt+C`, or double-click | Makes the selected layer current |
+| **Filters** | — | Shows or hides the filter list |
 
-### Creating a layer
+`F2` renames the selected layer. Right-click a row for the same actions, or right-click a column
+heading to show, hide or reset columns. Drag a heading to reorder columns, click it to sort.
 
-Type a name in **New layer name** and press **Add layer**. The log confirms `Layer added: <name>`,
-or reports why it was refused.
-
-### The table
+### Columns
 
 | Column | What it does |
 |---|---|
-| **Name** | The layer name. Editable, except for layer `0` |
-| **On** | Stored, **not yet applied** — see the note below |
-| **Freeze** | Stored, **not yet applied** |
-| **Lock** | Stored, **not yet applied** |
-| **Plot** | **Working.** When off, this layer's geometry — and any viewports on it — is excluded from plots |
-| **Current** | Makes this the current layer for new geometry |
-| **Color** | Layer colour, used by entities set to ByLayer |
-| **Linetype** | Layer linetype, used by entities set to ByLayer. Click the cell to choose from a list showing each linetype's name and a preview of its pattern |
-| **Lineweight** | Layer lineweight, used by entities set to ByLayer |
-| **Transparency** | Layer transparency, used by entities set to defaults |
-| **VP Freeze** | Freezes this layer **in the current viewport only** |
-| **VP Color** | Overrides this layer's colour **in the current viewport only** |
-| *(last column)* | Delete the layer |
+| **Status** | Filled sheets when objects are on the layer; empty when it holds nothing |
+| **Name** | The layer name. Editable, except for layer `0`. The current layer has an accent bar |
+| **On** | Off hides the layer's objects |
+| **Freeze** | Frozen hides the layer's objects. The current layer cannot be frozen |
+| **Lock** | Stored, **not yet enforced** |
+| **Plot** | When off, the layer's geometry, and any viewports on it, are left out of plots |
+| **Color** | Opens **Select Color** |
+| **Linetype** | A list of every linetype, each with a sample of its pattern |
+| **Lineweight** | AutoCAD's lineweight list, or Default |
+| **Transparency** | 0 to 90 percent |
+| **VP Freeze** | Freezes the layer **in the current viewport only** |
+| **VP Color** | Overrides the layer's colour **in the current viewport only** |
 
-The **Name** column and the header row stay put while you scroll.
+**Several layers at once:** select rows with `Ctrl` or `Shift`, then change any cell of one of
+them. The change goes to every selected layer, as one undo step.
 
-> **On, Freeze, and Lock are recorded but not yet enforced.** The dialog says so:
-> *"On / Freeze / Lock are stored for future visibility and editing rules; all layers still draw."*
-> They round-trip through the drawing file and DXF, so setting them is not wasted — they just do
-> not change what you see yet. To hide objects today, use `ISOLATEOBJECTS` / `HIDEOBJECTS`
-> ([[Object Selection]]) or per-viewport **VP Freeze**.
+### Filters and search
+
+The list at the left shows **All layers**, **In use**, **Empty**, **Off**, **Frozen**, **Locked**
+and **Not plotted**, each with its count. **Name groups** lists the prefixes your layer names share
+(`V-NODE-TREE` and `V-NODE-CURB` are both in `V`). **Invert filter** shows the layers a filter
+leaves out.
+
+The search box matches part of a name, or a pattern with `*` and `?`, such as `C-*-TEXT`.
+
+### Select Color
+
+Clicking a **Color** cell opens **Select Color**. On the left is the AutoCAD Color Index palette:
+the 240 shades, the 9 standard colours and the 6 greys. Point at a swatch to see its number and
+RGB value. Type into **Color** an index from 1 to 255, a name, or `#RRGGBB`. On the right is the
+true-colour picker, for any colour off the palette.
+
+A palette colour is shown by its number everywhere, as in AutoCAD; a true colour by its
+`#RRGGBB`. The Properties panel's **Color → More colors...** and the ribbon's hatch colour open
+the same dialog, with **ByLayer** and **ByBlock** where they apply.
 
 ### Colour, linetype, lineweight, transparency
 
-> *Colour, linetype, lineweight, and transparency apply to entities set to ByLayer / defaults.*
+An object set to ByLayer follows its layer; an object with its own value keeps it. Set an object
+back to ByLayer in [[Properties]] to hand control back to the layer.
 
-An object with an explicit colour keeps it. An object set to ByLayer follows its layer. Set an
-object back to ByLayer in the Properties panel to hand control back to the layer.
-
-Linetypes come from the bundled `acad.lin` and `acadiso.lin` libraries — `CONTINUOUS`, `BORDER`,
-`CENTER`, `DASHED`, `DASHDOT`, `DIVIDE`, `DOT`, `HIDDEN`, `PHANTOM`, their `2` and `X2` variants,
-the `ACAD_ISO*W100` family, and pattern linetypes such as `FENCELINE1`.
+**Linetypes** come from the drawing first. A DWG's own linetype definitions are read on open and
+saved with the drawing, so its patterns (`FENCELINE`, `GAS_LINE` with its text, `BATTING` with its
+shapes) draw as they do in AutoCAD, in the viewport, in plots and in the panel's samples. Names the
+drawing does not define come from the bundled `acad.lin`.
 
 ### Rules
 
 - **Layer `0` cannot be renamed or deleted.**
-- Renaming succeeds with `Layer renamed.` in the log; a rejected rename says why.
-- The layer table is synchronised with the geometry every time the dialog is drawn, so a layer
-  referenced by an object always appears.
+- A layer referenced by an object always appears in the table.
 
 ---
 
@@ -118,9 +132,10 @@ See [[Import and Export]].
 
 | Problem | Cause | Solution |
 |---|---|---|
-| Turning a layer **On** off changes nothing | On/Freeze/Lock are not enforced yet | Use `HIDEOBJECTS` / `ISOLATEOBJECTS`, or **VP Freeze** in a layout |
+| A locked layer can still be edited | Lock is not enforced yet | Freeze or turn off the layer while you work |
+| A linetype draws solid | Neither the drawing nor `acad.lin` defines it | Load a drawing that defines it, or pick another linetype |
 | Changing a layer's colour does not change an object | The object has an explicit colour, not ByLayer | Select it and set **Color** to ByLayer in Properties |
-| A layer will not plot | Its **Plot** flag is off | Tick **Plot** in the Layer Manager |
+| A layer will not plot | Its **Plot** flag is off | Tick **Plot** in the Layer Properties Manager |
 | The sheet border is missing from a plot | The border layer is not plottable | *(border omitted from plots if layer not plottable)* — tick **Plot** for that layer |
 | **VP Freeze** is greyed out | You are in model space, or no single viewport is current | Switch to a layout and make one viewport current |
 

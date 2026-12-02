@@ -47,6 +47,8 @@ public:
   /// The opposite corner a typed Length / Width gives RECT (storage space); drawn to in place of the cursor.
   std::optional<ray3d::Vec3> draftCorner;
   void SetOrientation(float azimuth, float elevation);
+  /// Brings the top-left view controls up to date with the state. Called on every refresh and view change.
+  void SyncViewControls();
   /// Refreshes the native cursor after command state changes outside a mouse event.
   void RefreshCommandCursor();
   /// Eases the view to an orientation over a fraction of a second (REQ-059); SetOrientation snaps.
@@ -56,6 +58,7 @@ public:
   void SetGrid(bool enabled) { m_Grid = enabled; update(); }
   void InvalidateGeometry();
   void CancelSelectionBox();
+  void SyncSelectionBoxAnchor();
   bool CancelGripEdit();
   bool IsRendererReady() const { return m_Ready; }
   void BeginWindowResizePreview();
@@ -77,6 +80,15 @@ protected:
 private:
   void DrawCursor(QPainter& painter);
   viewcube::Scene CubeScene() const;
+  bool OverViewCube(QPointF point) const;
+  /// Model space, or a layout viewport being edited in place.
+  bool InModel() const { return m_State.activeSpaceIndex == kModelSpaceIndex || InFloatingModelSpace(m_State); }
+  QRectF ViewportScreenRect(const Viewport& viewport) const;
+  int ViewportAt(QPointF point) const;
+  bool SheetTextAt(QPointF point) const;
+  Viewport* NavigatedViewport();
+  bool CameraPoint(const Camera& camera, QPointF point, ray3d::Vec3& world) const;
+  bool SelectViewportFrameAt(QPointF point, bool toggle);
   void StartViewAnimationClock();
   void StepViewAnimation();
   void Cleanup();
@@ -113,6 +125,8 @@ private:
   SelectedEntity::Type m_GripMenuType = SelectedEntity::Type::LineSeg;
   ray3d::Vec3 m_GripMenuPoint{};
   QElapsedTimer m_ViewAnimClock;
+  void BuildViewControls();
+  QWidget* m_ViewControls = nullptr;
   bool m_CubePressed = false;  ///< The press in progress was consumed by the ViewCube.
   std::size_t m_LastMapLogSize = 0;
   int m_LastCaptureGathered = -1;
@@ -132,7 +146,6 @@ private:
   bool m_Grid = true;
   bool m_LeftDragSelection = false;
   bool m_PendingIdleSelectionClick = false;
-  bool m_IdleBoxFirstClickPending = false;
   bool m_HasSelectionBoxSnapshot = false;
   std::vector<SelectedEntity> m_SelectionBeforeBox;
   std::vector<int> m_SurveySelectionBeforeBox;
