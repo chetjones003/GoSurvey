@@ -263,6 +263,8 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
     if (CadEntityIdHidden(eg.hiddenEntityIds, attr.id))
       continue;
     const CadLayerRow* lr = LookupLayerRowCi(eg.drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+    if (lr && (!lr->on || lr->frozen))  // an off or frozen layer is not drawn (issue #1624)
+      continue;
     float rgba[4];
     ResolveEntityRgbaForViewport(attr, lr, defR, defG, defB, rgba);
     const std::string lt = EffectiveEntityLinetypeNameForViewport(attr, lr);
@@ -2659,6 +2661,11 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           EntityAttributes attr{};
           if (lineEntityAttrs && i < lineEntityAttrs->size())
             attr = (*lineEntityAttrs)[i];
+          // An off or frozen layer is not drawn (issue #1624). Not tested inside appendUserLineSeg: a block's
+          // content on layer 0 shows on the insert's layer, which the block loop below has already judged.
+          if (const CadLayerRow* lr = LookupLayerRowCi(drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+              lr && (!lr->on || lr->frozen))
+            continue;
           appendUserLineSeg(attr, userLines[i * 6 + 0], userLines[i * 6 + 1], userLines[i * 6 + 2],
                             userLines[i * 6 + 3], userLines[i * 6 + 4], userLines[i * 6 + 5], kLineDefaultR,
                             kLineDefaultG, kLineDefaultB);
@@ -2678,6 +2685,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
             if (CadEntityIdHidden(hiddenIds, attr.id))  // REQ-084 (d)
               continue;
             const CadLayerRow* lr = LookupLayerRowCi(drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+            if (lr && (!lr->on || lr->frozen))  // an off or frozen layer is not drawn (issue #1624)
+              continue;
             const int vb = static_cast<int>(cpuVcLines_.size() / 7);
             const float lwMm = EffectiveEntityLineweightMm(attr, lr);
             maybeSplitLineBatch(vb, LineweightMmToDevicePx(lwMm));
@@ -2705,6 +2714,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
             if (CadEntityIdHidden(hiddenIds, attr.id))  // REQ-084 (d)
               continue;
             const CadLayerRow* lr = LookupLayerRowCi(drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+            if (lr && (!lr->on || lr->frozen))  // an off or frozen layer is not drawn (issue #1624)
+              continue;
             const int vb = static_cast<int>(cpuVcLines_.size() / 7);
             maybeSplitLineBatch(vb, LineweightMmToDevicePx(EffectiveEntityLineweightMm(attr, lr)));
             // Ellipses scale segment count with the major semi-axis (worst-case chord length).
@@ -2731,6 +2742,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
             if (CadEntityIdHidden(hiddenIds, attr.id))  // REQ-084 (d)
               continue;
             const CadLayerRow* lr = LookupLayerRowCi(drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+            if (lr && (!lr->on || lr->frozen))  // an off or frozen layer is not drawn (issue #1624)
+              continue;
             const int vb = static_cast<int>(cpuVcLines_.size() / 7);
             maybeSplitLineBatch(vb, LineweightMmToDevicePx(EffectiveEntityLineweightMm(attr, lr)));
             AppendSplineVcDashed(cpuVcLines_, (*extended->splines)[i], splineTol, dashPatScale, attr, lr,
@@ -2858,6 +2871,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
             if (CadEntityIdHidden(hiddenIds, attr.id))
               continue;
             const CadLayerRow* lr = LookupLayerRowCi(drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+            if (lr && (!lr->on || lr->frozen))  // an off or frozen layer is not drawn (issue #1624)
+              continue;
             CadPointDisplayStrokes((*extended->points)[i], extended->pdMode, halfSize, &strokes);
             for (const CadPointStroke& s : strokes) {
               const int vb = static_cast<int>(cpuVcLines_.size() / 7);
@@ -2955,6 +2970,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           if (CadEntityIdHidden(hiddenIds, attr.id))  // REQ-084 (d)
             continue;
           const CadLayerRow* lr = LookupLayerRowCi(drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+          if (lr && (!lr->on || lr->frozen))  // an off or frozen layer is not drawn (issue #1624)
+            continue;
           const int vb = static_cast<int>(cpuVcCircles_.size() / 7);
           const float lwMm = EffectiveEntityLineweightMm(attr, lr);
           maybeSplitCirc(vb, LineweightMmToDevicePx(lwMm));

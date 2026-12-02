@@ -11276,3 +11276,11 @@ TEST_CASE("A DXF insert's ATTRIBs are read, in model space and on a sheet, and b
   REQUIRE(back.drawing.blockDefs[static_cast<std::size_t>(bi)].content.cadAnnotations.size() == 1);
   CHECK(back.drawing.blockDefs[static_cast<std::size_t>(bi)].content.cadAnnotations[0].plottedHeightInches == Catch::Approx(0.2f).margin(1e-4));
 }
+
+TEST_CASE("A DWG opens on its own current layer, not a frozen layer 0 (issue #1624)", "[dwg][libredwg][issue1624]") {
+  AppCommandState state;
+  std::vector<std::string> log;
+  REQUIRE(ImportLibreCadFile(state, SamplePath("rapides-substation-civil3d.dwg").c_str(), log, /*asDxf=*/false));
+  // Layer 0 is frozen in this drawing; objects drawn on it would show in no box selection.
+  CHECK(state.drawing.currentLayer == "0MISCTOPO");
+}
