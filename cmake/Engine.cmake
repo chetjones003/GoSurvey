@@ -148,6 +148,7 @@ gosurvey_library(gosurvey_pdf GoSurvey::Pdf INCLUDE src/pdf/include
     src/pdf/src/PdfScaleCheck.cpp
     src/pdf/src/PdfDimAudit.cpp
     src/pdf/src/PdfCoordExtract.cpp
+    src/pdf/src/PdfShxText.cpp
     src/pdf/src/PdfAlign.cpp
     src/pdf/src/PdfDiff.cpp
     src/pdf/src/PdfViewerCore.cpp

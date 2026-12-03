@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "GoSurvey/Pdf/PdfCoordExtract.hpp"
+#include "GoSurvey/Pdf/PdfDocument.hpp"
 
 #include <algorithm>
 
@@ -147,14 +148,13 @@ TEST_CASE("PdfCoordExtract LRP layout table with foot marks and drawing columns"
   CHECK(r.skippedTableRows.empty());
 }
 
-TEST_CASE("PdfCoordExtract no selectable text explains the OCR limit and next step") {
+TEST_CASE("PdfCoordExtract empty region explains the OCR limit") {
   std::vector<DimText> texts; // nothing in the region
   ExtractResult r = ExtractCoordinates(texts, 0, 0, 100, 100);
   REQUIRE(r.status == ExtractStatus::NoText);
-  CHECK(r.message.find("scanned") != std::string::npos);
   CHECK(r.message.find("OCR") != std::string::npos);
-  CHECK(r.message.find("likely a scanned image") != std::string::npos);
-  CHECK(r.message.find("Try a region with selectable PDF text") != std::string::npos);
+  CHECK(r.message.find("may be a scanned image") != std::string::npos);
+  CHECK(r.message.find("No text or vector text") != std::string::npos);
   CHECK(r.candidates.empty());
 }
 
@@ -245,4 +245,75 @@ TEST_CASE("PdfCoordExtract only reads text whose box lies inside the picked regi
   REQUIRE(r.status == ExtractStatus::Ok);
   REQUIRE(r.candidates.size() == 1);
   CHECK(r.candidates[0].northing == Catch::Approx(303267.23).margin(1e-6));
+}
+
+TEST_CASE("AutoCAD SHX coordinate extraction preserves plotted values", "[issue1639]") {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+  const auto fixtures = root / "tests/Pdf/fixtures";
+  const auto fonts = root / "resources/fonts";
+  const auto checkPair = [](const ExtractResult& result) {
+    INFO(result.message);
+    REQUIRE(result.status == ExtractStatus::Ok);
+    REQUIRE(result.candidates.size() == 1);
+    CHECK(result.candidates.front().northing == Catch::Approx(123456.789).margin(1e-8));
+    CHECK(result.candidates.front().easting == Catch::Approx(987654.321).margin(1e-8));
+  };
+
+  for (const char* name : {"arial-oracle.pdf", "romans-comments.pdf", "romans-strokes.pdf"}) {
+    INFO(name);
+    const auto opened = PdfDocument::Open(fixtures / name);
+    REQUIRE(opened.doc != nullptr);
+    const auto bare = opened.doc->ExtractPageCoordinates(0, {80, 115, 255, 176}, fonts);
+    checkPair(bare);
+    CHECK_FALSE(bare.candidates.front().IsSurveyPoint());
+
+    const auto monument = opened.doc->ExtractPageCoordinates(0, {80, 292, 275, 390}, fonts);
+    checkPair(monument);
+    const auto& point = monument.candidates.front();
+    CHECK(point.description == "BRASS CAP CONTROL");
+    REQUIRE(point.elevation.has_value());
+    CHECK(*point.elevation == Catch::Approx(99.35).margin(1e-8));
+
+    const auto table = opened.doc->ExtractPageCoordinates(0, {80, 225, 450, 275}, fonts);
+    checkPair(table);
+    REQUIRE(table.candidates.front().pointNumber.has_value());
+    CHECK(*table.candidates.front().pointNumber == 1);
+  }
+
+  const auto comments = PdfDocument::Open(fixtures / "romans-comments.pdf");
+  REQUIRE(comments.doc != nullptr);
+  checkPair(comments.doc->ExtractPageCoordinates(0, {285, 440, 337, 530}, fonts));
+
+  const auto strokes = PdfDocument::Open(fixtures / "romans-strokes.pdf");
+  REQUIRE(strokes.doc != nullptr);
+  const auto table = strokes.doc->ExtractPageCoordinates(0, {80, 203, 450, 275}, fonts);
+  checkPair(table);
+  REQUIRE(table.skippedTableRows.size() == 1);
+  CHECK(table.skippedTableRows.front().reason.find("unreadable SHX") != std::string::npos);
+
+  for (const ObjBox region : {ObjBox{285, 440, 337, 530}, {300, 530, 450, 610}, {400, 610, 525, 670}}) {
+    const auto result = strokes.doc->ExtractPageCoordinates(0, region, fonts);
+    CHECK(result.candidates.empty());
+    CHECK(result.message.find("Vector (SHX) text could not be read") != std::string::npos);
+  }
+
+  const auto image = PdfDocument::Open(fixtures / "image-only.pdf");
+  REQUIRE(image.doc != nullptr);
+  const auto scanned = image.doc->ExtractPageCoordinates(0, {0, 0, 612, 792}, fonts);
+  CHECK(scanned.status == ExtractStatus::NoText);
+  CHECK(scanned.message.find("scanned image") != std::string::npos);
+}
+
+TEST_CASE("An uncertain SHX coordinate cannot create a candidate", "[issue1639]") {
+  const std::vector<DimText> runs{
+      {"Northing", 20, 30, 70, 40},
+      {"Easting", 100, 30, 150, 40},
+      {"123.456", 20, 10, 70, 20, 0},
+      {"987.654", 100, 10, 150, 20},
+  };
+  const auto result = ExtractCoordinates(runs, 0, 0, 160, 50);
+  CHECK(result.status == ExtractStatus::Ok);
+  CHECK(result.candidates.empty());
+  REQUIRE(result.skippedTableRows.size() == 1);
+  CHECK(result.skippedTableRows.front().reason.find("unreadable SHX") != std::string::npos);
 }
