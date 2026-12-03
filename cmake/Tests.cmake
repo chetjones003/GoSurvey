@@ -153,6 +153,7 @@ add_executable(GoSurveyTests
   tests/IO/SurveyCsvValidateTests.cpp
   tests/AlignmentDwgTests.cpp
   tests/CadBlockImportTests.cpp
+  tests/CadLibraryExportTests.cpp
   tests/MeshPayloadRoundTripTests.cpp
   # Projects and the shared point database
   tests/ProjectTests.cpp
