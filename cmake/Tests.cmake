@@ -80,7 +80,7 @@ gosurvey_test(GoSurveyTerrainTests Terrain
     tests/Terrain/SurfaceProfileTests.cpp tests/Terrain/SurfaceStyleTests.cpp
     tests/Terrain/SurfaceRebuildLifetimeTests.cpp tests/Terrain/FeatureLineStationsTests.cpp)
 
-gosurvey_test(GoSurveyPdfTests Pdf PDFIUM LIBS GoSurvey::Pdf INCLUDES src SOURCES
+gosurvey_test(GoSurveyPdfTests Pdf PDFIUM LIBS GoSurvey::Pdf GoSurvey::CoreShxFont INCLUDES src SOURCES
   tests/Pdf/PdfViewerTests.cpp tests/Pdf/PdfSplitTests.cpp tests/Pdf/PdfAnnotateTests.cpp
   tests/Pdf/PdfLeaderTests.cpp tests/Pdf/PdfMeasureTests.cpp tests/Pdf/PdfDimensionTests.cpp
   tests/Pdf/PdfSnapTests.cpp tests/Pdf/PdfScaleCheckTests.cpp tests/Pdf/PdfDimAuditTests.cpp
