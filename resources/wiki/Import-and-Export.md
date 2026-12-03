@@ -51,9 +51,9 @@ model space, in blocks and on sheets, so text read from an AutoCAD file lands wh
 The log reports `DXF export — wrote <path>`. Anything excluded is stated:
 `DXF export — excluded …`.
 
-> **Known gaps.** Aligned dimensions are written as **exploded lines plus text**, not associative
-> `DIMENSION` entities. Some entity types have no export branch yet and are silently absent — check
-> the log line that reports exclusions, and see [[Known Limitations]].
+> Standard DXF exports show dimensions as **lines plus text** in other CAD applications.
+> GoSurvey restores editable dimensions when the file still contains its dimension definitions.
+> Check the export log for exclusions and see [[Known Limitations]].
 
 ### Import — File → Import DXF…
 
