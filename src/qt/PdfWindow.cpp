@@ -1880,20 +1880,14 @@ void PdfWindow::EndExtract(QPointF point, Qt::MouseButton button) {
 
 void PdfWindow::ExtractRegion() {
   if (!m_Document || !PageReady()) return;
-  std::vector<pdfview::DimText> texts;
-  std::vector<pdfview::DimSeg> segments;
-  if (!m_Document->AuditPageData(ActivePage(), texts, segments, [] { return false; })) {
-    QMessageBox::warning(this, "Extract Coordinates",
-        "Could not read selectable text from this PDF page. Try another page or a PDF with selectable text.");
-    return;
-  }
   const auto size = m_Document->Sizes()[static_cast<std::size_t>(ActivePage())];
   const QRectF box = QRectF(m_ExtractStart, m_ExtractEnd).normalized();
   const float x0 = static_cast<float>(box.left() * size.wPt / PageWidthPx());
   const float x1 = static_cast<float>(box.right() * size.wPt / PageWidthPx());
   const float y0 = static_cast<float>((PageHeightPx() - box.bottom()) * size.hPt / PageHeightPx());
   const float y1 = static_cast<float>((PageHeightPx() - box.top()) * size.hPt / PageHeightPx());
-  m_ExtractResult = pdfview::ExtractCoordinates(texts, x0, y0, x1, y1);
+  const auto fonts = QCoreApplication::applicationDirPath() + "/resources/fonts";
+  m_ExtractResult = m_Document->ExtractPageCoordinates(ActivePage(), {x0, y0, x1, y1}, std::filesystem::u8path(fonts.toUtf8().constData()));
   if (m_ExtractResult->status != pdfview::ExtractStatus::Ok) {
     QMessageBox::information(this, "Extract Coordinates", QString::fromUtf8(m_ExtractResult->message.c_str()));
     m_ExtractResult.reset(); return;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -24,7 +25,7 @@ struct Glyph {
 
 class Font {
  public:
-  bool LoadFromFile(const std::string& path);
+  bool LoadFromFile(const std::filesystem::path& path);
   bool valid() const { return loaded_; }
   /// Cap height in font units (the height a capital letter occupies); used to scale to a text height.
   float capHeight() const { return capHeight_ > 0.f ? capHeight_ : 1.f; }
