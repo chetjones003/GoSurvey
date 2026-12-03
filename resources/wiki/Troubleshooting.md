@@ -125,7 +125,7 @@ Press `F2` for the full console and scroll back — most of the answers below ar
 | Problem | Cause | Solution |
 |---|---|---|
 | Some entities are missing from the DXF | Those types have no export branch yet | Read the `DXF export — excluded …` log line; see [[Known Limitations]] |
-| Dimensions are not live in AutoCAD | Aligned dimensions export as **exploded lines plus text** | Expected. Recreate them in the receiving program if they must be associative |
+| Dimensions are not live in AutoCAD | Standard DXF exports show dimensions as **lines plus text** | Recreate them in the receiving program if they must be associative |
 | DWG export lost blocks | Block definitions and inserts are written as exploded geometry | Recreate blocks in the receiving program if needed |
 | `DXF export — could not open file for writing` | The path is not writable, or the file is open elsewhere | Close it and retry |
 

@@ -158,13 +158,13 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   bool hasDimensionDraft = false;
   switch (cmd.active) {
     case AppCommandState::Kind::DimLinear:
-      hasDimensionDraft = CadDimLinearBuildDraft(cmd, curXf, curYf, &dimensionDraft);
+      hasDimensionDraft = CadDimLinearBuildDraft(cmd, curX, curY, &dimensionDraft);
       break;
     case AppCommandState::Kind::DimAligned:
-      hasDimensionDraft = CadDimAlignedBuildDraft(cmd, curXf, curYf, &dimensionDraft);
+      hasDimensionDraft = CadDimAlignedBuildDraft(cmd, curX, curY, &dimensionDraft);
       break;
     case AppCommandState::Kind::DimAngular:
-      hasDimensionDraft = CadDimAngularBuildDraft(cmd, curXf, curYf, &dimensionDraft);
+      hasDimensionDraft = CadDimAngularBuildDraft(cmd, curX, curY, &dimensionDraft);
       break;
     default:
       break;
