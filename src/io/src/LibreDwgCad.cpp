@@ -8993,7 +8993,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
   DwgExportImportedLightsAndSun(st, dwg, static_cast<void*>(hdr), log);
 
   FillPaperLayoutsFromState(st, dwg, tw, log, &fldCtx, &vsCtx, outputVersion, asDxf);
-  DwgExportSetModelVisualStyle(dwg, &vsCtx, st.viewportVisualStyle);
+  DwgExportSetModelVisualStyle(dwg, &vsCtx, st.drawing.display.viewportVisualStyle);
 
   DwgExportFinalizeFieldObjects(&fldCtx, dwg, log);
   DwgExportMaterialAppendLog(matCtx, log);
@@ -9642,7 +9642,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
 
   ImportPaperLayoutsFromDwg(st, &dwg, &skipHist, &degenerateExtrusions, legacyLeaderScale);
   if (dwg.header.version >= R_2007)
-    st.viewportVisualStyle = DwgImportModelVisualStyle(&dwg);
+    st.drawing.display.viewportVisualStyle = DwgImportModelVisualStyle(&dwg);
   ImportAnnotationScales(st, &dwg);
   // AutoCAD persists its active annotation context in AcDbVariableDictionary.CANNOSCALE.
   // Keep it as the authority when present; GoSurvey EED is only the compatibility fallback.

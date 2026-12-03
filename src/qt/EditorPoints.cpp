@@ -2,14 +2,17 @@
 #include "ProjectPoints.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "io/src/ProjectPointDb.hpp"
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -222,4 +225,93 @@ void EditorWindow::ShowPoints(bool database) {
   });
   populate(); table->resizeColumnsToContents();
   dialog.exec(); m_ModalOpen = false; Refresh();
+}
+
+void EditorWindow::SyncSurveyPointDisplay() {
+  auto* dialog = findChild<QDialog*>("surveyPointDisplay");
+  if (!dialog) return;
+  if (dialog->property("documentGeneration").toULongLong() != m_DocumentGeneration) {
+    dialog->reject();
+    return;
+  }
+  const bool writable = !ActiveDrawingReadOnly();
+  const auto& display = m_State.drawing.display;
+  const std::pair<const char*, float> floats[] = {
+      {"surveyCrossSpan", display.surveyPointCrossSpanPlottedInches},
+      {"surveyLabelHeight", display.surveyPointLabelPlottedHeightInches},
+      {"surveyLabelEast", display.surveyLabelOffsetEastPlottedIn},
+      {"surveyLabelNorth", display.surveyLabelOffsetNorthPlottedIn},
+      {"surveyLeaderWidth", display.surveyLabelLeaderArrowPx}};
+  for (const auto& [name, target] : floats) {
+    if (auto* field = dialog->findChild<QDoubleSpinBox*>(name)) {
+      const QSignalBlocker block(field);
+      field->setEnabled(writable);
+      if (static_cast<float>(field->value()) != target) field->setValue(target);
+    }
+  }
+  if (auto* showId = dialog->findChild<QCheckBox*>("surveyShowId")) {
+    const QSignalBlocker block(showId);
+    showId->setEnabled(writable);
+    showId->setChecked(display.surveyPointShowIdInViewport);
+  }
+  if (auto* precision = dialog->findChild<QSpinBox*>("surveyPrecision")) {
+    const QSignalBlocker block(precision);
+    precision->setValue(m_State.surveyPointDisplayPrecision);
+  }
+}
+
+bool EditorWindow::VerifySurveyPointDisplayUndoSync(QString& error) {
+  ShowSurveyPointDisplay();
+  auto* dialog = findChild<QDialog*>("surveyPointDisplay");
+  if (!dialog) { error = "Survey point display dialog did not open"; return false; }
+  struct DialogGuard {
+    QDialog* d;
+    ~DialogGuard() {
+      if (d) { d->setAttribute(Qt::WA_DeleteOnClose, false); delete d; }
+    }
+  } guard{dialog};
+  struct FloatCheck { const char* name; float* member; float next; };
+  auto& d = m_State.drawing.display;
+  const FloatCheck checks[] = {
+      {"surveyCrossSpan", &d.surveyPointCrossSpanPlottedInches, 0.5f},
+      {"surveyLabelHeight", &d.surveyPointLabelPlottedHeightInches, 0.25f},
+      {"surveyLabelEast", &d.surveyLabelOffsetEastPlottedIn, 1.25f},
+      {"surveyLabelNorth", &d.surveyLabelOffsetNorthPlottedIn, 0.75f},
+      {"surveyLeaderWidth", &d.surveyLabelLeaderArrowPx, 12.f}};
+  for (const auto& c : checks) {
+    auto* field = dialog->findChild<QDoubleSpinBox*>(c.name);
+    if (!field) { error = QString("Missing control %1").arg(c.name); return false; }
+    const float orig = *c.member;
+    const float next = std::abs(orig - c.next) > 0.01f ? c.next : orig + 0.05f;
+    field->setValue(next);
+    DoUndo(m_State, m_Log); Refresh();
+    const bool undone = static_cast<float>(field->value()) == orig && *c.member == orig;
+    DoRedo(m_State, m_Log); Refresh();
+    const bool redone = static_cast<float>(field->value()) == next && *c.member == next;
+    DoUndo(m_State, m_Log); Refresh();
+    field->setValue(next);
+    const bool reapplied = *c.member == next;
+    DoUndo(m_State, m_Log); Refresh();
+    if (!undone || !redone || !reapplied) {
+      error = QString("Control %1 fell out of sync after undo/redo").arg(c.name);
+      return false;
+    }
+  }
+  auto* showId = dialog->findChild<QCheckBox*>("surveyShowId");
+  if (!showId) { error = "Missing control surveyShowId"; return false; }
+  const bool origId = d.surveyPointShowIdInViewport;
+  showId->setChecked(!origId);
+  DoUndo(m_State, m_Log); Refresh();
+  const bool idUndone = showId->isChecked() == origId && d.surveyPointShowIdInViewport == origId;
+  DoRedo(m_State, m_Log); Refresh();
+  const bool idRedone = showId->isChecked() == !origId && d.surveyPointShowIdInViewport == !origId;
+  DoUndo(m_State, m_Log); Refresh();
+  showId->setChecked(!origId);
+  const bool idReapplied = d.surveyPointShowIdInViewport == !origId;
+  DoUndo(m_State, m_Log); Refresh();
+  if (!idUndone || !idRedone || !idReapplied) {
+    error = "Survey point ID checkbox fell out of sync after undo/redo";
+    return false;
+  }
+  return true;
 }

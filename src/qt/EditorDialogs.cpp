@@ -705,7 +705,8 @@ void EditorWindow::ShowSettings() {
   addHeading(layout, "Drafting", "draftingSettingsHeading");
   auto *draftForm = new QFormLayout();
   layout->addLayout(draftForm);
-  intField(draftForm, "settingsIsolines", "Solid ISOLINES", &m_State.viewportSolidIsolines, 0, kSolidMaxIsolines);
+  intField(draftForm, "settingsIsolines", "Solid ISOLINES for new blank drawings",
+           &m_State.defaultDrawingDisplay.viewportSolidIsolines, 0, kSolidMaxIsolines);
   intField(draftForm, "settingsUndoHistory", "Undo steps kept per drawing", &m_State.undoHistoryMaxSize, 1, 200);
   auto *trimState = new QComboBox(dialog);
   trimState->setObjectName("settingsTrimState");
@@ -792,10 +793,12 @@ void EditorWindow::ShowSettings() {
 
 void EditorWindow::ShowSurveyPointDisplay() {
   if (auto* existing = findChild<QDialog*>("surveyPointDisplay")) {
+    SyncSurveyPointDisplay();
     existing->raise(); existing->activateWindow(); return;
   }
   auto* dialog = new QDialog(this);
   dialog->setObjectName("surveyPointDisplay");
+  dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Survey point display");
   dialog->resize(480, 400);
@@ -806,8 +809,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
   heading->setStyleSheet(QString("font-size:15px; font-weight:600; color:%1;")
                              .arg(QtAccentFor(palette().color(QPalette::Window).lightness() < 128).link));
   layout->addWidget(heading);
-  auto* note = new QLabel("Changes appear immediately. Close keeps your changes.\n"
-                         "Save Preferences remembers them for your next session.", dialog);
+  auto* note = new QLabel("Changes apply to this drawing. Save Preferences also sets the defaults for new blank drawings.", dialog);
   note->setWordWrap(true);
   layout->addWidget(note);
   auto* groups = new QBoxLayout(QBoxLayout::TopToBottom);
@@ -828,8 +830,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
     BumpCadGpuCache(m_State);
     Refresh();
   };
-  // Store a pointer to the state member, never a point/annotation: drawings can change
-  // while this modeless preferences window is open.
+  // This dialog edits the active drawing and is closed when the active tab changes.
   auto number = [this, dialog, updateLabels](QFormLayout* form, const char* name,
       const char* title, float* value, double low, double high, double step,
       const char* suffix, int effect) {
@@ -838,19 +839,29 @@ void EditorWindow::ShowSurveyPointDisplay() {
     field->setDecimals(3); field->setSingleStep(step); field->setSuffix(suffix);
     field->setKeyboardTracking(false); field->setValue(*value);
     form->addRow(title, field);
+    field->setEnabled(!ActiveDrawingReadOnly());
     connect(field, &QDoubleSpinBox::valueChanged, dialog, [this, value, effect, updateLabels](double chosen) {
+      if (ActiveDrawingReadOnly() || *value == static_cast<float>(chosen))
+        return;
+      PushUndoSnapshot(m_State, "Survey point display");
       *value = static_cast<float>(chosen);
       if (effect) updateLabels(effect == 2);
       else { BumpCadGpuCache(m_State); Refresh(); }
     });
   };
-  number(markerForm, "surveyCrossSpan", "Cross span on paper", &m_State.surveyPointCrossSpanPlottedInches,
+  number(markerForm, "surveyCrossSpan", "Cross span on paper", &m_State.drawing.display.surveyPointCrossSpanPlottedInches,
          .02, 2, .002, " in", 0);
   auto* showId = new QCheckBox("Show point ID in viewport", markers);
-  showId->setObjectName("surveyShowId"); showId->setChecked(m_State.surveyPointShowIdInViewport);
+  showId->setObjectName("surveyShowId"); showId->setChecked(m_State.drawing.display.surveyPointShowIdInViewport);
   markerForm->addRow(showId);
+  showId->setEnabled(!ActiveDrawingReadOnly());
   connect(showId, &QCheckBox::toggled, dialog, [this](bool checked) {
-    m_State.surveyPointShowIdInViewport = checked; Refresh();
+    if (ActiveDrawingReadOnly() || m_State.drawing.display.surveyPointShowIdInViewport == checked)
+      return;
+    PushUndoSnapshot(m_State, "Survey point display");
+    m_State.drawing.display.surveyPointShowIdInViewport = checked;
+    BumpCadGpuCache(m_State);
+    Refresh();
   });
   auto* precision = new QSpinBox(labels);
   precision->setObjectName("surveyPrecision"); precision->setRange(0, 12);
@@ -859,13 +870,13 @@ void EditorWindow::ShowSurveyPointDisplay() {
   connect(precision, &QSpinBox::valueChanged, dialog, [this, updateLabels](int chosen) {
     m_State.surveyPointDisplayPrecision = chosen; updateLabels(false);
   });
-  number(labelForm, "surveyLabelHeight", "Text height on paper", &m_State.surveyPointLabelPlottedHeightInches,
+  number(labelForm, "surveyLabelHeight", "Text height on paper", &m_State.drawing.display.surveyPointLabelPlottedHeightInches,
          .04, .5, .001, " in", 1);
-  number(labelForm, "surveyLabelEast", "Left edge east of point", &m_State.surveyLabelOffsetEastPlottedIn,
+  number(labelForm, "surveyLabelEast", "Left edge east of point", &m_State.drawing.display.surveyLabelOffsetEastPlottedIn,
          -2, 4, .002, " in", 2);
-  number(labelForm, "surveyLabelNorth", "Centre north of point", &m_State.surveyLabelOffsetNorthPlottedIn,
+  number(labelForm, "surveyLabelNorth", "Centre north of point", &m_State.drawing.display.surveyLabelOffsetNorthPlottedIn,
          -2, 4, .002, " in", 2);
-  number(labelForm, "surveyLeaderWidth", "Leader arrow half-width", &m_State.surveyLabelLeaderArrowPx,
+  number(labelForm, "surveyLeaderWidth", "Leader arrow half-width", &m_State.drawing.display.surveyLabelLeaderArrowPx,
          2, 30, .1, " px", 0);
   auto* hint = new QLabel("Paper sizes follow the drawing scale. Leaders appear when a label is moved away from its point.", dialog);
   hint->setWordWrap(true); layout->addWidget(hint);
@@ -877,7 +888,20 @@ void EditorWindow::ShowSurveyPointDisplay() {
   auto* save = buttons->addButton("Save Preferences", QDialogButtonBox::ActionRole);
   save->setObjectName("surveyDisplaySave");
   connect(save, &QPushButton::clicked, dialog, [this, status, dialog] {
+    const auto previousDefaults = m_State.defaultDrawingDisplay;
+    auto& defaults = m_State.defaultDrawingDisplay;
+    const auto& display = m_State.drawing.display;
+    if (!ActiveDrawingReadOnly()) {
+      defaults.surveyPointCrossSpanPlottedInches = display.surveyPointCrossSpanPlottedInches;
+      defaults.surveyPointShowIdInViewport = display.surveyPointShowIdInViewport;
+      defaults.surveyPointLabelPlottedHeightInches = display.surveyPointLabelPlottedHeightInches;
+      defaults.surveyLabelOffsetEastPlottedIn = display.surveyLabelOffsetEastPlottedIn;
+      defaults.surveyLabelOffsetNorthPlottedIn = display.surveyLabelOffsetNorthPlottedIn;
+      defaults.surveyLabelLeaderArrowPx = display.surveyLabelLeaderArrowPx;
+    }
     const bool saved = SaveUserStartupPrefs(m_State);
+    if (!saved)
+      defaults = previousDefaults;
     status->setText(saved ? "Preferences saved." :
         "Preferences could not be saved. Check folder permissions and try again. Your current display changes are still active.");
     status->setStyleSheet(saved ? "color:#8fca9a;" : "color:#f0ad79;");
@@ -2471,7 +2495,7 @@ std::int64_t AutosaveNowUnixMilliseconds() {
 // Serializes an inactive tab's DrawingDocument using SerializeGoSurveyJson without mutating the
 // active tab or deep-copying geometry vectors: moves doc.content into a temporary AppCommandState
 // and restores it via RAII even if an exception occurs.
-std::string SerializeInactiveDocumentJson(const AppCommandState& live, DrawingDocument& doc) {
+std::string SerializeInactiveDocumentJson(DrawingDocument& doc) {
   auto temp = std::make_unique<AppCommandState>();
 
   struct RestoreGuard {
@@ -2518,55 +2542,6 @@ std::string SerializeInactiveDocumentJson(const AppCommandState& live, DrawingDo
   temp->blockRecent = doc.blockRecent;
   temp->blockFavorites = doc.blockFavorites;
   temp->floatingUcsSwapActive = false;
-
-  temp->viewportBgR = live.viewportBgR;
-  temp->viewportBgG = live.viewportBgG;
-  temp->viewportBgB = live.viewportBgB;
-  temp->viewportCrosshair3d = live.viewportCrosshair3d;
-  temp->viewportCrosshairR = live.viewportCrosshairR;
-  temp->viewportCrosshairG = live.viewportCrosshairG;
-  temp->viewportCrosshairB = live.viewportCrosshairB;
-  temp->viewportCrosshairHairPx = live.viewportCrosshairHairPx;
-  temp->viewportCrosshairArmFracX = live.viewportCrosshairArmFracX;
-  temp->viewportCrosshairArmFracY = live.viewportCrosshairArmFracY;
-  temp->viewportCrosshairPickHalfPxX = live.viewportCrosshairPickHalfPxX;
-  temp->viewportCrosshairPickHalfPxY = live.viewportCrosshairPickHalfPxY;
-  temp->viewportTextMinPx = live.viewportTextMinPx;
-  temp->viewportTextMaxPx = live.viewportTextMaxPx;
-  temp->viewportMtextMinPx = live.viewportMtextMinPx;
-  temp->viewportMtextMaxPx = live.viewportMtextMaxPx;
-  temp->viewportDimExtLinePx = live.viewportDimExtLinePx;
-  temp->viewportDimDimLinePx = live.viewportDimDimLinePx;
-  temp->viewportDimArrowScale = live.viewportDimArrowScale;
-  temp->viewportDimTextMinPx = live.viewportDimTextMinPx;
-  temp->viewportDimTextMaxPx = live.viewportDimTextMaxPx;
-  temp->viewportVisualStyle = live.viewportVisualStyle;
-  temp->viewportSolidIsolines = live.viewportSolidIsolines;
-  temp->objectSnapEnabled = live.objectSnapEnabled;
-  temp->objectSnapEndpoint = live.objectSnapEndpoint;
-  temp->objectSnapMidpoint = live.objectSnapMidpoint;
-  temp->objectSnapCenter = live.objectSnapCenter;
-  temp->objectSnapQuadrant = live.objectSnapQuadrant;
-  temp->objectSnapStation = live.objectSnapStation;
-  temp->objectSnapNode = live.objectSnapNode;
-  temp->objectSnapPerpendicular = live.objectSnapPerpendicular;
-  temp->objectSnapSurveyPoint = live.objectSnapSurveyPoint;
-  temp->objectSnapGeometricCenter = live.objectSnapGeometricCenter;
-  temp->objectSnapIntersection = live.objectSnapIntersection;
-  temp->objectSnapApparentIntersection = live.objectSnapApparentIntersection;
-  temp->objectSnapSurface = live.objectSnapSurface;
-  temp->objectSnap3dEnabled = live.objectSnap3dEnabled;
-  temp->objectSnapAperturePx = live.objectSnapAperturePx;
-  temp->objectSnapGlyphHalfPx = live.objectSnapGlyphHalfPx;
-  temp->surveyPointCrossSpanPlottedInches = live.surveyPointCrossSpanPlottedInches;
-  temp->surveyPointShowIdInViewport = live.surveyPointShowIdInViewport;
-  temp->surveyPointLabelPlottedHeightInches = live.surveyPointLabelPlottedHeightInches;
-  temp->surveyLabelTemplates = live.surveyLabelTemplates;
-  temp->surveyLabelOffsetEastPlottedIn = live.surveyLabelOffsetEastPlottedIn;
-  temp->surveyLabelOffsetNorthPlottedIn = live.surveyLabelOffsetNorthPlottedIn;
-  temp->surveyLabelBoxWidthPlottedIn = live.surveyLabelBoxWidthPlottedIn;
-  temp->surveyLabelBoxHeightPlottedIn = live.surveyLabelBoxHeightPlottedIn;
-  temp->surveyLabelLeaderArrowPx = live.surveyLabelLeaderArrowPx;
 
   return SerializeGoSurveyJson(*temp);
 }
@@ -2661,7 +2636,7 @@ bool EditorWindow::AutosaveTabAtIndex(int index) {
   try {
     payload = isActive ? SerializeGoSurveyJson(m_State)
                        : SerializeInactiveDocumentJson(
-                             m_State, m_State.documents[static_cast<std::size_t>(index)]);
+                             m_State.documents[static_cast<std::size_t>(index)]);
   } catch (const std::exception& e) {
     m_Log.push_back(std::string("Autosave failed for ") + tab.name + ": " + e.what());
     return false;
@@ -2793,7 +2768,6 @@ bool EditorWindow::RecoverAutosaveEntry(const autosave::RecoveryEntry& entry) {
     return false;
   }
 
-  LoadUserStartupPrefSettings(m_State);
   if (projectUid != 0)
     RefreshProjects();
 

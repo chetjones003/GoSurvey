@@ -8748,13 +8748,13 @@ TEST_CASE("R2018 DWG round-trips model-space visual style on VPORT *Active (REQ-
   const auto p = (dir.path / "model-vs.dwg").string();
   AppCommandState st;
   OneLine(st);
-  st.viewportVisualStyle = VisualStyle::Hidden;
+  st.drawing.display.viewportVisualStyle = VisualStyle::Hidden;
   st.dwgExportVersion = DwgSaveVersion::R2018;
   std::vector<std::string> log;
   REQUIRE(ExportLibreCadFile(st, p.c_str(), log, /*asDxf=*/false));
   AppCommandState in;
   REQUIRE(ImportDwgFile(in, p.c_str(), log));
-  CHECK(in.viewportVisualStyle == VisualStyle::Hidden);
+  CHECK(in.drawing.display.viewportVisualStyle == VisualStyle::Hidden);
 }
 
 // REQ-170, issue #613: SPLINE and trimmed ELLIPSE import as polylines instead of being skipped.
