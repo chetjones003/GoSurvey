@@ -1216,7 +1216,25 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     AppCommandState tmp;
     tmp.drawing.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;  // its text heights are at this scale
-    tmp.drawing.blockDefs.push_back(def);
+    std::vector<size_t> pending{static_cast<size_t>(di)};
+    std::vector<bool> queued(st.drawing.blockDefs.size(), false);
+    queued[pending.front()] = true;
+    for (size_t i = 0; i < pending.size(); ++i) {
+      const CadBlockDefinition& current = st.drawing.blockDefs[pending[i]];
+      tmp.drawing.blockDefs.push_back(current);
+      for (const CadBlockNested& nested : current.content.nested) {
+        const int nestedIndex = CadBlockFindDef(st.drawing.blockDefs, nested.defName);
+        if (nestedIndex < 0) {
+          log.push_back("LIBEXPORT — block \"" + current.name + "\" references missing block \"" + nested.defName + "\".");
+          return true;
+        }
+        const size_t index = static_cast<size_t>(nestedIndex);
+        if (!queued[index]) {
+          queued[index] = true;
+          pending.push_back(index);
+        }
+      }
+    }
     if (!ExportDwgFile(tmp, dwgPath.u8string().c_str(), log)) {
       log.push_back("LIBEXPORT — could not write " + dwgPath.u8string() + ".");
       return true;
