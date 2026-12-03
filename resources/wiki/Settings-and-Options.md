@@ -94,6 +94,10 @@ Recovery files are cleaned up automatically when a drawing is saved or closed no
 
 **Crosshair size**, **Crosshair details**, **Color**, **Line thickness (px)**.
 
+Crosshair appearance, including `CROSSHAIR3D`, background, object snaps, and screen-pixel
+text and dimension controls apply across tabs. The active drawing carries its own visual style
+and `ISOLINES` value. **Settings → Drafting** sets the isoline default for new blank drawings.
+
 ### Zoom
 
 | Setting | Range |
@@ -230,6 +234,9 @@ meet) · Apparent intersection (objects that only look like they meet)
 The same list is on the right-click menu of the status-bar **OSNAP** button. See [[Object Snaps]].
 
 ### Survey point display
+
+Survey marker and label settings travel with each drawing. **Save Preferences** sets the
+defaults for new blank drawings. Coordinate display precision is a local preference.
 
 | Setting | What it does |
 |---|---|

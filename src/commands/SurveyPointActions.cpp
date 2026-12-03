@@ -693,9 +693,9 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
   const float bhClamped = std::max(bh, minDim);
 
   const float offsetE = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetEast
-                                                    : st.surveyLabelOffsetEastPlottedIn * mup;
+                                                    : st.drawing.display.surveyLabelOffsetEastPlottedIn * mup;
   const float offsetN = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetNorth
-                                                    : st.surveyLabelOffsetNorthPlottedIn * mup;
+                                                    : st.drawing.display.surveyLabelOffsetNorthPlottedIn * mup;
   // X anchors the box's LEFT edge; Y centres the box on the point.
   //
   // The two axes differ because the marker is only ever in danger from one of them. A longer
@@ -771,7 +771,7 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
   }
 
   const std::string body =
-      FormatSurveyPointLabelPlain(p, p.labelStyle, st.surveyLabelTemplates, st.surveyPointDisplayPrecision,
+      FormatSurveyPointLabelPlain(p, p.labelStyle, st.drawing.display.surveyLabelTemplates, st.surveyPointDisplayPrecision,
                                   st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY);
   const int existing = FindSurveyLabelAnnIndex(st, p);
   if (existing >= 0) {
@@ -779,7 +779,7 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
     if (a.kind == CadAnnotation::Kind::Mtext) {
       a.text = body;
       a.surveyPointLabelForId = p.id;
-      a.plottedHeightInches = std::max(st.surveyPointLabelPlottedHeightInches, 0.04f);
+      a.plottedHeightInches = std::max(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04f);
       RepositionSurveyLabelMtextForPoint(st, pointIndex);
       BumpCadGpuCache(st);
       return;
@@ -790,7 +790,7 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
   CadAnnotation ann{};
   ann.kind = CadAnnotation::Kind::Mtext;
   ann.text = body;
-  ann.plottedHeightInches = std::max(st.surveyPointLabelPlottedHeightInches, 0.04f);
+  ann.plottedHeightInches = std::max(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04f);
   ann.rotationRad = 0.f;
   ann.surveyPointLabelForId = p.id;
   ann.annotative = true;  // survey point labels are annotative by default (D-2026-11-06-a)
