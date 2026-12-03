@@ -3080,9 +3080,6 @@ void EditorWindow::RefreshToolspace() {
 void EditorWindow::Refresh() {
   if (m_Refreshing) return;
   m_Refreshing = true;
-  if (auto* surveyDisplay = findChild<QDialog*>("surveyPointDisplay");
-      surveyDisplay && surveyDisplay->property("documentGeneration").toULongLong() != m_DocumentGeneration)
-    surveyDisplay->reject();
   if (auto* annotationScale = findChild<QComboBox*>("statusAnnotationScale")) {
     // AutoCAD's Default Scale List, imperial or metric by the drawing's units (D-2026-11-06-a). Only a drawing
     // that has no list gets one; a list the user or a file defined is kept.
@@ -3106,6 +3103,7 @@ void EditorWindow::Refresh() {
     annotationScale->setVisible(true);  // AutoCAD shows the annotation scale in model space and paper space
   }
   RefreshProjects();
+  SyncSurveyPointDisplay();
   SyncAlignmentLayout();  // REQ-486: the docked layout table follows undo, grips, commands and tab switches
   SyncAlignmentLayoutTools();  // REQ-485.1: the layout toolbar follows the alignment being laid out
   const QSignalBlocker tabBlock(m_Tabs);
@@ -4016,6 +4014,7 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (const QString shot = qEnvironmentVariable("GOSURVEY_CAPTURE_MTEXT_PNG"); !shot.isEmpty())
     grab().save(shot);
   CloseInPlaceTextEditor(false);
+  if (!VerifySurveyPointDisplayUndoSync(error)) return false;
   Refresh();
   return true;
 }

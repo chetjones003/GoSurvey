@@ -261,6 +261,8 @@ private:
   void ServicePointCloudImport();
   void ShowSettings();
   void ShowSurveyPointDisplay();
+  void SyncSurveyPointDisplay();
+  bool VerifySurveyPointDisplayUndoSync(QString& error);
   void ShowDrawingContextMenu(const QPoint& globalPosition);
   void ShowRightClickCustomization();
   void ShowSelectionList();
