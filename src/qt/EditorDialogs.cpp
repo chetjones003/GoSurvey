@@ -793,6 +793,7 @@ void EditorWindow::ShowSettings() {
 
 void EditorWindow::ShowSurveyPointDisplay() {
   if (auto* existing = findChild<QDialog*>("surveyPointDisplay")) {
+    SyncSurveyPointDisplay();
     existing->raise(); existing->activateWindow(); return;
   }
   auto* dialog = new QDialog(this);
