@@ -3033,71 +3033,22 @@ json BuildRoot(const AppCommandState& st) {
 
   root["document"] = std::move(doc);
 
+  const auto& display = st.drawing.display;
   json settings;
-  settings["surveyPointCrossSpanPlottedInches"] = st.surveyPointCrossSpanPlottedInches;
-  settings["surveyPointShowIdInViewport"] = st.surveyPointShowIdInViewport;
-  settings["surveyPointLabelPlottedHeightInches"] = st.surveyPointLabelPlottedHeightInches;
-  settings["surveyLabelOffsetEastPlottedIn"] = st.surveyLabelOffsetEastPlottedIn;
-  settings["surveyLabelOffsetNorthPlottedIn"] = st.surveyLabelOffsetNorthPlottedIn;
-  settings["surveyLabelBoxWidthPlottedIn"] = st.surveyLabelBoxWidthPlottedIn;
-  settings["surveyLabelBoxHeightPlottedIn"] = st.surveyLabelBoxHeightPlottedIn;
-  settings["surveyLabelLeaderArrowPx"] = st.surveyLabelLeaderArrowPx;
+  settings["surveyPointCrossSpanPlottedInches"] = display.surveyPointCrossSpanPlottedInches;
+  settings["surveyPointShowIdInViewport"] = display.surveyPointShowIdInViewport;
+  settings["surveyPointLabelPlottedHeightInches"] = display.surveyPointLabelPlottedHeightInches;
+  settings["surveyLabelOffsetEastPlottedIn"] = display.surveyLabelOffsetEastPlottedIn;
+  settings["surveyLabelOffsetNorthPlottedIn"] = display.surveyLabelOffsetNorthPlottedIn;
+  settings["surveyLabelBoxWidthPlottedIn"] = display.surveyLabelBoxWidthPlottedIn;
+  settings["surveyLabelBoxHeightPlottedIn"] = display.surveyLabelBoxHeightPlottedIn;
+  settings["surveyLabelLeaderArrowPx"] = display.surveyLabelLeaderArrowPx;
   json tpl;
-  SurveyLabelTemplatesToJson(st.surveyLabelTemplates, tpl);
+  SurveyLabelTemplatesToJson(display.surveyLabelTemplates, tpl);
   settings["surveyLabelTemplates"] = std::move(tpl);
 
-  settings["viewportCrosshairR"] = st.viewportCrosshairR;
-  settings["viewportCrosshairG"] = st.viewportCrosshairG;
-  settings["viewportCrosshairB"] = st.viewportCrosshairB;
-  settings["viewportBgR"] = st.viewportBgR;
-  settings["viewportBgG"] = st.viewportBgG;
-  settings["viewportBgB"] = st.viewportBgB;
-  settings["viewportCrosshairArmFracX"] = st.viewportCrosshairArmFracX;
-  settings["viewportCrosshairArmFracY"] = st.viewportCrosshairArmFracY;
-  settings["viewportCrosshairPickHalfPxX"] = st.viewportCrosshairPickHalfPxX;
-  settings["viewportCrosshairPickHalfPxY"] = st.viewportCrosshairPickHalfPxY;
-  settings["viewportCrosshairHairPx"] = st.viewportCrosshairHairPx;
-  // REQ-310. Written UNCONDITIONALLY, like every other key in this settings block — and unlike the
-  // REQ-309 camera keys in the view block, which are omitted at their defaults to keep an un-orbited
-  // drawing byte-identical.
-  //
-  // The difference matters and was found by a test, not by reading: `b()` below only assigns when
-  // the key is PRESENT, so a conditionally-written key that is absent leaves whatever the current
-  // session already had. Opening a drawing saved with the 3D crosshair OFF, from a session with it
-  // ON, then kept it ON — the file silently failed to describe its own state.
-  settings["viewportCrosshair3d"] = st.viewportCrosshair3d;
-
-  settings["viewportTextMinPx"] = st.viewportTextMinPx;
-  settings["viewportTextMaxPx"] = st.viewportTextMaxPx;
-  settings["viewportMtextMinPx"] = st.viewportMtextMinPx;
-  settings["viewportMtextMaxPx"] = st.viewportMtextMaxPx;
-
-  settings["viewportDimExtLinePx"] = st.viewportDimExtLinePx;
-  settings["viewportDimDimLinePx"] = st.viewportDimDimLinePx;
-  settings["viewportDimArrowScale"] = st.viewportDimArrowScale;
-  settings["viewportDimTextMinPx"] = st.viewportDimTextMinPx;
-  settings["viewportDimTextMaxPx"] = st.viewportDimTextMaxPx;
-
-  settings["objectSnapEnabled"] = st.objectSnapEnabled;
-  settings["objectSnapEndpoint"] = st.objectSnapEndpoint;
-  settings["objectSnapMidpoint"] = st.objectSnapMidpoint;
-  settings["objectSnapCenter"] = st.objectSnapCenter;
-  settings["objectSnapQuadrant"] = st.objectSnapQuadrant;
-  settings["objectSnapStation"] = st.objectSnapStation;
-  settings["objectSnapNode"] = st.objectSnapNode;
-  settings["objectSnapPerpendicular"] = st.objectSnapPerpendicular;
-  settings["objectSnapSurveyPoint"] = st.objectSnapSurveyPoint;
-  settings["objectSnapGeometricCenter"] = st.objectSnapGeometricCenter;
-  settings["viewportVisualStyle"] = static_cast<int>(st.viewportVisualStyle);
-  settings["objectSnapIntersection"] = st.objectSnapIntersection;
-  settings["objectSnapApparentIntersection"] = st.objectSnapApparentIntersection;
-  settings["objectSnapSurface"] = st.objectSnapSurface;
-  settings["objectSnapSolid"] = st.objectSnap3dEnabled;  // REQ-325/#395: standalone `.gs` was retired;
-                                                          // this key remains in DWG payload JSON and
-                                                          // `.gst` templates for compatibility.
-  settings["viewportSolidIsolines"] = st.viewportSolidIsolines;
-  settings["objectSnapAperturePx"] = st.objectSnapAperturePx;
-  settings["objectSnapGlyphHalfPx"] = st.objectSnapGlyphHalfPx;
+  settings["viewportVisualStyle"] = static_cast<int>(display.viewportVisualStyle);
+  settings["viewportSolidIsolines"] = display.viewportSolidIsolines;
 
   root["settings"] = std::move(settings);
   return root;
@@ -3343,86 +3294,53 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
   return true;
 }
 
-void ApplySettingsFromJson(AppCommandState& st, const json& s) {
+void ApplyDrawingDisplayFromJson(DrawingDisplaySettings& display, const json& s) {
   if (!s.is_object())
     return;
-  auto num = [](const json& j, const char* k, float* out) {
-    if (j.contains(k) && j[k].is_number())
-      *out = j[k].get<float>();
+  auto num = [](const json& j, const char* k, float* out, bool positiveOnly = false) {
+    if (!j.contains(k) || !j[k].is_number())
+      return;
+    const double raw = j[k].get<double>();
+    if (!std::isfinite(raw))
+      return;
+    const float v = static_cast<float>(raw);
+    if (!std::isfinite(v) || (positiveOnly && v <= 0.f))
+      return;
+    *out = v;
   };
   auto b = [](const json& j, const char* k, bool* out) {
     if (j.contains(k) && j[k].is_boolean())
       *out = j[k].get<bool>();
   };
 
-  num(s, "surveyPointCrossSpanPlottedInches", &st.surveyPointCrossSpanPlottedInches);
-  b(s, "surveyPointShowIdInViewport", &st.surveyPointShowIdInViewport);
-  num(s, "surveyPointLabelPlottedHeightInches", &st.surveyPointLabelPlottedHeightInches);
-  num(s, "surveyLabelOffsetEastPlottedIn", &st.surveyLabelOffsetEastPlottedIn);
-  num(s, "surveyLabelOffsetNorthPlottedIn", &st.surveyLabelOffsetNorthPlottedIn);
-  num(s, "surveyLabelBoxWidthPlottedIn", &st.surveyLabelBoxWidthPlottedIn);
-  num(s, "surveyLabelBoxHeightPlottedIn", &st.surveyLabelBoxHeightPlottedIn);
-  num(s, "surveyLabelLeaderArrowPx", &st.surveyLabelLeaderArrowPx);
+  num(s, "surveyPointCrossSpanPlottedInches", &display.surveyPointCrossSpanPlottedInches, true);
+  b(s, "surveyPointShowIdInViewport", &display.surveyPointShowIdInViewport);
+  num(s, "surveyPointLabelPlottedHeightInches", &display.surveyPointLabelPlottedHeightInches, true);
+  num(s, "surveyLabelOffsetEastPlottedIn", &display.surveyLabelOffsetEastPlottedIn);
+  num(s, "surveyLabelOffsetNorthPlottedIn", &display.surveyLabelOffsetNorthPlottedIn);
+  num(s, "surveyLabelBoxWidthPlottedIn", &display.surveyLabelBoxWidthPlottedIn, true);
+  num(s, "surveyLabelBoxHeightPlottedIn", &display.surveyLabelBoxHeightPlottedIn, true);
+  num(s, "surveyLabelLeaderArrowPx", &display.surveyLabelLeaderArrowPx, true);
   if (s.contains("surveyLabelTemplates") && s["surveyLabelTemplates"].is_object())
-    st.surveyLabelTemplates = SurveyLabelTemplatesFromJson(s["surveyLabelTemplates"]);
-
-  num(s, "viewportCrosshairR", &st.viewportCrosshairR);
-  num(s, "viewportCrosshairG", &st.viewportCrosshairG);
-  num(s, "viewportCrosshairB", &st.viewportCrosshairB);
-  num(s, "viewportBgR", &st.viewportBgR);
-  num(s, "viewportBgG", &st.viewportBgG);
-  num(s, "viewportBgB", &st.viewportBgB);
-  num(s, "viewportCrosshairArmFracX", &st.viewportCrosshairArmFracX);
-  num(s, "viewportCrosshairArmFracY", &st.viewportCrosshairArmFracY);
-  num(s, "viewportCrosshairPickHalfPxX", &st.viewportCrosshairPickHalfPxX);
-  num(s, "viewportCrosshairPickHalfPxY", &st.viewportCrosshairPickHalfPxY);
-  num(s, "viewportCrosshairHairPx", &st.viewportCrosshairHairPx);
-  b(s, "viewportCrosshair3d", &st.viewportCrosshair3d);  // REQ-310; absent = off, as before
-
-  num(s, "viewportTextMinPx", &st.viewportTextMinPx);
-  num(s, "viewportTextMaxPx", &st.viewportTextMaxPx);
-  num(s, "viewportMtextMinPx", &st.viewportMtextMinPx);
-  num(s, "viewportMtextMaxPx", &st.viewportMtextMaxPx);
-
-  num(s, "viewportDimExtLinePx", &st.viewportDimExtLinePx);
-  num(s, "viewportDimDimLinePx", &st.viewportDimDimLinePx);
-  num(s, "viewportDimArrowScale", &st.viewportDimArrowScale);
-  num(s, "viewportDimTextMinPx", &st.viewportDimTextMinPx);
-  num(s, "viewportDimTextMaxPx", &st.viewportDimTextMaxPx);
+    display.surveyLabelTemplates = SurveyLabelTemplatesFromJson(s["surveyLabelTemplates"]);
 
   // Visual style (REQ-064). Read through a range check rather than a raw cast: an out-of-range or
   // hand-edited value must land on the default style, not on an enum value that does not exist.
   if (s.contains("viewportVisualStyle") && s["viewportVisualStyle"].is_number_integer()) {
-    const int vsRaw = s["viewportVisualStyle"].get<int>();
-    st.viewportVisualStyle = (vsRaw >= 0 && vsRaw <= static_cast<int>(VisualStyle::Shaded))
+    const std::int64_t vsRaw = s["viewportVisualStyle"].get<std::int64_t>();
+    display.viewportVisualStyle = (vsRaw >= 0 && vsRaw <= static_cast<std::int64_t>(VisualStyle::Shaded))
                                  ? static_cast<VisualStyle>(vsRaw)
                                  : VisualStyle::Wireframe2D;
   }
 
-  b(s, "objectSnapEnabled", &st.objectSnapEnabled);
-  b(s, "objectSnapEndpoint", &st.objectSnapEndpoint);
-  b(s, "objectSnapMidpoint", &st.objectSnapMidpoint);
-  b(s, "objectSnapCenter", &st.objectSnapCenter);
-  b(s, "objectSnapQuadrant", &st.objectSnapQuadrant);
-  b(s, "objectSnapStation", &st.objectSnapStation);
-  b(s, "objectSnapNode", &st.objectSnapNode);
-  b(s, "objectSnapPerpendicular", &st.objectSnapPerpendicular);
-  b(s, "objectSnapSurveyPoint", &st.objectSnapSurveyPoint);
-  b(s, "objectSnapGeometricCenter", &st.objectSnapGeometricCenter);
-  b(s, "objectSnapIntersection", &st.objectSnapIntersection);
-  b(s, "objectSnapApparentIntersection", &st.objectSnapApparentIntersection);
-  b(s, "objectSnapSurface", &st.objectSnapSurface);
-  b(s, "objectSnapSolid", &st.objectSnap3dEnabled);  // REQ-325/#395: see save-side comment above.
   // ISOLINES (REQ-313 as amended). Clamped on read, so a hand-edited file cannot ask for a wireframe
   // dense enough to cost the frame budget, and an absent key keeps the default rather than zero -
   // which would silently strip every curved solid back to its edges.
-  if (s.contains("viewportSolidIsolines") && s["viewportSolidIsolines"].is_number_integer())
-    st.viewportSolidIsolines =
-        std::clamp(s["viewportSolidIsolines"].get<int>(), 0, kSolidMaxIsolines);
-  num(s, "objectSnapAperturePx", &st.objectSnapAperturePx);
-  num(s, "objectSnapGlyphHalfPx", &st.objectSnapGlyphHalfPx);
-  st.objectSnapAperturePx = std::clamp(st.objectSnapAperturePx, 4.f, 64.f);
-  st.objectSnapGlyphHalfPx = std::clamp(st.objectSnapGlyphHalfPx, 3.f, 48.f);
+  if (s.contains("viewportSolidIsolines") && s["viewportSolidIsolines"].is_number_integer()) {
+    const std::int64_t isoRaw = s["viewportSolidIsolines"].get<std::int64_t>();
+    display.viewportSolidIsolines = static_cast<int>(
+        std::clamp<std::int64_t>(isoRaw, 0, static_cast<std::int64_t>(kSolidMaxIsolines)));
+  }
 }
 
 void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std::string>& log) {
@@ -6056,8 +5974,10 @@ bool LoadGoSurveyFromJsonUtf8(AppCommandState& st, std::string_view jsonUtf8, st
 
     ApplyDocumentFromJson(st, doc, log);
 
-    if (root.contains("settings") && root["settings"].is_object())
-      ApplySettingsFromJson(st, root["settings"]);
+    // Legacy payloads also carried user preferences. Read only drawing-owned fields.
+    st.drawing.display = DrawingDisplaySettings{};
+    if (const auto settings = root.find("settings"); settings != root.end())
+      ApplyDrawingDisplayFromJson(st.drawing.display, *settings);
 
     if (!st.drawing.annotationScales.empty() &&
         (st.currentAnnotationScaleIndex < 0 ||

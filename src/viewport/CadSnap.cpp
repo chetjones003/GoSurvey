@@ -981,7 +981,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       const double ez = sp.elevation;
       // Same size as the drawn marker: annotative markers follow the current annotation scale (D-2026-11-06-a).
       const SurveyPointStyleDefinition* markerStyle = FindSurveyPointStyle(cmd.drawing.surveyPointStyles, sp.styleName);
-      const double arm = SurveyPointCrossHalfWorldFromPaper(cmd.surveyPointCrossSpanPlottedInches,
+      const double arm = SurveyPointCrossHalfWorldFromPaper(cmd.drawing.display.surveyPointCrossSpanPlottedInches,
           ModelObjectUnitsPerPlottedInch(markerStyle == nullptr || markerStyle->annotative,
               cmd.activeSpaceIndex == kModelSpaceIndex, cmd.drawing.modelUnitsPerPlottedInch, cmd.drawing.annotationScales,
               cmd.currentAnnotationScaleIndex));

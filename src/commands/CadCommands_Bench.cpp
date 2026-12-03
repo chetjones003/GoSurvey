@@ -79,7 +79,7 @@ bool StartFrameBudgetBench(AppCommandState& st, int segments, int frames, std::v
   b.savedSolidAttrs = st.drawing.cadSolidAttrs;
   b.savedAlignments = st.drawing.alignments;
   b.savedSampleLines = st.drawing.sampleLines;  // REQ-519
-  b.savedVisualStyle = st.viewportVisualStyle;
+  b.savedVisualStyle = st.drawing.display.viewportVisualStyle;
   b.savedAzimuthDeg = st.viewportAzimuthDeg;
   b.savedElevationDeg = st.viewportElevationDeg;
   b.savedRollDeg = st.viewportRollDeg;  // #153
@@ -148,7 +148,7 @@ bool StartFrameBudgetBench(AppCommandState& st, int segments, int frames, std::v
 
     // Shaded, for the reason the mesh profile forces it: that is the style REQ-064's budget
     // condition is stated in, and it is the only style in which a solid's FACES are drawn at all.
-    st.viewportVisualStyle = VisualStyle::Shaded;
+    st.drawing.display.viewportVisualStyle = VisualStyle::Shaded;
     b.segmentCount = 0;
   } else if (b.meshTriangleCount > 0) {
     // Shaded-mesh profile (REQ-100 (b), density decided 2026-08-15). The line stores are emptied
@@ -179,7 +179,7 @@ bool StartFrameBudgetBench(AppCommandState& st, int segments, int frames, std::v
 
     // The profile is *shaded* meshes. In 2D Wireframe the mesh is not drawn at all (TASK-041 §9),
     // so measuring in the user's current style would measure whatever they happened to be in.
-    st.viewportVisualStyle = VisualStyle::Shaded;
+    st.drawing.display.viewportVisualStyle = VisualStyle::Shaded;
     b.segmentCount = 0;  // no line segments in this profile; the report prints triangles instead
   } else if (b.surfacePointCount > 0) {
     // Surface profile (REQ-100 as amended / ADR-028): the scene is ONE surface, and the line stores
@@ -390,7 +390,7 @@ bool StartPointCloudBench(AppCommandState& st, const std::string& path, std::vec
   b.savedSolidAttrs = st.drawing.cadSolidAttrs;
   b.savedAlignments = st.drawing.alignments;
   b.savedSampleLines = st.drawing.sampleLines;  // REQ-519
-  b.savedVisualStyle = st.viewportVisualStyle;
+  b.savedVisualStyle = st.drawing.display.viewportVisualStyle;
   b.savedAzimuthDeg = st.viewportAzimuthDeg;
   b.savedElevationDeg = st.viewportElevationDeg;
   b.savedRollDeg = st.viewportRollDeg;
@@ -540,7 +540,7 @@ void FinishFrameBudgetBench(AppCommandState& st, std::vector<std::string>& log) 
     st.drawing.sampleLines = std::move(b.savedSampleLines);  // REQ-519
     b.savedSampleLines.clear();
     b.savedAlignments.clear();
-    st.viewportVisualStyle = b.savedVisualStyle;
+    st.drawing.display.viewportVisualStyle = b.savedVisualStyle;
     b.savedMeshes.clear();
     b.savedMeshAttrs.clear();
     b.savedSolids.clear();

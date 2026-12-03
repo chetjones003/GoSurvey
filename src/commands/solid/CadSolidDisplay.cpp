@@ -556,7 +556,7 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
   RebuildPipeRunWorldSolids(st);
 
   const double tol = kSolidChordToleranceFt;
-  const int isolines = std::clamp(st.viewportSolidIsolines, 0, kSolidMaxIsolines);
+  const int isolines = std::clamp(st.drawing.display.viewportSolidIsolines, 0, kSolidMaxIsolines);
 
   // Geometry that is still being DRAFTED is tessellated on a coarser circular budget
   // (D-2026-09-24-e). While PIPERUN is routing, its provisional run is rebuilt and re-tessellated on

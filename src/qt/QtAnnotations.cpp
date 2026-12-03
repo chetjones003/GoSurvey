@@ -448,10 +448,10 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float w
     const bool labelVisible = SurveyPointNamedLabelVisible(point, state.drawing.surveyPointLabelStyles) &&
         (explicitGeometry && componentIndex != 0 ? pointStyle->displayComponents[componentIndex + 1].visible :
                                                  SurveyPointLabelVisible(point, state.drawing.surveyPointStyles));
-    if (!markerVisible && !(labelVisible && state.surveyPointShowIdInViewport)) continue;
+    if (!markerVisible && !(labelVisible && state.drawing.display.surveyPointShowIdInViewport)) continue;
     double arm = explicitGeometry && pointStyle->markerSizeType == 2 ? pointStyle->markerSize * .5 :
         SurveyPointCrossHalfWorldFromPaper(explicitGeometry ? pointStyle->crossSpanPlottedInches :
-            state.surveyPointCrossSpanPlottedInches, pointMup);
+            state.drawing.display.surveyPointCrossSpanPlottedInches, pointMup);
     float x = 0, y = 0, ex = 0, ey = 0;
     camera.WorldToScreen(point.easting, point.northing, point.elevation, width, height, &x, &y);
     camera.WorldToScreen(point.easting + right.x * arm, point.northing + right.y * arm,
@@ -505,8 +505,8 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float w
         painter.restore();
       }
     }
-    if (labelVisible && state.surveyPointShowIdInViewport) {
-      const double textPixels = std::clamp(half / arm * state.surveyPointLabelPlottedHeightInches *
+    if (labelVisible && state.drawing.display.surveyPointShowIdInViewport) {
+      const double textPixels = std::clamp(half / arm * state.drawing.display.surveyPointLabelPlottedHeightInches *
           std::max(state.drawing.modelUnitsPerPlottedInch, 1.e-6f),
           static_cast<double>(state.viewportTextMinPx), static_cast<double>(state.viewportTextMaxPx));
       QFont font = painter.font(); font.setPixelSize(std::max(1, qRound(textPixels)));
@@ -1253,7 +1253,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
             const double edgeX = std::abs(unit.x()) > 1.e-5 ? box.width() * .5 / std::abs(unit.x()) : distance;
             const double edgeY = std::abs(unit.y()) > 1.e-5 ? box.height() * .5 / std::abs(unit.y()) : distance;
             const QPointF start = box.center() + unit * std::min(edgeX, edgeY);
-            const double halfWidth = state.surveyLabelLeaderArrowPx;
+            const double halfWidth = state.drawing.display.surveyLabelLeaderArrowPx;
             const QPointF base = tip - unit * (halfWidth * 2.36);
             const QPointF side(-unit.y() * halfWidth, unit.x() * halfWidth);
             painter.save();

@@ -750,7 +750,7 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
 
 /// reject (REQ-201). Accepts the AutoCAD-ish spellings a user is likely to try.
 bool ApplyVisualStyleValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log) {
-  VisualStyle s = st.viewportVisualStyle;
+  VisualStyle s = st.drawing.display.viewportVisualStyle;
   if (!VisualStyleFromName(StringUtil::trimCopy(raw), &s)) {
     log.push_back("VISUALSTYLE — enter 2D, HIDDEN or SHADED.");
     return false;
@@ -784,7 +784,11 @@ bool ApplyVisualStyleValue(AppCommandState& st, const std::string& raw, std::vec
                   VisualStyleName(s) + ".");
     return true;
   }
-  st.viewportVisualStyle = s;
+  if (st.drawing.display.viewportVisualStyle != s) {
+    PushUndoSnapshot(st, "Visual style");
+    st.drawing.display.viewportVisualStyle = s;
+    BumpCadGpuCache(st);
+  }
   log.push_back(std::string("Visual style = ") + VisualStyleName(s) + ".");
   return true;
 }
