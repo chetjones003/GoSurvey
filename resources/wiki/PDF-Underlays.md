@@ -164,7 +164,7 @@ Select an underlay and the Properties panel shows:
 ## Extract coordinates in the PDF viewer
 
 Open the PDF from a drawing and choose **Extract Coordinates** in the PDF viewer. Drag over the
-selectable text containing a table or coordinate labels. Review the source text before accepting
+table or coordinate labels. Review the source text before accepting
 any candidate. **Accept** creates geometry in the drawing; **Deny** leaves it unchanged.
 
 Tables can use **Northing / Easting** columns in either order, alongside **Mark**, **Drawing** and
@@ -172,7 +172,13 @@ Tables can use **Northing / Easting** columns in either order, alongside **Mark*
 accepted. Rows with blank cells or notes such as **SEE DWG…** appear separately under **Skipped
 table rows**, with the missing coordinate reported. Valid rows remain available for review.
 Rows with both a description and elevation create survey points; other valid coordinate pairs
-create circles. This reads selectable PDF text and does not perform OCR on scanned tables.
+create circles.
+
+Extract Coordinates supports AutoCAD and Civil 3D SHX plots. It reads selectable PDF text first,
+then embedded AutoCAD SHX comments, then matching vector strokes from supported SHX fonts such
+as Romans. Rows with unreadable northing or easting glyphs appear under **Skipped table rows**.
+The viewer reports unreadable vector text, including rotated, mirrored, or oblique stroke-only
+labels it cannot match. Scanned tables still require OCR.
 
 ## Related
 

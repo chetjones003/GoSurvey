@@ -1,8 +1,7 @@
 #pragma once
 
 // REQ-399 - extract coordinates from a selected region of a PDF page into survey points or
-// circles. Pure matching: given the page's text runs (PdfDocument::AuditPageData, the same
-// PDFium text route REQ-395 uses), classify the text inside a picked rectangle as a single
+// circles. Pure matching: classify PDF text runs inside a picked rectangle as a single
 // monument block, a header table, or a bare northing/easting pair, and produce candidate
 // points for the caller to show for Accept/Deny. No PDFium here, no window.
 
@@ -49,8 +48,8 @@ struct SkippedTableRow {
 };
 
 enum class ExtractStatus {
-  Ok,         ///< one or more candidates parsed (possibly alongside unparsed leftover text)
-  NoText,     ///< the region had no selectable text at all (REQ-399 clause 3)
+  Ok,         ///< coordinate candidates or skipped SHX rows are available for review
+  NoText,     ///< the region had no readable text runs
   Unparsed,   ///< the region had text, but none of it matched a recognised shape (clause 4)
 };
 

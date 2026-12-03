@@ -4,18 +4,23 @@
 
 #include "GoSurvey/Pdf/PdfDocument.hpp"
 
+#include "PdfShxText.hpp"
+
+#include <fpdf_annot.h>
 #include <fpdf_edit.h>
 #include <fpdf_progressive.h>
 #include <fpdf_text.h>
+#include <fpdfview.h>
+
+#include <chrono>
 #include <unordered_map>
 #include <unordered_set>
-#include <algorithm>
-#include <chrono>
-#include <fpdfview.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
+#include <type_traits>
 
 #if defined(_WIN32)
 #include <io.h>
@@ -464,6 +469,10 @@ struct AuditCtx {
   std::vector<DimSeg>& segs;
   size_t visited = 0;
   bool stop = false;
+  const ObjBox* region = nullptr;
+  const ObjBox* strokeArea = nullptr;
+  bool vectorInRegion = false;
+  bool readPaths = true;
 
   bool ToViewer(const Mat& m, float x, float y, float& vx, float& vy) const {
     const float ux = m.a * x + m.c * y + m.e, uy = m.b * x + m.d * y + m.f;
@@ -472,10 +481,92 @@ struct AuditCtx {
     return std::isfinite(vx) && std::isfinite(vy);
   }
   void Seg(float ax, float ay, float bx, float by) {
-    if (std::fabs(ax - bx) > 0.f || std::fabs(ay - by) > 0.f)
+    if (strokeArea && (std::max(ax, bx) < strokeArea->x0 || std::min(ax, bx) > strokeArea->x1 ||
+                       std::max(ay, by) < strokeArea->y0 || std::min(ay, by) > strokeArea->y1))
+      return;
+    if (ax != bx || ay != by)
       segs.push_back({ax, ay, bx, by});
+    if (strokeArea && segs.size() > kMaxShxStrokes) {
+      vectorInRegion = true;
+      stop = true;
+    }
   }
 };
+
+bool ContainsTextCenter(const ObjBox& region, float x0, float y0, float x1, float y1) {
+  const float x = (x0 + x1) * 0.5f, y = (y0 + y1) * 0.5f;
+  return x >= region.x0 && x <= region.x1 && y >= region.y0 && y <= region.y1;
+}
+
+std::optional<ObjBox> ViewerBox(const AuditCtx& ctx, const Mat& matrix, float l, float b, float r, float t) {
+  ObjBox box{1e30f, 1e30f, -1e30f, -1e30f};
+  for (float x : {l, r}) {
+    for (float y : {b, t}) {
+      float vx, vy;
+      if (!ctx.ToViewer(matrix, x, y, vx, vy))
+        return std::nullopt;
+      box.x0 = std::min(box.x0, vx);
+      box.y0 = std::min(box.y0, vy);
+      box.x1 = std::max(box.x1, vx);
+      box.y1 = std::max(box.y1, vy);
+    }
+  }
+  return box;
+}
+
+std::string AnnotString(FPDF_ANNOTATION annot, const char* key) {
+  const unsigned long bytes = FPDFAnnot_GetStringValue(annot, key, nullptr, 0);
+  if (bytes < 4 || bytes > 65536)
+    return {};
+  std::vector<FPDF_WCHAR> w(bytes / sizeof(FPDF_WCHAR), 0);
+  if (FPDFAnnot_GetStringValue(annot, key, w.data(), bytes) != bytes)
+    return {};
+  std::string text;
+  for (size_t i = 0; i < w.size() && w[i]; ++i) {
+    unsigned c = w[i];
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < w.size() && w[i + 1] >= 0xdc00 && w[i + 1] <= 0xdfff)
+      c = 0x10000 + ((c - 0xd800) << 10) + (w[++i] - 0xdc00);
+    if (c >= 0xd800 && c <= 0xdfff)
+      c = 0xfffd;
+    if (c >= 0x10000) {
+      text.push_back(static_cast<char>(0xf0 | (c >> 18)));
+      text.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3f)));
+    } else if (c >= 0x800) {
+      text.push_back(static_cast<char>(0xe0 | (c >> 12)));
+    }
+    if (c >= 0x800)
+      text.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3f)));
+    else if (c >= 0x80)
+      text.push_back(static_cast<char>(0xc0 | (c >> 6)));
+    text.push_back(static_cast<char>(c < 0x80 ? c : 0x80 | (c & 0x3f)));
+  }
+  return text;
+}
+
+void CollectShxComments(FPDF_PAGE page, AuditCtx& ctx) {
+  const int count = FPDFPage_GetAnnotCount(page);
+  for (int i = 0; i < count; ++i) {
+    auto* annot = FPDFPage_GetAnnot(page, i);
+    if (!annot)
+      continue;
+    const std::unique_ptr<std::remove_pointer_t<FPDF_ANNOTATION>, decltype(&FPDFPage_CloseAnnot)>
+        close(annot, FPDFPage_CloseAnnot);
+    // Some AutoCAD releases put the SHX marker in the annotation title.
+    constexpr auto marker = "AutoCAD SHX Text";
+    if (AnnotString(annot, "Subj") != marker && AnnotString(annot, "T") != marker)
+      continue;
+    FS_RECTF rect{};
+    if (!FPDFAnnot_GetRect(annot, &rect))
+      continue;
+    const auto box = ViewerBox(ctx, Mat{}, rect.left, rect.bottom, rect.right, rect.top);
+    if (!box || !ContainsTextCenter(*ctx.region, box->x0, box->y0, box->x1, box->y1))
+      continue;
+    ctx.vectorInRegion = true;
+    auto text = AnnotString(annot, "Contents");
+    if (text.find_first_not_of(" \t\r\n") != std::string::npos)
+      ctx.texts.push_back({std::move(text), box->x0, box->y0, box->x1, box->y1});
+  }
+}
 
 void CollectAudit(FPDF_PAGEOBJECT obj, const Mat& outer, int depth, AuditCtx& ctx) {
   if (ctx.stop || obj == nullptr || depth > 8)
@@ -485,20 +576,13 @@ void CollectAudit(FPDF_PAGEOBJECT obj, const Mat& outer, int depth, AuditCtx& ct
     return;
   }
   const int type = FPDFPageObj_GetType(obj);
-  if (type == FPDF_PAGEOBJ_TEXT) {
+  if (type == FPDF_PAGEOBJ_TEXT && ctx.textPage) {
     float l = 0.f, b = 0.f, r = 0.f, t = 0.f;
     if (!FPDFPageObj_GetBounds(obj, &l, &b, &r, &t))
       return;
-    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
-    for (const std::pair<float, float> c : {std::pair<float, float>{l, b}, {r, b}, {l, t}, {r, t}}) {
-      float vx = 0.f, vy = 0.f;
-      if (!ctx.ToViewer(outer, c.first, c.second, vx, vy))
-        return;
-      x0 = std::min(x0, vx);
-      x1 = std::max(x1, vx);
-      y0 = std::min(y0, vy);
-      y1 = std::max(y1, vy);
-    }
+    const auto box = ViewerBox(ctx, outer, l, b, r, t);
+    if (!box || (ctx.region && !ContainsTextCenter(*ctx.region, box->x0, box->y0, box->x1, box->y1)))
+      return;
     const unsigned long bytes = FPDFTextObj_GetText(obj, ctx.textPage, nullptr, 0);
     if (bytes < 4 || bytes > 4096)
       return;
@@ -510,8 +594,21 @@ void CollectAudit(FPDF_PAGEOBJECT obj, const Mat& outer, int depth, AuditCtx& ct
     while (!utf8.empty() && static_cast<unsigned char>(utf8.back()) <= ' ') // PDFium may end a run with a space or a break
       utf8.pop_back();
     if (!utf8.empty())
-      ctx.texts.push_back({std::move(utf8), x0, y0, x1, y1});
-  } else if (type == FPDF_PAGEOBJ_PATH) {
+      ctx.texts.push_back({std::move(utf8), box->x0, box->y0, box->x1, box->y1});
+  } else if (type == FPDF_PAGEOBJ_PATH && ctx.readPaths) {
+    if (ctx.region) {
+      float left, bottom, right, top;
+      if (FPDFPageObj_GetBounds(obj, &left, &bottom, &right, &top)) {
+        const auto box = ViewerBox(ctx, outer, left, bottom, right, top);
+        const auto overlaps = [&](const ObjBox& area) {
+          return box && box->x1 >= area.x0 && box->x0 <= area.x1 &&
+                        box->y1 >= area.y0 && box->y0 <= area.y1;
+        };
+        if (!overlaps(*ctx.strokeArea))
+          return;
+        ctx.vectorInRegion |= overlaps(*ctx.region);
+      }
+    }
     FS_MATRIX fm{1, 0, 0, 1, 0, 0};
     FPDFPageObj_GetMatrix(obj, &fm);
     const Mat t = Then(Mat{fm.a, fm.b, fm.c, fm.d, fm.e, fm.f}, outer);
@@ -583,6 +680,59 @@ bool PdfDocument::AuditPageData(int page, std::vector<DimText>& texts, std::vect
     return false;
   }
   return true;
+}
+
+ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region,
+                                                  const std::filesystem::path& fonts) {
+  const auto failure = [] {
+    ExtractResult result;
+    result.status = ExtractStatus::Unparsed;
+    result.message = "Could not read this PDF page. Try another page.";
+    return result;
+  };
+  if (page < 0 || page >= PageCount())
+    return failure();
+
+  std::vector<DimText> texts;
+  std::vector<DimSeg> segments;
+  bool vectorInRegion = false;
+  {
+    std::lock_guard<std::recursive_mutex> lock(PdfiumMutex());
+    const std::unique_ptr<std::remove_pointer_t<FPDF_PAGE>, decltype(&FPDF_ClosePage)>
+        handle(FPDF_LoadPage(impl_->doc, page), FPDF_ClosePage);
+    if (!handle)
+      return failure();
+    const std::unique_ptr<std::remove_pointer_t<FPDF_TEXTPAGE>, decltype(&FPDFText_ClosePage)>
+        textPage(FPDFText_LoadPage(handle.get()), FPDFText_ClosePage);
+    const std::function<bool()> cancel;
+    AuditCtx ctx{cancel, ViewerMatrix(handle.get()), textPage.get(), texts, segments};
+    ctx.region = &region;
+    ctx.readPaths = false;
+    const int count = FPDFPage_CountObjects(handle.get());
+    for (int i = 0; textPage && i < count; ++i)
+      CollectAudit(FPDFPage_GetObject(handle.get(), i), Mat{}, 0, ctx);
+    if (texts.empty())
+      CollectShxComments(handle.get(), ctx);
+    if (texts.empty()) {
+      // Keep adjacent glyphs so a selection that crosses a label cannot turn a
+      // clipped prefix of that label into a different coordinate.
+      constexpr float margin = 144.f;
+      const ObjBox strokeArea{region.x0 - margin, region.y0 - margin, region.x1 + margin, region.y1 + margin};
+      ctx.strokeArea = &strokeArea;
+      ctx.textPage = nullptr;
+      ctx.readPaths = true;
+      for (int i = 0; i < count && !ctx.stop; ++i)
+        CollectAudit(FPDFPage_GetObject(handle.get(), i), Mat{}, 0, ctx);
+    }
+    vectorInRegion = ctx.vectorInRegion;
+  }
+  const bool fromStrokes = texts.empty() && vectorInRegion;
+  auto result = fromStrokes ? ExtractShxStrokes(segments, region, fonts)
+                            : ExtractCoordinates(texts, region.x0, region.y0, region.x1, region.y1);
+  if ((fromStrokes && result.status != ExtractStatus::Ok) ||
+      (vectorInRegion && result.status == ExtractStatus::NoText))
+    result.message = "Vector (SHX) text could not be read in this region.";
+  return result;
 }
 
 bool PdfDocument::TextBoxes(int page, std::vector<ObjBox>& out, const std::function<bool()>& cancel) {

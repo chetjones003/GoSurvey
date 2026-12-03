@@ -5,7 +5,7 @@
 // (fonts, caches) and is not safe to enter from two threads at once.
 // The PDFium library itself must already be initialised (PdfAttach_Init at startup).
 
-#include "GoSurvey/Pdf/PdfDimAudit.hpp"
+#include "GoSurvey/Pdf/PdfCoordExtract.hpp"
 #include "GoSurvey/Pdf/PdfSnap.hpp"
 #include "GoSurvey/Pdf/PdfViewerCore.hpp"
 
@@ -120,6 +120,9 @@ public:
   /// REQ-395: every text run (its string and box) and every straight stroke on \p page, in the viewer's page
   /// coordinates, for the automatic scale audit. \p cancel is polled; false on failure or cancel.
   bool AuditPageData(int page, std::vector<DimText>& texts, std::vector<DimSeg>& segs, const std::function<bool()>& cancel);
+
+  /// Read coordinates from selectable text, AutoCAD SHX comments, or SHX strokes in that order.
+  ExtractResult ExtractPageCoordinates(int page, const ObjBox& region, const std::filesystem::path& fonts);
 
   static constexpr int kDisplayFlags = 0x01 /*FPDF_ANNOT*/ | 0x02 /*FPDF_LCD_TEXT*/;
 
