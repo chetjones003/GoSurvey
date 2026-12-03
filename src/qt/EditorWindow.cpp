@@ -1673,7 +1673,10 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     const QByteArray input = verb == "CLOSE" && m_State.blockTest ? QByteArray("BCLOSE") : command.toUtf8();
     std::vector<char> buffer(input.begin(), input.end());
     buffer.push_back('\0');
+    const bool previousCrosshair3d = m_State.viewportCrosshair3d;
     ProcessCommandLineSubmit(buffer.data(), static_cast<int>(buffer.size()), m_State, m_Log);
+    if (m_State.viewportCrosshair3d != previousCrosshair3d && !SaveUserStartupPrefs(m_State))
+      m_Log.push_back("CROSSHAIR3D - could not save the preference. The setting remains active for this session.");
     if (m_State.blockEditPickerOpen) ShowBlockEditorPicker();
     if (!m_State.pendingLandXmlConflictPoints.empty()) AskLandXmlPointConflicts();
   }
@@ -2279,22 +2282,14 @@ bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
   m_State.drawingTabs.push_back({"Drawing " + std::to_string(m_State.nextDrawingNumber++), m_State.nextTabUid++});
   m_State.drawingTabs.back().projectUid = projectUid;
   m_State.documents.emplace_back();
+  m_State.documents.back().content.display = m_State.defaultDrawingDisplay;
   RestoreDocumentFromSnapshot(m_State, index);
   m_State.activeDrawingIdx = index;
   m_State.prevDrawingIdx = index;
   LoadBundledBlockLibrary(m_State, m_Log);
   if (!templatePath.isEmpty()) {
     const QByteArray pathUtf8 = templatePath.toUtf8();
-    // REQ-450: the cursor and snap aperture are app-wide preferences; the template's copy must not win.
-    const float crosshairR = m_State.viewportCrosshairR, crosshairG = m_State.viewportCrosshairG,
-                crosshairB = m_State.viewportCrosshairB;
-    const float pickHalfX = m_State.viewportCrosshairPickHalfPxX, pickHalfY = m_State.viewportCrosshairPickHalfPxY;
-    const float snapAperture = m_State.objectSnapAperturePx;
     const bool loaded = LoadGoSurveyTemplateFile(m_State, pathUtf8.constData(), m_Log);
-    m_State.objectSnapAperturePx = snapAperture;
-    m_State.viewportCrosshairR = crosshairR; m_State.viewportCrosshairG = crosshairG;
-    m_State.viewportCrosshairB = crosshairB;
-    m_State.viewportCrosshairPickHalfPxX = pickHalfX; m_State.viewportCrosshairPickHalfPxY = pickHalfY;
     if (!loaded) {
       m_State.drawingTabs.pop_back();
       m_State.documents.pop_back();
@@ -2679,6 +2674,7 @@ void EditorWindow::CloseDrawing(int index) {
   m_State.drawingTabs.erase(m_State.drawingTabs.begin() + index);
   m_State.documents.erase(m_State.documents.begin() + index);
   const int next = std::min(index, static_cast<int>(m_State.drawingTabs.size()) - 1);
+  ++m_DocumentGeneration;
   RestoreDocumentFromSnapshot(m_State, next);
   m_State.activeDrawingIdx = next;
   m_State.prevDrawingIdx = next;
@@ -3107,6 +3103,7 @@ void EditorWindow::Refresh() {
     annotationScale->setVisible(true);  // AutoCAD shows the annotation scale in model space and paper space
   }
   RefreshProjects();
+  SyncSurveyPointDisplay();
   SyncAlignmentLayout();  // REQ-486: the docked layout table follows undo, grips, commands and tab switches
   SyncAlignmentLayoutTools();  // REQ-485.1: the layout toolbar follows the alignment being laid out
   const QSignalBlocker tabBlock(m_Tabs);
@@ -3723,7 +3720,7 @@ bool EditorWindow::CreatePdfCoordinate(const pdfview::CoordCandidate& c) {
     }
     m_Log.push_back("Extract Coordinates — survey point " + std::to_string(id) + " created.");
   } else {
-    const float radius = SurveyPointCrossHalfWorldFromPaper(m_State.surveyPointCrossSpanPlottedInches,
+    const float radius = SurveyPointCrossHalfWorldFromPaper(m_State.drawing.display.surveyPointCrossSpanPlottedInches,
                                                               m_State.drawing.modelUnitsPerPlottedInch);
     CommitCircleExternal(m_State, static_cast<float>(c.easting - m_State.drawing.worldDocumentOriginX),
                          static_cast<float>(c.northing - m_State.drawing.worldDocumentOriginY),
@@ -4017,6 +4014,7 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (const QString shot = qEnvironmentVariable("GOSURVEY_CAPTURE_MTEXT_PNG"); !shot.isEmpty())
     grab().save(shot);
   CloseInPlaceTextEditor(false);
+  if (!VerifySurveyPointDisplayUndoSync(error)) return false;
   Refresh();
   return true;
 }

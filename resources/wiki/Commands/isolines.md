@@ -5,7 +5,7 @@
 **Command:** `ISOLINES`
 **Category overview:** [[Drawing Tools]]
 
-Curves drawn around a curved solid face: ISOLINES [0-256], or bare to report
+Use `ISOLINES` to report the active drawing’s setting, or enter a value from 0 to 256 to change the number of curves drawn around a curved solid face. The value is saved with the drawing. Settings → Drafting sets the default for new blank drawings.
 
 See [[Drawing Tools]] for related tools and workflows.
 

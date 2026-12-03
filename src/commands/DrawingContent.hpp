@@ -25,6 +25,7 @@
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "ProjectPointRules.hpp"  // projpts::Rules (REQ-377)
 #include <GoSurvey/Math/ucs.hpp>
+#include <GoSurvey/Renderer/CadSolidDisplay.hpp>  // kSolidDefaultIsolines
 #include <GoSurvey/Renderer/Camera.hpp>  // NamedView's projection and FOV
 
 /// A UCS saved under a name (`UCS Named Save`), persisted with the drawing (REQ-154).
@@ -64,6 +65,32 @@ struct NamedView {
   Camera::Projection projection = Camera::Projection::Orthographic;
   float fovDeg = kDefaultFovDeg;
   ucs::Ucs ucs;
+};
+
+/// Persisted survey appearance and model viewport settings.
+struct DrawingDisplaySettings {
+  /// Survey point X marker: horizontal span on paper (inches) → world half-extent = 0.5 × span × MUP (not zoom).
+  float surveyPointCrossSpanPlottedInches = 0.14f;
+  bool surveyPointShowIdInViewport = false;
+  /// Plotted text height (inches) for survey point ID labels when \ref surveyPointShowIdInViewport is true.
+  float surveyPointLabelPlottedHeightInches = 0.10f;
+  SurveyLabelStyleTemplates surveyLabelTemplates;
+  /// Label MTEXT: east offset of the label's **left edge** from the point (plotted inches × MUP →
+  /// world). The box grows east from this edge, so longer text never grows back toward the point.
+  float surveyLabelOffsetEastPlottedIn = 0.35f;
+  /// North offset of the label's **vertical centre** from the point (plotted inches × MUP). The box
+  /// is centred on this, so the label sits beside the point rather than hanging beneath it.
+  float surveyLabelOffsetNorthPlottedIn = 0.f;
+  /// Legacy fixed box (plotted inches); ignored for auto-sized survey-linked MTEXT labels.
+  float surveyLabelBoxWidthPlottedIn = 1.5f;
+  float surveyLabelBoxHeightPlottedIn = 0.75f;
+  /// Leader arrow: filled triangle base half-width (px); length = arrowPx * 2.36.
+  float surveyLabelLeaderArrowPx = 5.5f;
+  /// Model viewport visual style (REQ-064). Default is the pre-REQ-064 renderer, exactly.
+  VisualStyle viewportVisualStyle = VisualStyle::Wireframe2D;
+  /// Isolines drawn around a curved solid face, per full turn (AutoCAD calls this ISOLINES).
+  /// Saved with the drawing.
+  int viewportSolidIsolines = kSolidDefaultIsolines;
 };
 
 /// Drawing content (GLOSSARY.md, ADR-0010): the fields an undo frame and a tab's stored document
@@ -205,6 +232,7 @@ struct DrawingContent : CadDrawingEntityStore {
   float modelUnitsPerPlottedInch = 50.f;
   /// The drawing's Drawing Settings (REQ-357): per tab, undoable, saved in the trailer JSON.
   DrawingSettings drawingSettings;
+  DrawingDisplaySettings display;
 
   /// Removes the CAD entities and alignment/surface collections replaced by OPEN and CAD imports.
   /// Drawing setup (layers, styles, units and settings), survey points, feature lines, underlays
