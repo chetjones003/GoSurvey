@@ -584,12 +584,16 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       }
       const auto preview = libredwgcivil::DecodeProxyGraphicPolylines(
           ent->preview, static_cast<std::size_t>(ent->preview_size));
+      const bool parcelLabelBox = std::strcmp(className, "AECC_PARCEL") == 0 &&
+          preview && preview->size() == 1 && preview->front().size() == 5;
       // A Civil object that draws nothing (an unlabelled label group, a parcel with no label) stores
-      // its default 1.5 x 0.12 label box at the world origin. That is not drawing content: importing
+      // its default label box (1.5 x 0.12 or 2.5 x 0.2) at the world origin. Importing it
       // it puts thousands of stray outlines three million feet from the site.
       if (preview.has_value() && preview->size() == 1 &&
-          std::all_of(preview->front().begin(), preview->front().end(), [](const CadPoint& v) {
-            return v.z == 0.0 && v.x >= 0.0 && v.x <= 1.5 && v.y >= 0.0 && v.y <= 0.12; })) {
+          std::all_of(preview->front().begin(), preview->front().end(), [parcelLabelBox](const CadPoint& v) {
+            return v.z == 0.0 && v.x >= 0.0 && v.y >= 0.0 &&
+                   ((v.x <= 1.5 && v.y <= 0.12) ||
+                    (parcelLabelBox && (v.x == 0.0 || v.x == 2.5) && (v.y == 0.0 || v.y == 0.2))); })) {
         NoteSkip(skipHist, (std::string(className) + "(empty graphics)").c_str());
         return;
       }
