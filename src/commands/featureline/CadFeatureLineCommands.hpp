@@ -25,6 +25,11 @@ void CommitFeatureLineDraft(AppCommandState& st, bool closed, std::vector<std::s
 /// segment exists — see FeatureLineElevRow.
 bool BuildFeatureLineElevTable(const AppCommandState& st, int fi, std::vector<FeatureLineElevRow>* out);
 
+/// Builds the XYZ path used for view extents and selection. Circular segments are sampled
+/// with interpolated elevations, and a closed path repeats its first point.
+void SampleFeatureLinePath(const DrawingContent& drawing, size_t lineIndex,
+                           std::vector<ray3d::Vec3>& path);
+
 bool SetFeatureLinePointElevation(AppCommandState& st, int flNumber, int pointNumber, float elevation,
                                   std::vector<std::string>& log);
 /// Sets the grade of the segment AHEAD, which moves the NEXT point and leaves this one alone.

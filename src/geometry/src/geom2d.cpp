@@ -3,6 +3,42 @@
 #include <algorithm>
 #include <cmath>
 
+int PlanBulgeArcSegmentCount(const BulgeArcSpan& arc) {
+  const double maxAngle = std::acos(std::clamp(1.0 - 0.002 / arc.radius, -1.0, 1.0)) * 2.0;
+  return static_cast<int>(std::clamp(
+      std::ceil(std::fabs(arc.sweep) / std::max(maxAngle, 1.e-9)), 2.0, 256.0));
+}
+
+void SamplePlanBulgeChain(const double* xyz, std::size_t vertexCount, bool closed,
+                          const std::vector<double>* bulges, std::vector<ray3d::Vec3>& path) {
+  path.clear();
+  if (vertexCount < 2) return;
+  const auto point = [&](std::size_t vertex) {
+    const double* p = xyz + vertex * 3;
+    return ray3d::Vec3{p[0], p[1], p[2]};
+  };
+  path.reserve(vertexCount);
+  path.push_back(point(0));
+  const std::size_t segmentCount = vertexCount - (closed ? 0 : 1);
+  for (std::size_t vertex = 0; vertex < segmentCount; ++vertex) {
+    const auto a = point(vertex);
+    const auto b = point((vertex + 1) % vertexCount);
+    const double bulge = bulges && vertex < bulges->size() ? (*bulges)[vertex] : 0.0;
+    const auto arc = BulgeArc(a.x, a.y, b.x, b.y, bulge);
+    if (arc.valid && std::isfinite(arc.radius) && std::isfinite(arc.sweep) &&
+        std::isfinite(arc.cx) && std::isfinite(arc.cy)) {
+      const int steps = PlanBulgeArcSegmentCount(arc);
+      for (int step = 1; step < steps; ++step) {
+        const double fraction = static_cast<double>(step) / steps;
+        const double angle = arc.startAngle + arc.sweep * fraction;
+        path.push_back({arc.cx + arc.radius * std::cos(angle),
+                        arc.cy + arc.radius * std::sin(angle), a.z + (b.z - a.z) * fraction});
+      }
+    }
+    path.push_back(b);
+  }
+}
+
 bool SegIntersectsAABB(float x0, float y0, float x1, float y1, float mnX, float mxX, float mnY, float mxY) {
   auto ins = [&](float x, float y) { return x >= mnX && x <= mxX && y >= mnY && y <= mxY; };
   if (ins(x0, y0) || ins(x1, y1))
