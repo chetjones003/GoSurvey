@@ -3,6 +3,12 @@
 #include <algorithm>
 #include <cmath>
 
+int PlanBulgeArcSegmentCount(const BulgeArcSpan& arc) {
+  const double maxAngle = std::acos(std::clamp(1.0 - 0.002 / arc.radius, -1.0, 1.0)) * 2.0;
+  return static_cast<int>(std::clamp(
+      std::ceil(std::fabs(arc.sweep) / std::max(maxAngle, 1.e-9)), 2.0, 256.0));
+}
+
 void SamplePlanBulgeChain(const double* xyz, std::size_t vertexCount, bool closed,
                           const std::vector<double>* bulges, std::vector<ray3d::Vec3>& path) {
   path.clear();
@@ -21,9 +27,7 @@ void SamplePlanBulgeChain(const double* xyz, std::size_t vertexCount, bool close
     const auto arc = BulgeArc(a.x, a.y, b.x, b.y, bulge);
     if (arc.valid && std::isfinite(arc.radius) && std::isfinite(arc.sweep) &&
         std::isfinite(arc.cx) && std::isfinite(arc.cy)) {
-      const double maxAngle = std::acos(std::clamp(1.0 - 0.002 / arc.radius, -1.0, 1.0)) * 2.0;
-      const int steps = static_cast<int>(std::clamp(
-          std::ceil(std::fabs(arc.sweep) / std::max(maxAngle, 1.e-9)), 2.0, 256.0));
+      const int steps = PlanBulgeArcSegmentCount(arc);
       for (int step = 1; step < steps; ++step) {
         const double fraction = static_cast<double>(step) / steps;
         const double angle = arc.startAngle + arc.sweep * fraction;
