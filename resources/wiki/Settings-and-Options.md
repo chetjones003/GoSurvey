@@ -60,7 +60,7 @@ Recovery files are cleaned up automatically when a drawing is saved or closed no
 | **Show ToolTips** | On | Master tooltip switch |
 | **Show shortcut keys in ToolTips** | | Only when tooltips are on |
 | **Show extended ToolTips** | | Only when tooltips are on |
-| **Show rollover ToolTips** | | Hover tooltips |
+| **Show rollover ToolTips** | | Show a card beside the cursor after pausing over a survey point, surface, feature line, or alignment in model space |
 | **Display File Tabs** | On | The drawing tab bar |
 
 ### Layout elements

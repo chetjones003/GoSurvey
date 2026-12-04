@@ -127,9 +127,11 @@ Labels using `{north}` and `{east}` placeholders display **world** coordinates.
 | **Show point ID in viewport** | Whether the number is drawn next to the marker |
 | **Coordinate display precision (decimals)** | Decimals for survey-point coordinates and labels, independent of the general display precision |
 | **Cross span (plotted inches)** | Horizontal span of the marker X **on paper**. World size = span × model units per plotted inch |
-| **Label center east of point (plotted in)** | Label offset, in plotted inches |
-| **Label center north of point (plotted in)** | Label offset, in plotted inches |
 | **Leader arrow** — Color, Arrow half-width (px) | The leader shown when a label is dragged away from its point |
+
+Use **Toolspace → Settings → Point → Label Styles** to position the individual components of a
+named point label style. Choose an anchor and enter X and Y offsets in plotted inches for each
+component. The drawing saves these settings with the style.
 
 Each label style has an **editable template**. Press **Edit Template** to open the editor, which
 offers:
@@ -176,6 +178,9 @@ internal frame in double precision before storing, so imported points land exact
 geometry rather than a fraction of a foot away.
 
 ### Getting points out of Civil 3D
+
+Opening a Civil 3D DWG can import supported COGO points, their point and label styles, and
+decoded point-group membership directly. Use CSV to exchange a plain point list.
 
 Civil 3D COGO points are custom objects and are **not** written as standard DXF entities, so they
 cannot be recovered from a plain DXF. Export them from Civil 3D as a **PNEZD or PENZD CSV** and
