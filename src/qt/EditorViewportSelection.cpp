@@ -2,6 +2,8 @@
 #include "EditorViewport.hpp"
 #include "EditorLayerManager.hpp"
 #include "QtAnnotations.hpp"
+#include "QtAccent.hpp"
+#include <QLabel>
 #include "QtViewCube.hpp"
 #include <QApplication>
 #include <QElapsedTimer>
@@ -164,7 +166,19 @@ void EditorViewport::CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modif
   if (hit.family == ViewportPickFamily::None)
     return;
   const SelectedEntity picked = hit.entity;
-  if (hit.family == ViewportPickFamily::Solid) {
+  if (hit.family == ViewportPickFamily::SurveyPoint && hit.surveyPointIndex >= 0 &&
+      static_cast<std::size_t>(hit.surveyPointIndex) < m_State.drawing.surveyPoints.size()) {
+    const int spIndex = hit.surveyPointIndex;
+    if (modifiers & Qt::ShiftModifier) {
+      ApplySurveyPointClickSelection(m_State, spIndex, true, &m_Log);
+      SyncSurveyPointLinkedMtextSelection(m_State, spIndex);
+    } else {
+      ClearCadSelection(m_State);
+      m_State.selectedSurveyPointIndices.clear();
+      ApplySurveyPointClickSelection(m_State, spIndex, false, &m_Log);
+      SyncSurveyPointLinkedMtextSelection(m_State, spIndex);
+    }
+  } else if (hit.family == ViewportPickFamily::Solid) {
     m_State.subObjectSelection.clear();
     const auto it = std::find_if(m_State.selection.begin(), m_State.selection.end(),
         [&](const SelectedEntity& entry) { return entry.type == hit.entity.type && entry.index == hit.entity.index; });
@@ -314,4 +328,115 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     return;
   }
   QOpenGLWidget::mouseReleaseEvent(event);
+}
+
+void EditorViewport::ClearObjectHoverCard() {
+  m_ObjectHoverTimer.stop();
+  if (m_ObjectHoverCard) m_ObjectHoverCard->hide();
+}
+
+void EditorViewport::ShowObjectHoverCard() {
+  if (!m_PointerInside || !InModel() || !m_State.displayShowRolloverTooltips ||
+      m_State.active != AppCommandState::Kind::None || m_State.selBoxWaitingSecond ||
+      m_State.entityGripMoveActive || OverViewCube(m_Last) || childAt(m_Last.toPoint()))
+    return;
+
+  ray3d::Vec3 world;
+  if (!WorldPoint(m_Last, world))
+    return;
+  const auto text = [](const std::string& value) { return QString::fromStdString(value); };
+  const auto length = [this](double value) {
+    return QString::number(value, 'f', std::clamp(m_State.displayLinearPrecision, 0, 8));
+  };
+  const auto valid = [](int index, std::size_t count) {
+    return index >= 0 && static_cast<std::size_t>(index) < count;
+  };
+  const bool dark = !qApp->property("cadLightTheme").toBool();
+  const QtAccent& accent = QtAccentFor(dark);
+  const QString foreground = dark ? QStringLiteral("#f4f7fa") : QStringLiteral("#202a33");
+  const QString secondary = QString::fromLatin1(accent.quiet);
+  const QString divider = dark ? QStringLiteral("#44515b") : QStringLiteral("#dde3e8");
+  QString card;
+  const auto title = [&](const QString& name) {
+    card += QStringLiteral("<tr><td colspan='2' style='padding-bottom:2px;'>"
+                           "<span style='color:%1; font-size:13px; font-weight:700;'>%2</span></td></tr>")
+                .arg(foreground, name.toHtmlEscaped());
+  };
+  const auto detail = [&](const QString& content) {
+    card += QStringLiteral("<tr><td colspan='2' style='color:%1; font-size:11px; padding-bottom:2px;'>"
+                           "%2</td></tr>").arg(secondary, content.toHtmlEscaped());
+  };
+  const auto rule = [&] {
+    card += QStringLiteral("<tr><td colspan='2'><hr style='color:%1;'></td></tr>").arg(divider);
+  };
+  const auto field = [&](const QString& key, const QString& value) {
+    card += QStringLiteral("<tr><td style='color:%1; font-size:11px; padding-right:9px;'>%2</td>"
+                           "<td align='right' style='font-size:11px;'>%3</td></tr>")
+                .arg(secondary, key.toHtmlEscaped(), value.toHtmlEscaped());
+  };
+  int pointIndex = m_State.viewportHoverSurveyPointIndex;
+  if (pointIndex < 0 && m_State.viewportHoverEntityValid) {
+    const auto& hit = m_State.viewportHoverEntity;
+    if (hit.type == SelectedEntity::Type::Annotation && valid(hit.index, m_State.drawing.cadAnnotations.size()))
+      pointIndex = SurveyPointIndexForId(m_State,
+          m_State.drawing.cadAnnotations[static_cast<std::size_t>(hit.index)].surveyPointLabelForId);
+  }
+  if (valid(pointIndex, m_State.drawing.surveyPoints.size())) {
+    const auto& point = m_State.drawing.surveyPoints[static_cast<std::size_t>(pointIndex)];
+    title(tr("Survey point %1").arg(point.id));
+    if (!point.rawDescription.empty()) detail(text(point.rawDescription));
+    rule();
+    field(tr("Elevation"), length(point.elevation));
+    field(tr("Layer"), text(point.layer));
+  } else if (m_State.viewportHoverEntityValid) {
+    const auto& hit = m_State.viewportHoverEntity;
+    if (hit.type == SelectedEntity::Type::FeatureLine) {
+      const auto* line = valid(hit.index, m_State.drawing.featureLineInfo.size())
+          ? &m_State.drawing.featureLineInfo[static_cast<std::size_t>(hit.index)] : nullptr;
+      title(line && !line->name.empty() ? tr("Feature line - %1").arg(text(line->name)) : tr("Feature line"));
+      if (line && !line->description.empty()) detail(text(line->description));
+      if (valid(hit.index, m_State.drawing.featureLineAttrs.size())) {
+        rule();
+        field(tr("Layer"), text(m_State.drawing.featureLineAttrs[static_cast<std::size_t>(hit.index)].layer));
+      }
+    } else if (hit.type == SelectedEntity::Type::Alignment && valid(hit.index, m_State.drawing.alignments.size())) {
+      const auto& alignment = m_State.drawing.alignments[static_cast<std::size_t>(hit.index)];
+      if (!alignment.Empty()) {
+        const auto stationOffset = alignment.GetStationOffset(world.x, world.y);
+        title(tr("Alignment - %1").arg(text(alignment.name)));
+        rule();
+        field(tr("Station"), length(alignment.DisplayedStation(stationOffset.internalStation, true)));
+        field(tr("Offset"), length(stationOffset.offset));
+        field(tr("Layer"), text(alignment.layer));
+      }
+    }
+  }
+  if (card.isEmpty()) {
+    std::vector<SurfaceHoverRow> surfaces;
+    BuildSurfaceHoverRows(m_State, world.x, world.y, &surfaces);
+    for (const auto& surface : surfaces) {
+      if (!card.isEmpty()) rule();
+      title(tr("Surface - %1").arg(text(surface.name)));
+      rule();
+      field(tr("Elevation"), text(surface.elevation));
+      field(tr("Style"), text(surface.style));
+      field(tr("Layer"), text(surface.layer));
+    }
+  }
+  if (card.isEmpty()) return;
+  m_ObjectHoverCard->setStyleSheet(QtApplyAccent(dark
+      ? "QLabel { color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
+        " border-radius:6px; padding:5px 8px 6px; }"
+      : "QLabel { color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
+        " border-radius:6px; padding:5px 8px 6px; }", dark));
+  m_ObjectHoverCard->setText(QStringLiteral("<table width='100%' cellspacing='1' cellpadding='0'>%1</table>").arg(card));
+  m_ObjectHoverCard->adjustSize();
+  const int gap = 15;
+  const int x = m_Last.x() + gap + m_ObjectHoverCard->width() <= width()
+      ? static_cast<int>(m_Last.x()) + gap : static_cast<int>(m_Last.x()) - gap - m_ObjectHoverCard->width();
+  const int y = m_Last.y() + gap + m_ObjectHoverCard->height() <= height()
+      ? static_cast<int>(m_Last.y()) + gap : static_cast<int>(m_Last.y()) - gap - m_ObjectHoverCard->height();
+  m_ObjectHoverCard->move(std::max(0, x), std::max(0, y));
+  m_ObjectHoverCard->raise();
+  m_ObjectHoverCard->show();
 }

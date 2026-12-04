@@ -153,7 +153,16 @@ bool PickCadEntityByDepth(const std::vector<CadPickCandidate>& candidates, Selec
                                           SelectedEntity* out, double* outRayT = nullptr);
 
 /// Which kind of thing \ref ResolveViewportPick found under the cursor (GitHub issue #564 §2).
-enum class ViewportPickFamily : std::uint8_t { None, Table, Annotation, Linework, Solid, FilledRegion, PdfUnderlay };
+enum class ViewportPickFamily : std::uint8_t {
+  None,
+  SurveyPoint,
+  Table,
+  Annotation,
+  Linework,
+  Solid,
+  FilledRegion,
+  PdfUnderlay
+};
 
 /// The inputs a viewport hover or click already has, gathered so both ask the SAME question.
 struct ViewportPickRequest {
@@ -183,7 +192,20 @@ struct ViewportPickResult {
   /// For \c Linework: the candidates within tolerance that are VISIBLE (not behind an opaque
   /// solid), for the disambiguation popup. Empty otherwise.
   std::vector<CadPickCandidate> candidates;
+  /// For \c SurveyPoint: the winning index into \c st.drawing.surveyPoints, and all visible
+  /// survey points within tolerance (nearest first) for MULTI selection cycling.
+  int surveyPointIndex = -1;
+  std::vector<int> surveyPointCandidates;
 };
+
+/// Finds the closest visible survey point whose drawn marker (custom shape, overlays, or marker
+/// block) lies within \p tolWorld of the cursor. Matches \c DrawQtSurveyPoints visibility and
+/// marker geometry so hover and click hit-testing agree with what is drawn on screen.
+[[nodiscard]] int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, float tolWorld,
+                                         const ray3d::Ray* orbitRay = nullptr, float orthoHalfH = 50.f,
+                                         double* outDistSq = nullptr,
+                                         std::vector<int>* outCandidates = nullptr,
+                                         std::vector<double>* outCandidateDistances = nullptr);
 
 /// What visible thing is under this pixel (GitHub issue #564 §2, D-2026-09-28-e). The ONE resolution
 /// the viewport hover and both click paths use, so what pre-highlights is what a click takes.

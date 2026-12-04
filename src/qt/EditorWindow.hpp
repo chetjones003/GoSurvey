@@ -220,6 +220,10 @@ private:
   void ShowViewManager();
   void ShowCreatePoints();
   void ShowPoints(bool database);
+  void EditPointLabelStyle(const QString& styleName);
+  void CopyPointLabelStyle(const QString& styleName);
+  void CreatePointLabelStyle();
+  void DeletePointLabelStyle(const QString& styleName);
   void ShowProjectPointWarning();
   void ShowPointTransfer(bool importing);
   void ShowSurveyReports();

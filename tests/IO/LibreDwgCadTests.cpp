@@ -791,7 +791,11 @@ TEST_CASE("CadMultileader round-trips through native MULTILEADER DWG export (iss
   const auto p = (dir.path / "ml.dwg").string();
   AppCommandState st;
   st.dwgExportVersion = DwgSaveVersion::R2018;
+  st.drawing.annotationScales = {{"1:10", 1.f, 10.f}, {"1:50", 1.f, 50.f}};
+  st.currentAnnotationScaleIndex = 0;
   CadMultileader ml{};
+  ml.annotative = true;
+  ml.arrowSizeWorld = 0.25f;
   ml.pathXyz = {0.f, 0.f, 0.f, 10.f, 0.f, 0.f, 12.f, 2.f, 0.f};
   ml.label.kind = CadAnnotation::Kind::Mtext;
   ml.label.insX = 12.f;
@@ -819,6 +823,13 @@ TEST_CASE("CadMultileader round-trips through native MULTILEADER DWG export (iss
   CHECK(in.drawing.cadMultileaders[0].label.text.find("Monument") != std::string::npos);
   CHECK(in.drawing.cadMultileaders[0].label.mtextAttach == 6);
   CHECK(in.drawing.cadMultileaders[0].label.rotationRad == Catch::Approx(0.35f).margin(0.02f));
+  CHECK(in.drawing.cadMultileaders[0].label.ovHeight);
+  CHECK(in.drawing.cadMultileaders[0].label.ovFont);
+  const auto& reopened = in.drawing.cadMultileaders.front();
+  // A DWG without a Civil drawing scale can use CANNOSCALE as its base on import.
+  const float baseRatio = in.drawing.modelUnitsPerPlottedInch / st.drawing.modelUnitsPerPlottedInch;
+  CHECK(reopened.labelHeightWorld == Catch::Approx(ml.labelHeightWorld * baseRatio));
+  CHECK(reopened.arrowSizeWorld == Catch::Approx(ml.arrowSizeWorld * baseRatio));
 }
 
 TEST_CASE("DWG import applies block scale to leader arrow sizes (REQ-367)", "[dwg][libredwg][req367]") {

@@ -68,8 +68,10 @@ public:
   void UpdateRowWidths() {
     // Let Qt show the thumb only when this content actually overflows. Always-on created a
     // full-track thumb in wide palettes with only a few rows, which looked like a broken control.
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    const int labelWidth = std::clamp(viewport()->width() - 140, 70, 124);
+    const int vw = std::max(viewport()->width(), 180);
+    const int labelWidth = std::clamp(static_cast<int>(vw * 0.40), 68, 114);
     for (auto* label : findChildren<QLabel*>("propertiesRowLabel"))
       label->setFixedWidth(labelWidth);
   }
@@ -132,8 +134,9 @@ void EditorWindow::BuildPropertiesPanel() {
   m_PropertiesScroll = propertiesScroll;
   m_PropertiesScroll->setObjectName("propertiesPanel");
   m_PropertiesScroll->setWidgetResizable(true);
+  m_PropertiesScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   m_PropertiesScroll->setFrameShape(QFrame::NoFrame);
-  m_PropertiesScroll->setMinimumWidth(200);
+  m_PropertiesScroll->setMinimumWidth(220);
 }
 
 void EditorWindow::RefreshProperties() {
@@ -144,7 +147,21 @@ void EditorWindow::RefreshProperties() {
   std::uint64_t fp = 1469598103934665603ull;
   auto mix = [&fp](std::uint64_t v) { fp = (fp ^ v) * 1099511628211ull; };
   for (const auto& e : st.selection) { mix(static_cast<std::uint64_t>(e.type)); mix(static_cast<std::uint64_t>(e.index)); }
-  for (int i : st.selectedSurveyPointIndices) mix(static_cast<std::uint64_t>(i) + 977);
+  for (int i : st.selectedSurveyPointIndices) {
+    mix(static_cast<std::uint64_t>(i) + 977);
+    if (i >= 0 && static_cast<size_t>(i) < st.drawing.surveyPoints.size()) {
+      const auto& pt = st.drawing.surveyPoints[static_cast<size_t>(i)];
+      mix(static_cast<std::uint64_t>(pt.id));
+      mix(static_cast<std::uint64_t>(std::llround(pt.easting * 1e4)));
+      mix(static_cast<std::uint64_t>(std::llround(pt.northing * 1e4)));
+      mix(static_cast<std::uint64_t>(std::llround(pt.elevation * 1e4)));
+      mix(static_cast<std::uint64_t>(pt.labelStyle));
+      mix(std::hash<std::string>{}(pt.layer + '\n' + pt.styleName + '\n' + pt.labelStyleName + '\n' +
+                                   pt.description + '\n' + pt.rawDescription));
+    }
+  }
+  mix(st.drawing.surveyPointStyles.size());
+  mix(st.drawing.surveyPointLabelStyles.size());
   for (int i : st.selectedViewports) mix(static_cast<std::uint64_t>(i) + 4099);
   mix(static_cast<std::uint64_t>(st.activeSpaceIndex + 2)); mix(static_cast<std::uint64_t>(st.floatingViewportIndex + 2));
   mix(st.cadGpuRevision); mix(static_cast<std::uint64_t>(st.displayLinearPrecision));
@@ -187,25 +204,120 @@ void EditorWindow::RefreshProperties() {
   auto* body = new TerrainPropertiesBody;
   body->setAutoFillBackground(false);
   body->setObjectName("propertiesBody");
+  body->setMinimumWidth(0);
+  body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
-  body->setStyleSheet(QtApplyAccent(QString::fromLatin1(R"(
+  body->setStyleSheet(QtApplyAccent(darkTheme ? QString::fromLatin1(R"(
+    #propertiesBody QFrame[propertiesSection="true"] {
+      background: rgba(34, 40, 45, 190);
+      border: 1px solid #39424a;
+      border-radius: 4px;
+    }
+    #propertiesBody QLabel#propertiesSummary {
+      color: #eef3f7;
+      padding: 4px 6px;
+      background: rgba(42, 49, 55, 210);
+      border: 1px solid #3c464f;
+      border-radius: 4px;
+    }
+    #propertiesBody QLabel#propertiesRowLabel {
+      color: #a6b2bd;
+    }
     #propertiesBody QLineEdit, #propertiesBody QComboBox, #propertiesBody QAbstractSpinBox {
-      min-height:16px; padding:0 3px; border-radius:2px;
+      min-height: 22px;
+      padding: 1px 6px;
+      border: 1px solid #455059;
+      border-radius: 3px;
+      background: #23292e;
+      color: #eef3f7;
+    }
+    #propertiesBody QComboBox::drop-down {
+      width: 18px;
+      border: none;
+    }
+    #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover {
+      border-color: #606e7a;
     }
     #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QAbstractSpinBox:focus {
-      border:1px solid @strong@;
+      border: 1px solid @strong@;
+    }
+    #propertiesBody QPlainTextEdit {
+      border: 1px solid #455059;
+      border-radius: 3px;
+      background: #23292e;
+      color: #eef3f7;
+      padding: 3px 5px;
+    }
+  )") : QString::fromLatin1(R"(
+    #propertiesBody QFrame[propertiesSection="true"] {
+      background: #f6f8fa;
+      border: 1px solid #cfd6de;
+      border-radius: 4px;
+    }
+    #propertiesBody QLabel#propertiesSummary {
+      color: #20272e;
+      padding: 4px 6px;
+      background: #eef2f6;
+      border: 1px solid #cfd6de;
+      border-radius: 4px;
+    }
+    #propertiesBody QLabel#propertiesRowLabel {
+      color: #4f5b66;
+    }
+    #propertiesBody QLineEdit, #propertiesBody QComboBox, #propertiesBody QAbstractSpinBox {
+      min-height: 22px;
+      padding: 1px 6px;
+      border: 1px solid #bcc5cf;
+      border-radius: 3px;
+      background: #ffffff;
+      color: #1f262d;
+    }
+    #propertiesBody QComboBox::drop-down {
+      width: 18px;
+      border: none;
+    }
+    #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QAbstractSpinBox:focus {
+      border: 1px solid @strong@;
+    }
+    #propertiesBody QPlainTextEdit {
+      border: 1px solid #bcc5cf;
+      border-radius: 3px;
+      background: #ffffff;
+      color: #1f262d;
+      padding: 3px 5px;
     }
   )"), darkTheme));
   auto* root = new QVBoxLayout(body);
-  root->setContentsMargins(2, 2, 2, 2);
-  root->setSpacing(2);
+  root->setContentsMargins(6, 6, 6, 6);
+  root->setSpacing(6);
   const int precision = st.displayLinearPrecision;
   auto fmt = [precision](double v) { return QString::fromStdString(FormatLinear(v, precision)); };
 
   // --- selection summary ------------------------------------------------------------------------
+  // A survey point and its linked MTEXT label are one logical Survey Point to the user, so filter
+  // out annotations belonging to currently selected survey points before classifying CAD selection.
+  auto isLinkedToSelectedSurveyPoint = [&](const SelectedEntity& e) -> bool {
+    if (e.type != SelectedEntity::Type::Annotation || e.index < 0 ||
+        static_cast<size_t>(e.index) >= st.drawing.cadAnnotations.size())
+      return false;
+    const int ptId = st.drawing.cadAnnotations[static_cast<size_t>(e.index)].surveyPointLabelForId;
+    if (ptId < 0) return false;
+    for (int spIdx : st.selectedSurveyPointIndices) {
+      if (spIdx >= 0 && static_cast<size_t>(spIdx) < st.drawing.surveyPoints.size() &&
+          st.drawing.surveyPoints[static_cast<size_t>(spIdx)].id == ptId)
+        return true;
+    }
+    return false;
+  };
+  std::vector<SelectedEntity> effectiveSelection;
+  effectiveSelection.reserve(st.selection.size());
+  for (const auto& e : st.selection) {
+    if (!isLinkedToSelectedSurveyPoint(e)) effectiveSelection.push_back(e);
+  }
   int nLine = 0, nCirc = 0, nText = 0, nOther = 0, nSurface = 0, nAlignment = 0;
   const int nSectionPlane = st.sectionPlaneSelected ? 1 : 0;
-  for (const auto& e : st.selection) {
+  const int nSurveyPts = static_cast<int>(st.selectedSurveyPointIndices.size());
+  for (const auto& e : effectiveSelection) {
     if (e.type == SelectedEntity::Type::LineSeg) ++nLine;
     else if (e.type == SelectedEntity::Type::Circle) ++nCirc;
     else if (e.type == SelectedEntity::Type::Annotation) ++nText;
@@ -215,17 +327,45 @@ void EditorWindow::RefreshProperties() {
       if (e.type == SelectedEntity::Type::Alignment) ++nAlignment;
     }
   }
-  const int total = static_cast<int>(st.selection.size()) + nSectionPlane;
-  body->setProperty("propertiesPopulated", total > 0 || !st.selectedSurveyPointIndices.empty());
+  const int total = static_cast<int>(effectiveSelection.size()) + nSectionPlane;
+  const int displayTotal = total + nSurveyPts;
+  const bool onlySurveyPoints = (total == 0 && nSurveyPts > 0);
+  body->setProperty("propertiesPopulated", displayTotal > 0);
+  const auto typeName = [](SelectedEntity::Type type) -> const char* {
+    switch (type) {
+      case SelectedEntity::Type::Solid: return "3D solid";
+      case SelectedEntity::Type::PipeRun: return "Pipe run";
+      case SelectedEntity::Type::PositionMarker: return "Position marker";
+      case SelectedEntity::Type::Multileader: return "Multileader";
+      case SelectedEntity::Type::Spline: return "Spline";
+      case SelectedEntity::Type::Point: return "CAD point";
+      case SelectedEntity::Type::Alignment: return "Alignment";
+      case SelectedEntity::Type::Polyline: return "Polyline";
+      case SelectedEntity::Type::Arc: return "Arc";
+      case SelectedEntity::Type::Ellipse: return "Ellipse";
+      case SelectedEntity::Type::PdfUnderlay: return "PDF underlay";
+      case SelectedEntity::Type::FilledRegion: return "Filled region";
+      case SelectedEntity::Type::Mesh: return "Mesh";
+      case SelectedEntity::Type::FeatureLine: return "Feature line";
+      case SelectedEntity::Type::Surface: return "TIN surface";
+      case SelectedEntity::Type::Table: return "Table";
+      case SelectedEntity::Type::BlockRef: return "Block reference";
+      case SelectedEntity::Type::PointCloud: return "Point cloud";
+      default: return "Object";
+    }
+  };
   QString summary;
-  if (total == 0 && st.selectedSurveyPointIndices.empty()) summary = "No selection";
-  else if (total == 0) summary = QString("Selected: %1 survey point%2")
-      .arg(st.selectedSurveyPointIndices.size()).arg(st.selectedSurveyPointIndices.size() == 1 ? "" : "s");
-  else {
-    const int kinds = (nLine > 0) + (nCirc > 0) + (nText > 0) + (nOther > 0) + (nSectionPlane > 0);
+  if (displayTotal == 0) summary = "No selection";
+  else if (onlySurveyPoints) {
+    summary = nSurveyPts == 1
+        ? QString("Selected: 1 object — Survey Point")
+        : QString("Selected: %1 objects — Survey Points").arg(nSurveyPts);
+  } else {
+    const int kinds = (nLine > 0) + (nCirc > 0) + (nText > 0) + (nOther > 0) + (nSectionPlane > 0) + (nSurveyPts > 0);
     QString what;
     if (kinds > 1) {
       QStringList parts;
+      if (nSurveyPts) parts << QString("Survey point %1").arg(nSurveyPts);
       if (nLine) parts << QString("Line %1").arg(nLine);
       if (nCirc) parts << QString("Circle %1").arg(nCirc);
       if (nText) parts << QString("Text %1").arg(nText);
@@ -239,8 +379,13 @@ void EditorWindow::RefreshProperties() {
     else if (nSectionPlane && total == 1) what = "Section plane";
     else if (nSurface == nOther) what = nSurface == 1 ? QString("TIN Surface") : QString("%1 surfaces").arg(nSurface);
     else if (nAlignment == nOther) what = nAlignment == 1 ? QString("Alignment") : QString("%1 alignments").arg(nAlignment);
-    else what = "Other objects";
-    summary = QString("Selected: %1 object%2 — %3").arg(total).arg(total == 1 ? "" : "s").arg(what);
+    else if (!effectiveSelection.empty()) {
+      const auto type = effectiveSelection.front().type;
+      const bool sameType = std::all_of(effectiveSelection.begin(), effectiveSelection.end(),
+                                       [type](const SelectedEntity& e) { return e.type == type; });
+      what = sameType ? QString::fromLatin1(typeName(type)) : QStringLiteral("Mixed object types");
+    } else what = "Objects";
+    summary = QString("Selected: %1 object%2 — %3").arg(displayTotal).arg(displayTotal == 1 ? "" : "s").arg(what);
   }
   auto* header = new QLabel(summary, body);
   header->setObjectName("propertiesSummary");
@@ -290,9 +435,10 @@ void EditorWindow::RefreshProperties() {
   auto section = [&](const QString& title, const char* name) {
     auto* box = new QFrame(body);
     box->setObjectName(name);
+    box->setProperty("propertiesSection", true);
     auto* layout = new QVBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(1);
+    layout->setSpacing(0);
     auto* heading = new QLabel(title, box);
     heading->setObjectName("propertiesSectionHeading");
     QFont f = heading->font(); f.setBold(true); heading->setFont(f);
@@ -300,8 +446,8 @@ void EditorWindow::RefreshProperties() {
     layout->addWidget(heading);
     auto* rows = new QWidget(box);
     auto* grid = new QVBoxLayout(rows);
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setSpacing(1);
+    grid->setContentsMargins(5, 5, 5, 5);
+    grid->setSpacing(4);
     layout->addWidget(rows);
     root->addWidget(box);
     return grid;
@@ -309,18 +455,19 @@ void EditorWindow::RefreshProperties() {
   auto addRow = [&](QVBoxLayout* grid, const QString& label, QWidget* field, char axis = 0) {
     auto* row = new QWidget(grid->parentWidget());
     auto* outer = new QHBoxLayout(row);
-    outer->setContentsMargins(3, 0, 2, 0);
-    outer->setSpacing(5);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(6);
     auto* caption = new QLabel(label, row);
     caption->setObjectName("propertiesRowLabel");
-    caption->setFixedWidth(std::clamp(m_PropertiesScroll->viewport()->width() - 140, 70, 124));
+    const int vw = std::max(m_PropertiesScroll->viewport()->width(), 180);
+    caption->setFixedWidth(std::clamp(static_cast<int>(vw * 0.40), 68, 114));
     caption->setWordWrap(true);
     outer->addWidget(caption);
     auto* fieldRow = new QHBoxLayout();
     fieldRow->setContentsMargins(0, 0, 0, 0); fieldRow->setSpacing(4);
     if (axis) {  // X/Y/Z badge on coordinate fields, as in the 0.7.4 panel (REQ-081)
       auto* badge = new QLabel(QString(QChar(axis)), row);
-      badge->setAlignment(Qt::AlignCenter); badge->setFixedWidth(14);
+      badge->setAlignment(Qt::AlignCenter); badge->setFixedWidth(16); badge->setFixedHeight(18);
       badge->setProperty("propertiesAxisBadge", QString(QChar(axis)));
       const char* background = axis == 'X' ? (darkTheme ? "#492d2b" : "#f6ecea")
           : axis == 'Y' ? (darkTheme ? "#294033" : "#edf5ef")
@@ -334,6 +481,14 @@ void EditorWindow::RefreshProperties() {
       badge->setStyleSheet(QString("background:%1; color:%2; border:1px solid %3; border-radius:3px; font-weight:600;")
                                .arg(background, color, edge));
       fieldRow->addWidget(badge);
+    }
+    field->setMinimumWidth(0);
+    field->setSizePolicy(QSizePolicy::Ignored, field->sizePolicy().verticalPolicy());
+    if (auto* combo = qobject_cast<QComboBox*>(field)) {
+      combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+      combo->setMinimumContentsLength(4);
+    } else if (auto* lbl = qobject_cast<QLabel*>(field)) {
+      lbl->setWordWrap(true);
     }
     fieldRow->addWidget(field, 1);
     outer->addLayout(fieldRow, 1);
@@ -396,8 +551,9 @@ void EditorWindow::RefreshProperties() {
     return edit;
   };
 
-  // --- General ----------------------------------------------------------------------------------
+  // --- General (CAD entities; skipped when only survey points are selected) ---------------------
   const bool none = total == 0;
+  if (!onlySurveyPoints) {
   const auto general = propedit::ReadGeneralAttrs(st);
   auto* generalRows = section("General", "propertiesGeneral");
   auto pickCombo = [&](const char* name, const QStringList& items, int current, bool mixed, std::function<void(int)> chosen) {
@@ -512,8 +668,8 @@ void EditorWindow::RefreshProperties() {
   }
 
   // --- Annotation scale (issue #901): the annotative flag and per-object visible scales ----
-  if (st.selection.size() == 1) {
-    const auto selected = st.selection.front();
+  if (effectiveSelection.size() == 1) {
+    const auto selected = effectiveSelection.front();
     const int index = selected.index;
     bool* annotativeFlag = nullptr;
     std::vector<std::string>* visibleScaleNames = nullptr;
@@ -597,12 +753,12 @@ void EditorWindow::RefreshProperties() {
     return QString::fromStdString(FormatBearing(degrees, angle));
   };
   std::vector<SelectedEntity> lines, circles, texts;
-  for (const auto& e : st.selection) {
+  for (const auto& e : effectiveSelection) {
     if (e.type == SelectedEntity::Type::LineSeg) lines.push_back(e);
     else if (e.type == SelectedEntity::Type::Circle) circles.push_back(e);
     else if (e.type == SelectedEntity::Type::Annotation) texts.push_back(e);
   }
-  const bool pure = nOther == 0 && ((lines.size() == st.selection.size()) || (circles.size() == st.selection.size()) || (texts.size() == st.selection.size()));
+  const bool pure = nOther == 0 && ((lines.size() == effectiveSelection.size()) || (circles.size() == effectiveSelection.size()) || (texts.size() == effectiveSelection.size()));
   const size_t lineCount = st.drawing.lineCount(), circleCount = st.drawing.circleCount();
   if (none && st.selectedSurveyPointIndices.empty()) {
     for (const char* label : {"Start X", "Start Y", "End X", "End Y"}) {
@@ -751,11 +907,10 @@ void EditorWindow::RefreshProperties() {
       readOnly(derived, "Model text height", fmt(CadAnnotationHeightWorld(ann, m_State.drawing.modelUnitsPerPlottedInch)) + " model units", "propDerivedTextHeight");
     }
     if (ann.kind == CadAnnotation::Kind::Mtext) {
-      readOnly(derived, "Box height", fmt(CadMtextFrameHeight(ann)), "propDerivedBoxHeight");
       readOnly(derived, "Box width", fmt(std::fabs(ann.boxMaxX - ann.boxMinX)), "propDerivedBoxWidth");
       readOnly(derived, "Box height", fmt(std::fabs(ann.boxMaxY - ann.boxMinY)), "propDerivedBoxHeight");
     }
-  } else if (!lines.empty() && lines.size() == st.selection.size()) {
+  } else if (!lines.empty() && lines.size() == effectiveSelection.size()) {
     QStringList start, end, length, bear;
     for (const auto& e : lines) {
       if (static_cast<size_t>(e.index) >= lineCount) continue;
@@ -767,7 +922,7 @@ void EditorWindow::RefreshProperties() {
     readOnly(geometryRows, "End point", Merge(end), "propMultiEnd");
     readOnly(geometryRows, "Length", Merge(length), "propMultiLength");
     readOnly(geometryRows, "Rotation rel. north", Merge(bear), "propMultiBearing");
-  } else if (!circles.empty() && circles.size() == st.selection.size()) {
+  } else if (!circles.empty() && circles.size() == effectiveSelection.size()) {
     QStringList center, radius, diameter, circumference, area;
     constexpr double kPi = 3.14159265358979323846;
     for (const auto& e : circles) {
@@ -800,37 +955,14 @@ void EditorWindow::RefreshProperties() {
   }
   if (nOther > 0) {
     auto* details = section("Object details", "propertiesObjectDetails");
-    auto typeName = [](SelectedEntity::Type type) -> const char* {
-      switch (type) {
-        case SelectedEntity::Type::Solid: return "3D solid";
-        case SelectedEntity::Type::PipeRun: return "Pipe run";
-        case SelectedEntity::Type::PositionMarker: return "Position marker";
-        case SelectedEntity::Type::Multileader: return "Multileader";
-        case SelectedEntity::Type::Spline: return "Spline";
-        case SelectedEntity::Type::Point: return "CAD point";
-        case SelectedEntity::Type::Alignment: return "Alignment";
-        case SelectedEntity::Type::Polyline: return "Polyline";
-        case SelectedEntity::Type::Arc: return "Arc";
-        case SelectedEntity::Type::Ellipse: return "Ellipse";
-        case SelectedEntity::Type::PdfUnderlay: return "PDF underlay";
-        case SelectedEntity::Type::FilledRegion: return "Filled region";
-        case SelectedEntity::Type::Mesh: return "Mesh";
-        case SelectedEntity::Type::FeatureLine: return "Feature line";
-        case SelectedEntity::Type::Surface: return "TIN surface";
-        case SelectedEntity::Type::Table: return "Table";
-        case SelectedEntity::Type::BlockRef: return "Block reference";
-        case SelectedEntity::Type::PointCloud: return "Point cloud";
-        default: return "Object";
-      }
-    };
     QMap<QString, int> counts;
-    for (const auto& e : st.selection) if (e.type != SelectedEntity::Type::LineSeg &&
+    for (const auto& e : effectiveSelection) if (e.type != SelectedEntity::Type::LineSeg &&
         e.type != SelectedEntity::Type::Circle && e.type != SelectedEntity::Type::Annotation)
       ++counts[QString::fromLatin1(typeName(e.type))];
     for (auto it = counts.cbegin(); it != counts.cend(); ++it)
       readOnly(details, it.key(), QString("%1 selected").arg(it.value()), "propObjectKind");
-    if (st.selection.size() == 1) {
-      const auto& e = st.selection.front();
+    if (effectiveSelection.size() == 1) {
+      const auto& e = effectiveSelection.front();
       const int i = e.index;
       readOnly(details, "Object index", QString::number(i + 1), "propObjectIndex");
       const auto valid = [i](size_t n) { return i >= 0 && static_cast<size_t>(i) < n; };
@@ -1183,25 +1315,185 @@ void EditorWindow::RefreshProperties() {
       readOnly(rows, "Station equations", QString::number(al.equations.size()), "propAlignmentEquations");
     }
   }
+  }  // end if (!onlySurveyPoints)
   if (!st.selectedSurveyPointIndices.empty()) {
+    const bool writable = !ActiveDrawingReadOnly();
+    QStringList spLayers, spMarkerStyles, spLabelStyles, spElevs, spDescs, spRawCodes;
+    for (int index : st.selectedSurveyPointIndices) {
+      if (index < 0 || static_cast<size_t>(index) >= st.drawing.surveyPoints.size()) continue;
+      const auto& point = st.drawing.surveyPoints[static_cast<size_t>(index)];
+      spLayers.append(point.layer.empty() ? QString("0") : Text(point.layer));
+      spMarkerStyles.append(point.styleName.empty() ? QString("Standard") : Text(point.styleName));
+      const QString lblName =
+          (point.labelStyle == SurveyPointLabelStyle::None &&
+           (point.labelStyleName.empty() || point.labelStyleName == "<none>"))
+              ? QString("<none>")
+              : (point.labelStyleName.empty() ? QString("Standard") : Text(point.labelStyleName));
+      spLabelStyles.append(lblName);
+      spElevs.append(fmt(point.elevation));
+      spDescs.append(Text(point.description));
+      spRawCodes.append(Text(point.rawDescription));
+    }
+    const auto makeStyleCombo = [&](const char* objectName, const QStringList& choices, const QString& current) {
+      auto* combo = new QComboBox(body);
+      combo->setObjectName(objectName);
+      combo->setView(new QListView(combo));
+      combo->setMaxVisibleItems(16);
+      combo->view()->setMinimumWidth(240);
+      const bool varied = (current == kVaries);
+      if (varied) combo->addItem("(varies)");
+      combo->addItems(choices);
+      ShowComboText(combo, varied ? QString("(varies)") : current);
+      combo->setEnabled(writable);
+      return combo;
+    };
+
+    if (onlySurveyPoints) {
+      auto* spGeneral = section("General", "propertiesGeneral");
+      QStringList layers;
+      for (const auto& layer : st.drawing.drawingLayerTable) layers.append(Text(layer.name));
+      auto* layerCombo = makeStyleCombo("propLayer", layers, Merge(spLayers));
+      connect(layerCombo, &QComboBox::textActivated, layerCombo, [this, finish](const QString& value) {
+        const QString name = value.trimmed();
+        if (name.isEmpty() || name == "(varies)" || ActiveDrawingReadOnly()) return;
+        const std::string layerUtf8 = name.toUtf8().toStdString();
+        PushUndoSnapshot(m_State, "Change survey point layer");
+        int changedCount = 0;
+        for (int index : m_State.selectedSurveyPointIndices) {
+          if (index < 0 || static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size()) continue;
+          m_State.drawing.surveyPoints[static_cast<size_t>(index)].layer = layerUtf8;
+          ++changedCount;
+        }
+        if (changedCount > 0) {
+          BumpCadGpuCache(m_State);
+          m_Log.push_back("LAYER — " + std::to_string(changedCount) + " survey point(s) moved to layer \"" + layerUtf8 + "\".");
+        }
+        finish({});
+      });
+      addRow(spGeneral, "Layer", layerCombo);
+    }
+
+    auto* styleRows = section("Styles", "propertiesSurveyPointStyles");
+    QStringList markerStyleChoices;
+    markerStyleChoices.append("<none>");
+    for (const auto& style : st.drawing.surveyPointStyles) {
+      const QString name = Text(style.name);
+      if (!name.isEmpty() && !markerStyleChoices.contains(name)) markerStyleChoices.append(name);
+    }
+    auto* markerCombo = makeStyleCombo("propSurveyPointMarkerStyle", markerStyleChoices, Merge(spMarkerStyles));
+    connect(markerCombo, &QComboBox::textActivated, markerCombo, [this, finish](const QString& value) {
+      const QString chosen = value.trimmed();
+      if (chosen.isEmpty() || chosen == "(varies)" || ActiveDrawingReadOnly()) return;
+      const std::string styleUtf8 = chosen.toUtf8().toStdString();
+      PushUndoSnapshot(m_State, "Change survey point marker style");
+      for (int index : m_State.selectedSurveyPointIndices) {
+        if (index < 0 || static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size()) continue;
+        SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<size_t>(index)];
+        pt.styleName = styleUtf8;
+        pt.labelStyle = ResolveSurveyPointLabelStyle(pt, m_State.drawing.surveyPointStyles,
+                                                     m_State.drawing.surveyPointLabelStyles);
+        EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+        if (pt.labelStyle != SurveyPointLabelStyle::None) SyncSurveyPointLinkedMtextSelection(m_State, index);
+      }
+      BumpCadGpuCache(m_State);
+      finish({});
+    });
+    addRow(styleRows, "Marker style", markerCombo);
+
+    QStringList labelStyleChoices;
+    labelStyleChoices.append("<none>");
+    for (const auto& style : st.drawing.surveyPointLabelStyles) {
+      const QString name = Text(style.name);
+      if (!name.isEmpty() && !labelStyleChoices.contains(name)) labelStyleChoices.append(name);
+    }
+    auto* labelCombo = makeStyleCombo("propSurveyPointLabelStyle", labelStyleChoices, Merge(spLabelStyles));
+    connect(labelCombo, &QComboBox::textActivated, labelCombo, [this, finish](const QString& value) {
+      const QString chosen = value.trimmed();
+      if (chosen.isEmpty() || chosen == "(varies)" || ActiveDrawingReadOnly()) return;
+      const std::string styleUtf8 = chosen.toUtf8().toStdString();
+      PushUndoSnapshot(m_State, "Change survey point label style");
+      for (int index : m_State.selectedSurveyPointIndices) {
+        if (index < 0 || static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size()) continue;
+        SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<size_t>(index)];
+        pt.labelStyleName = styleUtf8;
+        pt.labelStyle = ResolveSurveyPointLabelStyle(pt, m_State.drawing.surveyPointStyles,
+                                                     m_State.drawing.surveyPointLabelStyles);
+        EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+        if (pt.labelStyle != SurveyPointLabelStyle::None) SyncSurveyPointLinkedMtextSelection(m_State, index);
+      }
+      BumpCadGpuCache(m_State);
+      finish({});
+    });
+    addRow(styleRows, "Label style", labelCombo);
+
     auto* rows = section("Survey point", "propertiesSurveyPoint");
-    readOnly(rows, "Selected points", QString::number(st.selectedSurveyPointIndices.size()), "propSurveyPointCount");
     if (st.selectedSurveyPointIndices.size() == 1) {
       const int index = st.selectedSurveyPointIndices.front();
       if (index >= 0 && static_cast<size_t>(index) < st.drawing.surveyPoints.size()) {
         const auto& point = st.drawing.surveyPoints[static_cast<size_t>(index)];
         readOnly(rows, "Point ID", QString::number(point.id), "propSurveyPointId");
-        readOnly(rows, "Easting (X)", fmt(point.easting), "propSurveyPointEasting");
-        readOnly(rows, "Northing (Y)", fmt(point.northing), "propSurveyPointNorthing");
-        readOnly(rows, "Elevation (Z)", fmt(point.elevation), "propSurveyPointElevation");
-        readOnly(rows, "Description", Text(point.description), "propSurveyPointDescription");
+        addRow(rows, "Easting (X)", numberField("propSurveyPointEasting",
+            fmt(CadCoord::WorldXFromLocal(st, point.easting)),
+            [this, index](double worldX) -> propedit::Outcome {
+              if (ActiveDrawingReadOnly() || index < 0 || static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size())
+                return {propedit::Result::Rejected, "Point cannot be edited."};
+              PushUndoSnapshot(m_State, "Edit survey point easting");
+              m_State.drawing.surveyPoints[static_cast<size_t>(index)].easting =
+                  worldX - m_State.drawing.worldDocumentOriginX;
+              EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+              BumpCadGpuCache(m_State);
+              return {};
+            }, writable), 'X');
+        addRow(rows, "Northing (Y)", numberField("propSurveyPointNorthing",
+            fmt(CadCoord::WorldYFromLocal(st, point.northing)),
+            [this, index](double worldY) -> propedit::Outcome {
+              if (ActiveDrawingReadOnly() || index < 0 || static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size())
+                return {propedit::Result::Rejected, "Point cannot be edited."};
+              PushUndoSnapshot(m_State, "Edit survey point northing");
+              m_State.drawing.surveyPoints[static_cast<size_t>(index)].northing =
+                  worldY - m_State.drawing.worldDocumentOriginY;
+              EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+              BumpCadGpuCache(m_State);
+              return {};
+            }, writable), 'Y');
+        addRow(rows, "Elevation (Z)", numberField("propSurveyPointElevation",
+            fmt(point.elevation),
+            [this, index](double elev) -> propedit::Outcome {
+              if (ActiveDrawingReadOnly() || index < 0 || static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size())
+                return {propedit::Result::Rejected, "Point cannot be edited."};
+              PushUndoSnapshot(m_State, "Edit survey point elevation");
+              m_State.drawing.surveyPoints[static_cast<size_t>(index)].elevation = elev;
+              EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+              BumpCadGpuCache(m_State);
+              return {};
+            }, writable), 'Z');
+        auto* descEdit = new QLineEdit(Text(point.description), body);
+        descEdit->setObjectName("propSurveyPointDescription");
+        descEdit->setEnabled(writable);
+        const QString origDesc = Text(point.description);
+        connect(descEdit, &QLineEdit::editingFinished, descEdit, [this, descEdit, origDesc, index, finish] {
+          const QString typed = descEdit->text();
+          if (typed == origDesc || ActiveDrawingReadOnly() || index < 0 ||
+              static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size()) return;
+          PushUndoSnapshot(m_State, "Edit survey point description");
+          m_State.drawing.surveyPoints[static_cast<size_t>(index)].description = typed.toUtf8().toStdString();
+          EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
+          BumpCadGpuCache(m_State);
+          finish({});
+        });
+        addRow(rows, "Description", descEdit);
         readOnly(rows, "Raw code", Text(point.rawDescription), "propSurveyPointCode");
       }
+    } else {
+      readOnly(rows, "Selected points", QString::number(st.selectedSurveyPointIndices.size()), "propSurveyPointCount");
+      readOnly(rows, "Elevation (Z)", Merge(spElevs), "propSurveyPointElevation");
+      readOnly(rows, "Description", Merge(spDescs), "propSurveyPointDescription");
+      readOnly(rows, "Raw code", Merge(spRawCodes), "propSurveyPointCode");
+      auto* points = new QLabel("Bulk editing: VIEWPOINTS.", body);
+      points->setObjectName("propertiesSurveyNote");
+      points->setWordWrap(true);
+      rows->addWidget(points);
     }
-    auto* points = new QLabel("Bulk editing: VIEWPOINTS.", body);
-    points->setObjectName("propertiesSurveyNote");
-    points->setWordWrap(true);
-    rows->addWidget(points);
   }
   root->addStretch(1);
 

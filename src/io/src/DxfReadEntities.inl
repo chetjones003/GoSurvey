@@ -1063,7 +1063,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         sp.rawDescription = sraw;  // empty for a pre-REQ-066 DXF — the documented fallback case
         sp.layer = at.layer.empty() ? std::string("0") : at.layer;
         sp.labelStyle = static_cast<SurveyPointLabelStyle>(
-            std::clamp(slabel, 0, static_cast<int>(SurveyPointLabelStyle::NumberNorthEastElev)));
+            std::clamp(slabel, 0, static_cast<int>(SurveyPointLabelStyle::ElevDesc)));
         if (embeddedPointsLocal)
           embeddedPointsLocal->push_back(sp);
         i = j;

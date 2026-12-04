@@ -26,6 +26,7 @@
 #include "DxfColors.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include "DwgIo.hpp"
+#include "FileLockInfo.hpp"
 #include "LibreDwg.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "TextStyle.hpp"
@@ -793,10 +794,13 @@ bool WriteDwgFile(const char* pathUtf8, Dwg_Data* dwg, std::vector<std::string>&
   }
   std::filesystem::rename(tmp, dst, ec);
   if (ec) {
+    ec.clear();
     std::filesystem::copy_file(tmp, dst, std::filesystem::copy_options::overwrite_existing, ec);
-    std::filesystem::remove(tmp, ec);
+    const unsigned long osErr = ec ? static_cast<unsigned long>(ec.value()) : 0ul;
+    std::error_code rmEc;
+    std::filesystem::remove(tmp, rmEc);
     if (ec) {
-      log.push_back(std::string("DWG export failed: could not write ") + pathUtf8 + ".");
+      log.push_back("DWG export failed: " + gosurvey::io::FormatFileWriteFailureMessage(dst, osErr));
       return false;
     }
   }
@@ -1095,7 +1099,11 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   int degenerateExtrusions = 0;
   const auto civilPointStyles = ImportCivilPointStyles(st, &dwg, log, &skipHist, &degenerateExtrusions,
                                                        legacyLeaderScale);
+  const auto civilLabelStyles = ImportCivilPointLabelStyles(st, &dwg, log, &skipHist);
   std::unordered_set<int> explicitCivilPointStyles;
+  std::unordered_set<int> explicitCivilLabelStyles;
+  std::unordered_set<int> hiddenCivilPointLabels;
+  const std::size_t civilPointsStart = st.drawing.surveyPoints.size();
   ImportCivilSurfaceStyles(st, &dwg, log);
   // The Civil point node owns coordinates even when a point's display style hides its proxy.
   // Decode it once, then let the COGO entities supply their layer references during traversal.
@@ -1108,13 +1116,13 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
         object.unknown_bits, static_cast<std::size_t>(object.num_unknown_bits));
     if (!locations.has_value()) continue;
     std::unordered_map<int, std::string> assignedStyles;
+    std::unordered_map<int, std::string> assignedLabelStyles;
     const std::size_t prefix = object.common_size + object.bitsize_pos;
     if (object.tio.object != nullptr && object.bitsize >= prefix) {
       const std::size_t commonHandles = 1 + object.tio.object->num_reactors +
                                        (object.tio.object->is_xdic_missing ? 0 : 1);
-      const auto references = libredwgcivil::DecodePointNodeMarkerStyles(object.unknown_bits,
-          object.num_unknown_bits, object.bitsize - prefix, commonHandles, object.handle.value);
-      if (references.has_value()) {
+      if (const auto references = libredwgcivil::DecodePointNodeMarkerStyles(object.unknown_bits,
+              object.num_unknown_bits, object.bitsize - prefix, commonHandles, object.handle.value)) {
         for (const auto& reference : *references) {
           const auto style = civilPointStyles.find(reference.second);
           if (style != civilPointStyles.end()) {
@@ -1124,9 +1132,23 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
           else NoteSkip(&skipHist, "AECC_COGO_POINT(marker style reference not decoded)");
         }
       }
+      if (const auto labelRefs = libredwgcivil::DecodePointNodeLabelStyles(object.unknown_bits,
+              object.num_unknown_bits, object.bitsize - prefix, commonHandles, object.handle.value)) {
+        for (const auto& reference : *labelRefs) {
+          std::string labelName;
+          if (const auto it = civilLabelStyles.find(reference.second); it != civilLabelStyles.end())
+            labelName = it->second;
+          else
+            labelName = CivilLabelCollectorStyleName(&dwg, reference.second);
+          if (!labelName.empty()) {
+            assignedLabelStyles.emplace(reference.first, std::move(labelName));
+            explicitCivilLabelStyles.insert(reference.first);
+          }
+        }
+      }
     }
-    // Raw descriptions: literal strings in the node's string stream, one per described point.
-    std::unordered_map<int, std::string> descriptions;
+    // Raw descriptions (Table 6) and optional DescriptionFormat (Table 3) for FullDescription.
+    std::unordered_map<int, std::pair<std::string, std::string>> descriptions;
     if (object.has_strings) {
       const std::size_t trailer = object.stringstream_size >= 32768 ? 33 : 17;
       if (object.bitsize >= prefix + trailer + object.stringstream_size) {
@@ -1134,11 +1156,13 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
         if (const auto decoded = libredwgcivil::DecodePointNodeDescriptions(
                 object.unknown_bits, object.num_unknown_bits, strings, object.stringstream_size)) {
           for (const auto& description : *decoded) {
-            if (description.literal || !description.text.empty())
-              descriptions.emplace(description.number,
-                                   libredwgcad_detail::DecodeDwgString(description.text.c_str(), true));
-            else
+            if (description.literal || !description.text.empty() || !description.descriptionFormat.empty()) {
+              std::string raw = libredwgcad_detail::DecodeDwgString(description.text.c_str(), true);
+              std::string fmt = libredwgcad_detail::DecodeDwgString(description.descriptionFormat.c_str(), true);
+              descriptions.emplace(description.number, std::make_pair(std::move(raw), std::move(fmt)));
+            } else {
               NoteSkip(&skipHist, "AECC_COGO_POINT(built-in description token has no stored text)");
+            }
           }
         } else {
           NoteSkip(&skipHist, "AECC_COGO_POINT(descriptions not decoded)");
@@ -1149,23 +1173,37 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
       SurveyPoint point{};
       point.id = location.number;
       if (const auto text = descriptions.find(point.id); text != descriptions.end()) {
-        point.rawDescription = text->second;
-        point.description = text->second;
+        point.rawDescription = text->second.first;
+        point.description = text->second.second.empty()
+            ? text->second.first
+            : libredwgcivil::ExpandCivilDescriptionFormat(text->second.second, text->second.first);
       }
       point.easting = location.location.x - st.drawing.worldDocumentOriginX;
       point.northing = location.location.y - st.drawing.worldDocumentOriginY;
       point.elevation = location.location.z;
       point.labelStyle = SurveyPointLabelStyle::None;
+      point.labelStyleName = "<none>";
+      if (!location.labelVisible) hiddenCivilPointLabels.insert(point.id);
       if (const auto assigned = assignedStyles.find(point.id); assigned != assignedStyles.end())
         point.styleName = assigned->second;
+      if (const auto assignedLabel = assignedLabelStyles.find(point.id); assignedLabel != assignedLabelStyles.end())
+        point.labelStyleName = assignedLabel->second;
       st.drawing.surveyPoints.push_back(std::move(point));
     }
     log.push_back("Civil point-node coordinates decoded: " + std::to_string(locations->size()));
     if (!descriptions.empty())
       log.push_back("Civil point descriptions decoded: " + std::to_string(descriptions.size()));
   }
-  ImportCivilPointGroups(st, &dwg, log, civilPointStyles, explicitCivilPointStyles);
-  ImportCivilPointLabelStyles(st, &dwg, log, &skipHist);
+  ImportCivilPointGroups(st, &dwg, log, civilPointStyles, explicitCivilPointStyles, explicitCivilLabelStyles);
+  for (std::size_t idx = civilPointsStart; idx < st.drawing.surveyPoints.size(); ++idx) {
+    SurveyPoint& point = st.drawing.surveyPoints[idx];
+    if (hiddenCivilPointLabels.count(point.id) != 0 ||
+        !SurveyPointLabelVisible(point, st.drawing.surveyPointStyles) ||
+        !SurveyPointNamedLabelVisible(point, st.drawing.surveyPointLabelStyles))
+      continue;
+    if (const auto* ls = FindSurveyLabelStyle(st, point.labelStyleName); ls != nullptr && !ls->civilTextContents.empty())
+      point.labelStyle = libredwgcivil::CivilLabelContentsToSurveyLabelStyle(ls->civilTextContents);
+  }
   ImportCivilPointTableStyles(st, &dwg, log);
   if (!asDxf) {  // REQ-362: an AutoCAD / Civil 3D drawing's geolocation (read only, D-2026-09-29-g)
     DwgGeoData geo;
@@ -1199,8 +1237,8 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   const bool emptyGeom = st.drawing.userLinesFlat.empty() && st.drawing.userCirclesCxCyZR.empty() && st.drawing.userArcs.empty() &&
                          st.drawing.userPolylineVerts.empty() && st.drawing.cadAnnotations.empty() && st.drawing.userEllipses.empty() &&
                          st.drawing.cadMultileaders.empty() && st.drawing.cadBlockRefs.empty() && st.drawing.cadSolids.empty() &&
-                         st.drawing.cadSplines.empty() && st.drawing.cadPoints.empty() && taggedAlignments.empty() &&
-                         civilAlignments.empty();
+                         st.drawing.cadSplines.empty() && st.drawing.cadPoints.empty() &&
+                         taggedAlignments.empty() && civilAlignments.empty();
   // DXF decode often leaves BLOCK_HEADER.first_entity unset or pointing at BLOCK/ENDBLK only.
   if (emptyGeom) {
     for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
@@ -1216,7 +1254,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
         continue;
       if (ty == DWG_TYPE_POLYLINE_PFACE || ty == DWG_TYPE_POLYLINE_MESH || ty == DWG_TYPE__3DFACE)
         continue;
-      importModelEntity(o);
+      if (!civilAlignments.count(o->handle.value)) importModelEntity(o);
     }
   }
   if (st.drawing.cadMeshes.empty()) {

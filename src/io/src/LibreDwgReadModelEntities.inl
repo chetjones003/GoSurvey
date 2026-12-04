@@ -172,11 +172,14 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const Dwg_Entity_TEXT* e = ent->tio.TEXT;
     double x = 0, y = 0;
     xf.apply(e->ins_pt.x, e->ins_pt.y, &x, &y);
-    const bool annotative = ImportEedMarksAnnotative(dwg, ent);
+    const bool annotative = ImportEedMarksAnnotative(dwg, ent) ||
+        (ent->xdicobjhandle != nullptr && ent->xdicobjhandle->absolute_ref != 0 &&
+         DwgImportDefaultContextUnitsPerPlottedInch(dwg, ent) > 0.0);
     bool fromCannoscale = false;
     const double sourceMup =
         annotative ? AnnotativeSourceUnitsPerPlottedInch(dwg, ent, scaleContext, depth, &fromCannoscale) : 0.0;
-    LocalText(st, x, y, e->elevation, e->height, e->rotation + xf.ang, FromT(dwg, e->text_value),
+    const double textHeight = e->height * xf.scaleAlong(-std::sin(e->rotation), std::cos(e->rotation));
+    LocalText(st, x, y, e->elevation, textHeight, e->rotation + xf.ang, FromT(dwg, e->text_value),
               CadAnnotation::Kind::Text, at, annotative, ent, dwg, &xf, {}, sourceMup);
     if (xf.isIdentity() && keepsTiltedText) {
       // A tilted TEXT (issue #1700): its insertion, elevation and angle are in the OCS of its extrusion.
@@ -202,7 +205,9 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const double rot = std::atan2(e->x_axis_dir.y, e->x_axis_dir.x);
     const bool annotative =
         ImportEedMarksAnnotative(dwg, ent) ||
-        (dwg->header.version >= R_2018 && e->is_not_annotative == 0);
+        (dwg->header.version >= R_2018 && e->is_not_annotative == 0) ||
+        (ent->xdicobjhandle != nullptr && ent->xdicobjhandle->absolute_ref != 0 &&
+         DwgImportDefaultContextUnitsPerPlottedInch(dwg, ent) > 0.0);
     // The frame scales with the block transform along the text's own axes (as the multileader label does).
     const auto axisScale = [](double s) { return std::isfinite(s) && s > 1e-12 ? s : 1.0; };
     // A tilted MTEXT's direction is foreshortened in plan, which is not a scale (issue #1700).
@@ -228,7 +233,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     std::string text = FromT(dwg, e->text);
     if (topLevelModelText || keepsTiltedText)
       text = AcadMtextToRichWire(text, e->text_height);
-    LocalText(st, x, y, e->ins_pt.z, e->text_height, rot + xf.ang, text,
+    LocalText(st, x, y, e->ins_pt.z, e->text_height * hs, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
     if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
       (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion,
@@ -489,7 +494,6 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
               [&](const SurveyPoint& value) { return value.id == *nodeNumber; });
           if (point != st.drawing.surveyPoints.end()) {
             point->layer = LayerName(dwg, ent);
-            NoteSkip(skipHist, "AECC_COGO_POINT(description/point-group/label-style fields not decoded)");
             return;
           }
         }
@@ -498,18 +502,20 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         if (center.has_value()) {
           double x = 0.0, y = 0.0;
           xf.apply(center->x, center->y, &x, &y);
-          const auto number = libredwgcivil::DecodeCogoPointNumber(
-              obj->unknown_bits, static_cast<std::size_t>(obj->num_unknown_bits));
-          if (number.has_value()) {
-            SurveyPoint point{};
-            point.id = *number;
-            point.easting = x - st.drawing.worldDocumentOriginX;
-            point.northing = y - st.drawing.worldDocumentOriginY;
-            point.elevation = center->z;
-            point.layer = LayerName(dwg, ent);
-            point.labelStyle = SurveyPointLabelStyle::None;
-            st.drawing.surveyPoints.push_back(std::move(point));
-            NoteSkip(skipHist, "AECC_COGO_POINT(description/point-group/label-style fields not decoded)");
+          if (nodeNumber.has_value()) {
+            const bool exists = std::any_of(st.drawing.surveyPoints.begin(), st.drawing.surveyPoints.end(),
+                [&](const SurveyPoint& value) { return value.id == *nodeNumber; });
+            if (!exists) {
+              SurveyPoint point{};
+              point.id = *nodeNumber;
+              point.easting = x - st.drawing.worldDocumentOriginX;
+              point.northing = y - st.drawing.worldDocumentOriginY;
+              point.elevation = libredwgcivil::NormalizeCivilElevation(center->z);
+              point.layer = LayerName(dwg, ent);
+              point.labelStyle = SurveyPointLabelStyle::None;
+              st.drawing.surveyPoints.push_back(std::move(point));
+              NoteSkip(skipHist, "AECC_COGO_POINT(description/point-group/label-style fields not decoded)");
+            }
           }
           return;
         }
