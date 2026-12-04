@@ -107,44 +107,25 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   dialog.setWindowModality(Qt::WindowModal);
   dialog.resize(920, 580);
   dialog.setMinimumSize(800, 520);
-  QString projectStyle = darkTheme ? QString::fromLatin1(R"(
-    QDialog#projectSettingsDialog { background:#1c2024; color:#edf2f7; }
-    QListWidget#projectSettingsNavigation { background:#202529; border:1px solid #3a4247; border-radius:6px; padding:5px; }
-    QListWidget#projectSettingsNavigation::item { min-height:30px; padding:3px 7px; border-radius:4px; }
-    QListWidget#projectSettingsNavigation::item:selected { background:#a95a08; color:#ffffff; }
-    QListWidget#projectSettingsNavigation::item:hover:!selected { background:#30373c; }
-    QFrame#projectSettingsImpact, QFrame#projectSettingsDefaults { background:#242a2f; border:1px solid #3a4247; border-radius:6px; }
-    QComboBox, QLineEdit, QAbstractSpinBox { background:#15191c; color:#edf2f7; border:1px solid #424b51; border-radius:4px; padding:4px 7px; selection-background-color:#343b40; selection-color:white; }
-    QComboBox:hover, QLineEdit:hover, QAbstractSpinBox:hover { border-color:#7c8a92; }
-    QComboBox:focus, QLineEdit:focus, QAbstractSpinBox:focus { border:1px solid #f29b44; }
-    QComboBox:disabled, QLineEdit:disabled, QAbstractSpinBox:disabled { background:#202529; color:#a5afb6; border-color:#353d42; }
-    QTableWidget#projectObjectLayers { background:#15191c; alternate-background-color:#202529; color:#edf2f7; gridline-color:#3a4247; border:1px solid #3a4247; }
-    QHeaderView::section { background:#292f34; color:#f2f6fa; border:0; border-right:1px solid #3a4247; border-bottom:1px solid #41494e; padding:6px; }
-    QCheckBox { spacing:7px; }
-    QPushButton { padding:3px 10px; }
-    QWidget:disabled { color:#a9afb3; }
-  )") : QtApplyAccent(R"(
-    QDialog#projectSettingsDialog { background:#f0f3f6; color:#202b36; }
-    QListWidget#projectSettingsNavigation { background:#e4eaf0; border:1px solid #bdc8d3; border-radius:6px; padding:5px; }
-    QListWidget#projectSettingsNavigation::item { min-height:30px; padding:3px 7px; border-radius:4px; }
-    QListWidget#projectSettingsNavigation::item:selected { background:@fill@; color:#ffffff; }
-    QListWidget#projectSettingsNavigation::item:hover:!selected { background:#d3dde7; }
-    QFrame#projectSettingsImpact, QFrame#projectSettingsDefaults { background:#ffffff; border:1px solid #c5d0da; border-radius:6px; }
-    QComboBox, QLineEdit, QAbstractSpinBox { background:#ffffff; color:#202b36; border:1px solid #aebbc8; border-radius:4px; padding:4px 7px; selection-background-color:@fill@; selection-color:white; }
-    QComboBox:hover, QLineEdit:hover, QAbstractSpinBox:hover { border-color:@edge@; }
-    QComboBox:focus, QLineEdit:focus, QAbstractSpinBox:focus { border:1px solid @strong@; }
-    QComboBox:disabled, QLineEdit:disabled, QAbstractSpinBox:disabled { background:#e7ebef; color:#697786; border-color:#c5cdd5; }
-    QTableWidget#projectObjectLayers { background:#ffffff; alternate-background-color:#f0f4f7; color:#202b36; gridline-color:#c5d0da; border:1px solid #bdc8d3; }
-    QHeaderView::section { background:#e1e8ee; color:#202b36; border:0; border-right:1px solid #c5d0da; border-bottom:1px solid #bdc8d3; padding:6px; }
-    QCheckBox { spacing:7px; }
-    QPushButton { padding:3px 10px; }
-  )", false);
-  projectStyle += QtInputSubcontrolStyle(darkTheme) + QtCheckBoxIndicatorStyle(darkTheme);
-  projectStyle += darkTheme
-      ? "QPushButton[projectPrimaryAction=\"true\"]{background:#a95a08;color:white;border:1px solid #f29b44;font-weight:600;padding:3px 10px;}"
-        "QPushButton[projectPrimaryAction=\"true\"]:hover{background:#b5600a;}"
-      : "QPushButton[projectPrimaryAction=\"true\"]{background:#a95a08;color:white;border:1px solid #9d5407;font-weight:600;padding:3px 10px;}"
-        "QPushButton[projectPrimaryAction=\"true\"]:hover{background:#8f4c06;}";
+  QString projectStyle = darkTheme ? QtApplyAccent(QString::fromLatin1(R"(
+    QDialog#projectSettingsDialog { background:#181c20; color:#edf3f7; }
+    QListWidget#projectSettingsNavigation { background:#15191d; border:1px solid #2e3740; border-radius:6px; padding:5px; }
+    QListWidget#projectSettingsNavigation::item { min-height:30px; padding:3px 9px; border-radius:5px; border:1px solid transparent; }
+    QListWidget#projectSettingsNavigation::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; font-weight:600; }
+    QListWidget#projectSettingsNavigation::item:hover:!selected { background:rgba(255,255,255,10); color:#f4f8fc; }
+    QFrame#projectSettingsImpact, QFrame#projectSettingsDefaults { background:#1d2227; border:1px solid #2e3740; border-radius:6px; }
+    QPushButton[projectPrimaryAction="true"] { background:@fill@; color:#ffffff; border:1px solid @strong@; font-weight:600; }
+    QPushButton[projectPrimaryAction="true"]:hover { background:@fillHover@; border-color:#f7b267; }
+  )"), true) : QtApplyAccent(QString::fromLatin1(R"(
+    QDialog#projectSettingsDialog { background:#f3f5f8; color:#1f2730; }
+    QListWidget#projectSettingsNavigation { background:#ffffff; border:1px solid #cfd8e2; border-radius:6px; padding:5px; }
+    QListWidget#projectSettingsNavigation::item { min-height:30px; padding:3px 9px; border-radius:5px; border:1px solid transparent; }
+    QListWidget#projectSettingsNavigation::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; font-weight:600; }
+    QListWidget#projectSettingsNavigation::item:hover:!selected { background:rgba(24,38,56,8); color:#182028; }
+    QFrame#projectSettingsImpact, QFrame#projectSettingsDefaults { background:#ffffff; border:1px solid #cfd8e2; border-radius:6px; }
+    QPushButton[projectPrimaryAction="true"] { background:@fill@; color:#ffffff; border:1px solid @strong@; font-weight:600; }
+    QPushButton[projectPrimaryAction="true"]:hover { background:@fillHover@; }
+  )"), false);
   dialog.setStyleSheet(projectStyle);
 
   auto* outer = new QVBoxLayout(&dialog);

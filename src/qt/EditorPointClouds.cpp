@@ -8,6 +8,7 @@
 #include "EditorWindow.hpp"
 #include "NonDismissableDialog.hpp"
 #include "ProjectFiles.hpp"
+#include "QtAccent.hpp"
 #include "io/src/CadPointCloudE57.hpp"
 #include "io/src/CadPointCloudLas.hpp"
 #include "io/src/CadPointCloudLaz.hpp"
@@ -96,19 +97,20 @@ constexpr ExportFormatRow kExportFormats[] = {
 
 QString CountText(qint64 count) { return QLocale().toString(count); }
 
-const char* kErrorStyle = "color:#ff8f8f;";
-const char* kNoteStyle = "color:#9fb0b8;";
-// One stylesheet per dialog (set on the dialog, not its children, so a restyle replaces it whole):
-// graphite surface with amber accents (the look chosen for #916), a raised card for the file facts, a visible bar.
-const char* kDialogStyle =
-    "QDialog { background:#303940; color:#f4f3ef; } QLabel { color:#f4f3ef; }"
-    "QLineEdit,QComboBox { background:#3c464f; color:#f4f3ef; border:1px solid #64717b; padding:4px; }"
-    "QPushButton { background:#3c464f; color:#f4f3ef; border:1px solid #64717b; padding:3px 10px; border-radius:4px; }"
-    "QPushButton:default { background:#e6a64b; color:#202b35; font-weight:700; border:0; }"
-    "QPushButton:default:disabled { background:#3c464f; color:#7d878d; border:1px solid #64717b; font-weight:400; }"
-    "QFrame#pointCloudCard { background:#3a444c; border:1px solid #64717b; border-left:3px solid #e6a64b; border-radius:6px; }"
-    "QProgressBar { min-height:14px; max-height:14px; background:#3c464f; border:1px solid #64717b; border-radius:7px; }"
-    "QProgressBar::chunk { background:#e6a64b; border-radius:6px; }";
+QString PointCloudErrorStyle(bool dark) {
+  return dark ? QStringLiteral("color:#ff8f8f;") : QStringLiteral("color:#b33128;");
+}
+QString PointCloudNoteStyle(bool dark) {
+  return dark ? QStringLiteral("color:#93a4b2;") : QStringLiteral("color:#5b6b7a;");
+}
+QString PointCloudDialogStyle(bool dark) {
+  return QtApplyAccent(dark
+      ? QStringLiteral("QFrame#pointCloudCard { background:#1d2227; border:1px solid #2e3740; border-left:3px solid @strong@; "
+                       "border-top-left-radius:2px; border-bottom-left-radius:2px; border-top-right-radius:6px; border-bottom-right-radius:6px; }")
+      : QStringLiteral("QFrame#pointCloudCard { background:#ffffff; border:1px solid #cfd8e2; border-left:3px solid @strong@; "
+                       "border-top-left-radius:2px; border-bottom-left-radius:2px; border-top-right-radius:6px; border-bottom-right-radius:6px; }"),
+      dark);
+}
 }  // namespace
 
 void EditorWindow::ShowPointCloudAttach() {
@@ -124,20 +126,23 @@ void EditorWindow::ShowPointCloudAttach() {
   }
 
   m_ModalOpen = true;
+  const bool dark = !qApp->property("cadLightTheme").toBool();
   QDialog dialog(this);
   dialog.setObjectName("pointCloudAttachDialog");
-  dialog.setStyleSheet(kDialogStyle);
+  dialog.setStyleSheet(PointCloudDialogStyle(dark));
   dialog.setWindowTitle("Attach Point Cloud");
   dialog.setWindowModality(Qt::ApplicationModal);
   dialog.setMinimumWidth(560);
   auto* root = new QVBoxLayout(&dialog);
-  root->setSpacing(6);
+  root->setContentsMargins(14, 12, 14, 12);
+  root->setSpacing(10);
   auto* intro = new QLabel("Attach a laser scan to this drawing as reference geometry. GoSurvey indexes large scans in the background so the drawing stays responsive.", &dialog);
   intro->setObjectName("pointCloudAttachIntro");
   intro->setWordWrap(true);
   root->addWidget(intro);
 
   auto* pathRow = new QHBoxLayout;
+  pathRow->setSpacing(6);
   auto* path = new QLineEdit(&dialog);
   path->setObjectName("pointCloudAttachPath");
   path->setPlaceholderText("E57, LAS, LAZ, PTS or PTX file");
@@ -150,7 +155,7 @@ void EditorWindow::ShowPointCloudAttach() {
   auto* card = new QFrame(&dialog);
   card->setObjectName("pointCloudCard");
   auto* cardLayout = new QVBoxLayout(card);
-  cardLayout->setContentsMargins(8, 6, 8, 6);
+  cardLayout->setContentsMargins(12, 9, 12, 9);
   auto* details = new QLabel("Choose a scan to see its format, size and point count.", card);
   details->setObjectName("pointCloudAttachDetails");
   details->setWordWrap(true);
@@ -165,6 +170,7 @@ void EditorWindow::ShowPointCloudAttach() {
   auto* buttons = new QDialogButtonBox(&dialog);
   auto* attach = buttons->addButton("Attach", QDialogButtonBox::AcceptRole);
   attach->setObjectName("pointCloudAttachConfirm");
+  attach->setProperty("primaryAction", true);
   attach->setDefault(true);
   attach->setEnabled(false);
   auto* cancel = buttons->addButton(QDialogButtonBox::Cancel);
@@ -178,11 +184,11 @@ void EditorWindow::ShowPointCloudAttach() {
       const QString points = check.points > 0 ? QString("about %1 points").arg(CountText(check.points)) : QString("point count not known until it is read");
       details->setText(QString("<b>%1</b> &nbsp;·&nbsp; %2 &nbsp;·&nbsp; %3").arg(check.format.toHtmlEscaped(), FormatSize(check.bytes), points));
       status->setText("Ready to attach. You can cancel while it imports.");
-      status->setStyleSheet(kNoteStyle);
+      status->setStyleSheet(PointCloudNoteStyle(dark));
     } else {
       details->setText("Choose a scan to see its format, size and point count.");
       status->setText(check.error);
-      status->setStyleSheet(check.error.isEmpty() ? QString() : QString(kErrorStyle));
+      status->setStyleSheet(check.error.isEmpty() ? QString() : PointCloudErrorStyle(dark));
     }
   };
   connect(path, &QLineEdit::textChanged, &dialog, validate);
@@ -203,12 +209,12 @@ void EditorWindow::ShowPointCloudAttach() {
     if (RequestProjectAttach(m_State, Prompt::Kind::PointCloud, utf8, m_Log)) { dialog.accept(); return; }
     if (m_Log.size() > logged) {
       status->setText(QString::fromUtf8(m_Log.back().c_str()));
-      status->setStyleSheet(kErrorStyle);
+      status->setStyleSheet(PointCloudErrorStyle(dark));
       return;
     }
     if (!StartPointCloudImportAsync(m_State, utf8, m_Log)) {
       status->setText(QString::fromUtf8(m_Log.back().c_str()));
-      status->setStyleSheet(kErrorStyle);
+      status->setStyleSheet(PointCloudErrorStyle(dark));
       return;
     }
     dialog.accept();
@@ -226,18 +232,20 @@ void EditorWindow::ShowPointCloudExport(int formatIndex) {
   }
 
   m_ModalOpen = true;
+  const bool dark = !qApp->property("cadLightTheme").toBool();
   QDialog dialog(this);
   dialog.setObjectName("pointCloudExportDialog");
-  dialog.setStyleSheet(kDialogStyle);
+  dialog.setStyleSheet(PointCloudDialogStyle(dark));
   dialog.setWindowTitle("Export Point Cloud");
   dialog.setWindowModality(Qt::ApplicationModal);
   dialog.setMinimumWidth(560);
   auto* root = new QVBoxLayout(&dialog);
-  root->setSpacing(6);
+  root->setContentsMargins(14, 12, 14, 12);
+  root->setSpacing(10);
   auto* card = new QFrame(&dialog);
   card->setObjectName("pointCloudCard");
   auto* cardLayout = new QVBoxLayout(card);
-  cardLayout->setContentsMargins(8, 6, 8, 6);
+  cardLayout->setContentsMargins(12, 9, 12, 9);
   auto* summary = new QLabel(card);
   summary->setObjectName("pointCloudExportSummary");
   summary->setWordWrap(true);
@@ -255,10 +263,11 @@ void EditorWindow::ShowPointCloudExport(int formatIndex) {
   auto* description = new QLabel(&dialog);
   description->setObjectName("pointCloudExportDescription");
   description->setWordWrap(true);
-  description->setStyleSheet(kNoteStyle);
+  description->setStyleSheet(PointCloudNoteStyle(dark));
   root->addWidget(description);
 
   auto* pathRow = new QHBoxLayout;
+  pathRow->setSpacing(6);
   auto* path = new QLineEdit(&dialog);
   path->setObjectName("pointCloudExportPath");
   auto* browse = new QPushButton("Browse...", &dialog);
@@ -268,7 +277,7 @@ void EditorWindow::ShowPointCloudExport(int formatIndex) {
   root->addLayout(pathRow);
   auto* note = new QLabel("E57 scans can be attached but not exported.", &dialog);
   note->setObjectName("pointCloudExportNote");
-  note->setStyleSheet(kNoteStyle);
+  note->setStyleSheet(PointCloudNoteStyle(dark));
   root->addWidget(note);
   auto* status = new QLabel(&dialog);
   status->setObjectName("pointCloudExportStatus");
@@ -278,6 +287,7 @@ void EditorWindow::ShowPointCloudExport(int formatIndex) {
   auto* buttons = new QDialogButtonBox(&dialog);
   auto* exportButton = buttons->addButton("Export", QDialogButtonBox::AcceptRole);
   exportButton->setObjectName("pointCloudExportConfirm");
+  exportButton->setProperty("primaryAction", true);
   exportButton->setDefault(true);
   auto* cancel = buttons->addButton(QDialogButtonBox::Cancel);
   cancel->setObjectName("pointCloudExportCancel");
@@ -319,11 +329,11 @@ void EditorWindow::ShowPointCloudExport(int formatIndex) {
   connect(exportButton, &QPushButton::clicked, &dialog, [&] {
     const auto& row = currentFormat();
     QString target = path->text().trimmed();
-    if (target.isEmpty()) { status->setText("Choose where to save the file."); status->setStyleSheet(kErrorStyle); return; }
+    if (target.isEmpty()) { status->setText("Choose where to save the file."); status->setStyleSheet(PointCloudErrorStyle(dark)); return; }
     if (QFileInfo(target).suffix().compare(row.extension, Qt::CaseInsensitive) != 0) target += QString(".") + row.extension;
     const QFileInfo info(target);
-    if (!info.absoluteDir().exists()) { status->setText("That folder does not exist."); status->setStyleSheet(kErrorStyle); return; }
-    if (info.isDir()) { status->setText("That path is a folder. Enter a file name."); status->setStyleSheet(kErrorStyle); return; }
+    if (!info.absoluteDir().exists()) { status->setText("That folder does not exist."); status->setStyleSheet(PointCloudErrorStyle(dark)); return; }
+    if (info.isDir()) { status->setText("That path is a folder. Enter a file name."); status->setStyleSheet(PointCloudErrorStyle(dark)); return; }
     if (info.exists() && QMessageBox::question(&dialog, "Export Point Cloud",
             QString("%1 already exists. Replace it?").arg(info.fileName()), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
       return;
@@ -331,7 +341,7 @@ void EditorWindow::ShowPointCloudExport(int formatIndex) {
     const bool wrote = ExportPointCloudsToFile(m_State, row.format, info.absoluteFilePath().toUtf8().toStdString(), m_Log);
     QApplication::restoreOverrideCursor();
     const QString message = QString::fromUtf8(m_Log.back().c_str());
-    if (!wrote) { status->setText(message); status->setStyleSheet(kErrorStyle); return; }
+    if (!wrote) { status->setText(message); status->setStyleSheet(PointCloudErrorStyle(dark)); return; }
     result = message;
     dialog.accept();
   });
@@ -357,14 +367,16 @@ void EditorWindow::ServicePointCloudImport() {
     if (progressDialog) progressDialog->deleteLater();
   } else {
     if (!progressDialog) {
+      const bool dark = !qApp->property("cadLightTheme").toBool();
       progressDialog = new NonDismissableDialog(this);
       progressDialog->setObjectName("pointCloudImportProgress");
-      progressDialog->setStyleSheet(kDialogStyle);
+      progressDialog->setStyleSheet(PointCloudDialogStyle(dark));
       progressDialog->setWindowTitle("Importing Point Cloud");
       progressDialog->setWindowModality(Qt::WindowModal);
       progressDialog->setMinimumWidth(460);
       auto* layout = new QVBoxLayout(progressDialog);
-      layout->setSpacing(6);
+      layout->setContentsMargins(14, 12, 14, 12);
+      layout->setSpacing(8);
       auto* file = new QLabel(progressDialog);
       file->setObjectName("pointCloudImportFile");
       file->setText(QFileInfo(QString::fromUtf8(job->sourcePath.c_str())).fileName());
@@ -378,7 +390,7 @@ void EditorWindow::ServicePointCloudImport() {
       layout->addWidget(bar);
       auto* eta = new QLabel(progressDialog);
       eta->setObjectName("pointCloudImportEta");
-      eta->setStyleSheet(kNoteStyle);
+      eta->setStyleSheet(PointCloudNoteStyle(dark));
       layout->addWidget(eta);
       auto* cancel = new QPushButton("Cancel", progressDialog);
       cancel->setObjectName("pointCloudImportCancel");
