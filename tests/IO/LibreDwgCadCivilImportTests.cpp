@@ -431,9 +431,10 @@ TEST_CASE("Civil 3D feature lines import editable geometry without their proxy b
 
   CAPTURE(log);
   REQUIRE(state.drawing.featureLineInfo.size() == 3);
-  CHECK(state.drawing.userPolylineClosed.size() == 12);  // The site line and its parcel use proxies.
+  CHECK(state.drawing.userPolylineClosed.size() == 6);  // The parcel supplies the remaining proxies.
   CHECK(std::any_of(log.begin(), log.end(), [](const std::string& line) {
-    return line.find("showing proxy display geometry)\" × 1") != std::string::npos;
+    return line.find("AECC_FEATURE_LINE(geometry unavailable; cached preview omitted)\" × 1") !=
+           std::string::npos;
   }));
   CHECK(std::any_of(log.begin(), log.end(), [](const std::string& line) {
     return line.find("relative offsets and surface retained; automatic surface updates unavailable") !=
