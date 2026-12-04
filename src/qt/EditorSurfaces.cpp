@@ -39,6 +39,14 @@ using surfaceui::Q;
 using surfaceui::S;
 
 namespace {
+bool ToolspaceItemBelongsToProject(const QTreeWidgetItem* item, std::uint32_t projectUid) {
+  if (projectUid == 0) return false;
+  for (; item; item = item->parent()) {
+    if (item->data(0, Qt::UserRole + 1).toString() == QStringLiteral("project"))
+      return item->data(0, Qt::UserRole + 4).toUInt() == projectUid;
+  }
+  return false;
+}
 
 QPushButton* PrimaryButton(const QString& text, QWidget* parent, const char* name) {
   auto* button = new QPushButton(text, parent);
@@ -582,7 +590,9 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
   const int drawingIdx = m_State.activeDrawingIdx;
   const std::uint32_t activeProject = drawingIdx > 0 && drawingIdx < static_cast<int>(m_State.drawingTabs.size())
       ? m_State.drawingTabs[static_cast<size_t>(drawingIdx)].projectUid : 0;
-  const bool activeWritable = activeProject != 0 && !ActiveDrawingReadOnly();
+  const bool drawingWritable = !ActiveDrawingReadOnly();
+  const bool activeWritable = activeProject != 0 && drawingWritable;
+  const bool owningProjectWritable = drawingWritable && ToolspaceItemBelongsToProject(item, activeProject);
   const auto unavailable = [&](const QString& text, const char* name) {
     QAction* entry = menu.addAction(text);
     entry->setObjectName(name);
@@ -665,7 +675,12 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     add("Feature Line List", "toolspaceFeatureLineList", true, [this] { Submit("FEATURELINELIST"); });
     add("Create Feature Line...", "toolspaceCreateFeatureLine", true, [this] { Submit("FEATURELINE"); });
   } else if (kind == "featureLine") {
-    add("Edit Elevations...", "toolspaceFeatureLineElevations", true, [this] { m_State.showFeatureLineElevWindow = true; Refresh(); });
+    const int index = item->data(0, Qt::UserRole + 2).toInt();
+    add("Edit Elevations...", "toolspaceFeatureLineElevations", true, [this, index] {
+      m_State.featureLineElevIndex = index;
+      m_State.showFeatureLineElevWindow = true;
+      Refresh();
+    });
     add("Feature Line List", "toolspaceFeatureLineListOne", true, [this] { Submit("FEATURELINELIST"); });
     unavailable("Zoom To", "toolspaceFeatureLineZoom");
   } else if (kind == "projectsFolder") {
@@ -683,10 +698,10 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     menu.addSeparator();
     add("Refresh Project Files", "toolspaceRefreshProject", isActive && !ActiveDrawingReadOnly(), [this] { Submit("REFRESH"); });
   } else if (kind == "projectFolder") {
-    add("Add PDF...", "toolspaceAddPdfToFolder", activeWritable, [this] { Submit("ADDPDFTOPROJECT"); });
-    add("Refresh Project Files", "toolspaceRefreshFolder", activeWritable, [this] { Submit("REFRESH"); });
+    add("Add PDF...", "toolspaceAddPdfToFolder", owningProjectWritable, [this] { Submit("ADDPDFTOPROJECT"); });
+    add("Refresh Project Files", "toolspaceRefreshFolder", owningProjectWritable, [this] { Submit("REFRESH"); });
   } else if (kind == "linkedFolder") {
-    add("Copy Links Into Project", "toolspaceCopyLinks", activeWritable, [this] { Submit("PROJECTHEALTH"); });
+    add("Copy Links Into Project", "toolspaceCopyLinks", owningProjectWritable, [this] { Submit("PROJECTHEALTH"); });
   } else if (kind == "trackedItem") {
     const QString path = item->data(0, Qt::UserRole + 5).toString();
     const bool linked = item->data(0, Qt::UserRole + 6).toBool();
@@ -697,7 +712,7 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
       add("Open", "toolspaceOpenTrackedDrawing", QFileInfo::exists(path), [this, path] { OpenDrawing(path); });
     else
       add("Open", "toolspaceOpenTrackedItem", isPdf && QFileInfo::exists(path), [this, path] { ShowPdfFile(path); });
-    if (linked) add("Copy Into Project", "toolspaceCopyLinkIntoProject", activeWritable, [this] { Submit("PROJECTHEALTH"); });
+    if (linked) add("Copy Into Project", "toolspaceCopyLinkIntoProject", owningProjectWritable, [this] { Submit("PROJECTHEALTH"); });
   } else if (kind == "drawingsFolder") {
     add("Refresh Project Files", "toolspaceRefreshDrawings", activeWritable, [this] { Submit("REFRESH"); });
   } else if (kind == "projectDrawing") {
@@ -707,17 +722,17 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
       if (SwitchDrawing(index)) Submit("DRAWINGSETTINGS");
     });
   } else if (kind == "pointLabelStylesFolder") {
-    add("New...", "toolspacePointLabelStyleNew", activeWritable, [this] { CreatePointLabelStyle(); });
+    add("New...", "toolspacePointLabelStyleNew", drawingWritable, [this] { CreatePointLabelStyle(); });
   } else if (kind == "pointLabelStyle") {
     const QString styleName = item->data(0, Qt::UserRole + 3).toString();
     add("Edit...", "toolspacePointLabelStyleEdit", !styleName.isEmpty(),
         [this, styleName] { EditPointLabelStyle(styleName); });
-    add("Copy...", "toolspacePointLabelStyleCopy", activeWritable && !styleName.isEmpty(),
+    add("Copy...", "toolspacePointLabelStyleCopy", drawingWritable && !styleName.isEmpty(),
         [this, styleName] { CopyPointLabelStyle(styleName); });
-    add("New...", "toolspacePointLabelStyleNew", activeWritable, [this] { CreatePointLabelStyle(); });
+    add("New...", "toolspacePointLabelStyleNew", drawingWritable, [this] { CreatePointLabelStyle(); });
     menu.addSeparator();
     add("Delete...", "toolspacePointLabelStyleDelete",
-        activeWritable && !styleName.isEmpty() && m_State.drawing.surveyPointLabelStyles.size() > 1,
+        drawingWritable && !styleName.isEmpty() && m_State.drawing.surveyPointLabelStyles.size() > 1,
         [this, styleName] { DeletePointLabelStyle(styleName); });
   } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "pointStyle" || kind == "tableStylesFolder" ||
              kind == "tableStyle") {
@@ -748,7 +763,7 @@ toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget
   const int drawingIdx = m_State.activeDrawingIdx;
   const std::uint32_t activeProject = drawingIdx > 0 && drawingIdx < static_cast<int>(m_State.drawingTabs.size())
       ? m_State.drawingTabs[static_cast<size_t>(drawingIdx)].projectUid : 0;
-  const bool activeWritable = activeProject != 0 && !ActiveDrawingReadOnly();
+  const bool drawingWritable = !ActiveDrawingReadOnly();
 
   if (!item) {
     if (tree == m_ToolspaceProject && m_State.openProjects.empty()) {
@@ -841,8 +856,13 @@ toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget
                            [this] { Submit("FEATURELINELIST"); }});
   } else if (kind == "featureLine") {
     out.subtitle = "Feature Line";
+    const int index = item->data(0, Qt::UserRole + 2).toInt();
     out.actions.push_back({"Elevations…", "Open Elevation Editor", true, true,
-                           [this] { m_State.showFeatureLineElevWindow = true; Refresh(); }});
+                           [this, index] {
+      m_State.featureLineElevIndex = index;
+      m_State.showFeatureLineElevWindow = true;
+      Refresh();
+    }});
     out.actions.push_back({"List", "Open Feature Line List", false, true,
                            [this] { Submit("FEATURELINELIST"); }});
   } else if (kind == "project") {
@@ -877,7 +897,8 @@ toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget
                              [this, path] { ShowPdfFile(path); }});
     }
     if (linked) {
-      out.actions.push_back({"Copy In…", "Copy linked file into project", false, activeWritable,
+      const bool owningProjectWritable = drawingWritable && ToolspaceItemBelongsToProject(item, activeProject);
+      out.actions.push_back({"Copy In…", "Copy linked file into project", false, owningProjectWritable,
                              [this] { Submit("PROJECTHEALTH"); }});
     }
   } else if (kind == "textStylesFolder" || kind == "textStyle") {
@@ -900,11 +921,11 @@ toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget
     out.subtitle = "Point Label Style";
     out.actions.push_back({"Edit…", "Open Label Style Composer", true, !styleName.isEmpty(),
                            [this, styleName] { EditPointLabelStyle(styleName); }});
-    out.actions.push_back({"Copy…", "Duplicate this label style", false, activeWritable && !styleName.isEmpty(),
+    out.actions.push_back({"Copy…", "Duplicate this label style", false, drawingWritable && !styleName.isEmpty(),
                            [this, styleName] { CopyPointLabelStyle(styleName); }});
   } else if (kind == "pointLabelStylesFolder") {
     out.subtitle = "Style Table";
-    out.actions.push_back({"New Label Style…", "Create a new point label style", true, activeWritable,
+    out.actions.push_back({"New Label Style…", "Create a new point label style", true, drawingWritable,
                            [this] { CreatePointLabelStyle(); }});
   } else if (kind == "stylesFolder" || kind == "style" || kind == "surfaceSettingsFolder") {
     out.subtitle = kind == "style" ? "Surface Style" : "Style Table";
