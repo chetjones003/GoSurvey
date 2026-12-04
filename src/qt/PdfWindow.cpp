@@ -321,155 +321,62 @@ public:
   void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
+    const bool dark = !qApp->property("cadLightTheme").toBool();
     const bool selected = option.state & QStyle::State_Selected;
-    const QRectF cell = QRectF(option.rect).adjusted(1, 1, -1, -1);
+    const bool hovered = (option.state & QStyle::State_MouseOver) && !selected;
+    const QRectF cell = QRectF(option.rect).adjusted(2, 2, -2, -2);
     if (selected) {
-      painter->setPen(QPen(option.palette.highlight().color(), 2));
-      painter->setBrush(Qt::NoBrush);
-      painter->drawRoundedRect(cell, 4, 4);
+      painter->setPen(QPen(QColor(QtAccentFor(dark).strong), 1.6));
+      painter->setBrush(dark ? QColor(224, 152, 62, 30) : QColor(180, 102, 14, 22));
+      painter->drawRoundedRect(cell, 6, 6);
+    } else if (hovered) {
+      painter->setPen(QPen(dark ? QColor("#354049") : QColor("#c8d2dc"), 1.0));
+      painter->setBrush(dark ? QColor(255, 255, 255, 10) : QColor(24, 38, 56, 8));
+      painter->drawRoundedRect(cell, 6, 6);
     }
     const QPixmap picture = index.data(Qt::DecorationRole).value<QPixmap>();
     const QSize sheet = index.data(Qt::SizeHintRole).toSize() - PdfThumbnails::kCellExtra;
     const QRectF art(cell.left() + (cell.width() - sheet.width()) / 2, cell.top() + 3, sheet.width(), sheet.height());
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
     painter->drawPixmap(art, picture, QRectF(picture.rect()));
-    painter->setPen(QPen(QColor(120, 120, 120), 1));
+    painter->setPen(QPen(dark ? QColor("#414d57") : QColor("#b8c2cd"), 1));
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(art);
-    painter->setPen(option.palette.text().color());
+    painter->setPen(selected ? QColor(dark ? "#fff5e8" : "#1a2229") : option.palette.text().color());
     painter->drawText(QRectF(cell.left(), art.bottom() + 1, cell.width(), 15), Qt::AlignCenter,
                       index.data(Qt::DisplayRole).toString());
     painter->restore();
   }
 };
 
-// PDF viewer chrome follows the app-wide graphite appearance; the current thumbnail keeps an amber frame.
-constexpr const char* kPdfWindowStyle = // scoped to the window's own chrome so the dialogs it opens keep the application theme
-    "QMainWindow{background:#1c2024;} QToolBar{background:#242a2f;border:0;spacing:3px;padding:1px;}"
-    "QToolBar QToolButton{color:#e8eef9;padding:4px 8px;border-radius:4px;} QToolBar QToolButton:hover{background:#343c41;} QToolBar QToolButton:checked{background:@tint@;}"
-    "QDockWidget{color:#e8eef9;} QDockWidget::title{background:#292f34;padding:2px 6px;}"
-    "#pdfThumbnailList{background:#202529;color:#cfd8da;border:0;selection-background-color:@tint@;selection-color:white;}"
-    "#pdfFindEdit{background:#15191c;color:#fff;border:1px solid #424b51;border-radius:4px;padding:3px 6px;}"
-    "QToolBar QLabel,QToolBar QCheckBox{color:#e8eef9;} QMainWindow > QScrollArea{background:#171b1e;}"
-    "#pdfCommandBar{background:#191d20;border-top:1px solid #30373c;border-bottom:1px solid #333b40;}"
-    "#pdfRibbon::pane{border:1px solid #363e43;background:#202529;}"
-    "#pdfRibbon QTabBar::tab{background:#1b2023;color:#dce2e5;border:1px solid #353d42;border-bottom:2px solid transparent;padding:1px 10px;margin-right:1px;}"
-    "#pdfRibbon QTabBar::tab:selected{background:#2a3035;color:#f4f7f8;border-bottom:2px solid @strong@;}"
-    "#pdfRibbon QTabBar::tab:hover:!selected{background:#30373c;}"
-    "#pdfRibbon QToolButton{font-size:11px;padding:0 3px;border-radius:3px;color:#e8eef9;border:1px solid transparent;}"
-    "#pdfRibbon QToolButton:hover{background:#343c41;border-color:@edge@;}"
-    "#pdfRibbon QToolButton:pressed,#pdfRibbon QToolButton:checked{background:@tint@;border-color:@strong@;}"
-    "#pdfRibbon QToolButton:disabled{color:#78858a;}"
-    "#pdfRibbon QWidget[ribbonPanel=\"true\"]{border-right:1px solid #3a4247;}"
-    "#pdfRibbon QLabel,#pdfRibbon QCheckBox{color:#e8eef9;}"
-    "#pdfRibbon QSpinBox,#pdfRibbon QDoubleSpinBox,#pdfRibbon QComboBox{background:#15191c;border:1px solid #424b51;border-radius:3px;padding:0 4px;min-height:16px;font-size:11px;color:#fff;}"
-    "#pdfRibbon QPushButton{background:#2a3035;border:1px solid #41494e;border-radius:4px;padding:3px 10px;color:#e8eef9;}"
-    "#pdfRibbon QPushButton:hover{background:#343c41;} #pdfRibbon QPushButton:disabled{color:#89979a;}"
-    "#pdfSideStrip{background:#1b2023;border-bottom:1px solid #30373c;}"
-    "#pdfSideStrip QToolButton{font-size:11px;color:#cfd8da;border:1px solid transparent;border-radius:0;padding:0 5px;}"
-    "#pdfSideStrip QToolButton:hover{background:#30373c;border-color:@edge@;}"
-    "#pdfSideStrip QToolButton:checked{background:#2a3035;color:#fff;border-bottom:2px solid @strong@;}"
-    "#pdfToolChest,#pdfProperties{background:#202529;}"
-    "#pdfToolChest QToolButton{color:#e8eef9;font-size:11px;border:1px solid transparent;border-radius:3px;padding:0 2px;}"
-    "#pdfToolChest QToolButton:hover{background:#343c41;border-color:@edge@;} #pdfToolChest QToolButton:checked{background:@tint@;border-color:@strong@;}"
-    "#pdfToolChest QLabel,#pdfProperties QLabel{color:#e8eef9;}"
-    "#pdfPanelHeading{color:#b5c0c5;font-size:11px;font-weight:600;border-bottom:1px solid #3a4247;padding:1px 0;}"
-    "QStatusBar QToolButton{color:#e8eef9;padding:0;border-radius:3px;border:1px solid transparent;} QStatusBar QToolButton:hover{background:#343c41;border-color:@edge@;}"
-    "QStatusBar{min-height:20px;padding:0 2px;} QStatusBar QLabel{color:#e8eef9;font-size:11px;}"
-    "QStatusBar QSpinBox{background:#15191c;border:1px solid #424b51;border-radius:4px;padding:0 2px;min-height:14px;font-size:11px;color:#fff;}"
-    "#pdfScaleLabel{background:#30373c;border:1px solid #41494e;border-radius:8px;padding:0 10px;color:#d8e3e4;font-weight:600;}"
-    "#pdfSnapStatus{color:#f5b73a;}";
-
-QString PdfWindowStyle(bool dark) {
-  QString style = QString::fromLatin1(kPdfWindowStyle);
-  const QString icons = QCoreApplication::applicationDirPath() + "/resources/icons/";
-  style += QString(
-      "QSpinBox::up-button,QDoubleSpinBox::up-button{ subcontrol-origin:border; subcontrol-position:top right; width:18px; height:10px; border-left:1px solid %1; border-bottom:1px solid %1; background:transparent; }"
-      "QSpinBox::down-button,QDoubleSpinBox::down-button{ subcontrol-origin:border; subcontrol-position:bottom right; width:18px; height:10px; border-left:1px solid %1; background:transparent; }"
-      "QSpinBox::up-arrow,QDoubleSpinBox::up-arrow{ width:9px; height:9px; image:url(%2spin_up_%3.svg); }"
-      "QSpinBox::down-arrow,QDoubleSpinBox::down-arrow{ width:9px; height:9px; image:url(%2spin_down_%3.svg); }").arg(dark ? "#424b51" : "#aebbc8", icons, dark ? "dark" : "light");
-  if (!dark) {
-    const std::pair<const char*, const char*> colors[] = {
-        {"#1c2024", "#f0f3f6"}, {"#242a2f", "#e4e8ec"}, {"#e8eef9", "#202b36"},
-        {"#343c41", "#d3dde7"}, {"#292f34", "#e1e8ee"}, {"#202529", "#ffffff"},
-        {"#cfd8da", "#303f4e"}, {"#15191c", "#ffffff"}, {"#171b1e", "#f0f3f6"},
-        {"#191d20", "#e0e3e7"}, {"#30373c", "#c5d0da"}, {"#363e43", "#bdc8d3"},
-        {"#1b2023", "#e4eaf0"}, {"#dce2e5", "#202b36"}, {"#2a3035", "#eef1f4"},
-        {"#f4f7f8", "#202b36"}, {"#78858a", "#656d75"}, {"#3a4247", "#bdc8d3"},
-        {"#b5c0c5", "#536273"}, {"#424b51", "#aebbc8"}, {"#41494e", "#c5d0da"},
-        {"#89979a", "#687786"}, {"#d8e3e4", "#273746"}, {"#fff;", "#202b36;"},
-    };
-    for (const auto& [from, to] : colors) style.replace(QString::fromLatin1(from), QString::fromLatin1(to));
-  }
-  return QtApplyAccent(style, dark);
-}
-
-// PDF workflow dialogs follow the Qt Dark graphite appearance.
-constexpr const char* kPdfWorkflowDialogStyle =
-    "QDialog{background:#1c2024;color:#e8eef9;} QDialog#pdfCoordinateReview{background:@reviewSurface@;border:1px solid @dialogLine@;border-radius:8px;}"
-    "QLabel{color:#e8eef9;} QLabel:disabled{color:#89979a;}"
-    "QCheckBox{color:#e8eef9;} QCheckBox::indicator{width:15px;height:15px;border:2px solid #576469;border-radius:3px;background:#15191c;}"
-    "QCheckBox::indicator:checked{background:@fill@;border-color:@fill@;image:url(@checkmark@);}"
-    "QPushButton{background:#2a3035;border:1px solid #41494e;border-radius:5px;padding:3px 10px;color:#e8eef9;}"
-    "QPushButton:hover{background:#343c41;} QPushButton:disabled{color:#89979a;background:#242a2f;}"
-    "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:#15191c;border:1px solid #424b51;border-radius:4px;padding:1px 5px;color:#fff;selection-background-color:@fill@;selection-color:white;}"
-    "QLineEdit:focus,QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus{border:1px solid @strong@;}"
-    "QComboBox QAbstractItemView{background:#15191c;color:#fff;selection-background-color:@fill@;}"
-    "QTableWidget{background:#202529;alternate-background-color:#242a2f;border:1px solid #41494e;color:#cfd8da;selection-background-color:@tint@;selection-color:white;}"
-    "QHeaderView::section{background:#292f34;color:#e8eef9;padding:3px 8px;border:0;border-right:1px solid #41494e;font-weight:600;}"
-    "QProgressBar{background:#15191c;border:1px solid #424b51;border-radius:4px;color:#e8eef9;text-align:center;}"
-    "QProgressBar#pdfAuditProgress{min-height:8px;max-height:8px;}"
-    "QLabel#pdfAuditSummary[pdfAuditRunning=\"true\"]{background:@tint@;border:1px solid @strong@;border-left:4px solid @strong@;border-radius:4px;}"
-    "QProgressBar::chunk{background:@fill@;border-radius:3px;}";
-
-QString PdfWorkflowDialogStyle(bool dark) {
-  QString style = QString::fromLatin1(kPdfWorkflowDialogStyle);
-  style.replace("@dialogLine@", dark ? "#59636a" : "#c3ccd5");
-  style.replace("@reviewSurface@", dark ? "#202529" : "#e4eaf0");
-  style += "QPushButton[pdfPrimaryAction=\"true\"]{background:@fill@;border-color:@strong@;color:white;font-weight:600;}"
-           "QPushButton[pdfPrimaryAction=\"true\"]:hover{background:@fillHover@;}"
-           "QPushButton[pdfPrimaryAction=\"true\"]:disabled{background:#242a2f;border-color:#41494e;color:#89979a;}";
-  style.replace("@checkmark@", QCoreApplication::applicationDirPath() + "/resources/icons/checkmark_white.svg");
-  const QString icons = QCoreApplication::applicationDirPath() + "/resources/icons/";
-  style += QString(
-      "QSpinBox::up-button,QDoubleSpinBox::up-button{ subcontrol-origin:border; subcontrol-position:top right; width:18px; height:10px; border-left:1px solid %1; border-bottom:1px solid %1; background:transparent; }"
-      "QSpinBox::down-button,QDoubleSpinBox::down-button{ subcontrol-origin:border; subcontrol-position:bottom right; width:18px; height:10px; border-left:1px solid %1; background:transparent; }"
-      "QSpinBox::up-arrow,QDoubleSpinBox::up-arrow{ width:9px; height:9px; image:url(%2spin_up_%3.svg); }"
-      "QSpinBox::down-arrow,QDoubleSpinBox::down-arrow{ width:9px; height:9px; image:url(%2spin_down_%3.svg); }").arg(dark ? "#424b51" : "#aebbc8", icons, dark ? "dark" : "light");
-  if (!dark) {
-    const std::pair<const char*, const char*> colors[] = {
-        {"#1c2024", "#f0f3f6"}, {"#e8eef9", "#202b36"}, {"#89979a", "#687786"},
-        {"#576469", "#aebbc8"}, {"#15191c", "#ffffff"}, {"#2a3035", "#ffffff"},
-        {"#41494e", "#c5d0da"}, {"#343c41", "#d3dde7"}, {"#242a2f", "#e7ebef"},
-        {"#424b51", "#aebbc8"}, {"#fff;", "#202b36;"}, {"#202529", "#ffffff"},
-        {"#cfd8da", "#303f4e"}, {"#292f34", "#e1e8ee"}, {"#4a3213", "#f5d5ae"},
-    };
-    for (const auto& [from, to] : colors) style.replace(QString::fromLatin1(from), QString::fromLatin1(to));
-  }
-  return QtApplyAccent(style, dark);
-}
+QString PdfWindowStyle(bool dark) { return pdfribbon::WindowStyleSheet(dark); }
+QString PdfWorkflowDialogStyle(bool dark) { return pdfribbon::WorkflowDialogStyleSheet(dark); }
 
 void PdfWindow::ApplyAppearance() {
   const bool darkAppearance = !qApp->property("cadLightTheme").toBool();
   QString appearance = PdfWindowStyle(darkAppearance);
-  // The revision-cloud split button uses a thin divider and a drawn chevron instead of the platform arrow.
-  const QString chevron = QtAsset("icons/chevron_down.png").replace(QChar(92), QChar('/'));
-  const QString cloudDivider = darkAppearance ? "#41494e" : "#bdc8d3";
-  const QString cloudHover = darkAppearance ? "#343c41" : "#d3dde7";
+  // The revision-cloud split button uses a thin divider and a crisp vector chevron.
+  const QString chevron = QtAsset(darkAppearance ? "icons/spin_down_dark.svg" : "icons/spin_down_light.svg")
+      .replace(QChar(92), QChar('/'));
+  const QString cloudDivider = darkAppearance ? "#354049" : "#cbd4de";
+  const QString cloudHover = darkAppearance ? "#2a333c" : "#e9eff5";
   appearance += QString(
       "#pdfCloudButton{padding-right:0;}"
-      "#pdfCloudButton::menu-button{border:none;border-left:1px solid %1;width:18px;border-top-right-radius:4px;border-bottom-right-radius:4px;}"
+      "#pdfCloudButton::menu-button{border:none;border-left:1px solid %1;width:18px;border-top-right-radius:5px;border-bottom-right-radius:5px;}"
       "#pdfCloudButton::menu-button:hover{background:%2;}"
-      "#pdfCloudButton::menu-arrow{image:url(%3);width:14px;height:14px;}").arg(cloudDivider, cloudHover, chevron);
+      "#pdfCloudButton::menu-arrow{image:url(%3);width:9px;height:9px;}").arg(cloudDivider, cloudHover, chevron);
   if (styleSheet() != appearance) setStyleSheet(appearance);
+  if (m_CommandTabs && m_CommandTabs->tabBar()) m_CommandTabs->tabBar()->update();
+  if (m_ThumbView && m_ThumbView->viewport()) m_ThumbView->viewport()->update();
   if (m_AuditDialog) m_AuditDialog->setStyleSheet(PdfWorkflowDialogStyle(darkAppearance));
   if (m_ComparePanel) {
     QString compareStyle = PdfWorkflowDialogStyle(darkAppearance);
-    compareStyle.replace("QDialog{", "#pdfComparePanel{");
+    compareStyle.replace("QDialog {", "#pdfComparePanel {");
     m_ComparePanel->setStyleSheet(compareStyle);
   }
   if (m_ExtractReview) m_ExtractReview->setStyleSheet(PdfWorkflowDialogStyle(darkAppearance));
   if (m_AuditReady) RefreshScaleAudit();
+  UpdateScaleDisplay();
   RefreshAppearanceIcons();
 }
 
@@ -740,6 +647,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_ThumbView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn); // its coming and going must not change the width
   m_ThumbView->setSelectionMode(QAbstractItemView::SingleSelection);
   m_ThumbView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  m_ThumbView->viewport()->setMouseTracking(true);
   m_ThumbView->setMinimumWidth(110);
   m_ThumbView->viewport()->installEventFilter(this); // the sheets follow the panel's width
   m_ThumbResize = new QTimer(this); m_ThumbResize->setSingleShot(true); m_ThumbResize->setInterval(120);
@@ -761,14 +669,16 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   const auto chestButton = [](QAction* tool, QWidget* parent) {
     auto* button = new QToolButton(parent); button->setObjectName("pdfChest_" + tool->text().remove(' ').remove('.'));
     button->setDefaultAction(tool); button->setAutoRaise(true); button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    button->setIconSize(QSize(16, 16)); button->setFixedHeight(20); button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); return button;
+    button->setIconSize(QSize(16, 16)); button->setFixedHeight(24); button->setCursor(Qt::PointingHandCursor);
+    button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); return button;
   };
   auto* chestPage = new QWidget(this);
   chestPage->setObjectName("pdfToolChest");
-  auto* chest = new QVBoxLayout(chestPage); chest->setContentsMargins(3, 1, 3, 2); chest->setSpacing(2);
+  chestPage->setAttribute(Qt::WA_StyledBackground, true);
+  auto* chest = new QVBoxLayout(chestPage); chest->setContentsMargins(8, 8, 8, 8); chest->setSpacing(6);
   const auto chestSection = [&](const QString& title, const QList<QAction*>& tools) {
     chest->addWidget(heading(title, chestPage));
-    auto* grid = new QGridLayout; grid->setSpacing(0); int index = 0;
+    auto* grid = new QGridLayout; grid->setContentsMargins(0, 2, 0, 4); grid->setHorizontalSpacing(4); grid->setVerticalSpacing(2); int index = 0;
     for (auto* tool : tools) { grid->addWidget(chestButton(tool, chestPage), index / 2, index % 2); ++index; }
     grid->setColumnStretch(0, 1); grid->setColumnStretch(1, 1); chest->addLayout(grid);
   };
@@ -782,16 +692,17 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   // Properties: what the open document and the current page are (read-only; UpdatePropertiesPanel keeps it current).
   auto* propertiesPage = new QWidget(this);
   propertiesPage->setObjectName("pdfProperties");
-  auto* properties = new QVBoxLayout(propertiesPage); properties->setContentsMargins(3, 1, 3, 2); properties->setSpacing(2);
+  propertiesPage->setAttribute(Qt::WA_StyledBackground, true);
+  auto* properties = new QVBoxLayout(propertiesPage); properties->setContentsMargins(8, 8, 8, 8); properties->setSpacing(6);
   properties->addWidget(heading("Document", propertiesPage));
-  auto* documentForm = new QFormLayout; documentForm->setLabelAlignment(Qt::AlignLeft);
+  auto* documentForm = new QFormLayout; documentForm->setContentsMargins(6, 2, 6, 6); documentForm->setVerticalSpacing(5); documentForm->setLabelAlignment(Qt::AlignLeft);
   for (const char* row : {"File", "Pages"}) {
     auto* value = new QLabel("-", propertiesPage); value->setObjectName(QString("pdfProp") + row); value->setWordWrap(true);
     value->setTextInteractionFlags(Qt::TextSelectableByMouse); documentForm->addRow(QString(row) + ":", value);
   }
   properties->addLayout(documentForm);
   properties->addWidget(heading("Current page", propertiesPage));
-  auto* pageForm = new QFormLayout; pageForm->setLabelAlignment(Qt::AlignLeft);
+  auto* pageForm = new QFormLayout; pageForm->setContentsMargins(6, 2, 6, 6); pageForm->setVerticalSpacing(5); pageForm->setLabelAlignment(Qt::AlignLeft);
   for (const char* row : {"Number", "Size", "Scale"}) {
     auto* value = new QLabel("-", propertiesPage); value->setObjectName(QString("pdfProp") + row); value->setWordWrap(true);
     pageForm->addRow(QString(row) + ":", value);
@@ -802,7 +713,9 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_SidePages->setObjectName("pdfSidePages");
   auto* sideStrip = new QWidget(this);
   sideStrip->setObjectName("pdfSideStrip");
-  auto* stripLayout = new QHBoxLayout(sideStrip); stripLayout->setContentsMargins(0, 0, 0, 0); stripLayout->setSpacing(0);
+  sideStrip->setAttribute(Qt::WA_StyledBackground, true);
+  sideStrip->setFixedHeight(32);
+  auto* stripLayout = new QHBoxLayout(sideStrip); stripLayout->setContentsMargins(6, 4, 6, 4); stripLayout->setSpacing(3);
   auto* sideGroup = new QButtonGroup(this);
   sideGroup->setObjectName("pdfSideGroup");
   sideGroup->setExclusive(true);
@@ -814,13 +727,14 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     button->setObjectName(QString("pdfSideButton_") + QString(name).remove(' '));
     button->setText(name); button->setToolTip(QString("Show the ") + QString(name).toLower());
     button->setToolButtonStyle(Qt::ToolButtonTextOnly); button->setCheckable(true); button->setAutoRaise(true);
-    button->setFixedHeight(20); button->setChecked(index == 0);
+    button->setFixedHeight(24); button->setCursor(Qt::PointingHandCursor); button->setChecked(index == 0);
     sideGroup->addButton(button, index); stripLayout->addWidget(button);
   }
   stripLayout->addStretch(1);
   connect(sideGroup, &QButtonGroup::idClicked, this, &PdfWindow::ShowSidePage);
   auto* sidePanel = new QWidget(this);
   sidePanel->setObjectName("pdfSidePanel");
+  sidePanel->setAttribute(Qt::WA_StyledBackground, true);
   auto* sideLayout = new QHBoxLayout(sidePanel); sideLayout->setContentsMargins(0, 0, 0, 0); sideLayout->setSpacing(0);
   sideLayout->addWidget(m_SidePages, 1);
   m_ThumbDock = new QDockWidget("Panels", this);
@@ -837,7 +751,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   thumbnailsAction->setToolTip("Show or hide the side panel (thumbnails, tool chest, properties)");
 
   // REQ-455: the ribbon. Tabs of panels, as in the main window; a panel that does not fit collapses into a menu.
-  m_CommandTabs = new QTabWidget(this);
+  m_CommandTabs = new pdfribbon::TabWidget(this);
   m_CommandTabs->setObjectName("pdfRibbon");
   m_CommandTabs->setUsesScrollButtons(false);
   m_CommandTabs->setElideMode(Qt::ElideNone);
@@ -912,7 +826,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   ribbonWrapper->setObjectName("pdfRibbonWrapper");
   ribbonWrapper->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   auto* ribbonLayout = new QVBoxLayout(ribbonWrapper);
-  ribbonLayout->setContentsMargins(0, 0, 0, 0);
+  ribbonLayout->setContentsMargins(6, 3, 6, 4);
   ribbonLayout->addWidget(m_CommandTabs);
   ribbonBar->addWidget(ribbonWrapper);
 
@@ -920,7 +834,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   const auto statusButton = [this](QAction* action) {
     auto* button = new QToolButton(this); button->setObjectName("pdfStatus_" + action->objectName());
     button->setDefaultAction(action); button->setAutoRaise(true); button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    button->setIconSize(QSize(14, 14)); button->setFixedSize(20, 18); return button;
+    button->setIconSize(QSize(14, 14)); button->setFixedSize(22, 20); return button;
   };
   auto* firstAction = makeAction("pdfFirstPage", "First page", "Back.png", "First page (Home)", [this] { m_PageNumber->setValue(1); });
   auto* lastAction = makeAction("pdfLastPage", "Last page", "Front.png", "Last page (End)", [this] { m_PageNumber->setValue(m_PageNumber->maximum()); });
@@ -1138,7 +1052,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_ComparePanel->setObjectName("pdfComparePanel");
   {
     QString compareStyle = PdfWorkflowDialogStyle(!qApp->property("cadLightTheme").toBool());
-    compareStyle.replace("QDialog{", "#pdfComparePanel{");
+    compareStyle.replace("QDialog {", "#pdfComparePanel {");
     m_ComparePanel->setStyleSheet(compareStyle);
   }
   m_CompareScroll = new QScrollArea(this);

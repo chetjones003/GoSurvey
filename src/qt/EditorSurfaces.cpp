@@ -5,6 +5,7 @@
 // this file only supplies widgets. Create Surface and Surface Properties are modal; the Surfaces
 // manager (EditorSurfaceManager.cpp) and the Surface Style editor (EditorSurfaceStyles.cpp) follow.
 #include "EditorWindow.hpp"
+#include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
 #include "SurfaceStyle.hpp"
@@ -740,4 +741,185 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     return nullptr;
   }
   return menuPtr;
+}
+
+toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget* tree, QTreeWidgetItem* item) {
+  toolspace::SelectionSummary out;
+  const int drawingIdx = m_State.activeDrawingIdx;
+  const std::uint32_t activeProject = drawingIdx > 0 && drawingIdx < static_cast<int>(m_State.drawingTabs.size())
+      ? m_State.drawingTabs[static_cast<size_t>(drawingIdx)].projectUid : 0;
+  const bool activeWritable = activeProject != 0 && !ActiveDrawingReadOnly();
+
+  if (!item) {
+    if (tree == m_ToolspaceProject && m_State.openProjects.empty()) {
+      out.title = "No project open";
+      out.subtitle = "Project";
+      out.actions.push_back({"Open Project…", "Open an existing GoSurvey project", true, true,
+                             [this] { Submit("OPENPROJECT"); }});
+      out.actions.push_back({"New Project…", "Create a new GoSurvey project", false, true,
+                             [this] { Submit("NEWPROJECT"); }});
+    }
+    return out;
+  }
+
+  const QString kind = item->data(0, Qt::UserRole + 1).toString();
+  if (kind.isEmpty()) {
+    if (tree == m_ToolspaceProject && m_State.openProjects.empty()) {
+      out.title = "No project open";
+      out.subtitle = "Project";
+      out.actions.push_back({"Open Project…", "Open an existing GoSurvey project", true, true,
+                             [this] { Submit("OPENPROJECT"); }});
+      out.actions.push_back({"New Project…", "Create a new GoSurvey project", false, true,
+                             [this] { Submit("NEWPROJECT"); }});
+    }
+    return out;
+  }
+
+  out.title = item->text(0);
+  const int surface = item->data(0, Qt::UserRole + 2).isValid() ? item->data(0, Qt::UserRole + 2).toInt() : -1;
+  const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+  const bool validSurface = surface >= 0 && surface < static_cast<int>(m_State.drawing.cadSurfaces.size());
+
+  if (kind == "drawingRoot") {
+    out.subtitle = "Active Drawing";
+    out.actions.push_back({"Settings", "Open Drawing Settings (DRAWINGSETTINGS)", true, true,
+                           [this] { Submit("DRAWINGSETTINGS"); }});
+    out.actions.push_back({"Units", "Configure drawing units", false, true, [this] { ShowUnits(); }});
+    out.actions.push_back({"Extents", "Zoom Extents (ZOOMEXTENTS)", false, true,
+                           [this] { Submit("ZOOMEXTENTS"); }});
+  } else if (kind == "points") {
+    out.subtitle = QString("%1 pts").arg(m_State.drawing.surveyPoints.size());
+    out.actions.push_back({"Create", "Create survey points", true, true, [this] { ShowCreatePoints(); }});
+    out.actions.push_back({"Import", "Import points from file", false, true,
+                           [this] { m_State.showImportPointsWindow = true; Refresh(); }});
+    out.actions.push_back({"Grid", "Open Survey Point Grid", false, true,
+                           [this] { m_State.showSurveyPointGridWindow = true; Refresh(); }});
+  } else if (kind == "pointGroupsFolder" || kind == "pointGroup") {
+    out.subtitle = kind == "pointGroup" ? "Point Group" : "Collection";
+    out.actions.push_back({"Manage Groups…", "Open Point Group Manager", true, true,
+                           [this] { m_State.showPointGroupManagerWindow = true; Refresh(); }});
+  } else if (kind == "surfacesFolder") {
+    out.subtitle = "Collection";
+    out.actions.push_back({"New Surface…", "Create a new surface", true, true,
+                           [this] { m_State.showCreateSurfaceWindow = true; Refresh(); }});
+    out.actions.push_back({"Manager…", "Open Surfaces Manager", false, true,
+                           [this] { m_State.showSurfaceManagerWindow = true; Refresh(); }});
+  } else if ((kind == "surface" || kind == "surfaceDefinitionNode") && validSurface) {
+    const CadSurface& s = m_State.drawing.cadSurfaces[static_cast<size_t>(surface)];
+    const std::string name = s.name;
+    out.title = QString::fromUtf8(name.c_str());
+    out.subtitle = "TIN Surface";
+    out.actions.push_back({"Properties", "Edit Surface Properties", true, true, [this, surface] {
+      m_State.surfacePropertiesIndex = surface;
+      m_State.showSurfacePropertiesWindow = true;
+      Refresh();
+    }});
+    out.actions.push_back({"Style", "Edit Surface Style", false, true, [this, surface] {
+      const CadSurface& surf = m_State.drawing.cadSurfaces[static_cast<size_t>(surface)];
+      m_State.surfaceStyleEditorFocusName = surf.styleName.empty() ? std::string(SurfaceStyles::kStandardName) : surf.styleName;
+      m_State.surfaceStyleUseSurfacesTitle = false;
+      m_State.showSurfaceStyleWindow = true;
+      Refresh();
+    }});
+    out.actions.push_back({"Rebuild", "Rebuild this surface", false, true,
+                           [this, name] { Submit(Q("SURFACEREBUILD " + name)); }});
+  } else if (kind == "blocksFolder") {
+    out.subtitle = "Collection";
+    out.actions.push_back({"Library…", "Open Block Library (BLOCKLIB)", true, true,
+                           [this] { Submit("BLOCKLIB"); }});
+    out.actions.push_back({"Insert…", "Insert a block (INSERT)", false, true, [this] { Submit("INSERT"); }});
+  } else if (kind == "block") {
+    out.subtitle = "Block";
+    out.actions.push_back({"Insert", "Insert this block", true, true,
+                           [this, styleName] { Submit(QStringLiteral("INSERT ") + styleName); }});
+    out.actions.push_back({"Edit…", "Open in Block Editor (BEDIT)", false, true,
+                           [this, styleName] { Submit(QStringLiteral("BEDIT ") + styleName); }});
+  } else if (kind == "featureLinesFolder") {
+    out.subtitle = "Collection";
+    out.actions.push_back({"Create…", "Create a feature line", true, true, [this] { Submit("FEATURELINE"); }});
+    out.actions.push_back({"List", "Open Feature Line List", false, true,
+                           [this] { Submit("FEATURELINELIST"); }});
+  } else if (kind == "featureLine") {
+    out.subtitle = "Feature Line";
+    out.actions.push_back({"Elevations…", "Open Elevation Editor", true, true,
+                           [this] { m_State.showFeatureLineElevWindow = true; Refresh(); }});
+    out.actions.push_back({"List", "Open Feature Line List", false, true,
+                           [this] { Submit("FEATURELINELIST"); }});
+  } else if (kind == "project") {
+    const bool isActive = item->data(0, Qt::UserRole + 4).toUInt() == activeProject && activeProject != 0;
+    out.subtitle = "Project";
+    out.actions.push_back({"Settings", "Open Project Settings", true, isActive,
+                           [this] { Submit("PROJECTSETTINGS"); }});
+    out.actions.push_back({"Pack", "Pack Project archive", false, isActive,
+                           [this] { Submit("PACKPROJECT"); }});
+    out.actions.push_back({"Turnover", "Create Turnover package", false, isActive,
+                           [this] { Submit("TURNOVER"); }});
+  } else if (kind == "projectDrawing") {
+    const int index = item->data(0, Qt::UserRole).toInt();
+    out.subtitle = index == drawingIdx ? "Active Tab" : "Project Drawing";
+    out.actions.push_back({"Switch", "Switch to this drawing tab", true, index != drawingIdx,
+                           [this, index] { SwitchDrawing(index); }});
+    out.actions.push_back({"Settings…", "Open Drawing Settings", false, true, [this, index] {
+      if (SwitchDrawing(index)) Submit("DRAWINGSETTINGS");
+    }});
+  } else if (kind == "trackedItem") {
+    const QString path = item->data(0, Qt::UserRole + 5).toString();
+    const bool linked = item->data(0, Qt::UserRole + 6).toBool();
+    const QString suffix = QFileInfo(path).suffix();
+    const bool isPdf = suffix.compare(QStringLiteral("pdf"), Qt::CaseInsensitive) == 0;
+    const bool isDwg = suffix.compare(QStringLiteral("dwg"), Qt::CaseInsensitive) == 0;
+    out.subtitle = isDwg ? "Drawing" : (isPdf ? "PDF Document" : "Tracked File");
+    if (isDwg) {
+      out.actions.push_back({"Open Drawing", "Open this project drawing", true, QFileInfo::exists(path),
+                             [this, path] { OpenDrawing(path); }});
+    } else if (isPdf) {
+      out.actions.push_back({"Open PDF", "Open in GoSurvey PDF Viewer", true, QFileInfo::exists(path),
+                             [this, path] { ShowPdfFile(path); }});
+    }
+    if (linked) {
+      out.actions.push_back({"Copy In…", "Copy linked file into project", false, activeWritable,
+                             [this] { Submit("PROJECTHEALTH"); }});
+    }
+  } else if (kind == "textStylesFolder" || kind == "textStyle") {
+    out.subtitle = kind == "textStyle" ? "Text Style" : "Style Table";
+    out.actions.push_back({"Text Styles…", "Open Text Style Manager", true, true,
+                           [this] { m_State.showTextStyleManagerWindow = true; Refresh(); }});
+  } else if (kind == "layersFolder" || kind == "layer") {
+    out.subtitle = kind == "layer" ? "Layer" : "Style Table";
+    out.actions.push_back({"Layer Manager…", "Open Layer Properties Manager", true, true,
+                           [this] { m_State.showLayerManagerWindow = true; Refresh(); }});
+  } else if (kind == "dimensionFolder" || kind == "dimensionStyle") {
+    out.subtitle = kind == "dimensionStyle" ? "Dimension Style" : "Style Table";
+    out.actions.push_back({"Edit Dimension Styles…", "Open Dimension Style Manager (DIMSTY)", true, true,
+                           [this] { Submit("DIMSTY"); }});
+  } else if (kind == "multileaderStylesFolder" || kind == "multileaderStyle") {
+    out.subtitle = kind == "multileaderStyle" ? "Multileader Style" : "Style Table";
+    out.actions.push_back({"Multileader Styles…", "Open Multileader Style Manager", true, true,
+                           [this] { OpenRibbonStyleManager(QStringLiteral("ribbonMleaderStyleGallery")); }});
+  } else if (kind == "pointLabelStyle") {
+    out.subtitle = "Point Label Style";
+    out.actions.push_back({"Edit…", "Open Label Style Composer", true, !styleName.isEmpty(),
+                           [this, styleName] { EditPointLabelStyle(styleName); }});
+    out.actions.push_back({"Copy…", "Duplicate this label style", false, activeWritable && !styleName.isEmpty(),
+                           [this, styleName] { CopyPointLabelStyle(styleName); }});
+  } else if (kind == "pointLabelStylesFolder") {
+    out.subtitle = "Style Table";
+    out.actions.push_back({"New Label Style…", "Create a new point label style", true, activeWritable,
+                           [this] { CreatePointLabelStyle(); }});
+  } else if (kind == "stylesFolder" || kind == "style" || kind == "surfaceSettingsFolder") {
+    out.subtitle = kind == "style" ? "Surface Style" : "Style Table";
+    out.actions.push_back({"Surface Styles…", "Open Surface Style Editor", true, true, [this, kind, styleName] {
+      if (kind == "style" && !styleName.isEmpty()) {
+        m_State.surfaceStyleEditorFocusName = S(styleName);
+        m_State.surfaceStyleUseSurfacesTitle = false;
+      }
+      m_State.showSurfaceStyleWindow = true;
+      Refresh();
+    }});
+  } else {
+    out.subtitle = "Settings";
+    out.actions.push_back({"Drawing Settings…", "Open Drawing Settings (DRAWINGSETTINGS)", true, true,
+                           [this] { Submit("DRAWINGSETTINGS"); }});
+  }
+  return out;
 }

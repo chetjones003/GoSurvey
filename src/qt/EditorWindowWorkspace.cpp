@@ -7,10 +7,10 @@
 #include "AdjustmentWindow.hpp"
 #include "DrawingDocumentTabBar.hpp"
 #include "EditorChrome.hpp"
+#include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "QtAccent.hpp"
 #include "QtAppearance.hpp"
 #include "QtText.hpp"
-#include "TopographicArtwork.hpp"
 #include "UserPrefs.hpp"
 #include <QAbstractButton>
 #include <QAction>
@@ -71,42 +71,6 @@
 #include <utility>
 
 void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs);
-
-namespace {
-class TopographicTreeWidget final : public QTreeWidget {
- public:
-  explicit TopographicTreeWidget(bool rightCorner, QWidget* parent = nullptr)
-      : QTreeWidget(parent), m_RightCorner(rightCorner) {}
-
- protected:
-  void paintEvent(QPaintEvent* event) override {
-    QTreeWidget::paintEvent(event);
-    if (qApp->property("cadLightTheme").toBool()) return;
-    // The tree owns the background. Exclude occupied rows so decoration can never
-    // cover a value, selection highlight, or an expanded project entry.
-    QRegion openBackground(viewport()->rect());
-    for (QTreeWidgetItemIterator it(this); *it; ++it) {
-      const QRect row = visualItemRect(*it);
-      if (row.isEmpty()) continue;
-      QRect content = row;
-      if (m_RightCorner && !(*it)->isSelected())
-        content.setRight(qMin(row.right(), row.left() + fontMetrics().horizontalAdvance((*it)->text(0)) + 30));
-      openBackground -= content.adjusted(-2, -1, 2, 1);
-    }
-    QPainter painter(viewport());
-    painter.setClipRegion(openBackground);
-    const qreal artWidth = viewport()->width() * (m_RightCorner ? .82 : 1.0);
-    const qreal artHeight = artWidth * (m_RightCorner ? 120.0 / 220.0 : 220.0 / 300.0);
-    const QRectF area(m_RightCorner ? viewport()->width() - artWidth : 0,
-                      viewport()->height() - artHeight, artWidth, artHeight);
-    if (m_RightCorner) qtArtwork::DrawRisingContours(painter, area);
-    else qtArtwork::DrawTerrainContours(painter, area);
-  }
-
- private:
-  bool m_RightCorner;
-};
-}  // namespace
 
 QIcon CadCommandIcon(const QString& icon) {
   const auto path = QtAsset("icons/" + icon);
@@ -333,65 +297,47 @@ void EditorWindow::BuildDocks() {
       if (menu->objectName() == "viewMenu") menu->addAction(dock->toggleViewAction());
     return dock;
   };
-  // One tree per tab (REQ-142). Prospector is created first so it stays the dock's first tree; the tab order is set below.
-  auto makeToolspaceTree = [this](const char* name, const char* header) {
-    auto* tree = new TopographicTreeWidget(true, this);
-    tree->setObjectName(name);
-    tree->setHeaderLabel(header);
-    tree->setUniformRowHeights(true);
-    tree->setIndentation(14);
-    tree->setMinimumWidth(0);
-    tree->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(tree, &QWidget::customContextMenuRequested, this, [this, tree](const QPoint& position) { ShowToolspaceContextMenu(tree, position); });
-    connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
-      if (item == nullptr) return;
-      const auto index = item->data(0, Qt::UserRole);
-      if (index.isValid()) {
-        SwitchDrawing(index.toInt());
-        return;
-      }
-      const QString kind = item->data(0, Qt::UserRole + 1).toString();
-      if (kind == QStringLiteral("pointLabelStyle")) {
-        const QString styleName = item->data(0, Qt::UserRole + 3).toString();
-        if (!styleName.isEmpty()) EditPointLabelStyle(styleName);
-      }
-    });
-    return tree;
+  // One tree per tab (REQ-142). Prospector is created first inside toolspace::BuildPanel so it stays the dock's first tree.
+  toolspace::PanelCallbacks toolspaceCallbacks;
+  toolspaceCallbacks.contextMenu = [this](QTreeWidget* tree, const QPoint& position) {
+    ShowToolspaceContextMenu(tree, position);
   };
-  m_Toolspace = makeToolspaceTree("toolspaceProspectorTree", "Prospector");
-  m_ToolspaceProject = makeToolspaceTree("toolspaceProjectTree", "Project");
-  m_ToolspaceSettings = makeToolspaceTree("toolspaceSettingsTree", "Settings");
-  auto* projectPage = new QWidget(this);
-  projectPage->setObjectName("toolspaceProjectPage");
-  auto* projectLayout = new QVBoxLayout(projectPage);
-  projectLayout->setContentsMargins(2, 2, 2, 2);
-  auto* projectButtons = new QGridLayout();  // two rows, so the buttons do not set the dock's width
-  m_ToolspaceRefresh = new QPushButton("Refresh", projectPage);
-  m_ToolspaceRefresh->setObjectName("toolspaceRefresh");
-  connect(m_ToolspaceRefresh, &QPushButton::clicked, this, [this] { Submit("REFRESH"); });
-  m_ToolspaceProjectHealth = new QPushButton("Project Health", projectPage);
-  m_ToolspaceProjectHealth->setObjectName("toolspaceProjectHealth");
-  connect(m_ToolspaceProjectHealth, &QPushButton::clicked, this, [this] { Submit("PROJECTHEALTH"); });
-  projectButtons->addWidget(m_ToolspaceRefresh, 0, 0);
-  projectButtons->addWidget(m_ToolspaceProjectHealth, 1, 0, 1, 2);
-  m_ToolspaceAddPdf = new QPushButton("Add PDF...", projectPage);
-  m_ToolspaceAddPdf->setObjectName("toolspaceAddPdf");
-  connect(m_ToolspaceAddPdf, &QPushButton::clicked, this, [this] { Submit("ADDPDFTOPROJECT"); });
-  projectButtons->addWidget(m_ToolspaceAddPdf, 0, 1);
-  projectLayout->addLayout(projectButtons);
-  projectLayout->addWidget(m_ToolspaceProject);
-  auto* toolspaceTabs = new QTabWidget(this);
-  toolspaceTabs->setObjectName("toolspaceTabs");
-  toolspaceTabs->addTab(projectPage, "Project");
-  toolspaceTabs->addTab(m_Toolspace, "Prospector");
-  toolspaceTabs->addTab(m_ToolspaceSettings, "Settings");
-  toolspaceTabs->setCurrentIndex(ToolspaceTabIndex(AppCommandState::ToolspaceTab::Prospector));
+  toolspaceCallbacks.itemActivated = [this](QTreeWidgetItem* item) {
+    if (item == nullptr) return;
+    const auto index = item->data(0, Qt::UserRole);
+    if (index.isValid()) {
+      SwitchDrawing(index.toInt());
+      return;
+    }
+    const QString kind = item->data(0, Qt::UserRole + 1).toString();
+    if (kind == QStringLiteral("pointLabelStyle")) {
+      const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+      if (!styleName.isEmpty()) EditPointLabelStyle(styleName);
+    }
+  };
+  toolspaceCallbacks.describeSelection = [this](QTreeWidget* tree, QTreeWidgetItem* item) {
+    return DescribeToolspaceSelection(tree, item);
+  };
+  toolspaceCallbacks.refreshProject = [this] { Submit("REFRESH"); };
+  toolspaceCallbacks.addPdf = [this] { Submit("ADDPDFTOPROJECT"); };
+  toolspaceCallbacks.projectHealth = [this] { Submit("PROJECTHEALTH"); };
+
+  const toolspace::PanelWidgets ts = toolspace::BuildPanel(this, toolspaceCallbacks);
+  m_Toolspace = ts.prospectorTree;
+  m_ToolspaceProject = ts.projectTree;
+  m_ToolspaceSettings = ts.settingsTree;
+  m_ToolspaceRefresh = ts.refreshButton;
+  m_ToolspaceAddPdf = ts.addPdfButton;
+  m_ToolspaceProjectHealth = ts.projectHealthButton;
+  ts.tabs->setCurrentIndex(ToolspaceTabIndex(AppCommandState::ToolspaceTab::Prospector));
   // Connected after the initial tabs exist, so building the tab bar does not overwrite the saved tab.
-  connect(toolspaceTabs, &QTabWidget::currentChanged, this, [this](int index) { m_State.toolspaceTab = ToolspaceTabFromIndex(index); });
-  m_ToolspaceDock = makeDock("Toolspace", "toolspaceDock", Qt::RightDockWidgetArea, toolspaceTabs);
+  connect(ts.tabs, &QTabWidget::currentChanged, this, [this](int index) { m_State.toolspaceTab = ToolspaceTabFromIndex(index); });
+  m_ToolspaceDock = makeDock("Toolspace", "toolspaceDock", Qt::RightDockWidgetArea, ts.container);
+  toolspace::InstallDockTitleBar(m_ToolspaceDock, "Toolspace", toolspace::DockEmblem::Toolspace);
   BuildPropertiesPanel();
   m_PropertiesScroll->setMinimumWidth(0);
   m_PropertiesDock = makeDock("Properties", "propertiesDock", Qt::LeftDockWidgetArea, m_PropertiesScroll);
+  toolspace::InstallDockTitleBar(m_PropertiesDock, "Properties", toolspace::DockEmblem::Properties);
   m_PropertiesDock->setMinimumWidth(0);
   m_PropertiesDock->raise();
 
@@ -474,12 +420,23 @@ void EditorWindow::BuildDocks() {
   m_CommandSuggestions->setEditTriggers(QAbstractItemView::NoEditTriggers);
   m_CommandSuggestions->setIconSize(QSize(18, 18));
   m_CommandSuggestions->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-  m_CommandSuggestions->setStyleSheet(
-      "QListView#commandSuggestionPopup { background: palette(base); color: palette(text); "
-      "border: 1px solid palette(mid); border-radius: 8px; padding: 4px; outline: none; }"
-      "QListView#commandSuggestionPopup::item { padding: 3px 9px; min-height: 18px; border-radius: 4px; }"
-      "QListView#commandSuggestionPopup::item:selected { background: palette(highlight); "
-      "color: palette(highlighted-text); }");
+  m_CommandSuggestions->setAttribute(Qt::WA_TranslucentBackground, true);
+  const auto styleSuggestions = [this](bool dark) {
+    if (!m_CommandSuggestions) return;
+    m_CommandSuggestions->setStyleSheet(dark ? QString::fromLatin1(
+        "QListView#commandSuggestionPopup { background:#1d2227; color:#e3ecf3; "
+        "border:1px solid #38434c; border-radius:7px; padding:4px; outline:none; }"
+        "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
+        "QListView#commandSuggestionPopup::item:hover { background:rgba(255,255,255,14); color:#f4f8fc; }"
+        "QListView#commandSuggestionPopup::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; }")
+        : QString::fromLatin1(
+        "QListView#commandSuggestionPopup { background:#ffffff; color:#1f2831; "
+        "border:1px solid #c2cbd6; border-radius:7px; padding:4px; outline:none; }"
+        "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
+        "QListView#commandSuggestionPopup::item:hover { background:rgba(24,38,56,10); color:#182028; }"
+        "QListView#commandSuggestionPopup::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; }"));
+  };
+  styleSuggestions(!qApp->property("cadLightTheme").toBool());
   m_CommandSuggestionModel = new QStandardItemModel(m_CommandSuggestions);
   m_CommandSuggestions->setModel(m_CommandSuggestionModel);
 
@@ -743,6 +700,30 @@ void EditorWindow::changeEvent(QEvent* event) {
     RefreshRecentDrawings();
     RefreshRecentProjects();
     const bool dark = !qApp->property("cadLightTheme").toBool();
+    if (m_ToolspaceDock) toolspace::ApplyAppearance(m_ToolspaceDock, dark);
+    if (m_PropertiesDock) toolspace::ApplyDockTitleBarAppearance(m_PropertiesDock, dark);
+    if (auto* layersDock = findChild<QDockWidget*>("layerManagerDock"))
+      toolspace::ApplyDockTitleBarAppearance(layersDock, dark);
+    if (auto* alignDock = findChild<QDockWidget*>("alignmentLayoutDock"))
+      toolspace::ApplyDockTitleBarAppearance(alignDock, dark);
+    if (auto* pipePalette = findChild<QDialog*>("pipeFittingPalette"); pipePalette && pipePalette->isVisible())
+      ShowPipeFittingPalette();
+    ApplySurveyReportsAppearance(dark);
+    ApplyRibbonAppearance(dark);
+    if (m_CommandSuggestions) {
+      m_CommandSuggestions->setStyleSheet(dark ? QString::fromLatin1(
+          "QListView#commandSuggestionPopup { background:#1d2227; color:#e3ecf3; "
+          "border:1px solid #38434c; border-radius:7px; padding:4px; outline:none; }"
+          "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
+          "QListView#commandSuggestionPopup::item:hover { background:rgba(255,255,255,14); color:#f4f8fc; }"
+          "QListView#commandSuggestionPopup::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; }")
+          : QString::fromLatin1(
+          "QListView#commandSuggestionPopup { background:#ffffff; color:#1f2831; "
+          "border:1px solid #c2cbd6; border-radius:7px; padding:4px; outline:none; }"
+          "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
+          "QListView#commandSuggestionPopup::item:hover { background:rgba(24,38,56,10); color:#182028; }"
+          "QListView#commandSuggestionPopup::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; }"));
+    }
     const QIcon searchIcon(QtAsset(dark ? "icons/search_dark.svg" : "icons/search_light.svg"));
     if (auto* search = findChild<QLineEdit*>("recentDrawingSearch"))
       if (auto* icon = search->findChild<QAction*>("recentDrawingSearchIcon")) icon->setIcon(searchIcon);
