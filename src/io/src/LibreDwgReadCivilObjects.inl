@@ -331,6 +331,23 @@ bool HasCivilClass(const Dwg_Data* dwg, const Dwg_Object* object, std::string_vi
   return dxfName != nullptr && name == dxfName;
 }
 
+bool IsSingleFeatureLineSiteParcel(Dwg_Data* dwg, const Dwg_Object& parcel) {
+  for (const auto handle : CivilReferences(parcel)) {
+    const auto* graph = dwg_resolve_handle_silent(dwg, handle);
+    if (!HasCivilClass(dwg, graph, "AECC_FEATURE_STYLE") || graph->stringstream_size != 2)
+      continue;
+    const auto refs = CivilReferences(*graph);
+    if (refs.size() != 7 || refs[2] != 0 || refs[3] != parcel.handle.value) continue;
+    const auto* feature = dwg_resolve_handle_silent(dwg, refs[1]);
+    if (!HasCivilClass(dwg, feature, "AECC_FEATURE_LINE")) continue;
+    const auto featureRefs = CivilReferences(*feature);
+    if (featureRefs.size() >= 6 && featureRefs[featureRefs.size() - 4] == handle &&
+        featureRefs[featureRefs.size() - 3] == handle)
+      return true;
+  }
+  return false;
+}
+
 bool ImportCivilFeatureLine(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object& object,
                             const EntityAttributes& attributes,
                             std::unordered_map<std::string, int>* skipHist) {

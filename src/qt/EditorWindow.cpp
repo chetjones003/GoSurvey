@@ -2433,6 +2433,27 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (m_State.drawingTabs.size() < 2) CreateDrawingFromTemplate();
   SwitchDrawing(1);
   if (m_State.activeDrawingIdx != 1) { error = "Smoke test could not open a drawing"; return false; }
+  auto* ribbon = findChild<QTabWidget*>("ribbon");
+  auto* featurePage = findChild<QWidget*>("ribbonPage_FeatureLineCtx");
+  if (!ribbon || !featurePage || ribbon->isTabVisible(ribbon->indexOf(featurePage))) {
+    error = "Feature Line ribbon must start hidden"; return false;
+  }
+  auto* initialRibbonPage = ribbon->currentWidget();
+  m_State.drawing.featureLineOffsets = {0, 2};
+  SelectedEntity feature{};
+  feature.type = SelectedEntity::Type::FeatureLine;
+  feature.index = 0;
+  m_State.selection.push_back(feature);
+  RefreshRibbon();
+  if (ribbon->currentWidget() != featurePage || !ribbon->isTabVisible(ribbon->indexOf(featurePage))) {
+    error = "Selecting a feature line did not activate its ribbon"; return false;
+  }
+  m_State.selection.clear();
+  m_State.drawing.featureLineOffsets.clear();
+  RefreshRibbon();
+  if (ribbon->isTabVisible(ribbon->indexOf(featurePage)) || ribbon->currentWidget() != initialRibbonPage) {
+    error = "Clearing the feature line selection did not restore the ribbon"; return false;
+  }
   QElapsedTimer renderWait; renderWait.start();
   while (!m_Viewport->IsRendererReady() && renderWait.elapsed() < 5000)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);

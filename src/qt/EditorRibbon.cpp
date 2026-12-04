@@ -90,6 +90,12 @@ int SelectedAlignment(const AppCommandState& state) {
     if (item.type == SelectedEntity::Type::Alignment && item.index >= 0 && item.index < static_cast<int>(state.drawing.alignments.size())) return item.index;
   return -1;
 }
+int SelectedFeatureLine(const AppCommandState& state) {
+  if (state.selection.size() != 1) return -1;
+  const auto& item = state.selection.front();
+  return item.type == SelectedEntity::Type::FeatureLine && item.index >= 0 &&
+      static_cast<size_t>(item.index) + 1 < state.drawing.featureLineOffsets.size() ? item.index : -1;
+}
 
 struct RibbonStyleGalleryModel {
   QStringList entries;
@@ -1193,7 +1199,7 @@ void EditorWindow::BuildRibbonPages() {
   ribbon->setFixedHeight(kRibbonHeight);
   const QStringList names = {"Home", "Insert", "Annotate", "View", "Manage", "Output", "Survey", "Modeling",
       "Layout", "SurfaceCtx", "SurveyPointCtx", "PointCloudCtx", "BlockEditor", "GeolocationCtx", "PdfCtx", "HatchCtx",
-      "AlignmentCtx", "TextEditorCtx", "TestBlock"};
+      "AlignmentCtx", "FeatureLineCtx", "TextEditorCtx", "TestBlock"};
   for (const auto& name : names) {
     auto* page = new RibbonPage(ribbon); page->setObjectName("ribbonPage_" + name); page->setProperty("ribbonTab", name);
     QStringList panels;
@@ -1718,6 +1724,7 @@ void EditorWindow::RefreshRibbon() {
   int point = -1, cloud = -1, pdf = -1;
   int hatch = -1;
   const int alignment = paper ? -1 : SelectedAlignment(m_State);
+  const int featureLine = paper ? -1 : SelectedFeatureLine(m_State);
   if (!paper) for (const int i : m_State.selectedSurveyPointIndices)
     if (i >= 0 && i < static_cast<int>(m_State.drawing.surveyPoints.size())) { point = i; break; }
   for (const auto& item : m_State.selection) {
@@ -1727,7 +1734,7 @@ void EditorWindow::RefreshRibbon() {
   }
   const bool hatchActive = hatch >= 0 || m_State.active == AppCommandState::Kind::Hatch;
   const bool textEditing = m_InPlaceText && !m_State.mtextRichEditorPlain;
-  const QString desired = textEditing ? "TextEditorCtx" : m_State.blockTest ? "TestBlock" : !m_State.blockEditorName.empty() ? "BlockEditor" : surface >= 0 ? "SurfaceCtx" : point >= 0 ? "SurveyPointCtx" : cloud >= 0 ? "PointCloudCtx" : hatchActive ? "HatchCtx" : alignment >= 0 ? "AlignmentCtx" : QString{};
+  const QString desired = textEditing ? "TextEditorCtx" : m_State.blockTest ? "TestBlock" : !m_State.blockEditorName.empty() ? "BlockEditor" : surface >= 0 ? "SurfaceCtx" : point >= 0 ? "SurveyPointCtx" : cloud >= 0 ? "PointCloudCtx" : hatchActive ? "HatchCtx" : alignment >= 0 ? "AlignmentCtx" : featureLine >= 0 ? "FeatureLineCtx" : QString{};
   const QString previous = ribbon->property("selectedContext").toString();
   const QString active = ribbon->currentWidget() ? ribbon->currentWidget()->property("ribbonTab").toString() : "Home";
   if (desired != previous && !desired.isEmpty() && previous.isEmpty()) ribbon->setProperty("beforeContext", active);
@@ -1738,7 +1745,8 @@ void EditorWindow::RefreshRibbon() {
         name == "PointCloudCtx" ? cloud >= 0 : name == "BlockEditor" ? !m_State.blockTest && !m_State.blockEditorName.empty() :
         name == "TestBlock" ? m_State.blockTest.has_value() :
         name == "GeolocationCtx" ? GeolocationRibbonTabVisible(m_State) : name == "PdfCtx" ? pdf >= 0 : name == "HatchCtx" ? hatchActive :
-        name == "AlignmentCtx" ? alignment >= 0 : name == "TextEditorCtx" ? textEditing : true;
+        name == "AlignmentCtx" ? alignment >= 0 : name == "FeatureLineCtx" ? featureLine >= 0 :
+        name == "TextEditorCtx" ? textEditing : true;
     ribbon->setTabVisible(i, visible); page->setEnabled(drawing);
     if (name == desired) desiredIndex = i;
     QString label = name;
@@ -1751,6 +1759,13 @@ void EditorWindow::RefreshRibbon() {
     else if (name == "PdfCtx") label = "PDF Underlay";
     else if (name == "HatchCtx") label = "Hatch";
     else if (name == "TextEditorCtx") label = "Text Editor";
+    else if (name == "FeatureLineCtx") {
+      label = "Feature Line";
+      if (featureLine >= 0 && static_cast<size_t>(featureLine) < m_State.drawing.featureLineInfo.size()) {
+        const auto& feature = m_State.drawing.featureLineInfo[featureLine];
+        if (!feature.name.empty()) label += ": " + Text(feature.name.c_str());
+      }
+    }
     else if (name == "AlignmentCtx")
       label = alignment >= 0 ? "Alignment: " + Text(m_State.drawing.alignments[static_cast<std::size_t>(alignment)].name.c_str()) : "Alignment";
     ribbon->setTabText(i, label);
@@ -2033,7 +2048,11 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   else if (command == "@leaderStyles") StartMleaderStyleCommand(m_State, m_Log);
   else if (command == "@addLeader") StartMleaderAddLeaderCommand(m_State, m_Log);
   else if (command == "@removeLeader") RemoveLeaderFromSelectedMultileader(m_State, m_Log);
-  else if (command == "@editElevations") m_State.showFeatureLineElevWindow = true;
+  else if (command == "@editElevations") {
+    const int feature = SelectedFeatureLine(m_State);
+    if (feature >= 0) m_State.featureLineElevIndex = feature;
+    m_State.showFeatureLineElevWindow = true;
+  }
   else if (command == "@createSurface") m_State.showCreateSurfaceWindow = true;
   else if (command == "@pointGroups") m_State.showPointGroupManagerWindow = true;
   else if (command == "@surfaceProperties" && surface >= 0) { m_State.surfacePropertiesIndex = surface; m_State.showSurfacePropertiesWindow = true; }

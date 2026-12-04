@@ -578,6 +578,10 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         // Civil 3D can save preview rectangles for feature lines it does not display.
         return;
       }
+      if (std::strcmp(className, "AECC_PARCEL") == 0 && IsSingleFeatureLineSiteParcel(dwg, *obj)) {
+        NoteSkip(skipHist, "AECC_PARCEL(feature-line site container; cached preview omitted)");
+        return;
+      }
       const auto preview = libredwgcivil::DecodeProxyGraphicPolylines(
           ent->preview, static_cast<std::size_t>(ent->preview_size));
       // A Civil object that draws nothing (an unlabelled label group, a parcel with no label) stores

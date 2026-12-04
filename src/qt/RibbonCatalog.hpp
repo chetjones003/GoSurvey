@@ -152,6 +152,9 @@ inline constexpr Button kButtons[] = {
   {"SurveyPointCtx", "Launch Pad", "##SpImport2", "Import Points", "Import", "IMPORTPOINTS", "Import Points — load a point file.\nCommand bar: IMPORTPOINTS", false, false},
   {"SurveyPointCtx", "Launch Pad", "##SpCreateSurf", "Create Surface", "c3d_surfaces", "@createSurface", "Create Surface — TIN, grid, corridor, or volume type.", false, false},
   {"PointCloudCtx", "Centerline", "##PcExtractCenterline", "Extract\nCenterline", "c3d_extractcenterline", "EXTRACTCENTERLINE", "Extract Centerline — hover a scanned pipe, pole, or column to preview\nits least-squares-fit axis, click to place it as a LINE.\nCommand bar: EXTRACTCENTERLINE", true, false},
+  {"FeatureLineCtx", "Modify", "##FlEditElevations", "Edit Elevations", "c3d_surfedit", "@editElevations", "Edit the selected feature line's elevations and grades.", true, false},
+  {"FeatureLineCtx", "General Tools", "##FlProperties", "Properties", "c3d_properties", "@properties", "Show properties of the selected feature line.", false, false},
+
   // REQ-486 / REQ-487: Civil 3D's "Alignment: <name>" tab while an alignment is selected. {alignment} is the selected one.
   {"AlignmentCtx", "Labels & Tables", "##AlAddLabels", "Add Labels", "c3d_addlabels", "ALIGNMENTLABEL {alignment}, SEGMENTS", "Add Labels — label every segment of this alignment (needed for line and curve tables).\nCommand bar: ALIGNMENTLABEL", true, false},
   {"AlignmentCtx", "Labels & Tables", "##AlAddTables", "Add Tables", "Table", "ALIGNMENTTABLE {alignment}, SEGMENT", "Add Tables — a segment table of this alignment.\nCommand bar: ALIGNMENTTABLE", true, false},
