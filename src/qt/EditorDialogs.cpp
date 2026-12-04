@@ -870,15 +870,14 @@ void EditorWindow::ShowSurveyPointDisplay() {
   connect(precision, &QSpinBox::valueChanged, dialog, [this, updateLabels](int chosen) {
     m_State.surveyPointDisplayPrecision = chosen; updateLabels(false);
   });
-  number(labelForm, "surveyLabelHeight", "Text height on paper", &m_State.drawing.display.surveyPointLabelPlottedHeightInches,
+  number(labelForm, "surveyLabelHeight", "Default text height on paper", &m_State.drawing.display.surveyPointLabelPlottedHeightInches,
          .04, .5, .001, " in", 1);
-  number(labelForm, "surveyLabelEast", "Left edge east of point", &m_State.drawing.display.surveyLabelOffsetEastPlottedIn,
-         -2, 4, .002, " in", 2);
-  number(labelForm, "surveyLabelNorth", "Centre north of point", &m_State.drawing.display.surveyLabelOffsetNorthPlottedIn,
-         -2, 4, .002, " in", 2);
   number(labelForm, "surveyLeaderWidth", "Leader arrow half-width", &m_State.drawing.display.surveyLabelLeaderArrowPx,
          2, 30, .1, " px", 0);
-  auto* hint = new QLabel("Paper sizes follow the drawing scale. Leaders appear when a label is moved away from its point.", dialog);
+  auto* hint = new QLabel(
+      "Label offsets and per-part placement are stored per point label style in Toolspace → Settings → Point → Label Styles. "
+      "Leaders appear when a label is dragged away from its point.",
+      dialog);
   hint->setWordWrap(true); layout->addWidget(hint);
   auto* status = new QLabel(dialog);
   status->setObjectName("surveyDisplaySaveStatus"); status->setWordWrap(true);

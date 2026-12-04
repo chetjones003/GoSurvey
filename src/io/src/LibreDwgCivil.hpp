@@ -1,6 +1,7 @@
 #pragma once
 
 #include "commands/CadEntities.hpp"
+#include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <optional>
 #include <unordered_set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -68,6 +70,7 @@ inline constexpr std::size_t kTableStyleBorderDisplay = 10;
 struct PointLocation {
   int number = 0;
   CadPoint location{};
+  bool labelVisible = true;
 };
 
 struct PointDisplayComponent {
@@ -116,6 +119,20 @@ struct PointStyleRecord {
 [[nodiscard]] std::optional<std::vector<std::pair<int, uint64_t>>> DecodePointNodeMarkerStyles(
     const unsigned char* bytes, std::size_t bitCount, std::size_t handleStart,
     std::size_t commonHandles, uint64_t objectHandle);
+
+/// Returns point-number and label-style-handle pairs from a supported point node (Table 2, whose
+/// handles immediately follow the marker-style handles in the handle stream).
+[[nodiscard]] std::optional<std::vector<std::pair<int, uint64_t>>> DecodePointNodeLabelStyles(
+    const unsigned char* bytes, std::size_t bitCount, std::size_t handleStart,
+    std::size_t commonHandles, uint64_t objectHandle);
+
+/// Maps decoded Civil 3D label-style text expressions (numeric property IDs) to the closest
+/// GoSurvey SurveyPointLabelStyle for visible labels.
+[[nodiscard]] SurveyPointLabelStyle CivilLabelContentsToSurveyLabelStyle(
+    const std::vector<std::string>& civilTextContents);
+
+/// Normalizes Civil 3D's no-elevation sentinel (-1e20) or non-finite values to 0.0.
+[[nodiscard]] double NormalizeCivilElevation(double z);
 
 /// Reads a Civil 3D COGO point's DWG proxy graphics and returns the center of its marker.
 /// The preview is a rendering fallback owned by the DWG, so this recovers geometry without a
@@ -202,9 +219,15 @@ struct SurfaceElevationLabelRecord {
 
 struct PointDescription {
   int number = 0;
-  bool literal = false;       ///< False for a built-in description token, whose text is not stored here.
-  std::u16string text;        ///< The point's raw description when `literal`.
+  bool literal = false;            ///< False for a built-in description token, whose text is not stored here.
+  std::u16string text;             ///< The point's raw description.
+  std::u16string descriptionFormat; ///< Optional Civil 3D DescriptionFormat from Table 3 (e.g. "FOUND $*").
 };
+
+/// Expands a Civil 3D DescriptionFormat (supporting $*, $0..$9 space-delimited parameters) against
+/// rawDescription to produce the point's FullDescription. Returns rawDescription when format is empty.
+[[nodiscard]] std::string ExpandCivilDescriptionFormat(std::string_view format,
+                                                       std::string_view rawDescription);
 
 /// Reads the per-point raw descriptions of the supported Civil point-node revision. Each description
 /// is a (point number, token) pair; a token with the high bit set takes the next string of the

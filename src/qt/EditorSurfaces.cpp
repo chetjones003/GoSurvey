@@ -705,7 +705,20 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     add("Drawing Settings...", "toolspaceDrawingSettingsOf", true, [this, index] {
       if (SwitchDrawing(index)) Submit("DRAWINGSETTINGS");
     });
-  } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "pointStyle" || kind == "pointLabelStyle" || kind == "tableStylesFolder" ||
+  } else if (kind == "pointLabelStylesFolder") {
+    add("New...", "toolspacePointLabelStyleNew", activeWritable, [this] { CreatePointLabelStyle(); });
+  } else if (kind == "pointLabelStyle") {
+    const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+    add("Edit...", "toolspacePointLabelStyleEdit", !styleName.isEmpty(),
+        [this, styleName] { EditPointLabelStyle(styleName); });
+    add("Copy...", "toolspacePointLabelStyleCopy", activeWritable && !styleName.isEmpty(),
+        [this, styleName] { CopyPointLabelStyle(styleName); });
+    add("New...", "toolspacePointLabelStyleNew", activeWritable, [this] { CreatePointLabelStyle(); });
+    menu.addSeparator();
+    add("Delete...", "toolspacePointLabelStyleDelete",
+        activeWritable && !styleName.isEmpty() && m_State.drawing.surveyPointLabelStyles.size() > 1,
+        [this, styleName] { DeletePointLabelStyle(styleName); });
+  } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "pointStyle" || kind == "tableStylesFolder" ||
              kind == "tableStyle") {
     // Civil-style Settings folders without their own manager yet: the drawing's settings are the one place to edit them.
     add("Drawing Settings...", "toolspaceFolderSettings", true, [this] { Submit("DRAWINGSETTINGS"); });

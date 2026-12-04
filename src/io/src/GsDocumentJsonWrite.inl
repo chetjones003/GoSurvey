@@ -1673,6 +1673,29 @@ json BuildRoot(const AppCommandState& st) {
       item["color"] = style.color;
       item["visible"] = style.visible;
       item["civilTextContents"] = style.civilTextContents;
+      if (!style.description.empty()) item["description"] = style.description;
+      if (!style.layer.empty()) item["layer"] = style.layer;
+      if (!style.orientationReference.empty() && style.orientationReference != "Object")
+        item["orientationReference"] = style.orientationReference;
+      if (!style.planReadable) item["planReadable"] = false;
+      if (!style.leaderVisible) item["leaderVisible"] = false;
+      if (std::fabs(style.leaderArrowSizeInches - 0.10f) > 1e-6f) item["leaderArrowSizeInches"] = style.leaderArrowSizeInches;
+      if (!style.leaderColor.empty() && style.leaderColor != "ByBlock") item["leaderColor"] = style.leaderColor;
+      if (std::fabs(style.draggedTextHeightInches - 0.10f) > 1e-6f) item["draggedTextHeightInches"] = style.draggedTextHeightInches;
+      if (style.draggedBorderVisible) item["draggedBorderVisible"] = true;
+      if (!style.components.empty()) {
+        json comps = json::array();
+        for (const auto& c : style.components) {
+          comps.push_back({{"name", c.name}, {"visible", c.visible}, {"anchorComponent", c.anchorComponent},
+                           {"anchorPoint", c.anchorPoint}, {"contents", c.contents},
+                           {"textHeightPlottedInches", c.textHeightPlottedInches}, {"rotationDeg", c.rotationDeg},
+                           {"attachment", c.attachment}, {"xOffsetInches", c.xOffsetInches},
+                           {"yOffsetInches", c.yOffsetInches}, {"color", c.color},
+                           {"borderVisible", c.borderVisible}, {"backgroundMask", c.backgroundMask},
+                           {"borderGapInches", c.borderGapInches}});
+        }
+        item["components"] = std::move(comps);
+      }
       styles.push_back(std::move(item));
     }
     doc["surveyPointLabelStyles"] = std::move(styles);

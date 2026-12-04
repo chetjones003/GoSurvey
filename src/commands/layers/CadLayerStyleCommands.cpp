@@ -525,6 +525,7 @@ void SetCurrentAnnotationScaleIndex(AppCommandState& st, int index) {
   if (ix == st.currentAnnotationScaleIndex)
     return;
   st.currentAnnotationScaleIndex = ix;
+  RepositionAllSurveyPointLabels(st);
   BumpCadGpuCache(st);
 }
 

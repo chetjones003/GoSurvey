@@ -72,7 +72,7 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
 /// Plan hit of a multileader: near a leader path or inside its label box. Moved from Commands
 /// unchanged.
 [[nodiscard]] inline bool CadMultileaderHit(const CadMultileader& ml, double x, double y, float tolWorld,
-                                            double* distSq) {
+                                            double* distSq, float annotationFactor = 1.f) {
   const double tol2 = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
   double best = 1e300;
   auto walkPath = [&](const std::vector<float>& path) {
@@ -91,7 +91,7 @@ inline constexpr double kEntityNoHitDistSq = 1e300;
     // The label's frame as it shows in plan, turned by its angle and in its own plane when tilted
     // (issue #1700): inside it, or near its outline (below), as when it stands edge-on.
     ray3d::Vec3 q[4];
-    CadMultileaderLabelCorners(ml, q);
+    CadMultileaderLabelCorners(ml, q, annotationFactor);
     double sign = 0.0;
     bool inside = true;
     for (int i = 0; i < 4; ++i) {
@@ -435,7 +435,7 @@ inline double BlockRefDistSq(const CadDrawingEntityStore& store, std::size_t bi,
   case EntityKind::Multileader: {
     double d2 = 0.0;
     return i < store.cadMultileaders.size() && CadMultileaderHit(store.cadMultileaders[i], probe.wx, probe.wy,
-                                                                 static_cast<float>(probe.tolWorld), &d2)
+                                                                 static_cast<float>(probe.tolWorld), &d2, ctx.annotationFactor)
                ? d2
                : kEntityNoHitDistSq;
   }
@@ -649,7 +649,7 @@ inline void EntitySelectShapeOf(const CadDrawingEntityStore& store, const Entity
   case EntityKind::Multileader:  // REQ-367: paths and label
     if (i < store.cadMultileaders.size()) {
       float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
-      CadMultileaderLocalBox(store.cadMultileaders[i], &mnX, &mnY, &mxX, &mxY);
+      CadMultileaderLocalBox(store.cadMultileaders[i], &mnX, &mnY, &mxX, &mxY, ctx.annotationFactor);
       d::SetBox(out, mnX, mnY, mxX, mxY);
     }
     return;

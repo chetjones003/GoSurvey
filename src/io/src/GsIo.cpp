@@ -1105,6 +1105,8 @@ void SurveyLabelTemplatesToJson(const SurveyLabelStyleTemplates& t, json& o) {
   o["numberNorthEast"] = t.numberNorthEast;
   o["northEast"] = t.northEast;
   o["numberNorthEastElev"] = t.numberNorthEastElev;
+  if (t.elevOnly != "{elev}") o["elevOnly"] = t.elevOnly;
+  if (t.elevDesc != "{elev}\n{desc}") o["elevDesc"] = t.elevDesc;
 }
 
 SurveyLabelStyleTemplates SurveyLabelTemplatesFromJson(const json& o) {
@@ -1117,6 +1119,8 @@ SurveyLabelStyleTemplates SurveyLabelTemplatesFromJson(const json& o) {
   t.numberNorthEast    = o.value("numberNorthEast",    t.numberNorthEast);
   t.northEast          = o.value("northEast",          t.northEast);
   t.numberNorthEastElev = o.value("numberNorthEastElev", t.numberNorthEastElev);
+  t.elevOnly           = o.value("elevOnly",           t.elevOnly);
+  t.elevDesc           = o.value("elevDesc",           t.elevDesc);
   return t;
 }
 

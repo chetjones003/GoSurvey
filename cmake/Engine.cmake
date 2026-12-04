@@ -212,6 +212,7 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
     src/io/src/DxfIo.cpp
     src/io/src/DwgIo.cpp
     src/io/src/DwgProbe.cpp
+    src/io/src/FileLockInfo.cpp
     src/io/src/LibreDwg.cpp
     src/io/src/LibreDwgCad.cpp
     src/io/src/LibreDwgCivil.cpp
