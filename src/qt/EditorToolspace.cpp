@@ -500,7 +500,6 @@ class ToolspaceTabBar final : public QTabBar {
     if (n <= 0) return;
 
     const QRectF inner = track.adjusted(2.5, 2.5, -2.5, -2.5);
-    const qreal segW = inner.width() / static_cast<qreal>(n);
 
     QFont baseFont = font();
     baseFont.setPixelSize(11);
@@ -508,7 +507,8 @@ class ToolspaceTabBar final : public QTabBar {
     for (int i = 0; i < n; ++i) {
       const bool active = (i == currentIndex());
       const bool hovered = (!active && i == m_Hovered);
-      const QRectF seg(inner.left() + i * segW, inner.top(), segW, inner.height());
+      const QRectF seg = QRectF(tabRect(i)).intersected(inner);
+      if (seg.isEmpty()) continue;
       const QRectF pill = seg.adjusted(0.5, 0.0, -0.5, 0.0);
 
       if (active) {
