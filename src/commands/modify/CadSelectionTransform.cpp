@@ -209,15 +209,22 @@ void TransformSelectedFeatureLines(AppCommandState& st, const doc::SimilarityTra
     *y = q.y;
     *z = q.z;
   };
+  const auto mirrorBulges = [&](CadFeatureLineInfo& info) {
+    if (xf.isReflection())
+      for (double& bulge : info.segmentBulges) bulge = -bulge;
+  };
   ForEachSelectedFeatureLine(st, [&](int fi, int v0, int v1) {
     if (duplicate) {
       const size_t before = st.drawing.featureLineVerts.size();
       AppendFeatureLineCopy(st, fi, v0, v1, [](auto*, auto*) {});
+      mirrorBulges(st.drawing.featureLineInfo.back());
       for (size_t b = before; b + 2 < st.drawing.featureLineVerts.size(); b += 3)
         mapVertex(&st.drawing.featureLineVerts[b], &st.drawing.featureLineVerts[b + 1],
                   &st.drawing.featureLineVerts[b + 2]);
       return;
     }
+    if (static_cast<size_t>(fi) < st.drawing.featureLineInfo.size())
+      mirrorBulges(st.drawing.featureLineInfo[fi]);
     for (int vi = v0; vi < v1; ++vi) {
       const size_t b = static_cast<size_t>(vi) * 3;
       mapVertex(&st.drawing.featureLineVerts[b], &st.drawing.featureLineVerts[b + 1], &st.drawing.featureLineVerts[b + 2]);
@@ -624,6 +631,10 @@ int CopyFeatureLineTransformed(DrawingContent& dst, const DrawingContent& src, i
   dst.featureLineClosed.push_back(static_cast<size_t>(fi) < src.featureLineClosed.size()
                                       ? src.featureLineClosed[static_cast<size_t>(fi)]
                                       : std::uint8_t{0});
+  auto& info = dst.featureLineInfo.emplace_back(static_cast<size_t>(fi) < src.featureLineInfo.size()
+      ? src.featureLineInfo[fi] : CadFeatureLineInfo{});
+  if (xf.isReflection())
+    for (double& bulge : info.segmentBulges) bulge = -bulge;
   return static_cast<int>(dst.featureLineOffsets.size()) - 2;
 }
 

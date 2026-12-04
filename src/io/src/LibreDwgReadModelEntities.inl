@@ -572,12 +572,15 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
           return;
         }
       }
+      const bool isFeatureLine = std::strcmp(className, "AECC_FEATURE_LINE") == 0;
+      if (isFeatureLine && depth == 0 && ImportCivilFeatureLine(st, dwg, *obj, at, skipHist))
+        return;
       const auto preview = libredwgcivil::DecodeProxyGraphicPolylines(
           ent->preview, static_cast<std::size_t>(ent->preview_size));
       // A Civil object that draws nothing (an unlabelled label group, a parcel with no label) stores
       // its default 1.5 x 0.12 label box at the world origin. That is not drawing content: importing
       // it puts thousands of stray outlines three million feet from the site.
-      if (preview.has_value() && preview->size() == 1 &&
+      if (!isFeatureLine && preview.has_value() && preview->size() == 1 &&
           std::all_of(preview->front().begin(), preview->front().end(), [](const CadPoint& v) {
             return v.z == 0.0 && v.x >= 0.0 && v.x <= 1.5 && v.y >= 0.0 && v.y <= 0.12; })) {
         NoteSkip(skipHist, (std::string(className) + "(empty graphics)").c_str());
@@ -596,12 +599,20 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
           }
           LocalPolyline(st, xyz, /*closed=*/false, at);
         }
+        if (isFeatureLine) {
+          NoteSkip(skipHist, "AECC_FEATURE_LINE(feature-line geometry and references unavailable; "
+                             "showing proxy display geometry)");
+          return;
+        }
         NoteSkip(skipHist, (std::string(className) +
                             "(semantic data not decoded; proxy preview imported as display geometry)")
                                .c_str());
         return;
       }
-      NoteSkip(skipHist, className);
+      NoteSkip(skipHist, isFeatureLine
+                             ? "AECC_FEATURE_LINE(feature-line geometry and references unavailable; "
+                               "no usable proxy display geometry)"
+                             : className);
       return;
     }
   }

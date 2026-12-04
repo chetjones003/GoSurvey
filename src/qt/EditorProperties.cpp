@@ -1007,6 +1007,8 @@ void EditorWindow::RefreshProperties() {
         const auto& fl = st.drawing.featureLineInfo[static_cast<size_t>(i)];
         readOnly(details, "Name", Text(fl.name), "propFeatureLineName");
         readOnly(details, "Description", Text(fl.description), "propFeatureLineDescription");
+        if (!fl.relativeSurfaceName.empty())
+          readOnly(details, "Source relative surface", Text(fl.relativeSurfaceName), "propFeatureLineRelativeSurface");
         if (valid(st.drawing.featureLineOffsets.size() - (st.drawing.featureLineOffsets.empty() ? 0u : 1u))) {
           const int first = st.drawing.featureLineOffsets[static_cast<size_t>(i)], last = st.drawing.featureLineOffsets[static_cast<size_t>(i + 1)];
           const int vertexCount = std::max(0, last - first);
@@ -1020,10 +1022,10 @@ void EditorWindow::RefreshProperties() {
             for (int seg = 0; seg < segmentCount; ++seg) {
               const int va = first + seg, vb = seg == vertexCount - 1 ? first : va + 1;
               const size_t a = static_cast<size_t>(va) * 3, b = static_cast<size_t>(vb) * 3;
-              const double dx = st.drawing.featureLineVerts[b] - st.drawing.featureLineVerts[a];
-              const double dy = st.drawing.featureLineVerts[b + 1] - st.drawing.featureLineVerts[a + 1];
               const double dz = st.drawing.featureLineVerts[b + 2] - st.drawing.featureLineVerts[a + 2];
-              const double horizontal = std::hypot(dx, dy);
+              const double horizontal = BulgeSegmentLength(
+                  st.drawing.featureLineVerts[a], st.drawing.featureLineVerts[a + 1],
+                  st.drawing.featureLineVerts[b], st.drawing.featureLineVerts[b + 1], fl.bulgeAt(seg));
               planLength += horizontal;
               spatialLength += std::hypot(horizontal, dz);
             }

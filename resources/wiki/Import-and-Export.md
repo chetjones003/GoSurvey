@@ -89,6 +89,15 @@ colliding ID opens a prompt to **overwrite** the existing point or **offset** th
 
 ### Civil 3D
 
+Open the Civil 3D DWG directly to import supported standalone feature lines. They appear under
+**Feature Lines** in Toolspace, with their layer, name, description, curves, and elevation points.
+For surface-relative points, GoSurvey preserves the source offsets and the saved absolute elevations.
+The source surface is recorded for reference, and its later changes do not update the feature line.
+
+The import log identifies unsupported layouts and references. When an unsupported feature line has
+usable proxy graphics, GoSurvey displays those graphics as polylines. Depending on how Civil 3D
+saved the file, the proxy may be an outline or a bounding box.
+
 Civil 3D **COGO points are custom objects** and are not written as standard DXF entities, so they
 cannot be recovered from a plain DXF, no matter which program reads it.
 

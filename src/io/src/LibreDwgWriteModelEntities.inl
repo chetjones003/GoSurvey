@@ -722,35 +722,34 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       if (styled) resolve()->parent->ltype_scale = style->displayComponents[0].linetypeScale;
     }
   }
-  // REQ-057 / D-2026-10-01-a, issue #603: survey feature lines, written as POLYLINE_3D (a real Z
-  // per vertex — these almost always have varying elevation, which is the whole point of a
-  // feature line) with their name/description preserved for a future GoSurvey-aware reader via
-  // GOSURVEY-appid XDATA (the user's choice; plain-polyline-only was the alternative). No bulge
-  // support — a feature line has none today (st.drawing.featureLineVerts carries no bulge array).
+  // Feature lines use 3D polylines for interoperable display. The GoSurvey trailer preserves
+  // editable segments, and XDATA carries names and descriptions for other readers.
+  std::vector<ray3d::Vec3> featurePath;
   for (size_t i = 0; i + 1 < st.drawing.featureLineOffsets.size(); ++i) {
     const int a = st.drawing.featureLineOffsets[i];
     const int b = st.drawing.featureLineOffsets[i + 1];
-    const int nv = b - a;
-    if (nv < 2)
+    if (a < 0 || b <= a || b - a < 2 ||
+        static_cast<size_t>(b) > st.drawing.featureLineVerts.size() / 3)
       continue;
-    std::vector<dwg_point_3d> pts3(static_cast<size_t>(nv));
-    for (int v = 0; v < nv; ++v) {
-      const size_t k = static_cast<size_t>(a + v) * 3;
-      pts3[static_cast<size_t>(v)].x = st.drawing.featureLineVerts[k] + st.drawing.worldDocumentOriginX;
-      pts3[static_cast<size_t>(v)].y = st.drawing.featureLineVerts[k + 1] + st.drawing.worldDocumentOriginY;
-      pts3[static_cast<size_t>(v)].z = st.drawing.featureLineVerts[k + 2];
-    }
-    Dwg_Entity_POLYLINE_3D* pl = dwg_add_POLYLINE_3D(hdr, nv, pts3.data());
+    const bool closed = i < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[i] != 0;
+    const auto* info = i < st.drawing.featureLineInfo.size() ? &st.drawing.featureLineInfo[i] : nullptr;
+    SamplePlanBulgeChain(st.drawing.featureLineVerts.data() + static_cast<size_t>(a) * 3,
+        static_cast<size_t>(b - a), closed, info ? &info->segmentBulges : nullptr, featurePath);
+    if (closed && !featurePath.empty()) featurePath.pop_back();
+    if (featurePath.size() < 2) continue;
+    std::vector<dwg_point_3d> pts3;
+    pts3.reserve(featurePath.size());
+    for (const auto& point : featurePath)
+      pts3.push_back({point.x + st.drawing.worldDocumentOriginX,
+                      point.y + st.drawing.worldDocumentOriginY, point.z});
+    Dwg_Entity_POLYLINE_3D* pl = dwg_add_POLYLINE_3D(hdr, pts3.size(), pts3.data());
     if (pl == nullptr)
       continue;
-    if (i < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[i] != 0)
+    if (closed)
       pl->flag = static_cast<BITCODE_RC>(pl->flag | 1);  // FLAG_POLYLINE_CLOSED
     apply(pl->parent, AttrAt(st.drawing.featureLineAttrs, i));
-    if (i < st.drawing.featureLineInfo.size()) {
-      const CadFeatureLineInfo& info = st.drawing.featureLineInfo[i];
-      if (!info.name.empty() || !info.description.empty())
-        AppendGosurveyStringEed(dwg, pl->parent, {info.name, info.description});
-    }
+    if (info && (!info->name.empty() || !info->description.empty()))
+      AppendGosurveyStringEed(dwg, pl->parent, {info->name, info->description});
   }
   // REQ-496.2 / issue #121: an alignment is exported as ORDINARY AutoCAD LINE and ARC entities (and one LWPOLYLINE
   // per spiral) on its layer, tagged with its name in GOSURVEY XDATA, so any DWG reader draws it without Recover.

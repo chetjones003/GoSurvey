@@ -101,17 +101,13 @@ bool ResolveDefinitionChain(const AppCommandState& st, std::uint64_t id, bool re
     const bool closed = fi < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[fi] != 0;
     if (requireClosed && !closed)
       return false;
-    const int vBegin = st.drawing.featureLineOffsets[fi], vEnd = st.drawing.featureLineOffsets[fi + 1];
-    if (vEnd - vBegin < 2)
-      return false;
-    for (int v = vBegin; v < vEnd; ++v) {
-      const size_t base = static_cast<size_t>(v) * 3;
-      if (base + 2 >= st.drawing.featureLineVerts.size())
-        return false;
-      out.verts.push_back({static_cast<double>(st.drawing.featureLineVerts[base + 0]) + st.drawing.worldDocumentOriginX,
-                           static_cast<double>(st.drawing.featureLineVerts[base + 1]) + st.drawing.worldDocumentOriginY,
-                           static_cast<double>(st.drawing.featureLineVerts[base + 2])});
-    }
+    std::vector<ray3d::Vec3> path;
+    SampleFeatureLinePath(st.drawing, fi, path);
+    if (path.size() < 2) return false;
+    if (closed) path.pop_back();
+    for (const auto& point : path)
+      out.verts.push_back({point.x + st.drawing.worldDocumentOriginX,
+                           point.y + st.drawing.worldDocumentOriginY, point.z});
     out.closed = closed;
     return true;
   }
