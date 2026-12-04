@@ -6,6 +6,7 @@
 #include "EditorColorDialog.hpp"
 #include "EditorWindow.hpp"
 #include "QtAccent.hpp"
+#include <GoSurvey/Qt/EditorToolspace.hpp>
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -89,19 +90,41 @@ QString ColorCellText(const std::string& storage) {
 }
 
 QString LayerManagerStyle(bool dark) {
-  return QtApplyAccent(
-      "QLabel#layerManagerSubtitle { color:@quiet@; }"
-      "QLabel#layerManagerCurrent { font-weight:600; }"
-      "QTableWidget { border:1px solid palette(midlight); background:palette(base); outline:0; }"
-      "QTreeWidget#layerFilters { border:0; background:transparent; outline:0; }"
-      "QToolButton:checked { border-color:@edge@; background:@tint@; }"
-      "QTableWidget::item { padding:0 4px; border-bottom:1px solid palette(midlight); border-right:1px solid palette(midlight); }"
-      "QTableWidget QLineEdit { border:1px solid palette(mid); padding:0 3px; min-height:0; }"
-      "QTableWidget QLineEdit:focus { border:1px solid @strong@; }"
-      "QHeaderView::section { padding:2px 5px; border:0; border-right:1px solid palette(midlight); border-bottom:1px solid palette(mid); }"
-      "QToolButton { border:1px solid transparent; border-radius:3px; padding:2px 6px; }"
-      "QToolButton:hover { border-color:palette(mid); background:palette(alternate-base); }"
-      "QToolButton:disabled { color:palette(placeholder-text); }", dark);
+  return QtApplyAccent(dark ? QString::fromLatin1(R"(
+      QWidget#layerManagerPanel { background:#171b1e; color:#e6edf3; }
+      QLabel#layerManagerSubtitle { color:#8f9fab; font-size:11px; }
+      QLabel#layerManagerCurrent { color:#f2f6fa; font-weight:600; }
+      QTableWidget { border:1px solid #2d3640; border-radius:6px; background:#14181c; alternate-background-color:#1a2026; outline:0; }
+      QTreeWidget#layerFilters { border:1px solid #2b343d; border-radius:6px; background:#15191d; outline:0; padding:3px; }
+      QTreeWidget#layerFilters::item { min-height:22px; padding:2px 6px; border-radius:4px; }
+      QTreeWidget#layerFilters::item:selected { background:#3c2a15; color:#fff8f0; }
+      QToolButton { border:1px solid transparent; border-radius:5px; padding:3px 7px; background:transparent; color:#dbe5ed; }
+      QToolButton:hover { border-color:#3e4b58; background:#252d35; color:#ffffff; }
+      QToolButton:checked { border-color:@strong@; background:#3c2a15; color:#ffe5c4; }
+      QToolButton:disabled { color:#5f6d79; }
+      QTableWidget::item { padding:0 5px; border-bottom:1px solid #232b33; border-right:1px solid #212830; }
+      QTableWidget::item:selected { background:#3c2a15; color:#fff8f0; }
+      QTableWidget QLineEdit { border:1px solid #3c4752; border-radius:3px; padding:0 4px; min-height:0; }
+      QTableWidget QLineEdit:focus { border:1px solid @strong@; }
+      QHeaderView::section { background:#20262d; color:#c8d4de; font-size:11px; font-weight:600; padding:4px 6px; border:0; border-right:1px solid #2e3740; border-bottom:1px solid #343f49; }
+    )") : QString::fromLatin1(R"(
+      QWidget#layerManagerPanel { background:#ffffff; color:#1f2730; }
+      QLabel#layerManagerSubtitle { color:#617180; font-size:11px; }
+      QLabel#layerManagerCurrent { color:#1a2229; font-weight:600; }
+      QTableWidget { border:1px solid #cfd8e2; border-radius:6px; background:#ffffff; alternate-background-color:#f7f9fc; outline:0; }
+      QTreeWidget#layerFilters { border:1px solid #cfd8e2; border-radius:6px; background:#f8fafc; outline:0; padding:3px; }
+      QTreeWidget#layerFilters::item { min-height:22px; padding:2px 6px; border-radius:4px; }
+      QTreeWidget#layerFilters::item:selected { background:#f8e5cd; color:#1a2229; }
+      QToolButton { border:1px solid transparent; border-radius:5px; padding:3px 7px; background:transparent; color:#23303d; }
+      QToolButton:hover { border-color:#c2ccd7; background:#edf2f7; color:#141c24; }
+      QToolButton:checked { border-color:@strong@; background:#f8e5cd; color:#1a2229; }
+      QToolButton:disabled { color:#8d99a5; }
+      QTableWidget::item { padding:0 5px; border-bottom:1px solid #e5ebf1; border-right:1px solid #e9eef3; }
+      QTableWidget::item:selected { background:#f8e5cd; color:#1a2229; }
+      QTableWidget QLineEdit { border:1px solid #bcc7d3; border-radius:3px; padding:0 4px; min-height:0; }
+      QTableWidget QLineEdit:focus { border:1px solid @strong@; }
+      QHeaderView::section { background:#eef2f6; color:#3d4c5b; font-size:11px; font-weight:600; padding:4px 6px; border:0; border-right:1px solid #d4dde6; border-bottom:1px solid #c8d2dc; }
+    )"), dark);
 }
 
 class PaletteRefreshFilter final : public QObject {
@@ -1162,7 +1185,11 @@ void ShowLayerManager(QMainWindow* window, AppCommandState& state, std::function
   if (!dock) {
     dock = new QDockWidget("Layer Properties Manager", window);
     dock->setObjectName("layerManagerDock");
-    dock->setWidget(new LayerManagerPanel(dock, state, std::move(readOnly), std::move(refresh)));
+    toolspace::InstallDockTitleBar(dock, "Layer Properties Manager", toolspace::DockEmblem::Layers);
+    auto* panel = new LayerManagerPanel(dock, state, std::move(readOnly), std::move(refresh));
+    panel->setObjectName("layerManagerPanel");
+    panel->setAttribute(Qt::WA_StyledBackground, true);
+    dock->setWidget(panel);
     window->addDockWidget(Qt::BottomDockWidgetArea, dock);
     dock->setFloating(true);
     const QByteArray saved = QSettings().value("editor/layerManagerGeometry").toByteArray();

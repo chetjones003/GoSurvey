@@ -61,22 +61,21 @@ class SelectAllSpinBox final : public QSpinBox {
 constexpr int kPdfAttachThumbGridColumns = 5;
 
 static QString PdfAttachDialogStyleSheet(bool dark) {
-  return QtApplyAccent(
-      "QDialog#pdfAttachDialog QGroupBox {"
-      "  font-weight:600; margin-top:8px; padding:8px 8px 6px 8px;"
-      "  border:1px solid palette(mid); border-radius:3px; }"
-      "QDialog#pdfAttachDialog QGroupBox::title {"
-      "  subcontrol-origin:margin; left:8px; padding:0 4px; color:@strong@; }"
-      "QDialog#pdfAttachDialog QComboBox,"
-      "QDialog#pdfAttachDialog QDoubleSpinBox,"
-      "QDialog#pdfAttachDialog QSpinBox {"
-      "  min-height:18px; padding:1px 5px; border:1px solid palette(mid); border-radius:2px; }"
-      "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
-      "  background:palette(base); border:1px solid palette(mid); }"
-      "QDialog#pdfAttachDialog QLabel#pdfAttachPreview {"
-      "  color:@quiet@; padding:6px; }"
-      "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:@quiet@; font-size:11px; }"
-      "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:palette(windowText); }",
+  return QtApplyAccent(dark
+      ? QString::fromLatin1(
+            "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
+            "  background:#14181c; border:1px solid #2e3740; border-radius:6px; }"
+            "QDialog#pdfAttachDialog QWidget#pdfAttachPageStrip { background:transparent; }"
+            "QDialog#pdfAttachDialog QLabel#pdfAttachPreview { color:#8897a4; padding:12px; }"
+            "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:#8fa0ae; font-size:11px; }"
+            "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:#dce6ee; font-size:11.5px; }")
+      : QString::fromLatin1(
+            "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
+            "  background:#ffffff; border:1px solid #cfd8e2; border-radius:6px; }"
+            "QDialog#pdfAttachDialog QWidget#pdfAttachPageStrip { background:transparent; }"
+            "QDialog#pdfAttachDialog QLabel#pdfAttachPreview { color:#677685; padding:12px; }"
+            "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:#5d6d7c; font-size:11px; }"
+            "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:#24313d; font-size:11.5px; }"),
       dark);
 }
 
@@ -98,14 +97,10 @@ QLabel* Text(const QString& text, QWidget* parent, const char* name = nullptr) {
 QPushButton* Button(const char* name, const QString& text, QWidget* parent, bool primary) {
   auto* button = new QPushButton(text, parent);
   button->setObjectName(name);
-  button->setMinimumHeight(24);
+  button->setMinimumHeight(26);
   if (primary) {
-    const bool dark = parent->palette().color(QPalette::Window).lightness() < 128;
+    button->setProperty("primaryAction", true);
     button->setDefault(true);
-    button->setStyleSheet(QString(
-        "QPushButton { background:%1; color:white; font-weight:600; padding:3px 10px; "
-        "border:0; border-radius:4px; } QPushButton:hover { background:%2; }")
-                              .arg(QtAccentFor(dark).fill, QtAccentFor(dark).fillHover));
   }
   return button;
 }
@@ -160,16 +155,16 @@ void EditorWindow::ShowProjectAttachPrompt() {
   auto* copy = Button("projectAttachCopy", "Copy into project", &dialog, true);
 
   // Two choice cards side by side: Copy (recommended) and Link (flagged as not travelling).
-  const QString border = dark ? "#4b4e50" : "#c5d0da";
-  const QString cardFill = dark ? "#2d2f31" : "#ffffff";
+  const QString border = dark ? "#2e3740" : "#cfd8e2";
+  const QString cardFill = dark ? "#1d2227" : "#ffffff";
   auto card = [&](const char* name, const QString& title, const QString& tag, bool recommended) {
     auto* frame = new QFrame(&dialog);
     frame->setObjectName(name);
-    frame->setStyleSheet(QString("QFrame#%1 { background:%2; border:%3; border-radius:6px; }")
+    frame->setStyleSheet(QString("QFrame#%1 { background:%2; border:%3; border-radius:7px; }")
                              .arg(name, cardFill, recommended ? QString("2px solid %1").arg(QtAccentFor(dark).strong) : "1px solid " + border));
     auto* box = new QVBoxLayout(frame);
-    box->setContentsMargins(8, 6, 8, 6);
-    box->setSpacing(6);
+    box->setContentsMargins(12, 10, 12, 10);
+    box->setSpacing(7);
     auto* titleLabel = new QLabel(title, frame);
     titleLabel->setStyleSheet("font-size:14px;font-weight:600;");
     box->addWidget(titleLabel);
@@ -273,11 +268,11 @@ void EditorWindow::ShowPdfAttachDialog() {
   pathEdit->hide();
 
   auto* root = new QVBoxLayout(&dialog);
-  root->setContentsMargins(8, 6, 8, 6);
-  root->setSpacing(6);
+  root->setContentsMargins(12, 10, 12, 10);
+  root->setSpacing(10);
 
   auto* mainRow = new QHBoxLayout;
-  mainRow->setSpacing(8);
+  mainRow->setSpacing(10);
   root->addLayout(mainRow, 1);
 
   auto* leftColumn = new QVBoxLayout;
@@ -286,6 +281,7 @@ void EditorWindow::ShowPdfAttachDialog() {
 
   auto* browse = new QPushButton("Browse...", &dialog);
   browse->setObjectName("pdfAttachBrowse");
+  browse->setAutoDefault(false);
   auto* name = new QComboBox(&dialog);
   name->setObjectName("pdfAttachName");
   name->setEditable(true);
@@ -476,10 +472,8 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* buttons = new QDialogButtonBox(&dialog);
   auto* attach = buttons->addButton("OK", QDialogButtonBox::AcceptRole);
   attach->setObjectName("pdfAttachConfirm");
+  attach->setProperty("primaryAction", true);
   attach->setDefault(true);
-  attach->setStyleSheet(QtApplyAccent("QPushButton { background:@fill@; color:white; font-weight:600; padding:3px 10px; border:0; border-radius:4px; }"
-                                      "QPushButton:hover { background:@fillHover@; }",
-                                      dialog.palette().color(QPalette::Window).lightness() < 128));
   auto* cancel = buttons->addButton(QDialogButtonBox::Cancel);
   cancel->setObjectName("pdfAttachCancel");
   auto* help = buttons->addButton("Help", QDialogButtonBox::HelpRole);
@@ -497,8 +491,10 @@ void EditorWindow::ShowPdfAttachDialog() {
   });
 
   std::unique_ptr<pdfview::PdfDocument> document;
-  const QString thumbFrame = darkDialog ? QStringLiteral("#e6a64b") : QStringLiteral("#c47a12");
-  const QString thumbIdle = darkDialog ? QStringLiteral("#3c464f") : QStringLiteral("#d8dee3");
+  const QString thumbFrame = QString::fromLatin1(QtAccentFor(darkDialog).strong);
+  const QString thumbSelectedBg = darkDialog ? QStringLiteral("#3c2a15") : QStringLiteral("#f8e5cd");
+  const QString thumbIdleBorder = darkDialog ? QStringLiteral("#2d3640") : QStringLiteral("#d2dbe4");
+  const QString thumbIdleBg = darkDialog ? QStringLiteral("#1b2127") : QStringLiteral("#f7f9fc");
   auto renderThumb = [&](int pageIndex, int maxW, int maxH) -> QPixmap {
     pdfview::Bitmap bitmap;
     if (!document || pageIndex < 0 || pageIndex >= document->PageCount()) return {};
@@ -512,10 +508,11 @@ void EditorWindow::ShowPdfAttachDialog() {
       const bool selected = button->property("pageIndex").toInt() == pageIndex;
       button->setChecked(selected);
       button->setStyleSheet(selected
-          ? QString("QToolButton { border:2px solid %1; border-radius:4px; padding:2px; background:%2; }")
-                .arg(thumbFrame, thumbIdle)
-          : QString("QToolButton { border:1px solid %1; border-radius:4px; padding:3px; background:transparent; }")
-                .arg(thumbIdle));
+          ? QString("QToolButton { border:2px solid %1; border-radius:6px; padding:3px; background:%2; }")
+                .arg(thumbFrame, thumbSelectedBg)
+          : QString("QToolButton { border:1px solid %1; border-radius:6px; padding:4px; background:%2; }"
+                    "QToolButton:hover { border-color:%3; }")
+                .arg(thumbIdleBorder, thumbIdleBg, thumbFrame));
     }
     if (QAbstractButton* selected = pageButtons->checkedButton())
       thumbGridScroll->ensureWidgetVisible(selected);
