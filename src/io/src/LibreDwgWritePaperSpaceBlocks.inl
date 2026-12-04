@@ -1,0 +1,72 @@
+// REQ-037 / REQ-155 / REQ-170, issue #610: paper-space layouts, sheet geometry, and viewports.
+static const char* kDwgDefaultCanonicalMedia = "ANSI_B(11.00 x 17.00 Inches)";
+
+static void SetDwgLayoutTabName(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* bh, const std::string& tabName) {
+  if (dwg == nullptr || bh == nullptr || bh->layout == nullptr || tabName.empty())
+    return;
+  Dwg_Object* layObj = bh->layout->obj;
+  if (layObj == nullptr)
+    layObj = dwg_resolve_handle_silent(dwg, bh->layout->absolute_ref);
+  if (layObj == nullptr || layObj->tio.object == nullptr || layObj->tio.object->tio.LAYOUT == nullptr)
+    return;
+  layObj->tio.object->tio.LAYOUT->layout_name = dwg_add_u8_input(dwg, tabName.c_str());
+}
+
+// Issue #768 / REQ-113: the sheet's own size and orientation, in the layout's plot settings (paper
+// width/height in mm as the unrotated media, plus the 90-degree rotation flag for landscape).
+static void SetDwgLayoutPaperSetup(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* bh, const PaperLayout& L) {
+  if (dwg == nullptr || bh == nullptr || bh->layout == nullptr)
+    return;
+  Dwg_Object* layObj = bh->layout->obj;
+  if (layObj == nullptr)
+    layObj = dwg_resolve_handle_silent(dwg, bh->layout->absolute_ref);
+  if (layObj == nullptr || layObj->tio.object == nullptr || layObj->tio.object->tio.LAYOUT == nullptr)
+    return;
+  Dwg_Object_PLOTSETTINGS& ps = layObj->tio.object->tio.LAYOUT->plotsettings;
+  const double wIn = static_cast<double>(L.portraitWidthIn);
+  const double hIn = static_cast<double>(L.portraitHeightIn);
+  ps.paper_width = wIn * 25.4;
+  ps.paper_height = hIn * 25.4;
+  ps.plot_paper_unit = 1;  // mm
+  ps.plot_rotation_mode = L.landscape ? 1 : 0;
+  char media[96];
+  std::snprintf(media, sizeof(media), "UserDefinedMetric (%.2f x %.2fMM)", ps.paper_width, ps.paper_height);
+  ps.canonical_media_name = dwg_add_u8_input(dwg, media);
+}
+
+static Dwg_Object_BLOCK_HEADER* EnsurePaperSpaceBlockHeader(Dwg_Data* dwg, size_t layoutIndex,
+                                                              const char* layoutTabName) {
+  if (dwg == nullptr || layoutTabName == nullptr || layoutTabName[0] == '\0')
+    return nullptr;
+  if (layoutIndex == 0) {
+    Dwg_Object* ps = dwg_paper_space_object(dwg);
+    if (ps == nullptr || ps->tio.object == nullptr)
+      return nullptr;
+    return ps->tio.object->tio.BLOCK_HEADER;
+  }
+  char blockName[32];
+  const unsigned suffix = static_cast<unsigned>(layoutIndex - 1);
+  std::snprintf(blockName, sizeof(blockName), "*Paper_Space%u", suffix);
+  Dwg_Object_BLOCK_HEADER* bh = dwg_add_BLOCK_HEADER(dwg, blockName);
+  if (bh == nullptr)
+    return nullptr;
+  dwg_add_BLOCK(bh, blockName);
+  dwg_add_ENDBLK(bh);
+  int err = 0;
+  Dwg_Object* bobj = dwg_obj_generic_to_object(bh, &err);
+  if (bobj == nullptr)
+    return bh;
+  Dwg_Object_LAYOUT* lay = dwg_add_LAYOUT(bobj, layoutTabName, kDwgDefaultCanonicalMedia);
+  Dwg_Object* layObj = dwg_obj_generic_to_object(lay, &err);
+  if (layObj != nullptr)
+    bh->layout = dwg_add_handleref(dwg, 5, layObj->handle.value, nullptr);
+  return bh;
+}
+
+static std::uint64_t BlockHeaderObjectHandle(Dwg_Object_BLOCK_HEADER* hdr) {
+  if (hdr == nullptr)
+    return 0;
+  int err = 0;
+  const Dwg_Object* o = dwg_obj_generic_to_object(hdr, &err);
+  return (o != nullptr && err == 0) ? o->handle.value : 0;
+}
