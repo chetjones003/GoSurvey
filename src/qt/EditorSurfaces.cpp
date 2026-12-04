@@ -16,6 +16,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -763,7 +764,10 @@ void EditorWindow::ShowFeatureLineElevations() {
   auto* feature = new QComboBox(dialog); feature->setObjectName("featureLineElevationsFeature");
   featureLabel->setBuddy(feature);
   header->addWidget(featureLabel);
-  header->addWidget(feature, 1);
+  feature->setMinimumContentsLength(22);
+  feature->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  header->addWidget(feature);
+  header->addStretch();
   auto* summary = new QLabel(dialog);
   header->addWidget(summary);
   layout->addLayout(header);
@@ -786,12 +790,19 @@ void EditorWindow::ShowFeatureLineElevations() {
   if (feature->currentIndex() < 0 && feature->count() > 0) feature->setCurrentIndex(0);
   auto* table = new QTableWidget(dialog); table->setObjectName("featureLineElevationsTable");
   table->setColumnCount(6);
-  table->setHorizontalHeaderLabels({"Station", "Elevation", "Length ahead", "Grade back (%)", "Grade ahead (%)", "Point type"});
+  table->setHorizontalHeaderLabels({"Station", "Elevation", "Run ahead", "Back grade %", "Ahead grade %", "Point type"});
   table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
   table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-  table->verticalHeader()->setDefaultSectionSize(30);
+  table->verticalHeader()->setDefaultSectionSize(28);
   table->setAlternatingRowColors(true);
   table->setShowGrid(false);
+  table->setStyleSheet(
+      "QTableWidget::item { padding: 0 10px; border-right: 1px solid palette(mid); }"
+      "QTableWidget::item:selected { background: #35566b; color: #ffffff; }");
+  const QFont fixedFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  for (int column = 0; column < 5; ++column)
+    table->horizontalHeaderItem(column)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  table->horizontalHeaderItem(2)->setToolTip("Plan distance to the next point");
   table->setSelectionMode(QAbstractItemView::SingleSelection);
   table->setSelectionBehavior(QAbstractItemView::SelectItems);
   table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
@@ -818,7 +829,7 @@ void EditorWindow::ShowFeatureLineElevations() {
   };
   connect(table, &QTableWidget::currentCellChanged, dialog, updateActions);
 
-  auto fill = [this, feature, table, status, summary, updateActions]() {
+  auto fill = [this, feature, table, status, summary, updateActions, fixedFont]() {
     table->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
     table->setProperty("cadGpuRevision", m_State.cadGpuRevision);
     const int fi = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
@@ -843,7 +854,12 @@ void EditorWindow::ShowFeatureLineElevations() {
         auto* item = new QTableWidgetItem(values[c]);
         item->setData(Qt::UserRole, row.vertexIndex + 1);
         item->setData(Qt::UserRole + 1, row.isElevationPoint);
-        item->setTextAlignment((c == 5 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
+        item->setTextAlignment((c == 5 ? Qt::AlignHCenter : Qt::AlignRight) | Qt::AlignVCenter);
+        if (c != 5) {
+          QFont numberFont = fixedFont;
+          numberFont.setPointSizeF(table->font().pointSizeF());
+          item->setFont(numberFont);
+        }
         if (c == 0 || c == 2 || c == 5 || (c == 3 && std::isnan(row.gradeBackPct)) ||
             (c == 4 && std::isnan(row.gradeAheadPct))) {
           item->setFlags(item->flags() & ~Qt::ItemIsEditable);
@@ -857,9 +873,9 @@ void EditorWindow::ShowFeatureLineElevations() {
     }
     table->setCurrentCell(std::clamp(previousRow, 0, table->rowCount() - 1),
                           previousColumn < 0 ? 1 : previousColumn);
-    summary->setText(QString("%1 points · Plan length %2").arg(rows.size()).arg(
+    summary->setText(QString("%1 points  ·  Plan length %2").arg(rows.size()).arg(
         rows.back().station + rows.back().lengthAhead, 0, 'f', 3));
-    status->setText("Bold cells are editable. Double-click a cell or press F2.");
+    status->setText("Double-click a bold value or press F2 to edit.");
     updateActions();
   };
   auto ensureCurrent = [this, dialog, feature, table, status, fill, refreshFeatureLines]() {
@@ -965,7 +981,8 @@ void EditorWindow::ShowFeatureLineElevations() {
         : (m_Log.empty() ? "Only elevation points can be deleted here." : QString::fromUtf8(m_Log.back().c_str())));
   });
   fill();
-  dialog->setMinimumSize(690, 400);
-  dialog->resize(820, 510);
+  dialog->setMinimumSize(690, 340);
+  const int visibleRows = std::clamp(table->rowCount(), 5, 12);
+  dialog->resize(740, 142 + visibleRows * table->verticalHeader()->defaultSectionSize());
   dialog->show();
 }
