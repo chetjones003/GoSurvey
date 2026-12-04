@@ -1237,7 +1237,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   const bool emptyGeom = st.drawing.userLinesFlat.empty() && st.drawing.userCirclesCxCyZR.empty() && st.drawing.userArcs.empty() &&
                          st.drawing.userPolylineVerts.empty() && st.drawing.cadAnnotations.empty() && st.drawing.userEllipses.empty() &&
                          st.drawing.cadMultileaders.empty() && st.drawing.cadBlockRefs.empty() && st.drawing.cadSolids.empty() &&
-                         st.drawing.cadSplines.empty() && st.drawing.cadPoints.empty() && st.drawing.surveyPoints.empty() &&
+                         st.drawing.cadSplines.empty() && st.drawing.cadPoints.empty() &&
                          taggedAlignments.empty() && civilAlignments.empty();
   // DXF decode often leaves BLOCK_HEADER.first_entity unset or pointing at BLOCK/ENDBLK only.
   if (emptyGeom) {
@@ -1254,7 +1254,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
         continue;
       if (ty == DWG_TYPE_POLYLINE_PFACE || ty == DWG_TYPE_POLYLINE_MESH || ty == DWG_TYPE__3DFACE)
         continue;
-      importModelEntity(o);
+      if (!civilAlignments.count(o->handle.value)) importModelEntity(o);
     }
   }
   if (st.drawing.cadMeshes.empty()) {

@@ -204,7 +204,8 @@ struct ViewportPickResult {
 [[nodiscard]] int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, float tolWorld,
                                          const ray3d::Ray* orbitRay = nullptr, float orthoHalfH = 50.f,
                                          double* outDistSq = nullptr,
-                                         std::vector<int>* outCandidates = nullptr);
+                                         std::vector<int>* outCandidates = nullptr,
+                                         std::vector<double>* outCandidateDistances = nullptr);
 
 /// What visible thing is under this pixel (GitHub issue #564 §2, D-2026-09-28-e). The ONE resolution
 /// the viewport hover and both click paths use, so what pre-highlights is what a click takes.

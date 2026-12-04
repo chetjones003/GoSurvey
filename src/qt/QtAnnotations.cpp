@@ -1,3 +1,4 @@
+#include <GoSurvey/Core/Units.hpp>
 #include "QtAnnotations.hpp"
 #include "QtText.hpp"
 #include "CadCommands.hpp"
@@ -1282,7 +1283,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
     constexpr float fontPixels = 100;
     const double worldPerPixel = textWorld / fontPixels;
     if (annotation.kind == CadAnnotation::Kind::Mtext) { x = annotation.boxMinX; y = annotation.boxMaxY; }
-    if (vp == nullptr && annotation.surveyLabelHasUserOffset) {  // a model view aid, in screen pixels
+    if (annotation.surveyLabelHasUserOffset) {  // a model view aid, in screen pixels
       const int pointIndex = surveyPointIndex(annotation.surveyPointLabelForId);
       if (pointIndex >= 0) {
         const auto& point = state.drawing.surveyPoints[static_cast<std::size_t>(pointIndex)];
@@ -1309,7 +1310,13 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
             const double edgeX = std::abs(unit.x()) > 1.e-5 ? box.width() * .5 / std::abs(unit.x()) : distance;
             const double edgeY = std::abs(unit.y()) > 1.e-5 ? box.height() * .5 / std::abs(unit.y()) : distance;
             const QPointF start = box.center() + unit * std::min(edgeX, edgeY);
-            const double halfWidth = state.drawing.display.surveyLabelLeaderArrowPx;
+            const auto right = camera.RightWorld();
+            const double arrowWorld = leaderStyle ? leaderStyle->leaderArrowSizeInches * annotationMup : 0.0;
+            const QPointF arrowEdge = project(point.easting + right.x * arrowWorld,
+                point.northing + right.y * arrowWorld, point.elevation + right.z * arrowWorld);
+            const double halfWidth = leaderStyle
+                ? std::hypot(arrowEdge.x() - tip.x(), arrowEdge.y() - tip.y()) / 2.36
+                : state.drawing.display.surveyLabelLeaderArrowPx;
             const QPointF base = tip - unit * (halfWidth * 2.36);
             const QPointF side(-unit.y() * halfWidth, unit.x() * halfWidth);
             QColor leaderQColor(249, 115, 22, 220);
@@ -1370,10 +1377,19 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
             *outW = probe.idealWidth() * inchesPerLayoutPx;
             *outH = probe.size().height() * inchesPerLayoutPx;
           };
+          const QPointF east = project(pt.easting + mup, pt.northing, pt.elevation) - ptScreen;
+          const double heading = namedStyle->orientationReference == "View" ? 0.0
+              : std::atan2(-east.y(), east.x()) * 180.0 / 3.14159265358979323846;
+          QTransform orientation;
+          orientation.rotate(-heading);
+          const SurveyPointLabelFormat format{
+              GoSurvey::Core::MetersPerInsUnit(state.drawing.drawingInsUnits,
+                  state.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
+              &state.drawing.display.surveyLabelTemplates, heading};
           const auto parts = LayoutSurveyPointLabelComponents(
               pt, *namedStyle, markerHalfIn, state.surveyPointDisplayPrecision,
               state.drawing.worldDocumentOriginX, state.drawing.worldDocumentOriginY, measurePart,
-              annotation.surveyLabelHasUserOffset);
+              annotation.surveyLabelHasUserOffset, format);
           if (!parts.empty()) {
             QPointF originScreen = ptScreen;
             if (annotation.surveyLabelHasUserOffset) {
@@ -1387,7 +1403,8 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
               }
               const QPointF boxCenter = project(.5 * (annotation.boxMinX + annotation.boxMaxX),
                                                 .5 * (annotation.boxMinY + annotation.boxMaxY), annotation.insZ);
-              originScreen = boxCenter - QPointF(.5 * (uMinX + uMaxX) * pxPerIn, -.5 * (uMinY + uMaxY) * pxPerIn);
+              originScreen = boxCenter - orientation.map(QPointF(.5 * (uMinX + uMaxX) * pxPerIn,
+                                                               -.5 * (uMinY + uMaxY) * pxPerIn));
             }
             for (const auto& part : parts) {
               QColor partColor = color;
@@ -1399,12 +1416,12 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
               const double displayScale = part.textHeightIn * pxPerIn / kSurveyLabelLayoutCapPixels;
               QTextDocument& doc = surveyLabels->layout(kSurveyLabelLayoutCapPixels, part.text, fontFamily, partColor);
               const QPointF attachScreen =
-                  originScreen + QPointF(part.attachX * pxPerIn, -part.attachY * pxPerIn);
-              const QPointF topLeftLocal((part.minX - part.attachX) * pxPerIn,
-                                         -(part.maxY - part.attachY) * pxPerIn);
+                  originScreen + orientation.map(QPointF(part.attachX * pxPerIn, -part.attachY * pxPerIn));
+              const QPointF topLeftLocal((part.left - part.attachX) * pxPerIn,
+                                         -(part.top - part.attachY) * pxPerIn);
               painter.save();
               painter.translate(attachScreen);
-              if (std::fabs(part.rotationDeg) > 1e-3f) painter.rotate(-static_cast<double>(part.rotationDeg));
+              painter.rotate(-heading - static_cast<double>(part.rotationDeg));
               painter.translate(topLeftLocal);
               const double pad = static_cast<double>(part.borderGapIn) * pxPerIn;
               const QRectF box(-pad, -pad * 0.4, doc.idealWidth() * displayScale + pad * 2.0,
@@ -1423,23 +1440,25 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
           }
         }
       }
-      const QPointF anchor = project(x, y, annotation.insZ);
-      const QPointF edge = project(x + right.x * textWorld, y + right.y * textWorld,
-                                   annotation.insZ + right.z * textWorld);
-      const double pixels = std::hypot(edge.x() - anchor.x(), edge.y() - anchor.y());
-      if (!std::isfinite(pixels) || pixels <= 0.0) continue;
-      const double displayScale = pixels * ModelTextVisibilityScale(pixels, modelSpace) / kSurveyLabelLayoutCapPixels;
-      QTextDocument& document =
-          surveyLabels->layout(kSurveyLabelLayoutCapPixels, text, annotation.fontFamily, color);
-      const QPointF center = project(.5 * (annotation.boxMinX + annotation.boxMaxX),
-                                    .5 * (annotation.boxMinY + annotation.boxMaxY), annotation.insZ);
-      painter.save();
-      painter.translate(center - QPointF(document.idealWidth(), document.size().height()) * (.5 * displayScale));
-      painter.scale(displayScale, displayScale);
-      if (!DrawStrokeText(painter, annotation, kSurveyLabelLayoutCapPixels, text, false))
-        document.drawContents(&painter);
-      painter.restore();
-      continue;
+      if (vp == nullptr) {
+        const QPointF anchor = project(x, y, annotation.insZ);
+        const QPointF edge = project(x + right.x * textWorld, y + right.y * textWorld,
+                                     annotation.insZ + right.z * textWorld);
+        const double pixels = std::hypot(edge.x() - anchor.x(), edge.y() - anchor.y());
+        if (!std::isfinite(pixels) || pixels <= 0.0) continue;
+        const double displayScale = pixels * ModelTextVisibilityScale(pixels, modelSpace) / kSurveyLabelLayoutCapPixels;
+        QTextDocument& document =
+            surveyLabels->layout(kSurveyLabelLayoutCapPixels, text, annotation.fontFamily, color);
+        const QPointF center = project(.5 * (annotation.boxMinX + annotation.boxMaxX),
+                                      .5 * (annotation.boxMinY + annotation.boxMaxY), annotation.insZ);
+        painter.save();
+        painter.translate(center - QPointF(document.idealWidth(), document.size().height()) * (.5 * displayScale));
+        painter.scale(displayScale, displayScale);
+        if (!DrawStrokeText(painter, annotation, kSurveyLabelLayoutCapPixels, text, false))
+          document.drawContents(&painter);
+        painter.restore();
+        continue;
+      }
     }
     // A point of the text's own plane, projected: text in plan is at insZ, and tilted TEXT and MTEXT
     // (issue #1700) lie in their plane, so the same affine glyph transform draws both.
@@ -1971,8 +1990,8 @@ void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, flo
 }
 
 void DrawQtViewportAnnotations(QPainter& painter, const AppCommandState& state, const Viewport& viewport,
-                               const Camera& camera, float width, float height) {
-  DrawAnnotations(painter, state, width, height, camera, &viewport, nullptr);
+                               const Camera& camera, float width, float height, SurveyLabelTextCache& surveyLabels) {
+  DrawAnnotations(painter, state, width, height, camera, &viewport, &surveyLabels);
 }
 
 void DrawQtTransformAnnotationPreviews(QPainter& painter, const AppCommandState& state, float cursorLocalX,

@@ -125,7 +125,6 @@ std::string FormatSurveyPointLabelPlain(const SurveyPoint& p, SurveyPointLabelSt
 }
 
 std::string HumanizeCivilLabelExpression(const std::string& raw) {
-  std::string out = raw;
   static const std::pair<const char*, const char*> kMap[] = {
       {"16797697", "Point Number"},
       {"33574914", "Point Elevation"},
@@ -148,10 +147,30 @@ std::string HumanizeCivilLabelExpression(const std::string& raw) {
       {"2609", "OF"},
       {"2657", "AP"},
       {"2449", "CP"},
-      {"\\\\P", "\\P"},
+      {"2450", "CU"},
+      {"2451", "CL"},
   };
-  for (const auto& [from, to] : kMap)
-    ReplaceAll(&out, from, to);
+  std::string out = raw;
+  for (std::size_t start = 0; (start = out.find("<[", start)) != std::string::npos;) {
+    const auto end = out.find("]>", start + 2);
+    if (end == std::string::npos) break;
+    const std::string code = out.substr(start + 2, end - start - 2);
+    std::string decoded;
+    for (std::size_t pos = 0; pos < code.size();) {
+      const auto delimiter = code.find_first_of("(|)", pos);
+      const auto token = code.substr(pos, delimiter - pos);
+      const auto match = std::find_if(std::begin(kMap), std::end(kMap), [&](const auto& entry) {
+        return token == entry.first;
+      });
+      decoded += match == std::end(kMap) ? token : match->second;
+      if (delimiter == std::string::npos) break;
+      decoded += code[delimiter];
+      pos = delimiter + 1;
+    }
+    out.replace(start + 2, code.size(), decoded);
+    start += decoded.size() + 4;
+  }
+  ReplaceAll(&out, "\\\\P", "\\P");
   return out;
 }
 
@@ -343,59 +362,12 @@ std::vector<SurveyPointLabelComponent> MaterializeSurveyPointLabelComponents(
     AssignDefaultComponentLayout(result);
     return result;
   }
-  const SurveyPoint probe{};
-  SurveyPoint probeNamed = probe;
-  probeNamed.labelStyleName = style.name;
-  const SurveyPointLabelStyle kind = ResolveSurveyPointLabelStyle(probeNamed, {}, {style});
-  auto addComp = [&](const char* name, const char* expr) {
-    SurveyPointLabelComponent comp;
-    comp.name = name;
-    comp.contents = expr;
-    comp.textHeightPlottedInches = style.textHeightPlottedInches > 0.f ? style.textHeightPlottedInches : 0.10f;
-    comp.color = style.color.empty() ? "ByBlock" : style.color;
-    result.push_back(std::move(comp));
-  };
-  switch (kind) {
-  case SurveyPointLabelStyle::NumberOnly:
-    addComp("Point Number", "<[Point Number]>");
-    break;
-  case SurveyPointLabelStyle::DescOnly:
-    addComp("Point Description", "<[Full Description(CP)]>");
-    break;
-  case SurveyPointLabelStyle::ElevOnly:
-    addComp("Point Elev", "<[Point Elevation(Uft|P2|RN|AP|Sn|OF)]>");
-    break;
-  case SurveyPointLabelStyle::ElevDesc:
-    addComp("Point Elev", "<[Point Elevation(Uft|P2|RN|AP|Sn|OF)]>");
-    addComp("Point Description", "<[Full Description(CP)]>");
-    break;
-  case SurveyPointLabelStyle::NumberDesc:
-    addComp("Point Number", "<[Point Number]>");
-    addComp("Point Description", "<[Full Description(CP)]>");
-    break;
-  case SurveyPointLabelStyle::NumberElev:
-    addComp("Point Number", "<[Point Number]>");
-    addComp("Point Elev", "<[Point Elevation(Uft|P2|RN|AP|Sn|OF)]>");
-    break;
-  case SurveyPointLabelStyle::NorthEast:
-    addComp("Northing and Easting", "N: <[Northing(Uft|P2|RN|AP|Sn|OF)]>\\PE: <[Easting(Uft|P2|RN|AP|Sn|OF)]>");
-    break;
-  case SurveyPointLabelStyle::NumberNorthEast:
-    addComp("Point Number", "<[Point Number]>");
-    addComp("Northing and Easting", "N: <[Northing(Uft|P2|RN|AP|Sn|OF)]>\\PE: <[Easting(Uft|P2|RN|AP|Sn|OF)]>");
-    break;
-  case SurveyPointLabelStyle::NumberNorthEastElev:
-    addComp("Point Number", "<[Point Number]>");
-    addComp("Northing and Easting", "N: <[Northing(Uft|P2|RN|AP|Sn|OF)]>\\PE: <[Easting(Uft|P2|RN|AP|Sn|OF)]>");
-    addComp("Point Elev", "<[Point Elevation(Uft|P2|RN|AP|Sn|OF)]>");
-    break;
-  case SurveyPointLabelStyle::NumberElevDesc:
-  default:
-    addComp("Point Number", "<[Point Number]>");
-    addComp("Point Elev", "<[Point Elevation(Uft|P2|RN|AP|Sn|OF)]>");
-    addComp("Point Description", "<[Full Description(CP)]>");
-    break;
-  }
+  SurveyPointLabelComponent legacy;
+  legacy.name = "Point label";
+  legacy.contents = "{pointLabel}";
+  legacy.textHeightPlottedInches = style.textHeightPlottedInches > 0.f ? style.textHeightPlottedInches : 0.10f;
+  legacy.color = style.color.empty() ? "ByBlock" : style.color;
+  result.push_back(std::move(legacy));
   AssignDefaultComponentLayout(result);
   return result;
 }
@@ -432,7 +404,12 @@ std::string ApplyCaseModifier(const std::string& text, const std::string& token)
 
 std::string FormatSurveyPointLabelExpression(const SurveyPoint& p, const std::string& expr,
                                              int defaultPrecision, double worldOriginX,
-                                             double worldOriginY) {
+                                             double worldOriginY, const SurveyPointLabelFormat& format) {
+  if (expr == "{pointLabel}") {
+    const SurveyLabelStyleTemplates defaults;
+    return FormatSurveyPointLabelPlain(p, p.labelStyle, format.legacyTemplates ? *format.legacyTemplates : defaults,
+                                       defaultPrecision, worldOriginX, worldOriginY);
+  }
   std::string s = HumanizeCivilLabelExpression(expr);
   std::string out;
   out.reserve(s.size() + 32);
@@ -442,19 +419,29 @@ std::string FormatSurveyPointLabelExpression(const SurveyPoint& p, const std::st
       if (close != std::string::npos) {
         const std::string tok = s.substr(i + 2, close - (i + 2));
         const int prec = ParseCivilPrecision(tok, defaultPrecision);
+        const auto length = [&](double value) {
+          double target = 0.0;
+          if (tok.find("Um") != std::string::npos) target = 1.0;
+          else if (tok.find("Uft") != std::string::npos)
+            target = format.metersPerDrawingUnit == 1200.0 / 3937.0 ? format.metersPerDrawingUnit : .3048;
+          else if (tok.find("Uin") != std::string::npos) target = .0254;
+          if (format.metersPerDrawingUnit > 0.0 && target > 0.0)
+            value *= format.metersPerDrawingUnit / target;
+          return FormatLinear(value, prec);
+        };
         if (tok.rfind("Point Number", 0) == 0) {
           out.append(std::to_string(p.id));
         } else if (tok.rfind("Point Elevation", 0) == 0) {
-          out.append(FormatLinear(static_cast<double>(p.elevation), prec));
+          out.append(length(p.elevation));
         } else if (tok.rfind("Full Description", 0) == 0) {
           out.append(ApplyCaseModifier(p.description, tok));
         } else if (tok.rfind("Raw Description", 0) == 0) {
           const std::string& raw = p.rawDescription.empty() ? p.description : p.rawDescription;
           out.append(ApplyCaseModifier(raw, tok));
         } else if (tok.rfind("Northing", 0) == 0) {
-          out.append(FormatLinear(static_cast<double>(p.northing) + worldOriginY, prec));
+          out.append(length(p.northing + worldOriginY));
         } else if (tok.rfind("Easting", 0) == 0) {
-          out.append(FormatLinear(static_cast<double>(p.easting) + worldOriginX, prec));
+          out.append(length(p.easting + worldOriginX));
         }
         i = close + 2;
         continue;
@@ -480,7 +467,7 @@ std::string FormatSurveyPointLabelExpression(const SurveyPoint& p, const std::st
 std::string FormatSurveyPointWithLabelStyle(const SurveyPoint& p,
                                             const SurveyPointLabelStyleDefinition& style,
                                             int defaultPrecision, double worldOriginX,
-                                            double worldOriginY) {
+                                            double worldOriginY, const SurveyPointLabelFormat& format) {
   if (!style.visible) return {};
   std::string combined;
   auto appendPart = [&](const std::string& part) {
@@ -492,7 +479,7 @@ std::string FormatSurveyPointWithLabelStyle(const SurveyPoint& p,
       style.components.empty() ? MaterializeSurveyPointLabelComponents(style) : style.components;
   for (const SurveyPointLabelComponent& comp : materialized) {
     if (!comp.visible || comp.contents.empty()) continue;
-    appendPart(FormatSurveyPointLabelExpression(p, comp.contents, defaultPrecision, worldOriginX, worldOriginY));
+    appendPart(FormatSurveyPointLabelExpression(p, comp.contents, defaultPrecision, worldOriginX, worldOriginY, format));
   }
   return combined;
 }
@@ -500,7 +487,8 @@ std::string FormatSurveyPointWithLabelStyle(const SurveyPoint& p,
 std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     const SurveyPoint& p, const SurveyPointLabelStyleDefinition& style, double markerHalfInches,
     int defaultPrecision, double worldOriginX, double worldOriginY,
-    const SurveyPointLabelMeasureFn& measureText, bool draggedMode) {
+    const SurveyPointLabelMeasureFn& measureText, bool draggedMode,
+    const SurveyPointLabelFormat& format) {
   if (!style.visible) return {};
   const std::vector<SurveyPointLabelComponent> comps =
       style.components.empty() ? MaterializeSurveyPointLabelComponents(style) : style.components;
@@ -520,7 +508,7 @@ std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     const SurveyPointLabelComponent& comp = comps[i];
     if (!comp.visible || comp.contents.empty()) continue;
     std::string evaluated =
-        FormatSurveyPointLabelExpression(p, comp.contents, defaultPrecision, worldOriginX, worldOriginY);
+        FormatSurveyPointLabelExpression(p, comp.contents, defaultPrecision, worldOriginX, worldOriginY, format);
     if (evaluated.empty()) continue;
     const float hIn = draggedMode && style.draggedTextHeightInches > 0.f
                           ? style.draggedTextHeightInches
@@ -579,14 +567,29 @@ std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     SurveyPointLabelPlacedPart part;
     part.componentIndex = static_cast<int>(idx);
     part.text = e.text;
-    part.minX = minX;
-    part.minY = minY;
-    part.maxX = maxX;
-    part.maxY = maxY;
+    part.left = minX;
+    part.top = maxY;
+    double rotation = comp.rotationDeg;
+    const double displayAngle = std::remainder(rotation + format.orientationDegrees, 360.0);
+    if (style.planReadable && std::abs(displayAngle) > 90.0) rotation += 180.0;
+    const double radians = rotation * 3.14159265358979323846 / 180.0;
+    const double cosine = std::cos(radians), sine = std::sin(radians);
+    part.minX = part.maxX = attachX + (minX - attachX) * cosine - (minY - attachY) * sine;
+    part.minY = part.maxY = attachY + (minX - attachX) * sine + (minY - attachY) * cosine;
+    for (double x : {minX, maxX}) {
+      for (double y : {minY, maxY}) {
+        const double rx = attachX + (x - attachX) * cosine - (y - attachY) * sine;
+        const double ry = attachY + (x - attachX) * sine + (y - attachY) * cosine;
+        part.minX = std::min(part.minX, rx);
+        part.maxX = std::max(part.maxX, rx);
+        part.minY = std::min(part.minY, ry);
+        part.maxY = std::max(part.maxY, ry);
+      }
+    }
     part.attachX = attachX;
     part.attachY = attachY;
     part.textHeightIn = e.heightIn;
-    part.rotationDeg = comp.rotationDeg;
+    part.rotationDeg = static_cast<float>(rotation);
     part.color = !comp.color.empty() ? comp.color : style.color;
     part.borderVisible = comp.borderVisible || (draggedMode && style.draggedBorderVisible);
     part.backgroundMask = comp.backgroundMask;

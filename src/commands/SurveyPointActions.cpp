@@ -1,6 +1,7 @@
 #include "CadCommands.hpp"
 
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Core/Units.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -705,7 +706,10 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
     }
     const auto parts = LayoutSurveyPointLabelComponents(
         p, *namedStyle, markerHalfIn, st.surveyPointDisplayPrecision,
-        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, measureIn, a.surveyLabelHasUserOffset);
+        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, measureIn, a.surveyLabelHasUserOffset,
+        {GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits,
+            st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
+         &st.drawing.display.surveyLabelTemplates});
     if (!parts.empty()) {
       double uMinX = parts[0].minX, uMinY = parts[0].minY;
       double uMaxX = parts[0].maxX, uMaxY = parts[0].maxY;
@@ -827,7 +831,10 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
                              (!namedStyle->components.empty() || !namedStyle->civilTextContents.empty());
   const std::string body = useNamedStyle
       ? FormatSurveyPointWithLabelStyle(p, *namedStyle, st.surveyPointDisplayPrecision,
-                                        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY)
+                                        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
+                                        {GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits,
+            st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
+         &st.drawing.display.surveyLabelTemplates})
       : FormatSurveyPointLabelPlain(p, p.labelStyle, st.drawing.display.surveyLabelTemplates, st.surveyPointDisplayPrecision,
                                     st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY);
   if (body.empty()) {

@@ -1,3 +1,4 @@
+#include <GoSurvey/Core/Units.hpp>
 // Modal Civil 3D-style Label Style Composer for Point Label Styles (Toolspace -> Settings -> Point -> Label Styles).
 #include "EditorWindow.hpp"
 #include "QtAccent.hpp"
@@ -604,8 +605,11 @@ class LabelStylePreviewWidget : public QWidget {
   }
 
   void SetStyle(const SurveyPointLabelStyleDefinition& style, int displayPrecision, bool draggedMode,
-                int highlightedComponent = -1) {
+                int highlightedComponent, const AppCommandState& state) {
     m_Style = style;
+    m_LegacyTemplates = state.drawing.display.surveyLabelTemplates;
+    m_MetersPerDrawingUnit = GoSurvey::Core::MetersPerInsUnit(state.drawing.drawingInsUnits,
+        state.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey);
     m_Precision = displayPrecision;
     m_DraggedMode = draggedMode;
     m_HighlightedComponent = highlightedComponent;
@@ -812,7 +816,9 @@ class LabelStylePreviewWidget : public QWidget {
         *outH = bounds.height() / pxPerIn;
       };
       const auto parts = LayoutSurveyPointLabelComponents(pt, m_Style, markerHalfIn, m_Precision, 0.0, 0.0,
-                                                          measureIn, m_DraggedMode);
+                                                          measureIn, m_DraggedMode,
+                                                          {m_MetersPerDrawingUnit, &m_LegacyTemplates,
+                                                           viewAligned ? 0.0 : m_Camera->yawDeg});
       if (parts.empty()) return;
 
       QPointF origin = pos;
@@ -836,16 +842,12 @@ class LabelStylePreviewWidget : public QWidget {
         const QRectF bounds = fm.boundingRect(QRectF(0, 0, 500, 240), Qt::AlignLeft | Qt::AlignTop, text);
         const QColor partColor = ResolvePreviewColor(part.color, m_Style.color, defaultTextColor);
 
-        double rotDeg = -static_cast<double>(part.rotationDeg);
-        if (!viewAligned) rotDeg -= m_Camera->yawDeg;
-        if (m_Style.planReadable) {
-          double norm = std::fmod(rotDeg, 360.0);
-          if (norm > 180.0) norm -= 360.0;
-          if (norm < -180.0) norm += 360.0;
-          if (norm > 90.0 || norm < -90.0) rotDeg += 180.0;
-        }
-        const QPointF attachScreen = origin + QPointF(part.attachX * pxPerIn, -part.attachY * pxPerIn);
-        const QPointF topLeftLocal((part.minX - part.attachX) * pxPerIn, -(part.maxY - part.attachY) * pxPerIn);
+        const double heading = viewAligned ? 0.0 : m_Camera->yawDeg;
+        QTransform orientation;
+        orientation.rotate(-heading);
+        const double rotDeg = -static_cast<double>(part.rotationDeg) - heading;
+        const QPointF attachScreen = origin + orientation.map(QPointF(part.attachX * pxPerIn, -part.attachY * pxPerIn));
+        const QPointF topLeftLocal((part.left - part.attachX) * pxPerIn, -(part.top - part.attachY) * pxPerIn);
         painter.save();
         painter.translate(attachScreen);
         if (std::fabs(rotDeg) > 1e-3) painter.rotate(rotDeg);
@@ -909,6 +911,8 @@ class LabelStylePreviewWidget : public QWidget {
   enum class DragMode { None, Pan, Orbit };
   std::shared_ptr<PreviewCameraState> m_Camera;
   SurveyPointLabelStyleDefinition m_Style;
+  SurveyLabelStyleTemplates m_LegacyTemplates;
+  double m_MetersPerDrawingUnit = 0.0;
   int m_Precision = 2;
   bool m_DraggedMode = false;
   int m_HighlightedComponent = -1;
@@ -1644,11 +1648,11 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   root->addLayout(buttons);
 
   auto refreshPreviews = [&]() {
-    generalPreview.canvas->SetStyle(working, state.surveyPointDisplayPrecision, false, -1);
+    generalPreview.canvas->SetStyle(working, state.surveyPointDisplayPrecision, false, -1, state);
     UpdatePreviewMeta(generalPreview.meta, working);
-    layoutPreview.canvas->SetStyle(working, state.surveyPointDisplayPrecision, false, activeComponent);
+    layoutPreview.canvas->SetStyle(working, state.surveyPointDisplayPrecision, false, activeComponent, state);
     UpdatePreviewMeta(layoutPreview.meta, working);
-    draggedPreview.canvas->SetStyle(working, state.surveyPointDisplayPrecision, true, -1);
+    draggedPreview.canvas->SetStyle(working, state.surveyPointDisplayPrecision, true, -1, state);
     UpdatePreviewMeta(draggedPreview.meta, working);
   };
 
@@ -1730,7 +1734,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
 
     const bool hasComp = activeComponent >= 0 && activeComponent < static_cast<int>(working.components.size());
     copyCompBtn->setEnabled(!readOnly && hasComp);
-    delCompBtn->setEnabled(!readOnly && hasComp);
+    delCompBtn->setEnabled(working.components.size() > 1 && !readOnly && hasComp);
     upCompBtn->setEnabled(!readOnly && hasComp && activeComponent > 0);
     downCompBtn->setEnabled(!readOnly && hasComp && activeComponent + 1 < static_cast<int>(working.components.size()));
     layoutTree->setEnabled(hasComp);
@@ -1853,6 +1857,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   });
   QObject::connect(delCompBtn, &QToolButton::clicked, &dialog, [&]() {
     if (activeComponent < 0 || activeComponent >= static_cast<int>(working.components.size())) return;
+    if (working.components.size() <= 1) return;
     working.components.erase(working.components.begin() + activeComponent);
     if (activeComponent >= static_cast<int>(working.components.size()))
       activeComponent = static_cast<int>(working.components.size()) - 1;
