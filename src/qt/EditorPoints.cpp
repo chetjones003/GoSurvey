@@ -239,8 +239,6 @@ void EditorWindow::SyncSurveyPointDisplay() {
   const std::pair<const char*, float> floats[] = {
       {"surveyCrossSpan", display.surveyPointCrossSpanPlottedInches},
       {"surveyLabelHeight", display.surveyPointLabelPlottedHeightInches},
-      {"surveyLabelEast", display.surveyLabelOffsetEastPlottedIn},
-      {"surveyLabelNorth", display.surveyLabelOffsetNorthPlottedIn},
       {"surveyLeaderWidth", display.surveyLabelLeaderArrowPx}};
   for (const auto& [name, target] : floats) {
     if (auto* field = dialog->findChild<QDoubleSpinBox*>(name)) {
@@ -275,8 +273,6 @@ bool EditorWindow::VerifySurveyPointDisplayUndoSync(QString& error) {
   const FloatCheck checks[] = {
       {"surveyCrossSpan", &d.surveyPointCrossSpanPlottedInches, 0.5f},
       {"surveyLabelHeight", &d.surveyPointLabelPlottedHeightInches, 0.25f},
-      {"surveyLabelEast", &d.surveyLabelOffsetEastPlottedIn, 1.25f},
-      {"surveyLabelNorth", &d.surveyLabelOffsetNorthPlottedIn, 0.75f},
       {"surveyLeaderWidth", &d.surveyLabelLeaderArrowPx, 12.f}};
   for (const auto& c : checks) {
     auto* field = dialog->findChild<QDoubleSpinBox*>(c.name);
