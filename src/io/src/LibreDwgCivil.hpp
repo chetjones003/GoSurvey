@@ -18,6 +18,29 @@ namespace libredwgcivil {
 // REQ-479 (D-2026-10-31-a): decoders for Civil 3D payloads already embedded in a DWG. They operate on
 // LibreDWG-provided bytes only — no Civil 3D, AutoCAD, bridge, or out-of-process oracle at runtime.
 
+struct FeatureLineText {
+  std::u16string name;
+  std::u16string description;
+};
+
+struct FeatureLineVertex {
+  CadPoint point;
+  bool elevationPoint = false;
+  std::optional<double> relativeElevation;
+  double bulge = 0.0;
+};
+
+struct FeatureLineRecord {
+  std::vector<FeatureLineVertex> vertices;
+  bool closed = false;
+};
+
+[[nodiscard]] std::optional<FeatureLineText> DecodeFeatureLineText(
+    const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart, std::size_t stringBitCount);
+[[nodiscard]] std::optional<FeatureLineRecord> DecodeFeatureLineGeometry(
+    const unsigned char* bytes, std::size_t dataBitCount, bool hasRelativeSurface,
+    bool siteGraph = false);
+
 /// AEC drawing-setup revision 0x5434d150: model units per plotted inch for Civil point symbols.
 [[nodiscard]] std::optional<double> DecodeDrawingScale(const unsigned char* bytes, std::size_t bitCount);
 

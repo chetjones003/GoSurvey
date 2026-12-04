@@ -89,6 +89,7 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTableWidget>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -2478,6 +2479,57 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (m_State.drawingTabs.size() < 2) CreateDrawingFromTemplate();
   SwitchDrawing(1);
   if (m_State.activeDrawingIdx != 1) { error = "Smoke test could not open a drawing"; return false; }
+  auto* ribbon = findChild<QTabWidget*>("ribbon");
+  auto* featurePage = findChild<QWidget*>("ribbonPage_FeatureLineCtx");
+  if (!ribbon || !featurePage || ribbon->isTabVisible(ribbon->indexOf(featurePage))) {
+    error = "Feature Line ribbon must start hidden"; return false;
+  }
+  auto* initialRibbonPage = ribbon->currentWidget();
+  m_State.drawing.featureLineOffsets = {0, 3};
+  m_State.drawing.featureLineVerts = {0, 0, 0, 5, 0, 1, 10, 0, 2};
+  m_State.drawing.featureLineElevPt = {0, 1, 0};
+  m_State.drawing.featureLineClosed = {0};
+  m_State.drawing.featureLineAttrs.resize(1);
+  m_State.drawing.featureLineAttrs.front().id = AllocEntityId(m_State);
+  m_State.drawing.featureLineInfo.resize(1);
+  SelectedEntity feature{};
+  feature.type = SelectedEntity::Type::FeatureLine;
+  feature.index = 0;
+  m_State.selection.push_back(feature);
+  RefreshRibbon();
+  if (ribbon->currentWidget() != featurePage || !ribbon->isTabVisible(ribbon->indexOf(featurePage))) {
+    error = "Selecting a feature line did not activate its ribbon"; return false;
+  }
+  ShowFeatureLineElevations();
+  auto* elevations = findChild<QDialog*>("featureLineElevations");
+  auto* table = elevations ? elevations->findChild<QTableWidget*>("featureLineElevationsTable") : nullptr;
+  auto* remove = elevations ? elevations->findChild<QPushButton*>("featureLineElevDelete") : nullptr;
+  if (!table || !remove || table->rowCount() != 3) {
+    error = QString("Feature Line Elevations expected three rows, got %1").arg(table ? table->rowCount() : -1);
+    return false;
+  }
+  table->setCurrentCell(0, 1);
+  if (remove->isEnabled()) { error = "Feature Line Elevations allowed deleting a PI"; return false; }
+  if (!(table->item(0, 1)->flags() & Qt::ItemIsEditable) ||
+      (table->item(0, 0)->flags() & Qt::ItemIsEditable)) {
+    error = "Feature Line Elevations did not distinguish editable elevations and derived stations"; return false;
+  }
+  table->setCurrentCell(1, 1);
+  if (!remove->isEnabled() || table->item(1, 5)->text() != "Elevation point") {
+    error = "Selecting an elevation point did not enable Delete"; return false;
+  }
+  delete elevations;
+  m_State.selection.clear();
+  m_State.drawing.featureLineOffsets.clear();
+  m_State.drawing.featureLineVerts.clear();
+  m_State.drawing.featureLineElevPt.clear();
+  m_State.drawing.featureLineClosed.clear();
+  m_State.drawing.featureLineAttrs.clear();
+  m_State.drawing.featureLineInfo.clear();
+  RefreshRibbon();
+  if (ribbon->isTabVisible(ribbon->indexOf(featurePage)) || ribbon->currentWidget() != initialRibbonPage) {
+    error = "Clearing the feature line selection did not restore the ribbon"; return false;
+  }
   QElapsedTimer renderWait; renderWait.start();
   while (!m_Viewport->IsRendererReady() && renderWait.elapsed() < 5000)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);

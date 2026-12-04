@@ -113,6 +113,194 @@ class Cursor {
 
 }  // namespace
 
+std::optional<FeatureLineText> DecodeFeatureLineText(const unsigned char* bytes,
+    std::size_t bitCount, std::size_t stringStart, std::size_t stringBitCount) {
+  uint32_t signature = 0;
+  if (bytes == nullptr || stringStart > bitCount || stringBitCount > bitCount - stringStart ||
+      !ReadBits(bytes, stringStart, 0, 32, &signature) || signature != 0x54254150)
+    return std::nullopt;
+  const auto end = stringStart + stringBitCount;
+  Cursor strings(bytes, end, stringStart);
+  std::u16string type, reserved;
+  FeatureLineText result;
+  if (!strings.Text(&type) || type != u"AeccImpFeatureLine") return std::nullopt;
+  if (strings.position == end) return result;
+  if (!strings.Text(&reserved) || !reserved.empty()) return std::nullopt;
+  if (strings.position == end) return result;
+  if (!strings.Text(&result.description) || !strings.Text(&result.name) ||
+      strings.position != end)
+    return std::nullopt;
+  return result;
+}
+
+namespace {
+
+bool ReadLittleDouble(const unsigned char* bytes, std::size_t bitCount, std::size_t offset, double* value);
+
+constexpr uint32_t kOpenFeatureTopology = 0x0c000040;
+constexpr uint32_t kClosedFeatureTopology = 0x0c400040;
+constexpr double kMaxFeatureCoordinate = 1.e10;
+
+bool FeatureBits(Cursor& cursor, unsigned width, uint32_t expected) {
+  uint32_t bits = 0;
+  return cursor.Read(width, &bits) && bits == expected;
+}
+
+struct FeatureSegment {
+  uint32_t start = 0;
+  std::vector<std::pair<uint32_t, double>> elevationPoints;
+  double bulge = 0.0;
+  bool last = false;
+};
+
+bool ReadFeatureSegment(Cursor& data, bool closed, bool siteGraph, FeatureSegment& segment) {
+  const auto begin = data.position;
+  uint32_t code = 0;
+  if (!data.Read(2, &code)) return false;
+  if (code == 2) {
+    uint32_t flags = 0;
+    if (!data.Short(&flags)) return false;
+    segment.last = flags == (closed ? 34u : 2u);
+    if (flags != 50 && !segment.last) return false;
+  } else if (code == 1) {
+    data.position = begin;
+    uint32_t arc = 0;
+    if (!data.Read(32, &arc) || !FeatureBits(data, 12, 0xf01)) return false;
+    segment.last = arc == (closed ? 0x40422000u : 0x40402000u);
+    if (arc != 0x40432000 && !segment.last) return false;
+  } else {
+    return false;
+  }
+  uint32_t mode = 0, flags = 0;
+  if (!(siteGraph ? data.Long(&segment.start) : data.Short(&segment.start)) ||
+      !data.Short(&mode) || mode != (closed ? 2u : 1u) ||
+      !data.Short(&flags) || flags != 1)
+    return false;
+  if (code == 1 && (!data.Double(&segment.bulge) ||
+                    segment.bulge == 0.0 || !FeatureBits(data, 2, 2)))
+    return false;
+
+  // An intermediate elevation point is an actual vertex in the point table. The segment
+  // record supplies its ID, while the other fields described here are the observed flags.
+  const uint32_t extensionTag = code == 1 ? 0x40430044 : 0x83004400;
+  while (true) {
+    const auto extension = data.position;
+    if (!FeatureBits(data, 32, extensionTag)) {
+      data.position = extension;
+      return true;
+    }
+    uint32_t id = 0;
+    double bulge = 0.0;
+    if ((code == 1 ? !FeatureBits(data, 12, 0xf01) : !FeatureBits(data, 4, 0)) ||
+        !data.Short(&id) || id == 0 || !data.Short(&mode) || mode != 1 ||
+        !data.Short(&flags) || flags != 1)
+      return false;
+    if (code == 1 && (!data.Double(&bulge) || bulge == 0.0 || !FeatureBits(data, 2, 2)))
+      return false;
+    segment.elevationPoints.emplace_back(id, bulge);
+  }
+}
+
+std::optional<FeatureLineRecord> ReadFeatureLineGeometryAt(const unsigned char* bytes,
+    std::size_t count, std::size_t start, bool hasRelativeSurface, bool siteGraph) {
+  Cursor data(bytes, count, start);
+  uint32_t nextId = 0, vertexCount = 0, id = 0;
+  const auto readId = [&](uint32_t* value) { return siteGraph ? data.Long(value) : data.Short(value); };
+  if (!readId(&nextId) || !data.Short(&vertexCount) || vertexCount < 2 ||
+      vertexCount >= nextId || !readId(&id) || (!siteGraph && id != 1))
+    return std::nullopt;
+
+  std::unordered_map<uint32_t, FeatureLineVertex> vertices;
+  for (uint32_t i = 0; i < vertexCount; ++i) {
+    FeatureLineVertex vertex;
+    uint32_t flags = 0;
+    if (id == 0 || id >= nextId || !data.Double(&vertex.point.x) ||
+        !data.Double(&vertex.point.y) || !data.Double(&vertex.point.z) ||
+        std::fabs(vertex.point.x) > kMaxFeatureCoordinate || std::fabs(vertex.point.y) > kMaxFeatureCoordinate ||
+        std::fabs(vertex.point.z) > kMaxFeatureCoordinate || !data.Read(3, &flags))
+      return std::nullopt;
+    if (hasRelativeSurface) {
+      double offset = 0.0;
+      if ((flags != 0 && flags != 4) || !ReadLittleDouble(bytes, count, data.position, &offset))
+        return std::nullopt;
+      if (flags == 4) vertex.relativeElevation = offset;
+      data.position += 64;
+    } else if (flags != 2) {
+      return std::nullopt;
+    }
+    if (!vertices.emplace(id, vertex).second || !readId(&id)) return std::nullopt;
+  }
+
+  FeatureLineRecord result;
+  uint32_t topology = 0, repeatedCount = 0;
+  constexpr uint32_t kSingleLineSiteTopology = 0x0c020040;
+  if (id != 0 || !FeatureBits(data, 32, siteGraph ? 0x42901909 : 0x40901901) ||
+      !data.Read(32, &topology) ||
+      (siteGraph ? topology != kSingleLineSiteTopology
+                 : (topology != kOpenFeatureTopology && topology != kClosedFeatureTopology)) ||
+      !FeatureBits(data, 2, 0) ||
+      !data.Short(&repeatedCount) || repeatedCount != vertexCount || !FeatureBits(data, 2, 2))
+    return std::nullopt;
+  result.closed = topology == kClosedFeatureTopology;
+
+  std::vector<FeatureSegment> segments;
+  do {
+    FeatureSegment segment;
+    if (segments.size() >= vertexCount || !ReadFeatureSegment(data, result.closed, siteGraph, segment))
+      return std::nullopt;
+    segments.push_back(std::move(segment));
+  } while (!segments.back().last);
+  if (result.closed && segments.size() < 2) return std::nullopt;
+
+  const auto append = [&](uint32_t key, double bulge, bool elevationPoint) {
+    const auto vertex = vertices.find(key);
+    if (vertex == vertices.end()) return false;
+    auto value = vertex->second;
+    value.elevationPoint = elevationPoint;
+    value.bulge = bulge;
+    result.vertices.push_back(value);
+    vertices.erase(vertex);
+    return true;
+  };
+  for (const auto& segment : segments) {
+    if (!append(segment.start, segment.bulge, false)) return std::nullopt;
+    for (const auto& [key, bulge] : segment.elevationPoints)
+      if (!append(key, bulge, true)) return std::nullopt;
+  }
+  if (!result.closed) {
+    if (vertices.size() != 1) return std::nullopt;
+    uint32_t endId = vertices.begin()->first;
+    if (siteGraph && (!FeatureBits(data, 10, 0x102) || !FeatureBits(data, 10, 0x10a) ||
+                      !data.Long(&endId))) return std::nullopt;
+    if (!append(endId, 0.0, false)) return std::nullopt;
+  }
+  if (!vertices.empty() || result.vertices.size() != vertexCount) return std::nullopt;
+  return result;
+}
+
+}  // namespace
+
+std::optional<FeatureLineRecord> DecodeFeatureLineGeometry(const unsigned char* bytes,
+    std::size_t dataBitCount, bool hasRelativeSurface, bool siteGraph) {
+  // Civil 3D stores standalone and site feature-line graphs in referenced AECC_FEATURE_STYLE records.
+  // Its topology header follows a variable-length list of elevation overrides.
+  uint32_t prefix = 0;
+  if (!ReadBits(bytes, dataBitCount, 0, 16, &prefix) || prefix != 0x2f81)
+    return std::nullopt;
+  std::optional<FeatureLineRecord> result;
+  for (std::size_t offset = 12; offset + 38 <= dataBitCount; ++offset) {
+    uint32_t marker = 0, trailer = 0;
+    if (!ReadBits(bytes, dataBitCount, offset, 32, &marker) || marker != 0x60040002 ||
+        !ReadBits(bytes, dataBitCount, offset + 32, 6, &trailer) || trailer != 0)
+      continue;
+    auto record = ReadFeatureLineGeometryAt(bytes, dataBitCount, offset + 38, hasRelativeSurface, siteGraph);
+    if (!record) continue;
+    if (result) return std::nullopt;
+    result = std::move(record);
+  }
+  return result;
+}
+
 std::optional<PointStyleRecord> DecodePointStyle(const unsigned char* bytes, std::size_t bitCount,
                                                std::size_t stringStart, std::size_t stringBitCount) {
   if (bytes == nullptr || stringStart > bitCount || stringBitCount > bitCount - stringStart)

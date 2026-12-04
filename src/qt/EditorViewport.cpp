@@ -640,6 +640,7 @@ void EditorViewport::paintGL() {
     ext.polylineNormal = &m_State.drawing.userPolylineVertsNormal;
     ext.drawingLayers = &m_State.drawing.drawingLayerTable;
     ext.featureLineVerts = &m_State.drawing.featureLineVerts;
+    ext.featureLineInfo = &m_State.drawing.featureLineInfo;
     ext.featureLineOffsets = &m_State.drawing.featureLineOffsets;
     ext.featureLineClosed = &m_State.drawing.featureLineClosed;
     ext.featureLineAttrs = &m_State.drawing.featureLineAttrs;
@@ -840,6 +841,7 @@ void EditorViewport::paintGL() {
     ext.polylineNormal = &m_State.drawing.userPolylineVertsNormal;
     ext.drawingLayers = &m_State.drawing.drawingLayerTable;
     ext.featureLineVerts = &m_State.drawing.featureLineVerts;
+    ext.featureLineInfo = &m_State.drawing.featureLineInfo;
     ext.featureLineOffsets = &m_State.drawing.featureLineOffsets;
     ext.featureLineClosed = &m_State.drawing.featureLineClosed;
     ext.featureLineAttrs = &m_State.drawing.featureLineAttrs;

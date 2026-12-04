@@ -396,6 +396,7 @@ struct CadExtendedGeometryInput {
   // Feature lines (REQ-087). Same four arrays, same shape — the renderer draws both through one
   // function, so a feature line cannot render differently from a polyline by accident.
   const std::vector<double>* featureLineVerts = nullptr;
+  const std::vector<CadFeatureLineInfo>* featureLineInfo = nullptr;
   const std::vector<int>* featureLineOffsets = nullptr;
   const std::vector<uint8_t>* featureLineClosed = nullptr;
   const std::vector<EntityAttributes>* featureLineAttrs = nullptr;

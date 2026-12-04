@@ -939,6 +939,30 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       if (o.is_object()) {
         i.name = o.value("name", std::string());
         i.description = o.value("description", std::string());
+        const size_t lineIndex = st.drawing.featureLineInfo.size();
+        size_t vertexCount = 0;
+        if (lineIndex + 1 < st.drawing.featureLineOffsets.size()) {
+          const int first = st.drawing.featureLineOffsets[lineIndex];
+          const int end = st.drawing.featureLineOffsets[lineIndex + 1];
+          if (first >= 0 && end >= first && static_cast<size_t>(end) <= st.drawing.featureLineVerts.size() / 3)
+            vertexCount = static_cast<size_t>(end - first);
+        }
+        const auto bulges = o.find("segmentBulges");
+        if (bulges != o.end() && bulges->is_array() && bulges->size() == vertexCount) {
+          for (const auto& value : *bulges) {
+            const double b = value.is_number() ? value.get<double>() : 0.0;
+            i.segmentBulges.push_back(std::isfinite(b) ? b : 0.0);
+          }
+        }
+        i.relativeSurfaceHandle = o.value("relativeSurfaceHandle", std::uint64_t{0});
+        i.relativeSurfaceName = o.value("relativeSurfaceName", std::string());
+        const auto elevations = o.find("relativeElevations");
+        if (elevations != o.end() && elevations->is_array() && elevations->size() == vertexCount) {
+          for (const auto& value : *elevations) {
+            const bool ok = value.is_number() && std::isfinite(value.get<double>());
+            i.relativeElevations.push_back(ok ? std::optional(value.get<double>()) : std::nullopt);
+          }
+        }
         const auto link = o.find("alignmentLink");  // REQ-498.2; a line saved before links read as ordinary
         if (link != o.end() && link->is_object()) {
           i.sourceAlignmentId = link->value("alignmentId", std::uint64_t{0});

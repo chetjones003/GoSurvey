@@ -522,63 +522,6 @@ bool SelectedEntityEqual(const SelectedEntity& a, const SelectedEntity& b) {
 
 }  // namespace
 
-namespace {
-///        (world XY tested against a world rect). When the camera is orbited the caller supplies a
-///        projection so vertices are tested in SCREEN space, where the drag rectangle actually is
-///        (REQ-058). Per-vertex projection keeps the polyline test exact rather than conservative.
-/// FEATURE LINES box-select through this (REQ-087); a polyline is tested by its Document select
-/// shape (issue #1700 phase 5c), whose straight segments get the same test.
-template <class VT>
-bool ChainHitsRect(const std::vector<int>& OFF, const std::vector<VT>& V,
-                   const std::vector<uint8_t>& CLOSED, int pi, float mnX, float mxX, float mnY,
-                   float mxY, bool windowMode,
-                   const std::function<void(float, float, float, float*, float*)>* toTest) {
-  if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= OFF.size())
-    return false;
-  const int v0 = OFF[static_cast<size_t>(pi)];
-  const int v1 = OFF[(static_cast<size_t>(pi)+ 1)];
-  if (v0 >= v1)
-    return false;
-  const bool closed =
-      static_cast<size_t>(pi) < CLOSED.size() && CLOSED[static_cast<size_t>(pi)];
-  const int nVert = v1 - v0;
-  // Vertex in test space: identity in plan view, projected when the caller supplies a mapping.
-  auto vert = [&](int vi, float* ox, float* oy) {
-    const size_t k = static_cast<size_t>(vi) * 3;
-    if (toTest && *toTest)
-      (*toTest)(V[k], V[k + 1], V[k + 2], ox, oy);
-    else {
-      *ox = V[k];
-      *oy = V[k + 1];
-    }
-  };
-  if (windowMode) {
-    for (int vi = v0; vi < v1; ++vi) {
-      float x, y;
-      vert(vi, &x, &y);
-      if (!PointInsideClosedRect(x, y, mnX, mxX, mnY, mxY))
-        return false;
-    }
-    return true;
-  }
-  auto segHitsRect = [&](int va, int vb) -> bool {
-    float x0, y0, x1, y1;
-    vert(va, &x0, &y0);
-    vert(vb, &x1, &y1);
-    return SegIntersectsAABB(x0, y0, x1, y1, mnX, mxX, mnY, mxY);
-  };
-  for (int vi = v0; vi + 1 < v1; ++vi)
-    if (segHitsRect(vi, vi + 1))
-      return true;
-  if (closed && nVert >= 2) {
-    if (segHitsRect(v1 - 1, v0))
-      return true;
-  }
-  return false;
-}
-
-}  // namespace
-
 namespace { EntityAttributes SelectSimilarAttrsOf(const AppCommandState&, const SelectedEntity&); }
 
 void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za, float xb, float yb,
@@ -625,9 +568,6 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     }
     *o0x = lo0x; *o0y = lo0y; *o1x = lo1x; *o1y = lo1y;
   };
-  // Same mapping as \c SP, in the type PolylineHitsRect accepts so polylines test per-vertex.
-  const std::function<void(float, float, float, float*, float*)> projFn =
-      [&](float wx, float wy, float wz, float* sx, float* sy) { SP(wx, wy, wz, sx, sy); };
   if (proj) {  // the drag corners arrive in world coords; move them to screen too
     // At their OWN elevations, not the datum. A fence drawn on a tilted work plane (a UCS) or a
     // raised one (ELEV) does not sit at Z = 0, and projecting it as if it did puts both the drawn
@@ -943,8 +883,8 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     const int nFl =
         static_cast<int>(st.drawing.featureLineOffsets.size() > 0 ? st.drawing.featureLineOffsets.size() - 1 : 0);
     for (int fi = 0; fi < nFl; ++fi) {
-      if (ChainHitsRect(st.drawing.featureLineOffsets, st.drawing.featureLineVerts, st.drawing.featureLineClosed, fi, mnX, mxX,
-                        mnY, mxY, windowMode, proj ? &projFn : nullptr)) {
+      SampleFeatureLinePath(st.drawing, static_cast<size_t>(fi), curvePts);
+      if (CurveHitsRect(curvePts)) {
         SelectedEntity e{};
         e.type = SelectedEntity::Type::FeatureLine;
         e.index = fi;
@@ -1773,30 +1713,19 @@ double CadEntityPickDepthAtPick(const AppCommandState& st, const SelectedEntity&
     return bestDepth;
   }
   case T::FeatureLine: {
-    if (static_cast<size_t>(e.index) + 1 >= st.drawing.featureLineOffsets.size())
-      return 0.0;
-    const int v0 = st.drawing.featureLineOffsets[static_cast<size_t>(e.index)];
-    const int v1 = st.drawing.featureLineOffsets[(static_cast<size_t>(e.index)+ 1)];
+    std::vector<ray3d::Vec3> path;
+    SampleFeatureLinePath(st.drawing, static_cast<size_t>(e.index), path);
+    if (path.size() < 2) return 0.0;
     double bestDepth = useRay ? 1e300 : -1e300;
-    for (int vi = v0; vi + 1 < v1; ++vi) {
-      const size_t A = static_cast<size_t>(vi) * 3, B = (static_cast<size_t>(vi)+ 1) * 3;
-      if (B + 2 >= st.drawing.featureLineVerts.size())
-        break;
+    for (size_t i = 1; i < path.size(); ++i) {
+      const auto& a = path[i - 1];
+      const auto& b = path[i];
       if (useRay) {
         double t = 0.0;
-        (void)ray3d::RaySegmentDistance(
-            *pickRay,
-            ray3d::Vec3{static_cast<float>(st.drawing.featureLineVerts[A]),
-                        static_cast<float>(st.drawing.featureLineVerts[A + 1]),
-                        static_cast<float>(st.drawing.featureLineVerts[A + 2])},
-            ray3d::Vec3{static_cast<float>(st.drawing.featureLineVerts[B]),
-                        static_cast<float>(st.drawing.featureLineVerts[B + 1]),
-                        static_cast<float>(st.drawing.featureLineVerts[B + 2])},
-            &t);
+        (void)ray3d::RaySegmentDistance(*pickRay, a, b, &t);
         bestDepth = std::min(bestDepth, t);
       } else {
-        const double az = st.drawing.featureLineVerts[A + 2], bz = st.drawing.featureLineVerts[B + 2];
-        bestDepth = std::max(bestDepth, std::max(az, bz));
+        bestDepth = std::max(bestDepth, std::max(a.z, b.z));
       }
     }
     return bestDepth;
@@ -1971,26 +1900,17 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float
   {
     const int nFl =
         static_cast<int>(st.drawing.featureLineOffsets.size() > 0 ? st.drawing.featureLineOffsets.size() - 1 : 0);
-    const auto& FV = st.drawing.featureLineVerts;
+    std::vector<ray3d::Vec3> path;
     for (int fi = 0; fi < nFl; ++fi) {
-      const int v0 = st.drawing.featureLineOffsets[static_cast<size_t>(fi)];
-      const int v1 = st.drawing.featureLineOffsets[(static_cast<size_t>(fi)+ 1)];
-      const bool closed = static_cast<size_t>(fi) < st.drawing.featureLineClosed.size() &&
-                          st.drawing.featureLineClosed[static_cast<size_t>(fi)];
       SelectedEntity e{};
       e.type = SelectedEntity::Type::FeatureLine;
       e.index = fi;
       double bestD2 = 1e300;
-      for (int vi = v0; vi + 1 < v1; ++vi) {
-        const size_t A = static_cast<size_t>(vi) * 3, B = (static_cast<size_t>(vi)+ 1) * 3;
-        if (B + 2 >= FV.size())
-          break;
-        bestD2 = std::min(bestD2, d2Segment(FV[A], FV[A + 1], FV[A + 2], FV[B], FV[B + 1], FV[B + 2]));
-      }
-      if (closed && v1 - v0 >= 2) {
-        const size_t A = (static_cast<size_t>(v1)- 1) * 3, B = static_cast<size_t>(v0) * 3;
-        if (A + 2 < FV.size() && B + 2 < FV.size())
-          bestD2 = std::min(bestD2, d2Segment(FV[A], FV[A + 1], FV[A + 2], FV[B], FV[B + 1], FV[B + 2]));
+      SampleFeatureLinePath(st.drawing, static_cast<size_t>(fi), path);
+      for (size_t i = 1; i < path.size(); ++i) {
+        const auto& a = path[i - 1];
+        const auto& b = path[i];
+        bestD2 = std::min(bestD2, d2Segment(a.x, a.y, a.z, b.x, b.y, b.z));
       }
       consider(e, bestD2);
     }

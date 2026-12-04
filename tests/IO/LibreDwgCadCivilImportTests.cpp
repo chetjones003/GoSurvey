@@ -1,4 +1,5 @@
 #include "LibreDwgCadTestFixtures.hpp"
+#include "ToolspaceCatalog.hpp"
 
 TEST_CASE("LibreDWG imports the full layer table of a real R2018 DWG (issue #160)",
           "[dwg][libredwg][issue140][issue160]") {
@@ -419,6 +420,188 @@ TEST_CASE("Civil point-style collections import as drawing-owned named styles",
   CHECK(state.drawing.surveyPoints.size() == 353);
   for (const auto& point : state.drawing.surveyPoints)
     CHECK(point.styleName == "Basic");
+}
+
+TEST_CASE("Civil 3D feature lines import editable geometry without their proxy boxes",
+          "[dwg][libredwg][civil3d][feature-line]") {
+  AppCommandState state;
+  std::vector<std::string> log;
+  const std::string path = SamplePath("civil3d-feature-lines.dwg");
+  REQUIRE(ImportLibreCadFile(state, path.c_str(), log, false));
+
+  CAPTURE(log);
+  REQUIRE(state.drawing.featureLineInfo.size() == 3);
+  CHECK(state.drawing.userPolylineClosed.size() == 6);  // The parcel supplies the remaining proxies.
+  CHECK(std::any_of(log.begin(), log.end(), [](const std::string& line) {
+    return line.find("AECC_FEATURE_LINE(geometry unavailable; cached preview omitted)\" × 1") !=
+           std::string::npos;
+  }));
+  CHECK(std::any_of(log.begin(), log.end(), [](const std::string& line) {
+    return line.find("relative offsets and surface retained; automatic surface updates unavailable") !=
+           std::string::npos;
+  }));
+  CHECK(state.drawing.featureLineOffsets == std::vector<int>{0, 5, 9, 12});
+  CHECK(state.drawing.featureLineClosed == std::vector<uint8_t>{0, 0, 1});
+  CHECK(state.drawing.featureLineElevPt == std::vector<uint8_t>{0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0});
+  CHECK(state.drawing.featureLineInfo[0].name == "Fixture 0");
+  CHECK(state.drawing.featureLineInfo[0].description == "Known feature line");
+  CHECK(state.drawing.featureLineInfo[1].bulgeAt(0) == Catch::Approx(0.2360679775));
+  CHECK(state.drawing.featureLineInfo[1].bulgeAt(1) == Catch::Approx(0.2360679775));
+  CHECK(state.drawing.featureLineAttrs[1].layer == "Feature lines");
+  CHECK(state.drawing.featureLineVerts[5] == 103.0);
+  CHECK(state.drawing.featureLineVerts[8] == 104.0);
+  CHECK(state.drawing.featureLineVerts[11] == 110.0);
+  CHECK(state.drawing.featureLineVerts[29] == 95.0);
+  const auto& relative = state.drawing.featureLineInfo[2];
+  CHECK(relative.relativeSurfaceHandle != 0);
+  CHECK(relative.relativeSurfaceName == "Feature terrain");
+  REQUIRE(relative.relativeElevations.size() == 3);
+  CHECK(relative.relativeElevations[0] == 5.0);
+  CHECK_FALSE(relative.relativeElevations[1].has_value());
+
+  std::vector<std::string> toolspace;
+  AppendToolspaceProspectorLines(state, &toolspace);
+  const auto flHeader = std::find(toolspace.begin(), toolspace.end(), "Feature Lines");
+  REQUIRE(flHeader != toolspace.end());
+  REQUIRE(std::distance(flHeader, toolspace.end()) >= 4);
+  CHECK(flHeader[1] == "Fixture 0");
+  CHECK(flHeader[2] == "Fixture 1");
+  CHECK(flHeader[3] == "Fixture 2");
+
+  // Elevation table uses arc length along curved segments and supports inserting/deleting
+  // an intermediate elevation point on an arc while preserving its total bulge.
+  std::vector<FeatureLineElevRow> rows;
+  REQUIRE(BuildFeatureLineElevTable(state, 1, &rows));
+  REQUIRE(rows.size() == 4);
+  const double originalSeg0Len = rows[0].lengthAhead;
+  CHECK(originalSeg0Len > 20.0);  // arc length exceeds chord length on the curved segment
+  const double originalBulge0 = state.drawing.featureLineInfo[1].bulgeAt(0);
+  {
+    std::vector<std::string> editLog;
+    REQUIRE(InsertFeatureLineElevationPoint(state, 2, originalSeg0Len * 0.5, 102.5f, editLog));
+    REQUIRE(state.drawing.featureLineOffsets[2] - state.drawing.featureLineOffsets[1] == 5);
+    CHECK(state.drawing.featureLineInfo[1].segmentBulges.size() == 5);
+    CHECK(state.drawing.featureLineInfo[1].bulgeAt(0) == Catch::Approx(std::tan(std::atan(originalBulge0) * 0.5)));
+    CHECK(state.drawing.featureLineInfo[1].bulgeAt(1) == Catch::Approx(std::tan(std::atan(originalBulge0) * 0.5)));
+    REQUIRE(DeleteFeatureLineElevationPoint(state, 2, 2, editLog));
+    REQUIRE(state.drawing.featureLineOffsets[2] - state.drawing.featureLineOffsets[1] == 4);
+    CHECK(state.drawing.featureLineInfo[1].bulgeAt(0) == Catch::Approx(originalBulge0));
+  }
+
+  SelectedEntity picked;
+  const double arcX = 1008.81966 - state.drawing.worldDocumentOriginX;
+  const double arcY = 2092.63932 - state.drawing.worldDocumentOriginY;
+  REQUIRE(PickClosestCadEntity(state, arcX, arcY, 0.05f, &picked, nullptr));
+  CHECK(picked.type == SelectedEntity::Type::FeatureLine);
+  CHECK(picked.index == 1);
+
+  ScratchDir scratch("civil-feature-line-roundtrip");
+  const std::string saved = (scratch.path / "feature-lines.dwg").string();
+  REQUIRE(SaveDrawingDocument(state, saved.c_str(), log));
+  AppCommandState reopened;
+  REQUIRE(OpenDrawingDocument(reopened, saved.c_str(), log));
+  REQUIRE(reopened.drawing.featureLineInfo.size() == 3);
+  CHECK(reopened.drawing.featureLineInfo[1].segmentBulges == state.drawing.featureLineInfo[1].segmentBulges);
+  CHECK(reopened.drawing.featureLineInfo[2].relativeSurfaceHandle == relative.relativeSurfaceHandle);
+  CHECK(reopened.drawing.featureLineInfo[2].relativeSurfaceName == relative.relativeSurfaceName);
+  CHECK(reopened.drawing.featureLineInfo[2].relativeElevations == relative.relativeElevations);
+  CHECK(reopened.drawing.userPolylineClosed.size() == state.drawing.userPolylineClosed.size());
+}
+
+TEST_CASE("Civil 3D single-line site graphs preserve segment order with sparse vertex IDs",
+          "[dwg][libredwg][civil3d][feature-line]") {
+  // Synthetic site graph with vertex storage order 303, 301, 302 and segment order
+  // 301 -> 303 -> 302. The coordinates are independent of the reported drawing.
+  const unsigned char bytes[] = {
+      0x2f, 0x81, 0x60, 0x04, 0x00, 0x02, 0x00, 0x30, 0x01, 0x00, 0x00, 0x40, 0xc2,
+      0xf0, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xd1, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x3e, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x0a, 0x10, 0x10, 0x5a, 0x02, 0x00, 0x01, 0x52, 0x0b, 0x80, 0x40, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x94, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x71, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2e, 0x40, 0x52, 0x14,
+      0x80, 0xc8, 0x48, 0x60, 0x10, 0x02, 0x00, 0x81, 0xd2, 0x64, 0x16, 0x80, 0x80,
+      0x00, 0x20, 0x28, 0x0c, 0x81, 0x05, 0xe0, 0x20, 0x00, 0x08, 0x0a, 0x02, 0x81,
+      0x21, 0x41, 0x70, 0x08, 0x00, 0x00,
+  };
+  const auto decoded = libredwgcivil::DecodeFeatureLineGeometry(bytes, 877, false, true);
+  REQUIRE(decoded.has_value());
+  REQUIRE(decoded->vertices.size() == 3);
+  CHECK_FALSE(decoded->closed);
+  CHECK(decoded->vertices[0].point.x == 0);
+  CHECK(decoded->vertices[1].point.x == 20);
+  CHECK(decoded->vertices[1].point.z == 12);
+  CHECK(decoded->vertices[2].point.x == 50);
+  CHECK(decoded->vertices[2].point.z == 15);
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(bytes, 876, false, true).has_value());
+}
+
+TEST_CASE("Civil 3D feature-line decoders reject malformed or truncated inputs safely",
+          "[dwg][libredwg][civil3d][feature-line]") {
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineText(nullptr, 64, 32, 32).has_value());
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(nullptr, 64, false).has_value());
+  const std::vector<unsigned char> wrongPrefix = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineText(wrongPrefix.data(), 64, 32, 32).has_value());
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineText(wrongPrefix.data(), 64, 80, 16).has_value());
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(wrongPrefix.data(), 64, false).has_value());
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(wrongPrefix.data(), 64, true).has_value());
+  const std::vector<unsigned char> validPrefixOnly = {0x2f, 0x81, 0x60, 0x04, 0x00, 0x02, 0x00};
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(validPrefixOnly.data(), validPrefixOnly.size() * 8, false).has_value());
+}
+
+TEST_CASE("Curved feature lines keep near-full-circle bulges and rendered-chord picking accuracy",
+          "[dwg][libredwg][civil3d][feature-line]") {
+  // Boundary 1: deleting an elevation point on a near-full-circle arc (bulge = 1,000,000)
+  // reconstructs the original bulge without flattening.
+  {
+    AppCommandState state;
+    state.drawing.featureLineOffsets = {0, 2};
+    state.drawing.featureLineVerts = {0.0, 0.0, 10.0, 1.0, 0.0, 12.0};
+    state.drawing.featureLineClosed = {0};
+    state.drawing.featureLineElevPt = {0, 0};
+    CadFeatureLineInfo info;
+    info.name = "NearCircle";
+    info.segmentBulges = {1000000.0, 0.0};
+    state.drawing.featureLineInfo.push_back(std::move(info));
+    state.drawing.featureLineAttrs.push_back(EntityAttributes{});
+
+    std::vector<FeatureLineElevRow> rows;
+    REQUIRE(BuildFeatureLineElevTable(state, 0, &rows));
+    REQUIRE(rows.size() == 2);
+    std::vector<std::string> editLog;
+    REQUIRE(InsertFeatureLineElevationPoint(state, 1, rows[0].lengthAhead * 0.5, 11.0f, editLog));
+    REQUIRE(state.drawing.featureLineInfo[0].segmentBulges.size() == 3);
+    REQUIRE(DeleteFeatureLineElevationPoint(state, 1, 2, editLog));
+    REQUIRE(state.drawing.featureLineInfo[0].segmentBulges.size() == 2);
+    CHECK(state.drawing.featureLineInfo[0].bulgeAt(0) == Catch::Approx(1000000.0).epsilon(1e-6));
+  }
+
+  // Boundary 2: a radius-100 semicircle's rendered chord midpoint is selectable within 0.05 tolerance
+  // because rendering and picking share PlanBulgeArcSegmentCount.
+  {
+    AppCommandState state;
+    state.drawing.featureLineOffsets = {0, 2};
+    state.drawing.featureLineVerts = {0.0, 0.0, 0.0, 200.0, 0.0, 0.0};
+    state.drawing.featureLineClosed = {0};
+    state.drawing.featureLineElevPt = {0, 0};
+    CadFeatureLineInfo info;
+    info.name = "Radius100Semi";
+    info.segmentBulges = {1.0, 0.0};
+    state.drawing.featureLineInfo.push_back(std::move(info));
+    state.drawing.featureLineAttrs.push_back(EntityAttributes{});
+
+    const BulgeArcSpan arc = BulgeArc(0.0, 0.0, 200.0, 0.0, 1.0);
+    REQUIRE(arc.valid);
+    const int nseg = PlanBulgeArcSegmentCount(arc);
+    CHECK(nseg > 96);  // finer than fixed 7.5-deg chords (which had ~0.214 sagitta at R=100)
+    const double u0 = arc.startAngle;
+    const double u1 = arc.startAngle + arc.sweep / static_cast<double>(nseg);
+    const double midX = 0.5 * ((arc.cx + arc.radius * std::cos(u0)) + (arc.cx + arc.radius * std::cos(u1)));
+    const double midY = 0.5 * ((arc.cy + arc.radius * std::sin(u0)) + (arc.cy + arc.radius * std::sin(u1)));
+    SelectedEntity picked;
+    REQUIRE(PickClosestCadEntity(state, midX, midY, 0.05f, &picked, nullptr));
+    CHECK(picked.type == SelectedEntity::Type::FeatureLine);
+    CHECK(picked.index == 0);
+  }
 }
 
 TEST_CASE("Civil 3D proxy graphics expose their 3D-polyline display primitives",

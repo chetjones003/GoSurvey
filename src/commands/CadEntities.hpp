@@ -1720,6 +1720,16 @@ struct CadGradingPreset {
 struct CadFeatureLineInfo {
   std::string name;         ///< What the user called it. Not required to be unique.
   std::string description;
+  /// Optional outgoing XY arc bulge per vertex, indexed relative to this feature line.
+  std::vector<double> segmentBulges;
+  /// Provenance from the Civil DWG: source surface and original offsets per vertex.
+  /// The editable feature line stores the evaluated absolute elevations separately.
+  std::uint64_t relativeSurfaceHandle = 0;
+  std::string relativeSurfaceName;
+  std::vector<std::optional<double>> relativeElevations;
+  [[nodiscard]] double bulgeAt(size_t vertex) const {
+    return vertex < segmentBulges.size() ? segmentBulges[vertex] : 0.0;
+  }
   /// Present only on a GRADING result. Absent means an ordinary feature line, which is what every
   /// drawing saved before issue #997 loads as.
   std::optional<CadGradingDefinition> grading;

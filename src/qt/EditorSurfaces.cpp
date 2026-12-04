@@ -15,11 +15,14 @@
 
 #include <QCheckBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -33,7 +36,9 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 
 using surfaceui::Q;
 using surfaceui::S;
@@ -756,6 +761,246 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     return nullptr;
   }
   return menuPtr;
+}
+
+void EditorWindow::ShowFeatureLineElevations() {
+  if (auto* prior = findChild<QDialog*>("featureLineElevations")) {
+    delete prior;
+  }
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName("featureLineElevations");
+  dialog->setWindowTitle("Feature Line Elevations");
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(18, 16, 18, 14);
+  layout->setSpacing(12);
+  auto* header = new QHBoxLayout;
+  auto* featureLabel = new QLabel("&Feature line", dialog);
+  auto* feature = new QComboBox(dialog); feature->setObjectName("featureLineElevationsFeature");
+  featureLabel->setBuddy(feature);
+  header->addWidget(featureLabel);
+  feature->setMinimumContentsLength(22);
+  feature->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  header->addWidget(feature);
+  header->addStretch();
+  auto* summary = new QLabel(dialog);
+  header->addWidget(summary);
+  layout->addLayout(header);
+  EnsureEntityIds(m_State);
+  auto refreshFeatureLines = [this, feature](std::uint64_t preferredId) {
+    EnsureEntityIds(m_State);
+    const QSignalBlocker blocker(feature);
+    feature->clear();
+    for (size_t i = 0; i + 1 < m_State.drawing.featureLineOffsets.size(); ++i) {
+      const QString label = i < m_State.drawing.featureLineInfo.size() && !m_State.drawing.featureLineInfo[i].name.empty()
+          ? QString::fromUtf8(m_State.drawing.featureLineInfo[i].name.c_str()) : QString("Feature line %1").arg(i + 1);
+      feature->addItem(label, QVariant::fromValue<qulonglong>(m_State.drawing.featureLineAttrs[i].id));
+    }
+    feature->setCurrentIndex(feature->findData(QVariant::fromValue<qulonglong>(preferredId)));
+  };
+  const std::uint64_t preferredFeatureId = m_State.featureLineElevIndex >= 0 &&
+      static_cast<size_t>(m_State.featureLineElevIndex) < m_State.drawing.featureLineAttrs.size()
+      ? m_State.drawing.featureLineAttrs[static_cast<size_t>(m_State.featureLineElevIndex)].id : 0;
+  refreshFeatureLines(preferredFeatureId);
+  if (feature->currentIndex() < 0 && feature->count() > 0) feature->setCurrentIndex(0);
+  auto* table = new QTableWidget(dialog); table->setObjectName("featureLineElevationsTable");
+  table->setColumnCount(6);
+  table->setHorizontalHeaderLabels({"Station", "Elevation", "Run ahead", "Back grade %", "Ahead grade %", "Point type"});
+  table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+  table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+  table->verticalHeader()->setDefaultSectionSize(28);
+  table->setAlternatingRowColors(true);
+  table->setShowGrid(false);
+  table->setStyleSheet(
+      "QTableWidget::item { padding: 0 10px; border-right: 1px solid palette(mid); }"
+      "QTableWidget::item:selected { background: #35566b; color: #ffffff; }");
+  const QFont fixedFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  for (int column = 0; column < 5; ++column)
+    table->horizontalHeaderItem(column)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  table->horizontalHeaderItem(2)->setToolTip("Plan distance to the next point");
+  table->setSelectionMode(QAbstractItemView::SingleSelection);
+  table->setSelectionBehavior(QAbstractItemView::SelectItems);
+  table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
+                         QAbstractItemView::AnyKeyPressed);
+  layout->addWidget(table, 1);
+  auto* actions = new QHBoxLayout;
+  auto* raise = new QPushButton("Raise / lower…", dialog); raise->setObjectName("featureLineElevRaise");
+  auto* insert = new QPushButton("Insert elevation point…", dialog); insert->setObjectName("featureLineElevInsert");
+  auto* remove = new QPushButton("Delete elevation point", dialog); remove->setObjectName("featureLineElevDelete");
+  actions->addWidget(raise);
+  actions->addWidget(insert);
+  actions->addWidget(remove);
+  actions->addStretch();
+  auto* close = new QPushButton("Close", dialog);
+  connect(close, &QPushButton::clicked, dialog, &QDialog::close);
+  actions->addWidget(close);
+  layout->addLayout(actions);
+  auto* status = new QLabel(dialog); status->setObjectName("featureLineElevStatus"); status->setWordWrap(true); layout->addWidget(status);
+  const auto updateActions = [table, raise, insert, remove] {
+    const auto* point = table->item(table->currentRow(), 5);
+    raise->setEnabled(table->rowCount() > 0);
+    insert->setEnabled(table->rowCount() > 0);
+    remove->setEnabled(point && point->data(Qt::UserRole + 1).toBool());
+  };
+  connect(table, &QTableWidget::currentCellChanged, dialog, updateActions);
+
+  auto fill = [this, feature, table, status, summary, updateActions, fixedFont]() {
+    table->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
+    table->setProperty("cadGpuRevision", m_State.cadGpuRevision);
+    const int fi = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+    const int previousRow = table->currentRow(), previousColumn = table->currentColumn();
+    const QSignalBlocker blockTable(table);
+    std::vector<FeatureLineElevRow> rows;
+    if (!BuildFeatureLineElevTable(m_State, fi, &rows)) {
+      table->setRowCount(0);
+      summary->clear();
+      status->setText(fi < 0 ? "Select a feature line." : "This feature line needs at least two points.");
+      updateActions();
+      return;
+    }
+    table->setRowCount(static_cast<int>(rows.size()));
+    for (size_t r = 0; r < rows.size(); ++r) {
+      const auto& row = rows[r];
+      const QStringList values{QString::number(row.station, 'f', 3), QString::number(row.elevation, 'f', 3),
+          QString::number(row.lengthAhead, 'f', 3), std::isnan(row.gradeBackPct) ? QString("—") : QString::number(row.gradeBackPct, 'f', 3),
+          std::isnan(row.gradeAheadPct) ? QString("—") : QString::number(row.gradeAheadPct, 'f', 3),
+          row.isElevationPoint ? QString("Elevation point") : QString("PI")};
+      for (int c = 0; c < table->columnCount(); ++c) {
+        auto* item = new QTableWidgetItem(values[c]);
+        item->setData(Qt::UserRole, row.vertexIndex + 1);
+        item->setData(Qt::UserRole + 1, row.isElevationPoint);
+        item->setTextAlignment((c == 5 ? Qt::AlignHCenter : Qt::AlignRight) | Qt::AlignVCenter);
+        if (c != 5) {
+          QFont numberFont = fixedFont;
+          numberFont.setPointSizeF(table->font().pointSizeF());
+          item->setFont(numberFont);
+        }
+        if (c == 0 || c == 2 || c == 5 || (c == 3 && std::isnan(row.gradeBackPct)) ||
+            (c == 4 && std::isnan(row.gradeAheadPct))) {
+          item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+        } else {
+          QFont editable = item->font();
+          editable.setBold(true);
+          item->setFont(editable);
+        }
+        table->setItem(static_cast<int>(r), c, item);
+      }
+    }
+    table->setCurrentCell(std::clamp(previousRow, 0, table->rowCount() - 1),
+                          previousColumn < 0 ? 1 : previousColumn);
+    summary->setText(QString("%1 points  ·  Plan length %2").arg(rows.size()).arg(
+        rows.back().station + rows.back().lengthAhead, 0, 'f', 3));
+    status->setText("Double-click a bold value or press F2 to edit.");
+    updateActions();
+  };
+  auto ensureCurrent = [this, dialog, feature, table, status, fill, refreshFeatureLines]() {
+    const bool sameDocument = dialog->property("documentGeneration").toULongLong() == m_DocumentGeneration;
+    if (sameDocument && table->property("cadGpuRevision").toUInt() == m_State.cadGpuRevision) return true;
+    const std::uint64_t preferredId = sameDocument ? feature->currentData().toULongLong() : 0;
+    refreshFeatureLines(preferredId);
+    dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
+    fill();
+    status->setText("Drawing changed. Elevation rows were refreshed; review the selected line before editing.");
+    return false;
+  };
+  QObject::connect(feature, qOverload<int>(&QComboBox::currentIndexChanged), dialog, [this, feature, fill](int i) {
+    if (i >= 0) {
+      m_State.featureLineElevIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+      fill();
+    }
+  });
+  QObject::connect(table, &QTableWidget::itemChanged, dialog, [this, feature, status, fill, ensureCurrent](QTableWidgetItem* item) {
+    if (!item || !(item->flags() & Qt::ItemIsEditable)) return;
+    if (!ensureCurrent()) return;
+    bool ok = false; const double value = item->text().toDouble(&ok);
+    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs,
+        feature->currentData().toULongLong());
+    if (featureIndex < 0) { status->setText("Select a feature line before editing."); return; }
+    const int fl = featureIndex + 1;
+    const int point = item->data(Qt::UserRole).toInt();
+    bool applied = false;
+    if (ok && std::isfinite(value) && value >= std::numeric_limits<float>::lowest() &&
+        value <= std::numeric_limits<float>::max()) {
+      if (item->column() == 1) applied = SetFeatureLinePointElevation(m_State, fl, point, static_cast<float>(value), m_Log);
+      else if (item->column() == 3) applied = SetFeatureLineGradeBack(m_State, fl, point, value, m_Log);
+      else if (item->column() == 4) applied = SetFeatureLineGradeAhead(m_State, fl, point, value, m_Log);
+    }
+    const bool parsed = ok && std::isfinite(value);
+    const bool inRange = parsed && value >= std::numeric_limits<float>::lowest() &&
+                         value <= std::numeric_limits<float>::max();
+    const QString message = applied ? "Elevation edit applied." :
+        !parsed ? "Enter a finite number." :
+        !inRange ? "Elevation is outside the supported range." :
+        (m_Log.empty() ? "Invalid elevation or grade." : QString::fromUtf8(m_Log.back().c_str()));
+    if (applied) Refresh();
+    fill();
+    status->setText(message);
+  });
+  QObject::connect(raise, &QPushButton::clicked, dialog, [this, feature, status, fill, ensureCurrent] {
+    if (!ensureCurrent()) return;
+    bool ok = false; const double delta = QInputDialog::getDouble(this, "Raise / lower elevations", "Elevation change", 0.0, -1.0e9, 1.0e9, 3, &ok);
+    if (!ok || !ensureCurrent()) return;
+    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+    const bool changed = featureIndex >= 0 && RaiseFeatureLineElevations(m_State, featureIndex + 1, static_cast<float>(delta), m_Log);
+    if (changed) Refresh();
+    fill();
+    status->setText(changed ? "Feature line elevations adjusted." : featureIndex < 0
+        ? "Select a feature line before raising or lowering elevations."
+        : (m_Log.empty() ? "No change." : QString::fromUtf8(m_Log.back().c_str())));
+  });
+  QObject::connect(insert, &QPushButton::clicked, dialog, [this, dialog, feature, table, status, fill, ensureCurrent] {
+    if (!ensureCurrent()) return;
+    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+    std::vector<FeatureLineElevRow> rows;
+    if (!BuildFeatureLineElevTable(m_State, featureIndex, &rows)) return;
+    size_t from = static_cast<size_t>(std::max(0, table->currentRow()));
+    if (from == rows.size() - 1 && rows[from].lengthAhead == 0.0) --from;
+    const auto& start = rows[from];
+    const auto& end = rows[(from + 1) % rows.size()];
+    QDialog input(dialog);
+    input.setWindowTitle("Insert Elevation Point");
+    QFormLayout form(&input);
+    QDoubleSpinBox station(&input), elevation(&input);
+    station.setDecimals(3);
+    station.setRange(0.0, rows.back().station + rows.back().lengthAhead);
+    station.setValue(start.station + start.lengthAhead * 0.5);
+    elevation.setDecimals(3);
+    elevation.setRange(-1.0e9, 1.0e9);
+    elevation.setValue((static_cast<double>(start.elevation) + end.elevation) * 0.5);
+    form.addRow("&Station", &station);
+    form.addRow("&Elevation", &elevation);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &input);
+    buttons.button(QDialogButtonBox::Ok)->setText("Insert");
+    connect(&buttons, &QDialogButtonBox::accepted, &input, &QDialog::accept);
+    connect(&buttons, &QDialogButtonBox::rejected, &input, &QDialog::reject);
+    form.addRow(&buttons);
+    if (input.exec() != QDialog::Accepted || !ensureCurrent()) return;
+    const bool changed = InsertFeatureLineElevationPoint(m_State, featureIndex + 1, station.value(),
+                                                        static_cast<float>(elevation.value()), m_Log);
+    if (changed) Refresh();
+    fill();
+    status->setText(changed ? "Elevation point inserted." :
+        (m_Log.empty() ? "Could not insert elevation point." : QString::fromUtf8(m_Log.back().c_str())));
+  });
+  QObject::connect(remove, &QPushButton::clicked, dialog, [this, feature, table, status, fill, ensureCurrent] {
+    if (!ensureCurrent()) return;
+    const int row = table->currentRow();
+    if (row < 0 || !table->item(row, 1)) { status->setText("Select an elevation point to delete."); return; }
+    const int point = table->item(row, 1)->data(Qt::UserRole).toInt();
+    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+    const bool changed = featureIndex >= 0 && DeleteFeatureLineElevationPoint(m_State, featureIndex + 1, point, m_Log);
+    if (changed) Refresh();
+    fill();
+    status->setText(changed ? "Elevation point deleted." : featureIndex < 0
+        ? "Select a feature line before deleting an elevation point."
+        : (m_Log.empty() ? "Only elevation points can be deleted here." : QString::fromUtf8(m_Log.back().c_str())));
+  });
+  fill();
+  dialog->setMinimumSize(690, 340);
+  const int visibleRows = std::clamp(table->rowCount(), 5, 12);
+  dialog->resize(740, 142 + visibleRows * table->verticalHeader()->defaultSectionSize());
+  dialog->show();
 }
 
 toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget* tree, QTreeWidgetItem* item) {
