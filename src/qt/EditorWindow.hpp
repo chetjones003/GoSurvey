@@ -388,3 +388,6 @@ private:
 QString QtAsset(const QString& relative);
 
 QIcon CadCommandIcon(const QString& icon);
+
+constexpr int kAdaptiveDockWidthThreshold = 1320;
+int ToolspaceTabIndex(AppCommandState::ToolspaceTab tab);

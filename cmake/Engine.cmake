@@ -245,6 +245,10 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
 set_source_files_properties(src/io/src/LibreDwg.cpp src/io/src/LibreDwgCad.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${GOSURVEY_LIBREDWG_DIR}/src")
 
+target_sources(gosurvey_io PRIVATE
+  src/io/src/AcisSatRecords.cpp
+)
+
 # --- Application domain -------------------------------------------------------------------------
 # The command layer and everything else the app, the headless driver and the tests share. Nothing
 # here opens a window or needs a GPU. Each executable supplies the platform seams: file dialogs

@@ -11,6 +11,8 @@ gosurvey_target_warnings(gosurvey_qt_text)
 add_library(gosurvey_qt_frontend STATIC
   src/qt/DrawingDocumentTabBar.cpp
   src/qt/EditorWindow.cpp
+  src/qt/EditorWindowWorkspace.cpp
+  src/qt/EditorWindowCommandActions.cpp
   src/qt/EditorInput.cpp
   src/qt/EditorHelp.cpp
   src/qt/EditorRibbon.cpp
@@ -21,6 +23,7 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/QtViewCube.cpp
   src/qt/QtAnnotations.cpp
   src/qt/EditorViewport.cpp
+  src/qt/EditorViewportSelection.cpp
   src/qt/EditorViewportControls.cpp
   src/qt/EditorProjects.cpp
   src/qt/EditorProjectSettings.cpp
@@ -57,11 +60,13 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/AdjustmentWindow.cpp
   src/qt/AdjustmentEditor.cpp
   src/qt/PdfWindow.cpp
+  src/qt/PdfWindowExtract.cpp
   src/qt/PdfWindowCompare.cpp
   src/qt/PdfScaleUi.cpp
   src/qt/PdfWindowDimensions.cpp
   src/qt/FailureReport.cpp
   src/renderer/src/ViewportRenderer.cpp
+  src/renderer/src/ViewportDevice.cpp
   src/renderer/src/ViewportHatchPass.cpp
   src/renderer/src/ViewportThumbnailCapture.cpp
   src/pdf/src/PdfAttach.cpp

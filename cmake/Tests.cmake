@@ -141,6 +141,12 @@ add_executable(GoSurveyTests
   tests/IO/LandXmlExportTests.cpp
   tests/IO/LandXmlImportTests.cpp
   tests/IO/LibreDwgCadTests.cpp
+  tests/IO/LibreDwgCadBlockAndSolidTests.cpp
+  tests/IO/LibreDwgCadCivilImportTests.cpp
+  tests/IO/LibreDwgCadEntityTests.cpp
+  tests/IO/LibreDwgCadEntityPlaneTests.cpp
+  tests/IO/LibreDwgCadLayoutAndStyleTests.cpp
+  tests/IO/LibreDwgCadPaperEntityTests.cpp
   tests/IO/LibreDwgTests.cpp
   tests/IO/PlotFontTests.cpp
   tests/IO/PlotSheetPdfTests.cpp
@@ -153,6 +159,7 @@ add_executable(GoSurveyTests
   tests/IO/SurveyCsvValidateTests.cpp
   tests/AlignmentDwgTests.cpp
   tests/CadBlockImportTests.cpp
+  tests/CadPipeCatalogTests.cpp
   tests/CadLibraryExportTests.cpp
   tests/MeshPayloadRoundTripTests.cpp
   # Projects and the shared point database
@@ -165,12 +172,20 @@ add_executable(GoSurveyTests
   tests/Survey/ProjectPointRulesTests.cpp
   # Survey maths and coordinates
   tests/Survey/TraverseTests.cpp
+  tests/Survey/TraverseRw5ImportTests.cpp
   tests/Survey/CoordinateSystemsTests.cpp
   tests/Survey/AlignmentSpecTests.cpp
   tests/Survey/AlignmentProfileTests.cpp
   tests/TransformationTests.cpp
   # Geometry and the document model
   tests/BrepTests.cpp
+  tests/BrepSweepTests.cpp
+  tests/BrepSliceTests.cpp
+  tests/BrepBooleanTests.cpp
+  tests/BrepPipeBooleanTests.cpp
+  tests/BrepPolysolidTests.cpp
+  tests/BrepMassTests.cpp
+  tests/BrepTessellationTests.cpp
   tests/SplineTests.cpp
   tests/HatchGeomTests.cpp
   tests/ZStoreTests.cpp
