@@ -93,9 +93,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python .github/scripts/check_split_only.py --base-ref "$env:BASE_SHA"
 
-  # File-size gate (#1213).
-  # Advisory: the size step is continue-on-error, so its failure stays visible in the log but the job
-  # (and the PR check) passes while legacy oversized files are split down.
+  # File-size gate (ADR-0005, issues #1213 and #1580).
+  # Every tracked C/C++ source file outside third_party/ must stay at or under 3,000 lines.
   file-size-gate:
     name: PR gate / file size
     runs-on: [self-hosted, Windows, X64, gosurvey-pr-build]
@@ -106,18 +105,7 @@ jobs:
           fetch-depth: 1
 
       - name: Enforce C/C++ source file-size limit
-        continue-on-error: true
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$env:BASE_SHA"
-          $allowGrowth = @()
-          # Approved for PR #1553 only; keep the beta baseline unchanged for future PRs.
-          if ($env:PR_NUMBER -eq '1553') {
-            $allowGrowth = @('--allow-growth', 'src/qt/EditorWindow.cpp')
-          }
-          python .github/scripts/check_file_size.py --base-ref "$env:BASE_SHA" @allowGrowth
+        run: python .github/scripts/check_file_size.py
 
   security-gitleaks:
     name: security / gitleaks
