@@ -50,6 +50,7 @@
 #include "ProjectWarnings.hpp"
 #include "GoSurvey/Document/PlotScales.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
+#include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "ToolspaceCatalog.hpp"
 #include "Version.hpp"
 #include <QAction>
@@ -287,8 +288,8 @@ void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs) {
   outer->setSpacing(0);
 
   auto* ribbonRow = new QHBoxLayout;
-  ribbonRow->setContentsMargins(0, 0, 0, 0);
-  ribbonRow->setSpacing(2);
+  ribbonRow->setContentsMargins(6, 3, 6, 4);
+  ribbonRow->setSpacing(6);
   while (QLayoutItem* item = strip->takeAt(0)) ribbonRow->addItem(item);
   delete strip;
   outer->addLayout(ribbonRow);
@@ -901,7 +902,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   QSettings settings;
   restoreGeometry(settings.value("editor/geometry").toByteArray());
   // Comfortable side panels by default; a saved layout keeps the widths the user chose.
-  resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {260, 240}, Qt::Horizontal);
+  resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {260, 260}, Qt::Horizontal);
   restoreState(settings.value("editor/layout").toByteArray(), 2);
   Refresh();
   qApp->installEventFilter(this);
@@ -1555,25 +1556,14 @@ QString ToolspaceItemPath(const QTreeWidgetItem* item) {
   return parts.join(QChar(0x1f));
 }
 
-// Icon for a Toolspace row (REQ-142). CadCommandIcon recolours its strokes for the current palette, so each
-// icon is cached per theme; otherwise a tree with hundreds of layers would recolour every icon on every refresh.
-QIcon ToolspaceIcon(const QString& file) {
-  static QHash<QString, QIcon> cache;
-  const QString key = file + (qApp->palette().color(QPalette::Window).lightness() > 128 ? QStringLiteral("|light") : QStringLiteral("|dark"));
-  const auto found = cache.constFind(key);
-  if (found != cache.constEnd()) return found.value();
-  const QIcon icon = CadCommandIcon(file);
-  cache.insert(key, icon);
-  return icon;
-}
-
-// A tracked file's icon follows its kind: PDFs, drawings, point clouds, and anything else as a plain file.
-QIcon TrackedItemIcon(const QString& path) {
+// A tracked file's glyph follows its kind: PDFs, drawings, point clouds, and anything else as a plain file.
+toolspace::Glyph TrackedItemGlyph(const QString& path) {
   const QString suffix = QFileInfo(path).suffix().toLower();
-  if (suffix == "pdf") return ToolspaceIcon("PDF.png");
-  if (suffix == "dwg") return ToolspaceIcon("Active_File.png");
-  if (suffix == "e57" || suffix == "las" || suffix == "laz" || suffix == "pts" || suffix == "ptx") return ToolspaceIcon("point_cloud.png");
-  return ToolspaceIcon("file.png");
+  if (suffix == "pdf") return toolspace::Glyph::PdfFile;
+  if (suffix == "dwg") return toolspace::Glyph::Drawing;
+  if (suffix == "e57" || suffix == "las" || suffix == "laz" || suffix == "pts" || suffix == "ptx")
+    return toolspace::Glyph::PointCloudFile;
+  return toolspace::Glyph::GenericFile;
 }
 
 // Rebuilds one Toolspace tree with \p fill. Rows that were expanded or selected stay so, unless the tree is new.
@@ -1605,11 +1595,13 @@ void EditorWindow::RefreshToolspace() {
   const int drawingIdx = m_State.activeDrawingIdx;
   const bool drawingOpen = drawingIdx > 0 && drawingIdx < static_cast<int>(m_State.drawingTabs.size());
   const std::uint32_t activeProject = drawingOpen ? m_State.drawingTabs[static_cast<size_t>(drawingIdx)].projectUid : 0;
+  const bool dark = !qApp->property("cadLightTheme").toBool();
   // Button state is cheap, so it is set before the key check that skips rebuilding the trees.
   m_ToolspaceProjectHealth->setEnabled(activeProject != 0);
   m_ToolspaceRefresh->setEnabled(activeProject != 0 && !ActiveDrawingReadOnly());
   m_ToolspaceAddPdf->setEnabled(activeProject != 0 && !ActiveDrawingReadOnly());
   QStringList key;
+  key << (dark ? "#dark" : "#light") << "#activeIdx" << QString::number(drawingIdx);
   for (const auto& session : m_State.openProjects) {
     key << QString::fromUtf8(session.project.name.c_str()) + (session.readOnly ? "|ro" : "|rw");
     for (const auto& item : session.project.items) key << QString::fromUtf8(item.path.c_str()) << QString::fromUtf8(item.kind.c_str());
@@ -1630,6 +1622,7 @@ void EditorWindow::RefreshToolspace() {
   key << "#layers";
   for (const auto& row : m_State.drawing.drawingLayerTable) key << QString::fromUtf8(row.name.c_str());
   key << "#dimension" << QString::fromUtf8(m_State.drawing.activeDimensionStyle.name.c_str());
+  key << "#mleader" << QString::fromUtf8(m_State.drawing.activeMultileaderStyle.name.c_str());
   // The Settings tree lists every style table, so its names belong in the key too.
   key << "#dimstyles";
   for (const auto& style : m_State.drawing.dimensionStyles) key << QString::fromUtf8(style.name.c_str());
@@ -1652,17 +1645,25 @@ void EditorWindow::RefreshToolspace() {
   if (m_ToolspaceKey == key && m_Toolspace->topLevelItemCount() > 0) return;
   m_ToolspaceKey = key;
 
-  RebuildToolspaceTree(m_ToolspaceProject, [this] {
+  using toolspace::Glyph;
+  using toolspace::RowKind;
+  using toolspace::TagTone;
+
+  RebuildToolspaceTree(m_ToolspaceProject, [this, dark, drawingIdx] {
     if (m_State.openProjects.empty()) {
-      (new QTreeWidgetItem(m_ToolspaceProject, {"No project is open"}))->setIcon(0, ToolspaceIcon("info.png"));
+      auto* empty = new QTreeWidgetItem(m_ToolspaceProject, {"No project is open"});
+      toolspace::StyleItem(empty, Glyph::Info, RowKind::EmptyState, dark);
     } else {
       auto* projects = new QTreeWidgetItem(m_ToolspaceProject, {"Projects"});
-      projects->setIcon(0, ToolspaceIcon("c3d_workfolder.png"));
+      toolspace::StyleItem(projects, Glyph::Folder, RowKind::Root, dark,
+                           static_cast<int>(m_State.openProjects.size()));
       projects->setData(0, Qt::UserRole + 1, "projectsFolder");
       for (const auto& session : m_State.openProjects) {
-        auto* project = new QTreeWidgetItem(projects, {QString::fromUtf8(session.project.name.c_str()) +
-            (session.readOnly ? " (read-only)" : "")});
-        project->setIcon(0, ToolspaceIcon("project.png"));
+        auto* project = new QTreeWidgetItem(projects, {QString::fromUtf8(session.project.name.c_str())});
+        toolspace::StyleItem(project, Glyph::Project, RowKind::Category, dark,
+                             static_cast<int>(session.project.items.size()),
+                             session.readOnly ? QStringLiteral("read-only") : QString(),
+                             TagTone::Neutral);
         project->setData(0, Qt::UserRole + 1, "project");
         project->setData(0, Qt::UserRole + 4, session.uid);
         // Tracked items by folder (REQ-379 clause 3). Linked files sit under "Linked files" with a link badge; the
@@ -1678,116 +1679,144 @@ void EditorWindow::RefreshToolspace() {
           if (!folder.isEmpty()) {
             if (!folders.contains(folder)) {
               auto* node = new QTreeWidgetItem(project, {linked ? QStringLiteral("Linked files") : folder});
-              node->setIcon(0, ToolspaceIcon("c3d_setfolder.png"));
+              toolspace::StyleItem(node, linked ? Glyph::LinkedFolder : Glyph::Folder, RowKind::Category, dark);
               node->setData(0, Qt::UserRole + 1, linked ? "linkedFolder" : "projectFolder");
               folders.insert(folder, node);
             }
             parent = folders.value(folder);
           }
-          const QString label = linked ? QFileInfo(path).fileName() + " (link)" : (folder.isEmpty() ? path : path.section('/', 1));
+          const QString label = linked ? QFileInfo(path).fileName() : (folder.isEmpty() ? path : path.section('/', 1));
           auto* row = new QTreeWidgetItem(parent, {label});
           row->setToolTip(0, linked ? path + "\nLinked file: does not travel with the project" : path);
-          row->setIcon(0, TrackedItemIcon(path));
+          toolspace::StyleItem(row, TrackedItemGlyph(path), RowKind::Leaf, dark, -1,
+                               linked ? QStringLiteral("link") : QString(), TagTone::Info);
           row->setData(0, Qt::UserRole + 1, "trackedItem");
           row->setData(0, Qt::UserRole + 5, linked ? path : QString::fromStdWString(session.project.Folder().wstring()) + "/" + path);
           row->setData(0, Qt::UserRole + 6, linked);
         }
+        for (auto it = folders.begin(); it != folders.end(); ++it) {
+          const bool linkedFolder = it.value()->data(0, Qt::UserRole + 1).toString() == QStringLiteral("linkedFolder");
+          toolspace::StyleItem(it.value(), linkedFolder ? Glyph::LinkedFolder : Glyph::Folder,
+                               RowKind::Category, dark, it.value()->childCount());
+        }
+        project->setExpanded(true);
       }
       projects->setExpanded(true);
     }
+    int projectDrawingCount = 0;
+    for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i)
+      if (m_State.drawingTabs[static_cast<size_t>(i)].projectUid != 0) ++projectDrawingCount;
     auto* drawings = new QTreeWidgetItem(m_ToolspaceProject, {"Drawings"});
-    drawings->setIcon(0, ToolspaceIcon("c3d_setfolder.png"));
+    toolspace::StyleItem(drawings, Glyph::Folder, RowKind::Root, dark, projectDrawingCount);
     drawings->setData(0, Qt::UserRole + 1, "drawingsFolder");
     for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
       if (m_State.drawingTabs[static_cast<size_t>(i)].projectUid == 0) continue;  // project drawings only (REQ-142)
       auto* drawing = new QTreeWidgetItem(drawings, {QString::fromUtf8(m_State.drawingTabs[i].name.c_str())});
       drawing->setData(0, Qt::UserRole, i);
       drawing->setData(0, Qt::UserRole + 1, "projectDrawing");
-      drawing->setIcon(0, ToolspaceIcon("Active_File.png"));
+      toolspace::StyleItem(drawing, Glyph::Drawing, RowKind::Leaf, dark, -1,
+                           i == drawingIdx ? QStringLiteral("active") : QString(), TagTone::Accent);
     }
     drawings->setExpanded(true);
   });
 
-  RebuildToolspaceTree(m_Toolspace, [this, drawingOpen] {
-    if (!drawingOpen) { (new QTreeWidgetItem(m_Toolspace, {"No drawing is open"}))->setIcon(0, ToolspaceIcon("info.png")); return; }
+  RebuildToolspaceTree(m_Toolspace, [this, drawingOpen, dark] {
+    if (!drawingOpen) {
+      auto* empty = new QTreeWidgetItem(m_Toolspace, {"No drawing is open"});
+      toolspace::StyleItem(empty, Glyph::Info, RowKind::EmptyState, dark);
+      return;
+    }
     // REQ-142: Prospector is rooted at the active drawing's name; its collections sit under that root.
     auto* root = new QTreeWidgetItem(m_Toolspace, {QString::fromStdString(ToolspaceActiveDrawingName(m_State))});
-    root->setIcon(0, ToolspaceIcon("Active_File.png"));
+    toolspace::StyleItem(root, Glyph::Drawing, RowKind::Root, dark);
     root->setData(0, Qt::UserRole + 1, "drawingRoot");
     root->setExpanded(true);
-    auto* points = new QTreeWidgetItem(root, {"Survey points (" + QString::number(m_State.drawing.surveyPoints.size()) + ")"});
-    points->setIcon(0, ToolspaceIcon("Point.png"));
+    auto* points = new QTreeWidgetItem(root, {"Survey Points"});
+    toolspace::StyleItem(points, Glyph::SurveyPoints, RowKind::Category, dark,
+                         static_cast<int>(m_State.drawing.surveyPoints.size()));
     points->setData(0, Qt::UserRole + 1, "points");
     auto* pointGroups = new QTreeWidgetItem(root, {"Point Groups"});
-    pointGroups->setIcon(0, ToolspaceIcon("Group.png"));
+    toolspace::StyleItem(pointGroups, Glyph::PointGroups, RowKind::Category, dark,
+                         static_cast<int>(m_State.drawing.pointGroups.size()));
     pointGroups->setData(0, Qt::UserRole + 1, "pointGroupsFolder");
     for (const auto& group : m_State.drawing.pointGroups) {
       auto* entry = new QTreeWidgetItem(pointGroups, {QString::fromUtf8(group.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Group.png"));
+      toolspace::StyleItem(entry, Glyph::PointGroups, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "pointGroup");
     }
     auto* surfaces = new QTreeWidgetItem(root, {"Surfaces"});
-    surfaces->setIcon(0, ToolspaceIcon("c3d_surfaces.png"));
+    toolspace::StyleItem(surfaces, Glyph::Surface, RowKind::Category, dark,
+                         static_cast<int>(m_State.drawing.cadSurfaces.size()));
     surfaces->setData(0, Qt::UserRole + 1, "surfacesFolder");
     for (int i = 0; i < static_cast<int>(m_State.drawing.cadSurfaces.size()); ++i) {
       auto* surface = new QTreeWidgetItem(surfaces, {QString::fromUtf8(m_State.drawing.cadSurfaces[static_cast<size_t>(i)].name.c_str())});
-      surface->setIcon(0, ToolspaceIcon("c3d_surfaces.png"));
+      toolspace::StyleItem(surface, Glyph::Surface, RowKind::Category, dark);
       surface->setData(0, Qt::UserRole + 1, "surface");  // Qt::UserRole itself is the drawing-tab index
       surface->setData(0, Qt::UserRole + 2, i);
       // Civil 3D's surface branch: Masks, Watersheds and a Definition node listing what builds it.
       // These are informational nodes; their data lives in the surface's properties.
       const CadSurface& source = m_State.drawing.cadSurfaces[static_cast<size_t>(i)];
-      const auto folder = [&](QTreeWidgetItem* parent, const QString& label) {
+      const auto folder = [&](QTreeWidgetItem* parent, const QString& label, Glyph glyph,
+                              RowKind rk = RowKind::SubtleLeaf, int count = -1) {
         auto* node = new QTreeWidgetItem(parent, {label});
-        node->setIcon(0, ToolspaceIcon("c3d_surfaces.png"));
+        toolspace::StyleItem(node, glyph, rk, dark, count);
         node->setData(0, Qt::UserRole + 1, "surfaceDefinitionNode");
         node->setData(0, Qt::UserRole + 2, i);
         return node;
       };
-      folder(surface, "Masks");
-      folder(surface, "Watersheds");
-      auto* definition = folder(surface, "Definition");
-      folder(definition, "Boundaries");
-      folder(definition, "Breaklines");
-      folder(definition, "Contours");
-      folder(definition, "DEM Files");
-      folder(definition, "Drawing Objects");
-      folder(definition, "Edits");
-      folder(definition, "Point Files");
-      auto* definitionGroups = folder(definition, "Point Groups");
-      for (const std::string& groupName : source.sourcePointGroups) folder(definitionGroups, QString::fromUtf8(groupName.c_str()));
-      folder(definition, "Point Survey Queries");
-      folder(definition, "Figure Survey Queries");
+      folder(surface, "Masks", Glyph::Mask);
+      folder(surface, "Watersheds", Glyph::Watershed);
+      auto* definition = folder(surface, "Definition", Glyph::Folder, RowKind::Category);
+      folder(definition, "Boundaries", Glyph::Boundary);
+      folder(definition, "Breaklines", Glyph::Breakline);
+      folder(definition, "Contours", Glyph::Contour);
+      folder(definition, "DEM Files", Glyph::GridDem);
+      folder(definition, "Drawing Objects", Glyph::DrawingObjects);
+      folder(definition, "Edits", Glyph::EditTool);
+      folder(definition, "Point Files", Glyph::GenericFile);
+      const bool hasDefGroups = !source.sourcePointGroups.empty();
+      auto* definitionGroups = folder(definition, "Point Groups", Glyph::PointGroups,
+                                      hasDefGroups ? RowKind::Category : RowKind::SubtleLeaf,
+                                      hasDefGroups ? static_cast<int>(source.sourcePointGroups.size()) : -1);
+      for (const std::string& groupName : source.sourcePointGroups) {
+        folder(definitionGroups, QString::fromUtf8(groupName.c_str()), Glyph::PointGroups, RowKind::Leaf);
+      }
+      folder(definition, "Point Survey Queries", Glyph::QueryFilter);
+      folder(definition, "Figure Survey Queries", Glyph::QueryFilter);
     }
     auto* blocks = new QTreeWidgetItem(root, {"Blocks"});
-    blocks->setIcon(0, ToolspaceIcon("block.png"));
+    toolspace::StyleItem(blocks, Glyph::Blocks, RowKind::Category, dark,
+                         static_cast<int>(m_State.drawing.blockDefs.size()));
     blocks->setData(0, Qt::UserRole + 1, "blocksFolder");
     for (const auto& block : m_State.drawing.blockDefs) {
       auto* entry = new QTreeWidgetItem(blocks, {QString::fromUtf8(block.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Block_Base.png"));
+      toolspace::StyleItem(entry, Glyph::BlockItem, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "block");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(block.name.c_str()));
     }
     // Feature lines are named when they have a name, otherwise numbered (same rule as TOOLSPACE LIST).
+    const size_t featureLineCount = ToolspaceFeatureLineCount(m_State);
     auto* featureLines = new QTreeWidgetItem(root, {"Feature Lines"});
-    featureLines->setIcon(0, ToolspaceIcon("c3d_featureline.png"));
+    toolspace::StyleItem(featureLines, Glyph::FeatureLines, RowKind::Category, dark,
+                         static_cast<int>(featureLineCount));
     featureLines->setData(0, Qt::UserRole + 1, "featureLinesFolder");
-    for (size_t i = 0; i < ToolspaceFeatureLineCount(m_State); ++i) {
+    for (size_t i = 0; i < featureLineCount; ++i) {
       const QString name = i < m_State.drawing.featureLineInfo.size() && !m_State.drawing.featureLineInfo[i].name.empty()
           ? QString::fromStdString(m_State.drawing.featureLineInfo[i].name) : "Feature Line " + QString::number(i + 1);
       auto* entry = new QTreeWidgetItem(featureLines, {name});
-      entry->setIcon(0, ToolspaceIcon("c3d_featureline.png"));
+      toolspace::StyleItem(entry, Glyph::FeatureLines, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "featureLine");
       entry->setData(0, Qt::UserRole + 2, static_cast<int>(i));
     }
     // Alignments (REQ-480.4): listed only when the drawing has at least one.
     if (!m_State.drawing.alignments.empty()) {
       auto* alignments = new QTreeWidgetItem(root, {"Alignments"});
-      alignments->setIcon(0, ToolspaceIcon("c3d_featureline.png"));
+      toolspace::StyleItem(alignments, Glyph::Alignments, RowKind::Category, dark,
+                           static_cast<int>(m_State.drawing.alignments.size()));
       alignments->setData(0, Qt::UserRole + 1, "alignmentsFolder");
       for (size_t i = 0; i < m_State.drawing.alignments.size(); ++i) {
         auto* entry = new QTreeWidgetItem(alignments, {QString::fromStdString(m_State.drawing.alignments[i].name)});
-        entry->setIcon(0, ToolspaceIcon("c3d_featureline.png"));
+        toolspace::StyleItem(entry, Glyph::Alignments, RowKind::Leaf, dark);
         entry->setData(0, Qt::UserRole + 1, "alignment");
         entry->setData(0, Qt::UserRole + 2, static_cast<int>(i));
       }
@@ -1795,110 +1824,126 @@ void EditorWindow::RefreshToolspace() {
   });
 
   // Drawing-level style tables only (REQ-142). App-wide preferences stay in View → Settings.
-  RebuildToolspaceTree(m_ToolspaceSettings, [this, drawingOpen] {
-    if (!drawingOpen) { (new QTreeWidgetItem(m_ToolspaceSettings, {"No drawing is open"}))->setIcon(0, ToolspaceIcon("info.png")); return; }
+  RebuildToolspaceTree(m_ToolspaceSettings, [this, drawingOpen, dark] {
+    if (!drawingOpen) {
+      auto* empty = new QTreeWidgetItem(m_ToolspaceSettings, {"No drawing is open"});
+      toolspace::StyleItem(empty, Glyph::Info, RowKind::EmptyState, dark);
+      return;
+    }
     // Civil 3D's Settings tab: General / Point / Surface collections, each with its own folders.
-    const auto settingsFolder = [](QTreeWidgetItem* parent, const QString& label, const char* role = "settingsFolder") {
+    const auto settingsFolder = [dark](QTreeWidgetItem* parent, const QString& label,
+                                       const char* role = "settingsFolder",
+                                       Glyph glyph = Glyph::Folder, int count = -1,
+                                       RowKind rowKind = RowKind::Category) {
       auto* node = new QTreeWidgetItem(parent, {label});
-      node->setIcon(0, ToolspaceIcon("c3d_workfolder.png"));
+      toolspace::StyleItem(node, glyph, rowKind, dark, count);
       node->setData(0, Qt::UserRole + 1, role);
       return node;
     };
     auto* general = new QTreeWidgetItem(m_ToolspaceSettings, {"General"});
-    general->setIcon(0, ToolspaceIcon("settings.png"));
+    toolspace::StyleItem(general, Glyph::Settings, RowKind::Root, dark);
     general->setData(0, Qt::UserRole + 1, "generalFolder");
     auto* multipurpose = settingsFolder(general, "Multipurpose Styles");
-    settingsFolder(general, "Label Styles");
-    settingsFolder(general, "Commands");
-    auto* textStyles = new QTreeWidgetItem(multipurpose, {"Text Styles"});
-    textStyles->setIcon(0, ToolspaceIcon("Text_Style.png"));
-    textStyles->setData(0, Qt::UserRole + 1, "textStylesFolder");
+    settingsFolder(general, "Label Styles", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
+    settingsFolder(general, "Commands", "settingsFolder", Glyph::Commands, -1, RowKind::SubtleLeaf);
+    auto* textStyles = settingsFolder(multipurpose, "Text Styles", "textStylesFolder",
+                                      Glyph::TextStyle, static_cast<int>(m_State.drawing.textStyles.size()));
     for (const auto& textStyle : m_State.drawing.textStyles) {
       auto* entry = new QTreeWidgetItem(textStyles, {QString::fromUtf8(textStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("text.png"));
+      toolspace::StyleItem(entry, Glyph::TextStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "textStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(textStyle.name.c_str()));
     }
-    auto* layers = new QTreeWidgetItem(multipurpose, {"Layers"});
-    layers->setIcon(0, ToolspaceIcon("layers.png"));
-    layers->setData(0, Qt::UserRole + 1, "layersFolder");
+    auto* layers = settingsFolder(multipurpose, "Layers", "layersFolder",
+                                  Glyph::Layer, static_cast<int>(m_State.drawing.drawingLayerTable.size()));
     for (const auto& row : m_State.drawing.drawingLayerTable) {
       auto* entry = new QTreeWidgetItem(layers, {QString::fromUtf8(row.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Layer_Properties.png"));
+      toolspace::StyleItem(entry, Glyph::Layer, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "layer");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(row.name.c_str()));
     }
-    auto* dimensionStyles = new QTreeWidgetItem(multipurpose, {"Dimension Styles"});
-    dimensionStyles->setIcon(0, ToolspaceIcon("Dim_Style.png"));
-    dimensionStyles->setData(0, Qt::UserRole + 1, "dimensionFolder");
+    auto* dimensionStyles = settingsFolder(multipurpose, "Dimension Styles", "dimensionFolder",
+                                           Glyph::DimensionStyle, static_cast<int>(m_State.drawing.dimensionStyles.size()));
     for (const auto& dimensionStyle : m_State.drawing.dimensionStyles) {
-      QString label = QString::fromUtf8(dimensionStyle.name.c_str());
-      if (dimensionStyle.name == m_State.drawing.activeDimensionStyle.name)
-        label += QStringLiteral(" (current)");
-      auto* entry = new QTreeWidgetItem(dimensionStyles, {label});
-      entry->setIcon(0, ToolspaceIcon("dimstyle.png"));
+      const bool isCurrent = dimensionStyle.name == m_State.drawing.activeDimensionStyle.name;
+      auto* entry = new QTreeWidgetItem(dimensionStyles, {QString::fromUtf8(dimensionStyle.name.c_str())});
+      toolspace::StyleItem(entry, Glyph::DimensionStyle, RowKind::Leaf, dark, -1,
+                           isCurrent ? QStringLiteral("current") : QString(), TagTone::Accent);
       entry->setData(0, Qt::UserRole + 1, "dimensionStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(dimensionStyle.name.c_str()));
     }
-    auto* multileaderStyles = new QTreeWidgetItem(multipurpose, {"Multileader Styles"});
-    multileaderStyles->setIcon(0, ToolspaceIcon("Multileader.png"));
-    multileaderStyles->setData(0, Qt::UserRole + 1, "multileaderStylesFolder");
+    auto* multileaderStyles = settingsFolder(multipurpose, "Multileader Styles", "multileaderStylesFolder",
+                                             Glyph::MultileaderStyle, static_cast<int>(m_State.drawing.multileaderStyles.size()));
     for (const auto& mleaderStyle : m_State.drawing.multileaderStyles) {
-      QString label = QString::fromUtf8(mleaderStyle.name.c_str());
-      if (mleaderStyle.name == m_State.drawing.activeMultileaderStyle.name)
-        label += QStringLiteral(" (current)");
-      auto* entry = new QTreeWidgetItem(multileaderStyles, {label});
-      entry->setIcon(0, ToolspaceIcon("Multileader.png"));
+      const bool isCurrent = mleaderStyle.name == m_State.drawing.activeMultileaderStyle.name;
+      auto* entry = new QTreeWidgetItem(multileaderStyles, {QString::fromUtf8(mleaderStyle.name.c_str())});
+      toolspace::StyleItem(entry, Glyph::MultileaderStyle, RowKind::Leaf, dark, -1,
+                           isCurrent ? QStringLiteral("current") : QString(), TagTone::Accent);
       entry->setData(0, Qt::UserRole + 1, "multileaderStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(mleaderStyle.name.c_str()));
     }
     multipurpose->setExpanded(true);
     general->setExpanded(true);
     auto* point = new QTreeWidgetItem(m_ToolspaceSettings, {"Point"});
-    point->setIcon(0, ToolspaceIcon("Single_Point.png"));
+    toolspace::StyleItem(point, Glyph::SurveyPoints, RowKind::Root, dark);
     point->setData(0, Qt::UserRole + 1, "pointSettingsFolder");
-    settingsFolder(point, "User-Defined Property Classifications");
-    auto* pointStyleFolder = settingsFolder(point, "Point Styles");
+    settingsFolder(point, "User-Defined Property Classifications", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
+    auto* pointStyleFolder = settingsFolder(point, "Point Styles", "settingsFolder",
+                                            Glyph::PointStyle, static_cast<int>(m_State.drawing.surveyPointStyles.size()));
     for (const auto& pointStyle : m_State.drawing.surveyPointStyles) {
       auto* entry = new QTreeWidgetItem(pointStyleFolder, {QString::fromUtf8(pointStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Single_Point.png"));
+      toolspace::StyleItem(entry, Glyph::PointStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "pointStyle");
     }
-    auto* pointLabelFolder = settingsFolder(point, "Label Styles", "pointLabelStylesFolder");
+    auto* pointLabelFolder = settingsFolder(point, "Label Styles", "pointLabelStylesFolder",
+                                            Glyph::TextStyle, static_cast<int>(m_State.drawing.surveyPointLabelStyles.size()));
     for (const auto& labelStyle : m_State.drawing.surveyPointLabelStyles) {
       auto* entry = new QTreeWidgetItem(pointLabelFolder, {QString::fromUtf8(labelStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("text.png"));
+      toolspace::StyleItem(entry, Glyph::TextStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "pointLabelStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(labelStyle.name.c_str()));
     }
-    settingsFolder(point, "Point File Formats");
-    settingsFolder(point, "Description Key Sets");
-    settingsFolder(point, "External Data References");
-    auto* pointTableStyles = settingsFolder(point, "Table Styles", "tableStylesFolder");
+    settingsFolder(point, "Point File Formats", "settingsFolder", Glyph::GenericFile, -1, RowKind::SubtleLeaf);
+    settingsFolder(point, "Description Key Sets", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
+    settingsFolder(point, "External Data References", "settingsFolder", Glyph::LinkedFolder, -1, RowKind::SubtleLeaf);
+    int pointTableStyleCount = 0;
+    for (const auto& tableStyle : m_State.drawing.tableStyles)
+      if (tableStyle.point) ++pointTableStyleCount;
+    auto* pointTableStyles = settingsFolder(point, "Table Styles", "tableStylesFolder",
+                                            Glyph::TableStyle, pointTableStyleCount);
     for (const auto& tableStyle : m_State.drawing.tableStyles) {
       if (!tableStyle.point) continue;
       auto* entry = new QTreeWidgetItem(pointTableStyles, {QString::fromUtf8(tableStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Table.png"));
+      toolspace::StyleItem(entry, Glyph::TableStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "tableStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(tableStyle.name.c_str()));
     }
-    settingsFolder(point, "Commands");
+    settingsFolder(point, "Commands", "settingsFolder", Glyph::Commands, -1, RowKind::SubtleLeaf);
     point->setExpanded(true);
     auto* surface = new QTreeWidgetItem(m_ToolspaceSettings, {"Surface"});
-    surface->setIcon(0, ToolspaceIcon("c3d_surfaces.png"));
+    toolspace::StyleItem(surface, Glyph::Surface, RowKind::Root, dark);
     surface->setData(0, Qt::UserRole + 1, "surfaceSettingsFolder");
-    auto* surfaceStyles = settingsFolder(surface, "Surface Styles", "stylesFolder");
+    auto* surfaceStyles = settingsFolder(surface, "Surface Styles", "stylesFolder",
+                                         Glyph::SurfaceStyle, static_cast<int>(m_State.drawing.surfaceStyles.size()));
     for (const auto& surfaceStyle : m_State.drawing.surfaceStyles) {
       auto* entry = new QTreeWidgetItem(surfaceStyles, {QString::fromUtf8(surfaceStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Tint.png"));
+      toolspace::StyleItem(entry, Glyph::SurfaceStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "style");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(surfaceStyle.name.c_str()));
     }
-    settingsFolder(surface, "Label Styles");
-    settingsFolder(surface, "Table Styles");
-    settingsFolder(surface, "Commands");
+    settingsFolder(surface, "Label Styles", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
+    settingsFolder(surface, "Table Styles", "settingsFolder", Glyph::TableStyle, -1, RowKind::SubtleLeaf);
+    settingsFolder(surface, "Commands", "settingsFolder", Glyph::Commands, -1, RowKind::SubtleLeaf);
     surface->setExpanded(true);
   });
+
+  if (auto* filter = findChild<QLineEdit*>("toolspaceProjectFilter"); filter && !filter->text().isEmpty())
+    toolspace::ApplyTreeFilter(m_ToolspaceProject, filter->text());
+  if (auto* filter = findChild<QLineEdit*>("toolspaceProspectorFilter"); filter && !filter->text().isEmpty())
+    toolspace::ApplyTreeFilter(m_Toolspace, filter->text());
+  if (auto* filter = findChild<QLineEdit*>("toolspaceSettingsFilter"); filter && !filter->text().isEmpty())
+    toolspace::ApplyTreeFilter(m_ToolspaceSettings, filter->text());
+  toolspace::RefreshSelectionFooter(m_ToolspaceDock);
 }
 
 void EditorWindow::Refresh() {
@@ -2476,6 +2521,31 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   Submit("TOOLSPACE");
   if (toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Prospector") {
     error = "TOOLSPACE did not select Prospector by default"; return false;
+  }
+  if (!m_Toolspace->isHeaderHidden() || !m_ToolspaceProject->isHeaderHidden() || !m_ToolspaceSettings->isHeaderHidden()) {
+    error = "Toolspace trees should hide their redundant single-column header"; return false;
+  }
+  if (auto* filter = findChild<QLineEdit*>("toolspaceProspectorFilter")) {
+    filter->setText("Surfaces");
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    auto* rootItem = m_Toolspace->topLevelItem(0);
+    bool surfacesVisible = false;
+    bool blocksHidden = false;
+    if (rootItem) {
+      for (int i = 0; i < rootItem->childCount(); ++i) {
+        auto* child = rootItem->child(i);
+        if (child->text(0) == "Surfaces") surfacesVisible = !child->isHidden();
+        if (child->text(0) == "Blocks") blocksHidden = child->isHidden();
+      }
+    }
+    filter->clear();
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    if (!surfacesVisible || !blocksHidden) {
+      error = "Toolspace Prospector filter did not keep matching branch and hide non-matching branch";
+      return false;
+    }
+  } else {
+    error = "Toolspace Prospector filter input is missing"; return false;
   }
   const bool perfHudWasVisible = m_State.perfHudVisible;
   Submit("PERFHUD");

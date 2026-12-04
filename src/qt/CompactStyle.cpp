@@ -1,14 +1,18 @@
 #include "CompactStyle.hpp"
+#include <QAbstractItemView>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
 #include <QApplication>
+#include <QByteArray>
 #include <QComboBox>
 #include <QDialog>
 #include <QEvent>
 #include <QMainWindow>
+#include <QMenu>
 #include <QPointer>
 #include <QScreen>
 #include <QScrollBar>
+#include <QStyledItemDelegate>
 #include <algorithm>
 
 CompactStyle::CompactStyle() : QProxyStyle("Fusion") {}
@@ -104,6 +108,44 @@ private:
     return false;
   }
 };
+
+class PopupPolishFilter final : public QObject {
+ public:
+  using QObject::QObject;
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event->type() != QEvent::Polish) return QObject::eventFilter(watched, event);
+    if (auto* menu = qobject_cast<QMenu*>(watched)) {
+      if (!menu->property("gsPopupPolished").toBool()) {
+        menu->setProperty("gsPopupPolished", true);
+        if (!menu->isVisible()) {
+          menu->setWindowFlag(Qt::NoDropShadowWindowHint, true);
+          menu->setAttribute(Qt::WA_TranslucentBackground, true);
+        }
+      }
+    } else if (auto* combo = qobject_cast<QComboBox*>(watched)) {
+      if (!combo->property("gsPopupPolished").toBool()) {
+        combo->setProperty("gsPopupPolished", true);
+        if (auto* delegate = combo->itemDelegate();
+            delegate && QByteArray(delegate->metaObject()->className()) == "QComboBoxDelegate") {
+          combo->setItemDelegate(new QStyledItemDelegate(combo));
+        }
+        if (auto* view = combo->view()) {
+          view->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+          if (QWidget* popup = view->window(); popup && popup != combo->window()) {
+            if (popup->objectName().isEmpty()) popup->setObjectName("comboPopupFrame");
+            if (!popup->isVisible()) {
+              popup->setWindowFlag(Qt::NoDropShadowWindowHint, true);
+              popup->setAttribute(Qt::WA_TranslucentBackground, true);
+            }
+          }
+        }
+      }
+    }
+    return QObject::eventFilter(watched, event);
+  }
+};
 }  // namespace
 
 void InstallWindowScreenFit() {
@@ -117,5 +159,12 @@ void InstallWheelNeedsFocus() {
   static QPointer<QObject> installed;
   if (installed) return;
   installed = new WheelNeedsFocus(qApp);
+  qApp->installEventFilter(installed);
+}
+
+void InstallPopupPolish() {
+  static QPointer<QObject> installed;
+  if (installed) return;
+  installed = new PopupPolishFilter(qApp);
   qApp->installEventFilter(installed);
 }
