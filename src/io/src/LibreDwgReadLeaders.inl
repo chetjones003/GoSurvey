@@ -9,43 +9,6 @@ static void AppendLocalPathPoint(CadMultileader& m, const AppCommandState& st, d
 
 // The label's MTEXT frame: its insertion is the attachment point, its box the frame turned by its
 // angle (the MTEXT convention every transform reads, CadMtextPlaceFrame), not a plan box around it.
-static void SetMultileaderLabelBounds(CadMultileader& m) {
-  CadMtextPlaceFrame(m.label, m.labelWidthWorld, m.labelHeightWorld);
-}
-
-[[maybe_unused]] static void SetMultileaderLabelPlanBox(CadMultileader& m) {
-  const CadAnnotation& label = m.label;
-  const double width = m.labelWidthWorld;
-  const double height = m.labelHeightWorld;
-  const int attachment = std::clamp(label.mtextAttach, 1, 9) - 1;
-  const int column = attachment % 3;
-  const int row = attachment / 3;
-  const double left = column == 0 ? 0.0 : column == 1 ? -width * 0.5 : -width;
-  const double right = left + width;
-  const double bottom = row == 0 ? -height : row == 1 ? -height * 0.5 : 0.0;
-  const double top = bottom + height;
-  const double c = std::cos(label.rotationRad);
-  const double s = std::sin(label.rotationRad);
-  const double xs[] = {left, right, right, left};
-  const double ys[] = {bottom, bottom, top, top};
-  double minX = std::numeric_limits<double>::infinity();
-  double minY = std::numeric_limits<double>::infinity();
-  double maxX = -std::numeric_limits<double>::infinity();
-  double maxY = -std::numeric_limits<double>::infinity();
-  for (int i = 0; i < 4; ++i) {
-    const double x = label.insX + c * xs[i] - s * ys[i];
-    const double y = label.insY + s * xs[i] + c * ys[i];
-    minX = std::min(minX, x);
-    minY = std::min(minY, y);
-    maxX = std::max(maxX, x);
-    maxY = std::max(maxY, y);
-  }
-  m.label.boxMinX = static_cast<float>(minX);
-  m.label.boxMinY = static_cast<float>(minY);
-  m.label.boxMaxX = static_cast<float>(maxX);
-  m.label.boxMaxY = static_cast<float>(maxY);
-}
-
 static std::string ImportTextStyleFontFamily(Dwg_Data* dwg, BITCODE_H styleRef) {
   if (dwg == nullptr || styleRef == nullptr || styleRef->absolute_ref == 0)
     return {};
@@ -193,10 +156,8 @@ static bool ImportLeaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Ent
     an.insX = static_cast<float>(x - st.drawing.worldDocumentOriginX);
     an.insY = static_cast<float>(y - st.drawing.worldDocumentOriginY);
     an.insZ = static_cast<float>(mt->ins_pt.z);
-    an.plottedHeightInches =
-        static_cast<float>(static_cast<double>(mt->text_height) /
-                           std::max(1e-9, static_cast<double>(st.drawing.modelUnitsPerPlottedInch)));
-    an.text = FromT(dwg, mt->text);
+    an.text = AcadMtextToRichWire(FromT(dwg, mt->text), mt->text_height);
+    an.ovHeight = an.ovFont = true;
     an.fontFamily = ImportTextStyleFontFamily(dwg, mt->style);
     const double leaderDx = ld->points[1].x - ld->points[0].x;
     const double leaderDy = ld->points[1].y - ld->points[0].y;
@@ -247,7 +208,8 @@ static bool ImportLeaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Ent
     ImportAnnotativeVisibilityFromEntityEed(ann->tio.entity, &m.annotativeVisibleScaleNames);
     DwgImportAnnotativeScaleNames(dwg, ld->parent, &m.annotativeVisibleScaleNames);
     DwgImportAnnotativeScaleNames(dwg, ann->tio.entity, &m.annotativeVisibleScaleNames);
-    SetMultileaderLabelBounds(m);
+    an.plottedHeightInches = m.labelHeightWorld / std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
+    CadMtextPlaceFrame(m.label, m.labelWidthWorld, m.labelHeightWorld);
     st.drawing.cadMultileaders.push_back(std::move(m));
     st.drawing.cadMultileaderAttrs.push_back(at);
     return true;
@@ -386,9 +348,8 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
   an.insY = static_cast<float>(ly - st.drawing.worldDocumentOriginY);
   an.insZ = static_cast<float>(txt.location.z);
   const double th = ml->ctx.text_height > 1e-9 ? ml->ctx.text_height : 0.18;
-  an.plottedHeightInches =
-      static_cast<float>(th / std::max(1e-9, static_cast<double>(st.drawing.modelUnitsPerPlottedInch)));
-  an.text = FromT(dwg, txt.default_text);
+  an.text = AcadMtextToRichWire(FromT(dwg, txt.default_text), th);
+  an.ovHeight = an.ovFont = true;
   BITCODE_H textStyle = txt.style;
   if ((textStyle == nullptr || textStyle->absolute_ref == 0) && ml->mleaderstyle != nullptr &&
       ml->mleaderstyle->absolute_ref != 0) {
@@ -429,11 +390,12 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
     CadMtextPlaceFrame(an, m.labelWidthWorld, m.labelHeightWorld);
     if (!PlaceTiltedImportedText(st, &an, n, {txt.location.x, txt.location.y, txt.location.z},
                                  {txt.direction.x, txt.direction.y, txt.direction.z}))
-      SetMultileaderLabelBounds(m);
+      CadMtextPlaceFrame(m.label, m.labelWidthWorld, m.labelHeightWorld);
   } else {
-    SetMultileaderLabelBounds(m);
+    CadMtextPlaceFrame(m.label, m.labelWidthWorld, m.labelHeightWorld);
   }
 
+  an.plottedHeightInches = m.labelHeightWorld / std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
   m.annotative = ml->is_annotative != 0;
   if (!m.annotative && ownerEnt != nullptr)
     m.annotative = ImportEedMarksAnnotative(dwg, ownerEnt);

@@ -265,6 +265,10 @@ Existing text is not resized. See [[Plotting]].
 
 ### Annotation scale in model space
 
+When you zoom far out, model-space text keeps a small on-screen minimum so it remains visible.
+The minimum applies to the viewport display. Text geometry and plotted sizes use the drawing's
+annotation settings.
+
 The **annotation scale** list on the status bar sizes annotative objects in model space, as in AutoCAD.
 Choosing a scale resizes them and never moves the view. Annotative objects are:
 

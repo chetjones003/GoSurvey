@@ -44,6 +44,10 @@ Tabs can be hidden with **Settings → Display → Display File Tabs**.
 | **Save As** | File → Save As… | New name and location; the tab is renamed to the file stem and later saves go to the new path |
 | **Save as Template** | File → Save as Template… | Saves reusable styles/settings, point-group rules, supported model/paper linework, and layout border blocks as a `.gst`; omits survey-point instances and non-linework objects, and does not change the drawing's path or saved state |
 
+If another application holds the drawing open for writing, GoSurvey explains why the save
+failed and identifies the application when Windows can report it. Close the drawing in the
+other application or use **Save As** to save your changes to another path.
+
 GoSurvey includes **automatic recovery saves (autosave)** enabled by default (every 5 minutes). Recovery copies are stored separately under `%APPDATA%\GoSurvey\autosave` so your `.dwg` files are never overwritten automatically. After an unexpected exit, GoSurvey offers to restore any unsaved drawings on the next launch (also accessible anytime via **File → Drawing Recovery…** or `DRAWINGRECOVERY`). Configure or disable autosave under **Settings → Files → Autosave**.
 
 There is no recent-files list.

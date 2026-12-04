@@ -1,6 +1,7 @@
 #include "CadCommands.hpp"
 
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Core/Units.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -659,38 +660,87 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
   if (a.kind != CadAnnotation::Kind::Mtext)
     return;
 
-  const float mup = std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
-  const float hWorld = CadAnnotationHeightWorld(a, st.drawing.modelUnitsPerPlottedInch);
-  const float vpH = std::max(st.viewportLastSurveyLayoutHeightPx, 64.f);
-  const float halfH = std::max(st.viewportLastSurveyLayoutOrthoHalfH, 1.e-4f);
-  const float worldPerPxY = (2.f * halfH) / vpH;
-
-  const float fontPx =
-      std::clamp(hWorld / std::max(worldPerPxY, 1.e-6f), st.viewportMtextMinPx, st.viewportMtextMaxPx);
-
-  // Measure through the label's OWN typeface, and through the same string the renderer draws.
-  //
-  // Both arguments used to be wrong in the same direction: the family was omitted, so the box was
-  // always sized for the application's default font, and the text was normalized first, so it was not
-  // literally the string the viewport measures. The box is the label's pick target and the rectangle
-  // the renderer centres the glyphs in — so a label the user gave a font to was drawn out of its own
-  // box, overhanging west toward the very marker the box exists to stand clear of, and picking it
-  // meant clicking somewhere other than the text. Nothing about the default-font case changes.
-  //
-  // The frontend supplies the measurer (Qt text layout). Without one, use the same
-  // no-font estimate returned before any font exists.
-  float pw = 8.f;
-  float ph = std::max(fontPx * 1.22f, 4.f);
+  const float mup = std::max(AnnotativeModelUnitsPerPlottedInch(
+      a, nullptr, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
+      st.currentAnnotationScaleIndex), 1.e-6f);
+  const float hWorld = CadAnnotationHeightWorld(a, mup);
+  const float worldPerLayoutPx = hWorld / kSurveyLabelLayoutCapPixels;
+  float pw = kSurveyLabelLayoutCapPixels * 0.8f;
+  float ph = kSurveyLabelLayoutCapPixels * 1.22f;
   if (st.measureAnnotationText)
-    st.measureAnnotationText(fontPx, a.text, a.fontFamily, &pw, &ph);
+    st.measureAnnotationText(kSurveyLabelLayoutCapPixels, a.text, a.fontFamily, &pw, &ph);
 
-  constexpr float kPadPx = 8.f;
-  const float bw = (pw + 2.f * kPadPx) * worldPerPxY;
-  const float bh = (ph + 2.f * kPadPx) * worldPerPxY;
+  const float bw = pw * worldPerLayoutPx;
+  const float bh = ph * worldPerLayoutPx;
 
   const float minDim = std::max(0.04f * hWorld, 1.e-4f * mup);
   const float bwClamped = std::max(bw, minDim);
   const float bhClamped = std::max(bh, minDim);
+
+  const SurveyPointLabelStyleDefinition* namedStyle = nullptr;
+  for (const auto& candidate : st.drawing.surveyPointLabelStyles) {
+    if (candidate.name == p.labelStyleName) {
+      namedStyle = &candidate;
+      break;
+    }
+  }
+  const bool useNamedStyle = namedStyle != nullptr &&
+                             (!namedStyle->components.empty() || !namedStyle->civilTextContents.empty());
+
+  if (useNamedStyle) {
+    const SurveyPointStyleDefinition* markerStyle = FindSurveyPointStyle(st.drawing.surveyPointStyles, p.styleName);
+    const double markerHalfIn =
+        0.5 * static_cast<double>(markerStyle != nullptr && markerStyle->hasExplicitMarkerGeometry
+                                      ? markerStyle->crossSpanPlottedInches
+                                      : st.drawing.display.surveyPointCrossSpanPlottedInches);
+    SurveyPointLabelMeasureFn measureIn;
+    if (st.measureAnnotationText) {
+      measureIn = [&](const std::string& text, float heightIn, double* outW, double* outH) {
+        const std::string& font = namedStyle->fontFamily.empty() ? a.fontFamily : namedStyle->fontFamily;
+        float pwPart = 0.f, phPart = 0.f;
+        st.measureAnnotationText(kSurveyLabelLayoutCapPixels, text, font, &pwPart, &phPart);
+        const double inchesPerLayoutPx = static_cast<double>(heightIn) / kSurveyLabelLayoutCapPixels;
+        *outW = pwPart * inchesPerLayoutPx;
+        *outH = phPart * inchesPerLayoutPx;
+      };
+    }
+    const auto parts = LayoutSurveyPointLabelComponents(
+        p, *namedStyle, markerHalfIn, st.surveyPointDisplayPrecision,
+        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY, measureIn, a.surveyLabelHasUserOffset,
+        {GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits,
+            st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
+         &st.drawing.display.surveyLabelTemplates});
+    if (!parts.empty()) {
+      double uMinX = parts[0].minX, uMinY = parts[0].minY;
+      double uMaxX = parts[0].maxX, uMaxY = parts[0].maxY;
+      for (const auto& part : parts) {
+        uMinX = std::min(uMinX, part.minX);
+        uMinY = std::min(uMinY, part.minY);
+        uMaxX = std::max(uMaxX, part.maxX);
+        uMaxY = std::max(uMaxY, part.maxY);
+      }
+      const double padIn = 0.015;
+      const float bwStyle = std::max(static_cast<float>((uMaxX - uMinX + 2.0 * padIn) * mup), minDim);
+      const float bhStyle = std::max(static_cast<float>((uMaxY - uMinY + 2.0 * padIn) * mup), minDim);
+      if (a.surveyLabelHasUserOffset) {
+        const float ax = static_cast<float>(p.easting) + a.surveyLabelUserOffsetEast;
+        const float cy = static_cast<float>(p.northing) + a.surveyLabelUserOffsetNorth;
+        a.boxMinX = ax;
+        a.boxMaxX = ax + bwStyle;
+        a.boxMaxY = cy + bhStyle * 0.5f;
+        a.boxMinY = cy - bhStyle * 0.5f;
+      } else {
+        a.boxMinX = static_cast<float>(p.easting + (uMinX - padIn) * mup);
+        a.boxMaxX = static_cast<float>(p.easting + (uMaxX + padIn) * mup);
+        a.boxMinY = static_cast<float>(p.northing + (uMinY - padIn) * mup);
+        a.boxMaxY = static_cast<float>(p.northing + (uMaxY + padIn) * mup);
+      }
+      a.insX = a.boxMinX;
+      a.insY = a.boxMinY;
+      a.insZ = static_cast<float>(p.elevation);
+      return;
+    }
+  }
 
   const float offsetE = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetEast
                                                     : st.drawing.display.surveyLabelOffsetEastPlottedIn * mup;
@@ -770,16 +820,74 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
     return;
   }
 
-  const std::string body =
-      FormatSurveyPointLabelPlain(p, p.labelStyle, st.drawing.display.surveyLabelTemplates, st.surveyPointDisplayPrecision,
-                                  st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY);
+  const SurveyPointLabelStyleDefinition* namedStyle = nullptr;
+  for (const auto& candidate : st.drawing.surveyPointLabelStyles) {
+    if (candidate.name == p.labelStyleName) {
+      namedStyle = &candidate;
+      break;
+    }
+  }
+  const bool useNamedStyle = namedStyle != nullptr &&
+                             (!namedStyle->components.empty() || !namedStyle->civilTextContents.empty());
+  const std::string body = useNamedStyle
+      ? FormatSurveyPointWithLabelStyle(p, *namedStyle, st.surveyPointDisplayPrecision,
+                                        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
+                                        {GoSurvey::Core::MetersPerInsUnit(st.drawing.drawingInsUnits,
+            st.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey),
+         &st.drawing.display.surveyLabelTemplates})
+      : FormatSurveyPointLabelPlain(p, p.labelStyle, st.drawing.display.surveyLabelTemplates, st.surveyPointDisplayPrecision,
+                                    st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY);
+  if (body.empty()) {
+    const int existing = FindSurveyLabelAnnIndex(st, p);
+    if (existing >= 0)
+      EraseCadAnnotationAtIndex(st, static_cast<size_t>(existing));
+    p.labelMtextAnnId = 0;
+    BumpCadGpuCache(st);
+    return;
+  }
+  float labelHeightIn = std::max(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04f);
+  std::string labelFont;
+  std::string labelColor;
+  std::string labelLayer;
+  float labelRotationRad = 0.f;
+  if (useNamedStyle) {
+    if (namedStyle->textHeightPlottedInches > 0.f)
+      labelHeightIn = std::max(namedStyle->textHeightPlottedInches, 0.02f);
+    if (!namedStyle->components.empty()) {
+      for (const auto& comp : namedStyle->components) {
+        if (!comp.visible) continue;
+        if (comp.textHeightPlottedInches > 0.f)
+          labelHeightIn = std::max(comp.textHeightPlottedInches, 0.02f);
+        labelRotationRad = static_cast<float>(comp.rotationDeg * 3.14159265358979323846 / 180.0);
+        if (!comp.color.empty() && comp.color != "ByBlock" && comp.color != "ByLayer")
+          labelColor = comp.color;
+        break;
+      }
+    }
+    if (labelColor.empty()) {
+      if (!namedStyle->color.empty() && namedStyle->color != "ByBlock")
+        labelColor = namedStyle->color;
+      else
+        labelColor = "ByLayer";
+    }
+    labelFont = namedStyle->fontFamily;
+    labelLayer = namedStyle->layer;
+  }
   const int existing = FindSurveyLabelAnnIndex(st, p);
   if (existing >= 0) {
     CadAnnotation& a = st.drawing.cadAnnotations[static_cast<size_t>(existing)];
     if (a.kind == CadAnnotation::Kind::Mtext) {
       a.text = body;
       a.surveyPointLabelForId = p.id;
-      a.plottedHeightInches = std::max(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04f);
+      a.plottedHeightInches = labelHeightIn;
+      a.rotationRad = labelRotationRad;
+      if (!labelFont.empty()) a.fontFamily = labelFont;
+      if (static_cast<size_t>(existing) < st.drawing.cadAnnotationAttrs.size()) {
+        if (!labelLayer.empty())
+          st.drawing.cadAnnotationAttrs[static_cast<size_t>(existing)].layer = EnsureDrawingLayer(st, labelLayer);
+        if (!labelColor.empty())
+          st.drawing.cadAnnotationAttrs[static_cast<size_t>(existing)].color = labelColor;
+      }
       RepositionSurveyLabelMtextForPoint(st, pointIndex);
       BumpCadGpuCache(st);
       return;
@@ -790,15 +898,20 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
   CadAnnotation ann{};
   ann.kind = CadAnnotation::Kind::Mtext;
   ann.text = body;
-  ann.plottedHeightInches = std::max(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04f);
-  ann.rotationRad = 0.f;
+  ann.plottedHeightInches = labelHeightIn;
+  ann.rotationRad = labelRotationRad;
+  if (!labelFont.empty()) ann.fontFamily = labelFont;
   ann.surveyPointLabelForId = p.id;
   ann.annotative = true;  // survey point labels are annotative by default (D-2026-11-06-a)
   st.drawing.cadAnnotations.push_back(std::move(ann));
   while (st.drawing.cadAnnotationAttrs.size() < st.drawing.cadAnnotations.size())
     st.drawing.cadAnnotationAttrs.emplace_back();
-  // A new label goes on the Object Layers Survey point label layer (REQ-361).
-  st.drawing.cadAnnotationAttrs.back().layer = EnsureObjectLayer(st, ObjectLayerKind::SurveyPointLabel, {});
+  // A new label goes on the style's layer when set, else the Object Layers Survey point label layer (REQ-361).
+  st.drawing.cadAnnotationAttrs.back().layer =
+      !labelLayer.empty() ? EnsureDrawingLayer(st, labelLayer)
+                          : EnsureObjectLayer(st, ObjectLayerKind::SurveyPointLabel, {});
+  if (!labelColor.empty())
+    st.drawing.cadAnnotationAttrs.back().color = labelColor;
   // Allocate eagerly rather than waiting for the sweep: the point records the id in the next line,
   // and a reference to id 0 would be a reference to nothing (REQ-076).
   const std::uint64_t labelId = AllocEntityId(st);
@@ -846,7 +959,7 @@ bool SaveSurveyPointsToJsonFile(const AppCommandState& st, const char* path, std
     for (const auto& point : st.drawing.surveyPoints) {
       if (!ids.insert(point.id).second) throw std::runtime_error("Duplicate point numbers cannot be saved.");
       const int style = static_cast<int>(point.labelStyle);
-      if (style < 0 || style > static_cast<int>(SurveyPointLabelStyle::NumberNorthEastElev)) throw std::runtime_error("Invalid point label style.");
+      if (style < 0 || style > static_cast<int>(SurveyPointLabelStyle::ElevDesc)) throw std::runtime_error("Invalid point label style.");
       root["points"].push_back({{"id", point.id}, {"easting", PointJsonCoordinate(point.easting)},
           {"northing", PointJsonCoordinate(point.northing)}, {"elevation", PointJsonCoordinate(point.elevation)},
           {"description", point.description}, {"rawDescription", point.rawDescription},
@@ -908,7 +1021,7 @@ bool LoadSurveyPointsFromJsonFile(AppCommandState& st, const char* path, std::ve
       point.rawDescription = item.value("rawDescription", point.description);
       point.layer = item.value("layer", std::string());
       const int style = item.contains("labelStyle") ? PointJsonInteger(item.at("labelStyle")) : static_cast<int>(SurveyPointLabelStyle::NumberDesc);
-      if (style < 0 || style > static_cast<int>(SurveyPointLabelStyle::NumberNorthEastElev)) throw std::runtime_error("Invalid point label style.");
+      if (style < 0 || style > static_cast<int>(SurveyPointLabelStyle::ElevDesc)) throw std::runtime_error("Invalid point label style.");
       point.labelStyle = static_cast<SurveyPointLabelStyle>(style);
       points.push_back(std::move(point));
     }

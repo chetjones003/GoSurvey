@@ -295,7 +295,10 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
     const CadAnnotation& a, const Viewport* vp, float drawingModelUnitsPerPlottedInch,
     const std::vector<CadAnnotationScale>* scales = nullptr, int currentScaleIndex = -1) {
   if (!a.annotative || a.kind != CadAnnotation::Kind::Mtext) return 1.f;
-  const float f = AnnotativeDisplayScaleFactor(vp, drawingModelUnitsPerPlottedInch, scales, currentScaleIndex);
+  const float sourceMup = a.surveyPointLabelForId >= 0
+      ? ModelSpaceAnnotativeModelUnitsPerPlottedInch(drawingModelUnitsPerPlottedInch, scales, currentScaleIndex)
+      : drawingModelUnitsPerPlottedInch;
+  const float f = AnnotativeDisplayScaleFactor(vp, sourceMup, scales, currentScaleIndex);
   return f > 0.f && std::isfinite(f) ? f : 1.f;
 }
 

@@ -129,8 +129,10 @@ add_executable(GoSurveyTests
   tests/IO/CadPointCloudLazTests.cpp
   tests/IO/CadPointCloudPtsTests.cpp
   tests/IO/CadPointCloudPtxTests.cpp
+  tests/IO/CivilSurveyPointTests.cpp
   tests/IO/DwgProbeTests.cpp
   tests/IO/DxfEntityEmitTests.cpp
+  tests/IO/FileLockSaveTests.cpp
   tests/IO/GeoDataReadTests.cpp
   tests/IO/GltfImportTests.cpp
   tests/IO/GsAnnotationJsonTests.cpp

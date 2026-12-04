@@ -417,6 +417,9 @@ GoSurvey::Document::EntityBoundsContext CadEntityBoundsContext(const AppCommandS
   GoSurvey::Document::EntityBoundsContext ctx;
   ctx.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;
   ctx.positionMarkerRadius = PositionMarkerRadiusWorld(st);
+  if (st.activeSpaceIndex == kModelSpaceIndex)
+    ctx.annotationFactor = AnnotativeDisplayScaleFactor(nullptr, ctx.modelUnitsPerPlottedInch,
+        &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
   return ctx;
 }
 

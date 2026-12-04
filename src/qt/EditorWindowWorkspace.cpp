@@ -344,8 +344,17 @@ void EditorWindow::BuildDocks() {
     tree->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tree, &QWidget::customContextMenuRequested, this, [this, tree](const QPoint& position) { ShowToolspaceContextMenu(tree, position); });
     connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
+      if (item == nullptr) return;
       const auto index = item->data(0, Qt::UserRole);
-      if (index.isValid()) SwitchDrawing(index.toInt());
+      if (index.isValid()) {
+        SwitchDrawing(index.toInt());
+        return;
+      }
+      const QString kind = item->data(0, Qt::UserRole + 1).toString();
+      if (kind == QStringLiteral("pointLabelStyle")) {
+        const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+        if (!styleName.isEmpty()) EditPointLabelStyle(styleName);
+      }
     });
     return tree;
   };
@@ -431,7 +440,7 @@ void EditorWindow::BuildDocks() {
           }
         }
         if (visible && width() < kAdaptiveDockWidthThreshold)
-          resizeDocks({dock}, {dock == m_PropertiesDock ? 220 : 260}, Qt::Horizontal);
+          resizeDocks({dock}, {dock == m_PropertiesDock ? 260 : 260}, Qt::Horizontal);
         UpdateAdaptiveDocks();
       }
     });

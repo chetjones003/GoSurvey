@@ -78,7 +78,8 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QToolButton#drawingTabNew:hover { color:@strong@; background:#e8eaed; border-radius:3px; }
     #paperSpaceBar { background:transparent; border:0; }
     #paperSpaceTabs::tab { padding:1px 10px; min-height:18px; }
-    QDockWidget#propertiesDock, QDockWidget#toolspaceDock { background:#e9ebee; border:1px solid #a9afb8; border-top-color:#ffffff; border-left-color:#f7f8f9; border-radius:5px; }
+    QDockWidget#propertiesDock, QDockWidget#toolspaceDock, QLabel#viewportObjectHoverCard { background:#e9ebee; }
+    QDockWidget#propertiesDock, QDockWidget#toolspaceDock { border:1px solid #a9afb8; border-top-color:#ffffff; border-left-color:#f7f8f9; border-radius:5px; }
     QDockWidget::title { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #eef0f3,stop:1 #c6cbd2); border:1px solid #a9afb8; padding:2px 6px; color:#30363f; }
     QDockWidget#propertiesDock::title, QDockWidget#toolspaceDock::title { border-radius:5px 5px 0 0; }
     QTreeView { background:white; border:1px solid #b3b8bf; outline:0; }
@@ -197,7 +198,8 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QToolButton#drawingTabNew:hover { color:@strong@; background:#2e3439; border-radius:3px; }
     #paperSpaceBar { background:transparent; border:0; }
     #paperSpaceTabs::tab { padding:1px 10px; min-height:18px; }
-    QDockWidget { background:#1c2024; border:1px solid #353d42; }
+    QDockWidget, QLabel#viewportObjectHoverCard { background:#1c2024; }
+    QDockWidget { border:1px solid #353d42; }
     QDockWidget#propertiesDock, QDockWidget#toolspaceDock { border:1px solid #41494e; border-top-color:#626b71; border-left-color:#515a61; border-radius:5px; }
     QDockWidget::title { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #30373c,stop:1 #24292d); border:0; border-bottom:1px solid #41494e; padding:1px 5px; color:#edf1f3; font-weight:600; }
     QDockWidget#propertiesDock::title, QDockWidget#toolspaceDock::title { border-radius:5px 5px 0 0; }

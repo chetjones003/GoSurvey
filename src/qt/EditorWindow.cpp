@@ -79,6 +79,9 @@
 #include <QSizeGrip>
 #include <QTimer>
 #include <QLabel>
+#include <QEnterEvent>
+#include <QEventLoop>
+#include <QMouseEvent>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
@@ -897,8 +900,8 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   connect(manageLayouts, &QToolButton::clicked, this, &EditorWindow::ShowLayoutManager);
   QSettings settings;
   restoreGeometry(settings.value("editor/geometry").toByteArray());
-  // Narrow side panels by default; a saved layout keeps the widths the user chose.
-  resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {210, 210}, Qt::Horizontal);
+  // Comfortable side panels by default; a saved layout keeps the widths the user chose.
+  resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {260, 240}, Qt::Horizontal);
   restoreState(settings.value("editor/layout").toByteArray(), 2);
   Refresh();
   qApp->installEventFilter(this);
@@ -1408,10 +1411,12 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
           QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
     return false;
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
+  const std::size_t logBefore = m_Log.size();
   const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log);
   m_State.dwgExportVersion = exportVersion;
   if (!saved) {
-    QMessageBox::warning(this, "Save drawing", "The drawing could not be saved. See the command log."); Refresh(); return false;
+    const QString detail = m_Log.size() > logBefore ? QString::fromUtf8(m_Log.back().c_str()) : QStringLiteral("The drawing could not be saved. See the command log.");
+    QMessageBox::warning(this, "Save drawing", detail); Refresh(); return false;
   }
   if (saveCopy) {
     Refresh();
@@ -1859,11 +1864,12 @@ void EditorWindow::RefreshToolspace() {
       entry->setIcon(0, ToolspaceIcon("Single_Point.png"));
       entry->setData(0, Qt::UserRole + 1, "pointStyle");
     }
-    auto* pointLabelFolder = settingsFolder(point, "Label Styles");
+    auto* pointLabelFolder = settingsFolder(point, "Label Styles", "pointLabelStylesFolder");
     for (const auto& labelStyle : m_State.drawing.surveyPointLabelStyles) {
       auto* entry = new QTreeWidgetItem(pointLabelFolder, {QString::fromUtf8(labelStyle.name.c_str())});
       entry->setIcon(0, ToolspaceIcon("text.png"));
       entry->setData(0, Qt::UserRole + 1, "pointLabelStyle");
+      entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(labelStyle.name.c_str()));
     }
     settingsFolder(point, "Point File Formats");
     settingsFolder(point, "Description Key Sets");
@@ -2431,6 +2437,30 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   while (!m_Viewport->IsRendererReady() && renderWait.elapsed() < 5000)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
   if (!m_Viewport->IsRendererReady()) { error = "OpenGL renderer failed to initialize"; return false; }
+  const QPoint cursor(m_Viewport->width() / 2, m_Viewport->height() / 2);
+  SurveyPoint hoverPoint;
+  hoverPoint.id = 741;
+  hoverPoint.easting = m_State.viewportPanX;
+  hoverPoint.northing = m_State.viewportPanY;
+  hoverPoint.rawDescription = "Rollover check";
+  m_State.drawing.surveyPoints.push_back(hoverPoint);
+  const QPoint globalCursor = m_Viewport->mapToGlobal(cursor);
+  QEnterEvent enter(cursor, cursor, globalCursor);
+  QCoreApplication::sendEvent(m_Viewport, &enter);
+  QMouseEvent move(QEvent::MouseMove, cursor, cursor, globalCursor, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(m_Viewport, &move);
+  QEventLoop hoverWait;
+  QTimer::singleShot(650, &hoverWait, &QEventLoop::quit);
+  hoverWait.exec();
+  const auto* hoverCard = m_Viewport->findChild<QLabel*>("viewportObjectHoverCard");
+  const bool hoverVisible = hoverCard && hoverCard->isVisible() && hoverCard->text().contains("Survey point 741");
+  QEvent leave(QEvent::Leave);
+  QCoreApplication::sendEvent(m_Viewport, &leave);
+  m_State.drawing.surveyPoints.pop_back();
+  if (!hoverVisible || hoverCard->isVisible()) {
+    error = "Survey point rollover did not appear after dwelling and clear on leave";
+    return false;
+  }
   Submit("TS SETTINGS");
   auto* toolspaceTabs = findChild<QTabWidget*>("toolspaceTabs");
   if (!toolspaceTabs || m_ToolspaceDock->isHidden() || toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Settings") {
