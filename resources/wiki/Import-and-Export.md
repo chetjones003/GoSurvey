@@ -94,9 +94,8 @@ Open the Civil 3D DWG directly to import supported standalone feature lines. The
 For surface-relative points, GoSurvey preserves the source offsets and the saved absolute elevations.
 The source surface is recorded for reference, and its later changes do not update the feature line.
 
-The import log identifies unsupported layouts and references. When an unsupported feature line has
-usable proxy graphics, GoSurvey displays those graphics as polylines. Depending on how Civil 3D
-saved the file, the proxy may be an outline or a bounding box.
+The import log identifies unsupported feature lines and references. GoSurvey omits cached graphics
+for unsupported feature lines because Civil 3D can save preview rectangles for objects it hides.
 
 Civil 3D **COGO points are custom objects** and are not written as standard DXF entities, so they
 cannot be recovered from a plain DXF, no matter which program reads it.
