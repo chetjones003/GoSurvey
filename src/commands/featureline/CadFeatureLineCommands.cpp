@@ -486,8 +486,8 @@ bool DeleteFeatureLineElevationPoint(AppCommandState& st, int flNumber, int poin
               const int previous = (relative + n - 1) % n;
               const double quarterSweep =
                   std::atan(info.segmentBulges[previous]) + std::atan(info.segmentBulges[relative]);
-              constexpr double kMaxQuarterSweep = 1.570795;
-              const double merged = std::fabs(quarterSweep) < kMaxQuarterSweep ? std::tan(quarterSweep) : 0.0;
+              constexpr double kHalfPi = 1.5707963267948966;
+              const double merged = std::fabs(quarterSweep) < kHalfPi ? std::tan(quarterSweep) : 0.0;
               info.segmentBulges[previous] = std::isfinite(merged) ? merged : 0.0;
             }
             info.segmentBulges.erase(info.segmentBulges.begin() + relative);

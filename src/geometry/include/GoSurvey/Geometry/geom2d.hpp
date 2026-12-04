@@ -47,6 +47,10 @@ struct BulgeArcSpan {
 };
 [[nodiscard]] BulgeArcSpan BulgeArc(double x0, double y0, double x1, double y1, double bulge);
 
+/// Chord count for sampling a planar circular bulge arc within 0.002 drawing units of sagitta.
+/// Shared by rendering and picking/selection/export so visible curves match hit-testing.
+[[nodiscard]] int PlanBulgeArcSegmentCount(const BulgeArcSpan& arc);
+
 /// Samples XY bulge segments with Z interpolated by arc length. The input is packed XYZ,
 /// and a closed output repeats the first point. Missing bulges describe straight segments.
 void SamplePlanBulgeChain(const double* xyz, std::size_t vertexCount, bool closed,

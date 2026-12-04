@@ -520,6 +520,62 @@ TEST_CASE("Civil 3D feature-line decoders reject malformed or truncated inputs s
   CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(validPrefixOnly.data(), validPrefixOnly.size() * 8, false).has_value());
 }
 
+TEST_CASE("Curved feature lines keep near-full-circle bulges and rendered-chord picking accuracy",
+          "[dwg][libredwg][civil3d][feature-line]") {
+  // Boundary 1: deleting an elevation point on a near-full-circle arc (bulge = 1,000,000)
+  // reconstructs the original bulge without flattening.
+  {
+    AppCommandState state;
+    state.drawing.featureLineOffsets = {0, 2};
+    state.drawing.featureLineVerts = {0.0, 0.0, 10.0, 1.0, 0.0, 12.0};
+    state.drawing.featureLineClosed = {0};
+    state.drawing.featureLineElevPt = {0, 0};
+    CadFeatureLineInfo info;
+    info.name = "NearCircle";
+    info.segmentBulges = {1000000.0, 0.0};
+    state.drawing.featureLineInfo.push_back(std::move(info));
+    state.drawing.featureLineAttrs.push_back(EntityAttributes{});
+
+    std::vector<FeatureLineElevRow> rows;
+    REQUIRE(BuildFeatureLineElevTable(state, 0, &rows));
+    REQUIRE(rows.size() == 2);
+    std::vector<std::string> editLog;
+    REQUIRE(InsertFeatureLineElevationPoint(state, 1, rows[0].lengthAhead * 0.5, 11.0f, editLog));
+    REQUIRE(state.drawing.featureLineInfo[0].segmentBulges.size() == 3);
+    REQUIRE(DeleteFeatureLineElevationPoint(state, 1, 2, editLog));
+    REQUIRE(state.drawing.featureLineInfo[0].segmentBulges.size() == 2);
+    CHECK(state.drawing.featureLineInfo[0].bulgeAt(0) == Catch::Approx(1000000.0).epsilon(1e-6));
+  }
+
+  // Boundary 2: a radius-100 semicircle's rendered chord midpoint is selectable within 0.05 tolerance
+  // because rendering and picking share PlanBulgeArcSegmentCount.
+  {
+    AppCommandState state;
+    state.drawing.featureLineOffsets = {0, 2};
+    state.drawing.featureLineVerts = {0.0, 0.0, 0.0, 200.0, 0.0, 0.0};
+    state.drawing.featureLineClosed = {0};
+    state.drawing.featureLineElevPt = {0, 0};
+    CadFeatureLineInfo info;
+    info.name = "Radius100Semi";
+    info.segmentBulges = {1.0, 0.0};
+    state.drawing.featureLineInfo.push_back(std::move(info));
+    state.drawing.featureLineAttrs.push_back(EntityAttributes{});
+
+    const BulgeArcSpan arc = BulgeArc(0.0, 0.0, 200.0, 0.0, 1.0);
+    REQUIRE(arc.valid);
+    const int nseg = PlanBulgeArcSegmentCount(arc);
+    CHECK(nseg > 96);  // finer than fixed 7.5-deg chords (which had ~0.214 sagitta at R=100)
+    const double u0 = arc.startAngle;
+    const double u1 = arc.startAngle + arc.sweep / static_cast<double>(nseg);
+    const double midX = 0.5 * ((arc.cx + arc.radius * std::cos(u0)) + (arc.cx + arc.radius * std::cos(u1)));
+    const double midY = 0.5 * ((arc.cy + arc.radius * std::sin(u0)) + (arc.cy + arc.radius * std::sin(u1)));
+    SelectedEntity picked;
+    REQUIRE(PickClosestCadEntity(state, midX, midY, 0.05f, &picked, nullptr));
+    CHECK(picked.type == SelectedEntity::Type::FeatureLine);
+    CHECK(picked.index == 0);
+  }
+}
+
 TEST_CASE("Civil 3D proxy graphics expose their 3D-polyline display primitives",
           "[dwg][libredwg][civil3d][req479]") {
   const std::string source = SamplePath("rapides-substation-civil3d.dwg");

@@ -123,7 +123,9 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
         if (!arc.valid || !std::isfinite(arc.sweep) || !std::isfinite(arc.radius) ||
             !std::isfinite(arc.cx) || !std::isfinite(arc.cy))
           continue;
-        const int nseg = std::clamp(static_cast<int>(std::ceil(std::fabs(arc.sweep) / (kPi / 24.0))), 2, 96);
+        const int nseg = featureLine
+            ? PlanBulgeArcSegmentCount(arc)
+            : std::clamp(static_cast<int>(std::ceil(std::fabs(arc.sweep) / (kPi / 24.0))), 2, 96);
         for (int s = 1; s < nseg; ++s) {  // interior points only; endpoints are the polyline vertices
           const double fraction = static_cast<double>(s) / nseg;
           const double u = arc.startAngle + arc.sweep * fraction;
