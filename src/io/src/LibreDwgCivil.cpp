@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace libredwgcivil {
@@ -212,69 +214,48 @@ std::optional<std::vector<uint64_t>> DecodeHandles(const unsigned char* bytes, s
   return handles;
 }
 
+double NormalizeCivilElevation(double z) {
+  return (!std::isfinite(z) || std::fabs(z) >= 1.0e19) ? 0.0 : z;
+}
+
+SurveyPointLabelStyle CivilLabelContentsToSurveyLabelStyle(
+    const std::vector<std::string>& civilTextContents) {
+  return SurveyPointLabelStyleFromCivilContents(civilTextContents);
+}
+
 static std::optional<std::vector<PointLocation>> DecodePointNodeLocationsImpl(
     const unsigned char* bytes, std::size_t bitCount, std::size_t* end) {
-  // Both supplied Civil drawings use this 35-bit revision prefix. The following BL is the
-  // record count. Each record contains a BL coordinate flag, three BD coordinates, its BL
-  // point number and an 18-bit record suffix. Do not guess at other revisions or suffixes.
+  // Civil 3D's AECC_POINT_NODE begins with a 35-bit revision prefix (BS 1214 + revision bits),
+  // followed by the BL point count. Each point record is: BL coordinate flag (1), three BD
+  // coordinates (X, Y, Z; unset elevation uses -1e20), BL point number, and a BS flags word
+  // (bit 0x0010 = locked, bit 0x0020 = label visible).
   uint32_t signature = 0, revision = 0;
   if (!ReadBits(bytes, bitCount, 0, 16, &signature) || signature != 0x2f81 ||
       !ReadBits(bytes, bitCount, 16, 19, &revision) || revision != 0x9152)
     return std::nullopt;
-  std::size_t position = 35;
-  auto read = [&](unsigned length, uint32_t* value) {
-    if (!ReadBits(bytes, bitCount, position, length, value)) return false;
-    position += length;
-    return true;
-  };
-  auto compactLong = [&](uint32_t* value) {
-    uint32_t code = 0;
-    if (!read(2, &code)) return false;
-    if (code == 2) { *value = 0; return true; }
-    if (code == 1) return read(8, value);
-    if (code != 0) return false;
-    *value = 0;
-    for (unsigned i = 0; i < 4; ++i) {
-      uint32_t octet = 0;
-      if (!read(8, &octet)) return false;
-      *value |= octet << (i * 8);
-    }
-    return true;
-  };
-  auto compactDouble = [&](double* value) {
-    uint32_t code = 0;
-    if (!read(2, &code)) return false;
-    if (code == 1 || code == 2) { *value = code == 1 ? 1.0 : 0.0; return true; }
-    if (code != 0) return false;
-    uint64_t encoded = 0;
-    for (unsigned i = 0; i < 8; ++i) {
-      uint32_t octet = 0;
-      if (!read(8, &octet)) return false;
-      encoded |= static_cast<uint64_t>(octet) << (i * 8);
-    }
-    std::memcpy(value, &encoded, sizeof(encoded));
-    return std::isfinite(*value);
-  };
+  Cursor data(bytes, bitCount, 35);
   uint32_t count = 0;
-  if (!compactLong(&count) || count > (bitCount - position) / 34)
+  if (!data.Long(&count) || count > (bitCount - data.position) / 20)
     return std::nullopt;
   std::vector<PointLocation> points;
   points.reserve(count);
   std::unordered_set<int> identities;
   for (uint32_t i = 0; i < count; ++i) {
-    uint32_t flag = 0, number = 0, suffix = 0;
+    uint32_t flag = 0, number = 0, pointFlags = 0;
     PointLocation point;
-    if (!compactLong(&flag) || flag != 1 || !compactDouble(&point.location.x) ||
-        !compactDouble(&point.location.y) || !compactDouble(&point.location.z) ||
-        !compactLong(&number) || number == 0 ||
+    if (!data.Long(&flag) || flag != 1 || !data.Double(&point.location.x) ||
+        !data.Double(&point.location.y) || !data.Double(&point.location.z) ||
+        !data.Long(&number) || number == 0 ||
         number > static_cast<uint32_t>((std::numeric_limits<int>::max)()) ||
-        !read(18, &suffix) || suffix != 0x2004)
+        !data.Short(&pointFlags))
       return std::nullopt;
+    point.location.z = NormalizeCivilElevation(point.location.z);
     point.number = static_cast<int>(number);
+    point.labelVisible = (pointFlags & 0x0020u) != 0;
     if (!identities.insert(point.number).second) return std::nullopt;
     points.push_back(point);
   }
-  if (end != nullptr) *end = position;
+  if (end != nullptr) *end = data.position;
   return points;
 }
 
@@ -312,18 +293,62 @@ std::optional<std::vector<std::pair<int, uint64_t>>> DecodePointNodeMarkerStyles
   return styles;
 }
 
+std::optional<std::vector<std::pair<int, uint64_t>>> DecodePointNodeLabelStyles(
+    const unsigned char* bytes, std::size_t bitCount, std::size_t handleStart,
+    std::size_t commonHandles, uint64_t objectHandle) {
+  std::size_t position = 0;
+  const auto points = DecodePointNodeLocationsImpl(bytes, bitCount, &position);
+  if (!points.has_value() || handleStart > bitCount || position > handleStart) return std::nullopt;
+  Cursor data(bytes, handleStart, position);
+  std::unordered_set<int> owned;
+  for (const auto& point : *points) owned.insert(point.number);
+
+  uint32_t markerCount = 0;
+  if (!data.Long(&markerCount) || markerCount > points->size()) return std::nullopt;
+  for (uint32_t i = 0; i < markerCount; ++i) {
+    uint32_t number = 0;
+    if (!data.Long(&number) || number > static_cast<uint32_t>((std::numeric_limits<int>::max)()) ||
+        owned.count(static_cast<int>(number)) != 1)
+      return std::nullopt;
+  }
+
+  uint32_t labelCount = 0;
+  if (!data.Long(&labelCount) || labelCount > points->size()) return std::nullopt;
+  std::unordered_set<int> labelIdentities = owned;
+  std::vector<int> labelNumbers;
+  labelNumbers.reserve(labelCount);
+  for (uint32_t i = 0; i < labelCount; ++i) {
+    uint32_t number = 0;
+    if (!data.Long(&number) || number > static_cast<uint32_t>((std::numeric_limits<int>::max)()) ||
+        labelIdentities.erase(static_cast<int>(number)) != 1)
+      return std::nullopt;
+    labelNumbers.push_back(static_cast<int>(number));
+  }
+  if (markerCount > (std::numeric_limits<std::size_t>::max)() - commonHandles ||
+      labelCount > (std::numeric_limits<std::size_t>::max)() - (commonHandles + markerCount))
+    return std::nullopt;
+  const std::size_t totalHandles = commonHandles + markerCount + labelCount;
+  const auto handles = DecodeHandles(bytes, bitCount, handleStart, totalHandles, objectHandle);
+  if (!handles.has_value()) return std::nullopt;
+  std::vector<std::pair<int, uint64_t>> styles;
+  styles.reserve(labelCount);
+  for (std::size_t i = 0; i < labelNumbers.size(); ++i)
+    styles.emplace_back(labelNumbers[i], (*handles)[commonHandles + markerCount + i]);
+  return styles;
+}
+
 std::optional<CadPoint> DecodeCogoPointProxyCenter(const unsigned char* preview,
                                                    std::size_t previewSize) {
-  // Civil 3D 2026 writes this preview as a versioned proxy-graphics stream. The first eight
-  // bytes contain its total byte count and version. Each following chunk has a byte count and
-  // opcode; opcode 6 is a 3D polyline containing an RL vertex count and packed 3RD coordinates.
+  // Civil 3D writes this preview as a versioned proxy-graphics stream. The first eight bytes
+  // contain its total byte count and chunk count (8 is also accepted for earlier validated
+  // drawings). Opcode 6 is a 3D polyline containing an RL vertex count and packed 3RD coordinates.
   if (preview == nullptr || previewSize < 16)
     return std::nullopt;
 
   uint32_t declaredSize = 0;
-  uint32_t version = 0;
+  uint32_t declaredChunks = 0;
   if (!ReadU32(preview, previewSize, 0, &declaredSize) ||
-      !ReadU32(preview, previewSize, 4, &version) || declaredSize != previewSize || version != 8)
+      !ReadU32(preview, previewSize, 4, &declaredChunks) || declaredSize != previewSize)
     return std::nullopt;
 
   CadPoint center{};
@@ -334,11 +359,12 @@ std::optional<CadPoint> DecodeCogoPointProxyCenter(const unsigned char* preview,
                        -std::numeric_limits<double>::infinity(),
                        -std::numeric_limits<double>::infinity()};
   std::size_t vertexCount = 0;
+  uint32_t chunks = 0;
 
-  for (std::size_t offset = 8; offset + 8 <= previewSize;) {
+  for (std::size_t offset = 8; offset < previewSize; ++chunks) {
     uint32_t chunkSize = 0;
     uint32_t opcode = 0;
-    if (!ReadU32(preview, previewSize, offset, &chunkSize) ||
+    if (previewSize - offset < 8 || !ReadU32(preview, previewSize, offset, &chunkSize) ||
         !ReadU32(preview, previewSize, offset + 4, &opcode) || chunkSize < 8 ||
         chunkSize > previewSize - offset)
       return std::nullopt;
@@ -364,6 +390,8 @@ std::optional<CadPoint> DecodeCogoPointProxyCenter(const unsigned char* preview,
     offset += chunkSize;
   }
 
+  if (declaredChunks != 8 && declaredChunks != chunks)
+    return std::nullopt;
   if (vertexCount == 0 || !std::isfinite(minimum[0]) || !std::isfinite(minimum[1]) ||
       !std::isfinite(minimum[2]) || !std::isfinite(maximum[0]) || !std::isfinite(maximum[1]) ||
       !std::isfinite(maximum[2]))
@@ -371,7 +399,7 @@ std::optional<CadPoint> DecodeCogoPointProxyCenter(const unsigned char* preview,
 
   center.x = minimum[0] + (maximum[0] - minimum[0]) * 0.5;
   center.y = minimum[1] + (maximum[1] - minimum[1]) * 0.5;
-  center.z = minimum[2] + (maximum[2] - minimum[2]) * 0.5;
+  center.z = NormalizeCivilElevation(minimum[2] + (maximum[2] - minimum[2]) * 0.5);
   return center;
 }
 
@@ -831,6 +859,106 @@ std::optional<CadPoint> DecodeSurfaceContourLabel(const unsigned char* bytes, st
   return point;
 }
 
+// Civil 3D shares a predefined vocabulary table between label property modifiers and raw survey
+// descriptions; tokens without the high bit (0x80000000) consume no TU entry in the string stream.
+// Verified directly against Civil 3D 2026 DWG serialization.
+std::optional<std::u16string_view> BuiltinCivilDescriptionToken(uint32_t token) {
+  switch (token) {
+    case 87: return u"NONE";
+    case 156: return u"SS";
+    case 158: return u"CS";
+    case 159: return u"SC";
+    case 256: return u"S";
+    case 257: return u"C";
+    case 1949: return u"IF";
+    case 2097: return u"Uft";
+    case 2098: return u"Um";
+    case 2101: return u"Uin";
+    case 2386: return u"P1";
+    case 2387: return u"P2";
+    case 2388: return u"P3";
+    case 2389: return u"P4";
+    case 2390: return u"P5";
+    case 2433: return u"RN";
+    case 2434: return u"RU";
+    case 2436: return u"RT";
+    case 2449: return u"CP";
+    case 2450: return u"CU";
+    case 2451: return u"CL";
+    case 2452: return u"CT";
+    case 2467: return u"FP";
+    case 2468: return u"FD";
+    case 2474: return u"FS";
+    case 2593: return u"Sn";
+    case 2596: return u"SD";
+    case 2609: return u"OF";
+    case 2621: return u"OU";
+    case 2657: return u"AP";
+    case 2658: return u"AC";
+    case 2659: return u"AL";
+    case 2660: return u"AO";
+    case 2689: return u"TP";
+    case 2690: return u"TM";
+    case 2691: return u"TA";
+    case 2692: return u"TU";
+    case 2693: return u"TS";
+    case 2694: return u"TN";
+    case 2696: return u"TC";
+    case 2697: return u"TK";
+    case 2698: return u"TO";
+    case 2705: return u"EY";
+    case 2706: return u"EN";
+    case 2770: return u"IPS";
+    case 2785: return u"MB";
+    case 2786: return u"MN";
+    case 2787: return u"MS";
+    case 2801: return u"GS";
+    case 2802: return u"GP";
+    case 2803: return u"GC";
+    case 2804: return u"GL";
+    case 2805: return u"GO";
+    case 2817: return u"UN";
+    case 2821: return u"UL";
+    case 33608212: return u"A";
+    case 33608220: return u"P";
+    case 33608221: return u"K";
+    default: return std::nullopt;
+  }
+}
+
+std::string ExpandCivilDescriptionFormat(std::string_view format, std::string_view rawDescription) {
+  if (format.empty()) return std::string(rawDescription);
+  std::vector<std::string_view> tokens;
+  std::size_t pos = 0;
+  while (pos < rawDescription.size()) {
+    while (pos < rawDescription.size() && rawDescription[pos] == ' ') ++pos;
+    if (pos >= rawDescription.size()) break;
+    const std::size_t start = pos;
+    while (pos < rawDescription.size() && rawDescription[pos] != ' ') ++pos;
+    tokens.push_back(rawDescription.substr(start, pos - start));
+  }
+  std::string out;
+  out.reserve(format.size() + rawDescription.size());
+  for (std::size_t i = 0; i < format.size(); ++i) {
+    if (format[i] == '$' && i + 1 < format.size()) {
+      const char next = format[i + 1];
+      if (next == '*') {
+        out.append(rawDescription);
+        ++i;
+        continue;
+      }
+      if (next >= '0' && next <= '9') {
+        const std::size_t index = static_cast<std::size_t>(next - '0');
+        if (index < tokens.size()) out.append(tokens[index]);
+        ++i;
+        continue;
+      }
+    }
+    out.push_back(format[i]);
+  }
+  return out;
+}
+
 std::optional<std::vector<PointDescription>> DecodePointNodeDescriptions(
     const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart,
     std::size_t stringBitCount) {
@@ -842,58 +970,121 @@ std::optional<std::vector<PointDescription>> DecodePointNodeDescriptions(
   std::unordered_set<int> owned;
   for (const auto& point : *points) owned.insert(point.number);
 
-  // After the coordinates: the point numbers again, a zero and a list of (number, token) pairs whose
-  // tokens are all strings (the supplied drawings use "$*" for every entry), two zeros, then the
-  // per-point descriptions in the same pair form.
+  // Tables after coordinates in AECC_POINT_NODE:
+  //   1. Marker-style point numbers (BL count + count * BL pointNumber)
+  //   2. Label-style point numbers  (BL count + count * BL pointNumber)
+  //   3. Description-format pairs   (BL count + count * (BL pointNumber, BL token))
+  //   4. Point-name forward map     (BL count + count * (BL pointNumber, BL token))
+  //   5. Point-name reverse map     (BL count + count * (BL token, BL pointNumber))
+  //   6. Raw-description pairs      (BL count + count * (BL pointNumber, BL token))
   Cursor data(bytes, stringStart, position);
-  uint32_t count = 0, zero = 0, otherCount = 0;
-  if (!data.Long(&count) || count > points->size()) return std::nullopt;
-  for (uint32_t i = 0; i < count; ++i) {
-    uint32_t number = 0;
-    if (!data.Long(&number) || owned.count(static_cast<int>(number)) != 1) return std::nullopt;
+  auto skipPointNumberList = [&]() -> bool {
+    uint32_t count = 0;
+    if (!data.Long(&count) || count > points->size()) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+      uint32_t number = 0;
+      if (!data.Long(&number) || number > static_cast<uint32_t>((std::numeric_limits<int>::max)()) ||
+          owned.count(static_cast<int>(number)) != 1)
+        return false;
+    }
+    return true;
+  };
+  if (!skipPointNumberList() || !skipPointNumberList()) return std::nullopt;
+
+  struct FormatEntry {
+    int number = 0;
+    uint32_t token = 0;
+    bool literal = false;
+  };
+  std::vector<FormatEntry> formatEntries;
+  {
+    uint32_t count = 0;
+    if (!data.Long(&count) || count > (stringStart - data.position) / 4) return std::nullopt;
+    formatEntries.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      uint32_t number = 0, token = 0;
+      if (!data.Long(&number) || !data.Long(&token)) return std::nullopt;
+      if (number <= static_cast<uint32_t>((std::numeric_limits<int>::max)())) {
+        formatEntries.push_back(
+            FormatEntry{static_cast<int>(number), token, (token & 0x80000000u) != 0});
+      } else {
+        formatEntries.push_back(FormatEntry{0, token, (token & 0x80000000u) != 0});
+      }
+    }
   }
-  if (!data.Long(&zero) || zero != 0 || !data.Long(&otherCount) || otherCount > stringStart) return std::nullopt;
-  std::size_t otherLiterals = 0;
-  for (uint32_t i = 0; i < otherCount; ++i) {
-    uint32_t key = 0, token = 0;
-    if (!data.Long(&key) || !data.Long(&token)) return std::nullopt;
-    if ((token & 0x80000000u) != 0) ++otherLiterals;
-  }
-  uint32_t zeroA = 0, zeroB = 0, descriptionCount = 0;
-  if (!data.Long(&zeroA) || !data.Long(&zeroB) || zeroA != 0 || zeroB != 0 ||
-      !data.Long(&descriptionCount) || descriptionCount > points->size())
+
+  std::size_t nameTableLiterals = 0;
+  auto skipTokenPairTable = [&](bool tokenFirst) -> bool {
+    uint32_t count = 0;
+    if (!data.Long(&count) || count > (stringStart - data.position) / 4) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+      uint32_t first = 0, second = 0;
+      if (!data.Long(&first) || !data.Long(&second)) return false;
+      const uint32_t token = tokenFirst ? first : second;
+      if ((token & 0x80000000u) != 0) ++nameTableLiterals;
+    }
+    return true;
+  };
+  if (!skipTokenPairTable(false) || !skipTokenPairTable(true))
+    return std::nullopt;
+
+  uint32_t descriptionCount = 0;
+  if (!data.Long(&descriptionCount) || descriptionCount > points->size())
     return std::nullopt;
   std::vector<PointDescription> result;
   result.reserve(descriptionCount);
-  std::unordered_set<int> seen;
-  std::size_t literals = 0;
+  std::unordered_map<int, std::size_t> resultIndexByNumber;
   for (uint32_t i = 0; i < descriptionCount; ++i) {
     uint32_t number = 0, token = 0;
-    if (!data.Long(&number) || !data.Long(&token) || owned.count(static_cast<int>(number)) != 1 ||
-        !seen.insert(static_cast<int>(number)).second)
+    if (!data.Long(&number) || !data.Long(&token) ||
+        number > static_cast<uint32_t>((std::numeric_limits<int>::max)()) ||
+        owned.count(static_cast<int>(number)) != 1 ||
+        !resultIndexByNumber.emplace(static_cast<int>(number), result.size()).second)
       return std::nullopt;
     PointDescription description;
     description.number = static_cast<int>(number);
     description.literal = (token & 0x80000000u) != 0;
-    // Civil's predefined string vocabulary is shared with label property modifiers: 2449 is
-    // the case-preserving "CP" token, also used as a raw survey code. It consumes no TU entry.
-    if (token == 2449) description.text = u"CP";
-    literals += description.literal ? 1 : 0;
+    if (!description.literal) {
+      if (const auto builtin = BuiltinCivilDescriptionToken(token))
+        description.text.assign(builtin->begin(), builtin->end());
+    }
     result.push_back(std::move(description));
   }
 
-  // String stream: one empty string, one string per entry of the first list, then one per literal
-  // description, in list order.
+  // String stream: one empty string, one string per literal token in table 3 (description formats),
+  // one per literal in tables 4..5 (point names), then one per literal raw description in table 6.
   Cursor strings(bytes, stringStart + stringBitCount, stringStart);
   std::u16string text;
   if (!strings.Text(&text) || !text.empty()) return std::nullopt;
-  for (std::size_t i = 0; i < otherLiterals; ++i)
+  std::vector<std::pair<int, std::u16string>> decodedFormats;
+  decodedFormats.reserve(formatEntries.size());
+  for (const FormatEntry& entry : formatEntries) {
+    std::u16string formatText;
+    if (entry.literal) {
+      if (!strings.Text(&formatText)) return std::nullopt;
+    } else if (const auto builtin = BuiltinCivilDescriptionToken(entry.token)) {
+      formatText.assign(builtin->begin(), builtin->end());
+    }
+    if (entry.number != 0 && owned.count(entry.number) == 1 && !formatText.empty())
+      decodedFormats.emplace_back(entry.number, std::move(formatText));
+  }
+  for (std::size_t i = 0; i < nameTableLiterals; ++i)
     if (!strings.Text(&text)) return std::nullopt;
   for (PointDescription& description : result) {
     if (!description.literal) continue;
     if (!strings.Text(&description.text)) return std::nullopt;
   }
-  (void)literals;
+  for (auto& [number, formatText] : decodedFormats) {
+    if (const auto it = resultIndexByNumber.find(number); it != resultIndexByNumber.end()) {
+      result[it->second].descriptionFormat = std::move(formatText);
+    } else if (formatText != u"$*") {
+      PointDescription entry;
+      entry.number = number;
+      entry.descriptionFormat = std::move(formatText);
+      resultIndexByNumber.emplace(number, result.size());
+      result.push_back(std::move(entry));
+    }
+  }
   return result;
 }
 
@@ -919,29 +1110,44 @@ std::optional<PointGroupRecord> DecodePointGroup(const unsigned char* bytes, std
     return std::nullopt;
   }
 
-  // The priority is a compact BL, not a fixed ten-bit field: priority zero uses two bits.
-  // Reversing Civil's DrawOrder changes this field and shifts the following membership list.
-  Cursor flags(bytes, stringStart, data.position + 157);
-  uint32_t labelOverride = 0, markerOverride = 0;
-  if (!flags.Read(1, &labelOverride) || !flags.Read(1, &markerOverride)) return std::nullopt;
-  result.labelStyleOverride = labelOverride != 0;
-  result.markerStyleOverride = markerOverride != 0;
-  Cursor list(bytes, stringStart, data.position + 168);
-  uint32_t count = 0;
-  if (!list.Long(&result.displayPriority) || !list.Long(&count) || count > knownPoints.size() ||
-      (stringStart - (std::min)(stringStart, list.position)) / 32 < count)
+  // Civil 3D point groups use either the short header (no 143-bit history/audit block: marker at
+  // +4, override flags at +14/+15, priority + count + u32 members at +25) or the long header
+  // (with audit block: marker at +147, override flags at +157/+158, priority + members at +168).
+  // Both share the exact 10-bit prefix (0x100) before the two override bits and 9-bit suffix (0x020).
+  auto decodeBodyAt = [&](std::size_t flagsOffset) -> bool {
+    Cursor flags(bytes, stringStart, flagsOffset);
+    uint32_t labelOverride = 0, markerOverride = 0;
+    if (!flags.Read(1, &labelOverride) || !flags.Read(1, &markerOverride)) return false;
+    result.labelStyleOverride = labelOverride != 0;
+    result.markerStyleOverride = markerOverride != 0;
+    Cursor list(bytes, stringStart, flagsOffset + 11);
+    uint32_t count = 0;
+    if (!list.Long(&result.displayPriority) || !list.Long(&count) || count > knownPoints.size() ||
+        (stringStart - (std::min)(stringStart, list.position)) / 32 < count)
+      return true;
+    std::unordered_set<int> unique;
+    std::vector<int> members;
+    members.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      uint32_t number = 0;
+      if (!ReadLittleU32(bytes, stringStart, list.position + static_cast<std::size_t>(i) * 32, &number) ||
+          knownPoints.count(static_cast<int>(number)) != 1 || !unique.insert(static_cast<int>(number)).second)
+        return true;
+      members.push_back(static_cast<int>(number));
+    }
+    result.members = std::move(members);
+    result.membersDecoded = true;
+    return true;
+  };
+
+  uint32_t shortPre = 0, shortPost = 0;
+  if (ReadBits(bytes, stringStart, data.position + 4, 10, &shortPre) && shortPre == 0x100u &&
+      ReadBits(bytes, stringStart, data.position + 16, 9, &shortPost) && shortPost == 0x020u) {
+    if (!decodeBodyAt(data.position + 14)) return std::nullopt;
     return result;
-  std::unordered_set<int> unique;
-  std::vector<int> members;
-  for (uint32_t i = 0; i < count; ++i) {
-    uint32_t number = 0;
-    if (!ReadLittleU32(bytes, stringStart, list.position + static_cast<std::size_t>(i) * 32, &number) ||
-        knownPoints.count(static_cast<int>(number)) != 1 || !unique.insert(static_cast<int>(number)).second)
-      return result;
-    members.push_back(static_cast<int>(number));
   }
-  result.members = std::move(members);
-  result.membersDecoded = true;
+
+  if (!decodeBodyAt(data.position + 157)) return std::nullopt;
   return result;
 }
 

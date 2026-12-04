@@ -164,7 +164,30 @@ void EditorViewport::CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modif
   if (hit.family == ViewportPickFamily::None)
     return;
   const SelectedEntity picked = hit.entity;
-  if (hit.family == ViewportPickFamily::Solid) {
+  if (hit.family == ViewportPickFamily::SurveyPoint && hit.surveyPointIndex >= 0 &&
+      static_cast<std::size_t>(hit.surveyPointIndex) < m_State.drawing.surveyPoints.size()) {
+    const int spIndex = hit.surveyPointIndex;
+    if (modifiers & Qt::ShiftModifier) {
+      ApplySurveyPointClickSelection(m_State, spIndex, true, &m_Log);
+      const bool nowSelected = std::find(m_State.selectedSurveyPointIndices.begin(),
+          m_State.selectedSurveyPointIndices.end(), spIndex) != m_State.selectedSurveyPointIndices.end();
+      if (nowSelected) {
+        SyncSurveyPointLinkedMtextSelection(m_State, spIndex);
+      } else {
+        const int labelIx = FindSurveyLabelAnnIndex(m_State, m_State.drawing.surveyPoints[static_cast<std::size_t>(spIndex)]);
+        if (labelIx >= 0) {
+          m_State.selection.erase(std::remove_if(m_State.selection.begin(), m_State.selection.end(),
+              [labelIx](const SelectedEntity& e) { return e.type == SelectedEntity::Type::Annotation && e.index == labelIx; }),
+              m_State.selection.end());
+        }
+      }
+    } else {
+      ClearCadSelection(m_State);
+      m_State.selectedSurveyPointIndices.clear();
+      ApplySurveyPointClickSelection(m_State, spIndex, false, &m_Log);
+      SyncSurveyPointLinkedMtextSelection(m_State, spIndex);
+    }
+  } else if (hit.family == ViewportPickFamily::Solid) {
     m_State.subObjectSelection.clear();
     const auto it = std::find_if(m_State.selection.begin(), m_State.selection.end(),
         [&](const SelectedEntity& entry) { return entry.type == hit.entity.type && entry.index == hit.entity.index; });

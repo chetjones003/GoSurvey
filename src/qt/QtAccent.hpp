@@ -71,6 +71,6 @@ inline QString QtTabCloseButtonStyle(bool dark) {
 
 inline QString QtPropertiesSectionHeadingStyle(bool dark) {
   return QtApplyAccent(dark
-      ? "background:#30373c; color:#f4f7f8; border-left:3px solid @strong@; padding:1px 6px;"
-      : "background:#fbebd7; color:#30353b; border-left:3px solid @strong@; padding:1px 6px;", dark);
+      ? "background:#2c3338; color:#eef3f6; border-left:3px solid @strong@; border-bottom:1px solid #3a434a; padding:4px 8px; border-top-right-radius:3px;"
+      : "background:#f6e9d9; color:#2b3137; border-left:3px solid @strong@; border-bottom:1px solid #dfc8ad; padding:4px 8px; border-top-right-radius:3px;", dark);
 }

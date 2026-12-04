@@ -2136,7 +2136,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       p.styleName = o.value("styleName", std::string("Standard"));
       p.labelStyleName = o.value("labelStyleName", std::string("Standard"));
       const int ls = o.value("labelStyle", static_cast<int>(SurveyPointLabelStyle::NumberDesc));
-      if (ls >= 0 && ls <= static_cast<int>(SurveyPointLabelStyle::NumberNorthEastElev))
+      if (ls >= 0 && ls <= static_cast<int>(SurveyPointLabelStyle::ElevDesc))
         p.labelStyle = static_cast<SurveyPointLabelStyle>(ls);
       // The pre-REQ-076 "labelMtextAnnIndex" is deliberately not read: a legacy file's links are
       // rebuilt from the annotation side alone (see ReconcileSurveyLabelLinks), which needs one
@@ -2204,6 +2204,36 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       if (o.contains("civilTextContents") && o["civilTextContents"].is_array())
         for (const auto& content : o["civilTextContents"])
           if (content.is_string()) style.civilTextContents.push_back(content.get<std::string>());
+      style.description = o.value("description", std::string());
+      style.layer = o.value("layer", std::string());
+      style.orientationReference = o.value("orientationReference", style.orientationReference);
+      style.planReadable = o.value("planReadable", true);
+      style.leaderVisible = o.value("leaderVisible", true);
+      style.leaderArrowSizeInches = o.value("leaderArrowSizeInches", style.leaderArrowSizeInches);
+      style.leaderColor = o.value("leaderColor", style.leaderColor);
+      style.draggedTextHeightInches = o.value("draggedTextHeightInches", style.draggedTextHeightInches);
+      style.draggedBorderVisible = o.value("draggedBorderVisible", false);
+      if (o.contains("components") && o["components"].is_array()) {
+        for (const auto& c : o["components"]) {
+          if (!c.is_object()) continue;
+          SurveyPointLabelComponent comp;
+          comp.name = c.value("name", comp.name);
+          comp.visible = c.value("visible", true);
+          comp.anchorComponent = c.value("anchorComponent", comp.anchorComponent);
+          comp.anchorPoint = c.value("anchorPoint", comp.anchorPoint);
+          comp.contents = c.value("contents", comp.contents);
+          comp.textHeightPlottedInches = c.value("textHeightPlottedInches", comp.textHeightPlottedInches);
+          comp.rotationDeg = c.value("rotationDeg", 0.0);
+          comp.attachment = c.value("attachment", comp.attachment);
+          comp.xOffsetInches = c.value("xOffsetInches", 0.0);
+          comp.yOffsetInches = c.value("yOffsetInches", 0.0);
+          comp.color = c.value("color", comp.color);
+          comp.borderVisible = c.value("borderVisible", false);
+          comp.backgroundMask = c.value("backgroundMask", false);
+          comp.borderGapInches = c.value("borderGapInches", comp.borderGapInches);
+          style.components.push_back(std::move(comp));
+        }
+      }
       st.drawing.surveyPointLabelStyles.push_back(std::move(style));
     }
   }

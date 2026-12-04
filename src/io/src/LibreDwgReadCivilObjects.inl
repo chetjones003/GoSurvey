@@ -119,7 +119,8 @@ void ImportCivilContourLabels(AppCommandState& st, Dwg_Data* dwg,
 // member list cannot be verified is imported empty and reported.
 void ImportCivilPointGroups(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& log,
                            const std::unordered_map<uint64_t, std::string>& markerStyles,
-                           const std::unordered_set<int>& explicitMarkerStyles) {
+                           const std::unordered_set<int>& explicitMarkerStyles,
+                           const std::unordered_set<int>& explicitLabelStyles) {
   std::unordered_set<int> known;
   for (const SurveyPoint& point : st.drawing.surveyPoints) known.insert(point.id);
   if (known.empty()) return;
@@ -191,16 +192,20 @@ void ImportCivilPointGroups(AppCommandState& st, Dwg_Data* dwg, std::vector<std:
       if (!group->pointStyleName.empty() &&
           (explicitMarkerStyles.count(point.id) == 0 || group->pointStyleOverride))
         point.styleName = group->pointStyleName;
-      if (!group->labelStyleName.empty()) point.labelStyleName = group->labelStyleName;
+      if (!group->labelStyleName.empty() &&
+          (explicitLabelStyles.count(point.id) == 0 || group->labelStyleOverride))
+        point.labelStyleName = group->labelStyleName;
       break;
     }
   }
 }
 
-void ImportCivilPointLabelStyles(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& log,
-                                std::unordered_map<std::string, int>* /*skipHist*/) {
+std::unordered_map<uint64_t, std::string> ImportCivilPointLabelStyles(
+    AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& log,
+    std::unordered_map<std::string, int>* /*skipHist*/) {
   // Drawing-owned AECC label styles: decode from DWG bits and ordinary STYLE table records only.
   st.drawing.surveyPointLabelStyles.clear();
+  std::unordered_map<uint64_t, std::string> names;
   auto isClass = [&](const Dwg_Object& object, const char* name) {
     return object.type >= 500 && object.type - 500 < dwg->num_classes &&
            std::strcmp(dwg->dwg_class[object.type - 500].dxfname, name) == 0;
@@ -243,7 +248,10 @@ void ImportCivilPointLabelStyles(AppCommandState& st, Dwg_Data* dwg, std::vector
       if (componentStart.has_value()) {
         if (const auto height = libredwgcivil::DecodeLabelTextHeight(
                 component->unknown_bits, component->num_unknown_bits, *componentStart)) {
-          const float paperInches = static_cast<float>(*height * 12.0);
+          const double toInches = st.drawing.drawingInsUnits == 0
+              ? 12.0
+              : static_cast<double>(CadBlockUnitsScale(CadDrawingInsUnitsName(st.drawing.drawingInsUnits), "inches"));
+          const float paperInches = static_cast<float>(*height * toInches);
           if (style.textHeightPlottedInches <= 0.f || paperInches < style.textHeightPlottedInches)
             style.textHeightPlottedInches = paperInches;
         }
@@ -268,14 +276,15 @@ void ImportCivilPointLabelStyles(AppCommandState& st, Dwg_Data* dwg, std::vector
     auto isPointLabelStyle = [](const SurveyPointLabelStyleDefinition& candidate) {
       for (const std::string& content : candidate.civilTextContents) {
         if (content.find("16797697") != std::string::npos || content.find("33574914") != std::string::npos ||
-            content.find("67129348") != std::string::npos || content.find("33574917") != std::string::npos ||
-            content.find("33574918") != std::string::npos)
+            content.find("67129348") != std::string::npos || content.find("67129347") != std::string::npos ||
+            content.find("33574917") != std::string::npos || content.find("33574918") != std::string::npos)
           return true;
       }
       return false;
     };
     if (!isPointLabelStyle(style)) continue;
     if (style.name == "Coordinates") continue;
+    names.emplace(object.handle.value, style.name);
     const auto existing = std::find_if(st.drawing.surveyPointLabelStyles.begin(), st.drawing.surveyPointLabelStyles.end(),
         [&](const SurveyPointLabelStyleDefinition& value) { return value.name == style.name; });
     if (existing == st.drawing.surveyPointLabelStyles.end()) st.drawing.surveyPointLabelStyles.push_back(std::move(style));
@@ -285,6 +294,7 @@ void ImportCivilPointLabelStyles(AppCommandState& st, Dwg_Data* dwg, std::vector
   if (st.drawing.surveyPointLabelStyles.empty())
     st.drawing.surveyPointLabelStyles = DefaultSurveyPointLabelStyles();
   if (imported != 0) log.push_back("Civil point label styles decoded: " + std::to_string(imported));
+  return names;
 }
 
 // The surface style is the last reference. Preserve its exact handle; partial final bytes were

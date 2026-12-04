@@ -13,6 +13,7 @@
 QString QtAsset(const QString& relative);
 #include "CadCoordinateFrame.hpp"
 #include "QtAnnotations.hpp"
+#include "QtAccent.hpp"
 #include <GoSurvey/Renderer/SectionClip.hpp>
 #include "QtViewCube.hpp"
 #include "ViewportPickPolicy.hpp"
@@ -46,6 +47,8 @@ QString QtAsset(const QString& relative);
 #include <QPixmap>
 #include <QImage>
 #include <QLabel>
+#include <QGraphicsDropShadowEffect>
+#include <QStringList>
 #include <QLayout>
 #include <QWheelEvent>
 #include <algorithm>
@@ -217,6 +220,22 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   setCursor(Qt::CrossCursor);
   BuildViewControls();
   m_RightTimer.setSingleShot(true);
+  m_ObjectHoverCard = new QLabel(this);
+  m_ObjectHoverCard->setObjectName("viewportObjectHoverCard");
+  m_ObjectHoverCard->setAttribute(Qt::WA_TransparentForMouseEvents);
+  m_ObjectHoverCard->setTextFormat(Qt::RichText);
+  m_ObjectHoverCard->setWordWrap(true);
+  m_ObjectHoverCard->setMinimumWidth(148);
+  m_ObjectHoverCard->setMaximumWidth(260);
+  auto* hoverShadow = new QGraphicsDropShadowEffect(m_ObjectHoverCard);
+  hoverShadow->setBlurRadius(12);
+  hoverShadow->setOffset(0, 3);
+  hoverShadow->setColor(QColor(0, 0, 0, 105));
+  m_ObjectHoverCard->setGraphicsEffect(hoverShadow);
+  m_ObjectHoverCard->hide();
+  m_ObjectHoverTimer.setSingleShot(true);
+  m_ObjectHoverTimer.setInterval(450);
+  connect(&m_ObjectHoverTimer, &QTimer::timeout, this, &EditorViewport::ShowObjectHoverCard);
   m_GripMenuTimer.setSingleShot(true);
   m_GripMenuTimer.setInterval(500);
   connect(&m_GripMenuTimer, &QTimer::timeout, this, [this] {
@@ -497,6 +516,7 @@ bool EditorViewport::DrawPaperViewportClipMask(const QPainterPath& path, int fra
 }
 
 void EditorViewport::InvalidateGeometry() {
+  ClearObjectHoverCard();
   ClearTransientInput();
   ++m_RenderRevision; // A different document can have the same domain revision.
   update();
@@ -544,6 +564,7 @@ void EditorViewport::UpdateWindowResizePreviewGeometry() {
 }
 
 void EditorViewport::paintGL() {
+
   // After this paint: changing a child widget inside it would ask for another one.
   QTimer::singleShot(0, this, [this] { SyncViewControls(); });
   QElapsedTimer frameTimer;
@@ -1425,7 +1446,9 @@ void EditorViewport::paintGL() {
     painter.save();
     if (editing) painter.setClipRect(ViewportScreenRect(*editing));
     // Inside a viewport the sheet pass above drew them, at the viewport's own annotation scale.
-    if (!editing) DrawQtModelAnnotations(painter, m_State, static_cast<float>(width()), static_cast<float>(height()));
+    if (!editing)
+      DrawQtModelAnnotations(painter, m_State, static_cast<float>(width()), static_cast<float>(height()),
+                             m_SurveyLabelText);
     DrawQtTransformAnnotationPreviews(painter, m_State, static_cast<float>(m_Cursor.x),
         static_cast<float>(m_Cursor.y), static_cast<float>(width()), static_cast<float>(height()));
     const Camera gripCamera = CadViewCamera(m_State);
@@ -1732,6 +1755,117 @@ void EditorViewport::DrawCursor(QPainter& painter) {
   painter.restore();
 }
 
+void EditorViewport::ClearObjectHoverCard() {
+  m_ObjectHoverTimer.stop();
+  if (m_ObjectHoverCard) m_ObjectHoverCard->hide();
+}
+
+void EditorViewport::ShowObjectHoverCard() {
+  if (!m_PointerInside || !InModel() || !m_State.displayShowRolloverTooltips ||
+      m_State.active != AppCommandState::Kind::None || m_State.selBoxWaitingSecond ||
+      m_State.entityGripMoveActive || OverViewCube(m_Last) || childAt(m_Last.toPoint()))
+    return;
+
+  ray3d::Vec3 world;
+  if (!WorldPoint(m_Last, world))
+    return;
+  const auto text = [](const std::string& value) { return QString::fromStdString(value); };
+  const auto length = [this](double value) {
+    return QString::number(value, 'f', std::clamp(m_State.displayLinearPrecision, 0, 8));
+  };
+  const auto valid = [](int index, std::size_t count) {
+    return index >= 0 && static_cast<std::size_t>(index) < count;
+  };
+  const bool dark = !qApp->property("cadLightTheme").toBool();
+  const QtAccent& accent = QtAccentFor(dark);
+  const QString foreground = dark ? QStringLiteral("#f4f7fa") : QStringLiteral("#202a33");
+  const QString secondary = QString::fromLatin1(accent.quiet);
+  const QString divider = dark ? QStringLiteral("#44515b") : QStringLiteral("#dde3e8");
+  QString card;
+  const auto title = [&](const QString& name) {
+    card += QStringLiteral("<tr><td colspan='2' style='padding-bottom:2px;'>"
+                           "<span style='color:%1; font-size:13px; font-weight:700;'>%2</span></td></tr>")
+                .arg(foreground, name.toHtmlEscaped());
+  };
+  const auto detail = [&](const QString& content) {
+    card += QStringLiteral("<tr><td colspan='2' style='color:%1; font-size:11px; padding-bottom:2px;'>"
+                           "%2</td></tr>").arg(secondary, content.toHtmlEscaped());
+  };
+  const auto rule = [&] {
+    card += QStringLiteral("<tr><td colspan='2'><hr style='color:%1;'></td></tr>").arg(divider);
+  };
+  const auto field = [&](const QString& key, const QString& value) {
+    card += QStringLiteral("<tr><td style='color:%1; font-size:11px; padding-right:9px;'>%2</td>"
+                           "<td align='right' style='font-size:11px;'>%3</td></tr>")
+                .arg(secondary, key.toHtmlEscaped(), value.toHtmlEscaped());
+  };
+  int pointIndex = m_State.viewportHoverSurveyPointIndex;
+  if (pointIndex < 0 && m_State.viewportHoverEntityValid) {
+    const auto& hit = m_State.viewportHoverEntity;
+    if (hit.type == SelectedEntity::Type::Annotation && valid(hit.index, m_State.drawing.cadAnnotations.size()))
+      pointIndex = SurveyPointIndexForId(m_State,
+          m_State.drawing.cadAnnotations[static_cast<std::size_t>(hit.index)].surveyPointLabelForId);
+  }
+  if (valid(pointIndex, m_State.drawing.surveyPoints.size())) {
+    const auto& point = m_State.drawing.surveyPoints[static_cast<std::size_t>(pointIndex)];
+    title(tr("Survey point %1").arg(point.id));
+    if (!point.rawDescription.empty()) detail(text(point.rawDescription));
+    rule();
+    field(tr("Elevation"), length(point.elevation));
+    field(tr("Layer"), text(point.layer));
+  } else if (m_State.viewportHoverEntityValid) {
+    const auto& hit = m_State.viewportHoverEntity;
+    if (hit.type == SelectedEntity::Type::FeatureLine) {
+      const auto* line = valid(hit.index, m_State.drawing.featureLineInfo.size())
+          ? &m_State.drawing.featureLineInfo[static_cast<std::size_t>(hit.index)] : nullptr;
+      title(line && !line->name.empty() ? tr("Feature line - %1").arg(text(line->name)) : tr("Feature line"));
+      if (line && !line->description.empty()) detail(text(line->description));
+      if (valid(hit.index, m_State.drawing.featureLineAttrs.size())) {
+        rule();
+        field(tr("Layer"), text(m_State.drawing.featureLineAttrs[static_cast<std::size_t>(hit.index)].layer));
+      }
+    } else if (hit.type == SelectedEntity::Type::Alignment && valid(hit.index, m_State.drawing.alignments.size())) {
+      const auto& alignment = m_State.drawing.alignments[static_cast<std::size_t>(hit.index)];
+      if (!alignment.Empty()) {
+        const auto stationOffset = alignment.GetStationOffset(world.x, world.y);
+        title(tr("Alignment - %1").arg(text(alignment.name)));
+        rule();
+        field(tr("Station"), length(alignment.DisplayedStation(stationOffset.internalStation, true)));
+        field(tr("Offset"), length(stationOffset.offset));
+        field(tr("Layer"), text(alignment.layer));
+      }
+    }
+  }
+  if (card.isEmpty()) {
+    std::vector<SurfaceHoverRow> surfaces;
+    BuildSurfaceHoverRows(m_State, world.x, world.y, &surfaces);
+    for (const auto& surface : surfaces) {
+      if (!card.isEmpty()) rule();
+      title(tr("Surface - %1").arg(text(surface.name)));
+      rule();
+      field(tr("Elevation"), text(surface.elevation));
+      field(tr("Style"), text(surface.style));
+      field(tr("Layer"), text(surface.layer));
+    }
+  }
+  if (card.isEmpty()) return;
+  m_ObjectHoverCard->setStyleSheet(QtApplyAccent(dark
+      ? "QLabel { color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
+        " border-radius:6px; padding:5px 8px 6px; }"
+      : "QLabel { color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
+        " border-radius:6px; padding:5px 8px 6px; }", dark));
+  m_ObjectHoverCard->setText(QStringLiteral("<table width='100%' cellspacing='1' cellpadding='0'>%1</table>").arg(card));
+  m_ObjectHoverCard->adjustSize();
+  const int gap = 15;
+  const int x = m_Last.x() + gap + m_ObjectHoverCard->width() <= width()
+      ? static_cast<int>(m_Last.x()) + gap : static_cast<int>(m_Last.x()) - gap - m_ObjectHoverCard->width();
+  const int y = m_Last.y() + gap + m_ObjectHoverCard->height() <= height()
+      ? static_cast<int>(m_Last.y()) + gap : static_cast<int>(m_Last.y()) - gap - m_ObjectHoverCard->height();
+  m_ObjectHoverCard->move(std::max(0, x), std::max(0, y));
+  m_ObjectHoverCard->raise();
+  m_ObjectHoverCard->show();
+}
+
 void EditorViewport::enterEvent(QEnterEvent* event) {
   m_PointerInside = true;
   m_Last = event->position();
@@ -1741,9 +1875,11 @@ void EditorViewport::enterEvent(QEnterEvent* event) {
 }
 
 void EditorViewport::leaveEvent(QEvent* event) {
+  ClearObjectHoverCard();
   setCursor(m_Ready ? Qt::BlankCursor : Qt::CrossCursor);  // the painted crosshair stands in for the native one
   m_PointerInside = false;
   m_State.viewportHoverEntityValid = false;  // no hover highlight left behind on a drawing the pointer left
+  m_State.viewportHoverSurveyPointIndex = -1;
   update();
   QOpenGLWidget::leaveEvent(event);
 }
@@ -1798,6 +1934,7 @@ bool EditorViewport::CameraPoint(const Camera& camera, QPointF point, ray3d::Vec
 }
 
 void EditorViewport::mousePressEvent(QMouseEvent* event) {
+  ClearObjectHoverCard();
   setFocus();
   SyncSelectionBoxAnchor();
   if (event->button() == Qt::LeftButton) {
@@ -2080,16 +2217,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       }
     }
     if (m_State.showCreatePointsWindow && m_State.active == AppCommandState::Kind::None) {
-      int hit = -1;
-      double nearest = 100.0;
-      for (std::size_t i = 0; i < m_State.drawing.surveyPoints.size(); ++i) {
-        const auto& point = m_State.drawing.surveyPoints[i];
-        float x = 0, y = 0;
-        camera.WorldToScreen(point.easting, point.northing, point.elevation,
-            static_cast<float>(width()), static_cast<float>(height()), &x, &y);
-        const double distance = std::pow(x - m_Last.x(), 2) + std::pow(y - m_Last.y(), 2);
-        if (std::isfinite(distance) && distance < nearest) { nearest = distance; hit = static_cast<int>(i); }
-      }
+      const float pickTol = camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height()));
+      const int hit = PickClosestSurveyPoint(m_State, rawCursor.x, rawCursor.y, pickTol,
+          CadViewIsPlan(m_State) ? nullptr : &ray, camera.orthoHalfH);
       if (hit >= 0) {
         ClearCadSelection(m_State);
         ApplySurveyPointClickSelection(m_State, hit, event->modifiers() & Qt::ShiftModifier, &m_Log);
@@ -2164,6 +2294,35 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       const ViewportPickResult hit = ResolveViewportClickPick(m_State, request, request.lineTol * .5f);
       if (hit.family != ViewportPickFamily::None) {
         SelectedEntity picked = hit.entity;
+        if (hit.family == ViewportPickFamily::SurveyPoint && hit.surveyPointCandidates.size() > 1 &&
+            m_State.multiSelectionEnabled) {
+          auto* menu = new QMenu(this);
+          menu->setAttribute(Qt::WA_DeleteOnClose);
+          menu->setStyleSheet("QMenu { min-width: 240px; }");
+          const Qt::KeyboardModifiers modifiers = event->modifiers();
+          for (const int spIdx : hit.surveyPointCandidates) {
+            if (spIdx < 0 || static_cast<std::size_t>(spIdx) >= m_State.drawing.surveyPoints.size()) continue;
+            const SurveyPoint& sp = m_State.drawing.surveyPoints[static_cast<std::size_t>(spIdx)];
+            QString label = QString("Survey Point #%1").arg(sp.id);
+            if (!sp.description.empty()) label += QString(" — %1").arg(QString::fromUtf8(sp.description.c_str()));
+            if (!sp.layer.empty()) label += QString(" (Layer %1)").arg(QString::fromUtf8(sp.layer.c_str()));
+            QAction* action = menu->addAction(label);
+            connect(action, &QAction::triggered, this, [this, spIdx, modifiers] {
+              if (modifiers & Qt::ShiftModifier) {
+                ApplySurveyPointClickSelection(m_State, spIdx, true, &m_Log);
+              } else {
+                ClearCadSelection(m_State);
+                m_State.selectedSurveyPointIndices.clear();
+                ApplySurveyPointClickSelection(m_State, spIdx, false, &m_Log);
+              }
+              for (int idx : m_State.selectedSurveyPointIndices) SyncSurveyPointLinkedMtextSelection(m_State, idx);
+              if (changed) changed();
+              update();
+            });
+          }
+          menu->popup(event->globalPosition().toPoint());
+          return;
+        }
         if (hit.family == ViewportPickFamily::Linework && hit.candidates.size() > 1 && m_State.multiSelectionEnabled) {
           auto* menu = new QMenu(this);
           menu->setAttribute(Qt::WA_DeleteOnClose);
@@ -2411,6 +2570,7 @@ void EditorViewport::mouseDoubleClickEvent(QMouseEvent* event) {
 }
 
 void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
+  ClearObjectHoverCard();
   const QPointF delta = event->position() - m_Last;
   const Viewport* floatingViewport = CurrentViewport(m_State);
   const bool floatingLocked = InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked;
@@ -2617,6 +2777,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     if (m_State.active == AppCommandState::Kind::None && !m_State.entityGripMoveActive &&
         (event->modifiers() & Qt::ControlModifier) && InModel()) {
       m_State.viewportHoverEntityValid = false;
+      m_State.viewportHoverSurveyPointIndex = -1;
       const auto ray = camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
           static_cast<float>(width()), static_cast<float>(height()));
       solidpick::Tolerance tolerance;
@@ -2639,12 +2800,16 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       request.orthoHalfH = camera.orthoHalfH; request.viewportHeightPx = static_cast<float>(height());
       request.modelSpace = InModel();
       const auto hover = ResolveViewportPick(m_State, request);
-      m_State.viewportHoverEntityValid = hover.family != ViewportPickFamily::None;
+      m_State.viewportHoverSurveyPointIndex = hover.family == ViewportPickFamily::SurveyPoint ? hover.surveyPointIndex : -1;
+      m_State.viewportHoverEntityValid = hover.family != ViewportPickFamily::None && hover.family != ViewportPickFamily::SurveyPoint;
       if (m_State.viewportHoverEntityValid) m_State.viewportHoverEntity = hover.entity;
       m_State.viewportPickCandidates = hover.family == ViewportPickFamily::Linework ? hover.candidates : std::vector<CadPickCandidate>{};
-      m_State.viewportPickAmbiguous = m_State.viewportPickCandidates.size() > 1;
+      m_State.viewportPickAmbiguous = hover.family == ViewportPickFamily::SurveyPoint
+          ? hover.surveyPointCandidates.size() > 1
+          : m_State.viewportPickCandidates.size() > 1;
     } else {
       m_State.viewportHoverEntityValid = false;  // drawing, dragging or boxing: no object hover
+      m_State.viewportHoverSurveyPointIndex = -1;
     }
     if (m_State.entityGripMoveActive) {
       if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
@@ -2659,6 +2824,9 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
+    if (event->buttons() == Qt::NoButton && m_State.active == AppCommandState::Kind::None &&
+        m_State.displayShowRolloverTooltips && InModel())
+      m_ObjectHoverTimer.start();
   } else if (m_State.mtextGripMoveActive || m_State.dimGripMoveActive) {
     // The work plane is edge-on (text standing in a front view): the grip's own plane may still be in sight.
     m_Snap = {};
@@ -2699,6 +2867,7 @@ void EditorViewport::PerformRightClick(RightClickAction action, const QPoint& gl
 }
 
 void EditorViewport::wheelEvent(QWheelEvent* event) {
+  ClearObjectHoverCard();
   ray3d::Vec3 before, after;
   const double factor = std::pow(static_cast<double>(m_State.displayWheelZoomFactor), event->angleDelta().y() / 120.0);
   if (Viewport* inside = NavigatedViewport()) {
@@ -2724,6 +2893,7 @@ void EditorViewport::wheelEvent(QWheelEvent* event) {
 }
 
 void EditorViewport::keyPressEvent(QKeyEvent* event) {
+  ClearObjectHoverCard();
   if (event->key() == Qt::Key_Escape) {
     CancelGripEdit();
     if (m_State.selBoxWaitingSecond) CancelSelectionBox();
