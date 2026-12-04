@@ -69,9 +69,13 @@ QColor VerdictColor(Verdict verdict) {
 }
 // The button behind "Scale checks (n)": the worst verdict on the page, amber when there are no checks yet.
 QString VerdictButtonStyle(bool haveVerdict, Verdict worst) {
+  const bool dark = !qApp->property("cadLightTheme").toBool();
   const char* base = !haveVerdict ? QtAccentFor(true).fill : worst == Verdict::Good ? "#2b8c47" : worst == Verdict::Check ? "#bd8014" : "#bd3833";
-  return QString("QPushButton{background:%1;color:white;font-weight:600;border:1px solid rgba(255,255,255,140);"
-                 "border-radius:4px;padding:3px 10px;} QPushButton:disabled{background:#59626f;color:#c5ccd6;}").arg(base);
+  const QString disabledStyle = dark
+      ? QStringLiteral("QPushButton:disabled{background:#1f252a;color:#667480;border:1px solid #2d363f;}")
+      : QStringLiteral("QPushButton:disabled{background:#f1f4f7;color:#8e9aa6;border:1px solid #d5dde5;}");
+  return QString("QPushButton{background:%1;color:white;font-weight:600;border:1px solid rgba(255,255,255,95);"
+                 "border-radius:5px;padding:2px 10px;} ").arg(base) + disabledStyle;
 }
 
 std::string Signed(double value, int decimals) { return (value >= 0.0 ? "+" : "-") + FormatValue(std::fabs(value), decimals); }
@@ -386,7 +390,8 @@ void PdfWindow::UpdateScaleDisplay() {
     const auto unusable = m_Annotations.Scales().count(page) ? m_FileScales.unusable.end() : m_FileScales.unusable.find(page);
     text = unusable != m_FileScales.unusable.end() ? "Unscaled (" + Q(unusable->second) + ")" : QString("Unscaled");
   }
-  m_ScaleLabel->setText(text);
+  m_ScaleLabel->setText(m_ScaleLabel->fontMetrics().elidedText(text, Qt::ElideRight, 168));
+  m_ScaleLabel->setToolTip(text);
   int count = 0;
   bool haveVerdict = false;
   Verdict worst = Verdict::Good;

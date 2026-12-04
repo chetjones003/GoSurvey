@@ -54,11 +54,15 @@ namespace {
 class TerrainPropertiesBody final : public QWidget {
  protected:
   void paintEvent(QPaintEvent* event) override {
+    QPainter bg(this);
+    const bool light = qApp->property("cadLightTheme").toBool();
+    bg.fillRect(rect(), light ? QColor("#ffffff") : QColor("#171b1e"));
+    bg.end();
     QWidget::paintEvent(event);
-    if (qApp->property("cadLightTheme").toBool()) return;
+    if (light) return;
     QPainter painter(this);
     const qreal artHeight = width() * 220.0 / 300.0;
-    qtArtwork::DrawTerrainContours(painter, QRectF(0, height() - artHeight, width(), artHeight));
+    qtArtwork::DrawTerrainContours(painter, QRectF(0, height() - artHeight, width(), artHeight), false, 0.85);
   }
 };
 
@@ -207,89 +211,281 @@ void EditorWindow::RefreshProperties() {
   body->setMinimumWidth(0);
   body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
+  m_PropertiesScroll->setStyleSheet(darkTheme ? QString::fromLatin1(R"(
+    QScrollArea#propertiesPanel {
+      background: #171b1e;
+      border: 0;
+    }
+    QScrollArea#propertiesPanel > QWidget > QWidget {
+      background: #171b1e;
+    }
+    QScrollArea#propertiesPanel QScrollBar:vertical {
+      background: transparent;
+      width: 7px;
+      margin: 4px 1px 4px 0;
+    }
+    QScrollArea#propertiesPanel QScrollBar::handle:vertical {
+      background: rgba(130, 148, 162, 85);
+      min-height: 28px;
+      border-radius: 3px;
+      margin: 0;
+    }
+    QScrollArea#propertiesPanel QScrollBar::handle:vertical:hover {
+      background: rgba(164, 182, 196, 150);
+    }
+    QScrollArea#propertiesPanel QScrollBar::add-line:vertical,
+    QScrollArea#propertiesPanel QScrollBar::sub-line:vertical,
+    QScrollArea#propertiesPanel QScrollBar::add-page:vertical,
+    QScrollArea#propertiesPanel QScrollBar::sub-page:vertical {
+      background: transparent;
+      height: 0;
+    }
+  )") : QString::fromLatin1(R"(
+    QScrollArea#propertiesPanel {
+      background: #ffffff;
+      border: 0;
+    }
+    QScrollArea#propertiesPanel > QWidget > QWidget {
+      background: #ffffff;
+    }
+    QScrollArea#propertiesPanel QScrollBar:vertical {
+      background: transparent;
+      width: 7px;
+      margin: 4px 1px 4px 0;
+    }
+    QScrollArea#propertiesPanel QScrollBar::handle:vertical {
+      background: rgba(100, 114, 128, 80);
+      min-height: 28px;
+      border-radius: 3px;
+      margin: 0;
+    }
+    QScrollArea#propertiesPanel QScrollBar::handle:vertical:hover {
+      background: rgba(80, 94, 108, 145);
+    }
+    QScrollArea#propertiesPanel QScrollBar::add-line:vertical,
+    QScrollArea#propertiesPanel QScrollBar::sub-line:vertical,
+    QScrollArea#propertiesPanel QScrollBar::add-page:vertical,
+    QScrollArea#propertiesPanel QScrollBar::sub-page:vertical {
+      background: transparent;
+      height: 0;
+    }
+  )"));
   body->setStyleSheet(QtApplyAccent(darkTheme ? QString::fromLatin1(R"(
     #propertiesBody QFrame[propertiesSection="true"] {
-      background: rgba(34, 40, 45, 190);
-      border: 1px solid #39424a;
-      border-radius: 4px;
+      background: rgba(27, 33, 38, 228);
+      border: 1px solid #2b343c;
+      border-radius: 6px;
     }
     #propertiesBody QLabel#propertiesSummary {
-      color: #eef3f7;
-      padding: 4px 6px;
-      background: rgba(42, 49, 55, 210);
-      border: 1px solid #3c464f;
-      border-radius: 4px;
+      color: #f3f7fb;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 9px;
+      background: #1e2429;
+      border: 1px solid #2c353d;
+      border-radius: 5px;
+    }
+    #propertiesBody QLabel#propertiesSummary[propertiesPopulated="true"] {
+      background: #25201a;
+      border: 1px solid #593e1d;
+      border-left: 3px solid @strong@;
+      color: #fff6ec;
+    }
+    #propertiesBody QLabel#propertiesEmptyState {
+      color: #8493a0;
+      font-size: 11px;
+      font-style: italic;
+      padding: 10px 10px;
+      background: #1b2025;
+      border: 1px dashed #2b343c;
+      border-radius: 5px;
     }
     #propertiesBody QLabel#propertiesRowLabel {
-      color: #a6b2bd;
+      color: #93a3b0;
+      font-size: 11px;
     }
-    #propertiesBody QLineEdit, #propertiesBody QComboBox, #propertiesBody QAbstractSpinBox {
-      min-height: 22px;
-      padding: 1px 6px;
-      border: 1px solid #455059;
-      border-radius: 3px;
-      background: #23292e;
-      color: #eef3f7;
+    #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox {
+      min-height: 23px;
+      padding: 1px 7px;
+      border: 1px solid #2e3740;
+      border-radius: 5px;
+      background: #111518;
+      color: #edf3f7;
+      font-size: 11px;
+    }
+    #propertiesBody QComboBox {
+      min-height: 23px;
+      padding: 1px 22px 1px 7px;
+      border: 1px solid #2e3740;
+      border-radius: 5px;
+      background: #111518;
+      color: #edf3f7;
+      font-size: 11px;
     }
     #propertiesBody QComboBox::drop-down {
-      width: 18px;
-      border: none;
+      width: 20px;
+      border: 0;
+      background: transparent;
     }
     #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover {
-      border-color: #606e7a;
+      border-color: #46535f;
+      background: #14191d;
     }
-    #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QAbstractSpinBox:focus {
+    #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QComboBox:on, #propertiesBody QAbstractSpinBox:focus {
       border: 1px solid @strong@;
+      background: #14191d;
     }
     #propertiesBody QPlainTextEdit {
-      border: 1px solid #455059;
-      border-radius: 3px;
-      background: #23292e;
-      color: #eef3f7;
-      padding: 3px 5px;
+      border: 1px solid #2e3740;
+      border-radius: 5px;
+      background: #111518;
+      color: #edf3f7;
+      padding: 4px 6px;
+      font-size: 11px;
+    }
+    #propertiesBody QPlainTextEdit:focus {
+      border: 1px solid @strong@;
+    }
+    #propertiesBody QPushButton {
+      background: #21272d;
+      color: #dfe7ed;
+      border: 1px solid #323b43;
+      border-radius: 5px;
+      padding: 4px 8px;
+      min-height: 24px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+    #propertiesBody QPushButton:hover {
+      background: #2a323a;
+      border-color: @edge@;
+      color: #f5f9fc;
+    }
+    #propertiesBody QPushButton:pressed {
+      background: @tint@;
+      border-color: @strong@;
+    }
+    #propertiesBody QPushButton#propertiesSelectInDrawingAction {
+      background: rgba(242, 155, 68, 34);
+      color: #ffdcb5;
+      border: 1px solid rgba(242, 155, 68, 105);
+      font-weight: 600;
+    }
+    #propertiesBody QPushButton#propertiesSelectInDrawingAction:hover {
+      background: rgba(242, 155, 68, 56);
+      border-color: @strong@;
+      color: #fff4e6;
     }
   )") : QString::fromLatin1(R"(
     #propertiesBody QFrame[propertiesSection="true"] {
-      background: #f6f8fa;
-      border: 1px solid #cfd6de;
-      border-radius: 4px;
+      background: #ffffff;
+      border: 1px solid #dce3eb;
+      border-radius: 6px;
     }
     #propertiesBody QLabel#propertiesSummary {
-      color: #20272e;
-      padding: 4px 6px;
-      background: #eef2f6;
-      border: 1px solid #cfd6de;
-      border-radius: 4px;
+      color: #1a222a;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 9px;
+      background: #f4f7fa;
+      border: 1px solid #dfe6ee;
+      border-radius: 5px;
+    }
+    #propertiesBody QLabel#propertiesSummary[propertiesPopulated="true"] {
+      background: #fbf0e3;
+      border: 1px solid #dfba8d;
+      border-left: 3px solid @strong@;
+      color: #241b12;
+    }
+    #propertiesBody QLabel#propertiesEmptyState {
+      color: #6a7784;
+      font-size: 11px;
+      font-style: italic;
+      padding: 10px 10px;
+      background: #f6f8fa;
+      border: 1px dashed #d5dde6;
+      border-radius: 5px;
     }
     #propertiesBody QLabel#propertiesRowLabel {
-      color: #4f5b66;
+      color: #55626f;
+      font-size: 11px;
     }
-    #propertiesBody QLineEdit, #propertiesBody QComboBox, #propertiesBody QAbstractSpinBox {
-      min-height: 22px;
-      padding: 1px 6px;
-      border: 1px solid #bcc5cf;
-      border-radius: 3px;
-      background: #ffffff;
-      color: #1f262d;
+    #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox {
+      min-height: 23px;
+      padding: 1px 7px;
+      border: 1px solid #ccd4dd;
+      border-radius: 5px;
+      background: #f8fafc;
+      color: #1e252c;
+      font-size: 11px;
+    }
+    #propertiesBody QComboBox {
+      min-height: 23px;
+      padding: 1px 22px 1px 7px;
+      border: 1px solid #ccd4dd;
+      border-radius: 5px;
+      background: #f8fafc;
+      color: #1e252c;
+      font-size: 11px;
     }
     #propertiesBody QComboBox::drop-down {
-      width: 18px;
-      border: none;
+      width: 20px;
+      border: 0;
+      background: transparent;
     }
-    #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QAbstractSpinBox:focus {
+    #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover {
+      border-color: #9aa7b4;
+      background: #ffffff;
+    }
+    #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QComboBox:on, #propertiesBody QAbstractSpinBox:focus {
       border: 1px solid @strong@;
+      background: #ffffff;
     }
     #propertiesBody QPlainTextEdit {
-      border: 1px solid #bcc5cf;
-      border-radius: 3px;
+      border: 1px solid #ccd4dd;
+      border-radius: 5px;
+      background: #f8fafc;
+      color: #1e252c;
+      padding: 4px 6px;
+      font-size: 11px;
+    }
+    #propertiesBody QPlainTextEdit:focus {
+      border: 1px solid @strong@;
       background: #ffffff;
-      color: #1f262d;
-      padding: 3px 5px;
+    }
+    #propertiesBody QPushButton {
+      background: #f8fafc;
+      color: #242d36;
+      border: 1px solid #cbd3dc;
+      border-radius: 5px;
+      padding: 4px 8px;
+      min-height: 24px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+    #propertiesBody QPushButton:hover {
+      background: @hoverTint@;
+      border-color: @edge@;
+      color: #1a222a;
+    }
+    #propertiesBody QPushButton:pressed {
+      background: @tint@;
+      border-color: @strong@;
+    }
+    #propertiesBody QPushButton#propertiesSelectInDrawingAction {
+      background: #f9e8d3;
+      color: #763e04;
+      border: 1px solid #d59e62;
+      font-weight: 600;
+    }
+    #propertiesBody QPushButton#propertiesSelectInDrawingAction:hover {
+      background: #f5dbb9;
+      border-color: @strong@;
     }
   )"), darkTheme));
   auto* root = new QVBoxLayout(body);
-  root->setContentsMargins(6, 6, 6, 6);
-  root->setSpacing(6);
+  root->setContentsMargins(8, 8, 8, 8);
+  root->setSpacing(7);
   const int precision = st.displayLinearPrecision;
   auto fmt = [precision](double v) { return QString::fromStdString(FormatLinear(v, precision)); };
 
@@ -389,8 +585,8 @@ void EditorWindow::RefreshProperties() {
   }
   auto* header = new QLabel(summary, body);
   header->setObjectName("propertiesSummary");
+  header->setProperty("propertiesPopulated", displayTotal > 0);
   header->setWordWrap(true);
-  QFont headerFont = header->font(); headerFont.setBold(true); header->setFont(headerFont);
   root->addWidget(header);
   auto* note = new QLabel(m_PropertiesNote, body);
   note->setObjectName("propertiesNote");
@@ -411,11 +607,10 @@ void EditorWindow::RefreshProperties() {
     auto* emptyState = new QLabel("Select an object in the drawing area to view its properties.", body);
     emptyState->setObjectName("propertiesEmptyState");
     emptyState->setWordWrap(true);
-    emptyState->setMargin(5);
-    emptyState->setStyleSheet("color:palette(text); background:palette(alternate-base); border:1px solid palette(mid); border-radius:4px;");
     root->addWidget(emptyState);
     auto* selectInDrawing = new QPushButton("Select in drawing area", body);
     selectInDrawing->setObjectName("propertiesSelectInDrawingAction");
+    selectInDrawing->setCursor(Qt::PointingHandCursor);
     selectInDrawing->setToolTip("Move focus to the drawing area, then click an object to view its properties.");
     connect(selectInDrawing, &QPushButton::clicked, this, [this] {
       if (!m_Viewport) return;
@@ -445,9 +640,10 @@ void EditorWindow::RefreshProperties() {
     heading->setStyleSheet(QtPropertiesSectionHeadingStyle(!qApp->property("cadLightTheme").toBool()));
     layout->addWidget(heading);
     auto* rows = new QWidget(box);
+    rows->setAttribute(Qt::WA_TranslucentBackground);
     auto* grid = new QVBoxLayout(rows);
-    grid->setContentsMargins(5, 5, 5, 5);
-    grid->setSpacing(4);
+    grid->setContentsMargins(7, 6, 7, 7);
+    grid->setSpacing(5);
     layout->addWidget(rows);
     root->addWidget(box);
     return grid;

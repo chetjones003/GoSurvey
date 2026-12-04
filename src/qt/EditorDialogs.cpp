@@ -345,12 +345,17 @@ void EditorWindow::ShowSettings() {
   sidebar->setFocusPolicy(Qt::NoFocus);
   sidebar->setSpacing(0);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
-  sidebar->setStyleSheet(QString(
-      "QListWidget { background:%1; border:1px solid %2; border-radius:4px; padding:2px; outline:0; }"
-      "QListWidget::item { padding:3px 8px; border-radius:3px; }"
-      "QListWidget::item:hover:!selected { background:palette(midlight); }"
-      "QListWidget::item:selected { background:palette(highlight); color:palette(highlighted-text); }")
-      .arg(darkTheme ? "#202529" : "#e3e7eb", darkTheme ? "#3a4247" : "#c5cdd5"));
+  sidebar->setStyleSheet(darkTheme
+      ? QStringLiteral(
+            "QListWidget { background:#15191d; border:1px solid #2e3740; border-radius:6px; padding:4px; outline:0; }"
+            "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
+            "QListWidget::item:hover:!selected { background:rgba(255,255,255,10); color:#f4f8fc; }"
+            "QListWidget::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; font-weight:600; }")
+      : QStringLiteral(
+            "QListWidget { background:#ffffff; border:1px solid #cfd8e2; border-radius:6px; padding:4px; outline:0; }"
+            "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
+            "QListWidget::item:hover:!selected { background:rgba(24,38,56,8); color:#182028; }"
+            "QListWidget::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; font-weight:600; }"));
   body->addWidget(sidebar);
   auto *pages = new QStackedWidget(dialog);
   pages->setObjectName("settingsPages");
@@ -1527,8 +1532,8 @@ void EditorWindow::ShowViewManager() {
   current->setObjectName("viewManagerCurrentView");
   const bool darkViews = palette().color(QPalette::Window).lightness() < 128;
   current->setStyleSheet(darkViews
-      ? QtApplyAccent("background:#30373c;color:#f4f7fb;border-left:3px solid @strong@;padding:5px 10px;font-weight:600;border-radius:5px;", true)
-      : "background:#243a53;color:#f4f7fb;padding:5px 10px;font-weight:600;border-radius:5px;");
+      ? QtApplyAccent("background:#1d2227;color:#edf3f7;border:1px solid #2e3740;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", true)
+      : QtApplyAccent("background:#ffffff;color:#1f2730;border:1px solid #cfd8e2;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", false));
   layout->addWidget(current);
 
   auto* tabs = new QTabWidget(&dialog);
@@ -1536,10 +1541,10 @@ void EditorWindow::ShowViewManager() {
   auto* views = new QListWidget(tabs);
   views->setObjectName("viewManagerSavedViews");
   views->setSelectionMode(QAbstractItemView::SingleSelection);
-  views->setSpacing(6);
+  views->setSpacing(5);
   views->setStyleSheet(darkViews
-      ? QtApplyAccent("QListWidget{border:0;background:transparent} QListWidget::item{background:#292f34;border:1px solid #3c444a;border-radius:5px;padding:5px;color:#e7ecee} QListWidget::item:selected{background:@tint@;border:1px solid @strong@;color:#ffffff}", true)
-      : QtApplyAccent("QListWidget{border:0;background:transparent} QListWidget::item{background:#f3f6f8;border:1px solid #d7dee5;border-radius:5px;padding:5px;color:#202a33} QListWidget::item:selected{background:@tint@;border:1px solid @strong@;color:#202020}", false));
+      ? QtApplyAccent("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:#1d2227;border:1px solid #2e3740;border-radius:5px;padding:6px 8px;color:#e6eef4} QListWidget::item:hover:!selected{background:#242b32;border-color:#44525f;} QListWidget::item:selected{background:#3c2a15;border:1px solid @strong@;color:#fff8f0}", true)
+      : QtApplyAccent("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:#f8fafc;border:1px solid #d4dde6;border-radius:5px;padding:6px 8px;color:#1f2831} QListWidget::item:hover:!selected{background:#edf2f7;border-color:#aebbc8;} QListWidget::item:selected{background:#f8e5cd;border:1px solid @strong@;color:#1a2229}", false));
   auto* ucsList = new QListWidget(tabs);
   ucsList->setObjectName("viewManagerSavedUcs");
   ucsList->setSelectionMode(QAbstractItemView::SingleSelection);

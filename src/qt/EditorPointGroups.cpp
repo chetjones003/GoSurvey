@@ -147,12 +147,25 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
 
   auto* previewColumn = new QVBoxLayout;
   previewColumn->setSpacing(6);
+  const bool dark = dialog.palette().color(QPalette::Window).lightness() < 128;
+  const QString neutralBadge = dark
+      ? QStringLiteral("QLabel { background:#1d242a; color:#9eb0bf; border:1px solid #2e3842; border-radius:6px; font-weight:600; }")
+      : QStringLiteral("QLabel { background:#eef2f6; color:#38495a; border:1px solid #cfd8e2; border-radius:6px; font-weight:600; }");
+  const QString warnBadge = dark
+      ? QStringLiteral("QLabel { background:#3c2a15; color:#ffd7a1; border:1px solid #6b481f; border-radius:6px; font-weight:600; }")
+      : QStringLiteral("QLabel { background:#fdf0dc; color:#7a4a0c; border:1px solid #e0b77c; border-radius:6px; font-weight:600; }");
+  const QString okBadge = dark
+      ? QStringLiteral("QLabel { background:#193429; color:#8ee0b5; border:1px solid #2b5946; border-radius:6px; font-weight:600; }")
+      : QStringLiteral("QLabel { background:#e6f4ee; color:#18553e; border:1px solid #a9d5c2; border-radius:6px; font-weight:600; }");
+  const QString mutedHint = dark ? QStringLiteral("color:#8b9ca9;") : QStringLiteral("color:#627383;");
+  const QString warnHint = dark ? QStringLiteral("color:#f2a857;") : QStringLiteral("color:#b35c12;");
+
   auto* matchCount = new QLabel(&dialog);
   matchCount->setObjectName("pointGroupMatchCount");
   matchCount->setMinimumHeight(62);
   matchCount->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   matchCount->setMargin(12);
-  matchCount->setStyleSheet("QLabel { background:#e6f3ee; color:#18553e; border-radius:6px; font-weight:600; }");
+  matchCount->setStyleSheet(okBadge);
   previewColumn->addWidget(matchCount);
   auto* previewLabel = new QLabel("Member preview", &dialog);
   QFont previewFont = previewLabel->font();
@@ -214,7 +227,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
       validation->setText(state.drawing.pointGroups.empty() ? "No groups yet. Create one to define a set of survey points." : "");
       pickedIds->setText("A point group is a rule, not a fixed list. Matching points imported later join automatically.");
       matchCount->setText("No point group selected");
-      matchCount->setStyleSheet("QLabel { background:#e8edf2; color:#35485a; border-radius:6px; font-weight:600; }");
+      matchCount->setStyleSheet(neutralBadge);
       ruleHint->clear();
       memberPreview->clear();
     } else {
@@ -233,13 +246,13 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
       const auto members = ResolvePointGroup(state, group, nullptr);
       if (group.rule.empty()) {
         matchCount->setText("No criteria set — this group contains 0 points.");
-        matchCount->setStyleSheet("QLabel { background:#fff0d4; color:#76500c; border-radius:6px; font-weight:600; }");
+        matchCount->setStyleSheet(warnBadge);
       } else if (members.empty()) {
         matchCount->setText(QString("Matches 0 of %1 survey points").arg(state.drawing.surveyPoints.size()));
-        matchCount->setStyleSheet("QLabel { background:#fff0d4; color:#76500c; border-radius:6px; font-weight:600; }");
+        matchCount->setStyleSheet(warnBadge);
       } else {
         matchCount->setText(QString("%1 matched\nof %2 survey points").arg(members.size()).arg(state.drawing.surveyPoints.size()));
-        matchCount->setStyleSheet("QLabel { background:#e6f3ee; color:#18553e; border-radius:6px; font-weight:600; }");
+        matchCount->setStyleSheet(okBadge);
       }
       for (size_t i = 0; i < members.size() && i < 12; ++i) {
         const auto& point = state.drawing.surveyPoints[static_cast<size_t>(members[i])];
@@ -249,7 +262,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
         memberPreview->addItem(QString("… %1 more").arg(members.size() - 12));
       if (group.rule.empty()) {
         ruleHint->setText("An empty rule matches nothing, not every point.");
-        ruleHint->setStyleSheet("color:#78899a;");
+        ruleHint->setStyleSheet(mutedHint);
       } else {
         std::vector<std::string> badTokens;
         (void)ParseIdRanges(group.rule.idRangesText, &badTokens);
@@ -257,7 +270,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
         for (const auto& token : badTokens)
           warning += (warning.isEmpty() ? "Ignored invalid point number: \"" : ", \"") + FromUtf8(token) + "\"";
         ruleHint->setText(warning);
-        ruleHint->setStyleSheet(warning.isEmpty() ? "color:#78899a;" : "color:#bd6b24;");
+        ruleHint->setStyleSheet(warning.isEmpty() ? mutedHint : warnHint);
       }
     }
 

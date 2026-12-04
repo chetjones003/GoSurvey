@@ -12,9 +12,11 @@
 #include "CadCommands.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
+#include <GoSurvey/Qt/QtAccent.hpp>
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 #include <GoSurvey/Geometry/brep.hpp>
 
+#include <QApplication>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -33,6 +35,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QTabBar>
 #include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTimer>
@@ -243,22 +246,81 @@ bool ServicePipeFittingThumbnails(AppCommandState& cmd, ViewportRenderer& render
 
 void EditorWindow::ShowPipeFittingPalette() {
   auto* dialog = findChild<QDialog*>("pipeFittingPalette");
+  const bool dark = !qApp->property("cadLightTheme").toBool();
+  const auto applyPaletteStyle = [](QDialog* target, bool darkTheme) {
+    target->setStyleSheet(QtApplyAccent(darkTheme ? QString::fromLatin1(R"(
+      QDialog#pipeFittingPalette { background:#171b1e; color:#e6edf3; }
+      QLabel#pipeFittingRun {
+        background:#1f252b; color:#eef4f9; border:1px solid #2f3942;
+        border-left:3px solid @strong@;
+        border-top-left-radius:2px; border-bottom-left-radius:2px;
+        border-top-right-radius:5px; border-bottom-right-radius:5px;
+        padding:4px 8px; font-weight:600; font-size:11.5px;
+      }
+      QTabWidget#pipeFittingTabs::pane {
+        background:#14181c; border:1px solid #2b343d; border-radius:6px;
+      }
+      QListWidget[pipeFittingList="true"] {
+        background:transparent; border:0; outline:0; padding:3px;
+      }
+      QListWidget[pipeFittingList="true"]::item {
+        background:#1c2228; color:#e2ebf2; border:1px solid #2b343d;
+        border-radius:5px; padding:4px 6px; margin:1px 0;
+      }
+      QListWidget[pipeFittingList="true"]::item:hover {
+        background:#28313a; border-color:@strong@; color:#ffffff;
+      }
+      QLabel[pipeFittingEmpty="true"] {
+        background:#1a2026; color:#8d9ca9; border:1px dashed #323c46;
+        border-radius:6px; padding:12px; font-size:11.5px;
+      }
+    )") : QString::fromLatin1(R"(
+      QDialog#pipeFittingPalette { background:#f3f5f8; color:#1f2730; }
+      QLabel#pipeFittingRun {
+        background:#ffffff; color:#1f2730; border:1px solid #cfd8e2;
+        border-left:3px solid @strong@;
+        border-top-left-radius:2px; border-bottom-left-radius:2px;
+        border-top-right-radius:5px; border-bottom-right-radius:5px;
+        padding:4px 8px; font-weight:600; font-size:11.5px;
+      }
+      QTabWidget#pipeFittingTabs::pane {
+        background:#ffffff; border:1px solid #cfd8e2; border-radius:6px;
+      }
+      QListWidget[pipeFittingList="true"] {
+        background:transparent; border:0; outline:0; padding:3px;
+      }
+      QListWidget[pipeFittingList="true"]::item {
+        background:#f8fafc; color:#1f2831; border:1px solid #dbe3ec;
+        border-radius:5px; padding:4px 6px; margin:1px 0;
+      }
+      QListWidget[pipeFittingList="true"]::item:hover {
+        background:#f8e5cd; border-color:@strong@; color:#182028;
+      }
+      QLabel[pipeFittingEmpty="true"] {
+        background:#f8fafc; color:#647484; border:1px dashed #c8d2dc;
+        border-radius:6px; padding:12px; font-size:11.5px;
+      }
+    )"), darkTheme));
+  };
   if (dialog == nullptr) {
     dialog = new QDialog(this, Qt::Tool);
     dialog->setObjectName("pipeFittingPalette");
     dialog->setWindowTitle("Pipe Fittings");
-    dialog->resize(300, 440);
+    dialog->resize(316, 456);
     auto* root = new QVBoxLayout(dialog);
-    root->setContentsMargins(6, 6, 6, 6);
-    root->setSpacing(6);
+    root->setContentsMargins(8, 8, 8, 8);
+    root->setSpacing(8);
 
     auto* header = new QHBoxLayout;
+    header->setSpacing(6);
     auto* runLabel = new QLabel(dialog);
     runLabel->setObjectName("pipeFittingRun");
     header->addWidget(runLabel, 1);
     auto* refresh = new QPushButton("Refresh", dialog);
     refresh->setObjectName("pipeFittingRefresh");
+    refresh->setAutoDefault(false);
     refresh->setToolTip("Re-read the fittings library folders — for a part copied in from outside the application.");
+    refresh->setCursor(Qt::PointingHandCursor);
     header->addWidget(refresh);
     root->addLayout(header);
 
@@ -267,21 +329,27 @@ void EditorWindow::ShowPipeFittingPalette() {
     tabs->setObjectName("pipeFittingTabs");
     tabs->setTabPosition(QTabWidget::East);
     tabs->setDocumentMode(true);
+    tabs->tabBar()->setDrawBase(false);
+    tabs->tabBar()->setCursor(Qt::PointingHandCursor);
     for (int i = 0; i < kCadPipePaletteCategoryCount; ++i) {
       auto* page = new QWidget(tabs);
       page->setObjectName(QString("pipeFittingPage%1").arg(i));
       auto* layout = new QVBoxLayout(page);
-      layout->setContentsMargins(0, 4, 4, 0);
+      layout->setContentsMargins(6, 6, 6, 6);
       auto* list = new QListWidget(page);
       list->setObjectName(QString("pipeFittingList%1").arg(i));
+      list->setProperty("pipeFittingList", true);
+      list->setFrameShape(QFrame::NoFrame);
       list->setIconSize(QSize(kPipeFittingThumbPx, kPipeFittingThumbPx));
       list->setUniformItemSizes(true);
       list->setSelectionMode(QAbstractItemView::NoSelection);
-      list->setSpacing(2);
+      list->setSpacing(3);
       list->setWordWrap(true);
+      list->setCursor(Qt::PointingHandCursor);
       layout->addWidget(list, 1);
       auto* empty = new QLabel(page);
       empty->setObjectName(QString("pipeFittingEmpty%1").arg(i));
+      empty->setProperty("pipeFittingEmpty", true);
       empty->setWordWrap(true);
       empty->setAlignment(Qt::AlignTop | Qt::AlignLeft);
       layout->addWidget(empty, 1);
@@ -329,6 +397,7 @@ void EditorWindow::ShowPipeFittingPalette() {
       dialog->move(std::max(0, topRight.x() - dialog->width() - 24), topRight.y() + 170);
     }
   }
+  applyPaletteStyle(dialog, dark);
   if (!dialog->isVisible()) {
     m_State.pipeFittingLibraryCacheValid = false;  // re-read the library on every open
     dialog->setProperty("fingerprint", QString());
@@ -436,10 +505,37 @@ void EditorWindow::FillPipeFittingMenu(QMenu* menu) {
     CadBlocksCollectLibraryEntries(m_State, &m_State.pipeFittingLibraryCache);
     m_State.pipeFittingLibraryCacheValid = true;
   }
+  const bool dark = !qApp->property("cadLightTheme").toBool();
   auto* host = new QWidget(menu);
+  host->setObjectName("pipeFittingMenuHost");
+  host->setStyleSheet(QtApplyAccent(dark ? QString::fromLatin1(R"(
+    QWidget#pipeFittingMenuHost { background:transparent; }
+    QLabel[pipeMenuHeading="true"] {
+      color:#9eb0bf; font-size:10.5px; font-weight:700; padding:4px 2px 2px 2px;
+    }
+    QToolButton[pipeMenuTile="true"] {
+      background:#222930; color:#e4edf3; border:1px solid #323c46; border-radius:6px;
+      padding:4px 3px; font-size:10.5px;
+    }
+    QToolButton[pipeMenuTile="true"]:hover {
+      background:#3c2a15; border-color:@strong@; color:#fff8f0;
+    }
+  )") : QString::fromLatin1(R"(
+    QWidget#pipeFittingMenuHost { background:transparent; }
+    QLabel[pipeMenuHeading="true"] {
+      color:#5b6b7a; font-size:10.5px; font-weight:700; padding:4px 2px 2px 2px;
+    }
+    QToolButton[pipeMenuTile="true"] {
+      background:#f6f8fb; color:#1f2831; border:1px solid #d2dbe4; border-radius:6px;
+      padding:4px 3px; font-size:10.5px;
+    }
+    QToolButton[pipeMenuTile="true"]:hover {
+      background:#f8e5cd; border-color:@strong@; color:#182028;
+    }
+  )"), dark));
   auto* layout = new QVBoxLayout(host);
-  layout->setContentsMargins(8, 8, 8, 6);
-  layout->setSpacing(4);
+  layout->setContentsMargins(8, 6, 8, 6);
+  layout->setSpacing(6);
   const QIcon placeholder = PlaceholderIcon(menu->palette().color(QPalette::Mid));
   bool any = false;
   std::vector<std::pair<std::string, QToolButton*>> waiting;
@@ -449,11 +545,9 @@ void EditorWindow::FillPipeFittingMenu(QMenu* menu) {
     CadPipePaletteCollectRows(m_State.pipeFittingLibraryCache, size, runClass, category, &rows);
     if (rows.empty()) continue;
     any = true;
-    auto* heading = new QLabel(QString::fromUtf8(std::string(CadPipePaletteCategoryLabel(category)).c_str()) + "  " +
+    auto* heading = new QLabel(QString::fromUtf8(std::string(CadPipePaletteCategoryLabel(category)).c_str()) + "  ·  " +
                                    QString::fromUtf8(size.c_str()), host);
-    QFont bold = heading->font();
-    bold.setBold(true);
-    heading->setFont(bold);
+    heading->setProperty("pipeMenuHeading", true);
     layout->addWidget(heading);
     auto* grid = new QGridLayout;
     grid->setSpacing(6);
@@ -461,7 +555,9 @@ void EditorWindow::FillPipeFittingMenu(QMenu* menu) {
     int at = 0;
     for (const CadBlockLibraryEntry& e : rows) {
       auto* tile = new QToolButton(host);
+      tile->setProperty("pipeMenuTile", true);
       tile->setAutoRaise(true);
+      tile->setCursor(Qt::PointingHandCursor);
       tile->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
       tile->setIconSize(QSize(kPipeFittingTilePx, kPipeFittingTilePx));
       tile->setFixedSize(kPipeFittingTilePx + 36, kPipeFittingTilePx + 30);
@@ -498,6 +594,7 @@ void EditorWindow::FillPipeFittingMenu(QMenu* menu) {
   }
   auto* scroll = new QScrollArea(menu);
   scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background:transparent; border:0; }");
   scroll->setWidgetResizable(true);
   scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   scroll->setWidget(host);
@@ -532,7 +629,10 @@ QString EditorWindow::RunPipeRunDialog() {
   QDialog dialog(this);
   dialog.setObjectName("pipeRunDialog");
   dialog.setWindowTitle("Pipe Run");
+  dialog.setMinimumWidth(340);
   auto* form = new QFormLayout;
+  form->setHorizontalSpacing(12);
+  form->setVerticalSpacing(8);
 
   auto* size = new QComboBox(&dialog);
   size->setObjectName("pipeRunSize");
@@ -577,9 +677,15 @@ QString EditorWindow::RunPipeRunDialog() {
   });
 
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  if (auto* ok = buttons->button(QDialogButtonBox::Ok)) {
+    ok->setProperty("primaryAction", true);
+    ok->setDefault(true);
+  }
   QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   auto* layout = new QVBoxLayout(&dialog);
+  layout->setContentsMargins(14, 12, 14, 12);
+  layout->setSpacing(12);
   layout->addLayout(form);
   layout->addWidget(buttons);
   if (dialog.exec() != QDialog::Accepted) return {};
