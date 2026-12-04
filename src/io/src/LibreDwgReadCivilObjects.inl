@@ -349,9 +349,19 @@ bool ImportCivilFeatureLine(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object
   const auto* geometry = dwg_resolve_handle_silent(dwg, geometryHandle);
   if (!HasCivilClass(dwg, geometry, "AECC_FEATURE_STYLE")) return false;
   const auto end = CivilStringStart(*geometry);
-  if (!end || *end > geometry->num_unknown_bits || geometry->stringstream_size != 524) return false;
+  if (!end || *end > geometry->num_unknown_bits) return false;
+  const bool siteGraph = geometry->stringstream_size == 2;
+  if (siteGraph) {
+    // A site graph can contain many feature lines. This layout only reads a graph with a
+    // single feature-line back-reference to the entity being imported.
+    const auto graphRefs = CivilReferences(*geometry);
+    if (graphRefs.size() != 7 || graphRefs[1] != object.handle.value || graphRefs[2] != 0)
+      return false;
+  } else if (geometry->stringstream_size != 524) {
+    return false;
+  }
   const auto record = libredwgcivil::DecodeFeatureLineGeometry(
-      geometry->unknown_bits, *end, relativeSurface != 0);
+      geometry->unknown_bits, *end, relativeSurface != 0, siteGraph);
   if (!record) return false;
   const auto& vertices = record->vertices;
   for (size_t i = 0; i < vertices.size(); ++i) {

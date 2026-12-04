@@ -153,7 +153,7 @@ struct FeatureSegment {
   bool last = false;
 };
 
-bool ReadFeatureSegment(Cursor& data, bool closed, FeatureSegment& segment) {
+bool ReadFeatureSegment(Cursor& data, bool closed, bool siteGraph, FeatureSegment& segment) {
   const auto begin = data.position;
   uint32_t code = 0;
   if (!data.Read(2, &code)) return false;
@@ -172,7 +172,8 @@ bool ReadFeatureSegment(Cursor& data, bool closed, FeatureSegment& segment) {
     return false;
   }
   uint32_t mode = 0, flags = 0;
-  if (!data.Short(&segment.start) || !data.Short(&mode) || mode != (closed ? 2u : 1u) ||
+  if (!(siteGraph ? data.Long(&segment.start) : data.Short(&segment.start)) ||
+      !data.Short(&mode) || mode != (closed ? 2u : 1u) ||
       !data.Short(&flags) || flags != 1)
     return false;
   if (code == 1 && (!data.Double(&segment.bulge) ||
@@ -201,11 +202,12 @@ bool ReadFeatureSegment(Cursor& data, bool closed, FeatureSegment& segment) {
 }
 
 std::optional<FeatureLineRecord> ReadFeatureLineGeometryAt(const unsigned char* bytes,
-    std::size_t count, std::size_t start, bool hasRelativeSurface) {
+    std::size_t count, std::size_t start, bool hasRelativeSurface, bool siteGraph) {
   Cursor data(bytes, count, start);
   uint32_t nextId = 0, vertexCount = 0, id = 0;
-  if (!data.Short(&nextId) || !data.Short(&vertexCount) || vertexCount < 2 ||
-      vertexCount >= nextId || !data.Short(&id) || id != 1)
+  const auto readId = [&](uint32_t* value) { return siteGraph ? data.Long(value) : data.Short(value); };
+  if (!readId(&nextId) || !data.Short(&vertexCount) || vertexCount < 2 ||
+      vertexCount >= nextId || !readId(&id) || (!siteGraph && id != 1))
     return std::nullopt;
 
   std::unordered_map<uint32_t, FeatureLineVertex> vertices;
@@ -226,13 +228,17 @@ std::optional<FeatureLineRecord> ReadFeatureLineGeometryAt(const unsigned char* 
     } else if (flags != 2) {
       return std::nullopt;
     }
-    if (!vertices.emplace(id, vertex).second || !data.Short(&id)) return std::nullopt;
+    if (!vertices.emplace(id, vertex).second || !readId(&id)) return std::nullopt;
   }
 
   FeatureLineRecord result;
   uint32_t topology = 0, repeatedCount = 0;
-  if (id != 0 || !FeatureBits(data, 32, 0x40901901) || !data.Read(32, &topology) ||
-      (topology != kOpenFeatureTopology && topology != kClosedFeatureTopology) || !FeatureBits(data, 2, 0) ||
+  constexpr uint32_t kSingleLineSiteTopology = 0x0c020040;
+  if (id != 0 || !FeatureBits(data, 32, siteGraph ? 0x42901909 : 0x40901901) ||
+      !data.Read(32, &topology) ||
+      (siteGraph ? topology != kSingleLineSiteTopology
+                 : (topology != kOpenFeatureTopology && topology != kClosedFeatureTopology)) ||
+      !FeatureBits(data, 2, 0) ||
       !data.Short(&repeatedCount) || repeatedCount != vertexCount || !FeatureBits(data, 2, 2))
     return std::nullopt;
   result.closed = topology == kClosedFeatureTopology;
@@ -240,7 +246,7 @@ std::optional<FeatureLineRecord> ReadFeatureLineGeometryAt(const unsigned char* 
   std::vector<FeatureSegment> segments;
   do {
     FeatureSegment segment;
-    if (segments.size() >= vertexCount || !ReadFeatureSegment(data, result.closed, segment))
+    if (segments.size() >= vertexCount || !ReadFeatureSegment(data, result.closed, siteGraph, segment))
       return std::nullopt;
     segments.push_back(std::move(segment));
   } while (!segments.back().last);
@@ -261,8 +267,13 @@ std::optional<FeatureLineRecord> ReadFeatureLineGeometryAt(const unsigned char* 
     for (const auto& [key, bulge] : segment.elevationPoints)
       if (!append(key, bulge, true)) return std::nullopt;
   }
-  if (!result.closed && (vertices.size() != 1 || !append(vertices.begin()->first, 0.0, false)))
-    return std::nullopt;
+  if (!result.closed) {
+    if (vertices.size() != 1) return std::nullopt;
+    uint32_t endId = vertices.begin()->first;
+    if (siteGraph && (!FeatureBits(data, 10, 0x102) || !FeatureBits(data, 10, 0x10a) ||
+                      !data.Long(&endId))) return std::nullopt;
+    if (!append(endId, 0.0, false)) return std::nullopt;
+  }
   if (!vertices.empty() || result.vertices.size() != vertexCount) return std::nullopt;
   return result;
 }
@@ -270,8 +281,8 @@ std::optional<FeatureLineRecord> ReadFeatureLineGeometryAt(const unsigned char* 
 }  // namespace
 
 std::optional<FeatureLineRecord> DecodeFeatureLineGeometry(const unsigned char* bytes,
-    std::size_t dataBitCount, bool hasRelativeSurface) {
-  // The 2026 standalone feature-line graph is stored in a referenced AECC_FEATURE_STYLE.
+    std::size_t dataBitCount, bool hasRelativeSurface, bool siteGraph) {
+  // Civil 3D stores standalone and site feature-line graphs in referenced AECC_FEATURE_STYLE records.
   // Its topology header follows a variable-length list of elevation overrides.
   uint32_t prefix = 0;
   if (!ReadBits(bytes, dataBitCount, 0, 16, &prefix) || prefix != 0x2f81)
@@ -282,7 +293,7 @@ std::optional<FeatureLineRecord> DecodeFeatureLineGeometry(const unsigned char* 
     if (!ReadBits(bytes, dataBitCount, offset, 32, &marker) || marker != 0x60040002 ||
         !ReadBits(bytes, dataBitCount, offset + 32, 6, &trailer) || trailer != 0)
       continue;
-    auto record = ReadFeatureLineGeometryAt(bytes, dataBitCount, offset + 38, hasRelativeSurface);
+    auto record = ReadFeatureLineGeometryAt(bytes, dataBitCount, offset + 38, hasRelativeSurface, siteGraph);
     if (!record) continue;
     if (result) return std::nullopt;
     result = std::move(record);

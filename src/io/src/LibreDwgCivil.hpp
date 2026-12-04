@@ -38,7 +38,8 @@ struct FeatureLineRecord {
 [[nodiscard]] std::optional<FeatureLineText> DecodeFeatureLineText(
     const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart, std::size_t stringBitCount);
 [[nodiscard]] std::optional<FeatureLineRecord> DecodeFeatureLineGeometry(
-    const unsigned char* bytes, std::size_t dataBitCount, bool hasRelativeSurface);
+    const unsigned char* bytes, std::size_t dataBitCount, bool hasRelativeSurface,
+    bool siteGraph = false);
 
 /// AEC drawing-setup revision 0x5434d150: model units per plotted inch for Civil point symbols.
 [[nodiscard]] std::optional<double> DecodeDrawingScale(const unsigned char* bytes, std::size_t bitCount);
