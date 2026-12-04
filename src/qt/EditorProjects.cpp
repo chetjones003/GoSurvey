@@ -489,25 +489,8 @@ QString HealthText(const projfiles::Health& health) {
 }
 
 void ApplyProjectWorkflowDarkStyle(QDialog& dialog) {
-  dialog.setStyleSheet(QtApplyAccent(R"(
-    QDialog { background: #222426; color: #edf2f7; }
-    QLabel, QCheckBox { color: #edf2f7; }
-    QPlainTextEdit, QListWidget, QLineEdit {
-      background: #252729; color: #edf2f7; border: 1px solid #4b4e50;
-      selection-background-color: @fill@; selection-color: #ffffff;
-    }
-    QPushButton {
-      background: #383a3c; color: #edf2f7; border: 1px solid #4b4e50;
-      border-radius: 4px; padding: 3px 10px;
-    }
-    QPushButton:hover { background: #45484a; }
-    QPushButton:pressed { background: #303234; }
-    QPushButton:disabled { background: #303234; color: #8d9296; }
-    QScrollBar:vertical { background: #252729; width: 12px; }
-    QScrollBar::handle:vertical { background: #505457; min-height: 24px; }
-    QScrollBar:horizontal { background: #252729; height: 12px; }
-    QScrollBar::handle:horizontal { background: #505457; min-width: 24px; }
-  )", true));
+  Q_UNUSED(dialog);
+  // Inherits unified global Dark / Light theme chrome from QtAppearance.cpp.
 }
 }
 

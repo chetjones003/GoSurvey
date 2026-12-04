@@ -92,20 +92,14 @@ inline QLabel* AddBanner(QVBoxLayout* root, QWidget* parent, const QString& titl
 /// headings and a primary button, all in the topo-line amber (QtAccent.hpp, the same accent as the other Qt dialogs).
 inline void StyleDialog(QDialog* dialog) {
   const bool dark = dialog->palette().color(QPalette::Window).lightness() < 128;
-  const char* accent = QtAccentFor(dark).strong;
-  const char* accentFill = QtAccentFor(dark).fill;
-  const char* hover = QtAccentFor(dark).fillHover;
+  const QString accent = QString::fromLatin1(QtAccentFor(dark).strong);
+  const QString cardBg = dark ? QStringLiteral("#1d2227") : QStringLiteral("#ffffff");
+  const QString cardBorder = dark ? QStringLiteral("#2e3740") : QStringLiteral("#cfd8e2");
   dialog->setStyleSheet(QString(
-      "QLabel#surfaceBanner { border-left:5px solid %1; background:palette(alternate-base); padding:5px 10px; }"
-      "QTabWidget::pane { border-top:2px solid %1; }"
-      "QTabBar::tab { padding:3px 10px; border:0; border-bottom:2px solid transparent; }"
-      "QTabBar::tab:selected { border-bottom:2px solid %1; font-weight:600; }"
-      "QGroupBox { border:0; border-top:1px solid palette(mid); margin-top:10px; padding-top:6px; }"
-      "QGroupBox::title { subcontrol-origin:margin; left:0; font-weight:600; color:%1; }"
-      "QPushButton[primary=\"true\"] { background:%2; color:white; font-weight:600; padding:3px 10px; "
-      "border:0; border-radius:4px; } QPushButton[primary=\"true\"]:hover { background:%3; } "
-      "QPushButton[primary=\"true\"]:disabled { background:palette(mid); }")
-                          .arg(accent, accentFill, hover));
+      "QLabel#surfaceBanner { background:%1; border:1px solid %2; border-left:3px solid %3;"
+      "  border-top-left-radius:2px; border-bottom-left-radius:2px;"
+      "  border-top-right-radius:6px; border-bottom-right-radius:6px; padding:8px 12px; }")
+                            .arg(cardBg, cardBorder, accent));
 }
 
 }  // namespace surfaceui

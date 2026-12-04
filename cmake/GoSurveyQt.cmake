@@ -13,6 +13,7 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/EditorWindow.cpp
   src/qt/EditorWindowWorkspace.cpp
   src/qt/EditorWindowCommandActions.cpp
+  src/qt/EditorToolspace.cpp
   src/qt/EditorInput.cpp
   src/qt/EditorHelp.cpp
   src/qt/EditorRibbon.cpp
