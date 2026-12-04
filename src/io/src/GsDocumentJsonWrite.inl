@@ -1675,6 +1675,8 @@ json BuildRoot(const AppCommandState& st) {
       item["civilTextContents"] = style.civilTextContents;
       if (!style.description.empty()) item["description"] = style.description;
       if (!style.layer.empty()) item["layer"] = style.layer;
+      if (!style.createdBy.empty()) item["createdBy"] = style.createdBy;
+      if (!style.lastModifiedBy.empty()) item["lastModifiedBy"] = style.lastModifiedBy;
       if (!style.orientationReference.empty() && style.orientationReference != "Object")
         item["orientationReference"] = style.orientationReference;
       if (!style.planReadable) item["planReadable"] = false;

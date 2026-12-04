@@ -326,7 +326,8 @@ std::string CheckFileWritableForSave(const std::filesystem::path& path) {
   }
   const DWORD err = GetLastError();
   if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return {};
-  if (err == ERROR_SHARING_VIOLATION) {
+  if ((attrs & FILE_ATTRIBUTE_READONLY) == 0 &&
+      (err == ERROR_SHARING_VIOLATION || err == ERROR_ACCESS_DENIED)) {
     // If a reader denies write but explicitly allows delete, MoveFileExW replacement can still succeed.
     HANDLE deleteProbe = CreateFileW(path.c_str(), DELETE,
                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,

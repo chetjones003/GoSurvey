@@ -587,3 +587,51 @@ TEST_CASE("Survey marker size follows the selected scale only in drawing-scale m
   CHECK(SurveyPointMarkerHalfWorld(&style, .1f, 10.f, 50.f) == Catch::Approx(2.0));
   CHECK(SurveyPointMarkerHalfWorld(&style, .1f, 40.f, 25.f) == Catch::Approx(1.0));
 }
+
+TEST_CASE("Civil label tokens preserve literal numbers and honor length and case modifiers", "[survey-point][civil3d]") {
+  SurveyPoint pt;
+  pt.elevation = 10.0;
+  pt.easting = 10.0;
+  pt.northing = 1.0;
+  pt.description = "Mixed Case";
+  const SurveyPointLabelFormat feet{.3048};
+  CHECK(FormatSurveyPointLabelExpression(pt, "Lot 2097 <[33574914(2098|2387)]> 2387", 4, 0, 0, feet)
+        == "Lot 2097 3.05 2387");
+  CHECK(FormatSurveyPointLabelExpression(pt, "<[Easting(Uin|P0)]> <[Northing(Um|P2)]>", 4, 0, 9, feet)
+        == "120 3.05");
+  CHECK(FormatSurveyPointLabelExpression(pt, "<[67129348(2450)]> <[67129348(2451)]>", 4)
+        == "MIXED CASE mixed case");
+
+  SurveyPointLabelStyleDefinition legacy;
+  legacy.name = "Standard";
+  legacy.components = MaterializeSurveyPointLabelComponents(legacy);
+  SurveyLabelStyleTemplates templates;
+  templates.numberDesc = "Lot {id} - {desc}";
+  pt.id = 9;
+  pt.labelStyle = SurveyPointLabelStyle::NumberDesc;
+  CHECK(ResolveSurveyPointLabelStyle(pt, {}, {legacy}) == SurveyPointLabelStyle::NumberDesc);
+  CHECK(FormatSurveyPointWithLabelStyle(pt, legacy, 2, 0, 0, {.3048, &templates}) == "Lot 9 - Mixed Case");
+}
+
+TEST_CASE("Rotated Civil label bounds drive component anchors", "[survey-point][civil3d]") {
+  SurveyPoint pt;
+  SurveyPointLabelStyleDefinition style;
+  SurveyPointLabelComponent first;
+  first.name = "Heading";
+  first.contents = "Heading";
+  first.attachment = "Bottom Left";
+  first.rotationDeg = 90.f;
+  SurveyPointLabelComponent second = first;
+  second.name = "Details";
+  second.contents = "Details";
+  second.anchorComponent = first.name;
+  second.anchorPoint = "Top Left";
+  second.rotationDeg = 0.f;
+  style.components = {first, second};
+  const auto parts = LayoutSurveyPointLabelComponents(pt, style, 0.0, 2, 0.0, 0.0,
+      [](const std::string&, float, double* width, double* height) { *width = 2.0; *height = 1.0; });
+  REQUIRE(parts.size() == 2);
+  CHECK(parts[0].maxX - parts[0].minX == Catch::Approx(1.0));
+  CHECK(parts[0].maxY - parts[0].minY == Catch::Approx(2.0));
+  CHECK(parts[1].attachY == Catch::Approx(parts[0].maxY));
+}

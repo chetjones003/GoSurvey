@@ -2206,6 +2206,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           if (content.is_string()) style.civilTextContents.push_back(content.get<std::string>());
       style.description = o.value("description", std::string());
       style.layer = o.value("layer", std::string());
+      style.createdBy = o.value("createdBy", style.createdBy);
+      style.lastModifiedBy = o.value("lastModifiedBy", style.lastModifiedBy);
       style.orientationReference = o.value("orientationReference", style.orientationReference);
       style.planReadable = o.value("planReadable", true);
       style.leaderVisible = o.value("leaderVisible", true);

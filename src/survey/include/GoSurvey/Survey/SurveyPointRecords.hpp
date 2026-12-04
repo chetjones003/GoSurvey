@@ -244,8 +244,10 @@ inline SurveyPointLabelStyle ResolveSurveyPointLabelStyle(
     if (style.name != point.labelStyleName) continue;
     if (!style.components.empty()) {
       std::vector<std::string> visibleContents;
-      for (const auto& comp : style.components)
+      for (const auto& comp : style.components) {
+        if (comp.visible && comp.contents == "{pointLabel}") return point.labelStyle;
         if (comp.visible && !comp.contents.empty()) visibleContents.push_back(comp.contents);
+      }
       if (visibleContents.empty()) return SurveyPointLabelStyle::None;
       return SurveyPointLabelStyleFromCivilContents(visibleContents);
     }
@@ -335,11 +337,18 @@ void AppendAllSurveyPointMarkers(float crossHalfWorld, const std::vector<SurveyP
 [[nodiscard]] std::vector<SurveyPointLabelComponent> MaterializeSurveyPointLabelComponents(
     const SurveyPointLabelStyleDefinition& style);
 
+struct SurveyPointLabelFormat {
+  double metersPerDrawingUnit = 0.0;
+  const SurveyLabelStyleTemplates* legacyTemplates = nullptr;
+  double orientationDegrees = 0.0;
+};
+
 /// Evaluates one Civil 3D / GoSurvey label expression against a survey point.
 [[nodiscard]] std::string FormatSurveyPointLabelExpression(const SurveyPoint& p, const std::string& expr,
                                                            int defaultPrecision,
                                                            double worldOriginX = 0.0,
-                                                           double worldOriginY = 0.0);
+                                                           double worldOriginY = 0.0,
+                                                           const SurveyPointLabelFormat& format = {});
 
 /// Formats a survey point's complete label text using a named SurveyPointLabelStyleDefinition's
 /// visible components (or civilTextContents). Returns empty when no visible component produces text.
@@ -347,7 +356,8 @@ void AppendAllSurveyPointMarkers(float crossHalfWorld, const std::vector<SurveyP
                                                           const SurveyPointLabelStyleDefinition& style,
                                                           int defaultPrecision,
                                                           double worldOriginX = 0.0,
-                                                          double worldOriginY = 0.0);
+                                                          double worldOriginY = 0.0,
+                                                           const SurveyPointLabelFormat& format = {});
 
 /// One evaluated, positioned label component in paper inches relative to the point marker center
 /// (+X east/right, +Y north/up). Shared by viewport rendering, pick-box calculation, and the
@@ -359,6 +369,8 @@ struct SurveyPointLabelPlacedPart {
   double minY = 0.0;
   double maxX = 0.0;
   double maxY = 0.0;
+  double left = 0.0;
+  double top = 0.0;
   double attachX = 0.0;
   double attachY = 0.0;
   float textHeightIn = 0.10f;
@@ -377,4 +389,5 @@ using SurveyPointLabelMeasureFn =
 [[nodiscard]] std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     const SurveyPoint& p, const SurveyPointLabelStyleDefinition& style, double markerHalfInches,
     int defaultPrecision, double worldOriginX = 0.0, double worldOriginY = 0.0,
-    const SurveyPointLabelMeasureFn& measureText = {}, bool draggedMode = false);
+    const SurveyPointLabelMeasureFn& measureText = {}, bool draggedMode = false,
+    const SurveyPointLabelFormat& format = {});

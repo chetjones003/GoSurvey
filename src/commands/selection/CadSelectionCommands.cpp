@@ -252,7 +252,8 @@ double SurveyPointMarkerDistSq(const AppCommandState& st, const SurveyPoint& poi
 
 int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, float tolWorld,
                            const ray3d::Ray* orbitRay, float orthoHalfH, double* outDistSq,
-                           std::vector<int>* outCandidates) {
+                           std::vector<int>* outCandidates, std::vector<double>* outCandidateDistances) {
+  if (outCandidateDistances) outCandidateDistances->clear();
   if (outCandidates)
     outCandidates->clear();
   if (st.drawing.surveyPoints.empty() || !(tolWorld > 0.f) || !std::isfinite(tolWorld))
@@ -287,6 +288,10 @@ int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, 
     outCandidates->reserve(matches.size());
     for (const auto& m : matches)
       outCandidates->push_back(m.first);
+  }
+  if (outCandidateDistances) {
+    outCandidateDistances->reserve(matches.size());
+    for (const auto& m : matches) outCandidateDistances->push_back(m.second);
   }
   return matches.front().first;
 }
@@ -2205,20 +2210,17 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   std::vector<int> spCands;
   if (rq.modelSpace && !st.drawing.surveyPoints.empty()) {
     std::vector<int> rawSpCands;
-    double rawSpDistSq = std::numeric_limits<double>::infinity();
-    const int candidate = PickClosestSurveyPoint(st, rq.rawX, rq.rawY, rq.lineTol, rq.orbitRay, rq.orthoHalfH,
-                                                 &rawSpDistSq, &rawSpCands);
-    if (candidate >= 0) {
-      for (int idx : rawSpCands) {
-        if (idx >= 0 && static_cast<std::size_t>(idx) < st.drawing.surveyPoints.size() &&
-            !hiddenAtZ(st.drawing.surveyPoints[static_cast<std::size_t>(idx)].elevation)) {
-          spCands.push_back(idx);
-        }
+    std::vector<double> distances;
+    (void)PickClosestSurveyPoint(st, rq.rawX, rq.rawY, rq.lineTol, rq.orbitRay, rq.orthoHalfH,
+                                 nullptr, &rawSpCands, &distances);
+    for (std::size_t i = 0; i < rawSpCands.size(); ++i) {
+      const int idx = rawSpCands[i];
+      if (hiddenAtZ(st.drawing.surveyPoints[static_cast<std::size_t>(idx)].elevation)) continue;
+      if (spCands.empty()) {
+        spHit = idx;
+        spDistSq = distances[i];
       }
-      if (!spCands.empty()) {
-        spHit = spCands.front();
-        spDistSq = (spHit == candidate) ? rawSpDistSq : 0.0;
-      }
+      spCands.push_back(idx);
     }
   }
 
