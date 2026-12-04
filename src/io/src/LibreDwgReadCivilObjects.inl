@@ -323,6 +323,85 @@ std::vector<uint64_t> CivilReferences(const Dwg_Object& object) {
       object.unknown_bits, object.num_unknown_bits, object.bitsize - prefix, object.handle.value);
 }
 
+bool HasCivilClass(const Dwg_Data* dwg, const Dwg_Object* object, std::string_view name) {
+  if (dwg == nullptr || object == nullptr || dwg->dwg_class == nullptr || object->type < 500 ||
+      object->type - 500 >= dwg->num_classes)
+    return false;
+  const char* dxfName = dwg->dwg_class[object->type - 500].dxfname;
+  return dxfName != nullptr && name == dxfName;
+}
+
+bool ImportCivilFeatureLine(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object& object,
+                            const EntityAttributes& attributes,
+                            std::unordered_map<std::string, int>* skipHist) {
+  const auto strings = CivilStringStart(object);
+  if (!strings) return false;
+  const auto text = libredwgcivil::DecodeFeatureLineText(
+      object.unknown_bits, object.num_unknown_bits, *strings, object.stringstream_size);
+  if (!text) return false;
+  const auto refs = CivilReferences(object);
+  if (refs.size() < 6) return false;
+  // Common references precede the feature graph, its geometry reference, the relative
+  // elevation surface, and the display style. A standalone line owns the entire graph.
+  const auto geometryHandle = refs[refs.size() - 4];
+  if (geometryHandle == 0 || geometryHandle != refs[refs.size() - 3]) return false;
+  const auto relativeSurface = refs[refs.size() - 2];
+  const auto* geometry = dwg_resolve_handle_silent(dwg, geometryHandle);
+  if (!HasCivilClass(dwg, geometry, "AECC_FEATURE_STYLE")) return false;
+  const auto end = CivilStringStart(*geometry);
+  if (!end || *end > geometry->num_unknown_bits || geometry->stringstream_size != 524) return false;
+  const auto record = libredwgcivil::DecodeFeatureLineGeometry(
+      geometry->unknown_bits, *end, relativeSurface != 0);
+  if (!record) return false;
+  const auto& vertices = record->vertices;
+  for (size_t i = 0; i < vertices.size(); ++i) {
+    const auto& vertex = vertices[i];
+    if (vertex.bulge == 0.0) continue;
+    const auto& next = vertices[(i + 1) % vertices.size()];
+    const auto arc = BulgeArc(vertex.point.x, vertex.point.y, next.point.x, next.point.y, vertex.bulge);
+    if (!arc.valid || !std::isfinite(arc.cx) || !std::isfinite(arc.cy) ||
+        !std::isfinite(arc.radius) || !std::isfinite(arc.sweep))
+      return false;
+  }
+  const auto priorCount = st.drawing.featureLineVerts.size() / 3;
+  if (priorCount + vertices.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
+    return false;
+
+  CadFeatureLineInfo info;
+  info.name = libredwgcad_detail::DecodeDwgString(text->name.c_str(), true);
+  info.description = libredwgcad_detail::DecodeDwgString(text->description.c_str(), true);
+  info.relativeSurfaceHandle = relativeSurface;
+  if (relativeSurface != 0) {
+    const auto* surface = dwg_resolve_handle_silent(dwg, relativeSurface);
+    if (HasCivilClass(dwg, surface, "AECC_TIN_SURFACE"))
+      if (const auto decoded = libredwgcivil::DecodeTinSurface(surface->unknown_bits, surface->num_unknown_bits))
+        info.relativeSurfaceName = libredwgcad_detail::DecodeDwgString(decoded->name.c_str(), true);
+    NoteSkip(skipHist, info.relativeSurfaceName.empty()
+                           ? "AECC_FEATURE_LINE(relative surface could not be resolved; saved elevations retained)"
+                           : "AECC_FEATURE_LINE(relative offsets and surface retained; automatic surface updates unavailable)");
+  }
+  if (refs.back() != 0)
+    NoteSkip(skipHist, "AECC_FEATURE_LINE(Civil style reference not applied)");
+
+  if (st.drawing.featureLineOffsets.empty()) st.drawing.featureLineOffsets.push_back(0);
+  st.drawing.featureLineElevPt.resize(priorCount, 0);
+  const bool hasCurves = std::any_of(vertices.begin(), vertices.end(),
+                                    [](const auto& v) { return v.bulge != 0.0; });
+  for (const auto& vertex : vertices) {
+    st.drawing.featureLineVerts.insert(st.drawing.featureLineVerts.end(),
+        {vertex.point.x - st.drawing.worldDocumentOriginX,
+         vertex.point.y - st.drawing.worldDocumentOriginY, vertex.point.z});
+    st.drawing.featureLineElevPt.push_back(vertex.elevationPoint);
+    if (hasCurves) info.segmentBulges.push_back(vertex.bulge);
+    if (relativeSurface != 0) info.relativeElevations.push_back(vertex.relativeElevation);
+  }
+  st.drawing.featureLineOffsets.push_back(static_cast<int>(priorCount + vertices.size()));
+  st.drawing.featureLineClosed.push_back(record->closed);
+  st.drawing.featureLineInfo.push_back(std::move(info));
+  st.drawing.featureLineAttrs.push_back(attributes);
+  return true;
+}
+
 std::string LayerColorStorageFromHandle(const Dwg_Data* dwg, uint64_t layerHandle) {
   if (dwg == nullptr || layerHandle == 0) return {};
   const Dwg_Object* layer = dwg_resolve_handle_silent(dwg, layerHandle);

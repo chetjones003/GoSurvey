@@ -78,7 +78,7 @@ area (or arc-segment area for a partial ellipse).
 ### Feature line, surface and alignment
 
 Feature lines report their name, description, vertex count, closure, elevation range, and plan and
-spatial lengths, plus grading criteria when present. TIN surfaces report point and triangle counts,
+spatial lengths, plus source relative surface and grading criteria when present. TIN surfaces report point and triangle counts,
 elevation range and definition state. Alignments
 report station range, length, endpoints, bearings and design criteria where configured.
 

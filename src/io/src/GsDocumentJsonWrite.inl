@@ -751,6 +751,15 @@ json BuildRoot(const AppCommandState& st) {
     json o;
     o["name"] = i.name;
     o["description"] = i.description;
+    if (!i.segmentBulges.empty()) o["segmentBulges"] = i.segmentBulges;
+    if (i.relativeSurfaceHandle != 0) {
+      o["relativeSurfaceHandle"] = i.relativeSurfaceHandle;
+      o["relativeSurfaceName"] = i.relativeSurfaceName;
+      json elevations = json::array();
+      for (const auto& value : i.relativeElevations)
+        elevations.push_back(value ? json(*value) : json(nullptr));
+      o["relativeElevations"] = std::move(elevations);
+    }
     if (i.sourceAlignmentId != 0) {  // REQ-498.2: the link, so a refresh can rebuild the line from its alignment
       json link;
       link["alignmentId"] = i.sourceAlignmentId;

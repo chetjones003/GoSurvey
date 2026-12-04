@@ -18,6 +18,7 @@
 #include "GoSurvey/Document/cadtablestyle.hpp"
 #include "GoSurvey/Document/styleproperty.hpp"
 #include <GoSurvey/Core/ShxFont.hpp>
+#include <GoSurvey/Geometry/geom2d.hpp>
 #include "CadCoordinateFrame.hpp"
 #include "ViewportZoomScale.hpp"
 #include <GoSurvey/Document/CadDimGeom.hpp>

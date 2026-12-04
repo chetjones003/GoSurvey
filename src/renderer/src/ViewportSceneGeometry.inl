@@ -75,11 +75,12 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
       continue;
     // REQ-316 / ADR-047: a segment whose leaving vertex carries a non-zero bulge is a circular arc,
     // expanded here into a fan of chord points so the existing linetype-chain path draws it as a
-    // curve. Only applies to the polyline store (feature lines pass a different V and no bulges).
+    // curve. Feature-line arcs are horizontal in plan with endpoint elevations.
     const std::vector<float>* B =
         (V == eg.polylineVerts && eg.polylineBulge && !eg.polylineBulge->empty()) ? eg.polylineBulge : nullptr;
-    // REQ-325 / ADR-053: the plane a curved segment lies in, when it is not flat +Z. Same
-    // restriction as B above — only the polyline store carries this, feature lines have no curves.
+    const CadFeatureLineInfo* featureLine = V == eg.featureLineVerts && eg.featureLineInfo &&
+        static_cast<size_t>(pi) < eg.featureLineInfo->size() ? &(*eg.featureLineInfo)[pi] : nullptr;
+    // REQ-325 / ADR-053: a polyline arc may be in an inclined plane.
     const std::vector<float>* N =
         (V == eg.polylineVerts && eg.polylineNormal && !eg.polylineNormal->empty()) ? eg.polylineNormal : nullptr;
     std::vector<float> xy;
@@ -102,8 +103,9 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
       pushViewRel(wx0, wy0, z0);
       if (k >= lastK)
         continue;
-      const float bulge = B ? (*B)[static_cast<size_t>(vi)] : 0.f;
-      if (bulge == 0.f)
+      const double bulge = featureLine ? featureLine->bulgeAt(static_cast<size_t>(k))
+          : (B && static_cast<size_t>(vi) < B->size() ? (*B)[static_cast<size_t>(vi)] : 0.0);
+      if (bulge == 0.0)
         continue;
       const int nk = (k + 1) % nv;
       const double wx1 = static_cast<double>((*V)[static_cast<size_t>((v0 + nk) * 3 + 0)]);
@@ -118,12 +120,15 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
       constexpr double kPi = 3.14159265358979323846;
       if (IsFlatNormal(nx, ny, nz)) {
         const BulgeArcSpan arc = BulgeArc(wx0, wy0, wx1, wy1, static_cast<double>(bulge));
-        if (!arc.valid)
+        if (!arc.valid || !std::isfinite(arc.sweep) || !std::isfinite(arc.radius) ||
+            !std::isfinite(arc.cx) || !std::isfinite(arc.cy))
           continue;
         const int nseg = std::clamp(static_cast<int>(std::ceil(std::fabs(arc.sweep) / (kPi / 24.0))), 2, 96);
         for (int s = 1; s < nseg; ++s) {  // interior points only; endpoints are the polyline vertices
-          const double u = arc.startAngle + arc.sweep * (static_cast<double>(s) / nseg);
-          pushViewRel(arc.cx + arc.radius * std::cos(u), arc.cy + arc.radius * std::sin(u), z0);
+          const double fraction = static_cast<double>(s) / nseg;
+          const double u = arc.startAngle + arc.sweep * fraction;
+          const float z = featureLine ? static_cast<float>(z0 + (z1 - z0) * fraction) : z0;
+          pushViewRel(arc.cx + arc.radius * std::cos(u), arc.cy + arc.radius * std::sin(u), z);
         }
         continue;
       }

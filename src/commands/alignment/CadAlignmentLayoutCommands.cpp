@@ -923,7 +923,9 @@ bool AddVertexSourceSegments(const AppCommandState& st, const SelectedEntity& se
     const int k1 = (k + 1) % cnt;
     const alignment::Point2 p0{vert(k, 0), vert(k, 1)}, p1{vert(k1, 0), vert(k1, 1)};
     const size_t bi = static_cast<size_t>(v0 + k);
-    const double bulge = !feature && bi < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[bi] : 0.0;
+    const double bulge = feature
+        ? (ix < st.drawing.featureLineInfo.size() ? st.drawing.featureLineInfo[ix].bulgeAt(static_cast<size_t>(k)) : 0.0)
+        : (bi < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[bi] : 0.0);
     segs->push_back(alignment::SegmentFromBulge(p0, p1, bulge, srcNo));
   }
   return true;

@@ -1,4 +1,5 @@
 #include "LibreDwgCadTestFixtures.hpp"
+#include "ToolspaceCatalog.hpp"
 
 TEST_CASE("LibreDWG imports the full layer table of a real R2018 DWG (issue #160)",
           "[dwg][libredwg][issue140][issue160]") {
@@ -419,6 +420,104 @@ TEST_CASE("Civil point-style collections import as drawing-owned named styles",
   CHECK(state.drawing.surveyPoints.size() == 353);
   for (const auto& point : state.drawing.surveyPoints)
     CHECK(point.styleName == "Basic");
+}
+
+TEST_CASE("Civil 3D feature lines import editable geometry without their proxy boxes",
+          "[dwg][libredwg][civil3d][feature-line]") {
+  AppCommandState state;
+  std::vector<std::string> log;
+  const std::string path = SamplePath("civil3d-feature-lines.dwg");
+  REQUIRE(ImportLibreCadFile(state, path.c_str(), log, false));
+
+  CAPTURE(log);
+  REQUIRE(state.drawing.featureLineInfo.size() == 3);
+  CHECK(state.drawing.userPolylineClosed.size() == 12);  // The site line and its parcel use proxies.
+  CHECK(std::any_of(log.begin(), log.end(), [](const std::string& line) {
+    return line.find("showing proxy display geometry)\" × 1") != std::string::npos;
+  }));
+  CHECK(std::any_of(log.begin(), log.end(), [](const std::string& line) {
+    return line.find("relative offsets and surface retained; automatic surface updates unavailable") !=
+           std::string::npos;
+  }));
+  CHECK(state.drawing.featureLineOffsets == std::vector<int>{0, 5, 9, 12});
+  CHECK(state.drawing.featureLineClosed == std::vector<uint8_t>{0, 0, 1});
+  CHECK(state.drawing.featureLineElevPt == std::vector<uint8_t>{0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0});
+  CHECK(state.drawing.featureLineInfo[0].name == "Fixture 0");
+  CHECK(state.drawing.featureLineInfo[0].description == "Known feature line");
+  CHECK(state.drawing.featureLineInfo[1].bulgeAt(0) == Catch::Approx(0.2360679775));
+  CHECK(state.drawing.featureLineInfo[1].bulgeAt(1) == Catch::Approx(0.2360679775));
+  CHECK(state.drawing.featureLineAttrs[1].layer == "Feature lines");
+  CHECK(state.drawing.featureLineVerts[5] == 103.0);
+  CHECK(state.drawing.featureLineVerts[8] == 104.0);
+  CHECK(state.drawing.featureLineVerts[11] == 110.0);
+  CHECK(state.drawing.featureLineVerts[29] == 95.0);
+  const auto& relative = state.drawing.featureLineInfo[2];
+  CHECK(relative.relativeSurfaceHandle != 0);
+  CHECK(relative.relativeSurfaceName == "Feature terrain");
+  REQUIRE(relative.relativeElevations.size() == 3);
+  CHECK(relative.relativeElevations[0] == 5.0);
+  CHECK_FALSE(relative.relativeElevations[1].has_value());
+
+  std::vector<std::string> toolspace;
+  AppendToolspaceProspectorLines(state, &toolspace);
+  const auto flHeader = std::find(toolspace.begin(), toolspace.end(), "Feature Lines");
+  REQUIRE(flHeader != toolspace.end());
+  REQUIRE(std::distance(flHeader, toolspace.end()) >= 4);
+  CHECK(flHeader[1] == "Fixture 0");
+  CHECK(flHeader[2] == "Fixture 1");
+  CHECK(flHeader[3] == "Fixture 2");
+
+  // Elevation table uses arc length along curved segments and supports inserting/deleting
+  // an intermediate elevation point on an arc while preserving its total bulge.
+  std::vector<FeatureLineElevRow> rows;
+  REQUIRE(BuildFeatureLineElevTable(state, 1, &rows));
+  REQUIRE(rows.size() == 4);
+  const double originalSeg0Len = rows[0].lengthAhead;
+  CHECK(originalSeg0Len > 20.0);  // arc length exceeds chord length on the curved segment
+  const double originalBulge0 = state.drawing.featureLineInfo[1].bulgeAt(0);
+  {
+    std::vector<std::string> editLog;
+    REQUIRE(InsertFeatureLineElevationPoint(state, 2, originalSeg0Len * 0.5, 102.5f, editLog));
+    REQUIRE(state.drawing.featureLineOffsets[2] - state.drawing.featureLineOffsets[1] == 5);
+    CHECK(state.drawing.featureLineInfo[1].segmentBulges.size() == 5);
+    CHECK(state.drawing.featureLineInfo[1].bulgeAt(0) == Catch::Approx(std::tan(std::atan(originalBulge0) * 0.5)));
+    CHECK(state.drawing.featureLineInfo[1].bulgeAt(1) == Catch::Approx(std::tan(std::atan(originalBulge0) * 0.5)));
+    REQUIRE(DeleteFeatureLineElevationPoint(state, 2, 2, editLog));
+    REQUIRE(state.drawing.featureLineOffsets[2] - state.drawing.featureLineOffsets[1] == 4);
+    CHECK(state.drawing.featureLineInfo[1].bulgeAt(0) == Catch::Approx(originalBulge0));
+  }
+
+  SelectedEntity picked;
+  const double arcX = 1008.81966 - state.drawing.worldDocumentOriginX;
+  const double arcY = 2092.63932 - state.drawing.worldDocumentOriginY;
+  REQUIRE(PickClosestCadEntity(state, arcX, arcY, 0.05f, &picked, nullptr));
+  CHECK(picked.type == SelectedEntity::Type::FeatureLine);
+  CHECK(picked.index == 1);
+
+  ScratchDir scratch("civil-feature-line-roundtrip");
+  const std::string saved = (scratch.path / "feature-lines.dwg").string();
+  REQUIRE(SaveDrawingDocument(state, saved.c_str(), log));
+  AppCommandState reopened;
+  REQUIRE(OpenDrawingDocument(reopened, saved.c_str(), log));
+  REQUIRE(reopened.drawing.featureLineInfo.size() == 3);
+  CHECK(reopened.drawing.featureLineInfo[1].segmentBulges == state.drawing.featureLineInfo[1].segmentBulges);
+  CHECK(reopened.drawing.featureLineInfo[2].relativeSurfaceHandle == relative.relativeSurfaceHandle);
+  CHECK(reopened.drawing.featureLineInfo[2].relativeSurfaceName == relative.relativeSurfaceName);
+  CHECK(reopened.drawing.featureLineInfo[2].relativeElevations == relative.relativeElevations);
+  CHECK(reopened.drawing.userPolylineClosed.size() == state.drawing.userPolylineClosed.size());
+}
+
+TEST_CASE("Civil 3D feature-line decoders reject malformed or truncated inputs safely",
+          "[dwg][libredwg][civil3d][feature-line]") {
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineText(nullptr, 64, 32, 32).has_value());
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(nullptr, 64, false).has_value());
+  const std::vector<unsigned char> wrongPrefix = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineText(wrongPrefix.data(), 64, 32, 32).has_value());
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineText(wrongPrefix.data(), 64, 80, 16).has_value());
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(wrongPrefix.data(), 64, false).has_value());
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(wrongPrefix.data(), 64, true).has_value());
+  const std::vector<unsigned char> validPrefixOnly = {0x2f, 0x81, 0x60, 0x04, 0x00, 0x02, 0x00};
+  CHECK_FALSE(libredwgcivil::DecodeFeatureLineGeometry(validPrefixOnly.data(), validPrefixOnly.size() * 8, false).has_value());
 }
 
 TEST_CASE("Civil 3D proxy graphics expose their 3D-polyline display primitives",
