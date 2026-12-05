@@ -56,21 +56,11 @@ void ShowAddPointTableDialog(QWidget* parent, AppCommandState& state, std::vecto
   QDialog dialog(parent);
   dialog.setObjectName("addPointTableDialog");
   dialog.setWindowTitle("Add Point Table");
-  dialog.resize(820, 600);
-  dialog.setStyleSheet("QDialog { background: #f0f0f0; color: #202020; }"
-                       "QLabel, QCheckBox, QRadioButton, QGroupBox { color: #202020; }"
-                       "QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox { background: #ffffff; color: #202020;"
-                       " border: 1px solid #aab1b5; padding: 3px; }"
-                       "QPushButton { background: #f8f8f8; color: #202020; border: 1px solid #aab1b5; padding: 3px 10px; }"
-                       "QGroupBox { border: 1px solid #b8b8b8; margin-top: 8px; padding-top: 8px; }"
-                       "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 3px; }"
-                       "QTableWidget { background: #ffffff; alternate-background-color: #f5f5f5;"
-                       " gridline-color: #c8c8c8; color: #202020; }"
-                       "QHeaderView::section { background: #e7e7e7; color: #202020; padding: 4px; }");
+  dialog.resize(840, 620);
 
   auto* root = new QVBoxLayout(&dialog);
-  root->setContentsMargins(10, 8, 10, 6);
-  root->setSpacing(6);
+  root->setContentsMargins(14, 12, 14, 12);
+  root->setSpacing(10);
 
   auto* controls = new QHBoxLayout;
   controls->addWidget(new QLabel("Table style:", &dialog));
@@ -107,8 +97,10 @@ void ShowAddPointTableDialog(QWidget* parent, AppCommandState& state, std::vecto
   auto* list = new QTableWidget(static_cast<int>(points.size()), 6, &dialog);
   list->setObjectName("pointTableList");
   list->setAlternatingRowColors(true);
+  list->setShowGrid(false);
   list->setHorizontalHeaderLabels({"Use", "Point", "Northing", "Easting", "Elevation", "Description"});
   list->verticalHeader()->setVisible(false);
+  list->verticalHeader()->setDefaultSectionSize(26);
   list->setSelectionMode(QAbstractItemView::NoSelection);
   list->setEditTriggers(QAbstractItemView::NoEditTriggers);
   list->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);

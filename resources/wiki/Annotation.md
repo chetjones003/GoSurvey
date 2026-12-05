@@ -247,9 +247,9 @@ every annotation scale, and undo restores any override change. See [[Properties]
 Directional arrowheads keep their resolved size. On short spans, they move outside the extension
 lines if they cannot fit inside.
 
-> **DXF note** — aligned dimensions are written to DXF as **exploded lines plus text**, not as
-> associative `DIMENSION` entities. They will look right in another CAD program but will not be
-> live dimensions there. See [[Import and Export]].
+> **DXF note** — standard DXF exports show dimensions as **lines plus text** in other CAD
+> applications. GoSurvey restores editable dimensions when the file still contains its
+> dimension definitions. See [[Import and Export]].
 
 ---
 
@@ -264,6 +264,10 @@ inch**. Changing it:
 Existing text is not resized. See [[Plotting]].
 
 ### Annotation scale in model space
+
+When you zoom far out, model-space text keeps a small on-screen minimum so it remains visible.
+The minimum applies to the viewport display. Text geometry and plotted sizes use the drawing's
+annotation settings.
 
 The **annotation scale** list on the status bar sizes annotative objects in model space, as in AutoCAD.
 Choosing a scale resizes them and never moves the view. Annotative objects are:

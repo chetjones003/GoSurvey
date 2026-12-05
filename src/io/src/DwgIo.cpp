@@ -1,5 +1,6 @@
 #include "DwgIo.hpp"
 #include "DxfIo.hpp"
+#include "FileLockInfo.hpp"
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include "CadCommands.hpp"
@@ -123,6 +124,10 @@ bool CopyDwgWithGoSurveyPayload(const char* srcUtf8, const char* dstUtf8, const 
 
   // Stage beside the target and rename, so a failed write never leaves half a drawing in the project.
   const std::filesystem::path dst = std::filesystem::u8path(dstUtf8);
+  if (const std::string lockError = gosurvey::io::CheckFileWritableForSave(dst); !lockError.empty()) {
+    log.push_back("Copy drawing — " + lockError);
+    return false;
+  }
   const std::filesystem::path staged = std::filesystem::path(dst.u8string() + ".gosurvey-copy.tmp");
   std::error_code ec;
   std::filesystem::create_directories(dst.parent_path(), ec);
@@ -137,8 +142,10 @@ bool CopyDwgWithGoSurveyPayload(const char* srcUtf8, const char* dstUtf8, const 
   }
   std::filesystem::rename(staged, dst, ec);
   if (ec) {
-    std::filesystem::remove(staged, ec);
-    log.push_back(std::string("Copy drawing - could not create ") + dstUtf8);
+    const unsigned long osErr = static_cast<unsigned long>(ec.value());
+    std::error_code rmEc;
+    std::filesystem::remove(staged, rmEc);
+    log.push_back("Copy drawing — " + gosurvey::io::FormatFileWriteFailureMessage(dst, osErr));
     return false;
   }
   return true;
@@ -191,6 +198,10 @@ bool ExportDwgFile(const AppCommandState& st, const char* pathUtf8, std::vector<
   // write (issue #167); staging avoids an export-then-reopen race on it.
   std::error_code ec;
   const std::filesystem::path dst = std::filesystem::u8path(pathUtf8);
+  if (const std::string lockError = gosurvey::io::CheckFileWritableForSave(dst); !lockError.empty()) {
+    log.push_back("DWG save — " + lockError);
+    return false;
+  }
   const std::filesystem::path staged = std::filesystem::path(dst.u8string() + ".gosurvey-save.tmp");
   std::filesystem::remove(staged, ec);
   const std::string stagedUtf8 = staged.u8string();
@@ -213,8 +224,10 @@ bool ExportDwgFile(const AppCommandState& st, const char* pathUtf8, std::vector<
     std::filesystem::remove(staged, rmEc);
   }
   if (ec) {
-    std::filesystem::remove(staged, ec);
-    log.push_back(std::string("DWG save — could not replace ") + pathUtf8 + " with the new drawing.");
+    const unsigned long osErr = static_cast<unsigned long>(ec.value());
+    std::error_code rmEc;
+    std::filesystem::remove(staged, rmEc);
+    log.push_back("DWG save — " + gosurvey::io::FormatFileWriteFailureMessage(dst, osErr));
     return false;
   }
   return true;
@@ -253,6 +266,10 @@ bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::v
   }
   const auto dst = std::filesystem::u8path(pathUtf8);
   if (StringUtil::toLowerAsciiCopy(dst.extension().u8string()) == ".dxf") {
+    if (const std::string lockError = gosurvey::io::CheckFileWritableForSave(dst); !lockError.empty()) {
+      log.push_back("DXF save — " + lockError);
+      return false;
+    }
     // Write beside the destination so a failed export cannot truncate the current drawing.
     const auto staging = std::filesystem::u8path(dst.u8string() + ".gosurvey-save");
     std::error_code ec;
@@ -263,13 +280,16 @@ bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::v
     const auto stagedFile = staging / "drawing.dxf";
     bool saved = ExportDxfFile(st, stagedFile.u8string().c_str(), log);
     if (saved) {
+      unsigned long replaceErr = 0;
 #ifdef _WIN32
       saved = MoveFileExW(stagedFile.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+      if (!saved) replaceErr = GetLastError();
 #else
       std::filesystem::rename(stagedFile, dst, ec);
       saved = !ec;
+      if (!saved) replaceErr = static_cast<unsigned long>(ec.value());
 #endif
-      if (!saved) log.push_back("DXF save — could not replace the drawing destination.");
+      if (!saved) log.push_back("DXF save — " + gosurvey::io::FormatFileWriteFailureMessage(dst, replaceErr));
     }
     std::filesystem::remove(stagedFile, ec);
     std::filesystem::remove(staging, ec);

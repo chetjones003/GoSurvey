@@ -96,6 +96,7 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
   num("viewportCrosshairR",      &st.viewportCrosshairR,      0.f, 1.f);
   num("viewportCrosshairG",      &st.viewportCrosshairG,      0.f, 1.f);
   num("viewportCrosshairB",      &st.viewportCrosshairB,      0.f, 1.f);
+  b  ("viewportCrosshair3d", &st.viewportCrosshair3d);
   num("viewportCrosshairHairPx", &st.viewportCrosshairHairPx, 0.75f, 4.f);
   // REQ-450: the pickbox half-size is one setting; X and Y are kept equal.
   num("viewportCrosshairPickHalfPxX", &st.viewportCrosshairPickHalfPxX, 2.f, 20.f);
@@ -106,26 +107,27 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
   num("viewportBgG", &st.viewportBgG, 0.f, 1.f);
   num("viewportBgB", &st.viewportBgB, 0.f, 1.f);
 
-  // --- Survey point settings (User Preferences tab) ---
-  num("surveyPointCrossSpanPlottedInches",    &st.surveyPointCrossSpanPlottedInches,    0.02f, 2.f);
-  b  ("surveyPointShowIdInViewport",          &st.surveyPointShowIdInViewport);
+  // --- Survey display defaults for new blank drawings ---
+  auto& defaults = st.defaultDrawingDisplay;
+  num("surveyPointCrossSpanPlottedInches",    &defaults.surveyPointCrossSpanPlottedInches,    0.02f, 2.f);
+  b  ("surveyPointShowIdInViewport",          &defaults.surveyPointShowIdInViewport);
   if (s.contains("surveyPointDisplayPrecision") && s["surveyPointDisplayPrecision"].is_number_integer())
     st.surveyPointDisplayPrecision = std::clamp(s["surveyPointDisplayPrecision"].get<int>(), 0, 12);
-  num("surveyPointLabelPlottedHeightInches",  &st.surveyPointLabelPlottedHeightInches,  0.04f, 0.5f);
-  num("surveyLabelOffsetEastPlottedIn",       &st.surveyLabelOffsetEastPlottedIn,       -2.f, 4.f);
-  num("surveyLabelOffsetNorthPlottedIn",      &st.surveyLabelOffsetNorthPlottedIn,      -2.f, 4.f);
+  num("surveyPointLabelPlottedHeightInches",  &defaults.surveyPointLabelPlottedHeightInches,  0.04f, 0.5f);
+  num("surveyLabelOffsetEastPlottedIn",       &defaults.surveyLabelOffsetEastPlottedIn,       -2.f, 4.f);
+  num("surveyLabelOffsetNorthPlottedIn",      &defaults.surveyLabelOffsetNorthPlottedIn,      -2.f, 4.f);
   if (s.contains("surveyLabelTemplates") && s["surveyLabelTemplates"].is_object()) {
     const auto& t = s["surveyLabelTemplates"];
-    str(t, "numberDesc",    &st.surveyLabelTemplates.numberDesc);
-    str(t, "numberOnly",    &st.surveyLabelTemplates.numberOnly);
-    str(t, "descOnly",      &st.surveyLabelTemplates.descOnly);
-    str(t, "numberElev",    &st.surveyLabelTemplates.numberElev);
-    str(t, "numberElevDesc",     &st.surveyLabelTemplates.numberElevDesc);
-    str(t, "numberNorthEast",   &st.surveyLabelTemplates.numberNorthEast);
-    str(t, "northEast",         &st.surveyLabelTemplates.northEast);
-    str(t, "numberNorthEastElev", &st.surveyLabelTemplates.numberNorthEastElev);
+    str(t, "numberDesc",    &defaults.surveyLabelTemplates.numberDesc);
+    str(t, "numberOnly",    &defaults.surveyLabelTemplates.numberOnly);
+    str(t, "descOnly",      &defaults.surveyLabelTemplates.descOnly);
+    str(t, "numberElev",    &defaults.surveyLabelTemplates.numberElev);
+    str(t, "numberElevDesc",     &defaults.surveyLabelTemplates.numberElevDesc);
+    str(t, "numberNorthEast",   &defaults.surveyLabelTemplates.numberNorthEast);
+    str(t, "northEast",         &defaults.surveyLabelTemplates.northEast);
+    str(t, "numberNorthEastElev", &defaults.surveyLabelTemplates.numberNorthEastElev);
   }
-  num("surveyLabelLeaderArrowPx", &st.surveyLabelLeaderArrowPx, 2.f, 30.f);
+  num("surveyLabelLeaderArrowPx", &defaults.surveyLabelLeaderArrowPx, 2.f, 30.f);
 
   // --- Text / MTEXT screen sizes (User Preferences tab) ---
   num("viewportTextMinPx",  &st.viewportTextMinPx,  4.f,  48.f);
@@ -250,7 +252,7 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
   // --- Visual style (REQ-064) --- range-checked, so a bad value falls back to the default style.
   if (s.contains("viewportVisualStyle") && s["viewportVisualStyle"].is_number_integer()) {
     const int vsRaw = s["viewportVisualStyle"].get<int>();
-    st.viewportVisualStyle = (vsRaw >= 0 && vsRaw <= static_cast<int>(VisualStyle::Shaded))
+    defaults.viewportVisualStyle = (vsRaw >= 0 && vsRaw <= static_cast<int>(VisualStyle::Shaded))
                                  ? static_cast<VisualStyle>(vsRaw)
                                  : VisualStyle::Wireframe2D;
   }
@@ -281,7 +283,7 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
   // ISOLINES (REQ-313 as amended). Range-checked on read for the same reason the visual style below
   // is: a bad value should fall back to the default, not strip every curved solid to its edges.
   if (s.contains("viewportSolidIsolines") && s["viewportSolidIsolines"].is_number_integer())
-    st.viewportSolidIsolines = std::clamp(s["viewportSolidIsolines"].get<int>(), 0, kSolidMaxIsolines);
+    defaults.viewportSolidIsolines = std::clamp(s["viewportSolidIsolines"].get<int>(), 0, kSolidMaxIsolines);
   num("objectSnapAperturePx",      &st.objectSnapAperturePx,  4.f, 64.f);
   num("objectSnapGlyphHalfPx",     &st.objectSnapGlyphHalfPx, 3.f, 48.f);
   num("gripSizePx",                &st.gripSizePx,            2.f, 20.f);
@@ -330,26 +332,10 @@ void LoadUserStartupPrefs(AppCommandState& st) {
     }
     if (j.contains("settings") && j["settings"].is_object())
       ApplyUserPrefsSettings(st, j["settings"]);
+    st.drawing.display = st.defaultDrawingDisplay;
   } catch (...) {  // NOLINT(bugprone-empty-catch): a corrupt/unreadable prefs file falls back to
                    // defaults; st was only ever partially written above, and every field already
                    // has a sane default.
-  }
-}
-
-void LoadUserStartupPrefSettings(AppCommandState& st) {
-  const auto path = UserPrefsJsonPath();
-  std::ifstream f(path, std::ios::binary);
-  if (!f)
-    return;
-  try {
-    nlohmann::json j;
-    f >> j;
-    if (!j.is_object())
-      return;
-    if (j.contains("settings") && j["settings"].is_object())
-      ApplyUserPrefsSettings(st, j["settings"]);
-  } catch (...) {  // NOLINT(bugprone-empty-catch): same fallback-to-defaults reasoning as
-                   // LoadUserStartupPrefs above.
   }
 }
 
@@ -395,6 +381,7 @@ bool SaveUserStartupPrefs(const AppCommandState& st) {
   s["viewportCrosshairR"]          = st.viewportCrosshairR;
   s["viewportCrosshairG"]          = st.viewportCrosshairG;
   s["viewportCrosshairB"]          = st.viewportCrosshairB;
+  s["viewportCrosshair3d"]          = st.viewportCrosshair3d;
   s["viewportCrosshairHairPx"]     = st.viewportCrosshairHairPx;
   s["viewportCrosshairPickHalfPxX"] = st.viewportCrosshairPickHalfPxX;
   s["viewportCrosshairPickHalfPxY"] = st.viewportCrosshairPickHalfPxY;
@@ -404,24 +391,25 @@ bool SaveUserStartupPrefs(const AppCommandState& st) {
   s["viewportBgG"]                 = st.viewportBgG;
   s["viewportBgB"]                 = st.viewportBgB;
 
-  // Survey point settings
-  s["surveyPointCrossSpanPlottedInches"]   = st.surveyPointCrossSpanPlottedInches;
-  s["surveyPointShowIdInViewport"]         = st.surveyPointShowIdInViewport;
+  // Survey display defaults for new blank drawings
+  const auto& defaults = st.defaultDrawingDisplay;
+  s["surveyPointCrossSpanPlottedInches"]   = defaults.surveyPointCrossSpanPlottedInches;
+  s["surveyPointShowIdInViewport"]         = defaults.surveyPointShowIdInViewport;
   s["surveyPointDisplayPrecision"]         = st.surveyPointDisplayPrecision;
-  s["surveyPointLabelPlottedHeightInches"] = st.surveyPointLabelPlottedHeightInches;
-  s["surveyLabelOffsetEastPlottedIn"]      = st.surveyLabelOffsetEastPlottedIn;
-  s["surveyLabelOffsetNorthPlottedIn"]     = st.surveyLabelOffsetNorthPlottedIn;
+  s["surveyPointLabelPlottedHeightInches"] = defaults.surveyPointLabelPlottedHeightInches;
+  s["surveyLabelOffsetEastPlottedIn"]      = defaults.surveyLabelOffsetEastPlottedIn;
+  s["surveyLabelOffsetNorthPlottedIn"]     = defaults.surveyLabelOffsetNorthPlottedIn;
   nlohmann::json tpl;
-  tpl["numberDesc"]     = st.surveyLabelTemplates.numberDesc;
-  tpl["numberOnly"]     = st.surveyLabelTemplates.numberOnly;
-  tpl["descOnly"]       = st.surveyLabelTemplates.descOnly;
-  tpl["numberElev"]     = st.surveyLabelTemplates.numberElev;
-  tpl["numberElevDesc"]      = st.surveyLabelTemplates.numberElevDesc;
-  tpl["numberNorthEast"]    = st.surveyLabelTemplates.numberNorthEast;
-  tpl["northEast"]          = st.surveyLabelTemplates.northEast;
-  tpl["numberNorthEastElev"] = st.surveyLabelTemplates.numberNorthEastElev;
+  tpl["numberDesc"]     = defaults.surveyLabelTemplates.numberDesc;
+  tpl["numberOnly"]     = defaults.surveyLabelTemplates.numberOnly;
+  tpl["descOnly"]       = defaults.surveyLabelTemplates.descOnly;
+  tpl["numberElev"]     = defaults.surveyLabelTemplates.numberElev;
+  tpl["numberElevDesc"]      = defaults.surveyLabelTemplates.numberElevDesc;
+  tpl["numberNorthEast"]    = defaults.surveyLabelTemplates.numberNorthEast;
+  tpl["northEast"]          = defaults.surveyLabelTemplates.northEast;
+  tpl["numberNorthEastElev"] = defaults.surveyLabelTemplates.numberNorthEastElev;
   s["surveyLabelTemplates"] = std::move(tpl);
-  s["surveyLabelLeaderArrowPx"] = st.surveyLabelLeaderArrowPx;
+  s["surveyLabelLeaderArrowPx"] = defaults.surveyLabelLeaderArrowPx;
 
   // Text / MTEXT / Dimension sizes
   s["viewportTextMinPx"]      = st.viewportTextMinPx;
@@ -510,7 +498,7 @@ bool SaveUserStartupPrefs(const AppCommandState& st) {
   s["objectSnapPerpendicular"]    = st.objectSnapPerpendicular;
   s["objectSnapSurveyPoint"]      = st.objectSnapSurveyPoint;
   s["objectSnapGeometricCenter"]  = st.objectSnapGeometricCenter;
-  s["viewportVisualStyle"]        = static_cast<int>(st.viewportVisualStyle);
+  s["viewportVisualStyle"]        = static_cast<int>(defaults.viewportVisualStyle);
   s["objectSnapIntersection"]     = st.objectSnapIntersection;
   s["objectSnapApparentIntersection"] = st.objectSnapApparentIntersection;
   s["objectSnapSurface"]              = st.objectSnapSurface;
@@ -522,7 +510,7 @@ bool SaveUserStartupPrefs(const AppCommandState& st) {
   s["objectSnap3dCenterFace"]         = st.objectSnap3dCenterFace;
   s["objectSnap3dKnot"]               = st.objectSnap3dKnot;
   s["objectSnap3dPerpendicular"]      = st.objectSnap3dPerpendicular;
-  s["viewportSolidIsolines"]          = st.viewportSolidIsolines;
+  s["viewportSolidIsolines"]          = defaults.viewportSolidIsolines;
   s["objectSnapAperturePx"]       = st.objectSnapAperturePx;
   s["objectSnapGlyphHalfPx"]      = st.objectSnapGlyphHalfPx;
   s["gripSizePx"]                 = st.gripSizePx;

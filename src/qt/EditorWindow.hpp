@@ -13,6 +13,7 @@
 
 namespace update { struct UpdateState; }
 namespace telemetry { struct TelemetryTask; }
+namespace toolspace { struct SelectionSummary; }
 namespace autosave { struct RecoveryEntry; }
 struct EditorAutosaveState;
 
@@ -101,6 +102,7 @@ private:
   void BuildRibbon();
   void BuildRibbonPages();
   void RefreshRibbon();
+  void ApplyRibbonAppearance(bool dark);
   void RefreshToolspace();
   void RunRibbonAction(const QString& id);
   void ShowGradingTools();
@@ -220,9 +222,14 @@ private:
   void ShowViewManager();
   void ShowCreatePoints();
   void ShowPoints(bool database);
+  void EditPointLabelStyle(const QString& styleName);
+  void CopyPointLabelStyle(const QString& styleName);
+  void CreatePointLabelStyle();
+  void DeletePointLabelStyle(const QString& styleName);
   void ShowProjectPointWarning();
   void ShowPointTransfer(bool importing);
   void ShowSurveyReports();
+  void ApplySurveyReportsAppearance(bool dark);
   /// REQ-486: the Alignment Layout table, docked like Civil 3D's Panorama, showing `name` (empty: keep the current one).
   void ShowAlignmentLayout(const std::string& name);
   /// Refills the docked Alignment Layout table when the drawing changed (called from Refresh).
@@ -247,6 +254,7 @@ private:
   void AskLandXmlPointConflicts();
   void ShowToolspaceContextMenu(QTreeWidget* tree, const QPoint& position);
   QMenu* BuildToolspaceMenu(QTreeWidgetItem* item);
+  toolspace::SelectionSummary DescribeToolspaceSelection(QTreeWidget* tree, QTreeWidgetItem* item);
   void ShowPdfFile(const QString& path);
   void PreviewActiveLayout();
   void ShowActiveLayoutDetails();
@@ -261,6 +269,8 @@ private:
   void ServicePointCloudImport();
   void ShowSettings();
   void ShowSurveyPointDisplay();
+  void SyncSurveyPointDisplay();
+  bool VerifySurveyPointDisplayUndoSync(QString& error);
   void ShowDrawingContextMenu(const QPoint& globalPosition);
   void ShowRightClickCustomization();
   void ShowSelectionList();
@@ -386,3 +396,6 @@ private:
 QString QtAsset(const QString& relative);
 
 QIcon CadCommandIcon(const QString& icon);
+
+constexpr int kAdaptiveDockWidthThreshold = 1320;
+int ToolspaceTabIndex(AppCommandState::ToolspaceTab tab);

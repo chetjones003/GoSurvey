@@ -41,15 +41,16 @@ inline QString QtApplyAccent(QString qss, bool dark) {
 
 inline QString QtInputSubcontrolStyle(bool dark) {
   const QString icons = QCoreApplication::applicationDirPath() + "/resources/icons/";
-  const QString divider = dark ? "#424b51" : "#aeb4bc";
+  const QString divider = dark ? "#333d46" : "#cdd5de";
   const QString appearance = dark ? "dark" : "light";
   return QString(R"(
-    QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:18px; height:10px; border-left:1px solid %1; border-bottom:1px solid %1; background:transparent; }
-    QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:18px; height:10px; border-left:1px solid %1; background:transparent; }
+    QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:18px; height:11px; border-left:1px solid %1; border-bottom:1px solid %1; background:transparent; }
+    QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:18px; height:11px; border-left:1px solid %1; background:transparent; }
     QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { width:9px; height:9px; image:url(%2spin_up_%3.svg); }
     QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { width:9px; height:9px; image:url(%2spin_down_%3.svg); }
-    QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:18px; border-left:1px solid %1; background:transparent; }
+    QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:20px; border:0; background:transparent; }
     QComboBox::down-arrow { width:9px; height:9px; image:url(%2spin_down_%3.svg); }
+    QMenu::right-arrow { width:10px; height:10px; right:8px; image:url(%2menu_arrow_%3.svg); }
   )").arg(divider, icons, appearance);
 }
 
@@ -71,6 +72,6 @@ inline QString QtTabCloseButtonStyle(bool dark) {
 
 inline QString QtPropertiesSectionHeadingStyle(bool dark) {
   return QtApplyAccent(dark
-      ? "background:#30373c; color:#f4f7f8; border-left:3px solid @strong@; padding:1px 6px;"
-      : "background:#fbebd7; color:#30353b; border-left:3px solid @strong@; padding:1px 6px;", dark);
+      ? "background:#20262c; color:#eef3f8; font-size:11px; font-weight:600; border-left:2.5px solid @strong@; border-bottom:1px solid #2c353d; padding:5px 9px; border-top-left-radius:5px; border-top-right-radius:5px;"
+      : "background:#f4f7fa; color:#1f2831; font-size:11px; font-weight:600; border-left:2.5px solid @strong@; border-bottom:1px solid #dfe6ee; padding:5px 9px; border-top-left-radius:5px; border-top-right-radius:5px;", dark);
 }

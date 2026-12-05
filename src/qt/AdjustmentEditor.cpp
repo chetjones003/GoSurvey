@@ -17,17 +17,17 @@
 AdjustmentEditorPalette AdjustmentPalette(bool dark) {
   AdjustmentEditorPalette p;
   if (!dark) {
-    p.background = "#ffffff"; p.text = "#1e2430"; p.keyword = "#003db3"; p.option = "#7a3e9d";
-    p.number = "#0a6b57"; p.comment = "#6b766b"; p.fieldCode = "#8c470d";
-    p.gutterBackground = "#eef1f5"; p.gutterText = "#8a94a3"; p.error = "#c9302c";
-    p.planLeg = "#3c64b4"; p.planPoint = "#1e1e1e"; p.planEllipse = "#d24628";
-    p.planSide = "#8c8c91"; p.planCheck = "#3c965a";
+    p.background = "#ffffff"; p.text = "#1e2730"; p.keyword = "#0047b3"; p.option = "#8c4b07";
+    p.number = "#0a6b57"; p.comment = "#6c7a88"; p.fieldCode = "#9d5407";
+    p.gutterBackground = "#f3f6fa"; p.gutterText = "#7d8b98"; p.error = "#c9302c";
+    p.planLeg = "#2b6cb0"; p.planPoint = "#1c242c"; p.planEllipse = "#c95b1e";
+    p.planSide = "#7c8b99"; p.planCheck = "#2f855a";
   } else {
-    p.background = "#171b1e"; p.text = "#dce4ea"; p.keyword = "#65b8d4"; p.option = "#e3b04b";
-    p.number = "#7fd6a8"; p.comment = "#8d9aa5"; p.fieldCode = "#e08f62";
-    p.gutterBackground = "#202529"; p.gutterText = "#8d9aa5"; p.error = "#ff7b72";
-    p.planLeg = "#4fa3e0"; p.planPoint = "#e6eef7"; p.planEllipse = "#f28f5c";
-    p.planSide = "#8a9bb0"; p.planCheck = "#5dc48a";
+    p.background = "#14181c"; p.text = "#dfe8f0"; p.keyword = "#6cc2df"; p.option = "#e8a84e";
+    p.number = "#7fd6a8"; p.comment = "#7f8f9d"; p.fieldCode = "#e49664";
+    p.gutterBackground = "#1a2025"; p.gutterText = "#728290"; p.error = "#ff7b72";
+    p.planLeg = "#59aee8"; p.planPoint = "#e6eef7"; p.planEllipse = "#f29457";
+    p.planSide = "#8597a8"; p.planCheck = "#5dc48a";
   }
   return p;
 }
@@ -121,7 +121,11 @@ private:
 
 AdjustmentCodeEdit::AdjustmentCodeEdit(QWidget* parent) : QPlainTextEdit(parent), m_Gutter(new AdjustmentGutter(this)) {
   setLineWrapMode(QPlainTextEdit::NoWrap);
-  setFont(QFont("Consolas", 11));
+  QFont mono(QStringLiteral("Cascadia Mono"));
+  mono.setStyleHint(QFont::Monospace);
+  mono.setPointSizeF(9.5);
+  if (!mono.exactMatch()) mono.setFamily(QStringLiteral("Consolas"));
+  setFont(mono);
   m_Highlighter = new AdjustmentHighlighter(document());
   connect(this, &QPlainTextEdit::blockCountChanged, this, [this] { UpdateGutterWidth(); });
   connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect& rect, int dy) {
@@ -134,14 +138,31 @@ AdjustmentCodeEdit::AdjustmentCodeEdit(QWidget* parent) : QPlainTextEdit(parent)
 
 void AdjustmentCodeEdit::SetPalette(const AdjustmentEditorPalette& palette) {
   m_Palette = palette;
+  const bool dark = palette.background.lightness() < 128;
   // The application stylesheet paints text boxes, so the editor's own colours go through one too.
   auto mix = [](const QColor& from, const QColor& to, float amount) {
     auto blend = [amount](qreal a, qreal b) { return static_cast<float>(a + (b - a) * amount); };
     return QColor::fromRgbF(blend(from.redF(), to.redF()), blend(from.greenF(), to.greenF()), blend(from.blueF(), to.blueF()));
   };
-  setStyleSheet(QString("QPlainTextEdit { background: %1; color: %2; selection-background-color: %3; selection-color: %2; border: 1px solid %4; }")
-                    .arg(palette.background.name(), palette.text.name(), mix(palette.background, palette.keyword, 0.35f).name(),
-                         palette.gutterBackground.name()));
+  const QString border = dark ? QStringLiteral("#2b333b") : QStringLiteral("#d2dbe4");
+  const QString scrollHandle = dark ? QStringLiteral("rgba(130,148,162,85)") : QStringLiteral("rgba(100,114,128,85)");
+  const QString scrollHover = dark ? QStringLiteral("rgba(164,182,196,150)") : QStringLiteral("rgba(80,94,108,145)");
+  setStyleSheet(QString(
+      "QPlainTextEdit { background:%1; color:%2; selection-background-color:%3; selection-color:%2; "
+      "border:1px solid %4; border-radius:6px; padding:2px; }"
+      "QPlainTextEdit QScrollBar:vertical { background:transparent; width:7px; margin:4px 2px 4px 0; }"
+      "QPlainTextEdit QScrollBar::handle:vertical { background:%5; min-height:28px; border-radius:3px; }"
+      "QPlainTextEdit QScrollBar::handle:vertical:hover { background:%6; }"
+      "QPlainTextEdit QScrollBar::add-line:vertical, QPlainTextEdit QScrollBar::sub-line:vertical, "
+      "QPlainTextEdit QScrollBar::add-page:vertical, QPlainTextEdit QScrollBar::sub-page:vertical { background:transparent; height:0; }"
+      "QPlainTextEdit QScrollBar:horizontal { background:transparent; height:7px; margin:0 4px 2px 4px; }"
+      "QPlainTextEdit QScrollBar::handle:horizontal { background:%5; min-width:28px; border-radius:3px; }"
+      "QPlainTextEdit QScrollBar::handle:horizontal:hover { background:%6; }"
+      "QPlainTextEdit QScrollBar::add-line:horizontal, QPlainTextEdit QScrollBar::sub-line:horizontal, "
+      "QPlainTextEdit QScrollBar::add-page:horizontal, QPlainTextEdit QScrollBar::sub-page:horizontal { background:transparent; width:0; }")
+                    .arg(palette.background.name(), palette.text.name(),
+                         mix(palette.background, palette.keyword, 0.32f).name(),
+                         border, scrollHandle, scrollHover));
   static_cast<AdjustmentHighlighter*>(m_Highlighter)->SetColors(palette);
   m_Gutter->update();
   viewport()->update();

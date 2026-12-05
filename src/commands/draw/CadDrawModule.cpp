@@ -1247,7 +1247,7 @@ StepSubmitResult DimSession::onBlankEnter(AppCommandState& st, std::vector<std::
     return StepSubmitResult::Handled;
   }
   if (phase == DimPhase::WaitDimLinePt) {
-    float lx = 0.f, ly = 0.f;
+    double lx = 0.0, ly = 0.0;
     CadCoord::LocalFromWorld(st, static_cast<double>(st.uiCursorWorldX),
                              static_cast<double>(st.uiCursorWorldY), &lx, &ly);
     if (linear)
@@ -1260,8 +1260,8 @@ StepSubmitResult DimSession::onBlankEnter(AppCommandState& st, std::vector<std::
 
 void DimSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                 std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   switch (phase) {
   case DimPhase::WaitExt1:
     e1x = pick.localX;
@@ -1338,8 +1338,8 @@ StepSubmitResult DimAngularSession::onBlankEnter(AppCommandState&, std::vector<s
 
 void DimAngularSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                        std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   switch (phase) {
   case DimAngularPhase::WaitVertex:
     vx = pick.localX;

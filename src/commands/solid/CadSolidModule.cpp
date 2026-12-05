@@ -378,11 +378,14 @@ void RunIsolines(AppCommandState& st, const std::string& args, std::vector<std::
                     std::to_string(kSolidMaxIsolines) + " (0 draws edges only).");
       return;
     }
-    st.viewportSolidIsolines = static_cast<int>(v);
-    BumpCadGpuCache(st);
-    log.push_back("ISOLINES = " + std::to_string(st.viewportSolidIsolines) + ".");
+    if (st.drawing.display.viewportSolidIsolines != v) {
+      PushUndoSnapshot(st, "Isolines");
+      st.drawing.display.viewportSolidIsolines = static_cast<int>(v);
+      BumpCadGpuCache(st);
+    }
+    log.push_back("ISOLINES = " + std::to_string(st.drawing.display.viewportSolidIsolines) + ".");
   } else {
-    log.push_back("ISOLINES = " + std::to_string(st.viewportSolidIsolines) +
+    log.push_back("ISOLINES = " + std::to_string(st.drawing.display.viewportSolidIsolines) +
                   ". Usage: ISOLINES <0-" + std::to_string(kSolidMaxIsolines) + ">.");
   }
 }

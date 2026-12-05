@@ -299,22 +299,22 @@ inline void ResolveEntityColorForViewport(const EntityAttributes& attr, float de
 // live in CadDimGeom.hpp (header-only for issue #110 viewport tests).
 
 /// Live DIMALIGNED preview after extension points are set (\p st.dimPhase == WaitDimLinePt).
-bool CadDimAlignedBuildDraft(const AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out);
+bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 
 /// Updates \p st.dimLinearDraftVertical from cursor vs chord midpoint unless user locked with H/V.
-void CadDimLinearUpdateDraftOrientation(AppCommandState& st, float cursorWx, float cursorWy);
+void CadDimLinearUpdateDraftOrientation(AppCommandState& st, double cursorWx, double cursorWy);
 /// \p vertical true = measure |ΔY| (vertical dimension line); false = measure |ΔX| (horizontal dim line).
 /// Locks orientation until the crosshair moves enough to clear the user lock.
 void CadDimLinearApplyHVHotkey(AppCommandState& st, bool vertical, std::vector<std::string>& log);
 /// Live DIMLINEAR preview (\p st.active == DimLinear, \p st.dimPhase == WaitDimLinePt).
-bool CadDimLinearBuildDraft(AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out);
+bool CadDimLinearBuildDraft(AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 /// Format a positive angle (radians) as \c D°M'S" with decimal seconds (survey style).
 std::string CadFormatAngleDegMinSecFromRad(float angleRad);
 /// Whole-circle bearing in **degrees** clockwise from north (e.g. from \ref BearingCwNorthDegFromMathAngleRad) as
 /// \c D°M'S" with decimal seconds; normalized to \c [0,360).
 std::string CadFormatBearingCwNorthDegMinSec(float bearingDegClockwiseFromNorth);
 /// Live DIMANGULAR preview (\p st.active == DimAngular, \p dimAngularPhase == WaitArc).
-bool CadDimAngularBuildDraft(const AppCommandState& st, float cursorWx, float cursorWy, CadAnnotation* out);
+bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 /// After vertex / ray / radius edits, re-place label along the angle bisector.
 void CadDimAngularSyncTextPlacement(CadAnnotation* ann, float modelUnitsPerPlottedInch);
 /// Issue #1676: where a dimension's label is drawn in model space at the current annotation scale —
@@ -396,6 +396,7 @@ struct CadExtendedGeometryInput {
   // Feature lines (REQ-087). Same four arrays, same shape — the renderer draws both through one
   // function, so a feature line cannot render differently from a polyline by accident.
   const std::vector<double>* featureLineVerts = nullptr;
+  const std::vector<CadFeatureLineInfo>* featureLineInfo = nullptr;
   const std::vector<int>* featureLineOffsets = nullptr;
   const std::vector<uint8_t>* featureLineClosed = nullptr;
   const std::vector<EntityAttributes>* featureLineAttrs = nullptr;
@@ -1011,32 +1012,15 @@ struct AppCommandState {
   std::string dwgImportedLightListDictKey;
   /// Drawing Settings window open (REQ-357). Session-only.
   bool showDrawingSettingsWindow = false;
-  /// Survey point X marker: horizontal span on paper (inches) → world half-extent = 0.5 × span × MUP (not zoom).
-  float surveyPointCrossSpanPlottedInches = 0.14f;
-  bool surveyPointShowIdInViewport = false;
   /// Decimal places shown for survey-point coordinates (labels on the drawing
   /// and the survey points table/editor). Display only — stored values keep full
   /// precision. Configured in Settings → User Preferences → Survey points.
   int surveyPointDisplayPrecision = 4;
-  /// Plotted text height (inches) for survey point ID labels when \ref surveyPointShowIdInViewport is true.
-  float surveyPointLabelPlottedHeightInches = 0.10f;
   // Frontend-provided natural text measurement. Session-only; no UI toolkit types
   // cross into Commands. A null hook retains the legacy/headless measurement path.
   void (*measureAnnotationText)(float, const std::string&, const std::string&, float*, float*) = nullptr;
   /// MTEXT content height (pixels) for (text px, wire, font family, wrap width px); see CadMtextFitHeight.
   float (*measureMtextHeight)(float, const std::string&, const std::string&, float) = nullptr;
-  SurveyLabelStyleTemplates surveyLabelTemplates;
-  /// Label MTEXT: east offset of the label's **left edge** from the point (plotted inches × MUP →
-  /// world). The box grows east from this edge, so longer text never grows back toward the point.
-  float surveyLabelOffsetEastPlottedIn = 0.35f;
-  /// North offset of the label's **vertical centre** from the point (plotted inches × MUP). The box
-  /// is centred on this, so the label sits beside the point rather than hanging beneath it.
-  float surveyLabelOffsetNorthPlottedIn = 0.f;
-  /// Legacy fixed box (plotted inches); ignored for auto-sized survey-linked MTEXT labels.
-  float surveyLabelBoxWidthPlottedIn = 1.5f;
-  float surveyLabelBoxHeightPlottedIn = 0.75f;
-  /// Leader arrow: filled triangle base half-width (px); length = arrowPx * 2.36.
-  float surveyLabelLeaderArrowPx = 5.5f;
   /// Drawing viewport: survey index under cursor (-1 if none), for hover feedback.
   int viewportHoverSurveyPointIndex = -1;
   /// Drawing viewport: CAD entity under cursor when idle (no command active), for hover highlight feedback.
@@ -1247,8 +1231,9 @@ struct AppCommandState {
   };
   BenchRun bench;
 
-  /// Model viewport visual style (REQ-064). Default is the pre-REQ-064 renderer, exactly.
-  VisualStyle viewportVisualStyle = VisualStyle::Wireframe2D;
+
+  /// User defaults for blank drawings. Each open drawing owns its live display settings.
+  DrawingDisplaySettings defaultDrawingDisplay;
 
   bool objectSnapEnabled = true;
   bool objectSnapEndpoint = true;
@@ -1297,9 +1282,6 @@ struct AppCommandState {
   bool objectSnap3dCenterFace = false;    ///< Centroid of a face — every SurfaceKind, including Nurbs.
   bool objectSnap3dKnot = false;          ///< A NURBS (freeform) face's knot points.
   bool objectSnap3dPerpendicular = false; ///< Foot of the perpendicular from a command reference onto a planar face.
-  /// Isolines drawn around a curved solid face, per full turn (AutoCAD calls this ISOLINES).
-  /// Per drawing, persisted in `internal document payload` and in user preferences like every other display setting.
-  int viewportSolidIsolines = kSolidDefaultIsolines;
   /// Screen-space aperture (pixels) for object snap tolerance and related viewport picks.
   float objectSnapAperturePx = 14.f;
   /// Half-size in screen pixels for green object-snap glyphs (square / triangle / circle overlay).

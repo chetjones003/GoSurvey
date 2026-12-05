@@ -258,15 +258,10 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
       break;
     }
     case T::FeatureLine: {
-      if (k + 1 < st.drawing.featureLineOffsets.size()) {
-        const int v0 = st.drawing.featureLineOffsets[k];
-        const int v1 = st.drawing.featureLineOffsets[k + 1];
-        for (int vi = v0; vi < v1; ++vi) {
-          const size_t b = static_cast<size_t>(vi) * 3;
-          if (b + 2 < st.drawing.featureLineVerts.size())
-            grow(st.drawing.featureLineVerts[b], st.drawing.featureLineVerts[b + 1], st.drawing.featureLineVerts[b + 2]);
-        }
-      }
+      std::vector<ray3d::Vec3> path;
+      SampleFeatureLinePath(st.drawing, k, path);
+      for (const auto& point : path)
+        grow(point.x, point.y, point.z);
       break;
     }
     case T::Annotation:

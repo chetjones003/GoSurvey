@@ -1488,7 +1488,7 @@ VisualStyle EffectiveVisualStyle(const AppCommandState& st) {
     if (all.size() == 1)
       viewport = &all.front();  // the one ApplyVisualStyleValue sets
   }
-  return viewport ? viewport->visualStyle : st.viewportVisualStyle;
+  return viewport ? viewport->visualStyle : st.drawing.display.viewportVisualStyle;
 }
 
 // VPFREEZE / VPTHAW (REQ-046): pick entities in the current viewport; the picked layers freeze/thaw in it.

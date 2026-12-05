@@ -5,6 +5,7 @@
 // this file only supplies widgets. Create Surface and Surface Properties are modal; the Surfaces
 // manager (EditorSurfaceManager.cpp) and the Surface Style editor (EditorSurfaceStyles.cpp) follow.
 #include "EditorWindow.hpp"
+#include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
 #include "SurfaceStyle.hpp"
@@ -14,11 +15,14 @@
 
 #include <QCheckBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -32,12 +36,22 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 
 using surfaceui::Q;
 using surfaceui::S;
 
 namespace {
+bool ToolspaceItemBelongsToProject(const QTreeWidgetItem* item, std::uint32_t projectUid) {
+  if (projectUid == 0) return false;
+  for (; item; item = item->parent()) {
+    if (item->data(0, Qt::UserRole + 1).toString() == QStringLiteral("project"))
+      return item->data(0, Qt::UserRole + 4).toUInt() == projectUid;
+  }
+  return false;
+}
 
 QPushButton* PrimaryButton(const QString& text, QWidget* parent, const char* name) {
   auto* button = new QPushButton(text, parent);
@@ -581,7 +595,9 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
   const int drawingIdx = m_State.activeDrawingIdx;
   const std::uint32_t activeProject = drawingIdx > 0 && drawingIdx < static_cast<int>(m_State.drawingTabs.size())
       ? m_State.drawingTabs[static_cast<size_t>(drawingIdx)].projectUid : 0;
-  const bool activeWritable = activeProject != 0 && !ActiveDrawingReadOnly();
+  const bool drawingWritable = !ActiveDrawingReadOnly();
+  const bool activeWritable = activeProject != 0 && drawingWritable;
+  const bool owningProjectWritable = drawingWritable && ToolspaceItemBelongsToProject(item, activeProject);
   const auto unavailable = [&](const QString& text, const char* name) {
     QAction* entry = menu.addAction(text);
     entry->setObjectName(name);
@@ -664,7 +680,12 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     add("Feature Line List", "toolspaceFeatureLineList", true, [this] { Submit("FEATURELINELIST"); });
     add("Create Feature Line...", "toolspaceCreateFeatureLine", true, [this] { Submit("FEATURELINE"); });
   } else if (kind == "featureLine") {
-    add("Edit Elevations...", "toolspaceFeatureLineElevations", true, [this] { m_State.showFeatureLineElevWindow = true; Refresh(); });
+    const int index = item->data(0, Qt::UserRole + 2).toInt();
+    add("Edit Elevations...", "toolspaceFeatureLineElevations", true, [this, index] {
+      m_State.featureLineElevIndex = index;
+      m_State.showFeatureLineElevWindow = true;
+      Refresh();
+    });
     add("Feature Line List", "toolspaceFeatureLineListOne", true, [this] { Submit("FEATURELINELIST"); });
     unavailable("Zoom To", "toolspaceFeatureLineZoom");
   } else if (kind == "projectsFolder") {
@@ -682,10 +703,10 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     menu.addSeparator();
     add("Refresh Project Files", "toolspaceRefreshProject", isActive && !ActiveDrawingReadOnly(), [this] { Submit("REFRESH"); });
   } else if (kind == "projectFolder") {
-    add("Add PDF...", "toolspaceAddPdfToFolder", activeWritable, [this] { Submit("ADDPDFTOPROJECT"); });
-    add("Refresh Project Files", "toolspaceRefreshFolder", activeWritable, [this] { Submit("REFRESH"); });
+    add("Add PDF...", "toolspaceAddPdfToFolder", owningProjectWritable, [this] { Submit("ADDPDFTOPROJECT"); });
+    add("Refresh Project Files", "toolspaceRefreshFolder", owningProjectWritable, [this] { Submit("REFRESH"); });
   } else if (kind == "linkedFolder") {
-    add("Copy Links Into Project", "toolspaceCopyLinks", activeWritable, [this] { Submit("PROJECTHEALTH"); });
+    add("Copy Links Into Project", "toolspaceCopyLinks", owningProjectWritable, [this] { Submit("PROJECTHEALTH"); });
   } else if (kind == "trackedItem") {
     const QString path = item->data(0, Qt::UserRole + 5).toString();
     const bool linked = item->data(0, Qt::UserRole + 6).toBool();
@@ -696,7 +717,7 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
       add("Open", "toolspaceOpenTrackedDrawing", QFileInfo::exists(path), [this, path] { OpenDrawing(path); });
     else
       add("Open", "toolspaceOpenTrackedItem", isPdf && QFileInfo::exists(path), [this, path] { ShowPdfFile(path); });
-    if (linked) add("Copy Into Project", "toolspaceCopyLinkIntoProject", activeWritable, [this] { Submit("PROJECTHEALTH"); });
+    if (linked) add("Copy Into Project", "toolspaceCopyLinkIntoProject", owningProjectWritable, [this] { Submit("PROJECTHEALTH"); });
   } else if (kind == "drawingsFolder") {
     add("Refresh Project Files", "toolspaceRefreshDrawings", activeWritable, [this] { Submit("REFRESH"); });
   } else if (kind == "projectDrawing") {
@@ -705,7 +726,20 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     add("Drawing Settings...", "toolspaceDrawingSettingsOf", true, [this, index] {
       if (SwitchDrawing(index)) Submit("DRAWINGSETTINGS");
     });
-  } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "pointStyle" || kind == "pointLabelStyle" || kind == "tableStylesFolder" ||
+  } else if (kind == "pointLabelStylesFolder") {
+    add("New...", "toolspacePointLabelStyleNew", drawingWritable, [this] { CreatePointLabelStyle(); });
+  } else if (kind == "pointLabelStyle") {
+    const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+    add("Edit...", "toolspacePointLabelStyleEdit", !styleName.isEmpty(),
+        [this, styleName] { EditPointLabelStyle(styleName); });
+    add("Copy...", "toolspacePointLabelStyleCopy", drawingWritable && !styleName.isEmpty(),
+        [this, styleName] { CopyPointLabelStyle(styleName); });
+    add("New...", "toolspacePointLabelStyleNew", drawingWritable, [this] { CreatePointLabelStyle(); });
+    menu.addSeparator();
+    add("Delete...", "toolspacePointLabelStyleDelete",
+        drawingWritable && !styleName.isEmpty() && m_State.drawing.surveyPointLabelStyles.size() > 1,
+        [this, styleName] { DeletePointLabelStyle(styleName); });
+  } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "pointStyle" || kind == "tableStylesFolder" ||
              kind == "tableStyle") {
     // Civil-style Settings folders without their own manager yet: the drawing's settings are the one place to edit them.
     add("Drawing Settings...", "toolspaceFolderSettings", true, [this] { Submit("DRAWINGSETTINGS"); });
@@ -727,4 +761,431 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     return nullptr;
   }
   return menuPtr;
+}
+
+void EditorWindow::ShowFeatureLineElevations() {
+  if (auto* prior = findChild<QDialog*>("featureLineElevations")) {
+    delete prior;
+  }
+  auto* dialog = new QDialog(this);
+  dialog->setObjectName("featureLineElevations");
+  dialog->setWindowTitle("Feature Line Elevations");
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(18, 16, 18, 14);
+  layout->setSpacing(12);
+  auto* header = new QHBoxLayout;
+  auto* featureLabel = new QLabel("&Feature line", dialog);
+  auto* feature = new QComboBox(dialog); feature->setObjectName("featureLineElevationsFeature");
+  featureLabel->setBuddy(feature);
+  header->addWidget(featureLabel);
+  feature->setMinimumContentsLength(22);
+  feature->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  header->addWidget(feature);
+  header->addStretch();
+  auto* summary = new QLabel(dialog);
+  header->addWidget(summary);
+  layout->addLayout(header);
+  EnsureEntityIds(m_State);
+  auto refreshFeatureLines = [this, feature](std::uint64_t preferredId) {
+    EnsureEntityIds(m_State);
+    const QSignalBlocker blocker(feature);
+    feature->clear();
+    for (size_t i = 0; i + 1 < m_State.drawing.featureLineOffsets.size(); ++i) {
+      const QString label = i < m_State.drawing.featureLineInfo.size() && !m_State.drawing.featureLineInfo[i].name.empty()
+          ? QString::fromUtf8(m_State.drawing.featureLineInfo[i].name.c_str()) : QString("Feature line %1").arg(i + 1);
+      feature->addItem(label, QVariant::fromValue<qulonglong>(m_State.drawing.featureLineAttrs[i].id));
+    }
+    feature->setCurrentIndex(feature->findData(QVariant::fromValue<qulonglong>(preferredId)));
+  };
+  const std::uint64_t preferredFeatureId = m_State.featureLineElevIndex >= 0 &&
+      static_cast<size_t>(m_State.featureLineElevIndex) < m_State.drawing.featureLineAttrs.size()
+      ? m_State.drawing.featureLineAttrs[static_cast<size_t>(m_State.featureLineElevIndex)].id : 0;
+  refreshFeatureLines(preferredFeatureId);
+  if (feature->currentIndex() < 0 && feature->count() > 0) feature->setCurrentIndex(0);
+  auto* table = new QTableWidget(dialog); table->setObjectName("featureLineElevationsTable");
+  table->setColumnCount(6);
+  table->setHorizontalHeaderLabels({"Station", "Elevation", "Run ahead", "Back grade %", "Ahead grade %", "Point type"});
+  table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+  table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+  table->verticalHeader()->setDefaultSectionSize(28);
+  table->setAlternatingRowColors(true);
+  table->setShowGrid(false);
+  table->setStyleSheet(
+      "QTableWidget::item { padding: 0 10px; border-right: 1px solid palette(mid); }"
+      "QTableWidget::item:selected { background: #35566b; color: #ffffff; }");
+  const QFont fixedFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  for (int column = 0; column < 5; ++column)
+    table->horizontalHeaderItem(column)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  table->horizontalHeaderItem(2)->setToolTip("Plan distance to the next point");
+  table->setSelectionMode(QAbstractItemView::SingleSelection);
+  table->setSelectionBehavior(QAbstractItemView::SelectItems);
+  table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
+                         QAbstractItemView::AnyKeyPressed);
+  layout->addWidget(table, 1);
+  auto* actions = new QHBoxLayout;
+  auto* raise = new QPushButton("Raise / lower…", dialog); raise->setObjectName("featureLineElevRaise");
+  auto* insert = new QPushButton("Insert elevation point…", dialog); insert->setObjectName("featureLineElevInsert");
+  auto* remove = new QPushButton("Delete elevation point", dialog); remove->setObjectName("featureLineElevDelete");
+  actions->addWidget(raise);
+  actions->addWidget(insert);
+  actions->addWidget(remove);
+  actions->addStretch();
+  auto* close = new QPushButton("Close", dialog);
+  connect(close, &QPushButton::clicked, dialog, &QDialog::close);
+  actions->addWidget(close);
+  layout->addLayout(actions);
+  auto* status = new QLabel(dialog); status->setObjectName("featureLineElevStatus"); status->setWordWrap(true); layout->addWidget(status);
+  const auto updateActions = [table, raise, insert, remove] {
+    const auto* point = table->item(table->currentRow(), 5);
+    raise->setEnabled(table->rowCount() > 0);
+    insert->setEnabled(table->rowCount() > 0);
+    remove->setEnabled(point && point->data(Qt::UserRole + 1).toBool());
+  };
+  connect(table, &QTableWidget::currentCellChanged, dialog, updateActions);
+
+  auto fill = [this, feature, table, status, summary, updateActions, fixedFont]() {
+    table->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
+    table->setProperty("cadGpuRevision", m_State.cadGpuRevision);
+    const int fi = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+    const int previousRow = table->currentRow(), previousColumn = table->currentColumn();
+    const QSignalBlocker blockTable(table);
+    std::vector<FeatureLineElevRow> rows;
+    if (!BuildFeatureLineElevTable(m_State, fi, &rows)) {
+      table->setRowCount(0);
+      summary->clear();
+      status->setText(fi < 0 ? "Select a feature line." : "This feature line needs at least two points.");
+      updateActions();
+      return;
+    }
+    table->setRowCount(static_cast<int>(rows.size()));
+    for (size_t r = 0; r < rows.size(); ++r) {
+      const auto& row = rows[r];
+      const QStringList values{QString::number(row.station, 'f', 3), QString::number(row.elevation, 'f', 3),
+          QString::number(row.lengthAhead, 'f', 3), std::isnan(row.gradeBackPct) ? QString("—") : QString::number(row.gradeBackPct, 'f', 3),
+          std::isnan(row.gradeAheadPct) ? QString("—") : QString::number(row.gradeAheadPct, 'f', 3),
+          row.isElevationPoint ? QString("Elevation point") : QString("PI")};
+      for (int c = 0; c < table->columnCount(); ++c) {
+        auto* item = new QTableWidgetItem(values[c]);
+        item->setData(Qt::UserRole, row.vertexIndex + 1);
+        item->setData(Qt::UserRole + 1, row.isElevationPoint);
+        item->setTextAlignment((c == 5 ? Qt::AlignHCenter : Qt::AlignRight) | Qt::AlignVCenter);
+        if (c != 5) {
+          QFont numberFont = fixedFont;
+          numberFont.setPointSizeF(table->font().pointSizeF());
+          item->setFont(numberFont);
+        }
+        if (c == 0 || c == 2 || c == 5 || (c == 3 && std::isnan(row.gradeBackPct)) ||
+            (c == 4 && std::isnan(row.gradeAheadPct))) {
+          item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+        } else {
+          QFont editable = item->font();
+          editable.setBold(true);
+          item->setFont(editable);
+        }
+        table->setItem(static_cast<int>(r), c, item);
+      }
+    }
+    table->setCurrentCell(std::clamp(previousRow, 0, table->rowCount() - 1),
+                          previousColumn < 0 ? 1 : previousColumn);
+    summary->setText(QString("%1 points  ·  Plan length %2").arg(rows.size()).arg(
+        rows.back().station + rows.back().lengthAhead, 0, 'f', 3));
+    status->setText("Double-click a bold value or press F2 to edit.");
+    updateActions();
+  };
+  auto ensureCurrent = [this, dialog, feature, table, status, fill, refreshFeatureLines]() {
+    const bool sameDocument = dialog->property("documentGeneration").toULongLong() == m_DocumentGeneration;
+    if (sameDocument && table->property("cadGpuRevision").toUInt() == m_State.cadGpuRevision) return true;
+    const std::uint64_t preferredId = sameDocument ? feature->currentData().toULongLong() : 0;
+    refreshFeatureLines(preferredId);
+    dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
+    fill();
+    status->setText("Drawing changed. Elevation rows were refreshed; review the selected line before editing.");
+    return false;
+  };
+  QObject::connect(feature, qOverload<int>(&QComboBox::currentIndexChanged), dialog, [this, feature, fill](int i) {
+    if (i >= 0) {
+      m_State.featureLineElevIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+      fill();
+    }
+  });
+  QObject::connect(table, &QTableWidget::itemChanged, dialog, [this, feature, status, fill, ensureCurrent](QTableWidgetItem* item) {
+    if (!item || !(item->flags() & Qt::ItemIsEditable)) return;
+    if (!ensureCurrent()) return;
+    bool ok = false; const double value = item->text().toDouble(&ok);
+    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs,
+        feature->currentData().toULongLong());
+    if (featureIndex < 0) { status->setText("Select a feature line before editing."); return; }
+    const int fl = featureIndex + 1;
+    const int point = item->data(Qt::UserRole).toInt();
+    bool applied = false;
+    if (ok && std::isfinite(value) && value >= std::numeric_limits<float>::lowest() &&
+        value <= std::numeric_limits<float>::max()) {
+      if (item->column() == 1) applied = SetFeatureLinePointElevation(m_State, fl, point, static_cast<float>(value), m_Log);
+      else if (item->column() == 3) applied = SetFeatureLineGradeBack(m_State, fl, point, value, m_Log);
+      else if (item->column() == 4) applied = SetFeatureLineGradeAhead(m_State, fl, point, value, m_Log);
+    }
+    const bool parsed = ok && std::isfinite(value);
+    const bool inRange = parsed && value >= std::numeric_limits<float>::lowest() &&
+                         value <= std::numeric_limits<float>::max();
+    const QString message = applied ? "Elevation edit applied." :
+        !parsed ? "Enter a finite number." :
+        !inRange ? "Elevation is outside the supported range." :
+        (m_Log.empty() ? "Invalid elevation or grade." : QString::fromUtf8(m_Log.back().c_str()));
+    if (applied) Refresh();
+    fill();
+    status->setText(message);
+  });
+  QObject::connect(raise, &QPushButton::clicked, dialog, [this, feature, status, fill, ensureCurrent] {
+    if (!ensureCurrent()) return;
+    bool ok = false; const double delta = QInputDialog::getDouble(this, "Raise / lower elevations", "Elevation change", 0.0, -1.0e9, 1.0e9, 3, &ok);
+    if (!ok || !ensureCurrent()) return;
+    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+    const bool changed = featureIndex >= 0 && RaiseFeatureLineElevations(m_State, featureIndex + 1, static_cast<float>(delta), m_Log);
+    if (changed) Refresh();
+    fill();
+    status->setText(changed ? "Feature line elevations adjusted." : featureIndex < 0
+        ? "Select a feature line before raising or lowering elevations."
+        : (m_Log.empty() ? "No change." : QString::fromUtf8(m_Log.back().c_str())));
+  });
+  QObject::connect(insert, &QPushButton::clicked, dialog, [this, dialog, feature, table, status, fill, ensureCurrent] {
+    if (!ensureCurrent()) return;
+    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+    std::vector<FeatureLineElevRow> rows;
+    if (!BuildFeatureLineElevTable(m_State, featureIndex, &rows)) return;
+    size_t from = static_cast<size_t>(std::max(0, table->currentRow()));
+    if (from == rows.size() - 1 && rows[from].lengthAhead == 0.0) --from;
+    const auto& start = rows[from];
+    const auto& end = rows[(from + 1) % rows.size()];
+    QDialog input(dialog);
+    input.setWindowTitle("Insert Elevation Point");
+    QFormLayout form(&input);
+    QDoubleSpinBox station(&input), elevation(&input);
+    station.setDecimals(3);
+    station.setRange(0.0, rows.back().station + rows.back().lengthAhead);
+    station.setValue(start.station + start.lengthAhead * 0.5);
+    elevation.setDecimals(3);
+    elevation.setRange(-1.0e9, 1.0e9);
+    elevation.setValue((static_cast<double>(start.elevation) + end.elevation) * 0.5);
+    form.addRow("&Station", &station);
+    form.addRow("&Elevation", &elevation);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &input);
+    buttons.button(QDialogButtonBox::Ok)->setText("Insert");
+    connect(&buttons, &QDialogButtonBox::accepted, &input, &QDialog::accept);
+    connect(&buttons, &QDialogButtonBox::rejected, &input, &QDialog::reject);
+    form.addRow(&buttons);
+    if (input.exec() != QDialog::Accepted || !ensureCurrent()) return;
+    const bool changed = InsertFeatureLineElevationPoint(m_State, featureIndex + 1, station.value(),
+                                                        static_cast<float>(elevation.value()), m_Log);
+    if (changed) Refresh();
+    fill();
+    status->setText(changed ? "Elevation point inserted." :
+        (m_Log.empty() ? "Could not insert elevation point." : QString::fromUtf8(m_Log.back().c_str())));
+  });
+  QObject::connect(remove, &QPushButton::clicked, dialog, [this, feature, table, status, fill, ensureCurrent] {
+    if (!ensureCurrent()) return;
+    const int row = table->currentRow();
+    if (row < 0 || !table->item(row, 1)) { status->setText("Select an elevation point to delete."); return; }
+    const int point = table->item(row, 1)->data(Qt::UserRole).toInt();
+    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
+    const bool changed = featureIndex >= 0 && DeleteFeatureLineElevationPoint(m_State, featureIndex + 1, point, m_Log);
+    if (changed) Refresh();
+    fill();
+    status->setText(changed ? "Elevation point deleted." : featureIndex < 0
+        ? "Select a feature line before deleting an elevation point."
+        : (m_Log.empty() ? "Only elevation points can be deleted here." : QString::fromUtf8(m_Log.back().c_str())));
+  });
+  fill();
+  dialog->setMinimumSize(690, 340);
+  const int visibleRows = std::clamp(table->rowCount(), 5, 12);
+  dialog->resize(740, 142 + visibleRows * table->verticalHeader()->defaultSectionSize());
+  dialog->show();
+}
+
+toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget* tree, QTreeWidgetItem* item) {
+  toolspace::SelectionSummary out;
+  const int drawingIdx = m_State.activeDrawingIdx;
+  const std::uint32_t activeProject = drawingIdx > 0 && drawingIdx < static_cast<int>(m_State.drawingTabs.size())
+      ? m_State.drawingTabs[static_cast<size_t>(drawingIdx)].projectUid : 0;
+  const bool drawingWritable = !ActiveDrawingReadOnly();
+
+  if (!item) {
+    if (tree == m_ToolspaceProject && m_State.openProjects.empty()) {
+      out.title = "No project open";
+      out.subtitle = "Project";
+      out.actions.push_back({"Open Project…", "Open an existing GoSurvey project", true, true,
+                             [this] { Submit("OPENPROJECT"); }});
+      out.actions.push_back({"New Project…", "Create a new GoSurvey project", false, true,
+                             [this] { Submit("NEWPROJECT"); }});
+    }
+    return out;
+  }
+
+  const QString kind = item->data(0, Qt::UserRole + 1).toString();
+  if (kind.isEmpty()) {
+    if (tree == m_ToolspaceProject && m_State.openProjects.empty()) {
+      out.title = "No project open";
+      out.subtitle = "Project";
+      out.actions.push_back({"Open Project…", "Open an existing GoSurvey project", true, true,
+                             [this] { Submit("OPENPROJECT"); }});
+      out.actions.push_back({"New Project…", "Create a new GoSurvey project", false, true,
+                             [this] { Submit("NEWPROJECT"); }});
+    }
+    return out;
+  }
+
+  out.title = item->text(0);
+  const int surface = item->data(0, Qt::UserRole + 2).isValid() ? item->data(0, Qt::UserRole + 2).toInt() : -1;
+  const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+  const bool validSurface = surface >= 0 && surface < static_cast<int>(m_State.drawing.cadSurfaces.size());
+
+  if (kind == "drawingRoot") {
+    out.subtitle = "Active Drawing";
+    out.actions.push_back({"Settings", "Open Drawing Settings (DRAWINGSETTINGS)", true, true,
+                           [this] { Submit("DRAWINGSETTINGS"); }});
+    out.actions.push_back({"Units", "Configure drawing units", false, true, [this] { ShowUnits(); }});
+    out.actions.push_back({"Extents", "Zoom Extents (ZOOMEXTENTS)", false, true,
+                           [this] { Submit("ZOOMEXTENTS"); }});
+  } else if (kind == "points") {
+    out.subtitle = QString("%1 pts").arg(m_State.drawing.surveyPoints.size());
+    out.actions.push_back({"Create", "Create survey points", true, true, [this] { ShowCreatePoints(); }});
+    out.actions.push_back({"Import", "Import points from file", false, true,
+                           [this] { m_State.showImportPointsWindow = true; Refresh(); }});
+    out.actions.push_back({"Grid", "Open Survey Point Grid", false, true,
+                           [this] { m_State.showSurveyPointGridWindow = true; Refresh(); }});
+  } else if (kind == "pointGroupsFolder" || kind == "pointGroup") {
+    out.subtitle = kind == "pointGroup" ? "Point Group" : "Collection";
+    out.actions.push_back({"Manage Groups…", "Open Point Group Manager", true, true,
+                           [this] { m_State.showPointGroupManagerWindow = true; Refresh(); }});
+  } else if (kind == "surfacesFolder") {
+    out.subtitle = "Collection";
+    out.actions.push_back({"New Surface…", "Create a new surface", true, true,
+                           [this] { m_State.showCreateSurfaceWindow = true; Refresh(); }});
+    out.actions.push_back({"Manager…", "Open Surfaces Manager", false, true,
+                           [this] { m_State.showSurfaceManagerWindow = true; Refresh(); }});
+  } else if ((kind == "surface" || kind == "surfaceDefinitionNode") && validSurface) {
+    const CadSurface& s = m_State.drawing.cadSurfaces[static_cast<size_t>(surface)];
+    const std::string name = s.name;
+    out.title = QString::fromUtf8(name.c_str());
+    out.subtitle = "TIN Surface";
+    out.actions.push_back({"Properties", "Edit Surface Properties", true, true, [this, surface] {
+      m_State.surfacePropertiesIndex = surface;
+      m_State.showSurfacePropertiesWindow = true;
+      Refresh();
+    }});
+    out.actions.push_back({"Style", "Edit Surface Style", false, true, [this, surface] {
+      const CadSurface& surf = m_State.drawing.cadSurfaces[static_cast<size_t>(surface)];
+      m_State.surfaceStyleEditorFocusName = surf.styleName.empty() ? std::string(SurfaceStyles::kStandardName) : surf.styleName;
+      m_State.surfaceStyleUseSurfacesTitle = false;
+      m_State.showSurfaceStyleWindow = true;
+      Refresh();
+    }});
+    out.actions.push_back({"Rebuild", "Rebuild this surface", false, true,
+                           [this, name] { Submit(Q("SURFACEREBUILD " + name)); }});
+  } else if (kind == "blocksFolder") {
+    out.subtitle = "Collection";
+    out.actions.push_back({"Library…", "Open Block Library (BLOCKLIB)", true, true,
+                           [this] { Submit("BLOCKLIB"); }});
+    out.actions.push_back({"Insert…", "Insert a block (INSERT)", false, true, [this] { Submit("INSERT"); }});
+  } else if (kind == "block") {
+    out.subtitle = "Block";
+    out.actions.push_back({"Insert", "Insert this block", true, true,
+                           [this, styleName] { Submit(QStringLiteral("INSERT ") + styleName); }});
+    out.actions.push_back({"Edit…", "Open in Block Editor (BEDIT)", false, true,
+                           [this, styleName] { Submit(QStringLiteral("BEDIT ") + styleName); }});
+  } else if (kind == "featureLinesFolder") {
+    out.subtitle = "Collection";
+    out.actions.push_back({"Create…", "Create a feature line", true, true, [this] { Submit("FEATURELINE"); }});
+    out.actions.push_back({"List", "Open Feature Line List", false, true,
+                           [this] { Submit("FEATURELINELIST"); }});
+  } else if (kind == "featureLine") {
+    out.subtitle = "Feature Line";
+    const int index = item->data(0, Qt::UserRole + 2).toInt();
+    out.actions.push_back({"Elevations…", "Open Elevation Editor", true, true,
+                           [this, index] {
+      m_State.featureLineElevIndex = index;
+      m_State.showFeatureLineElevWindow = true;
+      Refresh();
+    }});
+    out.actions.push_back({"List", "Open Feature Line List", false, true,
+                           [this] { Submit("FEATURELINELIST"); }});
+  } else if (kind == "project") {
+    const bool isActive = item->data(0, Qt::UserRole + 4).toUInt() == activeProject && activeProject != 0;
+    out.subtitle = "Project";
+    out.actions.push_back({"Settings", "Open Project Settings", true, isActive,
+                           [this] { Submit("PROJECTSETTINGS"); }});
+    out.actions.push_back({"Pack", "Pack Project archive", false, isActive,
+                           [this] { Submit("PACKPROJECT"); }});
+    out.actions.push_back({"Turnover", "Create Turnover package", false, isActive,
+                           [this] { Submit("TURNOVER"); }});
+  } else if (kind == "projectDrawing") {
+    const int index = item->data(0, Qt::UserRole).toInt();
+    out.subtitle = index == drawingIdx ? "Active Tab" : "Project Drawing";
+    out.actions.push_back({"Switch", "Switch to this drawing tab", true, index != drawingIdx,
+                           [this, index] { SwitchDrawing(index); }});
+    out.actions.push_back({"Settings…", "Open Drawing Settings", false, true, [this, index] {
+      if (SwitchDrawing(index)) Submit("DRAWINGSETTINGS");
+    }});
+  } else if (kind == "trackedItem") {
+    const QString path = item->data(0, Qt::UserRole + 5).toString();
+    const bool linked = item->data(0, Qt::UserRole + 6).toBool();
+    const QString suffix = QFileInfo(path).suffix();
+    const bool isPdf = suffix.compare(QStringLiteral("pdf"), Qt::CaseInsensitive) == 0;
+    const bool isDwg = suffix.compare(QStringLiteral("dwg"), Qt::CaseInsensitive) == 0;
+    out.subtitle = isDwg ? "Drawing" : (isPdf ? "PDF Document" : "Tracked File");
+    if (isDwg) {
+      out.actions.push_back({"Open Drawing", "Open this project drawing", true, QFileInfo::exists(path),
+                             [this, path] { OpenDrawing(path); }});
+    } else if (isPdf) {
+      out.actions.push_back({"Open PDF", "Open in GoSurvey PDF Viewer", true, QFileInfo::exists(path),
+                             [this, path] { ShowPdfFile(path); }});
+    }
+    if (linked) {
+      const bool owningProjectWritable = drawingWritable && ToolspaceItemBelongsToProject(item, activeProject);
+      out.actions.push_back({"Copy In…", "Copy linked file into project", false, owningProjectWritable,
+                             [this] { Submit("PROJECTHEALTH"); }});
+    }
+  } else if (kind == "textStylesFolder" || kind == "textStyle") {
+    out.subtitle = kind == "textStyle" ? "Text Style" : "Style Table";
+    out.actions.push_back({"Text Styles…", "Open Text Style Manager", true, true,
+                           [this] { m_State.showTextStyleManagerWindow = true; Refresh(); }});
+  } else if (kind == "layersFolder" || kind == "layer") {
+    out.subtitle = kind == "layer" ? "Layer" : "Style Table";
+    out.actions.push_back({"Layer Manager…", "Open Layer Properties Manager", true, true,
+                           [this] { m_State.showLayerManagerWindow = true; Refresh(); }});
+  } else if (kind == "dimensionFolder" || kind == "dimensionStyle") {
+    out.subtitle = kind == "dimensionStyle" ? "Dimension Style" : "Style Table";
+    out.actions.push_back({"Edit Dimension Styles…", "Open Dimension Style Manager (DIMSTY)", true, true,
+                           [this] { Submit("DIMSTY"); }});
+  } else if (kind == "multileaderStylesFolder" || kind == "multileaderStyle") {
+    out.subtitle = kind == "multileaderStyle" ? "Multileader Style" : "Style Table";
+    out.actions.push_back({"Multileader Styles…", "Open Multileader Style Manager", true, true,
+                           [this] { OpenRibbonStyleManager(QStringLiteral("ribbonMleaderStyleGallery")); }});
+  } else if (kind == "pointLabelStyle") {
+    out.subtitle = "Point Label Style";
+    out.actions.push_back({"Edit…", "Open Label Style Composer", true, !styleName.isEmpty(),
+                           [this, styleName] { EditPointLabelStyle(styleName); }});
+    out.actions.push_back({"Copy…", "Duplicate this label style", false, drawingWritable && !styleName.isEmpty(),
+                           [this, styleName] { CopyPointLabelStyle(styleName); }});
+  } else if (kind == "pointLabelStylesFolder") {
+    out.subtitle = "Style Table";
+    out.actions.push_back({"New Label Style…", "Create a new point label style", true, drawingWritable,
+                           [this] { CreatePointLabelStyle(); }});
+  } else if (kind == "stylesFolder" || kind == "style" || kind == "surfaceSettingsFolder") {
+    out.subtitle = kind == "style" ? "Surface Style" : "Style Table";
+    out.actions.push_back({"Surface Styles…", "Open Surface Style Editor", true, true, [this, kind, styleName] {
+      if (kind == "style" && !styleName.isEmpty()) {
+        m_State.surfaceStyleEditorFocusName = S(styleName);
+        m_State.surfaceStyleUseSurfacesTitle = false;
+      }
+      m_State.showSurfaceStyleWindow = true;
+      Refresh();
+    }});
+  } else {
+    out.subtitle = "Settings";
+    out.actions.push_back({"Drawing Settings…", "Open Drawing Settings (DRAWINGSETTINGS)", true, true,
+                           [this] { Submit("DRAWINGSETTINGS"); }});
+  }
+  return out;
 }

@@ -1,8 +1,9 @@
 #pragma once
 
-#include <cctype>
 #include <array>
+#include <cctype>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -18,9 +19,11 @@ enum class SurveyPointLabelStyle : uint8_t {
   NumberNorthEast,
   NorthEast,
   NumberNorthEastElev,
+  ElevOnly,
+  ElevDesc,
 };
 
-/// Placeholders: {id} {desc} {elev} {north} {east} — use a real newline in the string for line breaks.
+/// Placeholders: {id} {desc} {rawdesc} {elev} {north} {east} — use a real newline in the string for line breaks.
 struct SurveyLabelStyleTemplates {
   std::string numberDesc = "{id}\n{desc}";
   std::string numberOnly = "{id}";
@@ -30,6 +33,8 @@ struct SurveyLabelStyleTemplates {
   std::string numberNorthEast = "{id}\nN={north}\nE={east}";
   std::string northEast = "N={north}\nE={east}";
   std::string numberNorthEastElev = "{id}\nN={north}\nE={east}\nZ={elev}";
+  std::string elevOnly = "{elev}";
+  std::string elevDesc = "{elev}\n{desc}";
 };
 
 /// Drawing-owned survey-point style data carried by GoSurvey's DWG payload. Civil 3D point style
@@ -89,18 +94,51 @@ inline const SurveyPointStyleDefinition* FindSurveyPointStyle(
   return nullptr;
 }
 
+/// One text component inside a named SurveyPointLabelStyleDefinition (Civil 3D Label Style Composer).
+struct SurveyPointLabelComponent {
+  std::string name = "Point Text";
+  bool visible = true;
+  std::string anchorComponent = "<Feature>";
+  std::string anchorPoint = "Middle Right";
+  std::string contents = "<[Full Description(CP)]>";
+  float textHeightPlottedInches = 0.10f;
+  double rotationDeg = 0.0;
+  std::string attachment = "Middle Left";
+  double xOffsetInches = 0.0;
+  double yOffsetInches = 0.0;
+  std::string color = "ByBlock";
+  bool borderVisible = false;
+  bool backgroundMask = false;
+  double borderGapInches = 0.025;
+};
+
 /// Named point-label style data. The format selector on each point remains for legacy compatibility;
-/// these templates and text properties travel with the drawing style record.
+/// these templates, components, and text properties travel with the drawing style record.
 struct SurveyPointLabelStyleDefinition {
   std::string name = "Standard";
+  std::string description;
+  std::string createdBy;
+  std::string lastModifiedBy;
   SurveyLabelStyleTemplates templates;
   std::string fontFamily;
   float textHeightPlottedInches = 0.10f;
   std::string color = "ByLayer";
+  std::string layer;
+  std::string orientationReference = "Object";
+  bool planReadable = true;
   bool visible = true;
   /// Civil's original component expressions, retained independently of the legacy format selector.
   /// Numeric property identifiers and formatting modifiers are drawing data, not display names.
   std::vector<std::string> civilTextContents;
+  /// Editable layout components authored in Label Style Composer. When non-empty, these take
+  /// precedence over raw civilTextContents when formatting labels.
+  std::vector<SurveyPointLabelComponent> components;
+  /// Dragged state leader & component settings.
+  bool leaderVisible = true;
+  float leaderArrowSizeInches = 0.10f;
+  std::string leaderColor = "ByBlock";
+  float draggedTextHeightInches = 0.10f;
+  bool draggedBorderVisible = false;
 };
 
 inline std::vector<SurveyPointStyleDefinition> DefaultSurveyPointStyles() {
@@ -139,6 +177,7 @@ struct SurveyPoint {
 
 inline bool SurveyPointMarkerVisible(const SurveyPoint& point,
                                      const std::vector<SurveyPointStyleDefinition>& styles) {
+  if (point.styleName == "<none>") return false;
   const auto* style = FindSurveyPointStyle(styles, point.styleName);
   return style == nullptr || style->markerVisible;
 }
@@ -151,9 +190,91 @@ inline bool SurveyPointLabelVisible(const SurveyPoint& point,
 
 inline bool SurveyPointNamedLabelVisible(const SurveyPoint& point,
                                         const std::vector<SurveyPointLabelStyleDefinition>& styles) {
+  if (point.labelStyleName == "<none>") return false;
   for (const auto& style : styles)
     if (style.name == point.labelStyleName) return style.visible;
   return true;
+}
+
+/// Maps Civil 3D label-style component expressions (numeric property IDs or readable names) to
+/// the closest GoSurvey SurveyPointLabelStyle.
+inline SurveyPointLabelStyle SurveyPointLabelStyleFromCivilContents(
+    const std::vector<std::string>& civilTextContents) {
+  bool hasNum = false, hasElev = false, hasDesc = false, hasNorth = false, hasEast = false;
+  for (const std::string& content : civilTextContents) {
+    if (content.find("16797697") != std::string::npos || content.find("Point Number") != std::string::npos ||
+        content.find("{id}") != std::string::npos)
+      hasNum = true;
+    if (content.find("33574914") != std::string::npos || content.find("Point Elevation") != std::string::npos ||
+        content.find("{elev}") != std::string::npos)
+      hasElev = true;
+    if (content.find("67129348") != std::string::npos || content.find("67129347") != std::string::npos ||
+        content.find("Full Description") != std::string::npos || content.find("Raw Description") != std::string::npos ||
+        content.find("{desc}") != std::string::npos || content.find("{rawdesc}") != std::string::npos)
+      hasDesc = true;
+    if (content.find("33574917") != std::string::npos || content.find("Northing") != std::string::npos ||
+        content.find("{north}") != std::string::npos)
+      hasNorth = true;
+    if (content.find("33574918") != std::string::npos || content.find("Easting") != std::string::npos ||
+        content.find("{east}") != std::string::npos)
+      hasEast = true;
+  }
+  const bool hasNE = hasNorth || hasEast;
+  if (hasNE && hasNum && hasElev) return SurveyPointLabelStyle::NumberNorthEastElev;
+  if (hasNE && hasNum) return SurveyPointLabelStyle::NumberNorthEast;
+  if (hasNE) return SurveyPointLabelStyle::NorthEast;
+  if (hasNum && hasElev && hasDesc) return SurveyPointLabelStyle::NumberElevDesc;
+  if (hasNum && hasElev) return SurveyPointLabelStyle::NumberElev;
+  if (hasNum && hasDesc) return SurveyPointLabelStyle::NumberDesc;
+  if (hasElev && hasDesc) return SurveyPointLabelStyle::ElevDesc;
+  if (hasNum) return SurveyPointLabelStyle::NumberOnly;
+  if (hasDesc) return SurveyPointLabelStyle::DescOnly;
+  if (hasElev) return SurveyPointLabelStyle::ElevOnly;
+  return SurveyPointLabelStyle::NumberElevDesc;
+}
+
+/// Resolves the effective SurveyPointLabelStyle for a point given its marker and label styles.
+inline SurveyPointLabelStyle ResolveSurveyPointLabelStyle(
+    const SurveyPoint& point, const std::vector<SurveyPointStyleDefinition>& markerStyles,
+    const std::vector<SurveyPointLabelStyleDefinition>& labelStyles) {
+  if (point.labelStyleName.empty() || point.labelStyleName == "<none>" ||
+      !SurveyPointLabelVisible(point, markerStyles) || !SurveyPointNamedLabelVisible(point, labelStyles))
+    return SurveyPointLabelStyle::None;
+  for (const auto& style : labelStyles) {
+    if (style.name != point.labelStyleName) continue;
+    if (!style.components.empty()) {
+      std::vector<std::string> visibleContents;
+      for (const auto& comp : style.components) {
+        if (comp.visible && comp.contents == "{pointLabel}") return point.labelStyle;
+        if (comp.visible && !comp.contents.empty()) visibleContents.push_back(comp.contents);
+      }
+      if (visibleContents.empty()) return SurveyPointLabelStyle::None;
+      return SurveyPointLabelStyleFromCivilContents(visibleContents);
+    }
+    if (!style.civilTextContents.empty())
+      return SurveyPointLabelStyleFromCivilContents(style.civilTextContents);
+  }
+  std::string lower;
+  lower.reserve(point.labelStyleName.size());
+  for (char ch : point.labelStyleName)
+    lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+  const bool hasNum = lower.find("point") != std::string::npos || lower.find("num") != std::string::npos ||
+                      lower.find('#') != std::string::npos;
+  const bool hasElev = lower.find("elev") != std::string::npos;
+  const bool hasDesc = lower.find("desc") != std::string::npos;
+  const bool hasNE = lower.find("north") != std::string::npos || lower.find("east") != std::string::npos ||
+                     lower.find("coord") != std::string::npos;
+  if (hasNE && hasNum && hasElev) return SurveyPointLabelStyle::NumberNorthEastElev;
+  if (hasNE && hasNum) return SurveyPointLabelStyle::NumberNorthEast;
+  if (hasNE) return SurveyPointLabelStyle::NorthEast;
+  if (hasNum && hasElev && hasDesc) return SurveyPointLabelStyle::NumberElevDesc;
+  if (hasNum && hasElev) return SurveyPointLabelStyle::NumberElev;
+  if (hasNum && hasDesc) return SurveyPointLabelStyle::NumberDesc;
+  if (hasElev && hasDesc) return SurveyPointLabelStyle::ElevDesc;
+  if (hasDesc && !hasNum && !hasElev) return SurveyPointLabelStyle::DescOnly;
+  if (hasNum && !hasDesc && !hasElev) return SurveyPointLabelStyle::NumberOnly;
+  if (hasElev && !hasNum && !hasDesc) return SurveyPointLabelStyle::ElevOnly;
+  return SurveyPointLabelStyle::NumberElevDesc;
 }
 enum class SurveyDuplicatePolicy { Notify, Renumber, Merge, Overwrite };
 
@@ -172,7 +293,12 @@ struct CreatePointsOptions {
 
 /// Half of horizontal span of the X in world units from paper span (inches) and plot scale (MUP).
 
+// Measure at a stable cap height and convert the result to paper or model units.
+inline constexpr float kSurveyLabelLayoutCapPixels = 100.f;
+
 float SurveyPointCrossHalfWorldFromPaper(float crossSpanPlottedInches, float modelUnitsPerPlottedInch);
+double SurveyPointMarkerHalfWorld(const SurveyPointStyleDefinition* style, float defaultSpanPlottedInches,
+                                  float modelUnitsPerPlottedInch, float orthoHalfHeight);
 
 /// Camera right/up as world-space unit vectors, used to build screen-facing markers (REQ-058).
 ///
@@ -201,3 +327,67 @@ void AppendAllSurveyPointMarkers(float crossHalfWorld, const std::vector<SurveyP
 [[nodiscard]] std::string FormatSurveyPointLabelPlain(const SurveyPoint& p, SurveyPointLabelStyle style,
                                                       const SurveyLabelStyleTemplates& templates, int precision,
                                                       double worldOriginX = 0.0, double worldOriginY = 0.0);
+
+/// Translates Civil 3D numeric property/modifier IDs in a label expression into human-readable
+/// Civil 3D expression syntax (e.g. "<[67129348(2449)]>" -> "<[Full Description(CP)]>").
+[[nodiscard]] std::string HumanizeCivilLabelExpression(const std::string& raw);
+
+/// Returns editable layout components for a label style: its explicit components when present, or
+/// materialized components derived from civilTextContents / style name.
+[[nodiscard]] std::vector<SurveyPointLabelComponent> MaterializeSurveyPointLabelComponents(
+    const SurveyPointLabelStyleDefinition& style);
+
+struct SurveyPointLabelFormat {
+  double metersPerDrawingUnit = 0.0;
+  const SurveyLabelStyleTemplates* legacyTemplates = nullptr;
+  double orientationDegrees = 0.0;
+};
+
+/// Evaluates one Civil 3D / GoSurvey label expression against a survey point.
+[[nodiscard]] std::string FormatSurveyPointLabelExpression(const SurveyPoint& p, const std::string& expr,
+                                                           int defaultPrecision,
+                                                           double worldOriginX = 0.0,
+                                                           double worldOriginY = 0.0,
+                                                           const SurveyPointLabelFormat& format = {});
+
+/// Formats a survey point's complete label text using a named SurveyPointLabelStyleDefinition's
+/// visible components (or civilTextContents). Returns empty when no visible component produces text.
+[[nodiscard]] std::string FormatSurveyPointWithLabelStyle(const SurveyPoint& p,
+                                                          const SurveyPointLabelStyleDefinition& style,
+                                                          int defaultPrecision,
+                                                          double worldOriginX = 0.0,
+                                                          double worldOriginY = 0.0,
+                                                           const SurveyPointLabelFormat& format = {});
+
+/// One evaluated, positioned label component in paper inches relative to the point marker center
+/// (+X east/right, +Y north/up). Shared by viewport rendering, pick-box calculation, and the
+/// Label Style Composer preview so per-style, per-part offsets match 1-to-1 everywhere.
+struct SurveyPointLabelPlacedPart {
+  int componentIndex = -1;
+  std::string text;
+  double minX = 0.0;
+  double minY = 0.0;
+  double maxX = 0.0;
+  double maxY = 0.0;
+  double left = 0.0;
+  double top = 0.0;
+  double attachX = 0.0;
+  double attachY = 0.0;
+  float textHeightIn = 0.10f;
+  float rotationDeg = 0.f;
+  std::string color;
+  bool borderVisible = false;
+  bool backgroundMask = false;
+  float borderGapIn = 0.025f;
+};
+
+using SurveyPointLabelMeasureFn =
+    std::function<void(const std::string& text, float heightIn, double* outWidthIn, double* outHeightIn)>;
+
+/// Resolves every visible component's anchor, attachment, and per-part X/Y offset in paper inches
+/// relative to the survey point marker center.
+[[nodiscard]] std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
+    const SurveyPoint& p, const SurveyPointLabelStyleDefinition& style, double markerHalfInches,
+    int defaultPrecision, double worldOriginX = 0.0, double worldOriginY = 0.0,
+    const SurveyPointLabelMeasureFn& measureText = {}, bool draggedMode = false,
+    const SurveyPointLabelFormat& format = {});

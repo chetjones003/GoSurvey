@@ -2,6 +2,7 @@
 
 #include "CadCommands.hpp"
 #include "Version.hpp"
+#include <GoSurvey/Geometry/geom2d.hpp>
 
 #include <pugixml.hpp>
 
@@ -226,26 +227,34 @@ void WriteFeatureLines(const AppCommandState& st, pugi::xml_node root, ExportCou
   if (st.drawing.featureLineOffsets.size() < 2) return;
   pugi::xml_node group;
   const size_t lineCount = st.drawing.featureLineOffsets.size() - 1;
+  std::vector<ray3d::Vec3> path;
   for (size_t i = 0; i < lineCount; ++i) {
     const std::string name = i < st.drawing.featureLineInfo.size() ? st.drawing.featureLineInfo[i].name : std::string();
     const std::string label = "feature line " + (name.empty() ? std::to_string(i + 1) : "\"" + name + "\"");
     const int first = st.drawing.featureLineOffsets[i], last = st.drawing.featureLineOffsets[i + 1];
-    if (first < 0 || last - first < 2 || static_cast<size_t>(last) * 3 > st.drawing.featureLineVerts.size()) {
+    if (first < 0 || last <= first || last - first < 2 ||
+        static_cast<size_t>(last) > st.drawing.featureLineVerts.size() / 3) {
       log.push_back("EXPORTLANDXML — skipped " + label + ": it has fewer than two usable vertices.");
       continue;
     }
+    const auto* info = i < st.drawing.featureLineInfo.size() ? &st.drawing.featureLineInfo[i] : nullptr;
+    const bool closed = i < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[i] != 0;
+    SamplePlanBulgeChain(st.drawing.featureLineVerts.data() + static_cast<size_t>(first) * 3,
+                         static_cast<size_t>(last - first), closed,
+                         info ? &info->segmentBulges : nullptr, path);
     std::vector<std::string> vertices;
     bool finite = true;
-    for (int v = first; v < last; ++v) {
-      const double* xyz = &st.drawing.featureLineVerts[static_cast<size_t>(v) * 3];
-      finite = finite && Finite(xyz[0], xyz[1], xyz[2]);
-      if (finite) vertices.push_back(NorthEastElevation(st, xyz[0], xyz[1], xyz[2]));
+    for (const auto& point : path) {
+      finite = finite && Finite(point.x, point.y, point.z);
+      if (finite) vertices.push_back(NorthEastElevation(st, point.x, point.y, point.z));
     }
     if (!finite) {
       log.push_back("EXPORTLANDXML — skipped " + label + ": non-finite coordinate.");
       continue;
     }
-    if (i < st.drawing.featureLineClosed.size() && st.drawing.featureLineClosed[i] != 0) vertices.push_back(vertices.front());
+    if (info && std::any_of(info->segmentBulges.begin(), info->segmentBulges.end(),
+                            [](double b) { return b != 0.0; }))
+      log.push_back("EXPORTLANDXML — " + label + " uses line segments to approximate its curves.");
     if (!group) group = root.append_child("PlanFeatures");
     auto feature = group.append_child("PlanFeature");
     if (!name.empty()) feature.append_attribute("name") = XmlText(name, counts.sanitized).c_str();

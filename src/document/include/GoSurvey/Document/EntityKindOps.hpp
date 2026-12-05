@@ -1670,6 +1670,7 @@ struct EntityBoundsContext {
   float modelUnitsPerPlottedInch = 1.f;
   /// A Position Marker's circle radius in world units; it follows the annotation scale.
   float positionMarkerRadius = 0.f;
+  float annotationFactor = 1.f;
 };
 
 /// The annotation's plan box (\ref CadAnnotationRoughBounds) at its insertion elevation.
@@ -1678,7 +1679,11 @@ struct EntityBoundsContext {
   EntityBounds3d b;
   if (index >= store.cadAnnotations.size())
     return b;
-  const CadAnnotation& a = store.cadAnnotations[index];
+  const CadAnnotation& stored = store.cadAnnotations[index];
+  const bool text = stored.kind == CadAnnotation::Kind::Text || stored.kind == CadAnnotation::Kind::Mtext;
+  const float factor = text && stored.annotative ? ctx.annotationFactor : 1.f;
+  const CadAnnotation a = stored.surveyPointLabelForId >= 0 ? stored : CadMtextScaledFrame(stored, factor);
+  const float textMup = ctx.modelUnitsPerPlottedInch * factor;
   if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
                                  a.kind == CadAnnotation::Kind::DimAngular)) {
     // A tilted dimension (issue #1700): its box in its own plane, where its corners stand, and its
@@ -1701,7 +1706,7 @@ struct EntityBoundsContext {
   }
   if (CadAnnotationTilted(a)) {  // the text's quad where it stands in its own plane (issue #1700)
     float xs[4], ys[4];
-    CadTextAnnotationQuad(a, CadAnnotationHeightWorld(a, ctx.modelUnitsPerPlottedInch), xs, ys);
+    CadTextAnnotationQuad(a, CadAnnotationHeightWorld(a, textMup), xs, ys);
     ray3d::Vec3 q[4];
     CadAnnotationQuadToLocal(a, xs, ys, q);
     for (const ray3d::Vec3& p : q)
@@ -1709,7 +1714,7 @@ struct EntityBoundsContext {
     return b;
   }
   float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
-  CadAnnotationRoughBounds(a, ctx.modelUnitsPerPlottedInch, &mnX, &mnY, &mxX, &mxY);
+  CadAnnotationRoughBounds(a, textMup, &mnX, &mnY, &mxX, &mxY);
   b.expand({mnX, mnY, a.insZ});
   b.expand({mxX, mxY, a.insZ});
   return b;
@@ -1744,17 +1749,18 @@ struct EntityBoundsContext {
 
 /// The multileader's paths, branches and label (\ref CadMultileaderLocalBox), over the elevations of
 /// its path points and label.
-[[nodiscard]] inline EntityBounds3d MultileaderBounds(const CadDrawingEntityStore& store, std::size_t index) {
+[[nodiscard]] inline EntityBounds3d MultileaderBounds(const CadDrawingEntityStore& store, std::size_t index,
+                                                      const EntityBoundsContext& ctx) {
   EntityBounds3d b;
   if (index >= store.cadMultileaders.size())
     return b;
   const CadMultileader& ml = store.cadMultileaders[index];
   float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
-  CadMultileaderLocalBox(ml, &mnX, &mnY, &mxX, &mxY);
+  CadMultileaderLocalBox(ml, &mnX, &mnY, &mxX, &mxY, ctx.annotationFactor);
   double mnZ = ml.label.insZ, mxZ = ml.label.insZ;
   if (CadAnnotationTilted(ml.label)) {  // the label's frame where it stands (issue #1700)
     ray3d::Vec3 q[4];
-    CadMultileaderLabelCorners(ml, q);
+    CadMultileaderLabelCorners(ml, q, ctx.annotationFactor);
     mnZ = mxZ = q[0].z;
     for (const ray3d::Vec3& v : q) {
       mnZ = std::min(mnZ, v.z);
@@ -2153,7 +2159,7 @@ template <class T>
   case EntityKind::PipeRun:      return PipeRunBounds(store, ix);
   case EntityKind::Annotation:     return AnnotationBounds(store, ix, ctx);
   case EntityKind::BlockRef:       return BlockRefBounds(store, ix);
-  case EntityKind::Multileader:    return MultileaderBounds(store, ix);
+  case EntityKind::Multileader:    return MultileaderBounds(store, ix, ctx);
   case EntityKind::PositionMarker: return PositionMarkerBounds(store, ix, ctx);
   case EntityKind::FeatureLine:
   case EntityKind::Surface:

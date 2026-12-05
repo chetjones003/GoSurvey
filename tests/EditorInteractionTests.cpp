@@ -507,3 +507,144 @@ TEST_CASE("Crossing selection tests the text inside a text-only block", "[editor
   st.drawing.drawingLayerTable.push_back(layer);
   CHECK_FALSE(select(0.f));
 }
+
+TEST_CASE("Survey point hover, click, MULTI candidates, and crossing-box hit drawn marker geometry",
+          "[editor][selection][survey-point][civil3d]") {
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 20.f;  // 1" = 20'
+
+  SurveyPointStyleDefinition xStyle;
+  xStyle.name = "Basic";
+  xStyle.hasExplicitMarkerGeometry = true;
+  xStyle.markerType = 1;
+  xStyle.customMarker = 3;  // X marker
+  xStyle.markerSizeType = 0;  // paper size
+  xStyle.crossSpanPlottedInches = 0.2f;  // span = 4.0 world units, arm = 2.0
+  xStyle.annotative = false;
+  st.drawing.surveyPointStyles.push_back(xStyle);
+
+  SurveyPointStyleDefinition hiddenStyle = xStyle;
+  hiddenStyle.name = "HiddenStyle";
+  hiddenStyle.markerVisible = false;
+  st.drawing.surveyPointStyles.push_back(hiddenStyle);
+
+  SurveyPoint p1;
+  p1.id = 101;
+  p1.easting = 100.0;
+  p1.northing = 200.0;
+  p1.elevation = 10.0;
+  p1.layer = "V-NODE";
+  p1.styleName = "Basic";
+  p1.labelStyle = SurveyPointLabelStyle::None;
+  st.drawing.surveyPoints.push_back(p1);
+
+  SurveyPoint p2 = p1;
+  p2.id = 102;
+  p2.easting = 100.1;
+  p2.northing = 200.0;
+  st.drawing.surveyPoints.push_back(p2);
+
+  SurveyPoint pHidden = p1;
+  pHidden.id = 103;
+  pHidden.easting = 150.0;
+  pHidden.northing = 200.0;
+  pHidden.styleName = "HiddenStyle";
+  st.drawing.surveyPoints.push_back(pHidden);
+
+  // Hover directly on the upper-right arm of p1's X marker (1.5 units from center along +45 deg).
+  ViewportPickRequest rq;
+  rq.rawX = 101.5;
+  rq.rawY = 201.5;
+  rq.lineTol = 0.15f;
+  rq.orthoHalfH = 5.f;
+  rq.viewportHeightPx = 800.f;
+  rq.modelSpace = true;
+
+  const ViewportPickResult hover = ResolveViewportPick(st, rq);
+  REQUIRE(hover.family == ViewportPickFamily::SurveyPoint);
+  CHECK(hover.surveyPointIndex == 0);
+  // Both overlapping X arms pass within 0.15 of (101.5, 201.5): p1 at dist 0, p2 at ~0.0707.
+  REQUIRE(hover.surveyPointCandidates.size() == 2);
+  CHECK(hover.surveyPointCandidates[0] == 0);
+  CHECK(hover.surveyPointCandidates[1] == 1);
+
+  // Click pick matches hover and carries both candidates for MULTI cycling.
+  rq.lineTol = 0.30f;
+  const ViewportPickResult click = ResolveViewportClickPick(st, rq, 0.15f);
+  REQUIRE(click.family == ViewportPickFamily::SurveyPoint);
+  CHECK(click.surveyPointIndex == 0);
+  CHECK(click.surveyPointCandidates.size() == 2);
+
+  // Empty space between X arms is NOT a hit.
+  ViewportPickRequest missRq = rq;
+  missRq.rawX = 101.5;
+  missRq.rawY = 200.0;
+  missRq.lineTol = 0.15f;
+  CHECK(ResolveViewportPick(st, missRq).family == ViewportPickFamily::None);
+
+  // Hidden style marker is NOT pickable.
+  ViewportPickRequest hiddenRq = rq;
+  hiddenRq.rawX = 150.0;
+  hiddenRq.rawY = 200.0;
+  CHECK(ResolveViewportPick(st, hiddenRq).family == ViewportPickFamily::None);
+
+  // Frozen / off layer survey points are NOT pickable.
+  CadLayerRow vnode;
+  vnode.name = "V-NODE";
+  vnode.on = false;
+  st.drawing.drawingLayerTable.push_back(vnode);
+  CHECK(ResolveViewportPick(st, rq).family == ViewportPickFamily::None);
+  st.drawing.drawingLayerTable.back().on = true;
+
+  // Crossing box touching only the arm of p1/p2 selects them; window box without center does not.
+  st.selectedSurveyPointIndices.clear();
+  ComputeSelectionFromRect(st, 101.2f, 201.2f, 0.f, 101.8f, 201.8f, 0.f, false, /*windowMode=*/true, true, nullptr, 0, 0);
+  CHECK(st.selectedSurveyPointIndices.empty());
+
+  ComputeSelectionFromRect(st, 101.2f, 201.2f, 0.f, 101.8f, 201.8f, 0.f, false, /*windowMode=*/false, true, nullptr, 0, 0);
+  CHECK(st.selectedSurveyPointIndices.size() == 2);
+
+  // Crossing box over hidden style point does NOT select it.
+  st.selectedSurveyPointIndices.clear();
+  ComputeSelectionFromRect(st, 149.f, 199.f, 0.f, 151.f, 201.f, 0.f, false, false, true, nullptr, 0, 0);
+  CHECK(st.selectedSurveyPointIndices.empty());
+
+  // Command object-selection accumulate click selects and Shift-deselects a survey point.
+  st.selectedSurveyPointIndices.clear();
+  std::vector<std::string> log;
+  REQUIRE(SubmitViewportSelectionAccumulateClick(st, 101.5, 201.5, 400.f, 400.f, /*shift=*/false, /*ctrl=*/false,
+                                                 nullptr, 800.f, 800.f, 5.f, log, false));
+  REQUIRE(st.selectedSurveyPointIndices == std::vector<int>{0});
+  REQUIRE(SubmitViewportSelectionAccumulateClick(st, 101.5, 201.5, 400.f, 400.f, /*shift=*/true, /*ctrl=*/false,
+                                                 nullptr, 800.f, 800.f, 5.f, log, false));
+  CHECK(st.selectedSurveyPointIndices.empty());
+}
+
+TEST_CASE("Survey block marker hover follows each instance of a shared style", "[editor][selection][survey-point]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "OffsetMarker";
+  def.content.userLinesFlat = {2.f, 1.f, 0.f, 4.f, 1.f, 0.f};
+  def.content.userLineAttrs.emplace_back();
+  st.drawing.blockDefs.push_back(def);
+
+  SurveyPointStyleDefinition style;
+  style.name = "BlockMarker";
+  style.hasExplicitMarkerGeometry = true;
+  style.markerType = 2;
+  style.markerBlockName = def.name;
+  style.markerSizeType = 3;
+  style.markerFixedScale = {2.0, 3.0, 1.0};
+  st.drawing.surveyPointStyles.push_back(style);
+
+  SurveyPoint point;
+  point.styleName = style.name;
+  point.easting = 100.0;
+  st.drawing.surveyPoints.push_back(point);
+  point.easting = 200.0;
+  st.drawing.surveyPoints.push_back(point);
+
+  CHECK(PickClosestSurveyPoint(st, 106.0, 3.0, 0.1f, nullptr, 10.f) == 0);
+  CHECK(PickClosestSurveyPoint(st, 206.0, 3.0, 0.1f, nullptr, 10.f) == 1);
+  CHECK(PickClosestSurveyPoint(st, 200.0, 0.0, 0.1f, nullptr, 10.f) == -1);
+}

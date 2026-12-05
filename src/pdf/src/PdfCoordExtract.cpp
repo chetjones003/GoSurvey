@@ -13,6 +13,7 @@ namespace {
 struct Run {
   std::string text;
   float x0, y0, x1, y1;
+  float confidence;
 };
 
 std::string Trim(const std::string& s) {
@@ -293,7 +294,7 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
       const std::string headerText = Trim(run.text);
       if (headerText.empty())
         continue;
-      Col k = ClassifyHeaderCell(run.text);
+      Col k = run.confidence > 0 ? ClassifyHeaderCell(run.text) : Col::None;
       if (k == Col::None)
         k = Col::Other; // MARK, DRAWING, etc. still occupy a column so data cells map correctly
       cols.push_back({k, (run.x0 + run.x1) * 0.5f});
@@ -306,9 +307,11 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
       continue;
 
     std::vector<CoordCandidate> rows;
+    bool haveUnreadableCoordinates = false;
     for (size_t ri = hi + 1; ri < lines.size(); ++ri) {
       CoordCandidate c;
       bool rowHaveN = false, rowHaveE = false;
+      bool unreadableCoordinates = false;
       std::string sourceText = LineText(lines[ri]);
       for (const auto& run : lines[ri]) {
         const float cx = (run.x0 + run.x1) * 0.5f;
@@ -323,6 +326,11 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
         }
         if (best == nullptr)
           continue;
+        if (run.confidence <= 0) {
+          if (best->kind == Col::Northing || best->kind == Col::Easting)
+            unreadableCoordinates = true;
+          continue;
+        }
         const std::string cell = Trim(run.text);
         switch (best->kind) {
         case Col::Point: {
@@ -361,13 +369,16 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
           break;
         }
       }
-      if (rowHaveN && rowHaveE) {
+      haveUnreadableCoordinates |= unreadableCoordinates;
+      if (rowHaveN && rowHaveE && !unreadableCoordinates) {
         c.sourceText = sourceText;
         rows.push_back(std::move(c));
       } else if (skippedRows != nullptr && !sourceText.empty()) {
         SkippedTableRow skip;
         skip.sourceText = sourceText;
-        if (!rowHaveN && !rowHaveE)
+        if (unreadableCoordinates)
+          skip.reason = "Northing or easting contains unreadable SHX characters";
+        else if (!rowHaveN && !rowHaveE)
           skip.reason = "Missing northing and easting";
         else if (!rowHaveN)
           skip.reason = "Missing northing";
@@ -378,7 +389,7 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
       // a row with no northing/easting (a footer note, e.g. "POINT TABLE TO BE REVISED") is
       // reported in review when table parsing produced at least one candidate.
     }
-    if (!rows.empty()) {
+    if (!rows.empty() || haveUnreadableCoordinates) {
       out = std::move(rows);
       return true;
     }
@@ -399,14 +410,14 @@ ExtractResult ExtractCoordinatesImpl(const std::vector<DimText>& texts, float rx
     const std::string s = Trim(t.text);
     if (s.empty())
       continue;
-    runs.push_back({s, t.x0, t.y0, t.x1, t.y1});
+    runs.push_back({s, t.x0, t.y0, t.x1, t.y1, t.confidence});
   }
 
   ExtractResult result;
   if (runs.empty()) {
     result.status = ExtractStatus::NoText;
-    result.message = "This region has no selectable text. It is likely a scanned image, and "
-                     "GoSurvey does not yet have OCR text recognition. Try a region with selectable PDF text.";
+    result.message = "No text or vector text was found here. This region may be a scanned image. "
+                     "GoSurvey does not yet have OCR text recognition.";
     return result;
   }
 
@@ -422,6 +433,7 @@ ExtractResult ExtractCoordinatesImpl(const std::vector<DimText>& texts, float rx
   // Not a table: the region may hold several independent callouts (REQ-399 clause 4a/c). Classify each
   // raw text run directly (no line-merging - see ClassifyRuns) and pair each northing with its nearest
   // free easting.
+  runs.erase(std::remove_if(runs.begin(), runs.end(), [](const Run& run) { return run.confidence <= 0; }), runs.end());
   result.candidates = PairNorthingEasting(ClassifyRuns(runs));
   if (!result.candidates.empty()) {
     result.status = ExtractStatus::Ok;
