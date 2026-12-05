@@ -91,7 +91,7 @@ gosurvey_target_warnings(gosurvey_qt_frontend)
 
 add_executable(GoSurveyQt WIN32 src/qt/main.cpp resources/icons/app.rc)
 set_target_properties(GoSurveyQt PROPERTIES OUTPUT_NAME GoSurvey)
-target_link_libraries(GoSurveyQt PRIVATE gosurvey_qt_frontend GoSurvey::Engine)
+target_link_libraries(GoSurveyQt PRIVATE gosurvey_qt_frontend GoSurvey::Engine GoSurvey::OcrFontRaster)
 target_compile_options(GoSurveyQt PRIVATE /utf-8)
 gosurvey_target_warnings(GoSurveyQt)
 

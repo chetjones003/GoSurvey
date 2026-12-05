@@ -5,6 +5,7 @@
 #include "GoSurvey/Pdf/PdfDocument.hpp"
 
 #include "PdfShxText.hpp"
+#include "PdfOcr.hpp"
 
 #include <fpdf_annot.h>
 #include <fpdf_edit.h>
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <optional>
 #include <type_traits>
@@ -473,6 +475,8 @@ struct AuditCtx {
   const ObjBox* strokeArea = nullptr;
   bool vectorInRegion = false;
   bool readPaths = true;
+  double scanDpi = 0;
+  double scanCoverage = 0;
 
   bool ToViewer(const Mat& m, float x, float y, float& vx, float& vy) const {
     const float ux = m.a * x + m.c * y + m.e, uy = m.b * x + m.d * y + m.f;
@@ -595,6 +599,31 @@ void CollectAudit(FPDF_PAGEOBJECT obj, const Mat& outer, int depth, AuditCtx& ct
       utf8.pop_back();
     if (!utf8.empty())
       ctx.texts.push_back({std::move(utf8), box->x0, box->y0, box->x1, box->y1});
+  } else if (type == FPDF_PAGEOBJ_IMAGE && ctx.region && !ctx.readPaths) {
+    FS_MATRIX matrix{1, 0, 0, 1, 0, 0};
+    unsigned int width = 0, height = 0;
+    float left, bottom, right, top;
+    if (!FPDFPageObj_GetBounds(obj, &left, &bottom, &right, &top) ||
+        !FPDFPageObj_GetMatrix(obj, &matrix) ||
+        !FPDFImageObj_GetImagePixelSize(obj, &width, &height) || width <= 1 || height <= 1)
+      return;
+    const auto bounds = ViewerBox(ctx, outer, left, bottom, right, top);
+    if (!bounds || bounds->x1 <= ctx.region->x0 || bounds->x0 >= ctx.region->x1 ||
+        bounds->y1 <= ctx.region->y0 || bounds->y0 >= ctx.region->y1)
+      return;
+    const Mat image = Then(Mat{matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f}, outer);
+    const double xPoints = std::hypot(image.a, image.b);
+    const double yPoints = std::hypot(image.c, image.d);
+    if (xPoints > 0 && yPoints > 0) {
+      const double dpi = std::min((width + 0.5) * 72.0 / xPoints, (height + 0.5) * 72.0 / yPoints);
+      const double coverage = (std::min(bounds->x1, ctx.region->x1) - std::max(bounds->x0, ctx.region->x0)) *
+                              (std::min(bounds->y1, ctx.region->y1) - std::max(bounds->y0, ctx.region->y0));
+      // A small logo on a scanned page does not determine its resolution.
+      if (coverage > ctx.scanCoverage || (coverage == ctx.scanCoverage && dpi < ctx.scanDpi)) {
+        ctx.scanCoverage = coverage;
+        ctx.scanDpi = dpi;
+      }
+    }
   } else if (type == FPDF_PAGEOBJ_PATH && ctx.readPaths) {
     if (ctx.region) {
       float left, bottom, right, top;
@@ -616,6 +645,10 @@ void CollectAudit(FPDF_PAGEOBJECT obj, const Mat& outer, int depth, AuditCtx& ct
     float fx = 0.f, fy = 0.f, px = 0.f, py = 0.f; // the subpath's first point and the previous one
     bool have = false;
     for (int i = 0; i < n && !ctx.stop; ++i) {
+      if ((i & 255) == 0 && ctx.cancel && ctx.cancel()) {
+        ctx.stop = true;
+        break;
+      }
       FPDF_PATHSEGMENT seg = FPDFPath_GetPathSegment(obj, i);
       if (seg == nullptr)
         continue;
@@ -683,19 +716,26 @@ bool PdfDocument::AuditPageData(int page, std::vector<DimText>& texts, std::vect
 }
 
 ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region,
-                                                  const std::filesystem::path& fonts) {
+                                                  const std::filesystem::path& fonts,
+                                                  const std::function<bool()>& cancel, OcrFontRaster rasterize) {
   const auto failure = [] {
     ExtractResult result;
     result.status = ExtractStatus::Unparsed;
     result.message = "Could not read this PDF page. Try another page.";
     return result;
   };
-  if (page < 0 || page >= PageCount())
+  if (cancel && cancel())
+    return {};
+  if (page < 0 || page >= PageCount() ||
+      !std::isfinite(region.x0) || !std::isfinite(region.x1) ||
+      !std::isfinite(region.y0) || !std::isfinite(region.y1) ||
+      region.x0 >= region.x1 || region.y0 >= region.y1)
     return failure();
 
   std::vector<DimText> texts;
   std::vector<DimSeg> segments;
   bool vectorInRegion = false;
+  double scanDpi = 0;
   {
     std::lock_guard<std::recursive_mutex> lock(PdfiumMutex());
     const std::unique_ptr<std::remove_pointer_t<FPDF_PAGE>, decltype(&FPDF_ClosePage)>
@@ -704,16 +744,15 @@ ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region
       return failure();
     const std::unique_ptr<std::remove_pointer_t<FPDF_TEXTPAGE>, decltype(&FPDFText_ClosePage)>
         textPage(FPDFText_LoadPage(handle.get()), FPDFText_ClosePage);
-    const std::function<bool()> cancel;
     AuditCtx ctx{cancel, ViewerMatrix(handle.get()), textPage.get(), texts, segments};
     ctx.region = &region;
     ctx.readPaths = false;
     const int count = FPDFPage_CountObjects(handle.get());
-    for (int i = 0; textPage && i < count; ++i)
+    for (int i = 0; i < count && !ctx.stop; ++i)
       CollectAudit(FPDFPage_GetObject(handle.get(), i), Mat{}, 0, ctx);
-    if (texts.empty())
+    if (!ctx.stop && texts.empty())
       CollectShxComments(handle.get(), ctx);
-    if (texts.empty()) {
+    if (!ctx.stop && texts.empty()) {
       // Keep adjacent glyphs so a selection that crosses a label cannot turn a
       // clipped prefix of that label into a different coordinate.
       constexpr float margin = 144.f;
@@ -725,10 +764,104 @@ ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region
         CollectAudit(FPDFPage_GetObject(handle.get(), i), Mat{}, 0, ctx);
     }
     vectorInRegion = ctx.vectorInRegion;
+    scanDpi = ctx.scanDpi;
   }
+  const auto cancelled = [&] { return cancel && cancel(); };
+  if (cancelled())
+    return {};
   const bool fromStrokes = texts.empty() && vectorInRegion;
-  auto result = fromStrokes ? ExtractShxStrokes(segments, region, fonts)
+  auto result = fromStrokes ? ExtractShxStrokes(segments, region, fonts, cancel)
                             : ExtractCoordinates(texts, region.x0, region.y0, region.x1, region.y1);
+  if (cancelled())
+    return {};
+  if (texts.empty() && result.status == ExtractStatus::NoText && scanDpi > 0) {
+    ExtractResult unreadable;
+    unreadable.message = "This scan region is unreadable. Select clearly printed coordinates on a scan of at least 200 dpi.";
+    if (!rasterize || scanDpi < 199.99)
+      return unreadable;
+
+    const auto size = Sizes()[static_cast<size_t>(page)];
+    const double scale = std::clamp(scanDpi, 300.0, 600.0) / 72.0;
+    if (size.wPt <= 0 || size.hPt <= 0 || size.wPt * scale > 1000000 || size.hPt * scale > 1000000)
+      return unreadable;
+    const PixelSize full{static_cast<int>(std::ceil(size.wPt * scale)),
+                         static_cast<int>(std::ceil(size.hPt * scale))};
+    const double sx = full.width / static_cast<double>(size.wPt);
+    const double sy = full.height / static_cast<double>(size.hPt);
+    const auto pixelX = [&](float x) { return sx * std::clamp(x, 0.f, size.wPt); };
+    const auto pixelY = [&](float y) { return sy * (size.hPt - std::clamp(y, 0.f, size.hPt)); };
+    // Include adjacent printed characters so a clipped field cannot look complete.
+    constexpr float margin = 24.f;
+    const int x = static_cast<int>(std::floor(pixelX(region.x0 - margin)));
+    const int y = static_cast<int>(std::floor(pixelY(region.y1 + margin)));
+    const PixelRect crop{x, y, static_cast<int>(std::ceil(pixelX(region.x1 + margin))) - x,
+                         static_cast<int>(std::ceil(pixelY(region.y0 - margin))) - y};
+    if (crop.width <= 0 || crop.height <= 0 ||
+        static_cast<long long>(crop.width) * crop.height > 40000000)
+      return unreadable;
+
+    Bitmap bitmap;
+    if (!RenderRegion(page, full, crop, bitmap, cancelled, 0) || cancelled())
+      return unreadable;
+    const ObjBox rasterRegion{static_cast<float>(x / sx),
+                              static_cast<float>(size.hPt - (y + crop.height) / sy),
+                              static_cast<float>((x + crop.width) / sx),
+                              static_cast<float>(size.hPt - y / sy)};
+    auto reading = RecognizePdfOcr(bitmap, rasterRegion, region, fonts, cancelled, rasterize);
+    texts = std::move(reading.texts);
+    if (cancelled())
+      return {};
+    for (auto& run : texts)
+      run.fromScannedImage = true;
+    // Recognition already checked the original selection. Deskewed run
+    // centers can lie beyond the bounds of the unrotated raster.
+    constexpr float unlimited = std::numeric_limits<float>::infinity();
+    result = ExtractCoordinates(texts, -unlimited, -unlimited, unlimited, unlimited);
+    if (result.status != ExtractStatus::Ok)
+      return unreadable;
+
+    for (auto& candidate : result.candidates) {
+      if (cancelled())
+        return {};
+      const auto& b = candidate.sourceBounds;
+      // The parser sees deskewed rows. Map the bounds back to the original
+      // raster for review, including whitespace immediately around the glyphs.
+      constexpr float padding = 2.f;
+      const double cosine = 1. / std::sqrt(1. + reading.slope * reading.slope);
+      const double sine = reading.slope * cosine;
+      const double cx = crop.width / 2., cy = crop.height / 2.;
+      double l = crop.width, r = 0, t = crop.height, bottomEdge = 0;
+      for (float bx : {b[0] - padding, b[2] + padding}) {
+        for (float by : {b[1] - padding, b[3] + padding}) {
+          // Deskewed bounds can lie outside the page even when all source ink is visible.
+          const double dx = sx * bx - x - cx;
+          const double dy = sy * (size.hPt - by) - y - cy;
+          const double xx = cx + cosine * dx - sine * dy;
+          const double yy = cy + sine * dx + cosine * dy;
+          l = std::min(l, xx);
+          r = std::max(r, xx);
+          t = std::min(t, yy);
+          bottomEdge = std::max(bottomEdge, yy);
+        }
+      }
+      const int left = std::clamp(static_cast<int>(std::floor(l)), 0, crop.width - 1);
+      const int top = std::clamp(static_cast<int>(std::floor(t)), 0, crop.height - 1);
+      const int right = std::clamp(static_cast<int>(std::ceil(r)), left + 1, crop.width);
+      const int bottom = std::clamp(static_cast<int>(std::ceil(bottomEdge)), top + 1, crop.height);
+      auto image = std::make_shared<CoordSourceImage>();
+      image->width = right - left;
+      image->height = bottom - top;
+      const size_t rowBytes = static_cast<size_t>(image->width) * 4;
+      image->bgra.resize(rowBytes * image->height);
+      for (int row = 0; row < image->height; ++row) {
+        const size_t source = (static_cast<size_t>(top + row) * crop.width + left) * 4;
+        std::copy_n(bitmap.bgra.data() + source, rowBytes, image->bgra.data() + row * rowBytes);
+      }
+      candidate.sourceImage = std::move(image);
+    }
+    return result;
+  }
+
   if ((fromStrokes && result.status != ExtractStatus::Ok) ||
       (vectorInRegion && result.status == ExtractStatus::NoText))
     result.message = "Vector (SHX) text could not be read in this region.";

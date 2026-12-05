@@ -564,11 +564,15 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   BuildScaleControls();
   auto* extract = makeAction("pdfExtractCoordinates", "Extract coordinates", "Extract_Data.png", "Drag a rectangle around coordinate text", [this] {
     if (!m_Document) { statusBar()->showMessage("Open a PDF page before extracting coordinates."); return; }
+    if (m_ExtractWork.valid()) {
+      statusBar()->showMessage("Coordinate extraction is already running. Esc cancels.");
+      return;
+    }
     SetTool(kToolBrowse, QString()); // leave any scale pick in progress
     if (m_ExtractReview) m_ExtractReview->hide();
     m_ExtractMode = true; m_ExtractDragging = false; m_ExtractBox = false; m_ExtractResult.reset();
     m_ExtractAccepted = 0; m_ExtractDenied = 0; UpdateToolStatus(); m_Page->update();
-    statusBar()->showMessage("Drag a rectangle around selectable coordinate text. Esc cancels.");
+    statusBar()->showMessage("Drag a rectangle around coordinate text. Esc cancels.");
     m_Page->setCursor(Qt::CrossCursor);
   });
   auto* audit = makeAction("pdfAuditScale", "Audit scale", "Audit.png", "Compare this page's dimension text with its scale", [this] { ShowScaleAudit(); });
@@ -1046,6 +1050,9 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_AuditPoll = new QTimer(this);
   m_AuditPoll->setInterval(30);
   connect(m_AuditPoll, &QTimer::timeout, this, [this] { PollScaleAudit(); });
+  m_ExtractPoll = new QTimer(this);
+  m_ExtractPoll->setInterval(30);
+  connect(m_ExtractPoll, &QTimer::timeout, this, [this] { PollExtract(); });
 
   // Compare revisions is a page of the side panel (beside Thumbnails, Tool Chest and Properties), not a window.
   m_ComparePanel = new QWidget(this);
@@ -1264,6 +1271,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
 }
 
 PdfWindow::~PdfWindow() {
+  m_ExtractCancel = true;
+  if (m_ExtractWork.valid()) m_ExtractWork.wait();
   StopCompareDetail();
   if (m_Compare) m_Compare->cancel = true;
   if (m_CompareWork.valid()) m_CompareWork.wait();
@@ -1341,6 +1350,12 @@ void PdfWindow::PollOpen() {
 bool PdfWindow::AdoptDocument(std::unique_ptr<pdfview::PdfDocument> document, const QString& path, QString& error) {
   if (!document) { error = "The PDF could not be opened."; return false; }
   if (m_Work.valid()) { error = "Wait for the current page to finish before opening another PDF."; return false; }
+  m_ExtractCancel = true;
+  if (m_ExtractWork.valid()) {
+    m_ExtractWork.wait();
+    m_ExtractWork = {};
+    m_ExtractPoll->stop();
+  }
   CancelSearch(true); // the search, the snap readers and the thumbnail worker all hold the old document
   CancelStrip(true);
   m_StripCache.clear(); m_StripFull.clear(); m_StripOrigin.clear();
@@ -2531,6 +2546,7 @@ void PdfWindow::CloseFindBar() {
 }
 
 void PdfWindow::EscapePressed() {
+  if (m_ExtractWork.valid()) { m_ExtractCancel = true; statusBar()->showMessage("Cancelling coordinate extraction…"); return; }
   if (m_ComparePicking) {
     m_ComparePicking = false;
     m_CompareStatus->setText("Manual alignment cancelled. The current alignment is unchanged.");
