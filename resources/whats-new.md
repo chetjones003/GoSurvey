@@ -1,12 +1,14 @@
-# GoSurvey 0.8.45
+# GoSurvey 0.8.52
 
-## New in 0.8.45
+## New in 0.8.52
 
-- Edit TEXT and MTEXT in place, with a formatting toolbar and ruler for MTEXT.
-- Type a rectangle’s exact length and width at the cursor and see the preview update.
-- Short dimensions keep their arrow size and move arrows outside when needed.
-- Paper-space fills and PDF output honor layer and object colors and transparency.
-- Block editing preserves more changes when saving, renaming, and switching blocks.
+- More precise dimensions in DWG and editable dimensions in DXF.
+- Export fittings with their nested block definitions.
+- Extract coordinates from PDFs containing SHX text.
+- Drawing display settings stay with each drawing.
+- Improved Civil 3D point imports, annotation display, and save-failure messages.
+- Polished Toolspace and editor controls in both themes.
+- Import supported Civil 3D feature lines as editable objects.
 
 ---
 
@@ -38,4 +40,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.45 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.45) for the full list of changes.
+See the [0.8.52 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.52) for the full list of changes.
