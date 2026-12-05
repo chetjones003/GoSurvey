@@ -493,6 +493,23 @@ ExtractResult ExtractCoordinatesImpl(const std::vector<DimText>& texts, float rx
     return result;
   }
 
+  // An isolated numeric run immediately after a label can be the rest of
+  // that field. Skip before pairing so a confident prefix cannot become a point.
+  for (const auto& label : runs) {
+    if (!label.fromScannedImage || label.confidence <= 0 ||
+        !(std::regex_match(label.text, kReNorthingWhole) || std::regex_match(label.text, kReEastingWhole) ||
+          std::regex_match(label.text, kReElevationWhole)))
+      continue;
+    for (const auto& next : runs) {
+      const float gap = next.x0 - label.x1;
+      if (next.fromScannedImage && gap >= 0 && gap <= 2 * (label.y1 - label.y0) &&
+          next.y0 < label.y1 && next.y1 > label.y0 &&
+          next.text.find_first_of("0123456789") != std::string::npos &&
+          next.text.find_first_not_of("0123456789.,+-'\"") == std::string::npos)
+        result.skippedTableRows.push_back({label.text + " " + next.text, "Fragmented OCR callout"});
+    }
+  }
+
   // A low-confidence OCR label can otherwise leave an unrelated northing and
   // easting available for the parser to pair across scanned callouts.
   for (const auto& run : runs) {

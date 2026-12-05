@@ -28,3 +28,5 @@ fixtures contain synthetic survey data and simulate scans.
 - `ocr-single-pixel-sign.pdf` uses a one-pixel minus that must trigger a skip if uncertain.
 - `ocr-ambiguous-comma.pdf` uses a small mark with a descender between the second row's elevation digits.
 - `ocr-deskew-edge.pdf` puts a ruled-table-sized coordinate row near the source page edge at 4° skew.
+- `ocr-just-over-skew.pdf` rotates the 300 dpi table 5.1° to exercise the skew cutoff.
+- `ocr-low-dpi-overlay.pdf` adds a small 72 dpi decorative image to the 300 dpi page.
