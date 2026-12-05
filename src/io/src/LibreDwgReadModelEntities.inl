@@ -116,16 +116,25 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
   }
   if (ty == DWG_TYPE_LWPOLYLINE && ent->tio.LWPOLYLINE != nullptr) {
     const Dwg_Entity_LWPOLYLINE* e = ent->tio.LWPOLYLINE;
+    ucs::Ucs ocs;
+    if ((e->flag & 1) != 0 &&
+        !ucs::FromNormal({0, 0, 0}, {e->extrusion.x, e->extrusion.y, e->extrusion.z}, &ocs)) {
+      NoteSkip(skipHist, "LWPOLYLINE(degenerate extrusion)");
+      if (degenerateExtrusions)
+        ++(*degenerateExtrusions);
+      return;
+    }
     std::vector<double> xyz;
     xyz.reserve(static_cast<size_t>(e->num_points) * 3);
     for (BITCODE_BL i = 0; i < e->num_points; ++i) {
+      const ray3d::Vec3 w = ucs::UcsToWorld(ocs, {e->points[i].x, e->points[i].y, e->elevation});
       double x = 0, y = 0;
-      xf.apply(e->points[i].x, e->points[i].y, &x, &y);
+      xf.apply(w.x, w.y, &x, &y);
       xyz.push_back(x);
       xyz.push_back(y);
-      xyz.push_back(e->elevation);
+      xyz.push_back(w.z);
     }
-    const bool closed = (e->flag & 512) != 0 || (e->flag & 1) != 0;
+    const bool closed = (e->flag & 512) != 0;
     // REQ-316 / ADR-047 (DWG side, REQ-325 / ADR-053 increment 4): group-42-equivalent bulges, one
     // per vertex, present whenever `bulges` is non-null — LibreDWG's own `num_bulges` flag bit (16).
     std::vector<double> bulge;
@@ -134,7 +143,11 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       for (BITCODE_BL i = 0; i < e->num_bulges; ++i)
         bulge.push_back(e->bulges[i]);
     }
-    LocalPolyline(st, xyz, closed, at, bulge.empty() ? nullptr : &bulge);
+    // The cofactor transform preserves the plane orientation even for a mirrored block insert.
+    auto normal = ray3d::Vec3{ocs.zAxis.x * xf.sy, ocs.zAxis.y * xf.sx, ocs.zAxis.z * xf.sx * xf.sy};
+    RotateExtrusionByXf(xf, &normal.x, &normal.y);
+    normal = ray3d::Normalize(normal);
+    LocalPolyline(st, xyz, closed, at, bulge.empty() ? nullptr : &bulge, normal);
     return;
   }
   if ((ty == DWG_TYPE_POLYLINE_2D || ty == DWG_TYPE_POLYLINE_3D)) {

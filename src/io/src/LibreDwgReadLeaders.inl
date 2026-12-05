@@ -60,17 +60,21 @@ struct SavedModelViewport {
   double directionZ = 1.0;
 };
 
-static bool ReadSavedModelViewport(Dwg_Data* dwg, SavedModelViewport* out) {
-  if (dwg == nullptr || out == nullptr)
-    return false;
+static Dwg_Object_VPORT* FindActiveModelViewport(Dwg_Data* dwg) {
   const BITCODE_H ref = dwg_find_tablehandle(dwg, "*Active", "VPORT");
   if (ref == nullptr || ref->absolute_ref == 0)
-    return false;
+    return nullptr;
   Dwg_Object* obj = dwg_resolve_handle_silent(dwg, ref->absolute_ref);
-  if (obj == nullptr || obj->fixedtype != DWG_TYPE_VPORT || obj->tio.object == nullptr ||
-      obj->tio.object->tio.VPORT == nullptr)
+  if (obj == nullptr || obj->fixedtype != DWG_TYPE_VPORT || obj->tio.object == nullptr)
+    return nullptr;
+  return obj->tio.object->tio.VPORT;
+}
+
+static bool ReadSavedModelViewport(Dwg_Data* dwg, SavedModelViewport* out) {
+  const auto* active = dwg != nullptr ? FindActiveModelViewport(dwg) : nullptr;
+  if (active == nullptr || out == nullptr)
     return false;
-  const Dwg_Object_VPORT& viewport = *obj->tio.object->tio.VPORT;
+  const Dwg_Object_VPORT& viewport = *active;
   if (!(viewport.VIEWSIZE > 0.0) || !std::isfinite(viewport.VIEWSIZE) ||
       !std::isfinite(viewport.VIEWCTR.x) || !std::isfinite(viewport.VIEWCTR.y) ||
       !std::isfinite(viewport.VIEWTWIST) || !std::isfinite(viewport.view_target.x) ||
