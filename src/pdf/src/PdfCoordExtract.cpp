@@ -304,6 +304,7 @@ Col ClassifyHeaderCell(const std::string& raw) {
 struct HeaderCol {
   Col kind;
   float xCenter;
+  bool unresolvedScan;
 };
 
 /// A table (REQ-399 clause 4b): a header line naming Northing and Easting columns, each following
@@ -320,7 +321,7 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
       Col k = run.confidence > 0 ? ClassifyHeaderCell(run.text) : Col::None;
       if (k == Col::None)
         k = Col::Other; // MARK, DRAWING, etc. still occupy a column so data cells map correctly
-      cols.push_back({k, (run.x0 + run.x1) * 0.5f});
+      cols.push_back({k, (run.x0 + run.x1) * 0.5f, run.fromScannedImage && run.confidence <= 0});
       if (k == Col::Northing)
         haveN = true;
       if (k == Col::Easting)
@@ -355,6 +356,10 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
           continue;
         const bool coordinateColumn = best->kind == Col::Northing || best->kind == Col::Easting ||
                                       best->kind == Col::Elevation;
+        if (best->unresolvedScan && (run.confidence <= 0 || run.text.find_first_of("0123456789") != std::string::npos)) {
+          unclearOcr = true;
+          unreadableCoordinates = true;
+        }
         if (run.fromScannedImage && coordinateColumn) {
           auto& seen = seenOcrField[static_cast<size_t>(best->kind)];
           fragmentedOcr |= seen;
@@ -491,7 +496,7 @@ ExtractResult ExtractCoordinatesImpl(const std::vector<DimText>& texts, float rx
   // A low-confidence OCR label can otherwise leave an unrelated northing and
   // easting available for the parser to pair across scanned callouts.
   for (const auto& run : runs) {
-    if (run.fromScannedImage && run.confidence <= 0 && run.text.find_first_of("0123456789") != std::string::npos)
+    if (run.fromScannedImage && run.confidence <= 0)
       result.skippedTableRows.push_back({run.text, "Low-confidence OCR digit"});
   }
   if (!result.skippedTableRows.empty()) {

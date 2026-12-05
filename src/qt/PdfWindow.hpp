@@ -233,6 +233,8 @@ private:
   bool m_ExtractDragging = false;
   QPointF m_ExtractStart;
   QPointF m_ExtractEnd;
+  QRectF m_ExtractPageFraction;
+  QRectF ExtractHighlightRect() const;
   std::optional<pdfview::ExtractResult> m_ExtractResult;
   std::future<pdfview::ExtractResult> m_ExtractWork;
   int m_ExtractStartViewPage = -1;

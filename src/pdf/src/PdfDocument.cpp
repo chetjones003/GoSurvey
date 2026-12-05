@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <optional>
 #include <type_traits>
@@ -709,7 +710,7 @@ bool PdfDocument::AuditPageData(int page, std::vector<DimText>& texts, std::vect
 
 ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region,
                                                   const std::filesystem::path& fonts,
-                                                  const std::function<bool()>& cancel) {
+                                                  const std::function<bool()>& cancel, OcrFontRaster rasterize) {
   const auto failure = [] {
     ExtractResult result;
     result.status = ExtractStatus::Unparsed;
@@ -761,10 +762,15 @@ ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region
   const auto cancelled = [&] { return cancel && cancel(); };
   if (cancelled())
     return {};
-  if (texts.empty() && !vectorInRegion && scanDpi > 0) {
+  const bool fromStrokes = texts.empty() && vectorInRegion;
+  auto result = fromStrokes ? ExtractShxStrokes(segments, region, fonts, cancel)
+                            : ExtractCoordinates(texts, region.x0, region.y0, region.x1, region.y1);
+  if (cancelled())
+    return {};
+  if (texts.empty() && result.status == ExtractStatus::NoText && scanDpi > 0) {
     ExtractResult unreadable;
     unreadable.message = "This scan region is unreadable. Select clearly printed coordinates on a scan of at least 200 dpi.";
-    if (scanDpi < 199.99)
+    if (!rasterize || scanDpi < 199.99)
       return unreadable;
 
     const auto size = Sizes()[static_cast<size_t>(page)];
@@ -777,10 +783,12 @@ ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region
     const double sy = full.height / static_cast<double>(size.hPt);
     const auto pixelX = [&](float x) { return sx * std::clamp(x, 0.f, size.wPt); };
     const auto pixelY = [&](float y) { return sy * (size.hPt - std::clamp(y, 0.f, size.hPt)); };
-    const int x = static_cast<int>(std::floor(pixelX(region.x0)));
-    const int y = static_cast<int>(std::floor(pixelY(region.y1)));
-    const PixelRect crop{x, y, static_cast<int>(std::ceil(pixelX(region.x1))) - x,
-                         static_cast<int>(std::ceil(pixelY(region.y0))) - y};
+    // Include adjacent printed characters so a clipped field cannot look complete.
+    constexpr float margin = 24.f;
+    const int x = static_cast<int>(std::floor(pixelX(region.x0 - margin)));
+    const int y = static_cast<int>(std::floor(pixelY(region.y1 + margin)));
+    const PixelRect crop{x, y, static_cast<int>(std::ceil(pixelX(region.x1 + margin))) - x,
+                         static_cast<int>(std::ceil(pixelY(region.y0 - margin))) - y};
     if (crop.width <= 0 || crop.height <= 0 ||
         static_cast<long long>(crop.width) * crop.height > 40000000)
       return unreadable;
@@ -792,13 +800,16 @@ ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region
                               static_cast<float>(size.hPt - (y + crop.height) / sy),
                               static_cast<float>((x + crop.width) / sx),
                               static_cast<float>(size.hPt - y / sy)};
-    auto reading = RecognizePdfOcr(bitmap, rasterRegion, fonts, cancelled);
+    auto reading = RecognizePdfOcr(bitmap, rasterRegion, region, fonts, cancelled, rasterize);
     texts = std::move(reading.texts);
     if (cancelled())
       return {};
     for (auto& run : texts)
       run.fromScannedImage = true;
-    auto result = ExtractCoordinates(texts, region.x0, region.y0, region.x1, region.y1);
+    // Recognition already checked the original selection. Deskewed run
+    // centers can lie beyond the bounds of the unrotated raster.
+    constexpr float unlimited = std::numeric_limits<float>::infinity();
+    result = ExtractCoordinates(texts, -unlimited, -unlimited, unlimited, unlimited);
     if (result.status != ExtractStatus::Ok)
       return unreadable;
 
@@ -815,7 +826,9 @@ ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region
       double l = crop.width, r = 0, t = crop.height, bottomEdge = 0;
       for (float bx : {b[0] - padding, b[2] + padding}) {
         for (float by : {b[1] - padding, b[3] + padding}) {
-          const double dx = pixelX(bx) - x - cx, dy = pixelY(by) - y - cy;
+          // Deskewed bounds can lie outside the page even when all source ink is visible.
+          const double dx = sx * bx - x - cx;
+          const double dy = sy * (size.hPt - by) - y - cy;
           const double xx = cx + cosine * dx - sine * dy;
           const double yy = cy + sine * dx + cosine * dy;
           l = std::min(l, xx);
@@ -842,9 +855,6 @@ ExtractResult PdfDocument::ExtractPageCoordinates(int page, const ObjBox& region
     return result;
   }
 
-  const bool fromStrokes = texts.empty() && vectorInRegion;
-  auto result = fromStrokes ? ExtractShxStrokes(segments, region, fonts)
-                            : ExtractCoordinates(texts, region.x0, region.y0, region.x1, region.y1);
   if ((fromStrokes && result.status != ExtractStatus::Ok) ||
       (vectorInRegion && result.status == ExtractStatus::NoText))
     result.message = "Vector (SHX) text could not be read in this region.";

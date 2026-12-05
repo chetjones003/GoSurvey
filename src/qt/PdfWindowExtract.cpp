@@ -67,12 +67,18 @@ void ResizeCoordinateReviewRows(QTableWidget* table, int availableTextWidth = -1
 }
 }  // namespace
 
+QRectF PdfWindow::ExtractHighlightRect() const {
+  const double width = PageWidthPxOf(m_ExtractPage), height = PageHeightPxOf(m_ExtractPage);
+  return {m_ExtractPageFraction.x() * width, m_ExtractPageFraction.y() * height,
+          m_ExtractPageFraction.width() * width, m_ExtractPageFraction.height() * height};
+}
+
 void PdfWindow::DrawExtractOverlay(QPainter& painter) {
   if (!m_ExtractDragging && !m_ExtractBox) return;
-  if (m_Layout == Layout::Continuous && m_ExtractPage != ActivePage()) return;
+  if (m_ExtractPage != ActivePage()) return;
   painter.setPen(QPen(QColor("#e7a800"), 2, Qt::DashLine));
   painter.setBrush(QColor(255, 208, 64, 55));
-  painter.drawRect(QRectF(m_ExtractStart, m_ExtractEnd).normalized());
+  painter.drawRect(m_ExtractDragging ? QRectF(m_ExtractStart, m_ExtractEnd).normalized() : ExtractHighlightRect());
 }
 
 void PdfWindow::BeginExtract(QPointF point, Qt::MouseButton button) {
@@ -108,6 +114,8 @@ void PdfWindow::ExtractRegion() {
   const float x1 = static_cast<float>(box.right() * size.wPt / PageWidthPx());
   const float y0 = static_cast<float>((PageHeightPx() - box.bottom()) * size.hPt / PageHeightPx());
   const float y1 = static_cast<float>((PageHeightPx() - box.top()) * size.hPt / PageHeightPx());
+  m_ExtractPageFraction = QRectF(box.x() / PageWidthPx(), box.y() / PageHeightPx(),
+                                 box.width() / PageWidthPx(), box.height() / PageHeightPx());
   const auto fonts = QCoreApplication::applicationDirPath() + "/resources/fonts";
   const int page = ActivePage();
   auto* document = m_Document.get();
@@ -116,7 +124,8 @@ void PdfWindow::ExtractRegion() {
   m_ExtractStartViewPage = CurrentPage();
   statusBar()->showMessage("Reading selected PDF region… Esc cancels.");
   m_ExtractWork = std::async(std::launch::async, [this, document, page, x0, y0, x1, y1, path] {
-    return document->ExtractPageCoordinates(page, {x0, y0, x1, y1}, path, [this] { return m_ExtractCancel.load(); });
+    return document->ExtractPageCoordinates(page, {x0, y0, x1, y1}, path, [this] { return m_ExtractCancel.load(); },
+                                            pdfview::RasterizeOcrFonts);
   });
   if (m_ExtractPoll) m_ExtractPoll->start();
 }
@@ -264,16 +273,12 @@ void PdfWindow::ShowExtractReview() {
   if (!wasVisible && hasCandidates && m_Page && m_Page->width() > 0) {
     // Fit the sheet before sizing the candidate details. The dialog's eventual width
     // controls where source lines wrap, so determine it before measuring the table rows.
-    const int oldPageWidth = m_Page->width();
     FitWidth();
-    const double pageScale = static_cast<double>(m_Page->width()) / oldPageWidth;
-    m_ExtractStart *= pageScale;
-    m_ExtractEnd *= pageScale;
   }
   if (!wasVisible && scanned)
     dialogWidth = std::min(780, availableWidth);
   if (!wasVisible && hasCandidates && !scanned && m_Scroll && m_Page) {
-    const QRect highlight = QRectF(m_ExtractStart, m_ExtractEnd).normalized().toAlignedRect();
+    const QRect highlight = ExtractHighlightRect().toAlignedRect();
     const QRect sourceInViewport(m_Page->mapTo(m_Scroll->viewport(), highlight.topLeft()), highlight.size());
     constexpr int reviewGap = 28;
     const int leftSpace = sourceInViewport.left() - reviewGap;
@@ -456,7 +461,7 @@ void PdfWindow::ShowExtractReview() {
                                             : hasSkippedRows ? 260 : 156;
     m_ExtractReview->resize(dialogWidth, desiredHeight);
     if (hasCandidates && m_Scroll && m_Page) {
-      const QRect highlight = QRectF(m_ExtractStart, m_ExtractEnd).normalized().toAlignedRect();
+      const QRect highlight = ExtractHighlightRect().toAlignedRect();
       const QRect sourceInViewport(m_Page->mapTo(m_Scroll->viewport(), highlight.topLeft()), highlight.size());
       const int leftSpace = sourceInViewport.left() - 16;
       const int rightSpace = m_Scroll->viewport()->width() - sourceInViewport.right() - 16;
@@ -479,7 +484,7 @@ void PdfWindow::ShowExtractReview() {
   // card occupies the left panel; when horizontal panning is available, center the
   // selected region in the page area that remains visible beside the card.
   if (m_ExtractBox && m_Scroll && m_Page) {
-    const QRect highlight = QRectF(m_ExtractStart, m_ExtractEnd).normalized().toAlignedRect();
+    const QRect highlight = ExtractHighlightRect().toAlignedRect();
     const QPoint boxLeft = m_Page->mapTo(m_Scroll->viewport(), highlight.topLeft());
     const QPoint boxRight = m_Page->mapTo(m_Scroll->viewport(), highlight.bottomRight());
     const int cardRight = m_Scroll->viewport()->mapFromGlobal(

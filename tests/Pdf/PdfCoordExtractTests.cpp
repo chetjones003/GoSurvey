@@ -463,7 +463,7 @@ TEST_CASE("Scanned coordinate tables preserve printed values", "[issue1640]") {
     INFO(file);
     const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures" / file);
     REQUIRE(opened.doc);
-    const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts");
+    const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
     INFO(result.message);
     REQUIRE(result.status == ExtractStatus::Ok);
     const std::string name = file;
@@ -498,7 +498,7 @@ TEST_CASE("Unreadable scans cannot produce coordinates", "[issue1640]") {
     INFO(file);
     const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures" / file);
     REQUIRE(opened.doc);
-    const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts");
+    const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
     CHECK(result.candidates.empty());
     CHECK(result.message.find("unreadable") != std::string::npos);
   }
@@ -510,7 +510,7 @@ TEST_CASE("A cancelled scan does not return coordinates", "[issue1640]") {
   REQUIRE(opened.doc);
   int calls = 0;
   const auto result = opened.doc->ExtractPageCoordinates(
-      0, {12, 24, 350, 110}, root / "resources/fonts", [&] { return ++calls > 4; });
+      0, {12, 24, 350, 110}, root / "resources/fonts", [&] { return ++calls > 4; }, RasterizeOcrFonts);
   CHECK(calls > 4);
   CHECK(result.candidates.empty());
 }
@@ -520,7 +520,7 @@ TEST_CASE("A ruled coordinate table is readable on a letter-size scan", "[issue1
   const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures/ocr-letter-grid.pdf");
   REQUIRE(opened.doc);
   for (const ObjBox area : {ObjBox{7, 700, 350, 776}, ObjBox{0, 0, 612, 792}}) {
-    const auto result = opened.doc->ExtractPageCoordinates(0, area, root / "resources/fonts");
+    const auto result = opened.doc->ExtractPageCoordinates(0, area, root / "resources/fonts", {}, RasterizeOcrFonts);
     INFO(result.message);
     REQUIRE(result.candidates.size() == 2);
     CHECK(result.candidates[0].northing == 123456.789);
@@ -538,7 +538,7 @@ TEST_CASE("Handwriting-like table digits cannot become coordinates", "[issue1640
     INFO(name);
     const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures" / name);
     REQUIRE(opened.doc);
-    const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts");
+    const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
     INFO(result.message);
     REQUIRE(result.candidates.size() == 1);
     CHECK(result.candidates[0].northing == 123456.789);
@@ -553,7 +553,7 @@ TEST_CASE("Printed N/E callouts with colon separators preserve zero digits", "[i
   const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
   const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures/ocr-callout.pdf");
   REQUIRE(opened.doc);
-  const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts");
+  const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
   INFO(result.message);
   REQUIRE(result.candidates.size() == 1);
   CHECK(result.candidates[0].northing == 102304.507);
@@ -581,4 +581,83 @@ TEST_CASE("A second OCR fragment cannot overwrite a scanned coordinate field", "
   REQUIRE(result.skippedTableRows.size() == 2);
   CHECK(result.skippedTableRows[0].reason == "Multiple OCR fragments in a coordinate field");
   CHECK(result.skippedTableRows[1].reason == "Incomplete or invalid OCR coordinate");
+}
+
+TEST_CASE("OCR keeps a thin sign and skips an ambiguous decimal mark", "[issue1640]") {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+  for (const auto* name : {"ocr-small-punctuation.pdf", "ocr-ambiguous-comma.pdf"}) {
+    INFO(name);
+    const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures" / name);
+    REQUIRE(opened.doc);
+    const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
+    INFO(result.message);
+    REQUIRE(result.candidates.size() == 1);
+    CHECK(result.candidates[0].northing == -123456.789);
+    CHECK(result.candidates[0].easting == 987654.321);
+    REQUIRE(result.skippedTableRows.size() == 1);
+    CHECK(result.skippedTableRows[0].reason == "Low-confidence OCR digit");
+  }
+}
+
+TEST_CASE("OCR rejects a field cut by the selection and runs behind a vector border", "[issue1640]") {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+  const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures/ocr-vector-border.pdf");
+  REQUIRE(opened.doc);
+  const auto full = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
+  INFO(full.message);
+  REQUIRE(full.candidates.size() == 2);
+  CHECK(full.candidates[0].easting == 987654.321);
+  const auto clipped = opened.doc->ExtractPageCoordinates(0, {12, 24, 196, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
+  CHECK(clipped.candidates.empty());
+  CHECK_FALSE(clipped.skippedTableRows.empty());
+}
+
+TEST_CASE("Unreadable OCR labels and headers cannot hide coordinate fields", "[issue1640]") {
+  const std::vector<DimText> callouts{
+    {"N:100", 10, 88, 42, 98, 1, true},
+    {"E:???", 10, 70, 42, 80, 0, true},
+    {"N:???", 70, 53, 102, 63, 0, true},
+    {"E:200", 70, 35, 102, 45, 1, true},
+  };
+  const auto paired = ExtractCoordinates(callouts, 0, 0, 180, 120);
+  CHECK(paired.candidates.empty());
+  CHECK(paired.skippedTableRows.size() == 2);
+  const std::vector<DimText> table{
+    {"NORTHING", 10, 70, 42, 80, 1, true},
+    {"EASTING", 70, 70, 100, 80, 1, true},
+    {"ELEVAT?ON", 120, 70, 160, 80, 0, true},
+    {"593503.0813", 10, 52, 46, 62, 1, true},
+    {"1349847.5053", 65, 52, 110, 62, 1, true},
+    {"???", 120, 52, 150, 62, 0, true},
+  };
+  const auto rows = ExtractCoordinates(table, 0, 0, 180, 90);
+  CHECK(rows.candidates.empty());
+  REQUIRE(rows.skippedTableRows.size() == 1);
+  CHECK(rows.skippedTableRows[0].reason == "Low-confidence OCR digit");
+}
+
+TEST_CASE("A one-pixel sign is never dropped from a scanned coordinate", "[issue1640]") {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+  const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures/ocr-single-pixel-sign.pdf");
+  REQUIRE(opened.doc);
+  const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
+  INFO(result.message);
+  CHECK(result.candidates.empty());
+  REQUIRE(result.skippedTableRows.size() == 2);
+  CHECK(result.skippedTableRows[0].reason == "Low-confidence OCR digit");
+}
+
+TEST_CASE("A deskewed page-edge coordinate keeps its leading digit in the review crop", "[issue1640]") {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+  const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures/ocr-deskew-edge.pdf");
+  REQUIRE(opened.doc);
+  const auto page = opened.doc->Sizes().front();
+  const auto result = opened.doc->ExtractPageCoordinates(0, {0, 0, page.wPt, page.hPt}, root / "resources/fonts", {}, RasterizeOcrFonts);
+  REQUIRE_FALSE(result.candidates.empty());
+  const auto& first = result.candidates.front();
+  CHECK(first.northing == 123456.789);
+  REQUIRE(first.sourceImage);
+  // The whole first row spans over 1,030 pixels at 300 dpi. Clamping the
+  // deskewed x coordinate to the page edge before rotating loses its start.
+  CHECK(first.sourceImage->width >= 1030);
 }
