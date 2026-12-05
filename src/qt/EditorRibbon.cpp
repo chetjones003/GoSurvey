@@ -78,6 +78,11 @@
 
 namespace {
 QString Text(const char* text) { return QString::fromUtf8(text); }
+QString RibbonIconPath(QString icon) {
+  if (!icon.endsWith(".png", Qt::CaseInsensitive) && !icon.endsWith(".svg", Qt::CaseInsensitive))
+    icon += ".png";
+  return icon;
+}
 bool NeedsNativeDialog(const QString& command) {
   static const QSet<QString> pending = {"@pointGroups", "@volumes",
       "@connectionModes", "@blockPalettes", "@createBlock", "@batchPlot", "@pageSetup", "BEDIT", "INSERT"};
@@ -1396,9 +1401,9 @@ void EditorWindow::BuildRibbonPages() {
       column->addLayout(grid, 1); int col = 0, row = 0; QList<QAction*> actions;
       for (const auto& item : qtribbon::kButtons) {
         if (Text(item.tab) != name || Text(item.panel) != panelName) continue;
-        auto* action = new QAction(CadCommandIcon(Text(item.icon) + ".png"), item.large ? Text(item.label) : Text(item.label).replace('\n', ' '), this);
+        auto* action = new QAction(CadCommandIcon(RibbonIconPath(Text(item.icon))), item.large ? Text(item.label) : Text(item.label).replace('\n', ' '), this);
         action->setObjectName("ribbon_" + Text(item.id).mid(2)); action->setProperty("ribbonId", Text(item.id));
-        action->setProperty("ribbonCommand", Text(item.command)); action->setProperty("cadIcon", Text(item.icon) + ".png");
+        action->setProperty("ribbonCommand", Text(item.command)); action->setProperty("cadIcon", RibbonIconPath(Text(item.icon)));
         action->setProperty("releasePlaceholder", item.placeholder);
         action->setProperty("nativeDialogPending", NeedsNativeDialog(Text(item.command)));
         const QString help = Text(item.tooltip) + (NeedsNativeDialog(Text(item.command)) ? "\nThis command's dialog is not available in this editor yet." : "");
@@ -1425,9 +1430,9 @@ void EditorWindow::BuildRibbonPages() {
             Text(item.id) == "##GeoMarkPosition" || Text(item.id) == "##TsVisCheck" || Text(item.id) == "##TsXBreak") {
           auto* menu = new QMenu(button); menu->setToolTipsVisible(true);
           auto add = [&](const QString& label, const QString& command, const QString& icon = {}) {
-            auto* option = menu->addAction(icon.isEmpty() ? action->icon() : CadCommandIcon(icon + ".png"), label);
+            auto* option = menu->addAction(icon.isEmpty() ? action->icon() : CadCommandIcon(RibbonIconPath(icon)), label);
             option->setProperty("ribbonCommand", command); option->setToolTip(command);
-            option->setProperty("cadIcon", icon.isEmpty() ? action->property("cadIcon") : QVariant(icon + ".png"));
+            option->setProperty("cadIcon", icon.isEmpty() ? action->property("cadIcon") : QVariant(RibbonIconPath(icon)));
             option->setEnabled(!NeedsNativeDialog(command));
             if (NeedsNativeDialog(command)) option->setToolTip("This command's dialog is not available in this editor yet.");
             connect(option, &QAction::triggered, this, [this, command] { RunRibbonAction(command); });
@@ -1998,7 +2003,15 @@ void EditorWindow::RefreshRibbon() {
     action->setEnabled(enabled);
     if (id == "##GeoMap") {
       const auto& map = OnlineMapInfoOf(m_State.drawing.drawingSettings.onlineMap);
-      action->setText(Text(map.label)); action->setProperty("cadIcon", Text(map.icon) + ".png"); action->setIcon(CadCommandIcon(Text(map.icon) + ".png"));
+      const auto iconPath = RibbonIconPath(Text(map.icon));
+      const auto icon = CadCommandIcon(iconPath);
+      action->setText(Text(map.label)); action->setProperty("cadIcon", iconPath); action->setIcon(icon);
+      // QToolButton's default-action icon can remain stale after the online-map action changes
+      // at runtime. Keep the visible ribbon control synchronized with its selected map source.
+      if (auto* button = findChild<QToolButton*>("tool_GeoMap")) {
+        button->setText(Text(map.label));
+        button->setIcon(icon);
+      }
     }
   }
   if (auto* wrapper = findChild<QWidget*>("ribbonWrapper")) FitRibbonChrome(wrapper);
