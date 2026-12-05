@@ -32,6 +32,7 @@ void AddTangentGrips(const Alignment& a, int i, std::vector<Grip>* g) {
   const std::vector<Entity>& es = a.Entities();
   const Entity& e = es[static_cast<size_t>(i)];
   assert(e.kind == EntityKind::Line);
+  if (e.constraint == Entity::Constraint::Free) return;  // endpoints are driven by its adjacent curves
   const Point2 start = a.GetPointAtStation(a.EntityStartStation(i));
   const Point2 end = a.GetPointAtStation(a.EntityEndStation(i));
   Point2 pi;

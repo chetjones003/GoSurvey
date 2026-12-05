@@ -582,17 +582,31 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         NoteSkip(skipHist, "AECC_PARCEL(feature-line site container; cached preview omitted)");
         return;
       }
+      // Civil 3D alignment label groups only store bounding-box rectangles (or origin-anchored empty boxes)
+      // in proxy graphics; never pollute model space with giant white proxy boxes.
+      if (std::strcmp(className, "AECC_ALIGNMENT_STATION_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_VAGEOMPOINT_LABELING") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_DESIGN_SPEED_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_CANT_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_STATION_EQUATION_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_STATION_OFFSET_LABEL") == 0) {
+        NoteSkip(skipHist, (std::string(className) + "(bounding-box proxy omitted)").c_str());
+        return;
+      }
       const auto preview = libredwgcivil::DecodeProxyGraphicPolylines(
           ent->preview, static_cast<std::size_t>(ent->preview_size));
       const bool parcelLabelBox = std::strcmp(className, "AECC_PARCEL") == 0 &&
           preview && preview->size() == 1 && preview->front().size() == 5;
       // A Civil object that draws nothing (an unlabelled label group, a parcel with no label) stores
-      // its default label box (1.5 x 0.12 or 2.5 x 0.2) at the world origin. Importing it
-      // it puts thousands of stray outlines three million feet from the site.
+      // its default label box (1.5 x 0.12, 1.0 x 0.2, or 2.5 x 0.2) at the world origin. Importing it
+      // puts stray outlines millions of feet from the site.
       if (preview.has_value() && preview->size() == 1 &&
           std::all_of(preview->front().begin(), preview->front().end(), [parcelLabelBox](const CadPoint& v) {
             return v.z == 0.0 && v.x >= 0.0 && v.y >= 0.0 &&
-                   ((v.x <= 1.5 && v.y <= 0.12) ||
+                   ((v.x <= 1.5 && v.y <= 0.25) ||
                     (parcelLabelBox && (v.x == 0.0 || v.x == 2.5) && (v.y == 0.0 || v.y == 0.2))); })) {
         NoteSkip(skipHist, (std::string(className) + "(empty graphics)").c_str());
         return;
