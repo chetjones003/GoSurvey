@@ -569,13 +569,16 @@ TEST_CASE("A second OCR fragment cannot overwrite a scanned coordinate field", "
     {"593503.0813", 10, 52, 46, 62, 1, true},
     {"1349847.", 66, 52, 90, 62, 1, true},
     {"5053", 96, 52, 110, 62, 1, true},
-    {"593487.2213", 10, 34, 46, 44, 1, true},
-    {"1349910.8809", 65, 34, 110, 44, 1, true},
+    {"593,487.2213", 10, 34, 46, 44, 1, true},
+    {"1,349,910.8809", 65, 34, 110, 44, 1, true},
+    {"593346.", 10, 16, 46, 26, 1, true},
+    {"1349875.7233", 65, 16, 110, 26, 1, true},
   };
   const auto result = ExtractCoordinates(texts, 0, 0, 140, 90);
   REQUIRE(result.candidates.size() == 1);
   CHECK(result.candidates.front().northing == 593487.2213);
   CHECK(result.candidates.front().easting == 1349910.8809);
-  REQUIRE(result.skippedTableRows.size() == 1);
-  CHECK(result.skippedTableRows.front().reason == "Multiple OCR fragments in a coordinate field");
+  REQUIRE(result.skippedTableRows.size() == 2);
+  CHECK(result.skippedTableRows[0].reason == "Multiple OCR fragments in a coordinate field");
+  CHECK(result.skippedTableRows[1].reason == "Incomplete or invalid OCR coordinate");
 }
