@@ -19,6 +19,12 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
+## 0.8.53
+
+- The Start page and What's New page now display correctly at larger Windows text sizes.
+- Command suggestions have a solid theme-matched background, and geolocation tools use clearer icons that update with the selected map.
+- Ribbon buttons are larger and easier to select.
+
 ## 0.8.45
 
 - RECT now lets you enter a rectangle’s length and width at the cursor, with the preview matching the typed dimensions and sides aligned to the UCS for a Z-rotated UCS.
