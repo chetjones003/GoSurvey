@@ -525,7 +525,8 @@ void LocalArc(AppCommandState& st, double cx, double cy, double r, double a0, do
 // null or shorter than `xyz`'s vertex count means every segment stays straight, matching every
 // caller that predates bulge support (POLYLINE_2D/POLYLINE_3D below have no bulge concept at all).
 void LocalPolyline(AppCommandState& st, const std::vector<double>& xyz, bool closed,
-                   const EntityAttributes& at, const std::vector<double>* bulge = nullptr) {
+                   const EntityAttributes& at, const std::vector<double>* bulge = nullptr,
+                   const ray3d::Vec3& normal = {0.0, 0.0, 1.0}) {
   const size_t nv = xyz.size() / 3;
   if (nv < 2)
     return;
@@ -550,6 +551,17 @@ void LocalPolyline(AppCommandState& st, const std::vector<double>& xyz, bool clo
     if (bulge)
       for (size_t i = 0; i < nv && i < bulge->size(); ++i)
         st.drawing.userPolylineVertsBulge[tail + i] = static_cast<float>((*bulge)[i]);
+  }
+  auto& normals = st.drawing.userPolylineVertsNormal;
+  const bool tilted = !DwgExtrusionIsFlat(normal.x, normal.y, normal.z);
+  if (tilted || !normals.empty())
+    SyncPolylineNormal(normals, st.drawing.userPolylineVerts.size());
+  if (tilted) {
+    for (size_t k = normals.size() - nv * 3; k < normals.size(); k += 3) {
+      normals[k] = static_cast<float>(normal.x);
+      normals[k + 1] = static_cast<float>(normal.y);
+      normals[k + 2] = static_cast<float>(normal.z);
+    }
   }
 }
 
@@ -1405,6 +1417,18 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
   }
   FillFromState(st, dwg, hdr, log, outputVersion, asDxf);
   dwg_resolve_objectrefs_silent(dwg);
+  // LibreDWG creates 3D polyline vertices on layer 0 before the writer sets the parent's layer.
+  // AutoCAD AUDIT requires the vertices to use the same layer as the owning polyline.
+  for (BITCODE_BL i = 0; i < dwg->num_objects; ++i) {
+    auto& obj = dwg->object[i];
+    if (obj.fixedtype != DWG_TYPE_VERTEX_3D || obj.tio.entity == nullptr ||
+        obj.tio.entity->ownerhandle == nullptr)
+      continue;
+    auto* vertex = obj.tio.entity;
+    const auto* owner = dwg_resolve_handle_silent(dwg, vertex->ownerhandle->absolute_ref);
+    if (owner != nullptr && owner->fixedtype == DWG_TYPE_POLYLINE_3D && owner->tio.entity != nullptr)
+      vertex->layer = owner->tio.entity->layer;
+  }
   if (!asDxf) {  // REQ-362 item 2: the map pin other programs read (DWG only)
     DwgGeoData geo;
     std::string why;
@@ -1447,6 +1471,24 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
       log.push_back("DXF export complete: R2018 (LibreDWG ASCII; independent of the DWG save-version preference).");
     }
   } else {
+    // The LibreDWG template's model view points at unrelated coordinates. Preserve GoSurvey's
+    // unrotated model view so AutoCAD opens at the drawing's working area.
+    if (st.activeSpaceIndex == kModelSpaceIndex && CadViewIsPlan(st) &&
+        st.viewportRollDeg == 0.f && st.viewportProjection == Camera::Projection::Orthographic &&
+        std::isfinite(st.viewportZoom) && st.viewportZoom > 0.f) {
+      const auto camera = CadViewCamera(st);
+      const double x = camera.targetX + st.drawing.worldDocumentOriginX;
+      const double y = camera.targetY + st.drawing.worldDocumentOriginY;
+      auto* viewport = FindActiveModelViewport(dwg);
+      if (viewport != nullptr && viewport->VIEWSIZE > 0.0 &&
+          std::isfinite(x) && std::isfinite(y)) {
+        const double height = 2.0 * camera.orthoHalfH;
+        viewport->view_width *= height / viewport->VIEWSIZE;
+        viewport->VIEWSIZE = height;
+        viewport->VIEWCTR = {x, y};
+        viewport->VIEWMODE &= ~1u;  // Orthographic projection.
+      }
+    }
     ok = WriteDwgFile(pathUtf8, dwg, log);
     if (ok) {
       log.push_back(std::string("DWG export complete: ") + DwgSaveVersionDisplayName(outputVersion) +
