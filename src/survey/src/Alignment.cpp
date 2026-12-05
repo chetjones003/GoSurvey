@@ -81,6 +81,12 @@ Point2 Alignment::PointInEntity(int i, double s) const {
   return Add(e.start, d.x, d.y);
 }
 
+Point2 Alignment::PointAtEntityDistance(int entityIndex, double s) const {
+  if (entityIndex < 0 || static_cast<size_t>(entityIndex) >= entities_.size()) return {};
+  const Entity& entity = entities_[static_cast<size_t>(entityIndex)];
+  return PointInEntity(entityIndex, std::clamp(s, 0.0, entity.length));
+}
+
 double Alignment::AzimuthInEntity(int i, double s) const {
   const Entity& e = entities_[static_cast<size_t>(i)];
   if (e.kind == EntityKind::Spiral) return NormAz(e.startAzimuth + SpiralHeadingDelta(e, s));
@@ -688,29 +694,34 @@ std::vector<GeometryPoint> Alignment::GeometryPoints() const {
       if (prev != nullptr && prev->kind == EntityKind::Line) push(GeometryPointCode::TanTan, e.start, EntityStartStation(i), i);
       push(GeometryPointCode::LineMidPt, PointInEntity(i, e.length * 0.5), EntityStartStation(i) + e.length * 0.5, i);
     } else if (e.kind == EntityKind::Arc) {
-      GeometryPointCode startCode = GeometryPointCode::TanCurve;
-      if (prev != nullptr && prev->kind == EntityKind::Arc)
-        startCode = prev->right == e.right ? GeometryPointCode::CompCurveCurve : GeometryPointCode::RevCurveCurve;
-      push(startCode, e.start, EntityStartStation(i), i);
+      if (prev != nullptr) {
+        if (prev->kind == EntityKind::Line)
+          push(GeometryPointCode::TanCurve, e.start, EntityStartStation(i), i);
+        else if (prev->kind == EntityKind::Arc)
+          push(prev->right == e.right ? GeometryPointCode::CompCurveCurve : GeometryPointCode::RevCurveCurve,
+               e.start, EntityStartStation(i), i);
+        // When prev is a Spiral, the Spiral already emitted SpiralCurve (SC) at this junction.
+      }
       CurveData cd;
       (void)CurveDataFor(i, &cd);
       if (cd.hasPI) push(GeometryPointCode::CurvePI, cd.pi, EntityStartStation(i), i);
       push(GeometryPointCode::CurveCenter, cd.center, EntityStartStation(i), i);
       push(GeometryPointCode::CurveMidPt, PointInEntity(i, e.length * 0.5), EntityStartStation(i) + e.length * 0.5, i);
-      if (next == nullptr || next->kind == EntityKind::Line)
+      if (next != nullptr && next->kind == EntityKind::Line)
         push(GeometryPointCode::CurveTan, PointInEntity(i, e.length), EntityEndStation(i), i);
     } else if (e.kind == EntityKind::Spiral) {
-      GeometryPointCode startCode = GeometryPointCode::TanSpiral;
       if (prev != nullptr) {
-        if (prev->kind == EntityKind::Arc)
-          startCode = GeometryPointCode::CurveSpiral;
+        if (prev->kind == EntityKind::Line)
+          push(GeometryPointCode::TanSpiral, e.start, EntityStartStation(i), i);
+        else if (prev->kind == EntityKind::Arc)
+          push(GeometryPointCode::CurveSpiral, e.start, EntityStartStation(i), i);
         else if (prev->kind == EntityKind::Spiral)
-          startCode = prev->right == e.right ? GeometryPointCode::SpiralSpiral : GeometryPointCode::RevSpiral;
+          push(prev->right == e.right ? GeometryPointCode::SpiralSpiral : GeometryPointCode::RevSpiral,
+               e.start, EntityStartStation(i), i);
       }
-      push(startCode, e.start, EntityStartStation(i), i);
       SpiralData sd;
       if (SpiralDataFor(i, *this, &sd) && sd.tangentEnd) push(GeometryPointCode::SpiralPI, sd.spi, EntityStartStation(i), i);
-      if (next == nullptr || next->kind == EntityKind::Line)
+      if (next != nullptr && next->kind == EntityKind::Line)
         push(GeometryPointCode::SpiralTan, PointInEntity(i, e.length), EntityEndStation(i), i);
       else if (next != nullptr && next->kind == EntityKind::Arc)
         push(GeometryPointCode::SpiralCurve, PointInEntity(i, e.length), EntityEndStation(i), i);
