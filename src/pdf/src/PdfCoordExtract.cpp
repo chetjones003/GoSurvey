@@ -117,6 +117,17 @@ bool TryParseCoordinateDouble(const std::string& raw, double& out) {
   return TryParseDouble(Trim(s), out);
 }
 
+bool TryParseScannedCoordinate(const std::string& cell, double& out) {
+  // A leading or trailing decimal mark can be a clipped coordinate fragment.
+  // Commas are valid only at complete thousands group boundaries.
+  static const std::regex whole(R"(^[-+]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?(?:\s*(?:['"]|[Ff][Tt]))?$)");
+  if (!std::regex_match(cell, whole))
+    return false;
+  std::string normalized = cell;
+  normalized.erase(std::remove(normalized.begin(), normalized.end(), ','), normalized.end());
+  return TryParseCoordinateDouble(normalized, out);
+}
+
 bool TryParseInt(const std::string& s, int& out) {
   try {
     size_t pos = 0;
@@ -359,6 +370,13 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
           continue;
         }
         const std::string cell = Trim(run.text);
+        const auto readCoordinate = [&](double& value) {
+          if (!run.fromScannedImage)
+            return TryParseCoordinateDouble(cell, value);
+          const bool valid = TryParseScannedCoordinate(cell, value);
+          malformedOcr |= !valid;
+          return valid;
+        };
         switch (best->kind) {
         case Col::Point: {
           int v;
@@ -371,15 +389,13 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
           break;
         case Col::Elevation: {
           double v;
-          if (TryParseCoordinateDouble(cell, v))
+          if (readCoordinate(v))
             c.elevation = v;
-          else
-            malformedOcr |= run.fromScannedImage;
           break;
         }
         case Col::Northing: {
           double v;
-          if (TryParseCoordinateDouble(cell, v)) {
+          if (readCoordinate(v)) {
             c.northing = v;
             rowHaveN = true;
           }
@@ -387,7 +403,7 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
         }
         case Col::Easting: {
           double v;
-          if (TryParseCoordinateDouble(cell, v)) {
+          if (readCoordinate(v)) {
             c.easting = v;
             rowHaveE = true;
           }
@@ -418,7 +434,7 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
         else if (fragmentedOcr)
           skip.reason = "Multiple OCR fragments in a coordinate field";
         else if (malformedOcr)
-          skip.reason = "Unreadable OCR elevation";
+          skip.reason = "Incomplete or invalid OCR coordinate";
         else if (unreadableCoordinates)
           skip.reason = "Northing or easting contains unreadable SHX characters";
         else if (!rowHaveN && !rowHaveE)
