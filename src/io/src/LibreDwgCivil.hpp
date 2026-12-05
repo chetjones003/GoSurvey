@@ -324,6 +324,43 @@ struct AlignmentCornerRecord {
   double spiralIn = 0.0, spiralOut = 0.0;  ///< Clothoid lengths; 0 for a plain curve.
 };
 
+/// Civil 3D alignment sub-entity kinds verified against Civil 3D 2026 DWG serialization.
+enum class AlignmentSubEntityKind : uint8_t {
+  FixedLineTwoPoints = 0,
+  FloatLinePrevThroughPoint = 1,
+  FloatLinePrevByLength = 2,
+  FloatLineNextByLength = 3,
+  FreeLineBetweenCurves = 4,
+  FixedCurveCenterRadius = 5,
+  FixedCurveThreePoints = 6,
+  FloatCurvePrevThroughPoint = 7,
+  FloatCurvePrevRadiusLength = 8,
+  FreeCurveThroughPoint = 9,
+  FreeCurveRadius = 10,
+  FloatCurveNextRadiusLength = 11,
+  FixedSpiralOutCurve = 12,
+  FloatSpiralPrev = 13,
+  FreeScs = 14,
+};
+
+struct AlignmentSubEntityRecord {
+  AlignmentSubEntityKind kind = AlignmentSubEntityKind::FixedLineTwoPoints;
+  uint32_t id = 0, previous = 0, next = 0;
+  double ax = 0.0, ay = 0.0;
+  double bx = 0.0, by = 0.0;
+  double cx = 0.0, cy = 0.0;
+  double radius = 0.0;
+  double length = 0.0;
+  double spiralIn = 0.0, spiralOut = 0.0;
+  uint32_t spiralType = 256;  ///< 256 = Clothoid.
+  bool clockwise = true;
+};
+
+struct AlignmentDesignSpeedRecord {
+  double rawStation = 0.0;
+  double speed = 0.0;
+};
+
 struct AlignmentEquationRecord {
   double rawStationBack = 0.0;
   double stationAhead = 0.0;
@@ -332,18 +369,58 @@ struct AlignmentEquationRecord {
 
 struct AlignmentRecord {
   std::u16string name;
+  std::u16string description;
+  std::optional<uint32_t> alignmentType;  ///< 1=Centerline, 2=Offset, 3=CurbReturn, 4=Utility/Misc, 5=Rail.
   std::optional<double> startingStation;
+  std::vector<AlignmentSubEntityRecord> subEntities;
   std::vector<AlignmentTangentRecord> tangents;
   std::vector<AlignmentCornerRecord> corners;
+  std::vector<AlignmentDesignSpeedRecord> designSpeeds;
   std::vector<AlignmentEquationRecord> equations;
 };
 
-/// Reads an AECC_ALIGNMENT's custom data: name (first string of the string stream), starting station, and the
-/// definitions of its fixed tangents (two points each), free curves (radius) and free spiral-curve-spiral groups
-/// (spiral in, radius, spiral out) with the sub-entity links between them, and its station equations. Other
-/// sub-entity kinds are not decoded; the caller finds them as links that no decoded record has. Nullopt when no
-/// tangent is found.
+/// Reads an AECC_ALIGNMENT's custom data: name, description, type, starting station, sub-entities (fixed/floating/free
+/// lines, curves, spirals and spiral-curve-spiral groups), design speeds, and station equations.
 [[nodiscard]] std::optional<AlignmentRecord> DecodeAlignment(const unsigned char* bytes, std::size_t bitCount,
                                                              std::size_t stringStart, std::size_t stringBitCount);
+
+struct AlignmentStyleDisplayComponent {
+  bool visible = true;
+  uint32_t color = 0xc0000000u;  ///< Civil color word: 0xc0 = ByLayer, 0xc3 = ACI, 0xc2 = RGB.
+  int16_t lineweight = -1;
+};
+
+inline constexpr std::size_t kAlignmentStylePlanComponentCount = 8;
+inline constexpr std::size_t kAlignmentStyleLineDisplay = 0;
+inline constexpr std::size_t kAlignmentStyleCurveDisplay = 1;
+inline constexpr std::size_t kAlignmentStyleSpiralDisplay = 2;
+inline constexpr std::size_t kAlignmentStyleArrowDisplay = 3;
+
+struct AlignmentStyleRecord {
+  std::u16string name;
+  std::array<AlignmentStyleDisplayComponent, kAlignmentStylePlanComponentCount> components{};
+};
+
+/// Revision-1214 Civil 3D alignment styles: name and the eight plan display components.
+[[nodiscard]] std::optional<AlignmentStyleRecord> DecodeAlignmentStyle(
+    const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart, std::size_t stringBitCount);
+
+struct AlignmentStationLabelGroupRecord {
+  double majorIncrement = 0.0;
+};
+
+/// Reads the station increment of an AECC_ALIGNMENT_STATION_LABEL_GROUP.
+[[nodiscard]] std::optional<AlignmentStationLabelGroupRecord> DecodeAlignmentStationLabelGroup(
+    const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart, std::size_t stringBitCount);
+
+struct StationOffsetLabelRecord {
+  CadPoint anchor{};      ///< World x, y of the labelled point.
+  CadPoint dragOffset{};  ///< World dx, dy from anchor to dragged label location.
+  bool dragged = false;
+};
+
+/// Reads an AECC_STATION_OFFSET_LABEL's anchor point (verified against its duplicate compact copy) and drag offset.
+[[nodiscard]] std::optional<StationOffsetLabelRecord> DecodeStationOffsetLabel(
+    const unsigned char* unknownBits, std::size_t unknownBitCount);
 
 }  // namespace libredwgcivil

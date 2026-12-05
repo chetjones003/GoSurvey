@@ -401,7 +401,12 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   bodyLayout->addWidget(welcome);
 
   auto* actionRow = new QHBoxLayout();
+  actionRow->setContentsMargins(0, 0, 0, 0);
   actionRow->setSpacing(8);
+  // The row sits inside a resizable QScrollArea. Keep its child size hints in the
+  // scroll area's minimum-size calculation so DPI/style changes cannot squeeze
+  // the two-line cards down to a single line.
+  actionRow->setSizeConstraint(QLayout::SetMinimumSize);
   auto addActionCard = [&](const QString& name, const QString& iconName, const QString& titleText,
                            const QString& description, const QString& accent,
                            std::function<void()> action) {
@@ -409,7 +414,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     card->setObjectName(name);
     card->setAccessibleName(titleText);
     card->setCursor(Qt::PointingHandCursor);
-    card->setMinimumHeight(48);
+    card->setMinimumHeight(64);
     card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     card->setStyleSheet(QString(
         "QPushButton#%1 { text-align:left; background:%2; border:1px solid %3; border-left:3px solid %4; border-radius:8px; padding:0; }"
@@ -428,18 +433,22 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     icon->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(icon);
     auto* cardLayout = new QVBoxLayout();
-    cardLayout->setSpacing(0);
+    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->setSpacing(2);
+    cardLayout->setSizeConstraint(QLayout::SetMinimumSize);
     top->addLayout(cardLayout, 1);
     auto* arrow = new QLabel("→", card);
     arrow->setStyleSheet(QString("font-size:15px; color:%1; border:0;").arg(mutedColor));
     arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(arrow);
     auto* heading = new QLabel(titleText, card);
+    heading->setMinimumHeight(18);
     heading->setStyleSheet(QString("font-size:14px; font-weight:650; color:%1; border:0;").arg(textColor));
     heading->setAttribute(Qt::WA_TransparentForMouseEvents);
     cardLayout->addWidget(heading);
     auto* copy = new QLabel(description, card);
     copy->setWordWrap(true);
+    copy->setMinimumHeight(30);
     copy->setStyleSheet(QString("color:%1; border:0;").arg(mutedColor));
     copy->setAttribute(Qt::WA_TransparentForMouseEvents);
     cardLayout->addWidget(copy);

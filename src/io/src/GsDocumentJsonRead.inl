@@ -1450,6 +1450,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           if (l.contains("offset") && l["offset"].is_number()) sl.offset = l["offset"].get<double>();
           if (l.contains("x") && l["x"].is_number()) sl.fixedPoint.x = l["x"].get<double>();
           if (l.contains("y") && l["y"].is_number()) sl.fixedPoint.y = l["y"].get<double>();
+          if (l.contains("dragged") && l["dragged"].is_boolean()) sl.dragged = l["dragged"].get<bool>();
+          if (l.contains("draggedX") && l["draggedX"].is_number()) sl.draggedPoint.x = l["draggedX"].get<double>();
+          if (l.contains("draggedY") && l["draggedY"].is_number()) sl.draggedPoint.y = l["draggedY"].get<double>();
+          if (l.contains("showCoordinates") && l["showCoordinates"].is_boolean())
+            sl.showCoordinates = l["showCoordinates"].get<bool>();
           a.stationLabels.push_back(sl);
         }
       }

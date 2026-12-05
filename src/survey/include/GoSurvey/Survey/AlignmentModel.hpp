@@ -197,6 +197,9 @@ struct StationOffsetLabel {
   double internalStation = 0.0;  ///< Relative labels: the internal station they sit at.
   double offset = 0.0;           ///< Relative labels: the offset they sit at (right positive).
   Point2 fixedPoint;             ///< Fixed labels: the plan point they stay on, drawing-local.
+  bool dragged = false;          ///< True when the callout text is dragged away from its anchor with a leader.
+  Point2 draggedPoint;           ///< Dragged label text location, drawing-local.
+  bool showCoordinates = false;  ///< When true, callout includes alignment name and coordinates (Civil 3D style).
 };
 
 /// A design speed set at a station (REQ-502.1). Only one speed can sit at a station; each applies from its station onward.
@@ -402,6 +405,8 @@ class Alignment {
   [[nodiscard]] std::vector<Point2> SampleForDisplay(double maxChordHeight) const;
   /// Samples one entity for viewport display (REQ-491 per-segment styling).
   [[nodiscard]] std::vector<Point2> SampleEntityForDisplay(int entityIndex, double maxChordHeight) const;
+  /// Returns a point at distance `s` from the start of one entity.
+  [[nodiscard]] Point2 PointAtEntityDistance(int entityIndex, double s) const;
 
  private:
   /// Appends the display samples of one entity after its start point (REQ-495.1).

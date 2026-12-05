@@ -1254,9 +1254,17 @@ json BuildRoot(const AppCommandState& st) {
       if (!a.profileIds.empty()) o["profiles"] = a.profileIds;  // REQ-500: profile references, ids only
       if (!a.stationLabels.empty()) {  // REQ-492.4: station/offset labels, owned by the alignment
         json labels = json::array();
-        for (const alignment::StationOffsetLabel& l : a.stationLabels)
-          labels.push_back({{"fixed", l.fixed}, {"station", l.internalStation}, {"offset", l.offset},
-                            {"x", l.fixedPoint.x}, {"y", l.fixedPoint.y}});
+        for (const alignment::StationOffsetLabel& l : a.stationLabels) {
+          json lo = {{"fixed", l.fixed}, {"station", l.internalStation}, {"offset", l.offset},
+                     {"x", l.fixedPoint.x}, {"y", l.fixedPoint.y}};
+          if (l.dragged) {
+            lo["dragged"] = true;
+            lo["draggedX"] = l.draggedPoint.x;
+            lo["draggedY"] = l.draggedPoint.y;
+          }
+          if (l.showCoordinates) lo["showCoordinates"] = true;
+          labels.push_back(std::move(lo));
+        }
         o["stationLabels"] = std::move(labels);
       }
       if (!a.tables.empty()) {  // REQ-493: the table links, so dynamic tables keep following their alignment

@@ -29,15 +29,20 @@
 #include <QComboBox>
 #include <QListView>
 #include <QDockWidget>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFocusEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QInputDialog>
 #include <QLineEdit>
 #include <QPixmap>
 #include <QMap>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QScrollArea>
 #include <QResizeEvent>
 #include <QStatusBar>
@@ -712,10 +717,15 @@ void EditorWindow::RefreshProperties() {
     auto* text = new QLabel(value, body);
     text->setObjectName(name);
     text->setProperty("propertiesReadOnly", true);
+    text->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    text->setMinimumHeight(24);
+    text->setMargin(5);
     text->setTextInteractionFlags(Qt::TextSelectableByMouse);
     text->setToolTip("Calculated value · read-only");
-    text->setStyleSheet(QString("color:%1; font-weight:500;")
-        .arg(darkTheme ? "#b6c0c6" : "#46515a"));
+    text->setStyleSheet(QString("QLabel { color:%1; background:%2; border:1px solid %3; border-radius:4px; font-weight:500; }")
+        .arg(darkTheme ? "#d1d9de" : "#303a40",
+             darkTheme ? "#20282d" : "#f3f6f7",
+             darkTheme ? "#303b42" : "#e0e7ea"));
     addRow(grid, label, text);
   };
 
@@ -1461,6 +1471,106 @@ void EditorWindow::RefreshProperties() {
     if (index >= 0 && static_cast<size_t>(index) < st.drawing.alignments.size()) {
       const alignment::Alignment& al = st.drawing.alignments[static_cast<size_t>(index)];
       auto* rows = section("Alignment", "propertiesAlignment");
+      auto* actions = new QWidget(body);
+      auto* actionLayout = new QVBoxLayout(actions);
+      actionLayout->setContentsMargins(0, 2, 0, 6);
+      actionLayout->setSpacing(5);
+      auto* geometryButton = new QPushButton("Edit alignment geometry…", actions);
+      geometryButton->setObjectName("propAlignmentEditGeometry");
+      geometryButton->setToolTip("Edit tangents, curves, spirals, constraints, and design criteria.");
+      connect(geometryButton, &QPushButton::clicked, this, [this, name = al.name] { ShowAlignmentLayout(name); });
+      actionLayout->addWidget(geometryButton);
+      auto* equationButton = new QPushButton(QString("Station equations (%1)…").arg(al.equations.size()), actions);
+      equationButton->setObjectName("propAlignmentStationEquations");
+      actionLayout->addWidget(equationButton);
+      auto* checkButton = new QPushButton("Run design check…", actions);
+      checkButton->setObjectName("propAlignmentRunDesignCheck");
+      checkButton->setEnabled(!AlignmentStyles::EffectiveCheckSetName(st.drawing.alignmentStyles, al).empty());
+      checkButton->setToolTip(checkButton->isEnabled() ? "List design criteria findings for this alignment."
+                                                       : "Assign a design check set to enable this action.");
+      connect(checkButton, &QPushButton::clicked, this, [this, name = al.name] { Submit(Text(("ALIGNMENTCHECK " + name).c_str())); });
+      actionLayout->addWidget(checkButton);
+      auto* criteriaButton = new QPushButton("Assign design check set…", actions);
+      criteriaButton->setObjectName("propAlignmentAssignDesignCriteria");
+      criteriaButton->setEnabled(!st.drawing.alignmentCheckSets.empty());
+      criteriaButton->setToolTip(criteriaButton->isEnabled() ? "Choose the design checks used for this alignment."
+          : "Create a check set with ALIGNMENTCHECKSET NEW before assigning it.");
+      connect(criteriaButton, &QPushButton::clicked, this, [this, name = al.name] {
+        QStringList choices;
+        for (const alignment::AlignmentCheckSet& set : m_State.drawing.alignmentCheckSets)
+          choices.push_back(Text(set.name));
+        choices.push_front("None");
+        bool ok = false;
+        const QString selected = QInputDialog::getItem(this, "Design Check Set", "Check set:", choices, 0, false, &ok);
+        if (ok) Submit("ALIGNMENTCRITERIA " + Text(name) + ", " + selected);
+      });
+      actionLayout->addWidget(criteriaButton);
+      rows->addWidget(actions);
+
+      connect(equationButton, &QPushButton::clicked, this, [this, name = al.name] {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Station Equations — " + Text(name));
+        dialog.resize(520, 300);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* table = new QTableWidget(0, 3, &dialog);
+        table->setObjectName("propAlignmentEquationTable");
+        table->setHorizontalHeaderLabels({"Raw back", "Ahead", "Direction"});
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        auto refresh = [this, table, name] {
+          const auto it = std::find_if(m_State.drawing.alignments.begin(), m_State.drawing.alignments.end(),
+                                      [&](const alignment::Alignment& a) { return a.name == name; });
+          if (it == m_State.drawing.alignments.end()) return;
+          table->setRowCount(static_cast<int>(it->equations.size()));
+          for (size_t i = 0; i < it->equations.size(); ++i) {
+            const auto& e = it->equations[i];
+            table->setItem(static_cast<int>(i), 0, new QTableWidgetItem(Text(alignment::FormatStation(e.rawBack, m_State.drawing.alignmentStationFormat))));
+            table->setItem(static_cast<int>(i), 1, new QTableWidgetItem(Text(alignment::FormatStation(e.ahead, m_State.drawing.alignmentStationFormat))));
+            table->setItem(static_cast<int>(i), 2, new QTableWidgetItem(e.increasing ? "Increasing" : "Decreasing"));
+          }
+        };
+        refresh();
+        layout->addWidget(table);
+        auto* buttons = new QHBoxLayout;
+        auto* add = new QPushButton("Add…", &dialog);
+        auto* edit = new QPushButton("Edit…", &dialog);
+        auto* remove = new QPushButton("Remove", &dialog);
+        buttons->addWidget(add); buttons->addWidget(edit); buttons->addWidget(remove); buttons->addStretch(1);
+        auto station = [&dialog](const QString& title, const QString& label, const QString& initial, bool* ok) {
+          return QInputDialog::getText(&dialog, title, label, QLineEdit::Normal, initial, ok).trimmed();
+        };
+        connect(add, &QPushButton::clicked, &dialog, [this, &dialog, name, &refresh, &station] {
+          bool ok = false;
+          const QString back = station("Add Station Equation", "Raw back station:", {}, &ok); if (!ok) return;
+          const QString ahead = station("Add Station Equation", "Ahead station:", {}, &ok); if (!ok) return;
+          const QString direction = QInputDialog::getItem(&dialog, "Add Station Equation", "Direction:", {"Increasing", "Decreasing"}, 0, false, &ok);
+          if (!ok) return;
+          Submit("ALIGNMENTSTATION " + Text(name) + ", EQ, ADD, " + back + ", " + ahead + (direction == "Increasing" ? ", INC" : ", DEC")); refresh();
+        });
+        connect(edit, &QPushButton::clicked, &dialog, [this, &dialog, name, table, &refresh, &station] {
+          const int row = table->currentRow(); if (row < 0) return;
+          const auto alignmentIt = std::find_if(m_State.drawing.alignments.begin(), m_State.drawing.alignments.end(),
+                                                [&](const alignment::Alignment& a) { return a.name == name; });
+          if (alignmentIt == m_State.drawing.alignments.end() || static_cast<size_t>(row) >= alignmentIt->equations.size()) return;
+          const alignment::StationEquation& equation = alignmentIt->equations[static_cast<size_t>(row)];
+          bool ok = false;
+          const QString back = station("Edit Station Equation", "Raw back station:", QString::number(equation.rawBack, 'g', 17), &ok); if (!ok) return;
+          const QString ahead = station("Edit Station Equation", "Ahead station:", QString::number(equation.ahead, 'g', 17), &ok); if (!ok) return;
+          const int dir = table->item(row, 2)->text() == "Increasing" ? 0 : 1;
+          const QString direction = QInputDialog::getItem(&dialog, "Edit Station Equation", "Direction:", {"Increasing", "Decreasing"}, dir, false, &ok); if (!ok) return;
+          Submit("ALIGNMENTSTATION " + Text(name) + ", EQ, EDIT, " + QString::number(row + 1) + ", " + back + ", " + ahead + (direction == "Increasing" ? ", INC" : ", DEC")); refresh();
+        });
+        connect(remove, &QPushButton::clicked, &dialog, [this, name, table, &refresh] {
+          const int row = table->currentRow(); if (row < 0) return;
+          Submit("ALIGNMENTSTATION " + Text(name) + ", EQ, REMOVE, " + QString::number(row + 1)); refresh();
+        });
+        layout->addLayout(buttons);
+        auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(close);
+        dialog.exec();
+      });
       static const char* const kTypeNames[] = {"", "Centerline", "Offset", "Curb Return", "Miscellaneous", "Rail"};
       editableAlignmentField(rows, "Name", Text(al.name), "propAlignmentName", "NAME", al.name);
       editableAlignmentField(rows, "Description", Text(al.description), "propAlignmentDescription", "DESCRIPTION", al.name);
