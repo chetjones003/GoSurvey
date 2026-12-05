@@ -4,6 +4,7 @@
 #include "GoSurvey/Document/MtextRichSpans.hpp"
 
 #include <cctype>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -78,6 +79,8 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
   State open;
   std::size_t paraStart = 0;
   bool paraTagged = false;
+  bool atParagraphStart = true;
+  int listDepth = 0;
   auto closeTags = [&]() {
     if (!haveOpen) return;
     if (open.k) out += "[[/s]]";
@@ -124,7 +127,8 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
       closeTags();  // a paragraph's tags start fresh after its line break
       paraStart = out.size();
       paraTagged = false;
-    }
+      atParagraphStart = true;
+    } else atParagraphStart = false;
   };
   // The value of a code ending in ';' starting at \p k, and where it ends.
   const auto codeValue = [&](std::size_t k, std::size_t* end) {
@@ -146,6 +150,41 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
 
   for (std::size_t i = 0; i < in.size();) {
     const char c = in[i];
+    // AutoCAD stores list items as paragraph indentation followed by a marker and tab.
+    // Convert that presentation into the editor's semantic list tag and omit the marker.
+    if (atParagraphStart && i < in.size()) {
+      std::size_t markerEnd = i;
+      std::string listKind;
+      const auto tabLength = [&](std::size_t position) -> std::size_t {
+        if (in.compare(position, 2, "^I") == 0) return 2;
+        if (position < in.size() && in[position] == '\t') return 1;
+        return 0;
+      };
+      const auto marker = [&](std::size_t size, const char* kind) {
+        const auto tab = tabLength(i + size);
+        if (!tab) return;
+        listKind = kind;
+        markerEnd = i + size + tab;
+      };
+      if (in.compare(i, 7, "\\U+2022") == 0) marker(7, "bullet");
+      else if (in.compare(i, 3, "\xE2\x80\xA2") == 0) marker(3, "bullet");
+      else if (in[i] == '*') marker(1, "bullet");
+      else {
+        std::size_t p = i;
+        while (p < in.size() && in[p] >= '0' && in[p] <= '9') ++p;
+        if (p > i && p < in.size() && in[p] == '.') marker(p - i + 1, "number");
+        else if (i + 1 < in.size() && in[i + 1] == '.') {
+          if (in[i] >= 'a' && in[i] <= 'z') marker(2, "lower");
+          if (in[i] >= 'A' && in[i] <= 'Z') marker(2, "upper");
+        }
+      }
+      if (!listKind.empty()) {
+        out += "[[li:" + listKind + ":" + std::to_string(listDepth) + "]]";
+        i = markerEnd;
+        atParagraphStart = false;
+        continue;
+      }
+    }
     if (c == '%' && i + 1 < in.size() && in[i + 1] == '<') {
       const std::size_t end = FieldEnd(in, i);
       if (end != std::string::npos) {  // a field is evaluated later; its own backslash codes stay as they are
@@ -159,7 +198,7 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
       const char n = in[i + 1];
       std::size_t end = 0;
       switch (n) {
-        case 'P': case 'n': emit('\n'); i += 2; continue;
+        case 'P': case 'n': emit('\n'); listDepth = 0; i += 2; continue;
         case '~': emit(' ');  i += 2; continue;
         case '\\': emit('\\'); i += 2; continue;
         case '{': emit('{'); i += 2; continue;
@@ -220,7 +259,7 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
           i = end;
           continue;
         }
-        case 'p': {  // paragraph: its alignment (qX) is kept; tabs and indents are not
+        case 'p': {  // paragraph alignment and AutoCAD's list indentation
           const std::string v = codeValue(i + 2, &end);
           const std::size_t q = v.find('q');
           if (q != std::string::npos && q + 1 < v.size() && !paraTagged) {
@@ -229,6 +268,14 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
               out.insert(paraStart, std::string("[[pa:") + a + "]]");
               paraTagged = true;
             }
+          }
+          listDepth = 0;
+          const std::size_t indent = v.find('i');
+          if (indent != std::string::npos && indent + 1 < v.size()) {
+            char* stop = nullptr;
+            const long amount = std::strtol(v.c_str() + indent + 1, &stop, 10);
+            if (stop != v.c_str() + indent + 1 && amount < 0)
+              listDepth = std::clamp(static_cast<int>((-amount / 3) - 1), 0, 8);
           }
           i = end;
           continue;
@@ -318,18 +365,20 @@ std::string AcadMtextWireFromRich(const std::string& wire, const std::string& ba
   };
   std::string out;
   bool paragraphStart = true;
-  int listNumber = 0;
-  std::string lastList;
+  std::vector<std::pair<std::string, int>> numbering;
   for (const MtextRichSpan& span : spans) {
     std::string text = wire.substr(span.rawBegin, span.rawEnd - span.rawBegin);
     if (span.caps) MtextRichApplyCapsAscii(&text);  // AutoCAD has no caps code: the text is written in capitals
     if (paragraphStart) {
-      if (span.paraList != lastList) listNumber = 0;
-      lastList = span.paraList;
+      numbering.resize(span.paraList.empty() ? 0 : span.paraListDepth + 1);
       if (span.paraAlign != 0) out += std::string("\\pxq") + span.paraAlign + ";";
       if (!span.paraList.empty()) {  // AutoCAD's list: a hanging indent, the marker and a tab
-        ++listNumber;
-        out += "\\pxi-3,l3,t3;";
+        auto& [kind, count] = numbering.back();
+        if (kind != span.paraList) { kind = span.paraList; count = 0; }
+        const int listNumber = ++count;
+        const int indent = (span.paraListDepth + 1) * 3;
+        out += "\\pxi-" + std::to_string(indent) + ",l" + std::to_string(indent) + ",t" +
+               std::to_string(indent) + ";";
         if (span.paraList == "bullet") out += "\\U+2022";
         else if (span.paraList == "number") out += std::to_string(listNumber) + ".";
         else out += std::string(1, static_cast<char>((span.paraList == "lower" ? 'a' : 'A') + (listNumber - 1) % 26)) + ".";

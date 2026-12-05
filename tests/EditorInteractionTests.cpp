@@ -1,6 +1,7 @@
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"  // ComputeSelectionFromRect
 #include "CadDynInput.hpp"
+#include "CadSnap.hpp"
 #include "CadPropertyEdit.hpp"
 #include "CadRubberPreview.hpp"
 #include "pipe/CadPipeCommands.hpp"
@@ -647,4 +648,111 @@ TEST_CASE("Survey block marker hover follows each instance of a shared style", "
   CHECK(PickClosestSurveyPoint(st, 106.0, 3.0, 0.1f, nullptr, 10.f) == 0);
   CHECK(PickClosestSurveyPoint(st, 206.0, 3.0, 0.1f, nullptr, 10.f) == 1);
   CHECK(PickClosestSurveyPoint(st, 200.0, 0.0, 0.1f, nullptr, 10.f) == -1);
+}
+
+TEST_CASE("A dragged survey label leader picks its point and resets with the label", "[editor][survey]") {
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  SurveyPoint point;
+  point.id = 7;
+  point.labelStyle = SurveyPointLabelStyle::NumberOnly;
+  st.drawing.surveyPoints.push_back(point);
+  std::vector<std::string> log;
+  EnsureSurveyPointLabelMtext(st, 0, &log);
+  REQUIRE(FindSurveyLabelAnnIndex(st, st.drawing.surveyPoints.front()) == 0);
+  const float defaultLeft = st.drawing.cadAnnotations.front().boxMinX;
+  auto& label = st.drawing.cadAnnotations.front();
+  label.surveyLabelHasUserOffset = true;
+  label.surveyLabelUserOffsetEast = 10.f;
+  label.surveyLabelUserOffsetNorth = 8.f;
+  RepositionSurveyLabelMtextForPoint(st, 0);
+
+  const Camera camera = CadViewCamera(st);
+  ViewportPickRequest request;
+  request.viewportWidthPx = 1000.f;
+  request.viewportHeightPx = 800.f;
+  request.orthoHalfH = camera.orthoHalfH;
+  request.lineTol = camera.orthoHalfH * 8.f / request.viewportHeightPx;
+  const auto leader = BuildSurveyLabelLeader(st, point, st.drawing.cadAnnotations.front(), 1.,
+      &camera, request.viewportWidthPx, request.viewportHeightPx);
+  REQUIRE(leader);
+  request.screenX = (leader->elbow.x + leader->tip.x) * .5;
+  request.screenY = (leader->elbow.y + leader->tip.y) * .5;
+  request.eyeRay = camera.ScreenRay(request.screenX, request.screenY, request.viewportWidthPx, request.viewportHeightPx);
+  request.eyeRayValid = true;
+  ray3d::Vec3 cursor;
+  REQUIRE(ray3d::RayPlaneIntersect(request.eyeRay, {{0, 0, 0}, {0, 0, 1}}, &cursor));
+  request.rawX = cursor.x;
+  request.rawY = cursor.y;
+  CHECK(ResolveViewportPick(st, request).surveyPointIndex == 0);
+  CHECK(ResolveViewportClickPick(st, request, request.lineTol * .5f).surveyPointIndex == 0);
+
+  const auto box = [&](bool window) {
+    st.selectedSurveyPointIndices.clear();
+    ComputeSelectionFromRect(st, cursor.x - .1f, cursor.y - .1f, 0.f, cursor.x + .1f, cursor.y + .1f, 0.f,
+        false, window, true, &camera, request.viewportWidthPx, request.viewportHeightPx);
+  };
+  box(true);
+  CHECK(st.selectedSurveyPointIndices.empty());
+  box(false);
+  REQUIRE(st.selectedSurveyPointIndices == std::vector<int>{0});
+
+  REQUIRE(CanResetSelectedSurveyLabelPositions(st));
+  ResetSelectedSurveyLabelPositions(st);
+  CHECK_FALSE(st.drawing.cadAnnotations.front().surveyLabelHasUserOffset);
+  CHECK(st.drawing.cadAnnotations.front().boxMinX == defaultLeft);
+  CHECK_FALSE(CanResetSelectedSurveyLabelPositions(st));
+  CHECK(ResolveViewportPick(st, request).surveyPointIndex == -1);
+}
+
+TEST_CASE("Survey grip snap lands on the displayed square before and after moving the label", "[editor][survey]") {
+  AppCommandState st;
+  SurveyPoint point;
+  point.id = 7;
+  point.elevation = 12;
+  point.labelStyle = SurveyPointLabelStyle::NumberOnly;
+  st.drawing.surveyPoints.push_back(point);
+  EnsureSurveyPointLabelMtext(st, 0, nullptr);
+  REQUIRE(FindSurveyLabelAnnIndex(st, st.drawing.surveyPoints.front()) == 0);
+  st.selectedSurveyPointIndices = {0};
+  SyncSurveyPointLinkedMtextSelection(st, 0);
+
+  const Camera camera = CadViewCamera(st);
+  constexpr float width = 1000, height = 800;
+  const float tolerance = camera.orthoHalfH * st.objectSnapAperturePx / height;
+  const auto snap = [&](double x, double y, double z, float cursorX, float cursorY, CadSnap::SnapExclude exclude = {}) {
+    const CadSnap::GripSnapView view{camera, width, height, cursorX, cursorY};
+    const auto hit = CadSnap::FindGripSnap(x, y, st, tolerance, exclude, &view);
+    REQUIRE(hit.valid);
+    CHECK(hit.kind == CadSnap::Kind::Grip);
+    CHECK(hit.z == Catch::Approx(z));
+    float sx = 0, sy = 0;
+    camera.WorldToScreen(hit.x, hit.y, hit.z, width, height, &sx, &sy);
+    return std::pair{sx, sy};
+  };
+
+  float markerX = 0, markerY = 0;
+  camera.WorldToScreen(0, 0, point.elevation, width, height, &markerX, &markerY);
+  const auto [squareX, squareY] = snap(0, 15.0 * 2.0 * camera.orthoHalfH / height, point.elevation,
+      markerX + 2, markerY - 14);
+  CHECK(squareX == Catch::Approx(markerX).margin(.01));
+  CHECK(squareY == Catch::Approx(markerY - 15).margin(.01));
+  const auto [diamondX, diamondY] = snap(0, 0, point.elevation, markerX, markerY);
+  CHECK(diamondX == Catch::Approx(markerX).margin(.01));
+  CHECK(diamondY == Catch::Approx(markerY).margin(.01));
+
+  auto& label = st.drawing.cadAnnotations.front();
+  label.surveyLabelHasUserOffset = true;
+  label.surveyLabelUserOffsetEast = 15.f;
+  label.surveyLabelUserOffsetNorth = 9.f;
+  RepositionSurveyLabelMtextForPoint(st, 0);
+  const double y = .5 * (label.boxMinY + label.boxMaxY);
+  float labelX = 0, labelY = 0;
+  camera.WorldToScreen(label.boxMinX, y, label.insZ, width, height, &labelX, &labelY);
+  const auto [movedX, movedY] = snap(label.boxMinX, y, label.insZ, labelX + 3, labelY);
+  CHECK(movedX == Catch::Approx(labelX).margin(.01));
+  CHECK(movedY == Catch::Approx(labelY).margin(.01));
+  const CadSnap::GripSnapView view{camera, width, height, labelX, labelY};
+  CHECK_FALSE(CadSnap::FindGripSnap(label.boxMinX, y, st, tolerance,
+      {true, SelectedEntity::Type::Annotation, 0}, &view).valid);
 }

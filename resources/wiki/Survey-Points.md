@@ -148,6 +148,14 @@ label so the sheet keeps looking the same. See [[Plotting]].
 
 ---
 
+### Moving point labels
+
+Select a point by its marker, label, or dragged leader. A crossing box can select the point by
+touching its leader. The diamond grip moves the point and label together. The square grip moves the
+label by itself. Both grips support snapping and show the objects moving before placement.
+The point label style controls the dragged leader. To restore the style's normal placement, select
+the point, right-click, and choose **Reset Label Position**.
+
 ## Importing points from CSV — `IMPORTPOINTS` (`IMPPTS`)
 
 ### The dialog

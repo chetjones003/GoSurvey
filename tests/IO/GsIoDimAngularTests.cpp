@@ -481,3 +481,26 @@ TEST_CASE("Typed ROTATE preserves a 45 degree line through DWG save and reopen",
   REQUIRE(reopened.drawing.lineCount() == 1);
   CHECK(angle(reopened.drawing.line(0)) == Catch::Approx(45.0).margin(1e-9).epsilon(0));
 }
+
+TEST_CASE("Opening a drawing clears a linked annotation for a suppressed survey label", "[payload][survey]") {
+  AppCommandState st;
+  SurveyPoint point;
+  point.id = 17;
+  point.labelStyle = SurveyPointLabelStyle::NumberOnly;
+  st.drawing.surveyPoints.push_back(point);
+  EnsureSurveyPointLabelMtext(st, 0, nullptr);
+  REQUIRE(FindSurveyLabelAnnIndex(st, st.drawing.surveyPoints[0]) >= 0);
+  st.drawing.surveyPoints[0].labelSuppressed = true;
+
+  const auto path = UniqueGsPath("suppressed-survey-label");
+  std::vector<std::string> log;
+  REQUIRE(SaveGoSurveyDocumentJsonForTest(st, path, log));
+  AppCommandState loaded;
+  REQUIRE(LoadGoSurveyDocumentJsonForTest(loaded, path, log));
+  std::filesystem::remove(path);
+
+  REQUIRE(loaded.drawing.surveyPoints.size() == 1);
+  CHECK(loaded.drawing.surveyPoints[0].labelSuppressed);
+  CHECK(loaded.drawing.surveyPoints[0].labelMtextAnnId == 0);
+  CHECK(loaded.drawing.cadAnnotations.empty());
+}

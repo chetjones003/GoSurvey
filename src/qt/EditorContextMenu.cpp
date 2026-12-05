@@ -147,6 +147,11 @@ void EditorWindow::ShowDrawingContextMenu(const QPoint& globalPosition) {
   add(menu, "Options...", [this] { StartOptionsCommand(m_State, m_Log); }, true, "ctxOptions");
   if (hasSel) {
     caption("Selection");
+    if (!st.selectedSurveyPointIndices.empty()) {
+      add(menu, "Reset Label Position", [this] {
+        if (!ActiveDrawingReadOnly()) ResetSelectedSurveyLabelPositions(m_State);
+      }, !ActiveDrawingReadOnly() && CanResetSelectedSurveyLabelPositions(st), "ctxResetSurveyLabelPosition");
+    }
     add(menu, "Select similar", [this] { SelectSimilarToCurrentSelection(m_State, &m_Log); }, true, "ctxSelectSimilar");
     add(menu, "Selection...", [this] {
       m_State.selectionCycleEntities = m_State.selection;

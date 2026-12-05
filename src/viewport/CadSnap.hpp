@@ -95,6 +95,7 @@ struct SnapExclude {
   bool valid = false;
   SelectedEntity::Type type = SelectedEntity::Type::LineSeg;
   int index = -1;
+  int surveyPointIndex = -1;
 };
 
 /// \p onlyKind, when non-null (issue #103's Shift+Right-Click "Snap once" override), restricts
@@ -109,9 +110,20 @@ struct SnapExclude {
                            float tolWorld, SnapExclude exclude = {}, const ray3d::Ray* pickRay = nullptr,
                            const Kind* onlyKind = nullptr);
 
+struct GripSnapView {
+  const Camera& camera;
+  float width, height;
+  double cursorX, cursorY;
+};
+
+// The square is a screen-offset handle until its label is dragged clear of the marker.
+std::optional<ray3d::Vec3> SurveyLabelGripPosition(const AppCommandState& cmd, int pointIndex,
+    const GripSnapView& view, int* labelIndex = nullptr);
+
 /// Grip-only snap: checks grip points of all selected entities (CAD, MTEXT, survey points).
 /// Returns Kind::Grip. No glyph is drawn for this kind. Works regardless of OSNAP toggle.
-[[nodiscard]] Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld);
+[[nodiscard]] Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld,
+                               SnapExclude exclude = {}, const GripSnapView* view = nullptr);
 
 /// True when perpendicular snap has a command reference (same rules as object snap).
 /// \p ignoreToggle skips the persistent objectSnapPerpendicular preference check — used by the

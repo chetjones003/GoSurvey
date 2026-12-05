@@ -235,6 +235,19 @@ std::unordered_map<uint64_t, std::string> ImportCivilPointLabelStyles(
     SurveyPointLabelStyleDefinition style;
     style.name = libredwgcad_detail::DecodeDwgString(decoded->name.c_str(), true);
     style.visible = decoded->visible;
+    // A collector can reference a display layer directly. Unrelated component handles are
+    // separate objects. Only use the layer if the collector identifies it unambiguously.
+    const Dwg_Object* labelLayer = nullptr;
+    bool ambiguousLayer = false;
+    for (uint64_t ref : refs) {
+      const auto* candidate = dwg_resolve_handle_silent(dwg, ref);
+      if (!candidate || candidate->fixedtype != DWG_TYPE_LAYER || !candidate->tio.object ||
+          !candidate->tio.object->tio.LAYER) continue;
+      if (labelLayer && labelLayer != candidate) ambiguousLayer = true;
+      labelLayer = candidate;
+    }
+    if (labelLayer && !ambiguousLayer)
+      style.layer = LayoutNameFromT(dwg, labelLayer->tio.object->tio.LAYER->name);
     std::unordered_set<uint64_t> components;
     for (uint64_t handle : refs) {
       const auto* component = dwg_resolve_handle_silent(dwg, handle);

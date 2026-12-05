@@ -507,6 +507,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
               [&](const SurveyPoint& value) { return value.id == *nodeNumber; });
           if (point != st.drawing.surveyPoints.end()) {
             point->layer = LayerName(dwg, ent);
+            point->color = ColorStorage(ent->color);
             return;
           }
         }
@@ -525,6 +526,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
               point.northing = y - st.drawing.worldDocumentOriginY;
               point.elevation = libredwgcivil::NormalizeCivilElevation(center->z);
               point.layer = LayerName(dwg, ent);
+              point.color = ColorStorage(ent->color);
               point.labelStyle = SurveyPointLabelStyle::None;
               st.drawing.surveyPoints.push_back(std::move(point));
               NoteSkip(skipHist, "AECC_COGO_POINT(description/point-group/label-style fields not decoded)");
