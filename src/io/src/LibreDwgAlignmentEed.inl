@@ -743,6 +743,29 @@ alignment::Point2 ArcCenter(const alignment::Entity& e) {
     }
   }
 
+  // A free entity can trim/reorient an adjacent center-radius arc after the first
+  // floating passes. Re-solve trailing previous-anchored entities so their starts
+  // follow the updated endpoint; otherwise a solved tail tangent stays on the old
+  // semicircle endpoint.
+  size_t lastFree = n;
+  for (size_t k = 0; k < n; ++k)
+    if (std::any_of(nodes[k].entities.begin(), nodes[k].entities.end(), [](const alignment::Entity& e) {
+          return e.constraint == alignment::Entity::Constraint::Free;
+        }))
+      lastFree = k;
+  if (lastFree < n) {
+    for (size_t k = lastFree + 1; k < n; ++k) {
+      const Kind kind = chain[k]->kind;
+      if (kind != Kind::FloatLinePrevByLength && kind != Kind::FloatLinePrevThroughPoint &&
+          kind != Kind::FloatCurvePrevRadiusLength && kind != Kind::FloatCurvePrevThroughPoint &&
+          kind != Kind::FloatSpiralPrev)
+        continue;
+      nodes[k].entities.clear();
+      nodes[k].solved = false;
+    }
+    if (!forwardFloatPass()) return false;
+  }
+
   if (!forwardFloatPass() || !backwardFloatPass()) return false;
 
   alignment::Alignment built;
