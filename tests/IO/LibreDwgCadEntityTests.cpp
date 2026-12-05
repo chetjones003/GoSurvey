@@ -1006,6 +1006,9 @@ TEST_CASE("DWG export writes a varying-Z polyline as POLYLINE_3D (issue #603)",
   st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
   st.drawing.userPolylineClosed = {0};
   st.drawing.userPolylineAttrs = {EntityAttributes{}};
+  st.drawing.drawingLayerTable.emplace_back();
+  st.drawing.drawingLayerTable.back().name = "Survey breaklines";
+  st.drawing.userPolylineAttrs.front().layer = "Survey breaklines";
   std::vector<std::string> log;
   REQUIRE(ExportDwgFile(st, p.c_str(), log));
 
@@ -1024,8 +1027,22 @@ TEST_CASE("DWG export writes a varying-Z polyline as POLYLINE_3D (issue #603)",
       ++nLw;
     if (o->fixedtype == DWG_TYPE_POLYLINE_3D)
       ++nPoly3d;
-    if (o->fixedtype == DWG_TYPE_VERTEX_3D && o->tio.entity && o->tio.entity->tio.VERTEX_3D)
+    if (o->fixedtype == DWG_TYPE_VERTEX_3D && o->tio.entity && o->tio.entity->tio.VERTEX_3D) {
+      const auto* vertex = o->tio.entity;
+      REQUIRE(vertex->ownerhandle != nullptr);
+      const auto* owner = dwg_resolve_handle_silent(&dwg, vertex->ownerhandle->absolute_ref);
+      REQUIRE(owner != nullptr);
+      REQUIRE(owner->fixedtype == DWG_TYPE_POLYLINE_3D);
+      REQUIRE(owner->tio.entity->layer != nullptr);
+      const auto* layer = dwg_resolve_handle_silent(&dwg, owner->tio.entity->layer->absolute_ref);
+      REQUIRE(layer != nullptr);
+      REQUIRE(layer->fixedtype == DWG_TYPE_LAYER);
+      CHECK(libredwgcad_detail::DecodeDwgString(layer->tio.object->tio.LAYER->name, dwg.header.version >= R_2007) ==
+            "Survey breaklines");
+      REQUIRE(vertex->layer != nullptr);
+      CHECK(vertex->layer->absolute_ref == owner->tio.entity->layer->absolute_ref);
       vertZ.push_back(o->tio.entity->tio.VERTEX_3D->point.z);
+    }
   }
   CHECK(nLw == 0);
   CHECK(nPoly3d == 1);
@@ -1034,6 +1051,73 @@ TEST_CASE("DWG export writes a varying-Z polyline as POLYLINE_3D (issue #603)",
   CHECK(vertZ[1] == Catch::Approx(5.0).margin(1e-6));
   CHECK(vertZ[2] == Catch::Approx(10.0).margin(1e-6));
   CHECK(vertZ[3] == Catch::Approx(2.0).margin(1e-6));
+  dwg_free(&dwg);
+}
+
+TEST_CASE("DWG imports tilted lightweight polylines in world coordinates", "[dwg][libredwg]") {
+  ScratchDir dir("dwg-lwpolyline-ocs");
+  const auto path = (dir.path / "tilted.dwg").string();
+  Dwg_Data* dwg = dwg_new_Document(R_2000, 0, 0);
+  REQUIRE(dwg != nullptr);
+  auto* model = dwg_model_space_object(dwg)->tio.object->tio.BLOCK_HEADER;
+  const dwg_point_2d points[] = {{-4800, 100}, {-4810, 110}};
+  auto* polyline = dwg_add_LWPOLYLINE(model, 2, points);
+  REQUIRE(polyline != nullptr);
+  polyline->flag |= 1 | 8 | 16;  // Extrusion, elevation and bulges.
+  polyline->extrusion = {0.0, 0.6, 0.8};
+  polyline->elevation = 25;
+  polyline->num_bulges = 2;
+  polyline->bulges = static_cast<BITCODE_BD*>(std::calloc(2, sizeof(BITCODE_BD)));
+  REQUIRE(polyline->bulges != nullptr);
+  polyline->bulges[0] = 0.25;
+  REQUIRE(dwg_write_file(path.c_str(), dwg) == 0);
+  dwg_free(dwg);
+  std::free(dwg);
+
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportLibreCadFile(st, path.c_str(), log, /*asDxf=*/false));
+  REQUIRE(st.drawing.userPolylineOffsets == std::vector<int>{0, 2});
+  CHECK(st.drawing.userPolylineClosed == std::vector<uint8_t>{0});
+  const auto first = st.drawing.vertex(0);
+  const auto second = st.drawing.vertex(1);
+  CHECK(first.x + st.drawing.worldDocumentOriginX == Catch::Approx(4800));
+  CHECK(first.y + st.drawing.worldDocumentOriginY == Catch::Approx(-65));
+  CHECK(first.z == Catch::Approx(80));
+  CHECK(second.x + st.drawing.worldDocumentOriginX == Catch::Approx(4810));
+  CHECK(second.y + st.drawing.worldDocumentOriginY == Catch::Approx(-73));
+  CHECK(second.z == Catch::Approx(86));
+  REQUIRE(st.drawing.userPolylineVertsBulge.size() == 2);
+  CHECK(st.drawing.userPolylineVertsBulge[0] == Catch::Approx(0.25));
+  REQUIRE(st.drawing.userPolylineVertsNormal.size() == 6);
+  CHECK(st.drawing.userPolylineVertsNormal[1] == Catch::Approx(0.6));
+  CHECK(st.drawing.userPolylineVertsNormal[2] == Catch::Approx(0.8));
+}
+
+TEST_CASE("DWG preserves the plan model view in native viewport data", "[dwg][libredwg]") {
+  ScratchDir dir("dwg-model-view");
+  const auto path = (dir.path / "view.dwg").string();
+  AppCommandState st;
+  st.drawing.worldDocumentOriginX = 4800;
+  st.drawing.worldDocumentOriginY = 4900;
+  st.viewportPanX = 30;
+  st.viewportPanY = -10;
+  st.viewportZoom = 2;
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, path.c_str(), log));
+
+  Dwg_Data dwg{};
+  REQUIRE(dwg_read_file(path.c_str(), &dwg) < DWG_ERR_CRITICAL);
+  const auto ref = dwg_find_tablehandle(&dwg, "*Active", "VPORT");
+  REQUIRE(ref != nullptr);
+  const auto* obj = dwg_resolve_handle_silent(&dwg, ref->absolute_ref);
+  REQUIRE(obj != nullptr);
+  REQUIRE(obj->fixedtype == DWG_TYPE_VPORT);
+  const auto* view = obj->tio.object->tio.VPORT;
+  CHECK(view->VIEWCTR.x == Catch::Approx(4830));
+  CHECK(view->VIEWCTR.y == Catch::Approx(4890));
+  CHECK(view->VIEWSIZE == Catch::Approx(50));
+  CHECK(view->view_width > 0.0);
   dwg_free(&dwg);
 }
 
