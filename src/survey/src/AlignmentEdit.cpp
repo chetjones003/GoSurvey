@@ -1126,6 +1126,41 @@ void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& 
         out->push_back(c);
       }
     }
+    if (ea.kind == EntityKind::Line) {
+      const auto pts = alB.SampleEntityForDisplay(idxB, 1e-4);
+      const Entity& spiral = alB.Entities()[static_cast<size_t>(idxB)];
+      const double dx = std::sin(ea.startAzimuth), dy = std::cos(ea.startAzimuth);
+      double chordLength = 0.0;
+      for (size_t k = 1; k < pts.size(); ++k)
+        chordLength += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+      if (pts.size() >= 3 && chordLength > 0.0) {
+        auto signedDistance = [&](Point2 p) { return (p.x - ea.start.x) * dy - (p.y - ea.start.y) * dx; };
+        std::vector<double> samples(pts.size(), 0.0);
+        double walked = 0.0;
+        for (size_t k = 1; k < pts.size(); ++k) {
+          walked += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+          samples[k] = spiral.length * walked / chordLength;
+        }
+        for (size_t k = 1; k + 1 < pts.size(); ++k) {
+          const double d0 = signedDistance(pts[k - 1]), d1 = signedDistance(pts[k]), d2 = signedDistance(pts[k + 1]);
+          if ((d1 - d0) * (d2 - d1) > 0.0) continue;
+          double lo = samples[k - 1], hi = samples[k + 1];
+          constexpr double phi = 0.6180339887498948482;
+          double x1 = hi - phi * (hi - lo), x2 = lo + phi * (hi - lo);
+          auto absDistance = [&](double s) { return std::fabs(signedDistance(alB.PointAtEntityDistance(idxB, s))); };
+          double f1 = absDistance(x1), f2 = absDistance(x2);
+          for (int iter = 0; iter < 36; ++iter) {
+            if (f1 <= f2) { hi = x2; x2 = x1; f2 = f1; x1 = hi - phi * (hi - lo); f1 = absDistance(x1); }
+            else { lo = x1; x1 = x2; f1 = f2; x2 = lo + phi * (hi - lo); f2 = absDistance(x2); }
+          }
+          const double s = f1 <= f2 ? x1 : x2;
+          const Point2 p = alB.PointAtEntityDistance(idxB, s);
+          const double along = (p.x - ea.start.x) * dx + (p.y - ea.start.y) * dy;
+          if (std::min(f1, f2) <= 1e-7 && along >= -1e-8 && along <= ea.length + 1e-8)
+            out->push_back({p, std::clamp(along, 0.0, ea.length), s, true});
+        }
+      }
+    }
   } else {
     const auto segsA = chordsOf(alA, idxA);
     const auto segsB = chordsOf(alB, idxB);
