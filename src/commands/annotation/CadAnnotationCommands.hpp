@@ -1,3 +1,6 @@
+/// Apply a text style, or use its font alone for a dimension or leader.
+void ApplyCadAnnotationTextStyle(CadAnnotation& annotation, const TextStyle& style, bool fontOnly);
+
 inline void RestoreMtextGripOriginal(AppCommandState& st) {
   if (!st.mtextGripMoveActive)
     return;
