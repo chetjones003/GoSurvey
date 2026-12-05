@@ -1,4 +1,11 @@
-# GoSurvey 0.8.52
+# GoSurvey 0.8.53
+
+## New in 0.8.53
+
+- Fixed the Start page and What's New formatting at larger Windows text sizes.
+- Fuzzy command matches now appear on a solid theme-matched background.
+- Geolocation tools have clearer icons, and the Online Map button reflects the selected map.
+- Ribbon buttons are larger and easier to select.
 
 ## New in 0.8.52
 
@@ -40,4 +47,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.52 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.52) for the full list of changes.
+See the [0.8.53 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.53) for the full list of changes.
