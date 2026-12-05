@@ -122,7 +122,8 @@ public:
   bool AuditPageData(int page, std::vector<DimText>& texts, std::vector<DimSeg>& segs, const std::function<bool()>& cancel);
 
   /// Read coordinates from selectable text, AutoCAD SHX comments, or SHX strokes in that order.
-  ExtractResult ExtractPageCoordinates(int page, const ObjBox& region, const std::filesystem::path& fonts);
+  ExtractResult ExtractPageCoordinates(int page, const ObjBox& region, const std::filesystem::path& fonts,
+                                      const std::function<bool()>& cancel = {});
 
   static constexpr int kDisplayFlags = 0x01 /*FPDF_ANNOT*/ | 0x02 /*FPDF_LCD_TEXT*/;
 

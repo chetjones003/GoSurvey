@@ -149,6 +149,7 @@ gosurvey_library(gosurvey_pdf GoSurvey::Pdf INCLUDE src/pdf/include
     src/pdf/src/PdfDimAudit.cpp
     src/pdf/src/PdfCoordExtract.cpp
     src/pdf/src/PdfShxText.cpp
+    src/pdf/src/PdfOcr.cpp
     src/pdf/src/PdfAlign.cpp
     src/pdf/src/PdfDiff.cpp
     src/pdf/src/PdfViewerCore.cpp
@@ -157,6 +158,9 @@ gosurvey_library(gosurvey_pdf GoSurvey::Pdf INCLUDE src/pdf/include
   DEPS GoSurvey::Core GoSurvey::Math GoSurvey::Geometry pdfium
   PRIVATE_DEPS GoSurvey::CoreShxFont)
 target_compile_definitions(gosurvey_pdf PRIVATE NOMINMAX)
+if(WIN32)
+  target_link_libraries(gosurvey_pdf PRIVATE gdi32)
+endif()
 
 gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud/include
   SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp
