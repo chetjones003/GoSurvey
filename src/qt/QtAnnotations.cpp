@@ -11,6 +11,7 @@
 #include "GoSurvey/Survey/AlignmentDesign.hpp"
 #include "GoSurvey/Survey/AlignmentTables.hpp"
 #include <GoSurvey/Core/CadFontName.hpp>
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/ShxFont.hpp>
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include <QDataStream>
@@ -903,7 +904,38 @@ void DrawAlignmentLabels(QPainter& painter, const AppCommandState& state, const 
   for (const alignment::StationOffsetLabel& sl : al.stationLabels) {
     const alignment::StationOffsetLabelPlacement placed =
         alignment::PlaceStationOffsetLabel(al, sl, offsetFace.linear, offsetFace.station);
-    if (placed.onAlignment && offsetFace.Drawable()) offsetFace.Draw(painter, view.Project(placed.point), placed.text);
+    if (!placed.onAlignment || !offsetFace.Drawable()) continue;
+    if (!placed.dragged) {
+      offsetFace.Draw(painter, view.Project(placed.point), placed.text);
+      continue;
+    }
+    const QPointF anchor = view.Project(placed.point);
+    const QPointF target = view.Project(placed.labelPoint);
+    std::vector<std::string> lines = placed.lines;
+    if (sl.showCoordinates) {
+      const double worldE = placed.point.x + state.drawing.worldDocumentOriginX;
+      const double worldN = placed.point.y + state.drawing.worldDocumentOriginY;
+      lines.push_back("NORTHING=" + FormatLinear(worldN, offsetFace.linear));
+      lines.push_back("EASTING=" + FormatLinear(worldE, offsetFace.linear));
+    }
+    if (lines.empty()) lines.push_back(placed.text);
+    const double lineStep = offsetFace.px * 1.35;
+    double maxW = 0.0;
+    for (const std::string& line : lines) maxW = std::max(maxW, offsetFace.Width(line));
+    const bool toLeft = target.x() < anchor.x();
+    const double landing = std::max(6.0, offsetFace.px * 0.6);
+    const QPointF elbow = target;
+    const QPointF textOrigin = toLeft ? QPointF(elbow.x() - landing - maxW, elbow.y())
+                                      : QPointF(elbow.x() + landing, elbow.y());
+    painter.setPen(QPen(offsetFace.color, 1));
+    painter.drawLine(anchor, elbow);
+    painter.drawLine(elbow, QPointF(toLeft ? elbow.x() - landing : elbow.x() + landing, elbow.y()));
+    const double cross = std::max(2.5, offsetFace.px * 0.25);
+    painter.drawLine(QPointF(anchor.x() - cross, anchor.y()), QPointF(anchor.x() + cross, anchor.y()));
+    painter.drawLine(QPointF(anchor.x(), anchor.y() - cross), QPointF(anchor.x(), anchor.y() + cross));
+    const double startY = textOrigin.y() - 0.5 * (static_cast<double>(lines.size()) - 1.0) * lineStep;
+    for (std::size_t li = 0; li < lines.size(); ++li)
+      offsetFace.Draw(painter, QPointF(textOrigin.x(), startY + static_cast<double>(li) * lineStep), lines[li]);
   }
 }
 

@@ -197,6 +197,9 @@ struct StationOffsetLabel {
   double internalStation = 0.0;  ///< Relative labels: the internal station they sit at.
   double offset = 0.0;           ///< Relative labels: the offset they sit at (right positive).
   Point2 fixedPoint;             ///< Fixed labels: the plan point they stay on, drawing-local.
+  bool dragged = false;          ///< True when the callout text is dragged away from its anchor with a leader.
+  Point2 draggedPoint;           ///< Dragged label text location, drawing-local.
+  bool showCoordinates = false;  ///< When true, callout includes alignment name and coordinates (Civil 3D style).
 };
 
 /// A design speed set at a station (REQ-502.1). Only one speed can sit at a station; each applies from its station onward.
