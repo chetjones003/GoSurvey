@@ -1637,9 +1637,11 @@ json BuildRoot(const AppCommandState& st) {
     o["description"] = p.description;
     o["rawDescription"] = p.rawDescription;  // REQ-066; additive, no format-version bump
     o["layer"] = p.layer;
+    o["color"] = p.color;
     o["labelStyle"] = static_cast<int>(p.labelStyle);
     o["styleName"] = p.styleName;
     o["labelStyleName"] = p.labelStyleName;
+    o["labelSuppressed"] = p.labelSuppressed;
     o["labelMtextAnnId"] = p.labelMtextAnnId;  // annotation entity id since REQ-076, not an index
     survey.push_back(std::move(o));
   }

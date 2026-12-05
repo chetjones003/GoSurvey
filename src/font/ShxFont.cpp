@@ -112,17 +112,18 @@ const Glyph* Font::glyph(unsigned code) {
     if (kv.first == code)
       return &kv.second;
   Glyph g;
-  buildGlyph(code, &g);
+  if (!buildGlyph(code, &g))
+    return nullptr;
   cache_.emplace_back(code, std::move(g));
   return &cache_.back().second;
 }
 
-void Font::buildGlyph(unsigned code, Glyph* out) {
+bool Font::buildGlyph(unsigned code, Glyph* out) {
   const std::vector<unsigned char>* bc = nullptr;
   for (auto& kv : defs_)
     if (kv.first == code) { bc = &kv.second; break; }
   if (!bc)
-    return;
+    return false;
 
   float px = 0.f, py = 0.f;       // pen
   float scale = 1.f;
@@ -197,7 +198,8 @@ void Font::buildGlyph(unsigned code, Glyph* out) {
   };
 
   // Recursive interpreter (subshapes share pen/scale/penDown state via captured refs).
-  std::function<void(const std::vector<unsigned char>&)> run = [&](const std::vector<unsigned char>& code_) {
+  std::function<void(const std::vector<unsigned char>&, int)> run = [&](const std::vector<unsigned char>& code_, int depth) {
+    if (depth >= 32) return;  // Guard against cyclic subshape references.
     size_t i = 0;
     while (i < code_.size()) {
       const unsigned char c = code_[i++];
@@ -212,10 +214,11 @@ void Font::buildGlyph(unsigned code, Glyph* out) {
         case 6: if (!stack.empty()) { flush(); px = stack.back().first; py = stack.back().second; stack.pop_back(); } break;
         case 7: {  // subshape (unifont: 2-byte code)
           if (i + 1 < code_.size()) {
-            const unsigned sub = code_[i] | (code_[i + 1] << 8);
+            // Unlike the glyph directory, the subshape operand stores its high byte first.
+            const unsigned sub = (code_[i] << 8) | code_[i + 1];
             i += 2;
             for (auto& kv : defs_)
-              if (kv.first == sub) { run(kv.second); break; }
+              if (kv.first == sub) { run(kv.second, depth + 1); break; }
           }
           break;
         }
@@ -292,8 +295,9 @@ void Font::buildGlyph(unsigned code, Glyph* out) {
     }
     flush();
   };
-  run(*bc);
+  run(*bc, 0);
   out->advance = px;  // net horizontal pen travel = glyph advance
+  return true;
 }
 
 Font* Resolve(const std::string& fontName) {
@@ -306,29 +310,18 @@ Font* Resolve(const std::string& fontName) {
   if (auto it = cache.find(key); it != cache.end())
     return it->second ? it->second.get() : nullptr;
 
-  // Candidate font directories: installed Autodesk products + shared components.
+  // SHX font resolution is intentionally limited to GoSurvey's bundled font pack. Depending on
+  // an Autodesk install makes rendering vary across machines and can silently select a different
+  // revision of the same named font.
   static std::vector<std::string> dirs = [] {
     std::vector<std::string> d;
     namespace fs = std::filesystem;
     std::error_code ec;
-    auto scan = [&](const std::string& root, int depth) {
-      if (!fs::is_directory(root, ec)) return;
-      for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
-           it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (ec) { ec.clear(); continue; }
-        if (it.depth() > depth) { it.disable_recursion_pending(); continue; }
-        if (it->is_directory(ec)) {
-          const std::string name = it->path().filename().string();
-          std::string lo; for (char c : name) lo += static_cast<char>(std::tolower((unsigned char)c));
-          if (lo == "fonts" || lo == "support")
-            d.push_back(it->path().string());
-        }
-      }
-    };
-    scan("C:/Program Files/Autodesk", 3);
-    scan("C:/Program Files/Common Files/Autodesk Shared", 5);
-    if (const char* up = std::getenv("USERPROFILE"))
-      scan(std::string(up) + "/AppData/Roaming/Autodesk", 5);
+    const fs::path cwd = fs::current_path(ec);
+    if (!ec) {
+      d.push_back((cwd / "resources" / "fonts").string());
+      d.push_back((cwd.parent_path() / "resources" / "fonts").string());
+    }
     return d;
   }();
 

@@ -1115,7 +1115,6 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   const auto civilLabelStyles = ImportCivilPointLabelStyles(st, &dwg, log, &skipHist);
   std::unordered_set<int> explicitCivilPointStyles;
   std::unordered_set<int> explicitCivilLabelStyles;
-  std::unordered_set<int> hiddenCivilPointLabels;
   const std::size_t civilPointsStart = st.drawing.surveyPoints.size();
   ImportCivilSurfaceStyles(st, &dwg, log);
   // The Civil point node owns coordinates even when a point's display style hides its proxy.
@@ -1196,7 +1195,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
       point.elevation = location.location.z;
       point.labelStyle = SurveyPointLabelStyle::None;
       point.labelStyleName = "<none>";
-      if (!location.labelVisible) hiddenCivilPointLabels.insert(point.id);
+      point.labelSuppressed = !location.labelVisible;
       if (const auto assigned = assignedStyles.find(point.id); assigned != assignedStyles.end())
         point.styleName = assigned->second;
       if (const auto assignedLabel = assignedLabelStyles.find(point.id); assignedLabel != assignedLabelStyles.end())
@@ -1210,12 +1209,8 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   ImportCivilPointGroups(st, &dwg, log, civilPointStyles, explicitCivilPointStyles, explicitCivilLabelStyles);
   for (std::size_t idx = civilPointsStart; idx < st.drawing.surveyPoints.size(); ++idx) {
     SurveyPoint& point = st.drawing.surveyPoints[idx];
-    if (hiddenCivilPointLabels.count(point.id) != 0 ||
-        !SurveyPointLabelVisible(point, st.drawing.surveyPointStyles) ||
-        !SurveyPointNamedLabelVisible(point, st.drawing.surveyPointLabelStyles))
-      continue;
-    if (const auto* ls = FindSurveyLabelStyle(st, point.labelStyleName); ls != nullptr && !ls->civilTextContents.empty())
-      point.labelStyle = libredwgcivil::CivilLabelContentsToSurveyLabelStyle(ls->civilTextContents);
+    point.labelStyle = ResolveSurveyPointLabelStyle(point, st.drawing.surveyPointStyles,
+                                                    st.drawing.surveyPointLabelStyles);
   }
   ImportCivilPointTableStyles(st, &dwg, log);
   if (!asDxf) {  // REQ-362: an AutoCAD / Civil 3D drawing's geolocation (read only, D-2026-09-29-g)

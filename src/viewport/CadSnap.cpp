@@ -975,7 +975,9 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   }
 
   if (wantSurveyPoint) {
-    for (const SurveyPoint& sp : cmd.drawing.surveyPoints) {
+    for (size_t i = 0; i < cmd.drawing.surveyPoints.size(); ++i) {
+      if (static_cast<int>(i) == exclude.surveyPointIndex) continue;
+      const SurveyPoint& sp = cmd.drawing.surveyPoints[i];
       const double ex = sp.easting;
       const double ey = sp.northing;
       const double ez = sp.elevation;
@@ -1525,7 +1527,45 @@ bool CommandHasPerpendicularSnapReference(const AppCommandState& cmd, bool comma
   return PerpendicularReference(cmd, &rx, &ry);
 }
 
-Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld) {
+std::optional<ray3d::Vec3> SurveyLabelGripPosition(const AppCommandState& cmd, int pointIndex,
+    const GripSnapView& view, int* labelIndex) {
+  const auto& drawing = cmd.drawing;
+  if (pointIndex < 0 || static_cast<size_t>(pointIndex) >= drawing.surveyPoints.size() ||
+      view.width <= 0 || view.height <= 0) return std::nullopt;
+  const auto& point = drawing.surveyPoints[static_cast<size_t>(pointIndex)];
+  const auto* pointLayer = FindDrawingLayerRowCi(cmd, point.layer);
+  if ((pointLayer && (!pointLayer->on || pointLayer->frozen)) || point.labelSuppressed ||
+      !SurveyPointLabelVisible(point, drawing.surveyPointStyles) ||
+      !SurveyPointNamedLabelVisible(point, drawing.surveyPointLabelStyles)) return std::nullopt;
+  const int index = FindSurveyLabelAnnIndex(cmd, point);
+  if (index < 0) return std::nullopt;
+  if (static_cast<size_t>(index) < drawing.cadAnnotationAttrs.size()) {
+    const auto& attrs = drawing.cadAnnotationAttrs[static_cast<size_t>(index)];
+    const auto* layer = FindDrawingLayerRowCi(cmd, attrs.layer);
+    if (CadEntityIdHidden(&cmd.hiddenEntityIds, attrs.id) ||
+        (layer && (!layer->on || layer->frozen || layer->locked))) return std::nullopt;
+  }
+  if (labelIndex) *labelIndex = index;
+  float markerX = 0, markerY = 0;
+  view.camera.WorldToScreen(point.easting, point.northing, point.elevation, view.width, view.height, &markerX, &markerY);
+  const auto& label = drawing.cadAnnotations[static_cast<size_t>(index)];
+  if (label.surveyLabelHasUserOffset) {
+    const ray3d::Vec3 anchor{label.boxMinX, .5 * (label.boxMinY + label.boxMaxY), label.insZ};
+    float anchorX = 0, anchorY = 0;
+    view.camera.WorldToScreen(anchor.x, anchor.y, anchor.z, view.width, view.height, &anchorX, &anchorY);
+    if (std::hypot(anchorX - markerX, anchorY - markerY) >= 14) return anchor;
+  }
+  const auto ray = view.camera.ScreenRay(markerX, markerY - 15, view.width, view.height);
+  ray3d::Vec3 grip;
+  // Intersect the screen-offset ray with the view plane through the marker. This remains defined
+  // in side views and projects back to the square at the same depth as the marker.
+  if (!ray3d::RayPlaneIntersect(ray, {{point.easting, point.northing, point.elevation}, view.camera.ForwardWorld()}, &grip))
+    return std::nullopt;
+  return grip;
+}
+
+Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld, SnapExclude exclude,
+                 const GripSnapView* view) {
   SnapPickAccum acc{};
   const double tol2 = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
 
@@ -1541,6 +1581,7 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
 
   // CAD entity grips
   for (const SelectedEntity& sel : cmd.selection) {
+    if (exclude.valid && sel.type == exclude.type && sel.index == exclude.index) continue;
     // The moving entity must not snap its own live grip back to the preceding mouse frame; that
     // turns a drag into a sticky cursor. Other selected entities' grips remain valid targets.
     if ((cmd.entityGripMoveActive && sel.type == cmd.entityGripType &&
@@ -1593,20 +1634,15 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
         gripCandidate(el.cx + perpX * el.ratio,     el.cy + perpY * el.ratio,    el.z);
       }
     } else if (sel.type == SelectedEntity::Type::Annotation) {
+      if (cmd.mtextGripMoveActive && sel.index == cmd.mtextGripAnnotationIndex) continue;
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.cadAnnotations.size()) {
         const CadAnnotation& a = cmd.drawing.cadAnnotations[static_cast<size_t>(sel.index)];
-        if (a.kind == CadAnnotation::Kind::Mtext) {
-          if (a.surveyPointLabelForId >= 0) {
-            gripCandidate(0.5 * (a.boxMinX + a.boxMaxX), 0.5 * (a.boxMinY + a.boxMaxY), a.insZ);
-          } else {
-            // Issue #1667: the grips the viewport draws — drawn frame corners plus the insertion.
-            float xs[5], ys[5];
-            CadMtextGripPoints(cmd, a, xs, ys);
-            for (int g = 0; g < 5; ++g) {  // where they stand: in its own plane when tilted (issue #1700)
-              const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, xs[g], ys[g]);
-              gripCandidate(q.x, q.y, q.z);
-            }
-          }
+        if (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext) {
+          if (a.kind == CadAnnotation::Kind::Mtext && a.surveyPointLabelForId >= 0) continue;
+          float x = a.insX, y = a.insY;
+          if (a.kind == CadAnnotation::Kind::Mtext) CadMtextInsertionFromBox(a, &x, &y);
+          const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, x, y);
+          gripCandidate(q.x, q.y, q.z);
         }
       }
     }
@@ -1614,12 +1650,34 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
 
   // Survey point grips (selected survey points)
   for (const int idx : cmd.selectedSurveyPointIndices) {
+    if (idx == exclude.surveyPointIndex) continue;
     if (idx >= 0 && static_cast<size_t>(idx) < cmd.drawing.surveyPoints.size())
       gripCandidate(cmd.drawing.surveyPoints[static_cast<size_t>(idx)].easting,
                     cmd.drawing.surveyPoints[static_cast<size_t>(idx)].northing,
                     cmd.drawing.surveyPoints[static_cast<size_t>(idx)].elevation);  // elevation IS Z (REQ-057)
   }
 
+  if (view && view->width > 0 && view->height > 0 && view->camera.orthoHalfH > 0) {
+    const auto screenDistance = [&](double x, double y, double z) {
+      float sx = 0, sy = 0;
+      view->camera.WorldToScreen(x, y, z, view->width, view->height, &sx, &sy);
+      return std::hypot(sx - view->cursorX, sy - view->cursorY);
+    };
+    double nearest = static_cast<double>(tolWorld) * view->height / (2.0 * view->camera.orthoHalfH);
+    if (acc.best.valid) nearest = std::min(nearest, screenDistance(acc.best.x, acc.best.y, acc.best.z));
+    for (int index : cmd.selectedSurveyPointIndices) {
+      if (index == exclude.surveyPointIndex) continue;
+      int annotation = -1;
+      const auto grip = SurveyLabelGripPosition(cmd, index, *view, &annotation);
+      if (!grip || (exclude.valid && exclude.type == SelectedEntity::Type::Annotation && exclude.index == annotation))
+        continue;
+      const double distance = screenDistance(grip->x, grip->y, grip->z);
+      if (distance <= nearest) {
+        nearest = distance;
+        acc.best = {true, Kind::Grip, grip->x, grip->y, grip->z};
+      }
+    }
+  }
   return acc.best;
 }
 

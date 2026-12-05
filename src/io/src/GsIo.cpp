@@ -1748,8 +1748,18 @@ bool LoadGoSurveyFromJsonUtf8(AppCommandState& st, std::string_view jsonUtf8, st
     RepositionAllSurveyPointLabels(st);
     int recreated = 0;
     for (size_t i = 0; i < st.drawing.surveyPoints.size(); ++i) {
-      if (st.drawing.surveyPoints[i].labelStyle != SurveyPointLabelStyle::None &&
-          FindSurveyLabelAnnIndex(st, st.drawing.surveyPoints[i]) < 0) {
+      auto& point = st.drawing.surveyPoints[i];
+      if (FindSurveyLabelAnnIndex(st, point) >= 0 || point.labelSuppressed) continue;
+      if (point.labelStyle == SurveyPointLabelStyle::None) {
+        // Older Civil conversions could retain a visible named style with no generated label.
+        const auto& styles = st.drawing.surveyPointLabelStyles;
+        if (std::any_of(styles.begin(), styles.end(), [&](const auto& style) {
+              return style.name == point.labelStyleName && !style.civilTextContents.empty();
+            }))
+          point.labelStyle = ResolveSurveyPointLabelStyle(point, st.drawing.surveyPointStyles,
+                                                         st.drawing.surveyPointLabelStyles);
+      }
+      if (point.labelStyle != SurveyPointLabelStyle::None) {
         EnsureSurveyPointLabelMtext(st, i, &log);
         ++recreated;
       }

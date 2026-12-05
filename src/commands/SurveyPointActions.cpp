@@ -772,6 +772,39 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
   a.insZ = static_cast<float>(p.elevation);
 }
 
+static int ResettableSurveyLabel(const AppCommandState& st, int index) {
+  if (index < 0 || static_cast<size_t>(index) >= st.drawing.surveyPoints.size()) return -1;
+  const auto& point = st.drawing.surveyPoints[static_cast<size_t>(index)];
+  const auto* pointLayer = FindDrawingLayerRowCi(st, point.layer);
+  if (pointLayer && pointLayer->locked) return -1;
+  const int labelIndex = FindSurveyLabelAnnIndex(st, point);
+  if (labelIndex < 0 || !st.drawing.cadAnnotations[static_cast<size_t>(labelIndex)].surveyLabelHasUserOffset) return -1;
+  if (static_cast<size_t>(labelIndex) < st.drawing.cadAnnotationAttrs.size()) {
+    const auto* layer = FindDrawingLayerRowCi(st, st.drawing.cadAnnotationAttrs[static_cast<size_t>(labelIndex)].layer);
+    if (layer && layer->locked) return -1;
+  }
+  return labelIndex;
+}
+
+bool CanResetSelectedSurveyLabelPositions(const AppCommandState& st) {
+  return !ActiveProjectPointsReadOnly(st) && std::any_of(st.selectedSurveyPointIndices.begin(),
+      st.selectedSurveyPointIndices.end(), [&](int index) { return ResettableSurveyLabel(st, index) >= 0; });
+}
+
+void ResetSelectedSurveyLabelPositions(AppCommandState& st) {
+  if (!CanResetSelectedSurveyLabelPositions(st)) return;
+  PushUndoSnapshot(st, "Reset survey point label position");
+  for (int index : st.selectedSurveyPointIndices) {
+    const int labelIndex = ResettableSurveyLabel(st, index);
+    if (labelIndex < 0) continue;
+    auto& label = st.drawing.cadAnnotations[static_cast<size_t>(labelIndex)];
+    label.surveyLabelHasUserOffset = false;
+    label.surveyLabelUserOffsetEast = label.surveyLabelUserOffsetNorth = 0.f;
+    RepositionSurveyLabelMtextForPoint(st, static_cast<size_t>(index));
+  }
+  BumpCadGpuCache(st);
+}
+
 void RepositionAllSurveyPointLabels(AppCommandState& st) {
   for (size_t i = 0; i < st.drawing.surveyPoints.size(); ++i)
     RepositionSurveyLabelMtextForPoint(st, i);
@@ -811,7 +844,7 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
   if (pointIndex >= st.drawing.surveyPoints.size())
     return;
   SurveyPoint& p = st.drawing.surveyPoints[pointIndex];
-  if (p.labelStyle == SurveyPointLabelStyle::None) {
+  if (p.labelSuppressed || p.labelStyle == SurveyPointLabelStyle::None) {
     const int existing = FindSurveyLabelAnnIndex(st, p);
     if (existing >= 0)
       EraseCadAnnotationAtIndex(st, static_cast<size_t>(existing));
@@ -872,6 +905,12 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
     }
     labelFont = namedStyle->fontFamily;
     labelLayer = namedStyle->layer;
+    if (!namedStyle->civilTextContents.empty()) {
+      const auto* marker = FindSurveyPointStyle(st.drawing.surveyPointStyles, p.styleName);
+      labelLayer = CivilSurveyLabelLayer(p, *namedStyle, marker);
+      if (labelColor == "ByLayer")
+        labelColor = CivilSurveyLabelColor(*namedStyle, marker);
+    }
   }
   const int existing = FindSurveyLabelAnnIndex(st, p);
   if (existing >= 0) {

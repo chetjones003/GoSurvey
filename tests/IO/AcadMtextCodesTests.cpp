@@ -72,3 +72,11 @@ TEST_CASE("MTEXT formatting is read from AutoCAD codes and written back (issue #
   CHECK(acad.find(R"(\pxqc;Title\P)") == 0);
   CHECK(MtextRichNormalize(AcadMtextToRichWire(acad, 2.5)) == MtextRichNormalize(wire));
 }
+
+TEST_CASE("AutoCAD MTEXT list markers and indentation import as nested lists", "[mtextcodes][mtextlists]") {
+  const std::string acad = R"(\pxi-3,l3,t3;\U+2022^IFirst\P\pxi-6,l6,t6;\U+2022^IChild\P\pxi-3,l3,t3;2.^ISecond)";
+  const std::string rich = AcadMtextToRichWire(acad);
+  CHECK(rich == "[[li:bullet:0]]First\n[[li:bullet:1]]Child\n[[li:number:0]]Second");
+  CHECK(MtextRichNormalize(AcadMtextToRichWire(AcadMtextWireFromRich(rich, "Arial", 2.5))) ==
+        MtextRichNormalize(rich));
+}
