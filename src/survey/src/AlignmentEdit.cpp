@@ -122,9 +122,55 @@ bool Alignment::Resolve(std::string* whyNot) {
   forwardPass();
   backwardPass();
   for (int j = 0; j < n; ++j) {
-    Entity& arc = entities_[static_cast<size_t>(j)];
-    if (arc.constraint != Entity::Constraint::Free) continue;
-    if (arc.kind != EntityKind::Arc) return fail(Row(j) + ": only a curve can be Free");
+    Entity& ent = entities_[static_cast<size_t>(j)];
+    if (ent.constraint != Entity::Constraint::Free) continue;
+    if (ent.kind == EntityKind::Line) {
+      if (j < 1 || j > n - 2 || entities_[static_cast<size_t>(j) - 1].kind != EntityKind::Arc ||
+          entities_[static_cast<size_t>(j) + 1].kind != EntityKind::Arc)
+        return fail(Row(j) + ": a Free tangent must lie between two curves");
+      Entity& a1 = entities_[static_cast<size_t>(j) - 1];
+      Entity& a2 = entities_[static_cast<size_t>(j) + 1];
+      if (a1.constraint == Entity::Constraint::FloatOnNext || a1.constraint == Entity::Constraint::Free ||
+          a2.constraint == Entity::Constraint::FloatOnPrev || a2.constraint == Entity::Constraint::Free)
+        return fail(Row(j) + ", " + Row(j - 1) + " and " + Row(j + 1) +
+                    ": a Free tangent needs a Fixed or following curve before it and a Fixed or leading curve after it");
+      const double s1 = a1.right ? 1.0 : -1.0;
+      const double s2 = a2.right ? 1.0 : -1.0;
+      const Point2 c1{a1.start.x + s1 * a1.radius * std::cos(a1.startAzimuth),
+                      a1.start.y - s1 * a1.radius * std::sin(a1.startAzimuth)};
+      const Point2 c2{a2.start.x + s2 * a2.radius * std::cos(a2.startAzimuth),
+                      a2.start.y - s2 * a2.radius * std::sin(a2.startAzimuth)};
+      const double endAz2 = EndAzOf(a2);
+      const double dx = c2.x - c1.x, dy = c2.y - c1.y;
+      const double dist = std::hypot(dx, dy);
+      const double deltaR = s2 * a2.radius - s1 * a1.radius;
+      if (!(dist > std::fabs(deltaR) + 1e-9))
+        return fail(Row(j) + ": no common tangent fits between " + Row(j - 1) + " and " + Row(j + 1));
+      const double L = std::sqrt(dist * dist - deltaR * deltaR);
+      const double az = NormAz(std::atan2(dx, dy) + std::atan2(-deltaR, L));
+      const double nx = std::cos(az), ny = -std::sin(az);
+      const Point2 t1{c1.x - s1 * a1.radius * nx, c1.y - s1 * a1.radius * ny};
+      const Point2 t2{c2.x - s2 * a2.radius * nx, c2.y - s2 * a2.radius * ny};
+      auto sweep = [](double fromAz, double toAz, bool right) {
+        double d = right ? NormAz(toAz - fromAz) : NormAz(fromAz - toAz);
+        if (d < 1e-12) d = kTwoPi;
+        return d;
+      };
+      const double d1 = sweep(a1.startAzimuth, az, a1.right);
+      const double d2 = sweep(az, endAz2, a2.right);
+      if (!(d1 > 1e-9 && d1 < kTwoPi - 1e-9) || !(d2 > 1e-9 && d2 < kTwoPi - 1e-9))
+        return fail(Row(j) + ": common tangent between " + Row(j - 1) + " and " + Row(j + 1) + " collapses an adjacent curve");
+      a1.length = a1.radius * d1;
+      ent.start = t1;
+      ent.startAzimuth = az;
+      ent.length = L;
+      a2.start = t2;
+      a2.startAzimuth = az;
+      a2.length = a2.radius * d2;
+      continue;
+    }
+    Entity& arc = ent;
+    if (arc.kind != EntityKind::Arc) return fail(Row(j) + ": only a curve or tangent between curves can be Free");
     if (j < 1 || j > n - 2 || entities_[static_cast<size_t>(j) - 1].kind != EntityKind::Line ||
         entities_[static_cast<size_t>(j) + 1].kind != EntityKind::Line)
       return fail(Row(j) + ": a Free curve must lie between two tangents");
@@ -302,6 +348,7 @@ bool ParameterEditable(const Entity& e, EditParam param) {
                          param == EditParam::CurveMiddleOrdinate;
   switch (e.kind) {
     case EntityKind::Line:
+      if (free) return false;
       return param == EditParam::LineLength || (param == EditParam::LineAzimuth && e.constraint == Entity::Constraint::Fixed);
     case EntityKind::Arc:
       if (param == EditParam::CurveRadius || sizeParam) return true;  // REQ-481.5a: any of them sets the size
@@ -327,7 +374,9 @@ const char* ParameterConstraintName(const Entity& e) {
                                                 "Through point (between tangents)"};
   const size_t size = std::min<size_t>(static_cast<size_t>(e.sizeBy), kFixed.size() - 1);
   switch (e.kind) {
-    case EntityKind::Line: return e.constraint == Entity::Constraint::Fixed ? "Length, bearing" : "Length";
+    case EntityKind::Line:
+      if (e.constraint == Entity::Constraint::Free) return "Between curves";
+      return e.constraint == Entity::Constraint::Fixed ? "Length, bearing" : "Length";
     case EntityKind::Arc:
       if (e.constraint == Entity::Constraint::Free) return kFree[size];
       return e.definedByLength ? "Radius, length" : kFixed[size];
@@ -963,6 +1012,172 @@ void ArcArc(const Entity& a, const Entity& b, std::vector<Cand>* out) {
   }
 }
 
+void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& alB, int idxB,
+                               std::vector<Cand>* out) {
+  const Entity& ea = alA.Entities()[static_cast<size_t>(idxA)];
+  const Entity& eb = alB.Entities()[static_cast<size_t>(idxB)];
+  auto chordsOf = [](const Alignment& al, int idx) {
+    const Entity& e = al.Entities()[static_cast<size_t>(idx)];
+    constexpr double kTol = 1e-4;
+    const std::vector<Point2> pts = al.SampleEntityForDisplay(idx, kTol);
+    std::vector<std::pair<Entity, double>> segs;
+    if (pts.size() < 2) return segs;
+    segs.reserve(pts.size() - 1);
+    std::vector<double> chordStations(pts.size(), 0.0);
+    double chordLength = 0.0;
+    for (size_t k = 1; k < pts.size(); ++k)
+      chordLength += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+    double walked = 0.0;
+    for (size_t k = 1; k < pts.size(); ++k) {
+      walked += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+      chordStations[k] = chordLength > 0.0 ? e.length * walked / chordLength : 0.0;
+    }
+    for (size_t k = 0; k + 1 < pts.size(); ++k) {
+      const double dx = pts[k + 1].x - pts[k].x, dy = pts[k + 1].y - pts[k].y;
+      const double len = std::hypot(dx, dy);
+      if (!(len > 1e-12)) continue;
+      Entity seg;
+      seg.kind = EntityKind::Line;
+      seg.start = pts[k];
+      seg.startAzimuth = std::atan2(dx, dy);
+      seg.length = len;
+      const double s0 = chordStations[k];
+      segs.emplace_back(seg, s0);
+    }
+    return segs;
+  };
+  auto refine = [&](Point2 p, const Alignment& al, int idx, double approxS) {
+    const Entity& e = al.Entities()[static_cast<size_t>(idx)];
+    constexpr int iterations = 32;
+    double lo = std::max(0.0, approxS - 0.02);
+    double hi = std::min(e.length, approxS + 0.02);
+    if (!(hi > lo)) return std::clamp(approxS, 0.0, e.length);
+    constexpr double phi = 0.6180339887498948482;
+    double x1 = hi - phi * (hi - lo), x2 = lo + phi * (hi - lo);
+    auto distance2 = [&](double s) {
+      const Point2 q = al.PointAtEntityDistance(idx, s);
+      return (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y);
+    };
+    double f1 = distance2(x1), f2 = distance2(x2);
+    for (int i = 0; i < iterations; ++i) {
+      if (f1 <= f2) {
+        hi = x2; x2 = x1; f2 = f1; x1 = hi - phi * (hi - lo); f1 = distance2(x1);
+      } else {
+        lo = x1; x1 = x2; f1 = f2; x2 = lo + phi * (hi - lo); f2 = distance2(x2);
+      }
+    }
+    return f1 <= f2 ? x1 : x2;
+  };
+  if (ea.kind == EntityKind::Spiral && eb.kind != EntityKind::Spiral) {
+    for (const auto& [seg, s0] : chordsOf(alA, idxA)) {
+      std::vector<Cand> sub;
+      if (eb.kind == EntityKind::Line) LineLine(seg, eb, &sub, nullptr, 0.0);
+      else LineArc(seg, eb, &sub, true);
+      for (Cand c : sub) {
+        c.sA = refine(c.p, alA, idxA, s0 + c.sA);
+        out->push_back(c);
+      }
+    }
+    if (eb.kind == EntityKind::Line) {
+      const auto pts = alA.SampleEntityForDisplay(idxA, 1e-4);
+      const Entity& spiral = alA.Entities()[static_cast<size_t>(idxA)];
+      const double dx = std::sin(eb.startAzimuth), dy = std::cos(eb.startAzimuth);
+      const double chordLength = [&] {
+        double total = 0.0;
+        for (size_t k = 1; k < pts.size(); ++k)
+          total += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+        return total;
+      }();
+      if (pts.size() >= 3 && chordLength > 0.0) {
+        auto signedDistance = [&](Point2 p) { return (p.x - eb.start.x) * dy - (p.y - eb.start.y) * dx; };
+        double walked = 0.0;
+        std::vector<double> samples(pts.size(), 0.0);
+        for (size_t k = 1; k < pts.size(); ++k) {
+          walked += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+          samples[k] = spiral.length * walked / chordLength;
+        }
+        for (size_t k = 1; k + 1 < pts.size(); ++k) {
+          const double d0 = signedDistance(pts[k - 1]), d1 = signedDistance(pts[k]), d2 = signedDistance(pts[k + 1]);
+          if ((d1 - d0) * (d2 - d1) > 0.0) continue;
+          double lo = samples[k - 1], hi = samples[k + 1];
+          constexpr double phi = 0.6180339887498948482;
+          double x1 = hi - phi * (hi - lo), x2 = lo + phi * (hi - lo);
+          auto absDistance = [&](double s) { return std::fabs(signedDistance(alA.PointAtEntityDistance(idxA, s))); };
+          double f1 = absDistance(x1), f2 = absDistance(x2);
+          for (int iter = 0; iter < 36; ++iter) {
+            if (f1 <= f2) { hi = x2; x2 = x1; f2 = f1; x1 = hi - phi * (hi - lo); f1 = absDistance(x1); }
+            else { lo = x1; x1 = x2; f1 = f2; x2 = lo + phi * (hi - lo); f2 = absDistance(x2); }
+          }
+          const double s = f1 <= f2 ? x1 : x2;
+          const Point2 p = alA.PointAtEntityDistance(idxA, s);
+          const double along = (p.x - eb.start.x) * dx + (p.y - eb.start.y) * dy;
+          if (std::min(f1, f2) <= 1e-7 && along >= -1e-8 && along <= eb.length + 1e-8)
+            out->push_back({p, s, std::clamp(along, 0.0, eb.length), true});
+        }
+      }
+    }
+  } else if (eb.kind == EntityKind::Spiral && ea.kind != EntityKind::Spiral) {
+    for (const auto& [seg, s0] : chordsOf(alB, idxB)) {
+      std::vector<Cand> sub;
+      if (ea.kind == EntityKind::Line) LineLine(ea, seg, &sub, nullptr, 0.0);
+      else LineArc(seg, ea, &sub, false);
+      for (Cand c : sub) {
+        c.sB = refine(c.p, alB, idxB, s0 + c.sB);
+        out->push_back(c);
+      }
+    }
+    if (ea.kind == EntityKind::Line) {
+      const auto pts = alB.SampleEntityForDisplay(idxB, 1e-4);
+      const Entity& spiral = alB.Entities()[static_cast<size_t>(idxB)];
+      const double dx = std::sin(ea.startAzimuth), dy = std::cos(ea.startAzimuth);
+      double chordLength = 0.0;
+      for (size_t k = 1; k < pts.size(); ++k)
+        chordLength += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+      if (pts.size() >= 3 && chordLength > 0.0) {
+        auto signedDistance = [&](Point2 p) { return (p.x - ea.start.x) * dy - (p.y - ea.start.y) * dx; };
+        std::vector<double> samples(pts.size(), 0.0);
+        double walked = 0.0;
+        for (size_t k = 1; k < pts.size(); ++k) {
+          walked += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+          samples[k] = spiral.length * walked / chordLength;
+        }
+        for (size_t k = 1; k + 1 < pts.size(); ++k) {
+          const double d0 = signedDistance(pts[k - 1]), d1 = signedDistance(pts[k]), d2 = signedDistance(pts[k + 1]);
+          if ((d1 - d0) * (d2 - d1) > 0.0) continue;
+          double lo = samples[k - 1], hi = samples[k + 1];
+          constexpr double phi = 0.6180339887498948482;
+          double x1 = hi - phi * (hi - lo), x2 = lo + phi * (hi - lo);
+          auto absDistance = [&](double s) { return std::fabs(signedDistance(alB.PointAtEntityDistance(idxB, s))); };
+          double f1 = absDistance(x1), f2 = absDistance(x2);
+          for (int iter = 0; iter < 36; ++iter) {
+            if (f1 <= f2) { hi = x2; x2 = x1; f2 = f1; x1 = hi - phi * (hi - lo); f1 = absDistance(x1); }
+            else { lo = x1; x1 = x2; f1 = f2; x2 = lo + phi * (hi - lo); f2 = absDistance(x2); }
+          }
+          const double s = f1 <= f2 ? x1 : x2;
+          const Point2 p = alB.PointAtEntityDistance(idxB, s);
+          const double along = (p.x - ea.start.x) * dx + (p.y - ea.start.y) * dy;
+          if (std::min(f1, f2) <= 1e-7 && along >= -1e-8 && along <= ea.length + 1e-8)
+            out->push_back({p, std::clamp(along, 0.0, ea.length), s, true});
+        }
+      }
+    }
+  } else {
+    const auto segsA = chordsOf(alA, idxA);
+    const auto segsB = chordsOf(alB, idxB);
+    for (const auto& [sa, s0a] : segsA) {
+      for (const auto& [sb, s0b] : segsB) {
+        std::vector<Cand> sub;
+        LineLine(sa, sb, &sub, nullptr, 0.0);
+        for (Cand c : sub) {
+          c.sA = refine(c.p, alA, idxA, s0a + c.sA);
+          c.sB = refine(c.p, alB, idxB, s0b + c.sB);
+          out->push_back(c);
+        }
+      }
+    }
+  }
+}
+
 }  // namespace
 
 std::vector<Intersection> IntersectAlignments(const Alignment& a, const Alignment& b,
@@ -975,7 +1190,9 @@ std::vector<Intersection> IntersectAlignments(const Alignment& a, const Alignmen
       const Entity& eb = b.Entities()[j];
       const double baseB = b.EntityStartStation(static_cast<int>(j));
       std::vector<Cand> cs;
-      if (ea.kind == EntityKind::Line && eb.kind == EntityKind::Line) LineLine(ea, eb, &cs, overlaps, baseA);
+      if (ea.kind == EntityKind::Spiral || eb.kind == EntityKind::Spiral)
+        IntersectSpiralWithEntity(a, static_cast<int>(i), b, static_cast<int>(j), &cs);
+      else if (ea.kind == EntityKind::Line && eb.kind == EntityKind::Line) LineLine(ea, eb, &cs, overlaps, baseA);
       else if (ea.kind == EntityKind::Line) LineArc(ea, eb, &cs, true);
       else if (eb.kind == EntityKind::Line) LineArc(eb, ea, &cs, false);
       else ArcArc(ea, eb, &cs);

@@ -37,11 +37,14 @@ struct EquationLabel {
 /// The text and plan point of one station/offset label now (REQ-492.4). A fixed label reports the station and offset of its
 /// stored point on the current geometry; a relative label reports its stored station and offset, placed on the current geometry.
 struct StationOffsetLabelPlacement {
-  Point2 point;
+  Point2 point;             ///< Anchor point on the plan.
+  Point2 labelPoint;        ///< Text position (equals `point` unless `dragged` is true).
+  bool dragged = false;     ///< True when a leader connects `point` to `labelPoint`.
   double internalStation = 0.0;
   double offset = 0.0;
   bool onAlignment = true;  ///< False when a fixed point projects beyond an end of the alignment, or a relative station is off it.
   std::string text;         ///< "12+45.32  OFF -15.42" in the drawing's precision.
+  std::vector<std::string> lines;  ///< Multi-line callout text when dragged / detailed; empty falls back to `text`.
 };
 [[nodiscard]] StationOffsetLabelPlacement PlaceStationOffsetLabel(const Alignment& al, const StationOffsetLabel& label,
                                                                   int linearPrecision, const StationFormat& fmt = {});
