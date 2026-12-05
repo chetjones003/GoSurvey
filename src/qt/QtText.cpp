@@ -111,10 +111,25 @@ void PopulateQtText(QTextDocument& document, float pixels, const std::string& wi
       }
       cursor.setBlockFormat(block);
       if (!span.paraList.empty()) {
-        const QTextBlock previous = cursor.block().previous();
-        QTextList* list = previous.isValid() ? previous.textList() : nullptr;
-        if (list && list->format().style() == ListStyle(span.paraList)) list->add(cursor.block());
-        else cursor.createList(ListStyle(span.paraList));
+        QTextListFormat format;
+        format.setStyle(ListStyle(span.paraList));
+        format.setIndent(span.paraListDepth + 1);
+        QTextList* matching = nullptr;
+        for (QTextBlock previous = cursor.block().previous(); previous.isValid(); previous = previous.previous()) {
+          QTextList* list = previous.textList();
+          if (!list || list->format().indent() < format.indent()) break;
+          if (list->format().indent() == format.indent()) {
+            if (list->format().style() == format.style()) matching = list;
+            break;
+          }
+        }
+        if (matching) matching->add(cursor.block());
+        else cursor.createList(format);
+      } else if (QTextList* list = cursor.currentList()) {
+        list->remove(cursor.block());
+        block.setIndent(0);
+        block.setObjectIndex(-1);
+        cursor.setBlockFormat(block);
       }
     }
     QTextCharFormat format;
@@ -249,7 +264,9 @@ std::string QtTextToMtextWire(const QTextDocument& document) {
           : align & Qt::AlignHCenter ? "c" : align & Qt::AlignRight ? "r" : align & Qt::AlignJustify ? "j" : "l";
       wire += std::string("[[pa:") + code + "]]";
     }
-    if (const QTextList* list = block.textList()) wire += std::string("[[li:") + ListName(list->format().style()) + "]]";
+    if (const QTextList* list = block.textList())
+      wire += std::string("[[li:") + ListName(list->format().style()) + ":" +
+              std::to_string(std::max(0, list->format().indent() - 1)) + "]]";
     for (auto it = block.begin(); !it.atEnd(); ++it) {
       const auto fragment = it.fragment();
       if (!fragment.isValid()) continue;

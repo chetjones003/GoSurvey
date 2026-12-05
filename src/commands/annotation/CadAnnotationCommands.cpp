@@ -530,6 +530,16 @@ void MigrateLegacyAnnotationTables(AppCommandState& st) {
 }
 
 
+void ApplyCadAnnotationTextStyle(CadAnnotation& annotation, const TextStyle& style, bool fontOnly) {
+  if (fontOnly) {
+    annotation.styleName = style.name;
+    annotation.fontFamily = style.fontFamily;
+    annotation.ovFont = true;
+  } else {
+    TextStyles::Assign(annotation, style);
+  }
+}
+
 void StartTextCommand(AppCommandState& st, std::vector<std::string>& log) {
   ClearPendingViewportZoom(st);
   st.selectedSurveyPointIndices.clear();

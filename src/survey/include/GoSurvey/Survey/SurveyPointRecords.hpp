@@ -173,6 +173,10 @@ struct SurveyPoint {
   /// annotation had to walk every survey point and renumber. That loop is deleted; an id needs no
   /// fix-up because it never means anything but the entity it was issued to.
   std::uint64_t labelMtextAnnId = 0;
+  /// CAD entity color. ByLayer follows the layer that owns the survey point.
+  std::string color = "ByLayer";
+  /// Civil 3D can hide an individual label while keeping its style assigned.
+  bool labelSuppressed = false;
 };
 
 inline bool SurveyPointMarkerVisible(const SurveyPoint& point,
@@ -180,6 +184,24 @@ inline bool SurveyPointMarkerVisible(const SurveyPoint& point,
   if (point.styleName == "<none>") return false;
   const auto* style = FindSurveyPointStyle(styles, point.styleName);
   return style == nullptr || style->markerVisible;
+}
+
+/// Civil label styles use their own explicit layer, then the point style's label display layer.
+/// Layer 0 inherits the point's layer when neither style supplies a named layer.
+inline std::string CivilSurveyLabelLayer(const SurveyPoint& point, const SurveyPointLabelStyleDefinition& label,
+                                         const SurveyPointStyleDefinition* marker, std::size_t component = 1) {
+  if (!label.layer.empty() && label.layer != "0") return label.layer;
+  if (marker && marker->hasExplicitMarkerGeometry) {
+    const auto& layer = marker->displayComponents[component].layer;
+    if (!layer.empty() && layer != "0") return layer;
+  }
+  return point.layer;
+}
+
+inline std::string CivilSurveyLabelColor(const SurveyPointLabelStyleDefinition& label,
+                                         const SurveyPointStyleDefinition* marker, std::size_t component = 1) {
+  if (label.color != "ByLayer" || (!label.layer.empty() && label.layer != "0")) return label.color;
+  return marker && marker->hasExplicitMarkerGeometry ? marker->displayComponents[component].color : "ByLayer";
 }
 
 inline bool SurveyPointLabelVisible(const SurveyPoint& point,
@@ -237,7 +259,7 @@ inline SurveyPointLabelStyle SurveyPointLabelStyleFromCivilContents(
 inline SurveyPointLabelStyle ResolveSurveyPointLabelStyle(
     const SurveyPoint& point, const std::vector<SurveyPointStyleDefinition>& markerStyles,
     const std::vector<SurveyPointLabelStyleDefinition>& labelStyles) {
-  if (point.labelStyleName.empty() || point.labelStyleName == "<none>" ||
+  if (point.labelSuppressed || point.labelStyleName.empty() || point.labelStyleName == "<none>" ||
       !SurveyPointLabelVisible(point, markerStyles) || !SurveyPointNamedLabelVisible(point, labelStyles))
     return SurveyPointLabelStyle::None;
   for (const auto& style : labelStyles) {

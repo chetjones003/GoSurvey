@@ -2164,6 +2164,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         p.layer = o["layer"].get<std::string>();
       p.styleName = o.value("styleName", std::string("Standard"));
       p.labelStyleName = o.value("labelStyleName", std::string("Standard"));
+      p.color = o.value("color", std::string("ByLayer"));
+      p.labelSuppressed = o.value("labelSuppressed", false);
       const int ls = o.value("labelStyle", static_cast<int>(SurveyPointLabelStyle::NumberDesc));
       if (ls >= 0 && ls <= static_cast<int>(SurveyPointLabelStyle::ElevDesc))
         p.labelStyle = static_cast<SurveyPointLabelStyle>(ls);

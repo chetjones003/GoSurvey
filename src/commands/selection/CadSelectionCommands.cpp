@@ -524,6 +524,68 @@ bool SelectedEntityEqual(const SelectedEntity& a, const SelectedEntity& b) {
 
 namespace { EntityAttributes SelectSimilarAttrsOf(const AppCommandState&, const SelectedEntity&); }
 
+std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
+    const AppCommandState& st, const SurveyPoint& point, const CadAnnotation& label,
+    double mup, const Camera* camera, float width, float height) {
+  if (!label.surveyLabelHasUserOffset) return std::nullopt;
+  const auto& styles = st.drawing.surveyPointLabelStyles;
+  const auto style = std::find_if(styles.begin(), styles.end(),
+      [&](const auto& candidate) { return candidate.name == point.labelStyleName; });
+  if (style != styles.end() && !style->leaderVisible) return std::nullopt;
+  const double edgeX = std::clamp(point.easting, static_cast<double>(std::min(label.boxMinX, label.boxMaxX)),
+                                               static_cast<double>(std::max(label.boxMinX, label.boxMaxX)));
+  const double edgeY = std::clamp(point.northing, static_cast<double>(std::min(label.boxMinY, label.boxMaxY)),
+                                                static_cast<double>(std::max(label.boxMinY, label.boxMaxY)));
+  if (!(std::hypot(point.easting - edgeX, point.northing - edgeY) > .05 * mup)) return std::nullopt;
+  const auto project = [&](double x, double y, double z) -> ray3d::Vec3 {
+    if (!camera) return {x, y, 0};
+    float sx = 0, sy = 0;
+    camera->WorldToScreen(x, y, z, width, height, &sx, &sy);
+    return {sx, sy, 0};
+  };
+  const auto lo = project(label.boxMinX, label.boxMinY, label.insZ);
+  const auto hi = project(label.boxMaxX, label.boxMaxY, label.insZ);
+  const auto tip = project(point.easting, point.northing, point.elevation);
+  if (tip.x >= std::min(lo.x, hi.x) && tip.x <= std::max(lo.x, hi.x) &&
+      tip.y >= std::min(lo.y, hi.y) && tip.y <= std::max(lo.y, hi.y)) return std::nullopt;
+  const double side = tip.x < (lo.x + hi.x) * .5 ? -1 : 1;
+  const ray3d::Vec3 start{side < 0 ? std::min(lo.x, hi.x) : std::max(lo.x, hi.x), (lo.y + hi.y) * .5, 0};
+  const double distance = std::hypot(tip.x - start.x, tip.y - start.y);
+  const double pixel = camera ? 1.0 : 2.0 * CadViewCamera(st).orthoHalfH / (height > 0 ? height : 700.f);
+  if (!std::isfinite(distance) || distance <= pixel) return std::nullopt;
+  double halfWidth = st.drawing.display.surveyLabelLeaderArrowPx * pixel;
+  if (style != styles.end()) {
+    const auto right = camera ? camera->RightWorld() : ray3d::Vec3{1, 0, 0};
+    const double size = style->leaderArrowSizeInches * mup;
+    const auto edge = project(point.easting + right.x * size, point.northing + right.y * size,
+                              point.elevation + right.z * size);
+    halfWidth = std::hypot(edge.x - tip.x, edge.y - tip.y) / 2.36;
+  }
+  const double landing = std::min(std::max(4.0 * pixel, halfWidth * 1.6), distance * .25);
+  const ray3d::Vec3 elbow{start.x + side * landing, start.y, 0};
+  const double stem = std::hypot(tip.x - elbow.x, tip.y - elbow.y);
+  const auto unit = ray3d::Scale(ray3d::Sub(tip, elbow), 1.0 / stem);
+  const auto base = ray3d::Sub(tip, ray3d::Scale(unit, std::min(halfWidth * 2.36, stem)));
+  const ray3d::Vec3 wing{-unit.y * halfWidth, unit.x * halfWidth, 0};
+  return SurveyLabelLeader{start, elbow, tip, ray3d::Add(base, wing), ray3d::Sub(base, wing)};
+}
+
+static bool SurveyLeaderLabelVisible(const AppCommandState& st, const SurveyPoint& point, int index, bool plan) {
+  if (!SurveyLayerVisible(st, point.layer) ||
+      !SurveyPointLabelVisible(point, st.drawing.surveyPointStyles) ||
+      !SurveyPointNamedLabelVisible(point, st.drawing.surveyPointLabelStyles)) return false;
+  const auto& attrs = st.drawing.cadAnnotationAttrs;
+  if (static_cast<size_t>(index) < attrs.size() && CadEntityIdHidden(&st.hiddenEntityIds, attrs[index].id)) return false;
+  for (const auto& style : st.drawing.surveyPointLabelStyles) {
+    if (style.name != point.labelStyleName || style.civilTextContents.empty()) continue;
+    const auto* marker = FindSurveyPointStyle(st.drawing.surveyPointStyles, point.styleName);
+    const size_t component = plan ? 1 : 3;
+    return (!marker || !marker->hasExplicitMarkerGeometry || marker->displayComponents[component].visible) &&
+           SurveyLayerVisible(st, CivilSurveyLabelLayer(point, style, marker, component));
+  }
+  return static_cast<size_t>(index) >= attrs.size() || SurveyLayerVisible(st, attrs[index].layer);
+}
+
 void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za, float xb, float yb,
                               float zb, bool subtract, bool windowMode, bool includeSurveyPoints,
                               const Camera* cam, float vpW, float vpH) {
@@ -1097,7 +1159,24 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
             hitLabel = !(amxX < mnX || amnX > mxX || amxY < mnY || amnY > mxY);
         }
       }
-      if (hitPoint || hitLabel)
+      bool hitLeader = false;
+      if (!windowMode && lix >= 0 && SurveyLeaderLabelVisible(st, sp, lix, planView)) {
+        const auto& source = st.drawing.cadAnnotations[static_cast<size_t>(lix)];
+        const auto label = CadAnnotationAsDrawn(source, nullptr, st.drawing.modelUnitsPerPlottedInch,
+            &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+        const double mup = AnnotativeModelUnitsPerPlottedInch(label, nullptr, st.drawing.modelUnitsPerPlottedInch,
+            &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+        const auto leader = BuildSurveyLabelLeader(st, sp, label, mup, proj ? cam : nullptr, vpW, vpH);
+        if (leader) {
+          const auto hits = [&](const auto& a, const auto& b) {
+            return SegIntersectsAABB(a.x, a.y, b.x, b.y, mnX, mxX, mnY, mxY);
+          };
+          hitLeader = hits(leader->label, leader->elbow) || hits(leader->elbow, leader->tip) ||
+                      hits(leader->tip, leader->arrowLeft) || hits(leader->tip, leader->arrowRight) ||
+                      hits(leader->arrowLeft, leader->arrowRight);
+        }
+      }
+      if (hitPoint || hitLabel || hitLeader)
         surveyHits.push_back(static_cast<int>(si));
     }
   }
@@ -2144,6 +2223,41 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
     }
   }
 
+  if (rq.modelSpace && rq.viewportWidthPx > 0 && rq.viewportHeightPx > 0) {
+    const Camera camera = CadViewCamera(st);
+    const double worldPerPixel = 2.0 * rq.orthoHalfH / rq.viewportHeightPx;
+    const double tolerance = rq.lineTol / worldPerPixel;
+    for (size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
+      const auto& source = st.drawing.cadAnnotations[i];
+      if (!source.surveyLabelHasUserOffset || source.surveyPointLabelForId < 0) continue;
+      const int index = SurveyPointIndexForId(st, source.surveyPointLabelForId);
+      if (index < 0) continue;
+      const auto& point = st.drawing.surveyPoints[static_cast<size_t>(index)];
+      if (!SurveyLeaderLabelVisible(st, point, static_cast<int>(i), !rq.orbitRay) || hiddenAtZ(point.elevation)) continue;
+      const auto label = CadAnnotationAsDrawn(source, nullptr, st.drawing.modelUnitsPerPlottedInch,
+          &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+      const double mup = AnnotativeModelUnitsPerPlottedInch(label, nullptr, st.drawing.modelUnitsPerPlottedInch,
+          &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+      const auto leader = BuildSurveyLabelLeader(st, point, label, mup, &camera, rq.viewportWidthPx, rq.viewportHeightPx);
+      if (!leader) continue;
+      const auto distance = [&](const auto& a, const auto& b) {
+        return PointToSegmentDistSq2D(rq.screenX, rq.screenY, a.x, a.y, b.x, b.y);
+      };
+      const double d = std::min({distance(leader->label, leader->elbow), distance(leader->elbow, leader->tip),
+          distance(leader->tip, leader->arrowLeft), distance(leader->tip, leader->arrowRight),
+          distance(leader->arrowLeft, leader->arrowRight)});
+      if (d > tolerance * tolerance) continue;
+      spCands.erase(std::remove(spCands.begin(), spCands.end(), index), spCands.end());
+      if (d * worldPerPixel * worldPerPixel < spDistSq || index == spHit) {
+        spHit = index;
+        spDistSq = std::min(spDistSq, d * worldPerPixel * worldPerPixel);
+        spCands.insert(spCands.begin(), index);
+      } else {
+        spCands.push_back(index);
+      }
+    }
+  }
+
   SelectedEntity hit{};
   float d2 = 0.f;
   std::vector<CadPickCandidate> cands;
@@ -2293,7 +2407,8 @@ void UpdateSelectionBoxPreview(AppCommandState& st, float wx, float wy, bool win
   std::vector<int> savedSurvey;
   savedSurvey.swap(st.selectedSurveyPointIndices);
   ComputeSelectionFromRect(st, st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ, wx, wy, st.uiCursorWorldZ,
-                           /*subtract=*/false, windowMode, /*includeSurveyPoints=*/false, cam, vpW, vpH);
+                           /*subtract=*/false, windowMode, /*includeSurveyPoints=*/true, cam, vpW, vpH);
+  for (int index : st.selectedSurveyPointIndices) SyncSurveyPointLinkedMtextSelection(st, index);
   st.selBoxPreview.swap(st.selection);
   st.selection.swap(savedSel);
   st.selectedSurveyPointIndices.swap(savedSurvey);
@@ -2358,6 +2473,9 @@ bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocal
   rq.lineTol = CadOffsetEntityPickTolWorld(st);
   rq.orthoHalfH = orthoHalfH;
   rq.viewportHeightPx = viewportHeightPx;
+  rq.viewportWidthPx = viewportWidthPx;
+  rq.screenX = anchorScreenX;
+  rq.screenY = anchorScreenY;
   rq.modelSpace = modelSpace;
   const ViewportPickResult accPick = ResolveViewportClickPick(st, rq, CadHoverEntityPickTolWorld(st));
 

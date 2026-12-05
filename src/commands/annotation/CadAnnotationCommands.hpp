@@ -1,3 +1,6 @@
+/// Apply a text style, or use its font alone for a dimension or leader.
+void ApplyCadAnnotationTextStyle(CadAnnotation& annotation, const TextStyle& style, bool fontOnly);
+
 inline void RestoreMtextGripOriginal(AppCommandState& st) {
   if (!st.mtextGripMoveActive)
     return;
@@ -5,6 +8,11 @@ inline void RestoreMtextGripOriginal(AppCommandState& st) {
   if (aix < 0 || static_cast<size_t>(aix) >= st.drawing.cadAnnotations.size())
     return;
   CadAnnotation& ann = st.drawing.cadAnnotations[static_cast<size_t>(aix)];
+  if (ann.kind == CadAnnotation::Kind::Text) {
+    ann.insX = st.mtextGripFixedCornerX;
+    ann.insY = st.mtextGripFixedCornerY;
+    return;
+  }
   if (ann.kind != CadAnnotation::Kind::Mtext && ann.kind != CadAnnotation::Kind::Table)
     return;
   ann.boxMinX = st.mtextGripOrigBoxMinX;

@@ -181,10 +181,21 @@ struct ViewportPickRequest {
   /// For the text / table tolerance (pixel aperture → world).
   float orthoHalfH = 50.f;
   float viewportHeightPx = 700.f;
+  float viewportWidthPx = 0.f;
+  double screenX = 0.0, screenY = 0.0;
   bool modelSpace = true;
   /// A survey point is under the cursor: solids yield to it, as they always have.
   bool surveyPointUnderCursor = false;
 };
+
+struct SurveyLabelLeader {
+  ray3d::Vec3 label, elbow, tip, arrowLeft, arrowRight;
+};
+
+// Returns projected points when given a camera, or plan coordinates for a world-space fence.
+std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
+    const AppCommandState& st, const SurveyPoint& point, const CadAnnotation& label,
+    double modelUnitsPerPlottedInch, const Camera* camera, float width, float height);
 
 struct ViewportPickResult {
   ViewportPickFamily family = ViewportPickFamily::None;
