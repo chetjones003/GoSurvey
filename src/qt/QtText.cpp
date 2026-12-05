@@ -111,16 +111,25 @@ void PopulateQtText(QTextDocument& document, float pixels, const std::string& wi
       }
       cursor.setBlockFormat(block);
       if (!span.paraList.empty()) {
-        const QTextBlock previous = cursor.block().previous();
-        QTextList* list = previous.isValid() ? previous.textList() : nullptr;
-        if (list && list->format().style() == ListStyle(span.paraList) &&
-            list->format().indent() == span.paraListDepth + 1) list->add(cursor.block());
-        else cursor.createList(ListStyle(span.paraList));
-        if (QTextList* current = cursor.currentList()) {
-          QTextListFormat format = current->format();
-          format.setIndent(span.paraListDepth + 1);
-          current->setFormat(format);
+        QTextListFormat format;
+        format.setStyle(ListStyle(span.paraList));
+        format.setIndent(span.paraListDepth + 1);
+        QTextList* matching = nullptr;
+        for (QTextBlock previous = cursor.block().previous(); previous.isValid(); previous = previous.previous()) {
+          QTextList* list = previous.textList();
+          if (!list || list->format().indent() < format.indent()) break;
+          if (list->format().indent() == format.indent()) {
+            if (list->format().style() == format.style()) matching = list;
+            break;
+          }
         }
+        if (matching) matching->add(cursor.block());
+        else cursor.createList(format);
+      } else if (QTextList* list = cursor.currentList()) {
+        list->remove(cursor.block());
+        block.setIndent(0);
+        block.setObjectIndex(-1);
+        cursor.setBlockFormat(block);
       }
     }
     QTextCharFormat format;

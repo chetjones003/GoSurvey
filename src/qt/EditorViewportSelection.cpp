@@ -5,6 +5,7 @@
 #include "QtAccent.hpp"
 #include <QLabel>
 #include "QtViewCube.hpp"
+#include "ViewportPickPolicy.hpp"
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QKeyEvent>
@@ -659,4 +660,35 @@ void EditorViewport::ShowObjectHoverCard() {
   m_ObjectHoverCard->move(std::max(0, x), std::max(0, y));
   m_ObjectHoverCard->raise();
   m_ObjectHoverCard->show();
+}
+
+void EditorViewport::DrawCursor(QPainter& painter) {
+  const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, static_cast<float>(width()), static_cast<float>(height()));
+  const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
+                                        std::clamp(m_State.viewportCrosshairG, 0.f, 1.f),
+                                        std::clamp(m_State.viewportCrosshairB, 0.f, 1.f));
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, false);
+  painter.setPen(QPen(color, 1.0));
+  painter.setBrush(Qt::NoBrush);
+  double x = std::floor(m_Last.x()) + 0.5;
+  double y = std::floor(m_Last.y()) + 0.5;
+  if (m_Snap.valid && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
+    const Camera camera = CadViewCamera(m_State);
+    float sx = 0.f, sy = 0.f;
+    camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z,
+        static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+    if (std::isfinite(sx) && std::isfinite(sy)) {
+      x = std::floor(static_cast<double>(sx)) + 0.5;
+      y = std::floor(static_cast<double>(sy)) + 0.5;
+    }
+  }
+  const double half = static_cast<double>(shape.pickHalfPx);
+  if (shape.arms) {
+    const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
+    painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
+    painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+  }
+  painter.drawRect(QRectF(x - half, y - half, half * 2.0, half * 2.0));
+  painter.restore();
 }

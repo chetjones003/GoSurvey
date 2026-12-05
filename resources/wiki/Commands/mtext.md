@@ -46,25 +46,22 @@ title bar and close button) expose the same formatting tools:
 
 | Key | Effect |
 |---|---|
-| `Enter` | New line |
+| `Enter` | New paragraph or next list item. On an empty list item, end the list |
 | `Ctrl+Enter` | Keep edit and close editor |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / Italic / Underline |
 | `Ctrl+R` | Find and Replace |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo **inside the text box** |
 | `Ctrl+C` / `Ctrl+X` | Copy / cut **inside the text box** |
-| `Esc` | Cancel the edit |
+| `Esc` | Save or discard pending changes, or continue editing |
+
+A dash, asterisk, or number followed by a space starts a list at the beginning of a paragraph.
+Use **Tab** to indent the current list item and **Shift+Tab** to move it back one level.
+**Type in uppercase** applies to new keystrokes and is remembered between editor sessions.
 
 ### Grips
 
-A selected MTEXT shows a grip at each corner of its frame and one at its insertion point. The corner
-grips sit on the frame as drawn, so they follow the text's rotation and, for annotative text, the
-annotation scale. Drag a corner to change the wrap width along the text's own direction; the opposite
-corner stays put and the rotation is kept. The frame's height always follows the wrapped text, as in
-AutoCAD, so the grips enclose everything that is drawn. Drag the insertion grip to move the text. `Esc` during a
-drag cancels it.
-
-MOVE, ROTATE, MIRROR, SCALE, STRETCH and ALIGN keep the insertion point, attachment, rotation and
-frame together. MIRROR keeps the text readable: the insertion point is mirrored, the text is not.
+Selected TEXT and MTEXT show one move grip at the insertion point. Use the MTEXT ruler's width
+handle when editing to adjust the wrap width. Press **Esc** during a grip move to cancel it.
 
 ---
 

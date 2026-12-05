@@ -202,6 +202,7 @@ StrokeLayout LayoutStrokeMtext(Shx::Font& font, float pixels, const std::string&
     std::vector<Piece> pieces;
     char align = 0;
     std::string list;
+    int listDepth = 0;
   };
   std::vector<Para> paras(1);
   const auto glyphWidth = [&](char32_t code, double scale) {
@@ -221,6 +222,7 @@ StrokeLayout LayoutStrokeMtext(Shx::Font& font, float pixels, const std::string&
     if (paras.back().pieces.empty()) {
       paras.back().align = span.paraAlign;
       paras.back().list = span.paraList;
+      paras.back().listDepth = span.paraListDepth;
     }
     const double scale = span.heightFactor * (span.superscript || span.subscript ? 0.7 : 1.0);
     const double shift = span.superscript ? -0.5 * pixels * span.heightFactor : span.subscript ? 0.25 * pixels * span.heightFactor : 0.0;
@@ -261,12 +263,17 @@ StrokeLayout LayoutStrokeMtext(Shx::Font& font, float pixels, const std::string&
   const int column = (std::clamp(attach, 1, 9) - 1) % 3;
   double baseline = pixels;
   bool firstLine = true;
-  int number = 0;
-  std::string lastList;
+  std::vector<std::pair<std::string, int>> numbering;
   for (const Para& para : paras) {
-    if (para.list != lastList) number = 0;
-    lastList = para.list;
-    const double indent = para.list.empty() ? 0.0 : pixels * 1.6;
+    numbering.resize(para.list.empty() ? 0 : para.listDepth + 1);
+    int number = 0;
+    if (!numbering.empty()) {
+      auto& [kind, count] = numbering.back();
+      if (kind != para.list) { kind = para.list; count = 0; }
+      number = ++count;
+    }
+    const double listOffset = pixels * 1.6 * para.listDepth;
+    const double indent = para.list.empty() ? 0.0 : listOffset + pixels * 1.6;
     // Words: runs of non-space pieces with the spaces after them.
     struct Word { std::size_t begin, end; double width, trailing; };
     std::vector<Word> words;
@@ -313,9 +320,8 @@ StrokeLayout LayoutStrokeMtext(Shx::Font& font, float pixels, const std::string&
       else if (align == 'j' && !last && gaps > 0 && room > 0) wordGap = room / gaps;
       else if (align == 'd' && glyphs > 1 && room > 0) charGap = room / static_cast<double>(glyphs - 1);
       if (li == 0 && !para.list.empty()) {  // the bullet or number, in the indent
-        ++number;
         if (para.list == "bullet") {
-          const double r = pixels * 0.15, cx = pixels * 0.5, cy = baseline - pixels * 0.45;
+          const double r = pixels * 0.15, cx = listOffset + pixels * 0.5, cy = baseline - pixels * 0.45;
           for (int k = 0; k < 8; ++k)
             out.bars.emplace_back(QPointF(cx + r * std::cos(k * 0.785398), cy + r * std::sin(k * 0.785398)),
                                   QPointF(cx + r * std::cos((k + 1) * 0.785398), cy + r * std::sin((k + 1) * 0.785398)));
@@ -323,7 +329,7 @@ StrokeLayout LayoutStrokeMtext(Shx::Font& font, float pixels, const std::string&
           std::string label = para.list == "number" ? std::to_string(number)
                               : std::string(1, static_cast<char>((para.list == "lower" ? 'a' : 'A') + (number - 1) % 26));
           label += '.';
-          double lx = 0;
+          double lx = listOffset;
           for (unsigned char c : label)
             if (const auto* g = font.glyph(c)) {
               out.items.push_back(StrokeItem{c, lx, baseline, unit, unit, 0, -1});

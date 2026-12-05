@@ -300,6 +300,12 @@ bool Font::buildGlyph(unsigned code, Glyph* out) {
   return true;
 }
 
+static std::filesystem::path bundledFontDirectory;
+
+void SetBundledFontDirectory(std::filesystem::path directory) {
+  bundledFontDirectory = std::move(directory);
+}
+
 Font* Resolve(const std::string& fontName) {
   static std::unordered_map<std::string, std::unique_ptr<Font>> cache;
   // Normalize: lowercase, ensure ".shx".
@@ -313,14 +319,18 @@ Font* Resolve(const std::string& fontName) {
   // SHX font resolution is intentionally limited to GoSurvey's bundled font pack. Depending on
   // an Autodesk install makes rendering vary across machines and can silently select a different
   // revision of the same named font.
-  static std::vector<std::string> dirs = [] {
-    std::vector<std::string> d;
+  static const auto dirs = [] {
     namespace fs = std::filesystem;
+    std::vector<fs::path> d;
+    if (!bundledFontDirectory.empty()) {
+      d.push_back(bundledFontDirectory);
+      return d;
+    }
     std::error_code ec;
     const fs::path cwd = fs::current_path(ec);
     if (!ec) {
-      d.push_back((cwd / "resources" / "fonts").string());
-      d.push_back((cwd.parent_path() / "resources" / "fonts").string());
+      d.push_back(cwd / "resources" / "fonts");
+      d.push_back(cwd.parent_path() / "resources" / "fonts");
     }
     return d;
   }();
@@ -328,8 +338,8 @@ Font* Resolve(const std::string& fontName) {
   std::unique_ptr<Font> font;
   namespace fs = std::filesystem;
   std::error_code ec;
-  for (const std::string& dir : dirs) {
-    const std::string path = dir + "/" + key;
+  for (const auto& dir : dirs) {
+    const auto path = dir / key;
     if (fs::exists(path, ec)) {
       auto f = std::make_unique<Font>();
       if (f->LoadFromFile(path)) {
