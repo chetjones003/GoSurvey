@@ -138,6 +138,15 @@ gosurvey_library(gosurvey_terrain GoSurvey::Terrain INCLUDE src/terrain/include
     src/terrain/src/watershed.cpp
   DEPS GoSurvey::Core GoSurvey::Math GoSurvey::Geometry GoSurvey::Survey)
 
+# Select the platform raster implementation at the build boundary. Pdf
+# consumes only the Core contract, and the Windows target owns the GDI link.
+gosurvey_library(gosurvey_ocr_font_raster GoSurvey::OcrFontRaster
+  SOURCES src/platform/WinPdfOcrFonts.cpp
+  PRIVATE_DEPS GoSurvey::Core GoSurvey::CoreShxFont)
+if(WIN32)
+  target_link_libraries(gosurvey_ocr_font_raster PRIVATE gdi32)
+endif()
+
 gosurvey_library(gosurvey_pdf GoSurvey::Pdf INCLUDE src/pdf/include
   SOURCES
     src/pdf/src/PdfDocument.cpp
@@ -158,9 +167,6 @@ gosurvey_library(gosurvey_pdf GoSurvey::Pdf INCLUDE src/pdf/include
   DEPS GoSurvey::Core GoSurvey::Math GoSurvey::Geometry pdfium
   PRIVATE_DEPS GoSurvey::CoreShxFont)
 target_compile_definitions(gosurvey_pdf PRIVATE NOMINMAX)
-if(WIN32)
-  target_link_libraries(gosurvey_pdf PRIVATE gdi32)
-endif()
 
 gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud/include
   SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp

@@ -171,7 +171,7 @@ bool CanMergeComponents(const GlyphInk& a, const GlyphInk& b) {
 
 // PDF paths may change pen direction or split the strokes in a glyph across path objects.
 // Join strokes sharing a plotted vertex before comparing them with the font.
-std::vector<GlyphInk> ClusterStrokes(const std::vector<DimSeg>& strokes) {
+std::vector<GlyphInk> ClusterStrokes(const std::vector<DimSeg>& strokes, const std::function<bool()>& cancel) {
   std::map<std::pair<float, float>, size_t> vertices;
   std::vector<size_t> parents(strokes.size());
   const auto root = [&](size_t i) {
@@ -182,6 +182,8 @@ std::vector<GlyphInk> ClusterStrokes(const std::vector<DimSeg>& strokes) {
     return i;
   };
   for (size_t i = 0; i < strokes.size(); ++i) {
+    if ((i & 255) == 0 && cancel && cancel())
+      return {};
     parents[i] = i;
     const auto& s = strokes[i];
     for (const auto& p : {std::pair{s.x0, s.y0}, std::pair{s.x1, s.y1}}) {
@@ -193,6 +195,8 @@ std::vector<GlyphInk> ClusterStrokes(const std::vector<DimSeg>& strokes) {
   std::vector<GlyphInk> clusters;
   std::unordered_map<size_t, size_t> indices;
   for (size_t i = 0; i < strokes.size(); ++i) {
+    if ((i & 255) == 0 && cancel && cancel())
+      return {};
     const auto [entry, inserted] = indices.emplace(root(i), clusters.size());
     if (inserted)
       clusters.emplace_back();
@@ -203,6 +207,8 @@ std::vector<GlyphInk> ClusterStrokes(const std::vector<DimSeg>& strokes) {
   // (such as disconnected 4, H, A, E) are assembled before seeding baselines.
   std::vector<GlyphInk> assembled;
   for (auto& ink : clusters) {
+    if (cancel && cancel())
+      return {};
     assembled.push_back(std::move(ink));
     while (assembled.size() >= 2 &&
            CanMergeComponents(assembled[assembled.size() - 2], assembled.back())) {
@@ -278,11 +284,14 @@ struct Baseline {
   std::vector<size_t> glyphs;
 };
 
-std::vector<DimText> ReadWithFont(const std::vector<GlyphInk>& clusters, const GlyphLibrary& shapes) {
+std::vector<DimText> ReadWithFont(const std::vector<GlyphInk>& clusters, const GlyphLibrary& shapes,
+                                  const std::function<bool()>& cancel) {
   std::vector<Baseline> lines;
   std::map<float, std::vector<size_t>> baselineIndex;
   std::vector<size_t> anchorClusters;
   for (size_t i = 0; i < clusters.size(); ++i) {
+    if ((i & 255) == 0 && cancel && cancel())
+      return {};
     const auto& ink = clusters[i];
     // Full-height glyphs seed the baseline. Small marks (in particular decimal points)
     // are identified only at the font size and baseline established by their neighbours.
@@ -340,6 +349,8 @@ std::vector<DimText> ReadWithFont(const std::vector<GlyphInk>& clusters, const G
   }
   std::vector<bool> assigned(clusters.size(), false);
   for (size_t i = 0; i < clusters.size(); ++i) {
+    if ((i & 255) == 0 && cancel && cancel())
+      return {};
     const auto& glyph = clusters[i];
     size_t closest = lines.size();
     float best = 1e30f;
@@ -365,6 +376,8 @@ std::vector<DimText> ReadWithFont(const std::vector<GlyphInk>& clusters, const G
 
   std::vector<DimText> runs;
   for (auto& line : lines) {
+    if (cancel && cancel())
+      return {};
     if (line.anchors < 2)
       continue;
     std::sort(line.glyphs.begin(), line.glyphs.end(), [&](size_t a, size_t b) {
@@ -434,6 +447,8 @@ std::vector<DimText> ReadWithFont(const std::vector<GlyphInk>& clusters, const G
   std::vector<Baseline> unreadableLines;
   std::map<float, std::vector<size_t>> unreadableIndex;
   for (size_t i = 0; i < clusters.size(); ++i) {
+    if ((i & 255) == 0 && cancel && cancel())
+      return {};
     if (assigned[i])
       continue;
     const auto& glyph = clusters[i];
@@ -507,13 +522,15 @@ std::vector<DimText> ReadWithFont(const std::vector<GlyphInk>& clusters, const G
 } // namespace
 
 ExtractResult ExtractShxStrokes(const std::vector<DimSeg>& segments, const ObjBox& region,
-                                const std::filesystem::path& fonts) {
+                                const std::filesystem::path& fonts, const std::function<bool()>& cancel) {
   // Bound work on dense line drawings and malformed pages.
   if (segments.empty() || segments.size() > kMaxShxStrokes)
     return {};
-  const auto clusters = ClusterStrokes(segments);
+  const auto clusters = ClusterStrokes(segments, cancel);
   const auto read = [&](const std::filesystem::path& path) {
-    return ExtractCoordinates(ReadWithFont(clusters, ReadFont(path)), region.x0, region.y0, region.x1, region.y1);
+    if (cancel && cancel())
+      return ExtractResult{};
+    return ExtractCoordinates(ReadWithFont(clusters, ReadFont(path), cancel), region.x0, region.y0, region.x1, region.y1);
   };
   auto best = read(fonts / "romans.shx");
   if (best.status == ExtractStatus::Ok)
@@ -521,12 +538,15 @@ ExtractResult ExtractShxStrokes(const std::vector<DimSeg>& segments, const ObjBo
 
   std::error_code ec;
   for (auto it = std::filesystem::directory_iterator(fonts, ec);
-       !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+       !ec && it != std::filesystem::directory_iterator() && !(cancel && cancel()); it.increment(ec)) {
     if (it->path().extension() != ".shx" || it->path().filename() == "romans.shx")
       continue;
     auto result = read(it->path());
-    if (result.status != ExtractStatus::Ok)
+    if (result.status != ExtractStatus::Ok) {
+      if (best.status == ExtractStatus::NoText && result.status == ExtractStatus::Unparsed)
+        best = std::move(result);
       continue;
+    }
     if (best.candidates.empty()) {
       best = std::move(result);
     } else if (!result.candidates.empty()) {
@@ -536,7 +556,7 @@ ExtractResult ExtractShxStrokes(const std::vector<DimSeg>& segments, const ObjBo
       };
       if (!std::equal(best.candidates.begin(), best.candidates.end(),
                       result.candidates.begin(), result.candidates.end(), samePoint))
-        return {}; // Different fonts allow different readings of the same strokes.
+        return {ExtractStatus::Unparsed}; // Different fonts allow different readings of the same strokes.
     }
   }
   return best;

@@ -23,3 +23,8 @@ fixtures contain synthetic survey data and simulate scans.
 - `ocr-handwriting.pdf` replaces the second row with Segoe Print glyphs at irregular sizes and baselines.
 - `ocr-script-face.pdf` replaces the second row with Segoe Print glyphs on a regular baseline.
 - `ocr-callout.pdf` contains N and E callouts and elevation with colon separators and embedded zeroes.
+- `ocr-vector-border.pdf` places a vector border over the 300 dpi scan.
+- `ocr-small-punctuation.pdf` adds a thin minus to the first northing and an ambiguous two-pixel decimal mark to the second elevation.
+- `ocr-single-pixel-sign.pdf` uses a one-pixel minus that must trigger a skip if uncertain.
+- `ocr-ambiguous-comma.pdf` uses a small mark with a descender between the second row's elevation digits.
+- `ocr-deskew-edge.pdf` puts a ruled-table-sized coordinate row near the source page edge at 4° skew.

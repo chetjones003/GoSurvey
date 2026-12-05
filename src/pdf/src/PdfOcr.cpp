@@ -1,18 +1,15 @@
 #include "PdfOcr.hpp"
 
-#include "GoSurvey/Core/ShxFont.hpp"
+#include "GoSurvey/Core/OcrFontRaster.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cctype>
 #include <map>
 #include <mutex>
-#include <string_view>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 namespace pdfview {
 namespace {
@@ -20,6 +17,8 @@ namespace {
 struct Box {
   int l, t, r, b; // Exclusive right and bottom.
   bool colon = false;
+  bool colonCertain = false;
+  int rowBottom = 0;
   int Width() const { return r - l; }
   int Height() const { return b - t; }
 };
@@ -46,43 +45,21 @@ Feature Describe(const uint8_t* ink, int stride, Box box) {
 }
 
 struct Template {
-  char symbol;
+  unsigned char symbol;
   bool handwriting;
   float aspect;
   Feature feature;
 };
 
 std::vector<Template> MakeTemplates(const std::filesystem::path& fonts,
-                                    const std::function<bool()>& cancel) {
+                                    const std::function<bool()>& cancel, OcrFontRaster rasterize) {
   std::vector<Template> templates;
-#ifdef _WIN32
-  constexpr int side = 80;
-  BITMAPINFO info{};
-  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  info.bmiHeader.biWidth = side;
-  info.bmiHeader.biHeight = -side;
-  info.bmiHeader.biPlanes = 1;
-  info.bmiHeader.biBitCount = 32;
-  auto dc = CreateCompatibleDC(nullptr);
-  if (!dc)
-    return templates;
-  void* pixels = nullptr;
-  auto dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
-  if (!dib) {
-    DeleteDC(dc);
-    return templates;
-  }
-  auto original = SelectObject(dc, dib);
-  SetBkMode(dc, TRANSPARENT);
-  SetTextColor(dc, RGB(0, 0, 0));
-  std::array<uint8_t, side * side> mask{};
-  const auto addTemplate = [&](char symbol, bool handwriting) {
-    const auto* bgra = static_cast<const uint8_t*>(pixels);
+  rasterize(fonts, cancel, [&](unsigned char symbol, bool handwriting, const uint8_t* mask) {
+    constexpr int side = kOcrFontRasterSide;
     Box box{side, side, 0, 0};
     for (int y = 0; y < side; ++y) {
       for (int x = 0; x < side; ++x) {
         const int i = y * side + x;
-        mask[i] = bgra[i * 4] < 128;
         if (mask[i]) {
           box.l = std::min(box.l, x);
           box.t = std::min(box.t, y);
@@ -93,123 +70,64 @@ std::vector<Template> MakeTemplates(const std::filesystem::path& fonts,
     }
     if (box.Width() > 0 && box.Height() > 0)
       templates.push_back({symbol, handwriting, static_cast<float>(box.Width()) / box.Height(),
-                           Describe(mask.data(), side, box)});
-  };
-  constexpr std::string_view symbols("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.,-:'\"#/()+");
-  constexpr struct { const wchar_t* name; bool handwriting; } faces[] = {
-    {L"Arial", false}, {L"Courier New", false}, {L"Bahnschrift", false}, {L"Segoe UI", false},
-    {L"Segoe Print", true}, {L"Segoe Script", true}, {L"Ink Free", true},
-  };
-  for (const auto& face : faces) {
-    for (const auto& style : {std::pair<int, int>{48, FW_NORMAL}, {48, FW_BOLD}, {32, FW_NORMAL}}) {
-      if (cancel())
-        break;
-      auto font = CreateFontW(-style.first, 0, 0, 0, style.second, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, NONANTIALIASED_QUALITY,
-                              DEFAULT_PITCH, face.name);
-      if (!font)
-        continue;
-      auto previous = SelectObject(dc, font);
-      wchar_t actualFace[LF_FACESIZE]{};
-      GetTextFaceW(dc, LF_FACESIZE, actualFace);
-      if (_wcsicmp(actualFace, face.name) != 0) {
-        SelectObject(dc, previous);
-        DeleteObject(font);
-        continue;
-      }
-      for (char symbol : symbols) {
-        if (cancel())
-          break;
-        PatBlt(dc, 0, 0, side, side, WHITENESS);
-        const wchar_t glyph = static_cast<wchar_t>(symbol);
-        TextOutW(dc, 8, 4, &glyph, 1);
-        GdiFlush();
-        addTemplate(symbol, face.handwriting);
-      }
-      SelectObject(dc, previous);
-      DeleteObject(font);
-    }
-  }
-  if (!fonts.empty()) {
-    for (const char* name : {"romans.shx", "simplex.shx"}) {
-      if (cancel())
-        break;
-      Shx::Font font;
-      if (!font.LoadFromFile(fonts / name) || font.capHeight() <= 0)
-        continue;
-      const float scale = 44.f / font.capHeight();
-      for (int weight : {3, 5}) {
-        auto pen = CreatePen(PS_SOLID, weight, RGB(0, 0, 0));
-        if (!pen)
-          continue;
-        auto oldPen = SelectObject(dc, pen);
-        for (char symbol : symbols) {
-          if (cancel())
-            break;
-          const auto* glyph = font.glyph(static_cast<unsigned char>(symbol));
-          if (!glyph)
-            continue;
-          PatBlt(dc, 0, 0, side, side, WHITENESS);
-          for (const auto& stroke : glyph->strokes) {
-            if (stroke.size() < 2)
-              continue;
-            MoveToEx(dc, 12 + std::lround(stroke.front().x * scale),
-                     59 - std::lround(stroke.front().y * scale), nullptr);
-            for (size_t i = 1; i < stroke.size(); ++i)
-              LineTo(dc, 12 + std::lround(stroke[i].x * scale), 59 - std::lround(stroke[i].y * scale));
-          }
-          GdiFlush();
-          addTemplate(symbol, false);
-        }
-        SelectObject(dc, oldPen);
-        DeleteObject(pen);
-      }
-    }
-  }
-  SelectObject(dc, original);
-  DeleteObject(dib);
-  DeleteDC(dc);
-#endif
+                           Describe(mask, side, box)});
+  });
   return templates;
 }
 
 std::shared_ptr<const std::vector<Template>> LocalTemplates(const std::filesystem::path& fonts,
-                                                            const std::function<bool()>& cancel) {
+                                                            const std::function<bool()>& cancel, OcrFontRaster rasterize) {
   static std::mutex mutex;
-  static std::map<std::filesystem::path, std::shared_ptr<const std::vector<Template>>> cache;
+  using FontCache = std::map<std::filesystem::path, std::shared_ptr<const std::vector<Template>>>;
+  static std::map<OcrFontRaster, FontCache> cache;
   {
     std::lock_guard<std::mutex> lock(mutex);
-    const auto entry = cache.find(fonts);
-    if (entry != cache.end())
-      return entry->second;
+    const auto provider = cache.find(rasterize);
+    if (provider != cache.end()) {
+      const auto entry = provider->second.find(fonts);
+      if (entry != provider->second.end())
+        return entry->second;
+    }
   }
-  auto templates = std::make_shared<const std::vector<Template>>(MakeTemplates(fonts, cancel));
+  auto templates = std::make_shared<const std::vector<Template>>(MakeTemplates(fonts, cancel, rasterize));
   if (cancel())
     return {};
   std::lock_guard<std::mutex> lock(mutex);
-  return cache.emplace(fonts, std::move(templates)).first->second;
+  return cache[rasterize].emplace(fonts, std::move(templates)).first->second;
 }
 
-char ReadGlyph(const uint8_t* ink, int stride, Box box, int cap, bool& certain,
+char ReadGlyph(const uint8_t* ink, int stride, Box box, int cap, int baseline, bool& certain,
                const std::vector<Template>& templates,
                bool numeric = false, bool heading = false) {
-  if (box.colon)
+  if (box.colon) {
+    certain = box.colonCertain;
     return ':';
-  if (box.Height() <= cap / 3 && box.Width() <= cap / 3) {
-    // Distinguish a compact decimal mark from the downstroke of a comma.
-    if (box.Width() * 3 >= box.Height() * 2)
-      return '.';
-    return ',';
   }
-  if (box.Height() <= cap / 3 && box.Width() >= 2 * box.Height())
+  const int minDot = std::max(3, cap / 11);
+  const int aboveBaseline = baseline - box.b;
+  const auto dense = [&] {
+    int count = 0;
+    for (int y = box.t; y < box.b; ++y)
+      for (int x = box.l; x < box.r; ++x)
+        count += ink[static_cast<size_t>(y) * stride + x];
+    return count * 4 >= box.Width() * box.Height() * 3;
+  };
+  const bool decimalMark = box.Height() <= cap / 3 && box.Width() <= cap / 3 &&
+                           aboveBaseline < cap / 6;
+  if (box.Height() <= cap / 3 && box.Width() >= 2 * box.Height()) {
+    certain = box.Height() >= 2 && box.Width() >= cap / 5 && box.Width() <= cap * 2 / 3 &&
+              aboveBaseline >= cap / 5 && aboveBaseline <= cap * 3 / 5 && dense();
     return '-';
+  }
 
   const auto feature = Describe(ink, stride, box);
   const float aspect = static_cast<float>(box.Width()) / box.Height();
-  std::array<float, 128> scores;
+  std::array<float, 256> scores;
   scores.fill(1.f);
   float handwrittenScore = 1.f;
   for (const auto& glyph : templates) {
+    if (decimalMark && (glyph.handwriting || (glyph.symbol != '.' && glyph.symbol != ',')))
+      continue;
     if ((numeric && (glyph.symbol == 'O' || glyph.symbol == 'I')) ||
         (heading && (glyph.symbol == '0' || glyph.symbol == '1')))
       continue;
@@ -234,6 +152,12 @@ char ReadGlyph(const uint8_t* ink, int stride, Box box, int cap, bool& certain,
   const float runnerUp = *std::min_element(scores.begin(), scores.end());
   certain = best <= (heading ? 0.27f : 0.24f) && runnerUp - best >= 0.022f &&
             best <= handwrittenScore + 0.045f;
+  if (decimalMark) {
+    // A comma's descender must never be rounded up to a decimal point.
+    certain = certain && box.Width() >= minDot && box.Height() >= minDot &&
+              (symbol == '.' ? aboveBaseline >= -std::max(1, cap / 20) && aboveBaseline <= std::max(2, cap / 10) && dense()
+                             : aboveBaseline < 0 && aboveBaseline >= -cap / 5);
+  }
   return best < 1.f ? symbol : '?';
 }
 
@@ -277,6 +201,12 @@ void JoinColonDots(std::vector<Box>& boxes, int cap) {
       const int gap = std::max(first->t, second->t) - std::min(first->b, second->b);
       if (gap < cap / 4 || gap > cap / 2)
         continue;
+      const auto credibleDot = [cap](Box dot) {
+        const int minimum = std::max(3, cap / 11);
+        return dot.Width() >= minimum && dot.Height() >= minimum &&
+               dot.Width() * 2 >= dot.Height() && dot.Height() * 2 >= dot.Width();
+      };
+      first->colonCertain = credibleDot(*first) && credibleDot(*second);
       first->r = std::max(first->r, second->r);
       first->t = std::min(first->t, second->t);
       first->b = std::max(first->b, second->b);
@@ -351,7 +281,7 @@ void RemoveRules(std::vector<uint8_t>& ink, int w, int h, int minimum,
   }
 }
 
-std::vector<Box> Components(std::vector<uint8_t>& ink, int w, int h,
+std::vector<Box> Components(std::vector<uint8_t>& ink, int w, int h, int ruleLength,
                            const std::function<bool()>& cancel) {
   std::vector<Box> boxes;
   std::vector<int> queue;
@@ -384,8 +314,11 @@ std::vector<Box> Components(std::vector<uint8_t>& ink, int w, int h,
           }
         }
       }
-      const bool glyph = queue.size() >= 5 && box.Width() >= 2 && box.Height() >= 2 &&
-                         box.Width() <= 4 * box.Height() && box.Height() <= 12 * box.Width();
+      // A short thin stroke can be a minus sign, even at one pixel thick.
+      // Keep it as evidence so an unreadable sign cannot disappear from a value.
+      const bool shortMark = box.Width() < ruleLength && box.Height() < ruleLength;
+      const bool glyph = shortMark ||
+                         (box.Width() <= 14 * box.Height() && box.Height() <= 12 * box.Width());
       if (glyph)
         boxes.push_back(box);
       else
@@ -425,8 +358,9 @@ double EstimateSlope(const std::vector<Box>& boxes, int w, int h, int cap,
 
 } // namespace
 
-OcrReading RecognizePdfOcr(const Bitmap& bitmap, const ObjBox& region,
-                                     const std::filesystem::path& fonts, const std::function<bool()>& cancel) {
+OcrReading RecognizePdfOcr(const Bitmap& bitmap, const ObjBox& region, const ObjBox& selection,
+                                     const std::filesystem::path& fonts, const std::function<bool()>& cancel,
+                           OcrFontRaster rasterize) {
   const auto cancelled = [&] { return cancel && cancel(); };
   const int w = bitmap.w, h = bitmap.h;
   if (w <= 0 || h <= 0 || region.x1 <= region.x0 || region.y1 <= region.y0 || bitmap.partial ||
@@ -437,7 +371,7 @@ OcrReading RecognizePdfOcr(const Bitmap& bitmap, const ObjBox& region,
     return {};
   const int ruleLength = std::max(40, static_cast<int>(17 * w / (region.x1 - region.x0)));
   RemoveRules(ink, w, h, ruleLength, cancelled);
-  auto boxes = Components(ink, w, h, cancelled);
+  auto boxes = Components(ink, w, h, ruleLength, cancelled);
   if (boxes.size() < 6 || boxes.size() > 12000 || cancelled())
     return {};
   std::vector<int> heights;
@@ -453,34 +387,71 @@ OcrReading RecognizePdfOcr(const Bitmap& bitmap, const ObjBox& region,
   if (cancelled() || std::abs(slope) > std::tan(5.0 * 0.0174532925199433) + 1e-9)
     return {};
 
-  if (std::abs(slope) > 0.002) {
-    std::vector<uint8_t> straight(ink.size());
-    const double cosine = 1. / std::sqrt(1. + slope * slope);
-    const double sine = slope * cosine;
-    for (int y = 0; y < h; ++y) {
+  const double angle = std::abs(slope) > 0.002 ? slope : 0;
+  const double cosine = 1. / std::sqrt(1. + angle * angle);
+  const double sine = angle * cosine;
+  // Use whole pixels of padding on each side to avoid shifting the
+  // original sampling grid when the rotated extent rounds to an odd count.
+  const auto padding = [](double rotatedSize, int originalSize) {
+    return static_cast<int>(std::ceil(std::max(0., (rotatedSize - originalSize) / 2.)));
+  };
+  const int offsetX = padding(w * cosine + h * std::abs(sine), w);
+  const int offsetY = padding(h * cosine + w * std::abs(sine), h);
+  const int deskewWidth = w + 2 * offsetX, deskewHeight = h + 2 * offsetY;
+  if (angle != 0) {
+    const auto pixels = static_cast<size_t>(deskewWidth) * deskewHeight;
+    if (pixels > 50000000)
+      return {};
+    std::vector<uint8_t> straight(pixels);
+    for (int y = 0; y < deskewHeight; ++y) {
       if (cancelled())
         return {};
-      for (int x = 0; x < w; ++x) {
-        const double dx = x - w / 2., dy = y - h / 2.;
+      for (int x = 0; x < deskewWidth; ++x) {
+        const double dx = x - deskewWidth / 2., dy = y - deskewHeight / 2.;
         const int sx = static_cast<int>(std::lround(w / 2. + cosine * dx - sine * dy));
         const int sy = static_cast<int>(std::lround(h / 2. + sine * dx + cosine * dy));
         if (sx >= 0 && sx < w && sy >= 0 && sy < h)
-          straight[static_cast<size_t>(y) * w + x] = ink[static_cast<size_t>(sy) * w + sx];
+          straight[static_cast<size_t>(y) * deskewWidth + x] = ink[static_cast<size_t>(sy) * w + sx];
       }
     }
     ink = std::move(straight);
-    RemoveRules(ink, w, h, ruleLength, cancelled);
-    boxes = Components(ink, w, h, cancelled);
+    RemoveRules(ink, deskewWidth, deskewHeight, ruleLength, cancelled);
+    boxes = Components(ink, deskewWidth, deskewHeight, ruleLength, cancelled);
   }
 
   JoinColonDots(boxes, cap);
-  const auto baseline = [](Box b) { return b.b; };
+  std::vector<int> anchors;
+  for (const auto& box : boxes)
+    if (box.Height() >= cap * 2 / 3)
+      anchors.push_back(box.b);
+  std::sort(anchors.begin(), anchors.end());
+  for (auto& box : boxes) {
+    if (box.Height() >= cap * 2 / 3)
+      continue;
+    const auto anchor = std::lower_bound(anchors.begin(), anchors.end(), box.b - std::max(2, cap / 12));
+    if (anchor != anchors.end() && *anchor <= box.b + cap * 3 / 4)
+      box.rowBottom = *anchor;
+  }
+  const auto baseline = [](Box b) { return b.rowBottom ? b.rowBottom : b.b; };
   std::sort(boxes.begin(), boxes.end(), [&](Box a, Box b) { return baseline(a) < baseline(b); });
-  const auto templates = LocalTemplates(fonts, cancelled);
+  const auto templates = LocalTemplates(fonts, cancelled, rasterize);
   if (!templates || templates->empty())
     return {};
   std::vector<DimText> result;
   const float sx = (region.x1 - region.x0) / w, sy = (region.y1 - region.y0) / h;
+  const auto sourceBounds = [&](const Box& box) {
+    ObjBox bounds{region.x1, region.y1, region.x0, region.y0};
+    for (int x : {box.l, box.r}) {
+      for (int y : {box.t, box.b}) {
+        const double dx = x - deskewWidth / 2., dy = y - deskewHeight / 2.;
+        const float px = region.x0 + sx * static_cast<float>(w / 2. + cosine * dx - sine * dy);
+        const float py = region.y1 - sy * static_cast<float>(h / 2. + sine * dx + cosine * dy);
+        bounds = {std::min(bounds.x0, px), std::min(bounds.y0, py),
+                  std::max(bounds.x1, px), std::max(bounds.y1, py)};
+      }
+    }
+    return bounds;
+  };
   for (auto first = boxes.begin(); first != boxes.end();) {
     if (cancelled())
       return {};
@@ -496,7 +467,7 @@ OcrReading RecognizePdfOcr(const Bitmap& bitmap, const ObjBox& region,
       bool confident = true;
       for (auto glyph = word;; ++glyph) {
         bool certain = true;
-        text.push_back(ReadGlyph(ink.data(), w, *glyph, cap, certain, *templates));
+        text.push_back(ReadGlyph(ink.data(), deskewWidth, *glyph, cap, baseline(*glyph), certain, *templates));
         confident = confident && certain;
         bounds.r = std::max(bounds.r, glyph->r);
         bounds.t = std::min(bounds.t, glyph->t);
@@ -515,12 +486,12 @@ OcrReading RecognizePdfOcr(const Bitmap& bitmap, const ObjBox& region,
           text.clear();
           for (auto glyph = word; glyph != next; ++glyph) {
             bool certain = true;
-            text.push_back(ReadGlyph(ink.data(), w, *glyph, cap, certain, *templates, numeric, heading));
+            text.push_back(ReadGlyph(ink.data(), deskewWidth, *glyph, cap, baseline(*glyph), certain, *templates, numeric, heading));
             confident = confident && certain;
           }
         }
       }
-      int minHeight = h, maxHeight = 0, minBaseline = h, maxBaseline = 0;
+      int minHeight = deskewHeight, maxHeight = 0, minBaseline = deskewHeight, maxBaseline = 0;
       int digitCount = 0;
       for (auto glyph = word; glyph != next; ++glyph) {
         const char symbol = text[static_cast<size_t>(glyph - word)];
@@ -537,14 +508,25 @@ OcrReading RecognizePdfOcr(const Bitmap& bitmap, const ObjBox& region,
       if (digitCount >= 3 && (maxHeight - minHeight > std::max(3, cap / 5) ||
                              maxBaseline - minBaseline > std::max(3, cap / 7)))
         confident = false;
-      const float centerY = region.y1 - sy * static_cast<float>(rowBaseline - cap / 2.);
-      result.push_back({std::move(text), region.x0 + sx * bounds.l, centerY - sy * cap / 2,
-                        region.x0 + sx * bounds.r, centerY + sy * cap / 2, confident ? 1.f : 0.f});
+      const auto source = sourceBounds(bounds);
+      if (source.x1 <= selection.x0 || source.x0 >= selection.x1 ||
+          source.y1 <= selection.y0 || source.y0 >= selection.y1) {
+        word = next;
+        continue;
+      }
+      confident = confident && source.x0 >= selection.x0 && source.x1 <= selection.x1 &&
+                  source.y0 >= selection.y0 && source.y1 <= selection.y1;
+      for (auto degree = text.find(static_cast<char>(0xb0)); degree != std::string::npos;
+           degree = text.find(static_cast<char>(0xb0), degree + 2))
+        text.replace(degree, 1, "\xC2\xB0");
+      const float centerY = region.y1 - sy * static_cast<float>(rowBaseline - offsetY - cap / 2.);
+      result.push_back({std::move(text), region.x0 + sx * static_cast<float>(bounds.l - offsetX), centerY - sy * cap / 2,
+                        region.x0 + sx * static_cast<float>(bounds.r - offsetX), centerY + sy * cap / 2, confident ? 1.f : 0.f});
       word = next;
     }
     first = end;
   }
-  return {std::move(result), slope};
+  return {std::move(result), angle};
 }
 
 } // namespace pdfview
