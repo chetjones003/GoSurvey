@@ -14,10 +14,8 @@
 #include "GoSurvey/Survey/AlignmentDesign.hpp"
 #include "CadColor.hpp"
 #include "CadCoordinateFrame.hpp"
-#include "CadDimStroke.hpp"
 #include "CadLinetype.hpp"
 #include "CadPropertyEdit.hpp"
-#include "TextStyle.hpp"
 #include "DimensionStyle.hpp"
 #include "MultileaderStyle.hpp"
 #include "GoSurvey/Document/CadUiStyleWidgets.hpp"
@@ -780,8 +778,10 @@ void EditorWindow::RefreshProperties() {
     }
     if (annotationPtr) {
       const CadAnnotation& annotation = *annotationPtr;
-      const bool dimension = CadAnnotationIsDimension(annotation);
-      if (TextStyles::IsStyleableText(annotation) || dimension) {
+      const auto kind = annotation.kind;
+      const bool dimension = kind == CadAnnotation::Kind::DimAligned || kind == CadAnnotation::Kind::DimLinear ||
+                             kind == CadAnnotation::Kind::DimAngular;
+      if (kind == CadAnnotation::Kind::Text || kind == CadAnnotation::Kind::Mtext || dimension) {
         std::string currentStyle = annotation.styleName;
         if (dimension && !annotation.ovFont) currentStyle = CadDimensionStyleForAnnotation(st, annotation).textFont;
         if (multileader && !annotation.ovFont) {
@@ -798,6 +798,7 @@ void EditorWindow::RefreshProperties() {
           if (item.name == currentStyle) current = static_cast<int>(i);
         }
         style->setCurrentIndex(current);
+        style->setEnabled(!ActiveDrawingReadOnly());
         addRow(generalRows, "Text style", style);
         connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this,
                 [this, annotationIndex, multileader, dimension](int index) {
@@ -812,13 +813,7 @@ void EditorWindow::RefreshProperties() {
           CadAnnotation& target = *targetPtr;
           const TextStyle& selectedStyle = m_State.drawing.textStyles[static_cast<size_t>(index)];
           PushUndoSnapshot(m_State, "Change text style");
-          if (multileader || dimension) {
-            target.styleName = selectedStyle.name;
-            target.fontFamily = selectedStyle.fontFamily;
-            target.ovFont = true;
-          } else {
-            TextStyles::Assign(target, selectedStyle);
-          }
+          ApplyCadAnnotationTextStyle(target, selectedStyle, multileader || dimension);
           BumpCadGpuCache(m_State);
           QTimer::singleShot(0, this, [this] { Refresh(); });
         });
@@ -832,8 +827,10 @@ void EditorWindow::RefreshProperties() {
           if (st.drawing.dimensionStyles[i].name == annotation.dimensionStyleName) current = static_cast<int>(i);
         }
         style->setCurrentIndex(current);
+        style->setEnabled(!ActiveDrawingReadOnly());
         addRow(generalRows, "Dimension style", style);
         connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, annotationIndex](int index) {
+          if (ActiveDrawingReadOnly()) return;
           if (index < 0 || index >= static_cast<int>(m_State.drawing.dimensionStyles.size()) || annotationIndex < 0 ||
               annotationIndex >= static_cast<int>(m_State.drawing.cadAnnotations.size())) return;
           CadAnnotation& target = m_State.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
@@ -861,8 +858,10 @@ void EditorWindow::RefreshProperties() {
           current = static_cast<int>(i);
       }
       style->setCurrentIndex(current);
+      style->setEnabled(!ActiveDrawingReadOnly());
       addRow(generalRows, "Multileader style", style);
       connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, leaderIndex](int index) {
+        if (ActiveDrawingReadOnly()) return;
         if (index < 0 || index >= static_cast<int>(m_State.drawing.multileaderStyles.size()) || leaderIndex < 0 ||
             leaderIndex >= static_cast<int>(m_State.drawing.cadMultileaders.size())) return;
         CadMultileader& leader = m_State.drawing.cadMultileaders[static_cast<size_t>(leaderIndex)];

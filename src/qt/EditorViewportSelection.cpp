@@ -5,7 +5,6 @@
 #include "QtAccent.hpp"
 #include <QLabel>
 #include "QtViewCube.hpp"
-#include "ViewportPickPolicy.hpp"
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QKeyEvent>
@@ -80,6 +79,7 @@ void EditorViewport::PaintSurveyPointGrips(QPainter& painter) const {
 }
 
 bool EditorViewport::StartSurveyPointGrip(QPointF screen) {
+  if (ActiveProjectPointsReadOnly(m_State)) return false;
   double nearest = 7;
   int picked = -1;
   bool labelOnly = false;
@@ -662,33 +662,33 @@ void EditorViewport::ShowObjectHoverCard() {
   m_ObjectHoverCard->show();
 }
 
-void EditorViewport::DrawCursor(QPainter& painter) {
-  const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, static_cast<float>(width()), static_cast<float>(height()));
-  const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
-                                        std::clamp(m_State.viewportCrosshairG, 0.f, 1.f),
-                                        std::clamp(m_State.viewportCrosshairB, 0.f, 1.f));
-  painter.save();
-  painter.setRenderHint(QPainter::Antialiasing, false);
-  painter.setPen(QPen(color, 1.0));
-  painter.setBrush(Qt::NoBrush);
-  double x = std::floor(m_Last.x()) + 0.5;
-  double y = std::floor(m_Last.y()) + 0.5;
-  if (m_Snap.valid && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
-    const Camera camera = CadViewCamera(m_State);
-    float sx = 0.f, sy = 0.f;
-    camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z,
-        static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
-    if (std::isfinite(sx) && std::isfinite(sy)) {
-      x = std::floor(static_cast<double>(sx)) + 0.5;
-      y = std::floor(static_cast<double>(sy)) + 0.5;
-    }
+void EditorViewport::RightPress(const QPoint& globalPosition) {
+  const bool hasSelection = !m_State.selection.empty() || !m_State.selectedSurveyPointIndices.empty();
+  if (CadRightClickIsTimed(m_State, hasSelection)) {
+    // Quick click = ENTER, held past the threshold = the menu, which appears as soon as the
+    // threshold passes if the button is still down.
+    m_RightPending = true;
+    m_RightGlobal = globalPosition;
+    m_RightHeld.start();
+    m_RightTimer.start(m_State.rightClickLongerClickMs);
+    return;
   }
-  const double half = static_cast<double>(shape.pickHalfPx);
-  if (shape.arms) {
-    const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
-    painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
-    painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+  PerformRightClick(CadClassifyRightClick(m_State, hasSelection), globalPosition);
+}
+
+void EditorViewport::RightClickAsEnter() {
+  if (m_State.active != AppCommandState::Kind::None) {
+    char empty[2]{};
+    ProcessCommandLineSubmit(empty, sizeof(empty), m_State, m_Log);
+  } else if (m_State.lastCommand != AppCommandState::Kind::None) {
+    RepeatLastCommand(m_State, m_Log);
   }
-  painter.drawRect(QRectF(x - half, y - half, half * 2.0, half * 2.0));
-  painter.restore();
+}
+
+void EditorViewport::PerformRightClick(RightClickAction action, const QPoint& globalPosition) {
+  switch (action) {
+  case RightClickAction::Enter: RightClickAsEnter(); break;
+  case RightClickAction::RepeatLast: RepeatLastCommand(m_State, m_Log); break;
+  case RightClickAction::ShortcutMenu: if (contextMenuRequested) contextMenuRequested(globalPosition); break;
+  }
 }
