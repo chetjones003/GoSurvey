@@ -1550,9 +1550,13 @@ void EditorWindow::RefreshProperties() {
         });
         connect(edit, &QPushButton::clicked, &dialog, [this, &dialog, name, table, &refresh, &station] {
           const int row = table->currentRow(); if (row < 0) return;
+          const auto alignmentIt = std::find_if(m_State.drawing.alignments.begin(), m_State.drawing.alignments.end(),
+                                                [&](const alignment::Alignment& a) { return a.name == name; });
+          if (alignmentIt == m_State.drawing.alignments.end() || static_cast<size_t>(row) >= alignmentIt->equations.size()) return;
+          const alignment::StationEquation& equation = alignmentIt->equations[static_cast<size_t>(row)];
           bool ok = false;
-          const QString back = station("Edit Station Equation", "Raw back station:", table->item(row, 0)->text(), &ok); if (!ok) return;
-          const QString ahead = station("Edit Station Equation", "Ahead station:", table->item(row, 1)->text(), &ok); if (!ok) return;
+          const QString back = station("Edit Station Equation", "Raw back station:", QString::number(equation.rawBack, 'g', 17), &ok); if (!ok) return;
+          const QString ahead = station("Edit Station Equation", "Ahead station:", QString::number(equation.ahead, 'g', 17), &ok); if (!ok) return;
           const int dir = table->item(row, 2)->text() == "Increasing" ? 0 : 1;
           const QString direction = QInputDialog::getItem(&dialog, "Edit Station Equation", "Direction:", {"Increasing", "Decreasing"}, dir, false, &ok); if (!ok) return;
           Submit("ALIGNMENTSTATION " + Text(name) + ", EQ, EDIT, " + QString::number(row + 1) + ", " + back + ", " + ahead + (direction == "Increasing" ? ", INC" : ", DEC")); refresh();

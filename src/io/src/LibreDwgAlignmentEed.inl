@@ -788,8 +788,10 @@ std::unordered_map<uint64_t, std::string> ImportCivilAlignmentStyles(AppCommandS
     if (!rec) continue;
     std::string styleName = libredwgcad_detail::DecodeDwgString(rec->name.c_str(), true);
     if (styleName.empty()) continue;
+    const std::string baseName = styleName;
+    for (int suffix = 2; AlignmentStyles::Find(st.drawing.alignmentStyles, styleName) != nullptr; ++suffix)
+      styleName = baseName + " (" + std::to_string(suffix) + ")";
     byHandle.emplace(obj.handle.value, styleName);
-    if (AlignmentStyles::Find(st.drawing.alignmentStyles, styleName) != nullptr) continue;
     AlignmentStyle sty = AlignmentStyles::StandardAlignmentStyle();
     sty.name = styleName;
     auto applyComp = [&](SurfaceComponentStyle& dst, std::size_t idx) {

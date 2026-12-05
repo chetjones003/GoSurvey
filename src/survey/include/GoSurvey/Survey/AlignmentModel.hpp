@@ -405,6 +405,8 @@ class Alignment {
   [[nodiscard]] std::vector<Point2> SampleForDisplay(double maxChordHeight) const;
   /// Samples one entity for viewport display (REQ-491 per-segment styling).
   [[nodiscard]] std::vector<Point2> SampleEntityForDisplay(int entityIndex, double maxChordHeight) const;
+  /// Returns a point at distance `s` from the start of one entity.
+  [[nodiscard]] Point2 PointAtEntityDistance(int entityIndex, double s) const;
 
  private:
   /// Appends the display samples of one entity after its start point (REQ-495.1).

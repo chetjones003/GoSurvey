@@ -81,6 +81,12 @@ Point2 Alignment::PointInEntity(int i, double s) const {
   return Add(e.start, d.x, d.y);
 }
 
+Point2 Alignment::PointAtEntityDistance(int entityIndex, double s) const {
+  if (entityIndex < 0 || static_cast<size_t>(entityIndex) >= entities_.size()) return {};
+  const Entity& entity = entities_[static_cast<size_t>(entityIndex)];
+  return PointInEntity(entityIndex, std::clamp(s, 0.0, entity.length));
+}
+
 double Alignment::AzimuthInEntity(int i, double s) const {
   const Entity& e = entities_[static_cast<size_t>(i)];
   if (e.kind == EntityKind::Spiral) return NormAz(e.startAzimuth + SpiralHeadingDelta(e, s));

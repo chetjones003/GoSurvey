@@ -1833,7 +1833,7 @@ std::optional<AlignmentRecord> DecodeAlignment(const unsigned char* bytes, std::
 
   // Locate the 32-bit station anchor (0x0480e901) preceded by at least 120 zero bits.
   std::size_t anchorBit = 0;
-  const std::size_t anchorLimit = std::min<std::size_t>(dataEnd, 1400);
+  const std::size_t anchorLimit = dataEnd;
   for (std::size_t p = 120; p + 34 <= anchorLimit; ++p) {
     uint32_t w = 0;
     if (!ReadBits(bytes, dataEnd, p, 32, &w) || w != kAlignmentStationAnchor) continue;

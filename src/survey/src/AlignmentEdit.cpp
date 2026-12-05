@@ -1023,8 +1023,15 @@ void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& 
     std::vector<std::pair<Entity, double>> segs;
     if (pts.size() < 2) return segs;
     segs.reserve(pts.size() - 1);
-    const double base = al.EntityStartStation(idx);
-    double sPrev = 0.0;
+    std::vector<double> chordStations(pts.size(), 0.0);
+    double chordLength = 0.0;
+    for (size_t k = 1; k < pts.size(); ++k)
+      chordLength += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+    double walked = 0.0;
+    for (size_t k = 1; k < pts.size(); ++k) {
+      walked += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+      chordStations[k] = chordLength > 0.0 ? e.length * walked / chordLength : 0.0;
+    }
     for (size_t k = 0; k + 1 < pts.size(); ++k) {
       const double dx = pts[k + 1].x - pts[k].x, dy = pts[k + 1].y - pts[k].y;
       const double len = std::hypot(dx, dy);
@@ -1034,22 +1041,32 @@ void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& 
       seg.start = pts[k];
       seg.startAzimuth = std::atan2(dx, dy);
       seg.length = len;
-      double s0 = sPrev;
-      if (k > 0) {
-        const StationOffset so = al.GetStationOffset(pts[k].x, pts[k].y);
-        s0 = std::clamp(so.internalStation - base, 0.0, e.length);
-      }
+      const double s0 = chordStations[k];
       segs.emplace_back(seg, s0);
-      sPrev = std::min(e.length, s0 + len);
     }
     return segs;
   };
   auto refine = [&](Point2 p, const Alignment& al, int idx, double approxS) {
-    const double base = al.EntityStartStation(idx);
     const Entity& e = al.Entities()[static_cast<size_t>(idx)];
-    const StationOffset so = al.GetStationOffset(p.x, p.y);
-    if (so.entityIndex == idx) return std::clamp(so.internalStation - base, 0.0, e.length);
-    return std::clamp(approxS, 0.0, e.length);
+    constexpr int iterations = 32;
+    double lo = std::max(0.0, approxS - 0.02);
+    double hi = std::min(e.length, approxS + 0.02);
+    if (!(hi > lo)) return std::clamp(approxS, 0.0, e.length);
+    constexpr double phi = 0.6180339887498948482;
+    double x1 = hi - phi * (hi - lo), x2 = lo + phi * (hi - lo);
+    auto distance2 = [&](double s) {
+      const Point2 q = al.PointAtEntityDistance(idx, s);
+      return (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y);
+    };
+    double f1 = distance2(x1), f2 = distance2(x2);
+    for (int i = 0; i < iterations; ++i) {
+      if (f1 <= f2) {
+        hi = x2; x2 = x1; f2 = f1; x1 = hi - phi * (hi - lo); f1 = distance2(x1);
+      } else {
+        lo = x1; x1 = x2; f1 = f2; x2 = lo + phi * (hi - lo); f2 = distance2(x2);
+      }
+    }
+    return f1 <= f2 ? x1 : x2;
   };
   if (ea.kind == EntityKind::Spiral && eb.kind != EntityKind::Spiral) {
     for (const auto& [seg, s0] : chordsOf(alA, idxA)) {
@@ -1059,6 +1076,44 @@ void IntersectSpiralWithEntity(const Alignment& alA, int idxA, const Alignment& 
       for (Cand c : sub) {
         c.sA = refine(c.p, alA, idxA, s0 + c.sA);
         out->push_back(c);
+      }
+    }
+    if (eb.kind == EntityKind::Line) {
+      const auto pts = alA.SampleEntityForDisplay(idxA, 1e-4);
+      const Entity& spiral = alA.Entities()[static_cast<size_t>(idxA)];
+      const double dx = std::sin(eb.startAzimuth), dy = std::cos(eb.startAzimuth);
+      const double chordLength = [&] {
+        double total = 0.0;
+        for (size_t k = 1; k < pts.size(); ++k)
+          total += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+        return total;
+      }();
+      if (pts.size() >= 3 && chordLength > 0.0) {
+        auto signedDistance = [&](Point2 p) { return (p.x - eb.start.x) * dy - (p.y - eb.start.y) * dx; };
+        double walked = 0.0;
+        std::vector<double> samples(pts.size(), 0.0);
+        for (size_t k = 1; k < pts.size(); ++k) {
+          walked += std::hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+          samples[k] = spiral.length * walked / chordLength;
+        }
+        for (size_t k = 1; k + 1 < pts.size(); ++k) {
+          const double d0 = signedDistance(pts[k - 1]), d1 = signedDistance(pts[k]), d2 = signedDistance(pts[k + 1]);
+          if ((d1 - d0) * (d2 - d1) > 0.0) continue;
+          double lo = samples[k - 1], hi = samples[k + 1];
+          constexpr double phi = 0.6180339887498948482;
+          double x1 = hi - phi * (hi - lo), x2 = lo + phi * (hi - lo);
+          auto absDistance = [&](double s) { return std::fabs(signedDistance(alA.PointAtEntityDistance(idxA, s))); };
+          double f1 = absDistance(x1), f2 = absDistance(x2);
+          for (int iter = 0; iter < 36; ++iter) {
+            if (f1 <= f2) { hi = x2; x2 = x1; f2 = f1; x1 = hi - phi * (hi - lo); f1 = absDistance(x1); }
+            else { lo = x1; x1 = x2; f1 = f2; x2 = lo + phi * (hi - lo); f2 = absDistance(x2); }
+          }
+          const double s = f1 <= f2 ? x1 : x2;
+          const Point2 p = alA.PointAtEntityDistance(idxA, s);
+          const double along = (p.x - eb.start.x) * dx + (p.y - eb.start.y) * dy;
+          if (std::min(f1, f2) <= 1e-7 && along >= -1e-8 && along <= eb.length + 1e-8)
+            out->push_back({p, s, std::clamp(along, 0.0, eb.length), true});
+        }
       }
     }
   } else if (eb.kind == EntityKind::Spiral && ea.kind != EntityKind::Spiral) {

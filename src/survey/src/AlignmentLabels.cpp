@@ -85,11 +85,11 @@ StationOffsetLabelPlacement PlaceStationOffsetLabel(const Alignment& al, const S
   r.labelPoint = label.dragged ? label.draggedPoint : r.point;
   const std::string staStr = FormatStation(al.DisplayedStation(r.internalStation, true), fmt);
   r.text = staStr + "  OFF " + FormatLinear(r.offset, linearPrecision);
-  if (label.dragged) {
+  if (label.dragged || label.showCoordinates) {
     if (!al.name.empty()) r.lines.push_back("ALIGNMENT=" + al.name);
     r.lines.push_back("STATION=" + staStr);
     const char* side = r.offset > 1e-9 ? " R" : (r.offset < -1e-9 ? " L" : "");
-    r.lines.push_back("OFFSET=" + FormatLinear(std::fabs(r.offset), linearPrecision) + "'" + side);
+    r.lines.push_back("OFFSET=" + FormatLinear(std::fabs(r.offset), linearPrecision) + side);
   }
   return r;
 }

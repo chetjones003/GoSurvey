@@ -905,7 +905,7 @@ void DrawAlignmentLabels(QPainter& painter, const AppCommandState& state, const 
     const alignment::StationOffsetLabelPlacement placed =
         alignment::PlaceStationOffsetLabel(al, sl, offsetFace.linear, offsetFace.station);
     if (!placed.onAlignment || !offsetFace.Drawable()) continue;
-    if (!placed.dragged) {
+    if (!placed.dragged && !sl.showCoordinates) {
       offsetFace.Draw(painter, view.Project(placed.point), placed.text);
       continue;
     }
@@ -927,15 +927,18 @@ void DrawAlignmentLabels(QPainter& painter, const AppCommandState& state, const 
     const QPointF elbow = target;
     const QPointF textOrigin = toLeft ? QPointF(elbow.x() - landing - maxW, elbow.y())
                                       : QPointF(elbow.x() + landing, elbow.y());
-    painter.setPen(QPen(offsetFace.color, 1));
-    painter.drawLine(anchor, elbow);
-    painter.drawLine(elbow, QPointF(toLeft ? elbow.x() - landing : elbow.x() + landing, elbow.y()));
-    const double cross = std::max(2.5, offsetFace.px * 0.25);
-    painter.drawLine(QPointF(anchor.x() - cross, anchor.y()), QPointF(anchor.x() + cross, anchor.y()));
-    painter.drawLine(QPointF(anchor.x(), anchor.y() - cross), QPointF(anchor.x(), anchor.y() + cross));
-    const double startY = textOrigin.y() - 0.5 * (static_cast<double>(lines.size()) - 1.0) * lineStep;
+    if (placed.dragged) {
+      painter.setPen(QPen(offsetFace.color, 1));
+      painter.drawLine(anchor, elbow);
+      painter.drawLine(elbow, QPointF(toLeft ? elbow.x() - landing : elbow.x() + landing, elbow.y()));
+      const double cross = std::max(2.5, offsetFace.px * 0.25);
+      painter.drawLine(QPointF(anchor.x() - cross, anchor.y()), QPointF(anchor.x() + cross, anchor.y()));
+      painter.drawLine(QPointF(anchor.x(), anchor.y() - cross), QPointF(anchor.x(), anchor.y() + cross));
+    }
+    const QPointF labelOrigin = placed.dragged ? textOrigin : anchor;
+    const double startY = labelOrigin.y() - 0.5 * (static_cast<double>(lines.size()) - 1.0) * lineStep;
     for (std::size_t li = 0; li < lines.size(); ++li)
-      offsetFace.Draw(painter, QPointF(textOrigin.x(), startY + static_cast<double>(li) * lineStep), lines[li]);
+      offsetFace.Draw(painter, QPointF(labelOrigin.x(), startY + static_cast<double>(li) * lineStep), lines[li]);
   }
 }
 
