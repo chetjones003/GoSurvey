@@ -778,7 +778,7 @@ static void SyncRibbonHatchPatternButton(QToolButton* button, const std::vector<
 // menus containing the very same actions, so resizing never clips or loses a command.
 constexpr int kRibbonTabBarHeight = 26;
 constexpr int kRibbonPanelHeight = 76;
-constexpr int kRibbonPageHeight = 78;
+constexpr int kRibbonPageHeight = 86;
 constexpr int kRibbonHeight = kRibbonTabBarHeight + kRibbonPageHeight;
 constexpr int kRibbonCompactHeaderHeight = 24;
 constexpr int kRibbonCaptionBottomSpace = 2;
