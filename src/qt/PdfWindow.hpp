@@ -234,6 +234,10 @@ private:
   QPointF m_ExtractStart;
   QPointF m_ExtractEnd;
   std::optional<pdfview::ExtractResult> m_ExtractResult;
+  std::future<pdfview::ExtractResult> m_ExtractWork;
+  int m_ExtractStartViewPage = -1;
+  std::atomic<bool> m_ExtractCancel{false};
+  QTimer* m_ExtractPoll = nullptr;
   int m_ExtractAccepted = 0;
   int m_ExtractDenied = 0;
   QDialog* m_ExtractReview = nullptr;
@@ -294,6 +298,7 @@ private:
   void MoveExtract(QPointF point);
   void EndExtract(QPointF point, Qt::MouseButton button);
   void ExtractRegion();
+  void PollExtract();
   void ShowExtractReview();
   void DecideExtractCandidate(int row, bool accept);
   void SaveAs();

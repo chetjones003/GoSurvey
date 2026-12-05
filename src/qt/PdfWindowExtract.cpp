@@ -13,7 +13,10 @@
 #include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QEvent>
+#include <QFormLayout>
 #include <QFrame>
+#include <QImage>
+#include <QPixmap>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -32,6 +35,7 @@
 #include <cmath>
 #include <filesystem>
 #include <utility>
+#include <chrono>
 
 QString PdfWorkflowDialogStyle(bool dark);
 
@@ -51,11 +55,14 @@ void ResizeCoordinateReviewRows(QTableWidget* table, int availableTextWidth = -1
     document.setDocumentMargin(0);
     document.setHtml(details->text());
     const int columnTextWidth = availableTextWidth >= 0 ? availableTextWidth : table->columnWidth(0);
-    const int textWidth = std::max(120, columnTextWidth - details->margin() * 2 - 8);
+    auto* edit = detailPanel->findChild<QPushButton*>("pdfCorrectScan");
+    const int sourceWidth = edit ? 160 : 0;
+    const int textWidth = std::max(90, columnTextWidth - sourceWidth - details->margin() * 2 - 8);
     document.setTextWidth(textWidth);
     const int detailHeight = static_cast<int>(std::ceil(document.size().height())) + details->margin() * 2;
     const int decisionHeight = createAs->sizeHint().height() + detailLayout->spacing() + 8;
-    table->setRowHeight(row, std::max(100, detailHeight + decisionHeight));
+    const int editHeight = edit ? edit->sizeHint().height() + detailLayout->spacing() : 0;
+    table->setRowHeight(row, std::max(100, std::max(edit ? 104 : 0, detailHeight) + decisionHeight + editHeight));
   }
 }
 }  // namespace
@@ -94,6 +101,7 @@ void PdfWindow::EndExtract(QPointF point, Qt::MouseButton button) {
 
 void PdfWindow::ExtractRegion() {
   if (!m_Document || !PageReady()) return;
+  if (m_ExtractWork.valid()) return;
   const auto size = m_Document->Sizes()[static_cast<std::size_t>(ActivePage())];
   const QRectF box = QRectF(m_ExtractStart, m_ExtractEnd).normalized();
   const float x0 = static_cast<float>(box.left() * size.wPt / PageWidthPx());
@@ -101,7 +109,32 @@ void PdfWindow::ExtractRegion() {
   const float y0 = static_cast<float>((PageHeightPx() - box.bottom()) * size.hPt / PageHeightPx());
   const float y1 = static_cast<float>((PageHeightPx() - box.top()) * size.hPt / PageHeightPx());
   const auto fonts = QCoreApplication::applicationDirPath() + "/resources/fonts";
-  m_ExtractResult = m_Document->ExtractPageCoordinates(ActivePage(), {x0, y0, x1, y1}, std::filesystem::u8path(fonts.toUtf8().constData()));
+  const int page = ActivePage();
+  auto* document = m_Document.get();
+  const auto path = std::filesystem::u8path(fonts.toUtf8().constData());
+  m_ExtractCancel = false;
+  m_ExtractStartViewPage = CurrentPage();
+  statusBar()->showMessage("Reading selected PDF region… Esc cancels.");
+  m_ExtractWork = std::async(std::launch::async, [this, document, page, x0, y0, x1, y1, path] {
+    return document->ExtractPageCoordinates(page, {x0, y0, x1, y1}, path, [this] { return m_ExtractCancel.load(); });
+  });
+  if (m_ExtractPoll) m_ExtractPoll->start();
+}
+
+void PdfWindow::PollExtract() {
+  if (!m_ExtractWork.valid() || m_ExtractWork.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  if (m_ExtractPoll) m_ExtractPoll->stop();
+  try { m_ExtractResult = m_ExtractWork.get(); }
+  catch (const std::exception& error) {
+    qWarning() << "PDF coordinate extraction failed:" << error.what();
+    statusBar()->showMessage("Coordinate extraction failed.");
+    return;
+  }
+  if (m_ExtractCancel || m_ExtractStartViewPage != CurrentPage()) {
+    m_ExtractResult.reset();
+    statusBar()->showMessage("Coordinate extraction cancelled.");
+    return;
+  }
   if (m_ExtractResult->status != pdfview::ExtractStatus::Ok) {
     QMessageBox::information(this, "Extract Coordinates", QString::fromUtf8(m_ExtractResult->message.c_str()));
     m_ExtractResult.reset(); return;
@@ -222,6 +255,7 @@ void PdfWindow::ShowExtractReview() {
   auto* outcome = m_ExtractReview->findChild<QLabel*>("pdfCoordinateReviewOutcome");
   auto* intro = m_ExtractReview->findChild<QLabel*>("pdfCoordinateReviewIntro");
   const bool hasCandidates = !m_ExtractResult->candidates.empty();
+  const bool scanned = hasCandidates && m_ExtractResult->candidates.front().sourceImage;
   const bool hasSkippedRows = !m_ExtractResult->skippedTableRows.empty();
   outcome->setText(QString("%1 accepted, %2 denied.").arg(m_ExtractAccepted).arg(m_ExtractDenied));
   const int availableWidth = std::max(360, width() - 32);
@@ -236,7 +270,9 @@ void PdfWindow::ShowExtractReview() {
     m_ExtractStart *= pageScale;
     m_ExtractEnd *= pageScale;
   }
-  if (!wasVisible && hasCandidates && m_Scroll && m_Page) {
+  if (!wasVisible && scanned)
+    dialogWidth = std::min(780, availableWidth);
+  if (!wasVisible && hasCandidates && !scanned && m_Scroll && m_Page) {
     const QRect highlight = QRectF(m_ExtractStart, m_ExtractEnd).normalized().toAlignedRect();
     const QRect sourceInViewport(m_Page->mapTo(m_Scroll->viewport(), highlight.topLeft()), highlight.size());
     constexpr int reviewGap = 28;
@@ -251,12 +287,18 @@ void PdfWindow::ShowExtractReview() {
   table->setVisible(hasCandidates);
   completionPanel->setVisible(!hasCandidates);
   intro->setVisible(hasCandidates);
+  intro->setText(scanned
+      ? "Compare the scan and recognized values before accepting each candidate."
+      : "Compare each candidate with the highlighted text on the PDF. Accept creates drawing geometry; Deny leaves the drawing unchanged.");
   table->setRowCount(static_cast<int>(m_ExtractResult->candidates.size()));
   for (int row = 0; row < table->rowCount(); ++row) {
     const auto& c = m_ExtractResult->candidates[static_cast<std::size_t>(row)];
     QString sourceDisplay = QString::fromUtf8(c.sourceText.c_str());
     sourceDisplay.replace('\n', "  | ");
-    const QString elevation = c.elevation ? QString::number(*c.elevation, 'f', 3) : "—";
+    const auto displayValue = [scanned](double value) {
+      return scanned ? QString::number(value, 'g', 16) : QString::number(value, 'f', 3);
+    };
+    const QString elevation = c.elevation ? displayValue(*c.elevation) : "—";
     const QString description = c.description.empty() ? "—" : QString::fromUtf8(c.description.c_str());
     const QString pointNumber = c.pointNumber ? QString::number(*c.pointNumber) : "Auto";
     const QString creates = c.IsSurveyPoint() ? "Survey point" : "Circle";
@@ -271,14 +313,77 @@ void PdfWindow::ShowExtractReview() {
                              "<b>N:</b> %5　 <b>E:</b> %6　 <b>Elevation:</b> %7<br>"
                              "<b>Description:</b> %8 · <b>Point #:</b> %9")
         .arg(row + 1).arg(table->rowCount()).arg(creates).arg(sourceDisplay.toHtmlEscaped())
-        .arg(QString::number(c.northing, 'f', 3)).arg(QString::number(c.easting, 'f', 3)).arg(elevation)
+        .arg(displayValue(c.northing)).arg(displayValue(c.easting)).arg(elevation)
         .arg(description.toHtmlEscaped()).arg(pointNumber));
     details->setToolTip(QString::fromUtf8(c.sourceText.c_str()));
     auto* detailPanel = new QWidget(table);
     auto* detailLayout = new QVBoxLayout(detailPanel);
     detailLayout->setContentsMargins(0, 0, 0, 0);
     detailLayout->setSpacing(4);
-    detailLayout->addWidget(details);
+    if (c.sourceImage) {
+      auto* comparison = new QHBoxLayout;
+      const auto& source = *c.sourceImage;
+      const QImage image(source.bgra.data(), source.width, source.height, source.width * 4, QImage::Format_RGB32);
+      auto* scan = new QPushButton(detailPanel);
+      scan->setAccessibleName("Enlarge scanned source");
+      scan->setIcon(QPixmap::fromImage(image).scaled(148, 92, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+      scan->setIconSize(QSize(148, 92));
+      connect(scan, &QPushButton::clicked, this, [this, source = c.sourceImage] {
+        QDialog dialog(m_ExtractReview);
+        dialog.setWindowTitle("Scanned coordinate source");
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* scroll = new QScrollArea(&dialog);
+        auto* full = new QLabel(scroll);
+        full->setPixmap(QPixmap::fromImage(QImage(source->bgra.data(), source->width, source->height,
+                                                  source->width * 4, QImage::Format_RGB32)));
+        scroll->setWidget(full);
+        layout->addWidget(scroll);
+        dialog.resize(std::clamp(source->width + 36, 300, 900), std::clamp(source->height + 36, 140, 600));
+        dialog.exec();
+      });
+      comparison->addWidget(scan);
+      comparison->addWidget(details, 1);
+      detailLayout->addLayout(comparison);
+      auto* edit = new QPushButton("Correct coordinates…", detailPanel);
+      edit->setObjectName("pdfCorrectScan");
+      connect(edit, &QPushButton::clicked, this, [this, row] {
+        auto& candidate = m_ExtractResult->candidates[static_cast<size_t>(row)];
+        QDialog dialog(m_ExtractReview);
+        dialog.setWindowTitle("Correct scanned coordinates");
+        auto* form = new QFormLayout(&dialog);
+        const auto formatted = [](double v) { return QString::number(v, 'g', 17); };
+        auto* north = new QLineEdit(formatted(candidate.northing), &dialog);
+        auto* east = new QLineEdit(formatted(candidate.easting), &dialog);
+        auto* elevation = new QLineEdit(candidate.elevation ? formatted(*candidate.elevation) : QString(), &dialog);
+        form->addRow("Northing", north);
+        form->addRow("Easting", east);
+        form->addRow("Elevation", elevation);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+        form->addRow(buttons);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+          bool validN, validE, validZ;
+          const double n = north->text().toDouble(&validN);
+          const double e = east->text().toDouble(&validE);
+          const auto elevationText = elevation->text().trimmed();
+          const double z = elevationText.toDouble(&validZ);
+          if (!validN || !validE || !std::isfinite(n) || !std::isfinite(e) ||
+              (!elevationText.isEmpty() && (!validZ || !std::isfinite(z)))) {
+            QMessageBox::information(&dialog, "Correct scanned coordinates", "Enter valid numeric coordinates.");
+            return;
+          }
+          candidate.northing = n;
+          candidate.easting = e;
+          candidate.elevation = elevationText.isEmpty() ? std::nullopt : std::optional<double>(z);
+          dialog.accept();
+        });
+        if (dialog.exec() == QDialog::Accepted)
+          ShowExtractReview();
+      });
+      detailLayout->addWidget(edit, 0, Qt::AlignLeft);
+    } else {
+      detailLayout->addWidget(details);
+    }
     auto* createAs = new QComboBox(detailPanel);
     createAs->setObjectName(QString("pdfCoordinateCreateAs_%1").arg(row));
     createAs->setAccessibleName(QString("Create candidate %1 as").arg(row + 1));
@@ -321,7 +426,8 @@ void PdfWindow::ShowExtractReview() {
     m_ExtractSkippedTable->setVisible(showSkipped);
   }
   if (auto* acceptAll = m_ExtractReview->findChild<QPushButton*>("pdfCoordinateAcceptAll")) {
-    acceptAll->setVisible(hasCandidates); acceptAll->setEnabled(hasCandidates);
+    acceptAll->setVisible(hasCandidates && !scanned);
+    acceptAll->setEnabled(hasCandidates && !scanned);
   }
   if (auto* denyAll = m_ExtractReview->findChild<QPushButton*>("pdfCoordinateDenyAll")) {
     denyAll->setVisible(hasCandidates); denyAll->setEnabled(hasCandidates);

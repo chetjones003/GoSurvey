@@ -14,6 +14,7 @@ struct Run {
   std::string text;
   float x0, y0, x1, y1;
   float confidence;
+  bool fromScannedImage;
 };
 
 std::string Trim(const std::string& s) {
@@ -148,7 +149,7 @@ struct Label {
   LabelKind kind;
   std::string text; ///< the run's text (Other) or the matched number (Northing/Easting/Elevation)
   double value = 0.0;
-  float x0, y0, y1;
+  float x0, y0, y1, x1;
 };
 
 std::vector<Label> ClassifyRuns(const std::vector<Run>& runs) {
@@ -161,13 +162,13 @@ std::vector<Label> ClassifyRuns(const std::vector<Run>& runs) {
     std::smatch m;
     double v = 0.0;
     if (std::regex_match(text, m, kReNorthingWhole) && TryParseDouble(m[1].str(), v)) {
-      labels.push_back({LabelKind::Northing, text, v, run.x0, run.y0, run.y1});
+      labels.push_back({LabelKind::Northing, text, v, run.x0, run.y0, run.y1, run.x1});
     } else if (std::regex_match(text, m, kReEastingWhole) && TryParseDouble(m[1].str(), v)) {
-      labels.push_back({LabelKind::Easting, text, v, run.x0, run.y0, run.y1});
+      labels.push_back({LabelKind::Easting, text, v, run.x0, run.y0, run.y1, run.x1});
     } else if (std::regex_match(text, m, kReElevationWhole) && TryParseDouble(m[1].str(), v)) {
-      labels.push_back({LabelKind::Elevation, text, v, run.x0, run.y0, run.y1});
+      labels.push_back({LabelKind::Elevation, text, v, run.x0, run.y0, run.y1, run.x1});
     } else {
-      labels.push_back({LabelKind::Other, text, 0.0, run.x0, run.y0, run.y1});
+      labels.push_back({LabelKind::Other, text, 0.0, run.x0, run.y0, run.y1, run.x1});
     }
   }
   return labels;
@@ -252,6 +253,17 @@ std::vector<CoordCandidate> PairNorthingEasting(const std::vector<Label>& labels
       used[static_cast<size_t>(bestDesc)] = true;
       sourceText = labels[static_cast<size_t>(bestDesc)].text + "\n" + sourceText;
     }
+    const auto& east = labels[static_cast<size_t>(best)];
+    c.sourceBounds = {std::min(labels[i].x0, east.x0), std::min(labels[i].y0, east.y0),
+                      std::max(labels[i].x1, east.x1), std::max(labels[i].y1, east.y1)};
+    for (int attached : {bestEl, bestDesc}) {
+      if (attached < 0)
+        continue;
+      const auto& label = labels[static_cast<size_t>(attached)];
+      auto& b = c.sourceBounds;
+      b = {std::min(b[0], label.x0), std::min(b[1], label.y0),
+           std::max(b[2], label.x1), std::max(b[3], label.y1)};
+    }
     c.sourceText = sourceText;
     out.push_back(std::move(c));
   }
@@ -312,6 +324,10 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
       CoordCandidate c;
       bool rowHaveN = false, rowHaveE = false;
       bool unreadableCoordinates = false;
+      bool unclearOcr = false;
+      bool fragmentedOcr = false;
+      bool malformedOcr = false;
+      std::array<bool, static_cast<size_t>(Col::Easting) + 1> seenOcrField{};
       std::string sourceText = LineText(lines[ri]);
       for (const auto& run : lines[ri]) {
         const float cx = (run.x0 + run.x1) * 0.5f;
@@ -326,7 +342,18 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
         }
         if (best == nullptr)
           continue;
+        const bool coordinateColumn = best->kind == Col::Northing || best->kind == Col::Easting ||
+                                      best->kind == Col::Elevation;
+        if (run.fromScannedImage && coordinateColumn) {
+          auto& seen = seenOcrField[static_cast<size_t>(best->kind)];
+          fragmentedOcr |= seen;
+          seen = true;
+        }
         if (run.confidence <= 0) {
+          if (run.fromScannedImage && coordinateColumn) {
+            unclearOcr = true;
+            unreadableCoordinates = true;
+          }
           if (best->kind == Col::Northing || best->kind == Col::Easting)
             unreadableCoordinates = true;
           continue;
@@ -346,6 +373,8 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
           double v;
           if (TryParseCoordinateDouble(cell, v))
             c.elevation = v;
+          else
+            malformedOcr |= run.fromScannedImage;
           break;
         }
         case Col::Northing: {
@@ -369,14 +398,28 @@ bool TryParseTable(const std::vector<Line>& lines, std::vector<CoordCandidate>& 
           break;
         }
       }
+      unreadableCoordinates |= fragmentedOcr || malformedOcr;
       haveUnreadableCoordinates |= unreadableCoordinates;
       if (rowHaveN && rowHaveE && !unreadableCoordinates) {
+        c.sourceBounds = {lines[ri].front().x0, lines[ri].front().y0,
+                          lines[ri].front().x1, lines[ri].front().y1};
+        for (const auto& run : lines[ri]) {
+          auto& b = c.sourceBounds;
+          b = {std::min(b[0], run.x0), std::min(b[1], run.y0),
+               std::max(b[2], run.x1), std::max(b[3], run.y1)};
+        }
         c.sourceText = sourceText;
         rows.push_back(std::move(c));
       } else if (skippedRows != nullptr && !sourceText.empty()) {
         SkippedTableRow skip;
         skip.sourceText = sourceText;
-        if (unreadableCoordinates)
+        if (unclearOcr)
+          skip.reason = "Low-confidence OCR digit";
+        else if (fragmentedOcr)
+          skip.reason = "Multiple OCR fragments in a coordinate field";
+        else if (malformedOcr)
+          skip.reason = "Unreadable OCR elevation";
+        else if (unreadableCoordinates)
           skip.reason = "Northing or easting contains unreadable SHX characters";
         else if (!rowHaveN && !rowHaveE)
           skip.reason = "Missing northing and easting";
@@ -410,14 +453,13 @@ ExtractResult ExtractCoordinatesImpl(const std::vector<DimText>& texts, float rx
     const std::string s = Trim(t.text);
     if (s.empty())
       continue;
-    runs.push_back({s, t.x0, t.y0, t.x1, t.y1, t.confidence});
+    runs.push_back({s, t.x0, t.y0, t.x1, t.y1, t.confidence, t.fromScannedImage});
   }
 
   ExtractResult result;
   if (runs.empty()) {
     result.status = ExtractStatus::NoText;
-    result.message = "No text or vector text was found here. This region may be a scanned image. "
-                     "GoSurvey does not yet have OCR text recognition.";
+    result.message = "No text or vector text was found here.";
     return result;
   }
 
@@ -427,6 +469,17 @@ ExtractResult ExtractCoordinatesImpl(const std::vector<DimText>& texts, float rx
     result.status = ExtractStatus::Ok;
     result.candidates = std::move(tableRows);
     result.skippedTableRows = std::move(skipped);
+    return result;
+  }
+
+  // A low-confidence OCR label can otherwise leave an unrelated northing and
+  // easting available for the parser to pair across scanned callouts.
+  for (const auto& run : runs) {
+    if (run.fromScannedImage && run.confidence <= 0 && run.text.find_first_of("0123456789") != std::string::npos)
+      result.skippedTableRows.push_back({run.text, "Low-confidence OCR digit"});
+  }
+  if (!result.skippedTableRows.empty()) {
+    result.status = ExtractStatus::Ok;
     return result;
   }
 
