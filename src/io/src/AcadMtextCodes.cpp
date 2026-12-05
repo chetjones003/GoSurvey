@@ -155,22 +155,33 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
     if (atParagraphStart && i < in.size()) {
       std::size_t markerEnd = i;
       std::string listKind;
-      if (in.compare(i, 7, "\\U+2022") == 0) { listKind = "bullet"; markerEnd = i + 7; }
-      else if (in.compare(i, 3, "\xE2\x80\xA2") == 0 && in.compare(i + 3, 2, "^I") == 0) {
-        listKind = "bullet"; markerEnd = i + 5;
-      }
-      else if (i + 2 < in.size() && in[i] == '*' && in[i + 1] == '^' && in[i + 2] == 'I') {
-        listKind = "bullet"; markerEnd = i + 3;
-      } else {
+      const auto tabLength = [&](std::size_t position) -> std::size_t {
+        if (in.compare(position, 2, "^I") == 0) return 2;
+        if (position < in.size() && in[position] == '\t') return 1;
+        return 0;
+      };
+      const auto marker = [&](std::size_t size, const char* kind) {
+        const auto tab = tabLength(i + size);
+        if (!tab) return;
+        listKind = kind;
+        markerEnd = i + size + tab;
+      };
+      if (in.compare(i, 7, "\\U+2022") == 0) marker(7, "bullet");
+      else if (in.compare(i, 3, "\xE2\x80\xA2") == 0) marker(3, "bullet");
+      else if (in[i] == '*') marker(1, "bullet");
+      else {
         std::size_t p = i;
         while (p < in.size() && in[p] >= '0' && in[p] <= '9') ++p;
-        if (p > i && p + 2 < in.size() && in[p] == '.' && in[p + 1] == '^' && in[p + 2] == 'I') {
-          listKind = "number"; markerEnd = p + 3;
+        if (p > i && p < in.size() && in[p] == '.') marker(p - i + 1, "number");
+        else if (i + 1 < in.size() && in[i + 1] == '.') {
+          if (in[i] >= 'a' && in[i] <= 'z') marker(2, "lower");
+          if (in[i] >= 'A' && in[i] <= 'Z') marker(2, "upper");
         }
       }
       if (!listKind.empty()) {
         out += "[[li:" + listKind + ":" + std::to_string(listDepth) + "]]";
         i = markerEnd;
+        atParagraphStart = false;
         continue;
       }
     }
@@ -354,17 +365,17 @@ std::string AcadMtextWireFromRich(const std::string& wire, const std::string& ba
   };
   std::string out;
   bool paragraphStart = true;
-  int listNumber = 0;
-  std::string lastList;
+  std::vector<std::pair<std::string, int>> numbering;
   for (const MtextRichSpan& span : spans) {
     std::string text = wire.substr(span.rawBegin, span.rawEnd - span.rawBegin);
     if (span.caps) MtextRichApplyCapsAscii(&text);  // AutoCAD has no caps code: the text is written in capitals
     if (paragraphStart) {
-      if (span.paraList != lastList) listNumber = 0;
-      lastList = span.paraList;
+      numbering.resize(span.paraList.empty() ? 0 : span.paraListDepth + 1);
       if (span.paraAlign != 0) out += std::string("\\pxq") + span.paraAlign + ";";
       if (!span.paraList.empty()) {  // AutoCAD's list: a hanging indent, the marker and a tab
-        ++listNumber;
+        auto& [kind, count] = numbering.back();
+        if (kind != span.paraList) { kind = span.paraList; count = 0; }
+        const int listNumber = ++count;
         const int indent = (span.paraListDepth + 1) * 3;
         out += "\\pxi-" + std::to_string(indent) + ",l" + std::to_string(indent) + ",t" +
                std::to_string(indent) + ";";

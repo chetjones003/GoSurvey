@@ -70,15 +70,43 @@ protected:
       commit();
       return;
     }
-    if (!plain && (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab ||
-                   (event->key() == Qt::Key_Tab && (event->modifiers() & Qt::ShiftModifier)))) {
+    if (!plain && (enter || event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab)) {
       QTextCursor cursor = textCursor();
       if (QTextList* current = cursor.currentList()) {
-        QTextListFormat format = current->format();
-        const bool outdent = event->key() == Qt::Key_Backtab || (event->modifiers() & Qt::ShiftModifier);
-        format.setIndent(std::clamp(format.indent() + (outdent ? -1 : 1), 1, 9));
-        current->setFormat(format);
-        return;
+        const QTextBlock block = cursor.block();
+        if (enter && block.text().isEmpty() && !cursor.hasSelection() &&
+            !(event->modifiers() & Qt::ShiftModifier)) {
+          cursor.beginEditBlock();
+          current->remove(block);
+          QTextBlockFormat format = cursor.blockFormat();
+          format.setIndent(0);
+          cursor.setBlockFormat(format);
+          cursor.endEditBlock();
+          setTextCursor(cursor);
+          return;
+        }
+        if (!enter) {
+          QTextListFormat format = current->format();
+          const int oldIndent = format.indent();
+          const bool outdent = event->key() == Qt::Key_Backtab || (event->modifiers() & Qt::ShiftModifier);
+          format.setIndent(std::clamp(oldIndent + (outdent ? -1 : 1), 1, 9));
+          if (oldIndent == format.indent()) return;
+          cursor.beginEditBlock();
+          QTextList* adjacent = nullptr;
+          for (QTextBlock previous = block.previous(); previous.isValid(); previous = previous.previous()) {
+            QTextList* list = previous.textList();
+            if (!list || list->format().indent() < format.indent()) break;
+            if (list->format().indent() == format.indent()) {
+              if (list->format().style() == format.style()) adjacent = list;
+              break;
+            }
+          }
+          if (adjacent) adjacent->add(block);
+          else cursor.createList(format);
+          cursor.endEditBlock();
+          setTextCursor(cursor);
+          return;
+        }
       }
     }
     if (!plain && event->key() == Qt::Key_Space && event->modifiers() == Qt::NoModifier) {

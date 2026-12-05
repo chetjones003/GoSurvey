@@ -46,6 +46,9 @@ class Font {
 /// bundled font directory. Returns nullptr if the file isn't found. Cached.
 Font* Resolve(const std::string& fontName);
 
+/// Set the installed font directory before the first lookup.
+void SetBundledFontDirectory(std::filesystem::path directory);
+
 /// Width of \p text in pixels at the given pixel cap-height, using \p font's advances.
 float MeasureWidthPx(Font& font, const std::string& text, float capPx);
 
