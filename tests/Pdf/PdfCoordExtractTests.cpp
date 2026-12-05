@@ -9,8 +9,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "GoSurvey/Pdf/PdfCoordExtract.hpp"
+#include "GoSurvey/Pdf/PdfDocument.hpp"
+#include "GoSurvey/Core/ShxFont.hpp"
+#include "pdf/src/PdfShxText.hpp"
 
 #include <algorithm>
+#include <string_view>
 
 using namespace pdfview;
 
@@ -147,14 +151,13 @@ TEST_CASE("PdfCoordExtract LRP layout table with foot marks and drawing columns"
   CHECK(r.skippedTableRows.empty());
 }
 
-TEST_CASE("PdfCoordExtract no selectable text explains the OCR limit and next step") {
+TEST_CASE("PdfCoordExtract empty region explains the OCR limit") {
   std::vector<DimText> texts; // nothing in the region
   ExtractResult r = ExtractCoordinates(texts, 0, 0, 100, 100);
   REQUIRE(r.status == ExtractStatus::NoText);
-  CHECK(r.message.find("scanned") != std::string::npos);
   CHECK(r.message.find("OCR") != std::string::npos);
-  CHECK(r.message.find("likely a scanned image") != std::string::npos);
-  CHECK(r.message.find("Try a region with selectable PDF text") != std::string::npos);
+  CHECK(r.message.find("may be a scanned image") != std::string::npos);
+  CHECK(r.message.find("No text or vector text") != std::string::npos);
   CHECK(r.candidates.empty());
 }
 
@@ -245,4 +248,210 @@ TEST_CASE("PdfCoordExtract only reads text whose box lies inside the picked regi
   REQUIRE(r.status == ExtractStatus::Ok);
   REQUIRE(r.candidates.size() == 1);
   CHECK(r.candidates[0].northing == Catch::Approx(303267.23).margin(1e-6));
+}
+
+TEST_CASE("AutoCAD SHX coordinate extraction preserves plotted values", "[issue1639]") {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+  const auto fixtures = root / "tests/Pdf/fixtures";
+  const auto fonts = root / "resources/fonts";
+  const auto checkPair = [](const ExtractResult& result) {
+    INFO(result.message);
+    REQUIRE(result.status == ExtractStatus::Ok);
+    REQUIRE(result.candidates.size() == 1);
+    CHECK(result.candidates.front().northing == Catch::Approx(123456.789).margin(1e-8));
+    CHECK(result.candidates.front().easting == Catch::Approx(987654.321).margin(1e-8));
+  };
+
+  for (const char* name : {"arial-oracle.pdf", "romans-comments.pdf", "romans-strokes.pdf"}) {
+    INFO(name);
+    const auto opened = PdfDocument::Open(fixtures / name);
+    REQUIRE(opened.doc != nullptr);
+    const auto bare = opened.doc->ExtractPageCoordinates(0, {80, 115, 255, 176}, fonts);
+    checkPair(bare);
+    CHECK_FALSE(bare.candidates.front().IsSurveyPoint());
+
+    const auto monument = opened.doc->ExtractPageCoordinates(0, {80, 292, 275, 390}, fonts);
+    checkPair(monument);
+    const auto& point = monument.candidates.front();
+    CHECK(point.description == "BRASS CAP CONTROL");
+    REQUIRE(point.elevation.has_value());
+    CHECK(*point.elevation == Catch::Approx(99.35).margin(1e-8));
+
+    const auto table = opened.doc->ExtractPageCoordinates(0, {80, 225, 450, 275}, fonts);
+    checkPair(table);
+    REQUIRE(table.candidates.front().pointNumber.has_value());
+    CHECK(*table.candidates.front().pointNumber == 1);
+  }
+
+  const auto comments = PdfDocument::Open(fixtures / "romans-comments.pdf");
+  REQUIRE(comments.doc != nullptr);
+  checkPair(comments.doc->ExtractPageCoordinates(0, {285, 440, 337, 530}, fonts));
+
+  const auto strokes = PdfDocument::Open(fixtures / "romans-strokes.pdf");
+  REQUIRE(strokes.doc != nullptr);
+  const auto table = strokes.doc->ExtractPageCoordinates(0, {80, 203, 450, 275}, fonts);
+  checkPair(table);
+  REQUIRE(table.skippedTableRows.size() == 1);
+  CHECK(table.skippedTableRows.front().reason.find("unreadable SHX") != std::string::npos);
+
+  for (const ObjBox region : {ObjBox{285, 440, 337, 530}, {300, 530, 450, 610}, {400, 610, 525, 670}}) {
+    const auto result = strokes.doc->ExtractPageCoordinates(0, region, fonts);
+    CHECK(result.candidates.empty());
+    CHECK(result.message.find("Vector (SHX) text could not be read") != std::string::npos);
+  }
+
+  const auto image = PdfDocument::Open(fixtures / "image-only.pdf");
+  REQUIRE(image.doc != nullptr);
+  const auto scanned = image.doc->ExtractPageCoordinates(0, {0, 0, 612, 792}, fonts);
+  CHECK(scanned.status == ExtractStatus::NoText);
+  CHECK(scanned.message.find("scanned image") != std::string::npos);
+}
+
+TEST_CASE("An uncertain SHX coordinate cannot create a candidate", "[issue1639]") {
+  const std::vector<DimText> runs{
+      {"Northing", 20, 30, 70, 40},
+      {"Easting", 100, 30, 150, 40},
+      {"123.456", 20, 10, 70, 20, 0},
+      {"987.654", 100, 10, 150, 20},
+  };
+  const auto result = ExtractCoordinates(runs, 0, 0, 160, 50);
+  CHECK(result.status == ExtractStatus::Ok);
+  CHECK(result.candidates.empty());
+  REQUIRE(result.skippedTableRows.size() == 1);
+  CHECK(result.skippedTableRows.front().reason.find("unreadable SHX") != std::string::npos);
+}
+
+TEST_CASE("SHX table strokes read disconnected digits and flag distorted or rotated digits", "[issue1639]") {
+  const auto fonts = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "resources/fonts";
+  Shx::Font font;
+  REQUIRE(font.LoadFromFile(fonts / "romans.shx"));
+  std::vector<DimSeg> strokes;
+  const float scale = 10.f / font.capHeight();
+  const auto add = [&](std::string_view text, float x, float y, int distortIndex = -1, float xScale = 1.f,
+                       float yScale = 1.f, float yOffset = 0.f, bool rotate180 = false, float skew = 0.f,
+                       bool detachFour = false) {
+    for (size_t n = 0; n < text.size(); ++n) {
+      const auto* glyph = font.glyph(text[n]);
+      REQUIRE(glyph != nullptr);
+      const bool target = (distortIndex < 0 && (rotate180 || skew != 0.f)) || static_cast<int>(n) == distortIndex;
+      const auto project = [&](const Shx::Vec2& point, size_t polyIndex) {
+        const float eps = (detachFour && text[n] == '4') ? static_cast<float>(polyIndex) * 0.005f : 0.f;
+        if (target && rotate180)
+          return Shx::Vec2{x + (glyph->advance - point.x) * scale, y + (font.capHeight() - point.y) * scale};
+        const float sx = target ? xScale : 1.f;
+        const float sy = target ? yScale : 1.f;
+        const float dy = target ? yOffset : 0.f;
+        const float shear = target ? skew * point.y * scale : 0.f;
+        return Shx::Vec2{x + point.x * scale * sx + shear + eps, y + point.y * scale * sy + dy};
+      };
+      for (size_t pi = 0; pi < glyph->strokes.size(); ++pi) {
+        const auto& path = glyph->strokes[pi];
+        for (size_t i = 1; i < path.size(); ++i) {
+          const auto a = project(path[i - 1], pi), b = project(path[i], pi);
+          if (a.x != b.x || a.y != b.y)
+            strokes.push_back({a.x, a.y, b.x, b.y});
+        }
+      }
+      x += glyph->advance * scale;
+    }
+  };
+
+  // Surrounding table border and grid dividers must not swallow glyphs or create bogus rows.
+  strokes.push_back({10, 10, 290, 10});
+  strokes.push_back({290, 10, 290, 340});
+  strokes.push_back({290, 340, 10, 340});
+  strokes.push_back({10, 340, 10, 10});
+  strokes.push_back({140, 10, 140, 340}); // vertical column divider
+  strokes.push_back({10, 315, 290, 315}); // horizontal header divider
+
+  add("NORTHING", 30, 320);
+  add("EASTING", 160, 320);
+  // Disconnected Romans '4' (vertex-split polylines) must still seed a baseline and read exactly.
+  add("444.444", 30, 290, -1, 1.f, 1.f, 0.f, false, 0.f, true);
+  add("444.444", 160, 290, -1, 1.f, 1.f, 0.f, false, 0.f, true);
+  // Upright single-digit 6 and 9 must read cleanly via directed stroke validation.
+  add("6", 30, 260);
+  add("9", 160, 260);
+  // Distorted / displaced digits must invalidate their cell rather than dropping digits.
+  add("123.456", 30, 230, 0, 1.f, 2.f);          // leading digit 2x tall
+  add("234.567", 160, 230);
+  add("123.456", 30, 165, 0, 1.f, 5.f);          // leading digit 5x tall
+  add("234.567", 160, 165);
+  add("123.456", 30, 130, 0, 0.3f, 0.3f);        // leading digit tiny (0.3x)
+  add("234.567", 160, 130);
+  add("123.456", 30, 95, 0, 1.f, 1.f, 7.f);      // leading digit raised
+  add("234.567", 160, 95);
+  add("123.456", 30, 65, 6, 1.f, 1.f, -7.f);     // trailing digit lowered
+  add("234.567", 160, 65);
+  // All-oblique row (no upright anchors) must still be reported under Skipped table rows.
+  add("123.456", 30, 40, -1, 1.f, 1.f, 0.f, false, 0.3f);
+  add("234.567", 160, 40, -1, 1.f, 1.f, 0.f, false, 0.3f);
+  // Individually 180-degree rotated single-glyph 6 cells must never misread as 9.
+  add("6", 30, 15, 0, 1.f, 1.f, 0.f, true);
+  add("6", 160, 15, 0, 1.f, 1.f, 0.f, true);
+
+  const auto result = ExtractShxStrokes(strokes, {0, 0, 300, 350}, fonts);
+  REQUIRE(result.status == ExtractStatus::Ok);
+  REQUIRE(result.candidates.size() == 2);
+  CHECK(result.candidates[0].northing == Catch::Approx(444.444).margin(1e-8));
+  CHECK(result.candidates[0].easting == Catch::Approx(444.444).margin(1e-8));
+  CHECK(result.candidates[1].northing == Catch::Approx(6.0).margin(1e-8));
+  CHECK(result.candidates[1].easting == Catch::Approx(9.0).margin(1e-8));
+  REQUIRE(result.skippedTableRows.size() == 7);
+  for (const auto& row : result.skippedTableRows)
+    CHECK(row.reason.find("unreadable SHX") != std::string::npos);
+
+  // A bare pair with a distorted trailing digit must not emit a truncated coordinate.
+  std::vector<DimSeg> bareStrokes;
+  const auto addBare = [&](std::string_view text, float x, float y, int distortIndex = -1, float s = 1.f) {
+    for (size_t n = 0; n < text.size(); ++n) {
+      const auto* glyph = font.glyph(text[n]);
+      REQUIRE(glyph != nullptr);
+      const float m = static_cast<int>(n) == distortIndex ? s : 1.f;
+      for (const auto& path : glyph->strokes) {
+        for (size_t i = 1; i < path.size(); ++i) {
+          const float ax = x + path[i - 1].x * scale * m, ay = y + path[i - 1].y * scale * m;
+          const float bx = x + path[i].x * scale * m, by = y + path[i].y * scale * m;
+          if (ax != bx || ay != by)
+            bareStrokes.push_back({ax, ay, bx, by});
+        }
+      }
+      x += glyph->advance * scale;
+    }
+  };
+  addBare("N123.456", 20, 60, 7, 0.3f); // tiny trailing '6' must not yield N123.45
+  addBare("E987.654", 20, 40);
+  const auto bareResult = ExtractShxStrokes(bareStrokes, {0, 0, 200, 100}, fonts);
+  CHECK(bareResult.candidates.empty());
+
+  // Even in a script font where rotated 6 matches 9 with directed strokes, it must never misread as 9.
+  Shx::Font scriptFont;
+  REQUIRE(scriptFont.LoadFromFile(fonts / "scriptc.shx"));
+  std::vector<DimSeg> scriptStrokes;
+  const float scriptScale = 10.f / scriptFont.capHeight();
+  const auto addScript = [&](std::string_view text, float x, float y, bool rot180 = false) {
+    for (char ch : text) {
+      const auto* glyph = scriptFont.glyph(static_cast<unsigned>(ch));
+      REQUIRE(glyph != nullptr);
+      for (const auto& path : glyph->strokes) {
+        for (size_t i = 1; i < path.size(); ++i) {
+          const auto proj = [&](const Shx::Vec2& p) {
+            return rot180 ? Shx::Vec2{x + (glyph->advance - p.x) * scriptScale,
+                                      y + (scriptFont.capHeight() - p.y) * scriptScale}
+                          : Shx::Vec2{x + p.x * scriptScale, y + p.y * scriptScale};
+          };
+          const auto a = proj(path[i - 1]), b = proj(path[i]);
+          if (a.x != b.x || a.y != b.y)
+            scriptStrokes.push_back({a.x, a.y, b.x, b.y});
+        }
+      }
+      x += glyph->advance * scriptScale;
+    }
+  };
+  addScript("NORTHING", 30, 120);
+  addScript("EASTING", 160, 120);
+  addScript("6", 30, 80, true);
+  addScript("6", 160, 80, true);
+  const auto scriptResult = ExtractShxStrokes(scriptStrokes, {0, 0, 300, 160}, fonts);
+  CHECK(scriptResult.candidates.empty());
 }

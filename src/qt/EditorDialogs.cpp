@@ -345,12 +345,17 @@ void EditorWindow::ShowSettings() {
   sidebar->setFocusPolicy(Qt::NoFocus);
   sidebar->setSpacing(0);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
-  sidebar->setStyleSheet(QString(
-      "QListWidget { background:%1; border:1px solid %2; border-radius:4px; padding:2px; outline:0; }"
-      "QListWidget::item { padding:3px 8px; border-radius:3px; }"
-      "QListWidget::item:hover:!selected { background:palette(midlight); }"
-      "QListWidget::item:selected { background:palette(highlight); color:palette(highlighted-text); }")
-      .arg(darkTheme ? "#202529" : "#e3e7eb", darkTheme ? "#3a4247" : "#c5cdd5"));
+  sidebar->setStyleSheet(darkTheme
+      ? QStringLiteral(
+            "QListWidget { background:#15191d; border:1px solid #2e3740; border-radius:6px; padding:4px; outline:0; }"
+            "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
+            "QListWidget::item:hover:!selected { background:rgba(255,255,255,10); color:#f4f8fc; }"
+            "QListWidget::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; font-weight:600; }")
+      : QStringLiteral(
+            "QListWidget { background:#ffffff; border:1px solid #cfd8e2; border-radius:6px; padding:4px; outline:0; }"
+            "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
+            "QListWidget::item:hover:!selected { background:rgba(24,38,56,8); color:#182028; }"
+            "QListWidget::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; font-weight:600; }"));
   body->addWidget(sidebar);
   auto *pages = new QStackedWidget(dialog);
   pages->setObjectName("settingsPages");
@@ -705,7 +710,8 @@ void EditorWindow::ShowSettings() {
   addHeading(layout, "Drafting", "draftingSettingsHeading");
   auto *draftForm = new QFormLayout();
   layout->addLayout(draftForm);
-  intField(draftForm, "settingsIsolines", "Solid ISOLINES", &m_State.viewportSolidIsolines, 0, kSolidMaxIsolines);
+  intField(draftForm, "settingsIsolines", "Solid ISOLINES for new blank drawings",
+           &m_State.defaultDrawingDisplay.viewportSolidIsolines, 0, kSolidMaxIsolines);
   intField(draftForm, "settingsUndoHistory", "Undo steps kept per drawing", &m_State.undoHistoryMaxSize, 1, 200);
   auto *trimState = new QComboBox(dialog);
   trimState->setObjectName("settingsTrimState");
@@ -792,10 +798,12 @@ void EditorWindow::ShowSettings() {
 
 void EditorWindow::ShowSurveyPointDisplay() {
   if (auto* existing = findChild<QDialog*>("surveyPointDisplay")) {
+    SyncSurveyPointDisplay();
     existing->raise(); existing->activateWindow(); return;
   }
   auto* dialog = new QDialog(this);
   dialog->setObjectName("surveyPointDisplay");
+  dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Survey point display");
   dialog->resize(480, 400);
@@ -806,8 +814,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
   heading->setStyleSheet(QString("font-size:15px; font-weight:600; color:%1;")
                              .arg(QtAccentFor(palette().color(QPalette::Window).lightness() < 128).link));
   layout->addWidget(heading);
-  auto* note = new QLabel("Changes appear immediately. Close keeps your changes.\n"
-                         "Save Preferences remembers them for your next session.", dialog);
+  auto* note = new QLabel("Changes apply to this drawing. Save Preferences also sets the defaults for new blank drawings.", dialog);
   note->setWordWrap(true);
   layout->addWidget(note);
   auto* groups = new QBoxLayout(QBoxLayout::TopToBottom);
@@ -828,8 +835,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
     BumpCadGpuCache(m_State);
     Refresh();
   };
-  // Store a pointer to the state member, never a point/annotation: drawings can change
-  // while this modeless preferences window is open.
+  // This dialog edits the active drawing and is closed when the active tab changes.
   auto number = [this, dialog, updateLabels](QFormLayout* form, const char* name,
       const char* title, float* value, double low, double high, double step,
       const char* suffix, int effect) {
@@ -838,19 +844,29 @@ void EditorWindow::ShowSurveyPointDisplay() {
     field->setDecimals(3); field->setSingleStep(step); field->setSuffix(suffix);
     field->setKeyboardTracking(false); field->setValue(*value);
     form->addRow(title, field);
+    field->setEnabled(!ActiveDrawingReadOnly());
     connect(field, &QDoubleSpinBox::valueChanged, dialog, [this, value, effect, updateLabels](double chosen) {
+      if (ActiveDrawingReadOnly() || *value == static_cast<float>(chosen))
+        return;
+      PushUndoSnapshot(m_State, "Survey point display");
       *value = static_cast<float>(chosen);
       if (effect) updateLabels(effect == 2);
       else { BumpCadGpuCache(m_State); Refresh(); }
     });
   };
-  number(markerForm, "surveyCrossSpan", "Cross span on paper", &m_State.surveyPointCrossSpanPlottedInches,
+  number(markerForm, "surveyCrossSpan", "Cross span on paper", &m_State.drawing.display.surveyPointCrossSpanPlottedInches,
          .02, 2, .002, " in", 0);
   auto* showId = new QCheckBox("Show point ID in viewport", markers);
-  showId->setObjectName("surveyShowId"); showId->setChecked(m_State.surveyPointShowIdInViewport);
+  showId->setObjectName("surveyShowId"); showId->setChecked(m_State.drawing.display.surveyPointShowIdInViewport);
   markerForm->addRow(showId);
+  showId->setEnabled(!ActiveDrawingReadOnly());
   connect(showId, &QCheckBox::toggled, dialog, [this](bool checked) {
-    m_State.surveyPointShowIdInViewport = checked; Refresh();
+    if (ActiveDrawingReadOnly() || m_State.drawing.display.surveyPointShowIdInViewport == checked)
+      return;
+    PushUndoSnapshot(m_State, "Survey point display");
+    m_State.drawing.display.surveyPointShowIdInViewport = checked;
+    BumpCadGpuCache(m_State);
+    Refresh();
   });
   auto* precision = new QSpinBox(labels);
   precision->setObjectName("surveyPrecision"); precision->setRange(0, 12);
@@ -859,15 +875,14 @@ void EditorWindow::ShowSurveyPointDisplay() {
   connect(precision, &QSpinBox::valueChanged, dialog, [this, updateLabels](int chosen) {
     m_State.surveyPointDisplayPrecision = chosen; updateLabels(false);
   });
-  number(labelForm, "surveyLabelHeight", "Text height on paper", &m_State.surveyPointLabelPlottedHeightInches,
+  number(labelForm, "surveyLabelHeight", "Default text height on paper", &m_State.drawing.display.surveyPointLabelPlottedHeightInches,
          .04, .5, .001, " in", 1);
-  number(labelForm, "surveyLabelEast", "Left edge east of point", &m_State.surveyLabelOffsetEastPlottedIn,
-         -2, 4, .002, " in", 2);
-  number(labelForm, "surveyLabelNorth", "Centre north of point", &m_State.surveyLabelOffsetNorthPlottedIn,
-         -2, 4, .002, " in", 2);
-  number(labelForm, "surveyLeaderWidth", "Leader arrow half-width", &m_State.surveyLabelLeaderArrowPx,
+  number(labelForm, "surveyLeaderWidth", "Leader arrow half-width", &m_State.drawing.display.surveyLabelLeaderArrowPx,
          2, 30, .1, " px", 0);
-  auto* hint = new QLabel("Paper sizes follow the drawing scale. Leaders appear when a label is moved away from its point.", dialog);
+  auto* hint = new QLabel(
+      "Label offsets and per-part placement are stored per point label style in Toolspace → Settings → Point → Label Styles. "
+      "Leaders appear when a label is dragged away from its point.",
+      dialog);
   hint->setWordWrap(true); layout->addWidget(hint);
   auto* status = new QLabel(dialog);
   status->setObjectName("surveyDisplaySaveStatus"); status->setWordWrap(true);
@@ -877,7 +892,20 @@ void EditorWindow::ShowSurveyPointDisplay() {
   auto* save = buttons->addButton("Save Preferences", QDialogButtonBox::ActionRole);
   save->setObjectName("surveyDisplaySave");
   connect(save, &QPushButton::clicked, dialog, [this, status, dialog] {
+    const auto previousDefaults = m_State.defaultDrawingDisplay;
+    auto& defaults = m_State.defaultDrawingDisplay;
+    const auto& display = m_State.drawing.display;
+    if (!ActiveDrawingReadOnly()) {
+      defaults.surveyPointCrossSpanPlottedInches = display.surveyPointCrossSpanPlottedInches;
+      defaults.surveyPointShowIdInViewport = display.surveyPointShowIdInViewport;
+      defaults.surveyPointLabelPlottedHeightInches = display.surveyPointLabelPlottedHeightInches;
+      defaults.surveyLabelOffsetEastPlottedIn = display.surveyLabelOffsetEastPlottedIn;
+      defaults.surveyLabelOffsetNorthPlottedIn = display.surveyLabelOffsetNorthPlottedIn;
+      defaults.surveyLabelLeaderArrowPx = display.surveyLabelLeaderArrowPx;
+    }
     const bool saved = SaveUserStartupPrefs(m_State);
+    if (!saved)
+      defaults = previousDefaults;
     status->setText(saved ? "Preferences saved." :
         "Preferences could not be saved. Check folder permissions and try again. Your current display changes are still active.");
     status->setStyleSheet(saved ? "color:#8fca9a;" : "color:#f0ad79;");
@@ -888,165 +916,6 @@ void EditorWindow::ShowSurveyPointDisplay() {
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
   layout->addWidget(buttons);
   dialog->show();
-}
-
-void EditorWindow::ShowFeatureLineElevations() {
-  if (auto* prior = findChild<QDialog*>("featureLineElevations")) {
-    prior->close();
-    delete prior;
-  }
-  auto* dialog = new QDialog(this);
-  dialog->setObjectName("featureLineElevations");
-  dialog->setWindowTitle("Feature Line Elevations");
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
-  auto* layout = new QVBoxLayout(dialog);
-  auto* heading = new QLabel("Edit elevations and grades", dialog);
-  QFont bold = heading->font(); bold.setBold(true); heading->setFont(bold);
-  auto* help = new QLabel("Station and length are derived from plan geometry. Elevation and grade edits change the line; grading outputs update only when explicitly rebuilt.", dialog);
-  help->setWordWrap(true);
-  layout->addWidget(heading); layout->addWidget(help);
-  auto* feature = new QComboBox(dialog); feature->setObjectName("featureLineElevationsFeature");
-  EnsureEntityIds(m_State);
-  auto refreshFeatureLines = [this, feature](std::uint64_t preferredId) {
-    EnsureEntityIds(m_State);
-    const QSignalBlocker blocker(feature);
-    feature->clear();
-    for (size_t i = 0; i + 1 < m_State.drawing.featureLineOffsets.size(); ++i) {
-      const QString label = i < m_State.drawing.featureLineInfo.size() && !m_State.drawing.featureLineInfo[i].name.empty()
-          ? QString::fromUtf8(m_State.drawing.featureLineInfo[i].name.c_str()) : QString("Feature line %1").arg(i + 1);
-      feature->addItem(label, QVariant::fromValue<qulonglong>(m_State.drawing.featureLineAttrs[i].id));
-    }
-    feature->setCurrentIndex(feature->findData(QVariant::fromValue<qulonglong>(preferredId)));
-  };
-  const std::uint64_t preferredFeatureId = m_State.featureLineElevIndex >= 0 &&
-      static_cast<size_t>(m_State.featureLineElevIndex) < m_State.drawing.featureLineAttrs.size()
-      ? m_State.drawing.featureLineAttrs[static_cast<size_t>(m_State.featureLineElevIndex)].id : 0;
-  refreshFeatureLines(preferredFeatureId);
-  layout->addWidget(feature);
-  auto* table = new QTableWidget(dialog); table->setObjectName("featureLineElevationsTable");
-  table->setColumnCount(5); table->setHorizontalHeaderLabels({"Station", "Elevation", "Length ahead", "Grade back (%)", "Grade ahead (%)"});
-  table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-  table->setSelectionBehavior(QAbstractItemView::SelectRows);
-  layout->addWidget(table, 1);
-  auto* actions = new QHBoxLayout;
-  auto* raise = new QPushButton("Raise / lower…", dialog); raise->setObjectName("featureLineElevRaise");
-  auto* insert = new QPushButton("Insert elevation point…", dialog); insert->setObjectName("featureLineElevInsert");
-  auto* remove = new QPushButton("Delete elevation point", dialog); remove->setObjectName("featureLineElevDelete");
-  actions->addWidget(raise); actions->addWidget(insert); actions->addWidget(remove); layout->addLayout(actions);
-  auto* status = new QLabel(dialog); status->setObjectName("featureLineElevStatus"); status->setWordWrap(true); layout->addWidget(status);
-
-  auto fill = [this, feature, table, status]() {
-    table->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
-    table->setProperty("cadGpuRevision", m_State.cadGpuRevision);
-    const int fi = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
-    std::vector<FeatureLineElevRow> rows;
-    if (!BuildFeatureLineElevTable(m_State, fi, &rows)) { table->setRowCount(0); status->setText("This feature line needs at least two points."); return; }
-    const QSignalBlocker blockTable(table);
-    table->setRowCount(static_cast<int>(rows.size()));
-    for (size_t r = 0; r < rows.size(); ++r) {
-      const auto& row = rows[r];
-      const QStringList values{QString::number(row.station, 'f', 3), QString::number(row.elevation, 'f', 3),
-          QString::number(row.lengthAhead, 'f', 3), std::isnan(row.gradeBackPct) ? QString("—") : QString::number(row.gradeBackPct, 'f', 3),
-          std::isnan(row.gradeAheadPct) ? QString("—") : QString::number(row.gradeAheadPct, 'f', 3)};
-      for (int c = 0; c < 5; ++c) {
-        auto* item = new QTableWidgetItem(values[c]);
-        item->setData(Qt::UserRole, row.vertexIndex + 1);
-        if (c == 0 || c == 2 || (c == 3 && std::isnan(row.gradeBackPct)) || (c == 4 && std::isnan(row.gradeAheadPct)))
-          item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-        table->setItem(static_cast<int>(r), c, item);
-      }
-    }
-    status->setText(QString("Feature line %1: %2 elevation rows.").arg(fi + 1).arg(rows.size()));
-  };
-  auto ensureCurrent = [this, dialog, feature, table, status, fill, refreshFeatureLines]() {
-    const bool sameDocument = dialog->property("documentGeneration").toULongLong() == m_DocumentGeneration;
-    if (sameDocument && table->property("cadGpuRevision").toUInt() == m_State.cadGpuRevision) return true;
-    const std::uint64_t preferredId = sameDocument ? feature->currentData().toULongLong() : 0;
-    refreshFeatureLines(preferredId);
-    dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
-    fill();
-    status->setText("Drawing changed. Elevation rows were refreshed; review the selected line before editing.");
-    return false;
-  };
-  QObject::connect(feature, qOverload<int>(&QComboBox::currentIndexChanged), dialog, [this, feature, fill](int i) {
-    if (i >= 0) {
-      m_State.featureLineElevIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
-      fill();
-    }
-  });
-  QObject::connect(table, &QTableWidget::itemChanged, dialog, [this, table, status, fill, ensureCurrent](QTableWidgetItem* item) {
-    if (!item || item->column() == 0 || item->column() == 2) return;
-    if (!ensureCurrent()) return;
-    bool ok = false; const double value = item->text().toDouble(&ok);
-    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs,
-        table->parentWidget()->findChild<QComboBox*>("featureLineElevationsFeature")->currentData().toULongLong());
-    if (featureIndex < 0) { status->setText("Select a feature line before editing."); return; }
-    const int fl = featureIndex + 1;
-    const int point = item->data(Qt::UserRole).toInt();
-    bool applied = false;
-    if (ok && std::isfinite(value) && value >= std::numeric_limits<float>::lowest() &&
-        value <= std::numeric_limits<float>::max()) {
-      if (item->column() == 1) applied = SetFeatureLinePointElevation(m_State, fl, point, static_cast<float>(value), m_Log);
-      else if (item->column() == 3) applied = SetFeatureLineGradeBack(m_State, fl, point, value, m_Log);
-      else if (item->column() == 4) applied = SetFeatureLineGradeAhead(m_State, fl, point, value, m_Log);
-    }
-    const bool parsed = ok && std::isfinite(value);
-    const bool inRange = parsed && value >= std::numeric_limits<float>::lowest() &&
-                         value <= std::numeric_limits<float>::max();
-    const QString message = applied ? "Elevation edit applied." :
-        !parsed ? "Enter a finite number." :
-        !inRange ? "Elevation is outside the supported range." :
-        (m_Log.empty() ? "Invalid elevation or grade." : QString::fromUtf8(m_Log.back().c_str()));
-    if (applied) Refresh();
-    fill();
-    status->setText(message);
-  });
-  QObject::connect(raise, &QPushButton::clicked, dialog, [this, feature, status, fill, ensureCurrent] {
-    if (!ensureCurrent()) return;
-    bool ok = false; const double delta = QInputDialog::getDouble(this, "Raise / lower elevations", "Elevation change", 0.0, -1.0e9, 1.0e9, 3, &ok);
-    if (!ok || !ensureCurrent()) return;
-    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
-    const bool changed = featureIndex >= 0 && RaiseFeatureLineElevations(m_State, featureIndex + 1, static_cast<float>(delta), m_Log);
-    if (changed) Refresh();
-    fill();
-    status->setText(changed ? "Feature line elevations adjusted." : featureIndex < 0
-        ? "Select a feature line before raising or lowering elevations."
-        : (m_Log.empty() ? "No change." : QString::fromUtf8(m_Log.back().c_str())));
-  });
-  QObject::connect(insert, &QPushButton::clicked, dialog, [this, feature, status, fill, ensureCurrent] {
-    if (!ensureCurrent()) return;
-    bool stationOk = false, elevationOk = false;
-    const double station = QInputDialog::getDouble(this, "Insert elevation point", "Station", 0.0, 0.0, 1.0e12, 3, &stationOk);
-    if (!stationOk) return;
-    const double elevation = QInputDialog::getDouble(this, "Insert elevation point", "Elevation", 0.0, -1.0e9, 1.0e9, 3, &elevationOk);
-    if (!elevationOk || !ensureCurrent()) return;
-    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
-    const bool changed = featureIndex >= 0 && std::isfinite(elevation) &&
-        elevation >= std::numeric_limits<float>::lowest() && elevation <= std::numeric_limits<float>::max() &&
-        InsertFeatureLineElevationPoint(m_State, featureIndex + 1, station, static_cast<float>(elevation), m_Log);
-    if (changed) Refresh();
-    fill();
-    status->setText(changed ? "Elevation point inserted." : featureIndex < 0
-        ? "Select a feature line before inserting an elevation point."
-        : elevation < std::numeric_limits<float>::lowest() || elevation > std::numeric_limits<float>::max()
-          ? "Elevation is outside the supported range."
-          : (m_Log.empty() ? "Could not insert elevation point." : QString::fromUtf8(m_Log.back().c_str())));
-  });
-  QObject::connect(remove, &QPushButton::clicked, dialog, [this, feature, table, status, fill, ensureCurrent] {
-    if (!ensureCurrent()) return;
-    const int row = table->currentRow();
-    if (row < 0 || !table->item(row, 1)) { status->setText("Select an elevation point to delete."); return; }
-    const int point = table->item(row, 1)->data(Qt::UserRole).toInt();
-    const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
-    const bool changed = featureIndex >= 0 && DeleteFeatureLineElevationPoint(m_State, featureIndex + 1, point, m_Log);
-    if (changed) Refresh();
-    fill();
-    status->setText(changed ? "Elevation point deleted." : featureIndex < 0
-        ? "Select a feature line before deleting an elevation point."
-        : (m_Log.empty() ? "Only elevation points can be deleted here." : QString::fromUtf8(m_Log.back().c_str())));
-  });
-  fill(); dialog->resize(700, 360); dialog->show();
 }
 
 void EditorWindow::ShowAlignResultsDialog() {
@@ -1663,8 +1532,8 @@ void EditorWindow::ShowViewManager() {
   current->setObjectName("viewManagerCurrentView");
   const bool darkViews = palette().color(QPalette::Window).lightness() < 128;
   current->setStyleSheet(darkViews
-      ? QtApplyAccent("background:#30373c;color:#f4f7fb;border-left:3px solid @strong@;padding:5px 10px;font-weight:600;border-radius:5px;", true)
-      : "background:#243a53;color:#f4f7fb;padding:5px 10px;font-weight:600;border-radius:5px;");
+      ? QtApplyAccent("background:#1d2227;color:#edf3f7;border:1px solid #2e3740;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", true)
+      : QtApplyAccent("background:#ffffff;color:#1f2730;border:1px solid #cfd8e2;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", false));
   layout->addWidget(current);
 
   auto* tabs = new QTabWidget(&dialog);
@@ -1672,10 +1541,10 @@ void EditorWindow::ShowViewManager() {
   auto* views = new QListWidget(tabs);
   views->setObjectName("viewManagerSavedViews");
   views->setSelectionMode(QAbstractItemView::SingleSelection);
-  views->setSpacing(6);
+  views->setSpacing(5);
   views->setStyleSheet(darkViews
-      ? QtApplyAccent("QListWidget{border:0;background:transparent} QListWidget::item{background:#292f34;border:1px solid #3c444a;border-radius:5px;padding:5px;color:#e7ecee} QListWidget::item:selected{background:@tint@;border:1px solid @strong@;color:#ffffff}", true)
-      : QtApplyAccent("QListWidget{border:0;background:transparent} QListWidget::item{background:#f3f6f8;border:1px solid #d7dee5;border-radius:5px;padding:5px;color:#202a33} QListWidget::item:selected{background:@tint@;border:1px solid @strong@;color:#202020}", false));
+      ? QtApplyAccent("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:#1d2227;border:1px solid #2e3740;border-radius:5px;padding:6px 8px;color:#e6eef4} QListWidget::item:hover:!selected{background:#242b32;border-color:#44525f;} QListWidget::item:selected{background:#3c2a15;border:1px solid @strong@;color:#fff8f0}", true)
+      : QtApplyAccent("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:#f8fafc;border:1px solid #d4dde6;border-radius:5px;padding:6px 8px;color:#1f2831} QListWidget::item:hover:!selected{background:#edf2f7;border-color:#aebbc8;} QListWidget::item:selected{background:#f8e5cd;border:1px solid @strong@;color:#1a2229}", false));
   auto* ucsList = new QListWidget(tabs);
   ucsList->setObjectName("viewManagerSavedUcs");
   ucsList->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -2471,7 +2340,7 @@ std::int64_t AutosaveNowUnixMilliseconds() {
 // Serializes an inactive tab's DrawingDocument using SerializeGoSurveyJson without mutating the
 // active tab or deep-copying geometry vectors: moves doc.content into a temporary AppCommandState
 // and restores it via RAII even if an exception occurs.
-std::string SerializeInactiveDocumentJson(const AppCommandState& live, DrawingDocument& doc) {
+std::string SerializeInactiveDocumentJson(DrawingDocument& doc) {
   auto temp = std::make_unique<AppCommandState>();
 
   struct RestoreGuard {
@@ -2518,55 +2387,6 @@ std::string SerializeInactiveDocumentJson(const AppCommandState& live, DrawingDo
   temp->blockRecent = doc.blockRecent;
   temp->blockFavorites = doc.blockFavorites;
   temp->floatingUcsSwapActive = false;
-
-  temp->viewportBgR = live.viewportBgR;
-  temp->viewportBgG = live.viewportBgG;
-  temp->viewportBgB = live.viewportBgB;
-  temp->viewportCrosshair3d = live.viewportCrosshair3d;
-  temp->viewportCrosshairR = live.viewportCrosshairR;
-  temp->viewportCrosshairG = live.viewportCrosshairG;
-  temp->viewportCrosshairB = live.viewportCrosshairB;
-  temp->viewportCrosshairHairPx = live.viewportCrosshairHairPx;
-  temp->viewportCrosshairArmFracX = live.viewportCrosshairArmFracX;
-  temp->viewportCrosshairArmFracY = live.viewportCrosshairArmFracY;
-  temp->viewportCrosshairPickHalfPxX = live.viewportCrosshairPickHalfPxX;
-  temp->viewportCrosshairPickHalfPxY = live.viewportCrosshairPickHalfPxY;
-  temp->viewportTextMinPx = live.viewportTextMinPx;
-  temp->viewportTextMaxPx = live.viewportTextMaxPx;
-  temp->viewportMtextMinPx = live.viewportMtextMinPx;
-  temp->viewportMtextMaxPx = live.viewportMtextMaxPx;
-  temp->viewportDimExtLinePx = live.viewportDimExtLinePx;
-  temp->viewportDimDimLinePx = live.viewportDimDimLinePx;
-  temp->viewportDimArrowScale = live.viewportDimArrowScale;
-  temp->viewportDimTextMinPx = live.viewportDimTextMinPx;
-  temp->viewportDimTextMaxPx = live.viewportDimTextMaxPx;
-  temp->viewportVisualStyle = live.viewportVisualStyle;
-  temp->viewportSolidIsolines = live.viewportSolidIsolines;
-  temp->objectSnapEnabled = live.objectSnapEnabled;
-  temp->objectSnapEndpoint = live.objectSnapEndpoint;
-  temp->objectSnapMidpoint = live.objectSnapMidpoint;
-  temp->objectSnapCenter = live.objectSnapCenter;
-  temp->objectSnapQuadrant = live.objectSnapQuadrant;
-  temp->objectSnapStation = live.objectSnapStation;
-  temp->objectSnapNode = live.objectSnapNode;
-  temp->objectSnapPerpendicular = live.objectSnapPerpendicular;
-  temp->objectSnapSurveyPoint = live.objectSnapSurveyPoint;
-  temp->objectSnapGeometricCenter = live.objectSnapGeometricCenter;
-  temp->objectSnapIntersection = live.objectSnapIntersection;
-  temp->objectSnapApparentIntersection = live.objectSnapApparentIntersection;
-  temp->objectSnapSurface = live.objectSnapSurface;
-  temp->objectSnap3dEnabled = live.objectSnap3dEnabled;
-  temp->objectSnapAperturePx = live.objectSnapAperturePx;
-  temp->objectSnapGlyphHalfPx = live.objectSnapGlyphHalfPx;
-  temp->surveyPointCrossSpanPlottedInches = live.surveyPointCrossSpanPlottedInches;
-  temp->surveyPointShowIdInViewport = live.surveyPointShowIdInViewport;
-  temp->surveyPointLabelPlottedHeightInches = live.surveyPointLabelPlottedHeightInches;
-  temp->surveyLabelTemplates = live.surveyLabelTemplates;
-  temp->surveyLabelOffsetEastPlottedIn = live.surveyLabelOffsetEastPlottedIn;
-  temp->surveyLabelOffsetNorthPlottedIn = live.surveyLabelOffsetNorthPlottedIn;
-  temp->surveyLabelBoxWidthPlottedIn = live.surveyLabelBoxWidthPlottedIn;
-  temp->surveyLabelBoxHeightPlottedIn = live.surveyLabelBoxHeightPlottedIn;
-  temp->surveyLabelLeaderArrowPx = live.surveyLabelLeaderArrowPx;
 
   return SerializeGoSurveyJson(*temp);
 }
@@ -2661,7 +2481,7 @@ bool EditorWindow::AutosaveTabAtIndex(int index) {
   try {
     payload = isActive ? SerializeGoSurveyJson(m_State)
                        : SerializeInactiveDocumentJson(
-                             m_State, m_State.documents[static_cast<std::size_t>(index)]);
+                             m_State.documents[static_cast<std::size_t>(index)]);
   } catch (const std::exception& e) {
     m_Log.push_back(std::string("Autosave failed for ") + tab.name + ": " + e.what());
     return false;
@@ -2793,7 +2613,6 @@ bool EditorWindow::RecoverAutosaveEntry(const autosave::RecoveryEntry& entry) {
     return false;
   }
 
-  LoadUserStartupPrefSettings(m_State);
   if (projectUid != 0)
     RefreshProjects();
 

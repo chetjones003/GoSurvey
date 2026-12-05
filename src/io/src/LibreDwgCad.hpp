@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct AppCommandState;
@@ -9,7 +12,7 @@ struct SurveyPointLabelStyleDefinition;
 
 /// Load a drawing through GNU LibreDWG (REQ-170). \p asDxf selects dxf_read_file vs dwg_read_file.
 bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
-                        bool asDxf);
+                        bool asDxf, std::unordered_map<uint64_t, size_t>* dimensionIndicesByHandle = nullptr);
 
 /// Save through GNU LibreDWG. DWG uses the selected save version; DXF is ASCII R2018 from the same
 /// in-memory drawing so native viewport annotation scales are available (D-2026-10-25-c).

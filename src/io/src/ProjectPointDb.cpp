@@ -55,7 +55,7 @@ bool PointFromJson(const json& o, Entry* e, std::string* err) {
   if (o.contains("layer") && o["layer"].is_string())
     p.layer = o["layer"].get<std::string>();
   const int ls = o.value("labelStyle", static_cast<int>(SurveyPointLabelStyle::NumberDesc));
-  if (ls >= 0 && ls <= static_cast<int>(SurveyPointLabelStyle::NumberNorthEastElev))
+  if (ls >= 0 && ls <= static_cast<int>(SurveyPointLabelStyle::ElevDesc))
     p.labelStyle = static_cast<SurveyPointLabelStyle>(ls);
   e->sourceDrawing.clear();
   if (o.contains("sourceDrawing") && o["sourceDrawing"].is_string())

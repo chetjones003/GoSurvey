@@ -50,6 +50,7 @@
 #include "ProjectWarnings.hpp"
 #include "GoSurvey/Document/PlotScales.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
+#include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "ToolspaceCatalog.hpp"
 #include "Version.hpp"
 #include <QAction>
@@ -79,12 +80,16 @@
 #include <QSizeGrip>
 #include <QTimer>
 #include <QLabel>
+#include <QEnterEvent>
+#include <QEventLoop>
+#include <QMouseEvent>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTableWidget>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -134,7 +139,6 @@ QString QtAsset(const QString& relative) {
 }
 
 namespace {
-constexpr int kAdaptiveDockWidthThreshold = 1320;
 
 class VisibleSizeGrip final : public QSizeGrip {
 public:
@@ -154,40 +158,6 @@ protected:
       painter.drawLine(width() - 4 - offset, height() - 3,
                        width() - 3, height() - 4 - offset);
   }
-};
-
-class TopographicTreeWidget final : public QTreeWidget {
- public:
-  explicit TopographicTreeWidget(bool rightCorner, QWidget* parent = nullptr)
-      : QTreeWidget(parent), m_RightCorner(rightCorner) {}
-
- protected:
-  void paintEvent(QPaintEvent* event) override {
-    QTreeWidget::paintEvent(event);
-    if (qApp->property("cadLightTheme").toBool()) return;
-    // The tree owns the background. Exclude occupied rows so decoration can never
-    // cover a value, selection highlight, or an expanded project entry.
-    QRegion openBackground(viewport()->rect());
-    for (QTreeWidgetItemIterator it(this); *it; ++it) {
-      const QRect row = visualItemRect(*it);
-      if (row.isEmpty()) continue;
-      QRect content = row;
-      if (m_RightCorner && !(*it)->isSelected())
-        content.setRight(qMin(row.right(), row.left() + fontMetrics().horizontalAdvance((*it)->text(0)) + 30));
-      openBackground -= content.adjusted(-2, -1, 2, 1);
-    }
-    QPainter painter(viewport());
-    painter.setClipRegion(openBackground);
-    const qreal artWidth = viewport()->width() * (m_RightCorner ? .82 : 1.0);
-    const qreal artHeight = artWidth * (m_RightCorner ? 120.0 / 220.0 : 220.0 / 300.0);
-    const QRectF area(m_RightCorner ? viewport()->width() - artWidth : 0,
-                      viewport()->height() - artHeight, artWidth, artHeight);
-    if (m_RightCorner) qtArtwork::DrawRisingContours(painter, area);
-    else qtArtwork::DrawTerrainContours(painter, area);
-  }
-
- private:
-  bool m_RightCorner;
 };
 
 class TopographicStartBody final : public QWidget {
@@ -294,79 +264,6 @@ void QueueRecentDrawing(AppCommandState& state, const std::string& path) {
 }
 }
 
-QIcon CadCommandIcon(const QString& icon) {
-  const auto path = QtAsset("icons/" + icon);
-  if (path.isEmpty()) return {};
-  auto image = QImage(path).convertToFormat(QImage::Format_ARGB32);
-  // Keep the supplied icon artwork; give its neutral white strokes contrast on light controls.
-  if (qApp->palette().color(QPalette::Window).lightness() > 128) {
-    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
-      const auto color = image.pixelColor(x, y);
-      if (color.alpha() && std::max({color.red(), color.green(), color.blue()}) - std::min({color.red(), color.green(), color.blue()}) < 28)
-        image.setPixelColor(x, y, QColor(48, 57, 66, color.alpha()));
-    }
-  } else {
-    // Keep command artwork neutral-light on the graphite workspace while preserving semantic colors
-    // such as the amber accents in the supplied icon set.
-    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
-      const auto color = image.pixelColor(x, y);
-      const int high = std::max({color.red(), color.green(), color.blue()});
-      const int low = std::min({color.red(), color.green(), color.blue()});
-      if (color.alpha() && high - low < 32)
-        image.setPixelColor(x, y, QColor(226, 230, 234, color.alpha()));
-    }
-  }
-  const QPixmap normal = QPixmap::fromImage(image);
-  QIcon result(normal);
-  QImage disabled = image;
-  const QColor disabledInk = qApp->palette().color(QPalette::Window).lightness() > 128
-      ? QColor("#666666") : QColor("#92a6b5");
-  for (int y = 0; y < disabled.height(); ++y) for (int x = 0; x < disabled.width(); ++x) {
-    auto color = disabled.pixelColor(x, y);
-    if (color.alpha()) disabled.setPixelColor(x, y, QColor(disabledInk.red(), disabledInk.green(),
-                                                           disabledInk.blue(), color.alpha()));
-  }
-  result.addPixmap(QPixmap::fromImage(disabled), QIcon::Disabled);
-  return result;
-}
-
-QString NormalizedCommandIconName(QString name) {
-  name = name.toLower();
-  name.remove(QRegularExpression("[^a-z0-9]"));
-  return name;
-}
-
-QString GeneratedCommandIconFamily(const QString& name, const QString& description) {
-  const QString text = (name + " " + description).toLower();
-  if (text.contains("surface") || text.contains("terrain") || text.contains("grading") ||
-      text.contains("contour") || text.contains("watershed") || text.contains("catchment")) return "terrain";
-  if (text.contains("point") || text.contains("survey") || text.contains("traverse") ||
-      text.contains("station") || text.contains("bearing") || text.contains("elevation")) return "survey";
-  if (text.contains("layer")) return "layers";
-  if (text.contains("dimension") || text.contains("measure") || text.contains("distance") ||
-      text.contains("volume") || text.contains("massprop") || text.contains("angle")) return "dimension";
-  if (text.contains("block") || text.contains("solid") || text.contains("mesh") ||
-      text.contains("box") || text.contains("cylinder") || text.contains("sphere")) return "solid";
-  if (text.contains("import") || text.contains("export") || text.contains("open") ||
-      text.contains("save") || text.contains("file") || text.contains("project")) return "file";
-  if (text.contains("view") || text.contains("zoom") || text.contains("orbit") ||
-      text.contains("camera") || text.contains("perspective") || text.contains("fov")) return "view";
-  if (text.contains("setting") || text.contains("option") || text.contains("unit") ||
-      text.contains("style") || text.contains("config")) return "settings";
-  if (text.contains("delete") || text.contains("erase") || text.contains("trim") ||
-      text.contains("remove") || text.contains("purge")) return "edit";
-  if (text.contains("move") || text.contains("copy") || text.contains("rotate") ||
-      text.contains("scale") || text.contains("mirror") || text.contains("array") ||
-      text.contains("offset")) return "transform";
-  if (text.contains("leader")) return "dimension";
-  if (text.contains("line") || text.contains("poly") || text.contains("curve") ||
-      text.contains("spline") || text.contains("arc")) return "geometry";
-  if (text.contains("list") || text.contains("table") || text.contains("report") ||
-      text.contains("search") || text.contains("stats") || text.contains("catalog")) return "data";
-  if (text.contains("pipe") || text.contains("fitting")) return "pipe";
-  return "utility";
-}
-
 void EditorWindow::LoadCoordinateSystemDictionaries() {
   if (geo::DictionariesLoaded()) return;
   std::string directory;
@@ -392,8 +289,8 @@ void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs) {
   outer->setSpacing(0);
 
   auto* ribbonRow = new QHBoxLayout;
-  ribbonRow->setContentsMargins(0, 0, 0, 0);
-  ribbonRow->setSpacing(2);
+  ribbonRow->setContentsMargins(6, 3, 6, 4);
+  ribbonRow->setSpacing(6);
   while (QLayoutItem* item = strip->takeAt(0)) ribbonRow->addItem(item);
   delete strip;
   outer->addLayout(ribbonRow);
@@ -1005,38 +902,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   connect(manageLayouts, &QToolButton::clicked, this, &EditorWindow::ShowLayoutManager);
   QSettings settings;
   restoreGeometry(settings.value("editor/geometry").toByteArray());
-  // Narrow side panels by default; a saved layout keeps the widths the user chose.
-  resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {210, 210}, Qt::Horizontal);
+  // Comfortable side panels by default; a saved layout keeps the widths the user chose.
+  resizeDocks({m_PropertiesDock, m_ToolspaceDock}, {260, 260}, Qt::Horizontal);
   restoreState(settings.value("editor/layout").toByteArray(), 2);
   Refresh();
   qApp->installEventFilter(this);
-}
-
-void EditorWindow::ShowStatusNotice(const QString& text, int milliseconds) {
-  auto* notice = findChild<QLabel*>("statusNotice");
-  if (!notice) return;
-  notice->setText(text);
-  notice->show();
-  auto* timer = notice->findChild<QTimer*>();
-  if (!timer) {
-    timer = new QTimer(notice);
-    timer->setSingleShot(true);
-    connect(timer, &QTimer::timeout, notice, &QWidget::hide);
-  }
-  timer->start(milliseconds);
-}
-
-QAction* EditorWindow::CommandAction(const QString& label, const QString& icon,
-                                    const QString& command, const QKeySequence& shortcut) {
-  auto* action = new QAction(CadCommandIcon(icon), label, this);
-  action->setProperty("cadIcon", icon);
-  if (action->icon().isNull()) action->setIcon(QIcon(QtAsset("icons/app.png")));
-  action->setObjectName("command_" + command);
-  action->setToolTip(label + " (" + command + ")");
-  action->setShortcut(shortcut);
-  addAction(action);
-  connect(action, &QAction::triggered, this, [this, command] { Submit(command); });
-  return action;
 }
 
 void EditorWindow::EnableTelemetry() {
@@ -1073,786 +943,8 @@ void EditorWindow::MaybeAutoOpenWhatsNew() {
   ShowWhatsNew();
 }
 
-void EditorWindow::UpdateChromeIcons() {
-  for (auto* command : findChildren<QAction*>())
-    if (command->property("cadIcon").isValid()) command->setIcon(CadCommandIcon(command->property("cadIcon").toString()));
-  for (auto* button : findChildren<QAbstractButton*>())
-    if (button->property("cadIcon").isValid()) button->setIcon(CadCommandIcon(button->property("cadIcon").toString()));
-  for (auto* label : findChildren<QLabel*>()) if (label->property("cadIcon").isValid()) {
-    QSize size = label->property("cadIconSize").toSize();
-    if (!size.isValid()) size = QSize(24, 24);
-    label->setPixmap(CadCommandIcon(label->property("cadIcon").toString()).pixmap(size));
-  }
-  for (auto* dock : findChildren<QDockWidget*>()) for (auto* button : dock->findChildren<QAbstractButton*>()) {
-    if (button->objectName() != "qt_dockwidget_closebutton" && button->objectName() != "qt_dockwidget_floatbutton") continue;
-    auto glyph = button->icon().pixmap(32, 32);
-    if (glyph.isNull()) continue;
-    QPainter painter(&glyph); painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    painter.fillRect(glyph.rect(), palette().color(QPalette::WindowText)); painter.end();
-    button->setIcon(QIcon(glyph));
-  }
-  for (auto* button : findChildren<QToolButton*>())
-    if (button->objectName().startsWith("collapsed_") && button->menu() && !button->menu()->actions().isEmpty()) {
-      button->setIcon(button->menu()->actions().front()->icon());
-      button->menu()->setIcon(button->icon());
-    }
-}
-
-void EditorWindow::BuildRibbon() {
-  auto* applicationMenu = new QMenu(this);
-  applicationMenu->setObjectName("goSurveyApplicationMenu");
-  auto* file = applicationMenu->addMenu("&File");
-  file->setObjectName("fileMenu");
-  file->addAction(CommandAction("&New", "New.png", "NEW", QKeySequence::New));
-  file->addAction(CommandAction("&Open...", "Open.png", "OPEN", QKeySequence::Open));
-  file->addAction(CommandAction("&Save", "Save.png", "QSAVE", QKeySequence::Save));
-  file->addAction(CommandAction("Save &as...", "Save_As.png", "SAVEAS", QKeySequence::SaveAs));
-  file->addAction(CommandAction("Save as &Template...", "Save_As.png", "SAVETEMPLATE")); file->addAction(CommandAction("Drawing &Recovery...", "Open.png", "DRAWINGRECOVERY"));
-  file->addSeparator();
-  file->addAction(CommandAction("Drawing Settings...", "settings.png", "DRAWINGSETTINGS"));
-  file->addSeparator();
-  file->addAction(CommandAction("New project...", "New_Drawing.png", "NEWPROJECT"));
-  file->addAction(CommandAction("Open project...", "Open.png", "OPENPROJECT"));
-  file->addAction(CommandAction("Project Settings...", "settings.png", "PROJECTSETTINGS"));
-  file->addAction(CommandAction("Project Health...", "settings.png", "PROJECTHEALTH"));
-  file->addAction(CommandAction("Refresh Project Files...", "Refresh.png", "REFRESH"));
-  file->addAction(CommandAction("Pack Project...", "Save.png", "PACKPROJECT"));
-  file->addAction(CommandAction("Open Packed Project...", "Open.png", "OPENPACK"));
-  file->addAction(CommandAction("Create Turnover...", "Active_File.png", "TURNOVER"));
-  file->addAction(CommandAction("Add PDF to project...", "Pdf.png", "ADDPDFTOPROJECT"));
-  file->addAction(CommandAction("Add Drawing to Project...", "Active_File.png", "ADDDRAWING"));
-  file->addSeparator();
-  file->addAction(CommandAction("PDF viewer...", "Pdf.png", "PDFVIEW"));
-  file->addSeparator();
-  file->addAction("Exit", this, &QWidget::close);
-  auto* edit = applicationMenu->addMenu("&Edit");
-  edit->addAction(CommandAction("Undo", "Undo.png", "UNDO", QKeySequence::Undo));
-  edit->addAction(CommandAction("Redo", "Redo.png", "REDO", QKeySequence::Redo));
-  edit->addAction(CommandAction("Copy", "Copy.png", "COPYCLIP", QKeySequence::Copy));
-  edit->addAction(CommandAction("Paste", "Paste.png", "PASTE", QKeySequence::Paste));
-  auto* viewMenu = applicationMenu->addMenu("&View"); viewMenu->setObjectName("viewMenu");
-  auto* surveyReports = viewMenu->addAction("Survey reports");
-  surveyReports->setObjectName("viewSurveyReports");
-  connect(surveyReports, &QAction::triggered, this, [this] { ShowSurveyReports(); });
-  auto* orientation = viewMenu->addMenu("Orientation");
-  orientation->setObjectName("viewOrientation");
-  struct View { const char* name; float azimuth; float elevation; };
-  for (const auto& view : {View{"Top", 0, 90}, View{"Front", 0, 0}, View{"Right", 90, 0},
-      View{"Back", 180, 0}, View{"Left", -90, 0}, View{"Bottom", 0, -90}, View{"Home", 45, 35.264f}})
-    connect(orientation->addAction(view.name), &QAction::triggered, this, [this, view] { m_Viewport->SetOrientation(view.azimuth, view.elevation); });
-  auto* zoomExtents = CommandAction("Zoom extents", "Zoom_Extents.png", "ZOOMEXTENTS");
-  zoomExtents->setObjectName("viewZoomExtents");
-  viewMenu->addAction(zoomExtents);
-  auto* appearance = viewMenu->addMenu("Appearance");
-  auto* themes = new QActionGroup(this); themes->setExclusive(true);
-  for (bool light : {false, true}) {
-    auto* action = appearance->addAction(light ? "Classic light" : "Graphite");
-    action->setCheckable(true); action->setChecked(qApp->property("cadLightTheme").toBool() == light); themes->addAction(action);
-    connect(action, &QAction::triggered, this, [this, light] {
-      ApplyQtAppearance(*qApp, light);
-      QSettings settings; settings.setValue("editor/lightTheme", light);
-      UpdateChromeIcons();
-      Refresh();
-    });
-  }
-  viewMenu->addSeparator();
-  connect(viewMenu->addAction("Settings…"), &QAction::triggered, this, [this] { ShowSettings(); });
-  viewMenu->addSeparator();
-  applicationMenu->addMenu("&Survey")->addAction(CommandAction("Least-squares adjustment...", "Adjust.png", "LSA"));
-  auto* help = applicationMenu->addMenu("&Help");
-  auto* whatsNewAction = help->addAction("What's new", this, [this] { ShowWhatsNew(); });
-  whatsNewAction->setObjectName("helpWhatsNewAction");
-  auto* aboutAction = help->addAction("About GoSurvey", this, [this] { ShowWhatsNew(); });
-  aboutAction->setObjectName("aboutGoSurveyAction");
-  BuildTitleBar(applicationMenu);
-  BuildRibbonPages();
-  InstallDrawingDocumentTabStripImpl(this, m_Tabs);
-  if (auto* newTab = findChild<QToolButton*>("drawingTabNew"))
-    connect(newTab, &QToolButton::clicked, this, [this] { NewDrawing(); });
-}
-
-// Tab order in the Toolspace: Project, Prospector, Settings (REQ-142).
 namespace {
-int ToolspaceTabIndex(AppCommandState::ToolspaceTab tab) {
-  switch (tab) {
-    case AppCommandState::ToolspaceTab::Project: return 0;
-    case AppCommandState::ToolspaceTab::Settings: return 2;
-    case AppCommandState::ToolspaceTab::Prospector: break;
-  }
-  return 1;
-}
-
-AppCommandState::ToolspaceTab ToolspaceTabFromIndex(int index) {
-  if (index == 0) return AppCommandState::ToolspaceTab::Project;
-  if (index == 2) return AppCommandState::ToolspaceTab::Settings;
-  return AppCommandState::ToolspaceTab::Prospector;
-}
 }  // namespace
-
-void EditorWindow::BuildDocks() {
-  auto makeDock = [&](const char* title, const char* name, Qt::DockWidgetArea area, QWidget* widget) {
-    auto* dock = new QDockWidget(title, this);
-    dock->setObjectName(name);
-    dock->setWidget(widget);
-    addDockWidget(area, dock);
-    for (auto* menu : findChildren<QMenu*>())
-      if (menu->objectName() == "viewMenu") menu->addAction(dock->toggleViewAction());
-    return dock;
-  };
-  // One tree per tab (REQ-142). Prospector is created first so it stays the dock's first tree; the tab order is set below.
-  auto makeToolspaceTree = [this](const char* name, const char* header) {
-    auto* tree = new TopographicTreeWidget(true, this);
-    tree->setObjectName(name);
-    tree->setHeaderLabel(header);
-    tree->setUniformRowHeights(true);
-    tree->setIndentation(14);
-    tree->setMinimumWidth(0);
-    tree->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(tree, &QWidget::customContextMenuRequested, this, [this, tree](const QPoint& position) { ShowToolspaceContextMenu(tree, position); });
-    connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
-      const auto index = item->data(0, Qt::UserRole);
-      if (index.isValid()) SwitchDrawing(index.toInt());
-    });
-    return tree;
-  };
-  m_Toolspace = makeToolspaceTree("toolspaceProspectorTree", "Prospector");
-  m_ToolspaceProject = makeToolspaceTree("toolspaceProjectTree", "Project");
-  m_ToolspaceSettings = makeToolspaceTree("toolspaceSettingsTree", "Settings");
-  auto* projectPage = new QWidget(this);
-  projectPage->setObjectName("toolspaceProjectPage");
-  auto* projectLayout = new QVBoxLayout(projectPage);
-  projectLayout->setContentsMargins(2, 2, 2, 2);
-  auto* projectButtons = new QGridLayout();  // two rows, so the buttons do not set the dock's width
-  m_ToolspaceRefresh = new QPushButton("Refresh", projectPage);
-  m_ToolspaceRefresh->setObjectName("toolspaceRefresh");
-  connect(m_ToolspaceRefresh, &QPushButton::clicked, this, [this] { Submit("REFRESH"); });
-  m_ToolspaceProjectHealth = new QPushButton("Project Health", projectPage);
-  m_ToolspaceProjectHealth->setObjectName("toolspaceProjectHealth");
-  connect(m_ToolspaceProjectHealth, &QPushButton::clicked, this, [this] { Submit("PROJECTHEALTH"); });
-  projectButtons->addWidget(m_ToolspaceRefresh, 0, 0);
-  projectButtons->addWidget(m_ToolspaceProjectHealth, 1, 0, 1, 2);
-  m_ToolspaceAddPdf = new QPushButton("Add PDF...", projectPage);
-  m_ToolspaceAddPdf->setObjectName("toolspaceAddPdf");
-  connect(m_ToolspaceAddPdf, &QPushButton::clicked, this, [this] { Submit("ADDPDFTOPROJECT"); });
-  projectButtons->addWidget(m_ToolspaceAddPdf, 0, 1);
-  projectLayout->addLayout(projectButtons);
-  projectLayout->addWidget(m_ToolspaceProject);
-  auto* toolspaceTabs = new QTabWidget(this);
-  toolspaceTabs->setObjectName("toolspaceTabs");
-  toolspaceTabs->addTab(projectPage, "Project");
-  toolspaceTabs->addTab(m_Toolspace, "Prospector");
-  toolspaceTabs->addTab(m_ToolspaceSettings, "Settings");
-  toolspaceTabs->setCurrentIndex(ToolspaceTabIndex(AppCommandState::ToolspaceTab::Prospector));
-  // Connected after the initial tabs exist, so building the tab bar does not overwrite the saved tab.
-  connect(toolspaceTabs, &QTabWidget::currentChanged, this, [this](int index) { m_State.toolspaceTab = ToolspaceTabFromIndex(index); });
-  m_ToolspaceDock = makeDock("Toolspace", "toolspaceDock", Qt::RightDockWidgetArea, toolspaceTabs);
-  BuildPropertiesPanel();
-  m_PropertiesScroll->setMinimumWidth(0);
-  m_PropertiesDock = makeDock("Properties", "propertiesDock", Qt::LeftDockWidgetArea, m_PropertiesScroll);
-  m_PropertiesDock->setMinimumWidth(0);
-  m_PropertiesDock->raise();
-
-  auto makeRail = [this](const QString& title, const char* objectName, Qt::ToolBarArea area, QDockWidget* dock) {
-    auto* rail = new QToolBar(title, this);
-    rail->setObjectName(objectName);
-    rail->setMovable(false);
-    rail->setFloatable(false);
-    rail->setAllowedAreas(area);
-    rail->setOrientation(Qt::Vertical);
-    rail->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    rail->setIconSize(QSize(18, 18));
-    rail->setMinimumWidth(28);
-    rail->setMaximumWidth(28);
-    rail->setStyleSheet(
-        "QToolBar#adaptivePropertiesRail, QToolBar#adaptiveToolspaceRail { border:0; padding:2px 1px; spacing:2px; background:palette(window); }"
-        "QToolBar#adaptivePropertiesRail QToolButton, QToolBar#adaptiveToolspaceRail QToolButton { min-width:20px; min-height:22px; padding:2px; border:1px solid palette(mid); border-radius:5px; background:palette(button); }"
-        "QToolBar#adaptivePropertiesRail QToolButton:hover, QToolBar#adaptiveToolspaceRail QToolButton:hover { border-color:palette(highlight); background:palette(midlight); }");
-    auto* toggle = dock->toggleViewAction();
-    const QString iconName = dock == m_PropertiesDock ? "c3d_properties.png" : "toolspace.png";
-    toggle->setText(title);
-    toggle->setProperty("cadIcon", iconName);
-    toggle->setToolTip(QString("Show or hide the %1 panel").arg(title));
-    QIcon railIcon = CadCommandIcon(iconName);
-    if (railIcon.isNull())
-      railIcon = style()->standardIcon(dock == m_PropertiesDock
-          ? QStyle::SP_FileDialogDetailedView : QStyle::SP_DirOpenIcon);
-    toggle->setIcon(railIcon);
-    rail->addAction(toggle);
-    addToolBar(area, rail);
-    if (dock == m_PropertiesDock) m_PropertiesRailInstalled = true;
-    else m_ToolspaceRailInstalled = true;
-    connect(toggle, &QAction::toggled, this, [this, dock](bool visible) {
-      if (!m_UpdatingAdaptiveDocks) {
-        if (dock == m_PropertiesDock) {
-          m_PropertiesDockWanted = visible;
-          if (width() < kAdaptiveDockWidthThreshold) {
-            m_PropertiesDockExpandedCompact = visible;
-            if (visible) m_ToolspaceDockExpandedCompact = false;
-          }
-        } else {
-          m_ToolspaceDockWanted = visible;
-          if (width() < kAdaptiveDockWidthThreshold) {
-            m_ToolspaceDockExpandedCompact = visible;
-            if (visible) m_PropertiesDockExpandedCompact = false;
-          }
-        }
-        if (visible && width() < kAdaptiveDockWidthThreshold)
-          resizeDocks({dock}, {dock == m_PropertiesDock ? 220 : 260}, Qt::Horizontal);
-        UpdateAdaptiveDocks();
-      }
-    });
-    return rail;
-  };
-  m_PropertiesRail = makeRail("Properties", "adaptivePropertiesRail", Qt::LeftToolBarArea, m_PropertiesDock);
-  m_ToolspaceRail = makeRail("Toolspace", "adaptiveToolspaceRail", Qt::RightToolBarArea, m_ToolspaceDock);
-  m_PropertiesRail->hide();
-  m_ToolspaceRail->hide();
-  m_CommandBar = new FloatingCommandBar(m_Viewport);
-  m_CommandBar->refreshViewportCursor = [this] { m_Viewport->RefreshCommandCursor(); };
-  m_CommandBar->optionSelected = [this](const QString& shortcut) { Submit(shortcut); m_Command->setFocus(); };
-  m_Transcript = m_CommandBar->Transcript();
-  m_Command = m_CommandBar->Input();
-  connect(new QShortcut(QKeySequence(Qt::Key_F2), this), &QShortcut::activated, this, [this] { m_CommandBar->ToggleConsole(); });
-  auto* toggleCommand = new QAction("Command line", this);
-  toggleCommand->setShortcut(QKeySequence("Ctrl+9")); addAction(toggleCommand);
-  connect(toggleCommand, &QAction::triggered, this, [this] { m_CommandBar->ToggleVisible(); });
-  if (auto* view = findChild<QMenu*>("viewMenu")) view->addAction(toggleCommand);
-  toggleCommand->setObjectName("viewCommandLine");
-  m_Command->setPlaceholderText("Type a command or coordinates");
-  m_CommandSuggestions = new QListView(this);
-  m_CommandSuggestions->setObjectName("commandSuggestionPopup");
-  // A Qt::Popup grabs subsequent key presses after the first character opened suggestions,
-  // preventing the focused command line from receiving the rest of a typed query.
-  m_CommandSuggestions->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
-  m_CommandSuggestions->setAttribute(Qt::WA_ShowWithoutActivating);
-  m_CommandSuggestions->setFocusPolicy(Qt::NoFocus);
-  m_CommandSuggestions->setFrameShape(QFrame::NoFrame);
-  m_CommandSuggestions->setSelectionMode(QAbstractItemView::SingleSelection);
-  m_CommandSuggestions->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  m_CommandSuggestions->setIconSize(QSize(18, 18));
-  m_CommandSuggestions->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-  m_CommandSuggestions->setStyleSheet(
-      "QListView#commandSuggestionPopup { background: palette(base); color: palette(text); "
-      "border: 1px solid palette(mid); border-radius: 8px; padding: 4px; outline: none; }"
-      "QListView#commandSuggestionPopup::item { padding: 3px 9px; min-height: 18px; border-radius: 4px; }"
-      "QListView#commandSuggestionPopup::item:selected { background: palette(highlight); "
-      "color: palette(highlighted-text); }");
-  m_CommandSuggestionModel = new QStandardItemModel(m_CommandSuggestions);
-  m_CommandSuggestions->setModel(m_CommandSuggestionModel);
-
-  QHash<QString, QIcon> commandIcons;
-  for (const auto* action : findChildren<QAction*>()) {
-    QString name = action->property("ribbonCommand").toString();
-    if (name.isEmpty() && action->objectName().startsWith("command_"))
-      name = action->objectName().mid(QString("command_").size());
-    if (name.isEmpty()) continue;
-    const QString iconName = action->property("cadIcon").toString();
-    const QIcon icon = iconName.isEmpty() ? action->icon() : CadCommandIcon(iconName);
-    if (!icon.isNull()) commandIcons.insert(name.toUpper(), icon);
-  }
-  static const QHash<QString, QString> resourceIcons = [] {
-    QHash<QString, QString> icons;
-    const QDir commandIconDirectory(QtAsset("icons"));
-    for (const auto& entry : commandIconDirectory.entryInfoList({"*.png", "*.svg"}, QDir::Files)) {
-      const QString key = NormalizedCommandIconName(entry.completeBaseName());
-      if (!key.isEmpty() && !icons.contains(key)) icons.insert(key, entry.fileName());
-    }
-    return icons;
-  }();
-  const QHash<QString, QString> semanticIconNames{
-      {"CIRCLE", "Circle_Center_Radius.png"}, {"3DPOLY", "3D_Polyline.png"},
-      {"FEATURELINE", "c3d_featureline.png"}, {"GRADING", "c3d_grading.png"},
-      {"TRIMSTATE", "Auto_Trimming.png"}, {"EXPORTPTS", "c3d_exportpoints.png"},
-      {"EXPORTPOINTS", "c3d_exportpoints.png"}, {"QUICKPROFILE", "c3d_quickprofile.png"},
-      {"SURFACECREATE", "c3d_surfaces.png"}, {"ZOOMEXTENTS", "Zoom_Extensis.png"},
-      {"MOVESEL", "3D_Move.png"}, {"ROTATESEL", "3D_Rotate.png"},
-      {"SCALESEL", "Scale.png"}, {"MIRRORSEL", "3D_Mirror.png"},
-      {"DELETE", "erase.png"}, {"MATCHPROP", "Match_Properties.png"},
-      {"DRAWINGSETTINGS", "c3d_dwgsettings.png"}, {"PROJECTSETTINGS", "settings.png"},
-      {"PROJECTHEALTH", "settings.png"}, {"PACKPROJECT", "Save.png"},
-      {"TURNOVER", "Active_File.png"}, {"OPENPACK", "Open.png"},
-      {"BLOCKLIST", "Blocks_Palette.png"}, {"BLOCKLIB", "Blocks_Palette.png"},
-      {"BLOCKFAV", "Blocks_Palette.png"}, {"BLOCKRECENT", "Blocks_Palette.png"},
-      {"COPYCLIP", "Copy_Clip.png"}, {"PASTEBLOCK", "Paste.png"},
-      {"PDFATTACH", "Pdf.png"}, {"PDFVIEW", "Pdf.png"}, {"PDFSPLIT", "Pdf.png"},
-      {"IMPORTPOINTS", "c3d_transferpoints.png"}, {"EXPORTLANDXML", "c3d_exportto.png"},
-      {"VOLDASH", "c3d_surfaces.png"}, {"SURFACEIMPORTFILE", "c3d_surfaces.png"},
-      {"PIPERUN", "c3d_pipenet.png"}, {"PIPESYS", "c3d_pipenet.png"},
-      {"PIPECATALOG", "c3d_pipenet.png"}, {"BEDIT", "Block_Editor.png"},
-      {"BSAVE", "Save.png"}, {"BSAVEAS", "Save_As.png"}};
-  connect(m_Command, &QLineEdit::textEdited, this,
-          [this, commandIcons, semanticIconNames](const QString& text) mutable {
-    if (m_DrawingSavePrompt || m_SetFileDialogPending) {
-      m_CommandSuggestions->hide();
-      return;
-    }
-    if (DynamicInputAcceptsInput()) {
-      m_CommandSuggestions->hide();
-      UpdateDraftingInputFromCommandLine(text);
-      return;
-    }
-    m_CommandSuggestionModel->clear();
-    const QString query = text.trimmed();
-    const auto suggestions = query.isEmpty()
-        ? std::vector<CommandSuggestion>{}
-        : FuzzyCommandSuggestions(query.toUtf8().toStdString(), 30);
-    for (const auto& suggestion : suggestions) {
-      const QString name = QString::fromUtf8(suggestion.name.c_str());
-      QIcon icon = commandIcons.value(name);
-      if (icon.isNull()) {
-        const QString semanticFile = semanticIconNames.value(name);
-        if (!semanticFile.isEmpty()) icon = CadCommandIcon(semanticFile);
-      }
-      if (icon.isNull()) {
-        const QString resourceFile = resourceIcons.value(NormalizedCommandIconName(name));
-        if (!resourceFile.isEmpty()) icon = CadCommandIcon(resourceFile);
-      }
-      if (icon.isNull()) {
-        const QString generated = GeneratedCommandIconFamily(name, QString::fromUtf8(suggestion.description.c_str()));
-        icon = CadCommandIcon("commands/" + generated + ".svg");
-      }
-      commandIcons.insert(name, icon);
-      auto* item = new QStandardItem(icon, name);
-      item->setEditable(false);
-      item->setToolTip(QString::fromUtf8(suggestion.description.c_str()));
-      m_CommandSuggestionModel->appendRow(item);
-    }
-    const int rows = m_CommandSuggestionModel->rowCount();
-    if (rows == 0) { m_CommandSuggestions->hide(); return; }
-    const int visibleRows = std::min(rows, 8);
-    const int popupHeight = visibleRows * 32 + 10;
-    const QPoint inputTop = m_Command->mapToGlobal(QPoint(0, 0));
-    m_CommandSuggestions->setGeometry(inputTop.x(), inputTop.y() - popupHeight,
-                                      m_Command->width(), popupHeight);
-    const QModelIndex first = m_CommandSuggestionModel->index(0, 0);
-    m_CommandSuggestions->setCurrentIndex(first);
-    m_CommandSuggestions->scrollToTop();
-    m_CommandSuggestions->show();
-    m_CommandSuggestions->raise();
-  });
-  connect(m_CommandSuggestions, &QListView::clicked, this, [this](const QModelIndex& index) {
-    if (!index.isValid() || (DynamicInputAcceptsInput())) return;
-    if (m_State.activeDrawingIdx == 0) {
-      m_CommandSuggestions->hide();
-      m_Command->clear();
-      m_CommandBar->Append("Open or create a drawing before entering commands.");
-      return;
-    }
-    const QString command = index.data(Qt::DisplayRole).toString();
-    m_CommandSuggestions->hide();
-    m_Command->clear();
-    Submit(command);
-    m_Command->setFocus(Qt::OtherFocusReason);
-  });
-}
-
-void EditorWindow::UpdateAdaptiveDocks() {
-  const bool drawingActive = m_State.activeDrawingIdx > 0;
-  const bool compact = width() < kAdaptiveDockWidthThreshold;
-  // The View-menu dock toggles are unavailable on Start because there is no drawing workspace to show them in.
-  if (m_PropertiesDock) {
-    auto* action = m_PropertiesDock->toggleViewAction();
-    action->setEnabled(drawingActive);
-    action->setText(drawingActive ? "Properties" : "Properties (open a drawing)");
-    action->setToolTip(drawingActive ? "Show or hide the Properties panel." : "Open a drawing to use the Properties panel.");
-  }
-  if (m_ToolspaceDock) {
-    auto* action = m_ToolspaceDock->toggleViewAction();
-    action->setEnabled(drawingActive);
-    action->setText(drawingActive ? "Toolspace" : "Toolspace (open a drawing)");
-    action->setToolTip(drawingActive ? "Show or hide the Toolspace panel." : "Open a drawing to use Toolspace.");
-  }
-  if (auto* view = findChild<QMenu*>("viewMenu")) {
-    if (auto* orientation = view->findChild<QMenu*>("viewOrientation")) {
-      orientation->setEnabled(drawingActive);
-      orientation->setTitle(drawingActive ? "Orientation" : "Orientation (open a drawing)");
-    }
-    if (auto* zoom = findChild<QAction*>("viewZoomExtents")) {
-      zoom->setEnabled(drawingActive);
-      zoom->setText(drawingActive ? "Zoom extents" : "Zoom extents (open a drawing)");
-    }
-    if (auto* commandLine = findChild<QAction*>("viewCommandLine")) {
-      commandLine->setEnabled(drawingActive);
-      commandLine->setText(drawingActive ? "Command line" : "Command line (open a drawing)");
-    }
-  }
-  m_UpdatingAdaptiveDocks = true;
-  if (m_PropertiesDock) m_PropertiesDock->setVisible(drawingActive && m_PropertiesDockWanted && (!compact || m_PropertiesDockExpandedCompact));
-  if (m_ToolspaceDock) m_ToolspaceDock->setVisible(drawingActive && m_ToolspaceDockWanted && (!compact || m_ToolspaceDockExpandedCompact));
-  const bool showPropertiesRail = drawingActive && compact && !m_PropertiesDockExpandedCompact;
-  const bool showToolspaceRail = drawingActive && compact && !m_ToolspaceDockExpandedCompact;
-  auto updateRail = [this](QToolBar* rail, Qt::ToolBarArea area, bool shouldShow, bool& installed) {
-    if (!rail) return;
-    if (shouldShow && !installed) {
-      rail->setMinimumWidth(28);
-      rail->setMaximumWidth(28);
-      addToolBar(area, rail);
-      installed = true;
-    } else if (!shouldShow && installed) {
-      removeToolBar(rail);
-      rail->setMinimumWidth(0);
-      rail->setMaximumWidth(0);
-      installed = false;
-    }
-    rail->setVisible(shouldShow);
-  };
-  updateRail(m_PropertiesRail, Qt::LeftToolBarArea, showPropertiesRail, m_PropertiesRailInstalled);
-  updateRail(m_ToolspaceRail, Qt::RightToolBarArea, showToolspaceRail, m_ToolspaceRailInstalled);
-  m_UpdatingAdaptiveDocks = false;
-  if (compact && m_PropertiesDockExpandedCompact && m_ToolspaceDockExpandedCompact) {
-    if (m_PropertiesDock) m_PropertiesDock->setVisible(false);
-    m_PropertiesDockExpandedCompact = false;
-  }
-  if (m_CommandBar) m_CommandBar->SetAdaptiveFullWidth(compact);
-  // QMainWindow can defer dock/toolbar geometry until the next event pass. Keep
-  // the viewport size current before callers project world coordinates or hit-test it.
-  if (layout()) layout()->activate();
-}
-
-void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
-  ResetDraftingInput();
-  if (!command.trimmed().isEmpty()) {
-    if (m_CommandHistory.isEmpty() || m_CommandHistory.last() != command) m_CommandHistory.push_back(command);
-    if (m_CommandHistory.size() > 500) m_CommandHistory.removeFirst();
-    m_HistoryIndex = static_cast<int>(m_CommandHistory.size());
-    if (m_CommandBar) m_CommandBar->Append("Command: " + command.trimmed());
-  }
-  const QString verb = command.trimmed().toUpper();
-  if (!fromCommandLine && (m_DrawingSavePrompt || m_SetFileDialogPending)) {
-    m_DrawingSavePrompt.reset();
-    m_SetFileDialogPending = false;
-    m_Log.push_back("Command canceled.");
-  }
-  if (m_DrawingSavePrompt) {
-    SubmitDrawingSavePrompt(command.trimmed());
-    Refresh();
-    return;
-  }
-  if (m_SetFileDialogPending || verb == "FILEDIA" || verb.startsWith("FILEDIA ")) {
-    QSettings settings;
-    const bool current = settings.value("editor/fileDialog", true).toBool();
-    if (!m_SetFileDialogPending && verb == "FILEDIA") {
-      CancelActiveCommand(m_State, m_Log);
-      m_SetFileDialogPending = true;
-      m_Log.push_back(current ? "Enter new value for FILEDIA <1>:" :
-                               "Enter new value for FILEDIA <0>:");
-      m_Command->setFocus();
-      Refresh();
-      return;
-    }
-    const QString value = m_SetFileDialogPending ? verb : verb.mid(7).trimmed();
-    if (value == "0" || value == "1") {
-      settings.setValue("editor/fileDialog", value == "1");
-    } else if (!value.isEmpty()) {
-      m_Log.push_back("FILEDIA expects 0 or 1.");
-      Refresh();
-      return;
-    }
-    m_SetFileDialogPending = false;
-    m_Log.push_back(settings.value("editor/fileDialog", true).toBool() ? "FILEDIA = 1" : "FILEDIA = 0");
-    Refresh();
-    return;
-  }
-  if (verb == "LAYOUT") { ShowLayoutManager(); return; }
-  if (verb.startsWith("LAYOUT ")) {
-    if (m_State.activeDrawingIdx == 0) { m_Log.push_back("LAYOUT - open a drawing first."); Refresh(); return; }
-    if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Layouts cannot be changed in a read-only drawing."); return; }
-    HandleLayoutCommand(command.mid(7).toUtf8().toStdString(), m_State, m_Log); Refresh(); return;
-  }
-  if (verb == "PAGESETUP") { StartPageSetupCommand(m_State, m_Log); if (m_State.showPageSetupManager) ShowPageSetupManager(); else Refresh(); return; }
-  if ((verb == "PIPERUN" || verb == "PIPE") && m_State.active == AppCommandState::Kind::None && m_State.activeDrawingIdx > 0) {
-    const QString commandText = RunPipeRunDialog();  // no arguments opens the dialog; it submits the command
-    if (!commandText.isEmpty()) Submit(commandText);
-    return;
-  }
-  if (verb == "CREATEVIEWFRAMES") {  // REQ-517.1: no arguments opens the dialog; the dialog then submits the command
-    if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATEVIEWFRAMES - open a drawing first."); Refresh(); return; }
-    if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "View frames cannot be created in a read-only drawing."); return; }
-    if (m_State.drawing.alignments.empty()) { m_Log.push_back("CREATEVIEWFRAMES - this drawing has no alignment to frame."); Refresh(); return; }
-    const QString commandText = RunCreateViewFramesDialog(this, m_State);
-    if (!commandText.isEmpty()) Submit(commandText);
-    return;
-  }
-  if (verb == "CREATESHEETS") {  // REQ-518.1: no arguments opens the dialog; the dialog then submits the command
-    if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATESHEETS - open a drawing first."); Refresh(); return; }
-    if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Sheets cannot be created in a read-only drawing."); return; }
-    const QString commandText = RunCreateSheetsDialog(this, m_State);
-    if (!commandText.isEmpty()) Submit(commandText);
-    return;
-  }
-  if (verb == "CREATESAMPLELINES") {  // REQ-519.1: no arguments opens the dialog; the dialog then submits the command
-    if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATESAMPLELINES - open a drawing first."); Refresh(); return; }
-    if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Sample lines cannot be created in a read-only drawing."); return; }
-    const QString commandText = RunCreateSampleLinesDialog(this, m_State);
-    if (!commandText.isEmpty()) Submit(commandText);
-    return;
-  }
-  if (verb == "CREATESECTIONSHEETS") {  // REQ-519.3: no arguments opens the dialog; the dialog then submits the command
-    if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATESECTIONSHEETS - open a drawing first."); Refresh(); return; }
-    if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Sheets cannot be created in a read-only drawing."); return; }
-    const QString commandText = RunCreateSectionSheetsDialog(this, m_State);
-    if (!commandText.isEmpty()) Submit(commandText);
-    return;
-  }
-  if (verb == "VPSCALE" || verb.startsWith("VPSCALE ")) {
-    const QString value = command.trimmed().mid(7).trimmed();
-    if (value.isEmpty()) ShowViewportScale();
-    else if (ActiveDrawingReadOnly()) QMessageBox::information(this, "Read-only drawing", "Viewport scale cannot be changed in a read-only drawing.");
-    else { HandleVpscaleCommand(value.toUtf8().toStdString(), m_State, m_Log); Refresh(); }
-    return;
-  }
-  if (verb == "NEW") NewDrawing();
-  else if (verb == "COPYCLIP") CopySelectionToClipboard(m_State, m_Log);
-  else if (verb == "CUT") CutSelection();
-  else if (verb == "PASTECLIP") StartPasteCommand(m_State, m_Log);
-  else if (verb == "NEWPROJECT") NewProject();
-  else if (verb == "OPENPROJECT") {
-    const auto path = QFileDialog::getOpenFileName(this, "Open project", {}, "GoSurvey project (*.gsproj)");
-    if (!path.isEmpty()) OpenProject(path, true);
-  }
-  else if (verb == "PROJECTSETTINGS") {
-    if (m_State.activeDrawingIdx > 0 &&
-        m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size()) &&
-        m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid != 0) {
-      ShowProjectSettings(m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid);
-    } else {
-      QMessageBox::information(this, "Project Settings", "Open a drawing that belongs to a project first.");
-    }
-  }
-  else if (verb == "ADDPDFTOPROJECT") AddPdfToProjectFromDisk();
-  else if (verb == "POINTCLOUDATTACH" || verb == "IMPORTPOINTCLOUD") ShowPointCloudAttach();
-  else if ((verb.startsWith("POINTCLOUDATTACH ") || verb.startsWith("IMPORTPOINTCLOUD ")) && ActiveDrawingReadOnly())
-    QMessageBox::information(this, "Attach Point Cloud", "This drawing is read-only. No point cloud was attached.");
-  else if (verb == "EXPORTPTS") ShowPointCloudExport(0);
-  else if (verb == "EXPORTPTX") ShowPointCloudExport(1);
-  else if (verb == "EXPORTLAS") ShowPointCloudExport(2);
-  else if (verb == "EXPORTLAZ") ShowPointCloudExport(3);
-  else if (verb == "EXPORTLANDXML") {
-    if (m_State.activeDrawingIdx == 0) QMessageBox::information(this, "Export to LandXML", "Open a drawing to export first.");
-    else {
-      QString path = QFileDialog::getSaveFileName(this, "Export to LandXML", {}, "LandXML (*.xml)");
-      if (!path.isEmpty()) {
-        if (QFileInfo(path).suffix().isEmpty()) path += ".xml";
-        Submit("EXPORTLANDXML \"" + QDir::toNativeSeparators(path) + "\"");
-      }
-    }
-  }
-  else if (verb == "IMPORTLANDXML") {
-    if (m_State.activeDrawingIdx == 0) QMessageBox::information(this, "Import LandXML", "Open a drawing to import into first.");
-    else if (ActiveDrawingReadOnly()) QMessageBox::information(this, "Read-only drawing", "LandXML cannot be imported into a read-only drawing.");
-    else {
-      QString path = QFileDialog::getOpenFileName(this, "Import LandXML", {}, "LandXML (*.xml *.landxml)");
-      if (!path.isEmpty()) Submit("IMPORTLANDXML \"" + QDir::toNativeSeparators(path) + "\"");
-    }
-  }
-  else if (verb == "PROJECTHEALTH" || verb == "PACKPROJECT" || verb == "TURNOVER" || verb == "REFRESH") {
-    const auto idx = m_State.activeDrawingIdx;
-    const std::uint32_t uid = idx > 0 && idx < static_cast<int>(m_State.drawingTabs.size())
-        ? m_State.drawingTabs[static_cast<size_t>(idx)].projectUid : 0;
-    if (!uid) QMessageBox::information(this, "Project", "Open a drawing that belongs to a project first.");
-    else if (verb == "PROJECTHEALTH") ShowProjectHealth(uid);
-    else if (verb == "PACKPROJECT") ShowProjectPack(uid);
-    else if (verb == "TURNOVER") ShowProjectTurnover(uid);
-    else RefreshProjectFiles();
-  }
-  else if (verb == "OPENPACK") OpenPackedProject();
-  else if (verb == "OPEN") {
-    const QString path = QFileDialog::getOpenFileName(this, "Open drawing", {}, "Drawing (*.dwg *.dxf)");
-    if (!path.isEmpty()) OpenDrawing(path);
-  } else if (verb == "QSAVE") SaveDrawing(DrawingSaveMode::QuickSave, true);
-  else if (verb == "SAVE") SaveDrawing(DrawingSaveMode::SaveCopy, true);
-  else if (verb == "SAVEAS") SaveDrawing(DrawingSaveMode::SaveAs, true);
-  else if (verb == "SAVETEMPLATE") SaveDrawingTemplate();
-  else if (verb == "DRAWINGRECOVERY" || verb == "RECOVER") ShowAutosaveRecoveryDialog(true);
-  else if (verb == "PDFVIEW") ShowPdf();
-  else if (verb == "PDFSPLIT") ShowPdfSplit();
-  else if (verb == "LSA" || verb == "TRAVERSE") ShowAdjustment();
-  else if (verb == "POINTDATABASE") ShowPoints(true);
-  else {
-    if (m_State.activeDrawingIdx == 0) NewDrawing();
-    const QByteArray input = verb == "CLOSE" && m_State.blockTest ? QByteArray("BCLOSE") : command.toUtf8();
-    std::vector<char> buffer(input.begin(), input.end());
-    buffer.push_back('\0');
-    ProcessCommandLineSubmit(buffer.data(), static_cast<int>(buffer.size()), m_State, m_Log);
-    if (m_State.blockEditPickerOpen) ShowBlockEditorPicker();
-    if (!m_State.pendingLandXmlConflictPoints.empty()) AskLandXmlPointConflicts();
-  }
-  Refresh();
-}
-
-void EditorWindow::AskLandXmlPointConflicts() {
-  auto& pending = m_State.pendingLandXmlConflictPoints;
-  QStringList numbers;
-  for (const SurveyPoint& point : pending) numbers << QString::number(point.id);
-  QMessageBox box(QMessageBox::Question, "LandXML point numbers already exist",
-                  QString("%1 imported point number(s) already exist in this drawing: %2.\n"
-                          "Overwrite replaces the existing points. Offset keeps both.")
-                      .arg(pending.size()).arg(numbers.join(", ")),
-                  QMessageBox::NoButton, this);
-  auto* overwrite = box.addButton("Overwrite", QMessageBox::DestructiveRole);
-  auto* offset = box.addButton("Offset", QMessageBox::AcceptRole);
-  box.addButton(QMessageBox::Cancel);
-  box.exec();
-  int offsetBy = 0;
-  bool answered = box.clickedButton() == overwrite || box.clickedButton() == offset;
-  if (box.clickedButton() == offset) {
-    int maxId = 0;
-    for (const SurveyPoint& point : m_State.drawing.surveyPoints) maxId = std::max(maxId, point.id);
-    bool ok = false;
-    offsetBy = QInputDialog::getInt(this, "Offset point numbers", "ID offset", std::max(maxId, 1), 0, 1000000, 1, &ok);
-    answered = ok;
-  }
-  if (!answered) {
-    m_Log.push_back("IMPORTLANDXML — " + std::to_string(pending.size()) + " conflicting point(s) not written.");
-  } else {
-    PushUndoSnapshot(m_State, "Import LandXML points");
-    ResolveConflictingWorldSurveyPoints(m_State, pending, box.clickedButton() == overwrite, offsetBy, &m_Log);
-  }
-  pending.clear();
-  Refresh();
-}
-
-bool EditorWindow::ActiveDrawingReadOnly() const {
-  if (m_State.activeDrawingIdx <= 0 || m_State.activeDrawingIdx >= static_cast<int>(m_State.drawingTabs.size())) return false;
-  const auto uid = m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid;
-  for (const auto& session : m_State.openProjects) if (session.uid == uid) return session.readOnly;
-  return false;
-}
-
-void EditorWindow::CutSelection() {
-  // Cut erases what it copies, so a read-only drawing refuses it (REQ-382). DELETE does not check this yet.
-  if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Objects cannot be cut from a read-only drawing."); return; }
-  CutSelectionToClipboard(m_State, m_Log);
-  Refresh();
-}
-
-void EditorWindow::ShowLayoutManager() {
-  if (m_State.activeDrawingIdx == 0) { QMessageBox::information(this, "Layout Manager", "Open a drawing to manage its layouts."); return; }
-  QDialog dialog(this); dialog.setObjectName("layoutManager"); dialog.setWindowTitle("Layout Manager"); dialog.resize(420, 260);
-  auto* outer = new QVBoxLayout(&dialog);
-  auto* description = new QLabel("Switch between model space and paper layouts, or manage the drawing’s sheets.", &dialog);
-  description->setWordWrap(true); outer->addWidget(description);
-  auto* list = new QListWidget(&dialog); list->setObjectName("layoutManagerList"); outer->addWidget(list, 1);
-  auto* row = new QHBoxLayout(); outer->addLayout(row);
-  auto* setCurrent = new QPushButton("Set Current", &dialog); setCurrent->setObjectName("layoutSetCurrent");
-  auto* add = new QPushButton("New", &dialog); add->setObjectName("layoutNew");
-  auto* rename = new QPushButton("Rename…", &dialog); rename->setObjectName("layoutRename");
-  auto* remove = new QPushButton("Delete", &dialog); remove->setObjectName("layoutDelete");
-  auto* setup = new QPushButton("Page Setup…", &dialog); setup->setObjectName("layoutPageSetup");
-  row->addWidget(setCurrent); row->addWidget(add); row->addWidget(rename); row->addWidget(remove); row->addWidget(setup); row->addStretch();
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog); outer->addWidget(buttons);
-  const bool writable = !ActiveDrawingReadOnly();
-  for (auto* b : {add, rename, remove}) b->setEnabled(writable);
-  auto refill = [&] {
-    list->clear();
-    list->addItem("Model");
-    for (const auto& layout : m_State.drawing.paperLayouts) list->addItem(QString::fromUtf8(layout.name.c_str()));
-    list->setCurrentRow(m_State.activeSpaceIndex < 0 ? 0 : m_State.activeSpaceIndex + 1);
-    setup->setEnabled(list->currentRow() > 0);
-  };
-  refill();
-  connect(setCurrent, &QPushButton::clicked, &dialog, [&] {
-    const int rowIndex = list->currentRow();
-    if (rowIndex >= 0) { SetActiveSpace(m_State, rowIndex == 0 ? kModelSpaceIndex : rowIndex - 1); Refresh(); refill(); }
-  });
-  connect(list, &QListWidget::currentRowChanged, &dialog, [&, list, setup](int rowIndex) { setup->setEnabled(rowIndex > 0); });
-  connect(list, &QListWidget::itemDoubleClicked, &dialog, [&, list](QListWidgetItem*) {
-    const int rowIndex = list->currentRow();
-    SetActiveSpace(m_State, rowIndex == 0 ? kModelSpaceIndex : rowIndex - 1); Refresh();
-  });
-  connect(add, &QPushButton::clicked, &dialog, [&] {
-    PushUndoSnapshot(m_State, "Create layout");
-    const int index = AddPaperLayout(m_State);
-    SetActiveSpace(m_State, index); Refresh(); refill(); list->setCurrentRow(index + 1);
-  });
-  connect(rename, &QPushButton::clicked, &dialog, [&] {
-    const int rowIndex = list->currentRow(); if (rowIndex <= 0) return;
-    const int index = rowIndex - 1;
-    bool ok = false;
-    const QString name = QInputDialog::getText(&dialog, "Rename Layout", "Layout name:", QLineEdit::Normal,
-        QString::fromUtf8(m_State.drawing.paperLayouts[static_cast<size_t>(index)].name.c_str()), &ok).trimmed();
-    if (!ok) return;
-    const auto previous = m_Log.size();
-    HandleLayoutCommand("RENAME " + m_State.drawing.paperLayouts[static_cast<size_t>(index)].name + " " + name.toUtf8().toStdString(), m_State, m_Log);
-    if (m_Log.size() > previous && m_Log.back().find("renamed") == std::string::npos)
-      QMessageBox::warning(&dialog, "Rename Layout", QString::fromUtf8(m_Log.back().c_str()));
-    Refresh(); refill(); list->setCurrentRow(index + 1);
-  });
-  connect(remove, &QPushButton::clicked, &dialog, [&] {
-    const int rowIndex = list->currentRow(); if (rowIndex <= 0) return;
-    const int index = rowIndex - 1;
-    const QString name = list->currentItem()->text();
-    if (QMessageBox::question(&dialog, "Delete Layout", "Delete layout “" + name + "”? This can be undone.") != QMessageBox::Yes) return;
-    DeletePaperLayout(m_State, index); Refresh(); refill();
-  });
-  connect(setup, &QPushButton::clicked, &dialog, [&] { const int rowIndex = list->currentRow(); if (rowIndex > 0) ShowPageSetupManager(rowIndex - 1); });
-  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
-  dialog.exec();
-}
-
-void EditorWindow::ShowPageSetupEditor(int targetIndex) {
-  const int layoutIndex = m_State.pageSetupLayoutIdx;
-  const bool saved = targetIndex >= 0 && targetIndex < static_cast<int>(m_State.drawing.savedPageSetups.size());
-  if (!saved && (layoutIndex < 0 || layoutIndex >= static_cast<int>(m_State.drawing.paperLayouts.size()))) return;
-  PageSetup draft = saved ? m_State.drawing.savedPageSetups[static_cast<size_t>(targetIndex)]
-      : PageSetupFromLayout(m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)], "*" + m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)].name + "*");
-  QDialog dialog(this); dialog.setObjectName("pageSetupEditor"); dialog.setWindowTitle("Page Setup — " + QString::fromUtf8(draft.name.c_str()));
-  auto* form = new QFormLayout(&dialog);
-  auto* paper = new QComboBox(&dialog); paper->setObjectName("pageSetupPaper");
-  for (int i = 0; i < kPaperSizePresetCount; ++i) paper->addItem(QString::fromUtf8(kPaperSizePresets[i].name), i);
-  paper->addItem("Custom", -1); paper->setCurrentIndex(std::max(0, draft.presetIdx < 0 ? paper->count() - 1 : draft.presetIdx)); form->addRow("Paper size", paper);
-  auto* orientation = new QComboBox(&dialog); orientation->addItems({"Portrait", "Landscape"}); orientation->setCurrentIndex(draft.landscape ? 1 : 0); form->addRow("Orientation", orientation);
-  auto* customWidth = new QDoubleSpinBox(&dialog); customWidth->setRange(0.1, 1e5); customWidth->setDecimals(3); customWidth->setSuffix(" in"); customWidth->setValue(draft.portraitWidthIn); form->addRow("Custom width", customWidth);
-  auto* customHeight = new QDoubleSpinBox(&dialog); customHeight->setRange(0.1, 1e5); customHeight->setDecimals(3); customHeight->setSuffix(" in"); customHeight->setValue(draft.portraitHeightIn); form->addRow("Custom height", customHeight);
-  auto* fit = new QCheckBox("Fit to paper", &dialog); fit->setChecked(draft.fitToPaper); form->addRow("Plot scale", fit);
-  auto* scale = new QDoubleSpinBox(&dialog); scale->setRange(0.0001, 1e9); scale->setDecimals(4); scale->setValue(std::max(0.0001f, draft.scaleModelPerPaperIn)); form->addRow("Plot ratio (1 : N)", scale);
-  auto* offsetX = new QDoubleSpinBox(&dialog); offsetX->setRange(-1e6, 1e6); offsetX->setDecimals(3); offsetX->setValue(draft.offsetXIn); form->addRow("Offset X (in)", offsetX);
-  auto* offsetY = new QDoubleSpinBox(&dialog); offsetY->setRange(-1e6, 1e6); offsetY->setDecimals(3); offsetY->setValue(draft.offsetYIn); form->addRow("Offset Y (in)", offsetY);
-  auto* center = new QCheckBox("Center the plot", &dialog); center->setChecked(draft.centerPlot); form->addRow("Placement", center);
-  auto* plotStylePath = new QLineEdit(QString::fromUtf8(draft.plotStyleTablePath.c_str()), &dialog);
-  plotStylePath->setObjectName("pageSetupPlotStyleTablePath");
-  auto* browsePlotStyle = new QPushButton("Browse…", &dialog);
-  auto* plotStyleRow = new QWidget(&dialog); auto* plotStyleRowLayout = new QHBoxLayout(plotStyleRow);
-  plotStyleRowLayout->setContentsMargins(0, 0, 0, 0); plotStyleRowLayout->addWidget(plotStylePath); plotStyleRowLayout->addWidget(browsePlotStyle);
-  form->addRow("Plot style table", plotStyleRow);
-  connect(browsePlotStyle, &QPushButton::clicked, &dialog, [this, plotStylePath] {
-    const QString path = QFileDialog::getOpenFileName(this, "Select plot style table", plotStylePath->text(),
-                                                       "Plot style tables (*.ctb *.stb)");
-    if (!path.isEmpty()) plotStylePath->setText(path);
-  });
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog); form->addRow(buttons);
-  const bool writable = !ActiveDrawingReadOnly();
-  for (QWidget* widget : {static_cast<QWidget*>(paper), static_cast<QWidget*>(orientation), static_cast<QWidget*>(customWidth), static_cast<QWidget*>(customHeight), static_cast<QWidget*>(fit), static_cast<QWidget*>(scale), static_cast<QWidget*>(offsetX), static_cast<QWidget*>(offsetY), static_cast<QWidget*>(center), static_cast<QWidget*>(plotStylePath), static_cast<QWidget*>(browsePlotStyle)}) widget->setEnabled(writable);
-  auto updateCustom = [paper, customWidth, customHeight, writable] {
-    const bool custom = paper->currentData().toInt() < 0;
-    customWidth->setEnabled(custom && writable);
-    customHeight->setEnabled(custom && writable);
-  };
-  connect(paper, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [updateCustom](int) { updateCustom(); });
-  updateCustom();
-  connect(fit, &QCheckBox::toggled, scale, &QWidget::setDisabled);
-  scale->setDisabled(!writable || draft.fitToPaper);
-  connect(paper, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [&](int index) {
-    const int preset = paper->itemData(index).toInt(); if (preset >= 0 && preset < kPaperSizePresetCount) {
-      draft.presetIdx = preset; draft.portraitWidthIn = kPaperSizePresets[preset].widthIn; draft.portraitHeightIn = kPaperSizePresets[preset].heightIn;
-    } else draft.presetIdx = -1;
-  });
-  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  if (dialog.exec() != QDialog::Accepted || !writable) { ShowPageSetupManager(layoutIndex); return; }
-  const int preset = paper->currentData().toInt(); draft.presetIdx = preset;
-  if (preset >= 0 && preset < kPaperSizePresetCount) { draft.portraitWidthIn = kPaperSizePresets[preset].widthIn; draft.portraitHeightIn = kPaperSizePresets[preset].heightIn; }
-  else { draft.portraitWidthIn = static_cast<float>(customWidth->value()); draft.portraitHeightIn = static_cast<float>(customHeight->value()); }
-  draft.landscape = orientation->currentIndex() == 1; draft.fitToPaper = fit->isChecked(); draft.scaleModelPerPaperIn = static_cast<float>(scale->value());
-  draft.offsetXIn = static_cast<float>(offsetX->value()); draft.offsetYIn = static_cast<float>(offsetY->value()); draft.centerPlot = center->isChecked();
-  draft.plotStyleTablePath = plotStylePath->text().trimmed().toUtf8().toStdString();
-  if (saved) m_State.drawing.savedPageSetups[static_cast<size_t>(targetIndex)] = draft;
-  else {
-    PushUndoSnapshot(m_State, "Modify page setup");
-    ApplyPageSetupToLayout(m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)], draft);
-  }
-  BumpCadGpuCache(m_State); Refresh(); ShowPageSetupManager(layoutIndex);
-}
 
 void EditorWindow::ShowViewportsManager() {
   const int layoutIndex = m_State.activeSpaceIndex;
@@ -2049,90 +1141,6 @@ void EditorWindow::ShowViewportsManager() {
   dialog.exec(); Refresh();
 }
 
-bool EditorWindow::eventFilter(QObject* watched, QEvent* event) {
-  if (InPlaceTextEditorEvent(watched, event)) return true;
-  PropertiesInputEvent(watched, event);
-  if (event->type() == QEvent::MouseButtonPress && m_CommandSuggestions && m_CommandSuggestions->isVisible()) {
-    auto* clicked = qobject_cast<QWidget*>(watched);
-    const bool inSuggestions = clicked &&
-        (clicked == m_CommandSuggestions || m_CommandSuggestions->isAncestorOf(clicked));
-    const bool inCommand = clicked && (clicked == m_Command || m_Command->isAncestorOf(clicked));
-    if (!inSuggestions && !inCommand) m_CommandSuggestions->hide();
-  }
-  if (DraftingInputEvent(watched, event)) return true;
-  auto* keyWidget = qobject_cast<QWidget*>(watched);
-  const bool suggestionPopupWidget = keyWidget && m_CommandSuggestions &&
-      (keyWidget == m_CommandSuggestions || m_CommandSuggestions->isAncestorOf(keyWidget));
-  if ((watched == m_Command || suggestionPopupWidget) && event->type() == QEvent::KeyPress) {
-    auto* key = static_cast<QKeyEvent*>(event);
-    if (key->key() == Qt::Key_Escape) {
-      if (m_CommandSuggestions && m_CommandSuggestions->isVisible()) {
-        m_CommandSuggestions->hide();
-        m_Command->clear();
-        return true;
-      }
-      m_State.showCreatePointsWindow = false;
-      m_DrawingSavePrompt.reset();
-      m_SetFileDialogPending = false;
-      CancelActiveCommand(m_State, m_Log);
-      m_Command->clear(); m_Viewport->InvalidateGeometry(); Refresh();
-      return true;
-    }
-    if (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down) {
-      if (m_CommandSuggestions && m_CommandSuggestions->isVisible() && m_CommandSuggestionModel &&
-          m_CommandSuggestionModel->rowCount() > 0) {
-        int row = m_CommandSuggestions->currentIndex().row();
-        if (row < 0) row = 0;
-        else row = std::clamp(row + (key->key() == Qt::Key_Up ? -1 : 1), 0,
-                              m_CommandSuggestionModel->rowCount() - 1);
-        const QModelIndex next = m_CommandSuggestionModel->index(row, 0);
-        m_CommandSuggestions->setCurrentIndex(next);
-        m_CommandSuggestions->scrollTo(next);
-        return true;
-      }
-      m_HistoryIndex = std::clamp(m_HistoryIndex + (key->key() == Qt::Key_Up ? -1 : 1), 0, static_cast<int>(m_CommandHistory.size()));
-      m_Command->setText(m_HistoryIndex < m_CommandHistory.size() ? m_CommandHistory[m_HistoryIndex] : QString{});
-      return true;
-    }
-  }
-  if (event->type() == QEvent::KeyPress && m_Command && watched != m_Command &&
-      !QApplication::activeModalWidget() && !QApplication::activePopupWidget()) {
-    auto* widget = qobject_cast<QWidget*>(watched);
-    auto* key = static_cast<QKeyEvent*>(event);
-    auto* floatingDock = widget ? qobject_cast<QDockWidget*>(widget->window()) : nullptr;
-    const bool editorWindow = widget && (widget->window() == this ||
-        (floatingDock && findChildren<QDockWidget*>().contains(floatingDock)));
-    bool editing = false;
-    for (auto* focus = QApplication::focusWidget(); focus; focus = focus->parentWidget()) {
-      const auto* line = qobject_cast<QLineEdit*>(focus);
-      const auto* text = qobject_cast<QTextEdit*>(focus);
-      const auto* plain = qobject_cast<QPlainTextEdit*>(focus);
-      if ((line && !line->isReadOnly()) || (text && !text->isReadOnly()) ||
-          (plain && !plain->isReadOnly()) || qobject_cast<QAbstractSpinBox*>(focus) ||
-          qobject_cast<QComboBox*>(focus) || qobject_cast<QKeySequenceEdit*>(focus)) { editing = true; break; }
-      if (focus->isWindow()) break;
-    }
-    if (editorWindow && !editing && !(key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) &&
-        !key->text().isEmpty() && key->text().front().isPrint() && key->key() != Qt::Key_Space) {
-      if (m_State.activeDrawingIdx == 0) NewDrawing();
-      if (m_CommandBar->isHidden()) m_CommandBar->ToggleVisible();
-      if (widget->window() != this) {
-        raise(); activateWindow();
-        QTimer::singleShot(0, this, [this] {
-          if (!QApplication::activeModalWidget() && !QApplication::activePopupWidget())
-            m_Command->setFocus(Qt::OtherFocusReason);
-        });
-      }
-      m_Command->setFocus(Qt::OtherFocusReason);
-      QKeyEvent input(key->type(), key->key(), key->modifiers(), key->text(), key->isAutoRepeat(), key->count());
-      QApplication::sendEvent(m_Command, &input);
-      key->accept();
-      return true;
-    }
-  }
-  return QMainWindow::eventFilter(watched, event);
-}
-
 void EditorWindow::showEvent(QShowEvent* event) {
   QMainWindow::showEvent(event);
 #ifdef _WIN32
@@ -2155,97 +1163,6 @@ void EditorWindow::showEvent(QShowEvent* event) {
   UpdateAdaptiveDocks();
   RefreshRecentProjects();
   RefreshRecentDrawings();
-}
-
-void EditorWindow::changeEvent(QEvent* event) {
-  QMainWindow::changeEvent(event);
-  if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::StyleChange) {
-    UpdateChromeIcons();
-    RefreshRecentDrawings();
-    RefreshRecentProjects();
-    const bool dark = !qApp->property("cadLightTheme").toBool();
-    const QIcon searchIcon(QtAsset(dark ? "icons/search_dark.svg" : "icons/search_light.svg"));
-    if (auto* search = findChild<QLineEdit*>("recentDrawingSearch"))
-      if (auto* icon = search->findChild<QAction*>("recentDrawingSearchIcon")) icon->setIcon(searchIcon);
-    if (auto* search = findChild<QLineEdit*>("recentProjectSearch"))
-      if (auto* icon = search->findChild<QAction*>("recentProjectSearchIcon")) icon->setIcon(searchIcon);
-    for (auto* heading : findChildren<QLabel*>("propertiesSectionHeading"))
-      heading->setStyleSheet(QtPropertiesSectionHeadingStyle(dark));
-    for (auto* value : findChildren<QLabel*>())
-      if (value->property("propertiesReadOnly").toBool())
-        value->setStyleSheet(QString("color:%1; font-weight:500;").arg(dark ? "#b6c0c6" : "#46515a"));
-    for (auto* badge : findChildren<QLabel*>()) {
-      const QString axis = badge->property("propertiesAxisBadge").toString();
-      if (axis.isEmpty()) continue;
-      const QString background = axis == "X" ? (dark ? "#492d2b" : "#f6ecea")
-          : axis == "Y" ? (dark ? "#294033" : "#edf5ef") : (dark ? "#29384b" : "#edf2f8");
-      const QString color = axis == "X" ? (dark ? "#ff9c91" : "#8f3b35")
-          : axis == "Y" ? (dark ? "#92d9a6" : "#356648") : (dark ? "#9bc2ff" : "#3b5c83");
-      const QString edge = axis == "X" ? (dark ? "#68413e" : "#e1c6c3")
-          : axis == "Y" ? (dark ? "#3b5b45" : "#c5d8ca") : (dark ? "#3b506a" : "#c4d0df");
-      badge->setStyleSheet(QString("background:%1; color:%2; border:1px solid %3; border-radius:3px; font-weight:600;")
-                               .arg(background, color, edge));
-    }
-  }
-  if (event->type() == QEvent::WindowStateChange) {
-    if (auto* grip = findChild<QSizeGrip*>("editorResizeGrip"))
-      grip->setVisible(!isMaximized() && !isFullScreen());
-  }
-}
-
-void EditorWindow::resizeEvent(QResizeEvent* event) {
-  QMainWindow::resizeEvent(event);
-  if (m_Viewport) m_Viewport->UpdateWindowResizePreviewGeometry();
-  UpdateAdaptiveDocks();
-  const bool compact = width() < 1120;
-  if (auto* columns = findChild<QBoxLayout*>("startContentColumns")) {
-    const auto direction = compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
-    if (columns->direction() != direction) columns->setDirection(direction);
-  }
-  if (auto* sidePanel = findChild<QWidget*>("startRightColumn")) {
-    const int maximum = compact ? QWIDGETSIZE_MAX : 460;
-    const int minimum = compact ? 0 : 340;
-    if (sidePanel->maximumWidth() != maximum) sidePanel->setMaximumWidth(maximum);
-    if (sidePanel->minimumWidth() != minimum) sidePanel->setMinimumWidth(minimum);
-  }
-}
-
-void EditorWindow::BeginInteractiveResize() {
-  if (m_Viewport) m_Viewport->BeginWindowResizePreview();
-}
-
-void EditorWindow::EndInteractiveResize() {
-  if (m_Viewport) m_Viewport->EndWindowResizePreview();
-}
-
-bool EditorWindow::RefuseDrawingChangeDuringBlockEdit(const QString& title) {
-  if (!m_State.blockEditActive) return false;
-  QMessageBox::warning(this, title, "Run BCLOSE to close the block editor first.");
-  return true;
-}
-
-bool EditorWindow::SwitchDrawing(int index) {
-  if (index < 0 || index >= static_cast<int>(m_State.drawingTabs.size())) return false;
-  if (index == m_State.activeDrawingIdx) return true;
-  if (m_State.blockEditActive) {
-    {
-      const QSignalBlocker blocker(m_Tabs);
-      m_Tabs->setCurrentIndex(m_State.activeDrawingIdx);
-    }
-    RefuseDrawingChangeDuringBlockEdit("Switch drawing");
-    return false;
-  }
-  ++m_DocumentGeneration;
-  CancelActiveCommand(m_State, m_Log);
-  RefreshProjects();
-  SaveDocumentToSnapshot(m_State, m_State.activeDrawingIdx);
-  RestoreDocumentFromSnapshot(m_State, index);
-  m_State.activeDrawingIdx = index;
-  m_State.prevDrawingIdx = index;
-  RefreshProjects();
-  m_Viewport->InvalidateGeometry();
-  Refresh();
-  return true;
 }
 
 void EditorWindow::NewDrawing(std::uint32_t projectUid) {
@@ -2279,22 +1196,14 @@ bool EditorWindow::CreateDrawingFromTemplate(std::uint32_t projectUid, const QSt
   m_State.drawingTabs.push_back({"Drawing " + std::to_string(m_State.nextDrawingNumber++), m_State.nextTabUid++});
   m_State.drawingTabs.back().projectUid = projectUid;
   m_State.documents.emplace_back();
+  m_State.documents.back().content.display = m_State.defaultDrawingDisplay;
   RestoreDocumentFromSnapshot(m_State, index);
   m_State.activeDrawingIdx = index;
   m_State.prevDrawingIdx = index;
   LoadBundledBlockLibrary(m_State, m_Log);
   if (!templatePath.isEmpty()) {
     const QByteArray pathUtf8 = templatePath.toUtf8();
-    // REQ-450: the cursor and snap aperture are app-wide preferences; the template's copy must not win.
-    const float crosshairR = m_State.viewportCrosshairR, crosshairG = m_State.viewportCrosshairG,
-                crosshairB = m_State.viewportCrosshairB;
-    const float pickHalfX = m_State.viewportCrosshairPickHalfPxX, pickHalfY = m_State.viewportCrosshairPickHalfPxY;
-    const float snapAperture = m_State.objectSnapAperturePx;
     const bool loaded = LoadGoSurveyTemplateFile(m_State, pathUtf8.constData(), m_Log);
-    m_State.objectSnapAperturePx = snapAperture;
-    m_State.viewportCrosshairR = crosshairR; m_State.viewportCrosshairG = crosshairG;
-    m_State.viewportCrosshairB = crosshairB;
-    m_State.viewportCrosshairPickHalfPxX = pickHalfX; m_State.viewportCrosshairPickHalfPxY = pickHalfY;
     if (!loaded) {
       m_State.drawingTabs.pop_back();
       m_State.documents.pop_back();
@@ -2425,88 +1334,6 @@ void EditorWindow::OpenDrawing(const QString& path) {
   Refresh();
 }
 
-bool EditorWindow::WarnIfDrawingSaveRefused(const QString& title) {
-  const char* refusal = DrawingSaveRefusal(m_State);
-  if (!refusal) return false;
-  m_Log.push_back(refusal);
-  QMessageBox::warning(this, title, QString::fromUtf8(refusal));
-  return true;
-}
-
-void EditorWindow::SubmitDrawingSavePrompt(const QString& input) {
-  auto& prompt = *m_DrawingSavePrompt;
-  if (m_State.activeDrawingIdx <= 0 ||
-      m_State.drawingTabs[m_State.activeDrawingIdx].uid != prompt.drawingUid) {
-    m_DrawingSavePrompt.reset();
-    m_Log.push_back("Save canceled because the active drawing changed.");
-    return;
-  }
-  if (input == "~" && prompt.step != DrawingSavePrompt::Step::Replace) {
-    const auto destination = std::move(prompt);
-    m_DrawingSavePrompt.reset();
-    SaveDrawing(destination.mode, false, &destination);
-    return;
-  }
-  if (prompt.step == DrawingSavePrompt::Step::Format) {
-    if (input.compare("DXF", Qt::CaseInsensitive) == 0) {
-      prompt.dxf = true;
-    } else if (!input.isEmpty()) {
-      size_t count = 0;
-      const auto* formats = DwgExportFormatRows(&count);
-      const auto* format = std::find_if(formats, formats + count, [&](const auto& row) {
-        const QString name = QString::fromUtf8(row.displayName);
-        return row.selectable && (input.compare(name, Qt::CaseInsensitive) == 0 ||
-            input.compare(name.section(' ', -1), Qt::CaseInsensitive) == 0 ||
-            input.compare(QString::fromUtf8(row.acTag), Qt::CaseInsensitive) == 0);
-      });
-      if (format == formats + count) {
-        m_Log.push_back("Enter a supported format [2018/2013/2010/2004/2000/DXF], or ~ for the dialog.");
-        return;
-      }
-      prompt.version = format->version;
-      prompt.dxf = false;
-    }
-    prompt.step = DrawingSavePrompt::Step::Filename;
-    m_Log.push_back("Enter drawing filename, or ~ for the dialog:");
-    return;
-  }
-  if (prompt.step == DrawingSavePrompt::Step::Filename) {
-    QString path = input;
-    if (path.size() >= 2 && path.startsWith('"') && path.endsWith('"'))
-      path = path.mid(1, path.size() - 2);
-    if (path.isEmpty()) {
-      m_Log.push_back("Enter drawing filename, or ~ for the dialog:");
-      return;
-    }
-    const QString extension = prompt.dxf ? ".dxf" : ".dwg";
-    if (QFileInfo(path).suffix().isEmpty()) path += extension;
-    if (!path.endsWith(extension, Qt::CaseInsensitive)) {
-      m_Log.push_back(prompt.dxf ? "Choose a destination with the .dxf extension." :
-                                  "Choose a destination with the .dwg extension.");
-      return;
-    }
-    prompt.path = QFileInfo(path).absoluteFilePath();
-    if (QFileInfo::exists(prompt.path)) {
-      prompt.step = DrawingSavePrompt::Step::Replace;
-      m_Log.push_back("Drawing already exists. Replace it? [Yes/No] <No>:");
-      return;
-    }
-  } else if (input.compare("Yes", Qt::CaseInsensitive) != 0 &&
-             input.compare("Y", Qt::CaseInsensitive) != 0) {
-    if (!input.isEmpty() && input.compare("No", Qt::CaseInsensitive) != 0 &&
-        input.compare("N", Qt::CaseInsensitive) != 0) {
-      m_Log.push_back("Replace the existing drawing? [Yes/No] <No>:");
-      return;
-    }
-    m_DrawingSavePrompt.reset();
-    m_Log.push_back("Save canceled.");
-    return;
-  }
-  const auto destination = std::move(prompt);
-  m_DrawingSavePrompt.reset();
-  SaveDrawing(destination.mode, false, &destination);
-}
-
 bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const DrawingSavePrompt* destination) {
   if (m_State.activeDrawingIdx == 0) return true;
   if (WarnIfDrawingSaveRefused("Save drawing")) return false;
@@ -2586,10 +1413,12 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
           QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
     return false;
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
+  const std::size_t logBefore = m_Log.size();
   const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log);
   m_State.dwgExportVersion = exportVersion;
   if (!saved) {
-    QMessageBox::warning(this, "Save drawing", "The drawing could not be saved. See the command log."); Refresh(); return false;
+    const QString detail = m_Log.size() > logBefore ? QString::fromUtf8(m_Log.back().c_str()) : QStringLiteral("The drawing could not be saved. See the command log.");
+    QMessageBox::warning(this, "Save drawing", detail); Refresh(); return false;
   }
   if (saveCopy) {
     Refresh();
@@ -2657,15 +1486,6 @@ bool EditorWindow::SaveDrawingTemplate() {
   return true;
 }
 
-bool EditorWindow::ConfirmSave() {
-  if (m_State.activeDrawingIdx == 0 || m_State.cadGpuRevision == m_State.activeDocSavedRevision) return true;
-  const auto answer = QMessageBox::question(this, "Unsaved drawing",
-      "Save changes to " + QString::fromUtf8(m_State.drawingTabs[m_State.activeDrawingIdx].name.c_str()) + "?",
-      QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
-  if (answer == QMessageBox::Cancel) return false;
-  return answer != QMessageBox::Save || SaveDrawing();
-}
-
 void EditorWindow::CloseDrawing(int index) {
   if (index <= 0) return;
   if (RefuseDrawingChangeDuringBlockEdit("Close drawing") || !SwitchDrawing(index)) return;
@@ -2679,6 +1499,7 @@ void EditorWindow::CloseDrawing(int index) {
   m_State.drawingTabs.erase(m_State.drawingTabs.begin() + index);
   m_State.documents.erase(m_State.documents.begin() + index);
   const int next = std::min(index, static_cast<int>(m_State.drawingTabs.size()) - 1);
+  ++m_DocumentGeneration;
   RestoreDocumentFromSnapshot(m_State, next);
   m_State.activeDrawingIdx = next;
   m_State.prevDrawingIdx = next;
@@ -2736,25 +1557,14 @@ QString ToolspaceItemPath(const QTreeWidgetItem* item) {
   return parts.join(QChar(0x1f));
 }
 
-// Icon for a Toolspace row (REQ-142). CadCommandIcon recolours its strokes for the current palette, so each
-// icon is cached per theme; otherwise a tree with hundreds of layers would recolour every icon on every refresh.
-QIcon ToolspaceIcon(const QString& file) {
-  static QHash<QString, QIcon> cache;
-  const QString key = file + (qApp->palette().color(QPalette::Window).lightness() > 128 ? QStringLiteral("|light") : QStringLiteral("|dark"));
-  const auto found = cache.constFind(key);
-  if (found != cache.constEnd()) return found.value();
-  const QIcon icon = CadCommandIcon(file);
-  cache.insert(key, icon);
-  return icon;
-}
-
-// A tracked file's icon follows its kind: PDFs, drawings, point clouds, and anything else as a plain file.
-QIcon TrackedItemIcon(const QString& path) {
+// A tracked file's glyph follows its kind: PDFs, drawings, point clouds, and anything else as a plain file.
+toolspace::Glyph TrackedItemGlyph(const QString& path) {
   const QString suffix = QFileInfo(path).suffix().toLower();
-  if (suffix == "pdf") return ToolspaceIcon("PDF.png");
-  if (suffix == "dwg") return ToolspaceIcon("Active_File.png");
-  if (suffix == "e57" || suffix == "las" || suffix == "laz" || suffix == "pts" || suffix == "ptx") return ToolspaceIcon("point_cloud.png");
-  return ToolspaceIcon("file.png");
+  if (suffix == "pdf") return toolspace::Glyph::PdfFile;
+  if (suffix == "dwg") return toolspace::Glyph::Drawing;
+  if (suffix == "e57" || suffix == "las" || suffix == "laz" || suffix == "pts" || suffix == "ptx")
+    return toolspace::Glyph::PointCloudFile;
+  return toolspace::Glyph::GenericFile;
 }
 
 // Rebuilds one Toolspace tree with \p fill. Rows that were expanded or selected stay so, unless the tree is new.
@@ -2786,11 +1596,13 @@ void EditorWindow::RefreshToolspace() {
   const int drawingIdx = m_State.activeDrawingIdx;
   const bool drawingOpen = drawingIdx > 0 && drawingIdx < static_cast<int>(m_State.drawingTabs.size());
   const std::uint32_t activeProject = drawingOpen ? m_State.drawingTabs[static_cast<size_t>(drawingIdx)].projectUid : 0;
+  const bool dark = !qApp->property("cadLightTheme").toBool();
   // Button state is cheap, so it is set before the key check that skips rebuilding the trees.
   m_ToolspaceProjectHealth->setEnabled(activeProject != 0);
   m_ToolspaceRefresh->setEnabled(activeProject != 0 && !ActiveDrawingReadOnly());
   m_ToolspaceAddPdf->setEnabled(activeProject != 0 && !ActiveDrawingReadOnly());
   QStringList key;
+  key << (dark ? "#dark" : "#light") << "#activeIdx" << QString::number(drawingIdx);
   for (const auto& session : m_State.openProjects) {
     key << QString::fromUtf8(session.project.name.c_str()) + (session.readOnly ? "|ro" : "|rw");
     for (const auto& item : session.project.items) key << QString::fromUtf8(item.path.c_str()) << QString::fromUtf8(item.kind.c_str());
@@ -2811,6 +1623,7 @@ void EditorWindow::RefreshToolspace() {
   key << "#layers";
   for (const auto& row : m_State.drawing.drawingLayerTable) key << QString::fromUtf8(row.name.c_str());
   key << "#dimension" << QString::fromUtf8(m_State.drawing.activeDimensionStyle.name.c_str());
+  key << "#mleader" << QString::fromUtf8(m_State.drawing.activeMultileaderStyle.name.c_str());
   // The Settings tree lists every style table, so its names belong in the key too.
   key << "#dimstyles";
   for (const auto& style : m_State.drawing.dimensionStyles) key << QString::fromUtf8(style.name.c_str());
@@ -2833,17 +1646,25 @@ void EditorWindow::RefreshToolspace() {
   if (m_ToolspaceKey == key && m_Toolspace->topLevelItemCount() > 0) return;
   m_ToolspaceKey = key;
 
-  RebuildToolspaceTree(m_ToolspaceProject, [this] {
+  using toolspace::Glyph;
+  using toolspace::RowKind;
+  using toolspace::TagTone;
+
+  RebuildToolspaceTree(m_ToolspaceProject, [this, dark, drawingIdx] {
     if (m_State.openProjects.empty()) {
-      (new QTreeWidgetItem(m_ToolspaceProject, {"No project is open"}))->setIcon(0, ToolspaceIcon("info.png"));
+      auto* empty = new QTreeWidgetItem(m_ToolspaceProject, {"No project is open"});
+      toolspace::StyleItem(empty, Glyph::Info, RowKind::EmptyState, dark);
     } else {
       auto* projects = new QTreeWidgetItem(m_ToolspaceProject, {"Projects"});
-      projects->setIcon(0, ToolspaceIcon("c3d_workfolder.png"));
+      toolspace::StyleItem(projects, Glyph::Folder, RowKind::Root, dark,
+                           static_cast<int>(m_State.openProjects.size()));
       projects->setData(0, Qt::UserRole + 1, "projectsFolder");
       for (const auto& session : m_State.openProjects) {
-        auto* project = new QTreeWidgetItem(projects, {QString::fromUtf8(session.project.name.c_str()) +
-            (session.readOnly ? " (read-only)" : "")});
-        project->setIcon(0, ToolspaceIcon("project.png"));
+        auto* project = new QTreeWidgetItem(projects, {QString::fromUtf8(session.project.name.c_str())});
+        toolspace::StyleItem(project, Glyph::Project, RowKind::Category, dark,
+                             static_cast<int>(session.project.items.size()),
+                             session.readOnly ? QStringLiteral("read-only") : QString(),
+                             TagTone::Neutral);
         project->setData(0, Qt::UserRole + 1, "project");
         project->setData(0, Qt::UserRole + 4, session.uid);
         // Tracked items by folder (REQ-379 clause 3). Linked files sit under "Linked files" with a link badge; the
@@ -2859,116 +1680,144 @@ void EditorWindow::RefreshToolspace() {
           if (!folder.isEmpty()) {
             if (!folders.contains(folder)) {
               auto* node = new QTreeWidgetItem(project, {linked ? QStringLiteral("Linked files") : folder});
-              node->setIcon(0, ToolspaceIcon("c3d_setfolder.png"));
+              toolspace::StyleItem(node, linked ? Glyph::LinkedFolder : Glyph::Folder, RowKind::Category, dark);
               node->setData(0, Qt::UserRole + 1, linked ? "linkedFolder" : "projectFolder");
               folders.insert(folder, node);
             }
             parent = folders.value(folder);
           }
-          const QString label = linked ? QFileInfo(path).fileName() + " (link)" : (folder.isEmpty() ? path : path.section('/', 1));
+          const QString label = linked ? QFileInfo(path).fileName() : (folder.isEmpty() ? path : path.section('/', 1));
           auto* row = new QTreeWidgetItem(parent, {label});
           row->setToolTip(0, linked ? path + "\nLinked file: does not travel with the project" : path);
-          row->setIcon(0, TrackedItemIcon(path));
+          toolspace::StyleItem(row, TrackedItemGlyph(path), RowKind::Leaf, dark, -1,
+                               linked ? QStringLiteral("link") : QString(), TagTone::Info);
           row->setData(0, Qt::UserRole + 1, "trackedItem");
           row->setData(0, Qt::UserRole + 5, linked ? path : QString::fromStdWString(session.project.Folder().wstring()) + "/" + path);
           row->setData(0, Qt::UserRole + 6, linked);
         }
+        for (auto it = folders.begin(); it != folders.end(); ++it) {
+          const bool linkedFolder = it.value()->data(0, Qt::UserRole + 1).toString() == QStringLiteral("linkedFolder");
+          toolspace::StyleItem(it.value(), linkedFolder ? Glyph::LinkedFolder : Glyph::Folder,
+                               RowKind::Category, dark, it.value()->childCount());
+        }
+        project->setExpanded(true);
       }
       projects->setExpanded(true);
     }
+    int projectDrawingCount = 0;
+    for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i)
+      if (m_State.drawingTabs[static_cast<size_t>(i)].projectUid != 0) ++projectDrawingCount;
     auto* drawings = new QTreeWidgetItem(m_ToolspaceProject, {"Drawings"});
-    drawings->setIcon(0, ToolspaceIcon("c3d_setfolder.png"));
+    toolspace::StyleItem(drawings, Glyph::Folder, RowKind::Root, dark, projectDrawingCount);
     drawings->setData(0, Qt::UserRole + 1, "drawingsFolder");
     for (int i = 1; i < static_cast<int>(m_State.drawingTabs.size()); ++i) {
       if (m_State.drawingTabs[static_cast<size_t>(i)].projectUid == 0) continue;  // project drawings only (REQ-142)
       auto* drawing = new QTreeWidgetItem(drawings, {QString::fromUtf8(m_State.drawingTabs[i].name.c_str())});
       drawing->setData(0, Qt::UserRole, i);
       drawing->setData(0, Qt::UserRole + 1, "projectDrawing");
-      drawing->setIcon(0, ToolspaceIcon("Active_File.png"));
+      toolspace::StyleItem(drawing, Glyph::Drawing, RowKind::Leaf, dark, -1,
+                           i == drawingIdx ? QStringLiteral("active") : QString(), TagTone::Accent);
     }
     drawings->setExpanded(true);
   });
 
-  RebuildToolspaceTree(m_Toolspace, [this, drawingOpen] {
-    if (!drawingOpen) { (new QTreeWidgetItem(m_Toolspace, {"No drawing is open"}))->setIcon(0, ToolspaceIcon("info.png")); return; }
+  RebuildToolspaceTree(m_Toolspace, [this, drawingOpen, dark] {
+    if (!drawingOpen) {
+      auto* empty = new QTreeWidgetItem(m_Toolspace, {"No drawing is open"});
+      toolspace::StyleItem(empty, Glyph::Info, RowKind::EmptyState, dark);
+      return;
+    }
     // REQ-142: Prospector is rooted at the active drawing's name; its collections sit under that root.
     auto* root = new QTreeWidgetItem(m_Toolspace, {QString::fromStdString(ToolspaceActiveDrawingName(m_State))});
-    root->setIcon(0, ToolspaceIcon("Active_File.png"));
+    toolspace::StyleItem(root, Glyph::Drawing, RowKind::Root, dark);
     root->setData(0, Qt::UserRole + 1, "drawingRoot");
     root->setExpanded(true);
-    auto* points = new QTreeWidgetItem(root, {"Survey points (" + QString::number(m_State.drawing.surveyPoints.size()) + ")"});
-    points->setIcon(0, ToolspaceIcon("Point.png"));
+    auto* points = new QTreeWidgetItem(root, {"Survey Points"});
+    toolspace::StyleItem(points, Glyph::SurveyPoints, RowKind::Category, dark,
+                         static_cast<int>(m_State.drawing.surveyPoints.size()));
     points->setData(0, Qt::UserRole + 1, "points");
     auto* pointGroups = new QTreeWidgetItem(root, {"Point Groups"});
-    pointGroups->setIcon(0, ToolspaceIcon("Group.png"));
+    toolspace::StyleItem(pointGroups, Glyph::PointGroups, RowKind::Category, dark,
+                         static_cast<int>(m_State.drawing.pointGroups.size()));
     pointGroups->setData(0, Qt::UserRole + 1, "pointGroupsFolder");
     for (const auto& group : m_State.drawing.pointGroups) {
       auto* entry = new QTreeWidgetItem(pointGroups, {QString::fromUtf8(group.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Group.png"));
+      toolspace::StyleItem(entry, Glyph::PointGroups, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "pointGroup");
     }
     auto* surfaces = new QTreeWidgetItem(root, {"Surfaces"});
-    surfaces->setIcon(0, ToolspaceIcon("c3d_surfaces.png"));
+    toolspace::StyleItem(surfaces, Glyph::Surface, RowKind::Category, dark,
+                         static_cast<int>(m_State.drawing.cadSurfaces.size()));
     surfaces->setData(0, Qt::UserRole + 1, "surfacesFolder");
     for (int i = 0; i < static_cast<int>(m_State.drawing.cadSurfaces.size()); ++i) {
       auto* surface = new QTreeWidgetItem(surfaces, {QString::fromUtf8(m_State.drawing.cadSurfaces[static_cast<size_t>(i)].name.c_str())});
-      surface->setIcon(0, ToolspaceIcon("c3d_surfaces.png"));
+      toolspace::StyleItem(surface, Glyph::Surface, RowKind::Category, dark);
       surface->setData(0, Qt::UserRole + 1, "surface");  // Qt::UserRole itself is the drawing-tab index
       surface->setData(0, Qt::UserRole + 2, i);
       // Civil 3D's surface branch: Masks, Watersheds and a Definition node listing what builds it.
       // These are informational nodes; their data lives in the surface's properties.
       const CadSurface& source = m_State.drawing.cadSurfaces[static_cast<size_t>(i)];
-      const auto folder = [&](QTreeWidgetItem* parent, const QString& label) {
+      const auto folder = [&](QTreeWidgetItem* parent, const QString& label, Glyph glyph,
+                              RowKind rk = RowKind::SubtleLeaf, int count = -1) {
         auto* node = new QTreeWidgetItem(parent, {label});
-        node->setIcon(0, ToolspaceIcon("c3d_surfaces.png"));
+        toolspace::StyleItem(node, glyph, rk, dark, count);
         node->setData(0, Qt::UserRole + 1, "surfaceDefinitionNode");
         node->setData(0, Qt::UserRole + 2, i);
         return node;
       };
-      folder(surface, "Masks");
-      folder(surface, "Watersheds");
-      auto* definition = folder(surface, "Definition");
-      folder(definition, "Boundaries");
-      folder(definition, "Breaklines");
-      folder(definition, "Contours");
-      folder(definition, "DEM Files");
-      folder(definition, "Drawing Objects");
-      folder(definition, "Edits");
-      folder(definition, "Point Files");
-      auto* definitionGroups = folder(definition, "Point Groups");
-      for (const std::string& groupName : source.sourcePointGroups) folder(definitionGroups, QString::fromUtf8(groupName.c_str()));
-      folder(definition, "Point Survey Queries");
-      folder(definition, "Figure Survey Queries");
+      folder(surface, "Masks", Glyph::Mask);
+      folder(surface, "Watersheds", Glyph::Watershed);
+      auto* definition = folder(surface, "Definition", Glyph::Folder, RowKind::Category);
+      folder(definition, "Boundaries", Glyph::Boundary);
+      folder(definition, "Breaklines", Glyph::Breakline);
+      folder(definition, "Contours", Glyph::Contour);
+      folder(definition, "DEM Files", Glyph::GridDem);
+      folder(definition, "Drawing Objects", Glyph::DrawingObjects);
+      folder(definition, "Edits", Glyph::EditTool);
+      folder(definition, "Point Files", Glyph::GenericFile);
+      const bool hasDefGroups = !source.sourcePointGroups.empty();
+      auto* definitionGroups = folder(definition, "Point Groups", Glyph::PointGroups,
+                                      hasDefGroups ? RowKind::Category : RowKind::SubtleLeaf,
+                                      hasDefGroups ? static_cast<int>(source.sourcePointGroups.size()) : -1);
+      for (const std::string& groupName : source.sourcePointGroups) {
+        folder(definitionGroups, QString::fromUtf8(groupName.c_str()), Glyph::PointGroups, RowKind::Leaf);
+      }
+      folder(definition, "Point Survey Queries", Glyph::QueryFilter);
+      folder(definition, "Figure Survey Queries", Glyph::QueryFilter);
     }
     auto* blocks = new QTreeWidgetItem(root, {"Blocks"});
-    blocks->setIcon(0, ToolspaceIcon("block.png"));
+    toolspace::StyleItem(blocks, Glyph::Blocks, RowKind::Category, dark,
+                         static_cast<int>(m_State.drawing.blockDefs.size()));
     blocks->setData(0, Qt::UserRole + 1, "blocksFolder");
     for (const auto& block : m_State.drawing.blockDefs) {
       auto* entry = new QTreeWidgetItem(blocks, {QString::fromUtf8(block.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Block_Base.png"));
+      toolspace::StyleItem(entry, Glyph::BlockItem, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "block");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(block.name.c_str()));
     }
     // Feature lines are named when they have a name, otherwise numbered (same rule as TOOLSPACE LIST).
+    const size_t featureLineCount = ToolspaceFeatureLineCount(m_State);
     auto* featureLines = new QTreeWidgetItem(root, {"Feature Lines"});
-    featureLines->setIcon(0, ToolspaceIcon("c3d_featureline.png"));
+    toolspace::StyleItem(featureLines, Glyph::FeatureLines, RowKind::Category, dark,
+                         static_cast<int>(featureLineCount));
     featureLines->setData(0, Qt::UserRole + 1, "featureLinesFolder");
-    for (size_t i = 0; i < ToolspaceFeatureLineCount(m_State); ++i) {
+    for (size_t i = 0; i < featureLineCount; ++i) {
       const QString name = i < m_State.drawing.featureLineInfo.size() && !m_State.drawing.featureLineInfo[i].name.empty()
           ? QString::fromStdString(m_State.drawing.featureLineInfo[i].name) : "Feature Line " + QString::number(i + 1);
       auto* entry = new QTreeWidgetItem(featureLines, {name});
-      entry->setIcon(0, ToolspaceIcon("c3d_featureline.png"));
+      toolspace::StyleItem(entry, Glyph::FeatureLines, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "featureLine");
       entry->setData(0, Qt::UserRole + 2, static_cast<int>(i));
     }
     // Alignments (REQ-480.4): listed only when the drawing has at least one.
     if (!m_State.drawing.alignments.empty()) {
       auto* alignments = new QTreeWidgetItem(root, {"Alignments"});
-      alignments->setIcon(0, ToolspaceIcon("c3d_featureline.png"));
+      toolspace::StyleItem(alignments, Glyph::Alignments, RowKind::Category, dark,
+                           static_cast<int>(m_State.drawing.alignments.size()));
       alignments->setData(0, Qt::UserRole + 1, "alignmentsFolder");
       for (size_t i = 0; i < m_State.drawing.alignments.size(); ++i) {
         auto* entry = new QTreeWidgetItem(alignments, {QString::fromStdString(m_State.drawing.alignments[i].name)});
-        entry->setIcon(0, ToolspaceIcon("c3d_featureline.png"));
+        toolspace::StyleItem(entry, Glyph::Alignments, RowKind::Leaf, dark);
         entry->setData(0, Qt::UserRole + 1, "alignment");
         entry->setData(0, Qt::UserRole + 2, static_cast<int>(i));
       }
@@ -2976,109 +1825,126 @@ void EditorWindow::RefreshToolspace() {
   });
 
   // Drawing-level style tables only (REQ-142). App-wide preferences stay in View → Settings.
-  RebuildToolspaceTree(m_ToolspaceSettings, [this, drawingOpen] {
-    if (!drawingOpen) { (new QTreeWidgetItem(m_ToolspaceSettings, {"No drawing is open"}))->setIcon(0, ToolspaceIcon("info.png")); return; }
+  RebuildToolspaceTree(m_ToolspaceSettings, [this, drawingOpen, dark] {
+    if (!drawingOpen) {
+      auto* empty = new QTreeWidgetItem(m_ToolspaceSettings, {"No drawing is open"});
+      toolspace::StyleItem(empty, Glyph::Info, RowKind::EmptyState, dark);
+      return;
+    }
     // Civil 3D's Settings tab: General / Point / Surface collections, each with its own folders.
-    const auto settingsFolder = [](QTreeWidgetItem* parent, const QString& label, const char* role = "settingsFolder") {
+    const auto settingsFolder = [dark](QTreeWidgetItem* parent, const QString& label,
+                                       const char* role = "settingsFolder",
+                                       Glyph glyph = Glyph::Folder, int count = -1,
+                                       RowKind rowKind = RowKind::Category) {
       auto* node = new QTreeWidgetItem(parent, {label});
-      node->setIcon(0, ToolspaceIcon("c3d_workfolder.png"));
+      toolspace::StyleItem(node, glyph, rowKind, dark, count);
       node->setData(0, Qt::UserRole + 1, role);
       return node;
     };
     auto* general = new QTreeWidgetItem(m_ToolspaceSettings, {"General"});
-    general->setIcon(0, ToolspaceIcon("settings.png"));
+    toolspace::StyleItem(general, Glyph::Settings, RowKind::Root, dark);
     general->setData(0, Qt::UserRole + 1, "generalFolder");
     auto* multipurpose = settingsFolder(general, "Multipurpose Styles");
-    settingsFolder(general, "Label Styles");
-    settingsFolder(general, "Commands");
-    auto* textStyles = new QTreeWidgetItem(multipurpose, {"Text Styles"});
-    textStyles->setIcon(0, ToolspaceIcon("Text_Style.png"));
-    textStyles->setData(0, Qt::UserRole + 1, "textStylesFolder");
+    settingsFolder(general, "Label Styles", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
+    settingsFolder(general, "Commands", "settingsFolder", Glyph::Commands, -1, RowKind::SubtleLeaf);
+    auto* textStyles = settingsFolder(multipurpose, "Text Styles", "textStylesFolder",
+                                      Glyph::TextStyle, static_cast<int>(m_State.drawing.textStyles.size()));
     for (const auto& textStyle : m_State.drawing.textStyles) {
       auto* entry = new QTreeWidgetItem(textStyles, {QString::fromUtf8(textStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("text.png"));
+      toolspace::StyleItem(entry, Glyph::TextStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "textStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(textStyle.name.c_str()));
     }
-    auto* layers = new QTreeWidgetItem(multipurpose, {"Layers"});
-    layers->setIcon(0, ToolspaceIcon("layers.png"));
-    layers->setData(0, Qt::UserRole + 1, "layersFolder");
+    auto* layers = settingsFolder(multipurpose, "Layers", "layersFolder",
+                                  Glyph::Layer, static_cast<int>(m_State.drawing.drawingLayerTable.size()));
     for (const auto& row : m_State.drawing.drawingLayerTable) {
       auto* entry = new QTreeWidgetItem(layers, {QString::fromUtf8(row.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Layer_Properties.png"));
+      toolspace::StyleItem(entry, Glyph::Layer, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "layer");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(row.name.c_str()));
     }
-    auto* dimensionStyles = new QTreeWidgetItem(multipurpose, {"Dimension Styles"});
-    dimensionStyles->setIcon(0, ToolspaceIcon("Dim_Style.png"));
-    dimensionStyles->setData(0, Qt::UserRole + 1, "dimensionFolder");
+    auto* dimensionStyles = settingsFolder(multipurpose, "Dimension Styles", "dimensionFolder",
+                                           Glyph::DimensionStyle, static_cast<int>(m_State.drawing.dimensionStyles.size()));
     for (const auto& dimensionStyle : m_State.drawing.dimensionStyles) {
-      QString label = QString::fromUtf8(dimensionStyle.name.c_str());
-      if (dimensionStyle.name == m_State.drawing.activeDimensionStyle.name)
-        label += QStringLiteral(" (current)");
-      auto* entry = new QTreeWidgetItem(dimensionStyles, {label});
-      entry->setIcon(0, ToolspaceIcon("dimstyle.png"));
+      const bool isCurrent = dimensionStyle.name == m_State.drawing.activeDimensionStyle.name;
+      auto* entry = new QTreeWidgetItem(dimensionStyles, {QString::fromUtf8(dimensionStyle.name.c_str())});
+      toolspace::StyleItem(entry, Glyph::DimensionStyle, RowKind::Leaf, dark, -1,
+                           isCurrent ? QStringLiteral("current") : QString(), TagTone::Accent);
       entry->setData(0, Qt::UserRole + 1, "dimensionStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(dimensionStyle.name.c_str()));
     }
-    auto* multileaderStyles = new QTreeWidgetItem(multipurpose, {"Multileader Styles"});
-    multileaderStyles->setIcon(0, ToolspaceIcon("Multileader.png"));
-    multileaderStyles->setData(0, Qt::UserRole + 1, "multileaderStylesFolder");
+    auto* multileaderStyles = settingsFolder(multipurpose, "Multileader Styles", "multileaderStylesFolder",
+                                             Glyph::MultileaderStyle, static_cast<int>(m_State.drawing.multileaderStyles.size()));
     for (const auto& mleaderStyle : m_State.drawing.multileaderStyles) {
-      QString label = QString::fromUtf8(mleaderStyle.name.c_str());
-      if (mleaderStyle.name == m_State.drawing.activeMultileaderStyle.name)
-        label += QStringLiteral(" (current)");
-      auto* entry = new QTreeWidgetItem(multileaderStyles, {label});
-      entry->setIcon(0, ToolspaceIcon("Multileader.png"));
+      const bool isCurrent = mleaderStyle.name == m_State.drawing.activeMultileaderStyle.name;
+      auto* entry = new QTreeWidgetItem(multileaderStyles, {QString::fromUtf8(mleaderStyle.name.c_str())});
+      toolspace::StyleItem(entry, Glyph::MultileaderStyle, RowKind::Leaf, dark, -1,
+                           isCurrent ? QStringLiteral("current") : QString(), TagTone::Accent);
       entry->setData(0, Qt::UserRole + 1, "multileaderStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(mleaderStyle.name.c_str()));
     }
     multipurpose->setExpanded(true);
     general->setExpanded(true);
     auto* point = new QTreeWidgetItem(m_ToolspaceSettings, {"Point"});
-    point->setIcon(0, ToolspaceIcon("Single_Point.png"));
+    toolspace::StyleItem(point, Glyph::SurveyPoints, RowKind::Root, dark);
     point->setData(0, Qt::UserRole + 1, "pointSettingsFolder");
-    settingsFolder(point, "User-Defined Property Classifications");
-    auto* pointStyleFolder = settingsFolder(point, "Point Styles");
+    settingsFolder(point, "User-Defined Property Classifications", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
+    auto* pointStyleFolder = settingsFolder(point, "Point Styles", "settingsFolder",
+                                            Glyph::PointStyle, static_cast<int>(m_State.drawing.surveyPointStyles.size()));
     for (const auto& pointStyle : m_State.drawing.surveyPointStyles) {
       auto* entry = new QTreeWidgetItem(pointStyleFolder, {QString::fromUtf8(pointStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Single_Point.png"));
+      toolspace::StyleItem(entry, Glyph::PointStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "pointStyle");
     }
-    auto* pointLabelFolder = settingsFolder(point, "Label Styles");
+    auto* pointLabelFolder = settingsFolder(point, "Label Styles", "pointLabelStylesFolder",
+                                            Glyph::TextStyle, static_cast<int>(m_State.drawing.surveyPointLabelStyles.size()));
     for (const auto& labelStyle : m_State.drawing.surveyPointLabelStyles) {
       auto* entry = new QTreeWidgetItem(pointLabelFolder, {QString::fromUtf8(labelStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("text.png"));
+      toolspace::StyleItem(entry, Glyph::TextStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "pointLabelStyle");
+      entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(labelStyle.name.c_str()));
     }
-    settingsFolder(point, "Point File Formats");
-    settingsFolder(point, "Description Key Sets");
-    settingsFolder(point, "External Data References");
-    auto* pointTableStyles = settingsFolder(point, "Table Styles", "tableStylesFolder");
+    settingsFolder(point, "Point File Formats", "settingsFolder", Glyph::GenericFile, -1, RowKind::SubtleLeaf);
+    settingsFolder(point, "Description Key Sets", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
+    settingsFolder(point, "External Data References", "settingsFolder", Glyph::LinkedFolder, -1, RowKind::SubtleLeaf);
+    int pointTableStyleCount = 0;
+    for (const auto& tableStyle : m_State.drawing.tableStyles)
+      if (tableStyle.point) ++pointTableStyleCount;
+    auto* pointTableStyles = settingsFolder(point, "Table Styles", "tableStylesFolder",
+                                            Glyph::TableStyle, pointTableStyleCount);
     for (const auto& tableStyle : m_State.drawing.tableStyles) {
       if (!tableStyle.point) continue;
       auto* entry = new QTreeWidgetItem(pointTableStyles, {QString::fromUtf8(tableStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Table.png"));
+      toolspace::StyleItem(entry, Glyph::TableStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "tableStyle");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(tableStyle.name.c_str()));
     }
-    settingsFolder(point, "Commands");
+    settingsFolder(point, "Commands", "settingsFolder", Glyph::Commands, -1, RowKind::SubtleLeaf);
     point->setExpanded(true);
     auto* surface = new QTreeWidgetItem(m_ToolspaceSettings, {"Surface"});
-    surface->setIcon(0, ToolspaceIcon("c3d_surfaces.png"));
+    toolspace::StyleItem(surface, Glyph::Surface, RowKind::Root, dark);
     surface->setData(0, Qt::UserRole + 1, "surfaceSettingsFolder");
-    auto* surfaceStyles = settingsFolder(surface, "Surface Styles", "stylesFolder");
+    auto* surfaceStyles = settingsFolder(surface, "Surface Styles", "stylesFolder",
+                                         Glyph::SurfaceStyle, static_cast<int>(m_State.drawing.surfaceStyles.size()));
     for (const auto& surfaceStyle : m_State.drawing.surfaceStyles) {
       auto* entry = new QTreeWidgetItem(surfaceStyles, {QString::fromUtf8(surfaceStyle.name.c_str())});
-      entry->setIcon(0, ToolspaceIcon("Tint.png"));
+      toolspace::StyleItem(entry, Glyph::SurfaceStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "style");
       entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(surfaceStyle.name.c_str()));
     }
-    settingsFolder(surface, "Label Styles");
-    settingsFolder(surface, "Table Styles");
-    settingsFolder(surface, "Commands");
+    settingsFolder(surface, "Label Styles", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
+    settingsFolder(surface, "Table Styles", "settingsFolder", Glyph::TableStyle, -1, RowKind::SubtleLeaf);
+    settingsFolder(surface, "Commands", "settingsFolder", Glyph::Commands, -1, RowKind::SubtleLeaf);
     surface->setExpanded(true);
   });
+
+  if (auto* filter = findChild<QLineEdit*>("toolspaceProjectFilter"); filter && !filter->text().isEmpty())
+    toolspace::ApplyTreeFilter(m_ToolspaceProject, filter->text());
+  if (auto* filter = findChild<QLineEdit*>("toolspaceProspectorFilter"); filter && !filter->text().isEmpty())
+    toolspace::ApplyTreeFilter(m_Toolspace, filter->text());
+  if (auto* filter = findChild<QLineEdit*>("toolspaceSettingsFilter"); filter && !filter->text().isEmpty())
+    toolspace::ApplyTreeFilter(m_ToolspaceSettings, filter->text());
+  toolspace::RefreshSelectionFooter(m_ToolspaceDock);
 }
 
 void EditorWindow::Refresh() {
@@ -3107,6 +1973,7 @@ void EditorWindow::Refresh() {
     annotationScale->setVisible(true);  // AutoCAD shows the annotation scale in model space and paper space
   }
   RefreshProjects();
+  SyncSurveyPointDisplay();
   SyncAlignmentLayout();  // REQ-486: the docked layout table follows undo, grips, commands and tab switches
   SyncAlignmentLayoutTools();  // REQ-485.1: the layout toolbar follows the alignment being laid out
   const QSignalBlocker tabBlock(m_Tabs);
@@ -3606,149 +2473,91 @@ void EditorWindow::RefreshRecentProjects() {
   }
 }
 
-// REQ-487: display the active layout's effective settings without entering the mutable setup manager.
-void EditorWindow::ShowActiveLayoutDetails() {
-  const int layoutIndex = m_State.activeSpaceIndex;
-  if (InFloatingModelSpace(m_State) || layoutIndex < 0 ||
-      static_cast<size_t>(layoutIndex) >= m_State.drawing.paperLayouts.size())
-    return;
-
-  const PaperLayout& layout = m_State.drawing.paperLayouts[static_cast<size_t>(layoutIndex)];
-  const PageSetup setup = PageSetupFromLayout(layout, layout.pageSetupName);
-  const QString paperName = setup.presetIdx >= 0 && setup.presetIdx < kPaperSizePresetCount
-      ? QString::fromUtf8(kPaperSizePresets[setup.presetIdx].name) : QStringLiteral("Custom");
-  const QString pageSetupName = setup.name.empty()
-      ? QStringLiteral("No named Page Setup (layout settings)") : QString::fromUtf8(setup.name.c_str());
-  const QString paperSize = QStringLiteral("%1 — %2 × %3 in")
-      .arg(paperName).arg(layout.sheetWidthIn(), 0, 'f', 2).arg(layout.sheetHeightIn(), 0, 'f', 2);
-  const QString plotArea = setup.plotArea == 0 ? QStringLiteral("Layout")
-      : QStringLiteral("Unknown (%1)").arg(setup.plotArea);
-  const QString plotScale = setup.fitToPaper ? QStringLiteral("Fit to paper")
-      : QStringLiteral("1 : %1").arg(setup.scaleModelPerPaperIn, 0, 'g', 6);
-  const QString placement = QStringLiteral("Center: %1; offsets: X %2 in, Y %3 in")
-      .arg(setup.centerPlot ? QStringLiteral("Yes") : QStringLiteral("No"))
-      .arg(setup.offsetXIn, 0, 'f', 3).arg(setup.offsetYIn, 0, 'f', 3);
-  const QString plotStyle = setup.plotStyleTablePath.empty()
-      ? QStringLiteral("No plot style table") : QString::fromUtf8(setup.plotStyleTablePath.c_str());
-
-  QDialog dialog(this);
-  dialog.setObjectName("activeLayoutDetailsDialog");
-  dialog.setWindowTitle("View Details — " + QString::fromUtf8(layout.name.c_str()));
-  auto* form = new QFormLayout(&dialog);
-  auto addValue = [&](const char* objectName, const QString& title, const QString& value) {
-    auto* label = new QLabel(value, &dialog);
-    label->setObjectName(QString::fromLatin1(objectName));
-    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    form->addRow(title, label);
-  };
-  addValue("layoutDetailsPageSetup", QStringLiteral("Page Setup"), pageSetupName);
-  addValue("layoutDetailsDevice", QStringLiteral("Output device"), QStringLiteral("GoSurvey PDF (vector)"));
-  addValue("layoutDetailsPaper", QStringLiteral("Paper size"), paperSize);
-  addValue("layoutDetailsOrientation", QStringLiteral("Orientation"),
-           setup.landscape ? QStringLiteral("Landscape") : QStringLiteral("Portrait"));
-  addValue("layoutDetailsPlotArea", QStringLiteral("Plot area"), plotArea);
-  addValue("layoutDetailsScale", QStringLiteral("Scale"), plotScale);
-  addValue("layoutDetailsPlacement", QStringLiteral("Placement"), placement);
-  addValue("layoutDetailsPlotStyle", QStringLiteral("Plot style table"), plotStyle);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-  form->addRow(buttons);
-  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::accept);
-  dialog.exec();
-}
-
-bool EditorWindow::CommitPdfCoordinate(const pdfview::CoordCandidate& c) {
-  if (!CreatePdfCoordinate(c)) return false;
-  FinishPdfCoordinates();
-  return true;
-}
-
-// Accept all: every candidate is created first and the view is framed and redrawn once at the end, so a long list
-// does not flash the drawing once per point. Stops at the first candidate that could not be created.
-std::size_t EditorWindow::CommitPdfCoordinates(const std::vector<pdfview::CoordCandidate>& candidates) {
-  std::size_t created = 0;
-  for (const auto& candidate : candidates) {
-    if (!CreatePdfCoordinate(candidate)) break;
-    ++created;
-  }
-  if (created) FinishPdfCoordinates();
-  return created;
-}
-
-void EditorWindow::FinishPdfCoordinates() {
-  StartZoomExtentsCommand(m_State, m_Log);
-  m_State.requestMainWindowFocus = true;
-  Refresh();
-  raise(); activateWindow();
-}
-
-bool EditorWindow::CreatePdfCoordinate(const pdfview::CoordCandidate& c) {
-  if (m_State.activeDrawingIdx <= 0 || m_State.activeDrawingIdx >= static_cast<int>(m_State.drawingTabs.size())) {
-    QMessageBox::information(this, "Extract Coordinates", "Open a drawing before accepting extracted coordinates.");
-    return false;
-  }
-  if (ActiveDrawingReadOnly()) {
-    QMessageBox::information(this, "Read-only drawing", "Extracted coordinates cannot change a read-only drawing.");
-    return false;
-  }
-  if (c.IsSurveyPoint()) {
-    int id = c.pointNumber.value_or(1);
-    if (!c.pointNumber.has_value()) while (std::any_of(m_State.drawing.surveyPoints.begin(), m_State.drawing.surveyPoints.end(),
-        [id](const SurveyPoint& p) { return p.id == id; })) ++id;
-    SurveyPoint point{};
-    point.id = id; point.easting = c.easting; point.northing = c.northing;
-    point.elevation = c.elevation.value_or(0.0); point.description = c.description; point.rawDescription = c.description;
-    if (std::any_of(m_State.drawing.surveyPoints.begin(), m_State.drawing.surveyPoints.end(), [id](const SurveyPoint& p) { return p.id == id; })) {
-      QMessageBox box(QMessageBox::Warning, "Point number already exists",
-                      QString("Point %1 already exists. Choose how to resolve the conflict.").arg(id), QMessageBox::NoButton, this);
-      auto* overwrite = box.addButton("Overwrite", QMessageBox::AcceptRole);
-      auto* offset = box.addButton("Offset", QMessageBox::ActionRole);
-      box.addButton(QMessageBox::Cancel);
-      box.exec();
-      if (box.clickedButton() != overwrite && box.clickedButton() != offset) return false;
-      int offsetBy = 0;
-      if (box.clickedButton() == offset) {
-        int maxId = 0; for (const auto& p : m_State.drawing.surveyPoints) maxId = std::max(maxId, p.id);
-        bool ok = false;
-        offsetBy = QInputDialog::getInt(this, "Offset point number", "ID offset", std::max(maxId, 1), 0, 1000000, 1, &ok);
-        if (!ok) return false;
-      }
-      PushUndoSnapshot(m_State, "Extract coordinates");
-      ResolveConflictingWorldSurveyPoints(m_State, {point}, box.clickedButton() == overwrite, offsetBy, &m_Log);
-    } else {
-      PushUndoSnapshot(m_State, "Extract coordinates");
-      point.easting -= m_State.drawing.worldDocumentOriginX; point.northing -= m_State.drawing.worldDocumentOriginY;
-      point.layer = CreatePointsLayer(m_State);
-      m_State.drawing.surveyPoints.push_back(point);
-      EnsureSurveyPointLabelMtext(m_State, m_State.drawing.surveyPoints.size() - 1, &m_Log);
-    }
-    m_Log.push_back("Extract Coordinates — survey point " + std::to_string(id) + " created.");
-  } else {
-    const float radius = SurveyPointCrossHalfWorldFromPaper(m_State.surveyPointCrossSpanPlottedInches,
-                                                              m_State.drawing.modelUnitsPerPlottedInch);
-    CommitCircleExternal(m_State, static_cast<float>(c.easting - m_State.drawing.worldDocumentOriginX),
-                         static_cast<float>(c.northing - m_State.drawing.worldDocumentOriginY),
-                         static_cast<float>(c.elevation.value_or(0.0)), radius, 0.f, 0.f, 1.f, m_Log);
-  }
-  return true;
-}
-void EditorWindow::ShowAdjustment() {
-  if (auto* existing = findChild<QMainWindow*>("adjustmentWindow")) { existing->show(); existing->raise(); return; }
-  auto* window = new AdjustmentWindow(m_State, m_Log, this);
-  window->drawingChanged = [this] { Refresh(); };
-  window->setObjectName("adjustmentWindow");
-  window->show();
-}
-
 bool EditorWindow::RunSmokeChecks(QString& error) {
   // The window opens on the Start tab alone, whose viewport is never shown, so its renderer cannot
   // start. Open the first drawing, and give the renderer the event loop it needs to initialize.
   if (m_State.drawingTabs.size() < 2) CreateDrawingFromTemplate();
   SwitchDrawing(1);
   if (m_State.activeDrawingIdx != 1) { error = "Smoke test could not open a drawing"; return false; }
+  auto* ribbon = findChild<QTabWidget*>("ribbon");
+  auto* featurePage = findChild<QWidget*>("ribbonPage_FeatureLineCtx");
+  if (!ribbon || !featurePage || ribbon->isTabVisible(ribbon->indexOf(featurePage))) {
+    error = "Feature Line ribbon must start hidden"; return false;
+  }
+  auto* initialRibbonPage = ribbon->currentWidget();
+  m_State.drawing.featureLineOffsets = {0, 3};
+  m_State.drawing.featureLineVerts = {0, 0, 0, 5, 0, 1, 10, 0, 2};
+  m_State.drawing.featureLineElevPt = {0, 1, 0};
+  m_State.drawing.featureLineClosed = {0};
+  m_State.drawing.featureLineAttrs.resize(1);
+  m_State.drawing.featureLineAttrs.front().id = AllocEntityId(m_State);
+  m_State.drawing.featureLineInfo.resize(1);
+  SelectedEntity feature{};
+  feature.type = SelectedEntity::Type::FeatureLine;
+  feature.index = 0;
+  m_State.selection.push_back(feature);
+  RefreshRibbon();
+  if (ribbon->currentWidget() != featurePage || !ribbon->isTabVisible(ribbon->indexOf(featurePage))) {
+    error = "Selecting a feature line did not activate its ribbon"; return false;
+  }
+  ShowFeatureLineElevations();
+  auto* elevations = findChild<QDialog*>("featureLineElevations");
+  auto* table = elevations ? elevations->findChild<QTableWidget*>("featureLineElevationsTable") : nullptr;
+  auto* remove = elevations ? elevations->findChild<QPushButton*>("featureLineElevDelete") : nullptr;
+  if (!table || !remove || table->rowCount() != 3) {
+    error = QString("Feature Line Elevations expected three rows, got %1").arg(table ? table->rowCount() : -1);
+    return false;
+  }
+  table->setCurrentCell(0, 1);
+  if (remove->isEnabled()) { error = "Feature Line Elevations allowed deleting a PI"; return false; }
+  if (!(table->item(0, 1)->flags() & Qt::ItemIsEditable) ||
+      (table->item(0, 0)->flags() & Qt::ItemIsEditable)) {
+    error = "Feature Line Elevations did not distinguish editable elevations and derived stations"; return false;
+  }
+  table->setCurrentCell(1, 1);
+  if (!remove->isEnabled() || table->item(1, 5)->text() != "Elevation point") {
+    error = "Selecting an elevation point did not enable Delete"; return false;
+  }
+  delete elevations;
+  m_State.selection.clear();
+  m_State.drawing.featureLineOffsets.clear();
+  m_State.drawing.featureLineVerts.clear();
+  m_State.drawing.featureLineElevPt.clear();
+  m_State.drawing.featureLineClosed.clear();
+  m_State.drawing.featureLineAttrs.clear();
+  m_State.drawing.featureLineInfo.clear();
+  RefreshRibbon();
+  if (ribbon->isTabVisible(ribbon->indexOf(featurePage)) || ribbon->currentWidget() != initialRibbonPage) {
+    error = "Clearing the feature line selection did not restore the ribbon"; return false;
+  }
   QElapsedTimer renderWait; renderWait.start();
   while (!m_Viewport->IsRendererReady() && renderWait.elapsed() < 5000)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
   if (!m_Viewport->IsRendererReady()) { error = "OpenGL renderer failed to initialize"; return false; }
+  const QPoint cursor(m_Viewport->width() / 2, m_Viewport->height() / 2);
+  SurveyPoint hoverPoint;
+  hoverPoint.id = 741;
+  hoverPoint.easting = m_State.viewportPanX;
+  hoverPoint.northing = m_State.viewportPanY;
+  hoverPoint.rawDescription = "Rollover check";
+  m_State.drawing.surveyPoints.push_back(hoverPoint);
+  const QPoint globalCursor = m_Viewport->mapToGlobal(cursor);
+  QEnterEvent enter(cursor, cursor, globalCursor);
+  QCoreApplication::sendEvent(m_Viewport, &enter);
+  QMouseEvent move(QEvent::MouseMove, cursor, cursor, globalCursor, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(m_Viewport, &move);
+  QEventLoop hoverWait;
+  QTimer::singleShot(650, &hoverWait, &QEventLoop::quit);
+  hoverWait.exec();
+  const auto* hoverCard = m_Viewport->findChild<QLabel*>("viewportObjectHoverCard");
+  const bool hoverVisible = hoverCard && hoverCard->isVisible() && hoverCard->text().contains("Survey point 741");
+  QEvent leave(QEvent::Leave);
+  QCoreApplication::sendEvent(m_Viewport, &leave);
+  m_State.drawing.surveyPoints.pop_back();
+  if (!hoverVisible || hoverCard->isVisible()) {
+    error = "Survey point rollover did not appear after dwelling and clear on leave";
+    return false;
+  }
   Submit("TS SETTINGS");
   auto* toolspaceTabs = findChild<QTabWidget*>("toolspaceTabs");
   if (!toolspaceTabs || m_ToolspaceDock->isHidden() || toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Settings") {
@@ -3764,6 +2573,31 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   Submit("TOOLSPACE");
   if (toolspaceTabs->tabText(toolspaceTabs->currentIndex()) != "Prospector") {
     error = "TOOLSPACE did not select Prospector by default"; return false;
+  }
+  if (!m_Toolspace->isHeaderHidden() || !m_ToolspaceProject->isHeaderHidden() || !m_ToolspaceSettings->isHeaderHidden()) {
+    error = "Toolspace trees should hide their redundant single-column header"; return false;
+  }
+  if (auto* filter = findChild<QLineEdit*>("toolspaceProspectorFilter")) {
+    filter->setText("Surfaces");
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    auto* rootItem = m_Toolspace->topLevelItem(0);
+    bool surfacesVisible = false;
+    bool blocksHidden = false;
+    if (rootItem) {
+      for (int i = 0; i < rootItem->childCount(); ++i) {
+        auto* child = rootItem->child(i);
+        if (child->text(0) == "Surfaces") surfacesVisible = !child->isHidden();
+        if (child->text(0) == "Blocks") blocksHidden = child->isHidden();
+      }
+    }
+    filter->clear();
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    if (!surfacesVisible || !blocksHidden) {
+      error = "Toolspace Prospector filter did not keep matching branch and hide non-matching branch";
+      return false;
+    }
+  } else {
+    error = "Toolspace Prospector filter input is missing"; return false;
   }
   const bool perfHudWasVisible = m_State.perfHudVisible;
   Submit("PERFHUD");
@@ -4017,6 +2851,7 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (const QString shot = qEnvironmentVariable("GOSURVEY_CAPTURE_MTEXT_PNG"); !shot.isEmpty())
     grab().save(shot);
   CloseInPlaceTextEditor(false);
+  if (!VerifySurveyPointDisplayUndoSync(error)) return false;
   Refresh();
   return true;
 }

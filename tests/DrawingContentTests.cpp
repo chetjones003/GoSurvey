@@ -966,3 +966,117 @@ TEST_CASE("A drawing's linetype definitions survive the document payload (issue 
   REQUIRE(back.size() == 1);
   CHECK(back[0] == def);
 }
+
+TEST_CASE("Legacy display settings follow their drawing without changing preferences", "[issue1556][drawing-content]") {
+  AppCommandState st;
+  st.documents.resize(3);
+  st.activeDrawingIdx = 1;
+  std::vector<std::string> log;
+
+  st.drawing.display.surveyLabelTemplates.numberOnly = "first tab";
+  st.drawing.display.viewportVisualStyle = VisualStyle::Hidden;
+  st.drawing.display.viewportSolidIsolines = 7;
+  st.viewportCrosshair3d = true;
+  st.viewportCrosshairR = 0.25f;
+  st.viewportBgR = 0.5f;
+  st.viewportMtextMinPx = 9.f;
+  st.viewportDimArrowScale = 2.f;
+  st.objectSnapEndpoint = false;
+  st.objectSnapAperturePx = 24.f;
+  SaveDocumentToSnapshot(st, 1);
+  const auto first = nlohmann::json::parse(SerializeGoSurveyJson(st))["settings"];
+  CHECK(first.size() == 11);
+
+  auto legacy = nlohmann::json::parse(SerializeGoSurveyJson(st));
+  auto& settings = legacy["settings"];
+  settings["surveyLabelTemplates"]["numberOnly"] = "second tab";
+  settings["surveyPointLabelPlottedHeightInches"] = 0.25f;
+  settings["viewportVisualStyle"] = static_cast<int>(VisualStyle::Shaded);
+  settings["viewportSolidIsolines"] = kSolidMaxIsolines + 1;
+  settings["viewportCrosshair3d"] = false;
+  settings["viewportCrosshairR"] = 1.f;
+  settings["viewportBgR"] = 0.f;
+  settings["viewportMtextMinPx"] = 16.f;
+  settings["viewportDimArrowScale"] = 1.f;
+  settings["objectSnapEndpoint"] = true;
+  settings["objectSnapAperturePx"] = 8.f;
+
+  RestoreDocumentFromSnapshot(st, 2);
+  st.activeDrawingIdx = 2;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(st, legacy.dump(), log));
+  CHECK(st.viewportCrosshair3d);
+  CHECK(st.viewportCrosshairR == 0.25f);
+  CHECK(st.viewportBgR == 0.5f);
+  CHECK(st.viewportMtextMinPx == 9.f);
+  CHECK(st.viewportDimArrowScale == 2.f);
+  CHECK_FALSE(st.objectSnapEndpoint);
+  CHECK(st.objectSnapAperturePx == 24.f);
+
+  CHECK(st.drawing.display.surveyLabelTemplates.numberOnly == "second tab");
+  CHECK(st.drawing.display.surveyPointLabelPlottedHeightInches == 0.25f);
+  CHECK(st.drawing.display.viewportVisualStyle == VisualStyle::Shaded);
+  CHECK(st.drawing.display.viewportSolidIsolines == kSolidMaxIsolines);
+  const auto second = nlohmann::json::parse(SerializeGoSurveyJson(st))["settings"];
+  CHECK(second.size() == first.size());
+  CHECK_FALSE(second.contains("viewportCrosshair3d"));
+  CHECK_FALSE(second.contains("objectSnapAperturePx"));
+  SaveDocumentToSnapshot(st, 2);
+
+  RestoreDocumentFromSnapshot(st, 1);
+  st.activeDrawingIdx = 1;
+  CHECK(nlohmann::json::parse(SerializeGoSurveyJson(st))["settings"] == first);
+  RestoreDocumentFromSnapshot(st, 2);
+  st.activeDrawingIdx = 2;
+  CHECK(nlohmann::json::parse(SerializeGoSurveyJson(st))["settings"] == second);
+
+  legacy.erase("settings");
+  REQUIRE(LoadGoSurveyFromJsonUtf8(st, legacy.dump(), log));
+  const DrawingDisplaySettings defaults;
+  CHECK(st.drawing.display.surveyLabelTemplates.numberOnly == defaults.surveyLabelTemplates.numberOnly);
+  CHECK(st.drawing.display.viewportVisualStyle == defaults.viewportVisualStyle);
+  CHECK(st.drawing.display.viewportSolidIsolines == defaults.viewportSolidIsolines);
+  CHECK(st.viewportCrosshair3d);
+
+  // Boundary/corrupt display values in a hand-edited payload fall back safely.
+  legacy["settings"] = {
+      {"surveyPointCrossSpanPlottedInches", 0.0},
+      {"surveyPointLabelPlottedHeightInches", -0.5},
+      {"surveyLabelOffsetEastPlottedIn", 1e40},
+      {"surveyLabelLeaderArrowPx", -2.0},
+      {"viewportVisualStyle", 3000000000LL},
+      {"viewportSolidIsolines", 3000000000LL},
+  };
+  REQUIRE(LoadGoSurveyFromJsonUtf8(st, legacy.dump(), log));
+  CHECK(st.drawing.display.surveyPointCrossSpanPlottedInches == defaults.surveyPointCrossSpanPlottedInches);
+  CHECK(st.drawing.display.surveyPointLabelPlottedHeightInches == defaults.surveyPointLabelPlottedHeightInches);
+  CHECK(st.drawing.display.surveyLabelOffsetEastPlottedIn == defaults.surveyLabelOffsetEastPlottedIn);
+  CHECK(st.drawing.display.surveyLabelLeaderArrowPx == defaults.surveyLabelLeaderArrowPx);
+  CHECK(st.drawing.display.viewportVisualStyle == VisualStyle::Wireframe2D);
+  CHECK(st.drawing.display.viewportSolidIsolines == kSolidMaxIsolines);
+
+  legacy["settings"]["viewportSolidIsolines"] = -5;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(st, legacy.dump(), log));
+  CHECK(st.drawing.display.viewportSolidIsolines == 0);
+}
+
+TEST_CASE("VISUALSTYLE and ISOLINES undo per drawing", "[issue1556][drawing-content]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  const VisualStyle initialStyle = st.drawing.display.viewportVisualStyle;
+  const int initialIsolines = st.drawing.display.viewportSolidIsolines;
+
+  char vsCmd[] = "VISUALSTYLE SHADED";
+  ProcessCommandLineSubmit(vsCmd, static_cast<int>(sizeof(vsCmd)), st, log);
+  REQUIRE(st.drawing.display.viewportVisualStyle == VisualStyle::Shaded);
+
+  char isoCmd[] = "ISOLINES 12";
+  ProcessCommandLineSubmit(isoCmd, static_cast<int>(sizeof(isoCmd)), st, log);
+  REQUIRE(st.drawing.display.viewportSolidIsolines == 12);
+
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.display.viewportSolidIsolines == initialIsolines);
+  CHECK(st.drawing.display.viewportVisualStyle == VisualStyle::Shaded);
+
+  REQUIRE(DoUndo(st, log));
+  CHECK(st.drawing.display.viewportVisualStyle == initialStyle);
+}

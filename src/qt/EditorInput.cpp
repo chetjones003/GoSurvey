@@ -554,10 +554,6 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
 
 void EditorWindow::ShowSnapOverride(const QPoint& position) {
   QMenu menu(this); menu.setObjectName("snapOverrideMenu");
-  if (palette().color(QPalette::Window).lightness() < 128)
-    menu.setStyleSheet(QtApplyAccent("QMenu { background:#252b2f; color:#edf1f3; border:1px solid #454e53; padding:2px; }"
-        "QMenu::item { padding:3px 20px; background:transparent; } QMenu::item:selected { background:@tint@; color:#ffffff; }"
-        "QMenu::separator { height:1px; background:#454e53; margin:4px 8px; }", true));
   menu.addSection("Snap once — next pick");
   const std::pair<const char*, CadSnap::Kind> kinds[] = {
       {"Endpoint", CadSnap::Kind::Endpoint}, {"Midpoint", CadSnap::Kind::Midpoint},
@@ -581,20 +577,18 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
 }
 
 void EditorWindow::ShowPolarSettings() {
+  const bool dark = palette().color(QPalette::Window).lightness() < 128;
   QDialog dialog(this); dialog.setObjectName("polarSettingsDialog"); dialog.setWindowTitle("Polar tracking angles");
-  if (palette().color(QPalette::Window).lightness() < 128)
-    dialog.setStyleSheet(QtApplyAccent("QDialog#polarSettingsDialog { background:#22272b; color:#edf1f3; }"
-        "QLabel { color:#dce2e5; background:transparent; }"
-        "QComboBox, QLineEdit { background:#171b1e; color:#edf1f3; border:1px solid #424b51; border-radius:5px; "
-        "padding:3px 8px; selection-background-color:@fill@; }"
-        "QComboBox:focus, QLineEdit:focus { border-color:@strong@; }"
-        "QPushButton { background:#2a3035; color:#eaf0f2; border:1px solid #41494e; border-radius:5px; padding:3px 10px; }"
-        "QPushButton:hover { background:#343c41; border-color:@edge@; }"
-        "QPushButton:pressed { background:@tint@; border-color:@strong@; }", true));
+  dialog.setMinimumWidth(360);
   auto* layout = new QVBoxLayout(&dialog);
+  layout->setContentsMargins(14, 12, 14, 12);
+  layout->setSpacing(10);
   auto* summary = new QLabel("Angles follow the active UCS.\nThe pipe compass uses these same presets.", &dialog);
   summary->setObjectName("polarSettingsSummary"); layout->addWidget(summary);
-  auto* form = new QFormLayout; layout->addLayout(form);
+  auto* form = new QFormLayout;
+  form->setHorizontalSpacing(10);
+  form->setVerticalSpacing(8);
+  layout->addLayout(form);
   auto* increment = new QComboBox(&dialog); increment->setObjectName("polarIncrement");
   for (double value : {90., 45., 30., 22.5, 18., 15., 10., 5.}) increment->addItem(QString::number(value), value);
   int index = increment->findData(m_State.polarIncrementDeg);
@@ -604,7 +598,7 @@ void EditorWindow::ShowPolarSettings() {
   QStringList angles; for (double value : m_State.polarExtraAnglesDeg) angles << QString::number(value, 'g', 17);
   extras->setText(angles.join(", ")); extras->setPlaceholderText("e.g. 12.5, 67.5"); form->addRow("Additional angles", extras);
   auto* error = new QLabel(&dialog); error->setObjectName("polarSettingsError"); error->setWordWrap(true);
-  error->setStyleSheet("color:#e67e70"); layout->addWidget(error);
+  error->setStyleSheet(dark ? "color:#ff8f8f;" : "color:#b33128;"); layout->addWidget(error);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog); layout->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {

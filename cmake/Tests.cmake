@@ -80,7 +80,7 @@ gosurvey_test(GoSurveyTerrainTests Terrain
     tests/Terrain/SurfaceProfileTests.cpp tests/Terrain/SurfaceStyleTests.cpp
     tests/Terrain/SurfaceRebuildLifetimeTests.cpp tests/Terrain/FeatureLineStationsTests.cpp)
 
-gosurvey_test(GoSurveyPdfTests Pdf PDFIUM LIBS GoSurvey::Pdf INCLUDES src SOURCES
+gosurvey_test(GoSurveyPdfTests Pdf PDFIUM LIBS GoSurvey::Pdf GoSurvey::CoreShxFont INCLUDES src SOURCES
   tests/Pdf/PdfViewerTests.cpp tests/Pdf/PdfSplitTests.cpp tests/Pdf/PdfAnnotateTests.cpp
   tests/Pdf/PdfLeaderTests.cpp tests/Pdf/PdfMeasureTests.cpp tests/Pdf/PdfDimensionTests.cpp
   tests/Pdf/PdfSnapTests.cpp tests/Pdf/PdfScaleCheckTests.cpp tests/Pdf/PdfDimAuditTests.cpp
@@ -129,8 +129,10 @@ add_executable(GoSurveyTests
   tests/IO/CadPointCloudLazTests.cpp
   tests/IO/CadPointCloudPtsTests.cpp
   tests/IO/CadPointCloudPtxTests.cpp
+  tests/IO/CivilSurveyPointTests.cpp
   tests/IO/DwgProbeTests.cpp
   tests/IO/DxfEntityEmitTests.cpp
+  tests/IO/FileLockSaveTests.cpp
   tests/IO/GeoDataReadTests.cpp
   tests/IO/GltfImportTests.cpp
   tests/IO/GsAnnotationJsonTests.cpp
@@ -141,6 +143,12 @@ add_executable(GoSurveyTests
   tests/IO/LandXmlExportTests.cpp
   tests/IO/LandXmlImportTests.cpp
   tests/IO/LibreDwgCadTests.cpp
+  tests/IO/LibreDwgCadBlockAndSolidTests.cpp
+  tests/IO/LibreDwgCadCivilImportTests.cpp
+  tests/IO/LibreDwgCadEntityTests.cpp
+  tests/IO/LibreDwgCadEntityPlaneTests.cpp
+  tests/IO/LibreDwgCadLayoutAndStyleTests.cpp
+  tests/IO/LibreDwgCadPaperEntityTests.cpp
   tests/IO/LibreDwgTests.cpp
   tests/IO/PlotFontTests.cpp
   tests/IO/PlotSheetPdfTests.cpp
@@ -153,6 +161,8 @@ add_executable(GoSurveyTests
   tests/IO/SurveyCsvValidateTests.cpp
   tests/AlignmentDwgTests.cpp
   tests/CadBlockImportTests.cpp
+  tests/CadPipeCatalogTests.cpp
+  tests/CadLibraryExportTests.cpp
   tests/MeshPayloadRoundTripTests.cpp
   # Projects and the shared point database
   tests/ProjectTests.cpp
@@ -164,12 +174,20 @@ add_executable(GoSurveyTests
   tests/Survey/ProjectPointRulesTests.cpp
   # Survey maths and coordinates
   tests/Survey/TraverseTests.cpp
+  tests/Survey/TraverseRw5ImportTests.cpp
   tests/Survey/CoordinateSystemsTests.cpp
   tests/Survey/AlignmentSpecTests.cpp
   tests/Survey/AlignmentProfileTests.cpp
   tests/TransformationTests.cpp
   # Geometry and the document model
   tests/BrepTests.cpp
+  tests/BrepSweepTests.cpp
+  tests/BrepSliceTests.cpp
+  tests/BrepBooleanTests.cpp
+  tests/BrepPipeBooleanTests.cpp
+  tests/BrepPolysolidTests.cpp
+  tests/BrepMassTests.cpp
+  tests/BrepTessellationTests.cpp
   tests/SplineTests.cpp
   tests/HatchGeomTests.cpp
   tests/ZStoreTests.cpp

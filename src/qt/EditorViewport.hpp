@@ -18,6 +18,7 @@ void EnsureQtHatchPatternLibrary(AppCommandState& state);
 #include "CadSnap.hpp"
 #include "ViewCube.hpp"
 #include "EditorPipePalette.hpp"
+#include "QtAnnotations.hpp"
 
 class ViewportRenderer;
 class QPainter;
@@ -103,6 +104,7 @@ private:
   AppCommandState& m_State;
   std::vector<std::string>& m_Log;
   std::unique_ptr<ViewportRenderer> m_Renderer;
+  SurveyLabelTextCache m_SurveyLabelText;
   std::unique_ptr<QOpenGLBuffer> m_ClipMaskBuffer;
   std::unique_ptr<QOpenGLShaderProgram> m_ClipMaskProgram;
   std::unique_ptr<QOpenGLTextureBlitter> m_TextureBlitter;
@@ -122,6 +124,10 @@ private:
   QTimer m_MapTimer;
   QTimer m_ViewAnimTimer;
   QTimer m_GripMenuTimer;
+  QTimer m_ObjectHoverTimer;
+  QLabel* m_ObjectHoverCard = nullptr;
+  void ClearObjectHoverCard();
+  void ShowObjectHoverCard();
   SelectedEntity::Type m_GripMenuType = SelectedEntity::Type::LineSeg;
   ray3d::Vec3 m_GripMenuPoint{};
   QElapsedTimer m_ViewAnimClock;

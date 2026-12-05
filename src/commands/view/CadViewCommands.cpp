@@ -288,19 +288,14 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   // holding only feature lines lands here, so missing it would mean ZOOM EXTENTS reporting
   // "nothing to frame" on a drawing that plainly has content.
   {
-    const auto& FV = st.drawing.featureLineVerts;
+    std::vector<ray3d::Vec3> path;
     const auto& FO = st.drawing.featureLineOffsets;
     for (size_t fi = 0; fi + 1 < FO.size(); ++fi) {
       if (EntityHiddenInViewport(vpFilter, st.drawing.featureLineAttrs, fi))
         continue;
-      const int v0 = FO[fi];
-      const int v1 = FO[fi + 1];
-      for (int vi = v0; vi < v1; ++vi) {
-        if ((static_cast<size_t>(vi)* 3 + 1) >= FV.size())
-          break;
-        consider(static_cast<double>(FV[(static_cast<size_t>(vi)* 3 + 0)]),
-                 static_cast<double>(FV[(static_cast<size_t>(vi)* 3 + 1)]));
-      }
+      SampleFeatureLinePath(st.drawing, fi, path);
+      for (const auto& point : path)
+        consider(point.x, point.y);
     }
   }
 
@@ -417,6 +412,9 @@ GoSurvey::Document::EntityBoundsContext CadEntityBoundsContext(const AppCommandS
   GoSurvey::Document::EntityBoundsContext ctx;
   ctx.modelUnitsPerPlottedInch = st.drawing.modelUnitsPerPlottedInch;
   ctx.positionMarkerRadius = PositionMarkerRadiusWorld(st);
+  if (st.activeSpaceIndex == kModelSpaceIndex)
+    ctx.annotationFactor = AnnotativeDisplayScaleFactor(nullptr, ctx.modelUnitsPerPlottedInch,
+        &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
   return ctx;
 }
 
@@ -519,24 +517,17 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
   // Feature lines (REQ-087) — same CSR walk. Without this, ZOOM EXTENTS frames a drawing as though
   // its feature lines were not there, which is the quiet kind of miss ADR-035 (g) warns about.
   const auto& FO = st.drawing.featureLineOffsets;
-  const auto& FV = st.drawing.featureLineVerts;
+  std::vector<ray3d::Vec3> featurePath;
   if (FO.size() >= 2) {
     for (size_t fi = 0; fi + 1 < FO.size(); ++fi) {
       if (EntityHiddenInViewport(vpFilter, st.drawing.featureLineAttrs, fi))
         continue;
-      const int v0 = FO[fi];
-      const int v1 = FO[fi + 1];
-      if (v1 <= v0)
-        continue;
+      SampleFeatureLinePath(st.drawing, fi, featurePath);
       EntityBox b{};
       bool any = false;
-      for (int vi = v0; vi < v1; ++vi) {
-        if ((static_cast<size_t>(vi)* 3 + 1) >= FV.size())
-          break;
-        const double vx = static_cast<double>(FV[(static_cast<size_t>(vi)* 3 + 0)]);
-        const double vy = static_cast<double>(FV[(static_cast<size_t>(vi)* 3 + 1)]);
-        if ((static_cast<size_t>(vi)* 3 + 2) < FV.size())
-          EntityBoxGrowZ(b, static_cast<double>(FV[(static_cast<size_t>(vi)* 3 + 2)]), !any);
+      for (const auto& point : featurePath) {
+        const double vx = point.x, vy = point.y;
+        EntityBoxGrowZ(b, point.z, !any);
         if (!any) {
           b.mnX = b.mxX = vx;
           b.mnY = b.mxY = vy;
@@ -750,7 +741,7 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
 
 /// reject (REQ-201). Accepts the AutoCAD-ish spellings a user is likely to try.
 bool ApplyVisualStyleValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log) {
-  VisualStyle s = st.viewportVisualStyle;
+  VisualStyle s = st.drawing.display.viewportVisualStyle;
   if (!VisualStyleFromName(StringUtil::trimCopy(raw), &s)) {
     log.push_back("VISUALSTYLE — enter 2D, HIDDEN or SHADED.");
     return false;
@@ -784,7 +775,11 @@ bool ApplyVisualStyleValue(AppCommandState& st, const std::string& raw, std::vec
                   VisualStyleName(s) + ".");
     return true;
   }
-  st.viewportVisualStyle = s;
+  if (st.drawing.display.viewportVisualStyle != s) {
+    PushUndoSnapshot(st, "Visual style");
+    st.drawing.display.viewportVisualStyle = s;
+    BumpCadGpuCache(st);
+  }
   log.push_back(std::string("Visual style = ") + VisualStyleName(s) + ".");
   return true;
 }

@@ -165,31 +165,12 @@ manual backfill by SHA retries it. Commits before
 `docs/architecture/system-map.json` existed are skipped. Fixture coverage is in
 `python3 -m unittest tools.test_architecture_snapshot`.
 
-The `architecture-health-comment` workflow (`.github/workflows/architecture-health-comment.yml`) runs
-for pull requests targeting `master` or `beta`. It measures the PR head with the same snapshot builder,
-compares it with the snapshot at the PR head's merge base with `beta`, and updates one marked bot
-comment with the three metrics above and trends from the latest 20 beta snapshots. It inspects PR
-source files as data, uses the workflow and scanner code from the PR base, and does not build the app.
-If the merge-base snapshot is unavailable, the comment explains that baseline comparisons cannot be
-shown and still reports the PR metrics and available beta trend.
-
-The separate `architecture-build-times` workflow (`.github/workflows/architecture-build-times.yml`)
-measures clean Release and domain-header rebuild times on the Windows self-hosted runner for beta
-pushes. It writes an immutable `build-times/<commit>.json` companion on the `metrics` branch. The PR
-comment plots available beta samples as trend lines only; PR builds are never timed or compared.
-Because measurement runs in its own non-required workflow, an unavailable runner does not block beta
-validation or snapshot publication.
-
 ## File-size gate
 
 The `PR gate / file size` job in `.github/workflows/pr-checks.yml` runs
-`.github/scripts/check_file_size.py` on every PR, including docs-only ones. Tracked C/C++ sources (excluding `third_party/`) over 3,000 lines fail unless
-they are grandfathered in `.github/file-size-baseline.json`. A grandfathered file may not grow, and
-it must lower its entry when it shrinks or remove the entry once it is at or under 3,000 lines. The
-PR's baseline is checked against the base branch's baseline, so a PR cannot add or raise entries.
-A history-preserving rename may transfer the existing cap to the new path only when Git proves the rename and the cap is unchanged. The move-only proof checks that this metadata change exactly follows its proven renames; it rejects changed caps, additional exceptions, dropped entries and destination collisions. To regenerate the
-baseline from a checkout of `beta`, run
-`python .github/scripts/check_file_size.py --write-baseline .github/file-size-baseline.json`.
+`.github/scripts/check_file_size.py` on every PR, including docs-only ones. Any tracked C/C++ source
+file outside `third_party/` over 3,000 lines fails (ADR-0005, issue #1580). No GoSurvey file is
+grandfathered.
 Fixture coverage is in `python -m unittest discover -s .github/scripts -p "test_*.py"`.
 
 Math carve-out (issue #1240) is staged in two PRs. This first PR adds the `GoSurvey::Math` header-only INTERFACE library, linked into `gosurvey_domain` and the `GoSurvey::Engine` umbrella, with its public include root at `src/math/include/`. Its tests move to `tests/Math/` and build as `GoSurveyMathTests` with the `Math` CTest label. The headers stay in `src/util/` until the second PR, a move-only change: `ray3d.hpp` and `ucs.hpp` move into `src/math/include/GoSurvey/Math/` and consumers include them as `<GoSurvey/Math/...>`. That PR removes the 18 private-header baseline entries, which is the only baseline change a move-only PR may make.

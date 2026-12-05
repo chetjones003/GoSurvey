@@ -89,3 +89,15 @@ geometry caches and in-flight surface work are cleared at the application bounda
 preserve the established OPEN/import behavior;
 `DrawingContent::clearCadGeometry` owns the content portion so it cannot drift from the value that
 undo and tabs copy.
+
+## Drawing display settings (issue #1556)
+
+The payload's existing `settings` object carries survey point cross span, ID visibility and
+label height, survey label offsets, legacy box dimensions, leader arrow size and label templates,
+model viewport visual style, and solid isoline count. These values are drawing content and
+follow tabs, templates, undo snapshots and autosaves. Missing values in an older payload use
+drawing defaults. Explicit user defaults seed blank drawings.
+
+Crosshair color, dimensions and 3D mode, background color, text and MTEXT pixel limits, dimension
+line widths, arrow scale and text pixel limits, and all object-snap modes, aperture and glyph
+size are local user preferences. The payload reader ignores their legacy keys.

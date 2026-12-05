@@ -16,3 +16,7 @@ void InstallWindowScreenFit();
 /// For a page of fields that scrolls, marked with the property "wheelNeedsFocus": the wheel passes over a field on to
 /// the page unless the user has chosen that field, so scrolling never changes a value. Installs once per application.
 void InstallWheelNeedsFocus();
+
+/// Polishes menus and QComboBox dropdown popups across the application with clean translucent rounded corners,
+/// per-pixel scrolling, and QStyledItemDelegate item rendering so QSS hover/selection pills apply everywhere.
+void InstallPopupPolish();

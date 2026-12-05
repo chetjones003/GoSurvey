@@ -1,9 +1,26 @@
 #include "CadCommandsInternal.hpp"
 #include "engine/StepEngine.hpp"
+#include <GoSurvey/Geometry/geom2d.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+
+void SampleFeatureLinePath(const DrawingContent& drawing, size_t lineIndex,
+                           std::vector<ray3d::Vec3>& path) {
+  path.clear();
+  if (lineIndex + 1 >= drawing.featureLineOffsets.size()) return;
+  const int first = drawing.featureLineOffsets[lineIndex];
+  const int end = drawing.featureLineOffsets[lineIndex + 1];
+  if (first < 0 || end - first < 2 || static_cast<size_t>(end) > drawing.featureLineVerts.size() / 3)
+    return;
+  const bool closed = lineIndex < drawing.featureLineClosed.size() && drawing.featureLineClosed[lineIndex];
+  const auto* bulges = lineIndex < drawing.featureLineInfo.size()
+      ? &drawing.featureLineInfo[lineIndex].segmentBulges : nullptr;
+  SamplePlanBulgeChain(drawing.featureLineVerts.data() + static_cast<size_t>(first) * 3,
+                       static_cast<size_t>(end - first), closed, bulges, path);
+}
 
 void StartFeatureLineCommand(AppCommandState& st, const std::string& name, std::vector<std::string>& log) {
   ClearPendingViewportZoom(st);
@@ -158,7 +175,11 @@ bool BuildFeatureLineElevTable(const AppCommandState& st, int fi, std::vector<Fe
   const auto pz = [&](int i) { return st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ i) * 3 + 2]; };
   // PLAN length, not slope length — REQ-088 says stations and lengths agree with the feature line's
   // plan geometry, and grade is rise over the horizontal run (as SURFELEV computes it).
-  const auto planLen = [&](int a, int b) { return std::hypot(px(b) - px(a), py(b) - py(a)); };
+  const auto planLen = [&](int a, int b) {
+    const double bulge = static_cast<size_t>(fi) < st.drawing.featureLineInfo.size()
+        ? st.drawing.featureLineInfo[fi].bulgeAt(a) : 0.0;
+    return BulgeSegmentLength(px(a), py(a), px(b), py(b), bulge);
+  };
 
   const double kNaN = std::numeric_limits<double>::quiet_NaN();
   double station = 0.0;
@@ -372,7 +393,7 @@ bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double s
         // a station past the end matches nothing and is reported rather than clamped.
         int seg = -1;
         double along = 0.0;
-        for (int i = 0; i + 1 < n; ++i) {
+        for (int i = 0; i < n; ++i) {
           const double s0 = rows[static_cast<size_t>(i)].station;
           const double len = rows[static_cast<size_t>(i)].lengthAhead;
           if (station < s0 + len - kFeatureLinePlanEps) {
@@ -382,7 +403,7 @@ bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double s
           }
         }
         if (seg < 0 || along <= kFeatureLinePlanEps) {
-          const double total = rows.back().station;
+          const double total = rows.back().station + rows.back().lengthAhead;
           char buf[200];
           std::snprintf(buf, sizeof(buf),
                         "FLELEV — station %.3f is not inside a segment (the feature line runs 0.000 "
@@ -393,19 +414,30 @@ bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double s
         }
 
         const size_t a = (static_cast<size_t>(v0)+ seg) * 3;
-        const size_t b = (static_cast<size_t>(v0)+ seg + 1) * 3;
+        const size_t b = (static_cast<size_t>(v0) + (seg + 1) % n) * 3;
         const double t = along / rows[static_cast<size_t>(seg)].lengthAhead;
-        const float nx = static_cast<float>(st.drawing.featureLineVerts[a] +
-                                            t * (st.drawing.featureLineVerts[b] - st.drawing.featureLineVerts[a]));
-        const float ny = static_cast<float>(st.drawing.featureLineVerts[a + 1] +
-                                            t * (st.drawing.featureLineVerts[b + 1] - st.drawing.featureLineVerts[a + 1]));
+        auto* info = static_cast<size_t>(fi) < st.drawing.featureLineInfo.size()
+            ? &st.drawing.featureLineInfo[fi] : nullptr;
+        const double ax = st.drawing.featureLineVerts[a], ay = st.drawing.featureLineVerts[a + 1];
+        const double bx = st.drawing.featureLineVerts[b], by = st.drawing.featureLineVerts[b + 1];
+        const auto arc = BulgeArc(ax, ay, bx, by, info ? info->bulgeAt(seg) : 0.0);
+        const double theta = arc.startAngle + t * arc.sweep;
+        const double nx = arc.valid ? arc.cx + arc.radius * std::cos(theta) : ax + (bx - ax) * t;
+        const double ny = arc.valid ? arc.cy + arc.radius * std::sin(theta) : ay + (by - ay) * t;
 
         // Insert AFTER point `seg`, i.e. at vertex slot v0+seg+1. The three arrays are cut on
         // different strides — verts by 3, flags by 1 — which EraseFeatureLineByIndex already showed
         // is silent when it goes wrong, so both are done here together.
         const int at = v0 + seg + 1;
         commit();
-        const float v[3] = {nx, ny, elevation};
+        if (info && info->segmentBulges.size() == static_cast<size_t>(n)) {
+          info->segmentBulges[seg] = arc.valid ? std::tan(t * arc.sweep / 4.0) : 0.0;
+          info->segmentBulges.insert(info->segmentBulges.begin() + seg + 1,
+                                    arc.valid ? std::tan((1.0 - t) * arc.sweep / 4.0) : 0.0);
+        }
+        if (info && info->relativeElevations.size() == static_cast<size_t>(n))
+          info->relativeElevations.insert(info->relativeElevations.begin() + seg + 1, std::nullopt);
+        const double v[3] = {nx, ny, elevation};
         st.drawing.featureLineVerts.insert(st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(at) * 3,
                                    v, v + 3);
         if (st.drawing.featureLineElevPt.size() < static_cast<size_t>(at))
@@ -433,7 +465,7 @@ bool DeleteFeatureLineElevationPoint(AppCommandState& st, int flNumber, int poin
                                      std::vector<std::string>& log) {
   return EditFeatureLineElevations(
       st, flNumber, pointNumber, true, "Delete elevation point", log,
-      [&](int fi, int v0, int /*n*/, const auto& commit) {
+      [&](int fi, int v0, int n, const auto& commit) {
         const int at = v0 + pointNumber - 1;
         const bool isElevPt = static_cast<size_t>(at) < st.drawing.featureLineElevPt.size() &&
                               st.drawing.featureLineElevPt[static_cast<size_t>(at)] != 0;
@@ -444,6 +476,25 @@ bool DeleteFeatureLineElevationPoint(AppCommandState& st, int flNumber, int poin
           return false;
         }
         commit();
+        if (static_cast<size_t>(fi) < st.drawing.featureLineInfo.size()) {
+          auto& info = st.drawing.featureLineInfo[fi];
+          const int relative = pointNumber - 1;
+          if (info.segmentBulges.size() == static_cast<size_t>(n)) {
+            const bool closed = static_cast<size_t>(fi) < st.drawing.featureLineClosed.size() &&
+                                st.drawing.featureLineClosed[static_cast<size_t>(fi)] != 0;
+            if (relative > 0 || closed) {
+              const int previous = (relative + n - 1) % n;
+              const double quarterSweep =
+                  std::atan(info.segmentBulges[previous]) + std::atan(info.segmentBulges[relative]);
+              constexpr double kHalfPi = 1.5707963267948966;
+              const double merged = std::fabs(quarterSweep) < kHalfPi ? std::tan(quarterSweep) : 0.0;
+              info.segmentBulges[previous] = std::isfinite(merged) ? merged : 0.0;
+            }
+            info.segmentBulges.erase(info.segmentBulges.begin() + relative);
+          }
+          if (info.relativeElevations.size() == static_cast<size_t>(n))
+            info.relativeElevations.erase(info.relativeElevations.begin() + relative);
+        }
         st.drawing.featureLineVerts.erase(
             st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(at) * 3,
             st.drawing.featureLineVerts.begin() + (static_cast<std::ptrdiff_t>(at)+ 1) * 3);

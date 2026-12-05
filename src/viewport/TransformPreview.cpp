@@ -239,31 +239,18 @@ void appendCommittedPolylineStrip(std::vector<float>* out, const DrawingContent&
 /// right. REQ-087.
 template <class Xf>
 void appendFeatureLineStrip(std::vector<float>* out, const DrawingContent& d, int fi, Xf&& xf) {
-  if (fi < 0 || static_cast<size_t>(fi + 1) >= d.featureLineOffsets.size())
-    return;
-  const int v0 = d.featureLineOffsets[static_cast<size_t>(fi)];
-  const int v1 = d.featureLineOffsets[static_cast<size_t>(fi + 1)];
-  if (v1 - v0 < 2 || static_cast<size_t>(v1) * 3 > d.featureLineVerts.size())
-    return;
-  const bool closed = static_cast<size_t>(fi) < d.featureLineClosed.size() &&
-                      d.featureLineClosed[static_cast<size_t>(fi)];
-
-  auto emit = [&](int a, int b) {
-    const int idx[2] = {a, b};
-    for (int k = 0; k < 2; ++k) {
-      const size_t base = static_cast<size_t>(idx[k]) * 3;
-      float x = d.featureLineVerts[base];
-      float y = d.featureLineVerts[base + 1];
-      xf(&x, &y);
-      out->push_back(x);
-      out->push_back(y);
-      out->push_back(d.featureLineVerts[base + 2]);
-    }
+  if (fi < 0) return;
+  std::vector<ray3d::Vec3> path;
+  SampleFeatureLinePath(d, static_cast<size_t>(fi), path);
+  const auto emit = [&](const ray3d::Vec3& point) {
+    float x = static_cast<float>(point.x), y = static_cast<float>(point.y);
+    xf(&x, &y);
+    out->insert(out->end(), {x, y, static_cast<float>(point.z)});
   };
-  for (int vi = v0; vi + 1 < v1; ++vi)
-    emit(vi, vi + 1);
-  if (closed)
-    emit(v1 - 1, v0);
+  for (size_t i = 1; i < path.size(); ++i) {
+    emit(path[i - 1]);
+    emit(path[i]);
+  }
 }
 
 } // namespace

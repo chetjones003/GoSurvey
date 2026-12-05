@@ -148,6 +148,7 @@ gosurvey_library(gosurvey_pdf GoSurvey::Pdf INCLUDE src/pdf/include
     src/pdf/src/PdfScaleCheck.cpp
     src/pdf/src/PdfDimAudit.cpp
     src/pdf/src/PdfCoordExtract.cpp
+    src/pdf/src/PdfShxText.cpp
     src/pdf/src/PdfAlign.cpp
     src/pdf/src/PdfDiff.cpp
     src/pdf/src/PdfViewerCore.cpp
@@ -211,6 +212,7 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
     src/io/src/DxfIo.cpp
     src/io/src/DwgIo.cpp
     src/io/src/DwgProbe.cpp
+    src/io/src/FileLockInfo.cpp
     src/io/src/LibreDwg.cpp
     src/io/src/LibreDwgCad.cpp
     src/io/src/LibreDwgCivil.cpp
@@ -243,6 +245,10 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
 # The two LibreDWG bridges use its private headers.
 set_source_files_properties(src/io/src/LibreDwg.cpp src/io/src/LibreDwgCad.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${GOSURVEY_LIBREDWG_DIR}/src")
+
+target_sources(gosurvey_io PRIVATE
+  src/io/src/AcisSatRecords.cpp
+)
 
 # --- Application domain -------------------------------------------------------------------------
 # The command layer and everything else the app, the headless driver and the tests share. Nothing

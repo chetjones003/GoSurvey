@@ -68,7 +68,7 @@ size_t CommandSpan(const std::vector<unsigned char>& bc, size_t i) {
 
 }  // namespace
 
-bool Font::LoadFromFile(const std::string& path) {
+bool Font::LoadFromFile(const std::filesystem::path& path) {
   std::ifstream f(path, std::ios::binary);
   if (!f.good())
     return false;

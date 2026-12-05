@@ -4,6 +4,7 @@
 #include "EditorWindow.hpp"
 #include "GoSurvey/Survey/AlignmentDesign.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Qt/EditorToolspace.hpp>
 
 #include <QColor>
 #include <QComboBox>
@@ -321,6 +322,7 @@ void EditorWindow::ShowAlignmentLayout(const std::string& name) {
   if (dock == nullptr) {
     dock = new QDockWidget("Alignment Layout", this);
     dock->setObjectName("alignmentLayoutDock");
+    toolspace::InstallDockTitleBar(dock, "Alignment Layout", toolspace::DockEmblem::Alignment);
     dock->setWidget(new AlignmentLayoutPanel(m_State, m_Log, [this] { Refresh(); }, dock));
     addDockWidget(Qt::BottomDockWidgetArea, dock);
   }

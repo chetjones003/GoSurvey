@@ -231,7 +231,7 @@ that matters.
 1. **File → Export DXF…** for the linework.
 2. `EXPORTPOINTS` for the survey points as a CSV — the reliable route into Civil 3D's point
    database.
-3. Tell the recipient the DXF is ASCII AC1032 and that dimensions are exploded.
+3. Tell the recipient the DXF is ASCII AC1032 and standard exports display dimensions as lines and text in other CAD applications.
 
 **Bringing work in:**
 

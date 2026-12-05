@@ -39,6 +39,263 @@
 #include <utility>
 #include <vector>
 
+namespace {
+
+double PointToSegmentDistSq2D(double px, double py, double ax, double ay, double bx, double by) {
+  const double vx = bx - ax;
+  const double vy = by - ay;
+  const double len2 = vx * vx + vy * vy;
+  if (len2 <= 1e-24) {
+    const double dx = px - ax;
+    const double dy = py - ay;
+    return dx * dx + dy * dy;
+  }
+  const double u = std::clamp(((px - ax) * vx + (py - ay) * vy) / len2, 0.0, 1.0);
+  const double qx = ax + u * vx;
+  const double qy = ay + u * vy;
+  const double dx = px - qx;
+  const double dy = py - qy;
+  return dx * dx + dy * dy;
+}
+
+bool SurveyLayerVisible(const AppCommandState& st, const std::string& layerName) {
+  const CadLayerRow* row = FindDrawingLayerRowCi(st, layerName);
+  return row == nullptr || (row->on && !row->frozen);
+}
+
+struct SurveyMarkerPickInfo {
+  const SurveyPointStyleDefinition* style = nullptr;
+  const SurveyPointStyleComponent* component = nullptr;
+  bool explicitGeometry = false;
+  bool markerVisible = false;
+  double arm = 0.0;
+};
+
+// Mirrors DrawQtSurveyPoints visibility and marker sizing so hover, click, and crossing-box picks
+// agree 1-to-1 with the marker geometry drawn in the viewport.
+SurveyMarkerPickInfo ResolveSurveyMarkerPickInfo(const AppCommandState& st, const SurveyPoint& point,
+                                                 bool planView, float orthoHalfH) {
+  SurveyMarkerPickInfo info{};
+  if (!SurveyLayerVisible(st, point.layer))
+    return info;
+  info.style = FindSurveyPointStyle(st.drawing.surveyPointStyles, point.styleName);
+  info.explicitGeometry = info.style != nullptr && info.style->hasExplicitMarkerGeometry;
+  const std::size_t componentIndex = planView ? 0u : 2u;
+  info.component = info.explicitGeometry ? &info.style->displayComponents[componentIndex] : nullptr;
+  const std::string markerLayer =
+      info.component != nullptr && !info.component->layer.empty() && info.component->layer != "0"
+          ? info.component->layer
+          : point.layer;
+  if (!SurveyLayerVisible(st, markerLayer))
+    return info;
+  info.markerVisible = (info.component != nullptr && componentIndex != 0u)
+                           ? info.component->visible
+                           : SurveyPointMarkerVisible(point, st.drawing.surveyPointStyles);
+  if (!info.markerVisible)
+    return info;
+  const float pointMup = ModelObjectUnitsPerPlottedInch(
+      info.style == nullptr || info.style->annotative, st.activeSpaceIndex == kModelSpaceIndex,
+      st.drawing.modelUnitsPerPlottedInch, st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+  info.arm = SurveyPointMarkerHalfWorld(info.style, st.drawing.display.surveyPointCrossSpanPlottedInches, pointMup, orthoHalfH);
+  return info;
+}
+
+CadBlockRef BuildSurveyMarkerBlockRef(const AppCommandState& st, const SurveyPointStyleDefinition& style, double span) {
+  CadBlockRef reference;
+  reference.defName = style.markerBlockName;
+  float minX = 0.f, minY = 0.f, maxX = 0.f, maxY = 0.f;
+  CadBlockWorldAabb(st.drawing.blockDefs, reference, &minX, &minY, &maxX, &maxY);
+  const double extent = std::max(static_cast<double>(maxX - minX), static_cast<double>(maxY - minY));
+  const double scale = style.markerSizeType == 3u ? 1.0 : (extent > 1e-12 ? span / extent : 1.0);
+  reference.xf.rotZ = static_cast<float>(style.markerRotationRad);
+  reference.xf.sx = static_cast<float>(scale * (style.markerSizeType == 3u ? style.markerFixedScale[0] : 1.0));
+  reference.xf.sy = static_cast<float>(scale * (style.markerSizeType == 3u ? style.markerFixedScale[1] : 1.0));
+  reference.xf.sz = static_cast<float>(scale * (style.markerSizeType == 3u ? style.markerFixedScale[2] : 1.0));
+  return reference;
+}
+
+void PositionSurveyMarkerBlock(CadBlockRef& ref, const SurveyPoint& point, const SurveyPointStyleDefinition& style) {
+  ref.xf.x = static_cast<float>(point.easting);
+  ref.xf.y = static_cast<float>(point.northing);
+  ref.xf.z = static_cast<float>(style.markerDisplay3dType == 1u ? style.markerElevation : point.elevation);
+}
+
+struct SurveyMarkerBlockPickGeometry {
+  CadBlockRef reference;
+  float minX = 0.f, minY = 0.f, maxX = 0.f, maxY = 0.f;
+};
+
+double SurveyPointMarkerDistSq(const AppCommandState& st, const SurveyPoint& point,
+                               const SurveyMarkerPickInfo& info, double rawX, double rawY, float tolWorld,
+                               const ray3d::Ray* orbitRay, const Camera* cam,
+                               std::unordered_map<const SurveyPointStyleDefinition*, SurveyMarkerBlockPickGeometry>& blocks) {
+  constexpr double kInf = std::numeric_limits<double>::infinity();
+  if (!info.markerVisible)
+    return kInf;
+  const bool useRay = orbitRay != nullptr && orbitRay->valid() && cam != nullptr;
+  const double tol = static_cast<double>(std::max(tolWorld, 0.f));
+
+  if (info.explicitGeometry && info.style->markerType == 2u && !info.style->markerBlockName.empty()) {
+    // Marker scale and rotation are constant for a style within this pick request.
+    auto [it, inserted] = blocks.try_emplace(info.style);
+    auto& block = it->second;
+    if (inserted) {
+      block.reference = BuildSurveyMarkerBlockRef(st, *info.style, info.arm * 2.0);
+      CadBlockWorldAabb(st.drawing.blockDefs, block.reference, &block.minX, &block.minY, &block.maxX, &block.maxY);
+    }
+    if (!useRay) {
+      const double x = static_cast<float>(point.easting);
+      const double y = static_cast<float>(point.northing);
+      // Allow for rounding when the block's local bounds are translated to drawing coordinates.
+      const double pad = tol + 4.0 * std::numeric_limits<float>::epsilon() *
+          std::max({std::fabs(x), std::fabs(y), std::fabs(static_cast<double>(block.minX)),
+                    std::fabs(static_cast<double>(block.maxX)), std::fabs(static_cast<double>(block.minY)),
+                    std::fabs(static_cast<double>(block.maxY))});
+      if (rawX - x < block.minX - pad || rawX - x > block.maxX + pad ||
+          rawY - y < block.minY - pad || rawY - y > block.maxY + pad)
+        return kInf;
+    }
+    CadBlockRef ref = block.reference;
+    PositionSurveyMarkerBlock(ref, point, *info.style);
+    EntityAttributes insert;
+    insert.layer = info.component != nullptr && !info.component->layer.empty() && info.component->layer != "0"
+                       ? info.component->layer
+                       : point.layer;
+    insert.color = info.component != nullptr ? info.component->color : info.style->color;
+    std::vector<CadBlockWorldSeg> segments;
+    CadBlockCollectWorldLines(st.drawing.blockDefs, ref, insert, &segments);
+    double best = kInf;
+    for (const CadBlockWorldSeg& seg : segments) {
+      if (!SurveyLayerVisible(st, seg.attr.layer))
+        continue;
+      double d2 = kInf;
+      if (useRay) {
+        const double d = ray3d::RaySegmentDistance(
+            *orbitRay, ray3d::Vec3{seg.x0, seg.y0, seg.z0}, ray3d::Vec3{seg.x1, seg.y1, seg.z1});
+        d2 = d * d;
+      } else {
+        d2 = PointToSegmentDistSq2D(rawX, rawY, seg.x0, seg.y0, seg.x1, seg.y1);
+      }
+      if (d2 < best)
+        best = d2;
+    }
+    if (std::isfinite(best))
+      return best;
+    // Empty/annotation-only block fallback: allow picking near the insertion point.
+    if (useRay) {
+      const double d = ray3d::RayPointDistance(*orbitRay, ray3d::Vec3{point.easting, point.northing, point.elevation});
+      return d * d;
+    }
+    const double dx = rawX - point.easting;
+    const double dy = rawY - point.northing;
+    return dx * dx + dy * dy;
+  }
+
+  double dx = 0.0;
+  double dy = 0.0;
+  if (useRay) {
+    const ray3d::Vec3 p{point.easting, point.northing, point.elevation};
+    ray3d::Vec3 hit{};
+    if (!ray3d::RayPlaneIntersect(*orbitRay, {p, cam->ForwardWorld()}, &hit))
+      return kInf;
+    const ray3d::Vec3 diff = ray3d::Sub(hit, p);
+    dx = ray3d::Dot(diff, cam->RightWorld());
+    dy = ray3d::Dot(diff, cam->UpWorld());
+  } else {
+    dx = rawX - point.easting;
+    dy = rawY - point.northing;
+  }
+
+  const double arm = info.arm;
+  const double bound = arm * 1.4142135623730951 + tol;
+  if (dx * dx + dy * dy > bound * bound)
+    return kInf;
+
+  double lx = dx;
+  double ly = dy;
+  const double rot = info.explicitGeometry ? info.style->markerRotationRad : 0.0;
+  if (rot != 0.0) {
+    const double c = std::cos(rot);
+    const double s = std::sin(rot);
+    lx = dx * c + dy * s;
+    ly = -dx * s + dy * c;
+  }
+
+  const unsigned shape = info.explicitGeometry ? info.style->customMarker : 3u;
+  const unsigned overlay = info.explicitGeometry ? info.style->markerOverlay : 0u;
+  double best = kInf;
+  if (shape == 0u) {
+    best = std::min(best, lx * lx + ly * ly);
+  } else if (shape == 2u) {
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, -arm, 0.0, arm, 0.0));
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, 0.0, -arm, 0.0, arm));
+  } else if (shape == 3u) {
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, -arm, -arm, arm, arm));
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, -arm, arm, arm, -arm));
+  } else if (shape == 4u) {
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, 0.0, -arm, 0.0, arm));
+  }
+  if ((overlay & 1u) != 0u) {
+    const double dr = std::hypot(lx, ly) - arm;
+    best = std::min(best, dr * dr);
+  }
+  if ((overlay & 2u) != 0u) {
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, -arm, -arm, arm, -arm));
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, arm, -arm, arm, arm));
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, arm, arm, -arm, arm));
+    best = std::min(best, PointToSegmentDistSq2D(lx, ly, -arm, arm, -arm, -arm));
+  }
+  return best;
+}
+
+}  // namespace
+
+int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, float tolWorld,
+                           const ray3d::Ray* orbitRay, float orthoHalfH, double* outDistSq,
+                           std::vector<int>* outCandidates, std::vector<double>* outCandidateDistances) {
+  if (outCandidateDistances) outCandidateDistances->clear();
+  if (outCandidates)
+    outCandidates->clear();
+  if (st.drawing.surveyPoints.empty() || !(tolWorld > 0.f) || !std::isfinite(tolWorld))
+    return -1;
+  const bool useRay = orbitRay != nullptr && orbitRay->valid();
+  const Camera cam = CadViewCamera(st);
+  const bool planView = !useRay || std::fabs(cam.ForwardWorld().z) > 0.999;
+  const double tolSq = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
+
+  std::vector<std::pair<int, double>> matches;
+  std::unordered_map<const SurveyPointStyleDefinition*, SurveyMarkerBlockPickGeometry> blocks;
+  for (std::size_t i = 0; i < st.drawing.surveyPoints.size(); ++i) {
+    const SurveyPoint& sp = st.drawing.surveyPoints[i];
+    const SurveyMarkerPickInfo info = ResolveSurveyMarkerPickInfo(st, sp, planView, orthoHalfH);
+    if (!info.markerVisible)
+      continue;
+    const double d2 = SurveyPointMarkerDistSq(st, sp, info, rawX, rawY, tolWorld, useRay ? orbitRay : nullptr,
+                                              useRay ? &cam : nullptr, blocks);
+    if (std::isfinite(d2) && d2 <= tolSq)
+      matches.emplace_back(static_cast<int>(i), d2);
+  }
+  if (matches.empty())
+    return -1;
+  std::sort(matches.begin(), matches.end(), [](const auto& a, const auto& b) {
+    if (std::fabs(a.second - b.second) > 1e-12)
+      return a.second < b.second;
+    return a.first < b.first;
+  });
+  if (outDistSq)
+    *outDistSq = matches.front().second;
+  if (outCandidates) {
+    outCandidates->reserve(matches.size());
+    for (const auto& m : matches)
+      outCandidates->push_back(m.first);
+  }
+  if (outCandidateDistances) {
+    outCandidateDistances->reserve(matches.size());
+    for (const auto& m : matches) outCandidateDistances->push_back(m.second);
+  }
+  return matches.front().first;
+}
+
 bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float tolWorld) {
   // REQ-036: grab the nearest grip of a selected entity within tolWorld of (lx,ly) in LOCAL coords. Mirrors
   // the model-space grab but with a world-distance hit test (the model path uses a screen-space test, which
@@ -265,63 +522,6 @@ bool SelectedEntityEqual(const SelectedEntity& a, const SelectedEntity& b) {
 
 }  // namespace
 
-namespace {
-///        (world XY tested against a world rect). When the camera is orbited the caller supplies a
-///        projection so vertices are tested in SCREEN space, where the drag rectangle actually is
-///        (REQ-058). Per-vertex projection keeps the polyline test exact rather than conservative.
-/// FEATURE LINES box-select through this (REQ-087); a polyline is tested by its Document select
-/// shape (issue #1700 phase 5c), whose straight segments get the same test.
-template <class VT>
-bool ChainHitsRect(const std::vector<int>& OFF, const std::vector<VT>& V,
-                   const std::vector<uint8_t>& CLOSED, int pi, float mnX, float mxX, float mnY,
-                   float mxY, bool windowMode,
-                   const std::function<void(float, float, float, float*, float*)>* toTest) {
-  if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= OFF.size())
-    return false;
-  const int v0 = OFF[static_cast<size_t>(pi)];
-  const int v1 = OFF[(static_cast<size_t>(pi)+ 1)];
-  if (v0 >= v1)
-    return false;
-  const bool closed =
-      static_cast<size_t>(pi) < CLOSED.size() && CLOSED[static_cast<size_t>(pi)];
-  const int nVert = v1 - v0;
-  // Vertex in test space: identity in plan view, projected when the caller supplies a mapping.
-  auto vert = [&](int vi, float* ox, float* oy) {
-    const size_t k = static_cast<size_t>(vi) * 3;
-    if (toTest && *toTest)
-      (*toTest)(V[k], V[k + 1], V[k + 2], ox, oy);
-    else {
-      *ox = V[k];
-      *oy = V[k + 1];
-    }
-  };
-  if (windowMode) {
-    for (int vi = v0; vi < v1; ++vi) {
-      float x, y;
-      vert(vi, &x, &y);
-      if (!PointInsideClosedRect(x, y, mnX, mxX, mnY, mxY))
-        return false;
-    }
-    return true;
-  }
-  auto segHitsRect = [&](int va, int vb) -> bool {
-    float x0, y0, x1, y1;
-    vert(va, &x0, &y0);
-    vert(vb, &x1, &y1);
-    return SegIntersectsAABB(x0, y0, x1, y1, mnX, mxX, mnY, mxY);
-  };
-  for (int vi = v0; vi + 1 < v1; ++vi)
-    if (segHitsRect(vi, vi + 1))
-      return true;
-  if (closed && nVert >= 2) {
-    if (segHitsRect(v1 - 1, v0))
-      return true;
-  }
-  return false;
-}
-
-}  // namespace
-
 namespace { EntityAttributes SelectSimilarAttrsOf(const AppCommandState&, const SelectedEntity&); }
 
 void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za, float xb, float yb,
@@ -368,9 +568,6 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     }
     *o0x = lo0x; *o0y = lo0y; *o1x = lo1x; *o1y = lo1y;
   };
-  // Same mapping as \c SP, in the type PolylineHitsRect accepts so polylines test per-vertex.
-  const std::function<void(float, float, float, float*, float*)> projFn =
-      [&](float wx, float wy, float wz, float* sx, float* sy) { SP(wx, wy, wz, sx, sy); };
   if (proj) {  // the drag corners arrive in world coords; move them to screen too
     // At their OWN elevations, not the datum. A fence drawn on a tilted work plane (a UCS) or a
     // raised one (ELEV) does not sit at Z = 0, and projecting it as if it did puts both the drawn
@@ -686,8 +883,8 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     const int nFl =
         static_cast<int>(st.drawing.featureLineOffsets.size() > 0 ? st.drawing.featureLineOffsets.size() - 1 : 0);
     for (int fi = 0; fi < nFl; ++fi) {
-      if (ChainHitsRect(st.drawing.featureLineOffsets, st.drawing.featureLineVerts, st.drawing.featureLineClosed, fi, mnX, mxX,
-                        mnY, mxY, windowMode, proj ? &projFn : nullptr)) {
+      SampleFeatureLinePath(st.drawing, static_cast<size_t>(fi), curvePts);
+      if (CurveHitsRect(curvePts)) {
         SelectedEntity e{};
         e.type = SelectedEntity::Type::FeatureLine;
         e.index = fi;
@@ -797,16 +994,92 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
 
   selectKinds({EntityKind::FilledRegion});
   if (includeSurveyPoints) {
+    const float boxOrthoHalfH = proj ? cam->orthoHalfH : CadViewCamera(st).orthoHalfH;
+    const bool planView = !proj || std::fabs(cam->ForwardWorld().z) > 0.999;
+    const ray3d::Vec3 viewRight = proj ? cam->RightWorld() : ray3d::Vec3{1.0, 0.0, 0.0};
+    const ray3d::Vec3 viewUp = proj ? cam->UpWorld() : ray3d::Vec3{0.0, 1.0, 0.0};
     for (size_t si = 0; si < st.drawing.surveyPoints.size(); ++si) {
       const SurveyPoint& sp = st.drawing.surveyPoints[si];
+      if (!SurveyLayerVisible(st, sp.layer))
+        continue;
+      const SurveyMarkerPickInfo info = ResolveSurveyMarkerPickInfo(st, sp, planView, boxOrthoHalfH);
       // The point's elevation IS its Z (REQ-057), so an orbited box-select tests it where it is
       // actually drawn rather than at its plan position.
       float spx, spy;
-      // Screen-space pick projection stays float (render/pick boundary, Phase C precedent) —
-      // narrow the double survey-point coordinate here.
       SP(static_cast<float>(sp.easting), static_cast<float>(sp.northing), static_cast<float>(sp.elevation), &spx,
          &spy);
-      const bool hitPoint = PointInsideClosedRect(spx, spy, mnX, mxX, mnY, mxY);
+      bool hitPoint = info.markerVisible && PointInsideClosedRect(spx, spy, mnX, mxX, mnY, mxY);
+      // Crossing box: also hit when the box touches any drawn marker arm/overlay/block stroke,
+      // not only when it encloses the single center coordinate.
+      if (!hitPoint && !windowMode && info.markerVisible) {
+        auto markerSegHits = [&](double x0, double y0, double z0, double x1, double y1, double z1) {
+          float sx0 = 0.f, sy0 = 0.f, sx1 = 0.f, sy1 = 0.f;
+          SP(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(z0), &sx0, &sy0);
+          SP(static_cast<float>(x1), static_cast<float>(y1), static_cast<float>(z1), &sx1, &sy1);
+          return SegIntersectsAABB(sx0, sy0, sx1, sy1, mnX, mxX, mnY, mxY);
+        };
+        if (info.explicitGeometry && info.style->markerType == 2u && !info.style->markerBlockName.empty()) {
+          CadBlockRef ref = BuildSurveyMarkerBlockRef(st, *info.style, info.arm * 2.0);
+          PositionSurveyMarkerBlock(ref, sp, *info.style);
+          EntityAttributes insert;
+          insert.layer = info.component != nullptr && !info.component->layer.empty() && info.component->layer != "0"
+                             ? info.component->layer
+                             : sp.layer;
+          insert.color = info.component != nullptr ? info.component->color : info.style->color;
+          std::vector<CadBlockWorldSeg> segs;
+          CadBlockCollectWorldLines(st.drawing.blockDefs, ref, insert, &segs);
+          for (const CadBlockWorldSeg& seg : segs) {
+            if (!SurveyLayerVisible(st, seg.attr.layer))
+              continue;
+            if (markerSegHits(seg.x0, seg.y0, seg.z0, seg.x1, seg.y1, seg.z1)) {
+              hitPoint = true;
+              break;
+            }
+          }
+        } else {
+          const double arm = info.arm;
+          const double rot = info.explicitGeometry ? info.style->markerRotationRad : 0.0;
+          const double c = std::cos(rot), s = std::sin(rot);
+          auto localToWorld = [&](double lx, double ly) {
+            const double rx = lx * c - ly * s;
+            const double ry = lx * s + ly * c;
+            return ray3d::Vec3{sp.easting + viewRight.x * rx + viewUp.x * ry,
+                               sp.northing + viewRight.y * rx + viewUp.y * ry,
+                               sp.elevation + viewRight.z * rx + viewUp.z * ry};
+          };
+          auto testLocalSeg = [&](double ax, double ay, double bx, double by) {
+            const ray3d::Vec3 a = localToWorld(ax, ay);
+            const ray3d::Vec3 b = localToWorld(bx, by);
+            return markerSegHits(a.x, a.y, a.z, b.x, b.y, b.z);
+          };
+          const unsigned shape = info.explicitGeometry ? info.style->customMarker : 3u;
+          const unsigned overlay = info.explicitGeometry ? info.style->markerOverlay : 0u;
+          if (shape == 2u)
+            hitPoint = testLocalSeg(-arm, 0.0, arm, 0.0) || testLocalSeg(0.0, -arm, 0.0, arm);
+          else if (shape == 3u)
+            hitPoint = testLocalSeg(-arm, -arm, arm, arm) || testLocalSeg(-arm, arm, arm, -arm);
+          else if (shape == 4u)
+            hitPoint = testLocalSeg(0.0, -arm, 0.0, arm);
+          if (!hitPoint && (overlay & 1u) != 0u) {
+            if (!proj) {
+              hitPoint = CircleIntersectsAABB(static_cast<float>(sp.easting), static_cast<float>(sp.northing),
+                                              static_cast<float>(arm), mnX, mxX, mnY, mxY);
+            } else {
+              constexpr int kSegs = 16;
+              constexpr double kTwoPi = 6.28318530717958647692;
+              for (int k = 0; k < kSegs && !hitPoint; ++k) {
+                const double a0 = kTwoPi * k / kSegs;
+                const double a1 = kTwoPi * (k + 1) / kSegs;
+                hitPoint = testLocalSeg(arm * std::cos(a0), arm * std::sin(a0), arm * std::cos(a1), arm * std::sin(a1));
+              }
+            }
+          }
+          if (!hitPoint && (overlay & 2u) != 0u) {
+            hitPoint = testLocalSeg(-arm, -arm, arm, -arm) || testLocalSeg(arm, -arm, arm, arm) ||
+                       testLocalSeg(arm, arm, -arm, arm) || testLocalSeg(-arm, arm, -arm, -arm);
+          }
+        }
+      }
       bool hitLabel = false;
       const int lix = FindSurveyLabelAnnIndex(st, sp);
       if (lix >= 0) {
@@ -1440,30 +1713,19 @@ double CadEntityPickDepthAtPick(const AppCommandState& st, const SelectedEntity&
     return bestDepth;
   }
   case T::FeatureLine: {
-    if (static_cast<size_t>(e.index) + 1 >= st.drawing.featureLineOffsets.size())
-      return 0.0;
-    const int v0 = st.drawing.featureLineOffsets[static_cast<size_t>(e.index)];
-    const int v1 = st.drawing.featureLineOffsets[(static_cast<size_t>(e.index)+ 1)];
+    std::vector<ray3d::Vec3> path;
+    SampleFeatureLinePath(st.drawing, static_cast<size_t>(e.index), path);
+    if (path.size() < 2) return 0.0;
     double bestDepth = useRay ? 1e300 : -1e300;
-    for (int vi = v0; vi + 1 < v1; ++vi) {
-      const size_t A = static_cast<size_t>(vi) * 3, B = (static_cast<size_t>(vi)+ 1) * 3;
-      if (B + 2 >= st.drawing.featureLineVerts.size())
-        break;
+    for (size_t i = 1; i < path.size(); ++i) {
+      const auto& a = path[i - 1];
+      const auto& b = path[i];
       if (useRay) {
         double t = 0.0;
-        (void)ray3d::RaySegmentDistance(
-            *pickRay,
-            ray3d::Vec3{static_cast<float>(st.drawing.featureLineVerts[A]),
-                        static_cast<float>(st.drawing.featureLineVerts[A + 1]),
-                        static_cast<float>(st.drawing.featureLineVerts[A + 2])},
-            ray3d::Vec3{static_cast<float>(st.drawing.featureLineVerts[B]),
-                        static_cast<float>(st.drawing.featureLineVerts[B + 1]),
-                        static_cast<float>(st.drawing.featureLineVerts[B + 2])},
-            &t);
+        (void)ray3d::RaySegmentDistance(*pickRay, a, b, &t);
         bestDepth = std::min(bestDepth, t);
       } else {
-        const double az = st.drawing.featureLineVerts[A + 2], bz = st.drawing.featureLineVerts[B + 2];
-        bestDepth = std::max(bestDepth, std::max(az, bz));
+        bestDepth = std::max(bestDepth, std::max(a.z, b.z));
       }
     }
     return bestDepth;
@@ -1638,26 +1900,17 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float
   {
     const int nFl =
         static_cast<int>(st.drawing.featureLineOffsets.size() > 0 ? st.drawing.featureLineOffsets.size() - 1 : 0);
-    const auto& FV = st.drawing.featureLineVerts;
+    std::vector<ray3d::Vec3> path;
     for (int fi = 0; fi < nFl; ++fi) {
-      const int v0 = st.drawing.featureLineOffsets[static_cast<size_t>(fi)];
-      const int v1 = st.drawing.featureLineOffsets[(static_cast<size_t>(fi)+ 1)];
-      const bool closed = static_cast<size_t>(fi) < st.drawing.featureLineClosed.size() &&
-                          st.drawing.featureLineClosed[static_cast<size_t>(fi)];
       SelectedEntity e{};
       e.type = SelectedEntity::Type::FeatureLine;
       e.index = fi;
       double bestD2 = 1e300;
-      for (int vi = v0; vi + 1 < v1; ++vi) {
-        const size_t A = static_cast<size_t>(vi) * 3, B = (static_cast<size_t>(vi)+ 1) * 3;
-        if (B + 2 >= FV.size())
-          break;
-        bestD2 = std::min(bestD2, d2Segment(FV[A], FV[A + 1], FV[A + 2], FV[B], FV[B + 1], FV[B + 2]));
-      }
-      if (closed && v1 - v0 >= 2) {
-        const size_t A = (static_cast<size_t>(v1)- 1) * 3, B = static_cast<size_t>(v0) * 3;
-        if (A + 2 < FV.size() && B + 2 < FV.size())
-          bestD2 = std::min(bestD2, d2Segment(FV[A], FV[A + 1], FV[A + 2], FV[B], FV[B + 1], FV[B + 2]));
+      SampleFeatureLinePath(st.drawing, static_cast<size_t>(fi), path);
+      for (size_t i = 1; i < path.size(); ++i) {
+        const auto& a = path[i - 1];
+        const auto& b = path[i];
+        bestD2 = std::min(bestD2, d2Segment(a.x, a.y, a.z, b.x, b.y, b.z));
       }
       consider(e, bestD2);
     }
@@ -1870,11 +2123,33 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
     }
   }
 
-  // 3. Linework. With no solid under the cursor this is the pre-change call, answer and candidate
-  //    list untouched.
+  // 3. Survey points and linework. Both test against drawn geometry within rq.lineTol; when both
+  //    answer, the closer hit to the cursor wins (ties favor the survey point).
+  int spHit = -1;
+  double spDistSq = std::numeric_limits<double>::infinity();
+  std::vector<int> spCands;
+  if (rq.modelSpace && !st.drawing.surveyPoints.empty()) {
+    std::vector<int> rawSpCands;
+    std::vector<double> distances;
+    (void)PickClosestSurveyPoint(st, rq.rawX, rq.rawY, rq.lineTol, rq.orbitRay, rq.orthoHalfH,
+                                 nullptr, &rawSpCands, &distances);
+    for (std::size_t i = 0; i < rawSpCands.size(); ++i) {
+      const int idx = rawSpCands[i];
+      if (hiddenAtZ(st.drawing.surveyPoints[static_cast<std::size_t>(idx)].elevation)) continue;
+      if (spCands.empty()) {
+        spHit = idx;
+        spDistSq = distances[i];
+      }
+      spCands.push_back(idx);
+    }
+  }
+
   SelectedEntity hit{};
   float d2 = 0.f;
   std::vector<CadPickCandidate> cands;
+  bool lineWinner = false;
+  double lineBestDistSq = std::numeric_limits<double>::infinity();
+  std::vector<CadPickCandidate> lineVisible;
   if (PickClosestCadEntity(st, rq.rawX, rq.rawY, rq.lineTol, &hit, &d2, rq.orbitRay, &cands)) {
     // Drop what an opaque solid's surface hides (none without a solid, or in 2D Wireframe).
     std::vector<CadPickCandidate> visible;
@@ -1883,13 +2158,9 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
       if (!candT(c, &t) || !hiddenAtT(t))
         visible.push_back(c);
     }
-    // The winner among what is visible: NEAREST THE EYE (the ray parameter orbited, the highest Z in
-    // plan — `CadPickCandidate::depthKey`), and on a tie the nearest to the cursor. The tolerance
-    // decides what is a candidate, not which one wins (issue #564 §2; the tie rule decided with the
-    // user 2026-09-28, D-2026-09-28-e). Before this, the hover took the nearest-to-cursor and the
-    // default click the highest, first-DRAWN on a tie — so in a flat drawing the two disagreed.
     bool lineOk = cands.empty();  // no candidate list to judge by: keep PickClosestCadEntity's answer
     double tLine = -std::numeric_limits<double>::infinity();
+    lineBestDistSq = static_cast<double>(d2);
     if (!visible.empty()) {
       const auto nearer = [&](const CadPickCandidate& a, const CadPickCandidate& b) {
         const double da = rq.orbitRay ? a.depthKey : -a.depthKey;  // smaller = nearer the eye
@@ -1905,24 +2176,29 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
         if (nearer(*k, *it))
           it = k;
       hit = it->entity;
+      lineBestDistSq = static_cast<double>(it->distSq);
       lineOk = true;
       double t = 0.0;
       if (candT(*it, &t))
         tLine = t;
     }
-    if (!haveSolid && lineOk) {
-      r.family = ViewportPickFamily::Linework;
-      r.entity = hit;
-      r.candidates = std::move(visible);
-      return r;
+    if (lineOk && (!haveSolid || tLine <= tSolid + depthTolT)) {
+      lineWinner = true;
+      lineVisible = std::move(visible);
     }
-    // Nearer the eye wins; a line ON the surface (within tolerance) counts as in front of it.
-    if (lineOk && tLine <= tSolid + depthTolT) {
-      r.family = ViewportPickFamily::Linework;
-      r.entity = hit;
-      r.candidates = std::move(visible);
-      return r;
-    }
+  }
+
+  if (spHit >= 0 && (!lineWinner || spDistSq <= lineBestDistSq + 1e-12)) {
+    r.family = ViewportPickFamily::SurveyPoint;
+    r.surveyPointIndex = spHit;
+    r.surveyPointCandidates = std::move(spCands);
+    return r;
+  }
+  if (lineWinner) {
+    r.family = ViewportPickFamily::Linework;
+    r.entity = hit;
+    r.candidates = std::move(lineVisible);
+    return r;
   }
 
   // 4. The solid.
@@ -1963,6 +2239,8 @@ ViewportPickResult ResolveViewportClickPick(const AppCommandState& st, const Vie
     return wide;
   if (near.family == ViewportPickFamily::Linework && wide.family == ViewportPickFamily::Linework)
     near.candidates = std::move(wide.candidates);
+  if (near.family == ViewportPickFamily::SurveyPoint && wide.family == ViewportPickFamily::SurveyPoint)
+    near.surveyPointCandidates = std::move(wide.surveyPointCandidates);
   return near;
 }
 
@@ -2088,7 +2366,27 @@ bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocal
     ToggleAccumulateSelectedEntity(st, entity, shiftModifier);
     handled = true;
   };
-  if (accPick.family == ViewportPickFamily::Table && accPick.entity.index >= 0)
+  if (accPick.family == ViewportPickFamily::SurveyPoint && accPick.surveyPointIndex >= 0) {
+    auto& sv = st.selectedSurveyPointIndices;
+    const auto it = std::find(sv.begin(), sv.end(), accPick.surveyPointIndex);
+    if (shiftModifier) {
+      if (it != sv.end()) {
+        sv.erase(it);
+        const int labelIx = FindSurveyLabelAnnIndex(st, st.drawing.surveyPoints[static_cast<std::size_t>(accPick.surveyPointIndex)]);
+        if (labelIx >= 0) {
+          st.selection.erase(std::remove_if(st.selection.begin(), st.selection.end(),
+                                            [labelIx](const SelectedEntity& e) {
+                                              return e.type == SelectedEntity::Type::Annotation && e.index == labelIx;
+                                            }),
+                             st.selection.end());
+        }
+      }
+    } else if (it == sv.end()) {
+      sv.push_back(accPick.surveyPointIndex);
+      SyncSurveyPointLinkedMtextSelection(st, accPick.surveyPointIndex);
+    }
+    handled = true;
+  } else if (accPick.family == ViewportPickFamily::Table && accPick.entity.index >= 0)
     toggleHit(accPick.entity);
   else if (accPick.family == ViewportPickFamily::Annotation && accPick.entity.index >= 0)
     toggleHit(accPick.entity);

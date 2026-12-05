@@ -119,14 +119,14 @@ inline void CadPositionMarkerBox(const CadPositionMarker& m, float r, float* mnX
 
 /// The four corners of a multileader's label where it stands: its MTEXT frame turned by its angle,
 /// in its own plane when tilted (issue #1700). A label is always an MTEXT frame.
-inline void CadMultileaderLabelCorners(const CadMultileader& ml, ray3d::Vec3* out) {
+inline void CadMultileaderLabelCorners(const CadMultileader& ml, ray3d::Vec3* out, float annotationFactor = 1.f) {
   CadAnnotation label = ml.label;
   label.kind = CadAnnotation::Kind::Mtext;
+  if (ml.annotative) label = CadMtextScaledFrame(label, annotationFactor);
   CadAnnotationFrameCornersLocal(label, out);
 }
 
-/// Plan box of a multileader's label (ef CadMultileaderLabelCorners), not the stored box read as
-/// a plan box.
+/// Plan bounds of the multileader label in its own text plane.
 inline void CadMultileaderLabelPlanBox(const CadMultileader& ml, float* mnX, float* mnY, float* mxX, float* mxY) {
   ray3d::Vec3 q[4];
   CadMultileaderLabelCorners(ml, q);
@@ -141,7 +141,8 @@ inline void CadMultileaderLabelPlanBox(const CadMultileader& ml, float* mnX, flo
 }
 
 /// Plan box of a multileader: its leader paths, extra branches and label frame.
-inline void CadMultileaderLocalBox(const CadMultileader& ml, float* mnX, float* mnY, float* mxX, float* mxY) {
+inline void CadMultileaderLocalBox(const CadMultileader& ml, float* mnX, float* mnY, float* mxX, float* mxY,
+                                  float annotationFactor = 1.f) {
   bool any = false;
   auto grow = [&](float x, float y) {
     if (!any) {
@@ -163,7 +164,7 @@ inline void CadMultileaderLocalBox(const CadMultileader& ml, float* mnX, float* 
   }
   {  // the label's frame where it stands (issue #1700)
     ray3d::Vec3 q[4];
-    CadMultileaderLabelCorners(ml, q);
+    CadMultileaderLabelCorners(ml, q, annotationFactor);
     for (const ray3d::Vec3& v : q)
       grow(static_cast<float>(v.x), static_cast<float>(v.y));
   }
