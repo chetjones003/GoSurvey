@@ -494,7 +494,7 @@ TEST_CASE("Scanned coordinate tables preserve printed values", "[issue1640]") {
 
 TEST_CASE("Unreadable scans cannot produce coordinates", "[issue1640]") {
   const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
-  for (const char* file : {"ocr-fax.pdf", "ocr-too-skewed.pdf"}) {
+  for (const char* file : {"ocr-fax.pdf", "ocr-too-skewed.pdf", "ocr-just-over-skew.pdf"}) {
     INFO(file);
     const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures" / file);
     REQUIRE(opened.doc);
@@ -660,4 +660,29 @@ TEST_CASE("A deskewed page-edge coordinate keeps its leading digit in the review
   // The whole first row spans over 1,030 pixels at 300 dpi. Clamping the
   // deskewed x coordinate to the page edge before rotating loses its start.
   CHECK(first.sourceImage->width >= 1030);
+}
+
+TEST_CASE("OCR rejects fragmented callout values", "[issue1640]") {
+  for (const auto* fragment : {"456", ".456"}) {
+    const std::vector<DimText> texts{
+      {"N:123", 10, 70, 42, 80, 1, true},
+      {fragment, 49, 70, 65, 80, 1, true},
+      {"E:789", 10, 50, 42, 60, 1, true},
+    };
+    const auto result = ExtractCoordinates(texts, 0, 0, 100, 100);
+    CHECK(result.candidates.empty());
+    REQUIRE(result.skippedTableRows.size() == 1);
+    CHECK(result.skippedTableRows.front().reason == "Fragmented OCR callout");
+  }
+}
+
+TEST_CASE("Scan DPI comes from the image covering the selected table", "[issue1640]") {
+  const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+  const auto opened = PdfDocument::Open(root / "tests/Pdf/fixtures/ocr-low-dpi-overlay.pdf");
+  REQUIRE(opened.doc);
+  const auto result = opened.doc->ExtractPageCoordinates(0, {12, 24, 350, 110}, root / "resources/fonts", {}, RasterizeOcrFonts);
+  INFO(result.message);
+  REQUIRE(result.candidates.size() == 2);
+  CHECK(result.candidates[0].northing == 123456.789);
+  CHECK(result.candidates[0].easting == 987654.321);
 }

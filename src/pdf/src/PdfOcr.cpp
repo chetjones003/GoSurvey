@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
 #include <cctype>
 #include <map>
 #include <mutex>
@@ -353,6 +352,36 @@ double EstimateSlope(const std::vector<Box>& boxes, int w, int h, int cap,
       slope = trial;
     }
   }
+  if (std::abs(slope) >= std::tan(4.75 * 0.0174532925199433) &&
+      std::abs(slope) <= std::tan(5.25 * 0.0174532925199433)) {
+    // Refine against the unrounded component baselines near the cutoff.
+    std::vector<std::pair<double, const Box*>> baselines;
+    for (const auto& box : boxes) {
+      if (box.Height() * 4 >= cap * 3 && box.Height() <= cap * 2)
+        baselines.emplace_back(box.b - slope * box.l, &box);
+    }
+    std::sort(baselines.begin(), baselines.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    double covariance = 0, variance = 0;
+    for (auto first = baselines.begin(); first != baselines.end() && !cancel();) {
+      const auto end = std::find_if(first, baselines.end(), [&](const auto& point) {
+        return point.first - first->first > std::max(3., cap * 0.22);
+      });
+      double sx = 0, sy = 0, sxx = 0, sxy = 0;
+      for (auto point = first; point != end; ++point) {
+        const double x = point->second->l, y = point->second->b;
+        sx += x;
+        sy += y;
+        sxx += x * x;
+        sxy += x * y;
+      }
+      const double n = end - first;
+      covariance += sxy - sx * sy / n;
+      variance += sxx - sx * sx / n;
+      first = end;
+    }
+    if (variance > 0)
+      slope = covariance / variance;
+  }
   return slope;
 }
 
@@ -384,10 +413,12 @@ OcrReading RecognizePdfOcr(const Bitmap& bitmap, const ObjBox& region, const Obj
   std::nth_element(heights.begin(), middle, heights.end());
   const int cap = *middle;
   const double slope = EstimateSlope(boxes, w, h, cap, cancelled);
-  if (cancelled() || std::abs(slope) > std::tan(5.0 * 0.0174532925199433) + 1e-9)
+  if (cancelled() || std::abs(slope) > std::tan(5.04 * 0.0174532925199433))
     return {};
 
-  const double angle = std::abs(slope) > 0.002 ? slope : 0;
+  // Baselines measured on the raster carry subpixel uncertainty near 5 degrees.
+  const double limit = std::tan(5.0 * 0.0174532925199433);
+  const double angle = std::abs(slope) > 0.002 ? std::clamp(slope, -limit, limit) : 0;
   const double cosine = 1. / std::sqrt(1. + angle * angle);
   const double sine = angle * cosine;
   // Use whole pixels of padding on each side to avoid shifting the

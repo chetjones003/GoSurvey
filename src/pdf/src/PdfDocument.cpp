@@ -476,6 +476,7 @@ struct AuditCtx {
   bool vectorInRegion = false;
   bool readPaths = true;
   double scanDpi = 0;
+  double scanCoverage = 0;
 
   bool ToViewer(const Mat& m, float x, float y, float& vx, float& vy) const {
     const float ux = m.a * x + m.c * y + m.e, uy = m.b * x + m.d * y + m.f;
@@ -615,7 +616,13 @@ void CollectAudit(FPDF_PAGEOBJECT obj, const Mat& outer, int depth, AuditCtx& ct
     const double yPoints = std::hypot(image.c, image.d);
     if (xPoints > 0 && yPoints > 0) {
       const double dpi = std::min((width + 0.5) * 72.0 / xPoints, (height + 0.5) * 72.0 / yPoints);
-      ctx.scanDpi = ctx.scanDpi > 0 ? std::min(ctx.scanDpi, dpi) : dpi;
+      const double coverage = (std::min(bounds->x1, ctx.region->x1) - std::max(bounds->x0, ctx.region->x0)) *
+                              (std::min(bounds->y1, ctx.region->y1) - std::max(bounds->y0, ctx.region->y0));
+      // A small logo on a scanned page does not determine its resolution.
+      if (coverage > ctx.scanCoverage || (coverage == ctx.scanCoverage && dpi < ctx.scanDpi)) {
+        ctx.scanCoverage = coverage;
+        ctx.scanDpi = dpi;
+      }
     }
   } else if (type == FPDF_PAGEOBJ_PATH && ctx.readPaths) {
     if (ctx.region) {
