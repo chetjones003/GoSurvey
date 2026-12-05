@@ -16,6 +16,9 @@
 #include "CadCoordinateFrame.hpp"
 #include "CadLinetype.hpp"
 #include "CadPropertyEdit.hpp"
+#include "TextStyle.hpp"
+#include "DimensionStyle.hpp"
+#include "MultileaderStyle.hpp"
 #include "GoSurvey/Document/CadUiStyleWidgets.hpp"
 #include <GoSurvey/Core/AngleFormat.hpp>
 #include <GoSurvey/Geometry/brep.hpp>
@@ -762,6 +765,102 @@ void EditorWindow::RefreshProperties() {
   if (!onlySurveyPoints) {
   const auto general = propedit::ReadGeneralAttrs(st);
   auto* generalRows = section("General", "propertiesGeneral");
+  if (effectiveSelection.size() == 1 &&
+      (effectiveSelection.front().type == SelectedEntity::Type::Annotation ||
+       effectiveSelection.front().type == SelectedEntity::Type::Multileader)) {
+    const int annotationIndex = effectiveSelection.front().index;
+    const bool multileader = effectiveSelection.front().type == SelectedEntity::Type::Multileader;
+    const CadAnnotation* annotationPtr = nullptr;
+    if (annotationIndex >= 0) {
+      if (multileader && annotationIndex < static_cast<int>(st.drawing.cadMultileaders.size()))
+        annotationPtr = &st.drawing.cadMultileaders[static_cast<size_t>(annotationIndex)].label;
+      else if (!multileader && annotationIndex < static_cast<int>(st.drawing.cadAnnotations.size()))
+        annotationPtr = &st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+    }
+    if (annotationPtr) {
+      const CadAnnotation& annotation = *annotationPtr;
+      if (TextStyles::IsStyleableText(annotation)) {
+        auto* style = new QComboBox(body);
+        style->setObjectName("propTextStyle");
+        int current = 0;
+        for (size_t i = 0; i < st.drawing.textStyles.size(); ++i) {
+          const auto& item = st.drawing.textStyles[i];
+          style->addItem(Text(item.name));
+          if (item.name == annotation.styleName) current = static_cast<int>(i);
+        }
+        style->setCurrentIndex(current);
+        addRow(generalRows, "Text style", style);
+        connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this, annotationIndex, multileader](int index) {
+          if (index < 0 || index >= static_cast<int>(m_State.drawing.textStyles.size())) return;
+          CadAnnotation* targetPtr = nullptr;
+          if (multileader && annotationIndex >= 0 && annotationIndex < static_cast<int>(m_State.drawing.cadMultileaders.size()))
+            targetPtr = &m_State.drawing.cadMultileaders[static_cast<size_t>(annotationIndex)].label;
+          else if (!multileader && annotationIndex >= 0 && annotationIndex < static_cast<int>(m_State.drawing.cadAnnotations.size()))
+            targetPtr = &m_State.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+          if (!targetPtr) return;
+          CadAnnotation& target = *targetPtr;
+          const TextStyle& selectedStyle = m_State.drawing.textStyles[static_cast<size_t>(index)];
+          if (target.styleName == selectedStyle.name) return;
+          PushUndoSnapshot(m_State, "Change text style");
+          TextStyles::Assign(target, selectedStyle);
+          BumpCadGpuCache(m_State);
+          QTimer::singleShot(0, this, [this] { Refresh(); });
+        });
+      } else if (annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear ||
+                 annotation.kind == CadAnnotation::Kind::DimAngular) {
+        auto* style = new QComboBox(body);
+        style->setObjectName("propDimensionStyle");
+        int current = 0;
+        for (size_t i = 0; i < st.drawing.dimensionStyles.size(); ++i) {
+          style->addItem(Text(st.drawing.dimensionStyles[i].name));
+          if (st.drawing.dimensionStyles[i].name == annotation.dimensionStyleName) current = static_cast<int>(i);
+        }
+        style->setCurrentIndex(current);
+        addRow(generalRows, "Dimension style", style);
+        connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, annotationIndex](int index) {
+          if (index < 0 || index >= static_cast<int>(m_State.drawing.dimensionStyles.size()) || annotationIndex < 0 ||
+              annotationIndex >= static_cast<int>(m_State.drawing.cadAnnotations.size())) return;
+          CadAnnotation& target = m_State.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+          const DimensionStyle& selectedStyle = m_State.drawing.dimensionStyles[static_cast<size_t>(index)];
+          if (target.dimensionStyleName == selectedStyle.name) return;
+          PushUndoSnapshot(m_State, "Change dimension style");
+          target.dimensionStyleName = selectedStyle.name;
+          DimensionStyles::BakeTextOntoDimension(target, selectedStyle);
+          CadDimRefreshMeasurementText(&target, selectedStyle, CadAngleDisplaySettings(m_State));
+          BumpCadGpuCache(m_State);
+          QTimer::singleShot(0, this, [this] { Refresh(); });
+        });
+      }
+    }
+  }
+  if (effectiveSelection.size() == 1 && effectiveSelection.front().type == SelectedEntity::Type::Multileader) {
+    const int leaderIndex = effectiveSelection.front().index;
+    if (leaderIndex >= 0 && leaderIndex < static_cast<int>(st.drawing.cadMultileaders.size())) {
+      auto* style = new QComboBox(body);
+      style->setObjectName("propMultileaderStyle");
+      int current = 0;
+      for (size_t i = 0; i < st.drawing.multileaderStyles.size(); ++i) {
+        style->addItem(Text(st.drawing.multileaderStyles[i].name));
+        if (st.drawing.multileaderStyles[i].name == st.drawing.cadMultileaders[static_cast<size_t>(leaderIndex)].styleName)
+          current = static_cast<int>(i);
+      }
+      style->setCurrentIndex(current);
+      addRow(generalRows, "Multileader style", style);
+      connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, leaderIndex](int index) {
+        if (index < 0 || index >= static_cast<int>(m_State.drawing.multileaderStyles.size()) || leaderIndex < 0 ||
+            leaderIndex >= static_cast<int>(m_State.drawing.cadMultileaders.size())) return;
+        CadMultileader& leader = m_State.drawing.cadMultileaders[static_cast<size_t>(leaderIndex)];
+        const MultileaderStyle& selectedStyle = m_State.drawing.multileaderStyles[static_cast<size_t>(index)];
+        if (leader.styleName == selectedStyle.name) return;
+        PushUndoSnapshot(m_State, "Change multileader style");
+        leader.styleName = selectedStyle.name;
+        MultileaderStyles::BakeOntoMultileaderLabel(leader.label, selectedStyle);
+        BumpCadGpuCache(m_State);
+        QTimer::singleShot(0, this, [this] { Refresh(); });
+      });
+    }
+  }
   auto pickCombo = [&](const char* name, const QStringList& items, int current, bool mixed, std::function<void(int)> chosen) {
     auto* combo = new QComboBox(body);
     combo->setObjectName(name);
@@ -1724,6 +1823,7 @@ void EditorWindow::RefreshProperties() {
         if (index < 0 || static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size()) continue;
         SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<size_t>(index)];
         pt.labelStyleName = styleUtf8;
+        pt.labelSuppressed = false;
         pt.labelStyle = ResolveSurveyPointLabelStyle(pt, m_State.drawing.surveyPointStyles,
                                                      m_State.drawing.surveyPointLabelStyles);
         EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);

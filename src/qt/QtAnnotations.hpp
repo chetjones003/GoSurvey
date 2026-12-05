@@ -17,18 +17,24 @@ class QPainter;
 struct AppCommandState;
 struct Viewport;
 struct Camera;
+struct SurveyPointMovePreview {
+  int pointId;
+  bool labelOnly;
+  double dx, dy;
+};
 /// Laid-out height (pixels) of MTEXT \p wire at \p pixels text height wrapped at \p wrapWidthPx, using the
 /// renderer's own layout (SHX strokes or a Qt text document). Installed as AppCommandState::measureMtextHeight.
 float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::string& family, float wrapWidthPx);
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, float width, float height,
-                            SurveyLabelTextCache& surveyLabels);
+                            SurveyLabelTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
 /// The model's text, dimensions, multileaders and tables as \p viewport shows them on its sheet, into a
 /// \p width x \p height area, through \p camera. Near-white ink is drawn dark, as the sheet's linework is.
 void DrawQtViewportAnnotations(QPainter& painter, const AppCommandState& state, const Viewport& viewport,
                                const Camera& camera, float width, float height,
-                               SurveyLabelTextCache& surveyLabels);
+                               SurveyLabelTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
 /// Ghost annotation previews for MOVE/COPY/SCALE/ROTATE/MIRROR transform steps.
 void DrawQtTransformAnnotationPreviews(QPainter& painter, const AppCommandState& state, float cursorLocalX,
                                        float cursorLocalY, float width, float height);
 /// Paint the model's survey markers and optional IDs in the current camera and plot scale.
-void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float width, float height);
+void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float width, float height,
+                        const SurveyPointMovePreview* preview = nullptr);

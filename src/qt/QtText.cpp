@@ -113,8 +113,14 @@ void PopulateQtText(QTextDocument& document, float pixels, const std::string& wi
       if (!span.paraList.empty()) {
         const QTextBlock previous = cursor.block().previous();
         QTextList* list = previous.isValid() ? previous.textList() : nullptr;
-        if (list && list->format().style() == ListStyle(span.paraList)) list->add(cursor.block());
+        if (list && list->format().style() == ListStyle(span.paraList) &&
+            list->format().indent() == span.paraListDepth + 1) list->add(cursor.block());
         else cursor.createList(ListStyle(span.paraList));
+        if (QTextList* current = cursor.currentList()) {
+          QTextListFormat format = current->format();
+          format.setIndent(span.paraListDepth + 1);
+          current->setFormat(format);
+        }
       }
     }
     QTextCharFormat format;
@@ -249,7 +255,9 @@ std::string QtTextToMtextWire(const QTextDocument& document) {
           : align & Qt::AlignHCenter ? "c" : align & Qt::AlignRight ? "r" : align & Qt::AlignJustify ? "j" : "l";
       wire += std::string("[[pa:") + code + "]]";
     }
-    if (const QTextList* list = block.textList()) wire += std::string("[[li:") + ListName(list->format().style()) + "]]";
+    if (const QTextList* list = block.textList())
+      wire += std::string("[[li:") + ListName(list->format().style()) + ":" +
+              std::to_string(std::max(0, list->format().indent() - 1)) + "]]";
     for (auto it = block.begin(); !it.atEnd(); ++it) {
       const auto fragment = it.fragment();
       if (!fragment.isValid()) continue;

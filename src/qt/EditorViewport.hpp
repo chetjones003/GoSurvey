@@ -140,6 +140,29 @@ private:
   QPointF m_Last;
   ray3d::Vec3 m_Cursor;
   void DragAnnotationGrip(bool leftHeld);
+  void PaintSurveyPointGrips(QPainter& painter) const;
+  bool StartSurveyPointGrip(QPointF screen);
+  void UpdateSurveyPointGrip(QPointF screen);
+  void FinishSurveyPointGrip();
+  CadSnap::Hit FindGripMoveSnap(QPointF screen, const ray3d::Vec3& raw, CadSnap::SnapExclude exclude);
+  void UpdateTextMoveGrip(QPointF screen);
+  struct SurveyPointGrip {
+    int labelIndex;
+    QPointF marker;
+    QPointF label;
+    bool canMovePoint;
+  };
+  std::optional<SurveyPointGrip> SurveyPointGripAt(int pointIndex) const;
+  struct SurveyPointGripDrag {
+    int drawingIndex;
+    int pointId;
+    bool labelOnly;
+    QPointF press;
+    ray3d::Vec3 start;
+    ray3d::Vec3 anchor;
+    ray3d::Vec3 delta;
+  };
+  std::optional<SurveyPointGripDrag> m_SurveyPointGripDrag;
   bool AnnotationGripCursor(const CadAnnotation& ann, double* x, double* y) const;
   CadSnap::Hit m_Snap;
   bool m_Ready = false;

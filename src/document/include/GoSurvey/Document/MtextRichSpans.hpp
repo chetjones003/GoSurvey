@@ -47,6 +47,7 @@ struct MtextRichSpan {
   float widthFactor = 1.f;
   char paraAlign = 0;          ///< paragraph alignment: 0 = the object's, or one of l c r j d
   std::string paraList;        ///< paragraph list: empty, bullet, number, lower or upper
+  int paraListDepth = 0;       ///< zero-based nesting level
 };
 
 namespace mtextspans_detail {
@@ -86,6 +87,7 @@ struct StyleDepth {
   std::vector<float> hStack, qStack, tStack, wStack;
   char paraAlign = 0;
   std::string paraList;
+  int paraListDepth = 0;
 };
 
 /// `[[<name>:<number>]]` at \p i: the number, and \p outEnd past the tag.
@@ -170,6 +172,7 @@ inline void MtextRichBuildSpans(const std::string& wire, std::vector<MtextRichSp
     if (!st.wStack.empty()) s.widthFactor = st.wStack.back();
     s.paraAlign = st.paraAlign;
     s.paraList = st.paraList;
+    s.paraListDepth = st.paraListDepth;
     out->push_back(std::move(s));
     accLen = 0;
   };
@@ -245,8 +248,20 @@ inline void MtextRichBuildSpans(const std::string& wire, std::vector<MtextRichSp
           flush(); st.wStack.push_back(number); i = afterTag; hit = true;
         } else if (TryParseWordTag(wire, i, "pa", {"l", "c", "r", "j", "d"}, &afterTag, &word)) {
           flush(); st.paraAlign = word[0]; i = afterTag; hit = true;
-        } else if (TryParseWordTag(wire, i, "li", {"bullet", "number", "lower", "upper"}, &afterTag, &word)) {
-          flush(); st.paraList = word; i = afterTag; hit = true;
+        } else if (Starts(wire, i, "[[li:")) {
+          const size_t start = i + 5, close = wire.find("]]", start);
+          if (close != std::string::npos) {
+            const std::string value = wire.substr(start, close - start);
+            const size_t colon = value.find(':');
+            const std::string kind = value.substr(0, colon);
+            const std::string depth = colon == std::string::npos ? "0" : value.substr(colon + 1);
+            char* end = nullptr;
+            const long level = std::strtol(depth.c_str(), &end, 10);
+            if ((kind == "bullet" || kind == "number" || kind == "lower" || kind == "upper") &&
+                end == depth.c_str() + depth.size() && level >= 0 && level <= 8) {
+              flush(); st.paraList = kind; st.paraListDepth = static_cast<int>(level); i = close + 2; hit = true;
+            }
+          }
         }
       }
       if (!hit) {
@@ -259,6 +274,7 @@ inline void MtextRichBuildSpans(const std::string& wire, std::vector<MtextRichSp
       flush();
       st.paraAlign = 0;
       st.paraList.clear();
+      st.paraListDepth = 0;
     } else {
       take(i);
       ++i;
