@@ -18,6 +18,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QColor>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -45,6 +46,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPalette>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
@@ -106,6 +108,34 @@ QIcon CadCommandIcon(const QString& icon) {
   }
   result.addPixmap(QPixmap::fromImage(disabled), QIcon::Disabled);
   return result;
+}
+
+void ApplyCommandSuggestionAppearance(QListView* suggestions, bool dark) {
+  if (!suggestions) return;
+  const QColor background = dark ? QColor("#1d2227") : QColor("#ffffff");
+  QPalette palette = suggestions->palette();
+  palette.setColor(QPalette::Window, background);
+  palette.setColor(QPalette::Base, background);
+  suggestions->setPalette(palette);
+  suggestions->setAutoFillBackground(true);
+  if (auto* viewport = suggestions->viewport()) {
+    viewport->setPalette(palette);
+    viewport->setAutoFillBackground(true);
+  }
+  suggestions->setStyleSheet(dark ? QString::fromLatin1(
+      "QListView#commandSuggestionPopup { background-color:#1d2227; color:#e3ecf3; "
+      "border:1px solid #38434c; border-radius:7px; padding:4px; outline:none; }"
+      "QListView#commandSuggestionPopup::viewport { background-color:#1d2227; }"
+      "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
+      "QListView#commandSuggestionPopup::item:hover { background:rgba(255,255,255,14); color:#f4f8fc; }"
+      "QListView#commandSuggestionPopup::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; }")
+      : QString::fromLatin1(
+      "QListView#commandSuggestionPopup { background-color:#ffffff; color:#1f2831; "
+      "border:1px solid #c2cbd6; border-radius:7px; padding:4px; outline:none; }"
+      "QListView#commandSuggestionPopup::viewport { background-color:#ffffff; }"
+      "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
+      "QListView#commandSuggestionPopup::item:hover { background:rgba(24,38,56,10); color:#182028; }"
+      "QListView#commandSuggestionPopup::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; }"));
 }
 
 QString NormalizedCommandIconName(QString name) {
@@ -420,23 +450,8 @@ void EditorWindow::BuildDocks() {
   m_CommandSuggestions->setEditTriggers(QAbstractItemView::NoEditTriggers);
   m_CommandSuggestions->setIconSize(QSize(18, 18));
   m_CommandSuggestions->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-  m_CommandSuggestions->setAttribute(Qt::WA_TranslucentBackground, true);
-  const auto styleSuggestions = [this](bool dark) {
-    if (!m_CommandSuggestions) return;
-    m_CommandSuggestions->setStyleSheet(dark ? QString::fromLatin1(
-        "QListView#commandSuggestionPopup { background:#1d2227; color:#e3ecf3; "
-        "border:1px solid #38434c; border-radius:7px; padding:4px; outline:none; }"
-        "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
-        "QListView#commandSuggestionPopup::item:hover { background:rgba(255,255,255,14); color:#f4f8fc; }"
-        "QListView#commandSuggestionPopup::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; }")
-        : QString::fromLatin1(
-        "QListView#commandSuggestionPopup { background:#ffffff; color:#1f2831; "
-        "border:1px solid #c2cbd6; border-radius:7px; padding:4px; outline:none; }"
-        "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
-        "QListView#commandSuggestionPopup::item:hover { background:rgba(24,38,56,10); color:#182028; }"
-        "QListView#commandSuggestionPopup::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; }"));
-  };
-  styleSuggestions(!qApp->property("cadLightTheme").toBool());
+  m_CommandSuggestions->setAttribute(Qt::WA_TranslucentBackground, false);
+  ApplyCommandSuggestionAppearance(m_CommandSuggestions, !qApp->property("cadLightTheme").toBool());
   m_CommandSuggestionModel = new QStandardItemModel(m_CommandSuggestions);
   m_CommandSuggestions->setModel(m_CommandSuggestionModel);
 
@@ -710,20 +725,7 @@ void EditorWindow::changeEvent(QEvent* event) {
       ShowPipeFittingPalette();
     ApplySurveyReportsAppearance(dark);
     ApplyRibbonAppearance(dark);
-    if (m_CommandSuggestions) {
-      m_CommandSuggestions->setStyleSheet(dark ? QString::fromLatin1(
-          "QListView#commandSuggestionPopup { background:#1d2227; color:#e3ecf3; "
-          "border:1px solid #38434c; border-radius:7px; padding:4px; outline:none; }"
-          "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
-          "QListView#commandSuggestionPopup::item:hover { background:rgba(255,255,255,14); color:#f4f8fc; }"
-          "QListView#commandSuggestionPopup::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; }")
-          : QString::fromLatin1(
-          "QListView#commandSuggestionPopup { background:#ffffff; color:#1f2831; "
-          "border:1px solid #c2cbd6; border-radius:7px; padding:4px; outline:none; }"
-          "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
-          "QListView#commandSuggestionPopup::item:hover { background:rgba(24,38,56,10); color:#182028; }"
-          "QListView#commandSuggestionPopup::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; }"));
-    }
+    ApplyCommandSuggestionAppearance(m_CommandSuggestions, dark);
     const QIcon searchIcon(QtAsset(dark ? "icons/search_dark.svg" : "icons/search_light.svg"));
     if (auto* search = findChild<QLineEdit*>("recentDrawingSearch"))
       if (auto* icon = search->findChild<QAction*>("recentDrawingSearchIcon")) icon->setIcon(searchIcon);

@@ -409,10 +409,12 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     card->setObjectName(name);
     card->setAccessibleName(titleText);
     card->setCursor(Qt::PointingHandCursor);
-    card->setMinimumHeight(48);
+    // Leave enough vertical room for both labels when Windows text scaling enlarges
+    // the system font. A 48 px card lets the two rows collide on high-DPI displays.
+    card->setMinimumHeight(64);
     card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     card->setStyleSheet(QString(
-        "QPushButton#%1 { text-align:left; background:%2; border:1px solid %3; border-left:3px solid %4; border-radius:8px; padding:0; }"
+        "QPushButton#%1 { text-align:left; background:%2; border:1px solid %3; border-left:3px solid %4; border-radius:8px; padding:0; min-height:64px; }"
         "QPushButton#%1:hover { background:%5; border-color:%6; }"
         "QPushButton#%1:pressed { background:%7; }")
         .arg(name, cardColor, edgeColor, accent,
