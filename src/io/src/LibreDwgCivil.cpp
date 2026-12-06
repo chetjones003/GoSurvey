@@ -777,7 +777,7 @@ std::u16string ReadTinMetadataName(const unsigned char* bytes, std::size_t bitCo
 
 std::optional<TinSurfaceRecord> ReadTinTables(const unsigned char* bytes, std::size_t bitCount,
                                               std::size_t firstVertex, std::size_t vertexCount,
-                                              TinSurfaceIdentity* identity) {
+                                              TinSurfaceIdentity* identity, std::size_t* metadataStart) {
   Cursor header(bytes, bitCount, firstVertex + (vertexCount - 1) * kTinRecordBits + kTinCoordinateBits);
   uint32_t triangleCount = 0;
   if (!header.Long(&triangleCount) || triangleCount == 0 || triangleCount > 2 * vertexCount ||
@@ -785,6 +785,7 @@ std::optional<TinSurfaceRecord> ReadTinTables(const unsigned char* bytes, std::s
     return std::nullopt;
   const std::size_t tableStart = header.position;
   const std::size_t tableEnd = tableStart + static_cast<std::size_t>(triangleCount) * kTinRecordBits;
+  if (metadataStart) *metadataStart = std::min(*metadataStart, tableEnd);
 
   std::vector<double> allVertices(vertexCount * 3);
   for (std::size_t i = 0; i < vertexCount; ++i)
@@ -1553,15 +1554,22 @@ std::optional<TinSurfaceRecord> DecodeTinSurface(const unsigned char* unknownBit
       signature != kTinSignature || !ReadBits(unknownBits, unknownBitCount, 16, 19, &revision))
     return std::nullopt;
   if (identity) identity->revision = revision;
+  std::size_t metadataStart = unknownBitCount;
   for (std::size_t start = 35; start + kTinMinVertices * kTinRecordBits <= unknownBitCount; ++start) {
     if (!PlausibleVertexAt(unknownBits, unknownBitCount, start)) continue;
     std::size_t count = 1;
     while (PlausibleVertexAt(unknownBits, unknownBitCount, start + count * kTinRecordBits)) ++count;
     if (count >= kTinMinVertices) {
-      if (auto surface = ReadTinTables(unknownBits, unknownBitCount, start, count, identity)) return surface;
+      if (auto surface = ReadTinTables(unknownBits, unknownBitCount, start, count, identity,
+                                       identity ? &metadataStart : nullptr))
+        return surface;
       start += (count - 1) * kTinRecordBits;  // a vertex-shaped run that is not the surface's table
     }
   }
+  // A corrupt triangle can leave the metadata intact. Search once after trying the table
+  // candidates, and require the metadata tag rather than guessing from an edit-record offset.
+  if (identity && identity->name.empty())
+    identity->name = ReadTinMetadataName(unknownBits, unknownBitCount, metadataStart);
   return std::nullopt;
 }
 

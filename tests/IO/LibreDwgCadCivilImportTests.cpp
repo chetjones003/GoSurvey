@@ -802,6 +802,12 @@ TEST_CASE("Civil TIN decoder refuses payloads it cannot verify without returning
   const auto renamedEdit = libredwgcivil::DecodeTinSurface(copy.data(), bits);
   REQUIRE(renamedEdit.has_value());
   CHECK(renamedEdit->name == u"Surface");
+
+  // Corrupt the first triangle's vertex index while leaving the name record intact.
+  constexpr std::size_t corruptIndexBit = 481665 + 24;
+  copy[corruptIndexBit / 8] ^= static_cast<unsigned char>(0x80u >> (corruptIndexBit % 8));
+  CHECK_FALSE(libredwgcivil::DecodeTinSurface(copy.data(), bits, &identity).has_value());
+  CHECK(identity.name == u"Surface");
   dwg_free(&drawing);
 }
 
