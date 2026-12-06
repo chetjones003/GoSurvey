@@ -104,7 +104,7 @@ private:
   AppCommandState& m_State;
   std::vector<std::string>& m_Log;
   std::unique_ptr<ViewportRenderer> m_Renderer;
-  SurveyLabelTextCache m_SurveyLabelText;
+  QtAnnotationTextCache m_AnnotationText;
   std::unique_ptr<QOpenGLBuffer> m_ClipMaskBuffer;
   std::unique_ptr<QOpenGLShaderProgram> m_ClipMaskProgram;
   std::unique_ptr<QOpenGLTextureBlitter> m_TextureBlitter;

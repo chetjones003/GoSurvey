@@ -2,18 +2,29 @@
 #include <string>
 #include <QByteArray>
 #include <QCache>
+#include <QImage>
+#include <QRectF>
 #include <QTextDocument>
 
-// Keeps laid-out survey label text available across viewport redraws.
-class SurveyLabelTextCache {
+class QPainter;
+struct CadAnnotation;
+
+// Keeps annotation text available across viewport redraws.
+class QtAnnotationTextCache {
  public:
   QTextDocument& layout(float pixels, const std::string& text, const std::string& family, const QColor& color);
+  bool drawModelText(QPainter& painter, const CadAnnotation& annotation, const std::string& text,
+                     const QColor& color, float fontPixels, double worldPerPixel);
 
  private:
+  struct ModelTextImage {
+    QImage image;
+    QRectF bounds;
+  };
   QCache<QByteArray, QTextDocument> m_Layouts{4096};
+  QCache<QByteArray, ModelTextImage> m_ModelText{32 * 1024 * 1024};
 };
 
-class QPainter;
 struct AppCommandState;
 struct Viewport;
 struct Camera;
@@ -26,12 +37,12 @@ struct SurveyPointMovePreview {
 /// renderer's own layout (SHX strokes or a Qt text document). Installed as AppCommandState::measureMtextHeight.
 float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::string& family, float wrapWidthPx);
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, float width, float height,
-                            SurveyLabelTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
+                            QtAnnotationTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
 /// The model's text, dimensions, multileaders and tables as \p viewport shows them on its sheet, into a
 /// \p width x \p height area, through \p camera. Near-white ink is drawn dark, as the sheet's linework is.
 void DrawQtViewportAnnotations(QPainter& painter, const AppCommandState& state, const Viewport& viewport,
                                const Camera& camera, float width, float height,
-                               SurveyLabelTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
+                               QtAnnotationTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
 /// Ghost annotation previews for MOVE/COPY/SCALE/ROTATE/MIRROR transform steps.
 void DrawQtTransformAnnotationPreviews(QPainter& painter, const AppCommandState& state, float cursorLocalX,
                                        float cursorLocalY, float width, float height);

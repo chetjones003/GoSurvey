@@ -2560,11 +2560,26 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   hoverWait.exec();
   const auto* hoverCard = m_Viewport->findChild<QLabel*>("viewportObjectHoverCard");
   const bool hoverVisible = hoverCard && hoverCard->isVisible() && hoverCard->text().contains("Survey point 741");
+  bool navigationSnap = false;
+  for (const auto kind : {AppCommandState::Kind::Pan, AppCommandState::Kind::Orbit}) {
+    const QString command = kind == AppCommandState::Kind::Pan ? QStringLiteral("PAN") : QStringLiteral("ORBIT");
+    m_State.viewportSnapPickValid = true;  // A snap left by the preceding drawing command.
+    Submit(command);
+    if (m_State.active != kind) { error = command + " did not activate"; return false; }
+    navigationSnap |= m_State.viewportSnapPickValid;
+    QCoreApplication::sendEvent(m_Viewport, &move);
+    navigationSnap |= m_State.viewportSnapPickValid;
+    CancelActiveCommand(m_State, m_Log);
+  }
   QEvent leave(QEvent::Leave);
   QCoreApplication::sendEvent(m_Viewport, &leave);
   m_State.drawing.surveyPoints.pop_back();
   if (!hoverVisible || hoverCard->isVisible()) {
     error = "Survey point rollover did not appear after dwelling and clear on leave";
+    return false;
+  }
+  if (navigationSnap) {
+    error = "PAN and ORBIT must clear object snaps";
     return false;
   }
   Submit("TS SETTINGS");
