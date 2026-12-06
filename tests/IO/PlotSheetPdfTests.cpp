@@ -13,6 +13,7 @@
 #include "io/src/PlotStyleTable.hpp"
 
 #include <fpdf_edit.h>
+#include <fpdf_transformpage.h>
 #include <fpdfview.h>
 #include <miniz.h>
 
@@ -763,6 +764,86 @@ AppCommandState LandscapeSheet() {
 }
 
 }  // namespace
+
+TEST_CASE("A viewport clips glyphs across its custom boundary", "[plot][issue1543]") {
+  AppCommandState st = LandscapeSheet();
+  auto& layout = st.drawing.paperLayouts[0];
+  Viewport vp;
+  vp.paperXIn = 2.f;
+  vp.paperYIn = 2.f;
+  vp.paperWIn = 4.f;
+  vp.paperHIn = 4.f;
+  vp.scaleModelPerPaperIn = 1.f;
+  vp.clipBoundary = {{2.f, 2.f, 0.f}, {6.f, 2.f, 0.f}, {2.f, 6.f, 0.f}};
+  layout.viewports.push_back(vp);
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  CadAnnotation text;
+  text.kind = CadAnnotation::Kind::Text;
+  text.text = "MMMMMMMM";
+  bool shx = false;
+  SECTION("TrueType") { text.fontFamily = "Arial"; }
+  SECTION("SHX") {
+    text.fontFamily = "romans.shx";
+    shx = true;
+  }
+  text.plottedHeightInches = 0.5f;
+  text.insX = -2.4f;  // baseline starts outside the rectangle and runs through the triangle
+  text.insY = -0.75f;
+  st.drawing.cadAnnotations.push_back(text);
+  text.insX = -20.f;
+  st.drawing.cadAnnotations.push_back(text);
+
+  const auto path = std::filesystem::temp_directory_path() /
+                    (shx ? "gosurvey-1543-shx-clip.pdf" : "gosurvey-1543-ttf-clip.pdf");
+  std::vector<std::string> log;
+  FPDF_InitLibrary();
+  const bool plotted = PlotLayoutsToPdf(st, {0}, path.string().c_str(), log);
+  INFO((log.empty() ? std::string() : log.back()));
+  REQUIRE(plotted);
+  FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+  REQUIRE(doc);
+  FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+  REQUIRE(page);
+  bool found = false;
+  int labelObjects = 0;
+  for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+    FPDF_PAGEOBJECT form = FPDFPage_GetObject(page, i);
+    if (FPDFPageObj_GetType(form) != FPDF_PAGEOBJ_FORM)
+      continue;
+    for (int j = 0; j < FPDFFormObj_CountObjects(form); ++j) {
+      FPDF_PAGEOBJECT object = FPDFFormObj_GetObject(form, j);
+      if (FPDFPageObj_GetType(object) != (shx ? FPDF_PAGEOBJ_PATH : FPDF_PAGEOBJ_TEXT))
+        continue;
+      ++labelObjects;
+      FPDF_CLIPPATH clip = FPDFPageObj_GetClipPath(object);
+      if (!clip)
+        continue;
+      for (int k = 0; k < FPDFClipPath_CountPaths(clip); ++k)
+        found |= FPDFClipPath_CountPathSegments(clip, k) == 4 &&
+                 FPDFPathSegment_GetClose(FPDFClipPath_GetPathSegment(clip, k, 3));
+    }
+  }
+  FPDF_ClosePage(page);
+  FPDF_CloseDocument(doc);
+  std::filesystem::remove(path);
+  CHECK(found);
+  CHECK(labelObjects == 1);
+}
+
+TEST_CASE("Fit ignores a distant off viewport", "[plot][issue1543]") {
+  AppCommandState st = LandscapeSheet();
+  auto& layout = st.drawing.paperLayouts[0];
+  layout.fitToPaper = true;
+  layout.paperLines = {1.f, 1.f, 0.f, 3.f, 2.f, 0.f};
+  const auto expected = PlotPathPoints(st, "1543-no-viewport");
+  REQUIRE_FALSE(expected.empty());
+  Viewport vp;
+  vp.on = false;
+  vp.paperXIn = 100.f;
+  vp.paperYIn = 100.f;
+  layout.viewports.push_back(vp);
+  CHECK(PlotPathPoints(st, "1543-off-viewport") == expected);
+}
 
 TEST_CASE("A sheet TEXT plots its baseline one height down its own Y axis, at any angle (issue #1700)", "[plot][issue1700]") {
   for (const double deg : {0.0, 30.0, 90.0, 180.0}) {
