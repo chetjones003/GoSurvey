@@ -12,17 +12,17 @@
 
 namespace {
 constexpr double kTabRadius = 4.0;
-constexpr int kTabPadLeft = 10;
+constexpr int kTabPadLeft = 12;
 constexpr int kTabPadRight = 8;
 constexpr int kCloseSize = 16;
 
-// Flat-edged tab with two rounded corners; the active tab stands taller than the others. Document tabs
-// round the top corners, Space tabs (below the viewport) round the bottom ones.
-QPainterPath TabShape(const QRect& tab, bool selected, bool below) {
-  const double inset = selected ? 1.0 : 2.5;
+// Flat-edged tab with two rounded corners. Document tabs round the top corners, Space tabs (below the
+// viewport) round the bottom ones. Every tab is the same height; only the active one is filled.
+QPainterPath TabShape(const QRect& tab, bool /*selected*/, bool below) {
+  const double inset = 3.0;
   QPainterPath shape;
   if (!below) {
-    const QRectF rect = QRectF(tab).adjusted(1.5, inset, -1.5, -0.5);
+    const QRectF rect = QRectF(tab).adjusted(2, inset, -2, -0.5);
     shape.moveTo(rect.left(), rect.bottom());
     shape.lineTo(rect.left(), rect.top() + kTabRadius);
     shape.quadTo(rect.left(), rect.top(), rect.left() + kTabRadius, rect.top());
@@ -30,7 +30,7 @@ QPainterPath TabShape(const QRect& tab, bool selected, bool below) {
     shape.quadTo(rect.right(), rect.top(), rect.right(), rect.top() + kTabRadius);
     shape.lineTo(rect.right(), rect.bottom());
   } else {
-    const QRectF rect = QRectF(tab).adjusted(1.5, 0.5, -1.5, -inset);
+    const QRectF rect = QRectF(tab).adjusted(2, 0.5, -2, -inset);
     shape.moveTo(rect.left(), rect.top());
     shape.lineTo(rect.left(), rect.bottom() - kTabRadius);
     shape.quadTo(rect.left(), rect.bottom(), rect.left() + kTabRadius, rect.bottom());
@@ -43,8 +43,8 @@ QPainterPath TabShape(const QRect& tab, bool selected, bool below) {
 }
 
 // Vertical band of the tab that holds the label and the close button.
-QRect TabContent(const QRect& tab, bool selected, bool below) {
-  const int margin = selected ? 1 : 3;
+QRect TabContent(const QRect& tab, bool /*selected*/, bool below) {
+  const int margin = 3;
   const int top = below ? tab.top() + 1 : tab.top() + margin;
   const int bottom = below ? tab.bottom() - margin : tab.bottom() - 1;
   return QRect(tab.left() + kTabPadLeft, top, tab.width() - kTabPadLeft - kTabPadRight, bottom - top);
@@ -63,10 +63,10 @@ class TabCloseButton final : public QToolButton {
     const bool hot = underMouse() || hasFocus();
     if (hot) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(QColor(dark ? "#6f808c" : "#b5bec7"));
+      painter.setBrush(QColor(dark ? "#3a454f" : "#dfe5eb"));
       painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
     }
-    painter.setPen(QPen(QColor(dark ? (hot ? "#ffffff" : "#c3ced6") : (hot ? "#20262d" : "#4b5a66")), 1.4,
+    painter.setPen(QPen(QColor(dark ? (hot ? "#ffffff" : "#93a1ad") : (hot ? "#1f2831" : "#66727e")), 1.4,
                         Qt::SolidLine, Qt::RoundCap));
     const QPointF c = QRectF(rect()).center();
     constexpr double r = 3.6;
@@ -84,7 +84,7 @@ DrawingDocumentTabBar::DrawingDocumentTabBar(QWidget* parent, Kind kind) : QTabB
   setTabsClosable(kind == Kind::Document);
   setElideMode(Qt::ElideRight);
   setUsesScrollButtons(true);
-  setFixedHeight(kind == Kind::Document ? 23 : 20);
+  setFixedHeight(kind == Kind::Document ? 30 : 23);
   if (kind == Kind::Space) setShape(QTabBar::RoundedSouth);
 }
 
@@ -158,12 +158,17 @@ void DrawingDocumentTabBar::paintEvent(QPaintEvent*) {
     const bool selected = index == currentIndex();
     const QRect tab = tabRect(index);
     const QPainterPath shape = TabShape(tab, selected, m_Kind == Kind::Space);
-    const QColor fill = selected ? QColor(dark ? "#52616d" : "#ffffff")
-        : QColor(dark ? (m_HoverTab == index ? "#3b454d" : "#303940")
-                      : (m_HoverTab == index ? "#e4e8ed" : "#ccd3da"));
-    painter.setBrush(fill);
-    painter.setPen(QColor(dark ? (selected ? "#8999a5" : "#65737d") : "#8b98a4"));
-    painter.drawPath(shape);
+    // The active tab takes the panel surface and border, so it reads as the page it opens; the others are
+    // plain labels on the strip until the pointer is over them.
+    if (selected) {
+      painter.setBrush(QColor(dark ? "#1d2227" : "#ffffff"));
+      painter.setPen(QColor(dark ? "#3a454f" : "#c2cbd6"));
+      painter.drawPath(shape);
+    } else if (m_HoverTab == index) {
+      painter.setBrush(QColor(dark ? "#232a31" : "#dfe5eb"));
+      painter.setPen(Qt::NoPen);
+      painter.drawPath(shape);
+    }
     if (selected) {
       const QRectF bounds = shape.boundingRect();
       painter.setPen(QPen(QColor(QtAccentFor(dark).strong), 2));
@@ -180,7 +185,7 @@ void DrawingDocumentTabBar::paintEvent(QPaintEvent*) {
     QFont labelFont = font();
     labelFont.setWeight(selected ? QFont::DemiBold : QFont::Normal);
     painter.setFont(labelFont);
-    painter.setPen(QColor(dark ? (selected ? "#ffffff" : "#d3dce2") : "#26333e"));
+    painter.setPen(QColor(dark ? (selected ? "#f4f8fc" : "#aab7c2") : (selected ? "#19212a" : "#4a5662")));
     const QString label = painter.fontMetrics().elidedText(tabText(index), Qt::ElideRight, content.width());
     painter.drawText(content, Qt::AlignLeft | Qt::AlignVCenter, label);
     if (selected && hasFocus() && focus.state.testFlag(QStyle::State_KeyboardFocusChange)) {
