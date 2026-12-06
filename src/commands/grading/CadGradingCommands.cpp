@@ -1,6 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "engine/StepEngine.hpp"
 #include "surface/CadSurfaceInternal.hpp"
+#include "grading/CadGradingDaylight.hpp"
 #include "CadCoordinateFrame.hpp"
 #include <GoSurvey/Terrain/daylight.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
@@ -257,24 +258,17 @@ CadGradingGroupMember BakeGradingMember(const AppCommandState &st,
                                         std::uint64_t id,
                                         const ResolvedChain &baseline,
                                         const ResolvedChain &daylight) {
+  const auto local = [&](const ResolvedChain& chain) {
+    std::vector<double> xyz;
+    xyz.reserve(chain.verts.size() * 3);
+    for (const auto& v : chain.verts)
+      xyz.insert(xyz.end(), {v[0] - st.drawing.worldDocumentOriginX, v[1] - st.drawing.worldDocumentOriginY, v[2]});
+    return xyz;
+  };
   CadGradingGroupMember member;
   member.gradingId = id;
-  const size_t n = baseline.verts.size();
-  std::vector<std::vector<double>> strips;
-  strips.reserve(n);
-  for (size_t i = 0; i < (baseline.closed ? n : n - 1); ++i) {
-    const size_t j = (i + 1) % n;
-    std::vector<double> strip;
-    strip.reserve(12);
-    for (const auto &v : {baseline.verts[i], baseline.verts[j],
-                          daylight.verts[j], daylight.verts[i]}) {
-      strip.push_back(v[0] - st.drawing.worldDocumentOriginX);
-      strip.push_back(v[1] - st.drawing.worldDocumentOriginY);
-      strip.push_back(v[2]);
-    }
-    strips.push_back(std::move(strip));
-  }
-  member.strips = std::make_shared<const std::vector<std::vector<double>>>(std::move(strips));
+  member.strips = std::make_shared<const std::vector<std::vector<double>>>(
+      GradingMemberStrips(local(baseline), local(daylight), baseline.closed));
   return member;
 }
 
@@ -319,114 +313,28 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
     return;
   }
 
-  std::vector<double> xy;
-  xy.reserve(static_cast<size_t>(nv) * 2);
-  for (int k = 0; k < nv; ++k) {
-    xy.push_back(st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 0]);
-    xy.push_back(st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 1]);
-  }
-  std::vector<double> nxy;
-  if (!BaselineOutwardNormals(xy, closed, st.gradingSideLeft, &nxy)) {
+  std::vector<double> baselineXyz(st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(v0) * 3,
+                                  st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(v1) * 3);
+  CadGradingDefinition params;
+  params.cutRun = st.gradingCutRun;
+  params.fillRun = st.gradingFillRun;
+  params.sideLeft = st.gradingSideLeft;
+  params.target = st.gradingTarget;
+  params.targetValue = st.gradingTargetValue;
+  params.distanceGradePercent = st.gradingDistanceGradePercent;
+  GradingDaylightLine line;
+  if (!ComputeGradingDaylightLine(params, ground.get(), GradingDaylightSearch(surf), baselineXyz, closed, &line)) {
     log.push_back("GRADING - the baseline has no two distinct points, so there is no outward.");
     return;
   }
-
-  // The step is scaled to the surface's own triangle spacing rather than fixed, which is what keeps
-  // REQ-398's stated known limit tracking the data instead of a constant.
-  DaylightSearch search;
-  search.stepFt = 1.0;
-  search.maxOffsetFt = 1000.0;
-  if (surf && surf->tin && surf->tin->indices.size() >= 3 && surf->tin->vertsXyz.size() >= 6) {
-    // Representative triangle span = sqrt(plan bbox area / triangle count), halved so the march
-    // cannot stride over a whole triangle. Clamped so a pathological surface cannot make the search
-    // either useless or unbearably slow.
-    double minX = surf->tin->vertsXyz[0], maxX = minX;
-    double minY = surf->tin->vertsXyz[1], maxY = minY;
-    for (size_t k = 0; k + 2 < surf->tin->vertsXyz.size(); k += 3) {
-      minX = std::min(minX, surf->tin->vertsXyz[k]);
-      maxX = std::max(maxX, surf->tin->vertsXyz[k]);
-      minY = std::min(minY, surf->tin->vertsXyz[k + 1]);
-      maxY = std::max(maxY, surf->tin->vertsXyz[k + 1]);
-    }
-    const size_t tris = std::max<size_t>(surf->tin->indices.size() / 3, 1);
-    const double area = std::max(1.0, (maxX - minX) * (maxY - minY));
-    const double triSpan = std::sqrt(area / static_cast<double>(tris));
-    search.stepFt = std::clamp(triSpan * 0.5, 0.05, 10.0);
-    search.maxOffsetFt = std::max(100.0, std::hypot(maxX - minX, maxY - minY));
-  }
-
   SideSlopes slopes;
-  slopes.cutRun = st.gradingCutRun;
-  slopes.fillRun = st.gradingFillRun;
-
-  std::vector<double> out;        // XYZ of the daylight line
-  std::vector<uint8_t> outElev;   // every daylight point carries a real elevation, so none is a PI-only
-  int cut = 0, fill = 0, onGrade = 0;
-  int offSurface = 0, neverMet = 0, degenerate = 0;
-
-  for (int k = 0; k < nv; ++k) {
-    const double bx = st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 0];
-    const double by = st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 1];
-    const double bz = st.drawing.featureLineVerts[(static_cast<size_t>(v0)+ k) * 3 + 2];
-    const double dx = nxy[static_cast<size_t>(k) * 2 + 0];
-    const double dy = nxy[static_cast<size_t>(k) * 2 + 1];
-    if (dx == 0.0 && dy == 0.0) {
-      ++degenerate;
-      continue;
-    }
-
-    DaylightPoint d;
-    if (st.gradingTarget == CadGradingDefinition::Target::Surface) {
-      d = SolveDaylightPoint(*ground, bx, by, bz, dx, dy, slopes, search);
-    } else {
-      double offset = 0.0, z = bz;
-      switch (st.gradingTarget) {
-        case CadGradingDefinition::Target::Distance:
-          offset = st.gradingTargetValue;
-          z += offset * st.gradingDistanceGradePercent / 100.0;
-          break;
-        case CadGradingDefinition::Target::AbsoluteElevation: {
-          z = st.gradingTargetValue;
-          const double delta = z - bz;
-          offset = std::abs(delta) * (delta > 0.0 ? slopes.cutRun : slopes.fillRun);
-          break;
-        }
-        case CadGradingDefinition::Target::RelativeElevation: {
-          const double delta = st.gradingTargetValue;
-          z += delta;
-          offset = std::abs(delta) * (delta > 0.0 ? slopes.cutRun : slopes.fillRun);
-          break;
-        }
-        case CadGradingDefinition::Target::Surface: break;
-      }
-      d.daylighted = true;
-      d.offset = offset;
-      d.x = bx + dx * offset;
-      d.y = by + dy * offset;
-      d.z = z;
-      if (!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z) ||
-          !std::isfinite(offset) || offset < 0.0) d.daylighted = false;
-    }
-    if (!d.daylighted) {
-      switch (d.why) {
-        case DaylightFailure::BaselineOutsideSurface:
-        case DaylightFailure::SlopeLeftSurface: ++offSurface; break;
-        case DaylightFailure::NeverMeets:       ++neverMet; break;
-        default:                                ++degenerate; break;
-      }
-      continue;
-    }
-    if (d.offset <= 1e-9)
-      ++onGrade;
-    else if (d.inCut)
-      ++cut;
-    else
-      ++fill;
-    out.push_back(d.x);
-    out.push_back(d.y);
-    out.push_back(d.z);
-    outElev.push_back(0);
-  }
+  slopes.cutRun = params.cutRun;
+  slopes.fillRun = params.fillRun;
+  const std::vector<double>& out = line.xyz;  // XYZ of the daylight line
+  // Every daylight point carries a real elevation, so none is a PI-only.
+  const std::vector<uint8_t> outElev(out.size() / 3, 0);
+  const int cut = line.cut, fill = line.fill, onGrade = line.onGrade;
+  const int offSurface = line.offSurface, neverMet = line.neverMet, degenerate = line.degenerate;
 
   const size_t got = out.size() / 3;
   const size_t need = closed ? 3u : 2u;
@@ -460,17 +368,11 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
   const auto* gs = st.sessionAs<stepengine::GradingSession>();
   const std::uint64_t baselineId = gs ? gs->baselineId : 0;
   const std::uint64_t editId = gs ? gs->editId : 0;
-  CadGradingDefinition def;
+  CadGradingDefinition def = params;
   def.baselineId = baselineId;
   def.surfaceId = static_cast<size_t>(si) < st.drawing.cadSurfaceAttrs.size()
                       ? st.drawing.cadSurfaceAttrs[static_cast<size_t>(si)].id
                       : 0;
-  def.cutRun = slopes.cutRun;
-  def.fillRun = slopes.fillRun;
-  def.sideLeft = st.gradingSideLeft;
-  def.target = st.gradingTarget;
-  def.targetValue = st.gradingTargetValue;
-  def.distanceGradePercent = st.gradingDistanceGradePercent;
   const std::string description = "REQ-398 daylight line: cut " + FormatSlope(slopes.cutRun) +
                                   ", fill " + FormatSlope(slopes.fillRun) + ", " +
                                   GradingTargetDescription(st, surf);

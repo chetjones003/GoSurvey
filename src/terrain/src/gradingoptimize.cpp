@@ -28,18 +28,35 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices,
     double targetNetFt3, const std::atomic<bool>* cancel,
     const std::function<void(const GradingOptimizationStep&)>& onStep) {
+  if (std::isfinite(targetNetFt3) &&
+      (!IsValidTin(groundVertsXyz, groundIndices) || !IsValidTin(designVertsXyz, designIndices))) {
+    GradingOptimizationResult refused;
+    refused.targetNetFt3 = targetNetFt3;
+    refused.message = "The ground and the grading group must both have a valid built triangulation.";
+    return refused;
+  }
+  std::vector<double> shifted = designVertsXyz;
+  const auto volumeAt = [&](double offset, SurfaceVolumeResult* volume) {
+    for (std::size_t i = 2; i < shifted.size(); i += 3) {
+      shifted[i] = designVertsXyz[i] + offset;
+      if (!std::isfinite(shifted[i])) return false;
+    }
+    *volume = ComputeSurfaceVolume(groundVertsXyz, groundIndices, shifted, designIndices);
+    return true;
+  };
+  return OptimizeGradingOffset(volumeAt, targetNetFt3, cancel, onStep);
+}
+
+GradingOptimizationResult OptimizeGradingOffset(const GradingVolumeAtOffset& volumeAt, double targetNetFt3,
+                                                const std::atomic<bool>* cancel,
+                                                const std::function<void(const GradingOptimizationStep&)>& onStep) {
   GradingOptimizationResult result;
   result.targetNetFt3 = targetNetFt3;
   if (!std::isfinite(targetNetFt3)) {
     result.message = "The target net volume must be a finite number.";
     return result;
   }
-  if (!IsValidTin(groundVertsXyz, groundIndices) || !IsValidTin(designVertsXyz, designIndices)) {
-    result.message = "The ground and the grading group must both have a valid built triangulation.";
-    return result;
-  }
 
-  std::vector<double> shifted = designVertsXyz;
   double a = 0.0, b = 0.0;  // the search interval; it holds the target once `bracketed`
   bool bracketed = false;
   // Net minus target at `offset`, or false when that offset leaves no usable comparison.
@@ -49,12 +66,7 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
       result.cancelled = true;
       return false;
     }
-    if (!std::isfinite(offset)) return false;
-    for (std::size_t i = 2; i < shifted.size(); i += 3) {
-      shifted[i] = designVertsXyz[i] + offset;
-      if (!std::isfinite(shifted[i])) return false;
-    }
-    *volume = ComputeSurfaceVolume(groundVertsXyz, groundIndices, shifted, designIndices);
+    if (!std::isfinite(offset) || !volumeAt(offset, volume)) return false;
     if (!volume->overlapped || !std::isfinite(volume->netFt3)) return false;
     *error = volume->netFt3 - targetNetFt3;
     if (onStep) {

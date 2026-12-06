@@ -1214,53 +1214,70 @@ void TickVolumeDashboard(AppCommandState& st) {
   dash.job = std::move(job);
 }
 
+bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members, SurfaceBuildInputs& in,
+                              std::string* why) {
+  const auto refuse = [why](std::string reason) {
+    if (why) *why = std::move(reason);
+    return false;
+  };
+  for (const auto& member : members) {
+    if (!member.strips) return refuse("missing baked grading strips");
+    for (const auto& strip : *member.strips) {
+      if (((member.infill && (strip.size() < 9 || strip.size() % 3 != 0)) ||
+           (!member.infill && strip.size() != 12)) ||
+          !std::all_of(strip.begin(), strip.end(), [](double v) { return std::isfinite(v); }))
+        return refuse("invalid baked grading strip");
+      if (member.infill) {
+        std::string polygonError;
+        if (!IsSimpleInfillPolygon(strip, &polygonError)) return refuse("infill " + polygonError);
+      }
+      ResolvedChain chain;
+      TinBoundaryLoop loop;
+      loop.kind = TinBoundaryKind::Clip;
+      for (size_t v = 0; v < strip.size(); v += 3) {
+        const double x = strip[v] + in.originX, y = strip[v + 1] + in.originY;
+        chain.verts.push_back({x, y, strip[v + 2]});
+        loop.ring.emplace_back(x, y);
+      }
+      AppendChainConstraints(chain, true, in.constraints, &in.constraintSourceIds, member.gradingId);
+      in.cullLoops.push_back(std::move(loop));
+    }
+  }
+  if (!TinFindCrossingConflicts(in.constraints).empty())
+    return refuse("grading strips cross at different elevations");
+  return true;
+}
+
+std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members, double originX,
+                                             double originY, std::string* why) {
+  SurfaceBuildInputs in;
+  in.originX = originX;
+  in.originY = originY;
+  if (!AppendGradingGroupInputs(members, in, why)) return nullptr;
+  const TinBuildResult r = RunSurfaceBuild(in);
+  if (r.conflictingDuplicates > 0 || r.constraintsUnresolved > 0) {
+    if (why) *why = "conflicting grading elevations or unresolved grading boundary edges";
+    return nullptr;
+  }
+  if (!r.ok()) {
+    if (why) *why = r.message;
+    return nullptr;
+  }
+  auto tin = ToLocalTin(r, originX, originY);
+  if (!tin && why) *why = "boundaries left no surface";
+  return tin;
+}
+
 SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log) {
   SurfaceBuildInputs in;
   in.originX = st.drawing.worldDocumentOriginX;
   in.originY = st.drawing.worldDocumentOriginY;
 
   if (surface.gradingGroup) {
-    for (const auto& member : surface.gradingMembers) {
-      if (!member.strips) {
-        in.inputsIncomplete = true;
-        in.incompleteReason = "missing baked grading strips";
-        log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
-        return in;
-      }
-      for (const auto& strip : *member.strips) {
-        if (((member.infill && (strip.size() < 9 || strip.size() % 3 != 0)) ||
-             (!member.infill && strip.size() != 12)) ||
-            !std::all_of(strip.begin(), strip.end(),
-                         [](double v) { return std::isfinite(v); })) {
-          in.inputsIncomplete = true;
-          in.incompleteReason = "invalid baked grading strip";
-          log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
-          return in;
-        }
-        if (member.infill) {
-          std::string polygonError;
-          if (!IsSimpleInfillPolygon(strip, &polygonError)) {
-            in.inputsIncomplete = true;
-            in.incompleteReason = "infill " + polygonError;
-            log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
-            return in;
-          }
-        }
-        ResolvedChain chain;
-        TinBoundaryLoop loop;
-        loop.kind = TinBoundaryKind::Clip;
-        for (size_t v = 0; v < strip.size(); v += 3) {
-          const double x = strip[v] + in.originX, y = strip[v + 1] + in.originY;
-          chain.verts.push_back({x, y, strip[v + 2]});
-          loop.ring.emplace_back(x, y);
-        }
-        AppendChainConstraints(chain, true, in.constraints, &in.constraintSourceIds, member.gradingId);
-        in.cullLoops.push_back(std::move(loop));
-      }
-    }
-    if (!TinFindCrossingConflicts(in.constraints).empty()) {
+    std::string why;
+    if (!AppendGradingGroupInputs(surface.gradingMembers, in, &why)) {
       in.inputsIncomplete = true;
-      in.incompleteReason = "grading strips cross at different elevations";
+      in.incompleteReason = why;
       log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
     }
     return in;

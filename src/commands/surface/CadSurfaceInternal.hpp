@@ -358,6 +358,14 @@ bool IsSimpleInfillPolygon(const std::vector<double>& xyz, std::string* why = nu
 SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface, std::vector<std::string>& log);
 void MarkVolumeSurfacesDirtyForParent(AppCommandState& st, const std::string& parentName);
 std::shared_ptr<CadTin> ToLocalTin(const TinBuildResult& r, double originX, double originY);
+/// Pure: appends a grading group's member strips to \p in as clip loops and constraints. Fails, with the reason in
+/// \p why, on a missing or malformed strip, or on strips that cross at different elevations.
+bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members, SurfaceBuildInputs& in,
+                              std::string* why);
+/// Pure: the TIN a grading group with \p members builds, drawing-local, or null with the reason in \p why. It touches
+/// no drawing state, so a worker thread may call it (ADR-0017 trials).
+std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members, double originX,
+                                             double originY, std::string* why);
 bool VolumeDashboardReady(const AppCommandState& st, std::uint64_t baseId, std::uint64_t compId, std::string* whyNot);
 SurfaceContourLevels ResolveSurfaceContourLevels(const CadTin& tin, const SurfaceStyle& style);
 void ReportSurfaces(const AppCommandState& st, std::vector<std::string>& log);

@@ -14,6 +14,7 @@
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -138,7 +139,8 @@ private:
     auto* title = new QLabel("Grading Optimization", this);
     title->setObjectName("gradingOptHeader");
     auto* sub = new QLabel("Raise or lower a whole grading group by one amount until its cut and fill balance, "
-                           "or until it brings in the net volume you set. Footprints never move.",
+                           "or until it brings in the net volume you set. Side slopes re-run to the ground as it "
+                           "moves, so footprints follow.",
                            this);
     sub->setObjectName("gradingOptSub");
     sub->setWordWrap(true);
@@ -178,6 +180,12 @@ private:
     m_TargetYd3->setToolTip("Fill minus cut. Positive brings material in; negative leaves material over.");
     form->addRow(balance);
     form->addRow(m_Target, m_TargetYd3);
+    m_Redaylight = new QCheckBox("Re-daylight side slopes", inputs);
+    m_Redaylight->setChecked(true);
+    m_Redaylight->setToolTip("Re-run each grading's side slopes to the ground as the group moves, so footprints "
+                             "follow and Apply moves the feature lines too.\nOff moves the group as one rigid piece "
+                             "and keeps every footprint where it is.");
+    form->addRow(m_Redaylight);
     leftBox->addWidget(inputs);
 
     auto* tiles = new QGridLayout;
@@ -263,6 +271,7 @@ private:
     connect(m_TargetYd3, &QDoubleSpinBox::valueChanged, this, rerun);
     connect(m_Ground, &QComboBox::currentIndexChanged, this, rerun);
     connect(m_Group, &QComboBox::currentIndexChanged, this, rerun);
+    connect(m_Redaylight, &QCheckBox::toggled, this, rerun);
     connect(m_Run, &QPushButton::clicked, this, [this] { Start(); });
     connect(m_Stop, &QPushButton::clicked, this, [this] {
       StopWorker();
@@ -275,7 +284,7 @@ private:
     });
     connect(m_Apply, &QPushButton::clicked, this, [this] {
       m_Command = "GRADINGOPTIMIZE " + m_Ground->currentText() + ", " + m_Group->currentText() + ", " +
-                  QString::number(TargetYd3(), 'g', 17);
+                  QString::number(TargetYd3(), 'g', 17) + (m_Redaylight->isChecked() ? "" : ", Rigid");
       accept();
     });
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
@@ -320,15 +329,26 @@ private:
     m_Progress->setValue(0);
     m_Eta->clear();
 
-    GradingOptimizationInputs in;
-    std::string why;
-    if (!PrepareGradingOptimization(m_State, m_Ground->currentText().toStdString(),
-                                    m_Group->currentText().toStdString(), TargetYd3(), &in, &why)) {
+    m_FinalPicture.reset();
+
+    const auto refuse = [this](const std::string& why) {
       m_Scene.picture.reset();
       m_Tick.stop();
       m_Stop->setEnabled(false);
       ShowStatus(QString::fromStdString(why), true);
       RepaintViews();
+    };
+    GradingOptimizationInputs in;
+    std::string why;
+    if (!PrepareGradingOptimization(m_State, m_Ground->currentText().toStdString(),
+                                    m_Group->currentText().toStdString(), TargetYd3(), &in, &why)) {
+      refuse(why);
+      return;
+    }
+    // ADR-0017: with re-daylight each trial re-runs the side slopes, from sources resolved here on the UI thread.
+    std::shared_ptr<const GradingRedaylightPlan> plan;
+    if (m_Redaylight->isChecked() && !(plan = PrepareGradingRedaylight(m_State, in.groupName, &why))) {
+      refuse(why);
       return;
     }
     m_Scene.targetFt3 = in.targetNetFt3;
@@ -348,7 +368,7 @@ private:
     RepaintViews();
 
     const int id = m_RunId;
-    m_Worker = std::thread([this, id, in, needPicture] {
+    m_Worker = std::thread([this, id, in, needPicture, plan] {
       if (needPicture) {
         auto picture = std::make_shared<const GradingOptimizationPicture>(GoSurvey::Terrain::PictureGradingOptimization(
             in.ground->vertsXyz, in.ground->indices, in.design->vertsXyz, in.design->indices,
@@ -361,13 +381,32 @@ private:
       const auto ms = [t0] {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
       };
-      const GradingOptimizationResult result = GoSurvey::Terrain::OptimizeGradingElevationOffset(
-          in.ground->vertsXyz, in.ground->indices, in.design->vertsXyz, in.design->indices, in.targetNetFt3,
-          &m_Cancel, [this, id, &ms](const GradingOptimizationStep& step) {
-            const double at = ms();
-            QMetaObject::invokeMethod(this, [this, id, step, at] { OnStep(id, step, at); }, Qt::QueuedConnection);
-          });
+      const auto onStep = [this, id, &ms](const GradingOptimizationStep& step) {
+        const double at = ms();
+        QMetaObject::invokeMethod(this, [this, id, step, at] { OnStep(id, step, at); }, Qt::QueuedConnection);
+      };
+      const GradingOptimizationResult result =
+          plan ? OptimizeRedaylightedGroup(*plan, *in.ground, in.targetNetFt3, &m_Cancel, onStep)
+               : GoSurvey::Terrain::OptimizeGradingElevationOffset(in.ground->vertsXyz, in.ground->indices,
+                                                                   in.design->vertsXyz, in.design->indices,
+                                                                   in.targetNetFt3, &m_Cancel, onStep);
       const double total = ms();
+      if (plan && result.succeeded && result.elevationOffset != 0.0) {
+        // The footprints moved, so picture the group where the search left it. Its elevations are held back by the
+        // offset, because every view draws the design at its own elevation plus the step's offset.
+        if (const auto moved = BuildRedaylightedGroup(*plan, result.elevationOffset, nullptr)) {
+          auto picture = std::make_shared<GradingOptimizationPicture>(GoSurvey::Terrain::PictureGradingOptimization(
+              in.ground->vertsXyz, in.ground->indices, moved->vertsXyz, moved->indices,
+              GoSurvey::Terrain::kGradingOptimizationPictureCells,
+              GoSurvey::Terrain::kGradingOptimizationSectionSamples, &m_Cancel));
+          if (picture->cols == 0) return;  // stopped while sampling
+          const auto back = static_cast<float>(result.elevationOffset);
+          for (float& z : picture->designZ) z -= back;
+          for (double& z : picture->sectionDesignZ) z -= result.elevationOffset;
+          std::shared_ptr<const GradingOptimizationPicture> held = std::move(picture);
+          QMetaObject::invokeMethod(this, [this, id, held] { OnFinalPicture(id, held); }, Qt::QueuedConnection);
+        }
+      }
       QMetaObject::invokeMethod(this, [this, id, result, total] { OnFinished(id, result, total); },
                                 Qt::QueuedConnection);
     });
@@ -380,6 +419,11 @@ private:
     m_Scene.contourInterval = ContourInterval(*m_Scene.picture);
     ShowStatus("Solving…", false);
     RepaintViews();
+  }
+
+  // The moved group, shown once the last step settles so the steps before it play on the footprint they started from.
+  void OnFinalPicture(int id, std::shared_ptr<const GradingOptimizationPicture> picture) {
+    if (id == m_RunId) m_FinalPicture = std::move(picture);
   }
 
   void OnStep(int id, const GradingOptimizationStep& step, double solverMs) {
@@ -494,6 +538,12 @@ private:
   void Finish() {
     m_Finalized = true;
     m_Scene.finished = true;
+    if (m_FinalPicture) {
+      m_Scene.picture = std::move(m_FinalPicture);
+      m_Scene.hillshade = Hillshade(*m_Scene.picture);
+      m_PictureDesign.reset();  // the picture now shows the moved group, so the next run samples afresh
+      ShowDrainage();
+    }
     m_Tick.stop();
     m_Progress->setValue(1000);
     const int p = m_State.displayLinearPrecision;
@@ -625,6 +675,7 @@ private:
   QComboBox* m_Group = nullptr;
   QRadioButton* m_Target = nullptr;
   QDoubleSpinBox* m_TargetYd3 = nullptr;
+  QCheckBox* m_Redaylight = nullptr;
   Tile m_TileOffset, m_TileNet, m_TileCut, m_TileFill, m_TileError, m_TileStep, m_TileDrainage;
   QTableWidget* m_Table = nullptr;
   QTabWidget* m_ViewTabs = nullptr;
@@ -646,6 +697,7 @@ private:
   std::atomic<bool> m_Cancel{false};
   int m_RunId = 0;
   std::shared_ptr<const CadTin> m_PictureGround, m_PictureDesign;
+  std::shared_ptr<const GradingOptimizationPicture> m_FinalPicture;
   std::deque<GradingOptimizationStep> m_Queue;
   bool m_SolverDone = false, m_Gliding = false, m_Finalized = false;
   double m_GlideFrom = 0.0, m_GlideTo = 0.0, m_GlideStart = 0.0, m_SettledAt = -1e9;

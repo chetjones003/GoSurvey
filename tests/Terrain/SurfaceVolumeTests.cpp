@@ -379,6 +379,39 @@ TEST_CASE("Grading optimization refuses inputs it cannot solve, with a reason", 
   CHECK(malformed.evaluations == 0);
 }
 
+// ADR-0017: a re-daylight trial grows the footprint as the design rises, so net is not linear in the offset.
+TEST_CASE("Grading optimization reaches the target when net volume bends with the offset",
+          "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::kGradingOptimizationToleranceFt3;
+  using GoSurvey::Terrain::OptimizeGradingOffset;
+
+  // Net = 1000 (o - 1.5) + 400 o^2: the slope at 0 sends the first estimate to 1.5, past the answer.
+  const auto bent = [](double o, SurfaceVolumeResult* v) {
+    v->overlapped = true;
+    v->commonAreaFt2 = 1000.0 + 800.0 * o;
+    v->netFt3 = 1000.0 * (o - 1.5) + 400.0 * o * o;
+    return true;
+  };
+  const auto r = OptimizeGradingOffset(bent, 0.0);
+  REQUIRE(r.succeeded);
+  CHECK(std::abs(r.targetErrorFt3) <= kGradingOptimizationToleranceFt3);
+  CHECK_THAT(r.elevationOffset, WithinAbs((-1000.0 + std::sqrt(1000.0 * 1000.0 + 4.0 * 400.0 * 1500.0)) / 800.0,
+                                         1e-3));
+  CHECK(r.evaluations > 2);  // it took real steps, not one linear jump
+
+  // A trial that cannot be built ends the search with a failure, not a made-up answer.
+  const auto refuses = [](double o, SurfaceVolumeResult* v) {
+    if (o != 0.0) return false;
+    v->overlapped = true;
+    v->commonAreaFt2 = 100.0;
+    v->netFt3 = -500.0;
+    return true;
+  };
+  const auto failed = OptimizeGradingOffset(refuses, 0.0);
+  CHECK_FALSE(failed.succeeded);
+  CHECK(failed.elevationOffset == 0.0);
+}
+
 namespace {
 // A regular grid TIN over [x0,x1] x [y0,y1] with elevations from `z`.
 template <class F>

@@ -1,6 +1,7 @@
 // Issue #813: GRADINGOPTIMIZE, the command behind Home > Optimize > Grading Optimization.
 
 #include "CadCommandsInternal.hpp"
+#include "grading/CadGradingDaylight.hpp"
 #include "surface/CadSurfaceInternal.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
@@ -34,13 +35,34 @@ bool ParseFiniteNumber(const std::string& text, double* out) {
   return true;
 }
 
-GradingOptimizationResult Solve(const AppCommandState& st, const std::string& groundName, const std::string& groupName,
-                                double targetNetYd3) {
+// A solve and what it ran on. With re-daylight (ADR-0017) `plan` is set and each trial re-runs the side slopes.
+struct Solved {
+  GradingOptimizationResult result;
   GradingOptimizationInputs in;
+  std::shared_ptr<const GradingRedaylightPlan> plan;
+};
+
+Solved Solve(const AppCommandState& st, const std::string& groundName, const std::string& groupName,
+             double targetNetYd3, bool rigid) {
+  Solved s;
   std::string why;
-  if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &in, &why)) return Refuse(why);
-  return GoSurvey::Terrain::OptimizeGradingElevationOffset(in.ground->vertsXyz, in.ground->indices,
-                                                           in.design->vertsXyz, in.design->indices, in.targetNetFt3);
+  if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &s.in, &why)) {
+    s.result = Refuse(why);
+    return s;
+  }
+  if (rigid) {
+    s.result = GoSurvey::Terrain::OptimizeGradingElevationOffset(s.in.ground->vertsXyz, s.in.ground->indices,
+                                                                 s.in.design->vertsXyz, s.in.design->indices,
+                                                                 s.in.targetNetFt3);
+    return s;
+  }
+  s.plan = PrepareGradingRedaylight(st, groupName, &why);
+  if (!s.plan) {
+    s.result = Refuse(why);
+    return s;
+  }
+  s.result = OptimizeRedaylightedGroup(*s.plan, *s.in.ground, s.in.targetNetFt3, nullptr, {});
+  return s;
 }
 
 // A solve in words: "raise by 1.0000 ft" and "cut 400.0000 yd3, fill 400.0000 yd3, net 0.0000 yd3".
@@ -63,13 +85,11 @@ SolveSummary Summarize(const GradingOptimizationResult& r, int precision) {
   return s;
 }
 
-// A warning when the moved group leaves water standing, or empty when it drains. The window draws the same check.
-std::string PondingWarning(const AppCommandState& st, const std::string& ground, const std::string& group,
-                           double offset) {
-  GradingOptimizationInputs in;
-  if (!PrepareGradingOptimization(st, ground, group, 0.0, &in, nullptr)) return {};
+// A warning when \p design moved by \p offset leaves water standing, or empty when it drains. The window draws the
+// same check.
+std::string PondingWarning(const AppCommandState& st, const CadTin& ground, const CadTin& design, double offset) {
   const auto picture = GoSurvey::Terrain::PictureGradingOptimization(
-      in.ground->vertsXyz, in.ground->indices, in.design->vertsXyz, in.design->indices,
+      ground.vertsXyz, ground.indices, design.vertsXyz, design.indices,
       GoSurvey::Terrain::kGradingOptimizationPictureCells, GoSurvey::Terrain::kGradingOptimizationSectionSamples);
   const auto ponding = GoSurvey::Terrain::FindGradingPonding(picture, offset);
   if (ponding.ponds.empty()) return {};
@@ -79,6 +99,33 @@ std::string PondingWarning(const AppCommandState& st, const std::string& ground,
          (n == 1 ? "" : "s") + "; the deepest is " +
          FormatLinear(deepest.maxDepthFt, std::min(st.displayLinearPrecision, 2)) + " ft over " +
          FormatLinear(deepest.areaFt2, 0) + " ft2. Add an outlet or a catch basin, or regrade.";
+}
+
+// v1 (Rigid): shift every baked member strip, then rebuild the group from them, so the saved members and the TIN
+// agree. Footprints and source feature lines stay where they are. A failed rebuild leaves the drawing as it was.
+bool ApplyRigid(AppCommandState& st, size_t groupIx, double offset, std::vector<std::string>& log) {
+  CadSurface candidate = st.drawing.cadSurfaces[groupIx];
+  for (CadGradingGroupMember& member : candidate.gradingMembers) {
+    if (!member.strips) continue;  // the build below refuses a member with no strips
+    auto strips = *member.strips;
+    for (auto& strip : strips)
+      for (size_t z = 2; z < strip.size(); z += 3) strip[z] += offset;
+    member.strips = std::make_shared<const std::vector<std::vector<double>>>(std::move(strips));
+  }
+  std::vector<std::string> buildLog;
+  if (!BuildSurfaceFromSources(st, candidate, buildLog)) {
+    for (const std::string& line : buildLog) log.push_back(line);
+    log.push_back("GRADINGOPTIMIZE - nothing changed; the moved group could not be built.");
+    return false;
+  }
+
+  PushUndoSnapshot(st, "Grading optimization");
+  st.drawing.cadSurfaces[groupIx] = std::move(candidate);
+  BumpCadGpuCache(st);
+  MarkVolumeSurfacesDirtyForParent(st, st.drawing.cadSurfaces[groupIx].name);
+  RefreshSurfaceDependentsAfterReplacement(st, groupIx, log);  // labels, profiles, draped entities follow
+  st.drawing.cadSurfaces[groupIx].builtAtRevision = st.cadGpuRevision;
+  return true;
 }
 
 }  // namespace
@@ -114,32 +161,37 @@ bool PrepareGradingOptimization(const AppCommandState& st, const std::string& gr
 
 void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::string usage =
-      "GRADINGOPTIMIZE - usage: GRADINGOPTIMIZE <ground surface>, <grading group>[, <target net yd3>][, Preview]. "
-      "The target is fill minus cut; leave it out to balance.";
+      "GRADINGOPTIMIZE - usage: GRADINGOPTIMIZE <ground surface>, <grading group>[, <target net yd3>][, Preview]"
+      "[, Rigid]. The target is fill minus cut; leave it out to balance. Side slopes re-run to the ground as the "
+      "group moves; Rigid keeps every footprint where it is.";
   const std::vector<std::string> f = SplitCommaFields(args);
-  if (f.size() < 2 || f.size() > 4 || f[0].empty() || f[1].empty()) {
+  if (f.size() < 2 || f.size() > 5 || f[0].empty() || f[1].empty()) {
     log.push_back(usage);
     return;
   }
   double targetYd3 = 0.0;
   bool previewOnly = false;
+  bool rigid = false;
   bool haveTarget = false;
   for (size_t i = 2; i < f.size(); ++i) {
     const std::string word = StringUtil::toLowerAsciiCopy(f[i]);
     if (word == "preview" && !previewOnly) {
       previewOnly = true;
+    } else if (word == "rigid" && !rigid) {
+      rigid = true;
     } else if (word == "balance" && !haveTarget) {
       haveTarget = true;
     } else if (!haveTarget && ParseFiniteNumber(f[i], &targetYd3)) {
       haveTarget = true;
     } else {
-      log.push_back("GRADINGOPTIMIZE - \"" + f[i] + "\" is not a target net volume or Preview.");
+      log.push_back("GRADINGOPTIMIZE - \"" + f[i] + "\" is not a target net volume, Preview or Rigid.");
       log.push_back(usage);
       return;
     }
   }
 
-  const GradingOptimizationResult r = Solve(st, f[0], f[1], targetYd3);
+  const Solved solved = Solve(st, f[0], f[1], targetYd3, rigid);
+  const GradingOptimizationResult& r = solved.result;
   if (!r.succeeded) {
     log.push_back("GRADINGOPTIMIZE - nothing changed. " + r.message);
     return;
@@ -153,8 +205,16 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
                   (r.elevationOffset == 0.0 ? std::string("already meets the target: ") : summary.move + ": ") +
                   volumes + (previewOnly && r.elevationOffset != 0.0 ? " Preview only; nothing changed." : ""));
-    if (const std::string warning = PondingWarning(st, f[0], f[1], r.elevationOffset); !warning.empty())
-      log.push_back(warning);
+    // A re-daylight trial changes footprints, so measure the moved group itself rather than shifting the old one.
+    std::shared_ptr<const CadTin> design = solved.in.design;
+    double shown = r.elevationOffset;
+    if (solved.plan) {
+      design = BuildRedaylightedGroup(*solved.plan, r.elevationOffset, nullptr);
+      shown = 0.0;
+    }
+    if (design)
+      if (const std::string warning = PondingWarning(st, *solved.in.ground, *design, shown); !warning.empty())
+        log.push_back(warning);
     return;
   }
   if (st.drawing.cadSurfaces[groupIx].dataShortcutReadOnly) {
@@ -163,31 +223,24 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     return;
   }
 
-  // Shift every baked member strip, then rebuild the group from them, so the saved members and the
-  // TIN agree. A failed rebuild leaves the drawing as it was.
-  CadSurface candidate = st.drawing.cadSurfaces[groupIx];
-  for (CadGradingGroupMember& member : candidate.gradingMembers) {
-    if (!member.strips) continue;  // the build below refuses a member with no strips
-    auto strips = *member.strips;
-    for (auto& strip : strips)
-      for (size_t z = 2; z < strip.size(); z += 3) strip[z] += r.elevationOffset;
-    member.strips = std::make_shared<const std::vector<std::vector<double>>>(std::move(strips));
-  }
-  std::vector<std::string> buildLog;
-  if (!BuildSurfaceFromSources(st, candidate, buildLog)) {
-    for (const std::string& line : buildLog) log.push_back(line);
-    log.push_back("GRADINGOPTIMIZE - nothing changed; the moved group could not be built.");
+  if (solved.plan) {
+    if (!ApplyGradingRedaylight(st, groupIx, *solved.plan, r.elevationOffset, log)) return;
+  } else if (!ApplyRigid(st, groupIx, r.elevationOffset, log)) {
     return;
   }
-
-  PushUndoSnapshot(st, "Grading optimization");
-  st.drawing.cadSurfaces[groupIx] = std::move(candidate);
-  BumpCadGpuCache(st);
-  MarkVolumeSurfacesDirtyForParent(st, groupLabel);
-  RefreshSurfaceDependentsAfterReplacement(st, groupIx, log);  // labels, profiles, draped entities follow
-  st.drawing.cadSurfaces[groupIx].builtAtRevision = st.cadGpuRevision;
   log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " + (r.elevationOffset > 0.0 ? "raised" : "lowered") +
                 summary.move.substr(summary.move.find(' ')) + ": " + volumes);
   // The group has moved, so measure it where it is now.
-  if (const std::string warning = PondingWarning(st, f[0], f[1], 0.0); !warning.empty()) log.push_back(warning);
+  if (solved.plan) {
+    const int graded = RedaylightedGradingCount(*solved.plan), hard = RedaylightHardEdgeCount(*solved.plan);
+    if (graded > 0)
+      log.push_back("GRADINGOPTIMIZE - side slopes re-run to the ground on " + std::to_string(graded) + " grading" +
+                    (graded == 1 ? "" : "s") + "; their baselines and daylight lines moved with the group.");
+    if (hard > 0)
+      log.push_back("GRADINGOPTIMIZE - " + std::to_string(hard) + " member" + (hard == 1 ? "" : "s") +
+                    " kept " + (hard == 1 ? "its" : "their") + " footprint: no daylight grading to re-run.");
+  }
+  if (const auto& g = st.drawing.cadSurfaces[groupIx]; g.tin)
+    if (const std::string warning = PondingWarning(st, *solved.in.ground, *g.tin, 0.0); !warning.empty())
+      log.push_back(warning);
 }

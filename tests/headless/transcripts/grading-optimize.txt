@@ -44,7 +44,7 @@ EXPECT LOG "GRADINGOPTIMIZE - usage"
 CMD GRADINGOPTIMIZE Pad, Existing Ground
 EXPECT LOG "GRADINGOPTIMIZE - nothing changed. "Existing Ground" is not a grading group."
 CMD GRADINGOPTIMIZE Existing Ground, Pad, lots
-EXPECT LOG ""lots" is not a target net volume or Preview."
+EXPECT LOG ""lots" is not a target net volume, Preview or Rigid."
 
 # --- Preview reports the move and leaves the pad where it is ---------------------------------------
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <functional>
 #include <limits>
+#include <memory>
 
 #include "CadEntities.hpp"
 #include "HatchPat.hpp"
@@ -1670,6 +1673,24 @@ struct GradingOptimizationInputs {
 [[nodiscard]] bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
                                               const std::string& groupName, double targetNetYd3,
                                               GradingOptimizationInputs* out, std::string* why);
+/// ADR-0017: a grading group's sources resolved to plain data, so a worker can move the group and re-run its side
+/// slopes without touching the drawing. Gradings whose target surface is missing keep their footprint (a hard edge).
+struct GradingRedaylightPlan;
+namespace GoSurvey::Terrain {
+struct GradingOptimizationResult;
+struct GradingOptimizationStep;
+}  // namespace GoSurvey::Terrain
+/// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, chained gradings).
+[[nodiscard]] std::shared_ptr<const GradingRedaylightPlan> PrepareGradingRedaylight(const AppCommandState& st,
+                                                                                    const std::string& groupName,
+                                                                                    std::string* why);
+/// The group surface with every member raised by \p offsetFt and its side slopes re-run, or null with why.
+[[nodiscard]] std::shared_ptr<const CadTin> BuildRedaylightedGroup(const GradingRedaylightPlan& plan, double offsetFt,
+                                                                   std::string* why);
+/// Issue #813's search with re-daylight trials: each step re-runs the side slopes, so it takes real steps.
+[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult OptimizeRedaylightedGroup(
+    const GradingRedaylightPlan& plan, const CadTin& ground, double targetNetFt3, const std::atomic<bool>* cancel,
+    const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartEllipseCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartSplineCommand(AppCommandState& st, std::vector<std::string>& log);
