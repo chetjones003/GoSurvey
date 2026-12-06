@@ -1223,7 +1223,7 @@ static bool AnyLit(const AppCommandState& state, const Viewport* vp, const Is& i
 
 // The model view, or with \p vp a sheet viewport's: its annotation scale and frozen layers apply, and the
 // selection, drafts and drawing aids of the model view are left out.
-QTextDocument& SurveyLabelTextCache::layout(float pixels, const std::string& text, const std::string& family,
+QTextDocument& QtAnnotationTextCache::layout(float pixels, const std::string& text, const std::string& family,
                                            const QColor& color) {
   const int capHeight = std::clamp(qRound(pixels), 1, 4096);
   QByteArray key;
@@ -1239,8 +1239,77 @@ QTextDocument& SurveyLabelTextCache::layout(float pixels, const std::string& tex
   return *result;
 }
 
+static double LayoutAnnotationMtext(QTextDocument& document, const CadAnnotation& annotation,
+                                    float fontPixels, double boxWidth, double boxHeight) {
+  document.setTextWidth(boxWidth);
+  if (annotation.surveyPointLabelForId >= 0) document.setTextWidth(std::max(boxWidth, document.idealWidth()));
+  const int attachment = std::clamp(annotation.mtextAttach, 1, 9) - 1;
+  auto option = document.defaultTextOption();
+  option.setAlignment(attachment % 3 == 1 ? Qt::AlignHCenter : attachment % 3 == 2 ? Qt::AlignRight : Qt::AlignLeft);
+  document.setDefaultTextOption(option);
+  // AutoCAD measures the frame from the top line's capitals to the last baseline.
+  const QFontMetricsF metrics(document.defaultFont());
+  const double above = metrics.ascent() - fontPixels;
+  const double block = document.size().height() - above - metrics.descent();
+  return .5 * (attachment / 3) * (boxHeight - block) - above;
+}
+
+bool QtAnnotationTextCache::drawModelText(QPainter& painter, const CadAnnotation& annotation,
+                                          const std::string& text, const QColor& color,
+                                          float fontPixels, double worldPerPixel) {
+  const bool mtext = annotation.kind == CadAnnotation::Kind::Mtext;
+  const QTransform transform = painter.worldTransform();
+  const double scale = painter.device()->devicePixelRatioF() *
+      std::max(std::hypot(transform.m11(), transform.m12()), std::hypot(transform.m21(), transform.m22()));
+  if (!(scale > 0.0 && scale <= 1.0)) return false;
+  // Use the next resolution up so zooming and panning can reuse the same glyph image.
+  const double rasterScale = std::exp2(std::ceil(std::log2(std::max(scale, 1.0 / 16.0))));
+  const double boxWidth = mtext ? std::max(1.0, CadMtextFrameWidth(annotation) / worldPerPixel) : 0.0;
+  const double boxHeight = mtext ? std::max(1.0, CadMtextFrameHeight(annotation) / worldPerPixel) : 0.0;
+  QByteArray key;
+  QDataStream stream(&key, QIODevice::WriteOnly);
+  stream << mtext << fontPixels << color << boxWidth << boxHeight
+         << (mtext ? annotation.mtextAttach : 0) << rasterScale
+         << QByteArray::fromStdString(annotation.fontFamily) << QByteArray::fromStdString(text);
+  auto* cached = m_ModelText.object(key);
+  if (!cached) {
+    QTextDocument document;
+    PopulateQtText(document, fontPixels, text, annotation.fontFamily, color);
+    double offset = 0.0;
+    if (mtext)
+      offset = LayoutAnnotationMtext(document, annotation, fontPixels, boxWidth, boxHeight);
+    else {
+      document.adjustSize();
+      offset = -QFontMetricsF(document.defaultFont()).ascent();
+    }
+    const int padding = qCeil(fontPixels * .25 * rasterScale) + 2;
+    const double w = document.size().width() * rasterScale + 2 * padding;
+    const double h = document.size().height() * rasterScale + 2 * padding;
+    if (!(w > 0 && w <= 2048 && h > 0 && h <= 1024 && std::isfinite(offset))) return false;
+    auto entry = std::make_unique<ModelTextImage>();
+    entry->image = QImage(qCeil(w), qCeil(h), QImage::Format_ARGB32_Premultiplied);
+    if (entry->image.isNull()) return false;
+    entry->image.fill(Qt::transparent);
+    QPainter raster(&entry->image);
+    raster.setRenderHint(QPainter::TextAntialiasing);
+    raster.translate(padding, padding);
+    raster.scale(rasterScale, rasterScale);
+    document.drawContents(&raster);
+    raster.end();
+    entry->bounds = QRectF(-padding / rasterScale, offset - padding / rasterScale,
+                          entry->image.width() / rasterScale, entry->image.height() / rasterScale);
+    const auto cost = entry->image.sizeInBytes() + key.size() + sizeof(ModelTextImage);
+    if (cost > m_ModelText.maxCost()) return false;
+    cached = entry.release();
+    m_ModelText.insert(key, cached, cost);
+  }
+  painter.setRenderHint(QPainter::SmoothPixmapTransform);
+  painter.drawImage(cached->bounds, cached->image);
+  return true;
+}
+
 static void DrawAnnotations(QPainter& painter, const AppCommandState& state, float width, float height,
-                            const Camera& camera, const Viewport* vp, SurveyLabelTextCache* surveyLabels,
+                            const Camera& camera, const Viewport* vp, QtAnnotationTextCache* surveyLabels,
                             const SurveyPointMovePreview* preview) {
   const bool modelSpace = vp == nullptr && state.activeSpaceIndex == kModelSpaceIndex;
   const auto shown = [&](const CadLayerRow* layer) {
@@ -1650,24 +1719,17 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
     if (DrawStrokeText(painter, annotation, fontPixels, text, annotation.kind == CadAnnotation::Kind::Text)) {
       painter.restore(); continue;
     }
+    if (modelSpace && surveyLabels && annotation.surveyPointLabelForId < 0 &&
+        (annotation.kind == CadAnnotation::Kind::Text || annotation.kind == CadAnnotation::Kind::Mtext) &&
+        surveyLabels->drawModelText(painter, annotation, text, color, fontPixels, worldPerPixel)) {
+      painter.restore(); continue;
+    }
     QTextDocument document;
     PopulateQtText(document, fontPixels, text, annotation.fontFamily, dimension ? textColor : color);
     if (annotation.kind == CadAnnotation::Kind::Mtext) {
       const double boxWidth = std::max(1.0, CadMtextFrameWidth(annotation) / worldPerPixel);
       const double boxHeight = std::max(1.0, CadMtextFrameHeight(annotation) / worldPerPixel);
-      document.setTextWidth(boxWidth);
-      if (annotation.surveyPointLabelForId >= 0) document.setTextWidth(std::max(boxWidth, document.idealWidth()));
-      const int attachment = std::clamp(annotation.mtextAttach, 1, 9) - 1;
-      auto option = document.defaultTextOption();
-      option.setAlignment(attachment % 3 == 1 ? Qt::AlignHCenter : attachment % 3 == 2 ? Qt::AlignRight : Qt::AlignLeft);
-      document.setDefaultTextOption(option);
-      // The text block runs from the top line's capitals to the last baseline (AutoCAD): the font's room
-      // above its capitals and below its baseline lies outside it.
-      const QFontMetricsF metrics(document.defaultFont());
-      const double above = metrics.ascent() - fontPixels;
-      const double block = document.size().height() - above - metrics.descent();
-      const double offset = .5 * (attachment / 3) * (boxHeight - block) - above;
-      painter.translate(0, offset);
+      painter.translate(0, LayoutAnnotationMtext(document, annotation, fontPixels, boxWidth, boxHeight));
     } else {
       document.adjustSize();
       if (dimension) {
@@ -2128,12 +2190,12 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
 }
 
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, float width, float height,
-                            SurveyLabelTextCache& surveyLabels, const SurveyPointMovePreview* preview) {
+                            QtAnnotationTextCache& surveyLabels, const SurveyPointMovePreview* preview) {
   DrawAnnotations(painter, state, width, height, CadViewCamera(state), nullptr, &surveyLabels, preview);
 }
 
 void DrawQtViewportAnnotations(QPainter& painter, const AppCommandState& state, const Viewport& viewport,
-                               const Camera& camera, float width, float height, SurveyLabelTextCache& surveyLabels,
+                               const Camera& camera, float width, float height, QtAnnotationTextCache& surveyLabels,
                                const SurveyPointMovePreview* preview) {
   DrawAnnotations(painter, state, width, height, camera, &viewport, &surveyLabels, preview);
 }

@@ -635,21 +635,29 @@ void EditorViewport::ShowObjectHoverCard() {
   if (card.isEmpty()) {
     std::vector<SurfaceHoverRow> surfaces;
     BuildSurfaceHoverRows(m_State, world.x, world.y, &surfaces);
+    if (!surfaces.empty()) {
+      card += QStringLiteral(
+          "<tr><td style='color:%1; font-size:12px; padding-bottom:5px;'>%2</td>"
+          "<td align='right' style='color:%1; font-size:12px; padding-bottom:5px;'>%3</td></tr>")
+          .arg(secondary, tr("Surface").toHtmlEscaped(), tr("Elevation").toHtmlEscaped());
+    }
     for (const auto& surface : surfaces) {
-      if (!card.isEmpty()) rule();
-      title(tr("Surface - %1").arg(text(surface.name)));
-      rule();
-      field(tr("Elevation"), text(surface.elevation));
-      field(tr("Style"), text(surface.style));
-      field(tr("Layer"), text(surface.layer));
+      card += QStringLiteral(
+          "<tr><td style='border-top:1px solid %1; padding:6px 12px 1px 0; color:%2;"
+          " font-size:14px; font-weight:600;'>%3</td>"
+          "<td align='right' style='border-top:1px solid %1; padding:6px 0 1px 0; color:%2;"
+          " font-family:Consolas; font-size:15px; font-weight:600;'>%4</td></tr>")
+          .arg(divider, foreground, text(surface.name).toHtmlEscaped(), text(surface.elevation).toHtmlEscaped());
+      detail(text(surface.style));
+      detail(tr("Layer %1").arg(text(surface.layer)));
     }
   }
   if (card.isEmpty()) return;
   m_ObjectHoverCard->setStyleSheet(QtApplyAccent(dark
-      ? "QLabel { color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
-        " border-radius:6px; padding:5px 8px 6px; }"
-      : "QLabel { color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
-        " border-radius:6px; padding:5px 8px 6px; }", dark));
+      ? "QLabel { background:#20272e; color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
+        " border-radius:8px; padding:9px 12px; }"
+      : "QLabel { background:#f8fafc; color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
+        " border-radius:8px; padding:9px 12px; }", dark));
   m_ObjectHoverCard->setText(QStringLiteral("<table width='100%' cellspacing='1' cellpadding='0'>%1</table>").arg(card));
   m_ObjectHoverCard->adjustSize();
   const int gap = 15;

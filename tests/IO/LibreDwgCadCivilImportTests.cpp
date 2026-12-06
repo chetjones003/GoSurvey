@@ -781,14 +781,27 @@ TEST_CASE("Civil TIN decoder refuses payloads it cannot verify without returning
   CHECK_FALSE(libredwgcivil::DecodeTinSurface(nullptr, bits).has_value());
   CHECK_FALSE(libredwgcivil::DecodeTinSurface(surface->unknown_bits, 35).has_value());
   // Cut inside the triangle table.
-  CHECK_FALSE(libredwgcivil::DecodeTinSurface(surface->unknown_bits, 481000).has_value());
+  libredwgcivil::TinSurfaceIdentity identity;
+  CHECK_FALSE(libredwgcivil::DecodeTinSurface(surface->unknown_bits, 481000, &identity).has_value());
+  REQUIRE(identity.revision);
+  CHECK(*identity.revision == 0x718ea);
 
   std::vector<unsigned char> copy(surface->unknown_bits, surface->unknown_bits + (bits + 7) / 8);
   copy[0] ^= 0x01;  // signature mismatch
   CHECK_FALSE(libredwgcivil::DecodeTinSurface(copy.data(), bits).has_value());
   copy[0] ^= 0x01;
-  copy[2] ^= 0x10;  // revision mismatch
-  CHECK_FALSE(libredwgcivil::DecodeTinSurface(copy.data(), bits).has_value());
+  copy[2] ^= 0x10;  // Different revision with the same table layout.
+  const auto compatible = libredwgcivil::DecodeTinSurface(copy.data(), bits);
+  REQUIRE(compatible.has_value());
+  CHECK(compatible->indices == decoded->indices);
+  // This fixture repeats the name in an edit record before the surface metadata.
+  // Rename only the edit record and verify the decoder still returns the surface name.
+  constexpr std::size_t editNameByte = 593832 / 8;
+  REQUIRE(copy[editNameByte] == 'S');
+  copy[editNameByte] = 'X';
+  const auto renamedEdit = libredwgcivil::DecodeTinSurface(copy.data(), bits);
+  REQUIRE(renamedEdit.has_value());
+  CHECK(renamedEdit->name == u"Surface");
   dwg_free(&drawing);
 }
 
