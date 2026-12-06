@@ -38,6 +38,7 @@ struct Scene {
   std::vector<GoSurvey::Terrain::GradingOptimizationStep> steps;  // shown so far
   double offset = 0.0;           // the pad's shown offset, animated between steps
   double targetFt3 = 0.0;
+  double toleranceFt3 = GoSurvey::Terrain::kGradingOptimizationToleranceFt3;  // the target is met within this
   double depthScale = 1.0;       // depth, in feet, that reaches full colour
   double contourInterval = 0.0;  // ground contour spacing in feet; 0 draws none
   bool finished = false;

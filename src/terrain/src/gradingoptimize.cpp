@@ -26,7 +26,7 @@ constexpr int kMaxNarrowingSteps = 64;
 GradingOptimizationResult OptimizeGradingElevationOffset(
     const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices,
-    double targetNetFt3, const std::atomic<bool>* cancel,
+    double targetNetFt3, double toleranceFt3, const std::atomic<bool>* cancel,
     const std::function<void(const GradingOptimizationStep&)>& onStep) {
   if (std::isfinite(targetNetFt3) &&
       (!IsValidTin(groundVertsXyz, groundIndices) || !IsValidTin(designVertsXyz, designIndices))) {
@@ -44,16 +44,20 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
     *volume = ComputeSurfaceVolume(groundVertsXyz, groundIndices, shifted, designIndices);
     return true;
   };
-  return OptimizeGradingOffset(volumeAt, targetNetFt3, cancel, onStep);
+  return OptimizeGradingOffset(volumeAt, targetNetFt3, toleranceFt3, cancel, onStep);
 }
 
 GradingOptimizationResult OptimizeGradingOffset(const GradingVolumeAtOffset& volumeAt, double targetNetFt3,
-                                                const std::atomic<bool>* cancel,
+                                                double toleranceFt3, const std::atomic<bool>* cancel,
                                                 const std::function<void(const GradingOptimizationStep&)>& onStep) {
   GradingOptimizationResult result;
   result.targetNetFt3 = targetNetFt3;
   if (!std::isfinite(targetNetFt3)) {
     result.message = "The target net volume must be a finite number.";
+    return result;
+  }
+  if (!std::isfinite(toleranceFt3) || toleranceFt3 <= 0.0) {
+    result.message = "The volume tolerance must be a number above zero.";
     return result;
   }
 
@@ -96,7 +100,7 @@ GradingOptimizationResult OptimizeGradingOffset(const GradingVolumeAtOffset& vol
     result.message = result.cancelled ? "Optimization was stopped." : message;
     return result;
   };
-  const auto withinTolerance = [](double error) { return std::abs(error) <= kGradingOptimizationToleranceFt3; };
+  const auto withinTolerance = [toleranceFt3](double error) { return std::abs(error) <= toleranceFt3; };
 
   SurfaceVolumeResult volumeA;
   double errorA = 0.0;
@@ -148,7 +152,7 @@ GradingOptimizationResult OptimizeGradingOffset(const GradingVolumeAtOffset& vol
     b = c;
     errorB = errorC;
   }
-  return fail("The target net volume could not be reached within 0.01 yd3.");
+  return fail("The target net volume could not be reached within the tolerance.");
 }
 
 GradingOptimizationPicture PictureGradingOptimization(
@@ -209,7 +213,8 @@ GradingOptimizationPicture PictureGradingOptimization(
   return picture;
 }
 
-GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset) {
+GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset,
+                                  double minDepthFt) {
   GradingPonding out;
   const int cols = picture.cols, rows = picture.rows;
   const std::size_t n = static_cast<std::size_t>(cols) * static_cast<std::size_t>(rows);
@@ -288,7 +293,7 @@ GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, dou
         stack.push_back(m);
       }
     }
-    if (!touchesDesign || pond.maxDepthFt < kPondingMinDepthFt) continue;
+    if (!touchesDesign || pond.maxDepthFt < minDepthFt) continue;
     pond.cells = static_cast<int>(members.size());
     pond.areaFt2 = pond.cells * cellArea;
     pond.centroidX /= pond.cells;

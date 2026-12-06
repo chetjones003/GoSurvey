@@ -186,6 +186,21 @@ private:
                              "follow and Apply moves the feature lines too.\nOff moves the group as one rigid piece "
                              "and keeps every footprint where it is.");
     form->addRow(m_Redaylight);
+    m_ToleranceYd3 = new QDoubleSpinBox(inputs);
+    m_ToleranceYd3->setRange(0.001, 1.0e6);
+    m_ToleranceYd3->setDecimals(3);
+    m_ToleranceYd3->setValue(GoSurvey::Terrain::kGradingOptimizationToleranceFt3 / kCubicFeetPerCubicYard);
+    m_ToleranceYd3->setSuffix(" yd³");
+    m_ToleranceYd3->setToolTip("How close to the target net volume counts as met. A looser tolerance stops sooner.");
+    m_PondingFt = new QDoubleSpinBox(inputs);
+    m_PondingFt->setRange(0.0, 10.0);
+    m_PondingFt->setDecimals(2);
+    m_PondingFt->setSingleStep(0.01);
+    m_PondingFt->setValue(GoSurvey::Terrain::kPondingMinDepthFt);
+    m_PondingFt->setSuffix(" ft");
+    m_PondingFt->setToolTip("Standing water shallower than this is a puddle and is not reported.");
+    form->addRow("Target within ±", m_ToleranceYd3);
+    form->addRow("Report water deeper than", m_PondingFt);
     leftBox->addWidget(inputs);
 
     auto* tiles = new QGridLayout;
@@ -272,6 +287,8 @@ private:
     connect(m_Ground, &QComboBox::currentIndexChanged, this, rerun);
     connect(m_Group, &QComboBox::currentIndexChanged, this, rerun);
     connect(m_Redaylight, &QCheckBox::toggled, this, rerun);
+    connect(m_ToleranceYd3, &QDoubleSpinBox::valueChanged, this, rerun);
+    connect(m_PondingFt, &QDoubleSpinBox::valueChanged, this, rerun);
     connect(m_Run, &QPushButton::clicked, this, [this] { Start(); });
     connect(m_Stop, &QPushButton::clicked, this, [this] {
       StopWorker();
@@ -285,12 +302,25 @@ private:
     connect(m_Apply, &QPushButton::clicked, this, [this] {
       m_Command = "GRADINGOPTIMIZE " + m_Ground->currentText() + ", " + m_Group->currentText() + ", " +
                   QString::number(TargetYd3(), 'g', 17) + (m_Redaylight->isChecked() ? "" : ", Rigid");
+      // Only settings changed from their defaults are spelled out, so the usual command stays short.
+      const double defaultTolYd3 = GoSurvey::Terrain::kGradingOptimizationToleranceFt3 / kCubicFeetPerCubicYard;
+      if (std::abs(m_ToleranceYd3->value() - defaultTolYd3) > 1e-9)
+        m_Command += ", Tolerance " + QString::number(m_ToleranceYd3->value(), 'f', m_ToleranceYd3->decimals());
+      if (std::abs(m_PondingFt->value() - GoSurvey::Terrain::kPondingMinDepthFt) > 1e-9)
+        m_Command += ", Ponding " + QString::number(m_PondingFt->value(), 'f', m_PondingFt->decimals());
       accept();
     });
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
   }
 
   double TargetYd3() const { return m_Target->isChecked() ? m_TargetYd3->value() : 0.0; }
+  // The default is used exactly when the field shows it, so the window and the typed command agree to the bit.
+  double ToleranceFt3() const {
+    const double defaultFt3 = GoSurvey::Terrain::kGradingOptimizationToleranceFt3;
+    return std::abs(m_ToleranceYd3->value() - defaultFt3 / kCubicFeetPerCubicYard) <= 1e-9
+               ? defaultFt3
+               : m_ToleranceYd3->value() * kCubicFeetPerCubicYard;
+  }
 
   void ShowStatus(const QString& text, bool warn) {
     m_Status->setText(text);
@@ -352,6 +382,7 @@ private:
       return;
     }
     m_Scene.targetFt3 = in.targetNetFt3;
+    m_Scene.toleranceFt3 = ToleranceFt3();
     m_Scene.groundName = QString::fromStdString(in.groundName);
     m_Scene.groupName = QString::fromStdString(in.groupName);
     const bool needPicture = !m_Scene.picture || m_PictureGround != in.ground || m_PictureDesign != in.design;
@@ -368,7 +399,8 @@ private:
     RepaintViews();
 
     const int id = m_RunId;
-    m_Worker = std::thread([this, id, in, needPicture, plan] {
+    const double toleranceFt3 = m_Scene.toleranceFt3;
+    m_Worker = std::thread([this, id, in, needPicture, plan, toleranceFt3] {
       if (needPicture) {
         auto picture = std::make_shared<const GradingOptimizationPicture>(GoSurvey::Terrain::PictureGradingOptimization(
             in.ground->vertsXyz, in.ground->indices, in.design->vertsXyz, in.design->indices,
@@ -386,10 +418,11 @@ private:
         QMetaObject::invokeMethod(this, [this, id, step, at] { OnStep(id, step, at); }, Qt::QueuedConnection);
       };
       const GradingOptimizationResult result =
-          plan ? OptimizeRedaylightedGroup(*plan, *in.ground, in.targetNetFt3, &m_Cancel, onStep)
+          plan ? OptimizeRedaylightedGroup(*plan, *in.ground, in.targetNetFt3, toleranceFt3, &m_Cancel, onStep)
                : GoSurvey::Terrain::OptimizeGradingElevationOffset(in.ground->vertsXyz, in.ground->indices,
                                                                    in.design->vertsXyz, in.design->indices,
-                                                                   in.targetNetFt3, &m_Cancel, onStep);
+                                                                   in.targetNetFt3, toleranceFt3, &m_Cancel,
+                                                                   onStep);
       const double total = ms();
       if (plan && result.succeeded && result.elevationOffset != 0.0) {
         // The footprints moved, so picture the group where the search left it. Its elevations are held back by the
@@ -527,7 +560,7 @@ private:
   // Where water would stand with the pad where it now sits.
   void ShowDrainage() {
     if (!m_Scene.picture) return;
-    m_Scene.ponding = GoSurvey::Terrain::FindGradingPonding(*m_Scene.picture, m_Scene.offset);
+    m_Scene.ponding = GoSurvey::Terrain::FindGradingPonding(*m_Scene.picture, m_Scene.offset, m_PondingFt->value());
     const bool wet = !m_Scene.ponding.ponds.empty();
     m_TileDrainage.value->setText(wet ? "Holds water" : "Drains");
     m_TileDrainage.value->setStyleSheet(wet ? "color:" + QString(QtAccentFor(IsDark()).warn) + ";" : QString());
@@ -592,7 +625,7 @@ private:
     if (!steps.empty()) {
       // Error falls geometrically as the search closes in, so measure progress on a log scale.
       const double first = std::max(std::abs(steps.front().errorFt3), 1e-9);
-      const double tol = GoSurvey::Terrain::kGradingOptimizationToleranceFt3;
+      const double tol = m_Scene.toleranceFt3;
       const double current = std::max(std::abs(steps.back().errorFt3), tol);
       progress = first <= tol ? 0.95 : std::clamp(std::log(first / current) / std::log(first / tol), 0.04, 0.95);
     }
@@ -676,6 +709,8 @@ private:
   QRadioButton* m_Target = nullptr;
   QDoubleSpinBox* m_TargetYd3 = nullptr;
   QCheckBox* m_Redaylight = nullptr;
+  QDoubleSpinBox* m_ToleranceYd3 = nullptr;
+  QDoubleSpinBox* m_PondingFt = nullptr;
   Tile m_TileOffset, m_TileNet, m_TileCut, m_TileFill, m_TileError, m_TileStep, m_TileDrainage;
   QTableWidget* m_Table = nullptr;
   QTabWidget* m_ViewTabs = nullptr;

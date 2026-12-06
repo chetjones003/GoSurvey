@@ -42,18 +42,25 @@ struct Solved {
   std::shared_ptr<const GradingRedaylightPlan> plan;
 };
 
+// How a run is set up: the two tolerances the user may change, and whether side slopes re-run.
+struct SolveOptions {
+  double toleranceFt3 = GoSurvey::Terrain::kGradingOptimizationToleranceFt3;
+  double pondingMinDepthFt = GoSurvey::Terrain::kPondingMinDepthFt;
+  bool rigid = false;
+};
+
 Solved Solve(const AppCommandState& st, const std::string& groundName, const std::string& groupName,
-             double targetNetYd3, bool rigid) {
+             double targetNetYd3, const SolveOptions& options) {
   Solved s;
   std::string why;
   if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &s.in, &why)) {
     s.result = Refuse(why);
     return s;
   }
-  if (rigid) {
+  if (options.rigid) {
     s.result = GoSurvey::Terrain::OptimizeGradingElevationOffset(s.in.ground->vertsXyz, s.in.ground->indices,
                                                                  s.in.design->vertsXyz, s.in.design->indices,
-                                                                 s.in.targetNetFt3);
+                                                                 s.in.targetNetFt3, options.toleranceFt3);
     return s;
   }
   s.plan = PrepareGradingRedaylight(st, groupName, &why);
@@ -61,7 +68,7 @@ Solved Solve(const AppCommandState& st, const std::string& groundName, const std
     s.result = Refuse(why);
     return s;
   }
-  s.result = OptimizeRedaylightedGroup(*s.plan, *s.in.ground, s.in.targetNetFt3, nullptr, {});
+  s.result = OptimizeRedaylightedGroup(*s.plan, *s.in.ground, s.in.targetNetFt3, options.toleranceFt3, nullptr, {});
   return s;
 }
 
@@ -87,11 +94,12 @@ SolveSummary Summarize(const GradingOptimizationResult& r, int precision) {
 
 // A warning when \p design moved by \p offset leaves water standing, or empty when it drains. The window draws the
 // same check.
-std::string PondingWarning(const AppCommandState& st, const CadTin& ground, const CadTin& design, double offset) {
+std::string PondingWarning(const AppCommandState& st, const CadTin& ground, const CadTin& design, double offset,
+                           double minDepthFt) {
   const auto picture = GoSurvey::Terrain::PictureGradingOptimization(
       ground.vertsXyz, ground.indices, design.vertsXyz, design.indices,
       GoSurvey::Terrain::kGradingOptimizationPictureCells, GoSurvey::Terrain::kGradingOptimizationSectionSamples);
-  const auto ponding = GoSurvey::Terrain::FindGradingPonding(picture, offset);
+  const auto ponding = GoSurvey::Terrain::FindGradingPonding(picture, offset, minDepthFt);
   if (ponding.ponds.empty()) return {};
   const auto& deepest = ponding.ponds.front();
   const size_t n = ponding.ponds.size();
@@ -162,35 +170,57 @@ bool PrepareGradingOptimization(const AppCommandState& st, const std::string& gr
 void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::string usage =
       "GRADINGOPTIMIZE - usage: GRADINGOPTIMIZE <ground surface>, <grading group>[, <target net yd3>][, Preview]"
-      "[, Rigid]. The target is fill minus cut; leave it out to balance. Side slopes re-run to the ground as the "
-      "group moves; Rigid keeps every footprint where it is.";
+      "[, Rigid][, Tolerance <yd3>][, Ponding <ft>]. The target is fill minus cut; leave it out to balance. Side "
+      "slopes re-run to the ground as the group moves; Rigid keeps every footprint where it is. Tolerance is how "
+      "close to the target counts as met (default 0.01 yd3); Ponding is the shallowest water reported (default "
+      "0.05 ft).";
   const std::vector<std::string> f = SplitCommaFields(args);
-  if (f.size() < 2 || f.size() > 5 || f[0].empty() || f[1].empty()) {
+  if (f.size() < 2 || f.size() > 7 || f[0].empty() || f[1].empty()) {
     log.push_back(usage);
     return;
   }
   double targetYd3 = 0.0;
   bool previewOnly = false;
-  bool rigid = false;
-  bool haveTarget = false;
+  bool haveTarget = false, haveTolerance = false, havePonding = false;
+  SolveOptions options;
+  // "Tolerance 0.5" or "Ponding 0.1": a keyword, then a number that must be in range.
+  const auto keyed = [](const std::string& word, const std::string& key, double* value) {
+    if (word.rfind(key + " ", 0) != 0) return false;
+    return ParseFiniteNumber(StringUtil::trimCopy(word.substr(key.size() + 1)), value);
+  };
   for (size_t i = 2; i < f.size(); ++i) {
     const std::string word = StringUtil::toLowerAsciiCopy(f[i]);
+    double value = 0.0;
     if (word == "preview" && !previewOnly) {
       previewOnly = true;
-    } else if (word == "rigid" && !rigid) {
-      rigid = true;
+    } else if (word == "rigid" && !options.rigid) {
+      options.rigid = true;
+    } else if (!haveTolerance && keyed(word, "tolerance", &value)) {
+      if (value <= 0.0) {
+        log.push_back("GRADINGOPTIMIZE - the tolerance must be above 0 yd3.");
+        return;
+      }
+      options.toleranceFt3 = value * kCubicFeetPerCubicYard;
+      haveTolerance = true;
+    } else if (!havePonding && keyed(word, "ponding", &value)) {
+      if (value < 0.0) {
+        log.push_back("GRADINGOPTIMIZE - the ponding depth cannot be negative.");
+        return;
+      }
+      options.pondingMinDepthFt = value;
+      havePonding = true;
     } else if (word == "balance" && !haveTarget) {
       haveTarget = true;
     } else if (!haveTarget && ParseFiniteNumber(f[i], &targetYd3)) {
       haveTarget = true;
     } else {
-      log.push_back("GRADINGOPTIMIZE - \"" + f[i] + "\" is not a target net volume, Preview or Rigid.");
+      log.push_back("GRADINGOPTIMIZE - \"" + f[i] + "\" is not a target net volume, Preview, Rigid, Tolerance or Ponding.");
       log.push_back(usage);
       return;
     }
   }
 
-  const Solved solved = Solve(st, f[0], f[1], targetYd3, rigid);
+  const Solved solved = Solve(st, f[0], f[1], targetYd3, options);
   const GradingOptimizationResult& r = solved.result;
   if (!r.succeeded) {
     log.push_back("GRADINGOPTIMIZE - nothing changed. " + r.message);
@@ -200,7 +230,10 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   const size_t groupIx = static_cast<size_t>(FindSurfaceIndex(st, f[1]));
   const std::string groupLabel = st.drawing.cadSurfaces[groupIx].name;
   const SolveSummary summary = Summarize(r, p);
-  const std::string volumes = summary.volumes + " (target " + FormatVolumeYd3(r.targetNetFt3, p) + ").";
+  const bool customTolerance =
+      std::abs(options.toleranceFt3 - GoSurvey::Terrain::kGradingOptimizationToleranceFt3) > 1e-9;
+  const std::string volumes = summary.volumes + " (target " + FormatVolumeYd3(r.targetNetFt3, p) +
+                              (customTolerance ? " within " + FormatVolumeYd3(options.toleranceFt3, p) : "") + ").";
   if (previewOnly || r.elevationOffset == 0.0) {
     log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
                   (r.elevationOffset == 0.0 ? std::string("already meets the target: ") : summary.move + ": ") +
@@ -213,7 +246,8 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
       shown = 0.0;
     }
     if (design)
-      if (const std::string warning = PondingWarning(st, *solved.in.ground, *design, shown); !warning.empty())
+      if (const std::string warning = PondingWarning(st, *solved.in.ground, *design, shown, options.pondingMinDepthFt);
+          !warning.empty())
         log.push_back(warning);
     return;
   }
@@ -241,6 +275,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
                     " kept " + (hard == 1 ? "its" : "their") + " footprint: no daylight grading to re-run.");
   }
   if (const auto& g = st.drawing.cadSurfaces[groupIx]; g.tin)
-    if (const std::string warning = PondingWarning(st, *solved.in.ground, *g.tin, 0.0); !warning.empty())
+    if (const std::string warning = PondingWarning(st, *solved.in.ground, *g.tin, 0.0, options.pondingMinDepthFt);
+        !warning.empty())
       log.push_back(warning);
 }

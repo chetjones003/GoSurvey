@@ -1689,7 +1689,8 @@ struct GradingOptimizationStep;
                                                                    std::string* why);
 /// Issue #813's search with re-daylight trials: each step re-runs the side slopes, so it takes real steps.
 [[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult OptimizeRedaylightedGroup(
-    const GradingRedaylightPlan& plan, const CadTin& ground, double targetNetFt3, const std::atomic<bool>* cancel,
+    const GradingRedaylightPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
+    const std::atomic<bool>* cancel,
     const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartEllipseCommand(AppCommandState& st, std::vector<std::string>& log);

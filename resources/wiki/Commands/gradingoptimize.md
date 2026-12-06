@@ -19,6 +19,9 @@ Typing `GRADINGOPTIMIZE`, or clicking the ribbon button, opens the Grading Optim
    fill minus cut, so a positive target brings material in.
 3. Leave **Re-daylight side slopes** on to re-run each grading's slopes to the ground at every trial.
    Turn it off to move the group as one rigid piece with every footprint fixed.
+   **Target within ±** sets how close to the target counts as met (default 0.01 yd³; a looser
+   tolerance stops sooner). **Report water deeper than** sets the shallowest standing water the
+   window warns about (default 0.05 ft).
 4. The search starts on its own and plays back one step at a time. Change an input and it starts
    again. **Stop** ends it; **Run again** repeats it.
 5. Click **Apply** to move the group. One undo puts it back. **Close** leaves the drawing as it was.
@@ -37,7 +40,7 @@ What the window shows:
   as the group moves, so the line bends and the search takes a few more steps. The views play the
   steps on the starting footprint and show the moved footprint once the search ends.
 - **Drainage**: whether water would stand on the result. Low areas that touch the group and hold
-  water 0.05 ft deep or more show in the water colour in both views, with the deepest one labelled.
+  water at least the ponding depth (0.05 ft by default) show in the water colour in both views, with the deepest one labelled.
   It is a warning, not a refusal: sometimes holding water is the plan.
 - The figures, the step table, a progress bar and the time left.
 
@@ -49,8 +52,10 @@ What the window shows:
 | `GRADINGOPTIMIZE <ground>, <group>, <net yd3>` | Reach that net volume |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Preview` | Report the move without making it |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Rigid` | Move the group only; keep every footprint and source line |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Tolerance <yd3>` | Count the target as met within this many yd3 (default 0.01) |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Ponding <ft>` | Warn only about water at least this deep (default 0.05) |
 
-The target is met within 0.01 yd3. GoSurvey refuses, and changes nothing, when the group is not
+The target is met within the tolerance, 0.01 yd3 unless you set another. GoSurvey refuses, and changes nothing, when the group is not
 built, the two surfaces do not overlap, or no elevation change reaches the target. A read-only
 drawing accepts only `Preview`.
 
@@ -58,7 +63,8 @@ A read-only drawing still opens the window, so you can watch the solve, but Appl
 group that is a data shortcut cannot be applied either: open its source drawing to move it.
 
 When the result holds water, the command adds a warning with the number of low areas and the
-deepest one's depth and area. Water is taken to leave the site 20% of the group's size beyond its
+deepest one's depth and area. Water shallower than the ponding depth (0.05 ft unless you set
+another) is a puddle and is not reported. Water is taken to leave the site 20% of the group's size beyond its
 edges; a low area farther out than that, or in the ground away from the group, is not reported.
 
 ## What Apply changes

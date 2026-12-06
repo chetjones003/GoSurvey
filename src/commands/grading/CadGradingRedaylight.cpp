@@ -268,7 +268,8 @@ int RedaylightedGradingCount(const GradingRedaylightPlan& plan) { return static_
 int RedaylightHardEdgeCount(const GradingRedaylightPlan& plan) { return plan.hardEdges; }
 
 GoSurvey::Terrain::GradingOptimizationResult OptimizeRedaylightedGroup(
-    const GradingRedaylightPlan& plan, const CadTin& ground, double targetNetFt3, const std::atomic<bool>* cancel,
+    const GradingRedaylightPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
+    const std::atomic<bool>* cancel,
     const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep) {
   std::string lastWhy;
   const auto volumeAt = [&](double offset, SurfaceVolumeResult* volume) {
@@ -278,7 +279,7 @@ GoSurvey::Terrain::GradingOptimizationResult OptimizeRedaylightedGroup(
                                                       trial.tin->indices);
     return true;
   };
-  auto result = GoSurvey::Terrain::OptimizeGradingOffset(volumeAt, targetNetFt3, cancel, onStep);
+  auto result = GoSurvey::Terrain::OptimizeGradingOffset(volumeAt, targetNetFt3, toleranceFt3, cancel, onStep);
   if (!result.succeeded && !result.cancelled && !lastWhy.empty()) {
     lastWhy[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(lastWhy[0])));
     result.message = lastWhy;

@@ -904,12 +904,12 @@ protected:
     }
     g.setPen(p.muted);
     g.drawText(QRectF(plot.right() - 120, plot.bottom() + 15, 120, 14), Qt::AlignRight, "elevation change (ft)");
-    // Target, with the 0.01 yd3 tolerance drawn as a band at least a couple of pixels thick.
+    // Target, with its tolerance drawn as a band at least a couple of pixels thick.
     QColor band = p.accent;
     band.setAlphaF(0.16f);
     g.setPen(Qt::NoPen);
     g.setBrush(band);
-    const double tol = GoSurvey::Terrain::kGradingOptimizationToleranceFt3 / kCubicFeetPerCubicYard;
+    const double tol = m_Scene.toleranceFt3 / kCubicFeetPerCubicYard;
     const double bandHalf = std::max(std::abs(Y(target + tol) - Y(target)), 2.0);
     g.drawRect(QRectF(plot.left(), Y(target) - bandHalf, plot.width(), 2 * bandHalf));
     g.setPen(QPen(p.accent, 1.4, Qt::DashLine));

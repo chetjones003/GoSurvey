@@ -16,7 +16,8 @@
 
 namespace GoSurvey::Terrain {
 
-/// The target is met when the net volume is within this many cubic feet of it (0.01 yd3).
+/// The default tolerance: the target is met when the net volume is within this many cubic feet of it (0.01 yd3).
+/// Callers may pass their own.
 inline constexpr double kGradingOptimizationToleranceFt3 = 0.27;
 
 /// Which part of the search produced a step.
@@ -65,8 +66,8 @@ struct GradingOptimizationResult {
 [[nodiscard]] GradingOptimizationResult OptimizeGradingElevationOffset(
     const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices,
-    double targetNetFt3, const std::atomic<bool>* cancel = nullptr,
-    const std::function<void(const GradingOptimizationStep&)>& onStep = {});
+    double targetNetFt3, double toleranceFt3 = kGradingOptimizationToleranceFt3,
+    const std::atomic<bool>* cancel = nullptr, const std::function<void(const GradingOptimizationStep&)>& onStep = {});
 
 /// The volumes with the design moved by `offset`, or false when that offset gives no usable design.
 using GradingVolumeAtOffset = std::function<bool(double offset, SurfaceVolumeResult* volumes)>;
@@ -75,7 +76,8 @@ using GradingVolumeAtOffset = std::function<bool(double offset, SurfaceVolumeRes
 /// uses it: a trial re-runs side slopes, so net volume is no longer exactly linear in the offset, and the search takes
 /// real bracketing and narrowing steps. A false from \p volumeAt ends the search with a failure.
 [[nodiscard]] GradingOptimizationResult OptimizeGradingOffset(
-    const GradingVolumeAtOffset& volumeAt, double targetNetFt3, const std::atomic<bool>* cancel = nullptr,
+    const GradingVolumeAtOffset& volumeAt, double targetNetFt3,
+    double toleranceFt3 = kGradingOptimizationToleranceFt3, const std::atomic<bool>* cancel = nullptr,
     const std::function<void(const GradingOptimizationStep&)>& onStep = {});
 
 /// Both surfaces sampled for display: a raster over the design's plan extent (with a margin) and a section
@@ -100,7 +102,7 @@ struct GradingOptimizationPicture {
 inline constexpr int kGradingOptimizationPictureCells = 160000;
 inline constexpr int kGradingOptimizationSectionSamples = 480;
 
-/// Water shallower than this (0.05 ft, about 5/8 inch) is a puddle, not ponding.
+/// By default, water shallower than this (0.05 ft, about 5/8 inch) is a puddle, not ponding. Callers may pass their own.
 inline constexpr double kPondingMinDepthFt = 0.05;
 
 /// One low area that holds water.
@@ -122,7 +124,8 @@ struct GradingPonding {
 ///
 /// The surface is the moved design where it exists and the ground elsewhere. Water leaves at the edge of the picture
 /// and wherever neither surface exists; every other low area fills to its spill level (priority flood). Only low areas
-/// at least `kPondingMinDepthFt` deep that touch the design are reported; hollows in the ground away from it are not.
-[[nodiscard]] GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset);
+/// at least \p minDepthFt deep that touch the design are reported; hollows in the ground away from it are not.
+[[nodiscard]] GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset,
+                                                double minDepthFt = kPondingMinDepthFt);
 
 }  // namespace GoSurvey::Terrain
