@@ -1,13 +1,21 @@
-# GoSurvey 0.8.9
+# GoSurvey 0.8.53
 
-## New in 0.8.9
+## New in 0.8.53
 
-- Improved TRIM, PIPERUN, text editing, selection, and hatch display.
-- Start opens without an empty drawing, and Properties shows more object details.
-- Undo and drawing tabs retain more drawing settings and content.
-- Fixed viewport picks and command completion for HATCH and EXTRACTCENTERLINE.
-- Improved hatch tools, PDF dimensions, viewport picking, and editor input.
-- F1 help is more context-aware, and the manual now includes searchable command pages.
+- Fixed the Start page and What's New formatting at larger Windows text sizes.
+- Fuzzy command matches now appear on a solid theme-matched background.
+- Geolocation tools have clearer icons, and the Online Map button reflects the selected map.
+- Ribbon buttons are larger and easier to select.
+
+## New in 0.8.52
+
+- More precise dimensions in DWG and editable dimensions in DXF.
+- Export fittings with their nested block definitions.
+- Extract coordinates from PDFs containing SHX text.
+- Drawing display settings stay with each drawing.
+- Improved Civil 3D point imports, annotation display, and save-failure messages.
+- Polished Toolspace and editor controls in both themes.
+- Import supported Civil 3D feature lines as editable objects.
 
 ---
 
@@ -39,4 +47,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.9 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.9) for the full list of changes.
+See the [0.8.53 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.53) for the full list of changes.
