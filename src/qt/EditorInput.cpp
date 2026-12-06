@@ -83,15 +83,19 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
   DynamicPromptView view{QString::fromStdString(data.command), QString::fromStdString(data.instruction),
                          QString::fromStdString(data.defaultValue), {}, {}};
   for (const auto& option : data.options) {
-    QString label = QString::fromStdString(option.label);
+    const QString label = QString::fromStdString(option.label);
+    const QString emphasizedText = QString::fromStdString(option.emphasized);
+    const QString emphasis = emphasizedText.toHtmlEscaped();
+    QString suffix = label.mid(emphasizedText.size());
     QString description = QString::fromStdString(option.description);
     if (!description.isEmpty() && description.front().isUpper()) description.front() = description.front().toLower();
-    if (!description.isEmpty()) label += " " + description;
-    label = label.toHtmlEscaped();
+    suffix = suffix.toHtmlEscaped();
+    if (!description.isEmpty()) suffix += " " + description.toHtmlEscaped();
     const QString shortcut = QString::fromStdString(option.shortcut).toHtmlEscaped();
     const QString style = QString("color:%1; font-weight:700; text-decoration:none;").arg(keyColor);
-    view.options << (links ? QString("<a href=\"%1\" style=\"%2\">%3</a>").arg(shortcut, style, label)
-                           : QString("<span style=\"%1\">%2</span>").arg(style, label));
+    const QString key = links ? QString("<a href=\"%1\" style=\"%2\">%3</a>").arg(shortcut, style, emphasis)
+                              : QString("<span style=\"%1\">%2</span>").arg(style, emphasis);
+    view.options << key + suffix;
   }
   for (const auto& note : data.notes) {
     // The old card intentionally suppresses the universal Esc-cancels hint.

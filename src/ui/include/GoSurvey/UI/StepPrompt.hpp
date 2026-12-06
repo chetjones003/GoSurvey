@@ -11,6 +11,7 @@ namespace GoSurvey::UI {
 
 struct PromptOption {
   std::string label;
+  std::string emphasized;
   std::string shortcut;
   std::string description;
 };
@@ -105,46 +106,81 @@ inline std::vector<std::string> SplitPieces(const std::string& text) {
   return pieces;
 }
 
-inline void ParseOptions(std::string piece, StepPrompt& out) {
+inline std::size_t DescribeOption(const std::string& piece, std::size_t end, const std::string& word,
+                                 std::string& description) {
+  const auto next = piece.find('[', end);
+  description = Tidy(piece.substr(end, next == std::string::npos ? next : next - end));
+  if (description.size() >= 4 && std::tolower(static_cast<unsigned char>(description[0])) == 'f' &&
+      std::tolower(static_cast<unsigned char>(description[1])) == 'o' &&
+      std::tolower(static_cast<unsigned char>(description[2])) == 'r' && description[3] == ' ')
+    description.erase(0, 4);
+  if (description.size() >= 4 && word.size() >= 4 &&
+      std::equal(description.begin(), description.begin() + 4, word.begin(), [](unsigned char a, unsigned char b) {
+        return std::tolower(a) == std::tolower(b);
+      })) description.clear();
+  if (!description.empty()) description = LowerFirst(std::move(description));
+  return next == std::string::npos ? piece.size() : next;
+}
+
+inline std::string TakeOptions(const std::string& piece, StepPrompt& out) {
   static const std::regex bracket(R"(\[([^\]]+)\]([A-Za-z]*))");
   static const std::regex tiedByMark(R"(^\s*(=|—)\s*)");
-  for (std::sregex_iterator it(piece.begin(), piece.end(), bracket), end; it != end; ++it) {
-    const auto& match = *it;
+  std::string rest;
+  std::size_t from = 0;
+  while (from < piece.size()) {
+    std::smatch match;
+    if (!std::regex_search(piece.begin() + from, piece.end(), match, bracket)) {
+      rest += piece.substr(from);
+      break;
+    }
+    const auto start = from + static_cast<std::size_t>(match.position());
+    const auto close = start + static_cast<std::size_t>(match.length());
+    rest += piece.substr(from, start - from);
     const std::string inner = Trim(match[1].str());
     const std::string suffix = match[2].str();
-    const std::size_t after = static_cast<std::size_t>(match.position() + match.length());
-    if (inner.find('/') != std::string::npos) {
-      std::size_t from = 0;
-      while (from <= inner.size()) {
-        const auto slash = inner.find('/', from);
-        const auto option = Trim(inner.substr(from, slash == std::string::npos ? slash : slash - from));
-        if (!option.empty()) out.options.push_back({DisplayKeyword(option), VariantShortcut(option), {}});
-        if (slash == std::string::npos) break;
-        from = slash + 1;
-      }
+    if (inner.empty()) {
+      rest += piece.substr(start, close - start);
+      from = close;
       continue;
     }
-    const std::string display = DisplayKeyword(inner) + suffix;
+    if (inner.find('/') != std::string::npos) {
+      std::vector<std::string> options;
+      std::size_t slot = 0;
+      while (slot <= inner.size()) {
+        const auto slash = inner.find('/', slot);
+        options.push_back(Trim(inner.substr(slot, slash == std::string::npos ? slash : slash - slot)));
+        if (slash == std::string::npos) break;
+        slot = slash + 1;
+      }
+      if (std::none_of(options.begin(), options.end(), [](const std::string& option) { return !option.empty(); })) {
+        rest += piece.substr(start, close - start);
+        from = close;
+        continue;
+      }
+      for (const auto& option : options)
+        if (!option.empty()) {
+          const auto label = DisplayKeyword(option);
+          out.options.push_back({label, label, VariantShortcut(option), {}});
+        }
+      from = close;
+      continue;
+    }
+    const std::string emphasized = suffix.empty() ? DisplayKeyword(inner) : inner;
+    const std::string display = emphasized + suffix;
     std::string description;
+    std::size_t consumed = close;
     if (!suffix.empty()) {
       std::smatch tied;
-      const auto remainder = piece.substr(after);
-      if (std::regex_search(remainder, tied, tiedByMark)) description = Tidy(remainder.substr(tied.length()));
+      const auto remainder = piece.substr(close);
+      if (std::regex_search(remainder, tied, tiedByMark))
+        consumed = DescribeOption(piece, close + static_cast<std::size_t>(tied.length()), display, description);
     } else {
-      const auto next = piece.find('[', after);
-      description = Tidy(piece.substr(after, next == std::string::npos ? next : next - after));
+      consumed = DescribeOption(piece, close, display, description);
     }
-    if (description.size() >= 4 && std::tolower(static_cast<unsigned char>(description[0])) == 'f' &&
-        std::tolower(static_cast<unsigned char>(description[1])) == 'o' &&
-        std::tolower(static_cast<unsigned char>(description[2])) == 'r' && description[3] == ' ')
-      description.erase(0, 4);
-    if (description.size() >= 4 && display.size() >= 4 &&
-        std::equal(description.begin(), description.begin() + 4, display.begin(), [](unsigned char a, unsigned char b) {
-          return std::tolower(a) == std::tolower(b);
-        })) description.clear();
-    out.options.push_back({display, suffix.empty() ? VariantShortcut(inner) : inner,
-                           description.empty() ? std::string{} : LowerFirst(std::move(description))});
+    out.options.push_back({display, emphasized, suffix.empty() ? VariantShortcut(inner) : inner, std::move(description)});
+    from = consumed;
   }
+  return rest;
 }
 
 inline bool ParseKeyHint(const std::string& piece, StepPrompt& out) {
@@ -189,11 +225,14 @@ inline StepPrompt ReadStepPrompt(const std::string& raw, const std::string& fall
     } else ++it;
   }
 
-  // ESC hints are often sentence-style rather than pipe-delimited.
-  std::size_t esc = 0;
-  while ((esc = text.find(" ESC ", esc)) != std::string::npos) {
-    text.replace(esc, 5, " | ESC ");
-    esc += 7;
+  static const std::regex trailingEscCancel(R"(\s+ESC\s+(to\s+)?(cancel|cancels|quit|exit|abort)(\s+pick)?\s*\.?$)",
+                                             std::regex::icase);
+  std::smatch escCancel;
+  if (std::regex_search(text, escCancel, trailingEscCancel)) {
+    const auto start = static_cast<std::size_t>(escCancel.position());
+    const auto before = text.find_last_not_of(" \t\r\n", start);
+    if (before == std::string::npos || (text[before] != '|' && text[before] != ';' && text[before] != '.'))
+      text.insert(start, " |");
   }
   auto pieces = SplitPieces(text);
   if (!pieces.empty()) {
@@ -218,9 +257,7 @@ inline StepPrompt ReadStepPrompt(const std::string& raw, const std::string& fall
     }
     if (std::regex_match(piece, escPiece)) continue;
     if (i == 0) {
-      ParseOptions(piece, out);
-      const auto bracket = piece.find('[');
-      if (bracket != std::string::npos && piece.find(']', bracket) != std::string::npos) piece.erase(bracket);
+      piece = TakeOptions(piece, out);
       piece = std::regex_replace(piece, typedPoint, "");
       piece = std::regex_replace(piece, trailingOr, "");
       const auto colon = piece.find(": ");
@@ -231,10 +268,7 @@ inline StepPrompt ReadStepPrompt(const std::string& raw, const std::string& fall
     }
     if (IsPointEntryNoise(piece)) continue;
     if (ParseKeyHint(piece, out)) continue;
-    ParseOptions(piece, out);
-    const auto bracket = piece.find('[');
-    if (bracket != std::string::npos && piece.find(']', bracket) != std::string::npos) piece.erase(bracket);
-    const auto rest = Tidy(std::move(piece));
+    const auto rest = Tidy(TakeOptions(piece, out));
     if (!rest.empty() && !IsPointEntryNoise(rest)) out.notes.push_back({{}, rest});
   }
   return out;
