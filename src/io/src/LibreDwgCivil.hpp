@@ -186,13 +186,16 @@ struct TinSurfaceRecord {
   std::size_t hiddenTriangles = 0;
 };
 
-/// Reads the triangulation stored in a Civil 3D `AECC_TIN_SURFACE` payload (`unknown_bits`).
-/// Only the revision the supplied drawings use is accepted. The vertex table and the triangle
-/// table (vertex indices, neighbour indices and a visibility flag per triangle) are located by their
-/// fixed record layout and validated as a unit; any inconsistency returns nothing, never a partial
-/// surface. Style, boundary and edit-history records are not decoded.
+struct TinSurfaceIdentity {
+  std::optional<uint32_t> revision;
+  std::u16string name;
+};
+
+/// Reads Civil 3D AECC_TIN_SURFACE payloads with the supported vertex and triangle table layout.
+/// The optional identity receives the revision and name when they can be recovered.
 [[nodiscard]] std::optional<TinSurfaceRecord> DecodeTinSurface(const unsigned char* unknownBits,
-                                                               std::size_t unknownBitCount);
+                                                               std::size_t unknownBitCount,
+                                                               TinSurfaceIdentity* identity = nullptr);
 
 struct SurfaceStyleComponent {
   bool visible = false;

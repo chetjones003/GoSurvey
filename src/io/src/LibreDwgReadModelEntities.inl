@@ -558,8 +558,9 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         }
       }
       if (depth == 0 && std::strcmp(className, "AECC_TIN_SURFACE") == 0) {
+        libredwgcivil::TinSurfaceIdentity identity;
         auto record = libredwgcivil::DecodeTinSurface(obj->unknown_bits,
-                                                      static_cast<std::size_t>(obj->num_unknown_bits));
+                                                      static_cast<std::size_t>(obj->num_unknown_bits), &identity);
         if (record.has_value()) {
           CadSurface surface;
           surface.name = libredwgcad_detail::DecodeDwgString(record->name.c_str(), true);
@@ -586,6 +587,13 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
           NoteSkip(skipHist, "AECC_TIN_SURFACE(triangulation and style imported; contour smoothing, boundaries and edit definition not decoded)");
           return;
         }
+        const std::string name = libredwgcad_detail::DecodeDwgString(identity.name.c_str(), true);
+        const std::string warning = "AECC_TIN_SURFACE(unreadable; name " +
+            (name.empty() ? "unavailable, handle " + std::to_string(obj->handle.value) : "\"" + name + "\"") +
+            "; revision " + (identity.revision ? std::to_string(*identity.revision) : "unavailable") + ")";
+        NoteSkip(skipHist, warning.c_str());
+        // The cached wireframe describes the TIN's bounding box, including its elevation range.
+        return;
       }
       if (std::strcmp(className, "AECC_FEATURE_LINE") == 0) {
         if (depth != 0 || !ImportCivilFeatureLine(st, dwg, *obj, at, skipHist))
@@ -615,6 +623,27 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
           ent->preview, static_cast<std::size_t>(ent->preview_size));
       const bool parcelLabelBox = std::strcmp(className, "AECC_PARCEL") == 0 &&
           preview && preview->size() == 1 && preview->front().size() == 5;
+      const bool gradingBox = std::strcmp(className, "AECC_GRADING") == 0 &&
+          preview && preview->size() == 1 && preview->front().size() == 5;
+      if (parcelLabelBox || gradingBox) {
+        const auto& chain = preview->front();
+        const auto& first = chain.front();
+        const auto& last = chain.back();
+        int horizontal = 0, vertical = 0;
+        for (std::size_t i = 1; i < chain.size(); ++i) {
+          const auto& a = chain[i - 1];
+          const auto& b = chain[i];
+          if (a.z != b.z) break;
+          horizontal += a.y == b.y && a.x != b.x;
+          vertical += a.x == b.x && a.y != b.y;
+        }
+        const auto& opposite = chain[2];
+        if (first.x == last.x && first.y == last.y &&
+            first.x != opposite.x && first.y != opposite.y && horizontal == 2 && vertical == 2) {
+          NoteSkip(skipHist, (std::string(className) + "(bounding-box proxy omitted)").c_str());
+          return;
+        }
+      }
       // A Civil object that draws nothing (an unlabelled label group, a parcel with no label) stores
       // its default label box (1.5 x 0.12, 1.0 x 0.2, or 2.5 x 0.2) at the world origin. Importing it
       // puts stray outlines millions of feet from the site.
