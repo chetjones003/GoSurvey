@@ -1,4 +1,14 @@
+/// Issue #1624: erase local vertex \p local of model polyline \p pi, keeping bulges and normals aligned.
+void CadPolylineEraseVertex(AppCommandState& st, int pi, int local);
+/// Issue #1624, the grip menu's Add Vertex: insert a vertex after vertex grip \p which (or into the segment of
+/// an edge / bulge grip) and arm a drag that places it. False, with a message, when nothing was added.
+bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::vector<std::string>* log);
+/// Issue #1624, the grip menu's Remove Vertex. Refused when the polyline would be left too short.
+bool CadGripMenuRemovePolylineVertex(AppCommandState& st, int pi, int which, std::vector<std::string>* log);
+
 inline void ClearEntityGripInteraction(AppCommandState& st) {
+  st.entityGripCompanions.clear();
+  st.entityGripInsertedPolyVertex = -1;
   st.entityGripMoveActive = false;
   st.entityGripEntityIndex = -1;
   st.entityGripWhich = -1;
@@ -22,6 +32,20 @@ void RefreshAlignmentOffsets(AppCommandState& st, std::vector<std::string>& log)
 inline void RestoreEntityGripOriginal(AppCommandState& st) {
   if (!st.entityGripMoveActive)
     return;
+  for (const auto& c : st.entityGripCompanions) {  // issue #1624: joined ends and stretched edges
+    if (c.type == SelectedEntity::Type::LineSeg && c.index >= 0 && static_cast<size_t>(c.index) < st.drawing.lineCount()) {
+      const size_t k = static_cast<size_t>(c.index);
+      st.drawing.lineComponent(k, c.which == 0 ? CadLineComponent::X0 : CadLineComponent::X1) = c.origX;
+      st.drawing.lineComponent(k, c.which == 0 ? CadLineComponent::Y0 : CadLineComponent::Y1) = c.origY;
+    } else if (c.type == SelectedEntity::Type::Polyline && c.index >= 0 &&
+               static_cast<size_t>(c.index) + 1 < st.drawing.userPolylineOffsets.size()) {
+      const size_t v = static_cast<size_t>(st.drawing.userPolylineOffsets[static_cast<size_t>(c.index)] + c.which);
+      if (v < st.drawing.vertexCount()) {
+        st.drawing.vertexComponent(v, CadVertexComponent::X) = c.origX;
+        st.drawing.vertexComponent(v, CadVertexComponent::Y) = c.origY;
+      }
+    }
+  }
   const int idx = st.entityGripEntityIndex;
   switch (st.entityGripType) {
   case SelectedEntity::Type::LineSeg: {
@@ -58,6 +82,15 @@ inline void RestoreEntityGripOriginal(AppCommandState& st) {
     break;
   }
   case SelectedEntity::Type::Polyline: {
+    if (st.entityGripInsertedPolyVertex >= 0 && idx >= 0 &&
+        static_cast<size_t>(idx) + 1 < st.drawing.userPolylineOffsets.size()) {  // issue #1624: undo Add Vertex
+      CadPolylineEraseVertex(st, idx, st.entityGripInsertedPolyVertex - st.drawing.userPolylineOffsets[static_cast<size_t>(idx)]);
+      st.entityGripInsertedPolyVertex = -1;
+      if (st.entityGripOrigPolyBulgeVi >= 0 &&  // the arc the new vertex split
+          static_cast<size_t>(st.entityGripOrigPolyBulgeVi) < st.drawing.userPolylineVertsBulge.size())
+        st.drawing.userPolylineVertsBulge[static_cast<size_t>(st.entityGripOrigPolyBulgeVi)] = st.entityGripOrigPolyBulge;
+      break;
+    }
     if (st.entityGripOrigPolyBulgeVi >= 0) {  // REQ-316 / ADR-047: an arc-segment bulge grip
       if (static_cast<size_t>(st.entityGripOrigPolyBulgeVi) < st.drawing.userPolylineVertsBulge.size())
         st.drawing.userPolylineVertsBulge[static_cast<size_t>(st.entityGripOrigPolyBulgeVi)] = st.entityGripOrigPolyBulge;

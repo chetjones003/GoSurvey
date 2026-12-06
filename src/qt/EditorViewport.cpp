@@ -213,6 +213,7 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
     : QOpenGLWidget(parent), m_State(state), m_Log(log), m_Renderer(std::make_unique<ViewportRenderer>()) {
   setObjectName("modelViewport");
   m_State.measureMtextHeight = MeasureQtMtextHeight;  // MTEXT auto-height uses the layout drawn here (#1667)
+  m_State.measureDrawnText = MeasureQtDrawnText;  // TEXT picks match the glyphs drawn here (#1624)
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);
   setMinimumSize(240, 180);
@@ -254,8 +255,23 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
     m_State.gripMenuPendingWhich = which;
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    // Issue #1624: AutoCAD's multifunction grip options. A polyline vertex stretches, adds or removes a
+    // vertex; a segment midpoint stretches its edge (or arc) or adds a vertex there.
+    const bool polyline = type == SelectedEntity::Type::Polyline;
+    const bool polyVertex = polyline && which < kPolyBulgeGripBase;
+    QAction* stretch = menu->addAction(polyVertex ? "Stretch Vertex" : "Stretch");
     QAction* lengthen = type == SelectedEntity::Type::LineSeg ? menu->addAction("Lengthen") : nullptr;
-    QAction* stretch = menu->addAction("Stretch");
+    QAction* addVertex = polyline ? menu->addAction("Add Vertex") : nullptr;
+    QAction* removeVertex = polyVertex ? menu->addAction("Remove Vertex") : nullptr;
+    const auto vertexEdit = [this, entityIndex, which](bool add) {
+      const bool done = add ? CadGripMenuAddPolylineVertex(m_State, entityIndex, which, &m_Log)
+                            : CadGripMenuRemovePolylineVertex(m_State, entityIndex, which, &m_Log);
+      if (done) m_GripMovedWithButton = false;
+      if (changed) changed();
+      update();
+    };
+    if (addVertex) connect(addVertex, &QAction::triggered, this, [vertexEdit] { vertexEdit(true); });
+    if (removeVertex) connect(removeVertex, &QAction::triggered, this, [vertexEdit] { vertexEdit(false); });
     const auto arm = [this, entityIndex, type, gx, gy](bool alongLine) {
       const Camera camera = CadViewCamera(m_State);
       const float tolerance = camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height()));
@@ -1483,7 +1499,13 @@ void EditorViewport::paintGL() {
           if (selected.index >= 0 && ci < m_State.drawing.circleCount()) {
             const CadCircleRecord c = m_State.drawing.circle(ci);
             grips.push_back({c.cx, c.cy, c.cz});
-            if (CircleHasRadiusGrip(m_State, ci)) grips.push_back({c.cx + c.r, c.cy, c.cz});
+            if (CircleHasRadiusGrip(m_State, ci)) {
+              for (int q = 1; q <= 4; ++q) {  // issue #1624: quadrant grips
+                double gx = 0.0, gy = 0.0;
+                CadCircleGripPoint(c.cx, c.cy, c.r, q, &gx, &gy);
+                grips.push_back({gx, gy, c.cz});
+              }
+            }
           }
           break;
         }
@@ -1497,6 +1519,8 @@ void EditorViewport::paintGL() {
                 grips.push_back({m_State.drawing.vertex(k).x, m_State.drawing.vertex(k).y, m_State.drawing.vertex(k).z});
             }
             CadForEachPolylineArcMidGrip(m_State, selected.index,
+                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); });
+            CadForEachPolylineEdgeMidGrip(m_State, selected.index,  // issue #1624: edge stretch grips
                 [&](int, float x, float y, float z) { grips.push_back({x, y, z}); });
           }
           break;
@@ -2626,7 +2650,13 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
         } else if (selected.type == SelectedEntity::Type::Circle && index < m_State.drawing.circleCount()) {
           const auto circle = m_State.drawing.circle(index);
           consider(selected, {circle.cx, circle.cy, circle.cz}, 0);
-          if (CircleHasRadiusGrip(m_State, index)) consider(selected, {circle.cx + circle.r, circle.cy, circle.cz}, 1);
+          if (CircleHasRadiusGrip(m_State, index)) {
+            for (int q = 1; q <= 4; ++q) {
+              double gx = 0.0, gy = 0.0;
+              CadCircleGripPoint(circle.cx, circle.cy, circle.r, q, &gx, &gy);
+              consider(selected, {gx, gy, circle.cz}, q);
+            }
+          }
         } else if (selected.type == SelectedEntity::Type::Arc && index < m_State.drawing.userArcs.size()) {
           const auto& arc = m_State.drawing.userArcs[index];
           // The same flat endpoints TryBeginEntityGripAtLocal grabs, so the menu arms the grip it shows.
@@ -2652,6 +2682,12 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
             const auto point = m_State.drawing.vertex(vi);
             consider(selected, {point.x, point.y, point.z}, vi - first);
           }
+          CadForEachPolylineArcMidGrip(m_State, selected.index, [&](int seg, float x, float y, float z) {
+            consider(selected, {x, y, z}, kPolyBulgeGripBase + seg);
+          });
+          CadForEachPolylineEdgeMidGrip(m_State, selected.index, [&](int seg, float x, float y, float z) {
+            consider(selected, {x, y, z}, kPolyEdgeGripBase + seg);
+          });
         }
       }
       if (hoverEntity != m_State.gripMenuHoverEntityIndex || hoverWhich != m_State.gripMenuHoverWhich || hoverType != m_GripMenuType) {

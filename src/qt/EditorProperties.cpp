@@ -30,6 +30,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QListView>
+#include <QListWidget>
+#include <QToolButton>
 #include <QDockWidget>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -48,8 +50,6 @@
 #include <QScrollArea>
 #include <QResizeEvent>
 #include <QStatusBar>
-#include <QSignalBlocker>
-#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -129,6 +129,125 @@ bool BelongsToPanel(const QWidget* panel, const QWidget* widget) {
   for (; widget; widget = widget->parentWidget())
     if (widget == panel) return true;
   return false;
+}
+
+// The scales an annotative object is drawn at, as one line ("1" = 20', 1" = 40'"). Empty = every scale.
+QString AnnotationObjectScaleText(const std::vector<CadAnnotationScale>& drawingScales,
+                                  const std::vector<std::string>& names) {
+  QStringList labels;
+  for (const auto& scale : drawingScales)
+    if (names.empty() || std::find(names.begin(), names.end(), scale.name) != names.end())
+      labels << QString::fromUtf8(scale.name.c_str());
+  return labels.join(", ");
+}
+
+// AutoCAD's Annotation Object Scale window (#1624): the object's scale list, Add... from the drawing's
+// scales, and Delete. The last scale cannot be deleted. Returns true with \p names set (empty when the
+// object keeps every drawing scale) when OK changed the list.
+bool EditAnnotationObjectScales(QWidget* parent, const std::vector<CadAnnotationScale>& drawingScales,
+                                std::vector<std::string>* names) {
+  std::vector<std::string> list;
+  for (const auto& scale : drawingScales)
+    if (names->empty() || std::find(names->begin(), names->end(), scale.name) != names->end())
+      list.push_back(scale.name);
+
+  QDialog dialog(parent);
+  dialog.setObjectName("annotationObjectScaleDialog");
+  dialog.setWindowTitle("Annotation Object Scale");
+  auto* outer = new QVBoxLayout(&dialog);
+  auto* group = new QFrame(&dialog);
+  group->setFrameShape(QFrame::StyledPanel);
+  auto* groupLayout = new QVBoxLayout(group);
+  groupLayout->addWidget(new QLabel("Object Scale List", group));
+  auto* row = new QHBoxLayout();
+  groupLayout->addLayout(row);
+  auto* scales = new QListWidget(group);
+  scales->setObjectName("annotationObjectScaleList");
+  scales->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  scales->setMinimumSize(260, 140);
+  row->addWidget(scales, 1);
+  auto* buttons = new QVBoxLayout();
+  row->addLayout(buttons);
+  auto* add = new QPushButton("Add...", group);
+  add->setObjectName("annotationObjectScaleAdd");
+  auto* remove = new QPushButton("Delete", group);
+  remove->setObjectName("annotationObjectScaleDelete");
+  buttons->addWidget(add);
+  buttons->addWidget(remove);
+  buttons->addStretch(1);
+  auto* ratio = new QLabel(group);
+  groupLayout->addWidget(ratio);
+  outer->addWidget(group);
+  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  outer->addWidget(box);
+  QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+  const auto find = [&](const std::string& name) -> const CadAnnotationScale* {
+    for (const auto& scale : drawingScales) if (scale.name == name) return &scale;
+    return nullptr;
+  };
+  const auto fill = [&] {
+    scales->clear();
+    for (const auto& name : list) scales->addItem(QString::fromUtf8(name.c_str()));
+    if (scales->count()) scales->setCurrentRow(0);
+  };
+  const auto sync = [&] {
+    const auto selected = scales->selectedItems();
+    remove->setEnabled(!selected.isEmpty() && selected.size() < scales->count());
+    const CadAnnotationScale* scale = scales->currentItem()
+        ? find(scales->currentItem()->text().toUtf8().toStdString()) : nullptr;
+    ratio->setText(scale ? QString("1 paper unit = %1 drawing units")
+                               .arg(static_cast<double>(CadAnnotationScaleModelUnitsPerPlottedInch(*scale)), 0, 'g', 6)
+                         : QString());
+    add->setEnabled(list.size() < drawingScales.size());
+  };
+  QObject::connect(scales, &QListWidget::itemSelectionChanged, &dialog, sync);
+  QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+    for (auto* item : scales->selectedItems()) {
+      const std::string name = item->text().toUtf8().toStdString();
+      if (list.size() > 1) list.erase(std::remove(list.begin(), list.end(), name), list.end());
+    }
+    fill();
+    sync();
+  });
+  QObject::connect(add, &QPushButton::clicked, &dialog, [&] {
+    QDialog picker(&dialog);
+    picker.setObjectName("annotationObjectScaleAddDialog");
+    picker.setWindowTitle("Add Scales to Object");
+    auto* layout = new QVBoxLayout(&picker);
+    layout->addWidget(new QLabel("Scale List", &picker));
+    auto* candidates = new QListWidget(&picker);
+    candidates->setObjectName("annotationObjectScaleCandidates");
+    candidates->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    candidates->setMinimumSize(240, 220);
+    for (const auto& scale : drawingScales)
+      if (std::find(list.begin(), list.end(), scale.name) == list.end())
+        candidates->addItem(QString::fromUtf8(scale.name.c_str()));
+    layout->addWidget(candidates);
+    auto* pickerButtons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &picker);
+    layout->addWidget(pickerButtons);
+    QObject::connect(pickerButtons, &QDialogButtonBox::accepted, &picker, &QDialog::accept);
+    QObject::connect(pickerButtons, &QDialogButtonBox::rejected, &picker, &QDialog::reject);
+    QObject::connect(candidates, &QListWidget::itemDoubleClicked, &picker, &QDialog::accept);
+    if (picker.exec() != QDialog::Accepted) return;
+    for (auto* item : candidates->selectedItems()) list.push_back(item->text().toUtf8().toStdString());
+    // Keep the drawing's own scale order.
+    std::vector<std::string> ordered;
+    for (const auto& scale : drawingScales)
+      if (std::find(list.begin(), list.end(), scale.name) != list.end()) ordered.push_back(scale.name);
+    list = std::move(ordered);
+    fill();
+    sync();
+  });
+  fill();
+  sync();
+  dialog.adjustSize();
+  if (dialog.exec() != QDialog::Accepted) return false;
+  std::vector<std::string> result = list.size() == drawingScales.size() ? std::vector<std::string>{} : list;
+  if (result == *names) return false;
+  *names = std::move(result);
+  return true;
 }
 
 // A non-editable combo ignores setCurrentText for text that is not an item, and would silently show
@@ -1017,46 +1136,35 @@ void EditorWindow::RefreshProperties() {
         BumpCadGpuCache(m_State);
         Refresh();
       });
-      auto* scales = new QComboBox(body);
-      scales->setObjectName("propertyAnnotationScales");
-      auto* scaleModel = new QStandardItemModel(scales);
-      for (const auto& scale : st.drawing.annotationScales) {
-        auto* item = new QStandardItem(QString::fromUtf8(CadAnnotationScaleStatusLabel(scale).c_str()));
-        item->setData(QString::fromUtf8(scale.name.c_str()), Qt::UserRole);
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
-        const bool visible = visibleScaleNames->empty() ||
-            std::find(visibleScaleNames->begin(), visibleScaleNames->end(), scale.name) != visibleScaleNames->end();
-        item->setCheckState(visible ? Qt::Checked : Qt::Unchecked);
-        scaleModel->appendRow(item);
-      }
-      scales->setView(new QListView(scales));
-      scales->view()->setMinimumWidth(260);
-      scales->setMaxVisibleItems(14);
-      scales->setModel(scaleModel);
-      scales->setEnabled(*annotativeFlag && !st.drawing.annotationScales.empty());
-      addRow(annotationRows, "Visible scales", scales);
-      // Unticking the last visible scale is refused: an annotative object must show at some scale.
-      connect(scaleModel, &QStandardItemModel::itemChanged, this, [this, visibleScaleNames, scaleModel](QStandardItem* changed) {
-        std::vector<std::string> visibleNames;
-        int visibleCount = 0;
-        for (int row = 0; row < scaleModel->rowCount(); ++row) {
-          const auto* item = scaleModel->item(row);
-          if (item->checkState() == Qt::Checked) {
-            visibleNames.push_back(item->data(Qt::UserRole).toString().toUtf8().toStdString());
-            ++visibleCount;
-          }
-        }
-        if (!scaleModel->rowCount()) return;
-        if (!visibleCount) {
-          const QSignalBlocker block(scaleModel);
-          changed->setCheckState(Qt::Checked);
-          return;
-        }
-        if (visibleCount == scaleModel->rowCount()) visibleNames.clear();
-        if (*visibleScaleNames == visibleNames) return;
-        PushUndoSnapshot(m_State, "Annotative scale visibility");
-        *visibleScaleNames = std::move(visibleNames);
+      // AutoCAD's "Annotative scale" row (#1624): the object's scales, and a button opening the
+      // Annotation Object Scale window to add or delete them.
+      auto* scaleField = new QWidget(body);
+      auto* scaleLayout = new QHBoxLayout(scaleField);
+      scaleLayout->setContentsMargins(0, 0, 0, 0);
+      scaleLayout->setSpacing(2);
+      auto* scaleText = new QLineEdit(AnnotationObjectScaleText(st.drawing.annotationScales, *visibleScaleNames), scaleField);
+      scaleText->setObjectName("propertyAnnotationScales");
+      scaleText->setReadOnly(true);
+      scaleText->setToolTip(scaleText->text());
+      scaleText->setCursorPosition(0);
+      auto* scaleButton = new QToolButton(scaleField);
+      scaleButton->setObjectName("propertyAnnotationScalesEdit");
+      scaleButton->setText(QString::fromUtf8("\xE2\x80\xA6"));
+      scaleButton->setToolTip("Annotation Object Scale");
+      scaleLayout->addWidget(scaleText, 1);
+      scaleLayout->addWidget(scaleButton);
+      const bool scalesEditable = *annotativeFlag && !st.drawing.annotationScales.empty() && !ActiveDrawingReadOnly();
+      scaleText->setEnabled(scalesEditable);
+      scaleButton->setEnabled(scalesEditable);
+      addRow(annotationRows, "Annotative scale", scaleField);
+      connect(scaleButton, &QToolButton::clicked, this, [this, visibleScaleNames] {
+        if (ActiveDrawingReadOnly()) return;
+        std::vector<std::string> names = *visibleScaleNames;
+        if (!EditAnnotationObjectScales(this, m_State.drawing.annotationScales, &names)) return;
+        PushUndoSnapshot(m_State, "Annotative object scales");
+        *visibleScaleNames = std::move(names);
         BumpCadGpuCache(m_State);
+        m_PropertiesFingerprint = ~0ull;
         QTimer::singleShot(0, this, [this] { Refresh(); });
       });
     }

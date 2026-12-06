@@ -93,7 +93,8 @@ Use **Tab** to indent the current list item and **Shift+Tab** to move it back on
 
 ### Grips
 
-Selected TEXT and MTEXT show one move grip at the insertion point. Use the MTEXT ruler's width
+Selected TEXT and MTEXT show one move grip at the insertion point. Clicking anywhere on the drawn
+characters selects the text, including single-line TEXT in an SHX font. Use the MTEXT ruler's width
 handle when editing to adjust the wrap width. Press **Esc** during a grip move to cancel it.
 
 ---

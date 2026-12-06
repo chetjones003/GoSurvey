@@ -99,6 +99,41 @@ const Shx::Glyph* StrokeGlyph(Shx::Font& font, unsigned code, double& scale) {
   return glyph;
 }
 
+size_t Utf8Length(unsigned char first) {
+  if ((first & 0xE0) == 0xC0) return 2;
+  if ((first & 0xF0) == 0xE0) return 3;
+  if ((first & 0xF8) == 0xF0) return 4;
+  return 1;
+}
+
+unsigned Utf8Codepoint(const std::string& text, size_t at, size_t count) {
+  const auto byte = [&](size_t i) { return static_cast<unsigned char>(text[at + i]); };
+  if (count == 1) return byte(0);
+  if (count == 2) return ((byte(0) & 0x1Fu) << 6) | (byte(1) & 0x3Fu);
+  if (count == 3) return ((byte(0) & 0x0Fu) << 12) | ((byte(1) & 0x3Fu) << 6) | (byte(2) & 0x3Fu);
+  return ((byte(0) & 0x07u) << 18) | ((byte(1) & 0x3Fu) << 12) | ((byte(2) & 0x3Fu) << 6) | (byte(3) & 0x3Fu);
+}
+
+/// The advance of the character at \p at of \p plain as DrawStrokeText lays it out: the stroke glyph's, or
+/// the outline fallback's for a character the SHX font lacks.
+double StrokeAdvance(Shx::Font& font, float pixels, const QFontMetricsF& fallback, const std::string& plain, size_t at) {
+  const size_t count = std::min(Utf8Length(static_cast<unsigned char>(plain[at])), plain.size() - at);
+  double glyphScale = pixels / font.capHeight();
+  if (const auto* glyph = StrokeGlyph(font, Utf8Codepoint(plain, at, count), glyphScale)) return glyph->advance * glyphScale;
+  return fallback.horizontalAdvance(QString::fromUtf8(plain.data() + at, static_cast<qsizetype>(count)));
+}
+
+/// The width DrawStrokeText lays \p plain out to: every advance, line breaks skipped.
+float StrokeTextWidth(Shx::Font& font, float pixels, const QFontMetricsF& fallback, const std::string& plain) {
+  float width = 0.f;
+  for (size_t at = 0; at < plain.size();) {
+    if (plain[at] == '\n') { ++at; continue; }
+    width += static_cast<float>(StrokeAdvance(font, pixels, fallback, plain, at));
+    at += std::min(Utf8Length(static_cast<unsigned char>(plain[at])), plain.size() - at);
+  }
+  return width;
+}
+
 bool DrawStrokeText(QPainter& painter, const CadAnnotation& annotation, float pixels,
                      const std::string& text, bool baseline, int attachment = 1) {
   if (!cadfont::IsShxFontName(annotation.fontFamily)) return false;
@@ -111,33 +146,7 @@ bool DrawStrokeText(QPainter& painter, const CadAnnotation& annotation, float pi
   const std::string plain = MtextRichFlattenToPlain(text);
   const QFont unicodeFont = QtCapHeightFont("Arial", pixels);
   const QFontMetricsF unicodeMetrics(unicodeFont);
-  const auto utf8Length = [](unsigned char first) -> size_t {
-    if ((first & 0xE0) == 0xC0) return 2;
-    if ((first & 0xF0) == 0xE0) return 3;
-    if ((first & 0xF8) == 0xF0) return 4;
-    return 1;
-  };
-  const auto codepoint = [&](size_t at, size_t count) -> unsigned {
-    const auto byte = [&](size_t i) { return static_cast<unsigned char>(plain[at + i]); };
-    if (count == 1) return byte(0);
-    if (count == 2) return ((byte(0) & 0x1Fu) << 6) | (byte(1) & 0x3Fu);
-    if (count == 3) return ((byte(0) & 0x0Fu) << 12) | ((byte(1) & 0x3Fu) << 6) | (byte(2) & 0x3Fu);
-    return ((byte(0) & 0x07u) << 18) | ((byte(1) & 0x3Fu) << 12) |
-           ((byte(2) & 0x3Fu) << 6) | (byte(3) & 0x3Fu);
-  };
-  const auto advance = [&](size_t at) -> double {
-    const size_t count = std::min(utf8Length(static_cast<unsigned char>(plain[at])), plain.size() - at);
-    double glyphScale = scale;
-    if (const auto* glyph = StrokeGlyph(*font, codepoint(at, count), glyphScale)) return glyph->advance * glyphScale;
-    return unicodeMetrics.horizontalAdvance(QString::fromUtf8(plain.data() + at, static_cast<qsizetype>(count)));
-  };
-  float width = 0.f;
-  for (size_t at = 0; at < plain.size();) {
-    if (plain[at] == '\n') { ++at; continue; }
-    const size_t count = std::min(utf8Length(static_cast<unsigned char>(plain[at])), plain.size() - at);
-    width += static_cast<float>(advance(at));
-    at += count;
-  }
+  const float width = StrokeTextWidth(*font, pixels, unicodeMetrics, plain);
   float x = column == 1 ? -width * 0.5f : column == 2 ? -width : 0.f;
   float y = baseline ? 0.f : row == 0 ? pixels : row == 1 ? pixels * 0.5f : 0.f;
   const float shear = std::tan(annotation.obliqueDeg * 3.14159265358979323846f / 180.f);
@@ -145,9 +154,9 @@ bool DrawStrokeText(QPainter& painter, const CadAnnotation& annotation, float pi
   for (size_t at = 0; at < plain.size();) {
     const unsigned char first = static_cast<unsigned char>(plain[at]);
     if (first == '\n') { x = 0; y += pixels * 1.4f; ++at; continue; }
-    const size_t count = std::min(utf8Length(first), plain.size() - at);
+    const size_t count = std::min(Utf8Length(first), plain.size() - at);
     double glyphScale = scale;
-    if (const auto* glyph = StrokeGlyph(*font, codepoint(at, count), glyphScale)) {
+    if (const auto* glyph = StrokeGlyph(*font, Utf8Codepoint(plain, at, count), glyphScale)) {
       for (const auto& stroke : glyph->strokes) {
         QPolygonF path;
         for (const auto& point : stroke)
@@ -158,7 +167,7 @@ bool DrawStrokeText(QPainter& painter, const CadAnnotation& annotation, float pi
       painter.setFont(unicodeFont);
       painter.drawText(QPointF(x, y), QString::fromUtf8(plain.data() + at, static_cast<qsizetype>(count)));
     }
-    x += static_cast<float>(advance(at));
+    x += static_cast<float>(StrokeAdvance(*font, pixels, unicodeMetrics, plain, at));
     at += count;
   }
   painter.setFont(savedFont);
@@ -1199,6 +1208,19 @@ void DrawQtAlignmentOverlay(QPainter& painter, const AppCommandState& state, Ali
 }
 
 }  // namespace
+
+void MeasureQtDrawnText(float pixels, const std::string& wire, const std::string& family, float* width, float* height) {
+  // The model view draws an SHX-named TEXT with DrawStrokeText, whatever its characters (issue #1624).
+  auto* font = cadfont::IsShxFontName(family) ? Shx::Resolve(family) : nullptr;
+  if (!font || !font->valid()) {
+    MeasureQtText(pixels, wire, family, width, height);
+    return;
+  }
+  const QFontMetricsF fallback(QtCapHeightFont("Arial", pixels));
+  if (width) *width = StrokeTextWidth(*font, pixels, fallback, MtextRichFlattenToPlain(wire));
+  // Cap height plus room for descenders, which drop about a third of it below the baseline.
+  if (height) *height = pixels * 4.f / 3.f;
+}
 
 float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::string& family, float wrapWidthPx) {
   // The same two layouts DrawQtModelAnnotations draws with: SHX strokes, else a Qt text document.
