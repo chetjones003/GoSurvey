@@ -78,8 +78,9 @@ re-runs each daylight line to the ground with that grading's own slopes and targ
 group. All of it is one undo step. Because the sources moved, editing a member's grading later keeps
 the move.
 
-- A member set to Fixed with [[Commands/gradinggroup]] stays put. If every member is Fixed, the
-  command refuses. A line shared by a Fixed member and a moving one is refused too.
+- A member set to Fixed with [[Commands/gradinggroup]] stays put, and so does a member held by a
+  lock: a locked vertex, or a [[Commands/drain]] with a Fixed rim on it. If nothing is left to move,
+  the command refuses. A line shared by a Fixed member and a moving one is refused too.
 - A grading with a Hard edge, or whose target surface is gone, or whose baseline no longer matches
   its daylight line, keeps its footprint and moves whole. The command says how many did.
 - A grading built from another member's daylight line (a chained grading) cannot re-run yet; the

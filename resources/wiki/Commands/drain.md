@@ -3,8 +3,8 @@
 **Command:** `DRAIN`
 **Category overview:** [[Point Groups and Surfaces]]
 
-Places a drain: a point the finished grade must meet at its rim. [[Commands/gradingoptimize]] reads
-drains as locks and rules.
+Places a drain: a point the finished grade must meet at its rim. In [[Commands/gradingoptimize]] a
+drain with a Fixed rim is a lock: the group member it sits on stays where it is.
 
 | Usage | Effect |
 |---|---|
@@ -22,8 +22,8 @@ Coordinates are typed in the drawing's coordinates; elevations and the sump are 
 keeps whatever it does not name, and names match without regard to case. Each change is one undo
 step, and drains are saved with the drawing.
 
-In the drawing a drain shows as a grate symbol with its name and rim beside it, plus a ring when
-it has a sump.
+In the drawing a drain shows as a grate symbol with its name and rim beside it, a ring when it has
+a sump, and a padlock when its rim is Fixed.
 
 ---
 

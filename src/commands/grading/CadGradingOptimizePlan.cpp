@@ -10,6 +10,7 @@
 #include "grading/CadGradingDaylight.hpp"
 #include "surface/CadSurfaceInternal.hpp"
 
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 
@@ -106,6 +107,7 @@ struct GradingOptimizationPlan {
   std::vector<std::uint64_t> raisedLines;  ///< feature lines whose every elevation moves by the offset
   int hardEdges = 0;                       ///< moving gradings that keep their footprint
   int fixedMembers = 0;
+  int heldMembers = 0;  ///< not Fixed, but held still by a vertex lock or a Fixed-rim drain
 };
 
 namespace {
@@ -174,6 +176,39 @@ void AddOnce(std::vector<std::uint64_t>& lines, std::uint64_t id) {
   if (id != 0 && std::find(lines.begin(), lines.end(), id) == lines.end()) lines.push_back(id);
 }
 
+/// Whether (x, y) lies on member \p m's footprint: inside any of its strips, each a ring of XYZ (even-odd).
+bool MemberCovers(const CadGradingGroupMember& m, double x, double y) {
+  if (!m.strips) return false;
+  for (const auto& ring : *m.strips) {
+    bool inside = false;
+    const size_t n = ring.size() / 3;
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+      const double xi = ring[i * 3], yi = ring[i * 3 + 1], xj = ring[j * 3], yj = ring[j * 3 + 1];
+      if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    if (inside) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+bool FeatureLineVertexAt(const std::vector<double>& xyz, double x, double y, double toleranceFt, size_t* vertex) {
+  double best = toleranceFt * toleranceFt;
+  bool found = false;
+  for (size_t v = 0; v + 2 < xyz.size(); v += 3) {
+    const double d = (xyz[v] - x) * (xyz[v] - x) + (xyz[v + 1] - y) * (xyz[v + 1] - y);
+    if (d <= best) {
+      best = d;
+      found = true;
+      if (vertex) *vertex = v / 3;
+    }
+  }
+  return found;
+}
+
+namespace {
+
 }  // namespace
 
 std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(const AppCommandState& st,
@@ -216,13 +251,44 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
         break;
       }
   }
+  // Locks are Must (ADR-0017): a member with a locked vertex, or a Fixed-rim drain on its footprint, holds still.
+  // Shift cannot keep a point where it is, so until tilt pivots about it the whole member stays.
+  std::vector<bool> held(members.size(), false);
+  const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
+  for (const CadGradingVertexLock& lock : group.gradingLocks) {
+    std::vector<double> xyz;
+    bool closed = false;
+    if (!FeatureLineXyz(st, lock.lineId, &xyz, &closed) || !FeatureLineVertexAt(xyz, lock.x, lock.y, 1e-6, nullptr))
+      return refuse("The lock at " + FormatLinear(lock.x + ox, 4) + ", " + FormatLinear(lock.y + oy, 4) +
+                    " is no longer on a vertex of \"" + FeatureLineName(st, lock.lineId) + "\". Unlock it with "
+                    "GRADINGGROUP " + group.name + ", Unlock " + FormatLinear(lock.x + ox, 4) + " " +
+                    FormatLinear(lock.y + oy, 4) + ".");
+    for (size_t m = 0; m < members.size(); ++m)
+      if (members[m].gradingId == lock.lineId || (defs[m] && defs[m]->baselineId == lock.lineId)) held[m] = true;
+  }
+  for (const CadDrain& drain : st.drawing.drains)
+    if (drain.rim == CadDrain::Rim::Fixed)
+      for (size_t m = 0; m < members.size(); ++m)
+        if (MemberCovers(members[m], drain.x, drain.y)) held[m] = true;
+  // An infill and the grading it follows are one feature, so holding either holds both.
+  for (size_t m = 0; m < members.size(); ++m) {
+    if (!members[m].infill) continue;
+    for (size_t g = 0; g < members.size(); ++g)
+      if (defs[g] && (members[m].gradingId == defs[g]->baselineId || members[m].gradingId == members[g].gradingId) &&
+          (held[m] || held[g]))
+        held[m] = held[g] = true;
+  }
   plan->moves.resize(members.size());
   for (size_t m = 0; m < members.size(); ++m) {
-    plan->moves[m] = mode[m] != CadGradingGroupMember::Mode::Fixed;
-    if (!plan->moves[m]) ++plan->fixedMembers;
+    const bool fixed = mode[m] == CadGradingGroupMember::Mode::Fixed;
+    plan->moves[m] = !fixed && !held[m];
+    if (fixed) ++plan->fixedMembers;
+    else if (held[m]) ++plan->heldMembers;
   }
-  if (plan->fixedMembers == static_cast<int>(members.size()))
-    return refuse("Every member of \"" + group.name + "\" is Fixed, so nothing can move.");
+  if (plan->fixedMembers + plan->heldMembers == static_cast<int>(members.size()))
+    return refuse("Every member of \"" + group.name + "\" is Fixed" +
+                  (plan->heldMembers > 0 ? std::string(" or held by a lock") : std::string()) +
+                  ", so nothing can move.");
   if (rigid) return plan;  // v1: only the group's strips move; no source line is read or written
 
   std::map<std::uint64_t, std::shared_ptr<const RedaylightTarget>> targets;
@@ -322,7 +388,7 @@ std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPl
 }
 
 GradingPlanCounts CountGradingPlan(const GradingOptimizationPlan& plan) {
-  return {static_cast<int>(plan.graded.size()), plan.hardEdges, plan.fixedMembers};
+  return {static_cast<int>(plan.graded.size()), plan.hardEdges, plan.fixedMembers, plan.heldMembers};
 }
 
 GoSurvey::Terrain::GradingOptimizationResult OptimizeGradingGroup(

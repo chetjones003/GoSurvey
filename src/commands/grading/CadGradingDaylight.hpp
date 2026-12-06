@@ -39,8 +39,12 @@ struct GradingDaylightLine {
 /// What a plan will do: gradings whose side slopes re-run, moving gradings that keep their footprint, and members
 /// that stay put.
 struct GradingPlanCounts {
-  int reDaylighted = 0, hardEdges = 0, fixed = 0;
+  int reDaylighted = 0, hardEdges = 0, fixed = 0, held = 0;
 };
+
+/// The vertex of \p xyz (stride 3) nearest (x, y) within \p toleranceFt in plan, in \p vertex; false when none is.
+[[nodiscard]] bool FeatureLineVertexAt(const std::vector<double>& xyz, double x, double y, double toleranceFt,
+                                       size_t* vertex);
 [[nodiscard]] GradingPlanCounts CountGradingPlan(const GradingOptimizationPlan& plan);
 
 /// ADR-0017: writes the trial at \p offsetFt back to the drawing as one undo step: raises the baselines and the other

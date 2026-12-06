@@ -228,6 +228,9 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
                   " moved whole, keeping the footprint: a hard edge, or no daylight grading to re-run.");
   if (counts.fixed > 0)
     log.push_back("GRADINGOPTIMIZE - " + plural(counts.fixed, "member", "members") + " stayed put: Fixed.");
+  if (counts.held > 0)
+    log.push_back("GRADINGOPTIMIZE - " + plural(counts.held, "member", "members") +
+                  " stayed put: held by a locked vertex or a Fixed-rim drain.");
   if (const auto& g = st.drawing.cadSurfaces[groupIx]; g.tin)
     if (const std::string warning = PondingWarning(st, *solved.in.ground, *g.tin, 0.0, options.pondingMinDepthFt);
         !warning.empty())

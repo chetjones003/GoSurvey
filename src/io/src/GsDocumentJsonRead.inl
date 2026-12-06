@@ -1800,6 +1800,18 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           settings.pondingMinDepthFt = g.value("pondingMinDepthFt", settings.pondingMinDepthFt);
           settings.rigid = g.value("rigid", settings.rigid);
         }
+        if (el.contains("gradingLocks") && el["gradingLocks"].is_array())
+          for (const auto& row : el["gradingLocks"]) {
+            const bool ok = row.is_object() && row.contains("lineId") && row["lineId"].is_number_unsigned() &&
+                            row.contains("x") && row["x"].is_number() && row.contains("y") && row["y"].is_number() &&
+                            std::isfinite(row["x"].get<double>()) && std::isfinite(row["y"].get<double>());
+            if (!ok) {
+              log.push_back("GRADINGGROUP - a saved lock of a grading group is malformed and was not loaded.");
+              continue;
+            }
+            s.gradingLocks.push_back(
+                {row["lineId"].get<std::uint64_t>(), row["x"].get<double>(), row["y"].get<double>()});
+          }
       }
       s.name = el.value("name", std::string());
       if (s.name.empty())

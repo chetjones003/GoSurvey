@@ -2208,8 +2208,34 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       painter.drawText(project(rx, ry, 0.0) + QPointF(4.0, -4.0), QString::fromStdString(line.name));
     }
   }
-  // Issue #1783: each drain is a grate symbol, a ring when it has a sump, and its name and rim beside it. Drawn at its
-  // rim, or the middle of its range, so it sits on the grade in a 3D view.
+  // Issue #1783: a lock (ADR-0017) is a small padlock: a body with a shackle over it, its top left at \p at.
+  const auto drawPadlock = [&painter](QPointF at) {
+    painter.drawRect(QRectF(at + QPointF(0.0, 4.0), QSizeF(8.0, 6.0)));
+    painter.drawArc(QRectF(at + QPointF(1.5, 0.0), QSizeF(5.0, 8.0)), 0, 180 * 16);
+  };
+  // Each locked vertex of a grading group, at its elevation.
+  {
+    QPen lockPen(QColor(255, 196, 64), 1.5);
+    lockPen.setCosmetic(true);
+    painter.setPen(lockPen);
+    painter.setBrush(Qt::NoBrush);
+    for (const CadSurface& surface : state.drawing.cadSurfaces)
+      for (const CadGradingVertexLock& lock : surface.gradingLocks) {
+        double z = 0.0;
+        const int ix = FindEntityIndexById(state.drawing.featureLineAttrs, lock.lineId);
+        if (ix >= 0 && static_cast<size_t>(ix) + 1 < state.drawing.featureLineOffsets.size())
+          for (int v = state.drawing.featureLineOffsets[static_cast<size_t>(ix)];
+               v < state.drawing.featureLineOffsets[static_cast<size_t>(ix) + 1]; ++v) {
+            const double* p = &state.drawing.featureLineVerts[static_cast<size_t>(v) * 3];
+            if (p[0] == lock.x && p[1] == lock.y) z = p[2];
+          }
+        const QPointF at = project(lock.x, lock.y, z);
+        painter.drawEllipse(at, 3.0, 3.0);
+        drawPadlock(at + QPointF(4.0, -12.0));
+      }
+  }
+  // Each drain is a grate symbol, a ring when it has a sump, and its name and rim beside it; a Fixed rim is a lock.
+  // Drawn at its rim, or the middle of its range, so it sits on the grade in a 3D view.
   if (!state.drawing.drains.empty()) {
     const QColor drainColor(80, 170, 255);
     QPen drainPen(drainColor, 1.5);
@@ -2233,6 +2259,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       painter.drawText(at + QPointF(kHalf + 4.0, -2.0), QString::fromStdString(drain.name));
       painter.drawText(at + QPointF(kHalf + 4.0, 11.0),
                        QString::fromStdString(DrainRimText(drain, state.displayLinearPrecision)));
+      if (drain.rim == CadDrain::Rim::Fixed) drawPadlock(at + QPointF(-kHalf - 12.0, -kHalf - 4.0));
     }
   }
   painter.restore();

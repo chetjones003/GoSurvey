@@ -11,9 +11,11 @@ Select grading results, then:
 |---|---|
 | `GRADINGGROUP <name>` or `GRADINGGROUP <name>, Add` | Add them (creates the group) |
 | `GRADINGGROUP <name>, Remove` | Remove them |
-| `GRADINGGROUP <name>, List` | List the members, with each one's mode and edge |
+| `GRADINGGROUP <name>, List` | List the members, with each one's mode and edge, and the locks |
 | `GRADINGGROUP <name>, Mode <Auto/Fixed/Shift/Tilt>` | Set how [[Commands/gradingoptimize]] may move them |
 | `GRADINGGROUP <name>, Edge <Slope/Hard>` | Set whether their side slopes re-run when they move |
+| `GRADINGGROUP <name>, Lock <x> <y>` | Hold the member vertex nearest the point (within 0.5 ft) at its elevation |
+| `GRADINGGROUP <name>, Unlock <x> <y>` | Let the lock nearest the point go |
 
 Selecting a grading's baseline sets the mode or edge of the grading built from it, and of an infill
 bounded by it. An infill always follows its grading.
@@ -28,7 +30,14 @@ bounded by it. An infill always follows its grading.
   footprint follows.
 - **Hard edge**: the member moves whole and keeps its footprint, like a retaining wall or a curb.
 
-Mode and edge changes are one undo step each and are saved with the drawing.
+### Locks
+
+A lock is a called spot elevation that Grading Optimization must keep. The member it is on, and an
+infill on the same line, stay where they are. A [[Commands/drain]] with a Fixed rim does the same for
+the member it sits on. Locks show as a padlock in the drawing. If an edit removes a locked vertex,
+Grading Optimization refuses until you unlock it.
+
+Mode, edge and lock changes are one undo step each and are saved with the drawing.
 
 Use [[Commands/volumes]] with the group for cut, fill and net.
 

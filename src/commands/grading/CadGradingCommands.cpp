@@ -3,6 +3,7 @@
 #include "surface/CadSurfaceInternal.hpp"
 #include "grading/CadGradingDaylight.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Terrain/daylight.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
@@ -601,6 +602,103 @@ void SetGradingMemberMoves(AppCommandState& st, int groupIx, bool setMode, const
                 ".");
 }
 
+/// "\"Pad Edge\" vertex at 40.0000, 40.0000, elevation 104.0000", or what is wrong with the lock.
+std::string LockedVertexText(const AppCommandState& st, const CadGradingVertexLock& lock) {
+  const int p = st.displayLinearPrecision;
+  const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, lock.lineId);
+  const std::string at = FormatLinear(lock.x + st.drawing.worldDocumentOriginX, p) + ", " +
+                         FormatLinear(lock.y + st.drawing.worldDocumentOriginY, p);
+  if (ix < 0 || static_cast<size_t>(ix) + 1 >= st.drawing.featureLineOffsets.size())
+    return "vertex at " + at + " of a feature line that is gone";
+  const size_t li = static_cast<size_t>(ix);
+  const std::string name = li < st.drawing.featureLineInfo.size() ? st.drawing.featureLineInfo[li].name : "";
+  const auto first = st.drawing.featureLineVerts.begin() + st.drawing.featureLineOffsets[li] * 3;
+  const std::vector<double> xyz(first, st.drawing.featureLineVerts.begin() + st.drawing.featureLineOffsets[li + 1] * 3);
+  size_t v = 0;
+  if (!FeatureLineVertexAt(xyz, lock.x, lock.y, 1e-6, &v))
+    return "\"" + name + "\" at " + at + ", which is no longer a vertex";
+  return "\"" + name + "\" vertex at " + at + ", elevation " + FormatLinear(xyz[v * 3 + 2], p);
+}
+
+/// ADR-0017: GRADINGGROUP <name>, Lock <x> <y> holds the member vertex nearest (x, y), within half a foot, at its
+/// elevation; Unlock <x> <y> lets the nearest lock go. One undo step; the group's surface does not change.
+void SetGradingVertexLock(AppCommandState& st, int groupIx, bool lock, const std::string& value,
+                          std::vector<std::string>& log) {
+  constexpr double kPickFt = 0.5;
+  double x = 0.0, y = 0.0;
+  if (groupIx < 0) {
+    log.push_back("GRADINGGROUP - no such group.");
+    return;
+  }
+  if (!ParseTwoDoubles(value, &x, &y)) {
+    log.push_back(std::string("GRADINGGROUP - ") + (lock ? "Lock" : "Unlock") + " needs an x and a y, not \"" +
+                  value + "\".");
+    return;
+  }
+  x -= st.drawing.worldDocumentOriginX;
+  y -= st.drawing.worldDocumentOriginY;
+  const CadSurface& group = st.drawing.cadSurfaces[static_cast<size_t>(groupIx)];
+  if (!lock) {
+    auto& locks = group.gradingLocks;
+    const auto hit = std::find_if(locks.begin(), locks.end(), [&](const CadGradingVertexLock& l) {
+      return std::hypot(l.x - x, l.y - y) <= kPickFt;
+    });
+    if (hit == locks.end()) {
+      log.push_back("GRADINGGROUP - \"" + group.name + "\" has no lock within " + FormatLinear(kPickFt, 1) +
+                    " ft of that point.");
+      return;
+    }
+    const std::string text = LockedVertexText(st, *hit);
+    const auto at = hit - locks.begin();
+    PushUndoSnapshot(st, "Grading group unlock");
+    auto& changed = st.drawing.cadSurfaces[static_cast<size_t>(groupIx)];
+    changed.gradingLocks.erase(changed.gradingLocks.begin() + at);
+    log.push_back("GRADINGGROUP - \"" + changed.name + "\": unlocked " + text + ".");
+    return;
+  }
+  // The member lines: each member's own line and, for a grading, its baseline.
+  std::vector<std::uint64_t> lines;
+  for (const auto& member : group.gradingMembers) {
+    lines.push_back(member.gradingId);
+    const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, member.gradingId);
+    if (!member.infill && ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size() &&
+        st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading)
+      lines.push_back(st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading->baselineId);
+  }
+  CadGradingVertexLock best;
+  double bestD = kPickFt;
+  bool found = false;
+  for (const std::uint64_t id : lines) {
+    const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, id);
+    if (ix < 0 || static_cast<size_t>(ix) + 1 >= st.drawing.featureLineOffsets.size()) continue;
+    for (int v = st.drawing.featureLineOffsets[static_cast<size_t>(ix)];
+         v < st.drawing.featureLineOffsets[static_cast<size_t>(ix) + 1]; ++v) {
+      const double vx = st.drawing.featureLineVerts[static_cast<size_t>(v) * 3];
+      const double vy = st.drawing.featureLineVerts[static_cast<size_t>(v) * 3 + 1];
+      const double d = std::hypot(vx - x, vy - y);
+      if (d <= bestD) {
+        bestD = d;
+        best = {id, vx, vy};
+        found = true;
+      }
+    }
+  }
+  if (!found) {
+    log.push_back("GRADINGGROUP - no vertex of a member of \"" + group.name + "\" lies within " +
+                  FormatLinear(kPickFt, 1) + " ft of that point.");
+    return;
+  }
+  for (const auto& l : group.gradingLocks)
+    if (l.lineId == best.lineId && l.x == best.x && l.y == best.y) {
+      log.push_back("GRADINGGROUP - " + LockedVertexText(st, best) + " is already locked.");
+      return;
+    }
+  PushUndoSnapshot(st, "Grading group lock");
+  auto& changed = st.drawing.cadSurfaces[static_cast<size_t>(groupIx)];
+  changed.gradingLocks.push_back(best);
+  log.push_back("GRADINGGROUP - \"" + changed.name + "\": locked " + LockedVertexText(st, best) + ".");
+}
+
 }  // namespace
 
 /// REQ-404: assign selected grading results to a named ordinary design surface.
@@ -616,12 +714,14 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
   const std::string value =
       option.find(' ') == std::string::npos ? std::string() : StringUtil::trimCopy(option.substr(option.find(' ') + 1));
   if (name.empty() || fields.size() > 2 ||
-      (verb != "add" && verb != "remove" && verb != "list" && verb != "mode" && verb != "edge") ||
-      ((verb == "mode" || verb == "edge") == value.empty())) {
+      (verb != "add" && verb != "remove" && verb != "list" && verb != "mode" && verb != "edge" &&
+       verb != "lock" && verb != "unlock") ||
+      ((verb == "mode" || verb == "edge" || verb == "lock" || verb == "unlock") == value.empty())) {
     log.push_back(
         "GRADINGGROUP - usage: GRADINGGROUP <name>[, Add/Remove/List/Mode <Auto/Fixed/Shift/Tilt>/Edge "
-        "<Slope/Hard>]. Select grading results first; Add creates the group if needed. Mode and Edge set how "
-        "Grading Optimization may move the selected members.");
+        "<Slope/Hard>/Lock <x> <y>/Unlock <x> <y>]. Select grading results first; Add creates the group if needed. "
+        "Mode and Edge set how Grading Optimization may move the selected members; Lock holds a member's vertex at "
+        "its elevation.");
     return;
   }
   const int existing = FindSurfaceIndex(st, name);
@@ -651,10 +751,16 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
                     GradingMemberModeName(member.mode) + ", " +
                     (member.edge == CadGradingGroupMember::Edge::Hard ? "hard edge" : "slope"));
     }
+    for (const auto &lock : group.gradingLocks)
+      log.push_back("  lock: " + LockedVertexText(st, lock));
     return;
   }
   if (verb == "mode" || verb == "edge") {
     SetGradingMemberMoves(st, existing, verb == "mode", value, log);
+    return;
+  }
+  if (verb == "lock" || verb == "unlock") {
+    SetGradingVertexLock(st, existing, verb == "lock", value, log);
     return;
   }
   if (verb == "remove" && existing < 0) {

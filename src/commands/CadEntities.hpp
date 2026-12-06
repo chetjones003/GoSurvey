@@ -1798,7 +1798,6 @@ struct CadGradingGroupMember {
   Edge edge = Edge::Slope;
 };
 
-/// ADR-0017: a grading group's Grading Optimization settings, as last applied. Defaults match the typed command.
 /// Issue #1783 / ADR-0017: a drain, a point the finished grade must meet at its rim. Grading Optimization holds a
 /// Fixed rim where it is (a lock) and keeps a Free rim within its range when it has one. A sump sits sumpDepthFt
 /// below the grade around it, out to sumpRadiusFt; with no sump the rim meets the grade. Owned by the drawing.
@@ -1813,6 +1812,15 @@ struct CadDrain {
   double sumpDepthFt = 0.0, sumpRadiusFt = 0.0;  ///< 0: no sump
 };
 
+/// Issue #1783 / ADR-0017: a vertex of a group member's line held at its drawn elevation (a called spot elevation).
+/// Grading Optimization never moves the member it is on. Found by plan position, which optimization never changes;
+/// a lock whose vertex an edit has removed is refused until it is unlocked.
+struct CadGradingVertexLock {
+  std::uint64_t lineId = 0;
+  double x = 0.0, y = 0.0;  ///< drawing-local
+};
+
+/// ADR-0017: a grading group's Grading Optimization settings, as last applied. Defaults match the typed command.
 struct CadGradingOptimizeSettings {
   double toleranceFt3 = 0.27;       ///< target met within this (0.01 yd3); kGradingOptimizationToleranceFt3
   double pondingMinDepthFt = 0.05;  ///< shallower water is a puddle; kPondingMinDepthFt
@@ -1837,6 +1845,7 @@ struct CadSurface {
   bool reducedDisplayLod = false;
   std::vector<CadGradingGroupMember> gradingMembers;
   CadGradingOptimizeSettings gradingOptimize;  ///< meaningful only on a grading group
+  std::vector<CadGradingVertexLock> gradingLocks;  ///< issue #1783: locked vertices, only on a grading group
   std::string name;  ///< Unique within the drawing.
   SurfaceKind kind = SurfaceKind::Tin;
   std::string description;

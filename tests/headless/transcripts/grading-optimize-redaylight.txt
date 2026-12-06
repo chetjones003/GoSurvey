@@ -149,3 +149,48 @@ EXPECT LOG " - auto, hard edge"
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 200, Preview
 EXPECT LOG "within 5.0000 yd3"
 CHECK ALL
+
+# --- locks (ADR-0017): a locked vertex holds its member, and the infill on it, at the drawn elevation -------
+CMD GRADINGGROUP Pad, Lock 70 70
+EXPECT LOG "GRADINGGROUP - no vertex of a member of "Pad" lies within 0.5 ft of that point."
+CMD GRADINGGROUP Pad, Lock here
+EXPECT LOG "GRADINGGROUP - Lock needs an x and a y, not "here"."
+CMD GRADINGGROUP Pad, Lock 40.2 39.9
+EXPECT LOG "GRADINGGROUP - "Pad": locked "Pad Edge" vertex at 40.0000, 40.0000, elevation "
+CMD GRADINGGROUP Pad, Lock 40 40
+EXPECT LOG "is already locked."
+CMD GRADINGGROUP Pad, List
+EXPECT LOG "  lock: "Pad Edge" vertex at 40.0000, 40.0000, elevation "
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "Every member of "Pad" is Fixed or held by a lock, so nothing can move."
+CHECK ALL
+
+# Locks survive DWG save and reopen.
+SAVEAS %OUT%/grading-optimize-locks.dwg
+NEW
+OPEN %OUT%/grading-optimize-locks.dwg
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "nothing changed. Every member of "Pad" is Fixed or held by a lock"
+CMD GRADINGGROUP Pad, Unlock 45 45
+EXPECT LOG "GRADINGGROUP - "Pad" has no lock within 0.5 ft of that point."
+CMD GRADINGGROUP Pad, Unlock 40.3 40
+EXPECT LOG "GRADINGGROUP - "Pad": unlocked "Pad Edge" vertex at 40.0000, 40.0000"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT NOLOG "held by a lock"
+UNDO
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "held by a lock, so nothing can move."
+REDO
+CHECK ALL
+
+# --- a drain with a Fixed rim on a member holds it too; one off the group does not ---------------------------
+CMD DRAIN Far, 195, 195, Rim 90
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT NOLOG "held by a lock"
+CMD DRAIN Pad Inlet, 100, 100, Range 100 110
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT NOLOG "held by a lock"
+CMD DRAIN Pad Inlet, Rim 105
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "Every member of "Pad" is Fixed or held by a lock, so nothing can move."
+CHECK ALL

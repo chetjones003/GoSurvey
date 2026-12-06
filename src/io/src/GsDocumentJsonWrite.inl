@@ -1464,6 +1464,12 @@ json BuildRoot(const AppCommandState& st) {
           o["gradingOptimize"] = {{"toleranceFt3", g.toleranceFt3},
                                   {"pondingMinDepthFt", g.pondingMinDepthFt},
                                   {"rigid", g.rigid}};
+        if (!s.gradingLocks.empty()) {
+          json locks = json::array();
+          for (const CadGradingVertexLock& lock : s.gradingLocks)
+            locks.push_back({{"lineId", lock.lineId}, {"x", lock.x}, {"y", lock.y}});
+          o["gradingLocks"] = std::move(locks);
+        }
       }
       // REQ-070: the style is a reference by name, and it is omitted when empty so a surface that
       // has never been given one writes exactly the bytes it wrote before styles existed.
