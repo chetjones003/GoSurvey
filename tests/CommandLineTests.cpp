@@ -91,6 +91,18 @@ TEST_CASE("Step prompt option shortcuts cover REQ-119 variants", "[commandline][
   REQUIRE(mirror.options[1].shortcut == "N");
   auto trim = ReadStepPrompt("FILLET — Enter Trim mode option [Trim/No trim] <Trim>:");
   REQUIRE(trim.options[1].shortcut == "N");
+  auto chamfer = ReadStepPrompt("CHAMFER — select first object or [Distance/Angle/Trim]");
+  REQUIRE(chamfer.options.size() == 3);
+  REQUIRE(chamfer.options[0].shortcut == "D");
+  REQUIRE(chamfer.options[1].shortcut == "A");
+  REQUIRE(chamfer.options[2].shortcut == "T");
+  auto partial = ReadStepPrompt("[Yes/]");
+  REQUIRE(partial.options.size() == 1);
+  REQUIRE(partial.options[0].label == "Yes");
+  REQUIRE(partial.options[0].shortcut == "Y");
+  auto lowercase = ReadStepPrompt("choose [through]");
+  REQUIRE(lowercase.options.size() == 1);
+  REQUIRE(lowercase.options[0].shortcut == "through");
   REQUIRE(ReadStepPrompt("Malformed [Azimuth without a close").options.empty());
   REQUIRE(ReadStepPrompt("empty [] and slashes [/] only").options.empty());
 }
