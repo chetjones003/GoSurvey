@@ -564,7 +564,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   const auto follow = [&](SelectedEntity::Type type, int index, int which, double x, double y, double z) {
     if (isMoving(type, index, which)) return;
     for (const auto& m : moving) {
-      const double eps = 1e-6 * std::max({1.0, std::fabs(m.x), std::fabs(m.y), std::fabs(m.z)});
+      constexpr double eps = 1e-6;  // geometry is stored local to the drawing origin, so an absolute tolerance holds
       if (std::fabs(x - m.x) <= eps && std::fabs(y - m.y) <= eps && std::fabs(z - m.z) <= eps) {
         cmd.entityGripCompanions.push_back({type, index, which, x, y, m.offsetX, m.offsetY});
         return;
