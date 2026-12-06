@@ -48,6 +48,29 @@ Enter, Esc and dynamic-input routing, prompt text and the select-objects box for
 [ADR-0012](docs/adr/0012-command-modules-and-step-engine.md).
 _Avoid_: per-command click/Enter/Esc handler.
 
+## Grading
+
+**Grading group**: A surface built from the baked strips of its member gradings and infills. The group is the
+design surface that `VOLUMES` and Grading Optimization compare with the ground.
+
+**Member mode**: How Grading Optimization may move one member of a grading group: **Fixed**, **Shift** (up or
+down) or **Shift + tilt** (a plane added to its drawn grades). See
+[ADR-0017](docs/adr/0017-grading-optimization-moves-sources-and-re-daylights.md).
+
+**Re-daylight**: Re-run a member's daylight grading against the ground after its baseline moves, so its side
+slopes and footprint follow. The alternative is a **hard edge**, which keeps the footprint. See
+[ADR-0017](docs/adr/0017-grading-optimization-moves-sources-and-re-daylights.md).
+_Avoid_: regrade (ambiguous with editing the grading's slopes).
+
+**Drain**: A catch basin or inlet: a point with a rim elevation, fixed or free within a range, and an optional
+sump. Grading Optimization makes the surface meet the rim and can make areas fall toward it.
+
+**Must / Should rule**: A Grading Optimization rule's strength. A Must rule is never broken; locks are always
+Must. A Should rule may break, at a cost, only when nothing else meets every Must rule.
+
+**Ponding**: Water standing in a low area with no way out, at least 0.05 ft deep, on or against a grading group.
+Grading Optimization warns about it; with the Must drain rule on, it rejects answers that pond.
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.
