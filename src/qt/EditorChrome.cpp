@@ -228,8 +228,10 @@ titleHitTest:
 namespace {
 
 /// The command line's small controls, drawn in one weight and the theme's quiet text colour so they read
-/// as a set: \p kind is 'g' (drag grip), 'm' (options menu), 'u' / 'd' (history chevron), 'r' (resize grip).
-QPixmap CommandBarGlyph(char kind, qreal dpr) {
+/// as a set.
+enum class CommandBarGlyphKind { DragGrip, OptionsMenu, HistoryShow, HistoryHide, ResizeGrip };
+
+QPixmap CommandBarGlyph(CommandBarGlyphKind kind, qreal dpr) {
   const bool light = qApp->property("cadLightTheme").toBool();
   const QColor color(light ? "#66727e" : "#93a1ad");
   QPixmap pixmap(QSize(16, 16) * dpr);
@@ -239,28 +241,28 @@ QPixmap CommandBarGlyph(char kind, qreal dpr) {
   painter.setRenderHint(QPainter::Antialiasing);
   QPen pen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
   switch (kind) {
-  case 'g':
+  case CommandBarGlyphKind::DragGrip:
     painter.setPen(Qt::NoPen); painter.setBrush(color);
     for (int r = 0; r < 3; ++r)
       for (int c = 0; c < 2; ++c) painter.drawEllipse(QPointF(6 + c * 4, 4 + r * 4), 1.25, 1.25);
     break;
-  case 'm':
+  case CommandBarGlyphKind::OptionsMenu:
     painter.setPen(pen);
     for (double y : {4.5, 8.0, 11.5}) painter.drawLine(QPointF(3, y), QPointF(13, y));
     break;
-  case 'u':
-  case 'd': {
+  case CommandBarGlyphKind::HistoryShow:
+  case CommandBarGlyphKind::HistoryHide: {
     painter.setPen(pen);
-    const double tip = kind == 'u' ? 5.5 : 10.5, base = kind == 'u' ? 10.0 : 6.0;
+    const bool up = kind == CommandBarGlyphKind::HistoryShow;
+    const double tip = up ? 5.5 : 10.5, base = up ? 10.0 : 6.0;
     painter.drawPolyline(QPolygonF{QPointF(4, base), QPointF(8, tip), QPointF(12, base)});
     break;
   }
-  case 'r':
+  case CommandBarGlyphKind::ResizeGrip:
     painter.setPen(pen);
     painter.drawLine(QPointF(6.5, 4), QPointF(6.5, 12));
     painter.drawLine(QPointF(9.5, 4), QPointF(9.5, 12));
     break;
-  default: break;
   }
   return pixmap;
 }
@@ -387,16 +389,23 @@ void FloatingCommandBar::ToggleVisible() { setVisible(isHidden()); if (isVisible
 void FloatingCommandBar::RefreshGlyphs() {
   if (!m_Grip || !m_SizeGrip || !m_Transcript) return;  // a style change during construction
   const qreal dpr = devicePixelRatioF();
-  static_cast<QLabel*>(m_Grip)->setPixmap(CommandBarGlyph('g', dpr));
-  static_cast<QLabel*>(m_SizeGrip)->setPixmap(CommandBarGlyph('r', dpr));
-  findChild<QToolButton*>("commandOptions")->setIcon(QIcon(CommandBarGlyph('m', dpr)));
-  findChild<QToolButton*>("commandHistoryToggle")->setIcon(QIcon(CommandBarGlyph(m_Transcript->isHidden() ? 'u' : 'd', dpr)));
+  static_cast<QLabel*>(m_Grip)->setPixmap(CommandBarGlyph(CommandBarGlyphKind::DragGrip, dpr));
+  static_cast<QLabel*>(m_SizeGrip)->setPixmap(CommandBarGlyph(CommandBarGlyphKind::ResizeGrip, dpr));
+  findChild<QToolButton*>("commandOptions")->setIcon(QIcon(CommandBarGlyph(CommandBarGlyphKind::OptionsMenu, dpr)));
+  findChild<QToolButton*>("commandHistoryToggle")->setIcon(QIcon(CommandBarGlyph(
+      m_Transcript->isHidden() ? CommandBarGlyphKind::HistoryShow : CommandBarGlyphKind::HistoryHide, dpr)));
 }
 
 void FloatingCommandBar::changeEvent(QEvent* event) {
   // A theme switch restyles the bar; its drawn glyphs take the new theme's colour with it.
   if (event->type() == QEvent::StyleChange) RefreshGlyphs();
   QFrame::changeEvent(event);
+}
+
+bool FloatingCommandBar::event(QEvent* event) {
+  // A screen with another scale factor needs the glyphs drawn again, or they turn blurry.
+  if (event->type() == QEvent::DevicePixelRatioChange) RefreshGlyphs();
+  return QFrame::event(event);
 }
 
 void FloatingCommandBar::SetPrompt(const QString& command, const QString& html) {

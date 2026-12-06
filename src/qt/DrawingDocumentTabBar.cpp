@@ -18,7 +18,7 @@ constexpr int kCloseSize = 16;
 
 // Flat-edged tab with two rounded corners. Document tabs round the top corners, Space tabs (below the
 // viewport) round the bottom ones. Every tab is the same height; only the active one is filled.
-QPainterPath TabShape(const QRect& tab, bool /*selected*/, bool below) {
+QPainterPath TabShape(const QRect& tab, bool below) {
   const double inset = 3.0;
   QPainterPath shape;
   if (!below) {
@@ -43,7 +43,7 @@ QPainterPath TabShape(const QRect& tab, bool /*selected*/, bool below) {
 }
 
 // Vertical band of the tab that holds the label and the close button.
-QRect TabContent(const QRect& tab, bool /*selected*/, bool below) {
+QRect TabContent(const QRect& tab, bool below) {
   const int margin = 3;
   const int top = below ? tab.top() + 1 : tab.top() + margin;
   const int bottom = below ? tab.bottom() - margin : tab.bottom() - 1;
@@ -150,14 +150,14 @@ void DrawingDocumentTabBar::paintEvent(QPaintEvent*) {
   // Qt parks the close button on the raw tab edge; seat it in the tab's content band instead.
   for (int i = 1; i < count(); ++i) {
     if (auto* close = tabButton(i, QTabBar::RightSide)) {
-      const QRect band = TabContent(tabRect(i), i == currentIndex(), m_Kind == Kind::Space);
+      const QRect band = TabContent(tabRect(i), m_Kind == Kind::Space);
       close->move(band.right() - close->width() + 1, band.center().y() - close->height() / 2 + 1);
     }
   }
   const auto drawTab = [&](int index) {
     const bool selected = index == currentIndex();
     const QRect tab = tabRect(index);
-    const QPainterPath shape = TabShape(tab, selected, m_Kind == Kind::Space);
+    const QPainterPath shape = TabShape(tab, m_Kind == Kind::Space);
     // The active tab takes the panel surface and border, so it reads as the page it opens; the others are
     // plain labels on the strip until the pointer is over them.
     if (selected) {
@@ -176,7 +176,7 @@ void DrawingDocumentTabBar::paintEvent(QPaintEvent*) {
       painter.drawLine(QPointF(bounds.left() + 2, y), QPointF(bounds.right() - 2, y));
     }
 
-    QRect content = TabContent(tab, selected, m_Kind == Kind::Space);
+    QRect content = TabContent(tab, m_Kind == Kind::Space);
     if (!tabIcon(index).isNull()) {
       tabIcon(index).paint(&painter, QRect(content.left(), content.center().y() - 8, 16, 16));
       content.setLeft(content.left() + 22);
@@ -200,7 +200,7 @@ void DrawingDocumentTabBar::paintEvent(QPaintEvent*) {
 
 void DrawingDocumentTabBar::mousePressEvent(QMouseEvent* event) {
   const int index = tabAt(event->position().toPoint());
-  if (index >= 0 && !TabShape(tabRect(index), index == currentIndex(), m_Kind == Kind::Space).contains(event->position())) {
+  if (index >= 0 && !TabShape(tabRect(index), m_Kind == Kind::Space).contains(event->position())) {
     event->ignore();
     return;
   }
@@ -209,7 +209,7 @@ void DrawingDocumentTabBar::mousePressEvent(QMouseEvent* event) {
 
 void DrawingDocumentTabBar::mouseMoveEvent(QMouseEvent* event) {
   const int index = tabAt(event->position().toPoint());
-  const int hovered = index >= 0 && TabShape(tabRect(index), index == currentIndex(), m_Kind == Kind::Space).contains(event->position())
+  const int hovered = index >= 0 && TabShape(tabRect(index), m_Kind == Kind::Space).contains(event->position())
       ? index : -1;
   if (m_HoverTab != hovered) {
     m_HoverTab = hovered;

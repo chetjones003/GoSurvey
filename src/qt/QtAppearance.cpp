@@ -175,6 +175,8 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     #dynamicInput #dynamicPrompt { font-weight:600; }
     #dynamicInput #dynamicNotes, #dynamicInput #dynamicFieldLabel { color:#66727e; font-size:11px; }
     #dynamicInput #dynamicAlignmentReadout { color:#2f3c49; border-top:1px solid #dde3e9; padding-top:4px; }
+    #dynamicInput[readoutOnly="true"] { background:#f3f5f6; border:1px solid #b8c0c6; border-radius:3px; }
+    #dynamicInput[readoutOnly="true"] #dynamicAlignmentReadout { color:#1f2428; border:none; padding:1px 4px; }
     #dynamicInput QLineEdit { color:#1f2730; background:#ffffff; border:1px solid #c4cdd7; border-radius:3px; min-height:18px; padding:0 5px; selection-background-color:@fill@; }
     #dynamicInput QLineEdit[live="true"] { color:#6b7783; }
     #dynamicInput QLineEdit[locked="true"] { color:#1a2229; background:@hoverTint@; border-color:@edge@; font-weight:600; }
@@ -360,6 +362,8 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     #dynamicInput #dynamicPrompt { font-weight:600; }
     #dynamicInput #dynamicNotes, #dynamicInput #dynamicFieldLabel { color:#93a1ad; font-size:11px; }
     #dynamicInput #dynamicAlignmentReadout { color:#cfdbe4; border-top:1px solid #2c353d; padding-top:4px; }
+    #dynamicInput[readoutOnly="true"] { background:#f3f5f6; border:1px solid #b8c0c6; border-radius:3px; }
+    #dynamicInput[readoutOnly="true"] #dynamicAlignmentReadout { color:#1f2428; border:none; padding:1px 4px; }
     #dynamicInput QLineEdit { color:#edf3f7; background:#13171b; border:1px solid #343f49; border-radius:3px; min-height:18px; padding:0 5px; selection-background-color:@fill@; }
     #dynamicInput QLineEdit[live="true"] { color:#93a1ad; }
     #dynamicInput QLineEdit[locked="true"] { color:#ffe5c4; background:#3c2a15; border-color:#6b481f; font-weight:600; }
