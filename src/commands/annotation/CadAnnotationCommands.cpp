@@ -371,9 +371,10 @@ void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a
   CadAnnotation effective = DrawnAnnotation(st, a, measure, &h);
   const auto* style = TextStyles::IsStyleableText(a) ? TextStyles::Find(st.drawing.textStyles, a.styleName) : nullptr;
   float w = -1.f, measuredHeight = -1.f;
-  if (measure && effective.kind == CadAnnotation::Kind::Text && st.measureAnnotationText) {
+  const auto measureText = st.measureDrawnText ? st.measureDrawnText : st.measureAnnotationText;
+  if (measure && effective.kind == CadAnnotation::Kind::Text && measureText) {
     // Use the renderer's fixed layout size, then scale back into drawing coordinates.
-    st.measureAnnotationText(100.f, CadAnnotationResolvedText(st, effective), effective.fontFamily, &w, &measuredHeight);
+    measureText(100.f, CadAnnotationResolvedText(st, effective), effective.fontFamily, &w, &measuredHeight);
     w *= h / 100.f; measuredHeight *= h / 100.f;
     if (style) w *= style->widthFactor;
     if (!std::isfinite(w) || !std::isfinite(measuredHeight)) w = measuredHeight = -1.f;

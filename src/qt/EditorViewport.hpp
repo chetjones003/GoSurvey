@@ -128,6 +128,7 @@ private:
   QLabel* m_ObjectHoverCard = nullptr;
   void ClearObjectHoverCard();
   void ShowObjectHoverCard();
+  void ShowGripMenu();
   SelectedEntity::Type m_GripMenuType = SelectedEntity::Type::LineSeg;
   ray3d::Vec3 m_GripMenuPoint{};
   QElapsedTimer m_ViewAnimClock;
