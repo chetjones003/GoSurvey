@@ -51,6 +51,8 @@ inline std::string Simplify(std::string text) {
 }
 
 inline std::string Tidy(std::string text) {
+  for (std::size_t pos = 0; (pos = text.find("ESC", pos)) != std::string::npos; pos += 3)
+    text.replace(pos, 3, "Esc");
   text = Simplify(std::move(text));
   while (!text.empty()) {
     if (text.size() >= 3 && text.compare(text.size() - 3, 3, "—") == 0) text.erase(text.size() - 3);

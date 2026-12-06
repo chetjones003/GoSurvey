@@ -64,7 +64,7 @@ TEST_CASE("Step prompt reader returns plain prompt data", "[commandline][prompt]
   REQUIRE(escNote.notes[0].text == "ends command");
   auto insert = ReadStepPrompt("INSERT — complete the Insert dialog, or ESC to cancel.");
   REQUIRE(insert.command == "INSERT");
-  REQUIRE(insert.instruction == "Complete the Insert dialog, or ESC to cancel");
+  REQUIRE(insert.instruction == "Complete the Insert dialog, or Esc to cancel");
   REQUIRE(insert.notes.empty());
   auto unicodeInstruction = ReadStepPrompt("≥ threshold");
   REQUIRE(unicodeInstruction.instruction == "≥ threshold");
