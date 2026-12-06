@@ -301,8 +301,8 @@ void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs) {
   const int tabHeight = tabs->height();
   docStrip->setFixedHeight(tabHeight);
   auto* docLayout = new QHBoxLayout(docStrip);
-  docLayout->setContentsMargins(0, 0, 0, 0);
-  docLayout->setSpacing(0);
+  docLayout->setContentsMargins(6, 0, 6, 0);
+  docLayout->setSpacing(2);
   tabs->setParent(docStrip);
   tabs->setExpanding(false);
   tabs->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
@@ -311,7 +311,7 @@ void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs) {
   newDrawingTab->setObjectName("drawingTabNew");
   newDrawingTab->setText("+");
   newDrawingTab->setToolTip("New drawing");
-  newDrawingTab->setFixedSize(22, 22);
+  newDrawingTab->setFixedSize(24, 24);
   newDrawingTab->setAutoRaise(true);
   docLayout->addWidget(newDrawingTab, 0, Qt::AlignVCenter);
   docLayout->addStretch(1);
@@ -774,7 +774,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
         .arg(local.x, 0, 'f', 4).arg(local.y, 0, 'f', 4).arg(local.z, 0, 'f', 4)
         + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   |   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
     // Elided, never clipped: a coordinate missing its first digits would read as a valid one.
-    m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->width()));
+    m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->contentsRect().width()));
     m_Coordinates->setToolTip(readout);
     RefreshDraftingInput();
   };
@@ -786,8 +786,8 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   spaceBar->setObjectName("paperSpaceBar");
   spaceBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   auto* spaceRow = new QHBoxLayout(spaceBar);
-  spaceRow->setContentsMargins(0, 0, 4, 0);
-  spaceRow->setSpacing(2);
+  spaceRow->setContentsMargins(2, 0, 8, 0);
+  spaceRow->setSpacing(4);
   m_SpaceTabs = new DrawingDocumentTabBar(spaceBar, DrawingDocumentTabBar::Kind::Space);
   m_SpaceTabs->setObjectName("paperSpaceTabs");
   m_SpaceTabs->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -797,7 +797,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   manageLayouts->setText("☰");
   manageLayouts->setToolTip("Manage layouts");
   manageLayouts->setAccessibleName("Manage layouts");
-  manageLayouts->setFixedSize(20, 18);
+  manageLayouts->setFixedSize(22, 20);
   manageLayouts->setAutoRaise(true);
   spaceRow->addWidget(manageLayouts);
   spaceRow->addStretch(1);
@@ -806,7 +806,8 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   BuildDocks();
   UpdateChromeIcons();
   m_Coordinates = new QLabel(this);
-  statusBar()->setMinimumHeight(24);
+  m_Coordinates->setObjectName("statusCoordinates");
+  statusBar()->setMinimumHeight(28);
   // All permanent: QStatusBar hides its other items while a message shows, and the layout tabs must stay.
   statusBar()->addPermanentWidget(spaceBar, 1);
   auto* notice = new QLabel(this);
@@ -2056,7 +2057,7 @@ void EditorWindow::Refresh() {
   }
   const std::string activePrompt = ActiveCommandPromptHint(m_State);
   const QString commandHint = QString::fromUtf8(activePrompt.data(), static_cast<int>(activePrompt.size()));
-  m_CommandBar->SetHint(commandHint);
+  RefreshCommandBarPrompt(commandHint);
   RefreshDraftingInput(commandHint);
   if (m_WindowTitle) {
     const auto title = m_DevelopmentBranchLabel.isEmpty()

@@ -202,8 +202,8 @@ current value).
 ### Mode 0 — draw the trim line
 
 ```
-TRIM: First point of the trim line | type T — pick cutting edges instead | ESC cancel
-TRIM: Second point — dashed = removed part (midpoint picks side) | Ortho | ESC
+TRIM: First point of the trim line | [T] edges
+TRIM: Second point of the trim line | Dashed part is removed
 ```
 
 Draw a line across what you want cut. The **dashed** part of the preview is the part that will be
@@ -212,8 +212,8 @@ removed — the midpoint of your trim line decides which side goes. Ortho applie
 ### Mode 1 — pick cutting edges
 
 ```
-TRIM: Pick cutting edges (hover highlights) | Enter | type L — draw the trim line | ESC cancel
-TRIM: Click segment near end to remove | Enter done | ESC cancel
+TRIM: Pick cutting edges | [L] line | Enter done
+TRIM: Pick a piece to remove | Enter done
 ```
 
 1. Click the objects that act as cutting edges — hovering highlights them.
