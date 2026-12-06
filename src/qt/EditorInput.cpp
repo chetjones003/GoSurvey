@@ -515,15 +515,16 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
   // This runs on every cursor move; read the prompt and size its lines only when the prompt changes.
   const QString command = QString::fromLatin1(AppCommandState::KindName(m_State.active));
   const QString promptKey = m_DynamicHint + QChar(0x1f) + command + QChar(0x1f) + QChar(dark ? 'd' : 'l') +
-                            QChar(prompt.pointEntry ? 'p' : 'v');
-  const auto fit = [](QLabel* label, const QString& html) {
+                            QChar(prompt.pointEntry ? 'p' : 'v') + QString::number(m_Viewport->width());
+  // A wrapped label sizes itself narrower than its text; wrap only a line that will not fit in \p width.
+  const auto fit = [](QLabel* label, const QString& html, int width) {
     label->setVisible(!html.isEmpty());
     if (label->text() != html) label->setText(html);
     QFont bold = label->font(); bold.setBold(true);
-    const bool wrap = QFontMetrics(bold).horizontalAdvance(QTextDocumentFragment::fromHtml(html).toPlainText()) + 6 >
-                      kDynamicPromptWidth;
+    const bool wrap =
+        QFontMetrics(bold).horizontalAdvance(QTextDocumentFragment::fromHtml(html).toPlainText()) + 6 > width;
     label->setWordWrap(wrap);
-    if (wrap) label->setFixedWidth(kDynamicPromptWidth);
+    if (wrap) label->setFixedWidth(width);
     else { label->setMinimumWidth(0); label->setMaximumWidth(QWIDGETSIZE_MAX); }
   };
   if (promptKey != m_DynamicPromptKey) {
@@ -534,10 +535,16 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
     m_DynamicDefault = view.defaultValue;
     m_DynamicCommand->setVisible(!view.command.isEmpty());
     m_DynamicCommand->setText(view.command);
+    // The card stays inside a narrow viewport: its lines take what is left after its frame and margins,
+    // and the instruction what is left beside the badge.
+    const QMargins frame = m_DynamicInput->layout()->contentsMargins();
+    const int lineWidth = std::clamp(m_Viewport->width() - frame.left() - frame.right() - 4, 120, kDynamicPromptWidth);
+    const int badge = view.command.isEmpty() ? 0 : m_DynamicCommand->sizeHint().width() + 7;
     fit(m_DynamicPrompt, view.instruction.toHtmlEscaped() + (view.defaultValue.isEmpty() ? QString()
-        : QString("&nbsp;<span style=\"color:%1; font-weight:400;\">&lt;%2&gt;</span>").arg(muted, view.defaultValue.toHtmlEscaped())));
-    fit(m_DynamicOptions, view.options.join(separator));
-    fit(m_DynamicNotes, view.notes.join(separator));
+        : QString("&nbsp;<span style=\"color:%1; font-weight:400;\">&lt;%2&gt;</span>").arg(muted, view.defaultValue.toHtmlEscaped())),
+        std::max(120, lineWidth - badge));
+    fit(m_DynamicOptions, view.options.join(separator), lineWidth);
+    fit(m_DynamicNotes, view.notes.join(separator), lineWidth);
   }
   // Every prompt that takes a typed value shows its box at the cursor, not only point prompts.
   const auto stepKind = m_State.activeSession ? m_State.activeSession->currentStep(m_State).kind
@@ -944,4 +951,3 @@ void EditorWindow::ShowPolarSettings() {
   });
   dialog.exec(); Refresh();
 }
-
