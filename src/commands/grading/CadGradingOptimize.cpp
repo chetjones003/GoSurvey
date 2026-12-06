@@ -5,6 +5,7 @@
 
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
+#include <GoSurvey/Terrain/gradingoptimize.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -33,7 +34,36 @@ bool ParseFiniteNumber(const std::string& text, double* out) {
   return true;
 }
 
-// A warning when the moved group leaves water standing, or empty when it drains.
+GradingOptimizationResult Solve(const AppCommandState& st, const std::string& groundName, const std::string& groupName,
+                                double targetNetYd3) {
+  GradingOptimizationInputs in;
+  std::string why;
+  if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &in, &why)) return Refuse(why);
+  return GoSurvey::Terrain::OptimizeGradingElevationOffset(in.ground->vertsXyz, in.ground->indices,
+                                                           in.design->vertsXyz, in.design->indices, in.targetNetFt3);
+}
+
+// A solve in words: "raise by 1.0000 ft" and "cut 400.0000 yd3, fill 400.0000 yd3, net 0.0000 yd3".
+struct SolveSummary {
+  std::string move;     ///< "raise by ...", "lower by ..." or "no change"
+  std::string volumes;  ///< cut, fill and net; a value that rounds to zero prints as 0, never -0
+};
+
+SolveSummary Summarize(const GradingOptimizationResult& r, int precision) {
+  const double half = 0.5 * std::pow(10.0, -DisplayPrecisionClamp(precision));
+  const auto volume = [&](double ft3) {
+    return FormatVolumeYd3(std::abs(ft3 / kCubicFeetPerCubicYard) < half ? 0.0 : ft3, precision);
+  };
+  SolveSummary s;
+  s.move = r.elevationOffset == 0.0 ? std::string("no change")
+                                    : std::string(r.elevationOffset > 0.0 ? "raise" : "lower") + " by " +
+                                          FormatLinear(std::abs(r.elevationOffset), precision) + " ft";
+  s.volumes = "cut " + volume(r.volumes.cutFt3) + ", fill " + volume(r.volumes.fillFt3) + ", net " +
+              volume(r.volumes.netFt3);
+  return s;
+}
+
+// A warning when the moved group leaves water standing, or empty when it drains. The window draws the same check.
 std::string PondingWarning(const AppCommandState& st, const std::string& ground, const std::string& group,
                            double offset) {
   GradingOptimizationInputs in;
@@ -45,9 +75,9 @@ std::string PondingWarning(const AppCommandState& st, const std::string& ground,
   if (ponding.ponds.empty()) return {};
   const auto& deepest = ponding.ponds.front();
   const size_t n = ponding.ponds.size();
-  const int p = st.displayLinearPrecision;
   return "GRADINGOPTIMIZE - warning: the result holds water in " + std::to_string(n) + " low area" +
-         (n == 1 ? "" : "s") + "; the deepest is " + FormatLinear(deepest.maxDepthFt, std::min(p, 2)) + " ft over " +
+         (n == 1 ? "" : "s") + "; the deepest is " +
+         FormatLinear(deepest.maxDepthFt, std::min(st.displayLinearPrecision, 2)) + " ft over " +
          FormatLinear(deepest.areaFt2, 0) + " ft2. Add an outlet or a catch basin, or regrade.";
 }
 
@@ -82,30 +112,6 @@ bool PrepareGradingOptimization(const AppCommandState& st, const std::string& gr
   return true;
 }
 
-GradingOptimizationResult SolveGradingOptimization(const AppCommandState& st, const std::string& groundName,
-                                                   const std::string& groupName, double targetNetYd3) {
-  GradingOptimizationInputs in;
-  std::string why;
-  if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &in, &why)) return Refuse(why);
-  return GoSurvey::Terrain::OptimizeGradingElevationOffset(in.ground->vertsXyz, in.ground->indices,
-                                                           in.design->vertsXyz, in.design->indices, in.targetNetFt3);
-}
-
-std::string DescribeGradingOptimization(const GradingOptimizationResult& r, int precision) {
-  // Drop the sign of anything that rounds to zero at the display precision, so a balance reads 0.
-  const double half = 0.5 * std::pow(10.0, -DisplayPrecisionClamp(precision));
-  const auto volume = [&](double ft3) {
-    return FormatVolumeYd3(std::abs(ft3 / kCubicFeetPerCubicYard) < half ? 0.0 : ft3, precision);
-  };
-  const std::string move =
-      r.elevationOffset == 0.0
-          ? std::string("no change")
-          : std::string(r.elevationOffset > 0.0 ? "raise" : "lower") + " by " +
-                FormatLinear(std::abs(r.elevationOffset), precision) + " ft";
-  return move + "|cut " + volume(r.volumes.cutFt3) + "|fill " + volume(r.volumes.fillFt3) + "|net " +
-         volume(r.volumes.netFt3);
-}
-
 void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::string usage =
       "GRADINGOPTIMIZE - usage: GRADINGOPTIMIZE <ground surface>, <grading group>[, <target net yd3>][, Preview]. "
@@ -133,7 +139,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     }
   }
 
-  const GradingOptimizationResult r = SolveGradingOptimization(st, f[0], f[1], targetYd3);
+  const GradingOptimizationResult r = Solve(st, f[0], f[1], targetYd3);
   if (!r.succeeded) {
     log.push_back("GRADINGOPTIMIZE - nothing changed. " + r.message);
     return;
@@ -141,19 +147,19 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   const int p = st.displayLinearPrecision;
   const size_t groupIx = static_cast<size_t>(FindSurfaceIndex(st, f[1]));
   const std::string groupLabel = st.drawing.cadSurfaces[groupIx].name;
-  // "raise by 1.0000 ft|cut ...|fill ...|net ..." -> "raise by 1.0000 ft: cut ..., fill ..., net ... (target ...)."
-  std::string summary = DescribeGradingOptimization(r, p);
-  const size_t bar = summary.find('|');
-  const std::string move = summary.substr(0, bar);
-  std::string volumes = summary.substr(bar + 1);
-  for (size_t at = volumes.find('|'); at != std::string::npos; at = volumes.find('|', at)) volumes.replace(at, 1, ", ");
-  volumes += " (target " + FormatVolumeYd3(r.targetNetFt3, p) + ").";
+  const SolveSummary summary = Summarize(r, p);
+  const std::string volumes = summary.volumes + " (target " + FormatVolumeYd3(r.targetNetFt3, p) + ").";
   if (previewOnly || r.elevationOffset == 0.0) {
     log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
-                  (r.elevationOffset == 0.0 ? std::string("already meets the target: ") : move + ": ") + volumes +
-                  (previewOnly && r.elevationOffset != 0.0 ? " Preview only; nothing changed." : ""));
+                  (r.elevationOffset == 0.0 ? std::string("already meets the target: ") : summary.move + ": ") +
+                  volumes + (previewOnly && r.elevationOffset != 0.0 ? " Preview only; nothing changed." : ""));
     if (const std::string warning = PondingWarning(st, f[0], f[1], r.elevationOffset); !warning.empty())
       log.push_back(warning);
+    return;
+  }
+  if (st.drawing.cadSurfaces[groupIx].dataShortcutReadOnly) {
+    log.push_back("GRADINGOPTIMIZE - nothing changed; \"" + groupLabel +
+                  "\" is a data shortcut. Open its source drawing to move it.");
     return;
   }
 
@@ -181,7 +187,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   RefreshSurfaceDependentsAfterReplacement(st, groupIx, log);  // labels, profiles, draped entities follow
   st.drawing.cadSurfaces[groupIx].builtAtRevision = st.cadGpuRevision;
   log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " + (r.elevationOffset > 0.0 ? "raised" : "lowered") +
-                move.substr(move.find(' ')) + ": " + volumes);
+                summary.move.substr(summary.move.find(' ')) + ": " + volumes);
   // The group has moved, so measure it where it is now.
   if (const std::string warning = PondingWarning(st, f[0], f[1], 0.0); !warning.empty()) log.push_back(warning);
 }

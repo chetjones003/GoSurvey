@@ -48,12 +48,20 @@ The target is met within 0.01 yd3. GoSurvey refuses, and changes nothing, when t
 built, the two surfaces do not overlap, or no elevation change reaches the target. A read-only
 drawing accepts only `Preview`.
 
+A read-only drawing still opens the window, so you can watch the solve, but Apply stays off. A
+group that is a data shortcut cannot be applied either: open its source drawing to move it.
+
 When the result holds water, the command adds a warning with the number of low areas and the
 deepest one's depth and area. Water is taken to leave the site 20% of the group's size beyond its
 edges; a low area farther out than that, or in the ground away from the group, is not reported.
 
-Re-adding a member, or rebuilding a grading and re-adding it, brings back that member's own
-elevations. Run the optimization again afterwards to move the whole group together.
+The move is stored in the group, not in the source feature lines. Editing a member's grading, or
+re-adding a member, rebuilds that member from its source and drops it back to its own elevations
+while the rest of the group stays moved. Run the optimization again afterwards to move the whole
+group together.
+
+Daylight side slopes move with the group as they are; they are not re-run against the ground, so
+after a move a slope's outer edge sits above or below the ground by the same amount.
 
 ---
 

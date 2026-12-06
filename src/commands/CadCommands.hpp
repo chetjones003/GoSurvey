@@ -54,7 +54,6 @@
 #include "update/UpdateCheck.hpp"  // update::UpdatePrefs only — pure, no network, no <thread>
 #include <GoSurvey/Terrain/tinbuild.hpp>       // TinBuildResult, for AppCommandState::SurfaceRebuildAsync (REQ-069)
 #include <GoSurvey/Terrain/surfacevolume.hpp>  // SurfaceVolumeResult, for AppCommandState::VolumeDashboardState (REQ-073)
-#include <GoSurvey/Terrain/gradingoptimize.hpp>  // GradingOptimizationResult, for SolveGradingOptimization (issue #813)
 #include <GoSurvey/Terrain/surfacequery.hpp>   // SurfaceProfileSample, Quick Profile (REQ-145)
 #include <GoSurvey/Terrain/watershed.hpp>      // WatershedResult, for AppCommandState::SurfaceWatershedCacheEntry (REQ-132)
 #include <GoSurvey/Geometry/geom2d.hpp>        // BulgeArc, for the polyline arc-segment grips (REQ-316 / ADR-047)
@@ -1667,20 +1666,10 @@ struct GradingOptimizationInputs {
   double targetNetFt3 = 0.0;
 };
 /// Issue #813: checks the ground, the group and the target, and fills \p out for a run. On refusal returns false and
-/// puts the reason in \p why. SolveGradingOptimization and the Grading Optimization window both start here.
+/// puts the reason in \p why. GRADINGOPTIMIZE and the Grading Optimization window both start here.
 [[nodiscard]] bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
                                               const std::string& groupName, double targetNetYd3,
                                               GradingOptimizationInputs* out, std::string* why);
-/// Issue #813: solves Grading Optimization without changing the drawing. \p groupName must be a built grading
-/// group and \p groundName another built surface. \p targetNetYd3 is fill minus cut in cubic yards; 0 balances.
-/// On refusal, `succeeded` is false and `message` says why. GRADINGOPTIMIZE applies the same solve.
-[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult SolveGradingOptimization(
-    const AppCommandState& st, const std::string& groundName, const std::string& groupName, double targetNetYd3);
-/// Issue #813: "<move>|cut <c> yd3|fill <f> yd3|net <n> yd3" for a successful solve, '|'-separated so the command
-/// log can join it on one line and the dialog on several. <move> is "raise by 1.0000 ft", "lower by ..." or
-/// "no change". A value that rounds to zero prints as 0, never -0.
-[[nodiscard]] std::string DescribeGradingOptimization(const GoSurvey::Terrain::GradingOptimizationResult& r,
-                                                      int precision);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartEllipseCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartSplineCommand(AppCommandState& st, std::vector<std::string>& log);

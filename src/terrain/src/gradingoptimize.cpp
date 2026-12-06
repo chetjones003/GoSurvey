@@ -142,7 +142,7 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
 GradingOptimizationPicture PictureGradingOptimization(
     const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices, int maxCells,
-    int sectionSamples) {
+    int sectionSamples, const std::atomic<bool>* cancel) {
   GradingOptimizationPicture picture;
   if (!IsValidTin(groundVertsXyz, groundIndices) || !IsValidTin(designVertsXyz, designIndices) || maxCells < 4)
     return picture;
@@ -176,6 +176,7 @@ GradingOptimizationPicture PictureGradingOptimization(
   picture.groundZ.resize(cells);
   picture.designZ.resize(cells);
   for (int r = 0; r < picture.rows; ++r) {
+    if (cancel && cancel->load(std::memory_order_relaxed)) return GradingOptimizationPicture{};
     const double y = picture.y0 + (static_cast<double>(r) + 0.5) * h / picture.rows;
     for (int c = 0; c < picture.cols; ++c) {
       const double x = picture.x0 + (static_cast<double>(c) + 0.5) * w / picture.cols;

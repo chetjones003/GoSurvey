@@ -80,11 +80,11 @@ struct GradingOptimizationPicture {
 };
 
 /// Samples both surfaces at the centres of at most \p maxCells raster cells and \p sectionSamples points.
-/// Returns an empty picture (`cols == 0`) for a malformed TIN.
+/// Returns an empty picture (`cols == 0`) for a malformed TIN, or when \p cancel is set before it finishes.
 [[nodiscard]] GradingOptimizationPicture PictureGradingOptimization(
     const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices, int maxCells,
-    int sectionSamples);
+    int sectionSamples, const std::atomic<bool>* cancel = nullptr);
 
 /// The raster size both the window and GRADINGOPTIMIZE use, so their ponding reports agree.
 inline constexpr int kGradingOptimizationPictureCells = 160000;

@@ -64,12 +64,18 @@ EXPECT NOLOG "net -533.3333 yd3"
 CHECK ALL
 
 # --- one undo restores the pad exactly; redo reapplies ---------------------------------------------
+# Each state is proven positively: a Preview for the net that state should have finds nothing to move. The
+# first "already meets" in the log is this one, so EXPECT LOG cannot be satisfied by an earlier line.
 UNDO
 CMD VOLUMES Existing Ground, Pad
 EXPECT NOLOG "cut 400.0000 yd3"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, -533.3333, Preview
+EXPECT LOG ""Pad" already meets the target: "
 REDO
 CMD VOLUMES Existing Ground, Pad
 EXPECT NOLOG "net -533.3333 yd3"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Balance, Preview
+EXPECT LOG ""Pad" already meets the target: cut 400.0000 yd3, fill 400.0000 yd3, net 0.0000 yd3"
 CHECK ALL
 
 # --- a target: +1,066.6667 yd3 (28,800 ft3) of net fill puts the pad 2 ft above the ground ---------
@@ -91,7 +97,7 @@ EXPECT NOLOG "no surface named"
 EXPECT NOLOG "must both have a triangulation"
 # The reopened pad already sits where the +1,066.6667 yd3 target put it, so a Preview finds no move.
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 1066.6667, Preview
-EXPECT LOG ""Pad" already meets the target"
+EXPECT LOG ""Pad" already meets the target: cut 44.4444 yd3, fill 1111.1111 yd3, net 1066.6667 yd3"
 
 # Sunk 11.375 ft, the pad is a pit below the ramp on every side: the Preview must say it holds water.
 CMD GRADINGOPTIMIZE Existing Ground, Pad, -5000, Preview
