@@ -128,8 +128,10 @@ The layout's **Page Setup Manager** holds four placement options that the PDF pl
 Block inserts plot with their text and attribute values, on the sheet and through viewports. Invisible
 attributes do not plot, and a block inserted on a frozen layer does not plot at all.
 
-Fit and centre measure the content on the sheet: viewport frames, lines, circles, arcs, ellipses, fills, block references, polylines (including their
-bulges), splines, points, multileaders and text. Lineweights keep the width the layer or entity asks for.
+Fit and centre measure plotted sheet content, including active viewport frames and native sheet geometry.
+Viewports that are off or hidden from plotting do not affect fit or centering. A custom viewport plots
+its own boundary when its layer is plottable, and clips model text and geometry to that boundary.
+Lineweights keep the width the layer or entity asks for.
 
 > AutoCAD plots layouts at 1:1 and turns fit and centre off for them. GoSurvey applies them, so a sheet
 > plotted in GoSurvey can differ from the same layout plotted in AutoCAD.
