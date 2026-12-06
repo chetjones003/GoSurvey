@@ -129,6 +129,10 @@ units; the `UNITS` insertion-units setting is a label only.
 
 ## Dynamic input
 
+Every command's prompt shows at the crosshair in the same card: the command's name as a badge, what the
+step wants (with its default in `<…>`), its options with the key to type in the accent colour, and any key
+hints such as **Enter** done. A value that follows the cursor reads quieter than one you typed, which is held.
+
 While a command expects a **coordinate point**, two live fields follow the crosshair showing the
 current **world** X and Y at the configured display precision.
 
