@@ -54,7 +54,8 @@ functions out of a file.
       entries: a source path inside `target_sources`, `add_library`, `add_executable` or a
       `set(<NAME>_SOURCES ...)` list, plus the bare opener and closing `)` of such a call. A bare
       `}` is not allowed, because it can change which function a line belongs to;
-    - the file-size baseline only shrinks.
+    - the file-size baseline only shrinks. (Retired with the baseline in #1580: no file may exceed
+      the limit, so there is no baseline left to shrink.)
   - **Track B** moves one family at a time onto the step engine. The pilot is the Modify family
     (MOVE, COPY, ROTATE, SCALE, MIRROR), after ADR-0011's entity-kind operations have rewritten
     their bodies.
