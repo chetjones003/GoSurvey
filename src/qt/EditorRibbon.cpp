@@ -78,6 +78,11 @@
 
 namespace {
 QString Text(const char* text) { return QString::fromUtf8(text); }
+QString RibbonIconPath(QString icon) {
+  if (!icon.endsWith(".png", Qt::CaseInsensitive) && !icon.endsWith(".svg", Qt::CaseInsensitive))
+    icon += ".png";
+  return icon;
+}
 bool NeedsNativeDialog(const QString& command) {
   static const QSet<QString> pending = {"@pointGroups", "@volumes",
       "@connectionModes", "@blockPalettes", "@createBlock", "@batchPlot", "@pageSetup", "BEDIT", "INSERT"};
@@ -698,8 +703,8 @@ static QToolButton* CreateRibbonHatchPatternGallery(QWidget* panel, AppCommandSt
   button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
   button->setPopupMode(QToolButton::InstantPopup);
   button->setAutoRaise(true);
-  button->setIconSize(QSize(22, 22));
-  button->setFixedSize(56, 56);
+  button->setIconSize(QSize(24, 24));
+  button->setFixedSize(62, 62);
   auto* menu = new QMenu(button);
   button->setMenu(menu);
   QObject::connect(menu, &QMenu::aboutToShow, button, [button, menu, &state, pick]() {
@@ -777,8 +782,8 @@ static void SyncRibbonHatchPatternButton(QToolButton* button, const std::vector<
 // Expanded panels use three short rows. At smaller widths whole panels become native
 // menus containing the very same actions, so resizing never clips or loses a command.
 constexpr int kRibbonTabBarHeight = 26;
-constexpr int kRibbonPanelHeight = 76;
-constexpr int kRibbonPageHeight = 78;
+constexpr int kRibbonPanelHeight = 84;
+constexpr int kRibbonPageHeight = 86;
 constexpr int kRibbonHeight = kRibbonTabBarHeight + kRibbonPageHeight;
 constexpr int kRibbonCompactHeaderHeight = 24;
 constexpr int kRibbonCaptionBottomSpace = 2;
@@ -981,7 +986,7 @@ public:
     m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(3, 1, 3, 1); m_Row->setSpacing(2);
     m_More = new QToolButton(this); m_More->setObjectName("ribbonMore"); m_More->setText("More");
     m_More->setIcon(CadCommandIcon("layers.png")); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(46, 70);
+    m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(51, 77);
     m_Overflow = new QMenu(m_More); m_More->setMenu(m_Overflow); m_More->hide();
     m_Row->addWidget(m_More); m_Row->addStretch();
   }
@@ -994,8 +999,9 @@ public:
     auto* collapsed = new QToolButton(this); collapsed->setObjectName("collapsed_" + panel->objectName());
     const QString label = TwoLineTitle(title);
     collapsed->setText(QString(label).replace('&', "&&")); collapsed->setToolTip(title); collapsed->setAccessibleName(title); collapsed->setAutoRaise(true);
-    collapsed->setFixedSize(std::clamp(fontMetrics().size(0, label).width() + 12, 46, 110), 70);
-    collapsed->setIconSize(QSize(20, 20)); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    const int collapsedWidth = qRound((fontMetrics().size(0, label).width() + 12) * 1.1);
+    collapsed->setFixedSize(std::clamp(collapsedWidth, 51, 121), 77);
+    collapsed->setIconSize(QSize(22, 22)); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     // Make the full collapsed panel button open its menu; a split button leaves the
     // tiny, style-dependent arrow as the only reliable target at minimum width.
     collapsed->setPopupMode(QToolButton::InstantPopup);
@@ -1395,9 +1401,9 @@ void EditorWindow::BuildRibbonPages() {
       column->addLayout(grid, 1); int col = 0, row = 0; QList<QAction*> actions;
       for (const auto& item : qtribbon::kButtons) {
         if (Text(item.tab) != name || Text(item.panel) != panelName) continue;
-        auto* action = new QAction(CadCommandIcon(Text(item.icon) + ".png"), item.large ? Text(item.label) : Text(item.label).replace('\n', ' '), this);
+        auto* action = new QAction(CadCommandIcon(RibbonIconPath(Text(item.icon))), item.large ? Text(item.label) : Text(item.label).replace('\n', ' '), this);
         action->setObjectName("ribbon_" + Text(item.id).mid(2)); action->setProperty("ribbonId", Text(item.id));
-        action->setProperty("ribbonCommand", Text(item.command)); action->setProperty("cadIcon", Text(item.icon) + ".png");
+        action->setProperty("ribbonCommand", Text(item.command)); action->setProperty("cadIcon", RibbonIconPath(Text(item.icon)));
         action->setProperty("releasePlaceholder", item.placeholder);
         action->setProperty("nativeDialogPending", NeedsNativeDialog(Text(item.command)));
         const QString help = Text(item.tooltip) + (NeedsNativeDialog(Text(item.command)) ? "\nThis command's dialog is not available in this editor yet." : "");
@@ -1410,13 +1416,13 @@ void EditorWindow::BuildRibbonPages() {
         button->setAutoRaise(true); button->setAttribute(Qt::WA_AlwaysShowToolTips); button->setAccessibleName(Text(item.label).replace('\n', ' '));
         const bool iconOnly = name == "Home" && !item.large && (panelName == "Draw" || panelName == "Modify" || panelName == "Palettes");
         button->setToolButtonStyle(item.large ? Qt::ToolButtonTextUnderIcon : iconOnly ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
-        button->setIconSize(item.large ? QSize(22, 22) : QSize(16, 16));
+        button->setIconSize(item.large ? QSize(24, 24) : QSize(18, 18));
         if (item.large) {
           if (row) { ++col; row = 0; }
-          button->setMinimumWidth(42); button->setFixedHeight(56); grid->addWidget(button, 0, col++, 3, 1);
+          button->setMinimumWidth(46); button->setFixedHeight(62); grid->addWidget(button, 0, col++, 3, 1);
         } else {
-          if (iconOnly) button->setFixedWidth(22);
-          button->setFixedHeight(18); grid->addWidget(button, row++, col);
+          if (iconOnly) button->setFixedWidth(24);
+          button->setFixedHeight(20); grid->addWidget(button, row++, col);
           if (row == 3) { row = 0; ++col; }
         }
         // Release flyouts share command actions with the expanded panel and collapsed menu.
@@ -1424,9 +1430,9 @@ void EditorWindow::BuildRibbonPages() {
             Text(item.id) == "##GeoMarkPosition" || Text(item.id) == "##TsVisCheck" || Text(item.id) == "##TsXBreak") {
           auto* menu = new QMenu(button); menu->setToolTipsVisible(true);
           auto add = [&](const QString& label, const QString& command, const QString& icon = {}) {
-            auto* option = menu->addAction(icon.isEmpty() ? action->icon() : CadCommandIcon(icon + ".png"), label);
+            auto* option = menu->addAction(icon.isEmpty() ? action->icon() : CadCommandIcon(RibbonIconPath(icon)), label);
             option->setProperty("ribbonCommand", command); option->setToolTip(command);
-            option->setProperty("cadIcon", icon.isEmpty() ? action->property("cadIcon") : QVariant(icon + ".png"));
+            option->setProperty("cadIcon", icon.isEmpty() ? action->property("cadIcon") : QVariant(RibbonIconPath(icon)));
             option->setEnabled(!NeedsNativeDialog(command));
             if (NeedsNativeDialog(command)) option->setToolTip("This command's dialog is not available in this editor yet.");
             connect(option, &QAction::triggered, this, [this, command] { RunRibbonAction(command); });
@@ -1997,7 +2003,15 @@ void EditorWindow::RefreshRibbon() {
     action->setEnabled(enabled);
     if (id == "##GeoMap") {
       const auto& map = OnlineMapInfoOf(m_State.drawing.drawingSettings.onlineMap);
-      action->setText(Text(map.label)); action->setProperty("cadIcon", Text(map.icon) + ".png"); action->setIcon(CadCommandIcon(Text(map.icon) + ".png"));
+      const auto iconPath = RibbonIconPath(Text(map.icon));
+      const auto icon = CadCommandIcon(iconPath);
+      action->setText(Text(map.label)); action->setProperty("cadIcon", iconPath); action->setIcon(icon);
+      // QToolButton's default-action icon can remain stale after the online-map action changes
+      // at runtime. Keep the visible ribbon control synchronized with its selected map source.
+      if (auto* button = findChild<QToolButton*>("tool_GeoMap")) {
+        button->setText(Text(map.label));
+        button->setIcon(icon);
+      }
     }
   }
   if (auto* wrapper = findChild<QWidget*>("ribbonWrapper")) FitRibbonChrome(wrapper);

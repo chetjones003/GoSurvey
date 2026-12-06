@@ -188,14 +188,14 @@ struct OnlineMapInfo {
   const char* label;        ///< Dropdown / button text.
   const char* storageName;  ///< The trailer's value.
   const char* service;      ///< USGS The National Map service name; nullptr for Map Off.
-  const char* icon;         ///< Ribbon icon (resources/icons/<icon>.png): the item's thumbnail.
+  const char* icon;         ///< Ribbon icon in resources/icons; may be PNG or SVG.
 };
 inline constexpr std::array<OnlineMapInfo, 4> kOnlineMaps = {{
-    {DrawingSettings::OnlineMap::UsgsImagery, "USGS Imagery", "usgsImagery", "USGSImageryOnly", "map_usgs_imagery"},
+    {DrawingSettings::OnlineMap::UsgsImagery, "USGS Imagery", "usgsImagery", "USGSImageryOnly", "geo_map_imagery.svg"},
     {DrawingSettings::OnlineMap::UsgsImageryTopo, "USGS Imagery Topo", "usgsImageryTopo", "USGSImageryTopo",
-     "map_usgs_imagery_topo"},
-    {DrawingSettings::OnlineMap::UsgsTopo, "USGS Topo", "usgsTopo", "USGSTopo", "map_usgs_topo"},
-    {DrawingSettings::OnlineMap::Off, "Map Off", "off", nullptr, "map_off"},
+     "geo_map_imagery_topo.svg"},
+    {DrawingSettings::OnlineMap::UsgsTopo, "USGS Topo", "usgsTopo", "USGSTopo", "geo_map_topo.svg"},
+    {DrawingSettings::OnlineMap::Off, "Map Off", "off", nullptr, "geo_map_off.svg"},
 }};
 [[nodiscard]] inline const OnlineMapInfo& OnlineMapInfoOf(DrawingSettings::OnlineMap m) {
   for (const OnlineMapInfo& i : kOnlineMaps)
