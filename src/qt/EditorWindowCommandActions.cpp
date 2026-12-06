@@ -157,7 +157,7 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
   }
   if (verb.startsWith("GRADINGOPTIMIZE ") && ActiveDrawingReadOnly()) {  // a Preview changes nothing, so it may run
     bool previewOnly = false;
-    for (const QString& field : verb.mid(16).split(',')) previewOnly = previewOnly || field.trimmed() == "PREVIEW";
+    for (const QString& field : verb.mid(16).split(',').mid(2)) previewOnly = previewOnly || field.trimmed() == "PREVIEW";
     if (!previewOnly) { QMessageBox::information(this, "Read-only drawing", "Grading groups cannot be changed in a read-only drawing."); return; }
   }
   if (verb == "CREATESECTIONSHEETS") {  // REQ-519.3: no arguments opens the dialog; the dialog then submits the command

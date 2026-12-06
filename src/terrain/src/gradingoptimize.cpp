@@ -74,8 +74,12 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
   SurfaceVolumeResult volumeB;
   double errorB = 0.0;
   bool bracketed = false;
+  bool lostOverlap = false;
   for (int step = 0; step < kMaxBracketSteps; ++step) {
-    if (!evaluate(b, &volumeB, &errorB)) break;
+    if (!evaluate(b, &volumeB, &errorB)) {
+      lostOverlap = std::isfinite(b);
+      break;
+    }
     if (withinTolerance(errorB)) return succeed(b, volumeB, errorB);
     if ((errorB > 0.0) != (errorA > 0.0)) {
       bracketed = true;
@@ -86,7 +90,9 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
     b *= 2.0;
   }
   if (!bracketed) {
-    result.message = "No finite elevation change reaches the target net volume.";
+    result.message = lostOverlap
+                         ? "The ground and the grading group lost their common area during the search."
+                         : "No finite elevation change reaches the target net volume.";
     return result;
   }
 

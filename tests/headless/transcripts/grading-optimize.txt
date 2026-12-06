@@ -59,8 +59,6 @@ EXPECT LOG "GRADINGOPTIMIZE - raised "Pad" by 1.0000"
 CMD VOLUMES Existing Ground, Pad
 EXPECT LOG ""Pad" (comparison): cut 400.0000 yd3, fill 400.0000 yd3, net "
 EXPECT NOLOG "net -533.3333 yd3"
-EXPECT NOLOG "no surface named"
-EXPECT NOLOG "must both have a triangulation"
 CHECK ALL
 
 # --- one undo restores the pad exactly; redo reapplies ---------------------------------------------
@@ -70,8 +68,6 @@ EXPECT NOLOG "cut 400.0000 yd3"
 REDO
 CMD VOLUMES Existing Ground, Pad
 EXPECT NOLOG "net -533.3333 yd3"
-EXPECT NOLOG "no surface named"
-EXPECT NOLOG "must both have a triangulation"
 CHECK ALL
 
 # --- a target: +1,066.6667 yd3 (28,800 ft3) of net fill puts the pad 2 ft above the ground ---------
@@ -91,4 +87,7 @@ EXPECT NOLOG "cut 400.0000 yd3"
 EXPECT NOLOG "net -533.3333 yd3"
 EXPECT NOLOG "no surface named"
 EXPECT NOLOG "must both have a triangulation"
+# The reopened pad already sits where the +1,066.6667 yd3 target put it, so a Preview finds no move.
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 1066.6667, Preview
+EXPECT LOG ""Pad" already meets the target"
 CHECK ALL

@@ -54,7 +54,7 @@
 #include "update/UpdateCheck.hpp"  // update::UpdatePrefs only — pure, no network, no <thread>
 #include <GoSurvey/Terrain/tinbuild.hpp>       // TinBuildResult, for AppCommandState::SurfaceRebuildAsync (REQ-069)
 #include <GoSurvey/Terrain/surfacevolume.hpp>  // SurfaceVolumeResult, for AppCommandState::VolumeDashboardState (REQ-073)
-#include <GoSurvey/Terrain/gradingoptimize.hpp>  // GradingOptimizationResult, for PreviewGradingOptimization (issue #813)
+#include <GoSurvey/Terrain/gradingoptimize.hpp>  // GradingOptimizationResult, for SolveGradingOptimization (issue #813)
 #include <GoSurvey/Terrain/surfacequery.hpp>   // SurfaceProfileSample, Quick Profile (REQ-145)
 #include <GoSurvey/Terrain/watershed.hpp>      // WatershedResult, for AppCommandState::SurfaceWatershedCacheEntry (REQ-132)
 #include <GoSurvey/Geometry/geom2d.hpp>        // BulgeArc, for the polyline arc-segment grips (REQ-316 / ADR-047)
@@ -1662,7 +1662,7 @@ void StartGradingCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Issue #813: solves Grading Optimization without changing the drawing. \p groupName must be a built grading
 /// group and \p groundName another built surface. \p targetNetYd3 is fill minus cut in cubic yards; 0 balances.
 /// On refusal, `succeeded` is false and `message` says why. GRADINGOPTIMIZE applies the same solve.
-[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult PreviewGradingOptimization(
+[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult SolveGradingOptimization(
     const AppCommandState& st, const std::string& groundName, const std::string& groupName, double targetNetYd3);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartEllipseCommand(AppCommandState& st, std::vector<std::string>& log);

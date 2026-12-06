@@ -644,7 +644,7 @@ QString EditorWindow::RunGradingOptimizationDialog() {
 
   const auto targetValue = [=] { return target->isChecked() ? targetYd3->value() : 0.0; };
   QObject::connect(preview, &QPushButton::clicked, &dialog, [&, targetValue] {
-    const auto r = PreviewGradingOptimization(state, groundBox->currentText().toStdString(),
+    const auto r = SolveGradingOptimization(state, groundBox->currentText().toStdString(),
                                               groupBox->currentText().toStdString(), targetValue());
     if (!r.succeeded) {
       resultLabel->setText(QString::fromStdString(r.message));

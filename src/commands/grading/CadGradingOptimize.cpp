@@ -34,7 +34,7 @@ bool ParseFiniteNumber(const std::string& text, double* out) {
 
 }  // namespace
 
-GradingOptimizationResult PreviewGradingOptimization(const AppCommandState& st, const std::string& groundName,
+GradingOptimizationResult SolveGradingOptimization(const AppCommandState& st, const std::string& groundName,
                                                      const std::string& groupName, double targetNetYd3) {
   const int groupIx = FindSurfaceIndex(st, groupName);
   if (groupIx < 0) return Refuse("No grading group named \"" + groupName + "\".");
@@ -82,7 +82,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     }
   }
 
-  const GradingOptimizationResult r = PreviewGradingOptimization(st, f[0], f[1], targetYd3);
+  const GradingOptimizationResult r = SolveGradingOptimization(st, f[0], f[1], targetYd3);
   if (!r.succeeded) {
     log.push_back("GRADINGOPTIMIZE - nothing changed. " + r.message);
     return;
@@ -124,9 +124,8 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   PushUndoSnapshot(st, "Grading optimization");
   st.drawing.cadSurfaces[groupIx] = std::move(candidate);
   BumpCadGpuCache(st);
-  st.drawing.cadSurfaces[groupIx].builtAtRevision = st.cadGpuRevision;
   MarkVolumeSurfacesDirtyForParent(st, groupLabel);
-  RefreshSurfaceDependentsAfterReplacement(st, groupIx, log);
+  RefreshSurfaceDependentsAfterReplacement(st, groupIx, log);  // labels, profiles, draped entities follow
   st.drawing.cadSurfaces[groupIx].builtAtRevision = st.cadGpuRevision;
   log.push_back("GRADINGOPTIMIZE - " + std::string(r.elevationOffset >= 0.0 ? "raised" : "lowered") + " \"" + groupLabel + "\" by " +
                 FormatLinear(std::abs(r.elevationOffset), p) + ": " + volumes);
