@@ -13839,7 +13839,7 @@
           "design note: no engine caller uses a timer today; the only timers are Qt QTimer uses in src/qt. No Timer interface is drafted. Add it only when a second engine use exists (CLAUDE.md: add an abstraction only when it has two concrete uses today)."
         ],
         "pure presentation helpers": [
-          "cmdbar::HistoryAlpha, LogTailStart, PromptSegment, VariantShortcut, ParsePromptSegments (REQ-040, REQ-119)",
+          "cmdbar::HistoryAlpha and LogTailStart (REQ-040); GoSurvey::UI::ReadStepPrompt, FillStepPromptInstruction, StepPrompt, PromptOption, and PromptNote (issue #1776)",
           "mtexttoolbar panel clamp, run-tag composition, ruler tick spacing (REQ-051)",
           "richtext layout, visible-index to byte-offset mapping, and caret hit testing (ADR-023; its Document include is in forbiddenDependencies)"
         ]

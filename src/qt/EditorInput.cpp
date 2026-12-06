@@ -6,6 +6,7 @@
 #include "UserPrefs.hpp"
 #include "WikiHelp.hpp"
 #include <GoSurvey/UI/CommandBar.hpp>
+#include <GoSurvey/UI/StepPrompt.hpp>
 #include <QApplication>
 #include <QAbstractSpinBox>
 #include <QAction>
@@ -74,202 +75,34 @@ namespace {
 /// The widest the dynamic input's text lines grow before they wrap.
 constexpr int kDynamicPromptWidth = 380;
 
-/// A step prompt read into the one shape the dynamic input shows. Commands write their prompts in
-/// several dialects ("LINE: First point — click or X,Y | ESC cancel", "Specify origin of UCS or
-/// [Named/World] <World>:", "new total length:"); the command line keeps the raw text, and the
-/// cursor shows this tidy form so every command's prompt looks the same.
-struct DynamicPromptView {
-  QString command;      ///< the command it belongs to, upper case
-  QString instruction;  ///< what to do now, sentence case, without a trailing colon
-  QString defaultValue; ///< what a blank Enter takes, when the prompt names it
-  QStringList options;  ///< rich text, one per keyword option, keys emphasised
-  QStringList notes;    ///< rich text, key hints and remarks
-};
-
-QString TidyPromptPiece(QString text) {
-  text.replace("ESC", "Esc");
-  text = text.simplified();
-  while (!text.isEmpty() && QString(":;,.|/—-").contains(text.back())) text.chop(1);
-  while (!text.isEmpty() && QString(":;,|/—-=").contains(text.front())) text.remove(0, 1);
-  text = text.trimmed();
-  if (!text.isEmpty() && text.front().isLower()) text.front() = text.front().toUpper();
-  return text;
-}
-
-/// True for a piece that only says how a point may be given (click, X,Y, @dx,dy): the fields
-/// beside it already say that.
-bool IsPointEntryNoise(const QString& piece) {
-  static const QRegularExpression tokens(
-      R"((?i)@\s*from\s+[a-z ]+|@dx,dy(\s+from\s+base)?|x,y(,z)?|\b(easting|northing)\b|\bon (the )?(ray|line)\b|\b[xyz]\b|\b(click|pick|type|or)\b|[/|,;()]|\s+)");
-  return QString(piece).remove(tokens).isEmpty();
-}
-
-/// `(click, X,Y or @dx,dy)`: a bracketed aside that only says how to give a point.
-QString RemovePointEntryAsides(QString text) {
-  static const QRegularExpression aside(R"(\s*\(([^()]*)\))");
-  for (auto match = aside.match(text); match.hasMatch();) {
-    if (IsPointEntryNoise(match.captured(1))) {
-      text.remove(match.capturedStart(), match.capturedLength());
-      match = aside.match(text, match.capturedStart());
-    } else {
-      match = aside.match(text, match.capturedEnd());
-    }
-  }
-  return text;
-}
-
-QString LowerFirst(QString text) {
-  if (!text.isEmpty()) text.front() = text.front().toLower();
-  return text;
-}
-
-QString TitleKeyword(const QString& word) {
-  // `CLOSE` reads as a shout; `Close` is the same keyword, and typing is case-insensitive. Short
-  // capitals are acronyms (`UCS`, `3P`) and stay as they are.
-  static const QRegularExpression capitals("^[A-Z]+$");
-  if (word.size() > 3 && capitals.match(word).hasMatch()) return word.front() + word.mid(1).toLower();
-  return word;
-}
-
-/// What clicking an option submits: its leading capitals and digits (`Radius`→`R`, `No trim`→`N`).
-QString OptionShortcut(const QString& word) {
-  return QString::fromStdString(cmdbar::VariantShortcut(word.toUtf8().toStdString()));
-}
-
-/// Takes every `[...]` option out of \p piece, appending each to \p out, and returns what is left.
-/// With \p links, each option is a link whose target is the text it submits.
-QString TakeOptions(QString piece, QStringList& out, const QString& keyColor, bool links) {
-  static const QRegularExpression bracket(R"(\[([^\]]+)\]([A-Za-z]*))");
-  QString shortcut;
-  const auto key = [&](const QString& text) {
-    const QString style = QString("color:%1; font-weight:700; text-decoration:none;").arg(keyColor);
-    return links ? QString("<a href=\"%1\" style=\"%2\">%3</a>").arg(shortcut.toHtmlEscaped(), style, text.toHtmlEscaped())
-                 : QString("<span style=\"%1\">%2</span>").arg(style, text.toHtmlEscaped());
-  };
-  // `[T] — pick cutting edges instead`, `[R]eference = two-point ref length`: the words up to the next
-  // option describe this one. Returns where the description ends.
-  static const QRegularExpression tiedByMark(R"(^\s*(=|—)\s*)");
-  const auto describe = [&](int end, const QString& word, QString& description) {
-    const int next = piece.indexOf('[', end);
-    description = TidyPromptPiece(piece.mid(end, next < 0 ? -1 : next - end));
-    if (description.startsWith("For ", Qt::CaseInsensitive)) description = description.mid(4);
-    if (description.left(4).compare(word.left(4), Qt::CaseInsensitive) == 0) description.clear();
-    return next < 0 ? static_cast<int>(piece.size()) : next;
-  };
-  const auto withDescription = [](const QString& option, const QString& description) {
-    return description.isEmpty() ? option : option + " " + LowerFirst(description).toHtmlEscaped();
-  };
-  QString rest;
-  int from = 0;
-  for (auto match = bracket.match(piece); match.hasMatch(); match = bracket.match(piece, from)) {
-    rest += piece.mid(from, match.capturedStart() - from);
-    const QString inner = match.captured(1).trimmed();
-    const QString suffix = match.captured(2);
-    int end = match.capturedEnd();
-    QString description;
-    if (inner.contains('/')) {
-      for (const auto& word : inner.split('/', Qt::SkipEmptyParts)) {
-        shortcut = OptionShortcut(word.trimmed());
-        out << key(TitleKeyword(word.trimmed()));
-      }
-    } else if (!suffix.isEmpty()) {
-      shortcut = inner;
-      if (tiedByMark.match(piece.mid(end)).hasMatch()) end = describe(end, inner + suffix, description);
-      out << withDescription(key(inner) + suffix.toHtmlEscaped(), description);
-    } else {
-      // The same shortcut the command line's tested option parser gives: `[Undo]` submits `U`.
-      shortcut = OptionShortcut(inner);
-      const QString word = TitleKeyword(inner);
-      end = describe(end, word, description);
-      out << withDescription(key(word), description);
-    }
-    from = end;
-  }
-  rest += piece.mid(from);
-  return rest;
-}
-
-/// `Enter done`, `blank Enter cancels`, `Ctrl+Enter or click outside to place`: a key and what it does.
-bool TakeKeyHint(const QString& piece, QStringList& out) {
-  static const QRegularExpression hint(
-      R"(^(?i)(blank enter|ctrl\+enter|ctrl\+click|shift\+click|enter|tab|esc)\b(?:\s*(?:or|/)\s*esc\b)?\s*(?:=|—|-|:)?\s*(?:to\s+|for\s+|when\s+)?(.*)$)");
-  const auto match = hint.match(piece);
-  if (!match.hasMatch()) return false;
-  QString keyName = match.captured(1);
-  keyName = keyName.compare("blank enter", Qt::CaseInsensitive) == 0 ? "Enter" : keyName;
-  for (const char* name : {"Enter", "Tab", "Esc"})
-    if (keyName.compare(QLatin1String(name), Qt::CaseInsensitive) == 0) keyName = name;
-  const QString action = LowerFirst(TidyPromptPiece(match.captured(2)));
-  out << QString("<b>%1</b>%2").arg(keyName.toHtmlEscaped(), action.isEmpty() ? QString() : " " + action.toHtmlEscaped());
-  return true;
-}
+struct DynamicPromptView { QString command, instruction, defaultValue; QStringList options, notes; };
 
 DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackCommand, const QString& keyColor,
-                                     bool links = false) {
-  DynamicPromptView view;
-  QString text = raw.trimmed();
-  // `LINE: …`, `CIRCLE (3P): …`, `ROTATE ref: …`, `SECTION — …`: a leading command name in capitals.
-  // The badge names the command alone; a qualifier after it (`bearing pick`, `(3P)`) is not its name.
-  static const QRegularExpression commandPrefix(
-      R"(^([A-Z][A-Z0-9/]+)(?:(?:\s+[A-Za-z0-9()]+){0,3}\s*:\s+|\s+—\s+))");
-  if (const auto match = commandPrefix.match(text); match.hasMatch()) {
-    view.command = match.captured(1);
-    text = text.mid(match.capturedEnd());
-  } else {
-    view.command = fallbackCommand;
+                                    bool links = false, bool pointEntry = false) {
+  auto data = GoSurvey::UI::ReadStepPrompt(raw.toStdString(), fallbackCommand.toStdString());
+  GoSurvey::UI::FillStepPromptInstruction(data, pointEntry);
+  DynamicPromptView view{QString::fromStdString(data.command), QString::fromStdString(data.instruction),
+                         QString::fromStdString(data.defaultValue), {}, {}};
+  for (const auto& option : data.options) {
+    const QString label = QString::fromStdString(option.label);
+    const QString emphasizedText = QString::fromStdString(option.emphasized);
+    const QString emphasis = emphasizedText.toHtmlEscaped();
+    QString suffix = label.mid(emphasizedText.size());
+    const QString description = QString::fromStdString(option.description);
+    suffix = suffix.toHtmlEscaped();
+    if (!description.isEmpty()) suffix += " " + description.toHtmlEscaped();
+    const QString shortcut = QString::fromStdString(option.shortcut).toHtmlEscaped();
+    const QString style = QString("color:%1; font-weight:700; text-decoration:none;").arg(keyColor);
+    const QString key = links ? QString("<a href=\"%1\" style=\"%2\">%3</a>").arg(shortcut, style, emphasis)
+                              : QString("<span style=\"%1\">%2</span>").arg(style, emphasis);
+    view.options << key + suffix;
   }
-  text = RemovePointEntryAsides(text);
-  // Pieces are split at `|`, `;` and sentence ends (`… when done. ESC cancels.`).
-  static const QRegularExpression pieceBreak(R"(\s+\|\s+|;\s+|\.\s+(?=[A-Z]))");
-  QStringList pieces = text.split(pieceBreak, Qt::SkipEmptyParts);
-  if (!pieces.isEmpty()) {
-    // `First point — click or X,Y`: the instruction, then a remark. Later pieces keep their dashes,
-    // which tie an option to what it does (`[T] — pick cutting edges`).
-    // `Select objects, ENTER to continue` carries its key hint in the same piece.
-    static const QRegularExpression headBreak(R"(\s+—\s+|,\s+(?=(?i)enter\b))");
-    const QStringList head = pieces.takeFirst().split(headBreak, Qt::SkipEmptyParts);
-    pieces = head + pieces;
-  }
-  static const QRegularExpression trailingDefault(R"(\s*<([^<>]*)>\s*:?\s*$)");
-  // `ESC cancel`, `Enter/ESC`: the same for every command, so not worth a line. `ESC back to the
-  // window` says something, and stays as a key hint.
-  static const QRegularExpression escPiece(
-      R"(^(?i)(enter\s*(or|/)\s*)?esc\b\s*(=|—|-|:)?\s*(to\s+)?(cancels?|quit|exit|abort)?(\s+pick)?\s*\.?$)");
-  static const QRegularExpression typedPoint(R"((?i)\s+(or\s+)?(type\s+)?x,y(,z)?\b.*$)");
-  static const QRegularExpression trailingOr(R"((?i)\s+or\s*$)");
-  for (int i = 0; i < pieces.size(); ++i) {
-    QString piece = pieces[i];
-    if (const auto match = trailingDefault.match(piece); match.hasMatch()) {
-      if (view.defaultValue.isEmpty()) view.defaultValue = match.captured(1).trimmed();
-      piece.truncate(match.capturedStart());
-    }
-    if (escPiece.match(piece).hasMatch()) continue;
-    if (i == 0) {
-      piece = TakeOptions(piece, view.options, keyColor, links);
-      piece.remove(typedPoint);
-      piece.remove(trailingOr);
-      // `Next: click`: a lower-case lead word whose remainder only says how to give the point.
-      if (const int colon = piece.indexOf(": "); colon > 0 && IsPointEntryNoise(piece.mid(colon + 2)))
-        piece.truncate(colon);
-      view.instruction = TidyPromptPiece(piece);
-      if (IsPointEntryNoise(view.instruction)) view.instruction.clear();
-      continue;
-    }
-    if (IsPointEntryNoise(piece)) continue;
-    if (TakeKeyHint(piece, view.notes)) continue;
-    const QString rest = TidyPromptPiece(TakeOptions(piece, view.options, keyColor, links));
-    if (!rest.isEmpty() && !IsPointEntryNoise(rest)) view.notes << rest.toHtmlEscaped();
+  for (const auto& note : data.notes) {
+    const QString key = QString::fromStdString(note.key).toHtmlEscaped();
+    const QString text = QString::fromStdString(note.text).toHtmlEscaped();
+    view.notes << (key.isEmpty() ? text : QString("<b>%1</b>%2").arg(key, text.isEmpty() ? QString() : " " + text));
   }
   return view;
-}
-
-/// The instruction a prompt shows when its own text gives none worth reading. The raw text would only
-/// repeat the options and notes already shown beside it.
-void FillInstruction(DynamicPromptView& view, bool pointEntry) {
-  if (view.instruction.compare("Next", Qt::CaseInsensitive) == 0) view.instruction = "Next point";
-  if (!view.instruction.isEmpty()) return;
-  view.instruction = pointEntry ? QString("Specify a point")
-                   : !view.options.isEmpty() ? QString("Choose an option") : QString("Type a value");
 }
 
 /// True for a default short enough to name in the input's placeholder (`5.000`, `World`), not a
@@ -530,8 +363,8 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
   if (promptKey != m_DynamicPromptKey) {
     m_DynamicPromptKey = promptKey;
     m_DynamicPrompt->show();
-    DynamicPromptView view = ReadDynamicPrompt(m_DynamicHint, command, QtAccentFor(dark).strong);
-    FillInstruction(view, prompt.pointEntry);
+    DynamicPromptView view = ReadDynamicPrompt(m_DynamicHint, command, QtAccentFor(dark).strong,
+                                               /*links=*/false, prompt.pointEntry);
     m_DynamicDefault = view.defaultValue;
     m_DynamicCommand->setVisible(!view.command.isEmpty());
     m_DynamicCommand->setText(view.command);
@@ -617,8 +450,8 @@ void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
   }
   // The same reading as the cursor's prompt, with each option a link that submits it.
   const bool dark = !qApp->property("cadLightTheme").toBool();
-  DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong, /*links=*/true);
-  FillInstruction(view, pointEntry);
+  DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong,
+                                             /*links=*/true, pointEntry);
   using stepengine::StepKind;
   const StepKind kind = m_State.activeSession ? m_State.activeSession->currentStep(m_State).kind : StepKind::Custom;
   QString wanted = pointEntry ? "Pick or type a point"
