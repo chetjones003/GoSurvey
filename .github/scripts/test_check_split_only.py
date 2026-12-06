@@ -1,6 +1,5 @@
 """Fixture-tree tests for the split-only PR proof (ADR-0012, Track A)."""
 
-import json
 import subprocess
 import tempfile
 import unittest
@@ -9,7 +8,6 @@ from pathlib import Path
 import check_split_only as proof
 
 
-BASELINE = ".github/file-size-baseline.json"
 OLD_CPP = (
     "void Widget::reset() {}\n"
     "void Widget::run() { --counter; }\n"
@@ -30,7 +28,6 @@ class SplitOnlyFixtureTests(unittest.TestCase):
         self.write("src/old/Widget.cpp", '#include "Widget.hpp"\n' + OLD_CPP)
         self.write("src/old/Widget.hpp", "#pragma once\nclass Widget {};\n")
         self.write("CMakeLists.txt", "add_library(app src/old/Widget.cpp)\n")
-        self.write(BASELINE, json.dumps({"src/old/Widget.cpp": 100, "src/old/Other.cpp": 50}))
         self.commit("base")
         self.base = subprocess.check_output(
             ["git", "-C", str(self.root), "rev-parse", "HEAD"], text=True
@@ -152,35 +149,6 @@ class SplitOnlyFixtureTests(unittest.TestCase):
 
         self.check()
 
-    def test_baseline_cap_decrease_passes(self):
-        self.split_widget_into_family(OLD_CPP)
-        self.write(BASELINE, json.dumps({"src/old/Widget.cpp": 40, "src/old/Other.cpp": 50}))
-        self.commit("lower the cap")
-
-        self.check()
-
-    def test_deleting_the_baseline_passes(self):
-        self.split_widget_into_family(OLD_CPP)
-        git(self.root, "rm", "-q", BASELINE)
-        self.commit("remove the baseline once every cap is zero")
-
-        self.check()
-
-    def test_non_integer_baseline_cap_fails_cleanly(self):
-        self.split_widget_into_family(OLD_CPP)
-        self.write(BASELINE, json.dumps({"src/old/Widget.cpp": "40", "src/old/Other.cpp": 50}))
-        self.commit("write a string cap")
-
-        with self.assertRaisesRegex(ValueError, "not an integer"):
-            self.check()
-
-    def test_baseline_entry_removal_passes(self):
-        self.split_widget_into_family(OLD_CPP)
-        self.write(BASELINE, json.dumps({"src/old/Other.cpp": 50}))
-        self.commit("drop a file that is now under the limit")
-
-        self.check()
-
     # Rejections ------------------------------------------------------------
 
     def test_changed_moved_line_fails(self):
@@ -272,24 +240,12 @@ class SplitOnlyFixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not moved to another file"):
             self.check()
 
-    def test_baseline_cap_increase_fails(self):
+    def test_reintroducing_a_file_size_baseline_fails(self):
         self.split_widget_into_family(OLD_CPP)
-        self.write(BASELINE, json.dumps({"src/old/Widget.cpp": 500, "src/old/Other.cpp": 50}))
-        self.commit("raise a cap")
+        self.write(".github/file-size-baseline.json", '{"src/old/Widget.cpp": 4000}\n')
+        self.commit("try to grandfather a file again")
 
-        with self.assertRaisesRegex(ValueError, "grew"):
-            self.check()
-
-    def test_baseline_new_entry_fails(self):
-        self.split_widget_into_family(OLD_CPP)
-        self.write(BASELINE, json.dumps({
-            "src/old/Widget.cpp": 100,
-            "src/old/Other.cpp": 50,
-            "src/new/WidgetRun.cpp": 10,
-        }))
-        self.commit("add a baseline entry")
-
-        with self.assertRaisesRegex(ValueError, "may not add"):
+        with self.assertRaisesRegex(ValueError, "file-size-baseline.json:1: added line"):
             self.check()
 
     def test_binary_change_fails(self):
