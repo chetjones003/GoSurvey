@@ -326,7 +326,11 @@ private:
   QStandardItemModel* m_CommandSuggestionModel = nullptr;
   FloatingCommandBar* m_CommandBar = nullptr;
   QFrame* m_DynamicInput = nullptr;
+  QLabel* m_DynamicCommand = nullptr;  ///< the command's name, the same badge for every command
   QLabel* m_DynamicPrompt = nullptr;
+  QWidget* m_DynamicFieldRow = nullptr;
+  QLabel* m_DynamicOptions = nullptr;  ///< the prompt's keyword options
+  QLabel* m_DynamicNotes = nullptr;    ///< the prompt's key hints and remarks
   QLabel* m_DynamicAlignment = nullptr;  ///< REQ-501.2: station / offset / bearing near an alignment
   /// The dynamic input is showing for a command (its fields take typing and Enter). During a grip drag with no command
   /// it may show only the alignment readout, and then takes no input.
