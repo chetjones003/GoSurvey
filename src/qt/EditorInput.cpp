@@ -78,8 +78,9 @@ constexpr int kDynamicPromptWidth = 380;
 struct DynamicPromptView { QString command, instruction, defaultValue; QStringList options, notes; };
 
 DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackCommand, const QString& keyColor,
-                                    bool links = false) {
-  const auto data = GoSurvey::UI::ReadStepPrompt(raw.toStdString(), fallbackCommand.toStdString());
+                                    bool links = false, bool pointEntry = false) {
+  auto data = GoSurvey::UI::ReadStepPrompt(raw.toStdString(), fallbackCommand.toStdString());
+  GoSurvey::UI::FillStepPromptInstruction(data, pointEntry);
   DynamicPromptView view{QString::fromStdString(data.command), QString::fromStdString(data.instruction),
                          QString::fromStdString(data.defaultValue), {}, {}};
   for (const auto& option : data.options) {
@@ -87,8 +88,7 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
     const QString emphasizedText = QString::fromStdString(option.emphasized);
     const QString emphasis = emphasizedText.toHtmlEscaped();
     QString suffix = label.mid(emphasizedText.size());
-    QString description = QString::fromStdString(option.description);
-    if (!description.isEmpty() && description.front().isUpper()) description.front() = description.front().toLower();
+    const QString description = QString::fromStdString(option.description);
     suffix = suffix.toHtmlEscaped();
     if (!description.isEmpty()) suffix += " " + description.toHtmlEscaped();
     const QString shortcut = QString::fromStdString(option.shortcut).toHtmlEscaped();
@@ -98,21 +98,11 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
     view.options << key + suffix;
   }
   for (const auto& note : data.notes) {
-    // The old card intentionally suppresses the universal Esc-cancels hint.
-    if (note.key == "Esc" && (note.text == "cancels" || note.text == "cancel")) continue;
     const QString key = QString::fromStdString(note.key).toHtmlEscaped();
     const QString text = QString::fromStdString(note.text).toHtmlEscaped();
     view.notes << (key.isEmpty() ? text : QString("<b>%1</b>%2").arg(key, text.isEmpty() ? QString() : " " + text));
   }
   return view;
-}
-
-/// The instruction a prompt shows when its own text gives none worth reading.
-void FillInstruction(DynamicPromptView& view, bool pointEntry) {
-  if (view.instruction.compare("Next", Qt::CaseInsensitive) == 0) view.instruction = "Next point";
-  if (!view.instruction.isEmpty()) return;
-  view.instruction = pointEntry ? QString("Specify a point")
-                   : !view.options.isEmpty() ? QString("Choose an option") : QString("Type a value");
 }
 
 /// True for a default short enough to name in the input's placeholder (`5.000`, `World`), not a
@@ -373,8 +363,8 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
   if (promptKey != m_DynamicPromptKey) {
     m_DynamicPromptKey = promptKey;
     m_DynamicPrompt->show();
-    DynamicPromptView view = ReadDynamicPrompt(m_DynamicHint, command, QtAccentFor(dark).strong);
-    FillInstruction(view, prompt.pointEntry);
+    DynamicPromptView view = ReadDynamicPrompt(m_DynamicHint, command, QtAccentFor(dark).strong,
+                                               /*links=*/false, prompt.pointEntry);
     m_DynamicDefault = view.defaultValue;
     m_DynamicCommand->setVisible(!view.command.isEmpty());
     m_DynamicCommand->setText(view.command);
@@ -460,8 +450,8 @@ void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
   }
   // The same reading as the cursor's prompt, with each option a link that submits it.
   const bool dark = !qApp->property("cadLightTheme").toBool();
-  DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong, /*links=*/true);
-  FillInstruction(view, pointEntry);
+  DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong,
+                                             /*links=*/true, pointEntry);
   using stepengine::StepKind;
   const StepKind kind = m_State.activeSession ? m_State.activeSession->currentStep(m_State).kind : StepKind::Custom;
   QString wanted = pointEntry ? "Pick or type a point"

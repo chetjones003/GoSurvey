@@ -50,6 +50,17 @@ TEST_CASE("Step prompt reader returns plain prompt data", "[commandline][prompt]
   auto line = ReadStepPrompt("LINE: First point — click or X,Y | ESC cancel");
   REQUIRE(line.command == "LINE");
   REQUIRE(line.instruction == "First point");
+  REQUIRE(line.notes.empty());
+  auto nextPoint = ReadStepPrompt("LINE: Next: click");
+  REQUIRE(nextPoint.instruction == "Next");
+  GoSurvey::UI::FillStepPromptInstruction(nextPoint, true);
+  REQUIRE(nextPoint.instruction == "Next point");
+  auto pointFallback = ReadStepPrompt("LINE: click or X,Y");
+  GoSurvey::UI::FillStepPromptInstruction(pointFallback, true);
+  REQUIRE(pointFallback.instruction == "Specify a point");
+  auto optionFallback = ReadStepPrompt("[A/B]");
+  GoSurvey::UI::FillStepPromptInstruction(optionFallback, false);
+  REQUIRE(optionFallback.instruction == "Choose an option");
   auto keyNote = ReadStepPrompt("LINE: Select objects | Enter done");
   REQUIRE(keyNote.notes.size() == 1);
   REQUIRE(keyNote.notes[0].key == "Enter");

@@ -273,4 +273,18 @@ inline StepPrompt ReadStepPrompt(const std::string& raw, const std::string& fall
   return out;
 }
 
+/// Fills the short instruction shown when the raw prompt contains only point-entry noise or options.
+inline void FillStepPromptInstruction(StepPrompt& prompt, bool pointEntry) {
+  if (prompt.instruction.size() == 4 &&
+      std::tolower(static_cast<unsigned char>(prompt.instruction[0])) == 'n' &&
+      std::tolower(static_cast<unsigned char>(prompt.instruction[1])) == 'e' &&
+      std::tolower(static_cast<unsigned char>(prompt.instruction[2])) == 'x' &&
+      std::tolower(static_cast<unsigned char>(prompt.instruction[3])) == 't') {
+    prompt.instruction = "Next point";
+  }
+  if (!prompt.instruction.empty()) return;
+  prompt.instruction = pointEntry ? "Specify a point"
+      : !prompt.options.empty() ? "Choose an option" : "Type a value";
+}
+
 } // namespace GoSurvey::UI
