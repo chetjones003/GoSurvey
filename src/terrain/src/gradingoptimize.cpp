@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
+#include <queue>
+#include <utility>
 
 namespace GoSurvey::Terrain {
 namespace {
@@ -192,5 +195,98 @@ GradingOptimizationPicture PictureGradingOptimization(
   }
   return picture;
 }
+
+GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset) {
+  GradingPonding out;
+  const int cols = picture.cols, rows = picture.rows;
+  const std::size_t n = static_cast<std::size_t>(cols) * static_cast<std::size_t>(rows);
+  if (cols < 3 || rows < 3 || picture.groundZ.size() != n || picture.designZ.size() != n) return out;
+  const auto at = [cols](int c, int r) { return static_cast<std::size_t>(r) * static_cast<std::size_t>(cols) + static_cast<std::size_t>(c); };
+
+  std::vector<double> z(n), filled(n, std::numeric_limits<double>::quiet_NaN());
+  std::vector<char> design(n, 0);
+  for (std::size_t k = 0; k < n; ++k) {
+    const bool hasDesign = std::isfinite(picture.designZ[k]);
+    design[k] = hasDesign ? 1 : 0;
+    z[k] = hasDesign ? static_cast<double>(picture.designZ[k]) + elevationOffset : static_cast<double>(picture.groundZ[k]);
+  }
+
+  // Priority flood: start from every cell water can leave by (the edge, or next to no surface), then always grow from
+  // the lowest water level reached so far. A cell's water level is the highest point on its lowest way out.
+  using Item = std::pair<double, std::size_t>;
+  std::priority_queue<Item, std::vector<Item>, std::greater<>> open;
+  constexpr int dc[8] = {1, -1, 0, 0, 1, 1, -1, -1}, dr[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+  for (int r = 0; r < rows; ++r)
+    for (int c = 0; c < cols; ++c) {
+      const std::size_t k = at(c, r);
+      if (!std::isfinite(z[k])) continue;
+      bool outlet = c == 0 || r == 0 || c == cols - 1 || r == rows - 1;
+      for (int d = 0; d < 8 && !outlet; ++d) outlet = !std::isfinite(z[at(c + dc[d], r + dr[d])]);
+      if (outlet) {
+        filled[k] = z[k];
+        open.emplace(z[k], k);
+      }
+    }
+  while (!open.empty()) {
+    const auto [level, k] = open.top();
+    open.pop();
+    const int c = static_cast<int>(k % static_cast<std::size_t>(cols)), r = static_cast<int>(k / static_cast<std::size_t>(cols));
+    for (int d = 0; d < 8; ++d) {
+      const int nc = c + dc[d], nr = r + dr[d];
+      if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+      const std::size_t m = at(nc, nr);
+      if (!std::isfinite(z[m]) || std::isfinite(filled[m])) continue;
+      filled[m] = std::max(z[m], level);
+      open.emplace(filled[m], m);
+    }
+  }
+
+  // Group the wet cells into ponds and keep the ones deep enough that touch the design.
+  const double cellArea = (picture.x1 - picture.x0) / cols * ((picture.y1 - picture.y0) / rows);
+  out.waterDepth.assign(n, 0.0f);
+  std::vector<int> label(n, -1);
+  std::vector<std::size_t> stack, members;
+  for (std::size_t seed = 0; seed < n; ++seed) {
+    if (label[seed] >= 0 || !(filled[seed] - z[seed] > 1e-9)) continue;
+    GradingPond pond;
+    bool touchesDesign = false;
+    members.clear();
+    stack.assign(1, seed);
+    label[seed] = 0;
+    while (!stack.empty()) {
+      const std::size_t k = stack.back();
+      stack.pop_back();
+      members.push_back(k);
+      const double depth = filled[k] - z[k];
+      const int c = static_cast<int>(k % static_cast<std::size_t>(cols)), r = static_cast<int>(k / static_cast<std::size_t>(cols));
+      pond.volumeFt3 += depth * cellArea;
+      pond.maxDepthFt = std::max(pond.maxDepthFt, depth);
+      pond.waterElevation = filled[k];
+      pond.centroidX += picture.x0 + (c + 0.5) * (picture.x1 - picture.x0) / cols;
+      pond.centroidY += picture.y0 + (r + 0.5) * (picture.y1 - picture.y0) / rows;
+      touchesDesign = touchesDesign || design[k];
+      for (int d = 0; d < 8; ++d) {
+        const int nc = c + dc[d], nr = r + dr[d];
+        if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+        const std::size_t m = at(nc, nr);
+        if (d < 4) touchesDesign = touchesDesign || design[m];
+        if (label[m] >= 0 || !(filled[m] - z[m] > 1e-9)) continue;
+        label[m] = 0;
+        stack.push_back(m);
+      }
+    }
+    if (!touchesDesign || pond.maxDepthFt < kPondingMinDepthFt) continue;
+    pond.cells = static_cast<int>(members.size());
+    pond.areaFt2 = pond.cells * cellArea;
+    pond.centroidX /= pond.cells;
+    pond.centroidY /= pond.cells;
+    for (const std::size_t k : members) out.waterDepth[k] = static_cast<float>(filled[k] - z[k]);
+    out.ponds.push_back(pond);
+  }
+  std::sort(out.ponds.begin(), out.ponds.end(),
+            [](const GradingPond& a, const GradingPond& b) { return a.maxDepthFt > b.maxDepthFt; });
+  return out;
+}
+
 
 }  // namespace GoSurvey::Terrain

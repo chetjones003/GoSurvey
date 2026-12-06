@@ -6,6 +6,7 @@
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -30,6 +31,24 @@ bool ParseFiniteNumber(const std::string& text, double* out) {
   if (end == text.c_str() || *end != '\0' || !std::isfinite(value)) return false;
   *out = value;
   return true;
+}
+
+// A warning when the moved group leaves water standing, or empty when it drains.
+std::string PondingWarning(const AppCommandState& st, const std::string& ground, const std::string& group,
+                           double offset) {
+  GradingOptimizationInputs in;
+  if (!PrepareGradingOptimization(st, ground, group, 0.0, &in, nullptr)) return {};
+  const auto picture = GoSurvey::Terrain::PictureGradingOptimization(
+      in.ground->vertsXyz, in.ground->indices, in.design->vertsXyz, in.design->indices,
+      GoSurvey::Terrain::kGradingOptimizationPictureCells, GoSurvey::Terrain::kGradingOptimizationSectionSamples);
+  const auto ponding = GoSurvey::Terrain::FindGradingPonding(picture, offset);
+  if (ponding.ponds.empty()) return {};
+  const auto& deepest = ponding.ponds.front();
+  const size_t n = ponding.ponds.size();
+  const int p = st.displayLinearPrecision;
+  return "GRADINGOPTIMIZE - warning: the result holds water in " + std::to_string(n) + " low area" +
+         (n == 1 ? "" : "s") + "; the deepest is " + FormatLinear(deepest.maxDepthFt, std::min(p, 2)) + " ft over " +
+         FormatLinear(deepest.areaFt2, 0) + " ft2. Add an outlet or a catch basin, or regrade.";
 }
 
 }  // namespace
@@ -133,6 +152,8 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
                   (r.elevationOffset == 0.0 ? std::string("already meets the target: ") : move + ": ") + volumes +
                   (previewOnly && r.elevationOffset != 0.0 ? " Preview only; nothing changed." : ""));
+    if (const std::string warning = PondingWarning(st, f[0], f[1], r.elevationOffset); !warning.empty())
+      log.push_back(warning);
     return;
   }
 
@@ -161,4 +182,6 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   st.drawing.cadSurfaces[groupIx].builtAtRevision = st.cadGpuRevision;
   log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " + (r.elevationOffset > 0.0 ? "raised" : "lowered") +
                 move.substr(move.find(' ')) + ": " + volumes);
+  // The group has moved, so measure it where it is now.
+  if (const std::string warning = PondingWarning(st, f[0], f[1], 0.0); !warning.empty()) log.push_back(warning);
 }

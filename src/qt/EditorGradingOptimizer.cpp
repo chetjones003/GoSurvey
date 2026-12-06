@@ -56,6 +56,7 @@ using GoSurvey::Terrain::GradingOptimizationPhase;
 using GoSurvey::Terrain::GradingOptimizationPicture;
 using GoSurvey::Terrain::GradingOptimizationResult;
 using GoSurvey::Terrain::GradingOptimizationStep;
+using GoSurvey::Terrain::GradingPonding;
 
 constexpr double kCubicFeetPerYard = 27.0;
 constexpr int kGlideMs = 420;  // how long the pad takes to move to a new step
@@ -64,7 +65,7 @@ constexpr int kDwellMs = 360;  // how long a step stays still before the next on
 bool IsDark() { return !qApp->property("cadLightTheme").toBool(); }
 
 struct Palette {
-  QColor canvas, grid, text, muted, accent, warn, cut, fill, neutral, ground, design, ghost;
+  QColor canvas, grid, text, muted, accent, warn, cut, fill, neutral, ground, design, ghost, water;
 };
 
 Palette ThemePalette() {
@@ -73,10 +74,10 @@ Palette ThemePalette() {
   if (dark)
     return {QColor("#1b1f22"), QColor("#2c3338"), QColor("#e6e9eb"), QColor("#8f9aa1"), QColor(a.strong),
             QColor(a.warn),    QColor("#e5573f"), QColor("#3f8fe0"), QColor("#d9d3c3"), QColor("#9c7a52"),
-            QColor(a.strong),  QColor("#7d878d")};
+            QColor(a.strong),  QColor("#7d878d"), QColor("#3fd0e0")};
   return {QColor("#fbfaf7"), QColor("#e3e0d8"), QColor("#22272b"), QColor("#66717a"), QColor(a.strong),
           QColor(a.warn),    QColor("#c8402a"), QColor("#2a72c0"), QColor("#efe9da"), QColor("#8a6a44"),
-          QColor(a.strong),  QColor("#9aa3a9")};
+          QColor(a.strong),  QColor("#9aa3a9"), QColor("#0f9fb3")};
 }
 
 QColor Mix(const QColor& a, const QColor& b, double t) {
@@ -112,6 +113,15 @@ QString Signed(double value, int decimals) {
   return (value > 0.0 ? "+" : "") + QString::number(value, 'f', decimals);
 }
 
+// "2 low areas · deepest 1.12 ft over 2300 ft²".
+QString PondNote(const GradingPonding& ponding) {
+  if (ponding.ponds.empty()) return {};
+  const auto& deepest = ponding.ponds.front();
+  const int n = static_cast<int>(ponding.ponds.size());
+  return (n == 1 ? QString("1 low area") : QString::number(n) + " low areas") + " · deepest " +
+         QString::number(deepest.maxDepthFt, 'f', 2) + " ft over " + QString::number(deepest.areaFt2, 'f', 0) + " ft²";
+}
+
 QString Yd3(double ft3, int decimals) { return Signed(ft3 / kCubicFeetPerYard, decimals).remove('+') + " yd³"; }
 
 // A round number near `span / divisions` for axis ticks: 1, 2 or 5 times a power of ten.
@@ -139,6 +149,7 @@ struct Scene {
   double contourInterval = 0.0;  // ground contour spacing in feet; 0 draws none
   bool finished = false;
   QString groundName, groupName;
+  GradingPonding ponding;  // where water stands at the settled step; empty while the pad moves
 };
 
 // A label in a rounded box with a short leader to the point it names.
@@ -182,7 +193,7 @@ void DrawCallout(QPainter& g, QPointF at, QPointF shift, const QString& title, c
 }
 
 // What the colours and lines mean, in words, along the bottom of a view.
-void DrawMeaningLegend(QPainter& g, const QRect& r, bool showStart, const Palette& p) {
+void DrawMeaningLegend(QPainter& g, const QRect& r, bool showStart, bool showWater, const Palette& p) {
   g.save();
   g.setRenderHint(QPainter::Antialiasing);
   const QFontMetrics fm(g.font());
@@ -198,6 +209,7 @@ void DrawMeaningLegend(QPainter& g, const QRect& r, bool showStart, const Palett
   };
   chip(p.fill, "Fill: pad above the ground, soil brought in");
   chip(p.cut, "Cut: pad below the ground, soil dug out");
+  if (showWater) chip(p.water, "Water: a low area with no way out");
   if (showStart) {
     g.setPen(QPen(p.ghost, 1.4, Qt::DashLine));
     g.drawLine(QPointF(x, y), QPointF(x + 18, y));
@@ -344,6 +356,24 @@ protected:
     double fillX = 0, fillY = 0, fillZ = 0, cutX = 0, cutY = 0, cutZ = 0, padX = 0, padY = 0, padZ = 0;
     int fillN = 0, cutN = 0, padN = 0;
     std::vector<std::pair<QPointF, QPointF>> startOutline;
+    // Standing water: a flat sheet at each wet node's water level, over whatever is beneath it.
+    const auto& water = m_Scene.ponding.waterDepth;
+    const auto wet = [&](int i, int j) {
+      const size_t s = m.src[static_cast<size_t>(j * m.nx + i)];
+      return s < water.size() ? static_cast<double>(water[s]) : 0.0;
+    };
+    const auto surfaceZ = [&](int i, int j) { return std::isfinite(D(i, j)) ? D(i, j) + off : G(i, j); };
+    QColor waterColor = p.water;
+    waterColor.setAlphaF(0.82f);
+    const auto drawWater = [&](int i, int j) {
+      if (water.empty()) return;
+      const double w00 = wet(i, j), w10 = wet(i + 1, j), w11 = wet(i + 1, j + 1), w01 = wet(i, j + 1);
+      if (w00 <= 0 && w10 <= 0 && w11 <= 0 && w01 <= 0) return;
+      g.setPen(Qt::NoPen);
+      g.setBrush(waterColor);
+      g.drawPolygon(QPolygonF{P(i, j, surfaceZ(i, j) + w00), P(i + 1, j, surfaceZ(i + 1, j) + w10),
+                              P(i + 1, j + 1, surfaceZ(i + 1, j + 1) + w11), P(i, j + 1, surfaceZ(i, j + 1) + w01)});
+    };
     for (const auto& [depth, id] : order) {
       (void)depth;
       const int i = id % m.nx, j = id / m.nx;
@@ -354,6 +384,7 @@ protected:
         g.setBrush(c);
         g.drawPolygon(QPolygonF{P(i, j, G(i, j)), P(i + 1, j, G(i + 1, j)), P(i + 1, j + 1, G(i + 1, j + 1)),
                                 P(i, j + 1, G(i, j + 1))});
+        drawWater(i, j);
         continue;
       }
       // The pad's top, coloured by how far it sits above (fill) or below (cut) the ground.
@@ -391,6 +422,7 @@ protected:
         g.drawPolygon(QPolygonF{P(e.ai, e.aj, D(e.ai, e.aj) + off), P(e.bi, e.bj, D(e.bi, e.bj) + off),
                                 P(e.bi, e.bj, G(e.bi, e.bj)), P(e.ai, e.aj, G(e.ai, e.aj))});
       }
+      drawWater(i, j);
     }
 
     g.setRenderHint(QPainter::Antialiasing);
@@ -431,6 +463,11 @@ protected:
     if (cutN > 0)
       DrawCallout(g, at(cutX / cutN, cutY / cutN, cutZ / cutN), QPointF(90, -50), "Cut",
                   last ? Yd3(last->volumes.cutFt3, 2) + " dug out" : QString(), p.cut, p);
+    if (!m_Scene.ponding.ponds.empty()) {
+      const auto& pond = m_Scene.ponding.ponds.front();
+      DrawCallout(g, at(pond.centroidX, pond.centroidY, pond.waterElevation), QPointF(0, 60), "Holds water",
+                  PondNote(m_Scene.ponding), p.water, p);
+    }
     if (padN > 0) {
       const QString move = std::abs(off) < 5e-4 ? QString("where it is now")
                                                 : (off > 0 ? "raised " : "lowered ") + QString::number(std::abs(off), 'f', 2) + " ft";
@@ -451,7 +488,7 @@ protected:
                     m_Scene.groundName.isEmpty() ? "Ground" : m_Scene.groundName, "existing ground", QColor(), p);
     }
 
-    DrawMeaningLegend(g, rect(), std::abs(off) > 1e-3, p);
+    DrawMeaningLegend(g, rect(), std::abs(off) > 1e-3, !m_Scene.ponding.ponds.empty(), p);
     DrawPanelTitle(g, rect(), "3D view",
                    "heights exaggerated ×" + QString::number(exag, 'g', 3) + " · drag to turn · double-click to reset", p);
   }
@@ -464,6 +501,7 @@ private:
     int nx = 0, ny = 0;
     std::vector<double> xs, ys;
     std::vector<float> gz, dz;
+    std::vector<size_t> src;  // the picture cell each node samples
     double x0 = 0, x1 = 0, y0 = 0, y1 = 0, cx = 0, cy = 0;
     double groundMin = 0, groundMax = 0, designMin = 0, designMax = 0, exaggeration = 1;
   };
@@ -493,6 +531,7 @@ private:
         const size_t src = static_cast<size_t>(std::min(j * stride, pic.rows - 1)) * static_cast<size_t>(pic.cols) +
                            static_cast<size_t>(std::min(i * stride, pic.cols - 1));
         const float gzv = pic.groundZ[src], dzv = pic.designZ[src];
+        m.src.push_back(src);
         m.gz.push_back(gzv);
         m.dz.push_back(dzv);
         if (std::isfinite(gzv)) m.groundMin = std::min(m.groundMin, double(gzv)), m.groundMax = std::max(m.groundMax, double(gzv));
@@ -558,7 +597,7 @@ protected:
     DrawLabels(g, image, p);
     DrawScaleBar(g, image, scale, p);
     DrawLegend(g, p);
-    DrawMeaningLegend(g, rect(), false, p);
+    DrawMeaningLegend(g, rect(), false, !m_Scene.ponding.ponds.empty(), p);
     DrawPanelTitle(g, rect(), "Plan",
                    m_Scene.contourInterval > 0
                        ? "cut and fill depth · ground contours every " + QString::number(m_Scene.contourInterval, 'g', 3) + " ft"
@@ -578,6 +617,10 @@ private:
       const float gz = pic.groundZ[k], dz = pic.designZ[k];
       return std::isfinite(gz) && std::isfinite(dz) ? static_cast<double>(dz) + offset - gz
                                                      : std::numeric_limits<double>::quiet_NaN();
+    };
+    const auto waterAt = [&](int c, int r) {
+      const size_t k = static_cast<size_t>(r) * static_cast<size_t>(pic.cols) + static_cast<size_t>(c);
+      return k < m_Scene.ponding.waterDepth.size() ? static_cast<double>(m_Scene.ponding.waterDepth[k]) : 0.0;
     };
     const QColor terrainLow = Mix(p.canvas, p.ground, 0.35), terrainHigh = Mix(p.canvas, QColor("#d8cdb8"), 0.55);
     const double interval = m_Scene.contourInterval;
@@ -608,12 +651,14 @@ private:
           const double t = std::pow(std::min(1.0, std::abs(d) / scale), 0.75);
           const QColor depth = Mix(p.neutral, d > 0 ? p.fill : p.cut, 0.15 + 0.85 * t);
           line[c] = (interval > 0 && onContour(c, r) ? Mix(depth, p.canvas, 0.3) : depth).rgba();
+          if (const double w = waterAt(c, r); w > 0) line[c] = Mix(Mix(depth, p.water, 0.65), p.water, std::min(1.0, w / 1.5)).rgba();
           continue;
         }
         const size_t k = static_cast<size_t>(r) * static_cast<size_t>(pic.cols) + static_cast<size_t>(c);
         const float shade = k < m_Scene.hillshade.size() ? m_Scene.hillshade[k] : std::numeric_limits<float>::quiet_NaN();
         if (!std::isfinite(shade)) continue;
         line[c] = (interval > 0 && onContour(c, r) ? contourOnGround : Mix(terrainLow, terrainHigh, shade)).rgba();
+        if (const double w = waterAt(c, r); w > 0) line[c] = Mix(Mix(QColor(line[c]), p.water, 0.65), p.water, std::min(1.0, w / 1.5)).rgba();
       }
     }
     return img;
@@ -645,6 +690,12 @@ private:
       DrawCallout(g, at(fx / fn, fy / fn), QPointF(0, 34), "Fill", last ? Yd3(last->volumes.fillFt3, 2) : QString(), p.fill, p);
     if (cn > 0)
       DrawCallout(g, at(cx / cn, cy / cn), QPointF(0, 34), "Cut", last ? Yd3(last->volumes.cutFt3, 2) : QString(), p.cut, p);
+    if (!m_Scene.ponding.ponds.empty()) {
+      const auto& pond = m_Scene.ponding.ponds.front();
+      DrawCallout(g, QPointF(image.left() + (pond.centroidX - pic.x0) / (pic.x1 - pic.x0) * image.width(),
+                             image.bottom() - (pond.centroidY - pic.y0) / (pic.y1 - pic.y0) * image.height()),
+                  QPointF(0, -40), "Holds water", PondNote(m_Scene.ponding), p.water, p);
+    }
     if (padN > 0)
       DrawCallout(g, at(padX / padN, padTop), QPointF(0, -26),
                   m_Scene.groupName.isEmpty() ? "Grading group" : m_Scene.groupName, "", QColor(), p);
@@ -971,7 +1022,7 @@ struct Tile {
   QLabel* note = nullptr;
 };
 
-Tile MakeTile(QGridLayout* grid, int row, int col, const QString& title, QWidget* parent) {
+Tile MakeTile(QGridLayout* grid, int row, int col, const QString& title, QWidget* parent, int colSpan = 1) {
   auto* frame = new QFrame(parent);
   frame->setObjectName("gradingOptTile");
   auto* box = new QVBoxLayout(frame);
@@ -987,7 +1038,7 @@ Tile MakeTile(QGridLayout* grid, int row, int col, const QString& title, QWidget
   box->addWidget(caption);
   box->addWidget(tile.value);
   box->addWidget(tile.note);
-  grid->addWidget(frame, row, col);
+  grid->addWidget(frame, row, col, 1, colSpan);
   return tile;
 }
 
@@ -1090,6 +1141,7 @@ private:
     m_TileFill = MakeTile(tiles, 1, 1, "Fill", left);
     m_TileError = MakeTile(tiles, 2, 0, "Off target", left);
     m_TileStep = MakeTile(tiles, 2, 1, "Step", left);
+    m_TileDrainage = MakeTile(tiles, 3, 0, "Drainage", left, 2);
     leftBox->addLayout(tiles);
 
     m_Table = new QTableWidget(0, 5, left);
@@ -1206,7 +1258,9 @@ private:
     m_SettledAt = -1e9;
     m_GlideStart = 0.0;
     m_Table->setRowCount(0);
-    for (Tile* t : {&m_TileOffset, &m_TileNet, &m_TileCut, &m_TileFill, &m_TileError, &m_TileStep}) {
+    m_Scene.ponding = {};
+    for (Tile* t : {&m_TileOffset, &m_TileNet, &m_TileCut, &m_TileFill, &m_TileError, &m_TileStep, &m_TileDrainage}) {
+      t->value->setStyleSheet({});
       t->value->setText("—");
       t->note->setText(" ");
     }
@@ -1296,6 +1350,7 @@ private:
         m_Scene.offset = m_GlideTo;
         m_Gliding = false;
         m_SettledAt = now;
+        ShowDrainage();
       }
       m_Site->update();
       m_Plan->update();
@@ -1307,6 +1362,7 @@ private:
       m_GlideTo = m_Scene.steps.back().elevationOffset;
       m_GlideStart = now;
       m_Gliding = true;
+      m_Scene.ponding = {};  // the water from the last position no longer applies
     } else if (m_Queue.empty() && m_SolverDone && !m_Finalized && now - m_SettledAt >= kDwellMs / 2) {
       Finish();
     }
@@ -1369,6 +1425,17 @@ private:
     return {};
   }
 
+  // Where water would stand with the pad where it now sits.
+  void ShowDrainage() {
+    if (!m_Scene.picture) return;
+    m_Scene.ponding = GoSurvey::Terrain::FindGradingPonding(*m_Scene.picture, m_Scene.offset);
+    const bool wet = !m_Scene.ponding.ponds.empty();
+    m_TileDrainage.value->setText(wet ? "Holds water" : "Drains");
+    m_TileDrainage.value->setStyleSheet(wet ? "color:" + QString(QtAccentFor(IsDark()).warn) + ";" : QString());
+    m_TileDrainage.note->setText(wet ? PondNote(m_Scene.ponding) : "no low area touching the group holds water");
+    RepaintViews();
+  }
+
   void Finish() {
     m_Finalized = true;
     m_Scene.finished = true;
@@ -1389,6 +1456,10 @@ private:
                           : goal + ": " + (off > 0 ? "raise" : "lower") + " the group " +
                                 QString::number(std::abs(off), 'f', p) + " ft. Apply to move it.",
                false);
+    if (!m_Scene.ponding.ponds.empty())
+      ShowStatus(m_Status->text() + " Warning: it holds water in " +
+                     PondNote(m_Scene.ponding).section(" · ", 0, 0) + ".",
+                 true);
     m_Eta->setText(timing);
     m_Apply->setEnabled(off != 0.0);
     if (off != 0.0) m_Apply->setFocus();
@@ -1486,7 +1557,7 @@ private:
   QRadioButton* m_Balance = nullptr;
   QRadioButton* m_Target = nullptr;
   QDoubleSpinBox* m_TargetYd3 = nullptr;
-  Tile m_TileOffset, m_TileNet, m_TileCut, m_TileFill, m_TileError, m_TileStep;
+  Tile m_TileOffset, m_TileNet, m_TileCut, m_TileFill, m_TileError, m_TileStep, m_TileDrainage;
   QTableWidget* m_Table = nullptr;
   QTabWidget* m_ViewTabs = nullptr;
   SiteView* m_Site = nullptr;

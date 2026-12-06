@@ -8,9 +8,11 @@
 #include <GoSurvey/Terrain/tinbuild.hpp>
 #include <GoSurvey/Debug/BenchScene.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -375,4 +377,57 @@ TEST_CASE("Grading optimization refuses inputs it cannot solve, with a reason", 
                                                         broken.indices, 0.0);
   CHECK_FALSE(malformed.succeeded);
   CHECK(malformed.evaluations == 0);
+}
+
+namespace {
+// A regular grid TIN over [x0,x1] x [y0,y1] with elevations from `z`.
+template <class F>
+FlatRect MakeGrid(double x0, double y0, double x1, double y1, double step, F z) {
+  FlatRect g;
+  const int nx = static_cast<int>(std::lround((x1 - x0) / step)) + 1, ny = static_cast<int>(std::lround((y1 - y0) / step)) + 1;
+  for (int j = 0; j < ny; ++j)
+    for (int i = 0; i < nx; ++i) {
+      const double x = x0 + i * step, y = y0 + j * step;
+      g.vertsXyz.insert(g.vertsXyz.end(), {x, y, z(x, y)});
+    }
+  for (int j = 0; j + 1 < ny; ++j)
+    for (int i = 0; i + 1 < nx; ++i) {
+      const auto v = static_cast<std::uint32_t>(j * nx + i), w = static_cast<std::uint32_t>(nx);
+      g.indices.insert(g.indices.end(), {v, v + 1, v + w + 1, v, v + w + 1, v + w});
+    }
+  return g;
+}
+}  // namespace
+
+TEST_CASE("A bowl in the design holds water and a sloped design does not", "[volume][grading-optimize][ponding]") {
+  using namespace GoSurvey::Terrain;
+  const FlatRect ground = MakeFlatRect(-50, -50, 150, 150, 10.0);
+  // A paraboloid bowl 1 ft deep at (50,50) whose rim meets the ground at the middle of each side: water stands at 10
+  // over the circle of radius 50, so the pond holds pi * 50^2 / 2 = 3927 ft3.
+  const FlatRect bowl = MakeGrid(0, 0, 100, 100, 5, [](double x, double y) {
+    return 9.0 + 0.0004 * ((x - 50) * (x - 50) + (y - 50) * (y - 50));
+  });
+  const auto picture = PictureGradingOptimization(ground.vertsXyz, ground.indices, bowl.vertsXyz, bowl.indices, 40000, 50);
+  const GradingPonding wet = FindGradingPonding(picture, 0.0);
+  REQUIRE(wet.ponds.size() == 1);
+  CHECK(wet.ponds[0].maxDepthFt == Catch::Approx(1.0).margin(0.05));
+  CHECK(wet.ponds[0].volumeFt3 == Catch::Approx(3927.0).epsilon(0.04));
+  CHECK(wet.ponds[0].waterElevation == Catch::Approx(10.0).margin(0.05));
+  CHECK(wet.ponds[0].centroidX == Catch::Approx(50.0).margin(1.0));
+
+  const FlatRect slope = MakeGrid(0, 0, 100, 100, 5, [](double x, double) { return 10.0 + 0.02 * x; });
+  const auto dryPicture = PictureGradingOptimization(ground.vertsXyz, ground.indices, slope.vertsXyz, slope.indices, 40000, 50);
+  CHECK(FindGradingPonding(dryPicture, 0.0).ponds.empty());
+  CHECK_FALSE(FindGradingPonding(dryPicture, -3.0).ponds.empty());  // sunk 3 ft into the ground it is a pit
+}
+
+TEST_CASE("A hollow in the ground away from the design is not reported", "[volume][grading-optimize][ponding]") {
+  using namespace GoSurvey::Terrain;
+  // A 1 ft hollow at (-12, 52), inside the picture's margin but more than a cell away from the pad at x >= 0.
+  const FlatRect ground = MakeGrid(-60, -60, 160, 160, 4, [](double x, double y) {
+    return 10.0 - std::max(0.0, 1.0 - std::hypot(x + 12, y - 52) / 6.0);
+  });
+  const FlatRect pad = MakeFlatRect(0, 0, 100, 100, 10.5);
+  const auto picture = PictureGradingOptimization(ground.vertsXyz, ground.indices, pad.vertsXyz, pad.indices, 40000, 50);
+  CHECK(FindGradingPonding(picture, 0.0).ponds.empty());
 }

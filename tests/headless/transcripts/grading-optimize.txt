@@ -56,6 +56,8 @@ EXPECT NOLOG "cut 400.0000 yd3"
 # --- balance: the pad rises 1 ft and the net goes to zero -----------------------------------------
 CMD GRADINGOPTIMIZE Existing Ground, Pad
 EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by 1.0000 ft"
+# A flat pad balanced on the ramp sheds water over its low edge: no ponding warning.
+EXPECT NOLOG "holds water"
 CMD VOLUMES Existing Ground, Pad
 EXPECT LOG ""Pad" (comparison): cut 400.0000 yd3, fill 400.0000 yd3, net "
 EXPECT NOLOG "net -533.3333 yd3"
@@ -90,4 +92,9 @@ EXPECT NOLOG "must both have a triangulation"
 # The reopened pad already sits where the +1,066.6667 yd3 target put it, so a Preview finds no move.
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 1066.6667, Preview
 EXPECT LOG ""Pad" already meets the target"
+
+# Sunk 11.375 ft, the pad is a pit below the ramp on every side: the Preview must say it holds water.
+CMD GRADINGOPTIMIZE Existing Ground, Pad, -5000, Preview
+EXPECT LOG ""Pad" lower by 11.3750 ft"
+EXPECT LOG "warning: the result holds water in 1 low area"
 CHECK ALL

@@ -86,4 +86,33 @@ struct GradingOptimizationPicture {
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices, int maxCells,
     int sectionSamples);
 
+/// The raster size both the window and GRADINGOPTIMIZE use, so their ponding reports agree.
+inline constexpr int kGradingOptimizationPictureCells = 160000;
+inline constexpr int kGradingOptimizationSectionSamples = 480;
+
+/// Water shallower than this (0.05 ft, about 5/8 inch) is a puddle, not ponding.
+inline constexpr double kPondingMinDepthFt = 0.05;
+
+/// One low area that holds water.
+struct GradingPond {
+  int cells = 0;
+  double areaFt2 = 0.0;
+  double volumeFt3 = 0.0;
+  double maxDepthFt = 0.0;
+  double waterElevation = 0.0;          ///< where the water stands before it spills
+  double centroidX = 0.0, centroidY = 0.0;  ///< plan, drawing-local
+};
+
+struct GradingPonding {
+  std::vector<float> waterDepth;  ///< per picture cell, feet; 0 where dry or where the pond does not touch the design
+  std::vector<GradingPond> ponds;  ///< deepest first
+};
+
+/// Where water would stand on the design moved by \p elevationOffset, with the ground around it.
+///
+/// The surface is the moved design where it exists and the ground elsewhere. Water leaves at the edge of the picture
+/// and wherever neither surface exists; every other low area fills to its spill level (priority flood). Only low areas
+/// at least `kPondingMinDepthFt` deep that touch the design are reported; hollows in the ground away from it are not.
+[[nodiscard]] GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset);
+
 }  // namespace GoSurvey::Terrain
