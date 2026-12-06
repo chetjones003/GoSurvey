@@ -435,7 +435,7 @@ StepDescriptor TrimSession::currentStep(const AppCommandState&) const {
   switch (phase) {
   case TrimPhase::Quick:
     prompt = fence ? "TRIM: Other end of the fence"
-                   : "TRIM: Pick a piece to remove | [T] edges [L] line | Shift+click extends";
+                   : "TRIM: Pick a piece to remove, or empty space to fence | [T] edges [L] line | Shift+click extends";
     break;
   case TrimPhase::SelectCuttingEdges:
     prompt = "TRIM: Pick cutting edges | [L] line | Enter done";

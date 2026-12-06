@@ -345,6 +345,8 @@ private:
   bool m_WikiLoaded = false;
   CadDynInputPrompt m_DynamicGeometry;
   QString m_DynamicHint;
+  QString m_DynamicPromptKey;  ///< the prompt the card's lines were last read from
+  QString m_DynamicDefault;    ///< that prompt's blank-Enter default
   ray3d::Vec3 m_DynamicCursor{};
   bool m_DynamicReset = true;
   QLabel* m_WindowTitle = nullptr;

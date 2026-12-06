@@ -27,6 +27,7 @@ protected:
   void leaveEvent(QEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
   void changeEvent(QEvent* event) override;
+  bool event(QEvent* event) override;
 private:
   void Place();
   void RefreshGlyphs();
@@ -34,7 +35,7 @@ private:
   QPlainTextEdit* m_Transcript = nullptr;
   QLabel* m_Recent;
   QLabel* m_Hint;
-  QLabel* m_Badge;
+  QLabel* m_Badge = nullptr;
   QWidget* m_Grip = nullptr;
   QWidget* m_SizeGrip = nullptr;
   QStringList m_Lines;
