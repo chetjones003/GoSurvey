@@ -52,10 +52,16 @@ inline std::string Simplify(std::string text) {
 
 inline std::string Tidy(std::string text) {
   text = Simplify(std::move(text));
-  while (text.size() >= 3 && text.compare(text.size() - 3, 3, "—") == 0) text.erase(text.size() - 3);
-  while (!text.empty() && std::string(":;,.|/—-").find(text.back()) != std::string::npos) text.pop_back();
-  while (text.size() >= 3 && text.compare(0, 3, "—") == 0) text.erase(0, 3);
-  while (!text.empty() && std::string(":;,|/—-=").find(text.front()) != std::string::npos) text.erase(text.begin());
+  while (!text.empty()) {
+    if (text.size() >= 3 && text.compare(text.size() - 3, 3, "—") == 0) text.erase(text.size() - 3);
+    else if (std::string(":;,.|/-").find(text.back()) != std::string::npos) text.pop_back();
+    else break;
+  }
+  while (!text.empty()) {
+    if (text.size() >= 3 && text.compare(0, 3, "—") == 0) text.erase(0, 3);
+    else if (std::string(":;,|/-=").find(text.front()) != std::string::npos) text.erase(text.begin());
+    else break;
+  }
   text = Trim(std::move(text));
   if (!text.empty() && std::islower(static_cast<unsigned char>(text.front())))
     text.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(text.front())));
@@ -225,15 +231,6 @@ inline StepPrompt ReadStepPrompt(const std::string& raw, const std::string& fall
     } else ++it;
   }
 
-  static const std::regex trailingEscCancel(R"(\s+ESC\s+(to\s+)?(cancel|cancels|quit|exit|abort)(\s+pick)?\s*\.?$)",
-                                             std::regex::icase);
-  std::smatch escCancel;
-  if (std::regex_search(text, escCancel, trailingEscCancel)) {
-    const auto start = static_cast<std::size_t>(escCancel.position());
-    const auto before = text.find_last_not_of(" \t\r\n", start);
-    if (before == std::string::npos || (text[before] != '|' && text[before] != ';' && text[before] != '.'))
-      text.insert(start, " |");
-  }
   auto pieces = SplitPieces(text);
   if (!pieces.empty()) {
     static const std::regex headBreak(R"(\s+—\s+|,\s+(?=enter\b))", std::regex::icase);
