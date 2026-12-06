@@ -225,6 +225,48 @@ titleHitTest:
   return QMainWindow::nativeEvent(type, message, result);
 }
 
+namespace {
+
+/// The command line's small controls, drawn in one weight and the theme's quiet text colour so they read
+/// as a set: \p kind is 'g' (drag grip), 'm' (options menu), 'u' / 'd' (history chevron), 'r' (resize grip).
+QPixmap CommandBarGlyph(char kind, qreal dpr) {
+  const bool light = qApp->property("cadLightTheme").toBool();
+  const QColor color(light ? "#66727e" : "#93a1ad");
+  QPixmap pixmap(QSize(16, 16) * dpr);
+  pixmap.setDevicePixelRatio(dpr);
+  pixmap.fill(Qt::transparent);
+  QPainter painter(&pixmap);
+  painter.setRenderHint(QPainter::Antialiasing);
+  QPen pen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+  switch (kind) {
+  case 'g':
+    painter.setPen(Qt::NoPen); painter.setBrush(color);
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 2; ++c) painter.drawEllipse(QPointF(6 + c * 4, 4 + r * 4), 1.25, 1.25);
+    break;
+  case 'm':
+    painter.setPen(pen);
+    for (double y : {4.5, 8.0, 11.5}) painter.drawLine(QPointF(3, y), QPointF(13, y));
+    break;
+  case 'u':
+  case 'd': {
+    painter.setPen(pen);
+    const double tip = kind == 'u' ? 5.5 : 10.5, base = kind == 'u' ? 10.0 : 6.0;
+    painter.drawPolyline(QPolygonF{QPointF(4, base), QPointF(8, tip), QPointF(12, base)});
+    break;
+  }
+  case 'r':
+    painter.setPen(pen);
+    painter.drawLine(QPointF(6.5, 4), QPointF(6.5, 12));
+    painter.drawLine(QPointF(9.5, 4), QPointF(9.5, 12));
+    break;
+  default: break;
+  }
+  return pixmap;
+}
+
+}  // namespace
+
 FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   setObjectName("floatingCommandBar"); setAttribute(Qt::WA_StyledBackground);
   setMouseTracking(true);
@@ -259,10 +301,12 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   m_Hint->setAttribute(Qt::WA_NoMousePropagation);
   connect(m_Hint, &QLabel::linkActivated, this, [this](const QString& shortcut) { if (optionSelected) optionSelected(shortcut); });
   m_Hint->hide(); barLayout->addWidget(m_Hint);
-  auto* row = new QHBoxLayout; row->setContentsMargins(2, 2, 2, 2); row->setSpacing(4); barLayout->addLayout(row);
-  auto* grip = new QLabel("⠿", bar); grip->setToolTip("Drag horizontally to move the command line"); grip->setCursor(Qt::SizeHorCursor);
+  auto* row = new QHBoxLayout; row->setContentsMargins(4, 4, 6, 4); row->setSpacing(5); barLayout->addLayout(row);
+  auto* grip = new QLabel(bar); grip->setFixedSize(16, 24); grip->setAlignment(Qt::AlignCenter); grip->setToolTip("Drag horizontally to move the command line"); grip->setCursor(Qt::SizeHorCursor);
   m_Grip = grip; grip->setObjectName("commandDragGrip"); row->addWidget(grip); grip->installEventFilter(this);
-  auto* options = new QToolButton(bar); options->setIcon(QIcon(QtAsset("icons/c3d_dwgsettings.png"))); options->setIconSize(QSize(16, 16)); options->setAutoRaise(true); options->setAccessibleName("Command line options");
+  auto* options = new QToolButton(bar); options->setObjectName("commandOptions"); options->setIconSize(QSize(16, 16));
+  options->setFixedSize(24, 24); options->setAutoRaise(true); options->setAccessibleName("Command line options");
+  options->setToolTip("Command line options");
   auto* menu = new QMenu(options); menu->addAction("Command history (F2)", this, [this] { ToggleConsole(); });
   menu->addAction("Hide command line (Ctrl+9)", this, [this] { ToggleVisible(); });
   options->setMenu(menu); options->setPopupMode(QToolButton::InstantPopup); row->addWidget(options);
@@ -271,11 +315,12 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   row->addWidget(m_Badge);
   m_Input = new QLineEdit(bar); m_Input->setObjectName("commandInput"); m_Input->setPlaceholderText("Type a command"); row->addWidget(m_Input, 1);
   auto inputPalette = m_Input->palette(); inputPalette.setColor(QPalette::PlaceholderText, QColor("#737373")); m_Input->setPalette(inputPalette);
-  auto* history = new QToolButton(bar); history->setObjectName("commandHistoryToggle"); history->setArrowType(Qt::UpArrow); history->setAutoRaise(true); history->setToolTip("Expand command history (F2)");
+  auto* history = new QToolButton(bar); history->setObjectName("commandHistoryToggle"); history->setIconSize(QSize(16, 16)); history->setFixedSize(24, 24); history->setAutoRaise(true); history->setToolTip("Expand command history (F2)");
   connect(history, &QToolButton::clicked, this, [this] { ToggleConsole(); }); row->addWidget(history);
-  auto* size = new QLabel("⋮", bar); size->setToolTip("Drag to resize command line"); size->setCursor(Qt::SizeHorCursor);
+  auto* size = new QLabel(bar); size->setFixedSize(14, 24); size->setAlignment(Qt::AlignCenter); size->setToolTip("Drag to resize command line"); size->setCursor(Qt::SizeHorCursor);
   m_SizeGrip = size; size->setObjectName("commandResizeGrip"); row->addWidget(size); size->installEventFilter(this);
   layout->addWidget(bar);
+  RefreshGlyphs();
   QSettings settings; m_PreferredWidth = settings.value("editor/commandWidth", 680).toInt(); m_Anchor = settings.value("editor/commandAnchor", 0.5).toDouble();
   viewport->installEventFilter(this);
   auto* fade = new QTimer(this); fade->setSingleShot(true); fade->setInterval(8000); fade->setObjectName("recentCommandTimer");
@@ -330,7 +375,7 @@ void FloatingCommandBar::Append(const QString& line) {
 void FloatingCommandBar::ToggleConsole() {
   if (isHidden()) show();
   m_Transcript->setVisible(m_Transcript->isHidden()); m_Recent->hide(); Place();
-  findChild<QToolButton*>("commandHistoryToggle")->setArrowType(m_Transcript->isHidden() ? Qt::UpArrow : Qt::DownArrow);
+  RefreshGlyphs();
   if (m_Transcript->isVisible()) {
     m_Transcript->ensureCursorVisible();
     QTimer::singleShot(0, m_Transcript, [this] {
@@ -339,6 +384,21 @@ void FloatingCommandBar::ToggleConsole() {
   }
 }
 void FloatingCommandBar::ToggleVisible() { setVisible(isHidden()); if (isVisible()) { Place(); m_Input->setFocus(); } }
+void FloatingCommandBar::RefreshGlyphs() {
+  if (!m_Grip || !m_SizeGrip || !m_Transcript) return;  // a style change during construction
+  const qreal dpr = devicePixelRatioF();
+  static_cast<QLabel*>(m_Grip)->setPixmap(CommandBarGlyph('g', dpr));
+  static_cast<QLabel*>(m_SizeGrip)->setPixmap(CommandBarGlyph('r', dpr));
+  findChild<QToolButton*>("commandOptions")->setIcon(QIcon(CommandBarGlyph('m', dpr)));
+  findChild<QToolButton*>("commandHistoryToggle")->setIcon(QIcon(CommandBarGlyph(m_Transcript->isHidden() ? 'u' : 'd', dpr)));
+}
+
+void FloatingCommandBar::changeEvent(QEvent* event) {
+  // A theme switch restyles the bar; its drawn glyphs take the new theme's colour with it.
+  if (event->type() == QEvent::StyleChange) RefreshGlyphs();
+  QFrame::changeEvent(event);
+}
+
 void FloatingCommandBar::SetPrompt(const QString& command, const QString& html) {
   const bool active = !command.isEmpty();
   const QString badge = active ? command : QString("COMMAND");

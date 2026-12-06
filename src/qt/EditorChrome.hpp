@@ -26,15 +26,17 @@ protected:
   void enterEvent(QEnterEvent* event) override;
   void leaveEvent(QEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
+  void changeEvent(QEvent* event) override;
 private:
   void Place();
+  void RefreshGlyphs();
   QLineEdit* m_Input;
-  QPlainTextEdit* m_Transcript;
+  QPlainTextEdit* m_Transcript = nullptr;
   QLabel* m_Recent;
   QLabel* m_Hint;
   QLabel* m_Badge;
-  QWidget* m_Grip;
-  QWidget* m_SizeGrip;
+  QWidget* m_Grip = nullptr;
+  QWidget* m_SizeGrip = nullptr;
   QStringList m_Lines;
   int m_PreferredWidth = 680;
   double m_Anchor = 0.5;
