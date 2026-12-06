@@ -491,7 +491,7 @@ void EditorWindow::RefreshProperties() {
     }
   )"), darkTheme));
   auto* root = new QVBoxLayout(body);
-  root->setContentsMargins(8, 8, 8, 8);
+  root->setContentsMargins(8, 10, 8, 10);
   root->setSpacing(7);
   const int precision = st.displayLinearPrecision;
   auto fmt = [precision](double v) { return QString::fromStdString(FormatLinear(v, precision)); };
@@ -649,7 +649,7 @@ void EditorWindow::RefreshProperties() {
     auto* rows = new QWidget(box);
     rows->setAttribute(Qt::WA_TranslucentBackground);
     auto* grid = new QVBoxLayout(rows);
-    grid->setContentsMargins(7, 6, 7, 7);
+    grid->setContentsMargins(7, 8, 7, 9);
     grid->setSpacing(5);
     layout->addWidget(rows);
     root->addWidget(box);

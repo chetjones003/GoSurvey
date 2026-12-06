@@ -533,11 +533,34 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
 
 void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
   const QString running = QString::fromLatin1(AppCommandState::KindName(m_State.active));
-  if (hint.trimmed().isEmpty()) { m_CommandBar->SetPrompt(running, {}); return; }
+  const bool pointEntry = CadDynInputPromptFor(m_State).pointEntry;
+  // The placeholder says what this step takes, not the same line for every state.
+  const auto setPlaceholder = [this](const QString& text) {
+    if (m_Command->placeholderText() != text) m_Command->setPlaceholderText(text);
+  };
+  if (hint.trimmed().isEmpty()) {
+    m_CommandBar->SetPrompt(running, {});
+    setPlaceholder(running.isEmpty() ? QString("Type a command") : pointEntry ? QString("Pick or type a point")
+                                                                              : QString("Type a value"));
+    return;
+  }
   // The same reading as the cursor's prompt, with each option a link that submits it.
   const bool dark = !qApp->property("cadLightTheme").toBool();
   DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong, /*links=*/true);
-  FillInstruction(view, hint, CadDynInputPromptFor(m_State).pointEntry);
+  FillInstruction(view, hint, pointEntry);
+  using stepengine::StepKind;
+  const StepKind kind = m_State.activeSession ? m_State.activeSession->currentStep(m_State).kind : StepKind::Custom;
+  QString wanted = pointEntry ? "Pick or type a point"
+      : kind == StepKind::Distance ? "Type a distance"
+      : kind == StepKind::Angle ? "Type an angle"
+      : kind == StepKind::Text ? "Type the text"
+      : kind == StepKind::KeywordOptions ? "Type an option"
+      : kind == StepKind::SelectObjects ? "Select objects"
+      : kind == StepKind::EntityPick ? "Pick an object"
+      : "Type a value";
+  if (!view.options.isEmpty() && kind != StepKind::KeywordOptions) wanted += ", or an option";
+  if (!view.defaultValue.isEmpty()) wanted += " — Enter keeps " + view.defaultValue;
+  setPlaceholder(wanted);
   QString html = "<b>" + view.instruction.toHtmlEscaped() + "</b>";
   if (!view.defaultValue.isEmpty())
     html += QString("&nbsp;<span style=\"color:%1;\">&lt;%2&gt;</span>").arg(MutedTextColor(dark), view.defaultValue.toHtmlEscaped());
