@@ -1,6 +1,6 @@
 # ADR-0005: Ratchet dependency violations and gate oversized files
 
-- **Status:** Accepted (amended 2026-11-21: no GoSurvey file may stay grandfathered)
+- **Status:** Accepted (amended 2026-11-21: no GoSurvey file may stay grandfathered; baseline retired 2026-12-04)
 - **Date:** 2026-11-12
 
 ## Context
@@ -26,6 +26,11 @@ removes the last baseline entry deletes these:
 - the `--allow-growth` option and every per-PR exception in `.github/workflows/pr-checks.yml`.
 
 After that PR, the rule is only this: any file outside `third_party/` over 3,000 lines fails.
+
+Done (#1580): PR #1758 split the last oversized files and PR #1759 removed the baseline, the
+grandfather logic and `--allow-growth`. A follow-up removed the baseline handling that remained in
+`check_move_only.py` and `check_split_only.py`, so a move-only or split-only PR that adds or edits
+`.github/file-size-baseline.json` now fails as an unexpected change.
 
 ## Alternatives rejected
 
