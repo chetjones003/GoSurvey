@@ -206,7 +206,7 @@ class MoveOnlyFixtureTests(unittest.TestCase):
                                                    [("src/old/Widget.cpp", "src/new/Widget.cpp")])
                 self.assertTrue(actual - baseline)
 
-    def prepare_file_size_baseline_move(self):
+    def prepare_move_with_stale_size_baseline(self):
         self.write(".github/file-size-baseline.json", json.dumps({
             "src/old/Widget.cpp": 3200,
             "src/old/Other.hpp": 3100,
@@ -228,7 +228,7 @@ class MoveOnlyFixtureTests(unittest.TestCase):
 
     def test_file_size_baseline_rewrite_fails(self):
         # The file-size baseline is retired (#1580): a move-only PR may not carry a cap along a rename.
-        self.prepare_file_size_baseline_move()
+        self.prepare_move_with_stale_size_baseline()
         self.write(".github/file-size-baseline.json", json.dumps({
             "src/new/Widget.cpp": 3200,
             "src/old/Other.hpp": 3100,
