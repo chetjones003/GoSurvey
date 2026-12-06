@@ -5,6 +5,7 @@
 #include "CadSnap.hpp"
 #include "UserPrefs.hpp"
 #include "WikiHelp.hpp"
+#include <GoSurvey/UI/CommandBar.hpp>
 #include <QApplication>
 #include <QAbstractSpinBox>
 #include <QAction>
@@ -110,11 +111,20 @@ QString TitleKeyword(const QString& word) {
   return word;
 }
 
+/// What clicking an option submits: its leading capitals and digits (`Radius`→`R`, `No trim`→`N`).
+QString OptionShortcut(const QString& word) {
+  return QString::fromStdString(cmdbar::VariantShortcut(word.toUtf8().toStdString()));
+}
+
 /// Takes every `[...]` option out of \p piece, appending each to \p out, and returns what is left.
-QString TakeOptions(QString piece, QStringList& out, const QString& keyColor) {
+/// With \p links, each option is a link whose target is the text it submits.
+QString TakeOptions(QString piece, QStringList& out, const QString& keyColor, bool links) {
   static const QRegularExpression bracket(R"(\[([^\]]+)\]([A-Za-z]*))");
+  QString shortcut;
   const auto key = [&](const QString& text) {
-    return QString("<span style=\"color:%1; font-weight:700;\">%2</span>").arg(keyColor, text.toHtmlEscaped());
+    const QString style = QString("color:%1; font-weight:700; text-decoration:none;").arg(keyColor);
+    return links ? QString("<a href=\"%1\" style=\"%2\">%3</a>").arg(shortcut.toHtmlEscaped(), style, text.toHtmlEscaped())
+                 : QString("<span style=\"%1\">%2</span>").arg(style, text.toHtmlEscaped());
   };
   QString rest;
   int from = 0;
@@ -124,8 +134,12 @@ QString TakeOptions(QString piece, QStringList& out, const QString& keyColor) {
     const QString suffix = match.captured(2);
     int end = match.capturedEnd();
     if (inner.contains('/')) {
-      for (const auto& word : inner.split('/', Qt::SkipEmptyParts)) out << key(TitleKeyword(word.trimmed()));
+      for (const auto& word : inner.split('/', Qt::SkipEmptyParts)) {
+        shortcut = OptionShortcut(word);
+        out << key(TitleKeyword(word.trimmed()));
+      }
     } else if (!suffix.isEmpty()) {
+      shortcut = inner;
       out << key(inner) + suffix.toHtmlEscaped();
     } else {
       // `[T] — pick cutting edges instead`, `[E] = elevation point`: the words up to the next option.
@@ -134,6 +148,7 @@ QString TakeOptions(QString piece, QStringList& out, const QString& keyColor) {
       description = TidyPromptPiece(description);
       if (description.startsWith("For ", Qt::CaseInsensitive)) description = description.mid(4);
       const QString word = TitleKeyword(inner);
+      shortcut = inner;
       if (description.left(4).compare(word.left(4), Qt::CaseInsensitive) == 0) description.clear();
       out << key(word) + (description.isEmpty() ? QString() : " " + description.toLower().toHtmlEscaped());
       end = next < 0 ? static_cast<int>(piece.size()) : next;
@@ -159,7 +174,8 @@ bool TakeKeyHint(const QString& piece, QStringList& out) {
   return true;
 }
 
-DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackCommand, const QString& keyColor) {
+DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackCommand, const QString& keyColor,
+                                     bool links = false) {
   DynamicPromptView view;
   QString text = raw.trimmed();
   // `LINE: …`, `CIRCLE (3P): …`, `ROTATE ref: …`: a leading command name in capitals.
@@ -190,7 +206,7 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
     }
     if (escPiece.match(piece).hasMatch()) continue;
     if (i == 0) {
-      piece = TakeOptions(piece, view.options, keyColor);
+      piece = TakeOptions(piece, view.options, keyColor, links);
       piece.remove(typedPoint);
       piece.remove(QRegularExpression(R"((?i)\s+or\s*$)"));
       // `Next: click`: a lower-case lead word whose remainder only says how to give the point.
@@ -202,10 +218,22 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
     }
     if (IsPointEntryNoise(piece)) continue;
     if (TakeKeyHint(piece, view.notes)) continue;
-    const QString rest = TidyPromptPiece(TakeOptions(piece, view.options, keyColor));
+    const QString rest = TidyPromptPiece(TakeOptions(piece, view.options, keyColor, links));
     if (!rest.isEmpty() && !IsPointEntryNoise(rest)) view.notes << rest.toHtmlEscaped();
   }
   return view;
+}
+
+/// The instruction a prompt shows when its own text gives none worth reading.
+void FillInstruction(DynamicPromptView& view, const QString& raw, bool pointEntry) {
+  if (view.instruction.compare("Next", Qt::CaseInsensitive) == 0) view.instruction = "Next point";
+  if (view.instruction.isEmpty()) view.instruction = pointEntry ? QString("Specify a point") : TidyPromptPiece(raw);
+}
+
+QString MutedTextColor(bool dark) { return dark ? "#93a1ad" : "#66727e"; }
+
+QString OptionSeparator(bool dark) {
+  return QString("<span style=\"color:%1;\">&nbsp;&nbsp;&middot;&nbsp;&nbsp;</span>").arg(MutedTextColor(dark));
 }
 
 }  // namespace
@@ -425,12 +453,11 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
     return;
   }
   const bool dark = !qApp->property("cadLightTheme").toBool();
-  const QString muted = dark ? "#93a1ad" : "#66727e";
-  const QString separator = QString("<span style=\"color:%1;\">&nbsp;&nbsp;&middot;&nbsp;&nbsp;</span>").arg(muted);
+  const QString muted = MutedTextColor(dark);
+  const QString separator = OptionSeparator(dark);
   DynamicPromptView view = ReadDynamicPrompt(m_DynamicHint, QString::fromLatin1(AppCommandState::KindName(m_State.active)),
                                              QtAccentFor(dark).strong);
-  if (view.instruction.compare("Next", Qt::CaseInsensitive) == 0) view.instruction = "Next point";
-  if (view.instruction.isEmpty()) view.instruction = prompt.pointEntry ? QString("Specify a point") : TidyPromptPiece(m_DynamicHint);
+  FillInstruction(view, m_DynamicHint, prompt.pointEntry);
   // A wrapped label sizes itself narrower than its text; wrap only a line that will not fit.
   const auto fit = [](QLabel* label, const QString& html) {
     label->setVisible(!html.isEmpty());
@@ -502,6 +529,23 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
   m_DynamicInput->move(std::clamp(cursor.x() + 20, 0, std::max(0, m_Viewport->width() - m_DynamicInput->width())),
       std::clamp(cursor.y() + 24, 0, std::max(0, m_Viewport->height() - m_DynamicInput->height() - 85)));
   m_DynamicInput->raise();
+}
+
+void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
+  const QString running = QString::fromLatin1(AppCommandState::KindName(m_State.active));
+  if (hint.trimmed().isEmpty()) { m_CommandBar->SetPrompt(running, {}); return; }
+  // The same reading as the cursor's prompt, with each option a link that submits it.
+  const bool dark = !qApp->property("cadLightTheme").toBool();
+  DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong, /*links=*/true);
+  FillInstruction(view, hint, CadDynInputPromptFor(m_State).pointEntry);
+  QString html = "<b>" + view.instruction.toHtmlEscaped() + "</b>";
+  if (!view.defaultValue.isEmpty())
+    html += QString("&nbsp;<span style=\"color:%1;\">&lt;%2&gt;</span>").arg(MutedTextColor(dark), view.defaultValue.toHtmlEscaped());
+  if (!view.options.isEmpty()) html += "&nbsp;&nbsp;&nbsp;&nbsp;" + view.options.join(OptionSeparator(dark));
+  if (!view.notes.isEmpty())
+    html += QString("&nbsp;&nbsp;&nbsp;&nbsp;<span style=\"color:%1;\">%2</span>")
+                .arg(MutedTextColor(dark), view.notes.join("&nbsp;&nbsp;&middot;&nbsp;&nbsp;"));
+  m_CommandBar->SetPrompt(view.command, html);
 }
 
 bool EditorWindow::SubmitDraftingInput(bool click) {

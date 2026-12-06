@@ -154,10 +154,13 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QStatusBar QToolButton[draftingMode="true"] { background:#ffffff; color:#2b3844; border:1px solid #c4cdd7; border-radius:4px; padding:0 6px; min-height:17px; font-size:11px; font-weight:500; }
     QStatusBar QToolButton[draftingMode="true"]:hover { background:#edf2f7; border-color:#98a7b6; }
     QStatusBar QToolButton[draftingMode="true"]:checked { background:#f8e5cd; border-color:@strong@; color:#1a2229; font-weight:600; }
-    #commandRow { background:#f5f7fa; border:1px solid #bcc6d2; border-radius:6px; }
-    #commandConsole { background:#ffffff; color:#1f2831; border:1px solid #c4cdd7; border-radius:6px; }
-    #commandRecent, #commandHint { background:#eef2f6; color:#313f4c; border:1px solid #c6cfd9; border-radius:5px; padding:2px 7px; }
-    #commandInput { background:#ffffff; color:#1f2730; border:1px solid #bcc6d2; border-radius:5px; padding:2px 7px; }
+    #commandRow { background:#fbfcfd; border:1px solid #b9c3ce; border-radius:6px; }
+    #commandConsole { background:#fbfcfd; color:#26313b; border:1px solid #b9c3ce; border-radius:6px; padding:4px 6px; selection-background-color:@fill@; }
+    #commandRecent { background:#fbfcfd; color:#4a5662; border:1px solid #d0d8e0; border-radius:6px; padding:4px 9px; }
+    #commandHint { background:transparent; color:#1f2831; border:0; border-bottom:1px solid #e1e6eb; padding:5px 9px; }
+    #commandBadge { background:transparent; color:#66727e; border:1px solid transparent; border-radius:3px; padding:0 6px; font-size:10px; font-weight:700; }
+    #commandBadge[active="true"] { background:@hoverTint@; color:@link@; border-color:@edge@; }
+    #commandInput { background:#ffffff; color:#1f2730; border:1px solid #c4cdd7; border-radius:4px; padding:3px 7px; }
     #commandInput:focus { border:1px solid @strong@; }
     #dynamicInput { background:#fbfcfd; border:1px solid #b9c3ce; border-radius:6px; }
     #dynamicInput QLabel { color:#1f2831; background:transparent; }
@@ -329,10 +332,13 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QStatusBar QToolButton[draftingMode="true"] { background:#222930; color:#d5e0e8; border:1px solid #35404a; border-radius:4px; padding:0 6px; min-height:17px; font-size:11px; font-weight:500; }
     QStatusBar QToolButton[draftingMode="true"]:hover { background:#2b343d; border-color:#4b5a67; }
     QStatusBar QToolButton[draftingMode="true"]:checked { background:#3c2a15; border-color:@strong@; color:#ffe5c4; font-weight:600; }
-    #commandRow { background:#1d2228; border:1px solid #35404a; border-radius:6px; }
-    #commandConsole { background:#161a1f; color:#e6eef4; border:1px solid #323c45; border-radius:6px; }
-    #commandRecent, #commandHint { background:#222930; color:#cfdbe4; border:1px solid #343f49; padding:2px 7px; border-radius:5px; }
-    #commandInput { background:#13171b; color:#edf3f7; border:1px solid #343f49; border-radius:5px; padding:2px 7px; }
+    #commandRow { background:#1d2227; border:1px solid #3a454f; border-radius:6px; }
+    #commandConsole { background:#1a1f24; color:#d5e0e8; border:1px solid #3a454f; border-radius:6px; padding:4px 6px; selection-background-color:@fill@; }
+    #commandRecent { background:#1d2227; color:#aab7c2; border:1px solid #303a43; border-radius:6px; padding:4px 9px; }
+    #commandHint { background:transparent; color:#e6eef4; border:0; border-bottom:1px solid #2c353d; padding:5px 9px; }
+    #commandBadge { background:transparent; color:#93a1ad; border:1px solid transparent; border-radius:3px; padding:0 6px; font-size:10px; font-weight:700; }
+    #commandBadge[active="true"] { background:@tint@; color:@link@; border-color:#6b481f; }
+    #commandInput { background:#13171b; color:#edf3f7; border:1px solid #343f49; border-radius:4px; padding:3px 7px; }
     #commandInput:focus { border:1px solid @strong@; }
     #dynamicInput { background:#1d2227; border:1px solid #3a454f; border-radius:6px; }
     #dynamicInput QLabel { color:#e6eef4; background:transparent; }

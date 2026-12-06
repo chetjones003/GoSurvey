@@ -434,20 +434,20 @@ StepDescriptor TrimSession::currentStep(const AppCommandState&) const {
   const char* prompt = "";
   switch (phase) {
   case TrimPhase::Quick:
-    prompt = fence ? "TRIM: Other end of the fence | ESC cancel"
-                   : "TRIM: Click a piece to remove it, or click empty space for a fence | Shift+click extends | [T] cutting edges [L] trim line | Enter done";
+    prompt = fence ? "TRIM: Other end of the fence"
+                   : "TRIM: Pick a piece to remove | [T] edges [L] line | Shift+click extends";
     break;
   case TrimPhase::SelectCuttingEdges:
-    prompt = "TRIM: Pick cutting edges (hover highlights) | Enter | [L] — draw the trim line | ESC cancel";
+    prompt = "TRIM: Pick cutting edges | [L] line | Enter done";
     break;
   case TrimPhase::CuttingLine_WaitP1:
-    prompt = "TRIM: First point of the trim line | [T] — pick cutting edges instead | ESC cancel";
+    prompt = "TRIM: First point of the trim line | [T] edges";
     break;
   case TrimPhase::CuttingLine_WaitP2:
-    prompt = "TRIM: Second point — dashed = removed part (midpoint picks side) | Ortho | ESC";
+    prompt = "TRIM: Second point of the trim line | Dashed part is removed";
     break;
   case TrimPhase::SelectTrimTargets:
-    prompt = "TRIM: Click segment near end to remove | Enter done | ESC cancel";
+    prompt = "TRIM: Pick a piece to remove | Enter done";
     break;
   }
   return StepDescriptor::Custom(prompt, StepClickRoute::TrimPick, BlankEnterPolicy::Custom,
