@@ -2,7 +2,6 @@
 #include <QEnterEvent>
 #include <QMouseEvent>
 #include "EditorWindow.hpp"
-#include <GoSurvey/UI/CommandBar.hpp>
 #include "TopographicArtwork.hpp"
 #include <QApplication>
 #include <QMetaObject>
@@ -20,6 +19,7 @@
 #include <QSettings>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QStyle>
 #include <QTimer>
 #include <QToolButton>
 #include <QPixmap>
@@ -225,16 +225,60 @@ titleHitTest:
   return QMainWindow::nativeEvent(type, message, result);
 }
 
+namespace {
+
+/// The command line's small controls, drawn in one weight and the theme's quiet text colour so they read
+/// as a set.
+enum class CommandBarGlyphKind { DragGrip, OptionsMenu, HistoryShow, HistoryHide, ResizeGrip };
+
+QPixmap CommandBarGlyph(CommandBarGlyphKind kind, qreal dpr) {
+  const bool light = qApp->property("cadLightTheme").toBool();
+  const QColor color(light ? "#66727e" : "#93a1ad");
+  QPixmap pixmap(QSize(16, 16) * dpr);
+  pixmap.setDevicePixelRatio(dpr);
+  pixmap.fill(Qt::transparent);
+  QPainter painter(&pixmap);
+  painter.setRenderHint(QPainter::Antialiasing);
+  QPen pen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+  switch (kind) {
+  case CommandBarGlyphKind::DragGrip:
+    painter.setPen(Qt::NoPen); painter.setBrush(color);
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 2; ++c) painter.drawEllipse(QPointF(6 + c * 4, 4 + r * 4), 1.25, 1.25);
+    break;
+  case CommandBarGlyphKind::OptionsMenu:
+    painter.setPen(pen);
+    for (double y : {4.5, 8.0, 11.5}) painter.drawLine(QPointF(3, y), QPointF(13, y));
+    break;
+  case CommandBarGlyphKind::HistoryShow:
+  case CommandBarGlyphKind::HistoryHide: {
+    painter.setPen(pen);
+    const bool up = kind == CommandBarGlyphKind::HistoryShow;
+    const double tip = up ? 5.5 : 10.5, base = up ? 10.0 : 6.0;
+    painter.drawPolyline(QPolygonF{QPointF(4, base), QPointF(8, tip), QPointF(12, base)});
+    break;
+  }
+  case CommandBarGlyphKind::ResizeGrip:
+    painter.setPen(pen);
+    painter.drawLine(QPointF(6.5, 4), QPointF(6.5, 12));
+    painter.drawLine(QPointF(9.5, 4), QPointF(9.5, 12));
+    break;
+  }
+  return pixmap;
+}
+
+}  // namespace
+
 FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   setObjectName("floatingCommandBar"); setAttribute(Qt::WA_StyledBackground);
   setMouseTracking(true);
   setCursor(Qt::ArrowCursor);
-  if (!qApp->property("defaultQtStyle").toBool()) setStyleSheet("#floatingCommandBar { background:transparent; border:0; } #commandRow { background:#343b45; border:1px solid #596572; border-radius:4px; } #commandInput { background:#f4f5f6; color:#20262d; border:0; border-radius:2px; padding:6px; } #commandRecent { color:#cdd7e2; background:#29313b; padding:3px 9px; border-radius:3px; } QToolButton { border:0; padding:3px; }");
   auto* layout = new QVBoxLayout(this); layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(3);
   m_Transcript = new QPlainTextEdit(this); m_Transcript->setObjectName("commandConsole");
   m_Transcript->setReadOnly(true); m_Transcript->setMaximumBlockCount(5000); m_Transcript->setLineWrapMode(QPlainTextEdit::WidgetWidth); m_Transcript->setFixedHeight(150);
   m_Transcript->setCursor(Qt::IBeamCursor);
-  m_Transcript->setFont(QFont("Consolas", 9)); m_Transcript->hide(); layout->addWidget(m_Transcript);
+  QFont transcriptFont("Cascadia Mono"); transcriptFont.setFamilies({"Cascadia Mono", "Consolas"}); transcriptFont.setPointSize(9);
+  m_Transcript->setFont(transcriptFont); m_Transcript->hide(); layout->addWidget(m_Transcript);
   m_Recent = new QLabel(this); m_Recent->setObjectName("commandRecent"); m_Recent->setTextFormat(Qt::PlainText);
   m_Recent->setWordWrap(true);
   m_Recent->setToolTip("Recent command message. Expand command history or press F2 to view the full transcript.");
@@ -244,34 +288,41 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   auto* opacity = new QGraphicsOpacityEffect(m_Recent); opacity->setOpacity(1); m_Recent->setGraphicsEffect(opacity);
   m_Fade = new QPropertyAnimation(opacity, "opacity", this); m_Fade->setDuration(1000); m_Fade->setStartValue(1.0); m_Fade->setEndValue(0.0);
   connect(m_Fade, &QPropertyAnimation::finished, this, [this] { m_Recent->hide(); Place(); });
-  m_Hint = new QLabel(this); m_Hint->setObjectName("commandHint");
+  auto* bar = new QFrame(this); bar->setObjectName("commandRow"); bar->setAutoFillBackground(true);
+  bar->setCursor(Qt::ArrowCursor);
+  bar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);  // never stretched by the lines above
+  auto* barLayout = new QVBoxLayout(bar); barLayout->setContentsMargins(0, 0, 0, 0); barLayout->setSpacing(0);
+  // The active step's prompt sits in the same card as the input it is asking for.
+  m_Hint = new QLabel(bar); m_Hint->setObjectName("commandHint");
   m_Hint->setCursor(Qt::ArrowCursor);
+  m_Hint->setWordWrap(true);
   m_Hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  m_Hint->setAutoFillBackground(true);
-  if (!qApp->property("defaultQtStyle").toBool()) m_Hint->setStyleSheet("color:#8fd09a; background:#29313b; padding:4px 8px; border-radius:3px;");
   m_Hint->setTextFormat(Qt::RichText); m_Hint->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
   // The hint is a link-bearing overlay above the viewport. Keep the complete press/release sequence
   // with the label, including clicks on link glyphs, so the viewport cannot also treat it as a pick.
   m_Hint->setAttribute(Qt::WA_NoMousePropagation);
   connect(m_Hint, &QLabel::linkActivated, this, [this](const QString& shortcut) { if (optionSelected) optionSelected(shortcut); });
-  m_Hint->hide(); layout->addWidget(m_Hint);
-  auto* bar = new QFrame(this); bar->setObjectName("commandRow"); bar->setAutoFillBackground(true);
-  bar->setCursor(Qt::ArrowCursor);
-  auto* row = new QHBoxLayout(bar); row->setContentsMargins(2, 1, 2, 1); row->setSpacing(3);
-  auto* grip = new QLabel("⠿", bar); grip->setToolTip("Drag horizontally to move the command line"); grip->setCursor(Qt::SizeHorCursor);
+  m_Hint->hide(); barLayout->addWidget(m_Hint);
+  auto* row = new QHBoxLayout; row->setContentsMargins(4, 4, 6, 4); row->setSpacing(5); barLayout->addLayout(row);
+  auto* grip = new QLabel(bar); grip->setFixedSize(16, 24); grip->setAlignment(Qt::AlignCenter); grip->setToolTip("Drag horizontally to move the command line"); grip->setCursor(Qt::SizeHorCursor);
   m_Grip = grip; grip->setObjectName("commandDragGrip"); row->addWidget(grip); grip->installEventFilter(this);
-  auto* options = new QToolButton(bar); options->setIcon(QIcon(QtAsset("icons/c3d_dwgsettings.png"))); options->setIconSize(QSize(16, 16)); options->setAutoRaise(true); options->setAccessibleName("Command line options");
+  auto* options = new QToolButton(bar); options->setObjectName("commandOptions"); options->setIconSize(QSize(16, 16));
+  options->setFixedSize(24, 24); options->setAutoRaise(true); options->setAccessibleName("Command line options");
+  options->setToolTip("Command line options");
   auto* menu = new QMenu(options); menu->addAction("Command history (F2)", this, [this] { ToggleConsole(); });
   menu->addAction("Hide command line (Ctrl+9)", this, [this] { ToggleVisible(); });
   options->setMenu(menu); options->setPopupMode(QToolButton::InstantPopup); row->addWidget(options);
-  auto* prompt = new QLabel("Command:", bar); if (!qApp->property("defaultQtStyle").toBool()) prompt->setStyleSheet("color:#83cc94; background:transparent; border:0;"); row->addWidget(prompt);
+  // Idle it reads COMMAND; while a command runs it is that command's badge, as on the cursor.
+  m_Badge = new QLabel("COMMAND", bar); m_Badge->setObjectName("commandBadge"); m_Badge->setProperty("active", false);
+  row->addWidget(m_Badge);
   m_Input = new QLineEdit(bar); m_Input->setObjectName("commandInput"); m_Input->setPlaceholderText("Type a command"); row->addWidget(m_Input, 1);
   auto inputPalette = m_Input->palette(); inputPalette.setColor(QPalette::PlaceholderText, QColor("#737373")); m_Input->setPalette(inputPalette);
-  auto* history = new QToolButton(bar); history->setObjectName("commandHistoryToggle"); history->setArrowType(Qt::UpArrow); history->setAutoRaise(true); history->setToolTip("Expand command history (F2)");
+  auto* history = new QToolButton(bar); history->setObjectName("commandHistoryToggle"); history->setIconSize(QSize(16, 16)); history->setFixedSize(24, 24); history->setAutoRaise(true); history->setToolTip("Expand command history (F2)");
   connect(history, &QToolButton::clicked, this, [this] { ToggleConsole(); }); row->addWidget(history);
-  auto* size = new QLabel("⋮", bar); size->setToolTip("Drag to resize command line"); size->setCursor(Qt::SizeHorCursor);
+  auto* size = new QLabel(bar); size->setFixedSize(14, 24); size->setAlignment(Qt::AlignCenter); size->setToolTip("Drag to resize command line"); size->setCursor(Qt::SizeHorCursor);
   m_SizeGrip = size; size->setObjectName("commandResizeGrip"); row->addWidget(size); size->installEventFilter(this);
   layout->addWidget(bar);
+  RefreshGlyphs();
   QSettings settings; m_PreferredWidth = settings.value("editor/commandWidth", 680).toInt(); m_Anchor = settings.value("editor/commandAnchor", 0.5).toDouble();
   viewport->installEventFilter(this);
   auto* fade = new QTimer(this); fade->setSingleShot(true); fade->setInterval(8000); fade->setObjectName("recentCommandTimer");
@@ -326,7 +377,7 @@ void FloatingCommandBar::Append(const QString& line) {
 void FloatingCommandBar::ToggleConsole() {
   if (isHidden()) show();
   m_Transcript->setVisible(m_Transcript->isHidden()); m_Recent->hide(); Place();
-  findChild<QToolButton*>("commandHistoryToggle")->setArrowType(m_Transcript->isHidden() ? Qt::UpArrow : Qt::DownArrow);
+  RefreshGlyphs();
   if (m_Transcript->isVisible()) {
     m_Transcript->ensureCursorVisible();
     QTimer::singleShot(0, m_Transcript, [this] {
@@ -335,14 +386,41 @@ void FloatingCommandBar::ToggleConsole() {
   }
 }
 void FloatingCommandBar::ToggleVisible() { setVisible(isHidden()); if (isVisible()) { Place(); m_Input->setFocus(); } }
-void FloatingCommandBar::SetHint(const QString& hint) {
-  QString html;
-  for (const auto& segment : cmdbar::ParsePromptSegments(hint.toUtf8().constData())) {
-    const auto text = QString::fromUtf8(segment.text.c_str()).toHtmlEscaped();
-    html += segment.isLink ? "<a href='" + QString::fromUtf8(segment.shortcut.c_str()).toHtmlEscaped() + "'>" + text + "</a>" : text;
+void FloatingCommandBar::RefreshGlyphs() {
+  if (!m_Grip || !m_SizeGrip || !m_Transcript) return;  // a style change during construction
+  const qreal dpr = devicePixelRatioF();
+  static_cast<QLabel*>(m_Grip)->setPixmap(CommandBarGlyph(CommandBarGlyphKind::DragGrip, dpr));
+  static_cast<QLabel*>(m_SizeGrip)->setPixmap(CommandBarGlyph(CommandBarGlyphKind::ResizeGrip, dpr));
+  findChild<QToolButton*>("commandOptions")->setIcon(QIcon(CommandBarGlyph(CommandBarGlyphKind::OptionsMenu, dpr)));
+  findChild<QToolButton*>("commandHistoryToggle")->setIcon(QIcon(CommandBarGlyph(
+      m_Transcript->isHidden() ? CommandBarGlyphKind::HistoryShow : CommandBarGlyphKind::HistoryHide, dpr)));
+}
+
+void FloatingCommandBar::changeEvent(QEvent* event) {
+  // A theme switch restyles the bar; its drawn glyphs take the new theme's colour with it.
+  if (event->type() == QEvent::StyleChange) RefreshGlyphs();
+  QFrame::changeEvent(event);
+}
+
+bool FloatingCommandBar::event(QEvent* event) {
+  // A screen with another scale factor needs the glyphs drawn again, or they turn blurry.
+  if (event->type() == QEvent::DevicePixelRatioChange) RefreshGlyphs();
+  return QFrame::event(event);
+}
+
+void FloatingCommandBar::SetPrompt(const QString& command, const QString& html) {
+  const bool active = !command.isEmpty();
+  const QString badge = active ? command : QString("COMMAND");
+  if (m_Badge->text() != badge) m_Badge->setText(badge);
+  if (m_Badge->property("active").toBool() != active) {
+    m_Badge->setProperty("active", active);
+    m_Badge->style()->unpolish(m_Badge); m_Badge->style()->polish(m_Badge);
   }
   if (m_Hint->text() == html) return;
-  m_Hint->setText(html); m_Hint->setVisible(!html.isEmpty()); Place();
+  m_Hint->setText(html); m_Hint->setVisible(!html.isEmpty());
+  // Both layouts cache the card's wrapped height; without this the bar keeps the old prompt's height.
+  m_Hint->parentWidget()->layout()->invalidate(); m_Hint->parentWidget()->updateGeometry();
+  Place();
 }
 // An ignored Return from QLineEdit must stop here rather than reaching the viewport's
 // repeat/finish-command handler and submitting a second, empty command.
