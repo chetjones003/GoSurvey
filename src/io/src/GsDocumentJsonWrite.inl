@@ -1434,8 +1434,23 @@ json BuildRoot(const AppCommandState& st) {
           json row = {{"gradingId", member.gradingId},
                       {"strips", member.strips ? json(*member.strips) : json::array()}};
           if (member.infill) row["infill"] = true;
+          // ADR-0017: written only when not the default, so older groups keep their exact bytes.
+          switch (member.mode) {
+            case CadGradingGroupMember::Mode::Auto: break;
+            case CadGradingGroupMember::Mode::Fixed: row["mode"] = "fixed"; break;
+            case CadGradingGroupMember::Mode::Shift: row["mode"] = "shift"; break;
+            case CadGradingGroupMember::Mode::ShiftTilt: row["mode"] = "tilt"; break;
+          }
+          if (member.edge == CadGradingGroupMember::Edge::Hard) row["edge"] = "hard";
           o["gradingMembers"].push_back(std::move(row));
         }
+        const CadGradingOptimizeSettings defaults;
+        const CadGradingOptimizeSettings& g = s.gradingOptimize;
+        if (g.toleranceFt3 != defaults.toleranceFt3 || g.pondingMinDepthFt != defaults.pondingMinDepthFt ||
+            g.rigid != defaults.rigid)
+          o["gradingOptimize"] = {{"toleranceFt3", g.toleranceFt3},
+                                  {"pondingMinDepthFt", g.pondingMinDepthFt},
+                                  {"rigid", g.rigid}};
       }
       // REQ-070: the style is a reference by name, and it is omitted when empty so a surface that
       // has never been given one writes exactly the bytes it wrote before styles existed.

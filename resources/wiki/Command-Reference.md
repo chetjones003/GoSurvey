@@ -256,9 +256,9 @@ for a compact list inside the program.
 | `FLELEV` | — | Feature line elevations: FLELEV <n> [SET\|GRADEAHEAD\|GRADEBACK\|RAISE\|INSERT\|DELETE …] | [[Commands/flelev]] |
 | `FLELEVEDIT` | — | Open the feature line elevation editor: FLELEVEDIT [<n>] | [[Commands/flelevedit]] |
 | `GRADING` | `GRD` | Side slopes from a feature line out to a surface, giving the daylight line | [[Commands/grading]] |
-| `GRADINGGROUP` | — | Grading group: GRADINGGROUP <name>[, Add/Remove/List] with selected gradings | [[Commands/gradinggroup]] |
+| `GRADINGGROUP` | — | Grading group: GRADINGGROUP <name>[, Add/Remove/List/Mode <m>/Edge <e>] with selected gradings | [[Commands/gradinggroup]] |
 | `GRADINGINFILL` | — | Create a grading infill from selected closed feature lines: GRADINGINFILL <group> | [[Commands/gradinginfill]] |
-| `GRADINGOPTIMIZE` | — | Raise or lower a grading group to balance cut and fill: GRADINGOPTIMIZE <ground>, <group>[, <net yd3>][, Preview][, Rigid][, Tolerance <yd3>][, Ponding <ft>] | [[Commands/gradingoptimize]] |
+| `GRADINGOPTIMIZE` | — | Raise or lower a grading group to balance cut and fill: GRADINGOPTIMIZE <ground>, <group>[, <net yd3>][, Preview][, Rigid/Redaylight][, Tolerance <yd3>][, Ponding <ft>] | [[Commands/gradingoptimize]] |
 | `MOVETOSURFACE` | — | Move selected block references to a surface: MOVETOSURFACE <surface> | [[Commands/movetosurface]] |
 | `PADSOLID` | `PAD` | Build cut and fill solids for a building pad: PADSOLID [<surface>, <pad elevation>] | [[Commands/padsolid]] |
 | `QUICKPROFILE` | `QPROF` | Quick profile along two points: QUICKPROFILE <surface>[, <x1>, <y1>, <x2>, <y2>] | [[Commands/quickprofile]] |

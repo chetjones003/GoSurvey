@@ -603,7 +603,7 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
              StartGradingCommand(st, log);
            }});
   reg.Add({"gradinggroup", "",
-           "Grading group: GRADINGGROUP <name>[, Add/Remove/List] with selected grading(s)",
+           "Grading group: GRADINGGROUP <name>[, Add/Remove/List/Mode <m>/Edge <e>] with selected grading(s)",
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              ExecuteGradingGroupCommand(st, args, log);

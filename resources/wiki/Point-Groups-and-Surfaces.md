@@ -250,7 +250,9 @@ You can also open any ribbon **Grading** tool and type `Group Earthwork` at its 
 
 - `GRADINGGROUP Earthwork, Add` adds selected grading results, moving them out of any previous group.
 - `GRADINGGROUP Earthwork, Remove` removes selected members and rebuilds the surface.
-- `GRADINGGROUP Earthwork, List` lists the group's members.
+- `GRADINGGROUP Earthwork, List` lists the group's members, with each one's mode and edge.
+- `GRADINGGROUP Earthwork, Mode Fixed` keeps the selected members still during Grading
+  Optimization; `Edge Hard` keeps their footprint when they move.
 - `VOLUMES Ground, Earthwork` reports cut, fill and net against the existing-ground surface.
 - **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) raises or lowers
   the whole group by one amount to balance cut and fill, or to reach a net volume you enter.

@@ -1673,23 +1673,24 @@ struct GradingOptimizationInputs {
 [[nodiscard]] bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
                                               const std::string& groupName, double targetNetYd3,
                                               GradingOptimizationInputs* out, std::string* why);
-/// ADR-0017: a grading group's sources resolved to plain data, so a worker can move the group and re-run its side
-/// slopes without touching the drawing. Gradings whose target surface is missing keep their footprint (a hard edge).
-struct GradingRedaylightPlan;
+/// ADR-0017: a grading group's members and sources resolved to plain data, so a worker can move the group without
+/// touching the drawing. Fixed members stay put; Slope members re-run their side slopes; Hard-edge members, and
+/// gradings whose target surface is missing, move whole.
+struct GradingOptimizationPlan;
 namespace GoSurvey::Terrain {
 struct GradingOptimizationResult;
 struct GradingOptimizationStep;
 }  // namespace GoSurvey::Terrain
-/// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, chained gradings).
-[[nodiscard]] std::shared_ptr<const GradingRedaylightPlan> PrepareGradingRedaylight(const AppCommandState& st,
-                                                                                    const std::string& groupName,
-                                                                                    std::string* why);
-/// The group surface with every member raised by \p offsetFt and its side slopes re-run, or null with why.
-[[nodiscard]] std::shared_ptr<const CadTin> BuildRedaylightedGroup(const GradingRedaylightPlan& plan, double offsetFt,
+/// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, every member Fixed,
+/// chained gradings). \p rigid is the v1 behaviour: only the group's strips move and every footprint stays.
+[[nodiscard]] std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(
+    const AppCommandState& st, const std::string& groupName, bool rigid, std::string* why);
+/// The group surface with every member that may move raised by \p offsetFt, or null with why.
+[[nodiscard]] std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan, double offsetFt,
                                                                    std::string* why);
-/// Issue #813's search with re-daylight trials: each step re-runs the side slopes, so it takes real steps.
-[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult OptimizeRedaylightedGroup(
-    const GradingRedaylightPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
+/// Issue #813's search over the plan's trials. Re-run side slopes bend net volume, so it can take several steps.
+[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult OptimizeGradingGroup(
+    const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
     const std::atomic<bool>* cancel,
     const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);

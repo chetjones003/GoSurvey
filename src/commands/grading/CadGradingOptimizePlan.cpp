@@ -1,9 +1,10 @@
-// ADR-0017: Grading Optimization moves a grading group's source feature lines and re-runs their side slopes.
+// ADR-0017: how Grading Optimization moves a grading group.
 //
-// A plan resolves the group's sources once, on the UI thread, into plain data. A trial then raises every member by
-// one offset, re-runs each member's daylight against its own target exactly as GRADING would, and builds the group
-// surface, all without touching drawing state, so the window can run trials on a worker. Apply runs the winning trial
-// again and writes it back to the feature lines and the group as one undo step.
+// A plan resolves the group's members and sources once, on the UI thread, into plain data. A trial raises every member
+// that may move by one offset: a Slope member re-runs its daylight against its own target exactly as GRADING would, a
+// Hard-edge member moves whole, and a Fixed member stays. It then builds the group surface, all without touching
+// drawing state, so the window can run trials on a worker. Apply runs the winning trial again and writes it back to
+// the feature lines and the group as one undo step. Rigid is the v1 behaviour: only the group's strips move.
 
 #include "CadCommandsInternal.hpp"
 #include "grading/CadGradingDaylight.hpp"
@@ -79,7 +80,7 @@ std::vector<double> Raised(std::vector<double> xyz, double offset) {
 
 }  // namespace
 
-struct GradingRedaylightPlan {
+struct GradingOptimizationPlan {
   /// A member whose side slopes re-run: its daylight line is rebuilt from its moved baseline.
   struct Graded {
     size_t member = 0;
@@ -97,23 +98,26 @@ struct GradingRedaylightPlan {
   };
   std::string groupName;
   double originX = 0.0, originY = 0.0;
+  bool rigid = false;
   std::vector<CadGradingGroupMember> members;  ///< as stored; a trial starts from these
+  std::vector<bool> moves;                     ///< parallel to members; false for a Fixed member
   std::vector<Graded> graded;
   std::vector<Linked> linked;
   std::vector<std::uint64_t> raisedLines;  ///< feature lines whose every elevation moves by the offset
-  int hardEdges = 0;                       ///< members that keep their footprint: no grading to re-run
+  int hardEdges = 0;                       ///< moving gradings that keep their footprint
+  int fixedMembers = 0;
 };
 
 namespace {
 
 /// One trial: the group's members moved by an offset, the rebuilt daylight lines and the surface they build.
-struct RedaylightTrial {
+struct MoveTrial {
   std::vector<CadGradingGroupMember> members;
   std::vector<std::vector<double>> daylights;  ///< parallel to plan.graded, drawing-local
   std::shared_ptr<CadTin> tin;
 };
 
-bool RunTrial(const GradingRedaylightPlan& plan, double offset, RedaylightTrial* trial, std::string* why) {
+bool RunTrial(const GradingOptimizationPlan& plan, double offset, MoveTrial* trial, std::string* why) {
   trial->members = plan.members;
   trial->daylights.assign(plan.graded.size(), {});
   std::vector<bool> done(plan.members.size(), false);
@@ -129,7 +133,7 @@ bool RunTrial(const GradingRedaylightPlan& plan, double offset, RedaylightTrial*
         *why = "the side slopes of \"" + graded.name + "\" no longer reach the ground at every station";
         if (line.offSurface > 0) *why += " (" + std::to_string(line.offSurface) + " run past the surface edge)";
         else if (line.neverMet > 0) *why += " (" + std::to_string(line.neverMet) + " never meet it)";
-        *why += ". Use Rigid to keep the footprints.";
+        *why += ". Make it a hard edge, or use Rigid to keep the footprints.";
       }
       return false;
     }
@@ -146,7 +150,7 @@ bool RunTrial(const GradingRedaylightPlan& plan, double offset, RedaylightTrial*
     done[link.member] = true;
   }
   for (size_t m = 0; m < trial->members.size(); ++m) {
-    if (done[m] || !trial->members[m].strips) continue;
+    if (done[m] || !plan.moves[m] || !trial->members[m].strips) continue;
     auto strips = *trial->members[m].strips;
     for (auto& strip : strips) strip = Raised(std::move(strip), offset);
     trial->members[m].strips = std::make_shared<const std::vector<std::vector<double>>>(std::move(strips));
@@ -157,12 +161,25 @@ bool RunTrial(const GradingRedaylightPlan& plan, double offset, RedaylightTrial*
   return trial->tin != nullptr;
 }
 
+/// The grading definition behind member \p m, or null for an infill or a grading whose line is gone.
+const CadGradingDefinition* GradingOf(const AppCommandState& st, const CadGradingGroupMember& m) {
+  if (m.infill) return nullptr;
+  const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, m.gradingId);
+  if (ix < 0 || static_cast<size_t>(ix) >= st.drawing.featureLineInfo.size()) return nullptr;
+  const auto& grading = st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading;
+  return grading ? &*grading : nullptr;
+}
+
+void AddOnce(std::vector<std::uint64_t>& lines, std::uint64_t id) {
+  if (id != 0 && std::find(lines.begin(), lines.end(), id) == lines.end()) lines.push_back(id);
+}
+
 }  // namespace
 
-std::shared_ptr<const GradingRedaylightPlan> PrepareGradingRedaylight(const AppCommandState& st,
-                                                                      const std::string& groupName,
-                                                                      std::string* why) {
-  const auto refuse = [why](std::string message) -> std::shared_ptr<const GradingRedaylightPlan> {
+std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(const AppCommandState& st,
+                                                                              const std::string& groupName,
+                                                                              bool rigid, std::string* why) {
+  const auto refuse = [why](std::string message) -> std::shared_ptr<const GradingOptimizationPlan> {
     if (why) *why = std::move(message);
     return nullptr;
   };
@@ -173,12 +190,40 @@ std::shared_ptr<const GradingRedaylightPlan> PrepareGradingRedaylight(const AppC
   const std::uint64_t groupId = static_cast<size_t>(groupIx) < st.drawing.cadSurfaceAttrs.size()
                                     ? st.drawing.cadSurfaceAttrs[static_cast<size_t>(groupIx)].id
                                     : 0;
+  const auto& members = group.gradingMembers;
 
-  auto plan = std::make_shared<GradingRedaylightPlan>();
+  auto plan = std::make_shared<GradingOptimizationPlan>();
   plan->groupName = group.name;
   plan->originX = st.drawing.worldDocumentOriginX;
   plan->originY = st.drawing.worldDocumentOriginY;
-  plan->members = group.gradingMembers;
+  plan->rigid = rigid;
+  plan->members = members;
+
+  // An infill on a grading's baseline or daylight line is the same feature as that grading, so it takes the
+  // grading's mode and edge.
+  std::vector<const CadGradingDefinition*> defs(members.size(), nullptr);
+  for (size_t m = 0; m < members.size(); ++m) defs[m] = GradingOf(st, members[m]);
+  std::vector<CadGradingGroupMember::Mode> mode(members.size());
+  std::vector<CadGradingGroupMember::Edge> edge(members.size());
+  for (size_t m = 0; m < members.size(); ++m) {
+    mode[m] = members[m].mode;
+    edge[m] = members[m].edge;
+    if (!members[m].infill) continue;
+    for (size_t g = 0; g < members.size(); ++g)
+      if (defs[g] && (members[m].gradingId == defs[g]->baselineId || members[m].gradingId == members[g].gradingId)) {
+        mode[m] = members[g].mode;
+        edge[m] = members[g].edge;
+        break;
+      }
+  }
+  plan->moves.resize(members.size());
+  for (size_t m = 0; m < members.size(); ++m) {
+    plan->moves[m] = mode[m] != CadGradingGroupMember::Mode::Fixed;
+    if (!plan->moves[m]) ++plan->fixedMembers;
+  }
+  if (plan->fixedMembers == static_cast<int>(members.size()))
+    return refuse("Every member of \"" + group.name + "\" is Fixed, so nothing can move.");
+  if (rigid) return plan;  // v1: only the group's strips move; no source line is read or written
 
   std::map<std::uint64_t, std::shared_ptr<const RedaylightTarget>> targets;
   const auto targetFor = [&](std::uint64_t surfaceId) -> std::shared_ptr<const RedaylightTarget> {
@@ -190,34 +235,35 @@ std::shared_ptr<const GradingRedaylightPlan> PrepareGradingRedaylight(const AppC
     targets[surfaceId] = made;
     return made;
   };
+  std::vector<std::uint64_t> frozenLines;  // lines of Fixed members, which nothing may move
   const auto raise = [&](std::uint64_t id) {
     std::vector<double> xyz;
     bool closed = false;
-    if (FeatureLineXyz(st, id, &xyz, &closed) &&
-        std::find(plan->raisedLines.begin(), plan->raisedLines.end(), id) == plan->raisedLines.end())
-      plan->raisedLines.push_back(id);
+    if (FeatureLineXyz(st, id, &xyz, &closed)) AddOnce(plan->raisedLines, id);
   };
 
   // Gradings first, so infills can find the lines they follow.
-  for (size_t m = 0; m < group.gradingMembers.size(); ++m) {
-    const auto& member = group.gradingMembers[m];
+  for (size_t m = 0; m < members.size(); ++m) {
+    const auto& member = members[m];
     if (member.infill) continue;
-    const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, member.gradingId);
-    const CadGradingDefinition* def =
-        ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size() &&
-                st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading
-            ? &*st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading
-            : nullptr;
-    GradingRedaylightPlan::Graded graded;
+    const CadGradingDefinition* def = defs[m];
+    if (!plan->moves[m]) {
+      AddOnce(frozenLines, member.gradingId);
+      if (def) AddOnce(frozenLines, def->baselineId);
+      continue;
+    }
+    GradingOptimizationPlan::Graded graded;
     std::vector<double> daylight;
     bool daylightClosed = false;
     const bool usable =
-        def && FeatureLineXyz(st, def->baselineId, &graded.baselineLocal, &graded.closed) &&
+        edge[m] == CadGradingGroupMember::Edge::Slope && def &&
+        FeatureLineXyz(st, def->baselineId, &graded.baselineLocal, &graded.closed) &&
         FeatureLineXyz(st, member.gradingId, &daylight, &daylightClosed) &&
         daylight.size() == graded.baselineLocal.size() && daylightClosed == graded.closed;
-    if (usable) graded.target = def->target == CadGradingDefinition::Target::Surface ? targetFor(def->surfaceId) : nullptr;
+    if (usable)
+      graded.target = def->target == CadGradingDefinition::Target::Surface ? targetFor(def->surfaceId) : nullptr;
     if (!usable || (def->target == CadGradingDefinition::Target::Surface && !graded.target)) {
-      // A hard edge: the member moves whole, footprint and all, as in v1.
+      // A hard edge, by choice or because there is nothing to re-run: the member moves whole, footprint and all.
       ++plan->hardEdges;
       raise(member.gradingId);
       if (def) raise(def->baselineId);
@@ -232,9 +278,13 @@ std::shared_ptr<const GradingRedaylightPlan> PrepareGradingRedaylight(const AppC
   }
   for (const auto& graded : plan->graded) raise(graded.baselineId);
 
-  for (size_t m = 0; m < group.gradingMembers.size(); ++m) {
-    const auto& member = group.gradingMembers[m];
+  for (size_t m = 0; m < members.size(); ++m) {
+    const auto& member = members[m];
     if (!member.infill) continue;
+    if (!plan->moves[m]) {
+      AddOnce(frozenLines, member.gradingId);
+      continue;
+    }
     bool linked = false;
     for (size_t g = 0; g < plan->graded.size() && !linked; ++g) {
       const auto& graded = plan->graded[g];
@@ -253,30 +303,37 @@ std::shared_ptr<const GradingRedaylightPlan> PrepareGradingRedaylight(const AppC
       return refuse("\"" + graded.name +
                     "\" is also the baseline or boundary of another member. Re-daylight cannot move chained "
                     "gradings yet; use Rigid.");
+  for (const std::uint64_t id : frozenLines) {
+    const bool moved = std::find(plan->raisedLines.begin(), plan->raisedLines.end(), id) != plan->raisedLines.end() ||
+                       std::any_of(plan->graded.begin(), plan->graded.end(),
+                                   [id](const auto& g) { return g.daylightId == id; });
+    if (moved)
+      return refuse("\"" + FeatureLineName(st, id) +
+                    "\" belongs to a Fixed member and to one that moves. Make both Fixed, or neither.");
+  }
   return plan;
 }
 
-std::shared_ptr<const CadTin> BuildRedaylightedGroup(const GradingRedaylightPlan& plan, double offsetFt,
+std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan, double offsetFt,
                                                      std::string* why) {
-  RedaylightTrial trial;
+  MoveTrial trial;
   if (!RunTrial(plan, offsetFt, &trial, why)) return nullptr;
   return trial.tin;
 }
 
-int RedaylightedGradingCount(const GradingRedaylightPlan& plan) { return static_cast<int>(plan.graded.size()); }
+GradingPlanCounts CountGradingPlan(const GradingOptimizationPlan& plan) {
+  return {static_cast<int>(plan.graded.size()), plan.hardEdges, plan.fixedMembers};
+}
 
-int RedaylightHardEdgeCount(const GradingRedaylightPlan& plan) { return plan.hardEdges; }
-
-GoSurvey::Terrain::GradingOptimizationResult OptimizeRedaylightedGroup(
-    const GradingRedaylightPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
+GoSurvey::Terrain::GradingOptimizationResult OptimizeGradingGroup(
+    const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
     const std::atomic<bool>* cancel,
     const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep) {
   std::string lastWhy;
   const auto volumeAt = [&](double offset, SurfaceVolumeResult* volume) {
-    RedaylightTrial trial;
+    MoveTrial trial;
     if (!RunTrial(plan, offset, &trial, &lastWhy)) return false;
-    *volume = ComputeSurfaceVolume(ground.vertsXyz, ground.indices, trial.tin->vertsXyz,
-                                                      trial.tin->indices);
+    *volume = ComputeSurfaceVolume(ground.vertsXyz, ground.indices, trial.tin->vertsXyz, trial.tin->indices);
     return true;
   };
   auto result = GoSurvey::Terrain::OptimizeGradingOffset(volumeAt, targetNetFt3, toleranceFt3, cancel, onStep);
@@ -287,9 +344,10 @@ GoSurvey::Terrain::GradingOptimizationResult OptimizeRedaylightedGroup(
   return result;
 }
 
-bool ApplyGradingRedaylight(AppCommandState& st, size_t groupIx, const GradingRedaylightPlan& plan, double offsetFt,
-                            std::vector<std::string>& log) {
-  RedaylightTrial trial;
+bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const GradingOptimizationPlan& plan,
+                              double offsetFt, const CadGradingOptimizeSettings& settings,
+                              std::vector<std::string>& log) {
+  MoveTrial trial;
   std::string why;
   if (!RunTrial(plan, offsetFt, &trial, &why)) {
     log.push_back("GRADINGOPTIMIZE - nothing changed; " + why);
@@ -321,6 +379,7 @@ bool ApplyGradingRedaylight(AppCommandState& st, size_t groupIx, const GradingRe
   }
   CadSurface candidate = st.drawing.cadSurfaces[groupIx];
   candidate.gradingMembers = std::move(trial.members);
+  candidate.gradingOptimize = settings;
   std::vector<std::string> buildLog;
   if (!BuildSurfaceFromSources(st, candidate, buildLog)) {
     for (const std::string& line : buildLog) log.push_back(line);

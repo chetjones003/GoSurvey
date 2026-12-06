@@ -1787,6 +1787,22 @@ struct CadGradingGroupMember {
   // new strips without copying every coordinate into every snapshot.
   std::shared_ptr<const std::vector<std::vector<double>>> strips;
   bool infill = false;
+  /// ADR-0017: how Grading Optimization may move this member. Auto is Shift for a flat member and Shift + tilt
+  /// for a sloped one. An infill whose boundary is a grading's baseline or daylight line follows that grading's
+  /// mode and edge, since the two are one feature.
+  enum class Mode : std::uint8_t { Auto, Fixed, Shift, ShiftTilt };
+  /// Slope: the daylight grading re-runs to the ground as the member moves. Hard: the footprint stays put (a wall
+  /// or curb); the member moves whole.
+  enum class Edge : std::uint8_t { Slope, Hard };
+  Mode mode = Mode::Auto;
+  Edge edge = Edge::Slope;
+};
+
+/// ADR-0017: a grading group's Grading Optimization settings, as last applied. Defaults match the typed command.
+struct CadGradingOptimizeSettings {
+  double toleranceFt3 = 0.27;       ///< target met within this (0.01 yd3); kGradingOptimizationToleranceFt3
+  double pondingMinDepthFt = 0.05;  ///< shallower water is a puddle; kPondingMinDepthFt
+  bool rigid = false;               ///< true: every member keeps its footprint and no source line moves
 };
 
 /// A named TIN surface (REQ-068).
@@ -1806,6 +1822,7 @@ struct CadSurface {
   /// REQ-508: viewport-only triangle reduction; source/query TIN data is never changed.
   bool reducedDisplayLod = false;
   std::vector<CadGradingGroupMember> gradingMembers;
+  CadGradingOptimizeSettings gradingOptimize;  ///< meaningful only on a grading group
   std::string name;  ///< Unique within the drawing.
   SurfaceKind kind = SurfaceKind::Tin;
   std::string description;

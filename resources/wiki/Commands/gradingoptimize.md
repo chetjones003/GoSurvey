@@ -52,8 +52,12 @@ What the window shows:
 | `GRADINGOPTIMIZE <ground>, <group>, <net yd3>` | Reach that net volume |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Preview` | Report the move without making it |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Rigid` | Move the group only; keep every footprint and source line |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Redaylight` | Move the sources and re-run side slopes (the default) |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Tolerance <yd3>` | Count the target as met within this many yd3 (default 0.01) |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Ponding <ft>` | Warn only about water at least this deep (default 0.05) |
+
+Rigid or Redaylight, the tolerance and the ponding depth are saved with the group when you apply,
+and a later run that leaves them out uses the saved ones. The window opens with them too.
 
 The target is met within the tolerance, 0.01 yd3 unless you set another. GoSurvey refuses, and changes nothing, when the group is not
 built, the two surfaces do not overlap, or no elevation change reaches the target. A read-only
@@ -74,14 +78,17 @@ re-runs each daylight line to the ground with that grading's own slopes and targ
 group. All of it is one undo step. Because the sources moved, editing a member's grading later keeps
 the move.
 
-- A grading whose target surface is gone, or whose baseline no longer matches its daylight line,
-  keeps its footprint and moves whole. The command says how many did.
+- A member set to Fixed with [[Commands/gradinggroup]] stays put. If every member is Fixed, the
+  command refuses. A line shared by a Fixed member and a moving one is refused too.
+- A grading with a Hard edge, or whose target surface is gone, or whose baseline no longer matches
+  its daylight line, keeps its footprint and moves whole. The command says how many did.
 - A grading built from another member's daylight line (a chained grading) cannot re-run yet; the
-  command refuses and suggests `Rigid`.
+  command refuses and suggests a Hard edge or `Rigid`.
 - When a moved slope can no longer reach the ground at every station, the command refuses and says
   which grading, rather than leave a gap.
 
-With `Rigid`, or the window option off, the move is stored in the group only. Daylight side slopes
+With `Rigid`, or the window option off, the move is stored in the group only (Fixed members still
+stay put). Daylight side slopes
 move as they are, so after a move a slope's outer edge sits above or below the ground by the same
 amount. Editing a member's grading, or re-adding a member, rebuilds that member from its unmoved
 source; run the optimization again afterwards to move the whole group together.

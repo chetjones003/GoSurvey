@@ -105,3 +105,47 @@ EXPECT NOLOG "side slopes re-run"
 EXPECT ELEVATION FEATURELINE 0 104.9163
 EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
 CHECK ALL
+
+# --- member modes and edges (ADR-0017): List shows them; Mode/Edge set them on the selected members --------
+CMD SELECT
+ESC
+CMD GRADINGGROUP Pad, List
+EXPECT LOG " - auto, slope"
+# The group's own surface now fills the daylight window, so pick the pad edge: a baseline stands for its grading.
+BOX 38 38 162 162 WINDOW
+EXPECT SELECTED 1
+CMD GRADINGGROUP Pad, Mode Sideways
+EXPECT LOG "GRADINGGROUP - Mode is Auto, Fixed, Shift or Tilt, not "sideways"."
+CMD GRADINGGROUP Pad, Mode Fixed
+EXPECT LOG "GRADINGGROUP - "Pad": 2 member(s) now fixed."
+# The pad edge is both the grading's baseline and the infill's boundary, so both members are Fixed.
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 100, Redaylight, Preview
+EXPECT LOG "Every member of "Pad" is Fixed, so nothing can move."
+UNDO
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 100, Redaylight, Preview
+EXPECT NOLOG "is Fixed"
+
+# A hard edge moves whole: the daylight line keeps its footprint and rises with the pad.
+BOX 38 38 162 162 WINDOW
+CMD GRADINGGROUP Pad, Edge Hard
+EXPECT LOG "GRADINGGROUP - "Pad": 2 member(s) now hard edge."
+CMD SELECT
+ESC
+CMD GRADINGGROUP Pad, List
+EXPECT LOG " - auto, hard edge"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 150, Redaylight, Tolerance 5
+EXPECT LOG "1 grading moved whole, keeping the footprint"
+EXPECT NOLOG "side slopes re-run"
+# Same x and y as before; z is 101.653973 plus the 0.0779 ft lift.
+EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.731903
+CHECK ALL
+
+# --- modes, edges and the Apply's settings survive DWG save and reopen ---------------------------------
+SAVEAS %OUT%/grading-optimize-modes.dwg
+NEW
+OPEN %OUT%/grading-optimize-modes.dwg
+CMD GRADINGGROUP Pad, List
+EXPECT LOG " - auto, hard edge"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 200, Preview
+EXPECT LOG "within 5.0000 yd3"
+CHECK ALL

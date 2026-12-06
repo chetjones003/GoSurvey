@@ -29,6 +29,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -99,6 +100,7 @@ public:
     setWindowFlag(Qt::WindowMaximizeButtonHint, true);
     setSizeGripEnabled(true);
     Build(grounds, groups);
+    LoadGroupSettings();
     resize(1240, 800);
     setMinimumSize(980, 620);
 
@@ -285,7 +287,10 @@ private:
     connect(m_Target, &QRadioButton::toggled, this, rerun);
     connect(m_TargetYd3, &QDoubleSpinBox::valueChanged, this, rerun);
     connect(m_Ground, &QComboBox::currentIndexChanged, this, rerun);
-    connect(m_Group, &QComboBox::currentIndexChanged, this, rerun);
+    connect(m_Group, &QComboBox::currentIndexChanged, this, [this, rerun] {
+      LoadGroupSettings();
+      rerun();
+    });
     connect(m_Redaylight, &QCheckBox::toggled, this, rerun);
     connect(m_ToleranceYd3, &QDoubleSpinBox::valueChanged, this, rerun);
     connect(m_PondingFt, &QDoubleSpinBox::valueChanged, this, rerun);
@@ -301,16 +306,26 @@ private:
     });
     connect(m_Apply, &QPushButton::clicked, this, [this] {
       m_Command = "GRADINGOPTIMIZE " + m_Ground->currentText() + ", " + m_Group->currentText() + ", " +
-                  QString::number(TargetYd3(), 'g', 17) + (m_Redaylight->isChecked() ? "" : ", Rigid");
-      // Only settings changed from their defaults are spelled out, so the usual command stays short.
-      const double defaultTolYd3 = GoSurvey::Terrain::kGradingOptimizationToleranceFt3 / kCubicFeetPerCubicYard;
-      if (std::abs(m_ToleranceYd3->value() - defaultTolYd3) > 1e-9)
-        m_Command += ", Tolerance " + QString::number(m_ToleranceYd3->value(), 'f', m_ToleranceYd3->decimals());
-      if (std::abs(m_PondingFt->value() - GoSurvey::Terrain::kPondingMinDepthFt) > 1e-9)
-        m_Command += ", Ponding " + QString::number(m_PondingFt->value(), 'f', m_PondingFt->decimals());
+                  QString::number(TargetYd3(), 'g', 17) + (m_Redaylight->isChecked() ? ", Redaylight" : ", Rigid");
+      // Every setting is spelled out: a setting left out would come from the group's last Apply, not this window.
+      m_Command += ", Tolerance " + QString::number(m_ToleranceYd3->value(), 'f', m_ToleranceYd3->decimals()) +
+                   ", Ponding " + QString::number(m_PondingFt->value(), 'f', m_PondingFt->decimals());
       accept();
     });
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
+  }
+
+  // The group's settings from its last Apply (ADR-0017), shown without starting a second run.
+  void LoadGroupSettings() {
+    for (const CadSurface& surface : m_State.drawing.cadSurfaces) {
+      if (!surface.gradingGroup || QString::fromStdString(surface.name) != m_Group->currentText()) continue;
+      const CadGradingOptimizeSettings& g = surface.gradingOptimize;
+      const QSignalBlocker b1(m_Redaylight), b2(m_ToleranceYd3), b3(m_PondingFt);
+      m_Redaylight->setChecked(!g.rigid);
+      m_ToleranceYd3->setValue(g.toleranceFt3 / kCubicFeetPerCubicYard);
+      m_PondingFt->setValue(g.pondingMinDepthFt);
+      return;
+    }
   }
 
   double TargetYd3() const { return m_Target->isChecked() ? m_TargetYd3->value() : 0.0; }
@@ -375,9 +390,10 @@ private:
       refuse(why);
       return;
     }
-    // ADR-0017: with re-daylight each trial re-runs the side slopes, from sources resolved here on the UI thread.
-    std::shared_ptr<const GradingRedaylightPlan> plan;
-    if (m_Redaylight->isChecked() && !(plan = PrepareGradingRedaylight(m_State, in.groupName, &why))) {
+    // ADR-0017: every trial moves the members by their modes and edges, from sources resolved here on the UI thread.
+    const std::shared_ptr<const GradingOptimizationPlan> plan =
+        PrepareGradingOptimizationPlan(m_State, in.groupName, !m_Redaylight->isChecked(), &why);
+    if (!plan) {
       refuse(why);
       return;
     }
@@ -418,16 +434,13 @@ private:
         QMetaObject::invokeMethod(this, [this, id, step, at] { OnStep(id, step, at); }, Qt::QueuedConnection);
       };
       const GradingOptimizationResult result =
-          plan ? OptimizeRedaylightedGroup(*plan, *in.ground, in.targetNetFt3, toleranceFt3, &m_Cancel, onStep)
-               : GoSurvey::Terrain::OptimizeGradingElevationOffset(in.ground->vertsXyz, in.ground->indices,
-                                                                   in.design->vertsXyz, in.design->indices,
-                                                                   in.targetNetFt3, toleranceFt3, &m_Cancel,
-                                                                   onStep);
+          OptimizeGradingGroup(*plan, *in.ground, in.targetNetFt3, toleranceFt3, &m_Cancel, onStep);
       const double total = ms();
-      if (plan && result.succeeded && result.elevationOffset != 0.0) {
-        // The footprints moved, so picture the group where the search left it. Its elevations are held back by the
-        // offset, because every view draws the design at its own elevation plus the step's offset.
-        if (const auto moved = BuildRedaylightedGroup(*plan, result.elevationOffset, nullptr)) {
+      if (result.succeeded && result.elevationOffset != 0.0) {
+        // Footprints and Fixed members do not follow a plain shift, so picture the group where the search left it.
+        // Its elevations are held back by the offset, because every view draws the design at its own elevation plus
+        // the step's offset.
+        if (const auto moved = BuildMovedGradingGroup(*plan, result.elevationOffset, nullptr)) {
           auto picture = std::make_shared<GradingOptimizationPicture>(GoSurvey::Terrain::PictureGradingOptimization(
               in.ground->vertsXyz, in.ground->indices, moved->vertsXyz, moved->indices,
               GoSurvey::Terrain::kGradingOptimizationPictureCells,

@@ -44,7 +44,7 @@ EXPECT LOG "GRADINGOPTIMIZE - usage"
 CMD GRADINGOPTIMIZE Pad, Existing Ground
 EXPECT LOG "GRADINGOPTIMIZE - nothing changed. "Existing Ground" is not a grading group."
 CMD GRADINGOPTIMIZE Existing Ground, Pad, lots
-EXPECT LOG ""lots" is not a target net volume, Preview, Rigid, Tolerance or Ponding."
+EXPECT LOG ""lots" is not a target net volume, Preview, Rigid, Redaylight, Tolerance or Ponding."
 
 # --- Preview reports the move and leaves the pad where it is ---------------------------------------
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
@@ -113,5 +113,5 @@ EXPECT LOG "GRADINGOPTIMIZE - the tolerance must be above 0 yd3."
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Ponding -1
 EXPECT LOG "GRADINGOPTIMIZE - the ponding depth cannot be negative."
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Tolerance lots
-EXPECT LOG ""Tolerance lots" is not a target net volume, Preview, Rigid, Tolerance or Ponding."
+EXPECT LOG ""Tolerance lots" is not a target net volume, Preview, Rigid, Redaylight, Tolerance or Ponding."
 CHECK ALL

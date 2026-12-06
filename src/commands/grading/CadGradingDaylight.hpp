@@ -36,12 +36,16 @@ struct GradingDaylightLine {
                                                                    const std::vector<double>& daylightLocalXyz,
                                                                    bool closed);
 
-/// How many members of \p plan re-run their side slopes, and how many keep their footprint.
-[[nodiscard]] int RedaylightedGradingCount(const GradingRedaylightPlan& plan);
-[[nodiscard]] int RedaylightHardEdgeCount(const GradingRedaylightPlan& plan);
+/// What a plan will do: gradings whose side slopes re-run, moving gradings that keep their footprint, and members
+/// that stay put.
+struct GradingPlanCounts {
+  int reDaylighted = 0, hardEdges = 0, fixed = 0;
+};
+[[nodiscard]] GradingPlanCounts CountGradingPlan(const GradingOptimizationPlan& plan);
 
-/// ADR-0017: writes a re-daylight trial at \p offsetFt back to the drawing as one undo step: raises the baselines and
-/// the other source lines, rewrites each re-run daylight line, and replaces the group at \p groupIx. Changes nothing,
-/// and says why in \p log, when the trial fails or a source line has changed since \p plan was made.
-bool ApplyGradingRedaylight(AppCommandState& st, size_t groupIx, const GradingRedaylightPlan& plan, double offsetFt,
-                            std::vector<std::string>& log);
+/// ADR-0017: writes the trial at \p offsetFt back to the drawing as one undo step: raises the baselines and the other
+/// source lines, rewrites each re-run daylight line, and replaces the group at \p groupIx, storing \p settings on it.
+/// Changes nothing, and says why in \p log, when the trial fails or a source line has changed since \p plan was made.
+bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const GradingOptimizationPlan& plan,
+                              double offsetFt, const CadGradingOptimizeSettings& settings,
+                              std::vector<std::string>& log);

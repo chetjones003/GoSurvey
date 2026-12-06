@@ -1746,9 +1746,23 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           CadGradingGroupMember member;
           member.gradingId = row["gradingId"].get<std::uint64_t>();
           member.infill = row.value("infill", false);
+          const std::string mode = row.value("mode", std::string());
+          member.mode = mode == "fixed"   ? CadGradingGroupMember::Mode::Fixed
+                        : mode == "shift" ? CadGradingGroupMember::Mode::Shift
+                        : mode == "tilt"  ? CadGradingGroupMember::Mode::ShiftTilt
+                                          : CadGradingGroupMember::Mode::Auto;
+          member.edge = row.value("edge", std::string()) == "hard" ? CadGradingGroupMember::Edge::Hard
+                                                                   : CadGradingGroupMember::Edge::Slope;
           member.strips = std::make_shared<const std::vector<std::vector<double>>>(
               row["strips"].get<std::vector<std::vector<double>>>());
           s.gradingMembers.push_back(std::move(member));
+        }
+        if (el.contains("gradingOptimize") && el["gradingOptimize"].is_object()) {
+          const auto& g = el["gradingOptimize"];
+          CadGradingOptimizeSettings& settings = s.gradingOptimize;
+          settings.toleranceFt3 = g.value("toleranceFt3", settings.toleranceFt3);
+          settings.pondingMinDepthFt = g.value("pondingMinDepthFt", settings.pondingMinDepthFt);
+          settings.rigid = g.value("rigid", settings.rigid);
         }
       }
       s.name = el.value("name", std::string());

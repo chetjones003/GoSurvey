@@ -19,6 +19,7 @@
 #include "BrepJson.hpp"
 
 #include <algorithm>
+#include <initializer_list>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -1339,6 +1340,20 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
   if (doc.contains("surfaces") && doc["surfaces"].is_array()) {
     for (const auto& surface : doc["surfaces"]) {
       if (!surface.is_object() || !surface.contains("gradingMembers")) continue;
+      if (surface.contains("gradingOptimize")) {
+        const auto& g = surface["gradingOptimize"];
+        const auto positive = [&g](const char* key, bool allowZero) {
+          if (!g.contains(key)) return true;
+          if (!g[key].is_number()) return false;
+          const double v = g[key].get<double>();
+          return std::isfinite(v) && (allowZero ? v >= 0.0 : v > 0.0);
+        };
+        if (!g.is_object() || !positive("toleranceFt3", false) || !positive("pondingMinDepthFt", true) ||
+            (g.contains("rigid") && !g["rigid"].is_boolean())) {
+          log.push_back("Invalid grading optimization settings in drawing.");
+          return false;
+        }
+      }
       const auto& members = surface["gradingMembers"];
       if (!members.is_array()) {
         log.push_back("Invalid grading group membership in drawing.");
@@ -1353,6 +1368,16 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
         }
         if (row.contains("infill") && !row["infill"].is_boolean()) {
           log.push_back("Invalid grading group member in drawing.");
+          return false;
+        }
+        const auto knownWord = [&row](const char* key, std::initializer_list<const char*> words) {
+          if (!row.contains(key)) return true;
+          if (!row[key].is_string()) return false;
+          const std::string value = row[key].get<std::string>();
+          return std::any_of(words.begin(), words.end(), [&](const char* w) { return value == w; });
+        };
+        if (!knownWord("mode", {"fixed", "shift", "tilt"}) || !knownWord("edge", {"hard"})) {
+          log.push_back("Invalid grading group member mode or edge in drawing.");
           return false;
         }
         const auto id = row["gradingId"].get<std::uint64_t>();

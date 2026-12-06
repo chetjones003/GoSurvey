@@ -420,6 +420,8 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
         rebuilt.strips = std::make_shared<const std::vector<std::vector<double>>>(
             std::vector<std::vector<double>>{std::move(ring)});
       }
+      rebuilt.mode = it->mode;  // ADR-0017: how it may move is the user's, not the grading's
+      rebuilt.edge = it->edge;
       candidate.gradingMembers[static_cast<size_t>(
           it - group.gradingMembers.begin())] = std::move(rebuilt);
       if (!BuildSurfaceFromSources(st, candidate, log)) {
@@ -524,6 +526,83 @@ bool SnapshotGradingMember(const AppCommandState &st, std::uint64_t id,
 
 } // namespace
 
+namespace {
+
+const char* GradingMemberModeName(CadGradingGroupMember::Mode mode) {
+  switch (mode) {
+    case CadGradingGroupMember::Mode::Auto: return "auto";
+    case CadGradingGroupMember::Mode::Fixed: return "fixed";
+    case CadGradingGroupMember::Mode::Shift: return "shift";
+    case CadGradingGroupMember::Mode::ShiftTilt: return "shift + tilt";
+  }
+  return "auto";
+}
+
+/// ADR-0017: GRADINGGROUP <name>, Mode <m> / Edge <e> on the selected members. A selected baseline stands for the
+/// grading built from it. One undo step; the group's surface does not change.
+void SetGradingMemberMoves(AppCommandState& st, int groupIx, bool setMode, const std::string& value,
+                           std::vector<std::string>& log) {
+  using Mode = CadGradingGroupMember::Mode;
+  using Edge = CadGradingGroupMember::Edge;
+  const char* what = setMode ? "Mode" : "Edge";
+  if (groupIx < 0) {
+    log.push_back("GRADINGGROUP - no such group.");
+    return;
+  }
+  Mode mode = Mode::Auto;
+  Edge edge = Edge::Slope;
+  if (setMode) {
+    if (value == "auto") mode = Mode::Auto;
+    else if (value == "fixed") mode = Mode::Fixed;
+    else if (value == "shift") mode = Mode::Shift;
+    else if (value == "tilt" || value == "shift + tilt" || value == "shifttilt") mode = Mode::ShiftTilt;
+    else {
+      log.push_back("GRADINGGROUP - Mode is Auto, Fixed, Shift or Tilt, not \"" + value + "\".");
+      return;
+    }
+  } else if (value == "slope" || value == "hard") {
+    edge = value == "hard" ? Edge::Hard : Edge::Slope;
+  } else {
+    log.push_back("GRADINGGROUP - Edge is Slope or Hard, not \"" + value + "\".");
+    return;
+  }
+  CadSurface& group = st.drawing.cadSurfaces[static_cast<size_t>(groupIx)];
+  std::vector<size_t> picked;
+  for (const auto& e : st.selection) {
+    if (e.type != SelectedEntity::Type::FeatureLine || e.index < 0 ||
+        static_cast<size_t>(e.index) >= st.drawing.featureLineAttrs.size())
+      continue;
+    const std::uint64_t id = st.drawing.featureLineAttrs[static_cast<size_t>(e.index)].id;
+    for (size_t m = 0; m < group.gradingMembers.size(); ++m) {
+      const auto& member = group.gradingMembers[m];
+      bool hit = member.gradingId == id;
+      if (!hit && !member.infill) {
+        const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, member.gradingId);
+        hit = ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size() &&
+              st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading &&
+              st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading->baselineId == id;
+      }
+      if (hit && std::find(picked.begin(), picked.end(), m) == picked.end()) picked.push_back(m);
+    }
+  }
+  if (picked.empty()) {
+    log.push_back("GRADINGGROUP - select members of \"" + group.name + "\" (or their baselines) to set their " +
+                  what + ".");
+    return;
+  }
+  PushUndoSnapshot(st, std::string("Grading group member ") + (setMode ? "mode" : "edge"));
+  CadSurface& changed = st.drawing.cadSurfaces[static_cast<size_t>(groupIx)];
+  for (const size_t m : picked) {
+    if (setMode) changed.gradingMembers[m].mode = mode;
+    else changed.gradingMembers[m].edge = edge;
+  }
+  log.push_back("GRADINGGROUP - \"" + changed.name + "\": " + std::to_string(picked.size()) + " member(s) now " +
+                (setMode ? std::string(GradingMemberModeName(mode)) : (edge == Edge::Hard ? "hard edge" : "slope")) +
+                ".");
+}
+
+}  // namespace
+
 /// REQ-404: assign selected grading results to a named ordinary design surface.
 /// Validate and build temporary surfaces before publishing one undoable
 /// membership change.
@@ -531,13 +610,18 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
                                 std::vector<std::string> &log) {
   const auto fields = SplitCommaFields(args);
   const std::string name = fields.empty() ? std::string() : fields[0];
-  const std::string verb =
+  const std::string option =
       fields.size() > 1 ? StringUtil::toLowerAsciiCopy(fields[1]) : "add";
+  const std::string verb = option.substr(0, option.find(' '));
+  const std::string value =
+      option.find(' ') == std::string::npos ? std::string() : StringUtil::trimCopy(option.substr(option.find(' ') + 1));
   if (name.empty() || fields.size() > 2 ||
-      (verb != "add" && verb != "remove" && verb != "list")) {
+      (verb != "add" && verb != "remove" && verb != "list" && verb != "mode" && verb != "edge") ||
+      ((verb == "mode" || verb == "edge") == value.empty())) {
     log.push_back(
-        "GRADINGGROUP - usage: GRADINGGROUP <name>[, Add/Remove/List]. Select "
-        "grading results first; Add creates the group if needed.");
+        "GRADINGGROUP - usage: GRADINGGROUP <name>[, Add/Remove/List/Mode <Auto/Fixed/Shift/Tilt>/Edge "
+        "<Slope/Hard>]. Select grading results first; Add creates the group if needed. Mode and Edge set how "
+        "Grading Optimization may move the selected members.");
     return;
   }
   const int existing = FindSurfaceIndex(st, name);
@@ -563,9 +647,14 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
           ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size()
               ? st.drawing.featureLineInfo[static_cast<size_t>(ix)].name
               : "missing grading";
-      log.push_back("  " + label + " (id " + std::to_string(member.gradingId) +
-                    ")");
+      log.push_back("  " + label + " (id " + std::to_string(member.gradingId) + ") - " +
+                    GradingMemberModeName(member.mode) + ", " +
+                    (member.edge == CadGradingGroupMember::Edge::Hard ? "hard edge" : "slope"));
     }
+    return;
+  }
+  if (verb == "mode" || verb == "edge") {
+    SetGradingMemberMoves(st, existing, verb == "mode", value, log);
     return;
   }
   if (verb == "remove" && existing < 0) {
@@ -717,7 +806,15 @@ void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name,
         [&](const auto& m) { return m.gradingId == infill.gradingId; }), group.gradingMembers.end());
     if (group.gradingMembers.size() != oldSize) changed.push_back(i);
   }
-  for (auto& infill : infills) candidates[target].gradingMembers.push_back(std::move(infill));
+  for (auto& infill : infills) {
+    for (const auto& surface : st.drawing.cadSurfaces)  // ADR-0017: refreshing a boundary keeps how it may move
+      for (const auto& old : surface.gradingMembers)
+        if (old.gradingId == infill.gradingId) {
+          infill.mode = old.mode;
+          infill.edge = old.edge;
+        }
+    candidates[target].gradingMembers.push_back(std::move(infill));
+  }
   if (std::find(changed.begin(), changed.end(), target) == changed.end()) changed.push_back(target);
   for (size_t i : changed) {
     if (!BuildSurfaceFromSources(st, candidates[i], log)) {
