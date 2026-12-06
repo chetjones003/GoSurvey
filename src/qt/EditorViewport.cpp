@@ -144,29 +144,6 @@ static void AppendDashedPreviewSegment(std::vector<float>& lines, double ax, dou
   }
 }
 
-/// REQ-356: dismiss the grip menu once the pointer has been off it for one second. Polled rather than
-/// driven by Enter/Leave: an open popup grabs the mouse, and those events do not reliably reach it.
-class GripMenuDismissFilter final : public QObject {
-public:
-  explicit GripMenuDismissFilter(QMenu* menu) : QObject(menu), m_Menu(menu) {
-    m_Timer.setInterval(kTickMs);
-    connect(&m_Timer, &QTimer::timeout, this, [this] {
-      if (!m_Menu->isVisible()) return;
-      // A few pixels of slack so brushing the menu's edge does not start the countdown.
-      const bool over = m_Menu->geometry().adjusted(-6, -6, 6, 6).contains(QCursor::pos());
-      m_OffMs = over ? 0 : m_OffMs + kTickMs;
-      if (m_OffMs >= 1000) m_Menu->close();
-    });
-    m_Timer.start();
-  }
-
-private:
-  static constexpr int kTickMs = 100;
-  QMenu* m_Menu;
-  QTimer m_Timer;
-  int m_OffMs = 0;
-};
-
 static void AppendHighlightFloatVerts(const std::vector<float>& batch, std::vector<double>* out) {
   out->reserve(out->size() + batch.size());
   for (float v : batch)
@@ -238,81 +215,7 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   connect(&m_ObjectHoverTimer, &QTimer::timeout, this, &EditorViewport::ShowObjectHoverCard);
   m_GripMenuTimer.setSingleShot(true);
   m_GripMenuTimer.setInterval(500);
-  connect(&m_GripMenuTimer, &QTimer::timeout, this, [this] {
-    const int entityIndex = m_State.gripMenuHoverEntityIndex;
-    const int which = m_State.gripMenuHoverWhich;
-    if (entityIndex < 0 || which < 0 || m_State.active != AppCommandState::Kind::None ||
-        m_State.selection.empty() || !m_PointerInside) return;
-    const std::uint64_t projectUid = m_State.activeDrawingIdx > 0 &&
-        m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size())
-        ? m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid : 0u;
-    const bool readOnly = projectUid && std::any_of(m_State.openProjects.begin(), m_State.openProjects.end(),
-        [projectUid](const auto& project) { return project.uid == projectUid && project.readOnly; });
-    if (readOnly) return;
-    const auto type = m_GripMenuType;
-    const float gx = static_cast<float>(m_GripMenuPoint.x), gy = static_cast<float>(m_GripMenuPoint.y);
-    m_State.gripMenuPendingEntityIndex = entityIndex;
-    m_State.gripMenuPendingWhich = which;
-    auto* menu = new QMenu(this);
-    menu->setAttribute(Qt::WA_DeleteOnClose);
-    // Issue #1624: AutoCAD's multifunction grip options. A polyline vertex stretches, adds or removes a
-    // vertex; a segment midpoint stretches its edge (or arc) or adds a vertex there.
-    const bool polyline = type == SelectedEntity::Type::Polyline;
-    const bool polyVertex = polyline && which < kPolyBulgeGripBase;
-    QAction* stretch = menu->addAction(polyVertex ? "Stretch Vertex" : "Stretch");
-    QAction* lengthen = type == SelectedEntity::Type::LineSeg ? menu->addAction("Lengthen") : nullptr;
-    QAction* addVertex = polyline ? menu->addAction("Add Vertex") : nullptr;
-    QAction* removeVertex = polyVertex ? menu->addAction("Remove Vertex") : nullptr;
-    const auto vertexEdit = [this, entityIndex, which](bool add) {
-      const bool done = add ? CadGripMenuAddPolylineVertex(m_State, entityIndex, which, &m_Log)
-                            : CadGripMenuRemovePolylineVertex(m_State, entityIndex, which, &m_Log);
-      if (done) m_GripMovedWithButton = false;
-      if (changed) changed();
-      update();
-    };
-    if (addVertex) connect(addVertex, &QAction::triggered, this, [vertexEdit] { vertexEdit(true); });
-    if (removeVertex) connect(removeVertex, &QAction::triggered, this, [vertexEdit] { vertexEdit(false); });
-    const auto arm = [this, entityIndex, type, gx, gy](bool alongLine) {
-      const Camera camera = CadViewCamera(m_State);
-      const float tolerance = camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height()));
-      if (!TryBeginEntityGripAtLocal(m_State, gx, gy, tolerance) ||
-          m_State.entityGripType != type ||
-          m_State.entityGripEntityIndex != entityIndex) return;
-      m_State.entityGripLengthenMode = alongLine;
-      if (alongLine) {
-        const CadLineRecord seg = m_State.drawing.line(static_cast<size_t>(entityIndex));
-        const bool startGrip = m_State.entityGripWhich == 0;
-        const float dx = static_cast<float>(startGrip ? seg.x0 - seg.x1 : seg.x1 - seg.x0);
-        const float dy = static_cast<float>(startGrip ? seg.y0 - seg.y1 : seg.y1 - seg.y0);
-        const float length = std::hypot(dx, dy);
-        if (length > 1e-8f) {
-          m_State.entityGripLengthenDirX = dx / length;
-          m_State.entityGripLengthenDirY = dy / length;
-        }
-      }
-      m_GripMovedWithButton = false;
-      if (changed) changed();
-      update();
-    };
-    if (lengthen) connect(lengthen, &QAction::triggered, this, [arm] { arm(true); });
-    connect(stretch, &QAction::triggered, this, [arm] { arm(false); });
-    connect(menu, &QMenu::aboutToHide, this, [this] {
-      m_State.gripMenuPendingEntityIndex = -1;
-      m_State.gripMenuPendingWhich = -1;
-      // The popup swallowed every move while it was open, so the crosshair still sits on the grip.
-      // Once it is gone, put the crosshair where the pointer actually is.
-      QTimer::singleShot(0, this, [this] {
-        const QPoint global = QCursor::pos();
-        const QPointF local = mapFromGlobal(global);
-        if (!rect().contains(local.toPoint())) return;
-        QMouseEvent move(QEvent::MouseMove, local, QPointF(global), Qt::NoButton,
-                         QGuiApplication::mouseButtons(), QGuiApplication::keyboardModifiers());
-        mouseMoveEvent(&move);
-      });
-    });
-    new GripMenuDismissFilter(menu);
-    menu->popup(QCursor::pos());
-  });
+  connect(&m_GripMenuTimer, &QTimer::timeout, this, &EditorViewport::ShowGripMenu);
   m_ViewAnimTimer.setInterval(16);
   connect(&m_ViewAnimTimer, &QTimer::timeout, this, [this] { StepViewAnimation(); });
   m_MapTimer.setInterval(100);
