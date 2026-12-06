@@ -79,6 +79,16 @@ TEST_CASE("Step prompt reader returns plain prompt data", "[commandline][prompt]
   REQUIRE(insert.notes.empty());
   auto unicodeInstruction = ReadStepPrompt("≥ threshold");
   REQUIRE(unicodeInstruction.instruction == "≥ threshold");
+  auto unicodeCommand = ReadStepPrompt("\u00A0LINE:\u00A0First\u00A0\u00A0point\u00A0");
+  REQUIRE(unicodeCommand.command == "LINE");
+  REQUIRE(unicodeCommand.instruction == "First point");
+  auto unicodeInitial = ReadStepPrompt("Choose [A] Éclair");
+  REQUIRE(unicodeInitial.options.size() == 1);
+  REQUIRE(unicodeInitial.options[0].description == "éclair");
+  auto unicodeCommandInitial = ReadStepPrompt("LINE — échantillon");
+  REQUIRE(unicodeCommandInitial.instruction == "Échantillon");
+  auto supplementaryCharacter = ReadStepPrompt("😀 first point");
+  REQUIRE(supplementaryCharacter.instruction == "😀 first point");
   auto specified = ReadStepPrompt("Specify mode [A/B] <A>:");
   REQUIRE(specified.instruction == "Specify mode");
   REQUIRE(specified.defaultValue == "A");

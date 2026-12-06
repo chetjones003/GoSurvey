@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <regex>
 #include <string>
 #include <utility>
@@ -31,20 +32,79 @@ struct StepPrompt {
 
 namespace prompt_detail {
 
+inline std::pair<std::uint32_t, std::size_t> DecodeUtf8(const std::string& text, std::size_t pos) {
+  const auto first = static_cast<unsigned char>(text[pos]);
+  if (first < 0x80) return {first, 1};
+  const std::size_t length = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : first >= 0xC2 ? 2 : 1;
+  if (length == 1 || pos + length > text.size()) return {first, 1};
+  std::uint32_t value = first & (length == 2 ? 0x1F : length == 3 ? 0x0F : 0x07);
+  for (std::size_t i = 1; i < length; ++i) {
+    const auto next = static_cast<unsigned char>(text[pos + i]);
+    if ((next & 0xC0) != 0x80) return {first, 1};
+    value = (value << 6) | (next & 0x3F);
+  }
+  return {value, length};
+}
+
+inline void AppendUtf8(std::string& text, std::uint32_t value) {
+  if (value < 0x80) text.push_back(static_cast<char>(value));
+  else if (value < 0x800) {
+    text.push_back(static_cast<char>(0xC0 | (value >> 6)));
+    text.push_back(static_cast<char>(0x80 | (value & 0x3F)));
+  } else if (value < 0x10000) {
+    text.push_back(static_cast<char>(0xE0 | (value >> 12)));
+    text.push_back(static_cast<char>(0x80 | ((value >> 6) & 0x3F)));
+    text.push_back(static_cast<char>(0x80 | (value & 0x3F)));
+  } else {
+    text.push_back(static_cast<char>(0xF0 | (value >> 18)));
+    text.push_back(static_cast<char>(0x80 | ((value >> 12) & 0x3F)));
+    text.push_back(static_cast<char>(0x80 | ((value >> 6) & 0x3F)));
+    text.push_back(static_cast<char>(0x80 | (value & 0x3F)));
+  }
+}
+
+inline bool IsUnicodeSpace(std::uint32_t c) {
+  return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 ||
+         (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F ||
+         c == 0x205F || c == 0x3000;
+}
+
+inline std::uint32_t ChangeSimpleCase(std::uint32_t c, bool upper) {
+  if (upper) {
+    if ((c >= 'a' && c <= 'z') || (c >= 0x00E0 && c <= 0x00F6) || (c >= 0x00F8 && c <= 0x00FE)) return c - 0x20;
+    if (c == 0x00FF) return 0x0178;
+  } else {
+    if ((c >= 'A' && c <= 'Z') || (c >= 0x00C0 && c <= 0x00D6) || (c >= 0x00D8 && c <= 0x00DE)) return c + 0x20;
+    if (c == 0x0178) return 0x00FF;
+  }
+  return c;
+}
+
 inline std::string Trim(std::string text) {
-  const auto first = text.find_first_not_of(" \t\r\n");
-  if (first == std::string::npos) return {};
-  return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+  std::size_t first = 0, last = 0;
+  bool found = false;
+  for (std::size_t pos = 0; pos < text.size();) {
+    const auto decoded = DecodeUtf8(text, pos);
+    if (!IsUnicodeSpace(decoded.first)) {
+      if (!found) first = pos;
+      last = pos + decoded.second;
+      found = true;
+    }
+    pos += decoded.second;
+  }
+  return found ? text.substr(first, last - first) : std::string{};
 }
 
 inline std::string Simplify(std::string text) {
   text = Trim(std::move(text));
   std::string result;
   bool space = false;
-  for (unsigned char c : text) {
-    if (std::isspace(c)) { space = !result.empty(); continue; }
+  for (std::size_t pos = 0; pos < text.size();) {
+    const auto decoded = DecodeUtf8(text, pos);
+    if (IsUnicodeSpace(decoded.first)) { space = !result.empty(); pos += decoded.second; continue; }
     if (space) result.push_back(' ');
-    result.push_back(static_cast<char>(c));
+    result.append(text, pos, decoded.second);
+    pos += decoded.second;
     space = false;
   }
   return result;
@@ -65,13 +125,28 @@ inline std::string Tidy(std::string text) {
     else break;
   }
   text = Trim(std::move(text));
-  if (!text.empty() && std::islower(static_cast<unsigned char>(text.front())))
-    text.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(text.front())));
+  if (!text.empty()) {
+    const auto decoded = DecodeUtf8(text, 0);
+    const auto cased = ChangeSimpleCase(decoded.first, true);
+    if (cased != decoded.first) {
+      std::string encoded;
+      AppendUtf8(encoded, cased);
+      text.replace(0, decoded.second, encoded);
+    }
+  }
   return text;
 }
 
 inline std::string LowerFirst(std::string text) {
-  if (!text.empty()) text.front() = static_cast<char>(std::tolower(static_cast<unsigned char>(text.front())));
+  if (!text.empty()) {
+    const auto decoded = DecodeUtf8(text, 0);
+    const auto cased = ChangeSimpleCase(decoded.first, false);
+    if (cased != decoded.first) {
+      std::string encoded;
+      AppendUtf8(encoded, cased);
+      text.replace(0, decoded.second, encoded);
+    }
+  }
   return text;
 }
 
@@ -215,7 +290,7 @@ inline bool ParseKeyHint(const std::string& piece, StepPrompt& out) {
 inline StepPrompt ReadStepPrompt(const std::string& raw, const std::string& fallbackCommand = {}) {
   using namespace prompt_detail;
   StepPrompt out;
-  std::string text = Trim(raw);
+  std::string text = Simplify(raw);
   static const std::regex commandPrefix(R"(^([A-Z][A-Z0-9/]+)(?:(?:\s+[A-Za-z0-9()]+){0,3}\s*:\s+|\s+—\s+))");
   std::smatch command;
   if (std::regex_search(text, command, commandPrefix)) {
