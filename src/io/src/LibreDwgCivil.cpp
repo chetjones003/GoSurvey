@@ -676,11 +676,9 @@ std::optional<std::vector<std::vector<CadPoint>>> DecodeProxyGraphicPolylines(
 
 namespace {
 
-// AECC_TIN_SURFACE revision this decoder understands: a 16-bit signature and a 19-bit revision at
-// the start of the payload. The same prefix is in the supplied Civil 3D drawing and in surfaces
-// created by the Civil API, so a different prefix means an unverified layout.
+// The payload starts with a 16-bit signature followed by the 19-bit object revision.
+// Revisions using the same table layout are checked by ReadTinTables.
 constexpr uint32_t kTinSignature = 0x5430;
-constexpr uint32_t kTinRevision = 0x718ea;
 // Each vertex is 3 doubles (192 bits) plus a 64-bit separator; the first four are the surface's
 // superstructure corners. After the last vertex's coordinates come a compact triangle count and
 // the triangle records. A triangle record is eight 32-bit words: three vertex indices, three
@@ -737,20 +735,56 @@ bool PlausibleCoordinate(double value) {
 bool PlausibleVertexAt(const unsigned char* bytes, std::size_t bitCount, std::size_t offset) {
   for (unsigned axis = 0; axis < 3; ++axis) {
     double value = 0.0;
-    if (!ReadLittleDouble(bytes, bitCount, offset + axis * 64, &value) || !PlausibleCoordinate(value))
+    if (!ReadLittleDouble(bytes, bitCount, offset + axis * 64, &value))
       return false;
+    // A difference surface can have residual elevations close to zero after subtraction.
+    if (axis == 2) {
+      if (std::fabs(value) > 1.e10) return false;
+    } else if (!PlausibleCoordinate(value)) {
+      return false;
+    }
   }
   return true;
 }
 
+std::u16string ReadTinMetadataName(const unsigned char* bytes, std::size_t bitCount, std::size_t tableEnd) {
+  // In the metadata after the edit records, the name and description precede a compact zero,
+  // two bytes of flags, and a 13-bit tag. Edit records can contain their own text fields.
+  constexpr uint32_t kMetadataTailTag = 0x1330;
+  std::u16string name;
+  for (std::size_t start = tableEnd; start < bitCount; ++start) {
+    Cursor probe(bytes, bitCount, start);
+    uint32_t nameLength = 0;
+    if (!probe.Short(&nameLength) || nameLength == 0 || nameLength > (bitCount - probe.position) / 16)
+      continue;
+    probe.position += nameLength * 16;
+    uint32_t descriptionLength = 0;
+    if (!probe.Short(&descriptionLength) || descriptionLength > (bitCount - probe.position) / 16)
+      continue;
+    probe.position += descriptionLength * 16;
+    uint32_t marker = 0, flags = 0, tag = 0;
+    if (!probe.Read(2, &marker) || marker != 2 || !probe.Read(16, &flags) ||
+        !probe.Read(13, &tag) || tag != kMetadataTailTag)
+      continue;
+    Cursor metadata(bytes, bitCount, start);
+    std::u16string candidate, description;
+    if (metadata.Text(&candidate) && metadata.Text(&description) &&
+        std::none_of(candidate.begin(), candidate.end(), [](char16_t ch) { return ch < u' '; }))
+      name = std::move(candidate);
+  }
+  return name;
+}
+
 std::optional<TinSurfaceRecord> ReadTinTables(const unsigned char* bytes, std::size_t bitCount,
-                                              std::size_t firstVertex, std::size_t vertexCount) {
+                                              std::size_t firstVertex, std::size_t vertexCount,
+                                              TinSurfaceIdentity* identity) {
   Cursor header(bytes, bitCount, firstVertex + (vertexCount - 1) * kTinRecordBits + kTinCoordinateBits);
   uint32_t triangleCount = 0;
   if (!header.Long(&triangleCount) || triangleCount == 0 || triangleCount > 2 * vertexCount ||
       header.position > bitCount || (bitCount - header.position) / kTinRecordBits < triangleCount)
     return std::nullopt;
   const std::size_t tableStart = header.position;
+  const std::size_t tableEnd = tableStart + static_cast<std::size_t>(triangleCount) * kTinRecordBits;
 
   std::vector<double> allVertices(vertexCount * 3);
   for (std::size_t i = 0; i < vertexCount; ++i)
@@ -776,9 +810,16 @@ std::optional<TinSurfaceRecord> ReadTinTables(const unsigned char* bytes, std::s
     triangles[t] = {{word[0], word[1], word[2]}, (word[6] & kTinHiddenFlag) != 0};
   }
 
+  TinSurfaceRecord result;
+  result.name = ReadTinMetadataName(bytes, bitCount, tableEnd);
+  if (result.name.empty()) {
+    Cursor name(bytes, bitCount, tableEnd + kTinNameOffset);
+    if (!name.Text(&result.name)) result.name.clear();
+  }
+  if (identity && !result.name.empty()) identity->name = result.name;
+
   // Keep only the vertices a visible triangle uses, in source order.
   std::vector<uint32_t> remap(vertexCount, kTinNone);
-  TinSurfaceRecord result;
   for (const Triangle& triangle : triangles) {
     if (triangle.hidden) { ++result.hiddenTriangles; continue; }
     for (unsigned i = 0; i < 3; ++i) remap[triangle.vertex[i]] = 0;
@@ -796,9 +837,6 @@ std::optional<TinSurfaceRecord> ReadTinTables(const unsigned char* bytes, std::s
     for (unsigned i = 0; i < 3; ++i) result.indices.push_back(remap[triangle.vertex[i]]);
   }
 
-  Cursor name(bytes, bitCount, tableStart + static_cast<std::size_t>(triangleCount) * kTinRecordBits +
-                                   kTinNameOffset);
-  if (!name.Text(&result.name)) result.name.clear();
   return result;
 }
 
@@ -1508,18 +1546,19 @@ std::optional<SurfaceStyleRecord> DecodeSurfaceStyle(const unsigned char* bytes,
 }
 
 std::optional<TinSurfaceRecord> DecodeTinSurface(const unsigned char* unknownBits,
-                                                 std::size_t unknownBitCount) {
+                                                 std::size_t unknownBitCount, TinSurfaceIdentity* identity) {
+  if (identity) *identity = {};
   uint32_t signature = 0, revision = 0;
   if (unknownBits == nullptr || !ReadBits(unknownBits, unknownBitCount, 0, 16, &signature) ||
-      signature != kTinSignature || !ReadBits(unknownBits, unknownBitCount, 16, 19, &revision) ||
-      revision != kTinRevision)
+      signature != kTinSignature || !ReadBits(unknownBits, unknownBitCount, 16, 19, &revision))
     return std::nullopt;
+  if (identity) identity->revision = revision;
   for (std::size_t start = 35; start + kTinMinVertices * kTinRecordBits <= unknownBitCount; ++start) {
     if (!PlausibleVertexAt(unknownBits, unknownBitCount, start)) continue;
     std::size_t count = 1;
     while (PlausibleVertexAt(unknownBits, unknownBitCount, start + count * kTinRecordBits)) ++count;
     if (count >= kTinMinVertices) {
-      if (auto surface = ReadTinTables(unknownBits, unknownBitCount, start, count)) return surface;
+      if (auto surface = ReadTinTables(unknownBits, unknownBitCount, start, count, identity)) return surface;
       start += (count - 1) * kTinRecordBits;  // a vertex-shaped run that is not the surface's table
     }
   }

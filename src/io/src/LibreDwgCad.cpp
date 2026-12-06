@@ -1220,7 +1220,9 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   }
 
   const Xf2 id{};
+  std::unordered_set<BITCODE_RLL> importedModelHandles;
   const auto importModelEntity = [&](Dwg_Object* entity) {
+    if (!importedModelHandles.insert(entity->handle.value).second) return;
     const size_t index = st.drawing.cadAnnotations.size();
     ImportObject(st, &dwg, entity, id, 0, &skipHist, &degenerateExtrusions, nullptr, legacyLeaderScale);
     if (dimensionIndicesByHandle && st.drawing.cadAnnotations.size() == index + 1 &&
@@ -1246,7 +1248,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
                          st.drawing.userPolylineVerts.empty() && st.drawing.cadAnnotations.empty() && st.drawing.userEllipses.empty() &&
                          st.drawing.cadMultileaders.empty() && st.drawing.cadBlockRefs.empty() && st.drawing.cadSolids.empty() &&
                          st.drawing.cadSplines.empty() && st.drawing.cadPoints.empty() &&
-                         taggedAlignments.empty() && civilAlignments.empty();
+                         st.drawing.cadSurfaces.empty() && taggedAlignments.empty() && civilAlignments.empty();
   // DXF decode often leaves BLOCK_HEADER.first_entity unset or pointing at BLOCK/ENDBLK only.
   if (emptyGeom) {
     for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
@@ -1362,10 +1364,11 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   }
   int printed = 0;
   for (const auto& kv : skipHist) {
-    if (printed >= 8)
-      break;
+    const bool surfaceFailure = kv.first.rfind("AECC_TIN_SURFACE(unreadable;", 0) == 0;
+    if (!surfaceFailure && printed >= 8)
+      continue;
     log.push_back("  skipped \"" + kv.first + "\" × " + std::to_string(kv.second));
-    ++printed;
+    if (!surfaceFailure) ++printed;
   }
   DwgMaterialImportAppendLog(log);
   DwgLightImportAppendLog(log);

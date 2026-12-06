@@ -224,8 +224,8 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   m_ObjectHoverCard->setAttribute(Qt::WA_TransparentForMouseEvents);
   m_ObjectHoverCard->setTextFormat(Qt::RichText);
   m_ObjectHoverCard->setWordWrap(true);
-  m_ObjectHoverCard->setMinimumWidth(148);
-  m_ObjectHoverCard->setMaximumWidth(260);
+  m_ObjectHoverCard->setMinimumWidth(230);
+  m_ObjectHoverCard->setMaximumWidth(350);
   auto* hoverShadow = new QGraphicsDropShadowEffect(m_ObjectHoverCard);
   hoverShadow->setBlurRadius(12);
   hoverShadow->setOffset(0, 3);
@@ -1432,7 +1432,7 @@ void EditorViewport::paintGL() {
           inkPainter.setWindow(0, 0, w, h);
           inkPainter.setViewport(qRound(whole.left()) - area.left(), qRound(whole.top()) - area.top(), w, h);
           DrawQtViewportAnnotations(inkPainter, m_State, viewport, PaperViewportCamera(viewport, m_State.drawing),
-                                    static_cast<float>(w), static_cast<float>(h), m_SurveyLabelText,
+                                    static_cast<float>(w), static_cast<float>(h), m_AnnotationText,
                                     &viewport == editing ? preview : nullptr);
         }
         painter.drawImage(area.topLeft(), ink);
@@ -1457,7 +1457,7 @@ void EditorViewport::paintGL() {
     // Inside a viewport the sheet pass above drew them, at the viewport's own annotation scale.
     if (!editing)
       DrawQtModelAnnotations(painter, m_State, static_cast<float>(width()), static_cast<float>(height()),
-                             m_SurveyLabelText, preview);
+                             m_AnnotationText, preview);
     DrawQtTransformAnnotationPreviews(painter, m_State, static_cast<float>(m_Cursor.x),
         static_cast<float>(m_Cursor.y), static_cast<float>(width()), static_cast<float>(height()));
     const Camera gripCamera = CadViewCamera(m_State);
@@ -1905,7 +1905,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
   }
   if (event->button() == Qt::RightButton) {
     if ((event->modifiers() & Qt::ShiftModifier) && snapMenuRequested) {
-      snapMenuRequested(event->globalPosition().toPoint());
+      if (m_State.active != AppCommandState::Kind::Pan && m_State.active != AppCommandState::Kind::Orbit)
+        snapMenuRequested(event->globalPosition().toPoint());
       event->accept(); return;
     }
     if (m_State.sectionPlaneGripDrag >= 0) {
@@ -2509,8 +2510,9 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
   const QPointF delta = event->position() - m_Last;
   const Viewport* floatingViewport = CurrentViewport(m_State);
   const bool floatingLocked = InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked;
-  const bool leftCommandDrag = (event->buttons() & Qt::LeftButton) &&
-      (m_State.active == AppCommandState::Kind::Pan || m_State.active == AppCommandState::Kind::Orbit);
+  const bool navigationCommand = m_State.active == AppCommandState::Kind::Pan ||
+                                 m_State.active == AppCommandState::Kind::Orbit;
+  const bool leftCommandDrag = (event->buttons() & Qt::LeftButton) && navigationCommand;
   const bool commandOrbitDrag = leftCommandDrag && m_State.active == AppCommandState::Kind::Orbit;
   const bool middleOrbitDrag = (event->buttons() & Qt::MiddleButton) &&
       (event->modifiers() & Qt::ShiftModifier);
@@ -2541,15 +2543,14 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
   // tracking so a gesture that started in the drawing is not interrupted.
   const bool overCube = OverViewCube(m_Last);
   RefreshCommandCursor();
-  if (overCube && event->buttons() == Qt::NoButton) {
-    update();
-    return;
-  }
-  if (leftCommandDrag) {
-    m_Last = event->position();
-    if (changed) changed();
+  if (navigationCommand) {
+    if (leftCommandDrag && changed) changed();
     update();
     event->accept();
+    return;
+  }
+  if (overCube && event->buttons() == Qt::NoButton) {
+    update();
     return;
   }
   ClearTransientInput();
@@ -2870,6 +2871,8 @@ void EditorViewport::SetOrientation(float azimuth, float elevation) {
 }
 
 void EditorViewport::RefreshCommandCursor() {
+  if (m_State.active == AppCommandState::Kind::Pan || m_State.active == AppCommandState::Kind::Orbit)
+    ClearTransientInput();
   if (QWidget* under = childAt(mapFromGlobal(QCursor::pos()))) {
     for (QWidget* widget = under; widget && widget != this; widget = widget->parentWidget()) {
       if (qobject_cast<QLineEdit*>(widget) || qobject_cast<QPlainTextEdit*>(widget) || widget->inherits("QTextEdit")) {

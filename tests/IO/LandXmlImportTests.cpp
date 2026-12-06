@@ -136,8 +136,9 @@ TEST_CASE("LandXML import restores points, a surface and feature lines from a RE
 
   REQUIRE(target.drawing.cadSurfaces.size() == 1);
   CHECK(target.drawing.cadSurfaces[0].name == "Ground");
-  CHECK(target.drawing.cadSurfaces[0].addedPointXyz.size() == 12);
-  CHECK(target.drawing.cadSurfaces[0].tin != nullptr);
+  CHECK(target.drawing.cadSurfaces[0].importedFixedTin);
+  REQUIRE(target.drawing.cadSurfaces[0].tin != nullptr);
+  CHECK(target.drawing.cadSurfaces[0].tin->indices == source.drawing.cadSurfaces[0].tin->indices);
 
   REQUIRE(target.drawing.featureLineInfo.size() == 2);
   CHECK(target.drawing.featureLineInfo[0].name == "Top of curb");
@@ -390,4 +391,37 @@ TEST_CASE("LandXML import accepts coordinates written with an explicit plus sign
   CHECK(st.drawing.surveyPoints[0].easting == 200.0);
   CHECK(st.drawing.surveyPoints[0].elevation == 5.0);
   CHECK(LogMentions(log, "skipped point 4:"));
+}
+
+TEST_CASE("LandXML imports only the visible faces of a TIN with sparse point IDs", "[landxml][issue1191]") {
+  ScratchDir dir("faces");
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportText(st, dir, "faces.xml", std::string(kHeader) +
+      "<Surfaces><Surface name=\"Ground\"><Definition surfType=\"TIN\"><Pnts>"
+      "<P id=\"42\">0 0 0</P><P id=\"10\">0 1 0</P>"
+      "<P id=\"80\">1 1 2</P><P id=\"99\">1 0 0</P>"
+      "</Pnts><Faces><F>42 99 10</F><F i=\"1\">10 80 99</F></Faces>"
+      "</Definition></Surface></Surfaces></LandXML>", log));
+  REQUIRE(st.drawing.cadSurfaces.size() == 1);
+  const auto& surface = st.drawing.cadSurfaces.front();
+  CHECK(surface.importedFixedTin);
+  REQUIRE(surface.tin);
+  CHECK(surface.tin->indices == std::vector<uint32_t>{0, 1, 2});
+  CHECK(surface.tin->vertsXyz == std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0});
+}
+
+TEST_CASE("LandXML reports a broken face and skips the affected TIN", "[landxml][issue1191]") {
+  ScratchDir dir("broken-face");
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportText(st, dir, "broken-face.xml", std::string(kHeader) +
+      "<CgPoints><CgPoint name=\"5\">1 2 3</CgPoint></CgPoints>"
+      "<Surfaces><Surface name=\"Broken\"><Definition surfType=\"TIN\"><Pnts>"
+      "<P id=\"10\">0 0 0</P><P id=\"20\">0 1 0</P><P id=\"30\">1 0 0</P>"
+      "</Pnts><Faces><F>10 20 30</F><F>10 20 40</F></Faces>"
+      "</Definition></Surface></Surfaces></LandXML>", log));
+  CHECK(st.drawing.cadSurfaces.empty());
+  REQUIRE(st.drawing.surveyPoints.size() == 1);
+  CHECK(LogMentions(log, "skipped surface \"Broken\": its visible faces are missing or invalid"));
 }
