@@ -1602,7 +1602,13 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
       if (ci < cmd.drawing.circleCount()) {
         const CadCircleRecord c = cmd.drawing.circle(ci);
         gripCandidate(c.cx, c.cy, c.cz);
-        if (CircleHasRadiusGrip(cmd, ci)) gripCandidate(c.cx + c.r, c.cy, c.cz);
+        if (CircleHasRadiusGrip(cmd, ci)) {
+          for (int q = 1; q <= 4; ++q) {  // issue #1624: quadrant grips
+            double gx = 0.0, gy = 0.0;
+            CadCircleGripPoint(c.cx, c.cy, c.r, q, &gx, &gy);
+            gripCandidate(gx, gy, c.cz);
+          }
+        }
       }
     } else if (sel.type == SelectedEntity::Type::Polyline) {
       const int np = static_cast<int>(cmd.drawing.userPolylineOffsets.size() > 0 ? cmd.drawing.userPolylineOffsets.size() - 1 : 0);
@@ -1615,6 +1621,7 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
           const CadPolyVertex v = cmd.drawing.vertex(xIdx);
           gripCandidate(v.x, v.y, v.z);
         }
+        CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int, float x, float y, float z) { gripCandidate(x, y, z); });
       }
     } else if (sel.type == SelectedEntity::Type::Arc) {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.userArcs.size()) {

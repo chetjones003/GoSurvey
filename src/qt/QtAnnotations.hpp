@@ -36,6 +36,8 @@ struct SurveyPointMovePreview {
 /// Laid-out height (pixels) of MTEXT \p wire at \p pixels text height wrapped at \p wrapWidthPx, using the
 /// renderer's own layout (SHX strokes or a Qt text document). Installed as AppCommandState::measureMtextHeight.
 float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::string& family, float wrapWidthPx);
+// TEXT as the model view draws it (issue #1624): the stroke layout for an SHX font, else MeasureQtText.
+void MeasureQtDrawnText(float pixels, const std::string& wire, const std::string& family, float* width, float* height);
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, float width, float height,
                             QtAnnotationTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
 /// The model's text, dimensions, multileaders and tables as \p viewport shows them on its sheet, into a
