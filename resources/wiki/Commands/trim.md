@@ -8,7 +8,7 @@
 **Ribbon:** Modify → Trim **Command:** `TRIM`, `TR`
 
 ```
-TRIM: Click a piece to remove it, or click empty space for a fence | Shift+click extends | [T] cutting edges [L] trim line | Enter done
+TRIM: Pick a piece to remove | [T] edges [L] line | Shift+click extends
 ```
 
 Every visible object is a cutting edge. Move over an object and the piece that would go is highlighted.

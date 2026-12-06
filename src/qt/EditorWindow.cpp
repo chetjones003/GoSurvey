@@ -2056,7 +2056,7 @@ void EditorWindow::Refresh() {
   }
   const std::string activePrompt = ActiveCommandPromptHint(m_State);
   const QString commandHint = QString::fromUtf8(activePrompt.data(), static_cast<int>(activePrompt.size()));
-  m_CommandBar->SetHint(commandHint);
+  RefreshCommandBarPrompt(commandHint);
   RefreshDraftingInput(commandHint);
   if (m_WindowTitle) {
     const auto title = m_DevelopmentBranchLabel.isEmpty()

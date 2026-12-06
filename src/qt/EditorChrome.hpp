@@ -15,7 +15,8 @@ public:
   void ToggleConsole();
   void ToggleVisible();
   void SetAdaptiveFullWidth(bool enabled);
-  void SetHint(const QString& hint);
+  /// \p command names the running command (empty when idle); \p html is its prompt, options as links.
+  void SetPrompt(const QString& command, const QString& html);
   std::function<void(const QString&)> optionSelected;
   /// The viewport paints a blank cursor; refresh it when the pointer moves over this overlay.
   std::function<void()> refreshViewportCursor;
@@ -31,6 +32,7 @@ private:
   QPlainTextEdit* m_Transcript;
   QLabel* m_Recent;
   QLabel* m_Hint;
+  QLabel* m_Badge;
   QWidget* m_Grip;
   QWidget* m_SizeGrip;
   QStringList m_Lines;
