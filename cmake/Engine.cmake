@@ -302,6 +302,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/surface/CadSurfaceDrapeCommands.cpp
   src/commands/grading/CadGradingCommands.cpp
   src/commands/grading/CadGradingDaylight.cpp
+  src/commands/grading/CadGradingDrain.cpp
   src/commands/grading/CadGradingOptimize.cpp
   src/commands/grading/CadGradingOptimizePlan.cpp
   src/commands/solid/CadSolidDisplay.cpp

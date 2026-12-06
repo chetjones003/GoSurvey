@@ -253,6 +253,7 @@ You can also open any ribbon **Grading** tool and type `Group Earthwork` at its 
 - `GRADINGGROUP Earthwork, List` lists the group's members, with each one's mode and edge.
 - `GRADINGGROUP Earthwork, Mode Fixed` keeps the selected members still during Grading
   Optimization; `Edge Hard` keeps their footprint when they move.
+- `DRAIN Inlet 1, 100, 50, Rim 101.5` places a drain the grade must meet; see [[Commands/drain]].
 - `VOLUMES Ground, Earthwork` reports cut, fill and net against the existing-ground surface.
 - **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) raises or lowers
   the whole group by one amount to balance cut and fill, or to reach a net volume you enter.

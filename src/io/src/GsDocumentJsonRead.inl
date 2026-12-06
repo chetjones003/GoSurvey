@@ -1680,6 +1680,42 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       st.drawing.surfaceProfiles.push_back(std::move(p));
     }
   }
+  st.drawing.drains.clear();
+  if (doc.contains("drains") && doc["drains"].is_array()) {
+    const auto finite = [](const json& v) { return v.is_number() && std::isfinite(v.get<double>()); };
+    const auto pair = [&finite](const json& el, const char* key, double* a, double* b) {
+      const json& v = el[key];
+      if (!v.is_array() || v.size() != 2 || !finite(v[0]) || !finite(v[1])) return false;
+      *a = v[0].get<double>();
+      *b = v[1].get<double>();
+      return true;
+    };
+    for (const auto& el : doc["drains"]) {
+      if (!el.is_object()) continue;
+      CadDrain d;
+      d.name = el.value("name", std::string());
+      bool ok = !d.name.empty() && el.contains("x") && el.contains("y") && finite(el["x"]) && finite(el["y"]);
+      if (ok) {
+        d.x = el["x"].get<double>();
+        d.y = el["y"].get<double>();
+      }
+      if (ok && el.contains("rimFt")) {
+        ok = finite(el["rimFt"]) && !el.contains("rimRangeFt");
+        d.rim = CadDrain::Rim::Fixed;
+        if (ok) d.rimFt = el["rimFt"].get<double>();
+      } else if (ok && el.contains("rimRangeFt")) {
+        ok = pair(el, "rimRangeFt", &d.rimMinFt, &d.rimMaxFt) && d.rimMinFt <= d.rimMaxFt;
+        d.hasRange = true;
+      }
+      if (ok && el.contains("sumpFt"))
+        ok = pair(el, "sumpFt", &d.sumpDepthFt, &d.sumpRadiusFt) && d.sumpDepthFt > 0.0 && d.sumpRadiusFt > 0.0;
+      if (!ok) {
+        log.push_back("DRAIN - a saved drain \"" + d.name + "\" is malformed and was not loaded.");
+        continue;
+      }
+      st.drawing.drains.push_back(std::move(d));
+    }
+  }
   for (alignment::Alignment& a : st.drawing.alignments) {
     if (a.labelSet.empty()) continue;
     if (AlignmentLabelSets::Find(st.drawing.alignmentLabelSets, a.labelSet) != nullptr) continue;

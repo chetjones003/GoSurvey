@@ -2208,6 +2208,33 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       painter.drawText(project(rx, ry, 0.0) + QPointF(4.0, -4.0), QString::fromStdString(line.name));
     }
   }
+  // Issue #1783: each drain is a grate symbol, a ring when it has a sump, and its name and rim beside it. Drawn at its
+  // rim, or the middle of its range, so it sits on the grade in a 3D view.
+  if (!state.drawing.drains.empty()) {
+    const QColor drainColor(80, 170, 255);
+    QPen drainPen(drainColor, 1.5);
+    drainPen.setCosmetic(true);
+    painter.setPen(drainPen);
+    painter.setBrush(Qt::NoBrush);
+    for (const CadDrain& drain : state.drawing.drains) {
+      const double z = drain.rim == CadDrain::Rim::Fixed ? drain.rimFt
+                       : drain.hasRange                  ? 0.5 * (drain.rimMinFt + drain.rimMaxFt)
+                                                         : 0.0;
+      const QPointF at = project(drain.x, drain.y, z);
+      constexpr double kHalf = 6.0;
+      painter.drawRect(QRectF(at - QPointF(kHalf, kHalf), at + QPointF(kHalf, kHalf)));
+      for (double t : {-kHalf / 2.0, 0.0, kHalf / 2.0})
+        painter.drawLine(at + QPointF(t, -kHalf), at + QPointF(t, kHalf));
+      if (drain.sumpDepthFt > 0.0) {
+        const QPointF edge = project(drain.x + drain.sumpRadiusFt, drain.y, z);
+        const double r = std::max(kHalf + 3.0, std::hypot(edge.x() - at.x(), edge.y() - at.y()));
+        painter.drawEllipse(at, r, r);
+      }
+      painter.drawText(at + QPointF(kHalf + 4.0, -2.0), QString::fromStdString(drain.name));
+      painter.drawText(at + QPointF(kHalf + 4.0, 11.0),
+                       QString::fromStdString(DrainRimText(drain, state.displayLinearPrecision)));
+    }
+  }
   painter.restore();
 }
 

@@ -1799,6 +1799,20 @@ struct CadGradingGroupMember {
 };
 
 /// ADR-0017: a grading group's Grading Optimization settings, as last applied. Defaults match the typed command.
+/// Issue #1783 / ADR-0017: a drain, a point the finished grade must meet at its rim. Grading Optimization holds a
+/// Fixed rim where it is (a lock) and keeps a Free rim within its range when it has one. A sump sits sumpDepthFt
+/// below the grade around it, out to sumpRadiusFt; with no sump the rim meets the grade. Owned by the drawing.
+struct CadDrain {
+  enum class Rim { Free, Fixed };
+  std::string name;
+  double x = 0.0, y = 0.0;  ///< drawing-local
+  Rim rim = Rim::Free;
+  double rimFt = 0.0;  ///< Fixed: the rim elevation
+  bool hasRange = false;  ///< Free: the rim stays within [rimMinFt, rimMaxFt]
+  double rimMinFt = 0.0, rimMaxFt = 0.0;
+  double sumpDepthFt = 0.0, sumpRadiusFt = 0.0;  ///< 0: no sump
+};
+
 struct CadGradingOptimizeSettings {
   double toleranceFt3 = 0.27;       ///< target met within this (0.01 yd3); kGradingOptimizationToleranceFt3
   double pondingMinDepthFt = 0.05;  ///< shallower water is a puddle; kPondingMinDepthFt

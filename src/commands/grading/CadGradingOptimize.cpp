@@ -26,15 +26,6 @@ GradingOptimizationResult Refuse(std::string message) {
   return refused;
 }
 
-bool ParseFiniteNumber(const std::string& text, double* out) {
-  if (text.empty()) return false;
-  char* end = nullptr;
-  const double value = std::strtod(text.c_str(), &end);
-  if (end == text.c_str() || *end != '\0' || !std::isfinite(value)) return false;
-  *out = value;
-  return true;
-}
-
 // A solve and what it ran on (ADR-0017): every trial goes through the plan, which knows each member's mode and edge.
 struct Solved {
   GradingOptimizationResult result;
@@ -93,6 +84,15 @@ std::string PondingWarning(const AppCommandState& st, const CadTin& ground, cons
 }
 
 }  // namespace
+
+bool ParseFiniteNumber(const std::string& text, double* out) {
+  if (text.empty()) return false;
+  char* end = nullptr;
+  const double value = std::strtod(text.c_str(), &end);
+  if (end == text.c_str() || *end != '\0' || !std::isfinite(value)) return false;
+  *out = value;
+  return true;
+}
 
 bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
                                 const std::string& groupName, double targetNetYd3, GradingOptimizationInputs* out,

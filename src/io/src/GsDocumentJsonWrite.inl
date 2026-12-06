@@ -1396,6 +1396,19 @@ json BuildRoot(const AppCommandState& st) {
     doc["surfaceProfiles"] = std::move(profiles);
   }
 
+  // Issue #1783: drains, drawing-local. Omitted when there are none, so older readers see nothing new.
+  if (!st.drawing.drains.empty()) {
+    json drains = json::array();
+    for (const CadDrain& d : st.drawing.drains) {
+      json o = {{"name", d.name}, {"x", d.x}, {"y", d.y}};
+      if (d.rim == CadDrain::Rim::Fixed) o["rimFt"] = d.rimFt;
+      if (d.rim == CadDrain::Rim::Free && d.hasRange) o["rimRangeFt"] = {d.rimMinFt, d.rimMaxFt};
+      if (d.sumpDepthFt > 0.0) o["sumpFt"] = {d.sumpDepthFt, d.sumpRadiusFt};
+      drains.push_back(std::move(o));
+    }
+    doc["drains"] = std::move(drains);
+  }
+
   // Piping networks (issue #486 increment B3 / REQ-345). Additive and omitted when there are none,
   // same ADR-020 (d) shape as pipeRuns just above — a network is metadata only (a name plus indices
   // into pipeRuns), never geometry.

@@ -250,6 +250,7 @@ for a compact list inside the program.
 | `DESIGNATEBOUNDARY` | `DBD` | Add a picked closed polyline as a surface boundary (outer/hide/show/clip) | [[Commands/designateboundary]] |
 | `DESIGNATEBREAKLINE` | `DBL` | Add a picked line/polyline as a surface breakline | [[Commands/designatebreakline]] |
 | `DESIGNATECONTOUR` | `DCON` | Add a picked line/polyline as a surface contour source | [[Commands/designatecontour]] |
+| `DRAIN` | — | Place a drain for Grading Optimization: DRAIN <name>, <x>, <y>[, Rim <elev> / Range <low> <high>][, Sump <depth> <radius>] | [[Commands/drain]] |
 | `DRAPE` | — | Drape selected geometry onto a surface: DRAPE <surface>[, LINK] | [[Commands/drape]] |
 | `DRAPELINKS` | — | List entities linked to follow surface rebuilds | [[Commands/drapelinks]] |
 | `EXTRACT` | — | Bake a surface's displayed contours into polylines: EXTRACT <surface>[, <layer>] | [[Commands/extract]] |
@@ -455,6 +456,7 @@ for a compact list inside the program.
 | `CREATESAMPLELINES` | — | [[Commands/createsamplelines]] |
 | `CREATESECTIONSHEETS` | — | [[Commands/createsectionsheets]] |
 | `CREATEDESIGNPROFILE` | — | [[Commands/createdesignprofile]] |
+| `DRAIN` | — | [[Commands/drain]] |
 | `DRAPE` | — | [[Commands/drape]] |
 | `DRAPELINKS` | — | [[Commands/drapelinks]] |
 | `DRAWINGSETTINGS` | `EDITDRAWINGSETTINGS` | [[Commands/drawingsettings]] |

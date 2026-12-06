@@ -150,6 +150,7 @@ struct DrawingContent : CadDrawingEntityStore {
   std::vector<alignment::SampleLine> sampleLines;  ///< REQ-519: sample lines and their sections (persist with the drawing)
   std::vector<alignment::VerticalProfile> profiles;  ///< REQ-521: design vertical profiles (persist with the drawing)
   std::vector<CadSurfaceProfile> surfaceProfiles; ///< REQ-513 saved existing-ground profiles
+  std::vector<CadDrain> drains;  ///< issue #1783: drains Grading Optimization must meet (persist with the drawing)
   // --- Survey / COGO points ----------------------------------------------------------------------
 
   std::vector<SurveyPoint> surveyPoints;

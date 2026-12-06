@@ -1,0 +1,65 @@
+# Issue #1783 / ADR-0017 - DRAIN places drains that Grading Optimization must meet: a Fixed rim, or a Free rim
+# within a range, with an optional sump. Each change is one undo step; drains survive DWG save and reopen.
+
+NEW
+
+CMD DRAIN
+EXPECT LOG "DRAIN - usage: DRAIN <name>, <x>, <y>"
+CMD DRAIN List
+EXPECT LOG "DRAIN - the drawing has no drains."
+CMD DRAIN Inlet 1
+EXPECT LOG "DRAIN - a new drain needs its x and y: DRAIN Inlet 1, <x>, <y>."
+
+CMD DRAIN Inlet 1, 100, 50, Rim 101.5
+EXPECT LOG "DRAIN - placed "Inlet 1" at 100.0000, 50.0000: RIM 101.5000."
+CMD DRAIN Inlet 2, 20, 30, Range 99 100.25, Sump 0.5 3
+EXPECT LOG "DRAIN - placed "Inlet 2" at 20.0000, 30.0000: RIM 99.0000 to 100.2500, sump 0.5000 ft deep, 3.0000 ft radius."
+CMD DRAIN Inlet 3, 40, 40
+EXPECT LOG "placed "Inlet 3" at 40.0000, 40.0000: RIM FREE."
+
+# Edits keep what they do not name; the name matches without regard to case.
+CMD DRAIN inlet 1, Sump 1 2
+EXPECT LOG "DRAIN - updated "Inlet 1" at 100.0000, 50.0000: RIM 101.5000, sump 1.0000 ft deep, 2.0000 ft radius."
+CMD DRAIN Inlet 1, 110, 55, Rim Free, Sump None
+EXPECT LOG "DRAIN - updated "Inlet 1" at 110.0000, 55.0000: RIM FREE."
+CMD DRAIN Inlet 1
+EXPECT LOG "DRAIN - "Inlet 1" at 110.0000, 55.0000: RIM FREE."
+
+# Refusals change nothing.
+CMD DRAIN Inlet 2, Range 5 4
+EXPECT LOG "DRAIN - the range's low end is above its high end."
+CMD DRAIN Inlet 2, Sump 0 3
+EXPECT LOG "DRAIN - a sump needs a depth and a radius above 0 ft; use Sump None to remove it."
+CMD DRAIN Inlet 2, Grate
+EXPECT LOG "DRAIN - "Grate" is not Rim, Range or Sump."
+CMD DRAIN Nowhere, Remove
+EXPECT LOG "DRAIN - no drain named "Nowhere"."
+CMD DRAIN List
+EXPECT LOG "DRAIN - 3 drain(s):"
+EXPECT LOG "  "Inlet 2" at 20.0000, 30.0000: RIM 99.0000 to 100.2500, sump 0.5000 ft deep, 3.0000 ft radius"
+
+# Remove, then undo it.
+CMD DRAIN Inlet 3, Remove
+EXPECT LOG "DRAIN - "Inlet 3" removed."
+CMD DRAIN List
+EXPECT LOG "DRAIN - 2 drain(s):"
+UNDO
+CMD DRAIN List
+EXPECT NOLOG "DRAIN - 2 drain(s):"
+EXPECT LOG "DRAIN - 3 drain(s):"
+CHECK ALL
+
+# --- drains survive DWG save and reopen ---------------------------------------------------------------------
+CMD DRAIN Inlet 1, Rim 102.25
+SAVEAS %OUT%/grading-drain.dwg
+NEW
+CMD DRAIN List
+EXPECT NOLOG "drain(s):"
+OPEN %OUT%/grading-drain.dwg
+CMD DRAIN List
+EXPECT NOLOG "DRAIN - the drawing has no drains."
+CMD DRAIN Inlet 2
+EXPECT LOG "DRAIN - "Inlet 2" at 20.0000, 30.0000: RIM 99.0000 to 100.2500, sump 0.5000 ft deep, 3.0000 ft radius."
+CMD DRAIN Inlet 1
+EXPECT LOG "DRAIN - "Inlet 1" at 110.0000, 55.0000: RIM 102.2500."
+CHECK ALL

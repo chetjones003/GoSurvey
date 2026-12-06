@@ -1693,6 +1693,8 @@ struct GradingOptimizationStep;
     const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
     const std::atomic<bool>* cancel,
     const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep);
+/// Issue #1783: a drain's rim as its label shows it: "RIM 101.50", "RIM 101.00 to 102.00" or "RIM FREE".
+[[nodiscard]] std::string DrainRimText(const CadDrain& drain, int precision);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartEllipseCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartSplineCommand(AppCommandState& st, std::vector<std::string>& log);
