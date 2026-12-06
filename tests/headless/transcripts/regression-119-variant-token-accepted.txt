@@ -14,8 +14,8 @@
 # REQ-119 exists to fix. `CommandLineTests [req119]` fixes the prompt -> token half; this fixes
 # the token -> command half. Together they close the loop the convention leaves open.
 #
-# The tokens below are exactly what cmdbar::ParsePromptSegments yields for each prompt, and those
-# extractions are asserted in CommandLineTests — so if either side drifts, one of the two fails.
+# The prompt-to-shortcut rule is asserted against GoSurvey::UI::ReadStepPrompt in CommandLineTests;
+# this transcript retains the end-to-end check that each emitted token is accepted by its command.
 #
 #   "Next: click; X, Y; @dx,dy; [A]zimuth, [2P];"                  -> a, 2p
 #   "Erase source objects? [Yes/No] <N>:"                          -> y, n
