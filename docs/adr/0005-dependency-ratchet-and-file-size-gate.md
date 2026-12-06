@@ -29,8 +29,8 @@ After that PR, the rule is only this: any file outside `third_party/` over 3,000
 
 Done (#1580): PR #1758 split the last oversized files and PR #1759 removed the baseline, the
 grandfather logic and `--allow-growth`. A follow-up removed the baseline handling that remained in
-`check_move_only.py` and `check_split_only.py`, so a move-only or split-only PR that adds or edits
-`.github/file-size-baseline.json` now fails as an unexpected change.
+`check_move_only.py` and `check_split_only.py`. No gate reads `.github/file-size-baseline.json` any
+more, so re-adding that file exempts nothing.
 
 ## Alternatives rejected
 
