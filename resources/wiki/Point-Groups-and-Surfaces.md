@@ -252,6 +252,9 @@ You can also open any ribbon **Grading** tool and type `Group Earthwork` at its 
 - `GRADINGGROUP Earthwork, Remove` removes selected members and rebuilds the surface.
 - `GRADINGGROUP Earthwork, List` lists the group's members.
 - `VOLUMES Ground, Earthwork` reports cut, fill and net against the existing-ground surface.
+- **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) raises or lowers
+  the whole group by one amount to balance cut and fill, or to reach a net volume you enter.
+  Preview shows the move and the volumes first; Apply is one undo step. See [[Commands/gradingoptimize]].
 
 The design surface covers the slopes between each baseline and its daylight line. It does not
 fill the interior of a closed pad or bridge the land between separate gradings. A group without

@@ -614,6 +614,12 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              ExecuteGradingInfillCommand(st, args, log);
            }});
+  reg.Add({"gradingoptimize", "",
+           "Raise or lower a grading group to balance cut and fill: GRADINGOPTIMIZE <ground>, <group>[, <net yd3>][, Preview]",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             ExecuteGradingOptimizeCommand(st, args, log);
+           }});
   reg.Add({"padsolid", "pad",
            "Build cut and fill solids for a building pad: PADSOLID [<surface>, <pad elevation>]",
            CadCommandKind::PadSolid, false, true,

@@ -1,7 +1,10 @@
 #include "EditorWindow.hpp"
 
+#include <GoSurvey/Core/NumFormat.hpp>
+
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -9,15 +12,18 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLineF>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
 #include <QPalette>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSize>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <cmath>
+#include <string>
 
 namespace {
 enum class PaletteGlyph { Surface, Distance, Absolute, Relative, Apply, Add, Remove, Infill, List, Delete };
@@ -571,4 +577,100 @@ void EditorWindow::ShowGradingTools() {
   });
   dialog->resize(420, 600);
   dialog->show(); dialog->raise();
+}
+
+// Issue #813: Home > Optimize > Grading Optimization. The dialog only previews; Apply returns the GRADINGOPTIMIZE
+// command, so the typed and dialog forms share one code path.
+QString EditorWindow::RunGradingOptimizationDialog() {
+  const AppCommandState& state = m_State;
+  QWidget* parent = this;
+  QStringList groups, grounds;
+  for (const CadSurface& surface : state.drawing.cadSurfaces) {
+    if (!surface.tin) continue;
+    (surface.gradingGroup ? groups : grounds).append(QString::fromStdString(surface.name));
+  }
+  if (groups.isEmpty() || grounds.isEmpty()) {
+    QMessageBox::information(parent, "Grading Optimization",
+                             "Grading Optimization needs a built grading group and a built ground surface.\n"
+                             "Create a group with GRADINGGROUP, and a ground surface from points or a file.");
+    return {};
+  }
+
+  QDialog dialog(parent);
+  dialog.setObjectName("gradingOptimizationDialog");
+  dialog.setWindowTitle("Grading Optimization");
+  auto* form = new QFormLayout;
+
+  auto* groundBox = new QComboBox(&dialog);
+  groundBox->addItems(grounds);
+  groundBox->setToolTip("The existing ground the grading group is measured against.");
+  form->addRow("Ground surface:", groundBox);
+  auto* groupBox = new QComboBox(&dialog);
+  groupBox->addItems(groups);
+  groupBox->setToolTip("Every member of this group moves up or down by the same amount. Footprints do not change.");
+  form->addRow("Grading group:", groupBox);
+
+  auto* balance = new QRadioButton("Balance cut and fill", &dialog);
+  auto* target = new QRadioButton("Target net volume:", &dialog);
+  balance->setChecked(true);
+  auto* targetYd3 = new QDoubleSpinBox(&dialog);
+  targetYd3->setRange(-1.0e9, 1.0e9);
+  targetYd3->setDecimals(2);
+  targetYd3->setSuffix(" yd³");
+  targetYd3->setEnabled(false);
+  targetYd3->setToolTip("Fill minus cut. Positive brings material in; negative leaves material over.");
+  form->addRow(balance);
+  form->addRow(target, targetYd3);
+
+  auto* resultLabel = new QLabel("Preview to see how far the group moves.", &dialog);
+  resultLabel->setObjectName("gradingOptimizationResult");
+  resultLabel->setWordWrap(true);
+
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+  auto* preview = buttons->addButton("Preview", QDialogButtonBox::ActionRole);
+  auto* apply = buttons->addButton("Apply", QDialogButtonBox::AcceptRole);
+  apply->setEnabled(false);
+
+  // Any change to the inputs invalidates the last preview, so Apply always sends what was shown.
+  const auto resetPreview = [=] {
+    apply->setEnabled(false);
+    resultLabel->setText("Preview to see how far the group moves.");
+  };
+  QObject::connect(target, &QRadioButton::toggled, targetYd3, &QWidget::setEnabled);
+  QObject::connect(target, &QRadioButton::toggled, &dialog, resetPreview);
+  QObject::connect(targetYd3, &QDoubleSpinBox::valueChanged, &dialog, resetPreview);
+  QObject::connect(groundBox, &QComboBox::currentIndexChanged, &dialog, resetPreview);
+  QObject::connect(groupBox, &QComboBox::currentIndexChanged, &dialog, resetPreview);
+
+  const auto targetValue = [=] { return target->isChecked() ? targetYd3->value() : 0.0; };
+  QObject::connect(preview, &QPushButton::clicked, &dialog, [&, targetValue] {
+    const auto r = PreviewGradingOptimization(state, groundBox->currentText().toStdString(),
+                                              groupBox->currentText().toStdString(), targetValue());
+    if (!r.succeeded) {
+      resultLabel->setText(QString::fromStdString(r.message));
+      apply->setEnabled(false);
+      return;
+    }
+    const int p = state.displayLinearPrecision;
+    const std::string move = r.elevationOffset == 0.0
+                                 ? "The group already meets the target."
+                                 : std::string(r.elevationOffset > 0.0 ? "Raise" : "Lower") + " the group by " +
+                                       FormatLinear(std::abs(r.elevationOffset), p) + ".";
+    resultLabel->setText(QString::fromStdString(
+        move + "\nCut " + FormatVolumeYd3(r.volumes.cutFt3, p) + ", fill " + FormatVolumeYd3(r.volumes.fillFt3, p) +
+        ", net " + FormatVolumeYd3(r.volumes.netFt3, p) + "."));
+    apply->setEnabled(r.elevationOffset != 0.0);
+  });
+  QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+  auto* layout = new QVBoxLayout(&dialog);
+  layout->addLayout(form);
+  layout->addWidget(resultLabel);
+  layout->addWidget(buttons);
+
+  if (dialog.exec() != QDialog::Accepted) return {};
+  // Commas separate the command's fields. 'g' with 17 digits round-trips the spin box value exactly.
+  return "GRADINGOPTIMIZE " + groundBox->currentText() + ", " + groupBox->currentText() + ", " +
+         QString::number(targetValue(), 'g', 17);
 }

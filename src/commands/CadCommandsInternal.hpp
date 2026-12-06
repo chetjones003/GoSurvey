@@ -509,6 +509,9 @@ bool ParseAngleDegreesInternal(const std::string& raw, double* degreesOut);
 bool ParseAngleDegreesInternal(const std::string& raw, float* degreesOut);
 void ExecuteGradingGroupCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
+/// Issue #813: `GRADINGOPTIMIZE <ground>, <grading group>[, <target net yd3>][, Preview]`. Raises or lowers every
+/// member of the group by one offset, as one undo step, so cut and fill balance or reach the target.
+void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void HandleGradingPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void RunPointCloudImportWorker(AppCommandState::PointCloudImportAsync* job);
 void CollectSelectedPointCloudsForExport(AppCommandState& st, std::set<int>& resolved, std::vector<double>& xyz, std::vector<float>& colors, std::vector<float>& intensity, std::int64_t& totalCount);

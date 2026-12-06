@@ -3,6 +3,7 @@
 // example and wrong on exactly the cases a real grading comparison needs — no overlap, self vs self,
 // partial overlap.
 
+#include <GoSurvey/Terrain/gradingoptimize.hpp>
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
 #include <GoSurvey/Debug/BenchScene.hpp>
@@ -11,6 +12,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <chrono>
+#include <cmath>
+#include <string>
 #include <vector>
 
 using Catch::Matchers::WithinAbs;
@@ -303,4 +306,73 @@ TEST_CASE("Volume computation over a REQ-100-density surface completes in near-l
   // does not apply here (this runs off the UI thread), so the bound only needs to catch a return to
   // quadratic behaviour, not to prove interactivity.
   CHECK(ms < 5000.0);
+}
+
+// Issue #813: grading optimization moves the design up or down until its net volume hits the target.
+TEST_CASE("Grading optimization finds the offset that balances or hits a target net", "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::OptimizeGradingElevationOffset;
+  const FlatRect ground = MakeFlatRect(0, 0, 10, 10, 100.0);
+  const FlatRect design = MakeFlatRect(0, 0, 10, 10, 98.0);
+
+  // Design 2 ft below ground over 100 ft2: balance needs +2 ft.
+  const auto balance = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                      design.indices, 0.0);
+  REQUIRE(balance.succeeded);
+  CHECK_THAT(balance.elevationOffset, WithinAbs(2.0, 0.01));
+  CHECK_THAT(balance.volumes.netFt3, WithinAbs(0.0, 0.27));
+  CHECK(std::abs(balance.targetErrorFt3) <= 0.27);
+
+  // +200 ft3 of net fill needs the design 2 ft ABOVE ground: +4 ft.
+  const auto fill = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                   design.indices, 200.0);
+  REQUIRE(fill.succeeded);
+  CHECK_THAT(fill.elevationOffset, WithinAbs(4.0, 0.01));
+  CHECK_THAT(fill.volumes.netFt3, WithinAbs(200.0, 0.27));
+
+  // Lowering works too: -500 ft3 net cut from a design already 2 ft below needs -3 ft.
+  const auto cut = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                  design.indices, -500.0);
+  REQUIRE(cut.succeeded);
+  CHECK_THAT(cut.elevationOffset, WithinAbs(-3.0, 0.01));
+}
+
+TEST_CASE("Grading optimization counts only the common area and leaves an already-met target alone",
+          "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::OptimizeGradingElevationOffset;
+  // The design spills past the ground: only the 50 ft2 overlap counts, so +100 ft3 needs +2 ft.
+  const FlatRect ground = MakeFlatRect(0, 0, 10, 5, 50.0);
+  const FlatRect design = MakeFlatRect(0, 0, 20, 20, 50.0);
+  const auto partial = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                      design.indices, 100.0);
+  REQUIRE(partial.succeeded);
+  CHECK_THAT(partial.elevationOffset, WithinAbs(2.0, 0.01));
+
+  const auto met = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, design.vertsXyz,
+                                                  design.indices, 0.0);
+  REQUIRE(met.succeeded);
+  CHECK(met.elevationOffset == 0.0);
+  CHECK(met.evaluations == 1);
+}
+
+TEST_CASE("Grading optimization refuses inputs it cannot solve, with a reason", "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::OptimizeGradingElevationOffset;
+  const FlatRect ground = MakeFlatRect(0, 0, 10, 10, 100.0);
+  const FlatRect apart = MakeFlatRect(50, 50, 60, 60, 100.0);
+  const auto noOverlap = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, apart.vertsXyz,
+                                                        apart.indices, 0.0);
+  CHECK_FALSE(noOverlap.succeeded);
+  CHECK(noOverlap.elevationOffset == 0.0);
+  CHECK(noOverlap.message.find("common area") != std::string::npos);
+
+  const auto nanTarget = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, ground.vertsXyz,
+                                                        ground.indices, std::nan(""));
+  CHECK_FALSE(nanTarget.succeeded);
+  CHECK(nanTarget.evaluations == 0);
+
+  FlatRect broken = ground;
+  broken.indices[2] = 99;  // points past the vertex list
+  const auto malformed = OptimizeGradingElevationOffset(ground.vertsXyz, ground.indices, broken.vertsXyz,
+                                                        broken.indices, 0.0);
+  CHECK_FALSE(malformed.succeeded);
+  CHECK(malformed.evaluations == 0);
 }

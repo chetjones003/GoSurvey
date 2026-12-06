@@ -1,0 +1,94 @@
+# Issue #813 - GRADINGOPTIMIZE: raise or lower a grading group by one offset so cut and fill balance,
+# or reach a target net volume. Guards that Apply moves the group's saved geometry and that one
+# UNDO puts it back exactly. The solver's math is covered by tests/Terrain/SurfaceVolumeTests.cpp.
+#
+# The ground is the ramp z = 100 + 0.05x over 200 x 200 (as in req371). The group is one infill pad,
+# the 120 x 120 square (40,40)-(160,160) at elevation 104. The ground under it averages 105, so the
+# pad sits 1 ft low: 14,400 ft3 = 533.3333 yd3 of net cut. Balance needs +1 ft.
+#
+# EXPECT LOG searches the whole log, so each VOLUMES check after a change pairs it with EXPECT NOLOG,
+# which looks only at the last command: the old value must be gone, not merely the new one present.
+
+NEW
+
+CMD FEATURELINE Pad Edge
+CMD 40,40,104
+CMD 160,40,104
+CMD 160,160,104
+CMD 40,160,104
+CMD CLOSE
+ESC
+
+# Select the pad before the ground exists, so the box picks only the feature line.
+BOX -500 -500 500 500
+CMD GRADINGINFILL Pad
+EXPECT LOG "GRADINGINFILL - added/refreshed 1 boundary member(s) in "Pad"."
+EXPECT SURFACES 1
+
+CMD SURFACECREATE Existing Ground
+CMD SURFACEADDPOINT Existing Ground, 0, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 200, 0, 110
+CMD SURFACEADDPOINT Existing Ground, 200, 200, 110
+CMD SURFACEADDPOINT Existing Ground, 0, 200, 100
+CMD SURFACEREBUILD Existing Ground
+
+EXPECT SURFACES 2
+CHECK ALL
+
+CMD VOLUMES Existing Ground, Pad
+EXPECT LOG "net -533.3333 yd3"
+
+# --- refusals change nothing -----------------------------------------------------------------------
+CMD GRADINGOPTIMIZE Existing Ground
+EXPECT LOG "GRADINGOPTIMIZE - usage"
+CMD GRADINGOPTIMIZE Pad, Existing Ground
+EXPECT LOG "GRADINGOPTIMIZE - nothing changed. "Existing Ground" is not a grading group."
+CMD GRADINGOPTIMIZE Existing Ground, Pad, lots
+EXPECT LOG ""lots" is not a target net volume or Preview."
+
+# --- Preview reports the move and leaves the pad where it is ---------------------------------------
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
+EXPECT LOG "raise "Pad" by 1.0000"
+EXPECT LOG "Preview only; nothing changed."
+CMD VOLUMES Existing Ground, Pad
+EXPECT NOLOG "cut 400.0000 yd3"
+
+# --- balance: the pad rises 1 ft and the net goes to zero -----------------------------------------
+CMD GRADINGOPTIMIZE Existing Ground, Pad
+EXPECT LOG "GRADINGOPTIMIZE - raised "Pad" by 1.0000"
+CMD VOLUMES Existing Ground, Pad
+EXPECT LOG ""Pad" (comparison): cut 400.0000 yd3, fill 400.0000 yd3, net "
+EXPECT NOLOG "net -533.3333 yd3"
+EXPECT NOLOG "no surface named"
+EXPECT NOLOG "must both have a triangulation"
+CHECK ALL
+
+# --- one undo restores the pad exactly; redo reapplies ---------------------------------------------
+UNDO
+CMD VOLUMES Existing Ground, Pad
+EXPECT NOLOG "cut 400.0000 yd3"
+REDO
+CMD VOLUMES Existing Ground, Pad
+EXPECT NOLOG "net -533.3333 yd3"
+EXPECT NOLOG "no surface named"
+EXPECT NOLOG "must both have a triangulation"
+CHECK ALL
+
+# --- a target: +1,066.6667 yd3 (28,800 ft3) of net fill puts the pad 2 ft above the ground ---------
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 1066.6667
+EXPECT LOG "GRADINGOPTIMIZE - raised "Pad" by 2.0000"
+CMD VOLUMES Existing Ground, Pad
+EXPECT LOG ""Pad" (comparison): cut 44.4444 yd3, fill 1111.1111 yd3, net 1066.6667 yd3"
+CHECK ALL
+
+# --- the moved pad survives DWG save and reopen ------------------------------------------------------
+SAVEAS %OUT%/grading-optimize.dwg
+NEW
+OPEN %OUT%/grading-optimize.dwg
+EXPECT SURFACES 2
+CMD VOLUMES Existing Ground, Pad
+EXPECT NOLOG "cut 400.0000 yd3"
+EXPECT NOLOG "net -533.3333 yd3"
+EXPECT NOLOG "no surface named"
+EXPECT NOLOG "must both have a triangulation"
+CHECK ALL
