@@ -8,7 +8,9 @@
 
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,8 +19,27 @@ namespace GoSurvey::Terrain {
 /// The target is met when the net volume is within this many cubic feet of it (0.01 yd3).
 inline constexpr double kGradingOptimizationToleranceFt3 = 0.27;
 
+/// Which part of the search produced a step.
+enum class GradingOptimizationPhase : std::uint8_t {
+  Start,     ///< the design where it is now (offset 0)
+  Estimate,  ///< the linear estimate: net changes by the common area per foot
+  Bracket,   ///< widening until the target lies between two offsets
+  Narrow,    ///< false position inside the bracket
+};
+
+/// One volume computation the solver made, in the order it made them.
+struct GradingOptimizationStep {
+  int index = 0;  ///< 0 for the start
+  GradingOptimizationPhase phase = GradingOptimizationPhase::Start;
+  double elevationOffset = 0.0;
+  double errorFt3 = 0.0;  ///< net minus target
+  SurfaceVolumeResult volumes;
+  double bracketLow = 0.0, bracketHigh = 0.0;  ///< the offsets known to hold the target; equal until found
+};
+
 struct GradingOptimizationResult {
   bool succeeded = false;
+  bool cancelled = false;
   std::string message;           ///< Why it failed, or how it succeeded. Plain English.
   double elevationOffset = 0.0;  ///< Add this to every design elevation. Drawing units (feet).
   double targetNetFt3 = 0.0;
@@ -37,9 +58,32 @@ struct GradingOptimizationResult {
 ///
 /// Fails with a message, and offset 0, when the target is not finite, either TIN is malformed, the
 /// surfaces have no common area, or the target cannot be bracketed.
+///
+/// \p cancel, when set, is checked before each volume computation; a cancelled run fails with
+/// `cancelled` true. \p onStep, when given, is called after each successful computation on the
+/// calling thread, so a worker can report progress.
 [[nodiscard]] GradingOptimizationResult OptimizeGradingElevationOffset(
     const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices,
-    double targetNetFt3);
+    double targetNetFt3, const std::atomic<bool>* cancel = nullptr,
+    const std::function<void(const GradingOptimizationStep&)>& onStep = {});
+
+/// Both surfaces sampled for display: a raster over the design's plan extent (with a margin) and a section
+/// across it. A step's cut or fill depth anywhere is `designZ + offset - groundZ`, so one picture serves
+/// every step of a run.
+struct GradingOptimizationPicture {
+  double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;  ///< raster extent, drawing-local plan coordinates
+  int cols = 0, rows = 0;
+  std::vector<float> groundZ, designZ;  ///< row-major, row 0 at y0; NaN where the surface does not cover the cell
+  double sectionY = 0.0;                ///< the section runs along y = sectionY from x0 to x1
+  std::vector<double> sectionX, sectionGroundZ, sectionDesignZ;  ///< NaN where uncovered
+};
+
+/// Samples both surfaces at the centres of at most \p maxCells raster cells and \p sectionSamples points.
+/// Returns an empty picture (`cols == 0`) for a malformed TIN.
+[[nodiscard]] GradingOptimizationPicture PictureGradingOptimization(
+    const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
+    const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices, int maxCells,
+    int sectionSamples);
 
 }  // namespace GoSurvey::Terrain

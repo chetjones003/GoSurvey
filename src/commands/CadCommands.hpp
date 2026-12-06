@@ -1659,11 +1659,28 @@ void StartPolylineCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartPolyline3dCommand(AppCommandState& st, std::vector<std::string>& log);
 /// REQ-398 — GRADING: side slopes from a feature line baseline out to a surface.
 void StartGradingCommand(AppCommandState& st, std::vector<std::string>& log);
+/// Issue #813: what a Grading Optimization run reads. The TINs are shared, not copied: a surface's TIN is replaced
+/// wholesale and never written through, so a worker thread may read these while the drawing moves on.
+struct GradingOptimizationInputs {
+  std::string groundName, groupName;
+  std::shared_ptr<const CadTin> ground, design;
+  double targetNetFt3 = 0.0;
+};
+/// Issue #813: checks the ground, the group and the target, and fills \p out for a run. On refusal returns false and
+/// puts the reason in \p why. SolveGradingOptimization and the Grading Optimization window both start here.
+[[nodiscard]] bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
+                                              const std::string& groupName, double targetNetYd3,
+                                              GradingOptimizationInputs* out, std::string* why);
 /// Issue #813: solves Grading Optimization without changing the drawing. \p groupName must be a built grading
 /// group and \p groundName another built surface. \p targetNetYd3 is fill minus cut in cubic yards; 0 balances.
 /// On refusal, `succeeded` is false and `message` says why. GRADINGOPTIMIZE applies the same solve.
 [[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult SolveGradingOptimization(
     const AppCommandState& st, const std::string& groundName, const std::string& groupName, double targetNetYd3);
+/// Issue #813: "<move>|cut <c> yd3|fill <f> yd3|net <n> yd3" for a successful solve, '|'-separated so the command
+/// log can join it on one line and the dialog on several. <move> is "raise by 1.0000 ft", "lower by ..." or
+/// "no change". A value that rounds to zero prints as 0, never -0.
+[[nodiscard]] std::string DescribeGradingOptimization(const GoSurvey::Terrain::GradingOptimizationResult& r,
+                                                      int precision);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartEllipseCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartSplineCommand(AppCommandState& st, std::vector<std::string>& log);

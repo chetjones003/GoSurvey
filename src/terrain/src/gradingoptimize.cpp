@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace GoSurvey::Terrain {
 namespace {
@@ -22,7 +23,8 @@ constexpr int kMaxNarrowingSteps = 64;
 GradingOptimizationResult OptimizeGradingElevationOffset(
     const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices,
-    double targetNetFt3) {
+    double targetNetFt3, const std::atomic<bool>* cancel,
+    const std::function<void(const GradingOptimizationStep&)>& onStep) {
   GradingOptimizationResult result;
   result.targetNetFt3 = targetNetFt3;
   if (!std::isfinite(targetNetFt3)) {
@@ -35,17 +37,35 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
   }
 
   std::vector<double> shifted = designVertsXyz;
+  double a = 0.0, b = 0.0;  // the search interval; it holds the target once `bracketed`
+  bool bracketed = false;
   // Net minus target at `offset`, or false when that offset leaves no usable comparison.
-  const auto evaluate = [&](double offset, SurfaceVolumeResult* volume, double* error) {
+  const auto evaluate = [&](double offset, GradingOptimizationPhase phase, SurfaceVolumeResult* volume,
+                            double* error) {
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+      result.cancelled = true;
+      return false;
+    }
     if (!std::isfinite(offset)) return false;
     for (std::size_t i = 2; i < shifted.size(); i += 3) {
       shifted[i] = designVertsXyz[i] + offset;
       if (!std::isfinite(shifted[i])) return false;
     }
-    ++result.evaluations;
     *volume = ComputeSurfaceVolume(groundVertsXyz, groundIndices, shifted, designIndices);
     if (!volume->overlapped || !std::isfinite(volume->netFt3)) return false;
     *error = volume->netFt3 - targetNetFt3;
+    if (onStep) {
+      GradingOptimizationStep step;
+      step.index = result.evaluations;
+      step.phase = phase;
+      step.elevationOffset = offset;
+      step.errorFt3 = *error;
+      step.volumes = *volume;
+      step.bracketLow = bracketed ? std::min(a, b) : offset;
+      step.bracketHigh = bracketed ? std::max(a, b) : offset;
+      onStep(step);
+    }
+    ++result.evaluations;
     return true;
   };
   const auto succeed = [&](double offset, const SurfaceVolumeResult& volume, double error) {
@@ -57,27 +77,28 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
                                    : "Target reached.";
     return result;
   };
+  const auto fail = [&](const char* message) {
+    result.message = result.cancelled ? "Optimization was stopped." : message;
+    return result;
+  };
   const auto withinTolerance = [](double error) { return std::abs(error) <= kGradingOptimizationToleranceFt3; };
 
   SurfaceVolumeResult volumeA;
   double errorA = 0.0;
-  if (!evaluate(0.0, &volumeA, &errorA) || volumeA.commonAreaFt2 <= 0.0) {
-    result.message = "The ground and the grading group have no common area.";
-    return result;
-  }
+  if (!evaluate(0.0, GradingOptimizationPhase::Start, &volumeA, &errorA) || volumeA.commonAreaFt2 <= 0.0)
+    return fail("The ground and the grading group have no common area.");
   if (withinTolerance(errorA)) return succeed(0.0, volumeA, errorA);
 
   // Net volume changes by the common area for each foot of offset, so start from that estimate and
   // double it until the target lies between the two ends.
-  double a = 0.0;
-  double b = -errorA / volumeA.commonAreaFt2;
+  b = -errorA / volumeA.commonAreaFt2;
   SurfaceVolumeResult volumeB;
   double errorB = 0.0;
-  bool bracketed = false;
   bool lostOverlap = false;
   for (int step = 0; step < kMaxBracketSteps; ++step) {
-    if (!evaluate(b, &volumeB, &errorB)) {
-      lostOverlap = std::isfinite(b);
+    const auto phase = step == 0 ? GradingOptimizationPhase::Estimate : GradingOptimizationPhase::Bracket;
+    if (!evaluate(b, phase, &volumeB, &errorB)) {
+      lostOverlap = std::isfinite(b) && !result.cancelled;
       break;
     }
     if (withinTolerance(errorB)) return succeed(b, volumeB, errorB);
@@ -89,12 +110,9 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
     errorA = errorB;
     b *= 2.0;
   }
-  if (!bracketed) {
-    result.message = lostOverlap
-                         ? "The ground and the grading group lost their common area during the search."
-                         : "No finite elevation change reaches the target net volume.";
-    return result;
-  }
+  if (!bracketed)
+    return fail(lostOverlap ? "The ground and the grading group lost their common area during the search."
+                            : "No finite elevation change reaches the target net volume.");
 
   // Illinois false position: keeps the bracket, converges in a step or two on a near-linear net.
   for (int step = 0; step < kMaxNarrowingSteps; ++step) {
@@ -103,10 +121,8 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
     if (c == a || c == b) break;  // the bracket is as narrow as a double allows
     SurfaceVolumeResult volumeC;
     double errorC = 0.0;
-    if (!evaluate(c, &volumeC, &errorC)) {
-      result.message = "The ground and the grading group lost their common area during the search.";
-      return result;
-    }
+    if (!evaluate(c, GradingOptimizationPhase::Narrow, &volumeC, &errorC))
+      return fail("The ground and the grading group lost their common area during the search.");
     if (withinTolerance(errorC)) return succeed(c, volumeC, errorC);
     if ((errorC > 0.0) != (errorB > 0.0)) {
       a = b;
@@ -117,8 +133,64 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
     b = c;
     errorB = errorC;
   }
-  result.message = "The target net volume could not be reached within 0.01 yd3.";
-  return result;
+  return fail("The target net volume could not be reached within 0.01 yd3.");
+}
+
+GradingOptimizationPicture PictureGradingOptimization(
+    const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
+    const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices, int maxCells,
+    int sectionSamples) {
+  GradingOptimizationPicture picture;
+  if (!IsValidTin(groundVertsXyz, groundIndices) || !IsValidTin(designVertsXyz, designIndices) || maxCells < 4)
+    return picture;
+  double minX = designVertsXyz[0], maxX = minX, minY = designVertsXyz[1], maxY = minY;
+  for (std::size_t i = 0; i + 2 < designVertsXyz.size(); i += 3) {
+    minX = std::min(minX, designVertsXyz[i]);
+    maxX = std::max(maxX, designVertsXyz[i]);
+    minY = std::min(minY, designVertsXyz[i + 1]);
+    maxY = std::max(maxY, designVertsXyz[i + 1]);
+  }
+  // A margin of a fifth of the larger side shows the ground the design sits in.
+  const double margin = 0.2 * std::max({maxX - minX, maxY - minY, 1.0});
+  picture.x0 = minX - margin;
+  picture.x1 = maxX + margin;
+  picture.y0 = minY - margin;
+  picture.y1 = maxY + margin;
+  const double w = picture.x1 - picture.x0, h = picture.y1 - picture.y0;
+  const double cell = std::sqrt(w * h / static_cast<double>(maxCells));
+  picture.cols = std::max(2, static_cast<int>(std::ceil(w / cell)));
+  picture.rows = std::max(2, static_cast<int>(std::ceil(h / cell)));
+
+  const TinSpatialIndex groundIndex = BuildTinSpatialIndex(groundVertsXyz, groundIndices);
+  const TinSpatialIndex designIndex = BuildTinSpatialIndex(designVertsXyz, designIndices);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto sample = [&](const std::vector<double>& xyz, const std::vector<std::uint32_t>& indices,
+                          const TinSpatialIndex& index, double x, double y) {
+    double z = nan;
+    return TinElevationAtIndexed(xyz, indices, index, x, y, &z) ? z : nan;
+  };
+  const std::size_t cells = static_cast<std::size_t>(picture.cols) * static_cast<std::size_t>(picture.rows);
+  picture.groundZ.resize(cells);
+  picture.designZ.resize(cells);
+  for (int r = 0; r < picture.rows; ++r) {
+    const double y = picture.y0 + (static_cast<double>(r) + 0.5) * h / picture.rows;
+    for (int c = 0; c < picture.cols; ++c) {
+      const double x = picture.x0 + (static_cast<double>(c) + 0.5) * w / picture.cols;
+      const std::size_t k = static_cast<std::size_t>(r) * static_cast<std::size_t>(picture.cols) + static_cast<std::size_t>(c);
+      picture.groundZ[k] = static_cast<float>(sample(groundVertsXyz, groundIndices, groundIndex, x, y));
+      picture.designZ[k] = static_cast<float>(sample(designVertsXyz, designIndices, designIndex, x, y));
+    }
+  }
+
+  picture.sectionY = 0.5 * (minY + maxY);
+  const int n = std::max(2, sectionSamples);
+  for (int i = 0; i < n; ++i) {
+    const double x = picture.x0 + w * static_cast<double>(i) / static_cast<double>(n - 1);
+    picture.sectionX.push_back(x);
+    picture.sectionGroundZ.push_back(sample(groundVertsXyz, groundIndices, groundIndex, x, picture.sectionY));
+    picture.sectionDesignZ.push_back(sample(designVertsXyz, designIndices, designIndex, x, picture.sectionY));
+  }
+  return picture;
 }
 
 }  // namespace GoSurvey::Terrain

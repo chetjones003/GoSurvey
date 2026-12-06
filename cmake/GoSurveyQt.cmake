@@ -42,6 +42,7 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/EditorViewFrameDialog.cpp
   src/qt/EditorSheetsDialog.cpp
   src/qt/EditorSampleLinesDialog.cpp
+  src/qt/EditorGradingOptimizer.cpp
   src/qt/EditorSectionSheetsDialog.cpp
   src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorPointTableDialog.cpp

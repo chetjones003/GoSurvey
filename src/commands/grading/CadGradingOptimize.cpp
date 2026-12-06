@@ -34,25 +34,57 @@ bool ParseFiniteNumber(const std::string& text, double* out) {
 
 }  // namespace
 
-GradingOptimizationResult SolveGradingOptimization(const AppCommandState& st, const std::string& groundName,
-                                                     const std::string& groupName, double targetNetYd3) {
+bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
+                                const std::string& groupName, double targetNetYd3, GradingOptimizationInputs* out,
+                                std::string* why) {
+  const auto refuse = [why](std::string message) {
+    if (why) *why = std::move(message);
+    return false;
+  };
   const int groupIx = FindSurfaceIndex(st, groupName);
-  if (groupIx < 0) return Refuse("No grading group named \"" + groupName + "\".");
+  if (groupIx < 0) return refuse("No grading group named \"" + groupName + "\".");
   const CadSurface& group = st.drawing.cadSurfaces[static_cast<size_t>(groupIx)];
-  if (!group.gradingGroup) return Refuse("\"" + group.name + "\" is not a grading group.");
+  if (!group.gradingGroup) return refuse("\"" + group.name + "\" is not a grading group.");
   if (!group.tin || group.lastBuildIncomplete)
-    return Refuse("Grading group \"" + group.name + "\" is not built. Fix its members first.");
+    return refuse("Grading group \"" + group.name + "\" is not built. Fix its members first.");
 
   const int groundIx = FindSurfaceIndex(st, groundName);
-  if (groundIx < 0) return Refuse("No surface named \"" + groundName + "\".");
-  if (groundIx == groupIx) return Refuse("Choose a ground surface other than the grading group.");
+  if (groundIx < 0) return refuse("No surface named \"" + groundName + "\".");
+  if (groundIx == groupIx) return refuse("Choose a ground surface other than the grading group.");
   const CadSurface& ground = st.drawing.cadSurfaces[static_cast<size_t>(groundIx)];
-  if (!ground.tin) return Refuse("Surface \"" + ground.name + "\" has no triangulation yet.");
+  if (!ground.tin) return refuse("Surface \"" + ground.name + "\" has no triangulation yet.");
 
-  if (!std::isfinite(targetNetYd3)) return Refuse("The target net volume must be a finite number.");
-  return GoSurvey::Terrain::OptimizeGradingElevationOffset(ground.tin->vertsXyz, ground.tin->indices,
-                                                           group.tin->vertsXyz, group.tin->indices,
-                                                           targetNetYd3 * kCubicFeetPerCubicYard);
+  if (!std::isfinite(targetNetYd3)) return refuse("The target net volume must be a finite number.");
+  out->groundName = ground.name;
+  out->groupName = group.name;
+  out->ground = ground.tin;
+  out->design = group.tin;
+  out->targetNetFt3 = targetNetYd3 * kCubicFeetPerCubicYard;
+  return true;
+}
+
+GradingOptimizationResult SolveGradingOptimization(const AppCommandState& st, const std::string& groundName,
+                                                   const std::string& groupName, double targetNetYd3) {
+  GradingOptimizationInputs in;
+  std::string why;
+  if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &in, &why)) return Refuse(why);
+  return GoSurvey::Terrain::OptimizeGradingElevationOffset(in.ground->vertsXyz, in.ground->indices,
+                                                           in.design->vertsXyz, in.design->indices, in.targetNetFt3);
+}
+
+std::string DescribeGradingOptimization(const GradingOptimizationResult& r, int precision) {
+  // Drop the sign of anything that rounds to zero at the display precision, so a balance reads 0.
+  const double half = 0.5 * std::pow(10.0, -DisplayPrecisionClamp(precision));
+  const auto volume = [&](double ft3) {
+    return FormatVolumeYd3(std::abs(ft3 / kCubicFeetPerCubicYard) < half ? 0.0 : ft3, precision);
+  };
+  const std::string move =
+      r.elevationOffset == 0.0
+          ? std::string("no change")
+          : std::string(r.elevationOffset > 0.0 ? "raise" : "lower") + " by " +
+                FormatLinear(std::abs(r.elevationOffset), precision) + " ft";
+  return move + "|cut " + volume(r.volumes.cutFt3) + "|fill " + volume(r.volumes.fillFt3) + "|net " +
+         volume(r.volumes.netFt3);
 }
 
 void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
@@ -90,17 +122,17 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   const int p = st.displayLinearPrecision;
   const size_t groupIx = static_cast<size_t>(FindSurfaceIndex(st, f[1]));
   const std::string groupLabel = st.drawing.cadSurfaces[groupIx].name;
-  const std::string volumes = "cut " + FormatVolumeYd3(r.volumes.cutFt3, p) + ", fill " +
-                              FormatVolumeYd3(r.volumes.fillFt3, p) + ", net " +
-                              FormatVolumeYd3(r.volumes.netFt3, p) + " (target " +
-                              FormatVolumeYd3(r.targetNetFt3, p) + ").";
-  const std::string move = r.elevationOffset >= 0.0 ? "raise" : "lower";
+  // "raise by 1.0000 ft|cut ...|fill ...|net ..." -> "raise by 1.0000 ft: cut ..., fill ..., net ... (target ...)."
+  std::string summary = DescribeGradingOptimization(r, p);
+  const size_t bar = summary.find('|');
+  const std::string move = summary.substr(0, bar);
+  std::string volumes = summary.substr(bar + 1);
+  for (size_t at = volumes.find('|'); at != std::string::npos; at = volumes.find('|', at)) volumes.replace(at, 1, ", ");
+  volumes += " (target " + FormatVolumeYd3(r.targetNetFt3, p) + ").";
   if (previewOnly || r.elevationOffset == 0.0) {
-    log.push_back("GRADINGOPTIMIZE - " +
-                  (r.elevationOffset == 0.0 ? std::string("\"" + groupLabel + "\" already meets the target: ")
-                                            : move + " \"" + groupLabel + "\" by " +
-                                                  FormatLinear(std::abs(r.elevationOffset), p) + ": ") +
-                  volumes + (previewOnly && r.elevationOffset != 0.0 ? " Preview only; nothing changed." : ""));
+    log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
+                  (r.elevationOffset == 0.0 ? std::string("already meets the target: ") : move + ": ") + volumes +
+                  (previewOnly && r.elevationOffset != 0.0 ? " Preview only; nothing changed." : ""));
     return;
   }
 
@@ -127,6 +159,6 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   MarkVolumeSurfacesDirtyForParent(st, groupLabel);
   RefreshSurfaceDependentsAfterReplacement(st, groupIx, log);  // labels, profiles, draped entities follow
   st.drawing.cadSurfaces[groupIx].builtAtRevision = st.cadGpuRevision;
-  log.push_back("GRADINGOPTIMIZE - " + std::string(r.elevationOffset >= 0.0 ? "raised" : "lowered") + " \"" + groupLabel + "\" by " +
-                FormatLinear(std::abs(r.elevationOffset), p) + ": " + volumes);
+  log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " + (r.elevationOffset > 0.0 ? "raised" : "lowered") +
+                move.substr(move.find(' ')) + ": " + volumes);
 }

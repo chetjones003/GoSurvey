@@ -9,18 +9,29 @@ Raises or lowers a whole grading group so its earthwork balances, or reaches a n
 Every member of the group moves by the same amount. Plan positions, footprints and the source
 gradings do not change. Only the area where the group and the ground overlap counts.
 
-## The dialog
+## The window
 
-Typing `GRADINGOPTIMIZE`, or clicking the ribbon button, opens the dialog.
+Typing `GRADINGOPTIMIZE`, or clicking the ribbon button, opens the Grading Optimization window.
 
 1. Pick the **Ground surface** and the **Grading group**.
 2. Choose **Balance cut and fill**, or **Target net volume** and enter it in cubic yards. Net is
    fill minus cut, so a positive target brings material in.
-3. Click **Preview**. The dialog shows how far the group moves and the cut, fill and net that
-   result. Nothing in the drawing changes yet.
-4. Click **Apply** to move the group. One undo puts it back.
+3. The search starts on its own and plays back one step at a time. Change an input and it starts
+   again. **Stop** ends it; **Run again** repeats it.
+4. Click **Apply** to move the group. One undo puts it back. **Close** leaves the drawing as it was.
 
-Changing any input clears the preview, so Apply always uses what you last saw.
+What the window shows:
+
+- **3D view**: the ground and the group, with heights exaggerated so slopes show. Blue is fill (the
+  group sits above the ground), red is cut (it sits below). Labels give each volume. A dashed
+  outline marks where the group started. Drag to turn the view; double-click to reset it.
+- **Plan**: the same cut and fill seen from above, with ground contours and the section line A–A′.
+- **Section A–A′**: a cut through the middle of the group: the ground, the group where it started
+  (dashed) and where it is now.
+- **Search**: each trial's net volume against its elevation change. Moving the whole group changes
+  net volume by the overlap area for every foot, so the trials fall on one straight line and the
+  search usually lands on the target at its first estimate.
+- The figures, the step table, a progress bar and the time left.
 
 ## Typed form
 

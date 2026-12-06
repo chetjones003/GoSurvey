@@ -48,14 +48,14 @@ EXPECT LOG ""lots" is not a target net volume or Preview."
 
 # --- Preview reports the move and leaves the pad where it is ---------------------------------------
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
-EXPECT LOG "raise "Pad" by 1.0000"
+EXPECT LOG ""Pad" raise by 1.0000 ft"
 EXPECT LOG "Preview only; nothing changed."
 CMD VOLUMES Existing Ground, Pad
 EXPECT NOLOG "cut 400.0000 yd3"
 
 # --- balance: the pad rises 1 ft and the net goes to zero -----------------------------------------
 CMD GRADINGOPTIMIZE Existing Ground, Pad
-EXPECT LOG "GRADINGOPTIMIZE - raised "Pad" by 1.0000"
+EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by 1.0000 ft"
 CMD VOLUMES Existing Ground, Pad
 EXPECT LOG ""Pad" (comparison): cut 400.0000 yd3, fill 400.0000 yd3, net "
 EXPECT NOLOG "net -533.3333 yd3"
@@ -72,7 +72,7 @@ CHECK ALL
 
 # --- a target: +1,066.6667 yd3 (28,800 ft3) of net fill puts the pad 2 ft above the ground ---------
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 1066.6667
-EXPECT LOG "GRADINGOPTIMIZE - raised "Pad" by 2.0000"
+EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by 2.0000 ft"
 CMD VOLUMES Existing Ground, Pad
 EXPECT LOG ""Pad" (comparison): cut 44.4444 yd3, fill 1111.1111 yd3, net 1066.6667 yd3"
 CHECK ALL
