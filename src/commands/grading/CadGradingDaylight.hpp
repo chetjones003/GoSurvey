@@ -47,9 +47,9 @@ struct GradingPlanCounts {
                                        size_t* vertex);
 [[nodiscard]] GradingPlanCounts CountGradingPlan(const GradingOptimizationPlan& plan);
 
-/// ADR-0017: writes the trial at \p offsetFt back to the drawing as one undo step: raises the baselines and the other
+/// ADR-0017: writes the trial \p move back to the drawing as one undo step: raises the baselines and the other
 /// source lines, rewrites each re-run daylight line, and replaces the group at \p groupIx, storing \p settings on it.
 /// Changes nothing, and says why in \p log, when the trial fails or a source line has changed since \p plan was made.
 bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const GradingOptimizationPlan& plan,
-                              double offsetFt, const CadGradingOptimizeSettings& settings,
+                              const GradingMove& move, const CadGradingOptimizeSettings& settings,
                               std::vector<std::string>& log);

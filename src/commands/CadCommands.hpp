@@ -1681,18 +1681,6 @@ namespace GoSurvey::Terrain {
 struct GradingOptimizationResult;
 struct GradingOptimizationStep;
 }  // namespace GoSurvey::Terrain
-/// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, every member Fixed,
-/// chained gradings). \p rigid is the v1 behaviour: only the group's strips move and every footprint stays.
-[[nodiscard]] std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(
-    const AppCommandState& st, const std::string& groupName, bool rigid, std::string* why);
-/// The group surface with every member that may move raised by \p offsetFt, or null with why.
-[[nodiscard]] std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan, double offsetFt,
-                                                                   std::string* why);
-/// Issue #813's search over the plan's trials. Re-run side slopes bend net volume, so it can take several steps.
-[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult OptimizeGradingGroup(
-    const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
-    const std::atomic<bool>* cancel,
-    const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep);
 /// Issue #1783 / ADR-0017: how one rule fared on an answer. `excess` is how far past the rule it is, in the rule's own
 /// unit (ft, % or degrees), and infinite when the rule cannot be measured.
 struct GradingRuleStatus {
@@ -1703,9 +1691,68 @@ struct GradingRuleStatus {
 };
 /// The group's rules: as GRADINGRULE set them, or Must drain alone until they are first edited.
 [[nodiscard]] std::vector<CadGradingRule> EffectiveGradingRules(const CadSurface& group);
-/// Judges the plan's answer at \p offsetFt against its rules. Empty when the trial cannot be built.
-[[nodiscard]] std::vector<GradingRuleStatus> JudgeGradingPlanAt(const GradingOptimizationPlan& plan, double offsetFt,
-                                                                const CadTin& ground, double pondingMinDepthFt);
+/// ADR-0017: one answer's move. `shape` sets each unit's own move (see GradingOptimizationPlan::Unit); `offset` then
+/// raises every unit together along its closest-to-uniform raise, which is how the net target is met.
+struct GradingMove {
+  std::vector<double> shape;  ///< empty means all zero
+  double offset = 0.0;
+};
+/// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, every member Fixed,
+/// chained gradings). \p rigid is the v1 behaviour: only the group's strips move and every footprint stays.
+[[nodiscard]] std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(
+    const AppCommandState& st, const std::string& groupName, bool rigid, std::string* why);
+/// The group surface with every member that may move raised by \p offsetFt, or null with why.
+[[nodiscard]] std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan, double offsetFt,
+                                                                   std::string* why);
+/// Judges the plan's answer \p move against its rules. Empty when the trial cannot be built.
+[[nodiscard]] std::vector<GradingRuleStatus> JudgeGradingPlanAt(const GradingOptimizationPlan& plan,
+                                                                const GradingMove& move, const CadTin& ground,
+                                                                double pondingMinDepthFt);
+/// ADR-0017: one answer of the search: its move, its volumes, how it fares on the rules, and how far it moves the
+/// drawn design (RMS over the units' vertices).
+struct GradingAnswer {
+  GradingMove move;
+  double cutFt3 = 0.0, fillFt3 = 0.0, netFt3 = 0.0;
+  std::vector<GradingRuleStatus> rules;
+  double mustExcess = 0.0, shouldExcess = 0.0;  ///< summed excess of the broken Must and Should rules
+  double changeFt = 0.0;
+};
+struct GradingSearchOptions {
+  double toleranceFt3 = 0.27;
+  double pondingMinDepthFt = 0.05;
+  double seconds = 30.0;  ///< the search stops here and keeps its best so far
+};
+struct GradingSearchResult {
+  bool succeeded = false, cancelled = false;
+  std::string message;
+  std::vector<GradingAnswer> answers;  ///< best first, up to three that differ
+  double targetNetFt3 = 0.0;
+  int evaluations = 0, starts = 0;
+};
+/// ADR-0017: the multi-start search for the answer that meets the net target with the least earthwork, breaking the
+/// rules least. \p onCandidate sees every answer judged, on the calling thread.
+[[nodiscard]] GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                                     double targetNetFt3, const GradingSearchOptions& options,
+                                                     const std::atomic<bool>* cancel,
+                                                     const std::function<void(const GradingAnswer&)>& onCandidate);
+/// Judges one move: volumes and rules, the drain rule on a raster of \p pictureCells. \p ok is false, with why, when
+/// the move cannot be built.
+[[nodiscard]] GradingAnswer JudgeGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                               const GradingMove& move, double pondingMinDepthFt, int pictureCells,
+                                               bool* ok, std::string* why);
+/// True, with the lift in \p dzFt, when the plan has one unit that only shifts, so the move is one number.
+[[nodiscard]] bool GradingMoveIsShift(const GradingOptimizationPlan& plan, const GradingMove& move, double* dzFt);
+/// One line per unit: "\"Pad Edge\": raise 0.9163 ft, tilted 1.20% falling toward 45 deg".
+[[nodiscard]] std::vector<std::string> DescribeGradingMove(const GradingOptimizationPlan& plan,
+                                                           const GradingMove& move, int precision);
+/// The group surface moved by \p move, or null with why.
+[[nodiscard]] std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan,
+                                                                   const GradingMove& move, std::string* why);
+/// Issue #813's search over the plan's trials. Re-run side slopes bend net volume, so it can take several steps.
+[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult OptimizeGradingGroup(
+    const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
+    const std::atomic<bool>* cancel,
+    const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep);
 /// Issue #1783: a drain's rim as its label shows it: "RIM 101.50", "RIM 101.00 to 102.00" or "RIM FREE".
 [[nodiscard]] std::string DrainRimText(const CadDrain& drain, int precision);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);

@@ -16,19 +16,11 @@
 #include <utility>
 #include <vector>
 
-using GoSurvey::Terrain::GradingOptimizationResult;
-
 namespace {
 
-GradingOptimizationResult Refuse(std::string message) {
-  GradingOptimizationResult refused;
-  refused.message = std::move(message);
-  return refused;
-}
-
-// A solve and what it ran on (ADR-0017): every trial goes through the plan, which knows each member's mode and edge.
+// A search and what it ran on (ADR-0017): every trial goes through the plan, which knows each unit's move.
 struct Solved {
-  GradingOptimizationResult result;
+  GradingSearchResult search;
   GradingOptimizationInputs in;
   std::shared_ptr<const GradingOptimizationPlan> plan;
 };
@@ -39,31 +31,22 @@ Solved Solve(const AppCommandState& st, const std::string& groundName, const std
   std::string why;
   if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &s.in, &why) ||
       !(s.plan = PrepareGradingOptimizationPlan(st, groupName, settings.rigid, &why))) {
-    s.result = Refuse(why);
+    s.search.message = why;
     return s;
   }
-  s.result = OptimizeGradingGroup(*s.plan, *s.in.ground, s.in.targetNetFt3, settings.toleranceFt3, nullptr, {});
+  s.search = SearchGradingGroup(*s.plan, *s.in.ground, s.in.targetNetFt3,
+                                {settings.toleranceFt3, settings.pondingMinDepthFt, settings.searchSeconds}, nullptr,
+                                {});
   return s;
 }
 
-// A solve in words: "raise by 1.0000 ft" and "cut 400.0000 yd3, fill 400.0000 yd3, net 0.0000 yd3".
-struct SolveSummary {
-  std::string move;     ///< "raise by ...", "lower by ..." or "no change"
-  std::string volumes;  ///< cut, fill and net; a value that rounds to zero prints as 0, never -0
-};
-
-SolveSummary Summarize(const GradingOptimizationResult& r, int precision) {
+// "cut 400.0000 yd3, fill 400.0000 yd3, net 0.0000 yd3"; a value that rounds to zero prints as 0, never -0.
+std::string VolumesText(const GradingAnswer& a, int precision) {
   const double half = 0.5 * std::pow(10.0, -DisplayPrecisionClamp(precision));
   const auto volume = [&](double ft3) {
     return FormatVolumeYd3(std::abs(ft3 / kCubicFeetPerCubicYard) < half ? 0.0 : ft3, precision);
   };
-  SolveSummary s;
-  s.move = r.elevationOffset == 0.0 ? std::string("no change")
-                                    : std::string(r.elevationOffset > 0.0 ? "raise" : "lower") + " by " +
-                                          FormatLinear(std::abs(r.elevationOffset), precision) + " ft";
-  s.volumes = "cut " + volume(r.volumes.cutFt3) + ", fill " + volume(r.volumes.fillFt3) + ", net " +
-              volume(r.volumes.netFt3);
-  return s;
+  return "cut " + volume(a.cutFt3) + ", fill " + volume(a.fillFt3) + ", net " + volume(a.netFt3);
 }
 
 // A warning when \p design moved by \p offset leaves water standing, or empty when it drains. The window draws the
@@ -145,18 +128,20 @@ bool PrepareGradingOptimization(const AppCommandState& st, const std::string& gr
 void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::string usage =
       "GRADINGOPTIMIZE - usage: GRADINGOPTIMIZE <ground surface>, <grading group>[, <target net yd3>][, Preview]"
-      "[, Rigid | Redaylight][, Tolerance <yd3>][, Ponding <ft>]. The target is fill minus cut; leave it out to "
+      "[, Rigid | Redaylight][, Tolerance <yd3>][, Ponding <ft>][, Time <s>][, Answer <n>]. The target is fill minus cut; leave it out to "
       "balance. Redaylight re-runs side slopes to the ground as the group moves; Rigid keeps every footprint where "
       "it is. Tolerance is how close to the target counts as met (default 0.01 yd3); Ponding is the shallowest water "
-      "reported (default 0.05 ft). Settings left out come from the group's last Apply.";
+      "reported (default 0.05 ft). Time is how long the search may run (default 30 s); Answer <n> picks the second "
+      "or third best answer. Settings left out come from the group's last Apply.";
   const std::vector<std::string> f = SplitCommaFields(args);
-  if (f.size() < 2 || f.size() > 7 || f[0].empty() || f[1].empty()) {
+  if (f.size() < 2 || f.size() > 9 || f[0].empty() || f[1].empty()) {
     log.push_back(usage);
     return;
   }
   double targetYd3 = 0.0;
   bool previewOnly = false;
-  bool haveTarget = false, haveTolerance = false, havePonding = false, haveMode = false;
+  bool haveTarget = false, haveTolerance = false, havePonding = false, haveMode = false, haveTime = false;
+  int answerNumber = 0;
   // Settings not typed come from the group's last Apply, so a typed rerun repeats what the window last did.
   CadGradingOptimizeSettings options;
   if (const int gi = FindSurfaceIndex(st, f[1]); gi >= 0 && st.drawing.cadSurfaces[static_cast<size_t>(gi)].gradingGroup)
@@ -188,38 +173,74 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
       }
       options.pondingMinDepthFt = value;
       havePonding = true;
+    } else if (!haveTime && keyed(word, "time", &value)) {
+      if (value <= 0.0 || value > 3600.0) {
+        log.push_back("GRADINGOPTIMIZE - the search time must be above 0 and at most 3600 s.");
+        return;
+      }
+      options.searchSeconds = value;
+      haveTime = true;
+    } else if (answerNumber == 0 && keyed(word, "answer", &value)) {
+      if (value != 1.0 && value != 2.0 && value != 3.0) {
+        log.push_back("GRADINGOPTIMIZE - Answer is 1, 2 or 3.");
+        return;
+      }
+      answerNumber = static_cast<int>(value);
     } else if (word == "balance" && !haveTarget) {
       haveTarget = true;
     } else if (!haveTarget && ParseFiniteNumber(f[i], &targetYd3)) {
       haveTarget = true;
     } else {
-      log.push_back("GRADINGOPTIMIZE - \"" + f[i] + "\" is not a target net volume, Preview, Rigid, Redaylight, Tolerance or Ponding.");
+      log.push_back("GRADINGOPTIMIZE - \"" + f[i] + "\" is not a target net volume, Preview, Rigid, Redaylight, Tolerance, Ponding, Time or "
+                    "Answer.");
       log.push_back(usage);
       return;
     }
   }
 
   const Solved solved = Solve(st, f[0], f[1], targetYd3, options);
-  const GradingOptimizationResult& r = solved.result;
+  const GradingSearchResult& r = solved.search;
   if (!r.succeeded) {
     log.push_back("GRADINGOPTIMIZE - nothing changed. " + r.message);
     return;
   }
+  const size_t pick = answerNumber > 0 ? static_cast<size_t>(answerNumber - 1) : 0;
+  if (pick >= r.answers.size()) {
+    log.push_back("GRADINGOPTIMIZE - nothing changed; the search found " + std::to_string(r.answers.size()) +
+                  " different answer" + (r.answers.size() == 1 ? "" : "s") + ".");
+    return;
+  }
+  const GradingAnswer& answer = r.answers[pick];
+  const GradingOptimizationPlan& plan = *solved.plan;
   const int p = st.displayLinearPrecision;
   const size_t groupIx = static_cast<size_t>(FindSurfaceIndex(st, f[1]));
   const std::string groupLabel = st.drawing.cadSurfaces[groupIx].name;
-  const SolveSummary summary = Summarize(r, p);
+  // One unit that only shifts is one number, said as before; anything else is said unit by unit.
+  double dz = 0.0;
+  const bool shift = GradingMoveIsShift(plan, answer.move, &dz);
+  const bool still = shift ? dz == 0.0 : answer.changeFt == 0.0;
+  const std::string moveText = shift ? std::string(dz > 0.0 ? "raise" : "lower") + " by " +
+                                           FormatLinear(std::abs(dz), p) + " ft"
+                                     : std::string("move");
   const bool customTolerance =
       std::abs(options.toleranceFt3 - GoSurvey::Terrain::kGradingOptimizationToleranceFt3) > 1e-9;
-  const std::string volumes = summary.volumes + " (target " + FormatVolumeYd3(r.targetNetFt3, p) +
+  const std::string volumes = VolumesText(answer, p) + " (target " + FormatVolumeYd3(r.targetNetFt3, p) +
                               (customTolerance ? " within " + FormatVolumeYd3(options.toleranceFt3, p) : "") + ").";
-  if (previewOnly || r.elevationOffset == 0.0) {
+  const auto describe = [&] {
+    if (!shift)
+      for (const std::string& line : DescribeGradingMove(plan, answer.move, p)) log.push_back("GRADINGOPTIMIZE -   " + line);
+    if (r.answers.size() > 1)
+      log.push_back("GRADINGOPTIMIZE - answer " + std::to_string(pick + 1) + " of " + std::to_string(r.answers.size()) +
+                    " from " + std::to_string(r.evaluations) + " tries; Answer <n> shows another.");
+  };
+  if (previewOnly || still) {
     log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
-                  (r.elevationOffset == 0.0 ? std::string("already meets the target: ") : summary.move + ": ") +
-                  volumes + (previewOnly && r.elevationOffset != 0.0 ? " Preview only; nothing changed." : ""));
-    ReportRules(JudgeGradingPlanAt(*solved.plan, r.elevationOffset, *solved.in.ground, options.pondingMinDepthFt), log);
+                  (still ? std::string("already meets the target: ") : moveText + ": ") + volumes +
+                  (previewOnly && !still ? " Preview only; nothing changed." : ""));
+    describe();
+    ReportRules(JudgeGradingPlanAt(plan, answer.move, *solved.in.ground, options.pondingMinDepthFt), log);
     // Members move differently (Fixed, re-run slopes), so measure the moved group itself.
-    if (const auto design = BuildMovedGradingGroup(*solved.plan, r.elevationOffset, nullptr))
+    if (const auto design = BuildMovedGradingGroup(plan, answer.move, nullptr))
       if (const std::string warning = PondingWarning(st, *solved.in.ground, *design, 0.0, options.pondingMinDepthFt);
           !warning.empty())
         log.push_back(warning);
@@ -233,12 +254,15 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
 
   // ADR-0017: an answer that breaks a rule may still be applied; the report says which and by how much.
   const std::vector<GradingRuleStatus> statuses =
-      JudgeGradingPlanAt(*solved.plan, r.elevationOffset, *solved.in.ground, options.pondingMinDepthFt);
-  if (!ApplyGradingOptimization(st, groupIx, *solved.plan, r.elevationOffset, options, log)) return;
-  log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " + (r.elevationOffset > 0.0 ? "raised" : "lowered") +
-                summary.move.substr(summary.move.find(' ')) + ": " + volumes);
+      JudgeGradingPlanAt(plan, answer.move, *solved.in.ground, options.pondingMinDepthFt);
+  if (!ApplyGradingOptimization(st, groupIx, plan, answer.move, options, log)) return;
+  log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
+                (shift ? std::string(dz > 0.0 ? "raised" : "lowered") + moveText.substr(moveText.find(' '))
+                       : std::string("moved")) +
+                ": " + volumes);
+  describe();
   ReportRules(statuses, log);
-  const GradingPlanCounts counts = CountGradingPlan(*solved.plan);
+  const GradingPlanCounts counts = CountGradingPlan(plan);
   const auto plural = [](int n, const char* one, const char* many) {
     return std::to_string(n) + " " + (n == 1 ? one : many);
   };

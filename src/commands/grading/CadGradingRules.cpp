@@ -551,10 +551,10 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
   return out;
 }
 
-std::vector<GradingRuleStatus> JudgeGradingPlanAt(const GradingOptimizationPlan& plan, double offsetFt,
+std::vector<GradingRuleStatus> JudgeGradingPlanAt(const GradingOptimizationPlan& plan, const GradingMove& move,
                                                   const CadTin& ground, double pondingMinDepthFt) {
   MoveTrial trial;
-  if (!RunTrial(plan, offsetFt, &trial, nullptr)) return {};
+  if (!RunTrial(plan, move, &trial, nullptr)) return {};
   return JudgeGradingTrial(plan, trial, ground, pondingMinDepthFt,
                            GoSurvey::Terrain::kGradingOptimizationPictureCells);
 }

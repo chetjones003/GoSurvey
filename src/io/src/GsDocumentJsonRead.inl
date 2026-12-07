@@ -1799,6 +1799,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           settings.toleranceFt3 = g.value("toleranceFt3", settings.toleranceFt3);
           settings.pondingMinDepthFt = g.value("pondingMinDepthFt", settings.pondingMinDepthFt);
           settings.rigid = g.value("rigid", settings.rigid);
+          settings.searchSeconds = g.value("searchSeconds", settings.searchSeconds);
         }
         if (el.contains("gradingLocks") && el["gradingLocks"].is_array())
           for (const auto& row : el["gradingLocks"]) {

@@ -257,8 +257,9 @@ You can also open any ribbon **Grading** tool and type `Group Earthwork` at its 
 - `GRADINGRULE Earthwork, Slope, Pad Edge, 1, 2` adds a rule the optimization is judged by; see
   [[Commands/gradingrule]].
 - `VOLUMES Ground, Earthwork` reports cut, fill and net against the existing-ground surface.
-- **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) raises or lowers
-  the whole group by one amount to balance cut and fill, or to reach a net volume you enter.
+- **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) moves each member
+  of the group, up or down and tilted where allowed, to balance cut and fill (or reach a net volume
+  you enter) with the least earthwork.
   Side slopes re-run to the ground as it moves, and Apply moves the source feature lines too. Its window plays the search step by step in a 3D view, a plan and a section before you Apply;
   Apply is one undo step. See [[Commands/gradingoptimize]].
 

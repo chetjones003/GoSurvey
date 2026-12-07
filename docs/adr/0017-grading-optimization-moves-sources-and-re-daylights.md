@@ -39,6 +39,12 @@ themselves to move.
   window's step-by-step playback shows real steps. A trial costs a grading rebuild, so a solve takes
   seconds, not milliseconds. The search runs off the UI thread, has a time limit, and Stop keeps the
   best result so far.
+- Members joined as one feature (an infill on a grading's baseline) form one unit with one move:
+  dz + sx(x - cx) + sy(y - cy), its tilt allowed by the member's mode. Locks and Fixed-rim drains are
+  constraints on that move, so a lock on a tilting unit is a pivot; a unit with no move left is held.
+- The answer comes from a seeded multi-start pattern search over the units' moves, each shape getting
+  its own 1-D solve for the net target. Answers rank by Must excess, Should excess, earthwork, then
+  change, so a run repeats exactly; a sweep's probes are judged in parallel but taken in order.
 - Moved members survive later edits to their gradings, because their sources moved.
 - A typed `GRADINGOPTIMIZE` and the window keep one code path. Apply still goes through the command.
 - Rigid mode stays available, so drawings and transcripts that rely on v1 behaviour still work.

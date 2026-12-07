@@ -66,20 +66,116 @@ std::string FeatureLineName(const AppCommandState& st, std::uint64_t id) {
   return "grading " + std::to_string(id);
 }
 
-std::vector<double> Raised(std::vector<double> xyz, double offset) {
-  for (size_t z = 2; z < xyz.size(); z += 3) xyz[z] += offset;
+/// \p xyz with every vertex moved by unit \p u.
+std::vector<double> Moved(const GradingOptimizationPlan& plan, const std::vector<std::array<double, 3>>& moves, int u,
+                          std::vector<double> xyz) {
+  if (u < 0) return xyz;
+  for (size_t v = 0; v + 2 < xyz.size(); v += 3) xyz[v + 2] += UnitDelta(plan, moves, static_cast<size_t>(u), xyz[v], xyz[v + 1]);
   return xyz;
+}
+
+/// A basis for the moves c (in \p basis's coefficients) that leave every row of \p rows at zero: each row is
+/// (1, x - cx, y - cy) for a point that must not move. Gaussian elimination on the k x n system.
+std::vector<std::array<double, 3>> NullSpace(const std::vector<std::array<double, 3>>& basis,
+                                             const std::vector<std::array<double, 3>>& rows) {
+  const size_t n = basis.size();
+  std::vector<std::vector<double>> a;
+  for (const auto& row : rows) {
+    std::vector<double> r(n);
+    double norm = 0.0;
+    for (size_t k = 0; k < n; ++k) {
+      r[k] = row[0] * basis[k][0] + row[1] * basis[k][1] + row[2] * basis[k][2];
+      norm = std::max(norm, std::abs(r[k]));
+    }
+    if (norm < 1e-12) continue;
+    for (double& v : r) v /= norm;
+    a.push_back(std::move(r));
+  }
+  std::vector<int> pivotCol;
+  size_t rank = 0;
+  for (size_t col = 0; col < n && rank < a.size(); ++col) {
+    size_t best = rank;
+    for (size_t r = rank + 1; r < a.size(); ++r)
+      if (std::abs(a[r][col]) > std::abs(a[best][col])) best = r;
+    if (std::abs(a[best][col]) < 1e-9) continue;
+    std::swap(a[rank], a[best]);
+    const double pv = a[rank][col];
+    for (double& v : a[rank]) v /= pv;
+    for (size_t r = 0; r < a.size(); ++r)
+      if (r != rank && a[r][col] != 0.0) {
+        const double f = a[r][col];
+        for (size_t k = 0; k < n; ++k) a[r][k] -= f * a[rank][k];
+      }
+    pivotCol.push_back(static_cast<int>(col));
+    ++rank;
+  }
+  std::vector<std::array<double, 3>> out;
+  for (size_t free = 0; free < n; ++free) {
+    if (std::find(pivotCol.begin(), pivotCol.end(), static_cast<int>(free)) != pivotCol.end()) continue;
+    std::vector<double> c(n, 0.0);
+    c[free] = 1.0;
+    for (size_t r = 0; r < rank; ++r) c[static_cast<size_t>(pivotCol[r])] = -a[r][free];
+    std::array<double, 3> v{0.0, 0.0, 0.0};
+    for (size_t k = 0; k < n; ++k)
+      for (int j = 0; j < 3; ++j) v[j] += c[k] * basis[k][j];
+    out.push_back(v);
+  }
+  return out;
+}
+
+/// Solves the small symmetric system m x = r (n <= 3) by Gaussian elimination; a tiny ridge keeps it solvable.
+std::vector<double> SolveSmall(std::vector<std::vector<double>> m, std::vector<double> r) {
+  const size_t n = r.size();
+  for (size_t i = 0; i < n; ++i) m[i][i] += 1e-12;
+  for (size_t col = 0; col < n; ++col) {
+    size_t best = col;
+    for (size_t i = col + 1; i < n; ++i)
+      if (std::abs(m[i][col]) > std::abs(m[best][col])) best = i;
+    std::swap(m[col], m[best]);
+    std::swap(r[col], r[best]);
+    if (std::abs(m[col][col]) < 1e-15) continue;
+    for (size_t i = 0; i < n; ++i)
+      if (i != col) {
+        const double f = m[i][col] / m[col][col];
+        for (size_t k = 0; k < n; ++k) m[i][k] -= f * m[col][k];
+        r[i] -= f * r[col];
+      }
+  }
+  std::vector<double> x(n, 0.0);
+  for (size_t i = 0; i < n; ++i)
+    if (std::abs(m[i][i]) >= 1e-15) x[i] = r[i] / m[i][i];
+  return x;
 }
 
 }  // namespace
 
-bool RunTrial(const GradingOptimizationPlan& plan, double offset, MoveTrial* trial, std::string* why) {
+std::vector<std::array<double, 3>> UnitMoves(const GradingOptimizationPlan& plan, const GradingMove& move) {
+  std::vector<std::array<double, 3>> out(plan.units.size(), {0.0, 0.0, 0.0});
+  size_t at = 0;
+  for (size_t u = 0; u < plan.units.size(); ++u) {
+    const auto& unit = plan.units[u];
+    for (size_t k = 0; k < unit.basis.size(); ++k, ++at) {
+      const double c = (at < move.shape.size() ? move.shape[at] : 0.0) + move.offset * unit.raise[k];
+      for (int j = 0; j < 3; ++j) out[u][j] += c * unit.basis[k][j];
+    }
+  }
+  return out;
+}
+
+double UnitDelta(const GradingOptimizationPlan& plan, const std::vector<std::array<double, 3>>& moves, size_t u,
+                 double x, double y) {
+  const auto& m = moves[u];
+  return m[0] + m[1] * (x - plan.units[u].cx) + m[2] * (y - plan.units[u].cy);
+}
+
+bool RunTrial(const GradingOptimizationPlan& plan, const GradingMove& move, MoveTrial* trial, std::string* why) {
+  const std::vector<std::array<double, 3>> moves = UnitMoves(plan, move);
   trial->members = plan.members;
   trial->daylights.assign(plan.graded.size(), {});
   std::vector<bool> done(plan.members.size(), false);
   for (size_t g = 0; g < plan.graded.size(); ++g) {
     const auto& graded = plan.graded[g];
-    const std::vector<double> baseline = Raised(graded.baselineLocal, offset);
+    const std::vector<double> baseline = Moved(plan, moves, plan.unitOf[graded.member], graded.baselineLocal);
     GradingDaylightLine line;
     const DaylightSearch search = graded.target ? graded.target->search : GradingDaylightSearch(nullptr);
     if (!ComputeGradingDaylightLine(graded.def, graded.target ? graded.target->query.get() : nullptr, search,
@@ -100,7 +196,8 @@ bool RunTrial(const GradingOptimizationPlan& plan, double offset, MoveTrial* tri
   }
   for (const auto& link : plan.linked) {
     const auto& graded = plan.graded[link.graded];
-    std::vector<double> ring = link.baseline ? Raised(graded.baselineLocal, offset) : trial->daylights[link.graded];
+    std::vector<double> ring = link.baseline ? Moved(plan, moves, plan.unitOf[link.member], graded.baselineLocal)
+                                             : trial->daylights[link.graded];
     trial->members[link.member].strips =
         std::make_shared<const std::vector<std::vector<double>>>(std::vector<std::vector<double>>{std::move(ring)});
     done[link.member] = true;
@@ -108,7 +205,7 @@ bool RunTrial(const GradingOptimizationPlan& plan, double offset, MoveTrial* tri
   for (size_t m = 0; m < trial->members.size(); ++m) {
     if (done[m] || !plan.moves[m] || !trial->members[m].strips) continue;
     auto strips = *trial->members[m].strips;
-    for (auto& strip : strips) strip = Raised(std::move(strip), offset);
+    for (auto& strip : strips) strip = Moved(plan, moves, plan.unitOf[m], std::move(strip));
     trial->members[m].strips = std::make_shared<const std::vector<std::vector<double>>>(std::move(strips));
   }
   std::string buildWhy;
@@ -143,7 +240,7 @@ const CadGradingDefinition* GradingOf(const AppCommandState& st, const CadGradin
   return grading ? &*grading : nullptr;
 }
 
-void AddOnce(std::vector<std::uint64_t>& lines, std::uint64_t id) {
+[[maybe_unused]] void AddOnce(std::vector<std::uint64_t>& lines, std::uint64_t id) {
   if (id != 0 && std::find(lines.begin(), lines.end(), id) == lines.end()) lines.push_back(id);
 }
 
@@ -203,10 +300,23 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
         break;
       }
   }
-  // Locks are Must (ADR-0017): a member with a locked vertex, or a Fixed-rim drain on its footprint, holds still.
-  // Shift cannot keep a point where it is, so until tilt pivots about it the whole member stays.
-  std::vector<bool> held(members.size(), false);
+  // An infill and the grading it follows are one feature, so they move as one unit.
+  std::vector<size_t> root(members.size());
+  for (size_t m = 0; m < members.size(); ++m) root[m] = m;
+  const auto find = [&root](size_t m) {
+    while (root[m] != m) m = root[m] = root[root[m]];
+    return m;
+  };
+  for (size_t m = 0; m < members.size(); ++m) {
+    if (!members[m].infill) continue;
+    for (size_t g = 0; g < members.size(); ++g)
+      if (defs[g] && (members[m].gradingId == defs[g]->baselineId || members[m].gradingId == members[g].gradingId))
+        root[find(m)] = find(g);
+  }
+  // Locks are Must (ADR-0017): a locked vertex, or a Fixed rim on a member, is a point its unit may not move. A Shift
+  // unit cannot keep a point still, so it holds; a tilting one pivots about up to two of them.
   const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
+  std::vector<std::vector<std::array<double, 2>>> pinned(members.size());  // by unit root
   for (const CadGradingVertexLock& lock : group.gradingLocks) {
     std::vector<double> xyz;
     bool closed = false;
@@ -216,26 +326,82 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
                     "GRADINGGROUP " + group.name + ", Unlock " + FormatLinear(lock.x + ox, 4) + " " +
                     FormatLinear(lock.y + oy, 4) + ".");
     for (size_t m = 0; m < members.size(); ++m)
-      if (members[m].gradingId == lock.lineId || (defs[m] && defs[m]->baselineId == lock.lineId)) held[m] = true;
+      if (members[m].gradingId == lock.lineId || (defs[m] && defs[m]->baselineId == lock.lineId))
+        pinned[find(m)].push_back({lock.x, lock.y});
   }
   for (const CadDrain& drain : st.drawing.drains)
     if (drain.rim == CadDrain::Rim::Fixed)
       for (size_t m = 0; m < members.size(); ++m)
-        if (MemberCovers(members[m], drain.x, drain.y)) held[m] = true;
-  // An infill and the grading it follows are one feature, so holding either holds both.
-  for (size_t m = 0; m < members.size(); ++m) {
-    if (!members[m].infill) continue;
-    for (size_t g = 0; g < members.size(); ++g)
-      if (defs[g] && (members[m].gradingId == defs[g]->baselineId || members[m].gradingId == members[g].gradingId) &&
-          (held[m] || held[g]))
-        held[m] = held[g] = true;
-  }
-  plan->moves.resize(members.size());
-  for (size_t m = 0; m < members.size(); ++m) {
-    const bool fixed = mode[m] == CadGradingGroupMember::Mode::Fixed;
-    plan->moves[m] = !fixed && !held[m];
-    if (fixed) ++plan->fixedMembers;
-    else if (held[m]) ++plan->heldMembers;
+        if (MemberCovers(members[m], drain.x, drain.y)) pinned[find(m)].push_back({drain.x, drain.y});
+
+  plan->moves.assign(members.size(), false);
+  plan->unitOf.assign(members.size(), -1);
+  for (size_t r = 0; r < members.size(); ++r) {
+    if (find(r) != r) continue;
+    GradingOptimizationPlan::Unit unit;
+    for (size_t m = 0; m < members.size(); ++m)
+      if (find(m) == r) unit.members.push_back(m);
+    // The unit's own mode: an infill takes its grading's (see above), so any member's will do; prefer a grading's.
+    size_t lead = unit.members.front();
+    for (const size_t m : unit.members)
+      if (!members[m].infill) lead = m;
+    if (mode[lead] == CadGradingGroupMember::Mode::Fixed) {
+      plan->fixedMembers += static_cast<int>(unit.members.size());
+      continue;
+    }
+    // Where the unit is drawn: its strips' vertices, and how far its source lines rise and fall.
+    double zLo = 1e300, zHi = -1e300;
+    for (const size_t m : unit.members) {
+      if (members[m].strips)
+        for (const auto& ring : *members[m].strips)
+          for (size_t v = 0; v + 2 < ring.size(); v += 3) {
+            unit.sampleXy.push_back(ring[v]);
+            unit.sampleXy.push_back(ring[v + 1]);
+          }
+      std::vector<double> xyz;
+      bool closed = false;
+      if (FeatureLineXyz(st, defs[m] ? defs[m]->baselineId : members[m].gradingId, &xyz, &closed))
+        for (size_t v = 2; v < xyz.size(); v += 3) zLo = std::min(zLo, xyz[v]), zHi = std::max(zHi, xyz[v]);
+    }
+    const size_t samples = unit.sampleXy.size() / 2;
+    for (size_t v = 0; v < samples; ++v) unit.cx += unit.sampleXy[v * 2], unit.cy += unit.sampleXy[v * 2 + 1];
+    if (samples > 0) unit.cx /= static_cast<double>(samples), unit.cy /= static_cast<double>(samples);
+    const bool drawnFlat = !(zHi - zLo > 0.01);
+    unit.tilts = mode[lead] == CadGradingGroupMember::Mode::ShiftTilt ||
+                 (mode[lead] == CadGradingGroupMember::Mode::Auto && !drawnFlat);
+    unit.basis = {{1.0, 0.0, 0.0}};
+    if (unit.tilts) unit.basis.push_back({0.0, 1.0, 0.0}), unit.basis.push_back({0.0, 0.0, 1.0});
+    std::vector<std::array<double, 3>> rows;
+    for (const auto& pt : pinned[r]) rows.push_back({1.0, pt[0] - unit.cx, pt[1] - unit.cy});
+    if (!rows.empty()) unit.basis = NullSpace(unit.basis, rows);
+    if (unit.basis.empty() || samples == 0) {
+      plan->heldMembers += static_cast<int>(unit.members.size());
+      continue;
+    }
+    // The raise closest to a uniform 1 ft over the unit, and a step that moves it about 1 ft, by least squares.
+    const size_t n = unit.basis.size();
+    std::vector<std::vector<double>> normal(n, std::vector<double>(n, 0.0));
+    std::vector<double> rhs(n, 0.0), sq(n, 0.0);
+    for (size_t v = 0; v < samples; ++v) {
+      const double dx = unit.sampleXy[v * 2] - unit.cx, dy = unit.sampleXy[v * 2 + 1] - unit.cy;
+      std::vector<double> phi(n);
+      for (size_t k = 0; k < n; ++k) phi[k] = unit.basis[k][0] + unit.basis[k][1] * dx + unit.basis[k][2] * dy;
+      for (size_t i = 0; i < n; ++i) {
+        rhs[i] += phi[i];
+        sq[i] += phi[i] * phi[i];
+        for (size_t k = 0; k < n; ++k) normal[i][k] += phi[i] * phi[k];
+      }
+    }
+    unit.raise = SolveSmall(normal, rhs);
+    for (size_t k = 0; k < n; ++k)
+      unit.stepScale.push_back(sq[k] > 0.0 ? 1.0 / std::sqrt(sq[k] / static_cast<double>(samples)) : 0.0);
+    unit.name = FeatureLineName(st, defs[lead] ? defs[lead]->baselineId : members[lead].gradingId);
+    for (const size_t m : unit.members) {
+      plan->moves[m] = true;
+      plan->unitOf[m] = static_cast<int>(plan->units.size());
+    }
+    plan->shapeSize += n;
+    plan->units.push_back(std::move(unit));
   }
   if (plan->fixedMembers + plan->heldMembers == static_cast<int>(members.size()))
     return refuse("Every member of \"" + group.name + "\" is Fixed" +
@@ -255,10 +421,14 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
     return made;
   };
   std::vector<std::uint64_t> frozenLines;  // lines of Fixed members, which nothing may move
-  const auto raise = [&](std::uint64_t id) {
+  const auto raise = [&](std::uint64_t id, size_t member) {
     std::vector<double> xyz;
     bool closed = false;
-    if (FeatureLineXyz(st, id, &xyz, &closed)) AddOnce(plan->raisedLines, id);
+    if (!FeatureLineXyz(st, id, &xyz, &closed) ||
+        std::find(plan->raisedLines.begin(), plan->raisedLines.end(), id) != plan->raisedLines.end())
+      return;
+    plan->raisedLines.push_back(id);
+    plan->raisedUnit.push_back(plan->unitOf[member]);
   };
 
   // Gradings first, so infills can find the lines they follow.
@@ -284,8 +454,8 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
     if (!usable || (def->target == CadGradingDefinition::Target::Surface && !graded.target)) {
       // A hard edge, by choice or because there is nothing to re-run: the member moves whole, footprint and all.
       ++plan->hardEdges;
-      raise(member.gradingId);
-      if (def) raise(def->baselineId);
+      raise(member.gradingId, m);
+      if (def) raise(def->baselineId, m);
       continue;
     }
     graded.member = m;
@@ -295,7 +465,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
     graded.def = *def;
     plan->graded.push_back(std::move(graded));
   }
-  for (const auto& graded : plan->graded) raise(graded.baselineId);
+  for (const auto& graded : plan->graded) raise(graded.baselineId, graded.member);
 
   for (size_t m = 0; m < members.size(); ++m) {
     const auto& member = members[m];
@@ -312,7 +482,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
       plan->linked.push_back({m, g, member.gradingId == graded.baselineId});
       linked = true;
     }
-    if (!linked) raise(member.gradingId);
+    if (!linked) raise(member.gradingId, m);
   }
 
   // A daylight line that some other member also moves would be moved twice: chained gradings need level B's
@@ -333,11 +503,16 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
   return plan;
 }
 
-std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan, double offsetFt,
+std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan, const GradingMove& move,
                                                      std::string* why) {
   MoveTrial trial;
-  if (!RunTrial(plan, offsetFt, &trial, why)) return nullptr;
+  if (!RunTrial(plan, move, &trial, why)) return nullptr;
   return trial.tin;
+}
+
+std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan, double offsetFt,
+                                                     std::string* why) {
+  return BuildMovedGradingGroup(plan, GradingMove{{}, offsetFt}, why);
 }
 
 GradingPlanCounts CountGradingPlan(const GradingOptimizationPlan& plan) {
@@ -351,7 +526,7 @@ GoSurvey::Terrain::GradingOptimizationResult OptimizeGradingGroup(
   std::string lastWhy;
   const auto volumeAt = [&](double offset, SurfaceVolumeResult* volume) {
     MoveTrial trial;
-    if (!RunTrial(plan, offset, &trial, &lastWhy)) return false;
+    if (!RunTrial(plan, GradingMove{{}, offset}, &trial, &lastWhy)) return false;
     *volume = ComputeSurfaceVolume(ground.vertsXyz, ground.indices, trial.tin->vertsXyz, trial.tin->indices);
     return true;
   };
@@ -364,17 +539,17 @@ GoSurvey::Terrain::GradingOptimizationResult OptimizeGradingGroup(
 }
 
 bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const GradingOptimizationPlan& plan,
-                              double offsetFt, const CadGradingOptimizeSettings& settings,
+                              const GradingMove& move, const CadGradingOptimizeSettings& settings,
                               std::vector<std::string>& log) {
   MoveTrial trial;
   std::string why;
-  if (!RunTrial(plan, offsetFt, &trial, &why)) {
+  if (!RunTrial(plan, move, &trial, &why)) {
     log.push_back("GRADINGOPTIMIZE - nothing changed; " + why);
     return false;
   }
   // The plan was made from this drawing a moment ago, but check every line it writes is still where it was.
   std::vector<size_t> raised, daylights;
-  for (const std::uint64_t id : plan.raisedLines) {
+  for (const std::uint64_t id : plan.raisedLines) {  // parallel to plan.raisedUnit
     std::vector<double> xyz;
     bool closed = false;
     size_t li = 0;
@@ -408,9 +583,15 @@ bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const Grading
 
   PushUndoSnapshot(st, "Grading optimization");
   auto& verts = st.drawing.featureLineVerts;
-  for (const size_t li : raised)
-    for (int v = st.drawing.featureLineOffsets[li]; v < st.drawing.featureLineOffsets[li + 1]; ++v)
-      verts[static_cast<size_t>(v) * 3 + 2] += offsetFt;
+  const auto moves = UnitMoves(plan, move);
+  for (size_t i = 0; i < raised.size(); ++i) {
+    if (plan.raisedUnit[i] < 0) continue;
+    const size_t li = raised[i], u = static_cast<size_t>(plan.raisedUnit[i]);
+    for (int v = st.drawing.featureLineOffsets[li]; v < st.drawing.featureLineOffsets[li + 1]; ++v) {
+      double* p = &verts[static_cast<size_t>(v) * 3];
+      p[2] += UnitDelta(plan, moves, u, p[0], p[1]);
+    }
+  }
   for (size_t g = 0; g < daylights.size(); ++g)
     std::copy(trial.daylights[g].begin(), trial.daylights[g].end(),
               verts.begin() + static_cast<std::ptrdiff_t>(st.drawing.featureLineOffsets[daylights[g]]) * 3);

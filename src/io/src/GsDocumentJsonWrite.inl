@@ -1460,10 +1460,11 @@ json BuildRoot(const AppCommandState& st) {
         const CadGradingOptimizeSettings defaults;
         const CadGradingOptimizeSettings& g = s.gradingOptimize;
         if (g.toleranceFt3 != defaults.toleranceFt3 || g.pondingMinDepthFt != defaults.pondingMinDepthFt ||
-            g.rigid != defaults.rigid)
+            g.rigid != defaults.rigid || g.searchSeconds != defaults.searchSeconds)
           o["gradingOptimize"] = {{"toleranceFt3", g.toleranceFt3},
                                   {"pondingMinDepthFt", g.pondingMinDepthFt},
-                                  {"rigid", g.rigid}};
+                                  {"rigid", g.rigid},
+                                  {"searchSeconds", g.searchSeconds}};
         if (!s.gradingLocks.empty()) {
           json locks = json::array();
           for (const CadGradingVertexLock& lock : s.gradingLocks)

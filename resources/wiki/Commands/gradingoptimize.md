@@ -4,11 +4,31 @@
 **Ribbon:** Home > Optimize > Grading Optimization
 **Category overview:** [[Point Groups and Surfaces]]
 
-Raises or lowers a whole grading group so its earthwork balances, or reaches a net volume you set.
+Moves the members of a grading group so its earthwork balances, or reaches a net volume you set,
+with as little cut and fill as it can find.
 
-Every member of the group moves by the same amount. Side slopes re-run to the ground as the group
-moves, so each grading's footprint follows, and Apply moves the source feature lines with it. Only the
-area where the group and the ground overlap counts.
+Each member moves on its own: up or down, and tilted too when its mode allows it
+([[Commands/gradinggroup]]). Members joined as one feature (an infill on a grading's baseline) move
+together. Side slopes re-run to the ground as members move, so each grading's footprint follows, and
+Apply moves the source feature lines with it. Only the area where the group and the ground overlap
+counts.
+
+## How the answer is chosen
+
+The net target is always met. Among the moves that meet it, GoSurvey searches for the one that:
+
+1. breaks the group's Must rules ([[Commands/gradingrule]]) the least, then
+2. breaks its Should rules the least, then
+3. moves the least earth (cut plus fill), then
+4. changes the drawn design the least.
+
+The search starts from the drawn design and from several seeded random starts, so the same drawing
+gives the same answer every time. It stops when more starts find nothing better, or at the time limit
+(30 s unless you set another), and keeps the best answer so far. It also keeps the next two best
+answers that differ from it by at least 0.05 ft; `Answer 2` and `Answer 3` show them.
+
+A lock on a member that may tilt is a pivot: the locked vertex stays put and the member tilts about
+it. A member that may only shift, or that has locks it cannot tilt around, stays put.
 
 ## The window
 
@@ -55,8 +75,14 @@ What the window shows:
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Redaylight` | Move the sources and re-run side slopes (the default) |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Tolerance <yd3>` | Count the target as met within this many yd3 (default 0.01) |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Ponding <ft>` | Warn only about water at least this deep (default 0.05) |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Time <s>` | Let the search run up to this many seconds (default 30, at most 3600) |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Answer <n>` | Use the second or third best answer instead of the best |
 
-Rigid or Redaylight, the tolerance and the ponding depth are saved with the group when you apply,
+With one member that only shifts, the report says "raise by" or "lower by" as one number. Otherwise
+it lists each member: `"West": raise 0.4982 ft, tilted 5.00% falling toward 180 deg`, where the
+direction is the plan bearing measured counter-clockwise from east.
+
+Rigid or Redaylight, the tolerance, the ponding depth and the time limit are saved with the group when you apply,
 and a later run that leaves them out uses the saved ones. The window opens with them too.
 
 The target is met within the tolerance, 0.01 yd3 unless you set another. GoSurvey refuses, and changes nothing, when the group is not
@@ -76,14 +102,14 @@ edges; a low area farther out than that, or in the ground away from the group, i
 
 ## What Apply changes
 
-By default Apply raises or lowers each grading's baseline feature line and every infill boundary,
-re-runs each daylight line to the ground with that grading's own slopes and target, and rebuilds the
+By default Apply raises, lowers or tilts each grading's baseline feature line and every infill
+boundary by its own member's move, re-runs each daylight line to the ground with that grading's own slopes and target, and rebuilds the
 group. All of it is one undo step. Because the sources moved, editing a member's grading later keeps
 the move.
 
-- A member set to Fixed with [[Commands/gradinggroup]] stays put, and so does a member held by a
-  lock: a locked vertex, or a [[Commands/drain]] with a Fixed rim on it. If nothing is left to move,
-  the command refuses. A line shared by a Fixed member and a moving one is refused too.
+- A member set to Fixed with [[Commands/gradinggroup]] stays put, and so does a member held by its
+  locks: locked vertices, or [[Commands/drain]]s with a Fixed rim, that leave it no way to move. If
+  nothing is left to move, the command refuses. A line shared by a Fixed member and a moving one is refused too.
 - A grading with a Hard edge, or whose target surface is gone, or whose baseline no longer matches
   its daylight line, keeps its footprint and moves whole. The command says how many did.
 - A grading built from another member's daylight line (a chained grading) cannot re-run yet; the

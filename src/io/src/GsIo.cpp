@@ -1349,6 +1349,7 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
           return std::isfinite(v) && (allowZero ? v >= 0.0 : v > 0.0);
         };
         if (!g.is_object() || !positive("toleranceFt3", false) || !positive("pondingMinDepthFt", true) ||
+            !positive("searchSeconds", false) ||
             (g.contains("rigid") && !g["rigid"].is_boolean())) {
           log.push_back("Invalid grading optimization settings in drawing.");
           return false;

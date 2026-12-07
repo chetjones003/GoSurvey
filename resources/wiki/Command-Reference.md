@@ -260,7 +260,7 @@ for a compact list inside the program.
 | `GRADINGGROUP` | — | Grading group: GRADINGGROUP <name>[, Add/Remove/List/Mode <m>/Edge <e>/Lock <x> <y>/Unlock <x> <y>] with selected gradings | [[Commands/gradinggroup]] |
 | `GRADINGINFILL` | — | Create a grading infill from selected closed feature lines: GRADINGINFILL <group> | [[Commands/gradinginfill]] |
 | `GRADINGRULE` | — | Rules Grading Optimization judges a group by: GRADINGRULE <group>[, List \| <rule>[, Should] \| Remove/Must/Should, <n>] | [[Commands/gradingrule]] |
-| `GRADINGOPTIMIZE` | — | Raise or lower a grading group to balance cut and fill: GRADINGOPTIMIZE <ground>, <group>[, <net yd3>][, Preview][, Rigid/Redaylight][, Tolerance <yd3>][, Ponding <ft>] | [[Commands/gradingoptimize]] |
+| `GRADINGOPTIMIZE` | — | Move a grading group's members to balance cut and fill with the least earthwork: GRADINGOPTIMIZE <ground>, <group>[, <net yd3>][, Preview][, Rigid/Redaylight][, Tolerance <yd3>][, Ponding <ft>][, Time <s>][, Answer <n>] | [[Commands/gradingoptimize]] |
 | `MOVETOSURFACE` | — | Move selected block references to a surface: MOVETOSURFACE <surface> | [[Commands/movetosurface]] |
 | `PADSOLID` | `PAD` | Build cut and fill solids for a building pad: PADSOLID [<surface>, <pad elevation>] | [[Commands/padsolid]] |
 | `QUICKPROFILE` | `QPROF` | Quick profile along two points: QUICKPROFILE <surface>[, <x1>, <y1>, <x2>, <y2>] | [[Commands/quickprofile]] |

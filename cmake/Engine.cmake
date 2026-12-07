@@ -306,6 +306,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/grading/CadGradingOptimize.cpp
   src/commands/grading/CadGradingOptimizePlan.cpp
   src/commands/grading/CadGradingRules.cpp
+  src/commands/grading/CadGradingSearch.cpp
   src/commands/solid/CadSolidDisplay.cpp
   src/commands/pointcloud/CadPointCloudCommands.cpp
   src/commands/pdf/CadPdfAttachCommands.cpp

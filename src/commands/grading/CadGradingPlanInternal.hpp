@@ -5,6 +5,7 @@
 
 #include "grading/CadGradingDaylight.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -45,14 +46,31 @@ struct GradingOptimizationPlan {
     size_t member = 0, graded = 0;
     bool baseline = true;
   };
+  /// Members that move as one feature (a grading and the infill on its line). A unit moves by
+  /// dz + sx (x - cx) + sy (y - cy): the search sets coefficients on `basis`, each a (dz, sx, sy). A Shift unit has
+  /// the basis (1, 0, 0); a tilting one all three, less whatever its locks and Fixed rims pin.
+  struct Unit {
+    std::vector<size_t> members;
+    std::string name;
+    double cx = 0.0, cy = 0.0;
+    std::vector<std::array<double, 3>> basis;
+    std::vector<double> raise;      ///< coefficients closest to a uniform 1 ft raise of the unit
+    std::vector<double> stepScale;  ///< coefficient change that moves the unit about 1 ft (RMS)
+    std::vector<double> sampleXy;   ///< the unit's vertices in plan, for measuring a move
+    bool tilts = false;
+  };
   std::string groupName;
   double originX = 0.0, originY = 0.0;
   bool rigid = false;
   std::vector<CadGradingGroupMember> members;  ///< as stored; a trial starts from these
-  std::vector<bool> moves;                     ///< parallel to members; false for a Fixed member
+  std::vector<bool> moves;                     ///< parallel to members; false for a Fixed or held member
+  std::vector<Unit> units;
+  std::vector<int> unitOf;                     ///< parallel to members; -1 for one that stays put
+  size_t shapeSize = 0;                        ///< total basis size over the units
   std::vector<Graded> graded;
   std::vector<Linked> linked;
-  std::vector<std::uint64_t> raisedLines;  ///< feature lines whose every elevation moves by the offset
+  std::vector<std::uint64_t> raisedLines;  ///< feature lines whose elevations move with their unit
+  std::vector<int> raisedUnit;             ///< parallel to raisedLines
   int hardEdges = 0;                       ///< moving gradings that keep their footprint
   int fixedMembers = 0;
   std::vector<GradingResolvedRule> rules;
@@ -67,9 +85,16 @@ struct MoveTrial {
   std::shared_ptr<CadTin> tin;
 };
 
-/// Moves the group by \p offset into \p trial. False, with why, when a side slope no longer daylights or the moved
+/// Each unit's (dz, sx, sy) for \p move.
+[[nodiscard]] std::vector<std::array<double, 3>> UnitMoves(const GradingOptimizationPlan& plan, const GradingMove& move);
+
+/// How far unit \p u moves at (x, y) under \p moves.
+[[nodiscard]] double UnitDelta(const GradingOptimizationPlan& plan, const std::vector<std::array<double, 3>>& moves,
+                               size_t u, double x, double y);
+
+/// Moves the group by \p move into \p trial. False, with why, when a side slope no longer daylights or the moved
 /// group cannot be built.
-bool RunTrial(const GradingOptimizationPlan& plan, double offset, MoveTrial* trial, std::string* why);
+bool RunTrial(const GradingOptimizationPlan& plan, const GradingMove& move, MoveTrial* trial, std::string* why);
 
 /// Whether (x, y) lies on member \p m's footprint: inside any of its strips, each a ring of XYZ (even-odd).
 [[nodiscard]] bool MemberCovers(const CadGradingGroupMember& m, double x, double y);

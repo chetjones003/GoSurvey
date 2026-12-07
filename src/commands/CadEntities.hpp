@@ -1849,6 +1849,7 @@ struct CadGradingOptimizeSettings {
   double toleranceFt3 = 0.27;       ///< target met within this (0.01 yd3); kGradingOptimizationToleranceFt3
   double pondingMinDepthFt = 0.05;  ///< shallower water is a puddle; kPondingMinDepthFt
   bool rigid = false;               ///< true: every member keeps its footprint and no source line moves
+  double searchSeconds = 30.0;      ///< issue #1783: the search keeps its best answer when this runs out
 };
 
 /// A named TIN surface (REQ-068).
