@@ -118,6 +118,39 @@ std::string Label(const AppCommandState& st, const CadGradingRule& r) {
   return "Rule";
 }
 
+/// The rule in the window's columns: what kind, what it applies to, and its value.
+void Columns(const AppCommandState& st, const CadGradingRule& r, GradingResolvedRule* out) {
+  const int p = st.displayLinearPrecision;
+  const auto q = [&st](std::uint64_t id) { return "\"" + LineName(st, id) + "\""; };
+  const auto set = [out](std::string type, std::string appliesTo, std::string value) {
+    out->type = std::move(type);
+    out->appliesTo = std::move(appliesTo);
+    out->value = std::move(value);
+  };
+  switch (r.kind) {
+    case Kind::Slope: set("Slope", q(r.a), Pct(r.v1) + " to " + Pct(r.v2)); return;
+    case Kind::Fall:
+      set("Fall", q(r.a),
+          "toward " + (r.drain.empty() ? Point(st, r.x1, r.y1, p) : "drain \"" + r.drain + "\"") + " within " +
+              FormatLinear(r.v1, 0) + " deg");
+      return;
+    case Kind::Elevation: set("Elevation", Point(st, r.x1, r.y1, p), FormatLinear(r.v1, p) + " ft"); return;
+    case Kind::Range:
+      set("Elevation range", Point(st, r.x1, r.y1, p), FormatLinear(r.v1, p) + " to " + FormatLinear(r.v2, p) + " ft");
+      return;
+    case Kind::Below:
+      set("Below", q(r.a) + " under " + q(r.b),
+          "at least " + FormatLinear(r.v1, p) + " ft" +
+              (r.points ? " between " + Point(st, r.x1, r.y1, p) + " and " + Point(st, r.x2, r.y2, p) : ""));
+      return;
+    case Kind::Depth: set("Cut or fill depth", q(r.a), "at most " + FormatLinear(r.v1, p) + " ft"); return;
+    case Kind::Grade: set("Grade", q(r.a), "at most " + Pct(r.v1)); return;
+    case Kind::Cross: set("Cross slope", q(r.a), "at most " + Pct(r.v1)); return;
+    case Kind::Same: set("Same elevation", Point(st, r.x1, r.y1, p) + " and " + Point(st, r.x2, r.y2, p), "equal"); return;
+    case Kind::Drain: set("Drainage", "the whole group", "no standing water"); return;
+  }
+}
+
 bool Num(const std::string& text, double* v) { return ParseFiniteNumber(StringUtil::trimCopy(text), v); }
 
 /// Parses the fields after the kind into \p r. Coordinates are typed in world and stored drawing-local.
@@ -331,6 +364,7 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
     r.rule = rules[i];
     r.number = static_cast<int>(i) + 1;
     r.label = Label(st, r.rule);
+    Columns(st, r.rule, &r);
     const Kind k = r.rule.kind;
     if (k == Kind::Slope || k == Kind::Fall || k == Kind::Below || k == Kind::Depth) {
       r.membersA = MembersOf(members, defs, r.rule.a);
@@ -379,15 +413,34 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
       r.rule.kind = Kind::Elevation;
       r.rule.v1 = drain.rimFt;
       r.label = "Drain \"" + drain.name + "\" rim " + FormatLinear(drain.rimFt, p) + " meets the grade";
+      r.value = "meets the grade at " + FormatLinear(drain.rimFt, p) + " ft";
     } else {
       r.rule.kind = Kind::Range;
       r.rule.v1 = drain.rimMinFt;
       r.rule.v2 = drain.rimMaxFt;
       r.label = "Drain \"" + drain.name + "\" rim within " + FormatLinear(drain.rimMinFt, p) + " to " +
                 FormatLinear(drain.rimMaxFt, p);
+      r.value = FormatLinear(drain.rimMinFt, p) + " to " + FormatLinear(drain.rimMaxFt, p) + " ft";
     }
+    r.type = "Drain rim";
+    r.appliesTo = "drain \"" + drain.name + "\"";
     plan->rules.push_back(std::move(r));
   }
+}
+
+std::vector<GradingRuleStatus> UnjudgedGradingRules(const GradingOptimizationPlan& plan) {
+  std::vector<GradingRuleStatus> out;
+  for (const GradingResolvedRule& rr : plan.rules) {
+    GradingRuleStatus s;
+    s.number = rr.number;
+    s.label = rr.label;
+    s.type = rr.type;
+    s.appliesTo = rr.appliesTo;
+    s.value = rr.value;
+    s.must = rr.number == 0 || rr.rule.must;
+    out.push_back(std::move(s));
+  }
+  return out;
 }
 
 std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& plan, const MoveTrial& trial,
@@ -402,6 +455,9 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
     GradingRuleStatus s;
     s.number = rr.number;
     s.label = rr.label;
+    s.type = rr.type;
+    s.appliesTo = rr.appliesTo;
+    s.value = rr.value;
     s.must = r.must;
     const auto judge = [&s](double excess, double tolerance, std::string detail) {
       s.excess = std::max(0.0, excess);

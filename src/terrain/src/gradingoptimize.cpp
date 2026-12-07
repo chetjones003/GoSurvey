@@ -213,6 +213,33 @@ GradingOptimizationPicture PictureGradingOptimization(
   return picture;
 }
 
+GradingOptimizationPicture RepictureGradingDesign(const GradingOptimizationPicture& base,
+                                                  const std::vector<double>& designVertsXyz,
+                                                  const std::vector<std::uint32_t>& designIndices,
+                                                  const std::atomic<bool>* cancel) {
+  if (base.cols == 0 || !IsValidTin(designVertsXyz, designIndices)) return {};
+  GradingOptimizationPicture picture = base;
+  const TinSpatialIndex designIndex = BuildTinSpatialIndex(designVertsXyz, designIndices);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto sample = [&](double x, double y) {
+    double z = nan;
+    return TinElevationAtIndexed(designVertsXyz, designIndices, designIndex, x, y, &z) ? z : nan;
+  };
+  const double w = picture.x1 - picture.x0, h = picture.y1 - picture.y0;
+  for (int r = 0; r < picture.rows; ++r) {
+    if (cancel && cancel->load(std::memory_order_relaxed)) return {};
+    const double y = picture.y0 + (static_cast<double>(r) + 0.5) * h / picture.rows;
+    for (int c = 0; c < picture.cols; ++c) {
+      const double x = picture.x0 + (static_cast<double>(c) + 0.5) * w / picture.cols;
+      picture.designZ[static_cast<std::size_t>(r) * static_cast<std::size_t>(picture.cols) + static_cast<std::size_t>(c)] =
+          static_cast<float>(sample(x, y));
+    }
+  }
+  for (std::size_t i = 0; i < picture.sectionX.size(); ++i)
+    picture.sectionDesignZ[i] = sample(picture.sectionX[i], picture.sectionY);
+  return picture;
+}
+
 GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset,
                                   double minDepthFt) {
   GradingPonding out;

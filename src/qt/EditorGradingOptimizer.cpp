@@ -1,12 +1,14 @@
-// Issue #813: the Grading Optimization window (Home > Optimize > Grading Optimization).
+// Issues #813 and #1783: the Grading Optimization window (Home > Optimize > Grading Optimization).
 //
-// The solver runs on a worker thread and reports every volume computation it makes. The window plays those steps
-// back in order in the views of EditorGradingOptimizerViews.cpp (a 3D view, a plan, a section and a chart of the
-// search), with a step table, progress and an estimate of the time left. The pad glides between steps so each move can be followed. Nothing in
-// the drawing changes until Apply, which submits GRADINGOPTIMIZE for the same ground, group and target, so the
-// typed command and the window share one undoable code path.
+// The window stays open beside the drawing. Its search (SearchGradingGroup) runs on a worker thread and reports every
+// answer it tries: the Search chart plots each one and the views show the latest at a steady pace. When it finishes,
+// the three best answers can be flipped through, and the Rules table says which rules each keeps or breaks and by
+// how much. Rules, locks and drains are added with the same commands a user types (GRADINGRULE, GRADINGGROUP, DRAIN);
+// Pick buttons tuck the window away while a point is clicked in the drawing. Nothing in the drawing moves until
+// Apply, which goes through FinishGradingOptimization, the code path GRADINGOPTIMIZE ends in.
 
 #include "EditorGradingOptimizerViews.hpp"
+#include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
 #include "QtAccent.hpp"
 
@@ -14,6 +16,8 @@
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
 
 #include <QApplication>
+#include <QButtonGroup>
+#include <QCloseEvent>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -25,7 +29,9 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
@@ -40,27 +46,19 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <deque>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
 namespace {
 
 using namespace gradingopt;
-using GoSurvey::Terrain::GradingOptimizationPhase;
 using GoSurvey::Terrain::GradingOptimizationPicture;
-using GoSurvey::Terrain::GradingOptimizationResult;
-using GoSurvey::Terrain::GradingOptimizationStep;
 
-constexpr int kGlideMs = 420;  // how long the pad takes to move to a new step
-constexpr int kDwellMs = 360;  // how long a step stays still before the next one
-
-double EaseInOut(double t) {
-  t = std::clamp(t, 0.0, 1.0);
-  return t < 0.5 ? 4.0 * t * t * t : 1.0 - std::pow(-2.0 * t + 2.0, 3.0) / 2.0;
-}
+constexpr int kLiveMs = 400;  // the views show the latest answer at most this often while the search runs
 
 // One labelled figure in the summary strip.
 struct Tile {
@@ -72,7 +70,7 @@ Tile MakeTile(QGridLayout* grid, int row, int col, const QString& title, QWidget
   auto* frame = new QFrame(parent);
   frame->setObjectName("gradingOptTile");
   auto* box = new QVBoxLayout(frame);
-  box->setContentsMargins(10, 6, 10, 6);
+  box->setContentsMargins(8, 4, 8, 4);
   box->setSpacing(0);
   auto* caption = new QLabel(title.toUpper(), frame);
   caption->setObjectName("gradingOptTileCaption");
@@ -88,87 +86,97 @@ Tile MakeTile(QGridLayout* grid, int row, int col, const QString& title, QWidget
   return tile;
 }
 
+/// What the window needs from the editor around it.
+struct Hooks {
+  std::function<bool()> readOnly;                  ///< the drawing cannot change
+  std::function<void(const QString&)> submit;      ///< runs a typed command, as the command line would
+  std::function<void()> refresh;                   ///< after the window changed the drawing itself
+  /// Hides nothing itself: asks the view for one click, handed back in drawing-local coordinates (none on Esc).
+  std::function<void(std::function<void(std::optional<ray3d::Vec3>)>)> pickPoint;
+};
+
+/// A picture of one answer, made on the worker.
+struct ShownAnswer {
+  std::shared_ptr<const GradingOptimizationPicture> picture;
+  GradingAnswer answer;
+};
+
 class GradingOptimizerWindow final : public QDialog {
 public:
-  // \p readOnly: the drawing cannot change, so the window solves and shows but never applies.
-  GradingOptimizerWindow(const AppCommandState& state, const QStringList& grounds, const QStringList& groups,
-                         bool readOnly, QWidget* parent)
-      : QDialog(parent), m_State(state), m_ReadOnly(readOnly) {
+  GradingOptimizerWindow(AppCommandState& state, std::vector<std::string>& log, Hooks hooks, QWidget* parent)
+      : QDialog(parent), m_State(state), m_Log(log), m_Hooks(std::move(hooks)) {
+    m_DrawingUid = DrawingUid();
     m_Scene.precision = state.displayLinearPrecision;
     setObjectName("gradingOptimizationDialog");
     setWindowTitle("Grading Optimization");
     setWindowFlag(Qt::WindowMaximizeButtonHint, true);
     setSizeGripEnabled(true);
-    Build(grounds, groups);
+    setAttribute(Qt::WA_DeleteOnClose);
+    Build();
+    FillLists();
     LoadGroupSettings();
-    resize(1240, 800);
-    setMinimumSize(980, 620);
+    resize(1280, 820);
+    setMinimumSize(1000, 640);
 
-    m_Tick.setInterval(16);
-    connect(&m_Tick, &QTimer::timeout, this, [this] { Tick(); });
     m_Debounce.setSingleShot(true);
     m_Debounce.setInterval(350);
     connect(&m_Debounce, &QTimer::timeout, this, [this] { Start(); });
+    m_Clock.setInterval(250);
+    connect(&m_Clock, &QTimer::timeout, this, [this] { UpdateProgress(); });
+    // The window stays open while the drawing is edited: a change it did not make starts the search again.
+    m_Sync.setInterval(500);
+    connect(&m_Sync, &QTimer::timeout, this, [this] { SyncWithDrawing(); });
+    m_Sync.start();
     QTimer::singleShot(250, this, [this] { Start(); });
   }
 
-  // The worker captures `this`, so it must finish before the window goes: StopWorker joins it.
-  ~GradingOptimizerWindow() override { StopWorker(); }
-
-  [[nodiscard]] QString Command() const { return m_Command; }
+  // The worker captures `this`, so it must finish before the window goes.
+  ~GradingOptimizerWindow() override { Abort(); }
 
 private:
-  void Build(const QStringList& grounds, const QStringList& groups) {
+  // --- layout -------------------------------------------------------------------------------------------------------
+  void Build() {
     const Palette pal = ThemePalette();
     setStyleSheet(QString(R"(
-      #gradingOptHeader { font-size: 17px; font-weight: 600; }
+      #gradingOptHeader { font-size: 16px; font-weight: 600; }
       #gradingOptSub { color: %1; }
-      #gradingOptTile, #gradingOptPanel { border: 1px solid %2; border-radius: 6px; background: %3; }
+      #gradingOptTile, #gradingOptPanel { border: 1px solid %2; border-radius: 5px; background: %3; }
       #gradingOptTileCaption { color: %1; font-size: 10px; letter-spacing: 1px; }
-      #gradingOptTileValue { font-size: 16px; font-weight: 600; }
+      #gradingOptTileValue { font-size: 14px; font-weight: 600; }
       #gradingOptTileNote { color: %1; font-size: 10px; }
-      #gradingOptStatus { color: %4; }
     )")
-                      .arg(pal.muted.name(), pal.grid.name(), pal.canvas.name(), pal.text.name()));
+                      .arg(pal.muted.name(), pal.grid.name(), pal.canvas.name()));
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(12, 10, 12, 10);
-    root->setSpacing(8);
-
-    auto* header = new QHBoxLayout;
-    auto* titles = new QVBoxLayout;
-    titles->setSpacing(0);
+    root->setContentsMargins(10, 8, 10, 8);
+    root->setSpacing(6);
     auto* title = new QLabel("Grading Optimization", this);
     title->setObjectName("gradingOptHeader");
-    auto* sub = new QLabel("Raise or lower a whole grading group by one amount until its cut and fill balance, "
-                           "or until it brings in the net volume you set. Side slopes re-run to the ground as it "
-                           "moves, so footprints follow.",
+    auto* sub = new QLabel("Moves each member of a grading group, up or down and tilted where its mode allows, so cut "
+                           "and fill balance (or meet your net volume) with the least earthwork, keeping your rules.",
                            this);
     sub->setObjectName("gradingOptSub");
     sub->setWordWrap(true);
-    titles->addWidget(title);
-    titles->addWidget(sub);
-    header->addLayout(titles, 1);
-    root->addLayout(header);
+    root->addWidget(title);
+    root->addWidget(sub);
 
     auto* split = new QSplitter(Qt::Horizontal, this);
     root->addWidget(split, 1);
 
-    // Left: the inputs, the figures and the step table.
+    // Left: the inputs, the answers, the figures, and the rules.
     auto* left = new QWidget(split);
     auto* leftBox = new QVBoxLayout(left);
     leftBox->setContentsMargins(0, 0, 6, 0);
-    leftBox->setSpacing(8);
+    leftBox->setSpacing(6);
     auto* inputs = new QFrame(left);
     inputs->setObjectName("gradingOptPanel");
     auto* form = new QFormLayout(inputs);
-    form->setContentsMargins(10, 8, 10, 8);
+    form->setContentsMargins(8, 6, 8, 6);
+    form->setVerticalSpacing(4);
     m_Ground = new QComboBox(inputs);
-    m_Ground->addItems(grounds);
     m_Ground->setToolTip("The existing ground the grading group is measured against.");
     m_Group = new QComboBox(inputs);
-    m_Group->addItems(groups);
-    m_Group->setToolTip("Every member of this group moves up or down by the same amount.");
+    m_Group->setToolTip("The members of this group move; GRADINGGROUP sets how each may move.");
     form->addRow("Ground surface", m_Ground);
     form->addRow("Grading group", m_Group);
     auto* balance = new QRadioButton("Balance cut and fill", inputs);
@@ -184,16 +192,16 @@ private:
     form->addRow(m_Target, m_TargetYd3);
     m_Redaylight = new QCheckBox("Re-daylight side slopes", inputs);
     m_Redaylight->setChecked(true);
-    m_Redaylight->setToolTip("Re-run each grading's side slopes to the ground as the group moves, so footprints "
-                             "follow and Apply moves the feature lines too.\nOff moves the group as one rigid piece "
-                             "and keeps every footprint where it is.");
+    m_Redaylight->setToolTip("Re-run each grading's side slopes to the ground as members move, so footprints follow "
+                             "and Apply moves the feature lines too.\nOff moves the group itself and keeps every "
+                             "footprint where it is.");
     form->addRow(m_Redaylight);
     m_ToleranceYd3 = new QDoubleSpinBox(inputs);
     m_ToleranceYd3->setRange(0.001, 1.0e6);
     m_ToleranceYd3->setDecimals(3);
     m_ToleranceYd3->setValue(GoSurvey::Terrain::kGradingOptimizationToleranceFt3 / kCubicFeetPerCubicYard);
     m_ToleranceYd3->setSuffix(" yd³");
-    m_ToleranceYd3->setToolTip("How close to the target net volume counts as met. A looser tolerance stops sooner.");
+    m_ToleranceYd3->setToolTip("How close to the target net volume counts as met.");
     m_PondingFt = new QDoubleSpinBox(inputs);
     m_PondingFt->setRange(0.0, 10.0);
     m_PondingFt->setDecimals(2);
@@ -201,30 +209,53 @@ private:
     m_PondingFt->setValue(GoSurvey::Terrain::kPondingMinDepthFt);
     m_PondingFt->setSuffix(" ft");
     m_PondingFt->setToolTip("Standing water shallower than this is a puddle and is not reported.");
+    m_Seconds = new QDoubleSpinBox(inputs);
+    m_Seconds->setRange(1.0, 3600.0);
+    m_Seconds->setDecimals(0);
+    m_Seconds->setValue(30.0);
+    m_Seconds->setSuffix(" s");
+    m_Seconds->setToolTip("The search stops here, or sooner once more starts find nothing better, and keeps its best.");
     form->addRow("Target within ±", m_ToleranceYd3);
     form->addRow("Report water deeper than", m_PondingFt);
+    form->addRow("Search for at most", m_Seconds);
     leftBox->addWidget(inputs);
 
+    // The three best answers, to flip between before Apply.
+    auto* answers = new QHBoxLayout;
+    answers->setSpacing(4);
+    answers->addWidget(new QLabel("Answer", left));
+    m_AnswerGroup = new QButtonGroup(this);
+    for (int i = 0; i < 3; ++i) {
+      auto* b = new QPushButton(i == 0 ? "1 · best" : QString::number(i + 1), left);
+      b->setCheckable(true);
+      b->setEnabled(false);
+      b->setToolTip(i == 0 ? "The best answer the search found." : "The next best answer that differs from those above.");
+      m_AnswerGroup->addButton(b, i);
+      answers->addWidget(b);
+    }
+    answers->addStretch(1);
+    leftBox->addLayout(answers);
+
     auto* tiles = new QGridLayout;
-    tiles->setSpacing(6);
-    m_TileOffset = MakeTile(tiles, 0, 0, "Elevation change", left);
+    tiles->setSpacing(4);
+    m_TileWork = MakeTile(tiles, 0, 0, "Earthwork", left);
     m_TileNet = MakeTile(tiles, 0, 1, "Net", left);
     m_TileCut = MakeTile(tiles, 1, 0, "Cut", left);
     m_TileFill = MakeTile(tiles, 1, 1, "Fill", left);
-    m_TileError = MakeTile(tiles, 2, 0, "Off target", left);
-    m_TileStep = MakeTile(tiles, 2, 1, "Step", left);
-    m_TileDrainage = MakeTile(tiles, 3, 0, "Drainage", left, 2);
+    m_TileRules = MakeTile(tiles, 2, 0, "Rules", left);
+    m_TileDrainage = MakeTile(tiles, 2, 1, "Drainage", left);
     leftBox->addLayout(tiles);
 
-    m_Table = new QTableWidget(0, 5, left);
-    m_Table->setHorizontalHeaderLabels({"#", "Phase", "Change (ft)", "Net (yd³)", "Off (yd³)"});
-    m_Table->verticalHeader()->setVisible(false);
-    m_Table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    m_Table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_Table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_Table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_Table->setSelectionMode(QAbstractItemView::SingleSelection);
-    leftBox->addWidget(m_Table, 1);
+    m_SideTabs = new QTabWidget(left);
+    m_SideTabs->setDocumentMode(true);
+    m_SideTabs->addTab(BuildRulesTab(), "Rules");
+    m_Moves = new QLabel(left);
+    m_Moves->setWordWrap(true);
+    m_Moves->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_Moves->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_Moves->setContentsMargins(6, 6, 6, 6);
+    m_SideTabs->addTab(m_Moves, "Moves");
+    leftBox->addWidget(m_SideTabs, 1);
     split->addWidget(left);
 
     // Right: the 3D view and the plan on top; the section and the search below.
@@ -233,8 +264,8 @@ private:
     m_ViewTabs->setDocumentMode(true);
     m_Site = MakeSiteView(m_Scene, m_ViewTabs);
     m_Plan = MakePlanView(m_Scene, m_ViewTabs);
-    m_ViewTabs->addTab(m_Site, "3D view");
     m_ViewTabs->addTab(m_Plan, "Plan");
+    m_ViewTabs->addTab(m_Site, "3D view");
     auto* lower = new QSplitter(Qt::Horizontal, views);
     m_Section = MakeSectionView(m_Scene, lower);
     m_Chart = MakeSearchView(m_Scene, lower);
@@ -247,31 +278,30 @@ private:
     split->addWidget(views);
     split->setStretchFactor(0, 0);
     split->setStretchFactor(1, 1);
-    split->setSizes({360, 860});
+    split->setSizes({460, 820});
 
     // Footer: progress, what is happening, time left, and the actions.
     auto* footer = new QHBoxLayout;
-    footer->setSpacing(10);
+    footer->setSpacing(8);
     m_Progress = new QProgressBar(this);
     m_Progress->setRange(0, 1000);
     m_Progress->setTextVisible(false);
-    m_Progress->setFixedWidth(220);
+    m_Progress->setFixedWidth(180);
     m_Status = new QLabel(this);
-    m_Status->setObjectName("gradingOptStatus");
+    m_Status->setWordWrap(true);
     m_Eta = new QLabel(this);
     m_Eta->setObjectName("gradingOptSub");
     m_Run = new QPushButton("Run again", this);
     m_Stop = new QPushButton("Stop", this);
+    m_Stop->setToolTip("Stop searching and keep the best answers found so far.");
     m_Apply = new QPushButton("Apply", this);
     m_Apply->setDefault(true);
     m_Apply->setEnabled(false);
-    m_Apply->setToolTip(m_ReadOnly ? "This drawing is read-only: the window shows the result but cannot apply it."
-                                   : "Move the group by the change found. One undo puts it back.");
     auto* close = new QPushButton("Close", this);
     footer->addWidget(m_Progress);
     footer->addWidget(m_Status, 1);
     footer->addWidget(m_Eta);
-    footer->addSpacing(12);
+    footer->addSpacing(8);
     footer->addWidget(m_Run);
     footer->addWidget(m_Stop);
     footer->addWidget(m_Apply);
@@ -279,53 +309,265 @@ private:
     root->addLayout(footer);
 
     connect(m_Target, &QRadioButton::toggled, m_TargetYd3, &QWidget::setEnabled);
-    // An edit makes the result on screen stale, so Apply goes off at once, not when the new run starts.
-    const auto rerun = [this] {
-      m_Apply->setEnabled(false);
-      m_Debounce.start();
-    };
-    connect(m_Target, &QRadioButton::toggled, this, rerun);
-    connect(m_TargetYd3, &QDoubleSpinBox::valueChanged, this, rerun);
-    connect(m_Ground, &QComboBox::currentIndexChanged, this, rerun);
-    connect(m_Group, &QComboBox::currentIndexChanged, this, [this, rerun] {
+    connect(m_Target, &QRadioButton::toggled, this, [this] { Rerun(); });
+    connect(m_TargetYd3, &QDoubleSpinBox::valueChanged, this, [this] { Rerun(); });
+    connect(m_Ground, &QComboBox::currentIndexChanged, this, [this] { Rerun(); });
+    connect(m_Group, &QComboBox::currentIndexChanged, this, [this] {
       LoadGroupSettings();
-      rerun();
+      Rerun();
     });
-    connect(m_Redaylight, &QCheckBox::toggled, this, rerun);
-    connect(m_ToleranceYd3, &QDoubleSpinBox::valueChanged, this, rerun);
-    connect(m_PondingFt, &QDoubleSpinBox::valueChanged, this, rerun);
+    connect(m_Redaylight, &QCheckBox::toggled, this, [this] { Rerun(); });
+    connect(m_ToleranceYd3, &QDoubleSpinBox::valueChanged, this, [this] { Rerun(); });
+    connect(m_PondingFt, &QDoubleSpinBox::valueChanged, this, [this] { Rerun(); });
+    connect(m_Seconds, &QDoubleSpinBox::valueChanged, this, [this] { Rerun(); });
+    connect(m_AnswerGroup, &QButtonGroup::idClicked, this, [this](int id) { ShowAnswer(id); });
     connect(m_Run, &QPushButton::clicked, this, [this] { Start(); });
     connect(m_Stop, &QPushButton::clicked, this, [this] {
-      StopWorker();
-      m_Queue.clear();
-      m_Tick.stop();
-      ShowStatus("Stopped. Nothing in the drawing changed.", false);
-      m_Eta->clear();
+      m_StopSearch.store(true);  // the worker hands back the best so far
       m_Stop->setEnabled(false);
-      m_Apply->setEnabled(false);
+      ShowStatus("Stopping; keeping the best answers so far…", false);
     });
-    connect(m_Apply, &QPushButton::clicked, this, [this] {
-      m_Command = "GRADINGOPTIMIZE " + m_Ground->currentText() + ", " + m_Group->currentText() + ", " +
-                  QString::number(TargetYd3(), 'g', 17) + (m_Redaylight->isChecked() ? ", Redaylight" : ", Rigid");
-      // Every setting is spelled out: a setting left out would come from the group's last Apply, not this window.
-      m_Command += ", Tolerance " + QString::number(m_ToleranceYd3->value(), 'f', m_ToleranceYd3->decimals()) +
-                   ", Ponding " + QString::number(m_PondingFt->value(), 'f', m_PondingFt->decimals());
-      accept();
+    connect(m_Apply, &QPushButton::clicked, this, [this] { Apply(); });
+    connect(close, &QPushButton::clicked, this, &QDialog::close);
+  }
+
+  QWidget* BuildRulesTab() {
+    auto* tab = new QWidget(this);
+    auto* box = new QVBoxLayout(tab);
+    box->setContentsMargins(0, 4, 0, 0);
+    box->setSpacing(4);
+    m_Rules = new QTableWidget(0, 6, tab);
+    m_Rules->setHorizontalHeaderLabels({"#", "Type", "Applies to", "Value", "Must", "Status"});
+    m_Rules->verticalHeader()->setVisible(false);
+    // Value and Status share what is left and elide (the tooltip has the whole rule); the rest fit their contents.
+    m_Rules->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_Rules->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    m_Rules->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
+    m_Rules->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_Rules->setTextElideMode(Qt::ElideRight);
+    m_Rules->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_Rules->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_Rules->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_Rules->setWordWrap(false);
+    box->addWidget(m_Rules, 1);
+
+    // A new rule is typed as GRADINGRULE takes it; Pick point adds the clicked point's coordinates.
+    auto* add = new QHBoxLayout;
+    add->setSpacing(4);
+    m_RuleText = new QLineEdit(tab);
+    m_RuleText->setPlaceholderText("Fall, Pad Edge, 100, 50  ·  Slope, Pad Edge, 1, 5  ·  Depth, Lot, 2");
+    m_RuleText->setToolTip("A rule as GRADINGRULE takes it. Add \", Should\" for a rule kept only when it can be.");
+    auto* pick = new QPushButton("Pick point", tab);
+    pick->setToolTip("Click a point in the drawing to add its coordinates to the rule.");
+    auto* addButton = new QPushButton("Add", tab);
+    add->addWidget(m_RuleText, 1);
+    add->addWidget(pick);
+    add->addWidget(addButton);
+    box->addLayout(add);
+
+    auto* edit = new QHBoxLayout;
+    edit->setSpacing(4);
+    auto* must = new QPushButton("Must / Should", tab);
+    must->setToolTip("Switch the selected rule between Must (has to hold) and Should (kept when it can be).");
+    auto* remove = new QPushButton("Remove", tab);
+    auto* lock = new QPushButton("Pick lock…", tab);
+    lock->setToolTip("Click a member's vertex in the drawing to hold it at its elevation. A tilting member pivots "
+                     "about it.");
+    auto* drain = new QPushButton("Pick drain…", tab);
+    drain->setToolTip("Click where a drain goes. Water that reaches it drains away; its rim follows the grade.");
+    edit->addWidget(must);
+    edit->addWidget(remove);
+    edit->addStretch(1);
+    edit->addWidget(lock);
+    edit->addWidget(drain);
+    box->addLayout(edit);
+    m_RuleButtons = {addButton, must, remove, lock, drain, pick};
+
+    connect(m_RuleText, &QLineEdit::returnPressed, this, [this] { AddRule(); });
+    connect(addButton, &QPushButton::clicked, this, [this] { AddRule(); });
+    connect(pick, &QPushButton::clicked, this, [this] {
+      Pick("Click the point for the rule. Esc to cancel.", [this](double x, double y) {
+        QString text = m_RuleText->text().trimmed();
+        if (!text.isEmpty() && !text.endsWith(',')) text += ",";
+        m_RuleText->setText(text + (text.isEmpty() ? "" : " ") + World(x, y));
+        m_RuleText->setFocus();
+      });
     });
-    connect(close, &QPushButton::clicked, this, &QDialog::reject);
+    connect(must, &QPushButton::clicked, this, [this] {
+      const GradingRuleStatus* rule = SelectedRule();
+      if (!rule) return;
+      RunCommand("GRADINGRULE " + Group() + ", " + (rule->must ? "Should" : "Must") + ", " +
+                 QString::number(rule->number));
+    });
+    connect(remove, &QPushButton::clicked, this, [this] {
+      if (const GradingRuleStatus* rule = SelectedRule())
+        RunCommand("GRADINGRULE " + Group() + ", Remove, " + QString::number(rule->number));
+    });
+    connect(lock, &QPushButton::clicked, this, [this] {
+      Pick("Click the member vertex to lock. Esc to cancel.",
+           [this](double x, double y) { RunCommand("GRADINGGROUP " + Group() + ", Lock " + World(x, y, " ")); });
+    });
+    connect(drain, &QPushButton::clicked, this, [this] {
+      Pick("Click where the drain goes. Esc to cancel.",
+           [this](double x, double y) { RunCommand("DRAIN " + NextDrainName() + ", " + World(x, y)); });
+    });
+    return tab;
+  }
+
+  // --- the drawing ----------------------------------------------------------------------------------------------------
+  std::uint64_t DrawingUid() const {
+    const int i = m_State.activeDrawingIdx;
+    return i >= 0 && static_cast<size_t>(i) < m_State.drawingTabs.size() ? m_State.drawingTabs[static_cast<size_t>(i)].uid
+                                                                          : 0;
+  }
+
+  const CadSurface* GroupSurface() const {
+    for (const CadSurface& s : m_State.drawing.cadSurfaces)
+      if (s.gradingGroup && QString::fromStdString(s.name) == m_Group->currentText()) return &s;
+    return nullptr;
+  }
+
+  QString Group() const { return m_Group->currentText(); }
+
+  // Drawing-local to typed world coordinates, "x, y".
+  QString World(double x, double y, const QString& sep = ", ") const {
+    const int p = std::max(m_State.displayLinearPrecision, 3);
+    return QString::number(x + m_State.drawing.worldDocumentOriginX, 'f', p) + sep +
+           QString::number(y + m_State.drawing.worldDocumentOriginY, 'f', p);
+  }
+
+  QString NextDrainName() const {
+    for (int n = 1;; ++n) {
+      const std::string name = "D" + std::to_string(n);
+      if (std::none_of(m_State.drawing.drains.begin(), m_State.drawing.drains.end(),
+                       [&name](const CadDrain& d) { return d.name == name; }))
+        return QString::fromStdString(name);
+    }
+  }
+
+  void FillLists() {
+    QStringList grounds, groups;
+    for (const CadSurface& surface : m_State.drawing.cadSurfaces) {
+      if (!surface.tin) continue;
+      (surface.gradingGroup ? groups : grounds).append(QString::fromStdString(surface.name));
+    }
+    for (auto [combo, names] : {std::pair{m_Ground, grounds}, std::pair{m_Group, groups}}) {
+      QStringList now;
+      for (int i = 0; i < combo->count(); ++i) now << combo->itemText(i);
+      if (now == names) continue;
+      const QString keep = combo->currentText();
+      const QSignalBlocker block(combo);
+      combo->clear();
+      combo->addItems(names);
+      if (const int i = combo->findText(keep); i >= 0) combo->setCurrentIndex(i);
+    }
   }
 
   // The group's settings from its last Apply (ADR-0017), shown without starting a second run.
   void LoadGroupSettings() {
-    for (const CadSurface& surface : m_State.drawing.cadSurfaces) {
-      if (!surface.gradingGroup || QString::fromStdString(surface.name) != m_Group->currentText()) continue;
-      const CadGradingOptimizeSettings& g = surface.gradingOptimize;
-      const QSignalBlocker b1(m_Redaylight), b2(m_ToleranceYd3), b3(m_PondingFt);
-      m_Redaylight->setChecked(!g.rigid);
-      m_ToleranceYd3->setValue(g.toleranceFt3 / kCubicFeetPerCubicYard);
-      m_PondingFt->setValue(g.pondingMinDepthFt);
+    const CadSurface* surface = GroupSurface();
+    if (!surface) return;
+    const CadGradingOptimizeSettings& g = surface->gradingOptimize;
+    const QSignalBlocker b1(m_Redaylight), b2(m_ToleranceYd3), b3(m_PondingFt), b4(m_Seconds);
+    m_Redaylight->setChecked(!g.rigid);
+    m_ToleranceYd3->setValue(g.toleranceFt3 / kCubicFeetPerCubicYard);
+    m_PondingFt->setValue(g.pondingMinDepthFt);
+    m_Seconds->setValue(g.searchSeconds);
+  }
+
+  // What the search depends on, as text: a change in it starts the search again.
+  std::string Signature() const {
+    std::string sig;
+    const auto add = [&sig](double v) { sig += std::to_string(v) + ";"; };
+    for (const CadSurface& s : m_State.drawing.cadSurfaces) {
+      sig += s.name + "|" + std::to_string(reinterpret_cast<std::uintptr_t>(s.tin.get())) + "|";
+      if (!s.gradingGroup) continue;
+      add(s.gradingRulesSet);
+      for (const CadGradingRule& r : s.gradingRules) {
+        add(static_cast<int>(r.kind)), add(r.must), add(static_cast<double>(r.a)), add(static_cast<double>(r.b));
+        add(r.x1), add(r.y1), add(r.x2), add(r.y2), add(r.v1), add(r.v2), add(r.points);
+        sig += r.drain + ";";
+      }
+      for (const CadGradingVertexLock& l : s.gradingLocks) add(l.x), add(l.y), add(static_cast<double>(l.lineId));
+      for (const CadGradingGroupMember& m : s.gradingMembers) add(static_cast<int>(m.mode)), add(static_cast<int>(m.edge));
+    }
+    for (const CadDrain& d : m_State.drawing.drains) {
+      sig += d.name + ";";
+      add(d.x), add(d.y), add(static_cast<int>(d.rim)), add(d.rimFt), add(d.hasRange), add(d.rimMinFt), add(d.rimMaxFt);
+      add(d.sumpDepthFt), add(d.sumpRadiusFt);
+    }
+    return sig;
+  }
+
+  void SyncWithDrawing() {
+    if (m_Picking) return;
+    if (DrawingUid() != m_DrawingUid) {  // another drawing is active: this window was for the last one
+      close();
       return;
     }
+    const std::string sig = Signature();
+    if (sig == m_Signature) return;
+    m_Signature = sig;
+    FillLists();
+    Rerun();
+  }
+
+  // --- rules, locks and drains: the typed commands, so each is one undo step ------------------------------------------
+  void RunCommand(const QString& command) {
+    if (m_Hooks.readOnly()) {
+      ShowStatus("This drawing is read-only, so its rules cannot change.", true);
+      return;
+    }
+    if (Group().contains(',')) {
+      ShowStatus("Rename the group to remove the comma from its name, then edit its rules.", true);
+      return;
+    }
+    const size_t before = m_Log.size();
+    m_Hooks.submit(command);
+    // The command's own answer, so a refusal shows here and not only on the command line.
+    for (size_t i = before; i < m_Log.size(); ++i)
+      if (m_Log[i].find(" - ") != std::string::npos) ShowStatus(QString::fromStdString(m_Log[i]), false);
+    SyncWithDrawing();
+  }
+
+  void AddRule() {
+    const QString text = m_RuleText->text().trimmed();
+    if (text.isEmpty()) return;
+    RunCommand("GRADINGRULE " + Group() + ", " + text);
+    m_RuleText->clear();
+  }
+
+  const GradingRuleStatus* SelectedRule() const {
+    const int row = m_Rules->currentRow();
+    if (row < 0 || static_cast<size_t>(row) >= m_RuleRows.size()) return nullptr;
+    const GradingRuleStatus& r = m_RuleRows[static_cast<size_t>(row)];
+    if (r.number <= 0) return nullptr;  // a drain's own rule: change the drain instead
+    return &r;
+  }
+
+  // Tucks the window away for one click in the drawing, then brings it back.
+  void Pick(const QString& prompt, std::function<void(double, double)> done) {
+    if (!m_Hooks.pickPoint || m_Picking) return;
+    m_Picking = true;
+    m_Log.push_back("Grading Optimization: " + prompt.toStdString());
+    if (m_Hooks.refresh) m_Hooks.refresh();
+    hide();
+    QPointer<GradingOptimizerWindow> self(this);
+    m_Hooks.pickPoint([self, done = std::move(done)](std::optional<ray3d::Vec3> point) {
+      if (!self) return;
+      self->m_Picking = false;
+      self->show();
+      self->raise();
+      self->activateWindow();
+      if (point) done(point->x, point->y);
+      else self->ShowStatus("Pick cancelled.", false);
+    });
+  }
+
+  // --- the search -----------------------------------------------------------------------------------------------------
+  void Rerun() {
+    m_Apply->setEnabled(false);  // the answer on screen is stale at once
+    m_Debounce.start();
   }
 
   double TargetYd3() const { return m_Target->isChecked() ? m_TargetYd3->value() : 0.0; }
@@ -336,69 +578,88 @@ private:
                ? defaultFt3
                : m_ToleranceYd3->value() * kCubicFeetPerCubicYard;
   }
+  CadGradingOptimizeSettings Settings() const {
+    CadGradingOptimizeSettings s;
+    s.toleranceFt3 = ToleranceFt3();
+    s.pondingMinDepthFt = m_PondingFt->value();
+    s.rigid = !m_Redaylight->isChecked();
+    s.searchSeconds = m_Seconds->value();
+    return s;
+  }
 
   void ShowStatus(const QString& text, bool warn) {
     m_Status->setText(text);
     m_Status->setStyleSheet(warn ? "color:" + QString(QtAccentFor(IsDark()).warn) + ";" : QString());
   }
 
-  void StopWorker() {
-    m_Cancel.store(true);
+  void Abort() {
+    m_StopSearch.store(true);
+    m_Abort.store(true);
     if (m_Worker.joinable()) m_Worker.join();
-    m_Cancel.store(false);
+    m_StopSearch.store(false);
+    m_Abort.store(false);
   }
 
-  // Starts a run for the current inputs. A run already going is stopped; its late messages are ignored by id.
+  // Starts a search for the current inputs. One already going is dropped; its late messages are ignored by id.
   void Start() {
     m_Debounce.stop();
-    StopWorker();
+    Abort();
     ++m_RunId;
-    m_Queue.clear();
-    m_Scene.steps.clear();
-    m_Scene.offset = 0.0;
-    m_Scene.finished = false;
-    m_SolverDone = false;
-    m_Gliding = false;
-    m_Finalized = false;
-    m_EvalMs = 0.0;
-    m_SettledAt = -1e9;
-    m_GlideStart = 0.0;
-    m_Table->setRowCount(0);
+    m_Signature = Signature();
+    m_Result = {};
+    m_Answers.clear();
+    m_Scene.candidates.clear();
+    m_Scene.answers.clear();
+    m_Scene.shownAnswer = -1;
+    m_Scene.moved.reset();
     m_Scene.ponding = {};
-    for (Tile* t : {&m_TileOffset, &m_TileNet, &m_TileCut, &m_TileFill, &m_TileError, &m_TileStep, &m_TileDrainage}) {
+    m_Scene.haveVolumes = false;
+    m_Scene.moveNote.clear();
+    m_Scene.finished = false;
+    m_Apply->setEnabled(false);
+    m_Progress->setValue(0);
+    m_Eta->clear();
+    m_Moves->clear();
+    for (QAbstractButton* b : m_AnswerGroup->buttons()) {
+      b->setEnabled(false);
+      b->setChecked(false);
+    }
+    for (Tile* t : {&m_TileWork, &m_TileNet, &m_TileCut, &m_TileFill, &m_TileRules, &m_TileDrainage}) {
       t->value->setStyleSheet({});
       t->value->setText("—");
       t->note->setText(" ");
     }
-    m_Apply->setEnabled(false);
-    m_Progress->setValue(0);
-    m_Eta->clear();
-
-    m_FinalPicture.reset();
+    const bool canEdit = !m_Hooks.readOnly();
+    for (QPushButton* b : m_RuleButtons) b->setEnabled(canEdit);
+    m_RuleText->setEnabled(canEdit);
 
     const auto refuse = [this](const std::string& why) {
       m_Scene.picture.reset();
-      m_Tick.stop();
+      m_Searched = {};
+      m_Clock.stop();
       m_Stop->setEnabled(false);
+      ShowRules({}, false);
       ShowStatus(QString::fromStdString(why), true);
       RepaintViews();
     };
     GradingOptimizationInputs in;
     std::string why;
-    if (!PrepareGradingOptimization(m_State, m_Ground->currentText().toStdString(),
-                                    m_Group->currentText().toStdString(), TargetYd3(), &in, &why)) {
+    if (!PrepareGradingOptimization(m_State, m_Ground->currentText().toStdString(), Group().toStdString(), TargetYd3(),
+                                    &in, &why)) {
       refuse(why);
       return;
     }
-    // ADR-0017: every trial moves the members by their modes and edges, from sources resolved here on the UI thread.
-    const std::shared_ptr<const GradingOptimizationPlan> plan =
+    // ADR-0017: every trial moves the units by their modes and locks, from sources resolved here on the UI thread.
+    std::shared_ptr<const GradingOptimizationPlan> plan =
         PrepareGradingOptimizationPlan(m_State, in.groupName, !m_Redaylight->isChecked(), &why);
     if (!plan) {
       refuse(why);
       return;
     }
+    m_Searched = {plan, in};
+    ShowRules(UnjudgedGradingRules(*plan), false);
+    ShowMarkers();
     m_Scene.targetFt3 = in.targetNetFt3;
-    m_Scene.toleranceFt3 = ToleranceFt3();
     m_Scene.groundName = QString::fromStdString(in.groundName);
     m_Scene.groupName = QString::fromStdString(in.groupName);
     const bool needPicture = !m_Scene.picture || m_PictureGround != in.ground || m_PictureDesign != in.design;
@@ -408,52 +669,62 @@ private:
       m_PictureGround = in.ground;
       m_PictureDesign = in.design;
     }
-    ShowStatus(needPicture ? "Sampling the surfaces…" : "Solving…", false);
+    ShowStatus(needPicture ? "Sampling the surfaces…" : "Searching…", false);
     m_Stop->setEnabled(true);
+    m_Started.start();
     m_Clock.start();
-    m_Tick.start();
     RepaintViews();
 
     const int id = m_RunId;
-    const double toleranceFt3 = m_Scene.toleranceFt3;
-    m_Worker = std::thread([this, id, in, needPicture, plan, toleranceFt3] {
-      if (needPicture) {
+    const GradingSearchOptions options{ToleranceFt3(), m_PondingFt->value(), m_Seconds->value()};
+    std::shared_ptr<const GradingOptimizationPicture> base = needPicture ? nullptr : m_Scene.picture;
+    m_Worker = std::thread([this, id, in, plan, options, base]() mutable {
+      if (!base) {
         auto picture = std::make_shared<const GradingOptimizationPicture>(GoSurvey::Terrain::PictureGradingOptimization(
             in.ground->vertsXyz, in.ground->indices, in.design->vertsXyz, in.design->indices,
             GoSurvey::Terrain::kGradingOptimizationPictureCells, GoSurvey::Terrain::kGradingOptimizationSectionSamples,
-            &m_Cancel));
+            &m_Abort));
         if (picture->cols == 0) return;  // stopped while sampling
+        base = picture;
         QMetaObject::invokeMethod(this, [this, id, picture] { OnPicture(id, picture); }, Qt::QueuedConnection);
       }
-      const auto t0 = std::chrono::steady_clock::now();
-      const auto ms = [t0] {
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      // Pictures one answer on the start's raster, so the views compare it cell by cell.
+      const auto picture = [&](const GradingMove& move) -> std::shared_ptr<const GradingOptimizationPicture> {
+        const auto moved = BuildMovedGradingGroup(*plan, move, nullptr);
+        if (!moved) return nullptr;
+        auto pic = GoSurvey::Terrain::RepictureGradingDesign(*base, moved->vertsXyz, moved->indices, &m_Abort);
+        if (pic.cols == 0) return nullptr;
+        return std::make_shared<const GradingOptimizationPicture>(std::move(pic));
       };
-      const auto onStep = [this, id, &ms](const GradingOptimizationStep& step) {
-        const double at = ms();
-        QMetaObject::invokeMethod(this, [this, id, step, at] { OnStep(id, step, at); }, Qt::QueuedConnection);
-      };
-      const GradingOptimizationResult result =
-          OptimizeGradingGroup(*plan, *in.ground, in.targetNetFt3, toleranceFt3, &m_Cancel, onStep);
-      const double total = ms();
-      if (result.succeeded && result.elevationOffset != 0.0) {
-        // Footprints and Fixed members do not follow a plain shift, so picture the group where the search left it.
-        // Its elevations are held back by the offset, because every view draws the design at its own elevation plus
-        // the step's offset.
-        if (const auto moved = BuildMovedGradingGroup(*plan, result.elevationOffset, nullptr)) {
-          auto picture = std::make_shared<GradingOptimizationPicture>(GoSurvey::Terrain::PictureGradingOptimization(
-              in.ground->vertsXyz, in.ground->indices, moved->vertsXyz, moved->indices,
-              GoSurvey::Terrain::kGradingOptimizationPictureCells,
-              GoSurvey::Terrain::kGradingOptimizationSectionSamples, &m_Cancel));
-          if (picture->cols == 0) return;  // stopped while sampling
-          const auto back = static_cast<float>(result.elevationOffset);
-          for (float& z : picture->designZ) z -= back;
-          for (double& z : picture->sectionDesignZ) z -= result.elevationOffset;
-          std::shared_ptr<const GradingOptimizationPicture> held = std::move(picture);
-          QMetaObject::invokeMethod(this, [this, id, held] { OnFinalPicture(id, held); }, Qt::QueuedConnection);
+      auto lastLive = std::chrono::steady_clock::now() - std::chrono::milliseconds(kLiveMs);
+      std::optional<GradingAnswer> bestSoFar;
+      const auto onCandidate = [&](const GradingAnswer& a) {
+        Candidate c{a.cutFt3, a.fillFt3, a.mustExcess > 0.0, a.shouldExcess > 0.0, false};
+        if (!bestSoFar || GradingAnswerBetter(a, *bestSoFar)) {
+          bestSoFar = a;
+          c.best = true;
         }
+        std::shared_ptr<const GradingOptimizationPicture> live;
+        if (std::chrono::steady_clock::now() - lastLive >= std::chrono::milliseconds(kLiveMs)) {
+          live = picture(a.move);
+          lastLive = std::chrono::steady_clock::now();
+        }
+        QMetaObject::invokeMethod(this, [this, id, c, live, a] { OnCandidate(id, c, live, a); }, Qt::QueuedConnection);
+      };
+      GradingSearchResult result =
+          SearchGradingGroup(*plan, *in.ground, in.targetNetFt3, options, &m_StopSearch, onCandidate);
+      // The kept answers, judged on the fine raster as GRADINGOPTIMIZE reports them, and pictured.
+      std::vector<ShownAnswer> shown;
+      for (GradingAnswer& a : result.answers) {
+        if (m_Abort.load()) return;
+        bool ok = false;
+        std::string why;
+        GradingAnswer fine = JudgeGradingAnswer(*plan, *in.ground, a.move, options.pondingMinDepthFt,
+                                                GoSurvey::Terrain::kGradingOptimizationPictureCells, &ok, &why);
+        if (ok) a.rules = fine.rules;
+        shown.push_back({picture(a.move), a});
       }
-      QMetaObject::invokeMethod(this, [this, id, result, total] { OnFinished(id, result, total); },
+      QMetaObject::invokeMethod(this, [this, id, result, shown] { OnFinished(id, result, shown); },
                                 Qt::QueuedConnection);
     });
   }
@@ -463,191 +734,246 @@ private:
     m_Scene.picture = std::move(picture);
     m_Scene.hillshade = Hillshade(*m_Scene.picture);
     m_Scene.contourInterval = ContourInterval(*m_Scene.picture);
-    ShowStatus("Solving…", false);
+    m_Scene.depthScale = DepthScale(*m_Scene.picture);
+    ShowStatus("Searching…", false);
     RepaintViews();
   }
 
-  // The moved group, shown once the last step settles so the steps before it play on the footprint they started from.
-  void OnFinalPicture(int id, std::shared_ptr<const GradingOptimizationPicture> picture) {
-    if (id == m_RunId) m_FinalPicture = std::move(picture);
-  }
-
-  void OnStep(int id, const GradingOptimizationStep& step, double solverMs) {
+  void OnCandidate(int id, const Candidate& c, std::shared_ptr<const GradingOptimizationPicture> live,
+                   const GradingAnswer& a) {
     if (id != m_RunId) return;
-    m_EvalMs = solverMs / (step.index + 1);  // index is 0-based: step k is computation k + 1
-    m_Queue.push_back(step);
-  }
-
-  void OnFinished(int id, const GradingOptimizationResult& result, double solverMs) {
-    if (id != m_RunId) return;
-    m_SolverDone = true;
-    m_Result = result;
-    m_SolverMs = solverMs;
-    m_Stop->setEnabled(false);
-  }
-
-  // Plays the queued steps: each glides in, then holds; the run is finished when the last step has settled.
-  void Tick() {
-    const double now = m_Clock.elapsed();
-    if (m_Gliding) {
-      const double t = (now - m_GlideStart) / kGlideMs;
-      m_Scene.offset = m_GlideFrom + (m_GlideTo - m_GlideFrom) * EaseInOut(t);
-      if (t >= 1.0) {
-        m_Scene.offset = m_GlideTo;
-        m_Gliding = false;
-        m_SettledAt = now;
-        ShowDrainage();
-      }
+    m_Scene.candidates.push_back(c);
+    if (live && m_Scene.picture) {
+      m_Scene.moved = std::move(live);
+      ShowFigures(a, false);
       m_Site->update();
       m_Plan->update();
       m_Section->update();
-    } else if (!m_Queue.empty() && m_Scene.picture && now - m_SettledAt >= (m_Scene.steps.empty() ? 0 : kDwellMs)) {
-      ShowStep(m_Queue.front());
-      m_Queue.pop_front();
-      m_GlideFrom = m_Scene.offset;
-      m_GlideTo = m_Scene.steps.back().elevationOffset;
-      m_GlideStart = now;
-      m_Gliding = true;
-      m_Scene.ponding = {};  // the water from the last position no longer applies
-    } else if (m_Queue.empty() && m_SolverDone && !m_Finalized && now - m_SettledAt >= kDwellMs / 2) {
-      Finish();
     }
-    UpdateProgress(now);
-  }
-
-  void ShowStep(const GradingOptimizationStep& step) {
-    m_Scene.steps.push_back(step);
-    if (m_Scene.steps.size() == 1) m_Scene.depthScale = DepthScale(*m_Scene.picture);
-    const int p = m_State.displayLinearPrecision;
-    const Palette pal = ThemePalette();
-    const int row = m_Table->rowCount();
-    m_Table->insertRow(row);
-    const QStringList cells = {QString::number(step.index), PhaseName(step.phase), Signed(step.elevationOffset, p),
-                               Signed(step.volumes.netFt3 / kCubicFeetPerCubicYard, m_Scene.precision),
-                               Signed(step.errorFt3 / kCubicFeetPerCubicYard, m_Scene.precision)};
-    for (int c = 0; c < cells.size(); ++c) {
-      auto* item = new QTableWidgetItem(cells[c]);
-      item->setTextAlignment(c >= 2 ? (Qt::AlignRight | Qt::AlignVCenter) : (Qt::AlignLeft | Qt::AlignVCenter));
-      if (c == 1) item->setForeground(PhaseColor(step.phase, pal));
-      m_Table->setItem(row, c, item);
-    }
-    m_Table->selectRow(row);
-    m_Table->scrollToItem(m_Table->item(row, 0));
-
-    m_TileOffset.value->setText(Signed(step.elevationOffset, p) + " ft");
-    m_TileOffset.note->setText(step.elevationOffset > 0 ? "raise the group" : step.elevationOffset < 0 ? "lower the group" : "where it is now");
-    m_TileNet.value->setText(Yd3(step.volumes.netFt3, m_Scene.precision));
-    const double netYd3 = step.volumes.netFt3 / kCubicFeetPerCubicYard;
-    m_TileNet.note->setText(Signed(netYd3, m_Scene.precision) == QString::number(0.0, 'f', m_Scene.precision) ? "balanced" : netYd3 > 0 ? "net fill: bring material in"
-                                                                               : "net cut: material left over");
-    m_TileCut.value->setText(Yd3(step.volumes.cutFt3, m_Scene.precision));
-    m_TileCut.note->setText(QString::number(step.volumes.cutAreaFt2, 'f', 0) + " ft² in cut");
-    m_TileFill.value->setText(Yd3(step.volumes.fillFt3, m_Scene.precision));
-    m_TileFill.note->setText(QString::number(step.volumes.fillAreaFt2, 'f', 0) + " ft² in fill");
-    m_TileError.value->setText(Yd3(std::abs(step.errorFt3), m_Scene.precision));
-    m_TileError.note->setText("target " + Yd3(m_Scene.targetFt3, m_Scene.precision));
-    m_TileStep.value->setText(QString::number(step.index));
-    m_TileStep.note->setText(PhaseName(step.phase).toLower());
-    ShowStatus(Describe(step), false);
+    ShowStatus("Searching… tried " + QString::number(m_Scene.candidates.size()) + " answers; the views show the latest.",
+               false);
     m_Chart->update();
   }
 
-  QString Describe(const GradingOptimizationStep& step) const {
-    const int p = m_State.displayLinearPrecision;
-    switch (step.phase) {
-      case GradingOptimizationPhase::Start:
-        return "Step 0 · Measuring the group where it is now.";
-      case GradingOptimizationPhase::Estimate:
-        return "Step " + QString::number(step.index) + " · Estimating from the overlap area: try " +
-               Signed(step.elevationOffset, p) + " ft.";
-      case GradingOptimizationPhase::Bracket:
-        return "Step " + QString::number(step.index) + " · Widening the search to " + Signed(step.elevationOffset, p) +
-               " ft.";
-      case GradingOptimizationPhase::Narrow:
-        return "Step " + QString::number(step.index) + " · Narrowing between " + Signed(step.bracketLow, p) +
-               " and " + Signed(step.bracketHigh, p) + " ft.";
-    }
-    return {};
-  }
-
-  // Where water would stand with the pad where it now sits.
-  void ShowDrainage() {
-    if (!m_Scene.picture) return;
-    m_Scene.ponding = GoSurvey::Terrain::FindGradingPonding(*m_Scene.picture, m_Scene.offset, m_PondingFt->value());
-    const bool wet = !m_Scene.ponding.ponds.empty();
-    m_TileDrainage.value->setText(wet ? "Holds water" : "Drains");
-    m_TileDrainage.value->setStyleSheet(wet ? "color:" + QString(QtAccentFor(IsDark()).warn) + ";" : QString());
-    m_TileDrainage.note->setText(wet ? PondNote(m_Scene.ponding) : "no low area touching the group holds water");
-    RepaintViews();
-  }
-
-  void Finish() {
-    m_Finalized = true;
+  void OnFinished(int id, const GradingSearchResult& result, const std::vector<ShownAnswer>& shown) {
+    if (id != m_RunId) return;
+    m_Clock.stop();
+    m_Stop->setEnabled(false);
+    m_StopSearch.store(false);
+    m_Result = result;
+    m_Answers = shown;
     m_Scene.finished = true;
-    if (m_FinalPicture) {
-      m_Scene.picture = std::move(m_FinalPicture);
-      m_Scene.hillshade = Hillshade(*m_Scene.picture);
-      m_PictureDesign.reset();  // the picture now shows the moved group, so the next run samples afresh
-      ShowDrainage();
-    }
-    m_Tick.stop();
     m_Progress->setValue(1000);
-    const int p = m_State.displayLinearPrecision;
-    const QString timing = QString::number(m_Result.evaluations) + " volume computations in " +
-                           QString::number(m_SolverMs, 'f', m_SolverMs < 10 ? 1 : 0) + " ms";
-    if (!m_Result.succeeded) {
-      ShowStatus(QString::fromStdString(m_Result.message), true);
-      m_Eta->clear();
+    m_Eta->setText(QString::number(result.evaluations) + " tries in " +
+                   QString::number(m_Started.elapsed() / 1000.0, 'f', 1) + " s");
+    if (!result.succeeded || m_Answers.empty()) {
+      m_Scene.moved.reset();
+      ShowStatus(QString::fromStdString(result.message.empty() ? "No answer reaches the target." : result.message),
+                 true);
       RepaintViews();
       return;
     }
-    const double off = m_Result.elevationOffset;
-    const QString goal = m_Target->isChecked() ? "Target reached" : "Balanced";
-    ShowStatus(off == 0.0 ? "Already on target. Nothing to apply."
-                          : goal + ": " + (off > 0 ? "raise" : "lower") + " the group " +
-                                QString::number(std::abs(off), 'f', p) + " ft. Apply to move it.",
-               false);
-    if (!m_Scene.ponding.ponds.empty())
-      ShowStatus(m_Status->text() + " Warning: it holds water in " +
-                     PondNote(m_Scene.ponding).section(" · ", 0, 0) + ".",
+    // The kept answers on the chart: each is the try with its earthwork.
+    m_Scene.answers.clear();
+    for (const ShownAnswer& s : m_Answers) {
+      int found = -1;
+      for (size_t i = 0; i < m_Scene.candidates.size(); ++i)
+        if (std::abs(m_Scene.candidates[i].cutFt3 - s.answer.cutFt3) < 1e-9 &&
+            std::abs(m_Scene.candidates[i].fillFt3 - s.answer.fillFt3) < 1e-9) {
+          found = static_cast<int>(i);
+          break;
+        }
+      m_Scene.answers.push_back(found);
+    }
+    for (QAbstractButton* b : m_AnswerGroup->buttons())
+      b->setEnabled(m_AnswerGroup->id(b) < static_cast<int>(m_Answers.size()));
+    ShowAnswer(0);
+  }
+
+  // Shows answer \p n (0-based) of the kept ones: the views, the figures, the moves and the rules.
+  void ShowAnswer(int n) {
+    if (n < 0 || static_cast<size_t>(n) >= m_Answers.size()) return;
+    const ShownAnswer& s = m_Answers[static_cast<size_t>(n)];
+    m_Scene.shownAnswer = n;
+    if (QAbstractButton* b = m_AnswerGroup->button(n)) b->setChecked(true);
+    m_Scene.moved = s.picture;
+    ShowFigures(s.answer, true);
+    ShowRules(s.answer.rules, true);
+    const int p = m_State.displayLinearPrecision;
+    QStringList lines;
+    for (const std::string& line : DescribeGradingMove(*m_Searched.plan, s.answer.move, p))
+      lines << QString::fromStdString(line).toHtmlEscaped();
+    m_Moves->setText(lines.isEmpty() ? QString("Nothing moves.") : lines.join("<br>"));
+
+    int broken = 0, brokenMust = 0;
+    for (const GradingRuleStatus& r : s.answer.rules)
+      if (!r.met) ++broken, brokenMust += r.must ? 1 : 0;
+    const QString which = m_Answers.size() > 1 ? "Answer " + QString::number(n + 1) + " of " +
+                                                     QString::number(m_Answers.size()) + ": "
+                                               : QString();
+    const QString result = m_Result.cancelled ? "Stopped early. " : QString();
+    if (s.answer.changeFt == 0.0)
+      ShowStatus(result + which + "the group already meets the target as drawn. Nothing to apply.", false);
+    else if (brokenMust > 0)
+      ShowStatus(result + which + "no answer keeps every Must rule; this one breaks " + QString::number(brokenMust) +
+                     " (see Rules). You can still apply it.",
                  true);
-    m_Eta->setText(timing);
+    else
+      ShowStatus(result + which + "moves " + Yd3(s.answer.cutFt3 + s.answer.fillFt3, m_Scene.precision) +
+                     " of earth" + (broken > 0 ? ", breaking " + QString::number(broken) + " Should rule(s)" : "") +
+                     ". Apply to move the group.",
+                 broken > 0);
     const QString blocked = ApplyBlockedReason();
-    if (off != 0.0 && !blocked.isEmpty()) ShowStatus(m_Status->text() + " " + blocked, true);
-    m_Apply->setEnabled(off != 0.0 && blocked.isEmpty());
+    if (s.answer.changeFt != 0.0 && !blocked.isEmpty()) ShowStatus(m_Status->text() + " " + blocked, true);
+    m_Apply->setEnabled(s.answer.changeFt != 0.0 && blocked.isEmpty());
+    m_Apply->setToolTip(brokenMust > 0 ? "Apply this answer although it breaks a Must rule. One undo puts it back."
+                                       : "Move the group by this answer. One undo puts it back.");
     if (m_Apply->isEnabled()) m_Apply->setFocus();
     RepaintViews();
   }
 
-  // Why Apply must stay off for this result, or empty. Apply submits "GRADINGOPTIMIZE <ground>, <group>, <target>", so
-  // a comma in either name would split it in the wrong place.
+  // The figures for answer \p a; the drainage is checked only for a settled answer.
+  void ShowFigures(const GradingAnswer& a, bool settled) {
+    const int vp = m_Scene.precision;
+    m_Scene.haveVolumes = true;
+    m_Scene.cutFt3 = a.cutFt3;
+    m_Scene.fillFt3 = a.fillFt3;
+    m_Scene.netFt3 = a.netFt3;
+    m_Scene.moveNote = a.changeFt == 0.0 ? QString("as drawn")
+                                         : "moved " + QString::number(a.changeFt, 'f', 2) + " ft (RMS)";
+    m_TileWork.value->setText(Yd3(a.cutFt3 + a.fillFt3, vp));
+    m_TileWork.note->setText("cut + fill");
+    m_TileNet.value->setText(Yd3(a.netFt3, vp));
+    m_TileNet.note->setText("target " + Yd3(m_Scene.targetFt3, vp));
+    m_TileCut.value->setText(Yd3(a.cutFt3, vp));
+    m_TileCut.note->setText("dug out");
+    m_TileFill.value->setText(Yd3(a.fillFt3, vp));
+    m_TileFill.note->setText("brought in");
+    int met = 0, broken = 0, brokenMust = 0;
+    for (const GradingRuleStatus& r : a.rules)
+      r.met ? ++met : (++broken, brokenMust += r.must ? 1 : 0);
+    const QString warn = "color:" + QString(QtAccentFor(IsDark()).warn) + ";";
+    m_TileRules.value->setText(broken == 0 ? QString::number(met) + " met" : QString::number(broken) + " broken");
+    m_TileRules.value->setStyleSheet(broken > 0 ? warn : QString());
+    m_TileRules.note->setText(brokenMust > 0 ? QString::number(brokenMust) + " Must rule(s) broken"
+                                             : QString::number(met) + " of " + QString::number(a.rules.size()) + " kept");
+    if (!settled || !m_Scene.moved) {
+      m_Scene.ponding = {};
+      m_TileDrainage.value->setText("…");
+      m_TileDrainage.value->setStyleSheet({});
+      m_TileDrainage.note->setText("checked when the search settles");
+      return;
+    }
+    m_Scene.ponding = GoSurvey::Terrain::FindGradingPonding(*m_Scene.moved, 0.0, m_PondingFt->value());
+    const bool wet = !m_Scene.ponding.ponds.empty();
+    m_TileDrainage.value->setText(wet ? "Holds water" : "Drains");
+    m_TileDrainage.value->setStyleSheet(wet ? warn : QString());
+    m_TileDrainage.note->setText(wet ? PondNote(m_Scene.ponding) : "no low area on the group holds water");
+  }
+
+  // The Rules table: one row per rule, with how the answer on show fares when \p judged.
+  void ShowRules(const std::vector<GradingRuleStatus>& rules, bool judged) {
+    m_RuleRows = rules;
+    const Palette pal = ThemePalette();
+    const QColor warn(QtAccentFor(IsDark()).warn);
+    m_Rules->setRowCount(static_cast<int>(rules.size()));
+    for (size_t i = 0; i < rules.size(); ++i) {
+      const GradingRuleStatus& r = rules[i];
+      QString status = "—";
+      if (judged) status = r.met ? QString("met") : "broken: " + QString::fromStdString(r.detail);
+      const QStringList cells = {r.number > 0 ? QString::number(r.number) : QString("drain"),
+                                 QString::fromStdString(r.type),  QString::fromStdString(r.appliesTo),
+                                 QString::fromStdString(r.value), r.must ? QString("Must") : QString("Should"),
+                                 status};
+      for (int c = 0; c < cells.size(); ++c) {
+        auto* item = new QTableWidgetItem(cells[c]);
+        item->setToolTip(QString::fromStdString(r.label) + (judged && !r.met ? "\n" + status : QString()));
+        if (judged && !r.met && (c == 5 || c == 1)) item->setForeground(warn);
+        if (judged && r.met && c == 5) item->setForeground(pal.muted);
+        m_Rules->setItem(static_cast<int>(i), c, item);
+      }
+    }
+  }
+
+  // The rules on the views: locks, drains and the way members must fall.
+  void ShowMarkers() {
+    m_Scene.markers.clear();
+    const CadSurface* group = GroupSurface();
+    if (!group) return;
+    for (const CadGradingVertexLock& l : group->gradingLocks)
+      m_Scene.markers.push_back({Marker::Kind::Lock, l.x, l.y, 0.0, {}});
+    for (const CadDrain& d : m_State.drawing.drains)
+      m_Scene.markers.push_back({Marker::Kind::Drain, d.x, d.y, 0.0, QString::fromStdString(d.name)});
+    for (const CadGradingRule& r : EffectiveGradingRules(*group)) {
+      if (r.kind != CadGradingRule::Kind::Fall) continue;
+      double tx = r.x1, ty = r.y1;
+      if (!r.drain.empty()) {
+        const auto& drains = m_State.drawing.drains;
+        const auto it = std::find_if(drains.begin(), drains.end(), [&r](const CadDrain& d) { return d.name == r.drain; });
+        if (it == drains.end()) continue;
+        tx = it->x;
+        ty = it->y;
+      }
+      // From the middle of the member's line toward the point it must fall to.
+      const int ix = FindEntityIndexById(m_State.drawing.featureLineAttrs, r.a);
+      if (ix < 0 || static_cast<size_t>(ix) + 1 >= m_State.drawing.featureLineOffsets.size()) continue;
+      const auto& off = m_State.drawing.featureLineOffsets;
+      const auto& v = m_State.drawing.featureLineVerts;
+      double cx = 0.0, cy = 0.0;
+      int n = 0;
+      for (int k = off[static_cast<size_t>(ix)]; k < off[static_cast<size_t>(ix) + 1]; ++k, ++n) {
+        cx += v[static_cast<size_t>(k) * 3];
+        cy += v[static_cast<size_t>(k) * 3 + 1];
+      }
+      if (n == 0) continue;
+      cx /= n;
+      cy /= n;
+      const double deg = std::atan2(ty - cy, tx - cx) * 180.0 / 3.14159265358979323846;
+      m_Scene.markers.push_back({Marker::Kind::Fall, cx, cy, deg, "falls"});
+    }
+  }
+
+  void UpdateProgress() {
+    if (m_Scene.finished) return;
+    const double elapsed = m_Started.elapsed() / 1000.0, limit = std::max(1.0, m_Seconds->value());
+    m_Progress->setValue(static_cast<int>(std::clamp(elapsed / limit, 0.02, 0.98) * 1000));
+    const double left = std::max(0.0, limit - elapsed);
+    m_Eta->setText(m_StopSearch.load() ? QString("Stopping…")
+                                       : "at most " + QString::number(left, 'f', 0) + " s left · " +
+                                             QString::number(m_Scene.candidates.size()) + " tries");
+  }
+
+  // Why Apply must stay off for this answer, or empty.
   QString ApplyBlockedReason() const {
-    if (m_ReadOnly) return "This drawing is read-only, so it cannot be applied.";
-    for (const CadSurface& surface : m_State.drawing.cadSurfaces)
-      if (surface.dataShortcutReadOnly && QString::fromStdString(surface.name) == m_Group->currentText())
-        return "This group is a data shortcut: open its source drawing to move it.";
-    if (m_Ground->currentText().contains(',') || m_Group->currentText().contains(','))
-      return "Rename the surface to remove the comma from its name, then apply.";
+    if (m_Hooks.readOnly()) return "This drawing is read-only, so it cannot be applied.";
+    if (const CadSurface* g = GroupSurface(); g && g->dataShortcutReadOnly)
+      return "This group is a data shortcut: open its source drawing to move it.";
     return {};
   }
 
-  void UpdateProgress(double now) {
-    if (m_Finalized) return;
-    double progress = 0.02;
-    const auto& steps = m_Scene.steps;
-    if (!steps.empty()) {
-      // Error falls geometrically as the search closes in, so measure progress on a log scale.
-      const double first = std::max(std::abs(steps.front().errorFt3), 1e-9);
-      const double tol = m_Scene.toleranceFt3;
-      const double current = std::max(std::abs(steps.back().errorFt3), tol);
-      progress = first <= tol ? 0.95 : std::clamp(std::log(first / current) / std::log(first / tol), 0.04, 0.95);
+  // ADR-0017: applies the answer on show through the same code GRADINGOPTIMIZE finishes in, as one undo step.
+  void Apply() {
+    const int n = m_Scene.shownAnswer;
+    if (!m_Searched.plan || n < 0 || static_cast<size_t>(n) >= m_Answers.size()) return;
+    // The search ran on the drawing as it was; refuse if it has changed since.
+    GradingOptimizationInputs now;
+    std::string why;
+    if (!PrepareGradingOptimization(m_State, m_Ground->currentText().toStdString(), Group().toStdString(), TargetYd3(),
+                                    &now, &why) ||
+        now.ground != m_Searched.in.ground || now.design != m_Searched.in.design || Signature() != m_Signature) {
+      ShowStatus("The drawing changed since this search; searching again.", true);
+      Start();
+      return;
     }
-    m_Progress->setValue(static_cast<int>(progress * 1000));
-    // Time left: the steps still to play, plus one more volume computation while the solver is still working.
-    double leftMs = static_cast<double>(m_Queue.size()) * (kGlideMs + kDwellMs);
-    if (m_Gliding) leftMs += std::max(0.0, kGlideMs - (now - m_GlideStart)) + kDwellMs;
-    if (!m_SolverDone) leftMs += std::max(m_EvalMs, 1.0) + kGlideMs + kDwellMs;
-    m_Eta->setText(leftMs < 150 ? QString("Finishing…") : "About " + QString::number(leftMs / 1000.0, 'f', 1) + " s left");
+    if (const QString blocked = ApplyBlockedReason(); !blocked.isEmpty()) {
+      ShowStatus(blocked, true);
+      return;
+    }
+    m_Log.push_back("Command: GRADINGOPTIMIZE (Grading Optimization window, answer " + std::to_string(n + 1) + ")");
+    FinishGradingOptimization(m_State, Group().toStdString(), *m_Searched.plan, *m_Searched.in.ground, m_Result,
+                              static_cast<size_t>(n), Settings(), false, m_Log);
+    if (m_Hooks.refresh) m_Hooks.refresh();
+    close();
   }
 
   void RepaintViews() {
@@ -657,7 +983,12 @@ private:
     m_Chart->update();
   }
 
-  // Depth that reaches full colour: the spread of the pad's depth around its own mean at the first step.
+  void closeEvent(QCloseEvent* event) override {
+    Abort();
+    QDialog::closeEvent(event);
+  }
+
+  // Depth that reaches full colour: the spread of the group's depth around its own mean, as drawn.
   static double DepthScale(const GradingOptimizationPicture& pic) {
     double sum = 0.0;
     int n = 0;
@@ -714,8 +1045,10 @@ private:
     return shade;
   }
 
-  const AppCommandState& m_State;
-  const bool m_ReadOnly;
+  AppCommandState& m_State;
+  std::vector<std::string>& m_Log;
+  Hooks m_Hooks;
+  std::uint64_t m_DrawingUid = 0;
   Scene m_Scene;
   QComboBox* m_Ground = nullptr;
   QComboBox* m_Group = nullptr;
@@ -724,8 +1057,14 @@ private:
   QCheckBox* m_Redaylight = nullptr;
   QDoubleSpinBox* m_ToleranceYd3 = nullptr;
   QDoubleSpinBox* m_PondingFt = nullptr;
-  Tile m_TileOffset, m_TileNet, m_TileCut, m_TileFill, m_TileError, m_TileStep, m_TileDrainage;
-  QTableWidget* m_Table = nullptr;
+  QDoubleSpinBox* m_Seconds = nullptr;
+  QButtonGroup* m_AnswerGroup = nullptr;
+  Tile m_TileWork, m_TileNet, m_TileCut, m_TileFill, m_TileRules, m_TileDrainage;
+  QTabWidget* m_SideTabs = nullptr;
+  QTableWidget* m_Rules = nullptr;
+  QLineEdit* m_RuleText = nullptr;
+  std::vector<QPushButton*> m_RuleButtons;
+  QLabel* m_Moves = nullptr;
   QTabWidget* m_ViewTabs = nullptr;
   QWidget* m_Site = nullptr;
   QWidget* m_Plan = nullptr;
@@ -737,37 +1076,59 @@ private:
   QPushButton* m_Run = nullptr;
   QPushButton* m_Stop = nullptr;
   QPushButton* m_Apply = nullptr;
-  QString m_Command;
 
-  QTimer m_Tick, m_Debounce;
-  QElapsedTimer m_Clock;
+  QTimer m_Debounce, m_Clock, m_Sync;
+  QElapsedTimer m_Started;
   std::thread m_Worker;
-  std::atomic<bool> m_Cancel{false};
+  std::atomic<bool> m_StopSearch{false};  ///< ends the search; it keeps its best so far
+  std::atomic<bool> m_Abort{false};       ///< drops the run altogether
   int m_RunId = 0;
+  bool m_Picking = false;
+  std::string m_Signature;
+  struct PlanAndInputs {
+    std::shared_ptr<const GradingOptimizationPlan> plan;
+    GradingOptimizationInputs in;
+  } m_Searched;
   std::shared_ptr<const CadTin> m_PictureGround, m_PictureDesign;
-  std::shared_ptr<const GradingOptimizationPicture> m_FinalPicture;
-  std::deque<GradingOptimizationStep> m_Queue;
-  bool m_SolverDone = false, m_Gliding = false, m_Finalized = false;
-  double m_GlideFrom = 0.0, m_GlideTo = 0.0, m_GlideStart = 0.0, m_SettledAt = -1e9;
-  double m_EvalMs = 0.0, m_SolverMs = 0.0;
-  GradingOptimizationResult m_Result;
+  GradingSearchResult m_Result;
+  std::vector<ShownAnswer> m_Answers;
+  std::vector<GradingRuleStatus> m_RuleRows;
 };
 
 }  // namespace
 
-QString EditorWindow::RunGradingOptimizationDialog() {
-  QStringList groups, grounds;
+void EditorWindow::ShowGradingOptimizationWindow() {
+  bool haveGroup = false, haveGround = false;
   for (const CadSurface& surface : m_State.drawing.cadSurfaces) {
     if (!surface.tin) continue;
-    (surface.gradingGroup ? groups : grounds).append(QString::fromStdString(surface.name));
+    (surface.gradingGroup ? haveGroup : haveGround) = true;
   }
-  if (groups.isEmpty() || grounds.isEmpty()) {
+  if (!haveGroup || !haveGround) {
     QMessageBox::information(this, "Grading Optimization",
                              "Grading Optimization needs a built grading group and a built ground surface.\n"
                              "Create a group with GRADINGGROUP, and a ground surface from points or a file.");
-    return {};
+    return;
   }
-  GradingOptimizerWindow window(m_State, grounds, groups, ActiveDrawingReadOnly(), this);
-  if (window.exec() != QDialog::Accepted) return {};
-  return window.Command();
+  if (m_GradingOptimizer) {  // one window at a time; bring it back
+    m_GradingOptimizer->show();
+    m_GradingOptimizer->raise();
+    m_GradingOptimizer->activateWindow();
+    return;
+  }
+  Hooks hooks;
+  hooks.readOnly = [this] { return ActiveDrawingReadOnly(); };
+  hooks.submit = [this](const QString& command) { Submit(command); };
+  hooks.refresh = [this] { Refresh(); };
+  hooks.pickPoint = [this](std::function<void(std::optional<ray3d::Vec3>)> done) {
+    m_Viewport->pointPick = std::move(done);
+    m_Viewport->setFocus();
+  };
+  auto* window = new GradingOptimizerWindow(m_State, m_Log, std::move(hooks), this);
+  // A pick still waiting when the window goes must not call back into it. The view may already be gone when the
+  // editor itself is closing, so it is held by a guarded pointer.
+  connect(window, &QObject::destroyed, this, [viewport = QPointer<EditorViewport>(m_Viewport)] {
+    if (viewport) viewport->pointPick = nullptr;
+  });
+  m_GradingOptimizer = window;
+  window->show();
 }

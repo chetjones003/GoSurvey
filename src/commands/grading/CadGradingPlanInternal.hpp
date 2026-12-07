@@ -24,6 +24,7 @@ struct GradingResolvedRule {
   CadGradingRule rule;
   int number = 0;               ///< 1-based, as GRADINGRULE lists it; 0 for a drain's implicit range rule
   std::string label;            ///< e.g. "Slope of \"Pad Edge\" 1.00% to 5.00%"
+  std::string type, appliesTo, value;  ///< the label in columns
   std::vector<size_t> membersA, membersB;  ///< member indices the rule measures
   std::vector<double> lineXyz;  ///< Grade and Cross: the line's vertices, drawing-local
   std::uint64_t lineId = 0;

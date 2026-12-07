@@ -98,6 +98,13 @@ struct GradingOptimizationPicture {
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices, int maxCells,
     int sectionSamples, const std::atomic<bool>* cancel = nullptr);
 
+/// \p base with its design resampled from another design TIN on the same raster and section, so the two compare cell
+/// by cell. The ground is kept. Returns an empty picture (`cols == 0`) for a malformed TIN or on cancel.
+[[nodiscard]] GradingOptimizationPicture RepictureGradingDesign(const GradingOptimizationPicture& base,
+                                                                const std::vector<double>& designVertsXyz,
+                                                                const std::vector<std::uint32_t>& designIndices,
+                                                                const std::atomic<bool>* cancel = nullptr);
+
 /// The raster size both the window and GRADINGOPTIMIZE use, so their ponding reports agree.
 inline constexpr int kGradingOptimizationPictureCells = 160000;
 inline constexpr int kGradingOptimizationSectionSamples = 480;

@@ -210,10 +210,22 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
                   " different answer" + (r.answers.size() == 1 ? "" : "s") + ".");
     return;
   }
+  FinishGradingOptimization(st, f[1], *solved.plan, *solved.in.ground, r, pick, options, previewOnly, log);
+}
+
+void FinishGradingOptimization(AppCommandState& st, const std::string& groupName, const GradingOptimizationPlan& plan,
+                               const CadTin& ground, const GradingSearchResult& r, size_t pick,
+                               const CadGradingOptimizeSettings& options, bool previewOnly,
+                               std::vector<std::string>& log) {
+  const int found = FindSurfaceIndex(st, groupName);
+  if (found < 0 || pick >= r.answers.size()) {
+    log.push_back(found < 0 ? "GRADINGOPTIMIZE - nothing changed; no grading group named \"" + groupName + "\"."
+                            : std::string("GRADINGOPTIMIZE - nothing changed; that answer is not on the list."));
+    return;
+  }
   const GradingAnswer& answer = r.answers[pick];
-  const GradingOptimizationPlan& plan = *solved.plan;
   const int p = st.displayLinearPrecision;
-  const size_t groupIx = static_cast<size_t>(FindSurfaceIndex(st, f[1]));
+  const size_t groupIx = static_cast<size_t>(found);
   const std::string groupLabel = st.drawing.cadSurfaces[groupIx].name;
   // One unit that only shifts is one number, said as before; anything else is said unit by unit.
   double dz = 0.0;
@@ -238,10 +250,10 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
                   (still ? std::string("already meets the target: ") : moveText + ": ") + volumes +
                   (previewOnly && !still ? " Preview only; nothing changed." : ""));
     describe();
-    ReportRules(JudgeGradingPlanAt(plan, answer.move, *solved.in.ground, options.pondingMinDepthFt), log);
+    ReportRules(JudgeGradingPlanAt(plan, answer.move, ground, options.pondingMinDepthFt), log);
     // Members move differently (Fixed, re-run slopes), so measure the moved group itself.
     if (const auto design = BuildMovedGradingGroup(plan, answer.move, nullptr))
-      if (const std::string warning = PondingWarning(st, *solved.in.ground, *design, 0.0, options.pondingMinDepthFt);
+      if (const std::string warning = PondingWarning(st, ground, *design, 0.0, options.pondingMinDepthFt);
           !warning.empty())
         log.push_back(warning);
     return;
@@ -254,7 +266,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
 
   // ADR-0017: an answer that breaks a rule may still be applied; the report says which and by how much.
   const std::vector<GradingRuleStatus> statuses =
-      JudgeGradingPlanAt(plan, answer.move, *solved.in.ground, options.pondingMinDepthFt);
+      JudgeGradingPlanAt(plan, answer.move, ground, options.pondingMinDepthFt);
   if (!ApplyGradingOptimization(st, groupIx, plan, answer.move, options, log)) return;
   log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
                 (shift ? std::string(dz > 0.0 ? "raised" : "lowered") + moveText.substr(moveText.find(' '))
@@ -279,7 +291,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     log.push_back("GRADINGOPTIMIZE - " + plural(counts.held, "member", "members") +
                   " stayed put: held by a locked vertex or a Fixed-rim drain.");
   if (const auto& g = st.drawing.cadSurfaces[groupIx]; g.tin)
-    if (const std::string warning = PondingWarning(st, *solved.in.ground, *g.tin, 0.0, options.pondingMinDepthFt);
+    if (const std::string warning = PondingWarning(st, ground, *g.tin, 0.0, options.pondingMinDepthFt);
         !warning.empty())
       log.push_back(warning);
 }

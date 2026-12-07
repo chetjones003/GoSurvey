@@ -1686,6 +1686,7 @@ struct GradingOptimizationStep;
 struct GradingRuleStatus {
   int number = 0;  ///< as GRADINGRULE lists it; 0 for a drain's own rule
   std::string label, detail;
+  std::string type, appliesTo, value;  ///< the label in columns, for the window's Rules table
   bool must = true, met = true;
   double excess = 0.0;
 };
@@ -1737,6 +1738,9 @@ struct GradingSearchResult {
                                                      const std::function<void(const GradingAnswer&)>& onCandidate);
 /// Judges one move: volumes and rules, the drain rule on a raster of \p pictureCells. \p ok is false, with why, when
 /// the move cannot be built.
+/// True when \p a ranks above \p b: fewer broken Must rules (by how far), then Should, then less earthwork, then
+/// less change from the drawn design. The search ranks by it, and so does the window's chart.
+[[nodiscard]] bool GradingAnswerBetter(const GradingAnswer& a, const GradingAnswer& b);
 [[nodiscard]] GradingAnswer JudgeGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
                                                const GradingMove& move, double pondingMinDepthFt, int pictureCells,
                                                bool* ok, std::string* why);
@@ -1745,6 +1749,14 @@ struct GradingSearchResult {
 /// One line per unit: "\"Pad Edge\": raise 0.9163 ft, tilted 1.20% falling toward 45 deg".
 [[nodiscard]] std::vector<std::string> DescribeGradingMove(const GradingOptimizationPlan& plan,
                                                            const GradingMove& move, int precision);
+/// ADR-0017: previews or applies answer \p pick of \p search and reports it as GRADINGOPTIMIZE does. Apply is one
+/// undo step; the typed command and the window both finish here.
+void FinishGradingOptimization(AppCommandState& st, const std::string& groupName, const GradingOptimizationPlan& plan,
+                               const CadTin& ground, const GradingSearchResult& search, size_t pick,
+                               const CadGradingOptimizeSettings& settings, bool previewOnly,
+                               std::vector<std::string>& log);
+/// The plan's rules, with their columns but not yet judged (every one counts as met).
+[[nodiscard]] std::vector<GradingRuleStatus> UnjudgedGradingRules(const GradingOptimizationPlan& plan);
 /// The group surface moved by \p move, or null with why.
 [[nodiscard]] std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan,
                                                                    const GradingMove& move, std::string* why);

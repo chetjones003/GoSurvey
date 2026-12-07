@@ -114,6 +114,8 @@ Probe TryShape(const GradingOptimizationPlan& plan, const CadTin& ground, double
 
 }  // namespace
 
+bool GradingAnswerBetter(const GradingAnswer& a, const GradingAnswer& b) { return Better(a, b); }
+
 GradingAnswer JudgeGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground, const GradingMove& move,
                                  double pondingMinDepthFt, int pictureCells, bool* ok, std::string* why) {
   return Judge(plan, ground, move, nullptr, pondingMinDepthFt, pictureCells, ok, why);

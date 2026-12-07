@@ -45,6 +45,9 @@ public:
   std::function<void(const QPoint& globalPosition)> contextMenuRequested;
   std::function<void(const QPoint& globalPosition)> snapMenuRequested;
   std::function<bool()> submitLockedInput;
+  /// Issue #1783: a one-shot point pick for a modeless window. The next left click in the view, snapped as a
+  /// command's click would be, is handed over in drawing-local coordinates; Esc hands over nothing.
+  std::function<void(std::optional<ray3d::Vec3>)> pointPick;
   /// The opposite corner a typed Length / Width gives RECT (storage space); drawn to in place of the cursor.
   std::optional<ray3d::Vec3> draftCorner;
   void SetOrientation(float azimuth, float elevation);
