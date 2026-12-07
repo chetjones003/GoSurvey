@@ -6,6 +6,7 @@
 /// Pure and GUI-free. It uses `ComputeSurfaceVolume`, so the volume it reaches is exactly what
 /// `VOLUMES <ground>, <design>` reports for the shifted surface.
 
+#include <GoSurvey/Terrain/gradingdefaults.hpp>
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 
 #include <atomic>
@@ -15,10 +16,6 @@
 #include <vector>
 
 namespace GoSurvey::Terrain {
-
-/// The default tolerance: the target is met when the net volume is within this many cubic feet of it (0.01 yd3).
-/// Callers may pass their own.
-inline constexpr double kGradingOptimizationToleranceFt3 = 0.27;
 
 /// Which part of the search produced a step.
 enum class GradingOptimizationPhase : std::uint8_t {
@@ -108,9 +105,6 @@ struct GradingOptimizationPicture {
 /// The raster size both the window and GRADINGOPTIMIZE use, so their ponding reports agree.
 inline constexpr int kGradingOptimizationPictureCells = 160000;
 inline constexpr int kGradingOptimizationSectionSamples = 480;
-
-/// By default, water shallower than this (0.05 ft, about 5/8 inch) is a puddle, not ponding. Callers may pass their own.
-inline constexpr double kPondingMinDepthFt = 0.05;
 
 /// One low area that holds water.
 struct GradingPond {

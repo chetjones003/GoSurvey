@@ -16,6 +16,7 @@
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -38,9 +39,9 @@ constexpr double kDistinctFt = 0.05;       ///< answers closer than this (RMS) a
 
 double Capped(double excess) { return std::isfinite(excess) ? std::min(excess, 1e6) : 1e6; }
 
-/// The RMS move of every unit's vertices.
-double RmsMove(const GradingOptimizationPlan& plan, const GradingMove& a, const GradingMove& b) {
-  const auto ma = UnitMoves(plan, a), mb = UnitMoves(plan, b);
+/// The RMS difference between two sets of unit moves over every unit's vertices.
+double RmsMove(const GradingOptimizationPlan& plan, const std::vector<std::array<double, 3>>& ma,
+               const std::vector<std::array<double, 3>>& mb) {
   double sum = 0.0;
   size_t n = 0;
   for (size_t u = 0; u < plan.units.size(); ++u) {
@@ -51,6 +52,10 @@ double RmsMove(const GradingOptimizationPlan& plan, const GradingMove& a, const 
     }
   }
   return n > 0 ? std::sqrt(sum / static_cast<double>(n)) : 0.0;
+}
+
+double RmsMove(const GradingOptimizationPlan& plan, const GradingMove& a, const GradingMove& b) {
+  return RmsMove(plan, UnitMoves(plan, a), UnitMoves(plan, b));
 }
 
 bool Better(const GradingAnswer& a, const GradingAnswer& b) {
@@ -70,16 +75,16 @@ GradingAnswer Judge(const GradingOptimizationPlan& plan, const CadTin& ground, c
   MoveTrial trial;
   *ok = RunTrial(plan, move, &trial, why);
   if (!*ok) return answer;
-  const SurfaceVolumeResult v =
-      known ? *known
-            : ComputeSurfaceVolume(ground.vertsXyz, ground.indices, trial.tin->vertsXyz, trial.tin->indices);
+  const SurfaceVolumeResult v = known ? *known : TrialVolumes(plan, ground, trial);
   answer.cutFt3 = v.cutFt3;
   answer.fillFt3 = v.fillFt3;
   answer.netFt3 = v.netFt3;
   answer.rules = JudgeGradingTrial(plan, trial, ground, pondingMinDepthFt, pictureCells);
   for (const GradingRuleStatus& s : answer.rules)
     if (!s.met) (s.must ? answer.mustExcess : answer.shouldExcess) += Capped(s.excess);
-  answer.changeFt = RmsMove(plan, move, GradingMove{});
+  // How far from the drawn design: a unit pinned by a Fixed rim has moved even at no shape and no offset.
+  answer.changeFt =
+      RmsMove(plan, UnitMoves(plan, move), std::vector<std::array<double, 3>>(plan.units.size(), {0.0, 0.0, 0.0}));
   return answer;
 }
 
@@ -92,23 +97,24 @@ struct Probe {
 };
 
 Probe TryShape(const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3,
-               const GradingSearchOptions& options, const std::atomic<bool>* cancel, std::vector<double> shape) {
+               const CadGradingOptimizeSettings& settings, const std::atomic<bool>* cancel,
+               std::vector<double> shape) {
   Probe probe;
   const auto volumeAt = [&](double offset, SurfaceVolumeResult* volume) {
     MoveTrial trial;
     if (!RunTrial(plan, GradingMove{shape, offset}, &trial, &probe.why)) return false;
-    *volume = ComputeSurfaceVolume(ground.vertsXyz, ground.indices, trial.tin->vertsXyz, trial.tin->indices);
+    *volume = TrialVolumes(plan, ground, trial);
     return true;
   };
   const auto solved =
-      GoSurvey::Terrain::OptimizeGradingOffset(volumeAt, targetNetFt3, options.toleranceFt3, cancel, {});
+      GoSurvey::Terrain::OptimizeGradingOffset(volumeAt, targetNetFt3, settings.toleranceFt3, cancel, {});
   if (!solved.succeeded) {
     if (probe.why.empty()) probe.why = solved.message;
     probe.cancelled = solved.cancelled;
     return probe;
   }
   probe.answer = Judge(plan, ground, GradingMove{std::move(shape), solved.elevationOffset}, &solved.volumes,
-                       options.pondingMinDepthFt, kSearchPictureCells, &probe.ok, &probe.why);
+                       settings.pondingMinDepthFt, kSearchPictureCells, &probe.ok, &probe.why);
   return probe;
 }
 
@@ -122,14 +128,14 @@ GradingAnswer JudgeGradingAnswer(const GradingOptimizationPlan& plan, const CadT
 }
 
 GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3,
-                                       const GradingSearchOptions& options, const std::atomic<bool>* cancel,
+                                       const CadGradingOptimizeSettings& settings, const std::atomic<bool>* cancel,
                                        const std::function<void(const GradingAnswer&)>& onCandidate) {
   GradingSearchResult result;
   result.targetNetFt3 = targetNetFt3;
   const auto started = std::chrono::steady_clock::now();
   const auto timeLeft = [&] {
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    return seconds < options.seconds && !(cancel && cancel->load());
+    return seconds < settings.searchSeconds && !(cancel && cancel->load());
   };
   std::vector<GradingAnswer> seen;
   std::string lastWhy;
@@ -154,7 +160,7 @@ GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, cons
       std::vector<std::future<Probe>> running;
       for (size_t i = from; i < to; ++i)
         running.push_back(std::async(std::launch::async, TryShape, std::cref(plan), std::cref(ground), targetNetFt3,
-                                     std::cref(options), cancel, shapes[i]));
+                                     std::cref(settings), cancel, shapes[i]));
       result.evaluations += static_cast<int>(to - from);
       size_t found = shapes.size();
       for (size_t i = from; i < to; ++i) {
@@ -194,7 +200,7 @@ GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, cons
     if (s > 0)
       for (size_t k = 0; k < dims; ++k) shape[k] = unit(rng) * first[k];
     ++result.evaluations;
-    Probe opening = TryShape(plan, ground, targetNetFt3, options, cancel, std::move(shape));
+    Probe opening = TryShape(plan, ground, targetNetFt3, settings, cancel, std::move(shape));
     if (!record(opening)) continue;
     GradingAnswer current = std::move(opening.answer);
     std::vector<double> step = first;
@@ -244,31 +250,52 @@ GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, cons
 }
 
 bool GradingMoveIsShift(const GradingOptimizationPlan& plan, const GradingMove& move, double* dzFt) {
-  if (plan.units.size() != 1 || plan.units[0].basis.size() != 1 || plan.units[0].basis[0][1] != 0.0 ||
-      plan.units[0].basis[0][2] != 0.0)
+  if (plan.units.size() != 1) return false;
+  const auto& unit = plan.units[0];
+  const auto level = [](const std::array<double, 3>& m) { return m[1] == 0.0 && m[2] == 0.0; };
+  if (unit.basis.size() > 1 || !std::all_of(unit.basis.begin(), unit.basis.end(), level) || !level(unit.particular))
     return false;
   *dzFt = UnitMoves(plan, move)[0][0];
   return true;
 }
 
+namespace {
+
+/// "raise 0.9163 ft, tilted 1.20% falling toward 45 deg", or "stays at its height".
+std::string DescribeUnitMove(const std::array<double, 3>& move, int precision) {
+  const double dz = move[0], sx = move[1], sy = move[2];
+  std::string text = std::abs(dz) < 0.5 * std::pow(10.0, -precision)
+                         ? std::string("stays at its height")
+                         : std::string(dz > 0.0 ? "raise " : "lower ") + FormatLinear(std::abs(dz), precision) + " ft";
+  const double tilt = std::hypot(sx, sy) * 100.0;
+  if (tilt >= 0.005) {
+    double toward = std::atan2(-sy, -sx) * 180.0 / 3.14159265358979323846;
+    if (toward < 0.0) toward += 360.0;
+    text += ", tilted " + FormatLinear(tilt, 2) + "% falling toward " + FormatLinear(toward, 0) + " deg";
+  }
+  return text;
+}
+
+}  // namespace
+
 std::vector<std::string> DescribeGradingMove(const GradingOptimizationPlan& plan, const GradingMove& move,
                                              int precision) {
   std::vector<std::string> out;
   const auto moves = UnitMoves(plan, move);
-  for (size_t u = 0; u < plan.units.size(); ++u) {
-    const double dz = moves[u][0], sx = moves[u][1], sy = moves[u][2];
-    std::string text = "\"" + plan.units[u].name + "\": " +
-                       (std::abs(dz) < 0.5 * std::pow(10.0, -precision)
-                            ? std::string("stays at its height")
-                            : std::string(dz > 0.0 ? "raise " : "lower ") + FormatLinear(std::abs(dz), precision) +
-                                  " ft");
-    const double tilt = std::hypot(sx, sy) * 100.0;
-    if (tilt >= 0.005) {
-      double toward = std::atan2(-sy, -sx) * 180.0 / 3.14159265358979323846;
-      if (toward < 0.0) toward += 360.0;
-      text += ", tilted " + FormatLinear(tilt, 2) + "% falling toward " + FormatLinear(toward, 0) + " deg";
-    }
-    out.push_back(text);
+  for (size_t u = 0; u < plan.units.size(); ++u)
+    out.push_back("\"" + plan.units[u].name + "\": " + DescribeUnitMove(moves[u], precision));
+  return out;
+}
+
+std::vector<std::string> DescribeGradingMemberMoves(const GradingOptimizationPlan& plan, const GradingMove& move,
+                                                    int precision) {
+  std::vector<std::string> out;
+  const auto moves = UnitMoves(plan, move);
+  for (size_t m = 0; m < plan.members.size(); ++m) {
+    const int u = plan.unitOf[m];
+    if (u >= 0) out.push_back(DescribeUnitMove(moves[static_cast<size_t>(u)], precision));
+    else out.push_back(plan.members[m].mode == CadGradingGroupMember::Mode::Fixed ? "stays put: Fixed"
+                                                                                 : "stays put: held");
   }
   return out;
 }

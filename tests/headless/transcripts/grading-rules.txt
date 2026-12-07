@@ -2,7 +2,8 @@
 # A group starts with one rule, Must drain. Rules are judged on the answer; a broken rule is reported, not refused.
 #
 # The ground is the ramp z = 100 + 0.05x over 200 x 200. The pad is the flat square (40,40)-(160,160) at 104,
-# graded out at cut 2:1 and fill 3:1, and infilled. Balancing raises it 0.9163 ft, to 104.9163.
+# graded out at cut 2:1 and fill 3:1, and infilled. Balancing raises it 0.9163 ft, to 104.9163. The pad is Auto,
+# so once a Fall rule names it the search may tilt it too.
 
 NEW
 
@@ -66,8 +67,8 @@ CMD GRADINGRULE Pad, Grade, Pad Edge, 1
 EXPECT LOG "added rule 8, Must - Grade along "Pad Edge" at most 1.00%."
 CMD GRADINGRULE Pad, Fall, Pad Edge, 100, 0
 EXPECT LOG "added rule 9, Must - "Pad Edge" falls toward (100.0000, 0.0000) within 30 deg."
-CMD GRADINGRULE Pad, Below, Pad Edge, Pad Edge Daylight, 0.5
-EXPECT LOG "added rule 10, Must - "Pad Edge" at least 0.5000 ft below "Pad Edge Daylight"."
+CMD GRADINGRULE Pad, Grade, Pad Edge Daylight, 10, Should
+EXPECT LOG "added rule 10, Should - Grade along "Pad Edge Daylight" at most 10.00%."
 
 CMD GRADINGRULE Pad, Slope, Existing Ground, 1, 5
 EXPECT LOG "GRADINGRULE - no feature line is named "Existing Ground"."
@@ -75,6 +76,9 @@ CMD GRADINGRULE Pad, Slope, Pad Edge, 5, 1
 EXPECT LOG "GRADINGRULE - a slope range is two percentages, low then high, neither below 0."
 CMD GRADINGRULE Pad, Fall, Pad Edge, Nowhere
 EXPECT LOG "GRADINGRULE - no drain is named "Nowhere"."
+# A grading and its own daylight line are one feature: they move together, so Below cannot hold them apart.
+CMD GRADINGRULE Pad, Below, Pad Edge, Pad Edge Daylight, 0.5
+EXPECT LOG "GRADINGRULE - "Pad Edge" and "Pad Edge Daylight" are one feature and move together, so one cannot be kept below the other."
 CMD GRADINGRULE Pad, Tilt, Pad Edge
 EXPECT LOG "GRADINGRULE - "Tilt" is not a rule, List, Remove, Must or Should."
 CMD GRADINGRULE Pad, Remove, 11
@@ -83,17 +87,20 @@ CMD GRADINGRULE Pad, Drain, 1
 EXPECT LOG "GRADINGRULE - that rule takes 0 value(s)."
 
 # --- the preview reports each broken rule and by how much ------------------------------------------------------
+# The Fall rule tilts the pad toward (100, 0), and a tilt toward it cannot keep (50, 50) and (150, 150) level, so the
+# search breaks the Same rule by the least it can.
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
-EXPECT LOG "GRADINGOPTIMIZE - Must rule 2 broken: Slope of "Pad Edge" 1.00% to 5.00% (slopes run 0.00% to 0.00%)."
-EXPECT LOG "GRADINGOPTIMIZE - Should rule 3 broken: Slope of "Pad Edge Daylight" 0.00% to 40.00% (slopes run 43.08% to 70.71%)."
+EXPECT LOG "GRADINGOPTIMIZE -   "Pad Edge": raise 0.9163 ft, tilted 0.03% falling toward 270 deg"
+EXPECT LOG "GRADINGOPTIMIZE - Must rule 2 broken: Slope of "Pad Edge" 1.00% to 5.00% (slopes run 0.03% to 0.03%)."
+EXPECT LOG "GRADINGOPTIMIZE - Should rule 3 broken: Slope of "Pad Edge Daylight" 0.00% to 40.00% (slopes run 43.06% to 70.73%)."
 EXPECT NOLOG "rule 4 broken"
 EXPECT LOG "GRADINGOPTIMIZE - Must rule 5 broken: Elevation 105.0000 to 106.0000 at (100.0000, 100.0000) (the grade there is 104.92)."
-EXPECT NOLOG "rule 6 broken"
-EXPECT LOG "GRADINGOPTIMIZE - Must rule 7 broken: "Pad Edge Daylight" cuts or fills no deeper than 3.0000 ft (the deepest cut or fill is 3.08 ft)."
+EXPECT LOG "GRADINGOPTIMIZE - Must rule 6 broken: Same elevation at (50.0000, 50.0000) and (150.0000, 150.0000) (they differ by 0.03 ft)."
+EXPECT LOG "GRADINGOPTIMIZE - Must rule 7 broken: "Pad Edge Daylight" cuts or fills no deeper than 3.0000 ft (the deepest cut or fill is 3.10 ft)."
 EXPECT NOLOG "rule 8 broken"
-EXPECT LOG "GRADINGOPTIMIZE - Must rule 9 broken: "Pad Edge" falls toward (100.0000, 0.0000) within 30 deg (it is flat)."
-EXPECT LOG "GRADINGOPTIMIZE - Must rule 10 broken: "Pad Edge" at least 0.5000 ft below "Pad Edge Daylight" (it is 0.00 ft below)."
-EXPECT LOG "GRADINGOPTIMIZE - rules: 4 met, 6 broken (5 Must)."
+EXPECT NOLOG "rule 9 broken"
+EXPECT NOLOG "rule 10 broken"
+EXPECT LOG "GRADINGOPTIMIZE - rules: 5 met, 5 broken (4 Must)."
 
 # --- Must / Should / Remove, each one undo step ----------------------------------------------------------------
 CMD GRADINGRULE Pad, Should, 2
@@ -107,16 +114,19 @@ UNDO
 CMD GRADINGRULE Pad
 EXPECT LOG "GRADINGRULE - "Pad": 10 rule(s)."
 CHECK ALL
+# Without the Fall rule the pad only shifts, which is a quick search for the rest of the transcript.
+CMD GRADINGRULE Pad, Remove, 9
+EXPECT LOG "GRADINGRULE - "Pad": removed rule 9"
 
 # --- a drain's range on the group is a Must rule of its own ------------------------------------------------------
 CMD DRAIN Inlet, 100, 100, Range 104 104.5
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
-EXPECT LOG "GRADINGOPTIMIZE - Must drain rule broken: Drain "Inlet" rim within 104.0000 to 104.5000 (the grade there is 104.92)."
+EXPECT LOG "GRADINGOPTIMIZE - Must drain rule broken: Drain "Inlet" rim within 104.0000 to 104.5000 (the rim would sit at 104.92)."
 
 # --- Apply goes ahead with broken rules and says which -----------------------------------------------------------
 CMD GRADINGOPTIMIZE Existing Ground, Pad
 EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by 0.9163 ft"
-EXPECT LOG "GRADINGOPTIMIZE - rules: 4 met, 7 broken (5 Must)."
+EXPECT LOG "GRADINGOPTIMIZE - rules: 5 met, 5 broken (3 Must)."
 CHECK ALL
 
 # --- rules survive DWG save and reopen ----------------------------------------------------------------------------
@@ -126,11 +136,11 @@ OPEN %OUT%/grading-rules.dwg
 CMD GRADINGRULE Pad
 EXPECT NOLOG "1 rule(s)."
 EXPECT LOG "  2. Should - Slope of "Pad Edge" 1.00% to 5.00%"
-EXPECT LOG "  10. Must - "Pad Edge" at least 0.5000 ft below "Pad Edge Daylight""
+EXPECT LOG "  9. Should - Grade along "Pad Edge Daylight" at most 10.00%"
 CHECK ALL
 
 # Square to the pad edge the grade breaks from flat to the side slope, so the cross slope there is steep.
 CMD GRADINGRULE Pad, Cross, Pad Edge, 2
-EXPECT LOG "added rule 11, Must - Cross slope of "Pad Edge" at most 2.00%."
+EXPECT LOG "added rule 10, Must - Cross slope of "Pad Edge" at most 2.00%."
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Balance, Preview
-EXPECT LOG "GRADINGOPTIMIZE - Must rule 11 broken: Cross slope of "Pad Edge" at most 2.00% (the steepest is 25.00%)."
+EXPECT LOG "GRADINGOPTIMIZE - Must rule 10 broken: Cross slope of "Pad Edge" at most 2.00% (the steepest is 25.00%)."

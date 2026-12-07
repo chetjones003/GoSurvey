@@ -1,21 +1,23 @@
 // Issue #1783 / ADR-0017: DRAIN places, edits, lists and removes drains: points the finished grade must meet at
-// their rim. Grading Optimization reads them as locks (a Fixed rim) and rules (a Free rim's range).
+// their rim. Grading Optimization pins a Fixed rim's member so the grade there is the rim plus the sump, keeps a Free
+// rim within its range, and counts each sump on the group as cut.
 
 #include "CadCommandsInternal.hpp"
+#include "grading/CadGradingSyntax.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
-#include <sstream>
 #include <string>
 #include <vector>
 
 namespace {
 
-constexpr const char* kUsage =
-    "DRAIN - usage: DRAIN <name>, <x>, <y>[, Rim <elev> | Rim Free | Range <low> <high>][, Sump <depth> <radius> | "
-    "Sump None] places or moves a drain; DRAIN <name>, <options> edits one; DRAIN <name>, Remove; DRAIN List. A Fixed "
-    "rim is held at its elevation; a Free rim follows the grade, within the range when one is set. A sump sits that "
-    "far below the grade around it.";
+std::string Usage() {
+  return std::string("DRAIN - usage: ") + kDrainSyntax +
+         " places or moves a drain; DRAIN <name>, <options> edits one; DRAIN <name>, Remove; DRAIN List. A Fixed rim "
+         "is held at its elevation; a Free rim follows the grade, within the range when one is set. A sump sits that "
+         "far below the grade around it.";
+}
 
 int FindDrain(const AppCommandState& st, const std::string& name) {
   const std::string key = StringUtil::toLowerAsciiCopy(name);
@@ -27,13 +29,7 @@ int FindDrain(const AppCommandState& st, const std::string& name) {
 
 // "Range 101 102" or "Sump 0.5 2": a keyword, then exactly \p count numbers.
 bool KeyedNumbers(const std::string& word, const std::string& key, size_t count, double* out) {
-  if (word.rfind(key + " ", 0) != 0) return false;
-  std::istringstream in(word.substr(key.size() + 1));
-  std::string part;
-  size_t n = 0;
-  while (in >> part)
-    if (n >= count || !ParseFiniteNumber(part, &out[n++])) return false;
-  return n == count;
+  return word.rfind(key + " ", 0) == 0 && ParseFiniteNumbers(word.substr(key.size() + 1), count, out);
 }
 
 }  // namespace
@@ -48,7 +44,7 @@ std::string DrainRimText(const CadDrain& drain, int precision) {
 void ExecuteDrainCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::vector<std::string> f = SplitCommaFields(args);
   if (f.empty() || f[0].empty()) {
-    log.push_back(kUsage);
+    log.push_back(Usage());
     return;
   }
   const int p = st.displayLinearPrecision;
@@ -84,6 +80,10 @@ void ExecuteDrainCommand(AppCommandState& st, const std::string& args, std::vect
 
   CadDrain drain = existing >= 0 ? st.drawing.drains[static_cast<size_t>(existing)] : CadDrain{};
   if (existing < 0) drain.name = StringUtil::trimCopy(f[0]);
+  if (existing < 0 && StringUtil::toLowerAsciiCopy(drain.name) == "list") {
+    log.push_back("DRAIN - \"List\" lists the drains, so a drain cannot be named that.");
+    return;
+  }
   size_t next = 1;
   double x = 0.0, y = 0.0;
   if (f.size() >= 3 && ParseFiniteNumber(f[1], &x) && ParseFiniteNumber(f[2], &y)) {
@@ -129,7 +129,7 @@ void ExecuteDrainCommand(AppCommandState& st, const std::string& args, std::vect
       haveSump = true;
     } else {
       log.push_back("DRAIN - \"" + f[i] + "\" is not Rim, Range or Sump.");
-      log.push_back(kUsage);
+      log.push_back(Usage());
       return;
     }
   }

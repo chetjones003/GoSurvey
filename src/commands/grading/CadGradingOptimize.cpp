@@ -2,6 +2,7 @@
 
 #include "CadCommandsInternal.hpp"
 #include "grading/CadGradingDaylight.hpp"
+#include "grading/CadGradingSyntax.hpp"
 #include "surface/CadSurfaceInternal.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,9 +36,7 @@ Solved Solve(const AppCommandState& st, const std::string& groundName, const std
     s.search.message = why;
     return s;
   }
-  s.search = SearchGradingGroup(*s.plan, *s.in.ground, s.in.targetNetFt3,
-                                {settings.toleranceFt3, settings.pondingMinDepthFt, settings.searchSeconds}, nullptr,
-                                {});
+  s.search = SearchGradingGroup(*s.plan, *s.in.ground, s.in.targetNetFt3, settings, nullptr, {});
   return s;
 }
 
@@ -49,8 +49,6 @@ std::string VolumesText(const GradingAnswer& a, int precision) {
   return "cut " + volume(a.cutFt3) + ", fill " + volume(a.fillFt3) + ", net " + volume(a.netFt3);
 }
 
-// A warning when \p design moved by \p offset leaves water standing, or empty when it drains. The window draws the
-// same check.
 // One line per broken rule, then a tally; nothing when the group has no rules.
 void ReportRules(const std::vector<GradingRuleStatus>& statuses, std::vector<std::string>& log) {
   int met = 0, broken = 0, brokenMust = 0;
@@ -70,6 +68,8 @@ void ReportRules(const std::vector<GradingRuleStatus>& statuses, std::vector<std
                 (brokenMust > 0 ? " (" + std::to_string(brokenMust) + " Must)" : std::string()) + ".");
 }
 
+// A warning when \p design moved by \p offset leaves water standing, or empty when it drains. The window draws the
+// same check.
 std::string PondingWarning(const AppCommandState& st, const CadTin& ground, const CadTin& design, double offset,
                            double minDepthFt) {
   const auto picture = GoSurvey::Terrain::PictureGradingOptimization(
@@ -88,12 +88,22 @@ std::string PondingWarning(const AppCommandState& st, const CadTin& ground, cons
 }  // namespace
 
 bool ParseFiniteNumber(const std::string& text, double* out) {
-  if (text.empty()) return false;
+  const std::string trimmed = StringUtil::trimCopy(text);
+  if (trimmed.empty()) return false;
   char* end = nullptr;
-  const double value = std::strtod(text.c_str(), &end);
-  if (end == text.c_str() || *end != '\0' || !std::isfinite(value)) return false;
+  const double value = std::strtod(trimmed.c_str(), &end);
+  if (end == trimmed.c_str() || *end != '\0' || !std::isfinite(value)) return false;
   *out = value;
   return true;
+}
+
+bool ParseFiniteNumbers(const std::string& text, size_t count, double* out) {
+  std::istringstream in(text);
+  std::string part;
+  size_t n = 0;
+  while (in >> part)
+    if (n >= count || !ParseFiniteNumber(part, &out[n++])) return false;
+  return n == count;
 }
 
 bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
@@ -127,9 +137,8 @@ bool PrepareGradingOptimization(const AppCommandState& st, const std::string& gr
 
 void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   const std::string usage =
-      "GRADINGOPTIMIZE - usage: GRADINGOPTIMIZE <ground surface>, <grading group>[, <target net yd3>][, Preview]"
-      "[, Rigid | Redaylight][, Tolerance <yd3>][, Ponding <ft>][, Time <s>][, Answer <n>]. The target is fill minus cut; leave it out to "
-      "balance. Redaylight re-runs side slopes to the ground as the group moves; Rigid keeps every footprint where "
+      std::string("GRADINGOPTIMIZE - usage: ") + kGradingOptimizeSyntax +
+      ". The target is fill minus cut; leave it out to balance. Redaylight re-runs side slopes to the ground as the group moves; Rigid keeps every footprint where "
       "it is. Tolerance is how close to the target counts as met (default 0.01 yd3); Ponding is the shallowest water "
       "reported (default 0.05 ft). Time is how long the search may run (default 30 s); Answer <n> picks the second "
       "or third best answer. Settings left out come from the group's last Apply.";
@@ -148,8 +157,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     options = st.drawing.cadSurfaces[static_cast<size_t>(gi)].gradingOptimize;
   // "Tolerance 0.5" or "Ponding 0.1": a keyword, then a number that must be in range.
   const auto keyed = [](const std::string& word, const std::string& key, double* value) {
-    if (word.rfind(key + " ", 0) != 0) return false;
-    return ParseFiniteNumber(StringUtil::trimCopy(word.substr(key.size() + 1)), value);
+    return word.rfind(key + " ", 0) == 0 && ParseFiniteNumbers(word.substr(key.size() + 1), 1, value);
   };
   for (size_t i = 2; i < f.size(); ++i) {
     const std::string word = StringUtil::toLowerAsciiCopy(f[i]);

@@ -78,7 +78,8 @@ gosurvey_test(GoSurveyTerrainTests Terrain
     tests/Terrain/TinBuildTests.cpp tests/Terrain/TinConstraintTests.cpp tests/Terrain/TinQueryTests.cpp
     tests/Terrain/TinVolumeTests.cpp tests/Terrain/WatershedTests.cpp tests/Terrain/Issue119SurfaceTests.cpp
     tests/Terrain/SurfaceProfileTests.cpp tests/Terrain/SurfaceStyleTests.cpp
-    tests/Terrain/SurfaceRebuildLifetimeTests.cpp tests/Terrain/FeatureLineStationsTests.cpp)
+    tests/Terrain/SurfaceRebuildLifetimeTests.cpp tests/Terrain/FeatureLineStationsTests.cpp
+    tests/Terrain/GradingRuleTests.cpp)
 
 gosurvey_test(GoSurveyPdfTests Pdf PDFIUM LIBS GoSurvey::Pdf GoSurvey::CoreShxFont GoSurvey::OcrFontRaster INCLUDES src SOURCES
   tests/Pdf/PdfViewerTests.cpp tests/Pdf/PdfSplitTests.cpp tests/Pdf/PdfAnnotateTests.cpp

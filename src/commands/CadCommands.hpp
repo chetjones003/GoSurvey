@@ -1698,13 +1698,27 @@ struct GradingMove {
   std::vector<double> shape;  ///< empty means all zero
   double offset = 0.0;
 };
-/// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, every member Fixed,
-/// chained gradings). \p rigid is the v1 behaviour: only the group's strips move and every footprint stays.
+/// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, every member Fixed or
+/// held). \p rigid is the v1 behaviour: only the group's strips move and every footprint stays.
 [[nodiscard]] std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(
     const AppCommandState& st, const std::string& groupName, bool rigid, std::string* why);
-/// The group surface with every member that may move raised by \p offsetFt, or null with why.
-[[nodiscard]] std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan, double offsetFt,
-                                                                   std::string* why);
+/// ADR-0017: what a Grading Optimization run reads from the drawing, as text: the surfaces, every group's members,
+/// modes, edges, locks and rules, the drains, and the elevations of the groups' source lines. A change in it means a
+/// search must start again.
+[[nodiscard]] std::string GradingOptimizationInputsSignature(const AppCommandState& st);
+/// ADR-0017: the feature lines that name \p group's members: each member's own line and, for a grading, its baseline.
+[[nodiscard]] std::vector<std::uint64_t> GradingMemberLines(const AppCommandState& st, const CadSurface& group);
+/// The elevation of the vertex \p lock holds, or false when its line is gone or no vertex is where it was locked.
+[[nodiscard]] bool GradingLockElevation(const AppCommandState& st, const CadGradingVertexLock& lock, double* z);
+/// Where the views draw a lock: each locked vertex, and each Fixed member at the middle of its footprint.
+struct GradingLockMark {
+  double x = 0.0, y = 0.0, z = 0.0;  ///< drawing-local
+  bool wholeMember = false;          ///< a Fixed member rather than one vertex
+};
+[[nodiscard]] std::vector<GradingLockMark> GradingGroupLockMarks(const AppCommandState& st, const CadSurface& group);
+/// Where a drain's symbol sits: on a grading group's grade at the drain when one covers it, else at its rim or the
+/// middle of its range, else 0.
+[[nodiscard]] double GradingDrainElevation(const AppCommandState& st, const CadDrain& drain);
 /// Judges the plan's answer \p move against its rules. Empty when the trial cannot be built.
 [[nodiscard]] std::vector<GradingRuleStatus> JudgeGradingPlanAt(const GradingOptimizationPlan& plan,
                                                                 const GradingMove& move, const CadTin& ground,
@@ -1718,11 +1732,6 @@ struct GradingAnswer {
   double mustExcess = 0.0, shouldExcess = 0.0;  ///< summed excess of the broken Must and Should rules
   double changeFt = 0.0;
 };
-struct GradingSearchOptions {
-  double toleranceFt3 = 0.27;
-  double pondingMinDepthFt = 0.05;
-  double seconds = 30.0;  ///< the search stops here and keeps its best so far
-};
 struct GradingSearchResult {
   bool succeeded = false, cancelled = false;
   std::string message;
@@ -1731,16 +1740,17 @@ struct GradingSearchResult {
   int evaluations = 0, starts = 0;
 };
 /// ADR-0017: the multi-start search for the answer that meets the net target with the least earthwork, breaking the
-/// rules least. \p onCandidate sees every answer judged, on the calling thread.
+/// rules least, within \p settings' tolerance and time limit. \p onCandidate sees every answer judged, on the
+/// calling thread.
 [[nodiscard]] GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, const CadTin& ground,
-                                                     double targetNetFt3, const GradingSearchOptions& options,
+                                                     double targetNetFt3, const CadGradingOptimizeSettings& settings,
                                                      const std::atomic<bool>* cancel,
                                                      const std::function<void(const GradingAnswer&)>& onCandidate);
-/// Judges one move: volumes and rules, the drain rule on a raster of \p pictureCells. \p ok is false, with why, when
-/// the move cannot be built.
 /// True when \p a ranks above \p b: fewer broken Must rules (by how far), then Should, then less earthwork, then
 /// less change from the drawn design. The search ranks by it, and so does the window's chart.
 [[nodiscard]] bool GradingAnswerBetter(const GradingAnswer& a, const GradingAnswer& b);
+/// Judges one move: volumes and rules, the drain rule on a raster of \p pictureCells. \p ok is false, with why, when
+/// the move cannot be built.
 [[nodiscard]] GradingAnswer JudgeGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
                                                const GradingMove& move, double pondingMinDepthFt, int pictureCells,
                                                bool* ok, std::string* why);
@@ -1749,6 +1759,19 @@ struct GradingSearchResult {
 /// One line per unit: "\"Pad Edge\": raise 0.9163 ft, tilted 1.20% falling toward 45 deg".
 [[nodiscard]] std::vector<std::string> DescribeGradingMove(const GradingOptimizationPlan& plan,
                                                            const GradingMove& move, int precision);
+/// How \p move moves each of the group's members, parallel to them: its unit's move ("raise 0.9163 ft, tilted ..."),
+/// or why it stays put.
+[[nodiscard]] std::vector<std::string> DescribeGradingMemberMoves(const GradingOptimizationPlan& plan,
+                                                                  const GradingMove& move, int precision);
+/// ADR-0017: a grading group's member as the Grading Optimization window lists it.
+struct GradingMemberRow {
+  std::string name;  ///< its feature line's name
+  CadGradingGroupMember::Mode mode = CadGradingGroupMember::Mode::Auto;
+  CadGradingGroupMember::Edge edge = CadGradingGroupMember::Edge::Slope;
+  bool hasSlopes = false;  ///< a grading, or an infill on one: its edge can re-run
+};
+/// One row per member of \p group, in order.
+[[nodiscard]] std::vector<GradingMemberRow> GradingGroupMemberRows(const AppCommandState& st, const CadSurface& group);
 /// ADR-0017: previews or applies answer \p pick of \p search and reports it as GRADINGOPTIMIZE does. Apply is one
 /// undo step; the typed command and the window both finish here.
 void FinishGradingOptimization(AppCommandState& st, const std::string& groupName, const GradingOptimizationPlan& plan,
@@ -1760,11 +1783,6 @@ void FinishGradingOptimization(AppCommandState& st, const std::string& groupName
 /// The group surface moved by \p move, or null with why.
 [[nodiscard]] std::shared_ptr<const CadTin> BuildMovedGradingGroup(const GradingOptimizationPlan& plan,
                                                                    const GradingMove& move, std::string* why);
-/// Issue #813's search over the plan's trials. Re-run side slopes bend net volume, so it can take several steps.
-[[nodiscard]] GoSurvey::Terrain::GradingOptimizationResult OptimizeGradingGroup(
-    const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
-    const std::atomic<bool>* cancel,
-    const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep);
 /// Issue #1783: a drain's rim as its label shows it: "RIM 101.50", "RIM 101.00 to 102.00" or "RIM FREE".
 [[nodiscard]] std::string DrainRimText(const CadDrain& drain, int precision);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);

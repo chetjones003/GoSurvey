@@ -3,10 +3,12 @@
 
 #include "CadCommandsInternal.hpp"
 #include "grading/CadGradingPlanInternal.hpp"
+#include "grading/CadGradingSyntax.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
+#include <GoSurvey/Terrain/gradingrules.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 
 #include <algorithm>
@@ -23,22 +25,15 @@ constexpr double kElevationToleranceFt = 0.005;
 constexpr double kPercentTolerance = 0.005;
 constexpr double kDegreeTolerance = 0.05;
 constexpr double kCrossReachFt = 1.0;  ///< Cross slope: sampled this far either side of the line
+constexpr double kFlatGradient = 1e-4;  ///< Fall: a plane flatter than this (0.01%) falls no way at all
 
-struct KindName {
-  Kind kind;
-  const char* word;
-};
-constexpr KindName kKinds[] = {{Kind::Slope, "slope"}, {Kind::Fall, "fall"},   {Kind::Elevation, "elevation"},
-                               {Kind::Range, "range"}, {Kind::Below, "below"}, {Kind::Depth, "depth"},
-                               {Kind::Grade, "grade"}, {Kind::Cross, "cross"}, {Kind::Same, "same"},
-                               {Kind::Drain, "drain"}};
-
-constexpr const char* kUsage =
-    "GRADINGRULE - usage: GRADINGRULE <group>[, List]; GRADINGRULE <group>, <rule>[, Should]; GRADINGRULE <group>, "
-    "Remove/Must/Should, <n>. Rules: Slope, <member>, <min %>, <max %> | Fall, <member>, <x>, <y> or <drain>[, <deg>] "
-    "| Elevation, <x>, <y>, <z> | Range, <x>, <y>, <low>, <high> | Below, <member>, <other member>, <ft>[, <x>, <y>, "
-    "<other x>, <other y>] | Depth, <member>, <ft> | Grade, <feature line>, <max %> | Cross, <feature line>, <max %> | "
-    "Same, <x1>, <y1>, <x2>, <y2> | Drain. New rules are Must.";
+std::string Usage() {
+  return std::string("GRADINGRULE - usage: ") + kGradingRuleSyntax +
+         ". Rules: Slope, <member>, <min %>, <max %> | Fall, <member>, <x>, <y> or <drain>[, <deg>] | Elevation, <x>, "
+         "<y>, <z> | Range, <x>, <y>, <low>, <high> | Below, <member>, <other member>, <ft>[, <x>, <y>, <other x>, "
+         "<other y>] | Depth, <member>, <ft> | Grade, <feature line>, <max %> | Cross, <feature line>, <max %> | Same, "
+         "<x1>, <y1>, <x2>, <y2> | Drain. New rules are Must.";
+}
 
 std::string LineName(const AppCommandState& st, std::uint64_t id) {
   const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, id);
@@ -54,44 +49,19 @@ std::string Point(const AppCommandState& st, double x, double y, int p) {
 
 std::string Pct(double v) { return FormatLinear(v, 2) + "%"; }
 
-/// The feature line named \p name (ignoring case), or 0 with why: none, or more than one.
-std::uint64_t FindLineByName(const AppCommandState& st, const std::string& name, std::string* why) {
-  const std::string key = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(name));
-  std::uint64_t found = 0;
-  for (size_t i = 0; i < st.drawing.featureLineInfo.size() && i < st.drawing.featureLineAttrs.size(); ++i) {
-    if (StringUtil::toLowerAsciiCopy(st.drawing.featureLineInfo[i].name) != key) continue;
-    if (found != 0) {
-      *why = "more than one feature line is named \"" + name + "\"; rename one.";
-      return 0;
-    }
-    found = st.drawing.featureLineAttrs[i].id;
-  }
-  if (found == 0) *why = "no feature line is named \"" + name + "\".";
-  return found;
-}
-
-/// The members a line names: the member built from it, or else the gradings whose baseline it is.
-std::vector<size_t> MembersOf(const std::vector<CadGradingGroupMember>& members,
-                              const std::vector<const CadGradingDefinition*>& defs, std::uint64_t id) {
-  std::vector<size_t> out;
-  for (size_t m = 0; m < members.size(); ++m)
-    if (members[m].gradingId == id) out.push_back(m);
-  if (out.empty())
-    for (size_t m = 0; m < members.size(); ++m)
-      if (m < defs.size() && defs[m] && defs[m]->baselineId == id) out.push_back(m);
-  return out;
-}
-
 /// A line names a member when it is a member's own line or a member grading's baseline.
 bool IsMemberLine(const AppCommandState& st, const CadSurface& group, std::uint64_t id) {
-  for (const auto& member : group.gradingMembers) {
-    if (member.gradingId == id) return true;
-    const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, member.gradingId);
-    if (!member.infill && ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size() &&
-        st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading &&
-        st.drawing.featureLineInfo[static_cast<size_t>(ix)].grading->baselineId == id)
-      return true;
-  }
+  const std::vector<std::uint64_t> lines = GradingMemberLines(st, group);
+  return std::find(lines.begin(), lines.end(), id) != lines.end();
+}
+
+/// Whether lines \p a and \p b name members of one feature, which move together, so one cannot sit below the other.
+bool SameFeature(const AppCommandState& st, const CadSurface& group, std::uint64_t a, std::uint64_t b) {
+  const auto defs = GradingMemberDefinitions(st, group);
+  const auto roots = GradingFeatureRoots(group.gradingMembers, defs);
+  for (const size_t ma : GradingRuleMembers(group.gradingMembers, defs, a))
+    for (const size_t mb : GradingRuleMembers(group.gradingMembers, defs, b))
+      if (roots[ma] == roots[mb]) return true;
   return false;
 }
 
@@ -151,15 +121,13 @@ void Columns(const AppCommandState& st, const CadGradingRule& r, GradingResolved
   }
 }
 
-bool Num(const std::string& text, double* v) { return ParseFiniteNumber(StringUtil::trimCopy(text), v); }
-
 /// Parses the fields after the kind into \p r. Coordinates are typed in world and stored drawing-local.
 bool ParseRule(const AppCommandState& st, const CadSurface& group, Kind kind, const std::vector<std::string>& a,
                CadGradingRule* r, std::string* why) {
   r->kind = kind;
   const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
   const auto member = [&](const std::string& name, std::uint64_t* id) {
-    *id = FindLineByName(st, name, why);
+    *id = GradingFindLineByName(st, name, why);
     if (*id == 0) return false;
     if (!IsMemberLine(st, group, *id)) {
       *why = "\"" + name + "\" is not a member of \"" + group.name + "\" or a member grading's baseline.";
@@ -168,7 +136,7 @@ bool ParseRule(const AppCommandState& st, const CadSurface& group, Kind kind, co
     return true;
   };
   const auto xy = [&](size_t i, double* x, double* y) {
-    if (!Num(a[i], x) || !Num(a[i + 1], y)) return false;
+    if (!ParseFiniteNumber(a[i], x) || !ParseFiniteNumber(a[i + 1], y)) return false;
     *x -= ox;
     *y -= oy;
     return true;
@@ -185,14 +153,14 @@ bool ParseRule(const AppCommandState& st, const CadSurface& group, Kind kind, co
   switch (kind) {
     case Kind::Slope:
       if (!count(3, 3) || !member(a[0], &r->a)) return false;
-      if (!Num(a[1], &r->v1) || !Num(a[2], &r->v2) || r->v1 < 0.0 || r->v1 > r->v2)
+      if (!ParseFiniteNumber(a[1], &r->v1) || !ParseFiniteNumber(a[2], &r->v2) || r->v1 < 0.0 || r->v1 > r->v2)
         return bad("a slope range is two percentages, low then high, neither below 0.");
       return true;
     case Kind::Fall: {
       if (!count(2, 4) || !member(a[0], &r->a)) return false;
       size_t next = 2;
       double x = 0.0;
-      if (Num(a[1], &x)) {
+      if (ParseFiniteNumber(a[1], &x)) {
         if (a.size() < 3 || !xy(1, &r->x1, &r->y1)) return bad("fall toward needs an x and a y, or a drain's name.");
         next = 3;
       } else {
@@ -205,22 +173,26 @@ bool ParseRule(const AppCommandState& st, const CadSurface& group, Kind kind, co
         r->drain = it->name;
       }
       r->v1 = 30.0;
-      if (a.size() > next && (!Num(a[next], &r->v1) || r->v1 <= 0.0 || r->v1 > 180.0 || a.size() > next + 1))
+      if (a.size() > next && (!ParseFiniteNumber(a[next], &r->v1) || r->v1 <= 0.0 || r->v1 > 180.0 || a.size() > next + 1))
         return bad("the fall tolerance is an angle above 0 and at most 180 degrees.");
       return true;
     }
     case Kind::Elevation:
-      if (!count(3, 3) || !xy(0, &r->x1, &r->y1) || !Num(a[2], &r->v1)) return bad("an elevation rule is x, y, z.");
+      if (!count(3, 3) || !xy(0, &r->x1, &r->y1) || !ParseFiniteNumber(a[2], &r->v1)) return bad("an elevation rule is x, y, z.");
       return true;
     case Kind::Range:
-      if (!count(4, 4) || !xy(0, &r->x1, &r->y1) || !Num(a[2], &r->v1) || !Num(a[3], &r->v2) || r->v1 > r->v2)
+      if (!count(4, 4) || !xy(0, &r->x1, &r->y1) || !ParseFiniteNumber(a[2], &r->v1) || !ParseFiniteNumber(a[3], &r->v2) || r->v1 > r->v2)
         return bad("an elevation range is x, y, low, high.");
       return true;
     case Kind::Below:
       if (a.size() != 3 && a.size() != 7) return bad("below is a member, another member, a height, and optionally "
                                                      "a point on each.");
       if (!member(a[0], &r->a) || !member(a[1], &r->b)) return false;
-      if (!Num(a[2], &r->v1)) return bad("the height between the members must be a number.");
+      if (SameFeature(st, group, r->a, r->b))
+        return bad("\"" + StringUtil::trimCopy(a[0]) + "\" and \"" + StringUtil::trimCopy(a[1]) +
+                   "\" are one feature and move together, so one cannot be kept below the other. Name members of "
+                   "two features.");
+      if (!ParseFiniteNumber(a[2], &r->v1)) return bad("the height between the members must be a number.");
       if (a.size() == 7) {
         if (!xy(3, &r->x1, &r->y1) || !xy(5, &r->x2, &r->y2)) return bad("the two points must be numbers.");
         r->points = true;
@@ -228,12 +200,12 @@ bool ParseRule(const AppCommandState& st, const CadSurface& group, Kind kind, co
       return true;
     case Kind::Depth:
       if (!count(2, 2) || !member(a[0], &r->a)) return false;
-      if (!Num(a[1], &r->v1) || r->v1 <= 0.0) return bad("a depth limit must be above 0 ft.");
+      if (!ParseFiniteNumber(a[1], &r->v1) || r->v1 <= 0.0) return bad("a depth limit must be above 0 ft.");
       return true;
     case Kind::Grade:
     case Kind::Cross:
-      if (!count(2, 2) || (r->a = FindLineByName(st, a[0], why)) == 0) return false;
-      if (!Num(a[1], &r->v1) || r->v1 <= 0.0) return bad("the most a grade may be is a percentage above 0.");
+      if (!count(2, 2) || (r->a = GradingFindLineByName(st, a[0], why)) == 0) return false;
+      if (!ParseFiniteNumber(a[1], &r->v1) || r->v1 <= 0.0) return bad("the most a grade may be is a percentage above 0.");
       return true;
     case Kind::Same:
       if (!count(4, 4) || !xy(0, &r->x1, &r->y1) || !xy(2, &r->x2, &r->y2)) return bad("same elevation is two points.");
@@ -244,41 +216,20 @@ bool ParseRule(const AppCommandState& st, const CadSurface& group, Kind kind, co
   return false;
 }
 
-// ---- judging a trial ---------------------------------------------------------------------------------------------
-
-struct TriangleFacts {
-  double cx = 0.0, cy = 0.0, planArea = 0.0;
-  double dzdx = 0.0, dzdy = 0.0;  ///< the plane's gradient
-  bool vertical = false;
-};
-
-TriangleFacts Facts(const CadTin& tin, size_t t) {
-  const double* p0 = &tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3]) * 3];
-  const double* p1 = &tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3 + 1]) * 3];
-  const double* p2 = &tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3 + 2]) * 3];
-  const double ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
-  const double vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
-  const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-  TriangleFacts f;
-  f.cx = (p0[0] + p1[0] + p2[0]) / 3.0;
-  f.cy = (p0[1] + p1[1] + p2[1]) / 3.0;
-  f.planArea = std::abs(nz) / 2.0;
-  f.vertical = std::abs(nz) < 1e-12;
-  if (!f.vertical) {
-    f.dzdx = -nx / nz;
-    f.dzdy = -ny / nz;
-  }
-  return f;
-}
+/// ---- judging a trial ---------------------------------------------------------------------------------------------
 
 /// The triangles of the trial surface whose centre lies on any of \p members.
 std::vector<size_t> TrianglesOn(const MoveTrial& trial, const std::vector<size_t>& members) {
   std::vector<size_t> out;
   const CadTin& tin = *trial.tin;
   for (size_t t = 0; t * 3 + 2 < tin.indices.size(); ++t) {
-    const TriangleFacts f = Facts(tin, t);
+    double cx = 0.0, cy = 0.0;
+    for (size_t k = 0; k < 3; ++k) {
+      cx += tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3 + k]) * 3] / 3.0;
+      cy += tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3 + k]) * 3 + 1] / 3.0;
+    }
     for (const size_t m : members)
-      if (MemberCovers(trial.members[m], f.cx, f.cy)) {
+      if (MemberCovers(trial.members[m], cx, cy)) {
         out.push_back(t);
         break;
       }
@@ -304,7 +255,15 @@ std::vector<double> LineInTrial(const GradingOptimizationPlan& plan, const MoveT
   return rule.lineXyz;
 }
 
-/// Ponding on the trial, less every low area a drain lets out.
+/// Whether unit \p u may tilt at all, once its locks and rims have pinned it.
+bool UnitTilts(const GradingOptimizationPlan& plan, int u) {
+  if (u < 0) return false;
+  for (const auto& b : plan.units[static_cast<size_t>(u)].basis)
+    if (b[1] != 0.0 || b[2] != 0.0) return true;
+  return false;
+}
+
+// Ponding on the trial, less every low area a drain lets out.
 double DeepestStandingWater(const GradingOptimizationPlan& plan, const MoveTrial& trial, const CadTin& ground,
                             double minDepthFt, int pictureCells) {
   const auto picture = GoSurvey::Terrain::PictureGradingOptimization(
@@ -350,6 +309,21 @@ double DeepestStandingWater(const GradingOptimizationPlan& plan, const MoveTrial
 
 }  // namespace
 
+std::uint64_t GradingFindLineByName(const AppCommandState& st, const std::string& name, std::string* why) {
+  const std::string key = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(name));
+  std::uint64_t found = 0;
+  for (size_t i = 0; i < st.drawing.featureLineInfo.size() && i < st.drawing.featureLineAttrs.size(); ++i) {
+    if (StringUtil::toLowerAsciiCopy(st.drawing.featureLineInfo[i].name) != key) continue;
+    if (found != 0) {
+      *why = "more than one feature line is named \"" + StringUtil::trimCopy(name) + "\"; rename one.";
+      return 0;
+    }
+    found = st.drawing.featureLineAttrs[i].id;
+  }
+  if (found == 0) *why = "no feature line is named \"" + StringUtil::trimCopy(name) + "\".";
+  return found;
+}
+
 std::vector<CadGradingRule> EffectiveGradingRules(const CadSurface& group) {
   if (group.gradingRulesSet) return group.gradingRules;
   return {CadGradingRule{}};  // ADR-0017: Must drain is on until the group's rules are edited
@@ -367,22 +341,37 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
     Columns(st, r.rule, &r);
     const Kind k = r.rule.kind;
     if (k == Kind::Slope || k == Kind::Fall || k == Kind::Below || k == Kind::Depth) {
-      r.membersA = MembersOf(members, defs, r.rule.a);
+      r.membersA = GradingRuleMembers(members, defs, r.rule.a);
       if (r.membersA.empty()) r.stale = "\"" + LineName(st, r.rule.a) + "\" is no longer in the group";
     }
     if (k == Kind::Below) {
-      r.membersB = MembersOf(members, defs, r.rule.b);
+      r.membersB = GradingRuleMembers(members, defs, r.rule.b);
       if (r.membersB.empty()) r.stale = "\"" + LineName(st, r.rule.b) + "\" is no longer in the group";
     }
-    if (k == Kind::Fall && !r.rule.drain.empty()) {
-      const auto& drains = st.drawing.drains;
-      const auto it = std::find_if(drains.begin(), drains.end(),
-                                   [&r](const CadDrain& d) { return d.name == r.rule.drain; });
-      if (it == drains.end()) r.stale = "drain \"" + r.rule.drain + "\" is gone";
-      else {
-        r.rule.x1 = it->x;
-        r.rule.y1 = it->y;
+    if (k == Kind::Fall) {
+      if (!r.rule.drain.empty()) {
+        const auto& drains = st.drawing.drains;
+        const auto it = std::find_if(drains.begin(), drains.end(),
+                                     [&r](const CadDrain& d) { return d.name == r.rule.drain; });
+        if (it == drains.end()) r.stale = "drain \"" + r.rule.drain + "\" is gone";
+        else {
+          r.rule.x1 = it->x;
+          r.rule.y1 = it->y;
+        }
       }
+      // The way a member falls is the plane of its source lines as drawn, tilted by its unit's move.
+      std::vector<double> xyz;
+      for (const size_t m : r.membersA) {
+        const std::uint64_t line = defs[m] ? defs[m]->baselineId : members[m].gradingId;
+        const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, line);
+        if (ix < 0 || static_cast<size_t>(ix) + 1 >= st.drawing.featureLineOffsets.size()) continue;
+        const auto& off = st.drawing.featureLineOffsets;
+        xyz.insert(xyz.end(), st.drawing.featureLineVerts.begin() + off[static_cast<size_t>(ix)] * 3,
+                   st.drawing.featureLineVerts.begin() + off[static_cast<size_t>(ix) + 1] * 3);
+        if (r.unit < 0) r.unit = plan->unitOf[m];
+      }
+      r.plane = GoSurvey::Terrain::FitGradingPlane(xyz);
+      if (!r.plane && r.stale.empty()) r.stale = "\"" + LineName(st, r.rule.a) + "\" has no plane to fall";
     }
     if (k == Kind::Grade || k == Kind::Cross) {
       r.lineId = r.rule.a;
@@ -397,7 +386,8 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
     }
     plan->rules.push_back(std::move(r));
   }
-  // A drain on the group is a rule of its own: a Fixed rim must meet the grade, a Free rim stay within its range.
+  // A drain on the group is a rule of its own: a Fixed rim must meet the grade, a Free rim stay within its range. A
+  // sump sits below the grade around it, so the rim is the grade there less the sump's depth.
   const int p = st.displayLinearPrecision;
   for (const CadDrain& drain : st.drawing.drains) {
     plan->drainXy.push_back(drain.x);
@@ -409,6 +399,7 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
     GradingResolvedRule r;
     r.rule.x1 = drain.x;
     r.rule.y1 = drain.y;
+    r.sumpFt = drain.sumpDepthFt;
     if (drain.rim == CadDrain::Rim::Fixed) {
       r.rule.kind = Kind::Elevation;
       r.rule.v1 = drain.rimFt;
@@ -422,6 +413,7 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
                 FormatLinear(drain.rimMaxFt, p);
       r.value = FormatLinear(drain.rimMinFt, p) + " to " + FormatLinear(drain.rimMaxFt, p) + " ft";
     }
+    if (drain.sumpDepthFt > 0.0) r.value += ", " + FormatLinear(drain.sumpDepthFt, p) + " ft sump";
     r.type = "Drain rim";
     r.appliesTo = "drain \"" + drain.name + "\"";
     plan->rules.push_back(std::move(r));
@@ -445,6 +437,7 @@ std::vector<GradingRuleStatus> UnjudgedGradingRules(const GradingOptimizationPla
 
 std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& plan, const MoveTrial& trial,
                                                  const CadTin& ground, double pondingMinDepthFt, int pictureCells) {
+  namespace T = GoSurvey::Terrain;
   std::vector<GradingRuleStatus> out;
   if (!trial.tin) return out;
   const TinSurfaceQuery design(trial.tin->vertsXyz, trial.tin->indices);
@@ -460,8 +453,9 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
     s.value = rr.value;
     s.must = r.must;
     const auto judge = [&s](double excess, double tolerance, std::string detail) {
-      s.excess = std::max(0.0, excess);
-      s.met = excess <= tolerance;
+      const T::GradingRuleVerdict v = T::JudgeGradingRule(excess, tolerance);
+      s.excess = v.excess;
+      s.met = v.met;
       s.detail = std::move(detail);
     };
     const auto broken = [&s](std::string why) {
@@ -470,129 +464,79 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
       s.detail = std::move(why);
     };
     const auto at = [&design](double x, double y, double* z) { return design.elevationAt(x, y, z); };
+    // A drain's rule reads its rim, which sits its sump's depth below the grade there.
+    const auto pointText = [&rr](double z) {
+      return rr.number == 0 ? "the rim would sit at " + FormatLinear(z, 2) : "the grade there is " + FormatLinear(z, 2);
+    };
     double z1 = 0.0, z2 = 0.0;
     if (!rr.stale.empty()) {
       broken(rr.stale);
     } else {
       switch (r.kind) {
         case Kind::Slope: {
-          double steep = 0.0, flat = std::numeric_limits<double>::infinity();
-          for (const size_t t : TrianglesOn(trial, rr.membersA)) {
-            const TriangleFacts f = Facts(*trial.tin, t);
-            if (f.vertical) continue;
-            const double pct = std::hypot(f.dzdx, f.dzdy) * 100.0;
-            steep = std::max(steep, pct);
-            flat = std::min(flat, pct);
-          }
-          if (!std::isfinite(flat)) {
-            broken("the member has no surface");
-            break;
-          }
-          judge(std::max(steep - r.v2, r.v1 - flat), kPercentTolerance,
-                "slopes run " + Pct(flat) + " to " + Pct(steep));
+          const auto range = T::TriangleSlopeRange(trial.tin->vertsXyz, trial.tin->indices,
+                                                   TrianglesOn(trial, rr.membersA));
+          if (!range) broken("the member has no surface");
+          else
+            judge(std::max(range->steepestPct - r.v2, r.v1 - range->flattestPct), kPercentTolerance,
+                  "slopes run " + Pct(range->flattestPct) + " to " + Pct(range->steepestPct));
           break;
         }
         case Kind::Fall: {
-          double gx = 0.0, gy = 0.0, cx = 0.0, cy = 0.0, area = 0.0;
-          for (const size_t t : TrianglesOn(trial, rr.membersA)) {
-            const TriangleFacts f = Facts(*trial.tin, t);
-            if (f.vertical) continue;
-            gx += f.dzdx * f.planArea;
-            gy += f.dzdy * f.planArea;
-            cx += f.cx * f.planArea;
-            cy += f.cy * f.planArea;
-            area += f.planArea;
-          }
-          if (area <= 0.0) {
-            broken("the member has no surface");
-            break;
-          }
-          gx /= area, gy /= area, cx /= area, cy /= area;
-          const double tx = r.x1 - cx, ty = r.y1 - cy;
-          if (std::hypot(gx, gy) < 1e-4) {
-            judge(r.v1 + 180.0, 0.0, "it is flat");
-            break;
-          }
-          if (std::hypot(tx, ty) < 1e-9) {
+          const T::GradingPlane& plane = *rr.plane;
+          const std::array<double, 3> move =
+              rr.unit >= 0 ? trial.unitMoves[static_cast<size_t>(rr.unit)] : std::array<double, 3>{0.0, 0.0, 0.0};
+          const double sx = plane.sx + move[1], sy = plane.sy + move[2];
+          if (std::hypot(r.x1 - plane.cx, r.y1 - plane.cy) < 1e-9) {
             broken("the point is at the member's centre");
-            break;
+          } else if (const auto off = T::FallAngleOffDeg(sx, sy, plane.cx, plane.cy, r.x1, r.y1, kFlatGradient)) {
+            judge(*off - r.v1, kDegreeTolerance, "it falls " + FormatLinear(*off, 0) + " deg off that way");
+          } else {
+            judge(180.0 - r.v1, kDegreeTolerance,
+                  UnitTilts(plan, rr.unit) ? "it is flat" : "it is flat and does not tilt");
           }
-          const double c = (-gx * tx - gy * ty) / (std::hypot(gx, gy) * std::hypot(tx, ty));
-          const double off = std::acos(std::clamp(c, -1.0, 1.0)) * 180.0 / 3.14159265358979323846;
-          judge(off - r.v1, kDegreeTolerance, "it falls " + FormatLinear(off, 0) + " deg off that way");
           break;
         }
         case Kind::Elevation:
           if (!at(r.x1, r.y1, &z1)) broken("the point is off the group");
-          else judge(std::abs(z1 - r.v1), kElevationToleranceFt, "the grade there is " + FormatLinear(z1, 2));
+          else judge(std::abs(z1 - rr.sumpFt - r.v1), kElevationToleranceFt, pointText(z1 - rr.sumpFt));
           break;
         case Kind::Range:
-          if (!at(r.x1, r.y1, &z1)) broken("the point is off the group");
-          else judge(std::max(r.v1 - z1, z1 - r.v2), kElevationToleranceFt, "the grade there is " + FormatLinear(z1, 2));
+          if (!at(r.x1, r.y1, &z1)) {
+            broken("the point is off the group");
+          } else {
+            const double z = z1 - rr.sumpFt;
+            judge(std::max(r.v1 - z, z - r.v2), kElevationToleranceFt, pointText(z));
+          }
           break;
         case Kind::Same:
           if (!at(r.x1, r.y1, &z1) || !at(r.x2, r.y2, &z2)) broken("a point is off the group");
           else judge(std::abs(z1 - z2), kElevationToleranceFt, "they differ by " + ft(std::abs(z1 - z2)));
           break;
         case Kind::Below: {
-          if (r.points) {
-            if (!at(r.x1, r.y1, &z1) || !at(r.x2, r.y2, &z2)) {
-              broken("a point is off the group");
-              break;
-            }
-          } else {
-            const std::vector<double> va = MemberVertices(trial, rr.membersA), vb = MemberVertices(trial, rr.membersB);
-            double best = std::numeric_limits<double>::infinity();
-            for (size_t i = 0; i + 2 < va.size(); i += 3)
-              for (size_t j = 0; j + 2 < vb.size(); j += 3) {
-                const double d = std::hypot(va[i] - vb[j], va[i + 1] - vb[j + 1]);
-                if (d < best) best = d, z1 = va[i + 2], z2 = vb[j + 2];
-              }
-            if (!std::isfinite(best)) {
-              broken("a member has no surface");
-              break;
-            }
-          }
-          const double below = z2 - z1;
-          judge(r.v1 - below, kElevationToleranceFt,
-                below >= 0.0 ? "it is " + ft(below) + " below" : "it is " + ft(-below) + " above");
+          std::optional<double> below;
+          if (!r.points) below = T::ClosestVerticalGapFt(MemberVertices(trial, rr.membersA),
+                                                         MemberVertices(trial, rr.membersB));
+          else if (at(r.x1, r.y1, &z1) && at(r.x2, r.y2, &z2)) below = z2 - z1;
+          if (!below) broken(r.points ? "a point is off the group" : "a member has no surface");
+          else
+            judge(r.v1 - *below, kElevationToleranceFt,
+                  *below >= 0.0 ? "it is " + ft(*below) + " below" : "it is " + ft(-*below) + " above");
           break;
         }
         case Kind::Depth: {
-          double deepest = 0.0;
-          const std::vector<double> v = MemberVertices(trial, rr.membersA);
-          for (size_t i = 0; i + 2 < v.size(); i += 3)
-            if (double g = 0.0; groundQuery.elevationAt(v[i], v[i + 1], &g)) deepest = std::max(deepest, std::abs(v[i + 2] - g));
-          judge(deepest - r.v1, kElevationToleranceFt, "the deepest cut or fill is " + ft(deepest));
+          const auto deepest = T::DeepestCutOrFillFt(MemberVertices(trial, rr.membersA), groundQuery);
+          if (!deepest) broken("the member is off the ground");
+          else judge(*deepest - r.v1, kElevationToleranceFt, "the deepest cut or fill is " + ft(*deepest));
           break;
         }
         case Kind::Grade:
         case Kind::Cross: {
           const std::vector<double> line = LineInTrial(plan, trial, rr);
-          double worst = 0.0;
-          bool any = false;
-          const size_t n = line.size() / 3;
-          for (size_t i = 0; i < n; ++i) {
-            const double x = line[i * 3], y = line[i * 3 + 1];
-            if (r.kind == Kind::Grade) {
-              if (i + 1 >= n) break;
-              const double x2 = line[i * 3 + 3], y2 = line[i * 3 + 4], run = std::hypot(x2 - x, y2 - y);
-              if (run < 1e-6 || !at(x, y, &z1) || !at(x2, y2, &z2)) continue;
-              worst = std::max(worst, std::abs(z2 - z1) / run * 100.0);
-              any = true;
-            } else {
-              const size_t a = i > 0 ? i - 1 : i, b = i + 1 < n ? i + 1 : i;
-              const double dx = line[b * 3] - line[a * 3], dy = line[b * 3 + 1] - line[a * 3 + 1];
-              const double len = std::hypot(dx, dy);
-              if (len < 1e-9) continue;
-              const double px = -dy / len * kCrossReachFt, py = dx / len * kCrossReachFt;
-              if (!at(x + px, y + py, &z1) || !at(x - px, y - py, &z2)) continue;
-              worst = std::max(worst, std::abs(z1 - z2) / (2.0 * kCrossReachFt) * 100.0);
-              any = true;
-            }
-          }
-          if (!any) broken("the line is off the group");
-          else judge(worst - r.v1, kPercentTolerance, "the steepest is " + Pct(worst));
+          const auto worst = r.kind == Kind::Grade ? T::SteepestLineGradePct(line, design)
+                                                   : T::SteepestCrossSlopePct(line, design, kCrossReachFt);
+          if (!worst) broken("the line is off the group");
+          else judge(*worst - r.v1, kPercentTolerance, "the steepest is " + Pct(*worst));
           break;
         }
         case Kind::Drain: {
@@ -618,7 +562,7 @@ std::vector<GradingRuleStatus> JudgeGradingPlanAt(const GradingOptimizationPlan&
 void ExecuteGradingRuleCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   std::vector<std::string> f = SplitCommaFields(args);
   if (f.empty() || f[0].empty()) {
-    log.push_back(kUsage);
+    log.push_back(Usage());
     return;
   }
   const int groupIx = FindSurfaceIndex(st, f[0]);
@@ -644,9 +588,15 @@ void ExecuteGradingRuleCommand(AppCommandState& st, const std::string& args, std
                     Label(st, rules[i]));
     return;
   }
+  if (group.dataShortcutReadOnly) {
+    log.push_back("GRADINGRULE - nothing changed; \"" + group.name +
+                  "\" is a data shortcut. Open its source drawing to change its rules.");
+    return;
+  }
   if (verb == "remove" || verb == "must" || verb == "should") {
     double n = 0.0;
-    if (f.size() != 3 || !Num(f[2], &n) || n < 1.0 || n > static_cast<double>(rules.size()) || n != std::floor(n)) {
+    if (f.size() != 3 || !ParseFiniteNumber(f[2], &n) || n < 1.0 || n > static_cast<double>(rules.size()) ||
+        n != std::floor(n)) {
       log.push_back("GRADINGRULE - give the number of a rule, 1 to " + std::to_string(rules.size()) +
                     "; GRADINGRULE " + group.name + ", List shows them.");
       return;
@@ -664,11 +614,10 @@ void ExecuteGradingRuleCommand(AppCommandState& st, const std::string& args, std
     return;
   }
 
-  const auto kind = std::find_if(std::begin(kKinds), std::end(kKinds),
-                                 [&verb](const KindName& k) { return verb == k.word; });
-  if (kind == std::end(kKinds)) {
+  Kind kind = Kind::Drain;
+  if (!ParseGradingRuleKindWord(verb, &kind)) {
     log.push_back("GRADINGRULE - \"" + StringUtil::trimCopy(f[1]) + "\" is not a rule, List, Remove, Must or Should.");
-    log.push_back(kUsage);
+    log.push_back(Usage());
     return;
   }
   CadGradingRule rule;
@@ -681,7 +630,7 @@ void ExecuteGradingRuleCommand(AppCommandState& st, const std::string& args, std
     }
   }
   std::string why;
-  if (!ParseRule(st, group, kind->kind, values, &rule, &why)) {
+  if (!ParseRule(st, group, kind, values, &rule, &why)) {
     log.push_back("GRADINGRULE - " + why);
     return;
   }

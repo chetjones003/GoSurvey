@@ -183,14 +183,19 @@ EXPECT LOG "held by a lock, so nothing can move."
 REDO
 CHECK ALL
 
-# --- a drain with a Fixed rim on a member holds it too; one off the group does not ---------------------------
+# --- a drain with a Fixed rim on a member sets its height; one off the group does not -------------------------
 CMD DRAIN Far, 195, 195, Rim 90
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
 EXPECT NOLOG "held by a lock"
 CMD DRAIN Pad Inlet, 100, 100, Range 100 110
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
 EXPECT NOLOG "held by a lock"
+# The rim sets the pad's height, so nothing is left to chase the 300 yd3 target.
 CMD DRAIN Pad Inlet, Rim 105
 CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
-EXPECT LOG "Every member of "Pad" is Fixed or held by a lock, so nothing can move."
+EXPECT LOG "GRADINGOPTIMIZE - nothing changed. Locks and Fixed drain rims set the height of every member of "Pad" that can move, so nothing is left free to reach the target."
+# A lock that the rim's height would lift is a contradiction for a pad that only shifts.
+CMD GRADINGGROUP Pad, Lock 40 40
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "GRADINGOPTIMIZE - nothing changed. The locks and Fixed drain rims on "Pad Edge" disagree: no shift of it meets them all (the one at "
 CHECK ALL

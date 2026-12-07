@@ -83,3 +83,28 @@ EXPECT NOLOG "held by a locked vertex"
 EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 0.6185 ft, tilted 3.82% falling toward 157 deg"
 EXPECT VERTEX FEATURELINE 0 0 20 20 102
 CHECK ALL
+
+# --- a member named after Mode or Edge sets only that member; Edge Slope needs side slopes -----------------------
+CMD GRADINGGROUP Pads, Unlock 20 20
+EXPECT LOG "GRADINGGROUP - "Pads": unlocked "West" vertex at 20.0000, 20.0000"
+CMD GRADINGGROUP Pads, Mode Shift, West
+EXPECT LOG "GRADINGGROUP - "Pads": 1 member(s) now shift."
+CMD GRADINGGROUP Pads, Mode Shift, Nowhere
+EXPECT LOG "GRADINGGROUP - no feature line is named "Nowhere"."
+CMD GRADINGGROUP Pads, Edge Slope, East
+EXPECT LOG "GRADINGGROUP - "East" has no side slopes to re-run, so it always keeps its footprint; Edge Slope does not apply."
+
+# --- Below holds one feature under another ------------------------------------------------------------------------
+CMD GRADINGRULE Pads, Below, West, East, 0.5
+EXPECT LOG "GRADINGRULE - "Pads": added rule 2, Must - "West" at least 0.5000 ft below "East"."
+
+# --- a Fixed rim with a sump sets West's grade at the drain to rim + sump depth, 104; East balances the net ------
+CMD DRAIN Sump, 50, 50, Rim 103, Sump 1 2
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview
+EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 1.3815 ft"
+EXPECT LOG "GRADINGOPTIMIZE -   "East": lower 1.3804 ft"
+EXPECT LOG "GRADINGOPTIMIZE - rules: 3 met, 0 broken."
+CMD GRADINGRULE Pads, Below, West, East, 6
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview
+EXPECT LOG "GRADINGOPTIMIZE - Must rule 3 broken: "West" at least 6.0000 ft below "East" (it is 1.38 ft below)."
+CHECK ALL

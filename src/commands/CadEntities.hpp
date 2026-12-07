@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -21,6 +22,7 @@
 #include "GoSurvey/PointCloud/Placement.hpp"
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Math/ucs.hpp>
+#include <GoSurvey/Terrain/gradingdefaults.hpp>
 
 /// A SPLINE entity (REQ-443 / issue #803): a 3D NURBS curve - see util/spline.hpp. Kept as the
 /// util type itself, with no wrapper, because it already is the whole entity (points, knots,
@@ -1844,12 +1846,74 @@ struct CadGradingRule {
   std::string drain;    ///< Fall: the drain to fall toward, by name, instead of (x1, y1)
 };
 
+/// ADR-0017: the words a member's mode, its edge and a rule's kind are typed and saved as, and how a report says
+/// them. One table each, shared by the commands and the drawing file.
+struct CadGradingModeName {
+  CadGradingGroupMember::Mode mode;
+  const char* word;   ///< typed and saved
+  const char* label;  ///< reported
+};
+inline constexpr CadGradingModeName kGradingModeNames[] = {
+    {CadGradingGroupMember::Mode::Auto, "auto", "auto"},
+    {CadGradingGroupMember::Mode::Fixed, "fixed", "fixed"},
+    {CadGradingGroupMember::Mode::Shift, "shift", "shift"},
+    {CadGradingGroupMember::Mode::ShiftTilt, "tilt", "shift + tilt"}};
+struct CadGradingEdgeName {
+  CadGradingGroupMember::Edge edge;
+  const char* word;
+  const char* label;
+};
+inline constexpr CadGradingEdgeName kGradingEdgeNames[] = {{CadGradingGroupMember::Edge::Slope, "slope", "slope"},
+                                                           {CadGradingGroupMember::Edge::Hard, "hard", "hard edge"}};
+struct CadGradingRuleKindName {
+  CadGradingRule::Kind kind;
+  const char* word;
+};
+inline constexpr CadGradingRuleKindName kGradingRuleKindNames[] = {
+    {CadGradingRule::Kind::Slope, "slope"}, {CadGradingRule::Kind::Fall, "fall"},
+    {CadGradingRule::Kind::Elevation, "elevation"}, {CadGradingRule::Kind::Range, "range"},
+    {CadGradingRule::Kind::Below, "below"}, {CadGradingRule::Kind::Depth, "depth"},
+    {CadGradingRule::Kind::Grade, "grade"}, {CadGradingRule::Kind::Cross, "cross"},
+    {CadGradingRule::Kind::Same, "same"}, {CadGradingRule::Kind::Drain, "drain"}};
+
+inline const CadGradingModeName& GradingModeName(CadGradingGroupMember::Mode mode) {
+  for (const auto& n : kGradingModeNames)
+    if (n.mode == mode) return n;
+  return kGradingModeNames[0];
+}
+inline const CadGradingEdgeName& GradingEdgeName(CadGradingGroupMember::Edge edge) {
+  for (const auto& n : kGradingEdgeNames)
+    if (n.edge == edge) return n;
+  return kGradingEdgeNames[0];
+}
+inline const char* GradingRuleKindWord(CadGradingRule::Kind kind) {
+  for (const auto& n : kGradingRuleKindNames)
+    if (n.kind == kind) return n.word;
+  return "drain";
+}
+/// False when \p word (lower case) names no mode, edge or rule kind.
+inline bool ParseGradingModeWord(std::string_view word, CadGradingGroupMember::Mode* out) {
+  for (const auto& n : kGradingModeNames)
+    if (word == n.word) return *out = n.mode, true;
+  return false;
+}
+inline bool ParseGradingEdgeWord(std::string_view word, CadGradingGroupMember::Edge* out) {
+  for (const auto& n : kGradingEdgeNames)
+    if (word == n.word) return *out = n.edge, true;
+  return false;
+}
+inline bool ParseGradingRuleKindWord(std::string_view word, CadGradingRule::Kind* out) {
+  for (const auto& n : kGradingRuleKindNames)
+    if (word == n.word) return *out = n.kind, true;
+  return false;
+}
+
 /// ADR-0017: a grading group's Grading Optimization settings, as last applied. Defaults match the typed command.
 struct CadGradingOptimizeSettings {
-  double toleranceFt3 = 0.27;       ///< target met within this (0.01 yd3); kGradingOptimizationToleranceFt3
-  double pondingMinDepthFt = 0.05;  ///< shallower water is a puddle; kPondingMinDepthFt
-  bool rigid = false;               ///< true: every member keeps its footprint and no source line moves
-  double searchSeconds = 30.0;      ///< issue #1783: the search keeps its best answer when this runs out
+  double toleranceFt3 = GoSurvey::Terrain::kGradingOptimizationToleranceFt3;  ///< target met within this
+  double pondingMinDepthFt = GoSurvey::Terrain::kPondingMinDepthFt;           ///< shallower water is a puddle
+  bool rigid = false;  ///< true: every member keeps its footprint and no source line moves
+  double searchSeconds = GoSurvey::Terrain::kGradingSearchSeconds;  ///< the search keeps its best answer after this
 };
 
 /// A named TIN surface (REQ-068).

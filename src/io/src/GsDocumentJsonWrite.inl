@@ -1448,13 +1448,8 @@ json BuildRoot(const AppCommandState& st) {
                       {"strips", member.strips ? json(*member.strips) : json::array()}};
           if (member.infill) row["infill"] = true;
           // ADR-0017: written only when not the default, so older groups keep their exact bytes.
-          switch (member.mode) {
-            case CadGradingGroupMember::Mode::Auto: break;
-            case CadGradingGroupMember::Mode::Fixed: row["mode"] = "fixed"; break;
-            case CadGradingGroupMember::Mode::Shift: row["mode"] = "shift"; break;
-            case CadGradingGroupMember::Mode::ShiftTilt: row["mode"] = "tilt"; break;
-          }
-          if (member.edge == CadGradingGroupMember::Edge::Hard) row["edge"] = "hard";
+          if (member.mode != CadGradingGroupMember::Mode::Auto) row["mode"] = GradingModeName(member.mode).word;
+          if (member.edge != CadGradingGroupMember::Edge::Slope) row["edge"] = GradingEdgeName(member.edge).word;
           o["gradingMembers"].push_back(std::move(row));
         }
         const CadGradingOptimizeSettings defaults;
@@ -1473,11 +1468,9 @@ json BuildRoot(const AppCommandState& st) {
         }
         // Issue #1783: written only once GRADINGRULE has edited them; until then a group has Must drain alone.
         if (s.gradingRulesSet) {
-          static constexpr const char* kKinds[] = {"slope", "fall", "elevation", "range", "below",
-                                                   "depth", "grade", "cross",     "same",  "drain"};
           json rules = json::array();
           for (const CadGradingRule& r : s.gradingRules) {
-            json row = {{"kind", kKinds[static_cast<int>(r.kind)]}, {"must", r.must}};
+            json row = {{"kind", GradingRuleKindWord(r.kind)}, {"must", r.must}};
             if (r.a != 0) row["a"] = r.a;
             if (r.b != 0) row["b"] = r.b;
             if (r.x1 != 0.0 || r.y1 != 0.0) row["p1"] = {r.x1, r.y1};

@@ -9,6 +9,8 @@ CMD DRAIN List
 EXPECT LOG "DRAIN - the drawing has no drains."
 CMD DRAIN Inlet 1
 EXPECT LOG "DRAIN - a new drain needs its x and y: DRAIN Inlet 1, <x>, <y>."
+CMD DRAIN list, 10, 10
+EXPECT LOG "DRAIN - "List" lists the drains, so a drain cannot be named that."
 
 CMD DRAIN Inlet 1, 100, 50, Rim 101.5
 EXPECT LOG "DRAIN - placed "Inlet 1" at 100.0000, 50.0000: RIM 101.5000."

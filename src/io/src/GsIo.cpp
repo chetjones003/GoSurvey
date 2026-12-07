@@ -1371,13 +1371,13 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
           log.push_back("Invalid grading group member in drawing.");
           return false;
         }
-        const auto knownWord = [&row](const char* key, std::initializer_list<const char*> words) {
-          if (!row.contains(key)) return true;
-          if (!row[key].is_string()) return false;
-          const std::string value = row[key].get<std::string>();
-          return std::any_of(words.begin(), words.end(), [&](const char* w) { return value == w; });
+        CadGradingGroupMember::Mode mode{};
+        CadGradingGroupMember::Edge edge{};
+        const auto knownWord = [&row](const char* key, const auto& parse) {
+          return !row.contains(key) || (row[key].is_string() && parse(row[key].get<std::string>()));
         };
-        if (!knownWord("mode", {"fixed", "shift", "tilt"}) || !knownWord("edge", {"hard"})) {
+        if (!knownWord("mode", [&](const std::string& w) { return ParseGradingModeWord(w, &mode); }) ||
+            !knownWord("edge", [&](const std::string& w) { return ParseGradingEdgeWord(w, &edge); })) {
           log.push_back("Invalid grading group member mode or edge in drawing.");
           return false;
         }

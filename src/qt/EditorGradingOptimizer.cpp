@@ -249,12 +249,7 @@ private:
     m_SideTabs = new QTabWidget(left);
     m_SideTabs->setDocumentMode(true);
     m_SideTabs->addTab(BuildRulesTab(), "Rules");
-    m_Moves = new QLabel(left);
-    m_Moves->setWordWrap(true);
-    m_Moves->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    m_Moves->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_Moves->setContentsMargins(6, 6, 6, 6);
-    m_SideTabs->addTab(m_Moves, "Moves");
+    m_SideTabs->addTab(BuildMembersTab(), "Members");
     leftBox->addWidget(m_SideTabs, 1);
     split->addWidget(left);
 
@@ -381,7 +376,7 @@ private:
     edit->addWidget(lock);
     edit->addWidget(drain);
     box->addLayout(edit);
-    m_RuleButtons = {addButton, must, remove, lock, drain, pick};
+    m_EditButtons = {addButton, must, remove, lock, drain, pick};
 
     connect(m_RuleText, &QLineEdit::returnPressed, this, [this] { AddRule(); });
     connect(addButton, &QPushButton::clicked, this, [this] { AddRule(); });
@@ -412,6 +407,92 @@ private:
            [this](double x, double y) { RunCommand("DRAIN " + NextDrainName() + ", " + World(x, y)); });
     });
     return tab;
+  }
+
+  // ADR-0017: the group's members, how each may move and how the answer on show moves it. Mode and Edge run
+  // GRADINGGROUP on that member, so each change is one undo step and restarts the search.
+  QWidget* BuildMembersTab() {
+    m_Members = new QTableWidget(0, 4, this);
+    m_Members->setHorizontalHeaderLabels({"Member", "Mode", "Edge", "Move"});
+    m_Members->verticalHeader()->setVisible(false);
+    m_Members->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_Members->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    m_Members->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_Members->setTextElideMode(Qt::ElideRight);
+    m_Members->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_Members->setSelectionMode(QAbstractItemView::NoSelection);
+    m_Members->setWordWrap(false);
+    m_Members->setToolTip("Mode: how a member may move (Auto shifts a flat member and tilts a sloped one). Edge: "
+                          "Slope re-runs its side slopes to the ground; Hard keeps its footprint.");
+    return m_Members;
+  }
+
+  // One row per member, with its mode and edge as the drawing has them.
+  void FillMembers() {
+    m_Members->setRowCount(0);
+    m_MemberRows.clear();
+    const CadSurface* group = GroupSurface();
+    if (!group) return;
+    m_MemberRows = GradingGroupMemberRows(m_State, *group);
+    const bool canEdit = ApplyBlockedReason().isEmpty();
+    m_Members->setRowCount(static_cast<int>(m_MemberRows.size()));
+    for (size_t i = 0; i < m_MemberRows.size(); ++i) {
+      const GradingMemberRow& row = m_MemberRows[i];
+      const int r = static_cast<int>(i);
+      const QString name = QString::fromStdString(row.name);
+      auto* item = new QTableWidgetItem(name);
+      item->setToolTip(name);
+      m_Members->setItem(r, 0, item);
+      auto* mode = new QComboBox(m_Members);
+      for (const CadGradingModeName& n : kGradingModeNames) {
+        QString label = QString::fromLatin1(n.label);
+        label[0] = label[0].toUpper();
+        mode->addItem(label, QString::fromLatin1(n.word));
+        if (n.mode == row.mode) mode->setCurrentIndex(mode->count() - 1);
+      }
+      mode->setEnabled(canEdit);
+      connect(mode, &QComboBox::activated, this, [this, name, mode] {
+        SetMember(name, "Mode " + mode->currentData().toString());
+      });
+      m_Members->setCellWidget(r, 1, mode);
+      auto* edge = new QComboBox(m_Members);
+      for (const CadGradingEdgeName& n : kGradingEdgeNames) {
+        QString label = QString::fromLatin1(n.label);
+        label[0] = label[0].toUpper();
+        edge->addItem(label, QString::fromLatin1(n.word));
+        if (n.edge == row.edge) edge->setCurrentIndex(edge->count() - 1);
+      }
+      // A member with no side slopes always keeps its footprint, so its edge is not a choice.
+      edge->setEnabled(canEdit && row.hasSlopes);
+      if (!row.hasSlopes) edge->setToolTip("No side slopes to re-run: it always keeps its footprint.");
+      connect(edge, &QComboBox::activated, this, [this, name, edge] {
+        SetMember(name, "Edge " + edge->currentData().toString());
+      });
+      m_Members->setCellWidget(r, 2, edge);
+      m_Members->setItem(r, 3, new QTableWidgetItem(QString()));
+    }
+  }
+
+  void SetMember(const QString& member, const QString& option) {
+    if (member.contains(',')) {
+      ShowStatus("Rename \"" + member + "\" to remove the comma from its name, then set it here.", true);
+    } else {
+      RunCommand("GRADINGGROUP " + Group() + ", " + option + ", " + member);
+    }
+    // Shows the drawing's value again (a refused change reverts), once the combo that asked has finished its signal.
+    QTimer::singleShot(0, this, [this] { FillMembers(); });
+  }
+
+  // How the answer on show moves each member, or blank before there is one.
+  void ShowMemberMoves(const std::vector<std::string>& moves) {
+    for (int r = 0; r < m_Members->rowCount(); ++r) {
+      const QString text = static_cast<size_t>(r) < moves.size() ? QString::fromStdString(moves[static_cast<size_t>(r)])
+                                                                 : QString();
+      if (QTableWidgetItem* item = m_Members->item(r, 3)) {
+        item->setText(text);
+        item->setToolTip(text);
+      }
+    }
   }
 
   // --- the drawing ----------------------------------------------------------------------------------------------------
@@ -475,37 +556,13 @@ private:
     m_Seconds->setValue(g.searchSeconds);
   }
 
-  // What the search depends on, as text: a change in it starts the search again.
-  std::string Signature() const {
-    std::string sig;
-    const auto add = [&sig](double v) { sig += std::to_string(v) + ";"; };
-    for (const CadSurface& s : m_State.drawing.cadSurfaces) {
-      sig += s.name + "|" + std::to_string(reinterpret_cast<std::uintptr_t>(s.tin.get())) + "|";
-      if (!s.gradingGroup) continue;
-      add(s.gradingRulesSet);
-      for (const CadGradingRule& r : s.gradingRules) {
-        add(static_cast<int>(r.kind)), add(r.must), add(static_cast<double>(r.a)), add(static_cast<double>(r.b));
-        add(r.x1), add(r.y1), add(r.x2), add(r.y2), add(r.v1), add(r.v2), add(r.points);
-        sig += r.drain + ";";
-      }
-      for (const CadGradingVertexLock& l : s.gradingLocks) add(l.x), add(l.y), add(static_cast<double>(l.lineId));
-      for (const CadGradingGroupMember& m : s.gradingMembers) add(static_cast<int>(m.mode)), add(static_cast<int>(m.edge));
-    }
-    for (const CadDrain& d : m_State.drawing.drains) {
-      sig += d.name + ";";
-      add(d.x), add(d.y), add(static_cast<int>(d.rim)), add(d.rimFt), add(d.hasRange), add(d.rimMinFt), add(d.rimMaxFt);
-      add(d.sumpDepthFt), add(d.sumpRadiusFt);
-    }
-    return sig;
-  }
-
   void SyncWithDrawing() {
     if (m_Picking) return;
     if (DrawingUid() != m_DrawingUid) {  // another drawing is active: this window was for the last one
       close();
       return;
     }
-    const std::string sig = Signature();
+    const std::string sig = GradingOptimizationInputsSignature(m_State);
     if (sig == m_Signature) return;
     m_Signature = sig;
     FillLists();
@@ -605,7 +662,7 @@ private:
     m_Debounce.stop();
     Abort();
     ++m_RunId;
-    m_Signature = Signature();
+    m_Signature = GradingOptimizationInputsSignature(m_State);
     m_Result = {};
     m_Answers.clear();
     m_Scene.candidates.clear();
@@ -619,7 +676,7 @@ private:
     m_Apply->setEnabled(false);
     m_Progress->setValue(0);
     m_Eta->clear();
-    m_Moves->clear();
+    FillMembers();
     for (QAbstractButton* b : m_AnswerGroup->buttons()) {
       b->setEnabled(false);
       b->setChecked(false);
@@ -630,7 +687,7 @@ private:
       t->note->setText(" ");
     }
     const bool canEdit = !m_Hooks.readOnly();
-    for (QPushButton* b : m_RuleButtons) b->setEnabled(canEdit);
+    for (QPushButton* b : m_EditButtons) b->setEnabled(canEdit);
     m_RuleText->setEnabled(canEdit);
 
     const auto refuse = [this](const std::string& why) {
@@ -676,9 +733,9 @@ private:
     RepaintViews();
 
     const int id = m_RunId;
-    const GradingSearchOptions options{ToleranceFt3(), m_PondingFt->value(), m_Seconds->value()};
+    const CadGradingOptimizeSettings settings = Settings();
     std::shared_ptr<const GradingOptimizationPicture> base = needPicture ? nullptr : m_Scene.picture;
-    m_Worker = std::thread([this, id, in, plan, options, base]() mutable {
+    m_Worker = std::thread([this, id, in, plan, settings, base]() mutable {
       if (!base) {
         auto picture = std::make_shared<const GradingOptimizationPicture>(GoSurvey::Terrain::PictureGradingOptimization(
             in.ground->vertsXyz, in.ground->indices, in.design->vertsXyz, in.design->indices,
@@ -712,14 +769,14 @@ private:
         QMetaObject::invokeMethod(this, [this, id, c, live, a] { OnCandidate(id, c, live, a); }, Qt::QueuedConnection);
       };
       GradingSearchResult result =
-          SearchGradingGroup(*plan, *in.ground, in.targetNetFt3, options, &m_StopSearch, onCandidate);
+          SearchGradingGroup(*plan, *in.ground, in.targetNetFt3, settings, &m_StopSearch, onCandidate);
       // The kept answers, judged on the fine raster as GRADINGOPTIMIZE reports them, and pictured.
       std::vector<ShownAnswer> shown;
       for (GradingAnswer& a : result.answers) {
         if (m_Abort.load()) return;
         bool ok = false;
         std::string why;
-        GradingAnswer fine = JudgeGradingAnswer(*plan, *in.ground, a.move, options.pondingMinDepthFt,
+        GradingAnswer fine = JudgeGradingAnswer(*plan, *in.ground, a.move, settings.pondingMinDepthFt,
                                                 GoSurvey::Terrain::kGradingOptimizationPictureCells, &ok, &why);
         if (ok) a.rules = fine.rules;
         shown.push_back({picture(a.move), a});
@@ -799,11 +856,7 @@ private:
     m_Scene.moved = s.picture;
     ShowFigures(s.answer, true);
     ShowRules(s.answer.rules, true);
-    const int p = m_State.displayLinearPrecision;
-    QStringList lines;
-    for (const std::string& line : DescribeGradingMove(*m_Searched.plan, s.answer.move, p))
-      lines << QString::fromStdString(line).toHtmlEscaped();
-    m_Moves->setText(lines.isEmpty() ? QString("Nothing moves.") : lines.join("<br>"));
+    ShowMemberMoves(DescribeGradingMemberMoves(*m_Searched.plan, s.answer.move, m_State.displayLinearPrecision));
 
     int broken = 0, brokenMust = 0;
     for (const GradingRuleStatus& r : s.answer.rules)
@@ -900,8 +953,8 @@ private:
     m_Scene.markers.clear();
     const CadSurface* group = GroupSurface();
     if (!group) return;
-    for (const CadGradingVertexLock& l : group->gradingLocks)
-      m_Scene.markers.push_back({Marker::Kind::Lock, l.x, l.y, 0.0, {}});
+    for (const GradingLockMark& l : GradingGroupLockMarks(m_State, *group))
+      m_Scene.markers.push_back({Marker::Kind::Lock, l.x, l.y, 0.0, l.wholeMember ? QString("fixed") : QString()});
     for (const CadDrain& d : m_State.drawing.drains)
       m_Scene.markers.push_back({Marker::Kind::Drain, d.x, d.y, 0.0, QString::fromStdString(d.name)});
     for (const CadGradingRule& r : EffectiveGradingRules(*group)) {
@@ -960,7 +1013,8 @@ private:
     std::string why;
     if (!PrepareGradingOptimization(m_State, m_Ground->currentText().toStdString(), Group().toStdString(), TargetYd3(),
                                     &now, &why) ||
-        now.ground != m_Searched.in.ground || now.design != m_Searched.in.design || Signature() != m_Signature) {
+        now.ground != m_Searched.in.ground || now.design != m_Searched.in.design ||
+        GradingOptimizationInputsSignature(m_State) != m_Signature) {
       ShowStatus("The drawing changed since this search; searching again.", true);
       Start();
       return;
@@ -1063,8 +1117,9 @@ private:
   QTabWidget* m_SideTabs = nullptr;
   QTableWidget* m_Rules = nullptr;
   QLineEdit* m_RuleText = nullptr;
-  std::vector<QPushButton*> m_RuleButtons;
-  QLabel* m_Moves = nullptr;
+  std::vector<QPushButton*> m_EditButtons;  ///< the Rules tab's buttons that change the drawing
+  QTableWidget* m_Members = nullptr;
+  std::vector<GradingMemberRow> m_MemberRows;
   QTabWidget* m_ViewTabs = nullptr;
   QWidget* m_Site = nullptr;
   QWidget* m_Plan = nullptr;

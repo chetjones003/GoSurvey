@@ -1,6 +1,7 @@
 #include <GoSurvey/Core/Units.hpp>
 #include "QtAnnotations.hpp"
 #include "QtText.hpp"
+#include "QtAccent.hpp"
 #include "CadCommands.hpp"
 #include "CadColor.hpp"
 #include "CadField.hpp"
@@ -2213,39 +2214,34 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
     painter.drawRect(QRectF(at + QPointF(0.0, 4.0), QSizeF(8.0, 6.0)));
     painter.drawArc(QRectF(at + QPointF(1.5, 0.0), QSizeF(5.0, 8.0)), 0, 180 * 16);
   };
-  // Each locked vertex of a grading group, at its elevation.
+  // The symbols take the chrome's accent tokens, so they follow the Dark and Light appearances.
+  const QtAccent& accent = QtAccentFor(!QCoreApplication::instance() ||
+                                       !QCoreApplication::instance()->property("cadLightTheme").toBool());
+  // Each locked vertex of a grading group at its elevation, and each Fixed member at the middle of its footprint.
   {
-    QPen lockPen(QColor(255, 196, 64), 1.5);
+    QPen lockPen(QColor(accent.strong), 1.5);
     lockPen.setCosmetic(true);
     painter.setPen(lockPen);
     painter.setBrush(Qt::NoBrush);
-    for (const CadSurface& surface : state.drawing.cadSurfaces)
-      for (const CadGradingVertexLock& lock : surface.gradingLocks) {
-        double z = 0.0;
-        const int ix = FindEntityIndexById(state.drawing.featureLineAttrs, lock.lineId);
-        if (ix >= 0 && static_cast<size_t>(ix) + 1 < state.drawing.featureLineOffsets.size())
-          for (int v = state.drawing.featureLineOffsets[static_cast<size_t>(ix)];
-               v < state.drawing.featureLineOffsets[static_cast<size_t>(ix) + 1]; ++v) {
-            const double* p = &state.drawing.featureLineVerts[static_cast<size_t>(v) * 3];
-            if (p[0] == lock.x && p[1] == lock.y) z = p[2];
-          }
-        const QPointF at = project(lock.x, lock.y, z);
-        painter.drawEllipse(at, 3.0, 3.0);
-        drawPadlock(at + QPointF(4.0, -12.0));
+    for (const CadSurface& surface : state.drawing.cadSurfaces) {
+      if (!surface.gradingGroup) continue;
+      for (const GradingLockMark& mark : GradingGroupLockMarks(state, surface)) {
+        const QPointF at = project(mark.x, mark.y, mark.z);
+        if (!mark.wholeMember) painter.drawEllipse(at, 3.0, 3.0);
+        drawPadlock(at + (mark.wholeMember ? QPointF(-4.0, -5.0) : QPointF(4.0, -12.0)));
       }
+    }
   }
   // Each drain is a grate symbol, a ring when it has a sump, and its name and rim beside it; a Fixed rim is a lock.
-  // Drawn at its rim, or the middle of its range, so it sits on the grade in a 3D view.
+  // Drawn where its rim sits on the grading group, so it sits on the grade in a 3D view.
   if (!state.drawing.drains.empty()) {
-    const QColor drainColor(80, 170, 255);
+    const QColor drainColor(accent.quiet);
     QPen drainPen(drainColor, 1.5);
     drainPen.setCosmetic(true);
     painter.setPen(drainPen);
     painter.setBrush(Qt::NoBrush);
     for (const CadDrain& drain : state.drawing.drains) {
-      const double z = drain.rim == CadDrain::Rim::Fixed ? drain.rimFt
-                       : drain.hasRange                  ? 0.5 * (drain.rimMinFt + drain.rimMaxFt)
-                                                         : 0.0;
+      const double z = GradingDrainElevation(state, drain);
       const QPointF at = project(drain.x, drain.y, z);
       constexpr double kHalf = 6.0;
       painter.drawRect(QRectF(at - QPointF(kHalf, kHalf), at + QPointF(kHalf, kHalf)));

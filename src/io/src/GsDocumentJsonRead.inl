@@ -1782,13 +1782,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           CadGradingGroupMember member;
           member.gradingId = row["gradingId"].get<std::uint64_t>();
           member.infill = row.value("infill", false);
-          const std::string mode = row.value("mode", std::string());
-          member.mode = mode == "fixed"   ? CadGradingGroupMember::Mode::Fixed
-                        : mode == "shift" ? CadGradingGroupMember::Mode::Shift
-                        : mode == "tilt"  ? CadGradingGroupMember::Mode::ShiftTilt
-                                          : CadGradingGroupMember::Mode::Auto;
-          member.edge = row.value("edge", std::string()) == "hard" ? CadGradingGroupMember::Edge::Hard
-                                                                   : CadGradingGroupMember::Edge::Slope;
+          (void)ParseGradingModeWord(row.value("mode", std::string()), &member.mode);  // absent: Auto
+          (void)ParseGradingEdgeWord(row.value("edge", std::string()), &member.edge);  // absent: Slope
           member.strips = std::make_shared<const std::vector<std::vector<double>>>(
               row["strips"].get<std::vector<std::vector<double>>>());
           s.gradingMembers.push_back(std::move(member));
@@ -1814,8 +1809,6 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
                 {row["lineId"].get<std::uint64_t>(), row["x"].get<double>(), row["y"].get<double>()});
           }
         if (el.contains("gradingRules") && el["gradingRules"].is_array()) {
-          static constexpr const char* kKinds[] = {"slope", "fall", "elevation", "range", "below",
-                                                   "depth", "grade", "cross",     "same",  "drain"};
           s.gradingRulesSet = true;
           const auto pair = [](const json& row, const char* key, double* a, double* b) {
             if (!row.contains(key)) return true;
@@ -1828,11 +1821,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           for (const auto& row : el["gradingRules"]) {
             CadGradingRule r;
             const std::string kind = row.is_object() ? row.value("kind", std::string()) : std::string();
-            const auto k = std::find(std::begin(kKinds), std::end(kKinds), kind);
-            bool ok = k != std::end(kKinds) && pair(row, "p1", &r.x1, &r.y1) && pair(row, "p2", &r.x2, &r.y2) &&
-                      pair(row, "v", &r.v1, &r.v2);
+            bool ok = ParseGradingRuleKindWord(kind, &r.kind) && pair(row, "p1", &r.x1, &r.y1) &&
+                      pair(row, "p2", &r.x2, &r.y2) && pair(row, "v", &r.v1, &r.v2);
             if (ok) {
-              r.kind = static_cast<CadGradingRule::Kind>(k - std::begin(kKinds));
               r.must = row.value("must", true);
               r.a = row.contains("a") && row["a"].is_number_unsigned() ? row["a"].get<std::uint64_t>() : 0;
               r.b = row.contains("b") && row["b"].is_number_unsigned() ? row["b"].get<std::uint64_t>() : 0;
