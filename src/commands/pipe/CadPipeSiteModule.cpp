@@ -614,6 +614,12 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              ExecuteDrainCommand(st, args, log);
            }});
+  reg.Add({"gradingrule", "",
+           "Grading Optimization rules: GRADINGRULE <group>[, List | <rule>[, Should] | Remove/Must/Should, <n>]",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             ExecuteGradingRuleCommand(st, args, log);
+           }});
   reg.Add({"gradinginfill", "",
            "Create a grading infill from a selected closed loop",
            CadCommandKind::None, false, true,

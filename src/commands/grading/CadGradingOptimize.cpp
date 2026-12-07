@@ -68,6 +68,25 @@ SolveSummary Summarize(const GradingOptimizationResult& r, int precision) {
 
 // A warning when \p design moved by \p offset leaves water standing, or empty when it drains. The window draws the
 // same check.
+// One line per broken rule, then a tally; nothing when the group has no rules.
+void ReportRules(const std::vector<GradingRuleStatus>& statuses, std::vector<std::string>& log) {
+  int met = 0, broken = 0, brokenMust = 0;
+  for (const GradingRuleStatus& s : statuses) {
+    if (s.met) {
+      ++met;
+      continue;
+    }
+    ++broken;
+    if (s.must) ++brokenMust;
+    const std::string which = s.number > 0 ? "rule " + std::to_string(s.number) : std::string("drain rule");
+    log.push_back(std::string("GRADINGOPTIMIZE - ") + (s.must ? "Must " : "Should ") + which + " broken: " + s.label +
+                  " (" + s.detail + ").");
+  }
+  if (statuses.empty()) return;
+  log.push_back("GRADINGOPTIMIZE - rules: " + std::to_string(met) + " met, " + std::to_string(broken) + " broken" +
+                (brokenMust > 0 ? " (" + std::to_string(brokenMust) + " Must)" : std::string()) + ".");
+}
+
 std::string PondingWarning(const AppCommandState& st, const CadTin& ground, const CadTin& design, double offset,
                            double minDepthFt) {
   const auto picture = GoSurvey::Terrain::PictureGradingOptimization(
@@ -198,6 +217,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
                   (r.elevationOffset == 0.0 ? std::string("already meets the target: ") : summary.move + ": ") +
                   volumes + (previewOnly && r.elevationOffset != 0.0 ? " Preview only; nothing changed." : ""));
+    ReportRules(JudgeGradingPlanAt(*solved.plan, r.elevationOffset, *solved.in.ground, options.pondingMinDepthFt), log);
     // Members move differently (Fixed, re-run slopes), so measure the moved group itself.
     if (const auto design = BuildMovedGradingGroup(*solved.plan, r.elevationOffset, nullptr))
       if (const std::string warning = PondingWarning(st, *solved.in.ground, *design, 0.0, options.pondingMinDepthFt);
@@ -211,10 +231,13 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
     return;
   }
 
+  // ADR-0017: an answer that breaks a rule may still be applied; the report says which and by how much.
+  const std::vector<GradingRuleStatus> statuses =
+      JudgeGradingPlanAt(*solved.plan, r.elevationOffset, *solved.in.ground, options.pondingMinDepthFt);
   if (!ApplyGradingOptimization(st, groupIx, *solved.plan, r.elevationOffset, options, log)) return;
   log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " + (r.elevationOffset > 0.0 ? "raised" : "lowered") +
                 summary.move.substr(summary.move.find(' ')) + ": " + volumes);
-  // The group has moved, so measure it where it is now.
+  ReportRules(statuses, log);
   const GradingPlanCounts counts = CountGradingPlan(*solved.plan);
   const auto plural = [](int n, const char* one, const char* many) {
     return std::to_string(n) + " " + (n == 1 ? one : many);

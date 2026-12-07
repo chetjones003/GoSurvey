@@ -1812,6 +1812,39 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
             s.gradingLocks.push_back(
                 {row["lineId"].get<std::uint64_t>(), row["x"].get<double>(), row["y"].get<double>()});
           }
+        if (el.contains("gradingRules") && el["gradingRules"].is_array()) {
+          static constexpr const char* kKinds[] = {"slope", "fall", "elevation", "range", "below",
+                                                   "depth", "grade", "cross",     "same",  "drain"};
+          s.gradingRulesSet = true;
+          const auto pair = [](const json& row, const char* key, double* a, double* b) {
+            if (!row.contains(key)) return true;
+            const json& v = row[key];
+            if (!v.is_array() || v.size() != 2 || !v[0].is_number() || !v[1].is_number()) return false;
+            *a = v[0].get<double>();
+            *b = v[1].get<double>();
+            return std::isfinite(*a) && std::isfinite(*b);
+          };
+          for (const auto& row : el["gradingRules"]) {
+            CadGradingRule r;
+            const std::string kind = row.is_object() ? row.value("kind", std::string()) : std::string();
+            const auto k = std::find(std::begin(kKinds), std::end(kKinds), kind);
+            bool ok = k != std::end(kKinds) && pair(row, "p1", &r.x1, &r.y1) && pair(row, "p2", &r.x2, &r.y2) &&
+                      pair(row, "v", &r.v1, &r.v2);
+            if (ok) {
+              r.kind = static_cast<CadGradingRule::Kind>(k - std::begin(kKinds));
+              r.must = row.value("must", true);
+              r.a = row.contains("a") && row["a"].is_number_unsigned() ? row["a"].get<std::uint64_t>() : 0;
+              r.b = row.contains("b") && row["b"].is_number_unsigned() ? row["b"].get<std::uint64_t>() : 0;
+              r.points = row.value("points", false);
+              r.drain = row.value("drain", std::string());
+            }
+            if (!ok) {
+              log.push_back("GRADINGRULE - a saved rule of a grading group is malformed and was not loaded.");
+              continue;
+            }
+            s.gradingRules.push_back(std::move(r));
+          }
+        }
       }
       s.name = el.value("name", std::string());
       if (s.name.empty())

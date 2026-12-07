@@ -66,6 +66,9 @@ drawing accepts only `Preview`.
 A read-only drawing still opens the window, so you can watch the solve, but Apply stays off. A
 group that is a data shortcut cannot be applied either: open its source drawing to move it.
 
+The answer is judged against the group's rules ([[Commands/gradingrule]]). Each broken rule is listed
+with how far off it is, Must or Should, then a tally. A broken rule does not stop Apply.
+
 When the result holds water, the command adds a warning with the number of low areas and the
 deepest one's depth and area. Water shallower than the ponding depth (0.05 ft unless you set
 another) is a puddle and is not reported. Water is taken to leave the site 20% of the group's size beyond its
@@ -99,6 +102,8 @@ source; run the optimization again afterwards to move the whole group together.
 ## Related
 
 - [[Commands/gradinggroup]]
+- [[Commands/gradingrule]]
+- [[Commands/drain]]
 - [[Commands/volumes]]
 - [[Point Groups and Surfaces]]
 - [[Command Reference]]

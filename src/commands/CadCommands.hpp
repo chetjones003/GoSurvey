@@ -1693,6 +1693,19 @@ struct GradingOptimizationStep;
     const GradingOptimizationPlan& plan, const CadTin& ground, double targetNetFt3, double toleranceFt3,
     const std::atomic<bool>* cancel,
     const std::function<void(const GoSurvey::Terrain::GradingOptimizationStep&)>& onStep);
+/// Issue #1783 / ADR-0017: how one rule fared on an answer. `excess` is how far past the rule it is, in the rule's own
+/// unit (ft, % or degrees), and infinite when the rule cannot be measured.
+struct GradingRuleStatus {
+  int number = 0;  ///< as GRADINGRULE lists it; 0 for a drain's own rule
+  std::string label, detail;
+  bool must = true, met = true;
+  double excess = 0.0;
+};
+/// The group's rules: as GRADINGRULE set them, or Must drain alone until they are first edited.
+[[nodiscard]] std::vector<CadGradingRule> EffectiveGradingRules(const CadSurface& group);
+/// Judges the plan's answer at \p offsetFt against its rules. Empty when the trial cannot be built.
+[[nodiscard]] std::vector<GradingRuleStatus> JudgeGradingPlanAt(const GradingOptimizationPlan& plan, double offsetFt,
+                                                                const CadTin& ground, double pondingMinDepthFt);
 /// Issue #1783: a drain's rim as its label shows it: "RIM 101.50", "RIM 101.00 to 102.00" or "RIM FREE".
 [[nodiscard]] std::string DrainRimText(const CadDrain& drain, int precision);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);

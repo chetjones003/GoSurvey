@@ -1470,6 +1470,24 @@ json BuildRoot(const AppCommandState& st) {
             locks.push_back({{"lineId", lock.lineId}, {"x", lock.x}, {"y", lock.y}});
           o["gradingLocks"] = std::move(locks);
         }
+        // Issue #1783: written only once GRADINGRULE has edited them; until then a group has Must drain alone.
+        if (s.gradingRulesSet) {
+          static constexpr const char* kKinds[] = {"slope", "fall", "elevation", "range", "below",
+                                                   "depth", "grade", "cross",     "same",  "drain"};
+          json rules = json::array();
+          for (const CadGradingRule& r : s.gradingRules) {
+            json row = {{"kind", kKinds[static_cast<int>(r.kind)]}, {"must", r.must}};
+            if (r.a != 0) row["a"] = r.a;
+            if (r.b != 0) row["b"] = r.b;
+            if (r.x1 != 0.0 || r.y1 != 0.0) row["p1"] = {r.x1, r.y1};
+            if (r.x2 != 0.0 || r.y2 != 0.0) row["p2"] = {r.x2, r.y2};
+            if (r.v1 != 0.0 || r.v2 != 0.0) row["v"] = {r.v1, r.v2};
+            if (r.points) row["points"] = true;
+            if (!r.drain.empty()) row["drain"] = r.drain;
+            rules.push_back(std::move(row));
+          }
+          o["gradingRules"] = std::move(rules);
+        }
       }
       // REQ-070: the style is a reference by name, and it is omitted when empty so a surface that
       // has never been given one writes exactly the bytes it wrote before styles existed.

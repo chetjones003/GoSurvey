@@ -512,6 +512,8 @@ void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name, s
 /// Issue #813: `GRADINGOPTIMIZE <ground>, <grading group>[, <target net yd3>][, Preview]`. Raises or lowers every
 /// member of the group by one offset, as one undo step, so cut and fill balance or reach the target.
 void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+/// Issue #1783: GRADINGRULE lists, adds, removes and sets the strength of a grading group's rules.
+void ExecuteGradingRuleCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 /// Issue #1783: DRAIN places, edits, lists and removes drains (see CadDrain).
 void ExecuteDrainCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 /// The whole of \p text as one finite number (no trailing characters), or false.

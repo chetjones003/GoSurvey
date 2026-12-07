@@ -1820,6 +1820,30 @@ struct CadGradingVertexLock {
   double x = 0.0, y = 0.0;  ///< drawing-local
 };
 
+/// Issue #1783 / ADR-0017: a rule Grading Optimization judges each answer by. A Must rule has to hold; a Should rule
+/// is kept when it can be. Members and lines are named by feature line id; points are drawing-local.
+struct CadGradingRule {
+  enum class Kind : std::uint8_t {
+    Slope,      ///< every triangle of member a slopes between v1 and v2 percent
+    Fall,       ///< member a falls toward (x1, y1), or drain `drain`, within v1 degrees
+    Elevation,  ///< the grade at (x1, y1) is v1
+    Range,      ///< the grade at (x1, y1) is between v1 and v2
+    Below,      ///< member a sits at least v1 ft below member b: where they are closest, or at (x1,y1) and (x2,y2)
+    Depth,      ///< member a cuts or fills no deeper than v1 ft
+    Grade,      ///< no segment of feature line a is steeper than v1 percent
+    Cross,      ///< the grade square to feature line a is no steeper than v1 percent
+    Same,       ///< the grade at (x1, y1) and at (x2, y2) is the same
+    Drain,      ///< no low area on the group holds water (the ponding check); drains let water out
+  };
+  Kind kind = Kind::Drain;
+  bool must = true;
+  std::uint64_t a = 0, b = 0;
+  double x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0;
+  double v1 = 0.0, v2 = 0.0;
+  bool points = false;  ///< Below: measured between (x1, y1) and (x2, y2) rather than where the members are closest
+  std::string drain;    ///< Fall: the drain to fall toward, by name, instead of (x1, y1)
+};
+
 /// ADR-0017: a grading group's Grading Optimization settings, as last applied. Defaults match the typed command.
 struct CadGradingOptimizeSettings {
   double toleranceFt3 = 0.27;       ///< target met within this (0.01 yd3); kGradingOptimizationToleranceFt3
@@ -1846,6 +1870,9 @@ struct CadSurface {
   std::vector<CadGradingGroupMember> gradingMembers;
   CadGradingOptimizeSettings gradingOptimize;  ///< meaningful only on a grading group
   std::vector<CadGradingVertexLock> gradingLocks;  ///< issue #1783: locked vertices, only on a grading group
+  /// Issue #1783: the group's rules. Until GRADINGRULE first edits them (gradingRulesSet), a group has one: Must drain.
+  std::vector<CadGradingRule> gradingRules;
+  bool gradingRulesSet = false;
   std::string name;  ///< Unique within the drawing.
   SurfaceKind kind = SurfaceKind::Tin;
   std::string description;
