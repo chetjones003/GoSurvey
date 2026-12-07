@@ -1,6 +1,7 @@
 #include <GoSurvey/Core/Units.hpp>
 #include "QtAnnotations.hpp"
 #include "QtText.hpp"
+#include "QtAccent.hpp"
 #include "CadCommands.hpp"
 #include "CadColor.hpp"
 #include "CadField.hpp"
@@ -2206,6 +2207,55 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       const double rx = line.origin.x + line.rightWidth * line.direction.x;
       const double ry = line.origin.y + line.rightWidth * line.direction.y;
       painter.drawText(project(rx, ry, 0.0) + QPointF(4.0, -4.0), QString::fromStdString(line.name));
+    }
+  }
+  // Issue #1783: a lock (ADR-0017) is a small padlock: a body with a shackle over it, its top left at \p at.
+  const auto drawPadlock = [&painter](QPointF at) {
+    painter.drawRect(QRectF(at + QPointF(0.0, 4.0), QSizeF(8.0, 6.0)));
+    painter.drawArc(QRectF(at + QPointF(1.5, 0.0), QSizeF(5.0, 8.0)), 0, 180 * 16);
+  };
+  // The symbols take the chrome's accent tokens, so they follow the Dark and Light appearances.
+  const QtAccent& accent = QtAccentFor(!QCoreApplication::instance() ||
+                                       !QCoreApplication::instance()->property("cadLightTheme").toBool());
+  // Each locked vertex of a grading group at its elevation, and each Fixed member at the middle of its footprint.
+  {
+    QPen lockPen(QColor(accent.strong), 1.5);
+    lockPen.setCosmetic(true);
+    painter.setPen(lockPen);
+    painter.setBrush(Qt::NoBrush);
+    for (const CadSurface& surface : state.drawing.cadSurfaces) {
+      if (!surface.gradingGroup) continue;
+      for (const GradingLockMark& mark : GradingGroupLockMarks(state, surface)) {
+        const QPointF at = project(mark.x, mark.y, mark.z);
+        if (!mark.wholeMember) painter.drawEllipse(at, 3.0, 3.0);
+        drawPadlock(at + (mark.wholeMember ? QPointF(-4.0, -5.0) : QPointF(4.0, -12.0)));
+      }
+    }
+  }
+  // Each drain is a grate symbol, a ring when it has a sump, and its name and rim beside it; a Fixed rim is a lock.
+  // Drawn where its rim sits on the grading group, so it sits on the grade in a 3D view.
+  if (!state.drawing.drains.empty()) {
+    const QColor drainColor(accent.quiet);
+    QPen drainPen(drainColor, 1.5);
+    drainPen.setCosmetic(true);
+    painter.setPen(drainPen);
+    painter.setBrush(Qt::NoBrush);
+    for (const CadDrain& drain : state.drawing.drains) {
+      const double z = GradingDrainElevation(state, drain);
+      const QPointF at = project(drain.x, drain.y, z);
+      constexpr double kHalf = 6.0;
+      painter.drawRect(QRectF(at - QPointF(kHalf, kHalf), at + QPointF(kHalf, kHalf)));
+      for (double t : {-kHalf / 2.0, 0.0, kHalf / 2.0})
+        painter.drawLine(at + QPointF(t, -kHalf), at + QPointF(t, kHalf));
+      if (drain.sumpDepthFt > 0.0) {
+        const QPointF edge = project(drain.x + drain.sumpRadiusFt, drain.y, z);
+        const double r = std::max(kHalf + 3.0, std::hypot(edge.x() - at.x(), edge.y() - at.y()));
+        painter.drawEllipse(at, r, r);
+      }
+      painter.drawText(at + QPointF(kHalf + 4.0, -2.0), QString::fromStdString(drain.name));
+      painter.drawText(at + QPointF(kHalf + 4.0, 11.0),
+                       QString::fromStdString(DrainRimText(drain, state.displayLinearPrecision)));
+      if (drain.rim == CadDrain::Rim::Fixed) drawPadlock(at + QPointF(-kHalf - 12.0, -kHalf - 4.0));
     }
   }
   painter.restore();

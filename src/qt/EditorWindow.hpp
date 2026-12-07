@@ -288,7 +288,8 @@ private:
   [[nodiscard]] QString RunPipeRunDialog();
   /// Issue #813: the Grading Optimization window (EditorGradingOptimizer.cpp): watch the solver step by step, then Apply.
   /// Returns the GRADINGOPTIMIZE command to submit for the applied result; empty when closed without applying.
-  [[nodiscard]] QString RunGradingOptimizationDialog();
+  /// Issue #1783: opens the modeless Grading Optimization window, or brings back the one already open.
+  void ShowGradingOptimizationWindow();
   void RefreshPipeFittingPalette(QDialog* dialog);
   void ShowBlockEditorPicker();
   void ShowConnectionModes();
@@ -356,6 +357,7 @@ private:
   QDockWidget* m_PropertiesDock = nullptr;
   QDockWidget* m_ToolspaceDock = nullptr;
   QPointer<PdfWindow> m_LastActivePdf;
+  QPointer<QDialog> m_GradingOptimizer;  ///< issue #1783: the open Grading Optimization window
   QToolBar* m_PropertiesRail = nullptr;
   QToolBar* m_ToolspaceRail = nullptr;
   bool m_PropertiesRailInstalled = false;

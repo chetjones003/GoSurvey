@@ -379,6 +379,50 @@ TEST_CASE("Grading optimization refuses inputs it cannot solve, with a reason", 
   CHECK(malformed.evaluations == 0);
 }
 
+// ADR-0017: a re-daylight trial grows the footprint as the design rises, so net is not linear in the offset.
+TEST_CASE("Grading optimization reaches the target when net volume bends with the offset",
+          "[volume][grading-optimize]") {
+  using GoSurvey::Terrain::kGradingOptimizationToleranceFt3;
+  using GoSurvey::Terrain::OptimizeGradingOffset;
+
+  // Net = 1000 (o - 1.5) + 400 o^2: the slope at 0 sends the first estimate to 1.5, past the answer.
+  const auto bent = [](double o, SurfaceVolumeResult* v) {
+    v->overlapped = true;
+    v->commonAreaFt2 = 1000.0 + 800.0 * o;
+    v->netFt3 = 1000.0 * (o - 1.5) + 400.0 * o * o;
+    return true;
+  };
+  const auto r = OptimizeGradingOffset(bent, 0.0);
+  REQUIRE(r.succeeded);
+  CHECK(std::abs(r.targetErrorFt3) <= kGradingOptimizationToleranceFt3);
+  CHECK_THAT(r.elevationOffset, WithinAbs((-1000.0 + std::sqrt(1000.0 * 1000.0 + 4.0 * 400.0 * 1500.0)) / 800.0,
+                                         1e-3));
+  CHECK(r.evaluations > 2);  // it took real steps, not one linear jump
+
+  // A trial that cannot be built ends the search with a failure, not a made-up answer.
+  const auto refuses = [](double o, SurfaceVolumeResult* v) {
+    if (o != 0.0) return false;
+    v->overlapped = true;
+    v->commonAreaFt2 = 100.0;
+    v->netFt3 = -500.0;
+    return true;
+  };
+  const auto failed = OptimizeGradingOffset(refuses, 0.0);
+  CHECK_FALSE(failed.succeeded);
+  CHECK(failed.elevationOffset == 0.0);
+
+  // A looser tolerance stops sooner, still inside it; a tolerance that is not above zero is refused.
+  const auto loose = OptimizeGradingOffset(bent, 0.0, 200.0);
+  REQUIRE(loose.succeeded);
+  CHECK(std::abs(loose.targetErrorFt3) <= 200.0);
+  CHECK(loose.evaluations < r.evaluations);
+  for (const double bad : {0.0, -1.0, std::nan("")}) {
+    const auto refused = OptimizeGradingOffset(bent, 0.0, bad);
+    CHECK_FALSE(refused.succeeded);
+    CHECK(refused.evaluations == 0);
+  }
+}
+
 namespace {
 // A regular grid TIN over [x0,x1] x [y0,y1] with elevations from `z`.
 template <class F>
@@ -414,6 +458,14 @@ TEST_CASE("A bowl in the design holds water and a sloped design does not", "[vol
   CHECK(wet.ponds[0].volumeFt3 == Catch::Approx(3927.0).epsilon(0.04));
   CHECK(wet.ponds[0].waterElevation == Catch::Approx(10.0).margin(0.05));
   CHECK(wet.ponds[0].centroidX == Catch::Approx(50.0).margin(1.0));
+  // The 1 ft bowl is reported down to a 0.9 ft threshold and not past it.
+  CHECK(FindGradingPonding(picture, 0.0, 0.9).ponds.size() == 1);
+  CHECK(FindGradingPonding(picture, 0.0, 1.2).ponds.empty());
+  // A drain at the bottom lets it all out; one up the side leaves the water below it standing.
+  CHECK(FindGradingPonding(picture, 0.0, kPondingMinDepthFt, {50.0, 50.0}).ponds.empty());
+  const GradingPonding perched = FindGradingPonding(picture, 0.0, kPondingMinDepthFt, {50.0, 80.0});
+  REQUIRE(perched.ponds.size() == 1);
+  CHECK(perched.ponds[0].waterElevation == Catch::Approx(9.0 + 0.0004 * 900).margin(0.05));
 
   const FlatRect slope = MakeGrid(0, 0, 100, 100, 5, [](double x, double) { return 10.0 + 0.02 * x; });
   const auto dryPicture = PictureGradingOptimization(ground.vertsXyz, ground.indices, slope.vertsXyz, slope.indices, 40000, 50);

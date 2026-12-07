@@ -48,6 +48,42 @@ Enter, Esc and dynamic-input routing, prompt text and the select-objects box for
 [ADR-0012](docs/adr/0012-command-modules-and-step-engine.md).
 _Avoid_: per-command click/Enter/Esc handler.
 
+## Grading
+
+**Grading group**: A surface built from the baked strips of its member gradings and infills. The group is the
+design surface that `VOLUMES` and Grading Optimization compare with the ground.
+
+**Member mode**: How Grading Optimization may move one member of a grading group: **Fixed**, **Shift** (up or
+down) or **Shift + tilt** (a plane added to its drawn grades). See
+[ADR-0017](docs/adr/0017-grading-optimization-moves-sources-and-re-daylights.md).
+
+**Re-daylight**: Re-run a member's daylight grading against the ground after its baseline moves, so its side
+slopes and footprint follow. The alternative is a **hard edge**, which keeps the footprint. See
+[ADR-0017](docs/adr/0017-grading-optimization-moves-sources-and-re-daylights.md).
+_Avoid_: regrade (ambiguous with editing the grading's slopes).
+
+**Feature**: One thing Grading Optimization moves as a unit: a feature line together with every grading and infill
+built on it. Its members share one mode and move together.
+_Avoid_: unit (the code's word for it).
+
+**Drain**: A catch basin or inlet: a point with a rim elevation, fixed or free within a range, and an optional
+sump. Grading Optimization makes the surface meet the rim and can make areas fall toward it. Water that reaches a
+drain runs away, so it never counts as ponding.
+
+**Sump**: The pit under a drain, given as a depth and a radius. It is sunk into the grading group under it: the
+surface dips that deep at the drain and climbs back to the grade at the radius, so `VOLUMES` counts its cut. A
+Fixed rim sets the grade at the bottom of the sump.
+
+**Lock**: A feature-line vertex Grading Optimization may not move up or down. Locks, like Fixed drain rims, pin
+the feature's shift and tilt; when they disagree, or leave nothing free to move, the optimizer refuses.
+
+**Must / Should rule**: A Grading Optimization rule's strength. The optimizer ranks answers by fewest broken Must
+rules, then by how far they break, then the same for Should rules, then earthwork. A Must rule can still break when
+nothing meets it; the result says so and Apply is still allowed. Locks are not rules: they always hold.
+
+**Ponding**: Water standing in a low area with no way out, at least 0.05 ft deep, on or against a grading group.
+Grading Optimization warns about it; a drain rule counts it as broken.
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.

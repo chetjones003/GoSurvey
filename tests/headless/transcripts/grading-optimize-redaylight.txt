@@ -1,0 +1,201 @@
+# Issue #1783 / ADR-0017 - GRADINGOPTIMIZE re-runs side slopes. The group's pad and its daylight grading move
+# together: Apply raises the pad's baseline feature line, re-runs the daylight line against the ground, and
+# rebuilds the group, all as one undo step. Rigid keeps the v1 behaviour (footprints fixed).
+#
+# The ground is the ramp z = 100 + 0.05x over 200 x 200 (as in req371). The pad is the 120 x 120 square
+# (40,40)-(160,160) at elevation 104, 1 ft below the ground's average under it, graded out at cut 2:1 and
+# fill 3:1. The group is the pad (an infill on its edge) plus its daylight grading.
+
+NEW
+
+CMD SURFACECREATE Existing Ground
+CMD SURFACEADDPOINT Existing Ground, 0, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 200, 0, 110
+CMD SURFACEADDPOINT Existing Ground, 200, 200, 110
+CMD SURFACEADDPOINT Existing Ground, 0, 200, 100
+CMD SURFACEREBUILD Existing Ground
+EXPECT SURFACES 1
+
+CMD FEATURELINE Pad Edge
+CMD 40,40,104
+CMD 160,40,104
+CMD 160,160,104
+CMD 40,160,104
+CMD CLOSE
+ESC
+
+BOX 30 30 170 170 WINDOW
+CMD GRADING
+CMD
+EXPECT LOG "daylight line "Pad Edge Daylight" created"
+EXPECT LOG "4 of 4 stations daylighted"
+ESC
+CHECK ALL
+
+# Group the daylight grading, then infill the pad on its edge.
+CMD SELECT
+ESC
+# A window takes the pad edge and its daylight line but not the ground; a smaller one gives the edge back.
+BOX 25 25 180 180 WINDOW
+BOX 38 38 162 162 WINDOW SUBTRACT
+EXPECT SELECTED 1
+CMD GRADINGGROUP Pad
+CMD SELECT
+ESC
+BOX 38 38 162 162 WINDOW
+EXPECT SELECTED 1
+CMD GRADINGINFILL Pad
+EXPECT LOG "GRADINGINFILL - added/refreshed 1 boundary member(s) in "Pad"."
+CMD SELECT
+ESC
+CMD VOLUMES Existing Ground, Pad
+EXPECT LOG "net -620.5454 yd3"
+CHECK ALL
+
+# --- Rigid and re-daylight answer differently: re-run slopes change the footprint, so less lift is needed ---
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Rigid, Preview
+EXPECT LOG ""Pad" raise by 0.9788 ft"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
+EXPECT LOG ""Pad" raise by 0.9163 ft"
+EXPECT LOG "Preview only; nothing changed."
+EXPECT ELEVATION FEATURELINE 0 104
+EXPECT VERTEX FEATURELINE 1 0 35.253967 35.253967 101.762698
+
+# --- Apply moves the sources: the pad edge rises and the daylight line is re-run further out -------------
+CMD GRADINGOPTIMIZE Existing Ground, Pad
+EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by 0.9163 ft"
+EXPECT LOG "side slopes re-run to the ground on 1 grading"
+EXPECT ELEVATION FEATURELINE 0 104.9163
+# The west corner was 2.25 ft of fill at 3:1; now 2.92 ft, it daylights 3.1 ft further out along the diagonal:
+# 104.9163 - t/3 = 102 - 0.05 t / sqrt(2) gives t = 9.787, so x = y = 40 - t / sqrt(2) = 33.0795.
+EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
+CMD VOLUMES Existing Ground, Pad
+EXPECT NOLOG "net -620.5454 yd3"
+CHECK ALL
+
+# A balanced group finds nothing more to move.
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Balance, Preview
+EXPECT LOG ""Pad" already meets the target: "
+
+# --- one undo puts the pad edge, the daylight line and the group back together; redo reapplies ------
+UNDO
+EXPECT ELEVATION FEATURELINE 0 104
+EXPECT VERTEX FEATURELINE 1 0 35.253967 35.253967 101.762698
+CMD VOLUMES Existing Ground, Pad
+EXPECT NOLOG "net 0.0002 yd3"
+REDO
+EXPECT ELEVATION FEATURELINE 0 104.9163
+EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
+CHECK ALL
+
+# --- the moved sources survive DWG save and reopen -----------------------------------------------------
+SAVEAS %OUT%/grading-optimize-redaylight.dwg
+NEW
+OPEN %OUT%/grading-optimize-redaylight.dwg
+EXPECT ELEVATION FEATURELINE 0 104.9163
+EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Balance, Preview
+EXPECT LOG ""Pad" already meets the target: "
+CHECK ALL
+
+# --- Rigid moves only the group: the pad edge and the daylight line stay where they are --------------
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 100, Rigid
+EXPECT LOG "GRADINGOPTIMIZE - "Pad" raised by "
+EXPECT NOLOG "side slopes re-run"
+EXPECT ELEVATION FEATURELINE 0 104.9163
+EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
+CHECK ALL
+
+# --- member modes and edges (ADR-0017): List shows them; Mode/Edge set them on the selected members --------
+CMD SELECT
+ESC
+CMD GRADINGGROUP Pad, List
+EXPECT LOG " - auto, slope"
+# The group's own surface now fills the daylight window, so pick the pad edge: a baseline stands for its grading.
+BOX 38 38 162 162 WINDOW
+EXPECT SELECTED 1
+CMD GRADINGGROUP Pad, Mode Sideways
+EXPECT LOG "GRADINGGROUP - Mode is Auto, Fixed, Shift or Tilt, not "sideways"."
+CMD GRADINGGROUP Pad, Mode Fixed
+EXPECT LOG "GRADINGGROUP - "Pad": 2 member(s) now fixed."
+# The pad edge is both the grading's baseline and the infill's boundary, so both members are Fixed.
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 100, Redaylight, Preview
+EXPECT LOG "Every member of "Pad" is Fixed, so nothing can move."
+UNDO
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 100, Redaylight, Preview
+EXPECT NOLOG "is Fixed"
+
+# A hard edge moves whole: the daylight line keeps its footprint and rises with the pad.
+BOX 38 38 162 162 WINDOW
+CMD GRADINGGROUP Pad, Edge Hard
+EXPECT LOG "GRADINGGROUP - "Pad": 2 member(s) now hard edge."
+CMD SELECT
+ESC
+CMD GRADINGGROUP Pad, List
+EXPECT LOG " - auto, hard edge"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 150, Redaylight, Tolerance 5
+EXPECT LOG "1 grading moved whole, keeping the footprint"
+EXPECT NOLOG "side slopes re-run"
+# Same x and y as before; z is 101.653973 plus the 0.0779 ft lift.
+EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.731903
+CHECK ALL
+
+# --- modes, edges and the Apply's settings survive DWG save and reopen ---------------------------------
+SAVEAS %OUT%/grading-optimize-modes.dwg
+NEW
+OPEN %OUT%/grading-optimize-modes.dwg
+CMD GRADINGGROUP Pad, List
+EXPECT LOG " - auto, hard edge"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 200, Preview
+EXPECT LOG "within 5.0000 yd3"
+CHECK ALL
+
+# --- locks (ADR-0017): a locked vertex holds its member, and the infill on it, at the drawn elevation -------
+CMD GRADINGGROUP Pad, Lock 70 70
+EXPECT LOG "GRADINGGROUP - no vertex of a member of "Pad" lies within 0.5 ft of that point."
+CMD GRADINGGROUP Pad, Lock here
+EXPECT LOG "GRADINGGROUP - Lock needs an x and a y, not "here"."
+CMD GRADINGGROUP Pad, Lock 40.2 39.9
+EXPECT LOG "GRADINGGROUP - "Pad": locked "Pad Edge" vertex at 40.0000, 40.0000, elevation "
+CMD GRADINGGROUP Pad, Lock 40 40
+EXPECT LOG "is already locked."
+CMD GRADINGGROUP Pad, List
+EXPECT LOG "  lock: "Pad Edge" vertex at 40.0000, 40.0000, elevation "
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "Every member of "Pad" is Fixed or held by a lock, so nothing can move."
+CHECK ALL
+
+# Locks survive DWG save and reopen.
+SAVEAS %OUT%/grading-optimize-locks.dwg
+NEW
+OPEN %OUT%/grading-optimize-locks.dwg
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "nothing changed. Every member of "Pad" is Fixed or held by a lock"
+CMD GRADINGGROUP Pad, Unlock 45 45
+EXPECT LOG "GRADINGGROUP - "Pad" has no lock within 0.5 ft of that point."
+CMD GRADINGGROUP Pad, Unlock 40.3 40
+EXPECT LOG "GRADINGGROUP - "Pad": unlocked "Pad Edge" vertex at 40.0000, 40.0000"
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT NOLOG "held by a lock"
+UNDO
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "held by a lock, so nothing can move."
+REDO
+CHECK ALL
+
+# --- a drain with a Fixed rim on a member sets its height; one off the group does not -------------------------
+CMD DRAIN Far, 195, 195, Rim 90
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT NOLOG "held by a lock"
+CMD DRAIN Pad Inlet, 100, 100, Range 100 110
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT NOLOG "held by a lock"
+# The rim sets the pad's height, so nothing is left to chase the 300 yd3 target.
+CMD DRAIN Pad Inlet, Rim 105
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "GRADINGOPTIMIZE - nothing changed. Locks and Fixed drain rims set the height of every member of "Pad" that can move, so nothing is left free to reach the target."
+# A lock that the rim's height would lift is a contradiction for a pad that only shifts.
+CMD GRADINGGROUP Pad, Lock 40 40
+CMD GRADINGOPTIMIZE Existing Ground, Pad, 300, Preview
+EXPECT LOG "GRADINGOPTIMIZE - nothing changed. The locks and Fixed drain rims on "Pad Edge" disagree: no shift of it meets them all (the one at "
+CHECK ALL

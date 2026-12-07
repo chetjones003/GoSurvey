@@ -347,6 +347,11 @@
       "status": "audited"
     },
     {
+      "path": "src/qt/EditorGradingOptimizer3D.cpp",
+      "system": "GoSurveyEditor",
+      "status": "audited"
+    },
+    {
       "path": "src/qt/EditorPipePalette.cpp",
       "system": "GoSurveyEditor",
       "status": "audited"

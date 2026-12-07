@@ -1680,6 +1680,42 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       st.drawing.surfaceProfiles.push_back(std::move(p));
     }
   }
+  st.drawing.drains.clear();
+  if (doc.contains("drains") && doc["drains"].is_array()) {
+    const auto finite = [](const json& v) { return v.is_number() && std::isfinite(v.get<double>()); };
+    const auto pair = [&finite](const json& el, const char* key, double* a, double* b) {
+      const json& v = el[key];
+      if (!v.is_array() || v.size() != 2 || !finite(v[0]) || !finite(v[1])) return false;
+      *a = v[0].get<double>();
+      *b = v[1].get<double>();
+      return true;
+    };
+    for (const auto& el : doc["drains"]) {
+      if (!el.is_object()) continue;
+      CadDrain d;
+      d.name = el.value("name", std::string());
+      bool ok = !d.name.empty() && el.contains("x") && el.contains("y") && finite(el["x"]) && finite(el["y"]);
+      if (ok) {
+        d.x = el["x"].get<double>();
+        d.y = el["y"].get<double>();
+      }
+      if (ok && el.contains("rimFt")) {
+        ok = finite(el["rimFt"]) && !el.contains("rimRangeFt");
+        d.rim = CadDrain::Rim::Fixed;
+        if (ok) d.rimFt = el["rimFt"].get<double>();
+      } else if (ok && el.contains("rimRangeFt")) {
+        ok = pair(el, "rimRangeFt", &d.rimMinFt, &d.rimMaxFt) && d.rimMinFt <= d.rimMaxFt;
+        d.hasRange = true;
+      }
+      if (ok && el.contains("sumpFt"))
+        ok = pair(el, "sumpFt", &d.sumpDepthFt, &d.sumpRadiusFt) && d.sumpDepthFt > 0.0 && d.sumpRadiusFt > 0.0;
+      if (!ok) {
+        log.push_back("DRAIN - a saved drain \"" + d.name + "\" is malformed and was not loaded.");
+        continue;
+      }
+      st.drawing.drains.push_back(std::move(d));
+    }
+  }
   for (alignment::Alignment& a : st.drawing.alignments) {
     if (a.labelSet.empty()) continue;
     if (AlignmentLabelSets::Find(st.drawing.alignmentLabelSets, a.labelSet) != nullptr) continue;
@@ -1746,9 +1782,61 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           CadGradingGroupMember member;
           member.gradingId = row["gradingId"].get<std::uint64_t>();
           member.infill = row.value("infill", false);
+          // Absent is Auto and Slope; ValidateDocumentJson has already refused a word that is neither.
+          (void)ParseGradingModeWord(row.value("mode", std::string()), &member.mode);
+          (void)ParseGradingEdgeWord(row.value("edge", std::string()), &member.edge);
           member.strips = std::make_shared<const std::vector<std::vector<double>>>(
               row["strips"].get<std::vector<std::vector<double>>>());
           s.gradingMembers.push_back(std::move(member));
+        }
+        if (el.contains("gradingOptimize") && el["gradingOptimize"].is_object()) {
+          const auto& g = el["gradingOptimize"];
+          CadGradingOptimizeSettings& settings = s.gradingOptimize;
+          settings.toleranceFt3 = g.value("toleranceFt3", settings.toleranceFt3);
+          settings.pondingMinDepthFt = g.value("pondingMinDepthFt", settings.pondingMinDepthFt);
+          settings.rigid = g.value("rigid", settings.rigid);
+          settings.searchSeconds = g.value("searchSeconds", settings.searchSeconds);
+        }
+        if (el.contains("gradingLocks") && el["gradingLocks"].is_array())
+          for (const auto& row : el["gradingLocks"]) {
+            const bool ok = row.is_object() && row.contains("lineId") && row["lineId"].is_number_unsigned() &&
+                            row.contains("x") && row["x"].is_number() && row.contains("y") && row["y"].is_number() &&
+                            std::isfinite(row["x"].get<double>()) && std::isfinite(row["y"].get<double>());
+            if (!ok) {
+              log.push_back("GRADINGGROUP - a saved lock of a grading group is malformed and was not loaded.");
+              continue;
+            }
+            s.gradingLocks.push_back(
+                {row["lineId"].get<std::uint64_t>(), row["x"].get<double>(), row["y"].get<double>()});
+          }
+        if (el.contains("gradingRules") && el["gradingRules"].is_array()) {
+          s.gradingRulesSet = true;
+          const auto pair = [](const json& row, const char* key, double* a, double* b) {
+            if (!row.contains(key)) return true;
+            const json& v = row[key];
+            if (!v.is_array() || v.size() != 2 || !v[0].is_number() || !v[1].is_number()) return false;
+            *a = v[0].get<double>();
+            *b = v[1].get<double>();
+            return std::isfinite(*a) && std::isfinite(*b);
+          };
+          for (const auto& row : el["gradingRules"]) {
+            CadGradingRule r;
+            const std::string kind = row.is_object() ? row.value("kind", std::string()) : std::string();
+            bool ok = ParseGradingRuleKindWord(kind, &r.kind) && pair(row, "p1", &r.x1, &r.y1) &&
+                      pair(row, "p2", &r.x2, &r.y2) && pair(row, "v", &r.v1, &r.v2);
+            if (ok) {
+              r.must = row.value("must", true);
+              r.a = row.contains("a") && row["a"].is_number_unsigned() ? row["a"].get<std::uint64_t>() : 0;
+              r.b = row.contains("b") && row["b"].is_number_unsigned() ? row["b"].get<std::uint64_t>() : 0;
+              r.points = row.value("points", false);
+              r.drain = row.value("drain", std::string());
+            }
+            if (!ok) {
+              log.push_back("GRADINGRULE - a saved rule of a grading group is malformed and was not loaded.");
+              continue;
+            }
+            s.gradingRules.push_back(std::move(r));
+          }
         }
       }
       s.name = el.value("name", std::string());

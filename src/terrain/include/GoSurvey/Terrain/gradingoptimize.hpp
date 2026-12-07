@@ -6,6 +6,7 @@
 /// Pure and GUI-free. It uses `ComputeSurfaceVolume`, so the volume it reaches is exactly what
 /// `VOLUMES <ground>, <design>` reports for the shifted surface.
 
+#include <GoSurvey/Terrain/gradingdefaults.hpp>
 #include <GoSurvey/Terrain/surfacevolume.hpp>
 
 #include <atomic>
@@ -15,9 +16,6 @@
 #include <vector>
 
 namespace GoSurvey::Terrain {
-
-/// The target is met when the net volume is within this many cubic feet of it (0.01 yd3).
-inline constexpr double kGradingOptimizationToleranceFt3 = 0.27;
 
 /// Which part of the search produced a step.
 enum class GradingOptimizationPhase : std::uint8_t {
@@ -65,7 +63,18 @@ struct GradingOptimizationResult {
 [[nodiscard]] GradingOptimizationResult OptimizeGradingElevationOffset(
     const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices,
-    double targetNetFt3, const std::atomic<bool>* cancel = nullptr,
+    double targetNetFt3, double toleranceFt3 = kGradingOptimizationToleranceFt3,
+    const std::atomic<bool>* cancel = nullptr, const std::function<void(const GradingOptimizationStep&)>& onStep = {});
+
+/// The volumes with the design moved by `offset`, or false when that offset gives no usable design.
+using GradingVolumeAtOffset = std::function<bool(double offset, SurfaceVolumeResult* volumes)>;
+
+/// The same search over any design that moves with one offset, measured by \p volumeAt. ADR-0017's re-daylight
+/// uses it: a trial re-runs side slopes, so net volume is no longer exactly linear in the offset, and the search takes
+/// real bracketing and narrowing steps. A false from \p volumeAt ends the search with a failure.
+[[nodiscard]] GradingOptimizationResult OptimizeGradingOffset(
+    const GradingVolumeAtOffset& volumeAt, double targetNetFt3,
+    double toleranceFt3 = kGradingOptimizationToleranceFt3, const std::atomic<bool>* cancel = nullptr,
     const std::function<void(const GradingOptimizationStep&)>& onStep = {});
 
 /// Both surfaces sampled for display: a raster over the design's plan extent (with a margin) and a section
@@ -86,12 +95,16 @@ struct GradingOptimizationPicture {
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices, int maxCells,
     int sectionSamples, const std::atomic<bool>* cancel = nullptr);
 
+/// \p base with its design resampled from another design TIN on the same raster and section, so the two compare cell
+/// by cell. The ground is kept. Returns an empty picture (`cols == 0`) for a malformed TIN or on cancel.
+[[nodiscard]] GradingOptimizationPicture RepictureGradingDesign(const GradingOptimizationPicture& base,
+                                                                const std::vector<double>& designVertsXyz,
+                                                                const std::vector<std::uint32_t>& designIndices,
+                                                                const std::atomic<bool>* cancel = nullptr);
+
 /// The raster size both the window and GRADINGOPTIMIZE use, so their ponding reports agree.
 inline constexpr int kGradingOptimizationPictureCells = 160000;
 inline constexpr int kGradingOptimizationSectionSamples = 480;
-
-/// Water shallower than this (0.05 ft, about 5/8 inch) is a puddle, not ponding.
-inline constexpr double kPondingMinDepthFt = 0.05;
 
 /// One low area that holds water.
 struct GradingPond {
@@ -110,9 +123,12 @@ struct GradingPonding {
 
 /// Where water would stand on the design moved by \p elevationOffset, with the ground around it.
 ///
-/// The surface is the moved design where it exists and the ground elsewhere. Water leaves at the edge of the picture
-/// and wherever neither surface exists; every other low area fills to its spill level (priority flood). Only low areas
-/// at least `kPondingMinDepthFt` deep that touch the design are reported; hollows in the ground away from it are not.
-[[nodiscard]] GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset);
+/// The surface is the moved design where it exists and the ground elsewhere. Water leaves at the edge of the picture,
+/// wherever neither surface exists, and at each drain in \p outletsXy (drawing-local x, y pairs); every other low area
+/// fills to its spill level (priority flood). Only low areas at least \p minDepthFt deep that touch the design are
+/// reported; hollows in the ground away from it are not.
+[[nodiscard]] GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset,
+                                                double minDepthFt = kPondingMinDepthFt,
+                                                const std::vector<double>& outletsXy = {});
 
 }  // namespace GoSurvey::Terrain

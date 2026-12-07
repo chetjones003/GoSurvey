@@ -1396,6 +1396,19 @@ json BuildRoot(const AppCommandState& st) {
     doc["surfaceProfiles"] = std::move(profiles);
   }
 
+  // Issue #1783: drains, drawing-local. Omitted when there are none, so older readers see nothing new.
+  if (!st.drawing.drains.empty()) {
+    json drains = json::array();
+    for (const CadDrain& d : st.drawing.drains) {
+      json o = {{"name", d.name}, {"x", d.x}, {"y", d.y}};
+      if (d.rim == CadDrain::Rim::Fixed) o["rimFt"] = d.rimFt;
+      if (d.rim == CadDrain::Rim::Free && d.hasRange) o["rimRangeFt"] = {d.rimMinFt, d.rimMaxFt};
+      if (d.sumpDepthFt > 0.0) o["sumpFt"] = {d.sumpDepthFt, d.sumpRadiusFt};
+      drains.push_back(std::move(o));
+    }
+    doc["drains"] = std::move(drains);
+  }
+
   // Piping networks (issue #486 increment B3 / REQ-345). Additive and omitted when there are none,
   // same ADR-020 (d) shape as pipeRuns just above — a network is metadata only (a name plus indices
   // into pipeRuns), never geometry.
@@ -1434,7 +1447,40 @@ json BuildRoot(const AppCommandState& st) {
           json row = {{"gradingId", member.gradingId},
                       {"strips", member.strips ? json(*member.strips) : json::array()}};
           if (member.infill) row["infill"] = true;
+          // ADR-0017: written only when not the default, so older groups keep their exact bytes.
+          if (member.mode != CadGradingGroupMember::Mode::Auto) row["mode"] = GradingModeName(member.mode).word;
+          if (member.edge != CadGradingGroupMember::Edge::Slope) row["edge"] = GradingEdgeName(member.edge).word;
           o["gradingMembers"].push_back(std::move(row));
+        }
+        const CadGradingOptimizeSettings defaults;
+        const CadGradingOptimizeSettings& g = s.gradingOptimize;
+        if (g.toleranceFt3 != defaults.toleranceFt3 || g.pondingMinDepthFt != defaults.pondingMinDepthFt ||
+            g.rigid != defaults.rigid || g.searchSeconds != defaults.searchSeconds)
+          o["gradingOptimize"] = {{"toleranceFt3", g.toleranceFt3},
+                                  {"pondingMinDepthFt", g.pondingMinDepthFt},
+                                  {"rigid", g.rigid},
+                                  {"searchSeconds", g.searchSeconds}};
+        if (!s.gradingLocks.empty()) {
+          json locks = json::array();
+          for (const CadGradingVertexLock& lock : s.gradingLocks)
+            locks.push_back({{"lineId", lock.lineId}, {"x", lock.x}, {"y", lock.y}});
+          o["gradingLocks"] = std::move(locks);
+        }
+        // Issue #1783: written only once GRADINGRULE has edited them; until then a group has Must drain alone.
+        if (s.gradingRulesSet) {
+          json rules = json::array();
+          for (const CadGradingRule& r : s.gradingRules) {
+            json row = {{"kind", GradingRuleKindWord(r.kind)}, {"must", r.must}};
+            if (r.a != 0) row["a"] = r.a;
+            if (r.b != 0) row["b"] = r.b;
+            if (r.x1 != 0.0 || r.y1 != 0.0) row["p1"] = {r.x1, r.y1};
+            if (r.x2 != 0.0 || r.y2 != 0.0) row["p2"] = {r.x2, r.y2};
+            if (r.v1 != 0.0 || r.v2 != 0.0) row["v"] = {r.v1, r.v2};
+            if (r.points) row["points"] = true;
+            if (!r.drain.empty()) row["drain"] = r.drain;
+            rules.push_back(std::move(row));
+          }
+          o["gradingRules"] = std::move(rules);
         }
       }
       // REQ-070: the style is a reference by name, and it is omitted when empty so a surface that

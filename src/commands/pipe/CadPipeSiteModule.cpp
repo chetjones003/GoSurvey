@@ -1,6 +1,7 @@
 // ADR-0012 / Issue #1578: Pipe, Revcloud, FeatureLine, Grading, and PadSolid module (Batch 3).
 
 #include "CadCommandsInternal.hpp"
+#include "grading/CadGradingSyntax.hpp"
 #include "CadBlocks.hpp"
 #include "surface/CadSurfaceInternal.hpp"
 #include "engine/CommandRegistry.hpp"
@@ -602,11 +603,30 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartGradingCommand(st, log);
            }});
+  // Issue #1783: the grading commands' descriptions quote the syntax their usage messages give.
+  static const std::string gradingGroupHelp = std::string("Grading group: ") + kGradingGroupSyntax;
+  static const std::string drainHelp = std::string("Drain for Grading Optimization: ") + kDrainSyntax;
+  static const std::string gradingRuleHelp = std::string("Grading Optimization rules: ") + kGradingRuleSyntax;
+  static const std::string gradingOptimizeHelp =
+      std::string("Move a grading group's members to balance cut and fill, or reach a net volume: ") +
+      kGradingOptimizeSyntax;
   reg.Add({"gradinggroup", "",
-           "Grading group: GRADINGGROUP <name>[, Add/Remove/List] with selected grading(s)",
+           gradingGroupHelp.c_str(),
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              ExecuteGradingGroupCommand(st, args, log);
+           }});
+  reg.Add({"drain", "",
+           drainHelp.c_str(),
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             ExecuteDrainCommand(st, args, log);
+           }});
+  reg.Add({"gradingrule", "",
+           gradingRuleHelp.c_str(),
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             ExecuteGradingRuleCommand(st, args, log);
            }});
   reg.Add({"gradinginfill", "",
            "Create a grading infill from a selected closed loop",
@@ -615,7 +635,7 @@ void RegisterPipeSiteCommands(CommandRegistry& reg) {
              ExecuteGradingInfillCommand(st, args, log);
            }});
   reg.Add({"gradingoptimize", "",
-           "Raise or lower a grading group to balance cut and fill: GRADINGOPTIMIZE <ground>, <group>[, <net yd3>][, Preview]",
+           gradingOptimizeHelp.c_str(),
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              ExecuteGradingOptimizeCommand(st, args, log);

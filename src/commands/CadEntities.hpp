@@ -12,6 +12,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <iterator>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -21,6 +23,7 @@
 #include "GoSurvey/PointCloud/Placement.hpp"
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Math/ucs.hpp>
+#include <GoSurvey/Terrain/gradingdefaults.hpp>
 
 /// A SPLINE entity (REQ-443 / issue #803): a 3D NURBS curve - see util/spline.hpp. Kept as the
 /// util type itself, with no wrapper, because it already is the whole entity (points, knots,
@@ -1787,6 +1790,140 @@ struct CadGradingGroupMember {
   // new strips without copying every coordinate into every snapshot.
   std::shared_ptr<const std::vector<std::vector<double>>> strips;
   bool infill = false;
+  /// ADR-0017: how Grading Optimization may move this member. Auto is Shift for a flat member and Shift + tilt
+  /// for a sloped one. An infill whose boundary is a grading's baseline or daylight line follows that grading's
+  /// mode and edge, since the two are one feature.
+  enum class Mode : std::uint8_t { Auto, Fixed, Shift, ShiftTilt };
+  /// Slope: the daylight grading re-runs to the ground as the member moves. Hard: the footprint stays put (a wall
+  /// or curb); the member moves whole.
+  enum class Edge : std::uint8_t { Slope, Hard };
+  Mode mode = Mode::Auto;
+  Edge edge = Edge::Slope;
+};
+
+/// Issue #1783 / ADR-0017: a drain, a point the finished grade must meet at its rim. Grading Optimization holds a
+/// Fixed rim where it is (a lock) and keeps a Free rim within its range when it has one. A sump sits sumpDepthFt
+/// below the grade around it, out to sumpRadiusFt; with no sump the rim meets the grade. Owned by the drawing.
+struct CadDrain {
+  enum class Rim { Free, Fixed };
+  std::string name;
+  double x = 0.0, y = 0.0;  ///< drawing-local
+  Rim rim = Rim::Free;
+  double rimFt = 0.0;  ///< Fixed: the rim elevation
+  bool hasRange = false;  ///< Free: the rim stays within [rimMinFt, rimMaxFt]
+  double rimMinFt = 0.0, rimMaxFt = 0.0;
+  double sumpDepthFt = 0.0, sumpRadiusFt = 0.0;  ///< 0: no sump
+};
+
+/// Issue #1783 / ADR-0017: a vertex of a group member's line held at its drawn elevation (a called spot elevation).
+/// Grading Optimization never moves the member it is on. Found by plan position, which optimization never changes;
+/// a lock whose vertex an edit has removed is refused until it is unlocked.
+struct CadGradingVertexLock {
+  std::uint64_t lineId = 0;
+  double x = 0.0, y = 0.0;  ///< drawing-local
+};
+
+/// Issue #1783 / ADR-0017: a rule Grading Optimization judges each answer by. A Must rule has to hold; a Should rule
+/// is kept when it can be. Members and lines are named by feature line id; points are drawing-local.
+struct CadGradingRule {
+  enum class Kind : std::uint8_t {
+    Slope,      ///< every triangle of member a slopes between v1 and v2 percent
+    Fall,       ///< member a falls toward (x1, y1), or drain `drain`, within v1 degrees
+    Elevation,  ///< the grade at (x1, y1) is v1
+    Range,      ///< the grade at (x1, y1) is between v1 and v2
+    Below,      ///< member a sits at least v1 ft below member b: where they are closest, or at (x1,y1) and (x2,y2)
+    Depth,      ///< member a cuts or fills no deeper than v1 ft
+    Grade,      ///< no segment of feature line a is steeper than v1 percent
+    Cross,      ///< the grade square to feature line a is no steeper than v1 percent
+    Same,       ///< the grade at (x1, y1) and at (x2, y2) is the same
+    Drain,      ///< no low area on the group holds water (the ponding check); drains let water out
+  };
+  Kind kind = Kind::Drain;
+  bool must = true;
+  std::uint64_t a = 0, b = 0;
+  double x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0;
+  double v1 = 0.0, v2 = 0.0;
+  bool points = false;  ///< Below: measured between (x1, y1) and (x2, y2) rather than where the members are closest
+  std::string drain;    ///< Fall: the drain to fall toward, by name, instead of (x1, y1)
+};
+
+/// ADR-0017: the words a member's mode, its edge and a rule's kind are typed and saved as, and how a report says
+/// them. One table each, shared by the commands and the drawing file.
+struct CadGradingModeName {
+  CadGradingGroupMember::Mode mode;
+  const char* word;   ///< typed and saved
+  const char* label;  ///< reported
+};
+inline constexpr CadGradingModeName kGradingModeNames[] = {
+    {CadGradingGroupMember::Mode::Auto, "auto", "auto"},
+    {CadGradingGroupMember::Mode::Fixed, "fixed", "fixed"},
+    {CadGradingGroupMember::Mode::Shift, "shift", "shift"},
+    {CadGradingGroupMember::Mode::ShiftTilt, "tilt", "shift + tilt"}};
+struct CadGradingEdgeName {
+  CadGradingGroupMember::Edge edge;
+  const char* word;
+  const char* label;
+};
+inline constexpr CadGradingEdgeName kGradingEdgeNames[] = {{CadGradingGroupMember::Edge::Slope, "slope", "slope"},
+                                                           {CadGradingGroupMember::Edge::Hard, "hard", "hard edge"}};
+struct CadGradingRuleKindName {
+  CadGradingRule::Kind kind;
+  const char* word;
+};
+inline constexpr CadGradingRuleKindName kGradingRuleKindNames[] = {
+    {CadGradingRule::Kind::Slope, "slope"}, {CadGradingRule::Kind::Fall, "fall"},
+    {CadGradingRule::Kind::Elevation, "elevation"}, {CadGradingRule::Kind::Range, "range"},
+    {CadGradingRule::Kind::Below, "below"}, {CadGradingRule::Kind::Depth, "depth"},
+    {CadGradingRule::Kind::Grade, "grade"}, {CadGradingRule::Kind::Cross, "cross"},
+    {CadGradingRule::Kind::Same, "same"}, {CadGradingRule::Kind::Drain, "drain"}};
+
+// Each table lists every value of its enum, in the enum's order, so a value is its own index.
+constexpr bool GradingWordTablesInEnumOrder() {
+  for (size_t i = 0; i < std::size(kGradingModeNames); ++i)
+    if (static_cast<size_t>(kGradingModeNames[i].mode) != i) return false;
+  for (size_t i = 0; i < std::size(kGradingEdgeNames); ++i)
+    if (static_cast<size_t>(kGradingEdgeNames[i].edge) != i) return false;
+  for (size_t i = 0; i < std::size(kGradingRuleKindNames); ++i)
+    if (static_cast<size_t>(kGradingRuleKindNames[i].kind) != i) return false;
+  return true;
+}
+static_assert(GradingWordTablesInEnumOrder(), "grading word tables must list each enum in its order");
+static_assert(std::size(kGradingModeNames) == static_cast<size_t>(CadGradingGroupMember::Mode::ShiftTilt) + 1);
+static_assert(std::size(kGradingEdgeNames) == static_cast<size_t>(CadGradingGroupMember::Edge::Hard) + 1);
+static_assert(std::size(kGradingRuleKindNames) == static_cast<size_t>(CadGradingRule::Kind::Drain) + 1);
+
+inline const CadGradingModeName& GradingModeName(CadGradingGroupMember::Mode mode) {
+  return kGradingModeNames[static_cast<size_t>(mode)];
+}
+inline const CadGradingEdgeName& GradingEdgeName(CadGradingGroupMember::Edge edge) {
+  return kGradingEdgeNames[static_cast<size_t>(edge)];
+}
+inline const char* GradingRuleKindWord(CadGradingRule::Kind kind) {
+  return kGradingRuleKindNames[static_cast<size_t>(kind)].word;
+}
+/// False when \p word (lower case) names no mode, edge or rule kind.
+inline bool ParseGradingModeWord(std::string_view word, CadGradingGroupMember::Mode* out) {
+  for (const auto& n : kGradingModeNames)
+    if (word == n.word) return *out = n.mode, true;
+  return false;
+}
+inline bool ParseGradingEdgeWord(std::string_view word, CadGradingGroupMember::Edge* out) {
+  for (const auto& n : kGradingEdgeNames)
+    if (word == n.word) return *out = n.edge, true;
+  return false;
+}
+inline bool ParseGradingRuleKindWord(std::string_view word, CadGradingRule::Kind* out) {
+  for (const auto& n : kGradingRuleKindNames)
+    if (word == n.word) return *out = n.kind, true;
+  return false;
+}
+
+/// ADR-0017: a grading group's Grading Optimization settings, as last applied. Defaults match the typed command.
+struct CadGradingOptimizeSettings {
+  double toleranceFt3 = GoSurvey::Terrain::kGradingOptimizationToleranceFt3;  ///< target met within this
+  double pondingMinDepthFt = GoSurvey::Terrain::kPondingMinDepthFt;           ///< shallower water is a puddle
+  bool rigid = false;  ///< true: every member keeps its footprint and no source line moves
+  double searchSeconds = GoSurvey::Terrain::kGradingSearchSeconds;  ///< the search keeps its best answer after this
 };
 
 /// A named TIN surface (REQ-068).
@@ -1806,6 +1943,11 @@ struct CadSurface {
   /// REQ-508: viewport-only triangle reduction; source/query TIN data is never changed.
   bool reducedDisplayLod = false;
   std::vector<CadGradingGroupMember> gradingMembers;
+  CadGradingOptimizeSettings gradingOptimize;  ///< meaningful only on a grading group
+  std::vector<CadGradingVertexLock> gradingLocks;  ///< issue #1783: locked vertices, only on a grading group
+  /// Issue #1783: the group's rules. Until GRADINGRULE first edits them (gradingRulesSet), a group has one: Must drain.
+  std::vector<CadGradingRule> gradingRules;
+  bool gradingRulesSet = false;
   std::string name;  ///< Unique within the drawing.
   SurfaceKind kind = SurfaceKind::Tin;
   std::string description;

@@ -1,0 +1,18 @@
+#pragma once
+
+// Issue #1783 / ADR-0017: how the grading commands are typed. Each command's usage message and its command-list
+// description quote the same text, so the two cannot drift apart.
+
+inline constexpr const char kGradingGroupSyntax[] =
+    "GRADINGGROUP <name>[, Add/Remove/List | Mode <Auto/Fixed/Shift/Tilt>[, <member>] | Edge <Slope/Hard>[, "
+    "<member>] | Lock <x> <y> | Unlock <x> <y>]";
+
+inline constexpr const char kDrainSyntax[] =
+    "DRAIN <name>, <x>, <y>[, Rim <elev> | Rim Free | Range <low> <high>][, Sump <depth> <radius> | Sump None]";
+
+inline constexpr const char kGradingRuleSyntax[] =
+    "GRADINGRULE <group>[, List]; GRADINGRULE <group>, <rule>[, Should]; GRADINGRULE <group>, Remove/Must/Should, <n>";
+
+inline constexpr const char kGradingOptimizeSyntax[] =
+    "GRADINGOPTIMIZE <ground surface>, <grading group>[, <target net yd3>][, Preview][, Rigid | Redaylight][, "
+    "Tolerance <yd3>][, Ponding <ft>][, Time <s>][, Answer <n>]";
