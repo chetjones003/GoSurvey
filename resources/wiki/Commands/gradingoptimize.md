@@ -32,37 +32,48 @@ it. A member that may only shift, or that has locks it cannot tilt around, stays
 
 ## The window
 
-Typing `GRADINGOPTIMIZE`, or clicking the ribbon button, opens the Grading Optimization window.
+Typing `GRADINGOPTIMIZE`, or clicking the ribbon button, opens the Grading Optimization window. It
+stays open beside the drawing, so you can pick points and edit rules while it runs.
 
 1. Pick the **Ground surface** and the **Grading group**.
 2. Choose **Balance cut and fill**, or **Target net volume** and enter it in cubic yards. Net is
    fill minus cut, so a positive target brings material in.
-3. Leave **Re-daylight side slopes** on to re-run each grading's slopes to the ground at every trial.
-   Turn it off to move the group as one rigid piece with every footprint fixed.
-   **Target within ±** sets how close to the target counts as met (default 0.01 yd³; a looser
-   tolerance stops sooner). **Report water deeper than** sets the shallowest standing water the
-   window warns about (default 0.05 ft).
-4. The search starts on its own and plays back one step at a time. Change an input and it starts
-   again. **Stop** ends it; **Run again** repeats it.
-5. Click **Apply** to move the group. One undo puts it back. **Close** leaves the drawing as it was.
+3. Leave **Re-daylight side slopes** on to re-run each grading's slopes to the ground as members
+   move. Turn it off to move the group with every footprint fixed.
+   **Target within ±** sets how close to the target counts as met (default 0.01 yd³).
+   **Report water deeper than** sets the shallowest standing water the window warns about (default
+   0.05 ft). **Search for at most** sets the time limit (default 30 s).
+4. The search starts on its own and the views show its best answer as it goes. Change an input or a
+   rule and it starts again. **Stop** keeps the best answers found so far; **Run again** repeats it.
+5. Pick **1 · best**, **2** or **3** to show an answer, then click **Apply** to move the group. One
+   undo puts it back. **Close** leaves the drawing as it was.
+
+The **Rules** tab lists the group's rules ([[Commands/gradingrule]]) with whether the answer on show
+keeps each one. Type a rule the way `GRADINGRULE` takes it and click **Add**; **Pick point** adds a
+clicked point's coordinates to it. **Must / Should** switches the selected rule and **Remove**
+deletes it. **Pick lock…** locks the member vertex you click, and **Pick drain…** places a drain
+([[Commands/drain]]) where you click. Each of these is an ordinary command in the drawing, so undo
+takes it back. The **Moves** tab lists how the answer on show moves each member.
 
 What the window shows:
 
-- **3D view**: the ground and the group, with heights exaggerated so slopes show. Blue is fill (the
-  group sits above the ground), red is cut (it sits below). Labels give each volume. A dashed
-  outline marks where the group started. Drag to turn the view; double-click to reset it.
-- **Plan**: the same cut and fill seen from above, with ground contours and the section line A–A′.
+- **Figures**: the answer's earthwork (cut plus fill), net against the target, cut, fill, how many
+  rules it breaks, and whether water would stand on it.
+- **3D view**: the ground and the group, drawn by the same renderer and shading as the drawing.
+  Heights are exaggerated so slopes show; the factor is in the corner. The group's top is blue
+  where it is fill (above the ground) and red where it is cut (below it), deeper colour for more
+  depth, with walls where it meets the ground. Contours, the group's outline, a light outline where
+  it started, the section line A–A′ and the rules' symbols (locks, drains, the way a member must
+  fall) are drawn on it. Drag to turn the view, scroll to zoom, double-click to reset it.
+- **Plan**: the same cut and fill seen from above, with ground contours, the rules' symbols and the
+  section line A–A′.
 - **Section A–A′**: a cut through the middle of the group: the ground, the group where it started
-  (dashed) and where it is now.
-- **Search**: each trial's net volume against its elevation change. Moving the whole group rigidly
-  changes net volume by the overlap area for every foot, so those trials fall on one straight line
-  and the search usually lands at its first estimate. Re-run side slopes grow or shrink the footprint
-  as the group moves, so the line bends and the search takes a few more steps. The views play the
-  steps on the starting footprint and show the moved footprint once the search ends.
-- **Drainage**: whether water would stand on the result. Low areas that touch the group and hold
-  water at least the ponding depth (0.05 ft by default) show in the water colour in both views, with the deepest one labelled.
-  It is a warning, not a refusal: sometimes holding water is the plan.
-- The figures, the step table, a progress bar and the time left.
+  (dashed) and where the answer puts it.
+- **Search**: the earthwork of every answer tried, in order, coloured by whether it breaks a Must or
+  a Should rule. The line is the best so far, and the kept answers are numbered.
+- **Drainage**: whether water would stand on the answer. Low areas that touch the group and hold
+  water at least the ponding depth show in the water colour, with the deepest one described. It is
+  a warning, not a refusal: sometimes holding water is the plan.
 
 ## Typed form
 

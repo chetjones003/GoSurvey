@@ -260,7 +260,7 @@ You can also open any ribbon **Grading** tool and type `Group Earthwork` at its 
 - **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) moves each member
   of the group, up or down and tilted where allowed, to balance cut and fill (or reach a net volume
   you enter) with the least earthwork.
-  Side slopes re-run to the ground as it moves, and Apply moves the source feature lines too. Its window plays the search step by step in a 3D view, a plan and a section before you Apply;
+  Side slopes re-run to the ground as it moves, and Apply moves the source feature lines too. Its window shows the best three answers in a 3D view, a plan and a section, with the group's rules, before you Apply;
   Apply is one undo step. See [[Commands/gradingoptimize]].
 
 The design surface covers the slopes between each baseline and its daylight line. It does not
