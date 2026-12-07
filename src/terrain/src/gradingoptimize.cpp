@@ -241,7 +241,7 @@ GradingOptimizationPicture RepictureGradingDesign(const GradingOptimizationPictu
 }
 
 GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset,
-                                  double minDepthFt) {
+                                  double minDepthFt, const std::vector<double>& outletsXy) {
   GradingPonding out;
   const int cols = picture.cols, rows = picture.rows;
   const std::size_t n = static_cast<std::size_t>(cols) * static_cast<std::size_t>(rows);
@@ -272,6 +272,17 @@ GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, dou
         open.emplace(z[k], k);
       }
     }
+  // A drain lets water out where it sits.
+  const double cellW = (picture.x1 - picture.x0) / cols, cellH = (picture.y1 - picture.y0) / rows;
+  for (std::size_t d = 0; d + 1 < outletsXy.size(); d += 2) {
+    const int c = static_cast<int>(std::floor((outletsXy[d] - picture.x0) / cellW));
+    const int r = static_cast<int>(std::floor((outletsXy[d + 1] - picture.y0) / cellH));
+    if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+    const std::size_t k = at(c, r);
+    if (!std::isfinite(z[k]) || std::isfinite(filled[k])) continue;
+    filled[k] = z[k];
+    open.emplace(z[k], k);
+  }
   while (!open.empty()) {
     const auto [level, k] = open.top();
     open.pop();

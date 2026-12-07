@@ -123,10 +123,12 @@ struct GradingPonding {
 
 /// Where water would stand on the design moved by \p elevationOffset, with the ground around it.
 ///
-/// The surface is the moved design where it exists and the ground elsewhere. Water leaves at the edge of the picture
-/// and wherever neither surface exists; every other low area fills to its spill level (priority flood). Only low areas
-/// at least \p minDepthFt deep that touch the design are reported; hollows in the ground away from it are not.
+/// The surface is the moved design where it exists and the ground elsewhere. Water leaves at the edge of the picture,
+/// wherever neither surface exists, and at each drain in \p outletsXy (drawing-local x, y pairs); every other low area
+/// fills to its spill level (priority flood). Only low areas at least \p minDepthFt deep that touch the design are
+/// reported; hollows in the ground away from it are not.
 [[nodiscard]] GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset,
-                                                double minDepthFt = kPondingMinDepthFt);
+                                                double minDepthFt = kPondingMinDepthFt,
+                                                const std::vector<double>& outletsXy = {});
 
 }  // namespace GoSurvey::Terrain

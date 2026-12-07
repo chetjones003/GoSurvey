@@ -362,10 +362,16 @@ std::shared_ptr<CadTin> ToLocalTin(const TinBuildResult& r, double originX, doub
 /// \p why, on a missing or malformed strip, or on strips that cross at different elevations.
 bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members, SurfaceBuildInputs& in,
                               std::string* why);
-/// Pure: the TIN a grading group with \p members builds, drawing-local, or null with the reason in \p why. It touches
-/// no drawing state, so a worker thread may call it (ADR-0017 trials).
-std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members, double originX,
-                                             double originY, std::string* why);
+/// Pure (issue #1783): sinks each of \p drains' sumps into the grading group \p in builds. The grade at the drain drops
+/// by the sump's depth and rises back to the grade at its radius, as a cone. Breaklines through a sump are split at
+/// its rim and nearest the drain and sink with it. The grade comes from building \p in first, so a group with a sump
+/// on it builds twice; a drain off the group, or with no sump, changes nothing.
+void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& in);
+/// Pure: the TIN a grading group with \p members builds, with \p drains' sumps sunk into it, drawing-local, or null
+/// with the reason in \p why. It touches no drawing state, so a worker thread may call it (ADR-0017 trials).
+std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members,
+                                             const std::vector<CadDrain>& drains, double originX, double originY,
+                                             std::string* why);
 bool VolumeDashboardReady(const AppCommandState& st, std::uint64_t baseId, std::uint64_t compId, std::string* whyNot);
 SurfaceContourLevels ResolveSurfaceContourLevels(const CadTin& tin, const SurfaceStyle& style);
 void ReportSurfaces(const AppCommandState& st, std::vector<std::string>& log);

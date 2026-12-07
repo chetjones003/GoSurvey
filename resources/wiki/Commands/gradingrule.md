@@ -3,8 +3,8 @@
 **Command:** `GRADINGRULE`
 **Category overview:** [[Point Groups and Surfaces]]
 
-Sets the rules [[Commands/gradingoptimize]] judges a grading group's answer by. A **Must** rule has
-to hold; a **Should** rule is kept when it can be. New rules are Must.
+Sets the rules [[Commands/gradingoptimize]] judges a grading group's answer by. A **Must** rule
+comes first; a **Should** rule is kept when it can be without breaking a Must rule. New rules are Must.
 
 | Usage | Effect |
 |---|---|
@@ -24,14 +24,16 @@ grading's baseline. Points are typed in drawing coordinates. Slopes and grades a
 | `Fall, <member>, <x>, <y>[, <deg>]` or `Fall, <member>, <drain>[, <deg>]` | The member falls toward the point or drain, within 30 degrees unless you set another |
 | `Elevation, <x>, <y>, <z>` | The grade at the point is z |
 | `Range, <x>, <y>, <low>, <high>` | The grade at the point is within the range |
-| `Below, <member>, <other>, <ft>[, <x>, <y>, <other x>, <other y>]` | The member sits at least that far below the other, where they are closest or between the two points |
+| `Below, <member>, <other>, <ft>[, <x>, <y>, <other x>, <other y>]` | The member sits at least that far below the other, where they are closest or between the two points. Refused when the two are one feature, since they move together |
 | `Depth, <member>, <ft>` | The member cuts or fills no deeper than that |
 | `Grade, <feature line>, <max %>` | No segment of the line is steeper than that |
-| `Cross, <feature line>, <max %>` | The grade square to the line, measured 1 ft either side, is no steeper than that |
+| `Cross, <feature line>, <max %>` | The grade square to the line, measured 1 ft either side, is no steeper than that. A grade break within that foot reads as steep |
 | `Same, <x1>, <y1>, <x2>, <y2>` | The grade is the same at both points |
 | `Drain` | No low area on the group holds water. Water that reaches a [[Commands/drain]] drains away |
 
-A group starts with one rule, Must drain. A drain with a range on the group adds a Must rule that
+A Fall rule lets its member tilt even when its mode is Auto and it is drawn flat. Must rules can
+still break when nothing meets them all; the optimizer then picks the answer that breaks the fewest,
+by the least. A group starts with one rule, Must drain. A drain with a range on the group adds a Must rule that
 its rim stays in range, and a drain with a Fixed rim adds one that the grade meets its rim.
 
 GRADINGOPTIMIZE reports every broken rule with how far off it is, then a tally. A broken rule does

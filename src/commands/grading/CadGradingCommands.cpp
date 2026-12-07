@@ -531,16 +531,6 @@ bool SnapshotGradingMember(const AppCommandState &st, std::uint64_t id,
 
 namespace {
 
-/// The members of \p group on line \p id: the member built from it and every grading whose baseline it is. A
-/// baseline stands for the grading built from it, and for the infill on it.
-std::vector<size_t> MembersOnLine(const std::vector<CadGradingGroupMember>& members,
-                                  const std::vector<const CadGradingDefinition*>& defs, std::uint64_t id) {
-  std::vector<size_t> out;
-  for (size_t m = 0; m < members.size(); ++m)
-    if (members[m].gradingId == id || (defs[m] && defs[m]->baselineId == id)) out.push_back(m);
-  return out;
-}
-
 /// Whether member \p m has side slopes that can re-run: a grading, or an infill on a grading's line.
 bool HasDaylightGrading(const std::vector<CadGradingGroupMember>& members,
                         const std::vector<const CadGradingDefinition*>& defs, size_t m) {
@@ -570,8 +560,8 @@ void SetGradingMemberMoves(AppCommandState& st, size_t groupIx, bool setMode, st
   const auto& members = group.gradingMembers;
   const auto defs = GradingMemberDefinitions(st, group);
   std::vector<size_t> picked;
-  const auto pick = [&](std::uint64_t id) {
-    for (const size_t m : MembersOnLine(members, defs, id))
+  const auto pick = [&](std::uint64_t id, GradingLineMatch match) {
+    for (const size_t m : GradingMembersOnLine(members, defs, id, match))
       if (std::find(picked.begin(), picked.end(), m) == picked.end()) picked.push_back(m);
   };
   if (!memberName.empty()) {
@@ -581,7 +571,7 @@ void SetGradingMemberMoves(AppCommandState& st, size_t groupIx, bool setMode, st
       log.push_back("GRADINGGROUP - " + why);
       return;
     }
-    pick(id);
+    pick(id, GradingLineMatch::OwnFirst);  // a name is the member listed under it
     if (picked.empty()) {
       log.push_back("GRADINGGROUP - \"" + memberName + "\" is not a member of \"" + group.name +
                     "\" or a member grading's baseline.");
@@ -591,7 +581,7 @@ void SetGradingMemberMoves(AppCommandState& st, size_t groupIx, bool setMode, st
     for (const auto& e : st.selection)
       if (e.type == SelectedEntity::Type::FeatureLine && e.index >= 0 &&
           static_cast<size_t>(e.index) < st.drawing.featureLineAttrs.size())
-        pick(st.drawing.featureLineAttrs[static_cast<size_t>(e.index)].id);
+        pick(st.drawing.featureLineAttrs[static_cast<size_t>(e.index)].id, GradingLineMatch::Every);
     if (picked.empty()) {
       log.push_back("GRADINGGROUP - select members of \"" + group.name + "\" (or their baselines), or name one, to " +
                     "set their " + what + ".");
@@ -601,11 +591,7 @@ void SetGradingMemberMoves(AppCommandState& st, size_t groupIx, bool setMode, st
   if (!setMode && edge == Edge::Slope)
     for (const size_t m : picked)
       if (!HasDaylightGrading(members, defs, m)) {
-        const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, members[m].gradingId);
-        const std::string name = ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size()
-                                     ? st.drawing.featureLineInfo[static_cast<size_t>(ix)].name
-                                     : std::string("a member");
-        log.push_back("GRADINGGROUP - \"" + name +
+        log.push_back("GRADINGGROUP - \"" + GradingLineName(st, members[m].gradingId, "a member") +
                       "\" has no side slopes to re-run, so it always keeps its footprint; Edge Slope does not apply.");
         return;
       }
@@ -707,10 +693,8 @@ std::vector<GradingMemberRow> GradingGroupMemberRows(const AppCommandState& st, 
   const auto defs = GradingMemberDefinitions(st, group);
   for (size_t m = 0; m < members.size(); ++m) {
     GradingMemberRow row;
-    const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, members[m].gradingId);
-    row.name = ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size()
-                   ? st.drawing.featureLineInfo[static_cast<size_t>(ix)].name
-                   : "missing grading";
+    row.missing = FindEntityIndexById(st.drawing.featureLineAttrs, members[m].gradingId) < 0;
+    row.name = GradingLineName(st, members[m].gradingId, "missing grading");
     row.mode = members[m].mode;
     row.edge = members[m].edge;
     row.hasSlopes = HasDaylightGrading(members, defs, m);
@@ -734,7 +718,8 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
   const bool takesValue = verb == "mode" || verb == "edge" || verb == "lock" || verb == "unlock";
   const bool takesMember = verb == "mode" || verb == "edge";  // Mode <m>, <member>: that member, not the selection
   if (name.empty() || fields.size() > (takesMember ? 3u : 2u) ||
-      (verb != "add" && verb != "remove" && verb != "list" && !takesValue) || takesValue == value.empty()) {
+      (verb != "add" && verb != "remove" && verb != "list" && !takesValue) || takesValue == value.empty() ||
+      (fields.size() == 3 && fields[2].empty())) {  // "Mode Auto, " names no member
     log.push_back(std::string("GRADINGGROUP - usage: ") + kGradingGroupSyntax +
                   ". Select grading results first; Add creates the group if needed. Mode and Edge set how Grading "
                   "Optimization may move the selected members, or the member named; Lock holds a member's vertex at "
@@ -764,12 +749,7 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
                   " member(s). Use VOLUMES <ground surface>, " + name +
                   " for cut/fill/net.");
     for (const auto &member : group.gradingMembers) {
-      const int ix = FindEntityIndexById(st.drawing.featureLineAttrs, member.gradingId);
-      const std::string label =
-          ix >= 0 && static_cast<size_t>(ix) < st.drawing.featureLineInfo.size()
-              ? st.drawing.featureLineInfo[static_cast<size_t>(ix)].name
-              : "missing grading";
-      log.push_back("  " + label + " (id " + std::to_string(member.gradingId) + ") - " +
+      log.push_back("  " + GradingLineName(st, member.gradingId, "missing grading") + " (id " + std::to_string(member.gradingId) + ") - " +
                     GradingModeName(member.mode).label + ", " + GradingEdgeName(member.edge).label);
     }
     for (const auto &lock : group.gradingLocks)

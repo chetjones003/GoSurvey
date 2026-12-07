@@ -1248,12 +1248,93 @@ bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members,
   return true;
 }
 
-std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members, double originX,
-                                             double originY, std::string* why) {
+void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& in) {
+  constexpr int kRimPoints = 16;  ///< points on the sump's rim circle
+  std::vector<const CadDrain*> sumps;
+  for (const CadDrain& d : drains)
+    if (d.sumpDepthFt > 0.0 && d.sumpRadiusFt > 0.0) sumps.push_back(&d);
+  if (sumps.empty()) return;
+  const TinBuildResult first = RunSurfaceBuild(in);
+  const std::shared_ptr<CadTin> plain = first.ok() ? ToLocalTin(first, in.originX, in.originY) : nullptr;
+  if (!plain) return;  // the real build reports why
+  const TinSurfaceQuery grade(plain->vertsXyz, plain->indices);
+  struct Sump {
+    double x, y, depth, radius;  // world plan position
+  };
+  std::vector<Sump> on;
+  for (const CadDrain* d : sumps)
+    if (double z = 0.0; grade.elevationAt(d->x, d->y, &z))  // a drain off this group leaves it alone
+      on.push_back({d->x + in.originX, d->y + in.originY, d->sumpDepthFt, d->sumpRadiusFt});
+  if (on.empty()) return;
+  // How far the sumps sink the grade at world (x, y): each one's depth at its drain, nothing past its radius.
+  const auto dip = [&on](double x, double y) {
+    double sum = 0.0;
+    for (const Sump& s : on) sum += s.depth * std::max(0.0, 1.0 - std::hypot(x - s.x, y - s.y) / s.radius);
+    return sum;
+  };
+  // The strips' edges are breaklines, which would hold the grade up through a sump, so each edge is split where it
+  // crosses a sump's rim and where it passes nearest the drain, and every vertex inside a sump sinks with it.
+  std::vector<TinConstraint> split;
+  std::vector<std::uint64_t> splitIds;
+  std::vector<std::array<double, 2>> nodes;  // every constraint vertex, so a sump point never lands on one
+  for (size_t i = 0; i < in.constraints.size(); ++i) {
+    const TinConstraint& c = in.constraints[i];
+    const double dx = c.bx - c.ax, dy = c.by - c.ay, len2 = dx * dx + dy * dy;
+    std::vector<double> ts;  // where along the edge, 0 to 1, it crosses a rim or passes nearest a drain
+    for (const Sump& s : on) {
+      if (len2 <= 0.0) break;
+      // |a + t d - drain| = radius: t = -b -/+ sqrt(disc), and -b is the point nearest the drain.
+      const double fx = c.ax - s.x, fy = c.ay - s.y, b = (fx * dx + fy * dy) / len2;
+      const double disc = b * b - (fx * fx + fy * fy - s.radius * s.radius) / len2;
+      if (disc <= 0.0) continue;  // the edge misses the sump
+      for (const double t : {-b, -b - std::sqrt(disc), -b + std::sqrt(disc)}) ts.push_back(t);
+    }
+    std::sort(ts.begin(), ts.end());
+    const double minStep = len2 > 0.0 ? kTinPlanEpsilon / std::sqrt(len2) : 1.0;
+    std::vector<double> keep{0.0};
+    for (const double t : ts)
+      if (t - keep.back() > minStep && 1.0 - t > minStep) keep.push_back(t);
+    keep.push_back(1.0);
+    const auto at = [&](double t) {
+      const double x = c.ax + t * dx, y = c.ay + t * dy;
+      return std::array<double, 3>{x, y, c.az + t * (c.bz - c.az) - dip(x, y)};
+    };
+    for (size_t k = 0; k + 1 < keep.size(); ++k) {
+      const auto a = at(keep[k]), b = at(keep[k + 1]);
+      split.push_back({a[0], a[1], a[2], b[0], b[1], b[2]});
+      if (i < in.constraintSourceIds.size()) splitIds.push_back(in.constraintSourceIds[i]);
+      nodes.push_back({a[0], a[1]});
+    }
+    nodes.push_back({c.bx, c.by});
+  }
+  in.constraints = std::move(split);
+  if (!in.constraintSourceIds.empty()) in.constraintSourceIds = std::move(splitIds);
+  for (TinInputPoint& p : in.pts) p.z -= dip(p.x, p.y);
+  const auto onNode = [&nodes](double x, double y) {
+    return std::any_of(nodes.begin(), nodes.end(), [x, y](const std::array<double, 2>& n) {
+      return std::hypot(n[0] - x, n[1] - y) <= kTinPlanEpsilon;
+    });
+  };
+  // Each sump's drain and rim, unless a breakline vertex already stands there and carries the sunk grade.
+  const auto add = [&](double x, double y) {
+    double z = 0.0;
+    if (!onNode(x, y) && grade.elevationAt(x - in.originX, y - in.originY, &z)) in.pts.push_back({x, y, z - dip(x, y)});
+  };
+  const double turn = 2.0 * std::acos(-1.0) / kRimPoints;
+  for (const Sump& s : on) {
+    add(s.x, s.y);
+    for (int k = 0; k < kRimPoints; ++k) add(s.x + s.radius * std::cos(k * turn), s.y + s.radius * std::sin(k * turn));
+  }
+}
+
+std::shared_ptr<CadTin> BuildGradingGroupTin(const std::vector<CadGradingGroupMember>& members,
+                                             const std::vector<CadDrain>& drains, double originX, double originY,
+                                             std::string* why) {
   SurfaceBuildInputs in;
   in.originX = originX;
   in.originY = originY;
   if (!AppendGradingGroupInputs(members, in, why)) return nullptr;
+  SinkGradingSumps(drains, in);
   const TinBuildResult r = RunSurfaceBuild(in);
   if (r.conflictingDuplicates > 0 || r.constraintsUnresolved > 0) {
     if (why) *why = "conflicting grading elevations or unresolved grading boundary edges";
@@ -1279,7 +1360,9 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
       in.inputsIncomplete = true;
       in.incompleteReason = why;
       log.push_back("Surface \"" + surface.name + "\": " + in.incompleteReason);
+      return in;
     }
+    SinkGradingSumps(st.drawing.drains, in);
     return in;
   }
 

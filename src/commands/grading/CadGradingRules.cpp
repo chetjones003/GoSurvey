@@ -21,9 +21,15 @@ namespace {
 
 using Kind = CadGradingRule::Kind;
 
-constexpr double kElevationToleranceFt = 0.005;
-constexpr double kPercentTolerance = 0.005;
-constexpr double kDegreeTolerance = 0.05;
+/// A rule's unit: within `tolerance` of its limit it is met, and `scale` of excess counts as much as the same scale
+/// of any other unit, so the search can weigh a Fall rule's degrees against an Elevation rule's feet.
+struct RuleUnit {
+  double tolerance, scale;
+};
+constexpr RuleUnit kFeet{0.005, 0.1};
+constexpr RuleUnit kPercent{0.005, 1.0};
+constexpr RuleUnit kDegrees{0.05, 10.0};
+constexpr RuleUnit kWaterDepth{0.0, 0.1};  ///< standing water: any depth past the ponding minimum breaks it
 constexpr double kCrossReachFt = 1.0;  ///< Cross slope: sampled this far either side of the line
 constexpr double kFlatGradient = 1e-4;  ///< Fall: a plane flatter than this (0.01%) falls no way at all
 
@@ -59,8 +65,8 @@ bool IsMemberLine(const AppCommandState& st, const CadSurface& group, std::uint6
 bool SameFeature(const AppCommandState& st, const CadSurface& group, std::uint64_t a, std::uint64_t b) {
   const auto defs = GradingMemberDefinitions(st, group);
   const auto roots = GradingFeatureRoots(group.gradingMembers, defs);
-  for (const size_t ma : GradingRuleMembers(group.gradingMembers, defs, a))
-    for (const size_t mb : GradingRuleMembers(group.gradingMembers, defs, b))
+  for (const size_t ma : GradingMembersOnLine(group.gradingMembers, defs, a, GradingLineMatch::OwnFirst))
+    for (const size_t mb : GradingMembersOnLine(group.gradingMembers, defs, b, GradingLineMatch::OwnFirst))
       if (roots[ma] == roots[mb]) return true;
   return false;
 }
@@ -263,48 +269,15 @@ bool UnitTilts(const GradingOptimizationPlan& plan, int u) {
   return false;
 }
 
-// Ponding on the trial, less every low area a drain lets out.
+// The deepest water left standing on the trial once the drains let theirs out.
 double DeepestStandingWater(const GradingOptimizationPlan& plan, const MoveTrial& trial, const CadTin& ground,
                             double minDepthFt, int pictureCells) {
   const auto picture = GoSurvey::Terrain::PictureGradingOptimization(
       ground.vertsXyz, ground.indices, trial.tin->vertsXyz, trial.tin->indices, pictureCells,
       GoSurvey::Terrain::kGradingOptimizationSectionSamples);
   if (picture.cols == 0) return 0.0;
-  auto ponding = GoSurvey::Terrain::FindGradingPonding(picture, 0.0, minDepthFt);
-  std::vector<float>& depth = ponding.waterDepth;
-  const int cols = picture.cols, rows = picture.rows;
-  if (depth.size() != static_cast<size_t>(cols) * static_cast<size_t>(rows)) return 0.0;
-  // Clears the wet area around one cell and returns its deepest point.
-  const auto flood = [&](int c0, int r0) {
-    double deepest = 0.0;
-    std::vector<int> stack{r0 * cols + c0};
-    while (!stack.empty()) {
-      const int cell = stack.back();
-      stack.pop_back();
-      if (depth[static_cast<size_t>(cell)] <= 0.0f) continue;
-      deepest = std::max(deepest, static_cast<double>(depth[static_cast<size_t>(cell)]));
-      depth[static_cast<size_t>(cell)] = 0.0f;
-      const int c = cell % cols, r = cell / cols;
-      if (c > 0) stack.push_back(cell - 1);
-      if (c + 1 < cols) stack.push_back(cell + 1);
-      if (r > 0) stack.push_back(cell - cols);
-      if (r + 1 < rows) stack.push_back(cell + cols);
-    }
-    return deepest;
-  };
-  const double cw = (picture.x1 - picture.x0) / cols, ch = (picture.y1 - picture.y0) / rows;
-  for (size_t d = 0; d + 1 < plan.drainXy.size(); d += 2) {
-    const int c = static_cast<int>(std::floor((plan.drainXy[d] - picture.x0) / cw));
-    const int r = static_cast<int>(std::floor((plan.drainXy[d + 1] - picture.y0) / ch));
-    if (c >= 0 && c < cols && r >= 0 && r < rows) (void)flood(c, r);
-  }
-  double deepest = 0.0;
-  for (int cell = 0; cell < cols * rows; ++cell)
-    if (depth[static_cast<size_t>(cell)] > 0.0f) {
-      const double d = flood(cell % cols, cell / cols);
-      if (d >= minDepthFt) deepest = std::max(deepest, d);
-    }
-  return deepest;
+  const auto ponding = GoSurvey::Terrain::FindGradingPonding(picture, 0.0, minDepthFt, plan.drainXy);
+  return ponding.ponds.empty() ? 0.0 : ponding.ponds.front().maxDepthFt;  // deepest first
 }
 
 }  // namespace
@@ -341,11 +314,11 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
     Columns(st, r.rule, &r);
     const Kind k = r.rule.kind;
     if (k == Kind::Slope || k == Kind::Fall || k == Kind::Below || k == Kind::Depth) {
-      r.membersA = GradingRuleMembers(members, defs, r.rule.a);
+      r.membersA = GradingMembersOnLine(members, defs, r.rule.a, GradingLineMatch::OwnFirst);
       if (r.membersA.empty()) r.stale = "\"" + LineName(st, r.rule.a) + "\" is no longer in the group";
     }
     if (k == Kind::Below) {
-      r.membersB = GradingRuleMembers(members, defs, r.rule.b);
+      r.membersB = GradingMembersOnLine(members, defs, r.rule.b, GradingLineMatch::OwnFirst);
       if (r.membersB.empty()) r.stale = "\"" + LineName(st, r.rule.b) + "\" is no longer in the group";
     }
     if (k == Kind::Fall) {
@@ -387,11 +360,10 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
     plan->rules.push_back(std::move(r));
   }
   // A drain on the group is a rule of its own: a Fixed rim must meet the grade, a Free rim stay within its range. A
-  // sump sits below the grade around it, so the rim is the grade there less the sump's depth.
+  // sump is sunk into the group's surface, so the rim is the grade at the drain.
   const int p = st.displayLinearPrecision;
+  plan->drainXy = GradingDrainOutletsXy(st);
   for (const CadDrain& drain : st.drawing.drains) {
-    plan->drainXy.push_back(drain.x);
-    plan->drainXy.push_back(drain.y);
     if (drain.rim == CadDrain::Rim::Free && !drain.hasRange) continue;
     if (std::none_of(members.begin(), members.end(),
                      [&drain](const CadGradingGroupMember& m) { return MemberCovers(m, drain.x, drain.y); }))
@@ -399,7 +371,6 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
     GradingResolvedRule r;
     r.rule.x1 = drain.x;
     r.rule.y1 = drain.y;
-    r.sumpFt = drain.sumpDepthFt;
     if (drain.rim == CadDrain::Rim::Fixed) {
       r.rule.kind = Kind::Elevation;
       r.rule.v1 = drain.rimFt;
@@ -452,19 +423,20 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
     s.appliesTo = rr.appliesTo;
     s.value = rr.value;
     s.must = r.must;
-    const auto judge = [&s](double excess, double tolerance, std::string detail) {
-      const T::GradingRuleVerdict v = T::JudgeGradingRule(excess, tolerance);
+    const auto judge = [&s](double excess, const RuleUnit& unit, std::string detail) {
+      const T::GradingRuleVerdict v = T::JudgeGradingRule(excess, unit.tolerance);
       s.excess = v.excess;
       s.met = v.met;
+      s.severity = v.met ? 0.0 : v.excess / unit.scale;
       s.detail = std::move(detail);
     };
     const auto broken = [&s](std::string why) {
       s.met = false;
-      s.excess = std::numeric_limits<double>::infinity();
+      s.excess = s.severity = std::numeric_limits<double>::infinity();
       s.detail = std::move(why);
     };
     const auto at = [&design](double x, double y, double* z) { return design.elevationAt(x, y, z); };
-    // A drain's rule reads its rim, which sits its sump's depth below the grade there.
+    // A drain's rule reads its rim: the grade at the drain, at the bottom of any sump.
     const auto pointText = [&rr](double z) {
       return rr.number == 0 ? "the rim would sit at " + FormatLinear(z, 2) : "the grade there is " + FormatLinear(z, 2);
     };
@@ -478,7 +450,7 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
                                                    TrianglesOn(trial, rr.membersA));
           if (!range) broken("the member has no surface");
           else
-            judge(std::max(range->steepestPct - r.v2, r.v1 - range->flattestPct), kPercentTolerance,
+            judge(std::max(range->steepestPct - r.v2, r.v1 - range->flattestPct), kPercent,
                   "slopes run " + Pct(range->flattestPct) + " to " + Pct(range->steepestPct));
           break;
         }
@@ -490,28 +462,28 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
           if (std::hypot(r.x1 - plane.cx, r.y1 - plane.cy) < 1e-9) {
             broken("the point is at the member's centre");
           } else if (const auto off = T::FallAngleOffDeg(sx, sy, plane.cx, plane.cy, r.x1, r.y1, kFlatGradient)) {
-            judge(*off - r.v1, kDegreeTolerance, "it falls " + FormatLinear(*off, 0) + " deg off that way");
+            judge(*off - r.v1, kDegrees, "it falls " + FormatLinear(*off, 0) + " deg off that way");
           } else {
-            judge(180.0 - r.v1, kDegreeTolerance,
+            judge(180.0 - r.v1, kDegrees,
                   UnitTilts(plan, rr.unit) ? "it is flat" : "it is flat and does not tilt");
           }
           break;
         }
         case Kind::Elevation:
           if (!at(r.x1, r.y1, &z1)) broken("the point is off the group");
-          else judge(std::abs(z1 - rr.sumpFt - r.v1), kElevationToleranceFt, pointText(z1 - rr.sumpFt));
+          else judge(std::abs(z1 - r.v1), kFeet, pointText(z1));
           break;
         case Kind::Range:
           if (!at(r.x1, r.y1, &z1)) {
             broken("the point is off the group");
           } else {
-            const double z = z1 - rr.sumpFt;
-            judge(std::max(r.v1 - z, z - r.v2), kElevationToleranceFt, pointText(z));
+            const double z = z1;
+            judge(std::max(r.v1 - z, z - r.v2), kFeet, pointText(z));
           }
           break;
         case Kind::Same:
           if (!at(r.x1, r.y1, &z1) || !at(r.x2, r.y2, &z2)) broken("a point is off the group");
-          else judge(std::abs(z1 - z2), kElevationToleranceFt, "they differ by " + ft(std::abs(z1 - z2)));
+          else judge(std::abs(z1 - z2), kFeet, "they differ by " + ft(std::abs(z1 - z2)));
           break;
         case Kind::Below: {
           std::optional<double> below;
@@ -520,14 +492,14 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
           else if (at(r.x1, r.y1, &z1) && at(r.x2, r.y2, &z2)) below = z2 - z1;
           if (!below) broken(r.points ? "a point is off the group" : "a member has no surface");
           else
-            judge(r.v1 - *below, kElevationToleranceFt,
+            judge(r.v1 - *below, kFeet,
                   *below >= 0.0 ? "it is " + ft(*below) + " below" : "it is " + ft(-*below) + " above");
           break;
         }
         case Kind::Depth: {
           const auto deepest = T::DeepestCutOrFillFt(MemberVertices(trial, rr.membersA), groundQuery);
           if (!deepest) broken("the member is off the ground");
-          else judge(*deepest - r.v1, kElevationToleranceFt, "the deepest cut or fill is " + ft(*deepest));
+          else judge(*deepest - r.v1, kFeet, "the deepest cut or fill is " + ft(*deepest));
           break;
         }
         case Kind::Grade:
@@ -536,12 +508,12 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
           const auto worst = r.kind == Kind::Grade ? T::SteepestLineGradePct(line, design)
                                                    : T::SteepestCrossSlopePct(line, design, kCrossReachFt);
           if (!worst) broken("the line is off the group");
-          else judge(*worst - r.v1, kPercentTolerance, "the steepest is " + Pct(*worst));
+          else judge(*worst - r.v1, kPercent, "the steepest is " + Pct(*worst));
           break;
         }
         case Kind::Drain: {
           const double deepest = DeepestStandingWater(plan, trial, ground, pondingMinDepthFt, pictureCells);
-          judge(deepest, 0.0, deepest > 0.0 ? "water stands " + ft(deepest) + " deep" : "it drains");
+          judge(deepest, kWaterDepth, deepest > 0.0 ? "water stands " + ft(deepest) + " deep" : "it drains");
           break;
         }
       }

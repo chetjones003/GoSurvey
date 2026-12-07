@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <iterator>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -1876,20 +1877,29 @@ inline constexpr CadGradingRuleKindName kGradingRuleKindNames[] = {
     {CadGradingRule::Kind::Grade, "grade"}, {CadGradingRule::Kind::Cross, "cross"},
     {CadGradingRule::Kind::Same, "same"}, {CadGradingRule::Kind::Drain, "drain"}};
 
+// Each table lists every value of its enum, in the enum's order, so a value is its own index.
+constexpr bool GradingWordTablesInEnumOrder() {
+  for (size_t i = 0; i < std::size(kGradingModeNames); ++i)
+    if (static_cast<size_t>(kGradingModeNames[i].mode) != i) return false;
+  for (size_t i = 0; i < std::size(kGradingEdgeNames); ++i)
+    if (static_cast<size_t>(kGradingEdgeNames[i].edge) != i) return false;
+  for (size_t i = 0; i < std::size(kGradingRuleKindNames); ++i)
+    if (static_cast<size_t>(kGradingRuleKindNames[i].kind) != i) return false;
+  return true;
+}
+static_assert(GradingWordTablesInEnumOrder(), "grading word tables must list each enum in its order");
+static_assert(std::size(kGradingModeNames) == static_cast<size_t>(CadGradingGroupMember::Mode::ShiftTilt) + 1);
+static_assert(std::size(kGradingEdgeNames) == static_cast<size_t>(CadGradingGroupMember::Edge::Hard) + 1);
+static_assert(std::size(kGradingRuleKindNames) == static_cast<size_t>(CadGradingRule::Kind::Drain) + 1);
+
 inline const CadGradingModeName& GradingModeName(CadGradingGroupMember::Mode mode) {
-  for (const auto& n : kGradingModeNames)
-    if (n.mode == mode) return n;
-  return kGradingModeNames[0];
+  return kGradingModeNames[static_cast<size_t>(mode)];
 }
 inline const CadGradingEdgeName& GradingEdgeName(CadGradingGroupMember::Edge edge) {
-  for (const auto& n : kGradingEdgeNames)
-    if (n.edge == edge) return n;
-  return kGradingEdgeNames[0];
+  return kGradingEdgeNames[static_cast<size_t>(edge)];
 }
 inline const char* GradingRuleKindWord(CadGradingRule::Kind kind) {
-  for (const auto& n : kGradingRuleKindNames)
-    if (n.kind == kind) return n.word;
-  return "drain";
+  return kGradingRuleKindNames[static_cast<size_t>(kind)].word;
 }
 /// False when \p word (lower case) names no mode, edge or rule kind.
 inline bool ParseGradingModeWord(std::string_view word, CadGradingGroupMember::Mode* out) {

@@ -1782,8 +1782,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           CadGradingGroupMember member;
           member.gradingId = row["gradingId"].get<std::uint64_t>();
           member.infill = row.value("infill", false);
-          (void)ParseGradingModeWord(row.value("mode", std::string()), &member.mode);  // absent: Auto
-          (void)ParseGradingEdgeWord(row.value("edge", std::string()), &member.edge);  // absent: Slope
+          // Absent is Auto and Slope; ValidateDocumentJson has already refused a word that is neither.
+          (void)ParseGradingModeWord(row.value("mode", std::string()), &member.mode);
+          (void)ParseGradingEdgeWord(row.value("edge", std::string()), &member.edge);
           member.strips = std::make_shared<const std::vector<std::vector<double>>>(
               row["strips"].get<std::vector<std::vector<double>>>());
           s.gradingMembers.push_back(std::move(member));

@@ -1,13 +1,18 @@
 // Issue #1783 / ADR-0017: DRAIN places, edits, lists and removes drains: points the finished grade must meet at
-// their rim. Grading Optimization pins a Fixed rim's member so the grade there is the rim plus the sump, keeps a Free
-// rim within its range, and counts each sump on the group as cut.
+// their rim. A sump is sunk into the grading groups under it, so its cut is in their surface. Grading Optimization
+// pins a Fixed rim's member so the grade there, at the bottom of any sump, is the rim, and keeps a Free rim within
+// its range.
 
 #include "CadCommandsInternal.hpp"
+#include "grading/CadGradingPlanInternal.hpp"
 #include "grading/CadGradingSyntax.hpp"
+#include "surface/CadSurfaceInternal.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -15,8 +20,62 @@ namespace {
 std::string Usage() {
   return std::string("DRAIN - usage: ") + kDrainSyntax +
          " places or moves a drain; DRAIN <name>, <options> edits one; DRAIN <name>, Remove; DRAIN List. A Fixed rim "
-         "is held at its elevation; a Free rim follows the grade, within the range when one is set. A sump sits that "
-         "far below the grade around it.";
+         "is held at its elevation; a Free rim follows the grade, within the range when one is set. A sump sinks the "
+         "grading group under it that deep at the drain, back up to the grade at its radius.";
+}
+
+bool HasSump(const CadDrain& d) { return d.sumpDepthFt > 0.0 && d.sumpRadiusFt > 0.0; }
+
+// Whether \p before and \p after shape a grading group differently: a sump added, removed, moved or resized.
+bool SumpChanged(const CadDrain* before, const CadDrain* after) {
+  const bool a = before && HasSump(*before), b = after && HasSump(*after);
+  if (!a && !b) return false;
+  if (a != b) return true;
+  return before->x != after->x || before->y != after->y || before->sumpDepthFt != after->sumpDepthFt ||
+         before->sumpRadiusFt != after->sumpRadiusFt;
+}
+
+// Replaces the drawing's drains with \p drains as one undo step, rebuilding every grading group whose surface a sump
+// change reshapes (one under \p before or \p after). Changes nothing, and says why, when a group cannot rebuild.
+bool CommitDrains(AppCommandState& st, std::vector<CadDrain> drains, const CadDrain* before, const CadDrain* after,
+                  const char* undo, std::vector<std::string>& log) {
+  std::vector<std::pair<size_t, CadSurface>> rebuilt;
+  if (SumpChanged(before, after)) {
+    const auto under = [](const CadSurface& group, const CadDrain* d) {
+      return d && HasSump(*d) &&
+             std::any_of(group.gradingMembers.begin(), group.gradingMembers.end(),
+                         [d](const CadGradingGroupMember& m) { return MemberCovers(m, d->x, d->y); });
+    };
+    std::swap(st.drawing.drains, drains);  // the groups build against the drains as they will be
+    for (size_t i = 0; i < st.drawing.cadSurfaces.size(); ++i) {
+      const CadSurface& group = st.drawing.cadSurfaces[i];
+      if (!group.gradingGroup || group.dataShortcutReadOnly || (!under(group, before) && !under(group, after)))
+        continue;
+      CadSurface candidate = group;
+      std::vector<std::string> buildLog;
+      if (!BuildSurfaceFromSources(st, candidate, buildLog)) {
+        std::swap(st.drawing.drains, drains);
+        std::string why = candidate.lastBuildMessage;
+        while (!why.empty() && why.back() == '.') why.pop_back();
+        log.push_back("DRAIN - nothing changed; grading group \"" + group.name + "\" could not be rebuilt with the "
+                      "sump" + (why.empty() ? std::string() : ": " + why) + ".");
+        return false;
+      }
+      rebuilt.emplace_back(i, std::move(candidate));
+    }
+    std::swap(st.drawing.drains, drains);
+  }
+  PushUndoSnapshot(st, undo);
+  st.drawing.drains = std::move(drains);
+  if (rebuilt.empty()) return true;
+  BumpCadGpuCache(st);
+  for (auto& [i, candidate] : rebuilt) {
+    st.drawing.cadSurfaces[i] = std::move(candidate);
+    st.drawing.cadSurfaces[i].builtAtRevision = st.cadGpuRevision;
+    MarkVolumeSurfacesDirtyForParent(st, st.drawing.cadSurfaces[i].name);
+    log.push_back("DRAIN - rebuilt grading group \"" + st.drawing.cadSurfaces[i].name + "\" around the sump.");
+  }
+  return true;
 }
 
 int FindDrain(const AppCommandState& st, const std::string& name) {
@@ -71,10 +130,11 @@ void ExecuteDrainCommand(AppCommandState& st, const std::string& args, std::vect
       log.push_back("DRAIN - no drain named \"" + f[0] + "\".");
       return;
     }
-    PushUndoSnapshot(st, "Remove drain");
-    const std::string name = st.drawing.drains[static_cast<size_t>(existing)].name;
-    st.drawing.drains.erase(st.drawing.drains.begin() + existing);
-    log.push_back("DRAIN - \"" + name + "\" removed.");
+    const CadDrain gone = st.drawing.drains[static_cast<size_t>(existing)];
+    std::vector<CadDrain> drains = st.drawing.drains;
+    drains.erase(drains.begin() + existing);
+    if (CommitDrains(st, std::move(drains), &gone, nullptr, "Remove drain", log))
+      log.push_back("DRAIN - \"" + gone.name + "\" removed.");
     return;
   }
 
@@ -138,8 +198,11 @@ void ExecuteDrainCommand(AppCommandState& st, const std::string& args, std::vect
     return;
   }
 
-  PushUndoSnapshot(st, existing < 0 ? "Place drain" : "Edit drain");
-  if (existing < 0) st.drawing.drains.push_back(drain);
-  else st.drawing.drains[static_cast<size_t>(existing)] = drain;
-  log.push_back(std::string("DRAIN - ") + (existing < 0 ? "placed " : "updated ") + describe(drain) + ".");
+  std::vector<CadDrain> drains = st.drawing.drains;
+  const CadDrain before = existing >= 0 ? drains[static_cast<size_t>(existing)] : CadDrain{};
+  if (existing < 0) drains.push_back(drain);
+  else drains[static_cast<size_t>(existing)] = drain;
+  if (CommitDrains(st, std::move(drains), existing >= 0 ? &before : nullptr, &drain,
+                   existing < 0 ? "Place drain" : "Edit drain", log))
+    log.push_back(std::string("DRAIN - ") + (existing < 0 ? "placed " : "updated ") + describe(drain) + ".");
 }

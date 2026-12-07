@@ -73,6 +73,11 @@ std::optional<double> FallAngleOffDeg(double sx, double sy, double fromX, double
   return std::acos(std::clamp(c, -1.0, 1.0)) * 180.0 / kPi;
 }
 
+double FallDirectionDeg(double sx, double sy) {
+  const double toward = std::atan2(-sy, -sx) * 180.0 / kPi;
+  return toward < 0.0 ? toward + 360.0 : toward;
+}
+
 std::optional<double> ClosestVerticalGapFt(const std::vector<double>& lower, const std::vector<double>& upper) {
   double best = std::numeric_limits<double>::infinity(), gap = 0.0;
   for (size_t i = 0; i + 2 < lower.size(); i += 3)

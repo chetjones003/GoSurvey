@@ -46,7 +46,7 @@ EXPECT LOG "GRADINGRULE - no grading group named "Nowhere"."
 CMD GRADINGRULE Pad
 EXPECT LOG "GRADINGRULE - "Pad": 1 rule(s)."
 EXPECT LOG "  1. Must - No water stands on the group"
-CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview, Time 600
 EXPECT LOG ""Pad" raise by 0.9163 ft"
 EXPECT LOG "GRADINGOPTIMIZE - rules: 1 met, 0 broken."
 
@@ -87,15 +87,15 @@ CMD GRADINGRULE Pad, Drain, 1
 EXPECT LOG "GRADINGRULE - that rule takes 0 value(s)."
 
 # --- the preview reports each broken rule and by how much ------------------------------------------------------
-# The Fall rule tilts the pad toward (100, 0), and a tilt toward it cannot keep (50, 50) and (150, 150) level, so the
-# search breaks the Same rule by the least it can.
-CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
-EXPECT LOG "GRADINGOPTIMIZE -   "Pad Edge": raise 0.9163 ft, tilted 0.03% falling toward 270 deg"
-EXPECT LOG "GRADINGOPTIMIZE - Must rule 2 broken: Slope of "Pad Edge" 1.00% to 5.00% (slopes run 0.03% to 0.03%)."
-EXPECT LOG "GRADINGOPTIMIZE - Should rule 3 broken: Slope of "Pad Edge Daylight" 0.00% to 40.00% (slopes run 43.06% to 70.73%)."
+# The Fall rule tilts the pad toward (100, 0), and a tilt within 30 deg of it cannot keep (50, 50) and (150, 150)
+# level, so the search turns the tilt as far as the Fall rule lets it and breaks the Same rule by the least it can.
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview, Time 600
+EXPECT LOG "GRADINGOPTIMIZE -   "Pad Edge": raise 0.9160 ft, tilted 0.02% falling toward 299 deg"
+EXPECT LOG "GRADINGOPTIMIZE - Must rule 2 broken: Slope of "Pad Edge" 1.00% to 5.00% (slopes run 0.02% to 0.02%)."
+EXPECT LOG "GRADINGOPTIMIZE - Should rule 3 broken: Slope of "Pad Edge Daylight" 0.00% to 40.00% (slopes run 43.07% to 70.73%)."
 EXPECT NOLOG "rule 4 broken"
 EXPECT LOG "GRADINGOPTIMIZE - Must rule 5 broken: Elevation 105.0000 to 106.0000 at (100.0000, 100.0000) (the grade there is 104.92)."
-EXPECT LOG "GRADINGOPTIMIZE - Must rule 6 broken: Same elevation at (50.0000, 50.0000) and (150.0000, 150.0000) (they differ by 0.03 ft)."
+EXPECT LOG "GRADINGOPTIMIZE - Must rule 6 broken: Same elevation at (50.0000, 50.0000) and (150.0000, 150.0000) (they differ by 0.01 ft)."
 EXPECT LOG "GRADINGOPTIMIZE - Must rule 7 broken: "Pad Edge Daylight" cuts or fills no deeper than 3.0000 ft (the deepest cut or fill is 3.10 ft)."
 EXPECT NOLOG "rule 8 broken"
 EXPECT NOLOG "rule 9 broken"
@@ -120,7 +120,7 @@ EXPECT LOG "GRADINGRULE - "Pad": removed rule 9"
 
 # --- a drain's range on the group is a Must rule of its own ------------------------------------------------------
 CMD DRAIN Inlet, 100, 100, Range 104 104.5
-CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
+CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - Must drain rule broken: Drain "Inlet" rim within 104.0000 to 104.5000 (the rim would sit at 104.92)."
 
 # --- Apply goes ahead with broken rules and says which -----------------------------------------------------------

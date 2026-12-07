@@ -3,7 +3,8 @@
 // An answer is a shape (each unit's coefficients) plus the offset that meets the net target for that shape: the net
 // target is a hard rule, so every shape gets its own one-dimensional solve along the units' raise. Answers then rank by
 // how far they break Must rules, then Should rules, then total earthwork (cut + fill), then how little they change the
-// drawn design. From each start a pattern search tries each coefficient both ways, keeps the first better answer and
+// drawn design. "Breaks them least" is fewest rules broken, then the least summed severity, which is each rule's
+// excess over its unit's scale, so degrees, percent and feet weigh alike. From each start a pattern search tries each coefficient both ways, keeps the first better answer and
 // halves its steps when none is; starts after the first are random but seeded, so a run repeats. A sweep's probes run
 // side by side but are taken in order, so the answer is the one a one-by-one sweep would find. It stops at the time
 // limit, on cancel, or once two starts in a row find nothing better.
@@ -59,8 +60,10 @@ double RmsMove(const GradingOptimizationPlan& plan, const GradingMove& a, const 
 }
 
 bool Better(const GradingAnswer& a, const GradingAnswer& b) {
-  if (std::abs(a.mustExcess - b.mustExcess) > 1e-9) return a.mustExcess < b.mustExcess;
-  if (std::abs(a.shouldExcess - b.shouldExcess) > 1e-9) return a.shouldExcess < b.shouldExcess;
+  if (a.mustBroken != b.mustBroken) return a.mustBroken < b.mustBroken;
+  if (std::abs(a.mustSeverity - b.mustSeverity) > 1e-9) return a.mustSeverity < b.mustSeverity;
+  if (a.shouldBroken != b.shouldBroken) return a.shouldBroken < b.shouldBroken;
+  if (std::abs(a.shouldSeverity - b.shouldSeverity) > 1e-9) return a.shouldSeverity < b.shouldSeverity;
   const double ea = a.cutFt3 + a.fillFt3, eb = b.cutFt3 + b.fillFt3;
   if (std::abs(ea - eb) > kEarthworkTieFt3) return ea < eb;
   return a.changeFt < b.changeFt;
@@ -80,8 +83,11 @@ GradingAnswer Judge(const GradingOptimizationPlan& plan, const CadTin& ground, c
   answer.fillFt3 = v.fillFt3;
   answer.netFt3 = v.netFt3;
   answer.rules = JudgeGradingTrial(plan, trial, ground, pondingMinDepthFt, pictureCells);
-  for (const GradingRuleStatus& s : answer.rules)
-    if (!s.met) (s.must ? answer.mustExcess : answer.shouldExcess) += Capped(s.excess);
+  for (const GradingRuleStatus& s : answer.rules) {
+    if (s.met) continue;
+    ++(s.must ? answer.mustBroken : answer.shouldBroken);
+    (s.must ? answer.mustSeverity : answer.shouldSeverity) += Capped(s.severity);
+  }
   // How far from the drawn design: a unit pinned by a Fixed rim has moved even at no shape and no offset.
   answer.changeFt =
       RmsMove(plan, UnitMoves(plan, move), std::vector<std::array<double, 3>>(plan.units.size(), {0.0, 0.0, 0.0}));
@@ -269,9 +275,8 @@ std::string DescribeUnitMove(const std::array<double, 3>& move, int precision) {
                          : std::string(dz > 0.0 ? "raise " : "lower ") + FormatLinear(std::abs(dz), precision) + " ft";
   const double tilt = std::hypot(sx, sy) * 100.0;
   if (tilt >= 0.005) {
-    double toward = std::atan2(-sy, -sx) * 180.0 / 3.14159265358979323846;
-    if (toward < 0.0) toward += 360.0;
-    text += ", tilted " + FormatLinear(tilt, 2) + "% falling toward " + FormatLinear(toward, 0) + " deg";
+    text += ", tilted " + FormatLinear(tilt, 2) + "% falling toward " +
+            FormatLinear(GoSurvey::Terrain::FallDirectionDeg(sx, sy), 0) + " deg";
   }
   return text;
 }

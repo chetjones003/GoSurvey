@@ -17,18 +17,23 @@ counts.
 
 The net target is always met. Among the moves that meet it, GoSurvey searches for the one that:
 
-1. breaks the group's Must rules ([[Commands/gradingrule]]) the least, then
-2. breaks its Should rules the least, then
+1. breaks the fewest of the group's Must rules ([[Commands/gradingrule]]), then breaks them by the
+   least (each rule's miss measured in its own units: 1% of slope, 0.1 ft of elevation, 10 degrees
+   of fall, 0.1 ft of standing water), then
+2. does the same for its Should rules, then
 3. moves the least earth (cut plus fill), then
 4. changes the drawn design the least.
 
-The search starts from the drawn design and from several seeded random starts, so the same drawing
-gives the same answer every time. It stops when more starts find nothing better, or at the time limit
-(30 s unless you set another), and keeps the best answer so far. It also keeps the next two best
-answers that differ from it by at least 0.05 ft; `Answer 2` and `Answer 3` show them.
+The search starts from the drawn design and from up to eight seeded random starts, so the same
+drawing gives the same answer every time. It stops when two starts in a row find nothing better,
+after 1200 tries, or at the time limit (30 s unless you set another), and keeps the best answer so
+far. It also keeps the next two best answers that differ from it by at least 0.05 ft; `Answer 2` and
+`Answer 3` show them.
 
 A lock on a member that may tilt is a pivot: the locked vertex stays put and the member tilts about
-it. A member that may only shift, or that has locks it cannot tilt around, stays put.
+it. A member that may only shift, or that has locks it cannot tilt around, stays put. When the locks
+and Fixed drain rims on a feature disagree, or leave nothing free to reach the target, the command
+refuses and names the point or group; unlock a vertex or give a drain a Range rim.
 
 ## The window
 
@@ -46,14 +51,17 @@ stays open beside the drawing, so you can pick points and edit rules while it ru
 4. The search starts on its own and the views show its best answer as it goes. Change an input or a
    rule and it starts again. **Stop** keeps the best answers found so far; **Run again** repeats it.
 5. Pick **1 · best**, **2** or **3** to show an answer, then click **Apply** to move the group. One
-   undo puts it back. **Close** leaves the drawing as it was.
+   undo puts it back. **Close** leaves the drawing as it was. If a member's line was edited since
+   the search, Apply refuses and asks you to run it again rather than write a stale answer.
 
 The **Rules** tab lists the group's rules ([[Commands/gradingrule]]) with whether the answer on show
-keeps each one. Type a rule the way `GRADINGRULE` takes it and click **Add**; **Pick point** adds a
+keeps each one; broken rules show in red, and the Rules figure turns red when a Must rule breaks. Type a rule the way `GRADINGRULE` takes it and click **Add**; **Pick point** adds a
 clicked point's coordinates to it. **Must / Should** switches the selected rule and **Remove**
 deletes it. **Pick lock…** locks the member vertex you click, and **Pick drain…** places a drain
 ([[Commands/drain]]) where you click. Each of these is an ordinary command in the drawing, so undo
-takes it back. The **Moves** tab lists how the answer on show moves each member.
+takes it back. The **Members** tab lists each member with its Mode and Edge
+([[Commands/gradinggroup]]) to change in place, and how the answer on show moves it. A member whose
+feature line is gone shows greyed out.
 
 What the window shows:
 
@@ -123,8 +131,8 @@ the move.
   nothing is left to move, the command refuses. A line shared by a Fixed member and a moving one is refused too.
 - A grading with a Hard edge, or whose target surface is gone, or whose baseline no longer matches
   its daylight line, keeps its footprint and moves whole. The command says how many did.
-- A grading built from another member's daylight line (a chained grading) cannot re-run yet; the
-  command refuses and suggests a Hard edge or `Rigid`.
+- A grading built from another member's daylight line (a chained grading) is one feature with the
+  member it is built on, so the two move together.
 - When a moved slope can no longer reach the ground at every station, the command refuses and says
   which grading, rather than leave a gap.
 

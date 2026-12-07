@@ -1688,7 +1688,8 @@ struct GradingRuleStatus {
   std::string label, detail;
   std::string type, appliesTo, value;  ///< the label in columns, for the window's Rules table
   bool must = true, met = true;
-  double excess = 0.0;
+  double excess = 0.0;    ///< how far off, in the rule's own unit (ft, % or deg); infinite when it cannot be judged
+  double severity = 0.0;  ///< excess over its unit's scale (0.1 ft, 1 %, 10 deg), so rules of any unit compare
 };
 /// The group's rules: as GRADINGRULE set them, or Must drain alone until they are first edited.
 [[nodiscard]] std::vector<CadGradingRule> EffectiveGradingRules(const CadSurface& group);
@@ -1716,6 +1717,16 @@ struct GradingLockMark {
   bool wholeMember = false;          ///< a Fixed member rather than one vertex
 };
 [[nodiscard]] std::vector<GradingLockMark> GradingGroupLockMarks(const AppCommandState& st, const CadSurface& group);
+/// A drain on a grading group, as the Grading Optimization window marks it.
+struct GradingDrainMark {
+  std::string name;
+  double x = 0.0, y = 0.0;  ///< drawing-local
+  bool fixedRim = false;    ///< its rim is Fixed, so it is a lock as well
+};
+/// Every drain as an outlet for the ponding check: drawing-local x, y pairs. Water that reaches one drains away.
+[[nodiscard]] std::vector<double> GradingDrainOutletsXy(const AppCommandState& st);
+/// The drawing's drains that lie on one of \p group's members.
+[[nodiscard]] std::vector<GradingDrainMark> GradingGroupDrainMarks(const AppCommandState& st, const CadSurface& group);
 /// Where a drain's symbol sits: on a grading group's grade at the drain when one covers it, else at its rim or the
 /// middle of its range, else 0.
 [[nodiscard]] double GradingDrainElevation(const AppCommandState& st, const CadDrain& drain);
@@ -1729,7 +1740,8 @@ struct GradingAnswer {
   GradingMove move;
   double cutFt3 = 0.0, fillFt3 = 0.0, netFt3 = 0.0;
   std::vector<GradingRuleStatus> rules;
-  double mustExcess = 0.0, shouldExcess = 0.0;  ///< summed excess of the broken Must and Should rules
+  int mustBroken = 0, shouldBroken = 0;             ///< how many Must and Should rules it breaks
+  double mustSeverity = 0.0, shouldSeverity = 0.0;  ///< their summed severity (see GradingRuleStatus)
   double changeFt = 0.0;
 };
 struct GradingSearchResult {
@@ -1769,6 +1781,7 @@ struct GradingMemberRow {
   CadGradingGroupMember::Mode mode = CadGradingGroupMember::Mode::Auto;
   CadGradingGroupMember::Edge edge = CadGradingGroupMember::Edge::Slope;
   bool hasSlopes = false;  ///< a grading, or an infill on one: its edge can re-run
+  bool missing = false;    ///< its feature line is gone, so nothing about it can be set
 };
 /// One row per member of \p group, in order.
 [[nodiscard]] std::vector<GradingMemberRow> GradingGroupMemberRows(const AppCommandState& st, const CadSurface& group);

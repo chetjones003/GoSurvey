@@ -68,14 +68,14 @@ void ReportRules(const std::vector<GradingRuleStatus>& statuses, std::vector<std
                 (brokenMust > 0 ? " (" + std::to_string(brokenMust) + " Must)" : std::string()) + ".");
 }
 
-// A warning when \p design moved by \p offset leaves water standing, or empty when it drains. The window draws the
-// same check.
+// A warning when \p design moved by \p offset leaves water standing once the drains let theirs out, or empty when it
+// drains. The window draws the same check.
 std::string PondingWarning(const AppCommandState& st, const CadTin& ground, const CadTin& design, double offset,
                            double minDepthFt) {
   const auto picture = GoSurvey::Terrain::PictureGradingOptimization(
       ground.vertsXyz, ground.indices, design.vertsXyz, design.indices,
       GoSurvey::Terrain::kGradingOptimizationPictureCells, GoSurvey::Terrain::kGradingOptimizationSectionSamples);
-  const auto ponding = GoSurvey::Terrain::FindGradingPonding(picture, offset, minDepthFt);
+  const auto ponding = GoSurvey::Terrain::FindGradingPonding(picture, offset, minDepthFt, GradingDrainOutletsXy(st));
   if (ponding.ponds.empty()) return {};
   const auto& deepest = ponding.ponds.front();
   const size_t n = ponding.ponds.size();

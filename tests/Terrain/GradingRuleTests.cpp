@@ -69,6 +69,10 @@ TEST_CASE("Fall angle measures the downhill way against the way to the point", "
   CHECK(*east == Approx(180.0));
   CHECK_FALSE(FallAngleOffDeg(0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 1e-4));    // flat
   CHECK_FALSE(FallAngleOffDeg(0.05, 0.0, 3.0, 4.0, 3.0, 4.0, 1e-4));    // the point is the centre
+  // The way it falls, counter-clockwise from +x and never negative.
+  CHECK(FallDirectionDeg(0.05, 0.0) == Approx(180.0));
+  CHECK(FallDirectionDeg(0.0, 0.05) == Approx(270.0));
+  CHECK(FallDirectionDeg(-0.05, -0.05) == Approx(45.0));
 }
 
 TEST_CASE("Closest vertical gap is measured at the nearest pair in plan", "[terrain][grading-rules]") {

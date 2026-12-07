@@ -35,7 +35,6 @@ struct GradingResolvedRule {
   /// Fall: the member's drawn plane, fitted to its source lines, and the unit whose tilt adds to it (-1: none).
   std::optional<GoSurvey::Terrain::GradingPlane> plane;
   int unit = -1;
-  double sumpFt = 0.0;  ///< a drain's rim rule: the rim sits this far below the grade, so the grade is rim + this
 };
 
 struct GradingOptimizationPlan {
@@ -91,7 +90,7 @@ struct GradingOptimizationPlan {
   std::vector<GradingResolvedRule> rules;
   std::vector<double> drainXy;  ///< every drain, drawing-local x,y pairs: water that reaches one drains away
   int heldMembers = 0;  ///< not Fixed, but held still by a vertex lock or a Fixed-rim drain
-  double sumpCutFt3 = 0.0;  ///< the sumps of the drains on the group, counted as cut (see TrialVolumes)
+  std::vector<CadDrain> drains;  ///< the drawing's drains: each trial sinks their sumps into the moved group
 };
 
 /// One trial: the group's members moved by an offset, the rebuilt daylight lines and the surface they build.
@@ -136,10 +135,19 @@ bool RunTrial(const GradingOptimizationPlan& plan, const GradingMove& move, Move
 [[nodiscard]] std::vector<const CadGradingDefinition*> GradingMemberDefinitions(const AppCommandState& st,
                                                                                 const CadSurface& group);
 
-/// The members a rule's line names: the member built from it, or else the gradings whose baseline it is.
-[[nodiscard]] std::vector<size_t> GradingRuleMembers(const std::vector<CadGradingGroupMember>& members,
-                                                     const std::vector<const CadGradingDefinition*>& defs,
-                                                     std::uint64_t id);
+/// How a feature line names a group's members.
+enum class GradingLineMatch {
+  OwnFirst,  ///< the member built from the line, or only if there is none the gradings on it: a name, a rule, a lock
+  Every,     ///< the member built from the line and every grading on it: a selected line stands for all of them
+};
+
+/// The members of a group (\p members, with \p defs parallel) that line \p id names, in member order.
+[[nodiscard]] std::vector<size_t> GradingMembersOnLine(const std::vector<CadGradingGroupMember>& members,
+                                                       const std::vector<const CadGradingDefinition*>& defs,
+                                                       std::uint64_t id, GradingLineMatch match);
+
+/// The name of feature line \p id, or \p fallback when it is gone or unnamed.
+[[nodiscard]] std::string GradingLineName(const AppCommandState& st, std::uint64_t id, const std::string& fallback);
 
 /// The feature line named \p name (ignoring case and surrounding spaces), or 0 with why: none, or more than one.
 [[nodiscard]] std::uint64_t GradingFindLineByName(const AppCommandState& st, const std::string& name,

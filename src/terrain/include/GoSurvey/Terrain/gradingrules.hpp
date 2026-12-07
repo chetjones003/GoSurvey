@@ -46,6 +46,9 @@ struct GradingPlane {
 [[nodiscard]] std::optional<double> FallAngleOffDeg(double sx, double sy, double fromX, double fromY, double toX,
                                                     double toY, double flatGradient);
 
+/// The direction a plane with gradient (sx, sy) falls toward, in degrees counter-clockwise from +x, 0 to 360.
+[[nodiscard]] double FallDirectionDeg(double sx, double sy);
+
 /// How far \p lower sits below \p upper (both XYZ vertex lists) where they are closest in plan: upper z minus lower z
 /// at the nearest pair of vertices. Empty when either list is empty.
 [[nodiscard]] std::optional<double> ClosestVerticalGapFt(const std::vector<double>& lower,

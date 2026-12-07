@@ -443,34 +443,33 @@ private:
       auto* item = new QTableWidgetItem(name);
       item->setToolTip(name);
       m_Members->setItem(r, 0, item);
-      auto* mode = new QComboBox(m_Members);
-      for (const CadGradingModeName& n : kGradingModeNames) {
-        QString label = QString::fromLatin1(n.label);
-        label[0] = label[0].toUpper();
-        mode->addItem(label, QString::fromLatin1(n.word));
-        if (n.mode == row.mode) mode->setCurrentIndex(mode->count() - 1);
-      }
-      mode->setEnabled(canEdit);
-      connect(mode, &QComboBox::activated, this, [this, name, mode] {
-        SetMember(name, "Mode " + mode->currentData().toString());
-      });
+      // A member whose line is gone cannot be named, so nothing about it can be set.
+      QComboBox* mode = MemberCombo(kGradingModeNames, &CadGradingModeName::mode, row.mode, name, "Mode");
+      mode->setEnabled(canEdit && !row.missing);
       m_Members->setCellWidget(r, 1, mode);
-      auto* edge = new QComboBox(m_Members);
-      for (const CadGradingEdgeName& n : kGradingEdgeNames) {
-        QString label = QString::fromLatin1(n.label);
-        label[0] = label[0].toUpper();
-        edge->addItem(label, QString::fromLatin1(n.word));
-        if (n.edge == row.edge) edge->setCurrentIndex(edge->count() - 1);
-      }
       // A member with no side slopes always keeps its footprint, so its edge is not a choice.
-      edge->setEnabled(canEdit && row.hasSlopes);
+      QComboBox* edge = MemberCombo(kGradingEdgeNames, &CadGradingEdgeName::edge, row.edge, name, "Edge");
+      edge->setEnabled(canEdit && !row.missing && row.hasSlopes);
       if (!row.hasSlopes) edge->setToolTip("No side slopes to re-run: it always keeps its footprint.");
-      connect(edge, &QComboBox::activated, this, [this, name, edge] {
-        SetMember(name, "Edge " + edge->currentData().toString());
-      });
       m_Members->setCellWidget(r, 2, edge);
       m_Members->setItem(r, 3, new QTableWidgetItem(QString()));
     }
+  }
+
+  // A combo of a word table's entries showing \p current; picking one runs "GRADINGGROUP g, <verb> <word>, <member>".
+  template <typename Entry, size_t N, typename Value>
+  QComboBox* MemberCombo(const Entry (&table)[N], Value Entry::*value, Value current, const QString& member,
+                         const QString& verb) {
+    auto* combo = new QComboBox(m_Members);
+    for (const Entry& n : table) {
+      QString label = QString::fromLatin1(n.label);
+      label[0] = label[0].toUpper();
+      combo->addItem(label, QString::fromLatin1(n.word));
+      if (n.*value == current) combo->setCurrentIndex(combo->count() - 1);
+    }
+    connect(combo, &QComboBox::activated, this,
+            [this, member, verb, combo] { SetMember(member, verb + " " + combo->currentData().toString()); });
+    return combo;
   }
 
   void SetMember(const QString& member, const QString& option) {
@@ -756,7 +755,7 @@ private:
       auto lastLive = std::chrono::steady_clock::now() - std::chrono::milliseconds(kLiveMs);
       std::optional<GradingAnswer> bestSoFar;
       const auto onCandidate = [&](const GradingAnswer& a) {
-        Candidate c{a.cutFt3, a.fillFt3, a.mustExcess > 0.0, a.shouldExcess > 0.0, false};
+        Candidate c{a.cutFt3, a.fillFt3, a.mustBroken > 0, a.shouldBroken > 0, false};
         if (!bestSoFar || GradingAnswerBetter(a, *bestSoFar)) {
           bestSoFar = a;
           c.best = true;
@@ -906,8 +905,9 @@ private:
     for (const GradingRuleStatus& r : a.rules)
       r.met ? ++met : (++broken, brokenMust += r.must ? 1 : 0);
     const QString warn = "color:" + QString(QtAccentFor(IsDark()).warn) + ";";
+    const QString error = "color:" + QString(QtAccentFor(IsDark()).error) + ";";
     m_TileRules.value->setText(broken == 0 ? QString::number(met) + " met" : QString::number(broken) + " broken");
-    m_TileRules.value->setStyleSheet(broken > 0 ? warn : QString());
+    m_TileRules.value->setStyleSheet(brokenMust > 0 ? error : broken > 0 ? warn : QString());
     m_TileRules.note->setText(brokenMust > 0 ? QString::number(brokenMust) + " Must rule(s) broken"
                                              : QString::number(met) + " of " + QString::number(a.rules.size()) + " kept");
     if (!settled || !m_Scene.moved) {
@@ -917,7 +917,8 @@ private:
       m_TileDrainage.note->setText("checked when the search settles");
       return;
     }
-    m_Scene.ponding = GoSurvey::Terrain::FindGradingPonding(*m_Scene.moved, 0.0, m_PondingFt->value());
+    m_Scene.ponding = GoSurvey::Terrain::FindGradingPonding(*m_Scene.moved, 0.0, m_PondingFt->value(),
+                                                            GradingDrainOutletsXy(m_State));
     const bool wet = !m_Scene.ponding.ponds.empty();
     m_TileDrainage.value->setText(wet ? "Holds water" : "Drains");
     m_TileDrainage.value->setStyleSheet(wet ? warn : QString());
@@ -928,7 +929,7 @@ private:
   void ShowRules(const std::vector<GradingRuleStatus>& rules, bool judged) {
     m_RuleRows = rules;
     const Palette pal = ThemePalette();
-    const QColor warn(QtAccentFor(IsDark()).warn);
+    const QColor broken(QtAccentFor(IsDark()).error);
     m_Rules->setRowCount(static_cast<int>(rules.size()));
     for (size_t i = 0; i < rules.size(); ++i) {
       const GradingRuleStatus& r = rules[i];
@@ -941,7 +942,7 @@ private:
       for (int c = 0; c < cells.size(); ++c) {
         auto* item = new QTableWidgetItem(cells[c]);
         item->setToolTip(QString::fromStdString(r.label) + (judged && !r.met ? "\n" + status : QString()));
-        if (judged && !r.met && (c == 5 || c == 1)) item->setForeground(warn);
+        if (judged && !r.met && (c == 5 || c == 1)) item->setForeground(broken);
         if (judged && r.met && c == 5) item->setForeground(pal.muted);
         m_Rules->setItem(static_cast<int>(i), c, item);
       }
@@ -955,8 +956,10 @@ private:
     if (!group) return;
     for (const GradingLockMark& l : GradingGroupLockMarks(m_State, *group))
       m_Scene.markers.push_back({Marker::Kind::Lock, l.x, l.y, 0.0, l.wholeMember ? QString("fixed") : QString()});
-    for (const CadDrain& d : m_State.drawing.drains)
+    for (const GradingDrainMark& d : GradingGroupDrainMarks(m_State, *group)) {
       m_Scene.markers.push_back({Marker::Kind::Drain, d.x, d.y, 0.0, QString::fromStdString(d.name)});
+      if (d.fixedRim) m_Scene.markers.push_back({Marker::Kind::Lock, d.x, d.y, 0.0, QString()});
+    }
     for (const CadGradingRule& r : EffectiveGradingRules(*group)) {
       if (r.kind != CadGradingRule::Kind::Fall) continue;
       double tx = r.x1, ty = r.y1;

@@ -40,22 +40,22 @@ ESC
 CMD VOLUMES Existing Ground, Pads
 CHECK ALL
 
-CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - "Pads" move: "
 EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 0.5019 ft"
 EXPECT LOG "GRADINGOPTIMIZE -   "East": lower 0.5019 ft"
 CHECK ALL
 
 # --- the next best answers, and refusals ---------------------------------------------------------------------
-CMD GRADINGOPTIMIZE Existing Ground, Pads, Answer 2, Preview
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Answer 2, Preview, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - answer 2 of 3 from "
-CMD GRADINGOPTIMIZE Existing Ground, Pads, Answer 4
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Answer 4, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - Answer is 1, 2 or 3."
 CMD GRADINGOPTIMIZE Existing Ground, Pads, Time 0
 EXPECT LOG "GRADINGOPTIMIZE - the search time must be above 0 and at most 3600 s."
 
 # --- Apply moves each pad's line by its own amount, as one undo step ---------------------------------------------
-CMD GRADINGOPTIMIZE Existing Ground, Pads
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - "Pads" moved: cut 100.8023 yd3"
 EXPECT VERTEX FEATURELINE 0 0 20 20 102.5019
 EXPECT VERTEX FEATURELINE 1 0 120 120 107.4981
@@ -70,14 +70,14 @@ CMD GRADINGGROUP Pads, Mode Tilt
 EXPECT LOG "GRADINGGROUP - "Pads": 1 member(s) now shift + tilt."
 CMD SELECT
 ESC
-CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - "Pads" move: cut 50.5219 yd3"
 EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 0.4982 ft, tilted 5.00% falling toward 180 deg"
 
 # --- a lock on a tilting pad is a pivot: the corner stays, the pad still tilts ----------------------------------
 CMD GRADINGGROUP Pads, Lock 20 20
 EXPECT LOG "locked "West" vertex at 20.0000, 20.0000, elevation 102.0000"
-CMD GRADINGOPTIMIZE Existing Ground, Pads
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - "Pads" moved: "
 EXPECT NOLOG "held by a locked vertex"
 EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 0.6185 ft, tilted 3.82% falling toward 157 deg"
@@ -98,13 +98,35 @@ EXPECT LOG "GRADINGGROUP - "East" has no side slopes to re-run, so it always kee
 CMD GRADINGRULE Pads, Below, West, East, 0.5
 EXPECT LOG "GRADINGRULE - "Pads": added rule 2, Must - "West" at least 0.5000 ft below "East"."
 
-# --- a Fixed rim with a sump sets West's grade at the drain to rim + sump depth, 104; East balances the net ------
+# --- a sump sinks the group under it; a Fixed rim sets the grade there, 104 less the 1 ft sump; East balances ------
 CMD DRAIN Sump, 50, 50, Rim 103, Sump 1 2
-CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview
+EXPECT LOG "DRAIN - rebuilt grading group "Pads" around the sump."
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview, Time 600
 EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 1.3815 ft"
 EXPECT LOG "GRADINGOPTIMIZE -   "East": lower 1.3804 ft"
 EXPECT LOG "GRADINGOPTIMIZE - rules: 3 met, 0 broken."
 CMD GRADINGRULE Pads, Below, West, East, 6
-CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - Must rule 3 broken: "West" at least 6.0000 ft below "East" (it is 1.38 ft below)."
+CHECK ALL
+
+# The sump is in the group's surface, so VOLUMES after Apply agrees with the optimizer to the last digit. It sits in
+# fill here, so without it the fill grows by its cone: 16 rim points short of pi * 2^2 * 1 / 3 = 4.19 ft3.
+CMD GRADINGRULE Pads, Remove, 3
+CMD GRADINGOPTIMIZE Existing Ground, Pads, Time 600
+EXPECT LOG "GRADINGOPTIMIZE - "Pads" moved: cut 200.6018 yd3, fill 200.6018 yd3, net 0.0000 yd3"
+CMD VOLUMES Existing Ground, Pads
+EXPECT LOG "cut 200.6018 yd3, fill 200.6018 yd3, net -0.0000 yd3"
+CMD DRAIN Sump, Remove
+EXPECT LOG "DRAIN - "Sump" removed."
+CMD VOLUMES Existing Ground, Pads
+EXPECT LOG "cut 200.6018 yd3, fill 200.7530 yd3, net 0.1512 yd3"
+UNDO
+CHECK ALL
+
+# --- a sump on a breakline vertex: the breakline sinks with it, so the pad corner loses a quarter cone -----------
+CMD DRAIN Corner, 20, 20, Sump 1 2
+EXPECT LOG "DRAIN - placed "Corner" at 20.0000, 20.0000"
+CMD VOLUMES Existing Ground, Pads
+EXPECT LOG "cut 200.6018 yd3, fill 200.5635 yd3, net -0.0383 yd3"
 CHECK ALL

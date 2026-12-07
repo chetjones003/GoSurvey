@@ -461,6 +461,11 @@ TEST_CASE("A bowl in the design holds water and a sloped design does not", "[vol
   // The 1 ft bowl is reported down to a 0.9 ft threshold and not past it.
   CHECK(FindGradingPonding(picture, 0.0, 0.9).ponds.size() == 1);
   CHECK(FindGradingPonding(picture, 0.0, 1.2).ponds.empty());
+  // A drain at the bottom lets it all out; one up the side leaves the water below it standing.
+  CHECK(FindGradingPonding(picture, 0.0, kPondingMinDepthFt, {50.0, 50.0}).ponds.empty());
+  const GradingPonding perched = FindGradingPonding(picture, 0.0, kPondingMinDepthFt, {50.0, 80.0});
+  REQUIRE(perched.ponds.size() == 1);
+  CHECK(perched.ponds[0].waterElevation == Catch::Approx(9.0 + 0.0004 * 900).margin(0.05));
 
   const FlatRect slope = MakeGrid(0, 0, 100, 100, 5, [](double x, double) { return 10.0 + 0.02 * x; });
   const auto dryPicture = PictureGradingOptimization(ground.vertsXyz, ground.indices, slope.vertsXyz, slope.indices, 40000, 50);

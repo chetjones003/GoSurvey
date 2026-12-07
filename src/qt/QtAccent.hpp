@@ -18,24 +18,25 @@ struct QtAccent {
   const char* linkHover;
   const char* quiet;      // secondary emphasis: calm neutral
   const char* warn;       // warning text, distinct from the primary accent
+  const char* error;      // something broken or refused: red, readable on the surface
 };
 
 inline const QtAccent& QtAccentFor(bool dark) {
   static const QtAccent kDark{"#f29b44", "#a95a08", "#b5600a", "#4a3213", "#30383d", "#8a6238",
-                              "#f5b06a", "#ffd0a0", "#a2b3be", "#f2d04c"};
+                              "#f5b06a", "#ffd0a0", "#a2b3be", "#f2d04c", "#ef6b64"};
   static const QtAccent kLight{"#9d5407", "#a95a08", "#8f4c06", "#f5d5ae", "#fbebd7", "#d9a468",
-                               "#9d5407", "#7a4204", "#4f5963", "#7a5800"};
+                               "#9d5407", "#7a4204", "#4f5963", "#7a5800", "#b3261e"};
   return dark ? kDark : kLight;
 }
 
 /// Replaces `@strong@`, `@fill@`, `@fillHover@`, `@tint@`, `@hoverTint@`, `@edge@`, `@link@`, `@linkHover@`, `@quiet@`
-/// and `@warn@` in a stylesheet so literal CSS blocks stay readable.
+/// `@warn@` and `@error@` in a stylesheet so literal CSS blocks stay readable.
 inline QString QtApplyAccent(QString qss, bool dark) {
   const QtAccent& a = QtAccentFor(dark);
   qss.replace("@strong@", a.strong).replace("@fillHover@", a.fillHover).replace("@fill@", a.fill)
       .replace("@tint@", a.tint).replace("@hoverTint@", a.hoverTint).replace("@edge@", a.edge)
       .replace("@linkHover@", a.linkHover).replace("@link@", a.link).replace("@quiet@", a.quiet)
-      .replace("@warn@", a.warn);
+      .replace("@warn@", a.warn).replace("@error@", a.error);
   return qss;
 }
 
