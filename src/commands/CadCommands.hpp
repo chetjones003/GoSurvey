@@ -1662,6 +1662,18 @@ void StartPolylineCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartPolyline3dCommand(AppCommandState& st, std::vector<std::string>& log);
 /// REQ-398 — GRADING: side slopes from a feature line baseline out to a surface.
 void StartGradingCommand(AppCommandState& st, std::vector<std::string>& log);
+/// Issue #813: what a Grading Optimization run reads. The TINs are shared, not copied: a surface's TIN is replaced
+/// wholesale and never written through, so a worker thread may read these while the drawing moves on.
+struct GradingOptimizationInputs {
+  std::string groundName, groupName;
+  std::shared_ptr<const CadTin> ground, design;
+  double targetNetFt3 = 0.0;
+};
+/// Issue #813: checks the ground, the group and the target, and fills \p out for a run. On refusal returns false and
+/// puts the reason in \p why. GRADINGOPTIMIZE and the Grading Optimization window both start here.
+[[nodiscard]] bool PrepareGradingOptimization(const AppCommandState& st, const std::string& groundName,
+                                              const std::string& groupName, double targetNetYd3,
+                                              GradingOptimizationInputs* out, std::string* why);
 void StartArcCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartEllipseCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartSplineCommand(AppCommandState& st, std::vector<std::string>& log);

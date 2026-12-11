@@ -287,6 +287,9 @@ private:
   /// The dialog PIPERUN opens when it is run alone: size, pressure class and wall from drop-downs. Returns the
   /// PIPERUN command those answers make, so the typed and the dialog forms share one path; empty when cancelled.
   [[nodiscard]] QString RunPipeRunDialog();
+  /// Issue #813: the Grading Optimization window (EditorGradingOptimizer.cpp): watch the solver step by step, then Apply.
+  /// Returns the GRADINGOPTIMIZE command to submit for the applied result; empty when closed without applying.
+  [[nodiscard]] QString RunGradingOptimizationDialog();
   void RefreshPipeFittingPalette(QDialog* dialog);
   void ShowBlockEditorPicker();
   void ShowConnectionModes();
