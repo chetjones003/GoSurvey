@@ -1,0 +1,18 @@
+{
+  "connections": [
+    {
+      "name": "gasketFace",
+      "nominalSize": "6in",
+      "role": "inlet"
+    },
+    {
+      "name": "slipOnFace",
+      "nominalSize": "6in",
+      "role": "inlet"
+    }
+  ],
+  "name": "6in_SLIP_ON_FLANGE",
+  "nominalSize": "6in",
+  "partType": "flange",
+  "pressureClass": "CS150"
+}

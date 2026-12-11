@@ -1,0 +1,18 @@
+{
+  "connections": [
+    {
+      "name": "gasketFace",
+      "nominalSize": "3.5in",
+      "role": "inlet"
+    },
+    {
+      "name": "weldNeckFace",
+      "nominalSize": "3.5in",
+      "role": "inlet"
+    }
+  ],
+  "name": "3.5in_WELD_NECK_FLANGE",
+  "nominalSize": "3.5in",
+  "partType": "flange",
+  "pressureClass": "CS150"
+}
