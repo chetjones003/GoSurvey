@@ -1,0 +1,13 @@
+{
+  "connections": [
+    {
+      "name": "gasketFace",
+      "nominalSize": "12in",
+      "role": "inlet"
+    }
+  ],
+  "name": "12in_BLIND_FLANGE",
+  "nominalSize": "12in",
+  "partType": "flange",
+  "pressureClass": "CS150"
+}
