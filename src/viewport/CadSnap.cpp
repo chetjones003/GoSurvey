@@ -826,15 +826,28 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
     // Object snap tracking's hint: a centre whose OUTLINE is under the cursor. Shown and acquired as a
     // tracking point, never snapped to — the snap itself needs the cursor at the centre.
     const auto considerTrackHint = [&](const EntityRef& ref, const doc::EntitySnapPoint& sp, Kind k) {
+      if (acc.clip.active && !acc.clip.KeepsWorldPoint(sp.p.x, sp.p.y, sp.p.z))
+        return;  // a sectioned-away centre is not offered as a snap, so not as a tracking point either
       double hx = 0.0;
       double hy = 0.0;
       if (!CenterHeuristicPoint(acc, wx, wy, sp.p.z, &hx, &hy))
         return;
+      const size_t i = static_cast<size_t>(ref.index);
       double d2 = std::numeric_limits<double>::infinity();
-      if (ref.kind == EntityKind::Circle) {  // exact: a sampled rim sits a sagitta inside a big circle
-        const CadCircleRecord c = cmd.drawing.circle(static_cast<size_t>(ref.index));
+      // Flat circles and arcs are measured exactly: a sampled outline sits a sagitta inside a big one.
+      // Anything tilted falls back to its drawn chords, whose plan projection is what a plan view shows.
+      if (ref.kind == EntityKind::Circle && CircleIsFlat(cmd.drawing.userCircleNormals, i)) {
+        const CadCircleRecord c = cmd.drawing.circle(i);
         const double d = std::hypot(hx - c.cx, hy - c.cy) - c.r;
         d2 = d * d;
+      } else if (const CadArc* a = ref.kind == EntityKind::Arc && i < cmd.drawing.userArcs.size()
+                                       ? &cmd.drawing.userArcs[i] : nullptr;
+                 a && IsFlatNormal(a->nx, a->ny, a->nz)) {
+        if (curveisect::MakeArc(a->cx, a->cy, a->r, a->startRad, a->sweepRad)
+                .containsAngle(std::atan2(hy - a->cy, hx - a->cx))) {
+          const double d = std::hypot(hx - a->cx, hy - a->cy) - a->r;
+          d2 = d * d;
+        }
       } else {
         outline.clear();
         doc::CollectEntitySnaps(cmd.drawing, ref, outlineCtx, nullptr, &outline);
@@ -1732,10 +1745,15 @@ TrackingHit FindTrackingAlignment(double wx, double wy, const std::vector<ray3d:
   if (!cmd || (h && v) || !cmd->objectSnapEnabled)
     return hit;  // two paths already pin the point where they cross
 
+  // Every candidate is ranked from the cursor's own place on the path, not from the last one taken.
+  const double px = hit.x;
+  const double py = hit.y;
+  const double pz = hit.z;
+  const SectionClipPlane clip = cmd->activeSpaceIndex < 0 ? CadActiveSectionClip(*cmd) : SectionClipPlane{};
   double best = tolWorld;
   const auto take = [&](double x, double y, double z, Kind k) {
-    const double d = std::hypot(x - hit.x, y - hit.y);
-    if (d > best)
+    const double d = std::hypot(x - px, y - py);
+    if (d > best || (clip.active && !clip.KeepsWorldPoint(x, y, z)))
       return;
     best = d;
     hit.onFeature = true;
@@ -1744,9 +1762,6 @@ TrackingHit FindTrackingAlignment(double wx, double wy, const std::vector<ray3d:
     hit.y = y;
     hit.z = z;
   };
-  const double px = hit.x;
-  const double py = hit.y;
-  const double pz = hit.z;
   double refX = 0.0;
   double refY = 0.0;
   if (cmd->objectSnapPerpendicular && PerpendicularReference(*cmd, &refX, &refY))

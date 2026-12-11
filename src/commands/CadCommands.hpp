@@ -1293,8 +1293,8 @@ struct AppCommandState {
   bool objectSnap3dCenterFace = false;    ///< Centroid of a face — every SurfaceKind, including Nurbs.
   bool objectSnap3dKnot = false;          ///< A NURBS (freeform) face's knot points.
   bool objectSnap3dPerpendicular = false; ///< Foot of the perpendicular from a command reference onto a planar face.
-  /// Screen-space aperture box size (pixels). Object snaps accept a point within half of it of the
-  /// cursor (the AutoCAD APERTURE box); related viewport picks use it as a radius.
+  /// Screen-space aperture diameter (pixels). Object snaps accept a point within half of it — a
+  /// circle around the cursor; related viewport picks use the whole value as a radius.
   float objectSnapAperturePx = 14.f;
   /// Half-size in screen pixels for green object-snap glyphs (square / triangle / circle overlay).
   float objectSnapGlyphHalfPx = 15.f;

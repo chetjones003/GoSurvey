@@ -184,7 +184,9 @@ private:
   bool m_TrackDwellDone = false;     ///< ...and it has already been toggled this rest
   bool m_TrackDwellFromHint = false; ///< ...seen only as an outline's centre, which can acquire but never drop
   static constexpr std::size_t kMaxTrackPoints = 7;  // AutoCAD keeps seven
+  QPointF m_TrackDwellRestAt;       ///< where the pointer was when the current rest began
   static constexpr int kTrackDwellMs = 250;
+  static constexpr double kTrackRestPx = 3.0;  ///< pointer travel that restarts the rest
   static constexpr double kTrackReleasePx = 120.0;  ///< margin around the points before moving away clears them
   bool m_Ready = false;
   bool m_CleanupComplete = false;
