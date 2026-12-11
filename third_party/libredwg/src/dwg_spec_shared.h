@@ -590,11 +590,11 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
   FREE_3DSOLID \
   COMMON_3DSOLID
 
-#define TABLE_value_fields(value)                                             \
+#define TABLE_VALUE_FIELDS(value, modern_table)                                             \
   PRE (R_2007a) { FIELD_VALUE (value.data_type) &= ~0x200; }                  \
   LATER_VERSIONS { FIELD_BL (value.format_flags, 93); }                       \
   FIELD_BL (value.data_type, 90);                                             \
-  if (!(dat->version >= R_2007 && (FIELD_VALUE (value.format_flags) & 3)))    \
+  if (!(dat->version >= R_2007 && (FIELD_VALUE (value.format_flags) & ((modern_table) ? 1 : 3))))    \
     {                                                                         \
       switch (FIELD_VALUE (value.data_type))                                  \
         {                                                                     \
@@ -608,7 +608,12 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
           FIELD_BD (value.data_double, 140);                                  \
           break;                                                              \
         case 4: /* kString */                                                 \
-          FIELD_T (value.data_string, 1); /* and 2. TODO multiple lines */    \
+          if (modern_table) { \
+            FIELD_BL (value.data_size, 0); \
+            FIELD_BINARY (value.data_date, FIELD_VALUE (value.data_size), 310); \
+          } else { \
+            FIELD_T (value.data_string, 1); \
+          } \
           break;                                                              \
         case 8: /* kDate */                                                   \
           FIELD_BL (value.data_size, 92);                                     \
@@ -649,9 +654,12 @@ free_3dsolid (Dwg_Object *restrict obj, Dwg_Entity_3DSOLID *restrict _obj)
   {                                                                           \
     FIELD_BL (value.unit_type, 94);                                           \
     FIELD_T (value.format_string, 300);                                       \
-    if (FIELD_VALUE (value.unit_type) != 12)                                  \
+    if ((modern_table) || FIELD_VALUE (value.unit_type) != 12)                                  \
       FIELD_T (value.value_string, 302);                                      \
   }
+
+#define TABLE_value_fields(value) TABLE_VALUE_FIELDS(value, 0)
+#define MODERN_TABLE_VALUE_fields(value) TABLE_VALUE_FIELDS(value, 1)
 
 #ifdef IS_JSON
 #  define JSON_END_REPEAT(f)  ENDHASH; ENDARRAY;
