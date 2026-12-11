@@ -242,7 +242,7 @@ DWG_OBJECT_END
   DXF { VALUE_TFF ("CONTENTFORMAT_END", 309) }
 
 // Cell style 20.4.101.4 for TABLE, TABLECONTENT, TABLESTYLE, and CELLSTYLEMAP
-#define CellStyle_fields(sty)						\
+#define CellStyle_fields_at(sty, repeat, index)						\
   DXF { VALUE_TFF ("TABLEFORMAT_BEGIN", 1) }				\
   FIELD_BL (sty.type, 90);						\
   FIELD_BSx (sty.data_flags, 170);					\
@@ -268,26 +268,26 @@ DWG_OBJECT_END
 	}								\
       FIELD_BL (sty.num_borders, 94); /* 0-6 */			\
       VALUEOUTOFBOUNDS (sty.num_borders, 6);				\
-      REPEAT2 (sty.num_borders, sty.borders, Dwg_GridFormat)		\
+      repeat (sty.num_borders, sty.borders, Dwg_GridFormat)		\
       REPEAT_BLOCK							\
 	DXF {								\
-	  if (FIELD_VALUE (sty.borders[rcount2].index_mask))		\
+	  if (FIELD_VALUE (sty.borders[index].index_mask))		\
 	    {								\
-	      SUB_FIELD_BL (sty.borders[rcount2],index_mask, 95);	\
+	      SUB_FIELD_BL (sty.borders[index],index_mask, 95);	\
 	      VALUE_TFF ("GRIDFORMAT", 302);				\
 	      VALUE_TFF ("GRIDFORMAT_BEGIN", 1);			\
 	    }								\
 	}								\
-	SUB_FIELD_BLx (sty.borders[rcount2],index_mask, 0);		\
-	if (FIELD_VALUE (sty.borders[rcount2].index_mask))		\
+	SUB_FIELD_BLx (sty.borders[index],index_mask, 0);		\
+	if (FIELD_VALUE (sty.borders[index].index_mask))		\
 	  {								\
-	    SUB_FIELD_BL (sty.borders[rcount2],border_overrides, 90);	\
-	    SUB_FIELD_BL (sty.borders[rcount2],border_type, 91);	\
-	    SUB_FIELD_CMTC (sty.borders[rcount2],color, 62);		\
-	    SUB_FIELD_BLd (sty.borders[rcount2],linewt, 92);		\
-	    SUB_FIELD_HANDLE (sty.borders[rcount2],ltype, 3, 340);	\
-	    SUB_FIELD_BL (sty.borders[rcount2],visible, 93);		\
-	    SUB_FIELD_BD (sty.borders[rcount2],double_line_spacing, 40);\
+	    SUB_FIELD_BL (sty.borders[index],border_overrides, 90);	\
+	    SUB_FIELD_BL (sty.borders[index],border_type, 91);	\
+	    SUB_FIELD_CMTC (sty.borders[index],color, 62);		\
+	    SUB_FIELD_BLd (sty.borders[index],linewt, 92);		\
+	    SUB_FIELD_HANDLE (sty.borders[index],ltype, 3, 340);	\
+	    SUB_FIELD_BL (sty.borders[index],visible, 93);		\
+	    SUB_FIELD_BD (sty.borders[index],double_line_spacing, 40);\
 	  }								\
 	DXF { VALUE_TFF ("GRIDFORMAT_END", 309) }			\
       END_REPEAT_BLOCK							\
@@ -295,13 +295,30 @@ DWG_OBJECT_END
     }									\
   DXF { VALUE_TFF ("TABLEFORMAT_END", 309) }
 
+#define CellStyle_fields(sty) CellStyle_fields_at(sty, REPEAT2, rcount2)
+
 #if defined (DEBUG_CLASSES) || defined (IS_FREE)
+
+// Compact table records can use fewer serialized bits than the in-memory struct uses bytes.
+#ifdef IS_DECODER
+#define TABLE_REPEAT(count, field, type, level, min_bits) \
+  REPEAT_CHKCOUNT_LVAL (field, _obj->count, char[min_bits]) \
+  if (_obj->count > 0) \
+    { \
+      _obj->field = (type *)calloc (_obj->count, sizeof (type)); \
+      if (!_obj->field) \
+        return DWG_ERR_OUTOFMEM; \
+    } \
+  for (rcount##level = 0; rcount##level < (BITCODE_BL)_obj->count; rcount##level++)
+#else
+#define TABLE_REPEAT(count, field, type, level, min_bits) _REPEAT (count, field, type, level)
+#endif
 
 // clang-format off
 #define row tdata.rows[rcount1]
 #define cell row.cells[rcount2]
 #define content cell.cell_contents[rcount3]
-#define geom cell.geometry[0]
+#define geom cell.geometry[rcount3]
 #define attr content.attrs[rcount4]
 #define merged fdata.merged_cells[rcount1]
 
@@ -312,23 +329,32 @@ DWG_OBJECT_END
   FIELD_T (ldata.description, 300);				\
   SUBCLASS (AcDbLinkedTableData)                                \
   FIELD_BL (tdata.num_cols, 90);				\
-  REPEAT (tdata.num_cols, tdata.cols, Dwg_TableDataColumn)	\
+  TABLE_REPEAT (tdata.num_cols, tdata.cols, Dwg_TableDataColumn, 1, 12)	\
   REPEAT_BLOCK							\
       SUB_FIELD_T (tdata.cols[rcount1],name, 300);		\
       DXF { VALUE_TFF ("LINKEDTABLEDATACOLUMN_BEGIN", 1) }      \
       SUB_FIELD_BL (tdata.cols[rcount1],custom_data, 91);	\
       DXF { VALUE_TFF ("DATAMAP_BEGIN", 1) }                    \
-      CellStyle_fields (tdata.cols[rcount1].cellstyle);		\
+      FIELD_BL (tdata.cols[rcount1].num_customdata_items, 90); \
+      REPEAT2 (tdata.cols[rcount1].num_customdata_items, tdata.cols[rcount1].customdata_items, Dwg_TABLE_CustomDataItem) \
+      REPEAT_BLOCK \
+          FIELD_T (tdata.cols[rcount1].customdata_items[rcount2].name, 300); \
+          MODERN_TABLE_VALUE_fields (tdata.cols[rcount1].customdata_items[rcount2].value); \
+      END_REPEAT_BLOCK \
+      END_REPEAT (tdata.cols[rcount1].customdata_items); \
+      CellStyle_fields (tdata.cols[rcount1].cellstyle); \
+      FIELD_BL (tdata.cols[rcount1].cellstyle_id, 90); \
+      FIELD_BD (tdata.cols[rcount1].width, 40); \
       DXF { VALUE_TFF ("DATAMAP_END", 309) }                    \
       DXF { VALUE_TFF ("LINKEDTABLEDATACOLUMN_END", 309) }      \
       SET_PARENT (tdata.cols[rcount1], &_obj->tdata);		\
   END_REPEAT_BLOCK						\
   END_REPEAT (tdata.cols);					\
   FIELD_BL (tdata.num_rows, 90);				\
-  REPEAT (tdata.num_rows, tdata.rows, Dwg_TableRow)		\
+  TABLE_REPEAT (tdata.num_rows, tdata.rows, Dwg_TableRow, 1, 14)		\
   REPEAT_BLOCK							\
       FIELD_BL (row.num_cells, 90);				\
-      REPEAT2 (row.num_cells, row.cells, Dwg_TableCell)		\
+      TABLE_REPEAT (row.num_cells, row.cells, Dwg_TableCell, 2, 18)		\
       REPEAT_BLOCK						\
           SUB_FIELD_BL (cell,flag, 90);				\
           SUB_FIELD_T (cell,tooltip, 300);			\
@@ -337,7 +363,7 @@ DWG_OBJECT_END
           REPEAT3 (cell.num_customdata_items, cell.customdata_items, Dwg_TABLE_CustomDataItem) \
           REPEAT_BLOCK						\
               SUB_FIELD_T (cell.customdata_items[rcount3],name, 300);	 \
-              TABLE_value_fields (cell.customdata_items[rcount3].value); \
+              MODERN_TABLE_VALUE_fields (cell.customdata_items[rcount3].value); \
               if (error & DWG_ERR_INVALIDTYPE)			\
                 {						\
                   JSON_END_REPEAT (cell.customdata_items);	\
@@ -359,14 +385,14 @@ DWG_OBJECT_END
           SUB_FIELD_BL (cell,num_cell_contents, 95);		\
           DXF { VALUE_TFF ("CONTENT", 302) }                    \
           DXF { VALUE_TFF ("CELLCONTENT_BEGIN", 1) }            \
-          REPEAT3 (cell.num_cell_contents, cell.cell_contents, Dwg_TableCellContent) \
+          TABLE_REPEAT (cell.num_cell_contents, cell.cell_contents, Dwg_TableCellContent, 3, 6) \
           REPEAT_BLOCK						\
               SUB_FIELD_BL (content,type, 90);			\
               if (FIELD_VALUE (content.type) == 1)		\
                 {						\
                   DXF { VALUE_TFF ("VALUE", 300) }              \
                   /* 20.4.99 Value, page 241 */         	\
-                  TABLE_value_fields (content.value)		\
+                  MODERN_TABLE_VALUE_fields (content.value)		\
                   if (error & DWG_ERR_INVALIDTYPE)		\
                     {						\
                       JSON_END_REPEAT (cell.cell_contents);	\
@@ -401,6 +427,7 @@ DWG_OBJECT_END
               SET_PARENT (content, &_obj->cell);                \
           END_REPEAT_BLOCK					\
           END_REPEAT (cell.cell_contents);			\
+          CellStyle_fields_at (cell.cellstyle, REPEAT3, rcount3); \
           SUB_FIELD_BL (cell, style_id, 90);			\
           SUB_FIELD_BL (cell, has_geom_data, 91);		\
           if (FIELD_VALUE (cell.has_geom_data))			\
@@ -410,7 +437,7 @@ DWG_OBJECT_END
               SUB_FIELD_BD (cell,height_w_gap, 41);		\
               SUB_FIELD_BL (cell,num_geometry, 94);		\
               SUB_FIELD_HANDLE (cell,tablegeometry, 4, 330);	\
-              REPEAT (cell.num_geometry, cell.geometry, Dwg_CellContentGeometry) \
+              REPEAT3 (cell.num_geometry, cell.geometry, Dwg_CellContentGeometry) \
               REPEAT_BLOCK					\
                   SUB_FIELD_3BD (geom,dist_top_left, 10);	\
                   SUB_FIELD_3BD (geom,dist_center, 11);		\
@@ -431,7 +458,7 @@ DWG_OBJECT_END
       REPEAT3 (row.num_customdata_items, row.customdata_items, Dwg_TABLE_CustomDataItem) \
       REPEAT_BLOCK						\
           SUB_FIELD_T (row.customdata_items[rcount3],name, 300);\
-          TABLE_value_fields (row.customdata_items[rcount3].value);\
+          MODERN_TABLE_VALUE_fields (row.customdata_items[rcount3].value);\
           if (error & DWG_ERR_INVALIDTYPE)			\
             {							\
               JSON_END_REPEAT (row.customdata_items);		\
@@ -444,13 +471,14 @@ DWG_OBJECT_END
       {								\
         CellStyle_fields (row.cellstyle);			\
         SUB_FIELD_BL (row,style_id, 90);			\
-        SUB_FIELD_BL (row,height, 40);				\
+        SUB_FIELD_BD (row,height, 40);				\
       }								\
       SET_PARENT (row, &_obj->tdata);				\
   END_REPEAT_BLOCK						\
   END_REPEAT (tdata.rows);					\
   FIELD_BL (tdata.num_field_refs, 0);				\
   HANDLE_VECTOR (tdata.field_refs, tdata.num_field_refs, 3, 0);	\
+  CellStyle_fields (fdata.cellstyle); \
   FIELD_BL (fdata.num_merged_cells, 90);			\
   REPEAT (fdata.num_merged_cells, fdata.merged_cells, Dwg_FormattedTableMerged)	\
   REPEAT_BLOCK							\
@@ -478,15 +506,77 @@ DWG_OBJECT_END
 DWG_ENTITY (TABLE)
 
   HANDLE_UNKNOWN_BITS;
+  SUBCLASS (AcDbBlockReference)
+  FIELD_3BD (ins_pt, 10);
+  VERSIONS (R_13b1, R_14) {
+    FIELD_3BD_1 (scale, 41);
+  }
+  JSON {
+    FIELD_BB (scale_flag, 0);
+    FIELD_3BD_1 (scale, 41);
+  }
+  DXF_OR_PRINT {
+    if (_obj->scale.x != 1.0 || _obj->scale.y != 1.0 || _obj->scale.z != 1.0)
+      FIELD_3BD_1 (scale, 41);
+  }
+  DECODER_OR_ENCODER {
+    SINCE (R_2000b)
+    {
+      FIELD_BB (scale_flag, 0);
+      switch (FIELD_VALUE (scale_flag))
+        {
+          case 0:
+            FIELD_VALUE (scale.x) = 1.0;
+            FIELD_DD (scale.y, FIELD_VALUE (scale.x), 42);
+            FIELD_DD (scale.z, FIELD_VALUE (scale.x), 43);
+            break;
+          case 1:
+            FIELD_VALUE (scale.x) = 1.0;
+            FIELD_DD (scale.y, 1.0, 42);
+            FIELD_DD (scale.z, 1.0, 43);
+            break;
+          case 2:
+            FIELD_RD (scale.x, 41);
+            FIELD_VALUE (scale.y) = FIELD_VALUE (scale.x);
+            FIELD_VALUE (scale.z) = FIELD_VALUE (scale.x);
+            break;
+          case 3:
+            FIELD_VALUE (scale.x) = 1.0;
+            FIELD_VALUE (scale.y) = 1.0;
+            FIELD_VALUE (scale.z) = 1.0;
+            break;
+          default:
+            LOG_ERROR ("Invalid scale_flag in TABLE entity %d\n",
+                       (int)FIELD_VALUE (scale_flag));
+            _obj->scale_flag = 0;
+            DEBUG_HERE_OBJ
+            return DWG_ERR_INVALIDTYPE;
+            //break;
+        }
+#ifndef IS_FREE
+      FIELD_3PT_TRACE (scale, DD, 41);
+#endif
+    }
+  }
+
+  FIELD_BD0 (rotation, 50);
+  FIELD_3BD (extrusion, 210);
+  FIELD_B (has_attribs, 66);
+
+  SINCE (R_2010b)
+    {
+      if (FIELD_VALUE (has_attribs))
+        FIELD_BL (num_owned, 0);
+      FIELD_HANDLE (block_header, 5, 2);
+    }
   SINCE (R_2010b) //AC1024
     {
       FIELD_RC (unknown_rc, 0);
-      FIELD_HANDLE (tablestyle, 5, 342);
-      //FIELD_HANDLE (unknown_h, 5, 0);
+      FIELD_HANDLE (unknown_h, 5, 0);
       FIELD_BL (unknown_bl, 0);
       VERSIONS (R_2010b, R_2010)
         FIELD_B (unknown_b, 0); // default 1
-      VERSIONS (R_2013b, R_2013)
+      SINCE (R_2013b)
         FIELD_BL (unknown_bl1, 0);
       // i.e. TABLECONTENT: 20.4.96.2 AcDbTableContent subclass: 20.4.97
       // FIXME: same offset as TABLECONTENT, or subclass
@@ -501,63 +591,6 @@ DWG_ENTITY (TABLE)
 
     }
   else {
-    SUBCLASS (AcDbBlockReference)
-    FIELD_3BD (ins_pt, 10);
-    VERSIONS (R_13b1, R_14) {
-      FIELD_3BD_1 (scale, 41);
-    }
-    JSON {
-      FIELD_BB (scale_flag, 0);
-      FIELD_3BD_1 (scale, 41);
-    }
-    DXF_OR_PRINT {
-      if (_obj->scale.x != 1.0 || _obj->scale.y != 1.0 || _obj->scale.z != 1.0)
-        FIELD_3BD_1 (scale, 41);
-    }
-    DECODER_OR_ENCODER {
-      SINCE (R_2000b)
-      {
-        FIELD_BB (scale_flag, 0);
-        switch (FIELD_VALUE (scale_flag))
-          {
-            case 0:
-              FIELD_VALUE (scale.x) = 1.0;
-              FIELD_DD (scale.y, FIELD_VALUE (scale.x), 42);
-              FIELD_DD (scale.z, FIELD_VALUE (scale.x), 43);
-              break;
-            case 1:
-              FIELD_VALUE (scale.x) = 1.0;
-              FIELD_DD (scale.y, 1.0, 42);
-              FIELD_DD (scale.z, 1.0, 43);
-              break;
-            case 2:
-              FIELD_RD (scale.x, 41);
-              FIELD_VALUE (scale.y) = FIELD_VALUE (scale.x);
-              FIELD_VALUE (scale.z) = FIELD_VALUE (scale.x);
-              break;
-            case 3:
-              FIELD_VALUE (scale.x) = 1.0;
-              FIELD_VALUE (scale.y) = 1.0;
-              FIELD_VALUE (scale.z) = 1.0;
-              break;
-            default:
-              LOG_ERROR ("Invalid scale_flag in TABLE entity %d\n",
-                         (int)FIELD_VALUE (scale_flag));
-              _obj->scale_flag = 0;
-              DEBUG_HERE_OBJ
-              return DWG_ERR_INVALIDTYPE;
-              //break;
-          }
-  #ifndef IS_FREE
-        FIELD_3PT_TRACE (scale, DD, 41);
-  #endif
-      }
-    }
-
-    FIELD_BD0 (rotation, 50);
-    FIELD_3BD (extrusion, 210);
-    FIELD_B (has_attribs, 66);
-
     SINCE (R_2004a) {
       FIELD_BL (num_owned, 0);
       VALUEOUTOFBOUNDS (num_owned, 10000)
@@ -909,9 +942,6 @@ DWG_ENTITY (TABLE)
   }
   SINCE (R_2010b)
   {
-    //... p237
-    LOG_WARN ("TODO TABLE r2010+");
-
     FIELD_BS (unknown_bs, 0); //default 38
     FIELD_3BD (hor_dir, 11);
     FIELD_BL (has_break_data, 0); //BL or B?
@@ -956,6 +986,8 @@ DWG_ENTITY_END
 #undef geom
 #undef attr
 #undef merged
+
+#undef TABLE_REPEAT
 
 #endif /* DEBUG_CLASSES */
 

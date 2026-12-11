@@ -38,6 +38,32 @@ static bool AppendDwgAnnotationScaleObject(Dwg_Data* dwg, const CadAnnotationSca
   return sc->name != nullptr;
 }
 
+static void WriteDwgScaleDictionary(Dwg_Data* dwg, const char* name, const std::vector<BITCODE_HV>& handles) {
+  if (handles.empty())
+    return;
+  Dwg_Object_DICTIONARY* list = dwg_add_DICTIONARY(dwg, name, nullptr, 0);
+  int error = 0;
+  const Dwg_Object* listObj = list != nullptr ? dwg_obj_generic_to_object(list, &error) : nullptr;
+  if (listObj == nullptr || error != 0)
+    return;
+  const BITCODE_RLL listHandle = listObj->handle.value;
+  for (size_t i = 0; i < handles.size(); ++i) {
+    const std::string key = "A" + std::to_string(i);
+    if (dwg_add_DICTIONARY_item(list, key.c_str(), handles[i]) == nullptr)
+      continue;
+    Dwg_Object* scaleObj = dwg_resolve_handle_silent(dwg, handles[i]);
+    if (scaleObj == nullptr || scaleObj->tio.object == nullptr)
+      continue;
+    auto* scale = scaleObj->tio.object;
+    scale->ownerhandle = dwg_add_handleref(dwg, 4, listHandle, scaleObj);
+    scale->reactors = static_cast<BITCODE_H*>(std::calloc(1, sizeof(BITCODE_H)));
+    if (scale->reactors != nullptr) {
+      scale->num_reactors = 1;
+      scale->reactors[0] = dwg_add_handleref(dwg, 4, listHandle, nullptr);
+    }
+  }
+}
+
 static void WriteAnnotationScalesFromState(const AppCommandState& st, Dwg_Data* dwg,
                                            std::vector<std::string>& log,
                                            DwgExportAnnotContext* annotCtx, DwgSaveVersion outputVersion) {
@@ -46,14 +72,25 @@ static void WriteAnnotationScalesFromState(const AppCommandState& st, Dwg_Data* 
   if (LibreDwgVersionFromExport(outputVersion) < R_2007)
     return;
   size_t nWritten = 0;
+  std::vector<BITCODE_HV> listed;
+  bool unitScaleMarked = false;
   for (const CadAnnotationScale& s : st.drawing.annotationScales) {
     BITCODE_HV scaleHandle = 0;
     if (AppendDwgAnnotationScaleObject(dwg, s, &scaleHandle)) {
       ++nWritten;
+      listed.push_back(scaleHandle);
+      // AutoCAD marks one 1:1 scale as the unit scale.
+      if (!unitScaleMarked && s.paperUnits == s.drawingUnits) {
+        if (Dwg_Object* scaleObj = dwg_resolve_handle_silent(dwg, scaleHandle))
+          scaleObj->tio.object->tio.SCALE->is_unit_scale = 1;
+        unitScaleMarked = true;
+      }
       if (annotCtx != nullptr && scaleHandle != 0)
         DwgExportAnnotContextRegisterScale(annotCtx, s.name, scaleHandle);
     }
   }
+  // AutoCAD resolves CANNOSCALE through ACAD_SCALELIST.
+  WriteDwgScaleDictionary(dwg, "ACAD_SCALELIST", listed);
   if (nWritten > 0) {
     log.push_back("CAD export — wrote " + std::to_string(nWritten) +
                   " annotation SCALE object(s) (issue #622).");
@@ -66,16 +103,18 @@ static void WriteViewportZoomScalesFromState(const AppCommandState& st, Dwg_Data
     return;
   if (LibreDwgVersionFromExport(outputVersion) < R_2007)
     return;
-  size_t nWritten = 0;
+  std::vector<BITCODE_HV> listed;
   for (const CadAnnotationScale& s : st.drawing.viewportZoomScales) {
     CadAnnotationScale tagged = s;
     tagged.name = std::string(kViewportZoomScaleDwgPrefix) + s.name;
     BITCODE_HV scaleHandle = 0;
     if (AppendDwgAnnotationScaleObject(dwg, tagged, &scaleHandle))
-      ++nWritten;
+      listed.push_back(scaleHandle);
   }
-  if (nWritten > 0) {
-    log.push_back("CAD export — wrote " + std::to_string(nWritten) +
+  // GoSurvey preset names belong outside AutoCAD's annotation scale picker.
+  WriteDwgScaleDictionary(dwg, "GOSURVEY_VIEWPORT_ZOOM_SCALES", listed);
+  if (!listed.empty()) {
+    log.push_back("CAD export — wrote " + std::to_string(listed.size()) +
                   " viewport zoom SCALE object(s) (REQ-458).");
   }
 }
@@ -234,6 +273,58 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     const EntityAttributes* atPtr = AttrAt(st.drawing.userPolylineAttrs, i);
     const bool closed = i < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[i] != 0;
 
+    // Issue #1788: a run that carries a tilted plane (a Civil 3D plate opened from AutoCAD) and lies in
+    // it goes back out as one LWPOLYLINE in that plane's OCS, the entity it came from, instead of a
+    // POLYLINE_3D. Straight runs only: a tilted curved edge was already split off as its own ARC.
+    auto emitTiltedLwPolyline = [&](int vStart, int vEndIncl, bool runClosed) {
+      ray3d::Vec3 normal{};
+      for (int vi = vStart; vi <= vEndIncl && !(ray3d::Length(normal) > 0.0); ++vi) {
+        const size_t k = static_cast<size_t>(vi) * 3;
+        if (k + 2 < st.drawing.userPolylineVertsNormal.size() &&
+            !IsFlatNormal(st.drawing.userPolylineVertsNormal[k], st.drawing.userPolylineVertsNormal[k + 1],
+                          st.drawing.userPolylineVertsNormal[k + 2]))
+          normal = {st.drawing.userPolylineVertsNormal[k], st.drawing.userPolylineVertsNormal[k + 1],
+                    st.drawing.userPolylineVertsNormal[k + 2]};
+      }
+      ucs::Ucs frame;
+      if (!(ray3d::Length(normal) > 0.0) || !ucs::FromNormal({0.0, 0.0, 0.0}, normal, &frame))
+        return false;
+      for (int vi = vStart; vi <= vEndIncl; ++vi)
+        if (static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size() &&
+            st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.f && (runClosed || vi != vEndIncl))
+          return false;
+      std::vector<ray3d::Vec3> ocs;
+      double size = 0.0;
+      for (int vi = vStart; vi <= vEndIncl; ++vi) {
+        const CadPolyVertex v = st.drawing.vertex(static_cast<size_t>(vi));
+        ocs.push_back(ucs::WorldToUcs(
+            frame, {v.x + st.drawing.worldDocumentOriginX, v.y + st.drawing.worldDocumentOriginY, v.z}));
+        size = std::max(size, std::hypot(ocs.back().x - ocs.front().x, ocs.back().y - ocs.front().y));
+      }
+      // The same plane tolerance as the DXF writer (GitHub #521).
+      const double tol = std::max(1e-7 * std::max(size, 1.0), 1e-9);
+      for (const ray3d::Vec3& o : ocs)
+        if (std::fabs(o.z - ocs.front().z) > tol)
+          return false;
+      std::vector<dwg_point_2d> pts;
+      for (const ray3d::Vec3& o : ocs)
+        pts.push_back({o.x, o.y});
+      Dwg_Entity_LWPOLYLINE* lw = dwg_add_LWPOLYLINE(hdr, static_cast<int>(pts.size()), pts.data());
+      if (lw == nullptr)
+        return false;
+      lw->extrusion = {frame.zAxis.x, frame.zAxis.y, frame.zAxis.z};
+      lw->flag = static_cast<BITCODE_BS>(lw->flag | 1);  // extrusion present (dwg.spec)
+      if (ocs.front().z != 0.0) {
+        lw->elevation = ocs.front().z;
+        lw->flag = static_cast<BITCODE_BS>(lw->flag | 8);
+      }
+      if (runClosed)
+        lw->flag = static_cast<BITCODE_BS>(lw->flag | 512);
+      apply(lw->parent, atPtr);
+      regEnt(lw, atPtr);
+      return true;
+    };
+
     auto emitPolylineRun = [&](int vStart, int vEndIncl, bool runClosed) {
       if (vEndIncl - vStart < 1)
         return;
@@ -253,6 +344,8 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           break;
         }
       }
+      if (emitTiltedLwPolyline(vStart, vEndIncl, runClosed))
+        return;
       if (is3d) {
         std::vector<dwg_point_3d> pts3(static_cast<size_t>(runNv));
         for (int v = 0; v < runNv; ++v) {
@@ -879,13 +972,23 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
                   " 3DSOLID(s) (ACIS, issue #612).");
 
   size_t nTableOut = 0;
+  size_t nativeTablesWritten = 0;
   for (size_t ti = 0; ti < st.drawing.cadTables.size(); ++ti) {
     const EntityAttributes* at = ti < st.drawing.cadTableAttrs.size() ? &st.drawing.cadTableAttrs[ti] : nullptr;
+    if (!asDxf && outputVersion == DwgSaveVersion::R2018 &&
+        dwg_table_export::WriteNativeTable(st, st.drawing.cadTables[ti], hdr, tw, at,
+                                          st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
+                                          st.drawing.modelUnitsPerPlottedInch)) {
+      ++nativeTablesWritten;
+      continue;
+    }
     if (dwg_table_export::WriteCadTable(st, st.drawing.cadTables[ti], hdr, tw, at, &fldCtx, blockOwnerHandle,
                                        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
                                        st.drawing.modelUnitsPerPlottedInch))
       ++nTableOut;
   }
+  if (nativeTablesWritten > 0)
+    log.push_back("DWG export — wrote " + std::to_string(nativeTablesWritten) + " editable model-space table(s).");
   if (nTableOut > 0)
     log.push_back("CAD export — wrote " + std::to_string(nTableOut) +
                   " table(s) as grid geometry (issue #616).");
@@ -915,8 +1018,10 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
   // REQ-170 / REQ-201, issue #614: every drop and degradation, named and counted, from the ONE
   // scan the pre-export warning dialog also reads — so the log and the dialog cannot disagree, and
   // nothing is silently dropped.
-  for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st))
-    log.push_back("CAD export — drops " + std::to_string(loss.count) + " " + loss.label + ".");
+  if (asDxf) {
+    for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st, outputVersion))
+      log.push_back("CAD export — drops " + std::to_string(loss.count) + " " + loss.label + ".");
+  }
   (void)dwg;
 }
 

@@ -144,11 +144,16 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       break;
     }
     lw->flag = static_cast<BITCODE_BS>(lw->flag | 512);  // closed
+    // LibreDWG encodes an LWPOLYLINE's elevation only with flag 8 and its extrusion only with
+    // flag 1 (dwg.spec); without them both are dropped and the boundary lands flat at Z 0.
     lw->elevation = hatchTilted ? hatchElev : fr.vertsXyz[static_cast<size_t>(begin) * 3 + 2];
+    if (lw->elevation != 0.0)
+      lw->flag = static_cast<BITCODE_BS>(lw->flag | 8);
     if (hatchTilted) {
       lw->extrusion.x = fr.nx;
       lw->extrusion.y = fr.ny;
       lw->extrusion.z = fr.nz;
+      lw->flag = static_cast<BITCODE_BS>(lw->flag | 1);
     }
     lw->parent->invisible = 1;
     pathObjs.push_back(&dwg->object[lw->parent->objid]);

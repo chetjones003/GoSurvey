@@ -16,7 +16,7 @@ bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, s
 bool LoadGoSurveyTemplateFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log);
 /// Full GoSurvey document JSON tree held by the REQ-175 DWG trailer. User-facing `.gst` files
 /// use the same schema with drawing content filtered out.
-std::string SerializeGoSurveyJson(const AppCommandState& st);
+std::string SerializeGoSurveyJson(const AppCommandState& st, bool preserveNativeDwgObjects = false);
 bool LoadGoSurveyFromJsonUtf8(AppCommandState& st, std::string_view jsonUtf8, std::vector<std::string>& log,
                              bool* hasPdfPlacements = nullptr);
 /// REQ-357 / REQ-375: the Drawing Settings object as JSON text (the trailer's `drawingSettings`).

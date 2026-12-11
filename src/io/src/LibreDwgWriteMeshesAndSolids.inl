@@ -262,6 +262,200 @@ bool WriteCadTable(const AppCommandState& st, const CadTable& table, Dwg_Object_
   return true;
 }
 
+bool CanWriteNativeTable(const CadTable& table) {
+  return table.nativeDwgTable && !CadTableTilted(table) && !table.localYFlipped && table.cols > 0 &&
+         static_cast<std::size_t>(table.cols) * CadTableRowCount(table) <= 1'000'000;
+}
+
+static void FreeNativeTable(Dwg_Entity_TABLE* native) {
+  if (native->tdata.rows != nullptr) {
+    for (BITCODE_BL r = 0; r < native->tdata.num_rows; ++r) {
+      auto& row = native->tdata.rows[r];
+      if (row.cells == nullptr)
+        continue;
+      for (BITCODE_BL c = 0; c < row.num_cells; ++c) {
+        if (auto* content = row.cells[c].cell_contents) {
+          std::free(content->value.data_date);
+          std::free(content->value.value_string);
+          std::free(content);
+        }
+      }
+      std::free(row.cells);
+    }
+  }
+  std::free(native->tdata.rows);
+  std::free(native->tdata.cols);
+  std::free(native->break_rows);
+  std::free(native->fdata.merged_cells);
+  std::free(native);
+}
+
+static bool WriteNativeTable(const AppCommandState& st, const CadTable& table, Dwg_Object_BLOCK_HEADER* owner,
+                             TableWriter& tw, const EntityAttributes* attr, double ox, double oy,
+                             float modelUnitsPerPlottedInch) {
+  if (owner == nullptr || !CanWriteNativeTable(table))
+    return false;
+
+  Dwg_Data* dwg = tw.dwg;
+  const auto styleName = table.styleName.empty() ? "Standard" : table.styleName.c_str();
+  const BITCODE_H dictionary = dwg_find_dictionary(dwg, "ACAD_TABLESTYLE");
+  BITCODE_H styleRef = dictionary != nullptr ? dwg_find_dicthandle(dwg, dictionary, styleName) : nullptr;
+  if (styleRef == nullptr && dictionary != nullptr)
+    styleRef = dwg_find_dicthandle(dwg, dictionary, "Standard");
+  BITCODE_HV styleHandle = styleRef != nullptr ? styleRef->absolute_ref : 0;
+  if (styleHandle == 0) {
+    const auto* style = dwg_add_TABLESTYLE(dwg, "Standard");
+    if (style == nullptr)
+      return false;
+    styleHandle = dwg->object[style->parent->objid].handle.value;
+  }
+  int tableClass = -1;
+  for (BITCODE_BS i = 0; i < dwg->num_classes; ++i) {
+    if (std::strcmp(dwg->dwg_class[i].dxfname, "ACAD_TABLE") == 0) {
+      tableClass = dwg->dwg_class[i].number;
+      break;
+    }
+  }
+  if (tableClass < 0)
+    tableClass = dwg_add_class(dwg, "ACAD_TABLE", "AcDbTable", "ObjectDBX Classes", true);
+  if (tableClass < 0)
+    return false;
+
+  std::unique_ptr<Dwg_Entity_TABLE, decltype(&FreeNativeTable)> native(
+      static_cast<Dwg_Entity_TABLE*>(std::calloc(1, sizeof(Dwg_Entity_TABLE))), FreeNativeTable);
+  std::unique_ptr<Dwg_Object_Entity, decltype(&std::free)> entity(
+      static_cast<Dwg_Object_Entity*>(std::calloc(1, sizeof(Dwg_Object_Entity))), std::free);
+  if (!native || !entity)
+    return false;
+
+  const int rows = CadTableRowCount(table);
+  const int cols = table.cols;
+  auto& data = native->tdata;
+  data.num_cols = static_cast<BITCODE_BL>(cols);
+  data.num_rows = static_cast<BITCODE_BL>(rows);
+  data.cols = static_cast<Dwg_TableDataColumn*>(std::calloc(cols, sizeof(Dwg_TableDataColumn)));
+  data.rows = static_cast<Dwg_TableRow*>(std::calloc(rows, sizeof(Dwg_TableRow)));
+  native->break_rows = static_cast<Dwg_TABLE_BreakRow*>(std::calloc(1, sizeof(Dwg_TABLE_BreakRow)));
+  if (data.cols == nullptr || data.rows == nullptr || native->break_rows == nullptr)
+    return false;
+  native->num_break_rows = 1;
+  native->break_rows[0].end = static_cast<BITCODE_BL>(rows - 1);
+  native->break_rows[0].parent = native.get();
+  native->fdata.cellstyle.type = 4;
+
+  const float w = std::max(1.e-3f, table.width);
+  const float h = std::max(1.e-3f, table.height);
+  for (int c = 0; c < cols; ++c) {
+    auto& col = data.cols[c];
+    col.parent = &data;
+    col.cellstyle.type = 3;
+    col.width = CadTableBandBoundary(table.columnWeights, cols, c + 1, w) -
+                CadTableBandBoundary(table.columnWeights, cols, c, w);
+  }
+  if (table.mergeTitleRow && cols > 1) {
+    native->fdata.merged_cells =
+        static_cast<Dwg_FormattedTableMerged*>(std::calloc(1, sizeof(Dwg_FormattedTableMerged)));
+    if (native->fdata.merged_cells == nullptr)
+      return false;
+    native->fdata.num_merged_cells = 1;
+    native->fdata.merged_cells[0].right_col = static_cast<BITCODE_BL>(cols - 1);
+    native->fdata.merged_cells[0].parent = &native->fdata;
+  }
+  for (int r = 0; r < rows; ++r) {
+    auto& row = data.rows[r];
+    row.parent = &data;
+    row.cellstyle.type = 2;
+    row.style_id = r == 0 && table.mergeTitleRow ? 1 : r == (table.mergeTitleRow ? 1 : 0) ? 2 : 3;
+    row.height = CadTableBandBoundary(table.rowWeights, rows, r + 1, h) -
+                 CadTableBandBoundary(table.rowWeights, rows, r, h);
+    row.num_cells = data.num_cols;
+    row.cells = static_cast<Dwg_TableCell*>(std::calloc(cols, sizeof(Dwg_TableCell)));
+    if (row.cells == nullptr)
+      return false;
+    for (int c = 0; c < cols; ++c) {
+      auto& cell = row.cells[c];
+      cell.row_parent = &row;
+      cell.cellstyle.type = 1;
+      const std::size_t index = static_cast<std::size_t>(r) * cols + c;
+      if (index >= table.cells.size() || table.cells[index].empty())
+        continue;
+      cell.cell_contents = static_cast<Dwg_TableCellContent*>(std::calloc(1, sizeof(Dwg_TableCellContent)));
+      if (cell.cell_contents == nullptr)
+        return false;
+      cell.num_cell_contents = 1;
+      auto& content = cell.cell_contents[0];
+      content.parent = &cell;
+      content.type = 1;  // literal cell value
+      auto& value = content.value;
+      value.format_flags = 6;  // AutoCAD's text value flags
+      value.data_type = 4;     // UTF-16 string
+      const auto& text = table.cells[index];
+      auto* utf16 = bit_utf8_to_TU(const_cast<char*>(text.c_str()), 0);
+      value.value_string = dwg_add_u8_input(dwg, text.c_str());
+      value.data_date = reinterpret_cast<BITCODE_TF>(utf16);
+      if (utf16 == nullptr || value.value_string == nullptr)
+        return false;
+      std::size_t units = 0;
+      while (utf16[units] != 0)
+        ++units;
+      value.data_size = static_cast<BITCODE_BL>((units + 1) * sizeof(*utf16));
+    }
+  }
+
+  // The native TABLE references a block containing its display geometry. AutoCAD can regenerate it
+  // from the editable cells. Use a named record so AutoCAD accepts it during AUDIT.
+  unsigned cacheId = dwg->num_objects;
+  std::string cacheName;
+  do {
+    cacheName = "GoSurvey_Table_Geometry_" + std::to_string(cacheId++);
+  } while (dwg_find_tablehandle(dwg, cacheName.c_str(), "BLOCK") != nullptr);
+  auto* cache = dwg_add_BLOCK_HEADER(dwg, cacheName.c_str());
+  if (cache == nullptr || dwg_add_BLOCK(cache, cacheName.c_str()) == nullptr)
+    return false;
+  CadTable cacheTable = table;
+  cacheTable.insX = cacheTable.insY = cacheTable.insZ = cacheTable.rotationRad = 0.f;
+  const BITCODE_HV cacheHandle = BlockHeaderObjectHandle(cache);
+  if (!WriteCadTable(st, cacheTable, cache, tw, nullptr, nullptr, cacheHandle, 0.0, 0.0, modelUnitsPerPlottedInch) ||
+      dwg_add_ENDBLK(cache) == nullptr)
+    return false;
+
+  const auto objectIndex = dwg->num_objects;
+  const int added = dwg_add_object(dwg);
+  if (added > 0)
+    return false;
+  if (added < 0)
+    dwg_resolve_objectrefs_silent(dwg);
+  auto* object = &dwg->object[objectIndex];
+  ++dwg->num_entities;
+  object->supertype = DWG_SUPERTYPE_ENTITY;
+  object->fixedtype = DWG_TYPE_TABLE;
+  object->type = static_cast<BITCODE_BS>(tableClass);
+  object->dxfname = (dwg->opts & DWG_OPTS_IN) ? _strdup("ACAD_TABLE") : const_cast<char*>("ACAD_TABLE");
+  object->name = (dwg->opts & DWG_OPTS_INJSON) ? _strdup("TABLE") : const_cast<char*>("TABLE");
+  auto* ent = object->tio.entity = entity.release();
+  ent->dwg = dwg;
+  ent->objid = objectIndex;
+  native->parent = ent;
+  ent->tio.TABLE = native.release();
+  dwg_add_entity_defaults(dwg, ent);
+  ent->ownerhandle = dwg_add_handleref(dwg, 4, BlockHeaderObjectHandle(owner), object);
+  dwg_set_next_objhandle(object);
+  dwg_insert_entity(owner, object);
+
+  auto* written = ent->tio.TABLE;
+  written->block_header = dwg_add_handleref(dwg, 5, cacheHandle, object);
+  written->tablestyle = dwg_add_handleref(dwg, 5, styleHandle, object);
+  written->ins_pt = {table.insX + ox, table.insY + oy, table.insZ};
+  written->scale_flag = 3;
+  written->rotation = table.rotationRad;
+  written->extrusion = {0.0, 0.0, 1.0};
+  written->hor_dir = {std::cos(table.rotationRad), std::sin(table.rotationRad), 0.0};
+  written->unknown_bs = 6;  // Native AutoCAD tables with a display block.
+  if (attr != nullptr)
+    tw.Apply(ent, *attr);
+  return true;
+}
+
 size_t CountSkippedTables(const AppCommandState& st) {
   size_t n = 0;
   for (const CadTable& t : st.drawing.cadTables) {

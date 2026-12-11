@@ -1424,9 +1424,25 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
           "DXF can omit GoSurvey-specific drawing data. Use DWG to keep the complete drawing. Save as DXF?",
           QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
     return false;
+  const bool dwgSave = !path.endsWith(".dxf", Qt::CaseInsensitive);
+  const auto sourceLosses = dwgSave ? ComputeDwgSourceExportLosses(m_State, version) : std::vector<DwgExportLoss>{};
+  const bool hasDwgLoss = !sourceLosses.empty();
+  if (hasDwgLoss) {
+    QStringList lines;
+    for (const auto& loss : sourceLosses)
+      lines.append(QString("%1 %2").arg(loss.count).arg(QString::fromUtf8(loss.label.c_str())));
+    QMessageBox warning(QMessageBox::Warning, "Save drawing",
+                        "Saving this DWG will omit some objects or object data. Save anyway?",
+                        QMessageBox::Save | QMessageBox::Cancel, this);
+    warning.setInformativeText("Choose Show Details for the affected classes and counts.");
+    warning.setDetailedText(lines.join('\n'));
+    warning.setDefaultButton(QMessageBox::Cancel);
+    if (warning.exec() != QMessageBox::Save)
+      return false;
+  }
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
   const std::size_t logBefore = m_Log.size();
-  const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log);
+  const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log, hasDwgLoss);
   m_State.dwgExportVersion = exportVersion;
   if (!saved) {
     const QString detail = m_Log.size() > logBefore ? QString::fromUtf8(m_Log.back().c_str()) : QStringLiteral("The drawing could not be saved. See the command log.");
@@ -1435,6 +1451,14 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
   if (saveCopy) {
     Refresh();
     return true;
+  }
+  if (hasDwgLoss) {
+    m_State.drawing.sourceDrawing.skippedClasses.clear();
+    auto& doc = m_State.documents[static_cast<size_t>(m_State.activeDrawingIdx)];
+    for (auto& snapshot : doc.undoStack)
+      snapshot.content.sourceDrawing.skippedClasses.clear();
+    for (auto& snapshot : doc.redoStack)
+      snapshot.content.sourceDrawing.skippedClasses.clear();
   }
   m_State.activeDocFilePath = path.toUtf8().toStdString(); m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.clear(); OnDrawingSaved(m_State.drawingTabs[m_State.activeDrawingIdx].uid);

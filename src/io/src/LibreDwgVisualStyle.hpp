@@ -4,9 +4,13 @@
 
 struct _dwg_struct;
 
-/// Caches VISUALSTYLE handles during R2007+ DWG export (issue #624 / REQ-371).
+/// Caches VISUALSTYLE handles during R2007+ DWG export (issue #624 / REQ-371). The first style
+/// request writes AutoCAD's full stock set (issue #1788); the handles of the three styles GoSurvey
+/// uses are kept here, indexed by \ref VisualStyle.
 struct DwgExportVisualStyleContext {
   bool enabled = false;
+  bool stockStylesWritten = false;
+  unsigned long long styleHandles[3] = {};
 };
 
 void DwgExportVisualStyleContextInit(DwgExportVisualStyleContext* ctx, bool r2007OrNewer);
