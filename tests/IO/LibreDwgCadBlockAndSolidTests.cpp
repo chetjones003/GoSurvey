@@ -634,6 +634,99 @@ TEST_CASE("DXF survey point XDATA round-trips a state-plane coordinate within RE
   CHECK(got.id == sp.id);
 }
 
+// Every (group code, value) pair of an ASCII DXF, values with the writer's padding trimmed.
+static std::vector<std::pair<int, std::string>> ReadDxfGroups(const std::string& path) {
+  std::ifstream in(path);
+  REQUIRE(in.good());
+  std::vector<std::pair<int, std::string>> groups;
+  for (std::string code, value; std::getline(in, code) && std::getline(in, value);) {
+    if (!value.empty() && value.back() == '\r') value.pop_back();
+    const int groupCode = std::stoi(code);
+    if (groupCode != 1 && groupCode != 3) value.erase(0, value.find_first_not_of(' '));  // keep text as written
+    groups.emplace_back(groupCode, value);
+  }
+  return groups;
+}
+
+// AutoCAD discarded every GoSurvey DXF that held a survey point ("Premature end of object" in
+// ATTRIB). The writer put an AcDbXrecord marker and a 70 MText flag on single-line ATTRIBs, which
+// AutoCAD writes only before a multiline attribute's embedded MTEXT. It also wrote the ATTDEF
+// MText type into group 70, the attribute flags, so every definition read as invisible.
+TEST_CASE("DXF survey point attributes are written the way AutoCAD reads them", "[dxf][libredwg][survey]") {
+  ScratchDir dir("dxf-survey-attrib");
+  const auto p = (dir.path / "surveypoint.dxf").string();
+  AppCommandState st;
+  SurveyPoint sp;
+  sp.id = 1005;
+  sp.easting = 4850.58;
+  sp.northing = 4896.05;
+  sp.elevation = 105.03;
+  sp.description = "NODE";
+  sp.rawDescription = "NODE";
+  sp.layer = "0";
+  st.drawing.surveyPoints.push_back(sp);
+  std::vector<std::string> log;
+  // The LibreDWG route, which ExportDxfFile takes for a drawing with AutoCAD viewport state.
+  REQUIRE(ExportLibreCadFile(st, p.c_str(), log, true));
+
+  const auto groups = ReadDxfGroups(p);
+  int attribs = 0, attdefs = 0;
+  for (size_t i = 0; i < groups.size(); ++i) {
+    if (groups[i].first != 0 || (groups[i].second != "ATTRIB" && groups[i].second != "ATTDEF")) continue;
+    const bool isAttrib = groups[i].second == "ATTRIB";
+    (isAttrib ? attribs : attdefs)++;
+    const char* subclass = isAttrib ? "AcDbAttribute" : "AcDbAttributeDefinition";
+    bool inSubclass = false;
+    int flags = -1;
+    for (size_t j = i + 1; j < groups.size() && groups[j].first != 0; ++j) {
+      CHECK_FALSE((groups[j].first == 100 && groups[j].second == "AcDbXrecord"));
+      if (groups[j].first == 100) inSubclass = groups[j].second == subclass;
+      if (inSubclass && groups[j].first == 70 && flags < 0) flags = std::stoi(groups[j].second);
+    }
+    CHECK(flags == 0);  // visible, not constant, no verify, not preset
+  }
+  CHECK(attribs == 2);  // NUMBER and DESCRIPTION
+  CHECK(attdefs >= 2);
+}
+
+// AutoCAD's AUDIT reported "Color Out of Range" on every true-color layer of a GoSurvey DXF: group
+// 420 carried the DWG color word with its method byte, and group 62 was 0 (ByBlock).
+TEST_CASE("DXF writes a true-color layer the way AutoCAD does", "[dxf][libredwg]") {
+  ScratchDir dir("dxf-layer-truecolor");
+  const auto p = (dir.path / "layers.dxf").string();
+  AppCommandState st;
+  CadLayerRow on;
+  on.name = "BOLT";
+  on.color = "#FF8000";
+  CadLayerRow off = on;
+  off.name = "BOLT-OFF";
+  off.on = false;
+  st.drawing.drawingLayerTable = {on, off};
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(st, p.c_str(), log, true));
+
+  const auto groups = ReadDxfGroups(p);
+  std::map<std::string, std::pair<int, long>> colors;  // name -> (62, 420)
+  for (size_t i = 0; i < groups.size(); ++i) {
+    if (groups[i].first != 0 || groups[i].second != "LAYER") continue;
+    std::string name;
+    int aci = 0;
+    long rgb = -1;
+    for (size_t j = i + 1; j < groups.size() && groups[j].first != 0; ++j) {
+      if (groups[j].first == 2) name = groups[j].second;
+      if (groups[j].first == 62) aci = std::stoi(groups[j].second);
+      if (groups[j].first == 420) rgb = std::stol(groups[j].second);
+    }
+    colors[name] = {aci, rgb};
+  }
+  REQUIRE(colors.count("BOLT") == 1);
+  REQUIRE(colors.count("BOLT-OFF") == 1);
+  CHECK(colors["BOLT"].first == 30);  // AutoCAD's nearest ACI to 255,128,0
+  CHECK(colors["BOLT"].second == 0xFF8000);
+  CHECK(colors["BOLT-OFF"].first == -30);  // negative: the layer is off
+  CHECK(colors["BOLT-OFF"].second == 0xFF8000);
+}
+
 // REQ-101 Phase F (#447): SurveyPoint::easting/northing widened `float` -> `double`. The CSV
 // importer computes each point's LOCAL coordinate as `worldE - worldDocumentOriginX` and stores it
 // BEFORE the post-import rebase (`MaybeRebaseLargeCoordinates`) runs — so on a fresh document
