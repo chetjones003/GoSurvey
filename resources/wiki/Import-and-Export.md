@@ -121,7 +121,8 @@ Autodesk's object enabler. No third-party reader can reach them.
 - The save dialog offers the DWG versions supported by GoSurvey's writer. `QSAVE` preserves the version of a named DWG when the writer supports it.
 - Set `FILEDIA` to `0` to use command-line prompts for drawing saves that need a destination. At the format prompt, press Enter to keep the default or enter a supported DWG release year. Paths can contain spaces. Enter `~` to open the save dialog, or set `FILEDIA` back to `1` to use dialogs by default.
 - Saving a DWG that came from AutoCAD or Civil 3D keeps its units (including US Survey Feet), limits, current layer, annotation scale list and current annotation scale, layout names and AutoCAD's standard visual styles. A polyline drawn on a tilted plane is saved as the same tilted polyline.
-- Before saving a drawing with unsupported Civil 3D or AutoCAD Architecture objects or AutoCAD 2010+ tables, GoSurvey shows a warning. **Show Details** lists affected DWG classes and counts. Choose **Cancel** to keep the original file untouched. The command log records the same details after a save.
+- Supported AutoCAD 2010 and later tables open with their cell text and row and column sizes. Saving a flat imported table as an AutoCAD 2018 DWG keeps it editable. Older DWG formats and DXF use grid lines and cell text.
+- Before saving a drawing with unsupported Civil 3D or AutoCAD Architecture objects, table content, or other known source losses, GoSurvey shows a warning. **Show Details** lists affected classes and counts. Choose **Cancel** to keep the original file untouched. The command log records those details after a save.
 
 During Test Block, run `BCLOSE` to return to the block editor and again to return to the drawing before saving.
 

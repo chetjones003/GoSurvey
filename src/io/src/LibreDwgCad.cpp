@@ -720,11 +720,11 @@ static bool PlaceTiltedImportedText(const AppCommandState& st, CadAnnotation* a,
 
 #include "LibreDwgWriteAnnotationScales.inl"
 
+#include "LibreDwgWritePaperSpaceBlocks.inl"
+
 #include "LibreDwgWriteMeshesAndSolids.inl"
 
 #include "LibreDwgExportLosses.inl"
-
-#include "LibreDwgWritePaperSpaceBlocks.inl"
 
 #include "LibreDwgWriteEntityGeometry.inl"
 
@@ -1098,9 +1098,12 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   std::map<std::string, int> skippedClasses;
   for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
     const Dwg_Object& object = dwg.object[i];
-    // The existing importer supports the pre-R2010 table representation.
-    if (dwg.header.version >= R_2010b && object.fixedtype == DWG_TYPE_TABLE)
+    if (dwg.header.version >= R_2010b && object.fixedtype == DWG_TYPE_TABLE) {
       ++skippedClasses["ACAD_TABLE"];
+      if (object.tio.entity != nullptr && object.tio.entity->tio.TABLE != nullptr &&
+          DwgTableHasUnmodeledContents(*object.tio.entity->tio.TABLE))
+        ++skippedClasses["ACAD_TABLE cell formatting or rich content"];
+    }
     if (object.type < 500 || object.type - 500 >= dwg.num_classes)
       continue;
     const char* name = dwg.dwg_class[object.type - 500].dxfname;
@@ -1108,7 +1111,6 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
                             std::strncmp(name, "AECS_", 5) == 0))
       ++skippedClasses[name];
   }
-  source.skippedClasses.assign(skippedClasses.begin(), skippedClasses.end());
   // REQ-456 / issue #1010: point display travels with the drawing (PDMODE, PDSIZE).
   st.drawing.pdMode = static_cast<int>(dwg.header_vars.PDMODE);
   st.drawing.pdSize = dwg.header_vars.PDSIZE;
@@ -1312,6 +1314,19 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   ImportTaggedAlignments(st, &dwg, taggedAlignments, &skipHist, log, legacyLeaderScale);
 
   ImportPaperLayoutsFromDwg(st, &dwg, &skipHist, &degenerateExtrusions, legacyLeaderScale);
+  if (const auto tables = skippedClasses.find("ACAD_TABLE"); tables != skippedClasses.end()) {
+    auto countNative = [](const std::vector<CadTable>& tableList) {
+      return static_cast<int>(std::count_if(tableList.begin(), tableList.end(),
+                                            [](const CadTable& table) { return table.nativeDwgTable; }));
+    };
+    int nativeTables = countNative(st.drawing.cadTables);
+    for (const auto& layout : st.drawing.paperLayouts)
+      nativeTables += countNative(layout.paperTables);
+    tables->second -= nativeTables;
+    if (tables->second <= 0)
+      skippedClasses.erase(tables);
+  }
+  source.skippedClasses.assign(skippedClasses.begin(), skippedClasses.end());
   if (dwg.header.version >= R_2007)
     st.drawing.display.viewportVisualStyle = DwgImportModelVisualStyle(&dwg);
   ImportAnnotationScales(st, &dwg);
@@ -1407,8 +1422,30 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   return true;
 }
 
+std::vector<DwgExportLoss> ComputeDwgSourceExportLosses(const AppCommandState& st, DwgSaveVersion version) {
+  std::vector<DwgExportLoss> losses;
+  for (const auto& [className, count] : st.drawing.sourceDrawing.skippedClasses)
+    losses.push_back({className, count});
+  const auto countFlattened = [version](const std::vector<CadTable>& tables) {
+    return static_cast<int>(std::count_if(tables.begin(), tables.end(), [version](const CadTable& table) {
+      return table.nativeDwgTable &&
+             (version != DwgSaveVersion::R2018 || !dwg_table_export::CanWriteNativeTable(table));
+    }));
+  };
+  int flattened = countFlattened(st.drawing.cadTables);
+  for (const auto& layout : st.drawing.paperLayouts)
+    flattened += countFlattened(layout.paperTables);
+  if (flattened > 0)
+    losses.push_back({"ACAD_TABLE (saved as grid and text)", flattened});
+  return losses;
+}
+
 std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st) {
-  return ComputeDwgExportLossesImpl(st);
+  return ComputeDwgExportLosses(st, st.dwgExportVersion);
+}
+
+std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st, DwgSaveVersion version) {
+  return ComputeDwgExportLossesImpl(st, version);
 }
 
 bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
@@ -1541,7 +1578,7 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
       log.push_back(std::string("DWG export complete: ") + DwgSaveVersionDisplayName(outputVersion) +
                     " (" + DwgSaveVersionAcTag(outputVersion) + ") via LibreDWG.");
       // Issue #1788: a save names what it dropped, not only the Export DWG warning.
-      for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st))
+      for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st, outputVersion))
         log.push_back("DWG export — dropped or changed: " + std::to_string(loss.count) + " " + loss.label + ".");
     }
   }

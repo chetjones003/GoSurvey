@@ -972,13 +972,23 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
                   " 3DSOLID(s) (ACIS, issue #612).");
 
   size_t nTableOut = 0;
+  size_t nativeTablesWritten = 0;
   for (size_t ti = 0; ti < st.drawing.cadTables.size(); ++ti) {
     const EntityAttributes* at = ti < st.drawing.cadTableAttrs.size() ? &st.drawing.cadTableAttrs[ti] : nullptr;
+    if (!asDxf && outputVersion == DwgSaveVersion::R2018 &&
+        dwg_table_export::WriteNativeTable(st, st.drawing.cadTables[ti], hdr, tw, at,
+                                          st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
+                                          st.drawing.modelUnitsPerPlottedInch)) {
+      ++nativeTablesWritten;
+      continue;
+    }
     if (dwg_table_export::WriteCadTable(st, st.drawing.cadTables[ti], hdr, tw, at, &fldCtx, blockOwnerHandle,
                                        st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY,
                                        st.drawing.modelUnitsPerPlottedInch))
       ++nTableOut;
   }
+  if (nativeTablesWritten > 0)
+    log.push_back("DWG export — wrote " + std::to_string(nativeTablesWritten) + " editable model-space table(s).");
   if (nTableOut > 0)
     log.push_back("CAD export — wrote " + std::to_string(nTableOut) +
                   " table(s) as grid geometry (issue #616).");
@@ -1009,7 +1019,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
   // scan the pre-export warning dialog also reads — so the log and the dialog cannot disagree, and
   // nothing is silently dropped.
   if (asDxf) {
-    for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st))
+    for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st, outputVersion))
       log.push_back("CAD export — drops " + std::to_string(loss.count) + " " + loss.label + ".");
   }
   (void)dwg;

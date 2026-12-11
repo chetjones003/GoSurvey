@@ -21,6 +21,105 @@ static std::vector<Dwg_Object*> ReadDwgPolylineVertices(Dwg_Data* dwg, const Pol
   return vertices;
 }
 
+static std::string DwgModernTableCellText(const Dwg_Data* dwg, const Dwg_TABLE_value& value) {
+  std::string display = FromT(dwg, value.value_string);
+  if (!display.empty() || (value.format_flags & 1) != 0)
+    return display;
+  if (value.data_type == 4 && value.data_date != nullptr && value.data_size % 2 == 0) {
+    std::vector<std::uint16_t> utf16(value.data_size / 2 + 1, 0);
+    std::memcpy(utf16.data(), value.data_date, value.data_size);
+    return libredwgcad_detail::DecodeDwgString(utf16.data(), true);
+  }
+  if (value.data_type == 1)
+    return std::to_string(static_cast<std::int32_t>(value.data_long));
+  if (value.data_type == 2) {
+    char number[64];
+    std::snprintf(number, sizeof(number), "%.15g", value.data_double);
+    return number;
+  }
+  return {};
+}
+
+static bool DwgTableHasUnmodeledContents(const Dwg_Entity_TABLE& table) {
+  if (table.num_break_rows == 0 || table.tdata.rows == nullptr || table.tdata.cols == nullptr)
+    return false;  // The caller reports the undecoded table itself.
+  if (table.has_break_data || table.tdata.num_field_refs > 0 || table.fdata.cellstyle.data_flags != 0)
+    return true;
+  if (table.fdata.num_merged_cells > 0) {
+    const auto* merge = table.fdata.merged_cells;
+    if (table.fdata.num_merged_cells != 1 || merge == nullptr || merge->top_row != 0 ||
+        merge->bottom_row != 0 || merge->left_col != 0 || merge->right_col + 1 != table.tdata.num_cols)
+      return true;
+  }
+  for (BITCODE_BL c = 0; c < table.tdata.num_cols; ++c) {
+    const auto& col = table.tdata.cols[c];
+    if (col.cellstyle.data_flags != 0 || col.num_customdata_items != 0)
+      return true;
+  }
+  for (BITCODE_BL r = 0; r < table.tdata.num_rows; ++r) {
+    const auto& row = table.tdata.rows[r];
+    if (row.cellstyle.data_flags != 0 || row.num_customdata_items != 0)
+      return true;
+    for (BITCODE_BL c = 0; row.cells != nullptr && c < row.num_cells; ++c) {
+      const auto& cell = row.cells[c];
+      if (cell.cellstyle.data_flags != 0 || cell.has_linked_data != 0 || cell.num_customdata_items != 0 ||
+          cell.num_cell_contents > 1)
+        return true;
+      if (cell.num_cell_contents == 1 && cell.cell_contents != nullptr) {
+        const auto& content = cell.cell_contents[0];
+        if (content.type != 1 || content.value.data_type != 4 || content.has_content_format_overrides != 0)
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
+static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& native, CadTable& table) {
+  const auto& data = native.tdata;
+  if (data.num_cols == 0 || data.num_rows == 0 || data.cols == nullptr || data.rows == nullptr ||
+      native.num_break_rows == 0 ||
+      static_cast<std::uint64_t>(data.num_cols) * data.num_rows > 1'000'000)
+    return false;
+  table.cols = static_cast<int>(data.num_cols);
+  table.width = 0.f;
+  table.height = 0.f;
+  for (BITCODE_BL col = 0; col < data.num_cols; ++col) {
+    const auto width = static_cast<float>(data.cols[col].width);
+    if (!std::isfinite(width) || width <= 0)
+      return false;
+    table.columnWeights.push_back(width);
+    table.width += width;
+  }
+  for (BITCODE_BL r = 0; r < data.num_rows; ++r) {
+    const auto& row = data.rows[r];
+    const auto height = static_cast<float>(row.height);
+    if (!std::isfinite(height) || height <= 0 || row.num_cells != data.num_cols || row.cells == nullptr)
+      return false;
+    table.rowWeights.push_back(height);
+    table.height += height;
+    for (BITCODE_BL col = 0; col < row.num_cells; ++col) {
+      const auto& cell = row.cells[col];
+      std::string text;
+      for (BITCODE_BL n = 0; cell.cell_contents != nullptr && n < cell.num_cell_contents; ++n) {
+        const auto& content = cell.cell_contents[n];
+        if (content.type != 1)
+          continue;
+        if (!text.empty())
+          text += '\n';
+        text += DwgModernTableCellText(dwg, content.value);
+      }
+      table.cells.push_back(std::move(text));
+    }
+  }
+  if (native.fdata.num_merged_cells == 1 && native.fdata.merged_cells != nullptr) {
+    const auto& merged = native.fdata.merged_cells[0];
+    table.mergeTitleRow = merged.top_row == 0 && merged.bottom_row == 0 && merged.left_col == 0 &&
+                          merged.right_col + 1 == data.num_cols;
+  }
+  return std::isfinite(table.width) && std::isfinite(table.height);
+}
+
 void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2& xf, int depth,
                   std::unordered_map<std::string, int>* skipHist, int* degenerateExtrusions,
                   AppCommandState* blockDefCatalog, const LegacyLeaderScaleContext& scaleContext) {
@@ -371,9 +470,13 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
   }
   if (ty == DWG_TYPE_TABLE && ent->tio.TABLE != nullptr) {
     const Dwg_Entity_TABLE* tab = ent->tio.TABLE;
-    if (tab->num_cols >= 1 && tab->num_rows >= 1 && tab->cells != nullptr) {
-      CadTable table;
-      table.cols = static_cast<int>(tab->num_cols);
+    const bool modern = dwg->header.version >= R_2010b;
+    CadTable table;
+    if (modern ? ReadDwgModernTableCells(dwg, *tab, table)
+               : tab->num_cols >= 1 && tab->num_rows >= 1 && tab->cells != nullptr) {
+      table.nativeDwgTable = modern;
+      if (!modern)
+        table.cols = static_cast<int>(tab->num_cols);
       if (tab->tablestyle != nullptr) {
         Dwg_Object* tableStyleObject =
             dwg_resolve_handle_silent(dwg, tab->tablestyle->absolute_ref);
@@ -387,7 +490,10 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       table.insX = static_cast<float>(ix - st.drawing.worldDocumentOriginX);
       table.insY = static_cast<float>(iy - st.drawing.worldDocumentOriginY);
       table.insZ = static_cast<float>(tab->ins_pt.z);
-      table.rotationRad = static_cast<float>(tab->rotation);
+      const auto& horizontal = modern ? tab->hor_dir : tab->horiz_direction;
+      table.rotationRad = static_cast<float>((modern && std::hypot(horizontal.x, horizontal.y) > 1e-12
+                                                  ? std::atan2(horizontal.y, horizontal.x)
+                                                  : tab->rotation) + xf.ang);
       const ray3d::Vec3 tn{tab->extrusion.x, tab->extrusion.y, tab->extrusion.z};
       ucs::Ucs tocs;
       if (xf.isIdentity() && depth == 0 && scaleContext.modelSpace && std::isfinite(tn.x) && std::isfinite(tn.y) &&
@@ -405,7 +511,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         table.insX = static_cast<float>(q.x);
         table.insY = static_cast<float>(q.y);
         table.insZ = static_cast<float>(q.z);
-        const ray3d::Vec3 d{tab->horiz_direction.x, tab->horiz_direction.y, tab->horiz_direction.z};
+        const ray3d::Vec3 d{horizontal.x, horizontal.y, horizontal.z};
         if (ray3d::Length(d) > 1e-12)
           table.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, tocs.yAxis), ray3d::Dot(d, tocs.xAxis)));
       }
