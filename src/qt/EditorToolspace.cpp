@@ -721,8 +721,8 @@ class ToolspaceSelectionFooter final : public QFrame {
     setObjectName("toolspaceSelectionFooter");
     setProperty("toolspaceFooter", true);
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 6, 8, 7);
-    root->setSpacing(5);
+    root->setContentsMargins(12, 8, 12, 9);
+    root->setSpacing(6);
 
     auto* headerRow = new QHBoxLayout;
     headerRow->setContentsMargins(0, 0, 0, 0);

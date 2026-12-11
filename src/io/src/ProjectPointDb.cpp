@@ -34,7 +34,9 @@ json PointToJson(const Entry& e) {
   o["description"] = p.description;
   o["rawDescription"] = p.rawDescription;
   o["layer"] = p.layer;
+  o["color"] = p.color;
   o["labelStyle"] = static_cast<int>(p.labelStyle);
+  o["labelSuppressed"] = p.labelSuppressed;
   o["sourceDrawing"] = e.sourceDrawing;
   return o;
 }
@@ -54,9 +56,12 @@ bool PointFromJson(const json& o, Entry* e, std::string* err) {
     p.rawDescription = o["rawDescription"].get<std::string>();
   if (o.contains("layer") && o["layer"].is_string())
     p.layer = o["layer"].get<std::string>();
+  if (o.contains("color") && o["color"].is_string())
+    p.color = o["color"].get<std::string>();
   const int ls = o.value("labelStyle", static_cast<int>(SurveyPointLabelStyle::NumberDesc));
   if (ls >= 0 && ls <= static_cast<int>(SurveyPointLabelStyle::ElevDesc))
     p.labelStyle = static_cast<SurveyPointLabelStyle>(ls);
+  p.labelSuppressed = o.value("labelSuppressed", false);
   e->sourceDrawing.clear();
   if (o.contains("sourceDrawing") && o["sourceDrawing"].is_string())
     e->sourceDrawing = o["sourceDrawing"].get<std::string>();
@@ -140,7 +145,8 @@ bool Save(const fs::path& file, const Db& db, std::string* err) {
 bool SamePoint(const SurveyPoint& a, const SurveyPoint& b) {
   return a.id == b.id && NearlyEqual(a.easting, b.easting) && NearlyEqual(a.northing, b.northing) &&
          NearlyEqual(a.elevation, b.elevation) && a.description == b.description &&
-         a.rawDescription == b.rawDescription && a.layer == b.layer && a.labelStyle == b.labelStyle;
+         a.rawDescription == b.rawDescription && a.layer == b.layer && a.color == b.color &&
+         a.labelStyle == b.labelStyle && a.labelSuppressed == b.labelSuppressed;
 }
 
 bool EqualsWorld(const std::vector<SurveyPoint>& local, double ox, double oy, const std::vector<SurveyPoint>& baseWorld) {

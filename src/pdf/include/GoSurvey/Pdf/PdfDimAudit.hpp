@@ -20,6 +20,7 @@ struct DimText {
   std::string text; ///< UTF-8
   float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
   float confidence = 1.f; ///< Zero if any glyph could not be read unambiguously.
+  bool fromScannedImage = false;
 };
 
 /// One straight stroke of the page's line work, in page points.

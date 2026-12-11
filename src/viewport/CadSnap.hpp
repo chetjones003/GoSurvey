@@ -95,6 +95,7 @@ struct SnapExclude {
   bool valid = false;
   SelectedEntity::Type type = SelectedEntity::Type::LineSeg;
   int index = -1;
+  int surveyPointIndex = -1;
 };
 
 /// \p onlyKind, when non-null (issue #103's Shift+Right-Click "Snap once" override), restricts
@@ -105,13 +106,53 @@ struct SnapExclude {
 /// lazily opens and caches `.gscloud` handles via `GetOrOpenPointCloudCache`, the same
 /// open-once-keep-across-frames cache EXTRACTCENTERLINE already uses, so a hovering cursor does
 /// not reopen and re-read a cache file's header/octree every single frame.
+///
+/// \p trackHint, when non-null, receives the centre (Center or GeometricCenter) of the object whose
+/// outline is nearest the cursor within \p tolWorld: the point object snap tracking shows and
+/// acquires while the cursor is over the object. It never moves the cursor; only the returned snap
+/// does, and a centre is returned only when the cursor is within \p tolWorld of the centre itself.
 [[nodiscard]] Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive,
                            float tolWorld, SnapExclude exclude = {}, const ray3d::Ray* pickRay = nullptr,
-                           const Kind* onlyKind = nullptr);
+                           const Kind* onlyKind = nullptr, Hit* trackHint = nullptr);
+
+/// Object snap tracking (OTRACK, F11): the cursor on a horizontal or vertical path through an
+/// acquired tracking point. Each path index names the point in \p points it runs through, or is -1.
+struct TrackingHit {
+  bool valid = false;
+  double x = 0.0;
+  double y = 0.0;
+  double z = 0.0;
+  int horizontalFrom = -1;
+  int verticalFrom = -1;
+  /// True when the point is a feature ON the path — where it crosses an object (Intersection), or the
+  /// foot of the perpendicular from the command's reference point (Perpendicular) — named by ef kind.
+  bool onFeature = false;
+  Kind kind = Kind::Intersection;
+};
+
+/// Locks (\p wx, \p wy) onto the nearest horizontal and/or vertical path through \p points when it is
+/// within \p tolWorld of one; both at once is where the two paths cross. Plan XY of the drawing.
+///
+/// With \p cmd, a cursor on a single path is drawn further, within \p tolWorld along it, to where the
+/// path crosses an object (when Intersection snap is on) or to the foot of the perpendicular from
+/// the command's reference point onto the path (when Perpendicular snap is on), whichever is nearer.
+[[nodiscard]] TrackingHit FindTrackingAlignment(double wx, double wy, const std::vector<ray3d::Vec3>& points,
+                                                double tolWorld, const AppCommandState* cmd = nullptr);
+
+struct GripSnapView {
+  const Camera& camera;
+  float width, height;
+  double cursorX, cursorY;
+};
+
+// The square is a screen-offset handle until its label is dragged clear of the marker.
+std::optional<ray3d::Vec3> SurveyLabelGripPosition(const AppCommandState& cmd, int pointIndex,
+    const GripSnapView& view, int* labelIndex = nullptr);
 
 /// Grip-only snap: checks grip points of all selected entities (CAD, MTEXT, survey points).
 /// Returns Kind::Grip. No glyph is drawn for this kind. Works regardless of OSNAP toggle.
-[[nodiscard]] Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld);
+[[nodiscard]] Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld,
+                               SnapExclude exclude = {}, const GripSnapView* view = nullptr);
 
 /// True when perpendicular snap has a command reference (same rules as object snap).
 /// \p ignoreToggle skips the persistent objectSnapPerpendicular preference check — used by the

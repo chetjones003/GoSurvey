@@ -34,8 +34,9 @@ focus**, so they behave as ordinary text editing there.
 |---|---|---|
 | `F3` | Toggle **object snap** | Works **even while typing in the command line** |
 | `F8` | Toggle **Ortho** | Works **even while typing in the command line** |
+| `F11` | Toggle **object snap tracking** (OTRACK) | Works **even while typing in the command line** |
 
-These two are mode keys, not characters, so handling them during text input never interferes with
+These are mode keys, not characters, so handling them during text input never interferes with
 typing a command.
 
 The status bar carries the same toggles, plus **GRID**, **POLAR** *(not yet functional)*,

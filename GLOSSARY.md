@@ -47,3 +47,7 @@ The registry built from command modules is the only command list. See
 Enter, Esc and dynamic-input routing, prompt text and the select-objects box for every command. See
 [ADR-0012](docs/adr/0012-command-modules-and-step-engine.md).
 _Avoid_: per-command click/Enter/Esc handler.
+
+## PDF underlays
+
+**OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.

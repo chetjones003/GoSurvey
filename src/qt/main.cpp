@@ -1,3 +1,4 @@
+#include <GoSurvey/Core/ShxFont.hpp>
 #include "CrashReporter.hpp"
 #include "EditorWindow.hpp"
 #include "FailureReport.hpp"
@@ -146,6 +147,12 @@ int main(int argc, char** argv) {
   format.setStencilBufferSize(8);
   QSurfaceFormat::setDefaultFormat(format);
   QApplication app(argc, argv);
+#ifdef _WIN32
+  const std::filesystem::path appDirectory(QCoreApplication::applicationDirPath().toStdWString());
+#else
+  const std::filesystem::path appDirectory(QCoreApplication::applicationDirPath().toStdString());
+#endif
+  Shx::SetBundledFontDirectory(appDirectory / "resources" / "fonts");
   app.setOrganizationName("GoSurvey");
   app.setApplicationName("GoSurveyQt");
   ApplyQtAppearance(app, app.arguments().contains("--light-style") || QSettings().value("editor/lightTheme", false).toBool());

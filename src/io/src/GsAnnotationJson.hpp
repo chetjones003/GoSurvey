@@ -235,6 +235,7 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   if (!t.rowWeights.empty()) o["rowWeights"] = t.rowWeights;
   if (!t.rowTextHeightsInches.empty()) o["rowTextHeightsInches"] = t.rowTextHeightsInches;
   if (t.mergeTitleRow) o["mergeTitleRow"] = true;
+  if (t.nativeDwgTable) o["nativeDwgTable"] = true;
   if (t.centerText) o["centerText"] = true;
   if (t.surveyPointDataRows) o["surveyPointDataRows"] = true;
   if (t.surfaceLegendForId != 0) {
@@ -273,6 +274,7 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   t.rowWeights = o.value("rowWeights", t.rowWeights);
   t.rowTextHeightsInches = o.value("rowTextHeightsInches", t.rowTextHeightsInches);
   t.mergeTitleRow = o.value("mergeTitleRow", t.mergeTitleRow);
+  t.nativeDwgTable = o.value("nativeDwgTable", false);
   t.centerText = o.value("centerText", t.centerText);
   t.surveyPointDataRows = o.value("surveyPointDataRows", t.surveyPointDataRows);
   t.surfaceLegendForId = o.value("surfaceLegendForId", t.surfaceLegendForId);

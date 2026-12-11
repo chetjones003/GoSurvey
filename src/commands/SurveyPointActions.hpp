@@ -68,6 +68,8 @@ void RemoveSurveyPointAt(AppCommandState& st, size_t index);
 void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::vector<std::string>* log);
 
 void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex);
+bool CanResetSelectedSurveyLabelPositions(const AppCommandState& st);
+void ResetSelectedSurveyLabelPositions(AppCommandState& st);
 
 /// Repositions every linked survey MTEXT (e.g. after plot scale / PSCALE changes).
 void RepositionAllSurveyPointLabels(AppCommandState& st);

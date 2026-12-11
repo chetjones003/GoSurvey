@@ -67,7 +67,7 @@ MTEXT: Type in the box — Ctrl+Enter or click outside to place | Esc cancel
 | Group / Control | What it does |
 |---|---|
 | **Style** | Text style, **Annotative** toggle, and **Height** (selection height or whole-object height) |
-| **Formatting** | **Bold** (`Ctrl+B`), **Italic** (`Ctrl+I`), **Strikethrough**, **Underline** (`Ctrl+U`), **Overline**, **Superscript** / **Subscript**, **Stack** (`1/2`, `1#2`, `1^2`), **All Caps**, **Change Case**, **Font**, **Color** (Select Color / `ByLayer`), **Oblique**, **Tracking**, and **Width** factor |
+| **Formatting** | **Bold** (`Ctrl+B`), **Italic** (`Ctrl+I`), **Strikethrough**, **Underline** (`Ctrl+U`), **Overline**, **Superscript** / **Subscript**, **Stack** (`1/2`, `1#2`, `1^2`), **Type in uppercase**, **Font**, **Color** (Select Color / `ByLayer`), **Oblique**, **Tracking**, and **Width** factor |
 | **Paragraph** | **Justification** (9 attachment points), **Bullets and Numbering**, and paragraph alignment (**Default**, **Left**, **Center**, **Right**, **Justify**, **Distribute**) |
 | **Insert / Tools** | **Symbol** menu and **Find and Replace…** (`Ctrl+R`) |
 | **Options / Close** | **More** (Remove Formatting, Combine Paragraphs, Show Text Formatting Toolbar), **Ruler** toggle (with right-end width drag handle), **Undo** / **Redo**, and **Close Text Editor** / **OK** |
@@ -79,18 +79,23 @@ MTEXT: Type in the box — Ctrl+Enter or click outside to place | Esc cancel
 
 | Key | Effect |
 |---|---|
-| `Enter` | New line |
+| `Enter` | New paragraph or next list item. On an empty list item, end the list |
 | `Ctrl+Enter` | Keep edit and close editor |
 | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | Bold / Italic / Underline |
 | `Ctrl+R` | Find and Replace |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo **inside the text box** |
 | `Ctrl+C` / `Ctrl+X` | Copy / cut **inside the text box** |
-| `Esc` | Cancel the edit |
+| `Esc` | Save or discard pending changes, or continue editing |
+
+A dash, asterisk, or number followed by a space starts a list at the beginning of a paragraph.
+Use **Tab** to indent the current list item and **Shift+Tab** to move it back one level.
+**Type in uppercase** applies to new keystrokes and is remembered between editor sessions.
 
 ### Grips
 
-A selected MTEXT shows grips you can drag to move it or resize its frame. `Esc` during a drag
-cancels it.
+Selected TEXT and MTEXT show one move grip at the insertion point. Clicking anywhere on the drawn
+characters selects the text, including single-line TEXT in an SHX font. Use the MTEXT ruler's width
+handle when editing to adjust the wrap width. Press **Esc** during a grip move to cancel it.
 
 ---
 

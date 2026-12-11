@@ -1,4 +1,17 @@
-# GoSurvey 0.8.53
+# GoSurvey 0.8.64
+
+## New in 0.8.64
+
+- Import and edit supported Civil 3D alignments from DWG.
+- Recognize and review coordinates in scanned PDFs.
+- Retain supported Civil 3D surface triangles and names and preserve visible faces in LandXML imports.
+- Edit text styles and MTEXT lists and reposition Civil 3D survey point labels with grips.
+- Follow clearer cursor prompts and command-line options.
+- Plot PDF viewport borders and clipped text more accurately.
+- Use more grip editing options, manage annotative scales, and select SHX text more accurately.
+- Align points with object snap tracking using F11.
+- Choose from 124 new Class 150 flanges in the fitting library.
+- Preserve more drawing settings, tilted polylines, and supported native tables through DWG export.
 
 ## New in 0.8.53
 
@@ -47,4 +60,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.53 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.53) for the full list of changes.
+See the [0.8.64 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.64) for the full list of changes.

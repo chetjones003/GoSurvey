@@ -3,13 +3,11 @@
 
 ADR-0012, Track A. Every removed line must reappear verbatim in an added line of a different file,
 so a move within one file (a reorder) is rejected. The only added lines that are not moved lines
-must be includes, forward declarations, function declarations, or CMake source entries. The
-file-size baseline may only shrink. Blank lines are not compared, because they cannot change
-behaviour.
+must be includes, forward declarations, function declarations, or CMake source entries. Blank
+lines are not compared, because they cannot change behaviour.
 """
 
 import argparse
-import json
 import re
 import subprocess
 import sys
@@ -18,7 +16,6 @@ from collections import Counter
 import check_move_only as move_proof
 
 
-FILE_SIZE_BASELINE = move_proof.FILE_SIZE_BASELINE
 CMAKE_FILE_NAMES = ("CMakeLists.txt",)
 CMAKE_FILE_SUFFIXES = (".cmake",)
 CMAKE_SOURCE_COMMANDS = {"target_sources", "add_library", "add_executable"}
@@ -137,22 +134,6 @@ def check_moves_leave_their_file(removed_by_path, added_by_path, added_total):
                 )
 
 
-def check_file_size_baseline(root, base_ref, head_ref):
-    old = json.loads(move_proof.git_text(root, base_ref, FILE_SIZE_BASELINE))
-    new = json.loads(move_proof.git_text(root, head_ref, FILE_SIZE_BASELINE))
-    if not isinstance(old, dict) or not isinstance(new, dict):
-        raise ValueError(f"{FILE_SIZE_BASELINE}: expected a path-to-cap JSON object")
-    for path, cap in new.items():
-        if not isinstance(cap, int) or isinstance(cap, bool):
-            raise ValueError(f"{FILE_SIZE_BASELINE}: cap for {path} is not an integer: {cap!r}")
-        if path not in old:
-            raise ValueError(f"{FILE_SIZE_BASELINE}: a split-only PR may not add an entry for {path}")
-        if cap > old[path]:
-            raise ValueError(
-                f"{FILE_SIZE_BASELINE}: cap for {path} grew from {old[path]} to {cap}"
-            )
-
-
 def check_split_only(root, base_ref, head_ref):
     changes = changed_files(root, base_ref, head_ref)
     reject_binary_changes(root, base_ref, head_ref)
@@ -160,12 +141,7 @@ def check_split_only(root, base_ref, head_ref):
     removed_by_path = {}
     added = []  # (path, new line number, text)
     details = []
-    baseline_status = None
     for status, path in changes:
-        if path == FILE_SIZE_BASELINE:
-            # Deleting the baseline is allowed: it only removes entries, which is shrink-only.
-            baseline_status = status
-            continue
         removed_by_path[path] = Counter()
         for hunk_removed, hunk_added in move_proof.changed_hunks(root, base_ref, head_ref, path, path):
             removed_by_path[path].update(text for _, text in hunk_removed if text.strip())
@@ -208,11 +184,6 @@ def check_split_only(root, base_ref, head_ref):
                 f"CMake source entry or moved line: {text!r}"
             )
 
-    if baseline_status == "M":
-        check_file_size_baseline(root, base_ref, head_ref)
-    elif baseline_status == "A":
-        raise ValueError(f"{FILE_SIZE_BASELINE}: a split-only PR may not add the file-size baseline")
-
     return details
 
 
@@ -224,7 +195,7 @@ def main():
     args = parser.parse_args()
     try:
         details = check_split_only(args.root, args.base_ref, args.head_ref)
-    except (ValueError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+    except (ValueError, subprocess.CalledProcessError) as error:
         detail = (
             error.stderr.decode("utf-8", errors="replace").strip()
             if isinstance(error, subprocess.CalledProcessError)

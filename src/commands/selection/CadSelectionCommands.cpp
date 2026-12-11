@@ -334,7 +334,13 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
         const CadCircleRecord c = cmd.drawing.circle(ci);
         const float cx = static_cast<float>(c.cx), cy = static_cast<float>(c.cy), r = static_cast<float>(c.r);
         tryGrip(sel, cx, cy, 0);
-        if (CircleHasRadiusGrip(cmd, ci)) tryGrip(sel, cx + r, cy, 1);
+        if (CircleHasRadiusGrip(cmd, ci)) {
+          for (int q = 1; q <= 4; ++q) {  // issue #1624: the four quadrant grips, as AutoCAD shows them
+            double gx = 0.0, gy = 0.0;
+            CadCircleGripPoint(cx, cy, r, q, &gx, &gy);
+            tryGrip(sel, static_cast<float>(gx), static_cast<float>(gy), q);
+          }
+        }
       }
       break;
     }
@@ -351,6 +357,9 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
         }
         CadForEachPolylineArcMidGrip(cmd, sel.index, [&](int seg, float mx, float my, float) {
           tryGrip(sel, mx, my, kPolyBulgeGripBase + seg);  // REQ-316 / ADR-047
+        });
+        CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int seg, float mx, float my, float) {
+          tryGrip(sel, mx, my, kPolyEdgeGripBase + seg);  // issue #1624: stretch the edge
         });
       }
       break;
@@ -430,6 +439,8 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   if (bestWhich < 0)
     return false;
   PushUndoSnapshot(cmd, "Grip edit");
+  cmd.entityGripCompanions.clear();
+  cmd.entityGripInsertedPolyVertex = -1;
   if (bestSel.type == SelectedEntity::Type::BlockRef) {
     if (!CadBlockArmDynGrip(cmd, bestSel.index, bestWhich)) {
       BumpCadGpuCache(cmd);
@@ -470,7 +481,19 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   case SelectedEntity::Type::Polyline: {
     const int startV = cmd.drawing.userPolylineOffsets[static_cast<size_t>(bestSel.index)];
     cmd.entityGripOrigPolyBulgeVi = -1;
-    if (bestWhich >= kPolyBulgeGripBase) {  // REQ-316 / ADR-047: arc-segment bulge grip
+    if (CadPolyGripIsEdge(bestWhich)) {  // issue #1624: both ends of the edge follow the cursor
+      const int endV = cmd.drawing.userPolylineOffsets[static_cast<size_t>(bestSel.index) + 1];
+      const int seg = bestWhich - kPolyEdgeGripBase;
+      const int ends[2] = {seg, seg + 1 < endV - startV ? seg + 1 : 0};
+      for (const int local : ends) {
+        const CadPolyVertex v = cmd.drawing.vertex(static_cast<size_t>(startV + local));
+        cmd.entityGripCompanions.push_back({SelectedEntity::Type::Polyline, bestSel.index, local, v.x, v.y,
+                                            v.x - bestGripX, v.y - bestGripY});
+      }
+      cmd.entityGripOrigPolylineXIdx = -1;
+      break;
+    }
+    if (CadPolyGripIsBulge(bestWhich)) {  // REQ-316 / ADR-047: arc-segment bulge grip
       const int va = startV + (bestWhich - kPolyBulgeGripBase);
       cmd.entityGripOrigPolyBulgeVi = va;
       cmd.entityGripOrigPolyBulge = static_cast<size_t>(va) < cmd.drawing.userPolylineVertsBulge.size()
@@ -511,6 +534,60 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   default:
     break;
   }
+  // Issue #1624: joined lines and polylines stretch together. Every other selected line end and polyline
+  // vertex lying on a moving point (the grabbed endpoint or vertex, or either end of a grabbed edge)
+  // follows it with the same offset, as AutoCAD moves coincident hot grips. Z counts: a 3D polyline's
+  // vertical segment has two ends on one plan point that are not joined.
+  struct MovingPoint { SelectedEntity::Type type; int index, which; double x, y, z, offsetX, offsetY; };
+  std::vector<MovingPoint> moving;
+  if (bestSel.type == SelectedEntity::Type::LineSeg && bestWhich <= 1) {
+    const CadLineRecord ln = cmd.drawing.line(static_cast<size_t>(bestSel.index));
+    moving.push_back(bestWhich == 0 ? MovingPoint{bestSel.type, bestSel.index, 0, ln.x0, ln.y0, ln.z0, 0.0, 0.0}
+                                    : MovingPoint{bestSel.type, bestSel.index, 1, ln.x1, ln.y1, ln.z1, 0.0, 0.0});
+  } else if (bestSel.type == SelectedEntity::Type::Polyline && !CadPolyGripIsBulge(bestWhich)) {
+    const int startV = cmd.drawing.userPolylineOffsets[static_cast<size_t>(bestSel.index)];
+    if (CadPolyGripIsEdge(bestWhich)) {
+      for (const auto& c : cmd.entityGripCompanions) {
+        const CadPolyVertex v = cmd.drawing.vertex(static_cast<size_t>(startV + c.which));
+        moving.push_back({c.type, c.index, c.which, v.x, v.y, v.z, c.offsetX, c.offsetY});
+      }
+    } else {
+      const CadPolyVertex v = cmd.drawing.vertex(static_cast<size_t>(startV + bestWhich));
+      moving.push_back({bestSel.type, bestSel.index, bestWhich, v.x, v.y, v.z, 0.0, 0.0});
+    }
+  }
+  const auto isMoving = [&](SelectedEntity::Type type, int index, int which) {
+    for (const auto& m : moving)
+      if (m.type == type && m.index == index && m.which == which) return true;
+    return false;
+  };
+  const auto follow = [&](SelectedEntity::Type type, int index, int which, double x, double y, double z) {
+    if (isMoving(type, index, which)) return;
+    for (const auto& m : moving) {
+      constexpr double eps = 1e-6;  // geometry is stored local to the drawing origin, so an absolute tolerance holds
+      if (std::fabs(x - m.x) <= eps && std::fabs(y - m.y) <= eps && std::fabs(z - m.z) <= eps) {
+        cmd.entityGripCompanions.push_back({type, index, which, x, y, m.offsetX, m.offsetY});
+        return;
+      }
+    }
+  };
+  if (!moving.empty()) {
+    for (const SelectedEntity& sel : cmd.selection) {
+      if (sel.index < 0) continue;
+      if (sel.type == SelectedEntity::Type::LineSeg && static_cast<size_t>(sel.index) < cmd.drawing.lineCount()) {
+        const CadLineRecord ln = cmd.drawing.line(static_cast<size_t>(sel.index));
+        follow(sel.type, sel.index, 0, ln.x0, ln.y0, ln.z0);
+        follow(sel.type, sel.index, 1, ln.x1, ln.y1, ln.z1);
+      } else if (sel.type == SelectedEntity::Type::Polyline && static_cast<size_t>(sel.index) + 1 < cmd.drawing.userPolylineOffsets.size()) {
+        const int v0 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(sel.index)];
+        const int v1 = cmd.drawing.userPolylineOffsets[static_cast<size_t>(sel.index) + 1];
+        for (int local = 0; local < v1 - v0; ++local) {
+          const CadPolyVertex v = cmd.drawing.vertex(static_cast<size_t>(v0 + local));
+          follow(sel.type, sel.index, local, v.x, v.y, v.z);
+        }
+      }
+    }
+  }
   return true;
 }
 
@@ -523,6 +600,68 @@ bool SelectedEntityEqual(const SelectedEntity& a, const SelectedEntity& b) {
 }  // namespace
 
 namespace { EntityAttributes SelectSimilarAttrsOf(const AppCommandState&, const SelectedEntity&); }
+
+std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
+    const AppCommandState& st, const SurveyPoint& point, const CadAnnotation& label,
+    double mup, const Camera* camera, float width, float height) {
+  if (!label.surveyLabelHasUserOffset) return std::nullopt;
+  const auto& styles = st.drawing.surveyPointLabelStyles;
+  const auto style = std::find_if(styles.begin(), styles.end(),
+      [&](const auto& candidate) { return candidate.name == point.labelStyleName; });
+  if (style != styles.end() && !style->leaderVisible) return std::nullopt;
+  const double edgeX = std::clamp(point.easting, static_cast<double>(std::min(label.boxMinX, label.boxMaxX)),
+                                               static_cast<double>(std::max(label.boxMinX, label.boxMaxX)));
+  const double edgeY = std::clamp(point.northing, static_cast<double>(std::min(label.boxMinY, label.boxMaxY)),
+                                                static_cast<double>(std::max(label.boxMinY, label.boxMaxY)));
+  if (!(std::hypot(point.easting - edgeX, point.northing - edgeY) > .05 * mup)) return std::nullopt;
+  const auto project = [&](double x, double y, double z) -> ray3d::Vec3 {
+    if (!camera) return {x, y, 0};
+    float sx = 0, sy = 0;
+    camera->WorldToScreen(x, y, z, width, height, &sx, &sy);
+    return {sx, sy, 0};
+  };
+  const auto lo = project(label.boxMinX, label.boxMinY, label.insZ);
+  const auto hi = project(label.boxMaxX, label.boxMaxY, label.insZ);
+  const auto tip = project(point.easting, point.northing, point.elevation);
+  if (tip.x >= std::min(lo.x, hi.x) && tip.x <= std::max(lo.x, hi.x) &&
+      tip.y >= std::min(lo.y, hi.y) && tip.y <= std::max(lo.y, hi.y)) return std::nullopt;
+  const double side = tip.x < (lo.x + hi.x) * .5 ? -1 : 1;
+  const ray3d::Vec3 start{side < 0 ? std::min(lo.x, hi.x) : std::max(lo.x, hi.x), (lo.y + hi.y) * .5, 0};
+  const double distance = std::hypot(tip.x - start.x, tip.y - start.y);
+  const double pixel = camera ? 1.0 : 2.0 * CadViewCamera(st).orthoHalfH / (height > 0 ? height : 700.f);
+  if (!std::isfinite(distance) || distance <= pixel) return std::nullopt;
+  double halfWidth = st.drawing.display.surveyLabelLeaderArrowPx * pixel;
+  if (style != styles.end()) {
+    const auto right = camera ? camera->RightWorld() : ray3d::Vec3{1, 0, 0};
+    const double size = style->leaderArrowSizeInches * mup;
+    const auto edge = project(point.easting + right.x * size, point.northing + right.y * size,
+                              point.elevation + right.z * size);
+    halfWidth = std::hypot(edge.x - tip.x, edge.y - tip.y) / 2.36;
+  }
+  const double landing = std::min(std::max(4.0 * pixel, halfWidth * 1.6), distance * .25);
+  const ray3d::Vec3 elbow{start.x + side * landing, start.y, 0};
+  const double stem = std::hypot(tip.x - elbow.x, tip.y - elbow.y);
+  const auto unit = ray3d::Scale(ray3d::Sub(tip, elbow), 1.0 / stem);
+  const auto base = ray3d::Sub(tip, ray3d::Scale(unit, std::min(halfWidth * 2.36, stem)));
+  const ray3d::Vec3 wing{-unit.y * halfWidth, unit.x * halfWidth, 0};
+  return SurveyLabelLeader{start, elbow, tip, ray3d::Add(base, wing), ray3d::Sub(base, wing)};
+}
+
+static bool SurveyLeaderLabelVisible(const AppCommandState& st, const SurveyPoint& point, int index, bool plan) {
+  if (!SurveyLayerVisible(st, point.layer) ||
+      !SurveyPointLabelVisible(point, st.drawing.surveyPointStyles) ||
+      !SurveyPointNamedLabelVisible(point, st.drawing.surveyPointLabelStyles)) return false;
+  const auto& attrs = st.drawing.cadAnnotationAttrs;
+  if (static_cast<size_t>(index) < attrs.size() && CadEntityIdHidden(&st.hiddenEntityIds, attrs[index].id)) return false;
+  for (const auto& style : st.drawing.surveyPointLabelStyles) {
+    if (style.name != point.labelStyleName || style.civilTextContents.empty()) continue;
+    const auto* marker = FindSurveyPointStyle(st.drawing.surveyPointStyles, point.styleName);
+    const size_t component = plan ? 1 : 3;
+    return (!marker || !marker->hasExplicitMarkerGeometry || marker->displayComponents[component].visible) &&
+           SurveyLayerVisible(st, CivilSurveyLabelLayer(point, style, marker, component));
+  }
+  return static_cast<size_t>(index) >= attrs.size() || SurveyLayerVisible(st, attrs[index].layer);
+}
 
 void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za, float xb, float yb,
                               float zb, bool subtract, bool windowMode, bool includeSurveyPoints,
@@ -1097,7 +1236,24 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
             hitLabel = !(amxX < mnX || amnX > mxX || amxY < mnY || amnY > mxY);
         }
       }
-      if (hitPoint || hitLabel)
+      bool hitLeader = false;
+      if (!windowMode && lix >= 0 && SurveyLeaderLabelVisible(st, sp, lix, planView)) {
+        const auto& source = st.drawing.cadAnnotations[static_cast<size_t>(lix)];
+        const auto label = CadAnnotationAsDrawn(source, nullptr, st.drawing.modelUnitsPerPlottedInch,
+            &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+        const double mup = AnnotativeModelUnitsPerPlottedInch(label, nullptr, st.drawing.modelUnitsPerPlottedInch,
+            &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+        const auto leader = BuildSurveyLabelLeader(st, sp, label, mup, proj ? cam : nullptr, vpW, vpH);
+        if (leader) {
+          const auto hits = [&](const auto& a, const auto& b) {
+            return SegIntersectsAABB(a.x, a.y, b.x, b.y, mnX, mxX, mnY, mxY);
+          };
+          hitLeader = hits(leader->label, leader->elbow) || hits(leader->elbow, leader->tip) ||
+                      hits(leader->tip, leader->arrowLeft) || hits(leader->tip, leader->arrowRight) ||
+                      hits(leader->arrowLeft, leader->arrowRight);
+        }
+      }
+      if (hitPoint || hitLabel || hitLeader)
         surveyHits.push_back(static_cast<int>(si));
     }
   }
@@ -1224,6 +1380,23 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
   const int idx = st.entityGripEntityIndex;
   if (idx < 0)
     return;
+  if (!st.entityGripLengthenMode) {  // issue #1624: joined ends and a stretched edge follow the cursor
+    for (const auto& c : st.entityGripCompanions) {
+      const double cx = static_cast<double>(x) + c.offsetX, cy = static_cast<double>(y) + c.offsetY;
+      if (c.type == SelectedEntity::Type::LineSeg && c.index >= 0 && static_cast<size_t>(c.index) < st.drawing.lineCount()) {
+        const size_t k = static_cast<size_t>(c.index);
+        st.drawing.lineComponent(k, c.which == 0 ? CadLineComponent::X0 : CadLineComponent::X1) = cx;
+        st.drawing.lineComponent(k, c.which == 0 ? CadLineComponent::Y0 : CadLineComponent::Y1) = cy;
+      } else if (c.type == SelectedEntity::Type::Polyline && c.index >= 0 &&
+                 static_cast<size_t>(c.index) + 1 < st.drawing.userPolylineOffsets.size()) {
+        const size_t v = static_cast<size_t>(st.drawing.userPolylineOffsets[static_cast<size_t>(c.index)] + c.which);
+        if (v < st.drawing.vertexCount()) {
+          st.drawing.vertexComponent(v, CadVertexComponent::X) = cx;
+          st.drawing.vertexComponent(v, CadVertexComponent::Y) = cy;
+        }
+      }
+    }
+  }
   switch (st.entityGripType) {
   case SelectedEntity::Type::LineSeg: {
     if (static_cast<size_t>(idx) >= st.drawing.lineCount())
@@ -1271,7 +1444,7 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
     if (st.entityGripWhich == 0) {
       cx = x;
       cy = y;
-    } else if (st.entityGripWhich == 1) {
+    } else if (st.entityGripWhich >= 1 && st.entityGripWhich <= 4) {  // any quadrant grip
       r = std::hypot(x - cx, y - cy);
     }
     return;
@@ -1284,7 +1457,9 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
     const int endV = st.drawing.userPolylineOffsets[(static_cast<size_t>(idx)+ 1)];
     // REQ-316 / ADR-047: an arc-segment midpoint grip drags the bulge so the arc passes through
     // the cursor. `which` is kPolyBulgeGripBase + segmentIndex.
-    if (st.entityGripWhich >= kPolyBulgeGripBase) {
+    if (CadPolyGripIsEdge(st.entityGripWhich))
+      return;  // issue #1624: the edge's two vertices moved as companions above
+    if (CadPolyGripIsBulge(st.entityGripWhich)) {
       const int seg = st.entityGripWhich - kPolyBulgeGripBase;
       const int va = startV + seg;
       const bool closed = static_cast<size_t>(idx) < st.drawing.userPolylineClosed.size() &&
@@ -1407,6 +1582,141 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
   default:
     return;
   }
+}
+
+
+namespace {
+
+int PolylineVertexCount(const AppCommandState& st, int pi) {
+  if (pi < 0 || static_cast<size_t>(pi) + 1 >= st.drawing.userPolylineOffsets.size())
+    return 0;
+  return st.drawing.userPolylineOffsets[static_cast<size_t>(pi) + 1] - st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
+}
+
+bool PolylineClosed(const AppCommandState& st, int pi) {
+  return static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
+}
+
+/// Insert (x, y, z) as local vertex \p local of polyline \p pi with bulge \p bulge, keeping every
+/// per-vertex array (bulge, normal) aligned with the vertices and shifting later polylines' offsets.
+void InsertPolylineVertex(AppCommandState& st, int pi, int local, double x, double y, double z, float bulge) {
+  auto& d = st.drawing;
+  SyncPolylineBulge(d.userPolylineVertsBulge, d.userPolylineVerts.size());
+  SyncPolylineNormal(d.userPolylineVertsNormal, d.userPolylineVerts.size());
+  const int g = d.userPolylineOffsets[static_cast<size_t>(pi)] + local;
+  const int neighbour = std::max(d.userPolylineOffsets[static_cast<size_t>(pi)], g - 1);
+  const float n[3] = {d.userPolylineVertsNormal[static_cast<size_t>(neighbour) * 3],
+                      d.userPolylineVertsNormal[static_cast<size_t>(neighbour) * 3 + 1],
+                      d.userPolylineVertsNormal[static_cast<size_t>(neighbour) * 3 + 2]};
+  d.userPolylineVerts.insert(d.userPolylineVerts.begin() + static_cast<std::ptrdiff_t>(g) * 3, {x, y, z});
+  d.userPolylineVertsBulge.insert(d.userPolylineVertsBulge.begin() + g, bulge);
+  d.userPolylineVertsNormal.insert(d.userPolylineVertsNormal.begin() + static_cast<std::ptrdiff_t>(g) * 3, n, n + 3);
+  for (size_t i = static_cast<size_t>(pi) + 1; i < d.userPolylineOffsets.size(); ++i)
+    ++d.userPolylineOffsets[i];
+}
+
+}  // namespace
+
+void CadPolylineEraseVertex(AppCommandState& st, int pi, int local) {
+  auto& d = st.drawing;
+  if (local < 0 || local >= PolylineVertexCount(st, pi))
+    return;
+  const int g = d.userPolylineOffsets[static_cast<size_t>(pi)] + local;
+  d.userPolylineVerts.erase(d.userPolylineVerts.begin() + static_cast<std::ptrdiff_t>(g) * 3,
+                            d.userPolylineVerts.begin() + static_cast<std::ptrdiff_t>(g) * 3 + 3);
+  if (static_cast<size_t>(g) < d.userPolylineVertsBulge.size())
+    d.userPolylineVertsBulge.erase(d.userPolylineVertsBulge.begin() + g);
+  if (static_cast<size_t>(g) * 3 + 3 <= d.userPolylineVertsNormal.size())
+    d.userPolylineVertsNormal.erase(d.userPolylineVertsNormal.begin() + static_cast<std::ptrdiff_t>(g) * 3,
+                                    d.userPolylineVertsNormal.begin() + static_cast<std::ptrdiff_t>(g) * 3 + 3);
+  for (size_t i = static_cast<size_t>(pi) + 1; i < d.userPolylineOffsets.size(); ++i)
+    --d.userPolylineOffsets[i];
+  BumpCadGpuCache(st);
+}
+
+bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::vector<std::string>* log) {
+  const int n = PolylineVertexCount(st, pi);
+  if (n < 1 || which < 0) {
+    if (log) log->push_back("Add Vertex — the polyline is gone.");
+    return false;
+  }
+  const bool closed = PolylineClosed(st, pi);
+  const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
+  // The segment the new vertex splits: the grip's own segment, or the one leaving a vertex grip. The last
+  // vertex of an open polyline has none, so the new vertex extends the polyline from there.
+  int seg = CadPolyGripIsEdge(which) ? which - kPolyEdgeGripBase
+          : CadPolyGripIsBulge(which) ? which - kPolyBulgeGripBase : which;
+  if (seg >= n) {
+    if (log) log->push_back("Add Vertex — no such grip.");
+    return false;
+  }
+  const bool extend = !CadPolyGripIsEdge(which) && !CadPolyGripIsBulge(which) && !closed && seg == n - 1;
+  PushUndoSnapshot(st, "Add vertex");
+  SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
+  const int va = v0 + seg;
+  const CadPolyVertex a = st.drawing.vertex(static_cast<size_t>(va));
+  double x = a.x, y = a.y, z = a.z;
+  float newBulge = 0.f;
+  const float oldBulge = st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)];
+  if (!extend) {
+    const CadPolyVertex b = st.drawing.vertex(static_cast<size_t>(seg + 1 < n ? va + 1 : v0));
+    x = 0.5 * (a.x + b.x);
+    y = 0.5 * (a.y + b.y);
+    z = 0.5 * (a.z + b.z);
+    if (oldBulge != 0.f) {  // an arc is split at its apex into two arcs of half the sweep
+      const BulgeArcSpan arc = BulgeArc(a.x, a.y, b.x, b.y, static_cast<double>(oldBulge));
+      if (arc.valid) {
+        const double mid = arc.startAngle + arc.sweep * 0.5;
+        x = arc.cx + arc.radius * std::cos(mid);
+        y = arc.cy + arc.radius * std::sin(mid);
+        newBulge = static_cast<float>(std::tan(std::atan(static_cast<double>(oldBulge)) * 0.5));
+        st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] = newBulge;
+      }
+    }
+  }
+  const int local = seg + 1;
+  InsertPolylineVertex(st, pi, local, x, y, z, extend ? 0.f : newBulge);
+  BumpCadGpuCache(st);
+  // Arm a drag that places the new vertex, exactly as grabbing its grip would.
+  st.entityGripCompanions.clear();
+  st.entityGripMoveActive = true;
+  st.entityGripType = SelectedEntity::Type::Polyline;
+  st.entityGripEntityIndex = pi;
+  st.entityGripWhich = local;
+  st.entityGripAnchorX = static_cast<float>(x);
+  st.entityGripAnchorY = static_cast<float>(y);
+  st.entityGripTypedDistanceValid = false;
+  st.entityGripLengthenMode = false;
+  st.entityGripOrigPolylineXIdx = v0 + local;
+  st.entityGripOrigPolyVertX = static_cast<float>(x);
+  st.entityGripOrigPolyVertY = static_cast<float>(y);
+  st.entityGripOrigPolyBulgeVi = va;  // restored with the vertex removal on RMB / Esc
+  st.entityGripOrigPolyBulge = oldBulge;
+  st.entityGripInsertedPolyVertex = v0 + local;
+  return true;
+}
+
+bool CadGripMenuRemovePolylineVertex(AppCommandState& st, int pi, int which, std::vector<std::string>* log) {
+  const int n = PolylineVertexCount(st, pi);
+  if (which < 0 || which >= n) {
+    if (log) log->push_back("Remove Vertex — no such vertex.");
+    return false;
+  }
+  if (n - 1 < (PolylineClosed(st, pi) ? 3 : 2)) {
+    if (log) log->push_back("Remove Vertex — a polyline needs at least two vertices (three when closed).");
+    return false;
+  }
+  PushUndoSnapshot(st, "Remove vertex");
+  // The segments either side of the vertex merge into one. Its old arc (if any) spanned only the first
+  // half, so the merged segment is drawn straight, as AutoCAD does.
+  auto& bulges = st.drawing.userPolylineVertsBulge;
+  const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
+  const bool closed = PolylineClosed(st, pi);
+  const int prev = which > 0 ? which - 1 : (closed ? n - 1 : -1);
+  if (prev >= 0 && static_cast<size_t>(v0 + prev) < bulges.size())
+    bulges[static_cast<size_t>(v0 + prev)] = 0.f;
+  CadPolylineEraseVertex(st, pi, which);
+  return true;
 }
 
 // "Similar" = same object type AND same layer AND same colour, matching AutoCAD's SELECTSIMILAR with
@@ -2144,6 +2454,41 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
     }
   }
 
+  if (rq.modelSpace && rq.viewportWidthPx > 0 && rq.viewportHeightPx > 0) {
+    const Camera camera = CadViewCamera(st);
+    const double worldPerPixel = 2.0 * rq.orthoHalfH / rq.viewportHeightPx;
+    const double tolerance = rq.lineTol / worldPerPixel;
+    for (size_t i = 0; i < st.drawing.cadAnnotations.size(); ++i) {
+      const auto& source = st.drawing.cadAnnotations[i];
+      if (!source.surveyLabelHasUserOffset || source.surveyPointLabelForId < 0) continue;
+      const int index = SurveyPointIndexForId(st, source.surveyPointLabelForId);
+      if (index < 0) continue;
+      const auto& point = st.drawing.surveyPoints[static_cast<size_t>(index)];
+      if (!SurveyLeaderLabelVisible(st, point, static_cast<int>(i), !rq.orbitRay) || hiddenAtZ(point.elevation)) continue;
+      const auto label = CadAnnotationAsDrawn(source, nullptr, st.drawing.modelUnitsPerPlottedInch,
+          &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+      const double mup = AnnotativeModelUnitsPerPlottedInch(label, nullptr, st.drawing.modelUnitsPerPlottedInch,
+          &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
+      const auto leader = BuildSurveyLabelLeader(st, point, label, mup, &camera, rq.viewportWidthPx, rq.viewportHeightPx);
+      if (!leader) continue;
+      const auto distance = [&](const auto& a, const auto& b) {
+        return PointToSegmentDistSq2D(rq.screenX, rq.screenY, a.x, a.y, b.x, b.y);
+      };
+      const double d = std::min({distance(leader->label, leader->elbow), distance(leader->elbow, leader->tip),
+          distance(leader->tip, leader->arrowLeft), distance(leader->tip, leader->arrowRight),
+          distance(leader->arrowLeft, leader->arrowRight)});
+      if (d > tolerance * tolerance) continue;
+      spCands.erase(std::remove(spCands.begin(), spCands.end(), index), spCands.end());
+      if (d * worldPerPixel * worldPerPixel < spDistSq || index == spHit) {
+        spHit = index;
+        spDistSq = std::min(spDistSq, d * worldPerPixel * worldPerPixel);
+        spCands.insert(spCands.begin(), index);
+      } else {
+        spCands.push_back(index);
+      }
+    }
+  }
+
   SelectedEntity hit{};
   float d2 = 0.f;
   std::vector<CadPickCandidate> cands;
@@ -2293,7 +2638,8 @@ void UpdateSelectionBoxPreview(AppCommandState& st, float wx, float wy, bool win
   std::vector<int> savedSurvey;
   savedSurvey.swap(st.selectedSurveyPointIndices);
   ComputeSelectionFromRect(st, st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ, wx, wy, st.uiCursorWorldZ,
-                           /*subtract=*/false, windowMode, /*includeSurveyPoints=*/false, cam, vpW, vpH);
+                           /*subtract=*/false, windowMode, /*includeSurveyPoints=*/true, cam, vpW, vpH);
+  for (int index : st.selectedSurveyPointIndices) SyncSurveyPointLinkedMtextSelection(st, index);
   st.selBoxPreview.swap(st.selection);
   st.selection.swap(savedSel);
   st.selectedSurveyPointIndices.swap(savedSurvey);
@@ -2358,6 +2704,9 @@ bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocal
   rq.lineTol = CadOffsetEntityPickTolWorld(st);
   rq.orthoHalfH = orthoHalfH;
   rq.viewportHeightPx = viewportHeightPx;
+  rq.viewportWidthPx = viewportWidthPx;
+  rq.screenX = anchorScreenX;
+  rq.screenY = anchorScreenY;
   rq.modelSpace = modelSpace;
   const ViewportPickResult accPick = ResolveViewportClickPick(st, rq, CadHoverEntityPickTolWorld(st));
 

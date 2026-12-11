@@ -620,6 +620,11 @@ inline void SyncPolylineNormal(std::vector<float>& normal, std::size_t vertsFloa
 /// grips are `0..vertexCount-1`; a bulge grip for segment `s` is `kPolyBulgeGripBase + s`. The base
 /// is far above any realistic vertex count so the two grip families never collide.
 inline constexpr int kPolyBulgeGripBase = 1 << 20;
+/// Issue #1624: grip index base for a polyline STRAIGHT segment's midpoint grip, which stretches the edge
+/// (both of its vertices move with the cursor). Segment `s` is `kPolyEdgeGripBase + s`.
+inline constexpr int kPolyEdgeGripBase = 1 << 21;
+[[nodiscard]] inline bool CadPolyGripIsBulge(int which) { return which >= kPolyBulgeGripBase && which < kPolyEdgeGripBase; }
+[[nodiscard]] inline bool CadPolyGripIsEdge(int which) { return which >= kPolyEdgeGripBase; }
 
 
 struct ProjectSettings;  // ProjectSettings.hpp (REQ-375)
@@ -1021,6 +1026,9 @@ struct AppCommandState {
   void (*measureAnnotationText)(float, const std::string&, const std::string&, float*, float*) = nullptr;
   /// MTEXT content height (pixels) for (text px, wire, font family, wrap width px); see CadMtextFitHeight.
   float (*measureMtextHeight)(float, const std::string&, const std::string&, float) = nullptr;
+  /// TEXT measured as the model view draws it (SHX strokes for a stroke font), for its pick and selection
+  /// box (issue #1624). Same arguments as \ref measureAnnotationText; null falls back to that hook.
+  void (*measureDrawnText)(float, const std::string&, const std::string&, float*, float*) = nullptr;
   /// Drawing viewport: survey index under cursor (-1 if none), for hover feedback.
   int viewportHoverSurveyPointIndex = -1;
   /// Drawing viewport: CAD entity under cursor when idle (no command active), for hover highlight feedback.
@@ -1236,6 +1244,9 @@ struct AppCommandState {
   DrawingDisplaySettings defaultDrawingDisplay;
 
   bool objectSnapEnabled = true;
+  /// Object snap tracking (OTRACK, F11): hovering an object's outline acquires its centre as a
+  /// temporary tracking point, and the cursor locks onto horizontal/vertical paths through it.
+  bool objectSnapTracking = true;
   bool objectSnapEndpoint = true;
   bool objectSnapMidpoint = true;
   bool objectSnapCenter = true;
@@ -1282,7 +1293,8 @@ struct AppCommandState {
   bool objectSnap3dCenterFace = false;    ///< Centroid of a face — every SurfaceKind, including Nurbs.
   bool objectSnap3dKnot = false;          ///< A NURBS (freeform) face's knot points.
   bool objectSnap3dPerpendicular = false; ///< Foot of the perpendicular from a command reference onto a planar face.
-  /// Screen-space aperture (pixels) for object snap tolerance and related viewport picks.
+  /// Screen-space aperture diameter (pixels). Object snaps accept a point within half of it — a
+  /// circle around the cursor; related viewport picks use the whole value as a radius.
   float objectSnapAperturePx = 14.f;
   /// Half-size in screen pixels for green object-snap glyphs (square / triangle / circle overlay).
   float objectSnapGlyphHalfPx = 15.f;
@@ -1359,7 +1371,7 @@ struct AppCommandState {
   int entityGripEntityIndex = -1;
   int entityGripWhich = -1; ///< meaning depends on type:
                              // line(0=start/1=end),
-                             // circle(0=center/1=radius),
+                             // circle(0=center/1..4=quadrant radius grips),
                              // polyline(vertex local idx),
                              // arc(0=center/1=start/2=end),
                              // ellipse(0=center/1=major/2=minor)
@@ -1376,6 +1388,20 @@ struct AppCommandState {
   /// is being dragged, and its value before the drag, so RMB / Esc restores it.
   int entityGripOrigPolyBulgeVi = -1;
   float entityGripOrigPolyBulge = 0.f;
+  /// Issue #1624: a polyline vertex the grip menu's Add Vertex inserted (global vertex index), being placed
+  /// by this drag. RMB / Esc removes it again.
+  int entityGripInsertedPolyVertex = -1;
+  /// Issue #1624: points that follow the grabbed grip, each at its own offset from the cursor: the shared
+  /// endpoint of joined lines and polylines (offset 0), or both ends of a polyline edge whose midpoint grip
+  /// is stretched. RMB / Esc puts each back at its original position.
+  struct GripCompanion {
+    SelectedEntity::Type type = SelectedEntity::Type::LineSeg;
+    int index = -1;
+    int which = -1;  ///< line 0/1, or a polyline's local vertex index
+    double origX = 0.0, origY = 0.0;
+    double offsetX = 0.0, offsetY = 0.0;
+  };
+  std::vector<GripCompanion> entityGripCompanions;
 
   // Ellipse originals.
   float entityGripOrigEllMajVx = 0.f, entityGripOrigEllMajVy = 0.f;
@@ -1490,6 +1516,45 @@ inline void CadForEachPolylineArcMidGrip(const AppCommandState& st, int pi, F&& 
     fn(s, static_cast<float>(arc.cx + arc.radius * std::cos(mid)),
        static_cast<float>(arc.cy + arc.radius * std::sin(mid)), st.drawing.vertex(A).z);
   }
+}
+
+/// Issue #1624: call `fn(seg, midX, midY, midZ)` for every STRAIGHT segment of polyline `pi`, at its
+/// midpoint — the grip `kPolyEdgeGripBase + seg` encodes. Arc segments have their bulge grip instead.
+template <class F>
+inline void CadForEachPolylineEdgeMidGrip(const AppCommandState& st, int pi, F&& fn) {
+  const int np = st.drawing.userPolylineOffsets.size() > 0 ? static_cast<int>(st.drawing.userPolylineOffsets.size() - 1) : 0;
+  if (pi < 0 || pi >= np)
+    return;
+  const int v0 = st.drawing.userPolylineOffsets[static_cast<std::size_t>(pi)];
+  const int v1 = st.drawing.userPolylineOffsets[static_cast<std::size_t>(pi) + 1];
+  const bool closed = static_cast<std::size_t>(pi) < st.drawing.userPolylineClosed.size() &&
+                      st.drawing.userPolylineClosed[static_cast<std::size_t>(pi)];
+  const int nseg = (v1 - v0) - 1 + (closed && (v1 - v0) >= 3 ? 1 : 0);
+  for (int s = 0; s < nseg; ++s) {
+    const int va = v0 + s;
+    const int vb = (s == (v1 - v0) - 1) ? v0 : v0 + s + 1;
+    if (static_cast<std::size_t>(vb) >= st.drawing.vertexCount() || static_cast<std::size_t>(va) >= st.drawing.vertexCount())
+      break;
+    const float bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
+                            ? st.drawing.userPolylineVertsBulge[static_cast<std::size_t>(va)] : 0.f;
+    if (bulge != 0.f)
+      continue;
+    const auto a = st.drawing.vertex(static_cast<std::size_t>(va));
+    const auto b = st.drawing.vertex(static_cast<std::size_t>(vb));
+    if (a.x == b.x && a.y == b.y)  // vertical in plan (3D polyline): the grip would sit on both vertex grips
+      continue;
+    fn(s, static_cast<float>(0.5 * (a.x + b.x)), static_cast<float>(0.5 * (a.y + b.y)),
+       static_cast<float>(0.5 * (a.z + b.z)));
+  }
+}
+
+/// Issue #1624: circle grip \p which (0 = centre, 1..4 = the quadrants at 0, 90, 180 and 270 degrees).
+inline void CadCircleGripPoint(double cx, double cy, double r, int which, double* x, double* y) {
+  static constexpr double kDx[5] = {0.0, 1.0, 0.0, -1.0, 0.0};
+  static constexpr double kDy[5] = {0.0, 0.0, 1.0, 0.0, -1.0};
+  const int k = which >= 0 && which <= 4 ? which : 0;
+  *x = cx + kDx[k] * r;
+  *y = cy + kDy[k] * r;
 }
 
 #include "view/CadViewCommands.hpp"

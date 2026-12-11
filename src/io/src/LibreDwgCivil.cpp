@@ -676,11 +676,9 @@ std::optional<std::vector<std::vector<CadPoint>>> DecodeProxyGraphicPolylines(
 
 namespace {
 
-// AECC_TIN_SURFACE revision this decoder understands: a 16-bit signature and a 19-bit revision at
-// the start of the payload. The same prefix is in the supplied Civil 3D drawing and in surfaces
-// created by the Civil API, so a different prefix means an unverified layout.
+// The payload starts with a 16-bit signature followed by the 19-bit object revision.
+// Revisions using the same table layout are checked by ReadTinTables.
 constexpr uint32_t kTinSignature = 0x5430;
-constexpr uint32_t kTinRevision = 0x718ea;
 // Each vertex is 3 doubles (192 bits) plus a 64-bit separator; the first four are the surface's
 // superstructure corners. After the last vertex's coordinates come a compact triangle count and
 // the triangle records. A triangle record is eight 32-bit words: three vertex indices, three
@@ -737,20 +735,57 @@ bool PlausibleCoordinate(double value) {
 bool PlausibleVertexAt(const unsigned char* bytes, std::size_t bitCount, std::size_t offset) {
   for (unsigned axis = 0; axis < 3; ++axis) {
     double value = 0.0;
-    if (!ReadLittleDouble(bytes, bitCount, offset + axis * 64, &value) || !PlausibleCoordinate(value))
+    if (!ReadLittleDouble(bytes, bitCount, offset + axis * 64, &value))
       return false;
+    // A difference surface can have residual elevations close to zero after subtraction.
+    if (axis == 2) {
+      if (std::fabs(value) > 1.e10) return false;
+    } else if (!PlausibleCoordinate(value)) {
+      return false;
+    }
   }
   return true;
 }
 
+std::u16string ReadTinMetadataName(const unsigned char* bytes, std::size_t bitCount, std::size_t tableEnd) {
+  // In the metadata after the edit records, the name and description precede a compact zero,
+  // two bytes of flags, and a 13-bit tag. Edit records can contain their own text fields.
+  constexpr uint32_t kMetadataTailTag = 0x1330;
+  std::u16string name;
+  for (std::size_t start = tableEnd; start < bitCount; ++start) {
+    Cursor probe(bytes, bitCount, start);
+    uint32_t nameLength = 0;
+    if (!probe.Short(&nameLength) || nameLength == 0 || nameLength > (bitCount - probe.position) / 16)
+      continue;
+    probe.position += nameLength * 16;
+    uint32_t descriptionLength = 0;
+    if (!probe.Short(&descriptionLength) || descriptionLength > (bitCount - probe.position) / 16)
+      continue;
+    probe.position += descriptionLength * 16;
+    uint32_t marker = 0, flags = 0, tag = 0;
+    if (!probe.Read(2, &marker) || marker != 2 || !probe.Read(16, &flags) ||
+        !probe.Read(13, &tag) || tag != kMetadataTailTag)
+      continue;
+    Cursor metadata(bytes, bitCount, start);
+    std::u16string candidate, description;
+    if (metadata.Text(&candidate) && metadata.Text(&description) &&
+        std::none_of(candidate.begin(), candidate.end(), [](char16_t ch) { return ch < u' '; }))
+      name = std::move(candidate);
+  }
+  return name;
+}
+
 std::optional<TinSurfaceRecord> ReadTinTables(const unsigned char* bytes, std::size_t bitCount,
-                                              std::size_t firstVertex, std::size_t vertexCount) {
+                                              std::size_t firstVertex, std::size_t vertexCount,
+                                              TinSurfaceIdentity* identity, std::size_t* metadataStart) {
   Cursor header(bytes, bitCount, firstVertex + (vertexCount - 1) * kTinRecordBits + kTinCoordinateBits);
   uint32_t triangleCount = 0;
   if (!header.Long(&triangleCount) || triangleCount == 0 || triangleCount > 2 * vertexCount ||
       header.position > bitCount || (bitCount - header.position) / kTinRecordBits < triangleCount)
     return std::nullopt;
   const std::size_t tableStart = header.position;
+  const std::size_t tableEnd = tableStart + static_cast<std::size_t>(triangleCount) * kTinRecordBits;
+  if (metadataStart) *metadataStart = std::min(*metadataStart, tableEnd);
 
   std::vector<double> allVertices(vertexCount * 3);
   for (std::size_t i = 0; i < vertexCount; ++i)
@@ -776,9 +811,16 @@ std::optional<TinSurfaceRecord> ReadTinTables(const unsigned char* bytes, std::s
     triangles[t] = {{word[0], word[1], word[2]}, (word[6] & kTinHiddenFlag) != 0};
   }
 
+  TinSurfaceRecord result;
+  result.name = ReadTinMetadataName(bytes, bitCount, tableEnd);
+  if (result.name.empty()) {
+    Cursor name(bytes, bitCount, tableEnd + kTinNameOffset);
+    if (!name.Text(&result.name)) result.name.clear();
+  }
+  if (identity && !result.name.empty()) identity->name = result.name;
+
   // Keep only the vertices a visible triangle uses, in source order.
   std::vector<uint32_t> remap(vertexCount, kTinNone);
-  TinSurfaceRecord result;
   for (const Triangle& triangle : triangles) {
     if (triangle.hidden) { ++result.hiddenTriangles; continue; }
     for (unsigned i = 0; i < 3; ++i) remap[triangle.vertex[i]] = 0;
@@ -796,9 +838,6 @@ std::optional<TinSurfaceRecord> ReadTinTables(const unsigned char* bytes, std::s
     for (unsigned i = 0; i < 3; ++i) result.indices.push_back(remap[triangle.vertex[i]]);
   }
 
-  Cursor name(bytes, bitCount, tableStart + static_cast<std::size_t>(triangleCount) * kTinRecordBits +
-                                   kTinNameOffset);
-  if (!name.Text(&result.name)) result.name.clear();
   return result;
 }
 
@@ -1508,34 +1547,57 @@ std::optional<SurfaceStyleRecord> DecodeSurfaceStyle(const unsigned char* bytes,
 }
 
 std::optional<TinSurfaceRecord> DecodeTinSurface(const unsigned char* unknownBits,
-                                                 std::size_t unknownBitCount) {
+                                                 std::size_t unknownBitCount, TinSurfaceIdentity* identity) {
+  if (identity) *identity = {};
   uint32_t signature = 0, revision = 0;
   if (unknownBits == nullptr || !ReadBits(unknownBits, unknownBitCount, 0, 16, &signature) ||
-      signature != kTinSignature || !ReadBits(unknownBits, unknownBitCount, 16, 19, &revision) ||
-      revision != kTinRevision)
+      signature != kTinSignature || !ReadBits(unknownBits, unknownBitCount, 16, 19, &revision))
     return std::nullopt;
+  if (identity) identity->revision = revision;
+  std::size_t metadataStart = unknownBitCount;
   for (std::size_t start = 35; start + kTinMinVertices * kTinRecordBits <= unknownBitCount; ++start) {
     if (!PlausibleVertexAt(unknownBits, unknownBitCount, start)) continue;
     std::size_t count = 1;
     while (PlausibleVertexAt(unknownBits, unknownBitCount, start + count * kTinRecordBits)) ++count;
     if (count >= kTinMinVertices) {
-      if (auto surface = ReadTinTables(unknownBits, unknownBitCount, start, count)) return surface;
+      if (auto surface = ReadTinTables(unknownBits, unknownBitCount, start, count, identity,
+                                       identity ? &metadataStart : nullptr))
+        return surface;
       start += (count - 1) * kTinRecordBits;  // a vertex-shaped run that is not the surface's table
     }
   }
+  // A corrupt triangle can leave the metadata intact. Search once after trying the table
+  // candidates, and require the metadata tag rather than guessing from an edit-record offset.
+  if (identity && identity->name.empty())
+    identity->name = ReadTinMetadataName(unknownBits, unknownBitCount, metadataStart);
   return std::nullopt;
 }
 
 namespace {
 
-// AECC_ALIGNMENT layout (Civil 3D 2026, three fixtures built with known values; D-2026-11-04-m).
-constexpr std::size_t kAlignmentStationBit = 354;        // BD starting station
-constexpr uint32_t kAlignmentTangentMarker = 0x812;       // 12 bits that end every tangent header
-constexpr unsigned kAlignmentTangentMarkerBits = 12;
-constexpr uint32_t kAlignmentFreeCurveType = 29;          // after the three -1.0 sentinels: BL 29, B, ids, BD radius
-constexpr uint32_t kAlignmentFreeScsType = 0;             // BL 0, ids, BL, BD spiral in, BD radius, BD spiral out
-constexpr std::size_t kEquationRepeatBits = 194;          // raw station back again, then the station ahead
-constexpr std::size_t kEquationDirectionBit = 326;        // B: 1 increasing
+// AECC_ALIGNMENT layout (Civil 3D 2026, verified across fixtures and production drawings).
+constexpr uint32_t kAlignmentSignature = 0x5425;
+constexpr uint32_t kAlignmentRevision = 0x20a84;
+constexpr uint32_t kAlignmentStationAnchor = 0x0480e901u;     // 32 bits after 120 zero bits, before BD(offset), BD(startSta)
+constexpr uint32_t kAlignmentLinePrefix22 = 0x000204u;        // 12 zero bits + 1000000100, before BL subtype
+constexpr uint32_t kAlignmentTypeMarker23 = 0x05940au;        // 23-bit tail marker before BL alignmentType (1..5)
+constexpr uint32_t kAlignmentFixedLineSub = 0;
+constexpr uint32_t kAlignmentFloatLinePrevPtSub = 4;
+constexpr uint32_t kAlignmentFloatLinePrevLenSub = 5;
+constexpr uint32_t kAlignmentFloatLineNextLenSub = 6;
+constexpr uint32_t kAlignmentFreeLineSub = 9;
+constexpr uint32_t kAlignmentFixedCurveCenterSub = 0;
+constexpr uint32_t kAlignmentFixedCurve3PtSub = 2;
+constexpr uint32_t kAlignmentFloatCurvePrevPtSub = 8;
+constexpr uint32_t kAlignmentFloatCurvePrevRLSub = 21;
+constexpr uint32_t kAlignmentFreeCurvePtSub = 28;
+constexpr uint32_t kAlignmentFreeCurveRadiusSub = 29;
+constexpr uint32_t kAlignmentFloatCurveNextRLSub = 39;
+constexpr uint32_t kAlignmentFixedSpiralOutSub = 1;
+constexpr uint32_t kAlignmentFloatSpiralPrevSub = 6;
+constexpr uint32_t kAlignmentFreeScsSub = 0;
+constexpr std::size_t kEquationRepeatBits = 194;              // raw station back again, then the station ahead
+constexpr std::size_t kEquationDirectionBit = 326;            // B: 1 increasing
 constexpr double kAlignmentCoordinateLimit = 1e9;
 
 bool RawDouble(const unsigned char* bytes, std::size_t bitCount, std::size_t offset, double* value) {
@@ -1558,49 +1620,173 @@ bool FullDouble(const unsigned char* bytes, std::size_t bitCount, std::size_t of
 
 bool PlausibleAlignmentValue(double v) { return std::isfinite(v) && std::fabs(v) < kAlignmentCoordinateLimit; }
 
-std::optional<AlignmentTangentRecord> TangentAt(const unsigned char* bytes, std::size_t bitCount, std::size_t at) {
-  uint32_t marker = 0;
-  if (at < kAlignmentTangentMarkerBits ||
-      !ReadBits(bytes, bitCount, at - kAlignmentTangentMarkerBits, kAlignmentTangentMarkerBits, &marker) ||
-      marker != kAlignmentTangentMarker)
-    return std::nullopt;
-  Cursor c(bytes, bitCount, at);
-  AlignmentTangentRecord t;
-  if (!c.Long(&t.id) || !c.Long(&t.previous) || !c.Long(&t.next) || t.id == 0 || t.id == t.previous ||
-      t.id == t.next)
-    return std::nullopt;
-  const std::size_t p = c.position;
-  if (!RawDouble(bytes, bitCount, p, &t.ax) || !RawDouble(bytes, bitCount, p + 64, &t.ay) ||
-      !RawDouble(bytes, bitCount, p + 128, &t.bx) || !RawDouble(bytes, bitCount, p + 192, &t.by))
-    return std::nullopt;
-  if (!PlausibleAlignmentValue(t.ax) || !PlausibleAlignmentValue(t.ay) || !PlausibleAlignmentValue(t.bx) ||
-      !PlausibleAlignmentValue(t.by) || std::hypot(t.bx - t.ax, t.by - t.ay) <= 1e-9)
-    return std::nullopt;
-  return t;
+bool PlausibleAlignmentCoord(double v) {
+  return PlausibleAlignmentValue(v) && (v == 0.0 || std::fabs(v) >= 1e-9);
 }
 
-/// A free curve or free spiral-curve-spiral group: its record follows the third -1.0 sentinel, which ends at `at`.
-std::optional<AlignmentCornerRecord> CornerAt(const unsigned char* bytes, std::size_t bitCount, std::size_t at) {
-  double sentinel = 0.0;
-  if (at < 64 || !RawDouble(bytes, bitCount, at - 64, &sentinel) || sentinel != -1.0) return std::nullopt;
+bool ValidLinkIds(uint32_t id, uint32_t previous, uint32_t next) {
+  return id > 0 && id < 100000 && previous < 100000 && next < 100000 && id != previous && id != next &&
+         (previous == 0 || previous != next);
+}
+
+/// Parses a Line sub-entity whose 22-bit prefix `0x000204` ends at `at`.
+std::optional<AlignmentSubEntityRecord> LineSubEntityAt(const unsigned char* bytes, std::size_t bitCount,
+                                                        std::size_t at, std::size_t* endBit) {
+  uint32_t prefix = 0;
+  if (at < 22 || !ReadBits(bytes, bitCount, at - 22, 22, &prefix) || prefix != kAlignmentLinePrefix22)
+    return std::nullopt;
   Cursor c(bytes, bitCount, at);
-  uint32_t type = 0, flag = 0, extra = 0;
-  AlignmentCornerRecord r;
-  if (!c.Long(&type)) return std::nullopt;
-  if (type == kAlignmentFreeCurveType) {
-    if (!c.Read(1, &flag) || flag != 0 || !c.Long(&r.id) || !c.Long(&r.previous) || !c.Long(&r.next) ||
-        !c.Double(&r.radius))
+  uint32_t subtype = 0;
+  AlignmentSubEntityRecord rec;
+  if (!c.Long(&subtype) || !c.Long(&rec.id) || !c.Long(&rec.previous) || !c.Long(&rec.next) ||
+      !ValidLinkIds(rec.id, rec.previous, rec.next))
+    return std::nullopt;
+  if (subtype == kAlignmentFixedLineSub) {
+    rec.kind = AlignmentSubEntityKind::FixedLineTwoPoints;
+    if (!RawDouble(bytes, bitCount, c.position, &rec.ax) || !RawDouble(bytes, bitCount, c.position + 64, &rec.ay) ||
+        !RawDouble(bytes, bitCount, c.position + 128, &rec.bx) ||
+        !RawDouble(bytes, bitCount, c.position + 192, &rec.by))
       return std::nullopt;
-  } else if (type == kAlignmentFreeScsType) {
-    if (!c.Long(&r.id) || !c.Long(&r.previous) || !c.Long(&r.next) || !c.Long(&extra) || !c.Double(&r.spiralIn) ||
-        !c.Double(&r.radius) || !c.Double(&r.spiralOut) || !(r.spiralIn > 0.0) || !(r.spiralOut > 0.0))
+    if (!PlausibleAlignmentCoord(rec.ax) || !PlausibleAlignmentCoord(rec.ay) || !PlausibleAlignmentCoord(rec.bx) ||
+        !PlausibleAlignmentCoord(rec.by) || std::hypot(rec.bx - rec.ax, rec.by - rec.ay) <= 1e-9)
       return std::nullopt;
+    c.position += 256;
+  } else if (subtype == kAlignmentFloatLinePrevPtSub) {
+    if (rec.previous == 0) return std::nullopt;
+    rec.kind = AlignmentSubEntityKind::FloatLinePrevThroughPoint;
+    if (!RawDouble(bytes, bitCount, c.position, &rec.ax) || !RawDouble(bytes, bitCount, c.position + 64, &rec.ay) ||
+        !PlausibleAlignmentCoord(rec.ax) || !PlausibleAlignmentCoord(rec.ay))
+      return std::nullopt;
+    c.position += 128;
+  } else if (subtype == kAlignmentFloatLinePrevLenSub) {
+    if (rec.previous == 0) return std::nullopt;
+    rec.kind = AlignmentSubEntityKind::FloatLinePrevByLength;
+    if (!c.Double(&rec.length) || !(rec.length > 1e-9) || !PlausibleAlignmentValue(rec.length)) return std::nullopt;
+  } else if (subtype == kAlignmentFloatLineNextLenSub) {
+    if (rec.next == 0) return std::nullopt;
+    rec.kind = AlignmentSubEntityKind::FloatLineNextByLength;
+    if (!c.Double(&rec.length) || !(rec.length > 1e-9) || !PlausibleAlignmentValue(rec.length)) return std::nullopt;
+  } else if (subtype == kAlignmentFreeLineSub) {
+    if (rec.previous == 0 || rec.next == 0) return std::nullopt;
+    rec.kind = AlignmentSubEntityKind::FreeLineBetweenCurves;
   } else {
     return std::nullopt;
   }
-  if (r.id == 0 || r.previous == 0 || r.next == 0 || r.previous == r.next || !(r.radius > 0.0) ||
-      !PlausibleAlignmentValue(r.radius))
+  if (endBit != nullptr) *endBit = c.position;
+  return rec;
+}
+
+/// Parses a Curve, Spiral, or Spiral-Curve-Spiral sub-entity immediately following its final `-1.0` sentinel at `at`.
+std::optional<AlignmentSubEntityRecord> NonLineSubEntityAt(const unsigned char* bytes, std::size_t bitCount,
+                                                           std::size_t at, std::size_t* endBit) {
+  double sentinel = 0.0;
+  if (at < 64 || !RawDouble(bytes, bitCount, at - 64, &sentinel) || sentinel != -1.0) return std::nullopt;
+  // Only decode after the LAST -1.0 in a run (if followed by BD(-1.0), keep advancing).
+  double nextSentinel = 0.0;
+  if (FullDouble(bytes, bitCount, at, &nextSentinel) && nextSentinel == -1.0) return std::nullopt;
+
+  Cursor c(bytes, bitCount, at);
+  uint32_t subtype = 0;
+  if (!c.Long(&subtype)) return std::nullopt;
+  const std::size_t afterSub = c.position;
+
+  // 1. Try Free Spiral-Curve-Spiral (subtype 0, NO leading B flag, followed by BL id, prev, next, BL spiralType, 3 BDs).
+  if (subtype == kAlignmentFreeScsSub) {
+    Cursor s(bytes, bitCount, afterSub);
+    AlignmentSubEntityRecord r;
+    r.kind = AlignmentSubEntityKind::FreeScs;
+    if (s.Long(&r.id) && s.Long(&r.previous) && s.Long(&r.next) && s.Long(&r.spiralType) &&
+        ValidLinkIds(r.id, r.previous, r.next) && r.previous != 0 && r.next != 0 && r.spiralType <= 1024 &&
+        s.Double(&r.spiralIn) && s.Double(&r.radius) && s.Double(&r.spiralOut) && r.spiralIn > 1e-6 &&
+        r.radius > 1e-6 && r.spiralOut > 1e-6 && PlausibleAlignmentValue(r.spiralIn) &&
+        PlausibleAlignmentValue(r.radius) && PlausibleAlignmentValue(r.spiralOut)) {
+      if (endBit != nullptr) *endBit = s.position;
+      return r;
+    }
+  }
+
+  // 2. Try single Spiral sub-entities (subtype 1 = FixedSpiralOutCurve, subtype 6 = FloatSpiralPrev; NO leading B flag).
+  if (subtype == kAlignmentFixedSpiralOutSub || subtype == kAlignmentFloatSpiralPrevSub) {
+    Cursor s(bytes, bitCount, afterSub);
+    AlignmentSubEntityRecord r;
+    r.kind = subtype == kAlignmentFixedSpiralOutSub ? AlignmentSubEntityKind::FixedSpiralOutCurve
+                                                  : AlignmentSubEntityKind::FloatSpiralPrev;
+    uint32_t cwBit = 0;
+    if (s.Long(&r.id) && s.Long(&r.previous) && s.Long(&r.next) && s.Long(&r.spiralType) &&
+        ValidLinkIds(r.id, r.previous, r.next) && r.previous != 0 && r.spiralType >= 256 && r.spiralType <= 512 &&
+        s.Read(1, &cwBit) && s.Double(&r.radius) && s.Double(&r.length) && r.radius > 1e-6 && r.length > 1e-6 &&
+        PlausibleAlignmentValue(r.radius) && PlausibleAlignmentValue(r.length)) {
+      r.clockwise = cwBit != 0;
+      if (endBit != nullptr) *endBit = s.position;
+      return r;
+    }
+  }
+
+  // 3. Curve sub-entities: all begin with B flag == 0, BL id, BL prev, BL next.
+  Cursor a(bytes, bitCount, afterSub);
+  uint32_t flag = 1;
+  AlignmentSubEntityRecord r;
+  if (!a.Read(1, &flag) || flag != 0 || !a.Long(&r.id) || !a.Long(&r.previous) || !a.Long(&r.next) ||
+      !ValidLinkIds(r.id, r.previous, r.next))
     return std::nullopt;
+
+  if (subtype == kAlignmentFreeCurveRadiusSub) {
+    if (r.previous == 0 || r.next == 0) return std::nullopt;
+    r.kind = AlignmentSubEntityKind::FreeCurveRadius;
+    if (!a.Double(&r.radius) || !(r.radius > 1e-6) || !PlausibleAlignmentValue(r.radius)) return std::nullopt;
+  } else if (subtype == kAlignmentFreeCurvePtSub) {
+    if (r.previous == 0 || r.next == 0) return std::nullopt;
+    r.kind = AlignmentSubEntityKind::FreeCurveThroughPoint;
+    if (!RawDouble(bytes, bitCount, a.position, &r.ax) || !RawDouble(bytes, bitCount, a.position + 64, &r.ay) ||
+        !PlausibleAlignmentCoord(r.ax) || !PlausibleAlignmentCoord(r.ay))
+      return std::nullopt;
+    a.position += 128;
+  } else if (subtype == kAlignmentFixedCurve3PtSub) {
+    r.kind = AlignmentSubEntityKind::FixedCurveThreePoints;
+    if (!RawDouble(bytes, bitCount, a.position, &r.ax) || !RawDouble(bytes, bitCount, a.position + 64, &r.ay) ||
+        !RawDouble(bytes, bitCount, a.position + 128, &r.bx) ||
+        !RawDouble(bytes, bitCount, a.position + 192, &r.by) ||
+        !RawDouble(bytes, bitCount, a.position + 256, &r.cx) ||
+        !RawDouble(bytes, bitCount, a.position + 320, &r.cy))
+      return std::nullopt;
+    if (!PlausibleAlignmentCoord(r.ax) || !PlausibleAlignmentCoord(r.ay) || !PlausibleAlignmentCoord(r.bx) ||
+        !PlausibleAlignmentCoord(r.by) || !PlausibleAlignmentCoord(r.cx) || !PlausibleAlignmentCoord(r.cy))
+      return std::nullopt;
+    // Reject degenerate / collinear triples.
+    const double area2 = (r.bx - r.ax) * (r.cy - r.ay) - (r.by - r.ay) * (r.cx - r.ax);
+    if (!(std::fabs(area2) > 1e-9)) return std::nullopt;
+    a.position += 384;
+  } else if (subtype == kAlignmentFixedCurveCenterSub) {
+    r.kind = AlignmentSubEntityKind::FixedCurveCenterRadius;
+    uint32_t cwBit = 0;
+    if (!RawDouble(bytes, bitCount, a.position, &r.cx) || !RawDouble(bytes, bitCount, a.position + 64, &r.cy) ||
+        !PlausibleAlignmentCoord(r.cx) || !PlausibleAlignmentCoord(r.cy))
+      return std::nullopt;
+    a.position += 128;
+    if (!a.Double(&r.radius) || !(r.radius > 1e-6) || !PlausibleAlignmentValue(r.radius) || !a.Read(1, &cwBit))
+      return std::nullopt;
+    r.clockwise = cwBit != 0;
+  } else if (subtype == kAlignmentFloatCurvePrevPtSub) {
+    if (r.previous == 0) return std::nullopt;
+    r.kind = AlignmentSubEntityKind::FloatCurvePrevThroughPoint;
+    if (!RawDouble(bytes, bitCount, a.position, &r.ax) || !RawDouble(bytes, bitCount, a.position + 64, &r.ay) ||
+        !PlausibleAlignmentCoord(r.ax) || !PlausibleAlignmentCoord(r.ay))
+      return std::nullopt;
+    a.position += 128;
+  } else if (subtype == kAlignmentFloatCurvePrevRLSub || subtype == kAlignmentFloatCurveNextRLSub) {
+    if (subtype == kAlignmentFloatCurvePrevRLSub && r.previous == 0) return std::nullopt;
+    if (subtype == kAlignmentFloatCurveNextRLSub && r.next == 0) return std::nullopt;
+    r.kind = subtype == kAlignmentFloatCurvePrevRLSub ? AlignmentSubEntityKind::FloatCurvePrevRadiusLength
+                                                      : AlignmentSubEntityKind::FloatCurveNextRadiusLength;
+    uint32_t cwBit = 0;
+    if (!a.Double(&r.radius) || !a.Double(&r.length) || !a.Read(1, &cwBit) || !(r.radius > 1e-6) ||
+        !(r.length > 1e-6) || !PlausibleAlignmentValue(r.radius) || !PlausibleAlignmentValue(r.length))
+      return std::nullopt;
+    r.clockwise = cwBit != 0;
+  } else {
+    return std::nullopt;
+  }
+  if (endBit != nullptr) *endBit = a.position;
   return r;
 }
 
@@ -1612,11 +1798,8 @@ std::optional<AlignmentEquationRecord> EquationAt(const unsigned char* bytes, st
       raw != again || !FullDouble(bytes, bitCount, at + kEquationRepeatBits + 66, &e.stationAhead) ||
       !ReadBits(bytes, bitCount, at + kEquationDirectionBit, 1, &direction))
     return std::nullopt;
-  // A station is a surveyed distance: zero or at least a micro-unit. Bit-shifted reads of a real record give values
-  // like 1e-153, which are rejected here.
   auto station = [](double v) { return PlausibleAlignmentValue(v) && (v == 0.0 || std::fabs(v) >= 1e-6); };
   if (!station(raw) || !station(e.stationAhead)) return std::nullopt;
-  // Between the two copies of the raw station sits a 128-bit identifier; a run of zero bits is not an equation.
   uint32_t word = 0, any = 0;
   for (std::size_t k = 0; k < 4; ++k) {
     if (!ReadBits(bytes, bitCount, at + 66 + 32 * k, 32, &word)) return std::nullopt;
@@ -1628,50 +1811,267 @@ std::optional<AlignmentEquationRecord> EquationAt(const unsigned char* bytes, st
   return e;
 }
 
+/// Decodes the Civil 3D design speed table: BL count, then `count` entries of (BL 1..count, BD station, BD speed, 128b GUID).
+std::vector<AlignmentDesignSpeedRecord> ScanDesignSpeeds(const unsigned char* bytes, std::size_t dataEnd,
+                                                         std::size_t scanFrom) {
+  auto validStation = [](double v) { return PlausibleAlignmentValue(v) && (v == 0.0 || std::fabs(v) >= 1e-6); };
+  auto validSpeed = [](double v) { return std::isfinite(v) && v >= 1.0 && v <= 500.0; };
+  for (std::size_t at = scanFrom; at + 160 <= dataEnd; ++at) {
+    Cursor c(bytes, dataEnd, at);
+    uint32_t count = 0;
+    if (!c.Long(&count) || count == 0 || count > 64) continue;
+    std::vector<AlignmentDesignSpeedRecord> speeds;
+    speeds.reserve(count);
+    bool ok = true;
+    for (uint32_t idx = 1; idx <= count; ++idx) {
+      uint32_t entryId = 0;
+      double sta = 0.0, spd = 0.0;
+      if (!c.Long(&entryId) || entryId != idx) {
+        ok = false;
+        break;
+      }
+      // Require full doubles (not 0/1 shorthand) for speed, and finite plausible station; station may be 0.0 shorthand.
+      if (!c.Double(&sta) || !validStation(sta)) {
+        ok = false;
+        break;
+      }
+      if (!FullDouble(bytes, dataEnd, c.position, &spd) || !validSpeed(spd)) {
+        ok = false;
+        break;
+      }
+      c.position += 66;
+      // Validate non-zero 128-bit GUID after every entry.
+      uint32_t word = 0, any = 0;
+      for (int k = 0; k < 4; ++k) {
+        if (!c.Read(32, &word)) {
+          ok = false;
+          break;
+        }
+        any |= word;
+      }
+      if (!ok || any == 0) {
+        ok = false;
+        break;
+      }
+      if (!speeds.empty() && !(sta > speeds.back().rawStation - 1e-9)) {
+        ok = false;
+        break;
+      }
+      speeds.push_back({sta, spd});
+    }
+    if (ok && !speeds.empty()) return speeds;
+  }
+  return {};
+}
+
 }  // namespace
 
 std::optional<AlignmentRecord> DecodeAlignment(const unsigned char* bytes, std::size_t bitCount,
                                                std::size_t stringStart, std::size_t stringBitCount) {
   assert(bytes != nullptr || bitCount == 0);
   assert(stringStart <= bitCount || stringBitCount == 0);
-  if (bytes == nullptr || bitCount < kAlignmentStationBit + 66) return std::nullopt;
+  uint32_t signature = 0, revision = 0;
+  if (bytes == nullptr || bitCount < 354 + 66 || !ReadBits(bytes, bitCount, 0, 16, &signature) ||
+      signature != kAlignmentSignature || !ReadBits(bytes, bitCount, 16, 19, &revision) ||
+      revision != kAlignmentRevision)
+    return std::nullopt;
+
+  const std::size_t dataEnd = std::min(bitCount, stringStart);
+
+  // Locate the 32-bit station anchor (0x0480e901) preceded by at least 120 zero bits.
+  std::size_t anchorBit = 0;
+  const std::size_t anchorLimit = dataEnd;
+  for (std::size_t p = 120; p + 34 <= anchorLimit; ++p) {
+    uint32_t w = 0;
+    if (!ReadBits(bytes, dataEnd, p, 32, &w) || w != kAlignmentStationAnchor) continue;
+    bool zeros = true;
+    for (std::size_t k = 0; k < 120; k += 24) {
+      uint32_t z = 1;
+      if (!ReadBits(bytes, dataEnd, p - 120 + k, 24, &z) || z != 0) {
+        zeros = false;
+        break;
+      }
+    }
+    if (zeros) {
+      anchorBit = p;
+      break;
+    }
+  }
+
   AlignmentRecord record;
+  uint32_t hasAuditBit = 0;
+  (void)ReadBits(bytes, dataEnd, 79, 1, &hasAuditBit);
+  std::size_t auditCount = hasAuditBit != 0 ? 1u : 0u;
+  if (anchorBit >= 320 && (anchorBit - 320) % 176 == 0) auditCount = (anchorBit - 320) / 176;
+
   if (stringStart <= bitCount && stringBitCount <= bitCount - stringStart) {
-    // The stream opens with the implementation class name ("AeccImpAlignment"); the alignment's name is the first
-    // non-empty string after it.
-    Cursor strings(bytes, bitCount, stringStart);
-    std::u16string text;
-    constexpr int kNameSearch = 4;
-    if (strings.Text(&text)) {
-      for (int k = 0; k < kNameSearch && record.name.empty(); ++k) {
-        if (!strings.Text(&text)) break;
-        record.name = text;
+    Cursor strings(bytes, stringStart + stringBitCount, stringStart);
+    std::vector<std::u16string> texts;
+    while (strings.position < stringStart + stringBitCount && texts.size() < 16) {
+      std::u16string text;
+      if (!strings.Text(&text)) break;
+      texts.push_back(std::move(text));
+    }
+    if (!texts.empty() && texts[0] == u"AeccImpAlignment") {
+      if (texts.size() > 2) record.description = texts[2];
+      const std::size_t nameIdx = 3 + auditCount;
+      if (nameIdx < texts.size() && !texts[nameIdx].empty()) {
+        record.name = texts[nameIdx];
+      } else {
+        for (std::size_t k = texts.size(); k > 2; --k) {
+          if (!texts[k - 1].empty()) {
+            record.name = texts[k - 1];
+            break;
+          }
+        }
       }
     }
   }
-  Cursor stationCursor(bytes, bitCount, kAlignmentStationBit);
-  double station = 0.0;
-  if (stationCursor.Double(&station) && PlausibleAlignmentValue(station)) record.startingStation = station;
-  const std::size_t dataEnd = std::min(bitCount, stringStart);
-  std::size_t lastRecordEnd = 0;
-  for (std::size_t at = 0; at < dataEnd; ++at) {
-    if (auto t = TangentAt(bytes, dataEnd, at)) {
-      record.tangents.push_back(*t);
-      lastRecordEnd = at;
-    } else if (auto r = CornerAt(bytes, dataEnd, at)) {
-      record.corners.push_back(*r);
-      lastRecordEnd = at;
+
+  std::size_t entityScanStart = 354;
+  if (anchorBit > 0) {
+    Cursor stationCursor(bytes, dataEnd, anchorBit + 32);
+    double refOffset = 0.0, station = 0.0;
+    if (stationCursor.Double(&refOffset) && stationCursor.Double(&station) && PlausibleAlignmentValue(station)) {
+      record.startingStation = station;
+      entityScanStart = stationCursor.position;
     }
   }
-  if (record.tangents.empty()) return std::nullopt;
-  // The equation list follows the sub-entities.
+
+  std::unordered_set<uint32_t> seenIds;
+  std::size_t lastRecordEnd = entityScanStart;
+  for (std::size_t at = entityScanStart; at < dataEnd; ++at) {
+    std::size_t endBit = at;
+    std::optional<AlignmentSubEntityRecord> sub;
+    if (auto line = LineSubEntityAt(bytes, dataEnd, at, &endBit)) {
+      sub = std::move(line);
+    } else if (auto other = NonLineSubEntityAt(bytes, dataEnd, at, &endBit)) {
+      sub = std::move(other);
+    }
+    if (!sub || !seenIds.insert(sub->id).second) continue;
+
+    if (sub->kind == AlignmentSubEntityKind::FixedLineTwoPoints) {
+      record.tangents.push_back({sub->id, sub->previous, sub->next, sub->ax, sub->ay, sub->bx, sub->by});
+    } else if (sub->kind == AlignmentSubEntityKind::FreeCurveRadius) {
+      record.corners.push_back({sub->id, sub->previous, sub->next, sub->radius, 0.0, 0.0});
+    } else if (sub->kind == AlignmentSubEntityKind::FreeScs) {
+      record.corners.push_back({sub->id, sub->previous, sub->next, sub->radius, sub->spiralIn, sub->spiralOut});
+    }
+    record.subEntities.push_back(*sub);
+    lastRecordEnd = endBit;
+    if (endBit > at) at = endBit - 1;
+  }
+
+  if (record.subEntities.empty()) return std::nullopt;
+
+  // Decode AlignmentType (1..5) from the tail trailer marker.
+  const std::size_t tailStart = dataEnd > 180 ? dataEnd - 180 : lastRecordEnd;
+  for (std::size_t p = tailStart; p + 33 <= dataEnd; ++p) {
+    uint32_t marker = 0;
+    if (!ReadBits(bytes, dataEnd, p, 23, &marker) || marker != kAlignmentTypeMarker23) continue;
+    Cursor tc(bytes, dataEnd, p + 23);
+    uint32_t alType = 0;
+    if (tc.Long(&alType) && alType >= 1 && alType <= 5) {
+      record.alignmentType = alType;
+      break;
+    }
+  }
+
+  // The equation list and design speeds follow the sub-entities.
   for (std::size_t at = lastRecordEnd; at < dataEnd; ++at) {
     if (auto e = EquationAt(bytes, dataEnd, at)) {
       record.equations.push_back(*e);
       at += kEquationDirectionBit;
     }
   }
+  record.designSpeeds = ScanDesignSpeeds(bytes, dataEnd, lastRecordEnd);
   return record;
+}
+
+std::optional<AlignmentStyleRecord> DecodeAlignmentStyle(const unsigned char* bytes, std::size_t bitCount,
+                                                         std::size_t stringStart, std::size_t stringBitCount) {
+  if (bytes == nullptr || stringStart > bitCount || stringBitCount > bitCount - stringStart) return std::nullopt;
+  const auto name = DecodeStyleName(bytes, bitCount, stringStart, stringBitCount);
+  if (!name || name->empty()) return std::nullopt;
+
+  std::vector<std::size_t> headers;
+  for (std::size_t p = 0; p + 32 <= stringStart; ++p) {
+    uint32_t tag = 0;
+    if (ReadBits(bytes, stringStart, p, 32, &tag) && tag == 0x54150950u) headers.push_back(p + 32);
+  }
+  if (headers.size() < kAlignmentStylePlanComponentCount) return std::nullopt;
+
+  AlignmentStyleRecord result;
+  result.name = *name;
+  for (std::size_t i = 0; i < kAlignmentStylePlanComponentCount; ++i) {
+    Cursor c(bytes, stringStart, headers[i]);
+    uint32_t visible = 0, index = 0, color = 0, flags = 0, weight = 0;
+    double ltScale = 0.0;
+    if (!c.Read(1, &visible) || !c.Short(&index) || index != 0 || !c.Long(&color) ||
+        (color >> 24) < 0xc0 || (color >> 24) > 0xc8 || !c.Read(8, &flags) || flags != 0 ||
+        !c.Short(&weight) || !c.Double(&ltScale) || ltScale <= 0.0)
+      return std::nullopt;
+    result.components[i].visible = visible != 0;
+    result.components[i].color = color;
+    result.components[i].lineweight = static_cast<int16_t>(static_cast<uint16_t>(weight));
+  }
+  return result;
+}
+
+std::optional<AlignmentStationLabelGroupRecord> DecodeAlignmentStationLabelGroup(
+    const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart, std::size_t stringBitCount) {
+  uint32_t signature = 0, revision = 0;
+  if (bytes == nullptr || stringStart > bitCount || stringBitCount > bitCount - stringStart ||
+      !ReadBits(bytes, bitCount, 0, 16, &signature) || signature != kAlignmentSignature ||
+      !ReadBits(bytes, bitCount, 16, 19, &revision) || revision != kAlignmentRevision)
+    return std::nullopt;
+  Cursor strings(bytes, stringStart + stringBitCount, stringStart);
+  std::u16string clsName;
+  if (!strings.Text(&clsName) || clsName != u"AeccImpAlignmentStationLabeling") return std::nullopt;
+
+  constexpr std::size_t kIncBit1 = 389;
+  constexpr std::size_t kIncBit2 = 824;
+  double inc1 = 0.0, inc2 = 0.0;
+  Cursor c1(bytes, stringStart, kIncBit1);
+  Cursor c2(bytes, stringStart, kIncBit2);
+  if (!c1.Double(&inc1) || !c2.Double(&inc2) || !(inc1 > 0.0) || !(inc1 <= 1e6) ||
+      std::fabs(inc1 - inc2) > 1e-6)
+    return std::nullopt;
+  return AlignmentStationLabelGroupRecord{inc1};
+}
+
+std::optional<StationOffsetLabelRecord> DecodeStationOffsetLabel(const unsigned char* unknownBits,
+                                                                 std::size_t unknownBitCount) {
+  constexpr std::size_t kRawAnchorBit = 347;
+  constexpr std::size_t kDragOffsetBit = 640;
+  constexpr std::size_t kGapAfterDragBits = 207;
+  uint32_t signature = 0, revision = 0;
+  if (unknownBits == nullptr || unknownBitCount < kDragOffsetBit + 4 + kGapAfterDragBits + 4 ||
+      !ReadBits(unknownBits, unknownBitCount, 0, 16, &signature) || signature != kAlignmentSignature ||
+      !ReadBits(unknownBits, unknownBitCount, 16, 19, &revision) || revision != kAlignmentRevision)
+    return std::nullopt;
+
+  double rawX = 0.0, rawY = 0.0;
+  if (!ReadLittleDouble(unknownBits, unknownBitCount, kRawAnchorBit, &rawX) ||
+      !ReadLittleDouble(unknownBits, unknownBitCount, kRawAnchorBit + 64, &rawY) ||
+      !PlausibleAlignmentValue(rawX) || !PlausibleAlignmentValue(rawY))
+    return std::nullopt;
+
+  Cursor c(unknownBits, unknownBitCount, kDragOffsetBit);
+  double dragX = 0.0, dragY = 0.0;
+  if (!c.Double(&dragX) || !c.Double(&dragY) || !PlausibleAlignmentValue(dragX) || !PlausibleAlignmentValue(dragY))
+    return std::nullopt;
+
+  c.position += kGapAfterDragBits;
+  double dupX = 0.0, dupY = 0.0;
+  if (!c.Double(&dupX) || !c.Double(&dupY) || std::fabs(dupX - rawX) > 1e-6 || std::fabs(dupY - rawY) > 1e-6)
+    return std::nullopt;
+
+  StationOffsetLabelRecord out;
+  out.anchor = {rawX, rawY, 0.0};
+  out.dragOffset = {dragX, dragY, 0.0};
+  out.dragged = std::hypot(dragX, dragY) > 1e-6;
+  return out;
 }
 
 }  // namespace libredwgcivil

@@ -16,6 +16,8 @@
 #include "CadCoordinateFrame.hpp"
 #include "CadLinetype.hpp"
 #include "CadPropertyEdit.hpp"
+#include "DimensionStyle.hpp"
+#include "MultileaderStyle.hpp"
 #include "GoSurvey/Document/CadUiStyleWidgets.hpp"
 #include <GoSurvey/Core/AngleFormat.hpp>
 #include <GoSurvey/Geometry/brep.hpp>
@@ -28,21 +30,26 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QListView>
+#include <QListWidget>
+#include <QToolButton>
 #include <QDockWidget>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFocusEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QInputDialog>
 #include <QLineEdit>
 #include <QPixmap>
 #include <QMap>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QScrollArea>
 #include <QResizeEvent>
 #include <QStatusBar>
-#include <QSignalBlocker>
-#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -122,6 +129,125 @@ bool BelongsToPanel(const QWidget* panel, const QWidget* widget) {
   for (; widget; widget = widget->parentWidget())
     if (widget == panel) return true;
   return false;
+}
+
+// The scales an annotative object is drawn at, as one line ("1" = 20', 1" = 40'"). Empty = every scale.
+QString AnnotationObjectScaleText(const std::vector<CadAnnotationScale>& drawingScales,
+                                  const std::vector<std::string>& names) {
+  QStringList labels;
+  for (const auto& scale : drawingScales)
+    if (names.empty() || std::find(names.begin(), names.end(), scale.name) != names.end())
+      labels << QString::fromUtf8(scale.name.c_str());
+  return labels.join(", ");
+}
+
+// AutoCAD's Annotation Object Scale window (#1624): the object's scale list, Add... from the drawing's
+// scales, and Delete. The last scale cannot be deleted. Returns true with \p names set (empty when the
+// object keeps every drawing scale) when OK changed the list.
+bool EditAnnotationObjectScales(QWidget* parent, const std::vector<CadAnnotationScale>& drawingScales,
+                                std::vector<std::string>* names) {
+  std::vector<std::string> list;
+  for (const auto& scale : drawingScales)
+    if (names->empty() || std::find(names->begin(), names->end(), scale.name) != names->end())
+      list.push_back(scale.name);
+
+  QDialog dialog(parent);
+  dialog.setObjectName("annotationObjectScaleDialog");
+  dialog.setWindowTitle("Annotation Object Scale");
+  auto* outer = new QVBoxLayout(&dialog);
+  auto* group = new QFrame(&dialog);
+  group->setFrameShape(QFrame::StyledPanel);
+  auto* groupLayout = new QVBoxLayout(group);
+  groupLayout->addWidget(new QLabel("Object Scale List", group));
+  auto* row = new QHBoxLayout();
+  groupLayout->addLayout(row);
+  auto* scales = new QListWidget(group);
+  scales->setObjectName("annotationObjectScaleList");
+  scales->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  scales->setMinimumSize(260, 140);
+  row->addWidget(scales, 1);
+  auto* buttons = new QVBoxLayout();
+  row->addLayout(buttons);
+  auto* add = new QPushButton("Add...", group);
+  add->setObjectName("annotationObjectScaleAdd");
+  auto* remove = new QPushButton("Delete", group);
+  remove->setObjectName("annotationObjectScaleDelete");
+  buttons->addWidget(add);
+  buttons->addWidget(remove);
+  buttons->addStretch(1);
+  auto* ratio = new QLabel(group);
+  groupLayout->addWidget(ratio);
+  outer->addWidget(group);
+  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  outer->addWidget(box);
+  QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+  const auto find = [&](const std::string& name) -> const CadAnnotationScale* {
+    for (const auto& scale : drawingScales) if (scale.name == name) return &scale;
+    return nullptr;
+  };
+  const auto fill = [&] {
+    scales->clear();
+    for (const auto& name : list) scales->addItem(QString::fromUtf8(name.c_str()));
+    if (scales->count()) scales->setCurrentRow(0);
+  };
+  const auto sync = [&] {
+    const auto selected = scales->selectedItems();
+    remove->setEnabled(!selected.isEmpty() && selected.size() < scales->count());
+    const CadAnnotationScale* scale = scales->currentItem()
+        ? find(scales->currentItem()->text().toUtf8().toStdString()) : nullptr;
+    ratio->setText(scale ? QString("1 paper unit = %1 drawing units")
+                               .arg(static_cast<double>(CadAnnotationScaleModelUnitsPerPlottedInch(*scale)), 0, 'g', 6)
+                         : QString());
+    add->setEnabled(list.size() < drawingScales.size());
+  };
+  QObject::connect(scales, &QListWidget::itemSelectionChanged, &dialog, sync);
+  QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+    for (auto* item : scales->selectedItems()) {
+      const std::string name = item->text().toUtf8().toStdString();
+      if (list.size() > 1) list.erase(std::remove(list.begin(), list.end(), name), list.end());
+    }
+    fill();
+    sync();
+  });
+  QObject::connect(add, &QPushButton::clicked, &dialog, [&] {
+    QDialog picker(&dialog);
+    picker.setObjectName("annotationObjectScaleAddDialog");
+    picker.setWindowTitle("Add Scales to Object");
+    auto* layout = new QVBoxLayout(&picker);
+    layout->addWidget(new QLabel("Scale List", &picker));
+    auto* candidates = new QListWidget(&picker);
+    candidates->setObjectName("annotationObjectScaleCandidates");
+    candidates->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    candidates->setMinimumSize(240, 220);
+    for (const auto& scale : drawingScales)
+      if (std::find(list.begin(), list.end(), scale.name) == list.end())
+        candidates->addItem(QString::fromUtf8(scale.name.c_str()));
+    layout->addWidget(candidates);
+    auto* pickerButtons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &picker);
+    layout->addWidget(pickerButtons);
+    QObject::connect(pickerButtons, &QDialogButtonBox::accepted, &picker, &QDialog::accept);
+    QObject::connect(pickerButtons, &QDialogButtonBox::rejected, &picker, &QDialog::reject);
+    QObject::connect(candidates, &QListWidget::itemDoubleClicked, &picker, &QDialog::accept);
+    if (picker.exec() != QDialog::Accepted) return;
+    for (auto* item : candidates->selectedItems()) list.push_back(item->text().toUtf8().toStdString());
+    // Keep the drawing's own scale order.
+    std::vector<std::string> ordered;
+    for (const auto& scale : drawingScales)
+      if (std::find(list.begin(), list.end(), scale.name) != list.end()) ordered.push_back(scale.name);
+    list = std::move(ordered);
+    fill();
+    sync();
+  });
+  fill();
+  sync();
+  dialog.adjustSize();
+  if (dialog.exec() != QDialog::Accepted) return false;
+  std::vector<std::string> result = list.size() == drawingScales.size() ? std::vector<std::string>{} : list;
+  if (result == *names) return false;
+  *names = std::move(result);
+  return true;
 }
 
 // A non-editable combo ignores setCurrentText for text that is not an item, and would silently show
@@ -484,7 +610,7 @@ void EditorWindow::RefreshProperties() {
     }
   )"), darkTheme));
   auto* root = new QVBoxLayout(body);
-  root->setContentsMargins(8, 8, 8, 8);
+  root->setContentsMargins(8, 10, 8, 10);
   root->setSpacing(7);
   const int precision = st.displayLinearPrecision;
   auto fmt = [precision](double v) { return QString::fromStdString(FormatLinear(v, precision)); };
@@ -642,7 +768,7 @@ void EditorWindow::RefreshProperties() {
     auto* rows = new QWidget(box);
     rows->setAttribute(Qt::WA_TranslucentBackground);
     auto* grid = new QVBoxLayout(rows);
-    grid->setContentsMargins(7, 6, 7, 7);
+    grid->setContentsMargins(7, 8, 7, 9);
     grid->setSpacing(5);
     layout->addWidget(rows);
     root->addWidget(box);
@@ -712,10 +838,15 @@ void EditorWindow::RefreshProperties() {
     auto* text = new QLabel(value, body);
     text->setObjectName(name);
     text->setProperty("propertiesReadOnly", true);
+    text->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    text->setMinimumHeight(24);
+    text->setMargin(5);
     text->setTextInteractionFlags(Qt::TextSelectableByMouse);
     text->setToolTip("Calculated value · read-only");
-    text->setStyleSheet(QString("color:%1; font-weight:500;")
-        .arg(darkTheme ? "#b6c0c6" : "#46515a"));
+    text->setStyleSheet(QString("QLabel { color:%1; background:%2; border:1px solid %3; border-radius:4px; font-weight:500; }")
+        .arg(darkTheme ? "#d1d9de" : "#303a40",
+             darkTheme ? "#20282d" : "#f3f6f7",
+             darkTheme ? "#303b42" : "#e0e7ea"));
     addRow(grid, label, text);
   };
 
@@ -752,6 +883,117 @@ void EditorWindow::RefreshProperties() {
   if (!onlySurveyPoints) {
   const auto general = propedit::ReadGeneralAttrs(st);
   auto* generalRows = section("General", "propertiesGeneral");
+  if (effectiveSelection.size() == 1 &&
+      (effectiveSelection.front().type == SelectedEntity::Type::Annotation ||
+       effectiveSelection.front().type == SelectedEntity::Type::Multileader)) {
+    const int annotationIndex = effectiveSelection.front().index;
+    const bool multileader = effectiveSelection.front().type == SelectedEntity::Type::Multileader;
+    const CadAnnotation* annotationPtr = nullptr;
+    if (annotationIndex >= 0) {
+      if (multileader && annotationIndex < static_cast<int>(st.drawing.cadMultileaders.size()))
+        annotationPtr = &st.drawing.cadMultileaders[static_cast<size_t>(annotationIndex)].label;
+      else if (!multileader && annotationIndex < static_cast<int>(st.drawing.cadAnnotations.size()))
+        annotationPtr = &st.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+    }
+    if (annotationPtr) {
+      const CadAnnotation& annotation = *annotationPtr;
+      const auto kind = annotation.kind;
+      const bool dimension = kind == CadAnnotation::Kind::DimAligned || kind == CadAnnotation::Kind::DimLinear ||
+                             kind == CadAnnotation::Kind::DimAngular;
+      if (kind == CadAnnotation::Kind::Text || kind == CadAnnotation::Kind::Mtext || dimension) {
+        std::string currentStyle = annotation.styleName;
+        if (dimension && !annotation.ovFont) currentStyle = CadDimensionStyleForAnnotation(st, annotation).textFont;
+        if (multileader && !annotation.ovFont) {
+          const auto& leader = st.drawing.cadMultileaders[static_cast<size_t>(annotationIndex)];
+          if (const auto* style = MultileaderStyles::Find(st.drawing.multileaderStyles, leader.styleName))
+            currentStyle = style->textFont;
+        }
+        auto* style = new QComboBox(body);
+        style->setObjectName("propTextStyle");
+        int current = 0;
+        for (size_t i = 0; i < st.drawing.textStyles.size(); ++i) {
+          const auto& item = st.drawing.textStyles[i];
+          style->addItem(Text(item.name));
+          if (item.name == currentStyle) current = static_cast<int>(i);
+        }
+        style->setCurrentIndex(current);
+        style->setEnabled(!ActiveDrawingReadOnly());
+        addRow(generalRows, "Text style", style);
+        connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                [this, annotationIndex, multileader, dimension](int index) {
+          if (ActiveDrawingReadOnly()) return;
+          if (index < 0 || index >= static_cast<int>(m_State.drawing.textStyles.size())) return;
+          CadAnnotation* targetPtr = nullptr;
+          if (multileader && annotationIndex >= 0 && annotationIndex < static_cast<int>(m_State.drawing.cadMultileaders.size()))
+            targetPtr = &m_State.drawing.cadMultileaders[static_cast<size_t>(annotationIndex)].label;
+          else if (!multileader && annotationIndex >= 0 && annotationIndex < static_cast<int>(m_State.drawing.cadAnnotations.size()))
+            targetPtr = &m_State.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+          if (!targetPtr) return;
+          CadAnnotation& target = *targetPtr;
+          const TextStyle& selectedStyle = m_State.drawing.textStyles[static_cast<size_t>(index)];
+          PushUndoSnapshot(m_State, "Change text style");
+          ApplyCadAnnotationTextStyle(target, selectedStyle, multileader || dimension);
+          BumpCadGpuCache(m_State);
+          QTimer::singleShot(0, this, [this] { Refresh(); });
+        });
+      }
+      if (dimension) {
+        auto* style = new QComboBox(body);
+        style->setObjectName("propDimensionStyle");
+        int current = 0;
+        for (size_t i = 0; i < st.drawing.dimensionStyles.size(); ++i) {
+          style->addItem(Text(st.drawing.dimensionStyles[i].name));
+          if (st.drawing.dimensionStyles[i].name == annotation.dimensionStyleName) current = static_cast<int>(i);
+        }
+        style->setCurrentIndex(current);
+        style->setEnabled(!ActiveDrawingReadOnly());
+        addRow(generalRows, "Dimension style", style);
+        connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, annotationIndex](int index) {
+          if (ActiveDrawingReadOnly()) return;
+          if (index < 0 || index >= static_cast<int>(m_State.drawing.dimensionStyles.size()) || annotationIndex < 0 ||
+              annotationIndex >= static_cast<int>(m_State.drawing.cadAnnotations.size())) return;
+          CadAnnotation& target = m_State.drawing.cadAnnotations[static_cast<size_t>(annotationIndex)];
+          const DimensionStyle& selectedStyle = m_State.drawing.dimensionStyles[static_cast<size_t>(index)];
+          if (target.dimensionStyleName == selectedStyle.name) return;
+          PushUndoSnapshot(m_State, "Change dimension style");
+          target.dimensionStyleName = selectedStyle.name;
+          DimensionStyles::BakeTextOntoDimension(target, selectedStyle);
+          CadDimRefreshMeasurementText(&target, selectedStyle, CadAngleDisplaySettings(m_State));
+          BumpCadGpuCache(m_State);
+          QTimer::singleShot(0, this, [this] { Refresh(); });
+        });
+      }
+    }
+  }
+  if (effectiveSelection.size() == 1 && effectiveSelection.front().type == SelectedEntity::Type::Multileader) {
+    const int leaderIndex = effectiveSelection.front().index;
+    if (leaderIndex >= 0 && leaderIndex < static_cast<int>(st.drawing.cadMultileaders.size())) {
+      auto* style = new QComboBox(body);
+      style->setObjectName("propMultileaderStyle");
+      int current = 0;
+      for (size_t i = 0; i < st.drawing.multileaderStyles.size(); ++i) {
+        style->addItem(Text(st.drawing.multileaderStyles[i].name));
+        if (st.drawing.multileaderStyles[i].name == st.drawing.cadMultileaders[static_cast<size_t>(leaderIndex)].styleName)
+          current = static_cast<int>(i);
+      }
+      style->setCurrentIndex(current);
+      style->setEnabled(!ActiveDrawingReadOnly());
+      addRow(generalRows, "Multileader style", style);
+      connect(style, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, leaderIndex](int index) {
+        if (ActiveDrawingReadOnly()) return;
+        if (index < 0 || index >= static_cast<int>(m_State.drawing.multileaderStyles.size()) || leaderIndex < 0 ||
+            leaderIndex >= static_cast<int>(m_State.drawing.cadMultileaders.size())) return;
+        CadMultileader& leader = m_State.drawing.cadMultileaders[static_cast<size_t>(leaderIndex)];
+        const MultileaderStyle& selectedStyle = m_State.drawing.multileaderStyles[static_cast<size_t>(index)];
+        if (leader.styleName == selectedStyle.name) return;
+        PushUndoSnapshot(m_State, "Change multileader style");
+        leader.styleName = selectedStyle.name;
+        MultileaderStyles::BakeOntoMultileaderLabel(leader.label, selectedStyle);
+        BumpCadGpuCache(m_State);
+        QTimer::singleShot(0, this, [this] { Refresh(); });
+      });
+    }
+  }
   auto pickCombo = [&](const char* name, const QStringList& items, int current, bool mixed, std::function<void(int)> chosen) {
     auto* combo = new QComboBox(body);
     combo->setObjectName(name);
@@ -894,46 +1136,35 @@ void EditorWindow::RefreshProperties() {
         BumpCadGpuCache(m_State);
         Refresh();
       });
-      auto* scales = new QComboBox(body);
-      scales->setObjectName("propertyAnnotationScales");
-      auto* scaleModel = new QStandardItemModel(scales);
-      for (const auto& scale : st.drawing.annotationScales) {
-        auto* item = new QStandardItem(QString::fromUtf8(CadAnnotationScaleStatusLabel(scale).c_str()));
-        item->setData(QString::fromUtf8(scale.name.c_str()), Qt::UserRole);
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
-        const bool visible = visibleScaleNames->empty() ||
-            std::find(visibleScaleNames->begin(), visibleScaleNames->end(), scale.name) != visibleScaleNames->end();
-        item->setCheckState(visible ? Qt::Checked : Qt::Unchecked);
-        scaleModel->appendRow(item);
-      }
-      scales->setView(new QListView(scales));
-      scales->view()->setMinimumWidth(260);
-      scales->setMaxVisibleItems(14);
-      scales->setModel(scaleModel);
-      scales->setEnabled(*annotativeFlag && !st.drawing.annotationScales.empty());
-      addRow(annotationRows, "Visible scales", scales);
-      // Unticking the last visible scale is refused: an annotative object must show at some scale.
-      connect(scaleModel, &QStandardItemModel::itemChanged, this, [this, visibleScaleNames, scaleModel](QStandardItem* changed) {
-        std::vector<std::string> visibleNames;
-        int visibleCount = 0;
-        for (int row = 0; row < scaleModel->rowCount(); ++row) {
-          const auto* item = scaleModel->item(row);
-          if (item->checkState() == Qt::Checked) {
-            visibleNames.push_back(item->data(Qt::UserRole).toString().toUtf8().toStdString());
-            ++visibleCount;
-          }
-        }
-        if (!scaleModel->rowCount()) return;
-        if (!visibleCount) {
-          const QSignalBlocker block(scaleModel);
-          changed->setCheckState(Qt::Checked);
-          return;
-        }
-        if (visibleCount == scaleModel->rowCount()) visibleNames.clear();
-        if (*visibleScaleNames == visibleNames) return;
-        PushUndoSnapshot(m_State, "Annotative scale visibility");
-        *visibleScaleNames = std::move(visibleNames);
+      // AutoCAD's "Annotative scale" row (#1624): the object's scales, and a button opening the
+      // Annotation Object Scale window to add or delete them.
+      auto* scaleField = new QWidget(body);
+      auto* scaleLayout = new QHBoxLayout(scaleField);
+      scaleLayout->setContentsMargins(0, 0, 0, 0);
+      scaleLayout->setSpacing(2);
+      auto* scaleText = new QLineEdit(AnnotationObjectScaleText(st.drawing.annotationScales, *visibleScaleNames), scaleField);
+      scaleText->setObjectName("propertyAnnotationScales");
+      scaleText->setReadOnly(true);
+      scaleText->setToolTip(scaleText->text());
+      scaleText->setCursorPosition(0);
+      auto* scaleButton = new QToolButton(scaleField);
+      scaleButton->setObjectName("propertyAnnotationScalesEdit");
+      scaleButton->setText(QString::fromUtf8("\xE2\x80\xA6"));
+      scaleButton->setToolTip("Annotation Object Scale");
+      scaleLayout->addWidget(scaleText, 1);
+      scaleLayout->addWidget(scaleButton);
+      const bool scalesEditable = *annotativeFlag && !st.drawing.annotationScales.empty() && !ActiveDrawingReadOnly();
+      scaleText->setEnabled(scalesEditable);
+      scaleButton->setEnabled(scalesEditable);
+      addRow(annotationRows, "Annotative scale", scaleField);
+      connect(scaleButton, &QToolButton::clicked, this, [this, visibleScaleNames] {
+        if (ActiveDrawingReadOnly()) return;
+        std::vector<std::string> names = *visibleScaleNames;
+        if (!EditAnnotationObjectScales(this, m_State.drawing.annotationScales, &names)) return;
+        PushUndoSnapshot(m_State, "Annotative object scales");
+        *visibleScaleNames = std::move(names);
         BumpCadGpuCache(m_State);
+        m_PropertiesFingerprint = ~0ull;
         QTimer::singleShot(0, this, [this] { Refresh(); });
       });
     }
@@ -1461,6 +1692,106 @@ void EditorWindow::RefreshProperties() {
     if (index >= 0 && static_cast<size_t>(index) < st.drawing.alignments.size()) {
       const alignment::Alignment& al = st.drawing.alignments[static_cast<size_t>(index)];
       auto* rows = section("Alignment", "propertiesAlignment");
+      auto* actions = new QWidget(body);
+      auto* actionLayout = new QVBoxLayout(actions);
+      actionLayout->setContentsMargins(0, 2, 0, 6);
+      actionLayout->setSpacing(5);
+      auto* geometryButton = new QPushButton("Edit alignment geometry…", actions);
+      geometryButton->setObjectName("propAlignmentEditGeometry");
+      geometryButton->setToolTip("Edit tangents, curves, spirals, constraints, and design criteria.");
+      connect(geometryButton, &QPushButton::clicked, this, [this, name = al.name] { ShowAlignmentLayout(name); });
+      actionLayout->addWidget(geometryButton);
+      auto* equationButton = new QPushButton(QString("Station equations (%1)…").arg(al.equations.size()), actions);
+      equationButton->setObjectName("propAlignmentStationEquations");
+      actionLayout->addWidget(equationButton);
+      auto* checkButton = new QPushButton("Run design check…", actions);
+      checkButton->setObjectName("propAlignmentRunDesignCheck");
+      checkButton->setEnabled(!AlignmentStyles::EffectiveCheckSetName(st.drawing.alignmentStyles, al).empty());
+      checkButton->setToolTip(checkButton->isEnabled() ? "List design criteria findings for this alignment."
+                                                       : "Assign a design check set to enable this action.");
+      connect(checkButton, &QPushButton::clicked, this, [this, name = al.name] { Submit(Text(("ALIGNMENTCHECK " + name).c_str())); });
+      actionLayout->addWidget(checkButton);
+      auto* criteriaButton = new QPushButton("Assign design check set…", actions);
+      criteriaButton->setObjectName("propAlignmentAssignDesignCriteria");
+      criteriaButton->setEnabled(!st.drawing.alignmentCheckSets.empty());
+      criteriaButton->setToolTip(criteriaButton->isEnabled() ? "Choose the design checks used for this alignment."
+          : "Create a check set with ALIGNMENTCHECKSET NEW before assigning it.");
+      connect(criteriaButton, &QPushButton::clicked, this, [this, name = al.name] {
+        QStringList choices;
+        for (const alignment::AlignmentCheckSet& set : m_State.drawing.alignmentCheckSets)
+          choices.push_back(Text(set.name));
+        choices.push_front("None");
+        bool ok = false;
+        const QString selected = QInputDialog::getItem(this, "Design Check Set", "Check set:", choices, 0, false, &ok);
+        if (ok) Submit("ALIGNMENTCRITERIA " + Text(name) + ", " + selected);
+      });
+      actionLayout->addWidget(criteriaButton);
+      rows->addWidget(actions);
+
+      connect(equationButton, &QPushButton::clicked, this, [this, name = al.name] {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Station Equations — " + Text(name));
+        dialog.resize(520, 300);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* table = new QTableWidget(0, 3, &dialog);
+        table->setObjectName("propAlignmentEquationTable");
+        table->setHorizontalHeaderLabels({"Raw back", "Ahead", "Direction"});
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        auto refresh = [this, table, name] {
+          const auto it = std::find_if(m_State.drawing.alignments.begin(), m_State.drawing.alignments.end(),
+                                      [&](const alignment::Alignment& a) { return a.name == name; });
+          if (it == m_State.drawing.alignments.end()) return;
+          table->setRowCount(static_cast<int>(it->equations.size()));
+          for (size_t i = 0; i < it->equations.size(); ++i) {
+            const auto& e = it->equations[i];
+            table->setItem(static_cast<int>(i), 0, new QTableWidgetItem(Text(alignment::FormatStation(e.rawBack, m_State.drawing.alignmentStationFormat))));
+            table->setItem(static_cast<int>(i), 1, new QTableWidgetItem(Text(alignment::FormatStation(e.ahead, m_State.drawing.alignmentStationFormat))));
+            table->setItem(static_cast<int>(i), 2, new QTableWidgetItem(e.increasing ? "Increasing" : "Decreasing"));
+          }
+        };
+        refresh();
+        layout->addWidget(table);
+        auto* buttons = new QHBoxLayout;
+        auto* add = new QPushButton("Add…", &dialog);
+        auto* edit = new QPushButton("Edit…", &dialog);
+        auto* remove = new QPushButton("Remove", &dialog);
+        buttons->addWidget(add); buttons->addWidget(edit); buttons->addWidget(remove); buttons->addStretch(1);
+        auto station = [&dialog](const QString& title, const QString& label, const QString& initial, bool* ok) {
+          return QInputDialog::getText(&dialog, title, label, QLineEdit::Normal, initial, ok).trimmed();
+        };
+        connect(add, &QPushButton::clicked, &dialog, [this, &dialog, name, &refresh, &station] {
+          bool ok = false;
+          const QString back = station("Add Station Equation", "Raw back station:", {}, &ok); if (!ok) return;
+          const QString ahead = station("Add Station Equation", "Ahead station:", {}, &ok); if (!ok) return;
+          const QString direction = QInputDialog::getItem(&dialog, "Add Station Equation", "Direction:", {"Increasing", "Decreasing"}, 0, false, &ok);
+          if (!ok) return;
+          Submit("ALIGNMENTSTATION " + Text(name) + ", EQ, ADD, " + back + ", " + ahead + (direction == "Increasing" ? ", INC" : ", DEC")); refresh();
+        });
+        connect(edit, &QPushButton::clicked, &dialog, [this, &dialog, name, table, &refresh, &station] {
+          const int row = table->currentRow(); if (row < 0) return;
+          const auto alignmentIt = std::find_if(m_State.drawing.alignments.begin(), m_State.drawing.alignments.end(),
+                                                [&](const alignment::Alignment& a) { return a.name == name; });
+          if (alignmentIt == m_State.drawing.alignments.end() || static_cast<size_t>(row) >= alignmentIt->equations.size()) return;
+          const alignment::StationEquation& equation = alignmentIt->equations[static_cast<size_t>(row)];
+          bool ok = false;
+          const QString back = station("Edit Station Equation", "Raw back station:", QString::number(equation.rawBack, 'g', 17), &ok); if (!ok) return;
+          const QString ahead = station("Edit Station Equation", "Ahead station:", QString::number(equation.ahead, 'g', 17), &ok); if (!ok) return;
+          const int dir = table->item(row, 2)->text() == "Increasing" ? 0 : 1;
+          const QString direction = QInputDialog::getItem(&dialog, "Edit Station Equation", "Direction:", {"Increasing", "Decreasing"}, dir, false, &ok); if (!ok) return;
+          Submit("ALIGNMENTSTATION " + Text(name) + ", EQ, EDIT, " + QString::number(row + 1) + ", " + back + ", " + ahead + (direction == "Increasing" ? ", INC" : ", DEC")); refresh();
+        });
+        connect(remove, &QPushButton::clicked, &dialog, [this, name, table, &refresh] {
+          const int row = table->currentRow(); if (row < 0) return;
+          Submit("ALIGNMENTSTATION " + Text(name) + ", EQ, REMOVE, " + QString::number(row + 1)); refresh();
+        });
+        layout->addLayout(buttons);
+        auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(close);
+        dialog.exec();
+      });
       static const char* const kTypeNames[] = {"", "Centerline", "Offset", "Curb Return", "Miscellaneous", "Rail"};
       editableAlignmentField(rows, "Name", Text(al.name), "propAlignmentName", "NAME", al.name);
       editableAlignmentField(rows, "Description", Text(al.description), "propAlignmentDescription", "DESCRIPTION", al.name);
@@ -1614,6 +1945,7 @@ void EditorWindow::RefreshProperties() {
         if (index < 0 || static_cast<size_t>(index) >= m_State.drawing.surveyPoints.size()) continue;
         SurveyPoint& pt = m_State.drawing.surveyPoints[static_cast<size_t>(index)];
         pt.labelStyleName = styleUtf8;
+        pt.labelSuppressed = false;
         pt.labelStyle = ResolveSurveyPointLabelStyle(pt, m_State.drawing.surveyPointStyles,
                                                      m_State.drawing.surveyPointLabelStyles);
         EnsureSurveyPointLabelMtext(m_State, static_cast<size_t>(index), nullptr);
