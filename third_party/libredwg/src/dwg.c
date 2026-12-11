@@ -3296,6 +3296,31 @@ dwg_find_color_index (BITCODE_BL rgb)
   return 256;
 }
 
+// The ACI (1..255) closest to rgb, which AutoCAD writes in DXF group 62 beside a true color's
+// group 420.
+EXPORT BITCODE_BS
+dwg_find_nearest_color_index (BITCODE_BL rgb)
+{
+  const int r = (int)((rgb >> 16) & 0xFF);
+  const int g = (int)((rgb >> 8) & 0xFF);
+  const int b = (int)(rgb & 0xFF);
+  BITCODE_BS best = 7;
+  long bestDist = -1;
+  for (BITCODE_BS i = 1; i < 256; i++)
+    {
+      const long dr = r - rgb_palette[i].r;
+      const long dg = g - rgb_palette[i].g;
+      const long db = b - rgb_palette[i].b;
+      const long dist = dr * dr + dg * dg + db * db;
+      if (bestDist < 0 || dist < bestDist)
+        {
+          best = i;
+          bestDist = dist;
+        }
+    }
+  return best;
+}
+
 // print errors as string to stderr
 EXPORT void
 dwg_errstrings (int error)

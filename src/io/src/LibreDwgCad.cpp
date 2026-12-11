@@ -720,11 +720,11 @@ static bool PlaceTiltedImportedText(const AppCommandState& st, CadAnnotation* a,
 
 #include "LibreDwgWriteAnnotationScales.inl"
 
+#include "LibreDwgWritePaperSpaceBlocks.inl"
+
 #include "LibreDwgWriteMeshesAndSolids.inl"
 
 #include "LibreDwgExportLosses.inl"
-
-#include "LibreDwgWritePaperSpaceBlocks.inl"
 
 #include "LibreDwgWriteEntityGeometry.inl"
 
@@ -1078,8 +1078,39 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
       p.labelMtextAnnId = 0;
   }
 
-  if (CadDrawingInsUnitsOffered(static_cast<int>(dwg.header_vars.INSUNITS)))
-    st.drawing.drawingInsUnits = static_cast<int>(dwg.header_vars.INSUNITS);
+  const int fileInsUnits = static_cast<int>(dwg.header_vars.INSUNITS);
+  if (CadDrawingInsUnitsOffered(fileInsUnits))
+    st.drawing.drawingInsUnits = fileInsUnits;
+  else if (fileInsUnits == kInsUnitsUsSurveyFeet)  // GoSurvey works in feet; the save writes 21 back
+    st.drawing.drawingInsUnits = kInsUnitsFeet;
+  // Issue #1788: keep the header values GoSurvey does not edit, so a DWG save can write them back,
+  // and count the Civil 3D content a save cannot keep, so the save can say so.
+  DrawingContent::SourceDrawing& source = st.drawing.sourceDrawing;
+  source = {};
+  source.present = true;
+  source.insUnits = fileInsUnits;
+  source.importedInsUnits = st.drawing.drawingInsUnits;
+  source.measurement = static_cast<int>(dwg.header_vars.MEASUREMENT);
+  source.linearUnits = dwg.header_vars.LUNITS;
+  source.linearPrecision = dwg.header_vars.LUPREC;
+  source.limitsMin = {dwg.header_vars.LIMMIN.x, dwg.header_vars.LIMMIN.y};
+  source.limitsMax = {dwg.header_vars.LIMMAX.x, dwg.header_vars.LIMMAX.y};
+  std::map<std::string, int> skippedClasses;
+  for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+    const Dwg_Object& object = dwg.object[i];
+    if (dwg.header.version >= R_2010b && object.fixedtype == DWG_TYPE_TABLE) {
+      ++skippedClasses["ACAD_TABLE"];
+      if (object.tio.entity != nullptr && object.tio.entity->tio.TABLE != nullptr &&
+          DwgTableHasUnmodeledContents(*object.tio.entity->tio.TABLE))
+        ++skippedClasses["ACAD_TABLE cell formatting or rich content"];
+    }
+    if (object.type < 500 || object.type - 500 >= dwg.num_classes)
+      continue;
+    const char* name = dwg.dwg_class[object.type - 500].dxfname;
+    if (name != nullptr && (std::strncmp(name, "AECC_", 5) == 0 || std::strncmp(name, "AEC_", 4) == 0 ||
+                            std::strncmp(name, "AECS_", 5) == 0))
+      ++skippedClasses[name];
+  }
   // REQ-456 / issue #1010: point display travels with the drawing (PDMODE, PDSIZE).
   st.drawing.pdMode = static_cast<int>(dwg.header_vars.PDMODE);
   st.drawing.pdSize = dwg.header_vars.PDSIZE;
@@ -1283,6 +1314,19 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   ImportTaggedAlignments(st, &dwg, taggedAlignments, &skipHist, log, legacyLeaderScale);
 
   ImportPaperLayoutsFromDwg(st, &dwg, &skipHist, &degenerateExtrusions, legacyLeaderScale);
+  if (const auto tables = skippedClasses.find("ACAD_TABLE"); tables != skippedClasses.end()) {
+    auto countNative = [](const std::vector<CadTable>& tableList) {
+      return static_cast<int>(std::count_if(tableList.begin(), tableList.end(),
+                                            [](const CadTable& table) { return table.nativeDwgTable; }));
+    };
+    int nativeTables = countNative(st.drawing.cadTables);
+    for (const auto& layout : st.drawing.paperLayouts)
+      nativeTables += countNative(layout.paperTables);
+    tables->second -= nativeTables;
+    if (tables->second <= 0)
+      skippedClasses.erase(tables);
+  }
+  source.skippedClasses.assign(skippedClasses.begin(), skippedClasses.end());
   if (dwg.header.version >= R_2007)
     st.drawing.display.viewportVisualStyle = DwgImportModelVisualStyle(&dwg);
   ImportAnnotationScales(st, &dwg);
@@ -1378,8 +1422,30 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   return true;
 }
 
+std::vector<DwgExportLoss> ComputeDwgSourceExportLosses(const AppCommandState& st, DwgSaveVersion version) {
+  std::vector<DwgExportLoss> losses;
+  for (const auto& [className, count] : st.drawing.sourceDrawing.skippedClasses)
+    losses.push_back({className, count});
+  const auto countFlattened = [version](const std::vector<CadTable>& tables) {
+    return static_cast<int>(std::count_if(tables.begin(), tables.end(), [version](const CadTable& table) {
+      return table.nativeDwgTable &&
+             (version != DwgSaveVersion::R2018 || !dwg_table_export::CanWriteNativeTable(table));
+    }));
+  };
+  int flattened = countFlattened(st.drawing.cadTables);
+  for (const auto& layout : st.drawing.paperLayouts)
+    flattened += countFlattened(layout.paperTables);
+  if (flattened > 0)
+    losses.push_back({"ACAD_TABLE (saved as grid and text)", flattened});
+  return losses;
+}
+
 std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st) {
-  return ComputeDwgExportLossesImpl(st);
+  return ComputeDwgExportLosses(st, st.dwgExportVersion);
+}
+
+std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st, DwgSaveVersion version) {
+  return ComputeDwgExportLossesImpl(st, version);
 }
 
 bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
@@ -1393,7 +1459,12 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
   // issue #1013. This is independent of the user's DWG save-version preference.
   const DwgSaveVersion outputVersion = asDxf ? DwgSaveVersion::R2018 : st.dwgExportVersion;
   const Dwg_Version_Type libVer = LibreDwgVersionFromExport(outputVersion);
-  Dwg_Data* dwg = dwg_new_Document(libVer, /*imperial=*/0, /*loglevel=*/0);
+  // Issue #1788: start from the template that matches the drawing (LibreDWG's metric one set
+  // MEASUREMENT to metric and the limits to A3 on every feet drawing).
+  const DrawingContent::SourceDrawing& source = st.drawing.sourceDrawing;
+  const bool imperial = source.present ? source.measurement == 0
+                                       : (st.drawing.drawingInsUnits == 1 || st.drawing.drawingInsUnits == 2);
+  Dwg_Data* dwg = dwg_new_Document(libVer, imperial ? 1 : 0, /*loglevel=*/0);
   if (dwg == nullptr) {
     log.push_back("CAD export — LibreDWG could not create a drawing.");
     return false;
@@ -1406,11 +1477,22 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
     return false;
   }
   // Drawing unit (REQ-022) and, with "Set drawing variables to match" (REQ-357), LUNITS / AUNITS.
-  dwg->header_vars.INSUNITS = static_cast<BITCODE_BS>(st.drawing.drawingInsUnits);
+  // An opened drawing keeps its own INSUNITS (such as US survey feet) unless the unit was changed.
+  const bool keepSourceUnits = source.present && st.drawing.drawingInsUnits == source.importedInsUnits;
+  dwg->header_vars.INSUNITS =
+      static_cast<BITCODE_BS>(keepSourceUnits ? source.insUnits : st.drawing.drawingInsUnits);
+  if (source.present) {
+    dwg->header_vars.MEASUREMENT = static_cast<BITCODE_BS>(source.measurement);
+    dwg->header_vars.LUNITS = static_cast<BITCODE_BS>(source.linearUnits);
+    dwg->header_vars.LUPREC = static_cast<BITCODE_BS>(source.linearPrecision);
+    dwg->header_vars.LIMMIN = {source.limitsMin[0], source.limitsMin[1]};
+    dwg->header_vars.LIMMAX = {source.limitsMax[0], source.limitsMax[1]};
+  }
   dwg->header_vars.PDMODE = static_cast<BITCODE_BS>(st.drawing.pdMode);  // REQ-456 / issue #1010
   dwg->header_vars.PDSIZE = st.drawing.pdSize;
   if (st.drawing.drawingSettings.setDrawingVariables) {
-    dwg->header_vars.LUNITS = 2;
+    if (!source.present)
+      dwg->header_vars.LUNITS = 2;
     dwg->header_vars.AUNITS = static_cast<BITCODE_BS>(DrawingAunitsCode(st.drawing.drawingSettings.angularUnits));
   }
   FillFromState(st, dwg, hdr, log, outputVersion, asDxf);
@@ -1427,6 +1509,10 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
     if (owner != nullptr && owner->fixedtype == DWG_TYPE_POLYLINE_3D && owner->tio.entity != nullptr)
       vertex->layer = owner->tio.entity->layer;
   }
+  // Issue #1788: the current layer (CLAYER) travels with the drawing; LibreDWG's template leaves it at 0.
+  if (BITCODE_H layer = dwg_find_tablehandle(dwg, st.drawing.currentLayer.c_str(), "LAYER");
+      layer != nullptr && layer->absolute_ref != 0)
+    dwg->header_vars.CLAYER = dwg_add_handleref(dwg, 5, layer->absolute_ref, nullptr);
   if (!asDxf) {  // REQ-362 item 2: the map pin other programs read (DWG only)
     DwgGeoData geo;
     std::string why;
@@ -1491,6 +1577,9 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
     if (ok) {
       log.push_back(std::string("DWG export complete: ") + DwgSaveVersionDisplayName(outputVersion) +
                     " (" + DwgSaveVersionAcTag(outputVersion) + ") via LibreDWG.");
+      // Issue #1788: a save names what it dropped, not only the Export DWG warning.
+      for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st, outputVersion))
+        log.push_back("DWG export — dropped or changed: " + std::to_string(loss.count) + " " + loss.label + ".");
     }
   }
   dwg_free(dwg);

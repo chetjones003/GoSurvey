@@ -71,6 +71,16 @@ json BuildRoot(const AppCommandState& st) {
   }
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;
   doc["drawingInsUnits"] = st.drawing.drawingInsUnits;
+  const auto& source = st.drawing.sourceDrawing;
+  if (source.present) {
+    doc["sourceDwgHeader"] = {{"insUnits", source.insUnits},
+                              {"importedInsUnits", source.importedInsUnits},
+                              {"measurement", source.measurement},
+                              {"linearUnits", source.linearUnits},
+                              {"linearPrecision", source.linearPrecision},
+                              {"limitsMin", source.limitsMin},
+                              {"limitsMax", source.limitsMax}};
+  }
   doc["drawingSettings"] = DrawingSettingsToJson(st.drawing.drawingSettings);  // REQ-357; additive: absent opens with the defaults
   doc["defaultPlottedTextHeightInches"] = st.drawing.defaultPlottedTextHeightInches;
   doc["currentLayer"] = st.drawing.currentLayer;
