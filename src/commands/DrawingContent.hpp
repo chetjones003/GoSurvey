@@ -230,6 +230,21 @@ struct DrawingContent : CadDrawingEntityStore {
   /// Plot scale: one plotted inch equals this many drawing units (e.g. 50 for 1 inch = 50 feet).
   /// Per tab and undoable (REQ-357).
   float modelUnitsPerPlottedInch = 50.f;
+  /// What GoSurvey keeps from the AutoCAD drawing this one was opened from (issue #1788). A DWG
+  /// save writes the header values back, so a round trip keeps them, and reports the Civil 3D
+  /// content it cannot keep. Unset for a drawing GoSurvey created.
+  struct SourceDrawing {
+    bool present = false;
+    int insUnits = 0;          ///< The file's own INSUNITS, which may be one GoSurvey does not offer (21 = US survey feet).
+    int importedInsUnits = 0;  ///< drawingInsUnits right after the open; if the user changes the unit, theirs wins.
+    int measurement = 0;       ///< MEASUREMENT: 0 = imperial, 1 = metric.
+    double limMinX = 0.0, limMinY = 0.0, limMaxX = 0.0, limMaxY = 0.0;  ///< LIMMIN / LIMMAX.
+    /// Civil 3D entities by class name (AECC_FEATURE_LINE, ...), which a DWG save cannot keep.
+    std::vector<std::pair<std::string, int>> civilEntities;
+    int civilObjects = 0;  ///< Other Civil 3D objects (styles, settings, display reps), also not kept.
+    int unreadTables = 0;  ///< AutoCAD tables in the R2010+ format, which LibreDWG cannot decode.
+  };
+  SourceDrawing sourceDrawing;
   /// The drawing's Drawing Settings (REQ-357): per tab, undoable, saved in the trailer JSON.
   DrawingSettings drawingSettings;
   DrawingDisplaySettings display;

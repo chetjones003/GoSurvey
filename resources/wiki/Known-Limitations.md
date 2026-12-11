@@ -115,7 +115,7 @@ presets
 | **DXF paper space** | Layouts, viewports, and supported sheet entities — including paper `POINT` and `SPLINE` — import and export in paper inches. Unsupported paper-space types are reported |
 | **Unsupported DXF entities** | Reported as `N unsupported ENTITIES record(s)`, never silently dropped |
 | **DXF export coverage** | Some entity types have no export branch yet and are absent from the file. The log names what was excluded |
-| **DWG export losses** | Block definitions and inserts (written exploded), elevations, block attributes, multileader extra branches (R2000 and R2004 only), tables, Civil 3D objects and proxies. The dialog lists these before writing |
+| **DWG export losses** | Block definitions and inserts (written exploded), elevations, block attributes, multileader extra branches (R2000 and R2004 only), Civil 3D objects and proxies, and AutoCAD tables in the AutoCAD 2010 or later format (GoSurvey cannot read them). GoSurvey's own tables are saved as lines and text. The save warns about these before writing |
 | **Civil 3D COGO points** | Custom objects — **not in a DXF at all**. Use a PNEZD/PENZD CSV |
 | **Plant 3D drawings** | Largely `AcPp*` custom objects requiring Autodesk's object enabler; unreachable by any third-party reader |
 | **Model import** | `IMPORTMODEL` brings in **geometry only**. Materials, animations, and cameras are named in the log as not imported |
