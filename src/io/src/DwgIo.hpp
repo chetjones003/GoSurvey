@@ -77,7 +77,9 @@ inline constexpr char kBeditDrawingSaveRefusal[] =
 /// Null when the active model is the user's drawing; otherwise the refusal to show, naming the mode
 /// whose model-store swap replaced the drawing and how to return to it.
 const char* DrawingSaveRefusal(const AppCommandState& st);
-bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log);
+/// Overwriting a DWG with unsupported source objects requires confirmation from the caller.
+bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
+                         bool confirmedDwgLoss = false);
 
 /// REQ-378 (#696 P5): copies the DWG at \p srcUtf8 to \p dstUtf8 byte for byte, except that its
 /// GoSurvey trailer (if any) is replaced by one built from \p st. The source is only read. Written

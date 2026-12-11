@@ -2554,9 +2554,15 @@ bool EditorWindow::ConfirmDwgExport(const QString& path) {
   if (selectedIndex >= 0) format->setCurrentIndex(selectedIndex);
   layout->addWidget(format);
 
-  auto* details = new QLabel(&dialog);
+  auto* scroll = new QScrollArea(&dialog);
+  scroll->setWidgetResizable(true);
+  scroll->setMaximumHeight(300);
+  auto* details = new QLabel(scroll);
   details->setObjectName("dwgExportLossDetails");
+  details->setTextFormat(Qt::PlainText);
   details->setWordWrap(true);
+  details->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+  scroll->setWidget(details);
   auto updateDetails = [&, details](int index) {
     const auto version = static_cast<DwgSaveVersion>(format->itemData(index).toInt());
     QStringList lines;
@@ -2573,7 +2579,7 @@ bool EditorWindow::ConfirmDwgExport(const QString& path) {
   };
   updateDetails(format->currentIndex());
   connect(format, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, updateDetails);
-  layout->addWidget(details);
+  layout->addWidget(scroll);
 
   auto* buttons = new QDialogButtonBox(&dialog);
   auto* proceed = buttons->addButton(overwriting ? "Overwrite" : "Export", QDialogButtonBox::AcceptRole);

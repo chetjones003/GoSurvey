@@ -1578,8 +1578,11 @@ bool DrawingSettingsFromJsonText(const std::string& jsonText, DrawingSettings* o
   return true;
 }
 
-std::string SerializeGoSurveyJson(const AppCommandState& st) {
-  return BuildRoot(st).dump(2);
+std::string SerializeGoSurveyJson(const AppCommandState& st, bool preserveNativeDwgObjects) {
+  json root = BuildRoot(st);
+  if (preserveNativeDwgObjects && !st.drawing.sourceDrawing.skippedClasses.empty())
+    root["document"]["sourceDwgSkippedClasses"] = st.drawing.sourceDrawing.skippedClasses;
+  return root.dump(2);
 }
 
 bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {

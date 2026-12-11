@@ -1,3 +1,26 @@
+template <typename Polyline>
+static std::vector<Dwg_Object*> ReadDwgPolylineVertices(Dwg_Data* dwg, const Polyline* poly) {
+  std::vector<Dwg_Object*> vertices;
+  if (poly == nullptr)
+    return vertices;
+  // R2004+ stores the vertex handles. Earlier versions delimit the sequence with first and last.
+  if (dwg->header.version >= R_2004) {
+    for (BITCODE_BL i = 0; poly->vertex != nullptr && i < poly->num_owned; ++i)
+      if (Dwg_Object* v = poly->vertex[i] != nullptr ? dwg_ref_object(dwg, poly->vertex[i]) : nullptr)
+        vertices.push_back(v);
+  } else if (poly->first_vertex != nullptr && poly->last_vertex != nullptr) {
+    const Dwg_Object* last = dwg_ref_object(dwg, poly->last_vertex);
+    if (last != nullptr) {
+      for (Dwg_Object* v = dwg_ref_object(dwg, poly->first_vertex);
+           v != nullptr && v->index <= last->index && v->fixedtype != DWG_TYPE_SEQEND;
+           v = dwg_next_object(v)) {
+        vertices.push_back(v);
+      }
+    }
+  }
+  return vertices;
+}
+
 void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2& xf, int depth,
                   std::unordered_map<std::string, int>* skipHist, int* degenerateExtrusions,
                   AppCommandState* blockDefCatalog, const LegacyLeaderScaleContext& scaleContext) {
@@ -153,24 +176,10 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
   if ((ty == DWG_TYPE_POLYLINE_2D || ty == DWG_TYPE_POLYLINE_3D)) {
     std::vector<double> xyz;
     bool closed = false;
-    // Issue #1788: get_first_owned_entity() only walks a BLOCK_HEADER, so it returned no vertices here and
-    // every POLYLINE_2D/POLYLINE_3D was dropped. R2004+ lists the vertices by handle; R13-R2000 chains them
-    // from first_vertex to last_vertex (both inclusive). Both polyline types share this common prefix.
-    const Dwg_Entity_POLYLINE_3D* poly = ent->tio.POLYLINE_3D;
-    std::vector<Dwg_Object*> vertices;
-    if (poly != nullptr && dwg->header.version >= R_2004) {
-      for (BITCODE_BL i = 0; poly->vertex != nullptr && i < poly->num_owned; ++i)
-        if (Dwg_Object* v = poly->vertex[i] != nullptr ? dwg_ref_object(dwg, poly->vertex[i]) : nullptr)
-          vertices.push_back(v);
-    } else if (poly != nullptr && poly->first_vertex != nullptr && poly->last_vertex != nullptr) {
-      const Dwg_Object* last = dwg_ref_object(dwg, poly->last_vertex);
-      for (Dwg_Object* v = dwg_ref_object(dwg, poly->first_vertex); v != nullptr && vertices.size() < dwg->num_objects;
-           v = dwg_next_object(v)) {
-        vertices.push_back(v);
-        if (v == last)
-          break;
-      }
-    }
+    const auto* poly2d = ty == DWG_TYPE_POLYLINE_2D ? ent->tio.POLYLINE_2D : nullptr;
+    const auto* poly3d = ty == DWG_TYPE_POLYLINE_3D ? ent->tio.POLYLINE_3D : nullptr;
+    const auto vertices = poly2d != nullptr ? ReadDwgPolylineVertices(dwg, poly2d)
+                                            : ReadDwgPolylineVertices(dwg, poly3d);
     for (Dwg_Object* v : vertices) {
       if (v->fixedtype == DWG_TYPE_VERTEX_2D && v->tio.entity != nullptr && v->tio.entity->tio.VERTEX_2D != nullptr) {
         const Dwg_Entity_VERTEX_2D* p = v->tio.entity->tio.VERTEX_2D;
@@ -191,10 +200,10 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         xyz.push_back(p->point.z);
       }
     }
-    if (ty == DWG_TYPE_POLYLINE_2D && ent->tio.POLYLINE_2D != nullptr)
-      closed = (ent->tio.POLYLINE_2D->flag & 1) != 0;
-    else if (ty == DWG_TYPE_POLYLINE_3D && poly != nullptr)
-      closed = (poly->flag & 1) != 0;
+    if (poly2d != nullptr)
+      closed = (poly2d->flag & 1) != 0;
+    else if (poly3d != nullptr)
+      closed = (poly3d->flag & 1) != 0;
     LocalPolyline(st, xyz, closed, at);
     return;
   }

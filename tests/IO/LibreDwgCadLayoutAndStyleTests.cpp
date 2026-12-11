@@ -1093,6 +1093,8 @@ TEST_CASE("DWG save keeps an opened drawing's units, limits and current layer (i
     REQUIRE(dwg != nullptr);
     dwg->header_vars.INSUNITS = kInsUnitsUsSurveyFeet;
     dwg->header_vars.MEASUREMENT = 0;
+    dwg->header_vars.LUNITS = 4;
+    dwg->header_vars.LUPREC = 7;
     dwg->header_vars.LIMMIN = {10.0, 20.0};
     dwg->header_vars.LIMMAX = {4000.0, 4000.0};
     REQUIRE(dwg_add_LAYER(dwg, "0 Center Lines") != nullptr);
@@ -1115,6 +1117,8 @@ TEST_CASE("DWG save keeps an opened drawing's units, limits and current layer (i
   REQUIRE(dwg_read_file(saved.c_str(), &out) < DWG_ERR_CRITICAL);
   CHECK(out.header_vars.INSUNITS == kInsUnitsUsSurveyFeet);
   CHECK(out.header_vars.MEASUREMENT == 0);
+  CHECK(out.header_vars.LUNITS == 4);
+  CHECK(out.header_vars.LUPREC == 7);
   CHECK(out.header_vars.LIMMIN.x == Catch::Approx(10.0));
   CHECK(out.header_vars.LIMMIN.y == Catch::Approx(20.0));
   CHECK(out.header_vars.LIMMAX.x == Catch::Approx(4000.0));
@@ -1122,10 +1126,24 @@ TEST_CASE("DWG save keeps an opened drawing's units, limits and current layer (i
   CHECK(LayerNameOf(&out, out.header_vars.CLAYER) == "0 Center Lines");
   dwg_free(&out);
 
+  // Reopening uses the GoSurvey payload. Source header values still apply on the next save.
+  AppCommandState reopened;
+  REQUIRE(ImportDwgFile(reopened, saved.c_str(), log));
+  const auto roundtrip = (dir.path / "roundtrip.dwg").string();
+  REQUIRE(ExportDwgFile(reopened, roundtrip.c_str(), log));
+  Dwg_Data again{};
+  REQUIRE(dwg_read_file(roundtrip.c_str(), &again) < DWG_ERR_CRITICAL);
+  CHECK(again.header_vars.INSUNITS == kInsUnitsUsSurveyFeet);
+  CHECK(again.header_vars.MEASUREMENT == 0);
+  CHECK(again.header_vars.LUNITS == 4);
+  CHECK(again.header_vars.LUPREC == 7);
+  CHECK(again.header_vars.LIMMAX.x == Catch::Approx(4000.0));
+  dwg_free(&again);
+
   // A unit the user picks after opening wins over the file's own.
-  st.drawing.drawingInsUnits = 6;
+  reopened.drawing.drawingInsUnits = 6;
   const auto metres = (dir.path / "metres.dwg").string();
-  REQUIRE(ExportDwgFile(st, metres.c_str(), log));
+  REQUIRE(ExportDwgFile(reopened, metres.c_str(), log));
   Dwg_Data changed{};
   REQUIRE(dwg_read_file(metres.c_str(), &changed) < DWG_ERR_CRITICAL);
   CHECK(changed.header_vars.INSUNITS == 6);
@@ -1238,12 +1256,19 @@ TEST_CASE("DWG save lists the drawing's scales in ACAD_SCALELIST so CANNOSCALE r
   five.paperUnits = 1.f;
   five.drawingUnits = 5.f;
   st.drawing.annotationScales = {unit, five};
+  st.drawing.viewportZoomScales = {five};
   st.currentAnnotationScaleIndex = 1;
   std::vector<std::string> log;
   REQUIRE(ExportDwgFile(st, path.c_str(), log));
 
+  AppCommandState reopened;
+  REQUIRE(ImportLibreCadFile(reopened, path.c_str(), log, false));
+  reopened.dwgExportVersion = DwgSaveVersion::R2018;
+  const auto roundtrip = (dir.path / "roundtrip.dwg").string();
+  REQUIRE(ExportDwgFile(reopened, roundtrip.c_str(), log));
+
   Dwg_Data dwg{};
-  REQUIRE(dwg_read_file(path.c_str(), &dwg) < DWG_ERR_CRITICAL);
+  REQUIRE(dwg_read_file(roundtrip.c_str(), &dwg) < DWG_ERR_CRITICAL);
   const BITCODE_H listRef = dwg_find_dictionary(&dwg, "ACAD_SCALELIST");
   REQUIRE(listRef != nullptr);
   const auto items = DictionaryItems(&dwg, "ACAD_SCALELIST");
@@ -1264,6 +1289,12 @@ TEST_CASE("DWG save lists the drawing's scales in ACAD_SCALELIST so CANNOSCALE r
   const char* current = dwg_variable_dict(&dwg, "CANNOSCALE");
   REQUIRE(current != nullptr);
   CHECK(DwgName(dwg, current) == "1\" = 5'");
+  const auto zoom = DictionaryItems(&dwg, "GOSURVEY_VIEWPORT_ZOOM_SCALES");
+  REQUIRE(zoom.size() == 1);
+  const auto* zoomScale = dwg_resolve_handle_silent(&dwg, zoom.begin()->second);
+  REQUIRE(zoomScale != nullptr);
+  REQUIRE(zoomScale->fixedtype == DWG_TYPE_SCALE);
+  CHECK(DwgName(dwg, zoomScale->tio.object->tio.SCALE->name) == "GS_VZ_1\" = 5'");
   dwg_free(&dwg);
 }
 
@@ -1273,21 +1304,36 @@ TEST_CASE("DWG save names the Civil 3D objects and tables of the opened drawing 
   const auto path = (dir.path / "civil.dwg").string();
   AppCommandState st;
   st.drawing.sourceDrawing.present = true;
-  st.drawing.sourceDrawing.civilEntities = {{"AECC_FEATURE_LINE", 36}, {"AECC_PARCEL", 4}};
-  st.drawing.sourceDrawing.civilObjects = 120;
-  st.drawing.sourceDrawing.unreadTables = 1;
+  st.drawing.sourceDrawing.skippedClasses = {
+      {"AECC_FEATURE_LINE", 36}, {"AECC_PARCEL", 4}, {"AEC_VARS_DWG_SETUP", 1}, {"ACAD_TABLE", 1}};
 
   std::vector<std::string> log;
   REQUIRE(ExportDwgFile(st, path.c_str(), log));
-  CHECK(LogContains(log, "dropped or changed: 36 Civil 3D AECC_FEATURE_LINE object(s)"));
-  CHECK(LogContains(log, "dropped or changed: 4 Civil 3D AECC_PARCEL object(s)"));
-  CHECK(LogContains(log, "dropped or changed: 120 other Civil 3D object(s)"));
-  CHECK(LogContains(log, "dropped or changed: 1 AutoCAD table(s) in the R2010+ format"));
+  CHECK(LogContains(log, "dropped or changed: 36 AECC_FEATURE_LINE"));
+  CHECK(LogContains(log, "dropped or changed: 4 AECC_PARCEL"));
+  CHECK(LogContains(log, "dropped or changed: 1 AEC_VARS_DWG_SETUP"));
+  CHECK(LogContains(log, "dropped or changed: 1 ACAD_TABLE"));
+  std::filesystem::remove(path);
+  std::ofstream(path, std::ios::binary) << "existing drawing";
+  CHECK_FALSE(SaveDrawingDocument(st, path.c_str(), log));
+  CHECK(LogContains(log, "choose a new path or confirm overwriting"));
+  CHECK(std::filesystem::file_size(path) == std::string_view("existing drawing").size());
+  REQUIRE(SaveDrawingDocument(st, path.c_str(), log, true));
+  Dwg_Data saved{};
+  REQUIRE(dwg_read_file(path.c_str(), &saved) < DWG_ERR_CRITICAL);
+  dwg_free(&saved);
 
-  // A drawing GoSurvey made has nothing of the kind to report.
-  AppCommandState fresh;
-  for (const DwgExportLoss& loss : ComputeDwgExportLosses(fresh))
-    CHECK(loss.label.find("Civil 3D") == std::string::npos);
+  AppCommandState civil;
+  const auto original = SamplePath("civil3d-feature-lines.dwg");
+  REQUIRE(ImportDwgFile(civil, original.c_str(), log));
+  const auto copy = (dir.path / "civil-with-payload.dwg").string();
+  REQUIRE(CopyDwgWithGoSurveyPayload(original.c_str(), copy.c_str(), civil, log));
+  AppCommandState reopened;
+  REQUIRE(ImportDwgFile(reopened, copy.c_str(), log));
+  const auto losses = ComputeDwgExportLosses(reopened);
+  CHECK(std::any_of(losses.begin(), losses.end(), [](const DwgExportLoss& loss) {
+    return loss.label == "AECC_FEATURE_LINE" && loss.count > 0;
+  }));
 }
 
 // REQ-113 / issue #765 — paper-space content through DXF export and DWG import.

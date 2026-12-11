@@ -1424,25 +1424,24 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
           "DXF can omit GoSurvey-specific drawing data. Use DWG to keep the complete drawing. Save as DXF?",
           QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
     return false;
-  // Issue #1788: a DWG save cannot keep an opened drawing's Civil 3D objects or R2010+ tables. Say which, once.
-  const auto& source = m_State.drawing.sourceDrawing;
-  if (path.endsWith(".dwg", Qt::CaseInsensitive) &&
-      (!source.civilEntities.empty() || source.civilObjects > 0 || source.unreadTables > 0)) {
-    QStringList lines{"GoSurvey cannot keep these objects of the opened drawing:"};
-    for (const auto& [className, count] : source.civilEntities)
-      lines.append(QString("• %1 %2").arg(count).arg(QString::fromUtf8(className.c_str())));
-    if (source.civilObjects > 0)
-      lines.append(QString("• %1 Civil 3D styles and settings").arg(source.civilObjects));
-    if (source.unreadTables > 0)
-      lines.append(QString("• %1 AutoCAD table(s) GoSurvey cannot read").arg(source.unreadTables));
-    lines.append("\nAt most their drawn geometry is saved. Keep a copy of the original if you still need them. Save anyway?");
-    if (QMessageBox::warning(this, "Save drawing", lines.join('\n'), QMessageBox::Save | QMessageBox::Cancel,
-                             QMessageBox::Cancel) != QMessageBox::Save)
+  const bool dwgSave = !path.endsWith(".dxf", Qt::CaseInsensitive);
+  const bool hasDwgLoss = dwgSave && !m_State.drawing.sourceDrawing.skippedClasses.empty();
+  if (hasDwgLoss) {
+    QStringList lines;
+    for (const auto& [className, count] : m_State.drawing.sourceDrawing.skippedClasses)
+      lines.append(QString("%1 %2").arg(count).arg(QString::fromUtf8(className.c_str())));
+    QMessageBox warning(QMessageBox::Warning, "Save drawing",
+                        "GoSurvey cannot preserve some objects in this DWG. Save anyway?",
+                        QMessageBox::Save | QMessageBox::Cancel, this);
+    warning.setInformativeText("Choose Show Details for the affected classes and counts.");
+    warning.setDetailedText(lines.join('\n'));
+    warning.setDefaultButton(QMessageBox::Cancel);
+    if (warning.exec() != QMessageBox::Save)
       return false;
   }
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
   const std::size_t logBefore = m_Log.size();
-  const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log);
+  const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log, hasDwgLoss);
   m_State.dwgExportVersion = exportVersion;
   if (!saved) {
     const QString detail = m_Log.size() > logBefore ? QString::fromUtf8(m_Log.back().c_str()) : QStringLiteral("The drawing could not be saved. See the command log.");
@@ -1452,10 +1451,13 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
     Refresh();
     return true;
   }
-  if (path.endsWith(".dwg", Qt::CaseInsensitive)) {  // the saved file no longer holds the Civil 3D objects
-    m_State.drawing.sourceDrawing.civilEntities.clear();
-    m_State.drawing.sourceDrawing.civilObjects = 0;
-    m_State.drawing.sourceDrawing.unreadTables = 0;
+  if (hasDwgLoss) {
+    m_State.drawing.sourceDrawing.skippedClasses.clear();
+    auto& doc = m_State.documents[static_cast<size_t>(m_State.activeDrawingIdx)];
+    for (auto& snapshot : doc.undoStack)
+      snapshot.content.sourceDrawing.skippedClasses.clear();
+    for (auto& snapshot : doc.redoStack)
+      snapshot.content.sourceDrawing.skippedClasses.clear();
   }
   m_State.activeDocFilePath = path.toUtf8().toStdString(); m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.clear(); OnDrawingSaved(m_State.drawingTabs[m_State.activeDrawingIdx].uid);
