@@ -1055,4 +1055,239 @@ TEST_CASE("DWG export loss counts LIGHTLIST below R2010 (REQ-386, issue #715)",
   CHECK(DwgExportCountLightSunLosses(st) >= 1);
 }
 
+// Issue #1788 — a DWG save of an AutoCAD drawing must not replace its data with LibreDWG defaults.
+namespace {
+
+std::string DwgName(const Dwg_Data& dwg, const void* raw) {
+  return libredwgcad_detail::DecodeDwgString(raw, dwg.header.version >= R_2007);
+}
+
+/// Keys of a named-object dictionary entry, each with the handle it points at.
+std::map<std::string, BITCODE_RLL> DictionaryItems(Dwg_Data* dwg, const char* name) {
+  std::map<std::string, BITCODE_RLL> items;
+  const BITCODE_H ref = dwg_find_dictionary(dwg, name);
+  const Dwg_Object* obj = ref != nullptr ? dwg_resolve_handle_silent(dwg, ref->absolute_ref) : nullptr;
+  if (obj == nullptr || obj->fixedtype != DWG_TYPE_DICTIONARY)
+    return items;
+  const Dwg_Object_DICTIONARY* dict = obj->tio.object->tio.DICTIONARY;
+  for (BITCODE_BL i = 0; i < dict->numitems; ++i)
+    if (dict->texts[i] != nullptr && dict->itemhandles[i] != nullptr)
+      items[DwgName(*dwg, dict->texts[i])] = dict->itemhandles[i]->absolute_ref;
+  return items;
+}
+
+std::string LayerNameOf(Dwg_Data* dwg, BITCODE_H ref) {
+  const Dwg_Object* layer = ref != nullptr ? dwg_resolve_handle_silent(dwg, ref->absolute_ref) : nullptr;
+  return layer != nullptr && layer->fixedtype == DWG_TYPE_LAYER ? DwgName(*dwg, layer->tio.object->tio.LAYER->name)
+                                                                 : std::string{};
+}
+
+}  // namespace
+
+TEST_CASE("DWG save keeps an opened drawing's units, limits and current layer (issue #1788)",
+          "[dwg][libredwg][issue1788]") {
+  ScratchDir dir("dwg-1788-header");
+  const auto source = (dir.path / "civil.dwg").string();
+  {
+    Dwg_Data* dwg = dwg_new_Document(R_2000, /*imperial=*/1, 0);
+    REQUIRE(dwg != nullptr);
+    dwg->header_vars.INSUNITS = kInsUnitsUsSurveyFeet;
+    dwg->header_vars.MEASUREMENT = 0;
+    dwg->header_vars.LIMMIN = {10.0, 20.0};
+    dwg->header_vars.LIMMAX = {4000.0, 4000.0};
+    REQUIRE(dwg_add_LAYER(dwg, "0 Center Lines") != nullptr);
+    const BITCODE_H layer = dwg_find_tablehandle(dwg, "0 Center Lines", "LAYER");
+    REQUIRE(layer != nullptr);
+    dwg->header_vars.CLAYER = dwg_add_handleref(dwg, 5, layer->absolute_ref, nullptr);
+    REQUIRE(dwg_write_file(source.c_str(), dwg) == 0);
+    dwg_free(dwg);
+    std::free(dwg);
+  }
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportDwgFile(st, source.c_str(), log));
+  CHECK(st.drawing.drawingInsUnits == 2);  // US survey feet open as Feet
+  CHECK(st.drawing.currentLayer == "0 Center Lines");
+
+  const auto saved = (dir.path / "saved.dwg").string();
+  REQUIRE(ExportDwgFile(st, saved.c_str(), log));
+  Dwg_Data out{};
+  REQUIRE(dwg_read_file(saved.c_str(), &out) < DWG_ERR_CRITICAL);
+  CHECK(out.header_vars.INSUNITS == kInsUnitsUsSurveyFeet);
+  CHECK(out.header_vars.MEASUREMENT == 0);
+  CHECK(out.header_vars.LIMMIN.x == Catch::Approx(10.0));
+  CHECK(out.header_vars.LIMMIN.y == Catch::Approx(20.0));
+  CHECK(out.header_vars.LIMMAX.x == Catch::Approx(4000.0));
+  CHECK(out.header_vars.LIMMAX.y == Catch::Approx(4000.0));
+  CHECK(LayerNameOf(&out, out.header_vars.CLAYER) == "0 Center Lines");
+  dwg_free(&out);
+
+  // A unit the user picks after opening wins over the file's own.
+  st.drawing.drawingInsUnits = 6;
+  const auto metres = (dir.path / "metres.dwg").string();
+  REQUIRE(ExportDwgFile(st, metres.c_str(), log));
+  Dwg_Data changed{};
+  REQUIRE(dwg_read_file(metres.c_str(), &changed) < DWG_ERR_CRITICAL);
+  CHECK(changed.header_vars.INSUNITS == 6);
+  dwg_free(&changed);
+}
+
+TEST_CASE("A new feet drawing saves as an imperial DWG (issue #1788)", "[dwg][libredwg][issue1788]") {
+  ScratchDir dir("dwg-1788-new");
+  const auto path = (dir.path / "new.dwg").string();
+  AppCommandState st;  // drawingInsUnits defaults to Feet
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, path.c_str(), log));
+  Dwg_Data dwg{};
+  REQUIRE(dwg_read_file(path.c_str(), &dwg) < DWG_ERR_CRITICAL);
+  CHECK(dwg.header_vars.INSUNITS == 2);
+  CHECK(dwg.header_vars.MEASUREMENT == 0);
+  CHECK(dwg.header_vars.LIMMAX.x == Catch::Approx(12.0));
+  dwg_free(&dwg);
+}
+
+TEST_CASE("DWG save writes AutoCAD's stock visual styles and keys each layout by its name (issue #1788)",
+          "[dwg][libredwg][issue1788]") {
+  ScratchDir dir("dwg-1788-styles");
+  AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2018;
+  PaperLayout sheet;
+  sheet.name = "11x17";
+  Viewport viewport;
+  viewport.paperXIn = 1.f;
+  viewport.paperYIn = 1.f;
+  viewport.paperWIn = 4.f;
+  viewport.paperHIn = 3.f;
+  viewport.scaleModelPerPaperIn = 120.f;
+  sheet.viewports.push_back(viewport);
+  st.drawing.paperLayouts.push_back(std::move(sheet));
+  const std::vector<std::string> stockNames = {
+      "2dWireframe", "3D Hidden", "3dWireframe", "Basic", "Brighten", "ColorChange", "Conceptual",
+      "Dim", "EdgeColorOff", "Facepattern", "Flat", "FlatWithEdges", "Gouraud", "GouraudWithEdges",
+      "Hidden", "JitterOff", "Linepattern", "OverhangOff", "Realistic", "Shaded", "Shaded with edges",
+      "Shades of Gray", "Sketchy", "Thicken", "Wireframe", "X-Ray"};
+
+  // A drawing saved from scratch, then the same drawing opened and saved again.
+  std::string path = (dir.path / "scratch.dwg").string();
+  for (int pass = 0; pass < 2; ++pass) {
+    std::vector<std::string> log;
+    if (pass == 1) {
+      AppCommandState reopened;
+      REQUIRE(ImportDwgFile(reopened, path.c_str(), log));
+      reopened.dwgExportVersion = DwgSaveVersion::R2018;
+      path = (dir.path / "roundtrip.dwg").string();
+      REQUIRE(ExportDwgFile(reopened, path.c_str(), log));
+    } else {
+      REQUIRE(ExportDwgFile(st, path.c_str(), log));
+    }
+    INFO("pass " << pass);
+    Dwg_Data dwg{};
+    REQUIRE(dwg_read_file(path.c_str(), &dwg) < DWG_ERR_CRITICAL);
+    const auto styles = DictionaryItems(&dwg, "ACAD_VISUALSTYLE");
+    std::vector<std::string> keys;
+    for (const auto& item : styles)
+      keys.push_back(item.first);
+    CHECK(keys == stockNames);
+
+    // The model view's style is AutoCAD's own 2dWireframe record, property for property.
+    REQUIRE(styles.count("2dWireframe") == 1);
+    const Dwg_Object* wire = dwg_resolve_handle_silent(&dwg, styles.at("2dWireframe"));
+    REQUIRE(wire != nullptr);
+    REQUIRE(wire->fixedtype == DWG_TYPE_VISUALSTYLE);
+    const Dwg_Object_VISUALSTYLE* vs = wire->tio.object->tio.VISUALSTYLE;
+    CHECK(DwgName(dwg, vs->description) == "2dWireframe");
+    CHECK(vs->style_type == 4);
+    CHECK(vs->edge_silhouette_width == 5);
+    CHECK(vs->face_mono_color.rgb == 0xc2ffffffu);
+    CHECK(vs->edge_silhouette_color.rgb == 0xc3000007u);
+    CHECK(vs->b_prop1c == 1);
+    CHECK(vs->bl_prop25 == 50);
+    CHECK(vs->strokes_int == 1);
+    CHECK(vs->c_prop33_int == 0);
+    CHECK(DwgName(dwg, vs->strokes) == "strokes_ogs.tif");
+    const BITCODE_H vportRef = dwg_find_tablehandle(&dwg, "*Active", "VPORT");
+    REQUIRE(vportRef != nullptr);
+    const Dwg_Object* vport = dwg_resolve_handle_silent(&dwg, vportRef->absolute_ref);
+    REQUIRE(vport != nullptr);
+    REQUIRE(vport->tio.object->tio.VPORT->visualstyle != nullptr);
+    CHECK(vport->tio.object->tio.VPORT->visualstyle->absolute_ref == styles.at("2dWireframe"));
+
+    const auto layouts = DictionaryItems(&dwg, "ACAD_LAYOUT");
+    CHECK(layouts.count("Layout1") == 0);
+    REQUIRE(layouts.count("11x17") == 1);
+    const Dwg_Object* layout = dwg_resolve_handle_silent(&dwg, layouts.at("11x17"));
+    REQUIRE(layout != nullptr);
+    REQUIRE(layout->fixedtype == DWG_TYPE_LAYOUT);
+    CHECK(DwgName(dwg, layout->tio.object->tio.LAYOUT->layout_name) == "11x17");
+    dwg_free(&dwg);
+  }
+}
+
+TEST_CASE("DWG save lists the drawing's scales in ACAD_SCALELIST so CANNOSCALE resolves (issue #1788)",
+          "[dwg][libredwg][issue1788]") {
+  ScratchDir dir("dwg-1788-scales");
+  const auto path = (dir.path / "scales.dwg").string();
+  AppCommandState st;
+  st.dwgExportVersion = DwgSaveVersion::R2018;
+  CadAnnotationScale unit;
+  unit.name = "1\" = 1'";
+  unit.paperUnits = 1.f;
+  unit.drawingUnits = 1.f;
+  CadAnnotationScale five;
+  five.name = "1\" = 5'";
+  five.paperUnits = 1.f;
+  five.drawingUnits = 5.f;
+  st.drawing.annotationScales = {unit, five};
+  st.currentAnnotationScaleIndex = 1;
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, path.c_str(), log));
+
+  Dwg_Data dwg{};
+  REQUIRE(dwg_read_file(path.c_str(), &dwg) < DWG_ERR_CRITICAL);
+  const BITCODE_H listRef = dwg_find_dictionary(&dwg, "ACAD_SCALELIST");
+  REQUIRE(listRef != nullptr);
+  const auto items = DictionaryItems(&dwg, "ACAD_SCALELIST");
+  REQUIRE(items.size() == 2);
+  std::map<std::string, const Dwg_Object_SCALE*> byName;
+  for (const auto& item : items) {
+    const Dwg_Object* scale = dwg_resolve_handle_silent(&dwg, item.second);
+    REQUIRE(scale != nullptr);
+    REQUIRE(scale->fixedtype == DWG_TYPE_SCALE);
+    REQUIRE(scale->tio.object->ownerhandle != nullptr);
+    CHECK(scale->tio.object->ownerhandle->absolute_ref == listRef->absolute_ref);
+    byName[DwgName(dwg, scale->tio.object->tio.SCALE->name)] = scale->tio.object->tio.SCALE;
+  }
+  REQUIRE(byName.count("1\" = 1'") == 1);
+  REQUIRE(byName.count("1\" = 5'") == 1);
+  CHECK(byName["1\" = 1'"]->is_unit_scale == 1);
+  CHECK(byName["1\" = 5'"]->is_unit_scale == 0);
+  const char* current = dwg_variable_dict(&dwg, "CANNOSCALE");
+  REQUIRE(current != nullptr);
+  CHECK(DwgName(dwg, current) == "1\" = 5'");
+  dwg_free(&dwg);
+}
+
+TEST_CASE("DWG save names the Civil 3D objects and tables of the opened drawing it cannot keep (issue #1788)",
+          "[dwg][libredwg][issue1788]") {
+  ScratchDir dir("dwg-1788-losses");
+  const auto path = (dir.path / "civil.dwg").string();
+  AppCommandState st;
+  st.drawing.sourceDrawing.present = true;
+  st.drawing.sourceDrawing.civilEntities = {{"AECC_FEATURE_LINE", 36}, {"AECC_PARCEL", 4}};
+  st.drawing.sourceDrawing.civilObjects = 120;
+  st.drawing.sourceDrawing.unreadTables = 1;
+
+  std::vector<std::string> log;
+  REQUIRE(ExportDwgFile(st, path.c_str(), log));
+  CHECK(LogContains(log, "dropped or changed: 36 Civil 3D AECC_FEATURE_LINE object(s)"));
+  CHECK(LogContains(log, "dropped or changed: 4 Civil 3D AECC_PARCEL object(s)"));
+  CHECK(LogContains(log, "dropped or changed: 120 other Civil 3D object(s)"));
+  CHECK(LogContains(log, "dropped or changed: 1 AutoCAD table(s) in the R2010+ format"));
+
+  // A drawing GoSurvey made has nothing of the kind to report.
+  AppCommandState fresh;
+  for (const DwgExportLoss& loss : ComputeDwgExportLosses(fresh))
+    CHECK(loss.label.find("Civil 3D") == std::string::npos);
+}
+
 // REQ-113 / issue #765 — paper-space content through DXF export and DWG import.

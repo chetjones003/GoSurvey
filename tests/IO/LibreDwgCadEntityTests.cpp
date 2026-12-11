@@ -1094,6 +1094,112 @@ TEST_CASE("DWG imports tilted lightweight polylines in world coordinates", "[dwg
   CHECK(st.drawing.userPolylineVertsNormal[2] == Catch::Approx(0.8));
 }
 
+TEST_CASE("A Civil-style tilted lightweight polyline stays in place through open and save (issue #1788)",
+          "[dwg][libredwg][issue1788]") {
+  // The plates of the issue #1788 drawing: a plane barely off plan, |Nx| < 1/64 < |Ny|.
+  const double n[3] = {-0.00044485, 0.0238771, 0.999715};
+  const double nLen = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  const double nz[3] = {n[0] / nLen, n[1] / nLen, n[2] / nLen};
+  // Arbitrary Axis Algorithm: Ax = Wz x N, as |Nx| and |Ny| are not both below 1/64; Ay = N x Ax.
+  double ax[3] = {-nz[1], nz[0], 0.0};
+  const double axLen = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1]);
+  ax[0] /= axLen;
+  ax[1] /= axLen;
+  const double ay[3] = {nz[1] * ax[2] - nz[2] * ax[1], nz[2] * ax[0] - nz[0] * ax[2], nz[0] * ax[1] - nz[1] * ax[0]};
+  const double elevation = 120.0;
+  const dwg_point_2d points[] = {{-4900.0, -4800.0}, {-4890.0, -4800.0}, {-4890.0, -4790.0}};
+  auto world = [&](const dwg_point_2d& p, int axis) {
+    return p.x * ax[axis] + p.y * ay[axis] + elevation * nz[axis];
+  };
+
+  ScratchDir dir("dwg-1788-tilted");
+  const auto source = (dir.path / "plates.dwg").string();
+  {
+    Dwg_Data* dwg = dwg_new_Document(R_2000, 1, 0);
+    REQUIRE(dwg != nullptr);
+    auto* model = dwg_model_space_object(dwg)->tio.object->tio.BLOCK_HEADER;
+    auto* polyline = dwg_add_LWPOLYLINE(model, 3, points);
+    REQUIRE(polyline != nullptr);
+    polyline->flag |= 1 | 8;  // extrusion and elevation
+    polyline->extrusion = {n[0], n[1], n[2]};
+    polyline->elevation = elevation;
+    REQUIRE(dwg_write_file(source.c_str(), dwg) == 0);
+    dwg_free(dwg);
+    std::free(dwg);
+  }
+  std::string path = source;
+  for (int pass = 0; pass < 2; ++pass) {
+    INFO("pass " << pass);
+    AppCommandState st;
+    std::vector<std::string> log;
+    REQUIRE(ImportLibreCadFile(st, path.c_str(), log, /*asDxf=*/false));
+    REQUIRE(st.drawing.userPolylineOffsets.size() == 2);
+    REQUIRE(st.drawing.userPolylineOffsets[1] - st.drawing.userPolylineOffsets[0] == 3);
+    for (int i = 0; i < 3; ++i) {
+      const auto v = st.drawing.vertex(st.drawing.userPolylineOffsets[0] + i);
+      CHECK(v.x + st.drawing.worldDocumentOriginX == Catch::Approx(world(points[i], 0)).margin(1e-3));
+      CHECK(v.y + st.drawing.worldDocumentOriginY == Catch::Approx(world(points[i], 1)).margin(1e-3));
+      CHECK(v.z == Catch::Approx(world(points[i], 2)).margin(1e-3));
+    }
+    path = (dir.path / ("saved" + std::to_string(pass) + ".dwg")).string();
+    REQUIRE(ExportDwgFile(st, path.c_str(), log));
+    // Saved back as the entity it came from: one LWPOLYLINE in the plate's plane, not a 3D polyline.
+    Dwg_Data saved{};
+    REQUIRE(dwg_read_file(path.c_str(), &saved) < DWG_ERR_CRITICAL);
+    int nLw = 0, nPoly3d = 0;
+    for (BITCODE_BL o = 0; o < saved.num_objects; ++o) {
+      const Dwg_Object& obj = saved.object[o];
+      nPoly3d += obj.fixedtype == DWG_TYPE_POLYLINE_3D ? 1 : 0;
+      if (obj.fixedtype != DWG_TYPE_LWPOLYLINE)
+        continue;
+      ++nLw;
+      const Dwg_Entity_LWPOLYLINE* lw = obj.tio.entity->tio.LWPOLYLINE;
+      CHECK(lw->extrusion.x == Catch::Approx(nz[0]).margin(1e-6));
+      CHECK(lw->extrusion.y == Catch::Approx(nz[1]).margin(1e-6));
+      CHECK(lw->extrusion.z == Catch::Approx(nz[2]).margin(1e-6));
+      CHECK(lw->elevation == Catch::Approx(elevation).margin(1e-6));
+      REQUIRE(lw->num_points == 3);
+      for (int i = 0; i < 3; ++i) {
+        CHECK(lw->points[i].x == Catch::Approx(points[i].x).margin(1e-6));
+        CHECK(lw->points[i].y == Catch::Approx(points[i].y).margin(1e-6));
+      }
+    }
+    CHECK(nLw == 1);
+    CHECK(nPoly3d == 0);
+    dwg_free(&saved);
+  }
+}
+
+TEST_CASE("DWG import reads every vertex of an R2000 3D polyline (issue #1788)", "[dwg][libredwg][issue1788]") {
+  ScratchDir dir("dwg-1788-poly3d-r2000");
+  const auto path = (dir.path / "poly3d.dwg").string();
+  const dwg_point_3d points[] = {{0.0, 0.0, 1.0}, {10.0, 0.0, 2.0}, {10.0, 10.0, 3.0}, {0.0, 10.0, 4.0}};
+  {
+    Dwg_Data* dwg = dwg_new_Document(R_2000, 1, 0);
+    REQUIRE(dwg != nullptr);
+    auto* model = dwg_model_space_object(dwg)->tio.object->tio.BLOCK_HEADER;
+    auto* polyline = dwg_add_POLYLINE_3D(model, 4, points);
+    REQUIRE(polyline != nullptr);
+    polyline->flag |= 1;  // closed
+    REQUIRE(dwg_write_file(path.c_str(), dwg) == 0);
+    dwg_free(dwg);
+    std::free(dwg);
+  }
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportLibreCadFile(st, path.c_str(), log, /*asDxf=*/false));
+  REQUIRE(st.drawing.userPolylineOffsets.size() == 2);
+  REQUIRE(st.drawing.userPolylineOffsets[1] - st.drawing.userPolylineOffsets[0] == 4);
+  REQUIRE(st.drawing.userPolylineClosed.size() == 1);
+  CHECK(st.drawing.userPolylineClosed[0] == 1);
+  for (int i = 0; i < 4; ++i) {
+    const auto v = st.drawing.vertex(st.drawing.userPolylineOffsets[0] + i);
+    CHECK(v.x + st.drawing.worldDocumentOriginX == Catch::Approx(points[i].x).margin(1e-6));
+    CHECK(v.y + st.drawing.worldDocumentOriginY == Catch::Approx(points[i].y).margin(1e-6));
+    CHECK(v.z == Catch::Approx(points[i].z).margin(1e-6));
+  }
+}
+
 TEST_CASE("DWG preserves the plan model view in native viewport data", "[dwg][libredwg]") {
   ScratchDir dir("dwg-model-view");
   const auto path = (dir.path / "view.dwg").string();

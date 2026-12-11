@@ -14,6 +14,14 @@ std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st)
   // references (REQ-107, #606) are written, so none of the three is here.
   add("table(s)", dwg_table_export::CountSkippedTables(st));
   add("pipe run(s)", dwg_solid_export::CountSkippedPipeRuns(st));
+  // Issue #1788: Civil 3D content of the opened drawing that no DWG writer keeps.
+  for (const auto& [className, count] : st.drawing.sourceDrawing.civilEntities)
+    add(("Civil 3D " + className + " object(s) (not kept; at most their drawn geometry is saved)").c_str(),
+        static_cast<size_t>(count));
+  add("AutoCAD table(s) in the R2010+ format (GoSurvey cannot read them; not saved)",
+      static_cast<size_t>(st.drawing.sourceDrawing.unreadTables));
+  add("other Civil 3D object(s) (styles and settings; not kept)",
+      static_cast<size_t>(st.drawing.sourceDrawing.civilObjects));
   // REQ-366, issue #607: dimensions now write as real DIMSTYLE/DIMENSION_* objects (see
   // FillFromState) — "dimension(s)" removed from this loss list the same way #631 removed "block
   // reference(s)" once blocks got a real writer.
