@@ -478,6 +478,10 @@ void EditorViewport::ClearTransientInput() {
   m_Snap = {};
   m_Tracking = {};
   m_TrackHint = {};
+  m_TrackPoints.clear();  // a cancelled or changed command takes its tracking points with it
+  m_TrackDwellTimer.stop();
+  m_TrackDwellArmed = false;
+  m_TrackDwellDone = false;
   m_State.viewportSnapPickValid = false;
   m_State.resolvedPointZValid = false;
 }

@@ -183,6 +183,18 @@ TEST_CASE("Tracking: a path finds where it crosses an object, and the perpendicu
   CHECK_FALSE(CadSnap::FindTrackingAlignment(18.3, 20.1, points, 0.5, &st).onFeature);
 }
 
+TEST_CASE("Tracking: path features are ranked from the cursor, not from each other", "[snap][otrack]") {
+  AppCommandState st;
+  for (const double x : {15.4, 15.7}) {
+    st.drawing.pushLine(CadLineRecord{x, 10.0, 0.0, x, 30.0, 0.0});
+    st.drawing.userLineAttrs.push_back(EntityAttributes{});
+  }
+  const std::vector<ray3d::Vec3> points{{10.0, 20.0, 0.0}};
+  const CadSnap::TrackingHit hit = CadSnap::FindTrackingAlignment(15.0, 20.1, points, 0.5, &st);
+  REQUIRE(hit.onFeature);
+  CHECK(hit.x == Approx(15.4));  // 15.7 is 0.7 from the cursor, outside the aperture
+}
+
 TEST_CASE("Snap: an arc offers its ends, the quadrants inside its sweep and its chord midpoints",
           "[snap][issue1700]") {
   AppCommandState st;

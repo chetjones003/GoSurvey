@@ -38,7 +38,7 @@ point lands on a real endpoint or intersection instead of near it.
 **Geometric center** and **Apparent intersection** ship **off** — if you want either, tick it first.
 
 Two related settings live in **Settings → Drafting**: **Aperture (screen px)** (default 14.0), the size of
-the snap target box — a snap is offered within half of it (7 px by default) of the cursor — and **Snap indicator half-size (px)** (default
+the diameter of the snap target circle — a snap is offered within half of it (7 px by default) of the cursor — and **Snap indicator half-size (px)** (default
 15.0), the size of the glyph drawn at the candidate.
 
 When two candidates are equally close, the higher-priority one wins. **Grips of selected objects
