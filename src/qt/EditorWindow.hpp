@@ -116,6 +116,7 @@ private:
   void UpdateAdaptiveDocks();
   void BuildDraftingInput();
   void RefreshDraftingInput(const QString& hint = {});
+  void PlaceDynamicInput();
   /// The command line's prompt: the active step's prompt read the same way as the cursor's, options clickable.
   void RefreshCommandBarPrompt(const QString& hint);
   void ResetDraftingInput();

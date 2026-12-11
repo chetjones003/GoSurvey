@@ -25,6 +25,7 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/QtAnnotations.cpp
   src/qt/EditorViewport.cpp
   src/qt/EditorViewportSelection.cpp
+  src/qt/EditorViewportTracking.cpp
   src/qt/EditorViewportControls.cpp
   src/qt/EditorProjects.cpp
   src/qt/EditorProjectSettings.cpp

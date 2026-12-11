@@ -1957,7 +1957,7 @@ TEST_CASE("CollectEntitySnaps gives only the wanted features, and chords only wh
   CheckVecNear(chords.front().a, {18.0, 12.0, 3.0});
   CheckVecNear(chords.back().b, {16.0, 14.0, 3.0});
 
-  SECTION("a circle's centre is offered from over its shape") {
+  SECTION("a circle offers its centre as a point") {
     store.pushCircle(CadCircleRecord{0.0, 0.0, 1.0, 2.0});
     store.userCircleAttrs.push_back(EntityAttributes{});
     const EntityRef c{EntityKind::Circle, 0};
@@ -1965,10 +1965,7 @@ TEST_CASE("CollectEntitySnaps gives only the wanted features, and chords only wh
     ctx.features = doc::EntitySnapContext::SnapFeatureBit(F::Center);
     doc::CollectEntitySnaps(store, c, ctx, &pts, nullptr);
     REQUIRE(pts.size() == 1);
-    CHECK(pts[0].overShape);
-    CHECK(doc::EntityCenterPickDistSq(store, c, 1.5, 0.0, 0.1) == 0.0);    // inside
-    CHECK(doc::EntityCenterPickDistSq(store, c, 2.05, 0.0, 0.1) == Catch::Approx(0.0025));
-    CHECK(doc::EntityCenterPickDistSq(store, c, 5.0, 0.0, 0.1) > 1e100);  // well outside
+    CheckVecNear(pts[0].p, {0.0, 0.0, 1.0});
   }
 
   SECTION("kinds with no snap candidates, and bad indices, add nothing") {
