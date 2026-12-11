@@ -1,0 +1,13 @@
+{
+  "connections": [
+    {
+      "name": "gasketFace",
+      "nominalSize": "8in",
+      "role": "inlet"
+    }
+  ],
+  "name": "8in_BLIND_FLANGE",
+  "nominalSize": "8in",
+  "partType": "flange",
+  "pressureClass": "CS150"
+}

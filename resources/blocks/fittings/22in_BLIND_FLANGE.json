@@ -1,0 +1,13 @@
+{
+  "connections": [
+    {
+      "name": "gasketFace",
+      "nominalSize": "22in",
+      "role": "inlet"
+    }
+  ],
+  "name": "22in_BLIND_FLANGE",
+  "nominalSize": "22in",
+  "partType": "flange",
+  "pressureClass": "CS150"
+}

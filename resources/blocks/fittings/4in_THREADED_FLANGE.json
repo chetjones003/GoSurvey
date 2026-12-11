@@ -1,0 +1,18 @@
+{
+  "connections": [
+    {
+      "name": "gasketFace",
+      "nominalSize": "4in",
+      "role": "inlet"
+    },
+    {
+      "name": "threadedFace",
+      "nominalSize": "4in",
+      "role": "inlet"
+    }
+  ],
+  "name": "4in_THREADED_FLANGE",
+  "nominalSize": "4in",
+  "partType": "flange",
+  "pressureClass": "CS150"
+}
