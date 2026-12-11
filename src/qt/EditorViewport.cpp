@@ -51,6 +51,8 @@ QString QtAsset(const QString& relative);
 #include <QLayout>
 #include <QWheelEvent>
 #include <algorithm>
+#include <limits>
+#include <optional>
 #include <fstream>
 #include <cassert>
 #include "CadCommands.hpp"
@@ -215,6 +217,9 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   connect(&m_ObjectHoverTimer, &QTimer::timeout, this, &EditorViewport::ShowObjectHoverCard);
   m_GripMenuTimer.setSingleShot(true);
   m_GripMenuTimer.setInterval(500);
+  m_TrackDwellTimer.setSingleShot(true);
+  m_TrackDwellTimer.setInterval(kTrackDwellMs);
+  connect(&m_TrackDwellTimer, &QTimer::timeout, this, &EditorViewport::ToggleTrackPoint);
   connect(&m_GripMenuTimer, &QTimer::timeout, this, &EditorViewport::ShowGripMenu);
   m_ViewAnimTimer.setInterval(16);
   connect(&m_ViewAnimTimer, &QTimer::timeout, this, [this] { StepViewAnimation(); });
@@ -1651,8 +1656,10 @@ void EditorViewport::paintGL() {
   if (m_Ready && m_PointerInside && m_State.active != AppCommandState::Kind::Pan &&
       m_State.active != AppCommandState::Kind::Orbit &&
       !childAt(mapFromGlobal(QCursor::pos())) &&
-      (paperSpace || !viewcube::Contains(cube, m_Last.x(), m_Last.y())))
+      (paperSpace || !viewcube::Contains(cube, m_Last.x(), m_Last.y()))) {
+    DrawObjectTracking(painter);
     DrawCursor(painter);
+  }
   if (frameTimer.isValid()) {
     const QString text = QString("Viewport paint: %1 ms").arg(frameTimer.nsecsElapsed() / 1e6, 0, 'f', 2);
     const QRect label = painter.fontMetrics().boundingRect(text).adjusted(-8, -4, 8, 4);
@@ -1676,7 +1683,7 @@ void EditorViewport::DrawCursor(QPainter& painter) {
   painter.setBrush(Qt::NoBrush);
   double x = std::floor(m_Last.x()) + 0.5;
   double y = std::floor(m_Last.y()) + 0.5;
-  if (m_Snap.valid && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
+  if ((m_Snap.valid || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
     const Camera camera = CadViewCamera(m_State);
     float sx = 0.f, sy = 0.f;
     camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z,
@@ -1693,6 +1700,178 @@ void EditorViewport::DrawCursor(QPainter& painter) {
     painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
   }
   painter.drawRect(QRectF(x - half, y - half, half * 2.0, half * 2.0));
+  painter.restore();
+}
+
+namespace {
+[[nodiscard]] bool SamePoint(const ray3d::Vec3& a, const ray3d::Vec3& b) {
+  return std::abs(a.x - b.x) <= 1e-9 && std::abs(a.y - b.y) <= 1e-9 && std::abs(a.z - b.z) <= 1e-9;
+}
+}  // namespace
+
+// Object snap tracking (OTRACK). Runs after the object snap: a real snap in the aperture wins, and the
+// tracking paths only steer a cursor that nothing snapped. The points last until the next pick or the
+// end of the command.
+void EditorViewport::ApplyObjectTracking(bool snapping, float tolWorld) {
+  m_Tracking = {};
+  if (!snapping || !m_State.objectSnapTracking || m_TrackCommand != m_State.active) {
+    m_TrackPoints.clear();
+    m_TrackCommand = m_State.active;
+  }
+  if (!snapping || !m_State.objectSnapTracking) {
+    m_TrackHint = {};
+    m_TrackDwellArmed = false;
+    m_TrackDwellTimer.stop();
+    return;
+  }
+  if (m_TrackPoints.empty()) return;
+  if (!m_Snap.valid) {
+    m_Tracking = CadSnap::FindTrackingAlignment(m_Cursor.x, m_Cursor.y, m_TrackPoints, tolWorld, &m_State);
+    if (m_Tracking.valid) m_Cursor = {m_Tracking.x, m_Tracking.y, m_Tracking.z};
+  }
+  if (!m_Tracking.valid && CursorLeftTrackPoints()) m_TrackPoints.clear();
+}
+
+// Moving away releases the tracking points: the cursor is off every path and outside the box the points
+// span, grown by kTrackReleasePx. Every crossing of two paths lies inside that box, so heading for one
+// keeps them.
+bool EditorViewport::CursorLeftTrackPoints() const {
+  const Camera camera = CadViewCamera(m_State);
+  double left = std::numeric_limits<double>::infinity(), top = left;
+  double right = -left, bottom = -left;
+  for (const ray3d::Vec3& p : m_TrackPoints) {
+    float sx = 0.f, sy = 0.f;
+    camera.WorldToScreen(p.x, p.y, p.z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+    if (!std::isfinite(sx) || !std::isfinite(sy)) return false;
+    left = std::min(left, static_cast<double>(sx)); right = std::max(right, static_cast<double>(sx));
+    top = std::min(top, static_cast<double>(sy)); bottom = std::max(bottom, static_cast<double>(sy));
+  }
+  return m_Last.x() < left - kTrackReleasePx || m_Last.x() > right + kTrackReleasePx ||
+         m_Last.y() < top - kTrackReleasePx || m_Last.y() > bottom + kTrackReleasePx;
+}
+
+// What the cursor rests on: the snapped point, else the centre of the outline under it. Resting there
+// for kTrackDwellMs toggles it as a tracking point, so passing over objects acquires nothing.
+//
+// A rest only counts again once the cursor has really left: slipping off the aperture's edge and back
+// keeps the same rest, so a point just acquired is not dropped by the hand's own jitter.
+void EditorViewport::ArmTrackingDwell() {
+  std::optional<ray3d::Vec3> target;
+  bool fromHint = false;
+  if (m_Snap.valid && m_Snap.kind != CadSnap::Kind::Grip) {
+    target = ray3d::Vec3{m_Snap.x, m_Snap.y, m_Snap.z};
+  } else if (m_TrackHint.valid) {
+    target = ray3d::Vec3{m_TrackHint.x, m_TrackHint.y, m_TrackHint.z};
+    fromHint = true;
+  }
+  if (!m_State.objectSnapTracking) {
+    m_TrackDwellArmed = false;
+    m_TrackDwellTimer.stop();
+    return;
+  }
+  if (!target) {
+    m_TrackDwellTimer.stop();
+    if (m_TrackDwellArmed) {
+      float sx = 0.f, sy = 0.f;
+      CadViewCamera(m_State).WorldToScreen(m_TrackDwellPoint.x, m_TrackDwellPoint.y, m_TrackDwellPoint.z,
+          static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+      const double away = std::hypot(sx - m_Last.x(), sy - m_Last.y());
+      if (!std::isfinite(away) || away > 2.0 * static_cast<double>(m_State.objectSnapAperturePx))
+        m_TrackDwellArmed = false;
+    }
+    return;
+  }
+  if (m_TrackDwellArmed && SamePoint(*target, m_TrackDwellPoint)) {  // the same rest
+    m_TrackDwellFromHint = m_TrackDwellFromHint && fromHint;
+    if (!m_TrackDwellDone && !m_TrackDwellTimer.isActive()) m_TrackDwellTimer.start();
+    return;
+  }
+  m_TrackDwellPoint = *target;
+  m_TrackDwellFromHint = fromHint;
+  m_TrackDwellArmed = true;
+  m_TrackDwellDone = false;
+  m_TrackDwellTimer.start();
+}
+
+void EditorViewport::ToggleTrackPoint() {
+  if (!m_TrackDwellArmed || m_TrackDwellDone) return;
+  m_TrackDwellDone = true;
+  const auto it = std::find_if(m_TrackPoints.begin(), m_TrackPoints.end(),
+                               [&](const ray3d::Vec3& p) { return SamePoint(p, m_TrackDwellPoint); });
+  if (it != m_TrackPoints.end()) {
+    // Only resting on the point itself drops it. Crossing a circle's outline on the way to a second
+    // point would otherwise throw away the centre just acquired.
+    if (!m_TrackDwellFromHint) m_TrackPoints.erase(it);
+  } else {
+    if (m_TrackPoints.size() >= kMaxTrackPoints) m_TrackPoints.erase(m_TrackPoints.begin());
+    m_TrackPoints.push_back(m_TrackDwellPoint);
+  }
+  update();
+}
+
+// Tracking points as a small cross, the hovered centre with its snap marker, and a dotted path from
+// each point the cursor is locked to, out through the cursor to the edge of the drawing.
+void EditorViewport::DrawObjectTracking(QPainter& painter) {
+  if (m_TrackPoints.empty() && !m_TrackHint.valid) return;
+  const Camera camera = CadViewCamera(m_State);
+  const auto screen = [&](double x, double y, double z, QPointF* out) {
+    float sx = 0.f, sy = 0.f;
+    camera.WorldToScreen(x, y, z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+    *out = QPointF(sx, sy);
+    return std::isfinite(sx) && std::isfinite(sy);
+  };
+  const QColor green = QColor::fromRgbF(0.15f, 0.92f, 0.38f);
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  painter.setBrush(Qt::NoBrush);
+  QPointF cursor;
+  if (m_Tracking.valid && screen(m_Cursor.x, m_Cursor.y, m_Cursor.z, &cursor)) {
+    painter.setPen(QPen(green, 1.0, Qt::DotLine));
+    const double reach = static_cast<double>(width() + height());
+    for (const int from : {m_Tracking.horizontalFrom, m_Tracking.verticalFrom}) {
+      QPointF origin;
+      if (from < 0 || !screen(m_TrackPoints[static_cast<std::size_t>(from)].x,
+                              m_TrackPoints[static_cast<std::size_t>(from)].y,
+                              m_TrackPoints[static_cast<std::size_t>(from)].z, &origin)) continue;
+      const QPointF along = cursor - origin;
+      const double length = std::hypot(along.x(), along.y());
+      if (length < 1.0) continue;  // the cursor is on the point itself
+      painter.drawLine(origin, cursor + along * (reach / length));
+    }
+    if (m_Tracking.onFeature) {  // the object snap's own marker for what the path found
+      const double half = static_cast<double>(std::clamp(m_State.objectSnapGlyphHalfPx, 3.f, 48.f));
+      painter.setPen(QPen(green, 2.0));
+      if (m_Tracking.kind == CadSnap::Kind::Perpendicular) {
+        painter.drawLine(cursor + QPointF(-half, half), cursor + QPointF(half, half));
+        painter.drawLine(cursor + QPointF(-half, half), cursor + QPointF(-half, -half));
+        painter.drawPolyline(QPolygonF({cursor + QPointF(-half, 0.0), cursor + QPointF(0.0, 0.0),
+                                        cursor + QPointF(0.0, half)}));
+      } else {
+        painter.drawLine(cursor + QPointF(-half, -half), cursor + QPointF(half, half));
+        painter.drawLine(cursor + QPointF(-half, half), cursor + QPointF(half, -half));
+      }
+    }
+  }
+  painter.setPen(QPen(green, 1.5));
+  for (const ray3d::Vec3& p : m_TrackPoints) {
+    QPointF at;
+    if (!screen(p.x, p.y, p.z, &at)) continue;
+    painter.drawLine(at + QPointF(-4.0, 0.0), at + QPointF(4.0, 0.0));
+    painter.drawLine(at + QPointF(0.0, -4.0), at + QPointF(0.0, 4.0));
+  }
+  QPointF hint;  // a snap in the aperture shows its own marker; the hint would be a second one
+  if (m_TrackHint.valid && !m_Snap.valid && screen(m_TrackHint.x, m_TrackHint.y, m_TrackHint.z, &hint)) {
+    const double half = static_cast<double>(std::clamp(m_State.objectSnapGlyphHalfPx, 3.f, 48.f));
+    painter.setPen(QPen(green, 2.0));
+    if (m_TrackHint.kind == CadSnap::Kind::GeometricCenter) {  // the same markers the snap itself shows
+      painter.drawRect(QRectF(hint.x() - half, hint.y() - half, half * 2.0, half * 2.0));
+      const double cross = half * 0.42;
+      painter.drawLine(hint + QPointF(-cross, -cross), hint + QPointF(cross, cross));
+      painter.drawLine(hint + QPointF(-cross, cross), hint + QPointF(cross, -cross));
+    } else {
+      painter.drawEllipse(hint, half * 0.85, half * 0.85);
+    }
+  }
   painter.restore();
 }
 
@@ -1875,7 +2054,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
                                 // HATCH picks an area: a snap would move the pick onto its boundary.
                                 m_State.active != AppCommandState::Kind::Hatch;
     m_Snap = midCmdUsesSnap ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State,
-        true, camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height())), exclude,
+        true, CadSnap::WorldToleranceFromPixels(static_cast<float>(std::max(1, height())),
+            camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f), exclude,
         &ray, onlyKind) : CadSnap::Hit{};
     if (gripActive && !objectSelectionStep) {
       const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), m_Last.x(), m_Last.y()};
@@ -1884,8 +2064,11 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       if (gripSnap.valid && (!m_Snap.valid || CadSnap::Priority(gripSnap.kind) > CadSnap::Priority(m_Snap.kind)))
         m_Snap = gripSnap;
     }
+    // The pick lands where the cursor showed it: on a tracking path when it was locked to one.
+    ApplyObjectTracking(midCmdUsesSnap, CadSnap::WorldToleranceFromPixels(
+        static_cast<float>(std::max(1, height())), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
     if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
-    else if (m_State.entityGripMoveActive) {
+    else if (m_State.entityGripMoveActive && !m_Tracking.valid) {
       float orthoX = static_cast<float>(m_Cursor.x), orthoY = static_cast<float>(m_Cursor.y);
       ApplyOrthoConstrainFromAnchor(m_State, m_State.entityGripAnchorX, m_State.entityGripAnchorY,
           &orthoX, &orthoY, m_State.orthoMode);
@@ -1903,6 +2086,12 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     m_State.uiCursorWorldZ = static_cast<float>(m_Cursor.z);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
+    if (midCmdUsesSnap) {  // a pick spends the tracking points; the next point starts clean
+      m_TrackPoints.clear();
+      m_Tracking = {};
+      m_TrackDwellArmed = false;
+      m_TrackDwellTimer.stop();
+    }
     if (submitLockedInput && submitLockedInput()) { event->accept(); update(); return; }
     if (m_State.active == AppCommandState::Kind::None && paperModifyActive &&
         m_State.activeSpaceIndex >= 0 && !InFloatingModelSpace(m_State)) {
@@ -2517,9 +2706,11 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     m_Snap = textMoveGrip ? FindGripMoveSnap(m_Last, m_Cursor,
         {true, SelectedEntity::Type::Annotation, m_State.mtextGripAnnotationIndex}) : midCmdUsesSnap
         ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State, true,
-            camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height())), {},
-            &ray, onlyKind)
+            CadSnap::WorldToleranceFromPixels(static_cast<float>(std::max(1, height())),
+                camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f), {},
+            &ray, onlyKind, &m_TrackHint)
         : CadSnap::Hit{};
+    if (!midCmdUsesSnap || textMoveGrip) m_TrackHint = {};
     if (!textMoveGrip && !objectSelectionStep &&
         (!m_State.selection.empty() || !m_State.selectedSurveyPointIndices.empty()) && !m_State.selBoxWaitingSecond) {
       const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), m_Last.x(), m_Last.y()};
@@ -2607,6 +2798,9 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       m_State.gripMenuHoverWhich = -1;
       m_State.gripMenuHoverDwell.armed = false;
     }
+    ApplyObjectTracking(midCmdUsesSnap && !textMoveGrip, CadSnap::WorldToleranceFromPixels(
+        static_cast<float>(std::max(1, height())), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
+    ArmTrackingDwell();
     if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
     m_State.viewportSnapPickValid = m_Snap.valid;
     m_State.viewportSnapPickLocalX = m_Cursor.x;
@@ -2715,6 +2909,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
     } else {
       m_Snap = {};
+      m_Tracking = {};
       DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
     }
   }

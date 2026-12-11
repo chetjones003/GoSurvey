@@ -251,6 +251,7 @@ void EditorViewport::UpdateSurveyPointGrip(QPointF screen) {
     }
   } else {
     m_Snap = {};
+    m_Tracking = {};
   }
   update();
 }
@@ -271,6 +272,7 @@ CadSnap::Hit EditorViewport::FindGripMoveSnap(QPointF screen, const ray3d::Vec3&
 void EditorViewport::UpdateTextMoveGrip(QPointF screen) {
   m_Last = screen;
   m_Snap = {};
+  m_Tracking = {};
   if (WorldPoint(screen, m_Cursor) || ViewPoint(screen, m_Cursor)) {
     m_Snap = FindGripMoveSnap(screen, m_Cursor,
         {true, SelectedEntity::Type::Annotation, m_State.mtextGripAnnotationIndex});
@@ -284,6 +286,7 @@ void EditorViewport::FinishSurveyPointGrip() {
   m_SurveyPointGripDrag.reset();
   if (m_Snap.valid) m_State.objectSnapKindOverrideValid = false;
   m_Snap = {};
+  m_Tracking = {};
   update();
   if (drag.drawingIndex != m_State.activeDrawingIdx || m_State.active != AppCommandState::Kind::None ||
       ActiveProjectPointsReadOnly(m_State) ||
@@ -330,6 +333,7 @@ bool EditorViewport::CancelGripEdit() {
   if (m_SurveyPointGripDrag) {
     m_SurveyPointGripDrag.reset();
     m_Snap = {};
+    m_Tracking = {};
     update();
     return true;
   }
@@ -472,6 +476,8 @@ void EditorViewport::DragAnnotationGrip(bool leftHeld) {
 
 void EditorViewport::ClearTransientInput() {
   m_Snap = {};
+  m_Tracking = {};
+  m_TrackHint = {};
   m_State.viewportSnapPickValid = false;
   m_State.resolvedPointZValid = false;
 }

@@ -222,7 +222,7 @@ The object-snap and survey-point display settings.
 | Setting | Default | What it controls |
 |---|---|---|
 | **Enable object snap** | On | Same switch as `F3` and the status-bar **OSNAP** button |
-| **Aperture (screen px)** | 14.0 | How near the cursor must be, in screen pixels, for a snap to be offered |
+| **Aperture (screen px)** | 14.0 | Size of the snap target box, in screen pixels: a snap is offered within half of it of the cursor |
 | **Snap indicator half-size (px)** | 15.0 | Size of the snap glyph drawn at the candidate point |
 
 Then the eight snap types:
