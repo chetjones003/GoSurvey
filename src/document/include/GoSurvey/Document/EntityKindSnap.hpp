@@ -35,12 +35,10 @@ enum class EntitySnapFeature : std::uint8_t {
   MarkerCenter,
 };
 
-/// One snap point. \ref overShape centres are offered while the cursor is anywhere over the shape
-/// (\ref EntityCenterPickDistSq), not only near the point.
+/// One snap point. A centre is a point like any other: offered only when the cursor is near it.
 struct EntitySnapPoint {
   EntitySnapFeature feature = EntitySnapFeature::Endpoint;
   ray3d::Vec3 p{0.0, 0.0, 0.0};
-  bool overShape = false;
 };
 
 /// One straight chord of an entity's drawn path, curves sampled the way they are drawn.
@@ -70,7 +68,6 @@ struct EntitySnapContext {
 
 namespace entitysnap_detail {
 
-constexpr double kHugePickDistSq = 1.e300;
 constexpr double kTwoPi = 6.28318530717958647692;
 /// Chords per arc and per bulged polyline segment, and per ellipse.
 constexpr int kArcSnapSeg = 24;
@@ -175,120 +172,6 @@ inline bool QuadrantDirections(const ucs::Ucs& curvePlane, const ucs::Ucs& activ
   return CurvePlane(cx, cy, cz, static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz));
 }
 
-/// "Cursor over the circle": 0 inside, the squared distance outside the rim within \p tolWorld,
-/// otherwise huge.
-[[nodiscard]] inline double CircleCenterPickDistSq(double wx, double wy, double cx, double cy, double r,
-                                                   double tolWorld) {
-  if (r <= 1.e-6)
-    return entitysnap_detail::kHugePickDistSq;
-  const double d = std::hypot(wx - cx, wy - cy);
-  if (d <= r)
-    return 0.0;
-  const double out = d - r;
-  if (out <= tolWorld)
-    return out * out;
-  return entitysnap_detail::kHugePickDistSq;
-}
-
-[[nodiscard]] inline bool EllipseContainsPoint(double wx, double wy, const CadEllipse& el) {
-  if (!EllipseIsFlat(el))
-    return false;  // a tilted ellipse is not picked in plan (GitHub #531)
-  const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-  if (ma < 1.e-8)
-    return false;
-  const double ux = static_cast<double>(el.majVx) / ma;
-  const double uy = static_cast<double>(el.majVy) / ma;
-  const double px = -uy;
-  const double py = ux;
-  const double mb = ma * static_cast<double>(el.ratio);
-  const double dx = wx - el.cx;
-  const double dy = wy - el.cy;
-  const double u = dx * ux + dy * uy;
-  const double v = dx * px + dy * py;
-  const double uu = u / std::max(ma, 1.e-8);
-  const double vv = v / std::max(mb, 1.e-8);
-  return (uu * uu + vv * vv) <= 1.0 + 1.e-5;
-}
-
-/// "Cursor over the ellipse", as \ref CircleCenterPickDistSq.
-[[nodiscard]] inline double EllipseCenterPickDistSq(double wx, double wy, const CadEllipse& el, double tolWorld) {
-  if (EllipseContainsPoint(wx, wy, el))
-    return 0.0;
-  constexpr int kSeg = 48;
-  constexpr double kTwoPi = entitysnap_detail::kTwoPi;
-  if (!EllipseIsFlat(el))
-    return entitysnap_detail::kHugePickDistSq;  // a tilted ellipse is not picked in plan (GitHub #531)
-  const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
-  if (ma < 1.e-8)
-    return entitysnap_detail::kHugePickDistSq;
-  const double ux = static_cast<double>(el.majVx) / ma;
-  const double uy = static_cast<double>(el.majVy) / ma;
-  const double px = -uy;
-  const double py = ux;
-  const double mb = ma * static_cast<double>(el.ratio);
-  double minD2 = entitysnap_detail::kHugePickDistSq;
-  for (int i = 0; i < kSeg; ++i) {
-    const double ang0 = kTwoPi * static_cast<double>(i) / static_cast<double>(kSeg);
-    const double ang1 = kTwoPi * static_cast<double>(i + 1) / static_cast<double>(kSeg);
-    const double c0 = std::cos(ang0);
-    const double s0 = std::sin(ang0);
-    const double c1 = std::cos(ang1);
-    const double s1 = std::sin(ang1);
-    const double x0 = el.cx + ux * (ma * c0) + px * (mb * s0);
-    const double y0 = el.cy + uy * (ma * c0) + py * (mb * s0);
-    const double x1 = el.cx + ux * (ma * c1) + px * (mb * s1);
-    const double y1 = el.cy + uy * (ma * c1) + py * (mb * s1);
-    minD2 = std::min(minD2, DistSqPointToSegment(wx, wy, x0, y0, x1, y1));
-  }
-  const double md = std::sqrt(std::min(std::max(minD2, 0.0), 1.e200));
-  if (md <= tolWorld)
-    return minD2;
-  return entitysnap_detail::kHugePickDistSq;
-}
-
-/// Even-odd test of (\p wx, \p wy) against the closed loop [\p v0, \p v1) of xyz-strided \p V.
-template <class VT>
-[[nodiscard]] bool PointInClosedPoly(double wx, double wy, const std::vector<VT>& V, int v0, int v1) {
-  const int n = v1 - v0;
-  if (n < 3)
-    return false;
-  bool c = false;
-  for (int i = 0, j = n - 1; i < n; j = i++) {
-    const double yi = static_cast<double>(V[static_cast<std::size_t>((v0 + i) * 3 + 1)]);
-    const double yj = static_cast<double>(V[static_cast<std::size_t>((v0 + j) * 3 + 1)]);
-    if ((yi > wy) == (yj > wy))
-      continue;
-    const double xi = static_cast<double>(V[static_cast<std::size_t>((v0 + i) * 3)]);
-    const double xj = static_cast<double>(V[static_cast<std::size_t>((v0 + j) * 3)]);
-    const double t = (yj - yi);
-    const double xInt = (t > 1.e-12 || t < -1.e-12) ? (xj - xi) * (wy - yi) / t + xi : xi;
-    if (wx < xInt)
-      c = !c;
-  }
-  return c;
-}
-
-/// "Cursor over the closed loop": 0 inside, otherwise the squared distance to its nearest edge.
-template <class VT>
-[[nodiscard]] double ClosedPolyGeometricPickDistSq(double wx, double wy, const std::vector<VT>& V, int v0, int v1) {
-  const int n = v1 - v0;
-  if (n < 3)
-    return entitysnap_detail::kHugePickDistSq;
-  double minD2 = entitysnap_detail::kHugePickDistSq;
-  for (int i = 0; i < n; ++i) {
-    const int ia = v0 + i;
-    const int ib = v0 + ((i + 1) % n);
-    const double ax = static_cast<double>(V[static_cast<std::size_t>(ia * 3)]);
-    const double ay = static_cast<double>(V[static_cast<std::size_t>(ia * 3 + 1)]);
-    const double bx = static_cast<double>(V[static_cast<std::size_t>(ib * 3)]);
-    const double by = static_cast<double>(V[static_cast<std::size_t>(ib * 3 + 1)]);
-    minD2 = std::min(minD2, DistSqPointToSegment(wx, wy, ax, ay, bx, by));
-  }
-  if (PointInClosedPoly(wx, wy, V, v0, v1))
-    return 0.0;
-  return minD2;
-}
-
 /// Area centroid of the closed loop [\p v0, \p v1) (the vertex mean when it has no area).
 template <class VT>
 [[nodiscard]] bool ClosedPolylineCentroid(const std::vector<VT>& V, int v0, int v1, double* outCx, double* outCy) {
@@ -375,9 +258,9 @@ struct Sink {
   std::vector<EntitySnapPoint>* points;
   std::vector<EntitySnapChord>* chords;
 
-  void point(EntitySnapFeature f, const ray3d::Vec3& p, bool overShape = false) const {
+  void point(EntitySnapFeature f, const ray3d::Vec3& p) const {
     if (points && ctx.wants(f))
-      points->push_back(EntitySnapPoint{f, p, overShape});
+      points->push_back(EntitySnapPoint{f, p});
   }
   void chord(const ray3d::Vec3& a, const ray3d::Vec3& b, bool exact = true) const {
     if (chords && ctx.chords)
@@ -406,7 +289,7 @@ inline void CircleSnaps(const CadDrawingEntityStore& store, std::size_t i, const
   if (!store.circleStoreWellFormed() || i >= store.circleCount())
     return;
   const CadCircleRecord c = store.circle(i);
-  s.point(EntitySnapFeature::Center, {c.cx, c.cy, c.cz}, /*overShape=*/true);
+  s.point(EntitySnapFeature::Center, {c.cx, c.cy, c.cz});
   if (!ctx.wants(EntitySnapFeature::Quadrant) || !(c.r > 1.e-6))
     return;
   // REQ-330: four points one radius out along the active UCS X/Y axes projected onto the circle's
@@ -481,8 +364,7 @@ inline void PolylineSnaps(const CadDrawingEntityStore& store, std::size_t pi, co
     return;
   double gcx = 0.0, gcy = 0.0;
   if (ClosedPolylineCentroid(store.userPolylineVerts, v0, v1, &gcx, &gcy))
-    s.point(EntitySnapFeature::GeometricCenter, {gcx, gcy, PolylineLoopMeanZ(store.userPolylineVerts, v0, v1)},
-            /*overShape=*/true);
+    s.point(EntitySnapFeature::GeometricCenter, {gcx, gcy, PolylineLoopMeanZ(store.userPolylineVerts, v0, v1)});
 }
 
 inline void ArcSnaps(const CadDrawingEntityStore& store, std::size_t i, const EntitySnapContext& ctx, const Sink& s) {
@@ -529,7 +411,7 @@ inline void EllipseSnaps(const CadDrawingEntityStore& store, std::size_t i, cons
   const double ma = std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
   if (ma < 1e-8)
     return;
-  s.point(EntitySnapFeature::Center, {el.cx, el.cy, el.z}, /*overShape=*/true);
+  s.point(EntitySnapFeature::Center, {el.cx, el.cy, el.z});
   // Sampled in the ellipse's own plane over the span it is drawn to (an elliptical arc walks only
   // its own part, flat or tilted, GitHub #531); each sample carries the height it really has.
   for (int k = 0; k < kEllSnapSeg; ++k)
@@ -670,36 +552,6 @@ inline void CollectEntitySnaps(const CadDrawingEntityStore& store, const EntityR
   case EntityKind::PointCloud:
     return;
   }
-}
-
-/// The "cursor is over the shape" distance for an \ref EntitySnapPoint::overShape centre of \p ref,
-/// measured at (\p x, \p y) in the shape's plan: 0 inside, small near the outline, huge elsewhere.
-[[nodiscard]] inline double EntityCenterPickDistSq(const CadDrawingEntityStore& store, const EntityRef& ref, double x,
-                                                   double y, double tolWorld) {
-  const std::size_t i = static_cast<std::size_t>(ref.index);
-  switch (ref.kind) {
-  case EntityKind::Circle:
-    if (ref.valid() && i < store.circleCount()) {
-      const CadCircleRecord c = store.circle(i);
-      return CircleCenterPickDistSq(x, y, c.cx, c.cy, c.r, tolWorld);
-    }
-    break;
-  case EntityKind::Ellipse:
-    if (ref.valid() && i < store.userEllipses.size()) {
-      const CadEllipse& el = store.userEllipses[i];
-      return EllipseIsFlat(el) ? EllipseCenterPickDistSq(x, y, el, tolWorld)
-                               : (x - el.cx) * (x - el.cx) + (y - el.cy) * (y - el.cy);
-    }
-    break;
-  case EntityKind::Polyline:
-    if (ref.valid() && i + 1 < store.userPolylineOffsets.size())
-      return ClosedPolyGeometricPickDistSq(x, y, store.userPolylineVerts, store.userPolylineOffsets[i],
-                                           store.userPolylineOffsets[i + 1]);
-    break;
-  default:
-    break;
-  }
-  return entitysnap_detail::kHugePickDistSq;
 }
 
 // -----------------------------------------------------------------------------------------------
