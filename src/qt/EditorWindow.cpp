@@ -1425,13 +1425,14 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
           QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
     return false;
   const bool dwgSave = !path.endsWith(".dxf", Qt::CaseInsensitive);
-  const bool hasDwgLoss = dwgSave && !m_State.drawing.sourceDrawing.skippedClasses.empty();
+  const auto sourceLosses = dwgSave ? ComputeDwgSourceExportLosses(m_State, version) : std::vector<DwgExportLoss>{};
+  const bool hasDwgLoss = !sourceLosses.empty();
   if (hasDwgLoss) {
     QStringList lines;
-    for (const auto& [className, count] : m_State.drawing.sourceDrawing.skippedClasses)
-      lines.append(QString("%1 %2").arg(count).arg(QString::fromUtf8(className.c_str())));
+    for (const auto& loss : sourceLosses)
+      lines.append(QString("%1 %2").arg(loss.count).arg(QString::fromUtf8(loss.label.c_str())));
     QMessageBox warning(QMessageBox::Warning, "Save drawing",
-                        "GoSurvey cannot preserve some objects in this DWG. Save anyway?",
+                        "Saving this DWG will omit some objects or object data. Save anyway?",
                         QMessageBox::Save | QMessageBox::Cancel, this);
     warning.setInformativeText("Choose Show Details for the affected classes and counts.");
     warning.setDetailedText(lines.join('\n'));

@@ -2531,7 +2531,6 @@ void EditorWindow::RunRibbonAction(const QString& id) {
 }
 
 bool EditorWindow::ConfirmDwgExport(const QString& path) {
-  const auto losses = ComputeDwgExportLosses(m_State);
   const bool overwriting = QFileInfo::exists(path);
   QDialog dialog(this);
   dialog.setObjectName("dwgExportWarning");
@@ -2565,6 +2564,7 @@ bool EditorWindow::ConfirmDwgExport(const QString& path) {
   scroll->setWidget(details);
   auto updateDetails = [&, details](int index) {
     const auto version = static_cast<DwgSaveVersion>(format->itemData(index).toInt());
+    const auto losses = ComputeDwgExportLosses(m_State, version);
     QStringList lines;
     if (!losses.empty()) {
       lines.append(QString("This export drops or changes (as %1):").arg(Text(DwgSaveVersionAcTag(version))));

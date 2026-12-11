@@ -296,7 +296,7 @@ bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::v
     std::filesystem::remove(staging, ec);
     return saved;
   }
-  if (!confirmedDwgLoss && !st.drawing.sourceDrawing.skippedClasses.empty()) {
+  if (!confirmedDwgLoss && !ComputeDwgSourceExportLosses(st, st.dwgExportVersion).empty()) {
     std::error_code ec;
     if (std::filesystem::exists(dst, ec) || ec) {
       log.push_back("DWG save — choose a new path or confirm overwriting with object loss.");

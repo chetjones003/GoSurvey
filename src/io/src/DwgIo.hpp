@@ -104,3 +104,7 @@ struct DwgExportLoss {
 /// from this one list, so they cannot disagree, and a loss disappears from both the moment the
 /// gap it names is fixed.
 std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st);
+std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st, DwgSaveVersion version);
+
+/// Reports unsupported source objects and source object data lost in the requested output version.
+std::vector<DwgExportLoss> ComputeDwgSourceExportLosses(const AppCommandState& st, DwgSaveVersion version);

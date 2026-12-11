@@ -1336,4 +1336,58 @@ TEST_CASE("DWG save names the Civil 3D objects and tables of the opened drawing 
   }));
 }
 
+TEST_CASE("GoSurvey opens the cells and placement of a native AutoCAD R2018 table",
+          "[dwg][libredwg][issue1788][native-table]") {
+  const auto path = SamplePath("autocad-r2018-native-table.dwg");
+  AppCommandState st;
+  std::vector<std::string> log;
+  REQUIRE(ImportDwgFile(st, path.c_str(), log));
+  REQUIRE(st.drawing.cadTables.size() == 1);
+  const CadTable& table = st.drawing.cadTables.front();
+  CHECK(table.insX + st.drawing.worldDocumentOriginX == Catch::Approx(12.5));
+  CHECK(table.insY + st.drawing.worldDocumentOriginY == Catch::Approx(23.75));
+  CHECK(table.cols == 2);
+  CHECK(table.cells.size() == 10);
+  CHECK(table.width == Catch::Approx(5.0));
+  CHECK(table.height == Catch::Approx(1.893333));
+  CHECK(table.mergeTitleRow);
+  CHECK(st.drawing.sourceDrawing.skippedClasses.empty());
+
+  ScratchDir dir("dwg-1788-native-table");
+  const auto saved = (dir.path / "table.dwg").string();
+  st.dwgExportVersion = DwgSaveVersion::R2018;
+  st.drawing.cadTables.front().cells[0] = "Reference documents";
+  REQUIRE(ExportDwgFile(st, saved.c_str(), log));
+  CHECK(LogContains(log, "wrote 1 editable model-space table(s)"));
+  AppCommandState reopened;
+  REQUIRE(ImportLibreCadFile(reopened, saved.c_str(), log, false));
+  REQUIRE(reopened.drawing.cadTables.size() == 1);
+  const auto& result = reopened.drawing.cadTables.front();
+  CHECK(result.cols == 2);
+  REQUIRE(result.cells.size() == 10);
+  CHECK(result.cells[0] == "Reference documents");
+  CHECK(result.mergeTitleRow);
+  CHECK(result.insX + reopened.drawing.worldDocumentOriginX == Catch::Approx(12.5));
+  CHECK(result.insY + reopened.drawing.worldDocumentOriginY == Catch::Approx(23.75));
+
+  const auto legacy = ComputeDwgSourceExportLosses(reopened, DwgSaveVersion::R2004);
+  REQUIRE(legacy.size() == 1);
+  CHECK(legacy.front().label == "ACAD_TABLE (saved as grid and text)");
+  CHECK(legacy.front().count == 1);
+
+  PaperLayout sheet;
+  sheet.name = "Table sheet";
+  sheet.paperTables.push_back(st.drawing.cadTables.front());
+  st.drawing.cadTables.clear();
+  st.drawing.paperLayouts.clear();
+  st.drawing.paperLayouts.push_back(std::move(sheet));
+  const auto sheets = (dir.path / "sheet-table.dwg").string();
+  REQUIRE(ExportDwgFile(st, sheets.c_str(), log));
+  AppCommandState paperView;
+  REQUIRE(ImportLibreCadFile(paperView, sheets.c_str(), log, false));
+  REQUIRE(paperView.drawing.paperLayouts.size() == 1);
+  REQUIRE(paperView.drawing.paperLayouts.front().paperTables.size() == 1);
+  CHECK(paperView.drawing.paperLayouts.front().paperTables.front().cells[0] == "Reference documents");
+}
+
 // REQ-113 / issue #765 — paper-space content through DXF export and DWG import.
