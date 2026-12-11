@@ -1082,7 +1082,7 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   if (CadDrawingInsUnitsOffered(fileInsUnits))
     st.drawing.drawingInsUnits = fileInsUnits;
   else if (fileInsUnits == kInsUnitsUsSurveyFeet)  // GoSurvey works in feet; the save writes 21 back
-    st.drawing.drawingInsUnits = 2;
+    st.drawing.drawingInsUnits = kInsUnitsFeet;
   // Issue #1788: keep the header values GoSurvey does not edit, so a DWG save can write them back,
   // and count the Civil 3D content a save cannot keep, so the save can say so.
   DrawingContent::SourceDrawing& source = st.drawing.sourceDrawing;
@@ -1091,28 +1091,24 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   source.insUnits = fileInsUnits;
   source.importedInsUnits = st.drawing.drawingInsUnits;
   source.measurement = static_cast<int>(dwg.header_vars.MEASUREMENT);
-  source.limMinX = dwg.header_vars.LIMMIN.x;
-  source.limMinY = dwg.header_vars.LIMMIN.y;
-  source.limMaxX = dwg.header_vars.LIMMAX.x;
-  source.limMaxY = dwg.header_vars.LIMMAX.y;
-  std::map<std::string, int> civilEntities;
+  source.linearUnits = dwg.header_vars.LUNITS;
+  source.linearPrecision = dwg.header_vars.LUPREC;
+  source.limitsMin = {dwg.header_vars.LIMMIN.x, dwg.header_vars.LIMMIN.y};
+  source.limitsMax = {dwg.header_vars.LIMMAX.x, dwg.header_vars.LIMMAX.y};
+  std::map<std::string, int> skippedClasses;
   for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
     const Dwg_Object& object = dwg.object[i];
-    if (object.fixedtype == DWG_TYPE_TABLE && object.tio.entity != nullptr && object.tio.entity->tio.TABLE != nullptr &&
-        object.tio.entity->tio.TABLE->num_rows == 0 && object.tio.entity->tio.TABLE->tdata.num_rows == 0)
-      ++source.unreadTables;  // LibreDWG leaves an R2010+ table's content undecoded
+    // The existing importer supports the pre-R2010 table representation.
+    if (dwg.header.version >= R_2010b && object.fixedtype == DWG_TYPE_TABLE)
+      ++skippedClasses["ACAD_TABLE"];
     if (object.type < 500 || object.type - 500 >= dwg.num_classes)
       continue;
     const char* name = dwg.dwg_class[object.type - 500].dxfname;
-    if (name == nullptr || (std::strncmp(name, "AECC_", 5) != 0 && std::strncmp(name, "AEC_", 4) != 0 &&
-                            std::strncmp(name, "AECS_", 5) != 0))
-      continue;
-    if (object.supertype == DWG_SUPERTYPE_ENTITY)
-      ++civilEntities[name];
-    else
-      ++source.civilObjects;
+    if (name != nullptr && (std::strncmp(name, "AECC_", 5) == 0 || std::strncmp(name, "AEC_", 4) == 0 ||
+                            std::strncmp(name, "AECS_", 5) == 0))
+      ++skippedClasses[name];
   }
-  source.civilEntities.assign(civilEntities.begin(), civilEntities.end());
+  source.skippedClasses.assign(skippedClasses.begin(), skippedClasses.end());
   // REQ-456 / issue #1010: point display travels with the drawing (PDMODE, PDSIZE).
   st.drawing.pdMode = static_cast<int>(dwg.header_vars.PDMODE);
   st.drawing.pdSize = dwg.header_vars.PDSIZE;
@@ -1450,13 +1446,16 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
       static_cast<BITCODE_BS>(keepSourceUnits ? source.insUnits : st.drawing.drawingInsUnits);
   if (source.present) {
     dwg->header_vars.MEASUREMENT = static_cast<BITCODE_BS>(source.measurement);
-    dwg->header_vars.LIMMIN = {source.limMinX, source.limMinY};
-    dwg->header_vars.LIMMAX = {source.limMaxX, source.limMaxY};
+    dwg->header_vars.LUNITS = static_cast<BITCODE_BS>(source.linearUnits);
+    dwg->header_vars.LUPREC = static_cast<BITCODE_BS>(source.linearPrecision);
+    dwg->header_vars.LIMMIN = {source.limitsMin[0], source.limitsMin[1]};
+    dwg->header_vars.LIMMAX = {source.limitsMax[0], source.limitsMax[1]};
   }
   dwg->header_vars.PDMODE = static_cast<BITCODE_BS>(st.drawing.pdMode);  // REQ-456 / issue #1010
   dwg->header_vars.PDSIZE = st.drawing.pdSize;
   if (st.drawing.drawingSettings.setDrawingVariables) {
-    dwg->header_vars.LUNITS = 2;
+    if (!source.present)
+      dwg->header_vars.LUNITS = 2;
     dwg->header_vars.AUNITS = static_cast<BITCODE_BS>(DrawingAunitsCode(st.drawing.drawingSettings.angularUnits));
   }
   FillFromState(st, dwg, hdr, log, outputVersion, asDxf);

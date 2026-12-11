@@ -1,6 +1,7 @@
 #pragma once
 
 #include <GoSurvey/Document/Linetype.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -238,11 +239,11 @@ struct DrawingContent : CadDrawingEntityStore {
     int insUnits = 0;          ///< The file's own INSUNITS, which may be one GoSurvey does not offer (21 = US survey feet).
     int importedInsUnits = 0;  ///< drawingInsUnits right after the open; if the user changes the unit, theirs wins.
     int measurement = 0;       ///< MEASUREMENT: 0 = imperial, 1 = metric.
-    double limMinX = 0.0, limMinY = 0.0, limMaxX = 0.0, limMaxY = 0.0;  ///< LIMMIN / LIMMAX.
-    /// Civil 3D entities by class name (AECC_FEATURE_LINE, ...), which a DWG save cannot keep.
-    std::vector<std::pair<std::string, int>> civilEntities;
-    int civilObjects = 0;  ///< Other Civil 3D objects (styles, settings, display reps), also not kept.
-    int unreadTables = 0;  ///< AutoCAD tables in the R2010+ format, which LibreDWG cannot decode.
+    int linearUnits = 2;       ///< LUNITS.
+    int linearPrecision = 4;   ///< LUPREC.
+    std::array<double, 2> limitsMin{}, limitsMax{};
+    /// Source entities and dictionary objects the DWG writer cannot preserve, by DXF class.
+    std::vector<std::pair<std::string, int>> skippedClasses;
   };
   SourceDrawing sourceDrawing;
   /// The drawing's Drawing Settings (REQ-357): per tab, undoable, saved in the trailer JSON.

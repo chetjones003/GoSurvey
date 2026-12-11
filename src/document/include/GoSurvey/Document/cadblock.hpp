@@ -2320,12 +2320,14 @@ inline constexpr double kInchesPerMeterInternational = 1.0 / 0.0254;
   return 0;
 }
 
-/// True for an INSUNITS code the drawing unit offers (REQ-357): Unitless, Inches, Feet,
-/// Millimeters, Meters. Importers adopt only these and leave the unit unchanged otherwise.
+inline constexpr int kInsUnitsFeet = 2;
+
 /// INSUNITS code of US survey feet, the unit of most Civil 3D drawings in the US. GoSurvey opens
 /// it as Feet and a DWG save writes it back (issue #1788).
 inline constexpr int kInsUnitsUsSurveyFeet = 21;
 
+/// True for an INSUNITS code the drawing unit offers (REQ-357): Unitless, Inches, Feet,
+/// Millimeters, Meters. Importers adopt only these and leave the unit unchanged otherwise.
 [[nodiscard]] inline bool CadDrawingInsUnitsOffered(int code) {
   return code == 0 || code == 1 || code == 2 || code == 4 || code == 6;
 }

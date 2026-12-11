@@ -38,6 +38,32 @@ static bool AppendDwgAnnotationScaleObject(Dwg_Data* dwg, const CadAnnotationSca
   return sc->name != nullptr;
 }
 
+static void WriteDwgScaleDictionary(Dwg_Data* dwg, const char* name, const std::vector<BITCODE_HV>& handles) {
+  if (handles.empty())
+    return;
+  Dwg_Object_DICTIONARY* list = dwg_add_DICTIONARY(dwg, name, nullptr, 0);
+  int error = 0;
+  const Dwg_Object* listObj = list != nullptr ? dwg_obj_generic_to_object(list, &error) : nullptr;
+  if (listObj == nullptr || error != 0)
+    return;
+  const BITCODE_RLL listHandle = listObj->handle.value;
+  for (size_t i = 0; i < handles.size(); ++i) {
+    const std::string key = "A" + std::to_string(i);
+    if (dwg_add_DICTIONARY_item(list, key.c_str(), handles[i]) == nullptr)
+      continue;
+    Dwg_Object* scaleObj = dwg_resolve_handle_silent(dwg, handles[i]);
+    if (scaleObj == nullptr || scaleObj->tio.object == nullptr)
+      continue;
+    auto* scale = scaleObj->tio.object;
+    scale->ownerhandle = dwg_add_handleref(dwg, 4, listHandle, scaleObj);
+    scale->reactors = static_cast<BITCODE_H*>(std::calloc(1, sizeof(BITCODE_H)));
+    if (scale->reactors != nullptr) {
+      scale->num_reactors = 1;
+      scale->reactors[0] = dwg_add_handleref(dwg, 4, listHandle, nullptr);
+    }
+  }
+}
+
 static void WriteAnnotationScalesFromState(const AppCommandState& st, Dwg_Data* dwg,
                                            std::vector<std::string>& log,
                                            DwgExportAnnotContext* annotCtx, DwgSaveVersion outputVersion) {
@@ -63,30 +89,8 @@ static void WriteAnnotationScalesFromState(const AppCommandState& st, Dwg_Data* 
         DwgExportAnnotContextRegisterScale(annotCtx, s.name, scaleHandle);
     }
   }
-  // Issue #1788: AutoCAD finds CANNOSCALE and the scale list through ACAD_SCALELIST. Without it,
-  // AutoCAD rebuilt its default list on open and reset the current scale to 1:1.
-  if (!listed.empty()) {
-    Dwg_Object_DICTIONARY* list = dwg_add_DICTIONARY(dwg, "ACAD_SCALELIST", nullptr, 0);
-    int error = 0;
-    const Dwg_Object* listObj = list != nullptr ? dwg_obj_generic_to_object(list, &error) : nullptr;
-    if (listObj != nullptr && error == 0) {
-      const BITCODE_RLL listHandle = listObj->handle.value;
-      for (size_t i = 0; i < listed.size(); ++i) {
-        Dwg_Object* dictObj = dwg_resolve_handle_silent(dwg, listHandle);
-        Dwg_Object* scaleObj = dwg_resolve_handle_silent(dwg, listed[i]);
-        if (dictObj == nullptr || scaleObj == nullptr || scaleObj->tio.object == nullptr)
-          continue;
-        const std::string key = "A" + std::to_string(i);
-        dwg_add_DICTIONARY_item(dictObj->tio.object->tio.DICTIONARY, key.c_str(), listed[i]);
-        scaleObj = dwg_resolve_handle_silent(dwg, listed[i]);  // adding the item may grow the object array
-        scaleObj->tio.object->ownerhandle = dwg_add_handleref(dwg, 4, listHandle, scaleObj);
-        scaleObj->tio.object->num_reactors = 1;
-        scaleObj->tio.object->reactors = static_cast<BITCODE_H*>(std::calloc(1, sizeof(BITCODE_H)));
-        if (scaleObj->tio.object->reactors != nullptr)
-          scaleObj->tio.object->reactors[0] = dwg_add_handleref(dwg, 4, listHandle, nullptr);
-      }
-    }
-  }
+  // AutoCAD resolves CANNOSCALE through ACAD_SCALELIST.
+  WriteDwgScaleDictionary(dwg, "ACAD_SCALELIST", listed);
   if (nWritten > 0) {
     log.push_back("CAD export — wrote " + std::to_string(nWritten) +
                   " annotation SCALE object(s) (issue #622).");
@@ -99,16 +103,18 @@ static void WriteViewportZoomScalesFromState(const AppCommandState& st, Dwg_Data
     return;
   if (LibreDwgVersionFromExport(outputVersion) < R_2007)
     return;
-  size_t nWritten = 0;
+  std::vector<BITCODE_HV> listed;
   for (const CadAnnotationScale& s : st.drawing.viewportZoomScales) {
     CadAnnotationScale tagged = s;
     tagged.name = std::string(kViewportZoomScaleDwgPrefix) + s.name;
     BITCODE_HV scaleHandle = 0;
     if (AppendDwgAnnotationScaleObject(dwg, tagged, &scaleHandle))
-      ++nWritten;
+      listed.push_back(scaleHandle);
   }
-  if (nWritten > 0) {
-    log.push_back("CAD export — wrote " + std::to_string(nWritten) +
+  // GoSurvey preset names belong outside AutoCAD's annotation scale picker.
+  WriteDwgScaleDictionary(dwg, "GOSURVEY_VIEWPORT_ZOOM_SCALES", listed);
+  if (!listed.empty()) {
+    log.push_back("CAD export — wrote " + std::to_string(listed.size()) +
                   " viewport zoom SCALE object(s) (REQ-458).");
   }
 }
@@ -285,7 +291,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         return false;
       for (int vi = vStart; vi <= vEndIncl; ++vi)
         if (static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size() &&
-            st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.f && vi != vEndIncl)
+            st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.f && (runClosed || vi != vEndIncl))
           return false;
       std::vector<ray3d::Vec3> ocs;
       double size = 0.0;
@@ -338,7 +344,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           break;
         }
       }
-      if (is3d && emitTiltedLwPolyline(vStart, vEndIncl, runClosed))
+      if (emitTiltedLwPolyline(vStart, vEndIncl, runClosed))
         return;
       if (is3d) {
         std::vector<dwg_point_3d> pts3(static_cast<size_t>(runNv));
@@ -1002,8 +1008,10 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
   // REQ-170 / REQ-201, issue #614: every drop and degradation, named and counted, from the ONE
   // scan the pre-export warning dialog also reads — so the log and the dialog cannot disagree, and
   // nothing is silently dropped.
-  for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st))
-    log.push_back("CAD export — drops " + std::to_string(loss.count) + " " + loss.label + ".");
+  if (asDxf) {
+    for (const DwgExportLoss& loss : ComputeDwgExportLossesImpl(st))
+      log.push_back("CAD export — drops " + std::to_string(loss.count) + " " + loss.label + ".");
+  }
   (void)dwg;
 }
 
