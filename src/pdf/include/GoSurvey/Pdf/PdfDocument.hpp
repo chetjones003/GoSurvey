@@ -5,6 +5,7 @@
 // (fonts, caches) and is not safe to enter from two threads at once.
 // The PDFium library itself must already be initialised (PdfAttach_Init at startup).
 
+#include "GoSurvey/Core/OcrFontRaster.hpp"
 #include "GoSurvey/Pdf/PdfCoordExtract.hpp"
 #include "GoSurvey/Pdf/PdfSnap.hpp"
 #include "GoSurvey/Pdf/PdfViewerCore.hpp"
@@ -122,7 +123,8 @@ public:
   bool AuditPageData(int page, std::vector<DimText>& texts, std::vector<DimSeg>& segs, const std::function<bool()>& cancel);
 
   /// Read coordinates from selectable text, AutoCAD SHX comments, or SHX strokes in that order.
-  ExtractResult ExtractPageCoordinates(int page, const ObjBox& region, const std::filesystem::path& fonts);
+  ExtractResult ExtractPageCoordinates(int page, const ObjBox& region, const std::filesystem::path& fonts,
+                                      const std::function<bool()>& cancel = {}, OcrFontRaster rasterize = nullptr);
 
   static constexpr int kDisplayFlags = 0x01 /*FPDF_ANNOT*/ | 0x02 /*FPDF_LCD_TEXT*/;
 

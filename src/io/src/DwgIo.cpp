@@ -115,7 +115,7 @@ bool CopyDwgWithGoSurveyPayload(const char* srcUtf8, const char* dstUtf8, const 
   std::string oldJson;
   if (TryGoSurveyDwgPayloadFromBytes(bytes, oldJson))
     bytes.resize(bytes.size() - kFooter - oldJson.size());  // the body only: the old trailer is replaced
-  const std::string json = SerializeGoSurveyJson(st);
+  const std::string json = SerializeGoSurveyJson(st, /*preserveNativeDwgObjects=*/true);
   bytes += json;
   std::uint64_t n = static_cast<std::uint64_t>(json.size());
   for (int i = 0; i < 8; ++i)
@@ -255,7 +255,8 @@ const char* DrawingSaveRefusal(const AppCommandState& st) {
   return nullptr;
 }
 
-bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {
+bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
+                         bool confirmedDwgLoss) {
   if (const char* refusal = DrawingSaveRefusal(st)) {
     log.push_back(refusal);
     return false;
@@ -294,6 +295,13 @@ bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::v
     std::filesystem::remove(stagedFile, ec);
     std::filesystem::remove(staging, ec);
     return saved;
+  }
+  if (!confirmedDwgLoss && !ComputeDwgSourceExportLosses(st, st.dwgExportVersion).empty()) {
+    std::error_code ec;
+    if (std::filesystem::exists(dst, ec) || ec) {
+      log.push_back("DWG save — choose a new path or confirm overwriting with object loss.");
+      return false;
+    }
   }
   return ExportDwgFile(st, pathUtf8, log);
 }

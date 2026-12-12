@@ -176,9 +176,6 @@ static bool ImportPolylineMesh(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* o
         v = dwg_resolve_handle_silent(dwg, pm->vertex[i]->absolute_ref);
       appendVertex(v);
     }
-  } else {
-    for (Dwg_Object* v = get_first_owned_entity(obj); v != nullptr; v = get_next_owned_entity(obj, v))
-      appendVertex(v);
   }
   if (static_cast<int>(grid.size()) < m * n && pm->first_vertex != nullptr) {
     grid.clear();
@@ -273,9 +270,6 @@ static bool ImportPolylinePFace(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* 
         v = dwg_resolve_handle_silent(dwg, pf->vertex[i]->absolute_ref);
       inspectVertexObject(v);
     }
-  } else {
-    for (Dwg_Object* v = get_first_owned_entity(obj); v != nullptr; v = get_next_owned_entity(obj, v))
-      inspectVertexObject(v);
   }
   if ((static_cast<int>(positions.size()) < nv || static_cast<int>(faces.size()) < nf) &&
       pf->first_vertex != nullptr) {

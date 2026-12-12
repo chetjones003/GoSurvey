@@ -301,8 +301,8 @@ void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs) {
   const int tabHeight = tabs->height();
   docStrip->setFixedHeight(tabHeight);
   auto* docLayout = new QHBoxLayout(docStrip);
-  docLayout->setContentsMargins(0, 0, 0, 0);
-  docLayout->setSpacing(0);
+  docLayout->setContentsMargins(6, 0, 6, 0);
+  docLayout->setSpacing(2);
   tabs->setParent(docStrip);
   tabs->setExpanding(false);
   tabs->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
@@ -311,7 +311,7 @@ void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs) {
   newDrawingTab->setObjectName("drawingTabNew");
   newDrawingTab->setText("+");
   newDrawingTab->setToolTip("New drawing");
-  newDrawingTab->setFixedSize(22, 22);
+  newDrawingTab->setFixedSize(24, 24);
   newDrawingTab->setAutoRaise(true);
   docLayout->addWidget(newDrawingTab, 0, Qt::AlignVCenter);
   docLayout->addStretch(1);
@@ -401,7 +401,12 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   bodyLayout->addWidget(welcome);
 
   auto* actionRow = new QHBoxLayout();
+  actionRow->setContentsMargins(0, 0, 0, 0);
   actionRow->setSpacing(8);
+  // The row sits inside a resizable QScrollArea. Keep its child size hints in the
+  // scroll area's minimum-size calculation so DPI/style changes cannot squeeze
+  // the two-line cards down to a single line.
+  actionRow->setSizeConstraint(QLayout::SetMinimumSize);
   auto addActionCard = [&](const QString& name, const QString& iconName, const QString& titleText,
                            const QString& description, const QString& accent,
                            std::function<void()> action) {
@@ -430,18 +435,22 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
     icon->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(icon);
     auto* cardLayout = new QVBoxLayout();
-    cardLayout->setSpacing(0);
+    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->setSpacing(2);
+    cardLayout->setSizeConstraint(QLayout::SetMinimumSize);
     top->addLayout(cardLayout, 1);
     auto* arrow = new QLabel("→", card);
     arrow->setStyleSheet(QString("font-size:15px; color:%1; border:0;").arg(mutedColor));
     arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
     top->addWidget(arrow);
     auto* heading = new QLabel(titleText, card);
+    heading->setMinimumHeight(18);
     heading->setStyleSheet(QString("font-size:14px; font-weight:650; color:%1; border:0;").arg(textColor));
     heading->setAttribute(Qt::WA_TransparentForMouseEvents);
     cardLayout->addWidget(heading);
     auto* copy = new QLabel(description, card);
     copy->setWordWrap(true);
+    copy->setMinimumHeight(30);
     copy->setStyleSheet(QString("color:%1; border:0;").arg(mutedColor));
     copy->setAttribute(Qt::WA_TransparentForMouseEvents);
     cardLayout->addWidget(copy);
@@ -765,7 +774,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
         .arg(local.x, 0, 'f', 4).arg(local.y, 0, 'f', 4).arg(local.z, 0, 'f', 4)
         + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   |   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
     // Elided, never clipped: a coordinate missing its first digits would read as a valid one.
-    m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->width()));
+    m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->contentsRect().width()));
     m_Coordinates->setToolTip(readout);
     RefreshDraftingInput();
   };
@@ -777,8 +786,8 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   spaceBar->setObjectName("paperSpaceBar");
   spaceBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   auto* spaceRow = new QHBoxLayout(spaceBar);
-  spaceRow->setContentsMargins(0, 0, 4, 0);
-  spaceRow->setSpacing(2);
+  spaceRow->setContentsMargins(2, 0, 8, 0);
+  spaceRow->setSpacing(4);
   m_SpaceTabs = new DrawingDocumentTabBar(spaceBar, DrawingDocumentTabBar::Kind::Space);
   m_SpaceTabs->setObjectName("paperSpaceTabs");
   m_SpaceTabs->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -788,7 +797,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   manageLayouts->setText("☰");
   manageLayouts->setToolTip("Manage layouts");
   manageLayouts->setAccessibleName("Manage layouts");
-  manageLayouts->setFixedSize(20, 18);
+  manageLayouts->setFixedSize(22, 20);
   manageLayouts->setAutoRaise(true);
   spaceRow->addWidget(manageLayouts);
   spaceRow->addStretch(1);
@@ -797,7 +806,8 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   BuildDocks();
   UpdateChromeIcons();
   m_Coordinates = new QLabel(this);
-  statusBar()->setMinimumHeight(24);
+  m_Coordinates->setObjectName("statusCoordinates");
+  statusBar()->setMinimumHeight(28);
   // All permanent: QStatusBar hides its other items while a message shows, and the layout tabs must stay.
   statusBar()->addPermanentWidget(spaceBar, 1);
   auto* notice = new QLabel(this);
@@ -1414,9 +1424,25 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
           "DXF can omit GoSurvey-specific drawing data. Use DWG to keep the complete drawing. Save as DXF?",
           QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
     return false;
+  const bool dwgSave = !path.endsWith(".dxf", Qt::CaseInsensitive);
+  const auto sourceLosses = dwgSave ? ComputeDwgSourceExportLosses(m_State, version) : std::vector<DwgExportLoss>{};
+  const bool hasDwgLoss = !sourceLosses.empty();
+  if (hasDwgLoss) {
+    QStringList lines;
+    for (const auto& loss : sourceLosses)
+      lines.append(QString("%1 %2").arg(loss.count).arg(QString::fromUtf8(loss.label.c_str())));
+    QMessageBox warning(QMessageBox::Warning, "Save drawing",
+                        "Saving this DWG will omit some objects or object data. Save anyway?",
+                        QMessageBox::Save | QMessageBox::Cancel, this);
+    warning.setInformativeText("Choose Show Details for the affected classes and counts.");
+    warning.setDetailedText(lines.join('\n'));
+    warning.setDefaultButton(QMessageBox::Cancel);
+    if (warning.exec() != QMessageBox::Save)
+      return false;
+  }
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
   const std::size_t logBefore = m_Log.size();
-  const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log);
+  const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log, hasDwgLoss);
   m_State.dwgExportVersion = exportVersion;
   if (!saved) {
     const QString detail = m_Log.size() > logBefore ? QString::fromUtf8(m_Log.back().c_str()) : QStringLiteral("The drawing could not be saved. See the command log.");
@@ -1425,6 +1451,14 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
   if (saveCopy) {
     Refresh();
     return true;
+  }
+  if (hasDwgLoss) {
+    m_State.drawing.sourceDrawing.skippedClasses.clear();
+    auto& doc = m_State.documents[static_cast<size_t>(m_State.activeDrawingIdx)];
+    for (auto& snapshot : doc.undoStack)
+      snapshot.content.sourceDrawing.skippedClasses.clear();
+    for (auto& snapshot : doc.redoStack)
+      snapshot.content.sourceDrawing.skippedClasses.clear();
   }
   m_State.activeDocFilePath = path.toUtf8().toStdString(); m_State.activeDocSavedRevision = m_State.cadGpuRevision;
   m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.clear(); OnDrawingSaved(m_State.drawingTabs[m_State.activeDrawingIdx].uid);
@@ -2047,7 +2081,7 @@ void EditorWindow::Refresh() {
   }
   const std::string activePrompt = ActiveCommandPromptHint(m_State);
   const QString commandHint = QString::fromUtf8(activePrompt.data(), static_cast<int>(activePrompt.size()));
-  m_CommandBar->SetHint(commandHint);
+  RefreshCommandBarPrompt(commandHint);
   RefreshDraftingInput(commandHint);
   if (m_WindowTitle) {
     const auto title = m_DevelopmentBranchLabel.isEmpty()
@@ -2553,11 +2587,26 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   hoverWait.exec();
   const auto* hoverCard = m_Viewport->findChild<QLabel*>("viewportObjectHoverCard");
   const bool hoverVisible = hoverCard && hoverCard->isVisible() && hoverCard->text().contains("Survey point 741");
+  bool navigationSnap = false;
+  for (const auto kind : {AppCommandState::Kind::Pan, AppCommandState::Kind::Orbit}) {
+    const QString command = kind == AppCommandState::Kind::Pan ? QStringLiteral("PAN") : QStringLiteral("ORBIT");
+    m_State.viewportSnapPickValid = true;  // A snap left by the preceding drawing command.
+    Submit(command);
+    if (m_State.active != kind) { error = command + " did not activate"; return false; }
+    navigationSnap |= m_State.viewportSnapPickValid;
+    QCoreApplication::sendEvent(m_Viewport, &move);
+    navigationSnap |= m_State.viewportSnapPickValid;
+    CancelActiveCommand(m_State, m_Log);
+  }
   QEvent leave(QEvent::Leave);
   QCoreApplication::sendEvent(m_Viewport, &leave);
   m_State.drawing.surveyPoints.pop_back();
   if (!hoverVisible || hoverCard->isVisible()) {
     error = "Survey point rollover did not appear after dwelling and clear on leave";
+    return false;
+  }
+  if (navigationSnap) {
+    error = "PAN and ORBIT must clear object snaps";
     return false;
   }
   Submit("TS SETTINGS");

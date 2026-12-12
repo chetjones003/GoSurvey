@@ -1578,8 +1578,11 @@ bool DrawingSettingsFromJsonText(const std::string& jsonText, DrawingSettings* o
   return true;
 }
 
-std::string SerializeGoSurveyJson(const AppCommandState& st) {
-  return BuildRoot(st).dump(2);
+std::string SerializeGoSurveyJson(const AppCommandState& st, bool preserveNativeDwgObjects) {
+  json root = BuildRoot(st);
+  if (preserveNativeDwgObjects && !st.drawing.sourceDrawing.skippedClasses.empty())
+    root["document"]["sourceDwgSkippedClasses"] = st.drawing.sourceDrawing.skippedClasses;
+  return root.dump(2);
 }
 
 bool SaveGoSurveyTemplateFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {
@@ -1748,8 +1751,22 @@ bool LoadGoSurveyFromJsonUtf8(AppCommandState& st, std::string_view jsonUtf8, st
     RepositionAllSurveyPointLabels(st);
     int recreated = 0;
     for (size_t i = 0; i < st.drawing.surveyPoints.size(); ++i) {
-      if (st.drawing.surveyPoints[i].labelStyle != SurveyPointLabelStyle::None &&
-          FindSurveyLabelAnnIndex(st, st.drawing.surveyPoints[i]) < 0) {
+      auto& point = st.drawing.surveyPoints[i];
+      if (point.labelSuppressed) {
+        if (point.labelMtextAnnId != 0) EnsureSurveyPointLabelMtext(st, i, &log);
+        continue;
+      }
+      if (FindSurveyLabelAnnIndex(st, point) >= 0) continue;
+      if (point.labelStyle == SurveyPointLabelStyle::None) {
+        // Older Civil conversions could retain a visible named style with no generated label.
+        const auto& styles = st.drawing.surveyPointLabelStyles;
+        if (std::any_of(styles.begin(), styles.end(), [&](const auto& style) {
+              return style.name == point.labelStyleName && !style.civilTextContents.empty();
+            }))
+          point.labelStyle = ResolveSurveyPointLabelStyle(point, st.drawing.surveyPointStyles,
+                                                         st.drawing.surveyPointLabelStyles);
+      }
+      if (point.labelStyle != SurveyPointLabelStyle::None) {
         EnsureSurveyPointLabelMtext(st, i, &log);
         ++recreated;
       }

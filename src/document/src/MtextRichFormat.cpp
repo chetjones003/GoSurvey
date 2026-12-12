@@ -50,7 +50,7 @@ void SerializeRuns(const std::vector<RichRun>& runs, std::string* out) {
       if (r.paraAlign != 0)
         *out += std::string("[[pa:") + r.paraAlign + "]]";
       if (!r.paraList.empty())
-        *out += "[[li:" + r.paraList + "]]";
+        *out += "[[li:" + r.paraList + ":" + std::to_string(r.paraListDepth) + "]]";
     }
     paragraphStart = !r.text.empty() && r.text.back() == 0x0A;  // after a line break
     const bool h = r.heightFactor != 1.f, q = r.obliqueDeg != 0.f, t = r.tracking != 1.f, w = r.widthFactor != 1.f;

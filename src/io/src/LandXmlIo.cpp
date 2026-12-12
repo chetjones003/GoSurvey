@@ -19,6 +19,7 @@
 #include <sstream>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 
 namespace {
 
@@ -383,8 +384,9 @@ double MetersPerDrawingUnit(const AppCommandState& st) {
   }
 }
 
-/// Exactly three finite decimal numbers separated by white space; anything else is rejected.
-bool ParseTriple(const char* text, double out[3]) {
+/// Exactly three numbers separated by white space.
+template <typename Number>
+bool ParseTriple(const char* text, Number out[3]) {
   if (!text) return false;
   const std::string_view view(text);
   const char* p = view.data();
@@ -531,6 +533,9 @@ bool ImportLandXmlFile(AppCommandState& st, const char* pathUtf8, std::vector<st
         CadSurface surface;
         surface.name = name;
         surface.description = node.attribute("desc").as_string();
+        const pugi::xml_node faces = definition.child("Faces");
+        std::unordered_map<uint64_t, uint32_t> pointIndices;
+        bool invalidFaces = false;
         for (pugi::xml_node pnt : definition.child("Pnts").children("P")) {
           double v[3] = {0.0, 0.0, 0.0};
           if (!ParseTriple(pnt.text().as_string(), v)) {
@@ -546,6 +551,15 @@ bool ImportLandXmlFile(AppCommandState& st, const char* pathUtf8, std::vector<st
                           "\": its converted coordinates are not finite.");
             continue;
           }
+          if (faces) {
+            const std::string_view idText = pnt.attribute("id").as_string();
+            uint64_t id = 0;
+            const auto [end, error] = std::from_chars(idText.data(), idText.data() + idText.size(), id);
+            const auto index = static_cast<uint32_t>(surface.addedPointXyz.size() / 3);
+            if (error != std::errc() || end != idText.data() + idText.size() || id == 0 ||
+                !pointIndices.emplace(id, index).second)
+              invalidFaces = true;
+          }
           surface.addedPointXyz.push_back(lx);
           surface.addedPointXyz.push_back(ly);
           surface.addedPointXyz.push_back(lz);
@@ -554,9 +568,58 @@ bool ImportLandXmlFile(AppCommandState& st, const char* pathUtf8, std::vector<st
           log.push_back("IMPORTLANDXML — skipped surface \"" + name + "\": it has fewer than three usable points.");
           continue;
         }
-        if (definition.child("Faces"))
-          log.push_back("IMPORTLANDXML — surface \"" + name +
-                        "\": its triangle faces are not kept; GoSurvey triangulates the imported points.");
+        if (faces) {
+          auto tin = std::make_shared<CadTin>();
+          std::vector<bool> used(surface.addedPointXyz.size() / 3, false);
+          for (pugi::xml_node face : faces.children("F")) {
+            if (face.attribute("i").as_bool()) continue;
+            uint64_t ids[3] = {};
+            if (!ParseTriple(face.text().as_string(), ids) ||
+                ids[0] == ids[1] || ids[1] == ids[2] || ids[2] == ids[0]) {
+              invalidFaces = true;
+              break;
+            }
+            uint32_t indices[3] = {};
+            for (int i = 0; i < 3; ++i) {
+              const auto point = pointIndices.find(ids[i]);
+              if (point == pointIndices.end()) {
+                invalidFaces = true;
+                break;
+              }
+              indices[i] = point->second;
+            }
+            if (invalidFaces) break;
+            const double* a = &surface.addedPointXyz[3 * static_cast<size_t>(indices[0])];
+            const double* b = &surface.addedPointXyz[3 * static_cast<size_t>(indices[1])];
+            const double* c = &surface.addedPointXyz[3 * static_cast<size_t>(indices[2])];
+            const double area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if (!std::isfinite(area) || area == 0.0) {
+              invalidFaces = true;
+              break;
+            }
+            if (area < 0.0) std::swap(indices[1], indices[2]);
+            for (uint32_t index : indices) {
+              used[index] = true;
+              tin->indices.push_back(index);
+            }
+          }
+          if (invalidFaces || tin->indices.empty()) {
+            log.push_back("IMPORTLANDXML — skipped surface \"" + name +
+                          "\": its visible faces are missing or invalid.");
+            continue;
+          }
+          std::vector<uint32_t> remap(used.size());
+          for (size_t i = 0; i < used.size(); ++i) {
+            if (!used[i]) continue;
+            remap[i] = static_cast<uint32_t>(tin->vertsXyz.size() / 3);
+            const double* xyz = &surface.addedPointXyz[3 * i];
+            tin->vertsXyz.insert(tin->vertsXyz.end(), xyz, xyz + 3);
+          }
+          for (uint32_t& index : tin->indices) index = remap[index];
+          surface.addedPointXyz = {};
+          surface.tin = std::move(tin);
+          surface.importedFixedTin = true;
+        }
         surfaceNames.insert(name);
         newSurfaces.push_back(std::move(surface));
       }
@@ -627,7 +690,7 @@ bool ImportLandXmlFile(AppCommandState& st, const char* pathUtf8, std::vector<st
       ResolveConflictingWorldSurveyPoints(st, newPoints, false, 0, &log);
     size_t addedSurfaces = 0;
     for (CadSurface& surface : newSurfaces) {
-      if (!BuildSurfaceFromSources(st, surface, log)) {
+      if (!surface.importedFixedTin && !BuildSurfaceFromSources(st, surface, log)) {
         log.push_back("IMPORTLANDXML — skipped surface \"" + surface.name +
                       "\": its points could not be triangulated.");
         continue;

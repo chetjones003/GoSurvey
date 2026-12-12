@@ -71,6 +71,16 @@ json BuildRoot(const AppCommandState& st) {
   }
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;
   doc["drawingInsUnits"] = st.drawing.drawingInsUnits;
+  const auto& source = st.drawing.sourceDrawing;
+  if (source.present) {
+    doc["sourceDwgHeader"] = {{"insUnits", source.insUnits},
+                              {"importedInsUnits", source.importedInsUnits},
+                              {"measurement", source.measurement},
+                              {"linearUnits", source.linearUnits},
+                              {"linearPrecision", source.linearPrecision},
+                              {"limitsMin", source.limitsMin},
+                              {"limitsMax", source.limitsMax}};
+  }
   doc["drawingSettings"] = DrawingSettingsToJson(st.drawing.drawingSettings);  // REQ-357; additive: absent opens with the defaults
   doc["defaultPlottedTextHeightInches"] = st.drawing.defaultPlottedTextHeightInches;
   doc["currentLayer"] = st.drawing.currentLayer;
@@ -1254,9 +1264,17 @@ json BuildRoot(const AppCommandState& st) {
       if (!a.profileIds.empty()) o["profiles"] = a.profileIds;  // REQ-500: profile references, ids only
       if (!a.stationLabels.empty()) {  // REQ-492.4: station/offset labels, owned by the alignment
         json labels = json::array();
-        for (const alignment::StationOffsetLabel& l : a.stationLabels)
-          labels.push_back({{"fixed", l.fixed}, {"station", l.internalStation}, {"offset", l.offset},
-                            {"x", l.fixedPoint.x}, {"y", l.fixedPoint.y}});
+        for (const alignment::StationOffsetLabel& l : a.stationLabels) {
+          json lo = {{"fixed", l.fixed}, {"station", l.internalStation}, {"offset", l.offset},
+                     {"x", l.fixedPoint.x}, {"y", l.fixedPoint.y}};
+          if (l.dragged) {
+            lo["dragged"] = true;
+            lo["draggedX"] = l.draggedPoint.x;
+            lo["draggedY"] = l.draggedPoint.y;
+          }
+          if (l.showCoordinates) lo["showCoordinates"] = true;
+          labels.push_back(std::move(lo));
+        }
         o["stationLabels"] = std::move(labels);
       }
       if (!a.tables.empty()) {  // REQ-493: the table links, so dynamic tables keep following their alignment
@@ -1629,9 +1647,11 @@ json BuildRoot(const AppCommandState& st) {
     o["description"] = p.description;
     o["rawDescription"] = p.rawDescription;  // REQ-066; additive, no format-version bump
     o["layer"] = p.layer;
+    o["color"] = p.color;
     o["labelStyle"] = static_cast<int>(p.labelStyle);
     o["styleName"] = p.styleName;
     o["labelStyleName"] = p.labelStyleName;
+    o["labelSuppressed"] = p.labelSuppressed;
     o["labelMtextAnnId"] = p.labelMtextAnnId;  // annotation entity id since REQ-076, not an index
     survey.push_back(std::move(o));
   }

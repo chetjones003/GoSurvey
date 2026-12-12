@@ -51,6 +51,7 @@ QString QtAsset(const QString& relative);
 #include <QLayout>
 #include <QWheelEvent>
 #include <algorithm>
+#include <optional>
 #include <fstream>
 #include <cassert>
 #include "CadCommands.hpp"
@@ -144,29 +145,6 @@ static void AppendDashedPreviewSegment(std::vector<float>& lines, double ax, dou
   }
 }
 
-/// REQ-356: dismiss the grip menu once the pointer has been off it for one second. Polled rather than
-/// driven by Enter/Leave: an open popup grabs the mouse, and those events do not reliably reach it.
-class GripMenuDismissFilter final : public QObject {
-public:
-  explicit GripMenuDismissFilter(QMenu* menu) : QObject(menu), m_Menu(menu) {
-    m_Timer.setInterval(kTickMs);
-    connect(&m_Timer, &QTimer::timeout, this, [this] {
-      if (!m_Menu->isVisible()) return;
-      // A few pixels of slack so brushing the menu's edge does not start the countdown.
-      const bool over = m_Menu->geometry().adjusted(-6, -6, 6, 6).contains(QCursor::pos());
-      m_OffMs = over ? 0 : m_OffMs + kTickMs;
-      if (m_OffMs >= 1000) m_Menu->close();
-    });
-    m_Timer.start();
-  }
-
-private:
-  static constexpr int kTickMs = 100;
-  QMenu* m_Menu;
-  QTimer m_Timer;
-  int m_OffMs = 0;
-};
-
 static void AppendHighlightFloatVerts(const std::vector<float>& batch, std::vector<double>* out) {
   out->reserve(out->size() + batch.size());
   for (float v : batch)
@@ -213,6 +191,7 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
     : QOpenGLWidget(parent), m_State(state), m_Log(log), m_Renderer(std::make_unique<ViewportRenderer>()) {
   setObjectName("modelViewport");
   m_State.measureMtextHeight = MeasureQtMtextHeight;  // MTEXT auto-height uses the layout drawn here (#1667)
+  m_State.measureDrawnText = MeasureQtDrawnText;  // TEXT picks match the glyphs drawn here (#1624)
   setFocusPolicy(Qt::StrongFocus);
   setMouseTracking(true);
   setMinimumSize(240, 180);
@@ -224,8 +203,8 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   m_ObjectHoverCard->setAttribute(Qt::WA_TransparentForMouseEvents);
   m_ObjectHoverCard->setTextFormat(Qt::RichText);
   m_ObjectHoverCard->setWordWrap(true);
-  m_ObjectHoverCard->setMinimumWidth(148);
-  m_ObjectHoverCard->setMaximumWidth(260);
+  m_ObjectHoverCard->setMinimumWidth(230);
+  m_ObjectHoverCard->setMaximumWidth(350);
   auto* hoverShadow = new QGraphicsDropShadowEffect(m_ObjectHoverCard);
   hoverShadow->setBlurRadius(12);
   hoverShadow->setOffset(0, 3);
@@ -237,66 +216,10 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   connect(&m_ObjectHoverTimer, &QTimer::timeout, this, &EditorViewport::ShowObjectHoverCard);
   m_GripMenuTimer.setSingleShot(true);
   m_GripMenuTimer.setInterval(500);
-  connect(&m_GripMenuTimer, &QTimer::timeout, this, [this] {
-    const int entityIndex = m_State.gripMenuHoverEntityIndex;
-    const int which = m_State.gripMenuHoverWhich;
-    if (entityIndex < 0 || which < 0 || m_State.active != AppCommandState::Kind::None ||
-        m_State.selection.empty() || !m_PointerInside) return;
-    const std::uint64_t projectUid = m_State.activeDrawingIdx > 0 &&
-        m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size())
-        ? m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid : 0u;
-    const bool readOnly = projectUid && std::any_of(m_State.openProjects.begin(), m_State.openProjects.end(),
-        [projectUid](const auto& project) { return project.uid == projectUid && project.readOnly; });
-    if (readOnly) return;
-    const auto type = m_GripMenuType;
-    const float gx = static_cast<float>(m_GripMenuPoint.x), gy = static_cast<float>(m_GripMenuPoint.y);
-    m_State.gripMenuPendingEntityIndex = entityIndex;
-    m_State.gripMenuPendingWhich = which;
-    auto* menu = new QMenu(this);
-    menu->setAttribute(Qt::WA_DeleteOnClose);
-    QAction* lengthen = type == SelectedEntity::Type::LineSeg ? menu->addAction("Lengthen") : nullptr;
-    QAction* stretch = menu->addAction("Stretch");
-    const auto arm = [this, entityIndex, type, gx, gy](bool alongLine) {
-      const Camera camera = CadViewCamera(m_State);
-      const float tolerance = camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height()));
-      if (!TryBeginEntityGripAtLocal(m_State, gx, gy, tolerance) ||
-          m_State.entityGripType != type ||
-          m_State.entityGripEntityIndex != entityIndex) return;
-      m_State.entityGripLengthenMode = alongLine;
-      if (alongLine) {
-        const CadLineRecord seg = m_State.drawing.line(static_cast<size_t>(entityIndex));
-        const bool startGrip = m_State.entityGripWhich == 0;
-        const float dx = static_cast<float>(startGrip ? seg.x0 - seg.x1 : seg.x1 - seg.x0);
-        const float dy = static_cast<float>(startGrip ? seg.y0 - seg.y1 : seg.y1 - seg.y0);
-        const float length = std::hypot(dx, dy);
-        if (length > 1e-8f) {
-          m_State.entityGripLengthenDirX = dx / length;
-          m_State.entityGripLengthenDirY = dy / length;
-        }
-      }
-      m_GripMovedWithButton = false;
-      if (changed) changed();
-      update();
-    };
-    if (lengthen) connect(lengthen, &QAction::triggered, this, [arm] { arm(true); });
-    connect(stretch, &QAction::triggered, this, [arm] { arm(false); });
-    connect(menu, &QMenu::aboutToHide, this, [this] {
-      m_State.gripMenuPendingEntityIndex = -1;
-      m_State.gripMenuPendingWhich = -1;
-      // The popup swallowed every move while it was open, so the crosshair still sits on the grip.
-      // Once it is gone, put the crosshair where the pointer actually is.
-      QTimer::singleShot(0, this, [this] {
-        const QPoint global = QCursor::pos();
-        const QPointF local = mapFromGlobal(global);
-        if (!rect().contains(local.toPoint())) return;
-        QMouseEvent move(QEvent::MouseMove, local, QPointF(global), Qt::NoButton,
-                         QGuiApplication::mouseButtons(), QGuiApplication::keyboardModifiers());
-        mouseMoveEvent(&move);
-      });
-    });
-    new GripMenuDismissFilter(menu);
-    menu->popup(QCursor::pos());
-  });
+  m_TrackDwellTimer.setSingleShot(true);
+  m_TrackDwellTimer.setInterval(kTrackDwellMs);
+  connect(&m_TrackDwellTimer, &QTimer::timeout, this, &EditorViewport::ToggleTrackPoint);
+  connect(&m_GripMenuTimer, &QTimer::timeout, this, &EditorViewport::ShowGripMenu);
   m_ViewAnimTimer.setInterval(16);
   connect(&m_ViewAnimTimer, &QTimer::timeout, this, [this] { StepViewAnimation(); });
   m_MapTimer.setInterval(100);
@@ -596,6 +519,13 @@ void EditorViewport::paintGL() {
       m_State.activeSpaceIndex < static_cast<int>(m_State.drawing.paperLayouts.size());
   const Viewport* editing = sheet ? CadFloatingViewport(m_State) : nullptr;
   const bool paperSpace = sheet && editing == nullptr;
+  std::optional<SurveyPointMovePreview> surveyPreview;
+  if (m_SurveyPointGripDrag && m_SurveyPointGripDrag->drawingIndex == m_State.activeDrawingIdx) {
+    const auto& drag = *m_SurveyPointGripDrag;
+    if (drag.delta.x || drag.delta.y)
+      surveyPreview = SurveyPointMovePreview{drag.pointId, drag.labelOnly, drag.delta.x, drag.delta.y};
+  }
+  const auto* preview = surveyPreview ? &*surveyPreview : nullptr;
   const bool useResizePreview = m_Ready && !sheet && m_ResizePreview && m_Renderer->HasRenderedFrame();
   if (useResizePreview) {
     m_Renderer->BlitRenderedFrame(defaultFramebufferObject(), w, h);
@@ -1425,7 +1355,8 @@ void EditorViewport::paintGL() {
           inkPainter.setWindow(0, 0, w, h);
           inkPainter.setViewport(qRound(whole.left()) - area.left(), qRound(whole.top()) - area.top(), w, h);
           DrawQtViewportAnnotations(inkPainter, m_State, viewport, PaperViewportCamera(viewport, m_State.drawing),
-                                    static_cast<float>(w), static_cast<float>(h), m_SurveyLabelText);
+                                    static_cast<float>(w), static_cast<float>(h), m_AnnotationText,
+                                    &viewport == editing ? preview : nullptr);
         }
         painter.drawImage(area.topLeft(), ink);
       }
@@ -1449,7 +1380,7 @@ void EditorViewport::paintGL() {
     // Inside a viewport the sheet pass above drew them, at the viewport's own annotation scale.
     if (!editing)
       DrawQtModelAnnotations(painter, m_State, static_cast<float>(width()), static_cast<float>(height()),
-                             m_SurveyLabelText);
+                             m_AnnotationText, preview);
     DrawQtTransformAnnotationPreviews(painter, m_State, static_cast<float>(m_Cursor.x),
         static_cast<float>(m_Cursor.y), static_cast<float>(width()), static_cast<float>(height()));
     const Camera gripCamera = CadViewCamera(m_State);
@@ -1475,7 +1406,13 @@ void EditorViewport::paintGL() {
           if (selected.index >= 0 && ci < m_State.drawing.circleCount()) {
             const CadCircleRecord c = m_State.drawing.circle(ci);
             grips.push_back({c.cx, c.cy, c.cz});
-            if (CircleHasRadiusGrip(m_State, ci)) grips.push_back({c.cx + c.r, c.cy, c.cz});
+            if (CircleHasRadiusGrip(m_State, ci)) {
+              for (int q = 1; q <= 4; ++q) {  // issue #1624: quadrant grips
+                double gx = 0.0, gy = 0.0;
+                CadCircleGripPoint(c.cx, c.cy, c.r, q, &gx, &gy);
+                grips.push_back({gx, gy, c.cz});
+              }
+            }
           }
           break;
         }
@@ -1489,6 +1426,8 @@ void EditorViewport::paintGL() {
                 grips.push_back({m_State.drawing.vertex(k).x, m_State.drawing.vertex(k).y, m_State.drawing.vertex(k).z});
             }
             CadForEachPolylineArcMidGrip(m_State, selected.index,
+                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); });
+            CadForEachPolylineEdgeMidGrip(m_State, selected.index,  // issue #1624: edge stretch grips
                 [&](int, float x, float y, float z) { grips.push_back({x, y, z}); });
           }
           break;
@@ -1561,11 +1500,13 @@ void EditorViewport::paintGL() {
         case SelectedEntity::Type::Annotation: {
           if (selected.index >= 0 && static_cast<std::size_t>(selected.index) < m_State.drawing.cadAnnotations.size()) {
             const CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(selected.index)];
-            if (CadMtextHasFrameGrips(ann)) {
-              // Issue #1667: the frame's corners as drawn (rotated, annotative-scaled), then the insertion.
-              float xs[5], ys[5];
-              CadMtextGripPoints(m_State, ann, xs, ys);
-              for (int g = 0; g < 5; ++g) grips.push_back(CadAnnotationPlaneToLocal(ann, xs[g], ys[g]));
+            if (ann.surveyPointLabelForId >= 0) break;  // The owning survey point supplies both grips.
+            if (ann.kind == CadAnnotation::Kind::Text || CadMtextHasFrameGrips(ann)) {
+              if (m_State.mtextRichEditorOpen && !m_State.mtextRichEditorPaper &&
+                  m_State.mtextRichEditorAnnIndex == selected.index) break;
+              float x = ann.insX, y = ann.insY;
+              if (CadMtextHasFrameGrips(ann)) CadMtextInsertionFromBox(ann, &x, &y);
+              grips.push_back(CadAnnotationPlaneToLocal(ann, x, y));
             } else if (ann.kind == CadAnnotation::Kind::Mtext || ann.kind == CadAnnotation::Kind::Table) {
               grips = {{ann.boxMinX, ann.boxMinY, 0}, {ann.boxMaxX, ann.boxMinY, 0},
                        {ann.boxMaxX, ann.boxMaxY, 0}, {ann.boxMinX, ann.boxMaxY, 0}};
@@ -1621,7 +1562,8 @@ void EditorViewport::paintGL() {
         const bool dimHot = selected.type == SelectedEntity::Type::Annotation && m_State.dimGripMoveActive &&
             m_State.dimGripAnnotationIndex == selected.index && m_State.dimGripWhich == static_cast<int>(i);
         const bool mtextHot = selected.type == SelectedEntity::Type::Annotation && m_State.mtextGripMoveActive &&
-            m_State.mtextGripAnnotationIndex == selected.index && m_State.mtextGripCorner == static_cast<int>(i);
+            m_State.mtextGripAnnotationIndex == selected.index &&
+            m_State.mtextGripCorner == (grips.size() == 1 ? 4 : static_cast<int>(i));
         const bool hot = entityHot || dimHot || mtextHot;
         painter.setPen(QPen(Qt::white, 1));
         painter.setBrush(hot ? QColor("#f57842") : QColor("#3b82f6"));
@@ -1637,7 +1579,8 @@ void EditorViewport::paintGL() {
     }
   }
   if (!paperSpace) {
-    DrawQtSurveyPoints(painter, m_State, static_cast<float>(width()), static_cast<float>(height()));
+    DrawQtSurveyPoints(painter, m_State, static_cast<float>(width()), static_cast<float>(height()), preview);
+    PaintSurveyPointGrips(painter);
     painter.restore();
   }
   if (m_State.selBoxWaitingSecond) {
@@ -1712,8 +1655,10 @@ void EditorViewport::paintGL() {
   if (m_Ready && m_PointerInside && m_State.active != AppCommandState::Kind::Pan &&
       m_State.active != AppCommandState::Kind::Orbit &&
       !childAt(mapFromGlobal(QCursor::pos())) &&
-      (paperSpace || !viewcube::Contains(cube, m_Last.x(), m_Last.y())))
+      (paperSpace || !viewcube::Contains(cube, m_Last.x(), m_Last.y()))) {
+    DrawObjectTracking(painter);
     DrawCursor(painter);
+  }
   if (frameTimer.isValid()) {
     const QString text = QString("Viewport paint: %1 ms").arg(frameTimer.nsecsElapsed() / 1e6, 0, 'f', 2);
     const QRect label = painter.fontMetrics().boundingRect(text).adjusted(-8, -4, 8, 4);
@@ -1725,6 +1670,7 @@ void EditorViewport::paintGL() {
 }
 
 // REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
+
 void EditorViewport::DrawCursor(QPainter& painter) {
   const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, static_cast<float>(width()), static_cast<float>(height()));
   const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
@@ -1736,7 +1682,7 @@ void EditorViewport::DrawCursor(QPainter& painter) {
   painter.setBrush(Qt::NoBrush);
   double x = std::floor(m_Last.x()) + 0.5;
   double y = std::floor(m_Last.y()) + 0.5;
-  if (m_Snap.valid && !ViewportIsObjectSelectionStep(m_State)) {
+  if ((m_Snap.valid || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
     const Camera camera = CadViewCamera(m_State);
     float sx = 0.f, sy = 0.f;
     camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z,
@@ -1759,6 +1705,8 @@ void EditorViewport::DrawCursor(QPainter& painter) {
 void EditorViewport::enterEvent(QEnterEvent* event) {
   m_PointerInside = true;
   m_Last = event->position();
+  if (m_SurveyPointGripDrag && m_SurveyPointGripDrag->drawingIndex != m_State.activeDrawingIdx)
+    m_SurveyPointGripDrag.reset();
   RefreshCommandCursor();
   update();
   QOpenGLWidget::enterEvent(event);
@@ -1867,13 +1815,31 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
   }
   if (event->button() == Qt::LeftButton &&
       (m_State.entityGripMoveActive || m_State.dimGripMoveActive || m_State.mtextGripMoveActive)) {
+    if (m_State.mtextGripMoveActive && m_State.mtextGripCorner == 4) {
+      UpdateTextMoveGrip(m_Last);
+      if (m_Snap.valid) m_State.objectSnapKindOverrideValid = false;
+    }
     ClearEntityGripInteraction(m_State); ClearDimGripInteraction(m_State); ClearMtextGripInteraction(m_State);
     m_GripMovedWithButton = false;
     if (changed) changed(); update(); return;
   }
+  if (event->button() == Qt::LeftButton && InModel() && m_State.active == AppCommandState::Kind::None &&
+      !m_State.mtextRichEditorOpen && !(event->modifiers() & Qt::ShiftModifier) && !projectReadOnly()) {
+    if (m_SurveyPointGripDrag) {
+      UpdateSurveyPointGrip(m_Last);
+      FinishSurveyPointGrip();
+      event->accept();
+      return;
+    }
+    if (StartSurveyPointGrip(m_Last)) {
+      event->accept();
+      return;
+    }
+  }
   if (event->button() == Qt::RightButton) {
     if ((event->modifiers() & Qt::ShiftModifier) && snapMenuRequested) {
-      snapMenuRequested(event->globalPosition().toPoint());
+      if (m_State.active != AppCommandState::Kind::Pan && m_State.active != AppCommandState::Kind::Orbit)
+        snapMenuRequested(event->globalPosition().toPoint());
       event->accept(); return;
     }
     if (m_State.sectionPlaneGripDrag >= 0) {
@@ -1915,16 +1881,21 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
                                 // HATCH picks an area: a snap would move the pick onto its boundary.
                                 m_State.active != AppCommandState::Kind::Hatch;
     m_Snap = midCmdUsesSnap ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State,
-        true, camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height())), exclude,
+        true, CadSnap::WorldToleranceFromPixels(static_cast<float>(std::max(1, height())),
+            camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f), exclude,
         &ray, onlyKind) : CadSnap::Hit{};
     if (gripActive && !objectSelectionStep) {
+      const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), m_Last.x(), m_Last.y()};
       const CadSnap::Hit gripSnap = CadSnap::FindGripSnap(m_Cursor.x, m_Cursor.y, m_State,
-          camera.orthoHalfH * m_State.objectSnapAperturePx / static_cast<float>(std::max(1, height())));
+          camera.orthoHalfH * m_State.objectSnapAperturePx / static_cast<float>(std::max(1, height())), {}, &view);
       if (gripSnap.valid && (!m_Snap.valid || CadSnap::Priority(gripSnap.kind) > CadSnap::Priority(m_Snap.kind)))
         m_Snap = gripSnap;
     }
+    // The pick lands where the cursor showed it: on a tracking path when it was locked to one.
+    ApplyObjectTracking(midCmdUsesSnap, CadSnap::WorldToleranceFromPixels(
+        static_cast<float>(std::max(1, height())), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
     if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
-    else if (m_State.entityGripMoveActive) {
+    else if (m_State.entityGripMoveActive && !m_Tracking.valid) {
       float orthoX = static_cast<float>(m_Cursor.x), orthoY = static_cast<float>(m_Cursor.y);
       ApplyOrthoConstrainFromAnchor(m_State, m_State.entityGripAnchorX, m_State.entityGripAnchorY,
           &orthoX, &orthoY, m_State.orthoMode);
@@ -1942,6 +1913,12 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     m_State.uiCursorWorldZ = static_cast<float>(m_Cursor.z);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
+    if (midCmdUsesSnap) {  // a pick spends the tracking points; the next point starts clean
+      m_TrackPoints.clear();
+      m_Tracking = {};
+      m_TrackDwellArmed = false;
+      m_TrackDwellTimer.stop();
+    }
     if (submitLockedInput && submitLockedInput()) { event->accept(); update(); return; }
     if (m_State.active == AppCommandState::Kind::None && paperModifyActive &&
         m_State.activeSpaceIndex >= 0 && !InFloatingModelSpace(m_State)) {
@@ -2014,7 +1991,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         auto screenDistanceSq = [&](double x, double y) {
           float sx = 0.f, sy = 0.f;
           // Where its grips are drawn: in its own plane (issue #1700); a box drawn on the datum stays there.
-          const bool inPlane = CadMtextHasFrameGrips(annotation) ||
+          const bool inPlane = annotation.kind == CadAnnotation::Kind::Text || CadMtextHasFrameGrips(annotation) ||
               annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear;
           const ray3d::Vec3 q = inPlane ? CadAnnotationPlaneToLocal(annotation, x, y) : ray3d::Vec3{x, y, 0.0};
           camera.WorldToScreen(q.x, q.y, q.z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
@@ -2022,23 +1999,22 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         };
         double downX = m_Cursor.x, downY = m_Cursor.y;  // the press, in the annotation's plane coordinates
         const bool reachable = AnnotationGripCursor(annotation, &downX, &downY);
-        if (!reachable) {
+        if (!reachable || annotation.surveyPointLabelForId >= 0) {
           // Seen edge-on: there is no point of its plane under the cursor to drag.
-        } else if (annotation.kind == CadAnnotation::Kind::Mtext || annotation.kind == CadAnnotation::Kind::Table) {
-          // Issue #1667: a plain MTEXT's grips are its drawn (rotated, annotative-scaled) frame corners plus
-          // the insertion; a table and a survey-point label keep their axis-aligned box.
-          const bool frame = CadMtextHasFrameGrips(annotation);
+        } else if (annotation.kind == CadAnnotation::Kind::Text || annotation.kind == CadAnnotation::Kind::Mtext ||
+                   annotation.kind == CadAnnotation::Kind::Table) {
+          const bool insertionOnly = annotation.kind == CadAnnotation::Kind::Text || CadMtextHasFrameGrips(annotation);
           float xs[] = {annotation.boxMinX, annotation.boxMaxX, annotation.boxMaxX, annotation.boxMinX, annotation.insX};
           float ys[] = {annotation.boxMinY, annotation.boxMinY, annotation.boxMaxY, annotation.boxMaxY, annotation.insY};
-          if (frame) CadMtextGripPoints(m_State, annotation, xs, ys);
+          if (CadMtextHasFrameGrips(annotation)) CadMtextInsertionFromBox(annotation, &xs[4], &ys[4]);
           const float moveX = xs[4], moveY = ys[4];
           int grip = -1;
           double nearest = 100.0;
-          for (int i = 0; i < 4; ++i) {
+          for (int i = 0; !insertionOnly && i < 4; ++i) {
             const double distance = screenDistanceSq(xs[i], ys[i]);
             if (distance < nearest) { nearest = distance; grip = i; }
           }
-          if (frame || annotation.surveyPointLabelForId >= 0) {
+          if (insertionOnly || annotation.surveyPointLabelForId >= 0) {
             const double distance = screenDistanceSq(moveX, moveY);
             if (distance <= nearest) { nearest = distance; grip = 4; }
           }
@@ -2051,6 +2027,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             if (grip < 4) {
               const int opposite[] = {2, 3, 0, 1};
               m_State.mtextGripFixedCornerX = xs[opposite[grip]]; m_State.mtextGripFixedCornerY = ys[opposite[grip]];
+            } else {
+              m_State.mtextGripFixedCornerX = moveX;
+              m_State.mtextGripFixedCornerY = moveY;
             }
             m_State.mtextGripMoveActive = true;
             m_GripMovedWithButton = false;
@@ -2180,6 +2159,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       request.eyeRay = ray; request.eyeRayValid = true;
       request.lineTol = camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height()));
       request.orthoHalfH = camera.orthoHalfH; request.viewportHeightPx = static_cast<float>(height());
+      request.viewportWidthPx = static_cast<float>(width());
+      request.screenX = m_Last.x(); request.screenY = m_Last.y();
       request.modelSpace = InModel();
       const ViewportPickResult hit = ResolveViewportClickPick(m_State, request, request.lineTol * .5f);
       if (hit.family != ViewportPickFamily::None) {
@@ -2461,11 +2442,20 @@ void EditorViewport::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
   ClearObjectHoverCard();
+  if (m_SurveyPointGripDrag && m_SurveyPointGripDrag->drawingIndex != m_State.activeDrawingIdx)
+    m_SurveyPointGripDrag.reset();
+  if (m_SurveyPointGripDrag && !(event->buttons() & Qt::MiddleButton)) {
+    m_Last = event->position();
+    UpdateSurveyPointGrip(m_Last);
+    event->accept();
+    return;
+  }
   const QPointF delta = event->position() - m_Last;
   const Viewport* floatingViewport = CurrentViewport(m_State);
   const bool floatingLocked = InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked;
-  const bool leftCommandDrag = (event->buttons() & Qt::LeftButton) &&
-      (m_State.active == AppCommandState::Kind::Pan || m_State.active == AppCommandState::Kind::Orbit);
+  const bool navigationCommand = m_State.active == AppCommandState::Kind::Pan ||
+                                 m_State.active == AppCommandState::Kind::Orbit;
+  const bool leftCommandDrag = (event->buttons() & Qt::LeftButton) && navigationCommand;
   const bool commandOrbitDrag = leftCommandDrag && m_State.active == AppCommandState::Kind::Orbit;
   const bool middleOrbitDrag = (event->buttons() & Qt::MiddleButton) &&
       (event->modifiers() & Qt::ShiftModifier);
@@ -2496,15 +2486,14 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
   // tracking so a gesture that started in the drawing is not interrupted.
   const bool overCube = OverViewCube(m_Last);
   RefreshCommandCursor();
-  if (overCube && event->buttons() == Qt::NoButton) {
-    update();
-    return;
-  }
-  if (leftCommandDrag) {
-    m_Last = event->position();
-    if (changed) changed();
+  if (navigationCommand) {
+    if (leftCommandDrag && changed) changed();
     update();
     event->accept();
+    return;
+  }
+  if (overCube && event->buttons() == Qt::NoButton) {
+    update();
     return;
   }
   ClearTransientInput();
@@ -2540,14 +2529,20 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
                                  paperModifyActive || createPointsPlacement) && !objectSelectionStep &&
                                 // HATCH picks an area: a snap would move the pick onto its boundary.
                                 m_State.active != AppCommandState::Kind::Hatch;
-    m_Snap = midCmdUsesSnap
+    const bool textMoveGrip = m_State.mtextGripMoveActive && m_State.mtextGripCorner == 4;
+    m_Snap = textMoveGrip ? FindGripMoveSnap(m_Last, m_Cursor,
+        {true, SelectedEntity::Type::Annotation, m_State.mtextGripAnnotationIndex}) : midCmdUsesSnap
         ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State, true,
-            camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height())), {},
-            &ray, onlyKind)
+            CadSnap::WorldToleranceFromPixels(static_cast<float>(std::max(1, height())),
+                camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f), {},
+            &ray, onlyKind, &m_TrackHint)
         : CadSnap::Hit{};
-    if (!objectSelectionStep && !m_State.selection.empty() && !m_State.selBoxWaitingSecond) {
+    if (!midCmdUsesSnap || textMoveGrip) m_TrackHint = {};
+    if (!textMoveGrip && !objectSelectionStep &&
+        (!m_State.selection.empty() || !m_State.selectedSurveyPointIndices.empty()) && !m_State.selBoxWaitingSecond) {
+      const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), m_Last.x(), m_Last.y()};
       const CadSnap::Hit gripSnap = CadSnap::FindGripSnap(m_Cursor.x, m_Cursor.y, m_State,
-          camera.orthoHalfH * m_State.objectSnapAperturePx / static_cast<float>(std::max(1, height())));
+          camera.orthoHalfH * m_State.objectSnapAperturePx / static_cast<float>(std::max(1, height())), {}, &view);
       if (gripSnap.valid && (!m_Snap.valid || CadSnap::Priority(gripSnap.kind) > CadSnap::Priority(m_Snap.kind)))
         m_Snap = gripSnap;
     }
@@ -2576,7 +2571,13 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
         } else if (selected.type == SelectedEntity::Type::Circle && index < m_State.drawing.circleCount()) {
           const auto circle = m_State.drawing.circle(index);
           consider(selected, {circle.cx, circle.cy, circle.cz}, 0);
-          if (CircleHasRadiusGrip(m_State, index)) consider(selected, {circle.cx + circle.r, circle.cy, circle.cz}, 1);
+          if (CircleHasRadiusGrip(m_State, index)) {
+            for (int q = 1; q <= 4; ++q) {
+              double gx = 0.0, gy = 0.0;
+              CadCircleGripPoint(circle.cx, circle.cy, circle.r, q, &gx, &gy);
+              consider(selected, {gx, gy, circle.cz}, q);
+            }
+          }
         } else if (selected.type == SelectedEntity::Type::Arc && index < m_State.drawing.userArcs.size()) {
           const auto& arc = m_State.drawing.userArcs[index];
           // The same flat endpoints TryBeginEntityGripAtLocal grabs, so the menu arms the grip it shows.
@@ -2602,6 +2603,12 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
             const auto point = m_State.drawing.vertex(vi);
             consider(selected, {point.x, point.y, point.z}, vi - first);
           }
+          CadForEachPolylineArcMidGrip(m_State, selected.index, [&](int seg, float x, float y, float z) {
+            consider(selected, {x, y, z}, kPolyBulgeGripBase + seg);
+          });
+          CadForEachPolylineEdgeMidGrip(m_State, selected.index, [&](int seg, float x, float y, float z) {
+            consider(selected, {x, y, z}, kPolyEdgeGripBase + seg);
+          });
         }
       }
       if (hoverEntity != m_State.gripMenuHoverEntityIndex || hoverWhich != m_State.gripMenuHoverWhich || hoverType != m_GripMenuType) {
@@ -2618,6 +2625,9 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       m_State.gripMenuHoverWhich = -1;
       m_State.gripMenuHoverDwell.armed = false;
     }
+    ApplyObjectTracking(midCmdUsesSnap && !textMoveGrip, CadSnap::WorldToleranceFromPixels(
+        static_cast<float>(std::max(1, height())), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
+    ArmTrackingDwell();
     if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
     m_State.viewportSnapPickValid = m_Snap.valid;
     m_State.viewportSnapPickLocalX = m_Cursor.x;
@@ -2688,6 +2698,8 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       request.eyeRay = ray; request.eyeRayValid = true;
       request.lineTol = camera.orthoHalfH * 8.f / static_cast<float>(std::max(1, height()));
       request.orthoHalfH = camera.orthoHalfH; request.viewportHeightPx = static_cast<float>(height());
+      request.viewportWidthPx = static_cast<float>(width());
+      request.screenX = m_Last.x(); request.screenY = m_Last.y();
       request.modelSpace = InModel();
       const auto hover = ResolveViewportPick(m_State, request);
       m_State.viewportHoverSurveyPointIndex = hover.family == ViewportPickFamily::SurveyPoint ? hover.surveyPointIndex : -1;
@@ -2719,41 +2731,16 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       m_ObjectHoverTimer.start();
   } else if (m_State.mtextGripMoveActive || m_State.dimGripMoveActive) {
     // The work plane is edge-on (text standing in a front view): the grip's own plane may still be in sight.
-    m_Snap = {};
-    DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
+    if (m_State.mtextGripMoveActive && m_State.mtextGripCorner == 4) {
+      UpdateTextMoveGrip(m_Last);
+      if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
+    } else {
+      m_Snap = {};
+      m_Tracking = {};
+      DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
+    }
   }
   update();
-}
-
-void EditorViewport::RightPress(const QPoint& globalPosition) {
-  const bool hasSelection = !m_State.selection.empty() || !m_State.selectedSurveyPointIndices.empty();
-  if (CadRightClickIsTimed(m_State, hasSelection)) {
-    // Quick click = ENTER, held past the threshold = the menu, which appears as soon as the
-    // threshold passes if the button is still down.
-    m_RightPending = true;
-    m_RightGlobal = globalPosition;
-    m_RightHeld.start();
-    m_RightTimer.start(m_State.rightClickLongerClickMs);
-    return;
-  }
-  PerformRightClick(CadClassifyRightClick(m_State, hasSelection), globalPosition);
-}
-
-void EditorViewport::RightClickAsEnter() {
-  if (m_State.active != AppCommandState::Kind::None) {
-    char empty[2]{};
-    ProcessCommandLineSubmit(empty, sizeof(empty), m_State, m_Log);
-  } else if (m_State.lastCommand != AppCommandState::Kind::None) {
-    RepeatLastCommand(m_State, m_Log);
-  }
-}
-
-void EditorViewport::PerformRightClick(RightClickAction action, const QPoint& globalPosition) {
-  switch (action) {
-  case RightClickAction::Enter: RightClickAsEnter(); break;
-  case RightClickAction::RepeatLast: RepeatLastCommand(m_State, m_Log); break;
-  case RightClickAction::ShortcutMenu: if (contextMenuRequested) contextMenuRequested(globalPosition); break;
-  }
 }
 
 void EditorViewport::wheelEvent(QWheelEvent* event) {
@@ -2845,6 +2832,8 @@ void EditorViewport::SetOrientation(float azimuth, float elevation) {
 }
 
 void EditorViewport::RefreshCommandCursor() {
+  if (m_State.active == AppCommandState::Kind::Pan || m_State.active == AppCommandState::Kind::Orbit)
+    ClearTransientInput();
   if (QWidget* under = childAt(mapFromGlobal(QCursor::pos()))) {
     for (QWidget* widget = under; widget && widget != this; widget = widget->parentWidget()) {
       if (qobject_cast<QLineEdit*>(widget) || qobject_cast<QPlainTextEdit*>(widget) || widget->inherits("QTextEdit")) {

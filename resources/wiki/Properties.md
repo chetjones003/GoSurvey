@@ -204,9 +204,15 @@ controls for selected characters. Save applies the edit in one undo step; Cancel
 unchanged. Both TEXT and MTEXT expose rotation in Properties. MTEXT rotation retains the box's local
 width and height so its wrapping stays stable.
 
-Properties input fields select their contents when focused. Layer and annotative-scale dropdowns
-use scrolling lists; the open list stays alive while it handles a selection. The closed
-**Visible scales** list shows which scales are ticked: *All scales*, a single scale's name, or a count.
+Properties input fields select their contents when focused. Layer dropdowns use scrolling lists;
+the open list stays alive while it handles a selection.
+
+An annotative object's **Annotative scale** row lists the scales it is drawn at. Its **…** button
+opens the **Annotation Object Scale** window, as in AutoCAD: **Add...** picks more of the drawing's
+scales, **Delete** removes the selected ones (an object always keeps at least one), and the line
+below the list shows the selected scale as *1 paper unit = N drawing units*. **OK** applies the
+change in one undo step; **Cancel** leaves the object unchanged. The row is greyed while the object
+is not annotative or the drawing is read-only.
 
 An annotative MTEXT's frame follows the annotation scale with its text, so its wrapping, grips and
 selection outline match what is drawn at every scale. Turning **Annotative** on or off keeps the frame

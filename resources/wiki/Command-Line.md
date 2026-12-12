@@ -32,8 +32,8 @@ registered command.
 | Part | What it shows |
 |---|---|
 | **Log** | Everything the program has said. In the floating bar the recent tail is fully opaque and **fades when idle**; `F2` shows the whole thing |
-| **Input** | Where you type, with a green prompt |
-| **Hint line** | What is valid at the current step. `[TOKEN]` markers are **clickable links** that submit that option |
+| **Input** | Where you type. A badge before it names the running command (`COMMAND` when none runs), and the placeholder says what the current step takes, for example *Pick or type a point, or an option* |
+| **Prompt line** | Above the input while a command runs: what the step wants, its default in `<…>`, and its options in the accent colour. Options are **clickable links** that submit that option. The log keeps the command's full wording |
 
 **Right-click the log ▸ Copy log to clipboard** to take a session record away with you — useful
 when reporting a problem.

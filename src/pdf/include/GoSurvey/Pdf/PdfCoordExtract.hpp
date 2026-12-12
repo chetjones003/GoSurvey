@@ -7,12 +7,19 @@
 
 #include "GoSurvey/Pdf/PdfDimAudit.hpp"
 
+#include <array>
+#include <memory>
 #include <optional>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace pdfview {
+
+struct CoordSourceImage {
+  int width = 0, height = 0;
+  std::vector<std::uint8_t> bgra;
+};
 
 /// One coordinate parsed out of a region: a survey point (description + elevation + point
 /// number present or assignable) or a bare northing/easting pair (becomes a circle, REQ-399
@@ -39,6 +46,8 @@ struct CoordCandidate {
 
   /// The source text this candidate was read from, for the side-by-side review (REQ-399 clause 5).
   std::string sourceText;
+  std::array<float, 4> sourceBounds{}; ///< Left, bottom, right, top in page points.
+  std::shared_ptr<const CoordSourceImage> sourceImage;
 };
 
 /// A table row that was read but could not become a candidate (REQ-399 amended 2026-10-29).

@@ -313,11 +313,14 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
   for (size_t i = 0; i < L.paperMultileaders.size(); ++i)
     WriteMultileaderEntity(tw.dwg, ps, tw, st, L.paperMultileaders[i], AttrAt(L.paperMultileaderAttrs, i), 0.0, 0.0,
                            false, nativeLeaders, 1.f, noAnnot);
-  // Tables: grid LINEs + cell MTEXT, the same fallback model space uses (LibreDWG has no dwg_add_TABLE).
   const std::uint64_t psHandle = BlockHeaderObjectHandle(ps);
-  for (size_t i = 0; i < L.paperTables.size(); ++i)
-    dwg_table_export::WriteCadTable(st, L.paperTables[i], ps, tw, AttrAt(L.paperTableAttrs, i), fldCtx, psHandle,
-                                    0.0, 0.0, 1.f);
+  for (size_t i = 0; i < L.paperTables.size(); ++i) {
+    const auto* attrs = AttrAt(L.paperTableAttrs, i);
+    if (!flattenPaperMultileaders && outputVersion == DwgSaveVersion::R2018 &&
+        dwg_table_export::WriteNativeTable(st, L.paperTables[i], ps, tw, attrs, 0.0, 0.0, 1.f))
+      continue;
+    dwg_table_export::WriteCadTable(st, L.paperTables[i], ps, tw, attrs, fldCtx, psHandle, 0.0, 0.0, 1.f);
+  }
 }
 
 static void FillPaperLayoutsFromState(const AppCommandState& st, Dwg_Data* dwg, TableWriter& tw,

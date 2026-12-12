@@ -178,7 +178,13 @@ Extract Coordinates supports AutoCAD and Civil 3D SHX plots. It reads selectable
 then embedded AutoCAD SHX comments, then matching vector strokes from supported SHX fonts such
 as Romans. Rows with unreadable northing or easting glyphs appear under **Skipped table rows**.
 The viewer reports unreadable vector text, including rotated, mirrored, or oblique stroke-only
-labels it cannot match. Scanned tables still require OCR.
+labels it cannot match.
+
+When the selected region has neither selectable text nor SHX, Extract Coordinates can read
+printed coordinate text from a scan. Use a clear, dark-on-light scan at 200 dpi or higher with skew within
+5°. Handwriting is outside the supported input. A coordinate with an unclear digit goes to
+**Skipped table rows**. Compare each candidate with its cropped scan and use **Correct
+coordinates** to fix values before accepting.
 
 ## Related
 

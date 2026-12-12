@@ -98,6 +98,10 @@ The source surface is recorded for reference, and its later changes do not updat
 The import log identifies unsupported feature lines and references. GoSurvey omits cached graphics
 for unsupported feature lines because Civil 3D can save preview rectangles for objects it hides.
 
+GoSurvey imports visible TIN triangles from Civil 3D DWG surfaces with a supported table layout.
+If a surface cannot be read, the import log includes the object revision and the surface name when
+available. When the name is unavailable, the log identifies the object by its DWG handle.
+
 Civil 3D **COGO points are custom objects** and are not written as standard DXF entities, so they
 cannot be recovered from a plain DXF, no matter which program reads it.
 
@@ -116,6 +120,9 @@ Autodesk's object enabler. No third-party reader can reach them.
 - `SAVEAS` prompts for a DWG destination and makes that file the current drawing.
 - The save dialog offers the DWG versions supported by GoSurvey's writer. `QSAVE` preserves the version of a named DWG when the writer supports it.
 - Set `FILEDIA` to `0` to use command-line prompts for drawing saves that need a destination. At the format prompt, press Enter to keep the default or enter a supported DWG release year. Paths can contain spaces. Enter `~` to open the save dialog, or set `FILEDIA` back to `1` to use dialogs by default.
+- Saving a DWG that came from AutoCAD or Civil 3D keeps its units (including US Survey Feet), limits, current layer, annotation scale list and current annotation scale, layout names and AutoCAD's standard visual styles. A polyline drawn on a tilted plane is saved as the same tilted polyline.
+- Supported AutoCAD 2010 and later tables open with their cell text and row and column sizes. Saving a flat imported table as an AutoCAD 2018 DWG keeps it editable. Older DWG formats and DXF use grid lines and cell text.
+- Before saving a drawing with unsupported Civil 3D or AutoCAD Architecture objects, table content, or other known source losses, GoSurvey shows a warning. **Show Details** lists affected classes and counts. Choose **Cancel** to keep the original file untouched. The command log records those details after a save.
 
 During Test Block, run `BCLOSE` to return to the block editor and again to return to the drawing before saving.
 
@@ -223,7 +230,7 @@ Import reads the three kinds of ground data that LandXML carries:
 | LandXML | GoSurvey | Notes |
 |---|---|---|
 | `CgPoints/CgPoint` | Survey points | The `name` must be a positive whole number (the point number). `desc` and `code` are kept. |
-| `Surfaces/Surface` with `surfType="TIN"` | TIN surface | Rebuilt from the surface's points. The source triangle faces are **not** kept, so the triangulation can differ. A surface whose name already exists is skipped. |
+| `Surfaces/Surface` with `surfType="TIN"` | TIN surface | Keeps the source triangle faces when supplied and omits faces marked invisible. Point-only surfaces are triangulated on import. A surface whose name already exists is skipped. |
 | `PlanFeatures/PlanFeature` | Feature lines | Consecutive `Line` segments become one feature line. A gap starts a new feature line. A closing segment marks it closed. |
 
 - **Units.** The file's `linearUnit` is converted to the drawing's unit (inch, foot, US survey foot, millimeter, meter). A file with no unit, or a unitless drawing, keeps the values as written and says so in the log.
@@ -300,7 +307,7 @@ Set the visual style to **Shaded** and use `ORBIT` to look at an imported model.
 | `IMPORTMODEL` refuses the scale | Zero or non-finite | Give a non-zero finite number |
 | A DXF import zoomed out to nothing | An outlier entity at a wild coordinate | The log prints both the full and the outlier-excluded bounding box — find and delete it, then `ZE` |
 | LandXML import asked about point numbers | The file has point numbers already used in this drawing | Choose Overwrite to replace them, or Offset to keep both |
-| A LandXML surface looks different from the source | GoSurvey rebuilds the surface from its points, not the source triangles | Check the log for the note; the points and elevations are kept |
+| A LandXML surface looks different from the source | The file contains a point-only surface | Export with **Points and Faces** in Civil 3D to preserve the triangulation |
 
 ---
 

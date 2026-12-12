@@ -1,0 +1,18 @@
+{
+  "connections": [
+    {
+      "name": "gasketFace",
+      "nominalSize": "14in",
+      "role": "inlet"
+    },
+    {
+      "name": "lapJointFace",
+      "nominalSize": "14in",
+      "role": "inlet"
+    }
+  ],
+  "name": "14in_LAP_JOINT_FLANGE",
+  "nominalSize": "14in",
+  "partType": "flange",
+  "pressureClass": "CS150"
+}
