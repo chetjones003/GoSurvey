@@ -202,8 +202,8 @@ current value).
 ### Mode 0 — draw the trim line
 
 ```
-TRIM: First point of the trim line | type T — pick cutting edges instead | ESC cancel
-TRIM: Second point — dashed = removed part (midpoint picks side) | Ortho | ESC
+TRIM: First point of the trim line | [T] edges
+TRIM: Second point of the trim line | Dashed part is removed
 ```
 
 Draw a line across what you want cut. The **dashed** part of the preview is the part that will be
@@ -212,8 +212,8 @@ removed — the midpoint of your trim line decides which side goes. Ortho applie
 ### Mode 1 — pick cutting edges
 
 ```
-TRIM: Pick cutting edges (hover highlights) | Enter | type L — draw the trim line | ESC cancel
-TRIM: Click segment near end to remove | Enter done | ESC cancel
+TRIM: Pick cutting edges | [L] line | Enter done
+TRIM: Pick a piece to remove | Enter done
 ```
 
 1. Click the objects that act as cutting edges — hovering highlights them.
@@ -327,6 +327,20 @@ to edit the geometry directly.
   fires, which wins.
 - **Esc** during a drag cancels it and restores the original position (`Grip edit canceled.`).
 - Grip size is set in **Settings → Selection → Grip size (px)**.
+
+Grips follow AutoCAD's set:
+
+- **Joined objects stretch together.** When the selected lines and polylines share an endpoint or
+  vertex, dragging it moves every one of them. Points at different heights are not joined.
+- **Circles** have a centre grip (move) and four quadrant grips (radius).
+- **Polylines, rectangles and 3D polylines** have a grip on every vertex and on the middle of every
+  straight segment. Dragging a segment grip moves the whole segment. Hover a grip for its menu:
+  - vertex — **Stretch Vertex**, **Add Vertex**, **Remove Vertex**;
+  - segment middle — **Stretch**, **Add Vertex**.
+
+  **Add Vertex** inserts a vertex after the grip and lets you place it; Esc removes it again.
+  **Remove Vertex** keeps at least two vertices (three on a closed polyline) and draws the merged
+  segment straight.
 
 ---
 

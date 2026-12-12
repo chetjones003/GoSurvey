@@ -80,6 +80,11 @@ protected:
   void leaveEvent(QEvent* event) override;
 private:
   void DrawCursor(QPainter& painter);
+  void DrawObjectTracking(QPainter& painter);
+  void ApplyObjectTracking(bool snapping, float tolWorld);
+  [[nodiscard]] bool CursorLeftTrackPoints() const;
+  void ArmTrackingDwell();
+  void ToggleTrackPoint();
   viewcube::Scene CubeScene() const;
   bool OverViewCube(QPointF point) const;
   /// Model space, or a layout viewport being edited in place.
@@ -104,7 +109,7 @@ private:
   AppCommandState& m_State;
   std::vector<std::string>& m_Log;
   std::unique_ptr<ViewportRenderer> m_Renderer;
-  SurveyLabelTextCache m_SurveyLabelText;
+  QtAnnotationTextCache m_AnnotationText;
   std::unique_ptr<QOpenGLBuffer> m_ClipMaskBuffer;
   std::unique_ptr<QOpenGLShaderProgram> m_ClipMaskProgram;
   std::unique_ptr<QOpenGLTextureBlitter> m_TextureBlitter;
@@ -128,6 +133,7 @@ private:
   QLabel* m_ObjectHoverCard = nullptr;
   void ClearObjectHoverCard();
   void ShowObjectHoverCard();
+  void ShowGripMenu();
   SelectedEntity::Type m_GripMenuType = SelectedEntity::Type::LineSeg;
   ray3d::Vec3 m_GripMenuPoint{};
   QElapsedTimer m_ViewAnimClock;
@@ -140,8 +146,48 @@ private:
   QPointF m_Last;
   ray3d::Vec3 m_Cursor;
   void DragAnnotationGrip(bool leftHeld);
+  void PaintSurveyPointGrips(QPainter& painter) const;
+  bool StartSurveyPointGrip(QPointF screen);
+  void UpdateSurveyPointGrip(QPointF screen);
+  void FinishSurveyPointGrip();
+  CadSnap::Hit FindGripMoveSnap(QPointF screen, const ray3d::Vec3& raw, CadSnap::SnapExclude exclude);
+  void UpdateTextMoveGrip(QPointF screen);
+  struct SurveyPointGrip {
+    int labelIndex;
+    QPointF marker;
+    QPointF label;
+    bool canMovePoint;
+  };
+  std::optional<SurveyPointGrip> SurveyPointGripAt(int pointIndex) const;
+  struct SurveyPointGripDrag {
+    int drawingIndex;
+    int pointId;
+    bool labelOnly;
+    QPointF press;
+    ray3d::Vec3 start;
+    ray3d::Vec3 anchor;
+    ray3d::Vec3 delta;
+  };
+  std::optional<SurveyPointGripDrag> m_SurveyPointGripDrag;
   bool AnnotationGripCursor(const CadAnnotation& ann, double* x, double* y) const;
   CadSnap::Hit m_Snap;
+  /// Object snap tracking (OTRACK): the centre whose outline is under the cursor, the points acquired
+  /// since the last pick (oldest first, at most kMaxTrackPoints), and the path the cursor is locked to.
+  /// A point is acquired, or dropped again, by resting the cursor on it for kTrackDwellMs.
+  CadSnap::Hit m_TrackHint;
+  std::vector<ray3d::Vec3> m_TrackPoints;
+  CadSnap::TrackingHit m_Tracking;
+  AppCommandState::Kind m_TrackCommand = AppCommandState::Kind::None;
+  QTimer m_TrackDwellTimer;
+  ray3d::Vec3 m_TrackDwellPoint{};
+  bool m_TrackDwellArmed = false;    ///< the cursor is resting on m_TrackDwellPoint
+  bool m_TrackDwellDone = false;     ///< ...and it has already been toggled this rest
+  bool m_TrackDwellFromHint = false; ///< ...seen only as an outline's centre, which can acquire but never drop
+  static constexpr std::size_t kMaxTrackPoints = 7;  // AutoCAD keeps seven
+  QPointF m_TrackDwellRestAt;       ///< where the pointer was when the current rest began
+  static constexpr int kTrackDwellMs = 250;
+  static constexpr double kTrackRestPx = 3.0;  ///< pointer travel that restarts the rest
+  static constexpr double kTrackReleasePx = 120.0;  ///< margin around the points before moving away clears them
   bool m_Ready = false;
   bool m_CleanupComplete = false;
   bool m_ResizePreview = false;

@@ -26,7 +26,7 @@ point lands on a real endpoint or intersection instead of near it.
 |---|---|---|---|
 | **Endpoint** | The ends of lines, arcs, polyline segments | **On** | Highest |
 | **Intersection** | Points where two objects **genuinely meet in 3D** — their paths cross in plan *and* their elevations agree there. Curves count where they are drawn: a polyline bulge along its arc, an elliptical arc only over its own part | **On** | Highest |
-| **Center** | The centre of a circle or ellipse | **On** | High |
+| **Center** | The centre of a circle or ellipse — move the cursor to the centre itself; hovering inside the shape does not pull the cursor there | **On** | High |
 | **Survey point** | The marker position of a survey point | **On** | High |
 | **Midpoint** | The middle of a line or polyline segment | **On** | Medium |
 | **Node** | A POINT object, and an alignment's PIs — where two tangents meet, over a curve or a spiral group — drawn as a circle with a cross | **On** | Medium |
@@ -37,12 +37,35 @@ point lands on a real endpoint or intersection instead of near it.
 
 **Geometric center** and **Apparent intersection** ship **off** — if you want either, tick it first.
 
-Two related settings live in **Settings → Drafting**: **Aperture (screen px)** (default 14.0), how
-near the cursor must be for a snap to be offered, and **Snap indicator half-size (px)** (default
+Two related settings live in **Settings → Drafting**: **Aperture (screen px)** (default 14.0), the size of
+the diameter of the snap target circle — a snap is offered within half of it (7 px by default) of the cursor — and **Snap indicator half-size (px)** (default
 15.0), the size of the glyph drawn at the candidate.
 
 When two candidates are equally close, the higher-priority one wins. **Grips of selected objects
 beat every geometry snap** and work regardless of the OSNAP toggle; no glyph is drawn for them.
+
+### Object snap tracking (OTRACK)
+
+Toggle with **`F11`** or the status-bar **OTRACK** button (on by default). While a command asks for a
+point, **rest the cursor for a quarter of a second** on any running snap — an endpoint, midpoint,
+intersection, centre and so on — to acquire it as a **tracking point**, drawn as a small green **+**.
+Hovering the outline of a circle, arc, ellipse or closed polyline shows its centre marker without
+moving the cursor; resting there acquires the centre. To drop an acquired point, move away from it,
+then rest on the point itself again — crossing the outline again never drops its centre.
+
+When the cursor comes within the aperture of the horizontal or vertical line through a tracking
+point, it locks onto that line and a dotted path is drawn from the point through the cursor. Along a
+path the cursor is drawn to:
+
+- the **crossing of two paths**;
+- where the path **crosses an object** (with **Intersection** snap on), marked with an X;
+- the **foot of the perpendicular** from the command's reference point — for example the previous
+  LINE point — onto the path (with **Perpendicular** snap on), marked with the perpendicular symbol.
+
+A real snap inside the aperture always wins. At most seven tracking points are kept (the oldest goes
+first). They are cleared when you pick a point, when the command ends, and when you move away:
+off every tracking path and well outside the area the points span. Heading toward the crossing of
+two paths keeps them. Passing over objects without resting acquires nothing.
 
 ### Intersection versus apparent intersection
 

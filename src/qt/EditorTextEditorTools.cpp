@@ -64,7 +64,7 @@ constexpr Tool kTools[] = {
     {"strike", "S", "Strikethrough", true},
     {"underline", "U", "Underline (Ctrl+U)", true},
     {"overline", "O", "Overline", true},
-    {"caps", "ABC", "All caps: shown in capitals, the typed casing kept", true},
+    {"caps", "ABC", "Type in uppercase", true},
     {"sup", "x\xC2\xB2", "Superscript", true},
     {"sub", "x\xE2\x82\x82", "Subscript", true},
     {"stack", "a/b", "Stack the selected 1/2, 1#2 or 1^2 as a fraction", true},
@@ -92,9 +92,10 @@ class TextRuler final : public QWidget {
 public:
   explicit TextRuler(QWidget* parent) : QWidget(parent) {
     setObjectName("textEdRuler");
-    setFixedHeight(18);
+    setFixedHeight(24);
     setMouseTracking(true);
     setCursor(Qt::ArrowCursor);
+    setToolTip("Drag the diamond to change the MTEXT wrapping width.");
   }
   double tickPx = 10;
   std::function<void(int)> dragged;  ///< the new width in pixels
@@ -108,20 +109,20 @@ protected:
     painter.fillRect(rect(), bg);
     painter.setPen(border);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
-    painter.setPen(dark ? QColor("#8d99a3") : QColor("#5c6670"));
-    const double step = std::max(4.0, tickPx);
-    for (int i = 0; i * step < width() - 18; ++i) {
-      const double x = 4 + i * step;
-      const int h = i % 5 == 0 ? 8 : 4;
-      painter.drawLine(QPointF(x, height() - 2), QPointF(x, height() - 2 - h));
+    const QRect track(4, 4, width() - 22, height() - 9);
+    painter.fillRect(track, dark ? QColor("#30383f") : QColor("#e4e9ed"));
+    painter.drawRect(track);
+    painter.setPen(dark ? QColor("#a0abb4") : QColor("#586671"));
+    const double step = std::clamp(tickPx, 8.0, 28.0);
+    for (int i = 1; track.left() + i * step < track.right(); ++i) {
+      const double x = track.left() + i * step;
+      const int h = i % 4 == 0 ? 10 : 5;
+      painter.drawLine(QPointF(x, track.bottom()), QPointF(x, track.bottom() - h));
     }
-    // Width drag handle tab on the right edge.
-    const QRect tab(width() - 16, 1, 15, height() - 2);
-    painter.fillRect(tab, dark ? QColor(52, 59, 66) : QColor(220, 224, 228));
-    painter.setPen(QPen(QColor(QtAccentFor(dark).strong), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    const int cx = tab.center().x(), cy = tab.center().y();
-    painter.drawPolyline(QPolygon{{cx - 2, cy - 3}, {cx - 5, cy}, {cx - 2, cy + 3}});
-    painter.drawPolyline(QPolygon{{cx + 2, cy - 3}, {cx + 5, cy}, {cx + 2, cy + 3}});
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(QtAccentFor(dark).strong));
+    const int cx = width() - 9, cy = height() / 2;
+    painter.drawPolygon(QPolygon{{cx, cy - 5}, {cx + 5, cy}, {cx, cy + 5}, {cx - 5, cy}});
   }
   void enterEvent(QEnterEvent* event) override {
     if (parentWidget()) parentWidget()->update();
@@ -129,11 +130,16 @@ protected:
   }
   void mouseMoveEvent(QMouseEvent* event) override {
     setCursor(m_Dragging || event->position().x() > width() - 18 ? Qt::SizeHorCursor : Qt::ArrowCursor);
-    if (m_Dragging && dragged) dragged(std::max(30, qRound(event->position().x()) + 8));
+    if (m_Dragging && dragged)
+      dragged(std::max(30, m_StartWidth + qRound(event->globalPosition().x() - m_StartX)));
     event->accept();
   }
   void mousePressEvent(QMouseEvent* event) override {
     m_Dragging = event->button() == Qt::LeftButton && event->position().x() > width() - 18;
+    if (m_Dragging) {
+      m_StartWidth = width();
+      m_StartX = event->globalPosition().x();
+    }
     event->accept();
   }
   void mouseReleaseEvent(QMouseEvent* event) override {
@@ -143,6 +149,8 @@ protected:
 
 private:
   bool m_Dragging = false;
+  int m_StartWidth = 0;
+  double m_StartX = 0;
 };
 
 /// Floating toolbar container: absorbs mouse clicks on padding/gaps so they never dismiss the editor behind it.
@@ -200,7 +208,10 @@ void EditorWindow::RunTextEditorTool(const QString& id, bool on) {
   else if (id == "underline") format([&](QTextCharFormat& f) { f.setFontUnderline(on); });
   else if (id == "overline") format([&](QTextCharFormat& f) { f.setFontOverline(on); });
   else if (id == "strike") format([&](QTextCharFormat& f) { f.setFontStrikeOut(on); });
-  else if (id == "caps") format([&](QTextCharFormat& f) { f.setFontCapitalization(on ? QFont::AllUppercase : QFont::MixedCase); });
+  else if (id == "caps") {
+    QSettings().setValue("editor/textUppercase", on);
+    if (m_InPlaceText) m_InPlaceText->setProperty("textUppercase", on);
+  }
   else if (id == "sup" || id == "sub") {
     const auto align = id == "sup" ? QTextCharFormat::AlignSuperScript : QTextCharFormat::AlignSubScript;
     format([&](QTextCharFormat& f) { f.setVerticalAlignment(on ? align : QTextCharFormat::AlignNormal); });
@@ -565,10 +576,7 @@ void EditorWindow::FillTextEditorPanel(const QString& panelName, QWidget* panel,
   }
   if (panelName == "Formatting") {
     add(strip({"bold", "italic", "strike", "underline", "overline"}), 0, 0);
-    auto* row = strip({"sup", "sub", "stack", "caps"});
-    static_cast<QHBoxLayout*>(row->layout())->insertWidget(4, TextEditorMenuButton(row, "textEdCase", "case", QString(),
-        "Change the case of the selection", {{"UPPERCASE", "upper"}, {"lowercase", "lower"}}, false, 18));
-    add(row, 1, 0);
+    add(strip({"sup", "sub", "stack", "caps"}), 1, 0);
     add(TextEditorColorButton(panel, 18), 2, 0);
     add(TextEditorFontBox(panel, 186, 18), 0, 1, 1, 2);
     add(TextEditorFactorBox(panel, 'q', 18), 1, 1);
@@ -733,8 +741,6 @@ void EditorWindow::BuildTextFormattingToolbar() {
                                           {"Lettered - lowercase", "listLower"}, {"Lettered - uppercase", "listUpper"}},
                                          false, kBarRow));
   bottom->addWidget(separator());
-  bottom->addWidget(TextEditorMenuButton(bar, "textEdCase", "case", QString(), "Change the case of the selection",
-                                         {{"UPPERCASE", "upper"}, {"lowercase", "lower"}}, false, kBarRow));
   for (const char* id : {"sup", "sub", "caps"}) bottom->addWidget(TextEditorButton(bar, id, false, kBarRow));
   auto* symbol = TextEditorMenuButton(bar, "textEdSymbolBar", "symbol", QString(), "Insert a symbol at the caret", {},
                                       false, kBarRow);
@@ -808,7 +814,7 @@ void EditorWindow::SyncTextEditorRibbon() {
   checkAll("underline", format.fontUnderline());
   checkAll("overline", format.fontOverline());
   checkAll("strike", format.fontStrikeOut());
-  checkAll("caps", format.fontCapitalization() == QFont::AllUppercase);
+  checkAll("caps", QSettings().value("editor/textUppercase", false).toBool());
   checkAll("sup", format.verticalAlignment() == QTextCharFormat::AlignSuperScript);
   checkAll("sub", format.verticalAlignment() == QTextCharFormat::AlignSubScript);
   checkAll("stack", QtRunStacked(format));

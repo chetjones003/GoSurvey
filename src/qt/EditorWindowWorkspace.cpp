@@ -437,7 +437,7 @@ void EditorWindow::BuildDocks() {
   connect(toggleCommand, &QAction::triggered, this, [this] { m_CommandBar->ToggleVisible(); });
   if (auto* view = findChild<QMenu*>("viewMenu")) view->addAction(toggleCommand);
   toggleCommand->setObjectName("viewCommandLine");
-  m_Command->setPlaceholderText("Type a command or coordinates");
+  m_Command->setPlaceholderText("Type a command");
   m_CommandSuggestions = new QListView(this);
   m_CommandSuggestions->setObjectName("commandSuggestionPopup");
   // A Qt::Popup grabs subsequent key presses after the first character opened suggestions,

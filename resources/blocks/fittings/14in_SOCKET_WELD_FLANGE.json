@@ -1,0 +1,18 @@
+{
+  "connections": [
+    {
+      "name": "gasketFace",
+      "nominalSize": "14in",
+      "role": "inlet"
+    },
+    {
+      "name": "socketWeldFace",
+      "nominalSize": "14in",
+      "role": "inlet"
+    }
+  ],
+  "name": "14in_SOCKET_WELD_FLANGE",
+  "nominalSize": "14in",
+  "partType": "flange",
+  "pressureClass": "CS150"
+}

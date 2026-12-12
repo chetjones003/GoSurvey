@@ -1,3 +1,125 @@
+template <typename Polyline>
+static std::vector<Dwg_Object*> ReadDwgPolylineVertices(Dwg_Data* dwg, const Polyline* poly) {
+  std::vector<Dwg_Object*> vertices;
+  if (poly == nullptr)
+    return vertices;
+  // R2004+ stores the vertex handles. Earlier versions delimit the sequence with first and last.
+  if (dwg->header.version >= R_2004) {
+    for (BITCODE_BL i = 0; poly->vertex != nullptr && i < poly->num_owned; ++i)
+      if (Dwg_Object* v = poly->vertex[i] != nullptr ? dwg_ref_object(dwg, poly->vertex[i]) : nullptr)
+        vertices.push_back(v);
+  } else if (poly->first_vertex != nullptr && poly->last_vertex != nullptr) {
+    const Dwg_Object* last = dwg_ref_object(dwg, poly->last_vertex);
+    if (last != nullptr) {
+      for (Dwg_Object* v = dwg_ref_object(dwg, poly->first_vertex);
+           v != nullptr && v->index <= last->index && v->fixedtype != DWG_TYPE_SEQEND;
+           v = dwg_next_object(v)) {
+        vertices.push_back(v);
+      }
+    }
+  }
+  return vertices;
+}
+
+static std::string DwgModernTableCellText(const Dwg_Data* dwg, const Dwg_TABLE_value& value) {
+  std::string display = FromT(dwg, value.value_string);
+  if (!display.empty() || (value.format_flags & 1) != 0)
+    return display;
+  if (value.data_type == 4 && value.data_date != nullptr && value.data_size % 2 == 0) {
+    std::vector<std::uint16_t> utf16(value.data_size / 2 + 1, 0);
+    std::memcpy(utf16.data(), value.data_date, value.data_size);
+    return libredwgcad_detail::DecodeDwgString(utf16.data(), true);
+  }
+  if (value.data_type == 1)
+    return std::to_string(static_cast<std::int32_t>(value.data_long));
+  if (value.data_type == 2) {
+    char number[64];
+    std::snprintf(number, sizeof(number), "%.15g", value.data_double);
+    return number;
+  }
+  return {};
+}
+
+static bool DwgTableHasUnmodeledContents(const Dwg_Entity_TABLE& table) {
+  if (table.num_break_rows == 0 || table.tdata.rows == nullptr || table.tdata.cols == nullptr)
+    return false;  // The caller reports the undecoded table itself.
+  if (table.has_break_data || table.tdata.num_field_refs > 0 || table.fdata.cellstyle.data_flags != 0)
+    return true;
+  if (table.fdata.num_merged_cells > 0) {
+    const auto* merge = table.fdata.merged_cells;
+    if (table.fdata.num_merged_cells != 1 || merge == nullptr || merge->top_row != 0 ||
+        merge->bottom_row != 0 || merge->left_col != 0 || merge->right_col + 1 != table.tdata.num_cols)
+      return true;
+  }
+  for (BITCODE_BL c = 0; c < table.tdata.num_cols; ++c) {
+    const auto& col = table.tdata.cols[c];
+    if (col.cellstyle.data_flags != 0 || col.num_customdata_items != 0)
+      return true;
+  }
+  for (BITCODE_BL r = 0; r < table.tdata.num_rows; ++r) {
+    const auto& row = table.tdata.rows[r];
+    if (row.cellstyle.data_flags != 0 || row.num_customdata_items != 0)
+      return true;
+    for (BITCODE_BL c = 0; row.cells != nullptr && c < row.num_cells; ++c) {
+      const auto& cell = row.cells[c];
+      if (cell.cellstyle.data_flags != 0 || cell.has_linked_data != 0 || cell.num_customdata_items != 0 ||
+          cell.num_cell_contents > 1)
+        return true;
+      if (cell.num_cell_contents == 1 && cell.cell_contents != nullptr) {
+        const auto& content = cell.cell_contents[0];
+        if (content.type != 1 || content.value.data_type != 4 || content.has_content_format_overrides != 0)
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
+static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& native, CadTable& table) {
+  const auto& data = native.tdata;
+  if (data.num_cols == 0 || data.num_rows == 0 || data.cols == nullptr || data.rows == nullptr ||
+      native.num_break_rows == 0 ||
+      static_cast<std::uint64_t>(data.num_cols) * data.num_rows > 1'000'000)
+    return false;
+  table.cols = static_cast<int>(data.num_cols);
+  table.width = 0.f;
+  table.height = 0.f;
+  for (BITCODE_BL col = 0; col < data.num_cols; ++col) {
+    const auto width = static_cast<float>(data.cols[col].width);
+    if (!std::isfinite(width) || width <= 0)
+      return false;
+    table.columnWeights.push_back(width);
+    table.width += width;
+  }
+  for (BITCODE_BL r = 0; r < data.num_rows; ++r) {
+    const auto& row = data.rows[r];
+    const auto height = static_cast<float>(row.height);
+    if (!std::isfinite(height) || height <= 0 || row.num_cells != data.num_cols || row.cells == nullptr)
+      return false;
+    table.rowWeights.push_back(height);
+    table.height += height;
+    for (BITCODE_BL col = 0; col < row.num_cells; ++col) {
+      const auto& cell = row.cells[col];
+      std::string text;
+      for (BITCODE_BL n = 0; cell.cell_contents != nullptr && n < cell.num_cell_contents; ++n) {
+        const auto& content = cell.cell_contents[n];
+        if (content.type != 1)
+          continue;
+        if (!text.empty())
+          text += '\n';
+        text += DwgModernTableCellText(dwg, content.value);
+      }
+      table.cells.push_back(std::move(text));
+    }
+  }
+  if (native.fdata.num_merged_cells == 1 && native.fdata.merged_cells != nullptr) {
+    const auto& merged = native.fdata.merged_cells[0];
+    table.mergeTitleRow = merged.top_row == 0 && merged.bottom_row == 0 && merged.left_col == 0 &&
+                          merged.right_col + 1 == data.num_cols;
+  }
+  return std::isfinite(table.width) && std::isfinite(table.height);
+}
+
 void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2& xf, int depth,
                   std::unordered_map<std::string, int>* skipHist, int* degenerateExtrusions,
                   AppCommandState* blockDefCatalog, const LegacyLeaderScaleContext& scaleContext) {
@@ -116,16 +238,25 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
   }
   if (ty == DWG_TYPE_LWPOLYLINE && ent->tio.LWPOLYLINE != nullptr) {
     const Dwg_Entity_LWPOLYLINE* e = ent->tio.LWPOLYLINE;
+    ucs::Ucs ocs;
+    if ((e->flag & 1) != 0 &&
+        !ucs::FromNormal({0, 0, 0}, {e->extrusion.x, e->extrusion.y, e->extrusion.z}, &ocs)) {
+      NoteSkip(skipHist, "LWPOLYLINE(degenerate extrusion)");
+      if (degenerateExtrusions)
+        ++(*degenerateExtrusions);
+      return;
+    }
     std::vector<double> xyz;
     xyz.reserve(static_cast<size_t>(e->num_points) * 3);
     for (BITCODE_BL i = 0; i < e->num_points; ++i) {
+      const ray3d::Vec3 w = ucs::UcsToWorld(ocs, {e->points[i].x, e->points[i].y, e->elevation});
       double x = 0, y = 0;
-      xf.apply(e->points[i].x, e->points[i].y, &x, &y);
+      xf.apply(w.x, w.y, &x, &y);
       xyz.push_back(x);
       xyz.push_back(y);
-      xyz.push_back(e->elevation);
+      xyz.push_back(w.z);
     }
-    const bool closed = (e->flag & 512) != 0 || (e->flag & 1) != 0;
+    const bool closed = (e->flag & 512) != 0;
     // REQ-316 / ADR-047 (DWG side, REQ-325 / ADR-053 increment 4): group-42-equivalent bulges, one
     // per vertex, present whenever `bulges` is non-null — LibreDWG's own `num_bulges` flag bit (16).
     std::vector<double> bulge;
@@ -134,13 +265,21 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       for (BITCODE_BL i = 0; i < e->num_bulges; ++i)
         bulge.push_back(e->bulges[i]);
     }
-    LocalPolyline(st, xyz, closed, at, bulge.empty() ? nullptr : &bulge);
+    // The cofactor transform preserves the plane orientation even for a mirrored block insert.
+    auto normal = ray3d::Vec3{ocs.zAxis.x * xf.sy, ocs.zAxis.y * xf.sx, ocs.zAxis.z * xf.sx * xf.sy};
+    RotateExtrusionByXf(xf, &normal.x, &normal.y);
+    normal = ray3d::Normalize(normal);
+    LocalPolyline(st, xyz, closed, at, bulge.empty() ? nullptr : &bulge, normal);
     return;
   }
   if ((ty == DWG_TYPE_POLYLINE_2D || ty == DWG_TYPE_POLYLINE_3D)) {
     std::vector<double> xyz;
     bool closed = false;
-    for (Dwg_Object* v = get_first_owned_entity(obj); v != nullptr; v = get_next_owned_entity(obj, v)) {
+    const auto* poly2d = ty == DWG_TYPE_POLYLINE_2D ? ent->tio.POLYLINE_2D : nullptr;
+    const auto* poly3d = ty == DWG_TYPE_POLYLINE_3D ? ent->tio.POLYLINE_3D : nullptr;
+    const auto vertices = poly2d != nullptr ? ReadDwgPolylineVertices(dwg, poly2d)
+                                            : ReadDwgPolylineVertices(dwg, poly3d);
+    for (Dwg_Object* v : vertices) {
       if (v->fixedtype == DWG_TYPE_VERTEX_2D && v->tio.entity != nullptr && v->tio.entity->tio.VERTEX_2D != nullptr) {
         const Dwg_Entity_VERTEX_2D* p = v->tio.entity->tio.VERTEX_2D;
         if ((p->flag & 16) != 0)
@@ -160,8 +299,10 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         xyz.push_back(p->point.z);
       }
     }
-    if (ty == DWG_TYPE_POLYLINE_2D && ent->tio.POLYLINE_2D != nullptr)
-      closed = (ent->tio.POLYLINE_2D->flag & 1) != 0;
+    if (poly2d != nullptr)
+      closed = (poly2d->flag & 1) != 0;
+    else if (poly3d != nullptr)
+      closed = (poly3d->flag & 1) != 0;
     LocalPolyline(st, xyz, closed, at);
     return;
   }
@@ -329,9 +470,13 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
   }
   if (ty == DWG_TYPE_TABLE && ent->tio.TABLE != nullptr) {
     const Dwg_Entity_TABLE* tab = ent->tio.TABLE;
-    if (tab->num_cols >= 1 && tab->num_rows >= 1 && tab->cells != nullptr) {
-      CadTable table;
-      table.cols = static_cast<int>(tab->num_cols);
+    const bool modern = dwg->header.version >= R_2010b;
+    CadTable table;
+    if (modern ? ReadDwgModernTableCells(dwg, *tab, table)
+               : tab->num_cols >= 1 && tab->num_rows >= 1 && tab->cells != nullptr) {
+      table.nativeDwgTable = modern;
+      if (!modern)
+        table.cols = static_cast<int>(tab->num_cols);
       if (tab->tablestyle != nullptr) {
         Dwg_Object* tableStyleObject =
             dwg_resolve_handle_silent(dwg, tab->tablestyle->absolute_ref);
@@ -345,7 +490,10 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       table.insX = static_cast<float>(ix - st.drawing.worldDocumentOriginX);
       table.insY = static_cast<float>(iy - st.drawing.worldDocumentOriginY);
       table.insZ = static_cast<float>(tab->ins_pt.z);
-      table.rotationRad = static_cast<float>(tab->rotation);
+      const auto& horizontal = modern ? tab->hor_dir : tab->horiz_direction;
+      table.rotationRad = static_cast<float>((modern && std::hypot(horizontal.x, horizontal.y) > 1e-12
+                                                  ? std::atan2(horizontal.y, horizontal.x)
+                                                  : tab->rotation) + xf.ang);
       const ray3d::Vec3 tn{tab->extrusion.x, tab->extrusion.y, tab->extrusion.z};
       ucs::Ucs tocs;
       if (xf.isIdentity() && depth == 0 && scaleContext.modelSpace && std::isfinite(tn.x) && std::isfinite(tn.y) &&
@@ -363,7 +511,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         table.insX = static_cast<float>(q.x);
         table.insY = static_cast<float>(q.y);
         table.insZ = static_cast<float>(q.z);
-        const ray3d::Vec3 d{tab->horiz_direction.x, tab->horiz_direction.y, tab->horiz_direction.z};
+        const ray3d::Vec3 d{horizontal.x, horizontal.y, horizontal.z};
         if (ray3d::Length(d) > 1e-12)
           table.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, tocs.yAxis), ray3d::Dot(d, tocs.xAxis)));
       }
@@ -494,6 +642,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
               [&](const SurveyPoint& value) { return value.id == *nodeNumber; });
           if (point != st.drawing.surveyPoints.end()) {
             point->layer = LayerName(dwg, ent);
+            point->color = ColorStorage(ent->color);
             return;
           }
         }
@@ -512,6 +661,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
               point.northing = y - st.drawing.worldDocumentOriginY;
               point.elevation = libredwgcivil::NormalizeCivilElevation(center->z);
               point.layer = LayerName(dwg, ent);
+              point.color = ColorStorage(ent->color);
               point.labelStyle = SurveyPointLabelStyle::None;
               st.drawing.surveyPoints.push_back(std::move(point));
               NoteSkip(skipHist, "AECC_COGO_POINT(description/point-group/label-style fields not decoded)");
@@ -543,8 +693,9 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         }
       }
       if (depth == 0 && std::strcmp(className, "AECC_TIN_SURFACE") == 0) {
+        libredwgcivil::TinSurfaceIdentity identity;
         auto record = libredwgcivil::DecodeTinSurface(obj->unknown_bits,
-                                                      static_cast<std::size_t>(obj->num_unknown_bits));
+                                                      static_cast<std::size_t>(obj->num_unknown_bits), &identity);
         if (record.has_value()) {
           CadSurface surface;
           surface.name = libredwgcad_detail::DecodeDwgString(record->name.c_str(), true);
@@ -571,6 +722,13 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
           NoteSkip(skipHist, "AECC_TIN_SURFACE(triangulation and style imported; contour smoothing, boundaries and edit definition not decoded)");
           return;
         }
+        const std::string name = libredwgcad_detail::DecodeDwgString(identity.name.c_str(), true);
+        const std::string warning = "AECC_TIN_SURFACE(unreadable; name " +
+            (name.empty() ? "unavailable, handle " + std::to_string(obj->handle.value) : "\"" + name + "\"") +
+            "; revision " + (identity.revision ? std::to_string(*identity.revision) : "unavailable") + ")";
+        NoteSkip(skipHist, warning.c_str());
+        // The cached wireframe describes the TIN's bounding box, including its elevation range.
+        return;
       }
       if (std::strcmp(className, "AECC_FEATURE_LINE") == 0) {
         if (depth != 0 || !ImportCivilFeatureLine(st, dwg, *obj, at, skipHist))
@@ -582,17 +740,52 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
         NoteSkip(skipHist, "AECC_PARCEL(feature-line site container; cached preview omitted)");
         return;
       }
+      // Civil 3D alignment label groups only store bounding-box rectangles (or origin-anchored empty boxes)
+      // in proxy graphics; never pollute model space with giant white proxy boxes.
+      if (std::strcmp(className, "AECC_ALIGNMENT_STATION_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_VAGEOMPOINT_LABELING") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_DESIGN_SPEED_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_CANT_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_ALIGNMENT_STATION_EQUATION_LABEL_GROUP") == 0 ||
+          std::strcmp(className, "AECC_STATION_OFFSET_LABEL") == 0) {
+        NoteSkip(skipHist, (std::string(className) + "(bounding-box proxy omitted)").c_str());
+        return;
+      }
       const auto preview = libredwgcivil::DecodeProxyGraphicPolylines(
           ent->preview, static_cast<std::size_t>(ent->preview_size));
       const bool parcelLabelBox = std::strcmp(className, "AECC_PARCEL") == 0 &&
           preview && preview->size() == 1 && preview->front().size() == 5;
+      const bool gradingBox = std::strcmp(className, "AECC_GRADING") == 0 &&
+          preview && preview->size() == 1 && preview->front().size() == 5;
+      if (parcelLabelBox || gradingBox) {
+        const auto& chain = preview->front();
+        const auto& first = chain.front();
+        const auto& last = chain.back();
+        int horizontal = 0, vertical = 0;
+        for (std::size_t i = 1; i < chain.size(); ++i) {
+          const auto& a = chain[i - 1];
+          const auto& b = chain[i];
+          if (a.z != b.z) break;
+          horizontal += a.y == b.y && a.x != b.x;
+          vertical += a.x == b.x && a.y != b.y;
+        }
+        const auto& opposite = chain[2];
+        if (first.x == last.x && first.y == last.y &&
+            first.x != opposite.x && first.y != opposite.y && horizontal == 2 && vertical == 2) {
+          NoteSkip(skipHist, (std::string(className) + "(bounding-box proxy omitted)").c_str());
+          return;
+        }
+      }
       // A Civil object that draws nothing (an unlabelled label group, a parcel with no label) stores
-      // its default label box (1.5 x 0.12 or 2.5 x 0.2) at the world origin. Importing it
-      // it puts thousands of stray outlines three million feet from the site.
+      // its default label box (1.5 x 0.12, 1.0 x 0.2, or 2.5 x 0.2) at the world origin. Importing it
+      // puts stray outlines millions of feet from the site.
       if (preview.has_value() && preview->size() == 1 &&
           std::all_of(preview->front().begin(), preview->front().end(), [parcelLabelBox](const CadPoint& v) {
             return v.z == 0.0 && v.x >= 0.0 && v.y >= 0.0 &&
-                   ((v.x <= 1.5 && v.y <= 0.12) ||
+                   ((v.x <= 1.5 && v.y <= 0.25) ||
                     (parcelLabelBox && (v.x == 0.0 || v.x == 2.5) && (v.y == 0.0 || v.y == 0.2))); })) {
         NoteSkip(skipHist, (std::string(className) + "(empty graphics)").c_str());
         return;

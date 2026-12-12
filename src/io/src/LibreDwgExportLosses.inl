@@ -2,7 +2,7 @@
 // drawing instead of a fixed list — so the "Export DWG" warning and the save log cannot disagree
 // with each other or with what FillFromState above actually writes, and a line disappears here the
 // moment the entity class it names gets a real writer.
-std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st) {
+std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st, DwgSaveVersion outputVersion) {
   std::vector<DwgExportLoss> out;
   auto add = [&](const char* label, size_t n) {
     if (n > 0)
@@ -14,6 +14,8 @@ std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st)
   // references (REQ-107, #606) are written, so none of the three is here.
   add("table(s)", dwg_table_export::CountSkippedTables(st));
   add("pipe run(s)", dwg_solid_export::CountSkippedPipeRuns(st));
+  for (const auto& loss : ComputeDwgSourceExportLosses(st, outputVersion))
+    out.push_back(loss);
   // REQ-366, issue #607: dimensions now write as real DIMSTYLE/DIMENSION_* objects (see
   // FillFromState) — "dimension(s)" removed from this loss list the same way #631 removed "block
   // reference(s)" once blocks got a real writer.
@@ -30,7 +32,7 @@ std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st)
                                                       &st.drawing.userArcAttrs,  &st.drawing.userPolylineAttrs,
                                                       &st.drawing.cadAnnotationAttrs, &st.drawing.userEllAttrs,
                                                       &st.drawing.cadFilledRegionAttrs};
-  const bool r2004Write = DwgSaveVersionUsesR2004Features(st.dwgExportVersion);
+  const bool r2004Write = DwgSaveVersionUsesR2004Features(outputVersion);
   size_t nColorRounded = 0, nTransparency = 0;
   auto countRoundedRgb = [&](const std::string& colorStr) {
     if (r2004Write)
@@ -66,7 +68,7 @@ std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st)
       ++nRotatedText;
   add("rotated text/mtext label(s) (rotation not written)", nRotatedText);
 
-  const bool nativeMl = LibreDwgVersionFromExport(st.dwgExportVersion) >= R_2010;
+  const bool nativeMl = LibreDwgVersionFromExport(outputVersion) >= R_2010;
   if (!nativeMl) {
     size_t nMlExtraBranches = 0;
     for (const CadMultileader& ml : st.drawing.cadMultileaders)
@@ -119,7 +121,7 @@ std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st)
   const int nMatAppearance = DwgExportCountMaterialAppearanceLosses(st);
   if (nMatAppearance > 0) {
     const bool r2007MaterialExport =
-        LibreDwgVersionFromExport(st.dwgExportVersion) >= R_2007;
+        LibreDwgVersionFromExport(outputVersion) >= R_2007;
     if (r2007MaterialExport) {
       add("solid(s) with MATERIAL appearance (entity material not written on 3DSOLID yet)",
           static_cast<size_t>(nMatAppearance));

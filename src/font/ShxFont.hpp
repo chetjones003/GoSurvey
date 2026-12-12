@@ -8,7 +8,7 @@
 // and IO/plot can use it). AutoCAD .shx fonts (romans, txt, simplex, …) are compiled vector "shape" fonts
 // with no TrueType equivalent; we parse the real .shx files and produce each glyph as line strokes, the
 // way AutoCAD renders them. This header is PURE geometry — no UI or rendering; the UI draw adapter
-// lives in ui/ShxDraw. Files are located in the installed Autodesk font folders.
+// uses GoSurvey's bundled font files.
 namespace Shx {
 
 /// Plain 2-D point in font units — no UI dependency (this module sits below UI).
@@ -33,7 +33,7 @@ class Font {
   const Glyph* glyph(unsigned code);
 
  private:
-  void buildGlyph(unsigned code, Glyph* out);
+  bool buildGlyph(unsigned code, Glyph* out);
 
   bool loaded_ = false;
   float capHeight_ = 21.f;
@@ -43,8 +43,11 @@ class Font {
 };
 
 /// Resolve a DXF font name (e.g. "romans.shx", "romans", "txt") to a parsed SHX font, searching the
-/// Autodesk font folders. Returns nullptr if the file isn't found (caller falls back to a TTF). Cached.
+/// bundled font directory. Returns nullptr if the file isn't found. Cached.
 Font* Resolve(const std::string& fontName);
+
+/// Set the installed font directory before the first lookup.
+void SetBundledFontDirectory(std::filesystem::path directory);
 
 /// Width of \p text in pixels at the given pixel cap-height, using \p font's advances.
 float MeasureWidthPx(Font& font, const std::string& text, float capPx);

@@ -6,6 +6,9 @@
 #include <QLabel>
 #include "QtViewCube.hpp"
 #include <QApplication>
+#include <QCursor>
+#include <QGuiApplication>
+#include <QTimer>
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QLineF>
@@ -18,6 +21,296 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+
+namespace {
+
+/// REQ-356: dismiss the grip menu once the pointer has been off it for one second. Polled rather than
+/// driven by Enter/Leave: an open popup grabs the mouse, and those events do not reliably reach it.
+class GripMenuDismissFilter final : public QObject {
+public:
+  explicit GripMenuDismissFilter(QMenu* menu) : QObject(menu), m_Menu(menu) {
+    m_Timer.setInterval(kTickMs);
+    connect(&m_Timer, &QTimer::timeout, this, [this] {
+      if (!m_Menu->isVisible()) return;
+      // A few pixels of slack so brushing the menu's edge does not start the countdown.
+      const bool over = m_Menu->geometry().adjusted(-6, -6, 6, 6).contains(QCursor::pos());
+      m_OffMs = over ? 0 : m_OffMs + kTickMs;
+      if (m_OffMs >= 1000) m_Menu->close();
+    });
+    m_Timer.start();
+  }
+
+private:
+  static constexpr int kTickMs = 100;
+  QMenu* m_Menu;
+  QTimer m_Timer;
+  int m_OffMs = 0;
+};
+
+}  // namespace
+
+/// The grip menu (REQ-356, issue #1624) opened by hovering a selected object's grip.
+void EditorViewport::ShowGripMenu() {
+  const int entityIndex = m_State.gripMenuHoverEntityIndex;
+  const int which = m_State.gripMenuHoverWhich;
+  if (entityIndex < 0 || which < 0 || m_State.active != AppCommandState::Kind::None ||
+      m_State.selection.empty() || !m_PointerInside) return;
+  const std::uint64_t projectUid = m_State.activeDrawingIdx > 0 &&
+      m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size())
+      ? m_State.drawingTabs[static_cast<size_t>(m_State.activeDrawingIdx)].projectUid : 0u;
+  const bool readOnly = projectUid && std::any_of(m_State.openProjects.begin(), m_State.openProjects.end(),
+      [projectUid](const auto& project) { return project.uid == projectUid && project.readOnly; });
+  if (readOnly) return;
+  const auto type = m_GripMenuType;
+  const float gx = static_cast<float>(m_GripMenuPoint.x), gy = static_cast<float>(m_GripMenuPoint.y);
+  m_State.gripMenuPendingEntityIndex = entityIndex;
+  m_State.gripMenuPendingWhich = which;
+  auto* menu = new QMenu(this);
+  menu->setAttribute(Qt::WA_DeleteOnClose);
+  // Issue #1624: AutoCAD's multifunction grip options. A polyline vertex stretches, adds or removes a
+  // vertex; a segment midpoint stretches its edge (or arc) or adds a vertex there.
+  const bool polyline = type == SelectedEntity::Type::Polyline;
+  const bool polyVertex = polyline && which < kPolyBulgeGripBase;
+  QAction* stretch = menu->addAction(polyVertex ? "Stretch Vertex" : "Stretch");
+  QAction* lengthen = type == SelectedEntity::Type::LineSeg ? menu->addAction("Lengthen") : nullptr;
+  QAction* addVertex = polyline ? menu->addAction("Add Vertex") : nullptr;
+  QAction* removeVertex = polyVertex ? menu->addAction("Remove Vertex") : nullptr;
+  const auto vertexEdit = [this, entityIndex, which](bool add) {
+    const bool done = add ? CadGripMenuAddPolylineVertex(m_State, entityIndex, which, &m_Log)
+                          : CadGripMenuRemovePolylineVertex(m_State, entityIndex, which, &m_Log);
+    if (done) m_GripMovedWithButton = false;
+    if (changed) changed();
+    update();
+  };
+  if (addVertex) connect(addVertex, &QAction::triggered, this, [vertexEdit] { vertexEdit(true); });
+  if (removeVertex) connect(removeVertex, &QAction::triggered, this, [vertexEdit] { vertexEdit(false); });
+  const auto arm = [this, entityIndex, type, gx, gy](bool alongLine) {
+    const Camera camera = CadViewCamera(m_State);
+    const float tolerance = camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height()));
+    if (!TryBeginEntityGripAtLocal(m_State, gx, gy, tolerance) ||
+        m_State.entityGripType != type ||
+        m_State.entityGripEntityIndex != entityIndex) return;
+    m_State.entityGripLengthenMode = alongLine;
+    if (alongLine) {
+      const CadLineRecord seg = m_State.drawing.line(static_cast<size_t>(entityIndex));
+      const bool startGrip = m_State.entityGripWhich == 0;
+      const float dx = static_cast<float>(startGrip ? seg.x0 - seg.x1 : seg.x1 - seg.x0);
+      const float dy = static_cast<float>(startGrip ? seg.y0 - seg.y1 : seg.y1 - seg.y0);
+      const float length = std::hypot(dx, dy);
+      if (length > 1e-8f) {
+        m_State.entityGripLengthenDirX = dx / length;
+        m_State.entityGripLengthenDirY = dy / length;
+      }
+    }
+    m_GripMovedWithButton = false;
+    if (changed) changed();
+    update();
+  };
+  if (lengthen) connect(lengthen, &QAction::triggered, this, [arm] { arm(true); });
+  connect(stretch, &QAction::triggered, this, [arm] { arm(false); });
+  connect(menu, &QMenu::aboutToHide, this, [this] {
+    m_State.gripMenuPendingEntityIndex = -1;
+    m_State.gripMenuPendingWhich = -1;
+    // The popup swallowed every move while it was open, so the crosshair still sits on the grip.
+    // Once it is gone, put the crosshair where the pointer actually is.
+    QTimer::singleShot(0, this, [this] {
+      const QPoint global = QCursor::pos();
+      const QPointF local = mapFromGlobal(global);
+      if (!rect().contains(local.toPoint())) return;
+      QMouseEvent move(QEvent::MouseMove, local, QPointF(global), Qt::NoButton,
+                       QGuiApplication::mouseButtons(), QGuiApplication::keyboardModifiers());
+      mouseMoveEvent(&move);
+    });
+  });
+  new GripMenuDismissFilter(menu);
+  menu->popup(QCursor::pos());
+}
+
+std::optional<EditorViewport::SurveyPointGrip> EditorViewport::SurveyPointGripAt(int pointIndex) const {
+  if (pointIndex < 0 || static_cast<size_t>(pointIndex) >= m_State.drawing.surveyPoints.size()) return std::nullopt;
+  const auto& drawing = m_State.drawing;
+  const auto& point = drawing.surveyPoints[static_cast<size_t>(pointIndex)];
+  const auto* layer = FindDrawingLayerRowCi(m_State, point.layer);
+  if (layer && (!layer->on || layer->frozen)) return std::nullopt;
+  const Camera camera = CadViewCamera(m_State);
+  const auto project = [&](double x, double y, double z) {
+    float sx = 0, sy = 0;
+    camera.WorldToScreen(x, y, z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+    return QPointF(sx, sy);
+  };
+  SurveyPointGrip grip{-1, project(point.easting, point.northing, point.elevation), {},
+                       !layer || !layer->locked};
+  const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), 0, 0};
+  if (const auto label = CadSnap::SurveyLabelGripPosition(m_State, pointIndex, view, &grip.labelIndex))
+    grip.label = project(label->x, label->y, label->z);
+  else
+    grip.labelIndex = -1;
+  return grip;
+}
+
+void EditorViewport::PaintSurveyPointGrips(QPainter& painter) const {
+  if (m_State.active != AppCommandState::Kind::None || m_State.mtextRichEditorOpen) return;
+  painter.save();
+  painter.setPen(QPen(QColor("#213b50"), 1));
+  painter.setBrush(QColor("#63d6f6"));
+  for (int index : m_State.selectedSurveyPointIndices) {
+    const auto grip = SurveyPointGripAt(index);
+    if (!grip) continue;
+    const auto& point = m_State.drawing.surveyPoints[static_cast<size_t>(index)];
+    const auto* drag = m_SurveyPointGripDrag && m_SurveyPointGripDrag->drawingIndex == m_State.activeDrawingIdx &&
+        m_SurveyPointGripDrag->pointId == point.id ? &*m_SurveyPointGripDrag : nullptr;
+    QPointF offset;
+    if (drag) {
+      float x = 0, y = 0;
+      CadViewCamera(m_State).WorldToScreen(point.easting + drag->delta.x, point.northing + drag->delta.y,
+          point.elevation, static_cast<float>(width()), static_cast<float>(height()), &x, &y);
+      offset = QPointF(x, y) - grip->marker;
+    }
+    if (grip->canMovePoint) {
+      const QPointF at = grip->marker + (drag && !drag->labelOnly ? offset : QPointF());
+      painter.drawPolygon(QPolygonF{at + QPointF(0, -6), at + QPointF(6, 0),
+                                    at + QPointF(0, 6), at + QPointF(-6, 0)});
+    }
+    if (grip->labelIndex >= 0) {
+      QPointF at = grip->label + offset;
+      if (drag && drag->labelOnly && (m_Snap.valid || drag->delta.x || drag->delta.y)) {
+        float x = 0, y = 0;
+        CadViewCamera(m_State).WorldToScreen(drag->anchor.x + drag->delta.x, drag->anchor.y + drag->delta.y,
+            drag->anchor.z, static_cast<float>(width()), static_cast<float>(height()), &x, &y);
+        at = QPointF(x, y);
+      }
+      painter.drawRect(QRectF(at - QPointF(4, 4), QSizeF(8, 8)));
+    }
+  }
+  painter.restore();
+}
+
+bool EditorViewport::StartSurveyPointGrip(QPointF screen) {
+  if (ActiveProjectPointsReadOnly(m_State)) return false;
+  double nearest = 7;
+  int picked = -1;
+  bool labelOnly = false;
+  for (int index : m_State.selectedSurveyPointIndices) {
+    const auto grip = SurveyPointGripAt(index);
+    if (!grip) continue;
+    const double markerDistance = QLineF(grip->marker, screen).length();
+    const double labelDistance = QLineF(grip->label, screen).length();
+    if (grip->canMovePoint && markerDistance <= nearest) {
+      nearest = markerDistance;
+      picked = index;
+      labelOnly = false;
+    }
+    if (grip->labelIndex >= 0 && labelDistance <= nearest) {
+      nearest = labelDistance;
+      picked = index;
+      labelOnly = true;
+    }
+  }
+  if (picked < 0) return false;
+  const auto& point = m_State.drawing.surveyPoints[static_cast<size_t>(picked)];
+  const Camera camera = CadViewCamera(m_State);
+  const auto ray = camera.ScreenRay(screen.x(), screen.y(), width(), height());
+  const ray3d::Plane plane{{0, 0, point.elevation}, {0, 0, 1}};
+  ray3d::Vec3 start, anchor{point.easting, point.northing, point.elevation};
+  if (!ray3d::RayPlaneIntersect(ray, plane, &start)) return false;
+  if (labelOnly) {
+    const auto& label = m_State.drawing.cadAnnotations[static_cast<size_t>(SurveyPointGripAt(picked)->labelIndex)];
+    anchor = {label.boxMinX, .5 * (label.boxMinY + label.boxMaxY), label.insZ};
+  }
+  m_SurveyPointGripDrag = SurveyPointGripDrag{m_State.activeDrawingIdx, point.id, labelOnly, screen, start, anchor, {}};
+  update();
+  return true;
+}
+
+void EditorViewport::UpdateSurveyPointGrip(QPointF screen) {
+  auto& drag = *m_SurveyPointGripDrag;
+  ray3d::Vec3 current;
+  const auto ray = CadViewCamera(m_State).ScreenRay(screen.x(), screen.y(), width(), height());
+  if (ray3d::RayPlaneIntersect(ray, {drag.start, {0, 0, 1}}, &current)) {
+    drag.delta = ray3d::Sub(current, drag.start);
+    CadSnap::SnapExclude exclude;
+    const int pointIndex = SurveyPointIndexForId(m_State, drag.pointId);
+    exclude.surveyPointIndex = pointIndex;
+    if (const auto grip = SurveyPointGripAt(pointIndex); grip && grip->labelIndex >= 0) {
+      exclude.valid = true;
+      exclude.type = SelectedEntity::Type::Annotation;
+      exclude.index = grip->labelIndex;
+    }
+    ray3d::Vec3 snapOrigin = current;
+    WorldPoint(screen, snapOrigin);  // Use the same cursor plane as the other grips for snap candidates.
+    m_Snap = FindGripMoveSnap(screen, snapOrigin, exclude);
+    m_Cursor = m_Snap.valid ? ray3d::Vec3{m_Snap.x, m_Snap.y, m_Snap.z} : snapOrigin;
+    if (m_Snap.valid) {
+      drag.delta.x = m_Snap.x - drag.anchor.x;
+      drag.delta.y = m_Snap.y - drag.anchor.y;
+    } else if (m_State.orthoMode || m_State.polarMode) {
+      float x = static_cast<float>(drag.anchor.x + drag.delta.x), y = static_cast<float>(drag.anchor.y + drag.delta.y);
+      ApplyOrthoConstrainFromAnchor(m_State, drag.anchor.x, drag.anchor.y, &x, &y, m_State.orthoMode);
+      drag.delta.x = x - drag.anchor.x;
+      drag.delta.y = y - drag.anchor.y;
+    }
+  } else {
+    m_Snap = {};
+    m_Tracking = {};
+  }
+  update();
+}
+
+CadSnap::Hit EditorViewport::FindGripMoveSnap(QPointF screen, const ray3d::Vec3& raw, CadSnap::SnapExclude exclude) {
+  const Camera camera = CadViewCamera(m_State);
+  const auto ray = camera.ScreenRay(screen.x(), screen.y(), width(), height());
+  const auto overrideKind = static_cast<CadSnap::Kind>(m_State.objectSnapKindOverrideKind);
+  const auto* onlyKind = m_State.objectSnapKindOverrideValid ? &overrideKind : nullptr;
+  const float pixel = camera.orthoHalfH / static_cast<float>(std::max(1, height()));
+  auto hit = CadSnap::FindBest(raw.x, raw.y, m_State, true, pixel * 16.f, exclude, &ray, onlyKind);
+  const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), screen.x(), screen.y()};
+  const auto grip = CadSnap::FindGripSnap(raw.x, raw.y, m_State, pixel * m_State.objectSnapAperturePx, exclude, &view);
+  if (grip.valid && (!hit.valid || CadSnap::Priority(grip.kind) > CadSnap::Priority(hit.kind))) hit = grip;
+  return hit;
+}
+
+void EditorViewport::UpdateTextMoveGrip(QPointF screen) {
+  m_Last = screen;
+  m_Snap = {};
+  m_Tracking = {};
+  if (WorldPoint(screen, m_Cursor) || ViewPoint(screen, m_Cursor)) {
+    m_Snap = FindGripMoveSnap(screen, m_Cursor,
+        {true, SelectedEntity::Type::Annotation, m_State.mtextGripAnnotationIndex});
+    if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
+    DragAnnotationGrip(false);
+  }
+}
+
+void EditorViewport::FinishSurveyPointGrip() {
+  const auto drag = *m_SurveyPointGripDrag;
+  m_SurveyPointGripDrag.reset();
+  if (m_Snap.valid) m_State.objectSnapKindOverrideValid = false;
+  m_Snap = {};
+  m_Tracking = {};
+  update();
+  if (drag.drawingIndex != m_State.activeDrawingIdx || m_State.active != AppCommandState::Kind::None ||
+      ActiveProjectPointsReadOnly(m_State) ||
+      (!drag.delta.x && !drag.delta.y)) return;
+  const int index = SurveyPointIndexForId(m_State, drag.pointId);
+  const auto& selection = m_State.selectedSurveyPointIndices;
+  if (std::find(selection.begin(), selection.end(), index) == selection.end()) return;
+  const auto grip = SurveyPointGripAt(index);
+  if (!grip || (drag.labelOnly ? grip->labelIndex < 0 : !grip->canMovePoint)) return;
+  PushUndoSnapshot(m_State, drag.labelOnly ? "Move survey point label" : "Move survey point");
+  auto& point = m_State.drawing.surveyPoints[static_cast<size_t>(index)];
+  if (drag.labelOnly) {
+    auto& label = m_State.drawing.cadAnnotations[static_cast<size_t>(grip->labelIndex)];
+    label.surveyLabelUserOffsetEast = static_cast<float>(drag.anchor.x + drag.delta.x - point.easting);
+    label.surveyLabelUserOffsetNorth = static_cast<float>(drag.anchor.y + drag.delta.y - point.northing);
+    label.surveyLabelHasUserOffset = true;
+  } else {
+    point.easting += drag.delta.x;
+    point.northing += drag.delta.y;
+  }
+  RepositionSurveyLabelMtextForPoint(m_State, static_cast<size_t>(index));
+  BumpCadGpuCache(m_State);
+  if (changed) changed();
+}
 
 void EditorViewport::CancelSelectionBox() {
   if (m_HasSelectionBoxSnapshot) {
@@ -37,6 +330,13 @@ void EditorViewport::CancelSelectionBox() {
 // Escape or right-click during a grip drag puts the object back exactly as it was. Returns whether a grip
 // edit was in progress, so the caller can stop there rather than also cancelling the command.
 bool EditorViewport::CancelGripEdit() {
+  if (m_SurveyPointGripDrag) {
+    m_SurveyPointGripDrag.reset();
+    m_Snap = {};
+    m_Tracking = {};
+    update();
+    return true;
+  }
   if (m_State.alignLabelDragActive) {  // REQ-492.5: put a dragged station label back where it was
     std::vector<std::string> cancelLog;
     FinishAlignmentLabelDrag(m_State, false, cancelLog);
@@ -71,7 +371,7 @@ bool EditorViewport::CancelGripEdit() {
 bool EditorViewport::AnnotationGripCursor(const CadAnnotation& ann, double* x, double* y) const {
   *x = m_Cursor.x;
   *y = m_Cursor.y;
-  const bool datumBox = !CadMtextHasFrameGrips(ann) && ann.kind != CadAnnotation::Kind::DimAligned &&
+  const bool datumBox = ann.kind != CadAnnotation::Kind::Text && !CadMtextHasFrameGrips(ann) && ann.kind != CadAnnotation::Kind::DimAligned &&
       ann.kind != CadAnnotation::Kind::DimLinear;
   if (!CadAnnotationTilted(ann) && (datumBox || CadViewIsPlan(m_State))) return true;
   const Camera camera = CadViewCamera(m_State);
@@ -94,6 +394,26 @@ void EditorViewport::DragAnnotationGrip(bool leftHeld) {
     if (leftHeld) m_GripMovedWithButton = true;
     double gripX = m_Cursor.x, gripY = m_Cursor.y;
     if (!AnnotationGripCursor(ann, &gripX, &gripY)) {  // its plane went edge-on: hold it where it is
+      return;
+    }
+    if (m_State.mtextGripCorner == 4) {
+      const float anchorX = m_State.mtextGripFixedCornerX, anchorY = m_State.mtextGripFixedCornerY;
+      const float downX = m_State.mtextGripDownWorldX, downY = m_State.mtextGripDownWorldY;
+      if (m_Snap.valid) {
+        gripX += downX - anchorX;
+        gripY += downY - anchorY;
+      } else if (!CadAnnotationTilted(ann) && (m_State.orthoMode || m_State.polarMode)) {
+        float x = static_cast<float>(gripX - downX + anchorX);
+        float y = static_cast<float>(gripY - downY + anchorY);
+        ApplyOrthoConstrainFromAnchor(m_State, anchorX, anchorY, &x, &y, m_State.orthoMode);
+        gripX = x - anchorX + downX;
+        gripY = y - anchorY + downY;
+      }
+    }
+    if (ann.kind == CadAnnotation::Kind::Text) {
+      ann.insX = m_State.mtextGripFixedCornerX + static_cast<float>(gripX - m_State.mtextGripDownWorldX);
+      ann.insY = m_State.mtextGripFixedCornerY + static_cast<float>(gripY - m_State.mtextGripDownWorldY);
+      BumpCadGpuCache(m_State);
       return;
     }
     if (ann.kind == CadAnnotation::Kind::Mtext && ann.surveyPointLabelForId < 0) {
@@ -156,6 +476,12 @@ void EditorViewport::DragAnnotationGrip(bool leftHeld) {
 
 void EditorViewport::ClearTransientInput() {
   m_Snap = {};
+  m_Tracking = {};
+  m_TrackHint = {};
+  m_TrackPoints.clear();  // a cancelled or changed command takes its tracking points with it
+  m_TrackDwellTimer.stop();
+  m_TrackDwellArmed = false;
+  m_TrackDwellDone = false;
   m_State.viewportSnapPickValid = false;
   m_State.resolvedPointZValid = false;
 }
@@ -235,6 +561,14 @@ void EditorViewport::SyncSelectionBoxAnchor() {
   m_State.selBoxAnchorScreenY = y;
 }
 void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
+  if (m_SurveyPointGripDrag && event->button() == Qt::LeftButton) {
+    if (QLineF(event->position(), m_SurveyPointGripDrag->press).length() >= 3) {
+      UpdateSurveyPointGrip(event->position());
+      FinishSurveyPointGrip();
+    }
+    event->accept();
+    return;
+  }
   if (m_CubePressed && event->button() != Qt::MiddleButton) {  // the press was the ViewCube's
     m_CubePressed = false;
     event->accept();
@@ -253,6 +587,10 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
   }
   if (event->button() == Qt::LeftButton && m_GripMovedWithButton && m_State.dimGripMoveActive) ClearDimGripInteraction(m_State);
   if (event->button() == Qt::LeftButton && m_GripMovedWithButton && m_State.mtextGripMoveActive) {
+    if (m_State.mtextGripCorner == 4) {
+      UpdateTextMoveGrip(event->position());
+      if (m_Snap.valid) m_State.objectSnapKindOverrideValid = false;
+    }
     const int index = m_State.mtextGripAnnotationIndex;
     if (index >= 0 && static_cast<std::size_t>(index) < m_State.drawing.cadAnnotations.size()) {
       CadAnnotation& ann = m_State.drawing.cadAnnotations[static_cast<std::size_t>(index)];
@@ -414,21 +752,29 @@ void EditorViewport::ShowObjectHoverCard() {
   if (card.isEmpty()) {
     std::vector<SurfaceHoverRow> surfaces;
     BuildSurfaceHoverRows(m_State, world.x, world.y, &surfaces);
+    if (!surfaces.empty()) {
+      card += QStringLiteral(
+          "<tr><td style='color:%1; font-size:12px; padding-bottom:5px;'>%2</td>"
+          "<td align='right' style='color:%1; font-size:12px; padding-bottom:5px;'>%3</td></tr>")
+          .arg(secondary, tr("Surface").toHtmlEscaped(), tr("Elevation").toHtmlEscaped());
+    }
     for (const auto& surface : surfaces) {
-      if (!card.isEmpty()) rule();
-      title(tr("Surface - %1").arg(text(surface.name)));
-      rule();
-      field(tr("Elevation"), text(surface.elevation));
-      field(tr("Style"), text(surface.style));
-      field(tr("Layer"), text(surface.layer));
+      card += QStringLiteral(
+          "<tr><td style='border-top:1px solid %1; padding:6px 12px 1px 0; color:%2;"
+          " font-size:14px; font-weight:600;'>%3</td>"
+          "<td align='right' style='border-top:1px solid %1; padding:6px 0 1px 0; color:%2;"
+          " font-family:Consolas; font-size:15px; font-weight:600;'>%4</td></tr>")
+          .arg(divider, foreground, text(surface.name).toHtmlEscaped(), text(surface.elevation).toHtmlEscaped());
+      detail(text(surface.style));
+      detail(tr("Layer %1").arg(text(surface.layer)));
     }
   }
   if (card.isEmpty()) return;
   m_ObjectHoverCard->setStyleSheet(QtApplyAccent(dark
-      ? "QLabel { color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
-        " border-radius:6px; padding:5px 8px 6px; }"
-      : "QLabel { color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
-        " border-radius:6px; padding:5px 8px 6px; }", dark));
+      ? "QLabel { background:#20272e; color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
+        " border-radius:8px; padding:9px 12px; }"
+      : "QLabel { background:#f8fafc; color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
+        " border-radius:8px; padding:9px 12px; }", dark));
   m_ObjectHoverCard->setText(QStringLiteral("<table width='100%' cellspacing='1' cellpadding='0'>%1</table>").arg(card));
   m_ObjectHoverCard->adjustSize();
   const int gap = 15;
@@ -439,4 +785,35 @@ void EditorViewport::ShowObjectHoverCard() {
   m_ObjectHoverCard->move(std::max(0, x), std::max(0, y));
   m_ObjectHoverCard->raise();
   m_ObjectHoverCard->show();
+}
+
+void EditorViewport::RightPress(const QPoint& globalPosition) {
+  const bool hasSelection = !m_State.selection.empty() || !m_State.selectedSurveyPointIndices.empty();
+  if (CadRightClickIsTimed(m_State, hasSelection)) {
+    // Quick click = ENTER, held past the threshold = the menu, which appears as soon as the
+    // threshold passes if the button is still down.
+    m_RightPending = true;
+    m_RightGlobal = globalPosition;
+    m_RightHeld.start();
+    m_RightTimer.start(m_State.rightClickLongerClickMs);
+    return;
+  }
+  PerformRightClick(CadClassifyRightClick(m_State, hasSelection), globalPosition);
+}
+
+void EditorViewport::RightClickAsEnter() {
+  if (m_State.active != AppCommandState::Kind::None) {
+    char empty[2]{};
+    ProcessCommandLineSubmit(empty, sizeof(empty), m_State, m_Log);
+  } else if (m_State.lastCommand != AppCommandState::Kind::None) {
+    RepeatLastCommand(m_State, m_Log);
+  }
+}
+
+void EditorViewport::PerformRightClick(RightClickAction action, const QPoint& globalPosition) {
+  switch (action) {
+  case RightClickAction::Enter: RightClickAsEnter(); break;
+  case RightClickAction::RepeatLast: RepeatLastCommand(m_State, m_Log); break;
+  case RightClickAction::ShortcutMenu: if (contextMenuRequested) contextMenuRequested(globalPosition); break;
+  }
 }

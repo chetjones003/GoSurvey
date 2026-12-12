@@ -12916,6 +12916,8 @@ static const Dwg_DYNAPI_field _dwg_TableCell_fields[] = {
     0,0,0, 0 },
   { "geometry",	"Dwg_CellContentGeometry*", sizeof (Dwg_CellContentGeometry*),  OFF (struct _dwg_TableCell, geometry),
     1,1,0, 0 },
+  { "cellstyle",	"Dwg_CellStyle", sizeof (Dwg_CellStyle),  OFF (struct _dwg_TableCell, cellstyle),
+    0,0,0, 0 },
   { "style_parent",	"struct _dwg_CellStyle*", sizeof (void *),  OFF (struct _dwg_TableCell, style_parent),
     1,1,0, 0 },
   { "row_parent",	"struct _dwg_TableRow*", sizeof (void *),  OFF (struct _dwg_TableCell, row_parent),
@@ -12962,12 +12964,16 @@ static const Dwg_DYNAPI_field _dwg_TableDataColumn_fields[] = {
     1,1,1, 300 },
   { "custom_data",	"BL", sizeof (BITCODE_BL),  OFF (struct _dwg_TableDataColumn, custom_data),
     0,0,0, 91 },
+  { "num_customdata_items",	"BL", sizeof (BITCODE_BL),  OFF (struct _dwg_TableDataColumn, num_customdata_items),
+    0,0,0, 0 },
+  { "customdata_items",	"Dwg_TABLE_CustomDataItem*", sizeof (Dwg_TABLE_CustomDataItem*),  OFF (struct _dwg_TableDataColumn, customdata_items),
+    1,1,0, 0 },
   { "cellstyle",	"Dwg_CellStyle", sizeof (Dwg_CellStyle),  OFF (struct _dwg_TableDataColumn, cellstyle),
     0,0,0, 0 },
   { "cellstyle_id",	"BL", sizeof (BITCODE_BL),  OFF (struct _dwg_TableDataColumn, cellstyle_id),
     0,0,0, 0 },
-  { "width",	"BL", sizeof (BITCODE_BL),  OFF (struct _dwg_TableDataColumn, width),
-    0,0,0, 0 },
+  { "width",	"BD", sizeof (BITCODE_BD),  OFF (struct _dwg_TableDataColumn, width),
+    0,0,0, 40 },
   {NULL,	NULL,	0,	0,	0,0,0, 0},
 };
 /* from typedef struct _dwg_TableRow: (sorted by offset) */
@@ -12988,8 +12994,8 @@ static const Dwg_DYNAPI_field _dwg_TableRow_fields[] = {
     0,0,0, 0 },
   { "style_id",	"BL", sizeof (BITCODE_BL),  OFF (struct _dwg_TableRow, style_id),
     0,0,0, 0 },
-  { "height",	"BL", sizeof (BITCODE_BL),  OFF (struct _dwg_TableRow, height),
-    0,0,0, 0 },
+  { "height",	"BD", sizeof (BITCODE_BD),  OFF (struct _dwg_TableRow, height),
+    0,0,0, 40 },
   {NULL,	NULL,	0,	0,	0,0,0, 0},
 };
 /* from typedef struct _dwg_UCS_orthopts: (sorted by offset) */

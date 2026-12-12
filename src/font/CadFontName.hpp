@@ -21,15 +21,17 @@ inline bool IsShxFontName(const std::string& name) {
   return ext == ".shx";
 }
 
-/// UTF-8 degree sign U+00B0. SHX stroke fonts in this tree typically have no glyph for it, so
-/// dimension text that contains the sign must use a TrueType fallback.
-inline bool ContainsUtf8Degree(const std::string& text) {
-  return text.find("\xc2\xb0") != std::string::npos;
+/// SHX rendering here covers the drawing's byte-coded stroke glyphs. Any UTF-8 multibyte character
+/// (including the text editor's symbols) needs a TrueType font with Unicode coverage.
+inline bool ContainsUtf8Multibyte(const std::string& text) {
+  for (const unsigned char byte : text)
+    if (byte >= 0x80) return true;
+  return false;
 }
 
-/// Stroke-render an SHX family unless the string needs a glyph the stroke font cannot supply.
+/// Stroke-render ASCII with an SHX family; use TrueType for Unicode text the SHX path cannot supply.
 inline bool PreferShxStrokes(const std::string& fontFamily, const std::string& text) {
-  return IsShxFontName(fontFamily) && !ContainsUtf8Degree(text);
+  return IsShxFontName(fontFamily) && !ContainsUtf8Multibyte(text);
 }
 
 }  // namespace cadfont

@@ -87,6 +87,25 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   }
   st.drawing.modelUnitsPerPlottedInch = doc.value("modelUnitsPerPlottedInch", 50.f);
   st.drawing.drawingInsUnits = doc.value("drawingInsUnits", 2);
+  auto& source = st.drawing.sourceDrawing;
+  source = {};
+  if (const auto header = doc.find("sourceDwgHeader"); header != doc.end() && header->is_object()) {
+    source.present = true;
+    source.insUnits = header->value("insUnits", st.drawing.drawingInsUnits);
+    source.importedInsUnits = header->value("importedInsUnits", st.drawing.drawingInsUnits);
+    source.measurement = header->value("measurement", source.measurement);
+    source.linearUnits = header->value("linearUnits", source.linearUnits);
+    source.linearPrecision = header->value("linearPrecision", source.linearPrecision);
+    source.limitsMin = header->value("limitsMin", source.limitsMin);
+    source.limitsMax = header->value("limitsMax", source.limitsMax);
+  }
+  if (const auto classes = doc.find("sourceDwgSkippedClasses"); classes != doc.end() && classes->is_array()) {
+    for (const auto& item : *classes) {
+      if (item.is_array() && item.size() == 2 && item[0].is_string() && item[1].is_number_integer() &&
+          item[1].get<int>() > 0)
+        source.skippedClasses.emplace_back(item[0].get<std::string>(), item[1].get<int>());
+    }
+  }
   st.drawing.drawingSettings = DrawingSettings{};  // REQ-357: absent or partial → the defaults
   if (doc.contains("drawingSettings") && doc["drawingSettings"].is_object())
     DrawingSettingsFromJson(doc["drawingSettings"], st.drawing.drawingSettings, log);
@@ -1450,6 +1469,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           if (l.contains("offset") && l["offset"].is_number()) sl.offset = l["offset"].get<double>();
           if (l.contains("x") && l["x"].is_number()) sl.fixedPoint.x = l["x"].get<double>();
           if (l.contains("y") && l["y"].is_number()) sl.fixedPoint.y = l["y"].get<double>();
+          if (l.contains("dragged") && l["dragged"].is_boolean()) sl.dragged = l["dragged"].get<bool>();
+          if (l.contains("draggedX") && l["draggedX"].is_number()) sl.draggedPoint.x = l["draggedX"].get<double>();
+          if (l.contains("draggedY") && l["draggedY"].is_number()) sl.draggedPoint.y = l["draggedY"].get<double>();
+          if (l.contains("showCoordinates") && l["showCoordinates"].is_boolean())
+            sl.showCoordinates = l["showCoordinates"].get<bool>();
           a.stationLabels.push_back(sl);
         }
       }
@@ -2159,6 +2183,8 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         p.layer = o["layer"].get<std::string>();
       p.styleName = o.value("styleName", std::string("Standard"));
       p.labelStyleName = o.value("labelStyleName", std::string("Standard"));
+      p.color = o.value("color", std::string("ByLayer"));
+      p.labelSuppressed = o.value("labelSuppressed", false);
       const int ls = o.value("labelStyle", static_cast<int>(SurveyPointLabelStyle::NumberDesc));
       if (ls >= 0 && ls <= static_cast<int>(SurveyPointLabelStyle::ElevDesc))
         p.labelStyle = static_cast<SurveyPointLabelStyle>(ls);

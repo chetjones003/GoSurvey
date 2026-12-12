@@ -49,6 +49,8 @@ struct CadTable {
   std::vector<float> rowWeights;
   std::vector<float> rowTextHeightsInches;
   bool mergeTitleRow = false;
+  /// A table imported from a native AutoCAD DWG. Preserve its editable identity when writing R2018.
+  bool nativeDwgTable = false;
   bool centerText = false;
   /// When true, data rows are filled from survey points; cell text must not be edited in place.
   bool surveyPointDataRows = false;

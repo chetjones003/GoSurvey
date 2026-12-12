@@ -9,7 +9,34 @@ static void SetDwgLayoutTabName(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* bh, cons
     layObj = dwg_resolve_handle_silent(dwg, bh->layout->absolute_ref);
   if (layObj == nullptr || layObj->tio.object == nullptr || layObj->tio.object->tio.LAYOUT == nullptr)
     return;
-  layObj->tio.object->tio.LAYOUT->layout_name = dwg_add_u8_input(dwg, tabName.c_str());
+  auto* layout = layObj->tio.object->tio.LAYOUT;
+  // Issue #1788: AutoCAD finds a layout by its ACAD_LAYOUT key, so the template's "Layout1" key
+  // must follow the new name (otherwise -LAYOUT and CTAB cannot reach the renamed tab).
+  BITCODE_H dictRef = dwg->header_vars.DICTIONARY_LAYOUT;
+  if (dictRef == nullptr || dictRef->absolute_ref == 0)
+    dictRef = dwg_find_dictionary(dwg, "ACAD_LAYOUT");
+  Dwg_Object* dictObj = dictRef != nullptr ? dwg_resolve_handle_silent(dwg, dictRef->absolute_ref) : nullptr;
+  if (dictObj == nullptr || dictObj->fixedtype != DWG_TYPE_DICTIONARY || dictObj->tio.object == nullptr)
+    return;
+  Dwg_Object_DICTIONARY* dict = dictObj->tio.object->tio.DICTIONARY;
+  if (dict == nullptr || dict->texts == nullptr || dict->itemhandles == nullptr)
+    return;
+  for (BITCODE_BL i = 0; i < dict->numitems; ++i) {
+    if (dict->itemhandles[i] != nullptr && dict->itemhandles[i]->absolute_ref == layObj->handle.value) {
+      auto* name = dwg_add_u8_input(dwg, tabName.c_str());
+      auto* key = dwg_add_u8_input(dwg, tabName.c_str());
+      if (name == nullptr || key == nullptr) {
+        std::free(name);
+        std::free(key);
+        return;
+      }
+      std::free(layout->layout_name);
+      layout->layout_name = name;
+      std::free(dict->texts[i]);
+      dict->texts[i] = key;
+      return;
+    }
+  }
 }
 
 // Issue #768 / REQ-113: the sheet's own size and orientation, in the layout's plot settings (paper

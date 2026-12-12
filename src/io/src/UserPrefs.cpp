@@ -259,6 +259,7 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
 
   // --- Object snap (Drafting tab) ---
   b  ("objectSnapEnabled",         &st.objectSnapEnabled);
+  b  ("objectSnapTracking",        &st.objectSnapTracking);
   b  ("objectSnapEndpoint",        &st.objectSnapEndpoint);
   b  ("objectSnapMidpoint",        &st.objectSnapMidpoint);
   b  ("objectSnapCenter",          &st.objectSnapCenter);
@@ -489,6 +490,7 @@ bool SaveUserStartupPrefs(const AppCommandState& st) {
   s["mtextPanelRunColor"]     = st.mtextPanelRunColor;
 
   s["objectSnapEnabled"]          = st.objectSnapEnabled;
+  s["objectSnapTracking"]         = st.objectSnapTracking;
   s["objectSnapEndpoint"]         = st.objectSnapEndpoint;
   s["objectSnapMidpoint"]         = st.objectSnapMidpoint;
   s["objectSnapCenter"]           = st.objectSnapCenter;
