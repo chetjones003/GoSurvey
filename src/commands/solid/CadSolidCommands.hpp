@@ -33,6 +33,11 @@
 /// vertices — because layer visibility and object isolation change with no solid changing at all.
 void RefreshSolidDisplayGeometry(AppCommandState& st);
 
+/// \p sp's entry in \ref AppCommandState::solidDisplayCache, or nullptr when it has none. Found
+/// through \ref AppCommandState::solidDisplayIndex, so looking up every solid in a frame costs a
+/// frame in proportion to the solids rather than to their square (issue #1800).
+[[nodiscard]] const CadSolidTessellation* FindSolidTessellation(const AppCommandState& st, const CadSolidPtr& sp);
+
 /// Create one of the seven primitives from a typed command line (REQ-313). \p verb is the
 /// already-lowercased command token; \p rest is everything after it.
 ///
