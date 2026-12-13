@@ -43,15 +43,17 @@ float MathAngleRadFromBearingCwNorthDeg(float bearingDegClockwiseFromNorth) {
   return static_cast<float>(MathAngleRadFromBearingCwNorthDegD(static_cast<double>(bearingDegClockwiseFromNorth)));
 }
 
-float BearingCwNorthDegFromMathAngleRad(float mathAngleRadFromEastCcw) {
+double BearingCwNorthDegFromMathAngleRadD(double mathAngleRadFromEastCcw) {
   const double deg =
-      std::atan2(static_cast<double>(std::cos(mathAngleRadFromEastCcw)),
-                 static_cast<double>(std::sin(mathAngleRadFromEastCcw))) *
-      (180.0 / 3.14159265358979323846);
+      std::atan2(std::cos(mathAngleRadFromEastCcw), std::sin(mathAngleRadFromEastCcw)) * (180.0 / 3.14159265358979323846);
   double out = deg;
   if (out < 0.0)
     out += 360.0;
-  return static_cast<float>(out);
+  return out;
+}
+
+float BearingCwNorthDegFromMathAngleRad(float mathAngleRadFromEastCcw) {
+  return static_cast<float>(BearingCwNorthDegFromMathAngleRadD(static_cast<double>(mathAngleRadFromEastCcw)));
 }
 
 
@@ -320,7 +322,7 @@ static ray3d::Vec3 ApproximateOnWorkPlaneFromXy(const ucs::Ucs& frame, double x,
 // if resolvable, *wz) onto the nearest ray from anchor at a multiple of incrementDeg or one of
 // extraAnglesDeg, measured in frame's XY plane from its +X. Callers decide their own gate (POLAR's
 // st.polarMode, PIPERUN's st.pipeRunCompassOn) and pass the already-checked increment/extra angles.
-static void SnapPointToAngleSet(const ucs::Ucs& frame, float anchorX, float anchorY, float* wx, float* wy,
+static void SnapPointToAngleSet(const ucs::Ucs& frame, double anchorX, double anchorY, double* wx, double* wy,
                                 float anchorZ, float targetZ, float* wz, double incrementDeg,
                                 const std::vector<double>& extraAnglesDeg) {
   // Prefer the REAL, already-resolved elevation of each point (issue #371) over solving the plane
@@ -335,18 +337,29 @@ static void SnapPointToAngleSet(const ucs::Ucs& frame, float anchorX, float anch
                                                   static_cast<int>(extraAnglesDeg.size()));
   if (!std::isfinite(snapped.x) || !std::isfinite(snapped.y))
     return;  // leave the point alone rather than move it somewhere undefined (REQ-201)
-  *wx = static_cast<float>(snapped.x);
-  *wy = static_cast<float>(snapped.y);
+  *wx = snapped.x;
+  *wy = snapped.y;
   if (wz && std::isfinite(snapped.z))
     *wz = static_cast<float>(snapped.z);
 }
 
-void ApplyPolarConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
-                                   bool polar, float anchorZ, float targetZ, float* wz) {
+void ApplyPolarConstrainFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx,
+                                   double* wy, bool polar, float anchorZ, float targetZ, float* wz) {
   if (!polar || !st.polarMode || !wx || !wy)
     return;
   SnapPointToAngleSet(CadActiveUcsStorage(st), anchorX, anchorY, wx, wy, anchorZ, targetZ, wz,
                       st.polarIncrementDeg, st.polarExtraAnglesDeg);
+}
+
+void ApplyPolarConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
+                                   bool polar, float anchorZ, float targetZ, float* wz) {
+  if (!wx || !wy)
+    return;
+  double x = *wx, y = *wy;
+  ApplyPolarConstrainFromAnchor(st, static_cast<double>(anchorX), static_cast<double>(anchorY), &x, &y, polar,
+                                anchorZ, targetZ, wz);
+  *wx = static_cast<float>(x);
+  *wy = static_cast<float>(y);
 }
 
 void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
@@ -369,19 +382,30 @@ void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, float anchorX, flo
   const ucs::Ucs anchoredFrame = ucs::WithOrigin(frame, anchorPt);
   const ucs::Point2D flatUv = ucs::WorldToPlane(anchoredFrame, targetPt);
   const ray3d::Vec3 flatTarget = ucs::PlaneToWorld(anchoredFrame, flatUv);  // offset 0: exactly on plane
-  float fwx = static_cast<float>(flatTarget.x);
-  float fwy = static_cast<float>(flatTarget.y);
+  double fwx = flatTarget.x;
+  double fwy = flatTarget.y;
   float fwz = static_cast<float>(flatTarget.z);
   SnapPointToAngleSet(frame, anchorX, anchorY, &fwx, &fwy, anchorZ, fwz, &fwz, st.polarIncrementDeg,
                       st.polarExtraAnglesDeg);
-  *wx = fwx;
-  *wy = fwy;
+  *wx = static_cast<float>(fwx);
+  *wy = static_cast<float>(fwy);
   if (wz)
     *wz = fwz;
 }
 
 void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
                                    bool ortho, float anchorZ, float targetZ, float* wz) {
+  if (!wx || !wy)
+    return;
+  double x = *wx, y = *wy;
+  ApplyOrthoConstrainFromAnchor(st, static_cast<double>(anchorX), static_cast<double>(anchorY), &x, &y, ortho,
+                                anchorZ, targetZ, wz);
+  *wx = static_cast<float>(x);
+  *wy = static_cast<float>(y);
+}
+
+void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx,
+                                   double* wy, bool ortho, float anchorZ, float targetZ, float* wz) {
   if (!ortho || !wx || !wy) {
     // ORTHO and POLAR are mutually exclusive; when ORTHO is off, POLAR (if on) constrains instead.
     ApplyPolarConstrainFromAnchor(st, anchorX, anchorY, wx, wy, !ortho, anchorZ, targetZ, wz);
@@ -417,8 +441,8 @@ void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, float anchorX, flo
       : ConstrainToUcsOrtho(frame, anchorPt, targetPt);
   if (!std::isfinite(constrained.x) || !std::isfinite(constrained.y) || !std::isfinite(constrained.z))
     return;  // leave the point alone rather than move it somewhere undefined (REQ-201)
-  *wx = static_cast<float>(constrained.x);
-  *wy = static_cast<float>(constrained.y);
+  *wx = constrained.x;
+  *wy = constrained.y;
   // issue #371 follow-up: the locked axis is not necessarily world X or Y — squaring to a
   // Front/Left/Right-style UCS's vertical axis locks world Z to the ANCHOR's, not the cursor's raw
   // elevation. Report it through wz so a caller that commits or previews Z independently (via
@@ -427,17 +451,28 @@ void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, float anchorX, flo
     *wz = static_cast<float>(constrained.z);
 }
 
+void ApplySegmentAngleLockToWorldPick(double anchorX, double anchorY, double lockUx, double lockUy, double* wx,
+                                      double* wy, bool forwardOnly) {
+  if (!wx || !wy)
+    return;
+  const double dx = *wx - anchorX;
+  const double dy = *wy - anchorY;
+  double t = dx * lockUx + dy * lockUy;
+  if (forwardOnly && t < 0.0)
+    t = 0.0;
+  *wx = anchorX + t * lockUx;
+  *wy = anchorY + t * lockUy;
+}
+
 void ApplySegmentAngleLockToWorldPick(float anchorX, float anchorY, float lockUx, float lockUy, float* wx, float* wy,
                                       bool forwardOnly) {
   if (!wx || !wy)
     return;
-  const float dx = *wx - anchorX;
-  const float dy = *wy - anchorY;
-  float t = dx * lockUx + dy * lockUy;
-  if (forwardOnly && t < 0.f)
-    t = 0.f;
-  *wx = anchorX + t * lockUx;
-  *wy = anchorY + t * lockUy;
+  double x = *wx, y = *wy;
+  ApplySegmentAngleLockToWorldPick(static_cast<double>(anchorX), static_cast<double>(anchorY),
+                                   static_cast<double>(lockUx), static_cast<double>(lockUy), &x, &y, forwardOnly);
+  *wx = static_cast<float>(x);
+  *wy = static_cast<float>(y);
 }
 
 
@@ -500,10 +535,10 @@ bool TryParseSegmentAngleLockCommand(AppCommandState& st, const std::string& lin
     }
     return true;
   }
-  float combined = 0.f;
+  double combined = 0.0;
   if (!ParseBearingCwNorthStringWithOptionalDelta(rest, &combined, log))
     return true;
-  const float theta = MathAngleRadFromBearingCwNorthDeg(combined);
+  const double theta = MathAngleRadFromBearingCwNorthDegD(combined);
   ang->lockUx = std::cos(theta);
   ang->lockUy = std::sin(theta);
   ang->lockActive = true;
@@ -511,7 +546,7 @@ bool TryParseSegmentAngleLockCommand(AppCommandState& st, const std::string& lin
   char buf[144];
   std::snprintf(buf, sizeof(buf),
                 "Bearing lock %.6g° clockwise from north — distance (+/- along ray) or click (A clears).",
-                static_cast<double>(combined));
+                combined);
   log.push_back(buf);
   return true;
 }
@@ -520,9 +555,9 @@ bool TryParseSegmentAngleLockCommand(AppCommandState& st, const std::string& lin
 // `uiCursorWorld*` is published in WORLD coordinates while `anchor*` is LOCAL storage, so the crosshair is
 // converted to local first — passing the two frames straight to OrthoUnitTowardPoint added the document
 // origin to dx alone and pinned every typed distance to +X (see OrthoConstrain.hpp).
-bool OrthoUnitTowardUiCursorFromAnchor(const AppCommandState& st, float* ux, float* uy) {
-  float cursorLocalX = 0.f;
-  float cursorLocalY = 0.f;
+bool OrthoUnitTowardUiCursorFromAnchor(const AppCommandState& st, double* ux, double* uy) {
+  double cursorLocalX = 0.0;
+  double cursorLocalY = 0.0;
   CadCoord::LocalFromWorld(st, static_cast<double>(st.uiCursorWorldX), static_cast<double>(st.uiCursorWorldY),
                            &cursorLocalX, &cursorLocalY);
   return OrthoUnitTowardPoint(st.anchorX, st.anchorY, cursorLocalX, cursorLocalY, ux, uy);
@@ -545,12 +580,12 @@ bool OrthoUnitTowardUiCursorFromAnchor(const AppCommandState& st, float* ux, flo
 // so the caller's ordinary SubmitLineVertex/SubmitPolylineVertex commit picks it up with no other
 // change. Returns false when the cursor coincides with the anchor's locked direction — nothing to
 // take a distance along.
-bool OrthoUcsDirectDistancePoint(AppCommandState& st, float dist, float* outX, float* outY) {
+bool OrthoUcsDirectDistancePoint(AppCommandState& st, double dist, double* outX, double* outY) {
   if (!outX || !outY)
     return false;
   const ucs::Ucs frame = CadActiveUcsStorage(st);
-  float cursorLocalX = 0.f;
-  float cursorLocalY = 0.f;
+  double cursorLocalX = 0.0;
+  double cursorLocalY = 0.0;
   CadCoord::LocalFromWorld(st, static_cast<double>(st.uiCursorWorldX), static_cast<double>(st.uiCursorWorldY),
                            &cursorLocalX, &cursorLocalY);
   const ray3d::Vec3 anchorPt{st.anchorX, st.anchorY, st.anchorZ};
@@ -565,9 +600,9 @@ bool OrthoUcsDirectDistancePoint(AppCommandState& st, float dist, float* outX, f
   if (!(len > 1e-9))
     return false;
   const ray3d::Vec3 unit = ray3d::Scale(dir, 1.0 / len);
-  const ray3d::Vec3 result = ray3d::Add(anchorPt, ray3d::Scale(unit, static_cast<double>(dist)));
-  *outX = static_cast<float>(result.x);
-  *outY = static_cast<float>(result.y);
+  const ray3d::Vec3 result = ray3d::Add(anchorPt, ray3d::Scale(unit, dist));
+  *outX = result.x;
+  *outY = result.y;
   st.resolvedPointZ = static_cast<float>(result.z);
   st.resolvedPointZValid = true;
   // This Z is authoritative for the point about to commit — a stale mouse snap from before the

@@ -50,18 +50,18 @@ enum class AreaPhase : std::uint8_t { WaitFirst, WaitNext, WaitObject };
 /// Shared bearing-lock / 2-point bearing-pick state owned by LineSession and PolylineSession.
 struct SegmentAngleState {
   SegmentAnglePickPhase pickPhase = SegmentAnglePickPhase::Idle;
-  float pickRefX1 = 0.f;
-  float pickRefY1 = 0.f;
-  float pickDraftBearingDeg = 0.f;
+  double pickRefX1 = 0.0;
+  double pickRefY1 = 0.0;
+  double pickDraftBearingDeg = 0.0;
   bool lockActive = false;
-  float lockUx = 1.f;
-  float lockUy = 0.f;
+  double lockUx = 1.0;
+  double lockUy = 0.0;
   bool keyboardAwaitBearing = false;
 
   void reset() {
     lockActive = false;
-    lockUx = 1.f;
-    lockUy = 0.f;
+    lockUx = 1.0;
+    lockUy = 0.0;
     pickPhase = SegmentAnglePickPhase::Idle;
     keyboardAwaitBearing = false;
   }
@@ -89,10 +89,10 @@ class PolylineSession final : public CommandSession {
 
   PolylinePhase phase = PolylinePhase::NeedFirstPoint;
   bool draft3d = false;
-  float firstX = 0.f;
-  float firstY = 0.f;
+  double firstX = 0.0;
+  double firstY = 0.0;
   std::uint32_t draftSegments = 0;
-  std::vector<float> draftVerts;
+  std::vector<double> draftVerts;  ///< x,y,z per vertex; double like userPolylineVerts (ADR-054)
   std::vector<float> draftBulge;
   bool arcMode = false;
   float arcRadius = 0.f;
@@ -372,7 +372,7 @@ class IdPointSession final : public CommandSession {
 class SurveyInverseSession final : public CommandSession {
  public:
   SurveyInversePhase phase = SurveyInversePhase::WaitFrom;
-  float fromX = 0.f, fromY = 0.f;
+  double fromX = 0.0, fromY = 0.0;  ///< local; double so the inverse reads the true distance (ADR-054)
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::SurveyInverse; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -387,7 +387,8 @@ class SurveyInverseSession final : public CommandSession {
 class DistSession final : public CommandSession {
  public:
   DistPhase phase = DistPhase::WaitFrom;
-  float fromX = 0.f, fromY = 0.f, fromZ = 0.f;
+  double fromX = 0.0, fromY = 0.0;  ///< local; double so DIST reads the true distance (ADR-054)
+  float fromZ = 0.f;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Dist; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
