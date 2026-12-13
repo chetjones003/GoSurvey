@@ -162,6 +162,7 @@ add_executable(GoSurveyTests
   tests/AlignmentDwgTests.cpp
   tests/CadBlockImportTests.cpp
   tests/CadPipeCatalogTests.cpp
+  tests/BlockRefSolidDisplayTests.cpp
   tests/CadLibraryExportTests.cpp
   tests/MeshPayloadRoundTripTests.cpp
   # Projects and the shared point database
