@@ -19,6 +19,13 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
+## 0.8.66
+
+- Lines and polylines are now exactly the length you type, and clicked or snapped points stay exactly where you put them. Previously a typed distance such as 7.699 could be drawn as 7.6988.
+- Typed bearings are exact, and DIST, INVERSE and ID report exact distances and coordinates.
+- DXF export no longer rounds line endpoints.
+- Drawings with many fittings stay responsive. Placing, moving and hovering over fittings no longer slows down as more are added.
+
 ## 0.8.64
 
 - Import supported Civil 3D alignments from DWG, edit their geometry and station equations, and assign design criteria. GoSurvey reports unsupported alignment content.
