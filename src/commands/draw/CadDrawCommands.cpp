@@ -864,14 +864,13 @@ void CommitCircleExternal(AppCommandState& st, float cx, float cy, float cz, flo
 }
 
 
-bool SubmitLineVertex(AppCommandState& st, float x, float y, std::vector<std::string>& log) {
+bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
   auto* ln = st.sessionAs<stepengine::LineSession>();
   if (!ln)
     return false;
 
-  if (!std::isfinite(x) || !std::isfinite(y) ||
-      std::fabs(x) > static_cast<float>(CadCoord::kMaxStorableCoordinateMagnitude) ||
-      std::fabs(y) > static_cast<float>(CadCoord::kMaxStorableCoordinateMagnitude)) {
+  if (!std::isfinite(x) || !std::isfinite(y) || std::fabs(x) > CadCoord::kMaxStorableCoordinateMagnitude ||
+      std::fabs(y) > CadCoord::kMaxStorableCoordinateMagnitude) {
     log.push_back("LINE rejected — a point is not a finite, storable coordinate.");
     return false;
   }
@@ -908,7 +907,7 @@ bool SubmitLineVertex(AppCommandState& st, float x, float y, std::vector<std::st
   return true;
 }
 
-float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, float x, float y) {
+float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y) {
   const auto* pl = st.sessionAs<stepengine::PolylineSession>();
   if (!pl || !pl->arcMode)
     return 0.f;
@@ -916,10 +915,10 @@ float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, float x, floa
   if (nv < 1)
     return 0.f;
   const size_t li = nv - 1;
-  const float ax = pl->draftVerts[li * 3 + 0];
-  const float ay = pl->draftVerts[li * 3 + 1];
-  const double chx = static_cast<double>(x) - ax;
-  const double chy = static_cast<double>(y) - ay;
+  const double ax = pl->draftVerts[li * 3 + 0];
+  const double ay = pl->draftVerts[li * 3 + 1];
+  const double chx = x - ax;
+  const double chy = y - ay;
   const double chord = std::hypot(chx, chy);
   if (chord < 1e-9)
     return 0.f;
@@ -928,8 +927,8 @@ float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, float x, floa
   double dx = 0.0, dy = 0.0;
   bool haveDir = false;
   if (nv >= 2) {
-    const float px = pl->draftVerts[(li - 1) * 3 + 0];
-    const float py = pl->draftVerts[(li - 1) * 3 + 1];
+    const double px = pl->draftVerts[(li - 1) * 3 + 0];
+    const double py = pl->draftVerts[(li - 1) * 3 + 1];
     const float pb = (li - 1) < pl->draftBulge.size() ? pl->draftBulge[li - 1] : 0.f;
     const BulgeArcSpan prev = BulgeArc(px, py, ax, ay, static_cast<double>(pb));
     if (prev.valid) {
@@ -938,8 +937,8 @@ float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, float x, floa
       dx = -std::sin(endA) * s;
       dy = std::cos(endA) * s;
     } else {
-      dx = static_cast<double>(ax) - px;
-      dy = static_cast<double>(ay) - py;
+      dx = ax - px;
+      dy = ay - py;
     }
     const double dn = std::hypot(dx, dy);
     if (dn > 1e-12) { dx /= dn; dy /= dn; haveDir = true; }
@@ -968,10 +967,21 @@ float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, float x, floa
   return static_cast<float>(std::tan(theta / 4.0));
 }
 
-bool SubmitPolylineVertex(AppCommandState& st, float x, float y, std::vector<std::string>& log) {
+bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
   auto* pl = st.sessionAs<stepengine::PolylineSession>();
   if (!pl)
     return false;
+
+  // The same storable-coordinate gate LINE has (issue #122): a double carries a typed 1e300 this far.
+  if (!std::isfinite(x) || !std::isfinite(y) || std::fabs(x) > CadCoord::kMaxStorableCoordinateMagnitude ||
+      std::fabs(y) > CadCoord::kMaxStorableCoordinateMagnitude) {
+    // A Z typed with the refused point belongs to it; the next point must not inherit it.
+    st.polylineTypedZValid = false;
+    st.polylineTypedZRelative = false;
+    log.push_back(std::string(pl->draft3d ? "3DPOLY" : "POLYLINE") +
+                  " rejected — a point is not a finite, storable coordinate.");
+    return false;
+  }
 
   float vz = CadCommitElevation(st);
   if (st.polylineTypedZValid) {
@@ -1005,7 +1015,7 @@ bool SubmitPolylineVertex(AppCommandState& st, float x, float y, std::vector<std
     return true;
   }
 
-  constexpr float kCloseEps = 1e-4f;
+  constexpr double kCloseEps = 1e-4;
   if (pl->draftVerts.size() >= 9 && std::fabs(x - pl->firstX) <= kCloseEps &&
       std::fabs(y - pl->firstY) <= kCloseEps) {
     if (!pl->draftBulge.empty())
