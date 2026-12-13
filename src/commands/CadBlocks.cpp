@@ -740,9 +740,8 @@ bool PickSolidFaceAcrossDrawing(const AppCommandState& st, const ray3d::Ray& ray
   const auto trySolid = [&](const CadSolidPtr& sp, int solidIndex) {
     if (!sp)
       return;
-    const auto ce = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (ce == st.solidDisplayCache.end() || ce->empty())
+    const CadSolidTessellation* ce = FindSolidTessellation(st, sp);
+    if (ce == nullptr || ce->empty())
       return;
     solidpick::Pick p;
     if (!solidpick::PickSubObject(*sp, ce->triVerts, ce->triFaceIds, ray, tol, &p))
@@ -784,9 +783,8 @@ bool RayHitAnySolidFace(const AppCommandState& st, const ray3d::Ray& ray, CadSol
   const auto trySolid = [&](const CadSolidPtr& sp) {
     if (!sp)
       return;
-    const auto ce = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (ce == st.solidDisplayCache.end() || ce->empty())
+    const CadSolidTessellation* ce = FindSolidTessellation(st, sp);
+    if (ce == nullptr || ce->empty())
       return;
     for (size_t i = 0, ti = 0; i + 8 < ce->triVerts.size(); i += 9, ++ti) {
       const ray3d::Vec3 a{ce->triVerts[i], ce->triVerts[i + 1], ce->triVerts[i + 2]};
