@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-static void CommitIdPointAt(AppCommandState& st, float lx, float ly, std::vector<std::string>& log) {
+static void CommitIdPointAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
   double wx = 0.;
   double wy = 0.;
   CadCoord::WorldFromLocal(st, lx, ly, &wx, &wy);
@@ -21,25 +21,25 @@ static void CommitIdPointAt(AppCommandState& st, float lx, float ly, std::vector
   stepengine::EndSession(st);
 }
 
-static void CommitSurveyInverseSecondPoint(AppCommandState& st, float x2, float y2, std::vector<std::string>& log) {
+// Local X/Y in double end to end (ADR-054): a float near 5,000 ft is only good to ~0.0005 ft.
+static void CommitSurveyInverseSecondPoint(AppCommandState& st, double x2, double y2, std::vector<std::string>& log) {
   auto* inv = st.sessionAs<stepengine::SurveyInverseSession>();
   if (!inv)
     return;
-  const float de = x2 - inv->fromX;
-  const float dn = y2 - inv->fromY;
-  const float horiz = std::hypot(de, dn);
-  if (horiz < 1e-10f) {
+  const double de = x2 - inv->fromX;
+  const double dn = y2 - inv->fromY;
+  const double horiz = std::hypot(de, dn);
+  if (horiz < 1e-10) {
     log.push_back("INVERSE — horizontal distance is zero; pick a different second point.");
     return;
   }
-  const float theta = std::atan2(dn, de);
-  const float brg = BearingCwNorthDegFromMathAngleRad(theta);
-  const std::string brgStr = FormatBearing(static_cast<double>(brg), CadAngleDisplaySettings(st));
+  const double brg = BearingCwNorthDegFromMathAngleRadD(std::atan2(dn, de));
+  const std::string brgStr = FormatBearing(brg, CadAngleDisplaySettings(st));
   const int p = st.displayLinearPrecision;
   char buf[512];
   std::snprintf(buf, sizeof(buf), "INVERSE — ΔE = %s  ΔN = %s  horiz dist = %s  bearing = %s",
-                FormatLinear(static_cast<double>(de), p).c_str(), FormatLinear(static_cast<double>(dn), p).c_str(),
-                FormatLinear(static_cast<double>(horiz), p).c_str(), brgStr.c_str());
+                FormatLinear(de, p).c_str(), FormatLinear(dn, p).c_str(), FormatLinear(horiz, p).c_str(),
+                brgStr.c_str());
   log.push_back(buf);
   stepengine::EndSession(st);
 }
@@ -75,8 +75,8 @@ static constexpr double kDistVerticalRunFt = 0.01;
 /// \p lx1,ly1 and \p lx2,ly2 are LOCAL X/Y (the same frame CommitIdPointAt's lx/ly parameters are
 /// in), converted to world here; \p wz1,wz2 are already WORLD Z (as returned by
 /// CadCommitElevation), matching CommitIdPointAt's convention.
-static void CommitDistSecondPoint(AppCommandState& st, float lx1, float ly1, float wz1, float lx2, float ly2, float wz2,
-                                   std::vector<std::string>& log) {
+static void CommitDistSecondPoint(AppCommandState& st, double lx1, double ly1, float wz1, double lx2, double ly2,
+                                   float wz2, std::vector<std::string>& log) {
   double wx1 = 0., wy1 = 0., wx2 = 0., wy2 = 0.;
   CadCoord::WorldFromLocal(st, lx1, ly1, &wx1, &wy1);
   CadCoord::WorldFromLocal(st, lx2, ly2, &wx2, &wy2);

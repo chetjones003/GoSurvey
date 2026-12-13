@@ -209,6 +209,7 @@ add_executable(GoSurveyTests
   tests/CutClipboardTests.cpp
   # Commands, updates and crash reports
   tests/EditorInteractionTests.cpp
+  tests/DraftingPrecisionTests.cpp
   tests/CommandRegistryHandlerTests.cpp
   tests/StepEngineTests.cpp
   tests/UpdateCheckTests.cpp
