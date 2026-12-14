@@ -1408,13 +1408,15 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   for (size_t i = 0; i < nSeg; ++i) {
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
+    // Written from the double store as it stands (ADR-054). A float copy here wrote 100.3333337 as
+    // 100.333336 while the $EXTMIN/$EXTMAX sweep above used 100.333334 (issue #98's fixed point).
     const CadLineRecord ln = st.drawing.line(i);
-    const float x0 = static_cast<float>(ln.x0);
-    const float y0 = static_cast<float>(ln.y0);
-    const float z0 = static_cast<float>(ln.z0);
-    const float x1 = static_cast<float>(ln.x1);
-    const float y1 = static_cast<float>(ln.y1);
-    const float z1 = static_cast<float>(ln.z1);
+    const double x0 = ln.x0;
+    const double y0 = ln.y0;
+    const double z0 = ln.z0;
+    const double x1 = ln.x1;
+    const double y1 = ln.y1;
+    const double z1 = ln.z1;
     EntityAttributes at{};
     if (i < st.drawing.userLineAttrs.size())
       at = st.drawing.userLineAttrs[i];
@@ -1430,10 +1432,10 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(100, "AcDbLine");
     emitPair(10, std::to_string(worldX(x0)));
     emitPair(20, std::to_string(worldY(y0)));
-    emitPair(30, std::to_string(static_cast<double>(z0)));
+    emitPair(30, std::to_string(z0));
     emitPair(11, std::to_string(worldX(x1)));
     emitPair(21, std::to_string(worldY(y1)));
-    emitPair(31, std::to_string(static_cast<double>(z1)));
+    emitPair(31, std::to_string(z1));
     emitPair(210, "0.0");
     emitPair(220, "0.0");
     emitPair(230, "1.0");

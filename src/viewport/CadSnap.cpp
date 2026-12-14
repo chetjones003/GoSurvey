@@ -1090,9 +1090,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       // every frame, and the walk below is O(triangles).
       if (!RayNearBounds(*acc.ray, brep::ComputeBounds(*sp), static_cast<double>(tolWorld)))
         return;
-      const auto it = std::find_if(cmd.solidDisplayCache.begin(), cmd.solidDisplayCache.end(),
-                                   [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-      if (it == cmd.solidDisplayCache.end() || it->triVerts.empty())
+      const CadSolidTessellation* it = FindSolidTessellation(cmd, sp);
+      if (it == nullptr || it->triVerts.empty())
         return;
       ray3d::Vec3 hit{};
       int faceIndex = -1;

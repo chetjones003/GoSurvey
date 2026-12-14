@@ -7,11 +7,14 @@
 // ORTHO. When \p ortho is FALSE this is a NO-OP: the point keeps its true position so draw commands
 // commit at any angle. That no-op-when-off guarantee is what makes ORTHO disable-able (REQ-047).
 // Pure + header-only so the commit and rubber-band paths share one tested implementation.
-inline void OrthoConstrainPoint(float anchorX, float anchorY, float* x, float* y, bool ortho) {
+// Generic over the coordinate type: LINE/POLYLINE drafting runs it in double so a locked axis keeps
+// the anchor's exact coordinate (ADR-054); other callers still pass float.
+template <class T>
+inline void OrthoConstrainPoint(T anchorX, T anchorY, T* x, T* y, bool ortho) {
   if (!ortho || !x || !y)
     return;
-  const float dx = *x - anchorX;
-  const float dy = *y - anchorY;
+  const T dx = *x - anchorX;
+  const T dy = *y - anchorY;
   if (std::fabs(dx) >= std::fabs(dy))
     *y = anchorY;  // farther along X ΓåÆ lock to the horizontal through the anchor
   else
@@ -25,19 +28,20 @@ inline void OrthoConstrainPoint(float anchorX, float anchorY, float* x, float* y
 // BOTH points must be in the SAME coordinate frame. Storage is local (world = local + worldDocumentOrigin),
 // so a world-space crosshair must be converted to local before it is passed here: mixing the frames adds the
 // document origin to dx only, which pins the result to +X on any drawing with a non-zero origin.
-inline bool OrthoUnitTowardPoint(float anchorX, float anchorY, float targetX, float targetY, float* ux, float* uy) {
+template <class T>
+inline bool OrthoUnitTowardPoint(T anchorX, T anchorY, T targetX, T targetY, T* ux, T* uy) {
   if (!ux || !uy)
     return false;
-  const float dx = targetX - anchorX;
-  const float dy = targetY - anchorY;
-  if (std::fabs(dx) < 1.e-12f && std::fabs(dy) < 1.e-12f)
+  const T dx = targetX - anchorX;
+  const T dy = targetY - anchorY;
+  if (std::fabs(dx) < T(1.e-12) && std::fabs(dy) < T(1.e-12))
     return false;
   if (std::fabs(dx) >= std::fabs(dy)) {
-    *ux = dx >= 0.f ? 1.f : -1.f;
-    *uy = 0.f;
+    *ux = dx >= T(0) ? T(1) : T(-1);
+    *uy = T(0);
   } else {
-    *ux = 0.f;
-    *uy = dy >= 0.f ? 1.f : -1.f;
+    *ux = T(0);
+    *uy = dy >= T(0) ? T(1) : T(-1);
   }
   return true;
 }

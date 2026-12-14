@@ -111,6 +111,7 @@ bool StartFrameBudgetBench(AppCommandState& st, int segments, int frames, std::v
     st.drawing.cadSolids.clear();
     st.drawing.cadSolidAttrs.clear();
     st.solidDisplayCache.clear();
+    st.solidDisplayIndex.clear();
     st.solidDisplayGeometry.solids.clear();
 
     // A grid of alternating cylinders and spheres — the two curved primitives, so the tessellation
@@ -414,6 +415,7 @@ bool StartPointCloudBench(AppCommandState& st, const std::string& path, std::vec
   st.drawing.cadSolids.clear();
   st.drawing.cadSolidAttrs.clear();
   st.solidDisplayCache.clear();
+  st.solidDisplayIndex.clear();
   st.solidDisplayGeometry.solids.clear();
 
   b.surfacePointCount = 0;
