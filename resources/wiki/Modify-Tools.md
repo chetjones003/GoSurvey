@@ -342,6 +342,9 @@ Grips follow AutoCAD's set:
   **Remove Vertex** keeps at least two vertices (three on a closed polyline) and draws the merged
   segment straight.
 
+  An object on a locked layer can't be changed through its grips: Stretch, Lengthen, Add Vertex and
+  Remove Vertex leave it as it is and the command line says why.
+
 ---
 
 ## Object isolation

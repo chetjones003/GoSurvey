@@ -2077,9 +2077,15 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     if (m_State.active == AppCommandState::Kind::None && !m_State.selection.empty() &&
         !(event->modifiers() & Qt::ShiftModifier)) {
       const bool readOnly = projectReadOnly();
+      const std::size_t logBefore = m_Log.size();
       if (!readOnly && TryBeginEntityGripAtLocal(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-          camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())))) {
+          camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())), &m_Log)) {
         m_GripMovedWithButton = false;
+        if (changed) changed();
+        update();
+        return;
+      }
+      if (m_Log.size() != logBefore) {  // issue #1805: a locked object's grip was clicked; the click ends there
         if (changed) changed();
         update();
         return;

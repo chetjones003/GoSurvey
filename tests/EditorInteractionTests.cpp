@@ -11,6 +11,7 @@
 #include "modify/CadModifySessions.hpp"
 #include "modify/CadQuickTrim.hpp"
 #include "pipe/CadPipeSiteSessions.hpp"
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <catch2/catch_test_macros.hpp>
@@ -755,4 +756,113 @@ TEST_CASE("Survey grip snap lands on the displayed square before and after movin
   const CadSnap::GripSnapView view{camera, width, height, labelX, labelY};
   CHECK_FALSE(CadSnap::FindGripSnap(label.boxMinX, y, st, tolerance,
       {true, SelectedEntity::Type::Annotation, 0}, &view).valid);
+}
+
+namespace {
+// Issue #1805: one polyline (0,0)-(10,0)-(10,10) and one line (20,0)-(30,0), both on layer "Locked".
+AppCommandState LockedLayerGripFixture(bool locked) {
+  AppCommandState st;
+  CadLayerRow layer; layer.name = "Locked"; layer.locked = locked;
+  st.drawing.drawingLayerTable.push_back(layer);
+  EntityAttributes attrs; attrs.layer = "LOCKED";  // layer names match case-insensitively
+  st.drawing.userPolylineOffsets = {0, 3};
+  st.drawing.userPolylineVerts = {0,0,0, 10,0,0, 10,10,0};
+  st.drawing.userPolylineVertsBulge = {0, 0, 0};
+  st.drawing.userPolylineClosed = {0};
+  st.drawing.userPolylineAttrs.push_back(attrs);
+  st.drawing.userLinesFlat = {20,0,0, 30,0,0};
+  st.drawing.userLineAttrs.push_back(attrs);
+  st.selection = {SelectedEntity{SelectedEntity::Type::Polyline, 0}, SelectedEntity{SelectedEntity::Type::LineSeg, 0}};
+  return st;
+}
+
+bool LogMentionsLockedLayer(const std::vector<std::string>& log) {
+  return std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("locked layer") != std::string::npos; });
+}
+}  // namespace
+
+TEST_CASE("Grip edits leave objects on a locked layer unchanged and say why (issue #1805)", "[editor][issue1805]") {
+  AppCommandState st = LockedLayerGripFixture(true);
+  const auto polyBefore = st.drawing.userPolylineVerts;
+  const auto lineBefore = st.drawing.userLinesFlat;
+
+  SECTION("Stretch: neither the polyline vertex nor the line end is grabbed") {
+    std::vector<std::string> log;
+    CHECK_FALSE(TryBeginEntityGripAtLocal(st, 10.f, 0.f, 0.5f, &log));
+    CHECK(LogMentionsLockedLayer(log));
+    log.clear();
+    CHECK_FALSE(TryBeginEntityGripAtLocal(st, 30.f, 0.f, 0.5f, &log));
+    CHECK(LogMentionsLockedLayer(log));
+    CHECK_FALSE(st.entityGripMoveActive);
+  }
+  SECTION("Lengthen arms through the same grab, so it is refused too") {
+    std::vector<std::string> log;
+    CHECK_FALSE(TryBeginEntityGripAtLocal(st, 20.f, 0.f, 0.5f, &log));
+    CHECK_FALSE(st.entityGripMoveActive);
+    CHECK(LogMentionsLockedLayer(log));
+    // The grip menu asks the guard first, so a coincident unlocked grip is never armed in its place.
+    log.clear();
+    CHECK(CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::LineSeg, 0}, &log, "Lengthen"));
+    REQUIRE(log.size() == 1);
+    CHECK(log.back().rfind("Lengthen", 0) == 0);
+    CHECK(log.back().find("\"Locked\"") != std::string::npos);  // names the layer as the table spells it
+  }
+  SECTION("Add Vertex and Remove Vertex") {
+    std::vector<std::string> log;
+    CHECK_FALSE(CadGripMenuAddPolylineVertex(st, 0, 0, &log));
+    CHECK(LogMentionsLockedLayer(log));
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().rfind("Add Vertex", 0) == 0);  // reported under the action's own name
+    log.clear();
+    CHECK_FALSE(CadGripMenuRemovePolylineVertex(st, 0, 1, &log));
+    CHECK(LogMentionsLockedLayer(log));
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().rfind("Remove Vertex", 0) == 0);
+    CHECK_FALSE(st.entityGripMoveActive);
+  }
+  SECTION("A miss far from any grip says nothing") {
+    std::vector<std::string> log;
+    CHECK_FALSE(TryBeginEntityGripAtLocal(st, 50.f, 50.f, 0.5f, &log));
+    CHECK(log.empty());
+  }
+  CHECK(st.drawing.userPolylineVerts == polyBefore);
+  CHECK(st.drawing.userLinesFlat == lineBefore);
+  CHECK(st.drawing.userPolylineOffsets.size() == 2);
+  CHECK(st.drawing.userPolylineOffsets.back() == 3);
+}
+
+TEST_CASE("Grip edits on unlocked layers work as before (issue #1805)", "[editor][issue1805]") {
+  AppCommandState st = LockedLayerGripFixture(false);
+  std::vector<std::string> log;
+  REQUIRE(TryBeginEntityGripAtLocal(st, 30.f, 0.f, 0.5f, &log));
+  CHECK(st.entityGripMoveActive);
+  CHECK(st.entityGripType == SelectedEntity::Type::LineSeg);
+  CHECK(st.entityGripWhich == 1);
+  RestoreEntityGripOriginal(st);
+  ClearEntityGripInteraction(st);
+  REQUIRE(CadGripMenuRemovePolylineVertex(st, 0, 1, &log));
+  CHECK(st.drawing.userPolylineOffsets.back() == 2);
+  REQUIRE(CadGripMenuAddPolylineVertex(st, 0, 0, &log));
+  CHECK(st.drawing.userPolylineOffsets.back() == 3);
+  CHECK_FALSE(LogMentionsLockedLayer(log));
+  CHECK_FALSE(CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Polyline, 0}, &log));
+  CHECK_FALSE(CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::LineSeg, 7}, &log));  // out of range
+}
+
+TEST_CASE("A grip shared by a locked and an unlocked object moves only the unlocked one (issue #1805)",
+          "[editor][issue1805]") {
+  AppCommandState st;
+  CadLayerRow locked; locked.name = "Locked"; locked.locked = true;
+  st.drawing.drawingLayerTable.push_back(locked);
+  // Line 0 (locked) and line 1 (layer 0) meet at (10,0).
+  st.drawing.userLinesFlat = {0,0,0, 10,0,0, 10,0,0, 20,0,0};
+  EntityAttributes onLocked; onLocked.layer = "Locked";
+  st.drawing.userLineAttrs = {onLocked, EntityAttributes{}};
+  st.selection = {SelectedEntity{SelectedEntity::Type::LineSeg, 0}, SelectedEntity{SelectedEntity::Type::LineSeg, 1}};
+  std::vector<std::string> log;
+  REQUIRE(TryBeginEntityGripAtLocal(st, 10.f, 0.f, 0.5f, &log));
+  CHECK(st.entityGripEntityIndex == 1);
+  CHECK(st.entityGripWhich == 0);
+  CHECK(st.entityGripCompanions.empty());  // the locked line's end does not follow
+  CHECK(log.empty());
 }

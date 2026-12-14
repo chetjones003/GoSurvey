@@ -43,7 +43,7 @@ heading to show, hide or reset columns. Drag a heading to reorder columns, click
 | **Name** | The layer name. Editable, except for layer `0`. The current layer has an accent bar |
 | **On** | Off hides the layer's objects |
 | **Freeze** | Frozen hides the layer's objects. The current layer cannot be frozen |
-| **Lock** | Stored, **not yet enforced** |
+| **Lock** | Object grips (Stretch, Lengthen, Add and Remove Vertex), Quick Trim and text editing leave the layer's objects alone. Text, MText and dimension grips and other edit commands do not check it yet |
 | **Plot** | When off, the layer's geometry, and any viewports on it, are left out of plots |
 | **Color** | Opens **Select Color** |
 | **Linetype** | A list of every linetype, each with a sample of its pattern |
@@ -132,7 +132,7 @@ See [[Import and Export]].
 
 | Problem | Cause | Solution |
 |---|---|---|
-| A locked layer can still be edited | Lock is not enforced yet | Freeze or turn off the layer while you work |
+| A locked layer can still be edited | Only object grips, Quick Trim and text editing check the lock so far | Freeze or turn off the layer while you work |
 | A linetype draws solid | Neither the drawing nor `acad.lin` defines it | Load a drawing that defines it, or pick another linetype |
 | Changing a layer's colour does not change an object | The object has an explicit colour, not ByLayer | Select it and set **Color** to ByLayer in Properties |
 | A layer will not plot | Its **Plot** flag is off | Tick **Plot** in the Layer Properties Manager |

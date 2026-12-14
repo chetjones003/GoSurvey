@@ -296,7 +296,31 @@ int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, 
   return matches.front().first;
 }
 
-bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float tolWorld) {
+bool CadEntityGripEditLocked(const AppCommandState& st, const SelectedEntity& e, std::vector<std::string>* log,
+                             const char* action) {
+  std::string layerName;
+  if (e.type == SelectedEntity::Type::Alignment) {
+    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.alignments.size())
+      return false;
+    layerName = st.drawing.alignments[static_cast<size_t>(e.index)].layer;
+  } else {
+    const std::optional<EntityKind> kind = EntityKindForSelection(e.type);
+    const std::vector<EntityAttributes>* attrs = kind ? GoSurvey::Document::EntityAttrsForKind(st.drawing, *kind) : nullptr;
+    if (!attrs || e.index < 0 || static_cast<size_t>(e.index) >= attrs->size())
+      return false;
+    layerName = (*attrs)[static_cast<size_t>(e.index)].layer;
+  }
+  if (layerName.empty())
+    layerName = "0";  // the storage default
+  const CadLayerRow* layer = FindDrawingLayerRowCi(st, layerName);
+  if (!layer || !layer->locked)
+    return false;
+  if (log)
+    log->push_back(std::string(action) + " — the object is on locked layer \"" + layer->name + "\"; unlock the layer to edit it.");
+  return true;
+}
+
+bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float tolWorld, std::vector<std::string>* log) {
   // REQ-036: grab the nearest grip of a selected entity within tolWorld of (lx,ly) in LOCAL coords. Mirrors
   // the model-space grab but with a world-distance hit test (the model path uses a screen-space test, which
   // does not work through the floating viewport transform). On a hit, arms the grip drag + stores originals.
@@ -306,9 +330,23 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   int bestWhich = -1;
   SelectedEntity bestSel{};
   float bestGripX = 0.f, bestGripY = 0.f;
+  // Issue #1805: a grip of an object on a locked layer is never grabbed, so Stretch and Lengthen (and every
+  // other grip drag) leave it alone. The nearest such grip is remembered only to say why nothing happened.
+  bool selLocked = false;
+  float lockedD2 = bestD2;
+  SelectedEntity lockedSel{};
+  bool lockedHit = false;
   auto tryGrip = [&](const SelectedEntity& sel, float gx, float gy, int which) {
     const float dx = lx - gx, dy = ly - gy;
     const float d2 = dx * dx + dy * dy;
+    if (selLocked) {
+      if (d2 < lockedD2) {
+        lockedD2 = d2;
+        lockedSel = sel;
+        lockedHit = true;
+      }
+      return;
+    }
     if (d2 < bestD2) {
       bestD2 = d2;
       bestWhich = which;
@@ -318,6 +356,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
     }
   };
   for (const SelectedEntity& sel : cmd.selection) {
+    selLocked = CadEntityGripEditLocked(cmd, sel, nullptr);
     switch (sel.type) {
     case SelectedEntity::Type::LineSeg: {
       const size_t li = static_cast<size_t>(sel.index);
@@ -436,8 +475,11 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
       break;
     }
   }
-  if (bestWhich < 0)
+  if (bestWhich < 0) {
+    if (lockedHit)
+      CadEntityGripEditLocked(cmd, lockedSel, log);  // says why the grip did not move
     return false;
+  }
   PushUndoSnapshot(cmd, "Grip edit");
   cmd.entityGripCompanions.clear();
   cmd.entityGripInsertedPolyVertex = -1;
@@ -573,7 +615,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   };
   if (!moving.empty()) {
     for (const SelectedEntity& sel : cmd.selection) {
-      if (sel.index < 0) continue;
+      if (sel.index < 0 || CadEntityGripEditLocked(cmd, sel, nullptr)) continue;  // issue #1805: locked ends stay put
       if (sel.type == SelectedEntity::Type::LineSeg && static_cast<size_t>(sel.index) < cmd.drawing.lineCount()) {
         const CadLineRecord ln = cmd.drawing.line(static_cast<size_t>(sel.index));
         follow(sel.type, sel.index, 0, ln.x0, ln.y0, ln.z0);
@@ -1640,6 +1682,8 @@ bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::v
     if (log) log->push_back("Add Vertex — the polyline is gone.");
     return false;
   }
+  if (CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Polyline, pi}, log, "Add Vertex"))  // issue #1805
+    return false;
   const bool closed = PolylineClosed(st, pi);
   const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
   // The segment the new vertex splits: the grip's own segment, or the one leaving a vertex grip. The last
@@ -1702,6 +1746,8 @@ bool CadGripMenuRemovePolylineVertex(AppCommandState& st, int pi, int which, std
     if (log) log->push_back("Remove Vertex — no such vertex.");
     return false;
   }
+  if (CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Polyline, pi}, log, "Remove Vertex"))  // issue #1805
+    return false;
   if (n - 1 < (PolylineClosed(st, pi) ? 3 : 2)) {
     if (log) log->push_back("Remove Vertex — a polyline needs at least two vertices (three when closed).");
     return false;

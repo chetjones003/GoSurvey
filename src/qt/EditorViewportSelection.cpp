@@ -87,7 +87,13 @@ void EditorViewport::ShowGripMenu() {
   const auto arm = [this, entityIndex, type, gx, gy](bool alongLine) {
     const Camera camera = CadViewCamera(m_State);
     const float tolerance = camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height()));
-    if (!TryBeginEntityGripAtLocal(m_State, gx, gy, tolerance) ||
+    // Issue #1805: refuse up front, so a coincident grip of another (unlocked) object is not armed instead.
+    if (CadEntityGripEditLocked(m_State, SelectedEntity{type, entityIndex}, &m_Log,
+                                alongLine ? "Lengthen" : "Stretch")) {
+      if (changed) changed();
+      return;
+    }
+    if (!TryBeginEntityGripAtLocal(m_State, gx, gy, tolerance, &m_Log) ||
         m_State.entityGripType != type ||
         m_State.entityGripEntityIndex != entityIndex) return;
     m_State.entityGripLengthenMode = alongLine;
