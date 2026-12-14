@@ -5,6 +5,7 @@
 #include "CadColor.hpp"
 #include "CadField.hpp"
 #include "CadDimStroke.hpp"
+#include "CadLinetype.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "TextStyle.hpp"
 #include "GoSurvey/Survey/AlignmentLabels.hpp"
@@ -32,16 +33,9 @@
 #include <unordered_map>
 
 namespace {
-// Keep distant model text visible without changing its stored size or the plot.
-constexpr double kMinimumModelTextPixels = 3.0;
-
-double ModelTextVisibilityScale(double displayedPixels, bool modelSpace) {
-  return modelSpace && displayedPixels > 1.e-6 && displayedPixels < kMinimumModelTextPixels
-      ? kMinimumModelTextPixels / displayedPixels : 1.0;
-}
-
-QPen AnnotationStylePen(const std::string& color, const std::string& linetype, const std::string& weight,
-                         const CadLayerRow* layer, QColor inherited, bool selected) {
+/// A solid pen: dashes come from DrawLinetypeLine, not Qt's pen styles, whose dashes are a few pixels long.
+QPen AnnotationStylePen(const std::string& color, const std::string& weight, const CadLayerRow* layer,
+                        QColor inherited, bool selected) {
   float rgb[3] = {inherited.redF(), inherited.greenF(), inherited.blueF()};
   if (!color.empty() && color != "ByBlock")
     CadColorResolveRgb(CadColorEffectiveStorage(color, layer ? layer->color : "White"), rgb[0], rgb[1], rgb[2], rgb);
@@ -49,12 +43,45 @@ QPen AnnotationStylePen(const std::string& color, const std::string& linetype, c
   pen.setCosmetic(true);
   const double mm = weight == "ByLayer" ? (layer ? layer->lineweightMm : -1) :
       weight.empty() || weight == "ByBlock" || weight == "Default" ? -1 : std::strtod(weight.c_str(), nullptr);
-  if (mm >= 0) pen.setWidthF(std::max(.7, mm * 96 / 25.4));
-  const auto type = linetype == "ByLayer" && layer ? layer->linetype : linetype;
-  if (type == "Dashed" || type == "Hidden" || type == "DASHED" || type == "HIDDEN") pen.setStyle(Qt::DashLine);
-  else if (type == "Center" || type == "DashDot" || type == "CENTER") pen.setStyle(Qt::DashDotLine);
-  else if (type == "Phantom" || type == "PHANTOM") pen.setStyle(Qt::DashDotDotLine);
+  // At least a pixel, as AutoCAD shows thin lineweights: a sub-pixel line breaks into dots under multisampling.
+  if (mm >= 0) pen.setWidthF(std::max(1.0, mm * 96 / 25.4));
   return pen;
+}
+
+/// Draws \p a to \p b (screen pixels) in \p linetype with the pattern the GL viewport uses for a LINE: the same
+/// definitions and the same view-relative scale (ViewportRenderer's dashPatScale), so a PHANTOM extension line
+/// matches a PHANTOM line next to it.
+void DrawLinetypeLine(QPainter& painter, QPointF a, QPointF b, const std::string& linetype, const CadLayerRow* layer,
+                      float width, float height) {
+  const std::string type = linetype == "ByLayer" && layer ? layer->linetype : linetype;
+  if (type.empty() || CadLinetypeIsSolidCi(type)) {
+    painter.drawLine(a, b);
+    return;
+  }
+  const float pixelsPerPatternUnit = 0.045f * 0.5f * std::max(width, height);
+  constexpr float rgba[4]{};
+  // The pattern is in pixels, so a line's dash count grows with zoom. Tessellate about the view centre and clip
+  // to a square a little larger than the view: off-screen dashes cost nothing and the phase is kept.
+  const QPointF centre(0.5 * width, 0.5 * height);
+  const QPointF ra = a - centre;
+  const QPointF rb = b - centre;
+  const float xy[4]{static_cast<float>(ra.x()), static_cast<float>(ra.y()), static_cast<float>(rb.x()),
+                    static_cast<float>(rb.y())};
+  std::vector<float> vertices;  // GL_LINES pairs, 7 floats a vertex: xyz then rgba
+  CadTessellateLinetypeChainVc(xy, 2, 0.f, false, type, pixelsPerPatternUnit, rgba, &vertices, nullptr,
+                               std::max(width, height));
+  for (std::size_t i = 0; i + 14 <= vertices.size(); i += 14)
+    painter.drawLine(QPointF(vertices[i], vertices[i + 1]) + centre, QPointF(vertices[i + 7], vertices[i + 8]) + centre);
+}
+
+/// True when \p local, under the painter's current transform, would show nothing: it misses the painter's device,
+/// or it is under a pixel each way. Every annotation is drawn every frame, so those are skipped.
+bool Unseen(const QPainter& painter, const QRectF& local) {
+  const QPaintDevice* device = painter.device();
+  const QRectF shown = painter.worldTransform().mapRect(local);
+  // Two pixels of margin for antialiased edges.
+  return (shown.width() < 1 && shown.height() < 1) ||
+         !shown.intersects(QRectF(-2, -2, device->width() + 4, device->height() + 4));
 }
 
 void DrawQtLeaderPath(QPainter& painter, const CadMultileader& ml, const std::vector<float>& path,
@@ -624,7 +651,7 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float w
       if (std::isfinite(textPixels) && textPixels > 0.0) {
         painter.save();
         painter.translate(x + 6, y - textPixels * .35);
-        const double visibleScale = std::max(textPixels, kMinimumModelTextPixels) / kSurveyLabelLayoutCapPixels;
+        const double visibleScale = textPixels / kSurveyLabelLayoutCapPixels;
         painter.scale(visibleScale, visibleScale);
         QFont font = painter.font();
         font.setPixelSize(static_cast<int>(kSurveyLabelLayoutCapPixels));
@@ -1506,20 +1533,41 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
         const ray3d::Vec3 q = CadAnnotationPlaneToLocal(annotation, px, py);
         return project(q.x, q.y, q.z);
       };
+      {
+        // Lines, arrows and the label, the label padded by 20 text heights each way for its text.
+        const QPointF label = dimProject(strokes.labelX, strokes.labelY);
+        const QPointF textStep = dimProject(strokes.labelX + static_cast<float>(dimensionTextWorld), strokes.labelY) - label;
+        const double pad = 20.0 * std::hypot(textStep.x(), textStep.y());
+        double minX = label.x() - pad, maxX = label.x() + pad, minY = label.y() - pad, maxY = label.y() + pad;
+        const auto grow = [&](QPointF p) {
+          minX = std::min(minX, p.x()); maxX = std::max(maxX, p.x());
+          minY = std::min(minY, p.y()); maxY = std::max(maxY, p.y());
+        };
+        for (const auto& segment : strokes.segs) { grow(dimProject(segment.x0, segment.y0)); grow(dimProject(segment.x1, segment.y1)); }
+        for (const auto& arrow : strokes.arrows) {
+          grow(dimProject(arrow.x0, arrow.y0)); grow(dimProject(arrow.x1, arrow.y1)); grow(dimProject(arrow.x2, arrow.y2));
+        }
+        if (std::isfinite(minX + maxX + minY + maxY) &&
+            Unseen(painter, QRectF(QPointF(minX, minY), QPointF(maxX, maxY)))) continue;
+      }
       for (const auto& segment : strokes.segs) {
         const bool extension = segment.kind == CadDimWorldSeg::Kind::Extension;
         painter.setPen(inkPen(AnnotationStylePen(extension ? dimStyle.extLineColor :
             segment.kind == CadDimWorldSeg::Kind::Arrow ? dimStyle.arrowColor : dimStyle.dimLineColor,
-            extension ? dimStyle.extLineType : dimStyle.dimLineType,
             StyleProperty(dimStyle.props, extension ? "extLineWeight" : "dimLineWeight"), layer, color, selected)));
-        painter.drawLine(dimProject(segment.x0, segment.y0), dimProject(segment.x1, segment.y1));
+        DrawLinetypeLine(painter, dimProject(segment.x0, segment.y0), dimProject(segment.x1, segment.y1),
+                         extension ? dimStyle.extLineType : dimStyle.dimLineType, layer, width, height);
       }
-      painter.setPen(inkPen(AnnotationStylePen(dimStyle.arrowColor, "Continuous", "", layer, color, selected)));
+      painter.setPen(inkPen(AnnotationStylePen(dimStyle.arrowColor, "", layer, color, selected)));
       painter.setBrush(painter.pen().color());
       for (const auto& arrow : strokes.arrows) painter.drawPolygon(QPolygonF{
           dimProject(arrow.x0, arrow.y0), dimProject(arrow.x1, arrow.y1), dimProject(arrow.x2, arrow.y2)});
       painter.setBrush(Qt::NoBrush);
-      painter.setPen(textColor);
+      // Cosmetic like every other text pen: the label is drawn in a 100-units-per-text-height space, where a
+      // 1-unit pen is a sub-pixel hairline and SHX strokes break up into dots.
+      QPen textPen(textColor, 1.2);
+      textPen.setCosmetic(true);
+      painter.setPen(textPen);
       x = strokes.labelX; y = strokes.labelY; rotation = strokes.labelRotRad;
     } else if (annotation.kind != CadAnnotation::Kind::Text && annotation.kind != CadAnnotation::Kind::Mtext) continue;
     const float annotationMup = AnnotativeModelUnitsPerPlottedInch(annotation, vp,
@@ -1593,8 +1641,12 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
                                         pt.elevation + right.z * mup);
         const double rawPxPerIn = std::hypot(ptRight.x() - ptScreen.x(), ptRight.y() - ptScreen.y());
         if (std::isfinite(rawPxPerIn) && rawPxPerIn > 1.e-6) {
-          const double referenceHeight = std::max(static_cast<double>(namedStyle->textHeightPlottedInches), .02);
-          const double pxPerIn = rawPxPerIn * ModelTextVisibilityScale(rawPxPerIn * referenceHeight, modelSpace);
+          const double pxPerIn = rawPxPerIn;
+          // A label sits within a few plotted inches of its point unless it was dragged off it: far off screen,
+          // skip its layout too.
+          const double reach = 20.0 * pxPerIn;
+          if (!annotation.surveyLabelHasUserOffset &&
+              Unseen(painter, QRectF(ptScreen.x() - reach, ptScreen.y() - reach, 2 * reach, 2 * reach))) continue;
           const SurveyPointStyleDefinition* markerStyle =
               FindSurveyPointStyle(state.drawing.surveyPointStyles, pt.styleName);
           const double markerHalfIn =
@@ -1660,6 +1712,10 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
               const double pad = static_cast<double>(part.borderGapIn) * pxPerIn;
               const QRectF box(-pad, -pad * 0.4, doc.idealWidth() * displayScale + pad * 2.0,
                                doc.size().height() * displayScale + pad * 0.8);
+              if (Unseen(painter, box)) {
+                painter.restore();
+                continue;
+              }
               if (part.backgroundMask) painter.fillRect(box, QColor(22, 26, 31, 235));
               if (part.borderVisible) {
                 painter.setPen(QPen(partColor, 1.0));
@@ -1680,7 +1736,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
                                      annotation.insZ + right.z * textWorld);
         const double pixels = std::hypot(edge.x() - anchor.x(), edge.y() - anchor.y());
         if (!std::isfinite(pixels) || pixels <= 0.0) continue;
-        const double displayScale = pixels * ModelTextVisibilityScale(pixels, modelSpace) / kSurveyLabelLayoutCapPixels;
+        const double displayScale = pixels / kSurveyLabelLayoutCapPixels;
         QTextDocument& document =
             surveyLabels->layout(kSurveyLabelLayoutCapPixels, text, annotation.fontFamily, color);
         const QPointF center = project(.5 * (annotation.boxMinX + annotation.boxMaxX),
@@ -1710,8 +1766,6 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
     if (!modelSpace && capPixels < 1.0) continue;
     painter.save();
     painter.setWorldTransform(QTransform(right.x(), right.y(), down.x(), down.y(), origin.x(), origin.y()));
-    const double visibleScale = ModelTextVisibilityScale(capPixels, modelSpace);
-    painter.scale(visibleScale, visibleScale);
     if (const auto* style = TextStyles::Find(state.drawing.textStyles, annotation.styleName))
       painter.scale(style->widthFactor * (StyleFlag(style->props, "backwards") ? -1 : 1),
                     StyleFlag(style->props, "upsideDown") ? -1 : 1);
@@ -1720,7 +1774,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       const auto& style = CadDimensionStyleForAnnotation(state, annotation);
       const QRectF frame = rect.adjusted(-fontPixels * .15, -fontPixels * .1, fontPixels * .15, fontPixels * .1);
       const auto fill = StyleProperty(style.props, "textFill", "None");
-      if (fill != "None") painter.fillRect(frame, AnnotationStylePen(fill, "", "", layer, color, false).color());
+      if (fill != "None") painter.fillRect(frame, AnnotationStylePen(fill, "", layer, color, false).color());
       if (StyleFlag(style.props, "drawFrame") || StyleProperty(style.props, "tolMethod") == "Basic") painter.drawRect(frame);
     };
     if (dimension && cadfont::PreferShxStrokes(annotation.fontFamily, text)) {
@@ -1898,8 +1952,6 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
           std::isfinite(capPixels) && (modelSpace || capPixels >= .5)) {
         painter.save();
         painter.setWorldTransform(QTransform(right.x(), right.y(), down.x(), down.y(), origin.x(), origin.y()), true);
-        const double visibleScale = ModelTextVisibilityScale(capPixels, modelSpace);
-        painter.scale(visibleScale, visibleScale);
         if (!StyleProperty(style.props, "textColor").empty()) {
           float rgbText[3]{1, 1, 1};
           CadColorResolveRgb(CadColorEffectiveStorage(StyleProperty(style.props, "textColor"), layer ? layer->color : "White"), 1, 1, 1, rgbText);
@@ -2067,8 +2119,7 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       const auto bottom = cellProject(cell.x0, textBottom);
       // One text pixel along the row and down the cell, as they project: the text lies in the table's
       // surface in any view (issue #1700). In plan this is a plain rotation.
-      const float visibleScale = static_cast<float>(ModelTextVisibilityScale(pxDown, modelSpace));
-      const double worldPerPixel = textWorld * visibleScale / fontPx;
+      const double worldPerPixel = textWorld / fontPx;
       const QPointF alongRow = (tr - tl) * (worldPerPixel / cellWidth), downCell = (bottom - tl) * (worldPerPixel / cellHeight);
       if (!std::isfinite(alongRow.x()) || !std::isfinite(alongRow.y()) || !std::isfinite(downCell.x()) ||
           !std::isfinite(downCell.y())) {
@@ -2076,8 +2127,8 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
         continue;
       }
       const float boxWidth = static_cast<float>(cellWidth / worldPerPixel);
-      const float pad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0)) * fontPx / (textHeight * visibleScale));
-      const float verticalPad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0)) * fontPx / (textHeight * visibleScale));
+      const float pad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0)) * fontPx / textHeight);
+      const float verticalPad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0)) * fontPx / textHeight);
       const float boxHeight = static_cast<float>(cellHeight / worldPerPixel);
       const QPolygonF cellPoly{tl, tr, cellProject(cell.x1, textBottom), cellProject(cell.x0, textBottom)};
       painter.setClipRegion(QRegion(cellPoly.toPolygon()), Qt::IntersectClip);

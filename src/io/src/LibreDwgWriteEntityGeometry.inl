@@ -512,7 +512,9 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
     const std::string dimStyleName = an.dimensionStyleName.empty() ? st.drawing.activeDimensionStyle.name : an.dimensionStyleName;
     if (BITCODE_H styleRef = dwg_find_tablehandle(dwg, dimStyleName.c_str(), "DIMSTYLE"))
       common->dimstyle = dwg_add_handleref(dwg, 5, styleRef->absolute_ref, nullptr);
-    common->user_text = dwg_add_u8_input(dwg, SanitizeDwgTextSymbols(an.dimensionTextOverride).c_str());
+    // Kept as the rich wire, written back as MTEXT contents (the import reads it as such).
+    common->user_text = dwg_add_u8_input(
+        dwg, AcadMtextWireFromRich(SanitizeDwgTextSymbols(an.dimensionTextOverride), an.fontFamily, 0.0).c_str());
     common->text_rotation = static_cast<double>(an.rotationRad);
     common->elevation = static_cast<double>(an.insZ);
     if (tiltedDim) {

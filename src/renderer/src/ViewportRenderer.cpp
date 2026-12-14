@@ -660,7 +660,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUniform4f(locCol, tuning.gridR, tuning.gridG, tuning.gridB, tuning.gridA);
-    glDrawArrays(GL_LINES, 0, gridVertexCount_);
+    DrawLines(0, gridVertexCount_);
     glDisable(GL_BLEND);
     glBindVertexArray(0);
     clipForGeometry();  // REQ-341: back on for the model geometry below
@@ -1403,7 +1403,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
         glUniform4f(locCol, e.rgba[0], e.rgba[1], e.rgba[2], e.rgba[3]);
         glLineWidth(e.lineweightMm >= 0.f ? LineweightMmToDevicePx(e.lineweightMm) : kLwMain);
         glBindVertexArray(e.edgeVao);
-        glDrawArrays(GL_LINES, 0, e.edgeVertCount);
+        DrawLines(0, e.edgeVertCount);
       }
       glLineWidth(kLwMain);
       glBindVertexArray(0);
@@ -1732,6 +1732,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
         if (extended->points && !extended->points->empty()) {
           const double viewH = 2.0 * static_cast<double>(halfH);
           const double halfSize = CadPointMarkerSize(extended->pdSize, viewH);
+          const double dotHalfSize = 0.5 * viewH / std::max(1, viewH_);  // half a pixel, in world units
           std::vector<CadPointStroke> strokes;
           for (size_t i = 0; i < extended->points->size(); ++i) {
             EntityAttributes attr{};
@@ -1742,7 +1743,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
             const CadLayerRow* lr = LookupLayerRowCi(drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
             if (lr && (!lr->on || lr->frozen))  // an off or frozen layer is not drawn (issue #1624)
               continue;
-            CadPointDisplayStrokes((*extended->points)[i], extended->pdMode, halfSize, &strokes);
+            CadPointDisplayStrokes((*extended->points)[i], extended->pdMode, halfSize, &strokes, dotHalfSize);
             for (const CadPointStroke& s : strokes) {
               const int vb = static_cast<int>(cpuVcLines_.size() / 7);
               maybeSplitLineBatch(vb, LineweightMmToDevicePx(EffectiveEntityLineweightMm(attr, lr)));
@@ -1904,7 +1905,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
         if (b.count <= 0)
           continue;
         glLineWidth(b.widthPx);
-        glDrawArrays(GL_LINES, static_cast<GLsizei>(b.first), static_cast<GLsizei>(b.count));
+        DrawLines(static_cast<GLsizei>(b.first), static_cast<GLsizei>(b.count));
       }
     }
     if (!cpuVcCircles_.empty()) {
@@ -1916,7 +1917,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
         if (b.count <= 0)
           continue;
         glLineWidth(b.widthPx);
-        glDrawArrays(GL_LINES, static_cast<GLsizei>(b.first), static_cast<GLsizei>(b.count));
+        DrawLines(static_cast<GLsizei>(b.first), static_cast<GLsizei>(b.count));
       }
     }
     glBindVertexArray(0);
@@ -1955,7 +1956,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glLineWidth(kLwHiLine * 0.72f);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hvLineRel.size() * sizeof(float)), hvLineRel.data(),
                  GL_STREAM_DRAW);
-    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
     glLineWidth(kLwMain);
   }
   if (hoverCircles && !hoverCircles->empty() && hoverCircles->size() % 4 == 0) {
@@ -1976,7 +1977,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(kLwHiCirc * 0.72f);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hvCircGeom.size() * sizeof(float)), hvCircGeom.data(),
                    GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
       glLineWidth(kLwMain);
     }
   }
@@ -2048,7 +2049,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(kLwHiLine);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(subTriRel.size() * sizeof(float)),
                    subTriRel.data(), GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(subTriRel.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(subTriRel.size() / 3));
       glLineWidth(kLwMain);
     };
     drawFaceEdges(subObjectOverlay->hoverFaceEdges, kSubFaceHoverR, kSubFaceHoverG, kSubFaceHoverB);
@@ -2084,7 +2085,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(kLwHiLine);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hlLineRel.size() * sizeof(float)), hlLineRel.data(),
                    GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
       glLineWidth(kLwMain);
     }
   }
@@ -2103,7 +2104,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(kLwHiCirc);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hlCircGeom.size() * sizeof(float)), hlCircGeom.data(),
                    GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
       glLineWidth(kLwMain);
     }
   }
@@ -2116,7 +2117,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glUniform4f(locCol, 1.f, 0.85f, 0.2f, 1.f);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(rubberRel.size() * sizeof(float)), rubberRel.data(),
                  GL_STREAM_DRAW);
-    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(rubberRel.size() / 3));
+    DrawLines(0, static_cast<GLsizei>(rubberRel.size() / 3));
   }
 
   // --- Window selection preview (semi-transparent fill + outline) ---
@@ -2135,7 +2136,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glUniform4f(locCol, 1.f, 0.88f, 0.35f, 0.55f);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(previewLineRel.size() * sizeof(float)),
                  previewLineRel.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(previewLineRel.size() / 3));
+    DrawLines(0, static_cast<GLsizei>(previewLineRel.size() / 3));
     glDisable(GL_BLEND);
   }
 
@@ -2155,7 +2156,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(width);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(rel.size() * sizeof(float)), rel.data(),
                    GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(rel.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(rel.size() / 3));
     };
     drawRemoval(removalLines, kLwHiLine);
     drawRemoval(removalMarkers, kLwHiLine);
@@ -2179,7 +2180,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glUniform4f(locCol, 1.f, 0.55f, 0.95f, 0.55f);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(circleGeom.size() * sizeof(float)), circleGeom.data(),
                    GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(circleGeom.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(circleGeom.size() / 3));
       glDisable(GL_BLEND);
     }
   }
@@ -2257,7 +2258,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(b.lineweightMm >= 0.f ? LineweightMmToDevicePx(b.lineweightMm) : kLwMain);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(surfRel.size() * sizeof(float)), surfRel.data(),
                    GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(surfRel.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(surfRel.size() / 3));
     }
     if (programBound)
       glLineWidth(kLwMain);  // restore, so the overlay passes below inherit the shared default
@@ -2275,7 +2276,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glLineWidth(kLwSurvey);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(surveyRel.size() * sizeof(float)), surveyRel.data(),
                  GL_STREAM_DRAW);
-    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(surveyRel.size() / 3));
+    DrawLines(0, static_cast<GLsizei>(surveyRel.size() / 3));
     glLineWidth(kLwMain);
   }
 
@@ -2295,7 +2296,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(kLwSnap);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(snapGeom.size() * sizeof(float)), snapGeom.data(),
                    GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(snapGeom.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(snapGeom.size() / 3));
     }
   }
 
@@ -2365,7 +2366,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(kLwMain);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)),
                    verts.data(), GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(gfx.hatch.size()));
+      DrawLines(0, static_cast<GLsizei>(gfx.hatch.size()));
       glDisable(GL_BLEND);
     }
     // The outline, as a closed loop of four lines.
@@ -2379,7 +2380,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glUniform4f(locCol, 0.35f, 0.70f, 1.f, 1.f);
       glLineWidth(kLwHiLine);
       glBufferData(GL_ARRAY_BUFFER, sizeof(loop), loop, GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, 8);
+      DrawLines(0, 8);
       glLineWidth(kLwMain);
     }
     // REQ-342: the section line — the plane's base edge, heavier and brighter than the rest of the
@@ -2394,7 +2395,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glUniform4f(locCol, 0.60f, 0.82f, 1.f, 1.f);
       glLineWidth(kLwHiLine * 2.f);
       glBufferData(GL_ARRAY_BUFFER, sizeof(seg), seg, GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, 2);
+      DrawLines(0, 2);
       glLineWidth(kLwMain);
     }
     // REQ-343: the handles, when the plane is selected.
@@ -2531,7 +2532,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           glLineWidth(kLwHiLine);
           glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(outlines.size() * sizeof(float)),
                        outlines.data(), GL_STREAM_DRAW);
-          glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(outlines.size() / 3));
+          DrawLines(0, static_cast<GLsizei>(outlines.size() / 3));
           glLineWidth(kLwMain);
         }
       }
@@ -2554,7 +2555,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glLineWidth(w);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(gizRel.size() * sizeof(float)),
                    gizRel.data(), GL_STREAM_DRAW);
-      glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(gizRel.size() / 3));
+      DrawLines(0, static_cast<GLsizei>(gizRel.size() / 3));
     };
     // The drag track first, thin, so the handles draw over it.
     drawGizmo(gizmoOverlay->guide, 0.55f, 0.55f, 0.6f, kLwMain);
