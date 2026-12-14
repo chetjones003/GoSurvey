@@ -2443,6 +2443,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     const auto path = QFileDialog::getSaveFileName(this, "Export drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
     if (!path.isEmpty()) {
       const bool proceed = dxf || ConfirmDwgExport(path);
+      if (proceed) RefreshLineLabels(m_State);
       if (proceed) { if (dxf) ExportDxfFile(m_State, path.toUtf8().constData(), m_Log); else ExportDwgFile(m_State, path.toUtf8().constData(), m_Log); }
     }
   } else if (command == "@batchPlot") {

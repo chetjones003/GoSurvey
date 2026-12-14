@@ -387,6 +387,31 @@ struct VolumeMapDisplayGeometry {
   }
 };
 
+/// What ties a line label (issue #1816) to its line. RefreshLineLabels rewrites the label's text and
+/// position from the line whenever the drawing changes, and erases the label with the line.
+struct CadLineLabelLink {
+  std::uint64_t lineId = 0;  ///< Stable id of the LINE or polyline; 0 = not a line label.
+  int segment = 0;           ///< Polyline segment (0 for a LINE).
+  double param = 0.5;        ///< Where along the segment, 0..1.
+  std::uint8_t style = 0;    ///< LineLabelStyle, 1-12.
+  /// 0 = the label, or the top line of an "over" style; 1 = the bottom line of an "over" style, a
+  /// second MTEXT under the line.
+  std::uint8_t part = 0;
+  /// The polyline's vertex count when last placed (0 for a LINE): a change means vertices were added
+  /// or removed, and the segment is found again near the label.
+  int vertexCount = 0;
+  /// The insertion the label was last given. Any other insertion means it was moved, and its new place
+  /// along the line is kept.
+  bool placed = false;
+  float placedX = 0.f, placedY = 0.f;
+
+  [[nodiscard]] bool operator==(const CadLineLabelLink& o) const {
+    return lineId == o.lineId && segment == o.segment && param == o.param && style == o.style && part == o.part &&
+           vertexCount == o.vertexCount && placed == o.placed && placedX == o.placedX && placedY == o.placedY;
+  }
+  [[nodiscard]] bool operator!=(const CadLineLabelLink& o) const { return !(*this == o); }
+};
+
 /// Single-line TEXT, MTEXT box, or aligned linear dimension drawn over the viewport (world coordinates;
 /// for paper-space entities the coordinates are paper inches — see ADR-009).
 struct CadAnnotation {
@@ -473,17 +498,8 @@ struct CadAnnotation {
   std::uint64_t surfaceLabelForId = 0;
   std::uint8_t surfaceLabelKind = 0;  ///< 1=spot, 2=slope, 3=contour.
   std::vector<double> surfaceLabelValues;
-  /// Line label link (issue #1816): the stable id of the LINE or polyline this label annotates
-  /// (0 = not a line label), the polyline segment it labels (0 for a LINE), where along that
-  /// segment it sits (0..1) and its LineLabelStyle. RefreshLineLabels rewrites its text and
-  /// position whenever the line changes, and erases it with the line.
-  std::uint64_t lineLabelForId = 0;
-  int lineLabelSegment = 0;
-  double lineLabelParam = 0.5;
-  std::uint8_t lineLabelStyle = 0;
-  /// 0 = the label, or the top line of an "over" style; 1 = the bottom line of an "over" style, a
-  /// second MTEXT under the line.
-  std::uint8_t lineLabelPart = 0;
+  /// Line label link (issue #1816); lineLabel.lineId == 0 for every other annotation.
+  CadLineLabelLink lineLabel;
   /// When true, the label was manually dragged and these world-unit offsets from the point override the global defaults.
   bool surveyLabelHasUserOffset = false;
   float surveyLabelUserOffsetEast = 0.f;

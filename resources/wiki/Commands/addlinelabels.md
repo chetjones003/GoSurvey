@@ -21,9 +21,9 @@ go too.
 - **Marker style** and **Reference text object prompt method** are shown as Civil 3D shows them and
   are fixed at `<none>` and **Command Line**.
 
-Press **Add**, then click each line or polyline segment to label. Choose another style in the window
-and press **Add** again to keep going in that style. **Close** (or **Enter** / **ESC**) ends the
-command. **Help** opens this page.
+Press **Add**, then click each line or polyline segment to label. A style chosen in the window applies
+to the next click. Clicking an existing label labels its line again. **Close** ends the picking it
+started; **Enter** or **ESC** also end the command. **Help** opens this page.
 
 ## Typed
 
@@ -64,7 +64,9 @@ type another style name to switch.
 ## Limits
 
 - Arc segments of a polyline are refused: curve labels are not available yet.
-- A label moved on its own snaps back onto its line at the next change.
+- A label moved along its line keeps its new place there. Moved off the line, it returns to the line
+  at the nearest point. Typed edits to its text are replaced by the measured values.
+- Adding or removing polyline vertices keeps a label on the segment it sits on.
 - Labels are saved with the drawing. In a DWG they are written as MTEXT, which other programs show
   as plain text. Civil 3D's own line labels (`AECC_GENERAL_SEGMENT_LABEL`) are not read from DWG files
   yet.

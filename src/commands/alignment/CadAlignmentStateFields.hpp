@@ -94,10 +94,6 @@
   /// Set by the Qt editor. ADDPOINTTABLE then opens the dialog instead of typed prompts.
   bool addPointTableDialogAvailable = false;
   bool addPointTableDialogRequested = false;
-  /// Issue #1816: the line label style ADDLINELABELS uses (LineLabelStyle, 1-12) and the render
-  /// revision RefreshLineLabels last checked. Session-only.
-  int lineLabelStyle = 3;  // Bearing over Distance
-  std::uint64_t lineLabelsRevisionSeen = ~0ull;
   /// REQ-486.1: EDITALIGNMENT asks the Qt editor to open the Alignment Layout table on \ref alignmentLayoutName
   /// (empty: the selected or first alignment). A headless run only reports it.
   bool alignmentLayoutRequested = false;
