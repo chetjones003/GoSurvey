@@ -1,7 +1,7 @@
 #include "annotation/CadLineLabels.hpp"
 
 #include "CadCommandsInternal.hpp"
-#include "alignment/CadAlignmentCommands.hpp"
+#include "alignment/CadAlignmentCommands.hpp"  // ActiveProjectPointsReadOnly
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
 #include <GoSurvey/Core/AngleFormat.hpp>
@@ -22,23 +22,42 @@
 
 namespace {
 
+// No shared pi constant is public to Commands (Document and Survey keep theirs in detail namespaces).
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kRadToDeg = 180.0 / kPi;
+constexpr const char* kReadOnly = "ADDLINELABELS - the project is read-only; nothing was labelled.";
 
-const char* const kStyleNames[kLineLabelStyleCount] = {
-    "Bearing and Distance",
-    "Bearing Only",
-    "Bearing over Distance",
-    "Distance Only",
-    "Geodetic Azimuth over Distance",
-    "Geodetic Bearing over Distance",
-    "Grade Only",
-    "Grade over Distance",
-    "Grid Azimuth over Distance",
-    "Grid Bearing over Distance",
-    "Slope Only",
-    "Slope over Distance",
+/// What a style shows, and from which north its directions are measured.
+enum class Measure : std::uint8_t { None, Bearing, Azimuth, Distance, Grade, Slope };
+enum class North : std::uint8_t { Drawing, Grid, Geodetic };
+struct StyleDef {
+  const char* name;
+  North north;
+  Measure first;
+  Measure second;  ///< None: a one-line style.
+  bool sameLine;   ///< first and second on one line ("Bearing and Distance").
 };
+
+/// In LineLabelStyle order: kStyles[style - 1].
+constexpr StyleDef kStyles[] = {
+    {"Bearing and Distance", North::Drawing, Measure::Bearing, Measure::Distance, true},
+    {"Bearing Only", North::Drawing, Measure::Bearing, Measure::None, false},
+    {"Bearing over Distance", North::Drawing, Measure::Bearing, Measure::Distance, false},
+    {"Distance Only", North::Drawing, Measure::Distance, Measure::None, false},
+    {"Geodetic Azimuth over Distance", North::Geodetic, Measure::Azimuth, Measure::Distance, false},
+    {"Geodetic Bearing over Distance", North::Geodetic, Measure::Bearing, Measure::Distance, false},
+    {"Grade Only", North::Drawing, Measure::Grade, Measure::None, false},
+    {"Grade over Distance", North::Drawing, Measure::Grade, Measure::Distance, false},
+    {"Grid Azimuth over Distance", North::Grid, Measure::Azimuth, Measure::Distance, false},
+    {"Grid Bearing over Distance", North::Grid, Measure::Bearing, Measure::Distance, false},
+    {"Slope Only", North::Drawing, Measure::Slope, Measure::None, false},
+    {"Slope over Distance", North::Drawing, Measure::Slope, Measure::Distance, false},
+};
+static_assert(std::size(kStyles) == kLineLabelStyleCount);
+
+const StyleDef* FindStyleDef(int style) {
+  return style >= 1 && style <= kLineLabelStyleCount ? &kStyles[style - 1] : nullptr;
+}
 
 std::string Squeezed(const std::string& s) {
   std::string out;
@@ -55,84 +74,150 @@ double Normalize360(double deg) {
 /// Clockwise-from-north degrees of the direction (dx, dy).
 double AzimuthDeg(double dx, double dy) { return Normalize360(std::atan2(dx, dy) * kRadToDeg); }
 
-/// The segment's direction in the zone's grid (\p geodetic: from true north instead), clockwise from
-/// north in degrees. Falls back to the drawing's own direction when the drawing has no location or the
-/// zone cannot convert the points, so a label always reads something sensible.
-double DirectionDeg(const AppCommandState& st, const double a[3], const double b[3], bool grid, bool geodetic) {
+/// The segment's direction, clockwise from \p north in degrees. Falls back to the drawing's own
+/// direction when the drawing has no location or the zone cannot convert the points, so a label
+/// always reads something sensible.
+double DirectionDeg(const AppCommandState& st, const double a[3], const double b[3], North north) {
   const double plain = AzimuthDeg(b[0] - a[0], b[1] - a[1]);
-  if (!grid || !st.drawing.drawingSettings.Geolocated()) return plain;
+  if (north == North::Drawing || !st.drawing.drawingSettings.Geolocated()) return plain;
   const geo::GeoResult ga = DrawingPointToGrid(st, a[0], a[1]);
   const geo::GeoResult gb = DrawingPointToGrid(st, b[0], b[1]);
   if (!ga.ok || !gb.ok) return plain;
   const double gridAz = AzimuthDeg(gb.x - ga.x, gb.y - ga.y);
-  if (!geodetic) return gridAz;
+  if (north == North::Grid) return gridAz;
   // True north at the midpoint, seen in the grid: step a little north in latitude and back to grid.
   const std::string& zone = st.drawing.drawingSettings.zoneCode;
   const double me = 0.5 * (ga.x + gb.x), mn = 0.5 * (ga.y + gb.y);
   const geo::GeoResult ll = geo::GridToLatLong(zone, me, mn);
   if (!ll.ok) return gridAz;
-  const geo::GeoResult north = geo::LatLongToGrid(zone, ll.x, ll.y + 1.e-4);
-  if (!north.ok) return gridAz;
-  return Normalize360(gridAz - AzimuthDeg(north.x - me, north.y - mn));
+  const geo::GeoResult up = geo::LatLongToGrid(zone, ll.x, ll.y + 1.e-4);
+  if (!up.ok) return gridAz;
+  return Normalize360(gridAz - AzimuthDeg(up.x - me, up.y - mn));
 }
 
 std::string DistanceText(const AppCommandState& st, double length) {
-  std::string text = FormatLinear(length, st.displayLinearPrecision);
+  const std::string text = FormatLinear(length, st.displayLinearPrecision);
   const int units = st.drawing.drawingInsUnits;
-  if (units == 2 || units == 21) text += "'";  // feet, US survey feet
-  else if (units == 6) text += " m";
-  return text;
+  if (units == 2 || units == 21) return text + "'";  // feet and US survey feet: the surveyor's foot mark
+  const std::string abbrev = CadDrawingInsUnitsAbbrev(units);
+  return abbrev.empty() ? text : text + " " + abbrev;
 }
 
-/// One end of a labelled segment, LOCAL coordinates.
+std::string MeasureText(const AppCommandState& st, Measure m, North north, const double a[3], const double b[3]) {
+  const double run = std::hypot(b[0] - a[0], b[1] - a[1]);
+  const double rise = b[2] - a[2];
+  AngleDisplaySettings angle = CadAngleDisplaySettings(st);
+  switch (m) {
+    case Measure::None: return {};
+    case Measure::Bearing:
+      angle.type = AngleDisplayType::Surveyor;
+      return FormatBearing(DirectionDeg(st, a, b, north), angle);
+    case Measure::Azimuth:
+      if (angle.type != AngleDisplayType::DecimalDegrees) angle.type = AngleDisplayType::DegMinSec;
+      angle.clockwise = true;
+      angle.baseDeg = 0.0;
+      return FormatBearing(DirectionDeg(st, a, b, north), angle);
+    case Measure::Distance: return DistanceText(st, run);
+    case Measure::Grade:
+      return run > 1.e-9 ? FormatLinear(rise / run * 100.0, st.displayLinearPrecision) + "%" : "Vertical";
+    case Measure::Slope:
+      return std::fabs(rise) <= 1.e-9 ? "Flat" : FormatLinear(run / std::fabs(rise), st.displayLinearPrecision) + ":1";
+  }
+  return {};
+}
+
+/// A labelled segment's ends, LOCAL coordinates.
 struct Segment {
   double a[3]{};
   double b[3]{};
 };
 
-/// Segment \p segment of the LINE or polyline with stable id \p id. False when the line, or that
-/// segment of it, is gone or is an arc.
-bool FindSegment(const AppCommandState& st, const std::unordered_map<std::uint64_t, std::pair<int, int>>& byId,
-                 std::uint64_t id, int segment, Segment* out) {
-  const auto it = byId.find(id);
-  if (it == byId.end()) return false;
+/// One polyline's vertex range, checked against the store's arrays.
+struct PolylineView {
+  int begin = 0;
+  int count = 0;
+  int segments = 0;
+};
+
+bool ViewPolyline(const AppCommandState& st, int pl, PolylineView* out) {
   const auto& d = st.drawing;
-  const int index = it->second.second;
-  if (it->second.first == 0) {
-    if (segment != 0) return false;
-    const double* p = &d.userLinesFlat[static_cast<std::size_t>(index) * 6];
+  if (pl < 0 || static_cast<std::size_t>(pl) + 1 >= d.userPolylineOffsets.size()) return false;
+  const int begin = d.userPolylineOffsets[static_cast<std::size_t>(pl)];
+  const int end = d.userPolylineOffsets[static_cast<std::size_t>(pl) + 1];
+  if (begin < 0 || end < begin || static_cast<std::size_t>(end) * 3 > d.userPolylineVerts.size()) return false;
+  const bool closed = static_cast<std::size_t>(pl) < d.userPolylineClosed.size() &&
+                      d.userPolylineClosed[static_cast<std::size_t>(pl)] != 0;
+  out->begin = begin;
+  out->count = end - begin;
+  out->segments = out->count < 2 ? 0 : closed ? out->count : out->count - 1;
+  return true;
+}
+
+/// Segment \p segment of \p view. False when there is no such segment; \p arc is set when it is an arc.
+bool PolylineSegment(const AppCommandState& st, const PolylineView& view, int segment, Segment* out, bool* arc) {
+  if (segment < 0 || segment >= view.segments) return false;
+  const auto& d = st.drawing;
+  const std::size_t v0 = static_cast<std::size_t>(view.begin + segment);
+  const std::size_t v1 = static_cast<std::size_t>(view.begin + (segment + 1) % view.count);
+  *arc = v0 < d.userPolylineVertsBulge.size() && d.userPolylineVertsBulge[v0] != 0.f;
+  std::copy(&d.userPolylineVerts[v0 * 3], &d.userPolylineVerts[v0 * 3] + 3, out->a);
+  std::copy(&d.userPolylineVerts[v1 * 3], &d.userPolylineVerts[v1 * 3] + 3, out->b);
+  return true;
+}
+
+/// The segment of \p view nearest (x, y) in plan, or -1.
+int NearestSegment(const AppCommandState& st, const PolylineView& view, double x, double y) {
+  int best = -1;
+  double bestD2 = 0.0;
+  for (int i = 0; i < view.segments; ++i) {
+    Segment s;
+    bool arc = false;
+    if (!PolylineSegment(st, view, i, &s, &arc)) continue;
+    const double ex = s.b[0] - s.a[0], ey = s.b[1] - s.a[1];
+    const double len2 = ex * ex + ey * ey;
+    const double u = len2 > 0.0 ? std::clamp(((x - s.a[0]) * ex + (y - s.a[1]) * ey) / len2, 0.0, 1.0) : 0.0;
+    const double cx = s.a[0] + u * ex - x, cy = s.a[1] + u * ey - y;
+    const double d2 = cx * cx + cy * cy;
+    if (best < 0 || d2 < bestD2) { best = i; bestD2 = d2; }
+  }
+  return best;
+}
+
+/// Where a LINE or polyline is, by stable id.
+struct LineRef {
+  bool polyline = false;
+  int index = 0;
+};
+
+std::unordered_map<std::uint64_t, LineRef> LinesById(const AppCommandState& st) {
+  std::unordered_map<std::uint64_t, LineRef> byId;
+  const auto& d = st.drawing;
+  const std::size_t lines = std::min(d.userLinesFlat.size() / 6, d.userLineAttrs.size());
+  for (std::size_t i = 0; i < lines; ++i)
+    if (d.userLineAttrs[i].id != 0) byId[d.userLineAttrs[i].id] = {false, static_cast<int>(i)};
+  const std::size_t polylines = d.userPolylineOffsets.empty() ? 0 : d.userPolylineOffsets.size() - 1;
+  for (std::size_t i = 0; i < std::min(polylines, d.userPolylineAttrs.size()); ++i)
+    if (d.userPolylineAttrs[i].id != 0) byId[d.userPolylineAttrs[i].id] = {true, static_cast<int>(i)};
+  return byId;
+}
+
+/// The segment \p link labels now. A polyline whose vertex count changed since the label was placed
+/// is searched again for the segment nearest the label (near (x, y)), so an added or removed vertex
+/// does not move the label onto some other segment. False when the segment is gone or is an arc.
+bool ResolveSegment(const AppCommandState& st, const LineRef& ref, CadLineLabelLink& link, double x, double y, Segment* out) {
+  if (!ref.polyline) {
+    if (link.segment != 0) return false;
+    const double* p = &st.drawing.userLinesFlat[static_cast<std::size_t>(ref.index) * 6];
     std::copy(p, p + 3, out->a);
     std::copy(p + 3, p + 6, out->b);
     return true;
   }
-  const int begin = d.userPolylineOffsets[static_cast<std::size_t>(index)];
-  const int end = d.userPolylineOffsets[static_cast<std::size_t>(index) + 1];
-  const int count = end - begin;
-  const bool closed = static_cast<std::size_t>(index) < d.userPolylineClosed.size() &&
-                      d.userPolylineClosed[static_cast<std::size_t>(index)] != 0;
-  const int segments = closed ? count : count - 1;
-  if (segment < 0 || segment >= segments || count < 2) return false;
-  const int v0 = begin + segment;
-  const int v1 = begin + (segment + 1) % count;
-  if (static_cast<std::size_t>(v0) < d.userPolylineVertsBulge.size() &&
-      d.userPolylineVertsBulge[static_cast<std::size_t>(v0)] != 0.f)
-    return false;
-  std::copy(&d.userPolylineVerts[static_cast<std::size_t>(v0) * 3], &d.userPolylineVerts[static_cast<std::size_t>(v0) * 3] + 3, out->a);
-  std::copy(&d.userPolylineVerts[static_cast<std::size_t>(v1) * 3], &d.userPolylineVerts[static_cast<std::size_t>(v1) * 3] + 3, out->b);
-  return true;
-}
-
-/// Stable id → (0 = LINE / 1 = polyline, index).
-std::unordered_map<std::uint64_t, std::pair<int, int>> LinesById(const AppCommandState& st) {
-  std::unordered_map<std::uint64_t, std::pair<int, int>> byId;
-  const auto& d = st.drawing;
-  const std::size_t lines = std::min(d.userLinesFlat.size() / 6, d.userLineAttrs.size());
-  for (std::size_t i = 0; i < lines; ++i)
-    if (d.userLineAttrs[i].id != 0) byId[d.userLineAttrs[i].id] = {0, static_cast<int>(i)};
-  const std::size_t polylines = d.userPolylineOffsets.empty() ? 0 : d.userPolylineOffsets.size() - 1;
-  for (std::size_t i = 0; i < std::min(polylines, d.userPolylineAttrs.size()); ++i)
-    if (d.userPolylineAttrs[i].id != 0) byId[d.userPolylineAttrs[i].id] = {1, static_cast<int>(i)};
-  return byId;
+  PolylineView view;
+  if (!ViewPolyline(st, ref.index, &view)) return false;
+  if (link.vertexCount != 0 && link.vertexCount != view.count) link.segment = NearestSegment(st, view, x, y);
+  link.vertexCount = view.count;
+  bool arc = false;
+  return PolylineSegment(st, view, link.segment, out, &arc) && !arc;
 }
 
 /// The text of part \p part of a label: a one-line style has only part 0; an "over" style has its top
@@ -145,15 +230,20 @@ std::string PartText(const std::string& text, int part) {
 
 enum class Placed { Same, Changed, Gone };
 
-/// Writes text, position and angle of \p label for its segment. Gone when its style has no such part.
+/// Writes text, position and angle of \p label for its segment. A label the user moved along its line
+/// keeps its new place there. Gone when its style has no such part.
 Placed PlaceLabel(const AppCommandState& st, CadAnnotation& label, const Segment& s) {
-  const double t = std::clamp(label.lineLabelParam, 0.0, 1.0);
+  CadLineLabelLink link = label.lineLabel;
   const double dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1];
+  const double len2 = dx * dx + dy * dy;
+  if (link.placed && (label.insX != link.placedX || label.insY != link.placedY) && len2 > 0.0)
+    link.param = std::clamp(((label.insX - s.a[0]) * dx + (label.insY - s.a[1]) * dy) / len2, 0.0, 1.0);
+  const double t = std::clamp(link.param, 0.0, 1.0);
   // Along the line, turned so it never reads upside down.
   double angle = std::atan2(dy, dx);
   if (std::cos(angle) < -1.e-9 || (std::fabs(std::cos(angle)) <= 1.e-9 && std::sin(angle) < 0.0)) angle += kPi;
   if (angle > kPi) angle -= 2.0 * kPi;
-  const std::string text = PartText(LineLabelText(st, label.lineLabelStyle, s.a, s.b), label.lineLabelPart);
+  const std::string text = PartText(LineLabelText(st, link.style, s.a, s.b), link.part);
   if (text.empty()) return Placed::Gone;
 
   CadAnnotation placed = label;
@@ -162,7 +252,7 @@ Placed PlaceLabel(const AppCommandState& st, CadAnnotation& label, const Segment
   placed.rotationRad = static_cast<float>(angle);
   const float h = std::max(CadAnnotationHeightWorld(placed, st.drawing.modelUnitsPerPlottedInch), 1.e-6f);
   // Part 0 stands on the line (bottom centre), part 1 hangs under it (top centre), a little clear of it.
-  const bool under = label.lineLabelPart == 1;
+  const bool under = link.part == 1;
   placed.mtextAttach = under ? 2 : 8;
   const double lift = (under ? -0.5 : 0.5) * h;
   placed.insX = static_cast<float>(s.a[0] + t * dx - lift * std::sin(angle));
@@ -176,39 +266,19 @@ Placed PlaceLabel(const AppCommandState& st, CadAnnotation& label, const Segment
     if (pw > 0.f) width = std::max(width, pw * h / 100.f + 2.f * h);
   }
   CadMtextPlaceFrame(placed, width, 1.667f * h);
+  link.placed = true;
+  link.placedX = placed.insX;
+  link.placedY = placed.insY;
+  placed.lineLabel = link;
 
   const bool changed = placed.text != label.text || placed.kind != label.kind ||
                        placed.mtextAttach != label.mtextAttach || placed.rotationRad != label.rotationRad ||
                        placed.insX != label.insX || placed.insY != label.insY || placed.insZ != label.insZ ||
                        placed.boxMinX != label.boxMinX || placed.boxMaxX != label.boxMaxX ||
-                       placed.boxMinY != label.boxMinY || placed.boxMaxY != label.boxMaxY;
+                       placed.boxMinY != label.boxMinY || placed.boxMaxY != label.boxMaxY ||
+                       placed.lineLabel != label.lineLabel;
   if (changed) label = std::move(placed);
   return changed ? Placed::Changed : Placed::Same;
-}
-
-/// Index of the straight segment of polyline \p pl nearest (x, y), or -1; \p arc is set when the
-/// nearest segment is an arc.
-int NearestPolylineSegment(const AppCommandState& st, int pl, double x, double y, bool* arc) {
-  const auto& d = st.drawing;
-  const int begin = d.userPolylineOffsets[static_cast<std::size_t>(pl)];
-  const int count = d.userPolylineOffsets[static_cast<std::size_t>(pl) + 1] - begin;
-  const bool closed = static_cast<std::size_t>(pl) < d.userPolylineClosed.size() && d.userPolylineClosed[static_cast<std::size_t>(pl)] != 0;
-  const int segments = count < 2 ? 0 : closed ? count : count - 1;
-  int best = -1;
-  double bestD2 = 0.0;
-  for (int i = 0; i < segments; ++i) {
-    const double* p = &d.userPolylineVerts[static_cast<std::size_t>(begin + i) * 3];
-    const double* q = &d.userPolylineVerts[static_cast<std::size_t>(begin + (i + 1) % count) * 3];
-    const double ex = q[0] - p[0], ey = q[1] - p[1];
-    const double len2 = ex * ex + ey * ey;
-    const double u = len2 > 0.0 ? std::clamp(((x - p[0]) * ex + (y - p[1]) * ey) / len2, 0.0, 1.0) : 0.0;
-    const double cx = p[0] + u * ex - x, cy = p[1] + u * ey - y;
-    const double d2 = cx * cx + cy * cy;
-    if (best < 0 || d2 < bestD2) { best = i; bestD2 = d2; }
-  }
-  *arc = best >= 0 && static_cast<std::size_t>(begin + best) < d.userPolylineVertsBulge.size() &&
-         d.userPolylineVertsBulge[static_cast<std::size_t>(begin + best)] != 0.f;
-  return best;
 }
 
 std::string Prompt(int style) {
@@ -219,7 +289,8 @@ std::string Prompt(int style) {
 } // namespace
 
 const char* LineLabelStyleName(int style) {
-  return style >= 1 && style <= kLineLabelStyleCount ? kStyleNames[style - 1] : "";
+  const StyleDef* def = FindStyleDef(style);
+  return def ? def->name : "";
 }
 
 int FindLineLabelStyle(const std::string& name) {
@@ -227,56 +298,27 @@ int FindLineLabelStyle(const std::string& name) {
   if (key.empty()) return 0;
   if (std::all_of(key.begin(), key.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) {
     const int n = key.size() <= 2 ? std::stoi(key) : 0;
-    return n >= 1 && n <= kLineLabelStyleCount ? n : 0;
+    return FindStyleDef(n) ? n : 0;
   }
   for (int i = 1; i <= kLineLabelStyleCount; ++i)
-    if (Squeezed(kStyleNames[i - 1]) == key) return i;
+    if (Squeezed(kStyles[i - 1].name) == key) return i;
   return 0;
 }
 
 std::string LineLabelText(const AppCommandState& st, int style, const double a[3], const double b[3]) {
-  using S = LineLabelStyle;
-  const S s = static_cast<S>(style);
-  const double run = std::hypot(b[0] - a[0], b[1] - a[1]);
-  const double rise = b[2] - a[2];
-  const AngleDisplaySettings user = CadAngleDisplaySettings(st);
-  AngleDisplaySettings bearing = user;
-  bearing.type = AngleDisplayType::Surveyor;
-  AngleDisplaySettings azimuth = user;
-  azimuth.type = user.type == AngleDisplayType::DecimalDegrees ? AngleDisplayType::DecimalDegrees : AngleDisplayType::DegMinSec;
-  azimuth.clockwise = true;
-  azimuth.baseDeg = 0.0;
-  const bool grid = s == S::GridAzimuthOverDistance || s == S::GridBearingOverDistance ||
-                    s == S::GeodeticAzimuthOverDistance || s == S::GeodeticBearingOverDistance;
-  const bool geodetic = s == S::GeodeticAzimuthOverDistance || s == S::GeodeticBearingOverDistance;
-  const double direction = DirectionDeg(st, a, b, grid, geodetic);
-  const std::string distance = DistanceText(st, run);
-  const std::string grade = run > 1.e-9 ? FormatLinear(rise / run * 100.0, st.displayLinearPrecision) + "%" : "Vertical";
-  const std::string slope = std::fabs(rise) <= 1.e-9 ? "Flat"
-                            : FormatLinear(run / std::fabs(rise), st.displayLinearPrecision) + ":1";
-  switch (s) {
-    case S::BearingAndDistance: return FormatBearing(direction, bearing) + "  " + distance;
-    case S::BearingOnly: return FormatBearing(direction, bearing);
-    case S::BearingOverDistance:
-    case S::GeodeticBearingOverDistance:
-    case S::GridBearingOverDistance: return FormatBearing(direction, bearing) + "\n" + distance;
-    case S::DistanceOnly: return distance;
-    case S::GeodeticAzimuthOverDistance:
-    case S::GridAzimuthOverDistance: return FormatBearing(direction, azimuth) + "\n" + distance;
-    case S::GradeOnly: return grade;
-    case S::GradeOverDistance: return grade + "\n" + distance;
-    case S::SlopeOnly: return slope;
-    case S::SlopeOverDistance: return slope + "\n" + distance;
-  }
-  return distance;
+  const StyleDef* def = FindStyleDef(style);
+  if (!def) return {};
+  const std::string first = MeasureText(st, def->first, def->north, a, b);
+  if (def->second == Measure::None) return first;
+  return first + (def->sameLine ? "  " : "\n") + MeasureText(st, def->second, def->north, a, b);
 }
 
 bool AddLineLabelAt(AppCommandState& st, double localX, double localY, int style, std::vector<std::string>& log) {
   if (ActiveProjectPointsReadOnly(st)) {
-    log.push_back("ADDLINELABELS - the project is read-only; nothing was labelled.");
+    log.push_back(kReadOnly);
     return false;
   }
-  if (style < 1 || style > kLineLabelStyleCount) {
+  if (!FindStyleDef(style)) {
     log.push_back("ADDLINELABELS - choose a line label style first.");
     return false;
   }
@@ -286,48 +328,60 @@ bool AddLineLabelAt(AppCommandState& st, double localX, double localY, int style
     log.push_back("ADDLINELABELS - nothing under the cursor; pick a line or a polyline segment.");
     return false;
   }
-  int segment = 0;
-  if (hit.type == SelectedEntity::Type::Polyline) {
-    bool arc = false;
-    segment = NearestPolylineSegment(st, hit.index, localX, localY, &arc);
-    if (segment < 0) {
-      log.push_back("ADDLINELABELS - that polyline has no segments.");
+  EnsureEntityIds(st);
+  CadLineLabelLink link;
+  link.style = static_cast<std::uint8_t>(style);
+  if (hit.type == SelectedEntity::Type::Annotation && hit.index >= 0 &&
+      static_cast<std::size_t>(hit.index) < st.drawing.cadAnnotations.size() &&
+      st.drawing.cadAnnotations[static_cast<std::size_t>(hit.index)].lineLabel.lineId != 0) {
+    // A click on a label already on the line labels that line again.
+    const CadLineLabelLink& on = st.drawing.cadAnnotations[static_cast<std::size_t>(hit.index)].lineLabel;
+    link.lineId = on.lineId;
+    link.segment = on.segment;
+  } else if (hit.type == SelectedEntity::Type::LineSeg || hit.type == SelectedEntity::Type::Polyline) {
+    const auto& attrs = hit.type == SelectedEntity::Type::LineSeg ? st.drawing.userLineAttrs : st.drawing.userPolylineAttrs;
+    if (hit.index < 0 || static_cast<std::size_t>(hit.index) >= attrs.size() || attrs[static_cast<std::size_t>(hit.index)].id == 0) {
+      log.push_back("ADDLINELABELS - that line has no stable drawing identifier.");
       return false;
     }
-    if (arc) {
-      log.push_back("ADDLINELABELS - that segment is an arc; curve labels are not available yet. Pick a straight segment.");
-      return false;
+    link.lineId = attrs[static_cast<std::size_t>(hit.index)].id;
+    if (hit.type == SelectedEntity::Type::Polyline) {
+      PolylineView view;
+      if (!ViewPolyline(st, hit.index, &view) || (link.segment = NearestSegment(st, view, localX, localY)) < 0) {
+        log.push_back("ADDLINELABELS - that polyline has no segments.");
+        return false;
+      }
     }
-  } else if (hit.type != SelectedEntity::Type::LineSeg) {
+  } else {
     log.push_back("ADDLINELABELS - pick a line or a straight polyline segment.");
     return false;
   }
-  EnsureEntityIds(st);
-  const auto& attrs = hit.type == SelectedEntity::Type::LineSeg ? st.drawing.userLineAttrs : st.drawing.userPolylineAttrs;
-  if (hit.index < 0 || static_cast<std::size_t>(hit.index) >= attrs.size() || attrs[static_cast<std::size_t>(hit.index)].id == 0) {
-    log.push_back("ADDLINELABELS - that line has no stable drawing identifier.");
-    return false;
-  }
-  const std::uint64_t id = attrs[static_cast<std::size_t>(hit.index)].id;
+  const auto byId = LinesById(st);
+  const auto it = byId.find(link.lineId);
   Segment s;
-  if (!FindSegment(st, LinesById(st), id, segment, &s)) {
+  if (it != byId.end() && it->second.polyline) {
+    PolylineView view;
+    bool arc = false;
+    if (ViewPolyline(st, it->second.index, &view) && PolylineSegment(st, view, link.segment, &s, &arc) && arc) {
+      log.push_back("ADDLINELABELS - that segment is an arc; curve labels are not available yet. Pick a straight segment.");
+      return false;
+    }
+  }
+  if (it == byId.end() || !ResolveSegment(st, it->second, link, localX, localY, &s)) {
     log.push_back("ADDLINELABELS - that segment cannot be labelled.");
     return false;
   }
   PushUndoSnapshot(st, "Add line label");
   CadAnnotation label;
   label.kind = CadAnnotation::Kind::Mtext;
-  label.lineLabelForId = id;
-  label.lineLabelSegment = segment;
-  label.lineLabelParam = 0.5;
-  label.lineLabelStyle = static_cast<std::uint8_t>(style);
   label.plottedHeightInches = st.drawing.defaultPlottedTextHeightInches;
   StampActiveTextStyleOnNewText(st, label);
   // An "over" style is two one-line MTEXTs, one each side of the line, so the line always runs between them.
   std::string shown;
   for (std::uint8_t part = 0; part < 2; ++part) {
     CadAnnotation placed = label;
-    placed.lineLabelPart = part;
+    placed.lineLabel = link;
+    placed.lineLabel.part = part;
     if (PlaceLabel(st, placed, s) == Placed::Gone) break;
     shown += (part == 0 ? "" : " / ") + placed.text;
     st.drawing.cadAnnotations.push_back(std::move(placed));
@@ -338,24 +392,28 @@ bool AddLineLabelAt(AppCommandState& st, double localX, double localY, int style
   return true;
 }
 
-void RefreshLineLabels(AppCommandState& st, std::uint64_t renderRevision) {
-  if (renderRevision == st.lineLabelsRevisionSeen) return;
-  st.lineLabelsRevisionSeen = renderRevision;
+void RefreshLineLabels(AppCommandState& st) {
   // Block editing swaps the model geometry for the block's: the labels' lines are only stashed.
   if (st.blockEditActive) return;
   auto& annotations = st.drawing.cadAnnotations;
-  if (std::none_of(annotations.begin(), annotations.end(), [](const CadAnnotation& a) { return a.lineLabelForId != 0; }))
+  if (std::none_of(annotations.begin(), annotations.end(), [](const CadAnnotation& a) { return a.lineLabel.lineId != 0; }))
     return;
   const auto byId = LinesById(st);
   bool changed = false;
   for (std::size_t i = annotations.size(); i-- > 0;) {
     CadAnnotation& label = annotations[i];
-    if (label.lineLabelForId == 0) continue;
+    if (label.lineLabel.lineId == 0) continue;
+    const auto it = byId.find(label.lineLabel.lineId);
     Segment s;
-    if (!FindSegment(st, byId, label.lineLabelForId, label.lineLabelSegment, &s)) {
+    CadLineLabelLink link = label.lineLabel;
+    if (it == byId.end() || !ResolveSegment(st, it->second, link, label.insX, label.insY, &s)) {
       EraseCadAnnotationAtIndex(st, i);
       changed = true;
       continue;
+    }
+    if (link != label.lineLabel) {
+      label.lineLabel = link;
+      changed = true;
     }
     const Placed placed = PlaceLabel(st, label, s);
     if (placed == Placed::Gone) EraseCadAnnotationAtIndex(st, i);
@@ -364,15 +422,21 @@ void RefreshLineLabels(AppCommandState& st, std::uint64_t renderRevision) {
   if (changed) BumpCadGpuCacheOnly(st);
 }
 
+void RefreshLineLabels(AppCommandState& st, std::uint64_t renderRevision) {
+  if (renderRevision == st.lineLabelsRevisionSeen) return;
+  st.lineLabelsRevisionSeen = renderRevision;
+  RefreshLineLabels(st);
+}
+
 namespace stepengine {
 
+/// Picks lines until Enter or ESC. The style is \c AppCommandState::lineLabelStyle, read at every pick,
+/// so a style chosen in the Add Labels window applies to the next pick.
 class AddLineLabelsSession final : public CommandSession {
 public:
-  int style = static_cast<int>(LineLabelStyle::BearingOverDistance);
-
   CadCommandKind kind() const override { return CadCommandKind::AddLineLabels; }
-  StepDescriptor currentStep(const AppCommandState&) const override {
-    return StepDescriptor::Custom(Prompt(style), StepClickRoute::RawEntityPick, BlankEnterPolicy::Custom);
+  StepDescriptor currentStep(const AppCommandState& st) const override {
+    return StepDescriptor::Custom(Prompt(st.lineLabelStyle), StepClickRoute::RawEntityPick, BlankEnterPolicy::Custom);
   }
   StepSubmitResult onText(AppCommandState& st, const std::string& trimmedLine, std::vector<std::string>& log) override {
     const int found = FindLineLabelStyle(trimmedLine);
@@ -380,9 +444,8 @@ public:
       log.push_back("ADDLINELABELS - no line label style \"" + trimmedLine + "\"; pick a line, or press Enter to end.");
       return StepSubmitResult::Handled;
     }
-    style = found;
     st.lineLabelStyle = found;
-    log.push_back(Prompt(style));
+    log.push_back(Prompt(found));
     return StepSubmitResult::Handled;
   }
   StepSubmitResult onBlankEnter(AppCommandState&, std::vector<std::string>& log) override {
@@ -390,7 +453,7 @@ public:
     return StepSubmitResult::Finished;
   }
   void onViewportPick(AppCommandState& st, const StepPickInput& pick, std::vector<std::string>& log) override {
-    (void)AddLineLabelAt(st, pick.localX, pick.localY, style, log);
+    (void)AddLineLabelAt(st, pick.localX, pick.localY, st.lineLabelStyle, log);
   }
   void onCancel(AppCommandState&, std::vector<std::string>& log) override { log.push_back("ADDLINELABELS ended."); }
 };
@@ -399,7 +462,7 @@ public:
 
 void RunAddLineLabels(AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
   if (ActiveProjectPointsReadOnly(st)) {
-    log.push_back("ADDLINELABELS - the project is read-only; nothing was labelled.");
+    log.push_back(kReadOnly);
     return;
   }
   int style = st.lineLabelStyle;
@@ -412,12 +475,10 @@ void RunAddLineLabels(AppCommandState& st, const std::string& args, std::vector<
       return;
     }
   }
-  if (style < 1 || style > kLineLabelStyleCount) style = static_cast<int>(LineLabelStyle::BearingOverDistance);
+  if (!FindStyleDef(style)) style = static_cast<int>(LineLabelStyle::BearingOverDistance);
   st.lineLabelStyle = style;
   if (st.active != CadCommandKind::None) stepengine::CancelActiveSession(st, log);
-  auto session = std::make_unique<stepengine::AddLineLabelsSession>();
-  session->style = style;
-  stepengine::BeginSession(st, std::move(session), true);
+  stepengine::BeginSession(st, std::make_unique<stepengine::AddLineLabelsSession>(), true);
   log.push_back(Prompt(style));
 }
 

@@ -86,17 +86,20 @@ void EditorWindow::ShowAddLabels() {
   root->addLayout(form);
   root->addLayout(buttons);
 
-  connect(add, &QPushButton::clicked, this, [this, style] {
+  connect(add, &QPushButton::clicked, this, [this, dialog, style] {
     // ADDLINELABELS cancels a running command itself, this one included, so Add simply restarts with the
     // style now chosen.
+    dialog->setProperty("startedLineLabels", true);
     Submit(QString("ADDLINELABELS %1").arg(style->currentData().toInt()));
   });
+  // The running command reads the style at every pick, so a change here applies to the next one.
   connect(style, &QComboBox::currentIndexChanged, this, [this, style] {
     m_State.lineLabelStyle = style->currentData().toInt();
   });
   connect(close, &QPushButton::clicked, dialog, &QDialog::close);
-  connect(dialog, &QDialog::finished, this, [this] {
-    if (m_State.active == CadCommandKind::AddLineLabels) {
+  // Closing ends only the picking this window started, not an ADDLINELABELS typed on the command line.
+  connect(dialog, &QDialog::finished, this, [this, dialog] {
+    if (dialog->property("startedLineLabels").toBool() && m_State.active == CadCommandKind::AddLineLabels) {
       CancelActiveCommand(m_State, m_Log);
       Refresh();
     }

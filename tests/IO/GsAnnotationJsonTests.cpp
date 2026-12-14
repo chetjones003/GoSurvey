@@ -415,24 +415,24 @@ TEST_CASE("A line label keeps its line link through annotation JSON (issue #1816
   CadAnnotation a;
   a.kind = CadAnnotation::Kind::Mtext;
   a.text = "N 45 E\n100.00'";
-  a.lineLabelForId = 0x123456789abcull;
-  a.lineLabelSegment = 4;
-  a.lineLabelParam = 0.25;
-  a.lineLabelStyle = 3;
-  a.lineLabelPart = 1;
+  a.lineLabel.lineId = 0x123456789abcull;
+  a.lineLabel.segment = 4;
+  a.lineLabel.param = 0.25;
+  a.lineLabel.style = 3;
+  a.lineLabel.part = 1;
+  a.lineLabel.vertexCount = 7;
+  a.lineLabel.placed = true;
+  a.lineLabel.placedX = 12.5f;
+  a.lineLabel.placedY = -3.25f;
 
   json o;
   CadAnnotationToJson(a, o);
   const CadAnnotation b = CadAnnotationFromJson(o);
-  REQUIRE(b.lineLabelForId == a.lineLabelForId);
-  REQUIRE(b.lineLabelSegment == 4);
-  REQUIRE(b.lineLabelParam == 0.25);
-  REQUIRE(b.lineLabelStyle == 3);
-  REQUIRE(b.lineLabelPart == 1);
+  REQUIRE(b.lineLabel == a.lineLabel);
 
   CadAnnotation plain;
   json p;
   CadAnnotationToJson(plain, p);
-  REQUIRE_FALSE(p.contains("lineLabelForId"));
-  REQUIRE(CadAnnotationFromJson(p).lineLabelForId == 0);
+  REQUIRE_FALSE(p.contains("lineLabel"));
+  REQUIRE(CadAnnotationFromJson(p).lineLabel.lineId == 0);
 }

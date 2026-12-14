@@ -1082,13 +1082,41 @@ TEST_CASE("VISUALSTYLE and ISOLINES undo per drawing", "[issue1556][drawing-cont
   CHECK(st.drawing.display.viewportVisualStyle == initialStyle);
 }
 
-TEST_CASE("A line label follows its line and goes with it (issue #1816)", "[issue1816][linelabel]") {
-  AppCommandState st;
+namespace {
+// A drawing with one model space, linear precision 2 and whole-second angles.
+void LineLabelDrawing(AppCommandState& st) {
   st.documents.resize(2);
   st.activeDrawingIdx = 1;
   st.displayLinearPrecision = 2;
+  st.angleDisplayPrecision = 0;
+  st.drawing.drawingInsUnits = 2;  // feet
+}
+}  // namespace
+
+TEST_CASE("Every line label style reads the segment it labels", "[linelabel]") {
+  AppCommandState st;
+  LineLabelDrawing(st);
+  // 30 east, 40 north, 2 up: 50 long, N 36 52'12" E, 4% grade, 25:1 slope. No coordinate zone, so the
+  // grid and geodetic styles read the drawing's own north.
+  const double a[3] = {0.0, 0.0, 0.0}, b[3] = {30.0, 40.0, 2.0};
+  const std::string bearing = std::string("N 36\xc2\xb0") + "52'12\" E";
+  const std::string azimuth = std::string("36\xc2\xb0") + "52'12\"";
+  const std::string expected[kLineLabelStyleCount] = {
+      bearing + "  50.00'", bearing, bearing + "\n50.00'", "50.00'", azimuth + "\n50.00'", bearing + "\n50.00'",
+      "4.00%", "4.00%\n50.00'", azimuth + "\n50.00'", bearing + "\n50.00'", "25.00:1", "25.00:1\n50.00'"};
+  for (int style = 1; style <= kLineLabelStyleCount; ++style) {
+    INFO(LineLabelStyleName(style));
+    REQUIRE(LineLabelText(st, style, a, b) == expected[style - 1]);
+  }
+  REQUIRE(FindLineLabelStyle("grid bearing OVER distance") == static_cast<int>(LineLabelStyle::GridBearingOverDistance));
+  REQUIRE(FindLineLabelStyle("12") == kLineLabelStyleCount);
+  REQUIRE(FindLineLabelStyle("13") == 0);
+}
+
+TEST_CASE("A line label follows its line, keeps a move along it, and goes with it", "[linelabel]") {
+  AppCommandState st;
+  LineLabelDrawing(st);
   auto& d = st.drawing;
-  d.drawingInsUnits = 2;  // feet
   d.userLinesFlat = {0.0, 0.0, 0.0, 100.0, 100.0, 10.0};
   d.userLineAttrs.resize(1);
   std::vector<std::string> log;
@@ -1099,13 +1127,12 @@ TEST_CASE("A line label follows its line and goes with it (issue #1816)", "[issu
   REQUIRE(d.cadAnnotationAttrs.size() == 2);
   const CadAnnotation& top = d.cadAnnotations[0];
   const CadAnnotation& bottom = d.cadAnnotations[1];
-  REQUIRE(top.lineLabelForId == d.userLineAttrs[0].id);
-  REQUIRE(top.lineLabelForId != 0);
-  REQUIRE(bottom.lineLabelForId == top.lineLabelForId);
-  REQUIRE(top.lineLabelPart == 0);
-  REQUIRE(bottom.lineLabelPart == 1);
+  REQUIRE(top.lineLabel.lineId == d.userLineAttrs[0].id);
+  REQUIRE(top.lineLabel.lineId != 0);
+  REQUIRE(bottom.lineLabel.lineId == top.lineLabel.lineId);
+  REQUIRE(top.lineLabel.part == 0);
+  REQUIRE(bottom.lineLabel.part == 1);
   REQUIRE(top.text.rfind("N 45", 0) == 0);
-  REQUIRE(top.text.find('\n') == std::string::npos);
   REQUIRE(bottom.text == "141.42'");
   // Signed side of the line (left of travel is positive): the parts sit either side of it.
   const auto side = [](const CadAnnotation& a) { return static_cast<double>(a.insY) - static_cast<double>(a.insX); };
@@ -1118,45 +1145,72 @@ TEST_CASE("A line label follows its line and goes with it (issue #1816)", "[issu
   RefreshLineLabels(st, 1);
   REQUIRE(std::fabs(d.cadAnnotations[0].insX - (topX + 10.f)) < 1.e-3f);
 
-  // Another style rewrites the text; grade and slope read the line's rise.
-  for (CadAnnotation& a : d.cadAnnotations) a.lineLabelStyle = static_cast<std::uint8_t>(LineLabelStyle::GradeOverDistance);
+  // The label is dragged 5 along the line: it stays there, and follows the line from there.
+  d.cadAnnotations[0].insX += 5.f;
+  d.cadAnnotations[0].insY += 5.f;
   RefreshLineLabels(st, 2);
+  REQUIRE(std::fabs(d.cadAnnotations[0].lineLabel.param - 0.55) < 1.e-4);
+  REQUIRE(std::fabs(d.cadAnnotations[0].insX - (topX + 15.f)) < 1.e-3f);
+
+  // Another style rewrites the text; grade and slope read the line's rise.
+  for (CadAnnotation& a : d.cadAnnotations) a.lineLabel.style = static_cast<std::uint8_t>(LineLabelStyle::GradeOverDistance);
+  RefreshLineLabels(st, 3);
   REQUIRE(d.cadAnnotations[0].text == "7.07%");
   REQUIRE(d.cadAnnotations[1].text == "141.42'");
   // A one-line style has no part under the line: that part goes.
-  for (CadAnnotation& a : d.cadAnnotations) a.lineLabelStyle = static_cast<std::uint8_t>(LineLabelStyle::SlopeOnly);
-  RefreshLineLabels(st, 3);
+  for (CadAnnotation& a : d.cadAnnotations) a.lineLabel.style = static_cast<std::uint8_t>(LineLabelStyle::SlopeOnly);
+  RefreshLineLabels(st, 4);
   REQUIRE(d.cadAnnotations.size() == 1);
   REQUIRE(d.cadAnnotations[0].text == "14.14:1");
 
   // The line is erased: so is its label.
   d.userLinesFlat.clear();
   d.userLineAttrs.clear();
-  RefreshLineLabels(st, 4);
+  RefreshLineLabels(st);
   REQUIRE(d.cadAnnotations.empty());
   REQUIRE(d.cadAnnotationAttrs.empty());
 }
 
-TEST_CASE("A line label is refused on a polyline arc and labels the picked straight segment (issue #1816)",
-          "[issue1816][linelabel]") {
+TEST_CASE("A polyline label stays on its segment when a vertex is added, and refuses arcs", "[linelabel]") {
   AppCommandState st;
-  st.documents.resize(2);
-  st.activeDrawingIdx = 1;
-  st.displayLinearPrecision = 2;
+  LineLabelDrawing(st);
   auto& d = st.drawing;
-  d.userPolylineOffsets = {0, 3};
-  d.userPolylineVerts = {0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 200.0, 0.0, 0.0};
-  d.userPolylineVertsBulge = {0.f, 0.5f, 0.f};
+  d.userPolylineOffsets = {0, 4};
+  d.userPolylineVerts = {0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 100.0, 60.0, 0.0, 200.0, 60.0, 0.0};
+  d.userPolylineVertsBulge = {0.f, 0.f, 0.5f, 0.f};
   d.userPolylineClosed = {0};
   d.userPolylineAttrs.resize(1);
   std::vector<std::string> log;
 
-  REQUIRE(AddLineLabelAt(st, 50.0, 0.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
+  REQUIRE(AddLineLabelAt(st, 100.0, 30.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
   REQUIRE(d.cadAnnotations.size() == 1);
-  REQUIRE(d.cadAnnotations[0].lineLabelSegment == 0);
-  REQUIRE(d.cadAnnotations[0].text == "100.00'");
-  // The arc from (100, 0) to (200, 0) runs through (150, -25).
-  REQUIRE_FALSE(AddLineLabelAt(st, 150.0, -25.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
+  REQUIRE(d.cadAnnotations[0].lineLabel.segment == 1);
+  REQUIRE(d.cadAnnotations[0].text == "60.00'");
+  // The arc from (100, 60) to (200, 60) runs through (150, 35).
+  REQUIRE_FALSE(AddLineLabelAt(st, 150.0, 35.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
   REQUIRE(log.back().find("arc") != std::string::npos);
   REQUIRE(d.cadAnnotations.size() == 1);
+
+  // A vertex is added on the first segment: the label's segment is now the third, not the second.
+  d.userPolylineVerts.insert(d.userPolylineVerts.begin() + 3, {50.0, 0.0, 0.0});
+  d.userPolylineVertsBulge.insert(d.userPolylineVertsBulge.begin() + 1, 0.f);
+  d.userPolylineOffsets = {0, 5};
+  RefreshLineLabels(st);
+  REQUIRE(d.cadAnnotations.size() == 1);
+  REQUIRE(d.cadAnnotations[0].lineLabel.segment == 2);
+  REQUIRE(d.cadAnnotations[0].text == "60.00'");
+}
+
+TEST_CASE("A click on a line label labels its line again", "[linelabel]") {
+  AppCommandState st;
+  LineLabelDrawing(st);
+  auto& d = st.drawing;
+  d.userLinesFlat = {0.0, 0.0, 0.0, 100.0, 0.0, 0.0};
+  d.userLineAttrs.resize(1);
+  std::vector<std::string> log;
+  REQUIRE(AddLineLabelAt(st, 50.0, 0.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
+  const CadAnnotation first = d.cadAnnotations[0];
+  REQUIRE(AddLineLabelAt(st, first.insX, first.insY, static_cast<int>(LineLabelStyle::BearingOnly), log));
+  REQUIRE(d.cadAnnotations.size() == 2);
+  REQUIRE(d.cadAnnotations[1].lineLabel.lineId == first.lineLabel.lineId);
 }

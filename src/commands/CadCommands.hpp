@@ -1332,6 +1332,7 @@ struct AppCommandState {
   /// owned by the application loop, so `AppCommandState` gains no thread and stays copyable.
   update::UpdatePrefs updatePrefs;
 #include "alignment/CadAlignmentStateFields.hpp"
+#include "annotation/CadLineLabelStateFields.hpp"
 
 #include "connect/CadBlockConnectStateFields.hpp"
 

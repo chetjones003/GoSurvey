@@ -37,7 +37,7 @@ shear or non-uniform scale. See [ADR-0011](docs/adr/0011-entity-kind-operations.
 _Avoid_: affine matrix (it allows shear and non-uniform scale).
 
 **Line label**: An MTEXT annotation linked to a LINE or a straight polyline segment by the line's
-stable entity id (`CadAnnotation::lineLabelForId`), in one of the Civil 3D line label styles. Its
+stable entity id (`CadAnnotation::lineLabel`), in one of the Civil 3D line label styles. Its
 text and position are derived from the line and refreshed whenever the drawing changes, and it is
 erased with the line. Like a surface label, it is drawing data. It is not a dimension.
 _Avoid_: segment label (Civil 3D's object name), dimension.
