@@ -205,7 +205,10 @@ public:
   [[nodiscard]] bool HasRenderedFrame() const { return renderedW_ > 0 && renderedH_ > 0; }
   [[nodiscard]] int RenderedWidth() const { return renderedW_; }
   [[nodiscard]] int RenderedHeight() const { return renderedH_; }
-  void BlitRenderedFrame(unsigned int destinationFramebuffer, int width, int height) const;
+  /// The colour texture's allocated size: at least the rendered size, rounded up so resizes rarely reallocate.
+  /// The last frame is the bottom-left RenderedWidth() x RenderedHeight() of it.
+  [[nodiscard]] int ColorTextureWidth() const { return fbW_; }
+  [[nodiscard]] int ColorTextureHeight() const { return fbH_; }
 
   /// REQ-363 / ADR-064 (d): an online map tile's texture from top-row-first RGBA — linear filtered,
   /// clamped at the edges so neighbouring tiles meet without a seam. 0 on failure. Static: tiles are
@@ -268,6 +271,9 @@ private:
   void DestroyMultisamplePass();
   bool EnsureShader();
   void DestroyShader();
+  /// glDrawArrays(GL_LINES, first, count), antialiased: with lineProgram_ or vcLineProgram_ bound, draws through
+  /// its AA twin at the current glLineWidth and viewport, then rebinds it. Any other program draws plain lines.
+  void DrawLines(int first, int count) const;
   static void Ortho(float left, float right, float bottom, float top, float nearp, float farp,
                     float* outColMajor);
 
@@ -316,6 +322,8 @@ private:
 
   unsigned int lineProgram_ = 0;
   unsigned int vcLineProgram_ = 0;
+  unsigned int aaLineProgram_ = 0;    ///< lineProgram_'s antialiased twin for GL_LINES (DrawLines)
+  unsigned int aaVcLineProgram_ = 0;  ///< vcLineProgram_'s antialiased twin for GL_LINES (DrawLines)
   /// `uClipPlane` in each clipped program (REQ-341), looked up once at link rather than every frame.
   int clipLocLine_ = -1;
   int clipLocVcLine_ = -1;

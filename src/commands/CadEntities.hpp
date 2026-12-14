@@ -63,8 +63,10 @@ struct CadPointStroke {
 };
 
 /// PDMODE: 0 dot, 1 none, 2 plus, 3 X, 4 tick; +32 circle, +64 square (96 = both).
+/// \p dotHalfSize, when positive, is the half-size of the PDMODE 0 dot: a viewport passes half a pixel, so
+/// the dot stays one pixel at every zoom, as AutoCAD draws it. Otherwise the dot scales with \p halfSize.
 inline void CadPointDisplayStrokes(const CadPoint& p, int pdMode, double halfSize,
-                                   std::vector<CadPointStroke>* out) {
+                                   std::vector<CadPointStroke>* out, double dotHalfSize = 0.0) {
   assert(out != nullptr);
   assert(std::isfinite(halfSize));
   out->clear();
@@ -76,7 +78,7 @@ inline void CadPointDisplayStrokes(const CadPoint& p, int pdMode, double halfSiz
     out->push_back(CadPointStroke{x0, y0, p.z, x1, y1, p.z});
   };
   if (shape == 0) {
-    const double d = halfSize * 0.15;
+    const double d = dotHalfSize > 0.0 ? dotHalfSize : halfSize * 0.15;
     stroke(p.x - d, p.y, p.x + d, p.y);
     stroke(p.x, p.y - d, p.x, p.y + d);
   } else if (shape == 2) {
