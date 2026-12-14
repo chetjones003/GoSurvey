@@ -343,6 +343,9 @@ void EditorViewport::DrawRenderedFrame(const QRect& target, int framebufferWidth
   const QRect topDown(target.x(), framebufferHeight - target.y() - target.height(), target.width(), target.height());
   const QSize texture(m_Renderer->ColorTextureWidth(), m_Renderer->ColorTextureHeight());
   const QRectF source(0, 0, m_Renderer->RenderedWidth(), m_Renderer->RenderedHeight());
+  // An opaque copy: no depth test, no blending. Both are put back as they were for the QPainter overlay after it.
+  const bool depthTest = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+  const bool blend = glIsEnabled(GL_BLEND) == GL_TRUE;
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_BLEND);
   m_TextureBlitter->bind();
@@ -350,6 +353,8 @@ void EditorViewport::DrawRenderedFrame(const QRect& target, int framebufferWidth
       QOpenGLTextureBlitter::targetTransform(topDown, QRect(0, 0, framebufferWidth, framebufferHeight)),
       QOpenGLTextureBlitter::sourceTransform(source, texture, QOpenGLTextureBlitter::OriginBottomLeft));
   m_TextureBlitter->release();
+  if (depthTest) glEnable(GL_DEPTH_TEST);
+  if (blend) glEnable(GL_BLEND);
 }
 
 bool EditorViewport::DrawPaperViewportClipMask(const QPainterPath& path, int framebufferWidth, int framebufferHeight) {

@@ -449,10 +449,12 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
   dwg_point_3d textMid{};
   world(strokes.ok ? strokes.labelX : an.insX, strokes.ok ? strokes.labelY : an.insY, an.insZ, &textMid);
   Dwg_DIMENSION_common* common = nullptr;
+  float lineTextRotation = NAN;  // an aligned or linear dimension's default label rotation, along its line
   if (an.kind == CadAnnotation::Kind::DimAligned) {
     double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
     double meas = 0.0;
     if (CadDimAlignedGeometry(an, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas)) {
+      lineTextRotation = CadDimReadableTextRotation(static_cast<float>(std::atan2(ty, tx)));
       dwg_point_3d p1{}, p2{};
       world(an.dimExt1X, an.dimExt1Y, an.insZ, &p1);
       world(an.dimExt2X, an.dimExt2Y, an.insZ, &p2);
@@ -471,6 +473,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
     double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
     double meas = 0.0;
     if (CadDimLinearGeometry(an, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas)) {
+      lineTextRotation = CadDimReadableTextRotation(static_cast<float>(std::atan2(ty, tx)));
       dwg_point_3d p1{}, p2{}, pd{};
       world(an.dimExt1X, an.dimExt1Y, an.insZ, &p1);
       world(an.dimExt2X, an.dimExt2Y, an.insZ, &p2);
@@ -515,7 +518,12 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
     // Kept as the rich wire, written back as MTEXT contents (the import reads it as such).
     common->user_text = dwg_add_u8_input(
         dwg, AcadMtextWireFromRich(SanitizeDwgTextSymbols(an.dimensionTextOverride), an.fontFamily, 0.0).c_str());
-    common->text_rotation = static_cast<double>(an.rotationRad);
+    // DXF 53 turns the text away from its default. A label along its line (as the DIM commands and the import
+    // set it) is the default, written as 0, so an unturned dimension round-trips unchanged.
+    constexpr float kSameRotationRad = 1e-4f;  // float label rotation against the double geometry's
+    const bool defaultRotation =
+        std::isfinite(lineTextRotation) && std::fabs(an.rotationRad - lineTextRotation) < kSameRotationRad;
+    common->text_rotation = defaultRotation ? 0.0 : static_cast<double>(an.rotationRad);
     common->elevation = static_cast<double>(an.insZ);
     if (tiltedDim) {
       // The text point (group 11) in the OCS of the dimension's plane, and that plane (group 210).

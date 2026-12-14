@@ -49,7 +49,7 @@ QPen AnnotationStylePen(const std::string& color, const std::string& weight, con
 }
 
 /// Draws \p a to \p b (screen pixels) in \p linetype with the pattern the GL viewport uses for a LINE: the same
-/// definitions and the same view-relative scale (ViewportRenderer's dashPatScale), so a PHANTOM extension line
+/// definitions and the same view-relative scale (CadLinetypeViewPatternScale), so a PHANTOM extension line
 /// matches a PHANTOM line next to it.
 void DrawLinetypeLine(QPainter& painter, QPointF a, QPointF b, const std::string& linetype, const CadLayerRow* layer,
                       float width, float height) {
@@ -58,7 +58,7 @@ void DrawLinetypeLine(QPainter& painter, QPointF a, QPointF b, const std::string
     painter.drawLine(a, b);
     return;
   }
-  const float pixelsPerPatternUnit = 0.045f * 0.5f * std::max(width, height);
+  const float pixelsPerPatternUnit = CadLinetypeViewPatternScale(0.5f * std::max(width, height));
   constexpr float rgba[4]{};
   // The pattern is in pixels, so a line's dash count grows with zoom. Tessellate about the view centre and clip
   // to a square a little larger than the view: off-screen dashes cost nothing and the phase is kept.
@@ -79,9 +79,20 @@ void DrawLinetypeLine(QPainter& painter, QPointF a, QPointF b, const std::string
 bool Unseen(const QPainter& painter, const QRectF& local) {
   const QPaintDevice* device = painter.device();
   const QRectF shown = painter.worldTransform().mapRect(local);
-  // Two pixels of margin for antialiased edges.
-  return (shown.width() < 1 && shown.height() < 1) ||
-         !shown.intersects(QRectF(-2, -2, device->width() + 4, device->height() + 4));
+  if (shown.width() < 1 && shown.height() < 1) return true;
+  // Two pixels of margin for antialiased edges, added to the shape too: QRectF::intersects is false for a rect with
+  // no height, such as a level leader's bound.
+  return !shown.adjusted(-2, -2, 2, 2).intersects(QRectF(0, 0, device->width(), device->height()));
+}
+
+/// True when text of \p characters characters, \p textHeight high in the painter's current units and inserted at
+/// its origin, cannot show. Every glyph lies within its character count of line pitches of the insertion, and within
+/// \p frameExtent (an MTEXT frame's larger side) besides; doubled, for any attachment.
+bool TextUnseen(const QPainter& painter, std::size_t characters, double textHeight, double frameExtent = 0.0) {
+  constexpr double kLinePitchTextHeights = 1.7;  // a line, in text heights, at MTEXT's widest default spacing
+  const double length = static_cast<double>(std::max<std::size_t>(characters, 1)) * kLinePitchTextHeights * textHeight;
+  const double reach = 2.0 * std::max(length, frameExtent);
+  return Unseen(painter, QRectF(-reach, -reach, 2 * reach, 2 * reach));
 }
 
 void DrawQtLeaderPath(QPainter& painter, const CadMultileader& ml, const std::vector<float>& path,
@@ -93,6 +104,14 @@ void DrawQtLeaderPath(QPainter& painter, const CadMultileader& ml, const std::ve
     camera.WorldToScreen(x, y, z, width, height, &sx, &sy);
     return QPointF(sx, sy);
   };
+  const CadLeaderArrowHead arrow = CadMultileaderArrow(ml, path, arrowSize);
+  {
+    QPolygonF reach;
+    for (std::size_t i = 0; i + 2 < path.size(); i += 3) reach << project(path[i], path[i + 1], path[i + 2]);
+    if (arrow.valid)
+      reach << project(arrow.b1x, arrow.b1y, arrow.b1z) << project(arrow.b2x, arrow.b2y, arrow.b2z);
+    if (reach.isEmpty() || Unseen(painter, reach.boundingRect())) return;
+  }
   if (ml.splinePath && path.size() >= 9) {
     QPainterPath curve(project(path[0], path[1], path[2]));
     for (std::size_t i = 3; i + 5 < path.size(); i += 3) {
@@ -104,7 +123,6 @@ void DrawQtLeaderPath(QPainter& painter, const CadMultileader& ml, const std::ve
   } else for (size_t i = 0; i + 5 < path.size(); i += 3)
     painter.drawLine(project(path[i], path[i + 1], path[i + 2]),
                      project(path[i + 3], path[i + 4], path[i + 5]));
-  const CadLeaderArrowHead arrow = CadMultileaderArrow(ml, path, arrowSize);
   if (!arrow.valid)
     return;
   painter.setBrush(painter.pen().color());
@@ -1534,10 +1552,15 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
         return project(q.x, q.y, q.z);
       };
       {
-        // Lines, arrows and the label, the label padded by 20 text heights each way for its text.
+        // Lines, arrows and the label. The label is not laid out yet, so it is bounded by its character count at
+        // up to a text height a character, each way from its centre: never less than a measured value with units
+        // and a tolerance needs.
+        constexpr double kMinimumLabelCharacters = 20.0;
+        const double labelCharacters = std::max({kMinimumLabelCharacters, static_cast<double>(annotation.text.size()),
+                                                 static_cast<double>(annotation.dimensionTextOverride.size())});
         const QPointF label = dimProject(strokes.labelX, strokes.labelY);
         const QPointF textStep = dimProject(strokes.labelX + static_cast<float>(dimensionTextWorld), strokes.labelY) - label;
-        const double pad = 20.0 * std::hypot(textStep.x(), textStep.y());
+        const double pad = labelCharacters * std::hypot(textStep.x(), textStep.y());
         double minX = label.x() - pad, maxX = label.x() + pad, minY = label.y() - pad, maxY = label.y() + pad;
         const auto grow = [&](QPointF p) {
           minX = std::min(minX, p.x()); maxX = std::max(maxX, p.x());
@@ -1642,10 +1665,16 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
         const double rawPxPerIn = std::hypot(ptRight.x() - ptScreen.x(), ptRight.y() - ptScreen.y());
         if (std::isfinite(rawPxPerIn) && rawPxPerIn > 1.e-6) {
           const double pxPerIn = rawPxPerIn;
-          // A label sits within a few plotted inches of its point unless it was dragged off it: far off screen,
-          // skip its layout too.
-          const double reach = 20.0 * pxPerIn;
-          if (!annotation.surveyLabelHasUserOffset &&
+          // Skip the layout of a label that cannot show. Its stored box (kept by the survey label regen) lies
+          // within the box's farthest corner of the point, at any heading; a point being dragged carries the
+          // label with it, so the reach is measured from where the point is drawn.
+          double reach = 0.0;
+          for (const auto& corner : {project(annotation.boxMinX, annotation.boxMinY, annotation.insZ),
+                                     project(annotation.boxMaxX, annotation.boxMinY, annotation.insZ),
+                                     project(annotation.boxMinX, annotation.boxMaxY, annotation.insZ),
+                                     project(annotation.boxMaxX, annotation.boxMaxY, annotation.insZ)})
+            reach = std::max(reach, std::hypot(corner.x() - ptScreen.x(), corner.y() - ptScreen.y()));
+          if (std::isfinite(reach) &&
               Unseen(painter, QRectF(ptScreen.x() - reach, ptScreen.y() - reach, 2 * reach, 2 * reach))) continue;
           const SurveyPointStyleDefinition* markerStyle =
               FindSurveyPointStyle(state.drawing.surveyPointStyles, pt.styleName);
@@ -1769,6 +1798,12 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
     if (const auto* style = TextStyles::Find(state.drawing.textStyles, annotation.styleName))
       painter.scale(style->widthFactor * (StyleFlag(style->props, "backwards") ? -1 : 1),
                     StyleFlag(style->props, "upsideDown") ? -1 : 1);
+    const double frameExtent = annotation.kind == CadAnnotation::Kind::Mtext
+        ? std::max(CadMtextFrameWidth(annotation), CadMtextFrameHeight(annotation)) / worldPerPixel : 0.0;
+    if (!dimension && TextUnseen(painter, text.size(), fontPixels, frameExtent)) {  // dimensions were culled above
+      painter.restore();
+      continue;
+    }
     const auto drawDimensionTextBox = [&](const QRectF& rect) {
       if (!dimension) return;
       const auto& style = CadDimensionStyleForAnnotation(state, annotation);
@@ -1952,6 +1987,10 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
           std::isfinite(capPixels) && (modelSpace || capPixels >= .5)) {
         painter.save();
         painter.setWorldTransform(QTransform(right.x(), right.y(), down.x(), down.y(), origin.x(), origin.y()), true);
+        if (TextUnseen(painter, label.text.size(), pixels)) {
+          painter.restore();
+          continue;
+        }
         if (!StyleProperty(style.props, "textColor").empty()) {
           float rgbText[3]{1, 1, 1};
           CadColorResolveRgb(CadColorEffectiveStorage(StyleProperty(style.props, "textColor"), layer ? layer->color : "White"), 1, 1, 1, rgbText);
@@ -2064,6 +2103,15 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
       const ray3d::Vec3 q = CadTableLocalToPoint3(table, x, y);
       return project(q.x, q.y, q.z);
     };
+    {
+      QPolygonF corners;  // the cells' corners bound the table, its text included (it is clipped to its cells)
+      for (std::size_t ci = 0; ci < cells.size(); ++ci) {
+        const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
+        corners << cellProject(cell.x0, cell.y0) << cellProject(cell.x1, cell.y0) << cellProject(cell.x0, cell.y1)
+                << cellProject(cell.x1, cell.y1);
+      }
+      if (!corners.isEmpty() && Unseen(painter, corners.boundingRect())) continue;
+    }
     for (std::size_t ci = 0; ci < cells.size(); ++ci) {
       const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
       if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
