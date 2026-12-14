@@ -410,3 +410,23 @@ TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dim
     CHECK((s.arrows[0].y1 + s.arrows[0].y2) * .5f == Catch::Approx(2.5f));
   }
 }
+
+TEST_CASE("A dimension override keeps its text through JSON, and an old raw MTEXT one is decoded (issue #1818)",
+          "[payload][issue1818]") {
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::DimAngular;
+  a.dimensionTextOverride = a.text = R"(C:\temp)";  // the rich wire may hold a backslash of its own
+  json o;
+  CadAnnotationToJson(a, o);
+  CadAnnotation back = CadAnnotationFromJson(o);
+  CHECK(back.dimensionTextOverride == R"(C:\temp)");
+  CHECK(back.text == R"(C:\temp)");
+
+  json legacy = o;  // written before the override was the rich wire: no marker, AutoCAD's codes
+  legacy.erase("dimensionTextOverrideRich");
+  legacy["dimensionTextOverride"] = R"(\A1;90\U+00B001'33")";
+  legacy["text"] = R"(\A1;90\U+00B001'33")";
+  back = CadAnnotationFromJson(legacy);
+  CHECK(back.dimensionTextOverride == "90\xC2\xB0" "01'33\"");
+  CHECK(back.text == back.dimensionTextOverride);
+}

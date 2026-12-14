@@ -272,8 +272,12 @@ private:
   bool EnsureShader();
   void DestroyShader();
   /// glDrawArrays(GL_LINES, first, count), antialiased: with lineProgram_ or vcLineProgram_ bound, draws through
-  /// its AA twin at the current glLineWidth and viewport, then rebinds it. Any other program draws plain lines.
+  /// its AA twin at SetLineWidth's width and the current viewport, then rebinds it. Any other program draws
+  /// plain 1 px lines.
   void DrawLines(int first, int count) const;
+  /// The width, in device pixels, of the lines DrawLines draws next. Kept here rather than in glLineWidth:
+  /// a core forward-compatible context refuses widths above 1, and the AA shaders draw the width themselves.
+  void SetLineWidth(float px) { lineWidthPx_ = px; }
   static void Ortho(float left, float right, float bottom, float top, float nearp, float farp,
                     float* outColMajor);
 
@@ -322,8 +326,19 @@ private:
 
   unsigned int lineProgram_ = 0;
   unsigned int vcLineProgram_ = 0;
-  unsigned int aaLineProgram_ = 0;    ///< lineProgram_'s antialiased twin for GL_LINES (DrawLines)
-  unsigned int aaVcLineProgram_ = 0;  ///< vcLineProgram_'s antialiased twin for GL_LINES (DrawLines)
+  /// A line program and its antialiased twin for GL_LINES (DrawLines), with the uniform locations DrawLines
+  /// copies across, looked up once at link. -1 where a program has no such uniform.
+  struct AaLineProgram {
+    unsigned int base = 0;
+    unsigned int aa = 0;
+    /// uMVP, uClipPlane, uColor, uPaperInk in \p base, then in \p aa.
+    int baseLoc[4]{-1, -1, -1, -1};
+    int aaLoc[4]{-1, -1, -1, -1};
+    int viewportPxLoc = -1;
+    int lineWidthPxLoc = -1;
+  };
+  AaLineProgram aaLines_[2];  ///< lineProgram_'s twin, then vcLineProgram_'s
+  float lineWidthPx_ = 1.f;   ///< SetLineWidth
   /// `uClipPlane` in each clipped program (REQ-341), looked up once at link rather than every frame.
   int clipLocLine_ = -1;
   int clipLocVcLine_ = -1;
