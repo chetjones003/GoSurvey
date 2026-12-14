@@ -1529,6 +1529,16 @@ void EditorViewport::paintGL() {
         }
         default: break;
       }
+      // Issue #1814: an object on a locked layer offers no grips, as in AutoCAD. A padlock marks it instead, where
+      // its first grip would be.
+      if (CadEntityGripEditLocked(m_State, selected, nullptr)) {
+        if (grips.empty()) continue;
+        float x = 0.f, y = 0.f;
+        gripCamera.WorldToScreen(grips.front().x, grips.front().y, grips.front().z,
+            static_cast<float>(width()), static_cast<float>(height()), &x, &y);
+        if (std::isfinite(x) && std::isfinite(y)) PaintLockedObjectBadge(painter, x, y);
+        continue;
+      }
       if (selected.type == SelectedEntity::Type::Alignment && selected.index >= 0 &&
           static_cast<std::size_t>(selected.index) < m_State.drawing.alignments.size()) {
         // Like Civil 3D: dashed tangent extensions from each Free curve's PC and PT to its PI.
@@ -2019,6 +2029,10 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             if (distance <= nearest) { nearest = distance; grip = 4; }
           }
           if (grip >= 0 && nearest <= 100.0) {
+            // Issue #1814: its grips are hidden; say why the press does nothing, and end it there.
+            if (CadEntityGripEditLocked(m_State, m_State.selection.front(), &m_Log)) {
+              if (changed) changed(); update(); return;
+            }
             PushUndoSnapshot(m_State, "Grip edit");
             m_State.mtextGripOrigBoxMinX = annotation.boxMinX; m_State.mtextGripOrigBoxMaxX = annotation.boxMaxX;
             m_State.mtextGripOrigBoxMinY = annotation.boxMinY; m_State.mtextGripOrigBoxMaxY = annotation.boxMaxY;
@@ -2045,6 +2059,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             int grip = -1; double nearest = 100.0;
             for (int i = 0; i < 5; ++i) { const double d = screenDistanceSq(gx[i], gy[i]); if (d < nearest) { nearest = d; grip = i; } }
             if (grip >= 0 && nearest <= 100.0) {
+              if (CadEntityGripEditLocked(m_State, m_State.selection.front(), &m_Log)) {  // issue #1814
+                if (changed) changed(); update(); return;
+              }
               PushUndoSnapshot(m_State, "Grip edit");
               m_State.dimGripAnnotationIndex = annotationIndex; m_State.dimGripWhich = grip;
               m_State.dimGripOrigSignedOffset = annotation.dimSignedOffset;
@@ -2065,11 +2082,17 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         }
       }
     }
+    const std::size_t labelLogBefore = m_Log.size();
     if (m_State.active == AppCommandState::Kind::None && !(event->modifiers() & Qt::ShiftModifier) &&
         !projectReadOnly() &&
         TryBeginAlignmentLabelDrag(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-                                   camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())))) {
+                                   camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())), &m_Log)) {
       m_GripMovedWithButton = false;  // REQ-492.5: a station label was grabbed, so the drag moves it
+      if (changed) changed();
+      update();
+      return;
+    }
+    if (m_Log.size() != labelLogBefore) {  // issue #1814: a locked alignment's label was pressed; the press ends here
       if (changed) changed();
       update();
       return;
@@ -2077,9 +2100,15 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     if (m_State.active == AppCommandState::Kind::None && !m_State.selection.empty() &&
         !(event->modifiers() & Qt::ShiftModifier)) {
       const bool readOnly = projectReadOnly();
+      const std::size_t logBefore = m_Log.size();
       if (!readOnly && TryBeginEntityGripAtLocal(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-          camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())))) {
+          camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())), &m_Log)) {
         m_GripMovedWithButton = false;
+        if (changed) changed();
+        update();
+        return;
+      }
+      if (m_Log.size() != logBefore) {  // issue #1805: a locked object's grip was clicked; the click ends there
         if (changed) changed();
         update();
         return;
@@ -2562,7 +2591,8 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
         }
       };
       for (const auto& selected : m_State.selection) {
-        if (selected.index < 0) continue;
+        // Issue #1814: a locked object shows no grips, so its grips open no menu.
+        if (selected.index < 0 || CadEntityGripEditLocked(m_State, selected, nullptr)) continue;
         const auto index = static_cast<std::size_t>(selected.index);
         if (selected.type == SelectedEntity::Type::LineSeg && index < m_State.drawing.lineCount()) {
           const auto line = m_State.drawing.line(index);
