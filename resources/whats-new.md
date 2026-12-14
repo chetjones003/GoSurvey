@@ -1,4 +1,10 @@
-# GoSurvey 0.8.64
+# GoSurvey 0.8.66
+
+## New in 0.8.66
+
+- Draw lines and polylines at exactly the distance you type.
+- Get exact readings from DIST, INVERSE and ID.
+- Work smoothly in drawings with many fittings.
 
 ## New in 0.8.64
 
@@ -60,4 +66,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.64 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.64) for the full list of changes.
+See the [0.8.66 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.66) for the full list of changes.
