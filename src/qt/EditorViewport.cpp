@@ -547,6 +547,7 @@ void EditorViewport::paintGL() {
     RefreshSolidDisplayGeometry(m_State);  // a drawing opened on a layout has built none yet
     RefreshSurfaceDisplayGeometry(m_State);
     EnsureQtHatchPatternLibrary(m_State);
+    RefreshLineLabels(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     RefreshHatchDisplayGeometry(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     CadExtendedGeometryInput ext;
     ext.hiddenEntityIds = &m_State.hiddenEntityIds;
@@ -749,6 +750,7 @@ void EditorViewport::paintGL() {
     RefreshSolidDisplayGeometry(m_State);
     RefreshSurfaceDisplayGeometry(m_State);
     EnsureQtHatchPatternLibrary(m_State);
+    RefreshLineLabels(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     RefreshHatchDisplayGeometry(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     CadExtendedGeometryInput ext;
     ext.hatchDisplay = &m_State.hatchDisplayGeometry;
