@@ -2021,8 +2021,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     }
     if (m_State.active == AppCommandState::Kind::None && m_State.selection.size() == 1 &&
         m_State.selection.front().type == SelectedEntity::Type::Annotation &&
-        !(event->modifiers() & Qt::ShiftModifier) && !projectReadOnly() &&
-        !CadEntityGripEditLocked(m_State, m_State.selection.front(), nullptr)) {  // issue #1814: no grips shown
+        !(event->modifiers() & Qt::ShiftModifier) && !projectReadOnly()) {
       const int annotationIndex = m_State.selection.front().index;
       if (annotationIndex >= 0 && static_cast<std::size_t>(annotationIndex) < m_State.drawing.cadAnnotations.size()) {
         CadAnnotation& annotation = m_State.drawing.cadAnnotations[static_cast<std::size_t>(annotationIndex)];
@@ -2057,6 +2056,10 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             if (distance <= nearest) { nearest = distance; grip = 4; }
           }
           if (grip >= 0 && nearest <= 100.0) {
+            // Issue #1814: its grips are hidden; say why the press does nothing, and end it there.
+            if (CadEntityGripEditLocked(m_State, m_State.selection.front(), &m_Log)) {
+              if (changed) changed(); update(); return;
+            }
             PushUndoSnapshot(m_State, "Grip edit");
             m_State.mtextGripOrigBoxMinX = annotation.boxMinX; m_State.mtextGripOrigBoxMaxX = annotation.boxMaxX;
             m_State.mtextGripOrigBoxMinY = annotation.boxMinY; m_State.mtextGripOrigBoxMaxY = annotation.boxMaxY;
@@ -2083,6 +2086,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             int grip = -1; double nearest = 100.0;
             for (int i = 0; i < 5; ++i) { const double d = screenDistanceSq(gx[i], gy[i]); if (d < nearest) { nearest = d; grip = i; } }
             if (grip >= 0 && nearest <= 100.0) {
+              if (CadEntityGripEditLocked(m_State, m_State.selection.front(), &m_Log)) {  // issue #1814
+                if (changed) changed(); update(); return;
+              }
               PushUndoSnapshot(m_State, "Grip edit");
               m_State.dimGripAnnotationIndex = annotationIndex; m_State.dimGripWhich = grip;
               m_State.dimGripOrigSignedOffset = annotation.dimSignedOffset;
@@ -2103,11 +2109,17 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         }
       }
     }
+    const std::size_t labelLogBefore = m_Log.size();
     if (m_State.active == AppCommandState::Kind::None && !(event->modifiers() & Qt::ShiftModifier) &&
         !projectReadOnly() &&
         TryBeginAlignmentLabelDrag(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-                                   camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())))) {
+                                   camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())), &m_Log)) {
       m_GripMovedWithButton = false;  // REQ-492.5: a station label was grabbed, so the drag moves it
+      if (changed) changed();
+      update();
+      return;
+    }
+    if (m_Log.size() != labelLogBefore) {  // issue #1814: a locked alignment's label was pressed; the press ends here
       if (changed) changed();
       update();
       return;
