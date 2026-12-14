@@ -114,6 +114,13 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
     o["surfaceLabelKind"] = a.surfaceLabelKind;
     o["surfaceLabelValues"] = a.surfaceLabelValues;
   }
+  if (a.lineLabelForId != 0) {
+    o["lineLabelForId"] = a.lineLabelForId;
+    o["lineLabelSegment"] = a.lineLabelSegment;
+    o["lineLabelParam"] = a.lineLabelParam;
+    o["lineLabelStyle"] = a.lineLabelStyle;
+    o["lineLabelPart"] = a.lineLabelPart;
+  }
   if (a.surveyLabelHasUserOffset) {
     o["surveyLabelHasUserOffset"] = true;
     o["surveyLabelUserOffsetEast"] = a.surveyLabelUserOffsetEast;
@@ -203,6 +210,11 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.surfaceLabelKind = o.value("surfaceLabelKind", a.surfaceLabelKind);
   if (o.contains("surfaceLabelValues") && o["surfaceLabelValues"].is_array())
     a.surfaceLabelValues = o["surfaceLabelValues"].get<std::vector<double>>();
+  a.lineLabelForId = o.value("lineLabelForId", a.lineLabelForId);
+  a.lineLabelSegment = o.value("lineLabelSegment", a.lineLabelSegment);
+  a.lineLabelParam = o.value("lineLabelParam", a.lineLabelParam);
+  a.lineLabelStyle = o.value("lineLabelStyle", a.lineLabelStyle);
+  a.lineLabelPart = o.value("lineLabelPart", a.lineLabelPart);
   a.surveyLabelHasUserOffset = o.value("surveyLabelHasUserOffset", a.surveyLabelHasUserOffset);
   a.surveyLabelUserOffsetEast = o.value("surveyLabelUserOffsetEast", a.surveyLabelUserOffsetEast);
   a.surveyLabelUserOffsetNorth = o.value("surveyLabelUserOffsetNorth", a.surveyLabelUserOffsetNorth);

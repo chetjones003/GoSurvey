@@ -473,6 +473,17 @@ struct CadAnnotation {
   std::uint64_t surfaceLabelForId = 0;
   std::uint8_t surfaceLabelKind = 0;  ///< 1=spot, 2=slope, 3=contour.
   std::vector<double> surfaceLabelValues;
+  /// Line label link (issue #1816): the stable id of the LINE or polyline this label annotates
+  /// (0 = not a line label), the polyline segment it labels (0 for a LINE), where along that
+  /// segment it sits (0..1) and its LineLabelStyle. RefreshLineLabels rewrites its text and
+  /// position whenever the line changes, and erases it with the line.
+  std::uint64_t lineLabelForId = 0;
+  int lineLabelSegment = 0;
+  double lineLabelParam = 0.5;
+  std::uint8_t lineLabelStyle = 0;
+  /// 0 = the label, or the top line of an "over" style; 1 = the bottom line of an "over" style, a
+  /// second MTEXT under the line.
+  std::uint8_t lineLabelPart = 0;
   /// When true, the label was manually dragged and these world-unit offsets from the point override the global defaults.
   bool surveyLabelHasUserOffset = false;
   float surveyLabelUserOffsetEast = 0.f;

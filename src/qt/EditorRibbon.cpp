@@ -2254,6 +2254,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   else if (command == "@textStyles") m_State.showTextStyleManagerWindow = true;
   else if (command == "@dimStyles") StartDimStyleCommand(m_State, m_Log);
   else if (command == "@leaderStyles") StartMleaderStyleCommand(m_State, m_Log);
+  else if (command == "@addLabels") ShowAddLabels();
   else if (command == "@addLeader") StartMleaderAddLeaderCommand(m_State, m_Log);
   else if (command == "@removeLeader") RemoveLeaderFromSelectedMultileader(m_State, m_Log);
   else if (command == "@editElevations") {

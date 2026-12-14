@@ -878,6 +878,7 @@ struct AppCommandState {
     case Kind::Table:         return "TABLE";
     case Kind::PointTable:    return "ADDPOINTTABLE";
     case Kind::StationOffsetPick: return "GETSTATIONOFFSET";
+    case Kind::AddLineLabels: return "ADDLINELABELS";
     case Kind::Text:          return "TEXT";
     case Kind::Mtext:         return "MTEXT";
     case Kind::Mleader:          return "MLEADER";
@@ -1712,6 +1713,7 @@ void ApplyUcsWorld(AppCommandState& st, std::vector<std::string>& log);
 #include "ucs/CadUcsCommands.hpp"
 
 #include "draw/CadDrawCommands.hpp"
+#include "annotation/CadLineLabels.hpp"
 
 
 void StartTraverseEditorCommand(AppCommandState& st, std::vector<std::string>& log);

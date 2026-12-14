@@ -410,3 +410,29 @@ TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dim
     CHECK((s.arrows[0].y1 + s.arrows[0].y2) * .5f == Catch::Approx(2.5f));
   }
 }
+
+TEST_CASE("A line label keeps its line link through annotation JSON (issue #1816)", "[payload][linelabel]") {
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::Mtext;
+  a.text = "N 45 E\n100.00'";
+  a.lineLabelForId = 0x123456789abcull;
+  a.lineLabelSegment = 4;
+  a.lineLabelParam = 0.25;
+  a.lineLabelStyle = 3;
+  a.lineLabelPart = 1;
+
+  json o;
+  CadAnnotationToJson(a, o);
+  const CadAnnotation b = CadAnnotationFromJson(o);
+  REQUIRE(b.lineLabelForId == a.lineLabelForId);
+  REQUIRE(b.lineLabelSegment == 4);
+  REQUIRE(b.lineLabelParam == 0.25);
+  REQUIRE(b.lineLabelStyle == 3);
+  REQUIRE(b.lineLabelPart == 1);
+
+  CadAnnotation plain;
+  json p;
+  CadAnnotationToJson(plain, p);
+  REQUIRE_FALSE(p.contains("lineLabelForId"));
+  REQUIRE(CadAnnotationFromJson(p).lineLabelForId == 0);
+}

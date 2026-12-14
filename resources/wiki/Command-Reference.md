@@ -75,6 +75,7 @@ for a compact list inside the program.
 
 | Command | Aliases | Description | Details |
 |---|---|---|---|
+| `ADDLINELABELS` | `LINELABEL`, `ADDLINELABEL` | Bearing, distance, grade or slope labels that follow their line (Annotate ▸ Add Labels) | [[Commands/addlinelabels]] |
 | `ADDPOINTTABLE` | — | Table of survey points in a point table style, chosen in a dialog | [[Commands/addpointtable]] |
 | `DATAEXTRACTION` | — | Write the selected objects' type, layer, text and coordinates to an Excel or CSV file | [[Commands/dataextraction]] |
 | `DIMALIGNED` | `DAL` | Aligned dimension | [[Commands/dimaligned]] |

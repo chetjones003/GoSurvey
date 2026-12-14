@@ -280,6 +280,8 @@ private:
   void ShowBlockAuthoringPalette();
   // Issue #1084: the REQ-350 Pipe Fittings palette (EditorPipePalette.cpp).
   void ShowPipeFittingPalette();
+  // Issue #1816: Annotate > Add Labels, modeless (EditorAddLabelsDialog.cpp).
+  void ShowAddLabels();
   /// Properties of the selected layout viewports, or of the one being edited. False when there are none.
   bool FillViewportProperties(QWidget* body, QVBoxLayout* root);
   /// The ribbon's Fitting drop-down: a picture of every library part that fits the pipe size, by category.
