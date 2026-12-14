@@ -62,8 +62,12 @@
   /// True while the ruler's width marker is being dragged (so the undo snapshot is pushed exactly once).
   bool mtextRulerDragActive = false;
 
-  float anchorX = 0.f;
-  float anchorY = 0.f;
+  /// Draft anchor in local storage (LINE, POLYLINE, FEATURELINE). double, like the stores it feeds
+  /// (ADR-054): a float near 5,000 ft is only good to ~0.0005 ft, which turned a typed 7.699 into
+  /// a 7.6988 line. LINE and POLYLINE stay double from input to store; FEATURELINE still narrows
+  /// its points to float before they reach here.
+  double anchorX = 0.0;
+  double anchorY = 0.0;
   /// Elevation the anchor was committed at (REQ-058). Recorded per-vertex rather than taken from
   /// the work plane at commit time, because a line's two ends can legitimately differ: the anchor
   /// may have snapped to something on the datum while the far end snaps to something elevated.

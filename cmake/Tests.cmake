@@ -162,6 +162,7 @@ add_executable(GoSurveyTests
   tests/AlignmentDwgTests.cpp
   tests/CadBlockImportTests.cpp
   tests/CadPipeCatalogTests.cpp
+  tests/BlockRefSolidDisplayTests.cpp
   tests/CadLibraryExportTests.cpp
   tests/MeshPayloadRoundTripTests.cpp
   # Projects and the shared point database
@@ -208,6 +209,7 @@ add_executable(GoSurveyTests
   tests/CutClipboardTests.cpp
   # Commands, updates and crash reports
   tests/EditorInteractionTests.cpp
+  tests/DraftingPrecisionTests.cpp
   tests/CommandRegistryHandlerTests.cpp
   tests/StepEngineTests.cpp
   tests/UpdateCheckTests.cpp

@@ -1357,6 +1357,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   st.drawing.cadSolids.clear();
   st.drawing.cadSolidAttrs.clear();
   st.solidDisplayCache.clear();
+  st.solidDisplayIndex.clear();
   st.solidDisplayGeometry.solids.clear();
   if (doc.contains("solids") && doc["solids"].is_array()) {
     int solidIdx = 0;

@@ -1923,13 +1923,14 @@ void ClearPendingOneShotObjectSnap(AppCommandState& st);
 /// Called from UI when COPY survey duplicate-ID modal closes (\p applySurveyDup runs duplication).
 void ApplyCopySurveyDuplicateModalResult(AppCommandState& st, bool applySurveyDup, std::vector<std::string>& log);
 
-bool SubmitLineVertex(AppCommandState& st, float x, float y, std::vector<std::string>& log);
+/// \p x / \p y are local storage coordinates, kept in double to the store (ADR-054).
+bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 
 /// REQ-316 / ADR-047: the bulge for the segment leaving the last POLYLINE draft vertex if the next
 /// point were (x,y). 0 in LINE mode; in ARC mode the arc is tangent to the previous segment unless
 /// a radius or included angle was typed. Shared by the vertex-commit path and the live preview so
 /// the drawn arc matches the committed one exactly.
-float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, float x, float y);
+float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y);
 
 /// Viewport left-click during active commands.
 ///
