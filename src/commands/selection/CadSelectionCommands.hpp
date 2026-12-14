@@ -1,5 +1,11 @@
 /// Issue #1624: erase local vertex \p local of model polyline \p pi, keeping bulges and normals aligned.
 void CadPolylineEraseVertex(AppCommandState& st, int pi, int local);
+/// Issue #1805: whether \p e sits on a locked layer, so no grip may edit it (as in AutoCAD). When it does and
+/// \p log is non-null, says so there, prefixed with \p action. Every entity grip edit asks this: the grab in
+/// TryBeginEntityGripAtLocal (Stretch, Lengthen and the plain drag) and the grip menu's Add Vertex and Remove
+/// Vertex. Text, MText and dimension grips have their own grab and do not use it.
+[[nodiscard]] bool CadEntityGripEditLocked(const AppCommandState& st, const SelectedEntity& e,
+                                           std::vector<std::string>* log, const char* action = "Grip edit");
 /// Issue #1624, the grip menu's Add Vertex: insert a vertex after vertex grip \p which (or into the segment of
 /// an edge / bulge grip) and arm a drag that places it. False, with a message, when nothing was added.
 bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::vector<std::string>* log);
