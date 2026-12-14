@@ -185,6 +185,33 @@ static void AppendModifyPdfGhostPreviews(const AppCommandState& st, float curX, 
   }
 }
 
+/// Issue #1814: the padlock drawn in place of the grips of a selected object on a locked layer, centred on
+/// (x, y). Amber with a dark outline so it reads on both the dark and the light canvas.
+static void DrawLockedObjectBadge(QPainter& painter, double x, double y) {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  const QColor outline("#213b50");
+  const QRectF body(x - 6.0, y - 2.0, 12.0, 9.0);
+  QPainterPath shackle;
+  shackle.moveTo(x - 3.5, body.top());
+  shackle.lineTo(x - 3.5, y - 5.0);
+  shackle.arcTo(QRectF(x - 3.5, y - 8.5, 7.0, 7.0), 180.0, -180.0);
+  shackle.lineTo(x + 3.5, body.top());
+  painter.setBrush(Qt::NoBrush);
+  painter.setPen(QPen(outline, 4.0, Qt::SolidLine, Qt::RoundCap));
+  painter.drawPath(shackle);
+  painter.setPen(QPen(QColor("#f5b942"), 2.0, Qt::SolidLine, Qt::RoundCap));
+  painter.drawPath(shackle);
+  painter.setPen(QPen(outline, 1.25));
+  painter.setBrush(QColor("#f5b942"));
+  painter.drawRoundedRect(body, 1.5, 1.5);
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(outline);
+  painter.drawEllipse(QPointF(x, y + 1.8), 1.3, 1.3);
+  painter.drawRect(QRectF(x - 0.6, y + 2.2, 1.2, 2.6));
+  painter.restore();
+}
+
 }  // namespace
 
 EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>& log, QWidget* parent)
@@ -1529,6 +1556,16 @@ void EditorViewport::paintGL() {
         }
         default: break;
       }
+      // Issue #1814: an object on a locked layer offers no grips, as in AutoCAD. A padlock marks it instead, where
+      // its first grip would be.
+      if (CadEntityGripEditLocked(m_State, selected, nullptr)) {
+        if (grips.empty()) continue;
+        float x = 0.f, y = 0.f;
+        gripCamera.WorldToScreen(grips.front().x, grips.front().y, grips.front().z,
+            static_cast<float>(width()), static_cast<float>(height()), &x, &y);
+        if (std::isfinite(x) && std::isfinite(y)) DrawLockedObjectBadge(painter, x, y);
+        continue;
+      }
       if (selected.type == SelectedEntity::Type::Alignment && selected.index >= 0 &&
           static_cast<std::size_t>(selected.index) < m_State.drawing.alignments.size()) {
         // Like Civil 3D: dashed tangent extensions from each Free curve's PC and PT to its PI.
@@ -1984,7 +2021,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     }
     if (m_State.active == AppCommandState::Kind::None && m_State.selection.size() == 1 &&
         m_State.selection.front().type == SelectedEntity::Type::Annotation &&
-        !(event->modifiers() & Qt::ShiftModifier) && !projectReadOnly()) {
+        !(event->modifiers() & Qt::ShiftModifier) && !projectReadOnly() &&
+        !CadEntityGripEditLocked(m_State, m_State.selection.front(), nullptr)) {  // issue #1814: no grips shown
       const int annotationIndex = m_State.selection.front().index;
       if (annotationIndex >= 0 && static_cast<std::size_t>(annotationIndex) < m_State.drawing.cadAnnotations.size()) {
         CadAnnotation& annotation = m_State.drawing.cadAnnotations[static_cast<std::size_t>(annotationIndex)];
@@ -2568,7 +2606,8 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
         }
       };
       for (const auto& selected : m_State.selection) {
-        if (selected.index < 0) continue;
+        // Issue #1814: a locked object shows no grips, so its grips open no menu.
+        if (selected.index < 0 || CadEntityGripEditLocked(m_State, selected, nullptr)) continue;
         const auto index = static_cast<std::size_t>(selected.index);
         if (selected.type == SelectedEntity::Type::LineSeg && index < m_State.drawing.lineCount()) {
           const auto line = m_State.drawing.line(index);

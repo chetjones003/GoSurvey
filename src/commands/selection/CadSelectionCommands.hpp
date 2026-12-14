@@ -3,7 +3,8 @@ void CadPolylineEraseVertex(AppCommandState& st, int pi, int local);
 /// Issue #1805: whether \p e sits on a locked layer, so no grip may edit it (as in AutoCAD). When it does and
 /// \p log is non-null, says so there, prefixed with \p action. Every entity grip edit asks this: the grab in
 /// TryBeginEntityGripAtLocal (Stretch, Lengthen and the plain drag) and the grip menu's Add Vertex and Remove
-/// Vertex. Text, MText and dimension grips have their own grab and do not use it.
+/// Vertex. Issue #1814: the viewport also asks it to draw a padlock instead of grips, to skip the text, MText and
+/// dimension grip grab, and to open no grip menu; alignment station-label drags ask it too.
 [[nodiscard]] bool CadEntityGripEditLocked(const AppCommandState& st, const SelectedEntity& e,
                                            std::vector<std::string>* log, const char* action = "Grip edit");
 /// Issue #1624, the grip menu's Add Vertex: insert a vertex after vertex grip \p which (or into the segment of

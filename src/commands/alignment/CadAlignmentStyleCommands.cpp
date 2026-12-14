@@ -1083,6 +1083,9 @@ bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float t
   int bestA = -1, bestL = -1;
   for (size_t ai = 0; ai < st.drawing.alignments.size(); ++ai) {
     const alignment::Alignment& a = st.drawing.alignments[ai];
+    // Issue #1814: the labels of an alignment on a locked layer stay where they are.
+    if (CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Alignment, static_cast<int>(ai)}, nullptr))
+      continue;
     for (size_t li = 0; li < a.stationLabels.size(); ++li) {
       const alignment::StationOffsetLabelPlacement p =
           alignment::PlaceStationOffsetLabel(a, a.stationLabels[li], st.displayLinearPrecision);

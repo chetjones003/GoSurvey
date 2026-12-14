@@ -849,6 +849,22 @@ TEST_CASE("Grip edits on unlocked layers work as before (issue #1805)", "[editor
   CHECK_FALSE(CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::LineSeg, 7}, &log));  // out of range
 }
 
+TEST_CASE("Text and alignments on a locked layer are locked to grips too (issue #1814)", "[editor][issue1814]") {
+  AppCommandState st;
+  CadLayerRow locked; locked.name = "Locked"; locked.locked = true;
+  st.drawing.drawingLayerTable.push_back(locked);
+  st.drawing.cadAnnotations.push_back(CadAnnotation{});
+  EntityAttributes onLocked; onLocked.layer = "Locked";
+  st.drawing.cadAnnotationAttrs.push_back(onLocked);
+  CHECK(CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Annotation, 0}, nullptr));
+  st.drawing.cadAnnotationAttrs[0].layer = "";  // layer 0, unlocked
+  CHECK_FALSE(CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Annotation, 0}, nullptr));
+  st.drawing.alignments.emplace_back();
+  st.drawing.alignments[0].layer = "locked";
+  CHECK(CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Alignment, 0}, nullptr));
+  CHECK_FALSE(CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Alignment, 1}, nullptr));
+}
+
 TEST_CASE("A grip shared by a locked and an unlocked object moves only the unlocked one (issue #1805)",
           "[editor][issue1805]") {
   AppCommandState st;
