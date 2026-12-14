@@ -147,6 +147,8 @@ private:
   ray3d::Vec3 m_Cursor;
   void DragAnnotationGrip(bool leftHeld);
   void PaintSurveyPointGrips(QPainter& painter) const;
+  /// Issue #1814: the padlock a selected object on a locked layer shows in place of its grips.
+  static void PaintLockedObjectBadge(QPainter& painter, double x, double y);
   bool StartSurveyPointGrip(QPointF screen);
   void UpdateSurveyPointGrip(QPointF screen);
   void FinishSurveyPointGrip();
