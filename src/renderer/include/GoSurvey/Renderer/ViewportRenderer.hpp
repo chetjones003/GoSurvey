@@ -336,6 +336,7 @@ private:
     int aaLoc[4]{-1, -1, -1, -1};
     int viewportPxLoc = -1;
     int lineWidthPxLoc = -1;
+    int filterCoverageLoc = -1;
   };
   AaLineProgram aaLines_[2];  ///< lineProgram_'s twin, then vcLineProgram_'s
   float lineWidthPx_ = 1.f;   ///< SetLineWidth

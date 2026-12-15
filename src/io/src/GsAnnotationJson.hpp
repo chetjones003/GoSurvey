@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <string>
 
-#include "AcadMtextCodes.hpp"
 #include "CadEntities.hpp"
 #include "GoSurvey/Document/cadtable.hpp"
 #include <GoSurvey/Document/CadDimGeom.hpp>
@@ -76,10 +75,7 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
     o["styleName"] = a.styleName;
   if (!a.dimensionStyleName.empty())
     o["dimensionStyleName"] = a.dimensionStyleName;
-  if (!a.dimensionTextOverride.empty()) {
-    o["dimensionTextOverride"] = a.dimensionTextOverride;
-    o["dimensionTextOverrideRich"] = true;  // see CadAnnotationFromJson
-  }
+  if (!a.dimensionTextOverride.empty()) o["dimensionTextOverride"] = a.dimensionTextOverride;
   if (a.obliqueDeg != 0.f)
     o["obliqueDeg"] = a.obliqueDeg;
   if (a.ovFont)
@@ -167,13 +163,8 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.styleName = o.value("styleName", a.styleName);
   a.dimensionStyleName = o.value("dimensionStyleName", a.dimensionStyleName);
   a.dimensionTextOverride = o.value("dimensionTextOverride", a.dimensionTextOverride);
-  // Before issue #1818 a DWG dimension's user text was kept as its raw MTEXT codes ("\A1;90\U+00B0"), here and in
-  // its label; it is the rich wire now, marked as such. An unmarked override with a code is decoded once.
-  if (!o.value("dimensionTextOverrideRich", false) && a.dimensionTextOverride.find('\\') != std::string::npos) {
-    const std::string legacy = a.dimensionTextOverride;
-    a.dimensionTextOverride = AcadMtextToRichWire(legacy);
-    if (a.text == legacy) a.text = a.dimensionTextOverride;
-  }
+  // Decode AutoCAD controls at DWG import. Saved drawings lack provenance for distinguishing old
+  // DWG codes from user-entered literals such as C:\new, so preserve the stored spelling here.
   a.obliqueDeg = o.value("obliqueDeg", a.obliqueDeg);
   a.ovFont = o.value("ovFont", a.ovFont);
   a.ovHeight = o.value("ovHeight", a.ovHeight);

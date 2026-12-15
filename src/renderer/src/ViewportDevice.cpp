@@ -74,23 +74,23 @@ void main() {
 const std::string kLineVcFs = std::string("#version 330 core\nin vec4 vColor;\nout vec4 FragColor;\n") + kPaperInkGlsl +
                               "void main() {\n  FragColor = PaperInk(vColor);\n}\n";
 
-// Antialiased lines (the AA twins of the two line programs; ViewportRenderer::DrawLines). Each GL_LINES segment
-// becomes a screen-space quad one feather pixel wider than the line on each side, and the fragment's coverage is
-// its distance from the centre line, box-filtered over one pixel. A 1 px line then keeps the same total brightness
-// at every angle and sub-pixel position, as AutoCAD's does; raw GL_LINES under MSAA snap to the sample count and
-// ripple along their length. Wide lineweights come out at their width, which raw GL_LINES leave to the driver.
+// Expand GL_LINES to screen-space quads so lineweights are independent of driver line-width limits.
+// Wireframe filters across the line against the square pixel. Depth-tested passes use the quad's
+// actual width so MSAA coverage and depth refer to the same samples.
 std::string LineAaGeometryShader(bool vertexColour) {
   std::string s = "#version 330 core\nlayout(lines) in;\nlayout(triangle_strip, max_vertices = 4) out;\n"
-                  "uniform vec2 uViewportPx;\nuniform float uLineWidthPx;\nnoperspective out float gDist;\n";
+                  "uniform vec2 uViewportPx;\nuniform float uLineWidthPx;\nuniform bool uFilterCoverage;\n"
+                  "noperspective out float gDist;\nflat out vec2 gNormal;\n";
   // The vertex-colour twin interpolates the colour along the segment; the other has a uniform colour.
   s += vertexColour ? "in vec4 vColor[];\nout vec4 gColor;\nvoid SetColour(float t) { gColor = mix(vColor[0], vColor[1], t); }\n"
                     : "void SetColour(float t) {}\n";
   s += R"(
-void Emit(vec2 screen, vec4 clip, float clipDistance, float dist, float t) {
+void Emit(vec2 screen, vec4 clip, float clipDistance, float dist, vec2 normal, float t) {
   SetColour(t);
   gl_Position = vec4(screen / (0.5 * uViewportPx) * clip.w, clip.z, clip.w);
   gl_ClipDistance[0] = clipDistance;
   gDist = dist;
+  gNormal = normal;
   EmitVertex();
 }
 void main() {
@@ -109,23 +109,27 @@ void main() {
   float len = length(d);
   if (len < 1e-3) {
     // A zero-length segment is a dot (PDMODE 0): the whole pixel under it, or a lineweight square, with no feather.
+    if (any(notEqual(p0, p1))) return;
     vec2 h = vec2(0.5 * max(uLineWidthPx, 1.0));
     vec2 c = floor(sa + 0.5 * uViewportPx) + 0.5 - 0.5 * uViewportPx;
-    Emit(c + vec2(-h.x, -h.y), a, ca, 0.0, t0);
-    Emit(c + vec2(h.x, -h.y), a, ca, 0.0, t0);
-    Emit(c + vec2(-h.x, h.y), a, ca, 0.0, t0);
-    Emit(c + vec2(h.x, h.y), a, ca, 0.0, t0);
+    Emit(c + vec2(-h.x, -h.y), a, ca, 0.0, vec2(0.0), t0);
+    Emit(c + vec2(h.x, -h.y), a, ca, 0.0, vec2(0.0), t0);
+    Emit(c + vec2(-h.x, h.y), a, ca, 0.0, vec2(0.0), t0);
+    Emit(c + vec2(h.x, h.y), a, ca, 0.0, vec2(0.0), t0);
     EndPrimitive();
     return;
   }
   vec2 dir = d / len;
   vec2 n = vec2(-dir.y, dir.x);
-  float r = 0.5 * max(uLineWidthPx, 1.0) + 1.0;  // half the width, plus the feather
-  vec2 cap = dir * 0.5;                           // half a pixel past each end, so joined segments meet
-  Emit(sa - cap + n * r, a, ca, r, t0);
-  Emit(sa - cap - n * r, a, ca, -r, t0);
-  Emit(sb + cap + n * r, b, cb, r, t1);
-  Emit(sb + cap - n * r, b, cb, -r, t1);
+  float r = 0.5 * max(uLineWidthPx, 1.0);
+  // Cover all raster samples in pixels reached by the analytic filter. Otherwise MSAA
+  // attenuates the outer pixels a second time before the resolve.
+  if (uFilterCoverage) r += abs(n.x) + abs(n.y);
+  // Shared endpoints of collinear segments partition the raster samples without overlapping caps.
+  Emit(sa + n * r, a, ca, r, n, t0);
+  Emit(sa - n * r, a, ca, -r, n, t0);
+  Emit(sb + n * r, b, cb, r, n, t1);
+  Emit(sb - n * r, b, cb, -r, n, t1);
   EndPrimitive();
 }
 )";
@@ -133,12 +137,31 @@ void main() {
 }
 
 std::string LineAaFragmentShader(bool vertexColour) {
-  std::string s = "#version 330 core\nnoperspective in float gDist;\nuniform float uLineWidthPx;\nout vec4 FragColor;\n";
+  std::string s = "#version 330 core\nnoperspective in float gDist;\nflat in vec2 gNormal;\n"
+                  "uniform float uLineWidthPx;\nuniform bool uFilterCoverage;\nout vec4 FragColor;\n";
   s += vertexColour ? "in vec4 gColor;\n" : "uniform vec4 uColor;\n";
   s += kPaperInkGlsl;
-  s += "void main() {\n"
-       "  float coverage = clamp(0.5 * max(uLineWidthPx, 1.0) + 0.5 - abs(gDist), 0.0, 1.0);\n"
-       "  if (coverage <= 0.0) discard;\n";
+  s += R"(
+// Fraction of a square pixel below a signed distance along the normal. Projecting the square
+// onto the normal convolves two uniform intervals, giving quadratic tails and a linear middle.
+float PixelAreaBelow(float distance, vec2 normal) {
+  vec2 span = abs(normal);
+  float wide = max(span.x, span.y), narrow = min(span.x, span.y);
+  if (narrow < 1e-5) return clamp(0.5 + distance / wide, 0.0, 1.0);
+  float x = clamp(distance + 0.5 * (wide + narrow), 0.0, wide + narrow);
+  if (x < narrow) return x * x / (2.0 * wide * narrow);
+  if (x < wide) return (x - 0.5 * narrow) / wide;
+  float tail = wide + narrow - x;
+  return 1.0 - tail * tail / (2.0 * wide * narrow);
+}
+void main() {
+  float coverage = 1.0;
+  if (uFilterCoverage && any(notEqual(gNormal, vec2(0.0)))) {
+    float halfWidth = 0.5 * max(uLineWidthPx, 1.0);
+    coverage = PixelAreaBelow(halfWidth - gDist, gNormal) - PixelAreaBelow(-halfWidth - gDist, gNormal);
+    if (coverage <= 0.0) discard;
+  }
+)";
   s += vertexColour ? "  vec4 c = PaperInk(gColor);\n" : "  vec4 c = PaperInk(uColor);\n";
   s += "  FragColor = vec4(c.rgb, c.a * coverage);\n}\n";
   return s;
@@ -410,6 +433,7 @@ bool ViewportRenderer::EnsureShader() {
     }
     twin.viewportPxLoc = glGetUniformLocation(twin.aa, "uViewportPx");
     twin.lineWidthPxLoc = glGetUniformLocation(twin.aa, "uLineWidthPx");
+    twin.filterCoverageLoc = glGetUniformLocation(twin.aa, "uFilterCoverage");
   }
 
   shadedProgram_ = BuildProgram({{GL_VERTEX_SHADER, kShadedVs}, {GL_FRAGMENT_SHADER, kShadedFs.c_str()}});
@@ -573,13 +597,11 @@ void ViewportRenderer::DrawLines(int first, int count) const {
   glUniform2f(twin->viewportPxLoc, static_cast<float>(std::max(1, viewport[2])),
               static_cast<float>(std::max(1, viewport[3])));
   glUniform1f(twin->lineWidthPxLoc, lineWidthPx_);
-  // The feather is partial coverage, so it has to blend. A pass that already blends keeps its own function;
-  // otherwise blend colour over and leave the target's alpha opaque, and put the function back afterwards.
-  // The feather pixels write depth like the line's own: a line drawn later, behind this one and within a pixel
-  // of it, loses those fringe pixels, which at a one-pixel feather does not show.
-  const bool blending = glIsEnabled(GL_BLEND) == GL_TRUE;
+  const bool filterCoverage = glIsEnabled(GL_DEPTH_TEST) != GL_TRUE;
+  glUniform1i(twin->filterCoverageLoc, filterCoverage);
+  const bool enableBlend = filterCoverage && glIsEnabled(GL_BLEND) != GL_TRUE;
   GLint blendFunc[4]{};
-  if (!blending) {
+  if (enableBlend) {
     glGetIntegerv(GL_BLEND_SRC_RGB, &blendFunc[0]);
     glGetIntegerv(GL_BLEND_DST_RGB, &blendFunc[1]);
     glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendFunc[2]);
@@ -588,7 +610,7 @@ void ViewportRenderer::DrawLines(int first, int count) const {
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   }
   glDrawArrays(GL_LINES, first, count);
-  if (!blending) {
+  if (enableBlend) {
     glBlendFuncSeparate(static_cast<GLenum>(blendFunc[0]), static_cast<GLenum>(blendFunc[1]),
                         static_cast<GLenum>(blendFunc[2]), static_cast<GLenum>(blendFunc[3]));
     glDisable(GL_BLEND);
