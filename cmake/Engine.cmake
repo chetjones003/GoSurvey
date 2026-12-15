@@ -311,6 +311,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/clipboard/CadClipboardCommands.cpp
   src/commands/gizmo/CadGizmoCommands.cpp
   src/commands/annotation/CadAnnotationCommands.cpp
+  src/commands/annotation/CadLineLabels.cpp
   src/commands/draw/CadDrawCommands.cpp
   src/commands/inquiry/CadInquiryCommands.cpp
   src/commands/modify/CadMoveRotateCommands.cpp

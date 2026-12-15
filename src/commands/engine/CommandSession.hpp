@@ -124,6 +124,7 @@ enum class CadCommandKind : std::uint8_t {
   AlignmentLayout,
   AlignmentFromObjects,
   StationOffsetPick,
+  AddLineLabels,
 };
 
 namespace stepengine {

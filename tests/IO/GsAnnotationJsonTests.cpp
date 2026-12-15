@@ -411,6 +411,33 @@ TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dim
   }
 }
 
+TEST_CASE("A line label keeps its line link through annotation JSON (issue #1816)", "[payload][linelabel]") {
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::Mtext;
+  a.text = "N 45 E\n100.00'";
+  a.lineLabel.lineId = 0x123456789abcull;
+  a.lineLabel.groupId = 0xfeedfaceull;
+  a.lineLabel.segment = 4;
+  a.lineLabel.param = 0.25;
+  a.lineLabel.style = 3;
+  a.lineLabel.part = 1;
+  a.lineLabel.vertexCount = 7;
+  a.lineLabel.placed = true;
+  a.lineLabel.placedX = 12.5f;
+  a.lineLabel.placedY = -3.25f;
+
+  json o;
+  CadAnnotationToJson(a, o);
+  const CadAnnotation b = CadAnnotationFromJson(o);
+  REQUIRE(b.lineLabel == a.lineLabel);
+
+  CadAnnotation plain;
+  json p;
+  CadAnnotationToJson(plain, p);
+  REQUIRE_FALSE(p.contains("lineLabel"));
+  REQUIRE(CadAnnotationFromJson(p).lineLabel.lineId == 0);
+}
+
 TEST_CASE("A dimension override keeps literal backslashes and rich text through JSON (issue #1818)",
           "[payload][issue1818]") {
   CadAnnotation a;

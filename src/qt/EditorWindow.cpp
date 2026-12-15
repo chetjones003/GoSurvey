@@ -1357,6 +1357,7 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
       return false;
     }
   }
+  RefreshLineLabels(m_State);  // the file holds what the drawing shows, even before the next repaint
   QString path = QString::fromUtf8(m_State.activeDocFilePath.c_str());
   size_t formatCount = 0;
   const auto* formats = DwgExportFormatRows(&formatCount);

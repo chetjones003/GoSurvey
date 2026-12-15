@@ -114,6 +114,12 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
     o["surfaceLabelKind"] = a.surfaceLabelKind;
     o["surfaceLabelValues"] = a.surfaceLabelValues;
   }
+  if (a.lineLabel.lineId != 0) {
+    const CadLineLabelLink& l = a.lineLabel;
+    o["lineLabel"] = {{"lineId", l.lineId}, {"groupId", l.groupId}, {"segment", l.segment}, {"param", l.param},
+                      {"style", l.style}, {"part", l.part}, {"vertexCount", l.vertexCount}, {"placed", l.placed},
+                      {"placedX", l.placedX}, {"placedY", l.placedY}};
+  }
   if (a.surveyLabelHasUserOffset) {
     o["surveyLabelHasUserOffset"] = true;
     o["surveyLabelUserOffsetEast"] = a.surveyLabelUserOffsetEast;
@@ -205,6 +211,20 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.surfaceLabelKind = o.value("surfaceLabelKind", a.surfaceLabelKind);
   if (o.contains("surfaceLabelValues") && o["surfaceLabelValues"].is_array())
     a.surfaceLabelValues = o["surfaceLabelValues"].get<std::vector<double>>();
+  if (o.contains("lineLabel") && o["lineLabel"].is_object()) {
+    const auto& l = o["lineLabel"];
+    CadLineLabelLink& link = a.lineLabel;
+    link.lineId = l.value("lineId", link.lineId);
+    link.groupId = l.value("groupId", link.groupId);
+    link.segment = l.value("segment", link.segment);
+    link.param = l.value("param", link.param);
+    link.style = l.value("style", link.style);
+    link.part = l.value("part", link.part);
+    link.vertexCount = l.value("vertexCount", link.vertexCount);
+    link.placed = l.value("placed", link.placed);
+    link.placedX = l.value("placedX", link.placedX);
+    link.placedY = l.value("placedY", link.placedY);
+  }
   a.surveyLabelHasUserOffset = o.value("surveyLabelHasUserOffset", a.surveyLabelHasUserOffset);
   a.surveyLabelUserOffsetEast = o.value("surveyLabelUserOffsetEast", a.surveyLabelUserOffsetEast);
   a.surveyLabelUserOffsetNorth = o.value("surveyLabelUserOffsetNorth", a.surveyLabelUserOffsetNorth);
