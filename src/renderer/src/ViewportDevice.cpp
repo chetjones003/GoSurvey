@@ -74,6 +74,99 @@ void main() {
 const std::string kLineVcFs = std::string("#version 330 core\nin vec4 vColor;\nout vec4 FragColor;\n") + kPaperInkGlsl +
                               "void main() {\n  FragColor = PaperInk(vColor);\n}\n";
 
+// Expand GL_LINES to screen-space quads so lineweights are independent of driver line-width limits.
+// Wireframe filters across the line against the square pixel. Depth-tested passes use the quad's
+// actual width so MSAA coverage and depth refer to the same samples.
+std::string LineAaGeometryShader(bool vertexColour) {
+  std::string s = "#version 330 core\nlayout(lines) in;\nlayout(triangle_strip, max_vertices = 4) out;\n"
+                  "uniform vec2 uViewportPx;\nuniform float uLineWidthPx;\nuniform bool uFilterCoverage;\n"
+                  "noperspective out float gDist;\nflat out vec2 gNormal;\n";
+  // The vertex-colour twin interpolates the colour along the segment; the other has a uniform colour.
+  s += vertexColour ? "in vec4 vColor[];\nout vec4 gColor;\nvoid SetColour(float t) { gColor = mix(vColor[0], vColor[1], t); }\n"
+                    : "void SetColour(float t) {}\n";
+  s += R"(
+void Emit(vec2 screen, vec4 clip, float clipDistance, float dist, vec2 normal, float t) {
+  SetColour(t);
+  gl_Position = vec4(screen / (0.5 * uViewportPx) * clip.w, clip.z, clip.w);
+  gl_ClipDistance[0] = clipDistance;
+  gDist = dist;
+  gNormal = normal;
+  EmitVertex();
+}
+void main() {
+  // Cut the segment at the near plane first: a vertex behind the eye has no screen position. kNearW is the
+  // smallest clip w kept, small enough to be inside any near plane the cameras use.
+  const float kNearW = 1e-5;
+  vec4 p0 = gl_in[0].gl_Position, p1 = gl_in[1].gl_Position;
+  if (p0.w < kNearW && p1.w < kNearW) return;
+  float t0 = p0.w < kNearW ? (kNearW - p0.w) / (p1.w - p0.w) : 0.0;
+  float t1 = p1.w < kNearW ? (kNearW - p0.w) / (p1.w - p0.w) : 1.0;
+  vec4 a = mix(p0, p1, t0), b = mix(p0, p1, t1);
+  float ca = mix(gl_in[0].gl_ClipDistance[0], gl_in[1].gl_ClipDistance[0], t0);
+  float cb = mix(gl_in[0].gl_ClipDistance[0], gl_in[1].gl_ClipDistance[0], t1);
+  vec2 sa = a.xy / a.w * (0.5 * uViewportPx), sb = b.xy / b.w * (0.5 * uViewportPx);
+  vec2 d = sb - sa;
+  float len = length(d);
+  if (len < 1e-3) {
+    // A zero-length segment is a dot (PDMODE 0): the whole pixel under it, or a lineweight square, with no feather.
+    if (any(notEqual(p0, p1))) return;
+    vec2 h = vec2(0.5 * max(uLineWidthPx, 1.0));
+    vec2 c = floor(sa + 0.5 * uViewportPx) + 0.5 - 0.5 * uViewportPx;
+    Emit(c + vec2(-h.x, -h.y), a, ca, 0.0, vec2(0.0), t0);
+    Emit(c + vec2(h.x, -h.y), a, ca, 0.0, vec2(0.0), t0);
+    Emit(c + vec2(-h.x, h.y), a, ca, 0.0, vec2(0.0), t0);
+    Emit(c + vec2(h.x, h.y), a, ca, 0.0, vec2(0.0), t0);
+    EndPrimitive();
+    return;
+  }
+  vec2 dir = d / len;
+  vec2 n = vec2(-dir.y, dir.x);
+  float r = 0.5 * max(uLineWidthPx, 1.0);
+  // Cover all raster samples in pixels reached by the analytic filter. Otherwise MSAA
+  // attenuates the outer pixels a second time before the resolve.
+  if (uFilterCoverage) r += abs(n.x) + abs(n.y);
+  // Shared endpoints of collinear segments partition the raster samples without overlapping caps.
+  Emit(sa + n * r, a, ca, r, n, t0);
+  Emit(sa - n * r, a, ca, -r, n, t0);
+  Emit(sb + n * r, b, cb, r, n, t1);
+  Emit(sb - n * r, b, cb, -r, n, t1);
+  EndPrimitive();
+}
+)";
+  return s;
+}
+
+std::string LineAaFragmentShader(bool vertexColour) {
+  std::string s = "#version 330 core\nnoperspective in float gDist;\nflat in vec2 gNormal;\n"
+                  "uniform float uLineWidthPx;\nuniform bool uFilterCoverage;\nout vec4 FragColor;\n";
+  s += vertexColour ? "in vec4 gColor;\n" : "uniform vec4 uColor;\n";
+  s += kPaperInkGlsl;
+  s += R"(
+// Fraction of a square pixel below a signed distance along the normal. Projecting the square
+// onto the normal convolves two uniform intervals, giving quadratic tails and a linear middle.
+float PixelAreaBelow(float distance, vec2 normal) {
+  vec2 span = abs(normal);
+  float wide = max(span.x, span.y), narrow = min(span.x, span.y);
+  if (narrow < 1e-5) return clamp(0.5 + distance / wide, 0.0, 1.0);
+  float x = clamp(distance + 0.5 * (wide + narrow), 0.0, wide + narrow);
+  if (x < narrow) return x * x / (2.0 * wide * narrow);
+  if (x < wide) return (x - 0.5 * narrow) / wide;
+  float tail = wide + narrow - x;
+  return 1.0 - tail * tail / (2.0 * wide * narrow);
+}
+void main() {
+  float coverage = 1.0;
+  if (uFilterCoverage && any(notEqual(gNormal, vec2(0.0)))) {
+    float halfWidth = 0.5 * max(uLineWidthPx, 1.0);
+    coverage = PixelAreaBelow(halfWidth - gDist, gNormal) - PixelAreaBelow(-halfWidth - gDist, gNormal);
+    if (coverage <= 0.0) discard;
+  }
+)";
+  s += vertexColour ? "  vec4 c = PaperInk(gColor);\n" : "  vec4 c = PaperInk(uColor);\n";
+  s += "  FragColor = vec4(c.rgb, c.a * coverage);\n}\n";
+  return s;
+}
+
 // Diffuse-lit triangles for the Shaded visual style (REQ-064 / ADR-026 (f)).
 //
 // A headlight: the light direction IS the view direction, so a surface facing the camera is fully
@@ -179,21 +272,35 @@ GLuint CompileShader(GLenum type, const char* src) {
   return s;
 }
 
-GLuint LinkProgram(GLuint vs, GLuint fs) {
-  GLuint p = glCreateProgram();
-  glAttachShader(p, vs);
-  glAttachShader(p, fs);
-  glLinkProgram(p);
-  GLint ok = 0;
-  glGetProgramiv(p, GL_LINK_STATUS, &ok);
-  glDetachShader(p, vs);
-  glDetachShader(p, fs);
-  glDeleteShader(vs);
-  glDeleteShader(fs);
-  if (!ok) {
-    glDeleteProgram(p);
-    return 0;
+struct ShaderSource {
+  GLenum type;
+  const char* source;
+};
+
+/// Compiles and links \p stages into a program; 0 if any stage fails. Every shader it compiled is deleted
+/// either way, so a failure leaks nothing.
+GLuint BuildProgram(std::initializer_list<ShaderSource> stages) {
+  std::vector<GLuint> shaders;
+  bool compiled = true;
+  for (const ShaderSource& stage : stages) {
+    const GLuint s = CompileShader(stage.type, stage.source);
+    compiled = compiled && s != 0;
+    if (s) shaders.push_back(s);
   }
+  GLuint p = 0;
+  if (compiled) {
+    p = glCreateProgram();
+    for (GLuint s : shaders) glAttachShader(p, s);
+    glLinkProgram(p);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    for (GLuint s : shaders) glDetachShader(p, s);
+    if (!ok) {
+      glDeleteProgram(p);
+      p = 0;
+    }
+  }
+  for (GLuint s : shaders) glDeleteShader(s);
   return p;
 }
 
@@ -298,31 +405,38 @@ bool ViewportRenderer::EnsureShader() {
   if (lineProgram_)
     return true;
 
-  GLuint vs = CompileShader(GL_VERTEX_SHADER, kLineVs);
-  GLuint fs = CompileShader(GL_FRAGMENT_SHADER, kLineFs.c_str());
-  if (!vs || !fs)
-    return false;
-  lineProgram_ = LinkProgram(vs, fs);
+  lineProgram_ = BuildProgram({{GL_VERTEX_SHADER, kLineVs}, {GL_FRAGMENT_SHADER, kLineFs.c_str()}});
   if (!lineProgram_)
     return false;
   clipLocLine_ = glGetUniformLocation(lineProgram_, "uClipPlane");
 
   gridProgram_ = lineProgram_;
 
-  GLuint vcVs = CompileShader(GL_VERTEX_SHADER, kLineVcVs);
-  GLuint vcFs = CompileShader(GL_FRAGMENT_SHADER, kLineVcFs.c_str());
-  if (!vcVs || !vcFs)
-    return false;
-  vcLineProgram_ = LinkProgram(vcVs, vcFs);
+  vcLineProgram_ = BuildProgram({{GL_VERTEX_SHADER, kLineVcVs}, {GL_FRAGMENT_SHADER, kLineVcFs.c_str()}});
   if (!vcLineProgram_)
     return false;
   clipLocVcLine_ = glGetUniformLocation(vcLineProgram_, "uClipPlane");
 
-  GLuint shVs = CompileShader(GL_VERTEX_SHADER, kShadedVs);
-  GLuint shFs = CompileShader(GL_FRAGMENT_SHADER, kShadedFs.c_str());
-  if (!shVs || !shFs)
-    return false;
-  shadedProgram_ = LinkProgram(shVs, shFs);
+  for (const bool vertexColour : {false, true}) {
+    const std::string gsSource = LineAaGeometryShader(vertexColour), fsSource = LineAaFragmentShader(vertexColour);
+    AaLineProgram& twin = aaLines_[vertexColour ? 1 : 0];
+    twin.base = vertexColour ? vcLineProgram_ : lineProgram_;
+    twin.aa = BuildProgram({{GL_VERTEX_SHADER, vertexColour ? kLineVcVs : kLineVs},
+                            {GL_GEOMETRY_SHADER, gsSource.c_str()},
+                            {GL_FRAGMENT_SHADER, fsSource.c_str()}});
+    if (!twin.aa)
+      return false;
+    const char* carried[4]{"uMVP", "uClipPlane", "uColor", "uPaperInk"};
+    for (int i = 0; i < 4; ++i) {
+      twin.baseLoc[i] = glGetUniformLocation(twin.base, carried[i]);
+      twin.aaLoc[i] = glGetUniformLocation(twin.aa, carried[i]);
+    }
+    twin.viewportPxLoc = glGetUniformLocation(twin.aa, "uViewportPx");
+    twin.lineWidthPxLoc = glGetUniformLocation(twin.aa, "uLineWidthPx");
+    twin.filterCoverageLoc = glGetUniformLocation(twin.aa, "uFilterCoverage");
+  }
+
+  shadedProgram_ = BuildProgram({{GL_VERTEX_SHADER, kShadedVs}, {GL_FRAGMENT_SHADER, kShadedFs.c_str()}});
   if (!shadedProgram_)
     return false;
   clipLocShaded_ = glGetUniformLocation(shadedProgram_, "uClipPlane");
@@ -367,24 +481,20 @@ bool ViewportRenderer::EnsureShader() {
   glGenBuffers(1, &vboGrid_);
 
   // Textured quad for PDF underlays
-  GLuint texVs = CompileShader(GL_VERTEX_SHADER,   kTexVs);
-  GLuint texFs = CompileShader(GL_FRAGMENT_SHADER, kTexFs);
-  if (texVs && texFs) {
-    texProgram_ = LinkProgram(texVs, texFs);
-    if (texProgram_) {
-      clipLocTex_ = glGetUniformLocation(texProgram_, "uClipPlane");
-      glGenVertexArrays(1, &vaoTex_);
-      glGenBuffers(1, &vboTex_);
-      glBindVertexArray(vaoTex_);
-      glBindBuffer(GL_ARRAY_BUFFER, vboTex_);
-      // layout: vec2 pos + vec2 uv (4 floats per vertex, 6 verts per quad — streamed each frame)
-      glEnableVertexAttribArray(0);
-      glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
-      glEnableVertexAttribArray(1);
-      glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                             reinterpret_cast<const void*>(2 * sizeof(float)));
-      glBindVertexArray(0);
-    }
+  texProgram_ = BuildProgram({{GL_VERTEX_SHADER, kTexVs}, {GL_FRAGMENT_SHADER, kTexFs}});
+  if (texProgram_) {
+    clipLocTex_ = glGetUniformLocation(texProgram_, "uClipPlane");
+    glGenVertexArrays(1, &vaoTex_);
+    glGenBuffers(1, &vboTex_);
+    glBindVertexArray(vaoTex_);
+    glBindBuffer(GL_ARRAY_BUFFER, vboTex_);
+    // layout: vec2 pos + vec2 uv (4 floats per vertex, 6 verts per quad — streamed each frame)
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
+                           reinterpret_cast<const void*>(2 * sizeof(float)));
+    glBindVertexArray(0);
   }
 
   return true;
@@ -443,6 +553,10 @@ void ViewportRenderer::DestroyShader() {
     glDeleteBuffers(1, &vboShaded_);
     vboShaded_ = 0;
   }
+  for (AaLineProgram& twin : aaLines_) {
+    if (twin.aa) glDeleteProgram(twin.aa);
+    twin = AaLineProgram{};
+  }
   if (vcLineProgram_) {
     glDeleteProgram(vcLineProgram_);
     vcLineProgram_ = 0;
@@ -451,6 +565,57 @@ void ViewportRenderer::DestroyShader() {
     glDeleteProgram(lineProgram_);
     lineProgram_ = 0;
   }
+}
+
+void ViewportRenderer::DrawLines(int first, int count) const {
+  if (count <= 0)
+    return;
+  GLint bound = 0;
+  glGetIntegerv(GL_CURRENT_PROGRAM, &bound);
+  const GLuint base = static_cast<GLuint>(bound);
+  const AaLineProgram* twin = nullptr;
+  for (const AaLineProgram& candidate : aaLines_)
+    if (base != 0 && candidate.base == base && candidate.aa != 0) twin = &candidate;
+  if (twin == nullptr) {
+    glDrawArrays(GL_LINES, first, count);
+    return;
+  }
+  // Every call site sets its uniforms on the base program, as it did before the AA twins existed, so they are
+  // copied across here: matrix, clip plane, colour, paper ink, in AaLineProgram's order.
+  glUseProgram(twin->aa);
+  for (int i = 0; i < 4; ++i) {
+    if (twin->baseLoc[i] < 0 || twin->aaLoc[i] < 0)
+      continue;
+    GLfloat value[16]{};
+    glGetUniformfv(base, twin->baseLoc[i], value);
+    if (i == 0) glUniformMatrix4fv(twin->aaLoc[i], 1, GL_FALSE, value);
+    else if (i == 3) glUniform1f(twin->aaLoc[i], value[0]);
+    else glUniform4fv(twin->aaLoc[i], 1, value);
+  }
+  GLint viewport[4]{};
+  glGetIntegerv(GL_VIEWPORT, viewport);
+  glUniform2f(twin->viewportPxLoc, static_cast<float>(std::max(1, viewport[2])),
+              static_cast<float>(std::max(1, viewport[3])));
+  glUniform1f(twin->lineWidthPxLoc, lineWidthPx_);
+  const bool filterCoverage = glIsEnabled(GL_DEPTH_TEST) != GL_TRUE;
+  glUniform1i(twin->filterCoverageLoc, filterCoverage);
+  const bool enableBlend = filterCoverage && glIsEnabled(GL_BLEND) != GL_TRUE;
+  GLint blendFunc[4]{};
+  if (enableBlend) {
+    glGetIntegerv(GL_BLEND_SRC_RGB, &blendFunc[0]);
+    glGetIntegerv(GL_BLEND_DST_RGB, &blendFunc[1]);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendFunc[2]);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &blendFunc[3]);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  }
+  glDrawArrays(GL_LINES, first, count);
+  if (enableBlend) {
+    glBlendFuncSeparate(static_cast<GLenum>(blendFunc[0]), static_cast<GLenum>(blendFunc[1]),
+                        static_cast<GLenum>(blendFunc[2]), static_cast<GLenum>(blendFunc[3]));
+    glDisable(GL_BLEND);
+  }
+  glUseProgram(base);
 }
 
 void ViewportRenderer::DestroyMultisamplePass() {
@@ -570,14 +735,6 @@ bool ViewportRenderer::EnsureFramebuffer(int w, int h) {
   GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   return status == GL_FRAMEBUFFER_COMPLETE;
-}
-
-void ViewportRenderer::BlitRenderedFrame(unsigned int destinationFramebuffer, int width, int height) const {
-  if (!fbo_ || !HasRenderedFrame() || width <= 0 || height <= 0) return;
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destinationFramebuffer);
-  glBlitFramebuffer(0, 0, renderedW_, renderedH_, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-  glBindFramebuffer(GL_FRAMEBUFFER, destinationFramebuffer);
 }
 
 void ViewportRenderer::SetSize(int width, int height) {
@@ -873,8 +1030,8 @@ bool ViewportRenderer::EnsurePartThumbnail(const std::string& key, const PartThu
     // shaded part reads as a blob at 64 px; with them it reads as a part.
     glUniform4f(glGetUniformLocation(lineProgram_, "uColor"), in.rgba[0] * 0.35f, in.rgba[1] * 0.35f,
                 in.rgba[2] * 0.35f, 1.f);
-    glLineWidth(1.f);
-    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(in.edgeVerts->size() / 3));
+    SetLineWidth(1.f);
+    DrawLines(0, static_cast<GLsizei>(in.edgeVerts->size() / 3));
   }
 
   // Connection ports last and with DEPTH TESTING OFF: a port marks where the part mates, which is

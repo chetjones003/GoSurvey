@@ -36,6 +36,14 @@ void CadTessellateLinetypeSegmentVc(float x0, float y0, float z0, float x1, floa
 void CadTessellateLinetypePolylineVc(const float* xy, int nPts, float z, const std::string& linetypeName,
                                     float patternScaleWorld, const float rgba[4], std::vector<float>* outVerts7);
 
+/// The viewport's linetype pattern scale: one pattern unit is this fraction of the view's larger half-extent, so
+/// dashes keep their size on screen at every zoom. \p viewHalfExtent in world units gives world units, in pixels
+/// gives pixels; the GL scene and the QPainter overlay both use it, so their dashes match.
+inline float CadLinetypeViewPatternScale(float viewHalfExtent) {
+  constexpr float kPatternUnitsPerHalfView = 0.045f;
+  return viewHalfExtent * kPatternUnitsPerHalfView;
+}
+
 /// Multi-segment path; when \p closed, includes edge from last point back to first (for circles).
 ///
 /// \param z         elevation for the whole chain — correct for the planar producers (circle, arc,

@@ -37,6 +37,7 @@ QString QtAsset(const QString& relative);
 #include <QOpenGLBuffer>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLTextureBlitter>
+#include <QSurfaceFormat>
 #include <QOpenGLVertexArrayObject>
 #include <QApplication>
 #include <QPainter>
@@ -190,6 +191,11 @@ static void AppendModifyPdfGhostPreviews(const AppCommandState& st, float curX, 
 EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>& log, QWidget* parent)
     : QOpenGLWidget(parent), m_State(state), m_Log(log), m_Renderer(std::make_unique<ViewportRenderer>()) {
   setObjectName("modelViewport");
+  // The QPainter overlay (dimensions, leaders, labels, markers, rubber bands) only antialiases on a
+  // multisampled surface. The scene has its own MSAA pass inside ViewportRenderer.
+  QSurfaceFormat surface = format();
+  surface.setSamples(4);
+  setFormat(surface);
   m_State.measureMtextHeight = MeasureQtMtextHeight;  // MTEXT auto-height uses the layout drawn here (#1667)
   m_State.measureDrawnText = MeasureQtDrawnText;  // TEXT picks match the glyphs drawn here (#1624)
   setFocusPolicy(Qt::StrongFocus);
@@ -327,6 +333,28 @@ void EditorViewport::initializeGL() {
   }
   m_Error = QString::fromStdString(error);
   connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] { Cleanup(); }, Qt::DirectConnection);
+}
+
+// Draws the renderer's last frame into the bound widget framebuffer at \p target (framebuffer pixels, y up),
+// scaling it when the sizes differ. A textured draw, not glBlitFramebuffer: the widget framebuffer is
+// multisampled, and a blit into it must match size and format exactly. Scissor and stencil still apply.
+void EditorViewport::DrawRenderedFrame(const QRect& target, int framebufferWidth, int framebufferHeight) {
+  if (!m_TextureBlitter || !m_Renderer->HasRenderedFrame() || target.isEmpty()) return;
+  const QRect topDown(target.x(), framebufferHeight - target.y() - target.height(), target.width(), target.height());
+  const QSize texture(m_Renderer->ColorTextureWidth(), m_Renderer->ColorTextureHeight());
+  const QRectF source(0, 0, m_Renderer->RenderedWidth(), m_Renderer->RenderedHeight());
+  // An opaque copy: no depth test, no blending. Both are put back as they were for the QPainter overlay after it.
+  const bool depthTest = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+  const bool blend = glIsEnabled(GL_BLEND) == GL_TRUE;
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+  m_TextureBlitter->bind();
+  m_TextureBlitter->blit(m_Renderer->ColorTexture(),
+      QOpenGLTextureBlitter::targetTransform(topDown, QRect(0, 0, framebufferWidth, framebufferHeight)),
+      QOpenGLTextureBlitter::sourceTransform(source, texture, QOpenGLTextureBlitter::OriginBottomLeft));
+  m_TextureBlitter->release();
+  if (depthTest) glEnable(GL_DEPTH_TEST);
+  if (blend) glEnable(GL_BLEND);
 }
 
 bool EditorViewport::DrawPaperViewportClipMask(const QPainterPath& path, int framebufferWidth, int framebufferHeight) {
@@ -528,7 +556,9 @@ void EditorViewport::paintGL() {
   const auto* preview = surveyPreview ? &*surveyPreview : nullptr;
   const bool useResizePreview = m_Ready && !sheet && m_ResizePreview && m_Renderer->HasRenderedFrame();
   if (useResizePreview) {
-    m_Renderer->BlitRenderedFrame(defaultFramebufferObject(), w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+    glViewport(0, 0, w, h);
+    DrawRenderedFrame(QRect(0, 0, w, h), w, h);
   } else {
   if (m_Ready && sheet) {
     // Render each layout viewport with the same CAD renderer as model space, then composite its
@@ -631,34 +661,21 @@ void EditorViewport::paintGL() {
           &m_State.drawing.cadFilledRegionAttrs, &m_State.drawing.cadMeshes, &m_State.drawing.cadMeshAttrs,
           &m_State.solidDisplayGeometry, &m_State.surfaceDisplayGeometry, nullptr, nullptr, nullptr,
           nullptr, nullptr, nullptr, &m_State.drawing.cadPointClouds, &m_State.drawing.cadPointCloudAttrs, &m_State.pointCloudDisplay);
-      GLuint readFbo = 0;
-      glGenFramebuffers(1, &readFbo);
-      glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
-      glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-          m_Renderer->ColorTexture(), 0);
-      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, defaultFramebufferObject());
+      glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+      glViewport(0, 0, w, h);
       glEnable(GL_SCISSOR_TEST);
       for (const QRect& part : parts) {
       glScissor(part.x(), part.y(), part.width(), part.height());
-      if (viewport.clipBoundary.size() >= 3 && m_TextureBlitter) {
+      if (viewport.clipBoundary.size() >= 3) {
         const QPainterPath clipPath = PaperViewportShapePath(viewport, paperPoint);
-        if (DrawPaperViewportClipMask(clipPath, w, h)) {
-          const QRectF target(static_cast<double>(left), static_cast<double>(bottom),
-                              static_cast<double>(viewW), static_cast<double>(viewH));
-          const QMatrix4x4 transform = QOpenGLTextureBlitter::targetTransform(target, QRect(0, 0, w, h));
-          m_TextureBlitter->bind();
-          m_TextureBlitter->blit(m_Renderer->ColorTexture(), transform, QOpenGLTextureBlitter::OriginBottomLeft);
-          m_TextureBlitter->release();
-        }
+        if (DrawPaperViewportClipMask(clipPath, w, h)) DrawRenderedFrame(QRect(left, bottom, viewW, viewH), w, h);
         glDisable(GL_STENCIL_TEST);
         glStencilMask(0xFF);
       } else {
-        glBlitFramebuffer(0, 0, viewW, viewH, left, bottom, right, top, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        DrawRenderedFrame(QRect(left, bottom, viewW, viewH), w, h);
       }
       }
       glDisable(GL_SCISSOR_TEST);
-      glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
-      glDeleteFramebuffers(1, &readFbo);
       }
     }
   }
@@ -971,22 +988,16 @@ void EditorViewport::paintGL() {
     }
     // RenderScene uses its own FBO. Qt owns the destination FBO and can recreate it on resize.
     // RenderScene unbinds its FBO. Attach the published color texture for a GPU-only copy.
-    GLuint readFbo = 0;
-    glGenFramebuffers(1, &readFbo);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
-    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-        m_Renderer->ColorTexture(), 0);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, defaultFramebufferObject());
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+    glViewport(0, 0, w, h);
     if (editing) {
       const QRectF frame = ViewportScreenRect(*editing);
       const double dpr = devicePixelRatioF();
       glEnable(GL_SCISSOR_TEST);
       glScissor(qRound(frame.left() * dpr), qRound((height() - frame.bottom()) * dpr), qRound(frame.width() * dpr), qRound(frame.height() * dpr));
     }
-    glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    DrawRenderedFrame(QRect(0, 0, w, h), w, h);
     if (editing) glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
-    glDeleteFramebuffers(1, &readFbo);
   }
   }
   // REQ-350 (e): the Pipe Fittings palette's part pictures are rendered here, after the scene pass
@@ -999,6 +1010,8 @@ void EditorViewport::paintGL() {
     if (changed && partThumbnailsChanged) partThumbnailsChanged();
   }
   QPainter painter(this);
+  // Uses the widget's multisampled surface (see the constructor); without the hint the paint engine leaves it off.
+  painter.setRenderHint(QPainter::Antialiasing, true);
   const Camera overlayCamera = CadSheetCamera(m_State);
   if (sheet) {
     const auto& layout = m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)];
