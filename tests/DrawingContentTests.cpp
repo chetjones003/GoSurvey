@@ -1121,8 +1121,8 @@ TEST_CASE("A line label follows its line, keeps a move along it, and goes with i
   d.userLineAttrs.resize(1);
   std::vector<std::string> log;
 
-  REQUIRE(AddLineLabelAt(st, 50.0, 50.0, static_cast<int>(LineLabelStyle::BearingOverDistance), log));
-  // An "over" style: the bearing above the line, the distance below it.
+  REQUIRE(AddLineLabelAt(st, 20.0, 20.0, static_cast<int>(LineLabelStyle::BearingOverDistance), log));
+  // An "over" style: the bearing above the line, the distance below it, placed at the picked point (param = 0.2).
   REQUIRE(d.cadAnnotations.size() == 2);
   REQUIRE(d.cadAnnotationAttrs.size() == 2);
   const CadAnnotation& top = d.cadAnnotations[0];
@@ -1130,6 +1130,10 @@ TEST_CASE("A line label follows its line, keeps a move along it, and goes with i
   REQUIRE(top.lineLabel.lineId == d.userLineAttrs[0].id);
   REQUIRE(top.lineLabel.lineId != 0);
   REQUIRE(bottom.lineLabel.lineId == top.lineLabel.lineId);
+  REQUIRE(top.lineLabel.groupId != 0);
+  REQUIRE(bottom.lineLabel.groupId == top.lineLabel.groupId);
+  REQUIRE(std::fabs(top.lineLabel.param - 0.2) < 1.e-4);
+  REQUIRE(std::fabs(bottom.lineLabel.param - 0.2) < 1.e-4);
   REQUIRE(top.lineLabel.part == 0);
   REQUIRE(bottom.lineLabel.part == 1);
   REQUIRE(top.text.rfind("N 45", 0) == 0);
@@ -1139,27 +1143,40 @@ TEST_CASE("A line label follows its line, keeps a move along it, and goes with i
   REQUIRE(side(top) > 0.0);
   REQUIRE(side(bottom) < 0.0);
   const float topX = top.insX;
+  const float bottomX = bottom.insX;
 
-  // The line moves: the label goes with it on the next refresh.
+  // The line moves: both parts go with it on the next refresh.
   for (std::size_t i = 0; i < 6; i += 3) d.userLinesFlat[i] += 10.0;
   RefreshLineLabels(st, 1);
   REQUIRE(std::fabs(d.cadAnnotations[0].insX - (topX + 10.f)) < 1.e-3f);
+  REQUIRE(std::fabs(d.cadAnnotations[1].insX - (bottomX + 10.f)) < 1.e-3f);
 
-  // The label is dragged 5 along the line: it stays there, and follows the line from there.
+  // Dragging only the top part 5 along the line moves BOTH parts together.
   d.cadAnnotations[0].insX += 5.f;
   d.cadAnnotations[0].insY += 5.f;
   RefreshLineLabels(st, 2);
-  REQUIRE(std::fabs(d.cadAnnotations[0].lineLabel.param - 0.55) < 1.e-4);
+  REQUIRE(std::fabs(d.cadAnnotations[0].lineLabel.param - 0.25) < 1.e-4);
+  REQUIRE(std::fabs(d.cadAnnotations[1].lineLabel.param - 0.25) < 1.e-4);
   REQUIRE(std::fabs(d.cadAnnotations[0].insX - (topX + 15.f)) < 1.e-3f);
+  REQUIRE(std::fabs(d.cadAnnotations[1].insX - (bottomX + 15.f)) < 1.e-3f);
+
+  // Dragging only the bottom part 10 further along the line moves BOTH parts together.
+  d.cadAnnotations[1].insX += 10.f;
+  d.cadAnnotations[1].insY += 10.f;
+  RefreshLineLabels(st, 3);
+  REQUIRE(std::fabs(d.cadAnnotations[0].lineLabel.param - 0.35) < 1.e-4);
+  REQUIRE(std::fabs(d.cadAnnotations[1].lineLabel.param - 0.35) < 1.e-4);
+  REQUIRE(std::fabs(d.cadAnnotations[0].insX - (topX + 25.f)) < 1.e-3f);
+  REQUIRE(std::fabs(d.cadAnnotations[1].insX - (bottomX + 25.f)) < 1.e-3f);
 
   // Another style rewrites the text; grade and slope read the line's rise.
   for (CadAnnotation& a : d.cadAnnotations) a.lineLabel.style = static_cast<std::uint8_t>(LineLabelStyle::GradeOverDistance);
-  RefreshLineLabels(st, 3);
+  RefreshLineLabels(st, 4);
   REQUIRE(d.cadAnnotations[0].text == "7.07%");
   REQUIRE(d.cadAnnotations[1].text == "141.42'");
   // A one-line style has no part under the line: that part goes.
   for (CadAnnotation& a : d.cadAnnotations) a.lineLabel.style = static_cast<std::uint8_t>(LineLabelStyle::SlopeOnly);
-  RefreshLineLabels(st, 4);
+  RefreshLineLabels(st, 5);
   REQUIRE(d.cadAnnotations.size() == 1);
   REQUIRE(d.cadAnnotations[0].text == "14.14:1");
 
@@ -1182,9 +1199,10 @@ TEST_CASE("A polyline label stays on its segment when a vertex is added, and ref
   d.userPolylineAttrs.resize(1);
   std::vector<std::string> log;
 
-  REQUIRE(AddLineLabelAt(st, 100.0, 30.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
+  REQUIRE(AddLineLabelAt(st, 100.0, 15.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
   REQUIRE(d.cadAnnotations.size() == 1);
   REQUIRE(d.cadAnnotations[0].lineLabel.segment == 1);
+  REQUIRE(std::fabs(d.cadAnnotations[0].lineLabel.param - 0.25) < 1.e-4);
   REQUIRE(d.cadAnnotations[0].text == "60.00'");
   // The arc from (100, 60) to (200, 60) runs through (150, 35).
   REQUIRE_FALSE(AddLineLabelAt(st, 150.0, 35.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
@@ -1213,4 +1231,38 @@ TEST_CASE("A click on a line label labels its line again", "[linelabel]") {
   REQUIRE(AddLineLabelAt(st, first.insX, first.insY, static_cast<int>(LineLabelStyle::BearingOnly), log));
   REQUIRE(d.cadAnnotations.size() == 2);
   REQUIRE(d.cadAnnotations[1].lineLabel.lineId == first.lineLabel.lineId);
+}
+
+TEST_CASE("Picking on a bulged polyline arc refuses the arc even when closer to an adjacent straight segment than to the arc chord", "[linelabel]") {
+  AppCommandState st;
+  LineLabelDrawing(st);
+  auto& d = st.drawing;
+  // Semicircle from (0,0) to (100,0) with bulge 1 (center (50,0), r=50, passing through (80,-40)),
+  // followed by a straight segment from (100,0) to (100,-100). At (80,-40), distance to the arc is 0,
+  // distance to the straight segment is 20, and distance to the arc's chord is 40.
+  d.userPolylineOffsets = {0, 3};
+  d.userPolylineVerts = {0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 100.0, -100.0, 0.0};
+  d.userPolylineVertsBulge = {1.f, 0.f, 0.f};
+  d.userPolylineClosed = {0};
+  d.userPolylineAttrs.resize(1);
+  std::vector<std::string> log;
+
+  REQUIRE_FALSE(AddLineLabelAt(st, 80.0, -40.0, static_cast<int>(LineLabelStyle::DistanceOnly), log));
+  REQUIRE(log.back().find("arc") != std::string::npos);
+  REQUIRE(d.cadAnnotations.empty());
+}
+
+TEST_CASE("RunAddLineLabels assigns a fresh session token on each invocation", "[linelabel]") {
+  AppCommandState st;
+  LineLabelDrawing(st);
+  std::vector<std::string> log;
+  RunAddLineLabels(st, "Bearing Only", log);
+  const std::uint64_t firstSession = st.lineLabelSessionId;
+  REQUIRE(firstSession != 0);
+  REQUIRE(st.active == CadCommandKind::AddLineLabels);
+  CancelActiveCommand(st, log);
+  REQUIRE(st.active == CadCommandKind::None);
+  RunAddLineLabels(st, "Distance Only", log);
+  REQUIRE(st.active == CadCommandKind::AddLineLabels);
+  REQUIRE(st.lineLabelSessionId != firstSession);
 }

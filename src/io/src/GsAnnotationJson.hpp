@@ -116,8 +116,8 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   }
   if (a.lineLabel.lineId != 0) {
     const CadLineLabelLink& l = a.lineLabel;
-    o["lineLabel"] = {{"lineId", l.lineId}, {"segment", l.segment}, {"param", l.param}, {"style", l.style},
-                      {"part", l.part}, {"vertexCount", l.vertexCount}, {"placed", l.placed},
+    o["lineLabel"] = {{"lineId", l.lineId}, {"groupId", l.groupId}, {"segment", l.segment}, {"param", l.param},
+                      {"style", l.style}, {"part", l.part}, {"vertexCount", l.vertexCount}, {"placed", l.placed},
                       {"placedX", l.placedX}, {"placedY", l.placedY}};
   }
   if (a.surveyLabelHasUserOffset) {
@@ -213,6 +213,7 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
     const auto& l = o["lineLabel"];
     CadLineLabelLink& link = a.lineLabel;
     link.lineId = l.value("lineId", link.lineId);
+    link.groupId = l.value("groupId", link.groupId);
     link.segment = l.value("segment", link.segment);
     link.param = l.value("param", link.param);
     link.style = l.value("style", link.style);

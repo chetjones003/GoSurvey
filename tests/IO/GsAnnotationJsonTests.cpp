@@ -416,6 +416,7 @@ TEST_CASE("A line label keeps its line link through annotation JSON (issue #1816
   a.kind = CadAnnotation::Kind::Mtext;
   a.text = "N 45 E\n100.00'";
   a.lineLabel.lineId = 0x123456789abcull;
+  a.lineLabel.groupId = 0xfeedfaceull;
   a.lineLabel.segment = 4;
   a.lineLabel.param = 0.25;
   a.lineLabel.style = 3;

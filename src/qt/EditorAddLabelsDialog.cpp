@@ -1,6 +1,5 @@
 // Issue #1816: Annotate > Add Labels, Civil 3D's Add Labels window. Line and Curve > Single Segment
 // labels lines with ADDLINELABELS; the other features are listed, as in Civil 3D, but not available yet.
-#include "CadCommands.hpp"
 #include "EditorWindow.hpp"
 #include <QComboBox>
 #include <QDialog>
@@ -88,18 +87,21 @@ void EditorWindow::ShowAddLabels() {
 
   connect(add, &QPushButton::clicked, this, [this, dialog, style] {
     // ADDLINELABELS cancels a running command itself, this one included, so Add simply restarts with the
-    // style now chosen.
-    dialog->setProperty("startedLineLabels", true);
+    // style now chosen. Remember the specific session id we started so closing the window only ends it.
     Submit(QString("ADDLINELABELS %1").arg(style->currentData().toInt()));
+    const qulonglong started =
+        m_State.active == CadCommandKind::AddLineLabels ? static_cast<qulonglong>(m_State.lineLabelSessionId) : 0ull;
+    dialog->setProperty("startedLineLabelsSession", started);
   });
   // The running command reads the style at every pick, so a change here applies to the next one.
   connect(style, &QComboBox::currentIndexChanged, this, [this, style] {
     m_State.lineLabelStyle = style->currentData().toInt();
   });
   connect(close, &QPushButton::clicked, dialog, &QDialog::close);
-  // Closing ends only the picking this window started, not an ADDLINELABELS typed on the command line.
+  // Closing ends only the picking session this window started, not an ADDLINELABELS typed on the command line.
   connect(dialog, &QDialog::finished, this, [this, dialog] {
-    if (dialog->property("startedLineLabels").toBool() && m_State.active == CadCommandKind::AddLineLabels) {
+    const std::uint64_t started = static_cast<std::uint64_t>(dialog->property("startedLineLabelsSession").toULongLong());
+    if (started != 0 && m_State.active == CadCommandKind::AddLineLabels && m_State.lineLabelSessionId == started) {
       CancelActiveCommand(m_State, m_Log);
       Refresh();
     }
