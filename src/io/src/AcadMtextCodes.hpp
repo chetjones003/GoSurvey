@@ -6,7 +6,7 @@
 // GoSurvey keeps MTEXT as its own rich wire ([[b]], [[font:…]]; see MtextRichFormat.hpp) with real
 // line breaks, so files are converted at the boundary. Field codes (%<…>%) pass through untouched.
 
-/// AutoCAD MTEXT contents to the GoSurvey rich wire. Keeps \P as a line break, \~ as a space, the
+/// AutoCAD MTEXT contents to the GoSurvey rich wire. Keeps \P, and a dimension text's \X, as a line break, \~ as a space, the
 /// \\ \{ \} escapes, \U+XXXX characters, \L/\l underline and \f font, bold and italic, \O overline, \K
 /// strikethrough, \C and \c colour, \H height (an absolute one as a factor of \p objectHeight), \W width,
 /// \Q oblique, \T tracking and a paragraph's \pxq alignment; reads \S as a superscript ("top^"), a subscript

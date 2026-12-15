@@ -371,9 +371,9 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
           context != nullptr && std::isfinite(context->rect_width) && context->rect_width > 0.0)
         frame = ImportedMtextFrame{frame.attachment, context->rect_width * ws, 0.0, 0.0};
     }
-    std::string text = FromT(dwg, e->text);
-    if (topLevelModelText || keepsTiltedText)
-      text = AcadMtextToRichWire(text, e->text_height);
+    // Every MTEXT, nested ones too: an exploded insert or dimension block (a 2-line angular dimension's
+    // "\A1;90\U+00B001'33"") is drawn and written back from the rich wire like any other.
+    const std::string text = AcadMtextToRichWire(FromT(dwg, e->text), e->text_height);
     LocalText(st, x, y, e->ins_pt.z, e->text_height * hs, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
     if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)

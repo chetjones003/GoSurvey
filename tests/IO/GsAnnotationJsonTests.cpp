@@ -437,3 +437,17 @@ TEST_CASE("A line label keeps its line link through annotation JSON (issue #1816
   REQUIRE_FALSE(p.contains("lineLabel"));
   REQUIRE(CadAnnotationFromJson(p).lineLabel.lineId == 0);
 }
+
+TEST_CASE("A dimension override keeps literal backslashes and rich text through JSON (issue #1818)",
+          "[payload][issue1818]") {
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::DimAngular;
+  for (const std::string overrideText : {R"(C:\new)", R"(\A1;90\U+00B001'33")", "[[h:2]]90\xC2\xB0[[/h]]"}) {
+    a.dimensionTextOverride = a.text = overrideText;
+    json o;
+    CadAnnotationToJson(a, o);
+    const CadAnnotation back = CadAnnotationFromJson(o);
+    CHECK(back.dimensionTextOverride == overrideText);
+    CHECK(back.text == overrideText);
+  }
+}
