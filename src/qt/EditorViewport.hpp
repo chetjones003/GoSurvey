@@ -100,6 +100,7 @@ private:
   void Cleanup();
   bool WorldPoint(QPointF point, ray3d::Vec3& world) const;
   bool DrawPaperViewportClipMask(const QPainterPath& path, int framebufferWidth, int framebufferHeight);
+  void DrawRenderedFrame(const QRect& target, int framebufferWidth, int framebufferHeight);
   bool ViewPoint(QPointF point, ray3d::Vec3& world) const;
   void CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modifiers);
   void ClearTransientInput();

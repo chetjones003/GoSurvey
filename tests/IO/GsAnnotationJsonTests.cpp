@@ -410,3 +410,17 @@ TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dim
     CHECK((s.arrows[0].y1 + s.arrows[0].y2) * .5f == Catch::Approx(2.5f));
   }
 }
+
+TEST_CASE("A dimension override keeps literal backslashes and rich text through JSON (issue #1818)",
+          "[payload][issue1818]") {
+  CadAnnotation a;
+  a.kind = CadAnnotation::Kind::DimAngular;
+  for (const std::string overrideText : {R"(C:\new)", R"(\A1;90\U+00B001'33")", "[[h:2]]90\xC2\xB0[[/h]]"}) {
+    a.dimensionTextOverride = a.text = overrideText;
+    json o;
+    CadAnnotationToJson(a, o);
+    const CadAnnotation back = CadAnnotationFromJson(o);
+    CHECK(back.dimensionTextOverride == overrideText);
+    CHECK(back.text == overrideText);
+  }
+}

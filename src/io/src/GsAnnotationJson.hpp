@@ -163,6 +163,8 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.styleName = o.value("styleName", a.styleName);
   a.dimensionStyleName = o.value("dimensionStyleName", a.dimensionStyleName);
   a.dimensionTextOverride = o.value("dimensionTextOverride", a.dimensionTextOverride);
+  // Decode AutoCAD controls at DWG import. Saved drawings lack provenance for distinguishing old
+  // DWG codes from user-entered literals such as C:\new, so preserve the stored spelling here.
   a.obliqueDeg = o.value("obliqueDeg", a.obliqueDeg);
   a.ovFont = o.value("ovFont", a.ovFont);
   a.ovHeight = o.value("ovHeight", a.ovHeight);
