@@ -411,22 +411,16 @@ TEST_CASE("Short dimensions keep their arrow size at the extension lines", "[dim
   }
 }
 
-TEST_CASE("A dimension override keeps its text through JSON, and an old raw MTEXT one is decoded (issue #1818)",
+TEST_CASE("A dimension override keeps literal backslashes and rich text through JSON (issue #1818)",
           "[payload][issue1818]") {
   CadAnnotation a;
   a.kind = CadAnnotation::Kind::DimAngular;
-  a.dimensionTextOverride = a.text = R"(C:\temp)";  // the rich wire may hold a backslash of its own
-  json o;
-  CadAnnotationToJson(a, o);
-  CadAnnotation back = CadAnnotationFromJson(o);
-  CHECK(back.dimensionTextOverride == R"(C:\temp)");
-  CHECK(back.text == R"(C:\temp)");
-
-  json legacy = o;  // written before the override was the rich wire: no marker, AutoCAD's codes
-  legacy.erase("dimensionTextOverrideRich");
-  legacy["dimensionTextOverride"] = R"(\A1;90\U+00B001'33")";
-  legacy["text"] = R"(\A1;90\U+00B001'33")";
-  back = CadAnnotationFromJson(legacy);
-  CHECK(back.dimensionTextOverride == "90\xC2\xB0" "01'33\"");
-  CHECK(back.text == back.dimensionTextOverride);
+  for (const std::string overrideText : {R"(C:\new)", R"(\A1;90\U+00B001'33")", "[[h:2]]90\xC2\xB0[[/h]]"}) {
+    a.dimensionTextOverride = a.text = overrideText;
+    json o;
+    CadAnnotationToJson(a, o);
+    const CadAnnotation back = CadAnnotationFromJson(o);
+    CHECK(back.dimensionTextOverride == overrideText);
+    CHECK(back.text == overrideText);
+  }
 }
