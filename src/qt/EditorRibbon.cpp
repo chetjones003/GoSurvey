@@ -2254,6 +2254,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   else if (command == "@textStyles") m_State.showTextStyleManagerWindow = true;
   else if (command == "@dimStyles") StartDimStyleCommand(m_State, m_Log);
   else if (command == "@leaderStyles") StartMleaderStyleCommand(m_State, m_Log);
+  else if (command == "@addLabels") ShowAddLabels();
   else if (command == "@addLeader") StartMleaderAddLeaderCommand(m_State, m_Log);
   else if (command == "@removeLeader") RemoveLeaderFromSelectedMultileader(m_State, m_Log);
   else if (command == "@editElevations") {
@@ -2442,6 +2443,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     const auto path = QFileDialog::getSaveFileName(this, "Export drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
     if (!path.isEmpty()) {
       const bool proceed = dxf || ConfirmDwgExport(path);
+      if (proceed) RefreshLineLabels(m_State);
       if (proceed) { if (dxf) ExportDxfFile(m_State, path.toUtf8().constData(), m_Log); else ExportDwgFile(m_State, path.toUtf8().constData(), m_Log); }
     }
   } else if (command == "@batchPlot") {
