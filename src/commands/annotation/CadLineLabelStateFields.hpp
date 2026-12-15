@@ -4,3 +4,6 @@
   int lineLabelStyle = 3;  // Bearing over Distance
   /// The render revision RefreshLineLabels last checked. Session-only.
   std::uint64_t lineLabelsRevisionSeen = ~0ull;
+  /// Monotonic token incremented each time RunAddLineLabels starts a session, so the modeless
+  /// Add Labels window cancels only the session it started. Session-only.
+  std::uint64_t lineLabelSessionId = 0;

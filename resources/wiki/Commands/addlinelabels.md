@@ -58,8 +58,8 @@ type another style name to switch.
 - **Grid** directions are measured from grid north of the drawing's coordinate zone. **Geodetic**
   directions are measured from true north at the segment's midpoint. A drawing with no coordinate
   zone has neither, so those styles show the drawing's own directions.
-- The label sits at the segment's midpoint, along the line and turned so it never reads upside down.
-  Two-line styles straddle the line; one-line styles sit just above it.
+- The label is placed at the picked point along the segment, oriented along the line and turned so it
+  never reads upside down. Two-line styles straddle the line; one-line styles sit just above it.
 
 ## Limits
 
