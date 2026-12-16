@@ -326,7 +326,7 @@ TEST_CASE("FEATURELINE refuses a typed point past the storable range", "[draft][
   Submit(st, "5280.4321,4975.1234,100", log);
   Submit(st, "1e300,0,50", log);  // refused, and its Z with it
   CHECK(log.back() == "FEATURELINE rejected — a point is not a finite, storable coordinate.");
-  Submit(st, "1e300,0", log);     // refused before the elevation prompt
+  Submit(st, "E 1e300,0", log);   // refused before the elevation prompt, and its E with it
   CHECK(log.back() == "FEATURELINE rejected — a point is not a finite, storable coordinate.");
   Submit(st, "5288.1311,4975.1234", log);
   Submit(st, "", log);  // default elevation: the previous vertex's
@@ -336,4 +336,6 @@ TEST_CASE("FEATURELINE refuses a typed point past the storable range", "[draft][
   for (double c : v)
     CHECK(std::fabs(c) < 1e7);
   CHECK(v[5] == Catch::Approx(100.0));
+  REQUIRE(st.drawing.featureLineElevPt.size() == 2);
+  CHECK(st.drawing.featureLineElevPt[1] == 0);  // a PI: the refused point's E did not carry over
 }
