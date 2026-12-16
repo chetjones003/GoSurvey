@@ -1639,6 +1639,7 @@ inline void BumpCadGpuCacheOnly(AppCommandState& st) { ++st.cadGpuCacheRevision;
 #include "ucs/CadUcsViewSessions.hpp"
 #include "gizmo/CadGizmoGeoPropSessions.hpp"
 #include "blocks/CadBlocksSessions.hpp"
+#include "blocks/CadPointMarkerLibrary.hpp"  // point-style block markers (survey point styles)
 #include "misc/CadMiscSessions.hpp"
 
 /// Keeps per-entity attribute vectors sized to match geometry counts (used by Properties and select-similar).

@@ -344,6 +344,10 @@ void EditorWindow::BuildDocks() {
       const QString styleName = item->data(0, Qt::UserRole + 3).toString();
       if (!styleName.isEmpty()) EditPointLabelStyle(styleName);
     }
+    if (kind == QStringLiteral("pointStyle")) {
+      const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+      if (!styleName.isEmpty()) EditPointStyle(styleName);
+    }
   };
   toolspaceCallbacks.describeSelection = [this](QTreeWidget* tree, QTreeWidgetItem* item) {
     return DescribeToolspaceSelection(tree, item);

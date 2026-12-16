@@ -10,6 +10,7 @@
 #include "EditorSurfaceUi.hpp"
 #include "SurfaceStyle.hpp"
 #include <GoSurvey/Terrain/surfacestats.hpp>
+#include "GoSurvey/Survey/SurveyPointStyleEdit.hpp"
 #include "EditorViewport.hpp"
 #include <QFileInfo>
 
@@ -739,7 +740,20 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     add("Delete...", "toolspacePointLabelStyleDelete",
         drawingWritable && !styleName.isEmpty() && m_State.drawing.surveyPointLabelStyles.size() > 1,
         [this, styleName] { DeletePointLabelStyle(styleName); });
-  } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "pointStyle" || kind == "tableStylesFolder" ||
+  } else if (kind == "pointStylesFolder") {
+    add("New...", "toolspacePointStyleNew", drawingWritable, [this] { CreatePointStyle(); });
+  } else if (kind == "pointStyle") {
+    const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+    add("Edit...", "toolspacePointStyleEdit", !styleName.isEmpty(), [this, styleName] { EditPointStyle(styleName); });
+    add("Copy...", "toolspacePointStyleCopy", drawingWritable && !styleName.isEmpty(),
+        [this, styleName] { CopyPointStyle(styleName); });
+    add("New...", "toolspacePointStyleNew", drawingWritable, [this] { CreatePointStyle(); });
+    menu.addSeparator();
+    add("Delete...", "toolspacePointStyleDelete",
+        drawingWritable && !styleName.isEmpty() && m_State.drawing.surveyPointStyles.size() > 1 &&
+            !SurveyPointStyleIsStandard(styleName.toUtf8().toStdString()),
+        [this, styleName] { DeletePointStyle(styleName); });
+  } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "tableStylesFolder" ||
              kind == "tableStyle") {
     // Civil-style Settings folders without their own manager yet: the drawing's settings are the one place to edit them.
     add("Drawing Settings...", "toolspaceFolderSettings", true, [this] { Submit("DRAWINGSETTINGS"); });
@@ -1168,6 +1182,16 @@ toolspace::SelectionSummary EditorWindow::DescribeToolspaceSelection(QTreeWidget
                            [this, styleName] { EditPointLabelStyle(styleName); }});
     out.actions.push_back({"Copy…", "Duplicate this label style", false, drawingWritable && !styleName.isEmpty(),
                            [this, styleName] { CopyPointLabelStyle(styleName); }});
+  } else if (kind == "pointStyle") {
+    out.subtitle = "Point Style";
+    out.actions.push_back({"Edit…", "Open Point Style", true, !styleName.isEmpty(),
+                           [this, styleName] { EditPointStyle(styleName); }});
+    out.actions.push_back({"Copy…", "Duplicate this point style", false, drawingWritable && !styleName.isEmpty(),
+                           [this, styleName] { CopyPointStyle(styleName); }});
+  } else if (kind == "pointStylesFolder") {
+    out.subtitle = "Style Table";
+    out.actions.push_back({"New Point Style…", "Create a new point style", true, drawingWritable,
+                           [this] { CreatePointStyle(); }});
   } else if (kind == "pointLabelStylesFolder") {
     out.subtitle = "Style Table";
     out.actions.push_back({"New Label Style…", "Create a new point label style", true, drawingWritable,

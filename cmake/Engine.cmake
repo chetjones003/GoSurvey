@@ -109,6 +109,7 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
     src/survey/src/TraverseReport.cpp
     src/survey/src/PointGroupRule.cpp
     src/survey/src/SurveyPoints.cpp
+    src/survey/src/SurveyPointStyleEdit.cpp
   PRIVATE_INCLUDES src src/alignment src/util
   DEPS GoSurvey::Document GoSurvey::Geometry GoSurvey::Math GoSurvey::Core
   PRIVATE_DEPS CsMap::csmap)
@@ -286,6 +287,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/surface/CadSurfaceCommands.cpp
   src/commands/connect/CadBlockConnectCommands.cpp
   src/commands/blocks/CadBlockCreateCommands.cpp
+  src/commands/blocks/CadPointMarkerLibrary.cpp
   src/commands/report/CadVolumeReportCommands.cpp
   src/commands/drainage/CadDrainageCommands.cpp
   src/commands/revcloud/CadRevcloudCommands.cpp
