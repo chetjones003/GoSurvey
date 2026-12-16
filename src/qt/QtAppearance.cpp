@@ -1,5 +1,6 @@
 #include "QtAppearance.hpp"
 #include "CompactStyle.hpp"
+#include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "QtTheme.hpp"
 #include <QApplication>
 #include <QFont>
@@ -7,7 +8,7 @@
 
 void ApplyQtAppearance(QApplication& app, bool light) {
   app.setStyle(new CompactStyle);
-  InstallWindowScreenFit();
+  InstallWindowPlacement();
   InstallWheelNeedsFocus();
   InstallPopupPolish();
   app.setFont(QFont("Segoe UI", 9));
