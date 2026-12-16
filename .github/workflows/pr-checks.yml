@@ -35,7 +35,6 @@ jobs:
             docs/architecture
             tools
             cmake
-            CMakeLists.txt
 
       - name: Check out PR base for the ratchet reference
         uses: actions/checkout@v4
@@ -48,7 +47,6 @@ jobs:
             docs/architecture
             tools
             cmake
-            CMakeLists.txt
 
       - name: Fetch PR base commit for rename detection
         env:
