@@ -1,4 +1,5 @@
 #include "EditorLayerManager.hpp"
+#include "GoSurvey/Qt/WindowPlacement.hpp"
 
 #include "CadColor.hpp"
 #include "CadCommands.hpp"
@@ -1195,7 +1196,7 @@ void ShowLayerManager(QMainWindow* window, AppCommandState& state, std::function
     const QByteArray saved = QSettings().value("editor/layerManagerGeometry").toByteArray();
     if (saved.isEmpty() || !dock->restoreGeometry(saved)) {
       dock->resize(1020, 460);
-      dock->move(window->geometry().center() - QPoint(510, 230));
+      MoveToOpeningPlace(*dock);
     }
     QObject::connect(dock, &QDockWidget::visibilityChanged, dock, [dock](bool visible) {
       if (!visible && dock->isFloating()) QSettings().setValue("editor/layerManagerGeometry", dock->saveGeometry());

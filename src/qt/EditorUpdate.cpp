@@ -6,6 +6,7 @@
 // downloads or installs without a click: the app holds
 // unsaved drawings, and an unannounced restart destroys work.
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "QtTheme.hpp"
 #include "GsMigrate.hpp"  // kGsFormatVersion — what the offered build's format is compared against
 #include "NonDismissableDialog.hpp"
@@ -324,10 +325,9 @@ void EditorWindow::ShowUpdateDialog() {
     dialog->layout()->activate();
     const QSize before = dialog->size();
     dialog->adjustSize();
-    // The height changes between phases; re-centre over the window so the buttons cannot grow
-    // off the bottom of the screen. Only on a size change, so a dragged dialog stays put.
-    if (dialog->size() != before)
-      dialog->move(geometry().center() - QPoint(dialog->width() / 2, dialog->height() / 2));
+    // The height changes between phases; put it back where it opened so the buttons cannot grow off
+    // the bottom of the screen. Only on a size change, so a dragged dialog stays put.
+    if (dialog->size() != before) MoveToOpeningPlace(*dialog);
   };
   // A navy banner carries the branding; the content sits beneath it.
   dialog->setFixedWidth(600);
