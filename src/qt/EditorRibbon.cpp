@@ -1,6 +1,6 @@
 #include "EditorWindow.hpp"
 #include "EditorViewport.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "RibbonCatalog.hpp"
 #include "EditorLayerManager.hpp"
 #include "ModelingRibbon.hpp"
@@ -430,56 +430,55 @@ static void ApplyRibbonStyleGalleryButtonChrome(QToolButton* button) {
                        "subcontrol-origin:padding;subcontrol-position:center right;width:9px;height:9px;margin-right:6px;}")
             .arg(arrow);
   if (light) {
-    button->setStyleSheet(
-        QStringLiteral("QToolButton[ribbonStyleGallery=\"true\"]{padding:1px 22px 1px 7px;border:1px solid #c4cdd7;"
-                       "border-radius:5px;background:#ffffff;color:#1f2730;}"
-                       "QToolButton[ribbonStyleGallery=\"true\"]:hover{background:#f5f8fb;border-color:#96a5b4;}"
+    button->setStyleSheet(QtApplyTheme(
+        QStringLiteral("QToolButton[ribbonStyleGallery=\"true\"]{padding:1px 22px 1px 7px;border:1px solid @n5@;"
+                       "border-radius:5px;background:@n1@;color:@n19@;}"
+                       "QToolButton[ribbonStyleGallery=\"true\"]:hover{background:@n2@;border-color:@n8@;}"
                        "QToolButton[ribbonStyleGallery=\"true\"]:pressed,QToolButton[ribbonStyleGallery=\"true\"]:open{"
-                       "background:#ffffff;border-color:#b4660e;}") + indicatorRule);
+                       "background:@n1@;border-color:#b4660e;}"), false) + indicatorRule);
   } else {
-    button->setStyleSheet(
-        QStringLiteral("QToolButton[ribbonStyleGallery=\"true\"]{padding:1px 22px 1px 7px;border:1px solid #353f48;"
-                       "border-radius:5px;background:#161b20;color:#edf3f7;}"
-                       "QToolButton[ribbonStyleGallery=\"true\"]:hover{background:#1f262d;border-color:#4d5b68;}"
+    button->setStyleSheet(QtApplyTheme(
+        QStringLiteral("QToolButton[ribbonStyleGallery=\"true\"]{padding:1px 22px 1px 7px;border:1px solid @n6@;"
+                       "border-radius:5px;background:@n3@;color:@n19@;}"
+                       "QToolButton[ribbonStyleGallery=\"true\"]:hover{background:@n4@;border-color:@n7@;}"
                        "QToolButton[ribbonStyleGallery=\"true\"]:pressed,QToolButton[ribbonStyleGallery=\"true\"]:open{"
-                       "background:#1d2329;border-color:#e0983e;}") + indicatorRule);
+                       "background:@n4@;border-color:#e0983e;}"), true) + indicatorRule);
   }
 }
 
 static void ApplyRibbonStyleGalleryPopupChrome(QMenu* menu, QWidget* host, QScrollArea* scroll, QWidget* gridHost) {
   menu->setStyleSheet(QString());
   const bool light = RibbonUsesLightChrome();
-  const QString surface = light
-      ? QStringLiteral("background:#ffffff;color:#1f2831;")
-      : QStringLiteral("background:#333b44;color:#e6eef4;");
+  const QString surface = QtApplyTheme(QStringLiteral("background:@n3/1@;color:@n19@;"), !light);
   host->setStyleSheet(surface);
   gridHost->setStyleSheet(surface);
-  scroll->setStyleSheet(light
+  scroll->setStyleSheet(QtApplyTheme(light
       ? QStringLiteral(
-            "QScrollArea{background:#ffffff;border:0;}"
+            "QScrollArea{background:@n1@;border:0;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:2px 0;}"
             "QScrollBar::handle:vertical{background:rgba(100,114,128,85);min-height:24px;border-radius:3px;}"
             "QScrollBar::handle:vertical:hover{background:rgba(80,94,108,145);}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;height:0;}")
       : QStringLiteral(
-            "QScrollArea{background:#333b44;border:0;}"
+            "QScrollArea{background:@n3@;border:0;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:2px 0;}"
             "QScrollBar::handle:vertical{background:rgba(130,148,162,90);min-height:24px;border-radius:3px;}"
             "QScrollBar::handle:vertical:hover{background:rgba(164,182,196,155);}"
-            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;height:0;}"));
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;height:0;}"),
+      !light));
 }
 
 static QString RibbonStyleTileStyleSheet(bool selected, bool light) {
   if (light) {
-    return selected
-        ? QStringLiteral("QToolButton{border:2px solid #c9781d;border-radius:5px;background:#faead6;color:#1a2229;font-weight:600;}")
-        : QStringLiteral("QToolButton{border:1px solid #cdd6e0;border-radius:5px;background:#f8fafc;color:#1f2831;}"
-                         "QToolButton:hover{border-color:#c9781d;background:#ffffff;}");
+    return QtApplyTheme(selected
+        ? QStringLiteral("QToolButton{border:2px solid #c9781d;border-radius:5px;background:@selection@;color:@n19@;font-weight:600;}")
+        : QStringLiteral("QToolButton{border:1px solid @n4@;border-radius:5px;background:@n1@;color:@n19@;}"
+                         "QToolButton:hover{border-color:#c9781d;background:@n1@;}"), false);
   }
-  return selected
-      ? QStringLiteral("QToolButton{border:2px solid #e0983e;border-radius:5px;background:#3c2a15;color:#fff8f0;font-weight:600;}")
-      : QStringLiteral("QToolButton{border:1px solid #354049;border-radius:5px;background:#171c21;color:#e3ecf3;}"
-                       "QToolButton:hover{border-color:#e0983e;background:#222a32;}");
+  return QtApplyTheme(selected
+      ? QStringLiteral("QToolButton{border:2px solid #e0983e;border-radius:5px;background:@selection@;color:#fff8f0;font-weight:600;}")
+      : QStringLiteral("QToolButton{border:1px solid @n6@;border-radius:5px;background:@n3@;color:@n18@;}"
+                       "QToolButton:hover{border-color:#e0983e;background:@n4@;}"), true);
 }
 
 static void SyncRibbonStyleGalleryButton(QToolButton* button, const QString& current) {
@@ -710,8 +709,8 @@ static QToolButton* CreateRibbonHatchPatternGallery(QWidget* panel, AppCommandSt
   QObject::connect(menu, &QMenu::aboutToShow, button, [button, menu, &state, pick]() {
     menu->clear();
     const bool light = RibbonUsesLightChrome();
-    const QColor ink = light ? QColor("#202020") : QColor("#e1e1e1");
-    const QColor paper = light ? QColor("#ffffff") : QColor("#323941");
+    const QColor ink = QColor(QtNeutral(!light, 18, 19));
+    const QColor paper = QColor(QtNeutral(!light, 3, 1));
     const QString current = button->property("hatchPattern").toString();
     auto* host = new QWidget(menu);
     host->setObjectName("ribbonHatchPattern_popup");
@@ -773,8 +772,8 @@ static void SyncRibbonHatchPatternButton(QToolButton* button, const std::vector<
   if (button->property("hatchPattern").toString() == name && !button->icon().isNull()) return;
   const bool light = RibbonUsesLightChrome();
   button->setProperty("hatchPattern", name);
-  button->setIcon(QIcon(HatchPatternThumbnail(library, name.toStdString(), 32, light ? QColor("#202020") : QColor("#e1e1e1"),
-                                              light ? QColor("#ffffff") : QColor("#323941"))));
+  button->setIcon(QIcon(HatchPatternThumbnail(library, name.toStdString(), 32, QColor(QtNeutral(!light, 18, 19)),
+                                              QColor(QtNeutral(!light, 3, 1)))));
   button->setText(QFontMetrics(button->font()).elidedText(name, Qt::ElideRight, 64));
   button->setToolTip("Hatch pattern: " + name);
 }
@@ -796,7 +795,7 @@ static QIcon RibbonMinimizeIcon(bool minimized, bool dark) {
   pixmap.fill(Qt::transparent);
   QPainter p(&pixmap);
   p.setRenderHint(QPainter::Antialiasing, true);
-  p.setPen(QPen(dark ? QColor("#aebcc8") : QColor("#4d5b68"), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  p.setPen(QPen(QColor(QtNeutral(dark, 15, 14)), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
   QPainterPath chevron;
   if (minimized) {
     chevron.moveTo(2.6, 4.4);
@@ -868,17 +867,17 @@ class RibbonTabBar final : public QTabBar {
 
     const bool dark = !qApp->property("cadLightTheme").toBool();
     const QColor accent(QtAccentFor(dark).strong);
-    const QColor paneTop = dark ? QColor("#37414d") : QColor("#ffffff");
-    const QColor paneBorder = dark ? QColor("#45535f") : QColor("#cbd4de");
-    const QColor textActive = dark ? QColor("#f5f9fc") : QColor("#172028");
-    const QColor textInactive = dark ? QColor("#94a4b2") : QColor("#51606e");
-    const QColor textHover = dark ? QColor("#e3ecf3") : QColor("#1c2630");
+    const QColor paneTop = QColor(QtNeutral(dark, 4, 1));
+    const QColor paneBorder = QColor(QtNeutral(dark, 6, 4));
+    const QColor textActive = QColor(QtNeutral(dark, 19, 20));
+    const QColor textInactive = QColor(QtNeutral(dark, 13, 14));
+    const QColor textHover = QColor(QtNeutral(dark, 18, 19));
     const QColor hoverFill = dark ? QColor(255, 255, 255, 14) : QColor(24, 38, 56, 12);
-    const QColor hoverBorder = dark ? QColor("#424f5c") : QColor("#d0d9e3");
+    const QColor hoverBorder = QColor(QtNeutral(dark, 5, 4));
     const QColor ctxPillFill = dark ? QColor(224, 152, 62, 24) : QColor(180, 102, 14, 18);
     const QColor ctxPillBorder = dark ? QColor(224, 152, 62, 82) : QColor(180, 102, 14, 72);
     const QColor ctxSelectedFill = dark ? QColor("#493d32") : QColor("#fdf5eb");
-    const QColor ctxText = dark ? QColor("#ffddb4") : QColor("#874605");
+    const QColor ctxText = dark ? QColor(QtAccentFor(dark).onTint) : QColor(QtAccentFor(dark).fillHover);
 
     const int cur = currentIndex();
     for (int i = 0; i < count(); ++i) {

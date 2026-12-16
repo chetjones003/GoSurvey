@@ -4,7 +4,7 @@
 // EditorSurfaceManager.cpp and EditorSurfaceStyles.cpp.
 
 #include "GoSurvey/Document/CadUiStyleWidgets.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 
 #include <QColor>
 #include <QComboBox>
@@ -89,12 +89,12 @@ inline QLabel* AddBanner(QVBoxLayout* root, QWidget* parent, const QString& titl
 }
 
 /// The look of every surface dialog: an accent bar beside the title, flat underlined tabs, ruled group
-/// headings and a primary button, all in the topo-line amber (QtAccent.hpp, the same accent as the other Qt dialogs).
+/// headings and a primary button, all in the topo-line amber (QtTheme.hpp, the same accent as the other Qt dialogs).
 inline void StyleDialog(QDialog* dialog) {
   const bool dark = dialog->palette().color(QPalette::Window).lightness() < 128;
   const QString accent = QString::fromLatin1(QtAccentFor(dark).strong);
-  const QString cardBg = dark ? QStringLiteral("#333b44") : QStringLiteral("#ffffff");
-  const QString cardBorder = dark ? QStringLiteral("#424f5c") : QStringLiteral("#cfd8e2");
+  const QString cardBg = QString(QtNeutral(dark, 3, 1));
+  const QString cardBorder = QString(QtNeutral(dark, 5, 4));
   dialog->setStyleSheet(QString(
       "QLabel#surfaceBanner { background:%1; border:1px solid %2; border-left:3px solid %3;"
       "  border-top-left-radius:2px; border-bottom-left-radius:2px;"

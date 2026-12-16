@@ -1,7 +1,7 @@
 #include <GoSurvey/Core/Units.hpp>
 // Modal Civil 3D-style Label Style Composer for Point Label Styles (Toolspace -> Settings -> Point -> Label Styles).
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
@@ -126,19 +126,19 @@ QIcon MakeToolIcon(ToolGlyph glyph, bool dark) {
 QString BuildComposerStylesheet(bool dark) {
   const QString base = dark ? QStringLiteral(R"(
     QDialog#pointLabelStyleComposer, QDialog#pointLabelTextComponentEditor {
-      background: #2f3842;
-      color: #e4eaf0;
+      background: @n3@;
+      color: @n18@;
     }
     QTabWidget#labelStyleComposerTabs::pane {
-      border: 1px solid #434f5c;
+      border: 1px solid @n5@;
       border-radius: 5px;
-      background: #333d48;
+      background: @n4@;
       top: -1px;
     }
     QTabWidget#labelStyleComposerTabs QTabBar::tab {
-      background: #2f3842;
-      color: #9aa7b4;
-      border: 1px solid #404c5a;
+      background: @n3@;
+      color: @n13@;
+      border: 1px solid @n5@;
       border-bottom: none;
       border-top-left-radius: 4px;
       border-top-right-radius: 4px;
@@ -147,105 +147,105 @@ QString BuildComposerStylesheet(bool dark) {
       font-weight: 500;
     }
     QTabWidget#labelStyleComposerTabs QTabBar::tab:hover:!selected {
-      color: #dce4ec;
-      background: #38444f;
+      color: @n18@;
+      background: @n4@;
     }
     QTabWidget#labelStyleComposerTabs QTabBar::tab:selected {
-      background: #333d48;
-      color: #f3f7fa;
-      border-color: #434f5c;
+      background: @n4@;
+      color: @n19@;
+      border-color: @n5@;
       border-top: 2px solid @strong@;
       font-weight: 600;
     }
     QFrame#lscCard, QFrame#lscPreviewCard {
-      background: #2f3944;
-      border: 1px solid #424d5b;
+      background: @n3@;
+      border: 1px solid @n5@;
       border-radius: 5px;
     }
     QFrame#lscPreviewHeader {
-      background: #37424f;
+      background: @n4@;
       border: none;
-      border-bottom: 1px solid #424d5b;
+      border-bottom: 1px solid @n5@;
       border-top-left-radius: 4px;
       border-top-right-radius: 4px;
     }
     QFrame#lscPreviewFooter {
-      background: #2e3843;
+      background: @n3@;
       border: none;
-      border-top: 1px solid #3f4a58;
+      border-top: 1px solid @n5@;
       border-bottom-left-radius: 4px;
       border-bottom-right-radius: 4px;
     }
     QLabel#lscPreviewTitle, QLabel#lscToolbarLabel {
-      color: #dce4ec;
+      color: @n18@;
       font-weight: 600;
     }
     QLabel#lscPreviewBadge {
-      color: #b7c4d0;
-      background: #3f4b5a;
-      border: 1px solid #4a5766;
+      color: @n15@;
+      background: @n5@;
+      border: 1px solid @n6@;
       border-radius: 10px;
       padding: 2px 9px;
       font-size: 11px;
     }
     QLabel#lscPreviewMeta, QLabel#lscFooterHint {
-      color: #8b99a7;
+      color: @n12@;
       font-size: 11px;
     }
     QTreeWidget#lscGeneralTree, QTreeWidget#lscLayoutTree, QTreeWidget#lscDraggedTree, QTreeWidget#lscSummaryTree {
-      background: #2e3742;
-      border: 1px solid #424d5b;
+      background: @n3@;
+      border: 1px solid @n5@;
       border-radius: 5px;
       outline: none;
-      color: #dce4ec;
+      color: @n18@;
       show-decoration-selected: 0;
     }
     QTreeWidget#lscGeneralTree::item, QTreeWidget#lscLayoutTree::item, QTreeWidget#lscDraggedTree::item, QTreeWidget#lscSummaryTree::item {
-      border-bottom: 1px solid #384350;
+      border-bottom: 1px solid @n4@;
       padding: 2px 4px;
     }
     QTreeWidget#lscGeneralTree::item:hover, QTreeWidget#lscLayoutTree::item:hover, QTreeWidget#lscDraggedTree::item:hover, QTreeWidget#lscSummaryTree::item:hover {
-      background: #343f4c;
+      background: @n4@;
     }
     QTreeWidget#lscGeneralTree QHeaderView::section, QTreeWidget#lscLayoutTree QHeaderView::section, QTreeWidget#lscDraggedTree QHeaderView::section, QTreeWidget#lscSummaryTree QHeaderView::section {
-      background: #37424f;
-      color: #a9b6c3;
+      background: @n4@;
+      color: @n14@;
       border: none;
-      border-right: 1px solid #424e5c;
-      border-bottom: 1px solid #434f5c;
+      border-right: 1px solid @n5@;
+      border-bottom: 1px solid @n5@;
       padding: 5px 8px;
       font-weight: 600;
       font-size: 11px;
     }
     QLineEdit, QComboBox, QDoubleSpinBox, QPlainTextEdit {
-      background: #2a333d;
-      color: #e6ecf2;
-      border: 1px solid #465260;
+      background: @n3@;
+      color: @n18@;
+      border: 1px solid @n6@;
       border-radius: 4px;
       padding: 2px 7px;
       selection-background-color: @fill@;
-      selection-color: #ffffff;
+      selection-color: @n20@;
     }
     QLineEdit:hover, QComboBox:hover, QDoubleSpinBox:hover, QPlainTextEdit:hover {
-      border-color: #556374;
+      border-color: @n7@;
     }
     QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {
       border-color: @strong@;
-      background: #26303b;
+      background: @n2@;
     }
     QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled, QPlainTextEdit:disabled {
-      color: #717d89;
-      background: #2f3944;
-      border-color: #3f4955;
+      color: @n9@;
+      background: @n3@;
+      border-color: @n5@;
     }
     QToolButton#lscToolBtn {
-      background: #37424f;
-      border: 1px solid #465261;
+      background: @n4@;
+      border: 1px solid @n6@;
       border-radius: 4px;
       padding: 0px;
     }
     QToolButton#lscToolBtn:hover:enabled {
-      background: #404d5d;
+      background: @n5@;
       border-color: @edge@;
     }
     QToolButton#lscToolBtn:pressed:enabled {
@@ -253,35 +253,35 @@ QString BuildComposerStylesheet(bool dark) {
       border-color: @strong@;
     }
     QToolButton#lscToolBtn:disabled {
-      background: #303944;
-      border-color: #3c4754;
+      background: @n3@;
+      border-color: @n4@;
     }
     QToolButton#lscCompContentsPicker {
-      background: #394451;
-      color: #dce4ec;
-      border: 1px solid #485563;
+      background: @n4@;
+      color: @n18@;
+      border: 1px solid @n6@;
       border-radius: 4px;
       font-weight: 600;
     }
     QToolButton#lscCompContentsPicker:hover:enabled {
-      background: #424f5f;
+      background: @n5@;
       border-color: @edge@;
     }
     QPushButton#lscColorBtn {
-      background: #2a333d;
-      color: #e6ecf2;
-      border: 1px solid #465260;
+      background: @n3@;
+      color: @n18@;
+      border: 1px solid @n6@;
       border-radius: 4px;
       padding: 2px 8px;
       text-align: left;
     }
     QPushButton#lscColorBtn:hover:enabled {
       border-color: @edge@;
-      background: #313b47;
+      background: @n4@;
     }
     QPushButton#lscOkButton, QPushButton#tceOkButton {
       background: @fill@;
-      color: #ffffff;
+      color: @n20@;
       border: 1px solid @strong@;
       border-radius: 4px;
       padding: 5px 18px;
@@ -297,25 +297,25 @@ QString BuildComposerStylesheet(bool dark) {
       color: #888078;
     }
     QPushButton#lscCancelButton, QPushButton#lscApplyButton, QPushButton#tceCancelButton, QPushButton#tceInsertButton {
-      background: #394451;
-      color: #e2e8ef;
-      border: 1px solid #495665;
+      background: @n4@;
+      color: @n18@;
+      border: 1px solid @n6@;
       border-radius: 4px;
       padding: 5px 16px;
       min-width: 78px;
     }
     QPushButton#lscCancelButton:hover:enabled, QPushButton#lscApplyButton:hover:enabled,
     QPushButton#tceCancelButton:hover:enabled, QPushButton#tceInsertButton:hover:enabled {
-      background: #424f5d;
+      background: @n5@;
       border-color: @edge@;
     }
     QPushButton#lscApplyButton:disabled {
-      color: #6d7885;
-      background: #323b46;
-      border-color: #3f4955;
+      color: @n9@;
+      background: @n3@;
+      border-color: @n5@;
     }
     QFrame#lscDivider {
-      background: #424d5b;
+      background: @n5@;
       max-height: 1px;
       min-height: 1px;
     }
@@ -324,24 +324,24 @@ QString BuildComposerStylesheet(bool dark) {
       background: transparent;
     }
     QSplitter::handle:horizontal:hover {
-      background: #3f4b59;
+      background: @n5@;
       border-radius: 3px;
     }
   )") : QStringLiteral(R"(
     QDialog#pointLabelStyleComposer, QDialog#pointLabelTextComponentEditor {
-      background: #f4f6f9;
-      color: #1f262e;
+      background: @n2@;
+      color: @n19@;
     }
     QTabWidget#labelStyleComposerTabs::pane {
-      border: 1px solid #cfd6df;
+      border: 1px solid @n4@;
       border-radius: 5px;
-      background: #ffffff;
+      background: @n1@;
       top: -1px;
     }
     QTabWidget#labelStyleComposerTabs QTabBar::tab {
-      background: #ebeff4;
-      color: #4f5c69;
-      border: 1px solid #cfd6df;
+      background: @n2@;
+      color: @n14@;
+      border: 1px solid @n4@;
       border-bottom: none;
       border-top-left-radius: 4px;
       border-top-right-radius: 4px;
@@ -350,84 +350,84 @@ QString BuildComposerStylesheet(bool dark) {
       font-weight: 500;
     }
     QTabWidget#labelStyleComposerTabs QTabBar::tab:selected {
-      background: #ffffff;
-      color: #1c232b;
+      background: @n1@;
+      color: @n19@;
       border-top: 2px solid @strong@;
       font-weight: 600;
     }
     QFrame#lscCard, QFrame#lscPreviewCard {
-      background: #ffffff;
-      border: 1px solid #d0d7e0;
+      background: @n1@;
+      border: 1px solid @n4@;
       border-radius: 5px;
     }
     QFrame#lscPreviewHeader {
-      background: #f1f4f8;
+      background: @n2@;
       border: none;
-      border-bottom: 1px solid #d0d7e0;
+      border-bottom: 1px solid @n4@;
       border-top-left-radius: 4px;
       border-top-right-radius: 4px;
     }
     QFrame#lscPreviewFooter {
-      background: #f6f8fb;
+      background: @n2@;
       border: none;
-      border-top: 1px solid #dce2ea;
+      border-top: 1px solid @n3@;
       border-bottom-left-radius: 4px;
       border-bottom-right-radius: 4px;
     }
     QLabel#lscPreviewTitle, QLabel#lscToolbarLabel {
-      color: #212932;
+      color: @n19@;
       font-weight: 600;
     }
     QLabel#lscPreviewBadge {
-      color: #495664;
-      background: #e3e8ef;
-      border: 1px solid #cbd3dd;
+      color: @n15@;
+      background: @n3@;
+      border: 1px solid @n4@;
       border-radius: 10px;
       padding: 2px 9px;
       font-size: 11px;
     }
     QLabel#lscPreviewMeta, QLabel#lscFooterHint {
-      color: #5e6b78;
+      color: @n13@;
       font-size: 11px;
     }
     QTreeWidget#lscGeneralTree, QTreeWidget#lscLayoutTree, QTreeWidget#lscDraggedTree, QTreeWidget#lscSummaryTree {
-      background: #ffffff;
-      border: 1px solid #d0d7e0;
+      background: @n1@;
+      border: 1px solid @n4@;
       border-radius: 5px;
       outline: none;
-      color: #1f262e;
+      color: @n19@;
       show-decoration-selected: 0;
     }
     QTreeWidget#lscGeneralTree::item, QTreeWidget#lscLayoutTree::item, QTreeWidget#lscDraggedTree::item, QTreeWidget#lscSummaryTree::item {
-      border-bottom: 1px solid #eef2f6;
+      border-bottom: 1px solid @n2@;
       padding: 2px 4px;
     }
     QTreeWidget#lscGeneralTree QHeaderView::section, QTreeWidget#lscLayoutTree QHeaderView::section, QTreeWidget#lscDraggedTree QHeaderView::section, QTreeWidget#lscSummaryTree QHeaderView::section {
-      background: #f1f4f8;
-      color: #4f5c69;
+      background: @n2@;
+      color: @n14@;
       border: none;
-      border-right: 1px solid #d8dfe7;
-      border-bottom: 1px solid #cfd6df;
+      border-right: 1px solid @n3@;
+      border-bottom: 1px solid @n4@;
       padding: 5px 8px;
       font-weight: 600;
       font-size: 11px;
     }
     QLineEdit, QComboBox, QDoubleSpinBox, QPlainTextEdit {
-      background: #ffffff;
-      color: #1f262e;
-      border: 1px solid #c3ccd6;
+      background: @n1@;
+      color: @n19@;
+      border: 1px solid @n5@;
       border-radius: 4px;
       padding: 2px 7px;
       selection-background-color: @fill@;
-      selection-color: #ffffff;
+      selection-color: @n1@;
     }
     QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {
       border-color: @strong@;
     }
     QToolButton#lscToolBtn, QToolButton#lscCompContentsPicker {
-      background: #f2f5f8;
-      color: #212932;
-      border: 1px solid #c5ced8;
+      background: @n2@;
+      color: @n19@;
+      border: 1px solid @n5@;
       border-radius: 4px;
     }
     QToolButton#lscToolBtn:hover:enabled, QToolButton#lscCompContentsPicker:hover:enabled {
@@ -435,16 +435,16 @@ QString BuildComposerStylesheet(bool dark) {
       border-color: @edge@;
     }
     QPushButton#lscColorBtn {
-      background: #ffffff;
-      color: #1f262e;
-      border: 1px solid #c3ccd6;
+      background: @n1@;
+      color: @n19@;
+      border: 1px solid @n5@;
       border-radius: 4px;
       padding: 2px 8px;
       text-align: left;
     }
     QPushButton#lscOkButton, QPushButton#tceOkButton {
       background: @fill@;
-      color: #ffffff;
+      color: @n1@;
       border: 1px solid @strong@;
       border-radius: 4px;
       padding: 5px 18px;
@@ -455,15 +455,15 @@ QString BuildComposerStylesheet(bool dark) {
       background: @fillHover@;
     }
     QPushButton#lscCancelButton, QPushButton#lscApplyButton, QPushButton#tceCancelButton, QPushButton#tceInsertButton {
-      background: #f2f5f8;
-      color: #1f262e;
-      border: 1px solid #c3ccd6;
+      background: @n2@;
+      color: @n19@;
+      border: 1px solid @n5@;
       border-radius: 4px;
       padding: 5px 16px;
       min-width: 78px;
     }
     QFrame#lscDivider {
-      background: #d0d7e0;
+      background: @n4@;
       max-height: 1px;
       min-height: 1px;
     }
@@ -472,7 +472,7 @@ QString BuildComposerStylesheet(bool dark) {
       background: transparent;
     }
   )");
-  return QtApplyAccent(base, dark) + "\n" + QtInputSubcontrolStyle(dark);
+  return QtApplyTheme(base, dark) + "\n" + QtInputSubcontrolStyle(dark);
 }
 
 std::string UniqueLabelStyleName(const std::vector<SurveyPointLabelStyleDefinition>& styles,
@@ -1076,9 +1076,8 @@ bool RunTextComponentEditor(QWidget* parent, QString* contents, int displayPreci
   auto* previewLabel = new QLabel(rightCard);
   previewLabel->setObjectName(QStringLiteral("tcePreview"));
   previewLabel->setWordWrap(true);
-  previewLabel->setStyleSheet(
-      dark ? QStringLiteral("background:#2a333d; border:1px solid #404c5b; border-radius:4px; padding:6px 8px; color:#d4dee8;")
-           : QStringLiteral("background:#f3f6fa; border:1px solid #d0d7e0; border-radius:4px; padding:6px 8px; color:#242d36;"));
+  previewLabel->setStyleSheet(QtApplyTheme(
+      QStringLiteral("background:@n3/2@; border:1px solid @n5/4@; border-radius:4px; padding:6px 8px; color:@n17/18@;"), dark));
   rightBox->addWidget(previewLabel);
   body->addWidget(rightCard, 1);
 
@@ -1431,7 +1430,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   auto* sep = new QFrame(compBarFrame);
   sep->setFrameShape(QFrame::VLine);
   sep->setFixedHeight(16);
-  sep->setStyleSheet(dark ? QStringLiteral("color:#465362;") : QStringLiteral("color:#ccd4de;"));
+  sep->setStyleSheet(QtApplyTheme(QStringLiteral("color:@n6/4@;"), dark));
   compBar->addWidget(sep);
   auto* upCompBtn = makeTool("lscMoveComponentUp", ToolGlyph::MoveUp, QStringLiteral("Move component up"));
   auto* downCompBtn = makeTool("lscMoveComponentDown", ToolGlyph::MoveDown, QStringLiteral("Move component down"));

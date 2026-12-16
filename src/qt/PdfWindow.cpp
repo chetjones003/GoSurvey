@@ -1,5 +1,5 @@
 #include "PdfWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "PdfCanvas.hpp"
 #include "PdfRibbon.hpp"
 #include "EditorWindow.hpp"
@@ -88,8 +88,8 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRect track = rect().adjusted(0, 0, -1, -1);
-    painter.setPen(QColor(dark ? "#525d65" : "#aebbc8"));
-    painter.setBrush(QColor(dark ? "#2b3339" : "#ffffff"));
+    painter.setPen(QColor(QtNeutral(dark, 6)));
+    painter.setBrush(QColor(QtNeutral(dark, 2, 1)));
     painter.drawRoundedRect(track, 3, 3);
     const int chunkWidth = std::min(64, std::max(28, width() / 8));
     const QRect chunk((width() - chunkWidth) / 2, 1, chunkWidth, std::max(1, height() - 2));
@@ -112,7 +112,7 @@ QColor PdfVerdictTextColor(pdfview::Verdict verdict, bool dark) {
     case pdfview::Verdict::Check: return QColor("#7a5800");
     case pdfview::Verdict::Blunder: return QColor("#b42318");
   }
-  return dark ? QColor("#f4f7f8") : QColor("#30353b");
+  return QColor(QtNeutral(dark, 19, 17));
 }
 }
 
@@ -122,7 +122,7 @@ QIcon NavIcon(const QString& kind) {
   pixmap.fill(Qt::transparent);
   QPainter p(&pixmap);
   p.setRenderHint(QPainter::Antialiasing);
-  const QColor ink(qApp->property("cadLightTheme").toBool() ? "#414b54" : "#e8eef9");
+  const QColor ink(QtNeutral(!qApp->property("cadLightTheme").toBool(), 19, 16));
   p.setPen(Qt::NoPen);
   p.setBrush(ink);
   const auto triangle = [&](bool left, double x) {
@@ -330,7 +330,7 @@ public:
       painter->setBrush(dark ? QColor(224, 152, 62, 30) : QColor(180, 102, 14, 22));
       painter->drawRoundedRect(cell, 6, 6);
     } else if (hovered) {
-      painter->setPen(QPen(dark ? QColor("#475662") : QColor("#c8d2dc"), 1.0));
+      painter->setPen(QPen(QColor(QtNeutral(dark, 6, 4)), 1.0));
       painter->setBrush(dark ? QColor(255, 255, 255, 10) : QColor(24, 38, 56, 8));
       painter->drawRoundedRect(cell, 6, 6);
     }
@@ -339,10 +339,10 @@ public:
     const QRectF art(cell.left() + (cell.width() - sheet.width()) / 2, cell.top() + 3, sheet.width(), sheet.height());
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
     painter->drawPixmap(art, picture, QRectF(picture.rect()));
-    painter->setPen(QPen(dark ? QColor("#505e6b") : QColor("#b8c2cd"), 1));
+    painter->setPen(QPen(QColor(QtNeutral(dark, 7, 6)), 1));
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(art);
-    painter->setPen(selected ? QColor(dark ? "#fff5e8" : "#1a2229") : option.palette.text().color());
+    painter->setPen(selected ? QColor(dark ? "#fff5e8" : QtNeutral(dark, 19)) : option.palette.text().color());
     painter->drawText(QRectF(cell.left(), art.bottom() + 1, cell.width(), 15), Qt::AlignCenter,
                       index.data(Qt::DisplayRole).toString());
     painter->restore();
@@ -358,8 +358,8 @@ void PdfWindow::ApplyAppearance() {
   // The revision-cloud split button uses a thin divider and a crisp vector chevron.
   const QString chevron = QtAsset(darkAppearance ? "icons/spin_down_dark.svg" : "icons/spin_down_light.svg")
       .replace(QChar(92), QChar('/'));
-  const QString cloudDivider = darkAppearance ? "#475662" : "#cbd4de";
-  const QString cloudHover = darkAppearance ? "#3f4c5a" : "#e9eff5";
+  const QString cloudDivider = QtNeutral(darkAppearance, 6, 4);
+  const QString cloudHover = QtNeutral(darkAppearance, 5, 2);
   appearance += QString(
       "#pdfCloudButton{padding-right:0;}"
       "#pdfCloudButton::menu-button{border:none;border-left:1px solid %1;width:18px;border-top-right-radius:5px;border-bottom-right-radius:5px;}"
@@ -2857,7 +2857,7 @@ void PdfWindow::DrawAuditOverlay(QPainter& painter) {
   painter.setPen(QPen(color.darker(135), 1));
   painter.setBrush(light ? QColor(250, 252, 254, 242) : QColor(45, 54, 64, 232));
   painter.drawRoundedRect(label, 5, 5);
-  painter.setPen(light ? QColor("#20262d") : Qt::white);
+  painter.setPen(light ? QColor(QtNeutral(!light, 19)) : Qt::white);
   painter.drawText(label, Qt::AlignCenter,
       QString("%1: %2%").arg(QString::fromUtf8(pdfview::VerdictName(result.verdict))).arg(result.pct, 0, 'f', 2));
   painter.restore();

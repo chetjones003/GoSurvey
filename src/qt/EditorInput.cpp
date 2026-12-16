@@ -1,5 +1,5 @@
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "EditorViewport.hpp"
 #include "EditorChrome.hpp"
 #include "CadSnap.hpp"
@@ -112,7 +112,7 @@ bool IsShortDefault(const QString& value) {
   return !value.isEmpty() && value.size() <= 16 && !wordy.match(value).hasMatch();
 }
 
-QString MutedTextColor(bool dark) { return dark ? "#93a1ad" : "#66727e"; }
+QString MutedTextColor(bool dark) { return QtNeutral(dark, 12); }
 
 QString OptionSeparator(bool dark) {
   return QString("<span style=\"color:%1;\">&nbsp;&nbsp;&middot;&nbsp;&nbsp;</span>").arg(MutedTextColor(dark));
