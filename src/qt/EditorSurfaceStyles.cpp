@@ -9,6 +9,7 @@
 // The contour interval pair is validated as you type (REQ-070's specific message beside the fields)
 // and reaches the style only while it is valid; OK is disabled while it is not.
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
 #include "EditorViewport.hpp"
@@ -71,6 +72,7 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
 
   QDialog dialog(this);
   dialog.setObjectName("surfaceStyleDialog");
+  OpenAsStyleEditor(dialog);
   dialog.setWindowTitle(surfacesTitle ? "Surfaces" : "Surface Style");
   dialog.resize(860, 500);
   auto* root = new QVBoxLayout(&dialog);
