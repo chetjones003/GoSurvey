@@ -105,6 +105,8 @@ set_source_files_properties(
   src/qt/EditorViewportTracking.cpp src/qt/EditorViewportControls.cpp
   src/qt/EditorAlignmentCreate.cpp src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorContextMenu.cpp src/qt/EditorLayerManager.cpp
+  # Their file-local helpers (Utf8, StdUtf8, BoolLabel, FromUtf8, ...) share names with other files'.
+  src/qt/EditorPointStyleDialog.cpp src/qt/EditorPointTableDialog.cpp
   src/renderer/src/ViewportRenderer.cpp src/renderer/src/ViewportDevice.cpp
   src/renderer/src/ViewportHatchPass.cpp src/renderer/src/ViewportThumbnailCapture.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
