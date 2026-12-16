@@ -246,12 +246,12 @@ QString AdjustmentChromeStyle(bool dark) {
       padding: 4px 11px; font-size: 11px; font-weight: 500;
     }
     QPushButton:hover { background: @n5@; border-color: @n7@; color: @n19@; }
-    QPushButton:disabled { color: @n9@; background: @n3@; border-color: @n5@; }
+    QPushButton:disabled { color: @n11@; background: @n3@; border-color: @n5@; }
     QPushButton#issue915ApplySettings {
       background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600; padding: 4px 12px;
     }
     QPushButton#issue915ApplySettings:hover { background: @selectionHover@; color: @n20@; }
-    QPushButton#issue915ApplySettings:disabled { background: @n4@; color: @n9@; border-color: @n5@; }
+    QPushButton#issue915ApplySettings:disabled { background: @n4@; color: @n11@; border-color: @n5@; }
     QStatusBar { background: @n3@; border-top: 1px solid @n5@; min-height: 24px; padding: 0 8px; }
     QStatusBar::item { border: 0; }
     QStatusBar QLabel { color: @n14@; font-size: 11px; }
@@ -383,13 +383,13 @@ QString AdjustmentToolbarStyle(bool dark) {
     }
     QToolButton:hover:!disabled { background: @n5@; border-color: @n6@; color: @n20@; }
     QToolButton:pressed { background: @selection@; border-color: @strong@; color: #fff7ec; }
-    QToolButton:disabled { background: transparent; color: @n9@; border-color: transparent; }
+    QToolButton:disabled { background: transparent; color: @n11@; border-color: transparent; }
     QToolButton#adjustmentRunButton {
       background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600; padding: 4px 12px;
     }
     QToolButton#adjustmentRunButton:hover:!disabled { background: @selectionHover@; color: @n20@; }
     QToolButton#adjustmentRunButton:pressed { background: @fill@; color: @n20@; }
-    QToolButton#adjustmentRunButton:disabled { background: @n4@; color: @n9@; border-color: @n5@; }
+    QToolButton#adjustmentRunButton:disabled { background: @n4@; color: @n11@; border-color: @n5@; }
   )") : QString::fromLatin1(R"(
     QToolBar#adjustmentToolbar {
       background: @n1@; border: 0; border-bottom: 1px solid @n4@; padding: 5px 8px; spacing: 4px;

@@ -250,7 +250,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     #ribbonTabMenu:hover, #ribbonCompactLayers:hover { background:@n5@; border-color:@n7@; }
     #ribbon QToolButton:hover, #ribbonSharedLayers QToolButton:hover { background:@n5@; border-color:@n6@; color:@n20@; }
     #ribbon QToolButton:pressed, #ribbon QToolButton:checked, #ribbon QToolButton:open, #ribbonSharedLayers QToolButton:pressed, #ribbonSharedLayers QToolButton:checked, #ribbonSharedLayers QToolButton:open { background:@selection@; border-color:@strong@; color:#fff7ec; }
-    #ribbon QToolButton:disabled, #ribbonSharedLayers QToolButton:disabled { color:@n9@; background:transparent; border-color:transparent; }
+    #ribbon QToolButton:disabled, #ribbonSharedLayers QToolButton:disabled { color:@n11@; background:transparent; border-color:transparent; }
     #ribbon QWidget[ribbonPanel="true"] { background:transparent; border-right:1px solid @n5@; }
     #ribbonSharedLayers { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 @n4@,stop:1 @n3@); border:1px solid @n6@; border-radius:6px; }
     #ribbonSharedLayers QWidget[ribbonPanel="true"] { background:transparent; border:0; }
@@ -306,7 +306,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QComboBox QAbstractItemView QScrollBar::handle:vertical:hover { background:rgba(164,182,196,155); }
     QComboBox QAbstractItemView QScrollBar::add-line:vertical, QComboBox QAbstractItemView QScrollBar::sub-line:vertical, QComboBox QAbstractItemView QScrollBar::add-page:vertical, QComboBox QAbstractItemView QScrollBar::sub-page:vertical { background:transparent; height:0; }
     QLineEdit:focus, QAbstractSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus, QTableWidget:focus, QTableView:focus, QTreeView:focus, QListWidget:focus { border:1px solid @strong@; }
-    QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background:@n3@; color:@n9@; border-color:@n5@; }
+    QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled { background:@n3@; color:@n11@; border-color:@n5@; }
     QPushButton { background:@n4@; color:@n19@; border:1px solid @n6@; border-radius:5px; padding:4px 12px; min-height:19px; font-weight:500; }
     QPushButton:hover { background:@n5@; border-color:@n8@; color:@n20@; }
     QPushButton:pressed, QPushButton:checked { background:@selection@; border-color:@strong@; color:@onTint@; }
@@ -315,7 +315,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QDialogButtonBox QPushButton:default, QPushButton#settingsOk, QPushButton#pdfAttachConfirm, QPushButton[primaryAction="true"], QPushButton[primary="true"] { background:@fill@; color:@n20@; border:1px solid @strong@; font-weight:600; }
     QDialogButtonBox QPushButton:default:hover, QPushButton#settingsOk:hover, QPushButton#pdfAttachConfirm:hover, QPushButton[primaryAction="true"]:hover, QPushButton[primary="true"]:hover { background:@fillHover@; border-color:@link@; color:@n20@; }
     QDialogButtonBox QPushButton:default:pressed, QPushButton#settingsOk:pressed, QPushButton#pdfAttachConfirm:pressed, QPushButton[primaryAction="true"]:pressed, QPushButton[primary="true"]:pressed { background:@fillPressed@; color:@n20@; }
-    QPushButton:disabled, QDialogButtonBox QPushButton:default:disabled, QPushButton[primaryAction="true"]:disabled, QPushButton[primary="true"]:disabled { background:@n4@; color:@n9@; border-color:@n5@; font-weight:500; }
+    QPushButton:disabled, QDialogButtonBox QPushButton:default:disabled, QPushButton[primaryAction="true"]:disabled, QPushButton[primary="true"]:disabled { background:@n4@; color:@n11@; border-color:@n5@; font-weight:500; }
     QAbstractItemView::indicator { width:14px; height:14px; border-radius:3px; border:1px solid @n8@; background:@n3@; }
     QAbstractItemView::indicator:hover { border-color:@strong@; }
     QAbstractItemView::indicator:checked { background:@fill@; border-color:@strong@; }
@@ -370,7 +370,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     #dynamicInput QLineEdit:focus { border:1px solid @strong@; }
     QMenu { background:@n3@; color:@n19@; border:1px solid @n6@; border-radius:7px; padding:5px; }
     QMenu::item { padding:5px 24px 5px 24px; border:1px solid transparent; border-radius:4px; margin:1px 0; background:transparent; }
-    QMenu::item:disabled { color:@n10@; background:transparent; border-color:transparent; }
+    QMenu::item:disabled { color:@n11@; background:transparent; border-color:transparent; }
     QMenu::item:selected { background:@selection@; color:#fff8f0; border:1px solid @edge@; }
     QMenu::separator { height:1px; background:@n5@; margin:5px 8px; }
     QMenu::icon { padding-left:6px; }

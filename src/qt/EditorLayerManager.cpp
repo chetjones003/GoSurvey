@@ -101,7 +101,7 @@ QString LayerManagerStyle(bool dark) {
       QToolButton { border:1px solid transparent; border-radius:5px; padding:3px 7px; background:transparent; color:@n18@; }
       QToolButton:hover { border-color:@n6@; background:@n4@; color:@n20@; }
       QToolButton:checked { border-color:@strong@; background:@selection@; color:@onTint@; }
-      QToolButton:disabled { color:@n9@; }
+      QToolButton:disabled { color:@n11@; }
       QTableWidget::item { padding:0 5px; border-bottom:1px solid @n4@; border-right:1px solid @n4@; }
       QTableWidget::item:selected { background:@selection@; color:#fff8f0; }
       QTableWidget QLineEdit { border:1px solid @n6@; border-radius:3px; padding:0 4px; min-height:0; }

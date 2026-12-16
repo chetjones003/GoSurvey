@@ -72,7 +72,7 @@ QString VerdictButtonStyle(bool haveVerdict, Verdict worst) {
   const bool dark = !qApp->property("cadLightTheme").toBool();
   const char* base = !haveVerdict ? QtAccentFor(true).fill : worst == Verdict::Good ? "#2b8c47" : worst == Verdict::Check ? "#bd8014" : "#bd3833";
   const QString disabledStyle =
-      QtApplyTheme(QStringLiteral("QPushButton:disabled{background:@n4/2@;color:@n9@;border:1px solid @n5/4@;}"), dark);
+      QtApplyTheme(QStringLiteral("QPushButton:disabled{background:@n4/2@;color:@n11/9@;border:1px solid @n5/4@;}"), dark);
   return QString("QPushButton{background:%1;color:white;font-weight:600;border:1px solid rgba(255,255,255,95);"
                  "border-radius:5px;padding:2px 10px;} ").arg(base) + disabledStyle;
 }

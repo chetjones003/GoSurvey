@@ -117,7 +117,7 @@ QIcon MakeToolIcon(ToolGlyph glyph, bool dark) {
   const QColor normal = (glyph == ToolGlyph::Delete)
                             ? (dark ? QColor(232, 122, 114) : QColor(186, 56, 48))
                             : (dark ? QColor(220, 227, 234) : QColor(42, 50, 60));
-  const QColor disabled = dark ? QColor(100, 109, 120) : QColor(168, 176, 186);
+  const QColor disabled = dark ? QColor(QtNeutral(true, 11)) : QColor(168, 176, 186);
   icon.addPixmap(drawVariant(normal), QIcon::Normal, QIcon::Off);
   icon.addPixmap(drawVariant(disabled), QIcon::Disabled, QIcon::Off);
   return icon;
@@ -234,7 +234,7 @@ QString BuildComposerStylesheet(bool dark) {
       background: @n2@;
     }
     QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled, QPlainTextEdit:disabled {
-      color: @n9@;
+      color: @n11@;
       background: @n3@;
       border-color: @n5@;
     }
@@ -294,7 +294,7 @@ QString BuildComposerStylesheet(bool dark) {
     QPushButton#lscOkButton:disabled {
       background: #574e42;
       border-color: #61584b;
-      color: #888078;
+      color: #a89f95;
     }
     QPushButton#lscCancelButton, QPushButton#lscApplyButton, QPushButton#tceCancelButton, QPushButton#tceInsertButton {
       background: @n4@;
@@ -310,7 +310,7 @@ QString BuildComposerStylesheet(bool dark) {
       border-color: @edge@;
     }
     QPushButton#lscApplyButton:disabled {
-      color: @n9@;
+      color: @n11@;
       background: @n3@;
       border-color: @n5@;
     }

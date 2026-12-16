@@ -158,7 +158,7 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfRibbon QToolButton { font-size: 11px; padding: 1px 6px; border-radius: 5px; color: @n18@; border: 1px solid transparent; background: transparent; }
     #pdfRibbon QToolButton:hover { background: @n5@; border-color: @n6@; color: @n20@; }
     #pdfRibbon QToolButton:pressed, #pdfRibbon QToolButton:checked, #pdfRibbon QToolButton:open { background: @selection@; border-color: @strong@; color: #fff7ec; }
-    #pdfRibbon QToolButton:disabled { color: @n9@; background: transparent; border-color: transparent; }
+    #pdfRibbon QToolButton:disabled { color: @n11@; background: transparent; border-color: transparent; }
     #pdfRibbon QWidget[ribbonPanel="true"] { background: transparent; border-right: 1px solid @n5@; }
     #pdfRibbon QLabel, #pdfRibbon QCheckBox { color: @n18@; font-size: 11px; }
     #pdfRibbon QSpinBox, #pdfRibbon QDoubleSpinBox, #pdfRibbon QComboBox { background: @n3@; border: 1px solid @n5@; border-radius: 4px; padding: 0 20px 0 6px; min-height: 18px; font-size: 11px; color: @n19@; }
@@ -166,7 +166,7 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfRibbon QSpinBox:focus, #pdfRibbon QDoubleSpinBox:focus, #pdfRibbon QComboBox:focus, #pdfRibbon QComboBox:on { border-color: @strong@; }
     #pdfRibbon QPushButton { background: @n4@; border: 1px solid @n6@; border-radius: 5px; padding: 2px 10px; color: @n18@; font-size: 11px; font-weight: 500; }
     #pdfRibbon QPushButton:hover { background: @n5@; border-color: @n7@; color: @n20@; }
-    #pdfRibbon QPushButton:disabled { color: @n9@; background: @n3@; border-color: @n5@; }
+    #pdfRibbon QPushButton:disabled { color: @n11@; background: @n3@; border-color: @n5@; }
     QDockWidget#pdfThumbnails { background: @n3@; color: @n19@; border: 1px solid @n6@; border-radius: 5px; }
     #pdfSideStrip { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 @n4@,stop:1 @n3@); border-bottom: 1px solid @n5@; }
     #pdfSideStrip QToolButton { font-size: 11px; font-weight: 500; color: @n13@; border: 1px solid transparent; border-radius: 5px; padding: 2px 9px; background: transparent; }
@@ -253,7 +253,7 @@ inline QString WorkflowDialogStyleSheet(bool dark) {
     QDialog { background: @n3@; color: @n19@; }
     QDialog#pdfCoordinateReview { background: @n3@; border: 1px solid @n6@; border-radius: 8px; }
     QLabel { color: @n18@; }
-    QLabel:disabled { color: @n9@; }
+    QLabel:disabled { color: @n11@; }
     QCheckBox { color: @n18@; spacing: 6px; }
     QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid @n8@; border-radius: 3px; background: @n2@; }
     QCheckBox::indicator:checked { background: @fill@; border-color: @strong@; image: url(@checkmark@); }
@@ -262,7 +262,7 @@ inline QString WorkflowDialogStyleSheet(bool dark) {
     QPushButton:disabled { color: @n8@; background: @n3@; border-color: @n5@; }
     QPushButton[pdfPrimaryAction="true"] { background: @selection@; border-color: @strong@; color: @onTint@; font-weight: 600; }
     QPushButton[pdfPrimaryAction="true"]:hover { background: @selectionHover@; color: @n20@; }
-    QPushButton[pdfPrimaryAction="true"]:disabled { background: @n4@; border-color: @n5@; color: @n9@; }
+    QPushButton[pdfPrimaryAction="true"]:disabled { background: @n4@; border-color: @n5@; color: @n11@; }
     QLineEdit, QDoubleSpinBox, QSpinBox { background: @n2@; border: 1px solid @n6@; border-radius: 5px; padding: 2px 6px; color: @n19@; selection-background-color: @fill@; selection-color: @n20@; }
     QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus { border: 1px solid @strong@; }
     QTableWidget { background: @n2@; alternate-background-color: @n3@; border: 1px solid @n5@; border-radius: 6px; color: @n18@; gridline-color: @n4@; selection-background-color: @selection@; selection-color: #fff8f0; outline: 0; }
