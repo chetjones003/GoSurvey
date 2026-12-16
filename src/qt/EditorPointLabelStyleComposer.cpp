@@ -1,6 +1,7 @@
 #include <GoSurvey/Core/Units.hpp>
 // Modal Civil 3D-style Label Style Composer for Point Label Styles (Toolspace -> Settings -> Point -> Label Styles).
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "QtTheme.hpp"
 
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
@@ -1250,6 +1251,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
 
   NoEscDialog dialog(window);
   dialog.setObjectName(QStringLiteral("pointLabelStyleComposer"));
+  OpenAsStyleEditor(dialog);
   dialog.setWindowModality(Qt::WindowModal);
   dialog.setWindowTitle(QStringLiteral("Label Style Composer - ") + Utf8(working.name));
   dialog.setStyleSheet(BuildComposerStylesheet(dark));

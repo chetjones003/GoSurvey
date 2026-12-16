@@ -18,6 +18,7 @@
 #include <QPalette>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScreen>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -324,10 +325,10 @@ void EditorWindow::ShowUpdateDialog() {
     dialog->layout()->activate();
     const QSize before = dialog->size();
     dialog->adjustSize();
-    // The height changes between phases; re-centre over the window so the buttons cannot grow
-    // off the bottom of the screen. Only on a size change, so a dragged dialog stays put.
-    if (dialog->size() != before)
-      dialog->move(geometry().center() - QPoint(dialog->width() / 2, dialog->height() / 2));
+    // The height changes between phases; re-centre on the screen, where it opened, so the buttons
+    // cannot grow off the bottom of it. Only on a size change, so a dragged dialog stays put.
+    if (const QScreen* screen = this->screen(); screen && dialog->size() != before)
+      dialog->move(screen->availableGeometry().center() - QPoint(dialog->width() / 2, dialog->height() / 2));
   };
   // A navy banner carries the branding; the content sits beneath it.
   dialog->setFixedWidth(600);
