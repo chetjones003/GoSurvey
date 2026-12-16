@@ -229,6 +229,10 @@ private:
   void CopyPointLabelStyle(const QString& styleName);
   void CreatePointLabelStyle();
   void DeletePointLabelStyle(const QString& styleName);
+  void EditPointStyle(const QString& styleName);
+  void CopyPointStyle(const QString& styleName);
+  void CreatePointStyle();
+  void DeletePointStyle(const QString& styleName);
   void ShowProjectPointWarning();
   void ShowPointTransfer(bool importing);
   void ShowSurveyReports();

@@ -2,7 +2,7 @@
 #include "EditorViewport.hpp"
 #include "EditorLayerManager.hpp"
 #include "QtAnnotations.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include <QLabel>
 #include "QtViewCube.hpp"
 #include <QApplication>
@@ -725,9 +725,9 @@ void EditorViewport::ShowObjectHoverCard() {
   };
   const bool dark = !qApp->property("cadLightTheme").toBool();
   const QtAccent& accent = QtAccentFor(dark);
-  const QString foreground = dark ? QStringLiteral("#f4f7fa") : QStringLiteral("#202a33");
+  const QString foreground = QString(QtNeutral(dark, 19));
   const QString secondary = QString::fromLatin1(accent.quiet);
-  const QString divider = dark ? QStringLiteral("#44515b") : QStringLiteral("#dde3e8");
+  const QString divider = QString(QtNeutral(dark, 7, 3));
   QString card;
   const auto title = [&](const QString& name) {
     card += QStringLiteral("<tr><td colspan='2' style='padding-bottom:2px;'>"
@@ -804,10 +804,7 @@ void EditorViewport::ShowObjectHoverCard() {
     }
   }
   if (card.isEmpty()) return;
-  m_ObjectHoverCard->setStyleSheet(QtApplyAccent(dark
-      ? "QLabel { background:#20272e; color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
-        " border-radius:8px; padding:9px 12px; }"
-      : "QLabel { background:#f8fafc; color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
+  m_ObjectHoverCard->setStyleSheet(QtApplyTheme("QLabel { background:@n4/1@; color:@n19@; border:1px solid @n7/5@; border-top:2px solid @edge@;"
         " border-radius:8px; padding:9px 12px; }", dark));
   m_ObjectHoverCard->setText(QStringLiteral("<table width='100%' cellspacing='1' cellpadding='0'>%1</table>").arg(card));
   m_ObjectHoverCard->adjustSize();

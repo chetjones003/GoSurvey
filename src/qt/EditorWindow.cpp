@@ -5,7 +5,7 @@
 #include "EditorSectionSheetsDialog.hpp"  // REQ-519.3
 #include "DrawingDocumentTabBar.hpp"
 #include "StylePreview.hpp"
-#include "QtAccent.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorChrome.hpp"
 #include "QtAppearance.hpp"
 #include "TopographicArtwork.hpp"
@@ -168,7 +168,7 @@ class TopographicStartBody final : public QWidget {
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     const bool dark = !qApp->property("cadLightTheme").toBool();
-    painter.fillRect(rect(), dark ? QColor("#1c2024") : QColor("#f5f6f7"));
+    painter.fillRect(rect(), QColor(QtNeutral(dark, 3, 2)));
     if (!dark) return;
     const qreal cornerWidth = width() * .35;
     const qreal cornerHeight = cornerWidth * 220.0 / 300.0;
@@ -1926,12 +1926,13 @@ void EditorWindow::RefreshToolspace() {
     toolspace::StyleItem(point, Glyph::SurveyPoints, RowKind::Root, dark);
     point->setData(0, Qt::UserRole + 1, "pointSettingsFolder");
     settingsFolder(point, "User-Defined Property Classifications", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
-    auto* pointStyleFolder = settingsFolder(point, "Point Styles", "settingsFolder",
+    auto* pointStyleFolder = settingsFolder(point, "Point Styles", "pointStylesFolder",
                                             Glyph::PointStyle, static_cast<int>(m_State.drawing.surveyPointStyles.size()));
     for (const auto& pointStyle : m_State.drawing.surveyPointStyles) {
       auto* entry = new QTreeWidgetItem(pointStyleFolder, {QString::fromUtf8(pointStyle.name.c_str())});
       toolspace::StyleItem(entry, Glyph::PointStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "pointStyle");
+      entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(pointStyle.name.c_str()));
     }
     auto* pointLabelFolder = settingsFolder(point, "Label Styles", "pointLabelStylesFolder",
                                             Glyph::TextStyle, static_cast<int>(m_State.drawing.surveyPointLabelStyles.size()));
@@ -2215,9 +2216,9 @@ void EditorWindow::RefreshRecentDrawings() {
   }
   const auto recentDrawingStore = std::make_shared<const std::filesystem::path>(dir / "gosurvey-recent.json");
   const bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
-  const QString cardBg = dark ? "#242a2f" : "#ffffff";
-  const QString cardEdge = dark ? "#3c444a" : "#c5c8cb";
-  const QString cardHover = dark ? "#30373c" : "#f0f1f2";
+  const QString cardBg = QtNeutral(dark, 4, 1);
+  const QString cardEdge = QtNeutral(dark, 6, 5);
+  const QString cardHover = QtNeutral(dark, 5, 2);
   size_t index = 0;
   for (const auto& entry : entries) {
     if (index >= visibleEntries) break;
@@ -2234,10 +2235,10 @@ void EditorWindow::RefreshRecentDrawings() {
       thumbnail = QPixmap::fromImage(savedThumbnail);
     } else {
       thumbnail = QPixmap(320, 144);
-      thumbnail.fill(QColor(dark ? "#171b1e" : "#303234"));
+      thumbnail.fill(QColor(QtNeutral(dark, 3, 18)));
       QPainter painter(&thumbnail);
       painter.setRenderHint(QPainter::Antialiasing);
-      painter.setPen(QColor(dark ? QtAccentFor(true).strong : "#c8cbce"));
+      painter.setPen(QColor(dark ? QtAccentFor(true).strong : QtNeutral(dark, 5)));
       painter.setFont(QFont("Segoe UI", 24, QFont::DemiBold));
       painter.drawText(thumbnail.rect(), Qt::AlignCenter, "DWG");
     }
@@ -2329,10 +2330,10 @@ void EditorWindow::RefreshRecentDrawings() {
     identityLayout->setContentsMargins(0, 0, 0, 0);
     identityLayout->setSpacing(1);
     auto* title = new QLabel(name, identity);
-    title->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(dark ? "#f1f8fc" : "#202b36"));
+    title->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(QtNeutral(dark, 19)));
     title->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto* fileName = new QLabel(QFileInfo(path).fileName(), identity);
-    fileName->setStyleSheet(QString("font-size:11px; color:%1; border:0;").arg(dark ? "#9db5c5" : "#6b7884"));
+    fileName->setStyleSheet(QString("font-size:11px; color:%1; border:0;").arg(QtNeutral(dark, 14, 12)));
     fileName->setAttribute(Qt::WA_TransparentForMouseEvents);
     identityLayout->addWidget(title);
     identityLayout->addWidget(fileName);
@@ -2341,11 +2342,11 @@ void EditorWindow::RefreshRecentDrawings() {
     preview->setFixedSize(92, 36);
     preview->setPixmap(thumbnail.scaled(preview->size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
     preview->setAlignment(Qt::AlignCenter);
-    preview->setStyleSheet(QString("background:%1; border:1px solid %2; border-radius:5px;").arg(dark ? "#171b1e" : "#edf1f4", cardEdge));
+    preview->setStyleSheet(QString("background:%1; border:1px solid %2; border-radius:5px;").arg(QtNeutral(dark, 3, 2), cardEdge));
     preview->setAttribute(Qt::WA_TransparentForMouseEvents);
     row->addWidget(preview, 1);
     auto* modified = new QLabel(lastOpened, tile);
-    modified->setStyleSheet(QString("font-size:11px; line-height:1.3; color:%1; border:0;").arg(dark ? "#d1e0e9" : "#45525e"));
+    modified->setStyleSheet(QString("font-size:11px; line-height:1.3; color:%1; border:0;").arg(QtNeutral(dark, 17, 15)));
     modified->setAttribute(Qt::WA_TransparentForMouseEvents);
     row->addWidget(modified, 1);
     auto* location = new QWidget(tile);
@@ -2356,7 +2357,7 @@ void EditorWindow::RefreshRecentDrawings() {
     folderIcon->setPixmap(style()->standardIcon(QStyle::SP_DirIcon).pixmap(20, 20));
     folderIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto* folderText = new QLabel(tile->fontMetrics().elidedText(folder, Qt::ElideMiddle, 250), location);
-    folderText->setStyleSheet(QString("font-size:11px; color:%1; border:0;").arg(dark ? "#d1e0e9" : "#45525e"));
+    folderText->setStyleSheet(QString("font-size:11px; color:%1; border:0;").arg(QtNeutral(dark, 17, 15)));
     folderText->setAttribute(Qt::WA_TransparentForMouseEvents);
     locationLayout->addWidget(folderIcon);
     locationLayout->addWidget(folderText, 1);
@@ -2387,7 +2388,7 @@ void EditorWindow::RefreshRecentDrawings() {
     empty->setObjectName("recentDrawingEmptyState");
     empty->setWordWrap(true);
     empty->setStyleSheet(QString("color:%1; background:%2; border:1px solid %3; border-radius:7px; padding:6px; font-size:13px;")
-        .arg(dark ? "#c0cbd2" : "#4e5963", cardBg, cardEdge));
+        .arg(QtNeutral(dark, 16, 14), cardBg, cardEdge));
     rows->addWidget(empty);
   } else {
     rows->addStretch(1);
@@ -2458,8 +2459,9 @@ void EditorWindow::RefreshRecentProjects() {
     tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     const bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
     tile->setStyleSheet(dark
-        ? QtApplyAccent("QToolButton { text-align:left; padding:3px 8px; border:0; border-bottom:1px solid #3c444a; border-radius:0; background:transparent; } QToolButton:hover { background:#30373c; }", true)
-        : "QToolButton { text-align:left; padding:3px 8px; border:1px solid #c5c8cb; border-radius:6px; background:#ffffff; } QToolButton:hover { border-color:#92979c; background:#f0f1f2; }");
+        ? QtApplyTheme("QToolButton { text-align:left; padding:3px 8px; border:0; border-bottom:1px solid @n6@; border-radius:0; background:transparent; } QToolButton:hover { background:@n5@; }", true)
+        : QtApplyTheme("QToolButton { text-align:left; padding:3px 8px; border:1px solid @n5@; border-radius:6px; background:@n1@; } QToolButton:hover { border-color:@n9@; background:@n2@; }", false));
+
     tile->setToolTip(name + "\n" + projectFolder + "\n" + lastOpened);
     const auto openRecentProject = [this, path, recentProjectStore]() noexcept {
       RunUiActionSafely([&] {

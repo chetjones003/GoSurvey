@@ -8,7 +8,7 @@
 #include "EditorWindow.hpp"
 #include "NonDismissableDialog.hpp"
 #include "ProjectFiles.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "io/src/CadPointCloudE57.hpp"
 #include "io/src/CadPointCloudLas.hpp"
 #include "io/src/CadPointCloudLaz.hpp"
@@ -101,13 +101,10 @@ QString PointCloudErrorStyle(bool dark) {
   return dark ? QStringLiteral("color:#ff8f8f;") : QStringLiteral("color:#b33128;");
 }
 QString PointCloudNoteStyle(bool dark) {
-  return dark ? QStringLiteral("color:#93a4b2;") : QStringLiteral("color:#5b6b7a;");
+  return QtApplyTheme(QStringLiteral("color:@n13@;"), dark);
 }
 QString PointCloudDialogStyle(bool dark) {
-  return QtApplyAccent(dark
-      ? QStringLiteral("QFrame#pointCloudCard { background:#1d2227; border:1px solid #2e3740; border-left:3px solid @strong@; "
-                       "border-top-left-radius:2px; border-bottom-left-radius:2px; border-top-right-radius:6px; border-bottom-right-radius:6px; }")
-      : QStringLiteral("QFrame#pointCloudCard { background:#ffffff; border:1px solid #cfd8e2; border-left:3px solid @strong@; "
+  return QtApplyTheme(QStringLiteral("QFrame#pointCloudCard { background:@n3/1@; border:1px solid @n5/4@; border-left:3px solid @strong@; "
                        "border-top-left-radius:2px; border-bottom-left-radius:2px; border-top-right-radius:6px; border-bottom-right-radius:6px; }"),
       dark);
 }

@@ -1,5 +1,5 @@
 #include "DrawingDocumentTabBar.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 
 #include <QApplication>
 #include <QMouseEvent>
@@ -63,10 +63,10 @@ class TabCloseButton final : public QToolButton {
     const bool hot = underMouse() || hasFocus();
     if (hot) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(QColor(dark ? "#3a454f" : "#dfe5eb"));
+      painter.setBrush(QColor(QtNeutral(dark, 6, 3)));
       painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
     }
-    painter.setPen(QPen(QColor(dark ? (hot ? "#ffffff" : "#93a1ad") : (hot ? "#1f2831" : "#66727e")), 1.4,
+    painter.setPen(QPen(QColor((hot ? QtNeutral(dark, 20, 19) : QtNeutral(dark, 12))), 1.4,
                         Qt::SolidLine, Qt::RoundCap));
     const QPointF c = QRectF(rect()).center();
     constexpr double r = 3.6;
@@ -161,11 +161,11 @@ void DrawingDocumentTabBar::paintEvent(QPaintEvent*) {
     // The active tab takes the panel surface and border, so it reads as the page it opens; the others are
     // plain labels on the strip until the pointer is over them.
     if (selected) {
-      painter.setBrush(QColor(dark ? "#1d2227" : "#ffffff"));
-      painter.setPen(QColor(dark ? "#3a454f" : "#c2cbd6"));
+      painter.setBrush(QColor(QtNeutral(dark, 3, 1)));
+      painter.setPen(QColor(QtNeutral(dark, 6, 5)));
       painter.drawPath(shape);
     } else if (m_HoverTab == index) {
-      painter.setBrush(QColor(dark ? "#232a31" : "#dfe5eb"));
+      painter.setBrush(QColor(QtNeutral(dark, 4, 3)));
       painter.setPen(Qt::NoPen);
       painter.drawPath(shape);
     }
@@ -185,7 +185,7 @@ void DrawingDocumentTabBar::paintEvent(QPaintEvent*) {
     QFont labelFont = font();
     labelFont.setWeight(selected ? QFont::DemiBold : QFont::Normal);
     painter.setFont(labelFont);
-    painter.setPen(QColor(dark ? (selected ? "#f4f8fc" : "#aab7c2") : (selected ? "#19212a" : "#4a5662")));
+    painter.setPen(QColor((selected ? QtNeutral(dark, 19) : QtNeutral(dark, 14, 15))));
     const QString label = painter.fontMetrics().elidedText(tabText(index), Qt::ElideRight, content.width());
     painter.drawText(content, Qt::AlignLeft | Qt::AlignVCenter, label);
     if (selected && hasFocus() && focus.state.testFlag(QStyle::State_KeyboardFocusChange)) {

@@ -4,7 +4,7 @@
 
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 
 #include <QAction>
 #include <QCheckBox>
