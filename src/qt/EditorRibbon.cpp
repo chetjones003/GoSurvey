@@ -451,7 +451,7 @@ static void ApplyRibbonStyleGalleryPopupChrome(QMenu* menu, QWidget* host, QScro
   const bool light = RibbonUsesLightChrome();
   const QString surface = light
       ? QStringLiteral("background:#ffffff;color:#1f2831;")
-      : QStringLiteral("background:#1d2227;color:#e6eef4;");
+      : QStringLiteral("background:#333b44;color:#e6eef4;");
   host->setStyleSheet(surface);
   gridHost->setStyleSheet(surface);
   scroll->setStyleSheet(light
@@ -462,7 +462,7 @@ static void ApplyRibbonStyleGalleryPopupChrome(QMenu* menu, QWidget* host, QScro
             "QScrollBar::handle:vertical:hover{background:rgba(80,94,108,145);}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;height:0;}")
       : QStringLiteral(
-            "QScrollArea{background:#1d2227;border:0;}"
+            "QScrollArea{background:#333b44;border:0;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:2px 0;}"
             "QScrollBar::handle:vertical{background:rgba(130,148,162,90);min-height:24px;border-radius:3px;}"
             "QScrollBar::handle:vertical:hover{background:rgba(164,182,196,155);}"
@@ -711,7 +711,7 @@ static QToolButton* CreateRibbonHatchPatternGallery(QWidget* panel, AppCommandSt
     menu->clear();
     const bool light = RibbonUsesLightChrome();
     const QColor ink = light ? QColor("#202020") : QColor("#e1e1e1");
-    const QColor paper = light ? QColor("#ffffff") : QColor("#1c2024");
+    const QColor paper = light ? QColor("#ffffff") : QColor("#323941");
     const QString current = button->property("hatchPattern").toString();
     auto* host = new QWidget(menu);
     host->setObjectName("ribbonHatchPattern_popup");
@@ -774,7 +774,7 @@ static void SyncRibbonHatchPatternButton(QToolButton* button, const std::vector<
   const bool light = RibbonUsesLightChrome();
   button->setProperty("hatchPattern", name);
   button->setIcon(QIcon(HatchPatternThumbnail(library, name.toStdString(), 32, light ? QColor("#202020") : QColor("#e1e1e1"),
-                                              light ? QColor("#ffffff") : QColor("#1c2024"))));
+                                              light ? QColor("#ffffff") : QColor("#323941"))));
   button->setText(QFontMetrics(button->font()).elidedText(name, Qt::ElideRight, 64));
   button->setToolTip("Hatch pattern: " + name);
 }
@@ -868,16 +868,16 @@ class RibbonTabBar final : public QTabBar {
 
     const bool dark = !qApp->property("cadLightTheme").toBool();
     const QColor accent(QtAccentFor(dark).strong);
-    const QColor paneTop = dark ? QColor("#22282f") : QColor("#ffffff");
-    const QColor paneBorder = dark ? QColor("#323c45") : QColor("#cbd4de");
+    const QColor paneTop = dark ? QColor("#37414d") : QColor("#ffffff");
+    const QColor paneBorder = dark ? QColor("#45535f") : QColor("#cbd4de");
     const QColor textActive = dark ? QColor("#f5f9fc") : QColor("#172028");
     const QColor textInactive = dark ? QColor("#94a4b2") : QColor("#51606e");
     const QColor textHover = dark ? QColor("#e3ecf3") : QColor("#1c2630");
     const QColor hoverFill = dark ? QColor(255, 255, 255, 14) : QColor(24, 38, 56, 12);
-    const QColor hoverBorder = dark ? QColor("#2e3740") : QColor("#d0d9e3");
+    const QColor hoverBorder = dark ? QColor("#424f5c") : QColor("#d0d9e3");
     const QColor ctxPillFill = dark ? QColor(224, 152, 62, 24) : QColor(180, 102, 14, 18);
     const QColor ctxPillBorder = dark ? QColor(224, 152, 62, 82) : QColor(180, 102, 14, 72);
-    const QColor ctxSelectedFill = dark ? QColor("#2b241d") : QColor("#fdf5eb");
+    const QColor ctxSelectedFill = dark ? QColor("#493d32") : QColor("#fdf5eb");
     const QColor ctxText = dark ? QColor("#ffddb4") : QColor("#874605");
 
     const int cur = currentIndex();

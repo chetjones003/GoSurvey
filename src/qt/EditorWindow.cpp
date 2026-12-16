@@ -168,7 +168,7 @@ class TopographicStartBody final : public QWidget {
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     const bool dark = !qApp->property("cadLightTheme").toBool();
-    painter.fillRect(rect(), dark ? QColor("#1c2024") : QColor("#f5f6f7"));
+    painter.fillRect(rect(), dark ? QColor("#323941") : QColor("#f5f6f7"));
     if (!dark) return;
     const qreal cornerWidth = width() * .35;
     const qreal cornerHeight = cornerWidth * 220.0 / 300.0;
@@ -2215,9 +2215,9 @@ void EditorWindow::RefreshRecentDrawings() {
   }
   const auto recentDrawingStore = std::make_shared<const std::filesystem::path>(dir / "gosurvey-recent.json");
   const bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
-  const QString cardBg = dark ? "#242a2f" : "#ffffff";
-  const QString cardEdge = dark ? "#3c444a" : "#c5c8cb";
-  const QString cardHover = dark ? "#30373c" : "#f0f1f2";
+  const QString cardBg = dark ? "#3a444c" : "#ffffff";
+  const QString cardEdge = dark ? "#4e5860" : "#c5c8cb";
+  const QString cardHover = dark ? "#465057" : "#f0f1f2";
   size_t index = 0;
   for (const auto& entry : entries) {
     if (index >= visibleEntries) break;
@@ -2234,7 +2234,7 @@ void EditorWindow::RefreshRecentDrawings() {
       thumbnail = QPixmap::fromImage(savedThumbnail);
     } else {
       thumbnail = QPixmap(320, 144);
-      thumbnail.fill(QColor(dark ? "#171b1e" : "#303234"));
+      thumbnail.fill(QColor(dark ? "#2d353b" : "#303234"));
       QPainter painter(&thumbnail);
       painter.setRenderHint(QPainter::Antialiasing);
       painter.setPen(QColor(dark ? QtAccentFor(true).strong : "#c8cbce"));
@@ -2341,7 +2341,7 @@ void EditorWindow::RefreshRecentDrawings() {
     preview->setFixedSize(92, 36);
     preview->setPixmap(thumbnail.scaled(preview->size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
     preview->setAlignment(Qt::AlignCenter);
-    preview->setStyleSheet(QString("background:%1; border:1px solid %2; border-radius:5px;").arg(dark ? "#171b1e" : "#edf1f4", cardEdge));
+    preview->setStyleSheet(QString("background:%1; border:1px solid %2; border-radius:5px;").arg(dark ? "#2d353b" : "#edf1f4", cardEdge));
     preview->setAttribute(Qt::WA_TransparentForMouseEvents);
     row->addWidget(preview, 1);
     auto* modified = new QLabel(lastOpened, tile);
@@ -2458,7 +2458,7 @@ void EditorWindow::RefreshRecentProjects() {
     tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     const bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
     tile->setStyleSheet(dark
-        ? QtApplyAccent("QToolButton { text-align:left; padding:3px 8px; border:0; border-bottom:1px solid #3c444a; border-radius:0; background:transparent; } QToolButton:hover { background:#30373c; }", true)
+        ? QtApplyAccent("QToolButton { text-align:left; padding:3px 8px; border:0; border-bottom:1px solid #4e5860; border-radius:0; background:transparent; } QToolButton:hover { background:#465057; }", true)
         : "QToolButton { text-align:left; padding:3px 8px; border:1px solid #c5c8cb; border-radius:6px; background:#ffffff; } QToolButton:hover { border-color:#92979c; background:#f0f1f2; }");
     tile->setToolTip(name + "\n" + projectFolder + "\n" + lastOpened);
     const auto openRecentProject = [this, path, recentProjectStore]() noexcept {

@@ -727,7 +727,7 @@ void EditorViewport::ShowObjectHoverCard() {
   const QtAccent& accent = QtAccentFor(dark);
   const QString foreground = dark ? QStringLiteral("#f4f7fa") : QStringLiteral("#202a33");
   const QString secondary = QString::fromLatin1(accent.quiet);
-  const QString divider = dark ? QStringLiteral("#44515b") : QStringLiteral("#dde3e8");
+  const QString divider = dark ? QStringLiteral("#52616d") : QStringLiteral("#dde3e8");
   QString card;
   const auto title = [&](const QString& name) {
     card += QStringLiteral("<tr><td colspan='2' style='padding-bottom:2px;'>"
@@ -805,7 +805,7 @@ void EditorViewport::ShowObjectHoverCard() {
   }
   if (card.isEmpty()) return;
   m_ObjectHoverCard->setStyleSheet(QtApplyAccent(dark
-      ? "QLabel { background:#20272e; color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
+      ? "QLabel { background:#35404c; color:#f4f7fa; border:1px solid #505e6b; border-top:2px solid @edge@;"
         " border-radius:8px; padding:9px 12px; }"
       : "QLabel { background:#f8fafc; color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
         " border-radius:8px; padding:9px 12px; }", dark));

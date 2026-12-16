@@ -144,7 +144,7 @@ void AdjustmentCodeEdit::SetPalette(const AdjustmentEditorPalette& palette) {
     auto blend = [amount](qreal a, qreal b) { return static_cast<float>(a + (b - a) * amount); };
     return QColor::fromRgbF(blend(from.redF(), to.redF()), blend(from.greenF(), to.greenF()), blend(from.blueF(), to.blueF()));
   };
-  const QString border = dark ? QStringLiteral("#2b333b") : QStringLiteral("#d2dbe4");
+  const QString border = dark ? QStringLiteral("#414c59") : QStringLiteral("#d2dbe4");
   const QString scrollHandle = dark ? QStringLiteral("rgba(130,148,162,85)") : QStringLiteral("rgba(100,114,128,85)");
   const QString scrollHover = dark ? QStringLiteral("rgba(164,182,196,150)") : QStringLiteral("rgba(80,94,108,145)");
   setStyleSheet(QString(

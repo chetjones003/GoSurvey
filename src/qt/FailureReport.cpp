@@ -63,7 +63,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   const QString base = qApp->palette().color(QPalette::Base).name();
   const QString textColor = qApp->palette().color(QPalette::WindowText).name();
   const QString muted = darkAppearance ? "#b5c0c5" : "#5f6770";
-  const QString edge = darkAppearance ? "#48535a" : "#c8cdd3";
+  const QString edge = darkAppearance ? "#56636b" : "#c8cdd3";
   const QString buttonSurface = qApp->palette().color(QPalette::Button).name();
   dialog->setStyleSheet(QString("QDialog#failureReport { background:%1; color:%2; }").arg(window, textColor));
 
@@ -75,8 +75,8 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   banner->setObjectName("failureReportHeader");
   banner->setStyleSheet(QtApplyAccent(QString(
       "QFrame#failureReportHeader { background:%1; border-bottom:1px solid %2; "
-      "border-left:4px solid @strong@; }").arg(darkAppearance ? "#242c31" : "#f3f6f8",
-                                                    darkAppearance ? "#3d474e" : "#dce3e8"),
+      "border-left:4px solid @strong@; }").arg(darkAppearance ? "#3a464e" : "#f3f6f8",
+                                                    darkAppearance ? "#4e5b64" : "#dce3e8"),
       darkAppearance));
   auto* bannerLayout = new QHBoxLayout(banner);
   bannerLayout->setContentsMargins(10, 8, 10, 8);
@@ -127,7 +127,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   explanation->setObjectName("failureReportNextSteps");
   explanation->setStyleSheet(QString("QFrame#failureReportNextSteps { background:%1; border:1px solid %2; "
                                      "border-radius:6px; }")
-                                 .arg(darkAppearance ? "#252e33" : "#f7f8fa", edge));
+                                 .arg(darkAppearance ? "#3a4951" : "#f7f8fa", edge));
   auto* explanationLayout = new QVBoxLayout(explanation);
   explanationLayout->setContentsMargins(8, 6, 8, 6);
   explanationLayout->setSpacing(4);

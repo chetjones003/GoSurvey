@@ -104,13 +104,13 @@ protected:
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const QColor bg = dark ? QColor(36, 41, 46, 240) : QColor(238, 240, 242, 240);
-    const QColor border = dark ? QColor("#4d565e") : QColor("#b8c0c8");
+    const QColor bg = dark ? QColor(58, 66, 75, 240) : QColor(238, 240, 242, 240);
+    const QColor border = dark ? QColor("#5a646d") : QColor("#b8c0c8");
     painter.fillRect(rect(), bg);
     painter.setPen(border);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
     const QRect track(4, 4, width() - 22, height() - 9);
-    painter.fillRect(track, dark ? QColor("#30383f") : QColor("#e4e9ed"));
+    painter.fillRect(track, dark ? QColor("#45505a") : QColor("#e4e9ed"));
     painter.drawRect(track);
     painter.setPen(dark ? QColor("#a0abb4") : QColor("#586671"));
     const double step = std::clamp(tickPx, 8.0, 28.0);
@@ -635,9 +635,9 @@ void EditorWindow::BuildTextFormattingToolbar() {
   bar->setObjectName("textFormattingToolbar");
   bar->setCursor(Qt::ArrowCursor);  // not the drawing's crosshair
   bar->setAutoFillBackground(true);
-  const QString titleBg = dark ? "#2a3138" : "#dce3ea";
-  const QString barBg = dark ? "#1f2429" : "#f3f5f7";
-  const QString subtleBorder = dark ? "#3b444d" : "#c4ccd4";
+  const QString titleBg = dark ? "#404a55" : "#dce3ea";
+  const QString barBg = dark ? "#353d46" : "#f3f5f7";
+  const QString subtleBorder = dark ? "#4c5863" : "#c4ccd4";
   const QString hoverBg = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   bar->setStyleSheet(QtApplyAccent(QString(
       "QFrame#textFormattingToolbar { background:%1; border:1px solid %2; border-radius:5px; }"

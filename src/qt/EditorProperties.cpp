@@ -63,7 +63,7 @@ class TerrainPropertiesBody final : public QWidget {
   void paintEvent(QPaintEvent* event) override {
     QPainter bg(this);
     const bool light = qApp->property("cadLightTheme").toBool();
-    bg.fillRect(rect(), light ? QColor("#ffffff") : QColor("#171b1e"));
+    bg.fillRect(rect(), light ? QColor("#ffffff") : QColor("#2d353b"));
     bg.end();
     QWidget::paintEvent(event);
     if (light) return;
@@ -339,11 +339,11 @@ void EditorWindow::RefreshProperties() {
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
   m_PropertiesScroll->setStyleSheet(darkTheme ? QString::fromLatin1(R"(
     QScrollArea#propertiesPanel {
-      background: #171b1e;
+      background: #2d353b;
       border: 0;
     }
     QScrollArea#propertiesPanel > QWidget > QWidget {
-      background: #171b1e;
+      background: #2d353b;
     }
     QScrollArea#propertiesPanel QScrollBar:vertical {
       background: transparent;
@@ -399,7 +399,7 @@ void EditorWindow::RefreshProperties() {
   body->setStyleSheet(QtApplyAccent(darkTheme ? QString::fromLatin1(R"(
     #propertiesBody QFrame[propertiesSection="true"] {
       background: rgba(27, 33, 38, 228);
-      border: 1px solid #2b343c;
+      border: 1px solid #404e5a;
       border-radius: 6px;
     }
     #propertiesBody QLabel#propertiesSummary {
@@ -407,13 +407,13 @@ void EditorWindow::RefreshProperties() {
       font-size: 11.5px;
       font-weight: 600;
       padding: 6px 9px;
-      background: #1e2429;
-      border: 1px solid #2c353d;
+      background: #343e46;
+      border: 1px solid #414e5a;
       border-radius: 5px;
     }
     #propertiesBody QLabel#propertiesSummary[propertiesPopulated="true"] {
-      background: #25201a;
-      border: 1px solid #593e1d;
+      background: #433a2f;
+      border: 1px solid #7b5628;
       border-left: 3px solid @strong@;
       color: #fff6ec;
     }
@@ -422,8 +422,8 @@ void EditorWindow::RefreshProperties() {
       font-size: 11px;
       font-style: italic;
       padding: 10px 10px;
-      background: #1b2025;
-      border: 1px dashed #2b343c;
+      background: #313942;
+      border: 1px dashed #404e5a;
       border-radius: 5px;
     }
     #propertiesBody QLabel#propertiesRowLabel {
@@ -433,18 +433,18 @@ void EditorWindow::RefreshProperties() {
     #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox {
       min-height: 23px;
       padding: 1px 7px;
-      border: 1px solid #2e3740;
+      border: 1px solid #424f5c;
       border-radius: 5px;
-      background: #111518;
+      background: #262f36;
       color: #edf3f7;
       font-size: 11px;
     }
     #propertiesBody QComboBox {
       min-height: 23px;
       padding: 1px 22px 1px 7px;
-      border: 1px solid #2e3740;
+      border: 1px solid #424f5c;
       border-radius: 5px;
-      background: #111518;
+      background: #262f36;
       color: #edf3f7;
       font-size: 11px;
     }
@@ -454,17 +454,17 @@ void EditorWindow::RefreshProperties() {
       background: transparent;
     }
     #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover {
-      border-color: #46535f;
-      background: #14191d;
+      border-color: #536270;
+      background: #29333b;
     }
     #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QComboBox:on, #propertiesBody QAbstractSpinBox:focus {
       border: 1px solid @strong@;
-      background: #14191d;
+      background: #29333b;
     }
     #propertiesBody QPlainTextEdit {
-      border: 1px solid #2e3740;
+      border: 1px solid #424f5c;
       border-radius: 5px;
-      background: #111518;
+      background: #262f36;
       color: #edf3f7;
       padding: 4px 6px;
       font-size: 11px;
@@ -473,9 +473,9 @@ void EditorWindow::RefreshProperties() {
       border: 1px solid @strong@;
     }
     #propertiesBody QPushButton {
-      background: #21272d;
+      background: #37404a;
       color: #dfe7ed;
-      border: 1px solid #323b43;
+      border: 1px solid #46525d;
       border-radius: 5px;
       padding: 4px 8px;
       min-height: 24px;
@@ -483,7 +483,7 @@ void EditorWindow::RefreshProperties() {
       font-weight: 500;
     }
     #propertiesBody QPushButton:hover {
-      background: #2a323a;
+      background: #3f4b58;
       border-color: @edge@;
       color: #f5f9fc;
     }
@@ -791,15 +791,15 @@ void EditorWindow::RefreshProperties() {
       auto* badge = new QLabel(QString(QChar(axis)), row);
       badge->setAlignment(Qt::AlignCenter); badge->setFixedWidth(16); badge->setFixedHeight(18);
       badge->setProperty("propertiesAxisBadge", QString(QChar(axis)));
-      const char* background = axis == 'X' ? (darkTheme ? "#492d2b" : "#f6ecea")
-          : axis == 'Y' ? (darkTheme ? "#294033" : "#edf5ef")
-                        : (darkTheme ? "#29384b" : "#edf2f8");
+      const char* background = axis == 'X' ? (darkTheme ? "#663f3c" : "#f6ecea")
+          : axis == 'Y' ? (darkTheme ? "#3d5e4b" : "#edf5ef")
+                        : (darkTheme ? "#394e69" : "#edf2f8");
       const char* color = axis == 'X' ? (darkTheme ? "#ff9c91" : "#8f3b35")
           : axis == 'Y' ? (darkTheme ? "#92d9a6" : "#356648")
                         : (darkTheme ? "#9bc2ff" : "#3b5c83");
-      const char* edge = axis == 'X' ? (darkTheme ? "#68413e" : "#e1c6c3")
-          : axis == 'Y' ? (darkTheme ? "#3b5b45" : "#c5d8ca")
-                        : (darkTheme ? "#3b506a" : "#c4d0df");
+      const char* edge = axis == 'X' ? (darkTheme ? "#7b4d49" : "#e1c6c3")
+          : axis == 'Y' ? (darkTheme ? "#497055" : "#c5d8ca")
+                        : (darkTheme ? "#465f7d" : "#c4d0df");
       badge->setStyleSheet(QString("background:%1; color:%2; border:1px solid %3; border-radius:3px; font-weight:600;")
                                .arg(background, color, edge));
       fieldRow->addWidget(badge);
@@ -845,8 +845,8 @@ void EditorWindow::RefreshProperties() {
     text->setToolTip("Calculated value · read-only");
     text->setStyleSheet(QString("QLabel { color:%1; background:%2; border:1px solid %3; border-radius:4px; font-weight:500; }")
         .arg(darkTheme ? "#d1d9de" : "#303a40",
-             darkTheme ? "#20282d" : "#f3f6f7",
-             darkTheme ? "#303b42" : "#e0e7ea"));
+             darkTheme ? "#35424b" : "#f3f6f7",
+             darkTheme ? "#44535d" : "#e0e7ea"));
     addRow(grid, label, text);
   };
 

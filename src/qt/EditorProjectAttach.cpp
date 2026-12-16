@@ -64,7 +64,7 @@ static QString PdfAttachDialogStyleSheet(bool dark) {
   return QtApplyAccent(dark
       ? QString::fromLatin1(
             "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
-            "  background:#14181c; border:1px solid #2e3740; border-radius:6px; }"
+            "  background:#29313a; border:1px solid #424f5c; border-radius:6px; }"
             "QDialog#pdfAttachDialog QWidget#pdfAttachPageStrip { background:transparent; }"
             "QDialog#pdfAttachDialog QLabel#pdfAttachPreview { color:#8897a4; padding:12px; }"
             "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:#8fa0ae; font-size:11px; }"
@@ -155,8 +155,8 @@ void EditorWindow::ShowProjectAttachPrompt() {
   auto* copy = Button("projectAttachCopy", "Copy into project", &dialog, true);
 
   // Two choice cards side by side: Copy (recommended) and Link (flagged as not travelling).
-  const QString border = dark ? "#2e3740" : "#cfd8e2";
-  const QString cardFill = dark ? "#1d2227" : "#ffffff";
+  const QString border = dark ? "#424f5c" : "#cfd8e2";
+  const QString cardFill = dark ? "#333b44" : "#ffffff";
   auto card = [&](const char* name, const QString& title, const QString& tag, bool recommended) {
     auto* frame = new QFrame(&dialog);
     frame->setObjectName(name);
@@ -492,9 +492,9 @@ void EditorWindow::ShowPdfAttachDialog() {
 
   std::unique_ptr<pdfview::PdfDocument> document;
   const QString thumbFrame = QString::fromLatin1(QtAccentFor(darkDialog).strong);
-  const QString thumbSelectedBg = darkDialog ? QStringLiteral("#3c2a15") : QStringLiteral("#f8e5cd");
-  const QString thumbIdleBorder = darkDialog ? QStringLiteral("#2d3640") : QStringLiteral("#d2dbe4");
-  const QString thumbIdleBg = darkDialog ? QStringLiteral("#1b2127") : QStringLiteral("#f7f9fc");
+  const QString thumbSelectedBg = darkDialog ? QStringLiteral("#624422") : QStringLiteral("#f8e5cd");
+  const QString thumbIdleBorder = darkDialog ? QStringLiteral("#414e5d") : QStringLiteral("#d2dbe4");
+  const QString thumbIdleBg = darkDialog ? QStringLiteral("#303a45") : QStringLiteral("#f7f9fc");
   auto renderThumb = [&](int pageIndex, int maxW, int maxH) -> QPixmap {
     pdfview::Bitmap bitmap;
     if (!document || pageIndex < 0 || pageIndex >= document->PageCount()) return {};

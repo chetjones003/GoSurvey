@@ -46,9 +46,9 @@ protected:
       return;
     }
     QLinearGradient background(0, 0, width(), height());
-    background.setColorAt(0.0, QColor("#171b1e"));
-    background.setColorAt(0.65, QColor("#1d2226"));
-    background.setColorAt(1.0, QColor("#282e33"));
+    background.setColorAt(0.0, QColor("#2d353b"));
+    background.setColorAt(0.65, QColor("#333c43"));
+    background.setColorAt(1.0, QColor("#3e4850"));
     painter.fillRect(rect(), background);
     static const QPixmap terrain = [] {
       QPixmap image(500, 366);

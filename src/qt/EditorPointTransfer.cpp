@@ -34,7 +34,7 @@ namespace {
 QString SurveyReportsStyleSheet(bool dark) {
   return QtApplyAccent(dark ? QString::fromLatin1(R"(
     QWidget#surveyReportsBody {
-      background: #171b1e;
+      background: #2d353b;
       color: #e6edf3;
     }
     QTabWidget#surveyReportTabs {
@@ -42,8 +42,8 @@ QString SurveyReportsStyleSheet(bool dark) {
       border: 0;
     }
     QTabWidget#surveyReportTabs::pane {
-      background: #14181c;
-      border: 1px solid #2b333b;
+      background: #29313a;
+      border: 1px solid #414c59;
       border-radius: 6px;
       margin-top: 4px;
       padding: 0;
@@ -52,9 +52,9 @@ QString SurveyReportsStyleSheet(bool dark) {
       background: transparent;
     }
     QTabWidget#surveyReportTabs QTabBar::tab {
-      background: #1d2329;
+      background: #323c47;
       color: #96a5b2;
-      border: 1px solid #2b343d;
+      border: 1px solid #404d5b;
       border-radius: 5px;
       padding: 4px 12px;
       margin-right: 4px;
@@ -62,14 +62,14 @@ QString SurveyReportsStyleSheet(bool dark) {
       font-weight: 500;
     }
     QTabWidget#surveyReportTabs QTabBar::tab:hover:!selected {
-      background: #242c33;
+      background: #394651;
       color: #e0e8ef;
-      border-color: #3a4651;
+      border-color: #4a5968;
     }
     QTabWidget#surveyReportTabs QTabBar::tab:selected {
-      background: #273038;
+      background: #3c4a56;
       color: #f4f8fc;
-      border: 1px solid #424f5b;
+      border: 1px solid #505f6e;
       border-bottom: 2px solid @strong@;
       font-weight: 600;
     }
@@ -125,8 +125,8 @@ QString SurveyReportsStyleSheet(bool dark) {
       width: 0;
     }
     QFrame#surveyReportsEmptyState {
-      background: #1a2025;
-      border: 1px dashed #323c45;
+      background: #2f3a43;
+      border: 1px dashed #45535f;
       border-radius: 6px;
     }
     QLabel#surveyReportsEmptyTitle {
@@ -141,9 +141,9 @@ QString SurveyReportsStyleSheet(bool dark) {
       background: transparent;
     }
     QFrame#surveyReportsFooter {
-      background: #1a2025;
+      background: #2f3a43;
       border: 0;
-      border-top: 1px solid #2b333b;
+      border-top: 1px solid #414c59;
     }
     QLabel#surveyReportsMetaTitle {
       color: #e4ecf2;
@@ -154,15 +154,15 @@ QString SurveyReportsStyleSheet(bool dark) {
     QLabel#surveyReportsMetaChip {
       color: #93a3b1;
       font-size: 10.5px;
-      background: #232a31;
-      border: 1px solid #323c45;
+      background: #38444f;
+      border: 1px solid #45535f;
       border-radius: 4px;
       padding: 1px 7px;
     }
     QPushButton#wrapSurveyReport, QPushButton#copySurveyReport {
-      background: #222930;
+      background: #37424e;
       color: #d6e0e8;
-      border: 1px solid #354049;
+      border: 1px solid #475662;
       border-radius: 5px;
       padding: 4px 11px;
       font-size: 11px;
@@ -170,22 +170,22 @@ QString SurveyReportsStyleSheet(bool dark) {
       min-height: 18px;
     }
     QPushButton#wrapSurveyReport:hover, QPushButton#copySurveyReport:hover {
-      background: #2b343d;
-      border-color: #4a5966;
+      background: #404d5b;
+      border-color: #556675;
       color: #f3f7fa;
     }
     QPushButton#wrapSurveyReport:checked {
-      background: #3a2915;
+      background: #5f4323;
       border-color: @strong@;
       color: #ffe3bf;
     }
     QPushButton#wrapSurveyReport:disabled, QPushButton#copySurveyReport:disabled {
-      background: #1b2025;
-      color: #5c6a76;
-      border-color: #272f37;
+      background: #313942;
+      color: #63727e;
+      border-color: #3c4855;
     }
     QPushButton#saveSurveyReport {
-      background: #3c2a15;
+      background: #624422;
       color: #ffe5c4;
       border: 1px solid @strong@;
       border-radius: 5px;
@@ -195,7 +195,7 @@ QString SurveyReportsStyleSheet(bool dark) {
       min-height: 18px;
     }
     QPushButton#saveSurveyReport:hover {
-      background: #4e361a;
+      background: #745027;
       color: #ffffff;
     }
     QPushButton#saveSurveyReport:pressed {
@@ -203,9 +203,9 @@ QString SurveyReportsStyleSheet(bool dark) {
       color: #ffffff;
     }
     QPushButton#saveSurveyReport:disabled {
-      background: #1f252a;
-      color: #62707c;
-      border-color: #2c353d;
+      background: #353f47;
+      color: #677682;
+      border-color: #414e5a;
     }
   )") : QString::fromLatin1(R"(
     QWidget#surveyReportsBody {

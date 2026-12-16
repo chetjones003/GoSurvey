@@ -60,9 +60,9 @@ struct ManualTheme {
 ManualTheme ManualThemeFor(bool dark) {
   const QtAccent& a = QtAccentFor(dark);
   if (dark)
-    return {QColor("#1b1f22"), QColor("#22272b"), QColor("#e2e6e9"), QColor("#93a0a8"), QColor(a.link),
-            QColor("#353d43"), QColor("#262c31"), QColor("#f1c08c"), QColor("#2b3237"), QColor("#20252a"),
-            QColor("#232a2f"), QColor("#33291c"), QColor(a.strong), QColor("#2c3338")};
+    return {QColor("#32393e"), QColor("#394147"), QColor("#e2e6e9"), QColor("#93a0a8"), QColor(a.link),
+            QColor("#49545c"), QColor("#3c464e"), QColor("#f1c08c"), QColor("#414c54"), QColor("#363e47"),
+            QColor("#39444c"), QColor("#54432e"), QColor(a.strong), QColor("#424d55")};
   return {QColor("#ffffff"), QColor("#f3f4f6"), QColor("#1f2328"), QColor("#5d6770"), QColor(a.link),
           QColor("#d8dde2"), QColor("#f2f4f6"), QColor("#7a3f05"), QColor("#eef1f4"), QColor("#f8f9fa"),
           QColor("#f5f7f9"), QColor("#fdf3e6"), QColor(a.strong), QColor("#e6e9ec")};

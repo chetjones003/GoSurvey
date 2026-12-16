@@ -72,7 +72,7 @@ QString VerdictButtonStyle(bool haveVerdict, Verdict worst) {
   const bool dark = !qApp->property("cadLightTheme").toBool();
   const char* base = !haveVerdict ? QtAccentFor(true).fill : worst == Verdict::Good ? "#2b8c47" : worst == Verdict::Check ? "#bd8014" : "#bd3833";
   const QString disabledStyle = dark
-      ? QStringLiteral("QPushButton:disabled{background:#1f252a;color:#667480;border:1px solid #2d363f;}")
+      ? QStringLiteral("QPushButton:disabled{background:#353f47;color:#6a7885;border:1px solid #414e5c;}")
       : QStringLiteral("QPushButton:disabled{background:#f1f4f7;color:#8e9aa6;border:1px solid #d5dde5;}");
   return QString("QPushButton{background:%1;color:white;font-weight:600;border:1px solid rgba(255,255,255,95);"
                  "border-radius:5px;padding:2px 10px;} ").arg(base) + disabledStyle;
@@ -172,32 +172,32 @@ QTableWidget* MakeTable(QWidget* parent, const char* name, const QStringList& he
 QString DialogStyle() {
   const bool dark = !qApp->property("cadLightTheme").toBool();
   QString style = QString(
-      "QRadioButton::indicator{width:14px;height:14px;border-radius:8px;border:2px solid #59646a;background:#171b1e;}"
+      "QRadioButton::indicator{width:14px;height:14px;border-radius:8px;border:2px solid #626e75;background:#2d353b;}"
       "QRadioButton::indicator:checked{border:2px solid @strong@;background:qradialgradient(cx:0.5,cy:0.5,radius:0.5,fx:0.5,fy:0.5,"
-      "stop:0 @strong@,stop:0.5 @strong@,stop:0.6 #171b1e,stop:1 #171b1e);}"
-      "QCheckBox::indicator{width:15px;height:15px;border:2px solid #59646a;border-radius:3px;background:#171b1e;}"
+      "stop:0 @strong@,stop:0.5 @strong@,stop:0.6 #2d353b,stop:1 #2d353b);}"
+      "QCheckBox::indicator{width:15px;height:15px;border:2px solid #626e75;border-radius:3px;background:#2d353b;}"
       "QCheckBox::indicator:checked{background:@strong@;border-color:@strong@;image:url(@checkmark@);}"
-      "QDialog{background:#22272b;} QLabel{color:#e8eef9;} QLabel:disabled{color:#9aa5aa;} QCheckBox,QRadioButton{color:#e8eef9;}"
-      "QGroupBox{background:#292f34;border:1px solid #3c444a;border-radius:8px;margin-top:14px;padding:5px;color:#e8eef9;}"
+      "QDialog{background:#394147;} QLabel{color:#e8eef9;} QLabel:disabled{color:#9aa5aa;} QCheckBox,QRadioButton{color:#e8eef9;}"
+      "QGroupBox{background:#3f4951;border:1px solid #4e5860;border-radius:8px;margin-top:14px;padding:5px;color:#e8eef9;}"
       "QGroupBox::title{subcontrol-origin:margin;left:12px;padding:0 6px;color:@strong@;font-weight:600;}"
-      "QPushButton{background:#30373c;border:1px solid #41494e;border-radius:5px;padding:3px 10px;color:#e8eef9;}"
-      "QPushButton:hover{background:#3a4247;} QPushButton:disabled{color:#899398;background:#242a2f;}"
+      "QPushButton{background:#465057;border:1px solid #525c62;border-radius:5px;padding:3px 10px;color:#e8eef9;}"
+      "QPushButton:hover{background:#4d575e;} QPushButton:disabled{color:#899398;background:#3a444c;}"
       "QPushButton:default{background:@fill@;color:white;border-color:@strong@;font-weight:600;}"
-      "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:#171b1e;border:1px solid #41494e;border-radius:4px;padding:1px 5px;color:#fff;}"
+      "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:#2d353b;border:1px solid #525c62;border-radius:4px;padding:1px 5px;color:#fff;}"
       "QLineEdit:focus,QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus{border:1px solid @strong@;}"
-      "QComboBox QAbstractItemView{background:#171b1e;color:#fff;selection-background-color:@fill@;}"
-      "QTableWidget{background:#22272b;alternate-background-color:#292f34;border:1px solid #3c444a;color:#cfd8da;"
+      "QComboBox QAbstractItemView{background:#2d353b;color:#fff;selection-background-color:@fill@;}"
+      "QTableWidget{background:#394147;alternate-background-color:#3f4951;border:1px solid #4e5860;color:#cfd8da;"
       "selection-background-color:@tint@;selection-color:white;}"
-      "QHeaderView::section{background:#30373c;color:#e8eef9;padding:3px 8px;border:0;border-right:1px solid #41494e;font-weight:600;}"
-      "QTabWidget::pane{border:1px solid #3c444a;background:#22272b;} QTabBar::tab{padding:3px 10px;background:#292f34;color:#cfd8da;"
+      "QHeaderView::section{background:#465057;color:#e8eef9;padding:3px 8px;border:0;border-right:1px solid #525c62;font-weight:600;}"
+      "QTabWidget::pane{border:1px solid #4e5860;background:#394147;} QTabBar::tab{padding:3px 10px;background:#3f4951;color:#cfd8da;"
       "border-top-left-radius:6px;border-top-right-radius:6px;margin-right:2px;}"
       "QTabBar::tab:selected{background:#30373c;color:white;border-bottom:2px solid @strong@;font-weight:600;}");
   if (!dark) {
     const std::pair<const char*, const char*> colors[] = {
-        {"#59646a", "#aebbc8"}, {"#171b1e", "#ffffff"}, {"#22272b", "#f0f3f6"},
-        {"#e8eef9", "#202b36"}, {"#9aa5aa", "#687786"}, {"#292f34", "#e1e8ee"},
-        {"#3c444a", "#bdc8d3"}, {"#30373c", "#e1e8ee"}, {"#41494e", "#aebbc8"},
-        {"#3a4247", "#d3dde7"}, {"#899398", "#687786"}, {"#242a2f", "#e7ebef"},
+        {"#626e75", "#aebbc8"}, {"#2d353b", "#ffffff"}, {"#394147", "#f0f3f6"},
+        {"#e8eef9", "#202b36"}, {"#9aa5aa", "#687786"}, {"#3f4951", "#e1e8ee"},
+        {"#4e5860", "#bdc8d3"}, {"#465057", "#e1e8ee"}, {"#525c62", "#aebbc8"},
+        {"#4d575e", "#d3dde7"}, {"#899398", "#687786"}, {"#3a444c", "#e7ebef"},
         {"#cfd8da", "#303f4e"}, {"#fff;", "#202b36;"},
     };
     for (const auto& [from, to] : colors) style.replace(QString::fromLatin1(from), QString::fromLatin1(to));

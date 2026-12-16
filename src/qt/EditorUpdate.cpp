@@ -338,7 +338,7 @@ void EditorWindow::ShowUpdateDialog() {
   banner->setFixedHeight(44);
   const bool darkAppearance = palette().color(QPalette::Window).lightness() < 128;
   banner->setStyleSheet(darkAppearance
-      ? QtApplyAccent("QWidget { background:#30373c; border-bottom:2px solid @strong@; }", true)
+      ? QtApplyAccent("QWidget { background:#465057; border-bottom:2px solid @strong@; }", true)
       : "QWidget { background:#243a53; }");
   auto* bannerLayout = new QHBoxLayout(banner);
   bannerLayout->setContentsMargins(10, 6, 10, 6);
