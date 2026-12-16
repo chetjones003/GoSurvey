@@ -76,6 +76,22 @@ Debug: `.\build.bat debug`, `.\run.bat debug`, `ctest --preset ninja-debug`. Dir
 `cmake --build --preset ninja-release` from an MSVC dev shell. From Git Bash/WSL, call the `.bat`
 files via `cmd.exe /c`. Report test failures explicitly; never call a partial pass green.
 
+### Build flags (`build.bat` & CMake)
+
+`build.bat` automatically routes `-D*` / `-U*` arguments to CMake configure and all other flags
+(`--clean-first`, `--target ...`, `-j ...`) to `cmake --build`. Pass flags directly, e.g.:
+`.\build.bat -DGOSURVEY_PREBUILT_APP_LIBS=OFF`.
+
+| Flag / Env Var | Default | When & why to use it |
+| --- | --- | --- |
+| `-DGOSURVEY_PREBUILT_APP_LIBS=ON\|OFF` | `ON` | Uses prebuilt `gosurvey_io`, `gosurvey_domain`, `gosurvey_qt_frontend`, and `gosurvey_pdf` libs (`third_party/prebuilt/win-x64/`) for sub-10s cold builds while still compiling all other engine libs, `main.cpp`, and tests from source. **Set `OFF` whenever you edit code in `src/io/`, `src/commands/`, `src/qt/`, or `src/pdf/`** (otherwise your edits in those 4 libs won't be recompiled). |
+| `-DGOSURVEY_BUILD_APP=ON\|OFF` | `ON` | Controls building `GoSurvey.exe` and Qt6 deployment. Set `OFF` for ~6s kernel/geometry-only builds and unit tests without Qt6. |
+| `-DGOSURVEY_BUILD_HEADLESS=ON\|OFF` | `OFF` | Set `ON` to also build `gosurvey_headless` and `GsJsonDwgFixture` for headless transcript/fuzz runs. |
+| `-DGOSURVEY_UNITY_BUILD=ON\|OFF` | `ON` | Batches translation units into unity files for fast cold compiles. Set `OFF` to verify per-TU include hygiene. |
+| `-DGOSURVEY_USE_LLD=ON\|OFF` | `ON` | Uses `lld-link` and `llvm-lib` on Ninja builds for much faster linking. Set `OFF` to force MSVC `link.exe`/`lib.exe`. |
+| `-DGOSURVEY_USE_PCH=ON\|OFF` | `ON` | Enables precompiled headers (`OFF` checks every file compiles standalone without PCH). |
+| `$env:GOSURVEY_USE_SCCACHE=1` | unset | Opt-in local `sccache` compiler cache across worktrees/rebuilds (automatically disables PCH so `sccache` can cache every TU). |
+
 ### Worktrees
 
 Build and run only from your own worktree; each has its own `build/`. Never close or touch a

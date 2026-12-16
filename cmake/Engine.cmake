@@ -80,6 +80,7 @@ target_sources(gosurvey_geometry PRIVATE
     src/geometry/src/brep_mass.cpp
     src/geometry/src/brep_tessellate.cpp
 )
+gosurvey_enable_unity(gosurvey_geometry BATCH_SIZE 8)
 
 # --- Domain -------------------------------------------------------------------------------------
 gosurvey_library(gosurvey_document GoSurvey::Document INCLUDE src/document/include
@@ -112,11 +113,19 @@ gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include
   PRIVATE_INCLUDES src src/alignment src/util
   DEPS GoSurvey::Document GoSurvey::Geometry GoSurvey::Math GoSurvey::Core
   PRIVATE_DEPS CsMap::csmap)
-# Only CoordinateSystems.cpp may see the CS-MAP headers (ADR-063), so it skips the shared PCH.
+# Only CoordinateSystems.cpp may see the CS-MAP headers (ADR-063), so it skips the shared PCH and unity.
 set_source_files_properties(src/survey/src/CoordinateSystems.cpp PROPERTIES
   INCLUDE_DIRECTORIES "${GOSURVEY_CSMAP_DIR}/include"
   COMPILE_DEFINITIONS "WIN32;_WINDOWS"
-  SKIP_PRECOMPILE_HEADERS ON)
+  SKIP_PRECOMPILE_HEADERS ON
+  SKIP_UNITY_BUILD_INCLUSION ON)
+set_source_files_properties(
+  src/survey/src/AlignmentTables.cpp src/survey/src/AlignmentDesign.cpp
+  src/survey/src/AlignmentLabels.cpp src/survey/src/AlignmentReport.cpp
+  src/survey/src/AlignmentEdit.cpp src/survey/src/AlignmentLayout.cpp
+  src/survey/src/TraverseLeastSquares.cpp
+  PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+gosurvey_enable_unity(gosurvey_survey BATCH_SIZE 16)
 
 gosurvey_library(gosurvey_renderer GoSurvey::Renderer INCLUDE src/renderer/include
   SOURCES src/renderer/src/AlignmentDisplayCache.cpp
@@ -137,6 +146,8 @@ gosurvey_library(gosurvey_terrain GoSurvey::Terrain INCLUDE src/terrain/include
     src/terrain/src/tinvolume.cpp
     src/terrain/src/watershed.cpp
   DEPS GoSurvey::Core GoSurvey::Math GoSurvey::Geometry GoSurvey::Survey)
+set_source_files_properties(src/terrain/src/surfacestats.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+gosurvey_enable_unity(gosurvey_terrain BATCH_SIZE 16)
 
 # Select the platform raster implementation at the build boundary. Pdf
 # consumes only the Core contract, and the Windows target owns the GDI link.
@@ -147,6 +158,12 @@ if(WIN32)
   target_link_libraries(gosurvey_ocr_font_raster PRIVATE gdi32)
 endif()
 
+if(GOSURVEY_PREBUILT_APP_LIBS AND EXISTS "${GOSURVEY_PREBUILT}/gosurvey_pdf.lib")
+  gosurvey_prebuilt_library(gosurvey_pdf "${GOSURVEY_PREBUILT}/gosurvey_pdf.lib"
+    INCLUDE "${CMAKE_SOURCE_DIR}/src/pdf/include"
+    LINK GoSurvey::Core GoSurvey::Math GoSurvey::Geometry pdfium GoSurvey::CoreShxFont)
+  add_library(GoSurvey::Pdf ALIAS gosurvey_pdf)
+else()
 gosurvey_library(gosurvey_pdf GoSurvey::Pdf INCLUDE src/pdf/include
   SOURCES
     src/pdf/src/PdfDocument.cpp
@@ -167,6 +184,13 @@ gosurvey_library(gosurvey_pdf GoSurvey::Pdf INCLUDE src/pdf/include
   DEPS GoSurvey::Core GoSurvey::Math GoSurvey::Geometry pdfium
   PRIVATE_DEPS GoSurvey::CoreShxFont)
 target_compile_definitions(gosurvey_pdf PRIVATE NOMINMAX)
+set_source_files_properties(
+  src/pdf/src/PdfOcr.cpp src/pdf/src/PdfCoordExtract.cpp
+  src/pdf/src/PdfDimAudit.cpp src/pdf/src/PdfScaleCheck.cpp
+  src/pdf/src/PdfAlign.cpp src/pdf/src/PdfMeasure.cpp src/pdf/src/PdfSnap.cpp
+  PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+gosurvey_enable_unity(gosurvey_pdf BATCH_SIZE 16)
+endif()
 
 gosurvey_library(gosurvey_pointcloud GoSurvey::PointCloud INCLUDE src/pointcloud/include
   SOURCES src/pointcloud/src/Octree.cpp src/pointcloud/src/Cache.cpp src/pointcloud/src/CylinderFit.cpp
@@ -190,8 +214,37 @@ gosurvey_library(gosurvey_io_pointcloud GoSurvey::IOPointCloud INCLUDE src/io/in
   PRIVATE_INCLUDES src
   DEPS GoSurvey::PointCloud
   PRIVATE_DEPS E57Format::E57Format Laszip::laszip)
+gosurvey_enable_unity(gosurvey_io_pointcloud BATCH_SIZE 8)
 
-# File formats and persistence. Still reaches into the command layer's headers (dependency baseline).
+# File formats and persistence (only built when GOSURVEY_BUILD_APP=ON).
+if(GOSURVEY_BUILD_APP)
+if(GOSURVEY_PREBUILT_APP_LIBS AND EXISTS "${GOSURVEY_PREBUILT}/gosurvey_io.lib" AND EXISTS "${GOSURVEY_PREBUILT}/gosurvey_domain_1.lib" AND EXISTS "${GOSURVEY_PREBUILT}/gosurvey_domain_2.lib")
+  gosurvey_prebuilt_library(gosurvey_io "${GOSURVEY_PREBUILT}/gosurvey_io.lib"
+    INCLUDE "${CMAKE_SOURCE_DIR}/src/io/include"
+    LINK
+      GoSurvey::Core GoSurvey::Math GoSurvey::Geometry GoSurvey::Document GoSurvey::Survey
+      GoSurvey::Terrain GoSurvey::PointCloud GoSurvey::Pdf GoSurvey::IOPointCloud GoSurvey::IOTraverseReport
+      LibreDWG::libredwg E57Format::E57Format miniz Laszip::laszip GoSurvey::CoreShxFont
+      gosurvey_openxlsx gosurvey_pugixml)
+  add_library(GoSurvey::IO ALIAS gosurvey_io)
+
+  gosurvey_prebuilt_library(gosurvey_domain_1 "${GOSURVEY_PREBUILT}/gosurvey_domain_1.lib")
+  gosurvey_prebuilt_library(gosurvey_domain_2 "${GOSURVEY_PREBUILT}/gosurvey_domain_2.lib")
+  add_library(gosurvey_domain INTERFACE)
+  target_link_libraries(gosurvey_domain INTERFACE
+      gosurvey_domain_1 gosurvey_domain_2
+      GoSurvey::IO GoSurvey::Core GoSurvey::Math GoSurvey::Geometry GoSurvey::Survey GoSurvey::Debug
+      GoSurvey::Terrain GoSurvey::PointCloud GoSurvey::IOPointCloud GoSurvey::Pdf GoSurvey::IOTraverseReport
+      GoSurvey::Renderer GoSurvey::UI
+      LibreDWG::libredwg E57Format::E57Format CsMap::csmap miniz Laszip::laszip
+      comdlg32 ole32 shell32)
+  set_target_properties(gosurvey_domain PROPERTIES INTERFACE_INCLUDE_DIRECTORIES
+    "${CMAKE_SOURCE_DIR}/src;${CMAKE_SOURCE_DIR}/src/app;${CMAKE_SOURCE_DIR}/src/commands;${CMAKE_SOURCE_DIR}/src/viewport;${CMAKE_SOURCE_DIR}/src/ui;${CMAKE_SOURCE_DIR}/src/util;${CMAKE_SOURCE_DIR}/src/io/src;${CMAKE_SOURCE_DIR}/src/survey;${CMAKE_SOURCE_DIR}/src/survey/include;${CMAKE_SOURCE_DIR}/src/network/include;${CMAKE_SOURCE_DIR}/src/renderer/include;${CMAKE_SOURCE_DIR}/src/platform;${CMAKE_SOURCE_DIR}/src/pdf;${CMAKE_SOURCE_DIR}/src/font;${CMAKE_SOURCE_DIR}/src/update;${CMAKE_SOURCE_DIR}/third_party;${CMAKE_BINARY_DIR}/generated")
+
+  add_library(gosurvey_engine INTERFACE)
+  add_library(GoSurvey::Engine ALIAS gosurvey_engine)
+  target_link_libraries(gosurvey_engine INTERFACE gosurvey_domain GoSurvey::Document GoSurvey::Events)
+else()
 gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
   SOURCES
     src/io/src/FbkImport.cpp
@@ -254,11 +307,24 @@ gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
     gosurvey_openxlsx gosurvey_pugixml)
 # The two LibreDWG bridges use its private headers.
 set_source_files_properties(src/io/src/LibreDwg.cpp src/io/src/LibreDwgCad.cpp PROPERTIES
-  INCLUDE_DIRECTORIES "${GOSURVEY_LIBREDWG_DIR}/src")
+  INCLUDE_DIRECTORIES "${GOSURVEY_LIBREDWG_DIR}/src"
+  SKIP_UNITY_BUILD_INCLUSION ON)
 
 target_sources(gosurvey_io PRIVATE
   src/io/src/AcisSatRecords.cpp
 )
+set_source_files_properties(
+  src/io/src/AcisSatRecords.cpp src/io/src/AcisSatParser.cpp src/io/src/AcisSatWriter.cpp
+  src/io/src/JobXmlImport.cpp src/io/src/Rw5Import.cpp src/io/src/StarNetImport.cpp
+  src/io/src/SurveyCsv.cpp src/io/src/gltfimport.cpp
+  src/io/src/DwgProbe.cpp src/io/src/DxfIo.cpp
+  src/io/src/LibreDwgAnnotContext.cpp src/io/src/LibreDwgCivil.cpp
+  src/io/src/LibreDwgDynamicBlock.cpp src/io/src/LibreDwgField.cpp
+  src/io/src/LibreDwgLights.cpp src/io/src/LibreDwgMaterial.cpp
+  src/io/src/LibreDwgPlant.cpp src/io/src/LibreDwgVisualStyle.cpp
+  PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+target_compile_definitions(gosurvey_io PRIVATE NOMINMAX)
+gosurvey_enable_unity(gosurvey_io BATCH_SIZE 8)
 
 # --- Application domain -------------------------------------------------------------------------
 # The command layer and everything else the app, the headless driver and the tests share. Nothing
@@ -389,7 +455,28 @@ target_link_libraries(gosurvey_domain PUBLIC
   LibreDWG::libredwg E57Format::E57Format CsMap::csmap miniz Laszip::laszip
   comdlg32 ole32 shell32)
 gosurvey_target_warnings(gosurvey_domain)
-gosurvey_enable_pch(gosurvey_domain)
+set_source_files_properties(
+  src/platform/StbImage.cpp
+  src/commands/CadCommands_Geo.cpp src/commands/ProjectFiles.cpp
+  src/commands/alignment/CadAlignmentEditCommands.cpp
+  src/commands/alignment/CadAlignmentLayoutCommands.cpp
+  src/commands/alignment/CadAlignmentProfileCommands.cpp
+  src/commands/alignment/CadAlignmentStyleCommands.cpp
+  src/commands/blocks/CadBlockEditorCommands.cpp
+  src/commands/grading/CadGradingCommands.cpp
+  src/commands/layers/CadLayerStyleCommands.cpp
+  src/commands/misc/CadMiscModule.cpp
+  src/commands/modify/CadCurveEditCommands.cpp
+  src/commands/modify/CadJoinOverkillCommands.cpp
+  src/commands/modify/CadMirrorArrayDeleteCommands.cpp
+  src/commands/modify/CadModifyRestModule.cpp
+  src/commands/modify/CadSelectionTransform.cpp
+  src/commands/surface/CadSurfaceBuildCommands.cpp
+  src/commands/surface/CadSurfaceDrapeCommands.cpp
+  src/commands/surface/CadSurfaceManageCommands.cpp
+  src/commands/surface/CadSurfaceModule.cpp
+  PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+gosurvey_enable_unity(gosurvey_domain BATCH_SIZE 16)
 target_compile_definitions(gosurvey_domain PRIVATE NOMINMAX)
 if(GOSURVEY_ENABLE_ANALYZE)
   set_source_files_properties(src/platform/StbImage.cpp PROPERTIES COMPILE_OPTIONS /analyze-)
@@ -406,3 +493,5 @@ gosurvey_target_warnings(gosurvey_headless_seams)
 add_library(gosurvey_engine INTERFACE)
 add_library(GoSurvey::Engine ALIAS gosurvey_engine)
 target_link_libraries(gosurvey_engine INTERFACE gosurvey_domain GoSurvey::Document GoSurvey::Events)
+endif()
+endif()

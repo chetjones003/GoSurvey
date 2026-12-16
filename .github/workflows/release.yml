@@ -267,6 +267,7 @@ jobs:
           beta-version: ${{ steps.ver.outputs.betaVersion }}
           # D-2026-11-09-d: only a published channel build reports stable or beta; a feature build reports dev.
           build-channel: ${{ contains('stable beta', steps.ver.outputs.channel) && steps.ver.outputs.channel || 'dev' }}
+          release-symbols: 'ON'
           test-parallel: '4'
 
       - name: Test release PDB archive validation
