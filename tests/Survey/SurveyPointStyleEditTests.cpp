@@ -187,3 +187,22 @@ TEST_CASE("Deleting a style picks Standard, then any other style, then none", "[
   CHECK(SurveyPointStyleDeleteFallback({Named("Standard"), Named("Basic")}, "standard") == "Basic");
   CHECK(SurveyPointStyleDeleteFallback({Named("Basic")}, "Basic") == "<none>");
 }
+
+TEST_CASE("Identical styles compare equal; any saved field difference does not", "[survey][point-style]") {
+  SurveyPointStyleDefinition a = Named("Topo");
+  a.hasExplicitMarkerGeometry = true;
+  a.markerBlockName = "Hydrant";
+  SurveyPointStyleDefinition b = a;
+  CHECK(SurveyPointStylesIdentical(a, b));
+  b.name = "TOPO";
+  CHECK_FALSE(SurveyPointStylesIdentical(a, b));
+  b = a;
+  b.markerFixedScale[2] = 2.0;
+  CHECK_FALSE(SurveyPointStylesIdentical(a, b));
+  b = a;
+  b.displayComponents[5].lineweight = 30;
+  CHECK_FALSE(SurveyPointStylesIdentical(a, b));
+  b = a;
+  b.description = "changed";
+  CHECK_FALSE(SurveyPointStylesIdentical(a, b));
+}

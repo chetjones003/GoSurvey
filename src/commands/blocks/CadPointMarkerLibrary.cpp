@@ -23,10 +23,9 @@ std::vector<fs::path> SymbolFilesIn(const fs::path& dir) {
   std::vector<fs::path> files;
   std::error_code ec;
   if (dir.empty() || !fs::is_directory(dir, ec)) return files;
-  for (const fs::directory_entry& entry : fs::directory_iterator(dir, ec)) {
-    if (ec) break;
-    if (entry.is_regular_file(ec) && IsSymbolFile(entry.path())) files.push_back(entry.path());
-  }
+  // increment(ec), not ++: a folder on a dropped network share must not throw out of the dialog.
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+    if (it->is_regular_file(ec) && IsSymbolFile(it->path())) files.push_back(it->path());
   std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
     return StringUtil::toLowerAsciiCopy(a.filename().u8string()) < StringUtil::toLowerAsciiCopy(b.filename().u8string());
   });
@@ -41,10 +40,8 @@ std::vector<CadPointMarkerLibraryFile> CadPointMarkerLibraryFilesIn(const fs::pa
   std::error_code ec;
   if (!bundledRoot.empty() && fs::is_directory(bundledRoot, ec)) {
     std::vector<fs::path> categories;
-    for (const fs::directory_entry& entry : fs::directory_iterator(bundledRoot, ec)) {
-      if (ec) break;
-      if (entry.is_directory(ec)) categories.push_back(entry.path());
-    }
+    for (fs::directory_iterator it(bundledRoot, ec), end; !ec && it != end; it.increment(ec))
+      if (it->is_directory(ec)) categories.push_back(it->path());
     std::sort(categories.begin(), categories.end(), [](const fs::path& a, const fs::path& b) {
       return StringUtil::toLowerAsciiCopy(a.filename().u8string()) < StringUtil::toLowerAsciiCopy(b.filename().u8string());
     });
@@ -78,9 +75,10 @@ bool CadBlockListedAsSymbol(const CadBlockDefinition& definition) {
          !CadBlockNameIsMatchline(definition.name);
 }
 
-bool CadImportBlockWithNested(AppCommandState& st, const std::vector<CadBlockDefinition>& library,
-                              const std::string& name) {
-  if (CadBlockFindDef(library, name) < 0) return false;
+std::optional<std::vector<CadBlockDefinition>> CadBlocksForMarkerImport(
+    const std::vector<CadBlockDefinition>& drawingBlocks, const std::vector<CadBlockDefinition>& library,
+    const std::string& name) {
+  if (CadBlockFindDef(library, name) < 0) return std::nullopt;
   // Collect the blocks to copy: the symbol and what it nests. A named block the drawing already
   // has keeps the drawing's definition, as INSERT does, so it is neither copied nor descended into.
   // Each library block is visited once, so cycles end.
@@ -95,7 +93,7 @@ bool CadImportBlockWithNested(AppCommandState& st, const std::vector<CadBlockDef
     if (index < 0 || visited[static_cast<std::size_t>(index)]) continue;
     visited[static_cast<std::size_t>(index)] = true;
     const std::string& blockName = library[static_cast<std::size_t>(index)].name;
-    if (!isAnonymous(blockName) && CadBlockFindDef(st.drawing.blockDefs, blockName) >= 0) continue;
+    if (!isAnonymous(blockName) && CadBlockFindDef(drawingBlocks, blockName) >= 0) continue;
     closure.push_back(static_cast<std::size_t>(index));
     for (const CadBlockNested& child : library[static_cast<std::size_t>(index)].content.nested)
       pending.push_back(child.defName);
@@ -105,22 +103,29 @@ bool CadImportBlockWithNested(AppCommandState& st, const std::vector<CadBlockDef
   int counter = 1;
   for (std::size_t index : closure) {
     const std::string& original = library[index].name;
-    if (!isAnonymous(original) || CadBlockFindDef(st.drawing.blockDefs, original) < 0) continue;
+    if (!isAnonymous(original) || CadBlockFindDef(drawingBlocks, original) < 0) continue;
     std::size_t digits = 1;
     while (digits < original.size() && !std::isdigit(static_cast<unsigned char>(original[digits]))) ++digits;
     const std::string prefix = original.substr(0, digits);
     std::string fresh;
     do {
       fresh = prefix + std::to_string(counter++);
-    } while (CadBlockFindDef(st.drawing.blockDefs, fresh) >= 0 || CadBlockFindDef(library, fresh) >= 0);
+    } while (CadBlockFindDef(drawingBlocks, fresh) >= 0 || CadBlockFindDef(library, fresh) >= 0);
     renamed[original] = fresh;
   }
+  std::vector<CadBlockDefinition> copies;
+  copies.reserve(closure.size());
   for (std::size_t index : closure) {
     CadBlockDefinition definition = library[index];
     if (auto it = renamed.find(definition.name); it != renamed.end()) definition.name = it->second;
-    for (CadBlockNested& child : definition.content.nested)
-      if (auto it = renamed.find(child.defName); it != renamed.end()) child.defName = it->second;
-    st.drawing.blockDefs.push_back(std::move(definition));
+    // Names match case-insensitively, so map a reference through the library's own spelling.
+    for (CadBlockNested& child : definition.content.nested) {
+      const int childIndex = CadBlockFindDef(library, child.defName);
+      if (childIndex < 0) continue;
+      if (auto it = renamed.find(library[static_cast<std::size_t>(childIndex)].name); it != renamed.end())
+        child.defName = it->second;
+    }
+    copies.push_back(std::move(definition));
   }
-  return true;
+  return copies;
 }

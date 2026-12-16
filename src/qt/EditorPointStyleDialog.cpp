@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -960,7 +961,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   QObject::connect(symbolFolderButton, &QPushButton::clicked, &dialog, [&]() {
     std::error_code ec;
     std::filesystem::create_directories(userSymbolDir, ec);
-    QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(userSymbolDir.wstring())));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(Utf8(userSymbolDir.u8string())));
   });
   QObject::connect(rotationSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double degrees) {
     working.markerRotationRad = degrees * kPi / 180.0;
@@ -1023,25 +1024,54 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   });
 
   // --- Apply ---
-  auto applyToDrawing = [&]() -> bool {
-    if (readOnly || !validateName()) return false;
+  auto styleFromDialog = [&]() {
     SurveyPointStyleDefinition stored = working;
     stored.name = StdUtf8(nameEdit->text());
     stored.description = StdUtf8(descEdit->toPlainText());
     stored.createdBy = StdUtf8(createdByEdit->text().trimmed());
     stored.lastModifiedBy = StdUtf8(modifiedByEdit->text().trimmed());
     FinalizeEditedSurveyPointStyle(stored);
+    return stored;
+  };
+  auto lastApplied = styleFromDialog();
+
+  auto applyToDrawing = [&]() -> bool {
+    if (readOnly || !validateName()) return false;
+    SurveyPointStyleDefinition stored = styleFromDialog();
 
     auto& styles = state.drawing.surveyPointStyles;
     const auto existing = committedName.empty()
         ? styles.end()
         : std::find_if(styles.begin(), styles.end(),
                        [&](const SurveyPointStyleDefinition& s) { return s.name == committedName; });
+    auto& drawingBlocks = state.drawing.blockDefs;
+    std::optional<std::vector<CadBlockDefinition>> importedBlocks;
+    if (stored.markerType == 2 && CadBlockFindDef(drawingBlocks, stored.markerBlockName) < 0) {
+      // An existing style may retain its unresolved reference when editing other settings.
+      const bool keptMissing = blockSource.empty() && existing != styles.end() &&
+                               existing->markerType == 2 && existing->markerBlockName == stored.markerBlockName;
+      QString problem;
+      if (stored.markerBlockName.empty() && !keptMissing) {
+        problem = QStringLiteral("Choose a block for the marker.");
+      } else if (!keptMissing) {
+        if (!blockSource.empty())
+          importedBlocks = CadBlocksForMarkerImport(drawingBlocks, *libraryBlocks(blockSource), stored.markerBlockName);
+        if (!importedBlocks)
+          problem = QStringLiteral("Block \"%1\" could not be read from its symbol file. Choose another block.")
+                        .arg(Utf8(stored.markerBlockName));
+      }
+      if (!problem.isEmpty()) {
+        tabs->setCurrentWidget(markerPage);
+        QMessageBox::warning(&dialog, QStringLiteral("Point Style"), problem);
+        return false;
+      }
+    }
+
+    // Nothing changed since the last Apply (or since opening): no second undo step.
+    if (existing != styles.end() && !importedBlocks && SurveyPointStylesIdentical(lastApplied, stored)) return true;
     PushUndoSnapshot(state, existing == styles.end() ? "Create point style" : "Edit point style");
-    // A library symbol becomes one of the drawing's blocks, so the drawing draws and saves it.
-    if (stored.markerType == 2 && !blockSource.empty() &&
-        CadBlockFindDef(state.drawing.blockDefs, stored.markerBlockName) < 0)
-      (void)CadImportBlockWithNested(state, *libraryBlocks(blockSource), stored.markerBlockName);
+    if (importedBlocks)
+      for (auto& block : *importedBlocks) drawingBlocks.push_back(std::move(block));
     if (existing == styles.end())
       styles.push_back(stored);
     else
@@ -1049,17 +1079,20 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
     if (!committedName.empty())
       (void)ReassignSurveyPointStyle(state.drawing.surveyPoints, state.drawing.pointGroups, committedName, stored.name);
     committedName = stored.name;
+    lastApplied = stored;
 
     // Labels sit beside the marker and take its layer and colour, so points using this style relabel.
+    std::vector<char> selectedMask(state.drawing.surveyPoints.size(), 0);
+    for (const int index : state.selectedSurveyPointIndices)
+      if (index >= 0 && static_cast<std::size_t>(index) < selectedMask.size())
+        selectedMask[static_cast<std::size_t>(index)] = 1;
     for (std::size_t i = 0; i < state.drawing.surveyPoints.size(); ++i) {
       SurveyPoint& point = state.drawing.surveyPoints[i];
       if (!SurveyPointStyleNameEquals(point.styleName, stored.name)) continue;
       point.labelStyle =
           ResolveSurveyPointLabelStyle(point, state.drawing.surveyPointStyles, state.drawing.surveyPointLabelStyles);
       EnsureSurveyPointLabelMtext(state, i, nullptr);
-      const bool selected = std::find(state.selectedSurveyPointIndices.begin(), state.selectedSurveyPointIndices.end(),
-                                      static_cast<int>(i)) != state.selectedSurveyPointIndices.end();
-      if (selected && point.labelStyle != SurveyPointLabelStyle::None)
+      if (selectedMask[i] != 0 && point.labelStyle != SurveyPointLabelStyle::None)
         SyncSurveyPointLinkedMtextSelection(state, static_cast<int>(i));
     }
     BumpCadGpuCache(state);

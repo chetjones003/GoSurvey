@@ -12,11 +12,19 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 
 namespace fs = std::filesystem;
+
+void AppendMarkerBlocks(std::vector<CadBlockDefinition>& drawing, const std::vector<CadBlockDefinition>& library,
+                        const std::string& name) {
+  auto blocks = CadBlocksForMarkerImport(drawing, library, name);
+  REQUIRE(blocks.has_value());
+  for (auto& block : *blocks) drawing.push_back(std::move(block));
+}
 
 struct ScratchDir {
   fs::path path;
@@ -141,7 +149,7 @@ TEST_CASE("Importing a symbol brings the blocks it nests and keeps existing ones
   // Top nests Mid and an anonymous block; Mid nests Leaf and (cyclically) Top.
   const std::vector<CadBlockDefinition> library = {Def("Top", {"Mid", "*U3"}), Def("Mid", {"Leaf", "Top"}),
                                                    libraryLeaf, Def("*U3"), Def("Unrelated")};
-  REQUIRE(CadImportBlockWithNested(st, library, "top"));
+  AppendMarkerBlocks(st.drawing.blockDefs, library, "top");
   CHECK(CadBlockFindDef(st.drawing.blockDefs, "Top") >= 0);
   CHECK(CadBlockFindDef(st.drawing.blockDefs, "Mid") >= 0);
   CHECK(CadBlockFindDef(st.drawing.blockDefs, "*U3") >= 0);
@@ -152,12 +160,12 @@ TEST_CASE("Importing a symbol brings the blocks it nests and keeps existing ones
   CHECK(st.drawing.blockDefs.size() == 4);
 
   SECTION("importing again adds nothing") {
-    REQUIRE(CadImportBlockWithNested(st, library, "Top"));
-    CHECK(st.drawing.blockDefs.size() == 4);
+    const auto blocks = CadBlocksForMarkerImport(st.drawing.blockDefs, library, "Top");
+    REQUIRE(blocks.has_value());
+    CHECK(blocks->empty());
   }
   SECTION("a name the library lacks is refused") {
-    CHECK_FALSE(CadImportBlockWithNested(st, library, "Nope"));
-    CHECK(st.drawing.blockDefs.size() == 4);
+    CHECK_FALSE(CadBlocksForMarkerImport(st.drawing.blockDefs, library, "Nope").has_value());
   }
 }
 
@@ -173,7 +181,7 @@ TEST_CASE("A nested anonymous block whose name the drawing already uses is copie
   CadBlockDefinition libraryAnon = Def("*U3");
   libraryAnon.description = "library";
   const std::vector<CadBlockDefinition> library = {Def("MH", {"*U3"}), libraryAnon};
-  REQUIRE(CadImportBlockWithNested(st, library, "MH"));
+  AppendMarkerBlocks(st.drawing.blockDefs, library, "MH");
   REQUIRE(st.drawing.blockDefs.size() == 4);
 
   const CadBlockDefinition& kept = st.drawing.blockDefs[static_cast<std::size_t>(CadBlockFindDef(st.drawing.blockDefs, "*U3"))];
@@ -186,9 +194,23 @@ TEST_CASE("A nested anonymous block whose name the drawing already uses is copie
   REQUIRE(copied >= 0);
   CHECK(st.drawing.blockDefs[static_cast<std::size_t>(copied)].description == "library");
 
+  SECTION("a reference spelled in another case follows the rename") {
+    AppCommandState other;
+    other.drawing.blockDefs = {drawingsOwn};
+    const std::vector<CadBlockDefinition> mixedCase = {Def("Pole", {"*u3"}), libraryAnon};
+    AppendMarkerBlocks(other.drawing.blockDefs, mixedCase, "Pole");
+    const int pole = CadBlockFindDef(other.drawing.blockDefs, "Pole");
+    REQUIRE(pole >= 0);
+    const std::string renamedRef = other.drawing.blockDefs[static_cast<std::size_t>(pole)].content.nested.at(0).defName;
+    CHECK(renamedRef == "*U1");
+    const int renamedDef = CadBlockFindDef(other.drawing.blockDefs, renamedRef);
+    REQUIRE(renamedDef >= 0);
+    CHECK(other.drawing.blockDefs[static_cast<std::size_t>(renamedDef)].description == "library");
+  }
   SECTION("importing again adds nothing, because the drawing has the symbol") {
-    REQUIRE(CadImportBlockWithNested(st, library, "MH"));
-    CHECK(st.drawing.blockDefs.size() == 4);
+    const auto blocks = CadBlocksForMarkerImport(st.drawing.blockDefs, library, "MH");
+    REQUIRE(blocks.has_value());
+    CHECK(blocks->empty());
   }
 }
 
