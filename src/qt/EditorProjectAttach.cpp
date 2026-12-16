@@ -5,7 +5,7 @@
 // answer to `CompleteProjectAttach`, which copies or links the file and goes on with the attach that
 // asked. The file rules and the follow-up live in commands/ProjectFiles, shared with the Qt application.
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "ProjectFiles.hpp"
 #include "GoSurvey/Pdf/PdfAttach.hpp"
 #include "GoSurvey/Pdf/PdfDocument.hpp"
@@ -61,21 +61,13 @@ class SelectAllSpinBox final : public QSpinBox {
 constexpr int kPdfAttachThumbGridColumns = 5;
 
 static QString PdfAttachDialogStyleSheet(bool dark) {
-  return QtApplyAccent(dark
-      ? QString::fromLatin1(
+  return QtApplyTheme(QString::fromLatin1(
             "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
-            "  background:#14181c; border:1px solid #2e3740; border-radius:6px; }"
+            "  background:@n2/1@; border:1px solid @n5/4@; border-radius:6px; }"
             "QDialog#pdfAttachDialog QWidget#pdfAttachPageStrip { background:transparent; }"
-            "QDialog#pdfAttachDialog QLabel#pdfAttachPreview { color:#8897a4; padding:12px; }"
-            "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:#8fa0ae; font-size:11px; }"
-            "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:#dce6ee; font-size:11.5px; }")
-      : QString::fromLatin1(
-            "QDialog#pdfAttachDialog QScrollArea#pdfAttachPageStripScroll {"
-            "  background:#ffffff; border:1px solid #cfd8e2; border-radius:6px; }"
-            "QDialog#pdfAttachDialog QWidget#pdfAttachPageStrip { background:transparent; }"
-            "QDialog#pdfAttachDialog QLabel#pdfAttachPreview { color:#677685; padding:12px; }"
-            "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:#5d6d7c; font-size:11px; }"
-            "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:#24313d; font-size:11.5px; }"),
+            "QDialog#pdfAttachDialog QLabel#pdfAttachPreview { color:@n12@; padding:12px; }"
+            "QDialog#pdfAttachDialog QLabel#pdfAttachSavedPath { color:@n12/13@; font-size:11px; }"
+            "QDialog#pdfAttachDialog QLabel#pdfAttachStatus { color:@n18@; font-size:11.5px; }"),
       dark);
 }
 
@@ -155,8 +147,8 @@ void EditorWindow::ShowProjectAttachPrompt() {
   auto* copy = Button("projectAttachCopy", "Copy into project", &dialog, true);
 
   // Two choice cards side by side: Copy (recommended) and Link (flagged as not travelling).
-  const QString border = dark ? "#2e3740" : "#cfd8e2";
-  const QString cardFill = dark ? "#1d2227" : "#ffffff";
+  const QString border = QtNeutral(dark, 5, 4);
+  const QString cardFill = QtNeutral(dark, 3, 1);
   auto card = [&](const char* name, const QString& title, const QString& tag, bool recommended) {
     auto* frame = new QFrame(&dialog);
     frame->setObjectName(name);
@@ -492,9 +484,9 @@ void EditorWindow::ShowPdfAttachDialog() {
 
   std::unique_ptr<pdfview::PdfDocument> document;
   const QString thumbFrame = QString::fromLatin1(QtAccentFor(darkDialog).strong);
-  const QString thumbSelectedBg = darkDialog ? QStringLiteral("#3c2a15") : QStringLiteral("#f8e5cd");
-  const QString thumbIdleBorder = darkDialog ? QStringLiteral("#2d3640") : QStringLiteral("#d2dbe4");
-  const QString thumbIdleBg = darkDialog ? QStringLiteral("#1b2127") : QStringLiteral("#f7f9fc");
+  const QString thumbSelectedBg = darkDialog ? QString(QtAccentFor(darkDialog).selection) : QString(QtAccentFor(darkDialog).selection);
+  const QString thumbIdleBorder = QString(QtNeutral(darkDialog, 5, 4));
+  const QString thumbIdleBg = QString(QtNeutral(darkDialog, 3, 1));
   auto renderThumb = [&](int pageIndex, int maxW, int maxH) -> QPixmap {
     pdfview::Bitmap bitmap;
     if (!document || pageIndex < 0 || pageIndex >= document->PageCount()) return {};

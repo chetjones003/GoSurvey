@@ -584,13 +584,6 @@
     },
     {
       "file": "src/qt/EditorDialogs.cpp",
-      "include": "QtAccent.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorDialogs.cpp includes \"QtAccent.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorDialogs.cpp",
       "include": "EditorViewport.hpp",
       "target": "Qt",
       "rule": "private-header include",
@@ -948,13 +941,6 @@
     },
     {
       "file": "src/qt/EditorProjectSettings.cpp",
-      "include": "QtAccent.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorProjectSettings.cpp includes \"QtAccent.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorProjectSettings.cpp",
       "include": "ProjectSettings.hpp",
       "target": "Commands",
       "rule": "private-header include",
@@ -1001,13 +987,6 @@
       "target": "Qt",
       "rule": "private-header include",
       "message": "src/qt/EditorProperties.cpp includes \"EditorViewport.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorProperties.cpp",
-      "include": "QtAccent.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorProperties.cpp includes \"QtAccent.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
     },
     {
       "file": "src/qt/EditorProperties.cpp",
@@ -1393,13 +1372,6 @@
       "target": "Qt",
       "rule": "private-header include",
       "message": "src/qt/EditorWindow.cpp includes \"StylePreview.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
-      "include": "QtAccent.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"QtAccent.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
     },
     {
       "file": "src/qt/EditorWindow.cpp",

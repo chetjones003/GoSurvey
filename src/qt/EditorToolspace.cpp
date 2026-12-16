@@ -1,6 +1,6 @@
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "TopographicArtwork.hpp"
 
 #include <QAbstractItemView>
@@ -100,33 +100,33 @@ struct PaletteColors {
 PaletteColors ColorsFor(bool dark) {
   if (dark) {
     return {
-        QColor("#171b1e"),
-        QColor("#1e2429"),
-        QColor("#2c353d"),
-        QColor("#262e35"),
+        QColor(QtNeutral(true, 3)),
+        QColor(QtNeutral(true, 4)),
+        QColor(QtNeutral(true, 5)),
+        QColor(QtNeutral(true, 5)),
         QColor(255, 255, 255, 13),
-        QColor("#3c2a15"),
+        QColor(QtAccentFor(true).selection),
         QColor(242, 155, 68, 72),
         QColor(QtAccentFor(true).strong),
-        QColor("#262d34"),
-        QColor("#7e8d98"),
-        QColor("#d4dfe7"),
-        QColor("#f3f7fb"),
-        QColor("#dde6ed"),
-        QColor("#c7d3dc"),
-        QColor("#8695a2"),
-        QColor("#7d8d99"),
+        QColor(QtNeutral(true, 4)),
+        QColor(QtNeutral(true, 11)),
+        QColor(QtNeutral(true, 17)),
+        QColor(QtNeutral(true, 19)),
+        QColor(QtNeutral(true, 18)),
+        QColor(QtNeutral(true, 16)),
+        QColor(QtNeutral(true, 11)),
+        QColor(QtNeutral(true, 11)),
         QColor("#fff8f0"),
-        QColor("#252d34"),
-        QColor("#36414b"),
-        QColor("#b8c7d3"),
-        QColor("#697883"),
+        QColor(QtNeutral(true, 4)),
+        QColor(QtNeutral(true, 6)),
+        QColor(QtNeutral(true, 15)),
+        QColor(QtNeutral(true, 9)),
         QColor(242, 155, 68, 42),
         QColor(242, 155, 68, 96),
-        QColor("#ffd8ae"),
-        QColor("#293036"),
-        QColor("#404a53"),
-        QColor("#a1b0bc"),
+        QColor(QtAccentFor(true).linkHover),
+        QColor(QtNeutral(true, 5)),
+        QColor(QtNeutral(true, 6)),
+        QColor(QtNeutral(true, 14)),
         QColor(242, 155, 68, 36),
         QColor(242, 155, 68, 96),
         QColor("#f6bc7d"),
@@ -136,37 +136,37 @@ PaletteColors ColorsFor(bool dark) {
     };
   }
   return {
-      QColor("#ffffff"),
-      QColor("#f4f7fa"),
-      QColor("#dfe6ee"),
-      QColor("#e5eaf0"),
+      QColor(QtNeutral(false, 1)),
+      QColor(QtNeutral(false, 2)),
+      QColor(QtNeutral(false, 3)),
+      QColor(QtNeutral(false, 3)),
       QColor(24, 38, 56, 11),
-      QColor("#f8e5cd"),
+      QColor(QtAccentFor(false).selection),
       QColor(157, 84, 7, 56),
       QColor(QtAccentFor(false).strong),
-      QColor("#e5e9ef"),
-      QColor("#75818c"),
-      QColor("#2c353e"),
-      QColor("#1a222a"),
-      QColor("#252e37"),
-      QColor("#36414c"),
-      QColor("#6a7784"),
-      QColor("#6d7985"),
-      QColor("#1d2329"),
-      QColor("#edf1f5"),
-      QColor("#d3dbe3"),
-      QColor("#475461"),
-      QColor("#99a4ae"),
+      QColor(QtNeutral(false, 3)),
+      QColor(QtNeutral(false, 11)),
+      QColor(QtNeutral(false, 18)),
+      QColor(QtNeutral(false, 19)),
+      QColor(QtNeutral(false, 18)),
+      QColor(QtNeutral(false, 16)),
+      QColor(QtNeutral(false, 12)),
+      QColor(QtNeutral(false, 11)),
+      QColor(QtNeutral(false, 19)),
+      QColor(QtNeutral(false, 2)),
+      QColor(QtNeutral(false, 4)),
+      QColor(QtNeutral(false, 15)),
+      QColor(QtNeutral(false, 8)),
       QColor(157, 84, 7, 26),
       QColor(157, 84, 7, 70),
-      QColor("#7a4005"),
-      QColor("#eceff3"),
-      QColor("#c5cdd6"),
-      QColor("#525f6b"),
-      QColor("#f8e4c8"),
-      QColor("#d7a266"),
-      QColor("#7d4305"),
-      QColor("#e6f2fc"),
+      QColor(QtAccentFor(false).linkHover),
+      QColor(QtNeutral(false, 2)),
+      QColor(QtNeutral(false, 5)),
+      QColor(QtNeutral(false, 14)),
+      QColor(QtAccentFor(false).selection),
+      QColor(QtAccentFor(false).edge),
+      QColor(QtAccentFor(false).onTint),
+      QColor(QtNeutral(false, 2)),
       QColor("#9ec4e7"),
       QColor("#245b88"),
   };
@@ -187,11 +187,11 @@ QIcon RenderVectorIcon(int logicalPx, const std::function<void(QPainter&, qreal)
 
 QIcon RenderActionIcon(ActionGlyph glyph, bool dark, bool disabled = false) {
   const QColor ink = disabled
-      ? (dark ? QColor("#5a6772") : QColor("#9aa4ae"))
-      : (dark ? QColor("#cbd6df") : QColor("#39444f"));
+      ? (QColor(QtNeutral(dark, 11, 8)))
+      : (QColor(QtNeutral(dark, 17, 16)));
   const QColor subtle = disabled
       ? ink
-      : (dark ? QColor("#8e9da9") : QColor("#677481"));
+      : (QColor(QtNeutral(dark, 12)));
   const QColor accent = disabled ? ink : QColor(QtAccentFor(dark).strong);
 
   return RenderVectorIcon(kActionIconPx, [&](QPainter& p, qreal) {
@@ -325,7 +325,7 @@ QIcon RenderActionIcon(ActionGlyph glyph, bool dark, bool disabled = false) {
         p.drawLine(QPointF(2.0, 3.6), QPointF(12.0, 3.6));
         p.drawLine(QPointF(2.0, 7.0), QPointF(12.0, 7.0));
         p.drawLine(QPointF(2.0, 10.4), QPointF(12.0, 10.4));
-        p.setBrush(dark ? QColor("#21272d") : QColor("#eef2f6"));
+        p.setBrush(QColor(QtNeutral(dark, 4, 2)));
         p.setPen(QPen(accent, 1.35));
         p.drawEllipse(QPointF(5.2, 3.6), 1.6, 1.6);
         p.setPen(QPen(ink, 1.3));
@@ -488,12 +488,12 @@ class ToolspaceTabBar final : public QTabBar {
     p.setRenderHint(QPainter::Antialiasing, true);
 
     // Seamless header canvas background
-    p.fillRect(rect(), dark ? QColor("#171b1e") : QColor("#ffffff"));
+    p.fillRect(rect(), QColor(QtNeutral(dark, 3, 1)));
 
     // Recessed track capsule
     const QRectF track = QRectF(rect()).adjusted(8.0, 7.0, -8.0, -5.0);
-    p.setBrush(dark ? QColor("#101417") : QColor("#e3e7ed"));
-    p.setPen(QPen(dark ? QColor("#252d34") : QColor("#cdd4dd"), 1.0));
+    p.setBrush(QColor(QtNeutral(dark, 2, 3)));
+    p.setPen(QPen(QColor(QtNeutral(dark, 4)), 1.0));
     p.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), 7.0, 7.0);
 
     const int n = count();
@@ -514,10 +514,10 @@ class ToolspaceTabBar final : public QTabBar {
       if (active) {
         if (dark) {
           QLinearGradient grad(pill.topLeft(), pill.bottomLeft());
-          grad.setColorAt(0.0, QColor("#2b333a"));
-          grad.setColorAt(1.0, QColor("#22292f"));
+          grad.setColorAt(0.0, QColor(QtNeutral(true, 5)));
+          grad.setColorAt(1.0, QColor(QtNeutral(true, 4)));
           p.setBrush(grad);
-          p.setPen(QPen(QColor("#3d4852"), 1.0));
+          p.setPen(QPen(QColor(QtNeutral(true, 6)), 1.0));
           p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
           // Subtle specular top edge
           p.setPen(QPen(QColor(255, 255, 255, 24), 1.0));
@@ -528,8 +528,8 @@ class ToolspaceTabBar final : public QTabBar {
           p.setPen(Qt::NoPen);
           p.setBrush(QColor(15, 25, 40, 18));
           p.drawRoundedRect(pill.translated(0.0, 1.0), 5.0, 5.0);
-          p.setBrush(QColor("#ffffff"));
-          p.setPen(QPen(QColor("#c4cdd7"), 1.0));
+          p.setBrush(QColor(QtNeutral(false, 1)));
+          p.setPen(QPen(QColor(QtNeutral(false, 5)), 1.0));
           p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
         }
         // Refined centered amber accent pill along bottom inner edge
@@ -550,10 +550,10 @@ class ToolspaceTabBar final : public QTabBar {
       const QString label = tabText(i);
       const int textW = fm.horizontalAdvance(label);
       const QColor fg = active
-          ? (dark ? QColor("#f4f8fc") : QColor("#182028"))
+          ? (QColor(QtNeutral(dark, 19, 20)))
           : hovered
-              ? (dark ? QColor("#d4dfe7") : QColor("#252f38"))
-              : (dark ? QColor("#8e9ca8") : QColor("#54606c"));
+              ? (QColor(QtNeutral(dark, 17, 18)))
+              : (QColor(QtNeutral(dark, 12, 14)));
 
       const bool showIcon = (seg.width() >= 76.0);
       constexpr qreal iconSz = 12.0;
@@ -564,7 +564,7 @@ class ToolspaceTabBar final : public QTabBar {
 
       if (showIcon) {
         DrawMiniTabGlyph(p, i, QRectF(x, cy - iconSz * 0.5, iconSz, iconSz),
-                         active ? (dark ? QColor("#d5e0e8") : QColor("#36424e")) : fg, accent, active);
+                         active ? (QColor(QtNeutral(dark, 17, 16))) : fg, accent, active);
         x += iconSz + gap;
       }
 
@@ -647,15 +647,15 @@ class ToolspaceDockTitleBar final : public QWidget {
     m_Emblem->setPixmap(RenderActionIcon(glyph, dark).pixmap(14, 14));
     m_FloatBtn->setIcon(MakeStatefulActionIcon(ActionGlyph::DockFloat, dark));
     m_CloseBtn->setIcon(MakeStatefulActionIcon(ActionGlyph::DockClose, dark));
-    setStyleSheet(QtApplyAccent(dark ? QString::fromLatin1(R"(
+    setStyleSheet(QtApplyTheme(dark ? QString::fromLatin1(R"(
       QWidget#toolspaceTitleBar {
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #262c32, stop:1 #1d2227);
+        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @n4@, stop:1 @n3@);
         border: 0;
-        border-bottom: 1px solid #2d353c;
+        border-bottom: 1px solid @n5@;
         border-radius: 5px 5px 0 0;
       }
       QLabel#toolspaceTitleLabel {
-        color: #edf3f8;
+        color: @n19@;
         font-size: 11.5px;
         font-weight: 600;
         background: transparent;
@@ -667,8 +667,8 @@ class ToolspaceDockTitleBar final : public QWidget {
         padding: 0;
       }
       QToolButton[toolspaceHeaderBtn="true"]:hover {
-        background: #303940;
-        border-color: #44505a;
+        background: @n5@;
+        border-color: @n7@;
       }
       QToolButton#toolspaceCloseBtn:hover {
         background: rgba(196, 43, 28, 175);
@@ -676,13 +676,13 @@ class ToolspaceDockTitleBar final : public QWidget {
       }
     )") : QString::fromLatin1(R"(
       QWidget#toolspaceTitleBar {
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f5f7f9, stop:1 #e7ebf0);
+        background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @n2@, stop:1 @n3@);
         border: 0;
-        border-bottom: 1px solid #cdd4dc;
+        border-bottom: 1px solid @n4@;
         border-radius: 5px 5px 0 0;
       }
       QLabel#toolspaceTitleLabel {
-        color: #212a33;
+        color: @n19@;
         font-size: 11.5px;
         font-weight: 600;
         background: transparent;
@@ -694,8 +694,8 @@ class ToolspaceDockTitleBar final : public QWidget {
         padding: 0;
       }
       QToolButton[toolspaceHeaderBtn="true"]:hover {
-        background: #dce2e9;
-        border-color: #b8c2cd;
+        background: @n3@;
+        border-color: @n6@;
       }
       QToolButton#toolspaceCloseBtn:hover {
         background: #d94133;
@@ -1122,14 +1122,14 @@ class ToolspaceTreeWidget final : public QTreeWidget {
         painter->setBrush(colors.accent);
         painter->drawRoundedRect(QRectF(card.left(), card.top() + 4.0, 2.5, std::max(4.0, card.height() - 8.0)), 1.25, 1.25);
       } else {
-        painter->setBrush(hovered ? (dark ? QColor("#242b31") : QColor("#ecf1f6")) : colors.rootCardBg);
+        painter->setBrush(hovered ? (QColor(QtNeutral(dark, 4, 2))) : colors.rootCardBg);
         painter->setPen(QPen(colors.rootCardBorder, 1.0));
         painter->drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
       }
     } else if (rowKind == RowKind::EmptyState) {
       const QRectF card = QRectF(bodyRow).adjusted(2.0, 2.0, -6.0, -2.0);
-      painter->setBrush(dark ? QColor("#1b2025") : QColor("#f6f8fa"));
-      painter->setPen(QPen(dark ? QColor("#293138") : QColor("#e1e7ee"), 1.0, Qt::DashLine));
+      painter->setBrush(QColor(QtNeutral(dark, 3, 2)));
+      painter->setPen(QPen(QColor(QtNeutral(dark, 5, 3)), 1.0, Qt::DashLine));
       painter->drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
     } else if (interactive && (selected || hovered)) {
       const QRectF pill = QRectF(bodyRow).adjusted(2.0, 1.0, -6.0, -1.0);
@@ -1245,32 +1245,32 @@ class ToolspaceTreeWidget final : public QTreeWidget {
 };
 
 QString ToolspaceStyleSheet(bool dark) {
-  return QtApplyAccent(dark ? QString::fromLatin1(R"(
+  return QtApplyTheme(dark ? QString::fromLatin1(R"(
     QWidget#toolspaceContainer {
-      background: #171b1e;
+      background: @n3@;
     }
     QTabWidget#toolspaceTabs {
-      background: #171b1e;
+      background: @n3@;
       border: 0;
     }
     QTabWidget#toolspaceTabs::pane {
       border: 0;
-      background: #171b1e;
+      background: @n3@;
       margin: 0;
       padding: 0;
     }
     QWidget[toolspaceTabPage="true"] {
-      background: #171b1e;
+      background: @n3@;
     }
     QFrame[toolspaceTopZone="true"] {
-      background: #171b1e;
+      background: @n3@;
       border: 0;
-      border-bottom: 1px solid #262e35;
+      border-bottom: 1px solid @n5@;
     }
     QLineEdit[toolspaceFilter="true"] {
-      background: #111518;
-      color: #edf3f7;
-      border: 1px solid #2c353d;
+      background: @n2@;
+      color: @n19@;
+      border: 1px solid @n5@;
       border-radius: 5px;
       padding: 1px 6px 1px 4px;
       min-height: 23px;
@@ -1280,11 +1280,11 @@ QString ToolspaceStyleSheet(bool dark) {
       selection-color: white;
     }
     QLineEdit[toolspaceFilter="true"]:hover {
-      border-color: #43505b;
+      border-color: @n7@;
     }
     QLineEdit[toolspaceFilter="true"]:focus {
       border: 1px solid @strong@;
-      background: #13181c;
+      background: @n2@;
     }
     QToolButton[toolspaceToolBtn="true"] {
       background: transparent;
@@ -1297,17 +1297,17 @@ QString ToolspaceStyleSheet(bool dark) {
       max-height: 24px;
     }
     QToolButton[toolspaceToolBtn="true"]:hover {
-      background: #252d34;
-      border-color: #3a454f;
+      background: @n4@;
+      border-color: @n6@;
     }
     QToolButton[toolspaceToolBtn="true"]:pressed {
       background: @tint@;
       border-color: @strong@;
     }
     QPushButton[toolspaceProjectAction="true"] {
-      background: #21272d;
-      color: #dfe7ed;
-      border: 1px solid #323b43;
+      background: @n4@;
+      color: @n18@;
+      border: 1px solid @n5@;
       border-radius: 5px;
       padding: 2px 6px;
       min-height: 23px;
@@ -1315,46 +1315,46 @@ QString ToolspaceStyleSheet(bool dark) {
       font-weight: 500;
     }
     QPushButton[toolspaceProjectAction="true"]:hover {
-      background: #2a323a;
+      background: @n5@;
       border-color: @edge@;
-      color: #f5f9fc;
+      color: @n19@;
     }
     QPushButton[toolspaceProjectAction="true"]:pressed {
       background: @tint@;
       border-color: @strong@;
     }
     QPushButton[toolspaceProjectAction="true"]:disabled {
-      background: #181d21;
-      color: #5b6974;
-      border-color: #252c32;
+      background: @n3@;
+      color: @n11@;
+      border-color: @n4@;
     }
     QFrame[toolspaceFooter="true"] {
-      background: #1b2025;
+      background: @n3@;
       border: 0;
-      border-top: 1px solid #293239;
+      border-top: 1px solid @n5@;
     }
     QLabel#toolspaceFooterTitle {
-      color: #e6eef4;
+      color: @n19@;
       font-size: 11px;
       font-weight: 600;
       background: transparent;
     }
     QLabel#toolspaceFooterTitle[toolspaceFooterMuted="true"] {
-      color: #7c8b97;
+      color: @n11@;
       font-weight: 400;
     }
     QLabel#toolspaceFooterSubtitle {
-      color: #8b9aa6;
+      color: @n14@;
       font-size: 10px;
-      background: #242b32;
-      border: 1px solid #323c45;
+      background: @n4@;
+      border: 1px solid @n6@;
       border-radius: 3px;
       padding: 1px 5px;
     }
     QPushButton[toolspaceQuickAction="true"] {
-      background: #242b31;
-      color: #dce5ec;
-      border: 1px solid #37414a;
+      background: @n4@;
+      color: @n18@;
+      border: 1px solid @n6@;
       border-radius: 4px;
       padding: 3px 6px;
       min-height: 22px;
@@ -1362,9 +1362,9 @@ QString ToolspaceStyleSheet(bool dark) {
       font-weight: 500;
     }
     QPushButton[toolspaceQuickAction="true"]:hover {
-      background: #2d363e;
+      background: @n5@;
       border-color: @edge@;
-      color: #f5f9fc;
+      color: @n19@;
     }
     QPushButton[toolspaceQuickAction="true"]:pressed {
       background: @tint@;
@@ -1372,7 +1372,7 @@ QString ToolspaceStyleSheet(bool dark) {
     }
     QPushButton[toolspaceQuickAction="true"][toolspaceQuickPrimary="true"] {
       background: rgba(242, 155, 68, 34);
-      color: #ffdcb5;
+      color: @onTint@;
       border: 1px solid rgba(242, 155, 68, 105);
       font-weight: 600;
     }
@@ -1382,12 +1382,12 @@ QString ToolspaceStyleSheet(bool dark) {
       color: #fff4e6;
     }
     QPushButton[toolspaceQuickAction="true"]:disabled {
-      background: #1a1f24;
-      color: #5c6a75;
-      border-color: #272e35;
+      background: @n3@;
+      color: @n11@;
+      border-color: @n4@;
     }
     QTreeView[toolspaceTree="true"] {
-      background: #171b1e;
+      background: @n3@;
       border: 0;
       outline: 0;
       padding: 4px 2px 4px 6px;
@@ -1431,30 +1431,30 @@ QString ToolspaceStyleSheet(bool dark) {
     }
   )") : QString::fromLatin1(R"(
     QWidget#toolspaceContainer {
-      background: #ffffff;
+      background: @n1@;
     }
     QTabWidget#toolspaceTabs {
-      background: #ffffff;
+      background: @n1@;
       border: 0;
     }
     QTabWidget#toolspaceTabs::pane {
       border: 0;
-      background: #ffffff;
+      background: @n1@;
       margin: 0;
       padding: 0;
     }
     QWidget[toolspaceTabPage="true"] {
-      background: #ffffff;
+      background: @n1@;
     }
     QFrame[toolspaceTopZone="true"] {
-      background: #ffffff;
+      background: @n1@;
       border: 0;
-      border-bottom: 1px solid #e1e6ed;
+      border-bottom: 1px solid @n3@;
     }
     QLineEdit[toolspaceFilter="true"] {
-      background: #f8fafc;
-      color: #1e252c;
-      border: 1px solid #ccd4dd;
+      background: @n1@;
+      color: @n19@;
+      border: 1px solid @n4@;
       border-radius: 5px;
       padding: 1px 6px 1px 4px;
       min-height: 23px;
@@ -1464,12 +1464,12 @@ QString ToolspaceStyleSheet(bool dark) {
       selection-color: white;
     }
     QLineEdit[toolspaceFilter="true"]:hover {
-      border-color: #9ba7b4;
-      background: #ffffff;
+      border-color: @n8@;
+      background: @n1@;
     }
     QLineEdit[toolspaceFilter="true"]:focus {
       border: 1px solid @strong@;
-      background: #ffffff;
+      background: @n1@;
     }
     QToolButton[toolspaceToolBtn="true"] {
       background: transparent;
@@ -1482,17 +1482,17 @@ QString ToolspaceStyleSheet(bool dark) {
       max-height: 24px;
     }
     QToolButton[toolspaceToolBtn="true"]:hover {
-      background: #e9edf2;
-      border-color: #c2cbd5;
+      background: @n2@;
+      border-color: @n5@;
     }
     QToolButton[toolspaceToolBtn="true"]:pressed {
       background: @tint@;
       border-color: @strong@;
     }
     QPushButton[toolspaceProjectAction="true"] {
-      background: #f8fafc;
-      color: #242d36;
-      border: 1px solid #cbd3dc;
+      background: @n1@;
+      color: @n18@;
+      border: 1px solid @n4@;
       border-radius: 5px;
       padding: 2px 6px;
       min-height: 23px;
@@ -1502,44 +1502,44 @@ QString ToolspaceStyleSheet(bool dark) {
     QPushButton[toolspaceProjectAction="true"]:hover {
       background: @hoverTint@;
       border-color: @edge@;
-      color: #1a222a;
+      color: @n19@;
     }
     QPushButton[toolspaceProjectAction="true"]:pressed {
       background: @tint@;
       border-color: @strong@;
     }
     QPushButton[toolspaceProjectAction="true"]:disabled {
-      background: #f2f4f7;
-      color: #8f99a3;
-      border-color: #dce1e7;
+      background: @n2@;
+      color: @n9@;
+      border-color: @n3@;
     }
     QFrame[toolspaceFooter="true"] {
-      background: #f6f8fa;
+      background: @n2@;
       border: 0;
-      border-top: 1px solid #dce2e9;
+      border-top: 1px solid @n3@;
     }
     QLabel#toolspaceFooterTitle {
-      color: #1f2831;
+      color: @n19@;
       font-size: 11px;
       font-weight: 600;
       background: transparent;
     }
     QLabel#toolspaceFooterTitle[toolspaceFooterMuted="true"] {
-      color: #707d8a;
+      color: @n11@;
       font-weight: 400;
     }
     QLabel#toolspaceFooterSubtitle {
-      color: #55626f;
+      color: @n13@;
       font-size: 10px;
-      background: #eaeff4;
-      border: 1px solid #d1d9e2;
+      background: @n2@;
+      border: 1px solid @n4@;
       border-radius: 3px;
       padding: 1px 5px;
     }
     QPushButton[toolspaceQuickAction="true"] {
-      background: #ffffff;
-      color: #252f38;
-      border: 1px solid #c6cfd9;
+      background: @n1@;
+      color: @n18@;
+      border: 1px solid @n5@;
       border-radius: 4px;
       padding: 3px 6px;
       min-height: 22px;
@@ -1549,29 +1549,29 @@ QString ToolspaceStyleSheet(bool dark) {
     QPushButton[toolspaceQuickAction="true"]:hover {
       background: @hoverTint@;
       border-color: @edge@;
-      color: #182028;
+      color: @n20@;
     }
     QPushButton[toolspaceQuickAction="true"]:pressed {
       background: @tint@;
       border-color: @strong@;
     }
     QPushButton[toolspaceQuickAction="true"][toolspaceQuickPrimary="true"] {
-      background: #f9e8d3;
-      color: #763e04;
-      border: 1px solid #d59e62;
+      background: @selection@;
+      color: @linkHover@;
+      border: 1px solid @edge@;
       font-weight: 600;
     }
     QPushButton[toolspaceQuickAction="true"][toolspaceQuickPrimary="true"]:hover {
-      background: #f5dbb9;
+      background: @selectionHover@;
       border-color: @strong@;
     }
     QPushButton[toolspaceQuickAction="true"]:disabled {
-      background: #f1f3f6;
-      color: #909aa4;
-      border-color: #dbe0e6;
+      background: @n2@;
+      color: @n9@;
+      border-color: @n3@;
     }
     QTreeView[toolspaceTree="true"] {
-      background: #ffffff;
+      background: @n1@;
       border: 0;
       outline: 0;
       padding: 4px 2px 4px 6px;
@@ -1716,8 +1716,8 @@ QIcon NodeIcon(Glyph glyph, bool dark) {
   const auto found = cache.constFind(key);
   if (found != cache.constEnd()) return found.value();
 
-  const QColor ink = dark ? QColor("#bac7d2") : QColor("#45525e");
-  const QColor subtle = dark ? QColor("#748491") : QColor("#7b8896");
+  const QColor ink = QColor(QtNeutral(dark, 15));
+  const QColor subtle = QColor(QtNeutral(dark, 10));
   const QColor amber = QColor(QtAccentFor(dark).strong);
   const QColor teal = dark ? QColor("#5ec4c0") : QColor("#187d7a");
   const QColor sky = dark ? QColor("#6ab0e8") : QColor("#256ba8");
@@ -1794,7 +1794,7 @@ QIcon NodeIcon(Glyph glyph, bool dark) {
         p.drawLine(QPointF(3.5, 3.5), QPointF(12.5, 12.5));
         p.drawLine(QPointF(12.5, 3.5), QPointF(3.5, 12.5));
         p.setPen(QPen(amber, 1.2));
-        p.setBrush(dark ? QColor("#171b1e") : QColor("#ffffff"));
+        p.setBrush(QColor(QtNeutral(dark, 3, 1)));
         p.drawEllipse(QPointF(8.0, 8.0), 2.1, 2.1);
         break;
       }
@@ -1973,7 +1973,7 @@ QIcon NodeIcon(Glyph glyph, bool dark) {
         p.drawLine(QPointF(2.5, 4.5), QPointF(13.5, 4.5));
         p.drawLine(QPointF(2.5, 8.0), QPointF(13.5, 8.0));
         p.drawLine(QPointF(2.5, 11.5), QPointF(13.5, 11.5));
-        p.setBrush(dark ? QColor("#1e2429") : QColor("#f4f7fa"));
+        p.setBrush(QColor(QtNeutral(dark, 4, 2)));
         p.setPen(QPen(amber, 1.35));
         p.drawEllipse(QPointF(5.6, 4.5), 1.7, 1.7);
         p.setPen(QPen(ink, 1.35));

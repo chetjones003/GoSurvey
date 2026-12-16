@@ -6,7 +6,7 @@
 // downloads or installs without a click: the app holds
 // unsaved drawings, and an unannounced restart destroys work.
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "GsMigrate.hpp"  // kGsFormatVersion — what the offered build's format is compared against
 #include "NonDismissableDialog.hpp"
 #include "UserPrefs.hpp"
@@ -338,7 +338,7 @@ void EditorWindow::ShowUpdateDialog() {
   banner->setFixedHeight(44);
   const bool darkAppearance = palette().color(QPalette::Window).lightness() < 128;
   banner->setStyleSheet(darkAppearance
-      ? QtApplyAccent("QWidget { background:#30373c; border-bottom:2px solid @strong@; }", true)
+      ? QtApplyTheme("QWidget { background:@n5@; border-bottom:2px solid @strong@; }", true)
       : "QWidget { background:#243a53; }");
   auto* bannerLayout = new QHBoxLayout(banner);
   bannerLayout->setContentsMargins(10, 6, 10, 6);
