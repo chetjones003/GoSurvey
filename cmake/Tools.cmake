@@ -1,18 +1,23 @@
 # Developer tools built on the command layer with no window. Not shipped.
 # Uses gosurvey_qt_text and the windeployqt path from cmake/GoSurveyQt.cmake, included first.
 
-# Each tool deploys Qt into its own folder, so parallel windeployqt runs never collide.
+# Each tool copies only the minimal Qt runtime it uses (Core, Gui, offscreen platform plugin),
+# avoiding slow full windeployqt runs on windowless developer tools.
 function(gosurvey_tool name)
   add_executable(${name} ${ARGN})
   target_link_libraries(${name} PRIVATE gosurvey_domain gosurvey_headless_seams gosurvey_qt_text)
   target_include_directories(${name} PRIVATE "${PUGIXML_INCLUDE}")
   gosurvey_tool_output_dir(${name})
+  set(_qoffscreen "qoffscreen$<$<CONFIG:Debug>:d>.dll")
   add_custom_command(TARGET ${name} POST_BUILD
-    COMMAND "${GOSURVEY_WINDEPLOYQT}" --no-translations --no-compiler-runtime
-      --plugindir "$<TARGET_FILE_DIR:${name}>/qt-plugins" "$<TARGET_FILE:${name}>"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${name}>/qt-plugins/platforms"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-      "${GOSURVEY_QT_ROOT_DIR}/plugins/platforms/qoffscreen.dll"
-      "$<TARGET_FILE_DIR:${name}>/qt-plugins/platforms/qoffscreen.dll"
+      "$<TARGET_FILE:Qt6::Core>"
+      "$<TARGET_FILE:Qt6::Gui>"
+      "$<TARGET_FILE_DIR:${name}>"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "${GOSURVEY_QT_ROOT_DIR}/plugins/platforms/${_qoffscreen}"
+      "$<TARGET_FILE_DIR:${name}>/qt-plugins/platforms/${_qoffscreen}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
       "${CMAKE_SOURCE_DIR}/cmake/qt.conf" "$<TARGET_FILE_DIR:${name}>/qt.conf"
     VERBATIM)

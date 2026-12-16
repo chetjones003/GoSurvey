@@ -1,17 +1,15 @@
 @echo off
 setlocal enabledelayedexpansion
 
-rem Unified MSVC build. build.bat [release|debug|vs] [cmake build arguments]
-rem Builds the Qt frontend and supported tests. Qt kit: GOSURVEY_QT_ROOT.
-rem Applications: build\ (Release), build\debug\ (Debug), build\Release\ (VS).
-rem Intermediates: build\.cmake\. Screenshots/reports: build\artifacts\.
+rem Unified MSVC build.
+rem Usage: build.bat [release|debug|vs|vs2022] [-DFOO=BAR ...] [cmake --build arguments]
+rem   -D* and -U* flags are forwarded to CMake configure; all other flags go to cmake --build.
+rem   Qt kit: GOSURVEY_QT_ROOT (default C:\Qt\6.8.3\msvc2022_64).
+rem   Applications: build\ (Release), build\debug\ (Debug), build\Release\ (VS).
 
 cd /d "%~dp0"
 
 rem --- configuration selector ---------------------------------------------
-rem Consume the first arg if it names a configuration; forward the rest to
-rem `cmake --build` (note: %* ignores `shift`, so the passthrough is rebuilt
-rem by hand below).
 set "PRESET=ninja-release"
 set "BUILDDIR=build\.cmake\release"
 set "CFGNAME=release"
@@ -27,7 +25,7 @@ if /i "%~1"=="debug"     ( set "CONSUMED=1" & set "PRESET=ninja-debug" & set "BU
 if /i "%~1"=="-d"        ( set "CONSUMED=1" & set "PRESET=ninja-debug" & set "BUILDDIR=build\.cmake\debug" & set "CFGNAME=debug" )
 if /i "%~1"=="--debug"   ( set "CONSUMED=1" & set "PRESET=ninja-debug" & set "BUILDDIR=build\.cmake\debug" & set "CFGNAME=debug" )
 if /i "%~1"=="vs"        ( set "CONSUMED=1" & set "PRESET=vs" & set "BUILDDIR=build\.cmake\vs" & set "CFGNAME=vs" & set "VSMULTI=1" )
-if /i "%~1"=="vs2022"   ( set "CONSUMED=1" & set "PRESET=vs2022" & set "BUILDDIR=build\.cmake\vs2022" & set "CFGNAME=vs2022" & set "VSMULTI=1" )
+if /i "%~1"=="vs2022"    ( set "CONSUMED=1" & set "PRESET=vs2022" & set "BUILDDIR=build\.cmake\vs2022" & set "CFGNAME=vs2022" & set "VSMULTI=1" )
 
 if "%CONSUMED%"=="1" shift
 
@@ -37,17 +35,46 @@ if "%VSMULTI%"=="1" (
   if /i "%~1"=="--configure-only" ( set "VSCONFIGUREONLY=1" & shift )
 )
 
-set "FWDARGS="
+rem Route -D* and -U* flags to CMake configure; route everything else to cmake --build.
+rem Note: cmd.exe treats unquoted '=' as a token separator, so -DFOO=BAR arrives as
+rem two tokens (-DFOO and BAR). Recombine them unless already containing '='.
+set "CFG_EXTRA="
+set "BLD_EXTRA="
 :collect
 if "%~1"=="" goto :collected
-set "FWDARGS=!FWDARGS! %1"
+set "ARG=%~1"
+set "PFX=!ARG:~0,2!"
+if "!PFX!"=="-D" (
+  set "HAS_EQ=0"
+  for /f "tokens=1* delims==" %%a in ("!ARG!") do (
+    if not "%%a"=="!ARG!" set "HAS_EQ=1"
+  )
+  if "!HAS_EQ!"=="0" (
+    rem No '=' in %1 -> cmd split an unquoted -DVAR=VAL. Peek %2.
+    set "NEXT=%~2"
+    if not defined NEXT (
+      set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=""
+    ) else if "!NEXT:~0,1!"=="-" (
+      set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=""
+    ) else (
+      set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=!NEXT!""
+      shift
+    )
+  ) else (
+    set "CFG_EXTRA=!CFG_EXTRA! "!ARG!""
+  )
+) else if "!PFX!"=="-U" (
+  set "CFG_EXTRA=!CFG_EXTRA! "!ARG!""
+) else (
+  set "BLD_EXTRA=!BLD_EXTRA! %1"
+)
 shift
 goto :collect
 :collected
 
-rem --- MSVC environment --------------------------------------------------
-if defined VSINSTALLDIR goto :configured
-if defined DevEnvDir goto :configured
+rem --- MSVC environment (fast direct lookup; falls back to vcvars64.bat) --
+where cl >nul 2>&1
+if not errorlevel 1 if defined INCLUDE if defined LIB goto :configured
 
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (
@@ -55,13 +82,34 @@ if not exist "%VSWHERE%" (
   exit /b 1
 )
 
-set "VCVARS="
+set "VSROOT="
 for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
-  set "VCVARS=%%i\VC\Auxiliary\Build\vcvars64.bat"
+  set "VSROOT=%%i"
 )
-if not defined VCVARS goto :novcvars
-if not exist "%VCVARS%" goto :novcvars
+if not defined VSROOT goto :novcvars
 
+set "MSVC_VER="
+if exist "%VSROOT%\VC\Tools\MSVC" (
+  for /f "delims=" %%v in ('dir /b /ad /on "%VSROOT%\VC\Tools\MSVC"') do set "MSVC_VER=%%v"
+)
+set "SDK_ROOT=%ProgramFiles(x86)%\Windows Kits\10"
+set "SDK_VER="
+if exist "%SDK_ROOT%\Include" (
+  for /f "delims=" %%v in ('dir /b /ad /on "%SDK_ROOT%\Include\10.*" 2^>nul') do (
+    if exist "%SDK_ROOT%\Lib\%%v\um\x64\kernel32.lib" set "SDK_VER=%%v"
+  )
+)
+
+if defined MSVC_VER if defined SDK_VER (
+  set "MSVC_DIR=%VSROOT%\VC\Tools\MSVC\%MSVC_VER%"
+  set "PATH=!MSVC_DIR!\bin\Hostx64\x64;!SDK_ROOT!\bin\!SDK_VER!\x64;%PATH%"
+  set "INCLUDE=!MSVC_DIR!\include;!SDK_ROOT!\Include\!SDK_VER!\ucrt;!SDK_ROOT!\Include\!SDK_VER!\shared;!SDK_ROOT!\Include\!SDK_VER!\um;!SDK_ROOT!\Include\!SDK_VER!\winrt"
+  set "LIB=!MSVC_DIR!\lib\x64;!SDK_ROOT!\Lib\!SDK_VER!\ucrt\x64;!SDK_ROOT!\Lib\!SDK_VER!\um\x64"
+  goto :configured
+)
+
+set "VCVARS=%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+if not exist "%VCVARS%" goto :novcvars
 call "%VCVARS%" >nul
 if errorlevel 1 (
   echo ERROR: vcvars64.bat failed.
@@ -69,60 +117,55 @@ if errorlevel 1 (
 )
 
 :configured
-
-rem Ensure cl.exe is on PATH before configure. Developer shells set DevEnvDir
-rem and skip vcvars above, but a fresh terminal or a broken VS update may not.
-where cl >nul 2>&1
-if errorlevel 1 (
-  set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-  if exist "%VSWHERE%" (
-    set "VCVARS="
-    for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
-      set "VCVARS=%%i\VC\Auxiliary\Build\vcvars64.bat"
-    )
-    if defined VCVARS if exist "!VCVARS!" call "!VCVARS!" >nul
-  )
-)
 where cl >nul 2>&1
 if errorlevel 1 (
   echo ERROR: cl.exe not found. Open "x64 Native Tools Command Prompt for VS" or install the C++ build tools.
   exit /b 1
 )
 
-rem Reconfigure on every invocation so frontend and Qt-kit selection are honored.
 if not defined GOSURVEY_QT_ROOT set "GOSURVEY_QT_ROOT=C:\Qt\6.8.3\msvc2022_64"
-if not exist "!GOSURVEY_QT_ROOT!\lib\cmake\Qt6\Qt6Config.cmake" (
-  echo ERROR: Qt kit not found at "!GOSURVEY_QT_ROOT!". Set GOSURVEY_QT_ROOT to an installed MSVC x64 Qt kit.
-  exit /b 1
+set "CACHEARGS="
+if "%VSMULTI%"=="0" if defined GOSURVEY_USE_SCCACHE (
+  set "GOSURVEY_SCCACHE="
+  for /f "usebackq tokens=*" %%i in (`where sccache 2^>nul`) do if not defined GOSURVEY_SCCACHE set "GOSURVEY_SCCACHE=%%i"
+  if not defined GOSURVEY_SCCACHE if exist "%LOCALAPPDATA%\Programs\sccache\sccache.exe" set "GOSURVEY_SCCACHE=%LOCALAPPDATA%\Programs\sccache\sccache.exe"
+  if defined GOSURVEY_SCCACHE (
+    if not defined SCCACHE_CACHE_SIZE set "SCCACHE_CACHE_SIZE=20G"
+    if not defined SCCACHE_GHA_ENABLED set "SCCACHE_GHA_ENABLED=false"
+    set "CACHEARGS="-DCMAKE_C_COMPILER_LAUNCHER=!GOSURVEY_SCCACHE!" "-DCMAKE_CXX_COMPILER_LAUNCHER=!GOSURVEY_SCCACHE!" -DGOSURVEY_USE_PCH=OFF"
+  )
 )
-set "QTARGS=-DGOSURVEY_BUILD_TESTS=ON "-DCMAKE_PREFIX_PATH=!GOSURVEY_QT_ROOT!" -UQt6*_DIR -UGOSURVEY_WINDEPLOYQT"
-cmake --preset %PRESET% %QTARGS%
-if errorlevel 1 exit /b 1
-
-rem --- fixup VS CMake path quoting for Ninja POST_BUILD (space in Program Files) ---
-if exist "%BUILDDIR%\build.ninja" (
-  where python >nul 2>&1 && python "%~dp0cmake\fix-ninja-quoting.py" "%BUILDDIR%\build.ninja" >nul 2>&1
-)
-
-if "%VSMULTI%"=="1" (
-  echo.
-  echo Visual Studio solution: %CD%\%BUILDDIR%\GoSurvey.sln
-)
-
-if "%VSCONFIGUREONLY%"=="1" exit /b 0
-
-rem --- build ----------------------------------------------------------
-if "%VSMULTI%"=="1" (
-  cmake --build "%BUILDDIR%" --config %VSCONFIG%%FWDARGS%
-) else (
-  cmake --build "%BUILDDIR%"%FWDARGS%
-)
-if errorlevel 1 exit /b 1
 
 set "RUNTIMEDIR=%CD%\build"
 if /i "%CFGNAME%"=="debug" set "RUNTIMEDIR=%CD%\build\debug"
 if "%VSMULTI%"=="1" set "RUNTIMEDIR=%CD%\build\%VSCONFIG%"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\tidy-build-output.ps1" -RuntimeDirectory "%RUNTIMEDIR%"
+
+set "QTARGS=-DGOSURVEY_BUILD_TESTS=ON "-DCMAKE_PREFIX_PATH=!GOSURVEY_QT_ROOT!" -UQt6*_DIR -UGOSURVEY_WINDEPLOYQT !CACHEARGS!!CFG_EXTRA!"
+
+rem --- run with pretty colored progress UI when Python is available -------
+where python >nul 2>&1
+if not errorlevel 1 (
+  set "UI_VS="
+  if "%VSMULTI%"=="1" set "UI_VS=--vs-config %VSCONFIG%"
+  set "UI_CFGONLY="
+  if "%VSCONFIGUREONLY%"=="1" set "UI_CFGONLY=--configure-only"
+  set "GOSURVEY_UI_CFG_ARGS=!QTARGS!"
+  set "GOSURVEY_UI_BLD_ARGS=!BLD_EXTRA!"
+  python "%~dp0tools\build-ui.py" --preset %PRESET% --config %CFGNAME% --build-dir "%BUILDDIR%" --runtime-dir "%RUNTIMEDIR%" --source-dir "%CD%" !UI_VS! !UI_CFGONLY!
+  exit /b !errorlevel!
+)
+
+rem --- plain fallback when Python is unavailable --------------------------
+cmake --preset %PRESET% %QTARGS%
+if errorlevel 1 exit /b 1
+if "%VSCONFIGUREONLY%"=="1" exit /b 0
+if "%VSMULTI%"=="1" (
+  cmake --build "%BUILDDIR%" --config %VSCONFIG%%BLD_EXTRA%
+) else (
+  cmake --build "%BUILDDIR%"%BLD_EXTRA%
+)
+if errorlevel 1 exit /b 1
+cmake "-DRES_SRC=%CD%\resources" "-DCSMAP_SRC=%CD%\third_party\csmap\dictionaries" "-DOUT=%RUNTIMEDIR%\resources" -P "%~dp0cmake\StageResourcesFast.cmake"
 if errorlevel 1 exit /b 1
 
 echo.

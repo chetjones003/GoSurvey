@@ -23,14 +23,14 @@ $xml = Join-Path $root 'results.xml'
 $log = Join-Path $root 'catch-tests.log'
 Push-Location -LiteralPath $WorkingDirectory
 try {
-  & $exePath --list-tests --order lex --rng-seed 1 --reporter xml --out $discovery
+  & $exePath --list-tests --order rand --rng-seed 1 --reporter xml --out $discovery
   if ($LASTEXITCODE -ne 0) { throw 'Catch2 discovery failed.' }
   [xml]$tests = Get-Content -LiteralPath $discovery -Raw -Encoding UTF8
   $names = @($tests.MatchingTests.TestCase | ForEach-Object { [string]$_.Name })
   if ($names.Count -eq 0) { throw 'Catch2 discovered no test cases.' }
   @{ count = $ShardCount; index = $ShardIndex; expected = $names } |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $root 'discovery.json') -Encoding UTF8
-  & $exePath --order lex --rng-seed 1 --shard-count $ShardCount --shard-index $ShardIndex `
+  & $exePath --order rand --rng-seed 1 --shard-count $ShardCount --shard-index $ShardIndex `
     --durations yes --reporter "xml::out=$xml" --reporter "console::out=$log"
   $code = $LASTEXITCODE
   if ($code -eq 0) {
