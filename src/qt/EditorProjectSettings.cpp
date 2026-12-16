@@ -71,7 +71,7 @@ void AddLabeledControl(QGridLayout* layout, QWidget* parent, int row, const QStr
     status->setAlignment(Qt::AlignCenter);
     status->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     status->setStyleSheet(QString("color:%1;background:%2;font-size:11px;font-weight:600;padding:2px 7px;border:1px solid %3;border-radius:9px;")
-        .arg(QtAccentFor(dark).link, dark ? "#40392e" : "#fff5df", dark ? "#66502e" : "#d2b27d"));
+        .arg(QtAccentFor(dark).link, dark ? "#5c5242" : "#fff5df", dark ? "#7f6339" : "#d2b27d"));
     layout->addWidget(status, row, 2);
   }
 }
@@ -108,12 +108,12 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   dialog.resize(920, 580);
   dialog.setMinimumSize(800, 520);
   QString projectStyle = darkTheme ? QtApplyAccent(QString::fromLatin1(R"(
-    QDialog#projectSettingsDialog { background:#181c20; color:#edf3f7; }
-    QListWidget#projectSettingsNavigation { background:#15191d; border:1px solid #2e3740; border-radius:6px; padding:5px; }
+    QDialog#projectSettingsDialog { background:#2e353d; color:#edf3f7; }
+    QListWidget#projectSettingsNavigation { background:#2a323b; border:1px solid #424f5c; border-radius:6px; padding:5px; }
     QListWidget#projectSettingsNavigation::item { min-height:30px; padding:3px 9px; border-radius:5px; border:1px solid transparent; }
-    QListWidget#projectSettingsNavigation::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; font-weight:600; }
+    QListWidget#projectSettingsNavigation::item:selected { background:#624422; color:#fff8f0; border:1px solid #895c28; font-weight:600; }
     QListWidget#projectSettingsNavigation::item:hover:!selected { background:rgba(255,255,255,10); color:#f4f8fc; }
-    QFrame#projectSettingsImpact, QFrame#projectSettingsDefaults { background:#1d2227; border:1px solid #2e3740; border-radius:6px; }
+    QFrame#projectSettingsImpact, QFrame#projectSettingsDefaults { background:#333b44; border:1px solid #424f5c; border-radius:6px; }
     QPushButton[projectPrimaryAction="true"] { background:@fill@; color:#ffffff; border:1px solid @strong@; font-weight:600; }
     QPushButton[projectPrimaryAction="true"]:hover { background:@fillHover@; border-color:#f7b267; }
   )"), true) : QtApplyAccent(QString::fromLatin1(R"(

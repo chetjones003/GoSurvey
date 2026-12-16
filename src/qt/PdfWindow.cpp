@@ -88,8 +88,8 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRect track = rect().adjusted(0, 0, -1, -1);
-    painter.setPen(QColor(dark ? "#424b51" : "#aebbc8"));
-    painter.setBrush(QColor(dark ? "#15191c" : "#ffffff"));
+    painter.setPen(QColor(dark ? "#525d65" : "#aebbc8"));
+    painter.setBrush(QColor(dark ? "#2b3339" : "#ffffff"));
     painter.drawRoundedRect(track, 3, 3);
     const int chunkWidth = std::min(64, std::max(28, width() / 8));
     const QRect chunk((width() - chunkWidth) / 2, 1, chunkWidth, std::max(1, height() - 2));
@@ -330,7 +330,7 @@ public:
       painter->setBrush(dark ? QColor(224, 152, 62, 30) : QColor(180, 102, 14, 22));
       painter->drawRoundedRect(cell, 6, 6);
     } else if (hovered) {
-      painter->setPen(QPen(dark ? QColor("#354049") : QColor("#c8d2dc"), 1.0));
+      painter->setPen(QPen(dark ? QColor("#475662") : QColor("#c8d2dc"), 1.0));
       painter->setBrush(dark ? QColor(255, 255, 255, 10) : QColor(24, 38, 56, 8));
       painter->drawRoundedRect(cell, 6, 6);
     }
@@ -339,7 +339,7 @@ public:
     const QRectF art(cell.left() + (cell.width() - sheet.width()) / 2, cell.top() + 3, sheet.width(), sheet.height());
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
     painter->drawPixmap(art, picture, QRectF(picture.rect()));
-    painter->setPen(QPen(dark ? QColor("#414d57") : QColor("#b8c2cd"), 1));
+    painter->setPen(QPen(dark ? QColor("#505e6b") : QColor("#b8c2cd"), 1));
     painter->setBrush(Qt::NoBrush);
     painter->drawRect(art);
     painter->setPen(selected ? QColor(dark ? "#fff5e8" : "#1a2229") : option.palette.text().color());
@@ -358,8 +358,8 @@ void PdfWindow::ApplyAppearance() {
   // The revision-cloud split button uses a thin divider and a crisp vector chevron.
   const QString chevron = QtAsset(darkAppearance ? "icons/spin_down_dark.svg" : "icons/spin_down_light.svg")
       .replace(QChar(92), QChar('/'));
-  const QString cloudDivider = darkAppearance ? "#354049" : "#cbd4de";
-  const QString cloudHover = darkAppearance ? "#2a333c" : "#e9eff5";
+  const QString cloudDivider = darkAppearance ? "#475662" : "#cbd4de";
+  const QString cloudHover = darkAppearance ? "#3f4c5a" : "#e9eff5";
   appearance += QString(
       "#pdfCloudButton{padding-right:0;}"
       "#pdfCloudButton::menu-button{border:none;border-left:1px solid %1;width:18px;border-top-right-radius:5px;border-bottom-right-radius:5px;}"
@@ -2855,7 +2855,7 @@ void PdfWindow::DrawAuditOverlay(QPainter& painter) {
   }
   const bool light = qApp->property("cadLightTheme").toBool();
   painter.setPen(QPen(color.darker(135), 1));
-  painter.setBrush(light ? QColor(250, 252, 254, 242) : QColor(24, 29, 34, 232));
+  painter.setBrush(light ? QColor(250, 252, 254, 242) : QColor(45, 54, 64, 232));
   painter.drawRoundedRect(label, 5, 5);
   painter.setPen(light ? QColor("#20262d") : Qt::white);
   painter.drawText(label, Qt::AlignCenter,

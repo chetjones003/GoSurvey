@@ -112,7 +112,7 @@ QIcon CadCommandIcon(const QString& icon) {
 
 void ApplyCommandSuggestionAppearance(QListView* suggestions, bool dark) {
   if (!suggestions) return;
-  const QColor background = dark ? QColor("#1d2227") : QColor("#ffffff");
+  const QColor background = dark ? QColor("#333b44") : QColor("#ffffff");
   QPalette palette = suggestions->palette();
   palette.setColor(QPalette::Window, background);
   palette.setColor(QPalette::Base, background);
@@ -123,12 +123,12 @@ void ApplyCommandSuggestionAppearance(QListView* suggestions, bool dark) {
     viewport->setAutoFillBackground(true);
   }
   suggestions->setStyleSheet(dark ? QString::fromLatin1(
-      "QListView#commandSuggestionPopup { background-color:#1d2227; color:#e3ecf3; "
-      "border:1px solid #38434c; border-radius:7px; padding:4px; outline:none; }"
-      "QListView#commandSuggestionPopup::viewport { background-color:#1d2227; }"
+      "QListView#commandSuggestionPopup { background-color:#333b44; color:#e3ecf3; "
+      "border:1px solid #495864; border-radius:7px; padding:4px; outline:none; }"
+      "QListView#commandSuggestionPopup::viewport { background-color:#333b44; }"
       "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
       "QListView#commandSuggestionPopup::item:hover { background:rgba(255,255,255,14); color:#f4f8fc; }"
-      "QListView#commandSuggestionPopup::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; }")
+      "QListView#commandSuggestionPopup::item:selected { background:#624422; color:#fff8f0; border:1px solid #895c28; }")
       : QString::fromLatin1(
       "QListView#commandSuggestionPopup { background-color:#ffffff; color:#1f2831; "
       "border:1px solid #c2cbd6; border-radius:7px; padding:4px; outline:none; }"
@@ -739,12 +739,12 @@ void EditorWindow::changeEvent(QEvent* event) {
     for (auto* badge : findChildren<QLabel*>()) {
       const QString axis = badge->property("propertiesAxisBadge").toString();
       if (axis.isEmpty()) continue;
-      const QString background = axis == "X" ? (dark ? "#492d2b" : "#f6ecea")
-          : axis == "Y" ? (dark ? "#294033" : "#edf5ef") : (dark ? "#29384b" : "#edf2f8");
+      const QString background = axis == "X" ? (dark ? "#663f3c" : "#f6ecea")
+          : axis == "Y" ? (dark ? "#3d5e4b" : "#edf5ef") : (dark ? "#394e69" : "#edf2f8");
       const QString color = axis == "X" ? (dark ? "#ff9c91" : "#8f3b35")
           : axis == "Y" ? (dark ? "#92d9a6" : "#356648") : (dark ? "#9bc2ff" : "#3b5c83");
-      const QString edge = axis == "X" ? (dark ? "#68413e" : "#e1c6c3")
-          : axis == "Y" ? (dark ? "#3b5b45" : "#c5d8ca") : (dark ? "#3b506a" : "#c4d0df");
+      const QString edge = axis == "X" ? (dark ? "#7b4d49" : "#e1c6c3")
+          : axis == "Y" ? (dark ? "#497055" : "#c5d8ca") : (dark ? "#465f7d" : "#c4d0df");
       badge->setStyleSheet(QString("background:%1; color:%2; border:1px solid %3; border-radius:3px; font-weight:600;")
                                .arg(background, color, edge));
     }

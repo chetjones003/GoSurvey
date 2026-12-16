@@ -105,7 +105,7 @@ QString PointCloudNoteStyle(bool dark) {
 }
 QString PointCloudDialogStyle(bool dark) {
   return QtApplyAccent(dark
-      ? QStringLiteral("QFrame#pointCloudCard { background:#1d2227; border:1px solid #2e3740; border-left:3px solid @strong@; "
+      ? QStringLiteral("QFrame#pointCloudCard { background:#333b44; border:1px solid #424f5c; border-left:3px solid @strong@; "
                        "border-top-left-radius:2px; border-bottom-left-radius:2px; border-top-right-radius:6px; border-bottom-right-radius:6px; }")
       : QStringLiteral("QFrame#pointCloudCard { background:#ffffff; border:1px solid #cfd8e2; border-left:3px solid @strong@; "
                        "border-top-left-radius:2px; border-bottom-left-radius:2px; border-top-right-radius:6px; border-bottom-right-radius:6px; }"),

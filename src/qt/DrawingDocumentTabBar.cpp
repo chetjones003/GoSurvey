@@ -63,7 +63,7 @@ class TabCloseButton final : public QToolButton {
     const bool hot = underMouse() || hasFocus();
     if (hot) {
       painter.setPen(Qt::NoPen);
-      painter.setBrush(QColor(dark ? "#3a454f" : "#dfe5eb"));
+      painter.setBrush(QColor(dark ? "#4b5966" : "#dfe5eb"));
       painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
     }
     painter.setPen(QPen(QColor(dark ? (hot ? "#ffffff" : "#93a1ad") : (hot ? "#1f2831" : "#66727e")), 1.4,
@@ -161,11 +161,11 @@ void DrawingDocumentTabBar::paintEvent(QPaintEvent*) {
     // The active tab takes the panel surface and border, so it reads as the page it opens; the others are
     // plain labels on the strip until the pointer is over them.
     if (selected) {
-      painter.setBrush(QColor(dark ? "#1d2227" : "#ffffff"));
-      painter.setPen(QColor(dark ? "#3a454f" : "#c2cbd6"));
+      painter.setBrush(QColor(dark ? "#333b44" : "#ffffff"));
+      painter.setPen(QColor(dark ? "#4b5966" : "#c2cbd6"));
       painter.drawPath(shape);
     } else if (m_HoverTab == index) {
-      painter.setBrush(QColor(dark ? "#232a31" : "#dfe5eb"));
+      painter.setBrush(QColor(dark ? "#38444f" : "#dfe5eb"));
       painter.setPen(Qt::NoPen);
       painter.drawPath(shape);
     }

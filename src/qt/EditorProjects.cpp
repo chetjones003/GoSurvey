@@ -81,8 +81,8 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
   const QString where = holder.machine.empty() ? QString() : QString(" on %1").arg(QString::fromUtf8(holder.machine.c_str()));
   const bool dark = parent->palette().color(QPalette::Window).lightness() < 128;
   const QString amber = QtAccentFor(dark).warn;
-  const QString border = dark ? "#4b4e50" : "#c5d0da";
-  const QString cardFill = dark ? "#2d2f31" : "#ffffff";
+  const QString border = dark ? "#5b5f61" : "#c5d0da";
+  const QString cardFill = dark ? "#45484c" : "#ffffff";
 
   QDialog dialog(parent);
   dialog.setObjectName("projectLockDialog");

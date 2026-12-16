@@ -84,13 +84,13 @@ class TabBar final : public QTabBar {
     p.setRenderHint(QPainter::TextAntialiasing, true);
     const bool dark = !qApp->property("cadLightTheme").toBool();
     const QColor accent(QtAccentFor(dark).strong);
-    const QColor paneTop = dark ? QColor("#22282f") : QColor("#ffffff");
-    const QColor paneBorder = dark ? QColor("#323c45") : QColor("#cbd4de");
+    const QColor paneTop = dark ? QColor("#37414d") : QColor("#ffffff");
+    const QColor paneBorder = dark ? QColor("#45535f") : QColor("#cbd4de");
     const QColor textActive = dark ? QColor("#f5f9fc") : QColor("#172028");
     const QColor textInactive = dark ? QColor("#94a4b2") : QColor("#51606e");
     const QColor textHover = dark ? QColor("#e3ecf3") : QColor("#1c2630");
     const QColor hoverFill = dark ? QColor(255, 255, 255, 14) : QColor(24, 38, 56, 12);
-    const QColor hoverBorder = dark ? QColor("#2e3740") : QColor("#d0d9e3");
+    const QColor hoverBorder = dark ? QColor("#424f5c") : QColor("#d0d9e3");
 
     const int cur = currentIndex();
     for (int i = 0; i < count(); ++i) {
@@ -142,56 +142,56 @@ class TabWidget final : public QTabWidget {
 
 inline QString WindowStyleSheet(bool dark) {
   return QtApplyAccent((dark ? QString::fromLatin1(R"(
-    QMainWindow { background: #161a1d; color: #e6edf3; }
-    QMainWindow::separator { background: #2c343c; width: 3px; height: 3px; }
-    QMainWindow > QScrollArea { background: #14181b; border: 0; }
-    QToolBar { background: #1a1f24; border: 0; border-bottom: 1px solid #2b333b; spacing: 4px; padding: 3px 6px; }
+    QMainWindow { background: #2c343a; color: #e6edf3; }
+    QMainWindow::separator { background: #414d59; width: 3px; height: 3px; }
+    QMainWindow > QScrollArea { background: #2a3238; border: 0; }
+    QToolBar { background: #2f3842; border: 0; border-bottom: 1px solid #414c59; spacing: 4px; padding: 3px 6px; }
     QToolBar QToolButton { color: #dde6ee; padding: 3px 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; }
-    QToolBar QToolButton:hover { background: #2a333c; border-color: #3f4c58; color: #f6fafd; }
-    QToolBar QToolButton:checked, QToolBar QToolButton:pressed { background: #3c2a15; border-color: @strong@; color: #fff7ec; }
+    QToolBar QToolButton:hover { background: #3f4c5a; border-color: #4d5d6c; color: #f6fafd; }
+    QToolBar QToolButton:checked, QToolBar QToolButton:pressed { background: #624422; border-color: @strong@; color: #fff7ec; }
     QToolBar QLabel, QToolBar QCheckBox { color: #dde6ee; }
-    #pdfFindEdit { background: #14181c; color: #edf3f7; border: 1px solid #353f48; border-radius: 5px; padding: 3px 8px; min-height: 20px; }
+    #pdfFindEdit { background: #29313a; color: #edf3f7; border: 1px solid #475561; border-radius: 5px; padding: 3px 8px; min-height: 20px; }
     #pdfFindEdit:focus { border-color: @strong@; }
-    #pdfCommandBar { background: #161a1d; border-top: 1px solid #282f36; border-bottom: 1px solid #2d353d; padding: 0; }
-    #pdfRibbon::pane { border: 1px solid #323c45; border-radius: 6px; top: -1px; background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #22282f,stop:1 #1b2026); }
+    #pdfCommandBar { background: #2c343a; border-top: 1px solid #3e4853; border-bottom: 1px solid #424e5a; padding: 0; }
+    #pdfRibbon::pane { border: 1px solid #45535f; border-radius: 6px; top: -1px; background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #37414d,stop:1 #303944); }
     #pdfRibbon QTabBar { background: transparent; }
     #pdfRibbon QToolButton { font-size: 11px; padding: 1px 6px; border-radius: 5px; color: #dde6ee; border: 1px solid transparent; background: transparent; }
-    #pdfRibbon QToolButton:hover { background: #2a333c; border-color: #3f4c58; color: #f6fafd; }
-    #pdfRibbon QToolButton:pressed, #pdfRibbon QToolButton:checked, #pdfRibbon QToolButton:open { background: #3c2a15; border-color: @strong@; color: #fff7ec; }
-    #pdfRibbon QToolButton:disabled { color: #62707c; background: transparent; border-color: transparent; }
-    #pdfRibbon QWidget[ribbonPanel="true"] { background: transparent; border-right: 1px solid #2b333c; }
+    #pdfRibbon QToolButton:hover { background: #3f4c5a; border-color: #4d5d6c; color: #f6fafd; }
+    #pdfRibbon QToolButton:pressed, #pdfRibbon QToolButton:checked, #pdfRibbon QToolButton:open { background: #624422; border-color: @strong@; color: #fff7ec; }
+    #pdfRibbon QToolButton:disabled { color: #677682; background: transparent; border-color: transparent; }
+    #pdfRibbon QWidget[ribbonPanel="true"] { background: transparent; border-right: 1px solid #404c5a; }
     #pdfRibbon QLabel, #pdfRibbon QCheckBox { color: #dde6ee; font-size: 11px; }
-    #pdfRibbon QSpinBox, #pdfRibbon QDoubleSpinBox, #pdfRibbon QComboBox { background: #151a1f; border: 1px solid #313b44; border-radius: 4px; padding: 0 20px 0 6px; min-height: 18px; font-size: 11px; color: #edf3f7; }
-    #pdfRibbon QSpinBox:hover, #pdfRibbon QDoubleSpinBox:hover, #pdfRibbon QComboBox:hover { background: #1c2228; border-color: #4b5966; }
+    #pdfRibbon QSpinBox, #pdfRibbon QDoubleSpinBox, #pdfRibbon QComboBox { background: #2a333d; border: 1px solid #44525f; border-radius: 4px; padding: 0 20px 0 6px; min-height: 18px; font-size: 11px; color: #edf3f7; }
+    #pdfRibbon QSpinBox:hover, #pdfRibbon QDoubleSpinBox:hover, #pdfRibbon QComboBox:hover { background: #313b46; border-color: #566675; }
     #pdfRibbon QSpinBox:focus, #pdfRibbon QDoubleSpinBox:focus, #pdfRibbon QComboBox:focus, #pdfRibbon QComboBox:on { border-color: @strong@; }
-    #pdfRibbon QPushButton { background: #232a31; border: 1px solid #354049; border-radius: 5px; padding: 2px 10px; color: #dde6ee; font-size: 11px; font-weight: 500; }
-    #pdfRibbon QPushButton:hover { background: #2c353e; border-color: #4b5a67; color: #f6fafd; }
-    #pdfRibbon QPushButton:disabled { color: #62707c; background: #1b2025; border-color: #272f37; }
-    QDockWidget#pdfThumbnails { background: #171b1e; color: #e6edf3; border: 1px solid #333c44; border-radius: 5px; }
-    #pdfSideStrip { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #262c32,stop:1 #1d2227); border-bottom: 1px solid #2d353c; }
+    #pdfRibbon QPushButton { background: #38444f; border: 1px solid #475662; border-radius: 5px; padding: 2px 10px; color: #dde6ee; font-size: 11px; font-weight: 500; }
+    #pdfRibbon QPushButton:hover { background: #414e5b; border-color: #566776; color: #f6fafd; }
+    #pdfRibbon QPushButton:disabled { color: #677682; background: #313942; border-color: #3c4855; }
+    QDockWidget#pdfThumbnails { background: #2d353b; color: #e6edf3; border: 1px solid #46535e; border-radius: 5px; }
+    #pdfSideStrip { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #3c464f,stop:1 #333b44); border-bottom: 1px solid #424e59; }
     #pdfSideStrip QToolButton { font-size: 11px; font-weight: 500; color: #96a5b2; border: 1px solid transparent; border-radius: 5px; padding: 2px 9px; background: transparent; }
-    #pdfSideStrip QToolButton:hover:!checked { background: #293138; color: #e1eaf1; border-color: #37434d; }
-    #pdfSideStrip QToolButton:checked { background: #2b333c; color: #f5f9fc; border: 1px solid #404d59; border-bottom: 2px solid @strong@; font-weight: 600; }
-    #pdfSidePanel, #pdfSidePages { background: #171b1e; }
-    #pdfThumbnailList { background: #171b1e; color: #cfd8da; border: 0; padding: 4px; outline: 0; selection-background-color: transparent; selection-color: #ffffff; }
+    #pdfSideStrip QToolButton:hover:!checked { background: #3f4b55; color: #e1eaf1; border-color: #485865; }
+    #pdfSideStrip QToolButton:checked { background: #404c5a; color: #f5f9fc; border: 1px solid #4e5e6d; border-bottom: 2px solid @strong@; font-weight: 600; }
+    #pdfSidePanel, #pdfSidePages { background: #2d353b; }
+    #pdfThumbnailList { background: #2d353b; color: #cfd8da; border: 0; padding: 4px; outline: 0; selection-background-color: transparent; selection-color: #ffffff; }
     #pdfThumbnailList QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
     #pdfThumbnailList QScrollBar::handle:vertical { background: rgba(130,148,162,85); min-height: 28px; border-radius: 3px; }
     #pdfThumbnailList QScrollBar::handle:vertical:hover { background: rgba(164,182,196,150); }
     #pdfThumbnailList QScrollBar::add-line:vertical, #pdfThumbnailList QScrollBar::sub-line:vertical, #pdfThumbnailList QScrollBar::add-page:vertical, #pdfThumbnailList QScrollBar::sub-page:vertical { background: transparent; height: 0; }
-    #pdfToolChest, #pdfProperties { background: #171b1e; }
+    #pdfToolChest, #pdfProperties { background: #2d353b; }
     #pdfToolChest QToolButton { color: #d8e2eb; font-size: 11px; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; background: transparent; text-align: left; }
-    #pdfToolChest QToolButton:hover { background: #262e36; border-color: #3a4651; color: #f6fafd; }
-    #pdfToolChest QToolButton:checked { background: #3c2a15; border-color: @strong@; color: #fff7ec; }
+    #pdfToolChest QToolButton:hover { background: #3b4754; border-color: #4a5968; color: #f6fafd; }
+    #pdfToolChest QToolButton:checked { background: #624422; border-color: @strong@; color: #fff7ec; }
     #pdfToolChest QLabel, #pdfProperties QLabel { color: #cfd9e2; font-size: 11px; }
-    #pdfPanelHeading { background: #20262c; color: #eef3f8; font-size: 11px; font-weight: 600; border: 1px solid #2d363f; border-left: 2.5px solid @strong@; border-radius: 4px; border-top-left-radius: 2px; border-bottom-left-radius: 2px; padding: 4px 8px; }
-    QStatusBar { background: #161a1d; border-top: 1px solid #2b333b; min-height: 26px; padding: 0 6px; }
+    #pdfPanelHeading { background: #353f4a; color: #eef3f8; font-size: 11px; font-weight: 600; border: 1px solid #414e5c; border-left: 2.5px solid @strong@; border-radius: 4px; border-top-left-radius: 2px; border-bottom-left-radius: 2px; padding: 4px 8px; }
+    QStatusBar { background: #2c343a; border-top: 1px solid #414c59; min-height: 26px; padding: 0 6px; }
     QStatusBar::item { border: 0; }
     QStatusBar QLabel { color: #b9c6d1; font-size: 11px; }
     QStatusBar QToolButton { color: #dde6ee; padding: 0; border-radius: 5px; border: 1px solid transparent; background: transparent; }
-    QStatusBar QToolButton:hover { background: #2a333c; border-color: #3f4c58; }
-    QStatusBar QSpinBox { background: #14181c; border: 1px solid #353f48; border-radius: 4px; padding: 0 4px; min-height: 18px; font-size: 11px; color: #edf3f7; }
+    QStatusBar QToolButton:hover { background: #3f4c5a; border-color: #4d5d6c; }
+    QStatusBar QSpinBox { background: #29313a; border: 1px solid #475561; border-radius: 4px; padding: 0 4px; min-height: 18px; font-size: 11px; color: #edf3f7; }
     QStatusBar QSpinBox:focus { border-color: @strong@; }
-    #pdfScaleLabel { background: #1d2329; border: 1px solid #343f49; border-radius: 9px; padding: 1px 8px; color: #d6e2ec; font-weight: 600; font-size: 10.5px; }
+    #pdfScaleLabel { background: #323c47; border: 1px solid #465562; border-radius: 9px; padding: 1px 8px; color: #d6e2ec; font-weight: 600; font-size: 10.5px; }
     #pdfSnapStatus { color: @strong@; font-weight: 600; font-size: 11px; }
   )") : QString::fromLatin1(R"(
     QMainWindow { background: #edf0f4; color: #1f2730; }
@@ -250,27 +250,27 @@ inline QString WindowStyleSheet(bool dark) {
 
 inline QString WorkflowDialogStyleSheet(bool dark) {
   QString style = dark ? QString::fromLatin1(R"(
-    QDialog { background: #171b1e; color: #e6edf3; }
-    QDialog#pdfCoordinateReview { background: #1d2227; border: 1px solid #38434c; border-radius: 8px; }
+    QDialog { background: #2d353b; color: #e6edf3; }
+    QDialog#pdfCoordinateReview { background: #333b44; border: 1px solid #495864; border-radius: 8px; }
     QLabel { color: #dce5ed; }
-    QLabel:disabled { color: #6e7d8a; }
+    QLabel:disabled { color: #6f7e8b; }
     QCheckBox { color: #dce5ed; spacing: 6px; }
-    QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #52606b; border-radius: 3px; background: #14181c; }
+    QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #5c6b77; border-radius: 3px; background: #29313a; }
     QCheckBox::indicator:checked { background: @fill@; border-color: @strong@; image: url(@checkmark@); }
-    QPushButton { background: #222930; border: 1px solid #354049; border-radius: 5px; padding: 4px 12px; color: #dde6ee; font-weight: 500; }
-    QPushButton:hover { background: #2b343d; border-color: #4b5a67; color: #f6fafd; }
-    QPushButton:disabled { color: #5e6c78; background: #1b2025; border-color: #272f37; }
-    QPushButton[pdfPrimaryAction="true"] { background: #3c2a15; border-color: @strong@; color: #ffe5c4; font-weight: 600; }
-    QPushButton[pdfPrimaryAction="true"]:hover { background: #4e361a; color: #ffffff; }
-    QPushButton[pdfPrimaryAction="true"]:disabled { background: #1f252a; border-color: #2c353d; color: #62707c; }
-    QLineEdit, QDoubleSpinBox, QSpinBox { background: #14181c; border: 1px solid #353f48; border-radius: 5px; padding: 2px 6px; color: #edf3f7; selection-background-color: @fill@; selection-color: #ffffff; }
+    QPushButton { background: #37424e; border: 1px solid #475662; border-radius: 5px; padding: 4px 12px; color: #dde6ee; font-weight: 500; }
+    QPushButton:hover { background: #404d5b; border-color: #566776; color: #f6fafd; }
+    QPushButton:disabled { color: #647380; background: #313942; border-color: #3c4855; }
+    QPushButton[pdfPrimaryAction="true"] { background: #624422; border-color: @strong@; color: #ffe5c4; font-weight: 600; }
+    QPushButton[pdfPrimaryAction="true"]:hover { background: #745027; color: #ffffff; }
+    QPushButton[pdfPrimaryAction="true"]:disabled { background: #353f47; border-color: #414e5a; color: #677682; }
+    QLineEdit, QDoubleSpinBox, QSpinBox { background: #29313a; border: 1px solid #475561; border-radius: 5px; padding: 2px 6px; color: #edf3f7; selection-background-color: @fill@; selection-color: #ffffff; }
     QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus { border: 1px solid @strong@; }
-    QTableWidget { background: #14181c; alternate-background-color: #191f24; border: 1px solid #2b333b; border-radius: 6px; color: #d8e2eb; gridline-color: #242c34; selection-background-color: #3c2a15; selection-color: #fff8f0; outline: 0; }
-    QHeaderView::section { background: #20262c; color: #cbd6e0; padding: 5px 8px; border: 0; border-right: 1px solid #2c353d; border-bottom: 1px solid #313b44; font-weight: 600; }
-    QProgressBar { background: #14181c; border: 1px solid #323c45; border-radius: 4px; color: #e6edf3; text-align: center; }
+    QTableWidget { background: #29313a; alternate-background-color: #2e3942; border: 1px solid #414c59; border-radius: 6px; color: #d8e2eb; gridline-color: #394652; selection-background-color: #624422; selection-color: #fff8f0; outline: 0; }
+    QHeaderView::section { background: #353f4a; color: #cbd6e0; padding: 5px 8px; border: 0; border-right: 1px solid #414e5a; border-bottom: 1px solid #44525f; font-weight: 600; }
+    QProgressBar { background: #29313a; border: 1px solid #45535f; border-radius: 4px; color: #e6edf3; text-align: center; }
     QProgressBar#pdfAuditProgress { min-height: 8px; max-height: 8px; }
     QProgressBar::chunk { background: @fill@; border-radius: 3px; }
-    QLabel#pdfAuditSummary[pdfAuditRunning="true"] { background: #3c2a15; border: 1px solid @strong@; border-left: 3px solid @strong@; border-radius: 5px; }
+    QLabel#pdfAuditSummary[pdfAuditRunning="true"] { background: #624422; border: 1px solid @strong@; border-left: 3px solid @strong@; border-radius: 5px; }
   )") : QString::fromLatin1(R"(
     QDialog { background: #ffffff; color: #1f2730; }
     QDialog#pdfCoordinateReview { background: #f7f9fc; border: 1px solid #c5cfd9; border-radius: 8px; }
