@@ -1251,7 +1251,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
 
   NoEscDialog dialog(window);
   dialog.setObjectName(QStringLiteral("pointLabelStyleComposer"));
-  OpenAsStyleEditor(dialog);
+  OpenNearTopLeft(dialog);
   dialog.setWindowModality(Qt::WindowModal);
   dialog.setWindowTitle(QStringLiteral("Label Style Composer - ") + Utf8(working.name));
   dialog.setStyleSheet(BuildComposerStylesheet(dark));

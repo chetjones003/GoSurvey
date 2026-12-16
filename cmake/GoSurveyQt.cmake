@@ -19,6 +19,7 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/EditorRibbon.cpp
   src/qt/EditorChrome.cpp
   src/qt/CompactStyle.cpp
+  src/qt/WindowPlacement.cpp
   src/qt/QtAppearance.cpp
   src/qt/QtSplash.cpp
   src/qt/QtViewCube.cpp

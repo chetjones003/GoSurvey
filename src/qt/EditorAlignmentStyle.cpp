@@ -47,7 +47,7 @@ void ShowAlignmentStyleDialog(QWidget* parent, AppCommandState& state, std::vect
                               const std::string& initialName) {
   QDialog dialog(parent);
   dialog.setObjectName("alignmentStyleDialog");
-  OpenAsStyleEditor(dialog);
+  OpenNearTopLeft(dialog);
   dialog.setWindowTitle("Alignment Style");
   dialog.resize(540, 420);
   auto* root = new QVBoxLayout(&dialog);

@@ -272,7 +272,7 @@ void FinishPage(const Page& page) {
 QDialog* MakeDialog(QWidget* parent, const QString& title, const QString& objectName, QSize size) {
   auto* dialog = new QDialog(parent);
   dialog->setObjectName(objectName);
-  OpenAsStyleEditor(*dialog);
+  OpenNearTopLeft(*dialog);
   dialog->setWindowTitle(title);
   dialog->resize(size);
   return dialog;
@@ -662,7 +662,7 @@ bool EditTextStyleDialog(QWidget* parent, TextStyle* style, bool create) {
   });
   QDialog dialog(parent);
   dialog.setObjectName("textStyleEditor");
-  OpenAsStyleEditor(dialog);
+  OpenNearTopLeft(dialog);
   dialog.setWindowTitle(create ? "New Text Style" : "Modify Text Style: " + Q(style->name));
   dialog.resize(560, 420);
   auto* root = new QVBoxLayout(&dialog);
@@ -733,7 +733,7 @@ bool EditMultileaderStyleDialog(QWidget* parent, MultileaderStyle* style, bool c
   });
   QDialog dialog(parent);
   dialog.setObjectName("mleaderStyleEditor");
-  OpenAsStyleEditor(dialog);
+  OpenNearTopLeft(dialog);
   dialog.setWindowTitle(create ? "New Multileader Style" : "Modify Multileader Style: " + Q(style->name));
   dialog.resize(740, 520);
   auto* root = new QVBoxLayout(&dialog);
@@ -847,7 +847,7 @@ bool EditTableStyleDialog(QWidget* parent, CadTableStyle* style, bool create, co
     if (key == "rowHeight") return QString::number(original.rowHeightInches);
     return def;
   });
-  QDialog dialog(parent); dialog.setObjectName("tableStyleEditor"); OpenAsStyleEditor(dialog);
+  QDialog dialog(parent); dialog.setObjectName("tableStyleEditor"); OpenNearTopLeft(dialog);
   dialog.setWindowTitle(create ? "New Table Style" : "Modify Table Style: " + Q(style->name)); dialog.resize(740, 520);
   auto* root = new QVBoxLayout(&dialog);
   if (create) root->addWidget(b.Text(&dialog, "name", Q(style->name)));

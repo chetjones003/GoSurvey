@@ -72,7 +72,7 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
 
   QDialog dialog(this);
   dialog.setObjectName("surfaceStyleDialog");
-  OpenAsStyleEditor(dialog);
+  OpenNearTopLeft(dialog);
   dialog.setWindowTitle(surfacesTitle ? "Surfaces" : "Surface Style");
   dialog.resize(860, 500);
   auto* root = new QVBoxLayout(&dialog);

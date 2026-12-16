@@ -390,12 +390,9 @@ void EditorWindow::ShowPipeFittingPalette() {
       QSettings().setValue("editor/pipeFittingPaletteGeometry", dialog->saveGeometry());
     });
 
-    const QByteArray saved = QSettings().value("editor/pipeFittingPaletteGeometry").toByteArray();
-    if (saved.isEmpty() || !dialog->restoreGeometry(saved)) {
-      // First use: beside the drawing's right edge, clear of the ribbon.
-      const QPoint topRight = mapToGlobal(QPoint(width(), 0));
-      dialog->move(std::max(0, topRight.x() - dialog->width() - 24), topRight.y() + 170);
-    }
+    // First use opens centred on the screen like any other window.
+    if (const QByteArray saved = QSettings().value("editor/pipeFittingPaletteGeometry").toByteArray(); !saved.isEmpty())
+      dialog->restoreGeometry(saved);
   }
   applyPaletteStyle(dialog, dark);
   if (!dialog->isVisible()) {
