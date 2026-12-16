@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <tuple>
 
 namespace {
 
@@ -38,6 +39,24 @@ std::string UniqueSurveyPointStyleName(const std::vector<SurveyPointStyleDefinit
     std::string candidate = root + " (" + std::to_string(n) + ")";
     if (FindSurveyPointStyle(styles, candidate) == nullptr) return candidate;
   }
+}
+
+bool SurveyPointStylesIdentical(const SurveyPointStyleDefinition& a, const SurveyPointStyleDefinition& b) {
+  auto component = [](const SurveyPointStyleComponent& c) {
+    return std::tie(c.visible, c.color, c.layer, c.linetype, c.lineweight, c.linetypeScale);
+  };
+  for (std::size_t i = 0; i < a.displayComponents.size(); ++i)
+    if (component(a.displayComponents[i]) != component(b.displayComponents[i])) return false;
+  return std::tie(a.name, a.description, a.createdBy, a.lastModifiedBy, a.crossSpanPlottedInches, a.color,
+                  a.labelStyleName, a.markerVisible, a.labelVisible, a.annotative, a.hasExplicitMarkerGeometry,
+                  a.markerType, a.customMarker, a.markerOverlay, a.markerSizeType, a.markerOrientation,
+                  a.markerDisplay3dType, a.markerSize, a.markerRotationRad, a.markerFixedScale, a.markerElevation,
+                  a.markerScaleFactor, a.markerBlockName) ==
+         std::tie(b.name, b.description, b.createdBy, b.lastModifiedBy, b.crossSpanPlottedInches, b.color,
+                  b.labelStyleName, b.markerVisible, b.labelVisible, b.annotative, b.hasExplicitMarkerGeometry,
+                  b.markerType, b.customMarker, b.markerOverlay, b.markerSizeType, b.markerOrientation,
+                  b.markerDisplay3dType, b.markerSize, b.markerRotationRad, b.markerFixedScale, b.markerElevation,
+                  b.markerScaleFactor, b.markerBlockName);
 }
 
 bool SurveyPointStyleIsStandard(const std::string& name) {

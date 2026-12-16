@@ -40,6 +40,7 @@ struct SurveyLabelStyleTemplates {
 /// Drawing-owned survey-point style data carried by GoSurvey's DWG payload. Civil 3D point style
 /// values that have a GoSurvey equivalent map into this definition; GoSurvey writes supported
 /// AutoCAD entities/style records rather than authoring Civil 3D custom objects.
+/// Adding a field here or to SurveyPointStyleDefinition? Add it to SurveyPointStylesIdentical too.
 struct SurveyPointStyleComponent {
   bool visible = true;
   std::string color = "ByLayer";

@@ -62,6 +62,10 @@ inline constexpr const char* kSurveyPointStandardStyleName = "Standard";
 /// plan view reads, and clamps sizes, enums and scales to valid values.
 void FinalizeEditedSurveyPointStyle(SurveyPointStyleDefinition& style);
 
+/// Whether two styles are identical in every saved field (the name compares case-sensitively).
+/// Keep in step with SurveyPointStyleDefinition and SurveyPointStyleComponent.
+[[nodiscard]] bool SurveyPointStylesIdentical(const SurveyPointStyleDefinition& a, const SurveyPointStyleDefinition& b);
+
 /// Points and point groups that name \p from (case-insensitive) now name \p to. Returns the
 /// number of points changed; groups are changed too but not counted.
 std::size_t ReassignSurveyPointStyle(std::vector<SurveyPoint>& points, std::vector<PointGroup>& groups,

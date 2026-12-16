@@ -7,10 +7,9 @@
 #include "GoSurvey/Document/cadblock.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
-
-struct AppCommandState;
 
 /// One symbol-library file.
 struct CadPointMarkerLibraryFile {
@@ -49,9 +48,10 @@ bool CadReadBlockLibraryFile(const std::string& pathUtf8, float destModelUnitsPe
 /// Whether a block is offered as a marker symbol: named, not anonymous, and not a matchline block.
 [[nodiscard]] bool CadBlockListedAsSymbol(const CadBlockDefinition& definition);
 
-/// Copies block \p name, and every block nested inside it, from \p library into the drawing. A named
+/// Prepares copies of block \p name and its nested blocks from \p library. A named
 /// block the drawing already has is left as it is; a clashing anonymous block (`*U3`) is copied
-/// under a fresh anonymous name and the references to it are renamed. Returns false when \p name is not in \p library.
-/// The caller owns the undo snapshot and the GPU cache bump.
-bool CadImportBlockWithNested(AppCommandState& st, const std::vector<CadBlockDefinition>& library,
-                              const std::string& name);
+/// under a fresh anonymous name and the references to it are renamed. Returns nullopt when
+/// \p name is missing from \p library. The caller can append the result after taking an undo snapshot.
+[[nodiscard]] std::optional<std::vector<CadBlockDefinition>> CadBlocksForMarkerImport(
+    const std::vector<CadBlockDefinition>& drawingBlocks, const std::vector<CadBlockDefinition>& library,
+    const std::string& name);
