@@ -29,14 +29,31 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
         with:
-          # Rename-aware debt comparison needs the PR base commit in this repository.
-          fetch-depth: 0
+          fetch-depth: 1
+          sparse-checkout: |
+            src
+            docs/architecture
+            tools
+            cmake
+            CMakeLists.txt
 
       - name: Check out PR base for the ratchet reference
         uses: actions/checkout@v4
         with:
           ref: ${{ github.base_ref == 'master' && startsWith(github.head_ref, 'chore/release-') && 'beta' || github.event.pull_request.base.sha }}
+          fetch-depth: 1
           path: build/dependency-reference
+          sparse-checkout: |
+            src
+            docs/architecture
+            tools
+            cmake
+            CMakeLists.txt
+
+      - name: Fetch PR base commit for rename detection
+        env:
+          BASE_SHA: ${{ github.base_ref == 'master' && startsWith(github.head_ref, 'chore/release-') && 'beta' || github.event.pull_request.base.sha }}
+        run: git fetch --no-tags --depth=1 origin "$env:BASE_SHA"
 
       - name: Check dependency baseline
         run: python tools/architecture_dependencies.py --reference-root build/dependency-reference
@@ -62,8 +79,7 @@ jobs:
       - name: Check out PR changes
         uses: actions/checkout@v4
         with:
-          # Full history so the move-only proof can find the merge base with the PR base.
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Check patch formatting and Python syntax
         env:
@@ -74,13 +90,20 @@ jobs:
           # flags. Keep checking project-owned changes without rewriting third-party code.
           git diff --check "$env:BASE_SHA" HEAD -- . ':(exclude)third_party/**'
           python -m compileall -q .github/scripts
-          python -m unittest discover -s .github/scripts -p "test_*.py"
+          $scriptChanges = @(git diff --name-only "$env:BASE_SHA" HEAD -- .github/scripts .github/workflows/pr-checks.yml)
+          if ($scriptChanges.Count -gt 0) {
+            python -c "import concurrent.futures, glob, os, subprocess, sys; files=sorted(glob.glob('.github/scripts/test_*.py')); mods=[os.path.splitext(os.path.basename(f))[0] for f in files]; run=lambda m: (m, subprocess.run([sys.executable,'-m','unittest',m], cwd='.github/scripts', capture_output=True, text=True)); res=list(concurrent.futures.ThreadPoolExecutor().map(run, mods)); [print(r.stderr, end='') for _,r in res if r.returncode]; bad=[m for m,r in res if r.returncode]; print(f'Ran {len(mods)} script test modules in parallel'); sys.exit(1 if bad else 0)"
+          } else {
+            Write-Host 'No .github/scripts or pr-checks.yml changes; skipping script unit tests.'
+          }
 
       - name: Prove move-only changes
         if: "${{ contains(github.event.pull_request.labels.*.name, 'refactor: move-only') }}"
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python .github/scripts/check_move_only.py --base-ref "$env:BASE_SHA"
+        run: |
+          git fetch --no-tags --unshallow
+          python .github/scripts/check_move_only.py --base-ref "$env:BASE_SHA"
 
       - name: Check out base dependency reference
         if: "${{ contains(github.event.pull_request.labels.*.name, 'refactor: move-only') }}"
@@ -99,7 +122,9 @@ jobs:
         if: "${{ contains(github.event.pull_request.labels.*.name, 'refactor: split-only') }}"
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python .github/scripts/check_split_only.py --base-ref "$env:BASE_SHA"
+        run: |
+          git fetch --no-tags --unshallow
+          python .github/scripts/check_split_only.py --base-ref "$env:BASE_SHA"
 
   # File-size gate (ADR-0005, issues #1213 and #1580).
   # Every tracked C/C++ source file outside third_party/ must stay at or under 3,000 lines.
