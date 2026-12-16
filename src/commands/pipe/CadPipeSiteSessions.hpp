@@ -93,13 +93,15 @@ struct PipeSplitSession final : CommandSession {
 // --- FEATURELINE ---
 
 struct FeatureLineSession final : CommandSession {
-  std::vector<float> draftVerts;
+  /// XYZ triplets, double like the store they commit to (ADR-054): a float near 5,000 ft is only
+  /// good to ~0.0005 ft (issue #1809).
+  std::vector<double> draftVerts;
   std::vector<std::uint8_t> draftElevPt;
   std::string draftName;
 
   bool pendingPoint = false;
-  float pendingX = 0.f;
-  float pendingY = 0.f;
+  double pendingX = 0.0;
+  double pendingY = 0.0;
   float pendingDefaultZ = 0.f;
   bool nextIsElevPoint = false;
 

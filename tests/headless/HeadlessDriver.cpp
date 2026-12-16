@@ -621,8 +621,10 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     run.dynLogMark = run.log.size();
   } else if (verb == "PICK") {
     std::istringstream is(rest);
-    float x = 0.f;
-    float y = 0.f;
+    // Double, as SubmitViewportPick takes them: a float pick near a typed point lands ~1e-6 off it
+    // and only agreed with float-rounded drafting by accident (issue #1809).
+    double x = 0.0;
+    double y = 0.0;
     if (!(is >> x >> y)) {
       Fail(run, "parse", "PICK expects two world coordinates, got: " + rest, sourceLine);
       return false;

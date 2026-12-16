@@ -250,3 +250,90 @@ TEST_CASE("ID reports a picked point exactly near 5,000 ft", "[draft][precision]
   CHECK(log.back().find("5288.1311") != std::string::npos);
   CHECK(log.back().find("4975.1234") != std::string::npos);
 }
+
+// Issue #1809: FEATURELINE narrowed typed and picked points to float the same way LINE/POLYLINE did.
+
+namespace {
+
+double FeatureLineSegmentLength(const AppCommandState& st, size_t seg) {
+  const auto& v = st.drawing.featureLineVerts;
+  REQUIRE(v.size() >= (seg + 2) * 3);
+  return std::hypot(v[(seg + 1) * 3] - v[seg * 3], v[(seg + 1) * 3 + 1] - v[seg * 3 + 1]);
+}
+
+}  // namespace
+
+TEST_CASE("FEATURELINE keeps typed X,Y and @dx,dy points exact near 5,000 ft", "[draft][precision][featureline]") {
+  AppCommandState st = Drawing();
+  std::vector<std::string> log;
+  Submit(st, "FEATURELINE", log);
+  Submit(st, kStart, log);       // X,Y: asks for an elevation
+  Submit(st, "100.5", log);
+  Submit(st, "@7.699,0", log);   // relative X,Y: asks for an elevation
+  Submit(st, "101", log);
+  Submit(st, "E @0,.8229,1.25", log);  // relative X,Y,Z elevation point: Z is 101 + 1.25
+  Submit(st, "5288.1311,4900.0001,99", log);
+  Submit(st, "END", log);
+  const auto& v = st.drawing.featureLineVerts;
+  REQUIRE(v.size() == 12);
+  CHECK(v[0] == 5280.4321);
+  CHECK(v[1] == 4975.1234);
+  CHECK(std::fabs(FeatureLineSegmentLength(st, 0) - 7.699) < kTol);
+  CHECK(std::fabs(FeatureLineSegmentLength(st, 1) - 0.8229) < kTol);
+  CHECK(v[9] == 5288.1311);
+  CHECK(v[10] == 4900.0001);
+  // Elevations and the PI / elevation-point flags are unchanged.
+  CHECK(v[2] == Catch::Approx(100.5));
+  CHECK(v[5] == Catch::Approx(101.0));
+  CHECK(v[8] == Catch::Approx(102.25));
+  CHECK(v[11] == Catch::Approx(99.0));
+  REQUIRE(st.drawing.featureLineElevPt.size() == 4);
+  CHECK(st.drawing.featureLineElevPt[0] == 0);
+  CHECK(st.drawing.featureLineElevPt[1] == 0);
+  CHECK(st.drawing.featureLineElevPt[2] == 1);
+  CHECK(st.drawing.featureLineElevPt[3] == 0);
+}
+
+TEST_CASE("FEATURELINE keeps clicked points exact near 5,000 ft", "[draft][precision][featureline]") {
+  AppCommandState st = Drawing();
+  std::vector<std::string> log;
+  Submit(st, "FEATURELINE", log);
+  SubmitViewportPick(st, 5280.4321, 4975.1234, log);
+  Submit(st, "100", log);
+  Submit(st, "E", log);  // the next click is an elevation point
+  SubmitViewportPick(st, 5000.0, 5000.0, log);
+  SubmitViewportPick(st, 5288.1311, 4975.1234, log);  // moves the pending point before its elevation
+  Submit(st, "", log);   // blank Enter takes the default: the previous vertex's elevation
+  Submit(st, "END", log);
+  const auto& v = st.drawing.featureLineVerts;
+  REQUIRE(v.size() == 6);
+  CHECK(v[0] == 5280.4321);
+  CHECK(v[1] == 4975.1234);
+  CHECK(v[3] == 5288.1311);
+  CHECK(v[4] == 4975.1234);
+  CHECK(std::fabs(FeatureLineSegmentLength(st, 0) - 7.699) < kTol);
+  CHECK(v[5] == Catch::Approx(100.0));
+  REQUIRE(st.drawing.featureLineElevPt.size() == 2);
+  CHECK(st.drawing.featureLineElevPt[0] == 0);
+  CHECK(st.drawing.featureLineElevPt[1] == 1);
+}
+
+TEST_CASE("FEATURELINE refuses a typed point past the storable range", "[draft][precision][featureline]") {
+  // A double carries a typed 1e300 to the draft; the float parse used to stop it (issue #122).
+  AppCommandState st = Drawing();
+  std::vector<std::string> log;
+  Submit(st, "FEATURELINE", log);
+  Submit(st, "5280.4321,4975.1234,100", log);
+  Submit(st, "1e300,0,50", log);  // refused, and its Z with it
+  CHECK(log.back() == "FEATURELINE rejected — a point is not a finite, storable coordinate.");
+  Submit(st, "1e300,0", log);     // refused before the elevation prompt
+  CHECK(log.back() == "FEATURELINE rejected — a point is not a finite, storable coordinate.");
+  Submit(st, "5288.1311,4975.1234", log);
+  Submit(st, "", log);  // default elevation: the previous vertex's
+  Submit(st, "END", log);
+  const auto& v = st.drawing.featureLineVerts;
+  REQUIRE(v.size() == 6);
+  for (double c : v)
+    CHECK(std::fabs(c) < 1e7);
+  CHECK(v[5] == Catch::Approx(100.0));
+}
