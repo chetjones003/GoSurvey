@@ -1926,12 +1926,13 @@ void EditorWindow::RefreshToolspace() {
     toolspace::StyleItem(point, Glyph::SurveyPoints, RowKind::Root, dark);
     point->setData(0, Qt::UserRole + 1, "pointSettingsFolder");
     settingsFolder(point, "User-Defined Property Classifications", "settingsFolder", Glyph::Folder, -1, RowKind::SubtleLeaf);
-    auto* pointStyleFolder = settingsFolder(point, "Point Styles", "settingsFolder",
+    auto* pointStyleFolder = settingsFolder(point, "Point Styles", "pointStylesFolder",
                                             Glyph::PointStyle, static_cast<int>(m_State.drawing.surveyPointStyles.size()));
     for (const auto& pointStyle : m_State.drawing.surveyPointStyles) {
       auto* entry = new QTreeWidgetItem(pointStyleFolder, {QString::fromUtf8(pointStyle.name.c_str())});
       toolspace::StyleItem(entry, Glyph::PointStyle, RowKind::Leaf, dark);
       entry->setData(0, Qt::UserRole + 1, "pointStyle");
+      entry->setData(0, Qt::UserRole + 3, QString::fromUtf8(pointStyle.name.c_str()));
     }
     auto* pointLabelFolder = settingsFolder(point, "Label Styles", "pointLabelStylesFolder",
                                             Glyph::TextStyle, static_cast<int>(m_State.drawing.surveyPointLabelStyles.size()));

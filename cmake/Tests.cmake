@@ -106,7 +106,8 @@ gosurvey_enable_pch(GoSurveyPointCloudTests)
 
 gosurvey_test(GoSurveySurveyTests Survey LIBS GoSurvey::Survey GoSurvey::Terrain INCLUDES src third_party SOURCES
   tests/Survey/PointGroupTests.cpp tests/Survey/AlignmentReportTests.cpp tests/Survey/AlignmentTests.cpp
-  tests/Survey/AlignmentSampleLineTests.cpp tests/Survey/EcefTransformTests.cpp)
+  tests/Survey/AlignmentSampleLineTests.cpp tests/Survey/EcefTransformTests.cpp
+  tests/Survey/SurveyPointStyleEditTests.cpp)
 
 gosurvey_public_consumer(Renderer GoSurvey::Renderer tests/Renderer/PublicConsumer.cpp)
 gosurvey_public_consumer(Document GoSurvey::Document tests/Document/PublicConsumer.cpp)
