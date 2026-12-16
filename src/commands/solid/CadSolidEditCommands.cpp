@@ -455,7 +455,7 @@ bool HandleBooleanTextInput(const std::string& lineIn, AppCommandState& st, std:
   if (!StringUtil::trimCopy(lineIn).empty())
     return false;
   const CadBooleanOp op = static_cast<CadBooleanOp>(bs->op);
-  const std::vector<int> sel = SelectedSolidIndices(st);
+  std::vector<int> sel = SelectedSolidIndices(st);
 
   using BP = stepengine::BooleanPhase;
   if (bs->phase == BP::SelectMinuend) {
@@ -470,6 +470,9 @@ bool HandleBooleanTextInput(const std::string& lineIn, AppCommandState& st, std:
     return true;
   }
   if (bs->phase == BP::SelectSubtrahend) {
+    sel.erase(std::remove_if(sel.begin(), sel.end(), [&](int index) {
+      return std::find(bs->minuend.begin(), bs->minuend.end(), index) != bs->minuend.end();
+    }), sel.end());
     const std::vector<int> selCircles = SelectedCircleIndices(st);
     if (sel.empty() && selCircles.empty()) {
       log.push_back("SUBTRACT — select the solids/circles to subtract, or ESC.");
