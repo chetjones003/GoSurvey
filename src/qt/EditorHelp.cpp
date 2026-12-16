@@ -1,7 +1,7 @@
 // The in-app user manual window (F1, Help → User Manual): page lookup, navigation, search, and the
 // styling that turns the bundled wiki Markdown into readable pages.
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "WikiHelp.hpp"
 
 #include <QDesktopServices>
@@ -60,12 +60,12 @@ struct ManualTheme {
 ManualTheme ManualThemeFor(bool dark) {
   const QtAccent& a = QtAccentFor(dark);
   if (dark)
-    return {QColor("#1b1f22"), QColor("#22272b"), QColor("#e2e6e9"), QColor("#93a0a8"), QColor(a.link),
-            QColor("#353d43"), QColor("#262c31"), QColor("#f1c08c"), QColor("#2b3237"), QColor("#20252a"),
-            QColor("#232a2f"), QColor("#33291c"), QColor(a.strong), QColor("#2c3338")};
-  return {QColor("#ffffff"), QColor("#f3f4f6"), QColor("#1f2328"), QColor("#5d6770"), QColor(a.link),
-          QColor("#d8dde2"), QColor("#f2f4f6"), QColor("#7a3f05"), QColor("#eef1f4"), QColor("#f8f9fa"),
-          QColor("#f5f7f9"), QColor("#fdf3e6"), QColor(a.strong), QColor("#e6e9ec")};
+    return {QColor(QtNeutral(true, 3)), QColor(QtNeutral(true, 4)), QColor(QtNeutral(true, 18)), QColor(QtNeutral(true, 12)), QColor(a.link),
+            QColor(QtNeutral(true, 6)), QColor(QtNeutral(true, 4)), QColor("#f1c08c"), QColor(QtNeutral(true, 5)), QColor(QtNeutral(true, 4)),
+            QColor(QtNeutral(true, 4)), QColor(QtAccentFor(true).selection), QColor(a.strong), QColor(QtNeutral(true, 5))};
+  return {QColor(QtNeutral(false, 1)), QColor(QtNeutral(false, 2)), QColor(QtNeutral(false, 19)), QColor(QtNeutral(false, 13)), QColor(a.link),
+          QColor(QtNeutral(false, 4)), QColor(QtNeutral(false, 2)), QColor(QtAccentFor(false).linkHover), QColor(QtNeutral(false, 2)), QColor(QtNeutral(false, 1)),
+          QColor(QtNeutral(false, 2)), QColor("#fdf3e6"), QColor(a.strong), QColor(QtNeutral(false, 3))};
 }
 
 constexpr int kReadableWidth = 860;  // px of text column; wider lines are hard to follow

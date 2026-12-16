@@ -26,6 +26,7 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/EditorRibbon.cpp
   src/qt/EditorChrome.cpp
   src/qt/CompactStyle.cpp
+  src/qt/WindowPlacement.cpp
   src/qt/QtAppearance.cpp
   src/qt/QtSplash.cpp
   src/qt/QtViewCube.cpp
@@ -45,6 +46,8 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/EditorPoints.cpp
   src/qt/EditorPointGroups.cpp
   src/qt/EditorPointLabelStyleComposer.cpp
+  src/qt/EditorPointStyleDialog.cpp
+  src/qt/EditorStyleDialogKit.cpp
   src/qt/EditorAlignmentLayout.cpp
   src/qt/EditorAlignmentCreate.cpp
   src/qt/EditorViewFrameDialog.cpp

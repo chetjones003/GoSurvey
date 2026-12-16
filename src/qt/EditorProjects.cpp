@@ -1,5 +1,5 @@
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "update/UpdateService.hpp"
 #include "telemetry/TelemetryService.hpp"  // ~EditorWindow owns the in-flight ping
 #include "ProjectSettings.hpp"
@@ -81,8 +81,8 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
   const QString where = holder.machine.empty() ? QString() : QString(" on %1").arg(QString::fromUtf8(holder.machine.c_str()));
   const bool dark = parent->palette().color(QPalette::Window).lightness() < 128;
   const QString amber = QtAccentFor(dark).warn;
-  const QString border = dark ? "#4b4e50" : "#c5d0da";
-  const QString cardFill = dark ? "#2d2f31" : "#ffffff";
+  const QString border = QtNeutral(dark, 7, 5);
+  const QString cardFill = QtNeutral(dark, 5, 1);
 
   QDialog dialog(parent);
   dialog.setObjectName("projectLockDialog");

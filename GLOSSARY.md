@@ -57,3 +57,12 @@ _Avoid_: per-command click/Enter/Esc handler.
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.
+
+## Qt appearance
+
+**Neutral scale**: The 20 graphite steps per appearance in `QtTheme.hpp` that every Qt chrome grey
+comes from. Step 1 is the deepest background and step 20 the strongest text in both Dark and Light.
+See ADR 0017.
+
+**Theme token**: A `@name@` placeholder in a Qt stylesheet, such as `@n5@`, `@n5/3@` (dark step /
+light step) or `@selection@`, resolved by `QtApplyTheme`.
