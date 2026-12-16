@@ -1,6 +1,6 @@
 #include <GL/glew.h>
 #include "FailureReport.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "EditorWindow.hpp"  // QtAsset
 #include <GoSurvey/UI/FailureReportDialog.hpp>
 #include "StartupFailure.hpp"
@@ -62,8 +62,8 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   const QString window = qApp->palette().color(QPalette::Window).name();
   const QString base = qApp->palette().color(QPalette::Base).name();
   const QString textColor = qApp->palette().color(QPalette::WindowText).name();
-  const QString muted = darkAppearance ? "#b5c0c5" : "#5f6770";
-  const QString edge = darkAppearance ? "#56636b" : "#c8cdd3";
+  const QString muted = QtNeutral(darkAppearance, 15, 13);
+  const QString edge = QtNeutral(darkAppearance, 7, 5);
   const QString buttonSurface = qApp->palette().color(QPalette::Button).name();
   dialog->setStyleSheet(QString("QDialog#failureReport { background:%1; color:%2; }").arg(window, textColor));
 
@@ -73,10 +73,10 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
 
   auto* banner = new QFrame(dialog);
   banner->setObjectName("failureReportHeader");
-  banner->setStyleSheet(QtApplyAccent(QString(
+  banner->setStyleSheet(QtApplyTheme(QString(
       "QFrame#failureReportHeader { background:%1; border-bottom:1px solid %2; "
-      "border-left:4px solid @strong@; }").arg(darkAppearance ? "#3a464e" : "#f3f6f8",
-                                                    darkAppearance ? "#4e5b64" : "#dce3e8"),
+      "border-left:4px solid @strong@; }").arg(QtNeutral(darkAppearance, 4, 2),
+                                                    QtNeutral(darkAppearance, 6, 3)),
       darkAppearance));
   auto* bannerLayout = new QHBoxLayout(banner);
   bannerLayout->setContentsMargins(10, 8, 10, 8);
@@ -127,7 +127,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   explanation->setObjectName("failureReportNextSteps");
   explanation->setStyleSheet(QString("QFrame#failureReportNextSteps { background:%1; border:1px solid %2; "
                                      "border-radius:6px; }")
-                                 .arg(darkAppearance ? "#3a4951" : "#f7f8fa", edge));
+                                 .arg(QtNeutral(darkAppearance, 5, 2), edge));
   auto* explanationLayout = new QVBoxLayout(explanation);
   explanationLayout->setContentsMargins(8, 6, 8, 6);
   explanationLayout->setSpacing(4);

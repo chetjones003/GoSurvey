@@ -1,6 +1,6 @@
 #include "EditorColorDialog.hpp"
 
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 
 #include <QColorDialog>
 #include <QDialog>
@@ -121,7 +121,7 @@ bool PickColorStorage(QWidget* parent, const QString& title, std::string* storag
   strip->addWidget(greys);
   left->addLayout(strip);
   auto* hover = new QLabel(" ", index);
-  hover->setStyleSheet(QtApplyAccent("color:@quiet@;", dialog.palette().color(QPalette::Window).lightness() < 128));
+  hover->setStyleSheet(QtApplyTheme("color:@quiet@;", dialog.palette().color(QPalette::Window).lightness() < 128));
   left->addWidget(hover);
   auto* by = new QHBoxLayout;
   QPushButton* byLayer = nullptr;

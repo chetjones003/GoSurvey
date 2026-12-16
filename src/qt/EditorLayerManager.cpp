@@ -5,7 +5,7 @@
 #include "CadLinetype.hpp"
 #include "EditorColorDialog.hpp"
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 
 #include <QAbstractItemView>
@@ -90,40 +90,40 @@ QString ColorCellText(const std::string& storage) {
 }
 
 QString LayerManagerStyle(bool dark) {
-  return QtApplyAccent(dark ? QString::fromLatin1(R"(
-      QWidget#layerManagerPanel { background:#2d353b; color:#e6edf3; }
-      QLabel#layerManagerSubtitle { color:#8f9fab; font-size:11px; }
-      QLabel#layerManagerCurrent { color:#f2f6fa; font-weight:600; }
-      QTableWidget { border:1px solid #414e5d; border-radius:6px; background:#29313a; alternate-background-color:#2f3944; outline:0; }
-      QTreeWidget#layerFilters { border:1px solid #404d5b; border-radius:6px; background:#2a323b; outline:0; padding:3px; }
+  return QtApplyTheme(dark ? QString::fromLatin1(R"(
+      QWidget#layerManagerPanel { background:@n3@; color:@n19@; }
+      QLabel#layerManagerSubtitle { color:@n12@; font-size:11px; }
+      QLabel#layerManagerCurrent { color:@n19@; font-weight:600; }
+      QTableWidget { border:1px solid @n5@; border-radius:6px; background:@n2@; alternate-background-color:@n3@; outline:0; }
+      QTreeWidget#layerFilters { border:1px solid @n5@; border-radius:6px; background:@n2@; outline:0; padding:3px; }
       QTreeWidget#layerFilters::item { min-height:22px; padding:2px 6px; border-radius:4px; }
-      QTreeWidget#layerFilters::item:selected { background:#624422; color:#fff8f0; }
-      QToolButton { border:1px solid transparent; border-radius:5px; padding:3px 7px; background:transparent; color:#dbe5ed; }
-      QToolButton:hover { border-color:#4c5c6d; background:#3a4653; color:#ffffff; }
-      QToolButton:checked { border-color:@strong@; background:#624422; color:#ffe5c4; }
-      QToolButton:disabled { color:#657480; }
-      QTableWidget::item { padding:0 5px; border-bottom:1px solid #384451; border-right:1px solid #36414e; }
-      QTableWidget::item:selected { background:#624422; color:#fff8f0; }
-      QTableWidget QLineEdit { border:1px solid #4c5a68; border-radius:3px; padding:0 4px; min-height:0; }
+      QTreeWidget#layerFilters::item:selected { background:@selection@; color:#fff8f0; }
+      QToolButton { border:1px solid transparent; border-radius:5px; padding:3px 7px; background:transparent; color:@n18@; }
+      QToolButton:hover { border-color:@n6@; background:@n4@; color:@n20@; }
+      QToolButton:checked { border-color:@strong@; background:@selection@; color:@onTint@; }
+      QToolButton:disabled { color:@n9@; }
+      QTableWidget::item { padding:0 5px; border-bottom:1px solid @n4@; border-right:1px solid @n4@; }
+      QTableWidget::item:selected { background:@selection@; color:#fff8f0; }
+      QTableWidget QLineEdit { border:1px solid @n6@; border-radius:3px; padding:0 4px; min-height:0; }
       QTableWidget QLineEdit:focus { border:1px solid @strong@; }
-      QHeaderView::section { background:#353f4b; color:#c8d4de; font-size:11px; font-weight:600; padding:4px 6px; border:0; border-right:1px solid #424f5c; border-bottom:1px solid #465562; }
+      QHeaderView::section { background:@n4@; color:@n17@; font-size:11px; font-weight:600; padding:4px 6px; border:0; border-right:1px solid @n5@; border-bottom:1px solid @n6@; }
     )") : QString::fromLatin1(R"(
-      QWidget#layerManagerPanel { background:#ffffff; color:#1f2730; }
-      QLabel#layerManagerSubtitle { color:#617180; font-size:11px; }
-      QLabel#layerManagerCurrent { color:#1a2229; font-weight:600; }
-      QTableWidget { border:1px solid #cfd8e2; border-radius:6px; background:#ffffff; alternate-background-color:#f7f9fc; outline:0; }
-      QTreeWidget#layerFilters { border:1px solid #cfd8e2; border-radius:6px; background:#f8fafc; outline:0; padding:3px; }
+      QWidget#layerManagerPanel { background:@n1@; color:@n19@; }
+      QLabel#layerManagerSubtitle { color:@n12@; font-size:11px; }
+      QLabel#layerManagerCurrent { color:@n19@; font-weight:600; }
+      QTableWidget { border:1px solid @n4@; border-radius:6px; background:@n1@; alternate-background-color:@n2@; outline:0; }
+      QTreeWidget#layerFilters { border:1px solid @n4@; border-radius:6px; background:@n1@; outline:0; padding:3px; }
       QTreeWidget#layerFilters::item { min-height:22px; padding:2px 6px; border-radius:4px; }
-      QTreeWidget#layerFilters::item:selected { background:#f8e5cd; color:#1a2229; }
-      QToolButton { border:1px solid transparent; border-radius:5px; padding:3px 7px; background:transparent; color:#23303d; }
-      QToolButton:hover { border-color:#c2ccd7; background:#edf2f7; color:#141c24; }
-      QToolButton:checked { border-color:@strong@; background:#f8e5cd; color:#1a2229; }
-      QToolButton:disabled { color:#8d99a5; }
-      QTableWidget::item { padding:0 5px; border-bottom:1px solid #e5ebf1; border-right:1px solid #e9eef3; }
-      QTableWidget::item:selected { background:#f8e5cd; color:#1a2229; }
-      QTableWidget QLineEdit { border:1px solid #bcc7d3; border-radius:3px; padding:0 4px; min-height:0; }
+      QTreeWidget#layerFilters::item:selected { background:@selection@; color:@n19@; }
+      QToolButton { border:1px solid transparent; border-radius:5px; padding:3px 7px; background:transparent; color:@n18@; }
+      QToolButton:hover { border-color:@n5@; background:@n2@; color:@n20@; }
+      QToolButton:checked { border-color:@strong@; background:@selection@; color:@n19@; }
+      QToolButton:disabled { color:@n9@; }
+      QTableWidget::item { padding:0 5px; border-bottom:1px solid @n3@; border-right:1px solid @n2@; }
+      QTableWidget::item:selected { background:@selection@; color:@n19@; }
+      QTableWidget QLineEdit { border:1px solid @n5@; border-radius:3px; padding:0 4px; min-height:0; }
       QTableWidget QLineEdit:focus { border:1px solid @strong@; }
-      QHeaderView::section { background:#eef2f6; color:#3d4c5b; font-size:11px; font-weight:600; padding:4px 6px; border:0; border-right:1px solid #d4dde6; border-bottom:1px solid #c8d2dc; }
+      QHeaderView::section { background:@n2@; color:@n15@; font-size:11px; font-weight:600; padding:4px 6px; border:0; border-right:1px solid @n4@; border-bottom:1px solid @n4@; }
     )"), dark);
 }
 
@@ -206,7 +206,7 @@ public:
     auto* combo = new QComboBox(parent);
     combo->setObjectName("layerLinetypeCombo");
     const bool dark = option.palette.color(QPalette::Base).lightness() < 128;
-    const QColor ink = dark ? QColor("#e2e6ea") : QColor("#414b54");
+    const QColor ink = QColor(QtNeutral(dark, 18, 16));
     const qreal ratio = parent->devicePixelRatioF();
     combo->setIconSize(QSize(84, 15));
     // ByLayer and ByBlock mean nothing on a layer itself, so the list starts at Continuous.
@@ -678,8 +678,8 @@ private:
     m_Busy = true;
     SyncDrawingLayerTableWithGeometry(m_State);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const QColor outline = dark ? QColor("#626d76") : QColor("#66727d");
-    const QColor ink = dark ? QColor("#e2e6ea") : QColor("#414b54");
+    const QColor outline = QColor(QtNeutral(dark, 8, 12));
+    const QColor ink = QColor(QtNeutral(dark, 18, 16));
     const qreal ratio = devicePixelRatioF();
     const std::vector<std::string> selected = SelectedNames();
     const std::string focused = CurrentName();
@@ -765,7 +765,7 @@ private:
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(QColor(dark ? "#8fa0ab" : "#5c6b76"), 1));
+    painter.setPen(QPen(QColor(QtNeutral(dark, 12, 13)), 1));
     painter.setBrush(used ? QBrush(QColor(dark ? "#4f7fa8" : "#8db8dc")) : QBrush(Qt::NoBrush));
     for (int i = 2; i >= 0; --i) {
       const double y = 3.0 + 2.5 * i;

@@ -2,7 +2,7 @@
 // (corrections, robust calibration, report) and Snap. Every number comes from the shared pdfview:: services
 // (PdfMeasure, PdfScaleCheck, PdfSnap, AnnotSession, PdfDocument::SnapPoints); this file presents them.
 #include "PdfWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "PdfCanvas.hpp"
 #include "PdfRibbon.hpp"
 #include "GoSurvey/Pdf/PdfScaleCheck.hpp"
@@ -60,7 +60,7 @@ QString GoodText() { return qApp->property("cadLightTheme").toBool() ? "#1e7d32"
 QColor SheetColor(Verdict verdict) {
   const bool light = qApp->property("cadLightTheme").toBool();
   return verdict == Verdict::Good ? QColor(light ? "#1e7d32" : "#2e9e4d")
-      : verdict == Verdict::Check ? QColor(light ? "#7a5800" : "#c98a0a")
+      : verdict == Verdict::Check ? QColor(light ? QtAccentFor(!light).warn : "#c98a0a")
                                   : QColor(light ? "#b42318" : "#d23a32");
 }
 // The colour of a verdict in a dialog (brighter on the dark one).
@@ -71,9 +71,8 @@ QColor VerdictColor(Verdict verdict) {
 QString VerdictButtonStyle(bool haveVerdict, Verdict worst) {
   const bool dark = !qApp->property("cadLightTheme").toBool();
   const char* base = !haveVerdict ? QtAccentFor(true).fill : worst == Verdict::Good ? "#2b8c47" : worst == Verdict::Check ? "#bd8014" : "#bd3833";
-  const QString disabledStyle = dark
-      ? QStringLiteral("QPushButton:disabled{background:#353f47;color:#6a7885;border:1px solid #414e5c;}")
-      : QStringLiteral("QPushButton:disabled{background:#f1f4f7;color:#8e9aa6;border:1px solid #d5dde5;}");
+  const QString disabledStyle =
+      QtApplyTheme(QStringLiteral("QPushButton:disabled{background:@n4/2@;color:@n9@;border:1px solid @n5/4@;}"), dark);
   return QString("QPushButton{background:%1;color:white;font-weight:600;border:1px solid rgba(255,255,255,95);"
                  "border-radius:5px;padding:2px 10px;} ").arg(base) + disabledStyle;
 }
@@ -172,39 +171,29 @@ QTableWidget* MakeTable(QWidget* parent, const char* name, const QStringList& he
 QString DialogStyle() {
   const bool dark = !qApp->property("cadLightTheme").toBool();
   QString style = QString(
-      "QRadioButton::indicator{width:14px;height:14px;border-radius:8px;border:2px solid #626e75;background:#2d353b;}"
+      "QRadioButton::indicator{width:14px;height:14px;border-radius:8px;border:2px solid @n8/6@;background:@n3/1@;}"
       "QRadioButton::indicator:checked{border:2px solid @strong@;background:qradialgradient(cx:0.5,cy:0.5,radius:0.5,fx:0.5,fy:0.5,"
-      "stop:0 @strong@,stop:0.5 @strong@,stop:0.6 #2d353b,stop:1 #2d353b);}"
-      "QCheckBox::indicator{width:15px;height:15px;border:2px solid #626e75;border-radius:3px;background:#2d353b;}"
+      "stop:0 @strong@,stop:0.5 @strong@,stop:0.6 @n3/1@,stop:1 @n3/1@);}"
+      "QCheckBox::indicator{width:15px;height:15px;border:2px solid @n8/6@;border-radius:3px;background:@n3/1@;}"
       "QCheckBox::indicator:checked{background:@strong@;border-color:@strong@;image:url(@checkmark@);}"
-      "QDialog{background:#394147;} QLabel{color:#e8eef9;} QLabel:disabled{color:#9aa5aa;} QCheckBox,QRadioButton{color:#e8eef9;}"
-      "QGroupBox{background:#3f4951;border:1px solid #4e5860;border-radius:8px;margin-top:14px;padding:5px;color:#e8eef9;}"
+      "QDialog{background:@n4/2@;} QLabel{color:@n19@;} QLabel:disabled{color:@n13/12@;} QCheckBox,QRadioButton{color:@n19@;}"
+      "QGroupBox{background:@n5/3@;border:1px solid @n6/5@;border-radius:8px;margin-top:14px;padding:5px;color:@n19@;}"
       "QGroupBox::title{subcontrol-origin:margin;left:12px;padding:0 6px;color:@strong@;font-weight:600;}"
-      "QPushButton{background:#465057;border:1px solid #525c62;border-radius:5px;padding:3px 10px;color:#e8eef9;}"
-      "QPushButton:hover{background:#4d575e;} QPushButton:disabled{color:#899398;background:#3a444c;}"
+      "QPushButton{background:@n5/3@;border:1px solid @n6@;border-radius:5px;padding:3px 10px;color:@n19@;}"
+      "QPushButton:hover{background:@n6/4@;} QPushButton:disabled{color:@n11/12@;background:@n4/2@;}"
       "QPushButton:default{background:@fill@;color:white;border-color:@strong@;font-weight:600;}"
-      "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:#2d353b;border:1px solid #525c62;border-radius:4px;padding:1px 5px;color:#fff;}"
+      "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:@n3/1@;border:1px solid @n6@;border-radius:4px;padding:1px 5px;color:@n20/19@;}"
       "QLineEdit:focus,QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus{border:1px solid @strong@;}"
-      "QComboBox QAbstractItemView{background:#2d353b;color:#fff;selection-background-color:@fill@;}"
-      "QTableWidget{background:#394147;alternate-background-color:#3f4951;border:1px solid #4e5860;color:#cfd8da;"
+      "QComboBox QAbstractItemView{background:@n3/1@;color:@n20/19@;selection-background-color:@fill@;}"
+      "QTableWidget{background:@n4/2@;alternate-background-color:@n5/3@;border:1px solid @n6/5@;color:@n17@;"
       "selection-background-color:@tint@;selection-color:white;}"
-      "QHeaderView::section{background:#465057;color:#e8eef9;padding:3px 8px;border:0;border-right:1px solid #525c62;font-weight:600;}"
-      "QTabWidget::pane{border:1px solid #4e5860;background:#394147;} QTabBar::tab{padding:3px 10px;background:#3f4951;color:#cfd8da;"
+      "QHeaderView::section{background:@n5/3@;color:@n19@;padding:3px 8px;border:0;border-right:1px solid @n6@;font-weight:600;}"
+      "QTabWidget::pane{border:1px solid @n6/5@;background:@n4/2@;} QTabBar::tab{padding:3px 10px;background:@n4/3@;color:@n17@;"
       "border-top-left-radius:6px;border-top-right-radius:6px;margin-right:2px;}"
-      "QTabBar::tab:selected{background:#30373c;color:white;border-bottom:2px solid @strong@;font-weight:600;}");
-  if (!dark) {
-    const std::pair<const char*, const char*> colors[] = {
-        {"#626e75", "#aebbc8"}, {"#2d353b", "#ffffff"}, {"#394147", "#f0f3f6"},
-        {"#e8eef9", "#202b36"}, {"#9aa5aa", "#687786"}, {"#3f4951", "#e1e8ee"},
-        {"#4e5860", "#bdc8d3"}, {"#465057", "#e1e8ee"}, {"#525c62", "#aebbc8"},
-        {"#4d575e", "#d3dde7"}, {"#899398", "#687786"}, {"#3a444c", "#e7ebef"},
-        {"#cfd8da", "#303f4e"}, {"#fff;", "#202b36;"},
-    };
-    for (const auto& [from, to] : colors) style.replace(QString::fromLatin1(from), QString::fromLatin1(to));
-  }
+      "QTabBar::tab:selected{background:@n5/3@;color:@n20/19@;border-bottom:2px solid @strong@;font-weight:600;}");
   style.replace("@checkmark@", QCoreApplication::applicationDirPath() + "/resources/icons/checkmark_white.svg");
   style += QtInputSubcontrolStyle(dark);
-  return QtApplyAccent(style, dark);
+  return QtApplyTheme(style, dark);
 }
 
 void StyleDialog(QDialog& dialog, QVBoxLayout* layout) {
