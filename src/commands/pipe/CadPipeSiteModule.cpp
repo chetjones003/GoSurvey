@@ -231,12 +231,15 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
   double px = 0.0, py = 0.0;
   const bool flRel = !draftVerts.empty();
   if (ParseStoragePoint(st, flText, &px, &py, flRel, st.anchorX, st.anchorY)) {
+    // A refused point leaves the elevation-point flag as it was, as a refused parse does.
+    const bool wasElevPoint = nextIsElevPoint;
     if (st.polylineTypedZValid) {
-      nextIsElevPoint = false;
-      SubmitFeatureLineVertex(st, px, py, isElevPt, log);
+      if (SubmitFeatureLineVertex(st, px, py, isElevPt, log))
+        nextIsElevPoint = false;
     } else {
-      nextIsElevPoint = isElevPt;
-      SubmitFeatureLinePoint(st, px, py, log);
+      nextIsElevPoint = isElevPt;  // SubmitFeatureLinePoint's prompt reads it
+      if (!SubmitFeatureLinePoint(st, px, py, log))
+        nextIsElevPoint = wasElevPoint;
     }
     return StepSubmitResult::Handled;
   }
