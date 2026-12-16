@@ -152,7 +152,7 @@ QString SurveyReportsStyleSheet(bool dark) {
       background: transparent;
     }
     QLabel#surveyReportsMetaChip {
-      color: @n13@;
+      color: @n14@;
       font-size: 10.5px;
       background: @n4@;
       border: 1px solid @n6@;
@@ -181,7 +181,7 @@ QString SurveyReportsStyleSheet(bool dark) {
     }
     QPushButton#wrapSurveyReport:disabled, QPushButton#copySurveyReport:disabled {
       background: @n3@;
-      color: @n8@;
+      color: @n11@;
       border-color: @n5@;
     }
     QPushButton#saveSurveyReport {
@@ -204,7 +204,7 @@ QString SurveyReportsStyleSheet(bool dark) {
     }
     QPushButton#saveSurveyReport:disabled {
       background: @n4@;
-      color: @n9@;
+      color: @n11@;
       border-color: @n5@;
     }
   )") : QString::fromLatin1(R"(

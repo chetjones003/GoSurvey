@@ -187,7 +187,7 @@ QIcon RenderVectorIcon(int logicalPx, const std::function<void(QPainter&, qreal)
 
 QIcon RenderActionIcon(ActionGlyph glyph, bool dark, bool disabled = false) {
   const QColor ink = disabled
-      ? (QColor(QtNeutral(dark, 8)))
+      ? (QColor(QtNeutral(dark, 11, 8)))
       : (QColor(QtNeutral(dark, 17, 16)));
   const QColor subtle = disabled
       ? ink
@@ -1325,7 +1325,7 @@ QString ToolspaceStyleSheet(bool dark) {
     }
     QPushButton[toolspaceProjectAction="true"]:disabled {
       background: @n3@;
-      color: @n8@;
+      color: @n11@;
       border-color: @n4@;
     }
     QFrame[toolspaceFooter="true"] {
@@ -1344,7 +1344,7 @@ QString ToolspaceStyleSheet(bool dark) {
       font-weight: 400;
     }
     QLabel#toolspaceFooterSubtitle {
-      color: @n12@;
+      color: @n14@;
       font-size: 10px;
       background: @n4@;
       border: 1px solid @n6@;
@@ -1383,7 +1383,7 @@ QString ToolspaceStyleSheet(bool dark) {
     }
     QPushButton[toolspaceQuickAction="true"]:disabled {
       background: @n3@;
-      color: @n8@;
+      color: @n11@;
       border-color: @n4@;
     }
     QTreeView[toolspaceTree="true"] {

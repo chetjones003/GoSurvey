@@ -398,7 +398,7 @@ void EditorWindow::RefreshProperties() {
   )"), darkTheme));
   body->setStyleSheet(QtApplyTheme(darkTheme ? QString::fromLatin1(R"(
     #propertiesBody QFrame[propertiesSection="true"] {
-      background: rgba(27, 33, 38, 228);
+      background: rgba(51, 61, 70, 228);
       border: 1px solid @n5@;
       border-radius: 6px;
     }
