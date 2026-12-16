@@ -869,8 +869,7 @@ bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::
   if (!ln)
     return false;
 
-  if (!std::isfinite(x) || !std::isfinite(y) || std::fabs(x) > CadCoord::kMaxStorableCoordinateMagnitude ||
-      std::fabs(y) > CadCoord::kMaxStorableCoordinateMagnitude) {
+  if (!CadCoord::IsStorablePoint(x, y)) {
     log.push_back("LINE rejected — a point is not a finite, storable coordinate.");
     return false;
   }
@@ -973,8 +972,7 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
     return false;
 
   // The same storable-coordinate gate LINE has (issue #122): a double carries a typed 1e300 this far.
-  if (!std::isfinite(x) || !std::isfinite(y) || std::fabs(x) > CadCoord::kMaxStorableCoordinateMagnitude ||
-      std::fabs(y) > CadCoord::kMaxStorableCoordinateMagnitude) {
+  if (!CadCoord::IsStorablePoint(x, y)) {
     // A Z typed with the refused point belongs to it; the next point must not inherit it.
     st.polylineTypedZValid = false;
     st.polylineTypedZRelative = false;
