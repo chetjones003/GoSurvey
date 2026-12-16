@@ -91,7 +91,7 @@ jobs:
       - name: Capture master baseline for beta notes
         if: github.ref_name == 'beta' || inputs.beta_notes_validation == true
         id: notes-baseline
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           git fetch --no-tags origin master
           if ($LASTEXITCODE -ne 0) { throw 'Could not fetch master to capture the beta notes baseline.' }
@@ -106,7 +106,7 @@ jobs:
       # ---------------------------------------------------------------------
       - name: Resolve version and channel
         id: ver
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           # Same rule as the manifest step: a ref name is user-supplied text, so it is read from
           # the environment rather than pasted into the script. Branch names may contain
@@ -224,7 +224,7 @@ jobs:
 
       - name: Generate beta release notes and What's New content
         if: github.ref_name == 'beta' || inputs.beta_notes_validation == true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           GH_TOKEN: ${{ github.token }}
           OPENAI_KEY: ${{ secrets.OPENAI_KEY }}
@@ -243,7 +243,7 @@ jobs:
       - name: Check whether this version was already released
         id: gate
         if: github.ref_name == 'master' && inputs.beta_notes_validation != true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $tag = "v${{ steps.ver.outputs.version }}"
           # Ask the remote, not the local clone: a tag could have been pushed by another run.
@@ -271,14 +271,14 @@ jobs:
           test-parallel: '4'
 
       - name: Test release PDB archive validation
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           ./tools/test-archive-release-pdb.ps1
           ./tools/test-prune-release-pdb.ps1
 
       - name: Provide pinned AWS CLI for R2 symbol storage
         if: github.ref_name == 'beta' || github.ref_name == 'master'
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $aws = ./tools/ci-get-tool.ps1 -Name awscli
           Split-Path -Parent $aws | Add-Content -LiteralPath $env:GITHUB_PATH
@@ -291,7 +291,7 @@ jobs:
           (github.ref_name == 'beta' ||
            (github.ref_name == 'master' && steps.gate.outputs.publish == 'true')) &&
           inputs.beta_notes_validation != true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -311,7 +311,7 @@ jobs:
           (github.ref_name == 'beta' ||
            (github.ref_name == 'master' && steps.gate.outputs.publish == 'true')) &&
           inputs.beta_notes_validation != true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -323,7 +323,7 @@ jobs:
 
       - name: REQ-336 assert whats-new.md is packaged
         # Runtime falls back if the file is missing; CI must still refuse to ship without it.
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           foreach ($path in @("build/resources/whats-new.md", "build/resources/whats-new-bg.png",
                               "build/resources/splash-bg.png")) {
@@ -334,7 +334,7 @@ jobs:
           }
 
       - name: Stage app-local Microsoft VC runtime (x64)
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           # ADR-073: bootstrap and in-app updates are non-elevated, so ship the licensed
           # release CRT DLLs beside GoSurvey.exe. Keep this sourced from the active MSVC
@@ -360,7 +360,7 @@ jobs:
 
       - name: sccache stats
         if: always()
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $sccache = $null
           if ($env:SCCACHE_PATH -and (Test-Path -LiteralPath $env:SCCACHE_PATH)) {
@@ -382,7 +382,7 @@ jobs:
 
       - name: Store test diagnostics on the runner
         if: always()
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'release-test-diagnostics'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -393,7 +393,7 @@ jobs:
           ./tools/ci-local-artifacts.ps1 -Action store -Name release-test-diagnostics -SourcePath $stage
 
       - name: Store binaries for packaging on the runner
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'gosurvey-bin'
           if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
@@ -405,7 +405,7 @@ jobs:
 
       - name: Store generated beta release content on the runner
         if: github.ref_name == 'beta' || inputs.beta_notes_validation == true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'beta-release-content'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -435,16 +435,16 @@ jobs:
       - name: Restore binaries from the runner
         # The stored artifact holds the app/runtime files at its root; restore into build/ so
         # installer/GoSurvey.iss finds the Qt deployment tree.
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: ./tools/ci-local-artifacts.ps1 -Action restore -Name gosurvey-bin -Destination build
 
       - name: Restore generated beta release content from the runner
         if: github.ref_name == 'beta' || inputs.beta_notes_validation == true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: ./tools/ci-local-artifacts.ps1 -Action restore -Name beta-release-content -Destination installer/Output/beta-release-content
 
       - name: REQ-336 assert whats-new.md in packaging inputs
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           foreach ($path in @("build/resources/whats-new.md", "build/resources/whats-new-bg.png",
                               "build/resources/splash-bg.png")) {
@@ -457,7 +457,7 @@ jobs:
       # Package
       # ---------------------------------------------------------------------
       - name: Download VC++ redistributable (x64)
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $out = 'build\vc_redist.x64.exe'
           if (-not (Test-Path $out)) {
@@ -466,7 +466,7 @@ jobs:
           if (-not (Test-Path $out)) { throw 'Failed to download vc_redist.x64.exe for the installer.' }
 
       - name: Build the installer
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           # Keep these runtime requirements aligned with tools/verify-qt-deployment.ps1. The
           # installer must remain usable after the Store downloads it once and the machine goes
@@ -519,12 +519,12 @@ jobs:
         #       wait-for-completion: true
         #       output-artifact-directory: 'installer\Output\signed'
         #     # then replace installer\Output\*.exe with the signed copy before the manifest/publish steps.
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: Write-Host "Code signing not configured - shipping unsigned (recorded technical debt; SignPath application on hold, see comment above)."
 
       - name: Write the update manifest
         id: manifest
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           # Untrusted context NEVER goes inline into `run:`. A `${{ }}` expression is substituted
           # into the script text before pwsh parses it, so a commit message containing a quote
@@ -685,7 +685,7 @@ jobs:
         if: >-
           (github.ref_name != 'master' && github.ref_name != 'beta') ||
           inputs.beta_notes_validation == true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           ARTIFACT_NAME: GoSurvey-${{ needs.build.outputs.full }}
         run: |
@@ -696,7 +696,7 @@ jobs:
 
       - name: Publish the rolling beta prerelease
         if: github.ref_name == 'beta' && inputs.beta_notes_validation != true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -748,7 +748,7 @@ jobs:
           github.ref_name == 'master' &&
           needs.build.outputs.publish == 'true' &&
           inputs.beta_notes_validation != true
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
