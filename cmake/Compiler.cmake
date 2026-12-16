@@ -1,12 +1,37 @@
 # Compiler settings for GoSurvey's own targets. Vendored code uses gosurvey_vendored_library instead.
 
 option(GOSURVEY_USE_PCH "Use the precompiled header (cmake/gosurvey_pch.hpp). OFF checks every file compiles without it." ON)
+option(GOSURVEY_UNITY_BUILD "Batch translation units into unity builds for faster cold builds." ON)
 option(GOSURVEY_ENABLE_ANALYZE "Add MSVC /analyze to our own targets (REQ-324)." OFF)
 option(GOSURVEY_ANALYZE_WERROR "With GOSURVEY_ENABLE_ANALYZE, fail the build on any warning (issue #977)." OFF)
 
 function(gosurvey_enable_pch target)
   if(GOSURVEY_USE_PCH)
     target_precompile_headers(${target} PRIVATE "${CMAKE_SOURCE_DIR}/cmake/gosurvey_pch.hpp")
+  endif()
+endfunction()
+
+function(gosurvey_enable_qt_pch target)
+  if(GOSURVEY_USE_PCH)
+    target_precompile_headers(${target} PRIVATE "${CMAKE_SOURCE_DIR}/cmake/gosurvey_qt_pch.hpp")
+  endif()
+endfunction()
+
+function(gosurvey_enable_test_pch target)
+  if(GOSURVEY_USE_PCH)
+    target_precompile_headers(${target} PRIVATE "${CMAKE_SOURCE_DIR}/cmake/gosurvey_test_pch.hpp")
+  endif()
+endfunction()
+
+function(gosurvey_enable_unity target)
+  cmake_parse_arguments(U "" "BATCH_SIZE" "" ${ARGN})
+  if(NOT U_BATCH_SIZE)
+    set(U_BATCH_SIZE 8)
+  endif()
+  if(GOSURVEY_UNITY_BUILD)
+    set_target_properties(${target} PROPERTIES
+      UNITY_BUILD ON
+      UNITY_BUILD_BATCH_SIZE ${U_BATCH_SIZE})
   endif()
 endfunction()
 
