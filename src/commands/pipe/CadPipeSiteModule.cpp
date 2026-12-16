@@ -228,7 +228,7 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
     }
   }
 
-  float fx = 0.f, fy = 0.f;
+  double fx = 0.0, fy = 0.0;
   const bool flRel = !draftVerts.empty();
   if (ParseStoragePoint(st, flText, &fx, &fy, flRel, st.anchorX, st.anchorY)) {
     if (st.polylineTypedZValid) {
@@ -258,8 +258,8 @@ StepSubmitResult FeatureLineSession::onBlankEnter(AppCommandState& st,
 void FeatureLineSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                         std::vector<std::string>& log) {
   if (pendingPoint) {
-    pendingX = static_cast<float>(pick.localX);
-    pendingY = static_cast<float>(pick.localY);
+    pendingX = pick.localX;
+    pendingY = pick.localY;
     char buf[192];
     std::snprintf(buf, sizeof(buf),
                   "FEATURELINE — point moved. Elevation for %s %zu <%.3f>:",
@@ -269,7 +269,7 @@ void FeatureLineSession::onViewportPick(AppCommandState& st, const StepPickInput
     log.push_back(buf);
     return;
   }
-  SubmitFeatureLinePoint(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitFeatureLinePoint(st, pick.localX, pick.localY, log);
 }
 
 void FeatureLineSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
