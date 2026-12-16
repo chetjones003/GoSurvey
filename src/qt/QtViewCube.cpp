@@ -1,6 +1,6 @@
 #include "QtViewCube.hpp"
 
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 
 #include <QFont>
 #include <QFontMetricsF>
