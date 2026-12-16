@@ -35,6 +35,7 @@ jobs:
             docs/architecture
             tools
             cmake
+            resources/blocks/point-markers
 
       - name: Check out PR base for the ratchet reference
         uses: actions/checkout@v4
