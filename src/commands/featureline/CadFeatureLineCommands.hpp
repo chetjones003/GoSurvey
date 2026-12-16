@@ -3,12 +3,12 @@ void StartFeatureLineCommand(AppCommandState& st, const std::string& name, std::
 
 /// Append one vertex to the feature-line draft. \p isElevPoint marks it an elevation point rather
 /// than a PI — geometrically it lies on the line either way (ADR-035 (a)).
-bool SubmitFeatureLineVertex(AppCommandState& st, float x, float y, bool isElevPoint,
+bool SubmitFeatureLineVertex(AppCommandState& st, double x, double y, bool isElevPoint,
                              std::vector<std::string>& log);
 
 /// Take an X,Y that arrived without an elevation — a viewport click, or a typed `X,Y` — and hold it
 /// while FEATURELINE prompts for one (TASK-082). A typed `X,Y,Z` bypasses this and commits directly.
-bool SubmitFeatureLinePoint(AppCommandState& st, float x, float y, std::vector<std::string>& log);
+bool SubmitFeatureLinePoint(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 
 /// Resolve the point held by \ref SubmitFeatureLinePoint at elevation \p z and add it to the draft.
 void CommitFeatureLinePendingPoint(AppCommandState& st, float z, std::vector<std::string>& log);
