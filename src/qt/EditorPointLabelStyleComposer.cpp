@@ -2,7 +2,7 @@
 // Modal Civil 3D-style Label Style Composer for Point Label Styles (Toolspace -> Settings -> Point -> Label Styles).
 #include "EditorStyleDialogKit.hpp"
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 
@@ -99,7 +99,7 @@ QIcon MakeToolIcon(ToolGlyph glyph, bool dark) {
   const QColor normal = (glyph == ToolGlyph::Delete)
                             ? (dark ? QColor(232, 122, 114) : QColor(186, 56, 48))
                             : (dark ? QColor(220, 227, 234) : QColor(42, 50, 60));
-  const QColor disabled = dark ? QColor(92, 100, 110) : QColor(168, 176, 186);
+  const QColor disabled = dark ? QColor(QtNeutral(true, 11)) : QColor(168, 176, 186);
   icon.addPixmap(drawVariant(normal), QIcon::Normal, QIcon::Off);
   icon.addPixmap(drawVariant(disabled), QIcon::Disabled, QIcon::Off);
   return icon;
@@ -641,9 +641,8 @@ bool RunTextComponentEditor(QWidget* parent, QString* contents, int displayPreci
   auto* previewLabel = new QLabel(rightCard);
   previewLabel->setObjectName(QStringLiteral("tcePreview"));
   previewLabel->setWordWrap(true);
-  previewLabel->setStyleSheet(
-      dark ? QStringLiteral("background:#151a1f; border:1px solid #2b333d; border-radius:4px; padding:6px 8px; color:#d4dee8;")
-           : QStringLiteral("background:#f3f6fa; border:1px solid #d0d7e0; border-radius:4px; padding:6px 8px; color:#242d36;"));
+  previewLabel->setStyleSheet(QtApplyTheme(
+      QStringLiteral("background:@n3/2@; border:1px solid @n5/4@; border-radius:4px; padding:6px 8px; color:@n17/18@;"), dark));
   rightBox->addWidget(previewLabel);
   body->addWidget(rightCard, 1);
 
@@ -932,7 +931,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   auto* sep = new QFrame(compBarFrame);
   sep->setFrameShape(QFrame::VLine);
   sep->setFixedHeight(16);
-  sep->setStyleSheet(dark ? QStringLiteral("color:#343e49;") : QStringLiteral("color:#ccd4de;"));
+  sep->setStyleSheet(QtApplyTheme(QStringLiteral("color:@n6/4@;"), dark));
   compBar->addWidget(sep);
   auto* upCompBtn = makeTool("lscMoveComponentUp", ToolGlyph::MoveUp, QStringLiteral("Move component up"));
   auto* downCompBtn = makeTool("lscMoveComponentDown", ToolGlyph::MoveDown, QStringLiteral("Move component down"));

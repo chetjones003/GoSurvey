@@ -5,7 +5,7 @@
 #include "DwgIo.hpp"
 #include "GsIo.hpp"
 #include "Project.hpp"
-#include "QtAccent.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorViewport.hpp"
 #include "EditorPointGroups.hpp"
 #include "EditorAlignmentLayout.hpp"
@@ -345,17 +345,18 @@ void EditorWindow::ShowSettings() {
   sidebar->setFocusPolicy(Qt::NoFocus);
   sidebar->setSpacing(0);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
-  sidebar->setStyleSheet(darkTheme
+  sidebar->setStyleSheet(QtApplyTheme(darkTheme
       ? QStringLiteral(
-            "QListWidget { background:#15191d; border:1px solid #2e3740; border-radius:6px; padding:4px; outline:0; }"
+            "QListWidget { background:@n2@; border:1px solid @n5@; border-radius:6px; padding:4px; outline:0; }"
             "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
-            "QListWidget::item:hover:!selected { background:rgba(255,255,255,10); color:#f4f8fc; }"
-            "QListWidget::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; font-weight:600; }")
+            "QListWidget::item:hover:!selected { background:rgba(255,255,255,10); color:@n19@; }"
+            "QListWidget::item:selected { background:@selection@; color:#fff8f0; border:1px solid @edge@; font-weight:600; }")
       : QStringLiteral(
-            "QListWidget { background:#ffffff; border:1px solid #cfd8e2; border-radius:6px; padding:4px; outline:0; }"
+            "QListWidget { background:@n1@; border:1px solid @n4@; border-radius:6px; padding:4px; outline:0; }"
             "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
-            "QListWidget::item:hover:!selected { background:rgba(24,38,56,8); color:#182028; }"
-            "QListWidget::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; font-weight:600; }"));
+            "QListWidget::item:hover:!selected { background:rgba(24,38,56,8); color:@n20@; }"
+            "QListWidget::item:selected { background:@selection@; color:@n19@; border:1px solid @edge@; font-weight:600; }"),
+      darkTheme));
   body->addWidget(sidebar);
   auto *pages = new QStackedWidget(dialog);
   pages->setObjectName("settingsPages");
@@ -1532,8 +1533,8 @@ void EditorWindow::ShowViewManager() {
   current->setObjectName("viewManagerCurrentView");
   const bool darkViews = palette().color(QPalette::Window).lightness() < 128;
   current->setStyleSheet(darkViews
-      ? QtApplyAccent("background:#1d2227;color:#edf3f7;border:1px solid #2e3740;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", true)
-      : QtApplyAccent("background:#ffffff;color:#1f2730;border:1px solid #cfd8e2;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", false));
+      ? QtApplyTheme("background:@n3@;color:@n19@;border:1px solid @n5@;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", true)
+      : QtApplyTheme("background:@n1@;color:@n19@;border:1px solid @n4@;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", false));
   layout->addWidget(current);
 
   auto* tabs = new QTabWidget(&dialog);
@@ -1543,8 +1544,8 @@ void EditorWindow::ShowViewManager() {
   views->setSelectionMode(QAbstractItemView::SingleSelection);
   views->setSpacing(5);
   views->setStyleSheet(darkViews
-      ? QtApplyAccent("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:#1d2227;border:1px solid #2e3740;border-radius:5px;padding:6px 8px;color:#e6eef4} QListWidget::item:hover:!selected{background:#242b32;border-color:#44525f;} QListWidget::item:selected{background:#3c2a15;border:1px solid @strong@;color:#fff8f0}", true)
-      : QtApplyAccent("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:#f8fafc;border:1px solid #d4dde6;border-radius:5px;padding:6px 8px;color:#1f2831} QListWidget::item:hover:!selected{background:#edf2f7;border-color:#aebbc8;} QListWidget::item:selected{background:#f8e5cd;border:1px solid @strong@;color:#1a2229}", false));
+      ? QtApplyTheme("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:@n3@;border:1px solid @n5@;border-radius:5px;padding:6px 8px;color:@n19@} QListWidget::item:hover:!selected{background:@n4@;border-color:@n7@;} QListWidget::item:selected{background:@selection@;border:1px solid @strong@;color:#fff8f0}", true)
+      : QtApplyTheme("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:@n1@;border:1px solid @n4@;border-radius:5px;padding:6px 8px;color:@n19@} QListWidget::item:hover:!selected{background:@n2@;border-color:@n6@;} QListWidget::item:selected{background:@selection@;border:1px solid @strong@;color:@n19@}", false));
   auto* ucsList = new QListWidget(tabs);
   ucsList->setObjectName("viewManagerSavedUcs");
   ucsList->setSelectionMode(QAbstractItemView::SingleSelection);
