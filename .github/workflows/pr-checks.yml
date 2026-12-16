@@ -47,6 +47,9 @@ jobs:
       - name: Check system dependency diagrams are current
         run: python -m unittest tools.test_system_dependency_diagrams
 
+      - name: Check bundled point-marker symbols are current
+        run: python -m unittest tools.test_generate_point_marker_symbols
+
       - name: Check Qt theme tokens are resolved
         run: |
           python tools/check_qt_theme_tokens.py

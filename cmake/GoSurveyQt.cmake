@@ -39,6 +39,8 @@ add_library(gosurvey_qt_frontend STATIC
   src/qt/EditorPoints.cpp
   src/qt/EditorPointGroups.cpp
   src/qt/EditorPointLabelStyleComposer.cpp
+  src/qt/EditorPointStyleDialog.cpp
+  src/qt/EditorStyleDialogKit.cpp
   src/qt/EditorAlignmentLayout.cpp
   src/qt/EditorAlignmentCreate.cpp
   src/qt/EditorViewFrameDialog.cpp

@@ -221,8 +221,10 @@ double SurveyPointMarkerDistSq(const AppCommandState& st, const SurveyPoint& poi
     ly = -dx * s + dy * c;
   }
 
-  const unsigned shape = info.explicitGeometry ? info.style->customMarker : 3u;
-  const unsigned overlay = info.explicitGeometry ? info.style->markerOverlay : 0u;
+  // An AutoCAD POINT marker (markerType 0) is a dot without the custom-marker overlays.
+  const bool pointMarker = info.explicitGeometry && info.style->markerType == 0u;
+  const unsigned shape = pointMarker ? 0u : info.explicitGeometry ? info.style->customMarker : 3u;
+  const unsigned overlay = info.explicitGeometry && !pointMarker ? info.style->markerOverlay : 0u;
   double best = kInf;
   if (shape == 0u) {
     best = std::min(best, lx * lx + ly * ly);
@@ -1233,8 +1235,10 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
             const ray3d::Vec3 b = localToWorld(bx, by);
             return markerSegHits(a.x, a.y, a.z, b.x, b.y, b.z);
           };
-          const unsigned shape = info.explicitGeometry ? info.style->customMarker : 3u;
-          const unsigned overlay = info.explicitGeometry ? info.style->markerOverlay : 0u;
+          // An AutoCAD POINT marker (markerType 0) is a dot without the custom-marker overlays.
+          const bool pointMarker = info.explicitGeometry && info.style->markerType == 0u;
+          const unsigned shape = pointMarker ? 0u : info.explicitGeometry ? info.style->customMarker : 3u;
+          const unsigned overlay = info.explicitGeometry && !pointMarker ? info.style->markerOverlay : 0u;
           if (shape == 2u)
             hitPoint = testLocalSeg(-arm, 0.0, arm, 0.0) || testLocalSeg(0.0, -arm, 0.0, arm);
           else if (shape == 3u)
