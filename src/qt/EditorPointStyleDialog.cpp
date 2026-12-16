@@ -2,7 +2,7 @@
 // Information, Marker, 3D Geometry, Display and Summary tabs over one SurveyPointStyleDefinition.
 #include "EditorStyleDialogKit.hpp"
 #include "EditorWindow.hpp"
-#include "GoSurvey/Qt/QtAccent.hpp"
+#include "GoSurvey/Qt/QtTheme.hpp"
 
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "GoSurvey/Survey/SurveyPointStyleEdit.hpp"
@@ -42,6 +42,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -242,25 +243,25 @@ QIcon CustomMarkerIcon(unsigned customMarker, unsigned overlay, bool dark) {
 QString MarkerButtonStylesheet(bool dark) {
   const QString qss = dark ? QStringLiteral(R"(
     QToolButton[psMarkerTile="true"] {
-      background: #1d2329;
-      border: 1px solid #46515d;
+      background: @n3@;
+      border: 1px solid @n6@;
       border-radius: 4px;
     }
-    QToolButton[psMarkerTile="true"]:hover { border-color: #6b7886; background: #232a31; }
+    QToolButton[psMarkerTile="true"]:hover { border-color: @n9@; background: @n4@; }
     QToolButton[psMarkerTile="true"]:checked { border: 1px solid @strong@; background: @tint@; }
-    QToolButton[psMarkerTile="true"]:disabled { border-color: #2f3740; background: #1a1f24; }
+    QToolButton[psMarkerTile="true"]:disabled { border-color: @n5@; background: @n3@; }
   )")
                            : QStringLiteral(R"(
     QToolButton[psMarkerTile="true"] {
-      background: #ffffff;
-      border: 1px solid #aab4c0;
+      background: @n1@;
+      border: 1px solid @n7@;
       border-radius: 4px;
     }
-    QToolButton[psMarkerTile="true"]:hover { border-color: #7f8b98; background: #f4f6f9; }
+    QToolButton[psMarkerTile="true"]:hover { border-color: @n10@; background: @n2@; }
     QToolButton[psMarkerTile="true"]:checked { border: 1px solid @strong@; background: @tint@; }
-    QToolButton[psMarkerTile="true"]:disabled { border-color: #d3d9e0; background: #f3f5f8; }
+    QToolButton[psMarkerTile="true"]:disabled { border-color: @n4@; background: @n2@; }
   )");
-  return QtApplyAccent(qss, dark);
+  return QtApplyTheme(qss, dark);
 }
 
 QFrame* MakeCard(QWidget* parent, const QString& title, QVBoxLayout** body) {
@@ -1086,6 +1087,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
     for (const int index : state.selectedSurveyPointIndices)
       if (index >= 0 && static_cast<std::size_t>(index) < selectedMask.size())
         selectedMask[static_cast<std::size_t>(index)] = 1;
+    std::vector<std::size_t> pointsToSync;
     for (std::size_t i = 0; i < state.drawing.surveyPoints.size(); ++i) {
       SurveyPoint& point = state.drawing.surveyPoints[i];
       if (!SurveyPointStyleNameEquals(point.styleName, stored.name)) continue;
@@ -1093,7 +1095,18 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
           ResolveSurveyPointLabelStyle(point, state.drawing.surveyPointStyles, state.drawing.surveyPointLabelStyles);
       EnsureSurveyPointLabelMtext(state, i, nullptr);
       if (selectedMask[i] != 0 && point.labelStyle != SurveyPointLabelStyle::None)
-        SyncSurveyPointLinkedMtextSelection(state, static_cast<int>(i));
+        pointsToSync.push_back(i);
+    }
+    // Resolve the final annotation indices after relabeling, which can remove annotations.
+    if (!pointsToSync.empty()) {
+      std::unordered_set<int> selectedAnnotations;
+      for (const SelectedEntity& entity : state.selection)
+        if (entity.type == SelectedEntity::Type::Annotation) selectedAnnotations.insert(entity.index);
+      for (const std::size_t index : pointsToSync) {
+        const int annotation = FindSurveyLabelAnnIndex(state, state.drawing.surveyPoints[index]);
+        if (annotation >= 0 && selectedAnnotations.insert(annotation).second)
+          state.selection.push_back({SelectedEntity::Type::Annotation, annotation});
+      }
     }
     BumpCadGpuCache(state);
     if (onApplied) onApplied();

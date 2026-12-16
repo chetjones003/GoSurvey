@@ -1,4 +1,5 @@
 #include "EditorChrome.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include <QEnterEvent>
 #include <QMouseEvent>
 #include "EditorWindow.hpp"
@@ -46,9 +47,9 @@ protected:
       return;
     }
     QLinearGradient background(0, 0, width(), height());
-    background.setColorAt(0.0, QColor("#171b1e"));
-    background.setColorAt(0.65, QColor("#1d2226"));
-    background.setColorAt(1.0, QColor("#282e33"));
+    background.setColorAt(0.0, QColor(QtNeutral(true, 3)));
+    background.setColorAt(0.65, QColor(QtNeutral(true, 4)));
+    background.setColorAt(1.0, QColor(QtNeutral(true, 5)));
     painter.fillRect(rect(), background);
     static const QPixmap terrain = [] {
       QPixmap image(500, 366);
@@ -233,7 +234,7 @@ enum class CommandBarGlyphKind { DragGrip, OptionsMenu, HistoryShow, HistoryHide
 
 QPixmap CommandBarGlyph(CommandBarGlyphKind kind, qreal dpr) {
   const bool light = qApp->property("cadLightTheme").toBool();
-  const QColor color(light ? "#66727e" : "#93a1ad");
+  const QColor color(QtNeutral(!light, 12));
   QPixmap pixmap(QSize(16, 16) * dpr);
   pixmap.setDevicePixelRatio(dpr);
   pixmap.fill(Qt::transparent);

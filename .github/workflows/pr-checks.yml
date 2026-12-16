@@ -50,6 +50,11 @@ jobs:
       - name: Check bundled point-marker symbols are current
         run: python -m unittest tools.test_generate_point_marker_symbols
 
+      - name: Check Qt theme tokens are resolved
+        run: |
+          python tools/check_qt_theme_tokens.py
+          python -m unittest tools.test_check_qt_theme_tokens
+
   fast-pr-gate:
     name: PR gate
     runs-on: [self-hosted, Windows, X64, gosurvey-pr-build]
