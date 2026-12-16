@@ -1661,6 +1661,9 @@ json BuildRoot(const AppCommandState& st) {
     for (const SurveyPointStyleDefinition& style : st.drawing.surveyPointStyles) {
       json item;
       item["name"] = style.name;
+      if (!style.description.empty()) item["description"] = style.description;
+      if (!style.createdBy.empty()) item["createdBy"] = style.createdBy;
+      if (!style.lastModifiedBy.empty()) item["lastModifiedBy"] = style.lastModifiedBy;
       item["crossSpanPlottedInches"] = style.crossSpanPlottedInches;
       item["color"] = style.color;
       item["labelStyleName"] = style.labelStyleName;

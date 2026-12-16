@@ -663,7 +663,9 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float w
         painter.save();
         painter.translate(x, y);
         painter.rotate(explicitGeometry ? -pointStyle->markerRotationRad * 180.0 / 3.14159265358979323846 : 0.0);
-        const unsigned shape = explicitGeometry ? pointStyle->customMarker : 3;
+        // An AutoCAD POINT marker (markerType 0) draws as a dot without the custom-marker overlays.
+        const bool pointMarker = explicitGeometry && pointStyle->markerType == 0;
+        const unsigned shape = pointMarker ? 0u : explicitGeometry ? pointStyle->customMarker : 3u;
         if (shape == 0) painter.drawPoint(QPointF(0, 0));
         if (shape == 2) {
           painter.drawLine(QPointF(-half, 0), QPointF(half, 0));
@@ -674,9 +676,9 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float w
           painter.drawLine(QPointF(-half, half), QPointF(half, -half));
         }
         if (shape == 4) painter.drawLine(QPointF(0, -half), QPointF(0, half));
-        if (explicitGeometry && (pointStyle->markerOverlay & 1u) != 0)
+        if (explicitGeometry && !pointMarker && (pointStyle->markerOverlay & 1u) != 0)
           painter.drawEllipse(QRectF(-half, -half, half * 2, half * 2));
-        if (explicitGeometry && (pointStyle->markerOverlay & 2u) != 0)
+        if (explicitGeometry && !pointMarker && (pointStyle->markerOverlay & 2u) != 0)
           painter.drawRect(QRectF(-half, -half, half * 2, half * 2));
         painter.restore();
       }

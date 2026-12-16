@@ -51,6 +51,10 @@ struct SurveyPointStyleComponent {
 
 struct SurveyPointStyleDefinition {
   std::string name = "Standard";
+  /// Point Style dialog Information tab. Saved in GoSurvey's payload only; empty is not written.
+  std::string description;
+  std::string createdBy;
+  std::string lastModifiedBy;
   float crossSpanPlottedInches = 0.14f;
   std::string color = "ByLayer";
   std::string labelStyleName = "Standard";
