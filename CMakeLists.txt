@@ -7,15 +7,15 @@ if(POLICY CMP0141 AND (CMAKE_C_COMPILER_LAUNCHER OR CMAKE_CXX_COMPILER_LAUNCHER)
   set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT Embedded)
 endif()
 
-# Prefer lld-link / llvm-lib with Ninja when installed: drop-in MSVC-compatible linker that
-# generates PDBs and processes /OPT:REF /OPT:ICF several times faster than link.exe.
+# Prefer official LLVM lld-link / llvm-lib with Ninja when installed; avoid MinGW's older
+# lld-link (e.g. chocolatey winlibs) which lacks MSVC 14.51 __guard_eh_cont_table support.
 option(GOSURVEY_USE_LLD "Use lld-link and llvm-lib when available on Ninja builds" ON)
 if(GOSURVEY_USE_LLD AND CMAKE_GENERATOR STREQUAL "Ninja")
-  find_program(GOSURVEY_LLD_LINK NAMES lld-link)
+  find_program(GOSURVEY_LLD_LINK NAMES lld-link HINTS "C:/Program Files/LLVM/bin" NO_DEFAULT_PATH)
   if(GOSURVEY_LLD_LINK)
     set(CMAKE_LINKER "${GOSURVEY_LLD_LINK}" CACHE FILEPATH "Linker" FORCE)
   endif()
-  find_program(GOSURVEY_LLVM_LIB NAMES llvm-lib)
+  find_program(GOSURVEY_LLVM_LIB NAMES llvm-lib HINTS "C:/Program Files/LLVM/bin" NO_DEFAULT_PATH)
   if(GOSURVEY_LLVM_LIB)
     set(CMAKE_AR "${GOSURVEY_LLVM_LIB}" CACHE FILEPATH "Archiver" FORCE)
   endif()
