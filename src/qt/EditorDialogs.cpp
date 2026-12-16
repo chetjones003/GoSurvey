@@ -108,7 +108,7 @@ struct StyleManagerSpec {
 void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
   QDialog manager(parent);
   manager.setObjectName(spec.objectName);
-  OpenAsStyleEditor(manager);
+  OpenNearTopLeft(manager);
   manager.setWindowTitle(spec.title);
   manager.resize(760, 400);
   auto* root = new QVBoxLayout(&manager);
@@ -806,7 +806,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
   }
   auto* dialog = new QDialog(this);
   dialog->setObjectName("surveyPointDisplay");
-  OpenAsStyleEditor(*dialog);
+  OpenNearTopLeft(*dialog);
   dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Survey point display");
@@ -1686,7 +1686,7 @@ void EditorWindow::ShowCreatePoints() {
   if (findChild<QDialog*>("createPoints")) return;
   auto* dialog = new QDialog(this);
   dialog->setObjectName("createPoints");
-  OpenAsStyleEditor(*dialog);
+  OpenNearTopLeft(*dialog);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Create Survey Points");
   auto* layout = new QFormLayout(dialog);
