@@ -58,12 +58,16 @@ void PlaceOnOpening(QWidget& window) {
   const QScreen* screen = OwnerScreen(window);
   if (!screen) return;
   const QRect work = screen->availableGeometry();
+  if (window.property(kNearTopLeftProperty).toBool()) {
+    // Fit into what is left right of and below the 10% point, so a small screen keeps the offset.
+    const QRect area = work.adjusted(work.width() / 10, work.height() / 10, 0, 0);
+    FitInto(window, area);
+    MoveInside(window, area, area.topLeft());
+    return;
+  }
   FitInto(window, work);
   QRect frame(QPoint(), window.size() + FrameBorder(window));
-  if (window.property(kNearTopLeftProperty).toBool())
-    frame.moveTopLeft(work.topLeft() + QPoint(work.width() / 10, work.height() / 10));
-  else
-    frame.moveCenter(work.center());
+  frame.moveCenter(work.center());
   MoveInside(window, work, frame.topLeft());
 }
 
