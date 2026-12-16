@@ -14,7 +14,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "CMAKE_C_COMPILER": "cl",
         "CMAKE_CXX_COMPILER": "cl"
       }
     },
@@ -26,7 +25,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "CMAKE_C_COMPILER": "cl",
         "CMAKE_CXX_COMPILER": "cl"
       }
     },
@@ -86,7 +84,7 @@
       },
       "execution": {
         "noTestsAction": "error",
-        "jobs": 16
+        "jobs": 12
       }
     },
     {
@@ -97,7 +95,7 @@
       },
       "execution": {
         "noTestsAction": "error",
-        "jobs": 16
+        "jobs": 12
       }
     }
   ]

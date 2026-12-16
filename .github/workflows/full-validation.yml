@@ -36,18 +36,18 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Build every Release target
+      - name: Build and test Release targets
         uses: ./.github/actions/release-validation
         with:
           version-suffix: ''
           version-build: '0'
           beta-version: ''
           build-targets: all
-          run-tests: 'false'
+          run-tests: 'true'
 
       - name: Summarize CI performance
         if: ${{ !cancelled() }}
-        run: python .github/scripts/report_ci_performance.py --build-dir build/.cmake/release --output-dir build/artifacts/ci --sccache
+        run: python .github/scripts/report_ci_performance.py --build-dir build/.cmake/release --output-dir build/artifacts/ci
 
       - name: Store build performance evidence on the runner
         if: ${{ !cancelled() }}

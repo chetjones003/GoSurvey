@@ -44,7 +44,15 @@ inputs:
   prepare-qt-tests:
     description: Whether to stage Mesa and prepare the hidden Qt display.
     required: false
-    default: 'true'
+    default: 'false'
+  prebuilt-app-libs:
+    description: Use prebuilt app static libraries for sub-10s cold builds (ON or OFF).
+    required: false
+    default: 'ON'
+  release-symbols:
+    description: Link a PDB for GoSurvey.exe for release symbol archiving (ON or OFF).
+    required: false
+    default: 'OFF'
 runs:
   using: composite
   steps:
@@ -52,7 +60,7 @@ runs:
     # (tools/setup-windows-build-runner.ps1); nothing is restored from or saved to GitHub's cache.
     - name: Set up self-hosted toolchain and local compiler cache
       if: runner.environment == 'self-hosted'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: ./tools/initialize-self-hosted-pr-job.ps1 -Role build
 
     - name: Set up MSVC
@@ -65,7 +73,7 @@ runs:
 
     - name: Set up Mesa OpenGL for hosted tests
       if: inputs.run-tests == 'true' && inputs.prepare-qt-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         $version = '26.2.4'
         $archive = Join-Path $env:RUNNER_TEMP "mesa3d-$version-release-msvc.7z"
@@ -90,7 +98,7 @@ runs:
         'GALLIUM_DRIVER=llvmpipe' | Add-Content $env:GITHUB_ENV
 
     - name: Ensure Ninja
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         if (Get-Command ninja -ErrorAction SilentlyContinue) { exit 0 }
         $version = '1.12.1'
@@ -102,55 +110,27 @@ runs:
         Add-Content -Path $env:GITHUB_PATH -Value $directory
 
     - name: Record runner capacity and Ninja defaults
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: ./.github/scripts/record_ci_runner.ps1
 
-    - name: Set up sccache
-      if: runner.environment != 'self-hosted'
-      uses: mozilla-actions/sccache-action@v0.0.11
-
-    # GitHub's per-object sccache backend is rate-limited (429) when 17 jobs read and write thousands of
-    # entries, so most hits became recompiles. Workers instead use one local directory that is restored
-    # from a single cache archive and saved once by the full-target build.
-    - name: Use local sccache directory
-      if: runner.environment != 'self-hosted'
-      shell: pwsh
-      run: |
-        # No server may be running yet; cmd keeps its "couldn't connect" stderr from aborting this step.
-        cmd /c "sccache --stop-server >nul 2>&1"
-        $LASTEXITCODE = 0
-        $dir = Join-Path $env:RUNNER_TEMP 'sccache'
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        "SCCACHE_GHA_ENABLED=false" | Add-Content $env:GITHUB_ENV
-        "SCCACHE_DIR=$dir" | Add-Content $env:GITHUB_ENV
-
-    - name: Restore sccache archive
-      if: runner.environment != 'self-hosted'
-      uses: actions/cache/restore@v4
-      with:
-        path: ${{ runner.temp }}/sccache
-        key: sccache-msvc-release-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: |
-          sccache-msvc-release-${{ runner.os }}-
-
     - name: Register MSVC /analyze problem matcher
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: echo "::add-matcher::.github/msvc-analyze-matcher.json"
 
-    - name: Configure Release build
-      shell: pwsh
+    - name: Build Release targets via build.bat
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       env:
         VERSION_SUFFIX: ${{ inputs.version-suffix }}
         VERSION_BUILD: ${{ inputs.version-build }}
         BETA_VERSION: ${{ inputs.beta-version }}
         BUILD_CHANNEL: ${{ inputs.build-channel }}
+        PREBUILT_APP_LIBS: ${{ inputs.prebuilt-app-libs }}
+        RELEASE_SYMBOLS: ${{ inputs.release-symbols }}
       run: |
         $logicalProcessors = [Environment]::ProcessorCount
-        $requestedCatchShards = '${{ inputs.catch-test-shards }}'
-        if ($requestedCatchShards -notmatch '^[1-9][0-9]*$' -or [int]$requestedCatchShards -gt 16) { throw 'catch-test-shards must be an integer from 1 to 16.' }
         if ('${{ inputs.run-tests }}' -notin @('true', 'false')) { throw 'run-tests must be true or false.' }
         if ('${{ inputs.prepare-qt-tests }}' -notin @('true', 'false')) { throw 'prepare-qt-tests must be true or false.' }
-        $testParallel = [Math]::Min(16, [Math]::Max(8, $logicalProcessors))
+        $testParallel = [Math]::Min(12, [Math]::Max(8, $logicalProcessors))
         $requestedTestParallel = '${{ inputs.test-parallel }}'
         if ($requestedTestParallel -ne 'auto') {
           if ($requestedTestParallel -notmatch '^[1-9][0-9]*$') { throw 'test-parallel must be auto or a positive integer.' }
@@ -158,48 +138,39 @@ runs:
         }
         "GOSURVEY_CTEST_PARALLEL=$testParallel" | Add-Content $env:GITHUB_ENV
         Write-Host "Runner processors: $logicalProcessors; CTest workers: $testParallel"
-        cmake --preset ninja-release `
-          -DCMAKE_C_COMPILER_LAUNCHER=sccache `
-          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
-          -DGOSURVEY_USE_PCH=OFF `
-          "-DGOSURVEY_CATCH_TEST_SHARDS=$requestedCatchShards" `
-          "-DGOSURVEY_BUILD_CHANNEL=$env:BUILD_CHANNEL" `
-          "-DGOSURVEY_BETA_VERSION=$env:BETA_VERSION" `
-          "-DGOSURVEY_VERSION_SUFFIX=$env:VERSION_SUFFIX" `
-          "-DGOSURVEY_VERSION_BUILD=$env:VERSION_BUILD"
-        if ($LASTEXITCODE -ne 0) { throw 'Release configure failed.' }
 
-    - name: Build Release targets
-      shell: pwsh
-      run: |
-        $workers = [Math]::Min(16, [Environment]::ProcessorCount)
+        $workers = [Math]::Min(16, $logicalProcessors)
         $configuredWorkers = 0
         if ([int]::TryParse($env:CMAKE_BUILD_PARALLEL_LEVEL, [ref]$configuredWorkers) -and $configuredWorkers -gt 0) {
           $workers = [Math]::Min($workers, $configuredWorkers)
         }
-        $requestedTargets = '${{ inputs.build-targets }}'
-        if ($requestedTargets -eq 'all') {
-          cmake --build --preset ninja-release --parallel $workers
-        } else {
-          $targets = @($requestedTargets.Split(',') | ForEach-Object { $_.Trim() })
-          $allowedTargets = @('GoSurveyTests', 'GoSurveyCoreTests', 'GoSurveyMathTests', 'GoSurveyGeometryTests', 'GoSurveyTerrainTests', 'GoSurveyEventsTests', 'GoSurveyDebugTests', 'GoSurveyPointCloudTests', 'GoSurveyPointCloudPublicConsumer', 'GoSurveyPdfTests', 'GoSurveyPdfPublicConsumer', 'GoSurveySurveyPublicConsumer', 'GoSurveySurveyTests', 'gosurvey_headless')
-          if ($targets.Count -eq 0 -or @($targets | Where-Object { $_ -notin $allowedTargets }).Count -gt 0) {
-            throw 'build-targets must be all or a comma-separated list of GoSurveyTests, GoSurveyCoreTests, GoSurveyMathTests, GoSurveyGeometryTests, GoSurveyTerrainTests, GoSurveyEventsTests, GoSurveyDebugTests, GoSurveyPointCloudTests, GoSurveyPointCloudPublicConsumer, GoSurveyPdfTests, GoSurveyPdfPublicConsumer, GoSurveySurveyPublicConsumer, GoSurveySurveyTests, and gosurvey_headless.'
-          }
-          cmake --build --preset ninja-release --parallel $workers --target $targets
-        }
-        if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
 
-    - name: Save sccache archive
-      if: runner.environment != 'self-hosted' && inputs.build-targets == 'all' && success()
-      uses: actions/cache/save@v4
-      with:
-        path: ${{ runner.temp }}/sccache
-        key: sccache-msvc-release-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+        $buildArgs = @(
+          'release',
+          "-DGOSURVEY_PREBUILT_APP_LIBS=$env:PREBUILT_APP_LIBS",
+          "-DGOSURVEY_RELEASE_SYMBOLS=$env:RELEASE_SYMBOLS",
+          "-DGOSURVEY_BUILD_CHANNEL=$env:BUILD_CHANNEL",
+          "-DGOSURVEY_BETA_VERSION=$env:BETA_VERSION",
+          "-DGOSURVEY_VERSION_SUFFIX=$env:VERSION_SUFFIX",
+          "-DGOSURVEY_VERSION_BUILD=$env:VERSION_BUILD",
+          '--parallel', "$workers"
+        )
+        $requestedTargets = '${{ inputs.build-targets }}'
+        if ($requestedTargets -ne 'all') {
+          $targets = @($requestedTargets.Split(',') | ForEach-Object { $_.Trim() })
+          $allowedTargets = @('GoSurveyQt', 'GoSurveyFastTests', 'GoSurveyTests', 'GoSurveyCoreTests', 'GoSurveyMathTests', 'GoSurveyGeometryTests', 'GoSurveyTerrainTests', 'GoSurveyEventsTests', 'GoSurveyDebugTests', 'GoSurveyPointCloudTests', 'GoSurveyPointCloudPublicConsumer', 'GoSurveyPdfTests', 'GoSurveyPdfPublicConsumer', 'GoSurveySurveyPublicConsumer', 'GoSurveySurveyTests', 'gosurvey_headless')
+          if ($targets.Count -eq 0 -or @($targets | Where-Object { $_ -notin $allowedTargets }).Count -gt 0) {
+            throw "build-targets must be all or a comma-separated list of allowed targets (got: $requestedTargets)."
+          }
+          $buildArgs += @('--target') + $targets
+        }
+
+        & .\build.bat @buildArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
 
     - name: Stage Mesa runtime dependencies for tests
       if: inputs.run-tests == 'true' && inputs.prepare-qt-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         $runtime = Join-Path $env:GITHUB_WORKSPACE 'build'
         $backup = Join-Path $env:RUNNER_TEMP 'gosurvey-release-qt-runtime-backup'
@@ -220,12 +191,12 @@ runs:
     # Self-hosted Qt tests run on the hidden desktop; never resize the runner owner's display.
     - name: Prepare hosted display for Qt tests
       if: runner.environment != 'self-hosted' && inputs.run-tests == 'true' && inputs.prepare-qt-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: ./tools/prepare-qt-test-display.ps1
 
     - name: Run selected Release CTest suite
       if: inputs.run-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       env:
         QT_OPENGL: desktop
         GALLIUM_DRIVER: llvmpipe
@@ -247,7 +218,7 @@ runs:
 
     - name: Restore Qt OpenGL runtime files
       if: always() && inputs.run-tests == 'true' && inputs.prepare-qt-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         $runtime = Join-Path $env:GITHUB_WORKSPACE 'build'
         $backup = Join-Path $env:RUNNER_TEMP 'gosurvey-release-qt-runtime-backup'
