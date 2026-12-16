@@ -60,7 +60,7 @@ runs:
     # (tools/setup-windows-build-runner.ps1); nothing is restored from or saved to GitHub's cache.
     - name: Set up self-hosted toolchain and local compiler cache
       if: runner.environment == 'self-hosted'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: ./tools/initialize-self-hosted-pr-job.ps1 -Role build
 
     - name: Set up MSVC
@@ -73,7 +73,7 @@ runs:
 
     - name: Set up Mesa OpenGL for hosted tests
       if: inputs.run-tests == 'true' && inputs.prepare-qt-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         $version = '26.2.4'
         $archive = Join-Path $env:RUNNER_TEMP "mesa3d-$version-release-msvc.7z"
@@ -98,7 +98,7 @@ runs:
         'GALLIUM_DRIVER=llvmpipe' | Add-Content $env:GITHUB_ENV
 
     - name: Ensure Ninja
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         if (Get-Command ninja -ErrorAction SilentlyContinue) { exit 0 }
         $version = '1.12.1'
@@ -110,15 +110,15 @@ runs:
         Add-Content -Path $env:GITHUB_PATH -Value $directory
 
     - name: Record runner capacity and Ninja defaults
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: ./.github/scripts/record_ci_runner.ps1
 
     - name: Register MSVC /analyze problem matcher
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: echo "::add-matcher::.github/msvc-analyze-matcher.json"
 
     - name: Build Release targets via build.bat
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       env:
         VERSION_SUFFIX: ${{ inputs.version-suffix }}
         VERSION_BUILD: ${{ inputs.version-build }}
@@ -170,7 +170,7 @@ runs:
 
     - name: Stage Mesa runtime dependencies for tests
       if: inputs.run-tests == 'true' && inputs.prepare-qt-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         $runtime = Join-Path $env:GITHUB_WORKSPACE 'build'
         $backup = Join-Path $env:RUNNER_TEMP 'gosurvey-release-qt-runtime-backup'
@@ -191,12 +191,12 @@ runs:
     # Self-hosted Qt tests run on the hidden desktop; never resize the runner owner's display.
     - name: Prepare hosted display for Qt tests
       if: runner.environment != 'self-hosted' && inputs.run-tests == 'true' && inputs.prepare-qt-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: ./tools/prepare-qt-test-display.ps1
 
     - name: Run selected Release CTest suite
       if: inputs.run-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       env:
         QT_OPENGL: desktop
         GALLIUM_DRIVER: llvmpipe
@@ -218,7 +218,7 @@ runs:
 
     - name: Restore Qt OpenGL runtime files
       if: always() && inputs.run-tests == 'true' && inputs.prepare-qt-tests == 'true'
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         $runtime = Join-Path $env:GITHUB_WORKSPACE 'build'
         $backup = Join-Path $env:RUNNER_TEMP 'gosurvey-release-qt-runtime-backup'

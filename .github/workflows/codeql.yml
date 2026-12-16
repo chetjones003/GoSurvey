@@ -47,7 +47,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Ensure Ninja
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           if (Get-Command ninja -ErrorAction SilentlyContinue) {
             Write-Host "Using $((Get-Command ninja).Source) ($(ninja --version))"
@@ -87,7 +87,7 @@ jobs:
           output: sarif-results
 
       - name: Fail on error-severity findings
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $sarifFiles = Get-ChildItem -Path sarif-results -Filter *.sarif -Recurse -ErrorAction SilentlyContinue
           if (-not $sarifFiles) { Write-Host "No SARIF output found - nothing to check."; exit 0 }
