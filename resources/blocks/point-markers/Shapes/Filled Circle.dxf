@@ -1,0 +1,78 @@
+  0
+SECTION
+  2
+HEADER
+  9
+$ACADVER
+  1
+AC1015
+  9
+$INSBASE
+ 10
+0
+ 20
+0
+ 30
+0
+  9
+$INSUNITS
+ 70
+0
+  0
+ENDSEC
+  0
+SECTION
+  2
+ENTITIES
+  0
+CIRCLE
+  8
+0
+ 10
+0
+ 20
+0
+ 30
+0
+ 40
+0.5
+  0
+CIRCLE
+  8
+0
+ 10
+0
+ 20
+0
+ 30
+0
+ 40
+0.375
+  0
+CIRCLE
+  8
+0
+ 10
+0
+ 20
+0
+ 30
+0
+ 40
+0.25
+  0
+CIRCLE
+  8
+0
+ 10
+0
+ 20
+0
+ 30
+0
+ 40
+0.125
+  0
+ENDSEC
+  0
+EOF

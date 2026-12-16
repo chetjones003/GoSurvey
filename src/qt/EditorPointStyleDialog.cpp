@@ -2,6 +2,7 @@
 // Information, Marker, 3D Geometry, Display and Summary tabs over one SurveyPointStyleDefinition.
 #include "EditorStyleDialogKit.hpp"
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/QtAccent.hpp"
 
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
 #include "GoSurvey/Survey/SurveyPointStyleEdit.hpp"
@@ -9,6 +10,9 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetricsF>
 #include <QFormLayout>
 #include <QFrame>
@@ -17,7 +21,6 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -27,12 +30,16 @@
 #include <QTabWidget>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -99,14 +106,40 @@ void SetSizeValue(SurveyPointStyleDefinition& style, double value) {
   }
 }
 
+/// Draws block \p name with its base point at the origin, scaled so its larger side is 2 * \p half
+/// (as the viewport sizes block markers). Returns false when the block has nothing to draw.
+bool PaintBlock(QPainter& painter, const std::vector<CadBlockDefinition>& blocks, const std::string& name,
+                double half) {
+  CadBlockRef ref;
+  ref.defName = name;
+  std::vector<CadBlockWorldSeg> segments;
+  CadBlockCollectWorldLines(blocks, ref, EntityAttributes{}, &segments);
+  if (segments.empty()) return false;
+  double minX = segments[0].x0, maxX = minX, minY = segments[0].y0, maxY = minY;
+  for (const auto& seg : segments) {
+    minX = std::min({minX, seg.x0, seg.x1});
+    maxX = std::max({maxX, seg.x0, seg.x1});
+    minY = std::min({minY, seg.y0, seg.y1});
+    maxY = std::max({maxY, seg.y0, seg.y1});
+  }
+  const double extent = std::max(maxX - minX, maxY - minY);
+  const double scale = extent > 1.e-12 ? 2.0 * half / extent : 1.0;
+  for (const auto& seg : segments)
+    painter.drawLine(QPointF(seg.x0 * scale, -seg.y0 * scale), QPointF(seg.x1 * scale, -seg.y1 * scale));
+  return true;
+}
+
 /// The marker glyph, centred at the origin with arm length \p half. Shared by the preview and the
-/// custom-marker buttons so both draw exactly what the viewport draws.
-void PaintMarker(QPainter& painter, const SurveyPointStyleDefinition& style, double half) {
+/// custom-marker buttons so both draw exactly what the viewport draws. \p blocks supplies a block
+/// marker's geometry; without it (or without the block) a placeholder is drawn.
+void PaintMarker(QPainter& painter, const SurveyPointStyleDefinition& style, double half,
+                 const std::vector<CadBlockDefinition>* blocks = nullptr) {
   if (style.markerType == 0) {
     painter.drawEllipse(QPointF(0, 0), 1.2, 1.2);
     return;
   }
   if (style.markerType == 2) {
+    if (blocks != nullptr && PaintBlock(painter, *blocks, style.markerBlockName, half)) return;
     QPen pen = painter.pen();
     pen.setStyle(Qt::DashLine);
     painter.save();
@@ -145,8 +178,10 @@ class PointStylePreview : public QWidget {
  public:
   explicit PointStylePreview(QWidget* parent) : QWidget(parent) { setMinimumSize(260, 150); }
 
-  void SetStyle(const SurveyPointStyleDefinition& style) {
+  /// \p blocks holds the block marker's definition (and what it nests); it must outlive the preview.
+  void SetStyle(const SurveyPointStyleDefinition& style, const std::vector<CadBlockDefinition>* blocks) {
     m_Style = style;
+    m_Blocks = blocks;
     update();
   }
 
@@ -164,7 +199,7 @@ class PointStylePreview : public QWidget {
       painter.translate(origin);
       painter.rotate(-m_Style.markerRotationRad * 180.0 / kPi);
       painter.setPen(QPen(ComponentColor(marker), 1.6));
-      PaintMarker(painter, m_Style, half);
+      PaintMarker(painter, m_Style, half, m_Blocks);
       painter.restore();
     }
     if (label.visible) {
@@ -184,6 +219,7 @@ class PointStylePreview : public QWidget {
 
  private:
   SurveyPointStyleDefinition m_Style;
+  const std::vector<CadBlockDefinition>* m_Blocks = nullptr;
 };
 
 QIcon CustomMarkerIcon(unsigned customMarker, unsigned overlay, bool dark) {
@@ -199,6 +235,31 @@ QIcon CustomMarkerIcon(unsigned customMarker, unsigned overlay, bool dark) {
   glyph.markerOverlay = overlay;
   PaintMarker(painter, glyph, 7.0);
   return QIcon(pm);
+}
+
+/// Outlined toggle tiles for the custom-marker and overlay buttons, as Civil 3D draws them.
+QString MarkerButtonStylesheet(bool dark) {
+  const QString qss = dark ? QStringLiteral(R"(
+    QToolButton[psMarkerTile="true"] {
+      background: #1d2329;
+      border: 1px solid #46515d;
+      border-radius: 4px;
+    }
+    QToolButton[psMarkerTile="true"]:hover { border-color: #6b7886; background: #232a31; }
+    QToolButton[psMarkerTile="true"]:checked { border: 1px solid @strong@; background: @tint@; }
+    QToolButton[psMarkerTile="true"]:disabled { border-color: #2f3740; background: #1a1f24; }
+  )")
+                           : QStringLiteral(R"(
+    QToolButton[psMarkerTile="true"] {
+      background: #ffffff;
+      border: 1px solid #aab4c0;
+      border-radius: 4px;
+    }
+    QToolButton[psMarkerTile="true"]:hover { border-color: #7f8b98; background: #f4f6f9; }
+    QToolButton[psMarkerTile="true"]:checked { border: 1px solid @strong@; background: @tint@; }
+    QToolButton[psMarkerTile="true"]:disabled { border-color: #d3d9e0; background: #f3f5f8; }
+  )");
+  return QtApplyAccent(qss, dark);
 }
 
 QFrame* MakeCard(QWidget* parent, const QString& title, QVBoxLayout** body) {
@@ -241,7 +302,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   dialog.setProperty("gsStyleDialog", true);
   dialog.setWindowModality(Qt::WindowModal);
   dialog.setWindowTitle(QStringLiteral("Point Style - ") + Utf8(working.name));
-  dialog.setStyleSheet(StyleDialogStylesheet(dark));
+  dialog.setStyleSheet(StyleDialogStylesheet(dark) + MarkerButtonStylesheet(dark));
   dialog.setMinimumSize(800, 560);
   dialog.resize(900, 620);
 
@@ -328,6 +389,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   for (unsigned i = 0; i < shapeButtons.size(); ++i) {
     auto* button = new QToolButton(typeCard);
     button->setObjectName(QStringLiteral("psCustomMarker%1").arg(i));
+    button->setProperty("psMarkerTile", true);
     button->setCheckable(true);
     button->setIcon(CustomMarkerIcon(i, 0, dark));
     button->setIconSize(QSize(28, 28));
@@ -346,6 +408,7 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   auto makeOverlay = [&](const char* name, unsigned bit, const QString& tip) {
     auto* button = new QToolButton(typeCard);
     button->setObjectName(QString::fromLatin1(name));
+    button->setProperty("psMarkerTile", true);
     button->setCheckable(true);
     button->setIcon(CustomMarkerIcon(1, bit, dark));
     button->setIconSize(QSize(28, 28));
@@ -360,27 +423,129 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   typeBody->addLayout(customRow);
   typeBody->addWidget(blockRadio);
 
-  auto* blockList = new QListWidget(typeCard);
-  blockList->setObjectName(QStringLiteral("psBlockList"));
-  blockList->setMinimumHeight(110);
-  {
+  // Block symbols: the drawing's own blocks, GoSurvey's bundled symbol library, the user's symbol
+  // folder, and files added with Browse. Library blocks are read on demand and copied into the
+  // drawing on Apply.
+  constexpr int kBlockNameRole = Qt::UserRole;
+  constexpr int kBlockSourceRole = Qt::UserRole + 1;  // library file path; empty for the drawing
+  constexpr int kLazyFileRole = Qt::UserRole + 2;     // a file node whose blocks are not read yet
+  std::map<std::string, std::vector<CadBlockDefinition>> libraryCache;
+  std::map<std::string, std::string> libraryErrors;  // why a library file could not be read
+  std::string blockSource;  // where working.markerBlockName comes from; empty = the drawing
+  const std::filesystem::path userSymbolDir = CadUserPointMarkerDir();
+  auto libraryBlocks = [&](const std::string& path) -> const std::vector<CadBlockDefinition>* {
+    auto found = libraryCache.find(path);
+    if (found == libraryCache.end()) {
+      std::vector<CadBlockDefinition> blocks;
+      std::vector<std::string> log;
+      if (!CadReadBlockLibraryFile(path, state.drawing.modelUnitsPerPlottedInch, &blocks, log)) {
+        blocks.clear();
+        libraryErrors[path] = log.empty() ? std::string("the file could not be read") : log.back();
+      }
+      found = libraryCache.emplace(path, std::move(blocks)).first;
+    }
+    return &found->second;
+  };
+
+  auto* blockTree = new QTreeWidget(typeCard);
+  blockTree->setObjectName(QStringLiteral("psBlockTree"));
+  blockTree->setHeaderHidden(true);
+  blockTree->setMinimumHeight(150);
+  blockTree->setUniformRowHeights(true);
+  auto addGroup = [&](const QString& title) {
+    auto* group = new QTreeWidgetItem(blockTree, {title});
+    group->setFlags(Qt::ItemIsEnabled);
+    QFont font = group->font(0);
+    font.setBold(true);
+    group->setFont(0, font);
+    return group;
+  };
+  auto addBlockItem = [&](QTreeWidgetItem* parent, const QString& name, const std::string& source) {
+    auto* item = new QTreeWidgetItem(parent, {name});
+    item->setData(0, kBlockNameRole, name);
+    item->setData(0, kBlockSourceRole, Utf8(source));
+    return item;
+  };
+  // A multi-block file: listed collapsed, read when first expanded.
+  auto addLazyFile = [&](QTreeWidgetItem* parent, const QString& label, const std::string& path) {
+    auto* file = new QTreeWidgetItem(parent, {label});
+    file->setFlags(Qt::ItemIsEnabled);
+    file->setData(0, kLazyFileRole, Utf8(path));
+    file->setToolTip(0, Utf8(path));
+    file->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    return file;
+  };
+  auto fillLazyFile = [&](QTreeWidgetItem* file) {
+    const QString path = file->data(0, kLazyFileRole).toString();
+    if (path.isEmpty()) return;
+    file->setData(0, kLazyFileRole, QVariant());
+    const auto* blocks = libraryBlocks(StdUtf8(path));
     std::vector<QString> names;
-    for (const auto& definition : state.drawing.blockDefs)
-      if (!definition.name.empty() && definition.name[0] != '*') names.push_back(Utf8(definition.name));
-    if (!working.markerBlockName.empty() &&
-        std::none_of(names.begin(), names.end(), [&](const QString& n) {
-          return n.compare(Utf8(working.markerBlockName), Qt::CaseInsensitive) == 0;
-        }))
-      names.push_back(Utf8(working.markerBlockName));
+    for (const auto& definition : *blocks)
+      if (CadBlockListedAsSymbol(definition)) names.push_back(Utf8(definition.name));
     std::sort(names.begin(), names.end(), [](const QString& a, const QString& b) {
       return a.compare(b, Qt::CaseInsensitive) < 0;
     });
-    for (const auto& name : names) blockList->addItem(name);
+    for (const auto& name : names) addBlockItem(file, name, StdUtf8(path));
+    if (names.empty()) {
+      const auto error = libraryErrors.find(StdUtf8(path));
+      const QString text = error == libraryErrors.end() ? QStringLiteral("(no blocks)")
+                                                        : QStringLiteral("(could not read: %1)").arg(Utf8(error->second));
+      auto* none = new QTreeWidgetItem(file, {text});
+      none->setFlags(Qt::NoItemFlags);
+      none->setToolTip(0, text);
+    }
+    file->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicatorWhenChildless);
+  };
+  {
+    auto* drawingGroup = addGroup(QStringLiteral("This Drawing"));
+    std::vector<QString> names;
+    for (const auto& definition : state.drawing.blockDefs)
+      if (CadBlockListedAsSymbol(definition)) names.push_back(Utf8(definition.name));
+    std::sort(names.begin(), names.end(), [](const QString& a, const QString& b) {
+      return a.compare(b, Qt::CaseInsensitive) < 0;
+    });
+    for (const auto& name : names) addBlockItem(drawingGroup, name, {});
+    if (names.empty()) {
+      auto* none = new QTreeWidgetItem(drawingGroup, {QStringLiteral("(no blocks in this drawing)")});
+      none->setFlags(Qt::NoItemFlags);
+    }
+    drawingGroup->setExpanded(true);
+
+    std::map<std::string, QTreeWidgetItem*> categories;
+    const auto files = CadPointMarkerLibraryFilesIn(CadBundledPointMarkerDir(), userSymbolDir);
+    for (const auto& file : files) {
+      QTreeWidgetItem*& group = categories[file.category];
+      if (group == nullptr) group = addGroup(Utf8(file.category));
+      if (file.singleSymbol)
+        addBlockItem(group, Utf8(file.label), file.pathUtf8);
+      else
+        addLazyFile(group, Utf8(file.label), file.pathUtf8);
+    }
   }
-  auto* blockListBox = new QHBoxLayout;
+  QTreeWidgetItem* browsedGroup = nullptr;
+  QObject::connect(blockTree, &QTreeWidget::itemExpanded, &dialog, [&](QTreeWidgetItem* item) { fillLazyFile(item); });
+
+  auto* blockButtons = new QHBoxLayout;
+  blockButtons->setSpacing(6);
+  auto* browseButton = new QPushButton(QStringLiteral("Browse..."), typeCard);
+  browseButton->setObjectName(QStringLiteral("psBlockBrowse"));
+  browseButton->setToolTip(QStringLiteral("Add blocks from a DWG or DXF file"));
+  browseButton->setEnabled(!readOnly);
+  auto* symbolFolderButton = new QPushButton(QStringLiteral("Open Symbols Folder"), typeCard);
+  symbolFolderButton->setObjectName(QStringLiteral("psBlockOpenFolder"));
+  symbolFolderButton->setToolTip(QStringLiteral("DWG and DXF files placed here list under User Symbols"));
+  symbolFolderButton->setEnabled(!userSymbolDir.empty());
+  blockButtons->addWidget(browseButton);
+  blockButtons->addWidget(symbolFolderButton);
+  blockButtons->addStretch(1);
+
+  auto* blockListBox = new QVBoxLayout;
   blockListBox->setContentsMargins(22, 0, 0, 0);
-  blockListBox->addWidget(blockList);
-  typeBody->addLayout(blockListBox);
+  blockListBox->setSpacing(6);
+  blockListBox->addWidget(blockTree, 1);
+  blockListBox->addLayout(blockButtons);
+  typeBody->addLayout(blockListBox, 1);
   markerLeft->addWidget(typeCard, 1);
 
   QVBoxLayout* rotationBody = nullptr;
@@ -608,7 +773,8 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
     for (auto* button : shapeButtons) button->setEnabled(!readOnly && custom);
     squareButton->setEnabled(!readOnly && custom);
     circleButton->setEnabled(!readOnly && custom);
-    blockList->setEnabled(!readOnly && working.markerType == 2);
+    blockTree->setEnabled(working.markerType == 2);
+    browseButton->setEnabled(!readOnly && working.markerType == 2);
     const auto option = static_cast<SurveyPointMarkerSizeOption>(working.markerSizeType);
     for (auto* spin : fixedSpins) spin->setEnabled(!readOnly && option == SurveyPointMarkerSizeOption::FixedScale);
     fixedLabel->setEnabled(option == SurveyPointMarkerSizeOption::FixedScale);
@@ -628,12 +794,24 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
                                   : QStringLiteral("\""));
     sizeSpin->setValue(SizeValue(working));
   };
-  auto refreshPreview = [&]() { preview->SetStyle(working); };
+  // The blocks the marker draws from: the drawing's when it has the block (as the viewport will),
+  // otherwise the library file it was picked from.
+  auto markerBlocks = [&]() -> const std::vector<CadBlockDefinition>* {
+    if (blockSource.empty() || CadBlockFindDef(state.drawing.blockDefs, working.markerBlockName) >= 0)
+      return &state.drawing.blockDefs;
+    return libraryBlocks(blockSource);
+  };
+  auto refreshPreview = [&]() { preview->SetStyle(working, markerBlocks()); };
+  auto firstBlockItem = [&]() -> QTreeWidgetItem* {
+    for (QTreeWidgetItemIterator it(blockTree); *it; ++it)
+      if ((*it)->data(0, kBlockNameRole).isValid()) return *it;
+    return nullptr;
+  };
 
   {
     const QSignalBlocker b0(typeGroup), b1(shapeGroup), b2(squareButton), b3(circleButton), b4(sizeCombo),
         b5(rotationSpin), b6(orientCombo), b7(displayModeCombo), b8(elevationSpin), b9(scaleFactorSpin),
-        b10(blockList);
+        b10(blockTree);
     if (auto* button = typeGroup->button(static_cast<int>(std::min(working.markerType, 2u)))) button->setChecked(true);
     if (auto* button = shapeGroup->button(static_cast<int>(std::min(working.customMarker, 4u)))) button->setChecked(true);
     squareButton->setChecked((working.markerOverlay & 2u) != 0);
@@ -650,8 +828,20 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
     displayModeCombo->setCurrentIndex(static_cast<int>(std::min(working.markerDisplay3dType, 2u)));
     elevationSpin->setValue(working.markerElevation);
     scaleFactorSpin->setValue(working.markerScaleFactor);
-    const auto matches = blockList->findItems(Utf8(working.markerBlockName), Qt::MatchFixedString);
-    if (!matches.isEmpty()) blockList->setCurrentItem(matches.front());
+    // The style's block is the drawing's. List it there even if the drawing lacks it, so it shows.
+    if (!working.markerBlockName.empty()) {
+      QTreeWidgetItem* drawingGroup = blockTree->topLevelItem(0);
+      QTreeWidgetItem* match = nullptr;
+      for (int i = 0; i < drawingGroup->childCount() && match == nullptr; ++i)
+        if (drawingGroup->child(i)->data(0, kBlockNameRole).toString().compare(
+                Utf8(working.markerBlockName), Qt::CaseInsensitive) == 0)
+          match = drawingGroup->child(i);
+      if (match == nullptr) {
+        match = addBlockItem(drawingGroup, Utf8(working.markerBlockName), {});
+        match->setToolTip(0, QStringLiteral("This block is not defined in the drawing."));
+      }
+      blockTree->setCurrentItem(match);
+    }
   }
   loadSize();
   loadDisplayRows();
@@ -734,10 +924,8 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   });
   QObject::connect(typeGroup, &QButtonGroup::idClicked, &dialog, [&](int id) {
     working.markerType = static_cast<unsigned>(id);
-    if (id == 2 && working.markerBlockName.empty() && blockList->count() > 0) {
-      blockList->setCurrentRow(0);
-      working.markerBlockName = StdUtf8(blockList->item(0)->text());
-    }
+    if (id == 2 && working.markerBlockName.empty())
+      if (QTreeWidgetItem* first = firstBlockItem()) blockTree->setCurrentItem(first);
     syncMarkerEnables();
     refreshPreview();
   });
@@ -751,9 +939,28 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
   };
   QObject::connect(squareButton, &QToolButton::toggled, &dialog, [&](bool on) { setOverlay(2u, on); });
   QObject::connect(circleButton, &QToolButton::toggled, &dialog, [&](bool on) { setOverlay(1u, on); });
-  QObject::connect(blockList, &QListWidget::currentTextChanged, &dialog, [&](const QString& text) {
-    if (!text.isEmpty()) working.markerBlockName = StdUtf8(text);
+  QObject::connect(blockTree, &QTreeWidget::currentItemChanged, &dialog, [&](QTreeWidgetItem* item, QTreeWidgetItem*) {
+    if (item == nullptr || !item->data(0, kBlockNameRole).isValid()) return;
+    working.markerBlockName = StdUtf8(item->data(0, kBlockNameRole).toString());
+    blockSource = StdUtf8(item->data(0, kBlockSourceRole).toString());
     refreshPreview();
+  });
+  QObject::connect(browseButton, &QPushButton::clicked, &dialog, [&]() {
+    const QString path = QFileDialog::getOpenFileName(&dialog, QStringLiteral("Select Block Symbol File"), QString(),
+                                                      QStringLiteral("Drawings (*.dwg *.dxf)"));
+    if (path.isEmpty()) return;
+    if (browsedGroup == nullptr) browsedGroup = addGroup(QStringLiteral("Browsed Files"));
+    browsedGroup->setExpanded(true);
+    auto* file = addLazyFile(browsedGroup, QFileInfo(path).completeBaseName(), StdUtf8(path));
+    file->setExpanded(true);  // reads the file
+    if (file->childCount() > 0 && file->child(0)->data(0, kBlockNameRole).isValid())
+      blockTree->setCurrentItem(file->child(0));
+    blockTree->scrollToItem(file);
+  });
+  QObject::connect(symbolFolderButton, &QPushButton::clicked, &dialog, [&]() {
+    std::error_code ec;
+    std::filesystem::create_directories(userSymbolDir, ec);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(userSymbolDir.wstring())));
   });
   QObject::connect(rotationSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double degrees) {
     working.markerRotationRad = degrees * kPi / 180.0;
@@ -831,6 +1038,10 @@ bool RunPointStyleDialog(EditorWindow* window, AppCommandState& state, SurveyPoi
         : std::find_if(styles.begin(), styles.end(),
                        [&](const SurveyPointStyleDefinition& s) { return s.name == committedName; });
     PushUndoSnapshot(state, existing == styles.end() ? "Create point style" : "Edit point style");
+    // A library symbol becomes one of the drawing's blocks, so the drawing draws and saves it.
+    if (stored.markerType == 2 && !blockSource.empty() &&
+        CadBlockFindDef(state.drawing.blockDefs, stored.markerBlockName) < 0)
+      (void)CadImportBlockWithNested(state, *libraryBlocks(blockSource), stored.markerBlockName);
     if (existing == styles.end())
       styles.push_back(stored);
     else
@@ -912,17 +1123,25 @@ void EditorWindow::DeletePointStyle(const QString& styleName) {
   const auto it = std::find_if(styles.begin(), styles.end(),
                                [&](const SurveyPointStyleDefinition& s) { return s.name == target; });
   if (it == styles.end()) return;
+  if (SurveyPointStyleIsStandard(target)) {
+    QMessageBox::information(this, QStringLiteral("Delete Point Style"),
+                             QStringLiteral("The Standard point style cannot be deleted. New points use it."));
+    return;
+  }
   int referencing = 0;
   for (const auto& point : m_State.drawing.surveyPoints)
     if (SurveyPointStyleNameEquals(point.styleName, target)) ++referencing;
+  int referencingGroups = 0;
+  for (const auto& group : m_State.drawing.pointGroups)
+    if (SurveyPointStyleNameEquals(group.pointStyleName, target)) ++referencingGroups;
   // The prompt is modal; the drawing cannot change under it, so the lookup below stays valid.
   const std::string fallback = SurveyPointStyleDeleteFallback(styles, target);
-  const QString prompt = referencing > 0
-      ? QStringLiteral("Delete point style \"%1\"? %2 survey point(s) using it will switch to \"%3\".")
-            .arg(styleName)
-            .arg(referencing)
-            .arg(Utf8(fallback))
-      : QStringLiteral("Delete point style \"%1\"?").arg(styleName);
+  QString prompt = QStringLiteral("Delete point style \"%1\"?").arg(styleName);
+  if (referencing > 0 || referencingGroups > 0)
+    prompt += QStringLiteral(" %1 survey point(s) and %2 point group(s) using it will switch to \"%3\".")
+                  .arg(referencing)
+                  .arg(referencingGroups)
+                  .arg(Utf8(fallback));
   if (QMessageBox::question(this, QStringLiteral("Delete Point Style"), prompt, QMessageBox::Yes | QMessageBox::No,
                             QMessageBox::No) != QMessageBox::Yes)
     return;

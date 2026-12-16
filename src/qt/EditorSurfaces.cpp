@@ -10,6 +10,7 @@
 #include "EditorSurfaceUi.hpp"
 #include "SurfaceStyle.hpp"
 #include <GoSurvey/Terrain/surfacestats.hpp>
+#include "GoSurvey/Survey/SurveyPointStyleEdit.hpp"
 #include "EditorViewport.hpp"
 #include <QFileInfo>
 
@@ -749,7 +750,8 @@ QMenu* EditorWindow::BuildToolspaceMenu(QTreeWidgetItem* item) {
     add("New...", "toolspacePointStyleNew", drawingWritable, [this] { CreatePointStyle(); });
     menu.addSeparator();
     add("Delete...", "toolspacePointStyleDelete",
-        drawingWritable && !styleName.isEmpty() && m_State.drawing.surveyPointStyles.size() > 1,
+        drawingWritable && !styleName.isEmpty() && m_State.drawing.surveyPointStyles.size() > 1 &&
+            !SurveyPointStyleIsStandard(styleName.toUtf8().toStdString()),
         [this, styleName] { DeletePointStyle(styleName); });
   } else if (kind == "settingsFolder" || kind == "pointSettingsFolder" || kind == "tableStylesFolder" ||
              kind == "tableStyle") {

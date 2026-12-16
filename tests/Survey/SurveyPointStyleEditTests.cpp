@@ -48,6 +48,14 @@ TEST_CASE("Point style names are validated against the other styles", "[survey][
     CHECK(SurveyPointStyleNameProblem(styles, "BASIC", "Basic").empty());
     CHECK_FALSE(SurveyPointStyleNameProblem(styles, "standard", "Basic").empty());
   }
+  SECTION("the Standard style keeps its name, though its case may change") {
+    CHECK(SurveyPointStyleNameProblem(styles, "Standard", "Standard").empty());
+    CHECK(SurveyPointStyleNameProblem(styles, "STANDARD", "Standard").empty());
+    CHECK_FALSE(SurveyPointStyleNameProblem(styles, "Topo", "Standard").empty());
+    CHECK_FALSE(SurveyPointStyleNameProblem(styles, "Topo", "standard").empty());
+    CHECK(SurveyPointStyleIsStandard("STANDARD"));
+    CHECK_FALSE(SurveyPointStyleIsStandard("Standard 2"));
+  }
 }
 
 TEST_CASE("A style without marker geometry opens on the default X marker it draws", "[survey][point-style]") {

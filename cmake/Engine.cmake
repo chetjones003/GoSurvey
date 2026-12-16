@@ -287,6 +287,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/surface/CadSurfaceCommands.cpp
   src/commands/connect/CadBlockConnectCommands.cpp
   src/commands/blocks/CadBlockCreateCommands.cpp
+  src/commands/blocks/CadPointMarkerLibrary.cpp
   src/commands/report/CadVolumeReportCommands.cpp
   src/commands/drainage/CadDrainageCommands.cpp
   src/commands/revcloud/CadRevcloudCommands.cpp
