@@ -40,6 +40,10 @@ std::string UniqueSurveyPointStyleName(const std::vector<SurveyPointStyleDefinit
   }
 }
 
+bool SurveyPointStyleIsStandard(const std::string& name) {
+  return SurveyPointStyleNameEquals(name, kSurveyPointStandardStyleName);
+}
+
 std::string SurveyPointStyleNameProblem(const std::vector<SurveyPointStyleDefinition>& styles,
                                         const std::string& candidate, const std::string& originalName) {
   const auto first = candidate.find_first_not_of(" \t");
@@ -48,6 +52,8 @@ std::string SurveyPointStyleNameProblem(const std::vector<SurveyPointStyleDefini
       candidate.back() == '\t')
     return "Name cannot start or end with a space.";
   if (SurveyPointStyleNameEquals(candidate, "<none>")) return "\"<none>\" is reserved.";
+  if (SurveyPointStyleIsStandard(originalName) && !SurveyPointStyleIsStandard(candidate))
+    return "The Standard style cannot be renamed. New points use it.";
   for (const auto& style : styles) {
     if (!originalName.empty() && style.name == originalName) continue;
     if (SurveyPointStyleNameEquals(style.name, candidate)) return "A point style with this name already exists.";

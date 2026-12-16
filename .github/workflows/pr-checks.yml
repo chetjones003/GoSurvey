@@ -47,6 +47,9 @@ jobs:
       - name: Check system dependency diagrams are current
         run: python -m unittest tools.test_system_dependency_diagrams
 
+      - name: Check bundled point-marker symbols are current
+        run: python -m unittest tools.test_generate_point_marker_symbols
+
   fast-pr-gate:
     name: PR gate
     runs-on: [self-hosted, Windows, X64, gosurvey-pr-build]

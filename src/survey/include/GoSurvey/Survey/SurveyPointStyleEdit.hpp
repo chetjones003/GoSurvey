@@ -37,8 +37,16 @@ enum class SurveyPointStyleView : std::size_t { Plan = 0, Model = 1, Section = 2
 [[nodiscard]] std::string UniqueSurveyPointStyleName(const std::vector<SurveyPointStyleDefinition>& styles,
                                                      const std::string& base);
 
+/// The style new survey points use (SurveyPoint::styleName). It cannot be renamed or deleted, so new
+/// points always name a style that exists.
+inline constexpr const char* kSurveyPointStandardStyleName = "Standard";
+
+/// Whether \p name is the protected "Standard" style (case-insensitive).
+[[nodiscard]] bool SurveyPointStyleIsStandard(const std::string& name);
+
 /// Why a name cannot be saved, or empty when it can. \p originalName is the style being edited
-/// (empty for a new style); keeping its own name, or changing only its case, is allowed.
+/// (empty for a new style); keeping its own name, or changing only its case, is allowed. The
+/// "Standard" style keeps its name.
 [[nodiscard]] std::string SurveyPointStyleNameProblem(const std::vector<SurveyPointStyleDefinition>& styles,
                                                       const std::string& candidate,
                                                       const std::string& originalName);

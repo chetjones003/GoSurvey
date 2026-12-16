@@ -162,6 +162,7 @@ add_executable(GoSurveyTests
   tests/IO/SurveyCsvValidateTests.cpp
   tests/AlignmentDwgTests.cpp
   tests/CadBlockImportTests.cpp
+  tests/CadPointMarkerLibraryTests.cpp
   tests/CadPipeCatalogTests.cpp
   tests/BlockRefSolidDisplayTests.cpp
   tests/CadLibraryExportTests.cpp

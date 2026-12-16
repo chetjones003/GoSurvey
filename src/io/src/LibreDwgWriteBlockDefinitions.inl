@@ -272,9 +272,11 @@ Dwg_Object_BLOCK_HEADER* EnsureStyledSurveyPointBlockDef(
     } else if (style.customMarker == 4) {
       line(0, -radius, 0, radius);
     }
-    if ((style.markerOverlay & 1u) != 0)
+    // Only a custom marker carries the circle and square; the viewport draws none for a POINT or a block.
+    const unsigned overlay = style.markerType == 1 ? style.markerOverlay : 0u;
+    if ((overlay & 1u) != 0)
       if (auto* entity = dwg_add_CIRCLE(header, &origin, radius)) inherit(entity->parent);
-    if ((style.markerOverlay & 2u) != 0) {
+    if ((overlay & 2u) != 0) {
       line(-radius, -radius, radius, -radius);
       line(radius, -radius, radius, radius);
       line(radius, radius, -radius, radius);
