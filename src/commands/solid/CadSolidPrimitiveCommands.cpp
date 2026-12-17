@@ -730,13 +730,13 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
   return true;
 }
 
-void SubmitSolidViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitSolidViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ss = st.sessionAs<stepengine::SolidPrimitiveSession>();
   if (!ss || ss->solidKind == brep::PrimitiveKind::None)
     return;
   if (ss->phase == stepengine::SolidPhase::WaitBasePoint) {
-    ss->solidBase = ray3d::Vec3{static_cast<double>(wx), static_cast<double>(wy),
-                                static_cast<double>(CadCommitElevation(st))};
+    const double z = st.viewportSnapPickValid ? st.viewportSnapPickLocalZ : CadWorkPlaneElevation(st);
+    ss->solidBase = {wx, wy, z};
     ss->phase = stepengine::SolidPhase::WaitParameters;
     log.push_back(CadSolidPromptText(st));
     return;

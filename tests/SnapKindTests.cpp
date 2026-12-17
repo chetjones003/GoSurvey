@@ -15,7 +15,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Catch::Approx;
@@ -112,6 +114,67 @@ TEST_CASE("Snap: a circle offers its centre only near the centre, and its quadra
   CheckHit(Snap(st, 16.05, 9.95, SnapKind::Quadrant), SnapKind::Quadrant, 16.0, 10.0, 3.0);
   CHECK_FALSE(Snap(st, 18.0, 12.0, SnapKind::Endpoint).valid);
   CHECK_FALSE(Snap(st, 30.0, 12.0, SnapKind::Center).valid);  // the cursor is well off the circle
+}
+
+TEST_CASE("A running Center snap stacks a cylinder exactly on the front rim centre", "[snap][issue1794]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  ucs::Ucs frame;
+  frame.origin = {16.123456789, 12.987654321, 3.123456789};
+  brep::Solid cylinder;
+  REQUIRE(brep::MakeCylinder(frame, 2.0, 4.0, &cylinder, nullptr));
+  st.drawing.cadSolids.push_back(std::make_shared<const brep::Solid>(std::move(cylinder)));
+  st.drawing.cadSolidAttrs.resize(1);
+  RefreshSolidDisplayGeometry(st);
+  REQUIRE(DispatchByPrimaryForTest("cylinder", st, log));
+
+  const double x = frame.origin.x + 0.0007;
+  const double y = frame.origin.y - 0.0007;
+  const ray3d::Ray ray{{x, y, 20.0}, {0.0, 0.0, -1.0}};
+  const auto hit = CadSnap::FindBest(x, y, st, true, 0.01f, {}, &ray);
+  CheckHit(hit, SnapKind::Center, frame.origin.x, frame.origin.y, frame.origin.z + 4.0);
+  const ray3d::Ray rimRay{{frame.origin.x + 2.0, frame.origin.y, 20.0}, ray.dir};
+  const auto center = SnapKind::Center;
+  CheckHit(CadSnap::FindBest(rimRay.origin.x, rimRay.origin.y, st, true, 0.01f, {}, &rimRay, &center),
+           center, hit.x, hit.y, hit.z);
+  st.objectSnap3dEnabled = false;
+  CheckHit(CadSnap::FindBest(x, y, st, true, 0.01f, {}, &ray), SnapKind::Center, hit.x, hit.y, hit.z);
+
+  st.viewportSnapPickValid = true;
+  st.viewportSnapPickLocalZ = hit.z;
+  SubmitViewportPick(st, hit.x, hit.y, log, false, false, &ray);
+  SubmitLine(st, "1", log);
+  SubmitLine(st, "2", log);
+  SubmitLine(st, "", log);
+  REQUIRE(st.drawing.cadSolids.size() == 2);
+  const auto& base = st.drawing.cadSolids.back()->recipe.frame.origin;
+  CHECK(base.x == hit.x);
+  CHECK(base.y == hit.y);
+  CHECK(base.z == hit.z);
+}
+
+TEST_CASE("A one-shot Center snap acquires a frustum centre from its rim", "[snap][issue1794]") {
+  AppCommandState st;
+  ucs::Ucs frame;
+  frame.origin = {16.0, 12.0, 3.0};
+  brep::Solid frustum;
+  REQUIRE(brep::MakeCone(frame, 2.0, 1.0, 4.0, &frustum, nullptr));
+  st.drawing.cadSolids.push_back(std::make_shared<const brep::Solid>(std::move(frustum)));
+  st.drawing.cadSolidAttrs.resize(1);
+  st.drawing.cadSolidAttrs[0].id = 42;
+  st.objectSnapEnabled = false;
+  st.objectSnapCenter = false;
+  st.objectSnap3dEnabled = false;
+
+  const ray3d::Vec3 rim{16.6, 12.8, 7.0};
+  const auto towardCamera = ray3d::Normalize({0.0, -1.0, 2.0});
+  const ray3d::Ray ray{ray3d::Add(rim, ray3d::Scale(towardCamera, 10.0)), ray3d::Scale(towardCamera, -1.0)};
+  const auto center = SnapKind::Center;
+  CheckHit(CadSnap::FindBest(rim.x, rim.y, st, true, 0.00001f, {}, &ray, &center), center, 16.0, 12.0, 7.0);
+  CHECK_FALSE(CadSnap::FindBest(rim.x, rim.y, st, true, 0.01f, {}, &ray).valid);
+  CHECK_FALSE(CadSnap::FindBest(16.0, 12.5, st, true, 0.01f, {}, nullptr, &center).valid);
+  st.hiddenEntityIds = {42};
+  CHECK_FALSE(CadSnap::FindBest(rim.x, rim.y, st, true, 0.01f, {}, &ray, &center).valid);
 }
 
 TEST_CASE("Snap: hovering a circle's outline hints its centre for tracking without snapping to it",

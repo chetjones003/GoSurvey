@@ -767,7 +767,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   // 3D Object Snap's own Perpendicular mode (REQ-325/#395) uses the SAME reference-point machinery
   // as the 2D Perpendicular toggle above, but is gated independently by the F4 master + its own
   // per-mode flag — it must fire even when the 2D `objectSnapPerpendicular` toggle is off.
-  const bool have3dPerpRef = commandActive && cmd.objectSnap3dEnabled && cmd.objectSnap3dPerpendicular &&
+  const bool have3dPerpRef = commandActive && (!onlyKind || *onlyKind == Kind::Perpendicular) &&
+                             cmd.objectSnap3dEnabled && cmd.objectSnap3dPerpendicular &&
                              PerpendicularReference(cmd, &refPx, &refPy);
 
   // REQ-118: while a POLYLINE/3DPOLY draft is open, its STARTING vertex is an Endpoint candidate,
@@ -1043,9 +1044,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
 
   // --- 3D Object Snap: B-rep solid snaps (REQ-325/#395, supersedes REQ-313/REQ-301/ADR-045) --------
   //
-  // Every kind below is gated by the F4 master (`cmd.objectSnap3dEnabled`) AND its own per-mode
-  // flag — the 3D Object Snap tab is deliberately independent of the 2D Object Snap toggles (F3),
-  // matching AutoCAD. Six AutoCAD-parity modes:
+  // Center on a circular or elliptical solid edge uses the ordinary F3 Center setting.
+  // The six 3D Object Snap modes run under the independent F4 master and per-mode flags:
   //
   //   Vertex            its VERTICES               -> Kind::Endpoint, objectSnap3dVertex
   //   Midpoint on edge  its EDGE MIDDLES            -> Kind::Midpoint, objectSnap3dMidpointEdge
@@ -1071,21 +1071,70 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   // A pipe run's and a block's solids answer the face kinds only (issue #1624): their seam vertices and
   // edges are artefacts of how the shape is built, and their own ends and ports already snap as points.
   // Of all the faces under the cursor, the nearest one to the viewer answers.
-  if (cmd.objectSnap3dEnabled || onlyKind) {
-    const bool wantSolidVertex = want(Kind::Endpoint, cmd.objectSnap3dVertex);
-    const bool wantSolidMidpoint = want(Kind::Midpoint, cmd.objectSnap3dMidpointEdge);
-    const bool wantSolidNearest = want(Kind::Face, cmd.objectSnap3dNearestFace) ||
-                                  want(Kind::Edge, cmd.objectSnap3dNearestFace);
+  if (cmd.objectSnap3dEnabled || onlyKind || wantCenter) {
+    const bool snap3d = cmd.objectSnap3dEnabled;
+    const bool wantSolidVertex = want(Kind::Endpoint, snap3d && cmd.objectSnap3dVertex);
+    const bool wantSolidMidpoint = want(Kind::Midpoint, snap3d && cmd.objectSnap3dMidpointEdge);
+    const bool wantSolidNearest = want(Kind::Face, snap3d && cmd.objectSnap3dNearestFace) ||
+                                  want(Kind::Edge, snap3d && cmd.objectSnap3dNearestFace);
     const bool wantSolidCenterFace = wantCenterOfFace;
     const bool wantSolidKnot = wantKnot;
+    const bool pickFaces = acc.ray && (wantSolidNearest || wantSolidCenterFace || have3dPerpRef);
     const ray3d::Vec3 cursor{wx, wy, acc.ray ? acc.ray->origin.z : 0.0};
     double nearestFaceT = std::numeric_limits<double>::max();
     const brep::Solid* nearestSolid = nullptr;
     const brep::Face* nearestFace = nullptr;
     ray3d::Vec3 nearestHit{};
-    const auto considerFaces = [&](const CadSolidPtr& sp) {
-      if (!(wantSolidNearest || wantSolidCenterFace || have3dPerpRef) || !acc.ray)
+    ray3d::Vec3 solidCenter{};
+    double solidCenterDistance = std::numeric_limits<double>::infinity();
+    double solidCenterDepth = std::numeric_limits<double>::infinity();
+    bool solidCenterFromRim = false;
+    const auto considerEdgeCenter = [&](const brep::Solid& solid, const brep::Edge& edge) {
+      if (edge.kind != brep::CurveKind::Arc && edge.kind != brep::CurveKind::Ellipse)
         return;
+      const auto& center = edge.frame.origin;
+      if (acc.clip.active && !acc.clip.KeepsWorldPoint(center.x, center.y, center.z))
+        return;
+      double distance = CursorDistanceTo(acc.ray, wx, wy, center.x, center.y, center.z);
+      const bool fromRim = distance > tolWorld;
+      auto target = center;
+      if (fromRim) {
+        if (!onlyKind || (std::isfinite(solidCenterDistance) && !solidCenterFromRim) ||
+            distance > edge.radius + tolWorld)
+          return;
+        const ray3d::Ray planRay{{wx, wy, center.z + edge.radius + 1.0}, {0.0, 0.0, -1.0}};
+        const auto& ray = acc.ray ? *acc.ray : planRay;
+        ray3d::Vec3 probe{};
+        if (ray3d::RayPlaneIntersect(ray, {center, edge.frame.zAxis}, &probe)) {
+          target = brep::ClosestPointOnEdge(solid, edge, probe);
+          distance = ray3d::RayPointDistance(ray, target);
+        }
+        // The plane intersection can miss a rim whose projection is within the aperture,
+        // especially on a grazing ray. Fall back to the same edge probe as the Solid edge snap.
+        if (distance > tolWorld) {
+          target = brep::ClosestPointOnEdge(solid, edge, ClosestRayPointToEdge(ray, solid, edge));
+          distance = ray3d::RayPointDistance(ray, target);
+        }
+        if (acc.clip.active && !acc.clip.KeepsWorldPoint(target.x, target.y, target.z))
+          return;
+      }
+      if (!(distance <= tolWorld))
+        return;
+      const double depth = acc.ray ? ray3d::Dot(ray3d::Sub(target, acc.ray->origin), acc.ray->dir) : -target.z;
+      if (acc.ray && depth < 0.0)
+        return;
+      // On a coaxial solid the two rims (or their centres) can overlap in the view.
+      // Break a distance tie by using the feature closest to the viewer.
+      constexpr double kDistanceTie = 1e-9;
+      if ((!fromRim && solidCenterFromRim) || distance < solidCenterDistance - kDistanceTie ||
+          (std::fabs(distance - solidCenterDistance) <= kDistanceTie && depth < solidCenterDepth)) {
+        solidCenter = center;
+        solidCenterDistance = distance;
+        solidCenterDepth = depth;
+        solidCenterFromRim = fromRim;
+      }
+    };
+    const auto considerFaces = [&](const CadSolidPtr& sp) {
       // Reject the whole solid before touching its triangles — see RayNearBounds. Hover runs this
       // every frame, and the walk below is O(triangles).
       if (!RayNearBounds(*acc.ray, brep::ComputeBounds(*sp), static_cast<double>(tolWorld)))
@@ -1108,14 +1157,16 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       nearestFace = &sp->faces[static_cast<size_t>(faceIndex)];
       nearestHit = hit;
     };
-    for (size_t i = 0; i < cmd.blockRefWorldSolids.size(); ++i)
-      if (BlockRefWorldSolidVisible(cmd, i))
-        considerFaces(cmd.blockRefWorldSolids[i]);
-    const auto* routing = cmd.sessionAs<stepengine::PipeRunSession>();
-    for (size_t i = 0; i < cmd.pipeRunWorldSolids.size(); ++i) {
-      const int owner = i < cmd.pipeRunWorldSolidOwnerIndex.size() ? cmd.pipeRunWorldSolidOwnerIndex[i] : -1;
-      if (PipeRunWorldSolidVisible(cmd, i) && !(routing && owner >= 0 && owner == routing->liveIndex))
-        considerFaces(cmd.pipeRunWorldSolids[i]);
+    if (pickFaces) {
+      for (size_t i = 0; i < cmd.blockRefWorldSolids.size(); ++i)
+        if (BlockRefWorldSolidVisible(cmd, i))
+          considerFaces(cmd.blockRefWorldSolids[i]);
+      const auto* routing = cmd.sessionAs<stepengine::PipeRunSession>();
+      for (size_t i = 0; i < cmd.pipeRunWorldSolids.size(); ++i) {
+        const int owner = i < cmd.pipeRunWorldSolidOwnerIndex.size() ? cmd.pipeRunWorldSolidOwnerIndex[i] : -1;
+        if (PipeRunWorldSolidVisible(cmd, i) && !(routing && owner >= 0 && owner == routing->liveIndex))
+          considerFaces(cmd.pipeRunWorldSolids[i]);
+      }
     }
 
     for (size_t si = 0; si < cmd.drawing.cadSolids.size(); ++si) {
@@ -1128,12 +1179,14 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       if (!sp)
         continue;
 
-      if (wantSolidVertex || wantSolidMidpoint || wantSolidNearest) {
+      if (wantCenter || wantSolidVertex || wantSolidMidpoint || wantSolidNearest) {
         if (wantSolidVertex) {
           for (const brep::Vertex& v : sp->vertices)
             Consider(&acc, wx, wy, v.p.x, v.p.y, Kind::Endpoint, tolWorld, v.p.z, true);
         }
         for (const brep::Edge& e : sp->edges) {
+          if (wantCenter)
+            considerEdgeCenter(*sp, e);
           if (wantSolidMidpoint) {
             const ray3d::Vec3 mid = brep::EdgePointAt(*sp, e, 0.5);
             Consider(&acc, wx, wy, mid.x, mid.y, Kind::Midpoint, tolWorld, mid.z, true);
@@ -1155,7 +1208,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         }
       }
 
-      considerFaces(sp);
+      if (pickFaces)
+        considerFaces(sp);
 
       if (wantSolidKnot && acc.ray && RayNearBounds(*acc.ray, brep::ComputeBounds(*sp), static_cast<double>(tolWorld))) {
         for (const brep::Face& face : sp->faces) {
@@ -1182,6 +1236,11 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
           }
         }
       }
+    }
+
+    if (std::isfinite(solidCenterDistance)) {
+      ConsiderSnap(&acc, wx, wy, solidCenter.x, solidCenter.y, Kind::Center,
+                   solidCenterDistance * solidCenterDistance, tolWorld, solidCenter.z, solidCenterFromRim, true);
     }
 
     if (nearestFace) {
