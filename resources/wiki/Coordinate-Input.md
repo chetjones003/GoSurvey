@@ -46,13 +46,18 @@ point there is no anchor, so `@` is refused.
 Point prompts take X and Y. The **Z of new geometry** comes from the current work plane, set with
 `ELEV` and shown on the status bar as `UCS: World` or `UCS: Elev <z>`. See [[Drafting Aids]].
 
-The 3D commands — `BOX`, `CYLINDER`, `CONE`, `SPHERE`, `TORUS`, `WEDGE`, `PYRAMID`, `POLYSOLID`,
-`SLICE`, `SECTION`, `SECTIONPLANE` and `PIPERUN` — also take `X,Y,Z`. Under a tilted UCS all three
-numbers are UCS coordinates: Z is the distance along the UCS Z axis, not a world elevation. With
-`UCS X -90` (UCS Z points along world +Y), `CYLINDER 0,0,-2 4 10` puts the base at world
-`(0, -2, 0)` and runs the cylinder along world +Y. Under the World UCS, Z is the elevation. With
-`ELEV` set, a typed Z is measured from the ELEV plane, as it is for `LINE`: at `ELEV 10`,
-`CYLINDER 0,0,5 1 2` puts the base at elevation 15.
+You can also type `X,Y,Z`. A typed Z is the **elevation itself**: `ELEV` is only the default for a
+point typed without one. At `ELEV 10`, `LINE` from `0,0,5` starts at elevation 5, and from `0,0`
+it starts at 10. This holds for every command, and for a UCS that is only moved or turned in plan.
+The status-bar coordinates, the dynamic-input boxes and `ID` show Z the same way, so a number you
+read off the screen can be typed back to reach the same point.
+
+Under a **tilted** UCS all three numbers are UCS coordinates: Z is the distance along the UCS Z
+axis. That includes the 3D commands — `BOX`, `CYLINDER`, `CONE`, `SPHERE`, `TORUS`, `WEDGE`,
+`PYRAMID`, `POLYSOLID`, `SLICE`, `SECTION`, `SECTIONPLANE`, `PIPERUN`, `PIPEFIT` and `PIPESPLIT`.
+With `UCS X -90` (UCS Z points along world +Y), `CYLINDER 0,0,-2 4 10` puts the base at world
+`(0, -2, 0)` and runs the cylinder along world +Y. `3DPOLY` and `FEATURELINE` are the exceptions:
+they always read Z as an elevation.
 
 ---
 

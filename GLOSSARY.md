@@ -54,6 +54,11 @@ Enter, Esc and dynamic-input routing, prompt text and the select-objects box for
 [ADR-0012](docs/adr/0012-command-modules-and-step-engine.md).
 _Avoid_: per-command click/Enter/Esc handler.
 
+**Level frame**: A UCS whose Z axis is world +Z (`ucs::IsLevel`): World, ELEV, or a UCS only moved
+or turned in plan. On a level frame a typed Z is the absolute elevation and ELEV is only the default
+for a point typed without one; on a tilted frame a typed Z is a UCS Z. See
+[ADR-0018](docs/adr/0018-a-typed-z-is-the-elevation-itself.md).
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.

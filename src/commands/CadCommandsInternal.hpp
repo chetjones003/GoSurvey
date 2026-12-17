@@ -39,12 +39,13 @@ namespace {
 /// optional third component is checked here (field count, a number) before the shared parser sees
 /// it, because that parser silently ignores anything past two numbers.
 ///
-/// \p zInUcs reads the whole `x,y,z` in the active UCS — the typed Z a UCS Z, like X and Y, as LINE
-/// reads it. PIPERUN (REQ-354) and every solid command pass it: their 3D points must follow a tilted
-/// UCS (#1797: a CYLINDER under `UCS X -90` had its axis along world +Y but its base offset along
-/// world Z). Without it (PIPEFIT, PIPESPLIT, REVCLOUD) the typed Z is a world ELEVATION, the rule
-/// 3DPOLY and FEATURELINE use. The two agree only under the World UCS: ELEV alone moves the UCS
-/// origin, so with ELEV set a UCS Z is measured from the ELEV plane.
+/// \p zInUcs reads the whole `x,y,z` through the shared UCS-aware parser, as LINE reads it: on a
+/// tilted UCS the typed Z is a distance along the UCS Z axis; on a level frame (World, ELEV, a UCS
+/// only moved or turned in plan) it is the absolute elevation — ELEV is only the default for a point
+/// typed without a Z (#1797). The pipe commands and every solid command pass it: their 3D points
+/// must follow a tilted UCS (#1797: a CYLINDER under `UCS X -90` had its axis along world +Y but its
+/// base offset along world Z). Without it (REVCLOUD, which keeps only X and Y) the typed Z is always
+/// a world elevation.
 ///
 /// \p relativeBase (storage coordinates) additionally accepts `@dx,dy[,dz]` measured from it, along
 /// the active UCS's axes — PIPERUN's next point from its last vertex (REQ-354). Without one, `@` is
@@ -121,10 +122,21 @@ bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec
     log.push_back(std::string(verbUpper) + " — could not read the base point. Use X,Y or X,Y,Z.");
     return false;
   }
+  if (wholeInUcs && haveZ) {
+    // The caller takes this point's Z from *out. Left published, the typed Z would become the work
+    // plane for whatever reads CadWorkPlaneElevation next — a click, a preview — until the GUI
+    // re-publishes the cursor (and never, headless).
+    st.resolvedPointZValid = false;
+    st.resolvedPointZTyped = false;
+  }
   out->x = static_cast<double>(lx);
   out->y = static_cast<double>(ly);
   out->z = (haveZ && !wholeInUcs) ? typedZ : worldZ;
-  return std::isfinite(out->x) && std::isfinite(out->y) && std::isfinite(out->z);
+  if (!std::isfinite(out->x) || !std::isfinite(out->y) || !std::isfinite(out->z)) {
+    log.push_back(std::string(verbUpper) + " — that point is out of range. Use X,Y or X,Y,Z.");
+    return false;
+  }
+  return true;
 }
 
 } // namespace

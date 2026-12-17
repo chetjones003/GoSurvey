@@ -90,6 +90,63 @@ TEST_CASE("WorldToUcs and UcsToWorld invert each other", "[ucs]") {
   RequireVec(back, world.x, world.y, world.z);
 }
 
+// ---------------------------------------------------------------------------
+// Typed points (#1797): on a level frame a typed Z is the elevation itself.
+// ---------------------------------------------------------------------------
+
+TEST_CASE("On a level frame a typed Z is the absolute elevation", "[ucs][issue1797]") {
+  // ELEV 10: the World frame raised to z = 10.
+  Ucs elev;
+  elev.origin = {0.0, 0.0, 10.0};
+  REQUIRE(ucs::IsLevel(elev));
+  RequireVec(ucs::TypedPointToWorld(elev, {3.0, 4.0, 5.0}), 3.0, 4.0, 5.0);
+  // The inverse shows the elevation, so typing the shown number back lands on the same point.
+  RequireVec(ucs::WorldToTypedPoint(elev, {3.0, 4.0, 10.0}), 3.0, 4.0, 10.0);
+
+  // Moved and turned in plan: X and Y still follow the frame, Z is still the elevation.
+  Ucs plan = ucs::RotatedAboutZ(elev, 90.0);
+  plan.origin = {100.0, 0.0, 10.0};
+  REQUIRE(ucs::IsLevel(plan));
+  const Vec3 w = ucs::TypedPointToWorld(plan, {1.0, 0.0, 5.0});
+  RequireVec(w, 100.0, 1.0, 5.0);
+  RequireVec(ucs::WorldToTypedPoint(plan, w), 1.0, 0.0, 5.0);
+}
+
+TEST_CASE("On a tilted frame a typed Z is a distance along the UCS Z axis", "[ucs][issue1797]") {
+  // UCS X -90: UCS +Z is world +Y, UCS +Y is world -Z. Raised by ELEV 10.
+  Ucs u = ucs::RotatedAboutX(Ucs{}, -90.0);
+  u.origin = {0.0, 0.0, 10.0};
+  REQUIRE_FALSE(ucs::IsLevel(u));
+  const Vec3 w = ucs::TypedPointToWorld(u, {1.0, 2.0, -3.0});
+  RequireVec(w, 1.0, -3.0, 8.0);
+  RequireVec(ucs::WorldToTypedPoint(u, w), 1.0, 2.0, -3.0);
+}
+
+TEST_CASE("A frame off level only by float noise still counts as level", "[ucs][issue1797]") {
+  Ucs u;
+  u.origin = {0.0, 0.0, 10.0};
+  u.zAxis = {1e-8, 0.0, 1.0};
+  REQUIRE(ucs::IsLevel(u));
+  REQUIRE(ucs::TypedPointToWorld(u, {0.0, 0.0, 5.0}).z == Approx(5.0));
+}
+
+TEST_CASE("A nearly level frame keeps X and Y put at survey elevations, and round-trips", "[ucs][issue1797]") {
+  // A frame built from float picks: tilted 1e-6 rad about Y, so a large elevation would leak into X
+  // if the typed Z were fed to the frame as a UCS offset.
+  Ucs u = ucs::RotatedAboutY(Ucs{}, 1e-6 * 180.0 / 3.14159265358979323846);
+  REQUIRE(ucs::IsRightHandedOrthonormal(u));
+  REQUIRE(ucs::IsLevel(u));
+  const Vec3 w = ucs::TypedPointToWorld(u, {0.0, 0.0, 5000.0});
+  REQUIRE(w.x == Approx(0.0).margin(1e-6));
+  REQUIRE(w.y == Approx(0.0).margin(1e-6));
+  REQUIRE(w.z == 5000.0);
+  const Vec3 typed{1234.5, -678.25, 5000.0};
+  const Vec3 back = ucs::TypedPointToWorld(u, ucs::WorldToTypedPoint(u, ucs::TypedPointToWorld(u, typed)));
+  const Vec3 once = ucs::TypedPointToWorld(u, typed);
+  RequireVec(back, once.x, once.y, once.z);
+  RequireVec(ucs::WorldToTypedPoint(u, once), typed.x, typed.y, typed.z);
+}
+
 TEST_CASE("A vector transform ignores the origin while a point transform does not", "[ucs]") {
   Ucs u;
   u.origin = {1000.0, 1000.0, 1000.0};

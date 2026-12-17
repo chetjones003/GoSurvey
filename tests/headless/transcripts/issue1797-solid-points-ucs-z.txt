@@ -1,8 +1,10 @@
-# GitHub #1797 — a typed X,Y,Z for a solid command is read wholly in the active UCS.
+# GitHub #1797 — a typed X,Y,Z for a solid or pipe command is read wholly in the active UCS, and a
+# typed Z on a level frame is the elevation itself, whatever ELEV is set to.
 #
 # Before the fix X and Y went through the UCS but Z was added to WORLD Z. Under `UCS X -90` (UCS +Z
 # = world +Y, UCS +Y = world -Z) a cylinder's axis ran along world +Y while its base was pushed
-# along world Z, so coaxial stacked primitives came out off-axis and UNION refused them.
+# along world Z, so coaxial stacked primitives came out off-axis and UNION refused them. And with
+# ELEV 10, a typed `0,0,5` landed at 15 for a line and 5 for a solid; it is now 5 for both.
 #
 # Every point below is chosen so the old reading lands somewhere visibly different.
 
@@ -92,17 +94,73 @@ EXPECT SOLIDBOUNDS 0 0 5 -1 10 8 1
 
 CHECK ALL
 
-# --- ELEV: a typed Z is measured from the ELEV plane, as LINE measures it -----------------------------
-# ELEV moves the UCS origin, so `0,0,5` at ELEV 10 is world z = 15 for a line and a solid alike.
+# --- ELEV: a typed Z is the elevation itself, for every kind of object ---------------------------------
+# ELEV is the default for a point typed WITHOUT a Z. A typed Z replaces it: at ELEV 10, `0,0,5` is at
+# elevation 5, not 15 — for a line, a circle and a solid alike.
 NEW
 CMD ELEV 10
 CMD LINE
 CMD 0,0,5
 CMD 10,0,5
 ESC
-EXPECT LINEXYZ 0 0 0 15 10 0 15
+EXPECT LINEXYZ 0 0 0 5 10 0 5
+CMD LINE
+CMD 0,0
+CMD 10,0
+ESC
+EXPECT LINEXYZ 1 0 0 10 10 0 10
+CMD CIRCLE
+CMD 20,0,5
+CMD 2
+EXPECT CIRCLEXYZ 0 20 0 5 2 0 0 1
 CMD CYLINDER 0,0,5 1 2
-EXPECT SOLIDBOUNDS 0 -1 -1 15 1 1 17
+EXPECT SOLIDBOUNDS 0 -1 -1 5 1 1 7
+CMD CYLINDER 40,0 1 2
+EXPECT SOLIDBOUNDS 1 39 -1 10 41 1 12
+
+# What ID reports is what you would type back: a point on the ELEV 10 plane reads Z = 10, not 0.
+CMD ID
+PICK 5 7
+EXPECT LOG "Z = 10."
+
+# The UCS command's own point prompt follows the same rule: an origin typed at Z 5 is at 5.
+CMD UCS
+CMD 0,0,5
+CMD
+EXPECT LOG "UCS = origin (0.0000, 0.0000, 5.0000)"
+
+# The same on a UCS only turned in plan: its Z axis is still world Z, so Z is still the elevation.
+NEW
+CMD UCS
+CMD Z
+CMD 30
+CMD ELEV 10
+CMD LINE
+CMD 0,0,5
+CMD 10,0,5
+ESC
+EXPECT LINEXYZ 0 0 0 5 8.660254 5 5
+
+# --- PIPESPLIT: a typed point in a tilted UCS splits the run where the UCS puts it -------------------
+# A run along world +Y. Under `UCS X -90`, `0,0,4` is world (0,4,0); the old reading looked for the
+# split at world (0,0,4), off the run.
+NEW
+CMD PIPERUN
+CMD 4in
+CMD 0.237
+CMD 0,0
+CMD 0,10
+CMD
+EXPECT LOG "PIPERUN - run created"
+CMD UCS
+CMD X
+CMD -90
+BOX -1 -1 1 11
+CMD PIPESPLIT
+CMD 0,0,4
+EXPECT LOG "PIPESPLIT - run split into 2 pieces."
+EXPECT PIPEVERT 0 1 0 4 0
+EXPECT PIPEVERT 1 0 0 4 0
 
 # --- A mistyped point is reported the same way under a tilted UCS as under World ---------------------
 NEW

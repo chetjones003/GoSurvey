@@ -170,10 +170,10 @@ static bool PeelOptionalPointZ(const std::string& raw, std::string* outXy, doubl
 // rounding step.
 //
 // A typed Z (REQ-354 / D-2026-09-28-j) is read at every prompt that comes through here: `x,y,z` puts
-// the point at elevation z (a UCS Z under a UCS), and `@dx,dy,dz` lifts it dz from the base — the
-// caller's \p baseWorldZ when it has one (LINE's anchor), the work plane otherwise. The Z reaches
-// the ~29 commit sites the way a tilted plane's already does, through resolvedPointZ, and it beats a
-// leftover mouse snap: the user just typed it.
+// the point at elevation z whatever ELEV is (a UCS Z under a tilted UCS, #1797), and `@dx,dy,dz`
+// lifts it dz from the base — the caller's \p baseWorldZ when it has one (LINE's anchor), the work
+// plane otherwise. The Z reaches the ~29 commit sites the way a tilted plane's already does, through
+// resolvedPointZ, and it beats a leftover mouse snap: the user just typed it.
 // The double-output core (issue #1668). Dimension points are stored in double, and a float local
 // coordinate near 5,000 ft is only good to ~0.0005 ft — a minute of arc over a 1 ft ray.
 static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, double* lx, double* ly,
@@ -231,7 +231,9 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
           {baseWx, baseWy, hasZ ? baseZ : static_cast<double>(CadWorkPlaneElevation(st))});
       world = ucs::UcsToWorld(st.activeUcs, {baseUcs.x + a, baseUcs.y + b, baseUcs.z + (hasZ ? typedZ : 0.0)});
     } else {
-      world = ucs::UcsToWorld(st.activeUcs, {a, b, hasZ ? typedZ : 0.0});
+      // A typed Z on a level frame is the elevation itself, whatever ELEV is (#1797); without one
+      // the point sits on the work plane.
+      world = hasZ ? ucs::TypedPointToWorld(st.activeUcs, {a, b, typedZ}) : ucs::UcsToWorld(st.activeUcs, {a, b, 0.0});
     }
     if (!std::isfinite(world.x) || !std::isfinite(world.y) || !std::isfinite(world.z))
       return false;

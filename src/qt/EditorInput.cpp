@@ -261,7 +261,7 @@ QString EditorWindow::DraftingInputText() const {
       const auto world = ray3d::Add(m_DynamicGeometry.baseWorld,
           ucs::UcsVectorToWorld(m_State.activeUcs,
               {distance * std::cos(radians), distance * std::sin(radians), 0}));
-      const auto point = ucs::WorldToUcs(m_State.activeUcs, world);
+      const auto point = ucs::WorldToTypedPoint(m_State.activeUcs, world);  // read back as typed (#1797)
       text = QString("%1,%2,%3").arg(point.x, 0, 'g', 17).arg(point.y, 0, 'g', 17).arg(point.z, 0, 'g', 17);
     }
   }

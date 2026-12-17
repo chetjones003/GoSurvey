@@ -12,7 +12,7 @@ static void CommitIdPointAt(AppCommandState& st, double lx, double ly, std::vect
   CadCoord::WorldFromLocal(st, lx, ly, &wx, &wy);
   const int p = st.displayLinearPrecision;
   const double wz = static_cast<double>(CadCommitElevation(st));
-  const ray3d::Vec3 shown = ucs::WorldToUcs(st.activeUcs, {wx, wy, wz});
+  const ray3d::Vec3 shown = ucs::WorldToTypedPoint(st.activeUcs, {wx, wy, wz});  // types back to this point (#1797)
   char buf[256];
   std::snprintf(buf, sizeof(buf), "ID — UCS (%s)  X = %s  Y = %s  Z = %s", CadUcsIsWorld(st) ? "World" : "current",
                 FormatLinear(shown.x, p).c_str(), FormatLinear(shown.y, p).c_str(),
