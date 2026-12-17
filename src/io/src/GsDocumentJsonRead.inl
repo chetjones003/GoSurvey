@@ -2203,6 +2203,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       SurveyPointStyleDefinition style;
       style.name = o.value("name", style.name);
       if (style.name.empty()) continue;
+      style.description = o.value("description", std::string());
+      style.createdBy = o.value("createdBy", std::string());
+      style.lastModifiedBy = o.value("lastModifiedBy", std::string());
       style.crossSpanPlottedInches = o.value("crossSpanPlottedInches", style.crossSpanPlottedInches);
       style.color = o.value("color", style.color);
       style.labelStyleName = o.value("labelStyleName", style.labelStyleName);

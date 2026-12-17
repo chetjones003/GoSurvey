@@ -1,7 +1,6 @@
 #include "CrashReporter.hpp"
 
 #include "AppPaths.hpp"
-#include "BuildCommit.hpp"
 #include "CrashBuildInfo.hpp"
 #include <GoSurvey/UI/FailureReportDialog.hpp>
 #include "HttpFetch.hpp"
@@ -211,7 +210,7 @@ CrashReportBundle BuildCrashReport(unsigned long exceptionCode, EXCEPTION_POINTE
   body += "\nchannel: ";
   body += g_reportChannel;
   body += "\ncommit: ";
-  body += GOSURVEY_GIT_COMMIT;
+  body += BuildCommit();
   body += "\npdb: ";
   body += PdbIdentityOfModule(::GetModuleHandleW(nullptr));
   body += "\n\n";

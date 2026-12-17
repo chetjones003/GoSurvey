@@ -8,7 +8,7 @@
 #include "DrawingDocumentTabBar.hpp"
 #include "EditorChrome.hpp"
 #include <GoSurvey/Qt/EditorToolspace.hpp>
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "QtAppearance.hpp"
 #include "QtText.hpp"
 #include "UserPrefs.hpp"
@@ -99,8 +99,8 @@ QIcon CadCommandIcon(const QString& icon) {
   const QPixmap normal = QPixmap::fromImage(image);
   QIcon result(normal);
   QImage disabled = image;
-  const QColor disabledInk = qApp->palette().color(QPalette::Window).lightness() > 128
-      ? QColor("#666666") : QColor("#92a6b5");
+  const bool darkPalette = qApp->palette().color(QPalette::Window).lightness() <= 128;
+  const QColor disabledInk(QtNeutral(darkPalette, 13));
   for (int y = 0; y < disabled.height(); ++y) for (int x = 0; x < disabled.width(); ++x) {
     auto color = disabled.pixelColor(x, y);
     if (color.alpha()) disabled.setPixelColor(x, y, QColor(disabledInk.red(), disabledInk.green(),
@@ -112,7 +112,7 @@ QIcon CadCommandIcon(const QString& icon) {
 
 void ApplyCommandSuggestionAppearance(QListView* suggestions, bool dark) {
   if (!suggestions) return;
-  const QColor background = dark ? QColor("#1d2227") : QColor("#ffffff");
+  const QColor background = QColor(QtNeutral(dark, 3, 1));
   QPalette palette = suggestions->palette();
   palette.setColor(QPalette::Window, background);
   palette.setColor(QPalette::Base, background);
@@ -122,20 +122,20 @@ void ApplyCommandSuggestionAppearance(QListView* suggestions, bool dark) {
     viewport->setPalette(palette);
     viewport->setAutoFillBackground(true);
   }
-  suggestions->setStyleSheet(dark ? QString::fromLatin1(
-      "QListView#commandSuggestionPopup { background-color:#1d2227; color:#e3ecf3; "
-      "border:1px solid #38434c; border-radius:7px; padding:4px; outline:none; }"
-      "QListView#commandSuggestionPopup::viewport { background-color:#1d2227; }"
+  suggestions->setStyleSheet(QtApplyTheme(dark ? QString::fromLatin1(
+      "QListView#commandSuggestionPopup { background-color:@n3@; color:@n18@; "
+      "border:1px solid @n6@; border-radius:7px; padding:4px; outline:none; }"
+      "QListView#commandSuggestionPopup::viewport { background-color:@n3@; }"
       "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
-      "QListView#commandSuggestionPopup::item:hover { background:rgba(255,255,255,14); color:#f4f8fc; }"
-      "QListView#commandSuggestionPopup::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; }")
+      "QListView#commandSuggestionPopup::item:hover { background:rgba(255,255,255,14); color:@n19@; }"
+      "QListView#commandSuggestionPopup::item:selected { background:@selection@; color:#fff8f0; border:1px solid @edge@; }")
       : QString::fromLatin1(
-      "QListView#commandSuggestionPopup { background-color:#ffffff; color:#1f2831; "
-      "border:1px solid #c2cbd6; border-radius:7px; padding:4px; outline:none; }"
-      "QListView#commandSuggestionPopup::viewport { background-color:#ffffff; }"
+      "QListView#commandSuggestionPopup { background-color:@n1@; color:@n19@; "
+      "border:1px solid @n5@; border-radius:7px; padding:4px; outline:none; }"
+      "QListView#commandSuggestionPopup::viewport { background-color:@n1@; }"
       "QListView#commandSuggestionPopup::item { padding:4px 10px; min-height:22px; border:1px solid transparent; border-radius:4px; margin:1px 0; }"
-      "QListView#commandSuggestionPopup::item:hover { background:rgba(24,38,56,10); color:#182028; }"
-      "QListView#commandSuggestionPopup::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; }"));
+      "QListView#commandSuggestionPopup::item:hover { background:rgba(24,38,56,10); color:@n20@; }"
+      "QListView#commandSuggestionPopup::item:selected { background:@selection@; color:@n19@; border:1px solid @edge@; }"), dark));
 }
 
 QString NormalizedCommandIconName(QString name) {
@@ -274,15 +274,12 @@ void EditorWindow::BuildRibbon() {
   viewMenu->addAction(zoomExtents);
   auto* appearance = viewMenu->addMenu("Appearance");
   auto* themes = new QActionGroup(this); themes->setExclusive(true);
+  themes->setObjectName("editorAppearanceActions");
   for (bool light : {false, true}) {
     auto* action = appearance->addAction(light ? "Classic light" : "Graphite");
     action->setCheckable(true); action->setChecked(qApp->property("cadLightTheme").toBool() == light); themes->addAction(action);
-    connect(action, &QAction::triggered, this, [this, light] {
-      ApplyQtAppearance(*qApp, light);
-      QSettings settings; settings.setValue("editor/lightTheme", light);
-      UpdateChromeIcons();
-      Refresh();
-    });
+    action->setData(light);
+    connect(action, &QAction::triggered, this, [this, light] { SetEditorAppearance(light); });
   }
   viewMenu->addSeparator();
   connect(viewMenu->addAction("Settings…"), &QAction::triggered, this, [this] { ShowSettings(); });
@@ -343,6 +340,10 @@ void EditorWindow::BuildDocks() {
     if (kind == QStringLiteral("pointLabelStyle")) {
       const QString styleName = item->data(0, Qt::UserRole + 3).toString();
       if (!styleName.isEmpty()) EditPointLabelStyle(styleName);
+    }
+    if (kind == QStringLiteral("pointStyle")) {
+      const QString styleName = item->data(0, Qt::UserRole + 3).toString();
+      if (!styleName.isEmpty()) EditPointStyle(styleName);
     }
   };
   toolspaceCallbacks.describeSelection = [this](QTreeWidget* tree, QTreeWidgetItem* item) {
@@ -735,16 +736,16 @@ void EditorWindow::changeEvent(QEvent* event) {
       heading->setStyleSheet(QtPropertiesSectionHeadingStyle(dark));
     for (auto* value : findChildren<QLabel*>())
       if (value->property("propertiesReadOnly").toBool())
-        value->setStyleSheet(QString("color:%1; font-weight:500;").arg(dark ? "#b6c0c6" : "#46515a"));
+        value->setStyleSheet(QString("color:%1; font-weight:500;").arg(QtNeutral(dark, 15)));
     for (auto* badge : findChildren<QLabel*>()) {
       const QString axis = badge->property("propertiesAxisBadge").toString();
       if (axis.isEmpty()) continue;
-      const QString background = axis == "X" ? (dark ? "#492d2b" : "#f6ecea")
-          : axis == "Y" ? (dark ? "#294033" : "#edf5ef") : (dark ? "#29384b" : "#edf2f8");
+      const QString background = axis == "X" ? (dark ? "#663f3c" : QtNeutral(dark, 2))
+          : axis == "Y" ? (dark ? "#3d5e4b" : QtNeutral(dark, 2)) : (dark ? "#394e69" : QtNeutral(dark, 2));
       const QString color = axis == "X" ? (dark ? "#ff9c91" : "#8f3b35")
           : axis == "Y" ? (dark ? "#92d9a6" : "#356648") : (dark ? "#9bc2ff" : "#3b5c83");
-      const QString edge = axis == "X" ? (dark ? "#68413e" : "#e1c6c3")
-          : axis == "Y" ? (dark ? "#3b5b45" : "#c5d8ca") : (dark ? "#3b506a" : "#c4d0df");
+      const QString edge = axis == "X" ? (dark ? "#7b4d49" : "#e1c6c3")
+          : axis == "Y" ? (dark ? "#497055" : "#c5d8ca") : (dark ? "#465f7d" : QtNeutral(dark, 5));
       badge->setStyleSheet(QString("background:%1; color:%2; border:1px solid %3; border-radius:3px; font-weight:600;")
                                .arg(background, color, edge));
     }
@@ -753,6 +754,20 @@ void EditorWindow::changeEvent(QEvent* event) {
     if (auto* grip = findChild<QSizeGrip*>("editorResizeGrip"))
       grip->setVisible(!isMaximized() && !isFullScreen());
   }
+}
+
+void EditorWindow::SetEditorAppearance(bool light) {
+  if (qApp->property("cadLightTheme").toBool() == light) return;
+  ApplyQtAppearance(*qApp, light);
+  QSettings().setValue("editor/lightTheme", light);
+  if (auto* themes = findChild<QActionGroup*>("editorAppearanceActions")) {
+    for (auto* action : themes->actions())
+      action->setChecked(action->data().toBool() == light);
+  }
+  UpdateChromeIcons();
+  RefreshRecentDrawings();
+  RefreshRecentProjects();
+  Refresh();
 }
 
 void EditorWindow::resizeEvent(QResizeEvent* event) {
@@ -765,7 +780,7 @@ void EditorWindow::resizeEvent(QResizeEvent* event) {
     if (columns->direction() != direction) columns->setDirection(direction);
   }
   if (auto* sidePanel = findChild<QWidget*>("startRightColumn")) {
-    const int maximum = compact ? QWIDGETSIZE_MAX : 460;
+    const int maximum = compact ? QWIDGETSIZE_MAX : 370;
     const int minimum = compact ? 0 : 340;
     if (sidePanel->maximumWidth() != maximum) sidePanel->setMaximumWidth(maximum);
     if (sidePanel->minimumWidth() != minimum) sidePanel->setMinimumWidth(minimum);

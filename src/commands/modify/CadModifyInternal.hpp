@@ -1,3 +1,4 @@
+#pragma once
 #include "CadCommandsInternal.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"

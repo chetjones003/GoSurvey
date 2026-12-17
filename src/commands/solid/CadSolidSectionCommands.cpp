@@ -361,7 +361,7 @@ bool HandleSectionTextInput(const std::string& lineIn, AppCommandState& st, std:
   }
 
   ray3d::Vec3 p{};
-  if (!ParseSolidBasePoint(st, line, &p, log, "SECTION"))
+  if (!ParseSolidBasePoint(st, line, &p, log, "SECTION", nullptr, /*zInUcs=*/true))
     return true;
   if (ss->phase == SP::WaitP1) {
     ss->p1 = p;
@@ -954,7 +954,7 @@ bool HandleSectionPlaneTextInput(const std::string& lineIn, AppCommandState& st,
   if (line.empty())
     return true;
   ray3d::Vec3 p{};
-  if (!ParseSolidBasePoint(st, line, &p, log, "SECTIONPLANE"))
+  if (!ParseSolidBasePoint(st, line, &p, log, "SECTIONPLANE", nullptr, /*zInUcs=*/true))
     return true;
   SubmitSectionPlaneLinePoint(st, p, log);
   return true;

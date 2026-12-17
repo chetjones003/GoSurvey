@@ -46,6 +46,12 @@ gosurvey_imgui.ini
 !third_party/**/*.dll
 !third_party/**/*.lib
 !third_party/**/*.a
+# ...except the prebuilt app libraries: they live on the prebuilt-app-libs release, which keeps only
+# the newest copy; git keeps their fingerprints (cmake/PrebuiltAppLibs.cmake, issue #1836).
+/third_party/prebuilt/win-x64/gosurvey_pdf*.lib
+/third_party/prebuilt/win-x64/gosurvey_io*.lib
+/third_party/prebuilt/win-x64/gosurvey_domain*.lib
+/third_party/prebuilt/win-x64/gosurvey_qt_frontend*.lib
 *.pch
 
 # --- Visual Studio / MSVC ---

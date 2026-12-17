@@ -2,7 +2,7 @@
 #include "EditorWindow.hpp"
 #include "PdfCanvas.hpp"
 #include "PdfRibbon.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "QtAppearance.hpp"
 #include <QAbstractItemView>
 #include <QApplication>

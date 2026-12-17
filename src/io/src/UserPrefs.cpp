@@ -42,6 +42,7 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
   };
 
   // --- Display / System settings ---
+  b("displayShowRolloverTooltips", &st.displayShowRolloverTooltips);
   if (s.contains("displayColorThemeIdx") && s["displayColorThemeIdx"].is_number_integer())
     st.displayColorThemeIdx = 0;  // only Dark; legacy Light (1) migrates to 0
   if (s.contains("settingsActiveTabIdx") && s["settingsActiveTabIdx"].is_number_integer())
@@ -103,6 +104,7 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
   num("viewportCrosshairPickHalfPxY", &st.viewportCrosshairPickHalfPxY, 2.f, 20.f);
 
   // --- Viewport background (Display → Window Elements) ---
+  b  ("viewportUseCustomBackground", &st.viewportUseCustomBackground);
   num("viewportBgR", &st.viewportBgR, 0.f, 1.f);
   num("viewportBgG", &st.viewportBgG, 0.f, 1.f);
   num("viewportBgB", &st.viewportBgB, 0.f, 1.f);
@@ -388,6 +390,7 @@ bool SaveUserStartupPrefs(const AppCommandState& st) {
   s["viewportCrosshairPickHalfPxY"] = st.viewportCrosshairPickHalfPxY;
 
   // Viewport background
+  s["viewportUseCustomBackground"] = st.viewportUseCustomBackground;
   s["viewportBgR"]                 = st.viewportBgR;
   s["viewportBgG"]                 = st.viewportBgG;
   s["viewportBgB"]                 = st.viewportBgB;
@@ -517,6 +520,7 @@ bool SaveUserStartupPrefs(const AppCommandState& st) {
   s["objectSnapGlyphHalfPx"]      = st.objectSnapGlyphHalfPx;
   s["gripSizePx"]                 = st.gripSizePx;
 
+  s["displayShowRolloverTooltips"] = st.displayShowRolloverTooltips;
   j["settings"] = std::move(s);
   try {
     if (const auto dir = path.parent_path(); !dir.empty()) {

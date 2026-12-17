@@ -1,8 +1,9 @@
 #include "EditorChrome.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include <QEnterEvent>
 #include <QMouseEvent>
 #include "EditorWindow.hpp"
-#include "TopographicArtwork.hpp"
+#include <GoSurvey/Qt/WindowChrome.hpp>
 #include <QApplication>
 #include <QMetaObject>
 #include <QLabel>
@@ -24,104 +25,73 @@
 #include <QToolButton>
 #include <QPixmap>
 #include <QVBoxLayout>
-#include <QWindow>
 #include <algorithm>
 #include <array>
 #include <utility>
 #ifdef _WIN32
 #include <windows.h>
-#include <windowsx.h>
 #endif
-
-namespace {
-class TitleStrip final : public QWidget {
-public:
-  explicit TitleStrip(QMainWindow* window) : QWidget(window), m_Window(window) { setObjectName("editorTitleBar"); window->installEventFilter(this); }
-protected:
-  void paintEvent(QPaintEvent*) override {
-    QPainter painter(this);
-    const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    if (!dark) {
-      painter.fillRect(rect(), palette().color(QPalette::Window));
-      return;
-    }
-    QLinearGradient background(0, 0, width(), height());
-    background.setColorAt(0.0, QColor("#171b1e"));
-    background.setColorAt(0.65, QColor("#1d2226"));
-    background.setColorAt(1.0, QColor("#282e33"));
-    painter.fillRect(rect(), background);
-    static const QPixmap terrain = [] {
-      QPixmap image(500, 366);
-      image.fill(Qt::transparent);
-      QPainter artwork(&image);
-      qtArtwork::DrawTerrainContours(artwork, QRectF(0, 0, 500, 366), true, .80);
-      return image;
-    }();
-    painter.drawPixmap(width() - 600, -170, terrain);
-  }
-
-  bool eventFilter(QObject* watched, QEvent* event) override {
-    if (watched == m_Window && event->type() == QEvent::WindowStateChange)
-      if (auto* button = findChild<QToolButton*>("windowMaximize")) button->setText(m_Window->isMaximized() ? "❐" : "□");
-    return QWidget::eventFilter(watched, event);
-  }
-  void mousePressEvent(QMouseEvent* event) override {
-    if (event->button() == Qt::LeftButton && m_Window->windowHandle()) {
-#ifdef _WIN32
-      const QPoint global = event->globalPosition().toPoint();
-      const qreal ratio = m_Window->devicePixelRatioF();
-      const LPARAM screenPosition = MAKELPARAM(qRound(global.x() * ratio), qRound(global.y() * ratio));
-      const HWND hwnd = reinterpret_cast<HWND>(m_Window->winId());
-      ReleaseCapture();
-      SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, screenPosition);
-      event->accept();
-      return;
-#else
-      m_Window->windowHandle()->startSystemMove();
-      event->accept();
-      return;
-#endif
-    }
-    QWidget::mousePressEvent(event);
-  }
-  void mouseDoubleClickEvent(QMouseEvent* event) override {
-    if (event->button() == Qt::LeftButton) m_Window->isMaximized() ? m_Window->showNormal() : m_Window->showMaximized();
-  }
-private:
-  QMainWindow* m_Window;
-};
-
-}
 
 void EditorWindow::BuildTitleBar(QMenu* applicationMenu) {
-  auto* strip = new TitleStrip(this);
-  strip->setFixedHeight(28);
-  auto* row = new QHBoxLayout(strip); row->setContentsMargins(4, 0, 0, 0); row->setSpacing(2);
-  auto* app = new QToolButton(strip); app->setObjectName("applicationMenu");
-  app->setAccessibleName("GoSurvey application menu"); app->setToolTip("GoSurvey application menu (Alt+F)");
-  app->setIcon(windowIcon()); app->setIconSize(QSize(20, 20)); app->setFixedSize(28, 24); app->setAutoRaise(true);
-  app->setMenu(applicationMenu); app->setPopupMode(QToolButton::InstantPopup);
+  auto* strip = CreateWindowTitleBar(*this);
+  auto* row = new QHBoxLayout(strip);
+  row->setContentsMargins(10, 0, 6, 0);
+  row->setSpacing(4);
+  auto* app = new QToolButton(strip);
+  app->setObjectName("applicationMenu");
+  app->setText("GoSurvey");
+  app->setAccessibleName("GoSurvey application menu");
+  app->setToolTip("GoSurvey application menu (Alt+F)");
+  app->setIcon(windowIcon());
+  app->setIconSize(QSize(18, 18));
+  app->setFixedHeight(28);
+  app->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  app->setMenu(applicationMenu);
+  app->setPopupMode(QToolButton::InstantPopup);
   row->addWidget(app);
   connect(new QShortcut(QKeySequence("Alt+F"), this), &QShortcut::activated, app, &QToolButton::showMenu);
+
+  auto* quick = new QFrame(strip);
+  quick->setObjectName("titleQuickActions");
+  auto* tools = new QHBoxLayout(quick);
+  tools->setContentsMargins(6, 0, 0, 0);
+  tools->setSpacing(3);
   for (const auto& command : {"NEW", "OPEN", "QSAVE", "UNDO", "REDO"}) {
     const auto actions = findChildren<QAction*>("command_" + QString(command));
     if (actions.empty()) continue;
-    auto* tool = new QToolButton(strip); tool->setObjectName("quick_" + QString(command));
-    tool->setDefaultAction(actions.first()); tool->setIconSize(QSize(16, 16)); tool->setFixedSize(26, 24); tool->setAutoRaise(true);
-    row->addWidget(tool);
+    if (QString(command) == "UNDO") {
+      auto* divider = new QFrame(quick);
+      divider->setObjectName("titleQuickDivider");
+      divider->setFixedSize(1, 14);
+      tools->addWidget(divider, 0, Qt::AlignVCenter);
+    }
+    auto* tool = new QToolButton(quick);
+    tool->setObjectName("quick_" + QString(command));
+    tool->setDefaultAction(actions.first());
+    tool->setIconSize(QSize(16, 16));
+    tool->setFixedSize(28, 27);
+    tool->setAutoRaise(true);
+    tools->addWidget(tool);
   }
-  row->addSpacing(8);
-  m_WindowTitle = new QLabel(windowTitle(), strip); m_WindowTitle->setAttribute(Qt::WA_TransparentForMouseEvents);
-  m_WindowTitle->setObjectName("windowBrandTitle");
-  m_WindowTitle->setMinimumWidth(0); row->addWidget(m_WindowTitle, 1);
-  auto control = [&](const char* name, const char* label, const char* glyph) {
-    auto* button = new QToolButton(strip); button->setObjectName(name); button->setAccessibleName(label); button->setToolTip(label);
-    button->setText(QString::fromUtf8(glyph)); button->setFont(QFont("Segoe UI", 11)); button->setFixedSize(42, 28); button->setAutoRaise(true); row->addWidget(button); return button;
-  };
-  connect(control("windowMinimize", "Minimize", "−"), &QToolButton::clicked, this, &QWidget::showMinimized);
-  auto* maximize = control("windowMaximize", "Maximize / Restore", "□");
-  connect(maximize, &QToolButton::clicked, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
-  connect(control("windowClose", "Close", "×"), &QToolButton::clicked, this, &QWidget::close);
+  row->addWidget(quick);
+  row->addStretch(1);
+  auto* drawingTitle = new QLabel(strip);
+  drawingTitle->setObjectName("titleActiveDrawing");
+  drawingTitle->setTextFormat(Qt::PlainText);
+  drawingTitle->setAlignment(Qt::AlignCenter);
+  drawingTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  drawingTitle->setAttribute(Qt::WA_TransparentForMouseEvents);
+  row->addWidget(drawingTitle, 2);
+  row->addStretch(1);
+  if (!m_DevelopmentBranchLabel.isEmpty()) {
+    auto* branch = new QLabel(m_DevelopmentBranchLabel, strip);
+    branch->setObjectName("titleBranch");
+    branch->setTextFormat(Qt::PlainText);
+    branch->setAttribute(Qt::WA_TransparentForMouseEvents);
+    branch->setMaximumWidth(240);
+    row->addWidget(branch);
+  }
+  AddWindowCaptionButtons(*this, *row, true, true, true);
   setMenuWidget(strip);
 }
 
@@ -152,60 +122,7 @@ bool EditorWindow::nativeEvent(const QByteArray& type, void* message, qintptr* r
     *result = FALSE;
     return true;
   }
-  if (msg->message == WM_NCCALCSIZE) {
-    // Keep the custom Qt title bar inside the full client area while retaining the
-    // native sizing/caption styles that Windows uses for resize and Snap Assist.
-    // A maximized frame window overhangs the monitor by its sizing border on every side; pull the
-    // client area back in so the edges of the app are not cut off by the screen.
-    if (msg->wParam && IsZoomed(msg->hwnd)) {
-      auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(msg->lParam); // NOLINT(performance-no-int-to-ptr): Win32 encodes NCCALCSIZE_PARAMS* in LPARAM.
-      const UINT dpi = GetDpiForWindow(msg->hwnd);
-      const int borderX = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-      const int borderY = GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-      params->rgrc[0].left += borderX;
-      params->rgrc[0].right -= borderX;
-      params->rgrc[0].top += borderY;
-      params->rgrc[0].bottom -= borderY;
-    }
-    *result = 0;
-    return true;
-  }
-  if (msg->message == WM_NCHITTEST) {
-    POINT point{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
-    ScreenToClient(msg->hwnd, &point);
-    const qreal ratio = devicePixelRatioF();
-    const int edge = qMax(1, qRound(8 * ratio));
-    const int logicalX = qRound(point.x / ratio), logicalY = qRound(point.y / ratio);
-    if (!isMaximized() && !isFullScreen()) {
-      const bool left = point.x < edge, right = point.x >= qRound(width() * ratio) - edge;
-      const bool top = point.y < edge, bottom = point.y >= qRound(height() * ratio) - edge;
-      if (top && left) *result = HTTOPLEFT;
-      else if (top && right) *result = HTTOPRIGHT;
-      else if (bottom && left) *result = HTBOTTOMLEFT;
-      else if (bottom && right) *result = HTBOTTOMRIGHT;
-      else if (left) *result = HTLEFT;
-      else if (right) *result = HTRIGHT;
-      else if (top) *result = HTTOP;
-      else if (bottom) *result = HTBOTTOM;
-      else goto titleHitTest;
-      return true;
-    }
-titleHitTest:
-    {
-      auto* title = findChild<QWidget*>("editorTitleBar");
-      const QPoint local(logicalX, logicalY);
-      if (title && title->geometry().contains(local)) {
-        QWidget* child = childAt(local);
-        while (child && child != title) {
-          if (qobject_cast<QToolButton*>(child)) break;
-          child = child->parentWidget();
-        }
-        if (child == title) { *result = HTCAPTION; return true; }
-      }
-      *result = HTCLIENT;
-    }
-    return true;
-  }
+  if (HandleWindowFrameEvent(*this, message, result)) return true;
   if (msg->message == WM_ENTERSIZEMOVE) {
     BeginInteractiveResize();
   } else if (msg->message == WM_EXITSIZEMOVE) {
@@ -233,7 +150,7 @@ enum class CommandBarGlyphKind { DragGrip, OptionsMenu, HistoryShow, HistoryHide
 
 QPixmap CommandBarGlyph(CommandBarGlyphKind kind, qreal dpr) {
   const bool light = qApp->property("cadLightTheme").toBool();
-  const QColor color(light ? "#66727e" : "#93a1ad");
+  const QColor color(QtNeutral(!light, 12));
   QPixmap pixmap(QSize(16, 16) * dpr);
   pixmap.setDevicePixelRatio(dpr);
   pixmap.fill(Qt::transparent);

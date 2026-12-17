@@ -296,6 +296,14 @@ MTEXT keeps its paragraph breaks and text style font, such as `romans.shx`.
 
 ---
 
+## Line labels
+
+**Ribbon:** Annotate → Labels & Tables → Add Labels. **Command:** `ADDLINELABELS`.
+
+The **Add Labels** window labels lines and straight polyline segments in one of twelve Civil 3D line
+label styles: bearing, distance, grid or geodetic direction, grade or slope. A label follows its line
+when the line moves or changes, and is erased with it. See [[Commands/addlinelabels]].
+
 ## Tables
 
 **Ribbon:** Annotate → Tables. **Commands:** `TABLE`, `ADDPOINTTABLE`, `DATAEXTRACTION`.

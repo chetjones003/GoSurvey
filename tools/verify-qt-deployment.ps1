@@ -71,11 +71,16 @@ foreach ($marker in $markers) {
 $stage = Join-Path $work "qt-deployment-$PID"
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
+$resLink = Join-Path $stage 'resources'
 try {
   foreach ($file in $deployedFiles) { Copy-Item -LiteralPath $file.FullName -Destination $stage }
-  foreach ($directory in 'qt-plugins', 'resources') {
-    Copy-Item -LiteralPath (Join-Path $runtime $directory) -Destination $stage -Recurse
-  }
+  $srcPlugins = Join-Path $runtime 'qt-plugins'
+  $dstPlugins = Join-Path $stage 'qt-plugins'
+  & robocopy $srcPlugins $dstPlugins /E /MT:2 /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
+  if ($LASTEXITCODE -ge 8) { Fail "robocopy failed ($LASTEXITCODE) staging qt-plugins" }
+  # resources/ holds data assets only (no DLLs); a junction avoids copying ~275 MB of CS-MAP/wiki
+  # files on every run while keeping DLL/exe isolation intact.
+  New-Item -ItemType Junction -Path $resLink -Target (Join-Path $runtime 'resources') | Out-Null
 
   $savedPath = $env:PATH
   $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -97,6 +102,7 @@ try {
   }
   Copy-Item -LiteralPath $shot -Destination (Join-Path $work 'qt-deployment-smoke.png') -Force
 } finally {
+  if (Test-Path -LiteralPath $resLink) { [IO.Directory]::Delete($resLink) }
   if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
 

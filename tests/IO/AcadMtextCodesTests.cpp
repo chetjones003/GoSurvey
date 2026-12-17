@@ -80,3 +80,10 @@ TEST_CASE("AutoCAD MTEXT list markers and indentation import as nested lists", "
   CHECK(MtextRichNormalize(AcadMtextToRichWire(AcadMtextWireFromRich(rich, "Arial", 2.5))) ==
         MtextRichNormalize(rich));
 }
+
+TEST_CASE("AutoCAD dimension text decodes its codes, and plain text writes back without font codes", "[mtextcodes][issue1818]") {
+  CHECK(AcadMtextToRichWire(R"(\A1;90\U+00B001'33")") == "90\xC2\xB0" "01'33\"");
+  CHECK(AcadMtextToRichWire(R"(<>\X1.5 MIN)") == "<>\n1.5 MIN");  // \X: the text below the dimension line
+  CHECK(AcadMtextWireFromRich("90\xC2\xB0" "01'33\"", "romans.shx", 0.0) == "90\xC2\xB0" "01'33\"");
+  CHECK(AcadMtextWireFromRich(R"(C:\temp {a})", "Arial", 0.0) == R"(C:\\temp \{a\})");
+}

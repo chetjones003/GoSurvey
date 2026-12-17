@@ -92,7 +92,9 @@ void RefreshFeatureLineLinks(AppCommandState& st, std::vector<std::string>& log)
 void RefreshAlignmentOffsetsOnly(AppCommandState& st, std::vector<std::string>& log);
 void RunAlignmentSurface(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 /// REQ-492.5 viewport drag of a station label. Begin returns false when no label lies within \p tolWorld of (lx,ly).
-[[nodiscard]] bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float tolWorld);
+/// Refused, with a message in \p log, when the nearest label belongs to an alignment on a locked layer (#1814).
+[[nodiscard]] bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float tolWorld,
+                                              std::vector<std::string>* log);
 void ApplyAlignmentLabelDrag(AppCommandState& st, float lx, float ly);
 /// Commit (\p commit true) takes one undo step for the whole drag; cancel puts the label back where it was.
 void FinishAlignmentLabelDrag(AppCommandState& st, bool commit, std::vector<std::string>& log);

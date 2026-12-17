@@ -205,7 +205,10 @@ public:
   [[nodiscard]] bool HasRenderedFrame() const { return renderedW_ > 0 && renderedH_ > 0; }
   [[nodiscard]] int RenderedWidth() const { return renderedW_; }
   [[nodiscard]] int RenderedHeight() const { return renderedH_; }
-  void BlitRenderedFrame(unsigned int destinationFramebuffer, int width, int height) const;
+  /// The colour texture's allocated size: at least the rendered size, rounded up so resizes rarely reallocate.
+  /// The last frame is the bottom-left RenderedWidth() x RenderedHeight() of it.
+  [[nodiscard]] int ColorTextureWidth() const { return fbW_; }
+  [[nodiscard]] int ColorTextureHeight() const { return fbH_; }
 
   /// REQ-363 / ADR-064 (d): an online map tile's texture from top-row-first RGBA — linear filtered,
   /// clamped at the edges so neighbouring tiles meet without a seam. 0 on failure. Static: tiles are
@@ -215,8 +218,8 @@ public:
 
   /// REQ-308 — write the last-rendered viewport image as a 24-bit BMP, downscaled so its longer
   /// side is at most \p maxDim. Best-effort: returns false and writes nothing on any failure.
-  /// Call right after RenderScene for the drawing being pictured.
-  [[nodiscard]] bool CaptureThumbnailBmp(const char* pathUtf8, int maxDim) const;
+  /// Call right after RenderScene with the same tuning to preserve fine linework against its clear color.
+  [[nodiscard]] bool CaptureThumbnailBmp(const char* pathUtf8, int maxDim, const RenderTuning& tuning) const;
 
   /// One library part's geometry, ready to be drawn as a palette thumbnail (ADR-062 / REQ-350).
   ///
@@ -268,6 +271,13 @@ private:
   void DestroyMultisamplePass();
   bool EnsureShader();
   void DestroyShader();
+  /// glDrawArrays(GL_LINES, first, count), antialiased: with lineProgram_ or vcLineProgram_ bound, draws through
+  /// its AA twin at SetLineWidth's width and the current viewport, then rebinds it. Any other program draws
+  /// plain 1 px lines.
+  void DrawLines(int first, int count) const;
+  /// The width, in device pixels, of the lines DrawLines draws next. Kept here rather than in glLineWidth:
+  /// a core forward-compatible context refuses widths above 1, and the AA shaders draw the width themselves.
+  void SetLineWidth(float px) { lineWidthPx_ = px; }
   static void Ortho(float left, float right, float bottom, float top, float nearp, float farp,
                     float* outColMajor);
 
@@ -316,6 +326,20 @@ private:
 
   unsigned int lineProgram_ = 0;
   unsigned int vcLineProgram_ = 0;
+  /// A line program and its antialiased twin for GL_LINES (DrawLines), with the uniform locations DrawLines
+  /// copies across, looked up once at link. -1 where a program has no such uniform.
+  struct AaLineProgram {
+    unsigned int base = 0;
+    unsigned int aa = 0;
+    /// uMVP, uClipPlane, uColor, uPaperInk in \p base, then in \p aa.
+    int baseLoc[4]{-1, -1, -1, -1};
+    int aaLoc[4]{-1, -1, -1, -1};
+    int viewportPxLoc = -1;
+    int lineWidthPxLoc = -1;
+    int filterCoverageLoc = -1;
+  };
+  AaLineProgram aaLines_[2];  ///< lineProgram_'s twin, then vcLineProgram_'s
+  float lineWidthPx_ = 1.f;   ///< SetLineWidth
   /// `uClipPlane` in each clipped program (REQ-341), looked up once at link rather than every frame.
   int clipLocLine_ = -1;
   int clipLocVcLine_ = -1;

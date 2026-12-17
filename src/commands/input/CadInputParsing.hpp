@@ -60,11 +60,12 @@ bool ParseWorldPointD(const std::string& raw, double* ox, double* oy, bool allow
 ///
 /// \p wz (optional, issue #371 follow-up) receives the ortho-adjusted world Z when the locked UCS
 /// axis maps onto world Z, e.g. squaring to a Front/Left/Right-style UCS's vertical axis. Left
-/// untouched when \p wz is null, when ORTHO/POLAR did not fire, or under the World UCS (ORTHO never
-/// touches Z there). A caller that commits or previews a point's elevation independently (via
-/// \c CadCommitElevation / \c uiCursorWorldZ) MUST pass \p wz and use the value it comes back with
-/// instead of re-deriving Z from the raw cursor, or the lock silently fails to reach the render or
-/// the committed geometry even though \p wx / \p wy report a locked point.
+/// untouched when \p wz is null, when ORTHO/POLAR did not fire, or under the World UCS in plan view
+/// (ORTHO never touches Z there; orbited, it locks Z to the anchor's). A caller that commits or
+/// previews a point's elevation independently (via \c CadCommitElevation / \c uiCursorWorldZ) MUST
+/// pass \p wz and use the value it comes back with instead of re-deriving Z from the raw cursor, or
+/// the lock silently fails to reach the render or the committed geometry even though \p wx / \p wy
+/// report a locked point.
 void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
                                    bool ortho, float anchorZ = std::numeric_limits<float>::quiet_NaN(),
                                    float targetZ = std::numeric_limits<float>::quiet_NaN(),
@@ -110,16 +111,21 @@ void ApplySegmentAngleLockToWorldPick(float anchorX, float anchorY, float lockUx
 void ApplySegmentAngleLockToWorldPick(double anchorX, double anchorY, double lockUx, double lockUy, double* wx,
                                       double* wy, bool forwardOnly);
 
+/// True when ORTHO can compare plain world X/Y deltas: the World UCS in plan view. Any other UCS, or
+/// an orbited view, needs the screen-aware UCS path (\ref OrthoUcsDirectDistancePoint for typed
+/// distances).
+bool OrthoUsesFlatWorldAxes(const AppCommandState& st);
+
 /// ORTHO axis unit vector from the draft anchor toward the crosshair, converting the world-space crosshair
 /// into local storage first (REQ-047). False if the crosshair coincides with the anchor.
 /// The pure form lives in `OrthoConstrain.hpp` as \c OrthoUnitTowardPoint (both points in one frame).
 bool OrthoUnitTowardUiCursorFromAnchor(const AppCommandState& st, double* ux, double* uy);
 
 /// Direct-distance entry under a UCS (issue #371 5th follow-up): the UCS/screen-aware counterpart of
-/// \ref OrthoUnitTowardUiCursorFromAnchor, for every UCS other than World. Runs the anchor and the
-/// raw cursor hit through the same UCS-ortho decision \ref ApplyOrthoConstrainFromAnchor uses and
-/// returns the point \p dist units from the anchor along whichever axis it locked onto, landing in
-/// the plane through the anchor. Publishes the resulting elevation through
+/// \ref OrthoUnitTowardUiCursorFromAnchor, for every case \ref OrthoUsesFlatWorldAxes rejects. Runs
+/// the anchor and the raw cursor hit through the same UCS-ortho decision
+/// \ref ApplyOrthoConstrainFromAnchor uses and returns the point \p dist units from the anchor along
+/// whichever axis it locked onto, landing in the plane through the anchor. Publishes the resulting elevation through
 /// \c AppCommandState::resolvedPointZ (which \c CadCommitElevation reads), so the caller's ordinary
 /// commit path picks it up unchanged. False when the cursor coincides with the anchor's locked
 /// direction.

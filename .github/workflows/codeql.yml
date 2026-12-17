@@ -47,7 +47,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Ensure Ninja
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           if (Get-Command ninja -ErrorAction SilentlyContinue) {
             Write-Host "Using $((Get-Command ninja).Source) ($(ninja --version))"
@@ -75,13 +75,9 @@ jobs:
           queries: security-and-quality
           config-file: ./.github/codeql/codeql-config.yml
 
-      - name: Configure
-        run: cmake --preset ninja-release
-
-      # Only the shipping application is traced: the test suite (GoSurveyTests) was ~20 of the ~43
-      # build minutes and is not code CodeQL needs to scan.
+      # Only the shipping application is traced; disable prebuilt app libs so CodeQL scans C++ sources.
       - name: Build
-        run: cmake --build --preset ninja-release --target GoSurveyQt
+        run: .\build.bat -DGOSURVEY_PREBUILT_APP_LIBS=OFF --target GoSurveyQt
 
       - name: Perform CodeQL analysis
         id: analyze
@@ -91,7 +87,7 @@ jobs:
           output: sarif-results
 
       - name: Fail on error-severity findings
-        shell: pwsh
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $sarifFiles = Get-ChildItem -Path sarif-results -Filter *.sarif -Recurse -ErrorAction SilentlyContinue
           if (-not $sarifFiles) { Write-Host "No SARIF output found - nothing to check."; exit 0 }

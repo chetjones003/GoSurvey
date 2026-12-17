@@ -339,8 +339,9 @@ dyninput::Live CadDynInputLive(const AppCommandState& cmd, const CadDynInputProm
   const bool world = ucs::IsWorld(u);
   const ray3d::Vec3 cursor{wx, wy, wz};
   // Absolute readings are in the frame a typed point is read in (REQ-154): world under the WCS,
-  // the active UCS otherwise — so an untouched box commits exactly the number it shows.
-  const ray3d::Vec3 abs = world ? cursor : ucs::WorldToUcs(u, cursor);
+  // the active UCS otherwise (a level frame's Z as the elevation, #1797) — so an untouched box
+  // commits exactly the number it shows.
+  const ray3d::Vec3 abs = world ? cursor : ucs::WorldToTypedPoint(u, cursor);
   ray3d::Vec3 rel{0.0, 0.0, 0.0};
   if (prompt.haveBase) {
     const ray3d::Vec3 d = ray3d::Sub(cursor, prompt.baseWorld);
