@@ -19,6 +19,16 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
+## 0.8.84
+
+- Typed Z coordinates now use the absolute elevation in level frames and the UCS Z in tilted frames, and solid and pipe commands correctly place points in a tilted UCS.
+- ORTHO now follows the screen-aware UCS axes in orbited views, and drafting guides no longer obscure the line from its start point to the cursor.
+- Center object snaps can now find circular and elliptical solid rims, including through the Shift+right-click Center override.
+- REVOLVE can create hollow solids from straight-edged profiles, and SUBTRACT supports coaxial stepped bores and socket cuts in cylindrical, stepped, or tapered flanges.
+- In 2D Wireframe, picks now favor the object nearest the cursor; during SUBTRACT, picking skips the source solids so you can select cutters or start a selection window.
+- Tab-locked dynamic input now remains available through viewport refreshes while the shortcut menu is opening or being dismissed.
+- The Start workspace and Settings have been refreshed with drawing cards, previews, project actions, more preferences, and a model background color setting; the window chrome and crosshair have also been refined.
+
 ## 0.8.66
 
 - Lines and polylines are now exactly the length you type, and clicked or snapped points stay exactly where you put them. Previously a typed distance such as 7.699 could be drawn as 7.6988.
