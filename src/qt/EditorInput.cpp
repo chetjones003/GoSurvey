@@ -218,6 +218,10 @@ bool EditorWindow::DynamicInputAcceptsInput() const {
 void EditorWindow::ResetDraftingInput() {
   m_DynamicReset = true;
   for (auto& field : m_DynamicGroup.f) field = {};
+  // A hidden field keeps its text; clear it so it cannot show the last value when it reappears (#1791).
+  // A shown field is left alone: Refresh rewrites it, and clearing it here would move the caret mid-edit.
+  for (auto* edit : m_DynamicFields)
+    if (edit && !edit->isVisible()) { const QSignalBlocker block(edit); edit->clear(); }
   m_Viewport->draftCorner.reset();
 }
 
@@ -236,7 +240,9 @@ void EditorWindow::UpdateDraftingInputFromCommandLine(const QString& text) {
 }
 
 QString EditorWindow::DraftingInputText() const {
-  if (!m_DynamicGeometry.pointEntry) return m_DynamicFields[0]->text();
+  // A value prompt's field mirrors the command line, which every submit path clears; the field is
+  // only redrawn while it is shown, so it can hold an earlier step's value (#1791).
+  if (!m_DynamicGeometry.pointEntry) return m_Command->text();
   const auto live = CadDynInputLive(m_State, m_DynamicGeometry, m_DynamicGroup.mode,
       m_DynamicCursor.x, m_DynamicCursor.y, m_DynamicCursor.z);
   QString text = QString::fromStdString(
@@ -292,7 +298,7 @@ void EditorWindow::UpdateCommandLineFromDraftingInput() {
   m_Command->setText(text);
 }
 
-void EditorWindow::RefreshDraftingInput(const QString& hint) {
+void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
   if (!m_DynamicInput) return;
   const auto previousCorner = std::exchange(m_Viewport->draftCorner, std::nullopt);
   for (const auto& entry : {std::pair{"draftOrtho", m_State.orthoMode}, {"draftPolar", m_State.polarMode},
@@ -306,12 +312,14 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
     prompt.haveBase = true; prompt.baseWorld = prompt.ucsPolarBase;
     prompt.initialMode = dyninput::Mode::RelativePolar;
   }
-  if (m_DynamicReset || (!hint.isEmpty() && hint != m_DynamicHint) ||
+  // Refresh passes the current step's prompt, empty included: an empty one must not leave the last
+  // command's prompt on the card (#1791). Cursor moves pass none and keep the prompt shown.
+  if (m_DynamicReset || (hint && *hint != m_DynamicHint) ||
       prompt.initialMode != m_DynamicGroup.initial) {
     dyninput::Reset(m_DynamicGroup, prompt.initialMode, prompt.showZ);
     m_DynamicReset = false;
   }
-  if (!hint.isEmpty()) m_DynamicHint = hint;
+  if (hint) m_DynamicHint = *hint;
   m_DynamicGeometry = prompt;
   m_DynamicGroup.showZ = prompt.showZ;
   const bool active = m_State.activeDrawingIdx > 0 && m_State.active != AppCommandState::Kind::None &&
