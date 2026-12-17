@@ -22,7 +22,7 @@ constexpr int kQtNeutralSteps = 20;
 /// Step `step` (1..20) of the neutral scale.
 inline const char* QtNeutral(bool dark, int step) {
   static const char* const kDark[kQtNeutralSteps] = {
-      "#1f2429", "#262e36", "#2f3840", "#37424d", "#404d59", "#4a5864", "#546370", "#606e79", "#6b7986", "#768591",
+      "#1b2025", "#222930", "#29323a", "#323c46", "#3b4752", "#465460", "#51606d", "#5e6c77", "#6a7885", "#768591",
       "#82919c", "#8e9da9", "#99a9b6", "#a6b5c1", "#b5c1cb", "#c4cdd3", "#cfdae2", "#dee6ed", "#edf3f8", "#ffffff"};
   static const char* const kLight[kQtNeutralSteps] = {
       "#ffffff", "#eff2f5", "#dfe5eb", "#cfd8e1", "#c1cad5", "#b3bec8", "#a4b1be", "#97a4b2", "#8c97a2", "#7f8b98",

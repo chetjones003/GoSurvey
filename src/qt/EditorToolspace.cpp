@@ -597,9 +597,9 @@ class ToolspaceDockTitleBar final : public QWidget {
   explicit ToolspaceDockTitleBar(QDockWidget* dock, const QString& title, DockEmblem emblem)
       : QWidget(dock), m_Dock(dock), m_EmblemKind(emblem) {
     setObjectName("toolspaceTitleBar");
-    setFixedHeight(30);
     auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(9, 0, 5, 0);
+    // QDockWidget reserves the title widget's size hint above the panel.
+    row->setContentsMargins(9, 4, 5, 4);
     row->setSpacing(6);
 
     m_Emblem = new QLabel(this);

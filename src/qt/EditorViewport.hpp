@@ -57,11 +57,13 @@ public:
   /// A press at 'point' on the ViewCube (face, arrow or home) sets the view it stands for.
   void ClickViewCube(QPointF point);
   void SetGrid(bool enabled) { m_Grid = enabled; update(); }
+  QColor ModelBackgroundColor() const;
   void InvalidateGeometry();
   void CancelSelectionBox();
   void SyncSelectionBoxAnchor();
   bool CancelGripEdit();
   bool IsRendererReady() const { return m_Ready; }
+  bool VerifyFullViewportCrosshair();
   void BeginWindowResizePreview();
   void EndWindowResizePreview();
   void UpdateWindowResizePreviewGeometry();

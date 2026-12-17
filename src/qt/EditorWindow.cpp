@@ -168,7 +168,7 @@ class TopographicStartBody final : public QWidget {
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     const bool dark = !qApp->property("cadLightTheme").toBool();
-    painter.fillRect(rect(), QColor(QtNeutral(dark, 3, 2)));
+    painter.fillRect(rect(), QColor(QtNeutral(dark, 2, 2)));
     if (!dark) return;
     const qreal cornerWidth = width() * .35;
     const qreal cornerHeight = cornerWidth * 220.0 / 300.0;
@@ -178,6 +178,153 @@ class TopographicStartBody final : public QWidget {
         QRectF(0, height() - cornerHeight, cornerWidth, cornerHeight), false, .75);
   }
 
+};
+
+enum class StartActionIcon { NewDrawing, OpenDrawing, NewProject, OpenProject };
+
+QIcon StartActionGlyph(StartActionIcon action) {
+  QIcon icon;
+  const bool folder = action == StartActionIcon::NewProject || action == StartActionIcon::OpenProject;
+  const bool create = action == StartActionIcon::NewDrawing || action == StartActionIcon::NewProject;
+  for (int scale : {1, 2, 3}) {
+    QPixmap pixmap(20 * scale, 20 * scale);
+    pixmap.setDevicePixelRatio(scale);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(action == StartActionIcon::NewDrawing ? QColor(Qt::white) : QColor("#6394aa"),
+                        1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    QPainterPath outline;
+    if (folder) {
+      outline.moveTo(2.5, 15.5);
+      outline.lineTo(2.5, 5.5);
+      outline.lineTo(7.5, 5.5);
+      outline.lineTo(9, 7);
+      outline.lineTo(17.5, 7);
+      outline.lineTo(17.5, 15.5);
+    } else {
+      outline.moveTo(4.5, 17.5);
+      outline.lineTo(4.5, 2.5);
+      outline.lineTo(11.5, 2.5);
+      outline.lineTo(15.5, 6.5);
+      outline.lineTo(15.5, 17.5);
+    }
+    outline.closeSubpath();
+    painter.drawPath(outline);
+    if (!folder) painter.drawPolyline(QPolygonF{QPointF(11.5, 2.5), QPointF(11.5, 6.5), QPointF(15.5, 6.5)});
+    const qreal y = folder ? 11.5 : 12.5;
+    painter.drawLine(QPointF(7.5, y), QPointF(12.5, y));
+    if (create)
+      painter.drawLine(QPointF(10, y - 2.5), QPointF(10, y + 2.5));
+    else
+      painter.drawPolyline(QPolygonF{QPointF(10.5, y - 2), QPointF(12.5, y), QPointF(10.5, y + 2)});
+    painter.end();
+    icon.addPixmap(pixmap);
+  }
+  return icon;
+}
+
+class StartHero final : public QWidget {
+public:
+  explicit StartHero(QWidget* parent) : QWidget(parent) {}
+
+protected:
+  void paintEvent(QPaintEvent*) override {
+    const bool dark = !qApp->property("cadLightTheme").toBool();
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF frame = QRectF(rect()).adjusted(.5, .5, -.5, -.5);
+    QPainterPath outline;
+    outline.addRoundedRect(frame, 15, 15);
+    QLinearGradient surface(frame.topLeft(), frame.topRight());
+    const QColor base(QtNeutral(dark, 4, 1));
+    surface.setColorAt(0, base);
+    surface.setColorAt(.64, base);
+    surface.setColorAt(1, QColor(dark ? "#1b3942" : "#d6e7e8"));
+    painter.fillPath(outline, surface);
+    painter.save();
+    painter.setClipPath(outline);
+    const int mapWidth = qMin(620, width() * 48 / 100);
+    const QRectF map(width() - mapWidth, 0, mapWidth, height());
+    painter.setPen(QColor(119, 162, 175, 34));
+    for (int x = width() - 28; x > map.left(); x -= 28) painter.drawLine(x, 0, x, height());
+    for (int y = 20; y < height(); y += 28)
+      painter.drawLine(QPointF(map.left(), y), QPointF(width(), y));
+    qtArtwork::DrawTerrainContours(painter, map.adjusted(0, -mapWidth * .26, 0, mapWidth * .27), true, .93);
+    QLinearGradient fade(map.left(), 0, map.left() + map.width() * .45, 0);
+    fade.setColorAt(0, base);
+    fade.setColorAt(1, Qt::transparent);
+    painter.fillRect(map, fade);
+    painter.restore();
+    painter.setPen(QColor(QtNeutral(dark, 7, 5)));
+    painter.drawPath(outline);
+  }
+};
+
+class RecentDrawingShelf final : public QWidget {
+public:
+  explicit RecentDrawingShelf(QWidget* parent) : QWidget(parent) {}
+
+  void SetColumns(bool cards) {
+    auto* grid = static_cast<QGridLayout*>(layout());
+    const int columns = cards ? std::clamp((width() + 12) / 228, 1, 3) : 1;
+    if (!grid || m_Columns == columns) return;
+    m_Columns = columns;
+    std::vector<QWidget*> items;
+    while (auto* item = grid->takeAt(0)) {
+      items.push_back(item->widget());
+      delete item;
+    }
+    for (int column = 0; column < 3; ++column) grid->setColumnStretch(column, column < columns ? 1 : 0);
+    if (items.size() == 1 && items.front()->objectName() == "recentDrawingEmptyState") {
+      grid->addWidget(items.front(), 0, 0, 1, columns);
+    } else {
+      for (std::size_t index = 0; index < items.size(); ++index)
+        grid->addWidget(items[index], int(index) / columns, int(index) % columns);
+    }
+  }
+
+  void SetCardView(bool cards) {
+    m_Cards = cards;
+    m_Columns = 0;
+    SetColumns(cards);
+  }
+
+protected:
+  void resizeEvent(QResizeEvent* event) override {
+    QWidget::resizeEvent(event);
+    SetColumns(m_Cards);
+  }
+
+private:
+  bool m_Cards = true;
+  int m_Columns = 0;
+};
+
+class RecentDrawingPreview final : public QWidget {
+public:
+  RecentDrawingPreview(const QPixmap& image, QWidget* parent) : QWidget(parent), m_Image(image) {
+    setFixedHeight(116);
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+  }
+
+protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter painter(this);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(rect()), 7, 7);
+    painter.setClipPath(clip);
+    const bool dark = !qApp->property("cadLightTheme").toBool();
+    painter.fillRect(rect(), QColor(QtNeutral(dark, 1, 3)));
+    const QSize fitted = m_Image.size().scaled(size(), Qt::KeepAspectRatio);
+    QRect dest(QPoint(), fitted);
+    dest.moveCenter(rect().center());
+    painter.drawPixmap(dest, m_Image);
+  }
+
+private:
+  QPixmap m_Image;
 };
 
 struct DrawingTemplateChoice {
@@ -239,20 +386,19 @@ QString DrawingProjectTag(const QString& drawingPath) {
 
 bool HasVisibleDrawingPreview(const QImage& image) {
   if (image.isNull()) return false;
-  const int stepX = std::max(1, image.width() / 240);
-  const int stepY = std::max(1, image.height() / 160);
-  int visible = 0;
-  int samples = 0;
-  for (int y = 0; y < image.height(); y += stepY) {
-    for (int x = 0; x < image.width(); x += stepX) {
-      const auto c = image.pixelColor(x, y);
-      const int high = std::max({c.red(), c.green(), c.blue()});
-      const int low = std::min({c.red(), c.green(), c.blue()});
-      if (high > 58 || high - low > 24) ++visible;
-      ++samples;
+  const QRgb background = image.pixel(0, 0);
+  // A line may occupy only a few pixels. Judge it against the canvas tone
+  // and allow for the low-contrast grid drawn over an empty viewport.
+  for (int y = 0; y < image.height(); ++y) {
+    for (int x = 0; x < image.width(); ++x) {
+      const QRgb pixel = image.pixel(x, y);
+      if (std::max({std::abs(qRed(pixel) - qRed(background)),
+                    std::abs(qGreen(pixel) - qGreen(background)),
+                    std::abs(qBlue(pixel) - qBlue(background))}) >= 18)
+        return true;
     }
   }
-  return samples > 0 && visible > samples / 1000;
+  return false;
 }
 
 void QueueRecentDrawing(AppCommandState& state, const std::string& path) {
@@ -367,14 +513,13 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   auto* start = new QWidget(m_Pages);
   start->setObjectName("startScreen");
   auto* startLayout = new QVBoxLayout(start);
-  startLayout->setContentsMargins(6, 6, 6, 6);
+  startLayout->setContentsMargins(0, 0, 0, 0);
   startLayout->setSpacing(0);
   const QString cardColor = "palette(alternate-base)";
   const QString edgeColor = "palette(mid)";
   const QString textColor = "palette(window-text)";
   const QString mutedColor = "palette(placeholder-text)";
   const QString primaryAccent = "palette(link)";
-  const QString secondaryAccent = "palette(mid)";
   const QString searchIcon = qApp->palette().color(QPalette::Window).lightness() < 128
       ? "icons/search_dark.svg" : "icons/search_light.svg";
 
@@ -383,105 +528,61 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   pageScroll->setFrameShape(QFrame::NoFrame);
   pageScroll->setWidgetResizable(true);
   pageScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  pageScroll->setStyleSheet("QScrollArea#startPageScroll { border:1px solid palette(mid); border-radius:6px; background:palette(window); }");
   auto* body = new TopographicStartBody(pageScroll);
   body->setObjectName("startPageBody");
   auto* bodyLayout = new QVBoxLayout(body);
-  bodyLayout->setContentsMargins(10, 7, 10, 6);
-  bodyLayout->setSpacing(6);
+  bodyLayout->setContentsMargins(28, 24, 28, 24);
+  bodyLayout->setSpacing(24);
 
-  auto* welcome = new QWidget(body);
+  auto* welcome = new StartHero(body);
   auto* welcomeLayout = new QVBoxLayout(welcome);
-  welcomeLayout->setContentsMargins(0, 0, 0, 0);
-  welcomeLayout->setSpacing(1);
-  auto* welcomeTitle = new QLabel("Welcome to GoSurvey", welcome);
+  welcomeLayout->setContentsMargins(26, 24, 26, 24);
+  welcomeLayout->setSpacing(16);
+  auto* welcomeTitle = new QLabel("Drawing workspace", welcome);
   welcomeTitle->setObjectName("startWelcomeTitle");
-  welcomeTitle->setStyleSheet(QString("font-size:22px; font-weight:700; color:%1; border:0;").arg(textColor));
+  welcomeTitle->setStyleSheet(QString("font-size:36px; font-weight:700; color:%1; border:0;").arg(textColor));
   welcomeLayout->addWidget(welcomeTitle);
   bodyLayout->addWidget(welcome);
 
   auto* actionRow = new QHBoxLayout();
   actionRow->setContentsMargins(0, 0, 0, 0);
-  actionRow->setSpacing(8);
-  // The row sits inside a resizable QScrollArea. Keep its child size hints in the
-  // scroll area's minimum-size calculation so DPI/style changes cannot squeeze
-  // the two-line cards down to a single line.
+  actionRow->setSpacing(10);
   actionRow->setSizeConstraint(QLayout::SetMinimumSize);
-  auto addActionCard = [&](const QString& name, const QString& iconName, const QString& titleText,
-                           const QString& description, const QString& accent,
+  auto addActionCard = [&](const QString& name, StartActionIcon icon, const QString& titleText,
                            std::function<void()> action) {
-    auto* card = new QPushButton(body);
+    auto* card = new QPushButton(titleText, welcome);
     card->setObjectName(name);
     card->setAccessibleName(titleText);
     card->setCursor(Qt::PointingHandCursor);
-    // Leave enough vertical room for both labels when Windows text scaling enlarges
-    // the system font. A 48 px card lets the two rows collide on high-DPI displays.
-    card->setMinimumHeight(64);
-    card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    card->setStyleSheet(QString(
-        "QPushButton#%1 { text-align:left; background:%2; border:1px solid %3; border-left:3px solid %4; border-radius:8px; padding:0; min-height:64px; }"
-        "QPushButton#%1:hover { background:%5; border-color:%6; }"
-        "QPushButton#%1:pressed { background:%7; }")
-        .arg(name, cardColor, edgeColor, accent,
-             "palette(midlight)", accent, "palette(mid)"));
-    auto* top = new QHBoxLayout(card);
-    top->setContentsMargins(8, 4, 8, 4);
-    top->setSpacing(8);
-    auto* icon = new QLabel(card);
-    icon->setObjectName(name + "Icon");
-    icon->setProperty("cadIcon", iconName);
-    icon->setProperty("cadIconSize", QSize(26, 26));
-    icon->setPixmap(CadCommandIcon(iconName).pixmap(26, 26));
-    icon->setAttribute(Qt::WA_TransparentForMouseEvents);
-    top->addWidget(icon);
-    auto* cardLayout = new QVBoxLayout();
-    cardLayout->setContentsMargins(0, 0, 0, 0);
-    cardLayout->setSpacing(2);
-    cardLayout->setSizeConstraint(QLayout::SetMinimumSize);
-    top->addLayout(cardLayout, 1);
-    auto* arrow = new QLabel("→", card);
-    arrow->setStyleSheet(QString("font-size:15px; color:%1; border:0;").arg(mutedColor));
-    arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
-    top->addWidget(arrow);
-    auto* heading = new QLabel(titleText, card);
-    heading->setMinimumHeight(18);
-    heading->setStyleSheet(QString("font-size:14px; font-weight:650; color:%1; border:0;").arg(textColor));
-    heading->setAttribute(Qt::WA_TransparentForMouseEvents);
-    cardLayout->addWidget(heading);
-    auto* copy = new QLabel(description, card);
-    copy->setWordWrap(true);
-    copy->setMinimumHeight(30);
-    copy->setStyleSheet(QString("color:%1; border:0;").arg(mutedColor));
-    copy->setAttribute(Qt::WA_TransparentForMouseEvents);
-    cardLayout->addWidget(copy);
+    card->setProperty("startHeroAction", true);
+    card->setIcon(StartActionGlyph(icon));
+    card->setIconSize(QSize(20, 20));
     connect(card, &QPushButton::clicked, this, [action = std::move(action)] { action(); });
-    actionRow->addWidget(card, 1);
+    actionRow->addWidget(card);
   };
-  addActionCard("startNewDrawing", "New_Drawing.png", "New drawing",
-                "Start a fresh survey drawing with a template.", primaryAccent,
+  addActionCard("startNewDrawing", StartActionIcon::NewDrawing, "New drawing",
                 [this] { NewDrawing(); });
-  addActionCard("startOpenDrawing", "Open.png", "Open drawing",
-                "Browse your files and open an existing drawing.", primaryAccent,
+  addActionCard("startOpenDrawing", StartActionIcon::OpenDrawing, "Open drawing",
                 [this] { Submit("OPEN"); });
-  addActionCard("startNewProject", "New_Drawing.png", "New project",
-                "Create a project and its first drawing.", primaryAccent,
+  actionRow->addSpacing(3);
+  addActionCard("startNewProject", StartActionIcon::NewProject, "New project",
                 [this] { NewProject(); });
-  addActionCard("startOpenProject", "Open.png", "Open project",
-                "Open an existing GoSurvey project.", primaryAccent,
+  addActionCard("startOpenProject", StartActionIcon::OpenProject, "Open project",
                 [this] { Submit("OPENPROJECT"); });
-  bodyLayout->addLayout(actionRow);
+  actionRow->addStretch(1);
+  welcomeLayout->addLayout(actionRow);
 
   auto* columns = new QBoxLayout(QBoxLayout::LeftToRight);
   columns->setObjectName("startContentColumns");
-  columns->setSpacing(8);
+  columns->setSpacing(22);
   auto* drawingsPanel = new QWidget(body);
   drawingsPanel->setObjectName("startRecentDrawingsPanel");
   auto* drawingsLayout = new QVBoxLayout(drawingsPanel);
   drawingsLayout->setContentsMargins(0, 0, 0, 0);
-  drawingsLayout->setSpacing(6);
+  drawingsLayout->setSpacing(12);
   auto* recentHeader = new QHBoxLayout();
   auto* drawingsHeading = new QLabel("Recent drawings", drawingsPanel);
-  drawingsHeading->setStyleSheet(QString("font-size:15px; font-weight:650; color:%1;").arg(textColor));
+  drawingsHeading->setStyleSheet(QString("font-size:23px; font-weight:700; color:%1;").arg(textColor));
   recentHeader->addWidget(drawingsHeading, 1);
   m_RecentSearch = new QLineEdit(drawingsPanel);
   m_RecentSearch->setObjectName("recentDrawingSearch");
@@ -515,14 +616,14 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   recentOptionsLayout->setSpacing(7);
   auto* gridMode = new QToolButton(drawingsPanel);
   gridMode->setObjectName("recentGridMode");
-  gridMode->setText("Grid");
+  gridMode->setText("Cards");
   gridMode->setCheckable(true);
   auto* listMode = new QToolButton(drawingsPanel);
   listMode->setObjectName("recentListMode");
   listMode->setText("List");
   listMode->setCheckable(true);
-  m_RecentListView = true;
-  listMode->setChecked(true);
+  gridMode->setChecked(!m_RecentListView);
+  listMode->setChecked(m_RecentListView);
   connect(gridMode, &QToolButton::clicked, this, [this, gridMode, listMode] {
     m_RecentListView = false;
     gridMode->setChecked(true);
@@ -543,12 +644,10 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   sort->setMaximumWidth(120);
   recentOptionsLayout->addWidget(sort);
   recentOptionsLayout->addStretch();
-  recentOptions->hide();
   drawingsLayout->addWidget(recentOptions);
-  connect(seeAllRecent, &QToolButton::clicked, this, [this, seeAllRecent, recentOptions] {
+  connect(seeAllRecent, &QToolButton::clicked, this, [this, seeAllRecent] {
     m_RecentShowAll = !m_RecentShowAll;
     seeAllRecent->setText(m_RecentShowAll ? "Show less  ‹" : "See all  ›");
-    recentOptions->setVisible(m_RecentShowAll);
     RefreshRecentDrawings();
   });
   auto* recentColumnsWidget = new QWidget(drawingsPanel);
@@ -566,23 +665,10 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   addRecentColumn("LOCATION", 2);
   recentColumns->addSpacing(30);
   drawingsLayout->addWidget(recentColumnsWidget);
-  m_RecentTiles = new QWidget(drawingsPanel);
+  m_RecentTiles = new RecentDrawingShelf(drawingsPanel);
   m_RecentTiles->setObjectName("recentDrawingTiles");
-  auto* recentScroll = new QScrollArea(drawingsPanel);
-  recentScroll->setObjectName("recentDrawingsScroll");
-  recentScroll->setFrameShape(QFrame::NoFrame);
-  recentScroll->setWidgetResizable(true);
-  recentScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  recentScroll->setWidget(m_RecentTiles);
-  // QScrollArea makes its content opaque by default; keep the terrain visible
-  // through the open space between drawing cards.
-  m_RecentTiles->setAutoFillBackground(false);
-  recentScroll->viewport()->setAutoFillBackground(false);
-  recentScroll->setStyleSheet("QScrollArea#recentDrawingsScroll { background:transparent; border:0; }");
-  recentScroll->setMinimumHeight(54);
-  recentScroll->setMaximumHeight(80);
-  recentScroll->setMaximumHeight(QWIDGETSIZE_MAX);
-  drawingsLayout->addWidget(recentScroll, 1);
+  drawingsLayout->addWidget(m_RecentTiles);
+  drawingsLayout->addStretch(1);
   connect(m_RecentSearch, &QLineEdit::textChanged, this, [this] { RefreshRecentDrawings(); });
   connect(sort, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) { RefreshRecentDrawings(); });
   columns->addWidget(drawingsPanel, 2);
@@ -590,17 +676,17 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   auto* sidePanel = new QWidget(body);
   sidePanel->setObjectName("startRightColumn");
   sidePanel->setMinimumWidth(340);
-  sidePanel->setMaximumWidth(560);
+  sidePanel->setMaximumWidth(370);
   auto* sideColumn = new QVBoxLayout(sidePanel);
   sideColumn->setContentsMargins(0, 0, 0, 0);
-  sideColumn->setSpacing(4);
+  sideColumn->setSpacing(12);
 
   auto* projectsCard = new QFrame(sidePanel);
   projectsCard->setObjectName("startProjectsCard");
   projectsCard->setStyleSheet(QString("QFrame#startProjectsCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* projectsLayout = new QVBoxLayout(projectsCard);
-  projectsLayout->setContentsMargins(6, 5, 6, 5);
-  projectsLayout->setSpacing(3);
+  projectsLayout->setContentsMargins(14, 12, 14, 12);
+  projectsLayout->setSpacing(8);
   auto* projectsHeader = new QHBoxLayout();
   auto* projectsHeading = new QLabel("Projects", projectsCard);
   projectsHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
@@ -650,91 +736,109 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   });
   sideColumn->addWidget(projectsCard);
 
+  auto sidebarHeading = [](const QString& title, QWidget* parent) {
+    auto* heading = new QLabel(title, parent);
+    heading->setObjectName("startSidebarHeading");
+    return heading;
+  };
+  auto sidebarLink = [&](QWidget* parent, const QString& title, const QString& detail,
+                         const QString& iconName, bool resource) {
+    auto* link = new QToolButton(parent);
+    link->setProperty("startSidebarLink", true);
+    link->setAccessibleName(title);
+    link->setAccessibleDescription(detail);
+    link->setToolTip(detail);
+    link->setCursor(Qt::PointingHandCursor);
+    link->setMinimumHeight(resource ? 55 : 70);
+    link->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto* layout = new QBoxLayout(resource ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom, link);
+    layout->setContentsMargins(9, 7, 9, 7);
+    layout->setSpacing(resource ? 9 : 5);
+    auto* icon = new QLabel(link);
+    icon->setObjectName("startLinkIcon");
+    icon->setAlignment(Qt::AlignCenter);
+    icon->setFixedSize(30, 30);
+    icon->setProperty("cadIcon", iconName);
+    icon->setProperty("cadIconSize", QSize(17, 17));
+    icon->setPixmap(CadCommandIcon(iconName).pixmap(17, 17));
+    icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+    layout->addWidget(icon, 0, resource ? Qt::AlignVCenter : Qt::AlignLeft);
+    auto* caption = new QVBoxLayout;
+    caption->setSpacing(2);
+    auto* label = new QLabel(title, link);
+    label->setObjectName("startLinkTitle");
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    caption->addWidget(label);
+    if (resource) {
+      auto* summary = new QLabel(detail, link);
+      summary->setObjectName("startLinkDetail");
+      summary->setWordWrap(true);
+      summary->setAttribute(Qt::WA_TransparentForMouseEvents);
+      caption->addWidget(summary);
+    }
+    layout->addLayout(caption, 1);
+    if (resource) {
+      auto* arrow = new QLabel("↗", link);
+      arrow->setObjectName("startLinkArrow");
+      arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+      layout->addWidget(arrow);
+    }
+    return link;
+  };
+
   auto* quickCard = new QFrame(sidePanel);
   quickCard->setObjectName("startQuickLinksCard");
-  quickCard->setStyleSheet(QString("QFrame#startQuickLinksCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* quickLayout = new QVBoxLayout(quickCard);
-  quickLayout->setContentsMargins(6, 5, 6, 5);
-  quickLayout->setSpacing(3);
-  auto* quickHeading = new QLabel("Quick links", quickCard);
-  quickHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
-  quickLayout->addWidget(quickHeading);
-  auto* quickGrid = new QGridLayout();
-  quickGrid->setSpacing(5);
-  auto addQuickLink = [&](const QString& label, const QString& detail, const QString& icon, int column,
-                          const QString& accent, std::function<void()> action) {
-    auto* link = new QToolButton(quickCard);
+  quickLayout->setContentsMargins(13, 12, 13, 13);
+  quickLayout->setSpacing(10);
+  quickLayout->addWidget(sidebarHeading("Quick links", quickCard));
+  auto* quickGrid = new QGridLayout;
+  quickGrid->setSpacing(8);
+  quickGrid->setColumnStretch(0, 1);
+  quickGrid->setColumnStretch(1, 1);
+  auto addQuickLink = [&](const QString& label, const QString& detail, const QString& icon, int index,
+                          std::function<void()> action) {
+    auto* link = sidebarLink(quickCard, label, detail, icon, false);
     link->setObjectName("startQuickLink");
-    link->setAccessibleName(label);
-    link->setAccessibleDescription(detail);
-    link->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    QString linkText = label;
-    linkText.replace("&", "&&");
-    link->setText(linkText);
-    link->setToolTip(label + " — " + detail);
-    link->setIcon(CadCommandIcon(icon));
-    link->setProperty("cadIcon", icon);
-    link->setIconSize(QSize(20, 20));
-    link->setMinimumHeight(44);
-    link->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  link->setStyleSheet(QString("QToolButton { color:%1; background:transparent; border:0; border-radius:6px; padding:3px 3px; font-size:12px; font-weight:600; } QToolButton:hover { background:palette(midlight); border:0; }")
-                            .arg(textColor, accent));
     connect(link, &QToolButton::clicked, this, [action = std::move(action)] { action(); });
-    quickGrid->addWidget(link, 0, column);
+    quickGrid->addWidget(link, index / 2, index % 2);
   };
-  addQuickLink("Templates", "Use a survey template", "c3d_newfolder.png", 0, secondaryAccent,
+  addQuickLink("Templates", "Start with a survey template", "c3d_newfolder.png", 0,
                [this] { NewDrawing(); });
-  addQuickLink("Survey setup", "Drawing units & plot scale", "c3d_dwgsettings.png", 1, secondaryAccent,
+  addQuickLink("Survey setup", "Drawing units and plot scale", "c3d_dwgsettings.png", 1,
                [this] { ShowUnits(); });
-  addQuickLink("Import points", "Import survey point files", "Import.png", 2, secondaryAccent,
+  addQuickLink("Import points", "Import a survey point file", "Import.png", 2,
                [this] { Submit("IMPORTPOINTS"); });
-  addQuickLink("Application settings", "Customize GoSurvey", "settings.png", 3, secondaryAccent,
+  addQuickLink("Settings", "Customize GoSurvey", "settings.png", 3,
                [this] { ShowSettings(); });
   quickLayout->addLayout(quickGrid);
   sideColumn->addWidget(quickCard);
 
   auto* resourcesCard = new QFrame(sidePanel);
   resourcesCard->setObjectName("startLearningCard");
-  resourcesCard->setStyleSheet(QString("QFrame#startLearningCard { background:%1; border:1px solid %2; border-radius:8px; }").arg(cardColor, edgeColor));
   auto* resourcesLayout = new QVBoxLayout(resourcesCard);
-  resourcesLayout->setContentsMargins(6, 5, 6, 5);
-  resourcesLayout->setSpacing(1);
-  auto* resourcesHeader = new QHBoxLayout();
-  auto* resourcesHeading = new QLabel("Learning resources", resourcesCard);
-  resourcesHeading->setStyleSheet(QString("font-size:13px; font-weight:650; color:%1; border:0;").arg(textColor));
-  resourcesHeader->addWidget(resourcesHeading, 1);
+  resourcesLayout->setContentsMargins(13, 12, 13, 13);
+  resourcesLayout->setSpacing(8);
+  auto* resourcesHeader = new QHBoxLayout;
+  resourcesHeader->addWidget(sidebarHeading("Learning resources", resourcesCard), 1);
   auto* resourcesSeeAll = new QToolButton(resourcesCard);
   resourcesSeeAll->setText("View all  ›");
   resourcesSeeAll->setCursor(Qt::PointingHandCursor);
-  resourcesSeeAll->setStyleSheet(QString("QToolButton { color:%1; border:0; padding:3px; } QToolButton:hover { color:%2; }").arg(primaryAccent, "palette(link)"));
+  resourcesSeeAll->setStyleSheet(QString("QToolButton { color:%1; border:0; padding:3px; }").arg(primaryAccent));
   resourcesHeader->addWidget(resourcesSeeAll);
   resourcesLayout->addLayout(resourcesHeader);
   auto addResourceLink = [&](const QString& title, const QString& detail, const QString& icon,
                              const QString& url, const QString& objectName) {
-    auto* link = new QToolButton(resourcesCard);
+    auto* link = sidebarLink(resourcesCard, title, detail, icon, true);
     link->setObjectName(objectName);
-    link->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    link->setIcon(CadCommandIcon(icon));
-    link->setProperty("cadIcon", icon);
-    link->setIconSize(QSize(16, 16));
-    QString linkTitle = title;
-    linkTitle.replace("&", "&&");
-    link->setText(linkTitle + "    ›");
-    link->setToolTip(title + " — " + detail);
-    link->setAccessibleName(title);
-    link->setAccessibleDescription(detail);
-    link->setMinimumHeight(24);
-    link->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    link->setStyleSheet(QString("QToolButton { text-align:left; color:%1; background:transparent; border:0;  padding:1px 4px; font-size:12px; font-weight:550; } QToolButton:hover { background:%2; }")
-                            .arg(textColor, "palette(midlight)", secondaryAccent));
     connect(link, &QToolButton::clicked, this, [url] { QDesktopServices::openUrl(QUrl(url)); });
     resourcesLayout->addWidget(link);
   };
-  addResourceLink("Getting started", "Install and make your first drawing", "app.png",
-                  "https://gosurveycad.com/docs/", "startGettingStartedLink");
-  addResourceLink("User guide", "Guides, reference and workflows", "app.png",
+  addResourceLink("Getting started", "Make your first drawing", "app.png",
+                  "https://gosurveycad.com/docs/getting-started", "startGettingStartedLink");
+  addResourceLink("User guide", "Workflows and command reference", "Web_Light.png",
                   "https://gosurveycad.com/docs/", "startUserGuideLink");
-  addResourceLink("Help & support", "Find answers and contact support", "app.png",
+  addResourceLink("Help & support", "Ask a question or report an issue", "info.png",
                   "https://github.com/chetjones003/GoSurvey/issues/new", "startFeedbackLink");
   connect(resourcesSeeAll, &QToolButton::clicked, this, [] {
     QDesktopServices::openUrl(QUrl("https://gosurveycad.com/docs/"));
@@ -2053,8 +2157,9 @@ void EditorWindow::Refresh() {
   if (auto* ribbon = findChild<QToolBar*>("ribbonBar")) ribbon->setVisible(drawingActive);
   m_Tabs->setVisible(true);
   statusBar()->setVisible(drawingActive);
-  for (auto* button : findChildren<QToolButton*>())
-    if (button->objectName().startsWith("quick_")) button->setVisible(drawingActive);
+  if (auto* quick = findChild<QWidget*>("titleQuickActions")) quick->setVisible(drawingActive);
+  if (auto* title = findChild<QLabel*>("titleActiveDrawing"))
+    title->setText(drawingActive ? m_Tabs->tabText(m_State.activeDrawingIdx) : QString());
   const bool toolspaceRequested = m_State.toolspaceVisibilityRequested;
   if (toolspaceRequested) {
     m_State.toolspaceVisibilityRequested = false;
@@ -2085,11 +2190,6 @@ void EditorWindow::Refresh() {
   const QString commandHint = QString::fromUtf8(activePrompt.data(), static_cast<int>(activePrompt.size()));
   RefreshCommandBarPrompt(commandHint);
   RefreshDraftingInput(commandHint);
-  if (m_WindowTitle) {
-    const auto title = m_DevelopmentBranchLabel.isEmpty()
-        ? QString("GoSurvey") : QString("GoSurvey — ") + m_DevelopmentBranchLabel;
-    m_WindowTitle->setText(title); setWindowTitle(title);
-  }
   RefreshProperties();
   RefreshLayers();
   RefreshToolspace();
@@ -2182,14 +2282,17 @@ void EditorWindow::RefreshRecentDrawings() {
   if (!m_RecentTiles) return;
   if (auto* old = m_RecentTiles->layout()) {
     while (auto* item = old->takeAt(0)) {
-      if (item->widget()) item->widget()->deleteLater();
+      if (auto* widget = item->widget()) {
+        widget->hide();
+        widget->deleteLater();
+      }
       delete item;
     }
     delete old;
   }
-  auto* rows = new QVBoxLayout(m_RecentTiles);
+  auto* rows = new QGridLayout(m_RecentTiles);
   rows->setContentsMargins(0, 0, 0, 0);
-  rows->setSpacing(3);
+  rows->setSpacing(m_RecentListView ? 4 : 12);
   const auto dir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
   auto entries = recent::Load(dir / "gosurvey-recent.json");
   const QString query = m_RecentSearch ? m_RecentSearch->text().trimmed() : QString();
@@ -2202,18 +2305,12 @@ void EditorWindow::RefreshRecentDrawings() {
     std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
   if (auto* gridMode = findChild<QToolButton*>("recentGridMode")) gridMode->setChecked(!m_RecentListView);
   if (auto* listMode = findChild<QToolButton*>("recentListMode")) listMode->setChecked(m_RecentListView);
-  const size_t visibleEntries = (m_RecentShowAll || !query.isEmpty()) ? entries.size() : std::min<size_t>(5, entries.size());
+  constexpr size_t previewLimit = 6;
+  const size_t visibleEntries = (m_RecentShowAll || !query.isEmpty()) ? entries.size() : std::min(previewLimit, entries.size());
   if (auto* seeAll = findChild<QToolButton*>("recentSeeAll"))
-    seeAll->setVisible(!entries.empty());
-  if (auto* scroll = findChild<QScrollArea*>("recentDrawingsScroll")) {
-    const bool hasVisibleRecentDrawings = visibleEntries > 0;
-    scroll->setMinimumHeight(hasVisibleRecentDrawings ? 200 : 54);
-    scroll->setMaximumHeight(hasVisibleRecentDrawings ? QWIDGETSIZE_MAX : 80);
-    if (auto* panel = findChild<QWidget*>("startRecentDrawingsPanel"); panel && panel->layout())
-      panel->layout()->setAlignment(scroll, hasVisibleRecentDrawings ? Qt::Alignment{} : Qt::AlignTop);
-    if (auto* columnHeaders = findChild<QWidget*>("recentDrawingColumnHeaders"))
-      columnHeaders->setVisible(hasVisibleRecentDrawings);
-  }
+    seeAll->setVisible(entries.size() > previewLimit || m_RecentShowAll);
+  if (auto* columnHeaders = findChild<QWidget*>("recentDrawingColumnHeaders"))
+    columnHeaders->setVisible(m_RecentListView && visibleEntries > 0);
   const auto recentDrawingStore = std::make_shared<const std::filesystem::path>(dir / "gosurvey-recent.json");
   const bool dark = qApp->palette().color(QPalette::Window).lightness() < 128;
   const QString cardBg = QtNeutral(dark, 4, 1);
@@ -2228,19 +2325,23 @@ void EditorWindow::RefreshRecentDrawings() {
     const QString lastOpened = opened.toString("d MMM yyyy\nHH:mm");
     const QString projectTag = DrawingProjectTag(path);
     const QString folder = QDir::toNativeSeparators(QFileInfo(path).absolutePath());
-    const auto thumbPath = dir / "thumbnails" / std::filesystem::path(QString::fromUtf8(entry.thumb.c_str()).toStdWString());
-    const QImage savedThumbnail(QString::fromStdWString(thumbPath.wstring()));
+    QImage savedThumbnail;
+    if (!entry.thumb.empty()) {
+      const auto thumbPath = dir / "thumbnails" / std::filesystem::u8path(entry.thumb);
+      savedThumbnail.load(QString::fromStdWString(thumbPath.wstring()));
+    }
     QPixmap thumbnail;
     if (HasVisibleDrawingPreview(savedThumbnail)) {
       thumbnail = QPixmap::fromImage(savedThumbnail);
     } else {
       thumbnail = QPixmap(320, 144);
-      thumbnail.fill(QColor(QtNeutral(dark, 3, 18)));
+      thumbnail.fill(QColor(QtNeutral(dark, 1, 3)));
       QPainter painter(&thumbnail);
       painter.setRenderHint(QPainter::Antialiasing);
-      painter.setPen(QColor(dark ? QtAccentFor(true).strong : QtNeutral(dark, 5)));
-      painter.setFont(QFont("Segoe UI", 24, QFont::DemiBold));
-      painter.drawText(thumbnail.rect(), Qt::AlignCenter, "DWG");
+      qtArtwork::DrawTerrainContours(painter, QRectF(0, 0, 320, 180), true, .55);
+      painter.setPen(QColor(QtAccentFor(dark).strong));
+      painter.setFont(QFont("Segoe UI", 19, QFont::DemiBold));
+      painter.drawText(thumbnail.rect(), Qt::AlignCenter, QFileInfo(path).suffix().toUpper());
     }
     const auto openRecentDrawing = [this, path, recentDrawingStore]() noexcept {
       RunUiActionSafely([&] {
@@ -2294,19 +2395,46 @@ void EditorWindow::RefreshRecentDrawings() {
     if (!m_RecentListView) {
       auto* tile = new QToolButton(m_RecentTiles);
       tile->setObjectName("recentDrawingTile");
-      tile->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-      tile->setText(name + "\n" + opened.toString("d MMM yyyy"));
-      tile->setIcon(QIcon(thumbnail));
-      tile->setIconSize(QSize(132, 52));
-      tile->setFixedSize(150, 104);
-      tile->setStyleSheet(QString("QToolButton#recentDrawingTile { border:1px solid %1; border-radius:7px; background:%2; padding:7px; } QToolButton#recentDrawingTile:hover { border-color:%4; background:%3; }")
+      tile->setAccessibleName("Open " + name);
+      tile->setToolTip(path);
+      tile->setCursor(Qt::PointingHandCursor);
+      tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+      tile->setMinimumHeight(200);
+      tile->setStyleSheet(QString("QToolButton#recentDrawingTile { border:1px solid %1; border-radius:11px; background:%2; padding:0; } QToolButton#recentDrawingTile:hover, QToolButton#recentDrawingTile:focus { border-color:%4; background:%3; }")
                               .arg(cardEdge, cardBg, cardHover, QtAccentFor(dark).strong));
+      auto* card = new QVBoxLayout(tile);
+      card->setContentsMargins(8, 8, 8, 9);
+      card->setSpacing(6);
+      card->addWidget(new RecentDrawingPreview(thumbnail, tile));
+      auto* caption = new QHBoxLayout;
+      auto* nameLabel = new QLabel(name, tile);
+      nameLabel->setTextFormat(Qt::PlainText);
+      nameLabel->setStyleSheet("font-size:15px; font-weight:650;");
+      nameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+      nameLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+      caption->addWidget(nameLabel, 1);
+      auto* more = new QToolButton(tile);
+      more->setText("⋮");
+      more->setAccessibleName("Actions for " + name);
+      more->setToolTip("Drawing actions");
+      more->setFixedSize(26, 24);
+      connect(more, &QToolButton::clicked, this, [more, showDrawingMenu] {
+        showDrawingMenu(more, more->mapToGlobal(QPoint(0, more->height())));
+      });
+      caption->addWidget(more);
+      card->addLayout(caption);
+      const QString details = QString("%1  ·  %2")
+          .arg(QFileInfo(path).suffix().toUpper(), opened.toString("d MMM yyyy"));
+      auto* metadata = new QLabel(details, tile);
+      metadata->setStyleSheet(QString("font-size:12px; color:%1;").arg(QtNeutral(dark, 15, 13)));
+      metadata->setAttribute(Qt::WA_TransparentForMouseEvents);
+      card->addWidget(metadata);
       tile->setContextMenuPolicy(Qt::CustomContextMenu);
       connect(tile, &QWidget::customContextMenuRequested, this, [tile, showDrawingMenu](const QPoint& pos) {
         showDrawingMenu(tile, tile->mapToGlobal(pos));
       });
       connect(tile, &QToolButton::clicked, this, openRecentDrawing);
-      rows->addWidget(tile);
+      rows->addWidget(tile, int(index), 0);
       ++index;
       continue;
     }
@@ -2378,7 +2506,7 @@ void EditorWindow::RefreshRecentDrawings() {
       showDrawingMenu(tile, tile->mapToGlobal(pos));
     });
     connect(tile, &QToolButton::clicked, this, openRecentDrawing);
-    rows->addWidget(tile);
+    rows->addWidget(tile, int(index), 0);
     ++index;
   }
   if (!index) {
@@ -2389,10 +2517,10 @@ void EditorWindow::RefreshRecentDrawings() {
     empty->setWordWrap(true);
     empty->setStyleSheet(QString("color:%1; background:%2; border:1px solid %3; border-radius:7px; padding:6px; font-size:13px;")
         .arg(QtNeutral(dark, 16, 14), cardBg, cardEdge));
-    rows->addWidget(empty);
-  } else {
-    rows->addStretch(1);
+    empty->setMinimumHeight(76);
+    rows->addWidget(empty, 0, 0);
   }
+  static_cast<RecentDrawingShelf*>(m_RecentTiles)->SetCardView(!m_RecentListView);
 }
 
 void EditorWindow::RefreshRecentProjects() {
@@ -2513,6 +2641,35 @@ void EditorWindow::RefreshRecentProjects() {
 }
 
 bool EditorWindow::RunSmokeChecks(QString& error) {
+  QImage sparseThumbnail(512, 280, QImage::Format_RGB32);
+  sparseThumbnail.fill(QColor("#202428"));
+  for (int x = 250; x < 270; ++x) sparseThumbnail.setPixelColor(x, 140, QColor("#a8b8c4"));
+  QImage emptyThumbnail(sparseThumbnail.size(), QImage::Format_RGB32);
+  emptyThumbnail.fill(QColor("#eff2f5"));
+  if (!HasVisibleDrawingPreview(sparseThumbnail) || HasVisibleDrawingPreview(emptyThumbnail)) {
+    error = "Recent drawing previews must keep sparse geometry and reject an empty light background";
+    return false;
+  }
+  if (const QString capture = qEnvironmentVariable("GOSURVEY_CAPTURE_START_PNG"); !capture.isEmpty())
+    grab().save(capture);
+  auto* cardsButton = findChild<QToolButton*>("recentGridMode");
+  auto* listButton = findChild<QToolButton*>("recentListMode");
+  if (!cardsButton || !listButton || !cardsButton->isChecked()) {
+    error = "Start did not default to recent drawing cards";
+    return false;
+  }
+  listButton->click();
+  const bool listSelected = m_RecentListView && listButton->isChecked();
+  cardsButton->click();
+  m_RecentSearch->setText("GoSurvey smoke search with no matching drawing {8a07f938}");
+  const auto* searchResult = m_RecentTiles->layout()->itemAt(0);
+  const bool searchEmpty = searchResult && searchResult->widget() &&
+                           searchResult->widget()->objectName() == "recentDrawingEmptyState";
+  m_RecentSearch->clear();
+  if (!listSelected || m_RecentListView || !searchEmpty) {
+    error = "Start did not switch drawing views or filter the recent drawings";
+    return false;
+  }
   // The window opens on the Start tab alone, whose viewport is never shown, so its renderer cannot
   // start. Open the first drawing, and give the renderer the event loop it needs to initialize.
   if (m_State.drawingTabs.size() < 2) CreateDrawingFromTemplate();
@@ -2573,6 +2730,29 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   while (!m_Viewport->IsRendererReady() && renderWait.elapsed() < 5000)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
   if (!m_Viewport->IsRendererReady()) { error = "OpenGL renderer failed to initialize"; return false; }
+  ShowLayers();
+  if (auto* layerDock = findChild<QDockWidget*>("layerManagerDock")) {
+    auto* title = layerDock->titleBarWidget();
+    const QRect panelRect = layerDock->widget()->geometry();
+    bool controlsVisible = true;
+    for (const auto* name : {"toolspaceFloatBtn", "toolspaceCloseBtn"}) {
+      auto* button = title->findChild<QToolButton*>(name);
+      controlsVisible &= button && button->visibleRegion().contains(button->rect()) &&
+                         !panelRect.intersects(QRect(button->mapTo(layerDock, QPoint()), button->size()));
+    }
+    delete layerDock;
+    if (!controlsVisible)
+      error = "Layer Properties title controls overlap the panel or are clipped";
+  } else {
+    error = "Layer Properties did not open";
+  }
+  if (!m_Viewport->VerifyFullViewportCrosshair()) {
+    if (!error.isEmpty()) error += "\n";
+    error += "A 100% crosshair must reach all four viewport edges and use one physical pixel per line";
+  }
+  if (!error.isEmpty()) {
+    return false;
+  }
   const QPoint cursor(m_Viewport->width() / 2, m_Viewport->height() / 2);
   SurveyPoint hoverPoint;
   hoverPoint.id = 741;
@@ -2581,6 +2761,8 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   hoverPoint.rawDescription = "Rollover check";
   m_State.drawing.surveyPoints.push_back(hoverPoint);
   const QPoint globalCursor = m_Viewport->mapToGlobal(cursor);
+  const bool rolloverOriginallyEnabled = m_State.displayShowRolloverTooltips;
+  m_State.displayShowRolloverTooltips = true;
   QEnterEvent enter(cursor, cursor, globalCursor);
   QCoreApplication::sendEvent(m_Viewport, &enter);
   QMouseEvent move(QEvent::MouseMove, cursor, cursor, globalCursor, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
@@ -2588,6 +2770,7 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   QEventLoop hoverWait;
   QTimer::singleShot(650, &hoverWait, &QEventLoop::quit);
   hoverWait.exec();
+  m_State.displayShowRolloverTooltips = rolloverOriginallyEnabled;
   const auto* hoverCard = m_Viewport->findChild<QLabel*>("viewportObjectHoverCard");
   const bool hoverVisible = hoverCard && hoverCard->isVisible() && hoverCard->text().contains("Survey point 741");
   bool navigationSnap = false;
@@ -2777,6 +2960,17 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
       m_State.activeDocSavedRevision != m_State.cadGpuRevision) {
     error = "First SAVE did not name the drawing and mark it saved"; return false;
   }
+  m_Viewport->grabFramebuffer();
+  const auto recentEntries = recent::Load(UserDataDirectory() / "gosurvey-recent.json");
+  const auto savedEntry = std::find_if(recentEntries.begin(), recentEntries.end(), [&](const recent::Entry& entry) {
+    return QDir::fromNativeSeparators(QString::fromUtf8(entry.path.c_str())) == drawingPath;
+  });
+  if (savedEntry == recentEntries.end() || savedEntry->thumb.empty() ||
+      !HasVisibleDrawingPreview(QImage(QString::fromStdWString(
+          (UserDataDirectory() / "thumbnails" / std::filesystem::u8path(savedEntry->thumb)).wstring())))) {
+    error = "The saved drawing did not get a visible recent thumbnail";
+    return false;
+  }
   auto loaded = std::make_unique<AppCommandState>();
   if (!OpenDrawingDocument(*loaded, drawingPath.toUtf8().constData(), m_Log) || loaded->drawing.lineCount() != 1) {
     error = "DWG round trip lost line geometry"; return false;
@@ -2906,6 +3100,46 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
     grab().save(shot);
   CloseInPlaceTextEditor(false);
   if (!VerifySurveyPointDisplayUndoSync(error)) return false;
+  const QColor previousBackground = m_Viewport->ModelBackgroundColor();
+  const bool hadCustomBackground = m_State.viewportUseCustomBackground;
+  const QColor testBackground("#374d63");
+  const auto chooseBackground = [&](QPushButton* button, const QColor& color) {
+    QTimer::singleShot(0, this, [color] {
+      if (auto* picker = qobject_cast<QColorDialog*>(QApplication::activeModalWidget())) {
+        picker->setCurrentColor(color);
+        QMetaObject::invokeMethod(picker, "accept");
+      }
+    });
+    button->click();
+  };
+  ShowSettings();
+  auto* settingsDialog = findChild<QDialog*>("applicationSettings");
+  auto* backgroundButton = settingsDialog ? settingsDialog->findChild<QPushButton*>("settingsViewportBackground") : nullptr;
+  auto* categories = settingsDialog ? settingsDialog->findChild<QListWidget*>("settingsCategories") : nullptr;
+  if (!backgroundButton || !categories || categories->findItems("Display", Qt::MatchExactly).isEmpty()) {
+    error = "Settings did not expose the viewport background under Display";
+    return false;
+  }
+  categories->setCurrentItem(categories->findItems("Display", Qt::MatchExactly).front());
+  if (const QString capture = qEnvironmentVariable("GOSURVEY_CAPTURE_SETTINGS_PNG"); !capture.isEmpty())
+    settingsDialog->grab().save(capture);
+  chooseBackground(backgroundButton, testBackground);
+  const bool staged = m_Viewport->ModelBackgroundColor() == previousBackground;
+  settingsDialog->findChild<QPushButton*>("settingsApply")->click();
+  const QImage backgroundFrame = m_Viewport->grabFramebuffer();
+  const QColor renderedBackground = backgroundFrame.pixelColor(3, 3);
+  auto reloadedSettings = std::make_unique<AppCommandState>();
+  LoadUserStartupPrefs(*reloadedSettings);
+  const bool savedBackground = reloadedSettings->viewportUseCustomBackground &&
+      QColor::fromRgbF(reloadedSettings->viewportBgR, reloadedSettings->viewportBgG,
+                      reloadedSettings->viewportBgB).name() == testBackground.name();
+  if (hadCustomBackground) chooseBackground(backgroundButton, previousBackground);
+  else settingsDialog->findChild<QPushButton*>("settingsResetViewportBackground")->click();
+  settingsDialog->findChild<QPushButton*>("settingsOk")->click();
+  if (!staged || !savedBackground || renderedBackground.name() != testBackground.name()) {
+    error = "The viewport background was not staged, saved, and rendered through Settings";
+    return false;
+  }
   Refresh();
   return true;
 }

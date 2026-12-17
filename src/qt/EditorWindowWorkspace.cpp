@@ -274,15 +274,12 @@ void EditorWindow::BuildRibbon() {
   viewMenu->addAction(zoomExtents);
   auto* appearance = viewMenu->addMenu("Appearance");
   auto* themes = new QActionGroup(this); themes->setExclusive(true);
+  themes->setObjectName("editorAppearanceActions");
   for (bool light : {false, true}) {
     auto* action = appearance->addAction(light ? "Classic light" : "Graphite");
     action->setCheckable(true); action->setChecked(qApp->property("cadLightTheme").toBool() == light); themes->addAction(action);
-    connect(action, &QAction::triggered, this, [this, light] {
-      ApplyQtAppearance(*qApp, light);
-      QSettings settings; settings.setValue("editor/lightTheme", light);
-      UpdateChromeIcons();
-      Refresh();
-    });
+    action->setData(light);
+    connect(action, &QAction::triggered, this, [this, light] { SetEditorAppearance(light); });
   }
   viewMenu->addSeparator();
   connect(viewMenu->addAction("Settings…"), &QAction::triggered, this, [this] { ShowSettings(); });
@@ -759,6 +756,20 @@ void EditorWindow::changeEvent(QEvent* event) {
   }
 }
 
+void EditorWindow::SetEditorAppearance(bool light) {
+  if (qApp->property("cadLightTheme").toBool() == light) return;
+  ApplyQtAppearance(*qApp, light);
+  QSettings().setValue("editor/lightTheme", light);
+  if (auto* themes = findChild<QActionGroup*>("editorAppearanceActions")) {
+    for (auto* action : themes->actions())
+      action->setChecked(action->data().toBool() == light);
+  }
+  UpdateChromeIcons();
+  RefreshRecentDrawings();
+  RefreshRecentProjects();
+  Refresh();
+}
+
 void EditorWindow::resizeEvent(QResizeEvent* event) {
   QMainWindow::resizeEvent(event);
   if (m_Viewport) m_Viewport->UpdateWindowResizePreviewGeometry();
@@ -769,7 +780,7 @@ void EditorWindow::resizeEvent(QResizeEvent* event) {
     if (columns->direction() != direction) columns->setDirection(direction);
   }
   if (auto* sidePanel = findChild<QWidget*>("startRightColumn")) {
-    const int maximum = compact ? QWIDGETSIZE_MAX : 460;
+    const int maximum = compact ? QWIDGETSIZE_MAX : 370;
     const int minimum = compact ? 0 : 340;
     if (sidePanel->maximumWidth() != maximum) sidePanel->setMaximumWidth(maximum);
     if (sidePanel->minimumWidth() != minimum) sidePanel->setMinimumWidth(minimum);

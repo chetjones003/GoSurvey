@@ -47,6 +47,7 @@ QString QtAsset(const QString& relative);
 #include <QPixmap>
 #include <QImage>
 #include <QLabel>
+#include <QScopedValueRollback>
 #include <QGraphicsDropShadowEffect>
 #include <QStringList>
 #include <QLayout>
@@ -636,6 +637,7 @@ void EditorViewport::paintGL() {
       }
       RenderTuning tuning;
       tuning.visualStyle = viewport.visualStyle;
+      tuning.smoothLineDisplay = m_State.gfxSmoothLineDisplay;
       ext.viewportFrozenLayers = &viewport.frozenLayers;
       // A layout is one page: the part of a viewport off the sheet shows on the background, not on more paper.
       const QPointF s0 = paperPoint(0, 0), s1 = paperPoint(layout.sheetWidthIn(), layout.sheetHeightIn());
@@ -803,14 +805,15 @@ void EditorViewport::paintGL() {
     if (editing) ext.viewportFrozenLayers = &editing->frozenLayers;
     RenderTuning tuning;
     tuning.visualStyle = EffectiveVisualStyle(m_State);
-    tuning.bgR = tuning.bgG = tuning.bgB = 0.f;
+    tuning.smoothLineDisplay = m_State.gfxSmoothLineDisplay;
+    const QColor background = ModelBackgroundColor();
+    tuning.bgR = static_cast<float>(background.redF());
+    tuning.bgG = static_cast<float>(background.greenF());
+    tuning.bgB = static_cast<float>(background.blueF());
     if (editing) {  // the viewport's paper
       tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f;
       tuning.paperInk = true;
     } else if (!qApp->property("cadLightTheme").toBool()) {
-      tuning.bgR = 32.f / 255.f;
-      tuning.bgG = 36.f / 255.f;
-      tuning.bgB = 40.f / 255.f;
       tuning.gridR = 0.12f;
       tuning.gridG = 0.20f;
       tuning.gridB = 0.20f;
@@ -1663,7 +1666,44 @@ std::optional<ray3d::Vec3> EditorViewport::DraftAnchor() const {
                      prompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, prompt.baseWorld.z};
 }
 
+bool EditorViewport::VerifyFullViewportCrosshair() {
+  const QPoint position(width() / 4, height() / 3);
+  const QScopedValueRollback cursor(m_Last, QPointF(position));
+  const QScopedValueRollback size(m_State.displayCrosshairSizePct, 100);
+  QImage image(this->size(), QImage::Format_ARGB32);
+  image.fill(Qt::transparent);
+  {
+    QPainter painter(&image);
+    DrawCursor(painter);
+  }
+  if (image.pixelColor(0, position.y()).alpha() == 0 ||
+      image.pixelColor(width() - 1, position.y()).alpha() == 0 ||
+      image.pixelColor(position.x(), 0).alpha() == 0 ||
+      image.pixelColor(position.x(), height() - 1).alpha() == 0)
+    return false;
+
+  QImage scaledImage(this->size() * 2, QImage::Format_ARGB32);
+  scaledImage.setDevicePixelRatio(2);
+  scaledImage.fill(Qt::transparent);
+  {
+    QPainter painter(&scaledImage);
+    DrawCursor(painter);
+  }
+  int horizontalPixels = 0;
+  int verticalPixels = 0;
+  for (int y = 0; y < scaledImage.height(); ++y)
+    horizontalPixels += scaledImage.pixelColor(0, y).alpha() != 0;
+  for (int x = 0; x < scaledImage.width(); ++x)
+    verticalPixels += scaledImage.pixelColor(x, 0).alpha() != 0;
+  return horizontalPixels == 1 && verticalPixels == 1;
+}
+
 // REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
+QColor EditorViewport::ModelBackgroundColor() const {
+  if (m_State.viewportUseCustomBackground)
+    return QColor::fromRgbF(m_State.viewportBgR, m_State.viewportBgG, m_State.viewportBgB);
+  return qApp->property("cadLightTheme").toBool() ? QColor(Qt::black) : QColor(32, 36, 40);
+}
 
 void EditorViewport::DrawCursor(QPainter& painter) {
   const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, static_cast<float>(width()), static_cast<float>(height()));
@@ -1672,7 +1712,7 @@ void EditorViewport::DrawCursor(QPainter& painter) {
                                         std::clamp(m_State.viewportCrosshairB, 0.f, 1.f));
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, false);
-  painter.setPen(QPen(color, 1.0));
+  painter.setPen(QPen(color, 0));
   painter.setBrush(Qt::NoBrush);
   double x = std::floor(m_Last.x()) + 0.5;
   double y = std::floor(m_Last.y()) + 0.5;
@@ -1688,9 +1728,14 @@ void EditorViewport::DrawCursor(QPainter& painter) {
   }
   const double half = static_cast<double>(shape.pickHalfPx);
   if (shape.arms) {
-    const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
-    painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
-    painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+    if (shape.fullViewport) {
+      painter.drawLine(QPointF(0, y), QPointF(width(), y));
+      painter.drawLine(QPointF(x, 0), QPointF(x, height()));
+    } else {
+      const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
+      painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
+      painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+    }
   }
   painter.drawRect(QRectF(x - half, y - half, half * 2.0, half * 2.0));
   painter.restore();

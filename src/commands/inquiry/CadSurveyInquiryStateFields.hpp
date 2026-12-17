@@ -208,6 +208,7 @@
   ray3d::Vec3 sectionPlaneGripAnchor{};
   ray3d::Vec3 sectionPlaneGripAxis{};
   /// Viewport background (model-space clear color): RGB 0–1. Default #141A24 steel-blue tint.
+  bool viewportUseCustomBackground = false;
   float viewportBgR = 0.08f;
   float viewportBgG = 0.10f;
   float viewportBgB = 0.14f;

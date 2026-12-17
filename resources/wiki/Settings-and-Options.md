@@ -2,11 +2,16 @@
 
 **View → Settings…**, **`OPTIONS`** / **`OP`** / **`SETTINGS`**, or right-click in the viewport ▸ **Options…**
 
-The dialog has eleven tabs. **Apply** writes the settings to
-`%APPDATA%\GoSurvey\gosurvey-user.json` and confirms `Settings applied (gosurvey-user.json).`;
-a failure says *Error: failed to write gosurvey-user.json (check directory permissions).*
+Choose a category in the sidebar. **Apply** saves your changes and keeps Settings open.
+**OK** saves and closes it. **Cancel** discards changes made since the last Apply.
 
-The top of the dialog reports the **Current profile** (`<<GoSurvey>>`) and the **Current drawing**.
+**Display** includes the application theme, the model viewport background, line smoothing,
+rollover tooltips, and the visual style for new blank drawings. **Use theme color** resets the
+model background. Paper layouts keep their sheet color.
+
+**Object Snap** contains the running 2D and 3D snap modes, tracking, aperture, and marker size.
+**MTEXT Editor** controls the formatting toolbar, ruler, and uppercase typing for text editing.
+**Survey Points** includes display precision and marker and label defaults for new blank drawings.
 
 ![Options dialog](wiki-img:12-options.png)
 

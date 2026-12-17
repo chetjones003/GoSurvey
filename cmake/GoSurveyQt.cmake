@@ -25,6 +25,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorRibbon.cpp
   src/qt/EditorChrome.cpp
   src/qt/CompactStyle.cpp
+  src/qt/WindowChrome.cpp
   src/qt/WindowPlacement.cpp
   src/qt/QtAppearance.cpp
   src/qt/QtSplash.cpp
@@ -83,7 +84,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/renderer/src/ViewportHatchPass.cpp
   src/renderer/src/ViewportThumbnailCapture.cpp
   src/pdf/src/PdfAttach.cpp
-  src/platform/WinFileDialogs.cpp
+  src/qt/QtFileDialogs.cpp
   src/platform/MapTilePlatform.cpp
   src/platform/HttpFetch.cpp
   src/update/UpdateService.cpp

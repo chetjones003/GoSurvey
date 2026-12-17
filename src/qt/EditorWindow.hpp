@@ -113,6 +113,7 @@ private:
   void EditRibbonPdf(const QString& field, const QString& value);
   void BuildTitleBar(QMenu* applicationMenu);
   void UpdateChromeIcons();
+  void SetEditorAppearance(bool light);
   void BuildDocks();
   void UpdateAdaptiveDocks();
   void BuildDraftingInput();
@@ -357,7 +358,6 @@ private:
   QString m_DynamicDefault;    ///< that prompt's blank-Enter default
   ray3d::Vec3 m_DynamicCursor{};
   bool m_DynamicReset = true;
-  QLabel* m_WindowTitle = nullptr;
   QDockWidget* m_PropertiesDock = nullptr;
   QDockWidget* m_ToolspaceDock = nullptr;
   QPointer<PdfWindow> m_LastActivePdf;

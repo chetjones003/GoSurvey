@@ -65,6 +65,7 @@
 #include <chrono>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QTabWidget>
 #include <QPainter>
 #include <functional>
@@ -76,6 +77,7 @@
 #include <QRadioButton>
 #include <QScreen>
 #include <QStyle>
+#include <QSettings>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -334,7 +336,7 @@ void EditorWindow::ShowSettings() {
   dialog->setObjectName("applicationSettings");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Settings");
-  dialog->resize(600, 420);
+  dialog->resize(896, 594);
   // REQ-449: a category sidebar over a stack of pages. Controls stage their edit as a "commit"
   // closure; Apply/OK run them all, Cancel runs none.
   auto *outer = new QVBoxLayout(dialog);
@@ -344,10 +346,11 @@ void EditorWindow::ShowSettings() {
   sidebar->setObjectName("settingsCategories");
   sidebar->setFixedWidth(120);
   sidebar->setFrameShape(QFrame::NoFrame);
-  sidebar->setFocusPolicy(Qt::NoFocus);
+  sidebar->setAccessibleName("Settings categories");
   sidebar->setSpacing(0);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
-  sidebar->setStyleSheet(QtApplyTheme(darkTheme
+  const auto applySidebarTheme = [sidebar](bool dark) {
+    sidebar->setStyleSheet(QtApplyTheme(dark
       ? QStringLiteral(
             "QListWidget { background:@n2@; border:1px solid @n5@; border-radius:6px; padding:4px; outline:0; }"
             "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
@@ -358,7 +361,9 @@ void EditorWindow::ShowSettings() {
             "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
             "QListWidget::item:hover:!selected { background:rgba(24,38,56,8); color:@n20@; }"
             "QListWidget::item:selected { background:@selection@; color:@n19@; border:1px solid @edge@; font-weight:600; }"),
-      darkTheme));
+      dark));
+  };
+  applySidebarTheme(darkTheme);
   body->addWidget(sidebar);
   auto *pages = new QStackedWidget(dialog);
   pages->setObjectName("settingsPages");
@@ -532,6 +537,11 @@ void EditorWindow::ShowSettings() {
     m_State.autosaveEnabled = autosaveEnabledBox->isChecked();
     m_State.autosaveIntervalMinutes = autosaveInterval->value();
   });
+  auto* fileDialogs = new QCheckBox("Use file dialogs for command-line file prompts", dialog);
+  fileDialogs->setObjectName("settingsFileDialogs");
+  fileDialogs->setChecked(QSettings().value("editor/fileDialog", true).toBool());
+  layout->addWidget(fileDialogs);
+  commits->push_back([fileDialogs] { QSettings().setValue("editor/fileDialog", fileDialogs->isChecked()); });
   layout->addStretch();
 
   // ---- Display page (REQ-449) ------------------------------------------------------------
@@ -570,6 +580,76 @@ void EditorWindow::ShowSettings() {
     commits->push_back([field, value] { *value = static_cast<float>(field->value()); });
     return field;
   };
+  auto checkField = [&](QFormLayout* form, const char* name, const QString& title, bool* value) {
+    auto* field = new QCheckBox(title, dialog);
+    field->setObjectName(name);
+    field->setChecked(*value);
+    form->addRow(field);
+    commits->push_back([field, value] { *value = field->isChecked(); });
+    return field;
+  };
+
+  auto* theme = new QComboBox(dialog);
+  theme->setObjectName("settingsAppearance");
+  theme->addItems({"Graphite", "Classic Light"});
+  theme->setCurrentIndex(darkTheme ? 0 : 1);
+  displayForm->addRow("Application theme", theme);
+  commits->push_back([this, theme, applySidebarTheme] {
+    const bool light = theme->currentIndex() == 1;
+    SetEditorAppearance(light);
+    applySidebarTheme(!light);
+  });
+
+  auto* backgroundRow = new QHBoxLayout;
+  auto* background = new QPushButton(dialog);
+  background->setObjectName("settingsViewportBackground");
+  auto* useThemeColor = new QPushButton("Use theme color", dialog);
+  useThemeColor->setObjectName("settingsResetViewportBackground");
+  backgroundRow->addWidget(background, 1);
+  backgroundRow->addWidget(useThemeColor);
+  displayForm->addRow("Model viewport background", backgroundRow);
+  const auto setBackgroundSwatch = [background, useThemeColor, theme](const QColor& custom) {
+    const QColor color = custom.isValid() ? custom
+        : theme->currentIndex() == 1 ? QColor(Qt::black) : QColor(32, 36, 40);
+    QPixmap swatch(28, 16);
+    swatch.fill(color);
+    background->setIcon(QIcon(swatch));
+    background->setIconSize(swatch.size());
+    background->setText(color.name().toUpper());
+    background->setProperty("customColor", custom);
+    useThemeColor->setEnabled(custom.isValid());
+  };
+  setBackgroundSwatch(m_State.viewportUseCustomBackground ? m_Viewport->ModelBackgroundColor() : QColor());
+  connect(theme, &QComboBox::currentIndexChanged, dialog, [background, setBackgroundSwatch] {
+    setBackgroundSwatch(background->property("customColor").value<QColor>());
+  });
+  connect(background, &QPushButton::clicked, dialog, [background, theme, dialog, setBackgroundSwatch] {
+    const QColor custom = background->property("customColor").value<QColor>();
+    const QColor picked = QColorDialog::getColor(custom.isValid() ? custom
+        : theme->currentIndex() == 1 ? QColor(Qt::black) : QColor(32, 36, 40), dialog, "Model viewport background");
+    if (picked.isValid()) setBackgroundSwatch(picked);
+  });
+  connect(useThemeColor, &QPushButton::clicked, dialog, [setBackgroundSwatch] { setBackgroundSwatch(QColor()); });
+  commits->push_back([this, background] {
+    const QColor color = background->property("customColor").value<QColor>();
+    m_State.viewportUseCustomBackground = color.isValid();
+    if (color.isValid()) {
+      m_State.viewportBgR = static_cast<float>(color.redF());
+      m_State.viewportBgG = static_cast<float>(color.greenF());
+      m_State.viewportBgB = static_cast<float>(color.blueF());
+    }
+  });
+  checkField(displayForm, "settingsSmoothLines", "Smooth viewport lines", &m_State.gfxSmoothLineDisplay);
+  checkField(displayForm, "settingsRolloverTooltips", "Show drawing rollover tooltips", &m_State.displayShowRolloverTooltips);
+  auto* defaultVisualStyle = new QComboBox(dialog);
+  defaultVisualStyle->setObjectName("settingsDefaultVisualStyle");
+  for (const auto style : {VisualStyle::Wireframe2D, VisualStyle::Hidden, VisualStyle::Shaded})
+    defaultVisualStyle->addItem(VisualStyleName(style), static_cast<int>(style));
+  defaultVisualStyle->setCurrentIndex(defaultVisualStyle->findData(static_cast<int>(m_State.defaultDrawingDisplay.viewportVisualStyle)));
+  displayForm->addRow("Visual style for new blank drawings", defaultVisualStyle);
+  commits->push_back([this, defaultVisualStyle] {
+    m_State.defaultDrawingDisplay.viewportVisualStyle = static_cast<VisualStyle>(defaultVisualStyle->currentData().toInt());
+  });
   intField(displayForm, "settingsArcSmoothness", "Arc and circle smoothness", &m_State.displayArcCircleSmoothness, 8, 20000, " segments");
   floatField(displayForm, "settingsWheelZoomFactor", "Mouse wheel zoom step", &m_State.displayWheelZoomFactor, 1.01, 3.0, 0.01, 2, " x");
   auto setPrecisionSuffix = [](QSpinBox* field, int value) {
@@ -644,6 +724,7 @@ void EditorWindow::ShowSettings() {
   });
   auto *armLength = new QSlider(Qt::Horizontal, dialog);
   armLength->setObjectName("settingsCrosshairSize");
+  armLength->setToolTip("At 100%, the crosshair reaches all four edges of the viewport.");
   armLength->setMinimumHeight(24);
   armLength->setRange(1, 100); armLength->setValue(m_State.displayCrosshairSizePct);
   auto *armText = new QLabel(QString("%1%").arg(armLength->value()), dialog);
@@ -667,7 +748,7 @@ void EditorWindow::ShowSettings() {
     m_State.viewportCrosshairPickHalfPxX = m_State.viewportCrosshairPickHalfPxY = static_cast<float>(value);
     m_Viewport->update();
   });
-  floatField(cursorForm, "settingsSnapAperture", "Snap aperture", &m_State.objectSnapAperturePx, 4, 64, 1, 0, " px");
+  floatField(cursorForm, "settingsGripSize", "Grip picking tolerance", &m_State.gripSizePx, 2, 20, 1, 0, " px");
   // Apply/OK keep what is on screen; Cancel (or closing the window) restores the last saved look.
   commits->push_back([savedLook, readCursorLook] { *savedLook = readCursorLook(); });
   connect(dialog, &QDialog::rejected, this, [this, savedLook] {
@@ -750,12 +831,74 @@ void EditorWindow::ShowSettings() {
   layout->addWidget(rightClickButton, 0, Qt::AlignLeft);
   layout->addStretch();
 
+  layout = newPage("Object Snap", "settingsPageSnapping");
+  addHeading(layout, "Object Snap", "snappingSettingsHeading");
+  auto* snapForm = new QFormLayout;
+  layout->addLayout(snapForm);
+  checkField(snapForm, "settingsObjectSnap", "Enable object snap", &m_State.objectSnapEnabled);
+  checkField(snapForm, "settingsObjectSnapTracking", "Enable object snap tracking", &m_State.objectSnapTracking);
+  floatField(snapForm, "settingsSnapAperture", "Snap aperture", &m_State.objectSnapAperturePx, 4, 64, 1, 0, " px");
+  floatField(snapForm, "settingsSnapMarkerSize", "Marker half-size", &m_State.objectSnapGlyphHalfPx, 3, 48, 1, 0, " px");
+  const auto addSnapModes = [&](const char* title, std::initializer_list<std::pair<const char*, bool*>> modes) {
+    auto* group = new QGroupBox(title, dialog);
+    auto* grid = new QGridLayout(group);
+    int index = 0;
+    for (const auto& [label, value] : modes) {
+      auto* box = new QCheckBox(label, group);
+      box->setChecked(*value);
+      grid->addWidget(box, index / 2, index % 2);
+      commits->push_back([box, value] { *value = box->isChecked(); });
+      ++index;
+    }
+    layout->addWidget(group);
+  };
+  addSnapModes("Running object snaps", {
+      {"Endpoint", &m_State.objectSnapEndpoint}, {"Midpoint", &m_State.objectSnapMidpoint},
+      {"Center", &m_State.objectSnapCenter}, {"Geometric center", &m_State.objectSnapGeometricCenter},
+      {"Quadrant", &m_State.objectSnapQuadrant}, {"Intersection", &m_State.objectSnapIntersection},
+      {"Apparent intersection", &m_State.objectSnapApparentIntersection}, {"Perpendicular", &m_State.objectSnapPerpendicular},
+      {"Station", &m_State.objectSnapStation}, {"Node", &m_State.objectSnapNode},
+      {"Survey point", &m_State.objectSnapSurveyPoint}, {"Surface", &m_State.objectSnapSurface},
+      {"Point cloud", &m_State.objectSnapPointCloud}});
+  auto* snap3d = new QFormLayout;
+  layout->addLayout(snap3d);
+  checkField(snap3d, "settingsObjectSnap3d", "Enable 3D object snap", &m_State.objectSnap3dEnabled);
+  addSnapModes("Running 3D object snaps", {
+      {"Vertex", &m_State.objectSnap3dVertex}, {"Edge midpoint", &m_State.objectSnap3dMidpointEdge},
+      {"Nearest point on face", &m_State.objectSnap3dNearestFace}, {"Face center", &m_State.objectSnap3dCenterFace},
+      {"Knot", &m_State.objectSnap3dKnot}, {"Perpendicular to face", &m_State.objectSnap3dPerpendicular}});
+  layout->addStretch();
+
+  layout = newPage("MTEXT Editor", "settingsPageTextEditor");
+  addHeading(layout, "MTEXT Editor", "textEditorSettingsHeading");
+  const auto textEditorOption = [&](const char* key, const char* title, bool defaultValue) {
+    auto* box = new QCheckBox(title, dialog);
+    box->setChecked(QSettings().value(key, defaultValue).toBool());
+    layout->addWidget(box);
+    commits->push_back([key, box] { QSettings().setValue(key, box->isChecked()); });
+  };
+  textEditorOption("editor/textToolbar", "Show the text formatting toolbar", true);
+  textEditorOption("editor/textRuler", "Show the text ruler", true);
+  textEditorOption("editor/textUppercase", "Type in uppercase", false);
+  layout->addStretch();
+
   // ---- Survey Points page (REQ-449) ----------------------------------------------------
   layout = newPage("Survey Points", "settingsPageSurveyPoints");
   addHeading(layout, "Survey Points", "surveyPointsSettingsHeading");
-  auto *surveyNote = new QLabel("How survey points and their labels look in the drawing.", dialog);
-  surveyNote->setWordWrap(true);
-  layout->addWidget(surveyNote);
+  auto* surveyForm = new QFormLayout;
+  layout->addLayout(surveyForm);
+  intField(surveyForm, "settingsSurveyPointPrecision", "Coordinate and elevation precision",
+           &m_State.surveyPointDisplayPrecision, 0, 12, " decimals");
+  addHeading(layout, "Defaults for new blank drawings", "surveyPointDefaultsHeading");
+  auto* pointDefaultsForm = new QFormLayout;
+  layout->addLayout(pointDefaultsForm);
+  auto& pointDefaults = m_State.defaultDrawingDisplay;
+  checkField(pointDefaultsForm, "settingsDefaultPointLabels", "Show point IDs", &pointDefaults.surveyPointShowIdInViewport);
+  floatField(pointDefaultsForm, "settingsDefaultPointMarker", "Marker span", &pointDefaults.surveyPointCrossSpanPlottedInches, .02, 2, .01, 2, " in plotted");
+  floatField(pointDefaultsForm, "settingsDefaultPointLabelHeight", "Label height", &pointDefaults.surveyPointLabelPlottedHeightInches, .04, .5, .01, 2, " in plotted");
+  floatField(pointDefaultsForm, "settingsDefaultPointLabelEast", "Label offset east", &pointDefaults.surveyLabelOffsetEastPlottedIn, -2, 4, .01, 2, " in plotted");
+  floatField(pointDefaultsForm, "settingsDefaultPointLabelNorth", "Label offset north", &pointDefaults.surveyLabelOffsetNorthPlottedIn, -2, 4, .01, 2, " in plotted");
+  floatField(pointDefaultsForm, "settingsDefaultPointLeader", "Leader arrow size", &pointDefaults.surveyLabelLeaderArrowPx, 2, 30, 1, 0, " px");
   auto *surveyDisplay = new QPushButton("Survey point display…", dialog);
   surveyDisplay->setObjectName("surveyPointDisplaySettings");
   layout->addWidget(surveyDisplay, 0, Qt::AlignLeft);
@@ -2775,6 +2918,18 @@ bool EditorWindow::RunPdfSmokeChecks(const QString& path, QString& error) {
   PdfWindow viewer(nullptr);
   if (!viewer.LoadFile(path, error)) return false;
   viewer.show();
+  auto* titleBar = viewer.findChild<QWidget*>("editorTitleBar", Qt::FindDirectChildrenOnly);
+  auto* caption = titleBar ? titleBar->findChild<QLabel*>("windowBrandTitle") : nullptr;
+  if (!caption || !titleBar->isVisible() || caption->text().contains("[*]")) {
+    error = "PDF viewer did not show its custom title bar";
+    return false;
+  }
+  viewer.setWindowModified(true);
+  if (!caption->text().endsWith('*')) {
+    error = "PDF viewer title bar did not show the unsaved changes marker";
+    return false;
+  }
+  viewer.setWindowModified(false);
   QElapsedTimer renderWait;
   renderWait.start();
   while (viewer.IsBusy() && renderWait.elapsed() < 5000)
@@ -2788,13 +2943,14 @@ bool EditorWindow::RunPdfSmokeChecks(const QString& path, QString& error) {
   QTimer dismiss;
   connect(&dismiss, &QTimer::timeout, &viewer, [&] {
     if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
-      extractDialogOpened = dialog->windowTitle() == "Extract PDF pages";
+      auto* dialogBar = dialog->findChild<QWidget*>("editorTitleBar", Qt::FindDirectChildrenOnly);
+      extractDialogOpened = dialog->windowTitle() == "Extract PDF pages" && dialogBar && dialogBar->isVisible();
       dialog->reject();
     }
   });
   dismiss.start(1);
   Submit("PDFSPLIT");
-  if (!extractDialogOpened) error = "PDFSPLIT did not open the page range dialog";
+  if (!extractDialogOpened) error = "PDFSPLIT did not show the page range dialog with a custom title bar";
   return extractDialogOpened;
 }
 

@@ -513,13 +513,6 @@
       "message": "src/platform/StartupFailure.cpp includes \"TelemetryPing.hpp\": cross-system include must use GoSurvey/Network/ public headers (private-header include)"
     },
     {
-      "file": "src/platform/WinFileDialogs.cpp",
-      "include": "io/src/PointFileExt.hpp",
-      "target": "IO",
-      "rule": "forbidden dependency",
-      "message": "src/platform/WinFileDialogs.cpp includes \"io/src/PointFileExt.hpp\": Windows may not depend on IO (forbidden dependency)"
-    },
-    {
       "file": "src/qt/AdjustmentWindow.cpp",
       "include": "TraverseActions.hpp",
       "target": "Commands",

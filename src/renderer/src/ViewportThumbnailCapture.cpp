@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <vector>
 
 bool ViewportRenderer::CaptureThumbnailBmp(const char* pathUtf8, int maxDim) const {
@@ -32,20 +33,32 @@ bool ViewportRenderer::CaptureThumbnailBmp(const char* pathUtf8, int maxDim) con
   const int rowB = (dstW * 3 + 3) & ~3;
   std::vector<unsigned char> bmp(static_cast<size_t>(rowB) * static_cast<size_t>(dstH), 0);
   for (int dy = 0; dy < dstH; ++dy) {
-    const int sy = std::min(srcH - 1, static_cast<int>(dy / scale));
+    const int yBegin = dy * srcH / dstH;
+    const int yEnd = (dy + 1) * srcH / dstH;
     unsigned char* dstRow = bmp.data() + static_cast<size_t>(dy) * rowB;
     for (int dx = 0; dx < dstW; ++dx) {
-      const int sx = std::min(srcW - 1, static_cast<int>(dx / scale));
-      const unsigned char* s = src.data() + (static_cast<size_t>(sy) * srcW + sx) * 4u;
-      dstRow[dx * 3 + 0] = s[2];  // B
-      dstRow[dx * 3 + 1] = s[1];  // G
-      dstRow[dx * 3 + 2] = s[0];  // R
+      const int xBegin = dx * srcW / dstW;
+      const int xEnd = (dx + 1) * srcW / dstW;
+      const int sampleCount = (yEnd - yBegin) * (xEnd - xBegin);
+      int bgr[3]{};
+      // Include the entire source area so lines between sample centers still
+      // contribute to the thumbnail.
+      for (int y = yBegin; y < yEnd; ++y) {
+        for (int x = xBegin; x < xEnd; ++x) {
+          const unsigned char* pixel = src.data() + (static_cast<size_t>(y) * srcW + x) * 4u;
+          bgr[0] += pixel[2];
+          bgr[1] += pixel[1];
+          bgr[2] += pixel[0];
+        }
+      }
+      for (int channel = 0; channel < 3; ++channel)
+        dstRow[dx * 3 + channel] = static_cast<unsigned char>((bgr[channel] + sampleCount / 2) / sampleCount);
     }
   }
 
   std::FILE* f = nullptr;
 #if defined(_WIN32)
-  if (fopen_s(&f, pathUtf8, "wb") != 0)
+  if (_wfopen_s(&f, std::filesystem::u8path(pathUtf8).c_str(), L"wb") != 0)
     f = nullptr;
 #else
   f = std::fopen(pathUtf8, "wb");

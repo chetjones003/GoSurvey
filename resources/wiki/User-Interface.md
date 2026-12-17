@@ -5,16 +5,17 @@
 *The start screen when GoSurvey opens: ribbon on top, recent drawings in the centre, account and
 feedback on the right, and the status bar along the bottom.*
 
-The window is laid out top to bottom: **menu bar**, **ribbon**, **drawing tabs**, **drawing
+The window is laid out top to bottom: **title bar**, **ribbon**, **drawing tabs**, **drawing
 viewport** (with the **Properties / Reports** panel docked left), **command line**, and the
 **status bar** across the bottom. GoSurvey opens on Start without an active drawing; create or open
 one before entering drawing commands.
 
 ---
 
-## Menu bar
+## Title bar
 
-Only three menus. Almost everything else is on the ribbon or the command line.
+Select **GoSurvey** or press `Alt+F` to open the application menu. With a drawing open, the
+adjacent buttons give quick access to New, Open, Save, Undo, and Redo.
 
 ### File
 
@@ -115,7 +116,8 @@ Tabs can be hidden with **Settings → Display → Display File Tabs**.
 
 ## Drawing viewport
 
-The drawing area. A CAD crosshair replaces the mouse pointer inside it.
+The drawing area. A CAD crosshair replaces the mouse pointer inside it. Set its size to
+**100%** to extend both lines to the edges of the viewport from any cursor position.
 
 ![Main window with a drawing open](wiki-img:01b-main-window-drawing.png)
 
