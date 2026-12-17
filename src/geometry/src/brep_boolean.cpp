@@ -361,6 +361,15 @@ void MergeCoplanar(std::vector<PolyFace>* ca, std::vector<PolyFace>* cb, const S
   if (bCyl && AllFacesPlanar(a))
     return TryBooleanCylinderThroughPlanar(a, b, cb, op, /*cylIsMinuend=*/false, out, handled, outWhy);
 
+  if (op == BoolOp::Subtract && bCyl) {
+    Solid result;
+    if (TrySubtractCoaxialBore(a, cb, &result)) {
+      *handled = true;
+      out->push_back(std::move(result));
+      return Succeed(outWhy);
+    }
+  }
+
   // issue #495 / REQ-338 338c (338d-1 adds Cone bands) — general coaxial multi-segment stack
   // folding, UNION only. Neither operand classified as one bare cylinder above (that pair is already
   // handled by aCyl&&bCyl), so try recognising either or both as an already-stepped/tapered coaxial
