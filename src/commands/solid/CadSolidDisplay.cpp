@@ -83,6 +83,27 @@ int ExpireSubObjectSelection(AppCommandState& st) {
   return static_cast<int>(before - st.subObjectSelection.size());
 }
 
+namespace {
+
+/// How far \p ray passes from the point \p pick names: zero on a face, the cursor's distance from an
+/// edge or a vertex otherwise.
+double SolidPickMissDistance(const ray3d::Ray& ray, const solidpick::Pick& pick) {
+  if (pick.kind == solidpick::Kind::Face)
+    return 0.0;
+  return ray3d::RayPointDistance(ray3d::Ray{ray.origin, ray3d::Normalize(ray.dir)}, pick.point);
+}
+
+/// Whether a hit at depth \p t, \p miss from the cursor, beats the best so far. With faces drawn
+/// the nearer surface hides the farther one, so depth decides; in 2D Wireframe nothing hides
+/// anything, so the hit nearest the cursor decides and depth only breaks a tie.
+bool SolidPickBeats(bool facesPickable, double t, double miss, double bestT, double bestMiss) {
+  if (facesPickable || std::fabs(miss - bestMiss) <= kPickDistanceTie)
+    return t < bestT;
+  return miss < bestMiss;
+}
+
+}  // namespace
+
 void ToggleSubObjectSelection(AppCommandState& st, const SelectedSubObject& pick, bool toggle) {
   if (pick.kind == solidpick::Kind::None || pick.index < 0 || pick.solidIndex < 0)
     return;
@@ -98,7 +119,8 @@ void ToggleSubObjectSelection(AppCommandState& st, const SelectedSubObject& pick
 
 bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
                               const solidpick::Tolerance& tol, SelectedSubObject* out,
-                              solidpick::Pick* outPick, bool facesPickable) {
+                              solidpick::Pick* outPick, bool facesPickable,
+                              const std::vector<int>* skipSolids) {
   if (!out)
     return false;
   const SectionClipPlane clip = CadActiveSectionClip(st);
@@ -108,10 +130,13 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
   static const std::vector<int> kNoTriFaceIds;
   bool any = false;
   double bestT = 0.0;
+  double bestMiss = 0.0;
   SelectedSubObject best{};
   solidpick::Pick bestPick{};
   for (size_t i = 0; i < st.drawing.cadSolids.size(); ++i) {
     if (!SolidVisible(st, i))
+      continue;
+    if (PickSkipsSolid(skipSolids, static_cast<int>(i)))
       continue;
     const CadSolidPtr& sp = st.drawing.cadSolids[i];
     // The solid's OWN cached triangles, not the coalesced display batch: the batch merges solids
@@ -127,10 +152,16 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
     // DEBT-1 from TASK-189, closed here. PickSubObject's occlusion rule is per-solid — it cannot
     // know that a nearer solid stands in front of this one — so the cross-solid order is the
     // caller's, on the distance the query returns for exactly this purpose.
-    if (any && !(p.rayT < bestT))
+    //
+    // Issue #1796: with no faces drawn nothing hides anything, so the solid whose edge or vertex is
+    // nearest the CURSOR answers, and depth only breaks a tie. Ordering by depth there let the far
+    // rim of a flange take every click aimed at an interior bore drawn in front of it on screen.
+    const double miss = SolidPickMissDistance(ray, p);
+    if (any && !SolidPickBeats(facesPickable, p.rayT, miss, bestT, bestMiss))
       continue;
     any = true;
     bestT = p.rayT;
+    bestMiss = miss;
     bestPick = p;
     best.solidIndex = static_cast<int>(i);
     best.kind = p.kind;
@@ -152,7 +183,7 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
 /// meant to be sub-object-edited, only selected/highlighted/erased/reported, the same boundary
 /// `Type::Solid` itself states on its own doc comment.
 static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
-                                     SelectedEntity* out, double* outRayT) {
+                                     SelectedEntity* out, double* outRayT, double* outMiss) {
   if (!out)
     return false;
   solidpick::Tolerance tol;
@@ -161,6 +192,7 @@ static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray
   const bool facesPickable = EffectiveVisualStyle(st) != VisualStyle::Wireframe2D;
   bool any = false;
   double bestT = 0.0;
+  double bestMiss = 0.0;
   int bestOwner = -1;
   for (size_t i = 0; i < st.pipeRunWorldSolids.size(); ++i) {
     if (!PipeRunWorldSolidVisible(st, i))
@@ -175,10 +207,12 @@ static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray
     if (!solidpick::PickSubObject(*sp, facesPickable ? ce->triVerts : kNoTriVerts,
                                   facesPickable ? ce->triFaceIds : kNoTriFaceIds, ray, tol, &p, nullptr))
       continue;
-    if (any && !(p.rayT < bestT))
+    const double miss = SolidPickMissDistance(ray, p);
+    if (any && !SolidPickBeats(facesPickable, p.rayT, miss, bestT, bestMiss))
       continue;
     any = true;
     bestT = p.rayT;
+    bestMiss = miss;
     bestOwner = i < st.pipeRunWorldSolidOwnerIndex.size() ? st.pipeRunWorldSolidOwnerIndex[i] : -1;
   }
   if (!any || bestOwner < 0)
@@ -189,11 +223,14 @@ static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray
   *out = e;
   if (outRayT)
     *outRayT = bestT;
+  if (outMiss)
+    *outMiss = bestMiss;
   return true;
 }
 
 bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
-                            SelectedEntity* out, double* outRayT) {
+                            SelectedEntity* out, double* outRayT, double* outMiss,
+                            const std::vector<int>* skipSolids) {
   if (!out)
     return false;
   solidpick::Tolerance tol;
@@ -203,29 +240,35 @@ bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, fl
   solidpick::Pick pick{};
   // 2D Wireframe draws no faces, so none is clickable there (D-2026-09-16-b).
   const bool facesPickable = EffectiveVisualStyle(st) != VisualStyle::Wireframe2D;
-  const bool haveSolid = PickSubObjectAcrossSolids(st, ray, tol, &sub, &pick, facesPickable) &&
+  const bool haveSolid = PickSubObjectAcrossSolids(st, ray, tol, &sub, &pick, facesPickable, skipSolids) &&
                         sub.solidIndex >= 0 && static_cast<std::size_t>(sub.solidIndex) < st.drawing.cadSolids.size();
 
-  // Pipe runs (issue #486): whichever of a real solid or a pipe run's derived solid the ray hits
-  // FIRST wins — the same "nearer one answers" rule every other entity-vs-entity precedence in
-  // this codebase follows, not a fixed priority between the two kinds.
+  // Pipe runs (issue #486): whichever of a real solid or a pipe run's derived solid answers first
+  // wins — by depth, or in 2D Wireframe by distance from the cursor (issue #1796) — the same rule
+  // the solids follow among themselves, not a fixed priority between the two kinds.
   SelectedEntity pipeRunHit{};
   double pipeRunT = 0.0;
-  const bool havePipeRun = PickClosestPipeRunEntity(st, ray, tolWorld, &pipeRunHit, &pipeRunT);
+  double pipeRunMiss = 0.0;
+  const bool havePipeRun = PickClosestPipeRunEntity(st, ray, tolWorld, &pipeRunHit, &pipeRunT, &pipeRunMiss);
+  const double solidMiss = haveSolid ? SolidPickMissDistance(ray, pick) : 0.0;
 
-  if (haveSolid && (!havePipeRun || pick.rayT <= pipeRunT)) {
+  if (haveSolid && (!havePipeRun || !SolidPickBeats(facesPickable, pipeRunT, pipeRunMiss, pick.rayT, solidMiss))) {
     SelectedEntity e{};
     e.type = SelectedEntity::Type::Solid;
     e.index = sub.solidIndex;
     *out = e;
     if (outRayT)
       *outRayT = pick.rayT;
+    if (outMiss)
+      *outMiss = solidMiss;
     return true;
   }
   if (havePipeRun) {
     *out = pipeRunHit;
     if (outRayT)
       *outRayT = pipeRunT;
+    if (outMiss)
+      *outMiss = pipeRunMiss;
     return true;
   }
   return false;

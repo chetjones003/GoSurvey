@@ -873,6 +873,57 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
            sourceLine);
       return false;
     }
+  } else if (verb == "SELECTCLICK") {
+    // SELECTCLICK <x> <y> <z> [SHIFT] — one click during a command's object-selection step, aimed at
+    // the world point (x, y, z), sent the way the viewport sends it (issue #1796).
+    //
+    // CLICK treats every SelectionAccumulate click as a fence corner, so it cannot show whether a
+    // click on an object takes the object or opens a box. This one calls the viewport's own
+    // `SubmitViewportSelectionAccumulateClick` with the camera's ray, the cursor on the work plane and
+    // the screen-derived tolerances a 1200 x 700 viewport gives.
+    std::istringstream is(rest);
+    float cx = 0.f, cy = 0.f, cz = 0.f;
+    if (!(is >> cx >> cy >> cz)) {
+      Fail(run, "parse", "SELECTCLICK expects <x> <y> <z> [SHIFT], got: " + rest, sourceLine);
+      return false;
+    }
+    bool shift = false;
+    std::string mod;
+    while (is >> mod) {
+      if (UpperAscii(mod) == "SHIFT") {
+        shift = true;
+      } else {
+        Fail(run, "parse", "SELECTCLICK: unknown modifier " + mod + " (expected SHIFT)", sourceLine);
+        return false;
+      }
+    }
+    if (ViewportClickRouteFor(run.st) != ViewportClickRoute::SelectionAccumulate) {
+      Fail(run, "state", "SELECTCLICK: the active step does not select objects", sourceLine);
+      return false;
+    }
+    if (run.st.uiViewportWidthPx <= 0.f || run.st.uiViewportHeightPx <= 0.f) {
+      run.st.uiViewportWidthPx = 1200.f;
+      run.st.uiViewportHeightPx = 700.f;
+    }
+    const Camera cam = CadViewCamera(run.st);
+    // What the viewport publishes each frame, and every command-side pick tolerance reads.
+    run.st.viewportLastSurveyLayoutOrthoHalfH = cam.orthoHalfH;
+    run.st.viewportLastSurveyLayoutHeightPx = run.st.uiViewportHeightPx;
+    float sx = 0.f, sy = 0.f;
+    cam.WorldToScreen(static_cast<double>(cx), static_cast<double>(cy), static_cast<double>(cz),
+                      run.st.uiViewportWidthPx, run.st.uiViewportHeightPx, &sx, &sy);
+    const ray3d::Ray ray = cam.ScreenRay(sx, sy, run.st.uiViewportWidthPx, run.st.uiViewportHeightPx);
+    ray3d::Vec3 cursor{static_cast<double>(cx), static_cast<double>(cy), 0.0};
+    if (!CadViewIsPlan(run.st) && !ray3d::RayPlaneIntersect(ray, CadActiveWorkPlane(run.st), &cursor)) {
+      Fail(run, "state", "SELECTCLICK: the cursor ray misses the work plane", sourceLine);
+      return false;
+    }
+    run.st.uiCursorWorldZ = static_cast<float>(cursor.z);
+    const bool plan = CadViewIsPlan(run.st);
+    if (!SubmitViewportSelectionAccumulateClick(run.st, cursor.x, cursor.y, sx, sy, shift, false,
+                                                plan ? nullptr : &ray, run.st.uiViewportWidthPx,
+                                                run.st.uiViewportHeightPx, cam.orthoHalfH, run.log))
+      run.log.push_back("SELECTCLICK — nothing under the cursor; a box corner is armed.");
   } else if (verb == "SUBOBJECT") {
     // SUBOBJECT <x> <y> <z> [SHIFT] — one Ctrl+click on a solid's face, edge or vertex (REQ-318
     // increment 2, issue #148).

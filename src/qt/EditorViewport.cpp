@@ -2715,6 +2715,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       request.viewportWidthPx = static_cast<float>(width());
       request.screenX = m_Last.x(); request.screenY = m_Last.y();
       request.modelSpace = InModel();
+      request.skipSolids = BooleanPickSkippedSolids(m_State);
       const auto hover = ResolveViewportPick(m_State, request);
       m_State.viewportHoverSurveyPointIndex = hover.family == ViewportPickFamily::SurveyPoint ? hover.surveyPointIndex : -1;
       m_State.viewportHoverEntityValid = hover.family != ViewportPickFamily::None && hover.family != ViewportPickFamily::SurveyPoint;

@@ -11,6 +11,15 @@ coaxial cylinder that reaches partway into one end. Either cut can come first.
 A coaxial circle can make the through-bore. Existing bolt holes are preserved
 when they clear the new cut.
 
+## Selecting
+
+1. Select the solids to subtract from, then press Enter.
+2. Select the solids or circles to subtract, then press Enter.
+
+During step 2 the source solids are ignored: a click passes through them to a solid or circle inside,
+and a press on them starts a selection window. In 2D Wireframe the object nearest the cursor is
+picked, even when it lies inside another solid's outline.
+
 See [[Drawing Tools]] for related tools and workflows.
 
 ---

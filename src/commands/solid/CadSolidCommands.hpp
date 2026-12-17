@@ -442,6 +442,10 @@ void CadBooleanSelection(AppCommandState& st, CadBooleanOp op, std::vector<std::
 void StartBooleanCommand(AppCommandState& st, CadBooleanOp op, std::vector<std::string>& log);
 void CancelBooleanCommand(AppCommandState& st);
 [[nodiscard]] std::string CadBooleanPromptText(const AppCommandState& st);
+/// SUBTRACT's source solids while it asks what to subtract, or null. A click there neither takes nor
+/// is blocked by them (issue #1796): they cannot be subtracted from themselves, and taking one let
+/// every click on the source end there instead of reaching the cutter inside it or opening a box.
+[[nodiscard]] const std::vector<int>* BooleanPickSkippedSolids(const AppCommandState& st);
 [[nodiscard]] bool HandleBooleanTextInput(const std::string& line, AppCommandState& st,
                                           std::vector<std::string>& log);
 
