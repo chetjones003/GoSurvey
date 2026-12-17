@@ -37,7 +37,7 @@ if(NOT GOSURVEY_GIT_COMMIT)
 endif()
 
 configure_file(src/app/Version.hpp.in "${CMAKE_BINARY_DIR}/generated/Version.hpp" @ONLY)
-# The commit lives in its own header so a new commit recompiles only CrashReporter.cpp.
+# The commit lives in its own header so a new commit recompiles only CrashBuildCommit.cpp.
 configure_file(src/app/BuildCommit.hpp.in "${CMAKE_BINARY_DIR}/generated/BuildCommit.hpp" @ONLY)
 
 # The same version for Inno Setup, so a hand-run installer/GoSurvey.iss matches the build.
