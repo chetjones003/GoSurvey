@@ -445,7 +445,7 @@ else()
 # --- Application domain -------------------------------------------------------------------------
 # The command layer and everything else the app, the headless driver and the tests share. Nothing
 # here opens a window or needs a GPU. Each executable supplies the platform seams: file dialogs
-# (WinFileDialogs.cpp or HeadlessFileDialogs.cpp) and PDF attach (PdfAttach.cpp or HeadlessPdfAttach.cpp).
+# (QtFileDialogs.cpp or HeadlessFileDialogs.cpp) and PDF attach (PdfAttach.cpp or HeadlessPdfAttach.cpp).
 add_library(gosurvey_domain STATIC ${GOSURVEY_DOMAIN_SOURCES})
 target_include_directories(gosurvey_domain PUBLIC
   src src/app src/commands src/viewport src/ui src/util src/io/src src/survey src/survey/include

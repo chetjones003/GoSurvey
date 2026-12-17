@@ -18,6 +18,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/DrawingDocumentTabBar.cpp
   src/qt/EditorWindow.cpp
   src/qt/EditorWindowWorkspace.cpp
+  src/qt/EditorStartPage.cpp
   src/qt/EditorWindowCommandActions.cpp
   src/qt/EditorToolspace.cpp
   src/qt/EditorInput.cpp
@@ -25,6 +26,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorRibbon.cpp
   src/qt/EditorChrome.cpp
   src/qt/CompactStyle.cpp
+  src/qt/WindowChrome.cpp
   src/qt/WindowPlacement.cpp
   src/qt/QtAppearance.cpp
   src/qt/QtSplash.cpp
@@ -83,7 +85,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/renderer/src/ViewportHatchPass.cpp
   src/renderer/src/ViewportThumbnailCapture.cpp
   src/pdf/src/PdfAttach.cpp
-  src/platform/WinFileDialogs.cpp
+  src/qt/QtFileDialogs.cpp
   src/platform/MapTilePlatform.cpp
   src/platform/HttpFetch.cpp
   src/update/UpdateService.cpp
@@ -112,6 +114,7 @@ gosurvey_target_warnings(gosurvey_qt_frontend)
 set_source_files_properties(
   src/qt/EditorViewport.cpp src/qt/EditorViewportSelection.cpp
   src/qt/EditorViewportTracking.cpp src/qt/EditorViewportControls.cpp
+  src/qt/EditorStartPage.cpp
   src/qt/EditorAlignmentCreate.cpp src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorContextMenu.cpp src/qt/EditorLayerManager.cpp
   # Their file-local helpers (Utf8, StdUtf8, BoolLabel, FromUtf8, ...) share names with other files'.

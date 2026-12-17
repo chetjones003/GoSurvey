@@ -513,13 +513,6 @@
       "message": "src/platform/StartupFailure.cpp includes \"TelemetryPing.hpp\": cross-system include must use GoSurvey/Network/ public headers (private-header include)"
     },
     {
-      "file": "src/platform/WinFileDialogs.cpp",
-      "include": "io/src/PointFileExt.hpp",
-      "target": "IO",
-      "rule": "forbidden dependency",
-      "message": "src/platform/WinFileDialogs.cpp includes \"io/src/PointFileExt.hpp\": Windows may not depend on IO (forbidden dependency)"
-    },
-    {
       "file": "src/qt/AdjustmentWindow.cpp",
       "include": "TraverseActions.hpp",
       "target": "Commands",
@@ -1389,13 +1382,6 @@
     },
     {
       "file": "src/qt/EditorWindow.cpp",
-      "include": "TopographicArtwork.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"TopographicArtwork.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
       "include": "EditorViewport.hpp",
       "target": "Qt",
       "rule": "private-header include",
@@ -1435,13 +1421,6 @@
       "target": "Commands",
       "rule": "private-header include",
       "message": "src/qt/EditorWindow.cpp includes \"ViewportZoomScale.hpp\": cross-system include must use GoSurvey/Commands/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
-      "include": "ThumbnailCache.hpp",
-      "target": "Windows",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"ThumbnailCache.hpp\": cross-system include must use GoSurvey/Windows/ public headers (private-header include)"
     },
     {
       "file": "src/qt/EditorWindow.cpp",

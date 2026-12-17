@@ -1,4 +1,5 @@
 #include "GoSurvey/Qt/WindowPlacement.hpp"
+#include <GoSurvey/Qt/WindowChrome.hpp>
 #include <QApplication>
 #include <QDialog>
 #include <QEvent>
@@ -27,6 +28,7 @@ QScreen* OwnerScreen(const QWidget& window) {
 
 // The width and height the native frame adds, from the platform window once it exists.
 QSize FrameBorder(const QWidget& window) {
+  if (HasSecondaryWindowChrome(window)) return {0, 0};
   if (const QWindow* handle = window.windowHandle()) {
     const QMargins margins = handle->frameMargins();
     if (!margins.isNull()) return {margins.left() + margins.right(), margins.top() + margins.bottom()};
@@ -100,7 +102,8 @@ protected:
     if (event->type() == QEvent::Show && !event->spontaneous()) {
       auto* window = qobject_cast<QWidget*>(watched);
       if (window && window->isWindow() && (qobject_cast<QDialog*>(window) || qobject_cast<QMainWindow*>(window)) &&
-          !window->isMaximized() && !window->isFullScreen() && !window->windowFlags().testFlag(Qt::FramelessWindowHint))
+          !window->isMaximized() && !window->isFullScreen() &&
+          (!window->windowFlags().testFlag(Qt::FramelessWindowHint) || HasSecondaryWindowChrome(*window)))
         Place(*window);
     }
     return QObject::eventFilter(watched, event);

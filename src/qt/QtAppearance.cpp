@@ -1,14 +1,60 @@
 #include "QtAppearance.hpp"
 #include "CompactStyle.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
+#include <GoSurvey/Qt/WindowChrome.hpp>
 #include "QtTheme.hpp"
 #include <QApplication>
 #include <QFont>
 #include <QPalette>
 
+namespace {
+QString StartPageStyle(bool dark) {
+  return QtApplyTheme(QString::fromLatin1(R"(
+  QPushButton[startHeroAction="true"] { color:@n19@; background:@n3/1@; border:1px solid @n7/6@; border-radius:9px; padding:0 15px; min-height:40px; font-size:13px; font-weight:600; }
+  QPushButton[startHeroAction="true"]:hover { background:@n5/2@; border-color:@link@; color:@n20@; }
+  QPushButton[startHeroAction="true"]:pressed { background:@selection@; }
+  QPushButton#startNewDrawing { color:white; background:@fill@; border-color:@edge@; }
+  QPushButton#startNewDrawing:hover { background:@fillHover@; border-color:@strong@; }
+  QPushButton#startNewDrawing:pressed { background:@fillPressed@; }
+  QPushButton[startHeroAction="true"]:focus { border-color:@linkHover@; }
+  QPushButton#startNewDrawing:focus { border-color:#ffe2c1; }
+  QFrame#startQuickLinksCard, QFrame#startLearningCard { background:@n3/1@; border:1px solid @n6/4@; border-radius:12px; }
+  QLabel#startSidebarHeading { color:@n20@; font-size:16px; font-weight:700; }
+  QToolButton[startSidebarLink="true"] { background:@n4/2@; border:1px solid @n6/4@; border-radius:8px; padding:0; }
+  QToolButton[startSidebarLink="true"]:hover, QToolButton[startSidebarLink="true"]:focus { background:@n5/3@; border-color:@strong@; }
+  QToolButton[startSidebarLink="true"]:pressed { background:@selection@; }
+  QToolButton#startGettingStartedLink { background:@selection@; border-color:@edge@; }
+  QToolButton#startGettingStartedLink:hover, QToolButton#startGettingStartedLink:focus { background:@selectionHover@; border-color:@strong@; }
+  QLabel#startLinkIcon { background:@n2/1@; border:1px solid @n6/4@; border-radius:6px; }
+  QLabel#startLinkTitle { color:@n20@; font-size:13px; font-weight:650; background:transparent; }
+  QLabel#startLinkDetail { color:@n16/14@; font-size:11px; background:transparent; }
+  QLabel#startLinkArrow { color:@link@; font-size:15px; background:transparent; }
+)"), dark);
+}
+
+QString WindowChromeStyle(bool dark) {
+  return QtApplyTheme(QString::fromLatin1(R"(
+    #editorTitleBar QToolButton { background:transparent; color:@n18@; border:1px solid transparent; border-radius:5px; padding:0; }
+    #editorTitleBar QToolButton:hover { background:@n5/4@; border-color:@n7/5@; color:@n20@; }
+    #editorTitleBar QToolButton:pressed, #editorTitleBar QToolButton:open { background:@selection@; border-color:@edge@; }
+    #editorTitleBar QToolButton:focus { border-color:@strong@; }
+    #editorTitleBar #applicationMenu { background:transparent; color:@n20@; padding:0 20px 0 5px; font-size:14px; font-weight:700; }
+    #editorTitleBar #applicationMenu:hover, #editorTitleBar #applicationMenu:open { background:@n5/3@; border-color:@edge@; }
+    #applicationMenu::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:7px; width:8px; height:8px; image:url(%1/resources/icons/spin_down_%2.svg); }
+    #titleQuickDivider { background:@n6/5@; border:0; }
+    #titleActiveDrawing { color:@n17@; font-size:12px; font-weight:600; }
+    #titleBranch { color:@n14/13@; padding-right:8px; font-size:11px; }
+    #windowBrandTitle { color:@n19@; font-size:13px; font-weight:600; background:transparent; }
+    #editorTitleBar #windowClose:hover { background:#c42b1c; color:white; border-color:#c42b1c; }
+  )").arg(QApplication::applicationDirPath(), dark ? "dark" : "light"), dark);
+}
+} // namespace
+
 void ApplyQtAppearance(QApplication& app, bool light) {
+  app.setAttribute(Qt::AA_DontUseNativeDialogs);
   app.setStyle(new CompactStyle);
   InstallWindowPlacement();
+  InstallWindowChrome();
   InstallWheelNeedsFocus();
   InstallPopupPolish();
   app.setFont(QFont("Segoe UI", 9));
@@ -42,13 +88,10 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QMainWindow#GoSurveyQtEditor::separator { background:@n4@; border-left:1px solid @n1@; border-right:1px solid @n6@; border-top:1px solid @n1@; border-bottom:1px solid @n6@; width:4px; height:4px; }
     QToolBar { border:0; spacing:1px; padding:0; background:@n3@; }
     QToolBar#ribbonBar { background:@n2@; border-top:1px solid @n4@; border-bottom:1px solid @n5@; }
-    #editorTitleBar { background:@n3@; border-bottom:1px solid @n4@; }
-    #windowBrandTitle { color:@n19@; font-size:13px; font-weight:600; background:transparent; }
     QToolButton { border:1px solid transparent; border-radius:5px; padding:2px 5px; }
     QToolButton:hover { background:@n2@; border-color:@n5@; }
     QToolButton:pressed, QToolButton:checked { background:@selection@; border-color:@strong@; color:@n19@; }
     QToolButton:focus { border:1px solid @strong@; }
-    #windowClose:hover { background:#c42b1c; color:white; border-color:#c42b1c; }
     #ribbon::pane { border:1px solid @n4@; border-radius:6px; top:-1px; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 @n1@,stop:1 @n2@); }
     #ribbon QToolButton, #ribbonSharedLayers QToolButton { font-size:11px; color:@n18@; padding:1px 4px; border:1px solid transparent; border-radius:5px; background:transparent; }
     #ribbon QToolButton:hover, #ribbonSharedLayers QToolButton:hover { background:@n2@; border-color:@n5@; color:@n20@; }
@@ -192,7 +235,8 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QMenu::indicator { width:13px; height:13px; left:6px; border-radius:3px; border:1px solid @n6@; background:@n1@; }
     QMenu::indicator:checked { background:@fill@; border-color:@strong@; }
     QMenu::indicator:exclusive:checked { border-radius:6px; background:@strong@; border:3px solid @selection@; }
-  )") + QtInputSubcontrolStyle(false) + QtTabCloseButtonStyle(false) + QtCheckBoxIndicatorStyle(false), false));
+  )") + WindowChromeStyle(false) + StartPageStyle(false) + QtInputSubcontrolStyle(false) +
+      QtTabCloseButtonStyle(false) + QtCheckBoxIndicatorStyle(false), false));
   } else {
   // Graphite surfaces with topo-line amber interaction states (REQ-436); see QtTheme.hpp.
   QPalette palette(QColor(QtNeutral(true, 3)));
@@ -225,13 +269,6 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QMainWindow::separator { background:@n6@; width:3px; height:3px; }
     QMainWindow#GoSurveyQtEditor::separator { background:@n5@; border-left:1px solid @n8@; border-right:1px solid @n2@; border-top:1px solid @n8@; border-bottom:1px solid @n2@; width:4px; height:4px; }
     QToolBar { border:0; spacing:1px; padding:0; background:@n2@; }
-    #editorTitleBar { background:@n3@; border-bottom:1px solid @n5@; }
-    #windowBrandTitle { color:@n19@; font-size:13px; font-weight:600; background:transparent; }
-    #applicationMenu { background:@fill@; border:1px solid @strong@; border-radius:5px; padding:1px; }
-    #applicationMenu:hover { background:@fillHover@; }
-    #editorTitleBar QToolButton { color:@n19@; border:1px solid transparent; border-radius:5px; padding:2px 4px; }
-    #editorTitleBar QToolButton:hover { background:@n5@; border-color:@edge@; }
-    #windowClose:hover { background:#c42b1c; color:white; border-color:#c42b1c; }
     QToolButton { border:1px solid transparent; border-radius:5px; padding:2px 5px; }
     QToolButton:hover { background:@n5@; border-color:@n7@; }
     QToolButton:pressed, QToolButton:checked { background:@selection@; border-color:@strong@; color:#fff8f0; }
@@ -379,6 +416,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QMenu::indicator:checked { background:@fill@; border-color:@strong@; }
     QMenu::indicator:exclusive:checked { border-radius:6px; background:@strong@; border:3px solid @selection@; }
     QToolTip { background:@n3@; color:@n19@; border:1px solid @n6@; border-radius:5px; padding:4px 8px; }
-  )") + QtInputSubcontrolStyle(true) + QtTabCloseButtonStyle(true) + QtCheckBoxIndicatorStyle(true), true));
+  )") + WindowChromeStyle(true) + StartPageStyle(true) + QtInputSubcontrolStyle(true) +
+      QtTabCloseButtonStyle(true) + QtCheckBoxIndicatorStyle(true), true));
   }
 }

@@ -1,6 +1,6 @@
 // Headless implementation of the native file-dialog seam (REQ-203 / ADR-031 (b′)).
 //
-// This is the SAME header the windowed application implements in WinFileDialogs.cpp; which one a
+// This is the SAME header the windowed application implements in QtFileDialogs.cpp; which one a
 // program gets is decided by which target links it. That is the whole mechanism — no interface, no
 // injection, no virtual dispatch. A platform header exists precisely so a second platform can
 // answer it, and "no desktop" is a platform.

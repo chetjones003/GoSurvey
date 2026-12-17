@@ -1,6 +1,7 @@
 // GLEW must precede Qt's OpenGL headers.
 #include <GL/glew.h>
 #include "EditorViewport.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorLayerManager.hpp"
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 #include <GoSurvey/Renderer/ViewportProjection.hpp>  // REQ-061/REQ-518: viewport overlay through its camera
@@ -635,6 +636,7 @@ void EditorViewport::paintGL() {
       }
       RenderTuning tuning;
       tuning.visualStyle = viewport.visualStyle;
+      tuning.smoothLineDisplay = m_State.gfxSmoothLineDisplay;
       ext.viewportFrozenLayers = &viewport.frozenLayers;
       // A layout is one page: the part of a viewport off the sheet shows on the background, not on more paper.
       const QPointF s0 = paperPoint(0, 0), s1 = paperPoint(layout.sheetWidthIn(), layout.sheetHeightIn());
@@ -802,14 +804,16 @@ void EditorViewport::paintGL() {
     if (editing) ext.viewportFrozenLayers = &editing->frozenLayers;
     RenderTuning tuning;
     tuning.visualStyle = EffectiveVisualStyle(m_State);
-    tuning.bgR = tuning.bgG = tuning.bgB = 0.f;
+    tuning.smoothLineDisplay = m_State.gfxSmoothLineDisplay;
+    const QColor background = ModelBackgroundColor();
+    tuning.bgR = static_cast<float>(background.redF());
+    tuning.bgG = static_cast<float>(background.greenF());
+    tuning.bgB = static_cast<float>(background.blueF());
+    tuning.paperInk = background.lightnessF() > 0.65f;
     if (editing) {  // the viewport's paper
       tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f;
       tuning.paperInk = true;
     } else if (!qApp->property("cadLightTheme").toBool()) {
-      tuning.bgR = 32.f / 255.f;
-      tuning.bgG = 36.f / 255.f;
-      tuning.bgB = 40.f / 255.f;
       tuning.gridR = 0.12f;
       tuning.gridG = 0.20f;
       tuning.gridB = 0.20f;
@@ -979,7 +983,7 @@ void EditorViewport::paintGL() {
       std::error_code ec;
       std::filesystem::create_directories(thumbnailDir, ec);
       const auto fileName = thumbs::ThumbFileName(path);
-      if (!ec && m_Renderer->CaptureThumbnailBmp((thumbnailDir / fileName).u8string().c_str(), 512)) {
+      if (!ec && m_Renderer->CaptureThumbnailBmp((thumbnailDir / fileName).u8string().c_str(), 512, tuning)) {
         thumbs::EvictThumbnails(thumbnailDir, 64);
         recent::Note(dataDir / "gosurvey-recent.json", path, fileName, QDateTime::currentSecsSinceEpoch());
         if (thumbnailReady) thumbnailReady();
@@ -1662,8 +1666,13 @@ std::optional<ray3d::Vec3> EditorViewport::DraftAnchor() const {
                      prompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, prompt.baseWorld.z};
 }
 
-// REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
+QColor EditorViewport::ModelBackgroundColor() const {
+  if (m_State.viewportUseCustomBackground)
+    return QColor::fromRgbF(m_State.viewportBgR, m_State.viewportBgG, m_State.viewportBgB);
+  return QtDefaultModelBackground(qApp->property("cadLightTheme").toBool());
+}
 
+// REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
 void EditorViewport::DrawCursor(QPainter& painter) {
   const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, static_cast<float>(width()), static_cast<float>(height()));
   const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
@@ -1671,7 +1680,7 @@ void EditorViewport::DrawCursor(QPainter& painter) {
                                         std::clamp(m_State.viewportCrosshairB, 0.f, 1.f));
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, false);
-  painter.setPen(QPen(color, 1.0));
+  painter.setPen(QPen(color, 0));
   painter.setBrush(Qt::NoBrush);
   double x = std::floor(m_Last.x()) + 0.5;
   double y = std::floor(m_Last.y()) + 0.5;
@@ -1687,9 +1696,14 @@ void EditorViewport::DrawCursor(QPainter& painter) {
   }
   const double half = static_cast<double>(shape.pickHalfPx);
   if (shape.arms) {
-    const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
-    painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
-    painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+    if (shape.fullViewport) {
+      painter.drawLine(QPointF(0, y), QPointF(width(), y));
+      painter.drawLine(QPointF(x, 0), QPointF(x, height()));
+    } else {
+      const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
+      painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
+      painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+    }
   }
   painter.drawRect(QRectF(x - half, y - half, half * 2.0, half * 2.0));
   painter.restore();
