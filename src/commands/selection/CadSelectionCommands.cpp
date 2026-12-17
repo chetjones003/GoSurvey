@@ -2590,9 +2590,14 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
     }
     // Against the solid: where faces are drawn, the nearer one along the ray; in 2D Wireframe, where
     // nothing hides anything, the one nearer the cursor (issue #1796). Depth there let a solid's far
-    // edge, seen behind a circle on screen, take every click aimed at the circle.
-    const bool beatsSolid = !haveSolid || (opaque ? tLine <= tSolid + depthTolT
-                                                  : std::sqrt(lineBestDistSq) <= solidMiss + kPickDistanceTie);
+    // edge, seen behind a circle on screen, take every click aimed at the circle. A tie in cursor
+    // distance falls back to depth, with the same on-the-surface allowance as the opaque rule.
+    const double lineMiss = std::sqrt(lineBestDistSq);
+    const bool inFront = tLine <= tSolid + depthTolT;
+    const bool beatsSolid =
+        !haveSolid || (opaque ? inFront
+                              : lineMiss < solidMiss - kPickDistanceTie ||
+                                    (lineMiss <= solidMiss + kPickDistanceTie && inFront));
     if (lineOk && beatsSolid) {
       lineWinner = true;
       lineVisible = std::move(visible);

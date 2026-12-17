@@ -60,3 +60,18 @@ EXPECT SELECTED 2
 CMD
 EXPECT LOG "volume 1206.3716"
 EXPECT SOLIDS 1
+
+# --- 4. A tie in cursor distance goes to the nearer object, 2D Wireframe, plan --------------------
+# The circle sits directly under the flange's top rim; the rim is nearer the eye, so it wins.
+NEW
+CMD VS 2D
+CMD CYLINDER 0,0,0 10 4
+CMD CIRCLE
+CMD 0,0,-5
+CMD 10
+CMD SUBTRACT
+SELECTCLICK 10 0 4
+EXPECT SELECTED 1
+CMD
+EXPECT LOG "select solids/circles to subtract"
+ESC
