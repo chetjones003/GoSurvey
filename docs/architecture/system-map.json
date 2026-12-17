@@ -11710,6 +11710,19 @@
       "note": "Header comment says it is pure filesystem and environment queries. The implementation is Windows."
     },
     {
+      "path": "src/platform/CrashBuildCommit.cpp",
+      "lines": [
+        1,
+        11
+      ],
+      "system": "Windows",
+      "concern": "pe-build-identity",
+      "symbols": [
+        "CrashBuildInfo"
+      ],
+      "note": "Reports the git commit of the build; compiled every build so prebuilt libraries never carry a stale commit."
+    },
+    {
       "path": "src/platform/CrashBuildInfo.cpp",
       "lines": [
         1,
@@ -11726,7 +11739,7 @@
       "path": "src/platform/CrashBuildInfo.hpp",
       "lines": [
         1,
-        25
+        29
       ],
       "system": "Windows",
       "concern": "pe-build-identity",

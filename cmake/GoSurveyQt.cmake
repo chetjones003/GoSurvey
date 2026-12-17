@@ -8,14 +8,13 @@ target_link_libraries(gosurvey_qt_text PUBLIC GoSurvey::Document Qt6::Gui)
 target_compile_options(gosurvey_qt_text PRIVATE /utf-8)
 gosurvey_target_warnings(gosurvey_qt_text)
 
-if(GOSURVEY_PREBUILT_APP_LIBS AND EXISTS "${GOSURVEY_PREBUILT}/gosurvey_qt_frontend.lib")
-  gosurvey_prebuilt_library(gosurvey_qt_frontend "${GOSURVEY_PREBUILT}/gosurvey_qt_frontend.lib"
-    LINK
-      gosurvey_domain gosurvey_qt_text Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL glew_static pdfium
-      Windowscodecs winhttp bcrypt ws2_32 advapi32)
-  set_target_properties(gosurvey_qt_frontend PROPERTIES INTERFACE_COMPILE_DEFINITIONS "NOMINMAX;QT_NO_KEYWORDS")
-else()
-add_library(gosurvey_qt_frontend STATIC
+# The commit this build came from, compiled every build so a prebuilt gosurvey_qt_frontend never
+# reports the commit it was built at, and a new commit does not invalidate it (issue #1832).
+add_library(gosurvey_build_commit STATIC src/platform/CrashBuildCommit.cpp)
+target_include_directories(gosurvey_build_commit PRIVATE src/platform "${CMAKE_BINARY_DIR}/generated")
+gosurvey_target_warnings(gosurvey_build_commit)
+
+set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/DrawingDocumentTabBar.cpp
   src/qt/EditorWindow.cpp
   src/qt/EditorWindowWorkspace.cpp
@@ -93,10 +92,20 @@ add_library(gosurvey_qt_frontend STATIC
   src/platform/CrashReporter.cpp
   src/platform/StartupFailure.cpp
   src/platform/FailureReportUi.cpp)
+gosurvey_prebuilt_current(_qt_frontend_prebuilt gosurvey_qt_frontend SOURCES ${GOSURVEY_QT_FRONTEND_SOURCES}
+  BUILD_FILES cmake/GoSurveyQt.cmake EXTRA "qt=${Qt6_VERSION}")
+if(_qt_frontend_prebuilt)
+  gosurvey_import_prebuilt_app_lib(gosurvey_qt_frontend
+    LINK
+      gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL
+      glew_static pdfium Windowscodecs winhttp bcrypt ws2_32 advapi32
+    DEFINITIONS NOMINMAX QT_NO_KEYWORDS)
+else()
+add_library(gosurvey_qt_frontend STATIC ${GOSURVEY_QT_FRONTEND_SOURCES})
 target_include_directories(gosurvey_qt_frontend PRIVATE src/qt/include src/telemetry)
 target_link_libraries(gosurvey_qt_frontend PUBLIC
-  gosurvey_domain gosurvey_qt_text Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL glew_static pdfium
-  Windowscodecs winhttp bcrypt ws2_32 advapi32)
+  gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL
+  glew_static pdfium Windowscodecs winhttp bcrypt ws2_32 advapi32)
 target_compile_definitions(gosurvey_qt_frontend PUBLIC NOMINMAX QT_NO_KEYWORDS)
 target_compile_options(gosurvey_qt_frontend PRIVATE /utf-8)
 gosurvey_target_warnings(gosurvey_qt_frontend)

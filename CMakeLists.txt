@@ -91,7 +91,7 @@ set(GOSURVEY_ARTIFACT_DIR "${CMAKE_BINARY_DIR}/../../artifacts/${CMAKE_BUILD_TYP
 file(MAKE_DIRECTORY "${GOSURVEY_ARTIFACT_DIR}")
 
 option(GOSURVEY_BUILD_APP "Build the Qt GUI application (GoSurvey.exe)" ON)
-option(GOSURVEY_PREBUILT_APP_LIBS "Use prebuilt gosurvey_io/domain/qt_frontend libs for sub-10s cold builds" ON)
+option(GOSURVEY_PREBUILT_APP_LIBS "Use the prebuilt app libs while they match the source (cmake/PrebuiltAppLibs.cmake)" ON)
 option(GOSURVEY_RELEASE_SYMBOLS "Link a PDB for GoSurvey.exe (used by release.yml symbol archiving)" OFF)
 option(GOSURVEY_BUILD_HEADLESS "Build the headless transcript driver and fixture tool" OFF)
 option(GOSURVEY_BUILD_TESTS "Build the test suites" ON)
@@ -99,6 +99,7 @@ option(GOSURVEY_BUILD_TESTS "Build the test suites" ON)
 include(cmake/Version.cmake)      # Version.hpp, BuildCommit.hpp, version.iss
 include(cmake/Compiler.cmake)     # warnings, /analyze, precompiled header
 include(cmake/ThirdParty.cmake)   # vendored libraries under third_party/
+include(cmake/PrebuiltAppLibs.cmake) # when the prebuilt app libraries match the source
 include(cmake/Engine.cmake)       # the GoSurvey system libraries
 if(GOSURVEY_BUILD_APP)
   include(cmake/GoSurveyQt.cmake) # GoSurvey.exe, its resources and Qt deployment
