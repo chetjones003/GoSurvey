@@ -1655,6 +1655,14 @@ void EditorViewport::paintGL() {
   }
 }
 
+// The draft anchor in local storage, while the active prompt measures from one.
+std::optional<ray3d::Vec3> EditorViewport::DraftAnchor() const {
+  const CadDynInputPrompt prompt = CadDynInputPromptFor(m_State);
+  if (!prompt.haveBase) return std::nullopt;
+  return ray3d::Vec3{prompt.baseWorld.x - m_State.drawing.worldDocumentOriginX,
+                     prompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, prompt.baseWorld.z};
+}
+
 // REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
 
 void EditorViewport::DrawCursor(QPainter& painter) {

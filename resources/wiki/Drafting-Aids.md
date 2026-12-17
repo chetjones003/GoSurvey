@@ -16,9 +16,9 @@ A dashed green guide shows the direction Ortho has locked. It runs out to the ed
 both ends of the line you are drawing, but not over the line itself, so you can still see where the
 line ends.
 
-In an orbited 3D view, Ortho picks the axis that is closest **on screen** to the cursor, and the
-line stays at the same height as its first point. This works the same under the World UCS and any
-other UCS.
+In an orbited 3D view, Ortho picks the UCS axis that is closest **on screen** to the cursor.
+Under the World UCS, the line stays at the same height as its first point. Under a tilted UCS, it
+follows the UCS axes in the plane through its first point, which can change its height.
 
 Ortho affects:
 

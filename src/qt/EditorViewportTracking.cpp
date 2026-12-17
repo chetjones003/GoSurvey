@@ -2,7 +2,6 @@
 // and drawing them, plus the ORTHO/POLAR guide, which shares the rule that guides leave the line
 // being drawn clear. Split from EditorViewport.cpp, which owns the mouse handlers that call in here.
 #include "EditorViewport.hpp"
-#include "CadDynInput.hpp"
 #include <QPainter>
 #include <QPolygonF>
 #include <algorithm>
@@ -215,14 +214,6 @@ void EditorViewport::DrawObjectTracking(QPainter& painter) {
   painter.restore();
 }
 
-// The draft anchor in local storage, while the active prompt measures from one.
-std::optional<ray3d::Vec3> EditorViewport::DraftAnchor() const {
-  const CadDynInputPrompt prompt = CadDynInputPromptFor(m_State);
-  if (!prompt.haveBase) return std::nullopt;
-  return ray3d::Vec3{prompt.baseWorld.x - m_State.drawing.worldDocumentOriginX,
-                     prompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, prompt.baseWorld.z};
-}
-
 // The ORTHO / POLAR / PIPERUN compass guide: a dashed line through the draft anchor along the direction
 // the constraint locks, out to the edge of the view both ways. It runs the same constraint as the shared
 // preview and commit path, and leaves the anchor-to-point span clear so the line being drawn shows.
@@ -249,8 +240,11 @@ void EditorViewport::DrawConstraintGuide(QPainter& painter) {
   const QPointF reach = along * (std::hypot(w, h) / length);
   painter.save();
   painter.setPen(QPen(QColor("#78eb8c"), 1, Qt::DashLine));
-  if (m_Snap.valid) {
-    // An object snap overrides the constraint, so the rubber band leaves the guide: draw it whole.
+  float cursorX = 0.f, cursorY = 0.f;
+  camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z, w, h, &cursorX, &cursorY);
+  if (m_Snap.valid && !AlongGuide(from, to, QPointF(cursorX, cursorY))) {
+    // An object snap off the guide overrides the constraint and the rubber band leaves the guide, so
+    // draw it whole. A snap on the guide keeps the rubber band over it, so the gap stays.
     painter.drawLine(from - reach, to + reach);
   } else {
     painter.drawLine(from - reach, from);
