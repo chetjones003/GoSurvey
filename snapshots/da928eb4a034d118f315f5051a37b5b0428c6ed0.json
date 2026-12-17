@@ -1,0 +1,25 @@
+{
+  "baselines": {
+    "file_size": {},
+    "violation_count": 0,
+    "violations": []
+  },
+  "commit": "da928eb4a034d118f315f5051a37b5b0428c6ed0",
+  "metrics": {
+    "dependency_cycle_count": 0,
+    "domain_tests_without_qt": {
+      "built_without_qt_count": 0,
+      "domain_test_count": 0,
+      "share": 0.0
+    },
+    "god_header_fan_in": {
+      "fan_in": 65,
+      "path": "src/commands/CadCommands.hpp"
+    },
+    "largest_file": {
+      "lines": 52819,
+      "path": "src/commands/CadCommands.cpp"
+    },
+    "violation_count": 371
+  }
+}
