@@ -1,6 +1,7 @@
 // GLEW must precede Qt's OpenGL headers.
 #include <GL/glew.h>
 #include "EditorViewport.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorLayerManager.hpp"
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 #include <GoSurvey/Renderer/ViewportProjection.hpp>  // REQ-061/REQ-518: viewport overlay through its camera
@@ -47,7 +48,6 @@ QString QtAsset(const QString& relative);
 #include <QPixmap>
 #include <QImage>
 #include <QLabel>
-#include <QScopedValueRollback>
 #include <QGraphicsDropShadowEffect>
 #include <QStringList>
 #include <QLayout>
@@ -809,6 +809,7 @@ void EditorViewport::paintGL() {
     tuning.bgR = static_cast<float>(background.redF());
     tuning.bgG = static_cast<float>(background.greenF());
     tuning.bgB = static_cast<float>(background.blueF());
+    tuning.paperInk = background.lightnessF() > 0.65f;
     if (editing) {  // the viewport's paper
       tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f;
       tuning.paperInk = true;
@@ -1665,45 +1666,13 @@ std::optional<ray3d::Vec3> EditorViewport::DraftAnchor() const {
                      prompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, prompt.baseWorld.z};
 }
 
-bool EditorViewport::VerifyFullViewportCrosshair() {
-  const QPoint position(width() / 4, height() / 3);
-  const QScopedValueRollback cursor(m_Last, QPointF(position));
-  const QScopedValueRollback size(m_State.displayCrosshairSizePct, 100);
-  QImage image(this->size(), QImage::Format_ARGB32);
-  image.fill(Qt::transparent);
-  {
-    QPainter painter(&image);
-    DrawCursor(painter);
-  }
-  if (image.pixelColor(0, position.y()).alpha() == 0 ||
-      image.pixelColor(width() - 1, position.y()).alpha() == 0 ||
-      image.pixelColor(position.x(), 0).alpha() == 0 ||
-      image.pixelColor(position.x(), height() - 1).alpha() == 0)
-    return false;
-
-  QImage scaledImage(this->size() * 2, QImage::Format_ARGB32);
-  scaledImage.setDevicePixelRatio(2);
-  scaledImage.fill(Qt::transparent);
-  {
-    QPainter painter(&scaledImage);
-    DrawCursor(painter);
-  }
-  int horizontalPixels = 0;
-  int verticalPixels = 0;
-  for (int y = 0; y < scaledImage.height(); ++y)
-    horizontalPixels += scaledImage.pixelColor(0, y).alpha() != 0;
-  for (int x = 0; x < scaledImage.width(); ++x)
-    verticalPixels += scaledImage.pixelColor(x, 0).alpha() != 0;
-  return horizontalPixels == 1 && verticalPixels == 1;
-}
-
-// REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
 QColor EditorViewport::ModelBackgroundColor() const {
   if (m_State.viewportUseCustomBackground)
     return QColor::fromRgbF(m_State.viewportBgR, m_State.viewportBgG, m_State.viewportBgB);
-  return qApp->property("cadLightTheme").toBool() ? QColor(Qt::black) : QColor(32, 36, 40);
+  return QtDefaultModelBackground(qApp->property("cadLightTheme").toBool());
 }
 
+// REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
 void EditorViewport::DrawCursor(QPainter& painter) {
   const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, static_cast<float>(width()), static_cast<float>(height()));
   const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),

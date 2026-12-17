@@ -8,7 +8,8 @@
 #include <QPalette>
 
 namespace {
-const char* StartPageStyle = R"(
+QString StartPageStyle(bool dark) {
+  return QtApplyTheme(QString::fromLatin1(R"(
   QPushButton[startHeroAction="true"] { color:@n19@; background:@n3/1@; border:1px solid @n7/6@; border-radius:9px; padding:0 15px; min-height:40px; font-size:13px; font-weight:600; }
   QPushButton[startHeroAction="true"]:hover { background:@n5/2@; border-color:@link@; color:@n20@; }
   QPushButton[startHeroAction="true"]:pressed { background:@selection@; }
@@ -28,10 +29,11 @@ const char* StartPageStyle = R"(
   QLabel#startLinkTitle { color:@n20@; font-size:13px; font-weight:650; background:transparent; }
   QLabel#startLinkDetail { color:@n16/14@; font-size:11px; background:transparent; }
   QLabel#startLinkArrow { color:@link@; font-size:15px; background:transparent; }
-)";
+)"), dark);
+}
 
 QString WindowChromeStyle(bool dark) {
-  return QString::fromLatin1(R"(
+  return QtApplyTheme(QString::fromLatin1(R"(
     #editorTitleBar QToolButton { background:transparent; color:@n18@; border:1px solid transparent; border-radius:5px; padding:0; }
     #editorTitleBar QToolButton:hover { background:@n5/4@; border-color:@n7/5@; color:@n20@; }
     #editorTitleBar QToolButton:pressed, #editorTitleBar QToolButton:open { background:@selection@; border-color:@edge@; }
@@ -44,7 +46,7 @@ QString WindowChromeStyle(bool dark) {
     #titleBranch { color:@n14/13@; padding-right:8px; font-size:11px; }
     #windowBrandTitle { color:@n19@; font-size:13px; font-weight:600; background:transparent; }
     #editorTitleBar #windowClose:hover { background:#c42b1c; color:white; border-color:#c42b1c; }
-  )").arg(QApplication::applicationDirPath(), dark ? "dark" : "light");
+  )").arg(QApplication::applicationDirPath(), dark ? "dark" : "light"), dark);
 }
 } // namespace
 
@@ -233,7 +235,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QMenu::indicator { width:13px; height:13px; left:6px; border-radius:3px; border:1px solid @n6@; background:@n1@; }
     QMenu::indicator:checked { background:@fill@; border-color:@strong@; }
     QMenu::indicator:exclusive:checked { border-radius:6px; background:@strong@; border:3px solid @selection@; }
-  )") + WindowChromeStyle(false) + QString::fromLatin1(StartPageStyle) + QtInputSubcontrolStyle(false) +
+  )") + WindowChromeStyle(false) + StartPageStyle(false) + QtInputSubcontrolStyle(false) +
       QtTabCloseButtonStyle(false) + QtCheckBoxIndicatorStyle(false), false));
   } else {
   // Graphite surfaces with topo-line amber interaction states (REQ-436); see QtTheme.hpp.
@@ -414,7 +416,7 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QMenu::indicator:checked { background:@fill@; border-color:@strong@; }
     QMenu::indicator:exclusive:checked { border-radius:6px; background:@strong@; border:3px solid @selection@; }
     QToolTip { background:@n3@; color:@n19@; border:1px solid @n6@; border-radius:5px; padding:4px 8px; }
-  )") + WindowChromeStyle(true) + QString::fromLatin1(StartPageStyle) + QtInputSubcontrolStyle(true) +
+  )") + WindowChromeStyle(true) + StartPageStyle(true) + QtInputSubcontrolStyle(true) +
       QtTabCloseButtonStyle(true) + QtCheckBoxIndicatorStyle(true), true));
   }
 }

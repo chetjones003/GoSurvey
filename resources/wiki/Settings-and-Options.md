@@ -97,11 +97,9 @@ Recovery files are cleaned up automatically when a drawing is saved or closed no
 
 ### Crosshair
 
-**Crosshair size**, **Crosshair details**, **Color**, **Line thickness (px)**.
-
-Crosshair appearance, including `CROSSHAIR3D`, background, object snaps, and screen-pixel
-text and dimension controls apply across tabs. The active drawing carries its own visual style
-and `ISOLINES` value. **Settings → Drafting** sets the isoline default for new blank drawings.
+In **Settings → Drafting**, choose the crosshair size, color, and pickbox size. The
+crosshair lines are one physical pixel wide. At **100%**, both lines extend to the
+edges of the viewport from any cursor position.
 
 ### Zoom
 

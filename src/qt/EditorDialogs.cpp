@@ -78,6 +78,7 @@
 #include <QScreen>
 #include <QStyle>
 #include <QSettings>
+#include <type_traits>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -369,6 +370,15 @@ void EditorWindow::ShowSettings() {
   pages->setObjectName("settingsPages");
   body->addWidget(pages, 1);
   auto commits = std::make_shared<std::vector<std::function<void()>>>();
+  auto* editorPrefs = new QSettings(dialog);
+  const auto stageField = [&](auto* target, auto* field, auto read, auto write) {
+    commits->push_back([target, field, read, write, original = (field->*read)()]() mutable {
+      const auto staged = (field->*read)();
+      if (staged != original) *target = static_cast<std::remove_reference_t<decltype(*target)>>(staged);
+      else (field->*write)(*target);
+      original = (field->*read)();
+    });
+  };
   auto newPage = [&](const char *title, const char *name) {
     auto *scroll = new QScrollArea(pages); // a tall category scrolls, so it does not set every page's height
     scroll->setWidgetResizable(true);
@@ -539,9 +549,9 @@ void EditorWindow::ShowSettings() {
   });
   auto* fileDialogs = new QCheckBox("Use file dialogs for command-line file prompts", dialog);
   fileDialogs->setObjectName("settingsFileDialogs");
-  fileDialogs->setChecked(QSettings().value("editor/fileDialog", true).toBool());
+  fileDialogs->setChecked(editorPrefs->value("editor/fileDialog", true).toBool());
   layout->addWidget(fileDialogs);
-  commits->push_back([fileDialogs] { QSettings().setValue("editor/fileDialog", fileDialogs->isChecked()); });
+  commits->push_back([fileDialogs, editorPrefs] { editorPrefs->setValue("editor/fileDialog", fileDialogs->isChecked()); });
   layout->addStretch();
 
   // ---- Display page (REQ-449) ------------------------------------------------------------
@@ -567,7 +577,7 @@ void EditorWindow::ShowSettings() {
     field->setMinimumHeight(24);
     field->setKeyboardTracking(false);
     form->addRow(title, field);
-    commits->push_back([field, value] { *value = field->value(); });
+    stageField(value, field, &QSpinBox::value, &QSpinBox::setValue);
     return field;
   };
   auto floatField = [&](QFormLayout *form, const char *name, const QString &title, float *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
@@ -577,7 +587,7 @@ void EditorWindow::ShowSettings() {
     field->setSingleStep(step); field->setSuffix(suffix); field->setValue(static_cast<double>(*value));
     field->setKeyboardTracking(false);
     form->addRow(title, field);
-    commits->push_back([field, value] { *value = static_cast<float>(field->value()); });
+    stageField(value, field, &QDoubleSpinBox::value, &QDoubleSpinBox::setValue);
     return field;
   };
   auto checkField = [&](QFormLayout* form, const char* name, const QString& title, bool* value) {
@@ -585,7 +595,7 @@ void EditorWindow::ShowSettings() {
     field->setObjectName(name);
     field->setChecked(*value);
     form->addRow(field);
-    commits->push_back([field, value] { *value = field->isChecked(); });
+    stageField(value, field, &QCheckBox::isChecked, &QCheckBox::setChecked);
     return field;
   };
 
@@ -610,7 +620,7 @@ void EditorWindow::ShowSettings() {
   displayForm->addRow("Model viewport background", backgroundRow);
   const auto setBackgroundSwatch = [background, useThemeColor, theme](const QColor& custom) {
     const QColor color = custom.isValid() ? custom
-        : theme->currentIndex() == 1 ? QColor(Qt::black) : QColor(32, 36, 40);
+        : QtDefaultModelBackground(theme->currentIndex() == 1);
     QPixmap swatch(28, 16);
     swatch.fill(color);
     background->setIcon(QIcon(swatch));
@@ -626,7 +636,7 @@ void EditorWindow::ShowSettings() {
   connect(background, &QPushButton::clicked, dialog, [background, theme, dialog, setBackgroundSwatch] {
     const QColor custom = background->property("customColor").value<QColor>();
     const QColor picked = QColorDialog::getColor(custom.isValid() ? custom
-        : theme->currentIndex() == 1 ? QColor(Qt::black) : QColor(32, 36, 40), dialog, "Model viewport background");
+        : QtDefaultModelBackground(theme->currentIndex() == 1), dialog, "Model viewport background");
     if (picked.isValid()) setBackgroundSwatch(picked);
   });
   connect(useThemeColor, &QPushButton::clicked, dialog, [setBackgroundSwatch] { setBackgroundSwatch(QColor()); });
@@ -847,7 +857,7 @@ void EditorWindow::ShowSettings() {
       auto* box = new QCheckBox(label, group);
       box->setChecked(*value);
       grid->addWidget(box, index / 2, index % 2);
-      commits->push_back([box, value] { *value = box->isChecked(); });
+      stageField(value, box, &QCheckBox::isChecked, &QCheckBox::setChecked);
       ++index;
     }
     layout->addWidget(group);
@@ -873,9 +883,9 @@ void EditorWindow::ShowSettings() {
   addHeading(layout, "MTEXT Editor", "textEditorSettingsHeading");
   const auto textEditorOption = [&](const char* key, const char* title, bool defaultValue) {
     auto* box = new QCheckBox(title, dialog);
-    box->setChecked(QSettings().value(key, defaultValue).toBool());
+    box->setChecked(editorPrefs->value(key, defaultValue).toBool());
     layout->addWidget(box);
-    commits->push_back([key, box] { QSettings().setValue(key, box->isChecked()); });
+    commits->push_back([key, box, editorPrefs] { editorPrefs->setValue(key, box->isChecked()); });
   };
   textEditorOption("editor/textToolbar", "Show the text formatting toolbar", true);
   textEditorOption("editor/textRuler", "Show the text ruler", true);
@@ -916,7 +926,7 @@ void EditorWindow::ShowSettings() {
   buttons->button(QDialogButtonBox::Cancel)->setObjectName("settingsCancel");
   outer->addWidget(buttons);
   // REQ-201: a failed write is shown and keeps the window open, never a silent "saved".
-  auto applyAll = [this, commits, saveStatus, templatePath] {
+  auto applyAll = [this, commits, editorPrefs, saveStatus, templatePath] {
     const auto path = templatePath->text().toUtf8();
     if (path.size() > static_cast<int>(sizeof(m_State.defaultDrawingTemplatePathUtf8) - 1)) {
       saveStatus->setText("The default drawing-template path is too long. Choose a shorter path; "
@@ -927,7 +937,9 @@ void EditorWindow::ShowSettings() {
     SyncAutosaveSettings();
     BumpCadGpuCache(m_State);
     Refresh();
-    if (!SaveUserStartupPrefs(m_State)) {
+    editorPrefs->sync();
+    const bool startupPrefsSaved = SaveUserStartupPrefs(m_State);
+    if (!startupPrefsSaved || editorPrefs->status() != QSettings::NoError) {
       saveStatus->setText("Your settings could not be saved. Check folder permissions and try again. They stay active until GoSurvey closes.");
       return false;
     }

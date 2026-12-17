@@ -12,12 +12,17 @@
 // Code asks for a neutral with QtNeutral(dark, step) or, when the two appearances use different steps,
 // QtNeutral(dark, darkStep, lightStep). Stylesheets use `@n5@` / `@n5/3@` and accent `@token@`s, resolved by
 // QtApplyTheme. Status and data colours (success/error indicators, icon tints) are not part of the theme.
+#include <QColor>
 #include <QCoreApplication>
 #include <QtGlobal>
 #include <QRegularExpression>
 #include <QString>
 
 constexpr int kQtNeutralSteps = 20;
+
+inline QColor QtDefaultModelBackground(bool light) {
+  return light ? QColor(Qt::black) : QColor(32, 36, 40);
+}
 
 /// Step `step` (1..20) of the neutral scale.
 inline const char* QtNeutral(bool dark, int step) {

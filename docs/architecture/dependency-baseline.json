@@ -1382,13 +1382,6 @@
     },
     {
       "file": "src/qt/EditorWindow.cpp",
-      "include": "TopographicArtwork.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"TopographicArtwork.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
       "include": "EditorViewport.hpp",
       "target": "Qt",
       "rule": "private-header include",
@@ -1428,13 +1421,6 @@
       "target": "Commands",
       "rule": "private-header include",
       "message": "src/qt/EditorWindow.cpp includes \"ViewportZoomScale.hpp\": cross-system include must use GoSurvey/Commands/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
-      "include": "ThumbnailCache.hpp",
-      "target": "Windows",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"ThumbnailCache.hpp\": cross-system include must use GoSurvey/Windows/ public headers (private-header include)"
     },
     {
       "file": "src/qt/EditorWindow.cpp",

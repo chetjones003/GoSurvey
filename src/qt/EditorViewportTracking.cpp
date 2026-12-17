@@ -4,6 +4,7 @@
 #include "EditorViewport.hpp"
 #include <QPainter>
 #include <QPolygonF>
+#include <QScopedValueRollback>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -251,4 +252,36 @@ void EditorViewport::DrawConstraintGuide(QPainter& painter) {
     painter.drawLine(to, to + reach);
   }
   painter.restore();
+}
+
+bool EditorViewport::VerifyFullViewportCrosshair() {
+  const QPoint position(width() / 4, height() / 3);
+  const QScopedValueRollback cursor(m_Last, QPointF(position));
+  const QScopedValueRollback size(m_State.displayCrosshairSizePct, 100);
+  QImage image(this->size(), QImage::Format_ARGB32);
+  image.fill(Qt::transparent);
+  {
+    QPainter painter(&image);
+    DrawCursor(painter);
+  }
+  if (image.pixelColor(0, position.y()).alpha() == 0 ||
+      image.pixelColor(width() - 1, position.y()).alpha() == 0 ||
+      image.pixelColor(position.x(), 0).alpha() == 0 ||
+      image.pixelColor(position.x(), height() - 1).alpha() == 0)
+    return false;
+
+  QImage scaledImage(this->size() * 2, QImage::Format_ARGB32);
+  scaledImage.setDevicePixelRatio(2);
+  scaledImage.fill(Qt::transparent);
+  {
+    QPainter painter(&scaledImage);
+    DrawCursor(painter);
+  }
+  int horizontalPixels = 0;
+  int verticalPixels = 0;
+  for (int y = 0; y < scaledImage.height(); ++y)
+    horizontalPixels += scaledImage.pixelColor(0, y).alpha() != 0;
+  for (int x = 0; x < scaledImage.width(); ++x)
+    verticalPixels += scaledImage.pixelColor(x, 0).alpha() != 0;
+  return horizontalPixels == 1 && verticalPixels == 1;
 }

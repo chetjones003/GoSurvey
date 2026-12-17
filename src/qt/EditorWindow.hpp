@@ -21,6 +21,7 @@ struct EditorAutosaveState;
 class EditorViewport;
 class PdfWindow;
 class QTabBar;
+class QImage;
 class QLineEdit;
 class QListView;
 class QStandardItemModel;
@@ -199,6 +200,8 @@ private:
   bool SaveDrawingTemplate();
   bool ConfirmSave();
   void ShowWhatsNew();
+  void CreateStartPage(std::filesystem::path dataDir);
+  static bool HasVisibleDrawingPreview(const QImage& image);
   void RefreshRecentDrawings();
   void RefreshRecentProjects();
   void MaybeAutoOpenWhatsNew();
@@ -328,6 +331,7 @@ private:
   QTabBar* m_Tabs = nullptr;
   QTabBar* m_SpaceTabs = nullptr;
   QStackedWidget* m_Pages = nullptr;
+  std::filesystem::path m_StartDataDirectory;
   QWidget* m_RecentTiles = nullptr;
   QWidget* m_ProjectTiles = nullptr;
   QLineEdit* m_RecentSearch = nullptr;

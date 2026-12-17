@@ -12,6 +12,13 @@ one before entering drawing commands.
 
 ---
 
+## Start page
+
+Choose **New drawing**, **Open drawing**, **New project**, or **Open project** to get
+to work. Recent drawings open from preview cards. Use the search box to filter by
+name or path, or switch to the list view to scan drawing details. **Getting started**
+walks through a first drawing. **User guide** opens the documentation index.
+
 ## Title bar
 
 Select **GoSurvey** or press `Alt+F` to open the application menu. With a drawing open, the

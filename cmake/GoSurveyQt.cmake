@@ -18,6 +18,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/DrawingDocumentTabBar.cpp
   src/qt/EditorWindow.cpp
   src/qt/EditorWindowWorkspace.cpp
+  src/qt/EditorStartPage.cpp
   src/qt/EditorWindowCommandActions.cpp
   src/qt/EditorToolspace.cpp
   src/qt/EditorInput.cpp
@@ -113,6 +114,7 @@ gosurvey_target_warnings(gosurvey_qt_frontend)
 set_source_files_properties(
   src/qt/EditorViewport.cpp src/qt/EditorViewportSelection.cpp
   src/qt/EditorViewportTracking.cpp src/qt/EditorViewportControls.cpp
+  src/qt/EditorStartPage.cpp
   src/qt/EditorAlignmentCreate.cpp src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorContextMenu.cpp src/qt/EditorLayerManager.cpp
   # Their file-local helpers (Utf8, StdUtf8, BoolLabel, FromUtf8, ...) share names with other files'.
