@@ -34,6 +34,7 @@ public:
   EditorViewport(AppCommandState& state, std::vector<std::string>& log, QWidget* parent);
   ~EditorViewport() override;
   std::function<void()> changed;
+  std::function<void()> refreshRequested;  // Refresh without clearing dynamic input.
   std::function<void()> thumbnailReady;
   /// The Pipe Fittings palette's part pictures changed (REQ-350 (e)); called from inside a paint.
   std::function<void()> partThumbnailsChanged;

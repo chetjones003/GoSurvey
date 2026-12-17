@@ -859,6 +859,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   modelLayout->setContentsMargins(0, 0, 0, 0);
   m_Viewport = new EditorViewport(m_State, m_Log, modelPage);
   m_Viewport->changed = [this] { ResetDraftingInput(); Refresh(); };
+  m_Viewport->refreshRequested = [this] { Refresh(); };
   // Issue #1084: a part picture finished inside the viewport's paint; update the palette afterwards.
   m_Viewport->partThumbnailsChanged = [this] {
     QTimer::singleShot(0, this, [this] {
@@ -2794,6 +2795,83 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (navigationSnap) {
     error = "PAN and ORBIT must clear object snaps";
     return false;
+  }
+  {
+    // An empty capture keeps the map timer active without requesting network tiles.
+    auto& settings = m_State.drawing.drawingSettings;
+    const auto savedSettings = settings;
+    settings.zoneCode = "HARN/TX.TX-CF";
+    settings.onlineMap = DrawingSettings::OnlineMap::Off;
+    settings.capturedAreas.emplace_back();
+    const auto lineCount = m_State.drawing.lineCount();
+    Submit("LINE");
+    Submit("0,0");
+    QEnterEvent enterDrawing(cursor, cursor, globalCursor);
+    QCoreApplication::sendEvent(m_Viewport, &enterDrawing);
+    m_DynamicFields[0]->selectAll();
+    QKeyEvent coordinate(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier, "1234,56");
+    QCoreApplication::sendEvent(m_DynamicFields[0], &coordinate);
+    QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_DynamicFields[0], &tab);
+    if (m_DynamicFields[0]->text() != "1234") {
+      error = "LINE did not accept the typed dynamic coordinate"; return false;
+    }
+    m_Log.push_back("Map refresh during LINE dynamic input");
+    QElapsedTimer mapWait;
+    mapWait.start();
+    while (m_LogShown < m_Log.size() && mapWait.elapsed() < 2000)
+      QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    if (m_LogShown < m_Log.size()) {
+      error = "Map timer did not show the new command log entry"; return false;
+    }
+    if (m_DynamicFields[0]->text() != "1234") {
+      error = "Map timer cleared the typed LINE coordinate"; return false;
+    }
+
+    const bool wasTimeSensitive = m_State.rightClickTimeSensitive;
+    const int savedHoldDelay = m_State.rightClickLongerClickMs;
+    m_State.rightClickTimeSensitive = true;
+    m_State.rightClickLongerClickMs = AppCommandState::kRightClickMinMs;
+    QMouseEvent rightPress(QEvent::MouseButtonPress, cursor, cursor, globalCursor,
+                           Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_Viewport, &rightPress);
+    QElapsedTimer menuWait;
+    menuWait.start();
+    while (!QApplication::activePopupWidget() && menuWait.elapsed() < 2000)
+      QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    auto* menu = findChild<QMenu*>("drawingContextMenu");
+    if (!menu || !menu->isVisible()) {
+      error = "Holding the right mouse button did not open the command shortcut menu"; return false;
+    }
+    menu->close();
+    m_State.rightClickTimeSensitive = wasTimeSensitive;
+    m_State.rightClickLongerClickMs = savedHoldDelay;
+    settings = savedSettings;
+    QKeyEvent commit(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QCoreApplication::sendEvent(m_DynamicFields[1], &commit);
+    if (m_State.drawing.lineCount() != lineCount + 1 || m_State.drawing.line(lineCount).x1 != 1234 ||
+        m_State.drawing.line(lineCount).y1 != 56) {
+      error = "Enter did not commit the locked LINE coordinate after the shortcut menu"; return false;
+    }
+    CancelDraftingInput();
+    DoUndo(m_State, m_Log);
+
+    Submit("CIRCLE");
+    m_DynamicFields[0]->selectAll();
+    QCoreApplication::sendEvent(m_DynamicFields[0], &coordinate);
+    ShowDrawingContextMenu(globalCursor);
+    const auto* circleMenu = QApplication::activePopupWidget();
+    auto* enterAction = circleMenu ? circleMenu->findChild<QAction*>("ctxEnter") : nullptr;
+    if (!enterAction || m_DynamicFields[0]->text() != "1234") {
+      error = "The CIRCLE shortcut menu did not preserve the pending coordinate"; return false;
+    }
+    enterAction->trigger();
+    if (auto* popup = QApplication::activePopupWidget()) popup->close();
+    if (m_State.active != AppCommandState::Kind::Circle || m_DynamicFields[0]->text() == "1234") {
+      error = "Shortcut menu Enter must clear the typed coordinate while CIRCLE still awaits its center";
+      return false;
+    }
+    CancelDraftingInput();
   }
   Submit("TS SETTINGS");
   auto* toolspaceTabs = findChild<QTabWidget*>("toolspaceTabs");

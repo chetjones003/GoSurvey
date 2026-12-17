@@ -82,8 +82,15 @@ void EditorWindow::ShowDrawingContextMenu(const QPoint& globalPosition) {
 
   if (st.active != AK::None) {
     // Command Mode: only what a half-finished command can use.
-    add(menu, "Enter", [this] { char empty[2]{}; ProcessCommandLineSubmit(empty, sizeof(empty), m_State, m_Log); }, true, "ctxEnter");
-    add(menu, "Cancel", [this] { CancelActiveCommand(m_State, m_Log); }, true, "ctxCancel");
+    add(menu, "Enter", [this] {
+      ResetDraftingInput();
+      char empty[2]{};
+      ProcessCommandLineSubmit(empty, sizeof(empty), m_State, m_Log);
+    }, true, "ctxEnter");
+    add(menu, "Cancel", [this] {
+      ResetDraftingInput();
+      CancelActiveCommand(m_State, m_Log);
+    }, true, "ctxCancel");
     menu->popup(globalPosition);
     return;
   }
