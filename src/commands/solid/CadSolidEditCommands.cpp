@@ -1483,7 +1483,7 @@ bool HandleSliceTextInput(const std::string& lineIn, AppCommandState& st, std::v
       return true;
     }
     ray3d::Vec3 q{};
-    if (!ParseSolidBasePoint(st, line, &q, log, "SLICE")) {
+    if (!ParseSolidBasePoint(st, line, &q, log, "SLICE", nullptr, /*zInUcs=*/true)) {
       log.push_back("SLICE — type B for both, or X,Y[,Z] for a point on the side to keep.");
       return true;
     }
@@ -1497,10 +1497,10 @@ bool HandleSliceTextInput(const std::string& lineIn, AppCommandState& st, std::v
   if (line.empty())
     return true;
   ray3d::Vec3 p{};
-  if (!ParseSolidBasePoint(st, line, &p, log, "SLICE")) {
-    log.push_back("SLICE — could not read the point. Use X,Y or X,Y,Z.");
+  // The parser has already said why the point was refused; repeating it here printed the same line
+  // twice under a tilted UCS.
+  if (!ParseSolidBasePoint(st, line, &p, log, "SLICE", nullptr, /*zInUcs=*/true))
     return true;
-  }
   if (ss->phase == SP::WaitP1) {
     ss->p1 = p;
     ss->phase = SP::WaitP2;

@@ -35,33 +35,24 @@ namespace {
 
 /// Resolve the typed base point into STORAGE coordinates: local X/Y, absolute Z.
 ///
-/// `X,Y` are read in the active UCS like every other coordinate in the program (REQ-154), and an
-/// optional third component is the point's world ELEVATION — the same rule 3DPOLY and FEATURELINE
-/// already use, peeled off before the shared 2D parser sees it so that REQ-101-critical parser is
-/// not widened to three components for one feature.
+/// `X,Y` are read in the active UCS like every other coordinate in the program (REQ-154). An
+/// optional third component is checked here (field count, a number) before the shared parser sees
+/// it, because that parser silently ignores anything past two numbers.
+///
+/// \p zInUcs reads the whole `x,y,z` in the active UCS — the typed Z a UCS Z, like X and Y, as LINE
+/// reads it. PIPERUN (REQ-354) and every solid command pass it: their 3D points must follow a tilted
+/// UCS (#1797: a CYLINDER under `UCS X -90` had its axis along world +Y but its base offset along
+/// world Z). Without it (PIPEFIT, PIPESPLIT, REVCLOUD) the typed Z is a world ELEVATION, the rule
+/// 3DPOLY and FEATURELINE use. The two agree only under the World UCS: ELEV alone moves the UCS
+/// origin, so with ELEV set a UCS Z is measured from the ELEV plane.
 ///
 /// \p relativeBase (storage coordinates) additionally accepts `@dx,dy[,dz]` measured from it, along
 /// the active UCS's axes — PIPERUN's next point from its last vertex (REQ-354). Without one, `@` is
 /// refused by name: there is nothing for it to be relative to.
-///
-/// \p zInUcs reads an absolute `x,y,z` wholly in the active UCS — the typed Z a UCS Z, like X and Y
-/// — for a prompt whose dynamic input shows a UCS Z box (PIPERUN, REQ-354). Without it the Z stays
-/// the world elevation the solid commands have always taken. The two agree under the WCS.
 bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec3* out,
                          std::vector<std::string>& log, const char* verbUpper,
                          const ray3d::Vec3* relativeBase = nullptr, bool zInUcs = false) {
   const std::string trimmed = StringUtil::trimCopy(raw);
-  if (zInUcs && !ucs::IsWorld(st.activeUcs) && (trimmed.empty() || trimmed[0] != '@')) {
-    float lx = 0.f;
-    float ly = 0.f;
-    double worldZ = 0.0;
-    if (!ParseStoragePointZ(st, trimmed, &lx, &ly, &worldZ, /*allowRelative=*/false, 0.f, 0.f)) {
-      log.push_back(std::string(verbUpper) + " — could not read the point. Use X,Y or X,Y,Z.");
-      return false;
-    }
-    *out = ray3d::Vec3{static_cast<double>(lx), static_cast<double>(ly), worldZ};
-    return std::isfinite(out->x) && std::isfinite(out->y) && std::isfinite(out->z);
-  }
   if (!trimmed.empty() && trimmed[0] == '@') {
     if (!relativeBase) {
       log.push_back(std::string(verbUpper) + " — a relative point (@) needs a previous point. Use X,Y or X,Y,Z.");
@@ -120,16 +111,19 @@ bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec
     xy = trimmed.substr(0, c2);
   }
 
+  // Read in the UCS, the whole point goes to the UCS-aware parser — after the checks above, so a
+  // tilted UCS reports a mistyped point the same way the World UCS does.
+  const bool wholeInUcs = zInUcs && !ucs::IsWorld(st.activeUcs);
   float lx = 0.f;
   float ly = 0.f;
   double worldZ = 0.0;
-  if (!ParseStoragePointZ(st, xy, &lx, &ly, &worldZ, /*allowRelative=*/false, 0.f, 0.f)) {
+  if (!ParseStoragePointZ(st, wholeInUcs ? trimmed : xy, &lx, &ly, &worldZ, /*allowRelative=*/false, 0.f, 0.f)) {
     log.push_back(std::string(verbUpper) + " — could not read the base point. Use X,Y or X,Y,Z.");
     return false;
   }
   out->x = static_cast<double>(lx);
   out->y = static_cast<double>(ly);
-  out->z = haveZ ? typedZ : worldZ;
+  out->z = (haveZ && !wholeInUcs) ? typedZ : worldZ;
   return std::isfinite(out->x) && std::isfinite(out->y) && std::isfinite(out->z);
 }
 

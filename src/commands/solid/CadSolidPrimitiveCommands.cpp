@@ -123,7 +123,7 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
   }
 
   ray3d::Vec3 origin{};
-  if (!ParseSolidBasePoint(st, pointText, &origin, log, verbUpper.c_str()))
+  if (!ParseSolidBasePoint(st, pointText, &origin, log, verbUpper.c_str(), nullptr, /*zInUcs=*/true))
     return;
 
   double dims[5] = {0, 0, 0, 0, 0};
@@ -617,7 +617,7 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
     if (line.empty())
       return false;
     ray3d::Vec3 base{};
-    if (!ParseSolidBasePoint(st, line, &base, log, verb.c_str()))
+    if (!ParseSolidBasePoint(st, line, &base, log, verb.c_str(), nullptr, /*zInUcs=*/true))
       return true;
     ss->solidBase = base;
     ss->phase = stepengine::SolidPhase::WaitParameters;
@@ -1110,7 +1110,7 @@ bool HandlePolysolidTextInput(const std::string& lineIn, AppCommandState& st,
     return true;
   }
   ray3d::Vec3 pt{};
-  if (!ParseSolidBasePoint(st, line, &pt, log, "POLYSOLID"))
+  if (!ParseSolidBasePoint(st, line, &pt, log, "POLYSOLID", nullptr, /*zInUcs=*/true))
     return true;
   if (ps->phase == stepengine::PolysolidPhase::WaitFirstPoint) {
     ps->base = pt;
