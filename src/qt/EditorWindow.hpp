@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <functional>
 #include <memory>
+#include <optional>
 #include "CadCommands.hpp"
 #include "CadDynInput.hpp"
 #include "WikiContent.hpp"
@@ -115,7 +116,7 @@ private:
   void BuildDocks();
   void UpdateAdaptiveDocks();
   void BuildDraftingInput();
-  void RefreshDraftingInput(const QString& hint = {});
+  void RefreshDraftingInput(const std::optional<QString>& hint = std::nullopt);
   void PlaceDynamicInput();
   /// The command line's prompt: the active step's prompt read the same way as the cursor's, options clickable.
   void RefreshCommandBarPrompt(const QString& hint);
