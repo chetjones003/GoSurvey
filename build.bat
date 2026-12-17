@@ -8,6 +8,8 @@ rem   Qt kit: GOSURVEY_QT_ROOT (default C:\Qt\6.8.3\msvc2022_64).
 rem   Applications: build\ (Release), build\debug\ (Debug), build\Release\ (VS).
 
 cd /d "%~dp0"
+rem The command line as typed: unlike %1, %2, ... it still shows where each '=' was (see :collect).
+set "RAWARGS=%*"
 
 rem --- configuration selector ---------------------------------------------
 set "PRESET=ninja-release"
@@ -37,7 +39,10 @@ if "%VSMULTI%"=="1" (
 
 rem Route -D* and -U* flags to CMake configure; route everything else to cmake --build.
 rem Note: cmd.exe treats unquoted '=' as a token separator, so -DFOO=BAR arrives as
-rem two tokens (-DFOO and BAR). Recombine them unless already containing '='.
+rem two tokens (-DFOO and BAR). Whether they belong together is read from the raw command line:
+rem the character after "-DFOO=" is the start of the value, or a space (or nothing) for an empty
+rem one. Guessing from the next token instead dropped values that start with '-', such as
+rem -DGOSURVEY_VERSION_SUFFIX=-dev.42.
 set "CFG_EXTRA="
 set "BLD_EXTRA="
 :collect
@@ -52,13 +57,21 @@ if "!PFX!"=="-D" (
   if "!HAS_EQ!"=="0" (
     rem No '=' in %1 -> cmd split an unquoted -DVAR=VAL. Peek %2.
     set "NEXT=%~2"
-    if not defined NEXT (
-      set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=""
-    ) else if "!NEXT:~0,1!"=="-" (
-      set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=""
-    ) else (
+    set "JOINED=0"
+    set "REST=!RAWARGS:*%ARG%=!"
+    if not "!REST!"=="!RAWARGS!" (
+      rem REST is what follows this -DVAR on the command line; continue from there next time.
+      set "RAWARGS=!REST!"
+      if "!REST:~0,1!"=="=" if not "!REST:~1,1!"=="" if not "!REST:~1,1!"==" " set "JOINED=1"
+    ) else if defined NEXT if not "!NEXT:~0,1!"=="-" (
+      set "JOINED=1"
+    )
+    if not defined NEXT set "JOINED=0"
+    if "!JOINED!"=="1" (
       set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=!NEXT!""
       shift
+    ) else (
+      set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=""
     )
   ) else (
     set "CFG_EXTRA=!CFG_EXTRA! "!ARG!""
@@ -71,6 +84,12 @@ if "!PFX!"=="-D" (
 shift
 goto :collect
 :collected
+rem tests/powershell/build-bat-args.tests.ps1 checks the routing without building.
+if defined GOSURVEY_BUILD_PRINT_ARGS (
+  echo CFG:!CFG_EXTRA!
+  echo BLD:!BLD_EXTRA!
+  exit /b 0
+)
 
 rem --- MSVC environment (fast direct lookup; falls back to vcvars64.bat) --
 where cl >nul 2>&1
