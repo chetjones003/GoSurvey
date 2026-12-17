@@ -878,6 +878,7 @@ struct AppCommandState {
     case Kind::Table:         return "TABLE";
     case Kind::PointTable:    return "ADDPOINTTABLE";
     case Kind::StationOffsetPick: return "GETSTATIONOFFSET";
+    case Kind::AddLineLabels: return "ADDLINELABELS";
     case Kind::Text:          return "TEXT";
     case Kind::Mtext:         return "MTEXT";
     case Kind::Mleader:          return "MLEADER";
@@ -1331,6 +1332,7 @@ struct AppCommandState {
   /// owned by the application loop, so `AppCommandState` gains no thread and stays copyable.
   update::UpdatePrefs updatePrefs;
 #include "alignment/CadAlignmentStateFields.hpp"
+#include "annotation/CadLineLabelStateFields.hpp"
 
 #include "connect/CadBlockConnectStateFields.hpp"
 
@@ -1637,6 +1639,7 @@ inline void BumpCadGpuCacheOnly(AppCommandState& st) { ++st.cadGpuCacheRevision;
 #include "ucs/CadUcsViewSessions.hpp"
 #include "gizmo/CadGizmoGeoPropSessions.hpp"
 #include "blocks/CadBlocksSessions.hpp"
+#include "blocks/CadPointMarkerLibrary.hpp"  // point-style block markers (survey point styles)
 #include "misc/CadMiscSessions.hpp"
 
 /// Keeps per-entity attribute vectors sized to match geometry counts (used by Properties and select-similar).
@@ -1712,6 +1715,7 @@ void ApplyUcsWorld(AppCommandState& st, std::vector<std::string>& log);
 #include "ucs/CadUcsCommands.hpp"
 
 #include "draw/CadDrawCommands.hpp"
+#include "annotation/CadLineLabels.hpp"
 
 
 void StartTraverseEditorCommand(AppCommandState& st, std::vector<std::string>& log);
@@ -1841,10 +1845,23 @@ void ToggleSubObjectSelection(AppCommandState& st, const SelectedSubObject& pick
 /// is not drawn, so it neither answers nor hides a solid behind it.
 ///
 /// \p facesPickable false skips the triangles entirely — no face answers and nothing occludes —
-/// which is what a 2D Wireframe view shows.
+/// which is what a 2D Wireframe view shows. With nothing occluding, the solid whose edge or vertex
+/// passes nearest the ray answers, and depth only breaks a tie (issue #1796).
+///
+/// \p skipSolids names solids that neither answer nor hide anything, such as SUBTRACT's source while
+/// it asks what to subtract.
+/// Two pick distances (world units) this close are a tie, broken by depth (issue #1796).
+inline constexpr double kPickDistanceTie = 1e-6;
+
+/// Whether solid \p index is in \p skipSolids (null skips nothing).
+[[nodiscard]] inline bool PickSkipsSolid(const std::vector<int>* skipSolids, int index) {
+  return skipSolids && std::find(skipSolids->begin(), skipSolids->end(), index) != skipSolids->end();
+}
+
 [[nodiscard]] bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
                                              const solidpick::Tolerance& tol, SelectedSubObject* out,
-                                             solidpick::Pick* outPick = nullptr, bool facesPickable = true);
+                                             solidpick::Pick* outPick = nullptr, bool facesPickable = true,
+                                             const std::vector<int>* skipSolids = nullptr);
 
 /// ONE sub-object click, whole: pick along \p ray, apply the mutual-exclusion rule, update the
 /// store, and say what happened. Returns true when something was picked.

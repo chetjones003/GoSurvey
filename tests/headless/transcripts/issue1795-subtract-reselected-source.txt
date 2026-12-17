@@ -1,0 +1,27 @@
+NEW
+CMD BOX 0,0 10 10 2
+CMD CIRCLE
+CMD 3,0,2
+CMD 1
+CMD SUBTRACT
+
+# Select the source via a crossing window that misses the circle.
+BOX -6 -6 1 6
+EXPECT SELECTED 1
+CMD
+
+# Selecting just the source again leaves SUBTRACT waiting for a cutter.
+BOX -6 -6 1 6
+EXPECT SELECTED 1
+CMD
+EXPECT LOG "select the solids/circles to subtract, or ESC."
+EXPECT SOLIDS 1
+
+# Select the circle and the source together, as can happen with overlapping picks.
+BOX -6 -6 6 6
+EXPECT SELECTED 2
+CMD
+EXPECT NOLOG "Nothing changed."
+EXPECT LOG "1 solid(s) combined into 1 solid."
+EXPECT LOG "volume 193.7168"
+EXPECT SOLIDS 1

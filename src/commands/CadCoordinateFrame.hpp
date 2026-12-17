@@ -2,6 +2,7 @@
 
 #include "CadCommands.hpp"
 
+#include <cmath>
 #include <vector>
 #include <string>
 
@@ -33,6 +34,13 @@ constexpr double kMaxEstablishableOriginMagnitude = 1.0e9;
 /// that overflow point and ~1e6× above any real or stress-test coordinate, so nothing legitimate
 /// is refused; what is caught is reported (REQ-201) rather than propagating as inf/NaN.
 constexpr double kMaxStorableCoordinateMagnitude = 1.0e18;
+
+/// True when a drafted point may be committed: both coordinates finite and within
+/// \ref kMaxStorableCoordinateMagnitude. LINE, POLYLINE and FEATURELINE gate their vertices on it.
+inline bool IsStorablePoint(double x, double y) {
+  return std::isfinite(x) && std::isfinite(y) && std::fabs(x) <= kMaxStorableCoordinateMagnitude &&
+         std::fabs(y) <= kMaxStorableCoordinateMagnitude;
+}
 
 inline double WorldOriginX(const AppCommandState& st) { return st.drawing.worldDocumentOriginX; }
 inline double WorldOriginY(const AppCommandState& st) { return st.drawing.worldDocumentOriginY; }

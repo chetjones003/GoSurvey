@@ -198,7 +198,8 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
       const char n = in[i + 1];
       std::size_t end = 0;
       switch (n) {
-        case 'P': case 'n': emit('\n'); listDepth = 0; i += 2; continue;
+        // \X splits a dimension's text into the part above its line and the part below; shown as a line break.
+        case 'P': case 'n': case 'X': emit('\n'); listDepth = 0; i += 2; continue;
         case '~': emit(' ');  i += 2; continue;
         case '\\': emit('\\'); i += 2; continue;
         case '{': emit('{'); i += 2; continue;

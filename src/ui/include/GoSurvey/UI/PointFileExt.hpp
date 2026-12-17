@@ -1,16 +1,10 @@
 #pragma once
 
-// REQ-083 — which extension a saved point file gets.
+// REQ-083 — which extension the point-file save dialog appends.
 //
 // `.csv` and `.txt` are two spellings of one comma-delimited point file, so a name the user
 // already spelled with either is written as typed and only a name carrying neither picks up a
-// default. That rule is one `if`, but it is the one part of REQ-083 with a real failure mode
-// (`points.txt.csv`), and its home — `WinFileDialogs.cpp` — is Win32-only and cannot be linked by
-// the Catch2 target. So it lives here, pure, for the same reason `io/SurveyCsvValidate.hpp` exists.
-//
-// It is in `util/` rather than beside that header in `io/` because its caller is Platform, the
-// bottom layer: a Platform → IO include would be an upward dependency (architecture §11
-// invariant 1). `util/` depends on nothing and is legal from anywhere.
+// default.
 
 #include <cctype>
 #include <string_view>

@@ -97,6 +97,43 @@ struct Ucs {
   return w;
 }
 
+/// True when \p u's Z axis is world +Z, so its Z is an ELEVATION: the World UCS, ELEV (which only
+/// raises the origin), and any UCS only moved or turned in plan. The tolerance (~0.2 arc-seconds)
+/// absorbs frames built from float picks, as `CadWorkPlaneIsWorldXy` does.
+[[nodiscard]] inline bool IsLevel(const Ucs& u, double tol = 1e-6) {
+  return std::fabs(u.zAxis.x) <= tol && std::fabs(u.zAxis.y) <= tol && u.zAxis.z > 0.0;
+}
+
+/// A point the user TYPED as `x,y,z` in \p u -> world (#1797).
+///
+/// On a level frame the typed Z is the absolute elevation: at ELEV 10, `0,0,5` is at 5, not 15 —
+/// ELEV is only the default for a point typed WITHOUT a Z. On a tilted frame Z has no elevation
+/// meaning, so all three numbers are UCS coordinates. \ref WorldToTypedPoint is the inverse, so a
+/// readout shows the number that, typed back, lands on the same point.
+///
+/// On a level frame the point is the in-plane point `(x, y)` moved straight up or down to the typed
+/// elevation, so on a frame level only to within the tolerance X and Y do not drift with a large
+/// elevation, and \ref WorldToTypedPoint inverts it exactly.
+[[nodiscard]] inline Vec3 TypedPointToWorld(const Ucs& u, const Vec3& typed) {
+  if (!IsLevel(u))
+    return UcsToWorld(u, typed);
+  Vec3 w = UcsToWorld(u, {typed.x, typed.y, 0.0});
+  w.z = typed.z;
+  return w;
+}
+
+/// A world point -> the `x,y,z` a user would type for it in \p u (see \ref TypedPointToWorld).
+[[nodiscard]] inline Vec3 WorldToTypedPoint(const Ucs& u, const Vec3& world) {
+  if (!IsLevel(u))
+    return WorldToUcs(u, world);
+  // Solve origin.xy + a * xAxis.xy + b * yAxis.xy = world.xy. A level frame's X and Y axes lie
+  // (within the tolerance) in world XY, so the determinant is ~1.
+  const double dx = world.x - u.origin.x;
+  const double dy = world.y - u.origin.y;
+  const double det = u.xAxis.x * u.yAxis.y - u.yAxis.x * u.xAxis.y;
+  return {(dx * u.yAxis.y - u.yAxis.x * dy) / det, (u.xAxis.x * dy - dx * u.xAxis.y) / det, world.z};
+}
+
 /// A **direction** in WCS -> the same direction in \p u. Unlike a point, a vector ignores the
 /// origin — which is exactly why it needs its own entry point rather than being open-coded at each
 /// call site as `WorldToUcs(a) - WorldToUcs(b)`.

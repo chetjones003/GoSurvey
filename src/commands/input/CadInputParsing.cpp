@@ -170,10 +170,10 @@ static bool PeelOptionalPointZ(const std::string& raw, std::string* outXy, doubl
 // rounding step.
 //
 // A typed Z (REQ-354 / D-2026-09-28-j) is read at every prompt that comes through here: `x,y,z` puts
-// the point at elevation z (a UCS Z under a UCS), and `@dx,dy,dz` lifts it dz from the base — the
-// caller's \p baseWorldZ when it has one (LINE's anchor), the work plane otherwise. The Z reaches
-// the ~29 commit sites the way a tilted plane's already does, through resolvedPointZ, and it beats a
-// leftover mouse snap: the user just typed it.
+// the point at elevation z whatever ELEV is (a UCS Z under a tilted UCS, #1797), and `@dx,dy,dz`
+// lifts it dz from the base — the caller's \p baseWorldZ when it has one (LINE's anchor), the work
+// plane otherwise. The Z reaches the ~29 commit sites the way a tilted plane's already does, through
+// resolvedPointZ, and it beats a leftover mouse snap: the user just typed it.
 // The double-output core (issue #1668). Dimension points are stored in double, and a float local
 // coordinate near 5,000 ft is only good to ~0.0005 ft — a minute of arc over a 1 ft ray.
 static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, double* lx, double* ly,
@@ -231,7 +231,9 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
           {baseWx, baseWy, hasZ ? baseZ : static_cast<double>(CadWorkPlaneElevation(st))});
       world = ucs::UcsToWorld(st.activeUcs, {baseUcs.x + a, baseUcs.y + b, baseUcs.z + (hasZ ? typedZ : 0.0)});
     } else {
-      world = ucs::UcsToWorld(st.activeUcs, {a, b, hasZ ? typedZ : 0.0});
+      // A typed Z on a level frame is the elevation itself, whatever ELEV is (#1797); without one
+      // the point sits on the work plane.
+      world = hasZ ? ucs::TypedPointToWorld(st.activeUcs, {a, b, typedZ}) : ucs::UcsToWorld(st.activeUcs, {a, b, 0.0});
     }
     if (!std::isfinite(world.x) || !std::isfinite(world.y) || !std::isfinite(world.z))
       return false;
@@ -393,6 +395,13 @@ void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, float anchorX, flo
     *wz = fwz;
 }
 
+// World X and Y lie flat on the screen only under the World UCS in plan view. Orbited, both slant
+// across the screen, so comparing world deltas picks the wrong axis and keeps the cursor's own
+// elevation, which tilts the line. The UCS path decides on screen and stays level with the anchor.
+bool OrthoUsesFlatWorldAxes(const AppCommandState& st) {
+  return CadUcsIsWorld(st) && CadViewIsPlan(st);
+}
+
 void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
                                    bool ortho, float anchorZ, float targetZ, float* wz) {
   if (!wx || !wy)
@@ -411,9 +420,12 @@ void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, double anchorX, do
     ApplyPolarConstrainFromAnchor(st, anchorX, anchorY, wx, wy, !ortho, anchorZ, targetZ, wz);
     return;
   }
-  // Under the WCS this is the original world-axis constraint, byte for byte — REQ-047's one tested
-  // implementation, still reached by every drawing that never touches UCS.
-  if (CadUcsIsWorld(st)) {
+  const bool haveRealZ = std::isfinite(anchorZ) && std::isfinite(targetZ);
+  // Under the WCS in plan view this is the original world-axis constraint, byte for byte — REQ-047's
+  // one tested implementation. An orbited view takes the UCS path below with the World frame, except
+  // for callers that pass no Z (grip drags): they edit flat XY and their typed distance compares
+  // world deltas, so the preview must too.
+  if (OrthoUsesFlatWorldAxes(st) || (CadUcsIsWorld(st) && !haveRealZ)) {
     OrthoConstrainPoint(anchorX, anchorY, wx, wy, ortho);
     return;
   }
@@ -424,7 +436,6 @@ void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, double anchorX, do
   // for Z from (x,y) alone breaks down once the plane stands on edge to world Z, which is exactly
   // the Front/Left/Right-UCS case the issue reports.
   const ucs::Ucs frame = CadActiveUcsStorage(st);
-  const bool haveRealZ = std::isfinite(anchorZ) && std::isfinite(targetZ);
   const ray3d::Vec3 anchorPt = haveRealZ ? ray3d::Vec3{anchorX, anchorY, anchorZ}
                                          : ApproximateOnWorkPlaneFromXy(frame, anchorX, anchorY);
   const ray3d::Vec3 targetPt =

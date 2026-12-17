@@ -620,13 +620,18 @@ static bool ParseUcsPromptPoint(const AppCommandState& st, const std::string& ra
   if (!(iss >> a) || !(iss >> b))
     return false;
   double c = 0.;
-  if (!(iss >> c))
-    c = 0.;  // no Z given: the point lies on the current work plane
-  else if (!(iss >> std::ws).eof())
+  const bool hasZ = static_cast<bool>(iss >> c);
+  if (!hasZ) {
+    if (!iss.eof())
+      return false;  // `1,2,abc`: a third field that is not a number, not a missing Z (REQ-201)
+    c = 0.;          // no Z given: the point lies on the current work plane
+  } else if (!(iss >> std::ws).eof())
     return false;  // a fourth number is a typo, not a coordinate (REQ-201)
   if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c))
     return false;
-  const ray3d::Vec3 p = ucs::UcsToWorld(st.activeUcs, {a, b, c});
+  // A typed Z on a level frame is the elevation itself, as at every other point prompt (#1797).
+  const ray3d::Vec3 p =
+      hasZ ? ucs::TypedPointToWorld(st.activeUcs, {a, b, c}) : ucs::UcsToWorld(st.activeUcs, {a, b, c});
   if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
     return false;
   *out = p;

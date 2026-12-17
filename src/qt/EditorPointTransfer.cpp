@@ -1,5 +1,5 @@
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "SurveyCsv.hpp"
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 #include <QApplication>
@@ -32,18 +32,18 @@
 
 namespace {
 QString SurveyReportsStyleSheet(bool dark) {
-  return QtApplyAccent(dark ? QString::fromLatin1(R"(
+  return QtApplyTheme(dark ? QString::fromLatin1(R"(
     QWidget#surveyReportsBody {
-      background: #171b1e;
-      color: #e6edf3;
+      background: @n3@;
+      color: @n19@;
     }
     QTabWidget#surveyReportTabs {
       background: transparent;
       border: 0;
     }
     QTabWidget#surveyReportTabs::pane {
-      background: #14181c;
-      border: 1px solid #2b333b;
+      background: @n2@;
+      border: 1px solid @n5@;
       border-radius: 6px;
       margin-top: 4px;
       padding: 0;
@@ -52,9 +52,9 @@ QString SurveyReportsStyleSheet(bool dark) {
       background: transparent;
     }
     QTabWidget#surveyReportTabs QTabBar::tab {
-      background: #1d2329;
-      color: #96a5b2;
-      border: 1px solid #2b343d;
+      background: @n3@;
+      color: @n13@;
+      border: 1px solid @n5@;
       border-radius: 5px;
       padding: 4px 12px;
       margin-right: 4px;
@@ -62,25 +62,25 @@ QString SurveyReportsStyleSheet(bool dark) {
       font-weight: 500;
     }
     QTabWidget#surveyReportTabs QTabBar::tab:hover:!selected {
-      background: #242c33;
-      color: #e0e8ef;
-      border-color: #3a4651;
+      background: @n4@;
+      color: @n18@;
+      border-color: @n6@;
     }
     QTabWidget#surveyReportTabs QTabBar::tab:selected {
-      background: #273038;
-      color: #f4f8fc;
-      border: 1px solid #424f5b;
+      background: @n5@;
+      color: @n19@;
+      border: 1px solid @n7@;
       border-bottom: 2px solid @strong@;
       font-weight: 600;
     }
     QPlainTextEdit[surveyReportView="true"] {
       background: transparent;
-      color: #dfe8f0;
+      color: @n18@;
       border: 0;
       border-radius: 5px;
       padding: 0;
       selection-background-color: @fill@;
-      selection-color: #ffffff;
+      selection-color: @n20@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar:vertical {
       background: transparent;
@@ -125,44 +125,44 @@ QString SurveyReportsStyleSheet(bool dark) {
       width: 0;
     }
     QFrame#surveyReportsEmptyState {
-      background: #1a2025;
-      border: 1px dashed #323c45;
+      background: @n3@;
+      border: 1px dashed @n6@;
       border-radius: 6px;
     }
     QLabel#surveyReportsEmptyTitle {
-      color: #dde6ee;
+      color: @n18@;
       font-size: 12px;
       font-weight: 600;
       background: transparent;
     }
     QLabel#surveyReportsEmptyBody {
-      color: #8896a3;
+      color: @n11@;
       font-size: 11px;
       background: transparent;
     }
     QFrame#surveyReportsFooter {
-      background: #1a2025;
+      background: @n3@;
       border: 0;
-      border-top: 1px solid #2b333b;
+      border-top: 1px solid @n5@;
     }
     QLabel#surveyReportsMetaTitle {
-      color: #e4ecf2;
+      color: @n18@;
       font-size: 11.5px;
       font-weight: 600;
       background: transparent;
     }
     QLabel#surveyReportsMetaChip {
-      color: #93a3b1;
+      color: @n14@;
       font-size: 10.5px;
-      background: #232a31;
-      border: 1px solid #323c45;
+      background: @n4@;
+      border: 1px solid @n6@;
       border-radius: 4px;
       padding: 1px 7px;
     }
     QPushButton#wrapSurveyReport, QPushButton#copySurveyReport {
-      background: #222930;
-      color: #d6e0e8;
-      border: 1px solid #354049;
+      background: @n4@;
+      color: @n17@;
+      border: 1px solid @n6@;
       border-radius: 5px;
       padding: 4px 11px;
       font-size: 11px;
@@ -170,23 +170,23 @@ QString SurveyReportsStyleSheet(bool dark) {
       min-height: 18px;
     }
     QPushButton#wrapSurveyReport:hover, QPushButton#copySurveyReport:hover {
-      background: #2b343d;
-      border-color: #4a5966;
-      color: #f3f7fa;
+      background: @n5@;
+      border-color: @n7@;
+      color: @n19@;
     }
     QPushButton#wrapSurveyReport:checked {
-      background: #3a2915;
+      background: @selection@;
       border-color: @strong@;
-      color: #ffe3bf;
+      color: @onTint@;
     }
     QPushButton#wrapSurveyReport:disabled, QPushButton#copySurveyReport:disabled {
-      background: #1b2025;
-      color: #5c6a76;
-      border-color: #272f37;
+      background: @n3@;
+      color: @n11@;
+      border-color: @n5@;
     }
     QPushButton#saveSurveyReport {
-      background: #3c2a15;
-      color: #ffe5c4;
+      background: @selection@;
+      color: @onTint@;
       border: 1px solid @strong@;
       border-radius: 5px;
       padding: 4px 12px;
@@ -195,30 +195,30 @@ QString SurveyReportsStyleSheet(bool dark) {
       min-height: 18px;
     }
     QPushButton#saveSurveyReport:hover {
-      background: #4e361a;
-      color: #ffffff;
+      background: @selectionHover@;
+      color: @n20@;
     }
     QPushButton#saveSurveyReport:pressed {
       background: @fill@;
-      color: #ffffff;
+      color: @n20@;
     }
     QPushButton#saveSurveyReport:disabled {
-      background: #1f252a;
-      color: #62707c;
-      border-color: #2c353d;
+      background: @n4@;
+      color: @n11@;
+      border-color: @n5@;
     }
   )") : QString::fromLatin1(R"(
     QWidget#surveyReportsBody {
-      background: #ffffff;
-      color: #1f2730;
+      background: @n1@;
+      color: @n19@;
     }
     QTabWidget#surveyReportTabs {
       background: transparent;
       border: 0;
     }
     QTabWidget#surveyReportTabs::pane {
-      background: #f9fbfd;
-      border: 1px solid #d2dbe4;
+      background: @n1@;
+      border: 1px solid @n4@;
       border-radius: 6px;
       margin-top: 4px;
       padding: 0;
@@ -227,9 +227,9 @@ QString SurveyReportsStyleSheet(bool dark) {
       background: transparent;
     }
     QTabWidget#surveyReportTabs QTabBar::tab {
-      background: #eff3f7;
-      color: #52606e;
-      border: 1px solid #d3dce5;
+      background: @n2@;
+      color: @n14@;
+      border: 1px solid @n4@;
       border-radius: 5px;
       padding: 4px 12px;
       margin-right: 4px;
@@ -237,25 +237,25 @@ QString SurveyReportsStyleSheet(bool dark) {
       font-weight: 500;
     }
     QTabWidget#surveyReportTabs QTabBar::tab:hover:!selected {
-      background: #e5ebf2;
-      color: #222c36;
-      border-color: #bcc7d3;
+      background: @n3@;
+      color: @n18@;
+      border-color: @n5@;
     }
     QTabWidget#surveyReportTabs QTabBar::tab:selected {
-      background: #ffffff;
-      color: #182028;
-      border: 1px solid #c3ceda;
+      background: @n1@;
+      color: @n20@;
+      border: 1px solid @n5@;
       border-bottom: 2px solid @strong@;
       font-weight: 600;
     }
     QPlainTextEdit[surveyReportView="true"] {
       background: transparent;
-      color: #1d2630;
+      color: @n19@;
       border: 0;
       border-radius: 5px;
       padding: 0;
       selection-background-color: @fill@;
-      selection-color: #ffffff;
+      selection-color: @n1@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar:vertical {
       background: transparent;
@@ -300,44 +300,44 @@ QString SurveyReportsStyleSheet(bool dark) {
       width: 0;
     }
     QFrame#surveyReportsEmptyState {
-      background: #f6f8fb;
-      border: 1px dashed #c8d2dc;
+      background: @n2@;
+      border: 1px dashed @n4@;
       border-radius: 6px;
     }
     QLabel#surveyReportsEmptyTitle {
-      color: #1f2831;
+      color: @n19@;
       font-size: 12px;
       font-weight: 600;
       background: transparent;
     }
     QLabel#surveyReportsEmptyBody {
-      color: #63717f;
+      color: @n12@;
       font-size: 11px;
       background: transparent;
     }
     QFrame#surveyReportsFooter {
-      background: #f5f7fa;
+      background: @n2@;
       border: 0;
-      border-top: 1px solid #d5dde5;
+      border-top: 1px solid @n4@;
     }
     QLabel#surveyReportsMetaTitle {
-      color: #1e2730;
+      color: @n19@;
       font-size: 11.5px;
       font-weight: 600;
       background: transparent;
     }
     QLabel#surveyReportsMetaChip {
-      color: #556370;
+      color: @n13@;
       font-size: 10.5px;
-      background: #e9eef4;
-      border: 1px solid #cfd8e2;
+      background: @n2@;
+      border: 1px solid @n4@;
       border-radius: 4px;
       padding: 1px 7px;
     }
     QPushButton#wrapSurveyReport, QPushButton#copySurveyReport {
-      background: #ffffff;
-      color: #28333e;
-      border: 1px solid #c5cfd9;
+      background: @n1@;
+      color: @n18@;
+      border: 1px solid @n5@;
       border-radius: 5px;
       padding: 4px 11px;
       font-size: 11px;
@@ -345,23 +345,23 @@ QString SurveyReportsStyleSheet(bool dark) {
       min-height: 18px;
     }
     QPushButton#wrapSurveyReport:hover, QPushButton#copySurveyReport:hover {
-      background: #edf2f7;
-      border-color: #9aa9b8;
-      color: #182028;
+      background: @n2@;
+      border-color: @n8@;
+      color: @n20@;
     }
     QPushButton#wrapSurveyReport:checked {
-      background: #faead6;
+      background: @selection@;
       border-color: @strong@;
-      color: #7c4205;
+      color: @onTint@;
     }
     QPushButton#wrapSurveyReport:disabled, QPushButton#copySurveyReport:disabled {
-      background: #f3f5f8;
-      color: #93a0ac;
-      border-color: #dce2e9;
+      background: @n2@;
+      color: @n8@;
+      border-color: @n3@;
     }
     QPushButton#saveSurveyReport {
-      background: #faead6;
-      color: #7c4205;
+      background: @selection@;
+      color: @onTint@;
       border: 1px solid @strong@;
       border-radius: 5px;
       padding: 4px 12px;
@@ -370,17 +370,17 @@ QString SurveyReportsStyleSheet(bool dark) {
       min-height: 18px;
     }
     QPushButton#saveSurveyReport:hover {
-      background: #f4dcbe;
+      background: @selectionHover@;
       color: #5d3002;
     }
     QPushButton#saveSurveyReport:pressed {
       background: @fill@;
-      color: #ffffff;
+      color: @n1@;
     }
     QPushButton#saveSurveyReport:disabled {
-      background: #f1f4f7;
-      color: #96a2ae;
-      border-color: #d8dfe7;
+      background: @n2@;
+      color: @n8@;
+      border-color: @n3@;
     }
   )"), dark);
 }

@@ -36,6 +36,12 @@ uniform scale, translation and reflection across a plane, computed in `double`. 
 shear or non-uniform scale. See [ADR-0011](docs/adr/0011-entity-kind-operations.md).
 _Avoid_: affine matrix (it allows shear and non-uniform scale).
 
+**Line label**: An MTEXT annotation linked to a LINE or a straight polyline segment by the line's
+stable entity id (`CadAnnotation::lineLabel`), in one of the Civil 3D line label styles. Its
+text and position are derived from the line and refreshed whenever the drawing changes, and it is
+erased with the line. Like a surface label, it is drawing data. It is not a dimension.
+_Avoid_: segment label (Civil 3D's object name), dimension.
+
 ## Commands
 
 **Command module**: One file per command or small family under `src/commands/<family>/`. It declares
@@ -48,6 +54,20 @@ Enter, Esc and dynamic-input routing, prompt text and the select-objects box for
 [ADR-0012](docs/adr/0012-command-modules-and-step-engine.md).
 _Avoid_: per-command click/Enter/Esc handler.
 
+**Level frame**: A UCS whose Z axis is world +Z (`ucs::IsLevel`): World, ELEV, or a UCS only moved
+or turned in plan. On a level frame a typed Z is the absolute elevation and ELEV is only the default
+for a point typed without one; on a tilted frame a typed Z is a UCS Z. See
+[ADR-0018](docs/adr/0018-a-typed-z-is-the-elevation-itself.md).
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.
+
+## Qt appearance
+
+**Neutral scale**: The 20 graphite steps per appearance in `QtTheme.hpp` that every Qt chrome grey
+comes from. Step 1 is the deepest background and step 20 the strongest text in both Dark and Light.
+See ADR 0017.
+
+**Theme token**: A `@name@` placeholder in a Qt stylesheet, such as `@n5@`, `@n5/3@` (dark step /
+light step) or `@selection@`, resolved by `QtApplyTheme`.

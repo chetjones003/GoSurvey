@@ -221,8 +221,10 @@ double SurveyPointMarkerDistSq(const AppCommandState& st, const SurveyPoint& poi
     ly = -dx * s + dy * c;
   }
 
-  const unsigned shape = info.explicitGeometry ? info.style->customMarker : 3u;
-  const unsigned overlay = info.explicitGeometry ? info.style->markerOverlay : 0u;
+  // An AutoCAD POINT marker (markerType 0) is a dot without the custom-marker overlays.
+  const bool pointMarker = info.explicitGeometry && info.style->markerType == 0u;
+  const unsigned shape = pointMarker ? 0u : info.explicitGeometry ? info.style->customMarker : 3u;
+  const unsigned overlay = info.explicitGeometry && !pointMarker ? info.style->markerOverlay : 0u;
   double best = kInf;
   if (shape == 0u) {
     best = std::min(best, lx * lx + ly * ly);
@@ -296,7 +298,31 @@ int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, 
   return matches.front().first;
 }
 
-bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float tolWorld) {
+bool CadEntityGripEditLocked(const AppCommandState& st, const SelectedEntity& e, std::vector<std::string>* log,
+                             const char* action) {
+  std::string layerName;
+  if (e.type == SelectedEntity::Type::Alignment) {
+    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.alignments.size())
+      return false;
+    layerName = st.drawing.alignments[static_cast<size_t>(e.index)].layer;
+  } else {
+    const std::optional<EntityKind> kind = EntityKindForSelection(e.type);
+    const std::vector<EntityAttributes>* attrs = kind ? GoSurvey::Document::EntityAttrsForKind(st.drawing, *kind) : nullptr;
+    if (!attrs || e.index < 0 || static_cast<size_t>(e.index) >= attrs->size())
+      return false;
+    layerName = (*attrs)[static_cast<size_t>(e.index)].layer;
+  }
+  if (layerName.empty())
+    layerName = "0";  // the storage default
+  const CadLayerRow* layer = FindDrawingLayerRowCi(st, layerName);
+  if (!layer || !layer->locked)
+    return false;
+  if (log)
+    log->push_back(std::string(action) + " — the object is on locked layer \"" + layer->name + "\"; unlock the layer to edit it.");
+  return true;
+}
+
+bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float tolWorld, std::vector<std::string>* log) {
   // REQ-036: grab the nearest grip of a selected entity within tolWorld of (lx,ly) in LOCAL coords. Mirrors
   // the model-space grab but with a world-distance hit test (the model path uses a screen-space test, which
   // does not work through the floating viewport transform). On a hit, arms the grip drag + stores originals.
@@ -306,9 +332,23 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   int bestWhich = -1;
   SelectedEntity bestSel{};
   float bestGripX = 0.f, bestGripY = 0.f;
+  // Issue #1805: a grip of an object on a locked layer is never grabbed, so Stretch and Lengthen (and every
+  // other grip drag) leave it alone. The nearest such grip is remembered only to say why nothing happened.
+  bool selLocked = false;
+  float lockedD2 = bestD2;
+  SelectedEntity lockedSel{};
+  bool lockedHit = false;
   auto tryGrip = [&](const SelectedEntity& sel, float gx, float gy, int which) {
     const float dx = lx - gx, dy = ly - gy;
     const float d2 = dx * dx + dy * dy;
+    if (selLocked) {
+      if (d2 < lockedD2) {
+        lockedD2 = d2;
+        lockedSel = sel;
+        lockedHit = true;
+      }
+      return;
+    }
     if (d2 < bestD2) {
       bestD2 = d2;
       bestWhich = which;
@@ -318,6 +358,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
     }
   };
   for (const SelectedEntity& sel : cmd.selection) {
+    selLocked = CadEntityGripEditLocked(cmd, sel, nullptr);
     switch (sel.type) {
     case SelectedEntity::Type::LineSeg: {
       const size_t li = static_cast<size_t>(sel.index);
@@ -436,8 +477,11 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
       break;
     }
   }
-  if (bestWhich < 0)
+  if (bestWhich < 0) {
+    if (lockedHit)
+      CadEntityGripEditLocked(cmd, lockedSel, log);  // says why the grip did not move
     return false;
+  }
   PushUndoSnapshot(cmd, "Grip edit");
   cmd.entityGripCompanions.clear();
   cmd.entityGripInsertedPolyVertex = -1;
@@ -573,7 +617,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   };
   if (!moving.empty()) {
     for (const SelectedEntity& sel : cmd.selection) {
-      if (sel.index < 0) continue;
+      if (sel.index < 0 || CadEntityGripEditLocked(cmd, sel, nullptr)) continue;  // issue #1805: locked ends stay put
       if (sel.type == SelectedEntity::Type::LineSeg && static_cast<size_t>(sel.index) < cmd.drawing.lineCount()) {
         const CadLineRecord ln = cmd.drawing.line(static_cast<size_t>(sel.index));
         follow(sel.type, sel.index, 0, ln.x0, ln.y0, ln.z0);
@@ -1191,8 +1235,10 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
             const ray3d::Vec3 b = localToWorld(bx, by);
             return markerSegHits(a.x, a.y, a.z, b.x, b.y, b.z);
           };
-          const unsigned shape = info.explicitGeometry ? info.style->customMarker : 3u;
-          const unsigned overlay = info.explicitGeometry ? info.style->markerOverlay : 0u;
+          // An AutoCAD POINT marker (markerType 0) is a dot without the custom-marker overlays.
+          const bool pointMarker = info.explicitGeometry && info.style->markerType == 0u;
+          const unsigned shape = pointMarker ? 0u : info.explicitGeometry ? info.style->customMarker : 3u;
+          const unsigned overlay = info.explicitGeometry && !pointMarker ? info.style->markerOverlay : 0u;
           if (shape == 2u)
             hitPoint = testLocalSeg(-arm, 0.0, arm, 0.0) || testLocalSeg(0.0, -arm, 0.0, arm);
           else if (shape == 3u)
@@ -1640,6 +1686,8 @@ bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::v
     if (log) log->push_back("Add Vertex — the polyline is gone.");
     return false;
   }
+  if (CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Polyline, pi}, log, "Add Vertex"))  // issue #1805
+    return false;
   const bool closed = PolylineClosed(st, pi);
   const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
   // The segment the new vertex splits: the grip's own segment, or the one leaving a vertex grip. The last
@@ -1702,6 +1750,8 @@ bool CadGripMenuRemovePolylineVertex(AppCommandState& st, int pi, int which, std
     if (log) log->push_back("Remove Vertex — no such vertex.");
     return false;
   }
+  if (CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Polyline, pi}, log, "Remove Vertex"))  // issue #1805
+    return false;
   if (n - 1 < (PolylineClosed(st, pi) ? 3 : 2)) {
     if (log) log->push_back("Remove Vertex — a polyline needs at least two vertices (three when closed).");
     return false;
@@ -2380,14 +2430,16 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   bool haveSolid = false;
   SelectedEntity solidE{};
   double tSolid = 0.0;
+  double solidMiss = 0.0;  // how far the cursor is from the solid's edge or vertex (0 on a face)
   float solidTol = 0.f;  // computed once: it sweeps the drawing's extents
   if (rq.modelSpace && rq.eyeRayValid && edLen > 1e-12 && !rq.surveyPointUnderCursor &&
       (!st.drawing.cadSolids.empty() || !st.pipeRunWorldSolids.empty())) {
     solidTol = CadOffsetEntityPickTolWorld(st);
-    haveSolid = PickClosestSolidEntity(st, rq.eyeRay, solidTol, &solidE, &tSolid);
+    haveSolid = PickClosestSolidEntity(st, rq.eyeRay, solidTol, &solidE, &tSolid, &solidMiss, rq.skipSolids);
   }
   // Only a DRAWN surface hides what is behind it: in 2D Wireframe a solid is see-through (Q1).
-  const bool opaque = haveSolid && EffectiveVisualStyle(st) != VisualStyle::Wireframe2D;
+  const bool wireframe = EffectiveVisualStyle(st) == VisualStyle::Wireframe2D;
+  const bool opaque = haveSolid && !wireframe;
   // "On the surface" counts as in front: a line drawn on a face, or the face's own edge, must still
   // win over the face. The pick tolerance is that allowance, converted to ray-parameter units.
   const double depthTolT = haveSolid ? static_cast<double>(std::max(rq.lineTol, solidTol)) / edLen : 0.0;
@@ -2496,18 +2548,27 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   double lineBestDistSq = std::numeric_limits<double>::infinity();
   std::vector<CadPickCandidate> lineVisible;
   if (PickClosestCadEntity(st, rq.rawX, rq.rawY, rq.lineTol, &hit, &d2, rq.orbitRay, &cands)) {
-    // Drop what an opaque solid's surface hides (none without a solid, or in 2D Wireframe).
+    // Drop what an opaque solid's surface hides (none without a solid, or in 2D Wireframe), and the
+    // solids this pick skips: they are candidates here by their edges too.
+    const auto skipped = [&](const SelectedEntity& e) {
+      return e.type == SelectedEntity::Type::Solid && PickSkipsSolid(rq.skipSolids, e.index);
+    };
     std::vector<CadPickCandidate> visible;
     for (const CadPickCandidate& c : cands) {
       double t = 0.0;
-      if (!candT(c, &t) || !hiddenAtT(t))
+      if (!skipped(c.entity) && (!candT(c, &t) || !hiddenAtT(t)))
         visible.push_back(c);
     }
-    bool lineOk = cands.empty();  // no candidate list to judge by: keep PickClosestCadEntity's answer
+    // No candidate list to judge by: keep PickClosestCadEntity's answer, unless this pick skips it.
+    bool lineOk = cands.empty() && !skipped(hit);
     double tLine = -std::numeric_limits<double>::infinity();
     lineBestDistSq = static_cast<double>(d2);
     if (!visible.empty()) {
+      // In 2D Wireframe nothing hides anything, so the candidate nearest the cursor wins and depth
+      // only breaks a tie (issue #1796); where faces are drawn, the one nearest the eye.
       const auto nearer = [&](const CadPickCandidate& a, const CadPickCandidate& b) {
+        if (wireframe && std::fabs(std::sqrt(a.distSq) - std::sqrt(b.distSq)) > kPickDistanceTie)
+          return a.distSq < b.distSq;
         const double da = rq.orbitRay ? a.depthKey : -a.depthKey;  // smaller = nearer the eye
         const double db = rq.orbitRay ? b.depthKey : -b.depthKey;
         if (da < db - 1e-9)
@@ -2527,7 +2588,17 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
       if (candT(*it, &t))
         tLine = t;
     }
-    if (lineOk && (!haveSolid || tLine <= tSolid + depthTolT)) {
+    // Against the solid: where faces are drawn, the nearer one along the ray; in 2D Wireframe, where
+    // nothing hides anything, the one nearer the cursor (issue #1796). Depth there let a solid's far
+    // edge, seen behind a circle on screen, take every click aimed at the circle. A tie in cursor
+    // distance falls back to depth, with the same on-the-surface allowance as the opaque rule.
+    const double lineMiss = std::sqrt(lineBestDistSq);
+    const bool inFront = tLine <= tSolid + depthTolT;
+    const bool beatsSolid =
+        !haveSolid || (opaque ? inFront
+                              : lineMiss < solidMiss - kPickDistanceTie ||
+                                    (lineMiss <= solidMiss + kPickDistanceTie && inFront));
+    if (lineOk && beatsSolid) {
       lineWinner = true;
       lineVisible = std::move(visible);
     }
@@ -2708,6 +2779,7 @@ bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocal
   rq.screenX = anchorScreenX;
   rq.screenY = anchorScreenY;
   rq.modelSpace = modelSpace;
+  rq.skipSolids = BooleanPickSkippedSolids(st);
   const ViewportPickResult accPick = ResolveViewportClickPick(st, rq, CadHoverEntityPickTolWorld(st));
 
   bool handled = false;

@@ -243,10 +243,10 @@ inline bool CadWorkPlaneIsWorldXy(const AppCommandState& st) {
   // EVERY valid frame. The name did not change and neither did the call site, so a tilted drawing
   // silently began taking the flat branch here: the guard inverted without a compiler error, and
   // the four REQ-312 transcripts are what caught it. A predicate named for another subsystem's
-  // concern is not a safe way to ask whether a plane is parallel to world XY, so this asks.
-  const ucs::Ucs& u = st.activeUcs;
-  constexpr double kTol = 1e-6;
-  return std::fabs(u.zAxis.x) <= kTol && std::fabs(u.zAxis.y) <= kTol && u.zAxis.z > 0.0;
+  // concern is not a safe way to ask whether a plane is parallel to world XY, so this asks — through
+  // the same predicate that decides whether a typed Z is an elevation (#1797), so MOVE/COPY and the
+  // point parser cannot disagree about a borderline frame.
+  return ucs::IsLevel(st.activeUcs);
 }
 
 /// The work plane, moved so its origin sits on \p ox,\p oy,\p oz (REQ-312).

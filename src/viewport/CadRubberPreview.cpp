@@ -353,15 +353,15 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       PushRubberSegViewRel(rubberLines, d[i], d[i + 1], d[i + 3], d[i + 4], 0., 0., d[i + 2], d[i + 5]);
 
     if (!d.empty()) {
-      const float ax = d[d.size() - 3];
-      const float ay = d[d.size() - 2];
-      const float az = d[d.size() - 1];
+      const double ax = d[d.size() - 3];
+      const double ay = d[d.size() - 2];
+      const float az = static_cast<float>(d[d.size() - 1]);
       if (fls->pendingPoint) {
         PushRubberSegViewRel(rubberLines, ax, ay, fls->pendingX, fls->pendingY,
                              0., 0., az, fls->pendingDefaultZ);
       } else {
-        float lx = curXf;
-        float ly = curYf;
+        double lx = curX;
+        double ly = curY;
         float lz = zc;
         ApplyOrthoConstrainFromAnchor(cmd, ax, ay, &lx, &ly, orthoEnabled, az, cmd.uiCursorWorldZ, &lz);
         PushRubberSegViewRel(rubberLines, ax, ay, lx, ly, 0., 0., az, lz);

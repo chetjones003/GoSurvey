@@ -449,6 +449,17 @@ bool ImportCadBlocksFromPath(AppCommandState& dest, const char* pathUtf8, std::v
   return ImportCadBlocksFromPathImpl(dest, pathUtf8, log, true) >= 0;
 }
 
+// The point-marker folders live here, not in blocks/CadPointMarkerLibrary.cpp, because this file
+// already owns the Commands -> AppPaths edge (see dependency-baseline.json).
+std::filesystem::path CadBundledPointMarkerDir() {
+  return ResolveBundledAssetPath(std::filesystem::path("resources") / "blocks" / "point-markers");
+}
+
+std::filesystem::path CadUserPointMarkerDir() {
+  const std::filesystem::path root = UserDataDirectory();
+  return root.empty() ? root : root / "blocks" / "point-markers";
+}
+
 std::filesystem::path CadFittingLibraryExportDir() {
   const std::filesystem::path base = UserDataDirectory();
   if (base.empty())

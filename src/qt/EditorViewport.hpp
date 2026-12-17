@@ -34,6 +34,7 @@ public:
   EditorViewport(AppCommandState& state, std::vector<std::string>& log, QWidget* parent);
   ~EditorViewport() override;
   std::function<void()> changed;
+  std::function<void()> refreshRequested;  // Refresh without clearing dynamic input.
   std::function<void()> thumbnailReady;
   /// The Pipe Fittings palette's part pictures changed (REQ-350 (e)); called from inside a paint.
   std::function<void()> partThumbnailsChanged;
@@ -57,11 +58,13 @@ public:
   /// A press at 'point' on the ViewCube (face, arrow or home) sets the view it stands for.
   void ClickViewCube(QPointF point);
   void SetGrid(bool enabled) { m_Grid = enabled; update(); }
+  QColor ModelBackgroundColor() const;
   void InvalidateGeometry();
   void CancelSelectionBox();
   void SyncSelectionBoxAnchor();
   bool CancelGripEdit();
   bool IsRendererReady() const { return m_Ready; }
+  bool VerifyFullViewportCrosshair();
   void BeginWindowResizePreview();
   void EndWindowResizePreview();
   void UpdateWindowResizePreviewGeometry();
@@ -81,6 +84,8 @@ protected:
 private:
   void DrawCursor(QPainter& painter);
   void DrawObjectTracking(QPainter& painter);
+  void DrawConstraintGuide(QPainter& painter);
+  [[nodiscard]] std::optional<ray3d::Vec3> DraftAnchor() const;
   void ApplyObjectTracking(bool snapping, float tolWorld);
   [[nodiscard]] bool CursorLeftTrackPoints() const;
   void ArmTrackingDwell();
@@ -100,6 +105,7 @@ private:
   void Cleanup();
   bool WorldPoint(QPointF point, ray3d::Vec3& world) const;
   bool DrawPaperViewportClipMask(const QPainterPath& path, int framebufferWidth, int framebufferHeight);
+  void DrawRenderedFrame(const QRect& target, int framebufferWidth, int framebufferHeight);
   bool ViewPoint(QPointF point, ray3d::Vec3& world) const;
   void CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modifiers);
   void ClearTransientInput();
@@ -147,6 +153,8 @@ private:
   ray3d::Vec3 m_Cursor;
   void DragAnnotationGrip(bool leftHeld);
   void PaintSurveyPointGrips(QPainter& painter) const;
+  /// Issue #1814: the padlock a selected object on a locked layer shows in place of its grips.
+  static void PaintLockedObjectBadge(QPainter& painter, double x, double y);
   bool StartSurveyPointGrip(QPointF screen);
   void UpdateSurveyPointGrip(QPointF screen);
   void FinishSurveyPointGrip();

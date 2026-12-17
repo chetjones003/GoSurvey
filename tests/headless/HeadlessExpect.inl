@@ -951,6 +951,49 @@
         }
       }
       return true;
+    } else if (what == "PIPEVERT") {
+      // EXPECT PIPEVERT <run> <vertex> <x> <y> <z> — one pipe-run vertex in WORLD coordinates, to
+      // 0.01 ft. Added for #1797: a run count cannot tell WHERE PIPESPLIT cut a run, which is the
+      // thing a typed point in a tilted UCS has to be judged on.
+      std::istringstream is(arg);
+      long ri = -1, vi = -1;
+      double want[3] = {0, 0, 0};
+      if (!(is >> ri >> vi >> want[0] >> want[1] >> want[2])) {
+        Fail(run, "parse", "EXPECT PIPEVERT needs <run> <vertex> <x> <y> <z>", sourceLine);
+        return false;
+      }
+      const auto& runs = run.st.drawing.cadPipeRuns;
+      if (ri < 0 || static_cast<size_t>(ri) >= runs.size()) {
+        Fail(run, "expect",
+             "EXPECT PIPEVERT: no run " + std::to_string(ri) + " (there are " + std::to_string(runs.size()) + ")",
+             sourceLine);
+        return false;
+      }
+      const size_t vertexCount = runs[static_cast<size_t>(ri)].vertsXyz.size() / 3;
+      if (vi < 0 || static_cast<size_t>(vi) >= vertexCount) {
+        Fail(run, "expect",
+             "EXPECT PIPEVERT: no vertex " + std::to_string(vi) + " on run " + std::to_string(ri) + " (it has " +
+                 std::to_string(vertexCount) + ")",
+             sourceLine);
+        return false;
+      }
+      const auto& v = runs[static_cast<size_t>(ri)].vertsXyz;
+      const size_t b = static_cast<size_t>(vi) * 3;
+      double gx = 0.;
+      double gy = 0.;
+      CadCoord::WorldFromLocal(run.st, v[b], v[b + 1], &gx, &gy);
+      const double got[3] = {gx, gy, static_cast<double>(v[b + 2])};
+      const char* names[3] = {"x", "y", "z"};
+      for (int k = 0; k < 3; ++k) {
+        if (std::fabs(got[k] - want[k]) > 0.01) {
+          char msg[256];
+          std::snprintf(msg, sizeof(msg), "EXPECT PIPEVERT %ld %ld: %s is %.6f, expected %.6f", ri, vi, names[k],
+                        got[k], want[k]);
+          Fail(run, "expect", msg, sourceLine);
+          return false;
+        }
+      }
+      return true;
     } else if (what == "POLYBULGE") {
       // EXPECT POLYBULGE <polylineIndex> <vertexIndexWithinPolyline> <bulge> — one polyline
       // segment's per-vertex bulge (REQ-316 / ADR-047). A count or a log line cannot state that a

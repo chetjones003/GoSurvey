@@ -422,6 +422,13 @@ std::string CadBooleanPromptText(const AppCommandState& st) {
   return "BOOLEAN";
 }
 
+const std::vector<int>* BooleanPickSkippedSolids(const AppCommandState& st) {
+  const auto* bs = st.sessionAs<stepengine::BooleanSession>();
+  if (!bs || bs->phase != stepengine::BooleanPhase::SelectSubtrahend || bs->minuend.empty())
+    return nullptr;
+  return &bs->minuend;
+}
+
 void StartBooleanCommand(AppCommandState& st, CadBooleanOp op, std::vector<std::string>& log) {
   ResetAllCadDraftTools(st);
   st.selBoxWaitingSecond = false;
@@ -455,7 +462,7 @@ bool HandleBooleanTextInput(const std::string& lineIn, AppCommandState& st, std:
   if (!StringUtil::trimCopy(lineIn).empty())
     return false;
   const CadBooleanOp op = static_cast<CadBooleanOp>(bs->op);
-  const std::vector<int> sel = SelectedSolidIndices(st);
+  std::vector<int> sel = SelectedSolidIndices(st);
 
   using BP = stepengine::BooleanPhase;
   if (bs->phase == BP::SelectMinuend) {
@@ -470,6 +477,9 @@ bool HandleBooleanTextInput(const std::string& lineIn, AppCommandState& st, std:
     return true;
   }
   if (bs->phase == BP::SelectSubtrahend) {
+    sel.erase(std::remove_if(sel.begin(), sel.end(), [&](int index) {
+      return std::find(bs->minuend.begin(), bs->minuend.end(), index) != bs->minuend.end();
+    }), sel.end());
     const std::vector<int> selCircles = SelectedCircleIndices(st);
     if (sel.empty() && selCircles.empty()) {
       log.push_back("SUBTRACT — select the solids/circles to subtract, or ESC.");
@@ -1480,7 +1490,7 @@ bool HandleSliceTextInput(const std::string& lineIn, AppCommandState& st, std::v
       return true;
     }
     ray3d::Vec3 q{};
-    if (!ParseSolidBasePoint(st, line, &q, log, "SLICE")) {
+    if (!ParseSolidBasePoint(st, line, &q, log, "SLICE", nullptr, /*zInUcs=*/true)) {
       log.push_back("SLICE — type B for both, or X,Y[,Z] for a point on the side to keep.");
       return true;
     }
@@ -1494,10 +1504,10 @@ bool HandleSliceTextInput(const std::string& lineIn, AppCommandState& st, std::v
   if (line.empty())
     return true;
   ray3d::Vec3 p{};
-  if (!ParseSolidBasePoint(st, line, &p, log, "SLICE")) {
-    log.push_back("SLICE — could not read the point. Use X,Y or X,Y,Z.");
+  // The parser has already said why the point was refused; repeating it here printed the same line
+  // twice under a tilted UCS.
+  if (!ParseSolidBasePoint(st, line, &p, log, "SLICE", nullptr, /*zInUcs=*/true))
     return true;
-  }
   if (ss->phase == SP::WaitP1) {
     ss->p1 = p;
     ss->phase = SP::WaitP2;

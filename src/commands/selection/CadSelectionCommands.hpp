@@ -1,5 +1,12 @@
 /// Issue #1624: erase local vertex \p local of model polyline \p pi, keeping bulges and normals aligned.
 void CadPolylineEraseVertex(AppCommandState& st, int pi, int local);
+/// Issue #1805: whether \p e sits on a locked layer, so no grip may edit it (as in AutoCAD). When it does and
+/// \p log is non-null, says so there, prefixed with \p action. Every entity grip edit asks this: the grab in
+/// TryBeginEntityGripAtLocal (Stretch, Lengthen and the plain drag) and the grip menu's Add Vertex and Remove
+/// Vertex. Issue #1814: the viewport also asks it to draw a padlock instead of grips, to skip the text, MText and
+/// dimension grip grab, and to open no grip menu; alignment station-label drags ask it too.
+[[nodiscard]] bool CadEntityGripEditLocked(const AppCommandState& st, const SelectedEntity& e,
+                                           std::vector<std::string>* log, const char* action = "Grip edit");
 /// Issue #1624, the grip menu's Add Vertex: insert a vertex after vertex grip \p which (or into the segment of
 /// an edge / bulge grip) and arm a drag that places it. False, with a message, when nothing was added.
 bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::vector<std::string>* log);
@@ -182,8 +189,13 @@ bool PickCadEntityByDepth(const std::vector<CadPickCandidate>& candidates, Selec
 ///
 /// Like the sub-object pick it never tessellates (REQ-318 item 7) — a solid absent from the display
 /// cache is simply not picked.
+///
+/// \p outMiss receives how far the ray passes from the hit: zero on a face, the cursor's distance
+/// from the edge or vertex otherwise. \p skipSolids is passed to \ref PickSubObjectAcrossSolids.
 [[nodiscard]] bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
-                                          SelectedEntity* out, double* outRayT = nullptr);
+                                          SelectedEntity* out, double* outRayT = nullptr,
+                                          double* outMiss = nullptr,
+                                          const std::vector<int>* skipSolids = nullptr);
 
 /// Which kind of thing \ref ResolveViewportPick found under the cursor (GitHub issue #564 §2).
 enum class ViewportPickFamily : std::uint8_t {
@@ -219,6 +231,9 @@ struct ViewportPickRequest {
   bool modelSpace = true;
   /// A survey point is under the cursor: solids yield to it, as they always have.
   bool surveyPointUnderCursor = false;
+  /// Solids that neither answer nor hide anything (issue #1796): SUBTRACT's source while it asks
+  /// what to subtract. See \ref BooleanPickSkippedSolids.
+  const std::vector<int>* skipSolids = nullptr;
 };
 
 struct SurveyLabelLeader {

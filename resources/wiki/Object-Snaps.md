@@ -26,7 +26,7 @@ point lands on a real endpoint or intersection instead of near it.
 |---|---|---|---|
 | **Endpoint** | The ends of lines, arcs, polyline segments | **On** | Highest |
 | **Intersection** | Points where two objects **genuinely meet in 3D** — their paths cross in plan *and* their elevations agree there. Curves count where they are drawn: a polyline bulge along its arc, an elliptical arc only over its own part | **On** | Highest |
-| **Center** | The centre of a circle or ellipse — move the cursor to the centre itself; hovering inside the shape does not pull the cursor there | **On** | High |
+| **Center** | The centre of a circle or ellipse, including circular and elliptical edges on standalone 3D solids. Move the cursor near the centre to snap | **On** | High |
 | **Survey point** | The marker position of a survey point | **On** | High |
 | **Midpoint** | The middle of a line or polyline segment | **On** | Medium |
 | **Node** | A POINT object, and an alignment's PIs — where two tangents meet, over a curve or a spiral group — drawn as a circle with a cross | **On** | Medium |
@@ -54,8 +54,9 @@ moving the cursor; resting there acquires the centre. To drop an acquired point,
 then rest on the point itself again — crossing the outline again never drops its centre.
 
 When the cursor comes within the aperture of the horizontal or vertical line through a tracking
-point, it locks onto that line and a dotted path is drawn from the point through the cursor. Along a
-path the cursor is drawn to:
+point, it locks onto that line and a dotted path is drawn from the point through the cursor. Where the path
+runs along the line you are drawing, it leaves the part between the line's first point and the cursor
+clear, so the line stays visible. Along a path the cursor is drawn to:
 
 - the **crossing of two paths**;
 - where the path **crosses an object** (with **Intersection** snap on), marked with an X;
@@ -101,6 +102,10 @@ offers nothing.
 This is how you reach a snap type you do not keep switched on, or one that a stronger snap keeps
 winning over. **Nearest** is reached only this way: it lands on the closest point of the line,
 straight polyline segment, spline or alignment under the cursor.
+
+For a 3D solid, choose **Center** and hover its circular or elliptical rim to see the centre
+marker. Click to place the point at the rim's centre and elevation. **Center of face** uses the
+face under the cursor as its target.
 
 ---
 

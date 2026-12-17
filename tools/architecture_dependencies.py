@@ -4,6 +4,8 @@
 import argparse
 import importlib.util
 import json
+import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -21,14 +23,43 @@ INVENTORY = importlib.util.module_from_spec(INVENTORY_SPEC)
 INVENTORY_SPEC.loader.exec_module(INVENTORY)
 
 
-def _system_for(path, mapping):
-    normalized = path.as_posix()
+_MAPPING_INDEX_CACHE = {}
+
+
+def _mapping_index(mapping):
+    key = id(mapping)
+    cached = _MAPPING_INDEX_CACHE.get(key)
+    if cached is not None and cached[0] is mapping:
+        return cached[1]
+    exact = {
+        entry["path"]: entry["system"]
+        for entry in mapping.get("fileMappings", [])
+        if entry.get("status") != "ambiguous"
+    }
+    folders = tuple(
+        (entry["path"], entry["system"])
+        for entry in sorted(mapping.get("mappedFolders", []), key=lambda item: len(item["path"]), reverse=True)
+    )
+    rel_dirs = set()
+    for entry in mapping.get("mappedFolders", []):
+        rel_dirs.add(entry["path"].strip("/"))
     for entry in mapping.get("fileMappings", []):
-        if entry["path"] == normalized and entry.get("status") != "ambiguous":
-            return entry["system"]
-    for entry in sorted(mapping.get("mappedFolders", []), key=lambda item: len(item["path"]), reverse=True):
-        if normalized.startswith(entry["path"]):
-            return entry["system"]
+        parent = posixpath.dirname(entry["path"].strip("/"))
+        rel_dirs.add(parent)
+    result = (exact, folders, tuple(sorted(rel_dirs)))
+    _MAPPING_INDEX_CACHE[key] = (mapping, result)
+    return result
+
+
+def _system_for(path, mapping):
+    normalized = path.as_posix() if isinstance(path, Path) else path
+    exact, folders, _ = _mapping_index(mapping)
+    hit = exact.get(normalized)
+    if hit is not None:
+        return hit
+    for prefix, system in folders:
+        if normalized.startswith(prefix):
+            return system
     return None
 
 
@@ -46,21 +77,83 @@ def _read_systems(mapping_root):
     return systems
 
 
+def _build_file_index(root):
+    """Map normalized lowercase/posix relative path -> resolved Path for all files under root."""
+    root = Path(root).resolve()
+    root_str = str(root)
+    index = {}
+    skip_dirs = {".git", "build", "third_party", "resources", "samples", "installer", ".vs", "node_modules"}
+    for dirpath, dirnames, filenames in os.walk(root_str):
+        if dirpath == root_str:
+            dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+        rel_dir = os.path.relpath(dirpath, root_str).replace("\\", "/")
+        prefix = "" if rel_dir == "." else rel_dir + "/"
+        for fn in filenames:
+            rel = prefix + fn
+            full = Path(dirpath) / fn
+            index[rel] = full
+            index[rel.lower()] = full
+    return index
+
+
+def _resolve_in_index(root, source, include, mapping, file_index):
+    _, _, rel_dirs = _mapping_index(mapping)
+    inc = include.replace("\\", "/")
+    try:
+        src_rel_dir = source.parent.relative_to(root).as_posix()
+    except ValueError:
+        src_rel_dir = ""
+    candidates = []
+    if src_rel_dir and src_rel_dir != ".":
+        candidates.append(posixpath.normpath(f"{src_rel_dir}/{inc}"))
+    else:
+        candidates.append(posixpath.normpath(inc))
+    candidates.append(posixpath.normpath(inc))
+    candidates.append(posixpath.normpath(f"src/{inc}"))
+    for d in rel_dirs:
+        candidates.append(posixpath.normpath(f"{d}/{inc}") if d else posixpath.normpath(inc))
+
+    found = set()
+    for rel in candidates:
+        if rel.startswith(".."):
+            full = (root / rel).resolve()
+            if full.is_file():
+                found.add(full)
+        else:
+            hit = file_index.get(rel) or file_index.get(rel.lower())
+            if hit is not None:
+                found.add(hit)
+    return found
+
+
 def _resolve_include(root, source, include, mapping, source_renames=None,
-                     reference_root=None, reference_source=None):
-    candidate_paths = _include_candidate_paths(root, source, include, mapping)
-    found = {candidate.resolve() for candidate in candidate_paths if candidate.is_file()}
+                     reference_root=None, reference_source=None,
+                     file_index=None, reference_index=None):
+    if file_index is not None:
+        found = _resolve_in_index(root, source, include, mapping, file_index)
+    else:
+        candidate_paths = _include_candidate_paths(root, source, include, mapping)
+        found = {candidate.resolve() for candidate in candidate_paths if candidate.is_file()}
     if source_renames and reference_root and reference_source:
-        reference_candidates = _include_candidate_paths(
-            reference_root, reference_source, include, mapping)
-        reference_paths = set()
-        for candidate in reference_candidates:
-            try:
-                relative = candidate.resolve().relative_to(reference_root).as_posix()
-            except ValueError:
-                continue
-            if candidate.is_file():
-                reference_paths.add(relative)
+        if reference_index is not None:
+            ref_found = _resolve_in_index(reference_root, reference_source, include, mapping, reference_index)
+            reference_paths = set()
+            for resolved in ref_found:
+                try:
+                    reference_paths.add(resolved.relative_to(reference_root).as_posix())
+                except ValueError:
+                    continue
+        else:
+            reference_candidates = _include_candidate_paths(
+                reference_root, reference_source, include, mapping)
+            reference_paths = set()
+            for candidate in reference_candidates:
+                try:
+                    relative = candidate.resolve().relative_to(reference_root).as_posix()
+                except ValueError:
+                    continue
+                if candidate.is_file():
+                    reference_paths.add(relative)
 
         mapped_reference = {source_renames.get(path, path) for path in reference_paths}
         renamed_destinations = {source_renames[path] for path in reference_paths
@@ -84,10 +177,9 @@ def _resolve_include(root, source, include, mapping, source_renames=None,
 
 
 def _include_candidate_paths(root, source, include, mapping):
+    _, _, rel_dirs = _mapping_index(mapping)
     candidate_paths = [source.parent / include, root / include, root / "src" / include]
-    include_directories = {root / entry["path"] for entry in mapping.get("mappedFolders", [])}
-    include_directories.update(root / Path(entry["path"]).parent for entry in mapping.get("fileMappings", []))
-    candidate_paths.extend(directory / include for directory in include_directories)
+    candidate_paths.extend((root / d / include) if d else (root / include) for d in rel_dirs)
     return candidate_paths
 
 
@@ -162,21 +254,23 @@ def check(root, mapping_root=None, source_renames=None, reference_root=None):
     mapping_path = mapping_root / "docs/architecture/system-map.json"
     mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
     systems = _read_systems(mapping_root)
+    file_index = _build_file_index(root)
+    reference_index = _build_file_index(reference_root) if (source_renames and reference_root) else None
+    reverse_renames = {new: old for old, new in source_renames.items()} if source_renames else {}
     files = sorted(path for path in (root / "src").rglob("*") if path.is_file() and path.suffix.lower() in SOURCE_SUFFIXES)
     unmapped = []
     violations = []
     includes = []
     for source in files:
         relative = source.relative_to(root).as_posix()
-        owner = _system_for(Path(relative), mapping)
+        owner = _system_for(relative, mapping)
         if owner is None:
             unmapped.append(relative)
         clean = INVENTORY._strip_cpp_comments(source.read_text(encoding="utf-8", errors="replace"))
         reference_source = None
         reference_include_counts = Counter()
         if source_renames and reference_root:
-            old_relative = next((old for old, new in source_renames.items()
-                                 if new == relative), relative)
+            old_relative = reverse_renames.get(relative, relative)
             possible_reference_source = reference_root / old_relative
             if possible_reference_source.is_file():
                 reference_source = possible_reference_source
@@ -209,7 +303,8 @@ def check(root, mapping_root=None, source_renames=None, reference_root=None):
             else:
                 include_renames = None
             target_path = _resolve_include(root, source, include, mapping, include_renames,
-                                           reference_root, reference_source)
+                                           reference_root, reference_source,
+                                           file_index=file_index, reference_index=reference_index)
             result = {"file": relative, "include": include, "classification": "allowed"}
             if target_path is None:
                 if delimiter == '"' or include.startswith("src/"):

@@ -15,6 +15,13 @@ struct TerrainContour {
   bool amber;
 };
 
+inline QPen ContourPen(bool amber) {
+  QPen pen(amber ? QColor(205, 119, 39, 139) : QColor(42, 98, 123, 168),
+           amber ? 1.2 : 1.0);
+  pen.setCosmetic(true);
+  return pen;
+}
+
 inline TerrainContour TraceContour(std::initializer_list<QPointF> points,
                                     qreal strength, bool amber = false) {
   auto it = points.begin();
@@ -82,11 +89,8 @@ inline void DrawTerrainContours(QPainter& painter, const QRectF& bounds,
   if (turn) { painter.translate(300, 220); painter.rotate(180); }
   painter.setBrush(Qt::NoBrush);
   for (const auto& contour : TerrainContours()) {
-    const QColor color = contour.amber ? QColor(185, 100, 12, 108) : QColor(18, 70, 96, 150);
     painter.setOpacity(opacity * contour.strength);
-    QPen pen(color, contour.amber ? 1.05 : .8);
-    pen.setCosmetic(true);
-    painter.setPen(pen);
+    painter.setPen(ContourPen(contour.amber));
     painter.drawPath(contour.path);
   }
   painter.restore();
@@ -124,10 +128,7 @@ inline void DrawRisingContours(QPainter& painter, const QRectF& bounds, qreal op
   painter.setBrush(Qt::NoBrush);
   for (const auto& contour : contours) {
     painter.setOpacity(opacity * contour.strength);
-    QPen pen(contour.amber ? QColor(185, 100, 12, 108) : QColor(18, 70, 96, 150),
-             contour.amber ? 1.05 : .8);
-    pen.setCosmetic(true);
-    painter.setPen(pen);
+    painter.setPen(ContourPen(contour.amber));
     painter.drawPath(contour.path);
   }
   painter.restore();

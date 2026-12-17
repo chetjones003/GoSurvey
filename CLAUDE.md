@@ -76,6 +76,22 @@ Debug: `.\build.bat debug`, `.\run.bat debug`, `ctest --preset ninja-debug`. Dir
 `cmake --build --preset ninja-release` from an MSVC dev shell. From Git Bash/WSL, call the `.bat`
 files via `cmd.exe /c`. Report test failures explicitly; never call a partial pass green.
 
+### Build flags (`build.bat` & CMake)
+
+`build.bat` automatically routes `-D*` / `-U*` arguments to CMake configure and all other flags
+(`--clean-first`, `--target ...`, `-j ...`) to `cmake --build`. Pass flags directly, e.g.:
+`.\build.bat -DGOSURVEY_PREBUILT_APP_LIBS=OFF`.
+
+| Flag / Env Var | Default | When & why to use it |
+| --- | --- | --- |
+| `-DGOSURVEY_PREBUILT_APP_LIBS=ON\|OFF` | `ON` | Uses prebuilt `gosurvey_pdf`, `gosurvey_io`, `gosurvey_domain` and `gosurvey_qt_frontend` libs for fast cold Release builds. Git holds only their fingerprints (`third_party/prebuilt/win-x64/<name>.inputs`). The libs are files on the rolling `prebuilt-app-libs` GitHub release, which keeps only the newest set; a build downloads them once into `%LOCALAPPDATA%\GoSurvey\prebuilt-app-libs` and checks each against its recorded SHA-256 (cached copies no worktree used for a week are dropped). A lib is used only while its fingerprint matches the source: its own `.cpp` files, every header under `src/` and `third_party/`, its build files, the exact compiler version and the generated version. Otherwise (or offline) configure prints `Prebuilt <name>: ...; building from source` and builds it from source. Edits are never silently ignored. Debug builds always build from source. Set `OFF` to force every lib from source. After source changes, refresh with `pwsh tools/update-prebuilt-libs.ps1` (needs `gh` signed in): it uploads the new set, checks a clean download, deletes every older set and rewrites the `.inputs` files, which you commit. Never commit the `.lib` files themselves. |
+| `-DGOSURVEY_BUILD_APP=ON\|OFF` | `ON` | Controls building `GoSurvey.exe` and Qt6 deployment. Set `OFF` for ~6s kernel/geometry-only builds and unit tests without Qt6. |
+| `-DGOSURVEY_BUILD_HEADLESS=ON\|OFF` | `OFF` | Set `ON` to also build `gosurvey_headless` and `GsJsonDwgFixture` for headless transcript/fuzz runs. |
+| `-DGOSURVEY_UNITY_BUILD=ON\|OFF` | `ON` | Batches translation units into unity files for fast cold compiles. Set `OFF` to verify per-TU include hygiene. |
+| `-DGOSURVEY_USE_LLD=ON\|OFF` | `ON` | Uses `lld-link` and `llvm-lib` on Ninja builds for much faster linking. Set `OFF` to force MSVC `link.exe`/`lib.exe`. |
+| `-DGOSURVEY_USE_PCH=ON\|OFF` | `ON` | Enables precompiled headers (`OFF` checks every file compiles standalone without PCH). |
+| `$env:GOSURVEY_USE_SCCACHE=1` | unset | Opt-in local `sccache` compiler cache across worktrees/rebuilds (automatically disables PCH so `sccache` can cache every TU). |
+
 ### Worktrees
 
 Build and run only from your own worktree; each has its own `build/`. Never close or touch a

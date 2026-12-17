@@ -123,7 +123,7 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
   }
 
   ray3d::Vec3 origin{};
-  if (!ParseSolidBasePoint(st, pointText, &origin, log, verbUpper.c_str()))
+  if (!ParseSolidBasePoint(st, pointText, &origin, log, verbUpper.c_str(), nullptr, /*zInUcs=*/true))
     return;
 
   double dims[5] = {0, 0, 0, 0, 0};
@@ -617,7 +617,7 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
     if (line.empty())
       return false;
     ray3d::Vec3 base{};
-    if (!ParseSolidBasePoint(st, line, &base, log, verb.c_str()))
+    if (!ParseSolidBasePoint(st, line, &base, log, verb.c_str(), nullptr, /*zInUcs=*/true))
       return true;
     ss->solidBase = base;
     ss->phase = stepengine::SolidPhase::WaitParameters;
@@ -730,13 +730,13 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
   return true;
 }
 
-void SubmitSolidViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitSolidViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ss = st.sessionAs<stepengine::SolidPrimitiveSession>();
   if (!ss || ss->solidKind == brep::PrimitiveKind::None)
     return;
   if (ss->phase == stepengine::SolidPhase::WaitBasePoint) {
-    ss->solidBase = ray3d::Vec3{static_cast<double>(wx), static_cast<double>(wy),
-                                static_cast<double>(CadCommitElevation(st))};
+    const double z = st.viewportSnapPickValid ? st.viewportSnapPickLocalZ : CadWorkPlaneElevation(st);
+    ss->solidBase = {wx, wy, z};
     ss->phase = stepengine::SolidPhase::WaitParameters;
     log.push_back(CadSolidPromptText(st));
     return;
@@ -1110,7 +1110,7 @@ bool HandlePolysolidTextInput(const std::string& lineIn, AppCommandState& st,
     return true;
   }
   ray3d::Vec3 pt{};
-  if (!ParseSolidBasePoint(st, line, &pt, log, "POLYSOLID"))
+  if (!ParseSolidBasePoint(st, line, &pt, log, "POLYSOLID", nullptr, /*zInUcs=*/true))
     return true;
   if (ps->phase == stepengine::PolysolidPhase::WaitFirstPoint) {
     ps->base = pt;
