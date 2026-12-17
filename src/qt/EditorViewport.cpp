@@ -1623,46 +1623,7 @@ void EditorViewport::paintGL() {
     painter.drawRect(QRectF(p.x() + 9, p.y() - 9, 10, 10));
   }
   painter.setPen(QColor("#bcc6d3"));
-  // The guide uses the same UCS constraint as the shared preview/commit path.
-  const auto inputPrompt = CadDynInputPromptFor(m_State);
-  const bool pipeCompass = m_State.active == AppCommandState::Kind::PipeRun && m_State.pipeRunCompassOn;
-  if (!paperSpace && inputPrompt.haveBase && (m_State.polarMode || pipeCompass)) {
-    const ray3d::Vec3 anchor{inputPrompt.baseWorld.x - m_State.drawing.worldDocumentOriginX,
-        inputPrompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, inputPrompt.baseWorld.z};
-    float x = static_cast<float>(m_Cursor.x), y = static_cast<float>(m_Cursor.y), z = static_cast<float>(m_Cursor.z);
-    if (pipeCompass) ApplyPipeRunCompassFromAnchor(m_State, static_cast<float>(anchor.x), static_cast<float>(anchor.y),
-        &x, &y, true, static_cast<float>(anchor.z), z, &z);
-    else ApplyPolarConstrainFromAnchor(m_State, static_cast<float>(anchor.x), static_cast<float>(anchor.y),
-        &x, &y, true, static_cast<float>(anchor.z), z, &z);
-    const auto camera = CadViewCamera(m_State);
-    float ax = 0, ay = 0, bx = 0, by = 0;
-    camera.WorldToScreen(anchor.x, anchor.y, anchor.z, width(), height(), &ax, &ay);
-    camera.WorldToScreen(x, y, z, width(), height(), &bx, &by);
-    const QLineF line(QPointF(ax, ay), QPointF(bx, by));
-    if (line.length() > 0.1) {
-      const QPointF direction = (line.p2() - line.p1()) / line.length();
-      painter.setPen(QPen(QColor("#78eb8c"), 1, Qt::DashLine));
-      const double reach = std::hypot(width(), height());
-      painter.drawLine(line.p1() - direction * reach, line.p1() + direction * reach);
-    }
-  } else if (!paperSpace && inputPrompt.haveBase && m_State.orthoMode) {
-    const ray3d::Vec3 anchor{inputPrompt.baseWorld.x - m_State.drawing.worldDocumentOriginX,
-        inputPrompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, inputPrompt.baseWorld.z};
-    float x = static_cast<float>(m_Cursor.x), y = static_cast<float>(m_Cursor.y), z = static_cast<float>(m_Cursor.z);
-    ApplyOrthoConstrainFromAnchor(m_State, static_cast<float>(anchor.x), static_cast<float>(anchor.y), &x, &y,
-                                  true, static_cast<float>(anchor.z), z, &z);
-    const auto camera = CadViewCamera(m_State);
-    float ax = 0, ay = 0, bx = 0, by = 0;
-    camera.WorldToScreen(anchor.x, anchor.y, anchor.z, width(), height(), &ax, &ay);
-    camera.WorldToScreen(x, y, z, width(), height(), &bx, &by);
-    const QLineF line(QPointF(ax, ay), QPointF(bx, by));
-    if (line.length() > 0.1) {
-      const QPointF direction = (line.p2() - line.p1()) / line.length();
-      painter.setPen(QPen(QColor("#78eb8c"), 1, Qt::DashLine));
-      const double reach = std::hypot(width(), height());
-      painter.drawLine(line.p1() - direction * reach, line.p1() + direction * reach);
-    }
-  }
+  if (!paperSpace) DrawConstraintGuide(painter);
   painter.setPen(QColor("#bcc6d3"));
   if (!paperSpace && m_OnlineMap && m_OnlineMap->Drawing()) {
     painter.fillRect(QRectF(width() - 268, height() - 36, 252, 26), QColor(20, 24, 28, 190));
