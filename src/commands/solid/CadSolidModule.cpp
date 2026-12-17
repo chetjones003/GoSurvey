@@ -34,7 +34,7 @@ StepSubmitResult SolidPrimitiveSession::onBlankEnter(AppCommandState& st,
 
 void SolidPrimitiveSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                            std::vector<std::string>& log) {
-  SubmitSolidViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitSolidViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void SolidPrimitiveSession::onCancel(AppCommandState&, std::vector<std::string>& log) {

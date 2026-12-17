@@ -278,7 +278,7 @@ void StartSolidPrimitiveCommand(AppCommandState& st, const std::string& verb, st
 
 /// Feed a picked point (storage X/Y, at the current work-plane elevation) to the running solid
 /// command.
-void SubmitSolidViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitSolidViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 /// Clear the prompted solid command's state. Called by Esc and by every other command start, so a
 /// half-built solid cannot leak into the next command.

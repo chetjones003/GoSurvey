@@ -26,7 +26,7 @@ point lands on a real endpoint or intersection instead of near it.
 |---|---|---|---|
 | **Endpoint** | The ends of lines, arcs, polyline segments | **On** | Highest |
 | **Intersection** | Points where two objects **genuinely meet in 3D** — their paths cross in plan *and* their elevations agree there. Curves count where they are drawn: a polyline bulge along its arc, an elliptical arc only over its own part | **On** | Highest |
-| **Center** | The centre of a circle or ellipse — move the cursor to the centre itself; hovering inside the shape does not pull the cursor there | **On** | High |
+| **Center** | The centre of a circle or ellipse, including circular and elliptical edges on standalone 3D solids. Move the cursor near the centre to snap | **On** | High |
 | **Survey point** | The marker position of a survey point | **On** | High |
 | **Midpoint** | The middle of a line or polyline segment | **On** | Medium |
 | **Node** | A POINT object, and an alignment's PIs — where two tangents meet, over a curve or a spiral group — drawn as a circle with a cross | **On** | Medium |
@@ -102,6 +102,10 @@ offers nothing.
 This is how you reach a snap type you do not keep switched on, or one that a stronger snap keeps
 winning over. **Nearest** is reached only this way: it lands on the closest point of the line,
 straight polyline segment, spline or alignment under the cursor.
+
+For a 3D solid, choose **Center** and hover its circular or elliptical rim to see the centre
+marker. Click to place the point at the rim's centre and elevation. **Center of face** uses the
+face under the cursor as its target.
 
 ---
 
