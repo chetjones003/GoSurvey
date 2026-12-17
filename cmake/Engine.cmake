@@ -386,13 +386,9 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/update/UpdateCheck.cpp)
 gosurvey_prebuilt_current(_io_prebuilt gosurvey_io SOURCES ${GOSURVEY_IO_SOURCES} BUILD_FILES cmake/Engine.cmake)
 gosurvey_prebuilt_current(_domain_prebuilt gosurvey_domain SOURCES ${GOSURVEY_DOMAIN_SOURCES} BUILD_FILES cmake/Engine.cmake)
-# gosurvey_domain links gosurvey_io, so the two are taken prebuilt only together.
-if(_io_prebuilt AND NOT _domain_prebuilt)
-  message(STATUS "Prebuilt gosurvey_io: building from source with gosurvey_domain.")
-elseif(_domain_prebuilt AND NOT _io_prebuilt)
-  message(STATUS "Prebuilt gosurvey_domain: building from source with gosurvey_io.")
-endif()
-if(_io_prebuilt AND _domain_prebuilt)
+# Each library is taken prebuilt on its own fingerprint: they link like any two static libraries, and
+# a header change that could break that link changes both fingerprints.
+if(_io_prebuilt)
   gosurvey_import_prebuilt_app_lib(gosurvey_io
     INCLUDE "${CMAKE_SOURCE_DIR}/src/io/include"
     LINK
@@ -401,16 +397,6 @@ if(_io_prebuilt AND _domain_prebuilt)
       LibreDWG::libredwg E57Format::E57Format miniz Laszip::laszip GoSurvey::CoreShxFont
       gosurvey_openxlsx gosurvey_pugixml)
   add_library(GoSurvey::IO ALIAS gosurvey_io)
-
-  gosurvey_import_prebuilt_app_lib(gosurvey_domain)
-  target_link_libraries(gosurvey_domain INTERFACE
-      GoSurvey::IO GoSurvey::Core GoSurvey::Math GoSurvey::Geometry GoSurvey::Survey GoSurvey::Debug
-      GoSurvey::Terrain GoSurvey::PointCloud GoSurvey::IOPointCloud GoSurvey::Pdf GoSurvey::IOTraverseReport
-      GoSurvey::Renderer GoSurvey::UI
-      LibreDWG::libredwg E57Format::E57Format CsMap::csmap miniz Laszip::laszip
-      comdlg32 ole32 shell32)
-  set_target_properties(gosurvey_domain PROPERTIES INTERFACE_INCLUDE_DIRECTORIES
-    "${CMAKE_SOURCE_DIR}/src;${CMAKE_SOURCE_DIR}/src/app;${CMAKE_SOURCE_DIR}/src/commands;${CMAKE_SOURCE_DIR}/src/viewport;${CMAKE_SOURCE_DIR}/src/ui;${CMAKE_SOURCE_DIR}/src/util;${CMAKE_SOURCE_DIR}/src/io/src;${CMAKE_SOURCE_DIR}/src/survey;${CMAKE_SOURCE_DIR}/src/survey/include;${CMAKE_SOURCE_DIR}/src/network/include;${CMAKE_SOURCE_DIR}/src/renderer/include;${CMAKE_SOURCE_DIR}/src/platform;${CMAKE_SOURCE_DIR}/src/pdf;${CMAKE_SOURCE_DIR}/src/font;${CMAKE_SOURCE_DIR}/src/update;${CMAKE_SOURCE_DIR}/third_party;${CMAKE_BINARY_DIR}/generated")
 else()
 gosurvey_library(gosurvey_io GoSurvey::IO INCLUDE src/io/include
   SOURCES ${GOSURVEY_IO_SOURCES}
@@ -443,6 +429,19 @@ set_source_files_properties(
 target_compile_definitions(gosurvey_io PRIVATE NOMINMAX)
 gosurvey_enable_unity(gosurvey_io BATCH_SIZE 8)
 
+endif()
+
+if(_domain_prebuilt)
+  gosurvey_import_prebuilt_app_lib(gosurvey_domain)
+  target_link_libraries(gosurvey_domain INTERFACE
+      GoSurvey::IO GoSurvey::Core GoSurvey::Math GoSurvey::Geometry GoSurvey::Survey GoSurvey::Debug
+      GoSurvey::Terrain GoSurvey::PointCloud GoSurvey::IOPointCloud GoSurvey::Pdf GoSurvey::IOTraverseReport
+      GoSurvey::Renderer GoSurvey::UI
+      LibreDWG::libredwg E57Format::E57Format CsMap::csmap miniz Laszip::laszip
+      comdlg32 ole32 shell32)
+  set_target_properties(gosurvey_domain PROPERTIES INTERFACE_INCLUDE_DIRECTORIES
+    "${CMAKE_SOURCE_DIR}/src;${CMAKE_SOURCE_DIR}/src/app;${CMAKE_SOURCE_DIR}/src/commands;${CMAKE_SOURCE_DIR}/src/viewport;${CMAKE_SOURCE_DIR}/src/ui;${CMAKE_SOURCE_DIR}/src/util;${CMAKE_SOURCE_DIR}/src/io/src;${CMAKE_SOURCE_DIR}/src/survey;${CMAKE_SOURCE_DIR}/src/survey/include;${CMAKE_SOURCE_DIR}/src/network/include;${CMAKE_SOURCE_DIR}/src/renderer/include;${CMAKE_SOURCE_DIR}/src/platform;${CMAKE_SOURCE_DIR}/src/pdf;${CMAKE_SOURCE_DIR}/src/font;${CMAKE_SOURCE_DIR}/src/update;${CMAKE_SOURCE_DIR}/third_party;${CMAKE_BINARY_DIR}/generated")
+else()
 # --- Application domain -------------------------------------------------------------------------
 # The command layer and everything else the app, the headless driver and the tests share. Nothing
 # here opens a window or needs a GPU. Each executable supplies the platform seams: file dialogs

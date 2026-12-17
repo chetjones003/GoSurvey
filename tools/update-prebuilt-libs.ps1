@@ -4,8 +4,8 @@
 
 .DESCRIPTION
   Builds gosurvey_pdf, gosurvey_io, gosurvey_domain and gosurvey_qt_frontend from source in the Release
-  preset, then copies each library and its <name>.inputs fingerprint (cmake/PrebuiltAppLibs.cmake) into
-  third_party/prebuilt/win-x64. A library larger than -MaxPartMB is split into <name>_1.lib, <name>_2.lib,
+  preset, then copies each library into third_party/prebuilt/win-x64 with <name>.inputs: its fingerprint
+  (cmake/PrebuiltAppLibs.cmake) followed by the library's file names. A library larger than -MaxPartMB is split into <name>_1.lib, <name>_2.lib,
   ... so no file reaches GitHub's 100 MB limit. Finally it reconfigures the default build and fails if any
   of the libraries would still be built from source.
 
@@ -81,7 +81,13 @@ try {
         if (++$count -gt $objects.Count) { throw "$name cannot be split into parts under $MaxPartMB MB." }
       }
     }
-    Copy-Item $stamp (Join-Path $prebuilt "$name.inputs")
+    # <name>.inputs: the fingerprint, then every file of the library, so a missing part is noticed.
+    $files = Get-ChildItem $prebuilt -Filter "$name*.lib" |
+      Where-Object { $_.BaseName -match "^$name(_\d+)?$" } |
+      Sort-Object { if ($_.BaseName -match '_(\d+)$') { [int]$Matches[1] } else { 0 } } |
+      ForEach-Object Name
+    $fingerprint = (Get-Content $stamp -TotalCount 1).Trim()
+    Set-Content -Path (Join-Path $prebuilt "$name.inputs") -Value (@($fingerprint) + $files) -Encoding ascii
     Write-Host "Refreshed $name"
   }
 
