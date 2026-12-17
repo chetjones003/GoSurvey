@@ -22,7 +22,7 @@ if(GOSURVEY_USE_LLD AND CMAKE_GENERATOR STREQUAL "Ninja")
 endif()
 
 # Stable releases use this version; CI passes GOSURVEY_BETA_VERSION for beta builds (ADR-074).
-set(GOSURVEY_STABLE_VERSION "0.8.66")
+set(GOSURVEY_STABLE_VERSION "0.8.84")
 set(_gosurvey_version "${GOSURVEY_STABLE_VERSION}")
 if(NOT "${GOSURVEY_BETA_VERSION}" STREQUAL "")
   set(_gosurvey_version "${GOSURVEY_BETA_VERSION}")

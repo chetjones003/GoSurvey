@@ -1,4 +1,14 @@
-# GoSurvey 0.8.66
+# GoSurvey 0.8.84
+
+## New in 0.8.84
+
+- Typed elevations and tilted-UCS solid placement now work consistently.
+- Improved ORTHO in orbited views and cleared guides from drawn lines.
+- Center snaps now work on solid rims.
+- Create hollow revolved solids and subtract stepped bores.
+- Improved 2D Wireframe picking and SUBTRACT cutter selection.
+- Dynamic input is preserved during viewport refreshes.
+- Updated the Start workspace, Settings, and window appearance.
 
 ## New in 0.8.66
 
@@ -66,4 +76,4 @@
 - See clearer input focus, command history, selection feedback, and PDF workflow guidance in the editor and panels.
 - The start screen shows update-checking progress before an available update is offered.
 
-See the [0.8.66 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.66) for the full list of changes.
+See the [0.8.84 release notes](https://github.com/chetjones003/GoSurvey/releases/tag/v0.8.84) for the full list of changes.
