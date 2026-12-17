@@ -170,6 +170,7 @@ private:
 
 constexpr char kCustomChrome[] = "gsCustomWindowChrome";
 
+#ifdef _WIN32
 void AddSecondaryTitleBar(QWidget& window) {
   const Qt::WindowFlags flags = window.windowFlags();
   const auto type = window.windowType();
@@ -203,7 +204,6 @@ void AddSecondaryTitleBar(QWidget& window) {
   outline->setGeometry(window.rect());
 }
 
-#ifdef _WIN32
 void EnableSecondaryFrame(QWidget& window) {
   const auto flags = window.windowFlags();
   const HWND hwnd = reinterpret_cast<HWND>(window.winId());
@@ -236,7 +236,10 @@ public:
     auto* window = qobject_cast<QWidget*>(watched);
     if (!window || !window->isWindow()) return false;
     if (type == QEvent::Polish && !HasSecondaryWindowChrome(*window)) {
+      // Other platforms keep the window manager’s native resize borders.
+#ifdef _WIN32
       AddSecondaryTitleBar(*window);
+#endif
     } else if (HasSecondaryWindowChrome(*window)) {
       if (auto* strip = window->findChild<QWidget*>("editorTitleBar", Qt::FindDirectChildrenOnly)) {
         auto* outline = window->findChild<QWidget*>("secondaryWindowOutline", Qt::FindDirectChildrenOnly);

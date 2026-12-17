@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QLineEdit>
 #include <algorithm>
 #include <functional>
 #include <utility>
@@ -48,7 +49,11 @@ protected:
     if (!typed.isEmpty() && !QFileInfo(typed).isDir()) {
       const QString corrected = m_Path(typed, selectedNameFilter());
       // Let QFileDialog confirm overwrites against the final name.
-      if (corrected != typed) selectFile(corrected);
+      if (corrected != typed) {
+        // selectFile leaves the text alone while the filename field has focus.
+        if (auto* name = findChild<QLineEdit*>("fileNameEdit")) name->setText(corrected);
+        else selectFile(corrected);
+      }
     }
     QFileDialog::accept();
   }
@@ -247,8 +252,9 @@ bool BrowseSaveFileCsvUtf8(char* utf8Out, size_t utf8Cap, const char* defaultNam
 
 bool BrowseSaveFileSpreadsheetUtf8(char* utf8Out, size_t utf8Cap, const char* defaultNameUtf8) {
   return SaveFile(utf8Out, utf8Cap, defaultNameUtf8, "extract.xlsx", "Excel workbook (*.xlsx);;CSV (*.csv)",
-                  [](const QString& path, const QString&) {
-    return path.endsWith(".xlsx", Qt::CaseInsensitive) || path.endsWith(".csv", Qt::CaseInsensitive)
-               ? path : path + ".xlsx";
+                  [](const QString& path, const QString& filter) {
+    if (path.endsWith(".xlsx", Qt::CaseInsensitive) || path.endsWith(".csv", Qt::CaseInsensitive))
+      return path;
+    return path + (filter == "CSV (*.csv)" ? ".csv" : ".xlsx");
   });
 }

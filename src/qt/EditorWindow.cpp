@@ -2090,8 +2090,7 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   QTemporaryDir temporary;
   if (!temporary.isValid()) { error = "Cannot create smoke-test temporary directory"; return false; }
   const QString drawingPath = temporary.filePath("roundtrip.dwg");
-  const auto submitWithDestination = [&](const QString& command, const QString& destination,
-                                         const QString& format = {}) {
+  const auto withSaveDestination = [&](auto performSave, const QString& destination, const QString& format) {
     QTimer choose;
     bool destinationSelected = false;
     connect(&choose, &QTimer::timeout, this, [&] {
@@ -2115,10 +2114,32 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
     QSettings settings;
     const auto fileDialog = settings.value("editor/fileDialog");
     settings.setValue("editor/fileDialog", true);
-    Submit(command);
+    performSave();
     if (fileDialog.isValid()) settings.setValue("editor/fileDialog", fileDialog);
     else settings.remove("editor/fileDialog");
   };
+  const auto submitWithDestination = [&](const QString& command, const QString& destination,
+                                         const QString& format = {}) {
+    withSaveDestination([&] { Submit(command); }, destination, format);
+  };
+  const auto extractSpreadsheet = [&](const QString& filename, const QString& filter) {
+    SelectedEntity line{};
+    line.type = SelectedEntity::Type::LineSeg;
+    line.index = 0;
+    m_State.selection = {line};
+    Submit("DATAEXTRACTION");
+    withSaveDestination([&] { Submit("TYPE"); }, temporary.filePath(filename), filter);
+    m_State.selection.clear();
+  };
+  extractSpreadsheet("extract", "CSV (*.csv)");
+  extractSpreadsheet("explicit.CSV", "Excel workbook (*.xlsx)");
+  if (!QFileInfo::exists(temporary.filePath("extract.csv")) ||
+      !QFileInfo::exists(temporary.filePath("explicit.CSV"))) {
+    error = "Spreadsheet export did not honor the selected filter and explicit extension. Files: " +
+        QDir(temporary.path()).entryList(QDir::Files).join(", ");
+    if (!m_Log.empty()) error += ". " + QString::fromStdString(m_Log.back());
+    return false;
+  }
   submitWithDestination("SAVE", drawingPath);
   if (m_State.activeDocFilePath != drawingPath.toUtf8().toStdString() ||
       m_State.activeDocSavedRevision != m_State.cadGpuRevision) {
@@ -2290,9 +2311,16 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   const int previousSurveyPrecision = m_State.surveyPointDisplayPrecision;
   const int updatedSurveyPrecision = (previousSurveyPrecision + 1) % 13;
   m_State.surveyPointDisplayPrecision = updatedSurveyPrecision;
+  const bool previousLightTheme = qApp->property("cadLightTheme").toBool();
+  QSettings appearanceSettings;
+  const auto previousThemePref = appearanceSettings.value("editor/lightTheme");
+  SetEditorAppearance(!previousLightTheme);
+  const QColor backgroundBeforePicker = m_Viewport->ModelBackgroundColor();
   chooseBackground(backgroundButton, testBackground);
-  const bool staged = m_Viewport->ModelBackgroundColor() == previousBackground;
+  const bool staged = m_Viewport->ModelBackgroundColor() == backgroundBeforePicker;
   settingsDialog->findChild<QPushButton*>("settingsApply")->click();
+  const bool keptTheme = qApp->property("cadLightTheme").toBool() != previousLightTheme &&
+      settingsDialog->findChild<QComboBox*>("settingsAppearance")->currentIndex() == (previousLightTheme ? 0 : 1);
   const bool keptSurveyPrecision = m_State.surveyPointDisplayPrecision == updatedSurveyPrecision;
   m_State.surveyPointDisplayPrecision = previousSurveyPrecision;
   const QImage backgroundFrame = m_Viewport->grabFramebuffer();
@@ -2305,6 +2333,13 @@ bool EditorWindow::RunSmokeChecks(QString& error) {
   if (hadCustomBackground) chooseBackground(backgroundButton, previousBackground);
   else settingsDialog->findChild<QPushButton*>("settingsResetViewportBackground")->click();
   settingsDialog->findChild<QPushButton*>("settingsOk")->click();
+  SetEditorAppearance(previousLightTheme);
+  if (previousThemePref.isValid()) appearanceSettings.setValue("editor/lightTheme", previousThemePref);
+  else appearanceSettings.remove("editor/lightTheme");
+  if (!keptTheme) {
+    error = "Applying unrelated Settings changes reverted the live theme";
+    return false;
+  }
   if (!keptSurveyPrecision || m_State.surveyPointDisplayPrecision != previousSurveyPrecision) {
     error = "Applying unrelated Settings changes overwrote the live survey precision";
     return false;

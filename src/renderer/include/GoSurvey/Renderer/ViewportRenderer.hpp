@@ -218,8 +218,8 @@ public:
 
   /// REQ-308 — write the last-rendered viewport image as a 24-bit BMP, downscaled so its longer
   /// side is at most \p maxDim. Best-effort: returns false and writes nothing on any failure.
-  /// Call right after RenderScene for the drawing being pictured.
-  [[nodiscard]] bool CaptureThumbnailBmp(const char* pathUtf8, int maxDim) const;
+  /// Call right after RenderScene with the same tuning to preserve fine linework against its clear color.
+  [[nodiscard]] bool CaptureThumbnailBmp(const char* pathUtf8, int maxDim, const RenderTuning& tuning) const;
 
   /// One library part's geometry, ready to be drawn as a palette thumbnail (ADR-062 / REQ-350).
   ///

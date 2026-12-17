@@ -983,7 +983,7 @@ void EditorViewport::paintGL() {
       std::error_code ec;
       std::filesystem::create_directories(thumbnailDir, ec);
       const auto fileName = thumbs::ThumbFileName(path);
-      if (!ec && m_Renderer->CaptureThumbnailBmp((thumbnailDir / fileName).u8string().c_str(), 512)) {
+      if (!ec && m_Renderer->CaptureThumbnailBmp((thumbnailDir / fileName).u8string().c_str(), 512, tuning)) {
         thumbs::EvictThumbnails(thumbnailDir, 64);
         recent::Note(dataDir / "gosurvey-recent.json", path, fileName, QDateTime::currentSecsSinceEpoch());
         if (thumbnailReady) thumbnailReady();

@@ -604,10 +604,13 @@ void EditorWindow::ShowSettings() {
   theme->addItems({"Graphite", "Classic Light"});
   theme->setCurrentIndex(darkTheme ? 0 : 1);
   displayForm->addRow("Application theme", theme);
-  commits->push_back([this, theme, applySidebarTheme] {
-    const bool light = theme->currentIndex() == 1;
-    SetEditorAppearance(light);
+  commits->push_back([this, theme, applySidebarTheme, initialTheme = theme->currentIndex()]() mutable {
+    if (theme->currentIndex() != initialTheme)
+      SetEditorAppearance(theme->currentIndex() == 1);
+    const bool light = qApp->property("cadLightTheme").toBool();
+    theme->setCurrentIndex(light ? 1 : 0);
     applySidebarTheme(!light);
+    initialTheme = theme->currentIndex();
   });
 
   auto* backgroundRow = new QHBoxLayout;
