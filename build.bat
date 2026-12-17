@@ -8,82 +8,21 @@ rem   Qt kit: GOSURVEY_QT_ROOT (default C:\Qt\6.8.3\msvc2022_64).
 rem   Applications: build\ (Release), build\debug\ (Debug), build\Release\ (VS).
 
 cd /d "%~dp0"
-rem The command line as typed: unlike %1, %2, ... it still shows where each '=' was (see :collect).
-set "RAWARGS=%*"
 
-rem --- configuration selector ---------------------------------------------
-set "PRESET=ninja-release"
-set "BUILDDIR=build\.cmake\release"
-set "CFGNAME=release"
-set "CONSUMED=0"
-set "VSMULTI=0"
-set "VSCONFIG=Release"
-set "VSCONFIGUREONLY=0"
-
-if /i "%~1"=="release"   ( set "CONSUMED=1" )
-if /i "%~1"=="-r"        ( set "CONSUMED=1" )
-if /i "%~1"=="--release" ( set "CONSUMED=1" )
-if /i "%~1"=="debug"     ( set "CONSUMED=1" & set "PRESET=ninja-debug" & set "BUILDDIR=build\.cmake\debug" & set "CFGNAME=debug" )
-if /i "%~1"=="-d"        ( set "CONSUMED=1" & set "PRESET=ninja-debug" & set "BUILDDIR=build\.cmake\debug" & set "CFGNAME=debug" )
-if /i "%~1"=="--debug"   ( set "CONSUMED=1" & set "PRESET=ninja-debug" & set "BUILDDIR=build\.cmake\debug" & set "CFGNAME=debug" )
-if /i "%~1"=="vs"        ( set "CONSUMED=1" & set "PRESET=vs" & set "BUILDDIR=build\.cmake\vs" & set "CFGNAME=vs" & set "VSMULTI=1" )
-if /i "%~1"=="vs2022"    ( set "CONSUMED=1" & set "PRESET=vs2022" & set "BUILDDIR=build\.cmake\vs2022" & set "CFGNAME=vs2022" & set "VSMULTI=1" )
-
-if "%CONSUMED%"=="1" shift
-
-if "%VSMULTI%"=="1" (
-  if /i "%~1"=="debug"   ( set "VSCONFIG=Debug" & set "CFGNAME=vs-debug" & shift )
-  if /i "%~1"=="release" ( set "VSCONFIG=Release" & set "CFGNAME=vs-release" & shift )
-  if /i "%~1"=="--configure-only" ( set "VSCONFIGUREONLY=1" & shift )
+rem --- arguments ----------------------------------------------------------
+rem tools\build-args.ps1 reads the configuration selector, the -D/-U flags for CMake configure and the
+rem cmake --build flags, and prints them as NAME=VALUE lines. It sees the arguments as typed: cmd.exe's
+rem own %1 %2 ... split -DFOO=-x at '=' and lost the value (issue #1834).
+set "ARGSFILE=%TEMP%\gosurvey-build-args-%RANDOM%%RANDOM%.txt"
+powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\build-args.ps1" %* > "%ARGSFILE%"
+if errorlevel 1 (
+  type "%ARGSFILE%" 2>nul
+  del "%ARGSFILE%" 2>nul
+  echo ERROR: could not read the build.bat arguments.
+  exit /b 1
 )
-
-rem Route -D* and -U* flags to CMake configure; route everything else to cmake --build.
-rem Note: cmd.exe treats unquoted '=' as a token separator, so -DFOO=BAR arrives as
-rem two tokens (-DFOO and BAR). Whether they belong together is read from the raw command line:
-rem the character after "-DFOO=" is the start of the value, or a space (or nothing) for an empty
-rem one. Guessing from the next token instead dropped values that start with '-', such as
-rem -DGOSURVEY_VERSION_SUFFIX=-dev.42.
-set "CFG_EXTRA="
-set "BLD_EXTRA="
-:collect
-if "%~1"=="" goto :collected
-set "ARG=%~1"
-set "PFX=!ARG:~0,2!"
-if "!PFX!"=="-D" (
-  set "HAS_EQ=0"
-  for /f "tokens=1* delims==" %%a in ("!ARG!") do (
-    if not "%%a"=="!ARG!" set "HAS_EQ=1"
-  )
-  if "!HAS_EQ!"=="0" (
-    rem No '=' in %1 -> cmd split an unquoted -DVAR=VAL. Peek %2.
-    set "NEXT=%~2"
-    set "JOINED=0"
-    set "REST=!RAWARGS:*%ARG%=!"
-    if not "!REST!"=="!RAWARGS!" (
-      rem REST is what follows this -DVAR on the command line; continue from there next time.
-      set "RAWARGS=!REST!"
-      if "!REST:~0,1!"=="=" if not "!REST:~1,1!"=="" if not "!REST:~1,1!"==" " set "JOINED=1"
-    ) else if defined NEXT if not "!NEXT:~0,1!"=="-" (
-      set "JOINED=1"
-    )
-    if not defined NEXT set "JOINED=0"
-    if "!JOINED!"=="1" (
-      set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=!NEXT!""
-      shift
-    ) else (
-      set "CFG_EXTRA=!CFG_EXTRA! "!ARG!=""
-    )
-  ) else (
-    set "CFG_EXTRA=!CFG_EXTRA! "!ARG!""
-  )
-) else if "!PFX!"=="-U" (
-  set "CFG_EXTRA=!CFG_EXTRA! "!ARG!""
-) else (
-  set "BLD_EXTRA=!BLD_EXTRA! %1"
-)
-shift
-goto :collect
-:collected
+for /f "usebackq tokens=1* delims==" %%a in ("%ARGSFILE%") do set "%%a=%%b"
+del "%ARGSFILE%" 2>nul
 rem tests/powershell/build-bat-args.tests.ps1 checks the routing without building.
 if defined GOSURVEY_BUILD_PRINT_ARGS (
   echo CFG:!CFG_EXTRA!
