@@ -1,25 +1,35 @@
 <#
 .SYNOPSIS
-  Rebuilds the prebuilt app libraries in third_party/prebuilt/win-x64 from the current source (issue #1832).
+  Rebuilds the prebuilt app libraries from the current source and publishes them (issues #1832, #1836).
 
 .DESCRIPTION
   Builds gosurvey_pdf, gosurvey_io, gosurvey_domain and gosurvey_qt_frontend from source in the Release
-  preset, then copies each library into third_party/prebuilt/win-x64 with <name>.inputs: its fingerprint
-  (cmake/PrebuiltAppLibs.cmake) followed by the library's file names. A library larger than -MaxPartMB is split into <name>_1.lib, <name>_2.lib,
-  ... so no file reaches GitHub's 100 MB limit. Finally it reconfigures the default build and fails if any
-  of the libraries would still be built from source.
+  preset. A library larger than -MaxPartMB is split into parts so no file reaches GitHub's 100 MB limit.
+  Each file is named <name>[_<n>]-<sha256 prefix>.lib and uploaded to the rolling `prebuilt-app-libs`
+  GitHub release. third_party/prebuilt/win-x64/<name>.inputs is rewritten: the fingerprint
+  (cmake/PrebuiltAppLibs.cmake), then one "<sha256> <file>" line per file. The libraries never enter git.
 
-  Run it from the repository root after the source the libraries are built from is final, then commit
-  the changed files in third_party/prebuilt/win-x64 together with that source.
+  Finally it empties the local download cache and reconfigures the default build, which must download
+  every file from the release, verify it and take all four libraries prebuilt. Only then is every other
+  file deleted from the release, except those beta's and master's .inputs still name, so only the newest
+  copy is kept.
+
+  Run it from the repository root once the source the libraries are built from is final (needs `gh`
+  signed in with write access), then commit the four .inputs files with that source. Until that commit
+  is merged, builds of the branch the old .inputs came from build these libraries from source.
 #>
 [CmdletBinding()]
 param(
-  [int]$MaxPartMB = 90
+  [int]$MaxPartMB = 90,
+  [string]$Release = 'prebuilt-app-libs',
+  # Skips emptying the cache before the final check, so it does not download the files again.
+  [switch]$SkipDownloadCheck
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $prebuilt = Join-Path $root 'third_party/prebuilt/win-x64'
 $binary = Join-Path $root 'build/.cmake/release'
+$staging = Join-Path $binary 'prebuilt-staging'
 $names = 'gosurvey_pdf', 'gosurvey_io', 'gosurvey_domain', 'gosurvey_qt_frontend'
 # The fingerprint includes these, so the libraries are built with the values a default build uses.
 $identity = '-DGOSURVEY_RELEASE_SYMBOLS=OFF', '-DGOSURVEY_ENABLE_ANALYZE=OFF', '-DGOSURVEY_VERSION_SUFFIX=',
@@ -27,26 +37,36 @@ $identity = '-DGOSURVEY_RELEASE_SYMBOLS=OFF', '-DGOSURVEY_ENABLE_ANALYZE=OFF', '
 
 Push-Location $root
 try {
+  gh auth status *> $null
+  if ($LASTEXITCODE -ne 0) { throw 'gh is not signed in; the libraries are published to a GitHub release.' }
   $dirty = git status --porcelain -- src cmake CMakeLists.txt
-  if ($dirty) { Write-Warning "Uncommitted changes under src/ or cmake/: commit them with the refreshed libraries." }
+  if ($dirty) { Write-Warning "Uncommitted changes under src/ or cmake/: commit them with the refreshed fingerprints." }
 
   & .\build.bat release -DGOSURVEY_PREBUILT_APP_LIBS=OFF -DGOSURVEY_BUILD_APP=ON @identity --target GoSurveyQt
   if ($LASTEXITCODE -ne 0) { throw "Building the libraries from source failed (exit $LASTEXITCODE)." }
 
   $archiver = (Select-String -Path (Join-Path $binary 'CMakeCache.txt') -Pattern '^CMAKE_AR:FILEPATH=(.*)$').Matches[0].Groups[1].Value
   if (-not $archiver -or -not (Test-Path $archiver)) { throw "CMAKE_AR not found in the build cache." }
+  # The download cache the final check uses: whatever this build tree configured, not a guess at it.
+  $cache = (Select-String -Path (Join-Path $binary 'CMakeCache.txt') -Pattern '^GOSURVEY_PREBUILT_CACHE:PATH=(.*)$').Matches[0].Groups[1].Value
+  if (-not $cache) { throw "GOSURVEY_PREBUILT_CACHE not found in the build cache." }
+  if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+  $limit = [int64]$MaxPartMB * 1MB
+  $published = @{}  # name -> list of [pscustomobject]@{ Sha; File; Path }
 
   foreach ($name in $names) {
     $lib = Join-Path $binary "lib/$name.lib"
     $stamp = Join-Path $binary "prebuilt-fingerprints/$name.inputs"
     if (-not (Test-Path $lib)) { throw "$lib was not built." }
     if (-not (Test-Path $stamp)) { throw "$stamp was not written: is git on PATH?" }
-    Get-ChildItem $prebuilt -Filter "$name*.lib" |
-      Where-Object { $_.BaseName -match "^$name(_\d+)?$" } | Remove-Item -Force
+    $dir = Join-Path $staging $name
+    New-Item -ItemType Directory -Force $dir | Out-Null
 
-    $limit = [int64]$MaxPartMB * 1MB
+    $written = @()
     if ((Get-Item $lib).Length -le $limit) {
-      Copy-Item $lib (Join-Path $prebuilt "$name.lib")
+      $part = Join-Path $dir "$name.lib"
+      Copy-Item $lib $part
+      $written += $part
     } else {
       # Split by member into balanced parts. The members are the object files still in the build tree. A
       # part's index adds to its objects' size, so each written part is measured and the split retried
@@ -66,37 +86,87 @@ try {
           for ($i = 1; $i -lt $count; ++$i) { if ($sizes[$i] -lt $sizes[$smallest]) { $smallest = $i } }
           $parts[$smallest].Add($object.Path); $sizes[$smallest] += $object.Length
         }
-        Get-ChildItem $prebuilt -Filter "$name*.lib" |
-          Where-Object { $_.BaseName -match "^$name(_\d+)?$" } | Remove-Item -Force
-        $fits = $true
+        Get-ChildItem $dir -Filter '*.lib' | Remove-Item -Force
+        $written = @(); $fits = $true
         for ($i = 0; $i -lt $count; ++$i) {
-          $part = Join-Path $prebuilt "$($name)_$($i + 1).lib"
-          $response = Join-Path $binary "prebuilt-fingerprints/$name.part$($i + 1).rsp"
+          $part = Join-Path $dir "$($name)_$($i + 1).lib"
+          $response = Join-Path $dir "part$($i + 1).rsp"
           Set-Content -Path $response -Value ($parts[$i] | ForEach-Object { '"' + $_ + '"' }) -Encoding ascii
           & $archiver /nologo "/out:$part" "@$response"
           if ($LASTEXITCODE -ne 0) { throw "Writing part $($i + 1) of $name failed." }
           if ((Get-Item $part).Length -gt $limit) { $fits = $false }
+          $written += $part
         }
         if ($fits) { break }
         if (++$count -gt $objects.Count) { throw "$name cannot be split into parts under $MaxPartMB MB." }
       }
     }
-    # <name>.inputs: the fingerprint, then every file of the library, so a missing part is noticed.
-    $files = Get-ChildItem $prebuilt -Filter "$name*.lib" |
-      Where-Object { $_.BaseName -match "^$name(_\d+)?$" } |
-      Sort-Object { if ($_.BaseName -match '_(\d+)$') { [int]$Matches[1] } else { 0 } } |
-      ForEach-Object Name
-    $fingerprint = (Get-Content $stamp -TotalCount 1).Trim()
-    Set-Content -Path (Join-Path $prebuilt "$name.inputs") -Value (@($fingerprint) + $files) -Encoding ascii
-    Write-Host "Refreshed $name"
+    # Content-addressed names: a file is never replaced in place, so an older fingerprint can only miss it.
+    $published[$name] = @(foreach ($part in $written) {
+      $sha = (Get-FileHash -Algorithm SHA256 $part).Hash.ToLowerInvariant()
+      $file = "$([IO.Path]::GetFileNameWithoutExtension($part))-$($sha.Substring(0, 12)).lib"
+      $target = Join-Path $dir $file
+      Move-Item $part $target
+      [pscustomobject]@{ Sha = $sha; File = $file; Path = $target; Fingerprint = (Get-Content $stamp -TotalCount 1).Trim() }
+    })
   }
 
-  # The default build must now take every library prebuilt.
-  $configure = & .\build.bat release -DGOSURVEY_PREBUILT_APP_LIBS=ON @identity 2>&1 | Out-String
+  # Publish: the release first, so no committed fingerprint ever names a file that is not there.
+  gh release view $Release *> $null
+  if ($LASTEXITCODE -ne 0) {
+    gh release create $Release --prerelease --latest=false --target master --title 'Prebuilt app libraries (rolling)' `
+      --notes 'Release builds of gosurvey_pdf, gosurvey_io, gosurvey_domain and gosurvey_qt_frontend for fast cold builds. Replaced by tools/update-prebuilt-libs.ps1; only the newest set is kept. See cmake/PrebuiltAppLibs.cmake.'
+    if ($LASTEXITCODE -ne 0) { throw "Creating the $Release release failed." }
+  }
+  $files = @($published.Values | ForEach-Object { $_ } )
+  gh release upload $Release @($files | ForEach-Object Path) --clobber
+  if ($LASTEXITCODE -ne 0) { throw "Uploading to the $Release release failed." }
+
+  foreach ($name in $names) {
+    $lines = @($published[$name][0].Fingerprint) + @($published[$name] | ForEach-Object { "$($_.Sha) $($_.File)" })
+    Set-Content -Path (Join-Path $prebuilt "$name.inputs") -Value $lines -Encoding ascii
+    Write-Host "Refreshed $name ($($published[$name].Count) file(s))"
+  }
+
+  # The default build must now take every library prebuilt, downloading it from the release.
+  if ($SkipDownloadCheck) {
+    foreach ($file in $files) {
+      $name = Split-Path -Leaf (Split-Path -Parent $file.Path)
+      New-Item -ItemType Directory -Force (Join-Path $cache $name) | Out-Null
+      Copy-Item $file.Path (Join-Path $cache "$name/$($file.File)")
+    }
+  } elseif (Test-Path $cache) {
+    Remove-Item -Recurse -Force $cache
+  }
+  # -U: check the release just uploaded to, not a URL an earlier configure left in the cache.
+  $configure = & .\build.bat release -DGOSURVEY_PREBUILT_APP_LIBS=ON -UGOSURVEY_PREBUILT_URL @identity 2>&1 | Out-String
   if ($LASTEXITCODE -ne 0) { Write-Host $configure; throw "The default build failed with the refreshed libraries." }
-  $stale = [regex]::Matches($configure, 'Prebuilt (\w+):') | ForEach-Object { $_.Groups[1].Value }
-  if ($stale) { throw "Still built from source after the refresh: $($stale -join ', ')." }
-  Write-Host 'The default build uses every refreshed prebuilt library.'
+  $fromSource = [regex]::Matches($configure, 'Prebuilt (\w+): [^\r\n]*building from source') | ForEach-Object { $_.Groups[1].Value }
+  if ($fromSource) { throw "Still built from source after the refresh: $($fromSource -join ', ')." }
+  Remove-Item -Recurse -Force $staging
+
+  # Only the newest copy is kept: once the new set is proven, remove every other file from the release,
+  # except those beta's and master's committed .inputs still name, so they keep building prebuilt until
+  # this refresh is merged.
+  $keep = [System.Collections.Generic.HashSet[string]]::new([string[]]@($files | ForEach-Object File))
+  git fetch --quiet origin beta master
+  if ($LASTEXITCODE -ne 0) { throw 'Fetching beta and master failed; the release was not pruned.' }
+  foreach ($branch in 'origin/beta', 'origin/master') {
+    foreach ($name in $names) {
+      $text = git show "$($branch):third_party/prebuilt/win-x64/$name.inputs" 2>$null
+      foreach ($line in @($text)) {
+        if ("$line".Trim() -match '^[0-9a-f]+ +(\S+\.lib)$') { [void]$keep.Add($Matches[1]) }
+      }
+    }
+  }
+  $assets = @(gh release view $Release --json assets -q '.assets[].name')
+  if ($LASTEXITCODE -ne 0) { throw "Listing the $Release release failed; it was not pruned." }
+  foreach ($asset in @($assets | Where-Object { $_ -and -not $keep.Contains($_) })) {
+    gh release delete-asset $Release $asset --yes
+    if ($LASTEXITCODE -ne 0) { throw "Deleting $asset from the $Release release failed." }
+    Write-Host "Removed $asset from the release"
+  }
+  Write-Host 'The default build downloaded and uses every refreshed prebuilt library. Commit the .inputs files.'
 } finally {
   Pop-Location
 }
