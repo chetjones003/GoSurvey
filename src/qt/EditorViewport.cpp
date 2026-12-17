@@ -244,7 +244,7 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
       m_LastMapLogSize = m_Log.size();
       m_LastCaptureGathered = capGathered;
       m_LastCaptureTotal = capTotal;
-      if (changed) changed();
+      if (refreshRequested) refreshRequested();
     }
   });
   m_MapTimer.start();
@@ -253,7 +253,6 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
     if (!m_RightPending) return;
     m_RightPending = false;
     PerformRightClick(RightClickAction::ShortcutMenu, m_RightGlobal);
-    if (changed) changed();
     update();
   });
 }
@@ -1836,6 +1835,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         snapMenuRequested(event->globalPosition().toPoint());
       event->accept(); return;
     }
+    update();
+    event->accept();
     if (m_State.sectionPlaneGripDrag >= 0) {
       AbortSectionPlaneGripDrag(m_State);
       m_Log.push_back("Section plane drag cancelled.");
@@ -1847,10 +1848,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       CancelSelectionBox();
     } else {
       RightPress(event->globalPosition().toPoint());
+      return;
     }
     if (changed) changed();
-    update();
-    event->accept();
     return;
   } else if (event->button() == Qt::LeftButton && (WorldPoint(m_Last, m_Cursor) ||
              (m_State.active == AppCommandState::Kind::None && ViewPoint(m_Last, m_Cursor)))) {

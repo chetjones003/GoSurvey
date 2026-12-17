@@ -695,7 +695,6 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     m_RightTimer.stop();
     PerformRightClick(CadRightClickHoldIsMenu(static_cast<double>(m_RightHeld.elapsed()), m_State.rightClickLongerClickMs)
                           ? RightClickAction::ShortcutMenu : RightClickAction::Enter, m_RightGlobal);
-    if (changed) changed();
     update();
     return;
   }
@@ -845,6 +844,10 @@ void EditorViewport::PerformRightClick(RightClickAction action, const QPoint& gl
   switch (action) {
   case RightClickAction::Enter: RightClickAsEnter(); break;
   case RightClickAction::RepeatLast: RepeatLastCommand(m_State, m_Log); break;
-  case RightClickAction::ShortcutMenu: if (contextMenuRequested) contextMenuRequested(globalPosition); break;
+  case RightClickAction::ShortcutMenu:
+    if (contextMenuRequested) contextMenuRequested(globalPosition);
+    if (refreshRequested) refreshRequested();
+    return;
   }
+  if (changed) changed();
 }
