@@ -230,7 +230,7 @@ StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& tri
     if (ParseDistanceToken(trimmedLine, &dist)) {
       if (std::fabs(dist) < 1e-20) {
         log.push_back("Ortho distance must be non-zero.");
-      } else if (CadUcsIsWorld(st)) {
+      } else if (OrthoUsesFlatWorldAxes(st)) {
         double ux = 0.0, uy = 0.0;
         if (!OrthoUnitTowardUiCursorFromAnchor(st, &ux, &uy))
           log.push_back("Ortho distance needs cursor direction — move crosshair away from anchor, then enter distance.");
@@ -456,7 +456,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
     if (ParseDistanceToken(trimmedLine, &dist)) {
       if (std::fabs(dist) < 1e-20) {
         log.push_back("Ortho distance must be non-zero.");
-      } else if (CadUcsIsWorld(st)) {
+      } else if (OrthoUsesFlatWorldAxes(st)) {
         double ux = 0.0, uy = 0.0;
         if (!OrthoUnitTowardUiCursorFromAnchor(st, &ux, &uy))
           log.push_back("Ortho distance needs cursor direction — move crosshair away from anchor, then enter distance.");

@@ -1184,6 +1184,15 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       run.st.uiViewportWidthPx = 1200.f;
       run.st.uiViewportHeightPx = 700.f;
     }
+  } else if (verb == "ORTHO") {
+    // ORTHO ON|OFF — the F8 toggle. The status bar and F8 are the only routes to it; there is no
+    // typed command, so without this no transcript could draw with ORTHO on.
+    const std::string state = UpperAscii(Trim(rest));
+    if (state != "ON" && state != "OFF") {
+      Fail(run, "parse", "ORTHO expects ON or OFF", sourceLine);
+      return false;
+    }
+    run.st.orthoMode = state == "ON";
   } else if (verb == "LAYERSTATE") {
     // LAYERSTATE <name> ON|OFF|FREEZE|THAW — flip a layer's visibility, exactly as the Layer
     // manager's checkboxes do.

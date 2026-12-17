@@ -1,5 +1,6 @@
 // Object snap tracking (OTRACK, F11): acquiring tracking points, locking the cursor to their paths,
-// and drawing them. Split from EditorViewport.cpp, which owns the mouse handlers that call in here.
+// and drawing them, plus the ORTHO/POLAR guide, which shares the rule that guides leave the line
+// being drawn clear. Split from EditorViewport.cpp, which owns the mouse handlers that call in here.
 #include "EditorViewport.hpp"
 #include <QPainter>
 #include <QPolygonF>
@@ -11,6 +12,21 @@
 namespace {
 [[nodiscard]] bool SamePoint(const ray3d::Vec3& a, const ray3d::Vec3& b) {
   return std::abs(a.x - b.x) <= 1e-9 && std::abs(a.y - b.y) <= 1e-9 && std::abs(a.z - b.z) <= 1e-9;
+}
+
+// The guides keep off the line being drawn: painted over it they hide where it ends, so its length
+// cannot be judged. A path along the rubber band from the draft anchor to the cursor leaves that span
+// clear and shows only where the path reaches past it.
+constexpr double kGuideOnLinePx = 1.5;
+
+// How far along origin->end `point` lies (0 at origin, 1 at end), or nothing when it is off that line.
+[[nodiscard]] std::optional<double> AlongGuide(QPointF origin, QPointF end, QPointF point) {
+  const QPointF along = end - origin, offset = point - origin;
+  const double lengthSq = QPointF::dotProduct(along, along);
+  if (!(lengthSq > 1.0)) return std::nullopt;
+  const double off = std::abs(along.x() * offset.y() - along.y() * offset.x()) / std::sqrt(lengthSq);
+  if (!(off <= kGuideOnLinePx)) return std::nullopt;
+  return QPointF::dotProduct(offset, along) / lengthSq;
 }
 }  // namespace
 
@@ -123,7 +139,8 @@ void EditorViewport::ToggleTrackPoint() {
 }
 
 // Tracking points as a small cross, the hovered centre with its snap marker, and a dotted path from
-// each point the cursor is locked to, out through the cursor to the edge of the drawing.
+// each point the cursor is locked to, out through the cursor to the edge of the drawing. Where the path
+// runs along the line being drawn it skips the anchor-to-cursor span.
 void EditorViewport::DrawObjectTracking(QPainter& painter) {
   if (!m_State.objectSnapTracking || (m_TrackPoints.empty() && !m_TrackHint.valid)) return;
   const Camera camera = CadViewCamera(m_State);
@@ -140,6 +157,9 @@ void EditorViewport::DrawObjectTracking(QPainter& painter) {
   QPointF cursor;
   if (m_Tracking.valid && screen(m_Cursor.x, m_Cursor.y, m_Cursor.z, &cursor)) {
     painter.setPen(QPen(green, 1.0, Qt::DotLine));
+    QPointF anchor;
+    const std::optional<ray3d::Vec3> draftAnchor = DraftAnchor();
+    const bool haveAnchor = draftAnchor && screen(draftAnchor->x, draftAnchor->y, draftAnchor->z, &anchor);
     const double reach = static_cast<double>(width() + height());
     for (const int from : {m_Tracking.horizontalFrom, m_Tracking.verticalFrom}) {
       QPointF origin;
@@ -149,7 +169,13 @@ void EditorViewport::DrawObjectTracking(QPainter& painter) {
       const QPointF along = cursor - origin;
       const double length = std::hypot(along.x(), along.y());
       if (length < 1.0) continue;  // the cursor is on the point itself
-      painter.drawLine(origin, cursor + along * (reach / length));
+      const double farAt = 1.0 + reach / length;  // the edge of the drawing, in origin->cursor lengths
+      const std::optional<double> anchorAt = haveAnchor ? AlongGuide(origin, cursor, anchor) : std::nullopt;
+      // The rubber band covers the path between the anchor and the cursor: draw only either side of it.
+      const double gapFrom = anchorAt ? std::min(*anchorAt, 1.0) : farAt;
+      const double gapTo = anchorAt ? std::max(*anchorAt, 1.0) : farAt;
+      if (gapFrom > 0.0) painter.drawLine(origin, origin + along * std::min(gapFrom, farAt));
+      if (gapTo < farAt) painter.drawLine(origin + along * std::max(gapTo, 0.0), origin + along * farAt);
     }
     if (m_Tracking.onFeature) {  // the object snap's own marker for what the path found
       const double half = static_cast<double>(std::clamp(m_State.objectSnapGlyphHalfPx, 3.f, 48.f));
@@ -184,6 +210,45 @@ void EditorViewport::DrawObjectTracking(QPainter& painter) {
     } else {
       painter.drawEllipse(hint, half * 0.85, half * 0.85);
     }
+  }
+  painter.restore();
+}
+
+// The ORTHO / POLAR / PIPERUN compass guide: a dashed line through the draft anchor along the direction
+// the constraint locks, out to the edge of the view both ways. It runs the same constraint as the shared
+// preview and commit path, and leaves the anchor-to-point span clear so the line being drawn shows.
+void EditorViewport::DrawConstraintGuide(QPainter& painter) {
+  const bool pipeCompass = m_State.active == AppCommandState::Kind::PipeRun && m_State.pipeRunCompassOn;
+  if (!m_State.polarMode && !pipeCompass && !m_State.orthoMode) return;
+  const std::optional<ray3d::Vec3> anchor = DraftAnchor();
+  if (!anchor) return;
+  const float ax = static_cast<float>(anchor->x), ay = static_cast<float>(anchor->y);
+  const float az = static_cast<float>(anchor->z);
+  float x = static_cast<float>(m_Cursor.x), y = static_cast<float>(m_Cursor.y), z = static_cast<float>(m_Cursor.z);
+  if (pipeCompass) ApplyPipeRunCompassFromAnchor(m_State, ax, ay, &x, &y, true, az, z, &z);
+  else if (m_State.polarMode) ApplyPolarConstrainFromAnchor(m_State, ax, ay, &x, &y, true, az, z, &z);
+  else ApplyOrthoConstrainFromAnchor(m_State, ax, ay, &x, &y, true, az, z, &z);
+  const Camera camera = CadViewCamera(m_State);
+  const float w = static_cast<float>(width()), h = static_cast<float>(height());
+  float sx0 = 0.f, sy0 = 0.f, sx1 = 0.f, sy1 = 0.f;
+  camera.WorldToScreen(anchor->x, anchor->y, anchor->z, w, h, &sx0, &sy0);
+  camera.WorldToScreen(x, y, z, w, h, &sx1, &sy1);
+  const QPointF from(sx0, sy0), to(sx1, sy1);
+  const QPointF along = to - from;
+  const double length = std::hypot(along.x(), along.y());
+  if (!std::isfinite(length) || length <= 0.1) return;
+  const QPointF reach = along * (std::hypot(w, h) / length);
+  painter.save();
+  painter.setPen(QPen(QColor("#78eb8c"), 1, Qt::DashLine));
+  float cursorX = 0.f, cursorY = 0.f;
+  camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z, w, h, &cursorX, &cursorY);
+  if (m_Snap.valid && !AlongGuide(from, to, QPointF(cursorX, cursorY))) {
+    // An object snap off the guide overrides the constraint and the rubber band leaves the guide, so
+    // draw it whole. A snap on the guide keeps the rubber band over it, so the gap stays.
+    painter.drawLine(from - reach, to + reach);
+  } else {
+    painter.drawLine(from - reach, from);
+    painter.drawLine(to, to + reach);
   }
   painter.restore();
 }

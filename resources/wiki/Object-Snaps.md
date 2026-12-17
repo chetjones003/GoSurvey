@@ -54,8 +54,9 @@ moving the cursor; resting there acquires the centre. To drop an acquired point,
 then rest on the point itself again — crossing the outline again never drops its centre.
 
 When the cursor comes within the aperture of the horizontal or vertical line through a tracking
-point, it locks onto that line and a dotted path is drawn from the point through the cursor. Along a
-path the cursor is drawn to:
+point, it locks onto that line and a dotted path is drawn from the point through the cursor. Where the path
+runs along the line you are drawing, it leaves the part between the line's first point and the cursor
+clear, so the line stays visible. Along a path the cursor is drawn to:
 
 - the **crossing of two paths**;
 - where the path **crosses an object** (with **Intersection** snap on), marked with an X;
