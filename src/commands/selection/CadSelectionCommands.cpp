@@ -2550,24 +2550,24 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   if (PickClosestCadEntity(st, rq.rawX, rq.rawY, rq.lineTol, &hit, &d2, rq.orbitRay, &cands)) {
     // Drop what an opaque solid's surface hides (none without a solid, or in 2D Wireframe), and the
     // solids this pick skips: they are candidates here by their edges too.
-    const auto skipped = [&](const CadPickCandidate& c) {
-      return rq.skipSolids && c.entity.type == SelectedEntity::Type::Solid &&
-             std::find(rq.skipSolids->begin(), rq.skipSolids->end(), c.entity.index) != rq.skipSolids->end();
+    const auto skipped = [&](const SelectedEntity& e) {
+      return e.type == SelectedEntity::Type::Solid && PickSkipsSolid(rq.skipSolids, e.index);
     };
     std::vector<CadPickCandidate> visible;
     for (const CadPickCandidate& c : cands) {
       double t = 0.0;
-      if (!skipped(c) && (!candT(c, &t) || !hiddenAtT(t)))
+      if (!skipped(c.entity) && (!candT(c, &t) || !hiddenAtT(t)))
         visible.push_back(c);
     }
-    bool lineOk = cands.empty();  // no candidate list to judge by: keep PickClosestCadEntity's answer
+    // No candidate list to judge by: keep PickClosestCadEntity's answer, unless this pick skips it.
+    bool lineOk = cands.empty() && !skipped(hit);
     double tLine = -std::numeric_limits<double>::infinity();
     lineBestDistSq = static_cast<double>(d2);
     if (!visible.empty()) {
       // In 2D Wireframe nothing hides anything, so the candidate nearest the cursor wins and depth
       // only breaks a tie (issue #1796); where faces are drawn, the one nearest the eye.
       const auto nearer = [&](const CadPickCandidate& a, const CadPickCandidate& b) {
-        if (wireframe && std::fabs(a.distSq - b.distSq) > 1e-12)
+        if (wireframe && std::fabs(std::sqrt(a.distSq) - std::sqrt(b.distSq)) > kPickDistanceTie)
           return a.distSq < b.distSq;
         const double da = rq.orbitRay ? a.depthKey : -a.depthKey;  // smaller = nearer the eye
         const double db = rq.orbitRay ? b.depthKey : -b.depthKey;
@@ -2592,7 +2592,7 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
     // nothing hides anything, the one nearer the cursor (issue #1796). Depth there let a solid's far
     // edge, seen behind a circle on screen, take every click aimed at the circle.
     const bool beatsSolid = !haveSolid || (opaque ? tLine <= tSolid + depthTolT
-                                                  : lineBestDistSq <= solidMiss * solidMiss + 1e-12);
+                                                  : std::sqrt(lineBestDistSq) <= solidMiss + kPickDistanceTie);
     if (lineOk && beatsSolid) {
       lineWinner = true;
       lineVisible = std::move(visible);

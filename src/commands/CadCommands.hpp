@@ -1850,6 +1850,14 @@ void ToggleSubObjectSelection(AppCommandState& st, const SelectedSubObject& pick
 ///
 /// \p skipSolids names solids that neither answer nor hide anything, such as SUBTRACT's source while
 /// it asks what to subtract.
+/// Two pick distances (world units) this close are a tie, broken by depth (issue #1796).
+inline constexpr double kPickDistanceTie = 1e-6;
+
+/// Whether solid \p index is in \p skipSolids (null skips nothing).
+[[nodiscard]] inline bool PickSkipsSolid(const std::vector<int>* skipSolids, int index) {
+  return skipSolids && std::find(skipSolids->begin(), skipSolids->end(), index) != skipSolids->end();
+}
+
 [[nodiscard]] bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
                                              const solidpick::Tolerance& tol, SelectedSubObject* out,
                                              solidpick::Pick* outPick = nullptr, bool facesPickable = true,

@@ -85,9 +85,6 @@ int ExpireSubObjectSelection(AppCommandState& st) {
 
 namespace {
 
-/// Two cursor distances this close are a tie, broken by depth.
-constexpr double kSolidPickMissTie = 1e-9;
-
 /// How far \p ray passes from the point \p pick names: zero on a face, the cursor's distance from an
 /// edge or a vertex otherwise.
 double SolidPickMissDistance(const ray3d::Ray& ray, const solidpick::Pick& pick) {
@@ -100,7 +97,7 @@ double SolidPickMissDistance(const ray3d::Ray& ray, const solidpick::Pick& pick)
 /// the nearer surface hides the farther one, so depth decides; in 2D Wireframe nothing hides
 /// anything, so the hit nearest the cursor decides and depth only breaks a tie.
 bool SolidPickBeats(bool facesPickable, double t, double miss, double bestT, double bestMiss) {
-  if (facesPickable || std::fabs(miss - bestMiss) <= kSolidPickMissTie)
+  if (facesPickable || std::fabs(miss - bestMiss) <= kPickDistanceTie)
     return t < bestT;
   return miss < bestMiss;
 }
@@ -139,7 +136,7 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
   for (size_t i = 0; i < st.drawing.cadSolids.size(); ++i) {
     if (!SolidVisible(st, i))
       continue;
-    if (skipSolids && std::find(skipSolids->begin(), skipSolids->end(), static_cast<int>(i)) != skipSolids->end())
+    if (PickSkipsSolid(skipSolids, static_cast<int>(i)))
       continue;
     const CadSolidPtr& sp = st.drawing.cadSolids[i];
     // The solid's OWN cached triangles, not the coalesced display batch: the batch merges solids
