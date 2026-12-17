@@ -9,10 +9,10 @@
   GitHub release. third_party/prebuilt/win-x64/<name>.inputs is rewritten: the fingerprint
   (cmake/PrebuiltAppLibs.cmake), then one "<sha256> <file>" line per file. The libraries never enter git.
 
-  Finally it empties the local download cache and reconfigures the default build, which must download
-  every file from the release, verify it and take all four libraries prebuilt. Only then is every other
-  file deleted from the release, except those beta's and master's .inputs still name, so only the newest
-  copy is kept.
+  Finally it reconfigures the default build with an empty cache of its own, which must download every
+  file from the release, verify it and take all four libraries prebuilt; the checked files then join the
+  shared per-user cache. Only then is every other file deleted from the release, so only the newest copy
+  is kept.
 
   Run it from the repository root once the source the libraries are built from is final (needs `gh`
   signed in with write access), then commit the four .inputs files with that source. Until that commit
@@ -22,7 +22,7 @@
 param(
   [int]$MaxPartMB = 90,
   [string]$Release = 'prebuilt-app-libs',
-  # Skips emptying the cache before the final check, so it does not download the files again.
+  # Seeds the final check's cache with the built files, so it does not download them again.
   [switch]$SkipDownloadCheck
 )
 $ErrorActionPreference = 'Stop'
@@ -128,37 +128,48 @@ try {
     Write-Host "Refreshed $name ($($published[$name].Count) file(s))"
   }
 
-  # The default build must now take every library prebuilt, downloading it from the release.
+  # The default build must now take every library prebuilt, downloading it from the release just uploaded
+  # to. It checks into an empty cache of its own: the shared per-user cache may be in use by other worktrees.
+  $repoUrl = gh repo view --json url -q .url
+  if ($LASTEXITCODE -ne 0 -or -not $repoUrl) { throw 'Finding the repository URL failed.' }
+  $verifyCache = Join-Path $binary 'prebuilt-verify-cache'
+  if (Test-Path $verifyCache) { Remove-Item -Recurse -Force $verifyCache }
   if ($SkipDownloadCheck) {
     foreach ($file in $files) {
       $name = Split-Path -Leaf (Split-Path -Parent $file.Path)
-      New-Item -ItemType Directory -Force (Join-Path $cache $name) | Out-Null
-      Copy-Item $file.Path (Join-Path $cache "$name/$($file.File)")
+      New-Item -ItemType Directory -Force (Join-Path $verifyCache $name) | Out-Null
+      Copy-Item $file.Path (Join-Path $verifyCache "$name/$($file.File)")
     }
-  } elseif (Test-Path $cache) {
-    Remove-Item -Recurse -Force $cache
   }
-  # -U: check the release just uploaded to, not a URL an earlier configure left in the cache.
-  $configure = & .\build.bat release -DGOSURVEY_PREBUILT_APP_LIBS=ON -UGOSURVEY_PREBUILT_URL @identity 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) { Write-Host $configure; throw "The default build failed with the refreshed libraries." }
-  $fromSource = [regex]::Matches($configure, 'Prebuilt (\w+): [^\r\n]*building from source') | ForEach-Object { $_.Groups[1].Value }
+  $configure = & .\build.bat release -DGOSURVEY_PREBUILT_APP_LIBS=ON "-DGOSURVEY_PREBUILT_CACHE=$verifyCache" `
+    "-DGOSURVEY_PREBUILT_URL=$repoUrl/releases/download/$Release" @identity 2>&1 | Out-String
+  $verifyExit = $LASTEXITCODE
+  $fromSource = @([regex]::Matches($configure, 'Prebuilt (\w+): [^\r\n]*building from source') | ForEach-Object { $_.Groups[1].Value })
+  $verified = $verifyExit -eq 0 -and -not $fromSource
+
+  # Hand the checked files to the shared cache without replacing any file another worktree may be linking
+  # (names are content-addressed, so an existing file is the same file), then point the build back at it.
+  if ($verified) {
+    foreach ($source in Get-ChildItem -Recurse -File $verifyCache) {
+      $target = Join-Path $cache "$($source.Directory.Name)/$($source.Name)"
+      if (Test-Path $target) { continue }
+      New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
+      $partial = "$target.$([guid]::NewGuid().ToString('N').Substring(0, 8)).download"
+      Copy-Item $source.FullName $partial
+      if (Test-Path $target) { Remove-Item -Force $partial } else { Move-Item $partial $target }
+    }
+  }
+  & .\build.bat release -DGOSURVEY_PREBUILT_APP_LIBS=ON "-DGOSURVEY_PREBUILT_CACHE=$cache" -UGOSURVEY_PREBUILT_URL @identity *> $null
+  $restoreExit = $LASTEXITCODE
+  Remove-Item -Recurse -Force $verifyCache
+  if ($verifyExit -ne 0) { Write-Host $configure; throw "The default build failed with the refreshed libraries." }
   if ($fromSource) { throw "Still built from source after the refresh: $($fromSource -join ', ')." }
+  if ($restoreExit -ne 0) { throw "Rebuilding with the shared cache $cache failed (exit $restoreExit)." }
   Remove-Item -Recurse -Force $staging
 
-  # Only the newest copy is kept: once the new set is proven, remove every other file from the release,
-  # except those beta's and master's committed .inputs still name, so they keep building prebuilt until
-  # this refresh is merged.
+  # Only the newest copy is kept: once the new set is proven, remove every other file from the release.
+  # Branches whose .inputs name a removed file build those libraries from source until they take this one.
   $keep = [System.Collections.Generic.HashSet[string]]::new([string[]]@($files | ForEach-Object File))
-  git fetch --quiet origin beta master
-  if ($LASTEXITCODE -ne 0) { throw 'Fetching beta and master failed; the release was not pruned.' }
-  foreach ($branch in 'origin/beta', 'origin/master') {
-    foreach ($name in $names) {
-      $text = git show "$($branch):third_party/prebuilt/win-x64/$name.inputs" 2>$null
-      foreach ($line in @($text)) {
-        if ("$line".Trim() -match '^[0-9a-f]+ +(\S+\.lib)$') { [void]$keep.Add($Matches[1]) }
-      }
-    }
-  }
   $assets = @(gh release view $Release --json assets -q '.assets[].name')
   if ($LASTEXITCODE -ne 0) { throw "Listing the $Release release failed; it was not pruned." }
   foreach ($asset in @($assets | Where-Object { $_ -and -not $keep.Contains($_) })) {
