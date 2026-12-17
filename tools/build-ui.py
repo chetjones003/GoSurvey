@@ -170,7 +170,13 @@ def run_step(label: str, cmd: list[str], is_tty: bool, is_build: bool = False) -
             continue
 
         in_diag = False
-        if not is_build:
+        if not is_build and line.startswith("-- Prebuilt "):
+            # Which prebuilt app libraries are built from source, and why (issue #1832): kept on screen.
+            if last_was_progress:
+                clear_progress(is_tty)
+                last_was_progress = False
+            print(f"  {CYAN}●{RESET} {line[3:]}", flush=True)
+        elif not is_build:
             # Configure phase: show live replacing status line
             if is_tty:
                 short = line.lstrip("- ").strip()
