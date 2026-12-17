@@ -422,6 +422,13 @@ std::string CadBooleanPromptText(const AppCommandState& st) {
   return "BOOLEAN";
 }
 
+const std::vector<int>* BooleanPickSkippedSolids(const AppCommandState& st) {
+  const auto* bs = st.sessionAs<stepengine::BooleanSession>();
+  if (!bs || bs->phase != stepengine::BooleanPhase::SelectSubtrahend || bs->minuend.empty())
+    return nullptr;
+  return &bs->minuend;
+}
+
 void StartBooleanCommand(AppCommandState& st, CadBooleanOp op, std::vector<std::string>& log) {
   ResetAllCadDraftTools(st);
   st.selBoxWaitingSecond = false;

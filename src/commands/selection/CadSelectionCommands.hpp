@@ -189,8 +189,13 @@ bool PickCadEntityByDepth(const std::vector<CadPickCandidate>& candidates, Selec
 ///
 /// Like the sub-object pick it never tessellates (REQ-318 item 7) — a solid absent from the display
 /// cache is simply not picked.
+///
+/// \p outMiss receives how far the ray passes from the hit: zero on a face, the cursor's distance
+/// from the edge or vertex otherwise. \p skipSolids is passed to \ref PickSubObjectAcrossSolids.
 [[nodiscard]] bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
-                                          SelectedEntity* out, double* outRayT = nullptr);
+                                          SelectedEntity* out, double* outRayT = nullptr,
+                                          double* outMiss = nullptr,
+                                          const std::vector<int>* skipSolids = nullptr);
 
 /// Which kind of thing \ref ResolveViewportPick found under the cursor (GitHub issue #564 §2).
 enum class ViewportPickFamily : std::uint8_t {
@@ -226,6 +231,9 @@ struct ViewportPickRequest {
   bool modelSpace = true;
   /// A survey point is under the cursor: solids yield to it, as they always have.
   bool surveyPointUnderCursor = false;
+  /// Solids that neither answer nor hide anything (issue #1796): SUBTRACT's source while it asks
+  /// what to subtract. See \ref BooleanPickSkippedSolids.
+  const std::vector<int>* skipSolids = nullptr;
 };
 
 struct SurveyLabelLeader {

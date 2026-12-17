@@ -2430,14 +2430,16 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   bool haveSolid = false;
   SelectedEntity solidE{};
   double tSolid = 0.0;
+  double solidMiss = 0.0;  // how far the cursor is from the solid's edge or vertex (0 on a face)
   float solidTol = 0.f;  // computed once: it sweeps the drawing's extents
   if (rq.modelSpace && rq.eyeRayValid && edLen > 1e-12 && !rq.surveyPointUnderCursor &&
       (!st.drawing.cadSolids.empty() || !st.pipeRunWorldSolids.empty())) {
     solidTol = CadOffsetEntityPickTolWorld(st);
-    haveSolid = PickClosestSolidEntity(st, rq.eyeRay, solidTol, &solidE, &tSolid);
+    haveSolid = PickClosestSolidEntity(st, rq.eyeRay, solidTol, &solidE, &tSolid, &solidMiss, rq.skipSolids);
   }
   // Only a DRAWN surface hides what is behind it: in 2D Wireframe a solid is see-through (Q1).
-  const bool opaque = haveSolid && EffectiveVisualStyle(st) != VisualStyle::Wireframe2D;
+  const bool wireframe = EffectiveVisualStyle(st) == VisualStyle::Wireframe2D;
+  const bool opaque = haveSolid && !wireframe;
   // "On the surface" counts as in front: a line drawn on a face, or the face's own edge, must still
   // win over the face. The pick tolerance is that allowance, converted to ray-parameter units.
   const double depthTolT = haveSolid ? static_cast<double>(std::max(rq.lineTol, solidTol)) / edLen : 0.0;
@@ -2546,18 +2548,27 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   double lineBestDistSq = std::numeric_limits<double>::infinity();
   std::vector<CadPickCandidate> lineVisible;
   if (PickClosestCadEntity(st, rq.rawX, rq.rawY, rq.lineTol, &hit, &d2, rq.orbitRay, &cands)) {
-    // Drop what an opaque solid's surface hides (none without a solid, or in 2D Wireframe).
+    // Drop what an opaque solid's surface hides (none without a solid, or in 2D Wireframe), and the
+    // solids this pick skips: they are candidates here by their edges too.
+    const auto skipped = [&](const CadPickCandidate& c) {
+      return rq.skipSolids && c.entity.type == SelectedEntity::Type::Solid &&
+             std::find(rq.skipSolids->begin(), rq.skipSolids->end(), c.entity.index) != rq.skipSolids->end();
+    };
     std::vector<CadPickCandidate> visible;
     for (const CadPickCandidate& c : cands) {
       double t = 0.0;
-      if (!candT(c, &t) || !hiddenAtT(t))
+      if (!skipped(c) && (!candT(c, &t) || !hiddenAtT(t)))
         visible.push_back(c);
     }
     bool lineOk = cands.empty();  // no candidate list to judge by: keep PickClosestCadEntity's answer
     double tLine = -std::numeric_limits<double>::infinity();
     lineBestDistSq = static_cast<double>(d2);
     if (!visible.empty()) {
+      // In 2D Wireframe nothing hides anything, so the candidate nearest the cursor wins and depth
+      // only breaks a tie (issue #1796); where faces are drawn, the one nearest the eye.
       const auto nearer = [&](const CadPickCandidate& a, const CadPickCandidate& b) {
+        if (wireframe && std::fabs(a.distSq - b.distSq) > 1e-12)
+          return a.distSq < b.distSq;
         const double da = rq.orbitRay ? a.depthKey : -a.depthKey;  // smaller = nearer the eye
         const double db = rq.orbitRay ? b.depthKey : -b.depthKey;
         if (da < db - 1e-9)
@@ -2577,7 +2588,12 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
       if (candT(*it, &t))
         tLine = t;
     }
-    if (lineOk && (!haveSolid || tLine <= tSolid + depthTolT)) {
+    // Against the solid: where faces are drawn, the nearer one along the ray; in 2D Wireframe, where
+    // nothing hides anything, the one nearer the cursor (issue #1796). Depth there let a solid's far
+    // edge, seen behind a circle on screen, take every click aimed at the circle.
+    const bool beatsSolid = !haveSolid || (opaque ? tLine <= tSolid + depthTolT
+                                                  : lineBestDistSq <= solidMiss * solidMiss + 1e-12);
+    if (lineOk && beatsSolid) {
       lineWinner = true;
       lineVisible = std::move(visible);
     }
@@ -2758,6 +2774,7 @@ bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocal
   rq.screenX = anchorScreenX;
   rq.screenY = anchorScreenY;
   rq.modelSpace = modelSpace;
+  rq.skipSolids = BooleanPickSkippedSolids(st);
   const ViewportPickResult accPick = ResolveViewportClickPick(st, rq, CadHoverEntityPickTolWorld(st));
 
   bool handled = false;

@@ -1845,10 +1845,15 @@ void ToggleSubObjectSelection(AppCommandState& st, const SelectedSubObject& pick
 /// is not drawn, so it neither answers nor hides a solid behind it.
 ///
 /// \p facesPickable false skips the triangles entirely — no face answers and nothing occludes —
-/// which is what a 2D Wireframe view shows.
+/// which is what a 2D Wireframe view shows. With nothing occluding, the solid whose edge or vertex
+/// passes nearest the ray answers, and depth only breaks a tie (issue #1796).
+///
+/// \p skipSolids names solids that neither answer nor hide anything, such as SUBTRACT's source while
+/// it asks what to subtract.
 [[nodiscard]] bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
                                              const solidpick::Tolerance& tol, SelectedSubObject* out,
-                                             solidpick::Pick* outPick = nullptr, bool facesPickable = true);
+                                             solidpick::Pick* outPick = nullptr, bool facesPickable = true,
+                                             const std::vector<int>* skipSolids = nullptr);
 
 /// ONE sub-object click, whole: pick along \p ray, apply the mutual-exclusion rule, update the
 /// store, and say what happened. Returns true when something was picked.
