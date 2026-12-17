@@ -410,7 +410,7 @@ void CancelSweepCommand(AppCommandState& st);
 
 // --- REVOLVE (REQ-314 / ADR-046 increment 2b) -------------------------------------------------
 
-/// Begin the prompted REVOLVE command a bare `REVOLVE` opens: select a closed polyline or circle
+/// Begin the prompted REVOLVE command a bare `REVOLVE` opens: select a closed straight-edged polyline
 /// (if none is selected), then the two ends of the revolve axis, then an angle. `REVOLVE <deg>`
 /// with a selection and axis is not offered — the axis needs two points.
 void StartRevolveCommand(AppCommandState& st, std::vector<std::string>& log);

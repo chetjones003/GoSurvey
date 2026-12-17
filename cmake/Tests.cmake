@@ -16,6 +16,7 @@ add_executable(GoSurveyFastTests
   tests/Document/EntityRefTests.cpp
   tests/Renderer/CameraTests.cpp
   tests/Renderer/SectionClipTests.cpp
+  tests/Geometry/SteppedBoreTests.cpp
   tests/Geometry/BulgeArcTests.cpp
   tests/Geometry/CurveIntersectTests.cpp
   tests/Geometry/MeshGeomTests.cpp

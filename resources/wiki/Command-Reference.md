@@ -57,7 +57,7 @@ for a compact list inside the program.
 | `POLYSOLID` | `PSOLID` | Sweep a wall along a path: POLYSOLID, then points (A arc, C close, H/W/J, O object) | [[Commands/polysolid]] |
 | `PRESSPULL` | `PP` | Move a solid FACE, or turn a closed shape into a solid: PRESSPULL, select a target, then a distance | [[Commands/presspull]] |
 | `PYRAMID` | `PYR` | Create a pyramid solid: PYRAMID <X,Y[,Z]> <sides> <base r> <top r> <height> | [[Commands/pyramid]] |
-| `REVOLVE` | `REV` | Revolve a selected closed polyline or circle about an axis into a solid | [[Commands/revolve]] |
+| `REVOLVE` | `REV` | Revolve a closed, straight-edged polyline about an axis into a solid | [[Commands/revolve]] |
 | `SECTION` | — | Cross-section of the selected solids by the active UCS plane, as a closed polyline | [[Commands/section]] |
 | `SECTIONCLIP` | `SCLIP`, `CLIP` | Live section clip by the UCS plane: ON / OFF / FLIP / <offset> | [[Commands/sectionclip]] |
 | `SECTIONPLANE` | `SPLANE` | Place the section plane on a solid's flat face | [[Commands/sectionplane]] |
