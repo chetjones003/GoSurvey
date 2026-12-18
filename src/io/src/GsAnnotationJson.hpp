@@ -63,6 +63,8 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["boxMaxY"] = a.boxMaxY;
   if (a.kind == CadAnnotation::Kind::Mtext && a.mtextAttach != 1)
     o["mtextAttach"] = a.mtextAttach;
+  if (a.kind == CadAnnotation::Kind::Mtext && a.mtextBaselineSpacing != 1.4f)
+    o["mtextBaselineSpacing"] = a.mtextBaselineSpacing;
   if (!a.fontFamily.empty())
     o["fontFamily"] = a.fontFamily;
   if (a.bold)
@@ -162,6 +164,8 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.boxMaxX = o.value("boxMaxX", a.boxMaxX);
   a.boxMaxY = o.value("boxMaxY", a.boxMaxY);
   a.mtextAttach = o.value("mtextAttach", a.mtextAttach);
+  const float spacing = o.value("mtextBaselineSpacing", a.mtextBaselineSpacing);
+  if (std::isfinite(spacing) && spacing > 0.f) a.mtextBaselineSpacing = spacing;
   a.fontFamily = o.value("fontFamily", a.fontFamily);
   a.bold = o.value("bold", a.bold);
   a.italic = o.value("italic", a.italic);
@@ -256,10 +260,15 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   if (!t.columnWeights.empty()) o["columnWeights"] = t.columnWeights;
   if (!t.rowWeights.empty()) o["rowWeights"] = t.rowWeights;
   if (!t.rowTextHeightsInches.empty()) o["rowTextHeightsInches"] = t.rowTextHeightsInches;
+  if (!t.cellTextHeightsInches.empty()) o["cellTextHeightsInches"] = t.cellTextHeightsInches;
   if (t.mergeTitleRow) o["mergeTitleRow"] = true;
   if (t.nativeDwgTable) o["nativeDwgTable"] = true;
   if (t.centerText) o["centerText"] = true;
   if (t.surveyPointDataRows) o["surveyPointDataRows"] = true;
+  if (!t.surveyPointIds.empty()) {
+    o["surveyPointIds"] = t.surveyPointIds;
+    o["surveyPointPrecision"] = t.surveyPointPrecision;
+  }
   if (t.surfaceLegendForId != 0) {
     o["surfaceLegendForId"] = t.surfaceLegendForId;
     o["surfaceLegendKind"] = t.surfaceLegendKind;
@@ -295,10 +304,13 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   t.columnWeights = o.value("columnWeights", t.columnWeights);
   t.rowWeights = o.value("rowWeights", t.rowWeights);
   t.rowTextHeightsInches = o.value("rowTextHeightsInches", t.rowTextHeightsInches);
+  t.cellTextHeightsInches = o.value("cellTextHeightsInches", t.cellTextHeightsInches);
   t.mergeTitleRow = o.value("mergeTitleRow", t.mergeTitleRow);
   t.nativeDwgTable = o.value("nativeDwgTable", false);
   t.centerText = o.value("centerText", t.centerText);
   t.surveyPointDataRows = o.value("surveyPointDataRows", t.surveyPointDataRows);
+  t.surveyPointIds = o.value("surveyPointIds", std::vector<int>{});
+  t.surveyPointPrecision = o.value("surveyPointPrecision", t.surveyPointPrecision);
   t.surfaceLegendForId = o.value("surfaceLegendForId", t.surfaceLegendForId);
   t.surfaceLegendKind = o.value("surfaceLegendKind", t.surfaceLegendKind);
   return t;

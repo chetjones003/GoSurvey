@@ -52,12 +52,12 @@ int TrackProjectFiles(AppCommandState& st, std::uint32_t uid, const std::vector<
 /// Tracks \p path in project \p uid (no drawing) and saves the .gsproj. False when nothing changed.
 bool TrackProjectFile(AppCommandState& st, std::uint32_t uid, const std::string& path, std::vector<std::string>& log);
 
-/// Clause 2. Called after the drawing of tab \p tabIdx was saved to \p savedPath, while that drawing's
-/// data is loaded in \p st: records, in the project file, what the drawing now holds (point clouds, PDFs
+/// Clause 2. Called after the drawing of tab \p tabIdx was saved to \p savedPath. Records its saved
+/// content in the project file (point clouds, PDFs
 /// and their placements). A no-op for a standalone drawing, a read-only project, or a drawing saved
 /// outside the project folder.
 void SyncProjectFilesOnSave(AppCommandState& st, int tabIdx, const std::string& savedPath,
-                            std::vector<std::string>& log);
+                            const DrawingContent& content, std::vector<std::string>& log);
 
 /// Clause 2. Called once on the ACTIVE tab right after \p drawingPath was opened into project
 /// \p projectUid: points each point cloud at the file the project tracks for it, re-places the PDFs

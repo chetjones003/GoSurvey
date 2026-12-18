@@ -851,3 +851,14 @@ void EditorViewport::PerformRightClick(RightClickAction action, const QPoint& gl
   }
   if (changed) changed();
 }
+
+int EditorViewport::SurveyPointAt(QPointF position) const {
+  const Camera camera = CadViewCamera(m_State);
+  ray3d::Vec3 point;
+  if (!CameraPoint(camera, position, point)) return -1;
+  const auto ray = camera.ScreenRay(static_cast<float>(position.x()), static_cast<float>(position.y()),
+                                    static_cast<float>(width()), static_cast<float>(height()));
+  const float tolerance = camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height()));
+  return PickClosestSurveyPoint(m_State, point.x, point.y, tolerance,
+                                CadViewIsPlan(m_State) ? nullptr : &ray, camera.orthoHalfH);
+}

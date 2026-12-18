@@ -102,6 +102,17 @@ struct CadTablePointRow {
   std::string description;
 };
 
+inline int CadPointTableColumnPrecision(const CadTableStyle& style, std::size_t column, int fallback) {
+  if (column < style.columnExpressions.size()) {
+    const std::string& expression = style.columnExpressions[column];
+    for (int precision = 0; precision <= 8; ++precision) {
+      if (expression.find("|" + std::to_string(2385 + precision) + "|") != std::string::npos)
+        return precision;
+    }
+  }
+  return std::clamp(fallback, 0, 8);
+}
+
 /// Cell text for a point table: a header row of column titles, then one row per point, in the order given.
 /// Coordinates use \p decimals decimal places, clamped to 0 through 8. Returns an empty vector
 /// when the style has no point columns; otherwise the result is flattened in row order.
@@ -110,13 +121,14 @@ inline std::vector<std::string> CadPointTableCells(const CadTableStyle& style, c
   std::vector<std::string> cells;
   if (style.pointColumns.empty())
     return cells;
-  for (CadPointTableColumn c : style.pointColumns)
-    cells.emplace_back(CadPointTableColumnTitle(c));
-  const int d = decimals < 0 ? 0 : (decimals > 8 ? 8 : decimals);
+  for (std::size_t column = 0; column < style.pointColumns.size(); ++column)
+    cells.emplace_back(column < style.columnHeaders.size() ? style.columnHeaders[column]
+                                                          : CadPointTableColumnTitle(style.pointColumns[column]));
   char buf[64];
   for (const CadTablePointRow& r : rows) {
-    for (CadPointTableColumn c : style.pointColumns) {
-      switch (c) {
+    for (std::size_t column = 0; column < style.pointColumns.size(); ++column) {
+      const int d = CadPointTableColumnPrecision(style, column, decimals);
+      switch (style.pointColumns[column]) {
       case CadPointTableColumn::Name:
         cells.push_back(std::to_string(r.id));
         break;

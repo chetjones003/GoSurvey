@@ -154,6 +154,8 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
       float insX = an.insX, insY = an.insY;  // issue #1667: the attachment point of the rotated frame
       CadMtextInsertionFromBox(an, &insX, &insY); p.x = insX; p.y = insY;
       if (Dwg_Entity_MTEXT* e = dwg_add_MTEXT(blkhdr, &p, bw, wire.c_str())) {
+        if (an.mtextBaselineSpacing != 1.4f)
+          e->linespace_factor = std::clamp(an.mtextBaselineSpacing * 0.6, 0.25, 4.0);
         e->text_height = textHeight;
         e->attachment = static_cast<BITCODE_BS>(std::clamp(an.mtextAttach, 1, 9));
         e->x_axis_dir = {std::cos(static_cast<double>(an.rotationRad)), std::sin(static_cast<double>(an.rotationRad)), 0.0};

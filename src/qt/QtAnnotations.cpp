@@ -23,6 +23,8 @@
 #include <QRegion>
 #include <QFontMetricsF>
 #include <QTextDocument>
+#include <QTextBlock>
+#include <QTextCursor>
 #include <QFontMetricsF>
 #include <QTransform>
 #include <algorithm>
@@ -262,7 +264,7 @@ struct StrokeLayout {
 };
 
 StrokeLayout LayoutStrokeMtext(Shx::Font& font, float pixels, const std::string& wire, double boxWidth, int attach,
-                               float objectObliqueDeg) {
+                               float objectObliqueDeg, float baselineSpacing = 1.4f) {
   std::vector<MtextRichSpan> spans;
   MtextRichBuildSpans(wire, &spans);
   const double unit = pixels / font.capHeight();
@@ -335,7 +337,7 @@ StrokeLayout LayoutStrokeMtext(Shx::Font& font, float pixels, const std::string&
   }
 
   StrokeLayout out;
-  const double pitch = pixels * 1.4;
+  const double pitch = pixels * baselineSpacing;
   const int column = (std::clamp(attach, 1, 9) - 1) % 3;
   double baseline = pixels;
   bool firstLine = true;
@@ -498,7 +500,8 @@ bool DrawStrokeMtext(QPainter& painter, const CadAnnotation& annotation, float p
   if (!cadfont::IsShxFontName(annotation.fontFamily)) return false;
   auto* font = Shx::Resolve(annotation.fontFamily);
   if (!font || !font->valid()) return false;
-  const StrokeLayout layout = LayoutStrokeMtext(*font, pixels, text, boxWidth, annotation.mtextAttach, annotation.obliqueDeg);
+  const StrokeLayout layout = LayoutStrokeMtext(*font, pixels, text, boxWidth, annotation.mtextAttach,
+                                                annotation.obliqueDeg, annotation.mtextBaselineSpacing);
   std::vector<MtextRichSpan> spans;
   MtextRichBuildSpans(text, &spans);
   const int row = (std::clamp(annotation.mtextAttach, 1, 9) - 1) / 3;
@@ -597,12 +600,14 @@ static const SurveyPoint& PreviewSurveyPoint(const SurveyPoint& source, const Su
 void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float width, float height,
                         const SurveyPointMovePreview* preview) {
   const auto camera = CadViewCamera(state);
+  const auto* viewport = CadFloatingViewport(state);
   const auto right = camera.RightWorld();
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing);
   for (std::size_t i = 0; i < state.drawing.surveyPoints.size(); ++i) {
     SurveyPoint moved;
     const auto& point = PreviewSurveyPoint(state.drawing.surveyPoints[i], preview, moved);
+    if (viewport && IsLayerFrozenInViewport(*viewport, point.layer)) continue;
     const auto layer = std::find_if(state.drawing.drawingLayerTable.begin(), state.drawing.drawingLayerTable.end(),
         [&point](const auto& row) { return row.name == point.layer; });
     if (layer != state.drawing.drawingLayerTable.end() && (!layer->on || layer->frozen)) continue;
@@ -617,12 +622,15 @@ void DrawQtSurveyPoints(QPainter& painter, const AppCommandState& state, float w
         ? component->layer : point.layer;
     const auto markerLayerRow = std::find_if(state.drawing.drawingLayerTable.begin(), state.drawing.drawingLayerTable.end(),
         [&](const CadLayerRow& value) { return value.name == markerLayer; });
-    const bool markerLayerVisible = markerLayerRow == state.drawing.drawingLayerTable.end() ||
-                                    (markerLayerRow->on && !markerLayerRow->frozen);
+    const bool markerLayerVisible = (markerLayerRow == state.drawing.drawingLayerTable.end() ||
+                                     (markerLayerRow->on && !markerLayerRow->frozen)) &&
+                                    (!viewport || !IsLayerFrozenInViewport(*viewport, markerLayer));
     const bool markerVisible = markerLayerVisible && (component != nullptr && componentIndex != 0
         ? component->visible : SurveyPointMarkerVisible(point, state.drawing.surveyPointStyles));
     // The viewport ID is independent of the MTEXT label (labelStyle None only means no MTEXT label).
-    const bool labelVisible = SurveyPointNamedLabelVisible(point, state.drawing.surveyPointLabelStyles) &&
+    const auto* labelComponent = explicitGeometry ? &pointStyle->displayComponents[componentIndex + 1] : nullptr;
+    const bool labelVisible = (!viewport || !labelComponent || !IsLayerFrozenInViewport(*viewport, labelComponent->layer)) &&
+        SurveyPointNamedLabelVisible(point, state.drawing.surveyPointLabelStyles) &&
         (explicitGeometry && componentIndex != 0 ? pointStyle->displayComponents[componentIndex + 1].visible :
                                                  SurveyPointLabelVisible(point, state.drawing.surveyPointStyles));
     if (!markerVisible && !(labelVisible && state.drawing.display.surveyPointShowIdInViewport)) continue;
@@ -1338,11 +1346,54 @@ static double LayoutAnnotationMtext(QTextDocument& document, const CadAnnotation
   auto option = document.defaultTextOption();
   option.setAlignment(attachment % 3 == 1 ? Qt::AlignHCenter : attachment % 3 == 2 ? Qt::AlignRight : Qt::AlignLeft);
   document.setDefaultTextOption(option);
+  if (annotation.mtextBaselineSpacing != 1.4f) {
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+      QTextCursor cursor(block);
+      auto format = block.blockFormat();
+      format.setLineHeight(fontPixels * annotation.mtextBaselineSpacing, QTextBlockFormat::MinimumHeight);
+      cursor.setBlockFormat(format);
+    }
+  }
   // AutoCAD measures the frame from the top line's capitals to the last baseline.
   const QFontMetricsF metrics(document.defaultFont());
   const double above = metrics.ascent() - fontPixels;
   const double block = document.size().height() - above - metrics.descent();
   return .5 * (attachment / 3) * (boxHeight - block) - above;
+}
+
+void DrawQtPaperAnnotationText(QPainter& painter, const CadAnnotation& annotation, double pixelsPerInch) {
+  constexpr float cap = 100.f;
+  const double scale = annotation.plottedHeightInches * pixelsPerInch / cap;
+  if (!(scale > 0.0) || !std::isfinite(scale)) return;
+  painter.save();
+  painter.scale(scale, scale);
+  QPen pen = painter.pen();
+  pen.setCosmetic(true);
+  painter.setPen(pen);
+  painter.setFont(QtCapHeightFont(annotation.fontFamily, cap));
+  if (annotation.kind == CadAnnotation::Kind::Mtext) {
+    const double width = CadMtextFrameWidth(annotation) * pixelsPerInch / scale;
+    const double height = CadMtextFrameHeight(annotation) * pixelsPerInch / scale;
+    if (!DrawStrokeMtext(painter, annotation, cap, annotation.text, width, height)) {
+      QTextDocument document;
+      PopulateQtText(document, cap, annotation.text, annotation.fontFamily, painter.pen().color());
+      painter.translate(0, LayoutAnnotationMtext(document, annotation, cap, width, height));
+      document.drawContents(&painter);
+    }
+  } else if (DrawStrokeText(painter, annotation, cap, annotation.text, false)) {
+    if (annotation.underline) {
+      auto* font = Shx::Resolve(annotation.fontFamily);
+      const auto plain = MtextRichFlattenToPlain(annotation.text);
+      const float width = StrokeTextWidth(*font, cap, QFontMetricsF(QtCapHeightFont("Arial", cap)), plain);
+      painter.drawLine(QPointF(0, cap * 1.1), QPointF(width, cap * 1.1));
+    }
+  } else {
+    QFont font = painter.font();
+    font.setUnderline(annotation.underline);
+    painter.setFont(font);
+    painter.drawText(QPointF(0, cap), QString::fromUtf8(annotation.text.c_str()));
+  }
+  painter.restore();
 }
 
 bool QtAnnotationTextCache::drawModelText(QPainter& painter, const CadAnnotation& annotation,
@@ -1397,6 +1448,200 @@ bool QtAnnotationTextCache::drawModelText(QPainter& painter, const CadAnnotation
   painter.setRenderHint(QPainter::SmoothPixmapTransform);
   painter.drawImage(cached->bounds, cached->image);
   return true;
+}
+
+template <class Project, class Ink, class StoredColor>
+static void DrawTable(QPainter& painter, const AppCommandState& state, const CadTable& table,
+                      const EntityAttributes* attrs, const CadLayerRow* layer, bool selected,
+                      bool modelSpace, float modelUnitsPerPlottedInch, Project project, Ink ink,
+                      StoredColor storedColor) {
+  if (table.cols <= 0) return;
+  const CadTableStyle* tableStyle = CadTableFindStyle(state.drawing.tableStyles, table.styleName);
+  const std::map<std::string, std::string> noProperties;
+  const auto& properties = tableStyle ? tableStyle->props : noProperties;
+  const auto cellKind = [&](std::size_t ci) -> std::string {
+    const auto row = ci / static_cast<std::size_t>(table.cols);
+    return row == 0 && table.mergeTitleRow ? "Title" : row == static_cast<std::size_t>(table.mergeTitleRow ? 1 : 0) ? "Header" : "Data";
+  };
+  const CadLayerRow* layerForColor = layer;
+  auto resolveTableColor = [&](const std::string& storage, float fallbackR, float fallbackG, float fallbackB) {
+    float rgb[3] = {fallbackR, fallbackG, fallbackB};
+    if (!storage.empty())
+      CadColorResolveRgb(CadColorEffectiveStorage(storage, layerForColor ? layerForColor->color : "White"),
+                         fallbackR, fallbackG, fallbackB, rgb);
+    else if (attrs)
+      CadColorResolveRgb(storedColor(attrs->color, layerForColor), fallbackR, fallbackG, fallbackB, rgb);
+    return selected ? QColor("#62aaff") : QColor::fromRgbF(rgb[0], rgb[1], rgb[2]);
+  };
+  const QColor gridColor = ink(resolveTableColor(tableStyle ? tableStyle->gridLineColor : std::string{}, 1.f, 1.f, 1.f));
+  const QColor borderColor = ink(resolveTableColor(tableStyle ? tableStyle->borderColor : std::string{}, 1.f, 1.f, 1.f));
+  QPen gridPen(gridColor, selected ? 1.8 : 1.2);
+  gridPen.setCosmetic(true);
+  painter.setPen(gridPen);
+  std::vector<CadTableCellRect> cells;
+  CadTableLayoutWorldCells(table, &cells);
+  const auto cellProject = [&](float x, float y) {
+    // Where the point stands: in the table's own plane when it is tilted (issue #1700).
+    const ray3d::Vec3 q = CadTableLocalToPoint3(table, x, y);
+    return project(q.x, q.y, q.z);
+  };
+  {
+    QPolygonF corners;  // the cells' corners bound the table, its text included (it is clipped to its cells)
+    for (std::size_t ci = 0; ci < cells.size(); ++ci) {
+      const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
+      corners << cellProject(cell.x0, cell.y0) << cellProject(cell.x1, cell.y0) << cellProject(cell.x0, cell.y1)
+              << cellProject(cell.x1, cell.y1);
+    }
+    if (!corners.isEmpty() && Unseen(painter, corners.boundingRect(), StrokeMargin(painter, gridPen))) return;
+  }
+  for (std::size_t ci = 0; ci < cells.size(); ++ci) {
+    const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
+    if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
+    const auto tl = cellProject(cell.x0, cell.y0), tr = cellProject(cell.x1, cell.y0);
+    const std::string kind = cellKind(ci);
+    const auto fill = StyleProperty(properties, kind + ".fillColor", "None");
+    painter.save();
+    if (fill != "None") painter.setBrush(resolveTableColor(fill, 1, 1, 1));
+    else painter.setBrush(Qt::NoBrush);
+    if (!StyleFlag(properties, kind + ".bordersVisible", true) && !selected) painter.setPen(Qt::NoPen);
+    else {
+      QPen borderPen = gridPen;
+      borderPen.setColor(ink(resolveTableColor(StyleProperty(properties, kind + ".borderColor"), 1, 1, 1)));
+      painter.setPen(borderPen);
+    }
+    painter.drawPolygon(QPolygonF{tl, tr, cellProject(cell.x1, cell.y1), cellProject(cell.x0, cell.y1)});
+    painter.restore();
+  }
+  for (std::size_t ci = 0; ci < cells.size(); ++ci) {
+    const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
+    if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
+    if (ci >= table.cells.size() || table.cells[ci].empty()) continue;
+    // The cell's edges as its text reads: rows may run up from the top edge (issue #1700).
+    const float textTop = CadTableCellTextTop(table, cell), textBottom = CadTableCellTextBottom(table, cell);
+    const auto tl = cellProject(cell.x0, textTop), tr = cellProject(cell.x1, textTop);
+    const std::size_t row = ci / static_cast<std::size_t>(table.cols);
+    const std::string& textColorStorage = tableStyle == nullptr ? std::string{} :
+        row == 0 && table.mergeTitleRow ? tableStyle->titleTextColor :
+        row == static_cast<std::size_t>(table.mergeTitleRow ? 1 : 0) ? tableStyle->headerTextColor :
+                                                                           tableStyle->dataTextColor;
+    const QColor textColor = ink(resolveTableColor(textColorStorage, 1.f, 1.f, 1.f));
+    const auto kind = cellKind(ci);
+    const float textHeight = ci < table.cellTextHeightsInches.size() && table.cellTextHeightsInches[ci] > 0.f
+        ? table.cellTextHeightsInches[ci]
+        : row < table.rowTextHeightsInches.size() && table.rowTextHeightsInches[row] > 0.f
+        ? table.rowTextHeightsInches[row]
+        : static_cast<float>(StyleNumber(properties, kind + ".textHeight", table.plottedHeightInches));
+    if (!(textHeight > 0.f) || !std::isfinite(textHeight)) continue;
+    std::string family = table.fontFamily;
+    const std::string styleName = StyleProperty(properties, kind + ".textStyle");
+    if (const auto* style = TextStyles::Find(state.drawing.textStyles, styleName)) family = style->fontFamily;
+    const float textWorld = std::max(textHeight * modelUnitsPerPlottedInch, 1.e-5f);
+    const auto cap = cellProject(cell.x0, textTop + textWorld);
+    const double cellWidth = cell.x1 - cell.x0, cellHeight = cell.y1 - cell.y0;
+    const double pxDown = std::hypot(cap.x() - tl.x(), cap.y() - tl.y());
+    const double pxRow = std::hypot(tr.x() - tl.x(), tr.y() - tl.y()) * textWorld / cellWidth;
+    const double pxMax = std::max(pxDown, pxRow);
+    if (!std::isfinite(pxMax) || (!modelSpace && pxMax < .5)) continue;
+    // Lay out the cell in its own plane so glyph spacing and truncation stay stable while zooming.
+    constexpr float fontPx = 100.f;
+    const QFont font = QtCapHeightFont(family, fontPx);
+    painter.save();
+    painter.setFont(font);
+    QPen textPen(textColor);
+    textPen.setCosmetic(true);  // SHX strokes keep their width through the projected axes
+    painter.setPen(textPen);
+    const auto alignment = StyleProperty(properties, kind + ".alignment", CadTableDefaultTextAlignment(table, row));
+    const bool centerInCell = alignment.find("Center") != std::string::npos;
+    const auto bottom = cellProject(cell.x0, textBottom);
+    // One text pixel along the row and down the cell, as they project: the text lies in the table's
+    // surface in any view (issue #1700). In plan this is a plain rotation.
+    const double worldPerPixel = textWorld / fontPx;
+    const QPointF alongRow = (tr - tl) * (worldPerPixel / cellWidth), downCell = (bottom - tl) * (worldPerPixel / cellHeight);
+    if (!std::isfinite(alongRow.x()) || !std::isfinite(alongRow.y()) || !std::isfinite(downCell.x()) ||
+        !std::isfinite(downCell.y())) {
+      painter.restore();
+      continue;
+    }
+    const float boxWidth = static_cast<float>(cellWidth / worldPerPixel);
+    const float pad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0)) * fontPx / textHeight);
+    const float verticalPad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0)) * fontPx / textHeight);
+    const float boxHeight = static_cast<float>(cellHeight / worldPerPixel);
+    const QPolygonF cellPoly{tl, tr, cellProject(cell.x1, textBottom), cellProject(cell.x0, textBottom)};
+    painter.setClipRegion(QRegion(cellPoly.toPolygon()), Qt::IntersectClip);
+    painter.setWorldTransform(QTransform(alongRow.x(), alongRow.y(), downCell.x(), downCell.y(), tl.x(), tl.y()), true);
+    const auto plain = MtextRichFlattenToPlain(table.cells[ci]);
+    const QFontMetricsF metrics(font);
+    QString drawn = QString::fromUtf8(plain.c_str());
+    auto* shx = cadfont::PreferShxStrokes(family, plain) ? Shx::Resolve(family) : nullptr;
+    const double availableWidth = std::max(boxWidth - 2.f * pad, 1.f);
+    if (table.nativeDwgTable && !table.surveyPointDataRows &&
+        (plain.find('\n') != std::string::npos ||
+         (shx && shx->valid() ? Shx::MeasureWidthPx(*shx, plain, fontPx)
+                              : metrics.horizontalAdvance(drawn)) > availableWidth)) {
+      CadAnnotation label;
+      label.kind = CadAnnotation::Kind::Mtext;
+      label.fontFamily = family;
+      label.text = table.cells[ci];
+      label.plottedHeightInches = fontPx;
+      const int column = centerInCell ? 1 : alignment.find("Right") != std::string::npos ? 2 : 0;
+      const int band = alignment.find("Middle") != std::string::npos ? 1 :
+                       alignment.find("Bottom") != std::string::npos ? 2 : 0;
+      label.mtextAttach = 1 + band * 3 + column;
+      CadMtextPlaceFrame(label, static_cast<float>(availableWidth), std::max(boxHeight - 2.f * verticalPad, 1.f));
+      painter.translate(pad, verticalPad);
+      painter.rotate(-StyleNumber(properties, kind + ".textAngle", 0));
+      DrawQtPaperAnnotationText(painter, label, 1.0);
+      painter.restore();
+      continue;
+    }
+    float textWidth = 0.f;
+    if (shx && shx->valid()) {
+      textWidth = Shx::MeasureWidthPx(*shx, plain, fontPx);
+    } else {
+      drawn = metrics.elidedText(drawn, Qt::ElideRight, std::max(boxWidth - pad * 2.f, 1.f));
+      textWidth = static_cast<float>(metrics.horizontalAdvance(drawn));
+    }
+    const float left = centerInCell ? (boxWidth - textWidth) * .5f : alignment.find("Right") != std::string::npos ? boxWidth - pad - textWidth : pad;
+    const float baseline = alignment.find("Middle") != std::string::npos ? (boxHeight + fontPx) * .5f :
+        alignment.find("Bottom") != std::string::npos ? boxHeight - verticalPad : verticalPad + fontPx;
+    painter.translate(left, baseline);
+    painter.rotate(-StyleNumber(properties, kind + ".textAngle", 0));
+    CadAnnotation annotation;
+    annotation.fontFamily = family;
+    if (!DrawStrokeText(painter, annotation, fontPx, drawn.toUtf8().constData(), true))
+      painter.drawText(QPointF(0, 0), drawn);
+    painter.restore();
+  }
+  if (!selected && tableStyle != nullptr && !tableStyle->borderColor.empty()) {
+    QPen outlinePen(borderColor, 1.8);
+    outlinePen.setCosmetic(true);
+    painter.setPen(outlinePen);
+    painter.setBrush(Qt::NoBrush);
+    const auto corner = [&](float lx, float ly) { return cellProject(lx, ly); };
+    const auto topLeft = corner(0.f, 0.f);
+    const auto topRight = corner(table.width, 0.f);
+    const auto bottomRight = corner(table.width, table.height);
+    const auto bottomLeft = corner(0.f, table.height);
+    painter.drawPolygon(QPolygonF{topLeft, topRight, bottomRight, bottomLeft});
+  }
+}
+
+void DrawQtPaperTable(QPainter& painter, const AppCommandState& state, const CadTable& table,
+                      const EntityAttributes* attrs, const QPointF& paperOrigin, double pixelsPerInch) {
+  const auto* layer = attrs ? FindDrawingLayerRowCi(state, attrs->layer) : nullptr;
+  if (layer && (!layer->on || layer->frozen)) return;
+  const auto project = [&](double x, double y, double) {
+    return paperOrigin + QPointF(x * pixelsPerInch, -y * pixelsPerInch);
+  };
+  const auto ink = [](QColor color) {
+    return color.red() > 220 && color.green() > 220 && color.blue() > 220 ? QColor("#20252a") : color;
+  };
+  const auto storedColor = [](const std::string& own, const CadLayerRow* row) {
+    return CadColorEffectiveStorage(own, row ? row->color : "White");
+  };
+  painter.save();
+  DrawTable(painter, state, table, attrs, layer, false, false, 1.f, project, ink, storedColor);
+  painter.restore();
 }
 
 static void DrawAnnotations(QPainter& painter, const AppCommandState& state, float width, float height,
@@ -2102,152 +2347,8 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, flo
     const bool selected = AnyLit(state, vp, [ti](const SelectedEntity& e) {
       return e.type == SelectedEntity::Type::Table && e.index == static_cast<int>(ti);
     });
-    const CadTableStyle* tableStyle = CadTableFindStyle(state.drawing.tableStyles, table.styleName);
-    const std::map<std::string, std::string> noProperties;
-    const auto& properties = tableStyle ? tableStyle->props : noProperties;
-    const auto cellKind = [&](std::size_t ci) -> std::string {
-      const auto row = ci / static_cast<std::size_t>(table.cols);
-      return row == 0 && table.mergeTitleRow ? "Title" : row == static_cast<std::size_t>(table.mergeTitleRow ? 1 : 0) ? "Header" : "Data";
-    };
-    const CadLayerRow* layerForColor = layer;
-    auto resolveTableColor = [&](const std::string& storage, float fallbackR, float fallbackG, float fallbackB) {
-      float rgb[3] = {fallbackR, fallbackG, fallbackB};
-      if (!storage.empty())
-        CadColorResolveRgb(CadColorEffectiveStorage(storage, layerForColor ? layerForColor->color : "White"),
-                           fallbackR, fallbackG, fallbackB, rgb);
-      else if (attrs)
-        CadColorResolveRgb(storedColor(attrs->color, layerForColor),
-                           fallbackR, fallbackG, fallbackB, rgb);
-      return selected ? QColor("#62aaff") : QColor::fromRgbF(rgb[0], rgb[1], rgb[2]);
-    };
-    const QColor gridColor = ink(resolveTableColor(tableStyle ? tableStyle->gridLineColor : std::string{}, 1.f, 1.f, 1.f));
-    const QColor borderColor = ink(resolveTableColor(tableStyle ? tableStyle->borderColor : std::string{}, 1.f, 1.f, 1.f));
-    QPen gridPen(gridColor, selected ? 1.8 : 1.2);
-    gridPen.setCosmetic(true);
-    painter.setPen(gridPen);
-    std::vector<CadTableCellRect> cells;
-    CadTableLayoutWorldCells(table, &cells);
-    const auto cellProject = [&](float x, float y) {
-      // Where the point stands: in the table's own plane when it is tilted (issue #1700).
-      const ray3d::Vec3 q = CadTableLocalToPoint3(table, x, y);
-      return project(q.x, q.y, q.z);
-    };
-    {
-      QPolygonF corners;  // the cells' corners bound the table, its text included (it is clipped to its cells)
-      for (std::size_t ci = 0; ci < cells.size(); ++ci) {
-        const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
-        corners << cellProject(cell.x0, cell.y0) << cellProject(cell.x1, cell.y0) << cellProject(cell.x0, cell.y1)
-                << cellProject(cell.x1, cell.y1);
-      }
-      if (!corners.isEmpty() && Unseen(painter, corners.boundingRect(), StrokeMargin(painter, gridPen))) continue;
-    }
-    for (std::size_t ci = 0; ci < cells.size(); ++ci) {
-      const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
-      if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
-      const auto tl = cellProject(cell.x0, cell.y0), tr = cellProject(cell.x1, cell.y0);
-      const std::string kind = cellKind(ci);
-      const auto fill = StyleProperty(properties, kind + ".fillColor", "None");
-      painter.save();
-      if (fill != "None") painter.setBrush(resolveTableColor(fill, 1, 1, 1));
-      else painter.setBrush(Qt::NoBrush);
-      if (!StyleFlag(properties, kind + ".bordersVisible", true) && !selected) painter.setPen(Qt::NoPen);
-      else {
-        QPen borderPen = gridPen;
-        borderPen.setColor(ink(resolveTableColor(StyleProperty(properties, kind + ".borderColor"), 1, 1, 1)));
-        painter.setPen(borderPen);
-      }
-      painter.drawPolygon(QPolygonF{tl, tr, cellProject(cell.x1, cell.y1), cellProject(cell.x0, cell.y1)});
-      painter.restore();
-    }
-    for (std::size_t ci = 0; ci < cells.size(); ++ci) {
-      const auto cell = CadTableLocalCellRect(table, static_cast<int>(ci));
-      if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
-      if (ci >= table.cells.size() || table.cells[ci].empty()) continue;
-      // The cell's edges as its text reads: rows may run up from the top edge (issue #1700).
-      const float textTop = CadTableCellTextTop(table, cell), textBottom = CadTableCellTextBottom(table, cell);
-      const auto tl = cellProject(cell.x0, textTop), tr = cellProject(cell.x1, textTop);
-      const std::size_t row = ci / static_cast<std::size_t>(table.cols);
-      const std::string& textColorStorage = tableStyle == nullptr ? std::string{} :
-          row == 0 && table.mergeTitleRow ? tableStyle->titleTextColor :
-          row == static_cast<std::size_t>(table.mergeTitleRow ? 1 : 0) ? tableStyle->headerTextColor :
-                                                                             tableStyle->dataTextColor;
-      const QColor textColor = ink(resolveTableColor(textColorStorage, 1.f, 1.f, 1.f));
-      const auto kind = cellKind(ci);
-      const float textHeight = row < table.rowTextHeightsInches.size() && table.rowTextHeightsInches[row] > 0.f
-          ? table.rowTextHeightsInches[row]
-          : static_cast<float>(StyleNumber(properties, kind + ".textHeight", table.plottedHeightInches));
-      if (!(textHeight > 0.f) || !std::isfinite(textHeight)) continue;
-      std::string family = table.fontFamily;
-      const std::string styleName = StyleProperty(properties, kind + ".textStyle");
-      if (const auto* style = TextStyles::Find(state.drawing.textStyles, styleName)) family = style->fontFamily;
-      const float textWorld = std::max(textHeight * state.drawing.modelUnitsPerPlottedInch, 1.e-5f);
-      const auto cap = cellProject(cell.x0, textTop + textWorld);
-      const double cellWidth = cell.x1 - cell.x0, cellHeight = cell.y1 - cell.y0;
-      const double pxDown = std::hypot(cap.x() - tl.x(), cap.y() - tl.y());
-      const double pxRow = std::hypot(tr.x() - tl.x(), tr.y() - tl.y()) * textWorld / cellWidth;
-      const double pxMax = std::max(pxDown, pxRow);
-      if (!std::isfinite(pxMax) || (!modelSpace && pxMax < .5)) continue;
-      // Lay out the cell in its own plane so glyph spacing and truncation stay stable while zooming.
-      constexpr float fontPx = 100.f;
-      const QFont font = QtCapHeightFont(family, fontPx);
-      painter.save();
-      painter.setFont(font);
-      QPen textPen(textColor);
-      textPen.setCosmetic(true);  // SHX strokes keep their width through the projected axes
-      painter.setPen(textPen);
-      const auto alignment = StyleProperty(properties, kind + ".alignment", table.mergeTitleRow && row == 0 ? "Middle Center" : "Top Left");
-      const bool centerInCell = alignment.find("Center") != std::string::npos;
-      const auto bottom = cellProject(cell.x0, textBottom);
-      // One text pixel along the row and down the cell, as they project: the text lies in the table's
-      // surface in any view (issue #1700). In plan this is a plain rotation.
-      const double worldPerPixel = textWorld / fontPx;
-      const QPointF alongRow = (tr - tl) * (worldPerPixel / cellWidth), downCell = (bottom - tl) * (worldPerPixel / cellHeight);
-      if (!std::isfinite(alongRow.x()) || !std::isfinite(alongRow.y()) || !std::isfinite(downCell.x()) ||
-          !std::isfinite(downCell.y())) {
-        painter.restore();
-        continue;
-      }
-      const float boxWidth = static_cast<float>(cellWidth / worldPerPixel);
-      const float pad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0)) * fontPx / textHeight);
-      const float verticalPad = std::max(0.f, static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0)) * fontPx / textHeight);
-      const float boxHeight = static_cast<float>(cellHeight / worldPerPixel);
-      const QPolygonF cellPoly{tl, tr, cellProject(cell.x1, textBottom), cellProject(cell.x0, textBottom)};
-      painter.setClipRegion(QRegion(cellPoly.toPolygon()), Qt::IntersectClip);
-      painter.setWorldTransform(QTransform(alongRow.x(), alongRow.y(), downCell.x(), downCell.y(), tl.x(), tl.y()), true);
-      const auto plain = MtextRichFlattenToPlain(table.cells[ci]);
-      const QFontMetricsF metrics(font);
-      QString drawn = QString::fromUtf8(plain.c_str());
-      auto* shx = cadfont::PreferShxStrokes(family, plain) ? Shx::Resolve(family) : nullptr;
-      float textWidth = 0.f;
-      if (shx && shx->valid()) {
-        textWidth = Shx::MeasureWidthPx(*shx, plain, fontPx);
-      } else {
-        drawn = metrics.elidedText(drawn, Qt::ElideRight, std::max(boxWidth - pad * 2.f, 1.f));
-        textWidth = static_cast<float>(metrics.horizontalAdvance(drawn));
-      }
-      const float left = centerInCell ? (boxWidth - textWidth) * .5f : alignment.find("Right") != std::string::npos ? boxWidth - pad - textWidth : pad;
-      const float baseline = alignment.find("Middle") != std::string::npos ? (boxHeight + fontPx) * .5f :
-          alignment.find("Bottom") != std::string::npos ? boxHeight - verticalPad : verticalPad + fontPx;
-      painter.translate(left, baseline);
-      painter.rotate(-StyleNumber(properties, kind + ".textAngle", 0));
-      CadAnnotation annotation;
-      annotation.fontFamily = family;
-      if (!DrawStrokeText(painter, annotation, fontPx, drawn.toUtf8().constData(), true))
-        painter.drawText(QPointF(0, 0), drawn);
-      painter.restore();
-    }
-    if (!selected && tableStyle != nullptr && !tableStyle->borderColor.empty()) {
-      QPen outlinePen(borderColor, 1.8);
-      outlinePen.setCosmetic(true);
-      painter.setPen(outlinePen);
-      painter.setBrush(Qt::NoBrush);
-      const auto corner = [&](float lx, float ly) { return cellProject(lx, ly); };
-      const auto topLeft = corner(0.f, 0.f);
-      const auto topRight = corner(table.width, 0.f);
-      const auto bottomRight = corner(table.width, table.height);
-      const auto bottomLeft = corner(0.f, table.height);
-      painter.drawPolygon(QPolygonF{topLeft, topRight, bottomRight, bottomLeft});
-    }
+    DrawTable(painter, state, table, attrs, layer, selected, modelSpace,
+              state.drawing.modelUnitsPerPlottedInch, project, ink, storedColor);
   }
   if (vp != nullptr) {  // the rest are the model view's own aids
     painter.restore();

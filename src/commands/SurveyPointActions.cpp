@@ -15,6 +15,42 @@
 #include <atomic>
 #include <chrono>
 #include <stdexcept>
+#include <unordered_map>
+
+void RefreshSurveyPointTableValues(AppCommandState& st) {
+  std::unordered_map<int, const SurveyPoint*> points;
+  for (auto& table : st.drawing.cadTables) {
+    if (table.surveyPointIds.empty() || table.cols <= 0) continue;
+    const auto* style = CadTableFindStyle(st.drawing.tableStyles, table.styleName);
+    const auto columns = static_cast<std::size_t>(table.cols);
+    const auto headerRows = table.mergeTitleRow ? 2u : 1u;
+    if (!style || style->pointColumns.size() != columns ||
+        table.cells.size() / columns != headerRows + table.surveyPointIds.size()) continue;
+    if (points.empty()) {
+      for (const auto& point : st.drawing.surveyPoints) points.emplace(point.id, &point);
+    }
+    if (points.empty()) return;
+    std::vector<CadTablePointRow> rows;
+    rows.reserve(table.surveyPointIds.size());
+    for (int id : table.surveyPointIds) {
+      const auto found = points.find(id);
+      CadTablePointRow row;
+      if (found != points.end()) {
+        const SurveyPoint& point = *found->second;
+        row = {id, point.northing + st.drawing.worldDocumentOriginY,
+               point.easting + st.drawing.worldDocumentOriginX, point.elevation,
+               style->civilStyleName.empty() ? point.description : point.rawDescription};
+      }
+      rows.push_back(std::move(row));
+    }
+    const auto cells = CadPointTableCells(*style, rows, table.surveyPointPrecision);
+    for (std::size_t row = 0; row < rows.size(); ++row) {
+      if (points.find(table.surveyPointIds[row]) == points.end()) continue;
+      std::copy_n(cells.begin() + (row + 1) * columns, columns,
+                  table.cells.begin() + (row + headerRows) * columns);
+    }
+  }
+}
 
 namespace {
 

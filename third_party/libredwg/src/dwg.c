@@ -4086,14 +4086,9 @@ ordered_ref_add (Dwg_Data *dwg, Dwg_Object_Ref *ref)
         }
       dwg->num_object_ordered_refs++;
     }
-  else
-    {
-      // There are duplicates, disable bsearch
-      // It should never happen !
-      free (dwg->object_ordered_ref);
-      dwg->object_ordered_ref = NULL;
-      dwg->num_object_ordered_refs = -1;
-    }
+  // A relative-reference caller can produce an absolute handle already in the
+  // index. Keep the first reference, just as a linear lookup would, while
+  // leaving the duplicate registered for ownership in dwg->object_ref.
 }
 
 const Dwg_Object_Ref *

@@ -8,6 +8,11 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
   const Dwg_Object_Type ty = obj->fixedtype;
   if (ty == DWG_TYPE_VIEWPORT && ent->tio.VIEWPORT != nullptr) {
     const Dwg_Entity_VIEWPORT* e = ent->tio.VIEWPORT;
+    // The overall paper-space camera can use viewport number zero or one.
+    const bool paperView = e->id <= 1 && e->VIEWTWIST == 0.0 && e->view_target.x == 0.0 &&
+        e->view_target.y == 0.0 && std::abs(e->VIEWCTR.x - e->center.x) < 1.e-6 &&
+        std::abs(e->VIEWCTR.y - e->center.y) < 1.e-6 && std::abs(e->VIEWSIZE - e->height) < 1.e-6;
+    if (paperView) return;
     Viewport vp;
     vp.paperWIn = static_cast<float>(e->width);
     vp.paperHIn = static_cast<float>(e->height);
@@ -33,13 +38,13 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
     }
     if (e->height > 1.e-6)
       vp.scaleModelPerPaperIn = static_cast<float>(e->VIEWSIZE / e->height);
-    vp.modelCenterX = e->view_target.x - st.drawing.worldDocumentOriginX;
-    vp.modelCenterY = e->view_target.y - st.drawing.worldDocumentOriginY;
+    vp.modelCenterX = e->view_target.x;
+    vp.modelCenterY = e->view_target.y;
     if (!at.layer.empty() && at.layer != "0")
       vp.layer = at.layer;
     vp.visualStyle = DwgImportVisualStyleFromViewport(dwg, e);
     // Issue #768: view direction, twist, on/off, lock and per-viewport frozen layers.
-    vp.on = e->on_off != 0 && (e->status_flag & 32768) != 0;
+    vp.on = (e->status_flag & 32768) != 0 && (e->id == 0 || e->on_off != 0);
     vp.locked = (e->status_flag & 16384) != 0;
     vp.hidePlot = (e->status_flag & 2048) != 0;
     vp.camPerspective = (e->status_flag & 1) != 0;
@@ -123,7 +128,27 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
                                ? 0.f
                                : static_cast<float>(std::atan2(-vx, -vy) * (180.0 / kPi));
       }
-      vp.camRollDeg = static_cast<float>(e->VIEWTWIST * (180.0 / kPi));
+      const double roll = std::remainder(-e->VIEWTWIST, 2 * kPi);
+      // Older GoSurvey exports duplicated the world center in both fields.
+      const bool legacyCenter = (e->VIEWCTR.x != 0.0 || e->VIEWCTR.y != 0.0) &&
+                                e->VIEWCTR.x == e->view_target.x && e->VIEWCTR.y == e->view_target.y;
+      if (legacyCenter) {
+        vp.camRollDeg = static_cast<float>(-roll * (180.0 / kPi));
+      } else {
+        vp.camRollDeg = static_cast<float>(roll * (180.0 / kPi));
+        if (std::fabs(e->VIEWDIR.x) + std::fabs(e->VIEWDIR.y) < 1.e-9 && e->VIEWDIR.z > 0.0) {
+          vp.modelCenterX += std::cos(roll) * e->VIEWCTR.x - std::sin(roll) * e->VIEWCTR.y;
+          vp.modelCenterY += std::sin(roll) * e->VIEWCTR.x + std::cos(roll) * e->VIEWCTR.y;
+        } else {
+          Camera camera;
+          camera.azimuthDeg = vp.camAzimuthDeg;
+          camera.elevationDeg = vp.camElevationDeg;
+          camera.rollDeg = vp.camRollDeg;
+          const auto right = camera.RightWorld(), up = camera.UpWorld();
+          vp.modelCenterX += right.x * e->VIEWCTR.x + up.x * e->VIEWCTR.y;
+          vp.modelCenterY += right.y * e->VIEWCTR.x + up.y * e->VIEWCTR.y;
+        }
+      }
     }
     for (BITCODE_BL fi = 0; fi < e->num_frozen_layers && e->frozen_layers != nullptr; ++fi) {
       const Dwg_Object* lo = e->frozen_layers[fi] != nullptr ? e->frozen_layers[fi]->obj : nullptr;
@@ -246,9 +271,9 @@ static void ImportPaperLayoutsFromDwg(AppCommandState& st, Dwg_Data* dwg,
     {
       // Issue #768 / REQ-113: the sheet's own size and orientation (finding I5; it used to be ANSI B).
       const Dwg_Object_PLOTSETTINGS& ps = lo->plotsettings;
-      const double unitToIn = ps.plot_paper_unit == 0 ? 1.0 : (ps.plot_paper_unit == 1 ? 1.0 / 25.4 : 0.0);
-      const double rw = ps.paper_width * unitToIn, rh = ps.paper_height * unitToIn;
-      if (rw > 1.0 && rh > 1.0) {
+      // PLOTSETTINGS always stores the physical media dimensions in millimeters.
+      const double rw = ps.paper_width / 25.4, rh = ps.paper_height / 25.4;
+      if (std::isfinite(rw) && std::isfinite(rh) && rw > 1.0 && rh > 1.0) {
         const bool rotated = (ps.plot_rotation_mode & 1) != 0;
         const double sheetW = rotated ? rh : rw, sheetH = rotated ? rw : rh;
         pl.portraitWidthIn = static_cast<float>(std::min(sheetW, sheetH));

@@ -2437,6 +2437,10 @@ void EditorWindow::RunRibbonAction(const QString& id) {
     const auto path = QFileDialog::getOpenFileName(this, "Import drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
     if (!path.isEmpty()) { if (dxf) ImportDxfFile(m_State, path.toUtf8().constData(), m_Log); else ImportDwgFile(m_State, path.toUtf8().constData(), m_Log); }
   } else if (command == "@exportDxf" || command == "@exportDwg") {
+    if (m_BackgroundSave) {
+      QMessageBox::information(this, "Export drawing", "Wait for the drawing save to finish before exporting.");
+      return;
+    }
     if (WarnIfDrawingSaveRefused("Export drawing")) return;
     const bool dxf = command == "@exportDxf";
     const auto path = QFileDialog::getSaveFileName(this, "Export drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");

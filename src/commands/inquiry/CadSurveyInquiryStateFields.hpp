@@ -5,6 +5,7 @@
   bool multiSelectionEnabled = false;
   /// Floating Selection panel (checkbox list), opened from the right-click menu — not from the toggle.
   bool showSelectionCyclingWindow = false;
+  std::optional<std::vector<DrawingOutlier>> pendingOutlierInspector;
   /// Stable snapshot of the selection taken when the Selection panel is opened; entities remain listed even after deselection.
   std::vector<SelectedEntity> selectionCycleEntities;
   std::vector<int> selectionCycleSurveyPoints;

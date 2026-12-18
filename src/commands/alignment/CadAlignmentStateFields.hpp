@@ -88,7 +88,7 @@
   bool pointTableSplitEnabled = true;
   int pointTableMaxRows = 20;
   int pointTableMaxStack = 3;
-  double pointTableOffset = 0.3;
+  double pointTableOffset = 0.5;
   bool pointTableTileAcross = true;
   bool pointTableDynamic = true;
   /// Set by the Qt editor. ADDPOINTTABLE then opens the dialog instead of typed prompts.

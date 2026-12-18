@@ -48,16 +48,25 @@ struct CadTable {
   std::vector<float> columnWeights;
   std::vector<float> rowWeights;
   std::vector<float> rowTextHeightsInches;
+  std::vector<float> cellTextHeightsInches;  // Optional native cell overrides in row-major order.
   bool mergeTitleRow = false;
   /// A table imported from a native AutoCAD DWG. Preserve its editable identity when writing R2018.
   bool nativeDwgTable = false;
   bool centerText = false;
   /// When true, data rows are filled from survey points; cell text must not be edited in place.
   bool surveyPointDataRows = false;
+  /// Point numbers in data row order. Empty for a static point table.
+  std::vector<int> surveyPointIds;
+  int surveyPointPrecision = 4;
   /// Live surface-analysis legend link (REQ-516). Rows are refreshed from the referenced surface.
   std::uint64_t surfaceLegendForId = 0;
   std::string surfaceLegendKind;
 };
+
+[[nodiscard]] inline const char* CadTableDefaultTextAlignment(const CadTable& table, std::size_t row) {
+  return table.centerText || table.surveyPointDataRows || (table.mergeTitleRow && row == 0)
+      ? "Middle Center" : "Top Left";
+}
 
 [[nodiscard]] inline int CadTableRowCount(int cols, const std::vector<std::string>& cells) {
   if (cols <= 0)

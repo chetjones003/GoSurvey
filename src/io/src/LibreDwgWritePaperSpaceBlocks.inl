@@ -54,7 +54,7 @@ static void SetDwgLayoutPaperSetup(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* bh, c
   const double hIn = static_cast<double>(L.portraitHeightIn);
   ps.paper_width = wIn * 25.4;
   ps.paper_height = hIn * 25.4;
-  ps.plot_paper_unit = 1;  // mm
+  ps.plot_paper_unit = 0;  // Paper-space coordinates are in inches. Media dimensions are always mm.
   ps.plot_rotation_mode = L.landscape ? 1 : 0;
   char media[96];
   std::snprintf(media, sizeof(media), "UserDefinedMetric (%.2f x %.2fMM)", ps.paper_width, ps.paper_height);

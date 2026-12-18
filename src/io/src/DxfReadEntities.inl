@@ -1120,7 +1120,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         CadBlockAttrDef ad;
         ad.tag = attrTag.empty() ? std::string("TAG") : attrTag;
         ad.prompt = attrPrompt;
-        ad.defaultValue = DxfPercentCodesToPlain(txt);
+        ad.defaultValue = AcadTextPercentCodesToPlain(txt);
         std::string attrStyle;
         bool attrItalic = false;
         resolveStyle(styleName, &attrStyle, &ad.fontFamily, &attrItalic);
@@ -1143,7 +1143,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         return false;
       };
       const bool underline = hasUnderlineCode(txt);
-      txt = DxfPercentCodesToPlain(txt);
+      txt = AcadTextPercentCodesToPlain(txt);
       if (txt.empty()) { i = j; continue; }
       std::string styleRef, styleFont;
       bool styleItalic = false;
@@ -1531,7 +1531,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
             case 101: embedded = true; break;
             case 7: style = Trim(v); break;
             case 70: ParseIntFlexible(v, &flags); break;
-            case 1: value.value = DxfPercentCodesToPlain(v); break;
+            case 1: value.value = AcadTextPercentCodesToPlain(v); break;
             case 2: value.tag = Trim(v); break;
             case 10: ParseDouble(v, &at10.x); break;
             case 20: ParseDouble(v, &at10.y); break;

@@ -888,6 +888,7 @@ std::optional<PointTableRecord> DecodePointTable(const unsigned char* bytes, std
     return std::nullopt;
   PointTableRecord result;
   bool found = false;
+  std::size_t settingsStart = 0;
   for (const std::size_t shortBits : {2u, 10u, 18u}) {
     for (const std::size_t longBits : {2u, 10u, 34u}) {
       const std::size_t start = rowEnd - shortBits - longBits;
@@ -900,9 +901,30 @@ std::optional<PointTableRecord> DecodePointTable(const unsigned char* bytes, std
       found = true;
       result.maximumRows = capacity;
       result.firstRow = first;
+      settingsStart = start;
     }
   }
   if (!found) return std::nullopt;
+  // The explicit point selection uses a typed count followed by compact point numbers.
+  // Group-based records use a different selection tag and resolve the group handle instead.
+  constexpr std::size_t kSelectionTagOffset = 212, kSelectionCountOffset = 222, kSelectionSuffixBits = 6;
+  uint32_t selectionTag = 0;
+  if (ReadBits(bytes, stringStart, kSelectionTagOffset, 10, &selectionTag) && selectionTag == 2) {
+    if (settingsStart < kSelectionCountOffset + kSelectionSuffixBits) return std::nullopt;
+    const std::size_t selectionEnd = settingsStart - kSelectionSuffixBits;
+    Cursor selection(bytes, selectionEnd, kSelectionCountOffset);
+    uint32_t count = 0;
+    if (!selection.Long(&count) || count == 0 || count > (selectionEnd - selection.position) / 2)
+      return std::nullopt;
+    std::unordered_set<int> seen;
+    for (uint32_t i = 0; i < count; ++i) {
+      uint32_t id = 0;
+      if (!selection.Long(&id) || id == 0 || id > INT32_MAX ||
+          !seen.insert(static_cast<int>(id)).second) return std::nullopt;
+      result.selectedPoints.push_back(static_cast<int>(id));
+    }
+    if (selection.position != selectionEnd) return std::nullopt;
+  }
   for (std::size_t i = 0; i < 16; ++i) {
     double base = 0;
     if (!ReadLittleDouble(bytes, stringStart, matrices + i * 64, &result.transform[i]) ||

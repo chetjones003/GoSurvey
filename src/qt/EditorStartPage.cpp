@@ -181,9 +181,57 @@ private:
   int m_Columns = 0;
 };
 
+QPixmap FitRecentDrawingPreview(const QImage& source, const QSize& bounds, qreal deviceScale) {
+  if (source.isNull() || bounds.isEmpty()) return {};
+  const QSize target = source.size().scaled(bounds * deviceScale, Qt::KeepAspectRatio);
+  if (target.isEmpty()) return {};
+  QImage preview = source.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+  const QRgb background = source.pixel(0, 0);
+  if (qGray(background) < 80) {
+    const QImage pixels = source.convertToFormat(QImage::Format_RGB32);
+    preview = preview.convertToFormat(QImage::Format_RGB32);
+    const auto contrast = [background](QRgb pixel) {
+      return std::max({std::abs(qRed(pixel) - qRed(background)), std::abs(qGreen(pixel) - qGreen(background)),
+                       std::abs(qBlue(pixel) - qBlue(background))});
+    };
+    for (int y = 0; y < target.height(); ++y) {
+      const int beginY = y * pixels.height() / target.height();
+      const int endY = std::max(beginY + 1, (y + 1) * pixels.height() / target.height());
+      for (int x = 0; x < target.width(); ++x) {
+        const int beginX = x * pixels.width() / target.width();
+        const int endX = std::max(beginX + 1, (x + 1) * pixels.width() / target.width());
+        QRgb stroke = preview.pixel(x, y);
+        int peakContrast = contrast(stroke);
+        if (peakContrast >= 80) continue;  // Already readable at the display size.
+        // Thin CAD strokes can disappear when a thumbnail is averaged down to card or list size.
+        for (int sy = beginY; sy < endY; ++sy) {
+          const auto* row = reinterpret_cast<const QRgb*>(pixels.constScanLine(sy));
+          for (int sx = beginX; sx < endX; ++sx) {
+            const int candidate = contrast(row[sx]);
+            if (candidate > peakContrast) {
+              peakContrast = candidate;
+              stroke = row[sx];
+            }
+          }
+        }
+        if (peakContrast < 14) continue;  // Keep the low-contrast drafting grid subdued.
+        const int gray = qGray(stroke);
+        const int lift = std::clamp((peakContrast - 13) * 4, 0, 104 - std::min(gray, 104));
+        const auto brighten = [gray, lift](int channel) {
+          return channel + (255 - channel) * lift / std::max(1, 255 - gray);
+        };
+        preview.setPixel(x, y, qRgb(brighten(qRed(stroke)), brighten(qGreen(stroke)), brighten(qBlue(stroke))));
+      }
+    }
+  }
+  QPixmap pixmap = QPixmap::fromImage(preview);
+  pixmap.setDevicePixelRatio(deviceScale);
+  return pixmap;
+}
+
 class RecentDrawingPreview final : public QWidget {
 public:
-  RecentDrawingPreview(const QPixmap& image, QWidget* parent) : QWidget(parent), m_Image(image) {
+  RecentDrawingPreview(const QImage& image, QWidget* parent) : QWidget(parent), m_Image(image) {
     setFixedHeight(116);
     setAttribute(Qt::WA_TransparentForMouseEvents);
   }
@@ -197,14 +245,20 @@ protected:
     painter.setClipPath(clip);
     const bool dark = !qApp->property("cadLightTheme").toBool();
     painter.fillRect(rect(), QColor(QtNeutral(dark, 1, 3)));
-    const QSize fitted = m_Image.size().scaled(size(), Qt::KeepAspectRatio);
+    if (m_RenderedBounds != size() || m_Rendered.devicePixelRatio() != devicePixelRatioF()) {
+      m_Rendered = FitRecentDrawingPreview(m_Image, size(), devicePixelRatioF());
+      m_RenderedBounds = size();
+    }
+    const QSize fitted = m_Rendered.deviceIndependentSize().toSize();
     QRect dest(QPoint(), fitted);
     dest.moveCenter(rect().center());
-    painter.drawPixmap(dest, m_Image);
+    painter.drawPixmap(dest, m_Rendered);
   }
 
 private:
-  QPixmap m_Image;
+  QImage m_Image;
+  QPixmap m_Rendered;
+  QSize m_RenderedBounds;
 };
 
 template <typename Action>
@@ -644,11 +698,11 @@ void EditorWindow::RefreshRecentDrawings() {
       const auto thumbPath = dir / "thumbnails" / std::filesystem::u8path(entry.thumb);
       savedThumbnail.load(QString::fromStdWString(thumbPath.wstring()));
     }
-    QPixmap thumbnail;
+    QImage thumbnail;
     if (HasVisibleDrawingPreview(savedThumbnail)) {
-      thumbnail = QPixmap::fromImage(savedThumbnail);
+      thumbnail = savedThumbnail;
     } else {
-      thumbnail = QPixmap(320, 144);
+      thumbnail = QImage(320, 144, QImage::Format_RGB32);
       thumbnail.fill(QColor(QtNeutral(dark, 1, 3)));
       QPainter painter(&thumbnail);
       painter.setRenderHint(QPainter::Antialiasing);
@@ -782,7 +836,7 @@ void EditorWindow::RefreshRecentDrawings() {
     row->addWidget(identity, 2);
     auto* preview = new QLabel(tile);
     preview->setFixedSize(92, 36);
-    preview->setPixmap(thumbnail.scaled(preview->size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
+    preview->setPixmap(FitRecentDrawingPreview(thumbnail, preview->size(), preview->devicePixelRatioF()));
     preview->setAlignment(Qt::AlignCenter);
     preview->setStyleSheet(QString("background:%1; border:1px solid %2; border-radius:5px;").arg(QtNeutral(dark, 3, 2), cardEdge));
     preview->setAttribute(Qt::WA_TransparentForMouseEvents);

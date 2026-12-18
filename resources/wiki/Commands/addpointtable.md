@@ -8,15 +8,17 @@ Make a table of survey points in a point table style. Each survey point is one r
 
 ## In the editor: the dialog
 
-Choosing **Add Tables** (or typing `ADDPOINTTABLE`) opens **Add Point Table**:
+Choosing **Add Tables** (or typing `ADDPOINTTABLE`) opens **Point Table Creation**.
 
-- **Table style** — `NameNEZD` or `NameNEZD with Comments`.
-- **Edit style** — adjust the supported text, row and column sizes for the selected point-table style.
-- **Point group** — pick a group to check all of its points at once. The check boxes then show the group's members.
-- **Survey point list** — tick the points you want. Each row shows the point number, northing, easting, elevation
-  and description.
+- **Table style** sets the columns and appearance. **Edit style** adjusts text, row and column sizes.
+- **Table layer** defaults to `V-NODE-TABL`. Choose a layer from the drawing to use it instead.
+- **Selection** combines checked label styles, point groups, and individual survey points. Each point appears once.
+- **Select points from drawing** lets you click survey points to check or uncheck their rows. Press Enter to return to the dialog.
+- **Split table** controls how many data rows each table holds, how many tables fit in a stack, the plotted gap,
+  and whether tables tile across or down.
+- **Dynamic** updates the values when the selected survey points change. **Static** keeps the values from insertion.
 
-Press **OK** and then click where the table's upper-left corner goes. **Cancel** changes nothing.
+Press **OK** and then click where the table's upper-left corner goes.
 
 ## Typed prompts
 
@@ -37,14 +39,9 @@ Type point numbers such as `1-5,8`, a point group name, or press **Enter** for e
 - **NameNEZD** columns: Point Name, Northing, Easting, Elevation.
 - **NameNEZD with Comments** adds a Description column with each point's description.
 
-The table goes on the current layer. A drawing with no survey points is refused.
-
-GoSurvey survey-label settings persist in GoSurvey drawing data. Native Civil 3D point and point-label
-style objects are not currently written to or read from DWG; verify point-style editing in Civil 3D
-before relying on a DWG as the style source of record.
-
-> **Check before relying on the layout.** The NameNEZD column list follows the point file layout used in
-> common survey workflows. It has not yet been checked against the same table style in Civil 3D.
+GoSurvey reads supported Civil 3D point tables from DWG, including tables based on individual point selections
+and tables based on a point group. Point links persist in the GoSurvey drawing data. Tables created with
+`ADDPOINTTABLE` are written as editable AutoCAD tables in R2018 DWG, with the cell values available in AutoCAD.
 
 ## Related
 

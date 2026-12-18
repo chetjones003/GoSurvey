@@ -46,6 +46,7 @@
 #include <map>
 #include <iterator>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1039,6 +1040,7 @@ void ImportViewportZoomScales(AppCommandState& st, Dwg_Data* dwg) {
 
 bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log, bool asDxf,
                         std::unordered_map<uint64_t, size_t>* dimensionIndicesByHandle) {
+  const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back(asDxf ? "DXF import — no path." : "DWG import — no path.");
     return false;
@@ -1450,6 +1452,7 @@ std::vector<DwgExportLoss> ComputeDwgExportLosses(const AppCommandState& st, Dwg
 
 bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
                         bool asDxf) {
+  const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     log.push_back(asDxf ? "DXF export — no path." : "DWG export — no path.");
     return false;
@@ -1527,7 +1530,10 @@ bool ExportLibreCadFile(const AppCommandState& st, const char* pathUtf8, std::ve
       log.push_back(buf);
     }
   }
-  LibreDwgLinkBlockEntities(dwg);  // issue #590: AutoCAD refuses LibreDWG's implicit last link
+  // DWG R2004 and later store the block's owned-entity array. Only older DWGs encode
+  // prev/next entity links, which need rebuilding for AutoCAD (issue #590).
+  if (asDxf || libVer <= R_2000)
+    LibreDwgLinkBlockEntities(dwg);
   if (!asDxf && !WriteNativeCannoscale(st, dwg) && !st.drawing.annotationScales.empty())
     log.push_back("DWG export — AutoCAD's CANNOSCALE could not be written; GoSurvey scale metadata was retained.");
   WriteGosurveyCannoscaleOnModelSpace(st, dwg);

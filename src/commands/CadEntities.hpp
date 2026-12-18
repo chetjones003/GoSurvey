@@ -443,6 +443,7 @@ struct CadAnnotation {
   /// MTEXT attachment point (DXF group 71): 1=top-left … 5=middle-center … 9=bottom-right.
   /// Drives in-box justification when rendering; default 1 keeps legacy top-left behavior.
   int mtextAttach = 1;
+  float mtextBaselineSpacing = 1.4f;  // Baseline distance as a multiple of cap height.
   /// Typeface for TEXT (and the base font for MTEXT runs without a [[font:…]] override): a TrueType
   /// family ("Arial") or an SHX name ("romans.shx"). Empty = the application default font.
   std::string fontFamily;

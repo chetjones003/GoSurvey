@@ -289,7 +289,7 @@ static std::string ActiveMleaderStyleName(Dwg_Data* dwg,
 
 static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_MULTILEADER* ml,
                                     const Xf2& xf, const EntityAttributes& at,
-                                    const Dwg_Object_Entity* ownerEnt, bool topLevelModel) {
+                                    const Dwg_Object_Entity* ownerEnt, bool topLevelModel, bool paperSpace) {
   if (ml == nullptr || dwg == nullptr)
     return false;
   if (ml->ctx.has_content_blk && !ml->ctx.has_content_txt)
@@ -377,7 +377,18 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
   xf.apply(0.0, 0.0, &dirX0, &dirY0);
   xf.apply(txt.direction.x, txt.direction.y, &dirX1, &dirY1);
   an.rotationRad = static_cast<float>(std::atan2(dirY1 - dirY0, dirX1 - dirX0));
-  const double localWidth = std::max(static_cast<double>(txt.width), th * 4.0);
+  double localWidth = std::max(static_cast<double>(txt.width), th * 4.0);
+  if (paperSpace && !(txt.width > 0.0)) {
+    // A zero width disables automatic wrapping. Size the display frame from the explicit lines.
+    const std::string plain = MtextRichFlattenToPlain(an.text);
+    auto* font = Shx::Resolve(an.fontFamily);
+    std::istringstream lines(plain);
+    for (std::string line; std::getline(lines, line);) {
+      const double width = font && font->valid() ? Shx::MeasureWidthPx(*font, line, static_cast<float>(th))
+          : CadTableEstimatedTextWidth(line, static_cast<float>(th));
+      localWidth = std::max(localWidth, width + th);
+    }
+  }
   const double widthScale = std::hypot(xf.sx * txt.direction.x, xf.sy * txt.direction.y);
   const double heightScale = std::hypot(xf.sx * -txt.direction.y, xf.sy * txt.direction.x);
   m.labelWidthWorld = static_cast<float>(localWidth * widthScale);

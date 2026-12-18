@@ -174,6 +174,13 @@ struct SelectedEntity {
   int index = 0; ///< Entity index in the parallel container for \p type
 };
 
+struct DrawingOutlier {
+  SelectedEntity entity;
+  bool surveyPoint = false;
+  ray3d::Vec3 min, max;
+  double distance = 0.;  ///< Plan distance from the cluster center to the furthest corner of the bounds.
+};
+
 /// One CAD entity within the pick aperture, with the metrics used to break ties.
 struct CadPickCandidate {
   SelectedEntity entity{};
@@ -270,6 +277,7 @@ struct AppCommandState;
 inline constexpr int FirstDrawingTabIndex() { return 1; }
 
 const CadLayerRow* FindDrawingLayerRowCi(const AppCommandState& st, const std::string& layerName);
+std::string EnsureDrawingLayer(AppCommandState& st, const std::string& name);
 
 float EffectiveEntityTransparency01(const EntityAttributes& e, const CadLayerRow* layer);
 
@@ -400,7 +408,6 @@ struct CadExtendedGeometryInput {
   const std::vector<int>* featureLineOffsets = nullptr;
   const std::vector<uint8_t>* featureLineClosed = nullptr;
   const std::vector<EntityAttributes>* featureLineAttrs = nullptr;
-  const std::vector<CadLayerRow>* drawingLayers = nullptr;
   /// Sorted stable entity ids hidden by object isolation (REQ-084 (d), ADR-034); nullptr or empty
   /// means nothing is hidden. Carried here rather than as another `RenderScene` parameter — that
   /// signature is already long, and this struct is exactly "the extra per-entity data the renderer
@@ -1624,7 +1631,10 @@ bool CanUndo(const AppCommandState& st);
 bool CanRedo(const AppCommandState& st);
 
 
+void RefreshSurveyPointTableValues(AppCommandState& st);
+
 inline void BumpCadGpuCache(AppCommandState& st) {
+  RefreshSurveyPointTableValues(st);
   ++st.cadGpuRevision;
   ++st.cadGpuCacheRevision;
 }
@@ -1772,6 +1782,9 @@ void ClearPendingViewportZoom(AppCommandState& st);
 /// StartZoomExtentsCommand it has no active-command guard: the REQ-120 middle double-click is a
 /// transparent view operation and changes the camera only.
 void RequestZoomExtents(AppCommandState& st);
+std::optional<std::vector<DrawingOutlier>> FindOutliers(const AppCommandState& st, std::vector<std::string>& log);
+void FocusDrawingOutliers(AppCommandState& st, const std::vector<DrawingOutlier>& outliers, float zoomFactor = 1.f);
+std::vector<std::string> DescribeModelEntity(const AppCommandState& st, const SelectedEntity& entity);
 
 void StartZoomExtentsCommand(AppCommandState& st, std::vector<std::string>& log);
 
@@ -2063,7 +2076,8 @@ GoSurvey::Document::EntityBoundsContext CadEntityBoundsContext(const AppCommandS
 /// \ref ComputeWorldExtents samples (arcs, ellipses, polyline bulges, tilted circles), so with nothing
 /// skipped the two can still differ by that sampling.
 bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double* outMxX, double* outMnY,
-                               double* outMxY, int* outSkipped, const Viewport* vpFilter = nullptr);
+                               double* outMxY, int* outSkipped, const Viewport* vpFilter = nullptr,
+                               double outlierTailFraction = 0.05);
 // The camera side of zoom-extents is `zoomframing::FrameWorldRect` (ZoomFraming.hpp) — pure, shared
 // by every fit path, and tested there (REQ-122).
 
@@ -2072,7 +2086,7 @@ bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double
 /// with its elevation range. Far outliers are dropped by the same plan-centre rule. False when there
 /// is nothing to frame.
 bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax,
-                           int* outSkipped);
+                           int* outSkipped, double outlierTailFraction = 0.05);
 
 /// The box the section-clip indicator is sized to cover (REQ-341, D-2026-09-16-b), in storage
 /// coordinates: the drawing's extents as ZOOM EXTENTS measures them — every entity kind the clip can

@@ -75,7 +75,8 @@ static bool DwgTableHasUnmodeledContents(const Dwg_Entity_TABLE& table) {
   return false;
 }
 
-static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& native, CadTable& table) {
+static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& native, CadTable& table,
+                                    float modelUnitsPerPlottedInch) {
   const auto& data = native.tdata;
   if (data.num_cols == 0 || data.num_rows == 0 || data.cols == nullptr || data.rows == nullptr ||
       native.num_break_rows == 0 ||
@@ -101,15 +102,23 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
     for (BITCODE_BL col = 0; col < row.num_cells; ++col) {
       const auto& cell = row.cells[col];
       std::string text;
+      const Dwg_ContentFormat* textFormat = nullptr;
       for (BITCODE_BL n = 0; cell.cell_contents != nullptr && n < cell.num_cell_contents; ++n) {
         const auto& content = cell.cell_contents[n];
         if (content.type != 1)
           continue;
+        if (!textFormat && content.content_format.text_height > 0.0)
+          textFormat = &content.content_format;
         if (!text.empty())
           text += '\n';
         text += DwgModernTableCellText(dwg, content.value);
       }
       table.cells.push_back(std::move(text));
+      const double textHeight = textFormat ? textFormat->text_height
+          : cell.cellstyle.content_format.text_height > 0.0 ? cell.cellstyle.content_format.text_height
+          : row.cellstyle.content_format.text_height;
+      table.cellTextHeightsInches.push_back(std::isfinite(textHeight) && textHeight > 0.0
+          ? static_cast<float>(textHeight / std::max(modelUnitsPerPlottedInch, 1.e-6f)) : 0.f);
     }
   }
   if (native.fdata.num_merged_cells == 1 && native.fdata.merged_cells != nullptr) {
@@ -320,8 +329,10 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const double sourceMup =
         annotative ? AnnotativeSourceUnitsPerPlottedInch(dwg, ent, scaleContext, depth, &fromCannoscale) : 0.0;
     const double textHeight = e->height * xf.scaleAlong(-std::sin(e->rotation), std::cos(e->rotation));
-    LocalText(st, x, y, e->elevation, textHeight, e->rotation + xf.ang, FromT(dwg, e->text_value),
+    const std::string text = FromT(dwg, e->text_value);
+    LocalText(st, x, y, e->elevation, textHeight, e->rotation + xf.ang, AcadTextPercentCodesToPlain(text),
               CadAnnotation::Kind::Text, at, annotative, ent, dwg, &xf, {}, sourceMup);
+    st.drawing.cadAnnotations.back().underline = text.rfind("%%u", 0) == 0 || text.rfind("%%U", 0) == 0;
     if (xf.isIdentity() && keepsTiltedText) {
       // A tilted TEXT (issue #1700): its insertion, elevation and angle are in the OCS of its extrusion.
       ucs::Ucs ocs;
@@ -335,7 +346,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       }
     }
     // A linked style reapplies its fixed height. Keep the entity's height and take only its font.
-    if (keepsTiltedText)
+    if (depth == 0 || keepsTiltedText)
       st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
@@ -376,11 +387,13 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const std::string text = AcadMtextToRichWire(FromT(dwg, e->text), e->text_height);
     LocalText(st, x, y, e->ins_pt.z, e->text_height * hs, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
+    const double factor = e->linespace_factor >= 0.25 && e->linespace_factor <= 4.0 ? e->linespace_factor : 1.0;
+    st.drawing.cadAnnotations.back().mtextBaselineSpacing = static_cast<float>(factor * (5.0 / 3.0));
     if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
       (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion,
                                     {e->ins_pt.x, e->ins_pt.y, e->ins_pt.z},
                                     {e->x_axis_dir.x, e->x_axis_dir.y, e->x_axis_dir.z});
-    if (topLevelModelText || keepsTiltedText)
+    if (depth == 0 || keepsTiltedText)
       st.drawing.cadAnnotations.back().fontFamily = ImportTextStyleFontFamily(dwg, e->style);
     return;
   }
@@ -403,7 +416,8 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       return;
     }
     // A label in a tilted plane is read at the top level of model space only (issue #1700).
-    if (ImportMultileaderEntity(st, dwg, ml, xf, at, ent, xf.isIdentity() && depth == 0 && scaleContext.modelSpace))
+    if (ImportMultileaderEntity(st, dwg, ml, xf, at, ent, xf.isIdentity() && depth == 0 && scaleContext.modelSpace,
+                                !scaleContext.modelSpace))
       return;
     NoteSkip(skipHist, "MULTILEADER(unsupported layout, issue #619)");
     return;
@@ -472,7 +486,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     const Dwg_Entity_TABLE* tab = ent->tio.TABLE;
     const bool modern = dwg->header.version >= R_2010b;
     CadTable table;
-    if (modern ? ReadDwgModernTableCells(dwg, *tab, table)
+    if (modern ? ReadDwgModernTableCells(dwg, *tab, table, st.drawing.modelUnitsPerPlottedInch)
                : tab->num_cols >= 1 && tab->num_rows >= 1 && tab->cells != nullptr) {
       table.nativeDwgTable = modern;
       if (!modern)

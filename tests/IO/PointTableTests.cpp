@@ -1,0 +1,156 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+
+#include "CadCommands.hpp"
+#include "GsIo.hpp"
+#include "LibreDwgCad.hpp"
+#include "io/src/LibreDwgCivil.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+
+TEST_CASE("Civil point tables decode explicit point selections in stored row order", "[dwg][pointtable]") {
+  constexpr std::size_t matrices = 396, strings = 2463;
+  std::array<unsigned char, (strings + 7) / 8> bytes{};
+  auto writeBits = [&](std::size_t offset, unsigned count, std::uint32_t value) {
+    for (unsigned bit = 0; bit < count; ++bit) {
+      const auto index = (offset + bit) / 8;
+      const auto mask = static_cast<unsigned char>(1u << (7 - (offset + bit) % 8));
+      if ((value >> (count - bit - 1)) & 1u) bytes[index] |= mask;
+      else bytes[index] &= static_cast<unsigned char>(~mask);
+    }
+  };
+  auto writePointNumber = [&](std::size_t offset, std::uint32_t id) {
+    writeBits(offset, 2, 0);
+    for (unsigned octet = 0; octet < 4; ++octet)
+      writeBits(offset + 2 + octet * 8, 8, (id >> (octet * 8)) & 0xffu);
+  };
+  writeBits(0, 32, 0x54254150);
+  writeBits(212, 10, 2);  // Explicit selection.
+  writeBits(222, 2, 1);   // The count fits in one byte.
+  writeBits(224, 8, 2);
+  writePointNumber(232, 5101);
+  writePointNumber(266, 5000);
+  writeBits(300, 6, 0b101010);
+  writeBits(306, 2, 1);
+  writeBits(308, 8, 20);  // Maximum rows per segment.
+  writeBits(316, 2, 2);   // First row is zero.
+  writeBits(318, 14, 0x340c);
+  for (std::size_t matrix = 0; matrix < 2; ++matrix) {
+    for (std::size_t diagonal = 0; diagonal < 16; diagonal += 5)
+      writeBits(matrices + (matrix * 16 + diagonal) * 64 + 48, 16, 0xf03f);  // 1.0 as a little-endian double.
+  }
+  writeBits(2444, 19, 0b0001011111000000100u);
+
+  const auto parsed = libredwgcivil::DecodePointTable(bytes.data(), strings, strings);
+  REQUIRE(parsed);
+  CHECK(parsed->selectedPoints == std::vector<int>{5101, 5000});
+  CHECK(parsed->maximumRows == 20);
+  writeBits(224, 8, 3);
+  CHECK_FALSE(libredwgcivil::DecodePointTable(bytes.data(), strings, strings));
+}
+
+TEST_CASE("ADDPOINTTABLE refreshes dynamic rows and preserves static rows across save and reopen", "[pointtable]") {
+  AppCommandState state;
+  state.drawing.tableStyles = CadTableBuiltinStyles();
+  state.drawing.worldDocumentOriginX = 20000.0;
+  state.drawing.worldDocumentOriginY = 10000.0;
+  state.displayLinearPrecision = 2;
+  SurveyPoint point{};
+  point.id = 12;
+  point.northing = 25.0;
+  point.easting = 15.0;
+  point.elevation = 10.0;
+  state.drawing.surveyPoints.push_back(point);
+  point.id = 13;
+  state.drawing.surveyPoints.push_back(point);
+  state.pointTableLayer = "V-NODE-TABL";
+  state.pointTableMaxRows = 1;
+  state.pointTableMaxStack = 2;
+  std::vector<std::string> log;
+
+  REQUIRE(BeginAddPointTableWithPoints(state, "NameNEZD", {13, 12, 12}, log));
+  SubmitViewportPick(state, 100.0, 100.0, log);
+  state.pointTableDynamic = false;
+  REQUIRE(BeginAddPointTableWithPoints(state, "NameNEZD", {12}, log));
+  SubmitViewportPick(state, 100.0, 50.0, log);
+
+  REQUIRE(state.drawing.cadTables.size() == 3);
+  const auto& first = state.drawing.cadTables[0];
+  const auto& second = state.drawing.cadTables[1];
+  CHECK(first.surveyPointIds == std::vector<int>{12});
+  CHECK(second.surveyPointIds == std::vector<int>{13});
+  CHECK(second.insX > first.insX + first.width);
+  CHECK(second.insY == first.insY);
+  CHECK(first.cells[5] == "10025.00");
+  CHECK(std::string(CadTableDefaultTextAlignment(first, 1)) == "Middle Center");
+  CHECK(first.nativeDwgTable);
+  CHECK(state.drawing.cadTableAttrs[0].layer == "V-NODE-TABL");
+  CHECK(FindDrawingLayerRowCi(state, "V-NODE-TABL") != nullptr);
+
+  AppCommandState reopened;
+  REQUIRE(LoadGoSurveyFromJsonUtf8(reopened, SerializeGoSurveyJson(state), log));
+  REQUIRE(reopened.drawing.surveyPoints.size() == 2);
+  reopened.drawing.surveyPoints[0].elevation = 12.75;
+  BumpCadGpuCache(reopened);
+  REQUIRE(reopened.drawing.cadTables.size() == 3);
+  CHECK(reopened.drawing.cadTables[0].cells[7] == "12.75");
+  CHECK(reopened.drawing.cadTables[1].cells[7] == "10.00");
+  CHECK(reopened.drawing.cadTables[2].cells[7] == "10.00");
+  CHECK(reopened.drawing.cadTables[2].surveyPointIds.empty());
+}
+
+TEST_CASE("DWG paper media in millimeters preserves inch sheet geometry and the viewport camera", "[dwg][layout]") {
+  AppCommandState state;
+  state.drawing.worldDocumentOriginX = 2600000.0;
+  state.drawing.worldDocumentOriginY = 460000.0;
+  state.drawing.userLinesFlat = {0., 0., 0., 2000., 1900., 0.};
+  PaperLayout layout;
+  layout.name = "Sheet";
+  layout.portraitWidthIn = 11.f;
+  layout.portraitHeightIn = 17.f;
+  layout.landscape = true;
+  layout.paperLines = {0.f, 0.f, 0.f, 17.f, 11.f, 0.f};
+  CadAnnotation note;
+  note.kind = CadAnnotation::Kind::Mtext;
+  note.insX = 1.f;
+  note.insY = 9.f;
+  note.text = "[[u]]NOTE[[/u]]\nSecond line";
+  note.plottedHeightInches = 0.08f;
+  note.mtextBaselineSpacing = 2.f;
+  CadMtextPlaceFrame(note, 3.f, 1.f);
+  layout.paperTexts.push_back(note);
+  Viewport viewport;
+  viewport.paperWIn = 12.f;
+  viewport.paperHIn = 8.f;
+  viewport.modelCenterX = 2600853.6;
+  viewport.modelCenterY = 460402.1;
+  viewport.camRollDeg = 32.f;
+  viewport.frozenLayers = {EnsureDrawingLayer(state, "Viewport frozen")};
+  layout.viewports.push_back(viewport);
+  state.drawing.paperLayouts.push_back(layout);
+
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path = std::filesystem::temp_directory_path() / ("gosurvey-paper-units-" + std::to_string(stamp) + ".dwg");
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(state, path.u8string().c_str(), log, false));
+  AppCommandState reopened;
+  const bool imported = ImportLibreCadFile(reopened, path.u8string().c_str(), log, false);
+  std::filesystem::remove(path);
+  REQUIRE(imported);
+  REQUIRE(reopened.drawing.paperLayouts.size() == 1);
+  const auto& sheet = reopened.drawing.paperLayouts.front();
+  CHECK(sheet.landscape);
+  CHECK(sheet.portraitWidthIn == Catch::Approx(11.f));
+  CHECK(sheet.portraitHeightIn == Catch::Approx(17.f));
+  CHECK(sheet.paperLines == layout.paperLines);
+  REQUIRE(sheet.paperTexts.size() == 1);
+  CHECK(sheet.paperTexts[0].mtextBaselineSpacing == Catch::Approx(2.f));
+  REQUIRE(sheet.viewports.size() == 1);
+  CHECK(sheet.viewports.front().frozenLayers == std::vector<std::string>{"Viewport frozen"});
+  CHECK(sheet.viewports.front().camRollDeg == Catch::Approx(32.f));
+  CHECK(sheet.viewports.front().modelCenterX == Catch::Approx(2600853.6).margin(.001));
+  CHECK(sheet.viewports.front().modelCenterY == Catch::Approx(460402.1).margin(.001));
+}

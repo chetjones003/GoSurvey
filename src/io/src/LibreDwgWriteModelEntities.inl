@@ -580,6 +580,8 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       Dwg_Entity_MTEXT* e = dwg_add_MTEXT(hdr, &p, bw, wire.c_str());
       if (e != nullptr) {
         e->text_height = h;
+        if (an.mtextBaselineSpacing != 1.4f)
+          e->linespace_factor = std::clamp(an.mtextBaselineSpacing * 0.6, 0.25, 4.0);
         if (an.annotative)
           e->rect_height = CadMtextFrameHeight(an);
         e->attachment = static_cast<BITCODE_BS>(attach);
