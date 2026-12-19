@@ -1512,13 +1512,12 @@ void EditorWindow::RefreshProperties() {
         readOnly(details, "Vertices", QString::number(solid.vertices.size()), "propSolidVertices");
         readOnly(details, "Edges", QString::number(solid.edges.size()), "propSolidEdges");
         readOnly(details, "Faces", QString::number(solid.faces.size()), "propSolidFaces");
-        if (!solid.vertices.empty()) {
-          double lo[3]{solid.vertices.front().p.x, solid.vertices.front().p.y, solid.vertices.front().p.z};
-          double hi[3]{lo[0], lo[1], lo[2]};
-          for (const auto& v : solid.vertices) {
-            const double c[3]{v.p.x, v.p.y, v.p.z};
-            for (int axis = 0; axis < 3; ++axis) { lo[axis] = std::min(lo[axis], c[axis]); hi[axis] = std::max(hi[axis], c[axis]); }
-          }
+        // The kernel's bounds, not a walk over the vertices: a cylinder's only vertices sit on its
+        // seam, so vertices alone collapse a round solid to a zero-width range (#1793).
+        const brep::Bounds bb = brep::ComputeBounds(solid);
+        if (bb.valid) {
+          const double lo[3]{bb.mn.x, bb.mn.y, bb.mn.z};
+          const double hi[3]{bb.mx.x, bb.mx.y, bb.mx.z};
           readOnly(details, "Bounds X", fmt(lo[0] + ox) + " to " + fmt(hi[0] + ox), "propSolidBoundsX");
           readOnly(details, "Bounds Y", fmt(lo[1] + oy) + " to " + fmt(hi[1] + oy), "propSolidBoundsY");
           readOnly(details, "Bounds Z", fmt(lo[2]) + " to " + fmt(hi[2]), "propSolidBoundsZ");

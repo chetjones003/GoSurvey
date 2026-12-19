@@ -715,6 +715,14 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
 
   double v = 0.0;
   if (parseNumber(line, &v)) {
+    // A bare number answers the dimension the prompt is asking for — "specify height" means H even
+    // though CONE's table lists its optional top radius first (#1792). Only once every prompted
+    // dimension is set does a bare number fall through to the remaining ones in table order.
+    const int prompted = CadSolidCurrentPickParam(st);
+    if (prompted >= 0) {
+      SetSolidParam(st, prompted, v, log);
+      return true;
+    }
     for (int i = 0; i < n; ++i) {
       if (!ss->solidParamSet[i]) {
         SetSolidParam(st, i, v, log);
