@@ -187,6 +187,7 @@ void SaveDocumentToSnapshot(AppCommandState& cmd, int idx) {
   doc.viewportSectionClipExtent = cmd.viewportSectionClipExtent;
   doc.activeUcs = CadDrawingScopedUcs(cmd);
   doc.ucsPrevious = cmd.ucsPrevious;
+  doc.viewPrevious = cmd.viewPrevious;
   doc.activeViewName = cmd.activeViewName;
   doc.ucsFollow = cmd.ucsFollow;
   doc.content = static_cast<const DrawingContent&>(cmd.drawing);
@@ -238,6 +239,8 @@ void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   cmd.viewAnimActive = false;
   cmd.activeUcs = doc.activeUcs;
   cmd.ucsPrevious = doc.ucsPrevious;
+  cmd.viewPrevious = doc.viewPrevious;
+  ++cmd.viewHistoryMutationSerial;
   cmd.activeViewName = doc.activeViewName;
   cmd.ucsFollow = doc.ucsFollow;
   cmd.drawing = doc.content;
@@ -506,6 +509,8 @@ void ClearCadGeometry(AppCommandState& st) {
   st.drawing.clearCadGeometry();
   st.activeUcs = ucs::Ucs{};
   st.ucsPrevious.clear();
+  st.viewPrevious.clear();
+  ++st.viewHistoryMutationSerial;
   st.ucsFollow = false;
   st.activeViewName.clear();
   st.nextEntityId = 1;

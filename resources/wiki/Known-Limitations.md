@@ -70,7 +70,7 @@ available (issue #1019). `POINT` is a CAD marker, not a survey point — use `CR
 
 ### View
 
-`ZOOM PREVIOUS` · named views · `VIEW` · `DVIEW` · multiple model-space viewports · isometric view
+`DVIEW` · multiple model-space viewports · isometric view
 presets
 
 ### Other

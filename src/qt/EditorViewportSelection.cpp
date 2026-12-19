@@ -698,6 +698,7 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     update();
     return;
   }
+  m_NavDragRecordedHistory = false;
   QOpenGLWidget::mouseReleaseEvent(event);
 }
 
@@ -861,4 +862,88 @@ int EditorViewport::SurveyPointAt(QPointF position) const {
   const float tolerance = camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height()));
   return PickClosestSurveyPoint(m_State, point.x, point.y, tolerance,
                                 CadViewIsPlan(m_State) ? nullptr : &ray, camera.orthoHalfH);
+}
+
+void EditorViewport::RecordViewHistoryForWheel() {
+  const Viewport* vp = CadFloatingViewport(m_State);
+  const bool vpLocked = vp != nullptr && vp->locked;
+  const bool sameBurst = m_WheelHistoryTimer.isValid() && m_WheelHistoryTimer.elapsed() <= 600 &&
+                         m_WheelBurstDrawingIdx == m_State.activeDrawingIdx &&
+                         m_WheelBurstSpaceIndex == m_State.activeSpaceIndex &&
+                         m_WheelBurstFloatingLayout == m_State.floatingViewportLayout &&
+                         m_WheelBurstFloatingIndex == m_State.floatingViewportIndex &&
+                         m_WheelBurstZoomLocked == m_State.viewportZoomLocked &&
+                         m_WheelBurstViewportLocked == vpLocked &&
+                         m_WheelBurstSerial == m_State.viewHistoryMutationSerial;
+  if (!sameBurst)
+    PushViewHistory(m_State);
+  m_WheelBurstDrawingIdx = m_State.activeDrawingIdx;
+  m_WheelBurstSpaceIndex = m_State.activeSpaceIndex;
+  m_WheelBurstFloatingLayout = m_State.floatingViewportLayout;
+  m_WheelBurstFloatingIndex = m_State.floatingViewportIndex;
+  m_WheelBurstZoomLocked = m_State.viewportZoomLocked;
+  m_WheelBurstViewportLocked = vpLocked;
+  m_WheelBurstSerial = m_State.viewHistoryMutationSerial;
+  m_WheelHistoryTimer.restart();
+}
+
+void EditorViewport::RecordViewHistoryForDrag() {
+  if (m_NavDragRecordedHistory) return;
+  PushViewHistory(m_State);
+  m_NavDragRecordedHistory = true;
+}
+
+void EditorViewport::wheelEvent(QWheelEvent* event) {
+  ClearObjectHoverCard();
+  if (event->angleDelta().y() == 0) {
+    event->accept();
+    return;
+  }
+  ray3d::Vec3 before, after;
+  const double factor = std::pow(static_cast<double>(m_State.displayWheelZoomFactor), event->angleDelta().y() / 120.0);
+  if (Viewport* inside = NavigatedViewport()) {
+    RecordViewHistoryForWheel();
+    const bool anchor = ViewPoint(event->position(), before);
+    inside->scaleModelPerPaperIn = static_cast<float>(std::clamp(static_cast<double>(inside->safeScale()) / factor, 1.e-6, 1.e9));
+    if (anchor && ViewPoint(event->position(), after))
+      CadPanFloatingView(*inside, CadViewCamera(m_State), ray3d::Sub(before, after));
+    ++m_State.cadGpuRevision;  // the drawing changed; its geometry did not
+    update();
+    event->accept();
+    return;
+  }
+  RecordViewHistoryForWheel();
+  const auto cameraNow = [this] { return InFloatingModelSpace(m_State) ? CadSheetCamera(m_State) : CadViewCamera(m_State); };
+  const bool anchor = CameraPoint(cameraNow(), event->position(), before);
+  m_State.viewportZoom =
+      static_cast<float>(std::clamp(static_cast<double>(m_State.viewportZoom) * factor, 1.e-8, 1.e8));
+  if (anchor && CameraPoint(cameraNow(), event->position(), after)) {
+    m_State.viewportPanX += before.x - after.x;
+    m_State.viewportPanY += before.y - after.y;
+    m_State.viewportPanZ += before.z - after.z;
+  }
+  update();
+  event->accept();
+}
+
+void EditorViewport::SetOrientation(float azimuth, float elevation) {
+  const Viewport* floatingViewport = CurrentViewport(m_State);
+  if (CadViewIsSheet(m_State) || (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked))
+    return;
+  PushViewHistory(m_State);
+  m_State.viewportAzimuthDeg = azimuth;
+  m_State.viewportElevationDeg = elevation;
+  m_State.viewportRollDeg = 0.f;
+  update();
+}
+
+// REQ-059: the widget's orientation changes ease to the target instead of snapping.
+void EditorViewport::AnimateToOrientation(float azimuth, float elevation) {
+  const Viewport* floatingViewport = CurrentViewport(m_State);
+  if (CadViewIsSheet(m_State) || (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked))
+    return;
+  PushViewHistory(m_State);
+  CadStartViewAnimation(m_State, azimuth, elevation);
+  StartViewAnimationClock();
+  update();
 }

@@ -287,6 +287,8 @@ void ApplyDrawingConversion(AppCommandState& st, const geo::Similarity& t, std::
   st.drawing.namedViews.clear();
   st.drawing.ucsNamed.clear();
   st.ucsPrevious.clear();
+  st.viewPrevious.clear();
+  ++st.viewHistoryMutationSerial;
   st.activeUcs = ucs::Ucs{};
   st.activeViewName.clear();
   if (views > 0)
