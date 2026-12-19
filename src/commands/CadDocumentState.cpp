@@ -240,6 +240,7 @@ void RestoreDocumentFromSnapshot(AppCommandState& cmd, int idx) {
   cmd.activeUcs = doc.activeUcs;
   cmd.ucsPrevious = doc.ucsPrevious;
   cmd.viewPrevious = doc.viewPrevious;
+  ++cmd.viewHistoryMutationSerial;
   cmd.activeViewName = doc.activeViewName;
   cmd.ucsFollow = doc.ucsFollow;
   cmd.drawing = doc.content;
@@ -509,6 +510,7 @@ void ClearCadGeometry(AppCommandState& st) {
   st.activeUcs = ucs::Ucs{};
   st.ucsPrevious.clear();
   st.viewPrevious.clear();
+  ++st.viewHistoryMutationSerial;
   st.ucsFollow = false;
   st.activeViewName.clear();
   st.nextEntityId = 1;

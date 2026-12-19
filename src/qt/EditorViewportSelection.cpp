@@ -865,8 +865,25 @@ int EditorViewport::SurveyPointAt(QPointF position) const {
 }
 
 void EditorViewport::RecordViewHistoryForWheel() {
-  if (!m_WheelHistoryTimer.isValid() || m_WheelHistoryTimer.elapsed() > 600)
+  const Viewport* vp = CadFloatingViewport(m_State);
+  const bool vpLocked = vp != nullptr && vp->locked;
+  const bool sameBurst = m_WheelHistoryTimer.isValid() && m_WheelHistoryTimer.elapsed() <= 600 &&
+                         m_WheelBurstDrawingIdx == m_State.activeDrawingIdx &&
+                         m_WheelBurstSpaceIndex == m_State.activeSpaceIndex &&
+                         m_WheelBurstFloatingLayout == m_State.floatingViewportLayout &&
+                         m_WheelBurstFloatingIndex == m_State.floatingViewportIndex &&
+                         m_WheelBurstZoomLocked == m_State.viewportZoomLocked &&
+                         m_WheelBurstViewportLocked == vpLocked &&
+                         m_WheelBurstSerial == m_State.viewHistoryMutationSerial;
+  if (!sameBurst)
     PushViewHistory(m_State);
+  m_WheelBurstDrawingIdx = m_State.activeDrawingIdx;
+  m_WheelBurstSpaceIndex = m_State.activeSpaceIndex;
+  m_WheelBurstFloatingLayout = m_State.floatingViewportLayout;
+  m_WheelBurstFloatingIndex = m_State.floatingViewportIndex;
+  m_WheelBurstZoomLocked = m_State.viewportZoomLocked;
+  m_WheelBurstViewportLocked = vpLocked;
+  m_WheelBurstSerial = m_State.viewHistoryMutationSerial;
   m_WheelHistoryTimer.restart();
 }
 

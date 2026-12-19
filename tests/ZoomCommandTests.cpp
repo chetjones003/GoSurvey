@@ -362,3 +362,156 @@ TEST_CASE("ZOOM in floating paper-space viewport supports XP, Extents, All, Wind
   SubmitLine(st, "Z P", log);
   CHECK(st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn == Catch::Approx(lockedScale));
 }
+
+TEST_CASE("ZOOM Previous bounds history per space/viewport, restores floating projection/FOV, and bumps mutation serial",
+          "[zoom][issue1799]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  AddLine(st, 0.0, 0.0, 100.0, 100.0);
+
+  PaperLayout layout;
+  layout.name = "Sheet1";
+  Viewport vpA;
+  vpA.paperXIn = 1.f;
+  vpA.paperYIn = 1.f;
+  vpA.paperWIn = 6.f;
+  vpA.paperHIn = 4.f;
+  vpA.modelCenterX = 111.0;
+  vpA.modelCenterY = 222.0;
+  vpA.scaleModelPerPaperIn = 40.f;
+  Viewport vpB = vpA;
+  vpB.paperXIn = 8.f;
+  vpB.modelCenterX = 0.0;
+  vpB.modelCenterY = 0.0;
+  vpB.scaleModelPerPaperIn = 50.f;
+  layout.viewports.push_back(vpA);
+  layout.viewports.push_back(vpB);
+  st.drawing.paperLayouts.push_back(layout);
+  st.activeSpaceIndex = 0;
+
+  // Navigate viewport A once.
+  st.floatingViewportLayout = 0;
+  st.floatingViewportIndex = 0;
+  SubmitLine(st, "ZOOM 1/25XP", log);
+  CHECK(st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn == Catch::Approx(25.f));
+
+  // Navigate viewport B 12 times (more than kViewPreviousDepth = 10).
+  st.floatingViewportIndex = 1;
+  for (int i = 1; i <= 12; ++i)
+    SubmitLine(st, "ZOOM 1/" + std::to_string(10 + i * 5) + "XP", log);
+
+  // Viewport B retains exactly kViewPreviousDepth entries; viewport A's saved view is NOT evicted.
+  int poppedB = 0;
+  while (ApplyZoomPrevious(st, log))
+    ++poppedB;
+  CHECK(poppedB == static_cast<int>(kViewPreviousDepth));
+
+  st.floatingViewportIndex = 0;
+  REQUIRE(ApplyZoomPrevious(st, log));
+  CHECK(st.drawing.paperLayouts[0].viewports[0].modelCenterX == Catch::Approx(111.0));
+  CHECK(st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn == Catch::Approx(40.f));
+
+  // Perspective floating viewport: PLAN sets camPerspective = false; ZOOM P restores perspective, FOV, and angles.
+  auto& liveVp = st.drawing.paperLayouts[0].viewports[0];
+  liveVp.camPerspective = true;
+  liveVp.camFovDeg = 62.f;
+  liveVp.camAzimuthDeg = 45.f;
+  liveVp.camElevationDeg = 35.f;
+  st.viewportAzimuthDeg = 45.f;
+  st.viewportElevationDeg = 35.f;
+  st.viewportProjection = Camera::Projection::Perspective;
+  st.viewportFovDeg = 62.f;
+  const std::uint64_t serialBeforePlan = st.viewHistoryMutationSerial;
+  SubmitLine(st, "PLAN W", log);
+  CHECK_FALSE(liveVp.camPerspective);
+  CHECK(st.viewHistoryMutationSerial > serialBeforePlan);
+
+  const std::uint64_t serialBeforePrev = st.viewHistoryMutationSerial;
+  SubmitLine(st, "ZOOM P", log);
+  CHECK(liveVp.camPerspective);
+  CHECK(liveVp.camFovDeg == Catch::Approx(62.f));
+  CHECK(liveVp.camAzimuthDeg == Catch::Approx(45.f));
+  CHECK(liveVp.camElevationDeg == Catch::Approx(35.f));
+  CHECK(st.viewHistoryMutationSerial > serialBeforePrev);
+
+  // Changing only FOV on a perspective floating viewport is treated as a distinct view (not deduped).
+  st.viewPrevious.clear();
+  PushViewHistory(st);
+  liveVp.camFovDeg = 35.f;
+  PushViewHistory(st);
+  CHECK(st.viewPrevious.size() == 2);
+}
+
+TEST_CASE("ZOOM Object, Extents, and All fit 3D Z-extent in front-facing and isometric floating viewports",
+          "[zoom][issue1799]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  // Vertical line with zero XY span and 100-unit Z height: (0,0,0) -> (0,0,100).
+  AddLine(st, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0);
+
+  PaperLayout layout;
+  layout.name = "FrontSheet";
+  Viewport vp;
+  vp.paperXIn = 1.f;
+  vp.paperYIn = 1.f;
+  vp.paperWIn = 8.f;
+  vp.paperHIn = 4.f;
+  vp.modelCenterX = 500.0;
+  vp.modelCenterY = 500.0;
+  vp.scaleModelPerPaperIn = 1.f;
+  vp.camAzimuthDeg = 0.f;
+  vp.camElevationDeg = 0.f;  // front-facing horizontal view
+  layout.viewports.push_back(vp);
+  st.drawing.paperLayouts.push_back(layout);
+  st.activeSpaceIndex = 0;
+  st.floatingViewportLayout = 0;
+  st.floatingViewportIndex = 0;
+  st.viewportAzimuthDeg = 0.f;
+  st.viewportElevationDeg = 0.f;
+
+  // ZOOM Object fits the 100-unit vertical height (halfH = 0.5 * paperHIn * scale >= 100).
+  st.selection.push_back({SelectedEntity::Type::LineSeg, 0});
+  SubmitLine(st, "ZOOM O", log);
+  ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 0, 0, 1.f, log);
+  const float objectScale = st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn;
+  CHECK(0.5f * vp.paperHIn * objectScale > 100.f);
+  CHECK(0.5f * vp.paperHIn * objectScale < 120.f);
+  CHECK(st.drawing.paperLayouts[0].viewports[0].modelCenterX == Catch::Approx(0.0).margin(1e-3));
+
+  // ZOOM Extents and ZOOM All likewise fit the 100-unit vertical height in front view.
+  st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn = 1.f;
+  SubmitLine(st, "ZOOM E", log);
+  ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 0, 0, 1.f, log);
+  CHECK(0.5f * vp.paperHIn * st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn ==
+        Catch::Approx(0.5f * vp.paperHIn * objectScale).margin(1e-2f));
+
+  st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn = 1.f;
+  SubmitLine(st, "ZOOM A", log);
+  ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 0, 0, 1.f, log);
+  CHECK(0.5f * vp.paperHIn * st.drawing.paperLayouts[0].viewports[0].scaleModelPerPaperIn ==
+        Catch::Approx(0.5f * vp.paperHIn * objectScale).margin(1e-2f));
+}
+
+TEST_CASE("ZOOM Object handles mixed large CAD + survey-point selections in linear time",
+          "[zoom][issue1799]") {
+  AppCommandState st;
+  std::vector<std::string> log;
+  for (int i = 0; i < 2000; ++i)
+    AddLine(st, static_cast<double>(i), 0.0, static_cast<double>(i) + 1.0, 10.0);
+  SurveyPoint sp{};
+  sp.id = 1;
+  sp.easting = 3000.0;
+  sp.northing = 500.0;
+  sp.elevation = 0.0;
+  st.drawing.surveyPoints.push_back(sp);
+
+  for (int i = 100; i < 1100; ++i)
+    st.selection.push_back({SelectedEntity::Type::LineSeg, i});
+  st.selectedSurveyPointIndices.push_back(0);
+
+  SubmitLine(st, "ZOOM O", log);
+  ProcessPendingViewportZoom(st, nullptr, nullptr, nullptr, 800, 600, 800.f / 600.f, log);
+  // Selected lines span x in [100..1100], y in [0..10]; survey point extends to (3000, 500).
+  CHECK(st.viewportPanX == Catch::Approx(1550.0).margin(1e-2));
+  CHECK(st.viewportPanY == Catch::Approx(250.0).margin(1e-2));
+}

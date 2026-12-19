@@ -312,7 +312,8 @@ void ApplyPlanViewOf(AppCommandState& st, const ucs::Ucs& frame, std::vector<std
         log.push_back("UCSFOLLOW - the viewport is locked; its view is unchanged.");
         return;
       }
-      PushViewHistory(st);
+      if (!st.viewportZoomLocked)
+        PushViewHistory(st);
       vp->camAzimuthDeg = az;
       vp->camElevationDeg = el;
       vp->camRollDeg = roll;

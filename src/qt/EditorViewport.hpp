@@ -227,6 +227,13 @@ private:
   QPoint m_RightGlobal;
   /// `ZOOM Previous` view-history coalescing for wheel bursts and pan/orbit drags (issue #1799).
   QElapsedTimer m_WheelHistoryTimer;
+  int m_WheelBurstDrawingIdx = -1;
+  int m_WheelBurstSpaceIndex = -2;
+  int m_WheelBurstFloatingLayout = -1;
+  int m_WheelBurstFloatingIndex = -1;
+  bool m_WheelBurstZoomLocked = false;
+  bool m_WheelBurstViewportLocked = false;
+  std::uint64_t m_WheelBurstSerial = 0;
   bool m_NavDragRecordedHistory = false;
   void RecordViewHistoryForWheel();
   void RecordViewHistoryForDrag();
