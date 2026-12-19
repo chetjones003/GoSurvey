@@ -479,7 +479,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   }
   if (bestWhich < 0) {
     if (lockedHit)
-      CadEntityGripEditLocked(cmd, lockedSel, log);  // says why the grip did not move
+      (void)CadEntityGripEditLocked(cmd, lockedSel, log);  // says why the grip did not move
     return false;
   }
   PushUndoSnapshot(cmd, "Grip edit");

@@ -1441,7 +1441,7 @@ bool QtAnnotationTextCache::drawModelText(QPainter& painter, const CadAnnotation
     raster.end();
     entry->bounds = QRectF(-padding / rasterScale, offset - padding / rasterScale,
                           entry->image.width() / rasterScale, entry->image.height() / rasterScale);
-    const auto cost = entry->image.sizeInBytes() + key.size() + sizeof(ModelTextImage);
+    const qsizetype cost = entry->image.sizeInBytes() + key.size() + static_cast<qsizetype>(sizeof(ModelTextImage));
     if (cost > m_ModelText.maxCost()) return false;
     cached = entry.release();
     m_ModelText.insert(key, cached, cost);

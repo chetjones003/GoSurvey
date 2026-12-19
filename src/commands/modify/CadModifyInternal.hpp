@@ -87,7 +87,7 @@ void ReflectPtAcrossLine(double x0, double y0, double x1, double y1, T* x, T* y)
 /// center point alone does not tell you which way an arc now sweeps.
 
 
-static double NormalizeAngleRadMinusPiToPi(double a) {
+static inline double NormalizeAngleRadMinusPiToPi(double a) {
   constexpr double kPi = 3.14159265358979323846;
   constexpr double kTwoPi = 2.0 * kPi;
   while (a > kPi)
@@ -200,7 +200,7 @@ static void TransformSelectedAlignments(AppCommandState& st, AlignFn fn, bool du
   }
 }
 
-static void FinalizeCopyTranslation(AppCommandState& st, float dx, float dy, float dz,
+static inline void FinalizeCopyTranslation(AppCommandState& st, float dx, float dy, float dz,
                                     std::vector<std::string>& log) {
   st.pendingSurveyDupIsRotate = false;
   TransformSelection(st, GoSurvey::Document::SimilarityTransform::Translation({dx, dy, dz}),
@@ -222,7 +222,7 @@ static void FinalizeCopyTranslation(AppCommandState& st, float dx, float dy, flo
 
 /// REQ-305 ARRAY: refuse what the per-kind declarations say cannot be arrayed (ADR-0011), then drop
 /// survey points, which need an ID-conflict policy for many instances at once (D-2026-08-25-m).
-static void RefuseArrayUnsupportedFromSelection(AppCommandState& st, std::vector<std::string>& log) {
+static inline void RefuseArrayUnsupportedFromSelection(AppCommandState& st, std::vector<std::string>& log) {
   RefuseSelectionForTransform(st, GoSurvey::Document::EntityOp::Array,
                               GoSurvey::Document::SimilarityTransform::Identity(), "ARRAY", log);
   if (!st.selectedSurveyPointIndices.empty()) {
@@ -455,7 +455,7 @@ static void ComputeMaxSelectionDistanceFromPoint(const AppCommandState& st, floa
   *outMax = m;
 }
 
-static float ComputeScaleReferenceDistance(const AppCommandState& st, float bx, float by) {
+static inline float ComputeScaleReferenceDistance(const AppCommandState& st, float bx, float by) {
   float cx = 0.f, cy = 0.f;
   const bool haveC = ComputeSelectionCentroidWorld(st, &cx, &cy);
   const float dCent = haveC ? std::hypot(cx - bx, cy - by) : 0.f;
@@ -468,7 +468,7 @@ static float ComputeScaleReferenceDistance(const AppCommandState& st, float bx, 
 
 // REQ-305 ARRAY -------------------------------------------------------------------------------
 
-static void SetArrayAnchorFromSelection(AppCommandState& st) {
+static inline void SetArrayAnchorFromSelection(AppCommandState& st) {
   auto* arr = st.sessionAs<stepengine::ArraySession>();
   if (!arr)
     return;
@@ -478,7 +478,7 @@ static void SetArrayAnchorFromSelection(AppCommandState& st) {
                                                    : CadCommitElevation(st);
 }
 
-static void SetArrayAnchorFromPaperSelection(AppCommandState& st) {
+static inline void SetArrayAnchorFromPaperSelection(AppCommandState& st) {
   auto* arr = st.sessionAs<stepengine::ArraySession>();
   if (!arr)
     return;
@@ -582,7 +582,7 @@ static void CadResolvePickOnWorkPlaneAnchored(const AppCommandState& st, double 
     *outZ = hit.z;
 }
 
-static void CadResolvePickOnWorkPlaneAnchored(const AppCommandState& st, float wx, float wy,
+static inline void CadResolvePickOnWorkPlaneAnchored(const AppCommandState& st, float wx, float wy,
                                            const ray3d::Ray* pickRay, float ax, float ay, float az,
                                            float* outX, float* outY, float* outZ) {
   double ox = 0.0, oy = 0.0, oz = 0.0;
@@ -614,7 +614,7 @@ static void ArrayCellWorldDelta(const AppCommandState& st, const stepengine::Arr
   *dz = static_cast<float>(world.z);
 }
 
-static void CommitArrayRectangular(AppCommandState& st, std::vector<std::string>& log) {
+static inline void CommitArrayRectangular(AppCommandState& st, std::vector<std::string>& log) {
   const auto* arr = st.sessionAs<stepengine::ArraySession>();
   if (!arr)
     return;
@@ -668,7 +668,7 @@ static void CommitArrayRectangular(AppCommandState& st, std::vector<std::string>
 /// just the world-Z-only case, so a tilted UCS (previously refused outright) now works for every
 
 /// Erase polyline \p pi with its side-car data (Document's \ref GoSurvey::Document::ErasePolyline).
-static void ErasePolylineByIndex(AppCommandState& st, int pi) {
+static inline void ErasePolylineByIndex(AppCommandState& st, int pi) {
   if (pi >= 0)
     GoSurvey::Document::ErasePolyline(st.drawing, static_cast<size_t>(pi));
 }

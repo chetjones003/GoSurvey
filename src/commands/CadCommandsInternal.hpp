@@ -26,7 +26,7 @@
 /// duplicate paths did until 2026-08-20 — leaves two entities claiming one identity, and every
 /// id-keyed lookup then resolves to whichever the sweep reaches first. A surface tracking a
 /// breakline by id (REQ-069) would silently follow the wrong line. REQ-076; TASK-079 BUG-1.
-static EntityAttributes DuplicatedEntityAttrs(EntityAttributes a) {
+static inline EntityAttributes DuplicatedEntityAttrs(EntityAttributes a) {
   a.id = 0;
   return a;
 }
@@ -156,7 +156,7 @@ void StampActiveTextStyleOnNewText(AppCommandState& st, CadAnnotation& a);
 void ResetAllCadDraftTools(AppCommandState& st);
 void WriteUndoHistoryLogLine(const std::string& msg);
 
-static void CommitSurfSwapEdgeLocal(AppCommandState& st, CadSurface& s, double x, double y,
+static inline void CommitSurfSwapEdgeLocal(AppCommandState& st, CadSurface& s, double x, double y,
                                     std::vector<std::string>& log) {
   if (s.dataShortcutReadOnly) {
     log.push_back("SURFSWAPEDGE — surface reference \"" + s.name + "\" is read-only.");
@@ -208,7 +208,7 @@ static bool RefusesImportedTinPointEdit(const CadSurface& s, const char* command
   return true;
 }
 
-static void CommitSurfAddPointLocal(AppCommandState& st, CadSurface& s, double x, double y, double z,
+static inline void CommitSurfAddPointLocal(AppCommandState& st, CadSurface& s, double x, double y, double z,
                                     std::vector<std::string>& log) {
   if (SurfaceRefusesPointEdits(s, "SURFACEADDPOINT", log))
     return;
@@ -226,7 +226,7 @@ static void CommitSurfAddPointLocal(AppCommandState& st, CadSurface& s, double x
   log.push_back("SURFACEADDPOINT — added a definition point on \"" + s.name + "\".");
 }
 
-static void CommitSurfDelPointLocal(AppCommandState& st, CadSurface& s, double x, double y,
+static inline void CommitSurfDelPointLocal(AppCommandState& st, CadSurface& s, double x, double y,
                                     std::vector<std::string>& log) {
   if (SurfaceRefusesPointEdits(s, "SURFACEDELPOINT", log))
     return;
@@ -247,7 +247,7 @@ static void CommitSurfDelPointLocal(AppCommandState& st, CadSurface& s, double x
   log.push_back("SURFACEDELPOINT — recorded a point-delete edit on \"" + s.name + "\".");
 }
 
-static void CommitSurfMovePointLocal(AppCommandState& st, CadSurface& s, double x1, double y1, double x2, double y2,
+static inline void CommitSurfMovePointLocal(AppCommandState& st, CadSurface& s, double x1, double y1, double x2, double y2,
                                      double z2, std::vector<std::string>& log) {
   if (SurfaceRefusesPointEdits(s, "SURFACEMOVEPOINT", log))
     return;
@@ -269,7 +269,7 @@ static void CommitSurfMovePointLocal(AppCommandState& st, CadSurface& s, double 
   log.push_back("SURFACEMOVEPOINT — recorded a point-move edit on \"" + s.name + "\".");
 }
 
-static void CommitSurfDelLineLocal(AppCommandState& st, CadSurface& s, double x, double y,
+static inline void CommitSurfDelLineLocal(AppCommandState& st, CadSurface& s, double x, double y,
                                    std::vector<std::string>& log) {
   if (SurfaceRefusesPointEdits(s, "SURFDELLINE", log))
     return;
@@ -538,7 +538,7 @@ void FinishMirrorTransform(AppCommandState& st, float x0, float y0, float z0, fl
 
 using PaperRef = PaperEntityRef;
 
-static void ResetPaperModifyDrafts(AppCommandState& st) {
+static inline void ResetPaperModifyDrafts(AppCommandState& st) {
   st.paperLengthenPhase = st.paperExtendPhase = st.paperBreakPhase = st.paperStretchPhase = 0;
   st.paperExtendBoundaries.clear();
   st.paperBreakEntity = PaperEntityRef{};
@@ -550,81 +550,13 @@ static void ResetPaperModifyDrafts(AppCommandState& st) {
   st.paperChamferAwaitingAngle = st.paperChamferAwaitingTrim = false;
 }
 
-static bool RayAtElevation(const ray3d::Ray& ray, double z, float* x, float* y) {
+static inline bool RayAtElevation(const ray3d::Ray& ray, double z, float* x, float* y) {
   if (std::fabs(ray.dir.z) < 1e-12)
     return false;
   const double t = (z - ray.origin.z) / ray.dir.z;
   *x = static_cast<float>(ray.origin.x + t * ray.dir.x);
   *y = static_cast<float>(ray.origin.y + t * ray.dir.y);
   return true;
-}
-
-static float ReflectAngleAcrossLine(float x0, float y0, float x1, float y1, float angle) {
-  const float phi = std::atan2(y1 - y0, x1 - x0);
-  return 2.f * phi - angle;
-}
-
-template <class T>
-static void ScalePtAroundBase(double bx, double by, double sc, T* x, T* y) {
-  *x = static_cast<T>(bx + sc * (static_cast<double>(*x) - bx));
-  *y = static_cast<T>(by + sc * (static_cast<double>(*y) - by));
-}
-
-static void ScaleCadDimLinearAroundBase(float bx, float by, float sc, CadAnnotation* ann) {
-  if (!ann || ann->kind != CadAnnotation::Kind::DimLinear)
-    return;
-  const double x1 = ann->dimExt1X, y1 = ann->dimExt1Y, x2 = ann->dimExt2X, y2 = ann->dimExt2Y;
-  const double cmx = 0.5 * (x1 + x2);
-  const double cmy = 0.5 * (y1 + y2);
-  double lux = 1.0, luy = 0.0;
-  CadDimLinearAxis(ann->dimLinearRotationRad, &lux, &luy);
-  const double nX = -luy, nY = lux;
-  double dmx = cmx + nX * ann->dimSignedOffset;
-  double dmy = cmy + nY * ann->dimSignedOffset;
-  ScalePtAroundBase(bx, by, sc, &ann->dimExt1X, &ann->dimExt1Y);
-  ScalePtAroundBase(bx, by, sc, &ann->dimExt2X, &ann->dimExt2Y);
-  ScalePtAroundBase(bx, by, sc, &dmx, &dmy);
-  const double ncmx = 0.5 * (ann->dimExt1X + ann->dimExt2X);
-  const double ncmy = 0.5 * (ann->dimExt1Y + ann->dimExt2Y);
-  ann->dimSignedOffset = (dmx - ncmx) * nX + (dmy - ncmy) * nY;  // a scale keeps the direction
-  float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
-  if (CadDimLinearGeometry(*ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &ml))
-    ann->rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
-}
-
-static void ScaleAnnotationAroundBase(const AppCommandState& st, CadAnnotation& a, float bx, float by, float sc) {
-  if (a.kind == CadAnnotation::Kind::Text) {
-    ScalePtAroundBase(bx, by, sc, &a.insX, &a.insY);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-  } else if (a.kind == CadAnnotation::Kind::Mtext) {
-    // Issue #1667: the insertion scales about the base; the frame keeps its rotation and attachment.
-    CadMtextTransform(a, [&](float* x, float* y) { ScalePtAroundBase(bx, by, sc, x, y); }, 0.f, sc);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-  } else if (a.kind == CadAnnotation::Kind::DimLinear) {
-    ScaleCadDimLinearAroundBase(bx, by, sc, &a);
-    ScalePtAroundBase(bx, by, sc, &a.insX, &a.insY);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-    CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
-  } else if (a.kind == CadAnnotation::Kind::DimAligned) {
-    ScalePtAroundBase(bx, by, sc, &a.dimExt1X, &a.dimExt1Y);
-    ScalePtAroundBase(bx, by, sc, &a.dimExt2X, &a.dimExt2Y);
-    a.dimSignedOffset *= sc;
-    ScalePtAroundBase(bx, by, sc, &a.insX, &a.insY);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
-    if (CadDimAlignedGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &ml))
-      a.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
-    CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
-  } else if (a.kind == CadAnnotation::Kind::DimAngular) {
-    ScalePtAroundBase(bx, by, sc, &a.dimAngVertexX, &a.dimAngVertexY);
-    ScalePtAroundBase(bx, by, sc, &a.dimExt1X, &a.dimExt1Y);
-    ScalePtAroundBase(bx, by, sc, &a.dimExt2X, &a.dimExt2Y);
-    a.dimSignedOffset *= sc;
-    ScalePtAroundBase(bx, by, sc, &a.insX, &a.insY);
-    a.plottedHeightInches = std::max(a.plottedHeightInches * sc, 1.e-6f);
-    CadDimAngularSyncTextPlacement(&a, st.drawing.modelUnitsPerPlottedInch);
-    CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, CadAngleDisplaySettings(st));
-  }
 }
 
 static bool PeelTypedElevation(const std::string& raw, std::string* outXy, float* outZ, bool* outHasZ,
@@ -667,7 +599,7 @@ static bool PeelTypedElevation(const std::string& raw, std::string* outXy, float
 /// \p outConsumed distinguishes the two failure modes \c HandleModifyText already had: a bad
 /// elevation field is reported and the phase holds (\p outConsumed true); an unparseable point is
 /// left for the caller's "unknown command" fallthrough (\p outConsumed false).
-static bool ResolveTypedModifyPoint(AppCommandState& st, const std::string& raw, bool allowRelative,
+static inline bool ResolveTypedModifyPoint(AppCommandState& st, const std::string& raw, bool allowRelative,
                                     float baseLocalX, float baseLocalY, float baseWorldZ,
                                     const char* verbUpper, float* outLocalX, float* outLocalY,
                                     float* outWorldZ, bool* outConsumed, std::vector<std::string>& log) {
@@ -739,7 +671,7 @@ static bool ResolveTypedModifyPoint(AppCommandState& st, const std::string& raw,
   return true;
 }
 
-static double PickDistSqPointSegmentD(double px, double py, double ax, double ay, double bx, double by) {
+static inline double PickDistSqPointSegmentD(double px, double py, double ax, double ay, double bx, double by) {
   const double vx = bx - ax;
   const double vy = by - ay;
   const double len2 = vx * vx + vy * vy;

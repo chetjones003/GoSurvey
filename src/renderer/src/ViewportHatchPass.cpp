@@ -335,7 +335,6 @@ void ViewportRenderer::DrawHatchPatterns(const HatchPassInput& in) {
       }
       hatchUpload_.clear();
       for (const HatchDraw& draw : draws) {
-        const CadFilledRegion& fr = (*filledRegions)[draw.index];
         const std::vector<double>& segs = hatchDisplay->segments[draw.index];
         // x,y,z per point, two points per segment, in the hatch's own plane (issue #1700): every
         // point is one GL_LINES vertex.
