@@ -8,9 +8,9 @@
 
 #include "EditorGradingOptimizerViews.hpp"
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
 
 #include <QApplication>
@@ -104,9 +104,8 @@ public:
     m_Tick.setInterval(16);
     connect(&m_Tick, &QTimer::timeout, this, [this] { Tick(); });
     m_Debounce.setSingleShot(true);
-    m_Debounce.setInterval(350);
     connect(&m_Debounce, &QTimer::timeout, this, [this] { Start(); });
-    QTimer::singleShot(250, this, [this] { Start(); });
+    m_Debounce.start(250);
   }
 
   // The worker captures `this`, so it must finish before the window goes: StopWorker joins it.
@@ -254,10 +253,12 @@ private:
     root->addLayout(footer);
 
     connect(m_Target, &QRadioButton::toggled, m_TargetYd3, &QWidget::setEnabled);
-    // An edit makes the result on screen stale, so Apply goes off at once, not when the new run starts.
+    // Invalidate the old result as soon as an input changes, before the replacement run starts.
     const auto rerun = [this] {
-      m_Apply->setEnabled(false);
-      m_Debounce.start();
+      CancelRun();
+      m_Stop->setEnabled(true);
+      ShowStatus("Waiting to solve…", false);
+      m_Debounce.start(350);
     };
     connect(m_Target, &QRadioButton::toggled, this, rerun);
     connect(m_TargetYd3, &QDoubleSpinBox::valueChanged, this, rerun);
@@ -265,13 +266,11 @@ private:
     connect(m_Group, &QComboBox::currentIndexChanged, this, rerun);
     connect(m_Run, &QPushButton::clicked, this, [this] { Start(); });
     connect(m_Stop, &QPushButton::clicked, this, [this] {
-      StopWorker();
-      m_Queue.clear();
-      m_Tick.stop();
+      m_Debounce.stop();
+      CancelRun();
       ShowStatus("Stopped. Nothing in the drawing changed.", false);
       m_Eta->clear();
       m_Stop->setEnabled(false);
-      m_Apply->setEnabled(false);
     });
     connect(m_Apply, &QPushButton::clicked, this, [this] {
       m_Command = "GRADINGOPTIMIZE " + m_Ground->currentText() + ", " + m_Group->currentText() + ", " +
@@ -294,12 +293,19 @@ private:
     m_Cancel.store(false);
   }
 
+  void CancelRun() {
+    ++m_RunId;
+    m_Cancel.store(true);
+    m_Tick.stop();
+    m_Queue.clear();
+    m_Apply->setEnabled(false);
+  }
+
   // Starts a run for the current inputs. A run already going is stopped; its late messages are ignored by id.
   void Start() {
     m_Debounce.stop();
+    CancelRun();
     StopWorker();
-    ++m_RunId;
-    m_Queue.clear();
     m_Scene.steps.clear();
     m_Scene.offset = 0.0;
     m_Scene.finished = false;
@@ -316,7 +322,6 @@ private:
       t->value->setText("—");
       t->note->setText(" ");
     }
-    m_Apply->setEnabled(false);
     m_Progress->setValue(0);
     m_Eta->clear();
 
@@ -393,7 +398,6 @@ private:
     m_SolverDone = true;
     m_Result = result;
     m_SolverMs = solverMs;
-    m_Stop->setEnabled(false);
   }
 
   // Plays the queued steps: each glides in, then holds; the run is finished when the last step has settled.
@@ -495,6 +499,7 @@ private:
     m_Finalized = true;
     m_Scene.finished = true;
     m_Tick.stop();
+    m_Stop->setEnabled(false);
     m_Progress->setValue(1000);
     const int p = m_State.displayLinearPrecision;
     const QString timing = QString::number(m_Result.evaluations) + " volume computations in " +

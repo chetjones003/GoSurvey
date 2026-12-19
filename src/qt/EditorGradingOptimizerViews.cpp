@@ -1,9 +1,9 @@
 // Issue #813: the four views of the Grading Optimization window. See EditorGradingOptimizerViews.hpp.
 
 #include "EditorGradingOptimizerViews.hpp"
-#include "QtAccent.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Qt/QtTheme.hpp>
 
 #include <QApplication>
 #include <QFontMetricsF>
@@ -441,7 +441,7 @@ private:
   static constexpr double kAzimuth = 30.0, kElevation = 32.0, kRadPerDeg = 3.14159265358979323846 / 180.0;
 
   struct Mesh {
-    const GradingOptimizationPicture* source = nullptr;
+    std::shared_ptr<const GradingOptimizationPicture> source;
     int nx = 0, ny = 0;
     std::vector<double> xs, ys;
     std::vector<float> gz, dz;
@@ -452,10 +452,10 @@ private:
 
   // A coarser grid of the picture, about 90 cells across, with a height exaggeration that keeps relief visible.
   void EnsureMesh() {
+    if (m_Mesh.source == m_Scene.picture) return;
     const GradingOptimizationPicture& pic = *m_Scene.picture;
-    if (m_Mesh.source == &pic) return;
     Mesh m;
-    m.source = &pic;
+    m.source = m_Scene.picture;
     const int stride = std::max(1, (std::max(pic.cols, pic.rows) + 89) / 90);
     m.nx = (pic.cols + stride - 1) / stride;
     m.ny = (pic.rows + stride - 1) / stride;

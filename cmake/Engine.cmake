@@ -469,6 +469,7 @@ set_source_files_properties(
   src/commands/alignment/CadAlignmentStyleCommands.cpp
   src/commands/blocks/CadBlockEditorCommands.cpp
   src/commands/grading/CadGradingCommands.cpp
+  src/commands/grading/CadGradingOptimize.cpp
   src/commands/layers/CadLayerStyleCommands.cpp
   src/commands/misc/CadMiscModule.cpp
   src/commands/modify/CadCurveEditCommands.cpp
