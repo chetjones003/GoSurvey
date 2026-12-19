@@ -1,4 +1,4 @@
-// Issue #1783 / ADR-0017: Grading Optimization rules. GRADINGRULE edits a group's rules; a plan resolves them to plain
+// Issue #1783 / ADR-0019: Grading Optimization rules. GRADINGRULE edits a group's rules; a plan resolves them to plain
 // data (ResolveGradingRules) so any trial, on any thread, can be judged against them (JudgeGradingTrial).
 
 #include "CadCommandsInternal.hpp"
@@ -299,7 +299,7 @@ std::uint64_t GradingFindLineByName(const AppCommandState& st, const std::string
 
 std::vector<CadGradingRule> EffectiveGradingRules(const CadSurface& group) {
   if (group.gradingRulesSet) return group.gradingRules;
-  return {CadGradingRule{}};  // ADR-0017: Must drain is on until the group's rules are edited
+  return {CadGradingRule{}};  // ADR-0019: Must drain is on until the group's rules are edited
 }
 
 void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,

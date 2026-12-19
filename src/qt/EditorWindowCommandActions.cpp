@@ -7,7 +7,7 @@
 #include "AdjustmentWindow.hpp"
 #include "DrawingDocumentTabBar.hpp"
 #include "EditorChrome.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "QtAppearance.hpp"
 #include "QtText.hpp"
 #include "TopographicArtwork.hpp"

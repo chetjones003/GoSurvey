@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-static bool AddViewportFromPaperPolyline(AppCommandState& cmd, int layoutIdx, int polylineIndex,
+static inline bool AddViewportFromPaperPolyline(AppCommandState& cmd, int layoutIdx, int polylineIndex,
                                          std::vector<std::string>& log) {
   if (layoutIdx < 0 || static_cast<size_t>(layoutIdx) >= cmd.drawing.paperLayouts.size())
     return false;
@@ -71,7 +71,7 @@ static bool AddViewportFromPaperPolyline(AppCommandState& cmd, int layoutIdx, in
   return true;
 }
 
-static bool CreateMviewPreset(AppCommandState& st, const std::string& option, std::vector<std::string>& log) {
+static inline bool CreateMviewPreset(AppCommandState& st, const std::string& option, std::vector<std::string>& log) {
   if (st.activeSpaceIndex < 0 || static_cast<size_t>(st.activeSpaceIndex) >= st.drawing.paperLayouts.size()) {
     log.push_back("MVIEW — switch to a paper layout first (MODEL/PAPER button).");
     return false;
@@ -151,7 +151,7 @@ static bool ParsePaperPoint(const std::string& line, bool allowRelative, float b
   return true;
 }
 
-static bool HandlePaperPhaseText(AppCommandState& st, const std::string& line, std::vector<std::string>& log) {
+static inline bool HandlePaperPhaseText(AppCommandState& st, const std::string& line, std::vector<std::string>& log) {
   const bool paperModify = HasPaperModifyPhase(st);
   if (paperModify && st.activeSpaceIndex != kModelSpaceIndex && !InFloatingModelSpace(st)) {
     if (st.paperFilletPhase) {
@@ -296,7 +296,7 @@ static bool HasPaperModifyPhase(const AppCommandState& st) {
 
 // REQ-972: paper modify commands keep their phases in AppCommandState while active is None, so
 
-static bool HandlePaperModifyPick(AppCommandState& st, float x, float y, std::vector<std::string>& log) {
+static inline bool HandlePaperModifyPick(AppCommandState& st, float x, float y, std::vector<std::string>& log) {
   if (!HasPaperModifyPhase(st) || st.activeSpaceIndex < 0 ||
       static_cast<size_t>(st.activeSpaceIndex) >= st.drawing.paperLayouts.size() || InFloatingModelSpace(st))
     return false;

@@ -543,10 +543,13 @@ void ImportCivilPointTableStyles(AppCommandState& st, Dwg_Data* dwg, std::vector
     style.titleTextColor = displayColor(libredwgcivil::kTableStyleTitleTextDisplay);
     style.gridLineColor = displayColor(libredwgcivil::kTableStyleDataSeparatorDisplay);
     style.borderColor = displayColor(libredwgcivil::kTableStyleBorderDisplay);
-    // Rapides PNEZD oracle when layer handles are absent (malformed style tail only).
-    if (style.gridLineColor.empty() || style.gridLineColor == "ByLayer") style.gridLineColor = "1";
-    if (style.borderColor.empty() || style.borderColor == "ByLayer") style.borderColor = "5";
-    if (style.dataTextColor.empty() || style.dataTextColor == "ByLayer") style.dataTextColor = "150";
+    // The legacy five-column PNEZD style can omit its component layer references.
+    // Preserve its verified colors when those references could not be resolved.
+    if (style.civilStyleName == "PNEZD format" && record->columns.size() == 5) {
+      if (style.gridLineColor.empty() || style.gridLineColor == "ByLayer") style.gridLineColor = "1";
+      if (style.borderColor.empty() || style.borderColor == "ByLayer") style.borderColor = "5";
+      if (style.dataTextColor.empty() || style.dataTextColor == "ByLayer") style.dataTextColor = "150";
+    }
     for (const auto& column : record->columns) {
       style.columnHeaders.push_back(libredwgcad_detail::DecodeDwgString(column.header.c_str(), true));
       style.columnExpressions.push_back(libredwgcad_detail::DecodeDwgString(column.expression.c_str(), true));
@@ -587,29 +590,51 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
     if (refs[3] != 0) break;
     root = dwg_resolve_handle_silent(dwg, refs[5]);
   }
-  if (!root || refs.size() < 7 || refs[3] == 0) return false;
+  if (!root || refs.size() < 6 || refs[3] == 0) return false;
   const auto* sourceStyle = dwg_resolve_handle_silent(dwg, refs[3]);
-  const auto* groupObject = dwg_resolve_handle_silent(dwg, refs.back());
-  if (!sourceStyle || !groupObject) return false;
-  const auto styleStrings = CivilStringStart(*sourceStyle), groupStrings = CivilStringStart(*groupObject);
-  if (!styleStrings || !groupStrings) return false;
+  if (!HasCivilClass(dwg, sourceStyle, "AECC_TABLE_STYLE")) return false;
+  const auto styleStrings = CivilStringStart(*sourceStyle);
+  if (!styleStrings) return false;
   const auto style = libredwgcivil::DecodeTableStyle(sourceStyle->unknown_bits, sourceStyle->num_unknown_bits,
                                                     *styleStrings, sourceStyle->stringstream_size);
   std::unordered_set<int> known;
   std::unordered_map<int, const SurveyPoint*> points;
   for (const auto& point : st.drawing.surveyPoints) { known.insert(point.id); points.emplace(point.id, &point); }
-  const auto group = libredwgcivil::DecodePointGroup(groupObject->unknown_bits, groupObject->num_unknown_bits,
-      *groupStrings, groupObject->stringstream_size, known);
-  if (!style || !group || !group->membersDecoded || segment->firstRow >= group->members.size()) return false;
-  const auto preview = libredwgcivil::DecodeProxyGraphicPolylines(object.tio.entity->preview,
-                                                                 object.tio.entity->preview_size);
-  if (!preview || preview->size() != 1 || preview->front().size() != 5) return false;
+  if (!style) return false;
+  std::vector<int> members = segment->selectedPoints;
+  std::string linkedGroup;
+  if (members.empty() && root != &object) {
+    const auto rootStrings = CivilStringStart(*root);
+    if (!rootStrings) return false;
+    const auto rootSegment = libredwgcivil::DecodePointTable(root->unknown_bits, root->num_unknown_bits, *rootStrings);
+    if (!rootSegment) return false;
+    members = rootSegment->selectedPoints;
+  }
+  if (members.empty()) {
+    const auto* groupObject = dwg_resolve_handle_silent(dwg, refs.back());
+    if (!HasCivilClass(dwg, groupObject, "AECC_POINT_PG")) return false;
+    const auto groupStrings = CivilStringStart(*groupObject);
+    if (!groupStrings) return false;
+    const auto group = libredwgcivil::DecodePointGroup(groupObject->unknown_bits, groupObject->num_unknown_bits,
+        *groupStrings, groupObject->stringstream_size, known);
+    if (!group || !group->membersDecoded) return false;
+    members = group->members;
+    // Follow the imported group when it lists exactly these points in point-number order, so the
+    // refreshed rows match Civil 3D's. Otherwise keep the decoded rows.
+    const auto name = libredwgcad_detail::DecodeDwgString(group->name.c_str(), true);
+    const auto imported = std::find_if(st.drawing.pointGroups.begin(), st.drawing.pointGroups.end(),
+                                       [&](const PointGroup& g) { return g.name == name; });
+    if (imported != st.drawing.pointGroups.end() && imported->rule.explicitIds == members &&
+        std::is_sorted(members.begin(), members.end()))
+      linkedGroup = name;
+  }
+  if (segment->firstRow >= members.size()) return false;
   CadTable table;
   table.cols = static_cast<int>(style->columns.size());
   const auto sourceName = libredwgcad_detail::DecodeDwgString(style->name.c_str(), true);
   const auto target = std::find_if(st.drawing.tableStyles.begin(), st.drawing.tableStyles.end(),
       [&](const CadTableStyle& s) { return s.civilStyleName == sourceName; });
-  if (target == st.drawing.tableStyles.end()) return false;
+  if (target == st.drawing.tableStyles.end() || target->pointColumns.size() != style->columns.size()) return false;
   table.styleName = target->name;
   table.plottedHeightInches = target->textHeightInches;
   if (const auto* text = TextStyles::Find(st.drawing.textStyles, target->textStyleName)) table.fontFamily = text->fontFamily;
@@ -617,47 +642,57 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
   table.insY = static_cast<float>(segment->transform[7] - st.drawing.worldDocumentOriginY);
   table.insZ = static_cast<float>(segment->transform[11]);
   table.rotationRad = static_cast<float>(std::atan2(segment->transform[4], segment->transform[0]));
-  const auto& frame = preview->front();
-  table.width = static_cast<float>(std::hypot(frame[2].x - frame[3].x, frame[2].y - frame[3].y));
-  table.height = static_cast<float>(std::hypot(frame[0].x - frame[3].x, frame[0].y - frame[3].y));
-  if (table.width <= 0 || table.height <= 0) return false;
+  // An aligned proxy frame can supply the table's dimensions. A rotated Civil table can
+  // contain a small axis-aligned proxy box near its insertion, independent of its real grid.
+  const auto preview = libredwgcivil::DecodeProxyGraphicPolylines(object.tio.entity->preview,
+                                                                 object.tio.entity->preview_size);
+  bool hasFrame = false;
+  table.width = table.height = 0.f;
+  if (preview && preview->size() == 1 && preview->front().size() == 5) {
+    const auto& frame = preview->front();
+    hasFrame = std::hypot(frame[3].x - segment->transform[3], frame[3].y - segment->transform[7]) < 1.e-3 &&
+               std::abs(std::remainder(std::atan2(frame[2].y - frame[3].y, frame[2].x - frame[3].x) -
+                                      table.rotationRad, 2 * kPi)) < 1.e-5;
+    if (hasFrame) {
+      table.width = static_cast<float>(std::hypot(frame[2].x - frame[3].x, frame[2].y - frame[3].y));
+      table.height = static_cast<float>(std::hypot(frame[0].x - frame[3].x, frame[0].y - frame[3].y));
+      hasFrame = table.width > 0.f && table.height > 0.f;
+    }
+  }
   table.mergeTitleRow = true;
   table.surveyPointDataRows = true;
   table.cells.assign(style->columns.size(), std::string());
   table.cells.front() = target->title;
-  for (const auto& column : style->columns)
-    table.cells.push_back(libredwgcad_detail::DecodeDwgString(column.header.c_str(), true));
-  const std::size_t end = std::min(group->members.size(), segment->firstRow +
+  table.centerText = true;
+  const std::size_t end = std::min(members.size(), segment->firstRow +
                                  static_cast<std::size_t>(segment->maximumRows));
+  std::vector<CadTablePointRow> rows;
   for (std::size_t row = segment->firstRow; row < end; ++row) {
-    const auto found = points.find(group->members[row]);
+    const auto found = points.find(members[row]);
     if (found == points.end()) return false;
     const SurveyPoint& point = *found->second;
-    for (const auto& column : style->columns) {
-      const auto expression = libredwgcad_detail::DecodeDwgString(column.expression.c_str(), true);
-      if (expression == "<[16797697]>") { table.cells.push_back(std::to_string(point.id)); continue; }
-      if (expression == "<[167792643(2449)]>") { table.cells.push_back(point.rawDescription); continue; }
-      double number = 0;
-      if (expression.find("<[33574914(") == 0) number = point.elevation;
-      else if (expression.find("<[33574917(") == 0) number = point.northing + st.drawing.worldDocumentOriginY;
-      else if (expression.find("<[33574918(") == 0) number = point.easting + st.drawing.worldDocumentOriginX;
-      else return false;
-      int precision = -1;
-      for (int p = 0; p <= 8; ++p)
-        if (expression.find("|" + std::to_string(2385 + p) + "|") != std::string::npos) precision = p;
-      if (precision < 0) return false;
-      char text[128];
-      std::snprintf(text, sizeof(text), "%.*f", precision, number);
-      table.cells.emplace_back(text);
-    }
+    rows.push_back({point.id, point.northing + st.drawing.worldDocumentOriginY,
+                    point.easting + st.drawing.worldDocumentOriginX, point.elevation, point.rawDescription});
   }
+  // The DWG does not yet tell us a table's Static/Dynamic setting; Civil 3D's default, Dynamic, is assumed.
+  if (linkedGroup.empty()) table.surveyPointIds = members;
+  else table.surveyPointGroups = {linkedGroup};
+  // Segments of one Civil table share its root's handle as their set id, tagged by the top bit so it
+  // never meets an ADDPOINTTABLE id. stack 0: segments added later continue the imported spacing.
+  table.pointSplit.setId = root->handle.value | (std::uint64_t{1} << 63);
+  table.pointSplit.firstRow = static_cast<int>(segment->firstRow);
+  table.pointSplit.maxRows = static_cast<int>(segment->maximumRows);
+  table.pointSplit.gap = 0.5f * st.drawing.modelUnitsPerPlottedInch;
+  const auto cells = CadPointTableCells(*target, rows, table.surveyPointPrecision);
+  table.cells.insert(table.cells.end(), cells.begin(), cells.end());
   // Preserve the source's frame and the title/data cap heights. Civil's table rows have
   // three text heights of leading; the header absorbs its source frame's remaining height.
   const float dataHeight = target->textHeightInches * st.drawing.modelUnitsPerPlottedInch;
   const float titleHeight = target->titleTextHeightInches * st.drawing.modelUnitsPerPlottedInch;
   const float dataRows = static_cast<float>(end - segment->firstRow);
-  const float headerBand = table.height - titleHeight * 3.f - dataRows * dataHeight * 3.f;
-  if (headerBand <= 0) return false;
+  const float sourceHeader = table.height - titleHeight * 3.f - dataRows * dataHeight * 3.f;
+  const float headerBand = hasFrame && sourceHeader > 0.f ? sourceHeader
+      : target->headerTextHeightInches * st.drawing.modelUnitsPerPlottedInch * 3.f;
   table.rowWeights = {titleHeight * 3.f, headerBand};
   table.rowTextHeightsInches = {target->titleTextHeightInches, target->headerTextHeightInches};
   for (std::size_t row = segment->firstRow; row < end; ++row) {
@@ -675,8 +710,7 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
   }
   if (auto* font = Shx::Resolve(table.fontFamily); font && font->valid()) {
     table.columnWeights.assign(static_cast<std::size_t>(table.cols), 0.f);
-    const int rows = CadTableRowCount(table);
-    for (int row = 0; row < rows; ++row) {
+    for (int row = 0; row < CadTableRowCount(table); ++row) {
       const float cap = table.rowTextHeightsInches[static_cast<std::size_t>(row)] * st.drawing.modelUnitsPerPlottedInch;
       float rowHeight = cap * 3.f;
       for (int column = 0; column < table.cols; ++column) {
@@ -691,9 +725,14 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
   } else {
     // Missing fonts may change the distribution, but never the source insertion/frame bounds.
     // Retain the original bounds and make the metric substitution visible in the loss report.
-    const std::string reason = "AECC_POINT_TABLE(font unavailable: " + table.fontFamily + "; column proportions estimated, source frame retained)";
+    const std::string reason = "AECC_POINT_TABLE(font unavailable: " + table.fontFamily + "; column proportions estimated)";
     NoteSkip(skipHist, reason.c_str());
     CadTableFitColumnWeightsFromContent(&table, st.drawing.modelUnitsPerPlottedInch);
+  }
+  CadTableExpandWidthForColumnWeights(&table);
+  if (!hasFrame || sourceHeader <= 0.f) {
+    table.height = 0.f;
+    for (float height : table.rowWeights) table.height += height;
   }
   st.drawing.cadTables.push_back(std::move(table));
   st.drawing.cadTableAttrs.push_back(AttrFromEnt(dwg, object.tio.entity));

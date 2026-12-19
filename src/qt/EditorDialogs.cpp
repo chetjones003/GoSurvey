@@ -1,11 +1,12 @@
 #include "EditorWindow.hpp"
+#include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "GoSurvey/Qt/PdfWindow.hpp"
 #include "PdfPlot.hpp"
 #include "EditorAutosave.hpp"
 #include "DwgIo.hpp"
 #include "GsIo.hpp"
 #include "Project.hpp"
-#include "QtAccent.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorViewport.hpp"
 #include "EditorPointGroups.hpp"
 #include "EditorAlignmentLayout.hpp"
@@ -64,6 +65,7 @@
 #include <chrono>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QTabWidget>
 #include <QPainter>
 #include <functional>
@@ -75,6 +77,8 @@
 #include <QRadioButton>
 #include <QScreen>
 #include <QStyle>
+#include <QSettings>
+#include <type_traits>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -107,6 +111,7 @@ struct StyleManagerSpec {
 void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
   QDialog manager(parent);
   manager.setObjectName(spec.objectName);
+  OpenNearTopLeft(manager);
   manager.setWindowTitle(spec.title);
   manager.resize(760, 400);
   auto* root = new QVBoxLayout(&manager);
@@ -332,7 +337,7 @@ void EditorWindow::ShowSettings() {
   dialog->setObjectName("applicationSettings");
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Settings");
-  dialog->resize(600, 420);
+  dialog->resize(896, 594);
   // REQ-449: a category sidebar over a stack of pages. Controls stage their edit as a "commit"
   // closure; Apply/OK run them all, Cancel runs none.
   auto *outer = new QVBoxLayout(dialog);
@@ -342,25 +347,38 @@ void EditorWindow::ShowSettings() {
   sidebar->setObjectName("settingsCategories");
   sidebar->setFixedWidth(120);
   sidebar->setFrameShape(QFrame::NoFrame);
-  sidebar->setFocusPolicy(Qt::NoFocus);
+  sidebar->setAccessibleName("Settings categories");
   sidebar->setSpacing(0);
   const bool darkTheme = !qApp->property("cadLightTheme").toBool();
-  sidebar->setStyleSheet(darkTheme
+  const auto applySidebarTheme = [sidebar](bool dark) {
+    sidebar->setStyleSheet(QtApplyTheme(dark
       ? QStringLiteral(
-            "QListWidget { background:#15191d; border:1px solid #2e3740; border-radius:6px; padding:4px; outline:0; }"
+            "QListWidget { background:@n2@; border:1px solid @n5@; border-radius:6px; padding:4px; outline:0; }"
             "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
-            "QListWidget::item:hover:!selected { background:rgba(255,255,255,10); color:#f4f8fc; }"
-            "QListWidget::item:selected { background:#3c2a15; color:#fff8f0; border:1px solid #6b481f; font-weight:600; }")
+            "QListWidget::item:hover:!selected { background:rgba(255,255,255,10); color:@n19@; }"
+            "QListWidget::item:selected { background:@selection@; color:#fff8f0; border:1px solid @edge@; font-weight:600; }")
       : QStringLiteral(
-            "QListWidget { background:#ffffff; border:1px solid #cfd8e2; border-radius:6px; padding:4px; outline:0; }"
+            "QListWidget { background:@n1@; border:1px solid @n4@; border-radius:6px; padding:4px; outline:0; }"
             "QListWidget::item { padding:5px 9px; border-radius:4px; border:1px solid transparent; margin:1px 0; }"
-            "QListWidget::item:hover:!selected { background:rgba(24,38,56,8); color:#182028; }"
-            "QListWidget::item:selected { background:#f8e5cd; color:#1a2229; border:1px solid #d9a468; font-weight:600; }"));
+            "QListWidget::item:hover:!selected { background:rgba(24,38,56,8); color:@n20@; }"
+            "QListWidget::item:selected { background:@selection@; color:@n19@; border:1px solid @edge@; font-weight:600; }"),
+      dark));
+  };
+  applySidebarTheme(darkTheme);
   body->addWidget(sidebar);
   auto *pages = new QStackedWidget(dialog);
   pages->setObjectName("settingsPages");
   body->addWidget(pages, 1);
   auto commits = std::make_shared<std::vector<std::function<void()>>>();
+  auto* editorPrefs = new QSettings(dialog);
+  const auto stageField = [&](auto* target, auto* field, auto read, auto write) {
+    commits->push_back([target, field, read, write, original = (field->*read)()]() mutable {
+      const auto staged = (field->*read)();
+      if (staged != original) *target = static_cast<std::remove_reference_t<decltype(*target)>>(staged);
+      else (field->*write)(*target);
+      original = (field->*read)();
+    });
+  };
   auto newPage = [&](const char *title, const char *name) {
     auto *scroll = new QScrollArea(pages); // a tall category scrolls, so it does not set every page's height
     scroll->setWidgetResizable(true);
@@ -529,6 +547,11 @@ void EditorWindow::ShowSettings() {
     m_State.autosaveEnabled = autosaveEnabledBox->isChecked();
     m_State.autosaveIntervalMinutes = autosaveInterval->value();
   });
+  auto* fileDialogs = new QCheckBox("Use file dialogs for command-line file prompts", dialog);
+  fileDialogs->setObjectName("settingsFileDialogs");
+  fileDialogs->setChecked(editorPrefs->value("editor/fileDialog", true).toBool());
+  layout->addWidget(fileDialogs);
+  commits->push_back([fileDialogs, editorPrefs] { editorPrefs->setValue("editor/fileDialog", fileDialogs->isChecked()); });
   layout->addStretch();
 
   // ---- Display page (REQ-449) ------------------------------------------------------------
@@ -554,7 +577,7 @@ void EditorWindow::ShowSettings() {
     field->setMinimumHeight(24);
     field->setKeyboardTracking(false);
     form->addRow(title, field);
-    commits->push_back([field, value] { *value = field->value(); });
+    stageField(value, field, &QSpinBox::value, &QSpinBox::setValue);
     return field;
   };
   auto floatField = [&](QFormLayout *form, const char *name, const QString &title, float *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
@@ -564,9 +587,78 @@ void EditorWindow::ShowSettings() {
     field->setSingleStep(step); field->setSuffix(suffix); field->setValue(static_cast<double>(*value));
     field->setKeyboardTracking(false);
     form->addRow(title, field);
-    commits->push_back([field, value] { *value = static_cast<float>(field->value()); });
+    stageField(value, field, &QDoubleSpinBox::value, &QDoubleSpinBox::setValue);
     return field;
   };
+  auto checkField = [&](QFormLayout* form, const char* name, const QString& title, bool* value) {
+    auto* field = new QCheckBox(title, dialog);
+    field->setObjectName(name);
+    field->setChecked(*value);
+    form->addRow(field);
+    stageField(value, field, &QCheckBox::isChecked, &QCheckBox::setChecked);
+    return field;
+  };
+
+  auto* theme = new QComboBox(dialog);
+  theme->setObjectName("settingsAppearance");
+  theme->addItems({"Graphite", "Classic Light"});
+  theme->setCurrentIndex(darkTheme ? 0 : 1);
+  displayForm->addRow("Application theme", theme);
+  commits->push_back([this, theme, applySidebarTheme, initialTheme = theme->currentIndex()]() mutable {
+    if (theme->currentIndex() != initialTheme)
+      SetEditorAppearance(theme->currentIndex() == 1);
+    const bool light = qApp->property("cadLightTheme").toBool();
+    theme->setCurrentIndex(light ? 1 : 0);
+    applySidebarTheme(!light);
+    initialTheme = theme->currentIndex();
+  });
+
+  auto* backgroundRow = new QHBoxLayout;
+  auto* background = new QPushButton(dialog);
+  background->setObjectName("settingsViewportBackground");
+  auto* resetBackground = new QPushButton("Reset to default", dialog);
+  resetBackground->setObjectName("settingsResetViewportBackground");
+  backgroundRow->addWidget(background, 1);
+  backgroundRow->addWidget(resetBackground);
+  displayForm->addRow("Model viewport background", backgroundRow);
+  const auto setBackgroundSwatch = [background, resetBackground](const QColor& custom) {
+    const QColor color = custom.isValid() ? custom : QtDefaultModelBackground();
+    QPixmap swatch(28, 16);
+    swatch.fill(color);
+    background->setIcon(QIcon(swatch));
+    background->setIconSize(swatch.size());
+    background->setText(color.name().toUpper());
+    background->setProperty("customColor", custom);
+    resetBackground->setEnabled(custom.isValid());
+  };
+  setBackgroundSwatch(m_State.viewportUseCustomBackground ? m_Viewport->ModelBackgroundColor() : QColor());
+  connect(background, &QPushButton::clicked, dialog, [background, dialog, setBackgroundSwatch] {
+    const QColor custom = background->property("customColor").value<QColor>();
+    const QColor picked = QColorDialog::getColor(custom.isValid() ? custom
+        : QtDefaultModelBackground(), dialog, "Model viewport background");
+    if (picked.isValid()) setBackgroundSwatch(picked);
+  });
+  connect(resetBackground, &QPushButton::clicked, dialog, [setBackgroundSwatch] { setBackgroundSwatch(QColor()); });
+  commits->push_back([this, background] {
+    const QColor color = background->property("customColor").value<QColor>();
+    m_State.viewportUseCustomBackground = color.isValid();
+    if (color.isValid()) {
+      m_State.viewportBgR = static_cast<float>(color.redF());
+      m_State.viewportBgG = static_cast<float>(color.greenF());
+      m_State.viewportBgB = static_cast<float>(color.blueF());
+    }
+  });
+  checkField(displayForm, "settingsSmoothLines", "Smooth viewport lines", &m_State.gfxSmoothLineDisplay);
+  checkField(displayForm, "settingsRolloverTooltips", "Show drawing rollover tooltips", &m_State.displayShowRolloverTooltips);
+  auto* defaultVisualStyle = new QComboBox(dialog);
+  defaultVisualStyle->setObjectName("settingsDefaultVisualStyle");
+  for (const auto style : {VisualStyle::Wireframe2D, VisualStyle::Hidden, VisualStyle::Shaded})
+    defaultVisualStyle->addItem(VisualStyleName(style), static_cast<int>(style));
+  defaultVisualStyle->setCurrentIndex(defaultVisualStyle->findData(static_cast<int>(m_State.defaultDrawingDisplay.viewportVisualStyle)));
+  displayForm->addRow("Visual style for new blank drawings", defaultVisualStyle);
+  commits->push_back([this, defaultVisualStyle] {
+    m_State.defaultDrawingDisplay.viewportVisualStyle = static_cast<VisualStyle>(defaultVisualStyle->currentData().toInt());
+  });
   intField(displayForm, "settingsArcSmoothness", "Arc and circle smoothness", &m_State.displayArcCircleSmoothness, 8, 20000, " segments");
   floatField(displayForm, "settingsWheelZoomFactor", "Mouse wheel zoom step", &m_State.displayWheelZoomFactor, 1.01, 3.0, 0.01, 2, " x");
   auto setPrecisionSuffix = [](QSpinBox* field, int value) {
@@ -641,6 +733,7 @@ void EditorWindow::ShowSettings() {
   });
   auto *armLength = new QSlider(Qt::Horizontal, dialog);
   armLength->setObjectName("settingsCrosshairSize");
+  armLength->setToolTip("At 100%, the crosshair reaches all four edges of the viewport.");
   armLength->setMinimumHeight(24);
   armLength->setRange(1, 100); armLength->setValue(m_State.displayCrosshairSizePct);
   auto *armText = new QLabel(QString("%1%").arg(armLength->value()), dialog);
@@ -664,7 +757,7 @@ void EditorWindow::ShowSettings() {
     m_State.viewportCrosshairPickHalfPxX = m_State.viewportCrosshairPickHalfPxY = static_cast<float>(value);
     m_Viewport->update();
   });
-  floatField(cursorForm, "settingsSnapAperture", "Snap aperture", &m_State.objectSnapAperturePx, 4, 64, 1, 0, " px");
+  floatField(cursorForm, "settingsGripSize", "Grip picking tolerance", &m_State.gripSizePx, 2, 20, 1, 0, " px");
   // Apply/OK keep what is on screen; Cancel (or closing the window) restores the last saved look.
   commits->push_back([savedLook, readCursorLook] { *savedLook = readCursorLook(); });
   connect(dialog, &QDialog::rejected, this, [this, savedLook] {
@@ -747,12 +840,74 @@ void EditorWindow::ShowSettings() {
   layout->addWidget(rightClickButton, 0, Qt::AlignLeft);
   layout->addStretch();
 
+  layout = newPage("Object Snap", "settingsPageSnapping");
+  addHeading(layout, "Object Snap", "snappingSettingsHeading");
+  auto* snapForm = new QFormLayout;
+  layout->addLayout(snapForm);
+  checkField(snapForm, "settingsObjectSnap", "Enable object snap", &m_State.objectSnapEnabled);
+  checkField(snapForm, "settingsObjectSnapTracking", "Enable object snap tracking", &m_State.objectSnapTracking);
+  floatField(snapForm, "settingsSnapAperture", "Snap aperture", &m_State.objectSnapAperturePx, 4, 64, 1, 0, " px");
+  floatField(snapForm, "settingsSnapMarkerSize", "Marker half-size", &m_State.objectSnapGlyphHalfPx, 3, 48, 1, 0, " px");
+  const auto addSnapModes = [&](const char* title, std::initializer_list<std::pair<const char*, bool*>> modes) {
+    auto* group = new QGroupBox(title, dialog);
+    auto* grid = new QGridLayout(group);
+    int index = 0;
+    for (const auto& [label, value] : modes) {
+      auto* box = new QCheckBox(label, group);
+      box->setChecked(*value);
+      grid->addWidget(box, index / 2, index % 2);
+      stageField(value, box, &QCheckBox::isChecked, &QCheckBox::setChecked);
+      ++index;
+    }
+    layout->addWidget(group);
+  };
+  addSnapModes("Running object snaps", {
+      {"Endpoint", &m_State.objectSnapEndpoint}, {"Midpoint", &m_State.objectSnapMidpoint},
+      {"Center", &m_State.objectSnapCenter}, {"Geometric center", &m_State.objectSnapGeometricCenter},
+      {"Quadrant", &m_State.objectSnapQuadrant}, {"Intersection", &m_State.objectSnapIntersection},
+      {"Apparent intersection", &m_State.objectSnapApparentIntersection}, {"Perpendicular", &m_State.objectSnapPerpendicular},
+      {"Station", &m_State.objectSnapStation}, {"Node", &m_State.objectSnapNode},
+      {"Survey point", &m_State.objectSnapSurveyPoint}, {"Surface", &m_State.objectSnapSurface},
+      {"Point cloud", &m_State.objectSnapPointCloud}});
+  auto* snap3d = new QFormLayout;
+  layout->addLayout(snap3d);
+  checkField(snap3d, "settingsObjectSnap3d", "Enable 3D object snap", &m_State.objectSnap3dEnabled);
+  addSnapModes("Running 3D object snaps", {
+      {"Vertex", &m_State.objectSnap3dVertex}, {"Edge midpoint", &m_State.objectSnap3dMidpointEdge},
+      {"Nearest point on face", &m_State.objectSnap3dNearestFace}, {"Face center", &m_State.objectSnap3dCenterFace},
+      {"Knot", &m_State.objectSnap3dKnot}, {"Perpendicular to face", &m_State.objectSnap3dPerpendicular}});
+  layout->addStretch();
+
+  layout = newPage("MTEXT Editor", "settingsPageTextEditor");
+  addHeading(layout, "MTEXT Editor", "textEditorSettingsHeading");
+  const auto textEditorOption = [&](const char* key, const char* title, bool defaultValue) {
+    auto* box = new QCheckBox(title, dialog);
+    box->setChecked(editorPrefs->value(key, defaultValue).toBool());
+    layout->addWidget(box);
+    commits->push_back([key, box, editorPrefs] { editorPrefs->setValue(key, box->isChecked()); });
+  };
+  textEditorOption("editor/textToolbar", "Show the text formatting toolbar", true);
+  textEditorOption("editor/textRuler", "Show the text ruler", true);
+  textEditorOption("editor/textUppercase", "Type in uppercase", false);
+  layout->addStretch();
+
   // ---- Survey Points page (REQ-449) ----------------------------------------------------
   layout = newPage("Survey Points", "settingsPageSurveyPoints");
   addHeading(layout, "Survey Points", "surveyPointsSettingsHeading");
-  auto *surveyNote = new QLabel("How survey points and their labels look in the drawing.", dialog);
-  surveyNote->setWordWrap(true);
-  layout->addWidget(surveyNote);
+  auto* surveyForm = new QFormLayout;
+  layout->addLayout(surveyForm);
+  intField(surveyForm, "settingsSurveyPointPrecision", "Coordinate and elevation precision",
+           &m_State.surveyPointDisplayPrecision, 0, 12, " decimals");
+  addHeading(layout, "Defaults for new blank drawings", "surveyPointDefaultsHeading");
+  auto* pointDefaultsForm = new QFormLayout;
+  layout->addLayout(pointDefaultsForm);
+  auto& pointDefaults = m_State.defaultDrawingDisplay;
+  checkField(pointDefaultsForm, "settingsDefaultPointLabels", "Show point IDs", &pointDefaults.surveyPointShowIdInViewport);
+  floatField(pointDefaultsForm, "settingsDefaultPointMarker", "Marker span", &pointDefaults.surveyPointCrossSpanPlottedInches, .02, 2, .01, 2, " in plotted");
+  floatField(pointDefaultsForm, "settingsDefaultPointLabelHeight", "Label height", &pointDefaults.surveyPointLabelPlottedHeightInches, .04, .5, .01, 2, " in plotted");
+  floatField(pointDefaultsForm, "settingsDefaultPointLabelEast", "Label offset east", &pointDefaults.surveyLabelOffsetEastPlottedIn, -2, 4, .01, 2, " in plotted");
+  floatField(pointDefaultsForm, "settingsDefaultPointLabelNorth", "Label offset north", &pointDefaults.surveyLabelOffsetNorthPlottedIn, -2, 4, .01, 2, " in plotted");
+  floatField(pointDefaultsForm, "settingsDefaultPointLeader", "Leader arrow size", &pointDefaults.surveyLabelLeaderArrowPx, 2, 30, 1, 0, " px");
   auto *surveyDisplay = new QPushButton("Survey point display…", dialog);
   surveyDisplay->setObjectName("surveyPointDisplaySettings");
   layout->addWidget(surveyDisplay, 0, Qt::AlignLeft);
@@ -770,7 +925,7 @@ void EditorWindow::ShowSettings() {
   buttons->button(QDialogButtonBox::Cancel)->setObjectName("settingsCancel");
   outer->addWidget(buttons);
   // REQ-201: a failed write is shown and keeps the window open, never a silent "saved".
-  auto applyAll = [this, commits, saveStatus, templatePath] {
+  auto applyAll = [this, commits, editorPrefs, saveStatus, templatePath] {
     const auto path = templatePath->text().toUtf8();
     if (path.size() > static_cast<int>(sizeof(m_State.defaultDrawingTemplatePathUtf8) - 1)) {
       saveStatus->setText("The default drawing-template path is too long. Choose a shorter path; "
@@ -781,7 +936,9 @@ void EditorWindow::ShowSettings() {
     SyncAutosaveSettings();
     BumpCadGpuCache(m_State);
     Refresh();
-    if (!SaveUserStartupPrefs(m_State)) {
+    editorPrefs->sync();
+    const bool startupPrefsSaved = SaveUserStartupPrefs(m_State);
+    if (!startupPrefsSaved || editorPrefs->status() != QSettings::NoError) {
       saveStatus->setText("Your settings could not be saved. Check folder permissions and try again. They stay active until GoSurvey closes.");
       return false;
     }
@@ -803,6 +960,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
   }
   auto* dialog = new QDialog(this);
   dialog->setObjectName("surveyPointDisplay");
+  OpenNearTopLeft(*dialog);
   dialog->setProperty("documentGeneration", QVariant::fromValue<qulonglong>(m_DocumentGeneration));
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Survey point display");
@@ -1459,7 +1617,7 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.addPointTableDialogRequested) {
     m_State.addPointTableDialogRequested = false;
     m_ModalOpen = true;
-    ShowAddPointTableDialog(this, m_State, m_Log);
+    ShowAddPointTableDialog(this, *m_Viewport, m_State, m_Log);
     m_ModalOpen = false;
     Refresh();
   } else if (m_State.showPointGroupManagerWindow) {
@@ -1482,6 +1640,10 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.showSelectionCyclingWindow) {
     m_State.showSelectionCyclingWindow = false;
     ShowSelectionList();
+  } else if (m_State.pendingOutlierInspector) {
+    auto outliers = std::move(*m_State.pendingOutlierInspector);
+    m_State.pendingOutlierInspector.reset();
+    ShowOutlierInspector(std::move(outliers));
   } else if (m_State.showViewManagerWindow) {
     m_State.showViewManagerWindow = false;
     ShowViewManager();
@@ -1532,8 +1694,8 @@ void EditorWindow::ShowViewManager() {
   current->setObjectName("viewManagerCurrentView");
   const bool darkViews = palette().color(QPalette::Window).lightness() < 128;
   current->setStyleSheet(darkViews
-      ? QtApplyAccent("background:#1d2227;color:#edf3f7;border:1px solid #2e3740;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", true)
-      : QtApplyAccent("background:#ffffff;color:#1f2730;border:1px solid #cfd8e2;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", false));
+      ? QtApplyTheme("background:@n3@;color:@n19@;border:1px solid @n5@;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", true)
+      : QtApplyTheme("background:@n1@;color:@n19@;border:1px solid @n4@;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", false));
   layout->addWidget(current);
 
   auto* tabs = new QTabWidget(&dialog);
@@ -1543,8 +1705,8 @@ void EditorWindow::ShowViewManager() {
   views->setSelectionMode(QAbstractItemView::SingleSelection);
   views->setSpacing(5);
   views->setStyleSheet(darkViews
-      ? QtApplyAccent("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:#1d2227;border:1px solid #2e3740;border-radius:5px;padding:6px 8px;color:#e6eef4} QListWidget::item:hover:!selected{background:#242b32;border-color:#44525f;} QListWidget::item:selected{background:#3c2a15;border:1px solid @strong@;color:#fff8f0}", true)
-      : QtApplyAccent("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:#f8fafc;border:1px solid #d4dde6;border-radius:5px;padding:6px 8px;color:#1f2831} QListWidget::item:hover:!selected{background:#edf2f7;border-color:#aebbc8;} QListWidget::item:selected{background:#f8e5cd;border:1px solid @strong@;color:#1a2229}", false));
+      ? QtApplyTheme("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:@n3@;border:1px solid @n5@;border-radius:5px;padding:6px 8px;color:@n19@} QListWidget::item:hover:!selected{background:@n4@;border-color:@n7@;} QListWidget::item:selected{background:@selection@;border:1px solid @strong@;color:#fff8f0}", true)
+      : QtApplyTheme("QListWidget{border:0;background:transparent;padding:4px;} QListWidget::item{background:@n1@;border:1px solid @n4@;border-radius:5px;padding:6px 8px;color:@n19@} QListWidget::item:hover:!selected{background:@n2@;border-color:@n6@;} QListWidget::item:selected{background:@selection@;border:1px solid @strong@;color:@n19@}", false));
   auto* ucsList = new QListWidget(tabs);
   ucsList->setObjectName("viewManagerSavedUcs");
   ucsList->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -1682,6 +1844,7 @@ void EditorWindow::ShowCreatePoints() {
   if (findChild<QDialog*>("createPoints")) return;
   auto* dialog = new QDialog(this);
   dialog->setObjectName("createPoints");
+  OpenNearTopLeft(*dialog);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowTitle("Create Survey Points");
   auto* layout = new QFormLayout(dialog);
@@ -2770,6 +2933,18 @@ bool EditorWindow::RunPdfSmokeChecks(const QString& path, QString& error) {
   PdfWindow viewer(nullptr);
   if (!viewer.LoadFile(path, error)) return false;
   viewer.show();
+  auto* titleBar = viewer.findChild<QWidget*>("editorTitleBar", Qt::FindDirectChildrenOnly);
+  auto* caption = titleBar ? titleBar->findChild<QLabel*>("windowBrandTitle") : nullptr;
+  if (!caption || !titleBar->isVisible() || caption->text().contains("[*]")) {
+    error = "PDF viewer did not show its custom title bar";
+    return false;
+  }
+  viewer.setWindowModified(true);
+  if (!caption->text().endsWith('*')) {
+    error = "PDF viewer title bar did not show the unsaved changes marker";
+    return false;
+  }
+  viewer.setWindowModified(false);
   QElapsedTimer renderWait;
   renderWait.start();
   while (viewer.IsBusy() && renderWait.elapsed() < 5000)
@@ -2783,13 +2958,14 @@ bool EditorWindow::RunPdfSmokeChecks(const QString& path, QString& error) {
   QTimer dismiss;
   connect(&dismiss, &QTimer::timeout, &viewer, [&] {
     if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
-      extractDialogOpened = dialog->windowTitle() == "Extract PDF pages";
+      auto* dialogBar = dialog->findChild<QWidget*>("editorTitleBar", Qt::FindDirectChildrenOnly);
+      extractDialogOpened = dialog->windowTitle() == "Extract PDF pages" && dialogBar && dialogBar->isVisible();
       dialog->reject();
     }
   });
   dismiss.start(1);
   Submit("PDFSPLIT");
-  if (!extractDialogOpened) error = "PDFSPLIT did not open the page range dialog";
+  if (!extractDialogOpened) error = "PDFSPLIT did not show the page range dialog with a custom title bar";
   return extractDialogOpened;
 }
 

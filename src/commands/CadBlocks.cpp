@@ -449,6 +449,17 @@ bool ImportCadBlocksFromPath(AppCommandState& dest, const char* pathUtf8, std::v
   return ImportCadBlocksFromPathImpl(dest, pathUtf8, log, true) >= 0;
 }
 
+// The point-marker folders live here, not in blocks/CadPointMarkerLibrary.cpp, because this file
+// already owns the Commands -> AppPaths edge (see dependency-baseline.json).
+std::filesystem::path CadBundledPointMarkerDir() {
+  return ResolveBundledAssetPath(std::filesystem::path("resources") / "blocks" / "point-markers");
+}
+
+std::filesystem::path CadUserPointMarkerDir() {
+  const std::filesystem::path root = UserDataDirectory();
+  return root.empty() ? root : root / "blocks" / "point-markers";
+}
+
 std::filesystem::path CadFittingLibraryExportDir() {
   const std::filesystem::path base = UserDataDirectory();
   if (base.empty())
@@ -740,9 +751,8 @@ bool PickSolidFaceAcrossDrawing(const AppCommandState& st, const ray3d::Ray& ray
   const auto trySolid = [&](const CadSolidPtr& sp, int solidIndex) {
     if (!sp)
       return;
-    const auto ce = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (ce == st.solidDisplayCache.end() || ce->empty())
+    const CadSolidTessellation* ce = FindSolidTessellation(st, sp);
+    if (ce == nullptr || ce->empty())
       return;
     solidpick::Pick p;
     if (!solidpick::PickSubObject(*sp, ce->triVerts, ce->triFaceIds, ray, tol, &p))
@@ -784,9 +794,8 @@ bool RayHitAnySolidFace(const AppCommandState& st, const ray3d::Ray& ray, CadSol
   const auto trySolid = [&](const CadSolidPtr& sp) {
     if (!sp)
       return;
-    const auto ce = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (ce == st.solidDisplayCache.end() || ce->empty())
+    const CadSolidTessellation* ce = FindSolidTessellation(st, sp);
+    if (ce == nullptr || ce->empty())
       return;
     for (size_t i = 0, ti = 0; i + 8 < ce->triVerts.size(); i += 9, ++ti) {
       const ray3d::Vec3 a{ce->triVerts[i], ce->triVerts[i + 1], ce->triVerts[i + 2]};

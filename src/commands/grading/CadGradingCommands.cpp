@@ -423,7 +423,7 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
         rebuilt.strips = std::make_shared<const std::vector<std::vector<double>>>(
             std::vector<std::vector<double>>{std::move(ring)});
       }
-      rebuilt.mode = it->mode;  // ADR-0017: how it may move is the user's, not the grading's
+      rebuilt.mode = it->mode;  // ADR-0019: how it may move is the user's, not the grading's
       rebuilt.edge = it->edge;
       candidate.gradingMembers[static_cast<size_t>(
           it - group.gradingMembers.begin())] = std::move(rebuilt);
@@ -541,7 +541,7 @@ bool HasDaylightGrading(const std::vector<CadGradingGroupMember>& members,
   return false;
 }
 
-/// ADR-0017: GRADINGGROUP <name>, Mode <m>[, <member>] / Edge <e>[, <member>]: on the member named, or else on the
+/// ADR-0019: GRADINGGROUP <name>, Mode <m>[, <member>] / Edge <e>[, <member>]: on the member named, or else on the
 /// selected members. One undo step; the group's surface does not change.
 void SetGradingMemberMoves(AppCommandState& st, size_t groupIx, bool setMode, std::string value,
                            const std::string& memberName, std::vector<std::string>& log) {
@@ -620,7 +620,7 @@ std::string LockedVertexText(const AppCommandState& st, const CadGradingVertexLo
   return "\"" + name + "\" vertex at " + at + ", elevation " + FormatLinear(z, p);
 }
 
-/// ADR-0017: GRADINGGROUP <name>, Lock <x> <y> holds the member vertex nearest (x, y), within half a foot, at its
+/// ADR-0019: GRADINGGROUP <name>, Lock <x> <y> holds the member vertex nearest (x, y), within half a foot, at its
 /// elevation; Unlock <x> <y> lets the nearest lock go. One undo step; the group's surface does not change.
 void SetGradingVertexLock(AppCommandState& st, size_t groupIx, bool lock, const std::string& value,
                           std::vector<std::string>& log) {
@@ -919,7 +919,7 @@ void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name,
     if (group.gradingMembers.size() != oldSize) changed.push_back(i);
   }
   for (auto& infill : infills) {
-    for (const auto& surface : st.drawing.cadSurfaces)  // ADR-0017: refreshing a boundary keeps how it may move
+    for (const auto& surface : st.drawing.cadSurfaces)  // ADR-0019: refreshing a boundary keeps how it may move
       for (const auto& old : surface.gradingMembers)
         if (old.gradingId == infill.gradingId) {
           infill.mode = old.mode;

@@ -87,6 +87,10 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       dpy -= st.drawing.worldDocumentOriginY;
       const double cmx = 0.5 * (a.dimExt1X + a.dimExt2X), cmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
       a.dimSignedOffset = (dpx - cmx) * n0x + (dpy - cmy) * n0y;
+      // The label follows the dimension line, as the DIM commands set it (DIMTIH may still turn it level).
+      float gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0, gmeas = 0;
+      if (CadDimAlignedGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
+        a.rotationRad = CadDimReadableTextRotation(std::atan2(gty, gtx));
     } else {
       a.kind = CadAnnotation::Kind::DimLinear;
       // AutoCAD's rotated linear dimension: the dimension line's angle (group 50), turned through
@@ -110,6 +114,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       double gmeas = 0.0;
       if (!CadDimLinearGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
         return false;  // no measurable span along the stored angle
+      a.rotationRad = CadDimReadableTextRotation(std::atan2(gty, gtx));
     }
   } else if (ty == DWG_TYPE_DIMENSION_ANG3PT) {
     if (centerOrDefPt == nullptr || xline1 == nullptr || xline2 == nullptr)
@@ -141,7 +146,8 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
   // A user-overridden DIMENSION text (DXF 1) takes priority over the geometry-derived label
   // above, matching what AutoCAD itself shows for the entity.
   if (common->user_text != nullptr) {
-    const std::string userText = FromT(dwg, common->user_text);
+    // MTEXT contents, like any AutoCAD dimension text: "\A1;90\U+00B001'33"" shows as 90°01'33".
+    const std::string userText = AcadMtextToRichWire(FromT(dwg, common->user_text));
     if (!userText.empty() && userText != "<>") a.dimensionTextOverride = userText;
     if (!userText.empty() && userText != "<>")  // AutoCAD's "use the measured value" placeholder
       a.text = userText;
@@ -149,6 +155,8 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
   if (ownerEnt != nullptr) {
     a.annotative = ImportEedMarksAnnotative(dwg, ownerEnt);
     ImportAnnotativeVisibilityFromEntityEed(ownerEnt, &a.annotativeVisibleScaleNames);
+    DwgImportAnnotativeScaleNames(dwg, ownerEnt, &a.annotativeVisibleScaleNames);
+    a.annotative = a.annotative || !a.annotativeVisibleScaleNames.empty();
   }
   st.drawing.cadAnnotations.push_back(a);
   st.drawing.cadAnnotationAttrs.push_back(at);

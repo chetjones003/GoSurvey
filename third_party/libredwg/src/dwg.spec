@@ -344,6 +344,9 @@ DWG_ENTITY (ATTRIB)
 
   SUBCLASS (AcDbAttribute);
   DXF {
+    SINCE (R_2010b) {
+      VALUE_RC (0, 280); // class version, as AutoCAD writes it
+    }
     FIELD_T (tag, 2);
     FIELD_RC (flags, 70);
     LOG_FLAG_ATTDEF
@@ -352,8 +355,16 @@ DWG_ENTITY (ATTRIB)
     LOG_VERT_ALIGNMENT
     SINCE (R_2004a) {
       FIELD_RC (is_locked_in_block, 280);
-      SUBCLASS (AcDbXrecord);
-      FIELD_RC (keep_duplicate_records, 280);
+    }
+    // AutoCAD writes the AcDbXrecord marker, its 280 and the 70 MText flag only before a
+    // multiline attribute's embedded MTEXT. On a single-line ATTRIB it reads them as the start
+    // of that MTEXT, finds the entity ending instead and discards the whole drawing.
+    SINCE (R_2018b) {
+      if (FIELD_VALUE (mtext_type) > 1) {
+        SUBCLASS (AcDbXrecord);
+        FIELD_RC (keep_duplicate_records, 280);
+        FIELD_RC (mtext_type, 70);
+      }
     }
   }
   SINCE (R_2010b)
@@ -363,7 +374,7 @@ DWG_ENTITY (ATTRIB)
     }
   SINCE (R_2018b)
     {
-      FIELD_RC (mtext_type, 70); // 1=single line, 2=multi line attrib, 4=multi line attdef
+      FIELD_RC (mtext_type, 0); // 1=single line, 2=multi line attrib, 4=multi line attdef; DXF 70 above
       if (FIELD_VALUE (mtext_type) > 1)
         CALL_SUBCLASS (_obj, ATTRIB, AcDbMTextObjectEmbedded);
     }
@@ -557,7 +568,10 @@ DWG_ENTITY (ATTDEF)
     VALUE_RC (0, 280); // 0 = 2010+ (class_version)
     FIELD_T (prompt, 3);
     FIELD_T (tag, 2);
-    FIELD_RC (mtext_type, 70);
+    // Group 70 is the attribute flags (1 invisible, 2 constant, 4 verify, 8 preset). Writing
+    // mtext_type here (1 = single line) made AutoCAD read every definition as invisible.
+    FIELD_RC (flags, 70);
+    LOG_FLAG_ATTDEF
     SINCE (R_13b1) {
       FIELD_BS0 (field_length, 73); // unused
       FIELD_BS0 (vert_alignment, 74);
@@ -3808,7 +3822,11 @@ DWG_TABLE (LAYER)
   }
   SINCE (R_13b1) {
     DXF {
-      if (FIELD_VALUE (color.index) == 256) {
+      if (FIELD_VALUE (color.method) == 0xc2) {
+        // A true-color layer: group 62 is the nearest ACI, so the off sign below has a
+        // non-zero value to mark.
+        FIELD_VALUE (color.index) = dwg_find_nearest_color_index (FIELD_VALUE (color.rgb));
+      } else if (FIELD_VALUE (color.index) == 256) {
         FIELD_VALUE (color.index) = FIELD_VALUE (color.rgb) & 0xFF;
       }
       // DXF group 62 is negative iff the layer is off. Derive the sign from

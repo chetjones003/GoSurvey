@@ -1,4 +1,4 @@
-# Issue #1783 / ADR-0017 - DRAIN places drains that Grading Optimization must meet: a Fixed rim, or a Free rim
+# Issue #1783 / ADR-0019 - DRAIN places drains that Grading Optimization must meet: a Fixed rim, or a Free rim
 # within a range, with an optional sump. Each change is one undo step; drains survive DWG save and reopen.
 
 NEW

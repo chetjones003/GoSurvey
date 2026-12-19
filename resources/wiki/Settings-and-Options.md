@@ -2,11 +2,16 @@
 
 **View → Settings…**, **`OPTIONS`** / **`OP`** / **`SETTINGS`**, or right-click in the viewport ▸ **Options…**
 
-The dialog has eleven tabs. **Apply** writes the settings to
-`%APPDATA%\GoSurvey\gosurvey-user.json` and confirms `Settings applied (gosurvey-user.json).`;
-a failure says *Error: failed to write gosurvey-user.json (check directory permissions).*
+Choose a category in the sidebar. **Apply** saves your changes and keeps Settings open.
+**OK** saves and closes it. **Cancel** discards changes made since the last Apply.
 
-The top of the dialog reports the **Current profile** (`<<GoSurvey>>`) and the **Current drawing**.
+**Display** includes the application theme, the model viewport background, line smoothing,
+rollover tooltips, and the visual style for new blank drawings. **Use theme color** resets the
+model background. Paper layouts keep their sheet color.
+
+**Object Snap** contains the running 2D and 3D snap modes, tracking, aperture, and marker size.
+**MTEXT Editor** controls the formatting toolbar, ruler, and uppercase typing for text editing.
+**Survey Points** includes display precision and marker and label defaults for new blank drawings.
 
 ![Options dialog](wiki-img:12-options.png)
 
@@ -92,11 +97,9 @@ Recovery files are cleaned up automatically when a drawing is saved or closed no
 
 ### Crosshair
 
-**Crosshair size**, **Crosshair details**, **Color**, **Line thickness (px)**.
-
-Crosshair appearance, including `CROSSHAIR3D`, background, object snaps, and screen-pixel
-text and dimension controls apply across tabs. The active drawing carries its own visual style
-and `ISOLINES` value. **Settings → Drafting** sets the isoline default for new blank drawings.
+In **Settings → Drafting**, choose the crosshair size, color, and pickbox size. The
+crosshair lines are one physical pixel wide. At **100%**, both lines extend to the
+edges of the viewport from any cursor position.
 
 ### Zoom
 
@@ -222,7 +225,7 @@ The object-snap and survey-point display settings.
 | Setting | Default | What it controls |
 |---|---|---|
 | **Enable object snap** | On | Same switch as `F3` and the status-bar **OSNAP** button |
-| **Aperture (screen px)** | 14.0 | How near the cursor must be, in screen pixels, for a snap to be offered |
+| **Aperture (screen px)** | 14.0 | Diameter of the snap target circle, in screen pixels: a snap is offered within half of it of the cursor |
 | **Snap indicator half-size (px)** | 15.0 | Size of the snap glyph drawn at the candidate point |
 
 Then the eight snap types:

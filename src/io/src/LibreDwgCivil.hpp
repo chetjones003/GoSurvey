@@ -47,6 +47,7 @@ struct FeatureLineRecord {
 struct PointTableRecord {
   uint32_t maximumRows = 0;
   uint32_t firstRow = 0;
+  std::vector<int> selectedPoints;
   std::array<double, 16> transform{};
 };
 

@@ -68,7 +68,7 @@ struct Viewport {
   };
   // REQ-490: optional copied paper-space clipping boundary. Empty keeps the rectangular fast path.
   std::vector<ClipVertex> clipBoundary;
-  double modelCenterX = 0.0;  // model-space point shown at the viewport's center
+  double modelCenterX = 0.0;  // World model-space point shown at the viewport's center.
   double modelCenterY = 0.0;
   float scaleModelPerPaperIn = 50.f;  // model units per paper inch (AutoCAD viewport scale)
   // Independent annotative scale selection (REQ-113 / issue #1013). Empty on legacy/imported state

@@ -1257,13 +1257,24 @@ dxf_CMC (Bit_Chain *restrict dat, Dwg_Color *restrict color, const int dxf,
           VALUE_RS (257, dxf);
           return;
         }
-      if (!opt || color->index || color->method == 0xc1)
+      if (color->method == 0xc2)
         {
+          // A true color: group 62 is its nearest ACI (keeping the sign that marks an off
+          // layer) and group 420 the 24-bit RGB without the DWG method byte, as AutoCAD writes
+          // them. 62 = 0 means ByBlock, and AutoCAD rejects the method byte as out of range.
+          if (color->index == 0 || abs (color->index) > 255)
+            color->index = dwg_find_nearest_color_index (color->rgb);
           VALUE_RSd (color->index, dxf);
+          VALUE_RL (color->rgb & 0x00ffffff, dxf + 420 - 62);
         }
-      if (color->method != 0xc2)
-        return;
-      VALUE_RL (color->rgb, dxf + 420 - 62);
+      else
+        {
+          if (!opt || color->index || color->method == 0xc1)
+            {
+              VALUE_RSd (color->index, dxf);
+            }
+          return;
+        }
       if (color->flag & 2 && color->book_name)
         {
           char name[256];

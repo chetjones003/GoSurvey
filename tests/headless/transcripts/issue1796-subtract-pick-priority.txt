@@ -1,0 +1,77 @@
+# GitHub #1796 — what a click takes inside a solid's outline, and SUBTRACT's second selection.
+#
+# 1. In 2D Wireframe nothing hides anything, so the object nearest the cursor wins. Before the fix
+#    the solid nearer the EYE won: in an isometric view the far top rim of the flange runs behind the
+#    bore circle on screen, so it took every click aimed at the circle.
+# 2. While SUBTRACT asks what to subtract, its source neither answers a click nor hides what is
+#    inside it. Before the fix a click on or near the source took the source, which the command then
+#    discarded: no cutter was picked and no selection box opened.
+#
+# SELECTCLICK aims the camera's ray at a world point and sends the click the way the viewport does.
+
+# --- 1. A circle inside the flange, 2D Wireframe, SW Isometric ----------------------------------
+NEW
+CMD VS 2D
+CMD CYLINDER 0,0,0 10 4
+CMD CIRCLE
+CMD 0,0,0
+CMD 2
+VIEWANGLES 225 35.264
+CMD SUBTRACT
+SELECTCLICK 10 0 4
+EXPECT SELECTED 1
+CMD
+SELECTCLICK 2 0 0
+EXPECT SELECTED 1
+CMD
+EXPECT LOG "1 solid(s) combined into 1 solid."
+EXPECT LOG "volume 1206.3716"
+
+# --- 2. The bore cylinder inside the flange, Shaded, SW Isometric --------------------------------
+NEW
+CMD VS SHADED
+CMD CYLINDER 0,0,0 10 4
+CMD CYLINDER 0,0,-1 2 6
+VIEWANGLES 225 35.264
+CMD SUBTRACT
+SELECTCLICK 10 0 4
+EXPECT SELECTED 1
+CMD
+SELECTCLICK 2 0 5
+EXPECT SELECTED 1
+CMD
+EXPECT LOG "2 solid(s) combined into 1 solid."
+EXPECT LOG "volume 1206.3716"
+
+# --- 3. A press just off the source's rim opens a selection box ----------------------------------
+NEW
+CMD VS SHADED
+CMD CYLINDER 0,0,0 10 4
+CMD CYLINDER 0,0,-1 2 6
+VIEWANGLES 225 35.264
+CMD SUBTRACT
+SELECTCLICK 10 0 4
+CMD
+SELECTCLICK 10.5 0 4
+EXPECT SELECTED 0
+EXPECT LOG "a box corner is armed"
+CLICK -16 -16
+EXPECT SELECTED 2
+CMD
+EXPECT LOG "volume 1206.3716"
+EXPECT SOLIDS 1
+
+# --- 4. A tie in cursor distance goes to the nearer object, 2D Wireframe, plan --------------------
+# The circle sits directly under the flange's top rim; the rim is nearer the eye, so it wins.
+NEW
+CMD VS 2D
+CMD CYLINDER 0,0,0 10 4
+CMD CIRCLE
+CMD 0,0,-5
+CMD 10
+CMD SUBTRACT
+SELECTCLICK 10 0 4
+EXPECT SELECTED 1
+CMD
+EXPECT LOG "select solids/circles to subtract"
+ESC

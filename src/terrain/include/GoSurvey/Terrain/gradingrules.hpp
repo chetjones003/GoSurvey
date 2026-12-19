@@ -1,6 +1,6 @@
 #pragma once
 
-/// Issue #1783 / ADR-0017: the measures Grading Optimization's rules judge an answer by. Pure array functions over a
+/// Issue #1783 / ADR-0019: the measures Grading Optimization's rules judge an answer by. Pure array functions over a
 /// surface's vertices and triangles, so each can be tested alone; Commands resolves a rule to the arrays it measures.
 
 #include <GoSurvey/Terrain/surfacequery.hpp>

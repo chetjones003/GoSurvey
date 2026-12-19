@@ -1,6 +1,6 @@
 #pragma once
 
-// ADR-0017: what a Grading Optimization plan holds and how one trial moves the group, shared by the plan
+// ADR-0019: what a Grading Optimization plan holds and how one trial moves the group, shared by the plan
 // (CadGradingOptimizePlan.cpp) and the rules that judge a trial (CadGradingRules.cpp). Internal to grading.
 
 #include "grading/CadGradingDaylight.hpp"

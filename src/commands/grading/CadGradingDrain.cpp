@@ -1,4 +1,4 @@
-// Issue #1783 / ADR-0017: DRAIN places, edits, lists and removes drains: points the finished grade must meet at
+// Issue #1783 / ADR-0019: DRAIN places, edits, lists and removes drains: points the finished grade must meet at
 // their rim. A sump is sunk into the grading groups under it, so its cut is in their surface. Grading Optimization
 // pins a Fixed rim's member so the grade there, at the bottom of any sump, is the rim, and keeps a Free rim within
 // its range.

@@ -34,7 +34,7 @@ StepSubmitResult SolidPrimitiveSession::onBlankEnter(AppCommandState& st,
 
 void SolidPrimitiveSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                            std::vector<std::string>& log) {
-  SubmitSolidViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitSolidViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void SolidPrimitiveSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -507,7 +507,7 @@ void RegisterSolidCommands(CommandRegistry& reg) {
                CadExtrudeSelection(st, args, log);
            }});
   reg.Add({"revolve", "rev",
-           "Revolve a selected closed polyline or circle about an axis into a solid",
+           "Revolve a closed straight-edged polyline about an axis into a solid",
            CadCommandKind::Revolve, false, true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
              StartRevolveCommand(st, log);

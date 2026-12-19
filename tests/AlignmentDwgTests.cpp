@@ -586,3 +586,25 @@ TEST_CASE("Read alignment DWGs saved by AutoCAD", "[.alignment-acad-read]") {
     CHECK(in.drawing.alignments[i].Length() == Catch::Approx(st.drawing.alignments[i].Length()).margin(1e-6));
   }
 }
+
+TEST_CASE("A station label of an alignment on a locked layer does not drag (issue #1814)", "[alignment][issue1814]") {
+  AppCommandState st = RichRoad(false);
+  REQUIRE_FALSE(st.drawing.alignments[0].stationLabels.empty());
+  const alignment::StationOffsetLabelPlacement p = alignment::PlaceStationOffsetLabel(
+      st.drawing.alignments[0], st.drawing.alignments[0].stationLabels[0], st.displayLinearPrecision);
+  REQUIRE(p.onAlignment);
+  CadLayerRow layer; layer.name = "c-road"; layer.locked = true;  // matched case-insensitively
+  st.drawing.drawingLayerTable.push_back(layer);
+  std::vector<std::string> log;
+  CHECK_FALSE(TryBeginAlignmentLabelDrag(st, static_cast<float>(p.point.x), static_cast<float>(p.point.y), 1.f, &log));
+  CHECK_FALSE(st.alignLabelDragActive);
+  REQUIRE(log.size() == 1);
+  CHECK(log.back().rfind("Label drag", 0) == 0);
+  CHECK(log.back().find("locked layer") != std::string::npos);
+
+  st.drawing.drawingLayerTable.back().locked = false;
+  log.clear();
+  CHECK(TryBeginAlignmentLabelDrag(st, static_cast<float>(p.point.x), static_cast<float>(p.point.y), 1.f, &log));
+  CHECK(st.alignLabelDragActive);
+  CHECK(log.empty());
+}

@@ -1,6 +1,6 @@
 #pragma once
 
-// REQ-398 / ADR-0017: the daylight station loop, shared by GRADING and by Grading Optimization's re-daylight, so a
+// REQ-398 / ADR-0019: the daylight station loop, shared by GRADING and by Grading Optimization's re-daylight, so a
 // moved member's side slopes are exactly what GRADING would draw for it.
 
 #include "CadCommandsInternal.hpp"
@@ -47,7 +47,7 @@ struct GradingPlanCounts {
                                        size_t* vertex);
 [[nodiscard]] GradingPlanCounts CountGradingPlan(const GradingOptimizationPlan& plan);
 
-/// ADR-0017: writes the trial \p move back to the drawing as one undo step: raises the baselines and the other
+/// ADR-0019: writes the trial \p move back to the drawing as one undo step: raises the baselines and the other
 /// source lines, rewrites each re-run daylight line, and replaces the group at \p groupIx, storing \p settings on it.
 /// Changes nothing, and says why in \p log, when the trial fails or a source line has changed since \p plan was made.
 bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const GradingOptimizationPlan& plan,

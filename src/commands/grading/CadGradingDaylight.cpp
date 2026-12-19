@@ -1,4 +1,4 @@
-// REQ-398 / ADR-0017: the daylight station loop, shared by GRADING and Grading Optimization's re-daylight.
+// REQ-398 / ADR-0019: the daylight station loop, shared by GRADING and Grading Optimization's re-daylight.
 
 #include "grading/CadGradingDaylight.hpp"
 

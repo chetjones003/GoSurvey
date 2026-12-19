@@ -97,6 +97,57 @@ and `VIEWPOINTS — duplicate ID …`.
 
 ---
 
+## Point styles
+
+A point style sets how a point's **marker** is drawn. It works like a label style, but for the point
+itself. Manage point styles in **Toolspace → Settings → Point → Point Styles**:
+
+- Double-click a style, or right-click it and choose **Edit...**, to open the **Point Style** dialog.
+- Right-click a style and choose **Copy...** to start from it, or right-click the folder and choose
+  **New...**.
+- **Delete...** asks first. Points and point groups that used the style switch to **Standard**, or
+  to another remaining style if there is no Standard. The last style cannot be deleted.
+
+The dialog has the same tabs as Civil 3D:
+
+| Tab | What it sets |
+|---|---|
+| **Information** | Name, description, created by, and last modified by. The name must be unique. Names are not case-sensitive. |
+| **Marker** | An AutoCAD POINT, a custom marker (dot, none, plus, X, or tick, with an optional square and/or circle), or a block symbol (see **Block markers** below). Also the marker rotation angle, size, and orientation reference (Object, View, or World Coordinate System). |
+| **3D Geometry** | **Use Point Elevation**, **Flatten Points to Elevation** (uses Point Elevation), or **Exaggerate Points by Scale Factor** (uses Scale Factor). |
+| **Display** | For each view direction (Plan, Model, Section): the marker and label visibility, layer, colour, linetype, linetype scale, and lineweight. Layer **0** means the point's own layer. |
+| **Summary** | Every setting in one read-only list. |
+
+**Size options:**
+
+| Option | Size is |
+|---|---|
+| **Use drawing scale** | Plotted inches, scaled by the drawing or annotation scale |
+| **Use fixed scale** | Plotted inches, with fixed X/Y/Z scale factors for block markers |
+| **Use size in absolute units** | Drawing units |
+| **Use size relative to screen** | A percentage of the view height |
+
+**Block markers:** choose **Use AutoCAD BLOCK symbol for marker** and pick a block from the list:
+
+- **This Drawing**: blocks already defined in the drawing.
+- **Survey**, **Utilities**, **Vegetation**, **Signs and Site**, **Shapes**, **Arrows**: symbols that
+  ship with GoSurvey.
+- **User Symbols**: your own DWG or DXF symbol files. **Open Symbols Folder** opens
+  `<user data>/blocks/point-markers`. Copy files there and reopen the dialog to list them.
+- **Browse...**: any other DWG or DXF file.
+
+A block you pick from a symbol library is copied into the drawing when you click **OK** or
+**Apply**, together with any blocks nested inside it. If the drawing already has a block with that
+name, the drawing's own block is used. The block is drawn at its base point, scaled so its larger
+side matches the marker size.
+
+**OK** and **Apply** update every point that uses the style. Renaming a style keeps its points and
+point groups attached. The **Standard** style cannot be renamed or deleted, because new points use
+it. Each change is one undo step. In a read-only drawing the dialog opens for
+viewing only.
+
+---
+
 ## Point labels
 
 Each point can carry a label linked to it. The label follows the point when it moves, and is

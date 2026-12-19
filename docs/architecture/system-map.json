@@ -11715,6 +11715,19 @@
       "note": "Header comment says it is pure filesystem and environment queries. The implementation is Windows."
     },
     {
+      "path": "src/platform/CrashBuildCommit.cpp",
+      "lines": [
+        1,
+        11
+      ],
+      "system": "Windows",
+      "concern": "pe-build-identity",
+      "symbols": [
+        "CrashBuildInfo"
+      ],
+      "note": "Reports the git commit of the build; compiled every build so prebuilt libraries never carry a stale commit."
+    },
+    {
       "path": "src/platform/CrashBuildInfo.cpp",
       "lines": [
         1,
@@ -11731,7 +11744,7 @@
       "path": "src/platform/CrashBuildInfo.hpp",
       "lines": [
         1,
-        25
+        29
       ],
       "system": "Windows",
       "concern": "pe-build-identity",
@@ -12072,17 +12085,19 @@
       "note": "Headless stub for the PdfAttach.cpp seam, so the domain library links without pdfium, GL or WinRT."
     },
     {
-      "path": "src/qt/QtAccent.hpp",
+      "path": "src/qt/QtTheme.hpp",
       "lines": [
         1,
-        76
+        121
       ],
       "system": "Qt",
-      "concern": "chrome-accent",
+      "concern": "chrome-theme",
       "symbols": [
-        "QtAccent"
+        "QtNeutral",
+        "QtAccent",
+        "QtApplyTheme"
       ],
-      "note": "Qt chrome accent colour (REQ-436). Qt presentation constant."
+      "note": "Qt chrome theme colours: the neutral scale and the amber accent (REQ-436, #1820). Qt presentation constants."
     },
     {
       "path": "src/qt/QtAppearance.cpp",
@@ -16516,7 +16531,7 @@
       "src/geo maps to Survey. WebMercator.cpp is assigned to Network by exact file mapping.",
       "src/platform/ holds Network-owned MapTileService.* and the HttpFetch.hpp transport interface, both mapped to Windows. src/commands/CadOnlineMap.* is a Network controller under the Commands folder mapping. The update and telemetry folders are correctly mapped to Network.",
       "src/platform/CrashReporter.cpp and StartupFailure.cpp: the upload functions are Network, while the containing files are Windows (folder) and Debug (crash reporting). Split the upload functions out.",
-      "src/qt/ is mapped to Qt, but most of its files are GoSurveyEditor window, dialog, panel and palette workflow (see the GoSurveyEditor sections). Only the presentation adapters (QtAnnotations, QtAppearance, QtSplash, QtText, QtViewCube, QtAccent, NonDismissableDialog, PdfCanvas) and the DrawingDocumentTabBar widget are Qt; the tab lifecycle decisions are GoSurveyEditor (EditorWindow). Map the folder per file before enforcement."
+      "src/qt/ is mapped to Qt, but most of its files are GoSurveyEditor window, dialog, panel and palette workflow (see the GoSurveyEditor sections). Only the presentation adapters (QtAnnotations, QtAppearance, QtSplash, QtText, QtViewCube, QtTheme, NonDismissableDialog, PdfCanvas) and the DrawingDocumentTabBar widget are Qt; the tab lifecycle decisions are GoSurveyEditor (EditorWindow). Map the folder per file before enforcement."
     ],
     "namespaceGaps": [
       "ADR-0006 requires GoSurvey::<System> namespaces. NumFormat and AngleFormat use the global namespace (anglefmt_detail is global). StringUtil is namespace StringUtil. Core.cpp's detail is GoSurvey::Core::detail. Namespace work follows the move, not this audit.",

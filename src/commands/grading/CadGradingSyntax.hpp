@@ -1,6 +1,6 @@
 #pragma once
 
-// Issue #1783 / ADR-0017: how the grading commands are typed. Each command's usage message and its command-list
+// Issue #1783 / ADR-0019: how the grading commands are typed. Each command's usage message and its command-list
 // description quote the same text, so the two cannot drift apart.
 
 inline constexpr const char kGradingGroupSyntax[] =

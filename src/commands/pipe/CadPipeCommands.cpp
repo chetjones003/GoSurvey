@@ -1492,7 +1492,7 @@ bool HandlePipeFitTextInput(const std::string& line, AppCommandState& st, std::v
   if (!pf)
     return false;
   ray3d::Vec3 pt{};
-  if (!ParseSolidBasePoint(st, line, &pt, log, "PIPEFIT"))
+  if (!ParseSolidBasePoint(st, line, &pt, log, "PIPEFIT", nullptr, /*zInUcs=*/true))
     return true;
   const int runIdx = pf->runIndex;
   const CadPipePartType partType = pf->partType;
@@ -1617,7 +1617,7 @@ bool HandlePipeSplitTextInput(const std::string& line, AppCommandState& st, std:
   if (!ps)
     return false;
   ray3d::Vec3 pt{};
-  if (!ParseSolidBasePoint(st, line, &pt, log, "PIPESPLIT"))
+  if (!ParseSolidBasePoint(st, line, &pt, log, "PIPESPLIT", nullptr, /*zInUcs=*/true))
     return true;
   const int runIdx = ps->runIndex;
   TrySplitPipeRun(st, runIdx, pt, log);

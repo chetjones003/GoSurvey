@@ -26,6 +26,11 @@ class QtAnnotationTextCache {
 };
 
 struct AppCommandState;
+struct CadTable;
+struct EntityAttributes;
+/// Draw a table in paper inches using the same cells, styling and text layout as model space.
+void DrawQtPaperTable(QPainter& painter, const AppCommandState& state, const CadTable& table,
+                      const EntityAttributes* attrs, const QPointF& paperOrigin, double pixelsPerInch);
 struct Viewport;
 struct Camera;
 struct SurveyPointMovePreview {
@@ -38,6 +43,8 @@ struct SurveyPointMovePreview {
 float MeasureQtMtextHeight(float pixels, const std::string& wire, const std::string& family, float wrapWidthPx);
 // TEXT as the model view draws it (issue #1624): the stroke layout for an SHX font, else MeasureQtText.
 void MeasureQtDrawnText(float pixels, const std::string& wire, const std::string& family, float* width, float* height);
+/// Draw paper text at the painter's origin in the annotation's own axes.
+void DrawQtPaperAnnotationText(QPainter& painter, const CadAnnotation& annotation, double pixelsPerInch);
 void DrawQtModelAnnotations(QPainter& painter, const AppCommandState& state, float width, float height,
                             QtAnnotationTextCache& surveyLabels, const SurveyPointMovePreview* preview = nullptr);
 /// The model's text, dimensions, multileaders and tables as \p viewport shows them on its sheet, into a

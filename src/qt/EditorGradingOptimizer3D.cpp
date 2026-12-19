@@ -12,6 +12,7 @@
 
 #include <QMouseEvent>
 #include <QOpenGLContext>
+#include <QOpenGLTextureBlitter>
 #include <QOpenGLWidget>
 #include <QPainter>
 #include <QResizeEvent>
@@ -43,8 +44,8 @@ Rgb ToRgb(const QColor& c) { return {static_cast<float>(c.redF()), static_cast<f
 // The scene's rasters on a coarser node grid, in a frame centred on the site: x and y from the site's centre, z
 // exaggerated from its lowest point. The renderer and the overlay both draw in this frame.
 struct Grid {
-  const GradingOptimizationPicture* source = nullptr;
-  const GradingOptimizationPicture* movedSource = nullptr;
+  std::shared_ptr<const GradingOptimizationPicture> source;
+  std::shared_ptr<const GradingOptimizationPicture> movedSource;
   int nx = 0, ny = 0;
   std::vector<double> xs, ys;      // drawing-local plan coordinates of the node columns and rows
   std::vector<float> gz, dz, mz;   // ground, the design as drawn, the design on show (NaN where none)
@@ -109,6 +110,11 @@ protected:
     std::string error;
     m_Renderer = std::make_unique<ViewportRenderer>();
     m_Ready = m_Renderer->Init(&error);
+    if (m_Ready && !m_TextureBlitter.create()) {
+      m_Renderer->Shutdown();
+      m_Ready = false;
+      error = "Could not initialize the 3D preview framebuffer copy.";
+    }
     if (!m_Ready) m_Error = QString::fromStdString(error);
     connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] { Cleanup(); }, Qt::DirectConnection);
   }
@@ -136,7 +142,7 @@ protected:
       m_Renderer->RenderScene(m_Camera, w, h, noLines, noCircles, 1u, noRubber, nullptr, 0.f, nullptr, nullptr, nullptr,
                               nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &extended, false, nullptr, tuning,
                               nullptr, -1, nullptr, nullptr, &m_Meshes, nullptr, nullptr, &m_Lines);
-      m_Renderer->BlitRenderedFrame(defaultFramebufferObject(), w, h);
+      DrawRenderedFrame(w, h);
     } else {
       glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
       glClearColor(32.f / 255.f, 36.f / 255.f, 40.f / 255.f, 1.f);
@@ -182,9 +188,29 @@ private:
     m_Fitted = false;
   }
 
+  void DrawRenderedFrame(int width, int height) {
+    if (!m_Renderer->HasRenderedFrame()) return;
+    const QRect target(0, 0, width, height);
+    const QRectF source(0, 0, m_Renderer->RenderedWidth(), m_Renderer->RenderedHeight());
+    const QSize texture(m_Renderer->ColorTextureWidth(), m_Renderer->ColorTextureHeight());
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+    glViewport(0, 0, width, height);
+    const bool depth = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+    const bool blend = glIsEnabled(GL_BLEND) == GL_TRUE;
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    m_TextureBlitter.bind();
+    m_TextureBlitter.blit(m_Renderer->ColorTexture(), QOpenGLTextureBlitter::targetTransform(target, target),
+                         QOpenGLTextureBlitter::sourceTransform(source, texture, QOpenGLTextureBlitter::OriginBottomLeft));
+    m_TextureBlitter.release();
+    if (depth) glEnable(GL_DEPTH_TEST);
+    if (blend) glEnable(GL_BLEND);
+  }
+
   void Cleanup() {
     if (!m_Renderer || !context()) return;
     makeCurrent();
+    if (m_TextureBlitter.isCreated()) m_TextureBlitter.destroy();
     if (m_Ready) m_Renderer->Shutdown();
     m_Renderer.reset();
     m_Ready = false;
@@ -217,13 +243,13 @@ private:
   // Resample the scene when its picture or the answer on show changes.
   void Rebuild(const Palette& p) {
     const GradingOptimizationPicture& pic = *m_Scene.picture;
-    if (m_Grid.source != &pic) {
+    if (m_Grid.source != m_Scene.picture) {
       BuildGrid(pic);
       m_Fitted = false;
-    } else if (m_Grid.movedSource == m_Scene.moved.get() && m_Mesh && m_Dark == IsDark()) {
+    } else if (m_Grid.movedSource == m_Scene.moved && m_Mesh && m_Dark == IsDark()) {
       return;
     }
-    m_Grid.movedSource = m_Scene.moved.get();
+    m_Grid.movedSource = m_Scene.moved;
     m_Grid.mz = m_Grid.dz;
     if (m_Scene.moved && m_Scene.moved->designZ.size() == pic.designZ.size())
       for (size_t n = 0; n < m_Grid.src.size(); ++n) m_Grid.mz[n] = m_Scene.moved->designZ[m_Grid.src[n]];
@@ -234,7 +260,7 @@ private:
 
   void BuildGrid(const GradingOptimizationPicture& pic) {
     Grid g;
-    g.source = &pic;
+    g.source = m_Scene.picture;
     const int stride = std::max(1, (std::max(pic.cols, pic.rows) + kMaxNodes - 1) / kMaxNodes);
     g.nx = (pic.cols + stride - 1) / stride;
     g.ny = (pic.rows + stride - 1) / stride;
@@ -559,6 +585,7 @@ private:
   Overlay* m_Overlay = nullptr;
   bool m_HaveScene = false;
   std::unique_ptr<ViewportRenderer> m_Renderer;
+  QOpenGLTextureBlitter m_TextureBlitter;
   bool m_Ready = false;
   QString m_Error;
   Camera m_Camera;

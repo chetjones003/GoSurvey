@@ -156,9 +156,9 @@
   int  pendingTabErase        = -1;    ///< If >= 0, main.cpp must shut down + erase viewportRenderers[this index].
   /// REQ-308: after a drawing is opened or saved, the main loop renders it once then captures a
   /// thumbnail for the Recent list. Set together; serviced and cleared after RenderScene when
-  /// pendingThumbnailTabIdx == activeDrawingIdx.
+  /// the active tab's uid is pendingThumbnailTabUid (0 = none). A uid survives tab reorder and close.
   std::string pendingThumbnailPath;
-  int         pendingThumbnailTabIdx = -1;
+  uint32_t    pendingThumbnailTabUid = 0;
   /// Per-drawing snapshots — one entry per open tab.  Active tab's live data lives in the fields
   /// above; this vector is read/written by SaveDocumentToSnapshot / RestoreDocumentFromSnapshot.
   std::vector<DrawingDocument> documents{2};  ///< [0] pairs with the Start sentinel tab (unused); see drawingTabs.

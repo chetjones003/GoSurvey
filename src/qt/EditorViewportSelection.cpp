@@ -2,11 +2,12 @@
 #include "EditorViewport.hpp"
 #include "EditorLayerManager.hpp"
 #include "QtAnnotations.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include <QLabel>
 #include "QtViewCube.hpp"
 #include <QApplication>
 #include <QCursor>
+#include <QPainterPath>
 #include <QGuiApplication>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -87,7 +88,13 @@ void EditorViewport::ShowGripMenu() {
   const auto arm = [this, entityIndex, type, gx, gy](bool alongLine) {
     const Camera camera = CadViewCamera(m_State);
     const float tolerance = camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height()));
-    if (!TryBeginEntityGripAtLocal(m_State, gx, gy, tolerance) ||
+    // Issue #1805: refuse up front, so a coincident grip of another (unlocked) object is not armed instead.
+    if (CadEntityGripEditLocked(m_State, SelectedEntity{type, entityIndex}, &m_Log,
+                                alongLine ? "Lengthen" : "Stretch")) {
+      if (changed) changed();
+      return;
+    }
+    if (!TryBeginEntityGripAtLocal(m_State, gx, gy, tolerance, &m_Log) ||
         m_State.entityGripType != type ||
         m_State.entityGripEntityIndex != entityIndex) return;
     m_State.entityGripLengthenMode = alongLine;
@@ -124,6 +131,33 @@ void EditorViewport::ShowGripMenu() {
   });
   new GripMenuDismissFilter(menu);
   menu->popup(QCursor::pos());
+}
+
+/// Issue #1814: the padlock drawn in place of the grips of a selected object on a locked layer, centred on
+/// (x, y). Amber with a dark outline so it reads on both the dark and the light canvas.
+void EditorViewport::PaintLockedObjectBadge(QPainter& painter, double x, double y) {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  const QColor outline("#213b50");
+  const QRectF body(x - 6.0, y - 2.0, 12.0, 9.0);
+  QPainterPath shackle;
+  shackle.moveTo(x - 3.5, body.top());
+  shackle.lineTo(x - 3.5, y - 5.0);
+  shackle.arcTo(QRectF(x - 3.5, y - 8.5, 7.0, 7.0), 180.0, -180.0);
+  shackle.lineTo(x + 3.5, body.top());
+  painter.setBrush(Qt::NoBrush);
+  painter.setPen(QPen(outline, 4.0, Qt::SolidLine, Qt::RoundCap));
+  painter.drawPath(shackle);
+  painter.setPen(QPen(QColor("#f5b942"), 2.0, Qt::SolidLine, Qt::RoundCap));
+  painter.drawPath(shackle);
+  painter.setPen(QPen(outline, 1.25));
+  painter.setBrush(QColor("#f5b942"));
+  painter.drawRoundedRect(body, 1.5, 1.5);
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(outline);
+  painter.drawEllipse(QPointF(x, y + 1.8), 1.3, 1.3);
+  painter.drawRect(QRectF(x - 0.6, y + 2.2, 1.2, 2.6));
+  painter.restore();
 }
 
 std::optional<EditorViewport::SurveyPointGrip> EditorViewport::SurveyPointGripAt(int pointIndex) const {
@@ -251,6 +285,7 @@ void EditorViewport::UpdateSurveyPointGrip(QPointF screen) {
     }
   } else {
     m_Snap = {};
+    m_Tracking = {};
   }
   update();
 }
@@ -271,6 +306,7 @@ CadSnap::Hit EditorViewport::FindGripMoveSnap(QPointF screen, const ray3d::Vec3&
 void EditorViewport::UpdateTextMoveGrip(QPointF screen) {
   m_Last = screen;
   m_Snap = {};
+  m_Tracking = {};
   if (WorldPoint(screen, m_Cursor) || ViewPoint(screen, m_Cursor)) {
     m_Snap = FindGripMoveSnap(screen, m_Cursor,
         {true, SelectedEntity::Type::Annotation, m_State.mtextGripAnnotationIndex});
@@ -284,6 +320,7 @@ void EditorViewport::FinishSurveyPointGrip() {
   m_SurveyPointGripDrag.reset();
   if (m_Snap.valid) m_State.objectSnapKindOverrideValid = false;
   m_Snap = {};
+  m_Tracking = {};
   update();
   if (drag.drawingIndex != m_State.activeDrawingIdx || m_State.active != AppCommandState::Kind::None ||
       ActiveProjectPointsReadOnly(m_State) ||
@@ -330,6 +367,7 @@ bool EditorViewport::CancelGripEdit() {
   if (m_SurveyPointGripDrag) {
     m_SurveyPointGripDrag.reset();
     m_Snap = {};
+    m_Tracking = {};
     update();
     return true;
   }
@@ -472,6 +510,12 @@ void EditorViewport::DragAnnotationGrip(bool leftHeld) {
 
 void EditorViewport::ClearTransientInput() {
   m_Snap = {};
+  m_Tracking = {};
+  m_TrackHint = {};
+  m_TrackPoints.clear();  // a cancelled or changed command takes its tracking points with it
+  m_TrackDwellTimer.stop();
+  m_TrackDwellArmed = false;
+  m_TrackDwellDone = false;
   m_State.viewportSnapPickValid = false;
   m_State.resolvedPointZValid = false;
 }
@@ -651,7 +695,6 @@ void EditorViewport::mouseReleaseEvent(QMouseEvent* event) {
     m_RightTimer.stop();
     PerformRightClick(CadRightClickHoldIsMenu(static_cast<double>(m_RightHeld.elapsed()), m_State.rightClickLongerClickMs)
                           ? RightClickAction::ShortcutMenu : RightClickAction::Enter, m_RightGlobal);
-    if (changed) changed();
     update();
     return;
   }
@@ -681,9 +724,9 @@ void EditorViewport::ShowObjectHoverCard() {
   };
   const bool dark = !qApp->property("cadLightTheme").toBool();
   const QtAccent& accent = QtAccentFor(dark);
-  const QString foreground = dark ? QStringLiteral("#f4f7fa") : QStringLiteral("#202a33");
+  const QString foreground = QString(QtNeutral(dark, 19));
   const QString secondary = QString::fromLatin1(accent.quiet);
-  const QString divider = dark ? QStringLiteral("#44515b") : QStringLiteral("#dde3e8");
+  const QString divider = QString(QtNeutral(dark, 7, 3));
   QString card;
   const auto title = [&](const QString& name) {
     card += QStringLiteral("<tr><td colspan='2' style='padding-bottom:2px;'>"
@@ -760,10 +803,7 @@ void EditorViewport::ShowObjectHoverCard() {
     }
   }
   if (card.isEmpty()) return;
-  m_ObjectHoverCard->setStyleSheet(QtApplyAccent(dark
-      ? "QLabel { background:#20272e; color:#f4f7fa; border:1px solid #414d57; border-top:2px solid @edge@;"
-        " border-radius:8px; padding:9px 12px; }"
-      : "QLabel { background:#f8fafc; color:#202a33; border:1px solid #c3cdd6; border-top:2px solid @edge@;"
+  m_ObjectHoverCard->setStyleSheet(QtApplyTheme("QLabel { background:@n4/1@; color:@n19@; border:1px solid @n7/5@; border-top:2px solid @edge@;"
         " border-radius:8px; padding:9px 12px; }", dark));
   m_ObjectHoverCard->setText(QStringLiteral("<table width='100%' cellspacing='1' cellpadding='0'>%1</table>").arg(card));
   m_ObjectHoverCard->adjustSize();
@@ -804,6 +844,21 @@ void EditorViewport::PerformRightClick(RightClickAction action, const QPoint& gl
   switch (action) {
   case RightClickAction::Enter: RightClickAsEnter(); break;
   case RightClickAction::RepeatLast: RepeatLastCommand(m_State, m_Log); break;
-  case RightClickAction::ShortcutMenu: if (contextMenuRequested) contextMenuRequested(globalPosition); break;
+  case RightClickAction::ShortcutMenu:
+    if (contextMenuRequested) contextMenuRequested(globalPosition);
+    if (refreshRequested) refreshRequested();
+    return;
   }
+  if (changed) changed();
+}
+
+int EditorViewport::SurveyPointAt(QPointF position) const {
+  const Camera camera = CadViewCamera(m_State);
+  ray3d::Vec3 point;
+  if (!CameraPoint(camera, position, point)) return -1;
+  const auto ray = camera.ScreenRay(static_cast<float>(position.x()), static_cast<float>(position.y()),
+                                    static_cast<float>(width()), static_cast<float>(height()));
+  const float tolerance = camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height()));
+  return PickClosestSurveyPoint(m_State, point.x, point.y, tolerance,
+                                CadViewIsPlan(m_State) ? nullptr : &ray, camera.orthoHalfH);
 }

@@ -71,6 +71,16 @@ json BuildRoot(const AppCommandState& st) {
   }
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;
   doc["drawingInsUnits"] = st.drawing.drawingInsUnits;
+  const auto& source = st.drawing.sourceDrawing;
+  if (source.present) {
+    doc["sourceDwgHeader"] = {{"insUnits", source.insUnits},
+                              {"importedInsUnits", source.importedInsUnits},
+                              {"measurement", source.measurement},
+                              {"linearUnits", source.linearUnits},
+                              {"linearPrecision", source.linearPrecision},
+                              {"limitsMin", source.limitsMin},
+                              {"limitsMax", source.limitsMax}};
+  }
   doc["drawingSettings"] = DrawingSettingsToJson(st.drawing.drawingSettings);  // REQ-357; additive: absent opens with the defaults
   doc["defaultPlottedTextHeightInches"] = st.drawing.defaultPlottedTextHeightInches;
   doc["currentLayer"] = st.drawing.currentLayer;
@@ -1447,7 +1457,7 @@ json BuildRoot(const AppCommandState& st) {
           json row = {{"gradingId", member.gradingId},
                       {"strips", member.strips ? json(*member.strips) : json::array()}};
           if (member.infill) row["infill"] = true;
-          // ADR-0017: written only when not the default, so older groups keep their exact bytes.
+          // ADR-0019: written only when not the default, so older groups keep their exact bytes.
           if (member.mode != CadGradingGroupMember::Mode::Auto) row["mode"] = GradingModeName(member.mode).word;
           if (member.edge != CadGradingGroupMember::Edge::Slope) row["edge"] = GradingEdgeName(member.edge).word;
           o["gradingMembers"].push_back(std::move(row));
@@ -1697,6 +1707,9 @@ json BuildRoot(const AppCommandState& st) {
     for (const SurveyPointStyleDefinition& style : st.drawing.surveyPointStyles) {
       json item;
       item["name"] = style.name;
+      if (!style.description.empty()) item["description"] = style.description;
+      if (!style.createdBy.empty()) item["createdBy"] = style.createdBy;
+      if (!style.lastModifiedBy.empty()) item["lastModifiedBy"] = style.lastModifiedBy;
       item["crossSpanPlottedInches"] = style.crossSpanPlottedInches;
       item["color"] = style.color;
       item["labelStyleName"] = style.labelStyleName;

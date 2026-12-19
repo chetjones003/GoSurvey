@@ -1,4 +1,4 @@
-// Issue #1783 / ADR-0017: the multi-start search over each unit's own move.
+// Issue #1783 / ADR-0019: the multi-start search over each unit's own move.
 //
 // An answer is a shape (each unit's coefficients) plus the offset that meets the net target for that shape: the net
 // target is a hard rule, so every shape gets its own one-dimensional solve along the units' raise. Answers then rank by
@@ -234,6 +234,7 @@ GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, cons
       break;
     }
   }
+  result.cancelled = result.cancelled || (cancel && cancel->load());
   if (!haveBest) {
     result.message = result.cancelled ? std::string("Stopped before any answer was found.")
                                       : (lastWhy.empty() ? std::string("No move reaches the target.") : lastWhy);

@@ -10,9 +10,9 @@
 #include "EditorGradingOptimizerViews.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
 
 #include <QApplication>
@@ -59,6 +59,8 @@ using namespace gradingopt;
 using GoSurvey::Terrain::GradingOptimizationPicture;
 
 constexpr int kLiveMs = 400;  // the views show the latest answer at most this often while the search runs
+
+QColor BrokenRuleColor() { return QColor(IsDark() ? "#ef6b64" : "#b3261e"); }
 
 // One labelled figure in the summary strip.
 struct Tile {
@@ -119,15 +121,15 @@ public:
     setMinimumSize(1000, 640);
 
     m_Debounce.setSingleShot(true);
-    m_Debounce.setInterval(350);
     connect(&m_Debounce, &QTimer::timeout, this, [this] { Start(); });
     m_Clock.setInterval(250);
     connect(&m_Clock, &QTimer::timeout, this, [this] { UpdateProgress(); });
     // The window stays open while the drawing is edited: a change it did not make starts the search again.
     m_Sync.setInterval(500);
     connect(&m_Sync, &QTimer::timeout, this, [this] { SyncWithDrawing(); });
+    m_Signature = GradingOptimizationInputsSignature(m_State);
     m_Sync.start();
-    QTimer::singleShot(250, this, [this] { Start(); });
+    m_Debounce.start(250);
   }
 
   // The worker captures `this`, so it must finish before the window goes.
@@ -136,7 +138,7 @@ public:
 private:
   // --- layout -------------------------------------------------------------------------------------------------------
   void Build() {
-    const Palette pal = ThemePalette();
+    const bool dark = IsDark();
     setStyleSheet(QString(R"(
       #gradingOptHeader { font-size: 16px; font-weight: 600; }
       #gradingOptSub { color: %1; }
@@ -145,7 +147,7 @@ private:
       #gradingOptTileValue { font-size: 14px; font-weight: 600; }
       #gradingOptTileNote { color: %1; font-size: 10px; }
     )")
-                      .arg(pal.muted.name(), pal.grid.name(), pal.canvas.name()));
+                      .arg(QtNeutral(dark, 12), QtNeutral(dark, 4, 3), QtNeutral(dark, 1)));
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(10, 8, 10, 8);
@@ -318,9 +320,14 @@ private:
     connect(m_AnswerGroup, &QButtonGroup::idClicked, this, [this](int id) { ShowAnswer(id); });
     connect(m_Run, &QPushButton::clicked, this, [this] { Start(); });
     connect(m_Stop, &QPushButton::clicked, this, [this] {
-      m_StopSearch.store(true);  // the worker hands back the best so far
       m_Stop->setEnabled(false);
-      ShowStatus("Stopping; keeping the best answers so far…", false);
+      if (m_Debounce.isActive()) {
+        m_Debounce.stop();
+        ShowStatus("Stopped.", false);
+      } else {
+        m_StopSearch.store(true);  // the worker hands back the best so far
+        ShowStatus("Stopping; keeping the best answers so far…", false);
+      }
     });
     connect(m_Apply, &QPushButton::clicked, this, [this] { Apply(); });
     connect(close, &QPushButton::clicked, this, &QDialog::close);
@@ -409,7 +416,7 @@ private:
     return tab;
   }
 
-  // ADR-0017: the group's members, how each may move and how the answer on show moves it. Mode and Edge run
+  // ADR-0019: the group's members, how each may move and how the answer on show moves it. Mode and Edge run
   // GRADINGGROUP on that member, so each change is one undo step and restarts the search.
   QWidget* BuildMembersTab() {
     m_Members = new QTableWidget(0, 4, this);
@@ -543,7 +550,7 @@ private:
     }
   }
 
-  // The group's settings from its last Apply (ADR-0017), shown without starting a second run.
+  // The group's settings from its last Apply (ADR-0019), shown without starting a second run.
   void LoadGroupSettings() {
     const CadSurface* surface = GroupSurface();
     if (!surface) return;
@@ -556,11 +563,11 @@ private:
   }
 
   void SyncWithDrawing() {
-    if (m_Picking) return;
     if (DrawingUid() != m_DrawingUid) {  // another drawing is active: this window was for the last one
       close();
       return;
     }
+    if (m_Picking) return;
     const std::string sig = GradingOptimizationInputsSignature(m_State);
     if (sig == m_Signature) return;
     m_Signature = sig;
@@ -570,6 +577,10 @@ private:
 
   // --- rules, locks and drains: the typed commands, so each is one undo step ------------------------------------------
   void RunCommand(const QString& command) {
+    if (DrawingUid() != m_DrawingUid) {
+      close();
+      return;
+    }
     if (m_Hooks.readOnly()) {
       ShowStatus("This drawing is read-only, so its rules cannot change.", true);
       return;
@@ -612,6 +623,10 @@ private:
     m_Hooks.pickPoint([self, done = std::move(done)](std::optional<ray3d::Vec3> point) {
       if (!self) return;
       self->m_Picking = false;
+      if (self->DrawingUid() != self->m_DrawingUid) {
+        self->close();
+        return;
+      }
       self->show();
       self->raise();
       self->activateWindow();
@@ -622,8 +637,16 @@ private:
 
   // --- the search -----------------------------------------------------------------------------------------------------
   void Rerun() {
-    m_Apply->setEnabled(false);  // the answer on screen is stale at once
-    m_Debounce.start();
+    ++m_RunId;
+    m_StopSearch.store(true);
+    m_Abort.store(true);
+    m_Clock.stop();
+    ResetAnswers();
+    ShowRules({}, false);
+    RepaintViews();
+    m_Stop->setEnabled(true);
+    ShowStatus("Waiting to search…", false);
+    m_Debounce.start(350);
   }
 
   double TargetYd3() const { return m_Target->isChecked() ? m_TargetYd3->value() : 0.0; }
@@ -656,12 +679,7 @@ private:
     m_Abort.store(false);
   }
 
-  // Starts a search for the current inputs. One already going is dropped; its late messages are ignored by id.
-  void Start() {
-    m_Debounce.stop();
-    Abort();
-    ++m_RunId;
-    m_Signature = GradingOptimizationInputsSignature(m_State);
+  void ResetAnswers() {
     m_Result = {};
     m_Answers.clear();
     m_Scene.candidates.clear();
@@ -675,7 +693,6 @@ private:
     m_Apply->setEnabled(false);
     m_Progress->setValue(0);
     m_Eta->clear();
-    FillMembers();
     for (QAbstractButton* b : m_AnswerGroup->buttons()) {
       b->setEnabled(false);
       b->setChecked(false);
@@ -685,6 +702,20 @@ private:
       t->value->setText("—");
       t->note->setText(" ");
     }
+  }
+
+  // Starts a search for the current inputs. One already going is dropped; its late messages are ignored by id.
+  void Start() {
+    m_Debounce.stop();
+    if (DrawingUid() != m_DrawingUid) {
+      close();
+      return;
+    }
+    Abort();
+    ++m_RunId;
+    m_Signature = GradingOptimizationInputsSignature(m_State);
+    ResetAnswers();
+    FillMembers();
     const bool canEdit = !m_Hooks.readOnly();
     for (QPushButton* b : m_EditButtons) b->setEnabled(canEdit);
     m_RuleText->setEnabled(canEdit);
@@ -705,7 +736,7 @@ private:
       refuse(why);
       return;
     }
-    // ADR-0017: every trial moves the units by their modes and locks, from sources resolved here on the UI thread.
+    // ADR-0019: every trial moves the units by their modes and locks, from sources resolved here on the UI thread.
     std::shared_ptr<const GradingOptimizationPlan> plan =
         PrepareGradingOptimizationPlan(m_State, in.groupName, !m_Redaylight->isChecked(), &why);
     if (!plan) {
@@ -791,7 +822,7 @@ private:
     m_Scene.hillshade = Hillshade(*m_Scene.picture);
     m_Scene.contourInterval = ContourInterval(*m_Scene.picture);
     m_Scene.depthScale = DepthScale(*m_Scene.picture);
-    ShowStatus("Searching…", false);
+    if (!m_StopSearch.load()) ShowStatus("Searching…", false);
     RepaintViews();
   }
 
@@ -806,8 +837,9 @@ private:
       m_Plan->update();
       m_Section->update();
     }
-    ShowStatus("Searching… tried " + QString::number(m_Scene.candidates.size()) + " answers; the views show the latest.",
-               false);
+    if (!m_StopSearch.load())
+      ShowStatus("Searching… tried " + QString::number(m_Scene.candidates.size()) + " answers; the views show the latest.",
+                 false);
     m_Chart->update();
   }
 
@@ -815,8 +847,8 @@ private:
     if (id != m_RunId) return;
     m_Clock.stop();
     m_Stop->setEnabled(false);
-    m_StopSearch.store(false);
     m_Result = result;
+    m_Result.cancelled = m_StopSearch.exchange(false) || result.cancelled;
     m_Answers = shown;
     m_Scene.finished = true;
     m_Progress->setValue(1000);
@@ -905,7 +937,7 @@ private:
     for (const GradingRuleStatus& r : a.rules)
       r.met ? ++met : (++broken, brokenMust += r.must ? 1 : 0);
     const QString warn = "color:" + QString(QtAccentFor(IsDark()).warn) + ";";
-    const QString error = "color:" + QString(QtAccentFor(IsDark()).error) + ";";
+    const QString error = QString("color:%1;").arg(BrokenRuleColor().name());
     m_TileRules.value->setText(broken == 0 ? QString::number(met) + " met" : QString::number(broken) + " broken");
     m_TileRules.value->setStyleSheet(brokenMust > 0 ? error : broken > 0 ? warn : QString());
     m_TileRules.note->setText(brokenMust > 0 ? QString::number(brokenMust) + " Must rule(s) broken"
@@ -929,7 +961,7 @@ private:
   void ShowRules(const std::vector<GradingRuleStatus>& rules, bool judged) {
     m_RuleRows = rules;
     const Palette pal = ThemePalette();
-    const QColor broken(QtAccentFor(IsDark()).error);
+    const QColor broken = BrokenRuleColor();
     m_Rules->setRowCount(static_cast<int>(rules.size()));
     for (size_t i = 0; i < rules.size(); ++i) {
       const GradingRuleStatus& r = rules[i];
@@ -1007,8 +1039,12 @@ private:
     return {};
   }
 
-  // ADR-0017: applies the answer on show through the same code GRADINGOPTIMIZE finishes in, as one undo step.
+  // ADR-0019: applies the answer on show through the same code GRADINGOPTIMIZE finishes in, as one undo step.
   void Apply() {
+    if (DrawingUid() != m_DrawingUid) {
+      close();
+      return;
+    }
     const int n = m_Scene.shownAnswer;
     if (!m_Searched.plan || n < 0 || static_cast<size_t>(n) >= m_Answers.size()) return;
     // The search ran on the drawing as it was; refuse if it has changed since.

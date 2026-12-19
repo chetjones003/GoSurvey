@@ -69,7 +69,7 @@ struct GradingOptimizationResult {
 /// The volumes with the design moved by `offset`, or false when that offset gives no usable design.
 using GradingVolumeAtOffset = std::function<bool(double offset, SurfaceVolumeResult* volumes)>;
 
-/// The same search over any design that moves with one offset, measured by \p volumeAt. ADR-0017's re-daylight
+/// The same search over any design that moves with one offset, measured by \p volumeAt. ADR-0019's re-daylight
 /// uses it: a trial re-runs side slopes, so net volume is no longer exactly linear in the offset, and the search takes
 /// real bracketing and narrowing steps. A false from \p volumeAt ends the search with a failure.
 [[nodiscard]] GradingOptimizationResult OptimizeGradingOffset(

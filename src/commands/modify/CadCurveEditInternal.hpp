@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-static float ArcLengthOf(float r, float sweepRad) { return std::fabs(r * sweepRad); }
+static inline float ArcLengthOf(float r, float sweepRad) { return std::fabs(r * sweepRad); }
 
 /// Sum of chord lengths across polyline `pi`'s segments. LENGTHEN never calls this on a closed
 /// polyline (refused before this runs), so this always walks an open path — same shape as
@@ -38,7 +38,7 @@ static float PolylineOpenLengthOf(const AppCommandState& st, int pi) {
 /// with its two points computed inline per type (this codebase has no shared "get the endpoints of
 /// this entity" helper — confirmed by research — so this follows the established idiom rather than
 /// inventing one).
-static bool NearerToFirstPoint(float px, float py, float x0, float y0, float x1, float y1) {
+static inline bool NearerToFirstPoint(float px, float py, float x0, float y0, float x1, float y1) {
   const float d0 = (px - x0) * (px - x0) + (py - y0) * (py - y0);
   const float d1 = (px - x1) * (px - x1) + (py - y1) * (py - y1);
   return d0 <= d1;
@@ -48,7 +48,7 @@ static bool NearerToFirstPoint(float px, float py, float x0, float y0, float x1,
 /// (x0,y0) vs (x1,y1)) and holding the other end fixed. Rejects — does not clamp — a result that
 /// would collapse the line or an already-degenerate source (REQ-201: LENGTHEN must say why it did
 /// nothing, the same convention TRIM's degenerate-length delete and OFFSET's refusals follow).
-static bool ApplyLengthenToLine(AppCommandState& st, int index, bool nearFirst, float newLength,
+static inline bool ApplyLengthenToLine(AppCommandState& st, int index, bool nearFirst, float newLength,
                                 std::vector<std::string>& log, bool pushUndo = true) {
   const size_t k = static_cast<size_t>(index);
   if (k >= st.drawing.lineCount())
@@ -90,7 +90,7 @@ static bool ApplyLengthenToLine(AppCommandState& st, int index, bool nearFirst, 
 /// uses, which re-fits the radius on every drag; that is right for a free grip drag and wrong
 /// here, where only the length along the arc may change. `nearFirst` selects the start endpoint
 /// (true) or the end endpoint (false) as the one that moves; the other stays exactly fixed.
-static bool ApplyLengthenToArc(AppCommandState& st, int index, bool nearFirst, float newLength,
+static inline bool ApplyLengthenToArc(AppCommandState& st, int index, bool nearFirst, float newLength,
                                std::vector<std::string>& log, bool pushUndo = true) {
   if (index < 0 || static_cast<size_t>(index) >= st.drawing.userArcs.size())
     return false;
@@ -130,7 +130,7 @@ static bool ApplyLengthenToArc(AppCommandState& st, int index, bool nearFirst, f
 /// picked end along that terminal segment's own direction — the rest of the polyline is untouched.
 /// This is AutoCAD's actual LENGTHEN behavior on a polyline (it never uniformly rescales the whole
 /// thing), and it is also the only definition that keeps every OTHER vertex's position meaningful.
-static bool ApplyLengthenToPolylineEnd(AppCommandState& st, int pi, bool nearFirst, float newLength,
+static inline bool ApplyLengthenToPolylineEnd(AppCommandState& st, int pi, bool nearFirst, float newLength,
                                        std::vector<std::string>& log, bool pushUndo = true) {
   if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
     return false;
@@ -172,7 +172,7 @@ static bool ApplyLengthenToPolylineEnd(AppCommandState& st, int pi, bool nearFir
 /// Single choke point: dispatches by entity type, refusing anything not Line/Arc/open-Polyline
 
 /// exists exactly once for the paper store (as it already does for the model store).
-static void ApplyLengthToPaperEntityMutation(PaperLayout* L, const PaperEntityRef& ref, bool nearFirst, float curLen,
+static inline void ApplyLengthToPaperEntityMutation(PaperLayout* L, const PaperEntityRef& ref, bool nearFirst, float curLen,
                                              float newLen) {
   switch (ref.type) {
   case PaperEntityRef::Type::Line: {
@@ -236,7 +236,7 @@ struct PolyVert {
 /// treatment of endpoints — but those two never *rewrite* a vertex list, they move an endpoint in
 /// place and leave its Z untouched, so the analogy did not hold and the effect was that BREAK,
 /// FILLET and CHAMFER silently flattened any polyline they edited (issue 01).
-static void ReplacePolylineVerts(AppCommandState& st, int pi, const std::vector<PolyVert>& newVerts) {
+static inline void ReplacePolylineVerts(AppCommandState& st, int pi, const std::vector<PolyVert>& newVerts) {
   const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
   const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
   const int nNew = static_cast<int>(newVerts.size());
@@ -259,7 +259,7 @@ static void ReplacePolylineVerts(AppCommandState& st, int pi, const std::vector<
 
 /// Reads polyline \p pi's vertices back out, elevation included — the collector every caller of
 /// \ref ReplacePolylineVerts needs, so none of them re-derives the `* 3 + c` indexing.
-static std::vector<PolyVert> PolylineVertsOf(const AppCommandState& st, int pi) {
+static inline std::vector<PolyVert> PolylineVertsOf(const AppCommandState& st, int pi) {
   std::vector<PolyVert> out;
   const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
   const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
@@ -275,7 +275,7 @@ static std::vector<PolyVert> PolylineVertsOf(const AppCommandState& st, int pi) 
 
 
 /// Paper equivalent of `ReplacePolylineVerts`.
-static void ReplacePaperPolylineVerts(PaperLayout* L, int pi, const std::vector<std::pair<float, float>>& newXY) {
+static inline void ReplacePaperPolylineVerts(PaperLayout* L, int pi, const std::vector<std::pair<float, float>>& newXY) {
   const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
   const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
   const int nNew = static_cast<int>(newXY.size());

@@ -379,7 +379,7 @@ TEST_CASE("Grading optimization refuses inputs it cannot solve, with a reason", 
   CHECK(malformed.evaluations == 0);
 }
 
-// ADR-0017: a re-daylight trial grows the footprint as the design rises, so net is not linear in the offset.
+// ADR-0019: a re-daylight trial grows the footprint as the design rises, so net is not linear in the offset.
 TEST_CASE("Grading optimization reaches the target when net volume bends with the offset",
           "[volume][grading-optimize]") {
   using GoSurvey::Terrain::kGradingOptimizationToleranceFt3;

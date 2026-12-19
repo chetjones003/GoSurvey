@@ -1,6 +1,7 @@
 // GLEW must precede Qt's OpenGL headers.
 #include <GL/glew.h>
 #include "EditorViewport.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorLayerManager.hpp"
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 #include <GoSurvey/Renderer/ViewportProjection.hpp>  // REQ-061/REQ-518: viewport overlay through its camera
@@ -35,12 +36,15 @@ QString QtAsset(const QString& relative);
 #include <QIcon>
 #include <QOpenGLContext>
 #include <QOpenGLBuffer>
+#include <QOpenGLFramebufferObject>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLTextureBlitter>
+#include <QSurfaceFormat>
 #include <QOpenGLVertexArrayObject>
 #include <QApplication>
 #include <QPainter>
 #include <QElapsedTimer>
+#include <QScopedValueRollback>
 #include <QPainterPath>
 #include <QPolygonF>
 #include <QPixmap>
@@ -51,6 +55,7 @@ QString QtAsset(const QString& relative);
 #include <QLayout>
 #include <QWheelEvent>
 #include <algorithm>
+#include <optional>
 #include <fstream>
 #include <cassert>
 #include "CadCommands.hpp"
@@ -189,6 +194,11 @@ static void AppendModifyPdfGhostPreviews(const AppCommandState& st, float curX, 
 EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>& log, QWidget* parent)
     : QOpenGLWidget(parent), m_State(state), m_Log(log), m_Renderer(std::make_unique<ViewportRenderer>()) {
   setObjectName("modelViewport");
+  // The QPainter overlay (dimensions, leaders, labels, markers, rubber bands) only antialiases on a
+  // multisampled surface. The scene has its own MSAA pass inside ViewportRenderer.
+  QSurfaceFormat surface = format();
+  surface.setSamples(4);
+  setFormat(surface);
   m_State.measureMtextHeight = MeasureQtMtextHeight;  // MTEXT auto-height uses the layout drawn here (#1667)
   m_State.measureDrawnText = MeasureQtDrawnText;  // TEXT picks match the glyphs drawn here (#1624)
   setFocusPolicy(Qt::StrongFocus);
@@ -215,6 +225,9 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   connect(&m_ObjectHoverTimer, &QTimer::timeout, this, &EditorViewport::ShowObjectHoverCard);
   m_GripMenuTimer.setSingleShot(true);
   m_GripMenuTimer.setInterval(500);
+  m_TrackDwellTimer.setSingleShot(true);
+  m_TrackDwellTimer.setInterval(kTrackDwellMs);
+  connect(&m_TrackDwellTimer, &QTimer::timeout, this, &EditorViewport::ToggleTrackPoint);
   connect(&m_GripMenuTimer, &QTimer::timeout, this, &EditorViewport::ShowGripMenu);
   m_ViewAnimTimer.setInterval(16);
   connect(&m_ViewAnimTimer, &QTimer::timeout, this, [this] { StepViewAnimation(); });
@@ -234,7 +247,7 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
       m_LastMapLogSize = m_Log.size();
       m_LastCaptureGathered = capGathered;
       m_LastCaptureTotal = capTotal;
-      if (changed) changed();
+      if (refreshRequested) refreshRequested();
     }
   });
   m_MapTimer.start();
@@ -243,7 +256,6 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
     if (!m_RightPending) return;
     m_RightPending = false;
     PerformRightClick(RightClickAction::ShortcutMenu, m_RightGlobal);
-    if (changed) changed();
     update();
   });
 }
@@ -323,6 +335,28 @@ void EditorViewport::initializeGL() {
   }
   m_Error = QString::fromStdString(error);
   connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] { Cleanup(); }, Qt::DirectConnection);
+}
+
+// Draws the renderer's last frame into the bound widget framebuffer at \p target (framebuffer pixels, y up),
+// scaling it when the sizes differ. A textured draw, not glBlitFramebuffer: the widget framebuffer is
+// multisampled, and a blit into it must match size and format exactly. Scissor and stencil still apply.
+void EditorViewport::DrawRenderedFrame(const QRect& target, int framebufferWidth, int framebufferHeight) {
+  if (!m_TextureBlitter || !m_Renderer->HasRenderedFrame() || target.isEmpty()) return;
+  const QRect topDown(target.x(), framebufferHeight - target.y() - target.height(), target.width(), target.height());
+  const QSize texture(m_Renderer->ColorTextureWidth(), m_Renderer->ColorTextureHeight());
+  const QRectF source(0, 0, m_Renderer->RenderedWidth(), m_Renderer->RenderedHeight());
+  // An opaque copy: no depth test, no blending. Both are put back as they were for the QPainter overlay after it.
+  const bool depthTest = glIsEnabled(GL_DEPTH_TEST) == GL_TRUE;
+  const bool blend = glIsEnabled(GL_BLEND) == GL_TRUE;
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+  m_TextureBlitter->bind();
+  m_TextureBlitter->blit(m_Renderer->ColorTexture(),
+      QOpenGLTextureBlitter::targetTransform(topDown, QRect(0, 0, framebufferWidth, framebufferHeight)),
+      QOpenGLTextureBlitter::sourceTransform(source, texture, QOpenGLTextureBlitter::OriginBottomLeft));
+  m_TextureBlitter->release();
+  if (depthTest) glEnable(GL_DEPTH_TEST);
+  if (blend) glEnable(GL_BLEND);
 }
 
 bool EditorViewport::DrawPaperViewportClipMask(const QPainterPath& path, int framebufferWidth, int framebufferHeight) {
@@ -509,6 +543,23 @@ void EditorViewport::paintGL() {
       static_cast<float>(width()) / static_cast<float>(std::max(1, height())), m_Log);
   CadSyncFloatingView(m_State);
   if (SyncQtLinetypes(m_State, ResolveBundledAssetPath(std::filesystem::path("resources") / "linetypes" / "acad.lin"))) ++m_RenderRevision;
+  if (m_Ready && !m_ResizePreview && !CadFloatingViewport(m_State) &&
+      m_State.activeDrawingIdx > 0 && m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size()) &&
+      m_State.pendingThumbnailTabUid == m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].uid &&
+      !m_State.pendingThumbnailPath.empty()) {
+    // Render the capture first, then repaint the live view before the widget presents the frame.
+    float thumbnailZoom = m_State.viewportZoom;
+    const auto camera = RecentDrawingCamera(m_State, static_cast<float>(w) / h, &thumbnailZoom);
+    const QScopedValueRollback<double> panX(m_State.viewportPanX, camera.targetX);
+    const QScopedValueRollback<double> panY(m_State.viewportPanY, camera.targetY);
+    const QScopedValueRollback<double> panZ(m_State.viewportPanZ, camera.targetZ);
+    const QScopedValueRollback<float> zoom(m_State.viewportZoom, thumbnailZoom);
+    PaintViewportFrame(w, h, true, frameTimer);
+  }
+  PaintViewportFrame(w, h, false, frameTimer);
+}
+
+void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QElapsedTimer& frameTimer) {
   // On a layout the sheet is drawn; editing inside one of its viewports draws the live model over that
   // viewport as well.
   const bool sheet = m_State.activeSpaceIndex >= 0 &&
@@ -516,7 +567,7 @@ void EditorViewport::paintGL() {
   const Viewport* editing = sheet ? CadFloatingViewport(m_State) : nullptr;
   const bool paperSpace = sheet && editing == nullptr;
   std::optional<SurveyPointMovePreview> surveyPreview;
-  if (m_SurveyPointGripDrag && m_SurveyPointGripDrag->drawingIndex == m_State.activeDrawingIdx) {
+  if (!thumbnail && m_SurveyPointGripDrag && m_SurveyPointGripDrag->drawingIndex == m_State.activeDrawingIdx) {
     const auto& drag = *m_SurveyPointGripDrag;
     if (drag.delta.x || drag.delta.y)
       surveyPreview = SurveyPointMovePreview{drag.pointId, drag.labelOnly, drag.delta.x, drag.delta.y};
@@ -524,7 +575,9 @@ void EditorViewport::paintGL() {
   const auto* preview = surveyPreview ? &*surveyPreview : nullptr;
   const bool useResizePreview = m_Ready && !sheet && m_ResizePreview && m_Renderer->HasRenderedFrame();
   if (useResizePreview) {
-    m_Renderer->BlitRenderedFrame(defaultFramebufferObject(), w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+    glViewport(0, 0, w, h);
+    DrawRenderedFrame(QRect(0, 0, w, h), w, h);
   } else {
   if (m_Ready && sheet) {
     // Render each layout viewport with the same CAD renderer as model space, then composite its
@@ -543,6 +596,7 @@ void EditorViewport::paintGL() {
     RefreshSolidDisplayGeometry(m_State);  // a drawing opened on a layout has built none yet
     RefreshSurfaceDisplayGeometry(m_State);
     EnsureQtHatchPatternLibrary(m_State);
+    RefreshLineLabels(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     RefreshHatchDisplayGeometry(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     CadExtendedGeometryInput ext;
     ext.hiddenEntityIds = &m_State.hiddenEntityIds;
@@ -564,7 +618,6 @@ void EditorViewport::paintGL() {
     ext.polylineAttrs = &m_State.drawing.userPolylineAttrs;
     ext.polylineBulge = &m_State.drawing.userPolylineVertsBulge;
     ext.polylineNormal = &m_State.drawing.userPolylineVertsNormal;
-    ext.drawingLayers = &m_State.drawing.drawingLayerTable;
     ext.featureLineVerts = &m_State.drawing.featureLineVerts;
     ext.featureLineInfo = &m_State.drawing.featureLineInfo;
     ext.featureLineOffsets = &m_State.drawing.featureLineOffsets;
@@ -601,6 +654,7 @@ void EditorViewport::paintGL() {
       }
       RenderTuning tuning;
       tuning.visualStyle = viewport.visualStyle;
+      tuning.smoothLineDisplay = m_State.gfxSmoothLineDisplay;
       ext.viewportFrozenLayers = &viewport.frozenLayers;
       // A layout is one page: the part of a viewport off the sheet shows on the background, not on more paper.
       const QPointF s0 = paperPoint(0, 0), s1 = paperPoint(layout.sheetWidthIn(), layout.sheetHeightIn());
@@ -626,34 +680,21 @@ void EditorViewport::paintGL() {
           &m_State.drawing.cadFilledRegionAttrs, &m_State.drawing.cadMeshes, &m_State.drawing.cadMeshAttrs,
           &m_State.solidDisplayGeometry, &m_State.surfaceDisplayGeometry, nullptr, nullptr, nullptr,
           nullptr, nullptr, nullptr, &m_State.drawing.cadPointClouds, &m_State.drawing.cadPointCloudAttrs, &m_State.pointCloudDisplay);
-      GLuint readFbo = 0;
-      glGenFramebuffers(1, &readFbo);
-      glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
-      glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-          m_Renderer->ColorTexture(), 0);
-      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, defaultFramebufferObject());
+      glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+      glViewport(0, 0, w, h);
       glEnable(GL_SCISSOR_TEST);
       for (const QRect& part : parts) {
       glScissor(part.x(), part.y(), part.width(), part.height());
-      if (viewport.clipBoundary.size() >= 3 && m_TextureBlitter) {
+      if (viewport.clipBoundary.size() >= 3) {
         const QPainterPath clipPath = PaperViewportShapePath(viewport, paperPoint);
-        if (DrawPaperViewportClipMask(clipPath, w, h)) {
-          const QRectF target(static_cast<double>(left), static_cast<double>(bottom),
-                              static_cast<double>(viewW), static_cast<double>(viewH));
-          const QMatrix4x4 transform = QOpenGLTextureBlitter::targetTransform(target, QRect(0, 0, w, h));
-          m_TextureBlitter->bind();
-          m_TextureBlitter->blit(m_Renderer->ColorTexture(), transform, QOpenGLTextureBlitter::OriginBottomLeft);
-          m_TextureBlitter->release();
-        }
+        if (DrawPaperViewportClipMask(clipPath, w, h)) DrawRenderedFrame(QRect(left, bottom, viewW, viewH), w, h);
         glDisable(GL_STENCIL_TEST);
         glStencilMask(0xFF);
       } else {
-        glBlitFramebuffer(0, 0, viewW, viewH, left, bottom, right, top, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        DrawRenderedFrame(QRect(left, bottom, viewW, viewH), w, h);
       }
       }
       glDisable(GL_SCISSOR_TEST);
-      glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
-      glDeleteFramebuffers(1, &readFbo);
       }
     }
   }
@@ -745,6 +786,7 @@ void EditorViewport::paintGL() {
     RefreshSolidDisplayGeometry(m_State);
     RefreshSurfaceDisplayGeometry(m_State);
     EnsureQtHatchPatternLibrary(m_State);
+    RefreshLineLabels(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     RefreshHatchDisplayGeometry(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     CadExtendedGeometryInput ext;
     ext.hatchDisplay = &m_State.hatchDisplayGeometry;
@@ -765,7 +807,6 @@ void EditorViewport::paintGL() {
     ext.polylineAttrs = &m_State.drawing.userPolylineAttrs;
     ext.polylineBulge = &m_State.drawing.userPolylineVertsBulge;
     ext.polylineNormal = &m_State.drawing.userPolylineVertsNormal;
-    ext.drawingLayers = &m_State.drawing.drawingLayerTable;
     ext.featureLineVerts = &m_State.drawing.featureLineVerts;
     ext.featureLineInfo = &m_State.drawing.featureLineInfo;
     ext.featureLineOffsets = &m_State.drawing.featureLineOffsets;
@@ -780,14 +821,16 @@ void EditorViewport::paintGL() {
     if (editing) ext.viewportFrozenLayers = &editing->frozenLayers;
     RenderTuning tuning;
     tuning.visualStyle = EffectiveVisualStyle(m_State);
-    tuning.bgR = tuning.bgG = tuning.bgB = 0.f;
+    tuning.smoothLineDisplay = m_State.gfxSmoothLineDisplay;
+    const QColor background = ModelBackgroundColor();
+    tuning.bgR = static_cast<float>(background.redF());
+    tuning.bgG = static_cast<float>(background.greenF());
+    tuning.bgB = static_cast<float>(background.blueF());
+    tuning.paperInk = background.lightnessF() > 0.65f;
     if (editing) {  // the viewport's paper
       tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f;
       tuning.paperInk = true;
     } else if (!qApp->property("cadLightTheme").toBool()) {
-      tuning.bgR = 32.f / 255.f;
-      tuning.bgG = 36.f / 255.f;
-      tuning.bgB = 40.f / 255.f;
       tuning.gridR = 0.12f;
       tuning.gridG = 0.20f;
       tuning.gridB = 0.20f;
@@ -936,56 +979,36 @@ void EditorViewport::paintGL() {
                                    &pdfForRender);
       pdfAttachments = &pdfForRender;
     }
+    if (thumbnail) rubber.clear();
     m_Renderer->RenderScene(camera, w, h, m_State.drawing.userLinesFlat, m_State.drawing.userCirclesCxCyZR,
-        m_State.cadGpuCacheRevision + m_RenderRevision, rubber, &m_Snap, m_State.objectSnapGlyphHalfPx,
-        &preview, &previewCircles, &highlight, &highlightCircles, &subHoverLines,
-        hoverCircles.empty() ? nullptr : &hoverCircles, nullptr,
-        &m_State.drawing.userLineAttrs, &m_State.drawing.userCircleAttrs, &ext, m_Grid && !editing, &m_State.drawing.drawingLayerTable, tuning,
-        pdfAttachments, -1, &m_State.drawing.cadFilledRegions, &m_State.drawing.cadFilledRegionAttrs,
+        m_State.cadGpuCacheRevision + m_RenderRevision, rubber, thumbnail ? nullptr : &m_Snap, m_State.objectSnapGlyphHalfPx,
+        thumbnail ? nullptr : &preview, thumbnail ? nullptr : &previewCircles,
+        thumbnail ? nullptr : &highlight, thumbnail ? nullptr : &highlightCircles, thumbnail ? nullptr : &subHoverLines,
+        thumbnail || hoverCircles.empty() ? nullptr : &hoverCircles, nullptr,
+        &m_State.drawing.userLineAttrs, &m_State.drawing.userCircleAttrs, &ext, m_Grid && !editing && !thumbnail,
+        &m_State.drawing.drawingLayerTable, tuning, thumbnail ? &m_State.drawing.pdfAttachments : pdfAttachments,
+        -1, &m_State.drawing.cadFilledRegions, &m_State.drawing.cadFilledRegionAttrs,
         &m_State.drawing.cadMeshes, &m_State.drawing.cadMeshAttrs, &m_State.solidDisplayGeometry,
-        &m_State.surfaceDisplayGeometry, nullptr, &trimRemovalLines, nullptr, nullptr, &subObjectOverlay,
-        gizmoOverlay.empty() ? nullptr : &gizmoOverlay,
+        &m_State.surfaceDisplayGeometry, nullptr, thumbnail ? nullptr : &trimRemovalLines, nullptr, nullptr,
+        thumbnail ? nullptr : &subObjectOverlay, thumbnail || gizmoOverlay.empty() ? nullptr : &gizmoOverlay,
         &m_State.drawing.cadPointClouds, &m_State.drawing.cadPointCloudAttrs, &m_State.pointCloudDisplay);
-    const bool capturePending = !editing && m_State.pendingThumbnailTabIdx == m_State.activeDrawingIdx &&
-                                !m_State.pendingThumbnailPath.empty();
-    if (capturePending) {
-      const auto path = m_State.pendingThumbnailPath;
-      m_State.pendingThumbnailTabIdx = -1;
-      m_State.pendingThumbnailPath.clear();
-      const auto dataDir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
-      const auto thumbnailDir = dataDir / "thumbnails";
-      std::error_code ec;
-      std::filesystem::create_directories(thumbnailDir, ec);
-      const auto fileName = thumbs::ThumbFileName(path);
-      if (!ec && m_Renderer->CaptureThumbnailBmp((thumbnailDir / fileName).u8string().c_str(), 512)) {
-        thumbs::EvictThumbnails(thumbnailDir, 64);
-        recent::Note(dataDir / "gosurvey-recent.json", path, fileName, QDateTime::currentSecsSinceEpoch());
-        if (thumbnailReady) thumbnailReady();
-      }
-    }
     // RenderScene uses its own FBO. Qt owns the destination FBO and can recreate it on resize.
     // RenderScene unbinds its FBO. Attach the published color texture for a GPU-only copy.
-    GLuint readFbo = 0;
-    glGenFramebuffers(1, &readFbo);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
-    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-        m_Renderer->ColorTexture(), 0);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, defaultFramebufferObject());
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+    glViewport(0, 0, w, h);
     if (editing) {
       const QRectF frame = ViewportScreenRect(*editing);
       const double dpr = devicePixelRatioF();
       glEnable(GL_SCISSOR_TEST);
       glScissor(qRound(frame.left() * dpr), qRound((height() - frame.bottom()) * dpr), qRound(frame.width() * dpr), qRound(frame.height() * dpr));
     }
-    glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    DrawRenderedFrame(QRect(0, 0, w, h), w, h);
     if (editing) glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
-    glDeleteFramebuffers(1, &readFbo);
   }
   }
   // REQ-350 (e): the Pipe Fittings palette's part pictures are rendered here, after the scene pass
   // (the one point in a paint where binding another framebuffer is safe), a few per paint.
-  if (m_Ready && (!m_State.pipeFittingThumbRequests.empty() || !m_State.pipeFittingThumbStale.empty())) {
+  if (!thumbnail && m_Ready && (!m_State.pipeFittingThumbRequests.empty() || !m_State.pipeFittingThumbStale.empty())) {
     const bool changed = ServicePipeFittingThumbnails(m_State, *m_Renderer, m_PartThumbs);
     glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
     glViewport(0, 0, w, h);
@@ -993,6 +1016,8 @@ void EditorViewport::paintGL() {
     if (changed && partThumbnailsChanged) partThumbnailsChanged();
   }
   QPainter painter(this);
+  // Uses the widget's multisampled surface (see the constructor); without the hint the paint engine leaves it off.
+  painter.setRenderHint(QPainter::Antialiasing, true);
   const Camera overlayCamera = CadSheetCamera(m_State);
   if (sheet) {
     const auto& layout = m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)];
@@ -1024,6 +1049,37 @@ void EditorViewport::paintGL() {
     painter.drawPath(sheetPath);
     painter.setClipRect(sheetRect.intersected(rect()));
     painter.setRenderHint(QPainter::Antialiasing);
+    for (const auto& viewport : layout.viewports) {
+      if (!viewport.on) continue;
+      const QRectF viewportRect(project(viewport.paperXIn, viewport.paperYIn),
+          project(viewport.paperXIn + viewport.paperWIn, viewport.paperYIn + viewport.paperHIn));
+      const QPainterPath viewportPath = PaperViewportShapePath(viewport, project);
+      const QRectF clippedViewport = viewportRect.normalized().intersected(sheetRect).intersected(rect());
+      painter.save();
+      painter.setClipPath(viewportPath);
+      painter.setClipRect(clippedViewport, Qt::IntersectClip);
+      // The model's annotations, on a transparent picture of the part of the viewport on screen.
+      const QRect area = clippedViewport.toAlignedRect();
+      const QRectF whole = viewportRect.normalized();
+      if (!area.isEmpty() && whole.width() >= 1.0 && whole.height() >= 1.0) {
+        const qreal dpr = devicePixelRatioF();
+        QImage ink(QSize(qCeil(area.width() * dpr), qCeil(area.height() * dpr)), QImage::Format_ARGB32_Premultiplied);
+        ink.setDevicePixelRatio(dpr);
+        ink.fill(Qt::transparent);
+        {
+          QPainter inkPainter(&ink);
+          const int w = qRound(whole.width()), h = qRound(whole.height());
+          // A view transform, which the painter's own glyph transforms leave alone.
+          inkPainter.setWindow(0, 0, w, h);
+          inkPainter.setViewport(qRound(whole.left()) - area.left(), qRound(whole.top()) - area.top(), w, h);
+          DrawQtViewportAnnotations(inkPainter, m_State, viewport, PaperViewportCamera(viewport, m_State.drawing),
+                                    static_cast<float>(w), static_cast<float>(h), m_AnnotationText,
+                                    &viewport == editing ? preview : nullptr);
+        }
+        painter.drawImage(area.topLeft(), ink);
+      }
+      painter.restore();
+    }
     // Sheet fills (issue #768): one even-odd path per region, under the linework like the plot does.
     for (std::size_t fi = 0; fi < layout.paperFilledRegions.size(); ++fi) {
       const CadFilledRegion& fill = layout.paperFilledRegions[fi];
@@ -1062,10 +1118,23 @@ void EditorViewport::paintGL() {
           [&](const PaperEntityRef& cutter) { return cutter.type == type && cutter.index == index; }) !=
           trimSess->paperCutters.end();
     };
+    const auto paperPen = [&](const EntityAttributes* attrs, bool highlighted) {
+      const auto* layer = attrs ? FindDrawingLayerRowCi(m_State, attrs->layer.empty() ? "0" : attrs->layer) : nullptr;
+      if (layer && (!layer->on || layer->frozen)) return QPen(Qt::NoPen);
+      if (highlighted) return QPen(QColor("#00a8ff"), 2.5);
+      if (!attrs) return QPen(QColor("#252a30"), 1);
+      float rgba[4] = {1.f, 1.f, 1.f, 1.f};
+      ResolveEntityRgbaForViewport(*attrs, layer, 1.f, 1.f, 1.f, rgba);
+      const QColor color = rgba[0] > .9f && rgba[1] > .9f && rgba[2] > .9f
+          ? QColor("#252a30") : QColor::fromRgbF(rgba[0], rgba[1], rgba[2], rgba[3]);
+      return QPen(color, 1);
+    };
+    const auto attrAt = [](const std::vector<EntityAttributes>& attrs, std::size_t i) {
+      return i < attrs.size() ? &attrs[i] : nullptr;
+    };
     for (std::size_t i = 0; i + 5 < layout.paperLines.size(); i += 6) {
       const int index = static_cast<int>(i / 6);
-      painter.setPen(QPen(isTrimHighlighted(PaperEntityRef::Type::Line, index) ? QColor("#00a8ff") : QColor("#252a30"),
-                          isTrimHighlighted(PaperEntityRef::Type::Line, index) ? 2.5 : 1));
+      painter.setPen(paperPen(attrAt(layout.paperLineAttrs, i / 6), isTrimHighlighted(PaperEntityRef::Type::Line, index)));
       painter.drawLine(project(layout.paperLines[i], layout.paperLines[i + 1]),
                        project(layout.paperLines[i + 3], layout.paperLines[i + 4]));
     }
@@ -1075,13 +1144,13 @@ void EditorViewport::paintGL() {
       const QPointF edge = project(layout.paperCircles[i] + layout.paperCircles[i + 2], layout.paperCircles[i + 1]);
       const double radius = QLineF(center, edge).length();
       const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Circle, index);
-      painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
+      painter.setPen(paperPen(attrAt(layout.paperCircleAttrs, i / 3), highlighted));
       painter.drawEllipse(center, radius, radius);
     }
     for (std::size_t i = 0; i < layout.paperArcs.size(); ++i) {
       const auto& arc = layout.paperArcs[i];
       const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Arc, static_cast<int>(i));
-      painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
+      painter.setPen(paperPen(attrAt(layout.paperArcAttrs, i), highlighted));
       QPolygonF curve;
       constexpr int samples = 48;
       for (int step = 0; step <= samples; ++step) {
@@ -1094,7 +1163,7 @@ void EditorViewport::paintGL() {
     for (std::size_t i = 0; i < layout.paperEllipses.size(); ++i) {
       const auto& ellipse = layout.paperEllipses[i];
       const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Ellipse, static_cast<int>(i));
-      painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
+      painter.setPen(paperPen(attrAt(layout.paperEllAttrs, i), highlighted));
       QPolygonF curve;
       constexpr int samples = 64;
       for (int step = 0; step <= samples; ++step) {
@@ -1109,7 +1178,7 @@ void EditorViewport::paintGL() {
     }
     for (std::size_t si = 0; si < layout.paperSplines.size(); ++si) {
       const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Spline, static_cast<int>(si));
-      painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
+      painter.setPen(paperPen(attrAt(layout.paperSplineAttrs, si), highlighted));
       std::vector<ray3d::Vec3> pts;
       spline::Tessellate(layout.paperSplines[si], kSplineSampleTolerance, &pts);
       QPolygonF curve;
@@ -1124,15 +1193,18 @@ void EditorViewport::paintGL() {
       std::vector<CadPointStroke> strokes;
       for (std::size_t pi = 0; pi < layout.paperPoints.size(); ++pi) {
         const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Point, static_cast<int>(pi));
-        painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
-        CadPointDisplayStrokes(layout.paperPoints[pi], m_State.drawing.pdMode, halfSize, &strokes);
-        for (const CadPointStroke& s : strokes)
-          painter.drawLine(project(s.x0, s.y0), project(s.x1, s.y1));
+        painter.setPen(paperPen(attrAt(layout.paperPointAttrs, pi), highlighted));
+        CadPointDisplayStrokes(layout.paperPoints[pi], m_State.drawing.pdMode, halfSize, &strokes, 0.0);
+        for (const CadPointStroke& s : strokes) {
+          const QPointF a = project(s.x0, s.y0), b = project(s.x1, s.y1);
+          if (a == b) painter.drawPoint(a);
+          else painter.drawLine(a, b);
+        }
       }
     }
     for (std::size_t p = 0; p + 1 < layout.paperPolyOffsets.size(); ++p) {
       const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Polyline, static_cast<int>(p));
-      painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
+      painter.setPen(paperPen(attrAt(layout.paperPolyAttrs, p), highlighted));
       const int begin = layout.paperPolyOffsets[p], end = layout.paperPolyOffsets[p + 1];
       const bool closed = p < layout.paperPolyClosed.size() && layout.paperPolyClosed[p] != 0;
       QPolygonF polyline;
@@ -1175,83 +1247,28 @@ void EditorViewport::paintGL() {
     };
     for (std::size_t bi = 0; bi < layout.paperBlockRefs.size(); ++bi) {
       const bool highlighted = blockHighlighted(static_cast<int>(bi));
-      painter.setPen(QPen(highlighted ? QColor("#00a8ff") : QColor("#252a30"), highlighted ? 2.5 : 1));
       const EntityAttributes insert = bi < layout.paperBlockRefAttrs.size() ? layout.paperBlockRefAttrs[bi] : EntityAttributes{};
       if (sheetLayerFrozen(insert.layer)) continue;
       std::vector<CadBlockWorldSeg> segments;
       CadBlockCollectWorldLines(m_State.drawing.blockDefs, layout.paperBlockRefs[bi], insert, &segments);
-      for (const CadBlockWorldSeg& s : segments)
-        if (sheetLayerShown(s.attr.layer)) painter.drawLine(project(s.x0, s.y0), project(s.x1, s.y1));
+      for (const CadBlockWorldSeg& s : segments) {
+        painter.setPen(paperPen(&s.attr, highlighted));
+        painter.drawLine(project(s.x0, s.y0), project(s.x1, s.y1));
+      }
     }
     const float pxPerInch = static_cast<float>(std::hypot(p1.x() - p0.x(), p1.y() - p0.y()) /
         std::max(std::hypot(layout.sheetWidthIn(), layout.sheetHeightIn()), 1.e-6f));
-    // Sheet text as it plots (PdfPlot): its height is its cap height, 0.7 of the font's em.
-    auto sheetFont = [&](const std::string& family, float heightIn) {
-      QFont font(family.empty() ? QStringLiteral("Arial") : QString::fromUtf8(family.c_str()));
-      font.setPixelSize(std::clamp(qRound(heightIn * pxPerInch / 0.7f), 1, 230));
-      return font;
-    };
-    // An MTEXT frame's lines, aligned in it by its attachment, along its own axes.
     auto drawSheetMtext = [&](const CadAnnotation& a, bool behind = false) {
       painter.save();
-      painter.setFont(sheetFont(a.fontFamily, a.plottedHeightInches));
       painter.translate(project(std::min(a.boxMinX, a.boxMaxX), std::max(a.boxMinY, a.boxMaxY)));
       painter.rotate(-a.rotationRad * 180.0 / 3.14159265358979323846);
       if (behind) painter.scale(1, -1);
-      const QStringList lines = QString::fromUtf8(MtextRichFlattenToPlain(a.text).c_str()).split('\n');
-      const QFontMetricsF metrics(painter.font());
-      const double height = a.plottedHeightInches * pxPerInch, pitch = 1.4 * height;
-      const double frameW = CadMtextFrameWidth(a) * pxPerInch, frameH = CadMtextFrameHeight(a) * pxPerInch;
-      const int attach = std::clamp(a.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
-      double baseline = height + (row == 0 ? 0.0 : (row == 1 ? 0.5 : 1.0) * (frameH - height - pitch * (lines.size() - 1)));
-      for (const QString& line : lines) {
-        const double slack = frameW - metrics.horizontalAdvance(line);
-        painter.drawText(QPointF(column == 0 ? 0.0 : column == 1 ? 0.5 * slack : slack, baseline), line);
-        baseline += pitch;
-      }
+      DrawQtPaperAnnotationText(painter, a, pxPerInch);
       painter.restore();
     };
-    for (const auto& table : layout.paperTables) {  // issue #768: first-class sheet tables
-      painter.setPen(QPen(QColor("#303941"), 1));
-      float cx[4], cy[4];
-      QPolygonF outline;
-      for (int c = 0; c < 4; ++c) {
-        CadTableWorldCorner(table, c, &cx[c], &cy[c]);
-        outline << project(cx[c], cy[c]);
-      }
-      painter.drawPolygon(outline);
-      const float tw = std::max(table.width, 1.e-3f), th = std::max(table.height, 1.e-3f);
-      const int rows = CadTableRowCount(table);
-      for (int c = 1; c < table.cols; ++c) {
-        float ax, ay, bx, by;
-        const float lx = tw * static_cast<float>(c) / static_cast<float>(table.cols);
-        CadTableLocalToWorld(table, lx, 0.f, &ax, &ay);
-        CadTableLocalToWorld(table, lx, th, &bx, &by);
-        painter.drawLine(project(ax, ay), project(bx, by));
-      }
-      for (int r = 1; r < rows; ++r) {
-        float ax, ay, bx, by;
-        const float ly = th * static_cast<float>(r) / static_cast<float>(rows);
-        CadTableLocalToWorld(table, 0.f, ly, &ax, &ay);
-        CadTableLocalToWorld(table, tw, ly, &bx, &by);
-        painter.drawLine(project(ax, ay), project(bx, by));
-      }
-      std::vector<CadTableCellRect> cells;
-      CadTableLayoutWorldCells(table, &cells);
-      painter.setPen(QColor("#20252a"));
-      painter.setFont(sheetFont(table.fontFamily, table.plottedHeightInches));
-      for (std::size_t i = 0; i < cells.size() && i < table.cells.size(); ++i) {
-        // In its cell at any table angle, rows running either way (issue #1700).
-        const CadTableCellRect cell = CadTableLocalCellRect(table, static_cast<int>(i));
-        if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0) continue;
-        float x = 0.f, y = 0.f, rot = 0.f;
-        CadTableCellPlanTextTop(table, cell, 0.02f, &x, &y, &rot);  // the plot's inset
-        painter.save();
-        painter.translate(project(x, y));
-        painter.rotate(-rot * 180.0 / 3.14159265358979323846);
-        painter.drawText(QPointF(0, table.plottedHeightInches * pxPerInch), QString::fromUtf8(table.cells[i].c_str()));
-        painter.restore();
-      }
+    for (std::size_t i = 0; i < layout.paperTables.size(); ++i) {
+      const auto* attrs = i < layout.paperTableAttrs.size() ? &layout.paperTableAttrs[i] : nullptr;
+      DrawQtPaperTable(painter, m_State, layout.paperTables[i], attrs, project(0, 0), pxPerInch);
     }
     for (const auto& leader : layout.paperMultileaders) {  // issue #768: leader paths + label
       const float arrowIn = std::max(m_State.drawing.activeMultileaderStyle.arrowSizeInches, 0.01f);
@@ -1285,7 +1302,10 @@ void EditorViewport::paintGL() {
       if (blockText) {  // its text style's font, as in the model view
         if (const auto* style = TextStyles::Find(m_State.drawing.textStyles, annotation.styleName)) annotation.fontFamily = style->fontFamily;
       }
-      const QColor ink(blockText && blockHighlighted(blockText->ref) ? "#00a8ff" : "#20252a");
+      const auto pen = paperPen(blockText ? &blockText->attr : attrAt(layout.paperTextAttrs, ti),
+                                blockText && blockHighlighted(blockText->ref));
+      if (pen.style() == Qt::NoPen) continue;
+      const QColor ink = pen.color();
       const QPointF origin = project(annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMinX : annotation.insX,
                                       annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMaxY : annotation.insY);
       const float fontPx = std::clamp(annotation.plottedHeightInches * pxPerInch, 1.f, 160.f);
@@ -1317,53 +1337,25 @@ void EditorViewport::paintGL() {
       } else if (annotation.kind == CadAnnotation::Kind::Text) {
         // Its insertion is its top-left, as it plots: the baseline is one text height down its own Y axis.
         painter.setPen(ink);
-        painter.setFont(sheetFont(annotation.fontFamily, annotation.plottedHeightInches));
         painter.save();
         painter.translate(origin);
         painter.rotate(-annotation.rotationRad * 180.0 / 3.14159265358979323846);
         if (blockText && blockText->behind) painter.scale(1, -1);
-        painter.drawText(QPointF(0, annotation.plottedHeightInches * pxPerInch), QString::fromUtf8(annotation.text.c_str()));
+        DrawQtPaperAnnotationText(painter, annotation, pxPerInch);
         painter.restore();
       }
     }
     for (std::size_t vi = 0; vi < layout.viewports.size(); ++vi) {
       const auto& viewport = layout.viewports[vi];
-      const QRectF viewportRect(project(viewport.paperXIn, viewport.paperYIn),
-          project(viewport.paperXIn + viewport.paperWIn, viewport.paperYIn + viewport.paperHIn));
       const QPainterPath viewportPath = PaperViewportShapePath(viewport, project);
-      const QRectF clippedViewport = viewportRect.normalized().intersected(sheetRect).intersected(rect());
-      painter.save();
-      painter.setClipPath(viewportPath);
-      painter.setClipRect(clippedViewport, Qt::IntersectClip);
-      if (viewport.on) {
-      // The model's annotations, on a transparent picture of the part of the viewport on screen.
-      const QRect area = clippedViewport.toAlignedRect();
-      const QRectF whole = viewportRect.normalized();
-      if (!area.isEmpty() && whole.width() >= 1.0 && whole.height() >= 1.0) {
-        const qreal dpr = devicePixelRatioF();
-        QImage ink(QSize(qCeil(area.width() * dpr), qCeil(area.height() * dpr)), QImage::Format_ARGB32_Premultiplied);
-        ink.setDevicePixelRatio(dpr);
-        ink.fill(Qt::transparent);
-        {
-          QPainter inkPainter(&ink);
-          const int w = qRound(whole.width()), h = qRound(whole.height());
-          // A view transform, which the painter's own glyph transforms leave alone.
-          inkPainter.setWindow(0, 0, w, h);
-          inkPainter.setViewport(qRound(whole.left()) - area.left(), qRound(whole.top()) - area.top(), w, h);
-          DrawQtViewportAnnotations(inkPainter, m_State, viewport, PaperViewportCamera(viewport, m_State.drawing),
-                                    static_cast<float>(w), static_cast<float>(h), m_AnnotationText,
-                                    &viewport == editing ? preview : nullptr);
-        }
-        painter.drawImage(area.topLeft(), ink);
-      }
-      }
-      painter.restore();
       painter.save();
       painter.setClipping(false);  // a frame off the page still shows
       const bool selected = std::find(m_State.selectedViewports.begin(), m_State.selectedViewports.end(),
                                       static_cast<int>(vi)) != m_State.selectedViewports.end();
+      EntityAttributes frame;
+      frame.layer = viewport.layer;
       painter.setPen(&viewport == editing ? QPen(QColor("#1d2125"), 3)
-                     : selected ? QPen(QColor("#3b82f6"), 2, Qt::DashLine) : QPen(QColor("#4d738b"), 1));
+                     : selected ? QPen(QColor("#3b82f6"), 2, Qt::DashLine) : paperPen(&frame, false));
       painter.setBrush(Qt::NoBrush);
       painter.drawPath(viewportPath);
       painter.restore();
@@ -1373,10 +1365,19 @@ void EditorViewport::paintGL() {
   if (!paperSpace) {
     painter.save();
     if (editing) painter.setClipRect(ViewportScreenRect(*editing));
-    // Inside a viewport the sheet pass above drew them, at the viewport's own annotation scale.
     if (!editing)
       DrawQtModelAnnotations(painter, m_State, static_cast<float>(width()), static_cast<float>(height()),
                              m_AnnotationText, preview);
+    DrawQtSurveyPoints(painter, m_State, static_cast<float>(width()), static_cast<float>(height()), preview);
+    painter.restore();
+  }
+  if (thumbnail) {
+    CaptureRecentDrawingThumbnail(painter, w, h, paperSpace ? QColor::fromRgbF(.09, .105, .12) : ModelBackgroundColor());
+    return;
+  }
+  if (!paperSpace) {
+    painter.save();
+    if (editing) painter.setClipRect(ViewportScreenRect(*editing));
     DrawQtTransformAnnotationPreviews(painter, m_State, static_cast<float>(m_Cursor.x),
         static_cast<float>(m_Cursor.y), static_cast<float>(width()), static_cast<float>(height()));
     const Camera gripCamera = CadViewCamera(m_State);
@@ -1525,6 +1526,16 @@ void EditorViewport::paintGL() {
         }
         default: break;
       }
+      // Issue #1814: an object on a locked layer offers no grips, as in AutoCAD. A padlock marks it instead, where
+      // its first grip would be.
+      if (CadEntityGripEditLocked(m_State, selected, nullptr)) {
+        if (grips.empty()) continue;
+        float x = 0.f, y = 0.f;
+        gripCamera.WorldToScreen(grips.front().x, grips.front().y, grips.front().z,
+            static_cast<float>(width()), static_cast<float>(height()), &x, &y);
+        if (std::isfinite(x) && std::isfinite(y)) PaintLockedObjectBadge(painter, x, y);
+        continue;
+      }
       if (selected.type == SelectedEntity::Type::Alignment && selected.index >= 0 &&
           static_cast<std::size_t>(selected.index) < m_State.drawing.alignments.size()) {
         // Like Civil 3D: dashed tangent extensions from each Free curve's PC and PT to its PI.
@@ -1575,7 +1586,6 @@ void EditorViewport::paintGL() {
     }
   }
   if (!paperSpace) {
-    DrawQtSurveyPoints(painter, m_State, static_cast<float>(width()), static_cast<float>(height()), preview);
     PaintSurveyPointGrips(painter);
     painter.restore();
   }
@@ -1594,46 +1604,7 @@ void EditorViewport::paintGL() {
     painter.drawRect(QRectF(p.x() + 9, p.y() - 9, 10, 10));
   }
   painter.setPen(QColor("#bcc6d3"));
-  // The guide uses the same UCS constraint as the shared preview/commit path.
-  const auto inputPrompt = CadDynInputPromptFor(m_State);
-  const bool pipeCompass = m_State.active == AppCommandState::Kind::PipeRun && m_State.pipeRunCompassOn;
-  if (!paperSpace && inputPrompt.haveBase && (m_State.polarMode || pipeCompass)) {
-    const ray3d::Vec3 anchor{inputPrompt.baseWorld.x - m_State.drawing.worldDocumentOriginX,
-        inputPrompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, inputPrompt.baseWorld.z};
-    float x = static_cast<float>(m_Cursor.x), y = static_cast<float>(m_Cursor.y), z = static_cast<float>(m_Cursor.z);
-    if (pipeCompass) ApplyPipeRunCompassFromAnchor(m_State, static_cast<float>(anchor.x), static_cast<float>(anchor.y),
-        &x, &y, true, static_cast<float>(anchor.z), z, &z);
-    else ApplyPolarConstrainFromAnchor(m_State, static_cast<float>(anchor.x), static_cast<float>(anchor.y),
-        &x, &y, true, static_cast<float>(anchor.z), z, &z);
-    const auto camera = CadViewCamera(m_State);
-    float ax = 0, ay = 0, bx = 0, by = 0;
-    camera.WorldToScreen(anchor.x, anchor.y, anchor.z, width(), height(), &ax, &ay);
-    camera.WorldToScreen(x, y, z, width(), height(), &bx, &by);
-    const QLineF line(QPointF(ax, ay), QPointF(bx, by));
-    if (line.length() > 0.1) {
-      const QPointF direction = (line.p2() - line.p1()) / line.length();
-      painter.setPen(QPen(QColor("#78eb8c"), 1, Qt::DashLine));
-      const double reach = std::hypot(width(), height());
-      painter.drawLine(line.p1() - direction * reach, line.p1() + direction * reach);
-    }
-  } else if (!paperSpace && inputPrompt.haveBase && m_State.orthoMode) {
-    const ray3d::Vec3 anchor{inputPrompt.baseWorld.x - m_State.drawing.worldDocumentOriginX,
-        inputPrompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, inputPrompt.baseWorld.z};
-    float x = static_cast<float>(m_Cursor.x), y = static_cast<float>(m_Cursor.y), z = static_cast<float>(m_Cursor.z);
-    ApplyOrthoConstrainFromAnchor(m_State, static_cast<float>(anchor.x), static_cast<float>(anchor.y), &x, &y,
-                                  true, static_cast<float>(anchor.z), z, &z);
-    const auto camera = CadViewCamera(m_State);
-    float ax = 0, ay = 0, bx = 0, by = 0;
-    camera.WorldToScreen(anchor.x, anchor.y, anchor.z, width(), height(), &ax, &ay);
-    camera.WorldToScreen(x, y, z, width(), height(), &bx, &by);
-    const QLineF line(QPointF(ax, ay), QPointF(bx, by));
-    if (line.length() > 0.1) {
-      const QPointF direction = (line.p2() - line.p1()) / line.length();
-      painter.setPen(QPen(QColor("#78eb8c"), 1, Qt::DashLine));
-      const double reach = std::hypot(width(), height());
-      painter.drawLine(line.p1() - direction * reach, line.p1() + direction * reach);
-    }
-  }
+  if (!paperSpace) DrawConstraintGuide(painter);
   painter.setPen(QColor("#bcc6d3"));
   if (!paperSpace && m_OnlineMap && m_OnlineMap->Drawing()) {
     painter.fillRect(QRectF(width() - 268, height() - 36, 252, 26), QColor(20, 24, 28, 190));
@@ -1651,8 +1622,10 @@ void EditorViewport::paintGL() {
   if (m_Ready && m_PointerInside && m_State.active != AppCommandState::Kind::Pan &&
       m_State.active != AppCommandState::Kind::Orbit &&
       !childAt(mapFromGlobal(QCursor::pos())) &&
-      (paperSpace || !viewcube::Contains(cube, m_Last.x(), m_Last.y())))
+      (paperSpace || !viewcube::Contains(cube, m_Last.x(), m_Last.y()))) {
+    DrawObjectTracking(painter);
     DrawCursor(painter);
+  }
   if (frameTimer.isValid()) {
     const QString text = QString("Viewport paint: %1 ms").arg(frameTimer.nsecsElapsed() / 1e6, 0, 'f', 2);
     const QRect label = painter.fontMetrics().boundingRect(text).adjusted(-8, -4, 8, 4);
@@ -1663,8 +1636,58 @@ void EditorViewport::paintGL() {
   }
 }
 
-// REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
+void EditorViewport::CaptureRecentDrawingThumbnail(QPainter& painter, int width, int height,
+                                                   const QColor& background) {
+  const auto path = std::exchange(m_State.pendingThumbnailPath, {});
+  m_State.pendingThumbnailTabUid = 0;
+  const auto dataDir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
+  const auto thumbnailDir = dataDir / "thumbnails";
+  if (std::error_code ec; !std::filesystem::create_directories(thumbnailDir, ec) && ec) return;
+  const auto fileName = thumbs::ThumbFileName(path);
+  const auto thumbnailPath = (thumbnailDir / fileName).u8string();
+  RenderTuning tuning;
+  tuning.bgR = static_cast<float>(background.redF());
+  tuning.bgG = static_cast<float>(background.greenF());
+  tuning.bgB = static_cast<float>(background.blueF());
+  bool saved = false;
+  painter.beginNativePainting();
+  {
+    // Flush the painter's drawing objects into the widget FBO, then resolve it before readback.
+    QOpenGLFramebufferObjectFormat format;
+    if (textureFormat()) format.setInternalTextureFormat(textureFormat());
+    QOpenGLFramebufferObject resolved(width, height, format);
+    if (resolved.isValid()) {
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, defaultFramebufferObject());
+      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolved.handle());
+      glDisable(GL_SCISSOR_TEST);
+      glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+      saved = ViewportRenderer::CaptureThumbnailBmp(thumbnailPath.c_str(), 512, resolved.handle(), width, height, tuning);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+  }
+  painter.endNativePainting();
+  if (saved) {
+    thumbs::EvictThumbnails(thumbnailDir, 64);
+    recent::Note(dataDir / "gosurvey-recent.json", path, fileName, QDateTime::currentSecsSinceEpoch());
+    if (thumbnailReady) thumbnailReady();
+  }
+}
 
+// The draft anchor in local storage, while the active prompt measures from one.
+std::optional<ray3d::Vec3> EditorViewport::DraftAnchor() const {
+  const CadDynInputPrompt prompt = CadDynInputPromptFor(m_State);
+  if (!prompt.haveBase) return std::nullopt;
+  return ray3d::Vec3{prompt.baseWorld.x - m_State.drawing.worldDocumentOriginX,
+                     prompt.baseWorld.y - m_State.drawing.worldDocumentOriginY, prompt.baseWorld.z};
+}
+
+QColor EditorViewport::ModelBackgroundColor() const {
+  if (m_State.viewportUseCustomBackground)
+    return QColor::fromRgbF(m_State.viewportBgR, m_State.viewportBgG, m_State.viewportBgB);
+  return QtDefaultModelBackground();
+}
+
+// REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
 void EditorViewport::DrawCursor(QPainter& painter) {
   const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, static_cast<float>(width()), static_cast<float>(height()));
   const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
@@ -1672,11 +1695,11 @@ void EditorViewport::DrawCursor(QPainter& painter) {
                                         std::clamp(m_State.viewportCrosshairB, 0.f, 1.f));
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, false);
-  painter.setPen(QPen(color, 1.0));
+  painter.setPen(QPen(color, 0));
   painter.setBrush(Qt::NoBrush);
   double x = std::floor(m_Last.x()) + 0.5;
   double y = std::floor(m_Last.y()) + 0.5;
-  if (m_Snap.valid && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
+  if ((m_Snap.valid || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
     const Camera camera = CadViewCamera(m_State);
     float sx = 0.f, sy = 0.f;
     camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z,
@@ -1688,9 +1711,14 @@ void EditorViewport::DrawCursor(QPainter& painter) {
   }
   const double half = static_cast<double>(shape.pickHalfPx);
   if (shape.arms) {
-    const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
-    painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
-    painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+    if (shape.fullViewport) {
+      painter.drawLine(QPointF(0, y), QPointF(width(), y));
+      painter.drawLine(QPointF(x, 0), QPointF(x, height()));
+    } else {
+      const double arm = static_cast<double>(shape.armLengthPx) * 0.5;
+      painter.drawLine(QPointF(x - arm, y), QPointF(x + arm, y));
+      painter.drawLine(QPointF(x, y - arm), QPointF(x, y + arm));
+    }
   }
   painter.drawRect(QRectF(x - half, y - half, half * 2.0, half * 2.0));
   painter.restore();
@@ -1825,7 +1853,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       event->accept();
       return;
     }
-    if (StartSurveyPointGrip(m_Last)) {
+    if (!pointPick && StartSurveyPointGrip(m_Last)) {
       event->accept();
       return;
     }
@@ -1836,6 +1864,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         snapMenuRequested(event->globalPosition().toPoint());
       event->accept(); return;
     }
+    update();
+    event->accept();
     if (m_State.sectionPlaneGripDrag >= 0) {
       AbortSectionPlaneGripDrag(m_State);
       m_Log.push_back("Section plane drag cancelled.");
@@ -1847,10 +1877,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       CancelSelectionBox();
     } else {
       RightPress(event->globalPosition().toPoint());
+      return;
     }
     if (changed) changed();
-    update();
-    event->accept();
     return;
   } else if (event->button() == Qt::LeftButton && (WorldPoint(m_Last, m_Cursor) ||
              (m_State.active == AppCommandState::Kind::None && ViewPoint(m_Last, m_Cursor)))) {
@@ -1875,7 +1904,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
                                 // HATCH picks an area: a snap would move the pick onto its boundary.
                                 m_State.active != AppCommandState::Kind::Hatch;
     m_Snap = midCmdUsesSnap ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State,
-        true, camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height())), exclude,
+        true, CadSnap::WorldToleranceFromPixels(static_cast<float>(std::max(1, height())),
+            camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f), exclude,
         &ray, onlyKind) : CadSnap::Hit{};
     if (gripActive && !objectSelectionStep) {
       const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), m_Last.x(), m_Last.y()};
@@ -1884,8 +1914,11 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       if (gripSnap.valid && (!m_Snap.valid || CadSnap::Priority(gripSnap.kind) > CadSnap::Priority(m_Snap.kind)))
         m_Snap = gripSnap;
     }
+    // The pick lands where the cursor showed it: on a tracking path when it was locked to one.
+    ApplyObjectTracking(midCmdUsesSnap, CadSnap::WorldToleranceFromPixels(
+        static_cast<float>(std::max(1, height())), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
     if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
-    else if (m_State.entityGripMoveActive) {
+    else if (m_State.entityGripMoveActive && !m_Tracking.valid) {
       float orthoX = static_cast<float>(m_Cursor.x), orthoY = static_cast<float>(m_Cursor.y);
       ApplyOrthoConstrainFromAnchor(m_State, m_State.entityGripAnchorX, m_State.entityGripAnchorY,
           &orthoX, &orthoY, m_State.orthoMode);
@@ -1903,10 +1936,17 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     m_State.uiCursorWorldZ = static_cast<float>(m_Cursor.z);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
+    if (midCmdUsesSnap) {  // a pick spends the tracking points; the next point starts clean
+      m_TrackPoints.clear();
+      m_Tracking = {};
+      m_TrackDwellArmed = false;
+      m_TrackDwellTimer.stop();
+    }
     // Issue #1783: a modeless window asked for one point; this click is it, and nothing else happens.
     if (pointPick) {
       auto pick = std::move(pointPick);
       pointPick = nullptr;
+      if (m_Snap.valid) m_State.objectSnapKindOverrideValid = false;
       pick(m_Cursor);
       event->accept();
       update();
@@ -2012,6 +2052,10 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             if (distance <= nearest) { nearest = distance; grip = 4; }
           }
           if (grip >= 0 && nearest <= 100.0) {
+            // Issue #1814: its grips are hidden; say why the press does nothing, and end it there.
+            if (CadEntityGripEditLocked(m_State, m_State.selection.front(), &m_Log)) {
+              if (changed) changed(); update(); return;
+            }
             PushUndoSnapshot(m_State, "Grip edit");
             m_State.mtextGripOrigBoxMinX = annotation.boxMinX; m_State.mtextGripOrigBoxMaxX = annotation.boxMaxX;
             m_State.mtextGripOrigBoxMinY = annotation.boxMinY; m_State.mtextGripOrigBoxMaxY = annotation.boxMaxY;
@@ -2038,6 +2082,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             int grip = -1; double nearest = 100.0;
             for (int i = 0; i < 5; ++i) { const double d = screenDistanceSq(gx[i], gy[i]); if (d < nearest) { nearest = d; grip = i; } }
             if (grip >= 0 && nearest <= 100.0) {
+              if (CadEntityGripEditLocked(m_State, m_State.selection.front(), &m_Log)) {  // issue #1814
+                if (changed) changed(); update(); return;
+              }
               PushUndoSnapshot(m_State, "Grip edit");
               m_State.dimGripAnnotationIndex = annotationIndex; m_State.dimGripWhich = grip;
               m_State.dimGripOrigSignedOffset = annotation.dimSignedOffset;
@@ -2058,11 +2105,17 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         }
       }
     }
+    const std::size_t labelLogBefore = m_Log.size();
     if (m_State.active == AppCommandState::Kind::None && !(event->modifiers() & Qt::ShiftModifier) &&
         !projectReadOnly() &&
         TryBeginAlignmentLabelDrag(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-                                   camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())))) {
+                                   camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())), &m_Log)) {
       m_GripMovedWithButton = false;  // REQ-492.5: a station label was grabbed, so the drag moves it
+      if (changed) changed();
+      update();
+      return;
+    }
+    if (m_Log.size() != labelLogBefore) {  // issue #1814: a locked alignment's label was pressed; the press ends here
       if (changed) changed();
       update();
       return;
@@ -2070,9 +2123,15 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     if (m_State.active == AppCommandState::Kind::None && !m_State.selection.empty() &&
         !(event->modifiers() & Qt::ShiftModifier)) {
       const bool readOnly = projectReadOnly();
+      const std::size_t logBefore = m_Log.size();
       if (!readOnly && TryBeginEntityGripAtLocal(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-          camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())))) {
+          camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())), &m_Log)) {
         m_GripMovedWithButton = false;
+        if (changed) changed();
+        update();
+        return;
+      }
+      if (m_Log.size() != logBefore) {  // issue #1805: a locked object's grip was clicked; the click ends there
         if (changed) changed();
         update();
         return;
@@ -2526,9 +2585,11 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     m_Snap = textMoveGrip ? FindGripMoveSnap(m_Last, m_Cursor,
         {true, SelectedEntity::Type::Annotation, m_State.mtextGripAnnotationIndex}) : midCmdUsesSnap
         ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State, true,
-            camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height())), {},
-            &ray, onlyKind)
+            CadSnap::WorldToleranceFromPixels(static_cast<float>(std::max(1, height())),
+                camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f), {},
+            &ray, onlyKind, &m_TrackHint)
         : CadSnap::Hit{};
+    if (!midCmdUsesSnap || textMoveGrip) m_TrackHint = {};
     if (!textMoveGrip && !objectSelectionStep &&
         (!m_State.selection.empty() || !m_State.selectedSurveyPointIndices.empty()) && !m_State.selBoxWaitingSecond) {
       const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), m_Last.x(), m_Last.y()};
@@ -2553,7 +2614,8 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
         }
       };
       for (const auto& selected : m_State.selection) {
-        if (selected.index < 0) continue;
+        // Issue #1814: a locked object shows no grips, so its grips open no menu.
+        if (selected.index < 0 || CadEntityGripEditLocked(m_State, selected, nullptr)) continue;
         const auto index = static_cast<std::size_t>(selected.index);
         if (selected.type == SelectedEntity::Type::LineSeg && index < m_State.drawing.lineCount()) {
           const auto line = m_State.drawing.line(index);
@@ -2616,6 +2678,9 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       m_State.gripMenuHoverWhich = -1;
       m_State.gripMenuHoverDwell.armed = false;
     }
+    ApplyObjectTracking(midCmdUsesSnap && !textMoveGrip, CadSnap::WorldToleranceFromPixels(
+        static_cast<float>(std::max(1, height())), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
+    ArmTrackingDwell();
     if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
     m_State.viewportSnapPickValid = m_Snap.valid;
     m_State.viewportSnapPickLocalX = m_Cursor.x;
@@ -2689,6 +2754,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       request.viewportWidthPx = static_cast<float>(width());
       request.screenX = m_Last.x(); request.screenY = m_Last.y();
       request.modelSpace = InModel();
+      request.skipSolids = BooleanPickSkippedSolids(m_State);
       const auto hover = ResolveViewportPick(m_State, request);
       m_State.viewportHoverSurveyPointIndex = hover.family == ViewportPickFamily::SurveyPoint ? hover.surveyPointIndex : -1;
       m_State.viewportHoverEntityValid = hover.family != ViewportPickFamily::None && hover.family != ViewportPickFamily::SurveyPoint;
@@ -2724,6 +2790,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
     } else {
       m_Snap = {};
+      m_Tracking = {};
       DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
     }
   }

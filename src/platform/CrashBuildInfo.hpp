@@ -5,6 +5,10 @@
 
 namespace crashReporter {
 
+/// REQ-425 §8: the short git commit this build was configured from, or "unknown". Defined in
+/// CrashBuildCommit.cpp, which is compiled every build (issue #1832).
+const char* BuildCommit();
+
 #ifdef _WIN32
 /// REQ-425 §8: the PDB identity of the loaded module at `moduleBase` ("<GUID>,<age>", e.g.
 /// "0123456789ABCDEF0123456789ABCDEF,1"), read from its CodeView debug record. Returns

@@ -71,10 +71,8 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
     vp->ambient_color.index = 250;
     vp->ambient_color.method = DWG_COLOR_METHOD_ACI;
     vp->ambient_color.rgb = 0x00333333u;
-    const double ox = st.drawing.worldDocumentOriginX;
-    const double oy = st.drawing.worldDocumentOriginY;
-    vp->view_target.x = gv.modelCenterX + ox;
-    vp->view_target.y = gv.modelCenterY + oy;
+    vp->view_target.x = gv.modelCenterX;
+    vp->view_target.y = gv.modelCenterY;
     vp->view_target.z = 0.0;
     {
       // Issue #768: the camera as DWG's VIEWDIR (target -> camera) and twist. Plan view is (0,0,1).
@@ -83,10 +81,10 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
       vp->VIEWDIR.x = -std::sin(az) * std::cos(el);
       vp->VIEWDIR.y = -std::cos(az) * std::cos(el);
       vp->VIEWDIR.z = std::sin(el);
-      vp->VIEWTWIST = static_cast<double>(gv.camRollDeg) * (kPi / 180.0);
+      vp->VIEWTWIST = -static_cast<double>(gv.camRollDeg) * (kPi / 180.0);
     }
-    vp->VIEWCTR.x = gv.modelCenterX + ox;
-    vp->VIEWCTR.y = gv.modelCenterY + oy;
+    vp->VIEWCTR.x = 0.0;
+    vp->VIEWCTR.y = 0.0;
     const float sc = gv.safeScale();
     vp->VIEWSIZE = static_cast<double>(gv.paperHIn) * static_cast<double>(sc);
     vp->LENSLENGTH = gv.camPerspective
@@ -109,8 +107,8 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
       }
     }
     vp->UCSVP = 1;
-    vp->ucsorg.x = gv.activeUcs.origin.x + ox;
-    vp->ucsorg.y = gv.activeUcs.origin.y + oy;
+    vp->ucsorg.x = gv.activeUcs.origin.x + st.drawing.worldDocumentOriginX;
+    vp->ucsorg.y = gv.activeUcs.origin.y + st.drawing.worldDocumentOriginY;
     vp->ucsorg.z = gv.activeUcs.origin.z;
     vp->ucsxdir.x = gv.activeUcs.xAxis.x;
     vp->ucsxdir.y = gv.activeUcs.xAxis.y;
@@ -313,11 +311,14 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
   for (size_t i = 0; i < L.paperMultileaders.size(); ++i)
     WriteMultileaderEntity(tw.dwg, ps, tw, st, L.paperMultileaders[i], AttrAt(L.paperMultileaderAttrs, i), 0.0, 0.0,
                            false, nativeLeaders, 1.f, noAnnot);
-  // Tables: grid LINEs + cell MTEXT, the same fallback model space uses (LibreDWG has no dwg_add_TABLE).
   const std::uint64_t psHandle = BlockHeaderObjectHandle(ps);
-  for (size_t i = 0; i < L.paperTables.size(); ++i)
-    dwg_table_export::WriteCadTable(st, L.paperTables[i], ps, tw, AttrAt(L.paperTableAttrs, i), fldCtx, psHandle,
-                                    0.0, 0.0, 1.f);
+  for (size_t i = 0; i < L.paperTables.size(); ++i) {
+    const auto* attrs = AttrAt(L.paperTableAttrs, i);
+    if (!flattenPaperMultileaders && outputVersion == DwgSaveVersion::R2018 &&
+        dwg_table_export::WriteNativeTable(st, L.paperTables[i], ps, tw, attrs, 0.0, 0.0, 1.f))
+      continue;
+    dwg_table_export::WriteCadTable(st, L.paperTables[i], ps, tw, attrs, fldCtx, psHandle, 0.0, 0.0, 1.f);
+  }
 }
 
 static void FillPaperLayoutsFromState(const AppCommandState& st, Dwg_Data* dwg, TableWriter& tw,

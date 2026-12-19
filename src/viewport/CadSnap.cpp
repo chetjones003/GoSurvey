@@ -30,7 +30,6 @@ float WorldToleranceFromPixels(float viewportHeightPx, float orthoHalfHeightWorl
 namespace {
 
 // Shared with Document's per-kind snap candidates (EntityKindSnap.hpp, issue #1700 phase 5).
-using GoSurvey::Document::CircleCenterPickDistSq;
 using GoSurvey::Document::DistSqPointToSegment;
 
 [[nodiscard]] double MinDistSqToSurveyMarker(double wx, double wy, double e, double n, double halfArmWorld) {
@@ -68,8 +67,8 @@ struct SnapPickAccum {
   const ray3d::Ray* ray = nullptr;
   Hit best{};
   /// True cursor-to-candidate-point distance (issue #103): the metric every kind is ranked by, so
-  /// a candidate whose ACCEPTANCE test is a heuristic (e.g. a circle's distance-to-rim, so hovering
-  /// anywhere on a large circle still offers its center) never wins purely because that heuristic
+  /// a candidate whose ACCEPTANCE test is a heuristic (e.g. a survey point's distance to its
+  /// plotted X marker, so hovering anywhere on the marker still offers its centre) never wins purely because that heuristic
   /// reads small — only because its actual point is genuinely the nearest valid candidate.
   double bestRankDistSq = 0.0;
   int bestPri = -1;
@@ -83,13 +82,14 @@ struct SnapPickAccum {
 /// \param snapZ elevation of the candidate point. Only consulted when \c acc->ray is set; the
 ///        plan-view path ignores Z exactly as it always has.
 /// \param pickDistSq the ACCEPTANCE metric (tolerance test) — may be a heuristic distance (e.g. a
-///        circle's distance-to-rim) that differs from the true distance to the returned point.
+///        survey point's distance to its X marker) that differs from the true distance to the returned point.
 ///        Ranking against other candidates always uses the true point distance, never this value,
 ///        so a kind with a generous heuristic acceptance radius cannot out-rank a kind that is
 ///        genuinely closer to the cursor (issue #103).
 /// \param heuristicAccept true when \p pickDistSq is a "cursor is over the SHAPE" heuristic (a
-///        circle / ellipse / closed-polyline / survey-point CENTRE is offered whenever the cursor
-///        is anywhere over the shape, not only near the centroid). The plan-XY heuristic is
+///        survey-point CENTRE is offered whenever the cursor is anywhere over its X marker, not
+///        only near the point; circle, ellipse and closed-polyline centres are plain point snaps
+///        so the cursor is never pulled across a shape to its centre). The plan-XY heuristic is
 ///        meaningless once the view tilts, so an ORBITED caller passes true only after recomputing
 ///        \p pickDistSq at the cursor ray's crossing of the shape's own plane (see
 ///        \ref CenterHeuristicPoint); it passes false — plain ray-distance acceptance only — when
@@ -125,8 +125,8 @@ void ConsiderSnap(SnapPickAccum* acc, double wx, double wy, double snapX, double
   const int pri = Priority(kind);
   const double eps = 1.e-9 * std::max(tol2, 1.0);
   // A named feature only gets its class once its ACTUAL point is inside the aperture. Several
-  // class-1 kinds are accepted on a "cursor is over the shape" heuristic — a circle's or closed
-  // polyline's centre anywhere inside it, a survey point across its marker, `CenterOfFace` anywhere
+  // class-1 kinds are accepted on a "cursor is over the shape" heuristic — a survey point across
+  // its marker, `CenterOfFace` anywhere
   // on the face — and letting those outrank by class made a centroid hundreds of feet away beat the
   // Surface or Face point under the cursor (code review on #478, finding 2). Accepted that way, a
   // feature competes on true distance, exactly as it did before `SnapClass` existed.
@@ -199,7 +199,7 @@ void Consider(SnapPickAccum* acc, double wx, double wy, double px, double py, Ki
 /// the view is orbited (issue #372). `wx,wy` handed to \ref FindBest is the ray's crossing of the
 /// WORK plane, a different plane — testing containment there let a ray passing over an elevated
 /// shape's footprint, or above a large one in a shallow orbit, read "inside" and fire a phantom
-/// CENTRE. Every plan-view CENTRE heuristic (`CircleCenterPickDistSq` and friends) is a pure-XY
+/// CENTRE. Every plan-view CENTRE heuristic (`MinDistSqToSurveyMarker`) is a pure-XY
 /// test, i.e. it already treats a curve as living in the plane z = its own elevation; this feeds it
 /// the cursor position in that same plane. A ray parallel to the plane (an edge-on FRONT / LEFT /
 /// RIGHT / BACK view of a plan drawing) has no crossing; the caller then falls back to accepting
@@ -216,7 +216,7 @@ void Consider(SnapPickAccum* acc, double wx, double wy, double px, double py, Ki
   return true;
 }
 
-/// Resolves where a plan-view CENTRE-family heuristic (`CircleCenterPickDistSq` and friends) should
+/// Resolves where a plan-view CENTRE-family heuristic (`MinDistSqToSurveyMarker`) should
 /// be evaluated for a candidate whose plane is z = \p planeZ, and whether that point can be trusted.
 ///
 /// \p px,\p py always come back usable: the plain cursor (\p wx,\p wy) in plan / paper space, or —
@@ -722,8 +722,11 @@ void AppendAlignmentQuadrantCandidates(SnapPickAccum* acc, double wx, double wy,
 } // namespace
 
 Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, float tolWorld,
-             SnapExclude exclude, const ray3d::Ray* pickRay, const Kind* onlyKind) {
+             SnapExclude exclude, const ray3d::Ray* pickRay, const Kind* onlyKind, Hit* trackHint) {
   SnapPickAccum acc{};
+  if (trackHint)
+    *trackHint = Hit{};
+  double trackHintDistSq = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
   const auto isolatedOut = [&](const std::vector<EntityAttributes>& attrs, size_t index) {
     return !cmd.hiddenEntityIds.empty() && index < attrs.size() &&
            CadEntityIdHidden(&cmd.hiddenEntityIds, attrs[index].id);
@@ -737,20 +740,23 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   // persistent per-type toggle is irrelevant (that toggle is exactly what the override exists to
   // bypass). With no override, behavior is unchanged: wanted iff the toggle says so.
   const auto want = [&](Kind k, bool toggle) { return onlyKind ? (*onlyKind == k) : toggle; };
-  const bool wantEndpoint = want(Kind::Endpoint, cmd.objectSnapEndpoint);
-  const bool wantMidpoint = want(Kind::Midpoint, cmd.objectSnapMidpoint);
-  const bool wantCenter = want(Kind::Center, cmd.objectSnapCenter);
-  const bool wantQuadrant = want(Kind::Quadrant, cmd.objectSnapQuadrant);
+  // OSNAP (F3) is the master switch for every 2D running snap, as F4 is for the 3D ones below.
+  const bool osnap = cmd.objectSnapEnabled;
+  const bool wantEndpoint = want(Kind::Endpoint, osnap && cmd.objectSnapEndpoint);
+  const bool wantMidpoint = want(Kind::Midpoint, osnap && cmd.objectSnapMidpoint);
+  const bool wantCenter = want(Kind::Center, osnap && cmd.objectSnapCenter);
+  const bool wantQuadrant = want(Kind::Quadrant, osnap && cmd.objectSnapQuadrant);
   const bool wantStation =
-      want(Kind::Station, cmd.objectSnapStation && cmd.objectSnapStationDisplayedValid);
-  const bool wantNode = want(Kind::Node, cmd.objectSnapNode);
-  const bool wantGeometricCenter = want(Kind::GeometricCenter, cmd.objectSnapGeometricCenter);
-  const bool wantIntersection = want(Kind::Intersection, cmd.objectSnapIntersection);
-  const bool wantApparentIntersection = want(Kind::ApparentIntersection, cmd.objectSnapApparentIntersection);
-  const bool wantSurveyPoint = want(Kind::SurveyCenter, cmd.objectSnapSurveyPoint);
-  const bool wantPerpendicular = want(Kind::Perpendicular, cmd.objectSnapPerpendicular);
-  const bool wantSurface = want(Kind::Surface, cmd.objectSnapSurface);
-  const bool wantPointCloud = want(Kind::PointCloud, cmd.objectSnapPointCloud);
+      want(Kind::Station, osnap && cmd.objectSnapStation && cmd.objectSnapStationDisplayedValid);
+  const bool wantNode = want(Kind::Node, osnap && cmd.objectSnapNode);
+  const bool wantGeometricCenter = want(Kind::GeometricCenter, osnap && cmd.objectSnapGeometricCenter);
+  const bool wantIntersection = want(Kind::Intersection, osnap && cmd.objectSnapIntersection);
+  const bool wantApparentIntersection =
+      want(Kind::ApparentIntersection, osnap && cmd.objectSnapApparentIntersection);
+  const bool wantSurveyPoint = want(Kind::SurveyCenter, osnap && cmd.objectSnapSurveyPoint);
+  const bool wantPerpendicular = want(Kind::Perpendicular, osnap && cmd.objectSnapPerpendicular);
+  const bool wantSurface = want(Kind::Surface, osnap && cmd.objectSnapSurface);
+  const bool wantPointCloud = want(Kind::PointCloud, osnap && cmd.objectSnapPointCloud);
   const bool wantNearest = want(Kind::Nearest, false);
   const bool wantCenterOfFace = want(Kind::CenterOfFace, cmd.objectSnap3dEnabled && cmd.objectSnap3dCenterFace);
   const bool wantKnot = want(Kind::Knot, cmd.objectSnap3dEnabled && cmd.objectSnap3dKnot);
@@ -761,7 +767,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   // 3D Object Snap's own Perpendicular mode (REQ-325/#395) uses the SAME reference-point machinery
   // as the 2D Perpendicular toggle above, but is gated independently by the F4 master + its own
   // per-mode flag — it must fire even when the 2D `objectSnapPerpendicular` toggle is off.
-  const bool have3dPerpRef = commandActive && cmd.objectSnap3dEnabled && cmd.objectSnap3dPerpendicular &&
+  const bool have3dPerpRef = commandActive && (!onlyKind || *onlyKind == Kind::Perpendicular) &&
+                             cmd.objectSnap3dEnabled && cmd.objectSnap3dPerpendicular &&
                              PerpendicularReference(cmd, &refPx, &refPy);
 
   // REQ-118: while a POLYLINE/3DPOLY draft is open, its STARTING vertex is an Endpoint candidate,
@@ -813,6 +820,46 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         exclude.valid ? EntityKindForSelection(exclude.type) : std::nullopt;
     std::vector<doc::EntitySnapPoint> pts;
     std::vector<doc::EntitySnapChord> chords;
+    std::vector<doc::EntitySnapChord> outline;
+    doc::EntitySnapContext outlineCtx = snapCtx;
+    outlineCtx.features = 0u;
+    outlineCtx.chords = true;
+    // Object snap tracking's hint: a centre whose OUTLINE is under the cursor. Shown and acquired as a
+    // tracking point, never snapped to — the snap itself needs the cursor at the centre.
+    const auto considerTrackHint = [&](const EntityRef& ref, const doc::EntitySnapPoint& sp, Kind k) {
+      if (acc.clip.active && !acc.clip.KeepsWorldPoint(sp.p.x, sp.p.y, sp.p.z))
+        return;  // a sectioned-away centre is not offered as a snap, so not as a tracking point either
+      double hx = 0.0;
+      double hy = 0.0;
+      if (!CenterHeuristicPoint(acc, wx, wy, sp.p.z, &hx, &hy))
+        return;
+      const size_t i = static_cast<size_t>(ref.index);
+      double d2 = std::numeric_limits<double>::infinity();
+      // Flat circles and arcs are measured exactly: a sampled outline sits a sagitta inside a big one.
+      // Anything tilted falls back to its drawn chords, whose plan projection is what a plan view shows.
+      if (ref.kind == EntityKind::Circle && CircleIsFlat(cmd.drawing.userCircleNormals, i)) {
+        const CadCircleRecord c = cmd.drawing.circle(i);
+        const double d = std::hypot(hx - c.cx, hy - c.cy) - c.r;
+        d2 = d * d;
+      } else if (const CadArc* a = ref.kind == EntityKind::Arc && i < cmd.drawing.userArcs.size()
+                                       ? &cmd.drawing.userArcs[i] : nullptr;
+                 a && IsFlatNormal(a->nx, a->ny, a->nz)) {
+        if (curveisect::MakeArc(a->cx, a->cy, a->r, a->startRad, a->sweepRad)
+                .containsAngle(std::atan2(hy - a->cy, hx - a->cx))) {
+          const double d = std::hypot(hx - a->cx, hy - a->cy) - a->r;
+          d2 = d * d;
+        }
+      } else {
+        outline.clear();
+        doc::CollectEntitySnaps(cmd.drawing, ref, outlineCtx, nullptr, &outline);
+        for (const doc::EntitySnapChord& c : outline)
+          d2 = std::min(d2, DistSqPointToSegment(hx, hy, c.a.x, c.a.y, c.b.x, c.b.y));
+      }
+      if (!(d2 <= trackHintDistSq))
+        return;
+      trackHintDistSq = d2;
+      *trackHint = Hit{true, k, sp.p.x, sp.p.y, sp.p.z, false};
+    };
     if (snapCtx.features != 0u || snapCtx.chords) {
       doc::ForEachDocumentKind([&](EntityKind kind) {
         const std::vector<EntityAttributes>* attrs = doc::EntityAttrsForKind(cmd.drawing, kind);
@@ -837,17 +884,9 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
             case F::GeometricCenter: k = Kind::GeometricCenter; break;
             case F::MarkerCenter:    k = wantSurveyPoint ? Kind::SurveyCenter : Kind::Center; break;
             }
-            if (!sp.overShape) {
-              Consider(&acc, wx, wy, sp.p.x, sp.p.y, k, tolWorld, sp.p.z);
-              continue;
-            }
-            // A centre offered from anywhere over its shape, judged in the shape's own plane once
-            // the view is orbited (issue #372).
-            double hx = 0.0;
-            double hy = 0.0;
-            const bool heur = CenterHeuristicPoint(acc, wx, wy, sp.p.z, &hx, &hy);
-            const double p2 = doc::EntityCenterPickDistSq(cmd.drawing, ref, hx, hy, tolWorld);
-            ConsiderSnap(&acc, wx, wy, sp.p.x, sp.p.y, k, p2, tolWorld, sp.p.z, /*heuristicAccept=*/heur);
+            Consider(&acc, wx, wy, sp.p.x, sp.p.y, k, tolWorld, sp.p.z);
+            if (trackHint && (sp.feature == F::Center || sp.feature == F::GeometricCenter))
+              considerTrackHint(ref, sp, k);
           }
           if (chords.empty())
             continue;
@@ -991,7 +1030,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       // even if it is not over the plotted X arms.
       Consider(&acc, wx, wy, ex, ey, Kind::SurveyCenter, tolWorld, ez);
       // The X marker's half-span is a fixed plotted size, so at a zoomed-out view it is many
-      // apertures wide — the same "cursor is over the SHAPE" heuristic circles get, and the same
+      // apertures wide — so it keeps a "cursor is over the SHAPE" heuristic, with the same
       // orbited-view breakage (issue #372): evaluate it where the ray meets the point's own plane.
       double hx = 0.0;
       double hy = 0.0;
@@ -1005,9 +1044,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
 
   // --- 3D Object Snap: B-rep solid snaps (REQ-325/#395, supersedes REQ-313/REQ-301/ADR-045) --------
   //
-  // Every kind below is gated by the F4 master (`cmd.objectSnap3dEnabled`) AND its own per-mode
-  // flag — the 3D Object Snap tab is deliberately independent of the 2D Object Snap toggles (F3),
-  // matching AutoCAD. Six AutoCAD-parity modes:
+  // Center on a circular or elliptical solid edge uses the ordinary F3 Center setting.
+  // The six 3D Object Snap modes run under the independent F4 master and per-mode flags:
   //
   //   Vertex            its VERTICES               -> Kind::Endpoint, objectSnap3dVertex
   //   Midpoint on edge  its EDGE MIDDLES            -> Kind::Midpoint, objectSnap3dMidpointEdge
@@ -1033,28 +1071,76 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   // A pipe run's and a block's solids answer the face kinds only (issue #1624): their seam vertices and
   // edges are artefacts of how the shape is built, and their own ends and ports already snap as points.
   // Of all the faces under the cursor, the nearest one to the viewer answers.
-  if (cmd.objectSnap3dEnabled || onlyKind) {
-    const bool wantSolidVertex = want(Kind::Endpoint, cmd.objectSnap3dVertex);
-    const bool wantSolidMidpoint = want(Kind::Midpoint, cmd.objectSnap3dMidpointEdge);
-    const bool wantSolidNearest = want(Kind::Face, cmd.objectSnap3dNearestFace) ||
-                                  want(Kind::Edge, cmd.objectSnap3dNearestFace);
+  if (cmd.objectSnap3dEnabled || onlyKind || wantCenter) {
+    const bool snap3d = cmd.objectSnap3dEnabled;
+    const bool wantSolidVertex = want(Kind::Endpoint, snap3d && cmd.objectSnap3dVertex);
+    const bool wantSolidMidpoint = want(Kind::Midpoint, snap3d && cmd.objectSnap3dMidpointEdge);
+    const bool wantSolidNearest = want(Kind::Face, snap3d && cmd.objectSnap3dNearestFace) ||
+                                  want(Kind::Edge, snap3d && cmd.objectSnap3dNearestFace);
     const bool wantSolidCenterFace = wantCenterOfFace;
     const bool wantSolidKnot = wantKnot;
+    const bool pickFaces = acc.ray && (wantSolidNearest || wantSolidCenterFace || have3dPerpRef);
     const ray3d::Vec3 cursor{wx, wy, acc.ray ? acc.ray->origin.z : 0.0};
     double nearestFaceT = std::numeric_limits<double>::max();
     const brep::Solid* nearestSolid = nullptr;
     const brep::Face* nearestFace = nullptr;
     ray3d::Vec3 nearestHit{};
-    const auto considerFaces = [&](const CadSolidPtr& sp) {
-      if (!(wantSolidNearest || wantSolidCenterFace || have3dPerpRef) || !acc.ray)
+    ray3d::Vec3 solidCenter{};
+    double solidCenterDistance = std::numeric_limits<double>::infinity();
+    double solidCenterDepth = std::numeric_limits<double>::infinity();
+    bool solidCenterFromRim = false;
+    const auto considerEdgeCenter = [&](const brep::Solid& solid, const brep::Edge& edge) {
+      if (edge.kind != brep::CurveKind::Arc && edge.kind != brep::CurveKind::Ellipse)
         return;
+      const auto& center = edge.frame.origin;
+      if (acc.clip.active && !acc.clip.KeepsWorldPoint(center.x, center.y, center.z))
+        return;
+      double distance = CursorDistanceTo(acc.ray, wx, wy, center.x, center.y, center.z);
+      const bool fromRim = distance > tolWorld;
+      auto target = center;
+      if (fromRim) {
+        if (!onlyKind || (std::isfinite(solidCenterDistance) && !solidCenterFromRim) ||
+            distance > edge.radius + tolWorld)
+          return;
+        const ray3d::Ray planRay{{wx, wy, center.z + edge.radius + 1.0}, {0.0, 0.0, -1.0}};
+        const auto& ray = acc.ray ? *acc.ray : planRay;
+        ray3d::Vec3 probe{};
+        if (ray3d::RayPlaneIntersect(ray, {center, edge.frame.zAxis}, &probe)) {
+          target = brep::ClosestPointOnEdge(solid, edge, probe);
+          distance = ray3d::RayPointDistance(ray, target);
+        }
+        // The plane intersection can miss a rim whose projection is within the aperture,
+        // especially on a grazing ray. Fall back to the same edge probe as the Solid edge snap.
+        if (distance > tolWorld) {
+          target = brep::ClosestPointOnEdge(solid, edge, ClosestRayPointToEdge(ray, solid, edge));
+          distance = ray3d::RayPointDistance(ray, target);
+        }
+        if (acc.clip.active && !acc.clip.KeepsWorldPoint(target.x, target.y, target.z))
+          return;
+      }
+      if (!(distance <= tolWorld))
+        return;
+      const double depth = acc.ray ? ray3d::Dot(ray3d::Sub(target, acc.ray->origin), acc.ray->dir) : -target.z;
+      if (acc.ray && depth < 0.0)
+        return;
+      // On a coaxial solid the two rims (or their centres) can overlap in the view.
+      // Break a distance tie by using the feature closest to the viewer.
+      constexpr double kDistanceTie = 1e-9;
+      if ((!fromRim && solidCenterFromRim) || distance < solidCenterDistance - kDistanceTie ||
+          (std::fabs(distance - solidCenterDistance) <= kDistanceTie && depth < solidCenterDepth)) {
+        solidCenter = center;
+        solidCenterDistance = distance;
+        solidCenterDepth = depth;
+        solidCenterFromRim = fromRim;
+      }
+    };
+    const auto considerFaces = [&](const CadSolidPtr& sp) {
       // Reject the whole solid before touching its triangles — see RayNearBounds. Hover runs this
       // every frame, and the walk below is O(triangles).
       if (!RayNearBounds(*acc.ray, brep::ComputeBounds(*sp), static_cast<double>(tolWorld)))
         return;
-      const auto it = std::find_if(cmd.solidDisplayCache.begin(), cmd.solidDisplayCache.end(),
-                                   [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-      if (it == cmd.solidDisplayCache.end() || it->triVerts.empty())
+      const CadSolidTessellation* it = FindSolidTessellation(cmd, sp);
+      if (it == nullptr || it->triVerts.empty())
         return;
       ray3d::Vec3 hit{};
       int faceIndex = -1;
@@ -1071,14 +1157,16 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       nearestFace = &sp->faces[static_cast<size_t>(faceIndex)];
       nearestHit = hit;
     };
-    for (size_t i = 0; i < cmd.blockRefWorldSolids.size(); ++i)
-      if (BlockRefWorldSolidVisible(cmd, i))
-        considerFaces(cmd.blockRefWorldSolids[i]);
-    const auto* routing = cmd.sessionAs<stepengine::PipeRunSession>();
-    for (size_t i = 0; i < cmd.pipeRunWorldSolids.size(); ++i) {
-      const int owner = i < cmd.pipeRunWorldSolidOwnerIndex.size() ? cmd.pipeRunWorldSolidOwnerIndex[i] : -1;
-      if (PipeRunWorldSolidVisible(cmd, i) && !(routing && owner >= 0 && owner == routing->liveIndex))
-        considerFaces(cmd.pipeRunWorldSolids[i]);
+    if (pickFaces) {
+      for (size_t i = 0; i < cmd.blockRefWorldSolids.size(); ++i)
+        if (BlockRefWorldSolidVisible(cmd, i))
+          considerFaces(cmd.blockRefWorldSolids[i]);
+      const auto* routing = cmd.sessionAs<stepengine::PipeRunSession>();
+      for (size_t i = 0; i < cmd.pipeRunWorldSolids.size(); ++i) {
+        const int owner = i < cmd.pipeRunWorldSolidOwnerIndex.size() ? cmd.pipeRunWorldSolidOwnerIndex[i] : -1;
+        if (PipeRunWorldSolidVisible(cmd, i) && !(routing && owner >= 0 && owner == routing->liveIndex))
+          considerFaces(cmd.pipeRunWorldSolids[i]);
+      }
     }
 
     for (size_t si = 0; si < cmd.drawing.cadSolids.size(); ++si) {
@@ -1091,12 +1179,14 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       if (!sp)
         continue;
 
-      if (wantSolidVertex || wantSolidMidpoint || wantSolidNearest) {
+      if (wantCenter || wantSolidVertex || wantSolidMidpoint || wantSolidNearest) {
         if (wantSolidVertex) {
           for (const brep::Vertex& v : sp->vertices)
             Consider(&acc, wx, wy, v.p.x, v.p.y, Kind::Endpoint, tolWorld, v.p.z, true);
         }
         for (const brep::Edge& e : sp->edges) {
+          if (wantCenter)
+            considerEdgeCenter(*sp, e);
           if (wantSolidMidpoint) {
             const ray3d::Vec3 mid = brep::EdgePointAt(*sp, e, 0.5);
             Consider(&acc, wx, wy, mid.x, mid.y, Kind::Midpoint, tolWorld, mid.z, true);
@@ -1118,7 +1208,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         }
       }
 
-      considerFaces(sp);
+      if (pickFaces)
+        considerFaces(sp);
 
       if (wantSolidKnot && acc.ray && RayNearBounds(*acc.ray, brep::ComputeBounds(*sp), static_cast<double>(tolWorld))) {
         for (const brep::Face& face : sp->faces) {
@@ -1147,6 +1238,11 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       }
     }
 
+    if (std::isfinite(solidCenterDistance)) {
+      ConsiderSnap(&acc, wx, wy, solidCenter.x, solidCenter.y, Kind::Center,
+                   solidCenterDistance * solidCenterDistance, tolWorld, solidCenter.z, solidCenterFromRim, true);
+    }
+
     if (nearestFace) {
       const brep::Face& face = *nearestFace;
       if (wantSolidNearest) {
@@ -1171,7 +1267,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         }
         // heuristicAccept: the cursor ray already hit THIS face (that is what put us inside
         // this block), so — matching AutoCAD, and the same "cursor anywhere over the shape"
-        // treatment CENTER already gets on a circle (issue #372) — Center of face is offered
+        // treatment a survey point's marker gets (issue #372) — Center of face is offered
         // no matter where on the face the cursor sits, not only when it happens to land within
         // the ordinary aperture of the centroid itself. pickDistSq=0 always clears the
         // tolerance test; ranking against other candidates still uses the true ray distance to
@@ -1492,16 +1588,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         for (size_t i = 0; i + 2 < SC.size(); i += 3) {
           double lcx = 0.0, lcy = 0.0;
           pdfToLocal(SC[i], SC[i + 1], &lcx, &lcy);
-          const double lr = static_cast<double>(SC[i + 2]) * sc;
-          // Small plan symbols: snap when the cursor is near the centre point itself.
           Consider(&acc, wx, wy, lcx, lcy, Kind::Center, tolWorld, 0.0);
-          double hx = 0.0;
-          double hy = 0.0;
-          // planeZ 0: a PDF underlay's snap geometry sits on the drawing datum, the same assumption
-          // the committed snapZ (0, below) already makes. If underlays gain an elevation both move.
-          const bool heur = CenterHeuristicPoint(acc, wx, wy, 0.0, &hx, &hy);
-          const double p2 = CircleCenterPickDistSq(hx, hy, lcx, lcy, lr, tolWorld);
-          ConsiderSnap(&acc, wx, wy, lcx, lcy, Kind::Center, p2, tolWorld, 0.0, /*heuristicAccept=*/heur);
         }
       }
       } // !useCalmSnap
@@ -1686,6 +1773,86 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
     }
   }
   return acc.best;
+}
+
+TrackingHit FindTrackingAlignment(double wx, double wy, const std::vector<ray3d::Vec3>& points, double tolWorld,
+                                  const AppCommandState* cmd) {
+  TrackingHit hit;
+  double bestH = tolWorld;  // a horizontal path is measured across Y, a vertical one across X
+  double bestV = tolWorld;
+  for (size_t i = 0; i < points.size(); ++i) {
+    const double dy = std::abs(wy - points[i].y);
+    if (dy <= bestH) {
+      bestH = dy;
+      hit.horizontalFrom = static_cast<int>(i);
+    }
+    const double dx = std::abs(wx - points[i].x);
+    if (dx <= bestV) {
+      bestV = dx;
+      hit.verticalFrom = static_cast<int>(i);
+    }
+  }
+  if (hit.horizontalFrom < 0 && hit.verticalFrom < 0)
+    return hit;
+  hit.valid = true;
+  const ray3d::Vec3* h = hit.horizontalFrom >= 0 ? &points[static_cast<size_t>(hit.horizontalFrom)] : nullptr;
+  const ray3d::Vec3* v = hit.verticalFrom >= 0 ? &points[static_cast<size_t>(hit.verticalFrom)] : nullptr;
+  hit.x = v ? v->x : wx;
+  hit.y = h ? h->y : wy;
+  hit.z = h ? h->z : v->z;
+  if (!cmd || (h && v) || !cmd->objectSnapEnabled)
+    return hit;  // two paths already pin the point where they cross
+
+  // Every candidate is ranked from the cursor's own place on the path, not from the last one taken.
+  const double px = hit.x;
+  const double py = hit.y;
+  const double pz = hit.z;
+  const SectionClipPlane clip = cmd->activeSpaceIndex < 0 ? CadActiveSectionClip(*cmd) : SectionClipPlane{};
+  double best = tolWorld;
+  const auto take = [&](double x, double y, double z, Kind k) {
+    const double d = std::hypot(x - px, y - py);
+    if (d > best || (clip.active && !clip.KeepsWorldPoint(x, y, z)))
+      return;
+    best = d;
+    hit.onFeature = true;
+    hit.kind = k;
+    hit.x = x;
+    hit.y = y;
+    hit.z = z;
+  };
+  double refX = 0.0;
+  double refY = 0.0;
+  if (cmd->objectSnapPerpendicular && PerpendicularReference(*cmd, &refX, &refY))
+    take(h ? refX : px, h ? py : refY, pz, Kind::Perpendicular);
+  if (cmd->objectSnapIntersection) {
+    std::vector<IsectSeg> segs;
+    std::vector<IsectConic> conics;
+    GatherNearCursor(
+        *cmd, px, py, tolWorld, nullptr,
+        [&](EntityKind kind, size_t i) {
+          const std::vector<EntityAttributes>* attrs = GoSurvey::Document::EntityAttrsForKind(cmd->drawing, kind);
+          return !cmd->hiddenEntityIds.empty() && attrs && i < attrs->size() &&
+                 CadEntityIdHidden(&cmd->hiddenEntityIds, (*attrs)[i].id);
+        },
+        &segs, &conics);
+    // The stretch of the path the cursor can reach; its crossings are the candidates.
+    const curveisect::Seg path = h ? curveisect::Seg{{px - tolWorld, py}, {px + tolWorld, py}}
+                                   : curveisect::Seg{{px, py - tolWorld}, {px, py + tolWorld}};
+    std::vector<curveisect::Hit2> crossings;
+    for (const IsectSeg& s : segs) {
+      crossings.clear();
+      curveisect::IntersectSegSeg(path, s.xy(), &crossings);
+      for (const curveisect::Hit2& c : crossings)
+        take(c.p.x, c.p.y, s.zAt(c.tB), Kind::Intersection);
+    }
+    for (const IsectConic& k : conics) {
+      crossings.clear();
+      curveisect::IntersectSegConic(path, k.k, &crossings);
+      for (const curveisect::Hit2& c : crossings)
+        take(c.p.x, c.p.y, k.z, Kind::Intersection);
+    }
+  }
+  return hit;
 }
 
 } // namespace CadSnap

@@ -41,6 +41,60 @@ void ClearPendingViewportZoom(AppCommandState& st) {
   st.pendingZoomWindow = false;
 }
 
+namespace {
+
+Camera FramedRecentDrawingCamera(const AppCommandState& state, float aspect, double outlierTailFraction) {
+  Camera camera = CadViewCamera(state);
+  float zoom = state.viewportZoom;
+  if (CadViewIsSheet(state)) {
+    const auto& layout = state.drawing.paperLayouts[static_cast<std::size_t>(state.activeSpaceIndex)];
+    zoomframing::FrameWorldRect(0., layout.sheetWidthIn(), 0., layout.sheetHeightIn(), aspect,
+                                &camera.targetX, &camera.targetY, &zoom);
+  } else {
+    double minX, maxX, minY, maxY;
+    if (CadViewIsPlan(state) && std::abs(camera.rollDeg) <= 1e-4f &&
+        camera.projection == Camera::Projection::Orthographic &&
+        ComputeRobustWorldExtents(state, &minX, &maxX, &minY, &maxY, nullptr, nullptr, outlierTailFraction)) {
+      zoomframing::FrameWorldRect(minX, maxX, minY, maxY, aspect, &camera.targetX, &camera.targetY, &zoom);
+    } else {
+      ray3d::Vec3 min, max;
+      if (ComputeWorldExtents3d(state, &min, &max, nullptr, outlierTailFraction)) {
+        float rotation[16];
+        camera.ViewRotation(rotation);
+        const double right[] = {rotation[0], rotation[4], rotation[8]};
+        const double up[] = {rotation[1], rotation[5], rotation[9]};
+        const double back[] = {rotation[2], rotation[6], rotation[10]};
+        const double boundsMin[] = {min.x, min.y, min.z};
+        const double boundsMax[] = {max.x, max.y, max.z};
+        double target[3];
+        if (zoomframing::FrameBoxInView(boundsMin, boundsMax, right, up, back, aspect,
+                                       camera.projection == Camera::Projection::Perspective,
+                                       camera.fovDeg, target, &zoom)) {
+          camera.targetX = target[0];
+          camera.targetY = target[1];
+          camera.targetZ = static_cast<decltype(camera.targetZ)>(target[2]);
+        }
+      }
+    }
+  }
+  camera.orthoHalfH = zoomframing::kOrthoHalfHRef / std::max(zoom, 1.e-9f);
+  return camera;
+}
+}  // namespace
+
+Camera RecentDrawingCamera(const AppCommandState& state, float aspect, float* outZoom) {
+  const Camera extents = FramedRecentDrawingCamera(state, aspect, 0.05);
+  if (CadViewIsSheet(state)) {
+    if (outZoom) *outZoom = zoomframing::kOrthoHalfHRef / extents.orthoHalfH;
+    return extents;
+  }
+  // At thumbnail size, an outlying group can shrink the main drawing to a few pixels.
+  const Camera mainDrawing = FramedRecentDrawingCamera(state, aspect, 0.20);
+  const Camera& chosen = extents.orthoHalfH > 100.f * mainDrawing.orthoHalfH ? mainDrawing : extents;
+  if (outZoom) *outZoom = zoomframing::kOrthoHalfHRef / chosen.orthoHalfH;
+  return chosen;
+}
+
 void RequestZoomExtents(AppCommandState& st) {
   ClearPendingViewportZoom(st);
   st.pendingZoomExtents = true;
@@ -431,6 +485,8 @@ struct EntityBox {
   /// extents behind an orbited ZOOM EXTENTS; the plan-view path reads X/Y alone, unchanged.
   double mnZ = 0.;
   double mxZ = 0.;
+  SelectedEntity selection;
+  bool surveyPoint = false;
 };
 
 /// Widen \p b's elevation range to include \p z (the box's first Z sets both ends when \p first).
@@ -473,9 +529,16 @@ inline void EntityBoxGrowZ(EntityBox& b, double z, bool first) {
 // One box per entity. Every Document kind's box is its per-kind EntityBounds (ADR-0011, issue #1700
 // phase 4); the kinds other systems own (survey points, alignments, feature lines, point clouds,
 // surfaces) are boxed here.
-void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, const Viewport* vpFilter) {
+void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, const Viewport* vpFilter,
+                        bool visibleOnly = false) {
   namespace doc = GoSurvey::Document;
   const doc::EntityBoundsContext ctx = CadEntityBoundsContext(st);
+  const auto visible = [&](const std::vector<EntityAttributes>* attrs, size_t i) {
+    if (!visibleOnly) return true;
+    const auto* attr = attrs && i < attrs->size() ? &(*attrs)[i] : nullptr;
+    return CadLayerAllowsViewportDisplay(st, attr && !attr->layer.empty() ? attr->layer : "0") &&
+           (!attr || !CadEntityIdHidden(&st.hiddenEntityIds, attr->id));
+  };
   doc::ForEachDocumentKind([&](EntityKind kind) {
     // A corrupt flat store (not a whole number of records) is skipped whole, as it always was.
     if ((kind == EntityKind::Line && !st.drawing.lineStoreWellFormed()) ||
@@ -484,23 +547,33 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
     const std::vector<EntityAttributes>* attrs = doc::EntityAttrsForKind(st.drawing, kind);
     const size_t n = doc::EntityCountForKind(st.drawing, kind);
     for (size_t i = 0; i < n; ++i) {
-      if (attrs && EntityHiddenInViewport(vpFilter, *attrs, i))
+      if ((attrs && EntityHiddenInViewport(vpFilter, *attrs, i)) || !visible(attrs, i))
         continue;
       const doc::EntityBounds3d eb = doc::EntityBounds(st.drawing, EntityRef{kind, static_cast<int>(i)}, ctx);
-      if (eb.valid)
-        out.push_back(EntityBoxFromBounds(eb));
+      if (eb.valid) {
+        auto box = EntityBoxFromBounds(eb);
+        box.selection = {SelectionTypeForEntityKind(kind), static_cast<int>(i)};
+        out.push_back(box);
+      }
     }
   });
-  for (const SurveyPoint& p : st.drawing.surveyPoints) {
-    if (LayerHiddenInViewport(vpFilter, p.layer))
+  for (size_t i = 0; i < st.drawing.surveyPoints.size(); ++i) {
+    const auto& p = st.drawing.surveyPoints[i];
+    if (LayerHiddenInViewport(vpFilter, p.layer) || (visibleOnly && !CadLayerAllowsViewportDisplay(st, p.layer)))
       continue;
     EntityBox b{};
     b.mnX = b.mxX = b.cx = static_cast<double>(p.easting);
     b.mnY = b.mxY = b.cy = static_cast<double>(p.northing);
     EntityBoxGrowZ(b, p.elevation, true);
+    b.selection.index = static_cast<int>(i);
+    b.surveyPoint = true;
     out.push_back(b);
   }
-  for (const alignment::Alignment& al : st.drawing.alignments) {  // REQ-480, with its labels (D-2026-11-04-c)
+  for (size_t i = 0; i < st.drawing.alignments.size(); ++i) {  // REQ-480, including labels
+    const auto& al = st.drawing.alignments[i];
+    if (visibleOnly && (CadEntityIdHidden(&st.hiddenEntityIds, al.id) ||
+                        !CadLayerAllowsViewportDisplay(st, al.layer.empty() ? "0" : al.layer)))
+      continue;
     alignment::Point2 mn{}, mx{};
     if (!AlignmentLabelSets::LabelledBounds(al, CadAlignmentLabelContext(st), &mn, &mx))
       continue;
@@ -512,6 +585,7 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
     b.mxY = mx.y;
     b.cx = 0.5 * (b.mnX + b.mxX);
     b.cy = 0.5 * (b.mnY + b.mxY);
+    b.selection = {SelectedEntity::Type::Alignment, static_cast<int>(i)};
     out.push_back(b);
   }
   // Feature lines (REQ-087) — same CSR walk. Without this, ZOOM EXTENTS frames a drawing as though
@@ -520,7 +594,7 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
   std::vector<ray3d::Vec3> featurePath;
   if (FO.size() >= 2) {
     for (size_t fi = 0; fi + 1 < FO.size(); ++fi) {
-      if (EntityHiddenInViewport(vpFilter, st.drawing.featureLineAttrs, fi))
+      if (EntityHiddenInViewport(vpFilter, st.drawing.featureLineAttrs, fi) || !visible(&st.drawing.featureLineAttrs, fi))
         continue;
       SampleFeatureLinePath(st.drawing, fi, featurePath);
       EntityBox b{};
@@ -543,6 +617,7 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
         continue;
       b.cx = 0.5 * (b.mnX + b.mxX);
       b.cy = 0.5 * (b.mnY + b.mxY);
+      b.selection = {SelectedEntity::Type::FeatureLine, static_cast<int>(fi)};
       out.push_back(b);
     }
   }
@@ -550,7 +625,7 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
   // Point clouds (REQ-171), one box per cloud — over the resident points (ADR-060: the full cloud
   // may not be loaded): one box per entity, not per vertex, so one cloud does not swamp the statistic.
   for (size_t pci = 0; pci < st.drawing.cadPointClouds.size(); ++pci) {
-    if (EntityHiddenInViewport(vpFilter, st.drawing.cadPointCloudAttrs, pci))
+    if (EntityHiddenInViewport(vpFilter, st.drawing.cadPointCloudAttrs, pci) || !visible(&st.drawing.cadPointCloudAttrs, pci))
       continue;
     const auto& pc = st.drawing.cadPointClouds[pci];
     if (!pc || pc->pointsXyz.size() < 3)
@@ -568,12 +643,13 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
     }
     b.cx = 0.5 * (b.mnX + b.mxX);
     b.cy = 0.5 * (b.mnY + b.mxY);
+    b.selection = {SelectedEntity::Type::PointCloud, static_cast<int>(pci)};
     out.push_back(b);
   }
 
   // TIN surfaces (REQ-068), one box per surface, not per vertex: one surface can hold 200k triangles.
   for (size_t si = 0; si < st.drawing.cadSurfaces.size(); ++si) {
-    if (EntityHiddenInViewport(vpFilter, st.drawing.cadSurfaceAttrs, si))
+    if (EntityHiddenInViewport(vpFilter, st.drawing.cadSurfaceAttrs, si) || !visible(&st.drawing.cadSurfaceAttrs, si))
       continue;
     const CadSurface& s = st.drawing.cadSurfaces[si];
     if (!s.tin)
@@ -591,14 +667,85 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
       EntityBoxGrowZ(b, tv[i], i == 2);
     b.cx = 0.5 * (b.mnX + b.mxX);
     b.cy = 0.5 * (b.mnY + b.mxY);
+    b.selection = {SelectedEntity::Type::Surface, static_cast<int>(si)};
     out.push_back(b);
   }
 }
 
 } // namespace
 
+std::optional<std::vector<DrawingOutlier>> FindOutliers(const AppCommandState& st, std::vector<std::string>& log) {
+  if (st.activeSpaceIndex != kModelSpaceIndex || st.active != AppCommandState::Kind::None || st.blockEditActive) {
+    log.push_back("FINDOUTLIERS — run from the Model tab with no active command.");
+    return std::nullopt;
+  }
+  std::vector<EntityBox> boxes;
+  CollectEntityBoxes(st, boxes, nullptr, true);
+  if (boxes.size() < 3) {
+    log.push_back("FINDOUTLIERS — at least three visible objects are needed to identify a main cluster.");
+    return std::vector<DrawingOutlier>{};
+  }
+  std::vector<double> xs, ys, distances;
+  for (const auto& box : boxes) {
+    xs.push_back(box.cx);
+    ys.push_back(box.cy);
+  }
+  const double x = NthPercentile(xs, 0.5), y = NthPercentile(ys, 0.5);
+  for (const auto& box : boxes)
+    distances.push_back(std::hypot(box.cx - x, box.cy - y));
+  const double radius = 8. * std::max(1., NthPercentile(distances, 0.75));
+  std::vector<DrawingOutlier> outliers;
+  for (const auto& box : boxes) {
+    const double distance = std::hypot(std::max(std::abs(box.mnX - x), std::abs(box.mxX - x)),
+                                       std::max(std::abs(box.mnY - y), std::abs(box.mxY - y)));
+    if (distance > radius)
+      outliers.push_back({box.selection, box.surveyPoint, {box.mnX, box.mnY, box.mnZ},
+                          {box.mxX, box.mxY, box.mxZ}, distance});
+  }
+  if (outliers.empty()) {
+    log.push_back("FINDOUTLIERS — no distant objects found.");
+    return outliers;
+  }
+  std::stable_sort(outliers.begin(), outliers.end(), [](const auto& left, const auto& right) {
+    return left.distance > right.distance;
+  });
+  log.push_back("FINDOUTLIERS — found " + std::to_string(outliers.size()) + " possible outliers.");
+  return outliers;
+}
+
+void FocusDrawingOutliers(AppCommandState& st, const std::vector<DrawingOutlier>& outliers, float zoomFactor) {
+  if (outliers.empty()) return;
+  st.selection.clear();
+  st.selectedSurveyPointIndices.clear();
+  GoSurvey::Document::EntityBounds3d bounds;
+  for (const auto& outlier : outliers) {
+    if (outlier.surveyPoint) st.selectedSurveyPointIndices.push_back(outlier.entity.index);
+    else st.selection.push_back(outlier.entity);
+    bounds.expand(outlier.min);
+    bounds.expand(outlier.max);
+  }
+  ClearPendingViewportZoom(st);
+  const float aspect = std::max(1.f, st.uiViewportWidthPx) / std::max(1.f, st.uiViewportHeightPx);
+  const Camera camera = CadViewCamera(st);
+  const auto across = camera.RightWorld(), up = camera.UpWorld(), forward = camera.ForwardWorld();
+  const double right[] = {across.x, across.y, across.z}, vertical[] = {up.x, up.y, up.z};
+  const double back[] = {-forward.x, -forward.y, -forward.z};
+  const double minimum[] = {bounds.min.x, bounds.min.y, bounds.min.z};
+  const double maximum[] = {bounds.max.x, bounds.max.y, bounds.max.z};
+  double target[3];
+  if (zoomframing::FrameBoxInView(minimum, maximum, right, vertical, back, aspect,
+                                camera.projection == Camera::Projection::Perspective, camera.fovDeg,
+                                target, &st.viewportZoom)) {
+    st.viewportPanX = target[0];
+    st.viewportPanY = target[1];
+    st.viewportPanZ = target[2];
+    st.viewportZoom *= zoomFactor;
+    BumpCadGpuCacheOnly(st);
+  }
+}
+
 bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double* outMxX, double* outMnY,
-                               double* outMxY, int* outSkipped, const Viewport* vpFilter) {
+                               double* outMxY, int* outSkipped, const Viewport* vpFilter, double outlierTailFraction) {
   if (outSkipped)
     *outSkipped = 0;
   std::vector<EntityBox> ents;
@@ -618,17 +765,17 @@ bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double
 
   std::vector<double> xsCopy = xs;
   std::vector<double> ysCopy = ys;
-  const double xP05 = NthPercentile(xsCopy, 0.05);
+  const double xLow = NthPercentile(xsCopy, outlierTailFraction);
   xsCopy = xs;
-  const double xP95 = NthPercentile(xsCopy, 0.95);
-  const double yP05 = NthPercentile(ysCopy, 0.05);
+  const double xHigh = NthPercentile(xsCopy, 1. - outlierTailFraction);
+  const double yLow = NthPercentile(ysCopy, outlierTailFraction);
   ysCopy = ys;
-  const double yP95 = NthPercentile(ysCopy, 0.95);
+  const double yHigh = NthPercentile(ysCopy, 1. - outlierTailFraction);
 
-  const double bulkSpanX = std::max(xP95 - xP05, 0.);
-  const double bulkSpanY = std::max(yP95 - yP05, 0.);
-  const double midX = 0.5 * (xP05 + xP95);
-  const double midY = 0.5 * (yP05 + yP95);
+  const double bulkSpanX = std::max(xHigh - xLow, 0.);
+  const double bulkSpanY = std::max(yHigh - yLow, 0.);
+  const double midX = 0.5 * (xLow + xHigh);
+  const double midY = 0.5 * (yLow + yHigh);
 
   // Outlier window: entities whose center is within ±5× the bulk span from the bulk midpoint are kept.
   // A 5× pad is generous enough to retain legitimate sparse content while still rejecting (0,0)-anchored
@@ -671,7 +818,7 @@ bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double
 }
 
 bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax,
-                           int* outSkipped) {
+                           int* outSkipped, double outlierTailFraction) {
   if (outSkipped)
     *outSkipped = 0;
   if (!outMin || !outMax)
@@ -698,17 +845,17 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
       ys.push_back(b.cy);
     }
     std::vector<double> c = xs;
-    const double xP05 = NthPercentile(c, 0.05);
+    const double xLow = NthPercentile(c, outlierTailFraction);
     c = xs;
-    const double xP95 = NthPercentile(c, 0.95);
+    const double xHigh = NthPercentile(c, 1. - outlierTailFraction);
     c = ys;
-    const double yP05 = NthPercentile(c, 0.05);
+    const double yLow = NthPercentile(c, outlierTailFraction);
     c = ys;
-    const double yP95 = NthPercentile(c, 0.95);
-    midX = 0.5 * (xP05 + xP95);
-    midY = 0.5 * (yP05 + yP95);
-    radX = std::max(std::max(xP95 - xP05, 0.) * 5.0, 1.0);
-    radY = std::max(std::max(yP95 - yP05, 0.) * 5.0, 1.0);
+    const double yHigh = NthPercentile(c, 1. - outlierTailFraction);
+    midX = 0.5 * (xLow + xHigh);
+    midY = 0.5 * (yLow + yHigh);
+    radX = std::max(std::max(xHigh - xLow, 0.) * 5.0, 1.0);
+    radY = std::max(std::max(yHigh - yLow, 0.) * 5.0, 1.0);
   }
 
   bool any = false;

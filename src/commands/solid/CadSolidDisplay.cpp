@@ -83,6 +83,27 @@ int ExpireSubObjectSelection(AppCommandState& st) {
   return static_cast<int>(before - st.subObjectSelection.size());
 }
 
+namespace {
+
+/// How far \p ray passes from the point \p pick names: zero on a face, the cursor's distance from an
+/// edge or a vertex otherwise.
+double SolidPickMissDistance(const ray3d::Ray& ray, const solidpick::Pick& pick) {
+  if (pick.kind == solidpick::Kind::Face)
+    return 0.0;
+  return ray3d::RayPointDistance(ray3d::Ray{ray.origin, ray3d::Normalize(ray.dir)}, pick.point);
+}
+
+/// Whether a hit at depth \p t, \p miss from the cursor, beats the best so far. With faces drawn
+/// the nearer surface hides the farther one, so depth decides; in 2D Wireframe nothing hides
+/// anything, so the hit nearest the cursor decides and depth only breaks a tie.
+bool SolidPickBeats(bool facesPickable, double t, double miss, double bestT, double bestMiss) {
+  if (facesPickable || std::fabs(miss - bestMiss) <= kPickDistanceTie)
+    return t < bestT;
+  return miss < bestMiss;
+}
+
+}  // namespace
+
 void ToggleSubObjectSelection(AppCommandState& st, const SelectedSubObject& pick, bool toggle) {
   if (pick.kind == solidpick::Kind::None || pick.index < 0 || pick.solidIndex < 0)
     return;
@@ -98,7 +119,8 @@ void ToggleSubObjectSelection(AppCommandState& st, const SelectedSubObject& pick
 
 bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
                               const solidpick::Tolerance& tol, SelectedSubObject* out,
-                              solidpick::Pick* outPick, bool facesPickable) {
+                              solidpick::Pick* outPick, bool facesPickable,
+                              const std::vector<int>* skipSolids) {
   if (!out)
     return false;
   const SectionClipPlane clip = CadActiveSectionClip(st);
@@ -108,18 +130,20 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
   static const std::vector<int> kNoTriFaceIds;
   bool any = false;
   double bestT = 0.0;
+  double bestMiss = 0.0;
   SelectedSubObject best{};
   solidpick::Pick bestPick{};
   for (size_t i = 0; i < st.drawing.cadSolids.size(); ++i) {
     if (!SolidVisible(st, i))
       continue;
+    if (PickSkipsSolid(skipSolids, static_cast<int>(i)))
+      continue;
     const CadSolidPtr& sp = st.drawing.cadSolids[i];
     // The solid's OWN cached triangles, not the coalesced display batch: the batch merges solids
     // that draw identically into shared buffers (#194) and carries no per-face channel, so neither
     // the pick nor the highlight can be resolved from it (REQ-318 item 13).
-    const auto ce = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (ce == st.solidDisplayCache.end() || ce->empty())
+    const CadSolidTessellation* ce = FindSolidTessellation(st, sp);
+    if (ce == nullptr || ce->empty())
       continue;  // never tessellate here — a pick must not cost a tessellation (REQ-318 item 7)
     solidpick::Pick p;
     if (!solidpick::PickSubObject(*sp, facesPickable ? ce->triVerts : kNoTriVerts,
@@ -128,10 +152,16 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
     // DEBT-1 from TASK-189, closed here. PickSubObject's occlusion rule is per-solid — it cannot
     // know that a nearer solid stands in front of this one — so the cross-solid order is the
     // caller's, on the distance the query returns for exactly this purpose.
-    if (any && !(p.rayT < bestT))
+    //
+    // Issue #1796: with no faces drawn nothing hides anything, so the solid whose edge or vertex is
+    // nearest the CURSOR answers, and depth only breaks a tie. Ordering by depth there let the far
+    // rim of a flange take every click aimed at an interior bore drawn in front of it on screen.
+    const double miss = SolidPickMissDistance(ray, p);
+    if (any && !SolidPickBeats(facesPickable, p.rayT, miss, bestT, bestMiss))
       continue;
     any = true;
     bestT = p.rayT;
+    bestMiss = miss;
     bestPick = p;
     best.solidIndex = static_cast<int>(i);
     best.kind = p.kind;
@@ -153,7 +183,7 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
 /// meant to be sub-object-edited, only selected/highlighted/erased/reported, the same boundary
 /// `Type::Solid` itself states on its own doc comment.
 static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
-                                     SelectedEntity* out, double* outRayT) {
+                                     SelectedEntity* out, double* outRayT, double* outMiss) {
   if (!out)
     return false;
   solidpick::Tolerance tol;
@@ -162,14 +192,14 @@ static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray
   const bool facesPickable = EffectiveVisualStyle(st) != VisualStyle::Wireframe2D;
   bool any = false;
   double bestT = 0.0;
+  double bestMiss = 0.0;
   int bestOwner = -1;
   for (size_t i = 0; i < st.pipeRunWorldSolids.size(); ++i) {
     if (!PipeRunWorldSolidVisible(st, i))
       continue;
     const CadSolidPtr& sp = st.pipeRunWorldSolids[i];
-    const auto ce = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (ce == st.solidDisplayCache.end() || ce->empty())
+    const CadSolidTessellation* ce = FindSolidTessellation(st, sp);
+    if (ce == nullptr || ce->empty())
       continue;  // never tessellate here — a pick must not cost a tessellation (REQ-318 item 7)
     static const std::vector<float> kNoTriVerts;
     static const std::vector<int> kNoTriFaceIds;
@@ -177,10 +207,12 @@ static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray
     if (!solidpick::PickSubObject(*sp, facesPickable ? ce->triVerts : kNoTriVerts,
                                   facesPickable ? ce->triFaceIds : kNoTriFaceIds, ray, tol, &p, nullptr))
       continue;
-    if (any && !(p.rayT < bestT))
+    const double miss = SolidPickMissDistance(ray, p);
+    if (any && !SolidPickBeats(facesPickable, p.rayT, miss, bestT, bestMiss))
       continue;
     any = true;
     bestT = p.rayT;
+    bestMiss = miss;
     bestOwner = i < st.pipeRunWorldSolidOwnerIndex.size() ? st.pipeRunWorldSolidOwnerIndex[i] : -1;
   }
   if (!any || bestOwner < 0)
@@ -191,11 +223,14 @@ static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray
   *out = e;
   if (outRayT)
     *outRayT = bestT;
+  if (outMiss)
+    *outMiss = bestMiss;
   return true;
 }
 
 bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
-                            SelectedEntity* out, double* outRayT) {
+                            SelectedEntity* out, double* outRayT, double* outMiss,
+                            const std::vector<int>* skipSolids) {
   if (!out)
     return false;
   solidpick::Tolerance tol;
@@ -205,29 +240,35 @@ bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, fl
   solidpick::Pick pick{};
   // 2D Wireframe draws no faces, so none is clickable there (D-2026-09-16-b).
   const bool facesPickable = EffectiveVisualStyle(st) != VisualStyle::Wireframe2D;
-  const bool haveSolid = PickSubObjectAcrossSolids(st, ray, tol, &sub, &pick, facesPickable) &&
+  const bool haveSolid = PickSubObjectAcrossSolids(st, ray, tol, &sub, &pick, facesPickable, skipSolids) &&
                         sub.solidIndex >= 0 && static_cast<std::size_t>(sub.solidIndex) < st.drawing.cadSolids.size();
 
-  // Pipe runs (issue #486): whichever of a real solid or a pipe run's derived solid the ray hits
-  // FIRST wins — the same "nearer one answers" rule every other entity-vs-entity precedence in
-  // this codebase follows, not a fixed priority between the two kinds.
+  // Pipe runs (issue #486): whichever of a real solid or a pipe run's derived solid answers first
+  // wins — by depth, or in 2D Wireframe by distance from the cursor (issue #1796) — the same rule
+  // the solids follow among themselves, not a fixed priority between the two kinds.
   SelectedEntity pipeRunHit{};
   double pipeRunT = 0.0;
-  const bool havePipeRun = PickClosestPipeRunEntity(st, ray, tolWorld, &pipeRunHit, &pipeRunT);
+  double pipeRunMiss = 0.0;
+  const bool havePipeRun = PickClosestPipeRunEntity(st, ray, tolWorld, &pipeRunHit, &pipeRunT, &pipeRunMiss);
+  const double solidMiss = haveSolid ? SolidPickMissDistance(ray, pick) : 0.0;
 
-  if (haveSolid && (!havePipeRun || pick.rayT <= pipeRunT)) {
+  if (haveSolid && (!havePipeRun || !SolidPickBeats(facesPickable, pipeRunT, pipeRunMiss, pick.rayT, solidMiss))) {
     SelectedEntity e{};
     e.type = SelectedEntity::Type::Solid;
     e.index = sub.solidIndex;
     *out = e;
     if (outRayT)
       *outRayT = pick.rayT;
+    if (outMiss)
+      *outMiss = solidMiss;
     return true;
   }
   if (havePipeRun) {
     *out = pipeRunHit;
     if (outRayT)
       *outRayT = pipeRunT;
+    if (outMiss)
+      *outMiss = pipeRunMiss;
     return true;
   }
   return false;
@@ -324,60 +365,159 @@ bool BlockRefWorldSolidVisible(const AppCommandState& st, size_t solidIndex) {
   return !(lr && (!lr->on || lr->frozen));
 }
 
-static std::uint64_t BlockRefWorldSolidsSig(const AppCommandState& st) {
+namespace {
+
+struct Fnv1a {
   std::uint64_t sig = 1469598103934665603ull;
-  const auto mix = [&sig](std::uint64_t v) { sig = (sig ^ v) * 1099511628211ull; };
-  mix(st.drawing.cadBlockRefs.size());
-  for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
-    const CadBlockRef& r = st.drawing.cadBlockRefs[bi];
-    for (double v : {r.xf.x, r.xf.y, r.xf.z, static_cast<double>(r.xf.sx), static_cast<double>(r.xf.sy),
-                     static_cast<double>(r.xf.sz), static_cast<double>(r.xf.rotX), static_cast<double>(r.xf.rotY),
-                     r.xf.rotZ}) {
-      std::uint64_t bits = 0;
-      std::memcpy(&bits, &v, sizeof(bits));
-      mix(bits);
-    }
-    for (unsigned char c : r.defName)
+  void mix(std::uint64_t v) { sig = (sig ^ v) * 1099511628211ull; }
+  void mixDouble(double v) {
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    mix(bits);
+  }
+  void mixText(const std::string& s) {
+    for (unsigned char c : s)
       mix(c);
-    // The insert's layer / colour resolve every ByBlock solid inside it, so an edit to them
-    // (REQ-352 — a pipe fitting is a block reference) must re-derive the world solids too.
-    if (bi < st.drawing.cadBlockRefAttrs.size()) {
-      for (unsigned char c : st.drawing.cadBlockRefAttrs[bi].layer)
-        mix(c);
-      mix(0);
-      for (unsigned char c : st.drawing.cadBlockRefAttrs[bi].color)
-        mix(c);
-      const CadLayerRow* layer = FindDrawingLayerRowCi(st, st.drawing.cadBlockRefAttrs[bi].layer);
-      mix(layer != nullptr && layer->frozen ? 1 : 0);
+    mix(0);  // a terminator, so "ab"+"c" and "a"+"bc" differ
+  }
+};
+
+void MixXform(Fnv1a& h, const CadBlockXform& xf) {
+  for (double v : {xf.x, xf.y, xf.z, static_cast<double>(xf.sx), static_cast<double>(xf.sy),
+                   static_cast<double>(xf.sz), static_cast<double>(xf.rotX), static_cast<double>(xf.rotY), xf.rotZ})
+    h.mixDouble(v);
+}
+
+/// What every insert's world solids are built from on the definitions' side: each definition's
+/// name, its solids by identity, the attributes they resolve from, and the nested blocks that place
+/// more of them. A solid is immutable (invariant §11.5), so its pointer stands for its geometry —
+/// as long as the solid stays alive, which is why ef AppCommandState::blockRefDefSolidsHeld keeps
+/// every solid hashed here: a freed solid's address could be handed to its replacement, and the
+/// signature would then miss the redefinition. This used to be each definition's solid COUNT, which
+/// missed a redefinition that kept the count.
+std::uint64_t BlockDefsSolidSig(const std::vector<CadBlockDefinition>& defs) {
+  Fnv1a h;
+  h.mix(defs.size());
+  for (const CadBlockDefinition& d : defs) {
+    h.mixText(d.name);
+    const CadBlockContent& c = d.content;
+    h.mix(c.cadSolids.size());
+    for (size_t si = 0; si < c.cadSolids.size(); ++si) {
+      h.mix(reinterpret_cast<std::uintptr_t>(c.cadSolids[si].get()));
+      if (si < c.cadSolidAttrs.size()) {
+        const EntityAttributes& a = c.cadSolidAttrs[si];
+        h.mixText(a.layer);
+        h.mixText(a.color);
+        h.mixText(a.linetype);
+        h.mixDouble(static_cast<double>(a.lineweightMm));
+      }
+    }
+    h.mix(c.nested.size());
+    for (const CadBlockNested& n : c.nested) {
+      h.mixText(n.defName);
+      MixXform(h, n.xf);
     }
   }
-  for (const CadBlockDefinition& d : st.drawing.blockDefs)
-    mix(d.content.cadSolids.size());
-  return sig;
+  return h.sig;
+}
+
+/// The key one insert's transformed solids are cached under: what the geometry depends on, and
+/// nothing the attributes alone depend on. The insert's own id is part of it, so two inserts that
+/// happen to coincide (a copy with no displacement) still get solids of their own, as they always
+/// have. An id, not an array index: erasing one insert must not re-key every insert after it.
+std::uint64_t BlockRefGeometryKey(const CadBlockRef& r, std::uint64_t entityId, std::uint64_t defsSig) {
+  Fnv1a h;
+  h.mix(defsSig);
+  h.mix(entityId);
+  h.mixText(r.defName);
+  MixXform(h, r.xf);
+  return h.sig;
+}
+
+}  // namespace
+
+static std::uint64_t BlockRefWorldSolidsSig(const AppCommandState& st, std::uint64_t defsSig) {
+  Fnv1a h;
+  h.mix(defsSig);
+  h.mix(st.drawing.cadBlockRefs.size());
+  for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
+    const std::uint64_t id = bi < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[bi].id : 0;
+    h.mix(BlockRefGeometryKey(st.drawing.cadBlockRefs[bi], id, defsSig));
+    // The insert's layer / colour / linetype resolve every ByBlock solid inside it, so an edit to them
+    // (REQ-352 — a pipe fitting is a block reference) must re-derive the world solids' attributes too.
+    if (bi < st.drawing.cadBlockRefAttrs.size()) {
+      const EntityAttributes& a = st.drawing.cadBlockRefAttrs[bi];
+      h.mixText(a.layer);
+      h.mixText(a.color);
+      h.mixText(a.linetype);
+      const CadLayerRow* layer = FindDrawingLayerRowCi(st, a.layer);
+      h.mix(layer != nullptr && layer->frozen ? 1 : 0);
+    }
+  }
+  return h.sig;
 }
 
 static void RebuildBlockRefWorldSolids(AppCommandState& st) {
-  const std::uint64_t sig = BlockRefWorldSolidsSig(st);
+  const std::uint64_t defsSig = BlockDefsSolidSig(st.drawing.blockDefs);
+  const std::uint64_t sig = BlockRefWorldSolidsSig(st, defsSig);
   if (sig == st.blockRefWorldSolidsSig)
     return;
   st.blockRefWorldSolidsSig = sig;
   st.blockRefWorldSolids.clear();
   st.blockRefWorldSolidAttrs.clear();
+  // Every insert is re-listed, but only an insert whose geometry key is new is transformed again.
+  // Rebuilding them all made placing the Nth fitting re-transform and re-tessellate the N-1 already
+  // there, so each insert took longer than the one before it (issue #1800). The new map holds only
+  // the inserts still in the drawing, so an erased fitting's solids are let go — and its
+  // tessellation with them.
+  std::unordered_map<std::uint64_t, std::vector<CadSolidPtr>> cache;
+  cache.reserve(st.drawing.cadBlockRefs.size());
   for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
+    const CadBlockRef& ref = st.drawing.cadBlockRefs[bi];
     const EntityAttributes insertAttr =
         bi < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[bi] : EntityAttributes{};
     const CadLayerRow* layer = FindDrawingLayerRowCi(st, insertAttr.layer);
-    if (layer != nullptr && layer->frozen)  // a frozen insert hides its whole block (issue #1732)
-      continue;
-    std::vector<CadBlockWorldSolid> ws;
-    CadBlockCollectWorldSolids(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi], insertAttr, &ws);
-    for (CadBlockWorldSolid& w : ws) {
-      if (!w.solid)
-        continue;
-      st.blockRefWorldSolids.push_back(std::move(w.solid));
-      st.blockRefWorldSolidAttrs.push_back(std::move(w.attr));
+    const bool frozen = layer != nullptr && layer->frozen;  // a frozen insert hides its whole block (#1732)
+    const std::uint64_t key = BlockRefGeometryKey(ref, insertAttr.id, defsSig);
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+      auto old = st.blockRefWorldSolidCache.find(key);
+      if (old != st.blockRefWorldSolidCache.end()) {
+        // Carried over even while frozen, so thawing a layer of fittings does not rebuild them all.
+        it = cache.emplace(key, std::move(old->second)).first;
+        st.blockRefWorldSolidCache.erase(old);
+      } else if (frozen) {
+        continue;  // nothing to keep, and nothing worth building for an insert that is not drawn
+      } else {
+        std::vector<CadSolidPtr> built;
+        CadBlockForEachSolid(st.drawing.blockDefs, ref, [&](const CadBlockContent& c, size_t si, const CadBlockXform& xf) {
+          brep::Solid world;
+          built.push_back(CadBlockTransformSolid(*c.cadSolids[si], xf, &world)
+                              ? std::make_shared<const brep::Solid>(std::move(world))
+                              : CadSolidPtr{});
+        });
+        it = cache.emplace(key, std::move(built)).first;
+      }
     }
+    if (frozen)
+      continue;
+    // The attributes are resolved afresh every time: they are cheap, and they are what changes when
+    // only the insert's layer or colour does.
+    const std::vector<CadSolidPtr>& solids = it->second;
+    size_t k = 0;
+    CadBlockForEachSolid(st.drawing.blockDefs, ref, [&](const CadBlockContent& c, size_t si, const CadBlockXform&) {
+      const size_t slot = k++;
+      if (slot >= solids.size() || !solids[slot])
+        return;
+      const EntityAttributes pa = si < c.cadSolidAttrs.size() ? c.cadSolidAttrs[si] : EntityAttributes{};
+      st.blockRefWorldSolids.push_back(solids[slot]);
+      st.blockRefWorldSolidAttrs.push_back(CadBlockResolveAttr(pa, insertAttr));
+    });
   }
+  st.blockRefWorldSolidCache = std::move(cache);
+  st.blockRefDefSolidsHeld.clear();
+  for (const CadBlockDefinition& d : st.drawing.blockDefs)
+    st.blockRefDefSolidsHeld.insert(st.blockRefDefSolidsHeld.end(), d.content.cadSolids.begin(), d.content.cadSolids.end());
 }
 
 bool PipeRunWorldSolidVisible(const AppCommandState& st, size_t solidIndex) {
@@ -544,6 +684,21 @@ void ExpandTessellation(const brep::Tessellation& t, std::vector<float>* verts, 
 }
 
 
+const CadSolidTessellation* FindSolidTessellation(const AppCommandState& st, const CadSolidPtr& sp) {
+  if (!sp)
+    return nullptr;
+  // The index is only a hint (see `solidDisplayIndex`): the entry it names must still hold this very
+  // solid. Comparing the locked owner, not the address, is what keeps a new solid at a freed address
+  // from being handed the old one's triangles.
+  const auto hint = st.solidDisplayIndex.find(sp.get());
+  if (hint != st.solidDisplayIndex.end() && hint->second < st.solidDisplayCache.size() &&
+      st.solidDisplayCache[hint->second].key.lock() == sp)
+    return &st.solidDisplayCache[hint->second];
+  const auto it = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
+                               [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
+  return it == st.solidDisplayCache.end() ? nullptr : &*it;
+}
+
 void RefreshSolidDisplayGeometry(AppCommandState& st) {
   // Reap first: an entry whose weak key has expired belongs to a solid that has been erased or
   // replaced. A weak_ptr and not a raw pointer, because a raw key could be matched by a NEW solid
@@ -551,6 +706,13 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
   st.solidDisplayCache.erase(std::remove_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
                                             [](const CadSolidTessellation& e) { return e.key.expired(); }),
                              st.solidDisplayCache.end());
+  // Re-index what survived. Every live entry's solid is still owned somewhere, so no two entries can
+  // share an address.
+  st.solidDisplayIndex.clear();
+  st.solidDisplayIndex.reserve(st.solidDisplayCache.size());
+  for (size_t i = 0; i < st.solidDisplayCache.size(); ++i)
+    if (const CadSolidPtr owner = st.solidDisplayCache[i].key.lock())
+      st.solidDisplayIndex[owner.get()] = i;
 
   RebuildBlockRefWorldSolids(st);
   RebuildPipeRunWorldSolids(st);
@@ -563,24 +725,34 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
   // every single click and replaced moments later, so paying the finished-quality budget there is
   // paying it over and over for a picture that is about to be thrown away. Everything else — every
   // other solid, and this very run the moment the command ends — keeps the full budget.
+  // Inside this pass the index is complete — rebuilt above and extended on every insertion below —
+  // so a miss means "not cached" and needs no walk to confirm it. A walk per new solid would make
+  // opening a drawing of N fittings cost N² again.
+  const auto cached = [&st](const CadSolidPtr& sp) -> CadSolidTessellation* {
+    const auto hint = st.solidDisplayIndex.find(sp.get());
+    if (hint == st.solidDisplayIndex.end() || hint->second >= st.solidDisplayCache.size())
+      return nullptr;
+    CadSolidTessellation& e = st.solidDisplayCache[hint->second];
+    return e.key.lock() == sp ? &e : nullptr;
+  };
   auto tessellateSolidPtr = [&](const CadSolidPtr& sp, bool draft = false) {
     if (!sp)
       return;
     const int circleSegs = draft ? brep::kDraftFullCircleSegments : brep::kFullCircleSegments;
-    auto it = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                           [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
+    CadSolidTessellation* it = cached(sp);
     // The staleness key is (solid, tolerance) and nothing else. That is #120's "do not regenerate a
     // solid's render mesh every frame" expressed as a property of the code rather than an intention:
     // a solid is immutable, so an unchanged pointer means unchanged geometry, and the early-out here
     // is before any allocation — a `clear()` above it would still cost the frame it was written to
     // save (the §11 invariant 7 lesson the surface cache already learned).
-    if (it != st.solidDisplayCache.end() && it->chordTolerance == tol && it->isolineCount == isolines &&
+    if (it != nullptr && it->chordTolerance == tol && it->isolineCount == isolines &&
         it->fullCircleSegments == circleSegs)
       return;
 
-    if (it == st.solidDisplayCache.end()) {
+    if (it == nullptr) {
+      st.solidDisplayIndex[sp.get()] = st.solidDisplayCache.size();
       st.solidDisplayCache.push_back(CadSolidTessellation{});
-      it = st.solidDisplayCache.end() - 1;
+      it = &st.solidDisplayCache.back();
       it->key = sp;
     }
     const auto tessT0 = std::chrono::steady_clock::now();
@@ -662,9 +834,8 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
     if (!SolidVisible(st, i))
       continue;  // filtered here, so the renderer stays ignorant of layers and isolation
     const CadSolidPtr& sp = st.drawing.cadSolids[i];
-    const auto it = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (it == st.solidDisplayCache.end() || it->empty())
+    const CadSolidTessellation* it = cached(sp);
+    if (it == nullptr || it->empty())
       continue;
     // A short attribute array means defaults, not a reason to grow one here: `EnsureAttrCounts`
     // owns that repair, and appending mid-walk would both invalidate this loop's own references and
@@ -673,7 +844,7 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
     const EntityAttributes& attr = i < st.drawing.cadSolidAttrs.size() ? st.drawing.cadSolidAttrs[i] : kDefaultSolidAttrs;
     const CadLayerRow* lr = FindDrawingLayerRowCi(st, attr.layer);
     VisibleSolid vs;
-    vs.tess = &*it;
+    vs.tess = it;
     ResolveEntityRgbaForViewport(attr, lr, kSolidDefaultR, kSolidDefaultG, kSolidDefaultB, vs.rgba);
     vs.lineweightMm = EffectiveEntityLineweightMm(attr, lr);
     visible.push_back(vs);
@@ -693,15 +864,14 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
     if (!BlockRefWorldSolidVisible(st, i))
       continue;
     const CadSolidPtr& sp = st.blockRefWorldSolids[i];
-    const auto it = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (it == st.solidDisplayCache.end() || it->empty())
+    const CadSolidTessellation* it = cached(sp);
+    if (it == nullptr || it->empty())
       continue;
     const EntityAttributes& attr =
         i < st.blockRefWorldSolidAttrs.size() ? st.blockRefWorldSolidAttrs[i] : kDefaultSolidAttrs;
     const CadLayerRow* lr = FindDrawingLayerRowCi(st, attr.layer);
     VisibleSolid vs;
-    vs.tess = &*it;
+    vs.tess = it;
     ResolveEntityRgbaForViewport(attr, lr, kSolidDefaultR, kSolidDefaultG, kSolidDefaultB, vs.rgba);
     vs.lineweightMm = EffectiveEntityLineweightMm(attr, lr);
     visible.push_back(vs);
@@ -721,15 +891,14 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
     if (!PipeRunWorldSolidVisible(st, i))
       continue;
     const CadSolidPtr& sp = st.pipeRunWorldSolids[i];
-    const auto it = std::find_if(st.solidDisplayCache.begin(), st.solidDisplayCache.end(),
-                                 [&](const CadSolidTessellation& e) { return e.key.lock() == sp; });
-    if (it == st.solidDisplayCache.end() || it->empty())
+    const CadSolidTessellation* it = cached(sp);
+    if (it == nullptr || it->empty())
       continue;
     const EntityAttributes& attr =
         i < st.pipeRunWorldSolidAttrs.size() ? st.pipeRunWorldSolidAttrs[i] : kDefaultSolidAttrs;
     const CadLayerRow* lr = FindDrawingLayerRowCi(st, attr.layer);
     VisibleSolid vs;
-    vs.tess = &*it;
+    vs.tess = it;
     ResolveEntityRgbaForViewport(attr, lr, kSolidDefaultR, kSolidDefaultG, kSolidDefaultB, vs.rgba);
     vs.lineweightMm = EffectiveEntityLineweightMm(attr, lr);
     visible.push_back(vs);

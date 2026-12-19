@@ -1,4 +1,4 @@
-// Issue #1783 / ADR-0017: the measures behind Grading Optimization's rules. See gradingrules.hpp.
+// Issue #1783 / ADR-0019: the measures behind Grading Optimization's rules. See gradingrules.hpp.
 
 #include <GoSurvey/Terrain/gradingrules.hpp>
 

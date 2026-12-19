@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include "CadCoordinateFrame.hpp"
 #include "engine/StepEngine.hpp"
 #include <GoSurvey/Geometry/geom2d.hpp>
 
@@ -34,11 +35,19 @@ void StartFeatureLineCommand(AppCommandState& st, const std::string& name, std::
                 "E marks the next point an elevation point. CLOSE/CL, END, ESC cancels.");
 }
 
-bool SubmitFeatureLineVertex(AppCommandState& st, float x, float y, bool isElevPoint,
+bool SubmitFeatureLineVertex(AppCommandState& st, double x, double y, bool isElevPoint,
                              std::vector<std::string>& log) {
   auto* s = st.sessionAs<stepengine::FeatureLineSession>();
   if (!s)
     return false;
+  // LINE's storable-coordinate gate (issue #122): a double carries a typed 1e300 this far (#1809).
+  if (!CadCoord::IsStorablePoint(x, y)) {
+    // A Z typed with the refused point belongs to it; the next point must not inherit it.
+    st.polylineTypedZValid = false;
+    st.polylineTypedZRelative = false;
+    log.push_back("FEATURELINE rejected — a point is not a finite, storable coordinate.");
+    return false;
+  }
 
   float vz = CadCommitElevation(st);
   if (st.polylineTypedZValid) {
@@ -61,16 +70,20 @@ bool SubmitFeatureLineVertex(AppCommandState& st, float x, float y, bool isElevP
   return true;
 }
 
-bool SubmitFeatureLinePoint(AppCommandState& st, float x, float y, std::vector<std::string>& log) {
+bool SubmitFeatureLinePoint(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
   auto* s = st.sessionAs<stepengine::FeatureLineSession>();
   if (!s)
     return false;
+  if (!CadCoord::IsStorablePoint(x, y)) {
+    log.push_back("FEATURELINE rejected — a point is not a finite, storable coordinate.");
+    return false;
+  }
 
   float defZ = CadWorkPlaneElevation(st);
   if (st.viewportSnapPickValid)
     defZ = static_cast<float>(st.viewportSnapPickLocalZ);
   else if (s->draftVerts.size() >= 3)
-    defZ = s->draftVerts[s->draftVerts.size() - 1];
+    defZ = static_cast<float>(s->draftVerts[s->draftVerts.size() - 1]);
 
   s->pendingPoint = true;
   s->pendingX = x;
@@ -89,8 +102,8 @@ void CommitFeatureLinePendingPoint(AppCommandState& st, float z, std::vector<std
   auto* s = st.sessionAs<stepengine::FeatureLineSession>();
   if (!s || !s->pendingPoint)
     return;
-  const float x = s->pendingX;
-  const float y = s->pendingY;
+  const double x = s->pendingX;
+  const double y = s->pendingY;
   const bool isElevPt = s->nextIsElevPoint;
   s->pendingPoint = false;
   s->nextIsElevPoint = false;

@@ -52,7 +52,7 @@ CLICK 0 115
 CMD 90
 EXPECT SOLIDS 2
 
-# --- A profile that misses the axis is refused by name --------------------------------------
+# --- A profile wholly to one side of the axis creates a hollow solid ------------------------
 CMD POLYLINE
 CMD 200,0
 CMD 204,0
@@ -66,12 +66,11 @@ CMD REVOLVE
 CLICK 190 0
 CLICK 190 8
 CMD 360
-EXPECT LOG "must touch the revolve axis"
-EXPECT SOLIDS 2
+EXPECT SOLIDS 3
 
 # --- Solids survive a document JSON payload save and reopen with topology intact -------------------------------
 SAVEAS %OUT%/req314-revolve.dwg
 OPEN %OUT%/req314-revolve.dwg
-EXPECT SOLIDS 2
+EXPECT SOLIDS 3
 
 CHECK ALL

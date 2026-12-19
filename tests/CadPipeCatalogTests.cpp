@@ -83,14 +83,27 @@ TEST_CASE("An exact-classed part is preferred over a class-agnostic one", "[issu
 TEST_CASE("A requested class with no restriction (None) matches any classed part, refusing only "
           "on ambiguity",
           "[issue486][pipecatalog]") {
+  // Use a fixture-only size because lookup also searches the installed fittings library.
+  constexpr auto nominalSize = "101in";
   AppCommandState st;
   st.drawing.blockDefs.push_back(
-      MakeFittingDef("FLANGE-6IN-CS150", CadPipePartType::Flange, "6in", CadPipePressureClass::CS150));
+      MakeFittingDef("FLANGE-101IN-CS150", CadPipePartType::Flange, nominalSize, CadPipePressureClass::CS150));
 
   std::string name;
   std::vector<std::string> log;
-  REQUIRE(CadPipeCatalogFind(st, CadPipePartType::Flange, "6in", CadPipePressureClass::None, &name, log));
-  CHECK(name == "FLANGE-6IN-CS150");
+  SECTION("One classed fitting matches") {
+    REQUIRE(CadPipeCatalogFind(st, CadPipePartType::Flange, nominalSize, CadPipePressureClass::None, &name, log));
+    CHECK(name == "FLANGE-101IN-CS150");
+  }
+  SECTION("Two classed fittings are ambiguous") {
+    st.drawing.blockDefs.push_back(
+        MakeFittingDef("FLANGE-101IN-CS300", CadPipePartType::Flange, nominalSize, CadPipePressureClass::CS300));
+
+    CHECK_FALSE(CadPipeCatalogFind(st, CadPipePartType::Flange, nominalSize, CadPipePressureClass::None, &name, log));
+    CHECK(name.empty());
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().find("ambiguous") != std::string::npos);
+  }
 }
 
 TEST_CASE("CadPipeCatalogFind refuses as ambiguous when two parts tie on size/class/type",

@@ -1059,7 +1059,10 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       dsp.arrowType = st.drawing.activeDimensionStyle.arrowType;
       for (size_t ai = 0; ai < st.drawing.cadAnnotations.size(); ++ai) {
         const CadAnnotation& ann = st.drawing.cadAnnotations[ai];
-        if (!CadAnnotationIsDimension(ann))
+        if (!CadAnnotationIsDimension(ann) ||
+            !CadAnnotativeVisibleAtActiveScale(ann.annotative, ann.annotativeVisibleScaleNames,
+                &st.drawing.annotationScales, st.currentAnnotationScaleIndex, &vp,
+                st.drawing.modelUnitsPerPlottedInch))
           continue;
         const EntityAttributes* aa =
             (ai < st.drawing.cadAnnotationAttrs.size()) ? &st.drawing.cadAnnotationAttrs[ai] : nullptr;
@@ -1133,7 +1136,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         std::vector<std::string> lines;
         SplitPlainTextLines(MtextRichFlattenToPlain(ann.text), &lines);
         const int attach = std::clamp(ann.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
-        const float pitch = Hm * 1.4f, frameW = CadMtextFrameWidth(ann), frameH = CadMtextFrameHeight(ann);
+        const float pitch = Hm * ann.mtextBaselineSpacing, frameW = CadMtextFrameWidth(ann), frameH = CadMtextFrameHeight(ann);
         const float left = (std::min)(ann.boxMinX, ann.boxMaxX), top = (std::max)(ann.boxMinY, ann.boxMaxY);
         const float cr = std::cos(ann.rotationRad), sr = std::sin(ann.rotationRad);
         const float lx = 0.5f * static_cast<float>(column) * frameW;
@@ -1398,9 +1401,11 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
             continue;
           const size_t row = ci / static_cast<size_t>(tbl.cols);
           const std::string kind = cellKind(ci);
-          const float rowHeight = row < tbl.rowTextHeightsInches.size() ? tbl.rowTextHeightsInches[row] : tbl.plottedHeightInches;
+          const float rowHeight = ci < tbl.cellTextHeightsInches.size() && tbl.cellTextHeightsInches[ci] > 0.f
+              ? tbl.cellTextHeightsInches[ci]
+              : row < tbl.rowTextHeightsInches.size() ? tbl.rowTextHeightsInches[row] : tbl.plottedHeightInches;
           const float Hm = (std::max)(static_cast<float>(StyleNumber(properties, kind + ".textHeight", rowHeight)) * tableMup, 1.e-5f);
-          const std::string alignment = StyleProperty(properties, kind + ".alignment", tbl.mergeTitleRow && row == 0 ? "Middle Center" : "Top Left");
+          const std::string alignment = StyleProperty(properties, kind + ".alignment", CadTableDefaultTextAlignment(tbl, row));
           const float marginX = static_cast<float>(StyleNumber(properties, kind + ".horizontalMargin", 0)) * tableMup;
           const float marginY = static_cast<float>(StyleNumber(properties, kind + ".verticalMargin", 0)) * tableMup;
           const float cellW = local.x1 - local.x0, cellH = local.y1 - local.y0;
@@ -1968,7 +1973,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         };
         if (a.kind == CadAnnotation::Kind::Mtext) {
           const std::string plain = MtextRichFlattenToPlain(a.text);
-          const float lineH = H * 1.4f;
+          const float lineH = H * a.mtextBaselineSpacing;
           std::vector<std::string> lines;
           SplitPlainTextLines(plain, &lines);
           // Honor MTEXT attachment (group 71) exactly like the on-screen paper overlay: col 0/1/2 =

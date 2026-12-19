@@ -5,7 +5,7 @@ runs:
   steps:
     - name: Resolve Qt paths
       id: qt-paths
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       run: |
         # The cache action rejects patterns containing '..', even in absolute paths.
         $parent = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE '..'))
@@ -29,7 +29,7 @@ runs:
         cache: false
 
     - name: Restore and validate Qt environment
-      shell: pwsh
+      shell: pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
       env:
         QT_INSTALL_PARENT: ${{ steps.qt-paths.outputs.install_parent }}
       run: |

@@ -1,9 +1,9 @@
 // Issues #813 and #1783: the four views of the Grading Optimization window. See EditorGradingOptimizerViews.hpp.
 
 #include "EditorGradingOptimizerViews.hpp"
-#include "QtAccent.hpp"
 
 #include <GoSurvey/Core/NumFormat.hpp>
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include <GoSurvey/Terrain/contourgen.hpp>
 
 #include <QApplication>

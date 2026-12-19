@@ -1,6 +1,6 @@
 #pragma once
 
-/// Grading Optimization's defaults (issue #813, ADR-0017). Kept apart from gradingoptimize.hpp so a drawing's saved
+/// Grading Optimization's defaults (issue #813, ADR-0019). Kept apart from gradingoptimize.hpp so a drawing's saved
 /// settings can default to them without pulling in the solver.
 
 namespace GoSurvey::Terrain {

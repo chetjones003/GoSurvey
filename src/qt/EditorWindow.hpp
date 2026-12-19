@@ -5,7 +5,9 @@
 #include <QPointF>
 #include <QPointer>
 #include <functional>
+#include <future>
 #include <memory>
+#include <optional>
 #include "CadCommands.hpp"
 #include "CadDynInput.hpp"
 #include "WikiContent.hpp"
@@ -20,6 +22,7 @@ struct EditorAutosaveState;
 class EditorViewport;
 class PdfWindow;
 class QTabBar;
+class QImage;
 class QLineEdit;
 class QListView;
 class QStandardItemModel;
@@ -112,10 +115,12 @@ private:
   void EditRibbonPdf(const QString& field, const QString& value);
   void BuildTitleBar(QMenu* applicationMenu);
   void UpdateChromeIcons();
+  void SetEditorAppearance(bool light);
   void BuildDocks();
   void UpdateAdaptiveDocks();
   void BuildDraftingInput();
-  void RefreshDraftingInput(const QString& hint = {});
+  void RefreshDraftingInput(const std::optional<QString>& hint = std::nullopt);
+  void PlaceDynamicInput();
   /// The command line's prompt: the active step's prompt read the same way as the cursor's, options clickable.
   void RefreshCommandBarPrompt(const QString& hint);
   void ResetDraftingInput();
@@ -189,6 +194,21 @@ private:
     bool dxf = false;
   };
   std::optional<DrawingSavePrompt> m_DrawingSavePrompt;
+  struct BackgroundSave {
+    std::uint32_t uid;
+    std::uint32_t revision;
+    QString path;
+    bool hasDwgLoss;
+    std::future<bool> work;
+    std::shared_ptr<const AppCommandState> snapshot;
+    std::shared_ptr<std::vector<std::string>> log;
+  };
+  std::optional<BackgroundSave> m_BackgroundSave;
+  void ServiceBackgroundSave();
+  /// Reading a DWG shares LibreDWG with the background writer. Show the wait instead of freezing silently.
+  void WaitForBackgroundSave();
+  void FinishDrawingSave(int index, std::uint32_t revision, const QString& path, bool hasDwgLoss,
+                         const DrawingContent& savedContent);
   bool m_SetFileDialogPending = false;
   bool SaveDrawing(DrawingSaveMode mode = DrawingSaveMode::QuickSave, bool command = false,
                    const DrawingSavePrompt* destination = nullptr);
@@ -196,6 +216,8 @@ private:
   bool SaveDrawingTemplate();
   bool ConfirmSave();
   void ShowWhatsNew();
+  void CreateStartPage(std::filesystem::path dataDir);
+  static bool HasVisibleDrawingPreview(const QImage& image);
   void RefreshRecentDrawings();
   void RefreshRecentProjects();
   void MaybeAutoOpenWhatsNew();
@@ -228,6 +250,10 @@ private:
   void CopyPointLabelStyle(const QString& styleName);
   void CreatePointLabelStyle();
   void DeletePointLabelStyle(const QString& styleName);
+  void EditPointStyle(const QString& styleName);
+  void CopyPointStyle(const QString& styleName);
+  void CreatePointStyle();
+  void DeletePointStyle(const QString& styleName);
   void ShowProjectPointWarning();
   void ShowPointTransfer(bool importing);
   void ShowSurveyReports();
@@ -276,9 +302,12 @@ private:
   void ShowDrawingContextMenu(const QPoint& globalPosition);
   void ShowRightClickCustomization();
   void ShowSelectionList();
+  void ShowOutlierInspector(std::vector<DrawingOutlier> outliers);
   void ShowBlockAuthoringPalette();
   // Issue #1084: the REQ-350 Pipe Fittings palette (EditorPipePalette.cpp).
   void ShowPipeFittingPalette();
+  // Issue #1816: Annotate > Add Labels, modeless (EditorAddLabelsDialog.cpp).
+  void ShowAddLabels();
   /// Properties of the selected layout viewports, or of the one being edited. False when there are none.
   bool FillViewportProperties(QWidget* body, QVBoxLayout* root);
   /// The ribbon's Fitting drop-down: a picture of every library part that fits the pipe size, by category.
@@ -323,6 +352,7 @@ private:
   QTabBar* m_Tabs = nullptr;
   QTabBar* m_SpaceTabs = nullptr;
   QStackedWidget* m_Pages = nullptr;
+  std::filesystem::path m_StartDataDirectory;
   QWidget* m_RecentTiles = nullptr;
   QWidget* m_ProjectTiles = nullptr;
   QLineEdit* m_RecentSearch = nullptr;
@@ -353,7 +383,6 @@ private:
   QString m_DynamicDefault;    ///< that prompt's blank-Enter default
   ray3d::Vec3 m_DynamicCursor{};
   bool m_DynamicReset = true;
-  QLabel* m_WindowTitle = nullptr;
   QDockWidget* m_PropertiesDock = nullptr;
   QDockWidget* m_ToolspaceDock = nullptr;
   QPointer<PdfWindow> m_LastActivePdf;

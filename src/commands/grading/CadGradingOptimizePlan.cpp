@@ -1,4 +1,4 @@
-// ADR-0017: how Grading Optimization moves a grading group.
+// ADR-0019: how Grading Optimization moves a grading group.
 //
 // A plan resolves the group's members and sources once, on the UI thread, into plain data. Members that are one feature
 // (a grading, the infill on its line, gradings built on its daylight line) form a unit, and each unit moves on its own:
@@ -579,7 +579,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
     if (rule.kind == CadGradingRule::Kind::Fall)
       for (const size_t m : GradingMembersOnLine(members, defs, rule.a, GradingLineMatch::OwnFirst)) falls[roots[m]] = true;
 
-  // Locks are Must (ADR-0017): a locked vertex may not move, and a Fixed rim on a member must meet the grade (its rim
+  // Locks are Must (ADR-0019): a locked vertex may not move, and a Fixed rim on a member must meet the grade (its rim
   // plus its sump). Each pins its feature's move; a Shift feature meets them by its raise alone, a tilting one also by
   // its tilt.
   const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;

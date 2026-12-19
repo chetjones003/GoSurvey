@@ -4,7 +4,7 @@
 
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "QtText.hpp"
 #include "TextEditOps.hpp"
 #include "TextEditorIcons.hpp"
@@ -104,15 +104,15 @@ protected:
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const QColor bg = dark ? QColor(36, 41, 46, 240) : QColor(238, 240, 242, 240);
-    const QColor border = dark ? QColor("#4d565e") : QColor("#b8c0c8");
+    const QColor bg = dark ? QColor(58, 66, 75, 240) : QColor(238, 240, 242, 240);
+    const QColor border = QColor(QtNeutral(dark, 7, 6));
     painter.fillRect(rect(), bg);
     painter.setPen(border);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
     const QRect track(4, 4, width() - 22, height() - 9);
-    painter.fillRect(track, dark ? QColor("#30383f") : QColor("#e4e9ed"));
+    painter.fillRect(track, QColor(QtNeutral(dark, 5, 3)));
     painter.drawRect(track);
-    painter.setPen(dark ? QColor("#a0abb4") : QColor("#586671"));
+    painter.setPen(QColor(QtNeutral(dark, 13)));
     const double step = std::clamp(tickPx, 8.0, 28.0);
     for (int i = 1; track.left() + i * step < track.right(); ++i) {
       const double x = track.left() + i * step;
@@ -522,7 +522,7 @@ QToolButton* EditorWindow::TextEditorColorButton(QWidget* parent, int rowHeight)
 
 void EditorWindow::FillTextEditorPanel(const QString& panelName, QWidget* panel, QGridLayout* grid) {
   const bool dark = palette().color(QPalette::Window).lightness() < 128;
-  panel->setStyleSheet(QtApplyAccent(
+  panel->setStyleSheet(QtApplyTheme(
       "QComboBox, QAbstractSpinBox { padding:0px 4px; min-height:0px; }"
       "QToolButton { padding:1px 3px; border:1px solid transparent; border-radius:3px; }"
       "QToolButton:hover { border-color:@edge@; }"
@@ -635,11 +635,11 @@ void EditorWindow::BuildTextFormattingToolbar() {
   bar->setObjectName("textFormattingToolbar");
   bar->setCursor(Qt::ArrowCursor);  // not the drawing's crosshair
   bar->setAutoFillBackground(true);
-  const QString titleBg = dark ? "#2a3138" : "#dce3ea";
-  const QString barBg = dark ? "#1f2429" : "#f3f5f7";
-  const QString subtleBorder = dark ? "#3b444d" : "#c4ccd4";
+  const QString titleBg = QtNeutral(dark, 5, 3);
+  const QString barBg = QtNeutral(dark, 4, 2);
+  const QString subtleBorder = QtNeutral(dark, 6, 5);
   const QString hoverBg = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
-  bar->setStyleSheet(QtApplyAccent(QString(
+  bar->setStyleSheet(QtApplyTheme(QString(
       "QFrame#textFormattingToolbar { background:%1; border:1px solid %2; border-radius:5px; }"
       "QWidget#textFormattingTitle { background:%3; border-bottom:1px solid %2;"
       "  border-top-left-radius:4px; border-top-right-radius:4px; }"
@@ -854,7 +854,7 @@ void EditorWindow::SyncTextEditorRibbon() {
   swatchPixmap.fill(swatchColor);
   {
     QPainter p(&swatchPixmap);
-    p.setPen(palette().color(QPalette::Window).lightness() < 128 ? QColor("#6b7680") : QColor("#808a94"));
+    p.setPen(QColor(QtNeutral(palette().color(QPalette::Window).lightness() < 128, 9, 10)));
     p.drawRect(0, 0, 11, 11);
   }
   const QIcon swatchIcon(swatchPixmap);

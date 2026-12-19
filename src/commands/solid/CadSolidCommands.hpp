@@ -33,6 +33,11 @@
 /// vertices — because layer visibility and object isolation change with no solid changing at all.
 void RefreshSolidDisplayGeometry(AppCommandState& st);
 
+/// \p sp's entry in \ref AppCommandState::solidDisplayCache, or nullptr when it has none. Found
+/// through \ref AppCommandState::solidDisplayIndex, so looking up every solid in a frame costs a
+/// frame in proportion to the solids rather than to their square (issue #1800).
+[[nodiscard]] const CadSolidTessellation* FindSolidTessellation(const AppCommandState& st, const CadSolidPtr& sp);
+
 /// Create one of the seven primitives from a typed command line (REQ-313). \p verb is the
 /// already-lowercased command token; \p rest is everything after it.
 ///
@@ -273,7 +278,7 @@ void StartSolidPrimitiveCommand(AppCommandState& st, const std::string& verb, st
 
 /// Feed a picked point (storage X/Y, at the current work-plane elevation) to the running solid
 /// command.
-void SubmitSolidViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitSolidViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 /// Clear the prompted solid command's state. Called by Esc and by every other command start, so a
 /// half-built solid cannot leak into the next command.
@@ -405,7 +410,7 @@ void CancelSweepCommand(AppCommandState& st);
 
 // --- REVOLVE (REQ-314 / ADR-046 increment 2b) -------------------------------------------------
 
-/// Begin the prompted REVOLVE command a bare `REVOLVE` opens: select a closed polyline or circle
+/// Begin the prompted REVOLVE command a bare `REVOLVE` opens: select a closed straight-edged polyline
 /// (if none is selected), then the two ends of the revolve axis, then an angle. `REVOLVE <deg>`
 /// with a selection and axis is not offered — the axis needs two points.
 void StartRevolveCommand(AppCommandState& st, std::vector<std::string>& log);
@@ -437,6 +442,10 @@ void CadBooleanSelection(AppCommandState& st, CadBooleanOp op, std::vector<std::
 void StartBooleanCommand(AppCommandState& st, CadBooleanOp op, std::vector<std::string>& log);
 void CancelBooleanCommand(AppCommandState& st);
 [[nodiscard]] std::string CadBooleanPromptText(const AppCommandState& st);
+/// SUBTRACT's source solids while it asks what to subtract, or null. A click there neither takes nor
+/// is blocked by them (issue #1796): they cannot be subtracted from themselves, and taking one let
+/// every click on the source end there instead of reaching the cutter inside it or opening a box.
+[[nodiscard]] const std::vector<int>* BooleanPickSkippedSolids(const AppCommandState& st);
 [[nodiscard]] bool HandleBooleanTextInput(const std::string& line, AppCommandState& st,
                                           std::vector<std::string>& log);
 

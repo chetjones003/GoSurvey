@@ -87,6 +87,25 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   }
   st.drawing.modelUnitsPerPlottedInch = doc.value("modelUnitsPerPlottedInch", 50.f);
   st.drawing.drawingInsUnits = doc.value("drawingInsUnits", 2);
+  auto& source = st.drawing.sourceDrawing;
+  source = {};
+  if (const auto header = doc.find("sourceDwgHeader"); header != doc.end() && header->is_object()) {
+    source.present = true;
+    source.insUnits = header->value("insUnits", st.drawing.drawingInsUnits);
+    source.importedInsUnits = header->value("importedInsUnits", st.drawing.drawingInsUnits);
+    source.measurement = header->value("measurement", source.measurement);
+    source.linearUnits = header->value("linearUnits", source.linearUnits);
+    source.linearPrecision = header->value("linearPrecision", source.linearPrecision);
+    source.limitsMin = header->value("limitsMin", source.limitsMin);
+    source.limitsMax = header->value("limitsMax", source.limitsMax);
+  }
+  if (const auto classes = doc.find("sourceDwgSkippedClasses"); classes != doc.end() && classes->is_array()) {
+    for (const auto& item : *classes) {
+      if (item.is_array() && item.size() == 2 && item[0].is_string() && item[1].is_number_integer() &&
+          item[1].get<int>() > 0)
+        source.skippedClasses.emplace_back(item[0].get<std::string>(), item[1].get<int>());
+    }
+  }
   st.drawing.drawingSettings = DrawingSettings{};  // REQ-357: absent or partial → the defaults
   if (doc.contains("drawingSettings") && doc["drawingSettings"].is_object())
     DrawingSettingsFromJson(doc["drawingSettings"], st.drawing.drawingSettings, log);
@@ -1338,6 +1357,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   st.drawing.cadSolids.clear();
   st.drawing.cadSolidAttrs.clear();
   st.solidDisplayCache.clear();
+  st.solidDisplayIndex.clear();
   st.solidDisplayGeometry.solids.clear();
   if (doc.contains("solids") && doc["solids"].is_array()) {
     int solidIdx = 0;
@@ -2271,6 +2291,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       SurveyPointStyleDefinition style;
       style.name = o.value("name", style.name);
       if (style.name.empty()) continue;
+      style.description = o.value("description", std::string());
+      style.createdBy = o.value("createdBy", std::string());
+      style.lastModifiedBy = o.value("lastModifiedBy", std::string());
       style.crossSpanPlottedInches = o.value("crossSpanPlottedInches", style.crossSpanPlottedInches);
       style.color = o.value("color", style.color);
       style.labelStyleName = o.value("labelStyleName", style.labelStyleName);

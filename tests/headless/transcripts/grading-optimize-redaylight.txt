@@ -1,4 +1,4 @@
-# Issue #1783 / ADR-0017 - GRADINGOPTIMIZE re-runs side slopes. The group's pad and its daylight grading move
+# Issue #1783 / ADR-0019 - GRADINGOPTIMIZE re-runs side slopes. The group's pad and its daylight grading move
 # together: Apply raises the pad's baseline feature line, re-runs the daylight line against the ground, and
 # rebuilds the group, all as one undo step. Rigid keeps the v1 behaviour (footprints fixed).
 #
@@ -106,7 +106,7 @@ EXPECT ELEVATION FEATURELINE 0 104.9163
 EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
 CHECK ALL
 
-# --- member modes and edges (ADR-0017): List shows them; Mode/Edge set them on the selected members --------
+# --- member modes and edges (ADR-0019): List shows them; Mode/Edge set them on the selected members --------
 CMD SELECT
 ESC
 CMD GRADINGGROUP Pad, List
@@ -150,7 +150,7 @@ CMD GRADINGOPTIMIZE Existing Ground, Pad, 200, Preview
 EXPECT LOG "within 5.0000 yd3"
 CHECK ALL
 
-# --- locks (ADR-0017): a locked vertex holds its member, and the infill on it, at the drawn elevation -------
+# --- locks (ADR-0019): a locked vertex holds its member, and the infill on it, at the drawn elevation -------
 CMD GRADINGGROUP Pad, Lock 70 70
 EXPECT LOG "GRADINGGROUP - no vertex of a member of "Pad" lies within 0.5 ft of that point."
 CMD GRADINGGROUP Pad, Lock here

@@ -30,6 +30,7 @@ protected:
   bool event(QEvent* event) override;
 private:
   void Place();
+  void UpdateRecentMessage(int width);
   void RefreshGlyphs();
   QLineEdit* m_Input;
   QPlainTextEdit* m_Transcript = nullptr;

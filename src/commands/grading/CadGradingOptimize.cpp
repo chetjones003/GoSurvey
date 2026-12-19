@@ -20,7 +20,7 @@
 
 namespace {
 
-// A search and what it ran on (ADR-0017): every trial goes through the plan, which knows each unit's move.
+// A search and what it ran on (ADR-0019): every trial goes through the plan, which knows each unit's move.
 struct Solved {
   GradingSearchResult search;
   GradingOptimizationInputs in;
@@ -272,7 +272,7 @@ void FinishGradingOptimization(AppCommandState& st, const std::string& groupName
     return;
   }
 
-  // ADR-0017: an answer that breaks a rule may still be applied; the report says which and by how much.
+  // ADR-0019: an answer that breaks a rule may still be applied; the report says which and by how much.
   const std::vector<GradingRuleStatus> statuses =
       JudgeGradingPlanAt(plan, answer.move, ground, options.pondingMinDepthFt);
   if (!ApplyGradingOptimization(st, groupIx, plan, answer.move, options, log)) return;

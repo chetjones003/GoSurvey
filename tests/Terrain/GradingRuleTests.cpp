@@ -1,4 +1,4 @@
-// Issue #1783 / ADR-0017: the measures Grading Optimization's rules judge an answer by, each against a hand-computed
+// Issue #1783 / ADR-0019: the measures Grading Optimization's rules judge an answer by, each against a hand-computed
 // value on a known plane or point set.
 
 #include <catch2/catch_approx.hpp>

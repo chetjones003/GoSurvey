@@ -377,13 +377,9 @@ TEST_CASE("Revolve refuses bad input by name and stores nothing", "[brep][req314
     REQUIRE_FALSE(brep::Revolve(onAxisRect, Vec3{0, 0, 0}, Vec3{0, 1, 0}, kPi, &s, &why));
     REQUIRE(why == Problem::RevolveAxisNotInPlane);
   }
-  SECTION("a profile that does not touch the axis") {
-    brep::Profile tube;
-    tube.plane = xz;
-    for (const ucs::Point2D& q : {ucs::Point2D{2, 0}, {4, 0}, {4, 6}, {2, 6}})
-      tube.vertices.push_back(ucs::PlaneToWorld(xz, q));
-    tube.edges.assign(4, brep::ProfileEdge{});
-    REQUIRE_FALSE(brep::Revolve(tube, Vec3{0, 0, 0}, Vec3{0, 0, 1}, kTwoPiTest, &s, &why));
+  SECTION("a profile with separate axis contacts would pinch the solid") {
+    const brep::Profile pinched = PolyProfile(xz, {{0, 0}, {4, 0}, {4, 6}, {0, 6}, {2, 3}});
+    REQUIRE_FALSE(brep::Revolve(pinched, Vec3{0, 0, 0}, Vec3{0, 0, 1}, kTwoPiTest, &s, &why));
     REQUIRE(why == Problem::RevolveProfileMissesAxis);
   }
   SECTION("a profile that straddles the axis") {
@@ -1050,10 +1046,7 @@ TEST_CASE("Sweep along a full-circle arc path builds a capless ring at the Pappu
           "[brep][req315]") {
   Problem why = Problem::Ok;
   // Same rectangle profile as the partial-arc-path test: radius 2..5, height 3, clear of the Z axis.
-  // brep::Revolve cannot build this shape for comparison — it requires the profile to TOUCH its
-  // axis, the opposite of what Sweep already requires of an arc segment's axis
-  // (Problem::SweepProfileTouchesAxis) — so this is checked against Pappus directly, the same way
-  // the existing partial-arc-path case already is.
+  // Check the swept shape against Pappus directly, as in the partial-arc-path case.
   ucs::Ucs xz;
   REQUIRE(ucs::FromNormal(Vec3{3.5, 0.0, 1.5}, Vec3{0, 1, 0}, &xz));
   brep::Profile pr;

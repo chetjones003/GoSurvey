@@ -73,22 +73,21 @@ namespace brep {
   return true;
 }
 
-/// A coaxial stack of cylindrical bands: `z` holds `rOut.size()+1` ascending breakpoints along the
-/// axis; band `i` (between `z[i]` and `z[i+1]`) is the annulus `[rIn[i], rOut[i]]`. `rIn` may be
-/// empty (a solid stack) or parallel to `rOut` with a 0 meaning "solid". An `rIn[i] > 0` band gets
-/// an **inward** inner wall — a bore. Built canonically and placed into \p frame (origin at `z[0]`).
-// \p rOutLo / \p rOutHi are the outer radius at each band's z0 / z1 — equal for a cylindrical band,
-// different for a conical/tapered one (338d-1). Inner bore walls (\p rIn) stay cylindrical only:
-// no case in this kernel yet needs a tapered bore.
+/// Build a coaxial stack of annular bands in \p frame (origin at `z[0]`). Each band has an
+/// outer radius at both ends and an inward wall if its inner radius is positive. Empty `rIn`
+/// means a solid stack. Without `rInHi`, the inner radius is constant within each band.
 [[nodiscard]] bool BuildCoaxialStack(const ucs::Ucs& frame, const std::vector<double>& z,
                                      const std::vector<double>& rOutLo,
                                      const std::vector<double>& rOutHi,
-                                     const std::vector<double>& rIn, Solid* out, Problem* outWhy) {
+                                     const std::vector<double>& rIn, Solid* out, Problem* outWhy,
+                                     const std::vector<double>& rInHi) {
   const int n = static_cast<int>(rOutLo.size());
   if (n < 1 || static_cast<int>(rOutHi.size()) != n || static_cast<int>(z.size()) != n + 1 ||
-      (!rIn.empty() && static_cast<int>(rIn.size()) != n))
+      (!rIn.empty() && static_cast<int>(rIn.size()) != n) ||
+      (!rInHi.empty() && rInHi.size() != rIn.size()))
     return Fail(Problem::BooleanResultInvalid, outWhy);
   auto inAt = [&](int i) { return rIn.empty() ? 0.0 : rIn[static_cast<std::size_t>(i)]; };
+  auto inAtHigh = [&](int i) { return rInHi.empty() ? inAt(i) : rInHi[static_cast<std::size_t>(i)]; };
   Solid s;
   const Vec3 up{0.0, 0.0, 1.0};
   const double z0 = z.front();
@@ -118,9 +117,7 @@ namespace brep {
     const int e1 = AddArc(&s, v.second, v.first, c, up, kPi);   // -x -> +x
     return ec[k] = {e0, e1};
   };
-  // A cylinder wall (rLo == rHi) or cone wall (rLo != rHi, straight taper) when outer/+radial, or a
-  // bore wall (inner, −radial/inward, always cylindrical — rLo == rHi there), z in [zl,zh].
-  // `inwardWall` picks which.
+  // A cylindrical or conical wall, facing inward on the bore side.
   auto addWall = [&](double zl, double zh, double rLo, double rHi, bool inwardWall) {
     const auto cb = circle(zl, rLo);
     const auto ct = circle(zh, rHi);
@@ -157,7 +154,7 @@ namespace brep {
             rOutLo[static_cast<std::size_t>(i)], rOutHi[static_cast<std::size_t>(i)],
             /*inwardWall=*/false);
     if (inAt(i) > 0.0)
-      addWall(z[static_cast<std::size_t>(i)], z[static_cast<std::size_t>(i + 1)], inAt(i), inAt(i),
+      addWall(z[static_cast<std::size_t>(i)], z[static_cast<std::size_t>(i + 1)], inAt(i), inAtHigh(i),
               /*inwardWall=*/true);
   }
   // A horizontal annular face between radii [inner, outer] at height zz; `matBelow` true when the
@@ -193,7 +190,7 @@ namespace brep {
     // the taper's near-end radius for a cone), so a step is detected even when one side is tapering.
     const double outL = (k > 0) ? rOutHi[static_cast<std::size_t>(k - 1)] : 0.0;
     const double outH = (k < n) ? rOutLo[static_cast<std::size_t>(k)] : 0.0;
-    const double inL = (k > 0) ? inAt(k - 1) : 0.0;
+    const double inL = (k > 0) ? inAtHigh(k - 1) : 0.0;
     const double inH = (k < n) ? inAt(k) : 0.0;
     if (k == 0) {
       addRing(zz, inH, outH, /*matBelow=*/false);  // bottom cap, material above
@@ -1002,6 +999,272 @@ struct CylEllipse {
     return false;
   out->push_back(std::move(r));
   return Succeed(outWhy);
+}
+
+namespace {
+
+struct RadialWall {
+  CoaxialSeg span;
+  Vec3 middleDirection;
+  bool paired = false;
+};
+
+struct OffsetRim {
+  Loop loop;
+  Vec3 centre;
+  Vec3 normal;
+  double radius;
+};
+
+struct BoreStack {
+  std::vector<RadialWall> outer;
+  std::vector<RadialWall> inner;
+  std::vector<Face> offsetWalls;
+  std::vector<OffsetRim> offsetRims;
+};
+
+double AxisDistance(const ucs::Ucs& axis, const Vec3& p) {
+  const auto radial = ucs::WorldToPlane(axis, p);
+  return std::hypot(radial.x, radial.y);
+}
+
+bool ReadBoreStack(const Solid& base, const CylinderShape& cutter, double eps, BoreStack* stack) {
+  for (const Face& face : base.faces) {
+    const Surface& sf = face.surface;
+    const double sense = ray3d::Dot(sf.frame.zAxis, cutter.axis.zAxis);
+    if (!face.paramLoops.empty() ||
+        ray3d::Length(ray3d::Cross(sf.frame.zAxis, cutter.axis.zAxis)) > 1e-8)
+      return false;
+    if (sf.kind == SurfaceKind::Plane) {
+      for (std::size_t i = 0; i < face.loops.size(); ++i) {
+        const Loop& loop = face.loops[i];
+        const Edge* offset = nullptr;
+        for (const EdgeUse& use : loop.uses) {
+          const Edge& edge = base.edges[static_cast<std::size_t>(use.edge)];
+          if (edge.kind == CurveKind::Arc) {
+            if (AxisDistance(cutter.axis, edge.frame.origin) > eps)
+              offset = &edge;
+          } else if (edge.kind != CurveKind::Line) {
+            return false;
+          }
+        }
+        if (!offset)
+          continue;
+        // An off-axis rim must be a separate circular hole in a planar cap.
+        if (i == 0 || loop.uses.size() != 2)
+          return false;
+        for (const EdgeUse& use : loop.uses) {
+          const Edge& edge = base.edges[static_cast<std::size_t>(use.edge)];
+          if (edge.kind != CurveKind::Arc || std::fabs(edge.radius - offset->radius) > eps ||
+              ray3d::Length(ray3d::Sub(edge.frame.origin, offset->frame.origin)) > eps ||
+              std::fabs(std::fabs(edge.sweep) - kPi) > 1e-8)
+            return false;
+        }
+        stack->offsetRims.push_back({loop, offset->frame.origin, sf.frame.zAxis, offset->radius});
+      }
+      continue;
+    }
+    if (sf.kind != SurfaceKind::Cylinder && sf.kind != SurfaceKind::Cone)
+      return false;
+
+    CoaxialSeg span{ucs::SignedDistanceToPlane(cutter.axis, sf.frame.origin), 0.0, sf.radius,
+                    sf.kind == SurfaceKind::Cylinder ? sf.radius : sf.radius2};
+    span.z1 = span.z0 + std::copysign(sf.height, sense);
+    if (sense < 0) {
+      std::swap(span.z0, span.z1);
+      std::swap(span.r0, span.r1);
+    }
+    const double offset = AxisDistance(cutter.axis, sf.frame.origin);
+    if (offset > eps) {
+      if (!sf.inward || sf.kind != SurfaceKind::Cylinder ||
+          (span.z1 > eps && span.z0 < cutter.length - eps && offset <= cutter.radius + sf.radius + eps))
+        return false;
+      stack->offsetWalls.push_back(face);
+      continue;
+    }
+    if (span.r0 <= eps || span.r1 <= eps || span.z1 - span.z0 <= eps ||
+        std::fabs(face.uEnd - face.uStart - kPi) > 1e-8)
+      return false;
+    // Require two complementary halves for every band. In particular, a capped angular sector
+    // or a cylinder trimmed by an intersecting surface cannot be rebuilt as a full ring.
+    if (face.loops.size() != 1 || face.loops.front().uses.size() != 4)
+      return false;
+    int arcs = 0;
+    for (const EdgeUse& use : face.loops.front().uses) {
+      const Edge& edge = base.edges[static_cast<std::size_t>(use.edge)];
+      if (edge.kind == CurveKind::Line)
+        continue;
+      if (edge.kind != CurveKind::Arc || AxisDistance(cutter.axis, edge.frame.origin) > eps ||
+          std::fabs(std::fabs(edge.sweep) - kPi) > 1e-8)
+        return false;
+      ++arcs;
+    }
+    if (arcs != 2)
+      return false;
+    const double u = (face.uStart + face.uEnd) * 0.5;
+    const Vec3 middle = ray3d::Add(ray3d::Scale(sf.frame.xAxis, std::cos(u)),
+                                  ray3d::Scale(sf.frame.yAxis, std::sin(u)));
+    auto& walls = sf.inward ? stack->inner : stack->outer;
+    const auto same = [&](const RadialWall& w) {
+      return std::fabs(w.span.z0 - span.z0) <= eps && std::fabs(w.span.z1 - span.z1) <= eps &&
+             std::fabs(w.span.r0 - span.r0) <= eps && std::fabs(w.span.r1 - span.r1) <= eps;
+    };
+    auto other = std::find_if(walls.begin(), walls.end(), same);
+    if (other == walls.end()) {
+      walls.push_back({span, middle});
+    } else {
+      if (other->paired || ray3d::Dot(other->middleDirection, middle) > -1.0 + 1e-10)
+        return false;
+      other->paired = true;
+    }
+  }
+  const auto unpaired = [](const RadialWall& wall) { return !wall.paired; };
+  return !stack->outer.empty() &&
+         std::none_of(stack->outer.begin(), stack->outer.end(), unpaired) &&
+         std::none_of(stack->inner.begin(), stack->inner.end(), unpaired);
+}
+
+// Copy the untouched offset walls and reattach their rim loops to the rebuilt annular faces.
+bool RestoreOffsetBores(const Solid& base, BoreStack& stack, const ucs::Ucs& axis, double eps,
+                        Solid* result) {
+  if (stack.offsetWalls.empty() && stack.offsetRims.empty())
+    return true;
+  const int edgeOffset = static_cast<int>(result->edges.size());
+  const int vertexOffset = static_cast<int>(result->vertices.size());
+  auto moveLoop = [edgeOffset](Loop& loop) {
+    for (EdgeUse& use : loop.uses)
+      use.edge += edgeOffset;
+  };
+  for (OffsetRim& rim : stack.offsetRims) {
+    const double offset = AxisDistance(axis, rim.centre);
+    const auto cap = std::find_if(result->faces.begin(), result->faces.end(), [&](const Face& f) {
+      if (f.surface.kind != SurfaceKind::Plane ||
+          ray3d::Dot(f.surface.frame.zAxis, rim.normal) < 1.0 - 1e-10 ||
+          std::fabs(ucs::SignedDistanceToPlane(f.surface.frame, rim.centre)) > eps)
+        return false;
+      const double outer = result->edges[static_cast<std::size_t>(f.loops[0].uses[0].edge)].radius;
+      if (offset + rim.radius >= outer - eps)
+        return false;
+      if (f.loops.size() > 1 && f.loops[1].uses[0].edge < edgeOffset) {
+        const double inner = result->edges[static_cast<std::size_t>(f.loops[1].uses[0].edge)].radius;
+        if (offset - rim.radius <= inner + eps)
+          return false;
+      }
+      return true;
+    });
+    if (cap == result->faces.end())
+      return false;
+    moveLoop(rim.loop);
+    cap->loops.push_back(std::move(rim.loop));
+  }
+  result->vertices.insert(result->vertices.end(), base.vertices.begin(), base.vertices.end());
+  for (Edge edge : base.edges) {
+    edge.v0 += vertexOffset;
+    edge.v1 += vertexOffset;
+    result->edges.push_back(std::move(edge));
+  }
+  for (Face& wall : stack.offsetWalls) {
+    for (Loop& loop : wall.loops)
+      moveLoop(loop);
+    result->shells.front().faces.push_back(static_cast<int>(result->faces.size()));
+    result->faces.push_back(std::move(wall));
+  }
+  CompactUnused(result);
+  return Validate(*result) == Problem::Ok;
+}
+
+}  // namespace
+
+bool TrySubtractCoaxialBore(const Solid& base, const CylinderShape& cutter, Solid* out) {
+  if (base.shells.size() != 1)
+    return false;
+  const double eps = 1e-7 * std::max({ModelScale(base), cutter.radius, 1.0});
+  BoreStack stack;
+  if (!ReadBoreStack(base, cutter, eps, &stack))
+    return false;
+
+  std::vector<double> z;
+  for (const auto* walls : {&stack.outer, &stack.inner}) {
+    for (const RadialWall& wall : *walls) {
+      z.push_back(wall.span.z0);
+      z.push_back(wall.span.z1);
+    }
+  }
+  const auto bounds = std::minmax_element(z.begin(), z.end());
+  const double low = *bounds.first;
+  const double high = *bounds.second;
+  if (0.0 > low + eps && 0.0 < high - eps)
+    z.push_back(0.0);
+  if (cutter.length > low + eps && cutter.length < high - eps)
+    z.push_back(cutter.length);
+  std::sort(z.begin(), z.end());
+  std::size_t distinct = 1;
+  for (std::size_t i = 1; i < z.size(); ++i) {
+    if (z[i] - z[distinct - 1] > eps)
+      z[distinct++] = z[i];
+  }
+  z.resize(distinct);
+
+  std::vector<double> outerLow, outerHigh, innerLow, innerHigh;
+  bool changed = false;
+  for (std::size_t i = 1; i < z.size(); ++i) {
+    const double mid = z[i - 1] + (z[i] - z[i - 1]) * 0.5;
+    const CoaxialSeg* outside = nullptr;
+    const CoaxialSeg* inside = nullptr;
+    for (const RadialWall& wall : stack.outer) {
+      if (wall.span.z0 < mid && mid < wall.span.z1) {
+        if (outside)
+          return false;
+        outside = &wall.span;
+      }
+    }
+    for (const RadialWall& wall : stack.inner) {
+      if (wall.span.z0 < mid && mid < wall.span.z1) {
+        if (inside)
+          return false;
+        inside = &wall.span;
+      }
+    }
+    if (!outside)
+      return false;
+    const auto radiusAt = [](const CoaxialSeg& band, double at) {
+      const double t = std::clamp((at - band.z0) / (band.z1 - band.z0), 0.0, 1.0);
+      return band.r0 + t * (band.r1 - band.r0);
+    };
+    const double oldLow = inside ? radiusAt(*inside, z[i - 1]) : 0.0;
+    const double oldHigh = inside ? radiusAt(*inside, z[i]) : 0.0;
+    const bool cuts = mid > 0.0 && mid < cutter.length && cutter.radius > std::min(oldLow, oldHigh) + eps;
+    if (cuts && cutter.radius < std::max(oldLow, oldHigh) - eps)
+      return false;  // The cutter crosses an existing tapered bore wall within this band.
+    innerLow.push_back(cuts ? cutter.radius : oldLow);
+    innerHigh.push_back(cuts ? cutter.radius : oldHigh);
+    outerLow.push_back(radiusAt(*outside, z[i - 1]));
+    outerHigh.push_back(radiusAt(*outside, z[i]));
+    if (innerLow.back() + eps >= outerLow.back() || innerHigh.back() + eps >= outerHigh.back())
+      return false;  // The cutter reaches the outside wall.
+    changed |= cuts;
+  }
+  // A contiguous run of inner walls must open to at least one end.
+  for (std::size_t i = 1; i < innerLow.size(); ++i) {
+    if (innerHigh[i - 1] == 0.0 && innerLow[i] > 0.0 &&
+        std::find(innerLow.begin() + i, innerLow.end(), 0.0) != innerLow.end())
+      return false;
+    // Both side walls of a shoulder need a common annulus across the join.
+    if (std::max(innerHigh[i - 1], innerLow[i]) + eps >= std::min(outerHigh[i - 1], outerLow[i]))
+      return false;
+  }
+  if (!changed) {
+    *out = base;
+    return true;
+  }
+  ucs::Ucs frame = cutter.axis;
+  frame.origin = ray3d::Add(frame.origin, ray3d::Scale(frame.zAxis, z.front()));
+  Solid result;
+  if (!BuildCoaxialStack(frame, z, outerLow, outerHigh, innerLow, &result, nullptr, innerHigh) ||
+      !RestoreOffsetBores(base, stack, cutter.axis, eps, &result))
+    return false;
+  *out = std::move(result);
+  return true;
 }
 
 [[nodiscard]] bool TryBooleanCoaxialCylinders(const Solid& a, const Solid& b, const CylinderShape& A,

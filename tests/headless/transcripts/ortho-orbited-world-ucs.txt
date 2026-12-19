@@ -1,0 +1,45 @@
+# ORTHO under the World UCS in an orbited view decides the axis on screen, as it already does under
+# any other UCS (issue #371), and keeps the line level with its first point.
+#
+# Reported: "Ortho is not working properly in 3d again." Under the WCS, ORTHO compared raw world
+# X and Y deltas even when the view was orbited. Looking along world X from 20 degrees up, X is
+# foreshortened to a third on screen, so a cursor that sits plainly off to the side (along world Y)
+# was locked to world X because its X delta happened to be bigger.
+
+# ── 1. Plan view is unchanged: the bigger world delta wins ───────────────────────────────────────
+NEW
+ORTHO ON
+CMD LINE
+CLICK 0 0
+CLICK 10 5
+ESC
+CHECK ALL
+EXPECT LINES 1
+EXPECT LINEXYZ 0 0 0 0 10 0 0
+
+# ── 2. Orbited along world X: the cursor is off to the side on screen, so ORTHO locks world Y ──────
+# Azimuth 90, elevation 20 looks along +X: world Y runs across the screen at full length, world X
+# runs up it at sin(20) ~ 0.34. The cursor at (10, 5) is 5 across and 3.4 up from the anchor, so it
+# is nearer, on screen, to the Y axis through the anchor than to the X axis.
+NEW
+VIEWANGLES 90 20
+ORTHO ON
+CMD LINE
+CLICK 0 0
+CLICK 10 5
+ESC
+CHECK ALL
+EXPECT LINES 1
+EXPECT LINEXYZ 0 0 0 0 0 5 0
+
+# ── 3. With ORTHO off the orbited click lands where it was made ───────────────────────────────────
+NEW
+VIEWANGLES 90 20
+ORTHO OFF
+CMD LINE
+CLICK 0 0
+CLICK 10 5
+ESC
+CHECK ALL
+EXPECT LINES 1
+EXPECT LINEXYZ 0 0 0 0 10 5 0

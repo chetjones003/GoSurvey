@@ -1,5 +1,5 @@
 #include "EditorWindow.hpp"
-#include "QtAccent.hpp"
+#include "QtTheme.hpp"
 #include "EditorViewport.hpp"
 #include "EditorChrome.hpp"
 #include "CadSnap.hpp"
@@ -112,7 +112,7 @@ bool IsShortDefault(const QString& value) {
   return !value.isEmpty() && value.size() <= 16 && !wordy.match(value).hasMatch();
 }
 
-QString MutedTextColor(bool dark) { return dark ? "#93a1ad" : "#66727e"; }
+QString MutedTextColor(bool dark) { return QtNeutral(dark, 12); }
 
 QString OptionSeparator(bool dark) {
   return QString("<span style=\"color:%1;\">&nbsp;&nbsp;&middot;&nbsp;&nbsp;</span>").arg(MutedTextColor(dark));
@@ -140,6 +140,7 @@ void EditorWindow::BuildDraftingInput() {
   auto* polar = mode("draftPolar", "POLAR", Qt::Key_F10, &AppCommandState::polarMode);
   mode("draftOsnap", "OSNAP", Qt::Key_F3, &AppCommandState::objectSnapEnabled);
   mode("draft3dSnap", "3D OSNAP", Qt::Key_F4, &AppCommandState::objectSnap3dEnabled);
+  mode("draftOtrack", "OTRACK", Qt::Key_F11, &AppCommandState::objectSnapTracking);
   polar->setContextMenuPolicy(Qt::CustomContextMenu);
   polar->setToolTip("Polar tracking (F10). Right-click for increment and additional angles.");
   connect(polar, &QWidget::customContextMenuRequested, this, [this] { ShowPolarSettings(); });
@@ -202,6 +203,11 @@ void EditorWindow::BuildDraftingInput() {
   m_DynamicAlignment->setObjectName("dynamicAlignmentReadout");
   m_DynamicAlignment->hide();
   layout->addWidget(m_DynamicAlignment);
+  // The card rides beside the pointer and takes typing through keyboard focus, never the mouse. As a
+  // child it would otherwise catch the pointer on a fast move, stop following it, and show the
+  // viewport's blank cursor while hiding the painted crosshair: no cursor at all.
+  m_DynamicInput->setAttribute(Qt::WA_TransparentForMouseEvents);
+  for (QWidget* part : m_DynamicInput->findChildren<QWidget*>()) part->setAttribute(Qt::WA_TransparentForMouseEvents);
   m_DynamicInput->hide();
 }
 
@@ -212,6 +218,10 @@ bool EditorWindow::DynamicInputAcceptsInput() const {
 void EditorWindow::ResetDraftingInput() {
   m_DynamicReset = true;
   for (auto& field : m_DynamicGroup.f) field = {};
+  // A hidden field keeps its text; clear it so it cannot show the last value when it reappears (#1791).
+  // A shown field is left alone: Refresh rewrites it, and clearing it here would move the caret mid-edit.
+  for (auto* edit : m_DynamicFields)
+    if (edit && !edit->isVisible()) { const QSignalBlocker block(edit); edit->clear(); }
   m_Viewport->draftCorner.reset();
 }
 
@@ -230,7 +240,9 @@ void EditorWindow::UpdateDraftingInputFromCommandLine(const QString& text) {
 }
 
 QString EditorWindow::DraftingInputText() const {
-  if (!m_DynamicGeometry.pointEntry) return m_DynamicFields[0]->text();
+  // A value prompt's field mirrors the command line, which every submit path clears; the field is
+  // only redrawn while it is shown, so it can hold an earlier step's value (#1791).
+  if (!m_DynamicGeometry.pointEntry) return m_Command->text();
   const auto live = CadDynInputLive(m_State, m_DynamicGeometry, m_DynamicGroup.mode,
       m_DynamicCursor.x, m_DynamicCursor.y, m_DynamicCursor.z);
   QString text = QString::fromStdString(
@@ -249,7 +261,7 @@ QString EditorWindow::DraftingInputText() const {
       const auto world = ray3d::Add(m_DynamicGeometry.baseWorld,
           ucs::UcsVectorToWorld(m_State.activeUcs,
               {distance * std::cos(radians), distance * std::sin(radians), 0}));
-      const auto point = ucs::WorldToUcs(m_State.activeUcs, world);
+      const auto point = ucs::WorldToTypedPoint(m_State.activeUcs, world);  // read back as typed (#1797)
       text = QString("%1,%2,%3").arg(point.x, 0, 'g', 17).arg(point.y, 0, 'g', 17).arg(point.z, 0, 'g', 17);
     }
   }
@@ -286,11 +298,12 @@ void EditorWindow::UpdateCommandLineFromDraftingInput() {
   m_Command->setText(text);
 }
 
-void EditorWindow::RefreshDraftingInput(const QString& hint) {
+void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
   if (!m_DynamicInput) return;
   const auto previousCorner = std::exchange(m_Viewport->draftCorner, std::nullopt);
   for (const auto& entry : {std::pair{"draftOrtho", m_State.orthoMode}, {"draftPolar", m_State.polarMode},
-                           {"draftOsnap", m_State.objectSnapEnabled}, {"draft3dSnap", m_State.objectSnap3dEnabled}}) {
+                           {"draftOsnap", m_State.objectSnapEnabled}, {"draft3dSnap", m_State.objectSnap3dEnabled},
+                           {"draftOtrack", m_State.objectSnapTracking}}) {
     auto* button = findChild<QToolButton*>(entry.first);
     const QSignalBlocker block(button); button->setChecked(entry.second);
   }
@@ -299,12 +312,14 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
     prompt.haveBase = true; prompt.baseWorld = prompt.ucsPolarBase;
     prompt.initialMode = dyninput::Mode::RelativePolar;
   }
-  if (m_DynamicReset || (!hint.isEmpty() && hint != m_DynamicHint) ||
+  // Refresh passes the current step's prompt, empty included: an empty one must not leave the last
+  // command's prompt on the card (#1791). Cursor moves pass none and keep the prompt shown.
+  if (m_DynamicReset || (hint && *hint != m_DynamicHint) ||
       prompt.initialMode != m_DynamicGroup.initial) {
     dyninput::Reset(m_DynamicGroup, prompt.initialMode, prompt.showZ);
     m_DynamicReset = false;
   }
-  if (!hint.isEmpty()) m_DynamicHint = hint;
+  if (hint) m_DynamicHint = *hint;
   m_DynamicGeometry = prompt;
   m_DynamicGroup.showZ = prompt.showZ;
   const bool active = m_State.activeDrawingIdx > 0 && m_State.active != AppCommandState::Kind::None &&
@@ -336,10 +351,7 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
       part->hide();
     m_DynamicPromptKey.clear();  // the card's lines come back with the next command
     m_DynamicInput->adjustSize();
-    const QPoint at = m_Viewport->CursorPosition();
-    m_DynamicInput->move(std::clamp(at.x() + 20, 0, std::max(0, m_Viewport->width() - m_DynamicInput->width())),
-        std::clamp(at.y() + 24, 0, std::max(0, m_Viewport->height() - m_DynamicInput->height() - 85)));
-    m_DynamicInput->raise();
+    PlaceDynamicInput();
     return;
   }
   const bool dark = !qApp->property("cadLightTheme").toBool();
@@ -428,10 +440,21 @@ void EditorWindow::RefreshDraftingInput(const QString& hint) {
                                    prompt.pointEntry ? 65 : 90, 145));
   }
   m_DynamicInput->adjustSize();
-  // Stay inside the drawing even when the pointer is near its right/bottom edge.
+  PlaceDynamicInput();
+}
+
+// Below-right of the pointer; flipped to the other side near the drawing's right or bottom edge so the
+// card never sits on the pointer and hides the crosshair. The bottom keeps clear of the command line.
+void EditorWindow::PlaceDynamicInput() {
   const QPoint cursor = m_Viewport->CursorPosition();
-  m_DynamicInput->move(std::clamp(cursor.x() + 20, 0, std::max(0, m_Viewport->width() - m_DynamicInput->width())),
-      std::clamp(cursor.y() + 24, 0, std::max(0, m_Viewport->height() - m_DynamicInput->height() - 85)));
+  const QSize card = m_DynamicInput->size();
+  int x = cursor.x() + 20;
+  if (x + card.width() > m_Viewport->width()) x = cursor.x() - 20 - card.width();
+  int y = cursor.y() + 24;
+  const int bottom = m_Viewport->height() - 85;
+  if (y + card.height() > bottom) y = cursor.y() - 24 - card.height();
+  m_DynamicInput->move(std::clamp(x, 0, std::max(0, m_Viewport->width() - card.width())),
+                       std::clamp(y, 0, std::max(0, bottom - card.height())));
   m_DynamicInput->raise();
 }
 

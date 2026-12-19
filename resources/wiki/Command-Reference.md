@@ -57,7 +57,7 @@ for a compact list inside the program.
 | `POLYSOLID` | `PSOLID` | Sweep a wall along a path: POLYSOLID, then points (A arc, C close, H/W/J, O object) | [[Commands/polysolid]] |
 | `PRESSPULL` | `PP` | Move a solid FACE, or turn a closed shape into a solid: PRESSPULL, select a target, then a distance | [[Commands/presspull]] |
 | `PYRAMID` | `PYR` | Create a pyramid solid: PYRAMID <X,Y[,Z]> <sides> <base r> <top r> <height> | [[Commands/pyramid]] |
-| `REVOLVE` | `REV` | Revolve a selected closed polyline or circle about an axis into a solid | [[Commands/revolve]] |
+| `REVOLVE` | `REV` | Revolve a closed, straight-edged polyline about an axis into a solid | [[Commands/revolve]] |
 | `SECTION` | — | Cross-section of the selected solids by the active UCS plane, as a closed polyline | [[Commands/section]] |
 | `SECTIONCLIP` | `SCLIP`, `CLIP` | Live section clip by the UCS plane: ON / OFF / FLIP / <offset> | [[Commands/sectionclip]] |
 | `SECTIONPLANE` | `SPLANE` | Place the section plane on a solid's flat face | [[Commands/sectionplane]] |
@@ -75,6 +75,7 @@ for a compact list inside the program.
 
 | Command | Aliases | Description | Details |
 |---|---|---|---|
+| `ADDLINELABELS` | `LINELABEL`, `ADDLINELABEL` | Bearing, distance, grade or slope labels that follow their line (Annotate ▸ Add Labels) | [[Commands/addlinelabels]] |
 | `ADDPOINTTABLE` | — | Table of survey points in a point table style, chosen in a dialog | [[Commands/addpointtable]] |
 | `DATAEXTRACTION` | — | Write the selected objects' type, layer, text and coordinates to an Excel or CSV file | [[Commands/dataextraction]] |
 | `DIMALIGNED` | `DAL` | Aligned dimension | [[Commands/dimaligned]] |
@@ -142,6 +143,7 @@ for a compact list inside the program.
 | Command | Aliases | Description | Details |
 |---|---|---|---|
 | `CROSSHAIR3D` | `CURSOR3D`, `XHAIR3D` | 3D crosshair cursor showing the UCS axes: ON / OFF | [[Commands/crosshair3d]] |
+| `FINDOUTLIERS` | — | Drawing Outliers panel: find stray objects far from the main drawing | [[Commands/findoutliers]] |
 | `FOV` | `LENS` | Perspective field of view, in degrees | [[Commands/fov]] |
 | `GIZMO` | — | What the 3D gizmo does: GIZMO MOVE \| ROTATE \| SCALE | [[Commands/gizmo]] |
 | `ORBIT` | `3DORBIT`, `3DO` | Free orbit the model view (drag with the left mouse button) | [[Commands/orbit]] |
@@ -587,6 +589,7 @@ for a compact list inside the program.
 | `FEATURELINEFROMALIGNMENT` | — | [[Commands/featurelinefromalignment]] |
 | `FEATURELINELIST` | `FLLIST` | [[Commands/featurelinelist]] |
 | `FILLET` | `F` | [[Commands/fillet]] |
+| `FINDOUTLIERS` | — | [[Commands/findoutliers]] |
 | `FLELEV` | — | [[Commands/flelev]] |
 | `FLELEVEDIT` | — | [[Commands/flelevedit]] |
 | `FOV` | `LENS` | [[Commands/fov]] |

@@ -355,10 +355,7 @@ enum class Problem {
   RevolveAxisDegenerate,      ///< A revolve axis whose direction is zero or not finite.
   RevolveAxisNotInPlane,      ///< A revolve axis that does not lie in the profile plane.
   RevolveProfileCrossesAxis,  ///< A profile that straddles the axis — the revolved solid would pass through itself.
-  /// A revolved profile that does not reach the axis, or touches it in more than one place. Increment
-  /// 2a builds a solid filled from the axis out to a single-valued outer curve, so an inner face
-  /// (one whose material is on its +radial side) cannot arise — and a hollow revolve is a boolean
-  /// SUBTRACT, not a profile shape.
+  /// A revolve profile lies wholly on the axis or has separate contacts with it.
   RevolveProfileMissesAxis,
   RevolveArcInProfile,        ///< An arc edge in a revolved profile (increment 2b — sphere / torus portions).
 
@@ -763,8 +760,8 @@ struct Profile {
 /// \p angleRad radians (signed; the sign is the sweep sense about \p axisDir, `0 < |angleRad| <=
 /// 2*pi`), and return the solid in \p out.
 ///
-/// The axis **must lie in the profile's plane**, and the profile **must not cross it** (touching is
-/// fine — that is how a pole is formed). A straight profile edge sweeps a \ref SurfaceKind::Plane
+/// The axis **must lie in the profile's plane**, and the profile **must not cross it**. A profile
+/// clear of the axis forms a hollow solid. A straight profile edge sweeps a \ref SurfaceKind::Plane
 /// (edge perpendicular to the axis), a \ref SurfaceKind::Cylinder (parallel), or a
 /// \ref SurfaceKind::Cone (skew). A partial revolve closes with two planar cap faces; a full revolve
 /// closes on itself.

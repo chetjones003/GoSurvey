@@ -513,13 +513,6 @@
       "message": "src/platform/StartupFailure.cpp includes \"TelemetryPing.hpp\": cross-system include must use GoSurvey/Network/ public headers (private-header include)"
     },
     {
-      "file": "src/platform/WinFileDialogs.cpp",
-      "include": "io/src/PointFileExt.hpp",
-      "target": "IO",
-      "rule": "forbidden dependency",
-      "message": "src/platform/WinFileDialogs.cpp includes \"io/src/PointFileExt.hpp\": Windows may not depend on IO (forbidden dependency)"
-    },
-    {
       "file": "src/qt/AdjustmentWindow.cpp",
       "include": "TraverseActions.hpp",
       "target": "Commands",
@@ -581,13 +574,6 @@
       "target": "Qt",
       "rule": "private-header include",
       "message": "src/qt/EditorDialogs.cpp includes \"EditorWindow.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorDialogs.cpp",
-      "include": "QtAccent.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorDialogs.cpp includes \"QtAccent.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
     },
     {
       "file": "src/qt/EditorDialogs.cpp",
@@ -948,13 +934,6 @@
     },
     {
       "file": "src/qt/EditorProjectSettings.cpp",
-      "include": "QtAccent.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorProjectSettings.cpp includes \"QtAccent.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorProjectSettings.cpp",
       "include": "ProjectSettings.hpp",
       "target": "Commands",
       "rule": "private-header include",
@@ -1001,13 +980,6 @@
       "target": "Qt",
       "rule": "private-header include",
       "message": "src/qt/EditorProperties.cpp includes \"EditorViewport.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorProperties.cpp",
-      "include": "QtAccent.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorProperties.cpp includes \"QtAccent.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
     },
     {
       "file": "src/qt/EditorProperties.cpp",
@@ -1396,13 +1368,6 @@
     },
     {
       "file": "src/qt/EditorWindow.cpp",
-      "include": "QtAccent.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"QtAccent.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
       "include": "EditorChrome.hpp",
       "target": "Qt",
       "rule": "private-header include",
@@ -1414,13 +1379,6 @@
       "target": "Qt",
       "rule": "private-header include",
       "message": "src/qt/EditorWindow.cpp includes \"QtAppearance.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
-      "include": "TopographicArtwork.hpp",
-      "target": "Qt",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"TopographicArtwork.hpp\": cross-system include must use GoSurvey/Qt/ public headers (private-header include)"
     },
     {
       "file": "src/qt/EditorWindow.cpp",
@@ -1463,13 +1421,6 @@
       "target": "Commands",
       "rule": "private-header include",
       "message": "src/qt/EditorWindow.cpp includes \"ViewportZoomScale.hpp\": cross-system include must use GoSurvey/Commands/ public headers (private-header include)"
-    },
-    {
-      "file": "src/qt/EditorWindow.cpp",
-      "include": "ThumbnailCache.hpp",
-      "target": "Windows",
-      "rule": "private-header include",
-      "message": "src/qt/EditorWindow.cpp includes \"ThumbnailCache.hpp\": cross-system include must use GoSurvey/Windows/ public headers (private-header include)"
     },
     {
       "file": "src/qt/EditorWindow.cpp",
