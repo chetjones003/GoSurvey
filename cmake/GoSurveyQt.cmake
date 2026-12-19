@@ -55,6 +55,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorSheetsDialog.cpp
   src/qt/EditorSampleLinesDialog.cpp
   src/qt/EditorGradingOptimizer.cpp
+  src/qt/EditorGradingOptimizer3D.cpp
   src/qt/EditorGradingOptimizerViews.cpp
   src/qt/EditorSectionSheetsDialog.cpp
   src/qt/EditorAlignmentStyle.cpp
@@ -118,6 +119,7 @@ set_source_files_properties(
   src/qt/EditorViewport.cpp src/qt/EditorViewportSelection.cpp
   src/qt/EditorViewportTracking.cpp src/qt/EditorViewportControls.cpp
   src/qt/EditorStartPage.cpp
+  src/qt/EditorGradingOptimizer3D.cpp  # GLEW must be included before any Qt OpenGL headers.
   src/qt/EditorAlignmentCreate.cpp src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorContextMenu.cpp src/qt/EditorLayerManager.cpp
   # Their file-local helpers (Utf8, StdUtf8, BoolLabel, FromUtf8, ...) share names with other files'.

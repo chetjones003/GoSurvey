@@ -111,9 +111,23 @@
           const CadArc& a = run.st.drawing.userArcs[static_cast<size_t>(ei)];
           verts = {{{static_cast<float>(a.cx), static_cast<float>(a.cy), static_cast<float>(a.z)}}};
         }
+      } else if (kind == "FEATURELINE") {
+        const auto& offsets = run.st.drawing.featureLineOffsets;
+        const size_t n = offsets.empty() ? 0 : offsets.size() - 1;
+        if (ei < 0 || static_cast<size_t>(ei) >= n)
+          why = "no feature line at index " + std::to_string(ei) + " (there are " + std::to_string(n) + ")";
+        else {
+          for (int v = offsets[static_cast<size_t>(ei)]; v < offsets[static_cast<size_t>(ei) + 1]; ++v) {
+            const size_t o = static_cast<size_t>(v) * 3;
+            if (o + 2 < run.st.drawing.featureLineVerts.size())
+              verts.push_back({{static_cast<float>(run.st.drawing.featureLineVerts[o]),
+                                static_cast<float>(run.st.drawing.featureLineVerts[o + 1]),
+                                static_cast<float>(run.st.drawing.featureLineVerts[o + 2])}});
+          }
+        }
       } else {
-        Fail(run, "parse", "EXPECT " + what + ": unknown kind " + kind + " (LINE/POLYLINE/CIRCLE/ARC)",
-             sourceLine);
+        Fail(run, "parse",
+             "EXPECT " + what + ": unknown kind " + kind + " (LINE/POLYLINE/CIRCLE/ARC/FEATURELINE)", sourceLine);
         return false;
       }
       if (!why.empty()) {

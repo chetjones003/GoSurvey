@@ -26,20 +26,41 @@ constexpr int kMaxNarrowingSteps = 64;
 GradingOptimizationResult OptimizeGradingElevationOffset(
     const std::vector<double>& groundVertsXyz, const std::vector<std::uint32_t>& groundIndices,
     const std::vector<double>& designVertsXyz, const std::vector<std::uint32_t>& designIndices,
-    double targetNetFt3, const std::atomic<bool>* cancel,
+    double targetNetFt3, double toleranceFt3, const std::atomic<bool>* cancel,
     const std::function<void(const GradingOptimizationStep&)>& onStep) {
+  if (std::isfinite(targetNetFt3) &&
+      (!IsValidTin(groundVertsXyz, groundIndices) || !IsValidTin(designVertsXyz, designIndices))) {
+    GradingOptimizationResult refused;
+    refused.targetNetFt3 = targetNetFt3;
+    refused.message = "The ground and the grading group must both have a valid built triangulation.";
+    return refused;
+  }
+  std::vector<double> shifted = designVertsXyz;
+  const auto volumeAt = [&](double offset, SurfaceVolumeResult* volume) {
+    for (std::size_t i = 2; i < shifted.size(); i += 3) {
+      shifted[i] = designVertsXyz[i] + offset;
+      if (!std::isfinite(shifted[i])) return false;
+    }
+    *volume = ComputeSurfaceVolume(groundVertsXyz, groundIndices, shifted, designIndices);
+    return true;
+  };
+  return OptimizeGradingOffset(volumeAt, targetNetFt3, toleranceFt3, cancel, onStep);
+}
+
+GradingOptimizationResult OptimizeGradingOffset(const GradingVolumeAtOffset& volumeAt, double targetNetFt3,
+                                                double toleranceFt3, const std::atomic<bool>* cancel,
+                                                const std::function<void(const GradingOptimizationStep&)>& onStep) {
   GradingOptimizationResult result;
   result.targetNetFt3 = targetNetFt3;
   if (!std::isfinite(targetNetFt3)) {
     result.message = "The target net volume must be a finite number.";
     return result;
   }
-  if (!IsValidTin(groundVertsXyz, groundIndices) || !IsValidTin(designVertsXyz, designIndices)) {
-    result.message = "The ground and the grading group must both have a valid built triangulation.";
+  if (!std::isfinite(toleranceFt3) || toleranceFt3 <= 0.0) {
+    result.message = "The volume tolerance must be a number above zero.";
     return result;
   }
 
-  std::vector<double> shifted = designVertsXyz;
   double a = 0.0, b = 0.0;  // the search interval; it holds the target once `bracketed`
   bool bracketed = false;
   // Net minus target at `offset`, or false when that offset leaves no usable comparison.
@@ -49,12 +70,7 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
       result.cancelled = true;
       return false;
     }
-    if (!std::isfinite(offset)) return false;
-    for (std::size_t i = 2; i < shifted.size(); i += 3) {
-      shifted[i] = designVertsXyz[i] + offset;
-      if (!std::isfinite(shifted[i])) return false;
-    }
-    *volume = ComputeSurfaceVolume(groundVertsXyz, groundIndices, shifted, designIndices);
+    if (!std::isfinite(offset) || !volumeAt(offset, volume)) return false;
     if (!volume->overlapped || !std::isfinite(volume->netFt3)) return false;
     *error = volume->netFt3 - targetNetFt3;
     if (onStep) {
@@ -84,7 +100,7 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
     result.message = result.cancelled ? "Optimization was stopped." : message;
     return result;
   };
-  const auto withinTolerance = [](double error) { return std::abs(error) <= kGradingOptimizationToleranceFt3; };
+  const auto withinTolerance = [toleranceFt3](double error) { return std::abs(error) <= toleranceFt3; };
 
   SurfaceVolumeResult volumeA;
   double errorA = 0.0;
@@ -136,7 +152,7 @@ GradingOptimizationResult OptimizeGradingElevationOffset(
     b = c;
     errorB = errorC;
   }
-  return fail("The target net volume could not be reached within 0.01 yd3.");
+  return fail("The target net volume could not be reached within the tolerance.");
 }
 
 GradingOptimizationPicture PictureGradingOptimization(
@@ -197,7 +213,35 @@ GradingOptimizationPicture PictureGradingOptimization(
   return picture;
 }
 
-GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset) {
+GradingOptimizationPicture RepictureGradingDesign(const GradingOptimizationPicture& base,
+                                                  const std::vector<double>& designVertsXyz,
+                                                  const std::vector<std::uint32_t>& designIndices,
+                                                  const std::atomic<bool>* cancel) {
+  if (base.cols == 0 || !IsValidTin(designVertsXyz, designIndices)) return {};
+  GradingOptimizationPicture picture = base;
+  const TinSpatialIndex designIndex = BuildTinSpatialIndex(designVertsXyz, designIndices);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto sample = [&](double x, double y) {
+    double z = nan;
+    return TinElevationAtIndexed(designVertsXyz, designIndices, designIndex, x, y, &z) ? z : nan;
+  };
+  const double w = picture.x1 - picture.x0, h = picture.y1 - picture.y0;
+  for (int r = 0; r < picture.rows; ++r) {
+    if (cancel && cancel->load(std::memory_order_relaxed)) return {};
+    const double y = picture.y0 + (static_cast<double>(r) + 0.5) * h / picture.rows;
+    for (int c = 0; c < picture.cols; ++c) {
+      const double x = picture.x0 + (static_cast<double>(c) + 0.5) * w / picture.cols;
+      picture.designZ[static_cast<std::size_t>(r) * static_cast<std::size_t>(picture.cols) + static_cast<std::size_t>(c)] =
+          static_cast<float>(sample(x, y));
+    }
+  }
+  for (std::size_t i = 0; i < picture.sectionX.size(); ++i)
+    picture.sectionDesignZ[i] = sample(picture.sectionX[i], picture.sectionY);
+  return picture;
+}
+
+GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, double elevationOffset,
+                                  double minDepthFt, const std::vector<double>& outletsXy) {
   GradingPonding out;
   const int cols = picture.cols, rows = picture.rows;
   const std::size_t n = static_cast<std::size_t>(cols) * static_cast<std::size_t>(rows);
@@ -228,6 +272,17 @@ GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, dou
         open.emplace(z[k], k);
       }
     }
+  // A drain lets water out where it sits.
+  const double cellW = (picture.x1 - picture.x0) / cols, cellH = (picture.y1 - picture.y0) / rows;
+  for (std::size_t d = 0; d + 1 < outletsXy.size(); d += 2) {
+    const int c = static_cast<int>(std::floor((outletsXy[d] - picture.x0) / cellW));
+    const int r = static_cast<int>(std::floor((outletsXy[d + 1] - picture.y0) / cellH));
+    if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+    const std::size_t k = at(c, r);
+    if (!std::isfinite(z[k]) || std::isfinite(filled[k])) continue;
+    filled[k] = z[k];
+    open.emplace(z[k], k);
+  }
   while (!open.empty()) {
     const auto [level, k] = open.top();
     open.pop();
@@ -276,7 +331,7 @@ GradingPonding FindGradingPonding(const GradingOptimizationPicture& picture, dou
         stack.push_back(m);
       }
     }
-    if (!touchesDesign || pond.maxDepthFt < kPondingMinDepthFt) continue;
+    if (!touchesDesign || pond.maxDepthFt < minDepthFt) continue;
     pond.cells = static_cast<int>(members.size());
     pond.areaFt2 = pond.cells * cellArea;
     pond.centroidX /= pond.cells;

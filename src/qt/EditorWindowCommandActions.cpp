@@ -148,11 +148,10 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     if (!commandText.isEmpty()) Submit(commandText);
     return;
   }
-  if (verb == "GRADINGOPTIMIZE") {  // issue #813: no arguments opens the window; its Apply submits the command
+  if (verb == "GRADINGOPTIMIZE") {  // issues #813, #1783: no arguments opens the window, which stays beside the drawing
     if (m_State.activeDrawingIdx == 0) { m_Log.push_back("GRADINGOPTIMIZE - open a drawing first."); Refresh(); return; }
-    // A read-only drawing still opens the window to watch the solve; the window keeps Apply off.
-    const QString commandText = RunGradingOptimizationDialog();
-    if (!commandText.isEmpty()) Submit(commandText);
+    // A read-only drawing still opens the window to watch the search; the window keeps Apply off.
+    ShowGradingOptimizationWindow();
     return;
   }
   if (verb.startsWith("GRADINGOPTIMIZE ") && ActiveDrawingReadOnly()) {  // a Preview changes nothing, so it may run

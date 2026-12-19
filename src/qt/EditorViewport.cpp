@@ -1853,7 +1853,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       event->accept();
       return;
     }
-    if (StartSurveyPointGrip(m_Last)) {
+    if (!pointPick && StartSurveyPointGrip(m_Last)) {
       event->accept();
       return;
     }
@@ -1897,7 +1897,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     const bool paperModifyActive = m_State.paperLengthenPhase || m_State.paperExtendPhase || m_State.paperBreakPhase ||
         m_State.paperStretchPhase || m_State.paperFilletPhase || m_State.paperChamferPhase;
     const bool objectSelectionStep = ViewportIsObjectSelectionStep(m_State);
-    const bool createPointsPlacement = m_State.showCreatePointsWindow &&
+    const bool createPointsPlacement = (m_State.showCreatePointsWindow || pointPick) &&
                                        m_State.active == AppCommandState::Kind::None;
     const bool midCmdUsesSnap = (m_State.active != AppCommandState::Kind::None || gripActive || paperModifyActive ||
                                  createPointsPlacement) && !objectSelectionStep &&
@@ -1941,6 +1941,16 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       m_Tracking = {};
       m_TrackDwellArmed = false;
       m_TrackDwellTimer.stop();
+    }
+    // Issue #1783: a modeless window asked for one point; this click is it, and nothing else happens.
+    if (pointPick) {
+      auto pick = std::move(pointPick);
+      pointPick = nullptr;
+      if (m_Snap.valid) m_State.objectSnapKindOverrideValid = false;
+      pick(m_Cursor);
+      event->accept();
+      update();
+      return;
     }
     if (submitLockedInput && submitLockedInput()) { event->accept(); update(); return; }
     if (m_State.active == AppCommandState::Kind::None && paperModifyActive &&
@@ -2564,7 +2574,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     // CREATEPOINTS is a modeless dialog: no AppCommandState::Kind is active, but placement still
     // follows the normal object-snap pipeline. Without this branch its click path receives raw cursor
     // coordinates and survey-point snaps appear disabled only while the dialog is open.
-    const bool createPointsPlacement = m_State.showCreatePointsWindow &&
+    const bool createPointsPlacement = (m_State.showCreatePointsWindow || pointPick) &&
                                        m_State.active == AppCommandState::Kind::None;
     const bool gripDrag = m_State.entityGripMoveActive || m_State.dimGripMoveActive || m_State.mtextGripMoveActive;
     const bool midCmdUsesSnap = (m_State.active != AppCommandState::Kind::None || gripDrag || sectionGripDrag ||
@@ -2815,6 +2825,13 @@ void EditorViewport::wheelEvent(QWheelEvent* event) {
 
 void EditorViewport::keyPressEvent(QKeyEvent* event) {
   ClearObjectHoverCard();
+  if (event->key() == Qt::Key_Escape && pointPick) {  // issue #1783: Esc gives the window its pick back, empty
+    auto pick = std::move(pointPick);
+    pointPick = nullptr;
+    pick(std::nullopt);
+    event->accept();
+    return;
+  }
   if (event->key() == Qt::Key_Escape) {
     CancelGripEdit();
     if (m_State.selBoxWaitingSecond) CancelSelectionBox();

@@ -176,6 +176,8 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     }
   for (alignment::SampleLine& line : st.drawing.sampleLines)
     add2(&line.origin.x, &line.origin.y);
+  for (CadDrain& drain : st.drawing.drains)
+    add2(&drain.x, &drain.y);
 }
 
 void ApplyDocumentOriginRebase(AppCommandState& st, double newOriginX, double newOriginY,
