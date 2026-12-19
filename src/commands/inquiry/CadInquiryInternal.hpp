@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-static void CommitIdPointAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
+static inline void CommitIdPointAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
   double wx = 0.;
   double wy = 0.;
   CadCoord::WorldFromLocal(st, lx, ly, &wx, &wy);
@@ -22,7 +22,7 @@ static void CommitIdPointAt(AppCommandState& st, double lx, double ly, std::vect
 }
 
 // Local X/Y in double end to end (ADR-054): a float near 5,000 ft is only good to ~0.0005 ft.
-static void CommitSurveyInverseSecondPoint(AppCommandState& st, double x2, double y2, std::vector<std::string>& log) {
+static inline void CommitSurveyInverseSecondPoint(AppCommandState& st, double x2, double y2, std::vector<std::string>& log) {
   auto* inv = st.sessionAs<stepengine::SurveyInverseSession>();
   if (!inv)
     return;
@@ -75,7 +75,7 @@ static constexpr double kDistVerticalRunFt = 0.01;
 /// \p lx1,ly1 and \p lx2,ly2 are LOCAL X/Y (the same frame CommitIdPointAt's lx/ly parameters are
 /// in), converted to world here; \p wz1,wz2 are already WORLD Z (as returned by
 /// CadCommitElevation), matching CommitIdPointAt's convention.
-static void CommitDistSecondPoint(AppCommandState& st, double lx1, double ly1, float wz1, double lx2, double ly2,
+static inline void CommitDistSecondPoint(AppCommandState& st, double lx1, double ly1, float wz1, double lx2, double ly2,
                                    float wz2, std::vector<std::string>& log) {
   double wx1 = 0., wy1 = 0., wx2 = 0., wy2 = 0.;
   CadCoord::WorldFromLocal(st, lx1, ly1, &wx1, &wy1);

@@ -604,7 +604,7 @@ static void HandleOffsetSidePick(AppCommandState& st, double px, double py, std:
 /// Run the existing model-space OFFSET solver against one paper object, then commit only its
 /// resulting copy to the owning layout. The temporary state keeps the geometric rules shared while
 /// the real document gets exactly one undo snapshot and no model-space mutation.
-static bool CommitPaperOffset(AppCommandState& st, double px, double py, std::vector<std::string>& log) {
+static inline bool CommitPaperOffset(AppCommandState& st, double px, double py, std::vector<std::string>& log) {
   auto* ofs = st.sessionAs<stepengine::OffsetSession>();
   if (!ofs)
     return false;
@@ -734,7 +734,7 @@ static bool CommitPaperOffset(AppCommandState& st, double px, double py, std::ve
   return true;
 }
 
-static void HandleOffsetViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
+static inline void HandleOffsetViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ofs = st.sessionAs<stepengine::OffsetSession>();
   if (!ofs)
     return;

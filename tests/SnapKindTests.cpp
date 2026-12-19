@@ -186,10 +186,10 @@ TEST_CASE("Snap: hovering a circle's outline hints its centre for tracking witho
   const CadSnap::Hit onRim = CadSnap::FindBest(18.3, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);
   CHECK_FALSE(onRim.valid);  // Quadrant is off by default, and the centre is out of the aperture
   CheckHit(hint, SnapKind::Center, 16.0, 12.0, 3.0);
-  CadSnap::FindBest(17.0, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);  // inside, off the outline
+  (void)CadSnap::FindBest(17.0, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);  // inside, off the outline
   CHECK_FALSE(hint.valid);
   st.objectSnapCenter = false;
-  CadSnap::FindBest(18.3, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);
+  (void)CadSnap::FindBest(18.3, 12.0, st, true, kTol, {}, nullptr, nullptr, &hint);
   CHECK_FALSE(hint.valid);  // no hint for a snap that is turned off
 }
 

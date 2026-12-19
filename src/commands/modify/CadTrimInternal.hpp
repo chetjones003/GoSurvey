@@ -29,8 +29,6 @@ struct TrimTargetEdge {
   int vLo = -1;
 };
 
-static double PickDistSqPointSegmentD(double px, double py, double ax, double ay, double bx, double by);
-
 static bool SelectedEntityMatches(const SelectedEntity& a, const SelectedEntity& b) {
   return a.type == b.type && a.index == b.index;
 }
@@ -246,81 +244,6 @@ static void BuildTrimCutSegments(const AppCommandState& st, const std::vector<Se
     }
     CollectCutSegments(st, cut, out);
   }
-}
-
-static bool PickClosestTrimTarget(const AppCommandState& st, float wx, float wy, float tolWorld,
-                                  TrimTargetEdge* outRef, double* ax, double* ay, double* bx, double* by,
-                                  float* outDistSq) {
-  if (!outRef || !ax || !ay || !bx || !by || !outDistSq)
-    return false;
-  const float tol2 = tolWorld * tolWorld;
-  bool any = false;
-  float best = 0.f;
-  TrimTargetEdge bestR{};
-  double bax = 0.0, bay = 0.0, bbx = 0.0, bby = 0.0;
-
-  if (st.drawing.lineStoreWellFormed()) {
-    for (size_t li = 0; li < st.drawing.lineCount(); ++li) {
-      const CadLineRecord ln = st.drawing.line(li);
-      const double x0 = ln.x0, y0 = ln.y0, x1 = ln.x1, y1 = ln.y1;
-      const float d2 = static_cast<float>(PickDistSqPointSegmentD(wx, wy, x0, y0, x1, y1));
-      if (d2 > tol2)
-        continue;
-      if (!any || d2 < best - 1e-12f) {
-        any = true;
-        best = d2;
-        bestR.kind = TrimTargetEdge::Line;
-        bestR.lineIx = static_cast<int>(li);
-        bax = x0;
-        bay = y0;
-        bbx = x1;
-        bby = y1;
-      }
-    }
-  }
-
-  const int nPoly =
-      static_cast<int>(st.drawing.userPolylineOffsets.size() > 0 ? st.drawing.userPolylineOffsets.size() - 1 : 0);
-  for (int pi = 0; pi < nPoly; ++pi) {
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    auto tryEdge = [&](int vi) {
-      const double x0 = st.drawing.vertex(vi).x;
-      const double y0 = st.drawing.vertex(vi).y;
-      const double x1 = st.drawing.vertex(static_cast<size_t>(vi + 1)).x;
-      const double y1 = st.drawing.vertex(static_cast<size_t>(vi + 1)).y;
-      const float d2 = static_cast<float>(PickDistSqPointSegmentD(wx, wy, x0, y0, x1, y1));
-      if (d2 > tol2)
-        return;
-      if (!any || d2 < best - 1e-12f) {
-        any = true;
-        best = d2;
-        bestR.kind = TrimTargetEdge::Poly;
-        bestR.polyIx = pi;
-        bestR.vLo = vi;
-        bax = x0;
-        bay = y0;
-        bbx = x1;
-        bby = y1;
-      }
-    };
-    for (int vi = v0; vi + 1 < v1; ++vi)
-      tryEdge(vi);
-    if (closed && v1 - v0 >= 2)
-      tryEdge(v1 - 1);
-  }
-
-  if (!any)
-    return false;
-  *outRef = bestR;
-  *ax = bax;
-  *ay = bay;
-  *bx = bbx;
-  *by = bby;
-  *outDistSq = best;
-  return true;
 }
 
 /// Drawing edge (line or poly segment) whose geometry passes closest to the user-drawn segment \p u1–\p u2.
@@ -670,14 +593,10 @@ static bool CutterCurvePlaneAndConic(const AppCommandState& st, const SelectedEn
   return false;
 }
 
-/// issue #399 increment 3: nearest STRAIGHT-CHORD segment of polyline \p polyIx to the pick ray (or
-/// the flat wx,wy when no ray applies). Matches the existing 2D TRIM's own polyline treatment
-/// exactly — \ref PickClosestTrimTarget and \ref CollectAllDrawingCutSegmentsExceptTarget both walk
-/// a polyline as a chain of straight vi→vi+1 chords, with no bulge/tilted-arc awareness at all — so
-/// this is not a narrowing of scope, it is the SAME limitation the 2D path already has. A curved
-/// (bulge != 0) polyline segment is a later, separate piece of work (REQ-325's tilted-arc machinery
-/// would be the way in), not part of issue #399. Returns false if the polyline has no segment within
-/// tolerance of the pick.
+/// Issue #399 increment 3: Find the nearest straight polyline chord to the pick ray, or to
+/// the XY pick when no ray applies. Like \ref CollectAllDrawingCutSegmentsExceptTarget, this
+/// treats the polyline as a chain of straight chords. Returns false when no segment is
+/// within pick tolerance.
 static bool FindNearestPolylineSegment3D(const AppCommandState& st, int polyIx, double wx, double wy,
                                          const ray3d::Ray* pickRay, int* outVi, ray3d::Vec3* outA,
                                          ray3d::Vec3* outB) {
@@ -835,7 +754,7 @@ static void Apply3DTrimCut(AppCommandState& st, const SelectedEntity& hit, bool 
 }
 
 /// issue #399 increments 1-3: TRIM's target-pick, cutting-edge collection and pick-side math are all
-/// flat world-XY (\ref TrimSegmentIntersectPickSide, \ref PickClosestTrimTarget) — correct only in
+/// flat world-XY (\ref TrimSegmentIntersectPickSide) — correct only in
 /// plan view under the world UCS. An orbited camera or a non-world UCS needs the pick resolved
 /// through the camera ray (same seam 3D Object Snap / issue #395 and FILLET / issue #373 use) and
 /// the crossing found in true 3D, not the screen-space projection.

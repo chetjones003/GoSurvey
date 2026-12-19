@@ -88,15 +88,8 @@ namespace OpenXLSX
         double operator()(double v) const { return v; }
         double operator()(bool v) const { return v; }
         // double operator()( struct timestamp v ) { /* to be implemented if this type ever gets supported */ }
-        double operator()(std::string v) const {
-            throw XLValueTypeError("string is not convertible to double."); // disable if implicit conversion of string to double shall be allowed
-            size_t pos;
-            double dVal = stod(v, &pos);
-            while (v[ pos ] == ' ' || v[ pos ] == '\t') ++pos; // skip over potential trailing whitespaces
-            // NOTE: std::string zero-termination is guaranteed, so the above loop will halt
-            if (pos != v.length())
-                throw XLValueTypeError("string is not convertible to double."); // throw if the *full value* does not convert to double
-            return dVal;
+        double operator()(const std::string&) const {
+            throw XLValueTypeError("string is not convertible to double.");
         }
     };
 

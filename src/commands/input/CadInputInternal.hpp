@@ -61,7 +61,7 @@ static bool ParseBearingCwNorthStringWithOptionalDelta(const std::string& raw, d
   return true;
 }
 
-static void CommitSegmentAnglePickLock(AppCommandState& st, std::vector<std::string>& log) {
+static inline void CommitSegmentAnglePickLock(AppCommandState& st, std::vector<std::string>& log) {
   auto* ang = stepengine::ActiveSegmentAngleState(st);
   if (!ang)
     return;
