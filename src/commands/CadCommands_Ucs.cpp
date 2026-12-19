@@ -117,6 +117,7 @@ NamedView CaptureCurrentView(const AppCommandState& st, const std::string& name)
 /// set directly — there is no animation for those anywhere else in the app, and inventing one here
 /// would be a second convention.
 void RestoreNamedView(AppCommandState& st, const NamedView& v, std::vector<std::string>& log) {
+  PushViewHistory(st);
   st.viewportPanX = v.panX;
   st.viewportPanY = v.panY;
   st.viewportPanZ = v.panZ;
@@ -311,6 +312,7 @@ void ApplyPlanViewOf(AppCommandState& st, const ucs::Ucs& frame, std::vector<std
         log.push_back("UCSFOLLOW - the viewport is locked; its view is unchanged.");
         return;
       }
+      PushViewHistory(st);
       vp->camAzimuthDeg = az;
       vp->camElevationDeg = el;
       vp->camRollDeg = roll;
@@ -320,6 +322,7 @@ void ApplyPlanViewOf(AppCommandState& st, const ucs::Ucs& frame, std::vector<std
     (void)log;
     return;
   }
+  PushViewHistory(st);
   CadStartViewAnimation(st, az, el, roll);  // ease, never jump (REQ-059)
   (void)log;
 }

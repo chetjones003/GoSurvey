@@ -140,6 +140,9 @@
   /// limited stack too, and an unbounded one would grow for the life of the session.
   std::vector<ucs::Ucs> ucsPrevious;
 
+  /// `ZOOM Previous` view history, oldest first. Bounded by \ref kViewPreviousDepth (issue #1799).
+  std::vector<ViewHistoryEntry> viewPrevious;
+
   /// Saved UCSs (\ref DrawingContent::ucsNamed) and views (\ref DrawingContent::namedViews) live in
   /// drawing content. "World" is reserved and is never stored there. \ref activeViewName is which
   /// saved view the camera matches: empty whenever the camera has been moved since a restore — that

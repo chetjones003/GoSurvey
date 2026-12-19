@@ -145,7 +145,7 @@ void EditorWindow::ShowDrawingContextMenu(const QPoint& globalPosition) {
   caption("View");
 
   add(menu, "Pan", [this] { StartPanCommand(m_State, m_Log); }, true, "ctxPan");
-  add(menu, "Zoom", [this] { StartZoomWindowCommand(m_State, m_Log); }, true, "ctxZoom");
+  add(menu, "Zoom", [this] { StartZoomCommand(m_State, {}, m_Log); }, true, "ctxZoom");
   add(menu, "Free Orbit", [this] { StartOrbitCommand(m_State, m_Log); }, true, "ctxOrbit");
   caption("Tools");
   // No "Find..." item: GoSurvey has no drawing-wide FIND, and a control that does nothing is what
