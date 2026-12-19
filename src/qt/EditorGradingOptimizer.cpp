@@ -115,7 +115,7 @@ public:
 
 private:
   void Build(const QStringList& grounds, const QStringList& groups) {
-    const Palette pal = ThemePalette();
+    const bool dark = IsDark();
     setStyleSheet(QString(R"(
       #gradingOptHeader { font-size: 17px; font-weight: 600; }
       #gradingOptSub { color: %1; }
@@ -125,7 +125,7 @@ private:
       #gradingOptTileNote { color: %1; font-size: 10px; }
       #gradingOptStatus { color: %4; }
     )")
-                      .arg(pal.muted.name(), pal.grid.name(), pal.canvas.name(), pal.text.name()));
+                      .arg(QtNeutral(dark, 12), QtNeutral(dark, 4, 3), QtNeutral(dark, 1), QtNeutral(dark, 19)));
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(12, 10, 12, 10);
