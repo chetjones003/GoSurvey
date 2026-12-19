@@ -104,16 +104,32 @@ CMD
 EXPECT SOLIDS 1
 EXPECT SOLIDPROPS 0 103.67255756846318 135.7333360 3 4 3
 
-# Once the prompted dimensions are set, a bare number falls through to the optional one left.
+# Once the prompted dimensions are set, a bare number is not guessed into an optional dimension:
+# the prompt says to name it by letter, and nothing changes until it is.
 NEW
 CMD CONE
 CMD 0,0
 CMD 3
 CMD 11
 CMD 1
+EXPECT LOG "every required dimension is set"
+CMD T 1
 EXPECT LOG "top radius = 1"
 CMD
 EXPECT SOLIDS 1
+
+# PYRAMID has TWO optional dimensions (sides first in the table), which is why the fallback above
+# refuses rather than guessing: a trailing `1` must not become a one-sided pyramid.
+NEW
+CMD PYRAMID
+CMD 0,0
+CMD 6
+CMD 15
+CMD 1
+EXPECT LOG "every required dimension is set"
+CMD
+EXPECT SOLIDS 1
+EXPECT SOLIDPROPS 0 720 531.7318661 5 8 5
 
 # Same class on PYRAMID: its side count comes first in the table, but the prompt asks for the base
 # radius. A bare `6` then `15` must build the same pyramid as `R 6`, `H 15` - not a 6-sided one.

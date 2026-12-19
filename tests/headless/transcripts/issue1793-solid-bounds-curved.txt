@@ -20,4 +20,11 @@ CMD
 EXPECT SOLIDS 1
 EXPECT SOLIDBOUNDS 0 -6 -6 0 6 6 10
 
+# A torus reaches only its tube radius along its axis - not the ring radius plus the tube, which is
+# what a cube of R + r on every side reported (Bounds Z -12 to 12 for this one instead of -2 to 2).
+NEW
+CMD TORUS 0,0 10 2
+EXPECT SOLIDS 1
+EXPECT SOLIDBOUNDS 0 -12 -12 -2 12 12 2
+
 CHECK ALL
