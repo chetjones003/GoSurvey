@@ -10,16 +10,14 @@
 #include <filesystem>
 #include <vector>
 
-bool ViewportRenderer::CaptureThumbnailBmp(const char* pathUtf8, int maxDim, const RenderTuning& tuning) const {
-  if (!pathUtf8 || !pathUtf8[0] || fbo_ == 0 || viewW_ < 4 || viewH_ < 4 || maxDim < 8)
+bool ViewportRenderer::CaptureThumbnailBmp(const char* pathUtf8, int maxDim, unsigned int framebuffer,
+                                           int srcW, int srcH, const RenderTuning& tuning) {
+  if (!pathUtf8 || !pathUtf8[0] || framebuffer == 0 || srcW < 4 || srcH < 4 || maxDim < 8)
     return false;
 
-  const int srcW = viewW_;
-  const int srcH = viewH_;
   std::vector<unsigned char> src(static_cast<size_t>(srcW) * static_cast<size_t>(srcH) * 4u);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
   glReadBuffer(GL_COLOR_ATTACHMENT0);
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadPixels(0, 0, srcW, srcH, GL_RGBA, GL_UNSIGNED_BYTE, src.data());
   glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 

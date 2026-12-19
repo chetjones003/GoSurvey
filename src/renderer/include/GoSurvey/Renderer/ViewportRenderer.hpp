@@ -216,10 +216,9 @@ public:
   static unsigned int CreateMapTileTexture(const std::vector<unsigned char>& rgba, int width, int height);
   static void DeleteMapTileTexture(unsigned int texture);
 
-  /// REQ-308 — write the last-rendered viewport image as a 24-bit BMP, downscaled so its longer
-  /// side is at most \p maxDim. Best-effort: returns false and writes nothing on any failure.
-  /// Call right after RenderScene with the same tuning to preserve fine linework against its clear color.
-  [[nodiscard]] bool CaptureThumbnailBmp(const char* pathUtf8, int maxDim, const RenderTuning& tuning) const;
+  /// REQ-308 — write a resolved viewport framebuffer as a 24-bit BMP with a bounded long edge.
+  [[nodiscard]] static bool CaptureThumbnailBmp(const char* pathUtf8, int maxDim, unsigned int framebuffer,
+                                                int width, int height, const RenderTuning& tuning);
 
   /// One library part's geometry, ready to be drawn as a palette thumbnail (ADR-062 / REQ-350).
   ///
@@ -640,6 +639,7 @@ private:
   std::vector<VcLineBatch> vcLineBatches_;
   std::vector<VcLineBatch> vcCircleBatches_;
   std::uint32_t cachedCadGpuRevision_ = 0xffffffffu;
+  std::vector<std::string> cachedViewportFrozenLayers_;
   double cachedViewAnchorX_ = 0.;
   double cachedViewAnchorY_ = 0.;
   double cachedHalfHd_ = -1.;

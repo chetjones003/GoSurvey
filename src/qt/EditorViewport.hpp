@@ -59,6 +59,7 @@ public:
   void ClickViewCube(QPointF point);
   void SetGrid(bool enabled) { m_Grid = enabled; update(); }
   QColor ModelBackgroundColor() const;
+  int SurveyPointAt(QPointF position) const;
   void InvalidateGeometry();
   void CancelSelectionBox();
   void SyncSelectionBoxAnchor();
@@ -82,6 +83,8 @@ protected:
   void enterEvent(QEnterEvent* event) override;
   void leaveEvent(QEvent* event) override;
 private:
+  void PaintViewportFrame(int width, int height, bool thumbnail, const QElapsedTimer& frameTimer);
+  void CaptureRecentDrawingThumbnail(QPainter& painter, int width, int height, const QColor& background);
   void DrawCursor(QPainter& painter);
   void DrawObjectTracking(QPainter& painter);
   void DrawConstraintGuide(QPainter& painter);

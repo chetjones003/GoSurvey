@@ -15,6 +15,145 @@
 #include <atomic>
 #include <chrono>
 #include <stdexcept>
+#include <unordered_map>
+
+namespace {
+
+/// Point numbers a dynamic point table lists now, before any split: its listed points that still
+/// exist, plus the current members of its point groups (then sorted by point number).
+std::vector<int> SurveyPointTableIds(const AppCommandState& st, const CadTable& table,
+                                     const std::unordered_map<int, const SurveyPoint*>& points) {
+  std::vector<int> ids;
+  for (int id : table.surveyPointIds)
+    if (points.count(id) != 0) ids.push_back(id);
+  if (!table.surveyPointGroups.empty()) {
+    for (const std::string& name : table.surveyPointGroups) {
+      const int group = FindPointGroupIndex(st, name);
+      if (group < 0) continue;
+      for (int index : ResolvePointGroup(st, st.drawing.pointGroups[static_cast<std::size_t>(group)]))
+        ids.push_back(st.drawing.surveyPoints[static_cast<std::size_t>(index)].id);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  }
+  return ids;
+}
+
+/// Fills one table (or split segment) with its slice of \p ids.
+void FillSurveyPointTable(const AppCommandState& st, CadTable& table, const CadTableStyle& style,
+                          const std::vector<int>& ids, const std::unordered_map<int, const SurveyPoint*>& points) {
+  const std::size_t first = std::min(ids.size(), static_cast<std::size_t>(std::max(0, table.pointSplit.firstRow)));
+  const std::size_t last = table.pointSplit.maxRows > 0
+      ? std::min(ids.size(), first + static_cast<std::size_t>(table.pointSplit.maxRows)) : ids.size();
+  std::vector<CadTablePointRow> rows;
+  for (std::size_t i = first; i < last; ++i) {
+    const SurveyPoint& point = *points.at(ids[i]);
+    rows.push_back({point.id, point.northing + st.drawing.worldDocumentOriginY,
+                    point.easting + st.drawing.worldDocumentOriginX, point.elevation,
+                    style.civilStyleName.empty() ? point.description : point.rawDescription});
+  }
+  auto cells = CadPointTableCells(style, rows, table.surveyPointPrecision);
+  cells.erase(cells.begin(), cells.begin() + table.cols);  // the style's header row
+  CadPointTableReplaceDataRows(&table, style, cells, st.drawing.modelUnitsPerPlottedInch);
+}
+
+/// Places split segment \p k (0-based) after the \p segments before it. A set made by
+/// ADDPOINTTABLE tiles by its stack settings; an imported one continues its last two segments' spacing.
+void PlaceSplitSegment(CadTable& table, std::size_t k, const std::vector<const CadTable*>& segments,
+                       float maxWidth, float maxHeight) {
+  const CadPointTableSplit& split = table.pointSplit;
+  const CadTable& first = *segments.front();
+  if (split.stack > 0) {
+    const std::size_t stack = k / static_cast<std::size_t>(split.stack), tile = k % static_cast<std::size_t>(split.stack);
+    const auto column = split.tileAcross ? tile : stack, row = split.tileAcross ? stack : tile;
+    table.insX = first.insX + static_cast<float>(column) * (maxWidth + split.gap);
+    table.insY = first.insY - static_cast<float>(row) * (maxHeight + split.gap);
+    return;
+  }
+  const CadTable& last = *segments.back();
+  if (segments.size() >= 2) {
+    const CadTable& before = *segments[segments.size() - 2];
+    table.insX = last.insX + (last.insX - before.insX);
+    table.insY = last.insY + (last.insY - before.insY);
+  } else {
+    table.insX = last.insX + last.width + split.gap;
+    table.insY = last.insY;
+  }
+}
+
+}  // namespace
+
+void RefreshSurveyPointTableValues(AppCommandState& st) {
+  std::unordered_map<int, const SurveyPoint*> points;
+  bool pointsMapped = false;
+  std::vector<std::uint64_t> sets;  // split sets already refreshed
+  for (std::size_t i = 0; i < st.drawing.cadTables.size(); ++i) {
+    CadTable& table = st.drawing.cadTables[i];
+    if (!CadTableIsDynamicPointTable(table) || table.cols <= 0) continue;
+    const auto* style = CadTableFindStyle(st.drawing.tableStyles, table.styleName);
+    if (!style || style->pointColumns.size() != static_cast<std::size_t>(table.cols)) continue;
+    if (!pointsMapped) {
+      for (const auto& point : st.drawing.surveyPoints) points.emplace(point.id, &point);
+      pointsMapped = true;
+    }
+    const std::uint64_t setId = table.pointSplit.setId;
+    if (setId == 0 || table.pointSplit.maxRows <= 0) {
+      FillSurveyPointTable(st, table, *style, SurveyPointTableIds(st, table, points), points);
+      continue;
+    }
+    if (std::find(sets.begin(), sets.end(), setId) != sets.end()) continue;
+    sets.push_back(setId);
+    // A split table: as many segments as its rows need (at least one), each filled with its slice.
+    const std::vector<int> ids = SurveyPointTableIds(st, table, points);
+    const auto limit = static_cast<std::size_t>(table.pointSplit.maxRows);
+    const std::size_t needed = std::max<std::size_t>(1, (ids.size() + limit - 1) / limit);
+    auto segmentIndices = [&] {
+      std::vector<std::size_t> found;
+      for (std::size_t j = 0; j < st.drawing.cadTables.size(); ++j)
+        if (st.drawing.cadTables[j].pointSplit.setId == setId) found.push_back(j);
+      std::sort(found.begin(), found.end(), [&](std::size_t a, std::size_t b) {
+        return st.drawing.cadTables[a].pointSplit.firstRow < st.drawing.cadTables[b].pointSplit.firstRow;
+      });
+      return found;
+    };
+    std::vector<std::size_t> segments = segmentIndices();
+    const std::size_t originalCount = segments.size();
+    while (segments.size() > needed) {  // segments.back() has the highest firstRow
+      const std::size_t drop = segments.back();
+      segments.pop_back();
+      EraseCadTableAtIndex(st, drop);
+      for (auto& index : segments) if (index > drop) --index;
+    }
+    while (segments.size() < needed) {
+      CadTable added = st.drawing.cadTables[segments.back()];
+      added.pointSplit.firstRow = static_cast<int>(segments.size() * limit);
+      const EntityAttributes attrs = segments.back() < st.drawing.cadTableAttrs.size()
+          ? st.drawing.cadTableAttrs[segments.back()] : EntityAttributes{};
+      st.drawing.cadTables.push_back(std::move(added));
+      AppendNewObjectAttrs(st, st.drawing.cadTableAttrs, st.drawing.cadTables.size(), ObjectLayerKind::Table, {});
+      const auto entityId = st.drawing.cadTableAttrs.back().id;  // a copy of the segment's look, with its own id
+      st.drawing.cadTableAttrs.back() = attrs;
+      st.drawing.cadTableAttrs.back().id = entityId;
+      segments.push_back(st.drawing.cadTables.size() - 1);
+    }
+    for (std::size_t index : segments)
+      FillSurveyPointTable(st, st.drawing.cadTables[index], *style, ids, points);
+    if (segments.size() == originalCount) continue;
+    float maxWidth = 0.f, maxHeight = 0.f;
+    for (std::size_t index : segments) {
+      maxWidth = std::max(maxWidth, st.drawing.cadTables[index].width);
+      maxHeight = std::max(maxHeight, st.drawing.cadTables[index].height);
+    }
+    // A set made by ADDPOINTTABLE is retiled; an imported set keeps its segments and places new ones.
+    std::vector<const CadTable*> placed{&st.drawing.cadTables[segments.front()]};
+    for (std::size_t k = 1; k < segments.size(); ++k) {
+      CadTable& segment = st.drawing.cadTables[segments[k]];
+      if (segment.pointSplit.stack > 0 || k >= originalCount) PlaceSplitSegment(segment, k, placed, maxWidth, maxHeight);
+      placed.push_back(&segment);
+    }
+    i = static_cast<std::size_t>(-1);  // tables moved: start over; finished sets are skipped
+  }
+}
 
 namespace {
 

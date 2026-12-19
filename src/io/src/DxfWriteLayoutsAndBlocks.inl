@@ -444,8 +444,8 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     v.push_back({69, std::to_string(vpId++)});
     if (!clipBoundaryHandle.empty())
       v.push_back({340, clipBoundaryHandle});
-    const double cx = gv.modelCenterX + st.drawing.worldDocumentOriginX;
-    const double cy = gv.modelCenterY + st.drawing.worldDocumentOriginY;
+    const double cx = gv.modelCenterX;  // already world coordinates
+    const double cy = gv.modelCenterY;
     v.push_back({12, num(cx)});
     v.push_back({22, num(cy)});
     {

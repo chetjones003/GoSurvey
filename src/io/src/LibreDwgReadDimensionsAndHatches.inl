@@ -155,6 +155,8 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
   if (ownerEnt != nullptr) {
     a.annotative = ImportEedMarksAnnotative(dwg, ownerEnt);
     ImportAnnotativeVisibilityFromEntityEed(ownerEnt, &a.annotativeVisibleScaleNames);
+    DwgImportAnnotativeScaleNames(dwg, ownerEnt, &a.annotativeVisibleScaleNames);
+    a.annotative = a.annotative || !a.annotativeVisibleScaleNames.empty();
   }
   st.drawing.cadAnnotations.push_back(a);
   st.drawing.cadAnnotationAttrs.push_back(at);

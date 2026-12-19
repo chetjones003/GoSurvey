@@ -21,6 +21,7 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStyle>
+#include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
 #include <QPixmap>
@@ -253,6 +254,10 @@ void FloatingCommandBar::Place() {
   const int width = compactHistory ? std::min(380, availableWidth) : m_AdaptiveFullWidth ? availableWidth :
       std::clamp(m_PreferredWidth, std::min(320, availableWidth), availableWidth);
   setFixedWidth(width); layout()->activate();
+  if (!m_Recent->isHidden()) {
+    UpdateRecentMessage(width);
+    layout()->activate();
+  }
   // Wrapped lines make the height depend on the width; the plain size hint leaves the command row stretched.
   const int height = layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(width) : sizeHint().height();
   resize(width, height);
@@ -265,14 +270,48 @@ void FloatingCommandBar::Place() {
   }
   raise();
 }
+
+void FloatingCommandBar::UpdateRecentMessage(int width) {
+  if (m_Lines.isEmpty()) return;
+  const QString history = m_AdaptiveFullWidth ? m_Lines.constLast() : m_Lines.join('\n');
+  m_Recent->setText(history);
+  if (m_Recent->heightForWidth(width) <= m_Recent->maximumHeight()) return;
+
+  // Use the label's actual insets and keep complete wrapped lines from the end of the history.
+  const QMargins insets = m_Recent->contentsMargins();
+  const int textWidth = std::max(1, width - insets.left() - insets.right());
+  const QStringList messages = history.split('\n');
+  QStringList rows;
+  for (const QString& message : messages) {
+    if (message.isEmpty()) {
+      rows.append(QString());
+      continue;
+    }
+    QTextLayout textLayout(message, m_Recent->font());
+    QTextOption options;
+    options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    textLayout.setTextOption(options);
+    textLayout.beginLayout();
+    for (auto line = textLayout.createLine(); line.isValid(); line = textLayout.createLine()) {
+      line.setLineWidth(textWidth);
+      rows.append(message.mid(line.textStart(), line.textLength()).trimmed());
+    }
+    textLayout.endLayout();
+  }
+  const int maxRows = std::max(1, m_Recent->maximumHeight() / m_Recent->fontMetrics().lineSpacing());
+  rows = rows.mid(std::max<qsizetype>(0, rows.size() - maxRows));
+  m_Recent->setText(rows.join('\n'));
+  while (rows.size() > 1 && m_Recent->heightForWidth(width) > m_Recent->maximumHeight()) {
+    rows.removeFirst();
+    m_Recent->setText(rows.join('\n'));
+  }
+}
 void FloatingCommandBar::SetAdaptiveFullWidth(bool enabled) {
   if (m_AdaptiveFullWidth == enabled) return;
   m_AdaptiveFullWidth = enabled;
   m_Transcript->setFixedHeight(enabled ? 84 : 150);
   m_Grip->setVisible(!enabled);
   m_SizeGrip->setVisible(!enabled);
-  if (!m_Recent->isHidden() && !m_Lines.isEmpty())
-    m_Recent->setText(enabled ? m_Lines.constLast() : m_Lines.join('\n'));
   Place();
 }
 void FloatingCommandBar::Append(const QString& line) {
@@ -287,7 +326,6 @@ void FloatingCommandBar::Append(const QString& line) {
     return;
   }
   m_Lines.append(line); while (m_Lines.size() > 3) m_Lines.removeFirst();
-  m_Recent->setText(m_AdaptiveFullWidth ? m_Lines.constLast() : m_Lines.join('\n'));
   m_Recent->setVisible(!m_Transcript->isVisible());
   findChild<QTimer*>("recentCommandTimer")->start(); Place();
 }

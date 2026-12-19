@@ -143,6 +143,7 @@ for a compact list inside the program.
 | Command | Aliases | Description | Details |
 |---|---|---|---|
 | `CROSSHAIR3D` | `CURSOR3D`, `XHAIR3D` | 3D crosshair cursor showing the UCS axes: ON / OFF | [[Commands/crosshair3d]] |
+| `FINDOUTLIERS` | — | Drawing Outliers panel: find stray objects far from the main drawing | [[Commands/findoutliers]] |
 | `FOV` | `LENS` | Perspective field of view, in degrees | [[Commands/fov]] |
 | `GIZMO` | — | What the 3D gizmo does: GIZMO MOVE \| ROTATE \| SCALE | [[Commands/gizmo]] |
 | `ORBIT` | `3DORBIT`, `3DO` | Free orbit the model view (drag with the left mouse button) | [[Commands/orbit]] |
@@ -582,6 +583,7 @@ for a compact list inside the program.
 | `FEATURELINEFROMALIGNMENT` | — | [[Commands/featurelinefromalignment]] |
 | `FEATURELINELIST` | `FLLIST` | [[Commands/featurelinelist]] |
 | `FILLET` | `F` | [[Commands/fillet]] |
+| `FINDOUTLIERS` | — | [[Commands/findoutliers]] |
 | `FLELEV` | — | [[Commands/flelev]] |
 | `FLELEVEDIT` | — | [[Commands/flelevedit]] |
 | `FOV` | `LENS` | [[Commands/fov]] |

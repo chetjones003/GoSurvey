@@ -1670,6 +1670,12 @@ void StartAreaCommand(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back("AREA — specify first corner point (Object / Add / Subtract):");
 }
 
+std::vector<std::string> DescribeModelEntity(const AppCommandState& st, const SelectedEntity& entity) {
+  std::vector<std::string> lines;
+  ListModelEntity(st, entity, lines);
+  return lines;
+}
+
 void StartListCommand(AppCommandState& st, std::vector<std::string>& log) {
   if (!st.selection.empty() && st.activeSpaceIndex == kModelSpaceIndex) {
     for (const SelectedEntity& e : st.selection)
@@ -1844,9 +1850,10 @@ void StartAddPointTableCommand(AppCommandState& st, std::vector<std::string>& lo
 }
 
 bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleName, std::vector<int> ids,
-                                  std::vector<std::string>& log) {
+                                  std::vector<std::string>& log, const std::vector<std::string>& groups) {
   const CadTableStyle* s = CadTableFindStyle(st.drawing.tableStyles, styleName);
-  if (!s || !s->point) {
+  if (!s || !s->point || s->pointColumns.empty() ||
+      (!s->columnExpressions.empty() && s->columnExpressions.size() != s->pointColumns.size())) {
     log.push_back("ADDPOINTTABLE — no point table style named \"" + styleName + "\".");
     return false;
   }
@@ -1861,7 +1868,19 @@ bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleN
       }
     }
   }
-  if (present.empty()) {
+  std::vector<int> all = present;
+  std::vector<std::string> groupNames;
+  for (const std::string& name : groups) {
+    const int group = FindPointGroupIndex(st, name);
+    if (group < 0) continue;
+    const PointGroup& pointGroup = st.drawing.pointGroups[static_cast<std::size_t>(group)];
+    groupNames.push_back(pointGroup.name);
+    for (int index : ResolvePointGroup(st, pointGroup))  // indices into surveyPoints
+      all.push_back(st.drawing.surveyPoints[static_cast<std::size_t>(index)].id);
+  }
+  std::sort(all.begin(), all.end());
+  all.erase(std::unique(all.begin(), all.end()), all.end());
+  if (all.empty()) {
     log.push_back("ADDPOINTTABLE — no survey points to list.");
     return false;
   }
@@ -1869,7 +1888,9 @@ bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleN
                                      AppCommandState::Kind::PointTable);
   pt->stage = 2;
   pt->style = s->name;
-  pt->ids = std::move(present);
+  pt->ids = std::move(all);
+  pt->explicitIds = std::move(present);
+  pt->groups = std::move(groupNames);
   log.push_back("ADDPOINTTABLE — " + std::to_string(pt->ids.size()) +
                 " point(s). Specify the insertion point (upper-left corner):");
   return true;
@@ -1893,11 +1914,12 @@ bool HandlePointTableText(const std::string& line, AppCommandState& st, std::vec
   }
   if (pt->stage == 1) {
     std::vector<int> ids;
+    std::vector<std::string> groups;
     if (line.empty()) {
       for (const SurveyPoint& p : st.drawing.surveyPoints)
         ids.push_back(p.id);
     } else if (const int g = FindPointGroupIndex(st, line); g >= 0) {
-      ids = ResolvePointGroup(st, st.drawing.pointGroups[static_cast<size_t>(g)], &log);
+      groups.push_back(st.drawing.pointGroups[static_cast<size_t>(g)].name);  // a dynamic table follows the group
     } else {
       std::vector<std::string> bad;
       const std::vector<PointIdRange> ranges = ParseIdRanges(line, &bad);
@@ -1911,7 +1933,7 @@ bool HandlePointTableText(const std::string& line, AppCommandState& st, std::vec
       }
     }
     const std::string style = pt->style;
-    BeginAddPointTableWithPoints(st, style, std::move(ids), log);
+    BeginAddPointTableWithPoints(st, style, std::move(ids), log, groups);
     return true;
   }
   log.push_back("ADDPOINTTABLE — pick the insertion point.");
@@ -1932,10 +1954,10 @@ void CommitPointTableAt(AppCommandState& st, double wx, double wy, std::vector<s
         continue;
       CadTablePointRow r;
       r.id = p.id;
-      r.northing = p.northing;
-      r.easting = p.easting;
+      r.northing = p.northing + st.drawing.worldDocumentOriginY;
+      r.easting = p.easting + st.drawing.worldDocumentOriginX;
       r.elevation = p.elevation;
-      r.description = p.description;
+      r.description = s->civilStyleName.empty() ? p.description : p.rawDescription;
       rows.push_back(std::move(r));
       break;
     }
@@ -1952,7 +1974,9 @@ void CommitPointTableAt(AppCommandState& st, double wx, double wy, std::vector<s
   const bool mergedTitle = !s->title.empty();
   std::vector<CadTable> tables;
   tables.reserve(chunkCount);
-  float firstWidth = 0.f, firstHeight = 0.f;
+  std::uint64_t splitSetId = 1;
+  for (const CadTable& existing : st.drawing.cadTables)  // imported Civil sets use the top bit
+    if (existing.pointSplit.setId < (std::uint64_t{1} << 63)) splitSetId = std::max(splitSetId, existing.pointSplit.setId + 1);
   for (std::size_t chunk = 0; chunk < chunkCount; ++chunk) {
     const std::size_t first = chunk * maxRows;
     const std::size_t count = std::min(maxRows, rows.size() - first);
@@ -1963,9 +1987,23 @@ void CommitPointTableAt(AppCommandState& st, double wx, double wy, std::vector<s
     CadTableApplyStyleSize(&table, *s, tableRows, cols, st.drawing.modelUnitsPerPlottedInch);
     table.cells = CadPointTableCells(*s, subset, st.displayLinearPrecision);
     table.surveyPointDataRows = true;
+    table.nativeDwgTable = true;
+    table.surveyPointPrecision = st.displayLinearPrecision;
+    if (st.pointTableDynamic) {
+      // Each segment keeps the whole selection and its slice, so rows reflow when points come and go.
+      table.surveyPointIds = pt->explicitIds;
+      table.surveyPointGroups = pt->groups;
+      if (st.pointTableSplitEnabled) {
+        table.pointSplit.setId = splitSetId;
+        table.pointSplit.firstRow = static_cast<int>(first);
+        table.pointSplit.maxRows = static_cast<int>(maxRows);
+        table.pointSplit.stack = std::max(1, st.pointTableMaxStack);
+        table.pointSplit.tileAcross = st.pointTableTileAcross;
+        table.pointSplit.gap = static_cast<float>(st.pointTableOffset * st.drawing.modelUnitsPerPlottedInch);
+      }
+    }
     if (mergedTitle) {
       table.mergeTitleRow = true;
-      table.surveyPointDataRows = true;
       // A merged title row still occupies one cell per column, so the header and data cells keep their row-major slots.
       std::vector<std::string> titleRow(static_cast<std::size_t>(std::max(cols, 1)));
       titleRow[0] = s->title;
@@ -1985,26 +2023,34 @@ void CommitPointTableAt(AppCommandState& st, double wx, double wy, std::vector<s
     } else {
       CadTableFitColumnWeightsFromContent(&table, st.drawing.modelUnitsPerPlottedInch);
     }
-    const std::size_t stackLimit = static_cast<std::size_t>(std::max(1, st.pointTableMaxStack));
-    const std::size_t stack = chunk / stackLimit;
-    const std::size_t tile = chunk % stackLimit;
-    if (st.pointTableTileAcross) {
-      table.insX = static_cast<float>(wx + stack * (table.width + st.pointTableOffset));
-      table.insY = static_cast<float>(wy + tile * (table.height + st.pointTableOffset));
-    } else {
-      table.insX = static_cast<float>(wx + tile * (table.width + st.pointTableOffset));
-      table.insY = static_cast<float>(wy - stack * (table.height + st.pointTableOffset));
-    }
     table.insZ = static_cast<float>(CadCommitElevation(st));
-    if (const TextStyle* ts = ActiveTextStyle(st)) table.fontFamily = ts->fontFamily;
-    if (chunk == 0) { firstWidth = table.width; firstHeight = table.height; }
+    const TextStyle* textStyle = TextStyles::Find(st.drawing.textStyles, s->textStyleName);
+    if (!textStyle) textStyle = ActiveTextStyle(st);
+    if (textStyle) table.fontFamily = textStyle->fontFamily;
+    CadTableExpandWidthForColumnWeights(&table);
     tables.push_back(std::move(table));
   }
+  const float firstWidth = tables.front().width, firstHeight = tables.front().height;
+  float maxWidth = firstWidth, maxHeight = firstHeight;
+  for (const auto& table : tables) {
+    maxWidth = std::max(maxWidth, table.width);
+    maxHeight = std::max(maxHeight, table.height);
+  }
+  const double gap = st.pointTableOffset * st.drawing.modelUnitsPerPlottedInch;
+  const std::size_t stackLimit = static_cast<std::size_t>(std::max(1, st.pointTableMaxStack));
+  for (std::size_t chunk = 0; chunk < tables.size(); ++chunk) {
+    const std::size_t stack = chunk / stackLimit, tile = chunk % stackLimit;
+    const auto column = st.pointTableTileAcross ? tile : stack;
+    const auto row = st.pointTableTileAcross ? stack : tile;
+    tables[chunk].insX = static_cast<float>(wx + column * (maxWidth + gap));
+    tables[chunk].insY = static_cast<float>(wy - row * (maxHeight + gap));
+  }
   PushUndoSnapshot(st, "ADDPOINTTABLE");
+  const std::string layer = st.pointTableLayer.empty() ? std::string{} : EnsureDrawingLayer(st, st.pointTableLayer);
   for (CadTable& table : tables) {
     st.drawing.cadTables.push_back(std::move(table));
     AppendNewObjectAttrs(st, st.drawing.cadTableAttrs, st.drawing.cadTables.size(), ObjectLayerKind::Table, {});  // REQ-361
-    if (!st.pointTableLayer.empty()) st.drawing.cadTableAttrs.back().layer = st.pointTableLayer;
+    if (!layer.empty()) st.drawing.cadTableAttrs.back().layer = layer;
   }
   EnsureAttrCounts(st);
   BumpCadGpuCache(st);

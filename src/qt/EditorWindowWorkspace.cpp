@@ -722,6 +722,8 @@ void EditorWindow::changeEvent(QEvent* event) {
       toolspace::ApplyDockTitleBarAppearance(layersDock, dark);
     if (auto* alignDock = findChild<QDockWidget*>("alignmentLayoutDock"))
       toolspace::ApplyDockTitleBarAppearance(alignDock, dark);
+    if (auto* outlierDock = findChild<QDockWidget*>("outlierInspector"))
+      toolspace::ApplyDockTitleBarAppearance(outlierDock, dark);
     if (auto* pipePalette = findChild<QDialog*>("pipeFittingPalette"); pipePalette && pipePalette->isVisible())
       ShowPipeFittingPalette();
     ApplySurveyReportsAppearance(dark);

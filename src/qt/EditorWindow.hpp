@@ -5,6 +5,7 @@
 #include <QPointF>
 #include <QPointer>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include "CadCommands.hpp"
@@ -193,6 +194,21 @@ private:
     bool dxf = false;
   };
   std::optional<DrawingSavePrompt> m_DrawingSavePrompt;
+  struct BackgroundSave {
+    std::uint32_t uid;
+    std::uint32_t revision;
+    QString path;
+    bool hasDwgLoss;
+    std::future<bool> work;
+    std::shared_ptr<const AppCommandState> snapshot;
+    std::shared_ptr<std::vector<std::string>> log;
+  };
+  std::optional<BackgroundSave> m_BackgroundSave;
+  void ServiceBackgroundSave();
+  /// Reading a DWG shares LibreDWG with the background writer. Show the wait instead of freezing silently.
+  void WaitForBackgroundSave();
+  void FinishDrawingSave(int index, std::uint32_t revision, const QString& path, bool hasDwgLoss,
+                         const DrawingContent& savedContent);
   bool m_SetFileDialogPending = false;
   bool SaveDrawing(DrawingSaveMode mode = DrawingSaveMode::QuickSave, bool command = false,
                    const DrawingSavePrompt* destination = nullptr);
@@ -286,6 +302,7 @@ private:
   void ShowDrawingContextMenu(const QPoint& globalPosition);
   void ShowRightClickCustomization();
   void ShowSelectionList();
+  void ShowOutlierInspector(std::vector<DrawingOutlier> outliers);
   void ShowBlockAuthoringPalette();
   // Issue #1084: the REQ-350 Pipe Fittings palette (EditorPipePalette.cpp).
   void ShowPipeFittingPalette();

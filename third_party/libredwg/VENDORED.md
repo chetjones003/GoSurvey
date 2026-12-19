@@ -54,6 +54,8 @@ Each change is its own commit. Keep this list current.
 | 25 | `src/out_dxf.c` (`dxf_CMC`), `src/dwg.spec` (LAYER), `src/dwg.c`, `include/dwg.h` (`dwg_find_nearest_color_index`) | A true color writes group 62 as the nearest ACI (negative for an off layer) and group 420 as the 24-bit RGB without the DWG method byte. It wrote 62 = 0 (ByBlock) and the raw color word, which AutoCAD's AUDIT reports as "Color Out of Range". | not yet |
 | 26 | `include/dwg.h`, `src/dwg2.spec`, `src/dwg_spec_shared.h`, `src/dynapi.c` | Decode and encode native R2010+ table placement and linked table data. Correct the R2013+ field gate, column and row records, cell styles, and inline UTF-16 values. Check compact table arrays against their serialized minimum sizes. Regression uses an AutoCAD-generated R2018 table (issue #1788). | not yet |
 
+| 27 | `src/dwg.c` | Keep the first index entry for duplicate handle keys, matching the linear lookup's result. Retain duplicate references for ownership without disabling fast lookup for the rest of a DWG export. | not yet |
+
 ## Moving to a newer upstream release
 A recorded decision (ADR-041 (h)). Replace `src/` and `include/` with the new tag's tracked files,
 regenerate `src/config.h` with upstream's CMake using the flags above, re-apply every change in the

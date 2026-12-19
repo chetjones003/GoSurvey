@@ -43,6 +43,7 @@ float LineweightMmToDevicePx(float mm) {
 /// narrowing point for geometry coordinates (ADR-054 (b), TASK-228 Phase D). Nothing upstream of
 /// this call should carry a `float` coordinate.
 void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput& eg,
+                        const std::vector<CadLayerRow>* drawingLayers,
                         const std::vector<double>* V, const std::vector<int>* O,
                         const std::vector<uint8_t>* Cl, const std::vector<EntityAttributes>* At,
                         float defR, float defG, float defB, float dashPatScale, double viewAnchorX,
@@ -58,7 +59,7 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
     // the hidden set travels with the extended geometry it describes.
     if (CadEntityIdHidden(eg.hiddenEntityIds, attr.id))
       continue;
-    const CadLayerRow* lr = LookupLayerRowCi(eg.drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+    const CadLayerRow* lr = LookupLayerRowCi(drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
     if (lr && (!lr->on || lr->frozen))  // an off or frozen layer is not drawn (issue #1624)
       continue;
     float rgba[4];

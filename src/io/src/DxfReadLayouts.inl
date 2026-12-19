@@ -304,8 +304,8 @@ int ImportDxfPaperSpace(const std::vector<DxfPair>& t, AppCommandState& st,
       vp.paperYIn = static_cast<float>(cy - h * 0.5);
       if (h > 1e-6 && vh > 0.0)
         vp.scaleModelPerPaperIn = static_cast<float>(vh / h);
-      vp.modelCenterX = vcx - st.drawing.worldDocumentOriginX;
-      vp.modelCenterY = vcy - st.drawing.worldDocumentOriginY;
+      vp.modelCenterX = vcx;  // world coordinates, as Viewport::modelCenterX holds them
+      vp.modelCenterY = vcy;
       vp.on = onOff != 0 && (!hasFlags || (flags & 32768) != 0);
       vp.locked = hasFlags && (flags & 16384) != 0;
       vp.hidePlot = hasFlags && (flags & 2048) != 0;

@@ -113,6 +113,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <exception>
+#include <chrono>
 #include <cstring>
 #include <array>
 #include <cmath>
@@ -191,12 +192,13 @@ QVector<DrawingTemplateChoice> DiscoverDrawingTemplates() {
   return choices;
 }
 
-void QueueRecentDrawing(AppCommandState& state, const std::string& path) {
-  if (path.empty()) return;
+void QueueRecentDrawing(AppCommandState& state, const std::string& path, int tabIndex) {
+  if (path.empty() || tabIndex < 0 || tabIndex >= static_cast<int>(state.drawingTabs.size())) return;
   const auto dataDir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
   recent::Note(dataDir / "gosurvey-recent.json", path, "", QDateTime::currentSecsSinceEpoch());
+  // Captured the next time this tab is drawn: later, when a background save finishes on another tab.
   state.pendingThumbnailPath = path;
-  state.pendingThumbnailTabIdx = state.activeDrawingIdx;
+  state.pendingThumbnailTabUid = state.drawingTabs[static_cast<std::size_t>(tabIndex)].uid;
 }
 }
 
@@ -411,6 +413,7 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   auto* service = new QTimer(this);
   service->setInterval(33);
   connect(service, &QTimer::timeout, this, [this] {
+    ServiceBackgroundSave();
     ServiceTelemetry();
     ServiceUpdate();
     const auto before = m_State.cadGpuRevision;
@@ -855,6 +858,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
 
 void EditorWindow::OpenDrawing(const QString& path) {
   if (RefuseDrawingChangeDuringBlockEdit("Open drawing")) return;
+  WaitForBackgroundSave();
   ++m_DocumentGeneration;
   const auto found = gsproj::FindProjectFor(std::filesystem::path(path.toStdWString()));
   std::uint32_t uid = 0;
@@ -892,7 +896,7 @@ void EditorWindow::OpenDrawing(const QString& path) {
     std::error_code ec;
     const auto abs = std::filesystem::absolute(std::filesystem::path(path.toStdWString()), ec);
     const auto recentPath = ec ? std::filesystem::path(path.toStdWString()) : abs;
-    QueueRecentDrawing(m_State, QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString());
+    QueueRecentDrawing(m_State, QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString(), m_State.activeDrawingIdx);
     RefreshRecentDrawings();
   }
   m_Viewport->InvalidateGeometry();
@@ -901,6 +905,10 @@ void EditorWindow::OpenDrawing(const QString& path) {
 
 bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const DrawingSavePrompt* destination) {
   if (m_State.activeDrawingIdx == 0) return true;
+  if (m_BackgroundSave) {
+    statusBar()->showMessage("A drawing save is in progress.", 3000);
+    return false;
+  }
   if (WarnIfDrawingSaveRefused("Save drawing")) return false;
   RefreshProjects();
   const auto projectUid = m_State.drawingTabs[m_State.activeDrawingIdx].projectUid;
@@ -994,6 +1002,22 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
     if (warning.exec() != QMessageBox::Save)
       return false;
   }
+  if (dwgSave && command && mode == DrawingSaveMode::QuickSave && !destination) {
+    try {
+      auto snapshot = CaptureDwgSaveInput(m_State, version);
+      auto log = std::make_shared<std::vector<std::string>>();
+      auto work = std::async(std::launch::async, [snapshot, log, file = path.toUtf8(), hasDwgLoss] {
+        return SaveDrawingDocument(*snapshot, file.constData(), *log, hasDwgLoss);
+      });
+      m_BackgroundSave.emplace(BackgroundSave{m_State.drawingTabs[m_State.activeDrawingIdx].uid,
+          m_State.cadGpuRevision, path, hasDwgLoss, std::move(work), std::move(snapshot), std::move(log)});
+      statusBar()->showMessage("Saving drawing…");
+      return true;
+    } catch (const std::exception& error) {
+      QMessageBox::warning(this, "Save drawing", QString::fromUtf8(error.what()));
+      return false;
+    }
+  }
   const auto exportVersion = std::exchange(m_State.dwgExportVersion, version);
   const std::size_t logBefore = m_Log.size();
   const bool saved = SaveDrawingDocument(m_State, path.toUtf8().constData(), m_Log, hasDwgLoss);
@@ -1006,26 +1030,88 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
     Refresh();
     return true;
   }
+  FinishDrawingSave(m_State.activeDrawingIdx, m_State.cadGpuRevision, path, hasDwgLoss, m_State.drawing);
+  return true;
+}
+
+void EditorWindow::WaitForBackgroundSave() {
+  if (!m_BackgroundSave) return;
+  statusBar()->showMessage("Finishing the drawing save…");
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  m_BackgroundSave->work.wait();
+  QApplication::restoreOverrideCursor();
+  ServiceBackgroundSave();
+}
+
+void EditorWindow::ServiceBackgroundSave() {
+  if (!m_BackgroundSave || m_BackgroundSave->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  // BEDIT and Test Block swap a temporary model into the live state. Finish after they end so the
+  // saved-state bookkeeping lands on the real drawing.
+  if (DrawingSaveRefusal(m_State)) return;
+  auto save = std::move(*m_BackgroundSave);
+  m_BackgroundSave.reset();
+  bool ok = false;
+  try {
+    ok = save.work.get();
+  } catch (const std::exception& error) {
+    save.log->push_back(error.what());
+  } catch (...) {
+    save.log->push_back("The DWG writer failed unexpectedly.");
+  }
+  m_Log.insert(m_Log.end(), save.log->begin(), save.log->end());
+  if (!ok) {
+    statusBar()->clearMessage();
+    const QString detail = save.log->empty() ? QStringLiteral("The drawing could not be saved.")
+                                           : QString::fromUtf8(save.log->back().c_str());
+    QMessageBox::warning(this, "Save drawing", detail);
+    Refresh();
+    return;
+  }
+  const auto tab = std::find_if(m_State.drawingTabs.begin(), m_State.drawingTabs.end(),
+                                [&](const auto& candidate) { return candidate.uid == save.uid; });
+  bool newerEdits = false;
+  if (tab != m_State.drawingTabs.end()) {
+    const int index = static_cast<int>(tab - m_State.drawingTabs.begin());
+    const auto currentRevision = index == m_State.activeDrawingIdx ? m_State.cadGpuRevision
+                                                                 : m_State.documents[index].cadGpuRevision;
+    newerEdits = currentRevision != save.revision;
+    FinishDrawingSave(index, save.revision, save.path, save.hasDwgLoss, save.snapshot->drawing);
+  }
+  statusBar()->showMessage(newerEdits ? "Drawing saved. Newer edits are unsaved." : "Drawing saved.", 3000);
+}
+
+void EditorWindow::FinishDrawingSave(int index, std::uint32_t revision, const QString& path, bool hasDwgLoss,
+                                      const DrawingContent& savedContent) {
+  const bool active = index == m_State.activeDrawingIdx;
+  auto& doc = m_State.documents[static_cast<size_t>(index)];
+  auto& tab = m_State.drawingTabs[static_cast<size_t>(index)];
   if (hasDwgLoss) {
-    m_State.drawing.sourceDrawing.skippedClasses.clear();
-    auto& doc = m_State.documents[static_cast<size_t>(m_State.activeDrawingIdx)];
+    if (active) m_State.drawing.sourceDrawing.skippedClasses.clear();
+    doc.content.sourceDrawing.skippedClasses.clear();
     for (auto& snapshot : doc.undoStack)
       snapshot.content.sourceDrawing.skippedClasses.clear();
     for (auto& snapshot : doc.redoStack)
       snapshot.content.sourceDrawing.skippedClasses.clear();
   }
-  m_State.activeDocFilePath = path.toUtf8().toStdString(); m_State.activeDocSavedRevision = m_State.cadGpuRevision;
-  m_State.drawingTabs[m_State.activeDrawingIdx].recoverySuggestedPath.clear(); OnDrawingSaved(m_State.drawingTabs[m_State.activeDrawingIdx].uid);
-  SyncProjectFilesOnSave(m_State, m_State.activeDrawingIdx, path.toUtf8().toStdString(), m_Log);
-  m_State.drawingTabs[m_State.activeDrawingIdx].name = QFileInfo(path).completeBaseName().toUtf8().toStdString();
+  doc.filePath = path.toUtf8().toStdString();
+  doc.savedRevision = revision;
+  if (active) {
+    m_State.activeDocFilePath = doc.filePath;
+    m_State.activeDocSavedRevision = revision;
+  }
+  tab.recoverySuggestedPath.clear();
+  if (revision == (active ? m_State.cadGpuRevision : doc.cadGpuRevision)) OnDrawingSaved(tab.uid);
+  SyncProjectFilesOnSave(m_State, index, doc.filePath, savedContent, m_Log);
+  tab.name = QFileInfo(path).completeBaseName().toUtf8().toStdString();
   std::error_code ec;
   const auto abs = std::filesystem::absolute(std::filesystem::path(path.toStdWString()), ec);
   const auto recentPath = ec ? std::filesystem::path(path.toStdWString()) : abs;
-  QueueRecentDrawing(m_State, QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString());
-  SaveDocumentToSnapshot(m_State, m_State.activeDrawingIdx);
+  const auto recentUtf8 = QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString();
+  QueueRecentDrawing(m_State, recentUtf8, index);
+  if (active) SaveDocumentToSnapshot(m_State, index);
   RefreshRecentDrawings();
   Refresh();
-  return true;
 }
 
 bool EditorWindow::SaveDrawingTemplate() {
@@ -1077,6 +1163,11 @@ bool EditorWindow::SaveDrawingTemplate() {
 }
 
 void EditorWindow::CloseDrawing(int index) {
+  if (m_BackgroundSave && index >= 0 && index < static_cast<int>(m_State.drawingTabs.size()) &&
+      m_State.drawingTabs[index].uid == m_BackgroundSave->uid) {
+    statusBar()->showMessage("Wait for the drawing save to finish before closing this tab.", 3000);
+    return;
+  }
   if (index <= 0) return;
   if (RefuseDrawingChangeDuringBlockEdit("Close drawing") || !SwitchDrawing(index)) return;
   if (!ConfirmSave()) return;
@@ -1106,6 +1197,11 @@ void EditorWindow::CloseDrawing(int index) {
 }
 
 void EditorWindow::closeEvent(QCloseEvent* event) {
+  if (m_BackgroundSave) {
+    statusBar()->showMessage("Wait for the drawing save to finish before exiting.", 3000);
+    event->ignore();
+    return;
+  }
   if (RefuseDrawingChangeDuringBlockEdit("Exit GoSurvey")) { event->ignore(); return; }
   for (auto* child : findChildren<QMainWindow*>())
     if (child->parentWidget() == this && !child->close()) { event->ignore(); return; }

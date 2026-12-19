@@ -398,6 +398,12 @@ void RegisterUcsViewCommands(CommandRegistry& reg) {
              StartZoomExtentsCommand(st, log);
            }});
 
+  reg.Add({"findoutliers", "", "Inspect distant model-space objects",
+           CadCommandKind::None, false, true,
+           [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {
+             st.pendingOutlierInspector = FindOutliers(st, log);
+           }});
+
   reg.Add({"zoomwindow", "zw", "Zoom to a window",
            CadCommandKind::Zoom, /*repeatable=*/false, /*listed=*/true,
            [](AppCommandState& st, const std::string&, std::vector<std::string>& log) {

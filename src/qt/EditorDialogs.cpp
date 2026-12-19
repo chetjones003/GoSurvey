@@ -616,33 +616,29 @@ void EditorWindow::ShowSettings() {
   auto* backgroundRow = new QHBoxLayout;
   auto* background = new QPushButton(dialog);
   background->setObjectName("settingsViewportBackground");
-  auto* useThemeColor = new QPushButton("Use theme color", dialog);
-  useThemeColor->setObjectName("settingsResetViewportBackground");
+  auto* resetBackground = new QPushButton("Reset to default", dialog);
+  resetBackground->setObjectName("settingsResetViewportBackground");
   backgroundRow->addWidget(background, 1);
-  backgroundRow->addWidget(useThemeColor);
+  backgroundRow->addWidget(resetBackground);
   displayForm->addRow("Model viewport background", backgroundRow);
-  const auto setBackgroundSwatch = [background, useThemeColor, theme](const QColor& custom) {
-    const QColor color = custom.isValid() ? custom
-        : QtDefaultModelBackground(theme->currentIndex() == 1);
+  const auto setBackgroundSwatch = [background, resetBackground](const QColor& custom) {
+    const QColor color = custom.isValid() ? custom : QtDefaultModelBackground();
     QPixmap swatch(28, 16);
     swatch.fill(color);
     background->setIcon(QIcon(swatch));
     background->setIconSize(swatch.size());
     background->setText(color.name().toUpper());
     background->setProperty("customColor", custom);
-    useThemeColor->setEnabled(custom.isValid());
+    resetBackground->setEnabled(custom.isValid());
   };
   setBackgroundSwatch(m_State.viewportUseCustomBackground ? m_Viewport->ModelBackgroundColor() : QColor());
-  connect(theme, &QComboBox::currentIndexChanged, dialog, [background, setBackgroundSwatch] {
-    setBackgroundSwatch(background->property("customColor").value<QColor>());
-  });
-  connect(background, &QPushButton::clicked, dialog, [background, theme, dialog, setBackgroundSwatch] {
+  connect(background, &QPushButton::clicked, dialog, [background, dialog, setBackgroundSwatch] {
     const QColor custom = background->property("customColor").value<QColor>();
     const QColor picked = QColorDialog::getColor(custom.isValid() ? custom
-        : QtDefaultModelBackground(theme->currentIndex() == 1), dialog, "Model viewport background");
+        : QtDefaultModelBackground(), dialog, "Model viewport background");
     if (picked.isValid()) setBackgroundSwatch(picked);
   });
-  connect(useThemeColor, &QPushButton::clicked, dialog, [setBackgroundSwatch] { setBackgroundSwatch(QColor()); });
+  connect(resetBackground, &QPushButton::clicked, dialog, [setBackgroundSwatch] { setBackgroundSwatch(QColor()); });
   commits->push_back([this, background] {
     const QColor color = background->property("customColor").value<QColor>();
     m_State.viewportUseCustomBackground = color.isValid();
@@ -1621,7 +1617,7 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.addPointTableDialogRequested) {
     m_State.addPointTableDialogRequested = false;
     m_ModalOpen = true;
-    ShowAddPointTableDialog(this, m_State, m_Log);
+    ShowAddPointTableDialog(this, *m_Viewport, m_State, m_Log);
     m_ModalOpen = false;
     Refresh();
   } else if (m_State.showPointGroupManagerWindow) {
@@ -1644,6 +1640,10 @@ void EditorWindow::ServiceUiRequests() {
   } else if (m_State.showSelectionCyclingWindow) {
     m_State.showSelectionCyclingWindow = false;
     ShowSelectionList();
+  } else if (m_State.pendingOutlierInspector) {
+    auto outliers = std::move(*m_State.pendingOutlierInspector);
+    m_State.pendingOutlierInspector.reset();
+    ShowOutlierInspector(std::move(outliers));
   } else if (m_State.showViewManagerWindow) {
     m_State.showViewManagerWindow = false;
     ShowViewManager();

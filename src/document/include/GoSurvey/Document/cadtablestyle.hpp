@@ -102,6 +102,21 @@ struct CadTablePointRow {
   std::string description;
 };
 
+/// Civil 3D writes a column's decimal places as a format code in its expression: `|2385|` is 0
+/// places, `|2386|` is 1, and so on (see HumanizeCivilLabelExpression's P0..P6).
+inline constexpr int kCivilPrecisionCodeZeroPlaces = 2385;
+
+inline int CadPointTableColumnPrecision(const CadTableStyle& style, std::size_t column, int fallback) {
+  if (column < style.columnExpressions.size()) {
+    const std::string& expression = style.columnExpressions[column];
+    for (int precision = 0; precision <= 8; ++precision) {
+      if (expression.find("|" + std::to_string(kCivilPrecisionCodeZeroPlaces + precision) + "|") != std::string::npos)
+        return precision;
+    }
+  }
+  return std::clamp(fallback, 0, 8);
+}
+
 /// Cell text for a point table: a header row of column titles, then one row per point, in the order given.
 /// Coordinates use \p decimals decimal places, clamped to 0 through 8. Returns an empty vector
 /// when the style has no point columns; otherwise the result is flattened in row order.
@@ -110,13 +125,17 @@ inline std::vector<std::string> CadPointTableCells(const CadTableStyle& style, c
   std::vector<std::string> cells;
   if (style.pointColumns.empty())
     return cells;
-  for (CadPointTableColumn c : style.pointColumns)
-    cells.emplace_back(CadPointTableColumnTitle(c));
-  const int d = decimals < 0 ? 0 : (decimals > 8 ? 8 : decimals);
+  for (std::size_t column = 0; column < style.pointColumns.size(); ++column)
+    cells.emplace_back(column < style.columnHeaders.size() ? style.columnHeaders[column]
+                                                          : CadPointTableColumnTitle(style.pointColumns[column]));
+  std::vector<int> precision;
+  for (std::size_t column = 0; column < style.pointColumns.size(); ++column)
+    precision.push_back(CadPointTableColumnPrecision(style, column, decimals));
   char buf[64];
   for (const CadTablePointRow& r : rows) {
-    for (CadPointTableColumn c : style.pointColumns) {
-      switch (c) {
+    for (std::size_t column = 0; column < style.pointColumns.size(); ++column) {
+      const int d = precision[column];
+      switch (style.pointColumns[column]) {
       case CadPointTableColumn::Name:
         cells.push_back(std::to_string(r.id));
         break;
@@ -190,6 +209,43 @@ inline bool CadTableUsesSurveyPointData(const std::vector<CadTableStyle>& styles
   const int row = cellIndex / t.cols;
   const int firstDataRow = t.mergeTitleRow ? 2 : 1;
   return row >= firstDataRow && row < rows;
+}
+
+/// Replaces a point table's data rows with \p dataCells (row-major, one cell per style column) and keeps
+/// every row's height, so the table grows or shrinks downward from its insertion. Columns sized to
+/// their content are refitted; Civil 3D column widths stay fixed, as in Civil 3D.
+inline void CadPointTableReplaceDataRows(CadTable* t, const CadTableStyle& style, const std::vector<std::string>& dataCells,
+                                         float modelUnitsPerPlottedInch) {
+  if (!t || t->cols <= 0 || style.pointColumns.size() != static_cast<std::size_t>(t->cols)) return;
+  const std::size_t cols = static_cast<std::size_t>(t->cols), header = t->mergeTitleRow ? 2u : 1u;
+  const std::size_t oldRows = t->cells.size() / cols;
+  if (oldRows < header || dataCells.size() % cols != 0) return;
+  const std::size_t newRows = header + dataCells.size() / cols;
+  if (newRows != oldRows) {
+    if (t->rowWeights.size() == oldRows) {
+      float oldSum = 0.f;
+      for (float weight : t->rowWeights) oldSum += weight;
+      const float dataWeight = oldRows > header ? t->rowWeights.back()
+          : t->rowWeights[header - 1] * style.textHeightInches / std::max(style.headerTextHeightInches, 1.e-6f);
+      t->rowWeights.resize(newRows, dataWeight);
+      float newSum = 0.f;
+      for (float weight : t->rowWeights) newSum += weight;
+      if (oldSum > 0.f) t->height *= newSum / oldSum;
+    } else {
+      t->height *= static_cast<float>(newRows) / static_cast<float>(oldRows);
+    }
+    if (t->rowTextHeightsInches.size() == oldRows) t->rowTextHeightsInches.resize(newRows, style.textHeightInches);
+    if (t->cellTextHeightsInches.size() == oldRows * cols) t->cellTextHeightsInches.resize(newRows * cols, 0.f);
+  }
+  t->cells.resize(header * cols);
+  t->cells.insert(t->cells.end(), dataCells.begin(), dataCells.end());
+  if (style.civilStyleName.empty() && style.columnWidths.empty()) {
+    const float mupi = modelUnitsPerPlottedInch > 1.e-6f ? modelUnitsPerPlottedInch : 1.f;
+    CadTableFitColumnWeightsFromContent(t, mupi);
+    float sum = 0.f;
+    for (float weight : t->columnWeights) sum += weight;
+    t->width = std::max(static_cast<float>(cols) * style.columnWidthInches * mupi, sum);
+  }
 }
 
 inline void CadTableSyncSurveyPointTables(std::vector<CadTable>& tables,

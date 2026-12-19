@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -80,6 +81,9 @@ const char* DrawingSaveRefusal(const AppCommandState& st);
 /// Overwriting a DWG with unsupported source objects requires confirmation from the caller.
 bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
                          bool confirmedDwgLoss = false);
+/// A copy of every AppCommandState field the DWG writer reads, for SaveDrawingDocument on a worker
+/// thread while the user keeps editing. A field the writer starts reading must be copied here too.
+std::shared_ptr<const AppCommandState> CaptureDwgSaveInput(const AppCommandState& st, DwgSaveVersion version);
 
 /// REQ-378 (#696 P5): copies the DWG at \p srcUtf8 to \p dstUtf8 byte for byte, except that its
 /// GoSurvey trailer (if any) is replaced by one built from \p st. The source is only read. Written
@@ -89,6 +93,8 @@ bool CopyDwgWithGoSurveyPayload(const char* srcUtf8, const char* dstUtf8, const 
 
 /// Trailer JSON for SAMEFILE (ADR-044 (e)). Empty if this is not a GoSurvey DWG.
 bool TryGoSurveyDwgPayloadFromBytes(std::string_view fileBytes, std::string& jsonOut);
+/// True when the DWG at \p pathUtf8 ends with a GoSurvey trailer, so GoSurvey wrote it. Reads only the footer.
+bool DwgFileHasGoSurveyPayload(const char* pathUtf8);
 
 /// One entity class (or degradation) that DWG save will drop or alter, with how many objects it
 /// affects (REQ-170 / REQ-201, issue #614). \c label reads naturally after "drops" / "will alter",

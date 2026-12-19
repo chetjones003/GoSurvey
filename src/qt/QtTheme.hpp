@@ -20,8 +20,8 @@
 
 constexpr int kQtNeutralSteps = 20;
 
-inline QColor QtDefaultModelBackground(bool light) {
-  return light ? QColor(Qt::black) : QColor(32, 36, 40);
+inline QColor QtDefaultModelBackground() {
+  return QColor(0x1b, 0x21, 0x28);
 }
 
 /// Step `step` (1..20) of the neutral scale.

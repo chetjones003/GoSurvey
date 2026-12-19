@@ -35,7 +35,7 @@ gosurvey_enable_unity(GoSurveyFastTests BATCH_SIZE 20)
 
 add_test(NAME unit.fast COMMAND GoSurveyFastTests)
 if(GOSURVEY_BUILD_APP)
-  target_sources(GoSurveyFastTests PRIVATE tests/SnapKindTests.cpp tests/TestSoundGuard.cpp)
+  target_sources(GoSurveyFastTests PRIVATE tests/SnapKindTests.cpp tests/TestSoundGuard.cpp tests/IO/PointTableTests.cpp)
   target_link_libraries(GoSurveyFastTests PRIVATE gosurvey_headless_seams)
   target_compile_definitions(GoSurveyFastTests PRIVATE NOMINMAX)
   set_source_files_properties(tests/SnapKindTests.cpp tests/TestSoundGuard.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

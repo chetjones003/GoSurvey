@@ -34,6 +34,11 @@ const char* LibreDwgPackageVersion() {
   return GOSURVEY_LIBREDWG_VERSION;
 }
 
+std::mutex& LibreDwgFileMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
 void LibreDwgLinkBlockEntities(Dwg_Data* dwg) {
   if (dwg == nullptr) {
     return;
@@ -63,6 +68,7 @@ void LibreDwgLinkBlockEntities(Dwg_Data* dwg) {
 }
 
 bool LibreDwgWriteMinimalLine(Dwg_Version_Type version, const char* pathUtf8) {
+  const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     return false;
   }
@@ -109,6 +115,7 @@ bool LibreDwgWriteMinimalR2004(const char* pathUtf8) {
 }
 
 std::string LibreDwgReadVersionName(const char* pathUtf8) {
+  const std::lock_guard<std::mutex> lock(LibreDwgFileMutex());
   if (pathUtf8 == nullptr || pathUtf8[0] == '\0') {
     return {};
   }

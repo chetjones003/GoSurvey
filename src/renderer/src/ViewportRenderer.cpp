@@ -115,6 +115,18 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
                                    const std::vector<std::shared_ptr<const CadPointCloud>>* pointClouds,
                                    const std::vector<EntityAttributes>* pointCloudAttrs,
                                    const PointCloudDisplaySettings* pointCloudDisplay) {
+  const std::vector<std::string> noFrozenLayers;
+  const auto& frozenLayers = extended && extended->viewportFrozenLayers
+      ? *extended->viewportFrozenLayers : noFrozenLayers;
+  std::vector<CadLayerRow> viewportLayers;
+  if (!frozenLayers.empty() && drawingLayers) {
+    viewportLayers = *drawingLayers;
+    for (const auto& name : frozenLayers) {
+      const auto* layer = LookupLayerRowCi(&viewportLayers, name);
+      if (layer) viewportLayers[static_cast<std::size_t>(layer - viewportLayers.data())].frozen = true;
+    }
+    drawingLayers = &viewportLayers;
+  }
   // REQ-518 paper ink (kPaperInkGlsl), for linework only (a lit face is not ink): on for this scene only, so model space keeps its colours. The caller's
   // program is restored each time, so the flag and the bound program never leak past this call.
   const auto setPaperInk = [this](bool on) {
@@ -1467,7 +1479,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
         cachedHalfHd_ < 0. ||
         fbHeight != cachedFbHeight_ ||
         std::fabs(halfHd - cachedHalfHd_) > std::max(cachedHalfHd_ * 0.001, 1.e-12);
-    if (cadGpuRevision != cachedCadGpuRevision_ || viewAnchorChanged || viewScaleChanged) {
+    if (cadGpuRevision != cachedCadGpuRevision_ || viewAnchorChanged || viewScaleChanged ||
+        cachedViewportFrozenLayers_ != frozenLayers) {
       cpuVcLines_.clear(); cpuVcCircles_.clear();
       vcLineBatches_.clear(); vcCircleBatches_.clear();
       const float dashPatScale = CadLinetypeViewPatternScale(std::max(halfW, halfH));
@@ -1775,7 +1788,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           const CadLayerRow* lr0 =
               LookupLayerRowCi(drawingLayers, attr0.layer.empty() ? std::string("0") : attr0.layer);
           maybeSplitLineBatch(vb, LineweightMmToDevicePx(EffectiveEntityLineweightMm(attr0, lr0)));
-          AppendChainEdgesVc(cpuVcLines_, *extended, V, O, Cl, At, kLineDefaultR, kLineDefaultG,
+          AppendChainEdgesVc(cpuVcLines_, *extended, drawingLayers, V, O, Cl, At, kLineDefaultR, kLineDefaultG,
                              kLineDefaultB, dashPatScale, viewAnchorX, viewAnchorY, static_cast<float>(lineClipR));
           lineVertTotal = static_cast<int>(cpuVcLines_.size() / 7);
         };
@@ -1874,6 +1887,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       if (cpuVcLines_.capacity() > 262144 && cpuVcLines_.capacity() > cpuVcLines_.size() * 4) cpuVcLines_.shrink_to_fit();
       if (cpuVcCircles_.capacity() > 262144 && cpuVcCircles_.capacity() > cpuVcCircles_.size() * 4) cpuVcCircles_.shrink_to_fit();
       cachedCadGpuRevision_ = cadGpuRevision;
+      cachedViewportFrozenLayers_ = frozenLayers;
       cachedViewAnchorX_ = panX;
       cachedViewAnchorY_ = panY;
       cachedHalfHd_ = halfHd;

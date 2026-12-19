@@ -181,7 +181,7 @@ const Dwg_Object* ContextDictionaryItem(const Dwg_Data& dwg, const Dwg_Object_DI
   return contexts.empty() ? nullptr : contexts.front();
 }
 
-/// The SCALE an MTEXT or TEXT context names, or null.
+/// The SCALE an annotation context names, or null.
 [[nodiscard]] const Dwg_Object_SCALE* ContextScale(const Dwg_Data* dwg, const Dwg_Object* context,
                                                   std::uint64_t* scaleHandle) {
   assert(dwg != nullptr && context != nullptr && context->tio.object != nullptr);
@@ -190,6 +190,10 @@ const Dwg_Object* ContextDictionaryItem(const Dwg_Data& dwg, const Dwg_Object_DI
     ref = context->tio.object->tio.MTEXTOBJECTCONTEXTDATA->scale;
   else if (context->fixedtype == DWG_TYPE_TEXTOBJECTCONTEXTDATA && context->tio.object->tio.TEXTOBJECTCONTEXTDATA)
     ref = context->tio.object->tio.TEXTOBJECTCONTEXTDATA->scale;
+  else if (context->fixedtype == DWG_TYPE_ALDIMOBJECTCONTEXTDATA && context->tio.object->tio.ALDIMOBJECTCONTEXTDATA)
+    ref = context->tio.object->tio.ALDIMOBJECTCONTEXTDATA->scale;
+  else if (context->fixedtype == DWG_TYPE_ANGDIMOBJECTCONTEXTDATA && context->tio.object->tio.ANGDIMOBJECTCONTEXTDATA)
+    ref = context->tio.object->tio.ANGDIMOBJECTCONTEXTDATA->scale;
   if (ref == nullptr || ref->absolute_ref == 0)
     return nullptr;
   const Dwg_Object* scale = dwg_resolve_handle_silent(const_cast<Dwg_Data*>(dwg), ref->absolute_ref);
@@ -993,8 +997,16 @@ void DwgImportAnnotativeScaleNames(const Dwg_Data* dwg, const Dwg_Object_Entity*
   if (dwg == nullptr || ent == nullptr || names == nullptr)
     return;
   const Dwg_Object* shell = ResolveContextManagerObject(dwg, ent);
-  if (shell == nullptr || shell->fixedtype != DWG_TYPE_CONTEXTDATAMANAGER || shell->tio.object == nullptr)
+  if (shell == nullptr || shell->tio.object == nullptr)
     return;
+  for (const auto* context : ContextObjectsFromManager(dwg, shell)) {
+    if (const auto* scale = ContextScale(dwg, context, nullptr)) {
+      auto name = libredwgcad_detail::DecodeDwgString(scale->name, ContextTextIsWide(*dwg));
+      if (!name.empty() && std::find(names->begin(), names->end(), name) == names->end())
+        names->push_back(std::move(name));
+    }
+  }
+  if (shell->fixedtype != DWG_TYPE_CONTEXTDATAMANAGER) return;
   const Dwg_Object_CONTEXTDATAMANAGER* mgr = shell->tio.object->tio.CONTEXTDATAMANAGER;
   if (mgr == nullptr || mgr->submgrs == nullptr)
     return;

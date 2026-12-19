@@ -71,10 +71,8 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
     vp->ambient_color.index = 250;
     vp->ambient_color.method = DWG_COLOR_METHOD_ACI;
     vp->ambient_color.rgb = 0x00333333u;
-    const double ox = st.drawing.worldDocumentOriginX;
-    const double oy = st.drawing.worldDocumentOriginY;
-    vp->view_target.x = gv.modelCenterX + ox;
-    vp->view_target.y = gv.modelCenterY + oy;
+    vp->view_target.x = gv.modelCenterX;
+    vp->view_target.y = gv.modelCenterY;
     vp->view_target.z = 0.0;
     {
       // Issue #768: the camera as DWG's VIEWDIR (target -> camera) and twist. Plan view is (0,0,1).
@@ -83,10 +81,10 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
       vp->VIEWDIR.x = -std::sin(az) * std::cos(el);
       vp->VIEWDIR.y = -std::cos(az) * std::cos(el);
       vp->VIEWDIR.z = std::sin(el);
-      vp->VIEWTWIST = static_cast<double>(gv.camRollDeg) * (kPi / 180.0);
+      vp->VIEWTWIST = -static_cast<double>(gv.camRollDeg) * (kPi / 180.0);
     }
-    vp->VIEWCTR.x = gv.modelCenterX + ox;
-    vp->VIEWCTR.y = gv.modelCenterY + oy;
+    vp->VIEWCTR.x = 0.0;
+    vp->VIEWCTR.y = 0.0;
     const float sc = gv.safeScale();
     vp->VIEWSIZE = static_cast<double>(gv.paperHIn) * static_cast<double>(sc);
     vp->LENSLENGTH = gv.camPerspective
@@ -109,8 +107,8 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
       }
     }
     vp->UCSVP = 1;
-    vp->ucsorg.x = gv.activeUcs.origin.x + ox;
-    vp->ucsorg.y = gv.activeUcs.origin.y + oy;
+    vp->ucsorg.x = gv.activeUcs.origin.x + st.drawing.worldDocumentOriginX;
+    vp->ucsorg.y = gv.activeUcs.origin.y + st.drawing.worldDocumentOriginY;
     vp->ucsorg.z = gv.activeUcs.origin.z;
     vp->ucsxdir.x = gv.activeUcs.xAxis.x;
     vp->ucsxdir.y = gv.activeUcs.xAxis.y;
