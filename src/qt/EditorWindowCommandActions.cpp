@@ -148,6 +148,18 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     if (!commandText.isEmpty()) Submit(commandText);
     return;
   }
+  if (verb == "GRADINGOPTIMIZE") {  // issue #813: no arguments opens the window; its Apply submits the command
+    if (m_State.activeDrawingIdx == 0) { m_Log.push_back("GRADINGOPTIMIZE - open a drawing first."); Refresh(); return; }
+    // A read-only drawing still opens the window to watch the solve; the window keeps Apply off.
+    const QString commandText = RunGradingOptimizationDialog();
+    if (!commandText.isEmpty()) Submit(commandText);
+    return;
+  }
+  if (verb.startsWith("GRADINGOPTIMIZE ") && ActiveDrawingReadOnly()) {  // a Preview changes nothing, so it may run
+    bool previewOnly = false;
+    for (const QString& field : verb.mid(16).split(',').mid(2)) previewOnly = previewOnly || field.trimmed() == "PREVIEW";
+    if (!previewOnly) { QMessageBox::information(this, "Read-only drawing", "Grading groups cannot be changed in a read-only drawing."); return; }
+  }
   if (verb == "CREATESECTIONSHEETS") {  // REQ-519.3: no arguments opens the dialog; the dialog then submits the command
     if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATESECTIONSHEETS - open a drawing first."); Refresh(); return; }
     if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Sheets cannot be created in a read-only drawing."); return; }
