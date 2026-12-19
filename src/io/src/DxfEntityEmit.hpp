@@ -1,6 +1,9 @@
 #pragma once
 
+#include <charconv>
+#include <cmath>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -12,9 +15,45 @@
 // second AcDbText subclass makes AutoCAD discard the ENTIRE drawing — GoSurvey shipped exactly
 // that defect, undetected, because the writer could not be tested (REQ-052 / TASK-030 §5).
 //
-// Numeric fields are passed PRE-FORMATTED as strings. That is deliberate: the exporter formats
-// with std::to_string under its own stream settings, so taking strings keeps this a faithful
-// composition step that cannot change a single output byte.
+// Numeric fields are passed PRE-FORMATTED as strings (formatted with DxfFormatDouble), keeping
+// record emission a pure composition step.
+
+/// Formats a double with the shortest decimal string that round-trips bit-for-bit through
+/// IEEE-754 double parsing, independent of the C locale (issue #1811). Normalizes -0.0 and
+/// non-finite values to "0" so emitted DXF real fields are always valid.
+inline std::string DxfFormatDouble(double v) {
+  if (!std::isfinite(v) || v == 0.0)
+    return "0";
+  char buf[64];
+  const auto res = std::to_chars(buf, buf + sizeof(buf), v);
+  if (res.ec != std::errc{})
+    return "0";
+  return std::string(buf, res.ptr);
+}
+
+/// Parses a DXF real number using locale-independent std::from_chars (dot decimal separator,
+/// exact round-trip including subnormals, never throws). Accepts optional leading ASCII
+/// whitespace and a leading '+' before a digit or decimal point.
+inline bool DxfParseDouble(std::string_view s, double* out) {
+  if (!out)
+    return false;
+  size_t pos = 0;
+  while (pos < s.size() && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n'))
+    ++pos;
+  if (pos + 1 < s.size() && s[pos] == '+' &&
+      ((s[pos + 1] >= '0' && s[pos + 1] <= '9') || s[pos + 1] == '.'))
+    ++pos;
+  if (pos >= s.size())
+    return false;
+  double value = 0.0;
+  const char* const begin = s.data() + pos;
+  const char* const end = s.data() + s.size();
+  const auto res = std::from_chars(begin, end, value);
+  if (res.ec != std::errc{} || res.ptr == begin)
+    return false;
+  *out = value;
+  return true;
+}
 
 /// One DXF group-code / value pair, in emission order.
 struct DxfOutPair {
