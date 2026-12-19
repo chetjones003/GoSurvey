@@ -532,7 +532,9 @@ class PointTableSession final : public CommandSession {
  public:
   int stage = 0;
   std::string style;
-  std::vector<int> ids;
+  std::vector<int> ids;          ///< Every row, sorted: explicitIds plus the groups' members.
+  std::vector<int> explicitIds;  ///< Points chosen individually.
+  std::vector<std::string> groups;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::PointTable; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;

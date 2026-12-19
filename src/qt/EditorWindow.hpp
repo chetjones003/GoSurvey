@@ -205,6 +205,8 @@ private:
   };
   std::optional<BackgroundSave> m_BackgroundSave;
   void ServiceBackgroundSave();
+  /// Reading a DWG shares LibreDWG with the background writer. Show the wait instead of freezing silently.
+  void WaitForBackgroundSave();
   void FinishDrawingSave(int index, std::uint32_t revision, const QString& path, bool hasDwgLoss,
                          const DrawingContent& savedContent);
   bool m_SetFileDialogPending = false;

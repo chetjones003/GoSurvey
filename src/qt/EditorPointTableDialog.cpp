@@ -194,6 +194,11 @@ void ShowAddPointTableDialog(QWidget* parent, EditorViewport& viewport, AppComma
   for (const auto& layer : state.drawing.drawingLayerTable) {
     if (tableLayer->findText(FromUtf8(layer.name), Qt::MatchFixedString) < 0) tableLayer->addItem(FromUtf8(layer.name));
   }
+  if (!state.pointTableLayer.empty()) {
+    if (tableLayer->findText(FromUtf8(state.pointTableLayer), Qt::MatchFixedString) < 0)
+      tableLayer->addItem(FromUtf8(state.pointTableLayer));
+    tableLayer->setCurrentIndex(tableLayer->findText(FromUtf8(state.pointTableLayer), Qt::MatchFixedString));
+  }
   layerRow->addWidget(tableLayer, 1);
   root->addLayout(layerRow);
 
@@ -355,10 +360,11 @@ void ShowAddPointTableDialog(QWidget* parent, EditorViewport& viewport, AppComma
     return;
 
   std::set<int> selected;
+  std::vector<std::string> selectedGroups;
   for (int row = 0; row < groupList->count(); ++row) {
     if (groupList->item(row)->checkState() != Qt::Checked) continue;
-    const auto members = ResolvePointGroup(state, state.drawing.pointGroups[static_cast<std::size_t>(row)]);
-    selected.insert(members.begin(), members.end());
+    const PointGroup& group = state.drawing.pointGroups[static_cast<std::size_t>(row)];
+    if (!ResolvePointGroup(state, group).empty()) selectedGroups.push_back(group.name);
   }
   std::set<QString> selectedStyles;
   for (int row = 0; row < styleList->count(); ++row)
@@ -369,7 +375,7 @@ void ShowAddPointTableDialog(QWidget* parent, EditorViewport& viewport, AppComma
         selectedStyles.count(FromUtf8(points[static_cast<std::size_t>(r)].labelStyleName)) != 0)
       selected.insert(use->data(Qt::UserRole).toInt());
   }
-  if (selected.empty()) {
+  if (selected.empty() && selectedGroups.empty()) {
     log.push_back("ADDPOINTTABLE — the selection contains no survey points.");
     return;
   }
@@ -381,5 +387,5 @@ void ShowAddPointTableDialog(QWidget* parent, EditorViewport& viewport, AppComma
   state.pointTableOffset = offset->value();
   state.pointTableTileAcross = across->isChecked();
   state.pointTableDynamic = dynamicMode->isChecked();
-  BeginAddPointTableWithPoints(state, style, {selected.begin(), selected.end()}, log);
+  BeginAddPointTableWithPoints(state, style, {selected.begin(), selected.end()}, log, selectedGroups);
 }

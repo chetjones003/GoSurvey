@@ -602,6 +602,7 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
   for (const auto& point : st.drawing.surveyPoints) { known.insert(point.id); points.emplace(point.id, &point); }
   if (!style) return false;
   std::vector<int> members = segment->selectedPoints;
+  std::string linkedGroup;
   if (members.empty() && root != &object) {
     const auto rootStrings = CivilStringStart(*root);
     if (!rootStrings) return false;
@@ -618,6 +619,14 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
         *groupStrings, groupObject->stringstream_size, known);
     if (!group || !group->membersDecoded) return false;
     members = group->members;
+    // Follow the imported group when it lists exactly these points in point-number order, so the
+    // refreshed rows match Civil 3D's. Otherwise keep the decoded rows.
+    const auto name = libredwgcad_detail::DecodeDwgString(group->name.c_str(), true);
+    const auto imported = std::find_if(st.drawing.pointGroups.begin(), st.drawing.pointGroups.end(),
+                                       [&](const PointGroup& g) { return g.name == name; });
+    if (imported != st.drawing.pointGroups.end() && imported->rule.explicitIds == members &&
+        std::is_sorted(members.begin(), members.end()))
+      linkedGroup = name;
   }
   if (segment->firstRow >= members.size()) return false;
   CadTable table;
@@ -664,8 +673,12 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
     const SurveyPoint& point = *found->second;
     rows.push_back({point.id, point.northing + st.drawing.worldDocumentOriginY,
                     point.easting + st.drawing.worldDocumentOriginX, point.elevation, point.rawDescription});
-    table.surveyPointIds.push_back(point.id);
   }
+  // The DWG does not yet tell us a table's Static/Dynamic setting; Civil 3D's default, Dynamic, is assumed.
+  if (linkedGroup.empty()) table.surveyPointIds = members;
+  else table.surveyPointGroups = {linkedGroup};
+  table.surveyPointFirstRow = static_cast<int>(segment->firstRow);
+  table.surveyPointMaxRows = end < members.size() ? static_cast<int>(segment->maximumRows) : 0;
   const auto cells = CadPointTableCells(*target, rows, table.surveyPointPrecision);
   table.cells.insert(table.cells.end(), cells.begin(), cells.end());
   // Preserve the source's frame and the title/data cap heights. Civil's table rows have

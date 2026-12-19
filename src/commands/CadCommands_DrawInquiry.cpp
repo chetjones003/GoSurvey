@@ -1850,7 +1850,7 @@ void StartAddPointTableCommand(AppCommandState& st, std::vector<std::string>& lo
 }
 
 bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleName, std::vector<int> ids,
-                                  std::vector<std::string>& log) {
+                                  std::vector<std::string>& log, const std::vector<std::string>& groups) {
   const CadTableStyle* s = CadTableFindStyle(st.drawing.tableStyles, styleName);
   if (!s || !s->point || s->pointColumns.empty() ||
       (!s->columnExpressions.empty() && s->columnExpressions.size() != s->pointColumns.size())) {
@@ -1868,7 +1868,19 @@ bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleN
       }
     }
   }
-  if (present.empty()) {
+  std::vector<int> all = present;
+  std::vector<std::string> groupNames;
+  for (const std::string& name : groups) {
+    const int group = FindPointGroupIndex(st, name);
+    if (group < 0) continue;
+    const PointGroup& pointGroup = st.drawing.pointGroups[static_cast<std::size_t>(group)];
+    groupNames.push_back(pointGroup.name);
+    for (int index : ResolvePointGroup(st, pointGroup))  // indices into surveyPoints
+      all.push_back(st.drawing.surveyPoints[static_cast<std::size_t>(index)].id);
+  }
+  std::sort(all.begin(), all.end());
+  all.erase(std::unique(all.begin(), all.end()), all.end());
+  if (all.empty()) {
     log.push_back("ADDPOINTTABLE — no survey points to list.");
     return false;
   }
@@ -1876,7 +1888,9 @@ bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleN
                                      AppCommandState::Kind::PointTable);
   pt->stage = 2;
   pt->style = s->name;
-  pt->ids = std::move(present);
+  pt->ids = std::move(all);
+  pt->explicitIds = std::move(present);
+  pt->groups = std::move(groupNames);
   log.push_back("ADDPOINTTABLE — " + std::to_string(pt->ids.size()) +
                 " point(s). Specify the insertion point (upper-left corner):");
   return true;
@@ -1972,7 +1986,12 @@ void CommitPointTableAt(AppCommandState& st, double wx, double wy, std::vector<s
     table.nativeDwgTable = true;
     table.surveyPointPrecision = st.displayLinearPrecision;
     if (st.pointTableDynamic) {
-      for (const auto& row : subset) table.surveyPointIds.push_back(row.id);
+      // Each split table keeps the whole selection and its slice, so rows reflow when points come and go.
+      // The last table takes any rows added later.
+      table.surveyPointIds = pt->explicitIds;
+      table.surveyPointGroups = pt->groups;
+      table.surveyPointFirstRow = static_cast<int>(first);
+      table.surveyPointMaxRows = chunk + 1 < chunkCount ? static_cast<int>(maxRows) : 0;
     }
     if (mergedTitle) {
       table.mergeTitleRow = true;

@@ -255,6 +255,48 @@ const char* DrawingSaveRefusal(const AppCommandState& st) {
   return nullptr;
 }
 
+std::shared_ptr<const AppCommandState> CaptureDwgSaveInput(const AppCommandState& state, DwgSaveVersion version) {
+  auto copy = std::make_shared<AppCommandState>();
+  copy->drawing = state.drawing;
+  copy->dwgExportVersion = version;
+  copy->activeSpaceIndex = state.activeSpaceIndex;
+  copy->nextEntityId = state.nextEntityId;
+  copy->currentViewportZoomScaleIndex = state.currentViewportZoomScaleIndex;
+  copy->currentAnnotationScaleIndex = state.currentAnnotationScaleIndex;
+  copy->viewportPanX = state.viewportPanX;
+  copy->viewportPanY = state.viewportPanY;
+  copy->viewportPanZ = state.viewportPanZ;
+  copy->viewportZoom = state.viewportZoom;
+  copy->viewportAzimuthDeg = state.viewportAzimuthDeg;
+  copy->viewportElevationDeg = state.viewportElevationDeg;
+  copy->viewportRollDeg = state.viewportRollDeg;
+  copy->viewportProjection = state.viewportProjection;
+  copy->viewportFovDeg = state.viewportFovDeg;
+  copy->viewportDimArrowScale = state.viewportDimArrowScale;
+  copy->viewportSectionClip = state.viewportSectionClip;
+  copy->viewportSectionClipOffset = state.viewportSectionClipOffset;
+  copy->viewportSectionClipFlip = state.viewportSectionClipFlip;
+  copy->viewportSectionClipFrameValid = state.viewportSectionClipFrameValid;
+  copy->viewportSectionClipFrame = state.viewportSectionClipFrame;
+  copy->viewportSectionClipExtent = state.viewportSectionClipExtent;
+  copy->floatingUcsSwapActive = state.floatingUcsSwapActive;
+  copy->floatingViewportIndex = state.floatingViewportIndex;
+  copy->floatingViewportLayout = state.floatingViewportLayout;
+  copy->drawingActiveUcsStash = state.drawingActiveUcsStash;
+  copy->activeUcs = state.activeUcs;
+  copy->activeViewName = state.activeViewName;
+  copy->ucsFollow = state.ucsFollow;
+  copy->dwgImportedLightList = state.dwgImportedLightList;
+  copy->dwgImportedLightListDictKey = state.dwgImportedLightListDictKey;
+  copy->dwgImportedLightListPresent = state.dwgImportedLightListPresent;
+  copy->dwgImportedLights = state.dwgImportedLights;
+  copy->dwgImportedSun = state.dwgImportedSun;
+  copy->dwgImportedSunPresent = state.dwgImportedSunPresent;
+  copy->blockFavorites = state.blockFavorites;
+  copy->blockRecent = state.blockRecent;
+  return copy;
+}
+
 bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
                          bool confirmedDwgLoss) {
   if (const char* refusal = DrawingSaveRefusal(st)) {

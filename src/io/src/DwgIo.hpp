@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -80,6 +81,9 @@ const char* DrawingSaveRefusal(const AppCommandState& st);
 /// Overwriting a DWG with unsupported source objects requires confirmation from the caller.
 bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
                          bool confirmedDwgLoss = false);
+/// A copy of every AppCommandState field the DWG writer reads, for SaveDrawingDocument on a worker
+/// thread while the user keeps editing. A field the writer starts reading must be copied here too.
+std::shared_ptr<const AppCommandState> CaptureDwgSaveInput(const AppCommandState& st, DwgSaveVersion version);
 
 /// REQ-378 (#696 P5): copies the DWG at \p srcUtf8 to \p dstUtf8 byte for byte, except that its
 /// GoSurvey trailer (if any) is replaced by one built from \p st. The source is only read. Written

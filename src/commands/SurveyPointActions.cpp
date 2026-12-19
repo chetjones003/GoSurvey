@@ -17,38 +17,54 @@
 #include <stdexcept>
 #include <unordered_map>
 
+namespace {
+
+/// Point numbers a dynamic point table shows now: its listed points that still exist, plus the current
+/// members of its point groups, then its split slice.
+std::vector<int> SurveyPointTableRowIds(const AppCommandState& st, const CadTable& table,
+                                        const std::unordered_map<int, const SurveyPoint*>& points) {
+  std::vector<int> ids;
+  for (int id : table.surveyPointIds)
+    if (points.count(id) != 0) ids.push_back(id);
+  if (!table.surveyPointGroups.empty()) {
+    for (const std::string& name : table.surveyPointGroups) {
+      const int group = FindPointGroupIndex(st, name);
+      if (group < 0) continue;
+      for (int index : ResolvePointGroup(st, st.drawing.pointGroups[static_cast<std::size_t>(group)]))
+        ids.push_back(st.drawing.surveyPoints[static_cast<std::size_t>(index)].id);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  }
+  const std::size_t first = std::min(ids.size(), static_cast<std::size_t>(std::max(0, table.surveyPointFirstRow)));
+  const std::size_t last = table.surveyPointMaxRows > 0
+      ? std::min(ids.size(), first + static_cast<std::size_t>(table.surveyPointMaxRows)) : ids.size();
+  return {ids.begin() + static_cast<std::ptrdiff_t>(first), ids.begin() + static_cast<std::ptrdiff_t>(last)};
+}
+
+}  // namespace
+
 void RefreshSurveyPointTableValues(AppCommandState& st) {
   std::unordered_map<int, const SurveyPoint*> points;
+  bool pointsMapped = false;
   for (auto& table : st.drawing.cadTables) {
-    if (table.surveyPointIds.empty() || table.cols <= 0) continue;
+    if (!CadTableIsDynamicPointTable(table) || table.cols <= 0) continue;
     const auto* style = CadTableFindStyle(st.drawing.tableStyles, table.styleName);
-    const auto columns = static_cast<std::size_t>(table.cols);
-    const auto headerRows = table.mergeTitleRow ? 2u : 1u;
-    if (!style || style->pointColumns.size() != columns ||
-        table.cells.size() / columns != headerRows + table.surveyPointIds.size()) continue;
-    if (points.empty()) {
+    if (!style || style->pointColumns.size() != static_cast<std::size_t>(table.cols)) continue;
+    if (!pointsMapped) {
       for (const auto& point : st.drawing.surveyPoints) points.emplace(point.id, &point);
+      pointsMapped = true;
     }
-    if (points.empty()) return;
     std::vector<CadTablePointRow> rows;
-    rows.reserve(table.surveyPointIds.size());
-    for (int id : table.surveyPointIds) {
-      const auto found = points.find(id);
-      CadTablePointRow row;
-      if (found != points.end()) {
-        const SurveyPoint& point = *found->second;
-        row = {id, point.northing + st.drawing.worldDocumentOriginY,
-               point.easting + st.drawing.worldDocumentOriginX, point.elevation,
-               style->civilStyleName.empty() ? point.description : point.rawDescription};
-      }
-      rows.push_back(std::move(row));
+    for (int id : SurveyPointTableRowIds(st, table, points)) {
+      const SurveyPoint& point = *points.at(id);
+      rows.push_back({id, point.northing + st.drawing.worldDocumentOriginY,
+                      point.easting + st.drawing.worldDocumentOriginX, point.elevation,
+                      style->civilStyleName.empty() ? point.description : point.rawDescription});
     }
-    const auto cells = CadPointTableCells(*style, rows, table.surveyPointPrecision);
-    for (std::size_t row = 0; row < rows.size(); ++row) {
-      if (points.find(table.surveyPointIds[row]) == points.end()) continue;
-      std::copy_n(cells.begin() + (row + 1) * columns, columns,
-                  table.cells.begin() + (row + headerRows) * columns);
-    }
+    auto cells = CadPointTableCells(*style, rows, table.surveyPointPrecision);
+    cells.erase(cells.begin(), cells.begin() + table.cols);  // the style's header row
+    CadPointTableReplaceDataRows(&table, *style, cells, st.drawing.modelUnitsPerPlottedInch);
   }
 }
 

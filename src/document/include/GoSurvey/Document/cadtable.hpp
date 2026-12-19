@@ -55,13 +55,22 @@ struct CadTable {
   bool centerText = false;
   /// When true, data rows are filled from survey points; cell text must not be edited in place.
   bool surveyPointDataRows = false;
-  /// Point numbers in data row order. Empty for a static point table.
+  /// A dynamic point table lists these points (in this order) and the current members of
+  /// surveyPointGroups (then sorted by point number). Both empty for a static point table.
   std::vector<int> surveyPointIds;
+  std::vector<std::string> surveyPointGroups;
+  /// A split table shows rows [first, first + max) of that list; max 0 shows the rest.
+  int surveyPointFirstRow = 0;
+  int surveyPointMaxRows = 0;
   int surveyPointPrecision = 4;
   /// Live surface-analysis legend link (REQ-516). Rows are refreshed from the referenced surface.
   std::uint64_t surfaceLegendForId = 0;
   std::string surfaceLegendKind;
 };
+
+[[nodiscard]] inline bool CadTableIsDynamicPointTable(const CadTable& table) {
+  return !table.surveyPointIds.empty() || !table.surveyPointGroups.empty();
+}
 
 [[nodiscard]] inline const char* CadTableDefaultTextAlignment(const CadTable& table, std::size_t row) {
   return table.centerText || table.surveyPointDataRows || (table.mergeTitleRow && row == 0)

@@ -192,54 +192,13 @@ QVector<DrawingTemplateChoice> DiscoverDrawingTemplates() {
   return choices;
 }
 
-void QueueRecentDrawing(AppCommandState& state, const std::string& path) {
-  if (path.empty()) return;
+void QueueRecentDrawing(AppCommandState& state, const std::string& path, int tabIndex) {
+  if (path.empty() || tabIndex < 0 || tabIndex >= static_cast<int>(state.drawingTabs.size())) return;
   const auto dataDir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
   recent::Note(dataDir / "gosurvey-recent.json", path, "", QDateTime::currentSecsSinceEpoch());
+  // Captured the next time this tab is drawn: later, when a background save finishes on another tab.
   state.pendingThumbnailPath = path;
-  state.pendingThumbnailTabIdx = state.activeDrawingIdx;
-}
-
-std::shared_ptr<const AppCommandState> CaptureDwgSaveInput(const AppCommandState& state, DwgSaveVersion version) {
-  auto copy = std::make_shared<AppCommandState>();
-  copy->drawing = state.drawing;
-  copy->dwgExportVersion = version;
-  copy->activeSpaceIndex = state.activeSpaceIndex;
-  copy->nextEntityId = state.nextEntityId;
-  copy->currentViewportZoomScaleIndex = state.currentViewportZoomScaleIndex;
-  copy->currentAnnotationScaleIndex = state.currentAnnotationScaleIndex;
-  copy->viewportPanX = state.viewportPanX;
-  copy->viewportPanY = state.viewportPanY;
-  copy->viewportPanZ = state.viewportPanZ;
-  copy->viewportZoom = state.viewportZoom;
-  copy->viewportAzimuthDeg = state.viewportAzimuthDeg;
-  copy->viewportElevationDeg = state.viewportElevationDeg;
-  copy->viewportRollDeg = state.viewportRollDeg;
-  copy->viewportProjection = state.viewportProjection;
-  copy->viewportFovDeg = state.viewportFovDeg;
-  copy->viewportDimArrowScale = state.viewportDimArrowScale;
-  copy->viewportSectionClip = state.viewportSectionClip;
-  copy->viewportSectionClipOffset = state.viewportSectionClipOffset;
-  copy->viewportSectionClipFlip = state.viewportSectionClipFlip;
-  copy->viewportSectionClipFrameValid = state.viewportSectionClipFrameValid;
-  copy->viewportSectionClipFrame = state.viewportSectionClipFrame;
-  copy->viewportSectionClipExtent = state.viewportSectionClipExtent;
-  copy->floatingUcsSwapActive = state.floatingUcsSwapActive;
-  copy->floatingViewportIndex = state.floatingViewportIndex;
-  copy->floatingViewportLayout = state.floatingViewportLayout;
-  copy->drawingActiveUcsStash = state.drawingActiveUcsStash;
-  copy->activeUcs = state.activeUcs;
-  copy->activeViewName = state.activeViewName;
-  copy->ucsFollow = state.ucsFollow;
-  copy->dwgImportedLightList = state.dwgImportedLightList;
-  copy->dwgImportedLightListDictKey = state.dwgImportedLightListDictKey;
-  copy->dwgImportedLightListPresent = state.dwgImportedLightListPresent;
-  copy->dwgImportedLights = state.dwgImportedLights;
-  copy->dwgImportedSun = state.dwgImportedSun;
-  copy->dwgImportedSunPresent = state.dwgImportedSunPresent;
-  copy->blockFavorites = state.blockFavorites;
-  copy->blockRecent = state.blockRecent;
-  return copy;
+  state.pendingThumbnailTabUid = state.drawingTabs[static_cast<std::size_t>(tabIndex)].uid;
 }
 }
 
@@ -899,6 +858,7 @@ void EditorWindow::ShowDrawingTemplateChooser() {
 
 void EditorWindow::OpenDrawing(const QString& path) {
   if (RefuseDrawingChangeDuringBlockEdit("Open drawing")) return;
+  WaitForBackgroundSave();
   ++m_DocumentGeneration;
   const auto found = gsproj::FindProjectFor(std::filesystem::path(path.toStdWString()));
   std::uint32_t uid = 0;
@@ -936,7 +896,7 @@ void EditorWindow::OpenDrawing(const QString& path) {
     std::error_code ec;
     const auto abs = std::filesystem::absolute(std::filesystem::path(path.toStdWString()), ec);
     const auto recentPath = ec ? std::filesystem::path(path.toStdWString()) : abs;
-    QueueRecentDrawing(m_State, QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString());
+    QueueRecentDrawing(m_State, QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString(), m_State.activeDrawingIdx);
     RefreshRecentDrawings();
   }
   m_Viewport->InvalidateGeometry();
@@ -1074,9 +1034,21 @@ bool EditorWindow::SaveDrawing(DrawingSaveMode mode, bool command, const Drawing
   return true;
 }
 
+void EditorWindow::WaitForBackgroundSave() {
+  if (!m_BackgroundSave) return;
+  statusBar()->showMessage("Finishing the drawing save…");
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  m_BackgroundSave->work.wait();
+  QApplication::restoreOverrideCursor();
+  ServiceBackgroundSave();
+}
+
 void EditorWindow::ServiceBackgroundSave() {
   if (!m_BackgroundSave || m_BackgroundSave->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
     return;
+  // BEDIT and Test Block swap a temporary model into the live state. Finish after they end so the
+  // saved-state bookkeeping lands on the real drawing.
+  if (DrawingSaveRefusal(m_State)) return;
   auto save = std::move(*m_BackgroundSave);
   m_BackgroundSave.reset();
   bool ok = false;
@@ -1136,13 +1108,8 @@ void EditorWindow::FinishDrawingSave(int index, std::uint32_t revision, const QS
   const auto abs = std::filesystem::absolute(std::filesystem::path(path.toStdWString()), ec);
   const auto recentPath = ec ? std::filesystem::path(path.toStdWString()) : abs;
   const auto recentUtf8 = QString::fromStdWString(recentPath.wstring()).toUtf8().toStdString();
-  if (active) {
-    QueueRecentDrawing(m_State, recentUtf8);
-    SaveDocumentToSnapshot(m_State, index);
-  } else {
-    const auto dataDir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
-    recent::Note(dataDir / "gosurvey-recent.json", recentUtf8, "", QDateTime::currentSecsSinceEpoch());
-  }
+  QueueRecentDrawing(m_State, recentUtf8, index);
+  if (active) SaveDocumentToSnapshot(m_State, index);
   RefreshRecentDrawings();
   Refresh();
 }

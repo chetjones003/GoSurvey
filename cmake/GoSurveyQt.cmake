@@ -67,6 +67,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorSurfaceManager.cpp
   src/qt/EditorSurfaceStyles.cpp
   src/qt/EditorContextMenu.cpp
+  src/qt/EditorOutlierInspector.cpp
   src/qt/EditorPointTransfer.cpp
   src/qt/EditorBlockAuthoring.cpp
   src/qt/EditorPipePalette.cpp

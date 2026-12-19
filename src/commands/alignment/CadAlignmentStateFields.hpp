@@ -84,7 +84,8 @@
   float tablePendingColumnWidthInches = 1.5f;
   float tablePendingRowHeightInches = 0.375f;
   bool tableInsertDialogRequested = false;
-  std::string pointTableLayer;
+  /// Civil 3D's default point table layer. Empty puts the table on the current layer.
+  std::string pointTableLayer = "V-NODE-TABL";
   bool pointTableSplitEnabled = true;
   int pointTableMaxRows = 20;
   int pointTableMaxStack = 3;

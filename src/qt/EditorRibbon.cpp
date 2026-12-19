@@ -2435,6 +2435,7 @@ void EditorWindow::RunRibbonAction(const QString& id) {
   } else if (command == "@importDxf" || command == "@importDwg") {
     const bool dxf = command == "@importDxf";
     const auto path = QFileDialog::getOpenFileName(this, "Import drawing", {}, dxf ? "DXF (*.dxf)" : "DWG (*.dwg)");
+    if (!path.isEmpty()) WaitForBackgroundSave();
     if (!path.isEmpty()) { if (dxf) ImportDxfFile(m_State, path.toUtf8().constData(), m_Log); else ImportDwgFile(m_State, path.toUtf8().constData(), m_Log); }
   } else if (command == "@exportDxf" || command == "@exportDwg") {
     if (m_BackgroundSave) {

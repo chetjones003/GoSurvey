@@ -591,7 +591,9 @@ void EditorViewport::paintGL() {
   CadSyncFloatingView(m_State);
   if (SyncQtLinetypes(m_State, ResolveBundledAssetPath(std::filesystem::path("resources") / "linetypes" / "acad.lin"))) ++m_RenderRevision;
   if (m_Ready && !m_ResizePreview && !CadFloatingViewport(m_State) &&
-      m_State.pendingThumbnailTabIdx == m_State.activeDrawingIdx && !m_State.pendingThumbnailPath.empty()) {
+      m_State.activeDrawingIdx > 0 && m_State.activeDrawingIdx < static_cast<int>(m_State.drawingTabs.size()) &&
+      m_State.pendingThumbnailTabUid == m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].uid &&
+      !m_State.pendingThumbnailPath.empty()) {
     // Render the capture first, then repaint the live view before the widget presents the frame.
     const auto camera = RecentDrawingCamera(m_State, static_cast<float>(w) / h);
     const QScopedValueRollback<double> panX(m_State.viewportPanX, camera.targetX);
@@ -1683,7 +1685,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
 void EditorViewport::CaptureRecentDrawingThumbnail(QPainter& painter, int width, int height,
                                                    const QColor& background) {
   const auto path = std::exchange(m_State.pendingThumbnailPath, {});
-  m_State.pendingThumbnailTabIdx = -1;
+  m_State.pendingThumbnailTabUid = 0;
   const auto dataDir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
   const auto thumbnailDir = dataDir / "thumbnails";
   std::error_code ec;

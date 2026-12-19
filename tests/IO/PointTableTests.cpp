@@ -80,8 +80,13 @@ TEST_CASE("ADDPOINTTABLE refreshes dynamic rows and preserves static rows across
   REQUIRE(state.drawing.cadTables.size() == 3);
   const auto& first = state.drawing.cadTables[0];
   const auto& second = state.drawing.cadTables[1];
-  CHECK(first.surveyPointIds == std::vector<int>{12});
-  CHECK(second.surveyPointIds == std::vector<int>{13});
+  CHECK(first.surveyPointIds == std::vector<int>{12, 13});
+  CHECK(first.surveyPointFirstRow == 0);
+  CHECK(first.surveyPointMaxRows == 1);
+  CHECK(second.surveyPointFirstRow == 1);
+  CHECK(second.surveyPointMaxRows == 0);  // the last split table takes rows added later
+  CHECK(first.cells[4] == "12");
+  CHECK(second.cells[4] == "13");
   CHECK(second.insX > first.insX + first.width);
   CHECK(second.insY == first.insY);
   CHECK(first.cells[5] == "10025.00");
@@ -100,6 +105,57 @@ TEST_CASE("ADDPOINTTABLE refreshes dynamic rows and preserves static rows across
   CHECK(reopened.drawing.cadTables[1].cells[7] == "10.00");
   CHECK(reopened.drawing.cadTables[2].cells[7] == "10.00");
   CHECK(reopened.drawing.cadTables[2].surveyPointIds.empty());
+
+  // Deleting point 12 reflows the split: 13 moves up and the second table keeps only its header.
+  const float firstHeight = reopened.drawing.cadTables[0].height;
+  reopened.drawing.surveyPoints.erase(reopened.drawing.surveyPoints.begin());
+  BumpCadGpuCache(reopened);
+  CHECK(reopened.drawing.cadTables[0].cells[4] == "13");
+  CHECK(CadTableRowCount(reopened.drawing.cadTables[1]) == 1);
+  CHECK(reopened.drawing.cadTables[1].height < firstHeight);
+  CHECK(reopened.drawing.cadTables[2].cells[4] == "12");  // static rows keep their values
+}
+
+TEST_CASE("A dynamic point table follows its point group's membership", "[pointtable]") {
+  AppCommandState state;
+  state.drawing.tableStyles = CadTableBuiltinStyles();
+  for (int id : {1, 2, 3}) {
+    SurveyPoint point{};
+    point.id = id;
+    point.elevation = 100.0 + id;
+    state.drawing.surveyPoints.push_back(point);
+  }
+  PointGroup group;
+  group.name = "Control";
+  group.rule.explicitIds = {2};
+  state.drawing.pointGroups.push_back(group);
+  state.pointTableSplitEnabled = false;
+  std::vector<std::string> log;
+
+  REQUIRE(BeginAddPointTableWithPoints(state, "NameNEZD", {}, log, {"Control"}));
+  SubmitViewportPick(state, 0.0, 0.0, log);
+  REQUIRE(state.drawing.cadTables.size() == 1);
+  const CadTable& table = state.drawing.cadTables[0];
+  CHECK(table.surveyPointIds.empty());
+  CHECK(table.surveyPointGroups == std::vector<std::string>{"Control"});
+  CHECK(CadTableRowCount(table) == 2);
+  const float oneRowHeight = table.height;
+
+  state.drawing.pointGroups[0].rule.explicitIds = {3, 2};
+  BumpCadGpuCache(state);
+  REQUIRE(CadTableRowCount(table) == 3);
+  CHECK(table.cells[4] == "2");
+  CHECK(table.cells[8] == "3");
+  CHECK(table.height > oneRowHeight);
+
+  state.drawing.pointGroups[0].rule.explicitIds = {3};
+  BumpCadGpuCache(state);
+  REQUIRE(CadTableRowCount(table) == 2);
+  CHECK(table.cells[4] == "3");
+  CHECK(table.height == Catch::Approx(oneRowHeight));
+
+  std::vector<std::string> emptyLog;
+  CHECK_FALSE(BeginAddPointTableWithPoints(state, "NameNEZD", {99}, emptyLog));  // no such point
 }
 
 TEST_CASE("DWG paper media in millimeters preserves inch sheet geometry and the viewport camera", "[dwg][layout]") {

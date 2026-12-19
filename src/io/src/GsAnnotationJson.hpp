@@ -265,8 +265,11 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   if (t.nativeDwgTable) o["nativeDwgTable"] = true;
   if (t.centerText) o["centerText"] = true;
   if (t.surveyPointDataRows) o["surveyPointDataRows"] = true;
-  if (!t.surveyPointIds.empty()) {
-    o["surveyPointIds"] = t.surveyPointIds;
+  if (CadTableIsDynamicPointTable(t)) {
+    if (!t.surveyPointIds.empty()) o["surveyPointIds"] = t.surveyPointIds;
+    if (!t.surveyPointGroups.empty()) o["surveyPointGroups"] = t.surveyPointGroups;
+    if (t.surveyPointFirstRow > 0) o["surveyPointFirstRow"] = t.surveyPointFirstRow;
+    if (t.surveyPointMaxRows > 0) o["surveyPointMaxRows"] = t.surveyPointMaxRows;
     o["surveyPointPrecision"] = t.surveyPointPrecision;
   }
   if (t.surfaceLegendForId != 0) {
@@ -310,6 +313,9 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   t.centerText = o.value("centerText", t.centerText);
   t.surveyPointDataRows = o.value("surveyPointDataRows", t.surveyPointDataRows);
   t.surveyPointIds = o.value("surveyPointIds", std::vector<int>{});
+  t.surveyPointGroups = o.value("surveyPointGroups", std::vector<std::string>{});
+  t.surveyPointFirstRow = std::max(0, o.value("surveyPointFirstRow", 0));
+  t.surveyPointMaxRows = std::max(0, o.value("surveyPointMaxRows", 0));
   t.surveyPointPrecision = o.value("surveyPointPrecision", t.surveyPointPrecision);
   t.surfaceLegendForId = o.value("surfaceLegendForId", t.surfaceLegendForId);
   t.surfaceLegendKind = o.value("surfaceLegendKind", t.surfaceLegendKind);

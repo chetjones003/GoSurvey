@@ -1692,8 +1692,9 @@ void StartTableCommand(AppCommandState& st, std::vector<std::string>& log);
 /// ADDPOINTTABLE (REQ-474): opens the point table dialog in the Qt editor, or runs typed prompts.
 void StartAddPointTableCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Continues ADDPOINTTABLE with points chosen in the dialog; returns false (and logs why) when none apply.
+/// A dynamic table follows \p groups' membership as well as the individual \p ids.
 bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleName, std::vector<int> ids,
-                                  std::vector<std::string>& log);
+                                  std::vector<std::string>& log, const std::vector<std::string>& groups = {});
 void ExecutePdModeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecutePdSizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void CommitCadPointAt(AppCommandState& st, double x, double y, double z, std::vector<std::string>& log);
