@@ -337,11 +337,11 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   bool extZAny = false;
 
   // The sweep MUST see the coordinates a READER reconstructs from this file, not the raw in-memory
-  // local coordinates (the note further down on `ComputeWorldExtents` agreement). Coordinates are
-  // formatted with `DxfFormatDouble` (round-trip-safe shortest double, issue #1811); `snapWrite`
-  // round-trips a bare value through that formatter and `snapLocalX`/`snapLocalY` model the exact
+  // local coordinates (the note further down on `ComputeWorldExtents` agreement). `DxfFormatDouble`
+  // round-trips every finite nonzero double exactly and maps -0.0/non-finite to 0, so `snapWrite`
+  // matches the writer without string re-parsing, and `snapLocalX`/`snapLocalY` model the exact
   // `(local + origin) - origin` round-trip the reader performs when rebasing back to local space.
-  const auto snapWrite = [](double v) { return std::isfinite(v) ? std::stod(DxfFormatDouble(v)) : v; };
+  const auto snapWrite = [](double v) { return !std::isfinite(v) || v == 0.0 ? 0.0 : v; };
   const double sweepOx = st.drawing.worldDocumentOriginX;
   const double sweepOy = st.drawing.worldDocumentOriginY;
   const auto snapLocalX = [&](double lx) { return snapWrite(lx + sweepOx) - sweepOx; };

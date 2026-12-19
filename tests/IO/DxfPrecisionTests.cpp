@@ -148,3 +148,22 @@ TEST_CASE("DXF export preserves INSERT and block base precision beyond six decim
   CHECK(in.drawing.cadBlockRefs[0].xf.x + in.drawing.worldDocumentOriginX == 75.1234567);
   CHECK(in.drawing.cadBlockRefs[0].xf.y + in.drawing.worldDocumentOriginY == 25.7654321);
 }
+
+TEST_CASE("DXF export and import handle finite subnormal coordinates without throwing",
+          "[dxf][precision][issue1811]") {
+  DxfPrecisionScratchDir dir("dxf-subnormal");
+  const auto path = (dir.path / "subnormal.dxf").string();
+
+  AppCommandState st;
+  st.drawing.pushLine(CadLineRecord{1e-310, 0.0, 0.0, 10.0, 0.0, 0.0});
+  st.drawing.userLineAttrs.push_back(EntityAttributes{});
+
+  std::vector<std::string> log;
+  REQUIRE(ExportDxfFile(st, path.c_str(), log));
+
+  AppCommandState in;
+  REQUIRE(ImportDxfFile(in, path.c_str(), log));
+  REQUIRE(in.drawing.lineCount() == 1);
+  CHECK(in.drawing.line(0).x0 + in.drawing.worldDocumentOriginX == 1e-310);
+  CHECK(in.drawing.line(0).x1 + in.drawing.worldDocumentOriginX == 10.0);
+}

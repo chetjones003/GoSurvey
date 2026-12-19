@@ -207,27 +207,27 @@ DxfArcAsWritten DxfArcToWrite(const CadArc& arc) {
   //     next export states a different angle. Narrow it first, so the file states an angle that
   //     survives the trip.
   const float startHeld = static_cast<float>(normDeg(ccwStart) * kDegToRad);
-  w.startDeg = DxfFormatDouble(normDeg(static_cast<double>(startHeld)));
+  const double startDegVal = normDeg(static_cast<double>(startHeld));
+  w.startDeg = DxfFormatDouble(startDegVal);
 
   // (2) The reader derives the sweep as `group 51 - group 50`. State the end as the
   //     WRITTEN start plus the sweep so that subtraction reproduces our sweep.
-  double endDeg = std::stod(w.startDeg) + std::fabs(sweep) * (180.0 / kPi);
+  double endDeg = startDegVal + std::fabs(sweep) * (180.0 / kPi);
   endDeg = std::fmod(endDeg, 360.0);
   if (endDeg < 0.0)
     endDeg += 360.0;
   w.endDeg = DxfFormatDouble(endDeg);
 
-  DxfArcAnglesFromDegrees(std::stod(w.startDeg), std::stod(w.endDeg), &w.startRad, &w.sweepRad);
+  DxfArcAnglesFromDegrees(startDegVal, endDeg, &w.startRad, &w.sweepRad);
   return w;
 }
 
 /// The ellipse a DXF file can actually state, for an ellipse GoSurvey holds in memory.
 ///
-/// `CadEllipse` holds `majVx`, `majVy`, and `ratio` as `float`. Quantizing through the same
-/// formatter the writer uses keeps header extents and entity records aligned by construction
-/// (issue #113, issue #1811).
+/// `DxfFormatDouble` round-trips every finite float exactly, so normalizing non-finite values and
+/// -0.0 to 0.0 matches what the writer emits without a redundant string round trip (issue #113, #1811).
 inline float DxfQuantizeFloat(float v) {
-  return static_cast<float>(std::stod(DxfFormatDouble(static_cast<double>(v))));
+  return !std::isfinite(v) || v == 0.f ? 0.f : v;
 }
 
 struct DxfEllipseAsWritten {
@@ -403,13 +403,7 @@ bool LoadDxfPairs(const std::filesystem::path& path, std::vector<DxfPair>* out, 
 }
 
 bool ParseDouble(const std::string& s, double* o) {
-  try {
-    size_t idx = 0;
-    *o = std::stod(s, &idx);
-    return idx > 0;
-  } catch (...) {
-    return false;
-  }
+  return DxfParseDouble(s, o);
 }
 
 bool ParseIntFlexible(const std::string& s, int* o) {

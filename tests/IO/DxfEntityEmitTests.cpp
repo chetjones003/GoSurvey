@@ -388,10 +388,24 @@ TEST_CASE("DxfFormatDouble round-trips doubles beyond six decimals and normalize
       50.123456789012345,
       2500000.123456789,
       1e-12,
+      1e-310,
+      std::numeric_limits<double>::denorm_min(),
       1.0 / 3.0,
   };
   for (double v : samples) {
     const std::string text = DxfFormatDouble(v);
-    REQUIRE(std::stod(text) == v);
+    double parsed = 0.0;
+    REQUIRE(DxfParseDouble(text, &parsed));
+    REQUIRE(parsed == v);
   }
+
+  double parsed = 0.0;
+  REQUIRE(DxfParseDouble("  +1.25", &parsed));
+  CHECK(parsed == 1.25);
+  REQUIRE(DxfParseDouble("+.5", &parsed));
+  CHECK(parsed == 0.5);
+  CHECK_FALSE(DxfParseDouble("", &parsed));
+  CHECK_FALSE(DxfParseDouble("   ", &parsed));
+  CHECK_FALSE(DxfParseDouble("+abc", &parsed));
+  CHECK_FALSE(DxfParseDouble("1e400", &parsed));
 }
