@@ -38,6 +38,7 @@ if(GOSURVEY_BUILD_APP)
   target_sources(GoSurveyFastTests PRIVATE
     tests/SnapKindTests.cpp
     tests/TestSoundGuard.cpp
+    tests/ZoomCommandTests.cpp
     tests/IO/PointTableTests.cpp
     tests/IO/DxfEntityEmitTests.cpp
     tests/IO/DxfPrecisionTests.cpp)

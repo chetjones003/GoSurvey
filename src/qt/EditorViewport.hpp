@@ -225,4 +225,9 @@ private:
   QElapsedTimer m_RightHeld;
   QTimer m_RightTimer;
   QPoint m_RightGlobal;
+  /// `ZOOM Previous` view-history coalescing for wheel bursts and pan/orbit drags (issue #1799).
+  QElapsedTimer m_WheelHistoryTimer;
+  bool m_NavDragRecordedHistory = false;
+  void RecordViewHistoryForWheel();
+  void RecordViewHistoryForDrag();
 };
