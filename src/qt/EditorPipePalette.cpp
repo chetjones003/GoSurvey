@@ -12,7 +12,7 @@
 #include "CadCommands.hpp"
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
-#include <GoSurvey/Qt/QtAccent.hpp>
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 #include <GoSurvey/Geometry/brep.hpp>
 
@@ -248,56 +248,56 @@ void EditorWindow::ShowPipeFittingPalette() {
   auto* dialog = findChild<QDialog*>("pipeFittingPalette");
   const bool dark = !qApp->property("cadLightTheme").toBool();
   const auto applyPaletteStyle = [](QDialog* target, bool darkTheme) {
-    target->setStyleSheet(QtApplyAccent(darkTheme ? QString::fromLatin1(R"(
-      QDialog#pipeFittingPalette { background:#171b1e; color:#e6edf3; }
+    target->setStyleSheet(QtApplyTheme(darkTheme ? QString::fromLatin1(R"(
+      QDialog#pipeFittingPalette { background:@n3@; color:@n19@; }
       QLabel#pipeFittingRun {
-        background:#1f252b; color:#eef4f9; border:1px solid #2f3942;
+        background:@n4@; color:@n19@; border:1px solid @n5@;
         border-left:3px solid @strong@;
         border-top-left-radius:2px; border-bottom-left-radius:2px;
         border-top-right-radius:5px; border-bottom-right-radius:5px;
         padding:4px 8px; font-weight:600; font-size:11.5px;
       }
       QTabWidget#pipeFittingTabs::pane {
-        background:#14181c; border:1px solid #2b343d; border-radius:6px;
+        background:@n2@; border:1px solid @n5@; border-radius:6px;
       }
       QListWidget[pipeFittingList="true"] {
         background:transparent; border:0; outline:0; padding:3px;
       }
       QListWidget[pipeFittingList="true"]::item {
-        background:#1c2228; color:#e2ebf2; border:1px solid #2b343d;
+        background:@n3@; color:@n18@; border:1px solid @n5@;
         border-radius:5px; padding:4px 6px; margin:1px 0;
       }
       QListWidget[pipeFittingList="true"]::item:hover {
-        background:#28313a; border-color:@strong@; color:#ffffff;
+        background:@n5@; border-color:@strong@; color:@n20@;
       }
       QLabel[pipeFittingEmpty="true"] {
-        background:#1a2026; color:#8d9ca9; border:1px dashed #323c46;
+        background:@n3@; color:@n12@; border:1px dashed @n5@;
         border-radius:6px; padding:12px; font-size:11.5px;
       }
     )") : QString::fromLatin1(R"(
-      QDialog#pipeFittingPalette { background:#f3f5f8; color:#1f2730; }
+      QDialog#pipeFittingPalette { background:@n2@; color:@n19@; }
       QLabel#pipeFittingRun {
-        background:#ffffff; color:#1f2730; border:1px solid #cfd8e2;
+        background:@n1@; color:@n19@; border:1px solid @n4@;
         border-left:3px solid @strong@;
         border-top-left-radius:2px; border-bottom-left-radius:2px;
         border-top-right-radius:5px; border-bottom-right-radius:5px;
         padding:4px 8px; font-weight:600; font-size:11.5px;
       }
       QTabWidget#pipeFittingTabs::pane {
-        background:#ffffff; border:1px solid #cfd8e2; border-radius:6px;
+        background:@n1@; border:1px solid @n4@; border-radius:6px;
       }
       QListWidget[pipeFittingList="true"] {
         background:transparent; border:0; outline:0; padding:3px;
       }
       QListWidget[pipeFittingList="true"]::item {
-        background:#f8fafc; color:#1f2831; border:1px solid #dbe3ec;
+        background:@n1@; color:@n19@; border:1px solid @n3@;
         border-radius:5px; padding:4px 6px; margin:1px 0;
       }
       QListWidget[pipeFittingList="true"]::item:hover {
-        background:#f8e5cd; border-color:@strong@; color:#182028;
+        background:@selection@; border-color:@strong@; color:@n20@;
       }
       QLabel[pipeFittingEmpty="true"] {
-        background:#f8fafc; color:#647484; border:1px dashed #c8d2dc;
+        background:@n1@; color:@n12@; border:1px dashed @n4@;
         border-radius:6px; padding:12px; font-size:11.5px;
       }
     )"), darkTheme));
@@ -390,12 +390,9 @@ void EditorWindow::ShowPipeFittingPalette() {
       QSettings().setValue("editor/pipeFittingPaletteGeometry", dialog->saveGeometry());
     });
 
-    const QByteArray saved = QSettings().value("editor/pipeFittingPaletteGeometry").toByteArray();
-    if (saved.isEmpty() || !dialog->restoreGeometry(saved)) {
-      // First use: beside the drawing's right edge, clear of the ribbon.
-      const QPoint topRight = mapToGlobal(QPoint(width(), 0));
-      dialog->move(std::max(0, topRight.x() - dialog->width() - 24), topRight.y() + 170);
-    }
+    // First use opens centred on the screen like any other window.
+    if (const QByteArray saved = QSettings().value("editor/pipeFittingPaletteGeometry").toByteArray(); !saved.isEmpty())
+      dialog->restoreGeometry(saved);
   }
   applyPaletteStyle(dialog, dark);
   if (!dialog->isVisible()) {
@@ -508,29 +505,29 @@ void EditorWindow::FillPipeFittingMenu(QMenu* menu) {
   const bool dark = !qApp->property("cadLightTheme").toBool();
   auto* host = new QWidget(menu);
   host->setObjectName("pipeFittingMenuHost");
-  host->setStyleSheet(QtApplyAccent(dark ? QString::fromLatin1(R"(
+  host->setStyleSheet(QtApplyTheme(dark ? QString::fromLatin1(R"(
     QWidget#pipeFittingMenuHost { background:transparent; }
     QLabel[pipeMenuHeading="true"] {
-      color:#9eb0bf; font-size:10.5px; font-weight:700; padding:4px 2px 2px 2px;
+      color:@n14@; font-size:10.5px; font-weight:700; padding:4px 2px 2px 2px;
     }
     QToolButton[pipeMenuTile="true"] {
-      background:#222930; color:#e4edf3; border:1px solid #323c46; border-radius:6px;
+      background:@n4@; color:@n19@; border:1px solid @n5@; border-radius:6px;
       padding:4px 3px; font-size:10.5px;
     }
     QToolButton[pipeMenuTile="true"]:hover {
-      background:#3c2a15; border-color:@strong@; color:#fff8f0;
+      background:@selection@; border-color:@strong@; color:#fff8f0;
     }
   )") : QString::fromLatin1(R"(
     QWidget#pipeFittingMenuHost { background:transparent; }
     QLabel[pipeMenuHeading="true"] {
-      color:#5b6b7a; font-size:10.5px; font-weight:700; padding:4px 2px 2px 2px;
+      color:@n13@; font-size:10.5px; font-weight:700; padding:4px 2px 2px 2px;
     }
     QToolButton[pipeMenuTile="true"] {
-      background:#f6f8fb; color:#1f2831; border:1px solid #d2dbe4; border-radius:6px;
+      background:@n2@; color:@n19@; border:1px solid @n4@; border-radius:6px;
       padding:4px 3px; font-size:10.5px;
     }
     QToolButton[pipeMenuTile="true"]:hover {
-      background:#f8e5cd; border-color:@strong@; color:#182028;
+      background:@selection@; border-color:@strong@; color:@n20@;
     }
   )"), dark));
   auto* layout = new QVBoxLayout(host);

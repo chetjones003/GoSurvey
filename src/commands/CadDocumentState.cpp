@@ -519,6 +519,7 @@ void ClearCadGeometry(AppCommandState& st) {
   st.dwgImportedLightListPresent = false;
   st.dwgImportedLightListDictKey.clear();
   st.solidDisplayCache.clear();
+  st.solidDisplayIndex.clear();
   st.solidDisplayGeometry.solids.clear();
   st.surfaceDisplayCache.clear();
   st.surfaceWatershedCache.clear();
@@ -528,6 +529,8 @@ void ClearCadGeometry(AppCommandState& st) {
   st.surfaceRebuildAsync.clear();
   st.blockRefWorldSolids.clear();
   st.blockRefWorldSolidAttrs.clear();
+  st.blockRefWorldSolidCache.clear();
+  st.blockRefDefSolidsHeld.clear();
   st.blockRefWorldSolidsSig = 0;
   st.pipeRunWorldSolids.clear();
   st.pipeRunWorldSolidAttrs.clear();

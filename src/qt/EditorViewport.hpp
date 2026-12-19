@@ -34,6 +34,7 @@ public:
   EditorViewport(AppCommandState& state, std::vector<std::string>& log, QWidget* parent);
   ~EditorViewport() override;
   std::function<void()> changed;
+  std::function<void()> refreshRequested;  // Refresh without clearing dynamic input.
   std::function<void()> thumbnailReady;
   /// The Pipe Fittings palette's part pictures changed (REQ-350 (e)); called from inside a paint.
   std::function<void()> partThumbnailsChanged;
@@ -57,11 +58,14 @@ public:
   /// A press at 'point' on the ViewCube (face, arrow or home) sets the view it stands for.
   void ClickViewCube(QPointF point);
   void SetGrid(bool enabled) { m_Grid = enabled; update(); }
+  QColor ModelBackgroundColor() const;
+  int SurveyPointAt(QPointF position) const;
   void InvalidateGeometry();
   void CancelSelectionBox();
   void SyncSelectionBoxAnchor();
   bool CancelGripEdit();
   bool IsRendererReady() const { return m_Ready; }
+  bool VerifyFullViewportCrosshair();
   void BeginWindowResizePreview();
   void EndWindowResizePreview();
   void UpdateWindowResizePreviewGeometry();
@@ -79,7 +83,16 @@ protected:
   void enterEvent(QEnterEvent* event) override;
   void leaveEvent(QEvent* event) override;
 private:
+  void PaintViewportFrame(int width, int height, bool thumbnail, const QElapsedTimer& frameTimer);
+  void CaptureRecentDrawingThumbnail(QPainter& painter, int width, int height, const QColor& background);
   void DrawCursor(QPainter& painter);
+  void DrawObjectTracking(QPainter& painter);
+  void DrawConstraintGuide(QPainter& painter);
+  [[nodiscard]] std::optional<ray3d::Vec3> DraftAnchor() const;
+  void ApplyObjectTracking(bool snapping, float tolWorld);
+  [[nodiscard]] bool CursorLeftTrackPoints() const;
+  void ArmTrackingDwell();
+  void ToggleTrackPoint();
   viewcube::Scene CubeScene() const;
   bool OverViewCube(QPointF point) const;
   /// Model space, or a layout viewport being edited in place.
@@ -95,6 +108,7 @@ private:
   void Cleanup();
   bool WorldPoint(QPointF point, ray3d::Vec3& world) const;
   bool DrawPaperViewportClipMask(const QPainterPath& path, int framebufferWidth, int framebufferHeight);
+  void DrawRenderedFrame(const QRect& target, int framebufferWidth, int framebufferHeight);
   bool ViewPoint(QPointF point, ray3d::Vec3& world) const;
   void CommitPendingIdleSelectionClick(Qt::KeyboardModifiers modifiers);
   void ClearTransientInput();
@@ -142,6 +156,8 @@ private:
   ray3d::Vec3 m_Cursor;
   void DragAnnotationGrip(bool leftHeld);
   void PaintSurveyPointGrips(QPainter& painter) const;
+  /// Issue #1814: the padlock a selected object on a locked layer shows in place of its grips.
+  static void PaintLockedObjectBadge(QPainter& painter, double x, double y);
   bool StartSurveyPointGrip(QPointF screen);
   void UpdateSurveyPointGrip(QPointF screen);
   void FinishSurveyPointGrip();
@@ -166,6 +182,23 @@ private:
   std::optional<SurveyPointGripDrag> m_SurveyPointGripDrag;
   bool AnnotationGripCursor(const CadAnnotation& ann, double* x, double* y) const;
   CadSnap::Hit m_Snap;
+  /// Object snap tracking (OTRACK): the centre whose outline is under the cursor, the points acquired
+  /// since the last pick (oldest first, at most kMaxTrackPoints), and the path the cursor is locked to.
+  /// A point is acquired, or dropped again, by resting the cursor on it for kTrackDwellMs.
+  CadSnap::Hit m_TrackHint;
+  std::vector<ray3d::Vec3> m_TrackPoints;
+  CadSnap::TrackingHit m_Tracking;
+  AppCommandState::Kind m_TrackCommand = AppCommandState::Kind::None;
+  QTimer m_TrackDwellTimer;
+  ray3d::Vec3 m_TrackDwellPoint{};
+  bool m_TrackDwellArmed = false;    ///< the cursor is resting on m_TrackDwellPoint
+  bool m_TrackDwellDone = false;     ///< ...and it has already been toggled this rest
+  bool m_TrackDwellFromHint = false; ///< ...seen only as an outline's centre, which can acquire but never drop
+  static constexpr std::size_t kMaxTrackPoints = 7;  // AutoCAD keeps seven
+  QPointF m_TrackDwellRestAt;       ///< where the pointer was when the current rest began
+  static constexpr int kTrackDwellMs = 250;
+  static constexpr double kTrackRestPx = 3.0;  ///< pointer travel that restarts the rest
+  static constexpr double kTrackReleasePx = 120.0;  ///< margin around the points before moving away clears them
   bool m_Ready = false;
   bool m_CleanupComplete = false;
   bool m_ResizePreview = false;

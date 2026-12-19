@@ -253,17 +253,18 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       PushRubberSegViewRel(rubberLines, ls->angle.pickRefX1, ls->angle.pickRefY1, curXf, curYf, 0., 0.,
                            zc, zc);
     else if (ls->angle.pickPhase == SAP::WaitAdjustOrCommit) {
-      const float th = MathAngleRadFromBearingCwNorthDeg(ls->angle.pickDraftBearingDeg);
-      const float ux = std::cos(th);
-      const float uy = std::sin(th);
-      float lx = curXf;
-      float ly = curYf;
+      const double th = MathAngleRadFromBearingCwNorthDegD(ls->angle.pickDraftBearingDeg);
+      const double ux = std::cos(th);
+      const double uy = std::sin(th);
+      double lx = curX;
+      double ly = curY;
       ApplySegmentAngleLockToWorldPick(cmd.anchorX, cmd.anchorY, ux, uy, &lx, &ly, false);
       PushRubberSegViewRel(rubberLines, cmd.anchorX, cmd.anchorY, lx, ly, 0., 0., cmd.anchorZ,
                            zc);
     } else {
-      float lx = curXf;
-      float ly = curYf;
+      // double, like the commit path (ADR-054), so an ORTHO lock previews on the anchor's own axis.
+      double lx = curX;
+      double ly = curY;
       float lz = zc;
       if (ls->angle.lockActive)
         ApplySegmentAngleLockToWorldPick(cmd.anchorX, cmd.anchorY, ls->angle.lockUx, ls->angle.lockUy, &lx, &ly,
@@ -281,8 +282,8 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
 
   if (const auto* pls = cmd.sessionAs<stepengine::PolylineSession>();
       pls && pls->phase == stepengine::PolylinePhase::NeedNextPoint) {
-    float lx = curXf;
-    float ly = curYf;
+    double lx = curX;  // double like the commit path (ADR-054)
+    double ly = curY;
     using SAP = stepengine::SegmentAnglePickPhase;
     const auto& d = pls->draftVerts;
     // REQ-316 / ADR-047: preview an arc-mode segment as a curve, not a chord — both the segments
@@ -314,11 +315,11 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       PushRubberSegViewRel(rubberLines, pls->angle.pickRefX1, pls->angle.pickRefY1, curXf, curYf, 0., 0.,
                            zc, zc);
     else if (pls->angle.pickPhase == SAP::WaitAdjustOrCommit) {
-      const float th = MathAngleRadFromBearingCwNorthDeg(pls->angle.pickDraftBearingDeg);
-      const float ux = std::cos(th);
-      const float uy = std::sin(th);
-      lx = curXf;
-      ly = curYf;
+      const double th = MathAngleRadFromBearingCwNorthDegD(pls->angle.pickDraftBearingDeg);
+      const double ux = std::cos(th);
+      const double uy = std::sin(th);
+      lx = curX;
+      ly = curY;
       ApplySegmentAngleLockToWorldPick(cmd.anchorX, cmd.anchorY, ux, uy, &lx, &ly, false);
       PushRubberSegViewRel(rubberLines, cmd.anchorX, cmd.anchorY, lx, ly, 0., 0., cmd.anchorZ,
                            zc);
@@ -352,15 +353,15 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       PushRubberSegViewRel(rubberLines, d[i], d[i + 1], d[i + 3], d[i + 4], 0., 0., d[i + 2], d[i + 5]);
 
     if (!d.empty()) {
-      const float ax = d[d.size() - 3];
-      const float ay = d[d.size() - 2];
-      const float az = d[d.size() - 1];
+      const double ax = d[d.size() - 3];
+      const double ay = d[d.size() - 2];
+      const float az = static_cast<float>(d[d.size() - 1]);
       if (fls->pendingPoint) {
         PushRubberSegViewRel(rubberLines, ax, ay, fls->pendingX, fls->pendingY,
                              0., 0., az, fls->pendingDefaultZ);
       } else {
-        float lx = curXf;
-        float ly = curYf;
+        double lx = curX;
+        double ly = curY;
         float lz = zc;
         ApplyOrthoConstrainFromAnchor(cmd, ax, ay, &lx, &ly, orthoEnabled, az, cmd.uiCursorWorldZ, &lz);
         PushRubberSegViewRel(rubberLines, ax, ay, lx, ly, 0., 0., az, lz);

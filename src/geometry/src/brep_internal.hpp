@@ -254,8 +254,12 @@ bool PointInPolygon3D(const Vec3& hit, const std::vector<Vec3>& ring, const Vec3
 bool PointInPlanarSolid(const Vec3& p, const Solid& s, double scale);
 bool AabbsOverlap(const Solid& a, const Solid& b, double eps);
 bool ClassifyCylinder(const Solid& s, CylinderShape* out);
+bool TrySubtractCoaxialBore(const Solid& base, const CylinderShape& cutter, Solid* out);
 bool AllFacesPlanar(const Solid& s);
-bool BuildCoaxialStack(const ucs::Ucs& frame, const std::vector<double>& z, const std::vector<double>& rOutLo, const std::vector<double>& rOutHi, const std::vector<double>& rIn, Solid* out, Problem* outWhy);
+bool BuildCoaxialStack(const ucs::Ucs& frame, const std::vector<double>& z,
+                      const std::vector<double>& rOutLo, const std::vector<double>& rOutHi,
+                      const std::vector<double>& rIn, Solid* out, Problem* outWhy,
+                      const std::vector<double>& rInHi = {});
 bool BuildBore(const Solid& planar, int entryFace, const Vec3& entryC, const Vec3& nEntry, double radius, bool through, int exitFace, const Vec3& exitC, double blindDepth, Solid* out, Problem* outWhy);
 bool BuildSteppedBore(const Solid& planar, int entryFace, const Vec3& entryC, const Vec3& nEntry, const std::vector<double>& radii, const std::vector<Vec3>& internalShoulders, int exitFace, const Vec3& exitC, Solid* out, Problem* outWhy);
 bool ClassifySphere(const Solid& s, SphereShape* out);

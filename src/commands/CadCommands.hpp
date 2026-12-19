@@ -174,6 +174,13 @@ struct SelectedEntity {
   int index = 0; ///< Entity index in the parallel container for \p type
 };
 
+struct DrawingOutlier {
+  SelectedEntity entity;
+  bool surveyPoint = false;
+  ray3d::Vec3 min, max;
+  double distance = 0.;  ///< Plan distance from the cluster center to the furthest corner of the bounds.
+};
+
 /// One CAD entity within the pick aperture, with the metrics used to break ties.
 struct CadPickCandidate {
   SelectedEntity entity{};
@@ -270,6 +277,7 @@ struct AppCommandState;
 inline constexpr int FirstDrawingTabIndex() { return 1; }
 
 const CadLayerRow* FindDrawingLayerRowCi(const AppCommandState& st, const std::string& layerName);
+std::string EnsureDrawingLayer(AppCommandState& st, const std::string& name);
 
 float EffectiveEntityTransparency01(const EntityAttributes& e, const CadLayerRow* layer);
 
@@ -400,7 +408,6 @@ struct CadExtendedGeometryInput {
   const std::vector<int>* featureLineOffsets = nullptr;
   const std::vector<uint8_t>* featureLineClosed = nullptr;
   const std::vector<EntityAttributes>* featureLineAttrs = nullptr;
-  const std::vector<CadLayerRow>* drawingLayers = nullptr;
   /// Sorted stable entity ids hidden by object isolation (REQ-084 (d), ADR-034); nullptr or empty
   /// means nothing is hidden. Carried here rather than as another `RenderScene` parameter — that
   /// signature is already long, and this struct is exactly "the extra per-entity data the renderer
@@ -878,6 +885,7 @@ struct AppCommandState {
     case Kind::Table:         return "TABLE";
     case Kind::PointTable:    return "ADDPOINTTABLE";
     case Kind::StationOffsetPick: return "GETSTATIONOFFSET";
+    case Kind::AddLineLabels: return "ADDLINELABELS";
     case Kind::Text:          return "TEXT";
     case Kind::Mtext:         return "MTEXT";
     case Kind::Mleader:          return "MLEADER";
@@ -1244,6 +1252,9 @@ struct AppCommandState {
   DrawingDisplaySettings defaultDrawingDisplay;
 
   bool objectSnapEnabled = true;
+  /// Object snap tracking (OTRACK, F11): hovering an object's outline acquires its centre as a
+  /// temporary tracking point, and the cursor locks onto horizontal/vertical paths through it.
+  bool objectSnapTracking = true;
   bool objectSnapEndpoint = true;
   bool objectSnapMidpoint = true;
   bool objectSnapCenter = true;
@@ -1290,7 +1301,8 @@ struct AppCommandState {
   bool objectSnap3dCenterFace = false;    ///< Centroid of a face — every SurfaceKind, including Nurbs.
   bool objectSnap3dKnot = false;          ///< A NURBS (freeform) face's knot points.
   bool objectSnap3dPerpendicular = false; ///< Foot of the perpendicular from a command reference onto a planar face.
-  /// Screen-space aperture (pixels) for object snap tolerance and related viewport picks.
+  /// Screen-space aperture diameter (pixels). Object snaps accept a point within half of it — a
+  /// circle around the cursor; related viewport picks use the whole value as a radius.
   float objectSnapAperturePx = 14.f;
   /// Half-size in screen pixels for green object-snap glyphs (square / triangle / circle overlay).
   float objectSnapGlyphHalfPx = 15.f;
@@ -1327,6 +1339,7 @@ struct AppCommandState {
   /// owned by the application loop, so `AppCommandState` gains no thread and stays copyable.
   update::UpdatePrefs updatePrefs;
 #include "alignment/CadAlignmentStateFields.hpp"
+#include "annotation/CadLineLabelStateFields.hpp"
 
 #include "connect/CadBlockConnectStateFields.hpp"
 
@@ -1618,7 +1631,13 @@ bool CanUndo(const AppCommandState& st);
 bool CanRedo(const AppCommandState& st);
 
 
+/// Refreshes dynamic point tables from their points and groups: values, rows, and split segments.
+void RefreshSurveyPointTableValues(AppCommandState& st);
+/// Erases table \p tableIndex, keeping the selection and an open cell editor in step.
+void EraseCadTableAtIndex(AppCommandState& st, size_t tableIndex);
+
 inline void BumpCadGpuCache(AppCommandState& st) {
+  RefreshSurveyPointTableValues(st);
   ++st.cadGpuRevision;
   ++st.cadGpuCacheRevision;
 }
@@ -1633,6 +1652,7 @@ inline void BumpCadGpuCacheOnly(AppCommandState& st) { ++st.cadGpuCacheRevision;
 #include "ucs/CadUcsViewSessions.hpp"
 #include "gizmo/CadGizmoGeoPropSessions.hpp"
 #include "blocks/CadBlocksSessions.hpp"
+#include "blocks/CadPointMarkerLibrary.hpp"  // point-style block markers (survey point styles)
 #include "misc/CadMiscSessions.hpp"
 
 /// Keeps per-entity attribute vectors sized to match geometry counts (used by Properties and select-similar).
@@ -1687,8 +1707,9 @@ void StartTableCommand(AppCommandState& st, std::vector<std::string>& log);
 /// ADDPOINTTABLE (REQ-474): opens the point table dialog in the Qt editor, or runs typed prompts.
 void StartAddPointTableCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Continues ADDPOINTTABLE with points chosen in the dialog; returns false (and logs why) when none apply.
+/// A dynamic table follows \p groups' membership as well as the individual \p ids.
 bool BeginAddPointTableWithPoints(AppCommandState& st, const std::string& styleName, std::vector<int> ids,
-                                  std::vector<std::string>& log);
+                                  std::vector<std::string>& log, const std::vector<std::string>& groups = {});
 void ExecutePdModeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecutePdSizeCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void CommitCadPointAt(AppCommandState& st, double x, double y, double z, std::vector<std::string>& log);
@@ -1720,6 +1741,7 @@ void ApplyUcsWorld(AppCommandState& st, std::vector<std::string>& log);
 #include "ucs/CadUcsCommands.hpp"
 
 #include "draw/CadDrawCommands.hpp"
+#include "annotation/CadLineLabels.hpp"
 
 
 void StartTraverseEditorCommand(AppCommandState& st, std::vector<std::string>& log);
@@ -1776,6 +1798,12 @@ void ClearPendingViewportZoom(AppCommandState& st);
 /// StartZoomExtentsCommand it has no active-command guard: the REQ-120 middle double-click is a
 /// transparent view operation and changes the camera only.
 void RequestZoomExtents(AppCommandState& st);
+/// The view for a Recent drawings thumbnail: zoom extents, or the main cluster when an outlying group
+/// would shrink it to a few pixels. \p outZoom receives the matching viewportZoom.
+Camera RecentDrawingCamera(const AppCommandState& state, float aspect, float* outZoom = nullptr);
+std::optional<std::vector<DrawingOutlier>> FindOutliers(const AppCommandState& st, std::vector<std::string>& log);
+void FocusDrawingOutliers(AppCommandState& st, const std::vector<DrawingOutlier>& outliers, float zoomFactor = 1.f);
+std::vector<std::string> DescribeModelEntity(const AppCommandState& st, const SelectedEntity& entity);
 
 void StartZoomExtentsCommand(AppCommandState& st, std::vector<std::string>& log);
 
@@ -1849,10 +1877,23 @@ void ToggleSubObjectSelection(AppCommandState& st, const SelectedSubObject& pick
 /// is not drawn, so it neither answers nor hides a solid behind it.
 ///
 /// \p facesPickable false skips the triangles entirely — no face answers and nothing occludes —
-/// which is what a 2D Wireframe view shows.
+/// which is what a 2D Wireframe view shows. With nothing occluding, the solid whose edge or vertex
+/// passes nearest the ray answers, and depth only breaks a tie (issue #1796).
+///
+/// \p skipSolids names solids that neither answer nor hide anything, such as SUBTRACT's source while
+/// it asks what to subtract.
+/// Two pick distances (world units) this close are a tie, broken by depth (issue #1796).
+inline constexpr double kPickDistanceTie = 1e-6;
+
+/// Whether solid \p index is in \p skipSolids (null skips nothing).
+[[nodiscard]] inline bool PickSkipsSolid(const std::vector<int>* skipSolids, int index) {
+  return skipSolids && std::find(skipSolids->begin(), skipSolids->end(), index) != skipSolids->end();
+}
+
 [[nodiscard]] bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
                                              const solidpick::Tolerance& tol, SelectedSubObject* out,
-                                             solidpick::Pick* outPick = nullptr, bool facesPickable = true);
+                                             solidpick::Pick* outPick = nullptr, bool facesPickable = true,
+                                             const std::vector<int>* skipSolids = nullptr);
 
 /// ONE sub-object click, whole: pick along \p ray, apply the mutual-exclusion rule, update the
 /// store, and say what happened. Returns true when something was picked.
@@ -1931,13 +1972,14 @@ void ClearPendingOneShotObjectSnap(AppCommandState& st);
 /// Called from UI when COPY survey duplicate-ID modal closes (\p applySurveyDup runs duplication).
 void ApplyCopySurveyDuplicateModalResult(AppCommandState& st, bool applySurveyDup, std::vector<std::string>& log);
 
-bool SubmitLineVertex(AppCommandState& st, float x, float y, std::vector<std::string>& log);
+/// \p x / \p y are local storage coordinates, kept in double to the store (ADR-054).
+bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 
 /// REQ-316 / ADR-047: the bulge for the segment leaving the last POLYLINE draft vertex if the next
 /// point were (x,y). 0 in LINE mode; in ARC mode the arc is tangent to the previous segment unless
 /// a radius or included angle was typed. Shared by the vertex-commit path and the live preview so
 /// the drawn arc matches the committed one exactly.
-float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, float x, float y);
+float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y);
 
 /// Viewport left-click during active commands.
 ///
@@ -2053,7 +2095,8 @@ GoSurvey::Document::EntityBoundsContext CadEntityBoundsContext(const AppCommandS
 /// \ref ComputeWorldExtents samples (arcs, ellipses, polyline bulges, tilted circles), so with nothing
 /// skipped the two can still differ by that sampling.
 bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double* outMxX, double* outMnY,
-                               double* outMxY, int* outSkipped, const Viewport* vpFilter = nullptr);
+                               double* outMxY, int* outSkipped, const Viewport* vpFilter = nullptr,
+                               double outlierTailFraction = 0.05);
 // The camera side of zoom-extents is `zoomframing::FrameWorldRect` (ZoomFraming.hpp) — pure, shared
 // by every fit path, and tested there (REQ-122).
 
@@ -2062,7 +2105,7 @@ bool ComputeRobustWorldExtents(const AppCommandState& st, double* outMnX, double
 /// with its elevation range. Far outliers are dropped by the same plan-centre rule. False when there
 /// is nothing to frame.
 bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax,
-                           int* outSkipped);
+                           int* outSkipped, double outlierTailFraction = 0.05);
 
 /// The box the section-clip indicator is sized to cover (REQ-341, D-2026-09-16-b), in storage
 /// coordinates: the drawing's extents as ZOOM EXTENTS measures them — every entity kind the clip can

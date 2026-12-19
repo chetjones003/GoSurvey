@@ -55,6 +55,43 @@ void AppendUtf8(std::string* out, unsigned long cp) {
 
 }  // namespace
 
+// Convert AutoCAD TEXT/MTEXT "%%" control codes to plain text: %%d→°, %%p→±, %%c→Ø,
+// %%%→%, and underline/overline/strike toggles (%%u %%o %%k) are dropped. %%nnn → ASCII char.
+std::string AcadTextPercentCodesToPlain(const std::string& in) {
+  std::string out;
+  out.reserve(in.size());
+  for (size_t i = 0; i < in.size();) {
+    if (in[i] == '%' && i + 2 < in.size() && in[i + 1] == '%') {
+      const char code = static_cast<char>(std::tolower(static_cast<unsigned char>(in[i + 2])));
+      switch (code) {
+        case 'd': out += "\xC2\xB0"; i += 3; continue;  // degree °
+        case 'p': out += "\xC2\xB1"; i += 3; continue;  // plus/minus ±
+        case 'c': out += "\xC3\x98"; i += 3; continue;  // diameter Ø
+        case '%': out += "%";        i += 3; continue;
+        case 'u': case 'o': case 'k': i += 3; continue; // underline/overline/strike toggles
+        default: break;
+      }
+      // %%nnn numeric ASCII code (up to 3 digits)
+      if (std::isdigit(static_cast<unsigned char>(in[i + 2]))) {
+        int val = 0, n = 0;
+        size_t k = i + 2;
+        while (k < in.size() && n < 3 && std::isdigit(static_cast<unsigned char>(in[k]))) {
+          val = val * 10 + (in[k] - '0');
+          ++k;
+          ++n;
+        }
+        if (val > 0 && val < 256)
+          out.push_back(static_cast<char>(val));
+        i = k;
+        continue;
+      }
+    }
+    out.push_back(in[i]);
+    ++i;
+  }
+  return out;
+}
+
 std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
   struct State {
     std::string font;
@@ -198,7 +235,8 @@ std::string AcadMtextToRichWire(const std::string& in, double objectHeight) {
       const char n = in[i + 1];
       std::size_t end = 0;
       switch (n) {
-        case 'P': case 'n': emit('\n'); listDepth = 0; i += 2; continue;
+        // \X splits a dimension's text into the part above its line and the part below; shown as a line break.
+        case 'P': case 'n': case 'X': emit('\n'); listDepth = 0; i += 2; continue;
         case '~': emit(' ');  i += 2; continue;
         case '\\': emit('\\'); i += 2; continue;
         case '{': emit('{'); i += 2; continue;

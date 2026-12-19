@@ -2,11 +2,14 @@
 
 #include <string>
 
+/// Decode AutoCAD TEXT percent escapes. Underlining is stored separately from the text.
+std::string AcadTextPercentCodesToPlain(const std::string& in);
+
 // AutoCAD MTEXT inline codes (\P, \L, \f…;, { }, %%d, …) on the way in and out of DXF and DWG files.
 // GoSurvey keeps MTEXT as its own rich wire ([[b]], [[font:…]]; see MtextRichFormat.hpp) with real
 // line breaks, so files are converted at the boundary. Field codes (%<…>%) pass through untouched.
 
-/// AutoCAD MTEXT contents to the GoSurvey rich wire. Keeps \P as a line break, \~ as a space, the
+/// AutoCAD MTEXT contents to the GoSurvey rich wire. Keeps \P, and a dimension text's \X, as a line break, \~ as a space, the
 /// \\ \{ \} escapes, \U+XXXX characters, \L/\l underline and \f font, bold and italic, \O overline, \K
 /// strikethrough, \C and \c colour, \H height (an absolute one as a factor of \p objectHeight), \W width,
 /// \Q oblique, \T tracking and a paragraph's \pxq alignment; reads \S as a superscript ("top^"), a subscript

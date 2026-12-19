@@ -19,6 +19,37 @@ time. Current GoSurvey drawings use DWG.
 
 ---
 
+## 0.8.84
+
+- Typed Z coordinates now use the absolute elevation in level frames and the UCS Z in tilted frames, and solid and pipe commands correctly place points in a tilted UCS.
+- ORTHO now follows the screen-aware UCS axes in orbited views, and drafting guides no longer obscure the line from its start point to the cursor.
+- Center object snaps can now find circular and elliptical solid rims, including through the Shift+right-click Center override.
+- REVOLVE can create hollow solids from straight-edged profiles, and SUBTRACT supports coaxial stepped bores and socket cuts in cylindrical, stepped, or tapered flanges.
+- In 2D Wireframe, picks now favor the object nearest the cursor; during SUBTRACT, picking skips the source solids so you can select cutters or start a selection window.
+- Tab-locked dynamic input now remains available through viewport refreshes while the shortcut menu is opening or being dismissed.
+- The Start workspace and Settings have been refreshed with drawing cards, previews, project actions, more preferences, and a model background color setting; the window chrome and crosshair have also been refined.
+
+## 0.8.66
+
+- Lines and polylines are now exactly the length you type, and clicked or snapped points stay exactly where you put them. Previously a typed distance such as 7.699 could be drawn as 7.6988.
+- Typed bearings are exact, and DIST, INVERSE and ID report exact distances and coordinates.
+- DXF export no longer rounds line endpoints.
+- Drawings with many fittings stay responsive. Placing, moving and hovering over fittings no longer slows down as more are added.
+
+## 0.8.64
+
+- Import supported Civil 3D alignments from DWG, edit their geometry and station equations, and assign design criteria. GoSurvey reports unsupported alignment content.
+- Recognize printed coordinates in scanned PDF regions, then review and correct the results before adding geometry.
+- DWG import places tilted lightweight polylines at the correct coordinates, and exported drawings reopen at the saved view.
+- Text editing adds text style controls, improved MTEXT lists, and typing options. Civil 3D survey point labels retain their styles and visibility and can be repositioned with grips.
+- Civil 3D DWG imports retain supported TIN triangles and surface names, and LandXML imports retain visible faces. Surface hover information is clearer.
+- Cursor prompts and the command line show steps, options, defaults, and typed values more consistently. Drawing tabs and editor panel spacing have also been updated.
+- PDF plots clip text to viewport boundaries, handle custom borders and viewports that are turned off more accurately, and report output failures.
+- Use grips to stretch joined objects, add or remove polyline vertices, and move straight segments. Manage annotative scales in a dedicated window and select SHX text more accurately.
+- Press F11 or use the status bar to toggle object snap tracking and align the cursor from temporary tracking points while entering a point.
+- The fitting library adds 124 ASME B16.5 Class 150 flanges across six flange types and nominal sizes from 0.5 to 24 inches.
+- DWG round trips preserve more drawing settings and supported native tables. GoSurvey warns about known data loss before overwriting a drawing, and DXF export handles point attributes, true colors, and hatch boundaries more accurately.
+
 ## 0.8.53
 
 - The Start page and What's New page now display correctly at larger Windows text sizes.

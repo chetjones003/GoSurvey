@@ -1,6 +1,7 @@
 #pragma once
 
 #include <GoSurvey/Document/Linetype.hpp>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -230,6 +231,21 @@ struct DrawingContent : CadDrawingEntityStore {
   /// Plot scale: one plotted inch equals this many drawing units (e.g. 50 for 1 inch = 50 feet).
   /// Per tab and undoable (REQ-357).
   float modelUnitsPerPlottedInch = 50.f;
+  /// What GoSurvey keeps from the AutoCAD drawing this one was opened from (issue #1788). A DWG
+  /// save writes the header values back, so a round trip keeps them, and reports the Civil 3D
+  /// content it cannot keep. Unset for a drawing GoSurvey created.
+  struct SourceDrawing {
+    bool present = false;
+    int insUnits = 0;          ///< The file's own INSUNITS, which may be one GoSurvey does not offer (21 = US survey feet).
+    int importedInsUnits = 0;  ///< drawingInsUnits right after the open; if the user changes the unit, theirs wins.
+    int measurement = 0;       ///< MEASUREMENT: 0 = imperial, 1 = metric.
+    int linearUnits = 2;       ///< LUNITS.
+    int linearPrecision = 4;   ///< LUPREC.
+    std::array<double, 2> limitsMin{}, limitsMax{};
+    /// Source entities and dictionary objects the DWG writer cannot preserve, by DXF class.
+    std::vector<std::pair<std::string, int>> skippedClasses;
+  };
+  SourceDrawing sourceDrawing;
   /// The drawing's Drawing Settings (REQ-357): per tab, undoable, saved in the trailer JSON.
   DrawingSettings drawingSettings;
   DrawingDisplaySettings display;

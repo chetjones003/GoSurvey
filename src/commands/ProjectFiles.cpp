@@ -335,7 +335,7 @@ bool CompleteProjectAttach(AppCommandState& st, AttachAnswer answer, std::vector
 }
 
 void SyncProjectFilesOnSave(AppCommandState& st, int tabIdx, const std::string& savedPath,
-                            std::vector<std::string>& log) {
+                            const DrawingContent& content, std::vector<std::string>& log) {
   if (tabIdx < 1 || tabIdx >= static_cast<int>(st.drawingTabs.size()))
     return;
   Session* s = FindSessionMut(st, st.drawingTabs[static_cast<size_t>(tabIdx)].projectUid);
@@ -345,17 +345,17 @@ void SyncProjectFilesOnSave(AppCommandState& st, int tabIdx, const std::string& 
   if (rel.empty())
     return;
   std::vector<projfiles::Attached> clouds, pdfs;
-  for (const auto& pc : st.drawing.cadPointClouds)
+  for (const auto& pc : content.cadPointClouds)
     if (pc && !pc->sourcePath.empty())
       clouds.push_back({fs::u8path(pc->sourcePath), {}});
   // REQ-511 image paths use the same project-file association lifecycle as point-cloud sources;
   // their placements remain in the drawing trailer's modelImages array.
-  for (const CadRasterImage& image : st.drawing.cadRasterImages)
+  for (const CadRasterImage& image : content.cadRasterImages)
     if (!image.path.empty()) clouds.push_back({fs::u8path(image.path), {}});
-  for (const PdfAttachment& a : st.drawing.pdfAttachments)
+  for (const PdfAttachment& a : content.pdfAttachments)
     if (!a.filePath.empty())
       pdfs.push_back({fs::u8path(a.filePath),
-                      PdfPlacementToJson(a, st.drawing.worldDocumentOriginX, st.drawing.worldDocumentOriginY).dump()});
+                      PdfPlacementToJson(a, content.worldDocumentOriginX, content.worldDocumentOriginY).dump()});
   if (!projfiles::SyncDrawing(&s->project, rel, clouds, pdfs))
     return;
   std::string err;

@@ -115,7 +115,7 @@ bool CopyDwgWithGoSurveyPayload(const char* srcUtf8, const char* dstUtf8, const 
   std::string oldJson;
   if (TryGoSurveyDwgPayloadFromBytes(bytes, oldJson))
     bytes.resize(bytes.size() - kFooter - oldJson.size());  // the body only: the old trailer is replaced
-  const std::string json = SerializeGoSurveyJson(st);
+  const std::string json = SerializeGoSurveyJson(st, /*preserveNativeDwgObjects=*/true);
   bytes += json;
   std::uint64_t n = static_cast<std::uint64_t>(json.size());
   for (int i = 0; i < 8; ++i)
@@ -149,6 +149,15 @@ bool CopyDwgWithGoSurveyPayload(const char* srcUtf8, const char* dstUtf8, const 
     return false;
   }
   return true;
+}
+
+bool DwgFileHasGoSurveyPayload(const char* pathUtf8) {
+  if (pathUtf8 == nullptr) return false;
+  std::ifstream in(std::filesystem::u8path(pathUtf8), std::ios::binary | std::ios::ate);
+  if (!in || in.tellg() < static_cast<std::streamoff>(kFooter)) return false;
+  char magic[kMagicLen];
+  in.seekg(-static_cast<std::streamoff>(kMagicLen), std::ios::end);
+  return in.read(magic, kMagicLen) && std::memcmp(magic, kMagic, kMagicLen) == 0;
 }
 
 bool TryGoSurveyDwgPayloadFromBytes(std::string_view fileBytes, std::string& jsonOut) {
@@ -255,7 +264,50 @@ const char* DrawingSaveRefusal(const AppCommandState& st) {
   return nullptr;
 }
 
-bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log) {
+std::shared_ptr<const AppCommandState> CaptureDwgSaveInput(const AppCommandState& state, DwgSaveVersion version) {
+  auto copy = std::make_shared<AppCommandState>();
+  copy->drawing = state.drawing;
+  copy->dwgExportVersion = version;
+  copy->activeSpaceIndex = state.activeSpaceIndex;
+  copy->nextEntityId = state.nextEntityId;
+  copy->currentViewportZoomScaleIndex = state.currentViewportZoomScaleIndex;
+  copy->currentAnnotationScaleIndex = state.currentAnnotationScaleIndex;
+  copy->viewportPanX = state.viewportPanX;
+  copy->viewportPanY = state.viewportPanY;
+  copy->viewportPanZ = state.viewportPanZ;
+  copy->viewportZoom = state.viewportZoom;
+  copy->viewportAzimuthDeg = state.viewportAzimuthDeg;
+  copy->viewportElevationDeg = state.viewportElevationDeg;
+  copy->viewportRollDeg = state.viewportRollDeg;
+  copy->viewportProjection = state.viewportProjection;
+  copy->viewportFovDeg = state.viewportFovDeg;
+  copy->viewportDimArrowScale = state.viewportDimArrowScale;
+  copy->viewportSectionClip = state.viewportSectionClip;
+  copy->viewportSectionClipOffset = state.viewportSectionClipOffset;
+  copy->viewportSectionClipFlip = state.viewportSectionClipFlip;
+  copy->viewportSectionClipFrameValid = state.viewportSectionClipFrameValid;
+  copy->viewportSectionClipFrame = state.viewportSectionClipFrame;
+  copy->viewportSectionClipExtent = state.viewportSectionClipExtent;
+  copy->floatingUcsSwapActive = state.floatingUcsSwapActive;
+  copy->floatingViewportIndex = state.floatingViewportIndex;
+  copy->floatingViewportLayout = state.floatingViewportLayout;
+  copy->drawingActiveUcsStash = state.drawingActiveUcsStash;
+  copy->activeUcs = state.activeUcs;
+  copy->activeViewName = state.activeViewName;
+  copy->ucsFollow = state.ucsFollow;
+  copy->dwgImportedLightList = state.dwgImportedLightList;
+  copy->dwgImportedLightListDictKey = state.dwgImportedLightListDictKey;
+  copy->dwgImportedLightListPresent = state.dwgImportedLightListPresent;
+  copy->dwgImportedLights = state.dwgImportedLights;
+  copy->dwgImportedSun = state.dwgImportedSun;
+  copy->dwgImportedSunPresent = state.dwgImportedSunPresent;
+  copy->blockFavorites = state.blockFavorites;
+  copy->blockRecent = state.blockRecent;
+  return copy;
+}
+
+bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::vector<std::string>& log,
+                         bool confirmedDwgLoss) {
   if (const char* refusal = DrawingSaveRefusal(st)) {
     log.push_back(refusal);
     return false;
@@ -294,6 +346,13 @@ bool SaveDrawingDocument(const AppCommandState& st, const char* pathUtf8, std::v
     std::filesystem::remove(stagedFile, ec);
     std::filesystem::remove(staging, ec);
     return saved;
+  }
+  if (!confirmedDwgLoss && !ComputeDwgSourceExportLosses(st, st.dwgExportVersion).empty()) {
+    std::error_code ec;
+    if (std::filesystem::exists(dst, ec) || ec) {
+      log.push_back("DWG save — choose a new path or confirm overwriting with object loss.");
+      return false;
+    }
   }
   return ExportDwgFile(st, pathUtf8, log);
 }

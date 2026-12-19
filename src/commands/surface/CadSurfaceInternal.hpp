@@ -57,7 +57,7 @@ struct SurfaceBuildInputs {
 };
 
 
-static void ApplyDefinitionPointEdits(const CadSurface& surface, SurfaceBuildInputs& in) {
+static inline void ApplyDefinitionPointEdits(const CadSurface& surface, SurfaceBuildInputs& in) {
   assert(std::isfinite(in.originX));
   assert(std::isfinite(in.originY));
   const size_t nAdd = surface.addedPointXyz.size();
@@ -130,7 +130,7 @@ static std::unique_ptr<ISurfaceQuery> MakeSurfaceQuery(const AppCommandState& st
 }
 
 
-static void CommitQuickProfileLocal(AppCommandState& st, const CadSurface& s, double x0, double y0, double x1,
+static inline void CommitQuickProfileLocal(AppCommandState& st, const CadSurface& s, double x0, double y0, double x1,
                                     double y1, std::vector<std::string>& log) {
   auto q = MakeSurfaceQuery(st, s);
   if (!q) {
@@ -253,7 +253,7 @@ static std::vector<std::pair<std::string, double>> SurfaceElevationsAt(const App
 // `CommitClipboardPasteAt` after the namespace closes.
 
 /// First pick: report the elevation on each covering surface, and remember them for the grade.
-static void ReportSurfaceElevationAt(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
+static inline void ReportSurfaceElevationAt(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
   auto* sess = st.sessionAs<stepengine::SurfaceElevGradeSession>();
   if (!sess)
     return;
@@ -295,7 +295,7 @@ static void ReportSurfaceElevationAt(AppCommandState& st, double x, double y, st
 }
 
 /// Second pick: grade from the first, computed **within each surface**, never across two.
-static void ReportSurfaceGradeTo(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
+static inline void ReportSurfaceGradeTo(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
   auto* sess = st.sessionAs<stepengine::SurfaceElevGradeSession>();
   if (!sess)
     return;

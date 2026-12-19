@@ -335,7 +335,6 @@ void ViewportRenderer::DrawHatchPatterns(const HatchPassInput& in) {
       }
       hatchUpload_.clear();
       for (const HatchDraw& draw : draws) {
-        const CadFilledRegion& fr = (*filledRegions)[draw.index];
         const std::vector<double>& segs = hatchDisplay->segments[draw.index];
         // x,y,z per point, two points per segment, in the hatch's own plane (issue #1700): every
         // point is one GL_LINES vertex.
@@ -366,13 +365,13 @@ void ViewportRenderer::DrawHatchPatterns(const HatchPassInput& in) {
       MulMat4(in.projRot, hatchModel, hatchMvp);
       glUniformMatrix4fv(glGetUniformLocation(vcLineProgram_, "uMVP"), 1, GL_FALSE, hatchMvp);
       in.setVcLineClipAnchor(hatchAnchorX_, hatchAnchorY_);
-      glLineWidth(in.lineWidth);
+      SetLineWidth(in.lineWidth);
       // Pattern lines lie exactly in their hatch's plane, coplanar with the solid fill, the grid and any
       // linework drawn on it; under a depth style that tie z-fights into flickering dashes. A hair of depth
       // range pulls them toward the eye (lines take no polygon offset), still hidden by anything truly in front.
       if (in.depthOn) glDepthRange(0.0, 0.99995);
       glBindVertexArray(hatchVao_);
-      glDrawArrays(GL_LINES, 0, hatchVertCount_);
+      DrawLines(0, hatchVertCount_);
       glBindVertexArray(0);
       if (in.depthOn) glDepthRange(0.0, 1.0);
       in.setVcLineClipAnchor(in.viewAnchorX, in.viewAnchorY);

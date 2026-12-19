@@ -1516,9 +1516,7 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
       R[static_cast<std::size_t>(i)] = 0.0;  // clamp a rounding-sized negative
   }
 
-  // Increment 2a builds a solid filled from the axis to a single-valued outer curve, so the profile
-  // must touch the axis along ONE contiguous run of vertices — that is what makes an inner (+radial-
-  // outward) face impossible. A profile that misses the axis, or touches it twice, is refused.
+  // Separate contacts with the axis can pinch the swept solid or enclose a cavity.
   std::vector<char> onAxis(static_cast<std::size_t>(n), 0);
   int touchCount = 0;
   for (int i = 0; i < n; ++i) {
@@ -1527,9 +1525,7 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
       ++touchCount;
     }
   }
-  if (touchCount == 0)
-    return Fail(Problem::RevolveProfileMissesAxis, outWhy);
-  if (touchCount < n) {
+  if (touchCount > 0 && touchCount < n) {
     int runs = 0;
     for (int i = 0; i < n; ++i) {
       if (onAxis[static_cast<std::size_t>(i)] && !onAxis[static_cast<std::size_t>((i + n - 1) % n)])
@@ -1636,6 +1632,20 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
     const double r1 = rw[static_cast<std::size_t>(k1)];
     const double h0 = hw[static_cast<std::size_t>(k)];
     const double h1 = hw[static_cast<std::size_t>(k1)];
+    const bool planar = std::fabs(h1 - h0) <= lenEps;
+    if (full && planar) {
+      // Keep a full disk or annulus as one face so a later hole can cross the former sector seam.
+      const bool increasing = r1 > r0;
+      const auto i = static_cast<std::size_t>(increasing ? k1 : k);
+      const auto j = static_cast<std::size_t>(increasing ? k : k1);
+      const Vec3 origin = ray3d::Add(axisPoint, ray3d::Scale(adir, h0));
+      Face f = MakePlaneFace(origin, ray3d::Scale(adir, increasing ? -1.0 : 1.0),
+                             {{par[i][0], increasing}, {par[i][1], increasing}});
+      if (!axw[j])
+        f.loops.push_back(Loop{{{par[j][0], !increasing}, {par[j][1], !increasing}}});
+      s.faces.push_back(std::move(f));
+      continue;
+    }
 
     for (int t = 0; t < segs; ++t) {
       const int m0 = merid[static_cast<std::size_t>(k)][static_cast<std::size_t>(t)];
@@ -1651,7 +1661,7 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
         uses.push_back(EdgeUse{pk1, true});
       uses.push_back(EdgeUse{m0, true});
 
-      if (std::fabs(h1 - h0) <= lenEps) {
+      if (planar) {
         // Perpendicular edge -> a planar annular sector at height h0. Outward is along the axis,
         // away from the profile interior: the interior is on the +h side when r increases.
         const double sgn = (r1 - r0) > 0.0 ? -1.0 : 1.0;
@@ -1671,6 +1681,7 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
         f.surface.radius = (h0 <= h1) ? r0 : r1;   // radius at z = 0 (the lower end)
         f.surface.radius2 = (h0 <= h1) ? r1 : r0;  // radius at z = height
         f.surface.height = std::fabs(h1 - h0);
+        f.surface.inward = h1 < h0;
         f.uStart = static_cast<double>(t) * dth;
         f.uEnd = static_cast<double>(t + 1) * dth;
         Loop lp;
@@ -1706,6 +1717,8 @@ bool Revolve(const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
     }
   }
 
+  if (full)
+    CompactUnused(&s);
   AddSingleShell(&s);
 
   const Problem why = Validate(s);

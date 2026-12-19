@@ -143,13 +143,15 @@ namespace entityhit_detail {
 
 /// A solid's edges: a line is one segment, an arc 24 chords. Fixed, not tolerance-derived, so the
 /// pick distance stays stable as the user zooms (REQ-100).
-inline double SolidEdgesDistSq(const brep::Solid& solid, const EntityHitProbe& probe) {
+/// \p toWorld carries each edge sample from the solid's own coordinates to where it is measured.
+template <class ToWorld>
+inline double SolidEdgesDistSq(const brep::Solid& solid, const EntityHitProbe& probe, const ToWorld& toWorld) {
   double d2 = kEntityNoHitDistSq;
   for (const brep::Edge& ed : solid.edges) {
     const int steps = ed.kind == brep::CurveKind::Arc ? 24 : 1;
-    ray3d::Vec3 prev = brep::EdgePointAt(solid, ed, 0.0);
+    ray3d::Vec3 prev = toWorld(brep::EdgePointAt(solid, ed, 0.0));
     for (int i = 1; i <= steps; ++i) {
-      const ray3d::Vec3 next = brep::EdgePointAt(solid, ed, static_cast<double>(i) / steps);
+      const ray3d::Vec3 next = toWorld(brep::EdgePointAt(solid, ed, static_cast<double>(i) / steps));
       d2 = std::min(d2, probe.d2Segment(static_cast<float>(prev.x), static_cast<float>(prev.y),
                                         static_cast<float>(prev.z), static_cast<float>(next.x),
                                         static_cast<float>(next.y), static_cast<float>(next.z)));
@@ -157,6 +159,10 @@ inline double SolidEdgesDistSq(const brep::Solid& solid, const EntityHitProbe& p
     }
   }
   return d2;
+}
+
+inline double SolidEdgesDistSq(const brep::Solid& solid, const EntityHitProbe& probe) {
+  return SolidEdgesDistSq(solid, probe, [](const ray3d::Vec3& p) { return p; });
 }
 
 inline double CircleDistSq(const CadDrawingEntityStore& store, std::size_t ci, const EntityHitProbe& probe) {
@@ -363,11 +369,20 @@ inline double BlockRefDistSq(const CadDrawingEntityStore& store, std::size_t bi,
   double d2 = probe.d2Segment(br.xf.x, br.xf.y, br.xf.z, br.xf.x, br.xf.y, br.xf.z);
   for (const CadBlockWorldSeg& s : segs)
     d2 = std::min(d2, probe.d2Segment(s.x0, s.y0, s.z0, s.x1, s.y1, s.z1));
-  std::vector<CadBlockWorldSolid> solids;
-  CadBlockCollectWorldSolids(store.blockDefs, br, attrs, &solids);
-  for (const CadBlockWorldSolid& ws : solids)
-    if (ws.solid)
-      d2 = std::min(d2, SolidEdgesDistSq(*ws.solid, probe));
+  // The solid's edges are sampled in the definition and only the samples are carried into the
+  // drawing. Copying and rotating every fitting's whole B-rep here made each mouse move cost more
+  // for every fitting in the drawing (issue #1800). An insert the solid transform refuses (a
+  // non-uniform or non-positive scale) draws no solid, so it measures none either.
+  CadBlockForEachSolid(store.blockDefs, br, [&](const CadBlockContent& c, std::size_t si, const CadBlockXform& xf) {
+    const double sc = static_cast<double>(xf.sx);
+    if (!CadBlockXformScaleIsUniform(xf) || !(sc > 0.0) || !std::isfinite(sc))
+      return;
+    d2 = std::min(d2, SolidEdgesDistSq(*c.cadSolids[si], probe, [&xf](const ray3d::Vec3& p) {
+      double x = 0.0, y = 0.0, z = 0.0;
+      CadBlockXformPoint(xf, p.x, p.y, p.z, &x, &y, &z);
+      return ray3d::Vec3{x, y, z};
+    }));
+  });
   return d2;
 }
 

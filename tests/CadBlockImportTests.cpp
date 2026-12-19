@@ -765,14 +765,8 @@ TEST_CASE("BEDIT loads and BSAVE harvests a block solid", "[issue475][block][bed
 
 TEST_CASE("Bundled fittings library imports SAT as block defs only", "[issue475][block][library][fitting]") {
   namespace fs = std::filesystem;
-  const fs::path sat =
-      fs::exists(fs::path("resources") / "blocks" / "fittings" / "CJ_4in_WELD_NECK_FLANGE.sat")
-          ? fs::path("resources") / "blocks" / "fittings" / "CJ_4in_WELD_NECK_FLANGE.sat"
-          : fs::path("..") / "resources" / "blocks" / "fittings" / "CJ_4in_WELD_NECK_FLANGE.sat";
-  if (!fs::exists(sat)) {
-    WARN("Bundled flange SAT not present — skip.");
-    return;
-  }
+  const fs::path sat = fs::path(GOSURVEY_SAMPLES_DIR) / "CJ_4in_WELD_NECK_FLANGE.sat";
+  REQUIRE(fs::exists(sat));
   AppCommandState st;
   std::vector<std::string> log;
   CadBlockLibraryEntry entry;
@@ -2853,11 +2847,13 @@ TEST_CASE("CadBlockPlaceInsert routes a reference to the active paper layout",
 TEST_CASE("A flange imported from SAT gets its ports from its faces (issue #1624)", "[issue1624][blockimport]") {
   AppCommandState st;
   std::vector<std::string> log;
-  const std::string path = std::string(GOSURVEY_SAMPLES_DIR) + "/../resources/blocks/fittings/CJ_4in_WELD_NECK_FLANGE.sat";
+  const std::string path = std::string(GOSURVEY_SAMPLES_DIR) + "/CJ_4in_WELD_NECK_FLANGE.sat";
   REQUIRE(ImportCadBlocksFromPath(st, path.c_str(), log));
   const int di = CadBlockFindDef(st.drawing.blockDefs, "CJ_4in_WELD_NECK_FLANGE");
   REQUIRE(di >= 0);
   CadBlockDefinition& d = st.drawing.blockDefs[static_cast<size_t>(di)];
+  d.partType = CadPipePartType::Flange;
+  d.nominalSize = "4in";
   REQUIRE(CadBlockDerivePipePorts(&d));
   REQUIRE(d.connections.size() == 2);
   CHECK(CadBlockConnectionHasExactMode(d.connections[0], CadConnectionModeTarget::PipeEnd));

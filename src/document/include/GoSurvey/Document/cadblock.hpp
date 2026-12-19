@@ -1948,9 +1948,13 @@ inline void CadBlockSetLocalZAxis(CadBlockXform* xf, float nx, float ny, float n
   return false;
 }
 
-inline void CadBlockCollectWorldSolids(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,
-                                       const EntityAttributes& insertAttr, std::vector<CadBlockWorldSolid>* out) {
-  assert(out != nullptr);
+/// Calls `fn(content, solidIndex, xf)` for every non-null solid \p rootRef places, its own and its
+/// nested blocks', with the composed transform that carries it into the drawing. The definition's
+/// solid is NOT transformed here: a caller that only needs to measure it can transform points instead
+/// of copying and rotating the whole B-rep (issue #1800). The order is the order
+/// \ref CadBlockCollectWorldSolids produces its solids in.
+template <class Fn>
+inline void CadBlockForEachSolid(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef, Fn&& fn) {
   const int root = CadBlockFindDef(defs, rootRef.defName);
   if (root < 0)
     return;
@@ -1965,21 +1969,9 @@ inline void CadBlockCollectWorldSolids(const std::vector<CadBlockDefinition>& de
       continue;
     const CadBlockDefinition& def = defs[static_cast<size_t>(fr.defIndex)];
     const CadBlockContent& c = def.content;
-    for (size_t si = 0; si < c.cadSolids.size(); ++si) {
-      const CadSolidPtr& src = c.cadSolids[si];
-      if (!src)
-        continue;
-      brep::Solid world;
-      if (!CadBlockTransformSolid(*src, fr.xf, &world))
-        continue;
-      EntityAttributes pa{};
-      if (si < c.cadSolidAttrs.size())
-        pa = c.cadSolidAttrs[si];
-      CadBlockWorldSolid ws;
-      ws.solid = std::make_shared<const brep::Solid>(std::move(world));
-      ws.attr = CadBlockResolveAttr(pa, insertAttr);
-      out->push_back(std::move(ws));
-    }
+    for (size_t si = 0; si < c.cadSolids.size(); ++si)
+      if (c.cadSolids[si])
+        fn(c, si, fr.xf);
     for (const CadBlockNested& child : c.nested) {
       if (n >= kCadBlockMaxNest)
         break;
@@ -1994,6 +1986,21 @@ inline void CadBlockCollectWorldSolids(const std::vector<CadBlockDefinition>& de
       stack[static_cast<size_t>(n++)] = nf;
     }
   }
+}
+
+inline void CadBlockCollectWorldSolids(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,
+                                       const EntityAttributes& insertAttr, std::vector<CadBlockWorldSolid>* out) {
+  assert(out != nullptr);
+  CadBlockForEachSolid(defs, rootRef, [&](const CadBlockContent& c, size_t si, const CadBlockXform& xf) {
+    brep::Solid world;
+    if (!CadBlockTransformSolid(*c.cadSolids[si], xf, &world))
+      return;
+    const EntityAttributes pa = si < c.cadSolidAttrs.size() ? c.cadSolidAttrs[si] : EntityAttributes{};
+    CadBlockWorldSolid ws;
+    ws.solid = std::make_shared<const brep::Solid>(std::move(world));
+    ws.attr = CadBlockResolveAttr(pa, insertAttr);
+    out->push_back(std::move(ws));
+  });
 }
 
 inline void CadBlockCollectSnapPoints(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,
@@ -2319,6 +2326,12 @@ inline constexpr double kInchesPerMeterInternational = 1.0 / 0.0254;
     return 6;
   return 0;
 }
+
+inline constexpr int kInsUnitsFeet = 2;
+
+/// INSUNITS code of US survey feet, the unit of most Civil 3D drawings in the US. GoSurvey opens
+/// it as Feet and a DWG save writes it back (issue #1788).
+inline constexpr int kInsUnitsUsSurveyFeet = 21;
 
 /// True for an INSUNITS code the drawing unit offers (REQ-357): Unitless, Inches, Feet,
 /// Millimeters, Meters. Importers adopt only these and leave the unit unchanged otherwise.

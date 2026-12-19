@@ -1,4 +1,5 @@
 #include "EditorPointGroups.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 
 #include "CadCommands.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
@@ -148,17 +149,17 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   auto* previewColumn = new QVBoxLayout;
   previewColumn->setSpacing(6);
   const bool dark = dialog.palette().color(QPalette::Window).lightness() < 128;
-  const QString neutralBadge = dark
-      ? QStringLiteral("QLabel { background:#1d242a; color:#9eb0bf; border:1px solid #2e3842; border-radius:6px; font-weight:600; }")
-      : QStringLiteral("QLabel { background:#eef2f6; color:#38495a; border:1px solid #cfd8e2; border-radius:6px; font-weight:600; }");
-  const QString warnBadge = dark
-      ? QStringLiteral("QLabel { background:#3c2a15; color:#ffd7a1; border:1px solid #6b481f; border-radius:6px; font-weight:600; }")
-      : QStringLiteral("QLabel { background:#fdf0dc; color:#7a4a0c; border:1px solid #e0b77c; border-radius:6px; font-weight:600; }");
+  const QString neutralBadge = QtApplyTheme(dark
+      ? QStringLiteral("QLabel { background:@n4@; color:@n14@; border:1px solid @n5@; border-radius:6px; font-weight:600; }")
+      : QStringLiteral("QLabel { background:@n2@; color:@n16@; border:1px solid @n4@; border-radius:6px; font-weight:600; }"), dark);
+  const QString warnBadge = QtApplyTheme(dark
+      ? QStringLiteral("QLabel { background:@selection@; color:@linkHover@; border:1px solid @edge@; border-radius:6px; font-weight:600; }")
+      : QStringLiteral("QLabel { background:#fdf0dc; color:@onTint@; border:1px solid #e0b77c; border-radius:6px; font-weight:600; }"), dark);
   const QString okBadge = dark
-      ? QStringLiteral("QLabel { background:#193429; color:#8ee0b5; border:1px solid #2b5946; border-radius:6px; font-weight:600; }")
+      ? QStringLiteral("QLabel { background:#2a5644; color:#8ee0b5; border:1px solid #38755c; border-radius:6px; font-weight:600; }")
       : QStringLiteral("QLabel { background:#e6f4ee; color:#18553e; border:1px solid #a9d5c2; border-radius:6px; font-weight:600; }");
-  const QString mutedHint = dark ? QStringLiteral("color:#8b9ca9;") : QStringLiteral("color:#627383;");
-  const QString warnHint = dark ? QStringLiteral("color:#f2a857;") : QStringLiteral("color:#b35c12;");
+  const QString mutedHint = QtApplyTheme(QStringLiteral("color:@n12@;"), dark);
+  const QString warnHint = QtApplyTheme(dark ? QStringLiteral("color:@link@;") : QStringLiteral("color:@fill@;"), dark);
 
   auto* matchCount = new QLabel(&dialog);
   matchCount->setObjectName("pointGroupMatchCount");

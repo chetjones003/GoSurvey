@@ -30,6 +30,11 @@
   /// quality has actually changed, and — like the surface display cache it is modelled on (ADR-036
   /// (e)) — deliberately **outside** every undo snapshot, because it is derived from the solids.
   std::vector<CadSolidTessellation> solidDisplayCache;
+  /// Where each solid's entry sits in \ref solidDisplayCache, so a lookup is not a walk of the whole
+  /// cache (issue #1800: a walk per solid made each frame cost the square of the solid count). A
+  /// hint, not the truth: \ref FindSolidTessellation checks the entry it names and falls back to a
+  /// walk, so code that clears or reorders the cache does not have to keep this in step.
+  std::unordered_map<const brep::Solid*, std::size_t> solidDisplayIndex;
   /// What the renderer is handed for solids this frame: a small number of COALESCED batches, each the
   /// merged geometry of every visible solid sharing a resolved colour and edge lineweight, already
   /// filtered for layer visibility and object isolation. Turns a per-solid draw call (GitHub #194)
@@ -51,6 +56,15 @@
   std::vector<CadSolidPtr> blockRefWorldSolids;
   std::vector<EntityAttributes> blockRefWorldSolidAttrs;
   std::uint64_t blockRefWorldSolidsSig = 0;
+  /// Each insert's transformed solids, keyed by what they are built from: the insert's transform, its
+  /// block name and the definitions (issue #1800). Inserting, moving or erasing one fitting rebuilds
+  /// that fitting alone; the others keep their solids, so they keep their tessellations too. A failed
+  /// transform keeps its slot as a null, so the list lines up with the definition's solids.
+  std::unordered_map<std::uint64_t, std::vector<CadSolidPtr>> blockRefWorldSolidCache;
+  /// The definitions' solids as of the last rebuild of ef blockRefWorldSolids. Their addresses are
+  /// part of ef blockRefWorldSolidsSig, so they are kept alive until the next rebuild: a freed one's
+  /// address could go to the solid that replaced it, and a redefinition would then look like no change.
+  std::vector<CadSolidPtr> blockRefDefSolidsHeld;
 
   std::vector<CadSolidPtr> pipeRunWorldSolids;
   std::vector<EntityAttributes> pipeRunWorldSolidAttrs;
@@ -70,11 +84,12 @@
   float tablePendingColumnWidthInches = 1.5f;
   float tablePendingRowHeightInches = 0.375f;
   bool tableInsertDialogRequested = false;
-  std::string pointTableLayer;
+  /// Civil 3D's default point table layer. Empty puts the table on the current layer.
+  std::string pointTableLayer = "V-NODE-TABL";
   bool pointTableSplitEnabled = true;
   int pointTableMaxRows = 20;
   int pointTableMaxStack = 3;
-  double pointTableOffset = 0.3;
+  double pointTableOffset = 0.5;
   bool pointTableTileAcross = true;
   bool pointTableDynamic = true;
   /// Set by the Qt editor. ADDPOINTTABLE then opens the dialog instead of typed prompts.

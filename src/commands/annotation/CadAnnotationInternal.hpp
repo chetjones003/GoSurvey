@@ -35,7 +35,7 @@ static void CadDimAlignedPlaceTextBeyondDimLine(float chordMidX, float chordMidY
 }
 
 
-static void CommitDimAngularAt(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
+static inline void CommitDimAngularAt(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ds = st.sessionAs<stepengine::DimAngularSession>();
   if (!ds)
     return;
@@ -88,7 +88,7 @@ static std::string DimStyleEntityColor(const DimensionStyle& sty, const EntityAt
   return std::string("ByLayer");
 }
 
-static void CommitDimAlignedAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
+static inline void CommitDimAlignedAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!ds)
     return;
@@ -141,7 +141,7 @@ static void CommitDimAlignedAt(AppCommandState& st, double lx, double ly, std::v
   log.push_back("DIMALIGNED — extension 1, extension 2, then offset. ESC to exit.");
 }
 
-static void CommitDimLinearAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
+static inline void CommitDimLinearAt(AppCommandState& st, double lx, double ly, std::vector<std::string>& log) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!ds)
     return;

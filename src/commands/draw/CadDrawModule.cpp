@@ -19,8 +19,8 @@
 #include <string>
 #include <vector>
 
-bool SubmitLineVertex(AppCommandState& st, float x, float y, std::vector<std::string>& log);
-bool SubmitPolylineVertex(AppCommandState& st, float x, float y, std::vector<std::string>& log);
+bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
+bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2,
                      std::vector<std::string>& log);
 void CommitMleaderLandingAt(AppCommandState& st, float landX, float landY, std::vector<std::string>& log);
@@ -47,13 +47,22 @@ namespace stepengine {
 
 namespace {
 
-bool ParseSingleFloatTokenLocal(const std::string& raw, float* out) {
+// A typed distance, kept in double: it is added to a double anchor (ADR-054).
+bool ParseDistanceToken(const std::string& raw, double* out) {
   const std::string s = StringUtil::trimCopy(raw);
   if (s.empty())
     return false;
   char* end = nullptr;
   const double v = std::strtod(s.c_str(), &end);
   if (!end || *end != '\0' || !std::isfinite(v))
+    return false;
+  *out = v;
+  return true;
+}
+
+bool ParseSingleFloatTokenLocal(const std::string& raw, float* out) {
+  double v = 0.0;
+  if (!ParseDistanceToken(raw, &v))
     return false;
   *out = static_cast<float>(v);
   return true;
@@ -70,7 +79,7 @@ bool HandleSegmentAnglePreText(AppCommandState& st, SegmentAngleState& ang, bool
     }
     const std::string t = StringUtil::trimCopy(line);
     if (!t.empty() && (t[0] == '+' || t[0] == '-')) {
-      float dlt = 0.f;
+      double dlt = 0.0;
       if (!ParseAngleDegreesInternal(t, &dlt)) {
         log.push_back("Bearing pick — invalid adjustment (decimal/DMS). Blank Enter locks; +/- adds turn.");
         return true;
@@ -88,10 +97,10 @@ bool HandleSegmentAnglePreText(AppCommandState& st, SegmentAngleState& ang, bool
       log.push_back("Bearing entry canceled.");
       return true;
     }
-    float combined = 0.f;
+    double combined = 0.0;
     if (!ParseBearingCwNorthStringWithOptionalDelta(line, &combined, log))
       return true;
-    const float theta = MathAngleRadFromBearingCwNorthDeg(combined);
+    const double theta = MathAngleRadFromBearingCwNorthDegD(combined);
     ang.lockUx = std::cos(theta);
     ang.lockUy = std::sin(theta);
     ang.lockActive = true;
@@ -116,19 +125,19 @@ bool ApplySegmentAnglePick(AppCommandState& st, SegmentAngleState& ang, double& 
     return true;
   }
   if (ang.pickPhase == SegmentAnglePickPhase::WaitP1) {
-    ang.pickRefX1 = static_cast<float>(wx);
-    ang.pickRefY1 = static_cast<float>(wy);
+    ang.pickRefX1 = wx;
+    ang.pickRefY1 = wy;
     ang.pickPhase = SegmentAnglePickPhase::WaitP2;
     log.push_back("Bearing pick — second reference point:");
     return true;
   }
   if (ang.pickPhase == SegmentAnglePickPhase::WaitP2) {
-    const float dx = static_cast<float>(wx - ang.pickRefX1);
-    const float dy = static_cast<float>(wy - ang.pickRefY1);
-    if (std::hypot(dx, dy) < 1e-8f) {
+    const double dx = wx - ang.pickRefX1;
+    const double dy = wy - ang.pickRefY1;
+    if (std::hypot(dx, dy) < 1e-8) {
       log.push_back("Bearing pick — points coincide; pick again.");
     } else {
-      ang.pickDraftBearingDeg = BearingCwNorthDegFromMathAngleRad(std::atan2(dy, dx));
+      ang.pickDraftBearingDeg = BearingCwNorthDegFromMathAngleRadD(std::atan2(dy, dx));
       ang.pickPhase = SegmentAnglePickPhase::WaitAdjustOrCommit;
       log.push_back("Bearing from picks — Enter locks as-is; type +90 / -45 (° CW from N) to adjust and lock (one line).");
     }
@@ -138,17 +147,13 @@ bool ApplySegmentAnglePick(AppCommandState& st, SegmentAngleState& ang, double& 
     log.push_back("Bearing pick — press Enter to lock (or type +90 / -45); viewport click ignored in this step.");
     return true;
   }
+  // Both stay double end to end: a click (often an object snap onto stored geometry) must commit
+  // exactly where it landed, ORTHO or not (ADR-054).
   if (ang.lockActive) {
-    float lwx = static_cast<float>(wx), lwy = static_cast<float>(wy);
-    ApplySegmentAngleLockToWorldPick(st.anchorX, st.anchorY, ang.lockUx, ang.lockUy, &lwx, &lwy, false);
-    wx = lwx;
-    wy = lwy;
+    ApplySegmentAngleLockToWorldPick(st.anchorX, st.anchorY, ang.lockUx, ang.lockUy, &wx, &wy, false);
   } else {
-    float owx = static_cast<float>(wx), owy = static_cast<float>(wy);
-    ApplyOrthoConstrainFromAnchor(st, st.anchorX, st.anchorY, &owx, &owy, st.orthoMode, st.anchorZ,
+    ApplyOrthoConstrainFromAnchor(st, st.anchorX, st.anchorY, &wx, &wy, st.orthoMode, st.anchorZ,
                                   st.resolvedPointZ, &st.resolvedPointZ);
-    wx = owx;
-    wy = owy;
     st.resolvedPointZValid = true;
   }
   return false;
@@ -198,7 +203,7 @@ StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& tri
   if (allowRel && TryParseSegmentAngleLockCommand(st, trimmedLine, log))
     return StepSubmitResult::Handled;
 
-  float px = 0.f, py = 0.f;
+  double px = 0.0, py = 0.0;
   if (ParseStoragePoint(st, trimmedLine, &px, &py, allowRel, st.anchorX, st.anchorY, &st.anchorZ)) {
     SubmitLineVertex(st, px, py, log);
     return StepSubmitResult::Handled;
@@ -210,9 +215,9 @@ StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& tri
   }
 
   if (allowRel && angle.lockActive) {
-    float dist = 0.f;
-    if (ParseSingleFloatTokenLocal(trimmedLine, &dist)) {
-      if (std::fabs(dist) < 1e-20f)
+    double dist = 0.0;
+    if (ParseDistanceToken(trimmedLine, &dist)) {
+      if (std::fabs(dist) < 1e-20)
         log.push_back("LINE — distance must be non-zero.");
       else
         SubmitLineVertex(st, st.anchorX + angle.lockUx * dist, st.anchorY + angle.lockUy * dist, log);
@@ -221,10 +226,12 @@ StepSubmitResult LineSession::onText(AppCommandState& st, const std::string& tri
   }
 
   if (allowRel && st.orthoMode) {
-    float dist = 0.f;
-    if (ParseSingleFloatTokenLocal(trimmedLine, &dist)) {
-      if (CadUcsIsWorld(st)) {
-        float ux = 0.f, uy = 0.f;
+    double dist = 0.0;
+    if (ParseDistanceToken(trimmedLine, &dist)) {
+      if (std::fabs(dist) < 1e-20) {
+        log.push_back("Ortho distance must be non-zero.");
+      } else if (OrthoUsesFlatWorldAxes(st)) {
+        double ux = 0.0, uy = 0.0;
         if (!OrthoUnitTowardUiCursorFromAnchor(st, &ux, &uy))
           log.push_back("Ortho distance needs cursor direction — move crosshair away from anchor, then enter distance.");
         else
@@ -266,7 +273,7 @@ void LineSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
   double wy = pick.localY;
   const bool nextPt = (phase == LinePhase::NeedNextPoint);
   if (!ApplySegmentAnglePick(st, angle, wx, wy, nextPt, log))
-    SubmitLineVertex(st, static_cast<float>(wx), static_cast<float>(wy), log);
+    SubmitLineVertex(st, wx, wy, log);
 }
 
 void LineSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -427,16 +434,16 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
   if (allowRel && TryParseSegmentAngleLockCommand(st, trimmedLine, log))
     return StepSubmitResult::Handled;
 
-  float px = 0.f, py = 0.f;
+  double px = 0.0, py = 0.0;
   if (ParseStoragePoint(st, pointText, &px, &py, allowRel, st.anchorX, st.anchorY, &st.anchorZ)) {
     SubmitPolylineVertex(st, px, py, log);
     return st.active == CadCommandKind::None ? StepSubmitResult::Finished : StepSubmitResult::Handled;
   }
 
   if (allowRel && angle.lockActive) {
-    float dist = 0.f;
-    if (ParseSingleFloatTokenLocal(trimmedLine, &dist)) {
-      if (std::fabs(dist) < 1e-20f)
+    double dist = 0.0;
+    if (ParseDistanceToken(trimmedLine, &dist)) {
+      if (std::fabs(dist) < 1e-20)
         log.push_back("POLYLINE — distance must be non-zero.");
       else
         SubmitPolylineVertex(st, st.anchorX + angle.lockUx * dist, st.anchorY + angle.lockUy * dist, log);
@@ -445,10 +452,12 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
   }
 
   if (allowRel && st.orthoMode) {
-    float dist = 0.f;
-    if (ParseSingleFloatTokenLocal(trimmedLine, &dist)) {
-      if (CadUcsIsWorld(st)) {
-        float ux = 0.f, uy = 0.f;
+    double dist = 0.0;
+    if (ParseDistanceToken(trimmedLine, &dist)) {
+      if (std::fabs(dist) < 1e-20) {
+        log.push_back("Ortho distance must be non-zero.");
+      } else if (OrthoUsesFlatWorldAxes(st)) {
+        double ux = 0.0, uy = 0.0;
         if (!OrthoUnitTowardUiCursorFromAnchor(st, &ux, &uy))
           log.push_back("Ortho distance needs cursor direction — move crosshair away from anchor, then enter distance.");
         else
@@ -498,7 +507,7 @@ void PolylineSession::onViewportPick(AppCommandState& st, const StepPickInput& p
     return;
   }
   if (!ApplySegmentAnglePick(st, angle, wx, wy, nextPt, log))
-    SubmitPolylineVertex(st, static_cast<float>(wx), static_cast<float>(wy), log);
+    SubmitPolylineVertex(st, wx, wy, log);
 }
 
 void PolylineSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -1382,8 +1391,8 @@ StepDescriptor IdPointSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult IdPointSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                         std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("ID — pick in viewport or type X,Y (model units, UCS World).");
     return StepSubmitResult::Handled;
   }
@@ -1397,7 +1406,7 @@ StepSubmitResult IdPointSession::onBlankEnter(AppCommandState&, std::vector<std:
 
 void IdPointSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  CommitIdPointAt(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  CommitIdPointAt(st, pick.localX, pick.localY, log);
 }
 
 void IdPointSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -1415,9 +1424,9 @@ StepDescriptor SurveyInverseSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult SurveyInverseSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                               std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
+  double px = 0.0, py = 0.0;
   if (phase == SurveyInversePhase::WaitFrom) {
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
       log.push_back("INVERSE — type X,Y (World) or pick first point in Drawing1.");
       return StepSubmitResult::Handled;
     }
@@ -1441,8 +1450,8 @@ StepSubmitResult SurveyInverseSession::onBlankEnter(AppCommandState&, std::vecto
 
 void SurveyInverseSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                           std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   if (phase == SurveyInversePhase::WaitFrom) {
     fromX = wx;
     fromY = wy;
@@ -1468,9 +1477,9 @@ StepDescriptor DistSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult DistSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                      std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
+  double px = 0.0, py = 0.0;
   if (phase == DistPhase::WaitFrom) {
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
       log.push_back("DIST — type X,Y (World) or pick first point in Drawing1.");
       return StepSubmitResult::Handled;
     }
@@ -1495,8 +1504,8 @@ StepSubmitResult DistSession::onBlankEnter(AppCommandState&, std::vector<std::st
 
 void DistSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                  std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   if (phase == DistPhase::WaitFrom) {
     fromX = wx;
     fromY = wy;

@@ -1078,7 +1078,7 @@ void RunAlignmentStationLabel(AppCommandState& st, const std::string& args, std:
 // it live, release commits one undo step, Esc or a cancel puts it back.
 // ======================================================================================================
 
-bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float tolWorld) {
+bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float tolWorld, std::vector<std::string>* log) {
   float bestD2 = tolWorld * tolWorld;
   int bestA = -1, bestL = -1;
   for (size_t ai = 0; ai < st.drawing.alignments.size(); ++ai) {
@@ -1097,6 +1097,9 @@ bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float t
     }
   }
   if (bestA < 0) return false;
+  // Issue #1814: the labels of an alignment on a locked layer stay where they are, and the log says why.
+  if (CadEntityGripEditLocked(st, SelectedEntity{SelectedEntity::Type::Alignment, bestA}, log, "Label drag"))
+    return false;
   st.alignLabelDragActive = true;
   st.alignLabelDragMoved = false;
   st.alignLabelDragAlignment = bestA;

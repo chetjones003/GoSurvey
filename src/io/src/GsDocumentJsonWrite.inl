@@ -71,6 +71,16 @@ json BuildRoot(const AppCommandState& st) {
   }
   doc["modelUnitsPerPlottedInch"] = st.drawing.modelUnitsPerPlottedInch;
   doc["drawingInsUnits"] = st.drawing.drawingInsUnits;
+  const auto& source = st.drawing.sourceDrawing;
+  if (source.present) {
+    doc["sourceDwgHeader"] = {{"insUnits", source.insUnits},
+                              {"importedInsUnits", source.importedInsUnits},
+                              {"measurement", source.measurement},
+                              {"linearUnits", source.linearUnits},
+                              {"linearPrecision", source.linearPrecision},
+                              {"limitsMin", source.limitsMin},
+                              {"limitsMax", source.limitsMax}};
+  }
   doc["drawingSettings"] = DrawingSettingsToJson(st.drawing.drawingSettings);  // REQ-357; additive: absent opens with the defaults
   doc["defaultPlottedTextHeightInches"] = st.drawing.defaultPlottedTextHeightInches;
   doc["currentLayer"] = st.drawing.currentLayer;
@@ -1651,6 +1661,9 @@ json BuildRoot(const AppCommandState& st) {
     for (const SurveyPointStyleDefinition& style : st.drawing.surveyPointStyles) {
       json item;
       item["name"] = style.name;
+      if (!style.description.empty()) item["description"] = style.description;
+      if (!style.createdBy.empty()) item["createdBy"] = style.createdBy;
+      if (!style.lastModifiedBy.empty()) item["lastModifiedBy"] = style.lastModifiedBy;
       item["crossSpanPlottedInches"] = style.crossSpanPlottedInches;
       item["color"] = style.color;
       item["labelStyleName"] = style.labelStyleName;

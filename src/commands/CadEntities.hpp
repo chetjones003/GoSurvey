@@ -63,8 +63,11 @@ struct CadPointStroke {
 };
 
 /// PDMODE: 0 dot, 1 none, 2 plus, 3 X, 4 tick; +32 circle, +64 square (96 = both).
+/// \p dotHalfSize, when given, is the half-size of the PDMODE 0 dot. The GL viewport passes 0: zero-length strokes,
+/// which its line shader draws as one whole pixel at every zoom, as AutoCAD draws the dot. Without it the dot
+/// scales with \p halfSize, as a plot draws it.
 inline void CadPointDisplayStrokes(const CadPoint& p, int pdMode, double halfSize,
-                                   std::vector<CadPointStroke>* out) {
+                                   std::vector<CadPointStroke>* out, std::optional<double> dotHalfSize = std::nullopt) {
   assert(out != nullptr);
   assert(std::isfinite(halfSize));
   out->clear();
@@ -76,7 +79,7 @@ inline void CadPointDisplayStrokes(const CadPoint& p, int pdMode, double halfSiz
     out->push_back(CadPointStroke{x0, y0, p.z, x1, y1, p.z});
   };
   if (shape == 0) {
-    const double d = halfSize * 0.15;
+    const double d = dotHalfSize.value_or(halfSize * 0.15);
     stroke(p.x - d, p.y, p.x + d, p.y);
     stroke(p.x, p.y - d, p.x, p.y + d);
   } else if (shape == 2) {
@@ -387,6 +390,33 @@ struct VolumeMapDisplayGeometry {
   }
 };
 
+/// What ties a line label (issue #1816) to its line. RefreshLineLabels rewrites the label's text and
+/// position from the line whenever the drawing changes, and erases the label with the line.
+struct CadLineLabelLink {
+  std::uint64_t lineId = 0;   ///< Stable id of the LINE or polyline; 0 = not a line label.
+  std::uint64_t groupId = 0;  ///< Shared logical label id tying the two parts of an "over" style together.
+  int segment = 0;            ///< Polyline segment (0 for a LINE).
+  double param = 0.5;         ///< Where along the segment, 0..1.
+  std::uint8_t style = 0;     ///< LineLabelStyle, 1-12.
+  /// 0 = the label, or the top line of an "over" style; 1 = the bottom line of an "over" style, a
+  /// second MTEXT under the line.
+  std::uint8_t part = 0;
+  /// The polyline's vertex count when last placed (0 for a LINE): a change means vertices were added
+  /// or removed, and the segment is found again near the label.
+  int vertexCount = 0;
+  /// The insertion the label was last given. Any other insertion means it was moved, and its new place
+  /// along the line is kept.
+  bool placed = false;
+  float placedX = 0.f, placedY = 0.f;
+
+  [[nodiscard]] bool operator==(const CadLineLabelLink& o) const {
+    return lineId == o.lineId && groupId == o.groupId && segment == o.segment && param == o.param &&
+           style == o.style && part == o.part && vertexCount == o.vertexCount && placed == o.placed &&
+           placedX == o.placedX && placedY == o.placedY;
+  }
+  [[nodiscard]] bool operator!=(const CadLineLabelLink& o) const { return !(*this == o); }
+};
+
 /// Single-line TEXT, MTEXT box, or aligned linear dimension drawn over the viewport (world coordinates;
 /// for paper-space entities the coordinates are paper inches — see ADR-009).
 struct CadAnnotation {
@@ -413,6 +443,9 @@ struct CadAnnotation {
   /// MTEXT attachment point (DXF group 71): 1=top-left … 5=middle-center … 9=bottom-right.
   /// Drives in-box justification when rendering; default 1 keeps legacy top-left behavior.
   int mtextAttach = 1;
+  float mtextBaselineSpacing = 1.4f;  // Baseline distance as a multiple of cap height.
+  /// AutoCAD's "Exactly" line spacing: the pitch holds even where a line's text is taller (else "At least").
+  bool mtextExactSpacing = false;
   /// Typeface for TEXT (and the base font for MTEXT runs without a [[font:…]] override): a TrueType
   /// family ("Arial") or an SHX name ("romans.shx"). Empty = the application default font.
   std::string fontFamily;
@@ -473,6 +506,8 @@ struct CadAnnotation {
   std::uint64_t surfaceLabelForId = 0;
   std::uint8_t surfaceLabelKind = 0;  ///< 1=spot, 2=slope, 3=contour.
   std::vector<double> surfaceLabelValues;
+  /// Line label link (issue #1816); lineLabel.lineId == 0 for every other annotation.
+  CadLineLabelLink lineLabel;
   /// When true, the label was manually dragged and these world-unit offsets from the point override the global defaults.
   bool surveyLabelHasUserOffset = false;
   float surveyLabelUserOffsetEast = 0.f;

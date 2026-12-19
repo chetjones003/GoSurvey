@@ -1,4 +1,5 @@
 
+#pragma once
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
 #include <GoSurvey/Core/StringUtil.hpp>

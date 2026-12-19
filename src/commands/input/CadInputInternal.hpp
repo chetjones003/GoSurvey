@@ -3,20 +3,22 @@
 #include <string>
 #include <vector>
 
-static float NormalizeBearingDegreesCwNorth(float deg) {
-  deg = std::fmod(deg, 360.f);
-  if (deg < 0.f)
-    deg += 360.f;
+// Bearings stay double (ADR-054): a float bearing near 300 degrees is only good to ~3e-5 degrees,
+// which moves the end of a 1,000 ft course by ~0.0005 ft.
+static double NormalizeBearingDegreesCwNorth(double deg) {
+  deg = std::fmod(deg, 360.0);
+  if (deg < 0.0)
+    deg += 360.0;
   return deg;
 }
 
-static bool ParseBearingCwNorthStringWithOptionalDelta(const std::string& raw, float* bearingCombinedDegOut,
+static bool ParseBearingCwNorthStringWithOptionalDelta(const std::string& raw, double* bearingCombinedDegOut,
                                                        std::vector<std::string>& log) {
   std::string work = StringUtil::trimCopy(raw);
   if (work.empty())
     return false;
-  float bear = 0.f;
-  float delta = 0.f;
+  double bear = 0.0;
+  double delta = 0.0;
   bool hasDelta = false;
   std::string bearOnly = work;
 
@@ -55,16 +57,16 @@ static bool ParseBearingCwNorthStringWithOptionalDelta(const std::string& raw, f
     log.push_back("Could not parse bearing — decimal degrees or DMS (° clockwise from north).");
     return false;
   }
-  *bearingCombinedDegOut = NormalizeBearingDegreesCwNorth(bear + (hasDelta ? delta : 0.f));
+  *bearingCombinedDegOut = NormalizeBearingDegreesCwNorth(bear + (hasDelta ? delta : 0.0));
   return true;
 }
 
-static void CommitSegmentAnglePickLock(AppCommandState& st, std::vector<std::string>& log) {
+static inline void CommitSegmentAnglePickLock(AppCommandState& st, std::vector<std::string>& log) {
   auto* ang = stepengine::ActiveSegmentAngleState(st);
   if (!ang)
     return;
-  const float br = NormalizeBearingDegreesCwNorth(ang->pickDraftBearingDeg);
-  const float theta = MathAngleRadFromBearingCwNorthDeg(br);
+  const double br = NormalizeBearingDegreesCwNorth(ang->pickDraftBearingDeg);
+  const double theta = MathAngleRadFromBearingCwNorthDegD(br);
   ang->lockUx = std::cos(theta);
   ang->lockUy = std::sin(theta);
   ang->lockActive = true;

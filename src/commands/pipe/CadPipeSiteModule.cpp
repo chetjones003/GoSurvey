@@ -228,15 +228,18 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
     }
   }
 
-  float fx = 0.f, fy = 0.f;
+  double px = 0.0, py = 0.0;
   const bool flRel = !draftVerts.empty();
-  if (ParseStoragePoint(st, flText, &fx, &fy, flRel, st.anchorX, st.anchorY)) {
+  if (ParseStoragePoint(st, flText, &px, &py, flRel, st.anchorX, st.anchorY)) {
+    // A refused point leaves the elevation-point flag as it was, as a refused parse does.
+    const bool wasElevPoint = nextIsElevPoint;
     if (st.polylineTypedZValid) {
-      nextIsElevPoint = false;
-      SubmitFeatureLineVertex(st, fx, fy, isElevPt, log);
+      if (SubmitFeatureLineVertex(st, px, py, isElevPt, log))
+        nextIsElevPoint = false;
     } else {
-      nextIsElevPoint = isElevPt;
-      SubmitFeatureLinePoint(st, fx, fy, log);
+      nextIsElevPoint = isElevPt;  // SubmitFeatureLinePoint's prompt reads it
+      if (!SubmitFeatureLinePoint(st, px, py, log))
+        nextIsElevPoint = wasElevPoint;
     }
     return StepSubmitResult::Handled;
   }
@@ -258,8 +261,12 @@ StepSubmitResult FeatureLineSession::onBlankEnter(AppCommandState& st,
 void FeatureLineSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                         std::vector<std::string>& log) {
   if (pendingPoint) {
-    pendingX = static_cast<float>(pick.localX);
-    pendingY = static_cast<float>(pick.localY);
+    if (!CadCoord::IsStorablePoint(pick.localX, pick.localY)) {
+      log.push_back("FEATURELINE rejected — a point is not a finite, storable coordinate.");
+      return;
+    }
+    pendingX = pick.localX;
+    pendingY = pick.localY;
     char buf[192];
     std::snprintf(buf, sizeof(buf),
                   "FEATURELINE — point moved. Elevation for %s %zu <%.3f>:",
@@ -269,7 +276,7 @@ void FeatureLineSession::onViewportPick(AppCommandState& st, const StepPickInput
     log.push_back(buf);
     return;
   }
-  SubmitFeatureLinePoint(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitFeatureLinePoint(st, pick.localX, pick.localY, log);
 }
 
 void FeatureLineSession::onCancel(AppCommandState&, std::vector<std::string>& log) {

@@ -1106,7 +1106,7 @@ const char* ProblemText(Problem p) {
   case Problem::RevolveAxisNotInPlane: return "The revolve axis must lie in the profile's plane.";
   case Problem::RevolveProfileCrossesAxis: return "The profile crosses the revolve axis.";
   case Problem::RevolveProfileMissesAxis:
-    return "The profile must touch the revolve axis along one edge or at one point; a hollow revolve is a SUBTRACT.";
+    return "The profile may touch the revolve axis in one continuous span and must enclose an area.";
   case Problem::RevolveArcInProfile:
     return "This release revolves straight-edged profiles only (an arc would sweep a sphere or torus portion).";
   case Problem::SliceDegeneratePlane: return "The slicing plane's normal is zero or not a finite number.";

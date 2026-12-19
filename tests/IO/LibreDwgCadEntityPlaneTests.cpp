@@ -183,6 +183,50 @@ TEST_CASE("DXF keeps a tilted hatch in place at state-plane coordinates (issue #
   }
 }
 
+// LibreDWG encodes an LWPOLYLINE's elevation and extrusion only when flag bits 8 and 1 say so.
+// The hatch's boundary objects set the values without the bits, so they landed flat at Z 0.
+TEST_CASE("DWG writes a hatch's boundary polylines in the hatch's plane", "[dwg][libredwg][issue1700]") {
+  ScratchDir dir("dwg-hatch-boundary-plane");
+  for (const bool tilted : {false, true}) {
+    const auto p = (dir.path / (tilted ? "tilted.dwg" : "raised.dwg")).string();
+    AppCommandState st;
+    CadFilledRegion fr = SquareHatchRegion(0.f, 0.f, 10.f);
+    if (tilted) {  // the vertical plane x = y, normal (0.7071068, -0.7071068, 0)
+      fr.vertsXyz = {0.0, 0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 10.0, 0.0, 0.0, 10.0};
+      fr.nx = 0.70710678f;
+      fr.ny = -0.70710678f;
+      fr.nz = 0.f;
+    } else {
+      for (size_t i = 2; i < fr.vertsXyz.size(); i += 3) fr.vertsXyz[i] = 5.0;
+    }
+    st.drawing.cadFilledRegions.push_back(fr);
+    st.drawing.cadFilledRegionAttrs.push_back(EntityAttributes{});
+    std::vector<std::string> log;
+    REQUIRE(ExportDwgFile(st, p.c_str(), log));
+
+    Dwg_Data dwg;
+    std::memset(&dwg, 0, sizeof(dwg));
+    REQUIRE(dwg_read_file(p.c_str(), &dwg) < DWG_ERR_CRITICAL);
+    int boundaries = 0;
+    for (BITCODE_BL i = 0; i < dwg.num_objects; ++i) {
+      const Dwg_Object* o = &dwg.object[i];
+      if (o->fixedtype != DWG_TYPE_LWPOLYLINE || o->tio.entity == nullptr || o->tio.entity->invisible == 0) continue;
+      ++boundaries;
+      const Dwg_Entity_LWPOLYLINE* lw = o->tio.entity->tio.LWPOLYLINE;
+      if (tilted) {
+        CHECK(lw->extrusion.x == Catch::Approx(0.70710678).margin(1e-6));
+        CHECK(lw->extrusion.y == Catch::Approx(-0.70710678).margin(1e-6));
+        CHECK(lw->extrusion.z == Catch::Approx(0.0).margin(1e-6));
+      } else {
+        CHECK(lw->elevation == Catch::Approx(5.0));
+        CHECK((lw->flag & 1) == 0);  // a plan boundary carries no extrusion
+      }
+    }
+    CHECK(boundaries == 1);
+    dwg_free(&dwg);
+  }
+}
+
 TEST_CASE("A hatch stood up before hatches had a plane takes its plane from its boundary (issue #1700)",
           "[gs][issue1700]") {
   AppCommandState st;

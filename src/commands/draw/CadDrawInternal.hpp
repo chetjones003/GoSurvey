@@ -14,7 +14,7 @@ static void CommitPolylineDraft(AppCommandState& st, bool closed, std::vector<st
 /// On a flat work plane this is the pre-REQ-312 arithmetic to the bit. On a tilted one the rim pick
 /// is displaced in Z as well, so the radius is the 3D distance to it — its XY projection is short by
 /// cos(tilt), and on a vertical plane it collapses to nothing at all.
-static void CommitCircleFromRimPick(AppCommandState& st, float cx, float cy, float cz, float px, float py,
+static inline void CommitCircleFromRimPick(AppCommandState& st, float cx, float cy, float cz, float px, float py,
                                     float pz, std::vector<std::string>& log) {
   const CadCircleSolution s = CadSolveCircleFromRimPick(st, cx, cy, cz, px, py, pz);
   CommitCircle(st, s.cx, s.cy, s.cz, s.r, s.nx, s.ny, s.nz, log);
@@ -33,7 +33,7 @@ static bool CommitCircleThreePoints(AppCommandState& st, float ax, float ay, flo
   return true;
 }
 
-static void ComputeArcSweepRad(double ox, double oy, double ax, double ay, double bx, double by, double cx,
+static inline void ComputeArcSweepRad(double ox, double oy, double ax, double ay, double bx, double by, double cx,
                                double cy, double* startRad, double* sweepRad) {
   constexpr double twopi = 6.28318530717958647692;
   auto normPos = [](double x) {
@@ -55,7 +55,7 @@ static void ComputeArcSweepRad(double ox, double oy, double ax, double ay, doubl
   *sweepRad = sweep;
 }
 
-static void CommitArcThreePoints(AppCommandState& st, float ax, float ay, float az, float bx, float by, float bz,
+static inline void CommitArcThreePoints(AppCommandState& st, float ax, float ay, float az, float bx, float by, float bz,
                                  float cx, float cy, float cz, std::vector<std::string>& log) {
   CadArc arc{};
   if (!CadSolveArcThreePoints(st, ax, ay, az, bx, by, bz, cx, cy, cz, &arc)) {
@@ -121,7 +121,7 @@ static bool FinishSplineDraft(AppCommandState& st, bool closed, std::vector<std:
   return true;
 }
 
-static bool HandleSplineTextInput(const std::string& lineIn, AppCommandState& st,
+static inline bool HandleSplineTextInput(const std::string& lineIn, AppCommandState& st,
                                  std::vector<std::string>& log) {
   auto* sp = st.sessionAs<stepengine::SplineSession>();
   if (!sp)
@@ -179,7 +179,7 @@ static bool HandleSplineTextInput(const std::string& lineIn, AppCommandState& st
 }
 
 
-static void FinishEllipseFromRatio(AppCommandState& st, float ratio, std::vector<std::string>& log) {
+static inline void FinishEllipseFromRatio(AppCommandState& st, float ratio, std::vector<std::string>& log) {
   auto* es = st.sessionAs<stepengine::EllipseSession>();
   if (!es || es->phase != stepengine::EllipsePhase::WaitRatio)
     return;

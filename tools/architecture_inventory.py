@@ -17,72 +17,81 @@ OPENGL_INCLUDE = re.compile(
 )
 RAW_STRING_START = re.compile(r'(?:u8|u|U|L)?R"(?P<delimiter>[^ ()\\\t\r\n]{0,16})\(')
 INCLUDE_PREFIX = re.compile(r'^\s*#\s*include\b')
+_CPP_SCAN = re.compile(
+    r'//[^\n]*'
+    r'|/\*[\s\S]*?(?:\*/|\Z)'
+    r'|(?:u8|u|U|L)?R"(?P<raw_delim>[^ ()\\\t\r\n]{0,16})\('
+    r'|"(?:\\.|[^"\\\n])*(?:"|\Z)'
+    r"|'(?:\\.|[^'\\\n])*(?:'|\Z)"
+)
+_NON_NEWLINE = re.compile(r'[^\n]')
+
+
+def _mask_preserving_newlines(value):
+    if "\n" not in value:
+        return " " * len(value)
+    return _NON_NEWLINE.sub(" ", value)
 
 
 def _strip_cpp(text, preserve_include_strings):
-    output = []
-    line_prefix = []
-    index = 0
+    out = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = _CPP_SCAN.search(text, pos)
+        if m is None:
+            out.append(text[pos:])
+            break
+        start = m.start()
+        tok = m.group(0)
+        if start > pos:
+            out.append(text[pos:start])
 
-    def append(value, masked=False):
-        for character in value:
-            if character == "\n":
-                output.append("\n")
-                line_prefix.clear()
-            else:
-                output.append(" " if masked else character)
-                line_prefix.append(" " if masked else character)
-
-    while index < len(text):
-        if text.startswith("//", index):
-            end = text.find("\n", index)
-            if end == -1:
-                append(text[index:], masked=True)
-                break
-            append(text[index:end], masked=True)
-            index = end
+        # Raw string literal: check word boundary before prefix and scan to matching )delim"
+        raw_delim = m.group("raw_delim")
+        if raw_delim is not None:
+            if start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"):
+                # Not a raw string prefix (e.g. fooR"(...)" -> emit identifier prefix and rescan at '"')
+                qpos = text.find('"', start)
+                out.append(text[start:qpos])
+                pos = qpos
+                continue
+            terminator = ")" + raw_delim + '"'
+            close = text.find(terminator, m.end())
+            end = n if close == -1 else close + len(terminator)
+            out.append(_mask_preserving_newlines(text[start:end]))
+            pos = end
             continue
 
-        if text.startswith("/*", index):
-            close = text.find("*/", index + 2)
-            end = len(text) if close == -1 else close + 2
-            append(text[index:end], masked=True)
-            index = end
+        # C++14 digit separator (e.g. 1'000'000): do not treat "'" as a char literal.
+        if tok[0] == "'" and start > 0 and text[start - 1] in "0123456789abcdefABCDEF":
+            out.append("'")
+            pos = start + 1
             continue
 
-        raw_start = RAW_STRING_START.match(text, index)
-        if raw_start and (index == 0 or not (text[index - 1].isalnum() or text[index - 1] == "_")):
-            terminator = ")" + raw_start.group("delimiter") + '"'
-            close = text.find(terminator, raw_start.end())
-            end = len(text) if close == -1 else close + len(terminator)
-            append(text[index:end], masked=True)
-            index = end
-            continue
+        if preserve_include_strings and tok[0] == '"':
+            line_start = text.rfind("\n", 0, start) + 1
+            # Reconstruct current line prefix from already-emitted output back to the last newline.
+            # Fast check: if "#include" isn't in raw line prefix, it cannot be an include directive.
+            raw_prefix = text[line_start:start]
+            if "#" in raw_prefix and "include" in raw_prefix:
+                # Re-scan emitted chunks since the last newline to match original comment-masked prefix.
+                emitted_prefix = []
+                for chunk in reversed(out):
+                    nl = chunk.rfind("\n")
+                    if nl != -1:
+                        emitted_prefix.append(chunk[nl + 1:])
+                        break
+                    emitted_prefix.append(chunk)
+                if INCLUDE_PREFIX.match("".join(reversed(emitted_prefix))):
+                    out.append(tok)
+                    pos = m.end()
+                    continue
 
-        character = text[index]
-        is_digit_separator = character == "'" and index > 0 and text[index - 1] in "0123456789abcdefABCDEF"
-        if character in "\"'" and not is_digit_separator:
-            end = index + 1
-            while end < len(text):
-                if text[end] == "\\":
-                    end += 2
-                elif text[end] == character:
-                    end += 1
-                    break
-                elif text[end] == "\n":
-                    break
-                else:
-                    end += 1
-            literal = text[index:end]
-            preserve = preserve_include_strings and character == '"' and INCLUDE_PREFIX.match("".join(line_prefix))
-            append(literal, masked=not preserve)
-            index = end
-            continue
+        out.append(_mask_preserving_newlines(tok))
+        pos = m.end()
 
-        append(character)
-        index += 1
-
-    return "".join(output)
+    return "".join(out)
 
 
 def _strip_cpp_comments_and_literals(text):

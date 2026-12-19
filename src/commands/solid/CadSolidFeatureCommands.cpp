@@ -704,7 +704,7 @@ std::string CadRevolvePromptText(const AppCommandState& st) {
     return "REVOLVE";
   switch (rvs->phase) {
   case stepengine::RevolvePhase::SelectProfiles:
-    return "REVOLVE — select closed polylines or circles, Enter when done. ESC cancels.";
+    return "REVOLVE — select closed straight-edged polylines, Enter when done. ESC cancels.";
   case stepengine::RevolvePhase::WaitAxisStart:
     return "REVOLVE — specify axis start point (click or type X,Y). ESC cancels.";
   case stepengine::RevolvePhase::WaitAxisEnd:
@@ -726,7 +726,7 @@ static void RevolveEnterAxisPhase(AppCommandState& st, std::vector<std::string>&
   int skipped = 0;
   const int n = GatherExtrudeProfiles(st, &rvs->profiles, &skipped);
   if (n == 0) {
-    log.push_back("REVOLVE — nothing selected can be revolved (need a closed polyline or a circle).");
+    log.push_back("REVOLVE — select a closed straight-edged polyline.");
     rvs->phase = stepengine::RevolvePhase::SelectProfiles;
     return;
   }
