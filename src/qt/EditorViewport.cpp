@@ -21,7 +21,6 @@ QString QtAsset(const QString& relative);
 #include "AppPaths.hpp"
 #include "RecentDrawings.hpp"
 #include "ThumbnailCache.hpp"
-#include "ZoomFraming.hpp"
 #include "MapTileService.hpp"
 #include <array>
 
@@ -63,52 +62,6 @@ QString QtAsset(const QString& relative);
 #include "GoSurvey/Pdf/PdfAttach.hpp"
 
 namespace {
-
-Camera FramedRecentDrawingCamera(const AppCommandState& state, float aspect, double outlierTailFraction) {
-  Camera camera = CadViewCamera(state);
-  float zoom = state.viewportZoom;
-  if (CadViewIsSheet(state)) {
-    const auto& layout = state.drawing.paperLayouts[static_cast<std::size_t>(state.activeSpaceIndex)];
-    zoomframing::FrameWorldRect(0., layout.sheetWidthIn(), 0., layout.sheetHeightIn(), aspect,
-                                &camera.targetX, &camera.targetY, &zoom);
-  } else {
-    double minX, maxX, minY, maxY;
-    if (CadViewIsPlan(state) && std::abs(camera.rollDeg) <= 1e-4f &&
-        camera.projection == Camera::Projection::Orthographic &&
-        ComputeRobustWorldExtents(state, &minX, &maxX, &minY, &maxY, nullptr, nullptr, outlierTailFraction)) {
-      zoomframing::FrameWorldRect(minX, maxX, minY, maxY, aspect, &camera.targetX, &camera.targetY, &zoom);
-    } else {
-      ray3d::Vec3 min, max;
-      if (ComputeWorldExtents3d(state, &min, &max, nullptr, outlierTailFraction)) {
-        float rotation[16];
-        camera.ViewRotation(rotation);
-        const double right[] = {rotation[0], rotation[4], rotation[8]};
-        const double up[] = {rotation[1], rotation[5], rotation[9]};
-        const double back[] = {rotation[2], rotation[6], rotation[10]};
-        const double boundsMin[] = {min.x, min.y, min.z};
-        const double boundsMax[] = {max.x, max.y, max.z};
-        double target[3];
-        if (zoomframing::FrameBoxInView(boundsMin, boundsMax, right, up, back, aspect,
-                                       camera.projection == Camera::Projection::Perspective,
-                                       camera.fovDeg, target, &zoom)) {
-          camera.targetX = target[0];
-          camera.targetY = target[1];
-          camera.targetZ = static_cast<decltype(camera.targetZ)>(target[2]);
-        }
-      }
-    }
-  }
-  camera.orthoHalfH = zoomframing::kOrthoHalfHRef / std::max(zoom, 1.e-9f);
-  return camera;
-}
-
-Camera RecentDrawingCamera(const AppCommandState& state, float aspect) {
-  const Camera extents = FramedRecentDrawingCamera(state, aspect, 0.05);
-  if (CadViewIsSheet(state)) return extents;
-  // At thumbnail size, an outlying group can shrink the main drawing to a few pixels.
-  const Camera mainDrawing = FramedRecentDrawingCamera(state, aspect, 0.20);
-  return extents.orthoHalfH > 100.f * mainDrawing.orthoHalfH ? mainDrawing : extents;
-}
 
 // The camera a sheet viewport looks at the model through.
 static Camera PaperViewportCamera(const Viewport& viewport, const DrawingContent& drawing) {
@@ -595,11 +548,12 @@ void EditorViewport::paintGL() {
       m_State.pendingThumbnailTabUid == m_State.drawingTabs[static_cast<std::size_t>(m_State.activeDrawingIdx)].uid &&
       !m_State.pendingThumbnailPath.empty()) {
     // Render the capture first, then repaint the live view before the widget presents the frame.
-    const auto camera = RecentDrawingCamera(m_State, static_cast<float>(w) / h);
+    float thumbnailZoom = m_State.viewportZoom;
+    const auto camera = RecentDrawingCamera(m_State, static_cast<float>(w) / h, &thumbnailZoom);
     const QScopedValueRollback<double> panX(m_State.viewportPanX, camera.targetX);
     const QScopedValueRollback<double> panY(m_State.viewportPanY, camera.targetY);
     const QScopedValueRollback<double> panZ(m_State.viewportPanZ, camera.targetZ);
-    const QScopedValueRollback<float> zoom(m_State.viewportZoom, zoomframing::kOrthoHalfHRef / camera.orthoHalfH);
+    const QScopedValueRollback<float> zoom(m_State.viewportZoom, thumbnailZoom);
     PaintViewportFrame(w, h, true, frameTimer);
   }
   PaintViewportFrame(w, h, false, frameTimer);
@@ -1688,12 +1642,9 @@ void EditorViewport::CaptureRecentDrawingThumbnail(QPainter& painter, int width,
   m_State.pendingThumbnailTabUid = 0;
   const auto dataDir = UserDataDirectory().empty() ? std::filesystem::path(".") : UserDataDirectory();
   const auto thumbnailDir = dataDir / "thumbnails";
-  std::error_code ec;
-  std::filesystem::create_directories(thumbnailDir, ec);
-  if (ec) return;
+  if (std::error_code ec; !std::filesystem::create_directories(thumbnailDir, ec) && ec) return;
   const auto fileName = thumbs::ThumbFileName(path);
   const auto thumbnailPath = (thumbnailDir / fileName).u8string();
-
   RenderTuning tuning;
   tuning.bgR = static_cast<float>(background.redF());
   tuning.bgG = static_cast<float>(background.greenF());

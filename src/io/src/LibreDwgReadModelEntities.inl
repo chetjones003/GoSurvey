@@ -389,6 +389,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
     const double factor = e->linespace_factor >= 0.25 && e->linespace_factor <= 4.0 ? e->linespace_factor : 1.0;
     st.drawing.cadAnnotations.back().mtextBaselineSpacing = static_cast<float>(factor * (5.0 / 3.0));
+    st.drawing.cadAnnotations.back().mtextExactSpacing = e->linespace_style == 2;
     if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
       (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion,
                                     {e->ins_pt.x, e->ins_pt.y, e->ins_pt.z},

@@ -129,8 +129,9 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
                                : static_cast<float>(std::atan2(-vx, -vy) * (180.0 / kPi));
       }
       const double roll = std::remainder(-e->VIEWTWIST, 2 * kPi);
-      // Older GoSurvey exports duplicated the world center in both fields.
-      const bool legacyCenter = (e->VIEWCTR.x != 0.0 || e->VIEWCTR.y != 0.0) &&
+      // Older GoSurvey exports duplicated the world center in both fields. The trailer proves the file
+      // is ours: an AutoCAD viewport can legitimately hold equal values.
+      const bool legacyCenter = scaleContext.goSurveyWritten && (e->VIEWCTR.x != 0.0 || e->VIEWCTR.y != 0.0) &&
                                 e->VIEWCTR.x == e->view_target.x && e->VIEWCTR.y == e->view_target.y;
       if (legacyCenter) {
         vp.camRollDeg = static_cast<float>(-roll * (180.0 / kPi));

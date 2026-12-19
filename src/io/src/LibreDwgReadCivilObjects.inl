@@ -677,8 +677,12 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
   // The DWG does not yet tell us a table's Static/Dynamic setting; Civil 3D's default, Dynamic, is assumed.
   if (linkedGroup.empty()) table.surveyPointIds = members;
   else table.surveyPointGroups = {linkedGroup};
-  table.surveyPointFirstRow = static_cast<int>(segment->firstRow);
-  table.surveyPointMaxRows = end < members.size() ? static_cast<int>(segment->maximumRows) : 0;
+  // Segments of one Civil table share its root's handle as their set id, tagged by the top bit so it
+  // never meets an ADDPOINTTABLE id. stack 0: segments added later continue the imported spacing.
+  table.pointSplit.setId = root->handle.value | (std::uint64_t{1} << 63);
+  table.pointSplit.firstRow = static_cast<int>(segment->firstRow);
+  table.pointSplit.maxRows = static_cast<int>(segment->maximumRows);
+  table.pointSplit.gap = 0.5f * st.drawing.modelUnitsPerPlottedInch;
   const auto cells = CadPointTableCells(*target, rows, table.surveyPointPrecision);
   table.cells.insert(table.cells.end(), cells.begin(), cells.end());
   // Preserve the source's frame and the title/data cap heights. Civil's table rows have

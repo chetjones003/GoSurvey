@@ -220,6 +220,7 @@ struct LegacyLeaderScaleContext {
   double drawingUnits = 0.0;
   std::uint64_t scaleHandle = 0;  ///< The CANNOSCALE SCALE object.
   bool modelSpace = true;  ///< False while reading a layout sheet, where annotative objects are always 1:1.
+  bool goSurveyWritten = false;  ///< The file carries a GoSurvey trailer: older releases' quirks apply.
 };
 
 /// Issue #1685: the annotation scale a top-level model-space annotative TEXT/MTEXT's stored height and frame
@@ -1060,7 +1061,8 @@ bool ImportLibreCadFile(AppCommandState& st, const char* pathUtf8, std::vector<s
   if (!LoadDwgData(pathUtf8, asDxf, &dwg, log))
     return false;
   dwg_resolve_objectrefs_silent(&dwg);
-  const LegacyLeaderScaleContext legacyLeaderScale = ReadLegacyLeaderScaleContext(&dwg);
+  LegacyLeaderScaleContext legacyLeaderScale = ReadLegacyLeaderScaleContext(&dwg);
+  legacyLeaderScale.goSurveyWritten = !asDxf && DwgFileHasGoSurveyPayload(pathUtf8);
   SavedModelViewport savedModelViewport;
   const bool hasSavedModelViewport = !asDxf && ReadSavedModelViewport(&dwg, &savedModelViewport);
   DwgMaterialImportBegin();

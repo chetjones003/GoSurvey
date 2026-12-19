@@ -30,6 +30,16 @@ struct CadTableCellRect {
 /// AutoCAD group 210; +Z in plan). Its insertion and angle are then in that plane's own
 /// coordinates (the Arbitrary Axis frame of the normal) and \ref insZ is its elevation along the
 /// normal, as for a tilted TEXT. In plan those coordinates are the drawing's.
+/// A dynamic point table split into segments (one CadTable each). Rows added later get new segments.
+struct CadPointTableSplit {
+  std::uint64_t setId = 0;  ///< Shared by a split table's segments; 0 = not split.
+  int firstRow = 0;         ///< This segment shows rows [firstRow, firstRow + maxRows) of the table's list.
+  int maxRows = 0;          ///< Rows per segment; 0 = no limit.
+  int stack = 0;            ///< Segments per stack when placing; 0 continues an imported set's spacing.
+  bool tileAcross = true;   ///< Stacks run across (else down).
+  float gap = 0.f;          ///< Between segments, in drawing units.
+};
+
 struct CadTable {
   float insX = 0.f;
   float insY = 0.f;
@@ -59,9 +69,7 @@ struct CadTable {
   /// surveyPointGroups (then sorted by point number). Both empty for a static point table.
   std::vector<int> surveyPointIds;
   std::vector<std::string> surveyPointGroups;
-  /// A split table shows rows [first, first + max) of that list; max 0 shows the rest.
-  int surveyPointFirstRow = 0;
-  int surveyPointMaxRows = 0;
+  CadPointTableSplit pointSplit;
   int surveyPointPrecision = 4;
   /// Live surface-analysis legend link (REQ-516). Rows are refreshed from the referenced surface.
   std::uint64_t surfaceLegendForId = 0;

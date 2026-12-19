@@ -151,6 +151,15 @@ bool CopyDwgWithGoSurveyPayload(const char* srcUtf8, const char* dstUtf8, const 
   return true;
 }
 
+bool DwgFileHasGoSurveyPayload(const char* pathUtf8) {
+  if (pathUtf8 == nullptr) return false;
+  std::ifstream in(std::filesystem::u8path(pathUtf8), std::ios::binary | std::ios::ate);
+  if (!in || in.tellg() < static_cast<std::streamoff>(kFooter)) return false;
+  char magic[kMagicLen];
+  in.seekg(-static_cast<std::streamoff>(kMagicLen), std::ios::end);
+  return in.read(magic, kMagicLen) && std::memcmp(magic, kMagic, kMagicLen) == 0;
+}
+
 bool TryGoSurveyDwgPayloadFromBytes(std::string_view fileBytes, std::string& jsonOut) {
   jsonOut.clear();
   if (fileBytes.size() < kFooter)

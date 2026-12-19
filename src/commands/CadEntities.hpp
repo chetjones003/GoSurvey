@@ -444,6 +444,8 @@ struct CadAnnotation {
   /// Drives in-box justification when rendering; default 1 keeps legacy top-left behavior.
   int mtextAttach = 1;
   float mtextBaselineSpacing = 1.4f;  // Baseline distance as a multiple of cap height.
+  /// AutoCAD's "Exactly" line spacing: the pitch holds even where a line's text is taller (else "At least").
+  bool mtextExactSpacing = false;
   /// Typeface for TEXT (and the base font for MTEXT runs without a [[font:…]] override): a TrueType
   /// family ("Arial") or an SHX name ("romans.shx"). Empty = the application default font.
   std::string fontFamily;

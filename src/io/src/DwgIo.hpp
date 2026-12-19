@@ -93,6 +93,8 @@ bool CopyDwgWithGoSurveyPayload(const char* srcUtf8, const char* dstUtf8, const 
 
 /// Trailer JSON for SAMEFILE (ADR-044 (e)). Empty if this is not a GoSurvey DWG.
 bool TryGoSurveyDwgPayloadFromBytes(std::string_view fileBytes, std::string& jsonOut);
+/// True when the DWG at \p pathUtf8 ends with a GoSurvey trailer, so GoSurvey wrote it. Reads only the footer.
+bool DwgFileHasGoSurveyPayload(const char* pathUtf8);
 
 /// One entity class (or degradation) that DWG save will drop or alter, with how many objects it
 /// affects (REQ-170 / REQ-201, issue #614). \c label reads naturally after "drops" / "will alter",

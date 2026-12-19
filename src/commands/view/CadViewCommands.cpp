@@ -41,6 +41,60 @@ void ClearPendingViewportZoom(AppCommandState& st) {
   st.pendingZoomWindow = false;
 }
 
+namespace {
+
+Camera FramedRecentDrawingCamera(const AppCommandState& state, float aspect, double outlierTailFraction) {
+  Camera camera = CadViewCamera(state);
+  float zoom = state.viewportZoom;
+  if (CadViewIsSheet(state)) {
+    const auto& layout = state.drawing.paperLayouts[static_cast<std::size_t>(state.activeSpaceIndex)];
+    zoomframing::FrameWorldRect(0., layout.sheetWidthIn(), 0., layout.sheetHeightIn(), aspect,
+                                &camera.targetX, &camera.targetY, &zoom);
+  } else {
+    double minX, maxX, minY, maxY;
+    if (CadViewIsPlan(state) && std::abs(camera.rollDeg) <= 1e-4f &&
+        camera.projection == Camera::Projection::Orthographic &&
+        ComputeRobustWorldExtents(state, &minX, &maxX, &minY, &maxY, nullptr, nullptr, outlierTailFraction)) {
+      zoomframing::FrameWorldRect(minX, maxX, minY, maxY, aspect, &camera.targetX, &camera.targetY, &zoom);
+    } else {
+      ray3d::Vec3 min, max;
+      if (ComputeWorldExtents3d(state, &min, &max, nullptr, outlierTailFraction)) {
+        float rotation[16];
+        camera.ViewRotation(rotation);
+        const double right[] = {rotation[0], rotation[4], rotation[8]};
+        const double up[] = {rotation[1], rotation[5], rotation[9]};
+        const double back[] = {rotation[2], rotation[6], rotation[10]};
+        const double boundsMin[] = {min.x, min.y, min.z};
+        const double boundsMax[] = {max.x, max.y, max.z};
+        double target[3];
+        if (zoomframing::FrameBoxInView(boundsMin, boundsMax, right, up, back, aspect,
+                                       camera.projection == Camera::Projection::Perspective,
+                                       camera.fovDeg, target, &zoom)) {
+          camera.targetX = target[0];
+          camera.targetY = target[1];
+          camera.targetZ = static_cast<decltype(camera.targetZ)>(target[2]);
+        }
+      }
+    }
+  }
+  camera.orthoHalfH = zoomframing::kOrthoHalfHRef / std::max(zoom, 1.e-9f);
+  return camera;
+}
+}  // namespace
+
+Camera RecentDrawingCamera(const AppCommandState& state, float aspect, float* outZoom) {
+  const Camera extents = FramedRecentDrawingCamera(state, aspect, 0.05);
+  if (CadViewIsSheet(state)) {
+    if (outZoom) *outZoom = zoomframing::kOrthoHalfHRef / extents.orthoHalfH;
+    return extents;
+  }
+  // At thumbnail size, an outlying group can shrink the main drawing to a few pixels.
+  const Camera mainDrawing = FramedRecentDrawingCamera(state, aspect, 0.20);
+  const Camera& chosen = extents.orthoHalfH > 100.f * mainDrawing.orthoHalfH ? mainDrawing : extents;
+  if (outZoom) *outZoom = zoomframing::kOrthoHalfHRef / chosen.orthoHalfH;
+  return chosen;
+}
+
 void RequestZoomExtents(AppCommandState& st) {
   ClearPendingViewportZoom(st);
   st.pendingZoomExtents = true;
@@ -517,7 +571,9 @@ void CollectEntityBoxes(const AppCommandState& st, std::vector<EntityBox>& out, 
   }
   for (size_t i = 0; i < st.drawing.alignments.size(); ++i) {  // REQ-480, including labels
     const auto& al = st.drawing.alignments[i];
-    if (visibleOnly && CadEntityIdHidden(&st.hiddenEntityIds, al.id)) continue;
+    if (visibleOnly && (CadEntityIdHidden(&st.hiddenEntityIds, al.id) ||
+                        !CadLayerAllowsViewportDisplay(st, al.layer.empty() ? "0" : al.layer)))
+      continue;
     alignment::Point2 mn{}, mx{};
     if (!AlignmentLabelSets::LabelledBounds(al, CadAlignmentLabelContext(st), &mn, &mx))
       continue;

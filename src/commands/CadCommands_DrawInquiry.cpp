@@ -1914,11 +1914,12 @@ bool HandlePointTableText(const std::string& line, AppCommandState& st, std::vec
   }
   if (pt->stage == 1) {
     std::vector<int> ids;
+    std::vector<std::string> groups;
     if (line.empty()) {
       for (const SurveyPoint& p : st.drawing.surveyPoints)
         ids.push_back(p.id);
     } else if (const int g = FindPointGroupIndex(st, line); g >= 0) {
-      ids = ResolvePointGroup(st, st.drawing.pointGroups[static_cast<size_t>(g)], &log);
+      groups.push_back(st.drawing.pointGroups[static_cast<size_t>(g)].name);  // a dynamic table follows the group
     } else {
       std::vector<std::string> bad;
       const std::vector<PointIdRange> ranges = ParseIdRanges(line, &bad);
@@ -1932,7 +1933,7 @@ bool HandlePointTableText(const std::string& line, AppCommandState& st, std::vec
       }
     }
     const std::string style = pt->style;
-    BeginAddPointTableWithPoints(st, style, std::move(ids), log);
+    BeginAddPointTableWithPoints(st, style, std::move(ids), log, groups);
     return true;
   }
   log.push_back("ADDPOINTTABLE — pick the insertion point.");
@@ -1973,6 +1974,9 @@ void CommitPointTableAt(AppCommandState& st, double wx, double wy, std::vector<s
   const bool mergedTitle = !s->title.empty();
   std::vector<CadTable> tables;
   tables.reserve(chunkCount);
+  std::uint64_t splitSetId = 1;
+  for (const CadTable& existing : st.drawing.cadTables)  // imported Civil sets use the top bit
+    if (existing.pointSplit.setId < (std::uint64_t{1} << 63)) splitSetId = std::max(splitSetId, existing.pointSplit.setId + 1);
   for (std::size_t chunk = 0; chunk < chunkCount; ++chunk) {
     const std::size_t first = chunk * maxRows;
     const std::size_t count = std::min(maxRows, rows.size() - first);
@@ -1986,12 +1990,17 @@ void CommitPointTableAt(AppCommandState& st, double wx, double wy, std::vector<s
     table.nativeDwgTable = true;
     table.surveyPointPrecision = st.displayLinearPrecision;
     if (st.pointTableDynamic) {
-      // Each split table keeps the whole selection and its slice, so rows reflow when points come and go.
-      // The last table takes any rows added later.
+      // Each segment keeps the whole selection and its slice, so rows reflow when points come and go.
       table.surveyPointIds = pt->explicitIds;
       table.surveyPointGroups = pt->groups;
-      table.surveyPointFirstRow = static_cast<int>(first);
-      table.surveyPointMaxRows = chunk + 1 < chunkCount ? static_cast<int>(maxRows) : 0;
+      if (st.pointTableSplitEnabled) {
+        table.pointSplit.setId = splitSetId;
+        table.pointSplit.firstRow = static_cast<int>(first);
+        table.pointSplit.maxRows = static_cast<int>(maxRows);
+        table.pointSplit.stack = std::max(1, st.pointTableMaxStack);
+        table.pointSplit.tileAcross = st.pointTableTileAcross;
+        table.pointSplit.gap = static_cast<float>(st.pointTableOffset * st.drawing.modelUnitsPerPlottedInch);
+      }
     }
     if (mergedTitle) {
       table.mergeTitleRow = true;

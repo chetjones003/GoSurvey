@@ -1631,7 +1631,10 @@ bool CanUndo(const AppCommandState& st);
 bool CanRedo(const AppCommandState& st);
 
 
+/// Refreshes dynamic point tables from their points and groups: values, rows, and split segments.
 void RefreshSurveyPointTableValues(AppCommandState& st);
+/// Erases table \p tableIndex, keeping the selection and an open cell editor in step.
+void EraseCadTableAtIndex(AppCommandState& st, size_t tableIndex);
 
 inline void BumpCadGpuCache(AppCommandState& st) {
   RefreshSurveyPointTableValues(st);
@@ -1783,6 +1786,9 @@ void ClearPendingViewportZoom(AppCommandState& st);
 /// StartZoomExtentsCommand it has no active-command guard: the REQ-120 middle double-click is a
 /// transparent view operation and changes the camera only.
 void RequestZoomExtents(AppCommandState& st);
+/// The view for a Recent drawings thumbnail: zoom extents, or the main cluster when an outlying group
+/// would shrink it to a few pixels. \p outZoom receives the matching viewportZoom.
+Camera RecentDrawingCamera(const AppCommandState& state, float aspect, float* outZoom = nullptr);
 std::optional<std::vector<DrawingOutlier>> FindOutliers(const AppCommandState& st, std::vector<std::string>& log);
 void FocusDrawingOutliers(AppCommandState& st, const std::vector<DrawingOutlier>& outliers, float zoomFactor = 1.f);
 std::vector<std::string> DescribeModelEntity(const AppCommandState& st, const SelectedEntity& entity);

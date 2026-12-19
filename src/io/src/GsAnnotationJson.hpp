@@ -65,6 +65,8 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
     o["mtextAttach"] = a.mtextAttach;
   if (a.kind == CadAnnotation::Kind::Mtext && a.mtextBaselineSpacing != 1.4f)
     o["mtextBaselineSpacing"] = a.mtextBaselineSpacing;
+  if (a.kind == CadAnnotation::Kind::Mtext && a.mtextExactSpacing)
+    o["mtextExactSpacing"] = true;
   if (!a.fontFamily.empty())
     o["fontFamily"] = a.fontFamily;
   if (a.bold)
@@ -166,6 +168,7 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.mtextAttach = o.value("mtextAttach", a.mtextAttach);
   const float spacing = o.value("mtextBaselineSpacing", a.mtextBaselineSpacing);
   if (std::isfinite(spacing) && spacing > 0.f) a.mtextBaselineSpacing = spacing;
+  a.mtextExactSpacing = o.value("mtextExactSpacing", false);
   a.fontFamily = o.value("fontFamily", a.fontFamily);
   a.bold = o.value("bold", a.bold);
   a.italic = o.value("italic", a.italic);
@@ -268,8 +271,10 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   if (CadTableIsDynamicPointTable(t)) {
     if (!t.surveyPointIds.empty()) o["surveyPointIds"] = t.surveyPointIds;
     if (!t.surveyPointGroups.empty()) o["surveyPointGroups"] = t.surveyPointGroups;
-    if (t.surveyPointFirstRow > 0) o["surveyPointFirstRow"] = t.surveyPointFirstRow;
-    if (t.surveyPointMaxRows > 0) o["surveyPointMaxRows"] = t.surveyPointMaxRows;
+    if (t.pointSplit.setId != 0)
+      o["pointSplit"] = {{"setId", t.pointSplit.setId}, {"firstRow", t.pointSplit.firstRow},
+                         {"maxRows", t.pointSplit.maxRows}, {"stack", t.pointSplit.stack},
+                         {"tileAcross", t.pointSplit.tileAcross}, {"gap", t.pointSplit.gap}};
     o["surveyPointPrecision"] = t.surveyPointPrecision;
   }
   if (t.surfaceLegendForId != 0) {
@@ -314,8 +319,15 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   t.surveyPointDataRows = o.value("surveyPointDataRows", t.surveyPointDataRows);
   t.surveyPointIds = o.value("surveyPointIds", std::vector<int>{});
   t.surveyPointGroups = o.value("surveyPointGroups", std::vector<std::string>{});
-  t.surveyPointFirstRow = std::max(0, o.value("surveyPointFirstRow", 0));
-  t.surveyPointMaxRows = std::max(0, o.value("surveyPointMaxRows", 0));
+  if (const auto split = o.find("pointSplit"); split != o.end() && split->is_object()) {
+    t.pointSplit.setId = split->value("setId", std::uint64_t{0});
+    t.pointSplit.firstRow = std::max(0, split->value("firstRow", 0));
+    t.pointSplit.maxRows = std::max(0, split->value("maxRows", 0));
+    t.pointSplit.stack = std::max(0, split->value("stack", 0));
+    t.pointSplit.tileAcross = split->value("tileAcross", true);
+    const float gap = split->value("gap", 0.f);
+    t.pointSplit.gap = std::isfinite(gap) ? std::max(0.f, gap) : 0.f;
+  }
   t.surveyPointPrecision = o.value("surveyPointPrecision", t.surveyPointPrecision);
   t.surfaceLegendForId = o.value("surfaceLegendForId", t.surfaceLegendForId);
   t.surfaceLegendKind = o.value("surfaceLegendKind", t.surfaceLegendKind);

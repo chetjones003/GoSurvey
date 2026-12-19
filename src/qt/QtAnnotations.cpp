@@ -1346,11 +1346,12 @@ static double LayoutAnnotationMtext(QTextDocument& document, const CadAnnotation
   auto option = document.defaultTextOption();
   option.setAlignment(attachment % 3 == 1 ? Qt::AlignHCenter : attachment % 3 == 2 ? Qt::AlignRight : Qt::AlignLeft);
   document.setDefaultTextOption(option);
-  if (annotation.mtextBaselineSpacing != 1.4f) {
+  if (annotation.mtextBaselineSpacing != 1.4f || annotation.mtextExactSpacing) {
+    const auto rule = annotation.mtextExactSpacing ? QTextBlockFormat::FixedHeight : QTextBlockFormat::MinimumHeight;
     for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
       QTextCursor cursor(block);
       auto format = block.blockFormat();
-      format.setLineHeight(fontPixels * annotation.mtextBaselineSpacing, QTextBlockFormat::MinimumHeight);
+      format.setLineHeight(fontPixels * annotation.mtextBaselineSpacing, rule);
       cursor.setBlockFormat(format);
     }
   }

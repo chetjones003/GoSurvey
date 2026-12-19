@@ -81,10 +81,11 @@ TEST_CASE("ADDPOINTTABLE refreshes dynamic rows and preserves static rows across
   const auto& first = state.drawing.cadTables[0];
   const auto& second = state.drawing.cadTables[1];
   CHECK(first.surveyPointIds == std::vector<int>{12, 13});
-  CHECK(first.surveyPointFirstRow == 0);
-  CHECK(first.surveyPointMaxRows == 1);
-  CHECK(second.surveyPointFirstRow == 1);
-  CHECK(second.surveyPointMaxRows == 0);  // the last split table takes rows added later
+  CHECK(first.pointSplit.setId != 0);
+  CHECK(second.pointSplit.setId == first.pointSplit.setId);
+  CHECK(first.pointSplit.firstRow == 0);
+  CHECK(second.pointSplit.firstRow == 1);
+  CHECK(second.pointSplit.maxRows == 1);
   CHECK(first.cells[4] == "12");
   CHECK(second.cells[4] == "13");
   CHECK(second.insX > first.insX + first.width);
@@ -106,14 +107,32 @@ TEST_CASE("ADDPOINTTABLE refreshes dynamic rows and preserves static rows across
   CHECK(reopened.drawing.cadTables[2].cells[7] == "10.00");
   CHECK(reopened.drawing.cadTables[2].surveyPointIds.empty());
 
-  // Deleting point 12 reflows the split: 13 moves up and the second table keeps only its header.
-  const float firstHeight = reopened.drawing.cadTables[0].height;
-  reopened.drawing.surveyPoints.erase(reopened.drawing.surveyPoints.begin());
+  // A new point joins the split as a third segment, placed like the others.
+  SurveyPoint added = reopened.drawing.surveyPoints[1];
+  added.id = 14;
+  reopened.drawing.surveyPoints.push_back(added);
+  reopened.drawing.cadTables[0].surveyPointIds.push_back(14);
+  reopened.drawing.cadTables[1].surveyPointIds.push_back(14);
   BumpCadGpuCache(reopened);
+  REQUIRE(reopened.drawing.cadTables.size() == 4);
+  REQUIRE(reopened.drawing.cadTableAttrs.size() == 4);
+  const CadTable& third = reopened.drawing.cadTables[3];
+  CHECK(third.pointSplit.firstRow == 2);
+  CHECK(third.cells[4] == "14");
+  CHECK(CadTableRowCount(third) == 2);
+  CHECK(reopened.drawing.cadTableAttrs[3].layer == "V-NODE-TABL");
+  CHECK(reopened.drawing.cadTableAttrs[3].id != reopened.drawing.cadTableAttrs[1].id);
+  CHECK(third.insX == Catch::Approx(reopened.drawing.cadTables[0].insX));  // stack of 2: a new stack below
+  CHECK(third.insY < reopened.drawing.cadTables[0].insY);
+
+  // Deleting points 12 and 14 reflows the split: 13 moves up and the extra segments go.
+  reopened.drawing.surveyPoints.erase(reopened.drawing.surveyPoints.begin());
+  reopened.drawing.surveyPoints.pop_back();
+  BumpCadGpuCache(reopened);
+  REQUIRE(reopened.drawing.cadTables.size() == 2);
   CHECK(reopened.drawing.cadTables[0].cells[4] == "13");
-  CHECK(CadTableRowCount(reopened.drawing.cadTables[1]) == 1);
-  CHECK(reopened.drawing.cadTables[1].height < firstHeight);
-  CHECK(reopened.drawing.cadTables[2].cells[4] == "12");  // static rows keep their values
+  CHECK(reopened.drawing.cadTables[1].cells[4] == "12");  // the static table keeps its values
+  CHECK(reopened.drawing.cadTables[1].pointSplit.setId == 0);
 }
 
 TEST_CASE("A dynamic point table follows its point group's membership", "[pointtable]") {

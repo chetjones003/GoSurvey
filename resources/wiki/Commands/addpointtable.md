@@ -16,7 +16,8 @@ Choosing **Add Tables** (or typing `ADDPOINTTABLE`) opens **Point Table Creation
 - **Select points from drawing** lets you click survey points to check or uncheck their rows. Press Enter to return to the dialog.
 - **Split table** controls how many data rows each table holds, how many tables fit in a stack, the plotted gap,
   and whether tables tile across or down.
-- **Dynamic** updates the values when the selected survey points change. **Static** keeps the values from insertion.
+- **Dynamic** follows the selected points and point groups: values update, rows come and go, and a split table
+  gains or drops tables as its rows need. **Static** keeps the values from insertion.
 
 Press **OK** and then click where the table's upper-left corner goes.
 
