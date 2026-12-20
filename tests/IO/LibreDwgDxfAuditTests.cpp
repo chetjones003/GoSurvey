@@ -198,6 +198,7 @@ TEST_CASE("DXF writes table styles in AutoCAD's flat layout", "[dxf][libredwg][i
   // The Standard style laid out as AutoCAD writes its own (resources/blocks/_matchline_*.dxf).
   const auto& standard = byName["Standard"];
   const auto subclass = std::find(standard.begin(), standard.end(), std::make_pair(100, std::string("AcDbTableStyle")));
+  REQUIRE(subclass != standard.end());
   REQUIRE(subclass + 1 < standard.end());
   CHECK(subclass[1] == std::make_pair(280, std::string("0")));  // version, first, as AutoCAD writes it
   CHECK(CountDxfGroup(standard, 40) == 1);
@@ -287,4 +288,126 @@ TEST_CASE("DXF keeps the embedded object of MTEXT with columns", "[dxf][libredwg
   REQUIRE(columnType != mtext.end());
   CHECK(columnType->second == "1");
   CHECK(std::find(embedded, mtext.end(), std::make_pair(72, std::string("2"))) != mtext.end());  // fragments
+}
+
+// Issue #1787 review: one R2010+ border record may cover several borders through its index mask,
+// and a cell style that leaves its borders, text height, alignment or text color unset inherits
+// the table's base cell style. Written from a style read back from a DWG and edited in memory.
+TEST_CASE("DXF table styles resolve combined border masks and inherited cell settings", "[dxf][libredwg][issue1787]") {
+  ScratchDir dir("dxf-tablestyle-inherit");
+  const std::string dwgPath = (dir.path / "styles.dwg").string();
+  const std::string dxfPath = (dir.path / "styles.dxf").string();
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  CadTableStyle custom;
+  custom.name = "Custom";
+  st.drawing.tableStyles.push_back(custom);
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(st, dwgPath.c_str(), log, false));
+
+  // Holds the edited style's original borders so dwg_free sees what it allocated.
+  struct Swap {
+    Dwg_CellStyle* cell = nullptr;
+    Dwg_GridFormat* borders = nullptr;
+    BITCODE_BL count = 0;
+  };
+  struct Loaded {
+    Dwg_Data data{};
+    std::vector<Swap> swaps;
+    ~Loaded() {
+      for (auto& s : swaps) {
+        s.cell->borders = s.borders;
+        s.cell->num_borders = s.count;
+      }
+      dwg_free(&data);
+    }
+  } loaded;
+  REQUIRE(dwg_read_file(dwgPath.c_str(), &loaded.data) < DWG_ERR_CRITICAL);
+  Dwg_Object_TABLESTYLE* style = nullptr;
+  for (BITCODE_BL i = 0; i < loaded.data.num_objects; ++i) {
+    const auto& obj = loaded.data.object[i];
+    if (obj.fixedtype != DWG_TYPE_TABLESTYLE || obj.tio.object->tio.TABLESTYLE->name == nullptr) continue;
+    // R2007+ names are UTF-16.
+    char* name = bit_convert_TU(reinterpret_cast<BITCODE_TU>(obj.tio.object->tio.TABLESTYLE->name));
+    if (name != nullptr && std::strcmp(name, "Custom") == 0) style = obj.tio.object->tio.TABLESTYLE;
+    std::free(name);
+  }
+  REQUIRE(style != nullptr);
+  Dwg_CellStyle* title = nullptr;
+  Dwg_CellStyle* header = nullptr;
+  for (BITCODE_BL n = 0; n < style->numoverrides; ++n) {
+    if (style->overrides[n].id == 1) title = &style->overrides[n].cellstyle;
+    if (style->overrides[n].id == 2) header = &style->overrides[n].cellstyle;
+  }
+  REQUIRE(title != nullptr);
+  REQUIRE(header != nullptr);
+  REQUIRE(title->data_flags != 0);
+  REQUIRE(header->data_flags != 0);
+  Dwg_CellStyle* base = &style->sty.cellstyle;
+
+  // Base: one record for all six borders, 0.35 mm, shown, blue. Title: one record for all six
+  // borders, 0.50 mm, hidden, red. Header: no borders and no height, alignment or text color.
+  Dwg_GridFormat baseAll{};
+  baseAll.index_mask = 0x3f;
+  baseAll.linewt = 35;
+  baseAll.visible = 0;
+  baseAll.color.method = static_cast<Dwg_Color_Method>(0xc3);
+  baseAll.color.index = 5;
+  Dwg_GridFormat titleAll = baseAll;
+  titleAll.linewt = 50;
+  titleAll.visible = 1;
+  titleAll.color.index = 1;
+  loaded.swaps.push_back({base, base->borders, base->num_borders});
+  loaded.swaps.push_back({title, title->borders, title->num_borders});
+  loaded.swaps.push_back({header, header->borders, header->num_borders});
+  base->borders = &baseAll;
+  base->num_borders = 1;
+  title->borders = &titleAll;
+  title->num_borders = 1;
+  header->borders = nullptr;
+  header->num_borders = 0;
+  base->content_format.text_height = 0.25;
+  base->content_format.cell_alignment = 7;
+  base->content_format.content_color.method = static_cast<Dwg_Color_Method>(0xc3);
+  base->content_format.content_color.index = 4;
+  header->content_format.text_height = 0.0;
+  header->content_format.cell_alignment = 0;
+  header->content_format.content_color.method = static_cast<Dwg_Color_Method>(0);
+
+  Bit_Chain dat{};
+  dat.version = loaded.data.header.version;
+  dat.from_version = loaded.data.header.from_version;
+  dat.fh = std::fopen(dxfPath.c_str(), "wb");
+  REQUIRE(dat.fh != nullptr);
+  const int written = dwg_write_dxf(&dat, &loaded.data);
+  std::fclose(dat.fh);
+  std::free(dat.chain);
+  REQUIRE(written < DWG_ERR_CRITICAL);
+
+  std::vector<std::pair<int, std::string>> written_style;
+  for (const auto& s : DxfObjects(ReadDxfGroups(dxfPath), "TABLESTYLE"))
+    if (std::find(s.begin(), s.end(), std::make_pair(3, std::string("Custom"))) != s.end()) written_style = s;
+  REQUIRE(!written_style.empty());
+  // Each cell's groups, from its group 7 to the next.
+  std::vector<std::map<int, std::string>> cells;
+  for (const auto& g : written_style) {
+    if (g.first == 7) cells.emplace_back();
+    if (!cells.empty()) cells.back()[g.first] = g.second;
+  }
+  REQUIRE(cells.size() == 3);  // data, title, header
+  const auto& t = cells[1];
+  const auto& h = cells[2];
+  for (int j = 0; j < 6; ++j) {
+    INFO("border " << j);
+    CHECK(t.at(274 + j) == "50");  // the title's combined record
+    CHECK(t.at(284 + j) == "0");
+    CHECK(t.at(64 + j) == "1");
+    CHECK(h.at(274 + j) == "35");  // the base's, inherited
+    CHECK(h.at(284 + j) == "1");
+    CHECK(h.at(64 + j) == "5");
+  }
+  CHECK(std::stod(h.at(140)) == Catch::Approx(0.25));
+  CHECK(h.at(170) == "7");
+  CHECK(h.at(62) == "4");
+  CHECK(std::stod(t.at(140)) > 0.0);  // the title keeps its own height
 }

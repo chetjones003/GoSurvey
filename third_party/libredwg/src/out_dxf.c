@@ -1940,14 +1940,26 @@ dxf_tablestyle_color (Bit_Chain *restrict dat, const Dwg_Color *restrict color,
   VALUE_RS (aci, dxf);
 }
 
+/* The grid format of `cs` that covers border `j`, or NULL. */
+static const Dwg_GridFormat *
+dxf_tablestyle_border (const Dwg_CellStyle *restrict cs, const unsigned j)
+{
+  if (cs->borders)
+    for (BITCODE_BL b = 0; b < cs->num_borders; b++)
+      if (cs->borders[b].index_mask & (1u << j))
+        return &cs->borders[b];
+  return NULL;
+}
+
 /* AutoCAD's own R2010+ DXFOUT writes TABLESTYLE in the classic flat AcDbTableStyle layout, one
    block per data, title and header cell style. LibreDWG wrote the R2010+ TABLEFORMAT /
    CELLSTYLE blocks instead, which AutoCAD's AUDIT reports and does not repair (issue #1787).
    The R2010+ object keeps those cell styles as overrides with ids 3 (data), 1 (title) and 2
    (header); a missing one, or one with no data of its own, falls back to the table's base cell
-   style, as do a cell's missing text style and the margins. Only R2007 and older objects carry
-   the classic row styles. Border i is the grid line with index mask 1 << i (top, horizontal
-   inside, bottom, left, vertical inside, right), and the R2010+ `visible` bit means hidden. */
+   style, as do a cell's unset text style, height, alignment, text color and borders, and the
+   margins. Only R2007 and older objects carry the classic row styles. Border i is the grid line
+   whose index mask has bit 1 << i (top, horizontal inside, bottom, left, vertical inside, right;
+   one record may cover several), and the R2010+ `visible` bit means hidden. */
 static void
 dxf_TABLESTYLE_flat (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
                      const Dwg_Object_TABLESTYLE *restrict _obj)
@@ -2012,9 +2024,19 @@ dxf_TABLESTYLE_flat (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
         dxf_cvt_tablerecord (dat, style, style->tio.object->tio.STYLE->name, 7);
       else
         VALUE_TFF ("Standard", 7);
-      VALUE_RD (fmt->text_height, 140);
-      VALUE_RS (fmt->cell_alignment, 170);
-      dxf_tablestyle_color (dat, &fmt->content_color, 62, 0);
+      {
+        const Dwg_ContentFormat *own = &base->content_format;
+        const BITCODE_BD height
+            = fmt->text_height > 0.0 ? fmt->text_height : own->text_height;
+        const BITCODE_BL alignment
+            = fmt->cell_alignment ? fmt->cell_alignment : own->cell_alignment;
+        VALUE_RD (height, 140);
+        VALUE_RS (alignment, 170);
+        dxf_tablestyle_color (dat,
+                              fmt->content_color.method ? &fmt->content_color
+                                                        : &own->content_color,
+                              62, 0);
+      }
       dxf_tablestyle_color (dat, &cs->bg_color, 63, 7);
       has_fill = cs->bg_color.method != 0xc8 && (cs->bg_color.rgb >> 24) != 0xc8;
       VALUE_B (has_fill, 283);
@@ -2030,14 +2052,9 @@ dxf_TABLESTYLE_flat (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
         }
       for (unsigned j = 0; j < 6; j++)
         {
-          const Dwg_GridFormat *border = NULL;
-          if (cs->borders)
-            for (BITCODE_BL b = 0; b < cs->num_borders; b++)
-              if (cs->borders[b].index_mask == (1u << j))
-                {
-                  border = &cs->borders[b];
-                  break;
-                }
+          const Dwg_GridFormat *border = dxf_tablestyle_border (cs, j);
+          if (!border && cs != base)
+            border = dxf_tablestyle_border (base, j);
           const BITCODE_BSd linewt = border ? (BITCODE_BSd)border->linewt : -2;
           const int shown = border ? !border->visible : 1;
           VALUE_RSd (linewt, 274 + j);
