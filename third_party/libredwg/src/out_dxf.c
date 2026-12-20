@@ -1903,8 +1903,157 @@ dxf_cvt_blockname (Bit_Chain *restrict dat, char *restrict name, const int dxf)
 
 #ifndef DISABLE_DXF
 
+/* A flat TABLESTYLE color, as AutoCAD writes it: group `dxf` is the ACI (ByLayer 256,
+   ByBlock 0, `none` for no color), and a true color adds its 24-bit RGB in group
+   dxf + 358 (62 -> 420, 63 -> 421, 64..69 -> 422..427) after its stored or nearest ACI. */
+static void
+dxf_tablestyle_color (Bit_Chain *restrict dat, const Dwg_Color *restrict color,
+                      const int dxf, const BITCODE_BS none)
+{
+  BITCODE_BS aci;
+  switch (color->method)
+    {
+    case 0xc0:
+      aci = 256;
+      break;
+    case 0xc1:
+      aci = 0;
+      break;
+    case 0xc2:
+      aci = (color->index > 0 && color->index < 256)
+                ? color->index
+                : dwg_find_nearest_color_index (color->rgb & 0x00ffffff);
+      VALUE_RS (aci, dxf);
+      VALUE_RL (color->rgb & 0x00ffffff, dxf + 420 - 62);
+      return;
+    case 0xc3:
+      aci = (color->index > 0 && color->index < 256) ? color->index
+                                                      : (BITCODE_BS)(color->rgb & 0xff);
+      break;
+    case 0xc8:
+      aci = none;
+      break;
+    default:
+      aci = color->index;
+      break;
+    }
+  VALUE_RS (aci, dxf);
+}
+
+/* AutoCAD's own R2010+ DXFOUT writes TABLESTYLE in the classic flat AcDbTableStyle layout, one
+   block per data, title and header cell style. LibreDWG wrote the R2010+ TABLEFORMAT /
+   CELLSTYLE blocks instead, which AutoCAD's AUDIT reports and does not repair (issue #1787).
+   The R2010+ object keeps those cell styles as overrides with ids 3 (data), 1 (title) and 2
+   (header); a missing one, or one with no data of its own, falls back to the table's base cell
+   style, as do a cell's missing text style and the margins. Only R2007 and older objects carry
+   the classic row styles. Border i is the grid line with index mask 1 << i (top, horizontal
+   inside, bottom, left, vertical inside, right), and the R2010+ `visible` bit means hidden. */
+static void
+dxf_TABLESTYLE_flat (Bit_Chain *restrict dat, Dwg_Data *restrict dwg,
+                     const Dwg_Object_TABLESTYLE *restrict _obj)
+{
+  static const BITCODE_BL cell_ids[3] = { 3, 1, 2 }; // data, title, header
+  const Dwg_CellStyle *base = &_obj->sty.cellstyle;
+  const Dwg_CellStyle *cells[3];
+  BITCODE_BD horiz_margin = 0.06, vert_margin = 0.06; // AutoCAD's default
+  for (unsigned i = 0; i < 3; i++)
+    {
+      cells[i] = base;
+      if (_obj->overrides)
+        for (BITCODE_BL n = 0; n < _obj->numoverrides; n++)
+          if (_obj->overrides[n].id == cell_ids[i]
+              && _obj->overrides[n].cellstyle.data_flags)
+            {
+              cells[i] = &_obj->overrides[n].cellstyle;
+              break;
+            }
+    }
+  if (base->margin_override_flags)
+    {
+      horiz_margin = base->horiz_margin;
+      vert_margin = base->vert_margin;
+    }
+  else if (cells[0]->margin_override_flags)
+    {
+      horiz_margin = cells[0]->horiz_margin;
+      vert_margin = cells[0]->vert_margin;
+    }
+  else if (_obj->horiz_cell_margin > 0.0 || _obj->vert_cell_margin > 0.0)
+    {
+      horiz_margin = _obj->horiz_cell_margin;
+      vert_margin = _obj->vert_cell_margin;
+    }
+
+  VALUE_RC (0, 280); // version
+  VALUE_T (_obj->name, 3);
+  VALUE_RS ((base->property_override_flags & 0x10000) ? 1 : 0, 70);
+  VALUE_RS (_obj->flags, 71);
+  VALUE_RD (horiz_margin, 40);
+  VALUE_RD (vert_margin, 41);
+  {
+    const int title_off = _obj->is_title_suppressed;
+    const int header_off = _obj->is_header_suppressed;
+    VALUE_B (title_off, 280);
+    VALUE_B (header_off, 281);
+  }
+  for (unsigned i = 0; i < 3; i++)
+    {
+      const Dwg_CellStyle *cs = cells[i];
+      const Dwg_ContentFormat *fmt = &cs->content_format;
+      BITCODE_H text_style = fmt->text_style
+                                 ? fmt->text_style
+                                 : base->content_format.text_style;
+      Dwg_Object *style = NULL;
+      int has_fill;
+      if (text_style)
+        style = dwg_ref_object (dwg, text_style);
+      if (style && style->fixedtype == DWG_TYPE_STYLE && style->tio.object
+          && style->tio.object->tio.STYLE->name)
+        dxf_cvt_tablerecord (dat, style, style->tio.object->tio.STYLE->name, 7);
+      else
+        VALUE_TFF ("Standard", 7);
+      VALUE_RD (fmt->text_height, 140);
+      VALUE_RS (fmt->cell_alignment, 170);
+      dxf_tablestyle_color (dat, &fmt->content_color, 62, 0);
+      dxf_tablestyle_color (dat, &cs->bg_color, 63, 7);
+      has_fill = cs->bg_color.method != 0xc8 && (cs->bg_color.rgb >> 24) != 0xc8;
+      VALUE_B (has_fill, 283);
+      VALUE_BL (fmt->value_data_type, 90);
+      VALUE_BL (fmt->value_unit_type, 91);
+      if (fmt->value_format_string)
+        {
+          VALUE_T (fmt->value_format_string, 1);
+        }
+      else
+        {
+          VALUE_TFF ("", 1);
+        }
+      for (unsigned j = 0; j < 6; j++)
+        {
+          const Dwg_GridFormat *border = NULL;
+          if (cs->borders)
+            for (BITCODE_BL b = 0; b < cs->num_borders; b++)
+              if (cs->borders[b].index_mask == (1u << j))
+                {
+                  border = &cs->borders[b];
+                  break;
+                }
+          const BITCODE_BSd linewt = border ? (BITCODE_BSd)border->linewt : -2;
+          const int shown = border ? !border->visible : 1;
+          VALUE_RSd (linewt, 274 + j);
+          VALUE_B (shown, 284 + j);
+          if (border)
+            dxf_tablestyle_color (dat, &border->color, 64 + j, 0);
+          else
+            VALUE_RS (0, 64 + j);
+        }
+    }
+}
+
+#  define DXF_TABLESTYLE_FLAT dxf_TABLESTYLE_flat (dat, dwg, _obj);
 #  include "dwg.spec"
 #  include "dwg2.spec"
+#  undef DXF_TABLESTYLE_FLAT
 
 #endif
 
