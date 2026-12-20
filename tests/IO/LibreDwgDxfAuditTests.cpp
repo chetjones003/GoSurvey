@@ -1,0 +1,413 @@
+// AutoCAD AUDIT of a LibreDWG-route DXF: MTEXT and TABLESTYLE are written the way AutoCAD's own
+// DXFOUT writes them (issue #1787).
+
+#include "CadCommands.hpp"
+#include "LibreDwgCad.hpp"
+
+#include <GoSurvey/Document/cadtablestyle.hpp>
+
+#if defined(__cplusplus) && !defined(restrict)
+#define restrict
+#endif
+extern "C" {
+#include <dwg.h>
+#include <dwg_api.h>
+#include "../../third_party/libredwg/src/bits.h"
+int dwg_write_dxf(Bit_Chain* dat, Dwg_Data* dwg);
+}
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+struct ScratchDir {
+  std::filesystem::path path;
+  explicit ScratchDir(const char* name) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    path = std::filesystem::temp_directory_path() / ("gosurvey-" + std::string(name) + "-" + std::to_string(stamp));
+    std::filesystem::create_directories(path);
+  }
+  ~ScratchDir() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+  ScratchDir(const ScratchDir&) = delete;
+  ScratchDir& operator=(const ScratchDir&) = delete;
+};
+
+// Every (group code, value) pair of an ASCII DXF, values with the writer's padding trimmed.
+std::vector<std::pair<int, std::string>> ReadDxfGroups(const std::string& path) {
+  std::ifstream in(path);
+  REQUIRE(in.good());
+  std::vector<std::pair<int, std::string>> groups;
+  for (std::string code, value; std::getline(in, code) && std::getline(in, value);) {
+    if (!value.empty() && value.back() == '\r') value.pop_back();
+    const int groupCode = std::stoi(code);
+    if (groupCode != 1 && groupCode != 3) value.erase(0, value.find_first_not_of(' '));  // keep text as written
+    groups.emplace_back(groupCode, value);
+  }
+  return groups;
+}
+
+// The groups of each object of `type`, from its group 0 up to the next one.
+std::vector<std::vector<std::pair<int, std::string>>> DxfObjects(
+    const std::vector<std::pair<int, std::string>>& groups, const std::string& type) {
+  std::vector<std::vector<std::pair<int, std::string>>> objects;
+  for (size_t i = 0; i < groups.size(); ++i) {
+    if (groups[i].first != 0 || groups[i].second != type) continue;
+    objects.emplace_back();
+    for (size_t j = i + 1; j < groups.size() && groups[j].first != 0; ++j) objects.back().push_back(groups[j]);
+  }
+  return objects;
+}
+
+int CountDxfGroup(const std::vector<std::pair<int, std::string>>& object, int code) {
+  return static_cast<int>(std::count_if(object.begin(), object.end(), [&](const auto& g) { return g.first == code; }));
+}
+
+}  // namespace
+
+// AutoCAD's AUDIT reported every MTEXT of a GoSurvey DXF and could not repair it (issue #1787): the
+// writer added a `101 Embedded Object` block to MTEXT without columns, and the default extrusion and
+// X direction. AutoCAD's own DXFOUT writes none of them; a rotated MTEXT still needs its group 11.
+TEST_CASE("DXF writes MTEXT without columns the way AutoCAD does", "[dxf][libredwg][issue1787]") {
+  ScratchDir dir("dxf-mtext-plain");
+  const auto p = (dir.path / "mtext.dxf").string();
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  const float rotations[] = {0.f, 0.5f, 1.5707964f};  // level, turned, and exactly 90 degrees: 11 = (0,1,0)
+  const char* names[] = {"LEVEL", "TURNED", "UPRIGHT"};
+  for (int k = 0; k < 3; ++k) {
+    const float rotation = rotations[k];
+    CadAnnotation a;
+    a.kind = CadAnnotation::Kind::Mtext;
+    a.text = names[k];
+    a.plottedHeightInches = 1.f;
+    a.insX = 16.f;
+    a.insY = 12.f;
+    a.rotationRad = rotation;
+    a.mtextAttach = 1;
+    a.boxMinX = 16.f;
+    a.boxMaxX = 20.f;
+    a.boxMinY = 9.f;
+    a.boxMaxY = 12.f;
+    st.drawing.cadAnnotations.push_back(a);
+    st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  }
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(st, p.c_str(), log, true));
+
+  const auto mtexts = DxfObjects(ReadDxfGroups(p), "MTEXT");
+  REQUIRE(mtexts.size() == 3);
+  for (const auto& mtext : mtexts) {
+    const bool turned = !std::any_of(mtext.begin(), mtext.end(), [](const auto& g) { return g.first == 1 && g.second.find("LEVEL") != std::string::npos; });
+    INFO((turned ? "rotated MTEXT" : "level MTEXT"));
+    CHECK(CountDxfGroup(mtext, 101) == 0);  // no embedded object without columns
+    CHECK(CountDxfGroup(mtext, 210) == 0);  // default extrusion 0,0,1
+    CHECK(CountDxfGroup(mtext, 11) == (turned ? 1 : 0));
+    CHECK(CountDxfGroup(mtext, 10) == 1);  // only the insertion point, not the embedded copy
+    CHECK(CountDxfGroup(mtext, 40) == 1);
+  }
+
+  // GoSurvey reads its own MTEXT back from the new layout; without group 11 the reader's default
+  // X direction (1,0,0) applies, and the 90-degree MTEXT's 11 = (0,1,0) must not be taken for it.
+  AppCommandState in;
+  in.drawing.modelUnitsPerPlottedInch = 1.f;
+  REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/true));
+  REQUIRE(in.drawing.cadAnnotations.size() == 3);
+  for (const auto& back : in.drawing.cadAnnotations) {
+    INFO(back.text);
+    float want = 0.f;
+    for (int k = 0; k < 3; ++k)
+      if (back.text.find(names[k]) != std::string::npos) want = rotations[k];
+    CHECK(back.kind == CadAnnotation::Kind::Mtext);
+    CHECK(back.rotationRad == Catch::Approx(want).margin(1e-5));
+  }
+}
+
+// AutoCAD's AUDIT reported every TABLESTYLE of a GoSurvey DXF and could not repair it (issue #1787):
+// the writer used the R2010+ TABLEFORMAT / CELLSTYLE blocks, but AutoCAD's own R2018 DXFOUT writes
+// the classic flat layout, one block each for the data, title and header cells.
+TEST_CASE("DXF writes table styles in AutoCAD's flat layout", "[dxf][libredwg][issue1787]") {
+  ScratchDir dir("dxf-tablestyle");
+  const auto p = (dir.path / "tablestyle.dxf").string();
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  st.drawing.tableStyles = CadTableBuiltinStyles();
+  CadTableStyle custom;
+  custom.name = "Custom";
+  custom.textHeightInches = 0.1f;
+  custom.titleTextHeightInches = 0.3f;
+  custom.headerTextHeightInches = 0.2f;
+  custom.props["Title.fillColor"] = "#00FF00";  // ACI 3
+  custom.props["Data.alignment"] = "Bottom Right";
+  custom.props["Header.textColor"] = "#FF0000";  // ACI 1
+  custom.props["Data.bordersVisible"] = "0";
+  st.drawing.tableStyles.push_back(custom);
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(st, p.c_str(), log, true));
+
+  std::map<std::string, std::vector<std::pair<int, std::string>>> byName;
+  for (const auto& style : DxfObjects(ReadDxfGroups(p), "TABLESTYLE")) {
+    for (const auto& g : style) {
+      CHECK(g.second.find("_BEGIN") == std::string::npos);  // no TABLEFORMAT / CELLSTYLE blocks
+      CHECK(g.first != 300);
+    }
+    const auto name = std::find_if(style.begin(), style.end(), [](const auto& g) { return g.first == 3; });
+    REQUIRE(name != style.end());
+    byName[name->second] = style;
+  }
+  REQUIRE(byName.count("Standard") == 1);
+  REQUIRE(byName.count("Custom") == 1);
+
+  // The cells, in AutoCAD's order: data, title, header.
+  struct Cell {
+    std::string font;
+    double height = 0;
+    int alignment = 0, text = -1, fill = -1, hasFill = -1;
+    std::vector<int> shown;
+  };
+  const auto cells = [](const std::vector<std::pair<int, std::string>>& style) {
+    std::vector<Cell> out;
+    for (const auto& g : style) {
+      if (g.first == 7) out.push_back(Cell{g.second});
+      if (out.empty()) continue;
+      if (g.first == 140) out.back().height = std::stod(g.second);
+      if (g.first == 170) out.back().alignment = std::stoi(g.second);
+      if (g.first == 62) out.back().text = std::stoi(g.second);
+      if (g.first == 63) out.back().fill = std::stoi(g.second);
+      if (g.first == 283) out.back().hasFill = std::stoi(g.second);
+      if (g.first >= 284 && g.first <= 289) out.back().shown.push_back(std::stoi(g.second));
+    }
+    return out;
+  };
+
+  // The Standard style laid out as AutoCAD writes its own (resources/blocks/_matchline_*.dxf).
+  const auto& standard = byName["Standard"];
+  const auto subclass = std::find(standard.begin(), standard.end(), std::make_pair(100, std::string("AcDbTableStyle")));
+  REQUIRE(subclass != standard.end());
+  REQUIRE(subclass + 1 < standard.end());
+  CHECK(subclass[1] == std::make_pair(280, std::string("0")));  // version, first, as AutoCAD writes it
+  CHECK(CountDxfGroup(standard, 40) == 1);
+  CHECK(CountDxfGroup(standard, 41) == 1);
+  const auto standardCells = cells(standard);
+  REQUIRE(standardCells.size() == 3);
+  for (size_t i = 0; i < 3; ++i) {
+    INFO("Standard cell " << i);
+    CHECK(standardCells[i].font == "Standard");
+    CHECK(standardCells[i].text == 256);  // GoSurvey's styles color text ByLayer
+    CHECK(standardCells[i].fill == 7);
+    CHECK(standardCells[i].hasFill == 0);
+    CHECK(standardCells[i].shown == std::vector<int>(6, 1));
+  }
+  CHECK(standardCells[0].alignment == 5);  // GoSurvey's styles default every cell to Middle Center
+
+  const auto customCells = cells(byName["Custom"]);
+  REQUIRE(customCells.size() == 3);
+  CHECK(customCells[0].height == Catch::Approx(0.1));  // data
+  CHECK(customCells[1].height == Catch::Approx(0.3));  // title
+  CHECK(customCells[2].height == Catch::Approx(0.2));  // header
+  CHECK(customCells[0].alignment == 9);                 // Bottom Right
+  CHECK(customCells[0].shown == std::vector<int>(6, 0));
+  CHECK(customCells[1].fill == 3);
+  CHECK(customCells[1].hasFill == 1);
+  CHECK(customCells[0].hasFill == 0);
+  CHECK(customCells[2].text == 1);
+
+  // GoSurvey still opens the DXF and finds the style by name.
+  AppCommandState in;
+  REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/true));
+  CHECK(std::any_of(in.drawing.tableStyles.begin(), in.drawing.tableStyles.end(),
+                    [](const CadTableStyle& s) { return s.name == "Custom"; }));
+}
+
+// Issue #1787: the DXF writer drops MTEXT's embedded object when there are no columns, which
+// AutoCAD's AUDIT rejected. MTEXT with real columns keeps it, through the same DWG -> DXF path
+// GoSurvey's DXF export takes.
+TEST_CASE("DXF keeps the embedded object of MTEXT with columns", "[dxf][libredwg][issue1787]") {
+  ScratchDir dir("dxf-mtext-columns");
+  const std::string dwgPath = (dir.path / "columns.dwg").string();
+  const std::string dxfPath = (dir.path / "columns.dxf").string();
+  // Freed however the test ends.
+  struct Drawing {
+    Dwg_Data* data;
+    ~Drawing() {
+      if (data == nullptr) return;
+      dwg_free(data);
+      std::free(data);
+    }
+  } owned{dwg_new_Document(R_2018, 0, 0)};
+  auto* drawing = owned.data;
+  REQUIRE(drawing != nullptr);
+  auto* model = dwg_model_space_object(drawing)->tio.object->tio.BLOCK_HEADER;
+  const dwg_point_3d at{5, 5, 0};
+  auto* text = dwg_add_MTEXT(model, &at, 10.0, "ONE TWO THREE FOUR");
+  REQUIRE(text != nullptr);
+  REQUIRE(text->is_not_annotative);
+  text->column_type = 1;  // static columns
+  text->numfragments = 2;
+  text->column_width = 4.0;
+  text->gutter = 0.5;
+  text->auto_height = 1;
+  REQUIRE(dwg_write_file(dwgPath.c_str(), drawing) == 0);
+
+  struct Loaded {
+    Dwg_Data data{};
+    ~Loaded() { dwg_free(&data); }
+  } loaded;
+  REQUIRE(dwg_read_file(dwgPath.c_str(), &loaded.data) < DWG_ERR_CRITICAL);
+  Bit_Chain dat{};
+  dat.version = loaded.data.header.version;
+  dat.from_version = loaded.data.header.from_version;
+  dat.fh = std::fopen(dxfPath.c_str(), "wb");
+  REQUIRE(dat.fh != nullptr);
+  const int written = dwg_write_dxf(&dat, &loaded.data);
+  std::fclose(dat.fh);
+  std::free(dat.chain);
+  REQUIRE(written < DWG_ERR_CRITICAL);
+
+  const auto mtexts = DxfObjects(ReadDxfGroups(dxfPath), "MTEXT");
+  REQUIRE(mtexts.size() == 1);
+  const auto& mtext = mtexts.front();
+  const auto embedded = std::find(mtext.begin(), mtext.end(), std::make_pair(101, std::string("Embedded Object")));
+  REQUIRE(embedded != mtext.end());
+  const auto columnType = std::find_if(embedded, mtext.end(), [](const auto& g) { return g.first == 71; });
+  REQUIRE(columnType != mtext.end());
+  CHECK(columnType->second == "1");
+  CHECK(std::find(embedded, mtext.end(), std::make_pair(72, std::string("2"))) != mtext.end());  // fragments
+}
+
+// Issue #1787 review: one R2010+ border record may cover several borders through its index mask,
+// and a cell style that leaves its borders, text height, alignment or text color unset inherits
+// the table's base cell style. Written from a style read back from a DWG and edited in memory.
+TEST_CASE("DXF table styles resolve combined border masks and inherited cell settings", "[dxf][libredwg][issue1787]") {
+  ScratchDir dir("dxf-tablestyle-inherit");
+  const std::string dwgPath = (dir.path / "styles.dwg").string();
+  const std::string dxfPath = (dir.path / "styles.dxf").string();
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+  CadTableStyle custom;
+  custom.name = "Custom";
+  st.drawing.tableStyles.push_back(custom);
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(st, dwgPath.c_str(), log, false));
+
+  // Holds the edited style's original borders so dwg_free sees what it allocated.
+  struct Swap {
+    Dwg_CellStyle* cell = nullptr;
+    Dwg_GridFormat* borders = nullptr;
+    BITCODE_BL count = 0;
+  };
+  struct Loaded {
+    Dwg_Data data{};
+    std::vector<Swap> swaps;
+    ~Loaded() {
+      for (auto& s : swaps) {
+        s.cell->borders = s.borders;
+        s.cell->num_borders = s.count;
+      }
+      dwg_free(&data);
+    }
+  } loaded;
+  REQUIRE(dwg_read_file(dwgPath.c_str(), &loaded.data) < DWG_ERR_CRITICAL);
+  Dwg_Object_TABLESTYLE* style = nullptr;
+  for (BITCODE_BL i = 0; i < loaded.data.num_objects; ++i) {
+    const auto& obj = loaded.data.object[i];
+    if (obj.fixedtype != DWG_TYPE_TABLESTYLE || obj.tio.object->tio.TABLESTYLE->name == nullptr) continue;
+    // R2007+ names are UTF-16.
+    char* name = bit_convert_TU(reinterpret_cast<BITCODE_TU>(obj.tio.object->tio.TABLESTYLE->name));
+    if (name != nullptr && std::strcmp(name, "Custom") == 0) style = obj.tio.object->tio.TABLESTYLE;
+    std::free(name);
+  }
+  REQUIRE(style != nullptr);
+  Dwg_CellStyle* title = nullptr;
+  Dwg_CellStyle* header = nullptr;
+  for (BITCODE_BL n = 0; n < style->numoverrides; ++n) {
+    if (style->overrides[n].id == 1) title = &style->overrides[n].cellstyle;
+    if (style->overrides[n].id == 2) header = &style->overrides[n].cellstyle;
+  }
+  REQUIRE(title != nullptr);
+  REQUIRE(header != nullptr);
+  REQUIRE(title->data_flags != 0);
+  REQUIRE(header->data_flags != 0);
+  Dwg_CellStyle* base = &style->sty.cellstyle;
+
+  // Base: one record for all six borders, 0.35 mm, shown, blue. Title: one record for all six
+  // borders, 0.50 mm, hidden, red. Header: no borders and no height, alignment or text color.
+  Dwg_GridFormat baseAll{};
+  baseAll.index_mask = 0x3f;
+  baseAll.linewt = 35;
+  baseAll.visible = 0;
+  baseAll.color.method = static_cast<Dwg_Color_Method>(0xc3);
+  baseAll.color.index = 5;
+  Dwg_GridFormat titleAll = baseAll;
+  titleAll.linewt = 50;
+  titleAll.visible = 1;
+  titleAll.color.index = 1;
+  loaded.swaps.push_back({base, base->borders, base->num_borders});
+  loaded.swaps.push_back({title, title->borders, title->num_borders});
+  loaded.swaps.push_back({header, header->borders, header->num_borders});
+  base->borders = &baseAll;
+  base->num_borders = 1;
+  title->borders = &titleAll;
+  title->num_borders = 1;
+  header->borders = nullptr;
+  header->num_borders = 0;
+  base->content_format.text_height = 0.25;
+  base->content_format.cell_alignment = 7;
+  base->content_format.content_color.method = static_cast<Dwg_Color_Method>(0xc3);
+  base->content_format.content_color.index = 4;
+  header->content_format.text_height = 0.0;
+  header->content_format.cell_alignment = 0;
+  header->content_format.content_color.method = static_cast<Dwg_Color_Method>(0);
+
+  Bit_Chain dat{};
+  dat.version = loaded.data.header.version;
+  dat.from_version = loaded.data.header.from_version;
+  dat.fh = std::fopen(dxfPath.c_str(), "wb");
+  REQUIRE(dat.fh != nullptr);
+  const int written = dwg_write_dxf(&dat, &loaded.data);
+  std::fclose(dat.fh);
+  std::free(dat.chain);
+  REQUIRE(written < DWG_ERR_CRITICAL);
+
+  std::vector<std::pair<int, std::string>> written_style;
+  for (const auto& s : DxfObjects(ReadDxfGroups(dxfPath), "TABLESTYLE"))
+    if (std::find(s.begin(), s.end(), std::make_pair(3, std::string("Custom"))) != s.end()) written_style = s;
+  REQUIRE(!written_style.empty());
+  // Each cell's groups, from its group 7 to the next.
+  std::vector<std::map<int, std::string>> cells;
+  for (const auto& g : written_style) {
+    if (g.first == 7) cells.emplace_back();
+    if (!cells.empty()) cells.back()[g.first] = g.second;
+  }
+  REQUIRE(cells.size() == 3);  // data, title, header
+  const auto& t = cells[1];
+  const auto& h = cells[2];
+  for (int j = 0; j < 6; ++j) {
+    INFO("border " << j);
+    CHECK(t.at(274 + j) == "50");  // the title's combined record
+    CHECK(t.at(284 + j) == "0");
+    CHECK(t.at(64 + j) == "1");
+    CHECK(h.at(274 + j) == "35");  // the base's, inherited
+    CHECK(h.at(284 + j) == "1");
+    CHECK(h.at(64 + j) == "5");
+  }
+  CHECK(std::stod(h.at(140)) == Catch::Approx(0.25));
+  CHECK(h.at(170) == "7");
+  CHECK(h.at(62) == "4");
+  CHECK(std::stod(t.at(140)) > 0.0);  // the title keeps its own height
+}

@@ -15,8 +15,10 @@
 - `COPYING`, `AUTHORS`, `README`, `NEWS` from upstream.
 - Not copied: upstream's `test/`, `examples/`, `doc/`, the rest of `programs/`, `bindings/` and
   build system.
-  GoSurvey builds only the library, with its own target in `cmake/ThirdParty.cmake`
-  (upstream's library-only sources and flags; 0.14 adds `logging.c`, `decode2.c`, `encode2.c`).
+  GoSurvey builds only the library (upstream's library-only sources and flags; 0.14 adds
+  `logging.c`, `decode2.c`, `encode2.c`). `cmake/ThirdParty.cmake` links the committed
+  `third_party/prebuilt/win-x64/libredwg.lib`, so a change here takes effect only once that file is
+  rebuilt and committed with it (see "Rebuilding the prebuilt library" below).
   `src/out_dxfb.c` (binary DXF *writing*) is left out of the build: nothing calls
   `dwg_write_dxfb`, and it was the slowest file in the whole build (~107 s). Add it back
   to the source list if GoSurvey ever writes binary DXF.
@@ -55,6 +57,18 @@ Each change is its own commit. Keep this list current.
 | 26 | `include/dwg.h`, `src/dwg2.spec`, `src/dwg_spec_shared.h`, `src/dynapi.c` | Decode and encode native R2010+ table placement and linked table data. Correct the R2013+ field gate, column and row records, cell styles, and inline UTF-16 values. Check compact table arrays against their serialized minimum sizes. Regression uses an AutoCAD-generated R2018 table (issue #1788). | not yet |
 
 | 27 | `src/dwg.c` | Keep the first index entry for duplicate handle keys, matching the linear lookup's result. Retain duplicate references for ownership without disabling fast lookup for the rest of a DWG export. | not yet |
+| 28 | `src/out_dxf.c` (`dxf_TABLESTYLE_flat`), `src/dwg2.spec` (TABLESTYLE), `src/dwg.spec` (MTEXT) | DXF output AutoCAD's AUDIT accepts (issue #1787). An R2010+ TABLESTYLE is written in the classic flat `AcDbTableStyle` layout AutoCAD's own R2018 DXFOUT uses, one block each for the data, title and header cell styles (ids 3, 1, 2; a missing one, and a cell's unset text style, height, alignment, text color or borders, falls back to the table's base cell style; one border record may cover several borders through its index mask), with a true color's RGB in groups 420–427 after its ACI, instead of the TABLEFORMAT / CELLSTYLE blocks. MTEXT writes its `101 Embedded Object` block only when it has columns, and its extrusion (210) and X direction (11) after the style and only when not the default. AUDIT of the same drawing went from 30 errors to 0 in AutoCAD 2025 Core Console, and the table styles match its DXFOUT group for group. The binary writer `out_dxfb.c`, not built, still has the old TABLESTYLE layout. | not yet |
+
+## Rebuilding the prebuilt library
+`third_party/prebuilt/win-x64/libredwg.lib` is a Release, `/MD` static library built from `src/` with
+MSVC x64 and archived with `llvm-lib`, using the recipe `cmake/ThirdParty.cmake` had before the
+switch to prebuilt libraries (commit d1284d23): C99, `/w /utf-8`, definitions
+`_CRT_NONSTDC_NO_WARNINGS _CRT_SECURE_NO_WARNINGS DEBUG_CLASSES`, include directories `src/` and
+`include/`, and the sources `bits.c codepages.c common.c logging.c classes.c objects.c decode.c
+decode2.c decode_r11.c decode_r2007.c dwg.c hash.c dwg_api.c dynapi.c dxfclasses.c free.c geom.c
+out_dxf.c encode.c encode2.c in_dxf.c reedsolomon.c print.c`. Commit the rebuilt `.lib` with the
+source change: unlike GoSurvey's own prebuilt app libraries, which live on a GitHub release, this one
+is tracked in git.
 
 ## Moving to a newer upstream release
 A recorded decision (ADR-041 (h)). Replace `src/` and `include/` with the new tag's tracked files,

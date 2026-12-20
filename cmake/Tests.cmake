@@ -41,10 +41,11 @@ if(GOSURVEY_BUILD_APP)
     tests/ZoomCommandTests.cpp
     tests/IO/PointTableTests.cpp
     tests/IO/DxfEntityEmitTests.cpp
-    tests/IO/DxfPrecisionTests.cpp)
-  target_link_libraries(GoSurveyFastTests PRIVATE gosurvey_headless_seams)
+    tests/IO/DxfPrecisionTests.cpp
+    tests/IO/LibreDwgDxfAuditTests.cpp)
+  target_link_libraries(GoSurveyFastTests PRIVATE gosurvey_headless_seams LibreDWG::libredwg)
   target_compile_definitions(GoSurveyFastTests PRIVATE NOMINMAX)
-  set_source_files_properties(tests/SnapKindTests.cpp tests/TestSoundGuard.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+  set_source_files_properties(tests/SnapKindTests.cpp tests/TestSoundGuard.cpp tests/IO/LibreDwgDxfAuditTests.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
   gosurvey_copy_pdfium(GoSurveyFastTests)
   add_test(NAME build.output-layout COMMAND "${CMAKE_COMMAND}"
     "-DRUNTIME_DIR=$<TARGET_FILE_DIR:GoSurveyQt>" -P "${CMAKE_SOURCE_DIR}/tests/cmake/BuildOutputLayout.cmake")
