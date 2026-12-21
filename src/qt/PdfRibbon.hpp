@@ -356,7 +356,7 @@ public:
     setMinimumWidth(0); setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); setFixedHeight(kPageHeight);
     m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(2, 1, 2, 1); m_Row->setSpacing(2);
     m_More = new QToolButton(this); m_More->setObjectName("pdfRibbonMore"); m_More->setText("More");
-    m_More->setIcon(CadCommandIcon("layers.png")); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    m_More->setIcon(CadCommandIcon("layers.svg")); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(40, kPanelHeight); m_More->setIconSize(QSize(16, 16));
     m_Overflow = new QMenu(m_More); m_More->setMenu(m_Overflow); m_More->hide();
     m_Row->addWidget(m_More); m_Row->addStretch();

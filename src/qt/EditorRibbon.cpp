@@ -79,8 +79,8 @@
 namespace {
 QString Text(const char* text) { return QString::fromUtf8(text); }
 QString RibbonIconPath(QString icon) {
-  if (!icon.endsWith(".png", Qt::CaseInsensitive) && !icon.endsWith(".svg", Qt::CaseInsensitive))
-    icon += ".png";
+  if (!icon.endsWith(".svg", Qt::CaseInsensitive) && !icon.endsWith(".png", Qt::CaseInsensitive))
+    icon += ".svg";
   return icon;
 }
 bool NeedsNativeDialog(const QString& command) {
@@ -984,7 +984,7 @@ public:
     setMinimumWidth(0); setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); setFixedHeight(kRibbonPageHeight);
     m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(3, 1, 3, 1); m_Row->setSpacing(2);
     m_More = new QToolButton(this); m_More->setObjectName("ribbonMore"); m_More->setText("More");
-    m_More->setIcon(CadCommandIcon("layers.png")); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    m_More->setIcon(CadCommandIcon("layers.svg")); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(51, 77);
     m_Overflow = new QMenu(m_More); m_More->setMenu(m_Overflow); m_More->hide();
     m_Row->addWidget(m_More); m_Row->addStretch();
@@ -1415,7 +1415,7 @@ void EditorWindow::BuildRibbonPages() {
         button->setAutoRaise(true); button->setAttribute(Qt::WA_AlwaysShowToolTips); button->setAccessibleName(Text(item.label).replace('\n', ' '));
         const bool iconOnly = name == "Home" && !item.large && (panelName == "Draw" || panelName == "Modify" || panelName == "Palettes");
         button->setToolButtonStyle(item.large ? Qt::ToolButtonTextUnderIcon : iconOnly ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
-        button->setIconSize(item.large ? QSize(24, 24) : QSize(18, 18));
+        button->setIconSize(item.large ? QSize(32, 32) : QSize(20, 20));
         if (item.large) {
           if (row) { ++col; row = 0; }
           button->setMinimumWidth(46); button->setFixedHeight(62); grid->addWidget(button, 0, col++, 3, 1);
@@ -1443,21 +1443,21 @@ void EditorWindow::BuildRibbonPages() {
           else if (id == "##GeoEditLocation") { add("Edit Location", "@drawingSettings"); add("Edit Geographic Marker", "@geoReorient"); }
           else if (id == "##GeoMarkPosition") { add("Lat-Long", "GEOMARKLATLONG"); add("Point", "GEOMARKPOINT"); }
           else if (id == "##CdAlignment") {  // REQ-485
-            add("Alignment Creation Tools", "CREATEALIGNMENT", "c3d_alignment");
-            add("Create Alignment from Objects", "CREATEALIGNMENTFROMOBJECTS", "c3d_alignment");
+            add("Alignment Creation Tools", "CREATEALIGNMENT", "alignment");
+            add("Create Alignment from Objects", "CREATEALIGNMENTFROMOBJECTS", "alignment");
           }
           else if (id == "##AnnAddTables") {  // REQ-474, REQ-493: Annotate > Add Tables
             add("Add Point Table", "ADDPOINTTABLE");
             menu->addSection("Alignment");
-            add("Add Line", "ALIGNMENTTABLE {alignment}, LINE", "c3d_alignment");
-            add("Add Curve", "ALIGNMENTTABLE {alignment}, CURVE", "c3d_alignment");
-            add("Add Spiral", "ALIGNMENTTABLE {alignment}, SPIRAL", "c3d_alignment");
-            add("Add Segment", "ALIGNMENTTABLE {alignment}, SEGMENT", "c3d_alignment");
-            add("Add Station Equation", "ALIGNMENTTABLE {alignment}, EQUATIONS", "c3d_alignment");
+            add("Add Line", "ALIGNMENTTABLE {alignment}, LINE", "alignment");
+            add("Add Curve", "ALIGNMENTTABLE {alignment}, CURVE", "alignment");
+            add("Add Spiral", "ALIGNMENTTABLE {alignment}, SPIRAL", "alignment");
+            add("Add Segment", "ALIGNMENTTABLE {alignment}, SEGMENT", "alignment");
+            add("Add Station Equation", "ALIGNMENTTABLE {alignment}, EQUATIONS", "alignment");
           }
           else if (id == "##ClipPasteSpecial") {  // Paste Special: the two existing paste variants (issue #805)
-            add("Paste Block References", "PASTEBLOCK", "Paste");
-            add("Paste at Original Coordinates", "PASTEORIG", "Paste_Original_Coordinates");
+            add("Paste Block References", "PASTEBLOCK", "paste");
+            add("Paste at Original Coordinates", "PASTEORIG", "paste-special");
           }
           else if (id == "##GeoCaptureArea") { add("Capture Area", "@captureViewport"); add("Pick Area", "@captureArea"); menu->addSeparator(); add("Remove Captured Areas", "@removeCaptures"); }
           else if (id == "##TsAddData") {
@@ -1534,7 +1534,7 @@ void EditorWindow::BuildRibbonPages() {
           model.previewSample = QStringLiteral("AaBbYyZz");
           model.manageLabel = QStringLiteral("Manage Text Styles...");
           model.columns = 3;
-          model.tileIcon = CadCommandIcon(QStringLiteral("text.png"));
+          model.tileIcon = CadCommandIcon(QStringLiteral("text.svg"));
           TextStyles::EnsureStandard(m_State.drawing.textStyles);
           for (const auto& style : m_State.drawing.textStyles)
             model.entries.append(Text(style.name.c_str()));
@@ -1559,7 +1559,7 @@ void EditorWindow::BuildRibbonPages() {
           model.previewSample = QStringLiteral("25.40'");
           model.manageLabel = QStringLiteral("Manage Dimension Styles...");
           model.columns = 2;
-          model.tileIcon = CadCommandIcon(QStringLiteral("dimstyle.png"));
+          model.tileIcon = CadCommandIcon(QStringLiteral("dim-style.svg"));
           for (const auto& style : m_State.drawing.dimensionStyles)
             model.entries.append(Text(style.name.c_str()));
           model.current = Text(m_State.drawing.activeDimensionStyle.name.c_str());
@@ -1582,7 +1582,7 @@ void EditorWindow::BuildRibbonPages() {
           model.previewSample = QStringLiteral("Default Text");
           model.manageLabel = QStringLiteral("Manage Multileader Styles...");
           model.columns = 2;
-          model.tileIcon = CadCommandIcon(QStringLiteral("Multileader.png"));
+          model.tileIcon = CadCommandIcon(QStringLiteral("multileader.svg"));
           for (const auto& style : m_State.drawing.multileaderStyles)
             model.entries.append(Text(style.name.c_str()));
           model.current = Text(m_State.drawing.activeMultileaderStyle.name.c_str());
@@ -1604,7 +1604,7 @@ void EditorWindow::BuildRibbonPages() {
           RibbonStyleGalleryModel model;
           model.manageLabel = QStringLiteral("Manage Table Styles...");
           model.columns = 2;
-          model.tileIcon = CadCommandIcon(QStringLiteral("Table.png"));
+          model.tileIcon = CadCommandIcon(QStringLiteral("table.svg"));
           for (const auto& style : m_State.drawing.tableStyles)
             model.entries.append(Text(style.name.c_str()));
           const std::string active = m_State.tablePendingStyle.empty() ? "Standard" : m_State.tablePendingStyle;

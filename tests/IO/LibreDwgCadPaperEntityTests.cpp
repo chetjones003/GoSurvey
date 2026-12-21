@@ -1035,7 +1035,7 @@ TEST_CASE("DWG writes and reads sheet points natively (REQ-456, issue #1010)",
 // its layout with the same placement, size and file. A missing file unloads and is logged; a truncated file is refused.
 namespace {
 std::string RepoIconPath() {
-  return std::string(GOSURVEY_SAMPLES_DIR) + "/../resources/icons/Active_File.png";
+  return std::string(GOSURVEY_SAMPLES_DIR) + "/../resources/icons/app.png";
 }
 }  // namespace
 

@@ -491,8 +491,8 @@ AlignmentLayoutTools::AlignmentLayoutTools(AppCommandState& state, std::vector<s
   connect(tangents_, &QToolButton::clicked, this, [this] { StartLayout(state_.alignmentCurveSettings.addCurves); });
   auto* remove = ToolButton(this, "layoutToolsDeleteSubEntity", ToolIcon(3), "Delete Sub-entity");
   auto* grid = ToolButton(this, "layoutToolsGridView", ToolIcon(4), "Alignment Grid View");
-  auto* undo = ToolButton(this, "layoutToolsUndo", CadCommandIcon("undo.png"), "Undo");
-  redo_ = ToolButton(this, "layoutToolsRedo", CadCommandIcon("redo.png"), "Redo");
+  auto* undo = ToolButton(this, "layoutToolsUndo", CadCommandIcon("undo.svg"), "Undo");
+  redo_ = ToolButton(this, "layoutToolsRedo", CadCommandIcon("redo.svg"), "Redo");
   connect(remove, &QToolButton::clicked, this, [this] { DeleteSubEntity(); });
   connect(grid, &QToolButton::clicked, this, [this] { Run("EDITALIGNMENT " + Name()); });
   connect(undo, &QToolButton::clicked, this, [this] {
