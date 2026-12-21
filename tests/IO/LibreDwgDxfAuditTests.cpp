@@ -2,6 +2,7 @@
 // DXFOUT writes them (issue #1787).
 
 #include "CadCommands.hpp"
+#include "DxfIo.hpp"
 #include "LibreDwgCad.hpp"
 
 #include <GoSurvey/Document/cadtablestyle.hpp>
@@ -410,4 +411,221 @@ TEST_CASE("DXF table styles resolve combined border masks and inherited cell set
   CHECK(h.at(170) == "7");
   CHECK(h.at(62) == "4");
   CHECK(std::stod(t.at(140)) > 0.0);  // the title keeps its own height
+}
+
+// Issue #1858: DXF import must read every per-cell group of the flat AcDbTableStyle layout
+// (data, title, header), including true colors (420-427), ByLayer/ByBlock colors, margins,
+// alignments, fill, border visibility and lineweights.
+TEST_CASE("DXF round trip preserves every flat table style setting including true colors",
+          "[dxf][libredwg][issue1858]") {
+  ScratchDir dir("dxf-tablestyle-roundtrip");
+  const auto p = (dir.path / "tablestyle-roundtrip.dxf").string();
+
+  AppCommandState out;
+  out.drawing.modelUnitsPerPlottedInch = 1.f;
+  TextStyles::EnsureStandard(out.drawing.textStyles);
+  for (const char* fontName : {"Notes", "TitleFont", "HeaderFont"}) {
+    TextStyle ts;
+    ts.name = fontName;
+    out.drawing.textStyles.push_back(ts);
+  }
+  out.drawing.tableStyles = CadTableBuiltinStyles();
+
+  CadTableStyle custom;
+  custom.name = "SurveyCustom";
+  custom.headerRow = true;
+  custom.textStyleName = "Notes";
+  custom.titleTextStyleName = "TitleFont";
+  custom.headerTextStyleName = "HeaderFont";
+  custom.textHeightInches = 0.11f;
+  custom.titleTextHeightInches = 0.32f;
+  custom.headerTextHeightInches = 0.21f;
+  custom.props["direction"] = "Up";
+  custom.props["Data.horizontalMargin"] = "0.15";
+  custom.props["Data.verticalMargin"] = "0.09";
+  custom.props["Data.alignment"] = "Bottom Right";
+  custom.props["Data.textColor"] = "#123456";      // true color (420)
+  custom.props["Data.fillColor"] = "None";         // has_bgcolor = 0
+  custom.props["Data.borderColor"] = "#345678";    // true color (422-427)
+  custom.props["Data.borderWeight"] = "0.35 mm";
+  custom.props["Data.bordersVisible"] = "0";
+  custom.props["Title.alignment"] = "Top Left";
+  custom.props["Title.textColor"] = "#000005";     // low-byte-only true color (420)
+  custom.props["Title.fillColor"] = "#ABCDEF";     // true color (421)
+  custom.props["Title.borderColor"] = "#FF0000";   // ACI 1
+  custom.props["Title.borderWeight"] = "0.50 mm";
+  custom.props["Title.bordersVisible"] = "1";
+  custom.props["Header.alignment"] = "Middle Left";
+  custom.props["Header.textColor"] = "ByLayer";    // ACI 256
+  custom.props["Header.fillColor"] = "#00FF00";    // ACI 3
+  custom.props["Header.borderColor"] = "ByLayer";  // ACI 256
+  custom.props["Header.borderWeight"] = "ByLayer";
+  custom.props["Header.bordersVisible"] = "1";
+  out.drawing.tableStyles.push_back(custom);
+
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(out, p.c_str(), log, /*asDxf=*/true));
+
+  const auto verifyCustom = [](const CadTableStyle* loaded) {
+    REQUIRE(loaded != nullptr);
+    CHECK(loaded->name == "SurveyCustom");
+    CHECK(loaded->headerRow);
+    CHECK(loaded->props.at("direction") == "Up");
+
+    // Data cell
+    CHECK(loaded->textStyleName == "Notes");
+    CHECK(loaded->props.at("Data.textStyle") == "Notes");
+    CHECK(loaded->textHeightInches == Catch::Approx(0.11f).margin(1e-4f));
+    CHECK(std::stod(loaded->props.at("Data.textHeight")) == Catch::Approx(0.11).margin(1e-4));
+    CHECK(loaded->rowHeightInches == Catch::Approx(0.29f).margin(1e-4f));  // max(0.11*1.6, 0.09*2 + 0.11)
+    CHECK(loaded->props.at("Data.alignment") == "Bottom Right");
+    CHECK(loaded->dataTextColor == "#123456");
+    CHECK(loaded->props.at("Data.textColor") == "#123456");
+    CHECK(loaded->props.at("Data.fillColor") == "None");
+    CHECK(loaded->gridLineColor == "#345678");
+    CHECK(loaded->props.at("Data.borderColor") == "#345678");
+    CHECK(loaded->props.at("Data.borderWeight") == "0.35 mm");
+    CHECK(loaded->props.at("Data.bordersVisible") == "0");
+    CHECK(std::stod(loaded->props.at("Data.horizontalMargin")) == Catch::Approx(0.15).margin(1e-4));
+    CHECK(std::stod(loaded->props.at("Data.verticalMargin")) == Catch::Approx(0.09).margin(1e-4));
+
+    // Title cell
+    CHECK(loaded->titleTextStyleName == "TitleFont");
+    CHECK(loaded->props.at("Title.textStyle") == "TitleFont");
+    CHECK(loaded->titleTextHeightInches == Catch::Approx(0.32f).margin(1e-4f));
+    CHECK(std::stod(loaded->props.at("Title.textHeight")) == Catch::Approx(0.32).margin(1e-4));
+    CHECK(loaded->props.at("Title.alignment") == "Top Left");
+    CHECK(loaded->titleTextColor == "#000005");
+    CHECK(loaded->props.at("Title.textColor") == "#000005");
+    CHECK(loaded->props.at("Title.fillColor") == "#ABCDEF");
+    CHECK(loaded->borderColor == "#FF0000");
+    CHECK(loaded->props.at("Title.borderColor") == "#FF0000");
+    CHECK(loaded->props.at("Title.borderWeight") == "0.50 mm");
+    CHECK(loaded->props.at("Title.bordersVisible") == "1");
+    CHECK(std::stod(loaded->props.at("Title.horizontalMargin")) == Catch::Approx(0.15).margin(1e-4));
+    CHECK(std::stod(loaded->props.at("Title.verticalMargin")) == Catch::Approx(0.09).margin(1e-4));
+
+    // Header cell
+    CHECK(loaded->headerTextStyleName == "HeaderFont");
+    CHECK(loaded->props.at("Header.textStyle") == "HeaderFont");
+    CHECK(loaded->headerTextHeightInches == Catch::Approx(0.21f).margin(1e-4f));
+    CHECK(std::stod(loaded->props.at("Header.textHeight")) == Catch::Approx(0.21).margin(1e-4));
+    CHECK(loaded->props.at("Header.alignment") == "Middle Left");
+    CHECK(loaded->headerTextColor == "ByLayer");
+    CHECK(loaded->props.at("Header.textColor") == "ByLayer");
+    CHECK(loaded->props.at("Header.fillColor") == "#00FF00");
+    CHECK(loaded->props.at("Header.borderColor") == "ByLayer");
+    CHECK(loaded->props.at("Header.borderWeight") == "ByLayer");
+    CHECK(loaded->props.at("Header.bordersVisible") == "1");
+    CHECK(std::stod(loaded->props.at("Header.horizontalMargin")) == Catch::Approx(0.15).margin(1e-4));
+    CHECK(std::stod(loaded->props.at("Header.verticalMargin")) == Catch::Approx(0.09).margin(1e-4));
+  };
+
+  {
+    INFO("ImportLibreCadFile DXF route");
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE(ImportLibreCadFile(in, p.c_str(), log, /*asDxf=*/true));
+    verifyCustom(CadTableFindStyle(in.drawing.tableStyles, "SurveyCustom"));
+  }
+  {
+    INFO("ImportDxfFile route");
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE(ImportDxfFile(in, p.c_str(), log));
+    verifyCustom(CadTableFindStyle(in.drawing.tableStyles, "SurveyCustom"));
+  }
+  {
+    // Verify suppressed header row (group 281 = 1) is read on both routes.
+    const auto suppressedPath = (dir.path / "tablestyle-suppressed-header.dxf").string();
+    std::ifstream src(p, std::ios::binary);
+    std::string content((std::istreambuf_iterator<char>(src)), std::istreambuf_iterator<char>());
+    const size_t posName = content.find("SurveyCustom");
+    REQUIRE(posName != std::string::npos);
+    const size_t posAcDb = content.find("AcDbTableStyle", posName);
+    const size_t searchFrom = posAcDb != std::string::npos ? content.find("SurveyCustom", posAcDb) : posName;
+    REQUIRE(searchFrom != std::string::npos);
+    const size_t pos281 = content.find("281\r\n", searchFrom) != std::string::npos
+                              ? content.find("281\r\n", searchFrom)
+                              : content.find("281\n", searchFrom);
+    REQUIRE(pos281 != std::string::npos);
+    const size_t valStart = content.find('\n', pos281) + 1;
+    const size_t valEnd = content.find_first_of("\r\n", valStart);
+    REQUIRE(valEnd != std::string::npos);
+    content.replace(valStart, valEnd - valStart, "     1");
+    std::ofstream dst(suppressedPath, std::ios::binary);
+    dst << content;
+    dst.close();
+
+    AppCommandState inLibre;
+    inLibre.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE(ImportLibreCadFile(inLibre, suppressedPath.c_str(), log, /*asDxf=*/true));
+    const CadTableStyle* sLibre = CadTableFindStyle(inLibre.drawing.tableStyles, "SurveyCustom");
+    REQUIRE(sLibre != nullptr);
+    CHECK_FALSE(sLibre->headerRow);
+
+    AppCommandState inDxf;
+    inDxf.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE(ImportDxfFile(inDxf, suppressedPath.c_str(), log));
+    const CadTableStyle* sDxf = CadTableFindStyle(inDxf.drawing.tableStyles, "SurveyCustom");
+    REQUIRE(sDxf != nullptr);
+    CHECK_FALSE(sDxf->headerRow);
+  }
+}
+
+// Issue #1858: opening an AutoCAD-written DXF keeps its table style settings (heights,
+// alignments, ByBlock colors/weights, margins, border visibility, and data/unit types).
+TEST_CASE("Opening an AutoCAD DXF preserves its table style settings", "[dxf][libredwg][issue1858]") {
+  const auto dxfPath =
+      std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "resources" / "blocks" /
+      "_matchline_EASTING.dxf";
+  REQUIRE(std::filesystem::exists(dxfPath));
+
+  AppCommandState in;
+  in.drawing.modelUnitsPerPlottedInch = 1.f;
+  std::vector<std::string> log;
+  REQUIRE(ImportDxfFile(in, dxfPath.string().c_str(), log));
+  const CadTableStyle* standard = CadTableFindStyle(in.drawing.tableStyles, "Standard");
+  REQUIRE(standard != nullptr);
+
+  CHECK(standard->headerRow);
+  CHECK(standard->props.at("direction") == "Down");
+
+  // Data cell: height 0.18, Top Center (2), ByBlock (0), no fill, ByBlock (-2) borders shown.
+  CHECK(standard->textStyleName == "Standard");
+  CHECK(standard->textHeightInches == Catch::Approx(0.18f).margin(1e-4f));
+  CHECK(standard->props.at("Data.alignment") == "Top Center");
+  CHECK(standard->dataTextColor == "ByBlock");
+  CHECK(standard->props.at("Data.textColor") == "ByBlock");
+  CHECK(standard->props.at("Data.fillColor") == "None");
+  CHECK(standard->gridLineColor == "ByBlock");
+  CHECK(standard->props.at("Data.borderColor") == "ByBlock");
+  CHECK(standard->props.at("Data.borderWeight") == "ByBlock");
+  CHECK(standard->props.at("Data.bordersVisible") == "1");
+  CHECK(std::stod(standard->props.at("Data.horizontalMargin")) == Catch::Approx(0.06).margin(1e-4));
+  CHECK(std::stod(standard->props.at("Data.verticalMargin")) == Catch::Approx(0.06).margin(1e-4));
+  CHECK(standard->props.at("Data.nativeDataType") == "512");
+  CHECK(standard->props.at("Data.nativeUnitType") == "0");
+  CHECK(standard->props.at("Data.nativeFormat").empty());
+
+  // Title cell: height 0.25, Middle Center (5), ByBlock (0), no fill, ByBlock (-2) borders shown.
+  CHECK(standard->titleTextStyleName == "Standard");
+  CHECK(standard->titleTextHeightInches == Catch::Approx(0.25f).margin(1e-4f));
+  CHECK(standard->props.at("Title.alignment") == "Middle Center");
+  CHECK(standard->titleTextColor == "ByBlock");
+  CHECK(standard->props.at("Title.fillColor") == "None");
+  CHECK(standard->borderColor == "ByBlock");
+  CHECK(standard->props.at("Title.borderColor") == "ByBlock");
+  CHECK(standard->props.at("Title.borderWeight") == "ByBlock");
+  CHECK(standard->props.at("Title.bordersVisible") == "1");
+
+  // Header cell: height 0.18, Middle Center (5), ByBlock (0), no fill, ByBlock (-2) borders shown.
+  CHECK(standard->headerTextStyleName == "Standard");
+  CHECK(standard->headerTextHeightInches == Catch::Approx(0.18f).margin(1e-4f));
+  CHECK(standard->props.at("Header.alignment") == "Middle Center");
+  CHECK(standard->headerTextColor == "ByBlock");
+  CHECK(standard->props.at("Header.fillColor") == "None");
+  CHECK(standard->props.at("Header.borderColor") == "ByBlock");
+  CHECK(standard->props.at("Header.borderWeight") == "ByBlock");
+  CHECK(standard->props.at("Header.bordersVisible") == "1");
 }

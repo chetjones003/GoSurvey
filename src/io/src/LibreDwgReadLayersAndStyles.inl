@@ -413,10 +413,59 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
         }
       }
     } else if (source->rowstyles && source->num_rowstyles) {
-      const auto& data = source->rowstyles[0];
-      style.textHeightInches = static_cast<float>(data.text_height / mup);
-      style.rowHeightInches = std::max(style.textHeightInches * 1.6f,
-          static_cast<float>((source->vert_cell_margin * 2.0 + data.text_height) / mup));
+      // Classic flat AcDbTableStyle layout (DXF and R2007 DWG): 0 = Data, 1 = Title, 2 = Header.
+      const BITCODE_BL count = std::min<BITCODE_BL>(source->num_rowstyles, 3);
+      for (BITCODE_BL n = 0; n < count; ++n) {
+        const auto& row = source->rowstyles[n];
+        const std::string kind = n == 0 ? "Data" : n == 1 ? "Title" : "Header";
+        const float height = static_cast<float>(row.text_height / mup);
+        if (kind == "Title") {
+          style.titleTextHeightInches = height;
+        } else if (kind == "Header") {
+          style.headerTextHeightInches = height;
+        } else {
+          style.textHeightInches = height;
+          style.rowHeightInches = std::max(style.textHeightInches * 1.6f,
+              static_cast<float>((source->vert_cell_margin * 2.0 + row.text_height) / mup));
+        }
+        std::string textStyleName;
+        if (row.text_style) {
+          const auto* font = dwg_resolve_handle_silent(dwg, row.text_style->absolute_ref);
+          if (font && font->fixedtype == DWG_TYPE_STYLE && font->tio.object && font->tio.object->tio.STYLE) {
+            const bool utf16le = IS_FROM_TU_DWG(dwg) ||
+                                 ((dwg->opts & DWG_OPTS_INDXF) != 0 && dwg->header.version >= R_2007);
+            textStyleName = libredwgcad_detail::DecodeDwgString(font->tio.object->tio.STYLE->name, utf16le);
+          }
+        }
+        const std::string textColor = color(row.text_color);
+        if (kind == "Title") { style.titleTextStyleName = textStyleName; style.titleTextColor = textColor; }
+        else if (kind == "Header") { style.headerTextStyleName = textStyleName; style.headerTextColor = textColor; }
+        else { style.textStyleName = textStyleName; style.dataTextColor = textColor; }
+        style.props[kind + ".textStyle"] = textStyleName;
+        style.props[kind + ".textHeight"] = std::to_string(height);
+        style.props[kind + ".textColor"] = textColor;
+        style.props[kind + ".alignment"] = StyleOption(
+            {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"},
+            static_cast<int>(row.text_alignment) - 1);
+        style.props[kind + ".horizontalMargin"] = std::to_string(source->horiz_cell_margin / mup);
+        style.props[kind + ".verticalMargin"] = std::to_string(source->vert_cell_margin / mup);
+        style.props[kind + ".fillColor"] = !row.has_bgcolor || row.fill_color.method == 0xc8 || (row.fill_color.rgb >> 24) == 0xc8
+            ? "None" : color(row.fill_color);
+        style.props[kind + ".nativeDataType"] = std::to_string(row.data_type);
+        style.props[kind + ".nativeUnitType"] = std::to_string(row.unit_type);
+        style.props[kind + ".nativeFormat"] = row.format_string
+            ? libredwgcad_detail::DecodeDwgString(reinterpret_cast<BITCODE_T>(row.format_string), /*utf16le=*/true)
+            : std::string{};
+        if (row.num_borders && row.borders) {
+          const auto& border = row.borders[0];
+          const std::string borderColor = color(border.color);
+          style.props[kind + ".borderColor"] = borderColor;
+          style.props[kind + ".borderWeight"] = StyleWeightName(border.linewt);
+          style.props[kind + ".bordersVisible"] = border.visible ? "1" : "0";
+          if (kind == "Data") style.gridLineColor = borderColor;
+          if (kind == "Title") style.borderColor = borderColor;
+        }
+      }
     }
     auto existing = std::find_if(st.drawing.tableStyles.begin(), st.drawing.tableStyles.end(), [&](const auto& old) { return CadTableNameEquals(old.name, style.name); });
     if (existing == st.drawing.tableStyles.end()) st.drawing.tableStyles.push_back(std::move(style));

@@ -5434,6 +5434,74 @@ add_CellStyle (Dwg_Object *restrict obj, Dwg_CellStyle *o, const char *key,
   return pair;
 }
 
+static void
+dxf_tablestyle_set_color_index (BITCODE_CMC *restrict color, const int index)
+{
+  const int aci = index < 0 ? -index : index;
+  color->index = aci;
+  if (aci == 0)
+    {
+      color->method = DWG_COLOR_METHOD_BYBLOCK;
+      color->rgb = 0xc1000000;
+    }
+  else if (aci == 256)
+    {
+      color->method = DWG_COLOR_METHOD_BYLAYER;
+      color->rgb = 0xc0000000;
+    }
+  else if (aci == 257)
+    {
+      color->method = DWG_COLOR_METHOD_NONE;
+      color->rgb = 0xc8000000;
+    }
+  else
+    {
+      color->method = 0xc3;
+      color->rgb = 0xc3000000u | (BITCODE_BL)(aci & 0xff);
+    }
+}
+
+static void
+dxf_tablestyle_set_color_rgb (BITCODE_CMC *restrict color,
+                              const BITCODE_BL rgb)
+{
+  const BITCODE_BL raw = rgb & 0x00ffffffu;
+  color->method = 0xc2;
+  color->rgb = 0xc2000000u | raw;
+  if (color->index <= 0 || color->index >= 256)
+    color->index = dwg_find_nearest_color_index (raw);
+}
+
+static BITCODE_H
+dxf_tablestyle_find_style (Dwg_Data *restrict dwg, const char *restrict name)
+{
+  BITCODE_H hdl;
+  if (!dwg || !name || !*name)
+    return NULL;
+  hdl = dwg_find_tablehandle_silent (dwg, name, "STYLE");
+  if (hdl)
+    return dwg_add_handleref (dwg, 5, hdl->absolute_ref, NULL);
+  for (BITCODE_BL k = 0; k < dwg->num_objects; k++)
+    {
+      Dwg_Object *o = &dwg->object[k];
+      char *u8 = NULL;
+      const char *sname;
+      int match;
+      if (o->fixedtype != DWG_TYPE_STYLE || !o->tio.object
+          || !o->tio.object->tio.STYLE || !o->tio.object->tio.STYLE->name)
+        continue;
+      if (dwg->header.version >= R_2007)
+        u8 = bit_convert_TU ((BITCODE_TU)o->tio.object->tio.STYLE->name);
+      sname = u8 ? u8 : (const char *)o->tio.object->tio.STYLE->name;
+      match = sname && !strcasecmp (name, sname);
+      if (u8)
+        free (u8);
+      if (match)
+        return dwg_add_handleref (dwg, 5, o->handle.value, NULL);
+    }
+  return NULL;
+}
+
 // returns with 0
 static Dxf_Pair *
 add_TABLESTYLE (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
@@ -5452,7 +5520,7 @@ add_TABLESTYLE (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
     assert (o->rowstyles)
 
 #  define CHK_borders                                                         \
-    if (!(j >= 0 && j <= 6) || !o->rowstyles[i].num_borders                   \
+    if (!(j >= 0 && j < 6) || !o->rowstyles[i].num_borders                    \
         || !o->rowstyles[i].borders)                                          \
       return NULL;                                                            \
     assert (j >= 0 && j < 6);                                                 \
@@ -5468,13 +5536,15 @@ add_TABLESTYLE (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
         case 7:
           i++;
           CHK_rowstyles;
-          hdl = find_tablehandle (dwg, pair);
-          if (!hdl)
-            return NULL;
-          assert (hdl);
+          hdl = dxf_tablestyle_find_style (dwg, pair->value.s.ptr);
           o->rowstyles[i].text_style = hdl;
-          LOG_TRACE ("%s.rowstyles[%d].text_style = " FORMAT_REF " [H %d]\n",
-                     obj->name, i, ARGS_REF (hdl), pair->code);
+          if (hdl)
+            LOG_TRACE ("%s.rowstyles[%d].text_style = " FORMAT_REF " [H %d]\n",
+                       obj->name, i, ARGS_REF (hdl), pair->code);
+          else
+            LOG_WARN ("%s.rowstyles[%d].text_style '%s' not found [H %d]",
+                      obj->name, i,
+                      pair->value.s.ptr ? pair->value.s.ptr : "", pair->code);
           break;
         case 140:
           CHK_rowstyles;
@@ -5491,15 +5561,31 @@ add_TABLESTYLE (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
           break;
         case 62:
           CHK_rowstyles;
-          dxf_set_CMC_index (&o->rowstyles[i].text_color, pair->value.i);
+          dxf_tablestyle_set_color_index (&o->rowstyles[i].text_color,
+                                          pair->value.i);
           LOG_TRACE ("%s.rowstyles[%d].text_color.index = %d [CMC %d]\n",
                      obj->name, i, pair->value.i, pair->code);
           break;
+        case 420:
+          CHK_rowstyles;
+          dxf_tablestyle_set_color_rgb (&o->rowstyles[i].text_color,
+                                        pair->value.u);
+          LOG_TRACE ("%s.rowstyles[%d].text_color.rgb = %08X [CMC %d]\n",
+                     obj->name, i, o->rowstyles[i].text_color.rgb, pair->code);
+          break;
         case 63:
           CHK_rowstyles;
-          dxf_set_CMC_index (&o->rowstyles[i].fill_color, pair->value.i);
+          dxf_tablestyle_set_color_index (&o->rowstyles[i].fill_color,
+                                          pair->value.i);
           LOG_TRACE ("%s.rowstyles[%d].fill_color.index = %d [CMC %d]\n",
                      obj->name, i, pair->value.i, pair->code);
+          break;
+        case 421:
+          CHK_rowstyles;
+          dxf_tablestyle_set_color_rgb (&o->rowstyles[i].fill_color,
+                                        pair->value.u);
+          LOG_TRACE ("%s.rowstyles[%d].fill_color.rgb = %08X [CMC %d]\n",
+                     obj->name, i, o->rowstyles[i].fill_color.rgb, pair->code);
           break;
         case 283:
           CHK_rowstyles;
@@ -5521,6 +5607,7 @@ add_TABLESTYLE (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
           break;
         case 1:
           CHK_rowstyles;
+          free (o->rowstyles[i].format_string);
           o->rowstyles[i].format_string
               = bit_utf8_to_TU (pair->value.s.ptr, 0);
           LOG_TRACE ("%s.rowstyles[%d].format_string = %s [TU %d]\n",
@@ -5536,7 +5623,7 @@ add_TABLESTYLE (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
           j = pair->code - 274;
           if (j < 0 || j >= 6)
             return NULL;
-          assert (j >= 0 && j <= 6);
+          assert (j >= 0 && j < 6);
           if (!o->rowstyles[i].borders)
             {
               o->rowstyles[i].borders = (Dwg_TABLESTYLE_border *)xcalloc (
@@ -5550,8 +5637,7 @@ add_TABLESTYLE (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
             }
           CHK_borders;
           assert (o->rowstyles[i].num_borders);
-          o->rowstyles[i].borders[j].linewt
-              = dxf_find_lweight ((int16_t)pair->value.i);
+          o->rowstyles[i].borders[j].linewt = (BITCODE_BSd)pair->value.i;
           LOG_TRACE ("%s.rowstyles[%d].borders[%d].linewt = %d [BSd %d]\n",
                      obj->name, i, j, o->rowstyles[i].borders[j].linewt,
                      pair->code);
@@ -5578,11 +5664,27 @@ add_TABLESTYLE (Dwg_Object *restrict obj, Bit_Chain *restrict dat,
           CHK_rowstyles;
           j = pair->code - 64;
           CHK_borders;
-          assert (j >= 0 && j <= 6);
-          dxf_set_CMC_index (&o->rowstyles[i].borders[j].color, pair->value.i);
+          dxf_tablestyle_set_color_index (&o->rowstyles[i].borders[j].color,
+                                          pair->value.i);
           LOG_TRACE (
               "%s.rowstyles[%d].borders[%d].color.index = %d [CMC %d]\n",
               obj->name, i, j, pair->value.i, pair->code);
+          break;
+        case 422:
+        case 423:
+        case 424:
+        case 425:
+        case 426:
+        case 427:
+          CHK_rowstyles;
+          j = pair->code - 422;
+          CHK_borders;
+          dxf_tablestyle_set_color_rgb (&o->rowstyles[i].borders[j].color,
+                                        pair->value.u);
+          LOG_TRACE (
+              "%s.rowstyles[%d].borders[%d].color.rgb = %08X [CMC %d]\n",
+              obj->name, i, j, o->rowstyles[i].borders[j].color.rgb,
+              pair->code);
           break;
         default:
           if (is_type_stable (obj->fixedtype))
@@ -9893,11 +9995,12 @@ static __nonnull ((1, 2, 3, 4)) Dxf_Pair *new_object (
           o->rowstyles[j].borders = (Dwg_TABLESTYLE_border *)xcalloc (
               6, sizeof (Dwg_TABLESTYLE_border));
           o->rowstyles[j].num_borders = 6;
-          for (k = 0; k < 3; k++) // defaults: ByLayer
+          for (k = 0; k < 6; k++) // defaults: ByLayer
             {
               o->rowstyles[j].borders[k].visible = 1;
-              o->rowstyles[j].borders[k].linewt = 29;
-              o->rowstyles[j].borders[k].color.index = 256;
+              o->rowstyles[j].borders[k].linewt = -1;
+              dxf_tablestyle_set_color_index (
+                  &o->rowstyles[j].borders[k].color, 256);
             }
         }
       k = 0;

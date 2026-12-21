@@ -243,3 +243,215 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
   if (imported > 0)
     log.push_back("DXF import — read " + std::to_string(imported) + " block definition(s) (REQ-113, issue #780).");
 }
+
+// Issue #1858: read classic flat AcDbTableStyle records from the DXF OBJECTS section
+// (data, title, header cells; ACI 62-69 and true color 420-427; fill 283; borders 274-279, 284-289).
+void ImportDxfTableStyles(const std::vector<DxfPair>& t, AppCommandState& st) {
+  st.drawing.tableStyles = CadTableBuiltinStyles();
+  size_t ob = 0, oe = 0;
+  if (!FindSectionBounds(t, "OBJECTS", &ob, &oe))
+    return;
+
+  // Map TABLESTYLE handles to their ACAD_TABLESTYLE dictionary keys as a fallback for empty group 3.
+  std::unordered_map<std::string, std::string> dictNamesByHandle;
+  for (size_t i = ob; i < oe;) {
+    if (t[i].code != 0 || !EqCiNorm(t[i].value, "DICTIONARY")) {
+      ++i;
+      continue;
+    }
+    size_t j = i + 1;
+    while (j < oe && t[j].code != 0)
+      ++j;
+    std::string pendingKey;
+    for (size_t k = i + 1; k < j; ++k) {
+      if (t[k].code == 3) {
+        pendingKey = Trim(t[k].value);
+      } else if ((t[k].code == 350 || t[k].code == 360) && !pendingKey.empty()) {
+        dictNamesByHandle[Trim(t[k].value)] = pendingKey;
+        pendingKey.clear();
+      }
+    }
+    i = j;
+  }
+
+  const auto colorFromDxf = [](int aci, bool hasRgb, int rgb) -> std::string {
+    if (hasRgb) {
+      char buf[16];
+      std::snprintf(buf, sizeof(buf), "#%06X", static_cast<unsigned>(rgb) & 0xFFFFFFu);
+      return buf;
+    }
+    if (aci == 256) return "ByLayer";
+    if (aci == 0) return "ByBlock";
+    if (aci == 257) return "None";
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "#%06X",
+                  static_cast<unsigned>(DxfRgbPackedFromAci(std::abs(aci)) & 0xFFFFFFu));
+    return buf;
+  };
+  const auto weightName = [](int w) -> std::string {
+    if (w == -1) return "ByLayer";
+    if (w == -2) return "ByBlock";
+    if (w == -3) return "Default";
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.2f mm", w / 100.0);
+    return buf;
+  };
+  const auto alignmentName = [](int align) -> std::string {
+    static const char* const kOptions[] = {
+        "Top Left", "Top Center", "Top Right",
+        "Middle Left", "Middle Center", "Middle Right",
+        "Bottom Left", "Bottom Center", "Bottom Right"};
+    const int idx = align - 1;
+    return (idx >= 0 && idx < 9) ? kOptions[idx] : kOptions[0];
+  };
+
+  const double mup = std::max<double>(st.drawing.modelUnitsPerPlottedInch, 1.e-6);
+
+  struct FlatBorder {
+    int linewt = -1;
+    int visible = 1;
+    int colorAci = 256;
+    bool hasColorRgb = false;
+    int colorRgb = 0;
+  };
+  struct FlatCell {
+    std::string textStyle;
+    double textHeight = 0.0;
+    int alignment = 5;
+    int textColorAci = 256;
+    bool hasTextColorRgb = false;
+    int textColorRgb = 0;
+    int fillColorAci = 7;
+    bool hasFillColorRgb = false;
+    int fillColorRgb = 0;
+    int hasBgColor = 0;
+    int dataType = 0;
+    int unitType = 0;
+    std::string formatString;
+    FlatBorder borders[6];
+  };
+
+  for (size_t i = ob; i < oe;) {
+    if (t[i].code != 0 || !EqCiNorm(t[i].value, "TABLESTYLE")) {
+      ++i;
+      continue;
+    }
+    size_t j = i + 1;
+    while (j < oe && t[j].code != 0)
+      ++j;
+
+    std::string handle;
+    std::string name;
+    int flowDirection = 0;
+    double horizMargin = 0.06;
+    double vertMargin = 0.06;
+    int isHeaderSuppressed = 0;
+    bool inTableStyle = false;
+    std::vector<FlatCell> cells;
+
+    for (size_t k = i + 1; k < j; ++k) {
+      const int code = t[k].code;
+      const std::string& val = t[k].value;
+      if (code == 5 && handle.empty()) {
+        handle = Trim(val);
+        continue;
+      }
+      if (!inTableStyle) {
+        if (code == 100 && Trim(val) == "AcDbTableStyle")
+          inTableStyle = true;
+        continue;
+      }
+      if (code == 7) {
+        if (cells.size() < 3) {
+          cells.emplace_back();
+          cells.back().textStyle = Trim(val);
+        } else {
+          break;
+        }
+        continue;
+      }
+      if (cells.empty()) {
+        if (code == 3) name = Trim(val);
+        else if (code == 70) ParseIntFlexible(val, &flowDirection);
+        else if (code == 40) ParseDouble(val, &horizMargin);
+        else if (code == 41) ParseDouble(val, &vertMargin);
+        else if (code == 281) ParseIntFlexible(val, &isHeaderSuppressed);
+        continue;
+      }
+      FlatCell& cell = cells.back();
+      if (code == 140) ParseDouble(val, &cell.textHeight);
+      else if (code == 170) ParseIntFlexible(val, &cell.alignment);
+      else if (code == 62) ParseIntFlexible(val, &cell.textColorAci);
+      else if (code == 420) cell.hasTextColorRgb = ParseIntFlexible(val, &cell.textColorRgb);
+      else if (code == 63) ParseIntFlexible(val, &cell.fillColorAci);
+      else if (code == 421) cell.hasFillColorRgb = ParseIntFlexible(val, &cell.fillColorRgb);
+      else if (code == 283) ParseIntFlexible(val, &cell.hasBgColor);
+      else if (code == 90) ParseIntFlexible(val, &cell.dataType);
+      else if (code == 91) ParseIntFlexible(val, &cell.unitType);
+      else if (code == 1) cell.formatString = val;
+      else if (code >= 274 && code <= 279) ParseIntFlexible(val, &cell.borders[code - 274].linewt);
+      else if (code >= 284 && code <= 289) ParseIntFlexible(val, &cell.borders[code - 284].visible);
+      else if (code >= 64 && code <= 69) ParseIntFlexible(val, &cell.borders[code - 64].colorAci);
+      else if (code >= 422 && code <= 427) {
+        auto& b = cell.borders[code - 422];
+        b.hasColorRgb = ParseIntFlexible(val, &b.colorRgb);
+      }
+    }
+
+    if (name.empty() && !handle.empty()) {
+      const auto it = dictNamesByHandle.find(handle);
+      if (it != dictNamesByHandle.end())
+        name = it->second;
+    }
+    if (!name.empty() && !cells.empty()) {
+      CadTableStyle style;
+      style.name = name;
+      style.headerRow = !isHeaderSuppressed;
+      style.props["direction"] = flowDirection ? "Up" : "Down";
+      for (size_t n = 0; n < cells.size(); ++n) {
+        const FlatCell& cell = cells[n];
+        const std::string kind = n == 0 ? "Data" : n == 1 ? "Title" : "Header";
+        const float height = static_cast<float>(cell.textHeight / mup);
+        if (kind == "Title") {
+          style.titleTextHeightInches = height;
+        } else if (kind == "Header") {
+          style.headerTextHeightInches = height;
+        } else {
+          style.textHeightInches = height;
+          style.rowHeightInches = std::max(style.textHeightInches * 1.6f,
+              static_cast<float>((vertMargin * 2.0 + cell.textHeight) / mup));
+        }
+        const std::string textColor = colorFromDxf(cell.textColorAci, cell.hasTextColorRgb, cell.textColorRgb);
+        if (kind == "Title") { style.titleTextStyleName = cell.textStyle; style.titleTextColor = textColor; }
+        else if (kind == "Header") { style.headerTextStyleName = cell.textStyle; style.headerTextColor = textColor; }
+        else { style.textStyleName = cell.textStyle; style.dataTextColor = textColor; }
+        style.props[kind + ".textStyle"] = cell.textStyle;
+        style.props[kind + ".textHeight"] = std::to_string(height);
+        style.props[kind + ".textColor"] = textColor;
+        style.props[kind + ".alignment"] = alignmentName(cell.alignment);
+        style.props[kind + ".horizontalMargin"] = std::to_string(horizMargin / mup);
+        style.props[kind + ".verticalMargin"] = std::to_string(vertMargin / mup);
+        style.props[kind + ".fillColor"] = !cell.hasBgColor
+            ? "None"
+            : colorFromDxf(cell.fillColorAci, cell.hasFillColorRgb, cell.fillColorRgb);
+        style.props[kind + ".nativeDataType"] = std::to_string(cell.dataType);
+        style.props[kind + ".nativeUnitType"] = std::to_string(cell.unitType);
+        style.props[kind + ".nativeFormat"] = cell.formatString;
+        const FlatBorder& border = cell.borders[0];
+        const std::string borderColor = colorFromDxf(border.colorAci, border.hasColorRgb, border.colorRgb);
+        style.props[kind + ".borderColor"] = borderColor;
+        style.props[kind + ".borderWeight"] = weightName(border.linewt);
+        style.props[kind + ".bordersVisible"] = border.visible ? "1" : "0";
+        if (kind == "Data") style.gridLineColor = borderColor;
+        if (kind == "Title") style.borderColor = borderColor;
+      }
+      auto existing = std::find_if(st.drawing.tableStyles.begin(), st.drawing.tableStyles.end(),
+                                   [&](const CadTableStyle& old) { return CadTableNameEquals(old.name, style.name); });
+      if (existing == st.drawing.tableStyles.end())
+        st.drawing.tableStyles.push_back(std::move(style));
+      else
+        *existing = std::move(style);
+    }
+    i = j;
+  }
+}
