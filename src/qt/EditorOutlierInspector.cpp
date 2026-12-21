@@ -91,6 +91,8 @@ void EditorWindow::ShowOutlierInspector(std::vector<DrawingOutlier> outliers) {
   const auto number = [precision = std::clamp(m_State.displayLinearPrecision, 0, 8)](double value) {
     return QLocale().toString(value, 'f', precision);
   };
+  const QString unit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(m_State.drawing.drawingInsUnits));
+  const QString unitSuffix = unit.isEmpty() ? QString() : QStringLiteral(" ") + unit;
 
   auto* content = new QWidget(dock);
   content->setMinimumWidth(320);
@@ -155,12 +157,13 @@ void EditorWindow::ShowOutlierInspector(std::vector<DrawingOutlier> outliers) {
       group->setData(0, Qt::UserRole, key);
       group->setFont(0, bold);
     }
-    const QString size = QStringLiteral("%1 × %2")
-        .arg(QLocale().toString(candidate.max.x - candidate.min.x, 'g', 4),
-             QLocale().toString(candidate.max.y - candidate.min.y, 'g', 4));
+    const QString size = QStringLiteral("%1 × %2%3")
+        .arg(number(candidate.max.x - candidate.min.x),
+             number(candidate.max.y - candidate.min.y),
+             unitSuffix);
     auto* item = new QTreeWidgetItem(group, {name, size});
     item->setData(0, Qt::UserRole, static_cast<int>(i));
-    item->setToolTip(1, number(candidate.distance) + " drawing units from the main drawing");
+    item->setToolTip(1, number(candidate.distance) + (unitSuffix.isEmpty() ? QStringLiteral(" units") : unitSuffix) + " from the main drawing");
     item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
   }
   for (auto* group : groups) {
@@ -191,6 +194,9 @@ void EditorWindow::ShowOutlierInspector(std::vector<DrawingOutlier> outliers) {
   auto* actions = new QHBoxLayout;
   auto* focus = new QPushButton("Show in drawing", content);
   focus->setObjectName("outlierZoomObject");
+  focus->setProperty("primaryAction", true);
+  focus->setIcon(CadCommandIcon("zoom-extents.svg"));
+  focus->setIconSize(QSize(15, 15));
   actions->addWidget(focus, 1);
   auto* goBack = new QPushButton("Previous view", content);
   actions->addWidget(goBack);
