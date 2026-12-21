@@ -153,4 +153,3 @@ TEST_CASE("Drainage grading names points no outlet reaches", "[grading-drainage]
   CHECK_FALSE(result.succeeded);
   CHECK(result.tree.unreachable.size() == pad.nodes.size());
 }
-
