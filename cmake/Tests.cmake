@@ -50,3 +50,10 @@ if(GOSURVEY_BUILD_APP)
   add_test(NAME build.output-layout COMMAND "${CMAKE_COMMAND}"
     "-DRUNTIME_DIR=$<TARGET_FILE_DIR:GoSurveyQt>" -P "${CMAKE_SOURCE_DIR}/tests/cmake/BuildOutputLayout.cmake")
 endif()
+if(CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Release")
+  add_test(NAME build.release-optimization COMMAND "${CMAKE_COMMAND}"
+    "-DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json"
+    "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+    "-DFAST_DEV_BUILD=${GOSURVEY_FAST_DEV_BUILD}"
+    -P "${CMAKE_SOURCE_DIR}/tests/cmake/ReleaseOptimizationFlags.cmake")
+endif()
