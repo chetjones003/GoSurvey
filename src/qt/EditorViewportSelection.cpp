@@ -781,6 +781,36 @@ void EditorViewport::ShowObjectHoverCard() {
         field(tr("Offset"), length(stationOffset.offset));
         field(tr("Layer"), text(alignment.layer));
       }
+    } else {
+      const char* kindLabel = nullptr;
+      switch (hit.type) {
+        case SelectedEntity::Type::LineSeg: kindLabel = "Line"; break;
+        case SelectedEntity::Type::Polyline: kindLabel = "Polyline"; break;
+        case SelectedEntity::Type::Circle: kindLabel = "Circle"; break;
+        case SelectedEntity::Type::Arc: kindLabel = "Arc"; break;
+        case SelectedEntity::Type::Ellipse: kindLabel = "Ellipse"; break;
+        case SelectedEntity::Type::Spline: kindLabel = "Spline"; break;
+        case SelectedEntity::Type::FilledRegion: kindLabel = "Hatch"; break;
+        case SelectedEntity::Type::BlockRef: kindLabel = "Block"; break;
+        case SelectedEntity::Type::Solid: kindLabel = "3D Solid"; break;
+        case SelectedEntity::Type::Surface: kindLabel = "Surface"; break;
+        case SelectedEntity::Type::PipeRun: kindLabel = "Pipe"; break;
+        case SelectedEntity::Type::Annotation: kindLabel = "Annotation"; break;
+        case SelectedEntity::Type::Multileader: kindLabel = "Multileader"; break;
+        default: break;
+      }
+      if (kindLabel) {
+        QString layerName;
+        if (const auto* attrs = CadEditableAttrsForSelected(m_State, hit))
+          layerName = text(attrs->layer);
+        const QString lineHtml = layerName.isEmpty()
+            ? QStringLiteral("<span style='color:%1; font-size:11.5px; font-weight:600;'>%2</span>")
+                .arg(foreground, QString::fromLatin1(kindLabel).toHtmlEscaped())
+            : QStringLiteral("<span style='color:%1; font-size:11.5px; font-weight:600;'>%2</span>"
+                             "<span style='color:%3; font-size:11.5px;'> · %4</span>")
+                .arg(foreground, QString::fromLatin1(kindLabel).toHtmlEscaped(), secondary, layerName.toHtmlEscaped());
+        card += QStringLiteral("<tr><td colspan='2'>%1</td></tr>").arg(lineHtml);
+      }
     }
   }
   if (card.isEmpty()) {
@@ -804,8 +834,8 @@ void EditorViewport::ShowObjectHoverCard() {
     }
   }
   if (card.isEmpty()) return;
-  m_ObjectHoverCard->setStyleSheet(QtApplyTheme("QLabel { background:@n4/1@; color:@n19@; border:1px solid @n7/5@; border-top:2px solid @edge@;"
-        " border-radius:8px; padding:9px 12px; }", dark));
+  m_ObjectHoverCard->setStyleSheet(QtApplyTheme("QLabel { background:@n2/1@; color:@n19@; border:1px solid @n6/5@;"
+        " border-radius:6px; padding:5px 9px; }", dark));
   m_ObjectHoverCard->setText(QStringLiteral("<table width='100%' cellspacing='1' cellpadding='0'>%1</table>").arg(card));
   m_ObjectHoverCard->adjustSize();
   const int gap = 15;
@@ -914,14 +944,29 @@ void EditorViewport::wheelEvent(QWheelEvent* event) {
   }
   RecordViewHistoryForWheel();
   const auto cameraNow = [this] { return InFloatingModelSpace(m_State) ? CadSheetCamera(m_State) : CadViewCamera(m_State); };
-  const bool anchor = CameraPoint(cameraNow(), event->position(), before);
-  m_State.viewportZoom =
-      static_cast<float>(std::clamp(static_cast<double>(m_State.viewportZoom) * factor, 1.e-8, 1.e8));
-  if (anchor && CameraPoint(cameraNow(), event->position(), after)) {
-    m_State.viewportPanX += before.x - after.x;
-    m_State.viewportPanY += before.y - after.y;
-    m_State.viewportPanZ += before.z - after.z;
+  // Accumulate rapid wheel ticks onto the in-flight target so zooming stays smooth and cursor-anchored.
+  const double savedPanX = m_State.viewportPanX, savedPanY = m_State.viewportPanY, savedPanZ = m_State.viewportPanZ;
+  const float savedZoom = m_State.viewportZoom;
+  if (m_PanZoomAnimActive) {
+    m_State.viewportPanX = m_PanZoomTargetX;
+    m_State.viewportPanY = m_PanZoomTargetY;
+    m_State.viewportPanZ = m_PanZoomTargetZ;
+    m_State.viewportZoom = static_cast<float>(m_PanZoomTargetZoom);
   }
+  const bool anchor = CameraPoint(cameraNow(), event->position(), before);
+  const double targetZoom = std::clamp(static_cast<double>(m_State.viewportZoom) * factor, 1.e-8, 1.e8);
+  m_State.viewportZoom = static_cast<float>(targetZoom);
+  double targetPanX = m_State.viewportPanX, targetPanY = m_State.viewportPanY, targetPanZ = m_State.viewportPanZ;
+  if (anchor && CameraPoint(cameraNow(), event->position(), after)) {
+    targetPanX += before.x - after.x;
+    targetPanY += before.y - after.y;
+    targetPanZ += before.z - after.z;
+  }
+  m_State.viewportPanX = savedPanX;
+  m_State.viewportPanY = savedPanY;
+  m_State.viewportPanZ = savedPanZ;
+  m_State.viewportZoom = savedZoom;
+  StartPanZoomAnimation(targetPanX, targetPanY, targetPanZ, targetZoom, 0.12);
   update();
   event->accept();
 }
@@ -930,10 +975,72 @@ void EditorViewport::SetOrientation(float azimuth, float elevation) {
   const Viewport* floatingViewport = CurrentViewport(m_State);
   if (CadViewIsSheet(m_State) || (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked))
     return;
+  CancelPanZoomAnimation(true);
   PushViewHistory(m_State);
   m_State.viewportAzimuthDeg = azimuth;
   m_State.viewportElevationDeg = elevation;
   m_State.viewportRollDeg = 0.f;
+  update();
+}
+
+void EditorViewport::StartPanZoomAnimation(double targetPanX, double targetPanY, double targetPanZ,
+                                           double targetZoom, double durationSec) {
+  if (!std::isfinite(targetPanX) || !std::isfinite(targetPanY) || !std::isfinite(targetPanZ) ||
+      !std::isfinite(targetZoom) || targetZoom <= 0.0) return;
+  m_PanZoomStartX = m_State.viewportPanX;
+  m_PanZoomStartY = m_State.viewportPanY;
+  m_PanZoomStartZ = m_State.viewportPanZ;
+  m_PanZoomStartZoom = std::max(static_cast<double>(m_State.viewportZoom), 1e-8);
+  m_PanZoomTargetX = targetPanX;
+  m_PanZoomTargetY = targetPanY;
+  m_PanZoomTargetZ = targetPanZ;
+  m_PanZoomTargetZoom = std::clamp(targetZoom, 1e-8, 1e8);
+  m_PanZoomDuration = std::max(0.05, durationSec);
+  m_PanZoomElapsed = 0.0;
+  m_PanZoomAnimActive = true;
+  StartViewAnimationClock();
+}
+
+void EditorViewport::CancelPanZoomAnimation(bool snapToTarget) {
+  if (!m_PanZoomAnimActive) return;
+  if (snapToTarget) {
+    m_State.viewportPanX = m_PanZoomTargetX;
+    m_State.viewportPanY = m_PanZoomTargetY;
+    m_State.viewportPanZ = m_PanZoomTargetZ;
+    m_State.viewportZoom = static_cast<float>(m_PanZoomTargetZoom);
+  }
+  m_PanZoomAnimActive = false;
+  if (!m_State.viewAnimActive) m_ViewAnimTimer.stop();
+}
+
+void EditorViewport::StepViewAnimation() {
+  if (!m_State.viewAnimActive && !m_PanZoomAnimActive) { m_ViewAnimTimer.stop(); return; }
+  const double dt = std::clamp(static_cast<double>(m_ViewAnimClock.restart()) / 1000.0, 0.0, 0.1);
+  if (m_State.viewAnimActive)
+    CadTickViewAnimation(m_State, static_cast<float>(dt));
+  if (m_PanZoomAnimActive) {
+    m_PanZoomElapsed += dt;
+    const double u = std::clamp(m_PanZoomElapsed / m_PanZoomDuration, 0.0, 1.0);
+    if (u >= 1.0) {
+      m_State.viewportPanX = m_PanZoomTargetX;
+      m_State.viewportPanY = m_PanZoomTargetY;
+      m_State.viewportPanZ = m_PanZoomTargetZ;
+      m_State.viewportZoom = static_cast<float>(m_PanZoomTargetZoom);
+      m_PanZoomAnimActive = false;
+    } else {
+      const double ease = 1.0 - std::pow(1.0 - u, 3.0);  // cubic ease-out
+      const double logZoom = std::log(m_PanZoomStartZoom) + (std::log(m_PanZoomTargetZoom) - std::log(m_PanZoomStartZoom)) * ease;
+      m_State.viewportPanX = m_PanZoomStartX + (m_PanZoomTargetX - m_PanZoomStartX) * ease;
+      m_State.viewportPanY = m_PanZoomStartY + (m_PanZoomTargetY - m_PanZoomStartY) * ease;
+      m_State.viewportPanZ = m_PanZoomStartZ + (m_PanZoomTargetZ - m_PanZoomStartZ) * ease;
+      m_State.viewportZoom = static_cast<float>(std::clamp(std::exp(logZoom), 1e-8, 1e8));
+    }
+    m_LastCameraPanX = m_State.viewportPanX;
+    m_LastCameraPanY = m_State.viewportPanY;
+    m_LastCameraPanZ = m_State.viewportPanZ;
+    m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
+  }
+  if (!m_State.viewAnimActive && !m_PanZoomAnimActive) m_ViewAnimTimer.stop();
   update();
 }
 

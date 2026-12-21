@@ -1961,16 +1961,22 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   depthForOverlay();
   clipForOverlay();  // REQ-341: UI is never clipped away — the TIN surface passes below turn it back on
 
-  // --- Hover highlight (subtle blue stroke drawn before selection so selection always wins) ---
+  // --- Hover highlight (#8fd3ff blue glow + crisp outline, drawn before selection so selection wins) ---
   if (hoverLines && !hoverLines->empty() && hoverLines->size() % 6 == 0) {
     std::vector<float> hvLineRel;
     ConvertLineVertsWorldToView(*hoverLines, viewAnchorX, viewAnchorY, &hvLineRel);
     glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-    glUniform4f(locCol, 0.82f, 0.92f, 1.f, 1.f);  // REQ-370 hover + box preview: bluish white
-    SetLineWidth(kLwHiLine * 0.72f);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hvLineRel.size() * sizeof(float)), hvLineRel.data(),
                  GL_STREAM_DRAW);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUniform4f(locCol, 0.561f, 0.827f, 1.0f, 0.28f);  // #8fd3ff soft outer glow
+    SetLineWidth(kLwHiLine * 2.1f);
     DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    glUniform4f(locCol, 0.561f, 0.827f, 1.0f, 1.0f);  // #8fd3ff crisp outline
+    SetLineWidth(kLwHiLine * 0.85f);
+    DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    glDisable(GL_BLEND);
     SetLineWidth(kLwMain);
   }
   if (hoverCircles && !hoverCircles->empty() && hoverCircles->size() % 4 == 0) {
@@ -1979,19 +1985,22 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       const float hr = (*hoverCircles)[i + 3];
       const int hvSegs = CircleTessellationSegmentCount(static_cast<double>(hr), static_cast<double>(halfH), fbHeight,
                                                         tuning.arcCircleSmoothnessCap);
-      // [i+2] is the circle's elevation. The old literal was a depth-order bias from the flat
-      // renderer; depth testing is off (draw order decides), so it only ever misplaced the ring
-      // once the view could tilt.
       AppendCircleLineApprox(hvCircGeom, (*hoverCircles)[i], (*hoverCircles)[i + 1], hr, hvSegs,
                              (*hoverCircles)[i + 2], viewAnchorX, viewAnchorY);
     }
     if (!hvCircGeom.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.82f, 0.92f, 1.f, 1.f);  // REQ-370 hover + box preview: bluish white
-      SetLineWidth(kLwHiCirc * 0.72f);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hvCircGeom.size() * sizeof(float)), hvCircGeom.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glUniform4f(locCol, 0.561f, 0.827f, 1.0f, 0.28f);  // #8fd3ff soft outer glow
+      SetLineWidth(kLwHiCirc * 2.1f);
       DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      glUniform4f(locCol, 0.561f, 0.827f, 1.0f, 1.0f);  // #8fd3ff crisp outline
+      SetLineWidth(kLwHiCirc * 0.85f);
+      DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }
@@ -2095,11 +2104,17 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     ConvertLineVertsWorldToView(clipped, viewAnchorX, viewAnchorY, &hlLineRel);
     if (!hlLineRel.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.30f, 0.58f, 1.f, 1.f);  // REQ-370 selected: blue tint
-      SetLineWidth(kLwHiLine);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hlLineRel.size() * sizeof(float)), hlLineRel.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.24f);  // #f29b44 amber outer glow
+      SetLineWidth(kLwHiLine * 2.4f);
       DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 1.0f);  // #f29b44 crisp amber outline
+      SetLineWidth(kLwHiLine);
+      DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }
@@ -2114,11 +2129,17 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     }
     if (!hlCircGeom.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.30f, 0.58f, 1.f, 1.f);  // REQ-370 selected: blue tint
-      SetLineWidth(kLwHiCirc);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hlCircGeom.size() * sizeof(float)), hlCircGeom.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.24f);  // #f29b44 amber outer glow
+      SetLineWidth(kLwHiCirc * 2.4f);
       DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 1.0f);  // #f29b44 crisp amber outline
+      SetLineWidth(kLwHiCirc);
+      DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }

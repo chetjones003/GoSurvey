@@ -105,6 +105,8 @@ private:
   bool SelectViewportFrameAt(QPointF point, bool toggle);
   void StartViewAnimationClock();
   void StepViewAnimation();
+  void StartPanZoomAnimation(double targetPanX, double targetPanY, double targetPanZ, double targetZoom, double durationSec);
+  void CancelPanZoomAnimation(bool snapToTarget = false);
   void Cleanup();
   bool WorldPoint(QPointF point, ray3d::Vec3& world) const;
   bool DrawPaperViewportClipMask(const QPainterPath& path, int framebufferWidth, int framebufferHeight);
@@ -146,6 +148,17 @@ private:
   SelectedEntity::Type m_GripMenuType = SelectedEntity::Type::LineSeg;
   ray3d::Vec3 m_GripMenuPoint{};
   QElapsedTimer m_ViewAnimClock;
+  bool m_PanZoomAnimActive = false;
+  double m_PanZoomElapsed = 0.0;
+  double m_PanZoomDuration = 0.16;
+  double m_PanZoomStartX = 0.0, m_PanZoomStartY = 0.0, m_PanZoomStartZ = 0.0;
+  double m_PanZoomTargetX = 0.0, m_PanZoomTargetY = 0.0, m_PanZoomTargetZ = 0.0;
+  double m_PanZoomStartZoom = 1.0, m_PanZoomTargetZoom = 1.0;
+  bool m_LastCameraValid = false;
+  int m_LastCameraDocIdx = -1;
+  int m_LastCameraSpaceIdx = -2;
+  double m_LastCameraPanX = 0.0, m_LastCameraPanY = 0.0, m_LastCameraPanZ = 0.0;
+  double m_LastCameraZoom = 1.0;
   void BuildViewControls();
   QWidget* m_ViewControls = nullptr;
   bool m_CubePressed = false;  ///< The press in progress was consumed by the ViewCube.

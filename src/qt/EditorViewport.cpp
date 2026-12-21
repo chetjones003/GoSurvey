@@ -212,7 +212,7 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   m_ObjectHoverCard->setAttribute(Qt::WA_TransparentForMouseEvents);
   m_ObjectHoverCard->setTextFormat(Qt::RichText);
   m_ObjectHoverCard->setWordWrap(true);
-  m_ObjectHoverCard->setMinimumWidth(230);
+  m_ObjectHoverCard->setMinimumWidth(0);
   m_ObjectHoverCard->setMaximumWidth(350);
   auto* hoverShadow = new QGraphicsDropShadowEffect(m_ObjectHoverCard);
   hoverShadow->setBlurRadius(12);
@@ -560,6 +560,42 @@ void EditorViewport::paintGL() {
 }
 
 void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QElapsedTimer& frameTimer) {
+  // Smoothly animate command-driven Zoom Extents / Zoom Window camera jumps without changing engine commands.
+  if (!thumbnail && m_Ready) {
+    const bool sameContext = m_LastCameraValid &&
+        m_LastCameraDocIdx == m_State.activeDrawingIdx &&
+        m_LastCameraSpaceIdx == m_State.activeSpaceIndex;
+    const bool userDragging = m_NavDragRecordedHistory ||
+        (QApplication::mouseButtons() & Qt::MiddleButton) != 0 ||
+        m_State.active == AppCommandState::Kind::Pan ||
+        m_State.active == AppCommandState::Kind::Orbit;
+    if (!sameContext || userDragging) {
+      if (m_PanZoomAnimActive) CancelPanZoomAnimation(false);
+    } else if (m_State.viewportZoom > 0.f && m_LastCameraZoom > 0.0) {
+      const double curZoom = static_cast<double>(m_State.viewportZoom);
+      const double zoomRatio = curZoom > m_LastCameraZoom ? curZoom / m_LastCameraZoom : m_LastCameraZoom / curZoom;
+      const double panDelta = std::hypot(m_State.viewportPanX - m_LastCameraPanX, m_State.viewportPanY - m_LastCameraPanY);
+      const double viewSpan = 100.0 / std::max(curZoom, 1e-6);
+      if (zoomRatio > 1.08 || panDelta > viewSpan * 0.08) {
+        const double targetX = m_State.viewportPanX;
+        const double targetY = m_State.viewportPanY;
+        const double targetZ = m_State.viewportPanZ;
+        const double targetZoom = curZoom;
+        m_State.viewportPanX = m_LastCameraPanX;
+        m_State.viewportPanY = m_LastCameraPanY;
+        m_State.viewportPanZ = m_LastCameraPanZ;
+        m_State.viewportZoom = static_cast<float>(m_LastCameraZoom);
+        StartPanZoomAnimation(targetX, targetY, targetZ, targetZoom, 0.22);
+      }
+    }
+    m_LastCameraValid = true;
+    m_LastCameraDocIdx = m_State.activeDrawingIdx;
+    m_LastCameraSpaceIdx = m_State.activeSpaceIndex;
+    m_LastCameraPanX = m_State.viewportPanX;
+    m_LastCameraPanY = m_State.viewportPanY;
+    m_LastCameraPanZ = m_State.viewportPanZ;
+    m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
+  }
   // On a layout the sheet is drawn; editing inside one of its viewports draws the live model over that
   // viewport as well.
   const bool sheet = m_State.activeSpaceIndex >= 0 &&
@@ -1419,13 +1455,15 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
             const int last = m_State.drawing.userPolylineOffsets[static_cast<std::size_t>(selected.index + 1)];
             for (int vertex = first; vertex < last; ++vertex) {
               const std::size_t k = static_cast<std::size_t>(vertex);
-              if (k < m_State.drawing.vertexCount())
+              if (k < m_State.drawing.vertexCount()) {
                 grips.push_back({m_State.drawing.vertex(k).x, m_State.drawing.vertex(k).y, m_State.drawing.vertex(k).z});
+                gripShapes.push_back(0);  // square corner grip
+              }
             }
             CadForEachPolylineArcMidGrip(m_State, selected.index,
-                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); });
+                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); gripShapes.push_back(1); });
             CadForEachPolylineEdgeMidGrip(m_State, selected.index,  // issue #1624: edge stretch grips
-                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); });
+                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); gripShapes.push_back(1); });
           }
           break;
         }
@@ -1557,6 +1595,10 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
           painter.drawPolyline(s.data(), static_cast<int>(s.size()));
         }
       }
+      const bool darkTheme = !qApp->property("cadLightTheme").toBool();
+      const QColor amber(QtAccentFor(darkTheme).strong);
+      const QColor cornerFill = darkTheme ? QColor("#10171d") : QColor("#ffffff");
+      painter.setRenderHint(QPainter::Antialiasing, true);
       for (std::size_t i = 0; i < grips.size(); ++i) {
         float x = 0.f, y = 0.f;
         gripCamera.WorldToScreen(grips[i].x, grips[i].y, grips[i].z,
@@ -1572,15 +1614,20 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
             m_State.mtextGripAnnotationIndex == selected.index &&
             m_State.mtextGripCorner == (grips.size() == 1 ? 4 : static_cast<int>(i));
         const bool hot = entityHot || dimHot || mtextHot;
-        painter.setPen(QPen(Qt::white, 1));
-        painter.setBrush(hot ? QColor("#f57842") : QColor("#3b82f6"));
         if (shape == 1) {
-          painter.drawEllipse(QPointF(x, y), 4.5, 4.5);
+          painter.setPen(hot ? QPen(Qt::white, 1.5) : QPen(Qt::NoPen));
+          painter.setBrush(amber);
+          const qreal r = hot ? 4.8 : 4.0;
+          painter.drawEllipse(QPointF(x, y), r, r);
         } else if (shape == 2) {
-          const std::array<QPointF, 3> tri{QPointF(x, y - 6), QPointF(x - 5.5, y + 4), QPointF(x + 5.5, y + 4)};
+          painter.setPen(hot ? QPen(Qt::white, 1.5) : QPen(amber, 1.6));
+          painter.setBrush(hot ? amber : cornerFill);
+          const std::array<QPointF, 3> tri{QPointF(x, y - 6.0), QPointF(x - 5.5, y + 4.0), QPointF(x + 5.5, y + 4.0)};
           painter.drawPolygon(tri.data(), static_cast<int>(tri.size()));
         } else {
-          painter.drawRect(QRectF(x - 4, y - 4, 8, 8));
+          painter.setPen(hot ? QPen(Qt::white, 1.5) : QPen(amber, 1.6));
+          painter.setBrush(hot ? amber : cornerFill);
+          painter.drawRoundedRect(QRectF(x - 5.0, y - 5.0, 10.0, 10.0), 2.0, 2.0);
         }
       }
     }
@@ -2893,14 +2940,7 @@ void EditorViewport::RefreshCommandCursor() {
 
 void EditorViewport::StartViewAnimationClock() {
   m_ViewAnimClock.start();
-  m_ViewAnimTimer.start();
-}
-
-void EditorViewport::StepViewAnimation() {
-  if (!m_State.viewAnimActive) { m_ViewAnimTimer.stop(); return; }
-  CadTickViewAnimation(m_State, static_cast<float>(m_ViewAnimClock.restart()) / 1000.f);
-  if (!m_State.viewAnimActive) m_ViewAnimTimer.stop();
-  update();
+  if (!m_ViewAnimTimer.isActive()) m_ViewAnimTimer.start();
 }
 
 // A click on a viewport's frame selects it; Shift adds or removes it. Any other click on the sheet clears them.
