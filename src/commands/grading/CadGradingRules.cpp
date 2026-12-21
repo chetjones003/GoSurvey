@@ -10,10 +10,12 @@
 #include <GoSurvey/Terrain/gradingoptimize.hpp>
 #include <GoSurvey/Terrain/gradingrules.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
+#include <GoSurvey/Terrain/watershed.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,7 @@ constexpr RuleUnit kPercent{0.005, 1.0};
 constexpr RuleUnit kDegrees{0.05, 10.0};
 constexpr RuleUnit kWaterDepth{0.0, 0.1};  ///< standing water: any depth past the ponding minimum breaks it
 constexpr double kCrossReachFt = 1.0;  ///< Cross slope: sampled this far either side of the line
+constexpr size_t kFlowSamples = 256;  ///< Flow: at most this many triangles traced, evenly spread, per trial
 constexpr double kFlatGradient = 1e-4;  ///< Fall: a plane flatter than this (0.01%) falls no way at all
 
 std::string Usage() {
@@ -38,7 +41,7 @@ std::string Usage() {
          ". Rules: Slope, <member>, <min %>, <max %> | Fall, <member>, <x>, <y> or <drain>[, <deg>] | Elevation, <x>, "
          "<y>, <z> | Range, <x>, <y>, <low>, <high> | Below, <member>, <other member>, <ft>[, <x>, <y>, <other x>, "
          "<other y>] | Depth, <member>, <ft> | Grade, <feature line>, <max %> | Cross, <feature line>, <max %> | Same, "
-         "<x1>, <y1>, <x2>, <y2> | Drain. New rules are Must.";
+         "<x1>, <y1>, <x2>, <y2> | Drain | Flow, <member> | Valley[, <min %>]. New rules are Must.";
 }
 
 std::string LineName(const AppCommandState& st, std::uint64_t id) {
@@ -90,6 +93,8 @@ std::string Label(const AppCommandState& st, const CadGradingRule& r) {
     case Kind::Cross: return "Cross slope of " + q(r.a) + " at most " + Pct(r.v1);
     case Kind::Same: return "Same elevation at " + Point(st, r.x1, r.y1, p) + " and " + Point(st, r.x2, r.y2, p);
     case Kind::Drain: return "No water stands on the group";
+    case Kind::Flow: return "Water on " + q(r.a) + " reaches an outlet";
+    case Kind::Valley: return "Valleys fall at least " + Pct(r.v1);
   }
   return "Rule";
 }
@@ -124,6 +129,8 @@ void Columns(const AppCommandState& st, const CadGradingRule& r, GradingResolved
     case Kind::Cross: set("Cross slope", q(r.a), "at most " + Pct(r.v1)); return;
     case Kind::Same: set("Same elevation", Point(st, r.x1, r.y1, p) + " and " + Point(st, r.x2, r.y2, p), "equal"); return;
     case Kind::Drain: set("Drainage", "the whole group", "no standing water"); return;
+    case Kind::Flow: set("Flow", q(r.a), "reaches an outlet"); return;
+    case Kind::Valley: set("Valley fall", "the group's valleys", "at least " + Pct(r.v1)); return;
   }
 }
 
@@ -218,6 +225,14 @@ bool ParseRule(const AppCommandState& st, const CadSurface& group, Kind kind, co
       return true;
     case Kind::Drain:
       return count(0, 0);
+    case Kind::Flow:
+      return count(1, 1) && member(a[0], &r->a);
+    case Kind::Valley:
+      if (!count(0, 1)) return false;
+      r->v1 = 0.5;
+      if (a.size() == 1 && (!ParseFiniteNumber(a[0], &r->v1) || r->v1 <= 0.0))
+        return bad("the least a valley may fall is a percentage above 0.");
+      return true;
   }
   return false;
 }
@@ -280,6 +295,60 @@ double DeepestStandingWater(const GradingOptimizationPlan& plan, const MoveTrial
   return ponding.ponds.empty() ? 0.0 : ponding.ponds.front().maxDepthFt;  // deepest first
 }
 
+/// The share, in percent, of \p members' plan area whose water never reaches a drain or a marked outlet. Triangles
+/// on them are traced from their centres and count by their area; a large member is sampled at an even stride, as
+/// the search judges every trial.
+std::optional<double> BlockedSharePct(const GradingOptimizationPlan& plan, const MoveTrial& trial,
+                                      const std::vector<size_t>& members) {
+  const CadTin& tin = *trial.tin;
+  std::vector<GradingRunoffOutlet> outlets;
+  for (size_t i = 0; i + 1 < plan.drainXy.size(); i += 2)
+    outlets.push_back({plan.drainXy[i], plan.drainXy[i + 1], plan.drainXy[i], plan.drainXy[i + 1]});
+  for (const auto& m : trial.members)
+    for (const auto& o : m.outlets) outlets.push_back({o[0], o[1], o[2], o[3]});
+  std::vector<double> areas, centres;
+  double total = 0.0, blocked = 0.0;
+  const std::vector<size_t> on = TrianglesOn(trial, members);
+  const size_t stride = (on.size() + kFlowSamples - 1) / kFlowSamples;
+  for (size_t s = 0; s < on.size(); s += std::max<size_t>(stride, 1)) {
+    const size_t t = on[s];
+    double x[3], y[3];
+    for (size_t k = 0; k < 3; ++k) {
+      x[k] = tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3 + k]) * 3];
+      y[k] = tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3 + k]) * 3 + 1];
+    }
+    areas.push_back(0.5 * std::abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])));
+    total += areas.back();
+    centres.insert(centres.end(), {(x[0] + x[1] + x[2]) / 3.0, (y[0] + y[1] + y[2]) / 3.0});
+  }
+  if (total <= 0.0) return std::nullopt;
+  const auto runs = TraceGradingRunoffPoints(tin.vertsXyz, tin.indices, centres, outlets);
+  for (size_t i = 0; i < runs.size(); ++i)
+    if (!runs[i].outlet) blocked += areas[i];
+  return 100.0 * blocked / total;
+}
+
+/// The flattest fall, in percent, along any segment of the trial's valley lines, each read the way it falls end to
+/// end; nothing when the group has no valleys.
+std::optional<double> FlattestValleyPct(const MoveTrial& trial) {
+  std::optional<double> flattest;
+  for (const auto& m : trial.members) {
+    if (!m.breaklines) continue;
+    for (size_t l = 0; l < m.valleyLines && l < m.breaklines->size(); ++l) {
+      const std::vector<double>& v = (*m.breaklines)[l];
+      if (v.size() < 6) continue;
+      const double way = v[v.size() - 1] <= v[2] ? 1.0 : -1.0;  // downhill from first to last, or the other way
+      for (size_t i = 0; i + 5 < v.size(); i += 3) {
+        const double run = std::hypot(v[i + 3] - v[i], v[i + 4] - v[i + 1]);
+        if (run < 1e-9) continue;
+        const double pct = 100.0 * way * (v[i + 2] - v[i + 5]) / run;
+        flattest = flattest ? std::min(*flattest, pct) : pct;
+      }
+    }
+  }
+  return flattest;
+}
+
 }  // namespace
 
 std::uint64_t GradingFindLineByName(const AppCommandState& st, const std::string& name, std::string* why) {
@@ -313,7 +382,7 @@ void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
     r.label = Label(st, r.rule);
     Columns(st, r.rule, &r);
     const Kind k = r.rule.kind;
-    if (k == Kind::Slope || k == Kind::Fall || k == Kind::Below || k == Kind::Depth) {
+    if (k == Kind::Slope || k == Kind::Fall || k == Kind::Below || k == Kind::Depth || k == Kind::Flow) {
       r.membersA = GradingMembersOnLine(members, defs, r.rule.a, GradingLineMatch::OwnFirst);
       if (r.membersA.empty()) r.stale = "\"" + LineName(st, r.rule.a) + "\" is no longer in the group";
     }
@@ -514,6 +583,20 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
         case Kind::Drain: {
           const double deepest = DeepestStandingWater(plan, trial, ground, pondingMinDepthFt, pictureCells);
           judge(deepest, kWaterDepth, deepest > 0.0 ? "water stands " + ft(deepest) + " deep" : "it drains");
+          break;
+        }
+        case Kind::Flow: {
+          const auto blocked = BlockedSharePct(plan, trial, rr.membersA);
+          if (!blocked) broken("the member has no surface");
+          else
+            judge(*blocked, kPercent,
+                  *blocked > 0.0 ? Pct(*blocked) + " of it drains nowhere" : "all of it reaches an outlet");
+          break;
+        }
+        case Kind::Valley: {
+          const auto flattest = FlattestValleyPct(trial);
+          if (!flattest) judge(0.0, kPercent, "the group has no valleys");
+          else judge(r.v1 - *flattest, kPercent, "the flattest valley falls " + Pct(*flattest));
           break;
         }
       }

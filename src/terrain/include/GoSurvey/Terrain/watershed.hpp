@@ -58,6 +58,12 @@ struct GradingRunoffResult {
                                                     double x, double y,
                                                     const std::vector<GradingRunoffOutlet>& outlets);
 
+/// \ref TraceGradingRunoff from each of \p xy's plan points (x,y pairs), indexing the TIN once for all of them.
+[[nodiscard]] std::vector<GradingRunoffResult> TraceGradingRunoffPoints(const std::vector<double>& vertsXyz,
+                                                                       const std::vector<std::uint32_t>& indices,
+                                                                       const std::vector<double>& xy,
+                                                                       const std::vector<GradingRunoffOutlet>& outlets);
+
 struct GradingRunoffAreas {
   std::vector<double> outletFt2;  ///< parallel to the marked outlets
   double blockedFt2 = 0.0;

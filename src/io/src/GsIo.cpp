@@ -1397,12 +1397,14 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
             return false;
           }
         }
-        if (row.contains("breaklines") || row.contains("breaklineIds")) {
+        if (row.contains("breaklines") || row.contains("breaklineIds") || row.contains("valleyLines")) {
           const json* lines = row.contains("breaklines") ? &row["breaklines"] : nullptr;
           const json* ids = row.contains("breaklineIds") ? &row["breaklineIds"] : nullptr;
           const bool ok =
               row.value("infill", false) && lines && ids && lines->is_array() && ids->is_array() &&
               lines->size() == ids->size() &&
+              (!row.contains("valleyLines") ||
+               (row["valleyLines"].is_number_unsigned() && row["valleyLines"].get<size_t>() <= ids->size())) &&
               std::all_of(ids->begin(), ids->end(), [](const json& v) { return v.is_number_unsigned(); }) &&
               std::all_of(lines->begin(), lines->end(), [](const json& line) {
                 return line.is_array() && line.size() >= 6 && line.size() % 3 == 0 &&

@@ -1462,6 +1462,7 @@ json BuildRoot(const AppCommandState& st) {
           if (member.breaklines && !member.breaklines->empty()) {
             row["breaklines"] = *member.breaklines;
             row["breaklineIds"] = member.breaklineIds;
+            if (member.valleyLines > 0) row["valleyLines"] = member.valleyLines;
           }
           // ADR-0019: written only when not the default, so older groups keep their exact bytes.
           if (member.mode != CadGradingGroupMember::Mode::Auto) row["mode"] = GradingModeName(member.mode).word;

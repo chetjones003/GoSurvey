@@ -101,6 +101,19 @@ EXPECT LOG "Feature line 3: "Lot Edge Ridge 1" — 36 vertices (36 PI, 0 elevati
 EXPECT NOLOG "Feature line 4:"
 CHECK ALL
 
+# Flow and Valley rules judge the regraded lot: all of it reaches an outlet, and its valley falls.
+CMD GRADINGRULE Lot, Valley, 0
+EXPECT LOG "GRADINGRULE - the least a valley may fall is a percentage above 0."
+CMD GRADINGRULE Lot, Flow
+EXPECT LOG "GRADINGRULE - that rule takes 1 value(s)."
+CMD GRADINGRULE Lot, Flow, Lot Edge
+EXPECT LOG "added rule 2, Must - Water on "Lot Edge" reaches an outlet."
+CMD GRADINGRULE Lot, Valley
+EXPECT LOG "added rule 3, Must - Valleys fall at least 0.50%."
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 5, Preview
+EXPECT LOG "GRADINGOPTIMIZE - rules: 3 met, 0 broken."
+CHECK ALL
+
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage Off, Preview
 EXPECT LOG "GRADINGOPTIMIZE - rules: "
 CHECK ALL

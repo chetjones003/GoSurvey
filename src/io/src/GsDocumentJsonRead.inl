@@ -1814,6 +1814,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
             member.breaklines = std::make_shared<const std::vector<std::vector<double>>>(
                 row["breaklines"].get<std::vector<std::vector<double>>>());
             member.breaklineIds = row["breaklineIds"].get<std::vector<std::uint64_t>>();
+            member.valleyLines = row.value("valleyLines", static_cast<size_t>(0));
           }
           s.gradingMembers.push_back(std::move(member));
         }

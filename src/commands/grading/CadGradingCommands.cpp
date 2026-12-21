@@ -430,6 +430,7 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
       rebuilt.spots = it->spots;
       rebuilt.breaklines = it->breaklines;
       rebuilt.breaklineIds = it->breaklineIds;
+      rebuilt.valleyLines = it->valleyLines;
       rebuilt.outlets = it->outlets;
       candidate.gradingMembers[static_cast<size_t>(
           it - group.gradingMembers.begin())] = std::move(rebuilt);
@@ -1136,7 +1137,8 @@ void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name,
           // ADR-0020: ridge and valley lines re-read from the drawing, so a hand edit to one takes; a deleted one
           // drops out.
           std::vector<std::vector<double>> lines;
-          for (const std::uint64_t id : old.breaklineIds) {
+          for (size_t k = 0; k < old.breaklineIds.size(); ++k) {
+            const std::uint64_t id = old.breaklineIds[k];
             const int li = FindEntityIndexById(st.drawing.featureLineAttrs, id);
             if (li < 0 || static_cast<size_t>(li) + 1 >= st.drawing.featureLineOffsets.size()) continue;
             const int a = st.drawing.featureLineOffsets[static_cast<size_t>(li)];
@@ -1145,6 +1147,7 @@ void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name,
             lines.emplace_back(st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(a) * 3,
                                st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(b) * 3);
             infill.breaklineIds.push_back(id);
+            if (k < old.valleyLines) ++infill.valleyLines;  // valleys come first
           }
           if (!lines.empty())
             infill.breaklines = std::make_shared<const std::vector<std::vector<double>>>(std::move(lines));

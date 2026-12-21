@@ -558,6 +558,17 @@ GradingRunoffResult TraceGradingRunoff(const std::vector<double>& verts, const s
   return RunoffTin(verts, indices).Trace(x, y, outlets);
 }
 
+std::vector<GradingRunoffResult> TraceGradingRunoffPoints(const std::vector<double>& verts,
+                                                          const std::vector<std::uint32_t>& indices,
+                                                          const std::vector<double>& xy,
+                                                          const std::vector<GradingRunoffOutlet>& outlets) {
+  const RunoffTin tin(verts, indices);
+  std::vector<GradingRunoffResult> out;
+  out.reserve(xy.size() / 2);
+  for (size_t i = 0; i + 1 < xy.size(); i += 2) out.push_back(tin.Trace(xy[i], xy[i + 1], outlets));
+  return out;
+}
+
 GradingRunoffAreas EstimateGradingRunoffAreas(const std::vector<double>& verts,
                                              const std::vector<std::uint32_t>& indices,
                                              const std::vector<GradingRunoffOutlet>& outlets) {

@@ -309,6 +309,8 @@ bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, cons
   // The group's rules that act on single points of this member.
   DrainageGradingSettings& s = w->settings;
   s.smoothness = options.drainageSmoothness;
+  for (const GradingResolvedRule& r : plan.rules)  // a Valley rule sets the least fall along every flow path
+    if (r.rule.kind == CadGradingRule::Kind::Valley && r.stale.empty()) s.valleyGrade = r.rule.v1 / 100.0;
   s.minSlope = kFlatShare * s.valleyGrade;  // no triangle is left flat, where water would stand still
   for (const GradingResolvedRule& r : plan.rules) {
     using Kind = CadGradingRule::Kind;
@@ -464,6 +466,7 @@ bool PutIntoTrial(const GradingOptimizationPlan& plan, const std::vector<Work>& 
     lines.insert(lines.end(), out.ridges.begin(), out.ridges.end());
     m.breaklines = lines.empty() ? nullptr : std::make_shared<const std::vector<std::vector<double>>>(std::move(lines));
     m.breaklineIds.clear();
+    m.valleyLines = out.valleys.size();
     drained->push_back(std::move(out));
   }
   std::string buildWhy;
@@ -482,10 +485,10 @@ void TraceDrained(const GradingOptimizationPlan& plan, const MoveTrial& trial, s
     std::vector<GradingRunoffOutlet> outlets;
     for (const CadDrain& drain : plan.drains) outlets.push_back({drain.x, drain.y, drain.x, drain.y});
     for (const auto& o : member.outlets) outlets.push_back({o[0], o[1], o[2], o[3]});
-    for (size_t i = 0; i + 2 < d.spots.size(); i += 3) {
+    std::vector<double> xy;
+    for (size_t i = 0; i + 2 < d.spots.size(); i += 3) xy.insert(xy.end(), {d.spots[i], d.spots[i + 1]});
+    for (const auto& run : TraceGradingRunoffPoints(tin->vertsXyz, tin->indices, xy, outlets)) {
       ++d.points;
-      const auto run =
-          TraceGradingRunoff(tin->vertsXyz, tin->indices, d.spots[i], d.spots[i + 1], outlets);
       if (run.outlet) ++d.draining;
     }
   }

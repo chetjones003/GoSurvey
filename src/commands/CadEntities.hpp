@@ -1842,6 +1842,7 @@ struct CadGradingGroupMember {
   /// polylines like the strips; breaklineIds is parallel and names the drawing's lines a refresh re-reads.
   std::shared_ptr<const std::vector<std::vector<double>>> breaklines;
   std::vector<std::uint64_t> breaklineIds;
+  size_t valleyLines = 0;  ///< the first valleyLines of breaklines are valleys; the rest are ridges
 };
 
 /// Issue #1783 / ADR-0019: a drain, a point the finished grade must meet at its rim. Grading Optimization holds a
@@ -1880,6 +1881,8 @@ struct CadGradingRule {
     Cross,      ///< the grade square to feature line a is no steeper than v1 percent
     Same,       ///< the grade at (x1, y1) and at (x2, y2) is the same
     Drain,      ///< no low area on the group holds water (the ponding check); drains let water out
+    Flow,       ///< issue #1784: water from every point of member a reaches a drain or a marked outlet
+    Valley,     ///< issue #1784: every ridge-and-valley valley line falls at least v1 percent
   };
   Kind kind = Kind::Drain;
   bool must = true;
@@ -1918,7 +1921,8 @@ inline constexpr CadGradingRuleKindName kGradingRuleKindNames[] = {
     {CadGradingRule::Kind::Elevation, "elevation"}, {CadGradingRule::Kind::Range, "range"},
     {CadGradingRule::Kind::Below, "below"}, {CadGradingRule::Kind::Depth, "depth"},
     {CadGradingRule::Kind::Grade, "grade"}, {CadGradingRule::Kind::Cross, "cross"},
-    {CadGradingRule::Kind::Same, "same"}, {CadGradingRule::Kind::Drain, "drain"}};
+    {CadGradingRule::Kind::Same, "same"}, {CadGradingRule::Kind::Drain, "drain"},
+    {CadGradingRule::Kind::Flow, "flow"}, {CadGradingRule::Kind::Valley, "valley"}};
 
 // Each table lists every value of its enum, in the enum's order, so a value is its own index.
 constexpr bool GradingWordTablesInEnumOrder() {
@@ -1933,7 +1937,7 @@ constexpr bool GradingWordTablesInEnumOrder() {
 static_assert(GradingWordTablesInEnumOrder(), "grading word tables must list each enum in its order");
 static_assert(std::size(kGradingModeNames) == static_cast<size_t>(CadGradingGroupMember::Mode::ShiftTilt) + 1);
 static_assert(std::size(kGradingEdgeNames) == static_cast<size_t>(CadGradingGroupMember::Edge::Hard) + 1);
-static_assert(std::size(kGradingRuleKindNames) == static_cast<size_t>(CadGradingRule::Kind::Drain) + 1);
+static_assert(std::size(kGradingRuleKindNames) == static_cast<size_t>(CadGradingRule::Kind::Valley) + 1);
 
 inline const CadGradingModeName& GradingModeName(CadGradingGroupMember::Mode mode) {
   return kGradingModeNames[static_cast<size_t>(mode)];
