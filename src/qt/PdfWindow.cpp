@@ -416,13 +416,13 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     connect(made, &QAction::triggered, this, run);
     return made;
   };
-  auto* openAction = makeAction("pdfOpenAction", "Open...", "Open.png", "Open a PDF", [this] {
+  auto* openAction = makeAction("pdfOpenAction", "Open...", "file-open.svg", "Open a PDF", [this] {
     const auto path = QFileDialog::getOpenFileName(this, "Open PDF", {}, "PDF (*.pdf)");
     if (!path.isEmpty()) Open(path);
   });
-  auto* saveAsAction = makeAction("pdfSaveAsAction", "Save As...", "Save_as.png", "Save a copy with the annotations", [this] { SaveAs(); });
-  auto* extractPagesAction = makeAction("pdfExtractPagesAction", "Extract pages...", "Export.png", "Save chosen pages as a new PDF", [this] { SplitPages(); });
-  auto* findAction = makeAction("pdfFindAction", "Find...", "Find.png", "Find text in the document (Ctrl+F)", [this] { ShowFindBar(); });
+  auto* saveAsAction = makeAction("pdfSaveAsAction", "Save As...", "file-save-as.svg", "Save a copy with the annotations", [this] { SaveAs(); });
+  auto* extractPagesAction = makeAction("pdfExtractPagesAction", "Extract pages...", "file-export.svg", "Save chosen pages as a new PDF", [this] { SplitPages(); });
+  auto* findAction = makeAction("pdfFindAction", "Find...", "find.svg", "Find text in the document (Ctrl+F)", [this] { ShowFindBar(); });
   findAction->setShortcut(QKeySequence::Find);
   addAction(findAction); // a shortcut only fires while its action sits on a visible widget: keep Find live from every tab
   m_PageNumber = new PdfSelectAllSpinBox(this);
@@ -438,8 +438,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     if (m_Compare && m_Compare->basePage != m_PageNumber->value() - 1)
       m_CompareBasePage->setValue(m_PageNumber->value());
   });
-  auto* previousAction = makeAction("pdfPreviousPage", "Previous", "Back.png", "Previous page (Page Up)", [this] { m_PageNumber->setValue(m_PageNumber->value() - 1); });
-  auto* nextAction = makeAction("pdfNextPage", "Next", "Front.png", "Next page (Page Down)", [this] { m_PageNumber->setValue(m_PageNumber->value() + 1); });
+  auto* previousAction = makeAction("pdfPreviousPage", "Previous", "back.svg", "Previous page (Page Up)", [this] { m_PageNumber->setValue(m_PageNumber->value() - 1); });
+  auto* nextAction = makeAction("pdfNextPage", "Next", "front.svg", "Next page (Page Down)", [this] { m_PageNumber->setValue(m_PageNumber->value() + 1); });
   previousAction->setIcon(NavIcon("previous"));
   previousAction->setProperty("pdfNavIcon", "previous");
   nextAction->setIcon(NavIcon("next"));
@@ -453,7 +453,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   connect(m_LayoutBox, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
     SetLayout(static_cast<Layout>(m_LayoutBox->itemData(index).toInt()));
   });
-  auto* zoomOutAction = makeAction("pdfZoomOut", "Zoom out", "Zoom_Window.png", "Zoom out", [this] { ZoomBy(1 / 1.25, m_Scroll->viewport()->rect().center()); });
+  auto* zoomOutAction = makeAction("pdfZoomOut", "Zoom out", "zoom-window.svg", "Zoom out", [this] { ZoomBy(1 / 1.25, m_Scroll->viewport()->rect().center()); });
   m_ZoomBox = new QSpinBox(this);
   m_ZoomBox->setObjectName("pdfZoomPercent");
   m_ZoomBox->setAccessibleName("Zoom");
@@ -465,9 +465,9 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   connect(m_ZoomBox, &QSpinBox::valueChanged, this, [this](int percent) {
     if (std::abs(percent - ZoomPercent()) >= 1.0) SetZoomPercent(percent);
   });
-  auto* zoomInAction = makeAction("pdfZoomIn", "Zoom in", "Zoom_Window.png", "Zoom in (Ctrl+wheel zooms around the pointer)", [this] { ZoomBy(1.25, m_Scroll->viewport()->rect().center()); });
-  auto* fitWidth = makeAction("pdfFitWidth", "Fit width", "Zoom_Extensis.png", "Make the page as wide as the window", [this] { FitWidth(); });
-  auto* fitPage = makeAction("pdfFitPage", "Fit page", "Zoom_Extensis.png", "Show the whole page", [this] { FitPage(); });
+  auto* zoomInAction = makeAction("pdfZoomIn", "Zoom in", "zoom-window.svg", "Zoom in (Ctrl+wheel zooms around the pointer)", [this] { ZoomBy(1.25, m_Scroll->viewport()->rect().center()); });
+  auto* fitWidth = makeAction("pdfFitWidth", "Fit width", "zoom-extents.svg", "Make the page as wide as the window", [this] { FitWidth(); });
+  auto* fitPage = makeAction("pdfFitPage", "Fit page", "zoom-extents.svg", "Show the whole page", [this] { FitPage(); });
   zoomOutAction->setIcon(NavIcon("zoomout"));
   zoomOutAction->setProperty("pdfNavIcon", "zoomout");
   zoomInAction->setIcon(NavIcon("zoomin"));
@@ -478,18 +478,18 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   fitPage->setProperty("pdfNavIcon", "fitpage");
   m_ToolGroup = new QActionGroup(this);
   struct ToolKind { const char* label; int id; const char* icon; const char* key; };
-  const ToolKind kinds[] = {{"Select", kToolSelect, "Select.png", "S"}, {"Browse", kToolBrowse, "Pan.png", "B"},
-      {"Text", static_cast<int>(pdfview::Annot::Kind::Text), "text.png", "T"},
-      {"Line", static_cast<int>(pdfview::Annot::Kind::Line), "line.png", "L"},
-      {"Rectangle", static_cast<int>(pdfview::Annot::Kind::Rect), "rect.png", "R"},
-      {"Ellipse", static_cast<int>(pdfview::Annot::Kind::Ellipse), "ellipse.png", "E"},
-      {"Callout", kPdfToolCallout, "Multileader.png", "C"},
-      {"Revision cloud", kPdfToolRevisionCloud, "c3d_revcloud.png", "K"},
-      {"Linear dimension", static_cast<int>(pdfview::Annot::Kind::Length), "Measure_Distance.png", "D"},
-      {"Polyline length", static_cast<int>(pdfview::Annot::Kind::PolyLength), "polyline.png", "P"},
-      {"Area", static_cast<int>(pdfview::Annot::Kind::Area), "Measure_Area.png", "A"},
-      {"Angular dimension", static_cast<int>(pdfview::Annot::Kind::Angle), "Measure_Angle.png", "G"},
-      {"Check", kToolCheck, "Check.png", "H"}};
+  const ToolKind kinds[] = {{"Select", kToolSelect, "select.svg", "S"}, {"Browse", kToolBrowse, "pan.svg", "B"},
+      {"Text", static_cast<int>(pdfview::Annot::Kind::Text), "text.svg", "T"},
+      {"Line", static_cast<int>(pdfview::Annot::Kind::Line), "draw-line.svg", "L"},
+      {"Rectangle", static_cast<int>(pdfview::Annot::Kind::Rect), "draw-rect.svg", "R"},
+      {"Ellipse", static_cast<int>(pdfview::Annot::Kind::Ellipse), "draw-ellipse.svg", "E"},
+      {"Callout", kPdfToolCallout, "multileader.svg", "C"},
+      {"Revision cloud", kPdfToolRevisionCloud, "draw-revcloud.svg", "K"},
+      {"Linear dimension", static_cast<int>(pdfview::Annot::Kind::Length), "measure-distance.svg", "D"},
+      {"Polyline length", static_cast<int>(pdfview::Annot::Kind::PolyLength), "draw-polyline.svg", "P"},
+      {"Area", static_cast<int>(pdfview::Annot::Kind::Area), "measure-area.svg", "A"},
+      {"Angular dimension", static_cast<int>(pdfview::Annot::Kind::Angle), "measure-angle.svg", "G"},
+      {"Check", kToolCheck, "check.svg", "H"}};
   std::map<int, QAction*> toolActions;
   for (const auto& kind : kinds) {
     auto* tool = new QAction(CadCommandIcon(kind.icon), kind.label, this);
@@ -529,7 +529,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   auto* calibrateTool = new QAction("Calibrate", m_ToolGroup); // started from Set scale...; not a ribbon button
   calibrateTool->setCheckable(true);
   calibrateTool->setData(kToolCalibrate);
-  auto* color = makeAction("pdfAnnotationColor", "Color...", "Color_Faces.png", "Annotation colour", [this] {
+  auto* color = makeAction("pdfAnnotationColor", "Color...", "color-faces.svg", "Annotation colour", [this] {
     const QColor chosen = QColorDialog::getColor(QColor::fromRgb(m_AnnotationColor), this, "Annotation color");
     if (chosen.isValid()) m_AnnotationColor = chosen.rgb() & 0xFFFFFFu;
   });
@@ -548,7 +548,7 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   connect(italic, &QCheckBox::toggled, this, [this](bool value) { m_AnnotationItalic = value; });
   auto* fill = new QCheckBox("Fill closed shapes", this); fill->setObjectName("pdfAnnotationFill");
   connect(fill, &QCheckBox::toggled, this, [this](bool value) { m_AnnotationFill = value; });
-  auto* applyStyle = makeAction("pdfAnnotationApplyStyle", "Apply style to selected", "Color_Edges.png", "Give the selected annotation the style above", [this] {
+  auto* applyStyle = makeAction("pdfAnnotationApplyStyle", "Apply style to selected", "color-edges.svg", "Give the selected annotation the style above", [this] {
     if (m_SelectedAnnotation < 0 || m_SelectedAnnotation >= static_cast<int>(m_Annotations.Items().size())) return;
     std::vector<int> chosen = m_SelectedMore; chosen.push_back(m_SelectedAnnotation);
     bool changed = false;
@@ -559,10 +559,10 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     }
     if (changed) { const int keep = m_SelectedAnnotation; const auto more = m_SelectedMore; SceneChanged(); m_SelectedAnnotation = keep; m_SelectedMore = more; }
   });
-  auto* undoAction = makeAction("pdfUndo", "Undo", "undo.png", "Undo the last annotation edit (Ctrl+Z)", [this] { m_Annotations.Undo(); ClearAnnotationSelection(); SceneChanged(); });
-  auto* redoAction = makeAction("pdfRedo", "Redo", "redo.png", "Redo (Ctrl+Y)", [this] { m_Annotations.Redo(); ClearAnnotationSelection(); SceneChanged(); });
+  auto* undoAction = makeAction("pdfUndo", "Undo", "undo.svg", "Undo the last annotation edit (Ctrl+Z)", [this] { m_Annotations.Undo(); ClearAnnotationSelection(); SceneChanged(); });
+  auto* redoAction = makeAction("pdfRedo", "Redo", "redo.svg", "Redo (Ctrl+Y)", [this] { m_Annotations.Redo(); ClearAnnotationSelection(); SceneChanged(); });
   BuildScaleControls();
-  auto* extract = makeAction("pdfExtractCoordinates", "Extract coordinates", "Extract_Data.png", "Drag a rectangle around coordinate text", [this] {
+  auto* extract = makeAction("pdfExtractCoordinates", "Extract coordinates", "extract-data.svg", "Drag a rectangle around coordinate text", [this] {
     if (!m_Document) { statusBar()->showMessage("Open a PDF page before extracting coordinates."); return; }
     if (m_ExtractWork.valid()) {
       statusBar()->showMessage("Coordinate extraction is already running. Esc cancels.");
@@ -575,8 +575,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     statusBar()->showMessage("Drag a rectangle around coordinate text. Esc cancels.");
     m_Page->setCursor(Qt::CrossCursor);
   });
-  auto* audit = makeAction("pdfAuditScale", "Audit scale", "Audit.png", "Compare this page's dimension text with its scale", [this] { ShowScaleAudit(); });
-  auto* compare = makeAction("pdfCompareRevisions", "Compare revisions…", "DWG_Compare.png", "Compare this sheet with a revision", [this] { BeginCompare(); });
+  auto* audit = makeAction("pdfAuditScale", "Audit scale", "audit.svg", "Compare this page's dimension text with its scale", [this] { ShowScaleAudit(); });
+  auto* compare = makeAction("pdfCompareRevisions", "Compare revisions…", "compare.svg", "Compare this sheet with a revision", [this] { BeginCompare(); });
   addAction(m_SnapAction); // F3 stays live from every tab
   m_Scroll = new QScrollArea(this);
   m_Scroll->setAlignment(Qt::AlignCenter);
@@ -749,8 +749,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   resizeDocks({m_ThumbDock}, {m_SidePanelWidth}, Qt::Horizontal);
   auto* thumbnailsAction = m_ThumbDock->toggleViewAction();
   thumbnailsAction->setObjectName("pdfThumbnailsAction");
-  thumbnailsAction->setIcon(CadCommandIcon("Sheet.png"));
-  thumbnailsAction->setProperty("cadIcon", "Sheet.png");
+  thumbnailsAction->setIcon(CadCommandIcon("file-sheet.svg"));
+  thumbnailsAction->setProperty("cadIcon", "file-sheet.svg");
   thumbnailsAction->setText("Side panel");
   thumbnailsAction->setToolTip("Show or hide the side panel (thumbnails, tool chest, properties)");
 
@@ -840,8 +840,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
     button->setDefaultAction(action); button->setAutoRaise(true); button->setToolButtonStyle(Qt::ToolButtonIconOnly);
     button->setIconSize(QSize(14, 14)); button->setFixedSize(22, 20); return button;
   };
-  auto* firstAction = makeAction("pdfFirstPage", "First page", "Back.png", "First page (Home)", [this] { m_PageNumber->setValue(1); });
-  auto* lastAction = makeAction("pdfLastPage", "Last page", "Front.png", "Last page (End)", [this] { m_PageNumber->setValue(m_PageNumber->maximum()); });
+  auto* firstAction = makeAction("pdfFirstPage", "First page", "back.svg", "First page (Home)", [this] { m_PageNumber->setValue(1); });
+  auto* lastAction = makeAction("pdfLastPage", "Last page", "front.svg", "Last page (End)", [this] { m_PageNumber->setValue(m_PageNumber->maximum()); });
   firstAction->setIcon(NavIcon("first"));
   firstAction->setProperty("pdfNavIcon", "first");
   lastAction->setIcon(NavIcon("last"));
@@ -877,8 +877,8 @@ PdfWindow::PdfWindow(QWidget* parent) : QMainWindow(parent, Qt::Window) {
   m_StatusMore = new QToolButton(this);
   m_StatusMore->setObjectName("pdfStatusMore");
   m_StatusMore->setToolTip("More page and zoom commands");
-  m_StatusMore->setIcon(CadCommandIcon("layers.png"));
-  m_StatusMore->setProperty("cadIcon", "layers.png");
+  m_StatusMore->setIcon(CadCommandIcon("layers.svg"));
+  m_StatusMore->setProperty("cadIcon", "layers.svg");
   m_StatusMore->setIconSize(QSize(14, 14));
   m_StatusMore->setFixedSize(20, 18);
   m_StatusMore->setAutoRaise(true);

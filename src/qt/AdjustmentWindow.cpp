@@ -431,21 +431,21 @@ AdjustmentWindow::AdjustmentWindow(AppCommandState& state, std::vector<std::stri
   toolbar->setIconSize(QSize(16, 16));
   const bool darkToolbar = !qApp->property("cadLightTheme").toBool();
   toolbar->setStyleSheet(AdjustmentToolbarStyle(darkToolbar));
-  auto* importAction = toolbar->addAction(CadCommandIcon("Open.png"), "Import observations...", this, [this] { Import(); });
+  auto* importAction = toolbar->addAction(CadCommandIcon("file-open.svg"), "Import observations...", this, [this] { Import(); });
   importAction->setObjectName("adjustmentImportAction");
-  importAction->setProperty("cadIcon", "Open.png");
+  importAction->setProperty("cadIcon", "file-open.svg");
   importAction->setToolTip("Import observation files");
-  auto* saveAction = toolbar->addAction(CadCommandIcon("Save.png"), "Save", this, [this] { Save(); });
+  auto* saveAction = toolbar->addAction(CadCommandIcon("file-save.svg"), "Save", this, [this] { Save(); });
   saveAction->setObjectName("adjustmentSaveAction");
-  saveAction->setProperty("cadIcon", "Save.png");
+  saveAction->setProperty("cadIcon", "file-save.svg");
   saveAction->setToolTip("Save the traverse command file");
   auto* editSettingsAction = toolbar->addAction("Edit settings", this, [this] { ShowSettings(); });
   editSettingsAction->setObjectName("adjustmentEditSettingsAction");
   editSettingsAction->setToolTip("Edit adjustment and instrument settings");
   toolbar->addSeparator();
-  m_RunAction = toolbar->addAction(CadCommandIcon("Adjust.png"), "Run adjustment", this, [this] { Calculate(); });
+  m_RunAction = toolbar->addAction(CadCommandIcon("adjust.svg"), "Run adjustment", this, [this] { Calculate(); });
   m_RunAction->setObjectName("adjustmentRunAction");
-  m_RunAction->setProperty("cadIcon", "Adjust.png");
+  m_RunAction->setProperty("cadIcon", "adjust.svg");
   m_RunAction->setShortcut(QKeySequence(Qt::Key_F5));
   m_RunAction->setToolTip("Run the least-squares adjustment (F5)");
   if (auto* runBtn = toolbar->widgetForAction(m_RunAction)) {

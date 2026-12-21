@@ -1,5 +1,5 @@
 # GoSurvey.exe: the Qt frontend, its bundled resources and its Qt runtime.
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets OpenGLWidgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets OpenGLWidgets Svg)
 
 # Qt text layout, shared by the app and the headless tools.
 add_library(gosurvey_qt_text STATIC src/qt/QtText.cpp)
@@ -29,6 +29,7 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/WindowChrome.cpp
   src/qt/WindowPlacement.cpp
   src/qt/QtAppearance.cpp
+  src/qt/SvgIconEngine.cpp
   src/qt/QtSplash.cpp
   src/qt/QtViewCube.cpp
   src/qt/QtAnnotations.cpp
@@ -100,14 +101,14 @@ gosurvey_prebuilt_current(_qt_frontend_prebuilt gosurvey_qt_frontend SOURCES ${G
 if(_qt_frontend_prebuilt)
   gosurvey_import_prebuilt_app_lib(gosurvey_qt_frontend
     LINK
-      gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL
+      gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg OpenGL::GL
       glew_static pdfium Windowscodecs winhttp bcrypt ws2_32 advapi32
     DEFINITIONS NOMINMAX QT_NO_KEYWORDS)
 else()
 add_library(gosurvey_qt_frontend STATIC ${GOSURVEY_QT_FRONTEND_SOURCES})
 target_include_directories(gosurvey_qt_frontend PRIVATE src/qt/include src/telemetry)
 target_link_libraries(gosurvey_qt_frontend PUBLIC
-  gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GL
+  gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg OpenGL::GL
   glew_static pdfium Windowscodecs winhttp bcrypt ws2_32 advapi32)
 target_compile_definitions(gosurvey_qt_frontend PUBLIC NOMINMAX QT_NO_KEYWORDS)
 target_compile_options(gosurvey_qt_frontend PRIVATE /utf-8)
@@ -120,6 +121,7 @@ set_source_files_properties(
   src/qt/EditorContextMenu.cpp src/qt/EditorLayerManager.cpp
   # Their file-local helpers (Utf8, StdUtf8, BoolLabel, FromUtf8, ...) share names with other files'.
   src/qt/EditorPointStyleDialog.cpp src/qt/EditorPointTableDialog.cpp
+  src/qt/SvgIconEngine.cpp
   src/renderer/src/ViewportRenderer.cpp src/renderer/src/ViewportDevice.cpp
   src/renderer/src/ViewportHatchPass.cpp src/renderer/src/ViewportThumbnailCapture.cpp
   PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
