@@ -126,5 +126,5 @@ inline QString QtTabCloseButtonStyle(bool dark) {
 }
 
 inline QString QtPropertiesSectionHeadingStyle(bool dark) {
-  return QtApplyTheme("background:@n4/2@; color:@n19@; font-size:11px; font-weight:600; border-left:2.5px solid @strong@; border-bottom:1px solid @n5/3@; padding:5px 9px; border-top-left-radius:5px; border-top-right-radius:5px;", dark);
+  return QtApplyTheme("background:transparent; color:@n12@; font-size:11px; font-weight:600; letter-spacing:1px; border:0; border-bottom:1px solid @n5/3@; padding:6px 9px 5px 9px;", dark);
 }
