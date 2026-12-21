@@ -138,6 +138,7 @@ gosurvey_library(gosurvey_terrain GoSurvey::Terrain INCLUDE src/terrain/include
     src/terrain/src/AlignmentFeatureLine.cpp
     src/terrain/src/contourgen.cpp
     src/terrain/src/daylight.cpp
+    src/terrain/src/gradingdrainage.cpp
     src/terrain/src/gradingoptimize.cpp
     src/terrain/src/gradingrules.cpp
     src/terrain/src/gridsurface.cpp
