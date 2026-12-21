@@ -55,6 +55,8 @@ set(GOSURVEY_QT_FRONTEND_SOURCES
   src/qt/EditorViewFrameDialog.cpp
   src/qt/EditorSheetsDialog.cpp
   src/qt/EditorSampleLinesDialog.cpp
+  src/qt/EditorGradingOptimizer.cpp
+  src/qt/EditorGradingOptimizerViews.cpp
   src/qt/EditorSectionSheetsDialog.cpp
   src/qt/EditorAlignmentStyle.cpp
   src/qt/EditorPointTableDialog.cpp

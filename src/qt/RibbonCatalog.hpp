@@ -11,7 +11,7 @@ inline constexpr Button kButtons[] = {
   {"Home", "Palettes", "##RibbonToolspaceHome", "Toolspace", "toolspace", "TOOLSPACE", "Toolspace — drawing explorer (Project, Prospector and Settings).\nCommand bar: TOOLSPACE", true, false},
   {"Home", "Palettes", "##PalProps", "Properties", "properties", "@properties", "Properties — the side Properties panel for the current selection.", false, false},
   {"Home", "Palettes", "##PalSettings", "Drawing Settings", "drawing-settings", "@drawingSettings", "Drawing Settings — the drawing's units, scale and settings.\nCommand bar: DRAWINGSETTINGS", false, false},
-  {"Home", "Optimize", "##OptGrading", "Grading\nOptimization", "grading-opt", "", "Grading Optimization — not implemented yet.", true, true},
+  {"Home", "Optimize", "##OptGrading", "Grading\nOptimization", "grading-opt", "GRADINGOPTIMIZE", "Grading Optimization — raise or lower a grading group to balance cut and fill or hit a target net volume.\nCommand bar: GRADINGOPTIMIZE", true, false},
   {"Home", "Create Ground Data", "##CgdPoints", "Points", "survey-points", "CREATEPOINTS", "Create Points — pick or type survey points.\nCommand bar: CREATEPOINTS", false, false},
   {"Home", "Create Ground Data", "##CgdFeatureLine", "Feature Line", "feature-line", "FEATURELINE", "Feature Line — draw a named 3D line with an elevation at each point.\nCommand bar: FEATURELINE", false, false},
   {"Home", "Create Ground Data", "##CgdTraverse", "Traverse", "traverse", "TRAVERSE", "Traverse Editor — raw observations, Face 1/Face 2, least-squares closure.\nCommand bar: TRAVERSE", false, false},
