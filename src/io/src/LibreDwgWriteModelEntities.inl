@@ -205,9 +205,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         c.x = ocs.x;
         c.y = ocs.y;
         c.z = ocs.z;
-        ext.x = static_cast<double>(nx);
-        ext.y = static_cast<double>(ny);
-        ext.z = static_cast<double>(nz);
+        ext.x = frame.zAxis.x;
+        ext.y = frame.zAxis.y;
+        ext.z = frame.zAxis.z;
       }
     }
     Dwg_Entity_CIRCLE* e = dwg_add_CIRCLE(hdr, &c, static_cast<double>(rec.r));
@@ -244,9 +244,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         c.x = ocs.x;
         c.y = ocs.y;
         c.z = ocs.z;
-        ext.x = static_cast<double>(arc.nx);
-        ext.y = static_cast<double>(arc.ny);
-        ext.z = static_cast<double>(arc.nz);
+        ext.x = frame.zAxis.x;
+        ext.y = frame.zAxis.y;
+        ext.z = frame.zAxis.z;
       }
     }
     Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, static_cast<double>(arc.r), a0, a1);
@@ -438,9 +438,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           c.x = ocs.x;
           c.y = ocs.y;
           c.z = ocs.z;
-          ext.x = static_cast<double>(arc.nx);
-          ext.y = static_cast<double>(arc.ny);
-          ext.z = static_cast<double>(arc.nz);
+          ext.x = frame.zAxis.x;
+          ext.y = frame.zAxis.y;
+          ext.z = frame.zAxis.z;
         }
       }
       Dwg_Entity_ARC* e = dwg_add_ARC(hdr, &c, static_cast<double>(arc.r), a0, a1);
@@ -596,9 +596,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
           e->x_axis_dir.x = d.x;
           e->x_axis_dir.y = d.y;
           e->x_axis_dir.z = d.z;
-          e->extrusion.x = an.nx;
-          e->extrusion.y = an.ny;
-          e->extrusion.z = an.nz;
+          e->extrusion.x = ocs.zAxis.x;
+          e->extrusion.y = ocs.zAxis.y;
+          e->extrusion.z = ocs.zAxis.z;
         }
         if (r2018Write) {
           if (an.annotative)
@@ -632,15 +632,16 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         e->rotation = static_cast<double>(an.rotationRad);
         if (CadAnnotationTilted(an)) {
           // A tilted TEXT (issue #1700): insertion, elevation and angle in the OCS of its extrusion.
+          const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
           const ray3d::Vec3 q = CadAnnotationPlaneToLocal(an, an.insX, an.insY);
           const ray3d::Vec3 w{q.x + st.drawing.worldDocumentOriginX, q.y + st.drawing.worldDocumentOriginY, q.z};
-          const ray3d::Vec3 o = ucs::WorldToUcs(CadAnnotationPlaneAxes(an), w);
+          const ray3d::Vec3 o = ucs::WorldToUcs(ocs, w);
           e->ins_pt.x = o.x;
           e->ins_pt.y = o.y;
           e->elevation = o.z;
-          e->extrusion.x = an.nx;
-          e->extrusion.y = an.ny;
-          e->extrusion.z = an.nz;
+          e->extrusion.x = ocs.zAxis.x;
+          e->extrusion.y = ocs.zAxis.y;
+          e->extrusion.z = ocs.zAxis.z;
         }
         if (r2018Write && an.annotative && e->parent != nullptr)
           WriteAnnotativeEntityEed(dwg, e->parent, &an.annotativeVisibleScaleNames);
