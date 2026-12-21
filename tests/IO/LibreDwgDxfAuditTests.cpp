@@ -22,6 +22,7 @@ int dwg_write_dxf(Bit_Chain* dat, Dwg_Data* dwg);
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -741,4 +742,123 @@ TEST_CASE("DXF table style import handles color order, small scales, and handle 
   CHECK(recovered->textHeightInches == Catch::Approx(0.2f).margin(1e-4f));
   CHECK(recovered->props.at("Data.borderWeight") == "0.35 mm");
   CHECK(recovered->gridLineColor == "#FF0000");
+}
+
+// Issue #1857: AutoCAD's AUDIT rejected tilted MTEXT in GoSurvey-exported DWGs and could not repair
+// it because the writer copied float (nx, ny, nz) directly into double-precision DWG extrusion,
+// leaving |extrusion| off from 1.0 by ~2e-8 (outside AutoCAD's 1e-10 unit-vector tolerance).
+TEST_CASE("DWG writes double-precision unit extrusions for tilted MTEXT and sibling entities",
+          "[dwg][libredwg][issue1857]") {
+  ScratchDir dir("dwg-tilted-mtext");
+  const std::string dwgPath = (dir.path / "tilted.dwg").string();
+
+  AppCommandState st;
+  st.drawing.modelUnitsPerPlottedInch = 1.f;
+
+  auto makeMtext = [](const char* name, float rot, float nx, float ny, float nz) {
+    CadAnnotation a;
+    a.kind = CadAnnotation::Kind::Mtext;
+    a.text = name;
+    a.plottedHeightInches = 1.f;
+    a.insX = 16.f;
+    a.insY = 12.f;
+    a.insZ = 3.f;
+    a.rotationRad = rot;
+    a.nx = nx;
+    a.ny = ny;
+    a.nz = nz;
+    a.mtextAttach = 1;
+    a.boxMinX = 16.f;
+    a.boxMaxX = 20.f;
+    a.boxMinY = 9.f;
+    a.boxMaxY = 12.f;
+    return a;
+  };
+  auto pushAnn = [&](const CadAnnotation& a) {
+    st.drawing.cadAnnotations.push_back(a);
+    st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
+  };
+
+  pushAnn(makeMtext("LEVEL", 0.f, 0.f, 0.f, 1.f));
+  pushAnn(makeMtext("TILTED_345", 0.3f, 0.6f, 0.f, 0.8f));
+  pushAnn(makeMtext("TILTED_DIAG", 0.7f, 0.57735027f, 0.57735027f, 0.57735027f));
+  pushAnn(makeMtext("TILTED_UNNORM", 1.1f, 3.f, 4.f, 12.f));
+  pushAnn(makeMtext("TILTED_ZERO_NORMAL", 0.2f, 0.f, 0.f, 0.f));
+
+  CadAnnotation tiltedText;
+  tiltedText.kind = CadAnnotation::Kind::Text;
+  tiltedText.text = "TILTED_TEXT";
+  tiltedText.plottedHeightInches = 1.f;
+  tiltedText.insX = 5.f;
+  tiltedText.insY = 6.f;
+  tiltedText.insZ = 1.f;
+  tiltedText.rotationRad = 0.4f;
+  tiltedText.nx = 0.6f;
+  tiltedText.ny = 0.f;
+  tiltedText.nz = 0.8f;
+  pushAnn(tiltedText);
+
+  CadBlockDefinition blk;
+  blk.name = "TiltedBlock";
+  blk.content.cadAnnotations.push_back(makeMtext("BLOCK_MTEXT", 0.5f, 0.6f, 0.f, 0.8f));
+  blk.content.cadAnnotationAttrs.push_back(EntityAttributes{});
+  blk.content.cadAnnotations.push_back(tiltedText);
+  blk.content.cadAnnotationAttrs.push_back(EntityAttributes{});
+  st.drawing.blockDefs.push_back(blk);
+
+  CadBlockRef ref;
+  ref.defName = "TiltedBlock";
+  ref.xf.x = 10.0;
+  ref.xf.y = 20.0;
+  st.drawing.cadBlockRefs.push_back(ref);
+  st.drawing.cadBlockRefAttrs.push_back(EntityAttributes{});
+
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(st, dwgPath.c_str(), log, /*asDxf=*/false));
+
+  struct Loaded {
+    Dwg_Data data{};
+    ~Loaded() { dwg_free(&data); }
+  } loaded;
+  REQUIRE(dwg_read_file(dwgPath.c_str(), &loaded.data) < DWG_ERR_CRITICAL);
+
+  int mtextCount = 0;
+  int textCount = 0;
+  for (BITCODE_BL i = 0; i < loaded.data.num_objects; ++i) {
+    const auto& obj = loaded.data.object[i];
+    if (obj.tio.entity == nullptr) continue;
+    if (obj.fixedtype == DWG_TYPE_MTEXT && obj.tio.entity->tio.MTEXT != nullptr) {
+      ++mtextCount;
+      const auto* m = obj.tio.entity->tio.MTEXT;
+      const double extLen =
+          std::sqrt(m->extrusion.x * m->extrusion.x + m->extrusion.y * m->extrusion.y + m->extrusion.z * m->extrusion.z);
+      const double dirLen = std::sqrt(m->x_axis_dir.x * m->x_axis_dir.x + m->x_axis_dir.y * m->x_axis_dir.y +
+                                      m->x_axis_dir.z * m->x_axis_dir.z);
+      const double dot =
+          m->x_axis_dir.x * m->extrusion.x + m->x_axis_dir.y * m->extrusion.y + m->x_axis_dir.z * m->extrusion.z;
+      CHECK(extLen == Catch::Approx(1.0).epsilon(0.0).margin(1e-12));
+      CHECK(dirLen == Catch::Approx(1.0).epsilon(0.0).margin(1e-12));
+      CHECK(dot == Catch::Approx(0.0).epsilon(0.0).margin(1e-12));
+    } else if (obj.fixedtype == DWG_TYPE_TEXT && obj.tio.entity->tio.TEXT != nullptr) {
+      ++textCount;
+      const auto* t = obj.tio.entity->tio.TEXT;
+      const double extLen =
+          std::sqrt(t->extrusion.x * t->extrusion.x + t->extrusion.y * t->extrusion.y + t->extrusion.z * t->extrusion.z);
+      CHECK(extLen == Catch::Approx(1.0).epsilon(0.0).margin(1e-12));
+    }
+  }
+  CHECK(mtextCount == 6);  // 5 in model space + 1 in TiltedBlock
+  CHECK(textCount == 2);   // 1 in model space + 1 in TiltedBlock
+
+  // GoSurvey still round-trips the tilted MTEXT cleanly.
+  AppCommandState back;
+  back.drawing.modelUnitsPerPlottedInch = 1.f;
+  REQUIRE(ImportLibreCadFile(back, dwgPath.c_str(), log, /*asDxf=*/false));
+  const auto it = std::find_if(back.drawing.cadAnnotations.begin(), back.drawing.cadAnnotations.end(),
+                               [](const CadAnnotation& a) { return a.text.find("TILTED_345") != std::string::npos; });
+  REQUIRE(it != back.drawing.cadAnnotations.end());
+  CHECK(it->nx == Catch::Approx(0.6f).epsilon(0.0).margin(1e-5f));
+  CHECK(it->ny == Catch::Approx(0.0f).epsilon(0.0).margin(1e-5f));
+  CHECK(it->nz == Catch::Approx(0.8f).epsilon(0.0).margin(1e-5f));
+  CHECK(it->rotationRad == Catch::Approx(0.3f).epsilon(0.0).margin(1e-5f));
 }
