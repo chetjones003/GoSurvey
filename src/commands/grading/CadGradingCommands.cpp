@@ -795,13 +795,28 @@ void SetGradingOutlet(AppCommandState& st, const CadGradingGroupMember& member, 
 /// GRADINGGROUP Area/Unarea: points inside closed line \p lineName drain only to drain \p drainName.
 void SetGradingDrainageArea(AppCommandState& st, size_t groupIx, bool remove, const std::string& drainName,
                             const std::string& lineName, std::vector<std::string>& log) {
+  const std::string key = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(drainName));
+  if (remove && lineName.empty()) {
+    const auto toDrain = [&key](const CadGradingDrainageArea& area) {
+      return StringUtil::toLowerAsciiCopy(area.drain) == key;
+    };
+    auto& areas = st.drawing.cadSurfaces[groupIx].gradingAreas;
+    if (std::none_of(areas.begin(), areas.end(), toDrain)) {
+      log.push_back("GRADINGGROUP - there is no drainage area for \"" + drainName + "\".");
+      return;
+    }
+    PushUndoSnapshot(st, "Grading drainage area");
+    areas.erase(std::remove_if(areas.begin(), areas.end(), toDrain), areas.end());
+    BumpCadGpuCache(st);
+    log.push_back("GRADINGGROUP - removed drainage areas for \"" + drainName + "\".");
+    return;
+  }
   std::string why;
   const std::uint64_t lineId = GradingFindLineByName(st, lineName, &why);
   if (lineId == 0) {
     log.push_back("GRADINGGROUP - " + why);
     return;
   }
-  const std::string key = StringUtil::toLowerAsciiCopy(StringUtil::trimCopy(drainName));
   const auto& drains = st.drawing.drains;
   const auto drain = std::find_if(drains.begin(), drains.end(),
                                   [&key](const CadDrain& d) { return StringUtil::toLowerAsciiCopy(d.name) == key; });
@@ -957,7 +972,7 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
   if (name.empty() || fields.size() > (takesMember ? 3u : 2u) ||
       (verb != "add" && verb != "remove" && verb != "list" && !takesValue) ||
       (!flow && takesValue == value.empty()) ||
-      (fields.size() == 3 && fields[2].empty()) || ((spot || outlet || flow || area) && fields.size() != 3)) {
+      (fields.size() == 3 && fields[2].empty()) || ((spot || outlet || flow || verb == "area") && fields.size() != 3)) {
     log.push_back(std::string("GRADINGGROUP - usage: ") + kGradingGroupSyntax +
                   ". Select grading results first; Add creates the group if needed. Mode and Edge set how Grading "
                   "Optimization may move the selected members, or the member named; Lock holds a member's vertex at "
@@ -1021,7 +1036,7 @@ void ExecuteGradingGroupCommand(AppCommandState &st, const std::string &args,
   if (area) {
     const std::string typed = StringUtil::trimCopy(fields[1]);  // the drain's name as typed, not lower-cased
     SetGradingDrainageArea(st, static_cast<size_t>(existing), verb == "unarea", typed.substr(typed.find(' ') + 1),
-                           fields[2], log);
+                           fields.size() == 3 ? fields[2] : std::string(), log);
     return;
   }
   if (spot) {

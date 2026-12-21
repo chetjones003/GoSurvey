@@ -631,7 +631,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
     if (d == plan->drains.end() || !FeatureLineXyz(st, a.lineId, &xyz, &closed) || !closed || xyz.size() < 9)
       return refuse("The drainage area \"" + FeatureLineName(st, a.lineId) + "\" to drain \"" + a.drain +
                     "\" has lost its drain or its closed line. Remove it with GRADINGGROUP " + group.name +
-                    ", Unarea " + a.drain + ", " + FeatureLineName(st, a.lineId) + ".");
+                    ", Unarea " + a.drain + " to clear the areas assigned to that drain.");
     GradingOptimizationPlan::DrainArea area;
     area.drain = static_cast<size_t>(d - plan->drains.begin());
     for (size_t v = 0; v + 2 < xyz.size(); v += 3) area.ring.emplace_back(xyz[v], xyz[v + 1]);

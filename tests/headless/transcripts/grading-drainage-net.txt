@@ -36,4 +36,8 @@ CMD GRADINGOPTIMIZE Existing Ground, Lot, -1000000, Time 3, Drainage, Spacing 10
 EXPECT LOG "nothing changed; the drainage answer misses the net target"
 SAVEAS %OUT%/grading-net-after.dwg
 EXPECT SAMEFILE %OUT%/grading-net-before.dwg %OUT%/grading-net-after.dwg
+CMD GRADINGGROUP Lot, Area Inlet, Pad
+CMD DRAIN Inlet, Remove
+CMD GRADINGGROUP Lot, Unarea Inlet
+EXPECT LOG "removed drainage areas for "Inlet""
 CHECK ALL

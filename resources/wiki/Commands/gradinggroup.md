@@ -23,7 +23,7 @@ Select grading results, then:
 | `GRADINGGROUP <name>, Flow <x> <y>, <member>` | Trace the fall line from a point on the infill to an outlet or drain, or report that it is blocked |
 | `GRADINGGROUP <name>, Flow, <member>` | Estimate the plan area draining to each outlet or drain and the blocked area |
 | `GRADINGGROUP <name>, Area <drain>, <closed feature line>` | Send everything inside the line to that drain when Drainage regrades the group |
-| `GRADINGGROUP <name>, Unarea <drain>, <closed feature line>` | Remove a drainage area |
+| `GRADINGGROUP <name>, Unarea <drain>[, <closed feature line>]` | Remove one drainage area or clear every area assigned to the named drain |
 
 Mode and Edge act on the selected members, or on the one member named by its feature line. A name
 picks the member listed under it; selecting a grading's baseline sets the mode or edge of the
@@ -76,7 +76,7 @@ When [[Commands/gradingoptimize]] regrades with `Drainage`, each point drains to
 `Area` overrides that: every point inside the closed feature line drains to the named drain and nowhere else, and
 any other drain or outlet inside it takes no water. Name an infill's own boundary to send the whole infill to one
 drain. The drain must be inside the line. `List` shows the areas; each edit is one undo step and is saved with the
-drawing. If the line or the drain is deleted, the optimizer refuses until you remove the area with `Unarea`.
+drawing. If the line or drain was deleted, use `Unarea <drain>` to clear the assignment by its saved drain name.
 
 Use [[Commands/volumes]] with the group for cut, fill and net.
 
