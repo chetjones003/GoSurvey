@@ -33,63 +33,95 @@ void DrawTextCentered(QPainter& painter, const QPointF& at, const QString& text,
   painter.restore();
 }
 
-// Shared dark-glass circular bezel button that integrates Home, CCW, and CW into the gimbal ring.
-void DrawBezelButton(QPainter& painter, const QPointF& c, double r, bool hot, const QColor& accent) {
-  if (hot) {
-    QRadialGradient glow(c, r + 5.0);
-    glow.setColorAt(0.0, QColor(accent.red(), accent.green(), accent.blue(), 85));
-    glow.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0));
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(glow);
-    painter.drawEllipse(c, r + 5.0, r + 5.0);
-  }
-  painter.setPen(QPen(hot ? accent : QColor(68, 92, 108, 195), hot ? 1.3 : 1.0));
-  painter.setBrush(hot ? QColor(42, 34, 26, 235) : QColor(18, 26, 33, 225));
-  painter.drawEllipse(c, r, r);
-}
-
-// Tabler-style 1.5 px rotate-left (CCW) or rotate-right (CW) glyph inside its integrated bezel pill.
-void RotateButtonGlyph(QPainter& painter, const QPointF& c, double r, bool ccw, bool hot, const QColor& accent) {
-  DrawBezelButton(painter, c, r, hot, accent);
-  const QColor ink = hot ? accent : QColor(184, 198, 210);
-  painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-  const double gr = r * 0.48;
+// Crisp Tabler-style 1.45 px rotate-left (CCW) or rotate-right (CW) glyph with exact analytical chevron.
+void DrawRotateGlyph(QPainter& painter, const QPointF& c, bool ccw, const QColor& ink) {
+  constexpr double gr = 4.9;
   const QRectF arcRect(c.x() - gr, c.y() - gr, gr * 2.0, gr * 2.0);
-  if (ccw) {
-    // Counter-clockwise arc from 10° sweeping +250° to 260°? Sweep from -35° +245° to 210° with tip at top-left.
-    painter.drawArc(arcRect, -45 * 16, 250 * 16);
-    const double tipA = 205.0 * kDeg;
-    const QPointF tip(c.x() + std::cos(tipA) * gr, c.y() - std::sin(tipA) * gr);
-    painter.drawLine(tip, tip + QPointF(-0.8, -3.2));
-    painter.drawLine(tip, tip + QPointF(3.0, -0.6));
-  } else {
-    painter.drawArc(arcRect, 225 * 16, -250 * 16);
-    const double tipA = -25.0 * kDeg;
-    const QPointF tip(c.x() + std::cos(tipA) * gr, c.y() - std::sin(tipA) * gr);
-    painter.drawLine(tip, tip + QPointF(0.8, -3.2));
-    painter.drawLine(tip, tip + QPointF(-3.0, -0.6));
-  }
+  painter.setBrush(Qt::NoBrush);
+  painter.setPen(QPen(ink, 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  const double startDeg = ccw ? -50.0 : 230.0;
+  const double spanDeg = ccw ? 235.0 : -235.0;
+  painter.drawArc(arcRect, static_cast<int>(std::lround(startDeg * 16.0)),
+                  static_cast<int>(std::lround(spanDeg * 16.0)));
+
+  const double endRad = (startDeg + spanDeg) * kDeg;
+  const QPointF tip(c.x() + std::cos(endRad) * gr, c.y() - std::sin(endRad) * gr);
+  // Unit tangent along sweep direction at endRad.
+  const double sign = ccw ? 1.0 : -1.0;
+  const QPointF tang(-std::sin(endRad) * sign, -std::cos(endRad) * sign);
+  const QPointF back(-tang.x(), -tang.y());
+  constexpr double barbLen = 3.1;
+  constexpr double barbAng = 42.0 * kDeg;
+  const double cs = std::cos(barbAng), sn = std::sin(barbAng);
+  const QPointF b1(back.x() * cs - back.y() * sn, back.x() * sn + back.y() * cs);
+  const QPointF b2(back.x() * cs + back.y() * sn, -back.x() * sn + back.y() * cs);
+  QPainterPath head(tip + b1 * barbLen);
+  head.lineTo(tip);
+  head.lineTo(tip + b2 * barbLen);
+  painter.drawPath(head);
 }
 
-// Integrated bezel Home pill with crisp 1.4 px Tabler house glyph.
-void HomeGlyph(QPainter& painter, const viewcube::Scene& s, bool hot, const QColor& accent) {
-  const double r = static_cast<double>(s.homeRadius);
-  const QPointF c(s.home.x, s.home.y);
-  DrawBezelButton(painter, c, r, hot, accent);
-
-  const double w = r * 0.46, h = r * 0.44;
+// Crisp Tabler-style 1.45 px Home glyph centered in the dock's middle segment.
+void DrawHomeGlyph(QPainter& painter, const QPointF& c, const QColor& ink) {
   painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(hot ? accent : QColor(184, 198, 210), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-  QPainterPath roof(QPointF(c.x() - w, c.y() - h * 0.05));
-  roof.lineTo(QPointF(c.x(), c.y() - h * 0.95));
-  roof.lineTo(QPointF(c.x() + w, c.y() - h * 0.05));
+  painter.setPen(QPen(ink, 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  QPainterPath roof(QPointF(c.x() - 5.4, c.y() - 0.1));
+  roof.lineTo(QPointF(c.x(), c.y() - 5.0));
+  roof.lineTo(QPointF(c.x() + 5.4, c.y() - 0.1));
   painter.drawPath(roof);
-  QPainterPath body(QPointF(c.x() - w * 0.68, c.y() - h * 0.1));
-  body.lineTo(QPointF(c.x() - w * 0.68, c.y() + h * 0.80));
-  body.lineTo(QPointF(c.x() + w * 0.68, c.y() + h * 0.80));
-  body.lineTo(QPointF(c.x() + w * 0.68, c.y() - h * 0.1));
+  QPainterPath body(QPointF(c.x() - 3.6, c.y() - 1.1));
+  body.lineTo(QPointF(c.x() - 3.6, c.y() + 4.4));
+  body.lineTo(QPointF(c.x() + 3.6, c.y() + 4.4));
+  body.lineTo(QPointF(c.x() + 3.6, c.y() - 1.1));
   painter.drawPath(body);
+}
+
+// Unified dark-glass 3-segment capsule docked beneath the gimbal: [ CCW | Home | CW ].
+void DrawControlDock(QPainter& painter, const viewcube::Scene& s, const viewcube::Hit& hover, const QColor& accent) {
+  using viewcube::Part;
+  const QRectF dockRect(s.dockLeft, s.dockTop, s.dockWidth, s.dockHeight);
+  const double radius = s.dockHeight * 0.5;
+  const double segW = s.dockWidth / 3.0;
+  const bool dockHot = hover.part == Part::TurnCcw || hover.part == Part::Home || hover.part == Part::TurnCw;
+
+  QPainterPath pill;
+  pill.addRoundedRect(dockRect, radius, radius);
+
+  // Dark-glass capsule body matching the gimbal's atmosphere.
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(QColor(16, 24, 30, 224));
+  painter.drawPath(pill);
+
+  // Highlight active segment cleanly clipped inside the pill.
+  if (dockHot) {
+    const int segIdx = hover.part == Part::TurnCcw ? 0 : (hover.part == Part::Home ? 1 : 2);
+    const QRectF segRect(s.dockLeft + segIdx * segW, s.dockTop, segW, s.dockHeight);
+    painter.save();
+    painter.setClipPath(pill);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 46));
+    painter.drawRect(segRect);
+    painter.restore();
+  }
+
+  // Subtle vertical hairline dividers between the 3 segments.
+  painter.setPen(QPen(QColor(78, 104, 122, 85), 1.0));
+  const double divY0 = s.dockTop + 5.0;
+  const double divY1 = s.dockTop + s.dockHeight - 5.0;
+  painter.drawLine(QPointF(s.dockLeft + segW, divY0), QPointF(s.dockLeft + segW, divY1));
+  painter.drawLine(QPointF(s.dockLeft + segW * 2.0, divY0), QPointF(s.dockLeft + segW * 2.0, divY1));
+
+  // Crisp 1 px glass capsule border (subtle amber shift when any segment is hovered).
+  painter.setBrush(Qt::NoBrush);
+  painter.setPen(QPen(dockHot ? QColor(accent.red(), accent.green(), accent.blue(), 175) : QColor(78, 104, 122, 165),
+                      1.0));
+  painter.drawPath(pill);
+
+  // Icons inside each segment.
+  const QColor idleInk(184, 198, 210);
+  DrawRotateGlyph(painter, ToQt(s.turnCcw), true, hover.part == Part::TurnCcw ? accent : idleInk);
+  DrawHomeGlyph(painter, ToQt(s.home), hover.part == Part::Home ? accent : idleInk);
+  DrawRotateGlyph(painter, ToQt(s.turnCw), false, hover.part == Part::TurnCw ? accent : idleInk);
 }
 
 struct FaceVisual {
@@ -215,19 +247,18 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, true);
 
-  // 1. Subtle radial HUD atmosphere + whisper-thin outer bezel track uniting Home, CCW, and CW with the gimbal.
+  // 1. Subtle radial HUD atmosphere + crisp glass outer rim around the gimbal sphere.
   const double bezelR = static_cast<double>(scene.bezelRadius);
-  const double haloR = bezelR * 1.08;
+  const double haloR = bezelR * 1.10;
   QRadialGradient bg(center, haloR);
-  bg.setColorAt(0.0, QColor(14, 21, 27, 175));
-  bg.setColorAt(0.78, QColor(14, 21, 27, 115));
+  bg.setColorAt(0.0, QColor(14, 21, 27, 180));
+  bg.setColorAt(0.78, QColor(14, 21, 27, 120));
   bg.setColorAt(1.0, QColor(14, 21, 27, 0));
   painter.setPen(Qt::NoPen);
   painter.setBrush(bg);
   painter.drawEllipse(center, haloR, haloR);
 
-  // Subtle instrument bezel arc tying the shoulder buttons to the gimbal body.
-  painter.setPen(QPen(QColor(68, 92, 108, 72), 1.0));
+  painter.setPen(QPen(QColor(78, 104, 122, 95), 1.0));
   painter.setBrush(Qt::NoBrush);
   painter.drawEllipse(center, bezelR, bezelR);
 
@@ -320,16 +351,12 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   }
   drawHub();
 
-  // Integrated bezel buttons: Home (upper-left shoulder) and CCW / CW rotate (upper-right shoulder).
-  HomeGlyph(painter, scene, hover.part == Part::Home, amber);
-  RotateButtonGlyph(painter, ToQt(scene.turnCcw), static_cast<double>(scene.homeRadius), true,
-                    hover.part == Part::TurnCcw, amber);
-  RotateButtonGlyph(painter, ToQt(scene.turnCw), static_cast<double>(scene.homeRadius), false,
-                    hover.part == Part::TurnCw, amber);
+  // Unified docked 3-segment dark-glass control capsule directly beneath the gimbal: [ CCW | Home | CW ].
+  DrawControlDock(painter, scene, hover, amber);
 
-  // Only show the face name when hovering a face (no permanent AZ/EL text).
+  // Only show the face name when hovering an orbital node (no permanent AZ/EL text).
   if (hover.part == Part::Face && hover.face >= 0 && hover.face < 6) {
-    const QPointF badgePos(center.x(), center.y() + static_cast<double>(scene.ringRadius) + 14.0);
+    const QPointF badgePos(center.x(), static_cast<double>(scene.dockTop + scene.dockHeight) + 11.0);
     DrawTextCentered(painter, badgePos, QString::fromLatin1(viewcube::kFaces[hover.face].label),
                      amber, 7.4, QFont::DemiBold, 0.6);
   }

@@ -74,6 +74,8 @@ struct Scene {
   float ringRadius = 0.f, gimbalRadius = 0.f, bezelRadius = 0.f, arrowRadius = 0.f, arrowBand = 0.f;
   Point home, turnCcw, turnCw;
   float homeRadius = 0.f;
+  // Docked 3-segment capsule directly beneath the gimbal: [ TurnCcw | Home | TurnCw ].
+  float dockLeft = 0.f, dockTop = 0.f, dockWidth = 0.f, dockHeight = 0.f;
   static constexpr int kRingSegments = 48;
   Point ring[kRingSegments];   ///< Compass ring, tilted with the camera.
   QuadFace quads[6];           ///< Sorted far to near, so painting in order is correct.
@@ -139,22 +141,25 @@ inline float WrapDeg(float deg) {
   s.ucsAzimuthOffsetDeg = ucsAzimuthOffsetDeg;
   s.cameraAzimuthDeg = cam.azimuthDeg; s.cameraElevationDeg = cam.elevationDeg;
   const float cx = originX + sizePx * 0.5f;
-  const float cy = originY + sizePx * 0.54f;
+  const float cy = originY + sizePx * 0.41f;
   s.center = {cx, cy};
-  s.ringRadius = sizePx * 0.34f;
+  s.ringRadius = sizePx * 0.33f;
   s.gimbalRadius = std::max(24.f, s.ringRadius * 0.68f);
-  s.bezelRadius = s.ringRadius * 1.20f;
+  s.bezelRadius = s.ringRadius * 1.06f;
   s.arrowRadius = s.bezelRadius;
   s.arrowBand = s.ringRadius * 0.22f;
   const float cubeScale = sizePx * 0.155f;
-  s.homeRadius = 11.f;
-  auto bezelAt = [&](float deg) -> Point {
-    const float rad = deg * kDeg;
-    return {cx + std::cos(rad) * s.bezelRadius, cy - std::sin(rad) * s.bezelRadius};
-  };
-  s.home = bezelAt(135.f);    // upper-left shoulder on the outer bezel
-  s.turnCcw = bezelAt(60.f);  // upper-right shoulder (CCW 90°), symmetric with Home
-  s.turnCw = bezelAt(26.f);   // right-upper shoulder (CW 90°)
+  // Docked 3-segment control capsule centered directly under the gimbal: [ CCW | Home | CW ].
+  s.dockWidth = 84.f;
+  s.dockHeight = 24.f;
+  s.dockLeft = cx - s.dockWidth * 0.5f;
+  s.dockTop = cy + s.ringRadius + 7.f;
+  const float segW = s.dockWidth / 3.f;
+  const float dockCy = s.dockTop + s.dockHeight * 0.5f;
+  s.turnCcw = {s.dockLeft + segW * 0.5f, dockCy};
+  s.home = {s.dockLeft + segW * 1.5f, dockCy};
+  s.turnCw = {s.dockLeft + segW * 2.5f, dockCy};
+  s.homeRadius = s.dockHeight * 0.5f;
 
   float R[16];
   cam.ViewRotation(R);
@@ -243,18 +248,16 @@ struct Hit {
   int face = -1;  ///< Index into kFaces when part == Face.
 };
 
-/// Which control sits under (\p x, \p y). Home and the arrows win over the cube they overlap.
+/// Which control sits under (\p x, \p y). Docked capsule segments win over orbital nodes.
 [[nodiscard]] inline Hit HitTest(const Scene& s, double px, double py) {
   const float x = static_cast<float>(px), y = static_cast<float>(py);
   if (!Contains(s, x, y)) return {};
-  const auto hitCircle = [&](const Point& p, float r) {
-    const float dx = x - p.x, dy = y - p.y;
-    return dx * dx + dy * dy <= r * r;
-  };
-  const float btnReach = s.homeRadius + 2.5f;
-  if (hitCircle(s.home, btnReach)) return {Part::Home, -1};
-  if (hitCircle(s.turnCcw, btnReach)) return {Part::TurnCcw, -1};
-  if (hitCircle(s.turnCw, btnReach)) return {Part::TurnCw, -1};
+  if (x >= s.dockLeft && x <= s.dockLeft + s.dockWidth && y >= s.dockTop && y <= s.dockTop + s.dockHeight) {
+    const float segW = s.dockWidth / 3.f;
+    if (x < s.dockLeft + segW) return {Part::TurnCcw, -1};
+    if (x < s.dockLeft + segW * 2.f) return {Part::Home, -1};
+    return {Part::TurnCw, -1};
+  }
   // Test the 6 orbital axis nodes near-to-far so clicking any visible orb hits that exact orientation.
   constexpr float kNodeHitRadius = 12.5f;
   for (int i = 5; i >= 0; --i) {
