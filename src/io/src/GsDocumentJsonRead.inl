@@ -1810,6 +1810,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           if (row.contains("spots"))
             member.spots = std::make_shared<const std::vector<double>>(row["spots"].get<std::vector<double>>());
           if (row.contains("outlets")) member.outlets = row["outlets"].get<std::vector<std::array<double, 4>>>();
+          if (row.contains("breaklines")) {
+            member.breaklines = std::make_shared<const std::vector<std::vector<double>>>(
+                row["breaklines"].get<std::vector<std::vector<double>>>());
+            member.breaklineIds = row["breaklineIds"].get<std::vector<std::uint64_t>>();
+          }
           s.gradingMembers.push_back(std::move(member));
         }
         if (el.contains("gradingOptimize") && el["gradingOptimize"].is_object()) {
@@ -1819,6 +1824,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           settings.pondingMinDepthFt = g.value("pondingMinDepthFt", settings.pondingMinDepthFt);
           settings.rigid = g.value("rigid", settings.rigid);
           settings.searchSeconds = g.value("searchSeconds", settings.searchSeconds);
+          settings.drainage = g.value("drainage", settings.drainage);
+          settings.drainageSpacingFt = g.value("drainageSpacingFt", settings.drainageSpacingFt);
+          settings.drainageSmoothness = g.value("drainageSmoothness", settings.drainageSmoothness);
         }
         if (el.contains("gradingLocks") && el["gradingLocks"].is_array())
           for (const auto& row : el["gradingLocks"]) {

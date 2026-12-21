@@ -154,6 +154,11 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
         for (auto& strip : *shifted) shiftXyz(strip);
         member.strips = std::move(shifted);
       }
+      if (member.breaklines) {
+        auto shifted = std::make_shared<std::vector<std::vector<double>>>(*member.breaklines);
+        for (auto& line : *shifted) shiftXyz(line);
+        member.breaklines = std::move(shifted);
+      }
       if (member.spots) {
         auto shifted = std::make_shared<std::vector<double>>(*member.spots);
         shiftXyz(*shifted);

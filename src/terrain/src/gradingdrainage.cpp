@@ -357,6 +357,19 @@ DrainageGradingResult SolveDrainageGrading(const std::vector<DrainageNode>& node
     }
   // Slopes, per triangle. Rows are scaled by the triangle's size, so a miss reads as feet across it.
   const double cosEighth = std::cos(kPi / 8.0);
+  struct Divide {  // a triangle whose corners drain different ways: its fall is set after a first solve
+    int v[3];
+    double wx[3], wy[3], size;
+  };
+  std::vector<Divide> divides;
+  const auto fallRow = [&](const int (&v)[3], const double (&wx)[3], const double (&wy)[3], double size, double fx,
+                           double fy) {
+    Row row;  // falls along (fx, fy) at least minSlope: -(g . f) - minSlope >= 0
+    row.kind = Row::Kind::Slope;
+    for (int c = 0; c < 3; ++c) row.terms.emplace_back(v[c], -(fx * wx[c] + fy * wy[c]) * size);
+    row.c = -settings.minSlope * size;
+    problem.Add(std::move(row));
+  };
   for (size_t t = 0; t + 2 < triangles.size(); t += 3) {
     const int v[3] = {static_cast<int>(triangles[t]), static_cast<int>(triangles[t + 1]),
                       static_cast<int>(triangles[t + 2])};
@@ -389,17 +402,11 @@ DrainageGradingResult SolveDrainageGrading(const std::vector<DrainageNode>& node
         if (len > 0.0) fx += dx / len, fy += dy / len, ++flowing;
       }
       // Corners that disagree (a triangle on a divide, its corners draining to different sides) have no one way to
-      // fall: it is a ridge, and the flow rows already keep each corner moving. Only a triangle whose corners mostly
-      // agree must fall that way.
+      // fall. It may fall any way so long as it is not flat, which is not a straight-line condition: it is given the
+      // way the first solve tilts it, below.
       const double len = std::hypot(fx, fy);
-      if (flowing > 0 && len >= 0.5 * flowing) {
-        fx /= len, fy /= len;
-        Row row;  // falls along (fx, fy) at least minSlope: -(g . f) - minSlope >= 0
-        row.kind = Row::Kind::Slope;
-        for (int c = 0; c < 3; ++c) row.terms.emplace_back(v[c], -(fx * wx[c] + fy * wy[c]) * size);
-        row.c = -settings.minSlope * size;
-        problem.Add(std::move(row));
-      }
+      if (flowing > 0 && len >= 0.5 * flowing) fallRow(v, wx, wy, size, fx / len, fy / len);
+      else divides.push_back({{v[0], v[1], v[2]}, {wx[0], wx[1], wx[2]}, {wy[0], wy[1], wy[2]}, size});
     }
   }
   // Bounds and rules.
@@ -436,37 +443,71 @@ DrainageGradingResult SolveDrainageGrading(const std::vector<DrainageNode>& node
 
   std::vector<double> x = problem.Start();
   const auto& rows = problem.Rows();
-  std::vector<double> lambda(rows.size(), 0.0);
-  double mu = 10.0, lastWorst = std::numeric_limits<double>::infinity();
+  std::vector<double> lambda;
+  double mu = 10.0;
   const auto measure = [&](const std::vector<double>& at) {
     double worst = 0.0;
     for (const Row& r : rows) worst = std::max(worst, problem.Miss(r, Problem::Value(r, at)));
     return worst;
   };
-  for (int round = 1; round <= std::max(1, settings.maxRounds); ++round) {
-    if (cancel && cancel->load()) {
-      result.cancelled = true;
-      break;
+  // Augmented Lagrangian rounds from x as it stands, over every row added so far.
+  const auto solve = [&] {
+    lambda.resize(rows.size(), 0.0);
+    double lastWorst = std::numeric_limits<double>::infinity();
+    for (int round = 1; round <= std::max(1, settings.maxRounds); ++round) {
+      if (cancel && cancel->load()) {
+        result.cancelled = true;
+        return;
+      }
+      if (problem.Size() > 0)
+        Minimise(
+            [&](const std::vector<double>& at, std::vector<double>* g) { return problem.Lagrangian(at, lambda, mu, g); },
+            x);
+      const double worst = measure(x);
+      ++result.rounds;
+      if (onStep) {
+        DrainageGradingStep step;
+        step.round = result.rounds;
+        step.earthworkFt3 = problem.Earthwork(problem.Elevations(x), &step.netFt3);
+        step.worstMissFt = worst;
+        onStep(step);
+      }
+      if (worst <= kDrainageToleranceFt * 0.1) return;
+      for (size_t r = 0; r < rows.size(); ++r) {
+        const double v = Problem::Value(rows[r], x);
+        lambda[r] = rows[r].eq ? lambda[r] - mu * v : std::max(0.0, lambda[r] - mu * v);
+      }
+      if (worst > 0.25 * lastWorst) mu = std::min(mu * 4.0, 1e7);
+      lastWorst = worst;
     }
-    if (problem.Size() > 0)
-      Minimise([&](const std::vector<double>& at, std::vector<double>* g) { return problem.Lagrangian(at, lambda, mu, g); },
-               x);
-    const double worst = measure(x);
-    result.rounds = round;
-    if (onStep) {
-      DrainageGradingStep step;
-      step.round = round;
-      step.earthworkFt3 = problem.Earthwork(problem.Elevations(x), &step.netFt3);
-      step.worstMissFt = worst;
-      onStep(step);
+  };
+  solve();
+  // A divide triangle the solve left flatter than the least slope is held to fall the way it now tilts (toward its
+  // lowest corner when it is dead flat), and the solve goes on from there.
+  if (settings.minSlope > 0.0 && !result.cancelled) {
+    const std::vector<double> z = problem.Elevations(x);
+    size_t added = 0;
+    for (const Divide& d : divides) {
+      double gx = 0.0, gy = 0.0;
+      for (int c = 0; c < 3; ++c) gx += d.wx[c] * z[static_cast<size_t>(d.v[c])], gy += d.wy[c] * z[static_cast<size_t>(d.v[c])];
+      const double fall = std::hypot(gx, gy);
+      if (fall >= settings.minSlope) continue;
+      double fx = -gx, fy = -gy;
+      if (fall < 1e-9) {
+        int low = 0;
+        for (int c = 1; c < 3; ++c)
+          if (z[static_cast<size_t>(d.v[c])] < z[static_cast<size_t>(d.v[low])]) low = c;
+        const auto& at = nodes[static_cast<size_t>(d.v[low])];
+        double cx = 0.0, cy = 0.0;
+        for (const int c : d.v) cx += nodes[static_cast<size_t>(c)].x / 3.0, cy += nodes[static_cast<size_t>(c)].y / 3.0;
+        fx = at.x - cx, fy = at.y - cy;
+      }
+      const double len = std::hypot(fx, fy);
+      if (len <= 0.0) continue;
+      fallRow(d.v, d.wx, d.wy, d.size, fx / len, fy / len);
+      ++added;
     }
-    if (worst <= kDrainageToleranceFt * 0.1) break;
-    for (size_t r = 0; r < rows.size(); ++r) {
-      const double v = Problem::Value(rows[r], x);
-      lambda[r] = rows[r].eq ? lambda[r] - mu * v : std::max(0.0, lambda[r] - mu * v);
-    }
-    if (worst > 0.25 * lastWorst) mu = std::min(mu * 4.0, 1e7);
-    lastWorst = worst;
+    if (added > 0) solve();
   }
 
   result.z = problem.Elevations(x);

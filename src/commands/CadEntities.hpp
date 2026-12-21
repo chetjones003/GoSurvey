@@ -1838,6 +1838,10 @@ struct CadGradingGroupMember {
   std::shared_ptr<const std::vector<double>> spots;
   /// Marked runoff exits as drawing-local XY endpoint pairs. A shed point has coincident endpoints.
   std::vector<std::array<double, 4>> outlets;
+  /// Issue #1784 / ADR-0020: ridge and valley feature lines inside an infill, baked as open drawing-local XYZ
+  /// polylines like the strips; breaklineIds is parallel and names the drawing's lines a refresh re-reads.
+  std::shared_ptr<const std::vector<std::vector<double>>> breaklines;
+  std::vector<std::uint64_t> breaklineIds;
 };
 
 /// Issue #1783 / ADR-0019: a drain, a point the finished grade must meet at its rim. Grading Optimization holds a
@@ -1963,6 +1967,10 @@ struct CadGradingOptimizeSettings {
   double pondingMinDepthFt = GoSurvey::Terrain::kPondingMinDepthFt;           ///< shallower water is a puddle
   bool rigid = false;  ///< true: every member keeps its footprint and no source line moves
   double searchSeconds = GoSurvey::Terrain::kGradingSearchSeconds;  ///< the search keeps its best answer after this
+  /// Issue #1784 / ADR-0020: after the search, regrade each Auto infill point by point so every point drains.
+  bool drainage = false;
+  double drainageSpacingFt = 10.0;   ///< the grid of interior points
+  double drainageSmoothness = 0.5;   ///< 0 to 1: a smooth surface against less earthwork
 };
 
 /// A named TIN surface (REQ-068).

@@ -331,6 +331,11 @@ bool RunTrial(const GradingOptimizationPlan& plan, const GradingMove& move, Move
     if (plan.moves[m] && trial->members[m].spots)
       trial->members[m].spots = std::make_shared<const std::vector<double>>(
           Moved(plan, moves, plan.unitOf[m], *trial->members[m].spots));
+    if (plan.moves[m] && trial->members[m].breaklines) {
+      auto lines = *trial->members[m].breaklines;
+      for (auto& line : lines) line = Moved(plan, moves, plan.unitOf[m], std::move(line));
+      trial->members[m].breaklines = std::make_shared<const std::vector<std::vector<double>>>(std::move(lines));
+    }
     if (done[m] || !plan.moves[m] || !trial->members[m].strips) continue;
     auto strips = *trial->members[m].strips;
     for (auto& strip : strips) strip = Moved(plan, moves, plan.unitOf[m], std::move(strip));
@@ -534,6 +539,8 @@ std::string GradingOptimizationInputsSignature(const AppCommandState& st) {
       if (m.strips)
         for (const auto& strip : *m.strips) HashWords(&h, strip.data(), strip.size() * sizeof(double));
       if (m.spots) HashWords(&h, m.spots->data(), m.spots->size() * sizeof(double));
+      if (m.breaklines)
+        for (const auto& line : *m.breaklines) HashWords(&h, line.data(), line.size() * sizeof(double));
       for (const auto& outlet : m.outlets) HashWords(&h, outlet.data(), outlet.size() * sizeof(double));
     }
     for (const std::uint64_t id : GradingMemberLines(st, s)) {
@@ -602,6 +609,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
                     " is no longer on a vertex of \"" + FeatureLineName(st, lock.lineId) + "\". Unlock it with "
                     "GRADINGGROUP " + group.name + ", Unlock " + FormatLinear(lock.x + ox, 4) + " " +
                     FormatLinear(lock.y + oy, 4) + ".");
+    plan->lockXy.push_back({lock.x, lock.y});
     const std::vector<size_t> locked = GradingMembersOnLine(members, defs, lock.lineId, GradingLineMatch::OwnFirst);
     pinFeatures(lock.x, lock.y, 0.0,
                 [&](size_t m) { return std::find(locked.begin(), locked.end(), m) != locked.end(); });
@@ -627,6 +635,10 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
 
   plan->moves.assign(members.size(), false);
   plan->unitOf.assign(members.size(), -1);
+  for (const auto& member : members) plan->memberNames.push_back(FeatureLineName(st, member.gradingId));
+  plan->drainable.assign(members.size(), false);
+  plan->ringLine.assign(members.size(), 0);
+  plan->ringLineXyz.assign(members.size(), {});
   for (const auto& [root, unitMembers] : Features(roots)) {
     GradingOptimizationPlan::Unit unit;
     unit.members = unitMembers;
@@ -638,6 +650,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
       }
     unit.name = FeatureLineName(st, defs[lead] ? defs[lead]->baselineId : members[lead].gradingId);
     const Mode mode = FeatureMode(members, unit.members);
+    for (const size_t m : unit.members) plan->drainable[m] = mode == Mode::Auto && members[m].infill;
     if (mode == Mode::Fixed) {
       plan->fixedMembers += static_cast<int>(unit.members.size());
       continue;
@@ -829,10 +842,20 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
   for (size_t m = 0; m < members.size(); ++m) {
     const auto& member = members[m];
     if (!member.infill) continue;
+    // ADR-0020: Drainage may regrade the boundary vertex by vertex only when no other member is built on its line.
+    const bool shared = std::any_of(defs.begin(), defs.end(), [&](const CadGradingDefinition* d) {
+      return d && d->baselineId == member.gradingId;
+    }) || std::count_if(members.begin(), members.end(), [&](const auto& o) { return o.gradingId == member.gradingId; }) > 1;
+    bool ringClosed = false;
+    if (plan->drainable[m] && !shared && FeatureLineXyz(st, member.gradingId, &plan->ringLineXyz[m], &ringClosed) &&
+        ringClosed)
+      plan->ringLine[m] = member.gradingId;
     if (!plan->moves[m]) {
       AddOnce(frozenLines, member.gradingId);
+      for (const std::uint64_t id : member.breaklineIds) AddOnce(frozenLines, id);
       continue;
     }
+    for (const std::uint64_t id : member.breaklineIds) raise(id, m);  // its ridges and valleys move with it
     bool linked = false;
     for (size_t g = 0; g < plan->graded.size() && !linked; ++g) {
       const auto& graded = plan->graded[g];
@@ -874,10 +897,12 @@ GradingPlanCounts CountGradingPlan(const GradingOptimizationPlan& plan) {
 
 bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const GradingOptimizationPlan& plan,
                               const GradingMove& move, const CadGradingOptimizeSettings& settings,
-                              std::vector<std::string>& log) {
+                              std::vector<std::string>& log, const GradingDrainageOutcome* drainage) {
   MoveTrial trial;
   std::string why;
-  if (!RunTrial(plan, move, &trial, &why)) {
+  if (drainage) {
+    trial = drainage->trial;
+  } else if (!RunTrial(plan, move, &trial, &why)) {
     log.push_back("GRADINGOPTIMIZE - nothing changed; " + why);
     return false;
   }
@@ -908,6 +933,17 @@ bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const Grading
       return changed(plan.graded[g].baselineId);
     daylights.push_back(li);
   }
+  std::vector<std::pair<size_t, const GradingDrainedMember*>> rings;  // ADR-0020: boundary lines regraded vertex by vertex
+  if (drainage)
+    for (const GradingDrainedMember& d : drainage->members) {
+      const std::uint64_t id = plan.ringLine[d.member];
+      if (id == 0) continue;
+      std::vector<double> xyz;
+      bool closed = false;
+      size_t li = 0;
+      if (!FeatureLineXyz(st, id, &xyz, &closed, &li) || xyz != plan.ringLineXyz[d.member]) return changed(id);
+      rings.push_back({li, &d});
+    }
   CadSurface candidate = st.drawing.cadSurfaces[groupIx];
   candidate.gradingMembers = std::move(trial.members);
   candidate.gradingOptimize = settings;
@@ -926,6 +962,24 @@ bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const Grading
   for (size_t i = 0; i < raised.size(); ++i)
     write(raised[i], Moved(plan, trial.unitMoves, plan.raisedUnit[i], plan.raisedXyz[i]));
   for (size_t g = 0; g < daylights.size(); ++g) write(daylights[g], trial.daylights[g]);
+  for (const auto& [li, d] : rings) {
+    // A vertex the drainage solve inserted (an edge outlet's end) is an elevation point; the rest keep their flags.
+    const std::vector<double>& before = plan.ringLineXyz[d->member];
+    const int first = st.drawing.featureLineOffsets[li];
+    std::vector<uint8_t> flags;
+    for (size_t v = 0; v + 2 < d->ring.size(); v += 3) {
+      size_t old = 0;
+      const bool kept = FeatureLineVertexAt(before, d->ring[v], d->ring[v + 1], kLockMatchFt, &old);
+      const size_t at = static_cast<size_t>(first) + old;
+      flags.push_back(kept && at < st.drawing.featureLineElevPt.size() ? st.drawing.featureLineElevPt[at] : 1);
+    }
+    ReplaceFeatureLineVertices(st, li, d->ring, flags, true);
+  }
+  if (drainage) {
+    const std::vector<std::vector<std::uint64_t>> ids =
+        WriteGradingDrainageLines(st, st.drawing.cadSurfaces[groupIx], plan, *drainage);
+    for (size_t k = 0; k < ids.size(); ++k) candidate.gradingMembers[drainage->members[k].member].breaklineIds = ids[k];
+  }
   st.drawing.cadSurfaces[groupIx] = std::move(candidate);
   BumpCadGpuCache(st);
   MarkVolumeSurfacesDirtyForParent(st, st.drawing.cadSurfaces[groupIx].name);

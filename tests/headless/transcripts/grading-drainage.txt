@@ -1,0 +1,106 @@
+# Issue #1784 / ADR-0020 - Drainage regrades an Auto infill point by point so every point drains.
+#
+# Part 1: the ground is flat at 100. The pad (20,20)-(60,60) is drawn flat at 100 with a drain in its middle at
+# (40,40). Flat, it holds water everywhere; regraded at a 10 ft spacing, every point falls to the drain and the net
+# stays balanced.
+
+NEW
+
+CMD SURFACECREATE Existing Ground
+CMD SURFACEADDPOINT Existing Ground, 0, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 100, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 100, 100, 100
+CMD SURFACEADDPOINT Existing Ground, 0, 100, 100
+CMD SURFACEREBUILD Existing Ground
+
+CMD FEATURELINE Pad
+CMD 20,20,100
+CMD 60,20,100
+CMD 60,60,100
+CMD 20,60,100
+CMD CLOSE
+ESC
+CMD SELECT
+ESC
+BOX 10 10 70 70 WINDOW
+EXPECT SELECTED 1
+CMD GRADINGINFILL Lot
+CMD SELECT
+ESC
+CMD DRAIN Inlet, 40, 40
+CHECK ALL
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Preview, Time 600, Drainage, Spacing 10
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" regrade: cut 0.8356 yd3, fill 0.8342 yd3, net -0.0014 yd3 (target 0.0000 yd3). Preview only; nothing changed."
+EXPECT LOG "GRADINGOPTIMIZE - drainage on "Pad": 15 of 15 points drain to an outlet; 0 valleys, 0 ridges."
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Spacing 0.5
+EXPECT LOG "GRADINGOPTIMIZE - the drainage spacing must be from 1 to 1000 ft."
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Smooth 2
+EXPECT LOG "GRADINGOPTIMIZE - Smooth is from 0 to 1."
+CHECK ALL
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 10
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" regraded: cut 0.8356 yd3, fill 0.8342 yd3, net -0.0014 yd3 (target 0.0000 yd3)."
+CMD GRADINGGROUP Lot, Flow 25 25, Pad
+EXPECT LOG "flow reaches drain "Inlet""
+CMD GRADINGGROUP Lot, Flow 58 31, Pad
+EXPECT LOG "flow reaches drain "Inlet""
+SAVEAS %OUT%/grading-drainage.dwg
+NEW
+OPEN %OUT%/grading-drainage.dwg
+CMD GRADINGGROUP Lot, Flow 33 57, Pad
+EXPECT LOG "flow reaches drain "Inlet""
+CHECK ALL
+
+# Part 2: a 120 x 80 lot on a ramp, with a sumped drain at its east end and an outlet on its west edge. Every point
+# drains to one or the other; the split between them is a ridge, and the solve draws it and the valley as feature
+# lines. A rerun replaces them rather than adding more.
+
+NEW
+
+CMD SURFACECREATE Existing Ground
+CMD SURFACEADDPOINT Existing Ground, 0, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 200, 0, 104
+CMD SURFACEADDPOINT Existing Ground, 200, 200, 104
+CMD SURFACEADDPOINT Existing Ground, 0, 200, 100
+CMD SURFACEREBUILD Existing Ground
+
+CMD FEATURELINE Lot Edge
+CMD 20,20,101
+CMD 140,20,101
+CMD 140,100,101
+CMD 20,100,101
+CMD CLOSE
+ESC
+CMD SELECT
+ESC
+BOX 10 10 150 110 WINDOW
+EXPECT SELECTED 1
+CMD GRADINGINFILL Lot
+CMD SELECT
+ESC
+CMD DRAIN East Inlet, 120, 60, Sump 0.5 4
+CMD GRADINGGROUP Lot, Outlet 20 50 20 70, Lot Edge
+CHECK ALL
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 5, Smooth 0.5
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" raised by 0.6009 ft and regraded: cut 26.3164 yd3, fill 26.3090 yd3, net -0.0073 yd3 (target 0.0000 yd3)."
+EXPECT LOG "GRADINGOPTIMIZE - drainage on "Lot Edge": 433 of 433 points drain to an outlet; 1 valley, 1 ridge."
+CMD GRADINGGROUP Lot, Flow, Lot Edge
+EXPECT LOG "GRADINGGROUP - estimated blocked area: 0.0000 ft2."
+CMD FEATURELINELIST
+EXPECT LOG "Feature line 1: "Lot Edge" — 6 vertices (4 PI, 2 elevation point(s)), closed"
+EXPECT LOG "Feature line 3: "Lot Edge Ridge 1""
+CHECK ALL
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" moved and regraded: "
+EXPECT NOLOG "drainage: not every condition is met"
+CMD FEATURELINELIST
+EXPECT LOG "Feature line 3: "Lot Edge Ridge 1" — 36 vertices (36 PI, 0 elevation point(s)), entity id 7"
+EXPECT NOLOG "Feature line 4:"
+CHECK ALL
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage Off, Preview
+EXPECT LOG "GRADINGOPTIMIZE - rules: "
+CHECK ALL

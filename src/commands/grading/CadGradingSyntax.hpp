@@ -16,4 +16,5 @@ inline constexpr const char kGradingRuleSyntax[] =
 
 inline constexpr const char kGradingOptimizeSyntax[] =
     "GRADINGOPTIMIZE <ground surface>, <grading group>[, <target net yd3>][, Preview][, Rigid | Redaylight][, "
-    "Tolerance <yd3>][, Ponding <ft>][, Time <s>][, Answer <n>]";
+    "Tolerance <yd3>][, Ponding <ft>][, Time <s>][, Answer <n>][, Drainage | Drainage Off][, Spacing <ft>][, "
+    "Smooth <0-1>]";

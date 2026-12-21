@@ -496,7 +496,7 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
 /// are cut over the same [3a, 3b) span the vertices are — in flags, that is [a, b), not the triplet
 /// range. Getting that wrong would leave the flag array the right length overall while shifting every
 /// flag after the erased line by a vertex or three, which is silent (ADR-035 (a)).
-static void EraseFeatureLineByIndex(AppCommandState& st, int fi) {
+void EraseFeatureLineByIndex(AppCommandState& st, int fi) {
   if (fi < 0 || (static_cast<size_t>(fi)+ 1) >= st.drawing.featureLineOffsets.size())
     return;
   const int nfl = static_cast<int>(st.drawing.featureLineOffsets.size()) - 1;

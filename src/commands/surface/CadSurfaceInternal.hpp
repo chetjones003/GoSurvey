@@ -364,9 +364,11 @@ bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members,
                               std::string* why);
 /// Pure (issue #1783): sinks each of \p drains' sumps into the grading group \p in builds. The grade at the drain drops
 /// by the sump's depth and rises back to the grade at its radius, as a cone. Breaklines through a sump are split at
-/// its rim and nearest the drain and sink with it. The grade comes from building \p in first, so a group with a sump
+/// its rim and nearest the drain and sink with it, as do spots inside it. The grade comes from building \p in first, so a group with a sump
 /// on it builds twice; a drain off the group, or with no sump, changes nothing.
 void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& in);
+/// The points SinkGradingSumps places evenly on each sump's rim circle.
+inline constexpr int kGradingSumpRimPoints = 16;
 /// Spots must be in an infill's interior, clear of its feature-line boundary by the TIN tolerance.
 bool GradingMemberContainsSpot(const CadGradingGroupMember& member, double x, double y);
 /// A marked segment must fit on a boundary edge. A shed point can also lie in the interior.

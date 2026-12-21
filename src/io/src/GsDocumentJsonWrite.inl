@@ -1459,6 +1459,10 @@ json BuildRoot(const AppCommandState& st) {
           if (member.infill) row["infill"] = true;
           if (member.spots && !member.spots->empty()) row["spots"] = *member.spots;
           if (!member.outlets.empty()) row["outlets"] = member.outlets;
+          if (member.breaklines && !member.breaklines->empty()) {
+            row["breaklines"] = *member.breaklines;
+            row["breaklineIds"] = member.breaklineIds;
+          }
           // ADR-0019: written only when not the default, so older groups keep their exact bytes.
           if (member.mode != CadGradingGroupMember::Mode::Auto) row["mode"] = GradingModeName(member.mode).word;
           if (member.edge != CadGradingGroupMember::Edge::Slope) row["edge"] = GradingEdgeName(member.edge).word;
@@ -1467,11 +1471,21 @@ json BuildRoot(const AppCommandState& st) {
         const CadGradingOptimizeSettings defaults;
         const CadGradingOptimizeSettings& g = s.gradingOptimize;
         if (g.toleranceFt3 != defaults.toleranceFt3 || g.pondingMinDepthFt != defaults.pondingMinDepthFt ||
-            g.rigid != defaults.rigid || g.searchSeconds != defaults.searchSeconds)
+            g.rigid != defaults.rigid || g.searchSeconds != defaults.searchSeconds ||
+            g.drainage != defaults.drainage || g.drainageSpacingFt != defaults.drainageSpacingFt ||
+            g.drainageSmoothness != defaults.drainageSmoothness) {
           o["gradingOptimize"] = {{"toleranceFt3", g.toleranceFt3},
                                   {"pondingMinDepthFt", g.pondingMinDepthFt},
                                   {"rigid", g.rigid},
                                   {"searchSeconds", g.searchSeconds}};
+          // Issue #1784: written only when not the default, so level B groups keep their exact bytes.
+          if (g.drainage != defaults.drainage || g.drainageSpacingFt != defaults.drainageSpacingFt ||
+              g.drainageSmoothness != defaults.drainageSmoothness) {
+            o["gradingOptimize"]["drainage"] = g.drainage;
+            o["gradingOptimize"]["drainageSpacingFt"] = g.drainageSpacingFt;
+            o["gradingOptimize"]["drainageSmoothness"] = g.drainageSmoothness;
+          }
+        }
         if (!s.gradingLocks.empty()) {
           json locks = json::array();
           for (const CadGradingVertexLock& lock : s.gradingLocks)

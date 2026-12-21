@@ -7,7 +7,10 @@
 
 #include <GoSurvey/Terrain/gradingrules.hpp>
 
+#include <GoSurvey/Terrain/surfacevolume.hpp>
+
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -91,6 +94,14 @@ struct GradingOptimizationPlan {
   std::vector<double> drainXy;  ///< every drain, drawing-local x,y pairs: water that reaches one drains away
   int heldMembers = 0;  ///< not Fixed, but held still by a vertex lock or a Fixed-rim drain
   std::vector<CadDrain> drains;  ///< the drawing's drains: each trial sinks their sumps into the moved group
+  /// ADR-0020, parallel to members: an infill whose mode is Auto, which Drainage may regrade point by point.
+  std::vector<bool> drainable;
+  /// Parallel to members: the infill's own boundary line, which Drainage may regrade vertex by vertex (0: none, the
+  /// boundary is another member's line or Rigid keeps every line), and the line as drawn when the plan was made.
+  std::vector<std::uint64_t> ringLine;
+  std::vector<std::vector<double>> ringLineXyz;
+  std::vector<std::array<double, 2>> lockXy;  ///< every locked vertex, drawing-local
+  std::vector<std::string> memberNames;       ///< parallel to members: the name of the line each is built from
 };
 
 /// One trial: the group's members moved by an offset, the rebuilt daylight lines and the surface they build.
@@ -156,3 +167,45 @@ enum class GradingLineMatch {
 /// Resolves \p group's rules (and the drawing's drain ranges) into \p plan. \p defs is parallel to the members.
 void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
                          const std::vector<const CadGradingDefinition*>& defs, GradingOptimizationPlan* plan);
+
+/// Replaces feature line \p li's vertices in place, keeping its slot, id and attributes. The vertex and flag arrays
+/// are cut on different strides, so both are spliced together and every later line's offset moves by the change in
+/// count.
+void ReplaceFeatureLineVertices(AppCommandState& st, size_t li, const std::vector<double>& xyz,
+                                const std::vector<uint8_t>& elevPt, bool closed);
+
+/// ADR-0020: one infill regraded point by point.
+struct GradingDrainedMember {
+  size_t member = 0;
+  std::vector<double> ring;   ///< its boundary, drawing-local XYZ, with the ends of its edge outlets inserted
+  std::vector<double> spots;  ///< its interior points, drawing-local XYZ
+  std::vector<std::vector<double>> valleys, ridges;  ///< open drawing-local XYZ polylines along the solved surface
+  int points = 0;    ///< interior points traced on the built surface
+  int draining = 0;  ///< of them, the ones whose water reaches a drain or an outlet
+};
+
+/// Level C on top of a level B answer: the moved group with its Auto infills regraded so every point drains.
+struct GradingDrainageOutcome {
+  bool ran = false;        ///< false: nothing was regraded, and message says why
+  bool succeeded = false;  ///< every condition met and every traced point drains
+  std::string message;
+  std::vector<GradingDrainedMember> members;
+  MoveTrial trial;         ///< the answer's trial with the regraded infills, built
+  SurfaceVolumeResult volumes;
+  int unreachable = 0;     ///< points with no path to an outlet they may use
+  double worstMissFt = 0.0;
+};
+
+/// Regrades \p plan's drainable infills on top of \p move so every point drains to an outlet, then holds the group's
+/// net at \p targetNetFt3 (ADR-0020). \p cancel stops it between solves.
+[[nodiscard]] GradingDrainageOutcome DrainGradingGroup(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                                       const GradingMove& move, double targetNetFt3,
+                                                       const CadGradingOptimizeSettings& settings,
+                                                       const std::atomic<bool>* cancel);
+
+/// Writes \p outcome's ridge and valley lines into the drawing as feature lines named after their infill, removing
+/// the ones an earlier run left on \p group's members, and returns the new ids per drained member (parallel to
+/// outcome.members). Part of Apply's undo step.
+std::vector<std::vector<std::uint64_t>> WriteGradingDrainageLines(AppCommandState& st, const CadSurface& group,
+                                                                  const GradingOptimizationPlan& plan,
+                                                                  const GradingDrainageOutcome& outcome);

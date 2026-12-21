@@ -236,9 +236,8 @@ bool GradingTakeFeatureLine(AppCommandState& st, std::uint64_t id, std::vector<s
   return true;
 }
 
-/// Replace feature line \p li's vertices in place, keeping its slot, id and attributes. The vertex
-/// and flag arrays are cut on different strides, so both are spliced here together and every later
-/// line's offset moves by the change in count.
+}  // namespace
+
 void ReplaceFeatureLineVertices(AppCommandState& st, size_t li, const std::vector<double>& xyz,
                                 const std::vector<uint8_t>& elevPt, bool closed) {
   const int a = st.drawing.featureLineOffsets[li];
@@ -256,6 +255,8 @@ void ReplaceFeatureLineVertices(AppCommandState& st, size_t li, const std::vecto
     st.drawing.featureLineOffsets[k] += n - (b - a);
   st.drawing.featureLineClosed[li] = static_cast<uint8_t>(closed ? 1 : 0);
 }
+
+namespace {
 
 /// Snapshot the strips between corresponding baseline and daylight stations.
 CadGradingGroupMember BakeGradingMember(const AppCommandState &st,
@@ -427,6 +428,8 @@ void BuildGradingDaylight(AppCommandState& st, std::vector<std::string>& log) {
       rebuilt.mode = it->mode;  // ADR-0019: how it may move is the user's, not the grading's
       rebuilt.edge = it->edge;
       rebuilt.spots = it->spots;
+      rebuilt.breaklines = it->breaklines;
+      rebuilt.breaklineIds = it->breaklineIds;
       rebuilt.outlets = it->outlets;
       candidate.gradingMembers[static_cast<size_t>(
           it - group.gradingMembers.begin())] = std::move(rebuilt);
@@ -1130,6 +1133,21 @@ void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name,
           infill.edge = old.edge;
           infill.spots = old.spots;
           infill.outlets = old.outlets;
+          // ADR-0020: ridge and valley lines re-read from the drawing, so a hand edit to one takes; a deleted one
+          // drops out.
+          std::vector<std::vector<double>> lines;
+          for (const std::uint64_t id : old.breaklineIds) {
+            const int li = FindEntityIndexById(st.drawing.featureLineAttrs, id);
+            if (li < 0 || static_cast<size_t>(li) + 1 >= st.drawing.featureLineOffsets.size()) continue;
+            const int a = st.drawing.featureLineOffsets[static_cast<size_t>(li)];
+            const int b = st.drawing.featureLineOffsets[static_cast<size_t>(li) + 1];
+            if (b - a < 2) continue;
+            lines.emplace_back(st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(a) * 3,
+                               st.drawing.featureLineVerts.begin() + static_cast<std::ptrdiff_t>(b) * 3);
+            infill.breaklineIds.push_back(id);
+          }
+          if (!lines.empty())
+            infill.breaklines = std::make_shared<const std::vector<std::vector<double>>>(std::move(lines));
         }
     candidates[target].gradingMembers.push_back(std::move(infill));
   }

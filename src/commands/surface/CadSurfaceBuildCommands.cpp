@@ -1285,6 +1285,15 @@ bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members,
       AppendChainConstraints(chain, true, in.constraints, &in.constraintSourceIds, member.gradingId);
       in.cullLoops.push_back(std::move(loop));
     }
+    if (member.breaklines)  // ADR-0020: ridge and valley lines hold the regraded surface's folds
+      for (const auto& line : *member.breaklines) {
+        if (line.size() < 6 || line.size() % 3 != 0 ||
+            !std::all_of(line.begin(), line.end(), [](double v) { return std::isfinite(v); }))
+          return refuse("invalid grading ridge or valley line");
+        ResolvedChain chain;
+        for (size_t v = 0; v < line.size(); v += 3) chain.verts.push_back({line[v] + in.originX, line[v + 1] + in.originY, line[v + 2]});
+        AppendChainConstraints(chain, false, in.constraints, &in.constraintSourceIds, member.gradingId);
+      }
     if (!member.spots) continue;
     const auto& spots = *member.spots;
     if (spots.size() % 3 != 0 || !std::all_of(spots.begin(), spots.end(), [](double v) { return std::isfinite(v); }))
@@ -1301,7 +1310,6 @@ bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members,
 }
 
 void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& in) {
-  constexpr int kRimPoints = 16;  ///< points on the sump's rim circle
   std::vector<const CadDrain*> sumps;
   for (const CadDrain& d : drains)
     if (d.sumpDepthFt > 0.0 && d.sumpRadiusFt > 0.0) sumps.push_back(&d);
@@ -1361,8 +1369,10 @@ void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& i
   }
   in.constraints = std::move(split);
   if (!in.constraintSourceIds.empty()) in.constraintSourceIds = std::move(splitIds);
-  // Explicit grading spots describe the finished grade. A generated sump point at a spot would compete with it.
+  // Explicit grading spots describe the grade a sump is cut into, as the breaklines do (ADR-0020), so they sink with
+  // it. A generated sump point at a spot would compete with it.
   const auto authoredSpots = in.pts.size();
+  for (TinInputPoint& p : in.pts) p.z -= dip(p.x, p.y);
   const auto onNode = [&nodes](double x, double y) {
     return std::any_of(nodes.begin(), nodes.end(), [x, y](const std::array<double, 2>& n) {
       return std::hypot(n[0] - x, n[1] - y) <= kTinPlanEpsilon;
@@ -1378,10 +1388,10 @@ void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& i
     if (!atSpot && !onNode(x, y) && grade.elevationAt(x - in.originX, y - in.originY, &z))
       in.pts.push_back({x, y, z - dip(x, y)});
   };
-  const double turn = 2.0 * std::acos(-1.0) / kRimPoints;
+  const double turn = 2.0 * std::acos(-1.0) / kGradingSumpRimPoints;
   for (const Sump& s : on) {
     add(s.x, s.y);
-    for (int k = 0; k < kRimPoints; ++k) add(s.x + s.radius * std::cos(k * turn), s.y + s.radius * std::sin(k * turn));
+    for (int k = 0; k < kGradingSumpRimPoints; ++k) add(s.x + s.radius * std::cos(k * turn), s.y + s.radius * std::sin(k * turn));
   }
 }
 
