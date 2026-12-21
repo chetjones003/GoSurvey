@@ -145,37 +145,44 @@ static QColor RibbonStyleInk(const std::string& storage) {
   return QColor::fromRgbF(rgb[0], rgb[1], rgb[2]);
 }
 
-// One layer row as the ribbon list shows it: on/off bulb, thaw/freeze sun or snowflake, lock, colour swatch.
-static QIcon RibbonLayerRowIcon(const CadLayerRow& row) {
-  constexpr int kGlyph = 16;
-  constexpr int kGap = 3;
-  constexpr int kWidth = kGlyph * 4 + kGap * 3;
+// One layer row swatch: a crisp 12x12 colour chip so full layer names stay readable in the ribbon combo.
+static QIcon RibbonLayerSwatchIcon(const QColor& swatch) {
+  constexpr int kSize = 14;
   const qreal scale = std::max<qreal>(2.0, std::ceil(qApp->devicePixelRatio()));
-  QPixmap pixmap(QSize(kWidth, kGlyph) * scale);
+  QPixmap pixmap(QSize(kSize, kSize) * scale);
   pixmap.setDevicePixelRatio(scale);
   pixmap.fill(Qt::transparent);
   QPainter painter(&pixmap);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  const auto cell = [&](int index) { return QRectF(index * (kGlyph + kGap), 0, kGlyph, kGlyph); };
-  PaintLayerGlyph(painter, cell(0), LayerGlyph::On, row.on);
-  PaintLayerGlyph(painter, cell(1), LayerGlyph::Frozen, row.frozen);
-  PaintLayerGlyph(painter, cell(2), LayerGlyph::Locked, row.locked);
-  // Layer colour swatch.
-  {
-    const QRectF r = cell(3);
-    painter.setPen(QPen(RibbonUsesLightChrome() ? QColor(24, 34, 46, 75) : QColor(255, 255, 255, 75), 1.0));
-    painter.setBrush(RibbonStyleInk(row.color));
-    painter.drawRoundedRect(QRectF(r.left() + 2, r.top() + 2, 12, 12), 2.5, 2.5);
-  }
+  painter.setPen(QPen(RibbonUsesLightChrome() ? QColor(24, 34, 46, 75) : QColor(255, 255, 255, 75), 1.0));
+  painter.setBrush(swatch);
+  painter.drawRoundedRect(QRectF(1.0, 1.0, 12.0, 12.0), 3.0, 3.0);
   painter.end();
   return QIcon(pixmap);
 }
 
-// Fill a layer combo with one icon per row; the list and the combo's closed face use the same icon.
+static QIcon RibbonLayerRowIcon(const CadLayerRow& row) {
+  return RibbonLayerSwatchIcon(RibbonStyleInk(row.color));
+}
+
+static QString RibbonFriendlyColorName(const QColor& c) {
+  struct Named { const char* name; int r, g, b; };
+  static constexpr Named kKnown[] = {
+      {"Red", 255, 0, 0}, {"Yellow", 255, 255, 0}, {"Green", 0, 255, 0},
+      {"Cyan", 0, 255, 255}, {"Blue", 0, 0, 255}, {"Magenta", 255, 0, 255},
+      {"White", 255, 255, 255}, {"Black", 0, 0, 0}, {"Gray", 128, 128, 128}};
+  for (const auto& k : kKnown) {
+    if (std::abs(c.red() - k.r) <= 12 && std::abs(c.green() - k.g) <= 12 && std::abs(c.blue() - k.b) <= 12)
+      return QString::fromLatin1(k.name);
+  }
+  return QStringLiteral("Custom");
+}
+
+// Fill a layer combo with a clean colour swatch per row so full layer names are never truncated.
 static void RibbonFillLayerCombo(QComboBox* combo, const std::vector<CadLayerRow>& layers, const QString& selected) {
   const QSignalBlocker block(combo);
   combo->clear();
-  combo->setIconSize(QSize(16 * 4 + 3 * 3, 16));
+  combo->setIconSize(QSize(14, 14));
   for (const auto& row : layers)
     combo->addItem(RibbonLayerRowIcon(row), Text(row.name.c_str()));
   if (layers.empty()) {  // a drawing with no layer table still has layer "0"
@@ -1375,18 +1382,13 @@ void EditorWindow::BuildRibbonPages() {
   ribbon->setUsesScrollButtons(false); ribbon->setElideMode(Qt::ElideNone);
   ribbon->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); ribbon->setMinimumWidth(0);
   ribbon->setFixedHeight(kRibbonHeight);
-  const QStringList names = {"Home", "Insert", "Annotate", "View", "Manage", "Output", "Survey", "Modeling",
+  const QStringList names = {"Home", "Survey", "Insert", "Annotate", "View", "Output", "Modeling",
       "Layout", "SurfaceCtx", "SurveyPointCtx", "PointCloudCtx", "BlockEditor", "GeolocationCtx", "PdfCtx", "HatchCtx",
       "AlignmentCtx", "FeatureLineCtx", "TextEditorCtx", "TestBlock"};
   for (const auto& name : names) {
     auto* page = new RibbonPage(ribbon); page->setObjectName("ribbonPage_" + name); page->setProperty("ribbonTab", name);
     QStringList panels;
     for (const auto& item : qtribbon::kButtons) if (Text(item.tab) == name && !panels.contains(Text(item.panel))) panels.append(Text(item.panel));
-    if (name == "Manage") {
-      auto* layout = qobject_cast<QHBoxLayout*>(page->layout());
-      auto* note = new QLabel("Data shortcuts, action recorder, CAD standards and Dynamo are not available in GoSurvey 0.7.2.", page);
-      note->setWordWrap(true); note->setMinimumWidth(600); note->setMaximumWidth(600); layout->insertWidget(0, note);
-    }
     if (name == "PointCloudCtx") panels.prepend("Point Cloud Display");
     if (name == "PointCloudCtx") panels.append("Centerline Fit");
     if (name == "HatchCtx") panels.append("Hatch");
@@ -1413,14 +1415,12 @@ void EditorWindow::BuildRibbonPages() {
         actions.append(action);
         auto* button = new QToolButton(panel); button->setObjectName("tool_" + Text(item.id).mid(2)); button->setDefaultAction(action);
         button->setAutoRaise(true); button->setAttribute(Qt::WA_AlwaysShowToolTips); button->setAccessibleName(Text(item.label).replace('\n', ' '));
-        const bool iconOnly = name == "Home" && !item.large && (panelName == "Draw" || panelName == "Modify" || panelName == "Palettes");
-        button->setToolButtonStyle(item.large ? Qt::ToolButtonTextUnderIcon : iconOnly ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+        button->setToolButtonStyle(item.large ? Qt::ToolButtonTextUnderIcon : Qt::ToolButtonTextBesideIcon);
         button->setIconSize(item.large ? QSize(32, 32) : QSize(20, 20));
         if (item.large) {
           if (row) { ++col; row = 0; }
-          button->setMinimumWidth(46); button->setFixedHeight(62); grid->addWidget(button, 0, col++, 3, 1);
+          button->setMinimumWidth(52); button->setFixedHeight(62); grid->addWidget(button, 0, col++, 3, 1);
         } else {
-          if (iconOnly) button->setFixedWidth(24);
           button->setFixedHeight(20); grid->addWidget(button, row++, col);
           if (row == 3) { row = 0; ++col; }
         }
@@ -1497,15 +1497,40 @@ void EditorWindow::BuildRibbonPages() {
         grid->addWidget(result, 0, col++, 1, 1); return result;
       };
       if (name == "Home" && panelName == "Layers") {
-        auto* layer = combo("ribbonLayer", {}); layer->setFixedHeight(20); layer->view()->setMinimumWidth(340);
+        auto* layer = combo("ribbonLayer", {}); layer->setMinimumWidth(180); layer->setMaximumWidth(220); layer->setFixedHeight(24); layer->view()->setMinimumWidth(260);
         connect(layer, &QComboBox::textActivated, this, [this](const QString& value) { CadRibbonPickLayer(m_State, value.toUtf8().toStdString(), m_Log); Refresh(); });
-        auto* color = combo("ribbonColor", {"ByLayer", "ByBlock", "Red", "Yellow", "Green", "Cyan", "Blue", "Magenta", "White"});
-        color->setFixedHeight(20);
-        color->setEditable(true); color->lineEdit()->setReadOnly(true);
-        for (int i = 2; i < color->count(); ++i) { QPixmap swatch(14, 14); swatch.fill(QColor(color->itemText(i))); color->setItemIcon(i, QIcon(swatch)); }
-        grid->removeWidget(color); grid->addWidget(color, 1, col - 2); --col;
-        grid->setVerticalSpacing(3);
+        auto* togglesRow = new QWidget(panel);
+        auto* toggles = new QHBoxLayout(togglesRow);
+        toggles->setContentsMargins(0, 0, 0, 0); toggles->setSpacing(4);
+        auto makeLayerToggle = [&](const char* objName, const char* iconFile, const char* tip, auto mutate) {
+          auto* btn = new QToolButton(togglesRow);
+          btn->setObjectName(objName); btn->setCheckable(true); btn->setAutoRaise(true);
+          btn->setFixedSize(26, 22); btn->setIconSize(QSize(15, 15));
+          btn->setIcon(CadCommandIcon(iconFile)); btn->setProperty("cadIcon", iconFile);
+          btn->setToolTip(tip);
+          connect(btn, &QToolButton::clicked, this, [this, mutate] {
+            const std::string target = CadSelectionLayer(m_State).empty() ? m_State.drawing.currentLayer : CadSelectionLayer(m_State);
+            for (auto& row : m_State.drawing.drawingLayerTable) {
+              if (_stricmp(row.name.c_str(), target.c_str()) == 0) { mutate(row); ++m_State.cadGpuRevision; break; }
+            }
+            Refresh();
+          });
+          toggles->addWidget(btn);
+        };
+        makeLayerToggle("ribbonLayerOn", "layer-light.svg", "Toggle active layer visibility (On/Off)", [](CadLayerRow& r) { r.on = !r.on; });
+        makeLayerToggle("ribbonLayerFreeze", "layer-freeze.svg", "Toggle active layer Freeze/Thaw", [](CadLayerRow& r) { r.frozen = !r.frozen; });
+        makeLayerToggle("ribbonLayerLock", "layer-lock.svg", "Toggle active layer Lock/Unlock", [](CadLayerRow& r) { r.locked = !r.locked; });
+        auto* color = new QComboBox(togglesRow); color->setObjectName("ribbonColor");
+        color->addItems({"ByLayer", "ByBlock", "Red", "Yellow", "Green", "Cyan", "Blue", "Magenta", "White"});
+        color->setAccessibleName("Color"); color->setToolTip("Active color");
+        color->setFixedHeight(22); color->setMinimumWidth(92); color->setMaxVisibleItems(14);
+        color->setStyleSheet(PopupComboStyleSheet());
+        color->setIconSize(QSize(12, 12));
+        for (int i = 2; i < color->count(); ++i) color->setItemIcon(i, RibbonLayerSwatchIcon(QColor(color->itemText(i))));
         connect(color, &QComboBox::textActivated, this, [this](const QString& value) { CadRibbonPickColor(m_State, value.toUtf8().toStdString(), m_Log); Refresh(); });
+        toggles->addWidget(color, 1);
+        grid->addWidget(togglesRow, 1, col - 1, 1, 1);
+        grid->setVerticalSpacing(4);
       }
       if (name == "View" && panelName == "View") {
         auto* style = combo("ribbonVisualStyle", {"2D Wireframe", "Hidden", "Shaded"});
@@ -2022,8 +2047,14 @@ void EditorWindow::RefreshRibbon() {
   };
   QStringList layers; for (const auto& layer : m_State.drawing.drawingLayerTable) layers.append(Text(layer.name.c_str()));
   const auto selectedLayer = CadSelectionLayer(m_State);
+  const std::string activeLayerName = selectedLayer.empty() ? m_State.drawing.currentLayer : selectedLayer;
   if (auto* combo = findChild<QComboBox*>("ribbonLayer"); combo && !combo->hasFocus() && !combo->view()->isVisible())
-    RibbonFillLayerCombo(combo, m_State.drawing.drawingLayerTable, Text((selectedLayer.empty() ? m_State.drawing.currentLayer : selectedLayer).c_str()));
+    RibbonFillLayerCombo(combo, m_State.drawing.drawingLayerTable, Text(activeLayerName.c_str()));
+  if (const auto* activeRow = FindDrawingLayerRowCi(m_State, activeLayerName)) {
+    if (auto* btn = findChild<QToolButton*>("ribbonLayerOn")) { const QSignalBlocker b(btn); btn->setChecked(activeRow->on); }
+    if (auto* btn = findChild<QToolButton*>("ribbonLayerFreeze")) { const QSignalBlocker b(btn); btn->setChecked(activeRow->frozen); }
+    if (auto* btn = findChild<QToolButton*>("ribbonLayerLock")) { const QSignalBlocker b(btn); btn->setChecked(activeRow->locked); }
+  }
   const auto* region = hatch >= 0 ? &m_State.drawing.cadFilledRegions[hatch] : nullptr;
   const auto* attrs = hatch >= 0 && hatch < static_cast<int>(m_State.drawing.cadFilledRegionAttrs.size()) ? &m_State.drawing.cadFilledRegionAttrs[hatch] : nullptr;
   if (auto* combo = findChild<QComboBox*>("ribbonHatchLayer"); combo && !combo->hasFocus() && !combo->view()->isVisible())
@@ -2045,7 +2076,7 @@ void EditorWindow::RefreshRibbon() {
       QPainter painter(&chip); painter.setRenderHint(QPainter::Antialiasing);
       painter.setPen(QPen(color->palette().color(QPalette::Mid), 1)); painter.setBrush(swatch);
       painter.drawRoundedRect(QRectF(0.5, 0.5, 13, 13), 3, 3); painter.end();
-      color->setIcon(QIcon(chip)); color->setText(swatch.name());
+      color->setIcon(QIcon(chip)); color->setText(RibbonFriendlyColorName(swatch));
     }
   }
   if (auto* combo = findChild<QComboBox*>("ribbonColor")) { const QSignalBlocker block(combo); const auto selected = CadSelectionColor(m_State); combo->setCurrentText(Text((selected.empty() ? m_State.drawing.currentColor : selected).c_str())); }

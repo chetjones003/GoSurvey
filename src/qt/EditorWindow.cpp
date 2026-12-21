@@ -320,9 +320,17 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   m_Viewport->cursorChanged = [this](double x, double y, double z) {
     m_DynamicCursor = {x + m_State.drawing.worldDocumentOriginX, y + m_State.drawing.worldDocumentOriginY, z};
     const auto local = ucs::WorldToTypedPoint(m_State.activeUcs, m_DynamicCursor);  // as typed (#1797)
-    const QString readout = QString("%1  X %2   Y %3   Z %4").arg(CadUcsIsWorld(m_State) ? "WCS" : "UCS")
-        .arg(local.x, 0, 'f', 4).arg(local.y, 0, 'f', 4).arg(local.z, 0, 'f', 4)
-        + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   |   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
+    const int prec = std::clamp(m_State.displayLinearPrecision, 0, 6);
+    const QLocale loc;
+    const QString unit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(m_State.drawing.drawingInsUnits));
+    const QString unitSuffix = unit.isEmpty() ? QString() : QStringLiteral(" ") + unit;
+    const QString readout = QString("%1  N %2   E %3   Z %4%5")
+        .arg(CadUcsIsWorld(m_State) ? "WCS" : "UCS")
+        .arg(loc.toString(local.y, 'f', prec))
+        .arg(loc.toString(local.x, 'f', prec))
+        .arg(loc.toString(local.z, 'f', prec))
+        .arg(unitSuffix)
+        + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   ·   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
     // Elided, never clipped: a coordinate missing its first digits would read as a valid one.
     m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->contentsRect().width()));
     m_Coordinates->setToolTip(readout);
@@ -370,7 +378,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   statusBar()->setSizeGripEnabled(false);
   BuildDraftingInput();
   auto* grid = new QToolButton(this);
-  grid->setObjectName("draftGrid"); grid->setText("GRID"); grid->setCheckable(true); grid->setChecked(true);
+  grid->setObjectName("draftGrid"); grid->setText("Grid"); grid->setCheckable(true); grid->setChecked(true);
+  grid->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  grid->setIcon(CadCommandIcon("grid.svg"));
+  grid->setIconSize(QSize(14, 14));
+  grid->setProperty("cadIcon", "grid.svg");
   grid->setProperty("draftingMode", true);
   statusBar()->addPermanentWidget(grid);
   connect(grid, &QToolButton::toggled, this, [this](bool on) { m_Viewport->SetGrid(on); });
@@ -391,7 +403,11 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   // The model-space zoom presets (REQ-458) are replaced by the annotation scale control (D-2026-11-06-a):
   // choosing a scale resizes annotative objects and never moves the view.
   auto* multiSelect = new QToolButton(this);
-  multiSelect->setText("MULTI"); multiSelect->setCheckable(true);
+  multiSelect->setText("Multi"); multiSelect->setCheckable(true);
+  multiSelect->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  multiSelect->setIcon(CadCommandIcon("layers.svg"));
+  multiSelect->setIconSize(QSize(14, 14));
+  multiSelect->setProperty("cadIcon", "layers.svg");
   multiSelect->setProperty("draftingMode", true);
   multiSelect->setChecked(m_State.multiSelectionEnabled);
   multiSelect->setAccessibleName("Multi Selection");

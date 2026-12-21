@@ -121,9 +121,13 @@ QString OptionSeparator(bool dark) {
 }  // namespace
 
 void EditorWindow::BuildDraftingInput() {
-  const auto mode = [this](const char* name, const char* label, int key, bool AppCommandState::*member) {
+  const auto mode = [this](const char* name, const char* label, const char* icon, int key, bool AppCommandState::*member) {
     auto* button = new QToolButton(this);
     button->setObjectName(name); button->setText(label); button->setCheckable(true);
+    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    button->setIcon(CadCommandIcon(icon));
+    button->setIconSize(QSize(14, 14));
+    button->setProperty("cadIcon", icon);
     button->setProperty("draftingMode", true);
     button->setToolTip(QString("%1 (F%2)").arg(label).arg(key - Qt::Key_F1 + 1));
     button->setProperty("draftingKey", key);
@@ -136,11 +140,11 @@ void EditorWindow::BuildDraftingInput() {
     });
     return button;
   };
-  mode("draftOrtho", "ORTHO", Qt::Key_F8, &AppCommandState::orthoMode);
-  auto* polar = mode("draftPolar", "POLAR", Qt::Key_F10, &AppCommandState::polarMode);
-  mode("draftOsnap", "OSNAP", Qt::Key_F3, &AppCommandState::objectSnapEnabled);
-  mode("draft3dSnap", "3D OSNAP", Qt::Key_F4, &AppCommandState::objectSnap3dEnabled);
-  mode("draftOtrack", "OTRACK", Qt::Key_F11, &AppCommandState::objectSnapTracking);
+  mode("draftOrtho", "Ortho", "draft-ortho.svg", Qt::Key_F8, &AppCommandState::orthoMode);
+  auto* polar = mode("draftPolar", "Polar", "draft-polar.svg", Qt::Key_F10, &AppCommandState::polarMode);
+  mode("draftOsnap", "Snap", "snap.svg", Qt::Key_F3, &AppCommandState::objectSnapEnabled);
+  mode("draft3dSnap", "3D Snap", "solid-box.svg", Qt::Key_F4, &AppCommandState::objectSnap3dEnabled);
+  mode("draftOtrack", "Track", "draft-track.svg", Qt::Key_F11, &AppCommandState::objectSnapTracking);
   polar->setContextMenuPolicy(Qt::CustomContextMenu);
   polar->setToolTip("Polar tracking (F10). Right-click for increment and additional angles.");
   connect(polar, &QWidget::customContextMenuRequested, this, [this] { ShowPolarSettings(); });
