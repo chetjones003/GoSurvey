@@ -1960,7 +1960,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   depthForOverlay();
   clipForOverlay();  // REQ-341: UI is never clipped away — the TIN surface passes below turn it back on
 
-  // --- Hover highlight (3-layer soft blue glow + crisp ice-blue core, drawn before selection) ---
+  // --- Hover highlight (3-layer soft warm amber glow + crisp light-amber core, drawn before selection) ---
   if (hoverLines && !hoverLines->empty() && hoverLines->size() % 6 == 0) {
     std::vector<float> hvLineRel;
     ConvertLineVertsWorldToView(*hoverLines, viewAnchorX, viewAnchorY, &hvLineRel);
@@ -1971,14 +1971,14 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_LINE_SMOOTH);
     glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
-    glUniform4f(locCol, 0.561f, 0.827f, 1.0f, 0.08f);  // #8fd3ff outer whisper halo
-    SetLineWidth(8.0f);
+    glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.06f);  // #f29b44 outer whisper halo
+    SetLineWidth(7.5f);
     DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
-    glUniform4f(locCol, 0.561f, 0.827f, 1.0f, 0.20f);  // #8fd3ff inner soft glow
-    SetLineWidth(4.5f);
+    glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.15f);  // #f29b44 inner soft glow
+    SetLineWidth(4.0f);
     DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
-    glUniform4f(locCol, 0.769f, 0.918f, 1.0f, 1.0f);   // #c4eaff crisp core
-    SetLineWidth(1.8f);
+    glUniform4f(locCol, 1.0f, 0.831f, 0.620f, 1.0f);     // #ffd49e crisp hover core
+    SetLineWidth(1.6f);
     DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
     glDisable(GL_LINE_SMOOTH);
     glDisable(GL_BLEND);
@@ -2001,14 +2001,14 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
       glEnable(GL_LINE_SMOOTH);
       glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
-      glUniform4f(locCol, 0.561f, 0.827f, 1.0f, 0.08f);
-      SetLineWidth(8.0f);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.06f);
+      SetLineWidth(7.5f);
       DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
-      glUniform4f(locCol, 0.561f, 0.827f, 1.0f, 0.20f);
-      SetLineWidth(4.5f);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.15f);
+      SetLineWidth(4.0f);
       DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
-      glUniform4f(locCol, 0.769f, 0.918f, 1.0f, 1.0f);
-      SetLineWidth(1.8f);
+      glUniform4f(locCol, 1.0f, 0.831f, 0.620f, 1.0f);
+      SetLineWidth(1.6f);
       DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
       glDisable(GL_LINE_SMOOTH);
       glDisable(GL_BLEND);
