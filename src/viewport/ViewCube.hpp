@@ -159,9 +159,9 @@ inline float WrapDeg(float deg) {
     const float rad = deg * kDeg;
     return {cx + std::cos(rad) * s.arrowRadius, cy - std::sin(rad) * s.arrowRadius};
   };
-  s.turnCcw = collarMidAt((Scene::kCollarStartDeg + Scene::kCollarSplit1Deg) * 0.5f);
+  s.turnCw = collarMidAt((Scene::kCollarStartDeg + Scene::kCollarSplit1Deg) * 0.5f);
   s.home = collarMidAt((Scene::kCollarSplit1Deg + Scene::kCollarSplit2Deg) * 0.5f);
-  s.turnCw = collarMidAt((Scene::kCollarSplit2Deg + Scene::kCollarEndDeg) * 0.5f);
+  s.turnCcw = collarMidAt((Scene::kCollarSplit2Deg + Scene::kCollarEndDeg) * 0.5f);
   s.homeRadius = s.arrowBand;
 
   float R[16];
@@ -260,9 +260,9 @@ struct Hit {
   if (dist >= s.collarInnerRadius - 1.5f && dist <= s.collarOuterRadius + 2.5f) {
     const float deg = detail::WrapDeg(std::atan2(dy, dx) / detail::kDeg);
     if (deg >= Scene::kCollarStartDeg && deg <= Scene::kCollarEndDeg) {
-      if (deg < Scene::kCollarSplit1Deg) return {Part::TurnCcw, -1};
+      if (deg < Scene::kCollarSplit1Deg) return {Part::TurnCw, -1};   // left button rotates scene left
       if (deg <= Scene::kCollarSplit2Deg) return {Part::Home, -1};
-      return {Part::TurnCw, -1};
+      return {Part::TurnCcw, -1};                                     // right button rotates scene right
     }
   }
   // Test the 6 orbital axis nodes near-to-far so clicking any visible orb hits that exact orientation.

@@ -111,10 +111,10 @@ void DrawLensCollar(QPainter& painter, const viewcube::Scene& s, const viewcube:
 
   // Warm-amber highlight fill on whichever radial segment is hovered.
   if (collarHot) {
-    const double segA = hover.part == Part::TurnCcw
+    const double segA = hover.part == Part::TurnCw
         ? Scene::kCollarStartDeg
         : (hover.part == Part::Home ? Scene::kCollarSplit1Deg : Scene::kCollarSplit2Deg);
-    const double segB = hover.part == Part::TurnCcw
+    const double segB = hover.part == Part::TurnCw
         ? Scene::kCollarSplit1Deg
         : (hover.part == Part::Home ? Scene::kCollarSplit2Deg : Scene::kCollarEndDeg);
     const QPainterPath activeSeg = AnnularSectorPath(c, rIn, rOut, segA, segB);
@@ -139,13 +139,13 @@ void DrawLensCollar(QPainter& painter, const viewcube::Scene& s, const viewcube:
                       1.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
   painter.drawPath(fullCollar);
 
-  // Icons inside each curved segment.
+  // Icons inside each curved segment: left rotates scene left (TurnCw), right rotates scene right (TurnCcw).
   const QColor idleInk(194, 210, 222);
   DrawCollarRotateGlyph(painter, c, midR, (Scene::kCollarStartDeg + Scene::kCollarSplit1Deg) * 0.5, true,
-                        hover.part == Part::TurnCcw ? accent : idleInk);
+                        hover.part == Part::TurnCw ? accent : idleInk);
   DrawHomeGlyph(painter, ToQt(s.home), hover.part == Part::Home ? accent : idleInk);
   DrawCollarRotateGlyph(painter, c, midR, (Scene::kCollarSplit2Deg + Scene::kCollarEndDeg) * 0.5, false,
-                        hover.part == Part::TurnCw ? accent : idleInk);
+                        hover.part == Part::TurnCcw ? accent : idleInk);
 }
 
 struct FaceVisual {
