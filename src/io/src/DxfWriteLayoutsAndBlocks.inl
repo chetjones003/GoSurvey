@@ -63,7 +63,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
                                   uint64_t* nextHandle, std::vector<DxfOutPair>* out, size_t* nWritten,
                                   size_t* nBlockRefsSkipped, bool textFromTop = true) {
   constexpr double kPiD = 3.14159265358979323846;
-  auto num = [](double v) { return std::to_string(v); };
+  auto num = [](double v) { return DxfFormatDouble(v); };
   struct Common {
     std::string layer, ltype, aci, trueColor, lw, tr;
     bool hasTr = false;
@@ -251,9 +251,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     flush(v);
   }
   const auto exactText = [](float v) {  // a normal is an angle: every digit counts (REQ-312)
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), "%.17g", static_cast<double>(v));
-    return std::string(buf);
+    return DxfFormatDouble(static_cast<double>(v));
   };
   for (size_t i = 0; i < L.paperTexts.size(); ++i) {
     const CadAnnotation& an = L.paperTexts[i];

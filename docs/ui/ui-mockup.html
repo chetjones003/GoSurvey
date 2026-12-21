@@ -1,0 +1,368 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+:root{
+  --bg0:#10171d; --bg1:#161f26; --bg2:#1b252d; --bg3:#223039; --line:#2a3842; --line2:#34444f;
+  --tx:#e4e8eb; --tx2:#98a6b0; --tx3:#6d7c87; --acc:#f29b44; --accDim:#f29b4426; --sel:#f29b44; --hov:#8fd3ff;
+}
+html,body{margin:0;background:transparent}
+#fit{width:100%;position:relative;overflow:hidden}
+#app{width:1440px;height:900px;transform-origin:0 0;position:absolute;left:0;top:0;
+  background:var(--bg1);color:var(--tx);font:13px/1.35 "Segoe UI",Inter,Arial,sans-serif;border-radius:10px;overflow:hidden;
+  box-shadow:0 10px 40px #0007}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.i.l{width:32px;height:32px;stroke-width:1.5}
+svg.i.s{width:16px;height:16px}
+.row{display:flex;align-items:center}
+/* title */
+.title{height:40px;padding:0 10px;gap:14px;background:var(--bg0);border-bottom:1px solid var(--line)}
+.logo{width:24px;height:24px;border-radius:6px;background:var(--acc);color:#1a1208;font-weight:800;font-size:11px;display:grid;place-items:center}
+.appbtn{gap:6px;font-weight:600}
+.qa{gap:4px;color:var(--tx2)} .qa .b{padding:5px;border-radius:6px}
+.doc{position:absolute;left:0;right:0;text-align:center;pointer-events:none;color:var(--tx2)}
+.doc b{color:var(--tx);font-weight:600}
+.win{margin-left:auto;gap:18px;color:var(--tx2)}
+/* ribbon */
+.tabs{height:32px;padding:0 12px;gap:2px;background:var(--bg0)}
+.tab{padding:6px 12px;color:var(--tx2);border-radius:6px 6px 0 0;font-weight:500}
+.tab.on{color:var(--tx);background:var(--bg2);box-shadow:inset 0 2px 0 var(--acc)}
+.ribbon{height:96px;background:var(--bg2);border-bottom:1px solid var(--line);display:flex;padding:6px 8px 0}
+.grp{display:flex;flex-direction:column;padding:0 10px;border-right:1px solid var(--line)}
+.grp:last-child{border-right:none}
+.gbody{display:flex;gap:4px;flex:1}
+.gname{font-size:11px;color:var(--tx3);text-align:center;padding:2px 0 5px;letter-spacing:.02em}
+.big{width:66px;display:flex;flex-direction:column;align-items:center;gap:5px;padding:6px 2px;border-radius:7px;color:var(--tx);font-size:12px;text-align:center;line-height:1.15}
+.big svg{color:var(--tx)}
+.big.acc svg{color:var(--acc)}
+.col{display:flex;flex-direction:column;gap:1px}
+.sm{display:flex;align-items:center;gap:7px;padding:3px 8px 3px 6px;border-radius:6px;font-size:12px;color:var(--tx);white-space:nowrap}
+.sm svg{color:var(--tx2)}
+.sm.hov{background:var(--bg3)}
+.layer{display:flex;flex-direction:column;gap:6px;padding-top:4px;width:200px}
+.dd{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:1px solid var(--line2);border-radius:6px;background:var(--bg1);font-size:12px}
+.sw{width:12px;height:12px;border-radius:3px;flex:none}
+.dd .chev{margin-left:auto;color:var(--tx3)}
+.tog{display:flex;gap:4px}
+.tog span{width:28px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--tx2);background:var(--bg1);border:1px solid var(--line)}
+/* doc tabs */
+.dtabs{height:34px;background:var(--bg1);padding:0 8px;gap:2px;border-bottom:1px solid var(--line)}
+.dt{height:26px;padding:0 10px;gap:8px;border-radius:6px;color:var(--tx2);display:flex;align-items:center}
+.dt.on{background:var(--bg2);color:var(--tx);border:1px solid var(--line2)}
+.dt .x{color:var(--tx3)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--acc)}
+/* body */
+.body{display:flex;height:634px}
+.panel{width:272px;background:var(--bg2);display:flex;flex-direction:column;border-right:1px solid var(--line)}
+.panel.r{border-right:none;border-left:1px solid var(--line)}
+.ph{height:38px;padding:0 12px;gap:8px;border-bottom:1px solid var(--line);font-weight:600}
+.ph .sp{margin-left:auto;color:var(--tx3);display:flex;gap:10px}
+.selhead{margin:10px 10px 4px;padding:10px 12px;border-radius:8px;background:var(--accDim);border:1px solid #f29b4455}
+.selhead .t{font-weight:600}
+.selhead .s{color:var(--tx2);font-size:12px}
+.sec{margin:8px 10px 0;font-size:11px;font-weight:600;color:var(--tx3);letter-spacing:.08em;text-transform:uppercase;padding:6px 2px}
+.kv{display:flex;align-items:center;margin:0 10px;height:30px;border-bottom:1px solid #2a384280;font-size:12.5px}
+.kv .k{color:var(--tx2);width:96px}
+.kv .v{flex:1;display:flex;align-items:center;gap:8px;justify-content:flex-end;font-variant-numeric:tabular-nums}
+.kv .v.l{justify-content:flex-start}
+.u{color:var(--tx3);margin-left:3px}
+.search{margin:10px;height:30px;border-radius:7px;border:1px solid var(--line2);background:var(--bg1);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--tx3);font-size:12px}
+.seg{margin:10px 10px 0;display:flex;background:var(--bg1);border:1px solid var(--line);border-radius:8px;padding:3px}
+.seg span{flex:1;text-align:center;padding:4px 0;border-radius:6px;color:var(--tx2);font-size:12px}
+.seg span.on{background:var(--bg3);color:var(--tx)}
+.tree{margin:4px 6px}
+.tr{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;font-size:12.5px}
+.tr svg{color:var(--tx2)}
+.tr .n{margin-left:auto;color:var(--tx3);font-variant-numeric:tabular-nums;font-size:12px}
+.tr.ind{padding-left:30px}
+.tr.on{background:var(--bg3)}
+/* viewport */
+.vp{flex:1;position:relative;background:var(--bg0);overflow:hidden}
+.chip{position:absolute;left:12px;top:12px;height:28px;padding:0 10px;gap:8px;border-radius:8px;background:#161f26e6;border:1px solid var(--line2);color:var(--tx2);font-size:12px;display:flex;align-items:center}
+.chip b{color:var(--tx);font-weight:600}
+.nav{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:2px;padding:3px;border-radius:8px;background:#161f26e6;border:1px solid var(--line2)}
+.nav span{width:30px;height:30px;display:grid;place-items:center;color:var(--tx2);border-radius:6px}
+.fab{position:absolute;display:flex;gap:2px;padding:4px;border-radius:10px;background:#1b252df2;border:1px solid var(--line2);box-shadow:0 8px 24px #0008}
+.fab span{display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:7px;font-size:12px;color:var(--tx)}
+.fab span svg{color:var(--tx2)}
+.fab span.p{background:var(--acc);color:#1a1208;font-weight:600}
+.fab span.p svg{color:#1a1208}
+.fab .div{width:1px;background:var(--line2);margin:3px 2px;padding:0}
+.tip{position:absolute;padding:4px 8px;border-radius:6px;background:#0b1015ee;border:1px solid var(--line2);font-size:11.5px;color:var(--tx)}
+.tip i{color:var(--tx3);font-style:normal}
+.cmd{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;width:520px;height:36px;border-radius:10px;background:#161f26f2;border:1px solid var(--line2);display:flex;align-items:center;gap:10px;padding:0 12px;color:var(--tx3);box-shadow:0 8px 24px #0007}
+.cmd .k{margin-left:auto;font-size:11px;border:1px solid var(--line2);border-radius:4px;padding:1px 6px;color:var(--tx2)}
+.toast{position:absolute;right:14px;bottom:62px;display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:10px;background:#223039f5;border:1px solid var(--line2);box-shadow:0 8px 24px #0008;font-size:12.5px}
+.toast .ok{color:#7fd1a0}
+.toast .undo{color:var(--acc);font-weight:600}
+.toast .x{color:var(--tx3)}
+/* status */
+.status{height:32px;background:var(--bg0);border-top:1px solid var(--line);padding:0 8px;gap:4px;font-size:12px}
+.st{height:24px;display:flex;align-items:center;padding:0 10px;border-radius:6px;color:var(--tx2)}
+.st.on{background:var(--bg2);color:var(--tx);box-shadow:inset 0 -2px 0 var(--acc)}
+.sep{width:1px;height:18px;background:var(--line);margin:0 6px}
+.tg{display:flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:6px;color:var(--tx3)}
+.tg.on{color:var(--tx);background:#f29b441f}
+.tg.on svg{color:var(--acc)}
+.coord{color:var(--tx2);font-variant-numeric:tabular-nums;gap:14px}
+.coord b{color:var(--tx);font-weight:500}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+<defs>
+<symbol id="i-pts" viewBox="0 0 24 24"><path d="M5 17l3-3M12 5v3M19 15l-3 2"/><circle cx="5" cy="17" r="1.6"/><circle cx="12" cy="5" r="1.6"/><circle cx="19" cy="15" r="1.6"/><circle cx="12" cy="12" r="2.4"/></symbol>
+<symbol id="i-surf" viewBox="0 0 24 24"><path d="M3 17l5-9 5 6 4-7 4 10z"/><path d="M8 8l5 9M13 14l4 3M8 8l-2 9"/></symbol>
+<symbol id="i-trav" viewBox="0 0 24 24"><path d="M4 18l6-11 7 4 3 8z"/><circle cx="4" cy="18" r="1.5"/><circle cx="10" cy="7" r="1.5"/><circle cx="17" cy="11" r="1.5"/><circle cx="20" cy="19" r="1.5"/></symbol>
+<symbol id="i-fl" viewBox="0 0 24 24"><path d="M3 18l5-5 4 3 8-9"/><path d="M15 7h5v5"/></symbol>
+<symbol id="i-grade" viewBox="0 0 24 24"><path d="M3 19h18M5 19l5-8h5l4 8"/><path d="M10 11V6h5v5"/></symbol>
+<symbol id="i-align" viewBox="0 0 24 24"><path d="M3 19c4 0 5-6 9-8s5-6 9-6"/><path d="M6 15l2 2M15 8l2 2"/></symbol>
+<symbol id="i-prof" viewBox="0 0 24 24"><path d="M3 20h18M3 4v16"/><path d="M5 16l4-5 4 3 6-7"/></symbol>
+<symbol id="i-pipe" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9"/><path d="M11 10l2 2-2 2"/></symbol>
+<symbol id="i-parcel" viewBox="0 0 24 24"><path d="M4 6l9-2 7 6-3 10-12-2z"/><path d="M11 9v6"/></symbol>
+<symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="5" r="1.5"/></symbol>
+<symbol id="i-pline" viewBox="0 0 24 24"><path d="M4 18l5-8 5 5 6-9"/></symbol>
+<symbol id="i-arc" viewBox="0 0 24 24"><path d="M4 18A12 12 0 0 1 20 8"/></symbol>
+<symbol id="i-circ" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r=".8"/></symbol>
+<symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></symbol>
+<symbol id="i-hatch" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12l8-8M4 20L20 4M12 20l8-8"/></symbol>
+<symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+<symbol id="i-rot" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v5h-5"/></symbol>
+<symbol id="i-trim" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8 16L18 4M16 16L6 4"/></symbol>
+<symbol id="i-off" viewBox="0 0 24 24"><path d="M4 16l6-8h10"/><path d="M4 20l6-8h10" stroke-dasharray="2 2.5"/></symbol>
+<symbol id="i-fil" viewBox="0 0 24 24"><path d="M4 20V12a8 8 0 0 1 8-8h8"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+<symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/></symbol>
+<symbol id="i-new" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 12v6M9 15h6"/></symbol>
+<symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="i-chevr" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+<symbol id="i-tree" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="5" rx="1"/><rect x="14" y="10" width="7" height="5" rx="1"/><rect x="14" y="17" width="7" height="4" rx="1"/><path d="M6.5 9v10h7.5M6.5 12.5H14"/></symbol>
+<symbol id="i-dock" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M14 5v14"/></symbol>
+<symbol id="i-snap" viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></symbol>
+<symbol id="i-ortho" viewBox="0 0 24 24"><path d="M5 19V5M5 19h14"/></symbol>
+<symbol id="i-polar" viewBox="0 0 24 24"><path d="M5 19h14M5 19L17 7"/><path d="M11 19a6 6 0 0 0-2-4.5"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M9 4v16M15 4v16"/><rect x="4" y="4" width="16" height="16" rx="1"/></symbol>
+<symbol id="i-track" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5" stroke-dasharray="1.5 2"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></symbol>
+<symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/></symbol>
+<symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol>
+<symbol id="i-zoomext" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-orbit" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="4"/><circle cx="12" cy="12" r="2"/></symbol>
+<symbol id="i-term" viewBox="0 0 24 24"><path d="M5 8l4 4-4 4M12 16h7"/></symbol>
+<symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
+<symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+<symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+</defs></svg>
+
+<div id="fit"><div id="app">
+
+<!-- title bar -->
+<div class="title row" style="position:relative">
+  <div class="row appbtn"><div class="logo">GS</div>GoSurvey <svg class="i s" style="color:var(--tx3)"><use href="#i-chev"/></svg></div>
+  <div class="row qa"><span class="b"><svg class="i s"><use href="#i-new"/></svg></span><span class="b"><svg class="i s"><use href="#i-open"/></svg></span><span class="b"><svg class="i s"><use href="#i-save"/></svg></span><span class="b"><svg class="i s"><use href="#i-undo"/></svg></span><span class="b"><svg class="i s"><use href="#i-redo"/></svg></span></div>
+  <div class="doc"><b>Main clean</b> &nbsp;·&nbsp; Model</div>
+  <div class="row win"><svg class="i s"><use href="#i-min"/></svg><svg class="i s"><use href="#i-max"/></svg><svg class="i s"><use href="#i-x"/></svg></div>
+</div>
+
+<!-- ribbon tabs -->
+<div class="tabs row">
+  <div class="tab on">Home</div><div class="tab">Survey</div><div class="tab">Design</div><div class="tab">Annotate</div><div class="tab">View</div><div class="tab">Output</div>
+</div>
+
+<!-- ribbon -->
+<div class="ribbon">
+  <div class="grp"><div class="gbody">
+    <div class="big acc"><svg class="i l"><use href="#i-pts"/></svg>Points</div>
+    <div class="col">
+      <div class="sm"><svg class="i"><use href="#i-surf"/></svg>Surfaces</div>
+      <div class="sm hov"><svg class="i"><use href="#i-trav"/></svg>Traverse</div>
+      <div class="sm"><svg class="i"><use href="#i-fl"/></svg>Feature Line</div>
+    </div></div><div class="gname">Ground Data</div></div>
+
+  <div class="grp"><div class="gbody">
+    <div class="col">
+      <div class="sm"><svg class="i"><use href="#i-align"/></svg>Alignment</div>
+      <div class="sm"><svg class="i"><use href="#i-prof"/></svg>Profile</div>
+      <div class="sm"><svg class="i"><use href="#i-grade"/></svg>Grading</div>
+    </div>
+    <div class="col">
+      <div class="sm"><svg class="i"><use href="#i-parcel"/></svg>Parcel</div>
+      <div class="sm"><svg class="i"><use href="#i-pipe"/></svg>Pipe Network</div>
+    </div></div><div class="gname">Design</div></div>
+
+  <div class="grp"><div class="gbody">
+    <div class="col">
+      <div class="sm"><svg class="i"><use href="#i-line"/></svg>Line</div>
+      <div class="sm"><svg class="i"><use href="#i-pline"/></svg>Polyline</div>
+      <div class="sm"><svg class="i"><use href="#i-arc"/></svg>Arc</div>
+    </div>
+    <div class="col">
+      <div class="sm"><svg class="i"><use href="#i-circ"/></svg>Circle</div>
+      <div class="sm"><svg class="i"><use href="#i-rect"/></svg>Rectangle</div>
+      <div class="sm"><svg class="i"><use href="#i-hatch"/></svg>Hatch</div>
+    </div></div><div class="gname">Draw</div></div>
+
+  <div class="grp"><div class="gbody">
+    <div class="col">
+      <div class="sm"><svg class="i"><use href="#i-move"/></svg>Move</div>
+      <div class="sm"><svg class="i"><use href="#i-copy"/></svg>Copy</div>
+      <div class="sm"><svg class="i"><use href="#i-rot"/></svg>Rotate</div>
+    </div>
+    <div class="col">
+      <div class="sm"><svg class="i"><use href="#i-trim"/></svg>Trim</div>
+      <div class="sm"><svg class="i"><use href="#i-off"/></svg>Offset</div>
+      <div class="sm"><svg class="i"><use href="#i-fil"/></svg>Fillet</div>
+    </div></div><div class="gname">Modify</div></div>
+
+  <div class="grp" style="flex:1"><div class="gbody">
+    <div class="big"><svg class="i l"><use href="#i-layers"/></svg>Layers</div>
+    <div class="layer">
+      <div class="dd"><span class="sw" style="background:#e5b93c"></span>V-TOPO-EP<svg class="i s chev"><use href="#i-chev"/></svg></div>
+      <div class="tog"><span><svg class="i s"><use href="#i-bulb"/></svg></span><span><svg class="i s"><use href="#i-sun"/></svg></span><span><svg class="i s"><use href="#i-lock"/></svg></span><span style="width:auto;padding:0 8px;gap:6px;display:flex"><span class="sw" style="background:#e5b93c;width:10px;height:10px;border:none"></span><span style="width:auto;height:auto;border:none;background:none;color:var(--tx2);font-size:12px">ByLayer</span></span></div>
+    </div></div><div class="gname">Layers</div></div>
+</div>
+
+<!-- document tabs -->
+<div class="dtabs row">
+  <div class="dt">Start</div>
+  <div class="dt on"><span class="dot"></span>Main clean<svg class="i s x"><use href="#i-x"/></svg></div>
+  <div class="dt">Drawing 2<svg class="i s x"><use href="#i-x"/></svg></div>
+  <div class="dt" style="color:var(--tx3)"><svg class="i s"><use href="#i-plus"/></svg></div>
+</div>
+
+<div class="body">
+  <!-- properties -->
+  <div class="panel">
+    <div class="ph row"><svg class="i s" style="color:var(--tx2)"><use href="#i-sliders"/></svg>Properties<div class="sp"><svg class="i s"><use href="#i-dock"/></svg><svg class="i s"><use href="#i-x"/></svg></div></div>
+    <div class="selhead"><div class="t">Polyline</div><div class="s">1 selected · Lot 14 boundary</div></div>
+    <div class="sec">General</div>
+    <div class="kv"><span class="k">Layer</span><span class="v l"><span class="sw" style="background:#e5b93c"></span>V-BNDY-LOT</span></div>
+    <div class="kv"><span class="k">Color</span><span class="v l"><span class="sw" style="background:#e5b93c;opacity:.5;border:1px dashed #e5b93c"></span>ByLayer</span></div>
+    <div class="kv"><span class="k">Linetype</span><span class="v l">Continuous</span></div>
+    <div class="kv"><span class="k">Lineweight</span><span class="v l">0.35 mm</span></div>
+    <div class="sec">Geometry</div>
+    <div class="kv"><span class="k">Vertices</span><span class="v">5</span></div>
+    <div class="kv"><span class="k">Length</span><span class="v">412.38<span class="u">ft</span></span></div>
+    <div class="kv"><span class="k">Area</span><span class="v">10,214.62<span class="u">sq ft</span></span></div>
+    <div class="kv"><span class="k"></span><span class="v">0.2345<span class="u">ac</span></span></div>
+    <div class="kv"><span class="k">Closed</span><span class="v"><svg class="i s" style="color:#7fd1a0"><use href="#i-check"/></svg>Yes</span></div>
+    <div class="sec">Labels</div>
+    <div class="kv"><span class="k">Segments</span><span class="v l">Bearing over distance</span></div>
+    <div class="kv"><span class="k">Area label</span><span class="v l">Lot area · ac</span></div>
+  </div>
+
+  <!-- viewport -->
+  <div class="vp">
+    <svg width="896" height="634" viewBox="0 0 896 634" style="position:absolute;left:0;top:0">
+      <defs><pattern id="g" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#1a242c" stroke-width="1"/></pattern>
+      <filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter></defs>
+      <rect width="896" height="634" fill="url(#g)"/>
+      <!-- contours -->
+      <g fill="none" stroke="#b9853f" stroke-opacity=".35" stroke-width="1.2">
+        <path d="M-10 120 C160 90 300 150 470 110 S760 70 910 105"/>
+        <path d="M-10 168 C170 140 320 196 480 160 S770 122 910 150"/>
+        <path d="M-10 590 C190 560 330 610 520 575 S780 540 910 565"/>
+      </g>
+      <g fill="none" stroke="#b9853f" stroke-opacity=".6" stroke-width="1.6"><path d="M-10 216 C180 190 330 244 490 208 S775 172 910 198"/></g>
+      <!-- road -->
+      <g fill="none" stroke-width="1.6">
+        <path d="M-10 402H910" stroke="#5bb8b0"/><path d="M-10 412H910" stroke="#e5b93c"/>
+        <path d="M-10 482H910" stroke="#e5b93c"/><path d="M-10 492H910" stroke="#5bb8b0"/>
+        <path d="M-10 447H910" stroke="#7d8b95" stroke-dasharray="24 8 4 8"/>
+      </g>
+      <!-- lots -->
+      <g fill="none" stroke="#c9d3da" stroke-opacity=".75" stroke-width="1.3">
+        <path d="M40 392V250H230V392"/><path d="M230 250H420V392"/><path d="M600 392V250H790V392"/><path d="M790 250H900"/>
+        <path d="M40 506V600M230 506V600M420 506V600M610 506V600M800 506V600"/>
+      </g>
+      <!-- buildings -->
+      <g fill="#c9d3da" fill-opacity=".06" stroke="#c9d3da" stroke-opacity=".8" stroke-width="1.3">
+        <rect x="80" y="290" width="110" height="70"/><rect x="640" y="285" width="110" height="78"/>
+        <rect x="270" y="530" width="100" height="50"/><rect x="460" y="528" width="110" height="56"/>
+      </g>
+      <!-- hover: building -->
+      <rect x="640" y="285" width="110" height="78" fill="none" stroke="#8fd3ff" stroke-width="5" stroke-opacity=".35" filter="url(#glow)"/>
+      <rect x="640" y="285" width="110" height="78" fill="none" stroke="#8fd3ff" stroke-width="1.6"/>
+      <!-- selected lot -->
+      <path d="M420 392V250H600V392H520L420 392" fill="#f29b44" fill-opacity=".07" stroke="#f29b44" stroke-width="7" stroke-opacity=".22" filter="url(#glow)"/>
+      <path d="M420 392V250H600V392Z" fill="#f29b44" fill-opacity=".06" stroke="#f29b44" stroke-width="2"/>
+      <g fill="#10171d" stroke="#f29b44" stroke-width="1.6">
+        <rect x="415" y="245" width="10" height="10" rx="2"/><rect x="595" y="245" width="10" height="10" rx="2"/>
+        <rect x="595" y="387" width="10" height="10" rx="2"/><rect x="415" y="387" width="10" height="10" rx="2"/>
+      </g>
+      <g fill="#f29b44"><rect x="506" y="246" width="8" height="8" rx="4"/><rect x="596" y="317" width="8" height="8" rx="4"/><rect x="506" y="388" width="8" height="8" rx="4"/><rect x="416" y="317" width="8" height="8" rx="4"/></g>
+      <!-- points -->
+      <g fill="#e4e8eb"><circle cx="120" cy="412" r="2.5"/><circle cx="260" cy="412" r="2.5"/><circle cx="400" cy="412" r="2.5"/><circle cx="540" cy="412" r="2.5"/><circle cx="680" cy="412" r="2.5"/><circle cx="820" cy="412" r="2.5"/>
+      <circle cx="160" cy="482" r="2.5"/><circle cx="330" cy="482" r="2.5"/><circle cx="500" cy="482" r="2.5"/><circle cx="670" cy="482" r="2.5"/></g>
+      <!-- cursor -->
+      <g stroke="#e4e8eb" stroke-width="1"><path d="M700 330h-14M700 330h14M700 330v-14M700 330v14"/><rect x="696" y="326" width="8" height="8" fill="none"/></g>
+    </svg>
+    <!-- labels on lot (html) -->
+    <div style="position:absolute;left:470px;top:300px;text-align:center;font-size:12px;color:#f6c28e;line-height:1.3"><b style="font-weight:600">LOT 14</b><br>0.2345 ac</div>
+    <div style="position:absolute;left:466px;top:228px;font-size:11px;color:#c9d3da">N 89°58′12″ E 180.00′</div>
+
+    <div class="chip"><b>Top</b>·<span>Orthographic</span>·<span>Wireframe</span><svg class="i s" style="color:var(--tx3)"><use href="#i-chev"/></svg></div>
+    <div class="nav"><span><svg class="i s"><use href="#i-zoomext"/></svg></span><span><svg class="i s"><use href="#i-plus"/></svg></span><span><svg class="i s"><use href="#i-minus"/></svg></span><span><svg class="i s"><use href="#i-orbit"/></svg></span><span><svg class="i s"><use href="#i-cube"/></svg></span></div>
+
+    <div class="fab" style="left:384px;top:182px">
+      <span class="p"><svg class="i s"><use href="#i-edit"/></svg>Edit vertices</span>
+      <span><svg class="i s"><use href="#i-off"/></svg>Offset</span>
+      <span><svg class="i s"><use href="#i-tag"/></svg>Labels</span>
+      <span class="div"></span>
+      <span><svg class="i s"><use href="#i-dots"/></svg></span>
+    </div>
+    <div class="tip" style="left:716px;top:342px">Building · <i>V-BLDG</i></div>
+
+    <div class="cmd"><svg class="i s" style="color:var(--acc)"><use href="#i-term"/></svg>Type a command or search…<span class="k">Space</span></div>
+    <div class="toast"><svg class="i s ok"><use href="#i-check"/></svg>Deleted 108 objects<span class="undo">Undo</span><svg class="i s x"><use href="#i-x"/></svg></div>
+  </div>
+
+  <!-- toolspace -->
+  <div class="panel r">
+    <div class="ph row"><svg class="i s" style="color:var(--tx2)"><use href="#i-tree"/></svg>Toolspace<div class="sp"><svg class="i s"><use href="#i-dock"/></svg><svg class="i s"><use href="#i-x"/></svg></div></div>
+    <div class="seg"><span>Project</span><span class="on">Prospector</span><span>Settings</span></div>
+    <div class="search"><svg class="i s"><use href="#i-search"/></svg>Filter drawing objects</div>
+    <div class="tree">
+      <div class="tr"><svg class="i s" style="color:var(--tx3)"><use href="#i-chev"/></svg><b style="font-weight:600">Main clean</b></div>
+      <div class="tr ind"><svg class="i s"><use href="#i-pts"/></svg>Survey Points<span class="n">1,284</span></div>
+      <div class="tr ind"><svg class="i s"><use href="#i-tree"/></svg>Point Groups<span class="n">6</span></div>
+      <div class="tr ind on"><svg class="i s"><use href="#i-surf"/></svg>Surfaces<span class="n">2</span></div>
+      <div class="tr ind"><svg class="i s"><use href="#i-fl"/></svg>Feature Lines<span class="n">48</span></div>
+      <div class="tr ind"><svg class="i s"><use href="#i-align"/></svg>Alignments<span class="n">3</span></div>
+      <div class="tr ind"><svg class="i s"><use href="#i-parcel"/></svg>Parcels<span class="n">22</span></div>
+      <div class="tr ind"><svg class="i s"><use href="#i-pipe"/></svg>Pipe Networks<span class="n">1</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- status bar -->
+<div class="status row">
+  <div class="st on">Model</div><div class="st">Sheet 1 · Site Plan</div><div class="st">Sheet 2 · Details</div><div class="st" style="color:var(--tx3)"><svg class="i s"><use href="#i-plus"/></svg></div>
+  <div class="sep"></div>
+  <div class="tg on"><svg class="i s"><use href="#i-snap"/></svg>Snap</div>
+  <div class="tg"><svg class="i s"><use href="#i-ortho"/></svg>Ortho</div>
+  <div class="tg"><svg class="i s"><use href="#i-polar"/></svg>Polar</div>
+  <div class="tg on"><svg class="i s"><use href="#i-track"/></svg>Track</div>
+  <div class="tg on"><svg class="i s"><use href="#i-grid"/></svg>Grid</div>
+  <div class="sep"></div>
+  <div class="tg" style="color:var(--tx2)">1″ = 50′<svg class="i s"><use href="#i-chev"/></svg></div>
+  <div class="row coord" style="margin-left:auto;padding-right:8px"><span>N <b>1,993,385.38</b></span><span>E <b>2,385,172.75</b></span><span>Z <b>812.40</b> ft</span><span style="color:var(--tx3)">Grid · NAD83 TX-C</span></div>
+</div>
+
+</div></div>
+<script>
+function fit(){var f=document.getElementById('fit'),a=document.getElementById('app');var s=Math.min(1,f.clientWidth/1440);a.style.transform='scale('+s+')';f.style.height=(900*s)+'px';}
+window.addEventListener('resize',fit);fit();
+</script>
+</body></html>

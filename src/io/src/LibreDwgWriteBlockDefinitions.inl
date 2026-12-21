@@ -40,7 +40,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
                           &frame)) {
         const ray3d::Vec3 ocs = ucs::WorldToUcs(frame, {c.x, c.y, c.z});
         c = {ocs.x, ocs.y, ocs.z};
-        ext = {static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz)};
+        ext = {frame.zAxis.x, frame.zAxis.y, frame.zAxis.z};
       }
     }
     if (Dwg_Entity_CIRCLE* e = dwg_add_CIRCLE(blkhdr, &c, rec.r)) {
@@ -63,7 +63,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
                           &frame)) {
         const ray3d::Vec3 ocs = ucs::WorldToUcs(frame, {c.x, c.y, c.z});
         c = {ocs.x, ocs.y, ocs.z};
-        ext = {static_cast<double>(arc.nx), static_cast<double>(arc.ny), static_cast<double>(arc.nz)};
+        ext = {frame.zAxis.x, frame.zAxis.y, frame.zAxis.z};
       }
     }
     if (Dwg_Entity_ARC* e = dwg_add_ARC(blkhdr, &c, static_cast<double>(arc.r), a0, a1)) {
@@ -166,7 +166,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
           const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(rot)), ray3d::Scale(ocs.yAxis, std::sin(rot)));
           e->ins_pt = {q.x, q.y, q.z};
           e->x_axis_dir = {d.x, d.y, d.z};
-          e->extrusion = {an.nx, an.ny, an.nz};
+          e->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
         }
         if (tw.dwg != nullptr && tw.dwg->header.version >= R_2018) {
           if (an.annotative)
@@ -185,10 +185,11 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
       if (Dwg_Entity_TEXT* e = dwg_add_TEXT(blkhdr, SanitizeDwgTextSymbols(an.text).c_str(), &p, textHeight)) {
         e->rotation = static_cast<double>(an.rotationRad);
         if (CadAnnotationTilted(an)) {  // its plane coordinates are its OCS (issue #1700)
+          const ucs::Ucs ocs = CadAnnotationPlaneAxes(an);
           e->ins_pt.x = an.insX;
           e->ins_pt.y = an.insY;
           e->elevation = an.insZ;
-          e->extrusion = {an.nx, an.ny, an.nz};
+          e->extrusion = {ocs.zAxis.x, ocs.zAxis.y, ocs.zAxis.z};
         }
         if (tw.dwg != nullptr && tw.dwg->header.version >= R_2018 && an.annotative && e->parent != nullptr)
           WriteAnnotativeEntityEed(tw.dwg, e->parent, &an.annotativeVisibleScaleNames);

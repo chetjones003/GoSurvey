@@ -50,9 +50,11 @@ static void WriteBlockRefInsertToHeader(Dwg_Object_BLOCK_HEADER* hdr, TableWrite
     double h = ad != nullptr ? std::max(static_cast<double>(ad->height) * mup, 1e-3) : 0.125;
     CadAnnotation placed;
     const bool isPlaced = def != nullptr && CadBlockAttrWorldText(*def, ref, av, &placed);
+    ucs::Ucs placedOcs;
     if (isPlaced) {
+      placedOcs = CadAnnotationPlaneAxes(placed);
       const ray3d::Vec3 q = CadAnnotationPlaneToLocal(placed, placed.insX, placed.insY);
-      const ray3d::Vec3 o = ucs::WorldToUcs(CadAnnotationPlaneAxes(placed), {q.x + insOriginAddX, q.y + insOriginAddY, q.z});
+      const ray3d::Vec3 o = ucs::WorldToUcs(placedOcs, {q.x + insOriginAddX, q.y + insOriginAddY, q.z});
       ap = {o.x, o.y, o.z};
       h = std::max(static_cast<double>(placed.plottedHeightInches) * mup, 1e-3);
     }
@@ -66,7 +68,7 @@ static void WriteBlockRefInsertToHeader(Dwg_Object_BLOCK_HEADER* hdr, TableWrite
     if (atEnt != nullptr && isPlaced) {
       atEnt->rotation = static_cast<double>(placed.rotationRad);
       atEnt->elevation = ap.z;
-      atEnt->extrusion = {placed.nx, placed.ny, placed.nz};
+      atEnt->extrusion = {placedOcs.zAxis.x, placedOcs.zAxis.y, placedOcs.zAxis.z};
       if (atEnt->parent != nullptr)
         tw.Apply(atEnt->parent, av.ownLook ? av.attrs : ad != nullptr ? ad->attrs : EntityAttributes{});
     }
@@ -150,9 +152,9 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     if (lw->elevation != 0.0)
       lw->flag = static_cast<BITCODE_BS>(lw->flag | 8);
     if (hatchTilted) {
-      lw->extrusion.x = fr.nx;
-      lw->extrusion.y = fr.ny;
-      lw->extrusion.z = fr.nz;
+      lw->extrusion.x = hatchOcs.zAxis.x;
+      lw->extrusion.y = hatchOcs.zAxis.y;
+      lw->extrusion.z = hatchOcs.zAxis.z;
       lw->flag = static_cast<BITCODE_BS>(lw->flag | 1);
     }
     lw->parent->invisible = 1;
@@ -172,9 +174,9 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     return false;
   hatch->elevation = hatchTilted ? hatchElev : (fr.vertsXyz.size() >= 3 ? fr.vertsXyz[2] : 0.0);
   if (hatchTilted) {  // AutoCAD group 210: the hatch's plane (issue #1700)
-    hatch->extrusion.x = fr.nx;
-    hatch->extrusion.y = fr.ny;
-    hatch->extrusion.z = fr.nz;
+    hatch->extrusion.x = hatchOcs.zAxis.x;
+    hatch->extrusion.y = hatchOcs.zAxis.y;
+    hatch->extrusion.z = hatchOcs.zAxis.z;
   }
   if (!solid) {
     hatch->angle = static_cast<double>(fr.patternAngleDeg) * (kPi / 180.0);

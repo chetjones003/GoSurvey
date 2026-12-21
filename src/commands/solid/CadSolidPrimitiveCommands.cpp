@@ -223,11 +223,12 @@ void CadCreateSolidPrimitive(AppCommandState& st, const std::string& verb, const
 
 namespace {
 
-/// The named dimensions of each primitive, in the order a bare typed number fills them.
+/// The named dimensions of each primitive, in the order the one-line form reads its arguments.
 ///
-/// The ORDER is load-bearing twice over: it is the order the one-line form reads its arguments, and
-/// it is the order the prompted form assigns bare numbers to. Those two being one list is what makes
-/// `CYLINDER 0,0 4 25` and typing `4` then `25` at the prompt produce the same solid.
+/// The prompted form does NOT assign bare numbers in this order: a bare number answers the dimension
+/// the prompt names (the pick order below), and the optional keyword dimensions — a pyramid's sides,
+/// a cone's or pyramid's top radius — are set only by letter (#1792). So `CYLINDER 0,0 4 25` and
+/// typing `4` then `25` agree, while for CONE and PYRAMID the typed sequence skips the optional ones.
 using PK = SolidPickKind;
 
 // Table order is the ONE-LINE form's argument order and must not change — `PYRAMID x,y 4 6 0 15`
@@ -715,14 +716,18 @@ bool HandleSolidTextInput(const std::string& lineIn, AppCommandState& st, std::v
 
   double v = 0.0;
   if (parseNumber(line, &v)) {
-    for (int i = 0; i < n; ++i) {
-      if (!ss->solidParamSet[i]) {
-        SetSolidParam(st, i, v, log);
-        return true;
-      }
+    // A bare number answers the dimension the prompt is asking for — "specify height" means H even
+    // though CONE's table lists its optional top radius first (#1792). Optional dimensions are never
+    // filled by a bare number: with several of them (PYRAMID's sides and top radius) a guess would put
+    // a radius into a side count, so the user names the one they mean by letter.
+    const int prompted = CadSolidCurrentPickParam(st);
+    if (prompted >= 0) {
+      SetSolidParam(st, prompted, v, log);
+      return true;
     }
-    log.push_back(verb + " — every dimension is already set. Press Enter to create, or type a letter"
-                         " + value to change one.");
+    log.push_back(verb + " — every required dimension is set. Press Enter to create, or type a letter"
+                         " + value to set or change one.");
+    log.push_back(CadSolidPromptText(st));
     return true;
   }
 

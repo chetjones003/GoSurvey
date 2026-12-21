@@ -674,6 +674,30 @@ struct DrawingGeometrySnapshot {
 /// otherwise grow for the life of the session. Ten matches the depth AutoCAD documents.
 constexpr size_t kUcsPreviousDepth = 10;
 
+/// How many previous views `ZOOM Previous` can step back through (issue #1799).
+/// Ten matches the depth AutoCAD documents, using the same bound as \ref kUcsPreviousDepth.
+constexpr size_t kViewPreviousDepth = 10;
+
+/// Camera snapshot captured before a navigation or ZOOM change, for `ZOOM Previous` (issue #1799).
+struct ViewHistoryEntry {
+  int spaceIndex = -1;
+  bool floatingViewport = false;
+  int floatingLayout = -1;
+  int floatingIndex = -1;
+  double vpModelCenterX = 0.0;
+  double vpModelCenterY = 0.0;
+  float vpScaleModelPerPaperIn = 1.f;
+  double panX = 0.0;
+  double panY = 0.0;
+  double panZ = 0.0;
+  float zoom = 1.f;
+  float azimuthDeg = 0.f;
+  float elevationDeg = 90.f;
+  float rollDeg = 0.f;
+  Camera::Projection projection = Camera::Projection::Orthographic;
+  float fovDeg = kDefaultFovDeg;
+};
+
 /// Snapshot of all per-drawing data.  AppCommandState holds the live (active-tab) copy directly;
 /// switching tabs saves the active fields here and restores the target tab's snapshot.
 struct DrawingDocument {
@@ -706,6 +730,7 @@ struct DrawingDocument {
   /// condition in as strong a form as a one-model-view-per-tab application can state it.
   ucs::Ucs activeUcs;
   std::vector<ucs::Ucs> ucsPrevious;
+  std::vector<ViewHistoryEntry> viewPrevious;
   std::string activeViewName;
   bool ucsFollow = false;
   /// Per-drawing entity-id counter (REQ-076). Saved/restored with the tab so two open drawings
@@ -1318,14 +1343,16 @@ struct AppCommandState {
 
   /// Applied on the next viewport zoom processing step (needs framebuffer size).
   bool pendingZoomExtents = false;
+  bool pendingZoomAll = false;
+  bool pendingZoomObject = false;
   bool pendingZoomWindow = false;
   /// REQ-399: bring the main GoSurvey window to the foreground on the next frame (the main loop owns
   /// the main window handle, so this is a request rather than a direct call from the PDF viewer window).
   bool requestMainWindowFocus = false;
-  float pendingZoomMnX = 0.f;
-  float pendingZoomMxX = 0.f;
-  float pendingZoomMnY = 0.f;
-  float pendingZoomMxY = 0.f;
+  double pendingZoomMnX = 0.0;
+  double pendingZoomMxX = 0.0;
+  double pendingZoomMnY = 0.0;
+  double pendingZoomMxY = 0.0;
 
 #include "draw/CadDrawStateFields.hpp"
 
@@ -1792,12 +1819,25 @@ bool SubmitSectionPlaneFacePick(AppCommandState& st, const ray3d::Ray& ray,
 
 
 
-/// Drops any queued ZOOM EXTENTS / ZOOM WINDOW request.
+/// Drops any queued ZOOM request (Extents / All / Object / Window).
 void ClearPendingViewportZoom(AppCommandState& st);
+/// Records the current view onto \ref AppCommandState::viewPrevious for `ZOOM Previous` (issue #1799).
+void PushViewHistory(AppCommandState& st);
 /// Queues a ZOOM EXTENTS for the viewport's next paint, replacing any queued zoom. Unlike
 /// StartZoomExtentsCommand it has no active-command guard: the REQ-120 middle double-click is a
 /// transparent view operation and changes the camera only.
 void RequestZoomExtents(AppCommandState& st);
+/// Queues a ZOOM ALL (all visible objects without outlier skipping, unioned with drawing limits).
+void RequestZoomAll(AppCommandState& st);
+/// Queues a ZOOM OBJECT (selected objects).
+void RequestZoomObject(AppCommandState& st);
+/// Restores the most recent view from \ref AppCommandState::viewPrevious for the active space/viewport.
+bool ApplyZoomPrevious(AppCommandState& st, std::vector<std::string>& log);
+/// Applies a `ZOOM` scale factor: relative `nX` / bare `n`, or paper-space viewport `nXP`.
+bool ApplyZoomScale(AppCommandState& st, double factor, bool isXp, std::vector<std::string>& log);
+/// Applies `ZOOM Center` at local point \p centerLocal with optional magnification (`isMagnification`) or height.
+bool ApplyZoomCenter(AppCommandState& st, const ray3d::Vec3& centerLocal, double value, bool isMagnification,
+                     bool hasValue, std::vector<std::string>& log);
 /// The view for a Recent drawings thumbnail: zoom extents, or the main cluster when an outlying group
 /// would shrink it to a few pixels. \p outZoom receives the matching viewportZoom.
 Camera RecentDrawingCamera(const AppCommandState& state, float aspect, float* outZoom = nullptr);
@@ -1805,6 +1845,8 @@ std::optional<std::vector<DrawingOutlier>> FindOutliers(const AppCommandState& s
 void FocusDrawingOutliers(AppCommandState& st, const std::vector<DrawingOutlier>& outliers, float zoomFactor = 1.f);
 std::vector<std::string> DescribeModelEntity(const AppCommandState& st, const SelectedEntity& entity);
 
+void StartZoomCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
+bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::vector<std::string>& log);
 void StartZoomExtentsCommand(AppCommandState& st, std::vector<std::string>& log);
 
 /// Commits a circle at (\p cx,\p cy,\p cz) with radius \p r, normal (\p nx,\p ny,\p nz), local

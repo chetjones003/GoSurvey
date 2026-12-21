@@ -1011,6 +1011,10 @@ DWG_OBJECT (TABLESTYLE)
 #endif
   }
   LATER_VERSIONS { // r2010+
+#ifdef DXF_TABLESTYLE_FLAT
+    // AutoCAD's DXFOUT writes the classic flat layout here too (issue #1787)
+    DXF_TABLESTYLE_FLAT
+#else
 #ifdef IS_ENCODER
     //if (dwg->header.from_version <= R_2007)
     //  upconvert_TABLESTYLE (obj);
@@ -1053,6 +1057,7 @@ DWG_OBJECT (TABLESTYLE)
           _obj->ovr = _obj->overrides[0];
         }
     }
+#endif // DXF_TABLESTYLE_FLAT
   }
 
   UNTIL (R_2007) {

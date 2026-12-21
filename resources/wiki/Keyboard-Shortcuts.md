@@ -133,6 +133,7 @@ ones worth memorising:
 | `TR` | TRIM |
 | `J` | JOIN |
 | `DEL` | DELETE |
+| `Z` | ZOOM |
 | `ZE` | ZOOMEXTENTS |
 | `ZW` | ZOOMWINDOW |
 | `RE` | REGEN |
