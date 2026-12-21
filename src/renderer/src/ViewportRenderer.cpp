@@ -345,7 +345,6 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   // restore SetLineWidth(kLwMain)). Thinned to match AutoCAD's default look.
   constexpr GLfloat kLwMain = 1.f;
   constexpr GLfloat kLwHiLine = 2.65f;
-  constexpr GLfloat kLwHiCirc = 2.45f;
   constexpr GLfloat kLwSurvey = 1.65f;
   constexpr GLfloat kLwSnap = 1.35f;
   constexpr GLfloat kLwGizmo = 1.1f;
