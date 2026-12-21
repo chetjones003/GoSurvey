@@ -404,18 +404,17 @@ void EditorWindow::RefreshProperties() {
     }
     #propertiesBody QLabel#propertiesSummary {
       color: @n19@;
-      font-size: 11.5px;
+      font-size: 13px;
       font-weight: 600;
-      padding: 6px 9px;
+      padding: 8px 10px;
       background: @n4@;
       border: 1px solid @n5@;
-      border-radius: 5px;
+      border-radius: 6px;
     }
     #propertiesBody QLabel#propertiesSummary[propertiesPopulated="true"] {
-      background: #433a2f;
-      border: 1px solid @selectionHover@;
-      border-left: 3px solid @strong@;
-      color: #fff6ec;
+      background: rgba(242, 155, 68, 0.14);
+      border: 1px solid rgba(242, 155, 68, 0.35);
+      color: @n20@;
     }
     #propertiesBody QLabel#propertiesEmptyState {
       color: @n11@;
@@ -760,9 +759,8 @@ void EditorWindow::RefreshProperties() {
     auto* layout = new QVBoxLayout(box);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    auto* heading = new QLabel(title, box);
+    auto* heading = new QLabel(title.toUpper(), box);
     heading->setObjectName("propertiesSectionHeading");
-    QFont f = heading->font(); f.setBold(true); heading->setFont(f);
     heading->setStyleSheet(QtPropertiesSectionHeadingStyle(!qApp->property("cadLightTheme").toBool()));
     layout->addWidget(heading);
     auto* rows = new QWidget(box);
@@ -843,7 +841,7 @@ void EditorWindow::RefreshProperties() {
     text->setMargin(5);
     text->setTextInteractionFlags(Qt::TextSelectableByMouse);
     text->setToolTip("Calculated value · read-only");
-    text->setStyleSheet(QString("QLabel { color:%1; background:%2; border:1px solid %3; border-radius:4px; font-weight:500; }")
+    text->setStyleSheet(QString("QLabel { color:%1; background:%2; border:1px solid %3; border-radius:6px; font-weight:500; }")
         .arg(QtNeutral(darkTheme, 17),
              QtNeutral(darkTheme, 4, 2),
              QtNeutral(darkTheme, 5, 3)));
@@ -1056,14 +1054,29 @@ void EditorWindow::RefreshProperties() {
       if (CadApplyColorToSelection(m_State, storage) > 0) m_Log.push_back("COLOR — set to " + storage + ".");
       finish({});
     });
+    auto makeSwatch = [darkTheme](const QColor& c) {
+      QPixmap swatch(14, 14);
+      swatch.fill(Qt::transparent);
+      QPainter p(&swatch);
+      p.setRenderHint(QPainter::Antialiasing, true);
+      p.setPen(QPen(darkTheme ? QColor(255, 255, 255, 75) : QColor(24, 34, 46, 75), 1.0));
+      p.setBrush(c);
+      p.drawRoundedRect(QRectF(1.0, 1.0, 12.0, 12.0), 3.0, 3.0);
+      return QIcon(swatch);
+    };
     for (int i = 0; i < kNamedColorCount; ++i)
       color->setItemText(i + (general.colorMixed ? 1 : 0), kNamedColors[i].label);
     for (int i = 0; i < color->count(); ++i) {
       const int named = i - (general.colorMixed ? 1 : 0);
       if (named >= 0 && named < kNamedColorCount && !none) {
-        QPixmap swatch(14, 14);
-        swatch.fill(i - (general.colorMixed ? 1 : 0) == 0 ? QColor(Qt::gray) : QColor::fromRgbF(kNamedColors[named].r, kNamedColors[named].g, kNamedColors[named].b));
-        color->setItemIcon(i, QIcon(swatch));
+        color->setItemIcon(i, makeSwatch(named == 0 ? QColor(Qt::gray)
+            : QColor::fromRgbF(kNamedColors[named].r, kNamedColors[named].g, kNamedColors[named].b)));
+      } else if (named >= kNamedColorCount && named < colors.size() - 1) {
+        const QColor custom(colors.at(named));
+        if (custom.isValid()) {
+          color->setItemIcon(i, makeSwatch(custom));
+          color->setItemText(i, QStringLiteral("Custom"));
+        }
       }
     }
     addRow(generalRows, "Color", color);
@@ -1225,13 +1238,18 @@ void EditorWindow::RefreshProperties() {
         return propedit::SetLineField(m_State, i, f, value);
       }), item.axis);
     }
+    const QString linUnit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(st.drawing.drawingInsUnits));
+    const auto withUnit = [&](double val) {
+      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 8));
+      return linUnit.isEmpty() ? s : s + QStringLiteral(" ") + linUnit;
+    };
     const double dx = v.x1 - v.x0, dy = v.y1 - v.y0, dz = v.z1 - v.z0;
     const double horizontal = std::hypot(dx, dy);
     auto* derived = section("Derived", "propertiesDerived");
-    readOnly(derived, "Length", fmt(horizontal), "propDerivedLength");
+    readOnly(derived, "Length", withUnit(horizontal), "propDerivedLength");
     if (dz != 0.0) {
-      readOnly(derived, "Length (slope)", fmt(std::sqrt(dx * dx + dy * dy + dz * dz)), "propDerivedSlope");
-      readOnly(derived, "Rise", fmt(dz), "propDerivedRise");
+      readOnly(derived, "Length (slope)", withUnit(std::sqrt(dx * dx + dy * dy + dz * dz)), "propDerivedSlope");
+      readOnly(derived, "Rise", withUnit(dz), "propDerivedRise");
       if (horizontal > 1e-6) readOnly(derived, "Grade", QString::asprintf("%.2f%%", dz / horizontal * 100.0), "propDerivedGrade");
     }
     readOnly(derived, "Rotation rel. north", bearing(dx, dy), "propDerivedBearing");
@@ -1249,10 +1267,18 @@ void EditorWindow::RefreshProperties() {
       }), item.axis);
     }
     constexpr double kPi = 3.14159265358979323846;
+    const QString linUnit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(st.drawing.drawingInsUnits));
+    const QString areaUnit = linUnit == QStringLiteral("ft") ? QStringLiteral("sq ft")
+        : linUnit == QStringLiteral("in") ? QStringLiteral("sq in")
+        : linUnit.isEmpty() ? QString() : linUnit + QString::fromUtf8("\xC2\xB2");
+    const auto withUnit = [&](double val, const QString& u) {
+      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 8));
+      return u.isEmpty() ? s : s + QStringLiteral(" ") + u;
+    };
     auto* derived = section("Derived", "propertiesDerived");
-    readOnly(derived, "Diameter", fmt(2 * v.r), "propDerivedDiameter");
-    readOnly(derived, "Circumference", fmt(2 * kPi * v.r), "propDerivedCircumference");
-    readOnly(derived, "Area", fmt(kPi * v.r * v.r), "propDerivedArea");
+    readOnly(derived, "Diameter", withUnit(2 * v.r, linUnit), "propDerivedDiameter");
+    readOnly(derived, "Circumference", withUnit(2 * kPi * v.r, linUnit), "propDerivedCircumference");
+    readOnly(derived, "Area", withUnit(kPi * v.r * v.r, areaUnit), "propDerivedArea");
   } else if (texts.size() == 1 && static_cast<size_t>(texts[0].index) < st.drawing.cadAnnotations.size()) {
     const int i = texts[0].index;
     const CadAnnotation& ann = st.drawing.cadAnnotations[static_cast<size_t>(i)];
