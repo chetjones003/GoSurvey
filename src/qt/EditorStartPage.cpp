@@ -594,13 +594,13 @@ void EditorWindow::CreateStartPage(std::filesystem::path dataDir) {
     connect(link, &QToolButton::clicked, this, [action = std::move(action)] { action(); });
     quickGrid->addWidget(link, index / 2, index % 2);
   };
-  addQuickLink("Templates", "Start with a survey template", "c3d_newfolder.png", 0,
+  addQuickLink("Templates", "Start with a survey template", "folder-new.svg", 0,
                [this] { NewDrawing(); });
-  addQuickLink("Survey setup", "Drawing units and plot scale", "c3d_dwgsettings.png", 1,
+  addQuickLink("Survey setup", "Drawing units and plot scale", "drawing-settings.svg", 1,
                [this] { ShowUnits(); });
-  addQuickLink("Import points", "Import a survey point file", "Import.png", 2,
+  addQuickLink("Import points", "Import a survey point file", "file-import.svg", 2,
                [this] { Submit("IMPORTPOINTS"); });
-  addQuickLink("Settings", "Customize GoSurvey", "settings.png", 3,
+  addQuickLink("Settings", "Customize GoSurvey", "settings.svg", 3,
                [this] { ShowSettings(); });
   quickLayout->addLayout(quickGrid);
   sideColumn->addWidget(quickCard);
@@ -627,9 +627,9 @@ void EditorWindow::CreateStartPage(std::filesystem::path dataDir) {
   };
   addResourceLink("Getting started", "Make your first drawing", "app.png",
                   "https://gosurveycad.com/docs/getting-started", "startGettingStartedLink");
-  addResourceLink("User guide", "Workflows and command reference", "Web_Light.png",
+  addResourceLink("User guide", "Workflows and command reference", "web.svg",
                   "https://gosurveycad.com/docs/", "startUserGuideLink");
-  addResourceLink("Help & support", "Ask a question or report an issue", "info.png",
+  addResourceLink("Help & support", "Ask a question or report an issue", "info.svg",
                   "https://github.com/chetjones003/GoSurvey/issues/new", "startFeedbackLink");
   connect(resourcesSeeAll, &QToolButton::clicked, this, [] {
     QDesktopServices::openUrl(QUrl("https://gosurveycad.com/docs/"));
@@ -818,7 +818,7 @@ void EditorWindow::RefreshRecentDrawings() {
     row->setContentsMargins(6, 4, 7, 4);
     row->setSpacing(6);
     auto* fileIcon = new QLabel(tile);
-    fileIcon->setPixmap(CadCommandIcon("Active_File.png").pixmap(24, 24));
+    fileIcon->setPixmap(CadCommandIcon("file-active.svg").pixmap(24, 24));
     fileIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
     row->addWidget(fileIcon);
     auto* identity = new QWidget(tile);

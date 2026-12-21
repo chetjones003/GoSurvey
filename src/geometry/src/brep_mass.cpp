@@ -1665,8 +1665,13 @@ Bounds ComputeBounds(const Solid& s) {
       break;
     }
     case SurfaceKind::Torus: {
-      const double reach = sf.radius + sf.radius2;
-      const Vec3 ext{reach, reach, reach};
+      // Exact for the full torus: the spine circle's own extent plus the tube radius on every axis.
+      // A cube of R + r on each side overstated the reach along the axis by R (#1793 review).
+      const Vec3 n = ray3d::Normalize(sf.frame.zAxis);
+      const double r = std::fabs(sf.radius2);
+      const Vec3 ext{std::fabs(sf.radius) * std::sqrt(std::max(0.0, 1.0 - n.x * n.x)) + r,
+                     std::fabs(sf.radius) * std::sqrt(std::max(0.0, 1.0 - n.y * n.y)) + r,
+                     std::fabs(sf.radius) * std::sqrt(std::max(0.0, 1.0 - n.z * n.z)) + r};
       Expand(&b, ray3d::Sub(sf.frame.origin, ext));
       Expand(&b, ray3d::Add(sf.frame.origin, ext));
       break;

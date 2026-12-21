@@ -1797,6 +1797,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
   ClearObjectHoverCard();
   setFocus();
   SyncSelectionBoxAnchor();
+  m_NavDragRecordedHistory = false;
   if (event->button() == Qt::LeftButton) {
     m_PendingIdleSelectionClick = false;
   }
@@ -1970,7 +1971,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       return;
     }
     const auto route = ViewportClickRouteFor(m_State);
-    if (route == ViewportClickRoute::SelectionBox && m_State.active == AppCommandState::Kind::Zoom &&
+    if (route == ViewportClickRoute::SelectionBox && stepengine::ActiveIsZoomRegionBox(m_State) &&
         !m_State.selBoxWaitingSecond) {
       m_State.uiCursorWorldZ = static_cast<float>(rawCursor.z);
       BeginSelectionBoxCorner(m_State, static_cast<float>(rawCursor.x), static_cast<float>(rawCursor.y),
@@ -2195,8 +2196,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       }
     } else if (m_State.active != AppCommandState::Kind::None || m_State.selBoxWaitingSecond) {
       m_SelectionPress = m_Last;
-      const double pickX = m_State.selBoxWaitingSecond || m_State.active == AppCommandState::Kind::Zoom ? rawCursor.x : m_Cursor.x;
-      const double pickY = m_State.selBoxWaitingSecond || m_State.active == AppCommandState::Kind::Zoom ? rawCursor.y : m_Cursor.y;
+      const bool useRawCorner = m_State.selBoxWaitingSecond || stepengine::ActiveIsZoomRegionBox(m_State);
+      const double pickX = useRawCorner ? rawCursor.x : m_Cursor.x;
+      const double pickY = useRawCorner ? rawCursor.y : m_Cursor.y;
       SubmitViewportPick(m_State, pickX, pickY, m_Log, event->modifiers() & Qt::ShiftModifier,
           m_Last.x() >= m_State.selBoxAnchorScreenX, CadViewIsPlan(m_State) ? nullptr : &ray);
       m_LeftDragSelection = false;
@@ -2514,6 +2516,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
   const bool panDrag = (leftCommandDrag && m_State.active == AppCommandState::Kind::Pan) ||
       ((event->buttons() & Qt::MiddleButton) && !(event->modifiers() & Qt::ShiftModifier));
   if (!floatingLocked && !CadViewIsSheet(m_State) && (middleOrbitDrag || (commandOrbitDrag && InModel()))) {
+    RecordViewHistoryForDrag();
     m_State.viewAnimActive = false;  // A manual ORBIT takes over from any ViewCube animation (REQ-059).
     m_State.viewportAzimuthDeg += static_cast<float>(delta.x()) * 0.4f;
     m_State.viewportElevationDeg = std::clamp(m_State.viewportElevationDeg +
@@ -2524,9 +2527,11 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     const Camera camera = inside || !InFloatingModelSpace(m_State) ? CadViewCamera(m_State) : CadSheetCamera(m_State);
     if (!CameraPoint(camera, m_Last, before) || !CameraPoint(camera, event->position(), after)) {
     } else if (inside) {
+      RecordViewHistoryForDrag();
       CadPanFloatingView(*inside, camera, ray3d::Sub(before, after));
       ++m_State.cadGpuRevision;  // the drawing changed; its geometry did not
     } else {
+      RecordViewHistoryForDrag();
       m_State.viewportPanX += before.x - after.x;
       m_State.viewportPanY += before.y - after.y;
       m_State.viewportPanZ += before.z - after.z;
@@ -2797,32 +2802,6 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
   update();
 }
 
-void EditorViewport::wheelEvent(QWheelEvent* event) {
-  ClearObjectHoverCard();
-  ray3d::Vec3 before, after;
-  const double factor = std::pow(static_cast<double>(m_State.displayWheelZoomFactor), event->angleDelta().y() / 120.0);
-  if (Viewport* inside = NavigatedViewport()) {
-    const bool anchor = ViewPoint(event->position(), before);
-    inside->scaleModelPerPaperIn = static_cast<float>(std::clamp(static_cast<double>(inside->safeScale()) / factor, 1.e-6, 1.e9));
-    if (anchor && ViewPoint(event->position(), after))
-      CadPanFloatingView(*inside, CadViewCamera(m_State), ray3d::Sub(before, after));
-    ++m_State.cadGpuRevision;  // the drawing changed; its geometry did not
-    update();
-    event->accept();
-    return;
-  }
-  const auto cameraNow = [this] { return InFloatingModelSpace(m_State) ? CadSheetCamera(m_State) : CadViewCamera(m_State); };
-  const bool anchor = CameraPoint(cameraNow(), event->position(), before);
-  m_State.viewportZoom = std::clamp(m_State.viewportZoom * static_cast<float>(factor), 1.e-8f, 1.e8f);
-  if (anchor && CameraPoint(cameraNow(), event->position(), after)) {
-    m_State.viewportPanX += before.x - after.x;
-    m_State.viewportPanY += before.y - after.y;
-    m_State.viewportPanZ += before.z - after.z;
-  }
-  update();
-  event->accept();
-}
-
 void EditorViewport::keyPressEvent(QKeyEvent* event) {
   ClearObjectHoverCard();
   if (event->key() == Qt::Key_Escape && pointPick) {  // issue #1783: Esc gives the window its pick back, empty
@@ -2882,16 +2861,6 @@ void EditorViewport::keyReleaseEvent(QKeyEvent* event) {
   QOpenGLWidget::keyReleaseEvent(event);
 }
 
-void EditorViewport::SetOrientation(float azimuth, float elevation) {
-  const Viewport* floatingViewport = CurrentViewport(m_State);
-  if (CadViewIsSheet(m_State) || (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked))
-    return;
-  m_State.viewportAzimuthDeg = azimuth;
-  m_State.viewportElevationDeg = elevation;
-  m_State.viewportRollDeg = 0.f;
-  update();
-}
-
 void EditorViewport::RefreshCommandCursor() {
   if (m_State.active == AppCommandState::Kind::Pan || m_State.active == AppCommandState::Kind::Orbit)
     ClearTransientInput();
@@ -2937,16 +2906,6 @@ void EditorViewport::RefreshCommandCursor() {
   }
   setCursor(overCube ? Qt::ArrowCursor : (m_PointerInside && m_State.active == AppCommandState::Kind::Pan
       ? Qt::OpenHandCursor : (m_Ready ? Qt::BlankCursor : Qt::CrossCursor)));
-}
-
-// REQ-059: the widget's orientation changes ease to the target instead of snapping.
-void EditorViewport::AnimateToOrientation(float azimuth, float elevation) {
-  const Viewport* floatingViewport = CurrentViewport(m_State);
-  if (CadViewIsSheet(m_State) || (InFloatingModelSpace(m_State) && floatingViewport != nullptr && floatingViewport->locked))
-    return;
-  CadStartViewAnimation(m_State, azimuth, elevation);
-  StartViewAnimationClock();
-  update();
 }
 
 void EditorViewport::StartViewAnimationClock() {

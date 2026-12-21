@@ -233,7 +233,7 @@ void ShowAddPointTableDialog(QWidget* parent, EditorViewport& viewport, AppComma
   pointControls->addWidget(new QLabel("Individual points", selection));
   pointControls->addStretch();
   const QString pickPointsLabel = dialog.tr("Select points from drawing");
-  auto* pickPoints = new QPushButton(CadCommandIcon(QStringLiteral("Select.png")), QString(), selection);
+  auto* pickPoints = new QPushButton(CadCommandIcon(QStringLiteral("select.svg")), QString(), selection);
   pickPoints->setObjectName("pointTableSelectFromDrawing");
   pickPoints->setIconSize(QSize(20, 20));
   pickPoints->setFixedSize(36, 36);

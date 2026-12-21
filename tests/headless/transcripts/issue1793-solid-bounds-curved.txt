@@ -1,0 +1,30 @@
+# #1793 - a round solid's bounds come from its curved edges and faces, not only its vertices.
+#
+# A cylinder's only B-rep vertices sit on its seam, along +X. The Properties panel used to take the
+# min/max of those vertices, so a centred cylinder showed a zero-width Y range, and one with a bolt
+# hole cut showed the hole's seam extent instead of the cylinder's. The panel now reports the same
+# kernel bounds this verb checks.
+
+NEW
+CMD CYLINDER 0,0 6 10
+EXPECT SOLIDS 1
+EXPECT SOLIDBOUNDS 0 -6 -6 0 6 6 10
+
+# Cut an off-centre bolt hole: the outer extent must not shrink to the hole's seam vertices.
+CMD CYLINDER 4,0 0.5 10
+BOX 5.5 -1 6.5 1
+EXPECT SELECTED 1
+CMD SUBTRACT
+BOX 4.4 -0.1 4.6 0.1
+CMD
+EXPECT SOLIDS 1
+EXPECT SOLIDBOUNDS 0 -6 -6 0 6 6 10
+
+# A torus reaches only its tube radius along its axis - not the ring radius plus the tube, which is
+# what a cube of R + r on every side reported (Bounds Z -12 to 12 for this one instead of -2 to 2).
+NEW
+CMD TORUS 0,0 10 2
+EXPECT SOLIDS 1
+EXPECT SOLIDBOUNDS 0 -12 -12 -2 12 12 2
+
+CHECK ALL

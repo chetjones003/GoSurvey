@@ -27,6 +27,28 @@ A new drawing starts with AutoCAD's standard list: the imperial list (`1" = 1"` 
 inch or foot drawings, or the metric list (`1:1` to `100:1`) for other units. A list already in the drawing
 is kept as it is.
 
+### ZOOM (`Z`)
+
+**Command:** `ZOOM`, `Z` **Menu:** Right-click ▸ Zoom
+
+```
+ZOOM: Specify corner of window or scale factor (nX) [All/Center/Extents/Object/Previous/Scale/Window] <Extents> | ESC cancel
+```
+
+Starts the standard AutoCAD-style zoom prompt. At the prompt you can click two corners for a zoom
+window, type a scale factor (`2X`, `0.5X`, or `1/50XP` inside an unlocked layout viewport), press
+**Enter** for **Extents**, or choose an option:
+
+- **`A` / `All`** — frames all visible content without outlier skipping, unioned with imported drawing limits.
+- **`C` / `Center`** — centers the view on a picked or typed point with an optional magnification (`nX`) or view height.
+- **`E` / `Extents`** — frames visible drawing content (same as `ZOOMEXTENTS` / `ZE`).
+- **`O` / `Object`** — zooms to the current selection (or prompts to select objects first).
+- **`P` / `Previous`** — steps back through the last 10 views in the current space or layout viewport.
+- **`S` / `Scale`** — zooms by a relative factor (`nX`) or layout viewport paper scale (`nXP`).
+- **`W` / `Window`** — zooms to a rectangle picked with two clicks or typed coordinates.
+
+Single-line shortcuts work too: `ZOOM E`, `Z A`, `Z P`, `Z O`, `Z 2X`, `Z 1/50XP`, `ZOOM W 0,0 100,100`.
+
 ### ZOOMEXTENTS (`ZE`)
 
 **Ribbon:** View → Extents **Command:** `ZOOMEXTENTS`, `ZE`
@@ -52,10 +74,8 @@ ZOOM WINDOW: Two corners (unsnapped) — rubber previews fit area | ESC cancel
 Two clicks define the rectangle to zoom to. The rubber-band preview shows the area that will fit.
 The corners use the **unsnapped** cursor, so a nearby snap point cannot pull one off target.
 
-Both zoom commands refuse to start while another command is running —
-`ZOOM EXTENTS — finish or cancel the active command first.`
-
-There is no `ZOOM PREVIOUS`, no named views, and no `ZOOM` with a scale factor.
+Zoom commands refuse to start while another command is running —
+`ZOOM — finish or cancel the active command first.`
 
 ---
 

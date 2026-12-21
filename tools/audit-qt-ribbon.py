@@ -32,9 +32,10 @@ def main():
     errors = []
     if len(ids) != len(set(ids)): errors.append("Duplicate ribbon IDs")
     if expected - set(ids): errors.append("Missing release buttons: " + ", ".join(sorted(expected - set(ids))))
-    icons = {p.stem.lower() for p in (ROOT / "resources/icons").glob("*.png")}
+    icons = {p.stem.lower() for p in (ROOT / "resources/icons").glob("*.svg")}
     for row in rows:
-        if row[4].lower() not in icons: errors.append(f"Missing icon: {row[2]} -> {row[4]}")
+        icon_stem = row[4].lower().removesuffix(".svg")
+        if icon_stem not in icons: errors.append(f"Missing icon: {row[2]} -> {row[4]}")
         if not row[3]: errors.append(f"Missing label: {row[2]}")
     if errors: raise SystemExit("\n".join(errors))
     print(f"PASS: {len(expected)} release button IDs covered; {len(rows)} native entries; all icons exist.")

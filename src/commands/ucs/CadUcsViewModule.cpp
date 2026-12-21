@@ -166,26 +166,84 @@ void SectionClipSession::onCancel(AppCommandState& st, std::vector<std::string>&
 // ZoomSession
 // ---------------------------------------------------------------------------
 
-StepDescriptor ZoomSession::currentStep(const AppCommandState&) const {
-  return StepDescriptor::SelectionBox(
-      "ZOOM WINDOW: Two corners (unsnapped) — rubber previews fit area | ESC cancel",
-      BlankEnterPolicy::Custom, /*includeSurvey=*/false, /*zoomRegion=*/true);
+StepDescriptor ZoomSession::currentStep(const AppCommandState& st) const {
+  switch (phase) {
+  case ZoomPhase::WaitOptionOrWindowCorner: {
+    if (st.selBoxWaitingSecond) {
+      return StepDescriptor::SelectionBox(
+          "ZOOM WINDOW: Specify opposite corner (unsnapped) | ESC cancel",
+          BlankEnterPolicy::Custom, /*includeSurvey=*/false, /*zoomRegion=*/true);
+    }
+    StepDescriptor d = StepDescriptor::KeywordOptions(
+        "ZOOM: Specify corner of window or scale factor (nX) "
+        "[All/Center/Extents/Object/Previous/Scale/Window] <Extents> | ESC cancel",
+        BlankEnterPolicy::Custom, StepClickRoute::SelectionBox);
+    d.rawWorldForSelectionRect = true;
+    d.isZoomRegionBox = true;
+    return d;
+  }
+  case ZoomPhase::WaitWindowCorners:
+    return StepDescriptor::SelectionBox(
+        st.selBoxWaitingSecond
+            ? "ZOOM WINDOW: Specify opposite corner (unsnapped) | ESC cancel"
+            : "ZOOM WINDOW: Two corners (unsnapped) — rubber previews fit area | ESC cancel",
+        BlankEnterPolicy::Custom, /*includeSurvey=*/false, /*zoomRegion=*/true);
+  case ZoomPhase::WaitCenterPoint:
+    return StepDescriptor::Point("ZOOM CENTER: Specify center point | ESC cancel",
+                                 StepDynInputSpec{}, BlankEnterPolicy::Custom);
+  case ZoomPhase::WaitCenterScaleOrHeight: {
+    double currentHeight = (2.0 * static_cast<double>(zoomframing::kOrthoHalfHRef)) /
+                           static_cast<double>(std::max(st.viewportZoom, 1.e-9f));
+    if (InFloatingModelSpace(st) && !st.viewportZoomLocked) {
+      if (const Viewport* vp = CadFloatingViewport(st))
+        currentHeight = static_cast<double>(vp->paperHIn) * static_cast<double>(vp->safeScale());
+    }
+    char buf[160];
+    std::snprintf(buf, sizeof(buf),
+                  "ZOOM CENTER: Enter magnification (nX) or height <%.4g> | ESC cancel",
+                  currentHeight);
+    return StepDescriptor::Text(buf, BlankEnterPolicy::Custom);
+  }
+  case ZoomPhase::WaitScaleFactor:
+    return StepDescriptor::Text("ZOOM SCALE: Enter a scale factor (nX or nXP) | ESC cancel",
+                                BlankEnterPolicy::Custom);
+  case ZoomPhase::WaitObjectSelect:
+    return StepDescriptor::SelectObjects("ZOOM OBJECT: Select objects | Enter when done | ESC cancel",
+                                         BlankEnterPolicy::Custom, /*includeSurvey=*/true);
+  }
+  return StepDescriptor::Custom("", StepClickRoute::Ignore, BlankEnterPolicy::Custom);
 }
 
-StepSubmitResult ZoomSession::onText(AppCommandState&, const std::string&,
+StepSubmitResult ZoomSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                      std::vector<std::string>& log) {
-  log.push_back("ZOOM WINDOW — finish two clicks in the viewport, or ESC to cancel.");
+  ProcessZoomCommandLine(st, trimmedLine, log);
+  return StepSubmitResult::Handled;
+}
+
+StepSubmitResult ZoomSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
+  ProcessZoomCommandLine(st, std::string(), log);
   return StepSubmitResult::Handled;
 }
 
 void ZoomSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
-                                 std::vector<std::string>&) {
+                                 std::vector<std::string>& log) {
+  if (phase == ZoomPhase::WaitObjectSelect) {
+    CommandSession::onViewportPick(st, pick, log);
+    return;
+  }
+  if (phase == ZoomPhase::WaitCenterPoint) {
+    pendingCenterLocal = {pick.localX, pick.localY,
+                          CadViewIsSheet(st) ? 0.0 : static_cast<double>(CadCommitElevation(st))};
+    phase = ZoomPhase::WaitCenterScaleOrHeight;
+    log.push_back("ZOOM CENTER — enter magnification (nX) or height (blank Enter keeps current zoom):");
+    return;
+  }
   if (!st.selBoxWaitingSecond)
     return;
-  st.pendingZoomMnX = static_cast<float>(std::min<double>(st.selBoxAnchorX, pick.localX));
-  st.pendingZoomMxX = static_cast<float>(std::max<double>(st.selBoxAnchorX, pick.localX));
-  st.pendingZoomMnY = static_cast<float>(std::min<double>(st.selBoxAnchorY, pick.localY));
-  st.pendingZoomMxY = static_cast<float>(std::max<double>(st.selBoxAnchorY, pick.localY));
+  st.pendingZoomMnX = std::min<double>(static_cast<double>(st.selBoxAnchorX), pick.localX);
+  st.pendingZoomMxX = std::max<double>(static_cast<double>(st.selBoxAnchorX), pick.localX);
+  st.pendingZoomMnY = std::min<double>(static_cast<double>(st.selBoxAnchorY), pick.localY);
+  st.pendingZoomMxY = std::max<double>(static_cast<double>(st.selBoxAnchorY), pick.localY);
   st.selBoxWaitingSecond = false;
   st.pendingZoomWindow = true;
   EndSession(st);
@@ -193,7 +251,7 @@ void ZoomSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
 
 void ZoomSession::onCancel(AppCommandState& st, std::vector<std::string>& log) {
   ClearPendingViewportZoom(st);
-  log.push_back("ZOOM WINDOW canceled.");
+  log.push_back(phase == ZoomPhase::WaitWindowCorners ? "ZOOM WINDOW canceled." : "ZOOM canceled.");
 }
 
 // ---------------------------------------------------------------------------
@@ -390,6 +448,13 @@ void RegisterUcsViewCommands(CommandRegistry& reg) {
                              (st.viewportCrosshair3d ? "ON" : "OFF") +
                              ". Usage: CROSSHAIR3D ON | OFF.");
              }
+           }});
+
+  reg.Add({"zoom", "z",
+           "Zoom the view: All, Center, Extents, Object, Previous, Scale (nX/nXP), or Window",
+           CadCommandKind::Zoom, /*repeatable=*/false, /*listed=*/true,
+           [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
+             StartZoomCommand(st, args, log);
            }});
 
   reg.Add({"zoomextents", "ze", "Zoom to drawing extents",

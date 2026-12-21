@@ -259,7 +259,7 @@ QPointF PdfWindow::PageToCanvas(float x, float y) const { // in the active page'
 
 // The scale and snap controls; the ribbon's Measure tab places them.
 void PdfWindow::BuildScaleControls() {
-  m_SetScaleAction = new QAction(CadCommandIcon("Scale_List.png"), "Set scale...", this);
+  m_SetScaleAction = new QAction(CadCommandIcon("scale-list.svg"), "Set scale...", this);
   m_SetScaleAction->setObjectName("pdfSetScaleAction");
   m_SetScaleAction->setToolTip("Set the drawing scale of this page (preset, typed ratio, or calibrate from two points)");
   connect(m_SetScaleAction, &QAction::triggered, this, [this] { ShowSetScale(); });
@@ -275,7 +275,7 @@ void PdfWindow::BuildScaleControls() {
   m_ShowChecksBox->setChecked(true);
   m_ShowChecksBox->setToolTip("Show or hide the check lines and labels drawn on the sheet");
   connect(m_ShowChecksBox, &QCheckBox::toggled, this, [this] { m_Page->update(); });
-  m_SnapAction = new QAction(CadCommandIcon("Snap_Mode.png"), "Snap: off", this);
+  m_SnapAction = new QAction(CadCommandIcon("snap.svg"), "Snap: off", this);
   m_SnapAction->setObjectName("pdfSnapAction");
   m_SnapAction->setCheckable(true);
   m_SnapAction->setShortcut(QKeySequence(Qt::Key_F3));

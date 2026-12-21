@@ -85,7 +85,9 @@ report station range, length, endpoints, bearings and design criteria where conf
 ### 3D and reference objects
 
 Pipe runs report their name, nominal size, route vertices and length, pressure class, and stated wall
-thickness. Solids show topology counts and XYZ bounds; meshes show source, vertex and triangle
+thickness. Solids show topology counts and XYZ bounds (measured around curved edges and faces, not
+just the corner vertices; a curved face that has been sliced or cut can make them a little larger
+than the solid); meshes show source, vertex and triangle
 counts, and bounds; block references show definition, insertion, scale, rotation, and attribute
 count; tables show rows, columns, insertion, dimensions, and style; filled regions show loops,
 vertices, and pattern; multileaders show branches, path vertices, text, and style; PDF underlays show

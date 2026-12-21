@@ -122,13 +122,8 @@
 #endif
 
 QString QtAsset(const QString& relative) {
-  QString resolved = relative;
-  if (relative == "icons/New.png") resolved = "icons/New_Drawing.png";
-  else if (relative == "icons/circle.png") resolved = "icons/Circle_Center_Radius.png";
-  else if (relative == "icons/Zoom_Extents.png") resolved = "icons/Zoom_Extensis.png";
-  else if (relative == "icons/Point.png") resolved = "icons/c3d_point.png";
   const auto path = ResolveBundledAssetPath(std::filesystem::path("resources") /
-      std::filesystem::path(resolved.toStdWString()));
+      std::filesystem::path(relative.toStdWString()));
   return QString::fromStdWString(path.wstring());
 }
 

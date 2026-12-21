@@ -35,10 +35,17 @@ gosurvey_enable_unity(GoSurveyFastTests BATCH_SIZE 20)
 
 add_test(NAME unit.fast COMMAND GoSurveyFastTests)
 if(GOSURVEY_BUILD_APP)
-  target_sources(GoSurveyFastTests PRIVATE tests/SnapKindTests.cpp tests/TestSoundGuard.cpp tests/IO/PointTableTests.cpp)
-  target_link_libraries(GoSurveyFastTests PRIVATE gosurvey_headless_seams)
+  target_sources(GoSurveyFastTests PRIVATE
+    tests/SnapKindTests.cpp
+    tests/TestSoundGuard.cpp
+    tests/ZoomCommandTests.cpp
+    tests/IO/PointTableTests.cpp
+    tests/IO/DxfEntityEmitTests.cpp
+    tests/IO/DxfPrecisionTests.cpp
+    tests/IO/LibreDwgDxfAuditTests.cpp)
+  target_link_libraries(GoSurveyFastTests PRIVATE gosurvey_headless_seams LibreDWG::libredwg)
   target_compile_definitions(GoSurveyFastTests PRIVATE NOMINMAX)
-  set_source_files_properties(tests/SnapKindTests.cpp tests/TestSoundGuard.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+  set_source_files_properties(tests/SnapKindTests.cpp tests/TestSoundGuard.cpp tests/IO/LibreDwgDxfAuditTests.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
   gosurvey_copy_pdfium(GoSurveyFastTests)
   add_test(NAME build.output-layout COMMAND "${CMAKE_COMMAND}"
     "-DRUNTIME_DIR=$<TARGET_FILE_DIR:GoSurveyQt>" -P "${CMAKE_SOURCE_DIR}/tests/cmake/BuildOutputLayout.cmake")
@@ -53,4 +60,12 @@ if(TARGET gosurvey_headless)
       --out "${GOSURVEY_ARTIFACT_DIR}/headless/${_name}")
     set_tests_properties(headless.${_name} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endforeach()
+endif()
+
+if(CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Release")
+  add_test(NAME build.release-optimization COMMAND "${CMAKE_COMMAND}"
+    "-DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json"
+    "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+    "-DFAST_DEV_BUILD=${GOSURVEY_FAST_DEV_BUILD}"
+    -P "${CMAKE_SOURCE_DIR}/tests/cmake/ReleaseOptimizationFlags.cmake")
 endif()
