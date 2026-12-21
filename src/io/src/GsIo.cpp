@@ -1371,6 +1371,29 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
           log.push_back("Invalid grading group member in drawing.");
           return false;
         }
+        if (row.contains("spots")) {
+          const auto& spots = row["spots"];
+          if (!row.value("infill", false) || !spots.is_array() || spots.size() % 3 != 0 ||
+              !std::all_of(spots.begin(), spots.end(), [](const json& v) {
+                return v.is_number() && std::isfinite(v.get<double>());
+              })) {
+            log.push_back("Invalid grading spot elevations in drawing.");
+            return false;
+          }
+        }
+        if (row.contains("outlets")) {
+          const auto& outlets = row["outlets"];
+          if (!row.value("infill", false) || !outlets.is_array() ||
+              !std::all_of(outlets.begin(), outlets.end(), [](const json& outlet) {
+                return outlet.is_array() && outlet.size() == 4 &&
+                       std::all_of(outlet.begin(), outlet.end(), [](const json& v) {
+                         return v.is_number() && std::isfinite(v.get<double>());
+                       });
+              })) {
+            log.push_back("Invalid grading outlets in drawing.");
+            return false;
+          }
+        }
         CadGradingGroupMember::Mode mode{};
         CadGradingGroupMember::Edge edge{};
         const auto knownWord = [&row](const char* key, const auto& parse) {

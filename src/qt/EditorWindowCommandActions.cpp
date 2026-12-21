@@ -159,6 +159,13 @@ void EditorWindow::Submit(const QString& command, bool fromCommandLine) {
     for (const QString& field : verb.mid(16).split(',').mid(2)) previewOnly = previewOnly || field.trimmed() == "PREVIEW";
     if (!previewOnly) { QMessageBox::information(this, "Read-only drawing", "Grading groups cannot be changed in a read-only drawing."); return; }
   }
+  if (verb.startsWith("GRADINGGROUP ") && ActiveDrawingReadOnly()) {
+    const QString option = verb.section(',', 1, 1).simplified();
+    if (option != "LIST" && option != "FLOW" && !option.startsWith("FLOW ")) {
+      QMessageBox::information(this, "Read-only drawing", "Grading groups cannot be changed in a read-only drawing.");
+      return;
+    }
+  }
   if (verb == "CREATESECTIONSHEETS") {  // REQ-519.3: no arguments opens the dialog; the dialog then submits the command
     if (m_State.activeDrawingIdx == 0) { m_Log.push_back("CREATESECTIONSHEETS - open a drawing first."); Refresh(); return; }
     if (ActiveDrawingReadOnly()) { QMessageBox::information(this, "Read-only drawing", "Sheets cannot be created in a read-only drawing."); return; }

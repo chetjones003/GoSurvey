@@ -1,0 +1,54 @@
+# Issue #1784: a grading infill can own a hand-editable interior spot elevation.
+NEW
+CMD FEATURELINE Pad Edge
+CMD 0,0,100
+CMD 20,0,100
+CMD 20,20,100
+CMD 0,20,100
+CMD CLOSE
+ESC
+CMD SELECT
+ESC
+BOX -5 -5 25 25 WINDOW
+CMD GRADINGINFILL Pad
+CMD SELECT
+ESC
+
+CMD GRADINGGROUP Pad, Spot 10 10 97, Pad Edge
+CMD SURFELEV
+CMD 10,10
+EXPECT LOG "Pad: elevation 97.0000"
+ESC
+CMD GRADINGGROUP Pad, Spot 0 10 95, Pad Edge
+EXPECT LOG "a spot must be strictly inside the member"
+CMD GRADINGGROUP Pad, Spot 10 10 98, Pad Edge
+CMD SURFELEV
+CMD 10,10
+EXPECT LOG "Pad: elevation 98.0000"
+ESC
+UNDO
+CMD SURFELEV
+CMD 10,10
+EXPECT LOG "Pad: elevation 97.0000"
+ESC
+
+SAVEAS %OUT%/grading-spots.dwg
+NEW
+OPEN %OUT%/grading-spots.dwg
+CMD SURFACEREBUILD Pad
+CMD SURFELEV
+CMD 10,10
+EXPECT LOG "Pad: elevation 97.0000"
+ESC
+CMD DRAIN Sump, 10, 10, Sump 1 2
+CMD SURFELEV
+CMD 10,10
+EXPECT LOG "Pad: elevation 97.0000"
+ESC
+CMD DRAIN Sump, Remove
+CMD GRADINGGROUP Pad, Unspot 10 10, Pad Edge
+CMD SURFELEV
+CMD 10,10
+EXPECT LOG "Pad: elevation 100.0000"
+ESC
+CHECK ALL

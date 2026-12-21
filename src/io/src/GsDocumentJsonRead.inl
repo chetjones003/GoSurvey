@@ -1807,6 +1807,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           (void)ParseGradingEdgeWord(row.value("edge", std::string()), &member.edge);
           member.strips = std::make_shared<const std::vector<std::vector<double>>>(
               row["strips"].get<std::vector<std::vector<double>>>());
+          if (row.contains("spots"))
+            member.spots = std::make_shared<const std::vector<double>>(row["spots"].get<std::vector<double>>());
+          if (row.contains("outlets")) member.outlets = row["outlets"].get<std::vector<std::array<double, 4>>>();
           s.gradingMembers.push_back(std::move(member));
         }
         if (el.contains("gradingOptimize") && el["gradingOptimize"].is_object()) {

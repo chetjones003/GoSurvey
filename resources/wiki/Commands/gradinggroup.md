@@ -11,11 +11,17 @@ Select grading results, then:
 |---|---|
 | `GRADINGGROUP <name>` or `GRADINGGROUP <name>, Add` | Add them (creates the group) |
 | `GRADINGGROUP <name>, Remove` | Remove them |
-| `GRADINGGROUP <name>, List` | List the members, with each one's mode and edge, and the locks |
+| `GRADINGGROUP <name>, List` | List members, modes, edges, interior spot elevations and locks |
 | `GRADINGGROUP <name>, Mode <Auto/Fixed/Shift/Tilt>[, <member>]` | Set how [[Commands/gradingoptimize]] may move them |
 | `GRADINGGROUP <name>, Edge <Slope/Hard>[, <member>]` | Set whether their side slopes re-run when they move |
 | `GRADINGGROUP <name>, Lock <x> <y>` | Hold the member vertex nearest the point (within 0.5 ft) at its elevation |
 | `GRADINGGROUP <name>, Unlock <x> <y>` | Let the lock nearest the point go |
+| `GRADINGGROUP <name>, Spot <x> <y> <z>, <member>` | Set the elevation of a point inside an infill |
+| `GRADINGGROUP <name>, Unspot <x> <y>, <member>` | Remove an interior spot from an infill |
+| `GRADINGGROUP <name>, Outlet <x> <y> [<x2> <y2>], <member>` | Mark a shed point or a segment of one infill edge as an allowed outlet |
+| `GRADINGGROUP <name>, Unoutlet <x> <y> [<x2> <y2>], <member>` | Remove a marked outlet |
+| `GRADINGGROUP <name>, Flow <x> <y>, <member>` | Trace the fall line from a point on the infill to an outlet or drain, or report that it is blocked |
+| `GRADINGGROUP <name>, Flow, <member>` | Estimate the plan area draining to each outlet or drain and the blocked area |
 
 Mode and Edge act on the selected members, or on the one member named by its feature line. A name
 picks the member listed under it; selecting a grading's baseline sets the mode or edge of the
@@ -47,6 +53,20 @@ locks and Fixed rims on a feature disagree (no shift or tilt meets them all), or
 member that could move so nothing is left to reach the target.
 
 Mode, edge and lock changes are one undo step each and are saved with the drawing.
+
+### Interior spot elevations
+
+Name the infill by its boundary feature line and enter drawing coordinates. `Spot` sets the finished elevation at
+that position, including inside a sump. To edit a boundary elevation, edit the feature line.
+`Unspot` removes the point and rebuilds the surface. Each edit is one undo step and survives save and reopen.
+
+### Outlets and flow
+
+A shed point can be anywhere on the infill. To mark an edge outlet, enter two points on the same edge.
+`List` shows the outlet numbers `Flow` reports. Drains on the member whose rims meet the grade are also allowed destinations.
+`Flow` follows falling valley edges where faces meet. With coordinates it checks one starting point. Without
+coordinates it estimates areas by tracing four equally weighted samples per TIN triangle. Outlet edits are saved
+with the drawing and can be undone.
 
 Use [[Commands/volumes]] with the group for cut, fill and net.
 

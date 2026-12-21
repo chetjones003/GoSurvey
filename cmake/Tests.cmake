@@ -45,9 +45,11 @@ if(GOSURVEY_BUILD_APP)
 endif()
 
 if(TARGET gosurvey_headless)
-  target_sources(GoSurveyFastTests PRIVATE tests/Terrain/GradingRuleTests.cpp tests/Terrain/SurfaceVolumeTests.cpp)
+  target_sources(GoSurveyFastTests PRIVATE tests/Terrain/GradingRuleTests.cpp tests/Terrain/GradingRunoffTests.cpp
+    tests/Terrain/SurfaceVolumeTests.cpp)
   target_link_libraries(GoSurveyFastTests PRIVATE GoSurvey::Terrain GoSurvey::Debug)
-  foreach(_name grading-optimize grading-optimize-redaylight grading-drain grading-rules grading-search req371-grading-daylight)
+  foreach(_name grading-optimize grading-optimize-redaylight grading-drain grading-rules grading-search grading-spots
+                grading-outlets req371-grading-daylight)
     add_test(NAME headless.${_name} COMMAND gosurvey_headless run
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/headless/transcripts/${_name}.txt"
       --out "${GOSURVEY_ARTIFACT_DIR}/headless/${_name}")

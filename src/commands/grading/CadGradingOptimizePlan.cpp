@@ -328,6 +328,9 @@ bool RunTrial(const GradingOptimizationPlan& plan, const GradingMove& move, Move
     done[link.member] = true;
   }
   for (size_t m = 0; m < trial->members.size(); ++m) {
+    if (plan.moves[m] && trial->members[m].spots)
+      trial->members[m].spots = std::make_shared<const std::vector<double>>(
+          Moved(plan, moves, plan.unitOf[m], *trial->members[m].spots));
     if (done[m] || !plan.moves[m] || !trial->members[m].strips) continue;
     auto strips = *trial->members[m].strips;
     for (auto& strip : strips) strip = Moved(plan, moves, plan.unitOf[m], std::move(strip));
@@ -530,6 +533,8 @@ std::string GradingOptimizationInputsSignature(const AppCommandState& st) {
       num(static_cast<double>(m.gradingId)), num(static_cast<double>(m.mode)), num(static_cast<double>(m.edge));
       if (m.strips)
         for (const auto& strip : *m.strips) HashWords(&h, strip.data(), strip.size() * sizeof(double));
+      if (m.spots) HashWords(&h, m.spots->data(), m.spots->size() * sizeof(double));
+      for (const auto& outlet : m.outlets) HashWords(&h, outlet.data(), outlet.size() * sizeof(double));
     }
     for (const std::uint64_t id : GradingMemberLines(st, s)) {
       std::vector<double> xyz;

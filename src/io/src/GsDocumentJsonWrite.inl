@@ -1457,6 +1457,8 @@ json BuildRoot(const AppCommandState& st) {
           json row = {{"gradingId", member.gradingId},
                       {"strips", member.strips ? json(*member.strips) : json::array()}};
           if (member.infill) row["infill"] = true;
+          if (member.spots && !member.spots->empty()) row["spots"] = *member.spots;
+          if (!member.outlets.empty()) row["outlets"] = member.outlets;
           // ADR-0019: written only when not the default, so older groups keep their exact bytes.
           if (member.mode != CadGradingGroupMember::Mode::Auto) row["mode"] = GradingModeName(member.mode).word;
           if (member.edge != CadGradingGroupMember::Edge::Slope) row["edge"] = GradingEdgeName(member.edge).word;

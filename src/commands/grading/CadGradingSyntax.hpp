@@ -5,7 +5,8 @@
 
 inline constexpr const char kGradingGroupSyntax[] =
     "GRADINGGROUP <name>[, Add/Remove/List | Mode <Auto/Fixed/Shift/Tilt>[, <member>] | Edge <Slope/Hard>[, "
-    "<member>] | Lock <x> <y> | Unlock <x> <y>]";
+    "<member>] | Lock <x> <y> | Unlock <x> <y> | Spot <x> <y> <z>, <member> | Unspot <x> <y>, <member> | "
+    "Outlet/Unoutlet <x> <y> [<x2> <y2>], <member> | Flow [<x> <y>], <member>]";
 
 inline constexpr const char kDrainSyntax[] =
     "DRAIN <name>, <x>, <y>[, Rim <elev> | Rim Free | Range <low> <high>][, Sump <depth> <radius> | Sump None]";

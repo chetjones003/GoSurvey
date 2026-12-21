@@ -1834,6 +1834,10 @@ struct CadGradingGroupMember {
   enum class Edge : std::uint8_t { Slope, Hard };
   Mode mode = Mode::Auto;
   Edge edge = Edge::Slope;
+  /// Editable spot elevations inside an infill, as drawing-local XYZ triples.
+  std::shared_ptr<const std::vector<double>> spots;
+  /// Marked runoff exits as drawing-local XY endpoint pairs. A shed point has coincident endpoints.
+  std::vector<std::array<double, 4>> outlets;
 };
 
 /// Issue #1783 / ADR-0019: a drain, a point the finished grade must meet at its rim. Grading Optimization holds a

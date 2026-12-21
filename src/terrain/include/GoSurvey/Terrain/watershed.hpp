@@ -6,6 +6,7 @@
 /// Display geometry is derived here as GL_LINES buffers; it is never stored in `internal document payload`.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,32 @@ struct CatchmentResult {
   double minZ = 0.0, maxZ = 0.0, meanZ = 0.0;
   std::vector<int> triangleIds;
 };
+
+/// A marked outlet in drawing-local plan coordinates. Coincident ends identify a point.
+struct GradingRunoffOutlet {
+  double x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0;
+};
+
+struct GradingRunoffResult {
+  bool outside = false;
+  std::optional<std::size_t> outlet;
+};
+
+/// Follow steepest descent over a member TIN. A point or segment must be marked to receive flow.
+[[nodiscard]] GradingRunoffResult TraceGradingRunoff(const std::vector<double>& vertsXyz,
+                                                    const std::vector<std::uint32_t>& indices,
+                                                    double x, double y,
+                                                    const std::vector<GradingRunoffOutlet>& outlets);
+
+struct GradingRunoffAreas {
+  std::vector<double> outletFt2;  ///< parallel to the marked outlets
+  double blockedFt2 = 0.0;
+};
+
+/// Estimate drainage areas from four equal-area samples per TIN triangle.
+[[nodiscard]] GradingRunoffAreas EstimateGradingRunoffAreas(const std::vector<double>& vertsXyz,
+                                                            const std::vector<std::uint32_t>& indices,
+                                                            const std::vector<GradingRunoffOutlet>& outlets);
 
 /// Drain graph and basins. Empty indices → \c ok false, error "null TIN".
 [[nodiscard]] WatershedResult ComputeWatershed(const std::vector<double>& vertsXyz,

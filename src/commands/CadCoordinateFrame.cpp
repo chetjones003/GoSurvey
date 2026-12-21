@@ -135,6 +135,9 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     add2(&st.drawing.featureLineVerts[i], &st.drawing.featureLineVerts[i + 1]);
   // Point and edge edits are stored in the same local frame; a later rebuild would otherwise apply them
   // at their old positions. Z values are absolute and stay as they are.
+  const auto shiftXyz = [&](std::vector<double>& xyz) {
+    for (size_t i = 0; i + 2 < xyz.size(); i += 3) add2(&xyz[i], &xyz[i + 1]);
+  };
   for (CadSurface& surface : st.drawing.cadSurfaces) {
     for (size_t i = 0; i + 2 < surface.addedPointXyz.size(); i += 3)
       add2(&surface.addedPointXyz[i], &surface.addedPointXyz[i + 1]);
@@ -144,6 +147,30 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
     for (auto& moved : surface.movedPoints) {
       add2(&moved.fromX, &moved.fromY);
       add2(&moved.toX, &moved.toY);
+    }
+    for (auto& member : surface.gradingMembers) {
+      if (member.strips) {
+        auto shifted = std::make_shared<std::vector<std::vector<double>>>(*member.strips);
+        for (auto& strip : *shifted) shiftXyz(strip);
+        member.strips = std::move(shifted);
+      }
+      if (member.spots) {
+        auto shifted = std::make_shared<std::vector<double>>(*member.spots);
+        shiftXyz(*shifted);
+        member.spots = std::move(shifted);
+      }
+      for (auto& outlet : member.outlets) {
+        add2(&outlet[0], &outlet[1]);
+        add2(&outlet[2], &outlet[3]);
+      }
+    }
+    for (auto& lock : surface.gradingLocks) add2(&lock.x, &lock.y);
+    for (auto& rule : surface.gradingRules) {
+      using Kind = CadGradingRule::Kind;
+      const bool two = rule.kind == Kind::Same || (rule.kind == Kind::Below && rule.points);
+      if (two) add2(&rule.x2, &rule.y2);
+      if (two || rule.kind == Kind::Elevation || rule.kind == Kind::Range ||
+          (rule.kind == Kind::Fall && rule.drain.empty())) add2(&rule.x1, &rule.y1);
     }
   }
   // The kinds whose plan move is their own operation: every point they store goes with it.

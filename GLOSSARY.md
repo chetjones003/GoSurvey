@@ -95,6 +95,17 @@ nothing meets it; the result says so and Apply is still allowed. Locks are not r
 **Ponding**: Water standing in a low area with no way out, at least 0.05 ft deep, on or against a grading group.
 Grading Optimization warns about it; a drain rule counts it as broken.
 
+**Spot elevation**: A finished elevation set at a point inside an infill, away from its boundary. The group
+surface passes through it, it moves with its member, and it can be edited by hand.
+_Avoid_: survey point (a field shot, not a design grade).
+
+**Outlet**: A place where water may leave a pad or lot: a marked stretch of one infill edge, or a **shed point**
+anywhere on the infill, such as a natural low spot that sheds by sheet flow. No edge is an outlet unless it is
+marked. Drains whose rims meet the grade are destinations too.
+
+**Flow**: The steepest-descent path water takes from a point over the grading group, along valleys where faces
+meet, to an outlet or drain. Flow that reaches neither is **blocked**.
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.
