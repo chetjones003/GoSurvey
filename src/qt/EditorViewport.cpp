@@ -1596,14 +1596,18 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         }
       }
       const bool darkTheme = !qApp->property("cadLightTheme").toBool();
-      const QColor amber(QtAccentFor(darkTheme).strong);
-      const QColor cornerFill = darkTheme ? QColor("#10171d") : QColor("#ffffff");
+      const QColor amber = darkTheme ? QColor("#f29b44") : QColor("#b5600a");
+      const QColor amberRim = darkTheme ? QColor("#ffe2be") : QColor("#ffffff");
+      const QColor hotFill = QColor("#ff7b29");
+      const QColor halo = darkTheme ? QColor(10, 15, 20, 220) : QColor(255, 255, 255, 220);
       painter.setRenderHint(QPainter::Antialiasing, true);
       for (std::size_t i = 0; i < grips.size(); ++i) {
-        float x = 0.f, y = 0.f;
+        float fx = 0.f, fy = 0.f;
         gripCamera.WorldToScreen(grips[i].x, grips[i].y, grips[i].z,
-            static_cast<float>(width()), static_cast<float>(height()), &x, &y);
-        if (!std::isfinite(x) || !std::isfinite(y)) continue;
+            static_cast<float>(width()), static_cast<float>(height()), &fx, &fy);
+        if (!std::isfinite(fx) || !std::isfinite(fy)) continue;
+        const qreal x = std::floor(fx) + 0.5;
+        const qreal y = std::floor(fy) + 0.5;
         const int gripId = i < gripIds.size() ? gripIds[i] : static_cast<int>(i);
         const int shape = i < gripShapes.size() ? gripShapes[i] : 0;
         const bool entityHot = m_State.entityGripMoveActive && m_State.entityGripType == selected.type &&
@@ -1615,19 +1619,33 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
             m_State.mtextGripCorner == (grips.size() == 1 ? 4 : static_cast<int>(i));
         const bool hot = entityHot || dimHot || mtextHot;
         if (shape == 1) {
-          painter.setPen(hot ? QPen(Qt::white, 1.5) : QPen(Qt::NoPen));
-          painter.setBrush(amber);
-          const qreal r = hot ? 4.8 : 4.0;
+          // Round midpoint grip: dark separation halo + crisp solid amber disc with warm rim.
+          const qreal r = hot ? 4.5 : 3.5;
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(halo);
+          painter.drawEllipse(QPointF(x, y), r + 1.6, r + 1.6);
+          painter.setPen(QPen(hot ? Qt::white : amberRim, 1.1));
+          painter.setBrush(hot ? hotFill : amber);
           painter.drawEllipse(QPointF(x, y), r, r);
         } else if (shape == 2) {
-          painter.setPen(hot ? QPen(Qt::white, 1.5) : QPen(amber, 1.6));
-          painter.setBrush(hot ? amber : cornerFill);
-          const std::array<QPointF, 3> tri{QPointF(x, y - 6.0), QPointF(x - 5.5, y + 4.0), QPointF(x + 5.5, y + 4.0)};
+          // Triangle PI grip: dark halo + solid amber triangle with bright rim.
+          const std::array<QPointF, 3> outerTri{QPointF(x, y - 7.5), QPointF(x - 7.0, y + 5.2), QPointF(x + 7.0, y + 5.2)};
+          const std::array<QPointF, 3> tri{QPointF(x, y - 5.5), QPointF(x - 5.2, y + 3.8), QPointF(x + 5.2, y + 3.8)};
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(halo);
+          painter.drawPolygon(outerTri.data(), static_cast<int>(outerTri.size()));
+          painter.setPen(QPen(hot ? Qt::white : amberRim, 1.1));
+          painter.setBrush(hot ? hotFill : amber);
           painter.drawPolygon(tri.data(), static_cast<int>(tri.size()));
         } else {
-          painter.setPen(hot ? QPen(Qt::white, 1.5) : QPen(amber, 1.6));
-          painter.setBrush(hot ? amber : cornerFill);
-          painter.drawRoundedRect(QRectF(x - 5.0, y - 5.0, 10.0, 10.0), 2.0, 2.0);
+          // Pixel-snapped square corner/endpoint grip: dark halo + solid amber square + bright warm rim.
+          const qreal half = hot ? 5.0 : 4.0;
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(halo);
+          painter.drawRoundedRect(QRectF(x - half - 1.5, y - half - 1.5, (half + 1.5) * 2.0, (half + 1.5) * 2.0), 2.5, 2.5);
+          painter.setPen(QPen(hot ? Qt::white : amberRim, 1.15));
+          painter.setBrush(hot ? hotFill : amber);
+          painter.drawRoundedRect(QRectF(x - half, y - half, half * 2.0, half * 2.0), 1.5, 1.5);
         }
       }
     }
