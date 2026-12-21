@@ -33,46 +33,62 @@ void DrawTextCentered(QPainter& painter, const QPointF& at, const QString& text,
   painter.restore();
 }
 
-// Slim 1.4 px Tabler-style rotation arc with an open chevron tip.
-void RotationArrow(QPainter& painter, const viewcube::Scene& s, double a0Deg, bool ccw, const QColor& color) {
-  const double r = s.arrowRadius, dir = ccw ? 1.0 : -1.0, headBack = 6.5;
-  const double a0 = a0Deg * kDeg, aTip = (a0Deg + dir * viewcube::kArrowSpanDeg) * kDeg;
-  const double aNeck = (a0Deg + dir * (viewcube::kArrowSpanDeg - headBack)) * kDeg;
-  auto at = [&](double a, double radius) {
-    return QPointF(s.center.x + std::cos(a) * radius, s.center.y - std::sin(a) * radius);
-  };
-  QPainterPath arc(at(a0, r));
-  for (int i = 1; i <= 14; ++i) arc.lineTo(at(a0 + (aTip - a0) * i / 14.0, r));
-  painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-  painter.drawPath(arc);
-  const double wing = 3.0;
-  QPainterPath head(at(aNeck, r - wing));
-  head.lineTo(at(aTip, r));
-  head.lineTo(at(aNeck, r + wing));
-  painter.drawPath(head);
+// Shared dark-glass circular bezel button that integrates Home, CCW, and CW into the gimbal ring.
+void DrawBezelButton(QPainter& painter, const QPointF& c, double r, bool hot, const QColor& accent) {
+  if (hot) {
+    QRadialGradient glow(c, r + 5.0);
+    glow.setColorAt(0.0, QColor(accent.red(), accent.green(), accent.blue(), 85));
+    glow.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(glow);
+    painter.drawEllipse(c, r + 5.0, r + 5.0);
+  }
+  painter.setPen(QPen(hot ? accent : QColor(68, 92, 108, 195), hot ? 1.3 : 1.0));
+  painter.setBrush(hot ? QColor(42, 34, 26, 235) : QColor(18, 26, 33, 225));
+  painter.drawEllipse(c, r, r);
 }
 
-// Translucent circular Home pill with 1.5 px Tabler line-art house.
-void HomeGlyph(QPainter& painter, const viewcube::Scene& s, bool hot, const QColor& accent) {
-  const double r = s.homeRadius;
-  const QPointF c(s.home.x, s.home.y);
-  const double pillR = r * 1.45;
-  painter.setPen(QPen(hot ? accent : QColor(64, 84, 98, 180), 1.1));
-  painter.setBrush(hot ? QColor(242, 155, 68, 42) : QColor(16, 23, 29, 190));
-  painter.drawEllipse(c, pillR, pillR);
-
-  const double w = r * 0.70, h = r * 0.66;
+// Tabler-style 1.5 px rotate-left (CCW) or rotate-right (CW) glyph inside its integrated bezel pill.
+void RotateButtonGlyph(QPainter& painter, const QPointF& c, double r, bool ccw, bool hot, const QColor& accent) {
+  DrawBezelButton(painter, c, r, hot, accent);
+  const QColor ink = hot ? accent : QColor(184, 198, 210);
   painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(hot ? accent : QColor(180, 196, 208), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  const double gr = r * 0.48;
+  const QRectF arcRect(c.x() - gr, c.y() - gr, gr * 2.0, gr * 2.0);
+  if (ccw) {
+    // Counter-clockwise arc from 10° sweeping +250° to 260°? Sweep from -35° +245° to 210° with tip at top-left.
+    painter.drawArc(arcRect, -45 * 16, 250 * 16);
+    const double tipA = 205.0 * kDeg;
+    const QPointF tip(c.x() + std::cos(tipA) * gr, c.y() - std::sin(tipA) * gr);
+    painter.drawLine(tip, tip + QPointF(-0.8, -3.2));
+    painter.drawLine(tip, tip + QPointF(3.0, -0.6));
+  } else {
+    painter.drawArc(arcRect, 225 * 16, -250 * 16);
+    const double tipA = -25.0 * kDeg;
+    const QPointF tip(c.x() + std::cos(tipA) * gr, c.y() - std::sin(tipA) * gr);
+    painter.drawLine(tip, tip + QPointF(0.8, -3.2));
+    painter.drawLine(tip, tip + QPointF(-3.0, -0.6));
+  }
+}
+
+// Integrated bezel Home pill with crisp 1.4 px Tabler house glyph.
+void HomeGlyph(QPainter& painter, const viewcube::Scene& s, bool hot, const QColor& accent) {
+  const double r = static_cast<double>(s.homeRadius);
+  const QPointF c(s.home.x, s.home.y);
+  DrawBezelButton(painter, c, r, hot, accent);
+
+  const double w = r * 0.46, h = r * 0.44;
+  painter.setBrush(Qt::NoBrush);
+  painter.setPen(QPen(hot ? accent : QColor(184, 198, 210), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
   QPainterPath roof(QPointF(c.x() - w, c.y() - h * 0.05));
-  roof.lineTo(QPointF(c.x(), c.y() - h * 0.92));
+  roof.lineTo(QPointF(c.x(), c.y() - h * 0.95));
   roof.lineTo(QPointF(c.x() + w, c.y() - h * 0.05));
   painter.drawPath(roof);
-  QPainterPath body(QPointF(c.x() - w * 0.66, c.y() - h * 0.1));
-  body.lineTo(QPointF(c.x() - w * 0.66, c.y() + h * 0.76));
-  body.lineTo(QPointF(c.x() + w * 0.66, c.y() + h * 0.76));
-  body.lineTo(QPointF(c.x() + w * 0.66, c.y() - h * 0.1));
+  QPainterPath body(QPointF(c.x() - w * 0.68, c.y() - h * 0.1));
+  body.lineTo(QPointF(c.x() - w * 0.68, c.y() + h * 0.80));
+  body.lineTo(QPointF(c.x() + w * 0.68, c.y() + h * 0.80));
+  body.lineTo(QPointF(c.x() + w * 0.68, c.y() - h * 0.1));
   painter.drawPath(body);
 }
 
@@ -199,8 +215,9 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, true);
 
-  // 1. Subtle radial HUD atmosphere.
-  const double haloR = static_cast<double>(scene.ringRadius) * 1.12;
+  // 1. Subtle radial HUD atmosphere + whisper-thin outer bezel track uniting Home, CCW, and CW with the gimbal.
+  const double bezelR = static_cast<double>(scene.bezelRadius);
+  const double haloR = bezelR * 1.08;
   QRadialGradient bg(center, haloR);
   bg.setColorAt(0.0, QColor(14, 21, 27, 175));
   bg.setColorAt(0.78, QColor(14, 21, 27, 115));
@@ -208,6 +225,11 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   painter.setPen(Qt::NoPen);
   painter.setBrush(bg);
   painter.drawEllipse(center, haloR, haloR);
+
+  // Subtle instrument bezel arc tying the shoulder buttons to the gimbal body.
+  painter.setPen(QPen(QColor(68, 92, 108, 72), 1.0));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawEllipse(center, bezelR, bezelR);
 
   QPolygonF ring;
   for (const auto& p : scene.ring) ring << ToQt(p);
@@ -298,12 +320,12 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   }
   drawHub();
 
-  // Home pill & slim roll chevrons.
-  RotationArrow(painter, scene, viewcube::kArrowMidDeg + viewcube::kArrowGapDeg, true,
-                hover.part == Part::TurnCcw ? amber : QColor(142, 160, 174, 190));
-  RotationArrow(painter, scene, viewcube::kArrowMidDeg - viewcube::kArrowGapDeg, false,
-                hover.part == Part::TurnCw ? amber : QColor(142, 160, 174, 190));
+  // Integrated bezel buttons: Home (upper-left shoulder) and CCW / CW rotate (upper-right shoulder).
   HomeGlyph(painter, scene, hover.part == Part::Home, amber);
+  RotateButtonGlyph(painter, ToQt(scene.turnCcw), static_cast<double>(scene.homeRadius), true,
+                    hover.part == Part::TurnCcw, amber);
+  RotateButtonGlyph(painter, ToQt(scene.turnCw), static_cast<double>(scene.homeRadius), false,
+                    hover.part == Part::TurnCw, amber);
 
   // Only show the face name when hovering a face (no permanent AZ/EL text).
   if (hover.part == Part::Face && hover.face >= 0 && hover.face < 6) {

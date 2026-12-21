@@ -71,8 +71,8 @@ struct AxisNode {
 struct Scene {
   float originX = 0.f, originY = 0.f, sizePx = kSizePx;
   Point center;
-  float ringRadius = 0.f, gimbalRadius = 0.f, arrowRadius = 0.f, arrowBand = 0.f;
-  Point home;
+  float ringRadius = 0.f, gimbalRadius = 0.f, bezelRadius = 0.f, arrowRadius = 0.f, arrowBand = 0.f;
+  Point home, turnCcw, turnCw;
   float homeRadius = 0.f;
   static constexpr int kRingSegments = 48;
   Point ring[kRingSegments];   ///< Compass ring, tilted with the camera.
@@ -139,15 +139,22 @@ inline float WrapDeg(float deg) {
   s.ucsAzimuthOffsetDeg = ucsAzimuthOffsetDeg;
   s.cameraAzimuthDeg = cam.azimuthDeg; s.cameraElevationDeg = cam.elevationDeg;
   const float cx = originX + sizePx * 0.5f;
-  const float cy = originY + sizePx * 0.55f;  // low enough that the arrow tips clear the top edge
+  const float cy = originY + sizePx * 0.54f;
   s.center = {cx, cy};
-  s.ringRadius = sizePx * 0.37f;
-  s.gimbalRadius = std::max(24.f, s.ringRadius * 0.64f);
-  s.arrowRadius = s.ringRadius * kArrowRingScale;
-  s.arrowBand = s.ringRadius * 0.20f;
+  s.ringRadius = sizePx * 0.34f;
+  s.gimbalRadius = std::max(24.f, s.ringRadius * 0.68f);
+  s.bezelRadius = s.ringRadius * 1.20f;
+  s.arrowRadius = s.bezelRadius;
+  s.arrowBand = s.ringRadius * 0.22f;
   const float cubeScale = sizePx * 0.155f;
-  s.homeRadius = sizePx * 0.075f;
-  s.home = {originX + s.homeRadius + 4.f, originY + s.homeRadius + 4.f};
+  s.homeRadius = 11.f;
+  auto bezelAt = [&](float deg) -> Point {
+    const float rad = deg * kDeg;
+    return {cx + std::cos(rad) * s.bezelRadius, cy - std::sin(rad) * s.bezelRadius};
+  };
+  s.home = bezelAt(135.f);    // upper-left shoulder on the outer bezel
+  s.turnCcw = bezelAt(60.f);  // upper-right shoulder (CCW 90°), symmetric with Home
+  s.turnCw = bezelAt(26.f);   // right-upper shoulder (CW 90°)
 
   float R[16];
   cam.ViewRotation(R);
@@ -240,19 +247,14 @@ struct Hit {
 [[nodiscard]] inline Hit HitTest(const Scene& s, double px, double py) {
   const float x = static_cast<float>(px), y = static_cast<float>(py);
   if (!Contains(s, x, y)) return {};
-  const float hdx = x - s.home.x, hdy = y - s.home.y;
-  const float homeReach = s.homeRadius * 1.7f;
-  if (hdx * hdx + hdy * hdy <= homeReach * homeReach) return {Part::Home, -1};
-  // The arrows are concentric with the ring, so the hit region is an annulus split by bearing.
-  const float dx = x - s.center.x, dy = s.center.y - y;
-  const float dist = std::sqrt(dx * dx + dy * dy);
-  if (dist > s.arrowRadius - s.arrowBand && dist < s.arrowRadius + s.arrowBand) {
-    const float deg = detail::WrapDeg(std::atan2(dy, dx) / detail::kDeg);
-    const float ccwNear = kArrowMidDeg + kArrowGapDeg;
-    const float cwNear = kArrowMidDeg - kArrowGapDeg;
-    if (deg > ccwNear - kArrowHitPadDeg && deg < ccwNear + kArrowSpanDeg + kArrowHitPadDeg) return {Part::TurnCcw, -1};
-    if (deg < cwNear + kArrowHitPadDeg && deg > cwNear - kArrowSpanDeg - kArrowHitPadDeg) return {Part::TurnCw, -1};
-  }
+  const auto hitCircle = [&](const Point& p, float r) {
+    const float dx = x - p.x, dy = y - p.y;
+    return dx * dx + dy * dy <= r * r;
+  };
+  const float btnReach = s.homeRadius + 2.5f;
+  if (hitCircle(s.home, btnReach)) return {Part::Home, -1};
+  if (hitCircle(s.turnCcw, btnReach)) return {Part::TurnCcw, -1};
+  if (hitCircle(s.turnCw, btnReach)) return {Part::TurnCw, -1};
   // Test the 6 orbital axis nodes near-to-far so clicking any visible orb hits that exact orientation.
   constexpr float kNodeHitRadius = 12.5f;
   for (int i = 5; i >= 0; --i) {
