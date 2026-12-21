@@ -1071,7 +1071,7 @@ void EditorWindow::RefreshProperties() {
       if (named >= 0 && named < kNamedColorCount && !none) {
         color->setItemIcon(i, makeSwatch(named == 0 ? QColor(Qt::gray)
             : QColor::fromRgbF(kNamedColors[named].r, kNamedColors[named].g, kNamedColors[named].b)));
-      } else if (named >= kNamedColorCount && i < color->count() - 1) {
+      } else if (named >= kNamedColorCount && named < colors.size() - 1) {
         const QColor custom(colors.at(named));
         if (custom.isValid()) {
           color->setItemIcon(i, makeSwatch(custom));
@@ -1240,7 +1240,7 @@ void EditorWindow::RefreshProperties() {
     }
     const QString linUnit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(st.drawing.drawingInsUnits));
     const auto withUnit = [&](double val) {
-      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 6));
+      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 8));
       return linUnit.isEmpty() ? s : s + QStringLiteral(" ") + linUnit;
     };
     const double dx = v.x1 - v.x0, dy = v.y1 - v.y0, dz = v.z1 - v.z0;
@@ -1272,7 +1272,7 @@ void EditorWindow::RefreshProperties() {
         : linUnit == QStringLiteral("in") ? QStringLiteral("sq in")
         : linUnit.isEmpty() ? QString() : linUnit + QString::fromUtf8("\xC2\xB2");
     const auto withUnit = [&](double val, const QString& u) {
-      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 6));
+      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 8));
       return u.isEmpty() ? s : s + QStringLiteral(" ") + u;
     };
     auto* derived = section("Derived", "propertiesDerived");

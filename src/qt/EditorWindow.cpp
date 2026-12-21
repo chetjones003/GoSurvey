@@ -320,16 +320,22 @@ EditorWindow::EditorWindow(QString developmentBranchLabel)
   m_Viewport->cursorChanged = [this](double x, double y, double z) {
     m_DynamicCursor = {x + m_State.drawing.worldDocumentOriginX, y + m_State.drawing.worldDocumentOriginY, z};
     const auto local = ucs::WorldToTypedPoint(m_State.activeUcs, m_DynamicCursor);  // as typed (#1797)
-    const int prec = std::clamp(m_State.displayLinearPrecision, 0, 6);
+    const int prec = std::clamp(m_State.displayLinearPrecision, 0, 8);
     const QLocale loc;
     const QString unit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(m_State.drawing.drawingInsUnits));
     const QString unitSuffix = unit.isEmpty() ? QString() : QStringLiteral(" ") + unit;
-    const QString readout = QString("%1  N %2   E %3   Z %4%5")
-        .arg(CadUcsIsWorld(m_State) ? "WCS" : "UCS")
-        .arg(loc.toString(local.y, 'f', prec))
-        .arg(loc.toString(local.x, 'f', prec))
-        .arg(loc.toString(local.z, 'f', prec))
-        .arg(unitSuffix)
+    const bool isWorld = CadUcsIsWorld(m_State);
+    const QString readout = (isWorld
+        ? QString("WCS  N %1   E %2   Z %3%4")
+            .arg(loc.toString(local.y, 'f', prec))
+            .arg(loc.toString(local.x, 'f', prec))
+            .arg(loc.toString(local.z, 'f', prec))
+            .arg(unitSuffix)
+        : QString("UCS  X %1   Y %2   Z %3%4")
+            .arg(loc.toString(local.x, 'f', prec))
+            .arg(loc.toString(local.y, 'f', prec))
+            .arg(loc.toString(local.z, 'f', prec))
+            .arg(unitSuffix))
         + (m_State.alignmentCursorReadout.empty() ? QString() : QString("   ·   ") + QString::fromUtf8(m_State.alignmentCursorReadout.c_str()));
     // Elided, never clipped: a coordinate missing its first digits would read as a valid one.
     m_Coordinates->setText(m_Coordinates->fontMetrics().elidedText(readout, Qt::ElideRight, m_Coordinates->contentsRect().width()));

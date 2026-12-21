@@ -1502,27 +1502,37 @@ void EditorWindow::BuildRibbonPages() {
         auto* togglesRow = new QWidget(panel);
         auto* toggles = new QHBoxLayout(togglesRow);
         toggles->setContentsMargins(0, 0, 0, 0); toggles->setSpacing(4);
-        auto makeLayerToggle = [&](const char* objName, const char* iconFile, const char* tip, auto mutate) {
+        auto makeLayerToggle = [&](const char* objName, const char* iconFile, const char* tip, bool isFreeze, auto mutate) {
           auto* btn = new QToolButton(togglesRow);
           btn->setObjectName(objName); btn->setCheckable(true); btn->setAutoRaise(true);
           btn->setFixedSize(26, 22); btn->setIconSize(QSize(15, 15));
           btn->setIcon(CadCommandIcon(iconFile)); btn->setProperty("cadIcon", iconFile);
           btn->setToolTip(tip);
-          connect(btn, &QToolButton::clicked, this, [this, mutate] {
+          connect(btn, &QToolButton::clicked, this, [this, isFreeze, mutate] {
             const std::string target = CadSelectionLayer(m_State).empty() ? m_State.drawing.currentLayer : CadSelectionLayer(m_State);
             for (auto& row : m_State.drawing.drawingLayerTable) {
-              if (_stricmp(row.name.c_str(), target.c_str()) == 0) { mutate(row); ++m_State.cadGpuRevision; break; }
+              if (_stricmp(row.name.c_str(), target.c_str()) == 0) {
+                if (isFreeze && !row.frozen && _stricmp(row.name.c_str(), m_State.drawing.currentLayer.c_str()) == 0) {
+                  m_Log.push_back("LAYER — The current layer cannot be frozen. Make another layer current first.");
+                  break;
+                }
+                PushUndoSnapshot(m_State, "Layer property");
+                mutate(row);
+                ++m_State.cadGpuRevision;
+                break;
+              }
             }
             Refresh();
           });
           toggles->addWidget(btn);
         };
-        makeLayerToggle("ribbonLayerOn", "layer-light.svg", "Toggle active layer visibility (On/Off)", [](CadLayerRow& r) { r.on = !r.on; });
-        makeLayerToggle("ribbonLayerFreeze", "layer-freeze.svg", "Toggle active layer Freeze/Thaw", [](CadLayerRow& r) { r.frozen = !r.frozen; });
-        makeLayerToggle("ribbonLayerLock", "layer-lock.svg", "Toggle active layer Lock/Unlock", [](CadLayerRow& r) { r.locked = !r.locked; });
+        makeLayerToggle("ribbonLayerOn", "layer-light.svg", "Toggle active layer visibility (On/Off)", false, [](CadLayerRow& r) { r.on = !r.on; });
+        makeLayerToggle("ribbonLayerFreeze", "layer-freeze.svg", "Toggle active layer Freeze/Thaw", true, [](CadLayerRow& r) { r.frozen = !r.frozen; });
+        makeLayerToggle("ribbonLayerLock", "layer-lock.svg", "Toggle active layer Lock/Unlock", false, [](CadLayerRow& r) { r.locked = !r.locked; });
         auto* color = new QComboBox(togglesRow); color->setObjectName("ribbonColor");
         color->addItems({"ByLayer", "ByBlock", "Red", "Yellow", "Green", "Cyan", "Blue", "Magenta", "White"});
         color->setAccessibleName("Color"); color->setToolTip("Active color");
+        color->setEditable(true); color->lineEdit()->setReadOnly(true);
         color->setFixedHeight(22); color->setMinimumWidth(92); color->setMaxVisibleItems(14);
         color->setStyleSheet(PopupComboStyleSheet());
         color->setIconSize(QSize(12, 12));
