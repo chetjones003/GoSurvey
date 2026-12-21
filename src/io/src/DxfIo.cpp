@@ -106,17 +106,20 @@ struct DxfArcAsWritten {
 /// The OCS group 10/20/30 a curve's WORLD centre is written as, given its group 210 (REQ-312) — the
 /// inverse of `DxfOcsToWorld`, through the same `ucs::FromNormal` frame. False for a degenerate 210.
 ///
-/// Used on export to reconstruct the centre a READER will hold: our OCS point, rounded to the six
-/// decimals `std::to_string` writes, projected back. Sweeping `$EXTMIN/$EXTMAX` from that rather
-/// than from the in-memory centre is what lets a tilted arc's DXF byte-settle at state-plane
-/// magnitude (issue #188) — the same writer/reader agreement the flat and angle paths already keep.
+/// One step of iterative refinement removes the ~1e-16 `(M^T M - I)` contraction of the Arbitrary
+/// Axis Algorithm frame so `DxfWorldToOcs(DxfOcsToWorld(o))` stays a fixed point at state-plane
+/// magnitude (~2e6) under round-trip-exact DXF formatting (issue #188, issue #1811).
 [[nodiscard]] bool DxfWorldToOcs(double wx, double wy, double wz, double nx, double ny, double nz,
                                  ray3d::Vec3* out) {
   ucs::Ucs frame;
   if (!ucs::FromNormal({0.0, 0.0, 0.0}, {nx, ny, nz}, &frame))
     return false;
-  if (out)
-    *out = ucs::WorldToUcs(frame, {wx, wy, wz});
+  if (out) {
+    const ray3d::Vec3 w{wx, wy, wz};
+    const ray3d::Vec3 o = ucs::WorldToUcs(frame, w);
+    const ray3d::Vec3 residual = ray3d::Sub(w, ucs::UcsToWorld(frame, o));
+    *out = ray3d::Add(o, ucs::WorldToUcs(frame, residual));
+  }
   return true;
 }
 
@@ -204,33 +207,27 @@ DxfArcAsWritten DxfArcToWrite(const CadArc& arc) {
   //     next export states a different angle. Narrow it first, so the file states an angle that
   //     survives the trip.
   const float startHeld = static_cast<float>(normDeg(ccwStart) * kDegToRad);
-  w.startDeg = std::to_string(normDeg(static_cast<double>(startHeld)));
+  const double startDegVal = normDeg(static_cast<double>(startHeld));
+  w.startDeg = DxfFormatDouble(startDegVal);
 
-  // (2) The reader derives the sweep as `group 51 - group 50`, a difference of two INDEPENDENTLY
-  //     rounded angles, so it lands up to 1e-6 deg from the sweep we hold — and above ~8.4 deg that
-  //     is wider than the `float` spacing, so it lands on a different float. State the end as the
-  //     WRITTEN start plus the sweep, and that subtraction gives our sweep back exactly.
-  double endDeg = std::stod(w.startDeg) + std::fabs(sweep) * (180.0 / kPi);
+  // (2) The reader derives the sweep as `group 51 - group 50`. State the end as the
+  //     WRITTEN start plus the sweep so that subtraction reproduces our sweep.
+  double endDeg = startDegVal + std::fabs(sweep) * (180.0 / kPi);
   endDeg = std::fmod(endDeg, 360.0);
   if (endDeg < 0.0)
     endDeg += 360.0;
-  w.endDeg = std::to_string(endDeg);
+  w.endDeg = DxfFormatDouble(endDeg);
 
-  DxfArcAnglesFromDegrees(std::stod(w.startDeg), std::stod(w.endDeg), &w.startRad, &w.sweepRad);
+  DxfArcAnglesFromDegrees(startDegVal, endDeg, &w.startRad, &w.sweepRad);
   return w;
 }
 
 /// The ellipse a DXF file can actually state, for an ellipse GoSurvey holds in memory.
 ///
-/// `CadEllipse` holds `majVx`, `majVy`, and `ratio` as `float`. A DXF ELLIPSE states the
-/// major-axis vector (groups 11/21) and the ratio (group 40) at six decimals. Both lose
-/// information, so the ellipse that comes back from a round trip is not always the one that went
-/// out. Sweeping the header extents from the in-memory ellipse while the entity record describes
-/// the post-round-trip one describes two drawings in one file (issue #113, same shape #111 fixed
-/// for arcs and TASK-083 fixed for polylines). This is the one answer: the quantized values the
-/// file actually states and the reader reconstructs.
+/// `DxfFormatDouble` round-trips every finite float exactly, so normalizing non-finite values and
+/// -0.0 to 0.0 matches what the writer emits without a redundant string round trip (issue #113, #1811).
 inline float DxfQuantizeFloat(float v) {
-  return static_cast<float>(std::stod(std::to_string(static_cast<double>(v))));
+  return !std::isfinite(v) || v == 0.f ? 0.f : v;
 }
 
 struct DxfEllipseAsWritten {
@@ -406,13 +403,7 @@ bool LoadDxfPairs(const std::filesystem::path& path, std::vector<DxfPair>* out, 
 }
 
 bool ParseDouble(const std::string& s, double* o) {
-  try {
-    size_t idx = 0;
-    *o = std::stod(s, &idx);
-    return idx > 0;
-  } catch (...) {
-    return false;
-  }
+  return DxfParseDouble(s, o);
 }
 
 bool ParseIntFlexible(const std::string& s, int* o) {

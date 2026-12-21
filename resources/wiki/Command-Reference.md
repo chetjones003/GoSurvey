@@ -155,6 +155,7 @@ for a compact list inside the program.
 | `UCSFOLLOW` | — | 0 = changing the UCS leaves the view alone; 1 = it switches to a plan view | [[Commands/ucsfollow]] |
 | `VIEW` | `V`, `DDVIEW` | Named views: VIEW [Save/Restore/Delete/?] <name>, or VIEW alone for the View Manager | [[Commands/view]] |
 | `VISUALSTYLE` | `VS`, `VSCURRENT` | Viewport visual style: 2D / HIDDEN / SHADED | [[Commands/visualstyle]] |
+| `ZOOM` | `Z` | Zoom the view: All, Center, Extents, Object, Previous, Scale (nX/nXP), or Window | [[Commands/zoom]] |
 | `ZOOMEXTENTS` | `ZE` | Zoom to drawing extents | [[Commands/zoomextents]] |
 | `ZOOMWINDOW` | `ZW` | Zoom to a window | [[Commands/zoomwindow]] |
 
@@ -739,6 +740,7 @@ for a compact list inside the program.
 | `WATERSHED` | `WSHED` | [[Commands/watershed]] |
 | `WBLOCK` | — | [[Commands/wblock]] |
 | `WEDGE` | `WE` | [[Commands/wedge]] |
+| `ZOOM` | `Z` | [[Commands/zoom]] |
 | `ZOOMEXTENTS` | `ZE` | [[Commands/zoomextents]] |
 | `ZOOMWINDOW` | `ZW` | [[Commands/zoomwindow]] |
 

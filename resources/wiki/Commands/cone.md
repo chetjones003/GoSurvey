@@ -7,6 +7,10 @@
 
 Create a cone solid: CONE <X,Y[,Z]> <base radius> <top radius> <height>
 
+Typed on its own, `CONE` asks for the base point, then the base radius, then the height. A bare
+number answers the dimension the prompt names, so `3` then `11` is a base radius of 3 and a height
+of 11. The top radius defaults to 0 (a pointed cone); set it with `T <value>` before pressing Enter.
+
 See [[Drawing Tools]] for related tools and workflows.
 
 ---

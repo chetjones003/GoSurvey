@@ -11,6 +11,7 @@
 #include "QtTheme.hpp"
 #include "QtAppearance.hpp"
 #include "QtText.hpp"
+#include "SvgIconEngine.hpp"
 #include "UserPrefs.hpp"
 #include <QAbstractButton>
 #include <QAction>
@@ -75,39 +76,16 @@
 void InstallDrawingDocumentTabStripImpl(QMainWindow* window, QTabBar* tabs);
 
 QIcon CadCommandIcon(const QString& icon) {
-  const auto path = QtAsset("icons/" + icon);
+  if (icon.isEmpty()) return {};
+  QString name = icon;
+  if (name.endsWith(".png", Qt::CaseInsensitive) && name.compare("app.png", Qt::CaseInsensitive) != 0)
+    name = name.left(name.size() - 4) + ".svg";
+  else if (!name.endsWith(".svg", Qt::CaseInsensitive) && !name.endsWith(".png", Qt::CaseInsensitive))
+    name += ".svg";
+  const auto path = QtAsset("icons/" + name);
   if (path.isEmpty()) return {};
-  auto image = QImage(path).convertToFormat(QImage::Format_ARGB32);
-  // Keep the supplied icon artwork; give its neutral white strokes contrast on light controls.
-  if (qApp->palette().color(QPalette::Window).lightness() > 128) {
-    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
-      const auto color = image.pixelColor(x, y);
-      if (color.alpha() && std::max({color.red(), color.green(), color.blue()}) - std::min({color.red(), color.green(), color.blue()}) < 28)
-        image.setPixelColor(x, y, QColor(48, 57, 66, color.alpha()));
-    }
-  } else {
-    // Keep command artwork neutral-light on the graphite workspace while preserving semantic colors
-    // such as the amber accents in the supplied icon set.
-    for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
-      const auto color = image.pixelColor(x, y);
-      const int high = std::max({color.red(), color.green(), color.blue()});
-      const int low = std::min({color.red(), color.green(), color.blue()});
-      if (color.alpha() && high - low < 32)
-        image.setPixelColor(x, y, QColor(226, 230, 234, color.alpha()));
-    }
-  }
-  const QPixmap normal = QPixmap::fromImage(image);
-  QIcon result(normal);
-  QImage disabled = image;
-  const bool darkPalette = qApp->palette().color(QPalette::Window).lightness() <= 128;
-  const QColor disabledInk(QtNeutral(darkPalette, 13));
-  for (int y = 0; y < disabled.height(); ++y) for (int x = 0; x < disabled.width(); ++x) {
-    auto color = disabled.pixelColor(x, y);
-    if (color.alpha()) disabled.setPixelColor(x, y, QColor(disabledInk.red(), disabledInk.green(),
-                                                           disabledInk.blue(), color.alpha()));
-  }
-  result.addPixmap(QPixmap::fromImage(disabled), QIcon::Disabled);
-  return result;
+  if (path.endsWith(".svg", Qt::CaseInsensitive)) return MakeSvgIcon(path);
+  return QIcon(path);
 }
 
 void ApplyCommandSuggestionAppearance(QListView* suggestions, bool dark) {
@@ -232,33 +210,33 @@ void EditorWindow::BuildRibbon() {
   applicationMenu->setObjectName("goSurveyApplicationMenu");
   auto* file = applicationMenu->addMenu("&File");
   file->setObjectName("fileMenu");
-  file->addAction(CommandAction("&New", "New.png", "NEW", QKeySequence::New));
-  file->addAction(CommandAction("&Open...", "Open.png", "OPEN", QKeySequence::Open));
-  file->addAction(CommandAction("&Save", "Save.png", "QSAVE", QKeySequence::Save));
-  file->addAction(CommandAction("Save &as...", "Save_As.png", "SAVEAS", QKeySequence::SaveAs));
-  file->addAction(CommandAction("Save as &Template...", "Save_As.png", "SAVETEMPLATE")); file->addAction(CommandAction("Drawing &Recovery...", "Open.png", "DRAWINGRECOVERY"));
+  file->addAction(CommandAction("&New", "file-new.svg", "NEW", QKeySequence::New));
+  file->addAction(CommandAction("&Open...", "file-open.svg", "OPEN", QKeySequence::Open));
+  file->addAction(CommandAction("&Save", "file-save.svg", "QSAVE", QKeySequence::Save));
+  file->addAction(CommandAction("Save &as...", "file-save-as.svg", "SAVEAS", QKeySequence::SaveAs));
+  file->addAction(CommandAction("Save as &Template...", "file-save-as.svg", "SAVETEMPLATE")); file->addAction(CommandAction("Drawing &Recovery...", "file-open.svg", "DRAWINGRECOVERY"));
   file->addSeparator();
-  file->addAction(CommandAction("Drawing Settings...", "settings.png", "DRAWINGSETTINGS"));
+  file->addAction(CommandAction("Drawing Settings...", "settings.svg", "DRAWINGSETTINGS"));
   file->addSeparator();
-  file->addAction(CommandAction("New project...", "New_Drawing.png", "NEWPROJECT"));
-  file->addAction(CommandAction("Open project...", "Open.png", "OPENPROJECT"));
-  file->addAction(CommandAction("Project Settings...", "settings.png", "PROJECTSETTINGS"));
-  file->addAction(CommandAction("Project Health...", "settings.png", "PROJECTHEALTH"));
-  file->addAction(CommandAction("Refresh Project Files...", "Refresh.png", "REFRESH"));
-  file->addAction(CommandAction("Pack Project...", "Save.png", "PACKPROJECT"));
-  file->addAction(CommandAction("Open Packed Project...", "Open.png", "OPENPACK"));
-  file->addAction(CommandAction("Create Turnover...", "Active_File.png", "TURNOVER"));
-  file->addAction(CommandAction("Add PDF to project...", "Pdf.png", "ADDPDFTOPROJECT"));
-  file->addAction(CommandAction("Add Drawing to Project...", "Active_File.png", "ADDDRAWING"));
+  file->addAction(CommandAction("New project...", "file-new.svg", "NEWPROJECT"));
+  file->addAction(CommandAction("Open project...", "file-open.svg", "OPENPROJECT"));
+  file->addAction(CommandAction("Project Settings...", "settings.svg", "PROJECTSETTINGS"));
+  file->addAction(CommandAction("Project Health...", "settings.svg", "PROJECTHEALTH"));
+  file->addAction(CommandAction("Refresh Project Files...", "refresh.svg", "REFRESH"));
+  file->addAction(CommandAction("Pack Project...", "file-save.svg", "PACKPROJECT"));
+  file->addAction(CommandAction("Open Packed Project...", "file-open.svg", "OPENPACK"));
+  file->addAction(CommandAction("Create Turnover...", "file-active.svg", "TURNOVER"));
+  file->addAction(CommandAction("Add PDF to project...", "file-pdf.svg", "ADDPDFTOPROJECT"));
+  file->addAction(CommandAction("Add Drawing to Project...", "file-active.svg", "ADDDRAWING"));
   file->addSeparator();
-  file->addAction(CommandAction("PDF viewer...", "Pdf.png", "PDFVIEW"));
+  file->addAction(CommandAction("PDF viewer...", "file-pdf.svg", "PDFVIEW"));
   file->addSeparator();
   file->addAction("Exit", this, &QWidget::close);
   auto* edit = applicationMenu->addMenu("&Edit");
-  edit->addAction(CommandAction("Undo", "Undo.png", "UNDO", QKeySequence::Undo));
-  edit->addAction(CommandAction("Redo", "Redo.png", "REDO", QKeySequence::Redo));
-  edit->addAction(CommandAction("Copy", "Copy.png", "COPYCLIP", QKeySequence::Copy));
-  edit->addAction(CommandAction("Paste", "Paste.png", "PASTE", QKeySequence::Paste));
+  edit->addAction(CommandAction("Undo", "undo.svg", "UNDO", QKeySequence::Undo));
+  edit->addAction(CommandAction("Redo", "redo.svg", "REDO", QKeySequence::Redo));
+  edit->addAction(CommandAction("Copy", "copy.svg", "COPYCLIP", QKeySequence::Copy));
+  edit->addAction(CommandAction("Paste", "paste.svg", "PASTE", QKeySequence::Paste));
   auto* viewMenu = applicationMenu->addMenu("&View"); viewMenu->setObjectName("viewMenu");
   auto* surveyReports = viewMenu->addAction("Survey reports");
   surveyReports->setObjectName("viewSurveyReports");
@@ -269,7 +247,7 @@ void EditorWindow::BuildRibbon() {
   for (const auto& view : {View{"Top", 0, 90}, View{"Front", 0, 0}, View{"Right", 90, 0},
       View{"Back", 180, 0}, View{"Left", -90, 0}, View{"Bottom", 0, -90}, View{"Home", 45, 35.264f}})
     connect(orientation->addAction(view.name), &QAction::triggered, this, [this, view] { m_Viewport->SetOrientation(view.azimuth, view.elevation); });
-  auto* zoomExtents = CommandAction("Zoom extents", "Zoom_Extents.png", "ZOOMEXTENTS");
+  auto* zoomExtents = CommandAction("Zoom extents", "zoom-extents.svg", "ZOOMEXTENTS");
   zoomExtents->setObjectName("viewZoomExtents");
   viewMenu->addAction(zoomExtents);
   auto* appearance = viewMenu->addMenu("Appearance");
@@ -284,7 +262,7 @@ void EditorWindow::BuildRibbon() {
   viewMenu->addSeparator();
   connect(viewMenu->addAction("Settings…"), &QAction::triggered, this, [this] { ShowSettings(); });
   viewMenu->addSeparator();
-  applicationMenu->addMenu("&Survey")->addAction(CommandAction("Least-squares adjustment...", "Adjust.png", "LSA"));
+  applicationMenu->addMenu("&Survey")->addAction(CommandAction("Least-squares adjustment...", "adjust.svg", "LSA"));
   auto* help = applicationMenu->addMenu("&Help");
   auto* whatsNewAction = help->addAction("What's new", this, [this] { ShowWhatsNew(); });
   whatsNewAction->setObjectName("helpWhatsNewAction");
@@ -388,7 +366,7 @@ void EditorWindow::BuildDocks() {
         "QToolBar#adaptivePropertiesRail QToolButton, QToolBar#adaptiveToolspaceRail QToolButton { min-width:20px; min-height:22px; padding:2px; border:1px solid palette(mid); border-radius:5px; background:palette(button); }"
         "QToolBar#adaptivePropertiesRail QToolButton:hover, QToolBar#adaptiveToolspaceRail QToolButton:hover { border-color:palette(highlight); background:palette(midlight); }");
     auto* toggle = dock->toggleViewAction();
-    const QString iconName = dock == m_PropertiesDock ? "c3d_properties.png" : "toolspace.png";
+    const QString iconName = dock == m_PropertiesDock ? "properties.svg" : "toolspace.svg";
     toggle->setText(title);
     toggle->setProperty("cadIcon", iconName);
     toggle->setToolTip(QString("Show or hide the %1 panel").arg(title));
@@ -469,33 +447,33 @@ void EditorWindow::BuildDocks() {
   static const QHash<QString, QString> resourceIcons = [] {
     QHash<QString, QString> icons;
     const QDir commandIconDirectory(QtAsset("icons"));
-    for (const auto& entry : commandIconDirectory.entryInfoList({"*.png", "*.svg"}, QDir::Files)) {
+    for (const auto& entry : commandIconDirectory.entryInfoList({"*.svg"}, QDir::Files)) {
       const QString key = NormalizedCommandIconName(entry.completeBaseName());
       if (!key.isEmpty() && !icons.contains(key)) icons.insert(key, entry.fileName());
     }
     return icons;
   }();
   const QHash<QString, QString> semanticIconNames{
-      {"CIRCLE", "Circle_Center_Radius.png"}, {"3DPOLY", "3D_Polyline.png"},
-      {"FEATURELINE", "c3d_featureline.png"}, {"GRADING", "c3d_grading.png"},
-      {"TRIMSTATE", "Auto_Trimming.png"}, {"EXPORTPTS", "c3d_exportpoints.png"},
-      {"EXPORTPOINTS", "c3d_exportpoints.png"}, {"QUICKPROFILE", "c3d_quickprofile.png"},
-      {"SURFACECREATE", "c3d_surfaces.png"}, {"ZOOMEXTENTS", "Zoom_Extensis.png"},
-      {"MOVESEL", "3D_Move.png"}, {"ROTATESEL", "3D_Rotate.png"},
-      {"SCALESEL", "Scale.png"}, {"MIRRORSEL", "3D_Mirror.png"},
-      {"DELETE", "erase.png"}, {"MATCHPROP", "Match_Properties.png"},
-      {"DRAWINGSETTINGS", "c3d_dwgsettings.png"}, {"PROJECTSETTINGS", "settings.png"},
-      {"PROJECTHEALTH", "settings.png"}, {"PACKPROJECT", "Save.png"},
-      {"TURNOVER", "Active_File.png"}, {"OPENPACK", "Open.png"},
-      {"BLOCKLIST", "Blocks_Palette.png"}, {"BLOCKLIB", "Blocks_Palette.png"},
-      {"BLOCKFAV", "Blocks_Palette.png"}, {"BLOCKRECENT", "Blocks_Palette.png"},
-      {"COPYCLIP", "Copy_Clip.png"}, {"PASTEBLOCK", "Paste.png"},
-      {"PDFATTACH", "Pdf.png"}, {"PDFVIEW", "Pdf.png"}, {"PDFSPLIT", "Pdf.png"},
-      {"IMPORTPOINTS", "c3d_transferpoints.png"}, {"EXPORTLANDXML", "c3d_exportto.png"},
-      {"VOLDASH", "c3d_surfaces.png"}, {"SURFACEIMPORTFILE", "c3d_surfaces.png"},
-      {"PIPERUN", "c3d_pipenet.png"}, {"PIPESYS", "c3d_pipenet.png"},
-      {"PIPECATALOG", "c3d_pipenet.png"}, {"BEDIT", "Block_Editor.png"},
-      {"BSAVE", "Save.png"}, {"BSAVEAS", "Save_As.png"}};
+      {"CIRCLE", "draw-circle.svg"}, {"3DPOLY", "draw-polyline-3d.svg"},
+      {"FEATURELINE", "feature-line.svg"}, {"GRADING", "grading.svg"},
+      {"TRIMSTATE", "trim.svg"}, {"EXPORTPTS", "survey-points-export.svg"},
+      {"EXPORTPOINTS", "survey-points-export.svg"}, {"QUICKPROFILE", "profile.svg"},
+      {"SURFACECREATE", "surface-tin.svg"}, {"ZOOMEXTENTS", "zoom-extents.svg"},
+      {"MOVESEL", "move-3d.svg"}, {"ROTATESEL", "rotate-3d.svg"},
+      {"SCALESEL", "scale.svg"}, {"MIRRORSEL", "modify-mirror.svg"},
+      {"DELETE", "erase.svg"}, {"MATCHPROP", "match-props.svg"},
+      {"DRAWINGSETTINGS", "drawing-settings.svg"}, {"PROJECTSETTINGS", "settings.svg"},
+      {"PROJECTHEALTH", "settings.svg"}, {"PACKPROJECT", "file-save.svg"},
+      {"TURNOVER", "file-active.svg"}, {"OPENPACK", "file-open.svg"},
+      {"BLOCKLIST", "blocks-palette.svg"}, {"BLOCKLIB", "blocks-palette.svg"},
+      {"BLOCKFAV", "blocks-palette.svg"}, {"BLOCKRECENT", "blocks-palette.svg"},
+      {"COPYCLIP", "copy-clip.svg"}, {"PASTEBLOCK", "paste.svg"},
+      {"PDFATTACH", "file-pdf.svg"}, {"PDFVIEW", "file-pdf.svg"}, {"PDFSPLIT", "file-pdf.svg"},
+      {"IMPORTPOINTS", "survey-points-transfer.svg"}, {"EXPORTLANDXML", "file-export.svg"},
+      {"VOLDASH", "surface-tin.svg"}, {"SURFACEIMPORTFILE", "surface-tin.svg"},
+      {"PIPERUN", "pipe-network.svg"}, {"PIPESYS", "pipe-network.svg"},
+      {"PIPECATALOG", "pipe-network.svg"}, {"BEDIT", "block-edit.svg"},
+      {"BSAVE", "file-save.svg"}, {"BSAVEAS", "file-save-as.svg"}};
   connect(m_Command, &QLineEdit::textEdited, this,
           [this, commandIcons, semanticIconNames](const QString& text) mutable {
     if (m_DrawingSavePrompt || m_SetFileDialogPending) {

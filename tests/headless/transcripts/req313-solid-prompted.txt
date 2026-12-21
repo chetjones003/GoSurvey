@@ -80,7 +80,7 @@ EXPECT SOLIDS 1
 EXPECT SOLIDPROPS 0 523.5987755982989 314.1592653589793 2 2 2
 EXPECT SOLIDBOUNDS 0 -5 -5 45 5 5 55
 
-# --- A bare number fills the next unset dimension, in the one-line form's own order -----------------
+# --- A bare number answers the dimension the prompt is asking for --------------------------------
 # This is what makes `4` then `25` mean radius then height without typing a letter at all.
 NEW
 CMD CYLINDER
@@ -89,6 +89,60 @@ CMD 4
 CMD 25
 CMD
 EXPECT SOLIDPROPS 0 1256.6370614359172 728.849495632832 4 6 4
+
+# #1792: CONE lists its optional top radius between base radius and height, but after the base
+# radius the prompt says "specify height" - so a bare number there is the HEIGHT, not the top radius.
+NEW
+CMD CONE
+CMD 0,0
+CMD 3
+EXPECT LOG "base radius = 3"
+EXPECT LOG "specify height"
+CMD 11
+EXPECT LOG "height = 11"
+CMD
+EXPECT SOLIDS 1
+EXPECT SOLIDPROPS 0 103.67255756846318 135.7333360 3 4 3
+
+# Once the prompted dimensions are set, a bare number is not guessed into an optional dimension:
+# the prompt says to name it by letter, and nothing changes until it is.
+NEW
+CMD CONE
+CMD 0,0
+CMD 3
+CMD 11
+CMD 1
+EXPECT LOG "every required dimension is set"
+CMD T 1
+EXPECT LOG "top radius = 1"
+CMD
+EXPECT SOLIDS 1
+
+# PYRAMID has TWO optional dimensions (sides first in the table), which is why the fallback above
+# refuses rather than guessing: a trailing `1` must not become a one-sided pyramid.
+NEW
+CMD PYRAMID
+CMD 0,0
+CMD 6
+CMD 15
+CMD 1
+EXPECT LOG "every required dimension is set"
+CMD
+EXPECT SOLIDS 1
+EXPECT SOLIDPROPS 0 720 531.7318661 5 8 5
+
+# Same class on PYRAMID: its side count comes first in the table, but the prompt asks for the base
+# radius. A bare `6` then `15` must build the same pyramid as `R 6`, `H 15` - not a 6-sided one.
+NEW
+CMD PYRAMID
+CMD 0,0
+CMD 6
+EXPECT LOG "base radius = 6"
+CMD 15
+EXPECT LOG "height = 15"
+CMD
+EXPECT SOLIDS 1
+EXPECT SOLIDPROPS 0 720 531.7318661 5 8 5
 
 # --- A dimension can be corrected before Enter -------------------------------------------------------
 NEW
