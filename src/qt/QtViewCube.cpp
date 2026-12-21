@@ -33,25 +33,40 @@ void DrawTextCentered(QPainter& painter, const QPointF& at, const QString& text,
   painter.restore();
 }
 
-// Crisp Tabler-style 1.45 px rotate-left (CCW) or rotate-right (CW) glyph with exact analytical chevron.
-void DrawRotateGlyph(QPainter& painter, const QPointF& c, bool ccw, const QColor& ink) {
-  constexpr double gr = 4.9;
-  const QRectF arcRect(c.x() - gr, c.y() - gr, gr * 2.0, gr * 2.0);
+// Builds a closed annular sector (curved bezel segment) from startDeg to endDeg (math CCW degrees).
+QPainterPath AnnularSectorPath(const QPointF& c, double rIn, double rOut, double startDeg, double endDeg) {
+  const QRectF outerRect(c.x() - rOut, c.y() - rOut, rOut * 2.0, rOut * 2.0);
+  const QRectF innerRect(c.x() - rIn, c.y() - rIn, rIn * 2.0, rIn * 2.0);
+  QPainterPath path;
+  path.arcMoveTo(outerRect, startDeg);
+  path.arcTo(outerRect, startDeg, endDeg - startDeg);
+  path.arcTo(innerRect, endDeg, startDeg - endDeg);
+  path.closeSubpath();
+  return path;
+}
+
+// Sleek curved directional arrow following the curvature of the lens collar (CCW on left, CW on right).
+void DrawCollarRotateGlyph(QPainter& painter, const QPointF& center, double midR, double segMidDeg, bool ccw,
+                           const QColor& ink) {
+  // Draw an arc of +/- 11° along the collar's own concentric track, with an analytical chevron at the leading tip.
+  const double halfSpan = 10.5;
+  // For CCW (left segment around 228.5°), sweep clockwise visually toward lower-left? Wait: rotating the camera CCW
+  // turns the view to the left (arrow curving toward the bottom-left / upper-left along the collar).
+  const double startDeg = ccw ? (segMidDeg + halfSpan) : (segMidDeg - halfSpan);
+  const double spanDeg = ccw ? (-2.0 * halfSpan) : (2.0 * halfSpan);
+  const QRectF trackRect(center.x() - midR, center.y() - midR, midR * 2.0, midR * 2.0);
   painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(ink, 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-  const double startDeg = ccw ? -50.0 : 230.0;
-  const double spanDeg = ccw ? 235.0 : -235.0;
-  painter.drawArc(arcRect, static_cast<int>(std::lround(startDeg * 16.0)),
+  painter.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.drawArc(trackRect, static_cast<int>(std::lround(startDeg * 16.0)),
                   static_cast<int>(std::lround(spanDeg * 16.0)));
 
   const double endRad = (startDeg + spanDeg) * kDeg;
-  const QPointF tip(c.x() + std::cos(endRad) * gr, c.y() - std::sin(endRad) * gr);
-  // Unit tangent along sweep direction at endRad.
-  const double sign = ccw ? 1.0 : -1.0;
+  const QPointF tip(center.x() + std::cos(endRad) * midR, center.y() - std::sin(endRad) * midR);
+  const double sign = spanDeg >= 0.0 ? 1.0 : -1.0;
   const QPointF tang(-std::sin(endRad) * sign, -std::cos(endRad) * sign);
   const QPointF back(-tang.x(), -tang.y());
-  constexpr double barbLen = 3.1;
-  constexpr double barbAng = 42.0 * kDeg;
+  constexpr double barbLen = 3.4;
+  constexpr double barbAng = 38.0 * kDeg;
   const double cs = std::cos(barbAng), sn = std::sin(barbAng);
   const QPointF b1(back.x() * cs - back.y() * sn, back.x() * sn + back.y() * cs);
   const QPointF b2(back.x() * cs + back.y() * sn, -back.x() * sn + back.y() * cs);
@@ -61,67 +76,76 @@ void DrawRotateGlyph(QPainter& painter, const QPointF& c, bool ccw, const QColor
   painter.drawPath(head);
 }
 
-// Crisp Tabler-style 1.45 px Home glyph centered in the dock's middle segment.
+// Crisp Tabler-style 1.5 px Home glyph centered in the collar's middle segment.
 void DrawHomeGlyph(QPainter& painter, const QPointF& c, const QColor& ink) {
   painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(ink, 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-  QPainterPath roof(QPointF(c.x() - 5.4, c.y() - 0.1));
-  roof.lineTo(QPointF(c.x(), c.y() - 5.0));
-  roof.lineTo(QPointF(c.x() + 5.4, c.y() - 0.1));
+  painter.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  QPainterPath roof(QPointF(c.x() - 5.2, c.y() - 0.1));
+  roof.lineTo(QPointF(c.x(), c.y() - 4.8));
+  roof.lineTo(QPointF(c.x() + 5.2, c.y() - 0.1));
   painter.drawPath(roof);
-  QPainterPath body(QPointF(c.x() - 3.6, c.y() - 1.1));
-  body.lineTo(QPointF(c.x() - 3.6, c.y() + 4.4));
-  body.lineTo(QPointF(c.x() + 3.6, c.y() + 4.4));
-  body.lineTo(QPointF(c.x() + 3.6, c.y() - 1.1));
+  QPainterPath body(QPointF(c.x() - 3.4, c.y() - 1.0));
+  body.lineTo(QPointF(c.x() - 3.4, c.y() + 4.2));
+  body.lineTo(QPointF(c.x() + 3.4, c.y() + 4.2));
+  body.lineTo(QPointF(c.x() + 3.4, c.y() - 1.0));
   painter.drawPath(body);
 }
 
-// Unified dark-glass 3-segment capsule docked beneath the gimbal: [ CCW | Home | CW ].
-void DrawControlDock(QPainter& painter, const viewcube::Scene& s, const viewcube::Hit& hover, const QColor& accent) {
+// Curved concentric dark-glass lens collar physically wrapped around the bottom 124° of the gimbal.
+void DrawLensCollar(QPainter& painter, const viewcube::Scene& s, const viewcube::Hit& hover, const QColor& accent) {
   using viewcube::Part;
-  const QRectF dockRect(s.dockLeft, s.dockTop, s.dockWidth, s.dockHeight);
-  const double radius = s.dockHeight * 0.5;
-  const double segW = s.dockWidth / 3.0;
-  const bool dockHot = hover.part == Part::TurnCcw || hover.part == Part::Home || hover.part == Part::TurnCw;
+  using viewcube::Scene;
+  const QPointF c = ToQt(s.center);
+  const double rIn = static_cast<double>(s.collarInnerRadius);
+  const double rOut = static_cast<double>(s.collarOuterRadius);
+  const double midR = (rIn + rOut) * 0.5;
+  const bool collarHot = hover.part == Part::TurnCcw || hover.part == Part::Home || hover.part == Part::TurnCw;
 
-  QPainterPath pill;
-  pill.addRoundedRect(dockRect, radius, radius);
+  const QPainterPath fullCollar =
+      AnnularSectorPath(c, rIn, rOut, Scene::kCollarStartDeg, Scene::kCollarEndDeg);
 
-  // Dark-glass capsule body matching the gimbal's atmosphere.
+  // Dark-glass collar body matching the gimbal's optics.
   painter.setPen(Qt::NoPen);
-  painter.setBrush(QColor(16, 24, 30, 224));
-  painter.drawPath(pill);
+  painter.setBrush(QColor(16, 24, 30, 232));
+  painter.drawPath(fullCollar);
 
-  // Highlight active segment cleanly clipped inside the pill.
-  if (dockHot) {
-    const int segIdx = hover.part == Part::TurnCcw ? 0 : (hover.part == Part::Home ? 1 : 2);
-    const QRectF segRect(s.dockLeft + segIdx * segW, s.dockTop, segW, s.dockHeight);
-    painter.save();
-    painter.setClipPath(pill);
+  // Warm-amber highlight fill on whichever radial segment is hovered.
+  if (collarHot) {
+    const double segA = hover.part == Part::TurnCcw
+        ? Scene::kCollarStartDeg
+        : (hover.part == Part::Home ? Scene::kCollarSplit1Deg : Scene::kCollarSplit2Deg);
+    const double segB = hover.part == Part::TurnCcw
+        ? Scene::kCollarSplit1Deg
+        : (hover.part == Part::Home ? Scene::kCollarSplit2Deg : Scene::kCollarEndDeg);
+    const QPainterPath activeSeg = AnnularSectorPath(c, rIn, rOut, segA, segB);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 46));
-    painter.drawRect(segRect);
-    painter.restore();
+    painter.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 50));
+    painter.drawPath(activeSeg);
   }
 
-  // Subtle vertical hairline dividers between the 3 segments.
-  painter.setPen(QPen(QColor(78, 104, 122, 85), 1.0));
-  const double divY0 = s.dockTop + 5.0;
-  const double divY1 = s.dockTop + s.dockHeight - 5.0;
-  painter.drawLine(QPointF(s.dockLeft + segW, divY0), QPointF(s.dockLeft + segW, divY1));
-  painter.drawLine(QPointF(s.dockLeft + segW * 2.0, divY0), QPointF(s.dockLeft + segW * 2.0, divY1));
+  // Radial segment dividers at kCollarSplit1Deg and kCollarSplit2Deg.
+  auto radialPoint = [&](double deg, double r) {
+    const double rad = deg * kDeg;
+    return QPointF(c.x() + std::cos(rad) * r, c.y() - std::sin(rad) * r);
+  };
+  painter.setPen(QPen(QColor(84, 114, 134, 140), 1.0));
+  painter.drawLine(radialPoint(Scene::kCollarSplit1Deg, rIn), radialPoint(Scene::kCollarSplit1Deg, rOut));
+  painter.drawLine(radialPoint(Scene::kCollarSplit2Deg, rIn), radialPoint(Scene::kCollarSplit2Deg, rOut));
 
-  // Crisp 1 px glass capsule border (subtle amber shift when any segment is hovered).
+  // Crisp machined outer/inner collar border.
   painter.setBrush(Qt::NoBrush);
-  painter.setPen(QPen(dockHot ? QColor(accent.red(), accent.green(), accent.blue(), 175) : QColor(78, 104, 122, 165),
-                      1.0));
-  painter.drawPath(pill);
+  painter.setPen(QPen(collarHot ? QColor(accent.red(), accent.green(), accent.blue(), 175)
+                                : QColor(84, 114, 134, 180),
+                      1.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.drawPath(fullCollar);
 
-  // Icons inside each segment.
-  const QColor idleInk(184, 198, 210);
-  DrawRotateGlyph(painter, ToQt(s.turnCcw), true, hover.part == Part::TurnCcw ? accent : idleInk);
+  // Icons inside each curved segment.
+  const QColor idleInk(194, 210, 222);
+  DrawCollarRotateGlyph(painter, c, midR, (Scene::kCollarStartDeg + Scene::kCollarSplit1Deg) * 0.5, true,
+                        hover.part == Part::TurnCcw ? accent : idleInk);
   DrawHomeGlyph(painter, ToQt(s.home), hover.part == Part::Home ? accent : idleInk);
-  DrawRotateGlyph(painter, ToQt(s.turnCw), false, hover.part == Part::TurnCw ? accent : idleInk);
+  DrawCollarRotateGlyph(painter, c, midR, (Scene::kCollarSplit2Deg + Scene::kCollarEndDeg) * 0.5, false,
+                        hover.part == Part::TurnCw ? accent : idleInk);
 }
 
 struct FaceVisual {
@@ -351,12 +375,12 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   }
   drawHub();
 
-  // Unified docked 3-segment dark-glass control capsule directly beneath the gimbal: [ CCW | Home | CW ].
-  DrawControlDock(painter, scene, hover, amber);
+  // Curved concentric lens collar physically wrapped around the bottom 124° of the gimbal.
+  DrawLensCollar(painter, scene, hover, amber);
 
   // Only show the face name when hovering an orbital node (no permanent AZ/EL text).
   if (hover.part == Part::Face && hover.face >= 0 && hover.face < 6) {
-    const QPointF badgePos(center.x(), static_cast<double>(scene.dockTop + scene.dockHeight) + 11.0);
+    const QPointF badgePos(center.x(), center.y() + static_cast<double>(scene.collarOuterRadius) + 10.0);
     DrawTextCentered(painter, badgePos, QString::fromLatin1(viewcube::kFaces[hover.face].label),
                      amber, 7.4, QFont::DemiBold, 0.6);
   }
