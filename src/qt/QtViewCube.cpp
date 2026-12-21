@@ -76,23 +76,22 @@ void HomeGlyph(QPainter& painter, const viewcube::Scene& s, bool hot, const QCol
   painter.drawPath(body);
 }
 
-struct AxisSpec {
-  int face;
-  double nx, ny, nz;
+struct FaceVisual {
   const char* shortLabel;
-  bool positive;
   QColor color;
 };
 
-struct ProjectedNode {
-  int face;
-  QPointF screen;
-  double depth;
-  double nz;
-  const char* shortLabel;
-  bool positive;
-  QColor color;
-};
+FaceVisual VisualForFace(int face) {
+  switch (face) {
+    case 0: return {"Z", QColor("#f29b44")};  // TOP (+Z) — GoSurvey Amber
+    case 1: return {"B", QColor("#e07a5f")};  // BOTTOM (-Z) — Subterranean Terracotta
+    case 2: return {"S", QColor("#4fd1a5")};  // FRONT (-Y South) — Surveyor Emerald
+    case 3: return {"N", QColor("#4fd1a5")};  // BACK (+Y North) — Surveyor Emerald
+    case 4: return {"W", QColor("#5ea8ff")};  // LEFT (-X West) — Precision Sky
+    case 5: return {"E", QColor("#5ea8ff")};  // RIGHT (+X East) — Precision Sky
+    default: return {"?", QColor("#98a6b0")};
+  }
+}
 
 QPointF ProjectUnitAxis(const viewcube::Scene& s, double nx, double ny, double nz, double radius, double* outDepth) {
   const double az = s.cameraAzimuthDeg * kDeg;
@@ -194,7 +193,7 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   const QtAccent& accent = QtAccentFor(true);
   const QColor amber(accent.strong);  // #f29b44
   const QPointF center = ToQt(scene.center);
-  const double gimbalR = std::max(24.0, static_cast<double>(scene.ringRadius) * 0.64);
+  const double gimbalR = static_cast<double>(scene.gimbalRadius);
   const bool belowHorizon = scene.cameraElevationDeg < 0.0f;
 
   painter.save();
@@ -217,41 +216,23 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   DrawGreatCircle(painter, scene, gimbalR, 0, QColor(88, 114, 132, 38));
   DrawGreatCircle(painter, scene, gimbalR, 1, QColor(88, 114, 132, 38));
 
-  // 3. Build and depth-sort the 6 orthogonal Survey Axis nodes.
-  const std::array<AxisSpec, 6> specs{{
-      {0,  0.0,  0.0,  1.0, "Z", true,  QColor("#f29b44")},  // TOP (+Z) — GoSurvey Amber
-      {1,  0.0,  0.0, -1.0, "B", false, QColor("#e07a5f")},  // BOTTOM (-Z) — Subterranean Terracotta
-      {3,  0.0,  1.0,  0.0, "N", true,  QColor("#4fd1a5")},  // BACK (+Y North) — Surveyor Emerald
-      {2,  0.0, -1.0,  0.0, "S", false, QColor("#4fd1a5")},  // FRONT (-Y South)
-      {5,  1.0,  0.0,  0.0, "E", true,  QColor("#5ea8ff")},  // RIGHT (+X East) — Precision Sky
-      {4, -1.0,  0.0,  0.0, "W", false, QColor("#5ea8ff")},  // LEFT (-X West)
-  }};
-  std::array<ProjectedNode, 6> nodes{};
-  for (std::size_t i = 0; i < specs.size(); ++i) {
-    double depth = 0.0;
-    const QPointF pt = ProjectUnitAxis(scene, specs[i].nx, specs[i].ny, specs[i].nz, gimbalR, &depth);
-    nodes[i] = {specs[i].face, pt, depth, specs[i].nz, specs[i].shortLabel, specs[i].positive, specs[i].color};
-  }
-  std::sort(nodes.begin(), nodes.end(), [](const ProjectedNode& a, const ProjectedNode& b) {
-    return a.depth < b.depth;  // far to near
-  });
-
-  // Paint the translucent ground-plane disc right at depth 0 so nodes on the far side of the
-  // horizon are visibly occluded behind the ground plane while nodes on your side sit cleanly in front!
-  auto drawNode = [&](const ProjectedNode& node, bool behindGround) {
+  // 3. Paint the 6 orbital nodes from scene.nodes (exact same coordinates as viewcube::HitTest).
+  auto drawNode = [&](const viewcube::AxisNode& node, bool behindGround) {
+    const FaceVisual vis = VisualForFace(node.face);
+    const QPointF screen = ToQt(node.at);
     const bool isHot = hover.part == Part::Face && hover.face == node.face;
-    const bool frontFacing = node.depth >= -0.05;
-    const QPointF vec = node.screen - center;
+    const bool frontFacing = node.depth >= -0.05f;
+    const QPointF vec = screen - center;
     const double dist = std::hypot(vec.x(), vec.y());
-    const bool prominent = isHot || (node.positive && !behindGround) || (belowHorizon && node.nz < -0.5);
+    const bool prominent = isHot || (node.positive && !behindGround) || (belowHorizon && node.nz < -0.5f);
     const double orbR = isHot ? 10.5 : (prominent ? 8.8 : 6.8);
     const double dimFactor = behindGround && !isHot ? 0.48 : 1.0;
 
     if (dist > orbR + 3.5) {
       const QPointF u = vec / dist;
       const QPointF start = center + u * 3.5;
-      const QPointF end = node.screen - u * orbR;
-      QColor rayColor = isHot ? amber : node.color;
+      const QPointF end = screen - u * orbR;
+      QColor rayColor = isHot ? amber : vis.color;
       rayColor.setAlpha(static_cast<int>((isHot ? 245 : (prominent ? 195 : 95)) * dimFactor));
       painter.setPen(QPen(rayColor, isHot ? 2.2 : (prominent ? 1.7 : 1.1),
                           behindGround && !isHot ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap));
@@ -260,36 +241,35 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
 
     if (prominent) {
       const double auraR = isHot ? 16.5 : 13.0;
-      QRadialGradient aura(node.screen, auraR);
-      const QColor c = isHot ? amber : node.color;
+      QRadialGradient aura(screen, auraR);
+      const QColor c = isHot ? amber : vis.color;
       aura.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(), isHot ? 115 : 55));
       aura.setColorAt(1.0, QColor(c.red(), c.green(), c.blue(), 0));
       painter.setPen(Qt::NoPen);
       painter.setBrush(aura);
-      painter.drawEllipse(node.screen, auraR, auraR);
+      painter.drawEllipse(screen, auraR, auraR);
 
-      const QColor fill = isHot ? amber : node.color;
+      const QColor fill = isHot ? amber : vis.color;
       painter.setPen(QPen(isHot ? QColor("#fff2de") : QColor(14, 21, 27, 210), isHot ? 1.5 : 1.0));
       painter.setBrush(fill);
-      painter.drawEllipse(node.screen, orbR, orbR);
-      DrawTextCentered(painter, node.screen, QString::fromLatin1(node.shortLabel),
+      painter.drawEllipse(screen, orbR, orbR);
+      DrawTextCentered(painter, screen, QString::fromLatin1(vis.shortLabel),
                        QColor("#0e151b"), isHot ? 8.0 : 7.4, QFont::Bold, 0.2);
     } else {
-      QColor rim = node.color;
+      QColor rim = vis.color;
       rim.setAlpha(static_cast<int>((frontFacing ? 195 : 125) * dimFactor));
       painter.setPen(QPen(rim, 1.3));
       painter.setBrush(QColor(16, 23, 29, behindGround ? 150 : 225));
-      painter.drawEllipse(node.screen, orbR, orbR);
+      painter.drawEllipse(screen, orbR, orbR);
       if (frontFacing || behindGround) {
-        DrawTextCentered(painter, node.screen, QString::fromLatin1(node.shortLabel), rim, 6.4, QFont::DemiBold, 0.2);
+        DrawTextCentered(painter, screen, QString::fromLatin1(vis.shortLabel), rim, 6.4, QFont::DemiBold, 0.2);
       }
     }
   };
 
   // Nodes strictly behind the ground plane first:
-  // Above horizon -> -Z (B) is behind ground; Below horizon -> +Z (Z) is behind ground.
-  for (const auto& node : nodes) {
-    const bool behindGround = belowHorizon ? (node.nz > 0.5) : (node.nz < -0.5);
+  for (const auto& node : scene.nodes) {
+    const bool behindGround = belowHorizon ? (node.nz > 0.5f) : (node.nz < -0.5f);
     if (behindGround) drawNode(node, true);
   }
 
@@ -297,7 +277,7 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   DrawGroundPlaneDisc(painter, ring, center, belowHorizon);
   DrawNorthPointer(painter, scene, amber);
 
-  // Horizontal (XY) nodes and the near-side vertical node (+Z above ground / -Z below ground):
+  // Horizontal (XY) nodes and the near-side vertical node:
   bool hubDrawn = false;
   const auto drawHub = [&] {
     if (hubDrawn) return;
@@ -310,10 +290,10 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
     painter.drawEllipse(center, 1.3, 1.3);
   };
 
-  for (const auto& node : nodes) {
-    const bool behindGround = belowHorizon ? (node.nz > 0.5) : (node.nz < -0.5);
+  for (const auto& node : scene.nodes) {
+    const bool behindGround = belowHorizon ? (node.nz > 0.5f) : (node.nz < -0.5f);
     if (behindGround) continue;
-    if (node.depth >= 0.0) drawHub();
+    if (node.depth >= 0.0f) drawHub();
     drawNode(node, false);
   }
   drawHub();

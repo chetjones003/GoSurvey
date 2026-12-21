@@ -60,15 +60,24 @@ struct CompassLabel {
   bool behind = false; ///< On the far side of the cube: painted before the faces so the cube hides it.
 };
 
+struct AxisNode {
+  int face = 0;         ///< Index into kFaces.
+  Point at;             ///< Projected screen centre of the orbital node.
+  float depth = 0.f;    ///< Positive = closer to eye.
+  float nz = 0.f;       ///< World Z component of this axis (+1 top, -1 bottom, 0 horizontal).
+  bool positive = false;
+};
+
 struct Scene {
   float originX = 0.f, originY = 0.f, sizePx = kSizePx;
   Point center;
-  float ringRadius = 0.f, arrowRadius = 0.f, arrowBand = 0.f;
+  float ringRadius = 0.f, gimbalRadius = 0.f, arrowRadius = 0.f, arrowBand = 0.f;
   Point home;
   float homeRadius = 0.f;
   static constexpr int kRingSegments = 48;
   Point ring[kRingSegments];   ///< Compass ring, tilted with the camera.
   QuadFace quads[6];           ///< Sorted far to near, so painting in order is correct.
+  AxisNode nodes[6];           ///< 6 orbital axis nodes sorted far to near (shared by Paint & HitTest).
   CompassLabel compass[4];
   float ucsAzimuthOffsetDeg = 0.f;
   float cameraAzimuthDeg = 0.f, cameraElevationDeg = 90.f;
@@ -133,6 +142,7 @@ inline float WrapDeg(float deg) {
   const float cy = originY + sizePx * 0.55f;  // low enough that the arrow tips clear the top edge
   s.center = {cx, cy};
   s.ringRadius = sizePx * 0.37f;
+  s.gimbalRadius = std::max(24.f, s.ringRadius * 0.64f);
   s.arrowRadius = s.ringRadius * kArrowRingScale;
   s.arrowBand = s.ringRadius * 0.20f;
   const float cubeScale = sizePx * 0.155f;
@@ -182,6 +192,21 @@ inline float WrapDeg(float deg) {
   std::sort(quads, quads + 6, [](const QuadFace& a, const QuadFace& b) { return a.depth < b.depth; });
   std::copy(quads, quads + 6, s.quads);
 
+  // 6 orbital axis nodes projected with the exact same view rotation, sorted far to near.
+  AxisNode nodes[6];
+  for (int i = 0; i < 6; ++i) {
+    const Face& f = kFaces[i];
+    AxisNode& n = nodes[i];
+    n.face = i;
+    n.nz = f.nz;
+    n.positive = (f.nx + f.ny + f.nz) > 0.f;
+    n.at.x = cx + (R[0] * f.nx + R[4] * f.ny + R[8] * f.nz) * s.gimbalRadius;
+    n.at.y = cy - (R[1] * f.nx + R[5] * f.ny + R[9] * f.nz) * s.gimbalRadius;
+    n.depth = R[2] * f.nx + R[6] * f.ny + R[10] * f.nz;
+  }
+  std::sort(nodes, nodes + 6, [](const AxisNode& a, const AxisNode& b) { return a.depth < b.depth; });
+  std::copy(nodes, nodes + 6, s.nodes);
+
   // Compass letters on the ring; when two collapse onto one spot (edge-on) the nearer one wins.
   const char* const names[4] = {"N", "E", "S", "W"};
   struct Item { CompassLabel label; float depth = 0.f; } items[4];
@@ -228,8 +253,13 @@ struct Hit {
     if (deg > ccwNear - kArrowHitPadDeg && deg < ccwNear + kArrowSpanDeg + kArrowHitPadDeg) return {Part::TurnCcw, -1};
     if (deg < cwNear + kArrowHitPadDeg && deg > cwNear - kArrowSpanDeg - kArrowHitPadDeg) return {Part::TurnCw, -1};
   }
-  for (int i = 5; i >= 0; --i)
-    if (s.quads[i].visible && detail::PointInQuad(s.quads[i].pts, x, y)) return {Part::Face, s.quads[i].face};
+  // Test the 6 orbital axis nodes near-to-far so clicking any visible orb hits that exact orientation.
+  constexpr float kNodeHitRadius = 12.5f;
+  for (int i = 5; i >= 0; --i) {
+    const float ndx = x - s.nodes[i].at.x, ndy = y - s.nodes[i].at.y;
+    if (ndx * ndx + ndy * ndy <= kNodeHitRadius * kNodeHitRadius)
+      return {Part::Face, s.nodes[i].face};
+  }
   return {};
 }
 
