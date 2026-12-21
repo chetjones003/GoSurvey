@@ -252,6 +252,18 @@ void ImportDxfTableStyles(const std::vector<DxfPair>& t, AppCommandState& st) {
   if (!FindSectionBounds(t, "OBJECTS", &ob, &oe))
     return;
 
+  const auto normalizeHandle = [](const std::string& raw) -> std::string {
+    std::string h = Trim(raw);
+    for (char& ch : h)
+      ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return h;
+  };
+  const auto formatDouble = [](double value) -> std::string {
+    char buf[64];
+    const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), value);
+    return ec == std::errc{} ? std::string(buf, ptr) : std::string("0");
+  };
+
   // Map TABLESTYLE handles to their ACAD_TABLESTYLE dictionary keys as a fallback for empty group 3.
   std::unordered_map<std::string, std::string> dictNamesByHandle;
   for (size_t i = ob; i < oe;) {
@@ -267,7 +279,7 @@ void ImportDxfTableStyles(const std::vector<DxfPair>& t, AppCommandState& st) {
       if (t[k].code == 3) {
         pendingKey = Trim(t[k].value);
       } else if ((t[k].code == 350 || t[k].code == 360) && !pendingKey.empty()) {
-        dictNamesByHandle[Trim(t[k].value)] = pendingKey;
+        dictNamesByHandle[normalizeHandle(t[k].value)] = pendingKey;
         pendingKey.clear();
       }
     }
@@ -293,7 +305,8 @@ void ImportDxfTableStyles(const std::vector<DxfPair>& t, AppCommandState& st) {
     if (w == -2) return "ByBlock";
     if (w == -3) return "Default";
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.2f mm", w / 100.0);
+    std::snprintf(buf, sizeof(buf), "%s%d.%02d mm", w < 0 ? "-" : "",
+                  std::abs(w / 100), std::abs(w % 100));
     return buf;
   };
   const auto alignmentName = [](int align) -> std::string {
@@ -353,7 +366,7 @@ void ImportDxfTableStyles(const std::vector<DxfPair>& t, AppCommandState& st) {
       const int code = t[k].code;
       const std::string& val = t[k].value;
       if (code == 5 && handle.empty()) {
-        handle = Trim(val);
+        handle = normalizeHandle(val);
         continue;
       }
       if (!inTableStyle) {
@@ -411,7 +424,8 @@ void ImportDxfTableStyles(const std::vector<DxfPair>& t, AppCommandState& st) {
       for (size_t n = 0; n < cells.size(); ++n) {
         const FlatCell& cell = cells[n];
         const std::string kind = n == 0 ? "Data" : n == 1 ? "Title" : "Header";
-        const float height = static_cast<float>(cell.textHeight / mup);
+        const double heightD = cell.textHeight / mup;
+        const float height = static_cast<float>(heightD);
         if (kind == "Title") {
           style.titleTextHeightInches = height;
         } else if (kind == "Header") {
@@ -426,11 +440,11 @@ void ImportDxfTableStyles(const std::vector<DxfPair>& t, AppCommandState& st) {
         else if (kind == "Header") { style.headerTextStyleName = cell.textStyle; style.headerTextColor = textColor; }
         else { style.textStyleName = cell.textStyle; style.dataTextColor = textColor; }
         style.props[kind + ".textStyle"] = cell.textStyle;
-        style.props[kind + ".textHeight"] = std::to_string(height);
+        style.props[kind + ".textHeight"] = formatDouble(heightD);
         style.props[kind + ".textColor"] = textColor;
         style.props[kind + ".alignment"] = alignmentName(cell.alignment);
-        style.props[kind + ".horizontalMargin"] = std::to_string(horizMargin / mup);
-        style.props[kind + ".verticalMargin"] = std::to_string(vertMargin / mup);
+        style.props[kind + ".horizontalMargin"] = formatDouble(horizMargin / mup);
+        style.props[kind + ".verticalMargin"] = formatDouble(vertMargin / mup);
         style.props[kind + ".fillColor"] = !cell.hasBgColor
             ? "None"
             : colorFromDxf(cell.fillColorAci, cell.hasFillColorRgb, cell.fillColorRgb);

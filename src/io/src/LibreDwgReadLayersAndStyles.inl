@@ -83,7 +83,10 @@ std::string StyleWeightName(int weight) {
   if (weight == -1) return "ByLayer";
   if (weight == -2) return "ByBlock";
   if (weight == -3) return "Default";
-  char text[32]; std::snprintf(text, sizeof(text), "%.2f mm", weight / 100.0); return text;
+  char text[32];
+  std::snprintf(text, sizeof(text), "%s%d.%02d mm", weight < 0 ? "-" : "",
+                std::abs(weight / 100), std::abs(weight % 100));
+  return text;
 }
 
 void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
@@ -414,11 +417,17 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
       }
     } else if (source->rowstyles && source->num_rowstyles) {
       // Classic flat AcDbTableStyle layout (DXF and R2007 DWG): 0 = Data, 1 = Title, 2 = Header.
+      const auto formatDouble = [](double value) -> std::string {
+        char buf[64];
+        const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), value);
+        return ec == std::errc{} ? std::string(buf, ptr) : std::string("0");
+      };
       const BITCODE_BL count = std::min<BITCODE_BL>(source->num_rowstyles, 3);
       for (BITCODE_BL n = 0; n < count; ++n) {
         const auto& row = source->rowstyles[n];
         const std::string kind = n == 0 ? "Data" : n == 1 ? "Title" : "Header";
-        const float height = static_cast<float>(row.text_height / mup);
+        const double heightD = row.text_height / mup;
+        const float height = static_cast<float>(heightD);
         if (kind == "Title") {
           style.titleTextHeightInches = height;
         } else if (kind == "Header") {
@@ -442,13 +451,13 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
         else if (kind == "Header") { style.headerTextStyleName = textStyleName; style.headerTextColor = textColor; }
         else { style.textStyleName = textStyleName; style.dataTextColor = textColor; }
         style.props[kind + ".textStyle"] = textStyleName;
-        style.props[kind + ".textHeight"] = std::to_string(height);
+        style.props[kind + ".textHeight"] = formatDouble(heightD);
         style.props[kind + ".textColor"] = textColor;
         style.props[kind + ".alignment"] = StyleOption(
             {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"},
             static_cast<int>(row.text_alignment) - 1);
-        style.props[kind + ".horizontalMargin"] = std::to_string(source->horiz_cell_margin / mup);
-        style.props[kind + ".verticalMargin"] = std::to_string(source->vert_cell_margin / mup);
+        style.props[kind + ".horizontalMargin"] = formatDouble(source->horiz_cell_margin / mup);
+        style.props[kind + ".verticalMargin"] = formatDouble(source->vert_cell_margin / mup);
         style.props[kind + ".fillColor"] = !row.has_bgcolor || row.fill_color.method == 0xc8 || (row.fill_color.rgb >> 24) == 0xc8
             ? "None" : color(row.fill_color);
         style.props[kind + ".nativeDataType"] = std::to_string(row.data_type);

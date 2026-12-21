@@ -629,3 +629,116 @@ TEST_CASE("Opening an AutoCAD DXF preserves its table style settings", "[dxf][li
   CHECK(standard->props.at("Header.borderWeight") == "ByBlock");
   CHECK(standard->props.at("Header.bordersVisible") == "1");
 }
+
+// PR #1873 review boundaries: true-color groups before ACI, tiny heights/margins without
+// 6-decimal rounding to zero, and case-insensitive dictionary handle fallback.
+TEST_CASE("DXF table style import handles color order, small scales, and handle case",
+          "[dxf][libredwg][issue1858]") {
+  ScratchDir dir("dxf-tablestyle-boundaries");
+  const auto basePath = (dir.path / "base.dxf").string();
+  const auto reorderedPath = (dir.path / "reordered.dxf").string();
+
+  AppCommandState out;
+  out.drawing.modelUnitsPerPlottedInch = 1.f;
+  out.drawing.tableStyles = CadTableBuiltinStyles();
+  CadTableStyle tiny;
+  tiny.name = "BoundaryStyle";
+  tiny.textHeightInches = 0.0000004f;
+  tiny.titleTextHeightInches = 0.0000008f;
+  tiny.headerTextHeightInches = 0.0000006f;
+  tiny.props["Data.horizontalMargin"] = "0.0000004";
+  tiny.props["Data.verticalMargin"] = "0.0000005";
+  tiny.props["Data.textColor"] = "#123456";
+  tiny.props["Data.fillColor"] = "#ABCDEF";
+  tiny.props["Data.borderColor"] = "#345678";
+  tiny.props["Data.borderWeight"] = "0.35 mm";
+  out.drawing.tableStyles.push_back(tiny);
+
+  std::vector<std::string> log;
+  REQUIRE(ExportLibreCadFile(out, basePath.c_str(), log, /*asDxf=*/true));
+
+  // Swap 62/420, 63/421, and 64/422 in the exported BoundaryStyle so true color precedes ACI.
+  const auto swapPair = [](std::string& text, size_t from, const std::string& firstCode,
+                           const std::string& secondCode) {
+    const auto findCode = [&](size_t start, const std::string& code) -> size_t {
+      for (size_t pos = start; (pos = text.find(code, pos)) != std::string::npos; pos += code.size()) {
+        const bool lineStart = pos == 0 || text[pos - 1] == '\n';
+        const size_t after = pos + code.size();
+        const bool lineEnd = after < text.size() && (text[after] == '\r' || text[after] == '\n');
+        if (lineStart && lineEnd) return pos;
+      }
+      return std::string::npos;
+    };
+    const size_t p1 = findCode(from, firstCode);
+    REQUIRE(p1 != std::string::npos);
+    const size_t v1End = text.find('\n', text.find('\n', p1) + 1) + 1;
+    const size_t p2 = findCode(v1End, secondCode);
+    REQUIRE(p2 == v1End);
+    const size_t v2End = text.find('\n', text.find('\n', p2) + 1) + 1;
+    const std::string block1 = text.substr(p1, v1End - p1);
+    const std::string block2 = text.substr(p2, v2End - p2);
+    text.replace(p1, v2End - p1, block2 + block1);
+  };
+
+  std::ifstream src(basePath, std::ios::binary);
+  std::string content((std::istreambuf_iterator<char>(src)), std::istreambuf_iterator<char>());
+  const size_t dictPos = content.find("BoundaryStyle");
+  REQUIRE(dictPos != std::string::npos);
+  const size_t acdbPos = content.find("BoundaryStyle", dictPos + 13);
+  REQUIRE(acdbPos != std::string::npos);
+  swapPair(content, acdbPos, " 62", "420");
+  swapPair(content, acdbPos, " 63", "421");
+  swapPair(content, acdbPos, " 64", "422");
+  std::ofstream dst(reorderedPath, std::ios::binary);
+  dst << content;
+  dst.close();
+
+  const auto verify = [](const CadTableStyle* s) {
+    REQUIRE(s != nullptr);
+    CHECK(s->dataTextColor == "#123456");
+    CHECK(s->props.at("Data.textColor") == "#123456");
+    CHECK(s->props.at("Data.fillColor") == "#ABCDEF");
+    CHECK(s->gridLineColor == "#345678");
+    CHECK(s->props.at("Data.borderColor") == "#345678");
+    CHECK(s->props.at("Data.borderWeight") == "0.35 mm");
+    CHECK(std::stod(s->props.at("Data.textHeight")) == Catch::Approx(4e-7).margin(1e-9));
+    CHECK(std::stod(s->props.at("Data.horizontalMargin")) == Catch::Approx(4e-7).margin(1e-9));
+    CHECK(std::stod(s->props.at("Data.verticalMargin")) == Catch::Approx(5e-7).margin(1e-9));
+  };
+
+  {
+    INFO("ImportLibreCadFile DXF route");
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE(ImportLibreCadFile(in, reorderedPath.c_str(), log, /*asDxf=*/true));
+    verify(CadTableFindStyle(in.drawing.tableStyles, "BoundaryStyle"));
+  }
+  {
+    INFO("ImportDxfFile route");
+    AppCommandState in;
+    in.drawing.modelUnitsPerPlottedInch = 1.f;
+    REQUIRE(ImportDxfFile(in, reorderedPath.c_str(), log));
+    verify(CadTableFindStyle(in.drawing.tableStyles, "BoundaryStyle"));
+  }
+
+  // Case-insensitive dictionary handle fallback when group 3 is empty (ab vs AB).
+  const auto handleCasePath = (dir.path / "handle-case.dxf").string();
+  std::ofstream hc(handleCasePath, std::ios::binary);
+  hc << "  0\nSECTION\n  2\nENTITIES\n  0\nENDSEC\n"
+        "  0\nSECTION\n  2\nOBJECTS\n"
+        "  0\nDICTIONARY\n  5\n10\n100\nAcDbDictionary\n  3\nCaseStyle\n350\nab\n"
+        "  0\nTABLESTYLE\n  5\nAB\n100\nAcDbTableStyle\n280\n0\n  3\n\n"
+        " 70\n0\n 40\n0.06\n 41\n0.06\n280\n0\n281\n0\n"
+        "  7\nStandard\n140\n0.2\n170\n5\n 62\n256\n 63\n7\n283\n0\n"
+        "274\n35\n284\n1\n 64\n1\n"
+        "  0\nENDSEC\n  0\nEOF\n";
+  hc.close();
+  AppCommandState inCase;
+  inCase.drawing.modelUnitsPerPlottedInch = 1.f;
+  REQUIRE(ImportDxfFile(inCase, handleCasePath.c_str(), log));
+  const CadTableStyle* recovered = CadTableFindStyle(inCase.drawing.tableStyles, "CaseStyle");
+  REQUIRE(recovered != nullptr);
+  CHECK(recovered->textHeightInches == Catch::Approx(0.2f).margin(1e-4f));
+  CHECK(recovered->props.at("Data.borderWeight") == "0.35 mm");
+  CHECK(recovered->gridLineColor == "#FF0000");
+}

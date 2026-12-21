@@ -5438,6 +5438,12 @@ static void
 dxf_tablestyle_set_color_index (BITCODE_CMC *restrict color, const int index)
 {
   const int aci = index < 0 ? -index : index;
+  if (color->method == 0xc2)
+    {
+      if (aci > 0 && aci < 256)
+        color->index = aci;
+      return;
+    }
   color->index = aci;
   if (aci == 0)
     {
