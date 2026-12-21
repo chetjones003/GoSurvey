@@ -1493,6 +1493,11 @@ json BuildRoot(const AppCommandState& st) {
             locks.push_back({{"lineId", lock.lineId}, {"x", lock.x}, {"y", lock.y}});
           o["gradingLocks"] = std::move(locks);
         }
+        if (!s.gradingAreas.empty()) {
+          json areas = json::array();
+          for (const CadGradingDrainageArea& a : s.gradingAreas) areas.push_back({{"lineId", a.lineId}, {"drain", a.drain}});
+          o["gradingAreas"] = std::move(areas);
+        }
         // Issue #1783: written only once GRADINGRULE has edited them; until then a group has Must drain alone.
         if (s.gradingRulesSet) {
           json rules = json::array();

@@ -110,6 +110,9 @@ meet, to an outlet or drain. Flow that reaches neither is **blocked**.
 point by point, on a lattice at a set spacing, so every point drains to an outlet with the net still on target.
 _Avoid_: point drainage, level C (the issue's working names).
 
+**Drainage area**: A closed feature line, or an infill's own boundary, whose points the drainage regrade sends to
+one named drain and nowhere else. Without one, each point drains to the nearest outlet it can reach.
+
 **Valley line** / **Ridge line**: Feature lines the drainage regrade draws on an infill. A valley is where flow
 from a large share of the infill gathers on its way to an outlet; a ridge is where neighbouring points drain to
 different outlets.

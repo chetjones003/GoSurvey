@@ -61,7 +61,9 @@ void ReportRules(const std::vector<GradingRuleStatus>& statuses, std::vector<std
     }
     ++broken;
     if (s.must) ++brokenMust;
-    const std::string which = s.number > 0 ? "rule " + std::to_string(s.number) : std::string("drain rule");
+    // Rules the user did not number: a drain's rim, or the Drainage default.
+    const std::string which = s.number > 0 ? "rule " + std::to_string(s.number)
+                                           : std::string(s.type == "Drain rim" ? "drain rule" : "default rule");
     log.push_back(std::string("GRADINGOPTIMIZE - ") + (s.must ? "Must " : "Should ") + which + " broken: " + s.label +
                   " (" + s.detail + ").");
   }
@@ -261,6 +263,45 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   FinishGradingOptimization(st, f[1], *solved.plan, *solved.in.ground, r, pick, options, previewOnly, log);
 }
 
+namespace {
+
+// The drained group judged as Drainage judges it: the plan's rules and the default Valley rule.
+std::vector<GradingRuleStatus> JudgeDrained(const GradingOptimizationPlan& plan, const GradingDrainageOutcome& d,
+                                            const CadTin& ground, const CadGradingOptimizeSettings& settings) {
+  const std::vector<GradingResolvedRule> rules = GradingDrainageRules(plan);
+  return JudgeGradingTrial(plan, d.trial, ground, settings.pondingMinDepthFt,
+                           GoSurvey::Terrain::kGradingOptimizationPictureCells, &rules);
+}
+
+}  // namespace
+
+GradingDrainedAnswer DrainGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                        const GradingAnswer& answer, double targetNetFt3,
+                                        const CadGradingOptimizeSettings& settings, const std::atomic<bool>* cancel) {
+  GradingDrainedAnswer out;
+  out.answer = answer;
+  const GradingDrainageOutcome d = DrainGradingGroup(plan, ground, answer.move, targetNetFt3, settings, cancel);
+  if (!d.ran) {
+    out.report.push_back("GRADINGOPTIMIZE - Drainage could not run: " + d.message);
+    return out;
+  }
+  out.ran = true;
+  out.answer.cutFt3 = d.volumes.cutFt3;
+  out.answer.fillFt3 = d.volumes.fillFt3;
+  out.answer.netFt3 = d.volumes.netFt3;
+  out.answer.rules = JudgeDrained(plan, d, ground, settings);
+  TallyGradingRules(&out.answer);
+  out.tin = d.trial.tin;
+  for (const GradingDrainedMember& m : d.members) {
+    out.valleys.insert(out.valleys.end(), m.valleys.begin(), m.valleys.end());
+    out.ridges.insert(out.ridges.end(), m.ridges.begin(), m.ridges.end());
+    out.points += m.points;
+    out.draining += m.draining;
+  }
+  ReportDrainage(d, plan, out.report);
+  return out;
+}
+
 void FinishGradingOptimization(AppCommandState& st, const std::string& groupName, const GradingOptimizationPlan& plan,
                                const CadTin& ground, const GradingSearchResult& r, size_t pick,
                                const CadGradingOptimizeSettings& options, bool previewOnly,
@@ -292,8 +333,7 @@ void FinishGradingOptimization(AppCommandState& st, const std::string& groupName
   const bool shift = GradingMoveIsShift(plan, answer.move, &dz);
   const bool still = !drained && (shift ? dz == 0.0 : answer.changeFt == 0.0);
   const auto judge = [&] {
-    return drained ? JudgeGradingTrial(plan, drained->trial, ground, options.pondingMinDepthFt,
-                                       GoSurvey::Terrain::kGradingOptimizationPictureCells)
+    return drained ? JudgeDrained(plan, *drained, ground, options)
                    : JudgeGradingPlanAt(plan, answer.move, ground, options.pondingMinDepthFt);
   };
   // What the answer does, as an order and as done: "raise by 0.5 ft", "move", and with Drainage "... and regrade".

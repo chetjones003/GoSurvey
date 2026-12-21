@@ -48,6 +48,9 @@ stays open beside the drawing, so you can pick points and edit rules while it ru
    **Target within ±** sets how close to the target counts as met (default 0.01 yd³).
    **Report water deeper than** sets the shallowest standing water the window warns about (default
    0.05 ft). **Search for at most** sets the time limit (default 30 s).
+   **Regrade infills so every point drains** turns on [Drainage](#drainage): once the search settles,
+   each kept answer is regraded point by point. **Point spacing** and **Smoothness** set its spacing
+   and how much a smooth surface matters against earthwork.
 4. The search starts on its own and the views show its best answer as it goes. Change an input or a
    rule and it starts again. **Stop** keeps the best answers found so far; **Run again** repeats it.
 5. Pick **1 · best**, **2** or **3** to show an answer, then click **Apply** to move the group. One
@@ -81,7 +84,11 @@ What the window shows:
   a Should rule. The line is the best so far, and the kept answers are numbered.
 - **Drainage**: whether water would stand on the answer. Low areas that touch the group and hold
   water at least the ponding depth show in the water colour, with the deepest one described. It is
-  a warning, not a refusal: sometimes holding water is the plan.
+  a warning, not a refusal: sometimes holding water is the plan. With Drainage on, it shows how many
+  of the regraded points drain and how many valleys and ridges were drawn.
+- **Outlets, valleys and ridges**: marked edge outlets are drawn as thick water-coloured lines and
+  shed points as small triangles. With Drainage on, the answer's valleys are drawn in the water
+  colour and its ridges as dashed lines, on the plan and in the 3D view.
 
 ## Typed form
 
@@ -105,7 +112,7 @@ With one member that only shifts, the report says "raise by" or "lower by" as on
 it lists each member: `"West": raise 0.4982 ft, tilted 5.00% falling toward 180 deg`, where the
 direction is the plan bearing measured counter-clockwise from east.
 
-Rigid or Redaylight, the tolerance, the ponding depth and the time limit are saved with the group when you apply,
+Rigid or Redaylight, the tolerance, the ponding depth, the time limit and Drainage with its spacing and smoothness are saved with the group when you apply,
 and a later run that leaves them out uses the saved ones. The window opens with them too.
 
 The target is met within the tolerance, 0.01 yd3 unless you set another. GoSurvey refuses, and changes nothing, when the group is not

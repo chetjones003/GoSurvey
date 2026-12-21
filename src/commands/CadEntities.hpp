@@ -1867,6 +1867,13 @@ struct CadGradingVertexLock {
   double x = 0.0, y = 0.0;  ///< drawing-local
 };
 
+/// Issue #1784 / ADR-0020: a drainage area. Drainage regrades the points inside closed feature line \ref lineId to
+/// drain only to drain \ref drain; naming a member's own boundary sends the whole member there.
+struct CadGradingDrainageArea {
+  std::uint64_t lineId = 0;
+  std::string drain;
+};
+
 /// Issue #1783 / ADR-0019: a rule Grading Optimization judges each answer by. A Must rule has to hold; a Should rule
 /// is kept when it can be. Members and lines are named by feature line id; points are drawing-local.
 struct CadGradingRule {
@@ -1996,6 +2003,7 @@ struct CadSurface {
   std::vector<CadGradingGroupMember> gradingMembers;
   CadGradingOptimizeSettings gradingOptimize;  ///< meaningful only on a grading group
   std::vector<CadGradingVertexLock> gradingLocks;  ///< issue #1783: locked vertices, only on a grading group
+  std::vector<CadGradingDrainageArea> gradingAreas;  ///< issue #1784: drainage areas, only on a grading group
   /// Issue #1783: the group's rules. Until GRADINGRULE first edits them (gradingRulesSet), a group has one: Must drain.
   std::vector<CadGradingRule> gradingRules;
   bool gradingRulesSet = false;

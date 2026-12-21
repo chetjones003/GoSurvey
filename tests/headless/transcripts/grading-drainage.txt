@@ -33,6 +33,7 @@ CHECK ALL
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Preview, Time 600, Drainage, Spacing 10
 EXPECT LOG "GRADINGOPTIMIZE - "Lot" regrade: cut 0.8356 yd3, fill 0.8342 yd3, net -0.0014 yd3 (target 0.0000 yd3). Preview only; nothing changed."
 EXPECT LOG "GRADINGOPTIMIZE - drainage on "Pad": 15 of 15 points drain to an outlet; 0 valleys, 0 ridges."
+EXPECT LOG "GRADINGOPTIMIZE - rules: 2 met, 0 broken."
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Spacing 0.5
 EXPECT LOG "GRADINGOPTIMIZE - the drainage spacing must be from 1 to 1000 ft."
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Smooth 2
@@ -50,6 +51,38 @@ NEW
 OPEN %OUT%/grading-drainage.dwg
 CMD GRADINGGROUP Lot, Flow 33 57, Pad
 EXPECT LOG "flow reaches drain "Inlet""
+CHECK ALL
+
+# A second drain near the north-east corner takes that corner's water, until a drainage area sends the whole pad to
+# Inlet.
+CMD DRAIN Corner, 52, 52
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 10
+CMD GRADINGGROUP Lot, Flow 56 56, Pad
+EXPECT LOG "flow reaches drain "Corner""
+CMD GRADINGGROUP Lot, Area Nowhere, Pad
+EXPECT LOG "GRADINGGROUP - no drain is named "Nowhere"."
+CMD GRADINGGROUP Lot, Area Inlet
+EXPECT LOG "GRADINGGROUP - usage: "
+CMD GRADINGGROUP Lot, Unarea Inlet, Pad
+EXPECT LOG "GRADINGGROUP - there is no drainage area where "Pad" drains to "Inlet"."
+CMD GRADINGGROUP Lot, Area Inlet, Pad
+EXPECT LOG "GRADINGGROUP - "Lot": "Pad" drains to "Inlet"."
+SAVEAS %OUT%/grading-drainage-area.dwg
+NEW
+OPEN %OUT%/grading-drainage-area.dwg
+CMD GRADINGGROUP Lot, List
+EXPECT LOG "  area: "Pad" drains to "Inlet""
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 10
+EXPECT LOG "GRADINGOPTIMIZE - drainage on "Pad": "
+EXPECT NOLOG "no path to an outlet"
+CMD GRADINGGROUP Lot, Flow 56 56, Pad
+EXPECT NOLOG "flow reaches drain "Corner""
+EXPECT NOLOG "flow is blocked"
+CMD GRADINGGROUP Lot, Unarea inlet, Pad
+EXPECT LOG "GRADINGGROUP - removed the drainage area where "Pad" drains to "Inlet"."
+UNDO
+CMD GRADINGGROUP Lot, Unarea Inlet, Pad
+EXPECT NOLOG "there is no drainage area"
 CHECK ALL
 
 # Part 2: a 120 x 80 lot on a ramp, with a sumped drain at its east end and an outlet on its west edge. Every point

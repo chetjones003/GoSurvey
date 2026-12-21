@@ -83,11 +83,7 @@ GradingAnswer Judge(const GradingOptimizationPlan& plan, const CadTin& ground, c
   answer.fillFt3 = v.fillFt3;
   answer.netFt3 = v.netFt3;
   answer.rules = JudgeGradingTrial(plan, trial, ground, pondingMinDepthFt, pictureCells);
-  for (const GradingRuleStatus& s : answer.rules) {
-    if (s.met) continue;
-    ++(s.must ? answer.mustBroken : answer.shouldBroken);
-    (s.must ? answer.mustSeverity : answer.shouldSeverity) += Capped(s.severity);
-  }
+  TallyGradingRules(&answer);
   // How far from the drawn design: a unit pinned by a Fixed rim has moved even at no shape and no offset.
   answer.changeFt =
       RmsMove(plan, UnitMoves(plan, move), std::vector<std::array<double, 3>>(plan.units.size(), {0.0, 0.0, 0.0}));
@@ -304,4 +300,14 @@ std::vector<std::string> DescribeGradingMemberMoves(const GradingOptimizationPla
                                                                                  : "stays put: held");
   }
   return out;
+}
+
+void TallyGradingRules(GradingAnswer* answer) {
+  answer->mustBroken = answer->shouldBroken = 0;
+  answer->mustSeverity = answer->shouldSeverity = 0.0;
+  for (const GradingRuleStatus& s : answer->rules) {
+    if (s.met) continue;
+    ++(s.must ? answer->mustBroken : answer->shouldBroken);
+    (s.must ? answer->mustSeverity : answer->shouldSeverity) += Capped(s.severity);
+  }
 }

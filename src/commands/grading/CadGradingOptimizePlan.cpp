@@ -534,6 +534,12 @@ std::string GradingOptimizationInputsSignature(const AppCommandState& st) {
       text(r.drain);
     }
     for (const CadGradingVertexLock& l : s.gradingLocks) num(l.x), num(l.y), num(static_cast<double>(l.lineId));
+    for (const CadGradingDrainageArea& a : s.gradingAreas) {
+      num(static_cast<double>(a.lineId)), text(a.drain);
+      std::vector<double> xyz;
+      bool closed = false;
+      if (FeatureLineXyz(st, a.lineId, &xyz, &closed)) HashBytes(&h, xyz.data(), xyz.size() * sizeof(double));
+    }
     for (const CadGradingGroupMember& m : s.gradingMembers) {
       num(static_cast<double>(m.gradingId)), num(static_cast<double>(m.mode)), num(static_cast<double>(m.edge));
       if (m.strips)
@@ -616,6 +622,20 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
   }
   // The group as it builds now, sumps sunk, as every trial builds it: the bottom of a sump is the drain's rim.
   plan->drains = st.drawing.drains;
+  for (const CadGradingDrainageArea& a : group.gradingAreas) {
+    const auto d = std::find_if(plan->drains.begin(), plan->drains.end(),
+                                [&a](const CadDrain& drain) { return drain.name == a.drain; });
+    std::vector<double> xyz;
+    bool closed = false;
+    if (d == plan->drains.end() || !FeatureLineXyz(st, a.lineId, &xyz, &closed) || !closed || xyz.size() < 9)
+      return refuse("The drainage area \"" + FeatureLineName(st, a.lineId) + "\" to drain \"" + a.drain +
+                    "\" has lost its drain or its closed line. Remove it with GRADINGGROUP " + group.name +
+                    ", Unarea " + a.drain + ", " + FeatureLineName(st, a.lineId) + ".");
+    GradingOptimizationPlan::DrainArea area;
+    area.drain = static_cast<size_t>(d - plan->drains.begin());
+    for (size_t v = 0; v + 2 < xyz.size(); v += 3) area.ring.emplace_back(xyz[v], xyz[v + 1]);
+    plan->drainAreas.push_back(std::move(area));
+  }
   std::string baseWhy;
   const std::shared_ptr<CadTin> base = BuildGradingGroupTin(members, plan->drains, plan->originX, plan->originY, &baseWhy);
   std::unique_ptr<TinSurfaceQuery> drawn;

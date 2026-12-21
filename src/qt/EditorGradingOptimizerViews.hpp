@@ -5,6 +5,7 @@
 
 #include <QColor>
 #include <QPointF>
+#include <QPolygonF>
 #include <QString>
 
 #include <cstdint>
@@ -46,10 +47,10 @@ struct Candidate {
   bool best = false;  ///< it ranked above every answer before it when it was tried
 };
 
-/// A rule drawn on the views (issue #1783): a lock, a drain, or the way a member must fall. Drawing-local plan
-/// coordinates.
+/// A rule drawn on the views (issue #1783): a lock, a drain, the way a member must fall, or (issue #1784) a shed
+/// point. Drawing-local plan coordinates.
 struct Marker {
-  enum class Kind { Lock, Drain, Fall } kind = Kind::Lock;
+  enum class Kind { Lock, Drain, Fall, Outlet } kind = Kind::Lock;
   double x = 0.0, y = 0.0;
   double towardDeg = 0.0;  ///< Fall: the downhill direction, counter-clockwise from east
   QString label;
@@ -60,6 +61,14 @@ struct Marker {
 void DrawMeaningLegend(QPainter& g, const QRect& r, bool showStart, bool showWater, const Palette& p);
 void DrawMarker(QPainter& g, const Marker& m, QPointF at, QPointF dir, const Palette& p);
 void DrawPanelTitle(QPainter& g, const QRect& r, const QString& title, const QString& note, const Palette& p);
+
+/// A line drawn on the views (issue #1784): an edge outlet, or a valley or ridge Drainage drew. Drawing-local XYZ.
+struct SceneLine {
+  enum class Kind { Outlet, Valley, Ridge } kind = Kind::Outlet;
+  std::vector<double> xyz;
+};
+/// \p line through its screen points \p at.
+void DrawSceneLine(QPainter& g, SceneLine::Kind kind, const QPolygonF& at, const Palette& p);
 
 // What the views draw. The window owns it; the views read it on paint.
 struct Scene {
@@ -82,6 +91,8 @@ struct Scene {
   int precision = 2;  // decimals for volumes and offsets, from the drawing's display precision
   GoSurvey::Terrain::GradingPonding ponding;  // where water stands with the answer on show
   std::vector<Marker> markers;
+  std::vector<SceneLine> ruleLines;    // the group's edge outlets
+  std::vector<SceneLine> answerLines;  // the valleys and ridges of the answer on show, when Drainage regraded it
 
   /// The design elevation on show at raster cell \p k: the answer's, or the drawn one.
   [[nodiscard]] float DesignZ(size_t k) const { return (moved ? *moved : *picture).designZ[k]; }

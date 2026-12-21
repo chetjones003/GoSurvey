@@ -28,7 +28,7 @@ struct RedaylightTarget {
 /// A rule resolved against the drawing when the plan is made, so a worker can judge trials without it.
 struct GradingResolvedRule {
   CadGradingRule rule;
-  int number = 0;               ///< 1-based, as GRADINGRULE lists it; 0 for a drain's implicit range rule
+  int number = 0;               ///< 1-based, as GRADINGRULE lists it; 0 for a drain rim rule or the Drainage default
   std::string label;            ///< e.g. "Slope of \"Pad Edge\" 1.00% to 5.00%"
   std::string type, appliesTo, value;  ///< the label in columns
   std::vector<size_t> membersA, membersB;  ///< member indices the rule measures
@@ -94,6 +94,12 @@ struct GradingOptimizationPlan {
   std::vector<double> drainXy;  ///< every drain, drawing-local x,y pairs: water that reaches one drains away
   int heldMembers = 0;  ///< not Fixed, but held still by a vertex lock or a Fixed-rim drain
   std::vector<CadDrain> drains;  ///< the drawing's drains: each trial sinks their sumps into the moved group
+  /// ADR-0020: the group's drainage areas, resolved: points inside \ref ring drain only to drains[drain].
+  struct DrainArea {
+    std::vector<std::pair<double, double>> ring;  ///< drawing-local plan vertices of the closed line
+    size_t drain = 0;
+  };
+  std::vector<DrainArea> drainAreas;
   /// ADR-0020, parallel to members: an infill whose mode is Auto, which Drainage may regrade point by point.
   std::vector<bool> drainable;
   /// Parallel to members: the infill's own boundary line, which Drainage may regrade vertex by vertex (0: none, the
@@ -131,10 +137,19 @@ bool RunTrial(const GradingOptimizationPlan& plan, const GradingMove& move, Move
 /// Whether (x, y) lies on member \p m's footprint: inside any of its strips, each a ring of XYZ (even-odd).
 [[nodiscard]] bool MemberCovers(const CadGradingGroupMember& m, double x, double y);
 
-/// Judges \p trial against the plan's rules; the drain rule samples ponding on a raster of \p pictureCells.
+/// Judges \p trial against \p rules, the plan's own when null; the drain rule samples ponding on a raster of
+/// \p pictureCells.
 [[nodiscard]] std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& plan, const MoveTrial& trial,
                                                                const CadTin& ground, double pondingMinDepthFt,
-                                                               int pictureCells);
+                                                               int pictureCells,
+                                                               const std::vector<GradingResolvedRule>* rules = nullptr);
+
+/// Counts \p answer's broken Must and Should rules and sums their severity, as the search ranks it.
+void TallyGradingRules(GradingAnswer* answer);
+
+/// ADR-0020: the plan's rules as Drainage judges them: with a Must Valley rule at the default 0.5% when the group has
+/// none of its own.
+[[nodiscard]] std::vector<GradingResolvedRule> GradingDrainageRules(const GradingOptimizationPlan& plan);
 
 /// For each member, the first member of the feature it belongs to: an infill on a grading's baseline or daylight line,
 /// the grading itself, and gradings built on another's daylight line all move as one. \p defs is parallel to the

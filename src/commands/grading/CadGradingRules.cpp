@@ -33,6 +33,7 @@ constexpr RuleUnit kPercent{0.005, 1.0};
 constexpr RuleUnit kDegrees{0.05, 10.0};
 constexpr RuleUnit kWaterDepth{0.0, 0.1};  ///< standing water: any depth past the ponding minimum breaks it
 constexpr double kCrossReachFt = 1.0;  ///< Cross slope: sampled this far either side of the line
+constexpr double kDefaultValleyPct = 0.5;  ///< Valley: the least fall when the rule gives none, and Drainage's default
 constexpr size_t kFlowSamples = 256;  ///< Flow: at most this many triangles traced, evenly spread, per trial
 constexpr double kFlatGradient = 1e-4;  ///< Fall: a plane flatter than this (0.01%) falls no way at all
 
@@ -229,7 +230,7 @@ bool ParseRule(const AppCommandState& st, const CadSurface& group, Kind kind, co
       return count(1, 1) && member(a[0], &r->a);
     case Kind::Valley:
       if (!count(0, 1)) return false;
-      r->v1 = 0.5;
+      r->v1 = kDefaultValleyPct;
       if (a.size() == 1 && (!ParseFiniteNumber(a[0], &r->v1) || r->v1 <= 0.0))
         return bad("the least a valley may fall is a percentage above 0.");
       return true;
@@ -475,15 +476,31 @@ std::vector<GradingRuleStatus> UnjudgedGradingRules(const GradingOptimizationPla
   return out;
 }
 
+std::vector<GradingResolvedRule> GradingDrainageRules(const GradingOptimizationPlan& plan) {
+  std::vector<GradingResolvedRule> rules = plan.rules;
+  if (std::any_of(rules.begin(), rules.end(), [](const GradingResolvedRule& r) { return r.rule.kind == Kind::Valley; }))
+    return rules;
+  GradingResolvedRule r;
+  r.rule.kind = Kind::Valley;
+  r.rule.v1 = kDefaultValleyPct;
+  r.label = "Valleys fall at least " + Pct(r.rule.v1) + " (the Drainage default)";
+  r.type = "Valley fall";
+  r.appliesTo = "the group's valleys";
+  r.value = "at least " + Pct(r.rule.v1);
+  rules.push_back(std::move(r));
+  return rules;
+}
+
 std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& plan, const MoveTrial& trial,
-                                                 const CadTin& ground, double pondingMinDepthFt, int pictureCells) {
+                                                 const CadTin& ground, double pondingMinDepthFt, int pictureCells,
+                                                 const std::vector<GradingResolvedRule>* rules) {
   namespace T = GoSurvey::Terrain;
   std::vector<GradingRuleStatus> out;
   if (!trial.tin) return out;
   const TinSurfaceQuery design(trial.tin->vertsXyz, trial.tin->indices);
   const TinSurfaceQuery groundQuery(ground.vertsXyz, ground.indices);
   const auto ft = [](double v) { return FormatLinear(v, 2) + " ft"; };
-  for (const GradingResolvedRule& rr : plan.rules) {
+  for (const GradingResolvedRule& rr : rules ? *rules : plan.rules) {
     const CadGradingRule& r = rr.rule;
     GradingRuleStatus s;
     s.number = rr.number;

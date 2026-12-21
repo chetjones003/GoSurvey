@@ -1841,6 +1841,17 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
             s.gradingLocks.push_back(
                 {row["lineId"].get<std::uint64_t>(), row["x"].get<double>(), row["y"].get<double>()});
           }
+        if (el.contains("gradingAreas") && el["gradingAreas"].is_array())
+          for (const auto& row : el["gradingAreas"]) {
+            const bool ok = row.is_object() && row.contains("lineId") && row["lineId"].is_number_unsigned() &&
+                            row.contains("drain") && row["drain"].is_string() &&
+                            !row["drain"].get<std::string>().empty();
+            if (!ok) {
+              log.push_back("GRADINGGROUP - a saved drainage area of a grading group is malformed and was not loaded.");
+              continue;
+            }
+            s.gradingAreas.push_back({row["lineId"].get<std::uint64_t>(), row["drain"].get<std::string>()});
+          }
         if (el.contains("gradingRules") && el["gradingRules"].is_array()) {
           s.gradingRulesSet = true;
           const auto pair = [](const json& row, const char* key, double* a, double* b) {

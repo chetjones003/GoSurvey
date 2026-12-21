@@ -295,6 +295,33 @@ bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, cons
       else if (d->hasRange) node.low = d->rimMinFt + sump, node.high = d->rimMaxFt + sump;
     }
   }
+  // Drainage areas: a drain with an area takes only that area's water, and the area's points may go nowhere else; a
+  // drain or outlet inside another drain's area takes nothing, so its water runs on to that drain.
+  const auto inArea = [](const GradingOptimizationPlan::DrainArea& a, double x, double y) {
+    if (TinPointInPolygon(x, y, a.ring)) return true;
+    for (size_t i = 0, j = a.ring.size() - 1; i < a.ring.size(); j = i++)
+      if (SegmentDistance(x, y, a.ring[j].first, a.ring[j].second, a.ring[i].first, a.ring[i].second, nullptr) <=
+          kTinPlanEpsilon)
+        return true;
+    return false;
+  };
+  for (size_t i = 0; i < n && !plan.drainAreas.empty(); ++i) {
+    DrainageNode& node = w->nodes[i];
+    const int k = w->ringVertex[i] < 0 ? innerAt.nearest(node.x, node.y, kSameFt * 1e3) : -1;
+    if (const CadDrain* d = k >= 0 ? inner[static_cast<size_t>(k)].drain : nullptr) {
+      const size_t drain = static_cast<size_t>(d - plan.drains.data());
+      if (std::any_of(plan.drainAreas.begin(), plan.drainAreas.end(), [drain](const auto& a) { return a.drain == drain; })) {
+        node.areaGroup = static_cast<int>(drain);
+        continue;
+      }
+    }
+    for (const auto& a : plan.drainAreas)
+      if (inArea(a, node.x, node.y)) {
+        node.areaGroup = static_cast<int>(a.drain);
+        node.outlet = false;
+        break;
+      }
+  }
   w->tris = tin->indices;
   for (size_t t = 0; t + 2 < w->tris.size(); t += 3) {
     const auto& a = w->nodes[w->tris[t]];

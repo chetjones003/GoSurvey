@@ -189,6 +189,12 @@ void DrawMarker(QPainter& g, const Marker& m, QPointF at, QPointF dir, const Pal
       for (const double d : {-3.0, 0.0, 3.0}) g.drawLine(at + QPointF(d, -5), at + QPointF(d, 5));
       break;
     }
+    case Marker::Kind::Outlet: {  // a shed point: water may leave here
+      g.setPen(QPen(p.water, 1.8));
+      g.setBrush(back);
+      g.drawPolygon(QPolygonF{at + QPointF(-6, -5), at + QPointF(6, -5), at + QPointF(0, 6)});
+      break;
+    }
     case Marker::Kind::Fall: {
       const double len = std::hypot(dir.x(), dir.y());
       if (len < 1e-9) break;
@@ -211,6 +217,20 @@ void DrawMarker(QPainter& g, const Marker& m, QPointF at, QPointF dir, const Pal
     g.setPen(m.kind == Marker::Kind::Fall ? p.accent : p.text);
     g.drawText(box, Qt::AlignCenter, m.label);
   }
+  g.restore();
+}
+
+void DrawSceneLine(QPainter& g, SceneLine::Kind kind, const QPolygonF& at, const Palette& p) {
+  if (at.size() < 2) return;
+  g.save();
+  g.setRenderHint(QPainter::Antialiasing);
+  g.setBrush(Qt::NoBrush);
+  switch (kind) {
+    case SceneLine::Kind::Outlet: g.setPen(QPen(p.water, 4.0, Qt::SolidLine, Qt::RoundCap)); break;
+    case SceneLine::Kind::Valley: g.setPen(QPen(p.water, 2.0, Qt::SolidLine, Qt::RoundCap)); break;
+    case SceneLine::Kind::Ridge: g.setPen(QPen(p.text, 1.8, Qt::DashLine, Qt::RoundCap)); break;
+  }
+  g.drawPolyline(at);
   g.restore();
 }
 
@@ -268,6 +288,13 @@ protected:
     g.drawText(QPointF(image.right() - 12, sy - 5), "A′");
 
     DrawLabels(g, image, p);
+    for (const auto* lines : {&m_Scene.ruleLines, &m_Scene.answerLines})
+      for (const SceneLine& line : *lines) {
+        QPolygonF at;
+        for (size_t v = 0; v + 2 < line.xyz.size(); v += 3)
+          at << QPointF(image.left() + (line.xyz[v] - pic->x0) * scale, image.bottom() - (line.xyz[v + 1] - pic->y0) * scale);
+        DrawSceneLine(g, line.kind, at, p);
+      }
     for (const Marker& m : m_Scene.markers) {
       if (m.x < pic->x0 || m.x > pic->x1 || m.y < pic->y0 || m.y > pic->y1) continue;
       const QPointF at(image.left() + (m.x - pic->x0) * scale, image.bottom() - (m.y - pic->y0) * scale);
@@ -278,9 +305,11 @@ protected:
     DrawLegend(g, p);
     DrawMeaningLegend(g, rect(), false, !m_Scene.ponding.ponds.empty(), p);
     DrawPanelTitle(g, rect(), "Plan",
-                   m_Scene.contourInterval > 0
-                       ? "cut and fill depth · rules · ground contours every " + QString::number(m_Scene.contourInterval, 'g', 3) + " ft"
-                       : "cut and fill depth · rules",
+                   QString("cut and fill depth · rules") +
+                       (m_Scene.answerLines.empty() ? QString() : QString(" · valleys and ridges")) +
+                       (m_Scene.contourInterval > 0
+                            ? " · ground contours every " + QString::number(m_Scene.contourInterval, 'g', 3) + " ft"
+                            : QString()),
                    p);
   }
 
