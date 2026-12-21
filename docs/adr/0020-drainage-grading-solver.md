@@ -16,16 +16,22 @@ needs a solver that:
 
 ## Decision
 
-1. **Fixed topology, z only.** Plan positions come from the member boundary, an interior grid at
-   the chosen spacing, drains, outlet endpoints and shed points, triangulated once. Only elevations
-   change, so every condition is linear in z.
+1. **Fixed topology, z only.** Plan positions come from the member boundary, an interior
+   triangular (hex) lattice at the chosen spacing, drains, each sump's rim points, outlet endpoints
+   and shed points, triangulated once. Only elevations change, so every condition is linear in z.
+   The lattice has no four co-circular points, so the surface the group later builds from the
+   saved spots triangulates the same way the solver did; the sump rim points are nodes for the
+   same reason.
 2. **Flow tree.** A multi-source Dijkstra from the outlets over the triangle edges gives each point
    the next point downhill and its path length. Area groups restrict which outlets a point may
    reach. A point with no allowed path is reported, not guessed.
 3. **Conditions** (all in feet):
    - flow: `z_i - z_next >= valleyGrade * L` along the tree;
    - maximum slope: each triangle's gradient inside an inscribed octagon (8 rows, `max * cos(pi/8)`);
-   - minimum slope: along the triangle's mean flow direction, only where its corners agree;
+   - minimum slope: along the triangle's mean flow direction, only where its corners agree. The
+     default is half the valley grade, so no triangle is left flat. A triangle whose corners drain
+     to different outlets (a divide) that the first solve leaves flatter than that gets a fall row
+     along its solved gradient, and the solve runs again;
    - bounds, linear rules, and the net as an equality.
 4. **Solver.** Augmented Lagrangian with L-BFGS (in `gradingdrainage.cpp`, no new library). The
    objective is pseudo-Huber earthwork against the ground, plus a small change penalty and an
@@ -35,11 +41,21 @@ needs a solver that:
    infill members whose mode is Auto, and runs after level B's search: B picks each unit's shift
    and tilt, then C refines the infill points. Fixed, Shift and Tilt members keep level B
    behaviour.
-6. **Exact net.** After the solve, a final correction makes the net exact: a uniform shift when no
-   point is pinned, otherwise a secant re-solve on the net target.
+6. **Net.** The net is measured on the group as it builds, and the solve is repeated with each
+   infill's target moved by its area's share of the miss, up to four rounds, until the miss is
+   within the run's tolerance.
 7. **Output.** Apply stores the solved elevations as the member's spots and creates the ridge and
-   valley feature lines in the drawing, baked into the member like its strips. `GRADINGINFILL`
-   refresh re-reads them, so the design survives a rebuild.
+   valley feature lines in the drawing, baked into the member like its strips. A valley is a run of
+   flow-tree edges that carries at least 4 cells or 10% of the member's area; a ridge is where
+   neighbouring points drain to different outlets. Either is dropped when shorter than two
+   spacings. `GRADINGINFILL` refresh re-reads them, so the design survives a rebuild, and a rerun
+   replaces them. Each point is then traced over the member as built, sumps and all, and the run
+   reports how many reach an outlet.
+8. **Rules.** Two rules judge drainage like any other: `Flow, <member>` (the share of the member
+   whose water reaches no outlet, sampled from at most 256 triangle centres per trial) and
+   `Valley[, <min %>]` (the flattest segment of any valley line). A Valley rule also sets the
+   valley grade the solve uses; Slope, Depth, Elevation, Range and Same rules become rows or
+   bounds of the solve.
 
 ## Consequences
 

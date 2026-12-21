@@ -106,6 +106,14 @@ marked. Drains whose rims meet the grade are destinations too.
 **Flow**: The steepest-descent path water takes from a point over the grading group, along valleys where faces
 meet, to an outlet or drain. Flow that reaches neither is **blocked**.
 
+**Drainage regrade**: Grading Optimization's `Drainage` option: after members move, each Auto infill is regraded
+point by point, on a lattice at a set spacing, so every point drains to an outlet with the net still on target.
+_Avoid_: point drainage, level C (the issue's working names).
+
+**Valley line** / **Ridge line**: Feature lines the drainage regrade draws on an infill. A valley is where flow
+from a large share of the infill gathers on its way to an outlet; a ridge is where neighbouring points drain to
+different outlets.
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.
