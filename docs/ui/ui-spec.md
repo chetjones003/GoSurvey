@@ -94,7 +94,7 @@ Always show units (styled in muted text), use fixed decimals per quantity, inclu
 - **Format:** SVG only. All legacy raster PNGs in `resources/icons/` and generated `c3d_*` placeholders are removed once unreferenced.
 - **Geometry:** drawn on a `20 px` grid (`24×24` viewBox) with a uniform `1.5 px` stroke, round caps and joins, monochrome (`currentColor`), using amber (`@strong@`) **only** for active state.
 - **Sizes:** `16 px` (status bar, panel headers, tree rows, title bar, inputs), `20 px` (small ribbon buttons, toolbars), `32 px` (large ribbon buttons). Must render crisply at **100%, 150%, and 200%** DPI scaling.
-- **Source & licence:** generic UI and drafting actions come from **one** MIT-licensed icon set (Lucide or Tabler; licence recorded in Step 2). Survey/civil domain icons (points, surface, traverse, feature line, grading, alignment, profile, parcel, pipe network) are drawn in-house to match the exact grid and stroke.
+- **Source & licence:** generic UI and drafting actions come from **Tabler Icons** (MIT licence; recorded in Step 2). Survey/civil domain icons (points, surface, traverse, feature line, grading, alignment, profile, parcel, pipe network) are drawn in-house to match Tabler's exact `24×24` grid and `1.5 px` stroke.
 
 ---
 
