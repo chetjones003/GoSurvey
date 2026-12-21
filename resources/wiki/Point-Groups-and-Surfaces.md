@@ -250,11 +250,17 @@ You can also open any ribbon **Grading** tool and type `Group Earthwork` at its 
 
 - `GRADINGGROUP Earthwork, Add` adds selected grading results, moving them out of any previous group.
 - `GRADINGGROUP Earthwork, Remove` removes selected members and rebuilds the surface.
-- `GRADINGGROUP Earthwork, List` lists the group's members.
+- `GRADINGGROUP Earthwork, List` lists the group's members, with each one's mode and edge.
+- `GRADINGGROUP Earthwork, Mode Fixed` keeps the selected members still during Grading
+  Optimization; `Edge Hard` keeps their footprint when they move.
+- `DRAIN Inlet 1, 100, 50, Rim 101.5` places a drain the grade must meet; see [[Commands/drain]].
+- `GRADINGRULE Earthwork, Slope, Pad Edge, 1, 2` adds a rule the optimization is judged by; see
+  [[Commands/gradingrule]].
 - `VOLUMES Ground, Earthwork` reports cut, fill and net against the existing-ground surface.
-- **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) raises or lowers
-  the whole group by one amount to balance cut and fill, or to reach a net volume you enter.
-  Its window plays the search step by step in a 3D view, a plan and a section before you Apply;
+- **Home > Optimize > Grading Optimization** (`GRADINGOPTIMIZE Ground, Earthwork`) moves each member
+  of the group, up or down and tilted where allowed, to balance cut and fill (or reach a net volume
+  you enter) with the least earthwork.
+  Side slopes re-run to the ground as it moves, and Apply moves the source feature lines too. Its window shows the best three answers in a 3D view, a plan and a section, with the group's rules, before you Apply;
   Apply is one undo step. See [[Commands/gradingoptimize]].
 
 The design surface covers the slopes between each baseline and its daylight line. It does not

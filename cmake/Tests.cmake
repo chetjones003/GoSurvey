@@ -50,6 +50,18 @@ if(GOSURVEY_BUILD_APP)
   add_test(NAME build.output-layout COMMAND "${CMAKE_COMMAND}"
     "-DRUNTIME_DIR=$<TARGET_FILE_DIR:GoSurveyQt>" -P "${CMAKE_SOURCE_DIR}/tests/cmake/BuildOutputLayout.cmake")
 endif()
+
+if(TARGET gosurvey_headless)
+  target_sources(GoSurveyFastTests PRIVATE tests/Terrain/GradingRuleTests.cpp tests/Terrain/SurfaceVolumeTests.cpp)
+  target_link_libraries(GoSurveyFastTests PRIVATE GoSurvey::Terrain GoSurvey::Debug)
+  foreach(_name grading-optimize grading-optimize-redaylight grading-drain grading-rules grading-search req371-grading-daylight)
+    add_test(NAME headless.${_name} COMMAND gosurvey_headless run
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/headless/transcripts/${_name}.txt"
+      --out "${GOSURVEY_ARTIFACT_DIR}/headless/${_name}")
+    set_tests_properties(headless.${_name} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  endforeach()
+endif()
+
 if(CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Release")
   add_test(NAME build.release-optimization COMMAND "${CMAKE_COMMAND}"
     "-DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json"
