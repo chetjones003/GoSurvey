@@ -56,7 +56,7 @@ if(TARGET gosurvey_headless)
     tests/Terrain/SurfaceVolumeTests.cpp)
   target_link_libraries(GoSurveyFastTests PRIVATE GoSurvey::Terrain GoSurvey::Debug)
   foreach(_name grading-optimize grading-optimize-redaylight grading-drain grading-rules grading-search grading-spots
-                grading-outlets grading-drainage req371-grading-daylight)
+                grading-outlets grading-drainage grading-drainage-net req371-grading-daylight)
     add_test(NAME headless.${_name} COMMAND gosurvey_headless run
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/headless/transcripts/${_name}.txt"
       --out "${GOSURVEY_ARTIFACT_DIR}/headless/${_name}")

@@ -231,6 +231,15 @@ GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, cons
     }
   }
   result.cancelled = result.cancelled || (cancel && cancel->load());
+  if (!haveBest && settings.drainage && !result.cancelled) {
+    bool ok = false;
+    auto start = JudgeGradingAnswer(plan, ground, {}, settings.pondingMinDepthFt, kSearchPictureCells, &ok, &lastWhy);
+    if (ok) {
+      result.succeeded = true;
+      result.answers.push_back(std::move(start));
+      return result;
+    }
+  }
   if (!haveBest) {
     result.message = result.cancelled ? std::string("Stopped before any answer was found.")
                                       : (lastWhy.empty() ? std::string("No move reaches the target.") : lastWhy);

@@ -823,6 +823,7 @@ void SetGradingDrainageArea(AppCommandState& st, size_t groupIx, bool remove, co
     PushUndoSnapshot(st, "Grading drainage area");
     auto& changed = st.drawing.cadSurfaces[groupIx].gradingAreas;
     changed.erase(changed.begin() + index);
+    BumpCadGpuCache(st);
     log.push_back("GRADINGGROUP - removed the drainage area where " + text + ".");
     return;
   }
@@ -847,6 +848,7 @@ void SetGradingDrainageArea(AppCommandState& st, size_t groupIx, bool remove, co
   auto& changed = st.drawing.cadSurfaces[groupIx].gradingAreas;
   if (found != areas.end()) changed[static_cast<size_t>(index)].drain = drain->name;
   else changed.push_back({lineId, drain->name});
+  BumpCadGpuCache(st);
   log.push_back("GRADINGGROUP - \"" + st.drawing.cadSurfaces[groupIx].name + "\": " + text + ".");
 }
 

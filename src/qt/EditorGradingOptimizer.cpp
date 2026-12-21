@@ -778,7 +778,7 @@ private:
     }
     // ADR-0019: every trial moves the units by their modes and locks, from sources resolved here on the UI thread.
     std::shared_ptr<const GradingOptimizationPlan> plan =
-        PrepareGradingOptimizationPlan(m_State, in.groupName, !m_Redaylight->isChecked(), &why);
+        PrepareGradingOptimizationPlan(m_State, in.groupName, !m_Redaylight->isChecked(), &why, m_Drainage->isChecked());
     if (!plan) {
       refuse(why);
       return;
@@ -846,11 +846,14 @@ private:
         GradingAnswer& a = result.answers[n];
         if (m_Abort.load()) return;
         if (settings.drainage) {  // ADR-0020: the answer as Apply would write it, regraded point by point
+          if (!shown.empty() && m_StopSearch.load()) break;
           QMetaObject::invokeMethod(
               this, [this, id, n] { OnDraining(id, n); }, Qt::QueuedConnection);
           auto drained = std::make_shared<const GradingDrainedAnswer>(
-              DrainGradingAnswer(*plan, *in.ground, a, in.targetNetFt3, settings, &m_Abort));
+              DrainGradingAnswer(*plan, *in.ground, a, in.targetNetFt3, settings,
+                                 shown.empty() ? &m_Abort : &m_StopSearch));
           if (m_Abort.load()) return;
+          if (!shown.empty() && m_StopSearch.load() && !drained->ran) break;
           std::shared_ptr<const GradingOptimizationPicture> pic;
           if (drained->ran) {
             a = drained->answer;
@@ -868,6 +871,13 @@ private:
                                                 GoSurvey::Terrain::kGradingOptimizationPictureCells, &ok, &why);
         if (ok) a.rules = fine.rules;
         shown.push_back({picture(a.move), a, nullptr});
+      }
+      if (settings.drainage) {
+        std::stable_sort(shown.begin(), shown.end(), [](const ShownAnswer& a, const ShownAnswer& b) {
+          return GradingDrainedBetter(*a.drained, *b.drained);
+        });
+        result.answers.clear();
+        for (const auto& s : shown) result.answers.push_back(s.answer);
       }
       QMetaObject::invokeMethod(this, [this, id, result, shown] { OnFinished(id, result, shown); },
                                 Qt::QueuedConnection);
@@ -967,6 +977,8 @@ private:
     if (s.drained && !s.drained->ran)
       ShowStatus(result + which + QString::fromStdString(s.drained->report.empty() ? std::string() : s.drained->report.front()),
                  true);
+    else if (s.drained && !s.drained->meetsNet)
+      ShowStatus(result + which + "the drainage answer misses the net target.", true);
     else if (s.drained && brokenMust > 0)
       ShowStatus(result + which + "the regraded group breaks " + QString::number(brokenMust) +
                      " Must rule(s) (see Rules). You can still apply it.",
@@ -989,7 +1001,7 @@ private:
                  broken > 0);
     const QString blocked = ApplyBlockedReason();
     if ((s.answer.changeFt != 0.0 || s.drained) && !blocked.isEmpty()) ShowStatus(m_Status->text() + " " + blocked, true);
-    const bool changes = s.answer.changeFt != 0.0 || (s.drained && s.drained->ran);
+    const bool changes = s.drained ? s.drained->ran && s.drained->meetsNet : s.answer.changeFt != 0.0;
     m_Apply->setEnabled(changes && blocked.isEmpty());
     m_Apply->setToolTip(brokenMust > 0 ? "Apply this answer although it breaks a Must rule. One undo puts it back."
                                        : "Move the group by this answer. One undo puts it back.");
@@ -1159,8 +1171,9 @@ private:
       return;
     }
     m_Log.push_back("Command: GRADINGOPTIMIZE (Grading Optimization window, answer " + std::to_string(n + 1) + ")");
+    const auto& drained = m_Answers[static_cast<size_t>(n)].drained;
     FinishGradingOptimization(m_State, Group().toStdString(), *m_Searched.plan, *m_Searched.in.ground, m_Result,
-                              static_cast<size_t>(n), Settings(), false, m_Log);
+                              static_cast<size_t>(n), Settings(), false, m_Log, drained ? drained->outcome.get() : nullptr);
     if (m_Hooks.refresh) m_Hooks.refresh();
     close();
   }

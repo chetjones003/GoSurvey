@@ -143,10 +143,10 @@ so every point drains to an outlet: a [[Commands/drain]] on it, or an edge or sh
 - Water falls at least 0.5% along every path to an outlet unless a `Valley` rule sets another, and
   no triangle is left flatter than half that. Slope, Depth, Elevation, Range and Same rules
   ([[Commands/gradingrule]]) are kept as the regrade's conditions.
-- The net still meets the target. The report says how many points drain, and how many valleys
+- Apply requires the net to meet the target tolerance. The report says how many points drain and how many valleys
   and ridges it drew: `drainage on "Lot Edge": 433 of 433 points drain to an outlet; 1 valley,
   1 ridge.` When not every condition can be met, it names the worst miss and still shows the
-  closest answer it found.
+  closest answer it found. Answers outside the net tolerance are available for preview only.
 
 Apply writes the regraded points as the infill's spot elevations, moves its boundary vertices, and
 draws each valley and ridge as a feature line named after the infill (`Lot Edge Valley 1`,

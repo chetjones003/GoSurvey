@@ -148,6 +148,15 @@ std::vector<std::pair<int, double>> PointTerms(const Work& w, double x, double y
 
 /// Sets up member \p m of \p trial for the solve: its points, triangles, bounds and rules. False, with why, when it
 /// cannot be.
+bool InDrainageArea(const GradingOptimizationPlan::DrainArea& area, double x, double y) {
+  if (area.ring.empty()) return false;
+  if (TinPointInPolygon(x, y, area.ring)) return true;
+  for (size_t i = 0, j = area.ring.size() - 1; i < area.ring.size(); j = i++)
+    if (SegmentDistance(x, y, area.ring[j].first, area.ring[j].second, area.ring[i].first, area.ring[i].second,
+                        nullptr) <= kTinPlanEpsilon) return true;
+  return false;
+}
+
 bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, const ISurfaceQuery& start,
                const ISurfaceQuery& ground, size_t m, const CadGradingOptimizeSettings& options, Work* w,
                std::string* why) {
@@ -172,6 +181,7 @@ bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, cons
     InsertOnRing(w->ring, o[0], o[1]);
     InsertOnRing(w->ring, o[2], o[3]);
   }
+  for (const CadDrain& drain : plan.drains) InsertOnRing(w->ring, drain.x, drain.y);
   CadGradingGroupMember shape;
   shape.infill = true;
   shape.strips = std::make_shared<const std::vector<std::vector<double>>>(std::vector<std::vector<double>>{w->ring});
@@ -194,8 +204,9 @@ bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, cons
     inner.push_back(p);
   };
   for (const CadDrain& d : plan.drains) {
-    if (!GradingMemberContainsSpot(shape, d.x, d.y)) continue;
-    place({d.x, d.y, true, &d});
+    const bool interior = GradingMemberContainsSpot(shape, d.x, d.y);
+    if (!interior && !nearRing(d.x, d.y, kSameFt)) continue;
+    if (interior) place({d.x, d.y, true, &d});
     // The sump's rim points, where the build would add them, so the surface is solved on the points it is built on.
     if (d.sumpDepthFt <= 0.0 || d.sumpRadiusFt <= 0.0) continue;
     const double turn = 2.0 * std::acos(-1.0) / kGradingSumpRimPoints;
@@ -267,6 +278,11 @@ bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, cons
     }) || std::any_of(shedPoints.begin(), shedPoints.end(),
                       [&](const auto& s) { return std::hypot(s[0] - x, s[1] - y) <= kTinPlanEpsilon; });
   };
+  const auto constrainRim = [](DrainageNode& node, const CadDrain& drain) {
+    const double sump = drain.sumpDepthFt > 0.0 && drain.sumpRadiusFt > 0.0 ? drain.sumpDepthFt : 0.0;
+    if (drain.rim == CadDrain::Rim::Fixed) node.low = node.high = drain.rimFt + sump;
+    else if (drain.hasRange) node.low = drain.rimMinFt + sump, node.high = drain.rimMaxFt + sump;
+  };
   const size_t n = tin->vertsXyz.size() / 3;
   w->nodes.resize(n);
   w->ringVertex.assign(n, -1);
@@ -280,7 +296,18 @@ bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, cons
     if (const int v = ringAt.nearest(node.x, node.y, kSameFt * 1e3); v >= 0) {
       w->ringVertex[i] = v;
       node.outlet = onEdgeOutlet(node.x, node.y);
-      if (!w->ringFree || locked(node.x, node.y)) hold();
+      const bool fixedBoundary = !w->ringFree || locked(node.x, node.y);
+      for (const CadDrain& drain : plan.drains) {
+        if (std::hypot(node.x - drain.x, node.y - drain.y) > kTinPlanEpsilon) continue;
+        node.outlet = true;
+        constrainRim(node, drain);
+        if (fixedBoundary && (node.z < node.low - kSameFt || node.z > node.high + kSameFt)) {
+          *why = "the held boundary does not meet the rim of drain \"" + drain.name + "\"";
+          return false;
+        }
+        break;
+      }
+      if (fixedBoundary) hold();
       continue;
     }
     const int k = innerAt.nearest(node.x, node.y, kSameFt * 1e3);
@@ -289,22 +316,10 @@ bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, cons
       continue;
     }
     node.outlet = inner[static_cast<size_t>(k)].outlet;
-    if (const CadDrain* d = inner[static_cast<size_t>(k)].drain) {
-      const double sump = d->sumpDepthFt > 0.0 && d->sumpRadiusFt > 0.0 ? d->sumpDepthFt : 0.0;
-      if (d->rim == CadDrain::Rim::Fixed) node.low = node.high = d->rimFt + sump;
-      else if (d->hasRange) node.low = d->rimMinFt + sump, node.high = d->rimMaxFt + sump;
-    }
+    if (const CadDrain* d = inner[static_cast<size_t>(k)].drain) constrainRim(node, *d);
   }
   // Drainage areas: a drain with an area takes only that area's water, and the area's points may go nowhere else; a
   // drain or outlet inside another drain's area takes nothing, so its water runs on to that drain.
-  const auto inArea = [](const GradingOptimizationPlan::DrainArea& a, double x, double y) {
-    if (TinPointInPolygon(x, y, a.ring)) return true;
-    for (size_t i = 0, j = a.ring.size() - 1; i < a.ring.size(); j = i++)
-      if (SegmentDistance(x, y, a.ring[j].first, a.ring[j].second, a.ring[i].first, a.ring[i].second, nullptr) <=
-          kTinPlanEpsilon)
-        return true;
-    return false;
-  };
   for (size_t i = 0; i < n && !plan.drainAreas.empty(); ++i) {
     DrainageNode& node = w->nodes[i];
     const int k = w->ringVertex[i] < 0 ? innerAt.nearest(node.x, node.y, kSameFt * 1e3) : -1;
@@ -316,7 +331,7 @@ bool BuildWork(const GradingOptimizationPlan& plan, const MoveTrial& trial, cons
       }
     }
     for (const auto& a : plan.drainAreas)
-      if (inArea(a, node.x, node.y)) {
+      if (InDrainageArea(a, node.x, node.y)) {
         node.areaGroup = static_cast<int>(a.drain);
         node.outlet = false;
         break;
@@ -506,17 +521,46 @@ bool PutIntoTrial(const GradingOptimizationPlan& plan, const std::vector<Work>& 
 void TraceDrained(const GradingOptimizationPlan& plan, const MoveTrial& trial, std::vector<GradingDrainedMember>* drained) {
   for (GradingDrainedMember& d : *drained) {
     const CadGradingGroupMember& member = trial.members[d.member];
-    std::string why;
-    const auto tin = BuildGradingGroupTin({member}, plan.drains, plan.originX, plan.originY, &why);
-    if (!tin) continue;
+    d.points = static_cast<int>(d.spots.size() / 3);
+    const auto& verts = trial.tin->vertsXyz;
+    auto triangles = trial.tin->indices;
+    std::vector<TinBoundaryLoop> loops;
+    for (const auto& strip : *member.strips) {
+      auto& loop = loops.emplace_back();
+      loop.kind = TinBoundaryKind::Clip;
+      for (size_t i = 0; i + 2 < strip.size(); i += 3) loop.ring.emplace_back(strip[i], strip[i + 1]);
+    }
+    TinCullByBoundaries(triangles, verts, loops);
+    if (triangles.empty()) continue;
     std::vector<GradingRunoffOutlet> outlets;
-    for (const CadDrain& drain : plan.drains) outlets.push_back({drain.x, drain.y, drain.x, drain.y});
+    std::vector<size_t> drainIds;
+    const TinSurfaceQuery query(verts, triangles);
+    for (size_t i = 0; i < plan.drains.size(); ++i) {
+      const CadDrain& drain = plan.drains[i];
+      double z = 0.0;
+      if (!query.elevationAt(drain.x, drain.y, &z)) continue;
+      constexpr double kRimToleranceFt = 1e-4;
+      if ((drain.rim == CadDrain::Rim::Fixed && std::abs(z - drain.rimFt) > kRimToleranceFt) ||
+          (drain.hasRange && (z < drain.rimMinFt - kRimToleranceFt || z > drain.rimMaxFt + kRimToleranceFt))) continue;
+      drainIds.push_back(i);
+      outlets.push_back({drain.x, drain.y, drain.x, drain.y});
+    }
     for (const auto& o : member.outlets) outlets.push_back({o[0], o[1], o[2], o[3]});
     std::vector<double> xy;
     for (size_t i = 0; i + 2 < d.spots.size(); i += 3) xy.insert(xy.end(), {d.spots[i], d.spots[i + 1]});
-    for (const auto& run : TraceGradingRunoffPoints(tin->vertsXyz, tin->indices, xy, outlets)) {
-      ++d.points;
-      if (run.outlet) ++d.draining;
+    const auto routes = TraceGradingRunoffPoints(verts, triangles, xy, outlets);
+    for (size_t i = 0; i < routes.size(); ++i) {
+      if (!routes[i].outlet) continue;
+      const auto area = std::find_if(plan.drainAreas.begin(), plan.drainAreas.end(), [&](const auto& a) {
+        return InDrainageArea(a, xy[2 * i], xy[2 * i + 1]);
+      });
+      const size_t outlet = *routes[i].outlet;
+      if (area != plan.drainAreas.end() && (outlet >= drainIds.size() || drainIds[outlet] != area->drain)) continue;
+      if (area == plan.drainAreas.end() && outlet < drainIds.size() &&
+          std::any_of(plan.drainAreas.begin(), plan.drainAreas.end(), [&](const auto& a) {
+            return a.drain == drainIds[outlet];
+          })) continue;
+      ++d.draining;
     }
   }
 }
@@ -608,6 +652,7 @@ std::vector<std::vector<std::uint64_t>> WriteGradingDrainageLines(AppCommandStat
         if (const int li = FindEntityIndexById(st.drawing.featureLineAttrs, id); li >= 0) gone.push_back(li);
   std::sort(gone.rbegin(), gone.rend());
   gone.erase(std::unique(gone.begin(), gone.end()), gone.end());
+  if (!gone.empty()) st.selection.clear();
   for (const int li : gone) EraseFeatureLineByIndex(st, li);
 
   const auto add = [&st](const std::string& name, const std::vector<double>& xyz) {

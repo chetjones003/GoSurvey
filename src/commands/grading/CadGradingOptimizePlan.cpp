@@ -566,7 +566,7 @@ std::string GradingOptimizationInputsSignature(const AppCommandState& st) {
 
 std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(const AppCommandState& st,
                                                                               const std::string& groupName,
-                                                                              bool rigid, std::string* why) {
+                                                                              bool rigid, std::string* why, bool drainage) {
   using Mode = CadGradingGroupMember::Mode;
   const auto refuse = [why](std::string message) -> std::shared_ptr<const GradingOptimizationPlan> {
     if (why) *why = std::move(message);
@@ -623,6 +623,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
   // The group as it builds now, sumps sunk, as every trial builds it: the bottom of a sump is the drain's rim.
   plan->drains = st.drawing.drains;
   for (const CadGradingDrainageArea& a : group.gradingAreas) {
+    if (!drainage) break;
     const auto d = std::find_if(plan->drains.begin(), plan->drains.end(),
                                 [&a](const CadDrain& drain) { return drain.name == a.drain; });
     std::vector<double> xyz;
@@ -746,7 +747,8 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
     plan->shapeSize += n;
     plan->units.push_back(std::move(unit));
   }
-  if (plan->fixedMembers + plan->heldMembers == static_cast<int>(members.size()))
+  const bool canDrain = drainage && std::any_of(plan->drainable.begin(), plan->drainable.end(), [](bool m) { return m; });
+  if (!canDrain && plan->fixedMembers + plan->heldMembers == static_cast<int>(members.size()))
     return refuse("Every member of \"" + group.name + "\" is Fixed" +
                   (plan->heldMembers > 0 ? std::string(" or held by a lock") : std::string()) +
                   ", so nothing can move.");
@@ -765,7 +767,7 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
     }
     return false;
   };
-  if (!canLift())
+  if (!canDrain && !canLift())
     return refuse("Locks and Fixed drain rims set the height of every member of \"" + group.name +
                   "\" that can move, so nothing is left free to reach the target. Unlock a vertex, or give a drain "
                   "a Range rim.");

@@ -34,7 +34,7 @@ Solved Solve(const AppCommandState& st, const std::string& groundName, const std
   Solved s;
   std::string why;
   if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &s.in, &why) ||
-      !(s.plan = PrepareGradingOptimizationPlan(st, groupName, settings.rigid, &why))) {
+      !(s.plan = PrepareGradingOptimizationPlan(st, groupName, settings.rigid, &why, settings.drainage))) {
     s.search.message = why;
     return s;
   }
@@ -249,7 +249,7 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
   }
 
   const Solved solved = Solve(st, f[0], f[1], targetYd3, options);
-  const GradingSearchResult& r = solved.search;
+  GradingSearchResult r = solved.search;
   if (!r.succeeded) {
     log.push_back("GRADINGOPTIMIZE - nothing changed. " + r.message);
     return;
@@ -260,7 +260,15 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
                   " different answer" + (r.answers.size() == 1 ? "" : "s") + ".");
     return;
   }
-  FinishGradingOptimization(st, f[1], *solved.plan, *solved.in.ground, r, pick, options, previewOnly, log);
+  std::vector<GradingDrainedAnswer> drained;
+  if (options.drainage) {
+    for (const auto& answer : r.answers)
+      drained.push_back(DrainGradingAnswer(*solved.plan, *solved.in.ground, answer, r.targetNetFt3, options, nullptr));
+    std::stable_sort(drained.begin(), drained.end(), GradingDrainedBetter);
+    for (size_t i = 0; i < drained.size(); ++i) r.answers[i] = drained[i].answer;
+  }
+  FinishGradingOptimization(st, f[1], *solved.plan, *solved.in.ground, r, pick, options, previewOnly, log,
+                            drained.empty() ? nullptr : drained[pick].outcome.get());
 }
 
 namespace {
@@ -275,17 +283,29 @@ std::vector<GradingRuleStatus> JudgeDrained(const GradingOptimizationPlan& plan,
 
 }  // namespace
 
+bool GradingDrainedBetter(const GradingDrainedAnswer& a, const GradingDrainedAnswer& b) {
+  if (a.ran != b.ran) return a.ran;
+  if (a.meetsNet != b.meetsNet) return a.meetsNet;
+  if (!a.meetsNet && a.netMissFt3 != b.netMissFt3) return a.netMissFt3 < b.netMissFt3;
+  if ((a.points == a.draining) != (b.points == b.draining)) return a.points == a.draining;
+  return GradingAnswerBetter(a.answer, b.answer);
+}
+
 GradingDrainedAnswer DrainGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
                                         const GradingAnswer& answer, double targetNetFt3,
                                         const CadGradingOptimizeSettings& settings, const std::atomic<bool>* cancel) {
   GradingDrainedAnswer out;
   out.answer = answer;
-  const GradingDrainageOutcome d = DrainGradingGroup(plan, ground, answer.move, targetNetFt3, settings, cancel);
+  out.outcome = std::make_shared<const GradingDrainageOutcome>(
+      DrainGradingGroup(plan, ground, answer.move, targetNetFt3, settings, cancel));
+  const auto& d = *out.outcome;
   if (!d.ran) {
     out.report.push_back("GRADINGOPTIMIZE - Drainage could not run: " + d.message);
     return out;
   }
   out.ran = true;
+  out.netMissFt3 = std::abs(targetNetFt3 - d.volumes.netFt3);
+  out.meetsNet = d.volumes.overlapped && out.netMissFt3 <= settings.toleranceFt3;
   out.answer.cutFt3 = d.volumes.cutFt3;
   out.answer.fillFt3 = d.volumes.fillFt3;
   out.answer.netFt3 = d.volumes.netFt3;
@@ -305,7 +325,7 @@ GradingDrainedAnswer DrainGradingAnswer(const GradingOptimizationPlan& plan, con
 void FinishGradingOptimization(AppCommandState& st, const std::string& groupName, const GradingOptimizationPlan& plan,
                                const CadTin& ground, const GradingSearchResult& r, size_t pick,
                                const CadGradingOptimizeSettings& options, bool previewOnly,
-                               std::vector<std::string>& log) {
+                               std::vector<std::string>& log, const GradingDrainageOutcome* prepared) {
   const int found = FindSurfaceIndex(st, groupName);
   if (found < 0 || pick >= r.answers.size()) {
     log.push_back(found < 0 ? "GRADINGOPTIMIZE - nothing changed; no grading group named \"" + groupName + "\"."
@@ -317,9 +337,14 @@ void FinishGradingOptimization(AppCommandState& st, const std::string& groupName
   const size_t groupIx = static_cast<size_t>(found);
   const std::string groupLabel = st.drawing.cadSurfaces[groupIx].name;
   // ADR-0020: Drainage regrades the answer's Auto infills point by point; its volumes are the ones reported.
-  std::optional<GradingDrainageOutcome> drained;
+  std::optional<GradingDrainageOutcome> computed;
+  const GradingDrainageOutcome* drained = nullptr;
   if (options.drainage) {
-    drained = DrainGradingGroup(plan, ground, answer.move, r.targetNetFt3, options, nullptr);
+    if (!prepared) {
+      computed = DrainGradingGroup(plan, ground, answer.move, r.targetNetFt3, options, nullptr);
+      prepared = &*computed;
+    }
+    drained = prepared;
     if (!drained->ran) {
       log.push_back("GRADINGOPTIMIZE - nothing changed; Drainage could not run: " + drained->message);
       return;
@@ -327,6 +352,12 @@ void FinishGradingOptimization(AppCommandState& st, const std::string& groupName
     answer.cutFt3 = drained->volumes.cutFt3;
     answer.fillFt3 = drained->volumes.fillFt3;
     answer.netFt3 = drained->volumes.netFt3;
+    if (!previewOnly && (!drained->volumes.overlapped ||
+                         std::abs(r.targetNetFt3 - answer.netFt3) > options.toleranceFt3)) {
+      log.push_back("GRADINGOPTIMIZE - nothing changed; the drainage answer misses the net target.");
+      ReportDrainage(*drained, plan, log);
+      return;
+    }
   }
   // One unit that only shifts is one number, said as before; anything else is said unit by unit.
   double dz = 0.0;
@@ -382,7 +413,7 @@ void FinishGradingOptimization(AppCommandState& st, const std::string& groupName
 
   // ADR-0019: an answer that breaks a rule may still be applied; the report says which and by how much.
   const std::vector<GradingRuleStatus> statuses = judge();
-  if (!ApplyGradingOptimization(st, groupIx, plan, answer.move, options, log, drained ? &*drained : nullptr)) return;
+  if (!ApplyGradingOptimization(st, groupIx, plan, answer.move, options, log, drained)) return;
   log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " + done + ": " + volumes);
   describe();
   if (drained) ReportDrainage(*drained, plan, log);
