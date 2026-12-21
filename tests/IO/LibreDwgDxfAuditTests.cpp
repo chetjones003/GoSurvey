@@ -836,15 +836,15 @@ TEST_CASE("DWG writes double-precision unit extrusions for tilted MTEXT and sibl
                                       m->x_axis_dir.z * m->x_axis_dir.z);
       const double dot =
           m->x_axis_dir.x * m->extrusion.x + m->x_axis_dir.y * m->extrusion.y + m->x_axis_dir.z * m->extrusion.z;
-      CHECK(extLen == Catch::Approx(1.0).margin(1e-12));
-      CHECK(dirLen == Catch::Approx(1.0).margin(1e-12));
-      CHECK(dot == Catch::Approx(0.0).margin(1e-12));
+      CHECK(extLen == Catch::Approx(1.0).epsilon(0.0).margin(1e-12));
+      CHECK(dirLen == Catch::Approx(1.0).epsilon(0.0).margin(1e-12));
+      CHECK(dot == Catch::Approx(0.0).epsilon(0.0).margin(1e-12));
     } else if (obj.fixedtype == DWG_TYPE_TEXT && obj.tio.entity->tio.TEXT != nullptr) {
       ++textCount;
       const auto* t = obj.tio.entity->tio.TEXT;
       const double extLen =
           std::sqrt(t->extrusion.x * t->extrusion.x + t->extrusion.y * t->extrusion.y + t->extrusion.z * t->extrusion.z);
-      CHECK(extLen == Catch::Approx(1.0).margin(1e-12));
+      CHECK(extLen == Catch::Approx(1.0).epsilon(0.0).margin(1e-12));
     }
   }
   CHECK(mtextCount == 6);  // 5 in model space + 1 in TiltedBlock
@@ -857,8 +857,8 @@ TEST_CASE("DWG writes double-precision unit extrusions for tilted MTEXT and sibl
   const auto it = std::find_if(back.drawing.cadAnnotations.begin(), back.drawing.cadAnnotations.end(),
                                [](const CadAnnotation& a) { return a.text.find("TILTED_345") != std::string::npos; });
   REQUIRE(it != back.drawing.cadAnnotations.end());
-  CHECK(it->nx == Catch::Approx(0.6f).margin(1e-5f));
-  CHECK(it->ny == Catch::Approx(0.0f).margin(1e-5f));
-  CHECK(it->nz == Catch::Approx(0.8f).margin(1e-5f));
-  CHECK(it->rotationRad == Catch::Approx(0.3f).margin(1e-5f));
+  CHECK(it->nx == Catch::Approx(0.6f).epsilon(0.0).margin(1e-5f));
+  CHECK(it->ny == Catch::Approx(0.0f).epsilon(0.0).margin(1e-5f));
+  CHECK(it->nz == Catch::Approx(0.8f).epsilon(0.0).margin(1e-5f));
+  CHECK(it->rotationRad == Catch::Approx(0.3f).epsilon(0.0).margin(1e-5f));
 }
