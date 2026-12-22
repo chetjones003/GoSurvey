@@ -68,6 +68,17 @@ json LegToJson(const TraverseLeg& leg) {
   j["face2VertDeg"] = leg.face2VertDeg;
   j["hasFace1"] = leg.hasFace1;
   j["hasFace2"] = leg.hasFace2;
+  j["code"] = leg.code;
+  j["sourceOrder"] = leg.sourceOrder;
+  j["instrumentHeight"] = leg.instrumentHeight;
+  j["targetHeight"] = leg.targetHeight;
+  if (leg.hasPrismConstant) j["prismConstant"] = leg.prismConstant;
+  if (leg.hasPrismError) j["prismError"] = leg.prismError;
+  if (leg.hasPoleError) j["poleError"] = leg.poleError;
+  if (leg.hasTsWeights)
+    j["tsWeights"] = json{{"sigmaAngleSec", leg.tsWeights.sigmaAngleSec},
+                          {"sigmaDistConstFt", leg.tsWeights.sigmaDistConstFt},
+                          {"sigmaDistPpm", leg.tsWeights.sigmaDistPpm}};
   json sets = json::array();
   for (const TraverseMeasSet& s : leg.rawSets)
     sets.push_back(SetToJson(s));
@@ -102,6 +113,22 @@ TraverseLeg LegFromJson(const json& j) {
   leg.face2VertDeg = j.value("face2VertDeg", 0.0);
   leg.hasFace1 = j.value("hasFace1", false);
   leg.hasFace2 = j.value("hasFace2", false);
+  leg.code = j.value("code", std::string());
+  leg.sourceOrder = j.value("sourceOrder", 0);
+  leg.instrumentHeight = j.value("instrumentHeight", 0.0);
+  leg.targetHeight = j.value("targetHeight", 0.0);
+  leg.hasPrismConstant = j.contains("prismConstant");
+  leg.prismConstant = j.value("prismConstant", 0.0);
+  leg.hasPrismError = j.contains("prismError");
+  leg.prismError = j.value("prismError", 0.0);
+  leg.hasPoleError = j.contains("poleError");
+  leg.poleError = j.value("poleError", 0.0);
+  if (j.contains("tsWeights") && j["tsWeights"].is_object()) {
+    leg.hasTsWeights = true;
+    leg.tsWeights.sigmaAngleSec = j["tsWeights"].value("sigmaAngleSec", leg.tsWeights.sigmaAngleSec);
+    leg.tsWeights.sigmaDistConstFt = j["tsWeights"].value("sigmaDistConstFt", leg.tsWeights.sigmaDistConstFt);
+    leg.tsWeights.sigmaDistPpm = j["tsWeights"].value("sigmaDistPpm", leg.tsWeights.sigmaDistPpm);
+  }
   if (j.contains("rawSets") && j["rawSets"].is_array())
     for (const json& sj : j["rawSets"])
       leg.rawSets.push_back(SetFromJson(sj));
@@ -148,6 +175,8 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
 
   j["useFace1Face2"] = td.useFace1Face2;
   j["isClosedLoop"] = td.isClosedLoop;
+  j["applyCurvRefCorr"] = td.applyCurvRefCorr;
+  j["refractionCoeff"] = td.refractionCoeff;
   j["applyScaleFactor"] = td.applyScaleFactor;
   j["scaleFactorKind"] = static_cast<int>(td.scaleFactorKind);
   j["scaleFactor"] = td.scaleFactor;
@@ -158,6 +187,7 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
         {"horizAngleDeg", shot.horizAngleDeg}, {"horizDist", shot.horizDist},
         {"slopeDist", shot.slopeDist}, {"vertAngleDeg", shot.vertAngleDeg},
         {"knownEasting", shot.knownEasting}, {"knownNorthing", shot.knownNorthing},
+        {"instrumentHeight", shot.instrumentHeight}, {"targetHeight", shot.targetHeight},
         {"description", shot.description}, {"code", shot.code}, {"sourceOrder", shot.sourceOrder},
         {"horizAngleBuf", shot.horizAngleBuf}, {"vertAngleBuf", shot.vertAngleBuf},
         {"atStationId", shot.atStationId}, {"stationId", shot.stationId},
@@ -284,6 +314,8 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
 
   out.useFace1Face2 = j.value("useFace1Face2", false);
   out.isClosedLoop = j.value("isClosedLoop", false);
+  out.applyCurvRefCorr = j.value("applyCurvRefCorr", out.applyCurvRefCorr);
+  out.refractionCoeff = j.value("refractionCoeff", out.refractionCoeff);
   out.applyScaleFactor = j.value("applyScaleFactor", false);
   out.scaleFactorKind = static_cast<TraverseData::ScaleFactorKind>(j.value("scaleFactorKind", 0));
   out.scaleFactor = j.value("scaleFactor", 1.0);
@@ -297,6 +329,8 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
       shot.vertAngleDeg = sj.value("vertAngleDeg", 0.0);
       shot.knownEasting = sj.value("knownEasting", 0.0);
       shot.knownNorthing = sj.value("knownNorthing", 0.0);
+      shot.instrumentHeight = sj.value("instrumentHeight", 0.0);
+      shot.targetHeight = sj.value("targetHeight", 0.0);
       shot.description = sj.value("description", std::string());
       shot.code = sj.value("code", std::string());
       shot.sourceOrder = sj.value("sourceOrder", 0);

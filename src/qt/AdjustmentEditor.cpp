@@ -37,7 +37,7 @@ namespace {
 bool IsKeyword(const QString& upper) {
   static const char* const keywords[] = {
       "STATION", "BEARING", "ENDPOINT", "LOOP", "SCALE", "ERRORS", "STN", "HANG", "HDIST", "SDIST", "VANG",
-      "DESC", "PRISM", "POLE", "TSERR", "CTRL", "ANGLE", "DIST", "AZIMUTH", "EDIF", "DIR", "ON", "OFF",
+      "DESC", "HEIGHTS", "PRISM", "POLE", "TSERR", "CTRL", "ANGLE", "DIST", "AZIMUTH", "EDIF", "DIR", "ON", "OFF",
       "ZENITH", "ELEV", "SIDE", "CHECK", "COMBINED", "GRID", "REF"};
   for (const char* keyword : keywords) if (upper == QLatin1String(keyword)) return true;
   return false;

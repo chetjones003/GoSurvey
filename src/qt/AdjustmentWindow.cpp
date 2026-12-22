@@ -5,6 +5,7 @@
 #include "ProjectFiles.hpp"
 #include "QtTheme.hpp"
 #include "GoSurvey/Survey/TraverseReport.hpp"
+#include <GoSurvey/Core/Units.hpp>
 #include <QAction>
 #include <QColor>
 #include <QFile>
@@ -140,9 +141,15 @@ int DirectiveEditDistance(const QString& left, const QString& right) {
   return previous[b.size()];
 }
 
+// The traverse is in the drawing's unit; 0 when the drawing's unit has no fixed length here.
+double MetersPerTraverseUnit(const AppCommandState& state) {
+  return GoSurvey::Core::MetersPerInsUnit(state.drawing.drawingInsUnits,
+      state.drawing.drawingSettings.footDefinition == DrawingSettings::FootDefinition::UsSurvey);
+}
+
 QString AddDirectiveSuggestion(const QString& error) {
   static const QStringList commands = {"IMPORT", "STATION", "BEARING", "ENDPOINT", "LOOP", "SCALE", "ERRORS",
-      "STN", "HANG", "HDIST", "SDIST", "VANG", "DESC", "PRISM", "POLE", "TSERR", "CTRL",
+      "STN", "HANG", "HDIST", "SDIST", "VANG", "DESC", "HEIGHTS", "PRISM", "POLE", "TSERR", "CTRL",
       "ANGLE", "DIST", "AZIMUTH", "EDIF", "ZENITH", "DIR"};
   static const QRegularExpression unknown(R"(unknown directive\s+[\"']([^\"']+)[\"'])",
                                            QRegularExpression::CaseInsensitiveOption);
@@ -912,6 +919,7 @@ void AdjustmentWindow::WriteScaleDirective() {
 void AdjustmentWindow::ApplyOptionsToData() {
   m_Data.applyCurvRefCorr = m_CurvRefr->isChecked();
   m_Data.refractionCoeff = m_RefractionK->value();
+  if (const double metersPerUnit = MetersPerTraverseUnit(m_State); metersPerUnit > 0.0) m_Data.metersPerUnit = metersPerUnit;
 }
 
 // Refreshes everything the bar shows that depends on the drawing or on the other fields. A factor
@@ -1078,6 +1086,7 @@ int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failure
       continue;
     }
 
+    TraverseConvertImportedUnits(imported, MetersPerTraverseUnit(m_State));
     const std::size_t importedLegs = imported.legs.size();
     TraverseAppendImported(m_Data, std::move(imported));
     m_Data.importedFiles.push_back(utf8.toStdString());

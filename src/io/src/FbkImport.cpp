@@ -90,6 +90,7 @@ static std::vector<std::string> TokenizeFbkLine(const std::string& line) {
 struct PointObs {
     std::vector<double> f1Hz, f1Va, f1Sd;
     std::vector<double> f2Hz, f2Va, f2Sd;
+    std::vector<double> targetHeights;  // PRISM in force at each observation; empty when none was given.
 };
 
 // One instrument setup (STN → BS → observations).
@@ -98,9 +99,26 @@ struct SetupRec {
     std::string bsName;
     double bsHzDec = 0.0;    // backsight Hz reading in decimal degrees
     bool hasBs = false;
+    double instrumentHeight = 0.0;
+    bool hasInstrumentHeight = false;
     std::vector<std::string> obsOrder;     // unique point names in insertion order
     std::map<std::string, PointObs> obs;
 };
+
+// The backsight direction to subtract from a foresight read on the given faces: the mean of every
+// backsight reading on those faces, on the face-1 frame. The BS record alone is only the first of them.
+double BacksightCircle(const SetupRec& setup, bool face1, bool face2) {
+    const auto it = setup.obs.find(setup.bsName);
+    if (it == setup.obs.end()) return setup.bsHzDec;
+    const PointObs& bs = it->second;
+    const bool useF1 = face1 && !bs.f1Hz.empty();
+    const bool useF2 = face2 && !bs.f2Hz.empty();
+    if (useF1 && useF2)
+        return TraverseAverageFaceHoriz(TraverseMeanCircleDeg(bs.f1Hz), TraverseMeanCircleDeg(bs.f2Hz));
+    if (useF1) return TraverseMeanCircleDeg(bs.f1Hz);
+    if (useF2) return TraverseNormBearing(TraverseMeanCircleDeg(bs.f2Hz) + 180.0);
+    return setup.bsHzDec;
+}
 
 } // namespace
 
@@ -118,9 +136,16 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
 
     std::vector<SetupRec> setups;
     SetupRec* cur = nullptr;
+    double targetHeight = 0.0;
+    bool hasTargetHeight = false;
+    double toFeet = 1.0;
+    double metersPerFoot = 0.3048;
+    bool metric = false;
+    int lineNo = 0;
 
     std::string line;
     while (std::getline(f, line)) {
+        ++lineNo;
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
 
@@ -132,14 +157,57 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
         if (rec[0] == '!' || (rec.size() >= 2 && rec[0] == '-' && rec[1] == '-'))
             continue;
 
+        auto upper = [&](size_t i) {
+            std::string s = i < tokens.size() ? tokens[i] : std::string();
+            for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            return s;
+        };
+        // Settings that change what the numbers mean. One this importer cannot honour stops the import:
+        // reading the file anyway would give a wrong answer without saying so.
+        auto unsupported = [&](const std::string& what) {
+            errorMsg = "line " + std::to_string(lineNo) + ": " + what + " is not supported";
+            return false;
+        };
+        if (rec == "UNITS") {
+            for (size_t i = 1; i < tokens.size() && tokens[i][0] != '!'; ++i) {
+                const std::string u = upper(i);
+                if (u.rfind("MET", 0) == 0) { toFeet = 1.0 / 0.3048; metric = true; }
+                else if (u == "USFOOT") metersPerFoot = 1200.0 / 3937.0;
+                else if (u != "FOOT" && u != "FEET" && u != "DMS") return unsupported("UNITS " + u);
+            }
+            continue;
+        }
+        if (rec == "HORIZ" || rec == "VERT" || rec == "ANGLES") {
+            for (size_t i = 1; i < tokens.size() && tokens[i][0] != '!'; ++i) {
+                const std::string a = upper(i);
+                if (a != "ANGLE" && a != "RIGHT" && a != "ZENITH") return unsupported(rec + " " + a);
+            }
+            continue;
+        }
+        if (rec == "SF" && tokens.size() >= 2) {
+            if (std::strtod(tokens[1].c_str(), nullptr) != 1.0)
+                return unsupported("SF " + tokens[1] + " (set it to 1 and use the editor's Scale factor option)");
+            continue;
+        }
+        if (rec == "PRISM" && tokens.size() >= 2) {
+            char* ep = nullptr;
+            const double height = std::strtod(tokens[1].c_str(), &ep);
+            if (ep != tokens[1].c_str()) {
+                targetHeight = height;
+                hasTargetHeight = true;
+            } else if (tokens.size() >= 3 && std::strtod(tokens[2].c_str(), nullptr) != 0.0) {
+                return unsupported("PRISM " + upper(1) + " " + tokens[2]);
+            }
+            continue;
+        }
         // ---- NEZ "name" northing easting elev ----
         if (rec == "NEZ" && tokens.size() >= 5) {
             std::string name;
             if (!ParseQuotedName(tokens[1], &name)) continue;
             KnownPt kp;
-            kp.n = std::strtod(tokens[2].c_str(), nullptr);
-            kp.e = std::strtod(tokens[3].c_str(), nullptr);
-            kp.z = std::strtod(tokens[4].c_str(), nullptr);
+            kp.n = std::strtod(tokens[2].c_str(), nullptr) * toFeet;
+            kp.e = std::strtod(tokens[3].c_str(), nullptr) * toFeet;
+            kp.z = std::strtod(tokens[4].c_str(), nullptr) * toFeet;
             knownPts[name] = kp;
         }
         // ---- STN "name" [hi] ---- start a new setup
@@ -149,6 +217,11 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
             setups.emplace_back();
             setups.back().stnName = name;
             cur = &setups.back();
+            if (tokens.size() >= 3) {
+                char* ep = nullptr;
+                cur->instrumentHeight = std::strtod(tokens[2].c_str(), &ep) * toFeet;
+                cur->hasInstrumentHeight = ep != tokens[2].c_str();
+            }
         }
         // ---- BS "name" hz_packed_dms ----
         else if (rec == "BS" && tokens.size() >= 3 && cur) {
@@ -172,13 +245,15 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
             char* ep = nullptr;
             const double hz = UnpackFbkAngle(std::strtod(tokens[3].c_str(), &ep));
             if (ep == tokens[3].c_str()) continue;
-            const double sd = std::strtod(tokens[4].c_str(), nullptr);
+            const double sd = std::strtod(tokens[4].c_str(), nullptr) * toFeet;
             const double va = UnpackFbkAngle(std::strtod(tokens[5].c_str(), nullptr));
 
             PointObs& po = cur->obs[name];
             if (std::find(cur->obsOrder.begin(), cur->obsOrder.end(), name)
                 == cur->obsOrder.end())
                 cur->obsOrder.push_back(name);
+
+            if (hasTargetHeight) po.targetHeights.push_back(targetHeight * toFeet);
 
             if (rec == "F1") {
                 po.f1Hz.push_back(hz);
@@ -190,7 +265,7 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
                 po.f2Sd.push_back(sd);
             }
         }
-        // All other records (JOB, UNITS, SF, PRISM, etc.) are ignored.
+        // All other records (JOB, TEMP, PRESS, etc.) are ignored.
     }
 
     if (setups.empty()) {
@@ -215,6 +290,8 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
 
     // ---------- populate TraverseData ----------------------------------------
     td = TraverseData{};
+    td.metersPerUnit = metric ? 0.3048 : metersPerFoot;
+    td.importedFromMetric = metric;
     td.useFace1Face2 = false; // face averaging done during import; pre-averaged values in horizAngleDeg/vertAngleDeg
 
     // Starting station from first setup
@@ -258,8 +335,16 @@ bool FbkImport(const char* path, TraverseData& td, std::string& errorMsg) {
             leg.stationId          = GetId(pname);
             leg.description        = pname;
             leg.isZenithAngle      = true;
-            leg.backsightCircleDeg = setup.bsHzDec;   // reduce circle readings against this.
+            leg.backsightCircleDeg = BacksightCircle(setup, hasF1, hasF2);
             leg.hasBacksightCircle = setup.hasBs;     // (a setup with no BS is skipped above).
+
+            // Heights change the elevation only as a pair; with one missing, neither is applied.
+            if (setup.hasInstrumentHeight && !po.targetHeights.empty()) {
+                leg.instrumentHeight = setup.instrumentHeight;
+                double sum = 0.0;
+                for (double h : po.targetHeights) sum += h;
+                leg.targetHeight = sum / static_cast<double>(po.targetHeights.size());
+            }
 
             // Populate raw measurement sets — the literal per-set F1/F2 circle
             // readings, slope distances, and zenith angles.  Pair by index;
