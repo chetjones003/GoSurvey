@@ -300,32 +300,46 @@ double DeepestStandingWater(const GradingOptimizationPlan& plan, const MoveTrial
 /// on them are traced from their centres and count by their area; a large member is sampled at an even stride, as
 /// the search judges every trial.
 std::optional<double> BlockedSharePct(const GradingOptimizationPlan& plan, const MoveTrial& trial,
-                                      const std::vector<size_t>& members) {
+                                      const std::vector<size_t>& members, const ISurfaceQuery& query) {
   const CadTin& tin = *trial.tin;
   std::vector<GradingRunoffOutlet> outlets;
-  for (size_t i = 0; i + 1 < plan.drainXy.size(); i += 2)
-    outlets.push_back({plan.drainXy[i], plan.drainXy[i + 1], plan.drainXy[i], plan.drainXy[i + 1]});
-  for (const auto& m : trial.members)
-    for (const auto& o : m.outlets) outlets.push_back({o[0], o[1], o[2], o[3]});
-  std::vector<double> areas, centres;
+  std::vector<size_t> drainIds;
+  for (size_t i = 0; i < plan.drains.size(); ++i) {
+    const auto& drain = plan.drains[i];
+    double z = 0.0;
+    if (!query.elevationAt(drain.x, drain.y, &z) || !GradingDrainMeetsRim(drain, z)) continue;
+    drainIds.push_back(i);
+    outlets.push_back({drain.x, drain.y, drain.x, drain.y});
+  }
+  const auto accepts = [&](double x, double y, size_t outlet) {
+    const std::optional<size_t> drain = outlet < drainIds.size() ? std::optional{drainIds[outlet]} : std::nullopt;
+    return GradingOutletAllowed(plan.drainAreas, x, y, drain);
+  };
   double total = 0.0, blocked = 0.0;
-  const std::vector<size_t> on = TrianglesOn(trial, members);
-  const size_t stride = (on.size() + kFlowSamples - 1) / kFlowSamples;
-  for (size_t s = 0; s < on.size(); s += std::max<size_t>(stride, 1)) {
-    const size_t t = on[s];
-    double x[3], y[3];
-    for (size_t k = 0; k < 3; ++k) {
-      x[k] = tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3 + k]) * 3];
-      y[k] = tin.vertsXyz[static_cast<size_t>(tin.indices[t * 3 + k]) * 3 + 1];
+  for (const size_t m : members) {
+    const auto& member = trial.members[m];
+    const auto indices = GradingMemberTriangles(tin, member);
+    const size_t triangleCount = indices.size() / 3;
+    if (triangleCount == 0) continue;
+    auto memberOutlets = outlets;
+    for (const auto& o : member.outlets) memberOutlets.push_back({o[0], o[1], o[2], o[3]});
+    const size_t stride = (triangleCount + kFlowSamples - 1) / kFlowSamples;
+    std::vector<double> areas, centres;
+    for (size_t t = 0; t < triangleCount; t += stride) {
+      double x[3], y[3];
+      for (size_t k = 0; k < 3; ++k) {
+        x[k] = tin.vertsXyz[static_cast<size_t>(indices[t * 3 + k]) * 3];
+        y[k] = tin.vertsXyz[static_cast<size_t>(indices[t * 3 + k]) * 3 + 1];
+      }
+      areas.push_back(0.5 * std::abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])));
+      total += areas.back();
+      centres.insert(centres.end(), {(x[0] + x[1] + x[2]) / 3.0, (y[0] + y[1] + y[2]) / 3.0});
     }
-    areas.push_back(0.5 * std::abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])));
-    total += areas.back();
-    centres.insert(centres.end(), {(x[0] + x[1] + x[2]) / 3.0, (y[0] + y[1] + y[2]) / 3.0});
+    const auto runs = TraceGradingRunoffPoints(tin.vertsXyz, indices, centres, memberOutlets, accepts);
+    for (size_t i = 0; i < runs.size(); ++i)
+      if (!runs[i].outlet) blocked += areas[i];
   }
   if (total <= 0.0) return std::nullopt;
-  const auto runs = TraceGradingRunoffPoints(tin.vertsXyz, tin.indices, centres, outlets);
-  for (size_t i = 0; i < runs.size(); ++i)
-    if (!runs[i].outlet) blocked += areas[i];
   return 100.0 * blocked / total;
 }
 
@@ -603,7 +617,7 @@ std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& 
           break;
         }
         case Kind::Flow: {
-          const auto blocked = BlockedSharePct(plan, trial, rr.membersA);
+          const auto blocked = BlockedSharePct(plan, trial, rr.membersA, design);
           if (!blocked) broken("the member has no surface");
           else
             judge(*blocked, kPercent,

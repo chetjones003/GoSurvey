@@ -30,9 +30,18 @@ ESC
 CMD DRAIN Inlet, 40, 40
 CHECK ALL
 
+# Rigid can regrade the interior while preserving all four vertices of the source feature line.
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Rigid, Drainage, Spacing 10, Tolerance 100
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" regraded:"
+EXPECT VERTEX FEATURELINE 0 0 20 20 100
+EXPECT VERTEX FEATURELINE 0 1 60 20 100
+EXPECT VERTEX FEATURELINE 0 2 60 60 100
+EXPECT VERTEX FEATURELINE 0 3 20 60 100
+UNDO
+
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Preview, Time 600, Drainage, Spacing 10
 EXPECT LOG "GRADINGOPTIMIZE - "Lot" regrade: cut 0.8356 yd3, fill 0.8342 yd3, net -0.0014 yd3 (target 0.0000 yd3). Preview only; nothing changed."
-EXPECT LOG "GRADINGOPTIMIZE - drainage on "Pad": 15 of 15 points drain to an outlet; 0 valleys, 0 ridges."
+EXPECT LOG "GRADINGOPTIMIZE - drainage on "Pad": 19 of 19 points drain to an outlet; 0 valleys, 0 ridges."
 EXPECT LOG "GRADINGOPTIMIZE - rules: 2 met, 0 broken."
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Spacing 0.5
 EXPECT LOG "GRADINGOPTIMIZE - the drainage spacing must be from 1 to 1000 ft."
@@ -67,6 +76,16 @@ CMD GRADINGGROUP Lot, Unarea Inlet, Pad
 EXPECT LOG "GRADINGGROUP - there is no drainage area where "Pad" drains to "Inlet"."
 CMD GRADINGGROUP Lot, Area Inlet, Pad
 EXPECT LOG "GRADINGGROUP - "Lot": "Pad" drains to "Inlet"."
+# The existing slope still leads to Corner, now a forbidden outlet for this area.
+CMD GRADINGGROUP Lot, Flow 56 56, Pad
+EXPECT LOG "flow is blocked without reaching a drain or marked outlet."
+CMD GRADINGGROUP Lot, Flow, Pad
+EXPECT LOG "estimated drainage area for drain "Corner": 0.0000 ft2."
+EXPECT NOLOG "estimated blocked area: 0.0000 ft2."
+CMD GRADINGRULE Lot, Flow, Pad
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 1, Drainage Off, Preview
+EXPECT LOG "Must rule 2 broken: Water on "Pad" reaches an outlet"
+UNDO
 SAVEAS %OUT%/grading-drainage-area.dwg
 NEW
 OPEN %OUT%/grading-drainage-area.dwg
@@ -116,9 +135,18 @@ CMD DRAIN East Inlet, 120, 60, Sump 0.5 4
 CMD GRADINGGROUP Lot, Outlet 20 50 20 70, Lot Edge
 CHECK ALL
 
+# A later, weaker Valley rule must not undo the 1% fall required by the stronger rule.
+CMD GRADINGRULE Lot, Valley, 1
+CMD GRADINGRULE Lot, Valley, 0.5
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 1, Drainage, Spacing 5, Preview
+EXPECT LOG "439 of 439 points drain to an outlet; 1 valley, 1 ridge."
+EXPECT NOLOG "Valleys fall at least 1.00% ("
+UNDO
+UNDO
+
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 5, Smooth 0.5
 EXPECT LOG "GRADINGOPTIMIZE - "Lot" raised by 0.6009 ft and regraded: cut 26.3164 yd3, fill 26.3090 yd3, net -0.0073 yd3 (target 0.0000 yd3)."
-EXPECT LOG "GRADINGOPTIMIZE - drainage on "Lot Edge": 433 of 433 points drain to an outlet; 1 valley, 1 ridge."
+EXPECT LOG "GRADINGOPTIMIZE - drainage on "Lot Edge": 439 of 439 points drain to an outlet; 1 valley, 1 ridge."
 CMD GRADINGGROUP Lot, Flow, Lot Edge
 EXPECT LOG "GRADINGGROUP - estimated blocked area: 0.0000 ft2."
 CMD FEATURELINELIST

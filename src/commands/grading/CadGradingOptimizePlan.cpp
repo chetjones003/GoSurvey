@@ -523,6 +523,15 @@ std::string GradingOptimizationInputsSignature(const AppCommandState& st) {
     HashBytes(&h, s.data(), s.size());
     HashBytes(&h, "|", 1);
   };
+  const auto line = [&](std::uint64_t id) {
+    HashBytes(&h, &id, sizeof id);
+    std::vector<double> xyz;
+    bool closed = false;
+    const bool found = FeatureLineXyz(st, id, &xyz, &closed);
+    num(found);
+    num(closed);
+    if (found && !xyz.empty()) HashWords(&h, xyz.data(), xyz.size() * sizeof(double));
+  };
   for (const CadSurface& s : st.drawing.cadSurfaces) {
     text(s.name);
     HashTin(&h, s.tin.get());  // by content: a rebuilt surface may reuse a freed one's address
@@ -535,10 +544,8 @@ std::string GradingOptimizationInputsSignature(const AppCommandState& st) {
     }
     for (const CadGradingVertexLock& l : s.gradingLocks) num(l.x), num(l.y), num(static_cast<double>(l.lineId));
     for (const CadGradingDrainageArea& a : s.gradingAreas) {
-      num(static_cast<double>(a.lineId)), text(a.drain);
-      std::vector<double> xyz;
-      bool closed = false;
-      if (FeatureLineXyz(st, a.lineId, &xyz, &closed)) HashBytes(&h, xyz.data(), xyz.size() * sizeof(double));
+      line(a.lineId);
+      text(a.drain);
     }
     for (const CadGradingGroupMember& m : s.gradingMembers) {
       num(static_cast<double>(m.gradingId)), num(static_cast<double>(m.mode)), num(static_cast<double>(m.edge));
@@ -546,15 +553,11 @@ std::string GradingOptimizationInputsSignature(const AppCommandState& st) {
         for (const auto& strip : *m.strips) HashWords(&h, strip.data(), strip.size() * sizeof(double));
       if (m.spots) HashWords(&h, m.spots->data(), m.spots->size() * sizeof(double));
       if (m.breaklines)
-        for (const auto& line : *m.breaklines) HashWords(&h, line.data(), line.size() * sizeof(double));
+        for (const auto& xyz : *m.breaklines) HashWords(&h, xyz.data(), xyz.size() * sizeof(double));
+      for (const std::uint64_t id : m.breaklineIds) line(id);
       for (const auto& outlet : m.outlets) HashWords(&h, outlet.data(), outlet.size() * sizeof(double));
     }
-    for (const std::uint64_t id : GradingMemberLines(st, s)) {
-      std::vector<double> xyz;
-      bool closed = false;
-      if (FeatureLineXyz(st, id, &xyz, &closed)) HashBytes(&h, xyz.data(), xyz.size() * sizeof(double));
-      num(closed);
-    }
+    for (const std::uint64_t id : GradingMemberLines(st, s)) line(id);
   }
   for (const CadDrain& d : st.drawing.drains) {
     text(d.name);
@@ -562,6 +565,30 @@ std::string GradingOptimizationInputsSignature(const AppCommandState& st) {
     num(d.rimMaxFt), num(d.sumpDepthFt), num(d.sumpRadiusFt);
   }
   return std::to_string(h);
+}
+
+std::string ResolveGradingDrainageAreas(const AppCommandState& st, const CadSurface& group,
+                                         std::vector<GradingOptimizationPlan::DrainArea>* areas) {
+  const auto& drains = st.drawing.drains;
+  std::string stale;
+  for (const CadGradingDrainageArea& a : group.gradingAreas) {
+    const auto d = std::find_if(drains.begin(), drains.end(),
+                                [&a](const CadDrain& drain) { return drain.name == a.drain; });
+    std::vector<double> xyz;
+    bool closed = false;
+    if (d == drains.end() || !FeatureLineXyz(st, a.lineId, &xyz, &closed) || !closed || xyz.size() < 9) {
+      if (stale.empty())
+        stale = "The drainage area \"" + FeatureLineName(st, a.lineId) + "\" to drain \"" + a.drain +
+                "\" has lost its drain or its closed line. Remove it with GRADINGGROUP " + group.name +
+                ", Unarea " + a.drain + " to clear the areas assigned to that drain.";
+      continue;
+    }
+    GradingOptimizationPlan::DrainArea area;
+    area.drain = static_cast<size_t>(d - drains.begin());
+    for (size_t v = 0; v + 2 < xyz.size(); v += 3) area.ring.emplace_back(xyz[v], xyz[v + 1]);
+    areas->push_back(std::move(area));
+  }
+  return stale;
 }
 
 std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(const AppCommandState& st,
@@ -622,21 +649,8 @@ std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(co
   }
   // The group as it builds now, sumps sunk, as every trial builds it: the bottom of a sump is the drain's rim.
   plan->drains = st.drawing.drains;
-  for (const CadGradingDrainageArea& a : group.gradingAreas) {
-    if (!drainage) break;
-    const auto d = std::find_if(plan->drains.begin(), plan->drains.end(),
-                                [&a](const CadDrain& drain) { return drain.name == a.drain; });
-    std::vector<double> xyz;
-    bool closed = false;
-    if (d == plan->drains.end() || !FeatureLineXyz(st, a.lineId, &xyz, &closed) || !closed || xyz.size() < 9)
-      return refuse("The drainage area \"" + FeatureLineName(st, a.lineId) + "\" to drain \"" + a.drain +
-                    "\" has lost its drain or its closed line. Remove it with GRADINGGROUP " + group.name +
-                    ", Unarea " + a.drain + " to clear the areas assigned to that drain.");
-    GradingOptimizationPlan::DrainArea area;
-    area.drain = static_cast<size_t>(d - plan->drains.begin());
-    for (size_t v = 0; v + 2 < xyz.size(); v += 3) area.ring.emplace_back(xyz[v], xyz[v + 1]);
-    plan->drainAreas.push_back(std::move(area));
-  }
+  if (std::string stale = ResolveGradingDrainageAreas(st, group, &plan->drainAreas); drainage && !stale.empty())
+    return refuse(std::move(stale));
   std::string baseWhy;
   const std::shared_ptr<CadTin> base = BuildGradingGroupTin(members, plan->drains, plan->originX, plan->originY, &baseWhy);
   std::unique_ptr<TinSurfaceQuery> drawn;

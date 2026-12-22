@@ -87,13 +87,15 @@ TEST_CASE("Drainage grading sends an area only to its own outlet", "[grading-dra
   DrainPad pad = MakeDrainPad(8, 10.0, 100.0, 100.0);
   HoldDrainOutlet(pad, 0, 4, 99.0, 0);
   HoldDrainOutlet(pad, 8, 4, 99.0, 1);
-  // The east half is the west outlet's area: its water crosses the middle to reach it.
+  // A point near the east outlet still follows the west outlet assigned to its area.
   for (int j = 0; j <= 8; ++j)
-    for (int i = 5; i < 8; ++i) pad.nodes[static_cast<size_t>(pad.At(i, j))].areaGroup = 0;
+    for (int i = 0; i <= 8; ++i)
+      pad.nodes[static_cast<size_t>(pad.At(i, j))].areaGroup = j < 3 ? -1 : (i < 8 ? 0 : 1);
+  HoldDrainOutlet(pad, 8, 0, 99.0);
   const auto tree = BuildDrainageFlowTree(pad.nodes, pad.triangles);
-  for (int j = 0; j <= 8; ++j)
-    for (int i = 5; i < 8; ++i) CHECK(tree.outletOf[static_cast<size_t>(pad.At(i, j))] == pad.At(0, 4));
-  CHECK(tree.outletOf[static_cast<size_t>(pad.At(1, 1))] == pad.At(0, 4));
+  CHECK(tree.outletOf[static_cast<size_t>(pad.At(7, 4))] == pad.At(0, 4));
+  CHECK(tree.outletOf[static_cast<size_t>(pad.At(8, 8))] == pad.At(8, 4));
+  CHECK(tree.outletOf[static_cast<size_t>(pad.At(1, 1))] == pad.At(8, 0));
   CHECK(tree.unreachable.empty());
 }
 

@@ -304,7 +304,7 @@ DrainageFlowTree BuildDrainageFlowTree(const std::vector<DrainageNode>& nodes,
     const int group = nodes[static_cast<size_t>(tree.outletOf[static_cast<size_t>(u)])].areaGroup;
     for (const int v : adj[static_cast<size_t>(u)]) {
       const auto& nv = nodes[static_cast<size_t>(v)];
-      if (nv.outlet || (nv.areaGroup >= 0 && nv.areaGroup != group)) continue;
+      if (nv.outlet || nv.areaGroup != group) continue;
       const double length = std::hypot(nv.x - nodes[static_cast<size_t>(u)].x, nv.y - nodes[static_cast<size_t>(u)].y);
       if (d + length < dist[static_cast<size_t>(v)]) {
         dist[static_cast<size_t>(v)] = d + length;

@@ -23,6 +23,14 @@ TEST_CASE("Grading runoff accepts only the marked part of an edge", "[grading-ru
   CHECK(TraceGradingRunoff(xyz, triangles, 8, 3, outlets).outlet == 0);
   CHECK_FALSE(TraceGradingRunoff(xyz, triangles, 8, 7, outlets).outlet.has_value());
   CHECK(TraceGradingRunoff(xyz, triangles, -1, 3, outlets).outside);
+
+  const std::vector<GradingRunoffOutlet> withShedPoint{{5, 3, 5, 3}, outlets.front()};
+  CHECK(TraceGradingRunoff(xyz, triangles, 8, 3, withShedPoint).outlet == 0);
+  const auto assignedEdge = [](double x, double, size_t outlet) { return x < 7.0 || outlet == 1; };
+  const auto assigned = TraceGradingRunoffPoints(xyz, triangles, {8.0, 3.0, 6.0, 3.0}, withShedPoint, assignedEdge);
+  REQUIRE(assigned.size() == 2);
+  CHECK(assigned[0].outlet == 1);
+  CHECK(assigned[1].outlet == 0);
 }
 
 TEST_CASE("Grading runoff crosses oblique shared edges without roundoff trapping flow", "[grading-runoff]") {

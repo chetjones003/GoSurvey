@@ -110,6 +110,25 @@ struct GradingOptimizationPlan {
   std::vector<std::string> memberNames;       ///< parallel to members: the name of the line each is built from
 };
 
+/// Resolves the group's live drainage-area lines and drain names. Returns the first stale area's diagnostic.
+[[nodiscard]] std::string ResolveGradingDrainageAreas(const AppCommandState& st, const CadSurface& group,
+                                                      std::vector<GradingOptimizationPlan::DrainArea>* areas);
+
+/// The drain assigned at (x, y), including the area's boundary. The first assignment takes precedence.
+[[nodiscard]] std::optional<size_t> AssignedGradingDrain(
+    const std::vector<GradingOptimizationPlan::DrainArea>& areas, double x, double y);
+
+/// The built TIN triangles inside a grading member's strips.
+[[nodiscard]] std::vector<std::uint32_t> GradingMemberTriangles(const CadTin& tin,
+                                                               const CadGradingGroupMember& member);
+
+/// Whether a drain can act as an outlet at the built surface's elevation.
+[[nodiscard]] bool GradingDrainMeetsRim(const CadDrain& drain, double elevation);
+
+/// Whether the traced outlet can take water from (x, y). A marked outlet has no drain index.
+[[nodiscard]] bool GradingOutletAllowed(const std::vector<GradingOptimizationPlan::DrainArea>& areas,
+                                        double x, double y, std::optional<size_t> drain);
+
 /// One trial: the group's members moved by an offset, the rebuilt daylight lines and the surface they build.
 struct MoveTrial {
   std::vector<CadGradingGroupMember> members;
@@ -195,7 +214,7 @@ struct GradingDrainedMember {
   std::vector<double> ring;   ///< its boundary, drawing-local XYZ, with the ends of its edge outlets inserted
   std::vector<double> spots;  ///< its interior points, drawing-local XYZ
   std::vector<std::vector<double>> valleys, ridges;  ///< open drawing-local XYZ polylines along the solved surface
-  int points = 0;    ///< interior points traced on the built surface
+  int points = 0;    ///< boundary and interior points traced on the built surface
   int draining = 0;  ///< of them, the ones whose water reaches a drain or an outlet
 };
 

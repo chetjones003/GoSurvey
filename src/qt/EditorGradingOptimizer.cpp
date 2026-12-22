@@ -850,8 +850,7 @@ private:
           QMetaObject::invokeMethod(
               this, [this, id, n] { OnDraining(id, n); }, Qt::QueuedConnection);
           auto drained = std::make_shared<const GradingDrainedAnswer>(
-              DrainGradingAnswer(*plan, *in.ground, a, in.targetNetFt3, settings,
-                                 shown.empty() ? &m_Abort : &m_StopSearch));
+              DrainGradingAnswer(*plan, *in.ground, a, in.targetNetFt3, settings, &m_StopSearch));
           if (m_Abort.load()) return;
           if (!shown.empty() && m_StopSearch.load() && !drained->ran) break;
           std::shared_ptr<const GradingOptimizationPicture> pic;
@@ -913,7 +912,8 @@ private:
 
   void OnDraining(int id, size_t n) {
     if (id != m_RunId) return;
-    ShowStatus("Regrading answer " + QString::number(n + 1) + " point by point so every point drains…", false);
+    if (!m_StopSearch.load())
+      ShowStatus("Regrading answer " + QString::number(n + 1) + " point by point so every point drains…", false);
   }
 
   void OnFinished(int id, const GradingSearchResult& result, const std::vector<ShownAnswer>& shown) {

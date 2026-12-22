@@ -880,16 +880,13 @@ void ReportGradingFlow(const AppCommandState& st, const CadSurface& group, const
     log.push_back("GRADINGGROUP - build the grading group before tracing flow.");
     return;
   }
-  const auto& verts = group.tin->vertsXyz;
-  auto triangles = group.tin->indices;
-  std::vector<TinBoundaryLoop> loops;
-  for (const auto& strip : *member.strips) {
-    auto& loop = loops.emplace_back();
-    loop.kind = TinBoundaryKind::Clip;
-    for (size_t i = 0; i + 2 < strip.size(); i += 3) loop.ring.emplace_back(strip[i], strip[i + 1]);
+  std::vector<GradingOptimizationPlan::DrainArea> drainAreas;
+  if (const std::string stale = ResolveGradingDrainageAreas(st, group, &drainAreas); !stale.empty()) {
+    log.push_back("GRADINGGROUP - " + stale);
+    return;
   }
-  // Member boundaries are constraints in the group TIN. Keep its actual triangles inside this infill.
-  TinCullByBoundaries(triangles, verts, loops);
+  const auto& verts = group.tin->vertsXyz;
+  const auto triangles = GradingMemberTriangles(*group.tin, member);
   if (triangles.empty()) {
     log.push_back("GRADINGGROUP - the member has no triangles in the built group.");
     return;
@@ -904,22 +901,25 @@ void ReportGradingFlow(const AppCommandState& st, const CadSurface& group, const
     outlets.push_back({o[0], o[1], o[2], o[3]});
     names.push_back("outlet " + std::to_string(outlets.size()));
   }
+  std::vector<std::optional<size_t>> drainIds(outlets.size());
   const TinSurfaceQuery query(verts, triangles);
-  constexpr double kRimToleranceFt = 1e-4;
-  for (const CadDrain& drain : st.drawing.drains) {
+  for (size_t i = 0; i < st.drawing.drains.size(); ++i) {
+    const auto& drain = st.drawing.drains[i];
     double elevation = 0.0;
     if (!query.elevationAt(drain.x, drain.y, &elevation)) continue;
-    if ((drain.rim == CadDrain::Rim::Fixed && std::abs(elevation - drain.rimFt) > kRimToleranceFt) ||
-        (drain.hasRange && (elevation < drain.rimMinFt - kRimToleranceFt ||
-                            elevation > drain.rimMaxFt + kRimToleranceFt))) {
+    if (!GradingDrainMeetsRim(drain, elevation)) {
       log.push_back("GRADINGGROUP - drain \"" + drain.name + "\" is excluded because its rim does not meet the grade.");
       continue;
     }
     outlets.push_back({drain.x, drain.y, drain.x, drain.y});
     names.push_back("drain \"" + drain.name + "\"");
+    drainIds.push_back(i);
   }
+  const auto accepts = [&](double x, double y, size_t outlet) {
+    return GradingOutletAllowed(drainAreas, x, y, drainIds[outlet]);
+  };
   if (estimate) {
-    const auto areas = EstimateGradingRunoffAreas(verts, triangles, outlets);
+    const auto areas = EstimateGradingRunoffAreas(verts, triangles, outlets, accepts);
     const int p = st.displayLinearPrecision;
     for (size_t i = 0; i < names.size(); ++i)
       log.push_back("GRADINGGROUP - estimated drainage area for " + names[i] + ": " +
@@ -927,7 +927,7 @@ void ReportGradingFlow(const AppCommandState& st, const CadSurface& group, const
     log.push_back("GRADINGGROUP - estimated blocked area: " + FormatLinear(areas.blockedFt2, p) + " ft2.");
     return;
   }
-  const auto flow = TraceGradingRunoff(verts, triangles, xy[0] - ox, xy[1] - oy, outlets);
+  const auto flow = TraceGradingRunoff(verts, triangles, xy[0] - ox, xy[1] - oy, outlets, accepts);
   if (flow.outside) log.push_back("GRADINGGROUP - the flow start is outside the member.");
   else if (!flow.outlet) log.push_back("GRADINGGROUP - flow is blocked without reaching a drain or marked outlet.");
   else log.push_back("GRADINGGROUP - flow reaches " + names[*flow.outlet] + ".");

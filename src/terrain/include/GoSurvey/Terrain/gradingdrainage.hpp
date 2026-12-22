@@ -28,7 +28,7 @@ struct DrainageNode {
   double low = -std::numeric_limits<double>::infinity();   ///< it may not go below this
   double high = std::numeric_limits<double>::infinity();   ///< nor above this; equal to low holds it there
   bool outlet = false;   ///< water that reaches it leaves: a drain, a shed point or a point on an edge outlet
-  int areaGroup = -1;    ///< an outlet's own group, or the group a drainage area assigns this point to; -1 is free
+  int areaGroup = -1;    ///< an outlet's own group, or the group a drainage area assigns this point to; -1 uses unassigned outlets
 };
 
 /// The downhill neighbour each point drains through, toward the nearest outlet it may use.

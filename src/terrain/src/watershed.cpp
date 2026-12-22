@@ -424,10 +424,12 @@ bool OnRunoffSegment(double x, double y, double ax, double ay, double bx, double
 }
 
 std::optional<size_t> FirstRunoffOutlet(double x, double y, double nextX, double nextY,
-                                       const std::vector<GradingRunoffOutlet>& outlets) {
+                                       const std::vector<GradingRunoffOutlet>& outlets,
+                                       const std::vector<bool>& allowed) {
   std::optional<size_t> hit;
   double earliest = std::numeric_limits<double>::infinity();
   for (size_t i = 0; i < outlets.size(); ++i) {
+    if (!allowed.empty() && !allowed[i]) continue;
     const auto& o = outlets[i];
     if (OnRunoffSegment(x, y, o.x1, o.y1, o.x2, o.y2, kTinPlanEpsilon)) return i;
     double t = 0.0;
@@ -510,10 +512,16 @@ public:
     for (size_t i = 0; i < triangles_.size(); ++i) (void)LoadTri(verts, indices, static_cast<int>(i), &triangles_[i]);
   }
 
-  GradingRunoffResult Trace(double x, double y, const std::vector<GradingRunoffOutlet>& outlets) const {
+  GradingRunoffResult Trace(double x, double y, const std::vector<GradingRunoffOutlet>& outlets,
+                            const GradingRunoffFilter& accepts) const {
     GradingRunoffResult result;
     result.outside = true;
     if (grid_.empty() || !std::isfinite(x) || !std::isfinite(y)) return result;
+    std::vector<bool> allowed;
+    if (accepts) {
+      allowed.reserve(outlets.size());
+      for (size_t i = 0; i < outlets.size(); ++i) allowed.push_back(accepts(x, y, i));
+    }
     // A point can sit on a grid boundary. Look in each bucket touching the event tolerance.
     const auto cell = [this](double coord, double minimum, int count) {
       return static_cast<int>(std::clamp((coord - minimum) / grid_.cellSize, 0.0, static_cast<double>(count - 1)));
@@ -536,7 +544,7 @@ public:
           }
       if (!covered) break;
       result.outside = false;
-      result.outlet = FirstRunoffOutlet(x, y, best.x, best.y, outlets);
+      result.outlet = FirstRunoffOutlet(x, y, best.x, best.y, outlets, allowed);
       if (result.outlet || best.grade <= kRunoffEventTolerance) break;
       x = best.x;
       y = best.y;
@@ -553,25 +561,27 @@ private:
 
 }  // namespace
 
-GradingRunoffResult TraceGradingRunoff(const std::vector<double>& verts, const std::vector<std::uint32_t>& indices,
-                                      double x, double y, const std::vector<GradingRunoffOutlet>& outlets) {
-  return RunoffTin(verts, indices).Trace(x, y, outlets);
+GradingRunoffResult TraceGradingRunoff(
+    const std::vector<double>& verts, const std::vector<std::uint32_t>& indices,
+    double x, double y, const std::vector<GradingRunoffOutlet>& outlets, const GradingRunoffFilter& accepts) {
+  return RunoffTin(verts, indices).Trace(x, y, outlets, accepts);
 }
 
-std::vector<GradingRunoffResult> TraceGradingRunoffPoints(const std::vector<double>& verts,
-                                                          const std::vector<std::uint32_t>& indices,
-                                                          const std::vector<double>& xy,
-                                                          const std::vector<GradingRunoffOutlet>& outlets) {
+std::vector<GradingRunoffResult> TraceGradingRunoffPoints(
+    const std::vector<double>& verts, const std::vector<std::uint32_t>& indices,
+    const std::vector<double>& xy, const std::vector<GradingRunoffOutlet>& outlets,
+    const GradingRunoffFilter& accepts) {
   const RunoffTin tin(verts, indices);
   std::vector<GradingRunoffResult> out;
   out.reserve(xy.size() / 2);
-  for (size_t i = 0; i + 1 < xy.size(); i += 2) out.push_back(tin.Trace(xy[i], xy[i + 1], outlets));
+  for (size_t i = 0; i + 1 < xy.size(); i += 2) out.push_back(tin.Trace(xy[i], xy[i + 1], outlets, accepts));
   return out;
 }
 
-GradingRunoffAreas EstimateGradingRunoffAreas(const std::vector<double>& verts,
-                                             const std::vector<std::uint32_t>& indices,
-                                             const std::vector<GradingRunoffOutlet>& outlets) {
+GradingRunoffAreas EstimateGradingRunoffAreas(
+    const std::vector<double>& verts, const std::vector<std::uint32_t>& indices,
+    const std::vector<GradingRunoffOutlet>& outlets,
+    const GradingRunoffFilter& accepts) {
   const RunoffTin tin(verts, indices);
   GradingRunoffAreas areas;
   areas.outletFt2.resize(outlets.size());
@@ -584,8 +594,11 @@ GradingRunoffAreas EstimateGradingRunoffAreas(const std::vector<double>& verts,
     const double sy[] = {triangle.cy, (triangle.cy + p.y0) / 2.0, (triangle.cy + p.y1) / 2.0,
                          (triangle.cy + p.y2) / 2.0};
     for (size_t i = 0; i < 4; ++i) {
-      const auto flow = tin.Trace(sx[i], sy[i], outlets);
-      (flow.outlet ? areas.outletFt2[*flow.outlet] : areas.blockedFt2) += triangle.area2d / 4.0;
+      const auto flow = tin.Trace(sx[i], sy[i], outlets, accepts);
+      if (flow.outlet)
+        areas.outletFt2[*flow.outlet] += triangle.area2d / 4.0;
+      else
+        areas.blockedFt2 += triangle.area2d / 4.0;
     }
   }
   return areas;

@@ -23,7 +23,7 @@ ESC
 CMD DRAIN Inlet, 40, 40, Rim 99
 
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 3, Drainage, Spacing 10
-EXPECT LOG "15 of 15 points drain to an outlet"
+EXPECT LOG "19 of 19 points drain to an outlet"
 CMD SURFELEV
 CMD 40,40
 EXPECT LOG "Lot: elevation 99.0000"

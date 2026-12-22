@@ -6,6 +6,7 @@
 /// Display geometry is derived here as GL_LINES buffers; it is never stored in `internal document payload`.
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -52,27 +53,31 @@ struct GradingRunoffResult {
   std::optional<std::size_t> outlet;
 };
 
-/// Follow steepest descent over a member TIN. A point or segment must be marked to receive flow.
-[[nodiscard]] GradingRunoffResult TraceGradingRunoff(const std::vector<double>& vertsXyz,
-                                                    const std::vector<std::uint32_t>& indices,
-                                                    double x, double y,
-                                                    const std::vector<GradingRunoffOutlet>& outlets);
+/// Filters outlets by their index and the runoff's starting coordinates.
+using GradingRunoffFilter = std::function<bool(double, double, std::size_t)>;
+
+/// Follow steepest descent over a member TIN. A marked outlet must pass \p accepts, when supplied.
+[[nodiscard]] GradingRunoffResult TraceGradingRunoff(
+    const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices,
+    double x, double y, const std::vector<GradingRunoffOutlet>& outlets,
+    const GradingRunoffFilter& accepts = {});
 
 /// \ref TraceGradingRunoff from each of \p xy's plan points (x,y pairs), indexing the TIN once for all of them.
-[[nodiscard]] std::vector<GradingRunoffResult> TraceGradingRunoffPoints(const std::vector<double>& vertsXyz,
-                                                                       const std::vector<std::uint32_t>& indices,
-                                                                       const std::vector<double>& xy,
-                                                                       const std::vector<GradingRunoffOutlet>& outlets);
+[[nodiscard]] std::vector<GradingRunoffResult> TraceGradingRunoffPoints(
+    const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices,
+    const std::vector<double>& xy, const std::vector<GradingRunoffOutlet>& outlets,
+    const GradingRunoffFilter& accepts = {});
 
 struct GradingRunoffAreas {
   std::vector<double> outletFt2;  ///< parallel to the marked outlets
   double blockedFt2 = 0.0;
 };
 
-/// Estimate drainage areas from four equal-area samples per TIN triangle.
-[[nodiscard]] GradingRunoffAreas EstimateGradingRunoffAreas(const std::vector<double>& vertsXyz,
-                                                            const std::vector<std::uint32_t>& indices,
-                                                            const std::vector<GradingRunoffOutlet>& outlets);
+/// Estimate drainage areas using four equal-area runoff traces per TIN triangle.
+[[nodiscard]] GradingRunoffAreas EstimateGradingRunoffAreas(
+    const std::vector<double>& vertsXyz, const std::vector<std::uint32_t>& indices,
+    const std::vector<GradingRunoffOutlet>& outlets,
+    const GradingRunoffFilter& accepts = {});
 
 /// Drain graph and basins. Empty indices → \c ok false, error "null TIN".
 [[nodiscard]] WatershedResult ComputeWatershed(const std::vector<double>& vertsXyz,
