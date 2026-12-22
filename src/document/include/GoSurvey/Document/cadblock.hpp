@@ -1861,12 +1861,12 @@ inline void CadBlockSetLocalZAxis(CadBlockXform* xf, double nx, double ny, doubl
     xf->rotY = std::asin(std::clamp(nx, -1.0, 1.0));
     xf->rotX = std::atan2(-ny / cy, nz / cy);
   } else {
-    xf->rotY = nx >= 0.0 ? 1.5707963 : -1.5707963;
+    xf->rotY = nx >= 0.0 ? 1.57079632679489661923 : -1.57079632679489661923;
     xf->rotX = 0.0;
   }
 }
 
-[[nodiscard]] inline double CadBlockRotDegToRad(double deg) { return deg * 0.01745329252; }
+[[nodiscard]] inline double CadBlockRotDegToRad(double deg) { return deg * 0.017453292519943296; }
 
 /// Apply a block INSERT transform to a solid. Refuses non-uniform or non-positive scale because
 /// `brep::Scale` is uniform-only (REQ-332 / issue #475 increment 2).

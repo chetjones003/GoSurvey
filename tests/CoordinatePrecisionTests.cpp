@@ -10,10 +10,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <random>
 #include <string>
 #include <vector>
 
+#include "annotation/CadLineLabels.hpp"
 #include "CadCommands.hpp"
 #include "CadDynInput.hpp"
 #include "DwgIo.hpp"
@@ -337,6 +340,135 @@ TEST_CASE("BREAK cuts exactly at the picked points", "[precision][issue1906]") {
   }
   Near(nearEnd, kE + 20.0003);
   Near(farStart, kE + 60.0007);
+}
+
+namespace {
+
+/// Whole thousandths as the surveyor types them: 3403776 -> "3403.776".
+std::string Typed(long long mils) {
+  char buf[48];
+  std::snprintf(buf, sizeof(buf), "%s%lld.%03lld", mils < 0 ? "-" : "", std::llabs(mils) / 1000, std::llabs(mils) % 1000);
+  return buf;
+}
+
+/// The number after \p key in the last log line.
+double Reported(const Run& r, const std::string& key) {
+  const std::string& line = r.log.back();
+  const size_t at = line.find(key);
+  INFO(line);
+  REQUIRE(at != std::string::npos);
+  return std::strtod(line.c_str() + at + key.size(), nullptr);
+}
+
+}  // namespace
+
+TEST_CASE("Typed coordinates give the hand-calculated distance and azimuth", "[precision][issue1906]") {
+  // The hand calculation runs on whole thousandths, so its differences are exact and share no code with the app.
+  struct Course {
+    long long dE, dN;
+    const char* azimuth;  // exact text for a course along an axis, at 4 decimals
+  };
+  const long double kDeg = 180.0L / 3.14159265358979323846264338L;
+  std::mt19937_64 rng(1906);
+  const auto pick = [&rng](long long lo, long long hi) {
+    return lo + static_cast<long long>(rng() % static_cast<unsigned long long>(hi - lo + 1));
+  };
+  for (int i = 0; i < 400; ++i) {
+    const bool statePlane = i % 2 == 1;
+    const long long e = statePlane ? pick(2000000000LL, 3000000000LL) : pick(-9999999, 9999999);
+    const long long n = statePlane ? pick(7000000000LL, 14000000000LL) : pick(-9999999, 9999999);
+    const long long leg = pick(1, 2000000);
+    const Course courses[] = {{0, leg, "0.0000"},      {leg, 0, "90.0000"},       {0, -leg, "180.0000"},
+                              {-leg, 0, "270.0000"},   {3 * leg, 4 * leg, nullptr}, {-5 * leg, -12 * leg, nullptr},
+                              {pick(1, 5000000), -pick(1, 5000000), nullptr}};
+    for (const Course& c : courses) {
+      const long double dE = c.dE / 1000.0L, dN = c.dN / 1000.0L;
+      const long double dist = std::sqrt(dE * dE + dN * dN);
+      long double az = std::atan2(dE, dN) * kDeg;
+      if (az < 0) az += 360.0L;
+      const std::string from = Typed(e) + "," + Typed(n), to = Typed(e + c.dE) + "," + Typed(n + c.dN);
+      INFO(from << " to " << to);
+
+      for (int decimals = 0; decimals <= 8; ++decimals) {
+        Run r;
+        r.st.displayLinearPrecision = decimals;
+        r.st.angleDisplayType = 0;
+        r.st.angleDisplayPrecision = decimals;
+        r.Cmd("INVERSE");
+        r.Cmd(from);
+        r.Cmd(to);
+        // The shown number is the true one rounded to the shown decimals.
+        const double half = 0.5 * std::pow(10.0, -decimals) + 2e-8;
+        INFO("decimals " << decimals << ": " << r.log.back());
+        CHECK(std::fabs(Reported(r, "horiz dist = ") - static_cast<double>(dist)) <= half);
+        const double turn = std::remainder(Reported(r, "bearing = ") - static_cast<double>(az), 360.0);
+        CHECK(std::fabs(turn) <= half + (dist < 1.0L ? 1e-6 : 0.0));
+        if (c.azimuth) CHECK(Reported(r, "bearing = ") == std::strtod(c.azimuth, nullptr));
+      }
+
+      Run r;
+      r.Cmd("LINE");
+      r.Cmd(from);
+      const CadDynInputPrompt prompt = CadDynInputPromptFor(r.st);
+      REQUIRE(prompt.haveBase);
+      // The box works in true world coordinates; a snapped cursor arrives as a stored vertex plus the origin.
+      const double ox = r.st.drawing.worldDocumentOriginX, oy = r.st.drawing.worldDocumentOriginY;
+      const double wx = (e + c.dE) / 1000.0, wy = (n + c.dN) / 1000.0;
+      const double cursors[][2] = {{wx, wy}, {(wx - ox) + ox, (wy - oy) + oy}};
+      for (const auto& cursor : cursors) {
+        const auto live = CadDynInputLive(r.st, prompt, dyninput::Mode::RelativePolar, cursor[0], cursor[1], 0.0);
+        dyninput::Group g;
+        dyninput::Reset(g, dyninput::Mode::RelativePolar, false);
+        if (c.azimuth) {
+          CHECK(dyninput::ShownText(g, live, 0, 3) == Typed(leg));
+          CHECK(dyninput::ShownText(g, live, 1, 4) == c.azimuth);
+        }
+      }
+      r.Cmd(to);
+      REQUIRE(r.st.drawing.lineCount() == 1);
+      const CadLineRecord l = r.st.drawing.line(0);
+      CHECK(std::fabs(std::hypot(l.x1 - l.x0, l.y1 - l.y0) - static_cast<double>(dist)) < 1e-8);
+      if (c.azimuth) {
+        const double from3[3] = {l.x0, l.y0, 0.0}, to3[3] = {l.x1, l.y1, 0.0};
+        r.st.displayLinearPrecision = 4;
+        r.st.angleDisplayPrecision = 2;
+        const std::string label =
+            LineLabelText(r.st, static_cast<int>(LineLabelStyle::BearingOverDistance), from3, to3);
+        INFO(label);
+        CHECK(label.find("59'") == std::string::npos);
+        CHECK(label.find("00'00.00\"") != std::string::npos);
+        CHECK(label.substr(label.find('\n') + 1).rfind(Typed(leg) + "0", 0) == 0);
+        for (const int type : {1, 2}) {  // degrees-minutes-seconds and surveyor bearings
+          Run inv;
+          inv.st.angleDisplayType = type;
+          inv.st.angleDisplayPrecision = 2;
+          inv.Cmd("INVERSE");
+          inv.Cmd(from);
+          inv.Cmd(to);
+          INFO(inv.log.back());
+          CHECK(inv.log.back().find("00'00.00\"") != std::string::npos);
+          CHECK(inv.log.back().find("59'") == std::string::npos);
+        }
+        Run d;
+        d.Cmd("DIST");
+        d.Cmd(from);
+        d.Cmd(to);
+        INFO(d.log.back());
+        CHECK(d.log.back().find("horiz " + Typed(leg) + "0 ") != std::string::npos);
+      }
+      if (c.dE == 0) CHECK(l.x0 == l.x1);
+      if (c.dN == 0) CHECK(l.y0 == l.y1);
+    }
+  }
+}
+
+TEST_CASE("Block rotations convert between degrees and radians exactly", "[precision][issue1906]") {
+  constexpr double kPi = 3.14159265358979323846;
+  CHECK(CadBlockRotDegToRad(180.0) == kPi);
+  CHECK(CadBlockRotDegToRad(90.0) == kPi / 2.0);
+  CadBlockXform xf;
+  CadBlockSetLocalZAxis(&xf, 1.0, 0.0, 0.0);
+  CHECK(xf.rotY == kPi / 2.0);
 }
 
 TEST_CASE("A typed number too large to draw is refused", "[precision][issue1906]") {

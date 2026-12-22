@@ -8,7 +8,7 @@
 namespace {
 
 /// inserts the definition exactly as authored.
-double InsertRotZFromCwNorthDeg(double deg) { return -deg * 0.01745329252; }
+double InsertRotZFromCwNorthDeg(double deg) { return -deg * 0.017453292519943296; }
 
 /// Distance from the committed insertion point to \p wx,\p wy,\p wz after ORTHO, used for the live
 /// on-screen scale pick. Uses true 3D distance so a solid fitting scaled along a pipe axis matches

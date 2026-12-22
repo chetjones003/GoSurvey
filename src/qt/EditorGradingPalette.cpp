@@ -1,4 +1,5 @@
 #include "EditorWindow.hpp"
+#include "FullPrecisionSpinBox.hpp"
 
 #include <QComboBox>
 #include <QDialog>
@@ -236,11 +237,11 @@ void EditorWindow::ShowGradingTools() {
   target->setIconSize(QSize(16, 16));
   auto* surface = new QComboBox(dialog); surface->setObjectName("gradingSurface");
   RefreshSurfaces(*this, surface);
-  auto* value = new QDoubleSpinBox(dialog); value->setObjectName("gradingTargetValue");
-  value->setRange(-1.0e9, 1.0e9); value->setDecimals(4); value->setValue(10.0);
+  auto* value = new FullPrecisionSpinBox(dialog); value->setObjectName("gradingTargetValue");
+  value->setRange(-1.0e9, 1.0e9); value->setValue(10.0);
   auto* valueLabel = new QLabel("Target value", dialog); valueLabel->setObjectName("gradingValueLabel");
-  auto* grade = new QDoubleSpinBox(dialog); grade->setObjectName("gradingDistanceGrade");
-  grade->setRange(-10000.0, 10000.0); grade->setDecimals(4); grade->setValue(-2.0);
+  auto* grade = new FullPrecisionSpinBox(dialog); grade->setObjectName("gradingDistanceGrade");
+  grade->setRange(-10000.0, 10000.0); grade->setValue(-2.0);
   auto* cut = new QLineEdit(QString::number(m_State.gradingCutRun, 'g', 8) + ":1", dialog); cut->setObjectName("gradingCutSlope");
   auto* cutLabel = new QLabel("Cut slope (H:V)", dialog);
   auto* fill = new QLineEdit(QString::number(m_State.gradingFillRun, 'g', 8) + ":1", dialog); fill->setObjectName("gradingFillSlope");

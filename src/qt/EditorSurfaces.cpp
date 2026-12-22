@@ -9,6 +9,7 @@
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
+#include "FullPrecisionSpinBox.hpp"
 #include "SurfaceStyle.hpp"
 #include <GoSurvey/Terrain/surfacestats.hpp>
 #include "GoSurvey/Survey/SurveyPointStyleEdit.hpp"
@@ -110,9 +111,8 @@ void EditorWindow::ShowCreateSurface() {
   gridBox->setObjectName("createSurfaceGridGroup");
   auto* gridForm = new QFormLayout(gridBox);
   const auto makeSpin = [&](const char* name, double value, double lo, double hi) {
-    auto* spin = new QDoubleSpinBox(gridBox);
+    auto* spin = new FullPrecisionSpinBox(gridBox);
     spin->setObjectName(name);
-    spin->setDecimals(4);
     spin->setRange(lo, hi);
     spin->setValue(value);
     return spin;
@@ -976,11 +976,9 @@ void EditorWindow::ShowFeatureLineElevations() {
     QDialog input(dialog);
     input.setWindowTitle("Insert Elevation Point");
     QFormLayout form(&input);
-    QDoubleSpinBox station(&input), elevation(&input);
-    station.setDecimals(3);
+    FullPrecisionSpinBox station(&input), elevation(&input);
     station.setRange(0.0, rows.back().station + rows.back().lengthAhead);
     station.setValue(start.station + start.lengthAhead * 0.5);
-    elevation.setDecimals(3);
     elevation.setRange(-1.0e9, 1.0e9);
     elevation.setValue((static_cast<double>(start.elevation) + end.elevation) * 0.5);
     form.addRow("&Station", &station);

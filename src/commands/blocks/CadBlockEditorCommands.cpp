@@ -1422,7 +1422,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("ROTATESEL — values must be numbers.");
       return true;
     }
-    const double rad = degrees * 0.01745329252;
+    const double rad = degrees * 0.017453292519943296;
     PushUndoSnapshot(st, "Rotatesel");
     for (const SelectedEntity& e : st.selection) {
       if (e.type != SelectedEntity::Type::BlockRef)

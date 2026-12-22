@@ -552,8 +552,8 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       pdfSess && pdfSess->phase == stepengine::PdfAttachPhase::WaitInsertPoint &&
       cmd.pdfAttachPreviewReady && cmd.pdfAttachPreview.pageWidthPts > 0.0 &&
       cmd.pdfAttachPreview.pageHeightPts > 0.0) {
-    const double cosR = std::cos(cmd.pdfAttachRotDeg * 3.14159265 / 180.0);
-    const double sinR = std::sin(cmd.pdfAttachRotDeg * 3.14159265 / 180.0);
+    const double cosR = std::cos(cmd.pdfAttachRotDeg * 3.14159265358979323846 / 180.0);
+    const double sinR = std::sin(cmd.pdfAttachRotDeg * 3.14159265358979323846 / 180.0);
     const double W = cmd.pdfAttachPreview.pageWidthPts * cmd.pdfAttachScale;
     const double H = cmd.pdfAttachPreview.pageHeightPts * cmd.pdfAttachScale;
     const double corners[4][2] = {{0.0, 0.0}, {W, 0.0}, {W, H}, {0.0, H}};

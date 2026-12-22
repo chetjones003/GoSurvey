@@ -1,5 +1,6 @@
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
+#include "FullPrecisionSpinBox.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "GoSurvey/Qt/PdfWindow.hpp"
 #include "PdfPlot.hpp"
@@ -686,9 +687,9 @@ void EditorWindow::ShowSettings() {
   clockwise->setChecked(m_State.angleDisplayClockwise);
   displayForm->addRow(new QLabel(QString(), dialog), clockwise);
   commits->push_back([this, clockwise] { m_State.angleDisplayClockwise = clockwise->isChecked(); });
-  auto *angleBase = new QDoubleSpinBox(dialog);
+  auto *angleBase = new FullPrecisionSpinBox(dialog);
   angleBase->setObjectName("settingsAngleBase");
-  angleBase->setRange(0.0, 360.0); angleBase->setDecimals(4); angleBase->setSuffix(" deg");
+  angleBase->setRange(0.0, 360.0); angleBase->setSuffix(" deg");
   angleBase->setMinimumHeight(24);
   angleBase->setValue(m_State.angleDisplayBaseDeg);
   displayForm->addRow("Zero direction (clockwise from north)", angleBase);

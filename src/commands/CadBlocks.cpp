@@ -677,14 +677,14 @@ void ApplyInsertXformToDialog(const CadBlockXform& xf, AppCommandState& st) {
   st.insertBlockSx = xf.sx;
   st.insertBlockSy = xf.sy;
   st.insertBlockSz = xf.sz;
-  st.insertBlockRotXDeg = xf.rotX * 57.2957795;
-  st.insertBlockRotYDeg = xf.rotY * 57.2957795;
-  st.insertBlockRotDeg = -xf.rotZ * 57.2957795;
-  std::snprintf(st.insertBlockRotXBuf, sizeof(st.insertBlockRotXBuf), "%.4f",
+  st.insertBlockRotXDeg = xf.rotX * 57.295779513082321;
+  st.insertBlockRotYDeg = xf.rotY * 57.295779513082321;
+  st.insertBlockRotDeg = -xf.rotZ * 57.295779513082321;
+  std::snprintf(st.insertBlockRotXBuf, sizeof(st.insertBlockRotXBuf), "%.12g",
                 static_cast<double>(st.insertBlockRotXDeg));
-  std::snprintf(st.insertBlockRotYBuf, sizeof(st.insertBlockRotYBuf), "%.4f",
+  std::snprintf(st.insertBlockRotYBuf, sizeof(st.insertBlockRotYBuf), "%.12g",
                 static_cast<double>(st.insertBlockRotYDeg));
-  std::snprintf(st.insertBlockAngleBuf, sizeof(st.insertBlockAngleBuf), "%.4f",
+  std::snprintf(st.insertBlockAngleBuf, sizeof(st.insertBlockAngleBuf), "%.12g",
                 static_cast<double>(st.insertBlockRotDeg));
 }
 
@@ -1327,12 +1327,12 @@ bool SubmitInsertBlockAlignFacePick(AppCommandState& st, const ray3d::Ray& ray, 
   orient.sx = st.insertBlockSx;
   orient.sy = st.insertBlockSy;
   orient.sz = st.insertBlockSz;
-  orient.rotZ = -st.insertBlockRotDeg * 0.01745329252;
+  orient.rotZ = -st.insertBlockRotDeg * 0.017453292519943296;
   CadBlockSetLocalZAxis(&orient, n.x, n.y, n.z);
-  st.insertBlockRotXDeg = orient.rotX * 57.2957795;
-  st.insertBlockRotYDeg = orient.rotY * 57.2957795;
-  std::snprintf(st.insertBlockRotXBuf, sizeof(st.insertBlockRotXBuf), "%.4f", static_cast<double>(st.insertBlockRotXDeg));
-  std::snprintf(st.insertBlockRotYBuf, sizeof(st.insertBlockRotYBuf), "%.4f", static_cast<double>(st.insertBlockRotYDeg));
+  st.insertBlockRotXDeg = orient.rotX * 57.295779513082321;
+  st.insertBlockRotYDeg = orient.rotY * 57.295779513082321;
+  std::snprintf(st.insertBlockRotXBuf, sizeof(st.insertBlockRotXBuf), "%.12g", static_cast<double>(st.insertBlockRotXDeg));
+  std::snprintf(st.insertBlockRotYBuf, sizeof(st.insertBlockRotYBuf), "%.12g", static_cast<double>(st.insertBlockRotYDeg));
 
   log.push_back("INSERT — face aligned.");
   InsertAdvanceAfterAlignFace(st, log);

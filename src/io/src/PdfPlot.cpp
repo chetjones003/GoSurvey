@@ -126,7 +126,7 @@ plotsheet::Extent SheetContentExtent(const AppCommandState& st, const PaperLayou
     const double mnx = -el.majVy * el.ratio, mny = el.majVx * el.ratio;  // minor axis = perp(major) x ratio
     constexpr int kSeg = 64;
     for (int k = 0; k <= kSeg; ++k) {
-      const double t = 6.2831853 * (static_cast<double>(k) / static_cast<double>(kSeg));
+      const double t = 6.28318530717958647692 * (static_cast<double>(k) / static_cast<double>(kSeg));
       const double ct = std::cos(t), stt = std::sin(t);
       e.Add(el.cx + el.majVx * ct + mnx * stt, el.cy + el.majVy * ct + mny * stt);
     }
@@ -1586,7 +1586,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         constexpr int kSeg = 72;
         std::vector<std::array<double, 2>> pts;  // the last point repeats the first, closing the polygon
         for (int k = 0; k <= kSeg; ++k) {
-          const double t = 6.2831853 * static_cast<double>(k) / kSeg;
+          const double t = 6.28318530717958647692 * static_cast<double>(k) / kSeg;
           pts.push_back({cx + r * std::cos(t), cy + r * std::sin(t)});
         }
         addChain(pts, false, noClip);
@@ -1618,7 +1618,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         constexpr int kSeg = 64;
         std::vector<std::array<double, 2>> pts;
         for (int k = 0; k <= kSeg; ++k) {
-          const double t = 6.2831853 * (static_cast<double>(k) / static_cast<double>(kSeg));
+          const double t = 6.28318530717958647692 * (static_cast<double>(k) / static_cast<double>(kSeg));
           const double ct = std::cos(t), stt = std::sin(t);
           pts.push_back({e.cx + e.majVx * ct + mnx * stt,
                          static_cast<double>(e.cy + e.majVy * ct + mny * stt)});

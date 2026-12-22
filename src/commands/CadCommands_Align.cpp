@@ -283,7 +283,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, double a, double b, d
   }
 
   // PDF underlays
-  constexpr double kR2D = 180.0 / 3.14159265;
+  constexpr double kR2D = 180.0 / 3.14159265358979323846;
   for (auto& att : st.drawing.pdfAttachments) {
     HelmertPt(a, b, tx, ty, &att.insertX, &att.insertY);
     att.scale      = std::max(att.scale * sc, 1e-9);
