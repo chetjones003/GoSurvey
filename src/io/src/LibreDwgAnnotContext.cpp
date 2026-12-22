@@ -851,27 +851,27 @@ bool DwgExportAttachHatchAnnotationContext(DwgExportAnnotContext* ctx, Dwg_Objec
 
 void DwgExportAnnotContextAppendLog(const DwgExportAnnotContext& ctx, std::vector<std::string>& log) {
   if (ctx.mtextContextObjectsWritten > 0) {
-    log.push_back("CAD export â€” wrote " + std::to_string(ctx.mtextContextObjectsWritten) +
+    log.push_back("CAD export — wrote " + std::to_string(ctx.mtextContextObjectsWritten) +
                   " MTEXT annotation context object(s) (REQ-384, issue #688).");
   }
   if (ctx.textContextObjectsWritten > 0) {
-    log.push_back("CAD export â€” wrote " + std::to_string(ctx.textContextObjectsWritten) +
+    log.push_back("CAD export — wrote " + std::to_string(ctx.textContextObjectsWritten) +
                   " TEXT annotation context object(s) (REQ-384 inc 3, issue #688).");
   }
   if (ctx.blkrefContextObjectsWritten > 0) {
-    log.push_back("CAD export â€” wrote " + std::to_string(ctx.blkrefContextObjectsWritten) +
+    log.push_back("CAD export — wrote " + std::to_string(ctx.blkrefContextObjectsWritten) +
                   " INSERT annotation context object(s) (REQ-384 inc 3, issue #688).");
   }
   if (ctx.dimContextObjectsWritten > 0) {
-    log.push_back("CAD export â€” wrote " + std::to_string(ctx.dimContextObjectsWritten) +
+    log.push_back("CAD export — wrote " + std::to_string(ctx.dimContextObjectsWritten) +
                   " DIMENSION annotation context object(s) (REQ-384 inc 3, issue #688).");
   }
   if (ctx.mleaderContextObjectsWritten > 0) {
-    log.push_back("CAD export â€” wrote " + std::to_string(ctx.mleaderContextObjectsWritten) +
+    log.push_back("CAD export — wrote " + std::to_string(ctx.mleaderContextObjectsWritten) +
                   " MULTILEADER annotation context object(s) (REQ-384 inc 4, issue #688).");
   }
   if (ctx.hatchContextObjectsWritten > 0) {
-    log.push_back("CAD export â€” wrote " + std::to_string(ctx.hatchContextObjectsWritten) +
+    log.push_back("CAD export — wrote " + std::to_string(ctx.hatchContextObjectsWritten) +
                   " HATCH scale context object(s) (REQ-384 inc 4, issue #688).");
   }
 }
@@ -934,7 +934,7 @@ void DwgAnnotContextImportAppendLog(std::vector<std::string>& log) {
   assert(log.size() < 1000000);
   if (gStats.contextObjects <= 0)
     return;
-  std::string line = "DWG import â€” found " + std::to_string(gStats.contextObjects) +
+  std::string line = "DWG import — found " + std::to_string(gStats.contextObjects) +
                      " AutoCAD annotation context object(s); GoSurvey uses entity geometry and "
                      "AcadAnnotative/GOSURVEY markers";
   if (gStats.defaultContextMerged > 0) {
@@ -943,7 +943,7 @@ void DwgAnnotContextImportAppendLog(std::vector<std::string>& log) {
     line += gStats.defaultContextMerged == 1 ? "y" : "ies";
     line += ", REQ-384 inc 4)";
   } else {
-    line += " (REQ-384 â€” per-scale context merge partial; default-scale MTEXT/TEXT only)";
+    line += " (REQ-384 — per-scale context merge partial; default-scale MTEXT/TEXT only)";
   }
   line += ".";
   log.push_back(std::move(line));

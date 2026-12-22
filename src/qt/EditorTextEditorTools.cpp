@@ -104,7 +104,7 @@ protected:
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const QColor bg = dark ? QColor(58, 66, 75, 240) : QColor(238, 240, 242, 240);
+    const QColor bg = QColor(QtNeutral(dark, 5, 2));
     const QColor border = QColor(QtNeutral(dark, 7, 6));
     painter.fillRect(rect(), bg);
     painter.setPen(border);

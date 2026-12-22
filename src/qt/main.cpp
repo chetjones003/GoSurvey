@@ -199,14 +199,21 @@ int main(int argc, char** argv) {
   }
   const qreal splashDpr =
       QGuiApplication::primaryScreen() != nullptr ? QGuiApplication::primaryScreen()->devicePixelRatio() : 1.0;
-  const QPixmap splashBackdrop = qtsplash::MakeBackdrop(QPixmap(QtAsset("qt-splash-bg.png")), splashDpr);
-  QSplashScreen splash(qtsplash::MakeFrame(splashBackdrop, 0.0, qtsplash::PhaseLabelAt(0), splashDpr));
-  // REQ-093: the bar and phase label follow wall-clock time on splashClock (restarted once the window is built).
+  bool animateSplash = true;
+#ifdef _WIN32
+  BOOL systemAnimations = TRUE;  // Settings > Accessibility > Visual effects > Animation effects
+  if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &systemAnimations, 0)) animateSplash = systemAnimations != FALSE;
+#endif
+  const qtsplash::Scene splashScene(QPixmap(QtAsset("qt-splash-bg.png")), QImage(QtAsset("qt-splash-glow.png")),
+                                    GOSURVEY_VERSION_FULL, splashDpr, animateSplash);
+  QSplashScreen splash(splashScene.Frame(0, 0.0, qtsplash::PhaseLabelAt(0)));
+  splash.setAttribute(Qt::WA_TranslucentBackground);  // The card's corners are transparent.
+  // REQ-093: the animation, bar and phase label follow wall-clock time on splashClock (restarted once the window is built).
   QElapsedTimer splashClock;
   const auto advanceSplash = [&](bool updateCheckPending) {
     const qint64 elapsed = splashClock.elapsed();
-    splash.setPixmap(qtsplash::MakeFrame(splashBackdrop, qtsplash::ProgressAt(elapsed, updateCheckPending),
-                                         qtsplash::PhaseLabelAt(elapsed), splashDpr));
+    splash.setPixmap(splashScene.Frame(elapsed, qtsplash::ProgressAt(elapsed, updateCheckPending),
+                                       qtsplash::PhaseLabelAt(elapsed)));
     app.processEvents(QEventLoop::AllEvents, 50);
   };
   if (!smoke) { splash.show(); splashClock.start(); app.processEvents(); }
@@ -237,7 +244,7 @@ int main(int argc, char** argv) {
         const bool updateCheckPending = window.UpdateCheckRunning();
         if (!updateCheckPending && splashClock.elapsed() >= qtsplash::kMinimumDisplayMs) break;
         advanceSplash(updateCheckPending);
-        QThread::msleep(15);
+        QThread::msleep(5);  // The frames themselves take most of the time.
       }
       advanceSplash(false);
     }

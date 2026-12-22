@@ -10,6 +10,7 @@
 #include <GoSurvey/Renderer/Camera.hpp>
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 
+#include "QtTheme.hpp"
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QOpenGLTextureBlitter>
@@ -527,9 +528,9 @@ private:
   void PaintOverlay(QPainter& g, const Palette& p, bool haveScene) {
     // The overlay sits on the renderer's dark background in both themes, so it uses the dark palette's text.
     Palette onDark = p;
-    onDark.text = QColor("#e6e9eb");
-    onDark.muted = QColor("#9aa4ab");
-    onDark.canvas = QColor(32, 36, 40);
+    onDark.text = QColor(QtNeutral(true, 18));
+    onDark.muted = QColor(QtNeutral(true, 13));
+    onDark.canvas = QColor(QtNeutral(true, 3));
     g.setRenderHint(QPainter::Antialiasing);
     if (!haveScene || !m_Ready) {
       g.setPen(onDark.muted);

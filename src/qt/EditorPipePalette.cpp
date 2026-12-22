@@ -251,10 +251,7 @@ void EditorWindow::ShowPipeFittingPalette() {
     target->setStyleSheet(QtApplyTheme(darkTheme ? QString::fromLatin1(R"(
       QDialog#pipeFittingPalette { background:@n3@; color:@n19@; }
       QLabel#pipeFittingRun {
-        background:@n4@; color:@n19@; border:1px solid @n5@;
-        border-left:3px solid @strong@;
-        border-top-left-radius:2px; border-bottom-left-radius:2px;
-        border-top-right-radius:5px; border-bottom-right-radius:5px;
+        color:@n19@; background:@n4/1@; border:1px solid @n6/4@; border-radius:6px;
         padding:4px 8px; font-weight:600; font-size:11.5px;
       }
       QTabWidget#pipeFittingTabs::pane {
@@ -277,10 +274,7 @@ void EditorWindow::ShowPipeFittingPalette() {
     )") : QString::fromLatin1(R"(
       QDialog#pipeFittingPalette { background:@n2@; color:@n19@; }
       QLabel#pipeFittingRun {
-        background:@n1@; color:@n19@; border:1px solid @n4@;
-        border-left:3px solid @strong@;
-        border-top-left-radius:2px; border-bottom-left-radius:2px;
-        border-top-right-radius:5px; border-bottom-right-radius:5px;
+        color:@n19@; background:@n4/1@; border:1px solid @n6/4@; border-radius:6px;
         padding:4px 8px; font-weight:600; font-size:11.5px;
       }
       QTabWidget#pipeFittingTabs::pane {

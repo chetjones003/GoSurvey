@@ -11,6 +11,7 @@
 //
 // Breakline and boundary types the engine does not have are NOT listed at all (REQ-084: no control that
 // cannot act), so only Standard breaklines are offered.
+#include "QtTheme.hpp"
 #include "EditorWindow.hpp"
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
@@ -740,7 +741,7 @@ void EditorWindow::ShowSurfaceManager() {
     if (comparison->count() > 1) comparison->setCurrentIndex(1);
     auto* warning = new QLabel(&entry);
     warning->setObjectName("surfaceVolumeWarning");
-    warning->setStyleSheet("color:#c98a1a;");
+    QtSetTone(warning, "warning");
     auto* ok = new QPushButton("Create", &entry);
     ok->setObjectName("surfaceVolumeCreate");
     auto* cancel = new QPushButton("Cancel", &entry);

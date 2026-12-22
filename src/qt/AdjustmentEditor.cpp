@@ -18,17 +18,17 @@
 AdjustmentEditorPalette AdjustmentPalette(bool dark) {
   AdjustmentEditorPalette p;
   if (!dark) {
-    p.background = "#ffffff"; p.text = "#1e2730"; p.keyword = "#0047b3"; p.option = "#8c4b07";
-    p.number = "#0a6b57"; p.comment = "#6c7a88"; p.fieldCode = "#9d5407";
-    p.gutterBackground = "#f3f6fa"; p.gutterText = "#7d8b98"; p.error = "#c9302c";
-    p.planLeg = "#2b6cb0"; p.planPoint = "#1c242c"; p.planEllipse = "#c95b1e";
-    p.planSide = "#7c8b99"; p.planCheck = "#2f855a";
+    p.background = QtNeutral(dark, 1); p.text = QtNeutral(dark, 19); p.keyword = "#0047b3"; p.option = "#8c4b07";
+    p.number = "#0a6b57"; p.comment = QtNeutral(dark, 11); p.fieldCode = "#9d5407";
+    p.gutterBackground = QtNeutral(dark, 2); p.gutterText = QtNeutral(dark, 10); p.error = "#c9302c";
+    p.planLeg = "#2b6cb0"; p.planPoint = QtNeutral(dark, 19); p.planEllipse = "#c95b1e";
+    p.planSide = QtNeutral(dark, 10); p.planCheck = "#2f855a";
   } else {
-    p.background = "#14181c"; p.text = "#dfe8f0"; p.keyword = "#6cc2df"; p.option = "#e8a84e";
-    p.number = "#7fd6a8"; p.comment = "#7f8f9d"; p.fieldCode = "#e49664";
-    p.gutterBackground = "#1a2025"; p.gutterText = "#728290"; p.error = "#ff7b72";
-    p.planLeg = "#59aee8"; p.planPoint = "#e6eef7"; p.planEllipse = "#f29457";
-    p.planSide = "#8597a8"; p.planCheck = "#5dc48a";
+    p.background = QtNeutral(dark, 1); p.text = QtNeutral(dark, 18); p.keyword = "#6cc2df"; p.option = "#e8a84e";
+    p.number = "#7fd6a8"; p.comment = QtNeutral(dark, 11); p.fieldCode = "#e49664";
+    p.gutterBackground = QtNeutral(dark, 2); p.gutterText = QtNeutral(dark, 10); p.error = "#ff7b72";
+    p.planLeg = "#59aee8"; p.planPoint = QtNeutral(dark, 18); p.planEllipse = "#f29457";
+    p.planSide = QtNeutral(dark, 11); p.planCheck = "#5dc48a";
   }
   return p;
 }
@@ -146,8 +146,8 @@ void AdjustmentCodeEdit::SetPalette(const AdjustmentEditorPalette& palette) {
     return QColor::fromRgbF(blend(from.redF(), to.redF()), blend(from.greenF(), to.greenF()), blend(from.blueF(), to.blueF()));
   };
   const QString border = QString(QtNeutral(dark, 5, 4));
-  const QString scrollHandle = dark ? QStringLiteral("rgba(130,148,162,85)") : QStringLiteral("rgba(100,114,128,85)");
-  const QString scrollHover = dark ? QStringLiteral("rgba(164,182,196,150)") : QStringLiteral("rgba(80,94,108,145)");
+  const QString scrollHandle = dark ? QStringLiteral("rgba(134,140,150,85)") : QStringLiteral("rgba(108,112,122,85)");
+  const QString scrollHover = dark ? QStringLiteral("rgba(168,174,184,150)") : QStringLiteral("rgba(88,92,102,145)");
   setStyleSheet(QString(
       "QPlainTextEdit { background:%1; color:%2; selection-background-color:%3; selection-color:%2; "
       "border:1px solid %4; border-radius:6px; padding:2px; }"

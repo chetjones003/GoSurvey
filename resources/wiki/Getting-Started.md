@@ -66,13 +66,13 @@ See [[Files and Drawings]] for how drawing compatibility is handled across updat
 
 ## Starting the application
 
-A splash screen appears while the program loads, then the **start screen** opens with recent
-drawings, **Open a Drawing**, and **New Drawing**.
+An animated splash screen appears while the program loads, then the **start screen** opens with your
+recent drawings and projects, **Open drawing**, and **New drawing**.
 
 ![GoSurvey start screen](wiki-img:01-main-window.png)
 
-*The start screen when GoSurvey opens — recent drawings in the centre, account and feedback on the
-right. Open a drawing or start a new one to reach model space.*
+*The start screen when GoSurvey opens — actions on the left, recent work as cards.
+Open a drawing or start a new one to reach model space.*
 
 The start screen opens without an active drawing. Commands are available after you open or create
 one. The first drawing you create is **Drawing 1**. Take a moment with

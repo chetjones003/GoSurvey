@@ -8,6 +8,7 @@
 //
 // The contour interval pair is validated as you type (REQ-070's specific message beside the fields)
 // and reaches the style only while it is valid; OK is disabled while it is not.
+#include "QtTheme.hpp"
 #include "EditorWindow.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "CadSurfaceEdit.hpp"
@@ -101,7 +102,7 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
   auto* status = new QLabel(&dialog);
   status->setObjectName("surfaceStyleStatus");
   status->setWordWrap(true);
-  status->setStyleSheet("color:#c54646;");
+  QtSetTone(status, "error");
   root->addWidget(status);
 
   auto* buttons = new QHBoxLayout;
@@ -259,7 +260,7 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
   auto* intervalProblem = new QLabel(intervalBox);
   intervalProblem->setObjectName("surfaceStyleIntervalProblem");
   intervalProblem->setWordWrap(true);
-  intervalProblem->setStyleSheet("color:#c54646;");
+  QtSetTone(intervalProblem, "error");
   intervalForm->addRow(intervalProblem);
   contoursLayout->addWidget(intervalBox);
   auto* appearanceBox = new QGroupBox("Appearance", contours);
@@ -545,7 +546,7 @@ void EditorWindow::ShowSurfaceStyles(const QString& focusName, bool surfacesTitl
     layout->addWidget(name);
     auto* duplicate = new QLabel(&entry);
     duplicate->setObjectName("newSurfaceStyleDuplicate");
-    duplicate->setStyleSheet("color:#c54646;");
+    QtSetTone(duplicate, "error");
     layout->addWidget(duplicate);
     layout->addWidget(new QLabel("Copied from the selected style.", &entry));
     auto* row = new QHBoxLayout;

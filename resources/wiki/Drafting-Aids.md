@@ -48,9 +48,10 @@ is no snap-to-grid, and the grid spacing is not user-configurable.
 
 ## Dynamic input
 
-Every command's prompt shows at the crosshair in the same card: the command's name as a badge, what the
-step wants (with its default in `<…>`), its options with the key to type in the accent colour, and any key
-hints such as **Enter** done. A value that follows the cursor reads quieter than one you typed, which is held.
+A quiet, see-through line beside the crosshair says what the step wants and holds the values you can type. The
+command's name, options and key hints are on the command line; hide the command line (`Ctrl+9`) and the options
+move to the crosshair. A value that follows the cursor reads quieter than one you typed, which is held and
+underlined. The line is dark over a dark drawing background and light over a light one, whatever the theme.
 
 While a command expects a **coordinate point**, two live fields follow the crosshair showing the
 current **world** X and Y at the display precision from `UNITS`. The active field is highlighted.

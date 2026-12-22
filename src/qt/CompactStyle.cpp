@@ -19,7 +19,7 @@ int CompactStyle::pixelMetric(PixelMetric metric, const QStyleOption* option, co
     case PM_LayoutTopMargin:
     case PM_LayoutRightMargin:
     case PM_LayoutBottomMargin:
-      return 6;
+      return widget && widget->isWindow() ? 10 : 6; // a dialog's own edge needs more room than a nested layout
     case PM_LayoutHorizontalSpacing:
     case PM_LayoutVerticalSpacing:
       return 4;

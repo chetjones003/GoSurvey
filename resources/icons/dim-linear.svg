@@ -1,3 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M4 6v12M20 6v12M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3"/>
+  <path d="M4 6v12"/>
+  <path d="M20 6v12"/>
+  <path d="M4 12h16"/>
+  <path d="M7 9l-3 3 3 3" stroke="var(--accent, currentColor)"/>
+  <path d="M17 9l3 3-3 3" stroke="var(--accent, currentColor)"/>
 </svg>

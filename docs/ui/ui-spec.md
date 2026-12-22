@@ -22,7 +22,8 @@ Font family: `Segoe UI` (fallbacks `Inter`, `Arial`). Use tabular figures (`tabu
 ## 2. Spacing & Corner Radius
 
 - **4 px spacing grid:** use multiples of `4 px` (`4`, `8`, `12`, `16`). `CompactStyle` keeps `4 px` layout spacing and `6 px` dialog/panel margins where #1734 density requires it. Icon-to-label gap: `6–8 px`.
-- **One corner radius (`6 px`):** buttons, inputs, dropdowns, tabs, panels, cards, popups, tooltips, toasts, and floating bars all use `6 px`.
+- **One corner radius (`6 px`):** buttons, inputs, dropdowns, tabs, panels, cards, popups, tooltips, toasts, and floating bars all use `6 px`. The floating command line uses `8 px`.
+- **Windows** have the rounded corners Windows 11 gives them, custom-framed windows included.
   - *Exception:* micro-elements only (checkbox indicators, colour swatches, scrollbar thumbs, keycaps) use `3 px`; circular dots and radio indicators use `50%`.
 
 ---
@@ -55,7 +56,9 @@ No stock/unstyled Qt controls (`QPushButton`, tab bars, tables, scrollbars) may 
 - **Buttons:** secondary buttons use neutral surface, 1 px border, `6 px` radius, `24–28 px` height (`4 px 12 px` padding). Flat/icon buttons are transparent at rest and fill on hover. Primary action buttons use `@fill@` with high-contrast text.
 - **Ribbon:** 6 tabs (**Home**, **Survey**, **Design**, **Annotate**, **View**, **Output**) with task-named groups (e.g. *Ground Data*, *Design*, *Draw*, *Modify*, *Layers*). Large buttons use `32 px` icons stacked over labels; small buttons use `20 px` icons with visible labels (no bare `16 px` icon grids). The **Layers** control shows a `12×12 px` colour swatch and the full layer name (no truncation), plus compact icon toggles for On/Off, Freeze, Lock, and `ByLayer` swatch.
 - **Tabs & segmented controls:** ribbon and sheet tabs mark the active tab with a `2 px` amber bar. Document tabs use an active pill, amber modified dot, and close button. Panel view switchers (e.g. Toolspace `Project / Prospector / Settings`) use a segmented control track (`@n2/1@`) with an elevated active pill (`@n4/3@`).
-- **Tables, trees & Properties:** `24–30 px` row height, subtle hover fill, `@selection@` active row, `11 px` semibold headers. Properties starts with a selection header card (amber-tinted border/fill), uppercase `11 px` section labels, and key-value rows. Toolspace includes a filter input and right-aligned object counts per tree node.
+- **Raised cards:** ribbon groups, dialog group boxes, Properties sections and the command line share one card (`QtCardRules`): a slight top-to-bottom gradient, a hairline border and a lighter top edge.
+- **Dialogs:** use the app's cards, tabs and buttons (`DialogStyle`), never a per-dialog palette. Status text takes its colour from `QtSetTone` (`secondary`, `warning`, `error`, `good`).
+- **Tables, trees & Properties:** `24–30 px` row height, subtle hover fill, `@selection@` active row, `11 px` semibold headers. Properties starts with a selection header card (icon tile, type and count), then one card per section with key-value rows; coordinates carry an X, Y or Z badge in the axis colour. A section with nothing to show is hidden. Toolspace includes a filter input and right-aligned object counts per tree node.
 - **Inputs & colour fields:** `24–28 px` height, `6 px` radius, `@strong@` focus border. Colour values always render as a colour swatch + name (`ByLayer`, layer/colour name), never raw hex strings (`#00FFFF`).
 - **Scrollbars:** `8 px` wide, transparent track, no step arrow buttons, `3 px` rounded thumb brightening on hover.
 - **Status bar (`28–32 px`):** sheet tabs on the left with full names (horizontal scroll on overflow; never `SHEET…`), divider, compact drafting toggles (`16 px` icon + label; subtle amber tint and amber icon when on — no heavy amber boxes), annotation scale dropdown, and right-aligned coordinates (`N`, `E`, `Z` with units) + `Grid/Ground · CRS`.
@@ -68,7 +71,8 @@ No stock/unstyled Qt controls (`QPushButton`, tab bars, tables, scrollbars) may 
 - **Navigation strip:** compact top-right vertical icon bar (Zoom Extents, Zoom In, Zoom Out, Orbit, View Cube); replaces the compass cube.
 - **Smooth navigation:** animated zoom and pan for mouse wheel, Zoom Extents, and Zoom Window. Hover pre-highlight and picking must stay within existing hover-pick time budgets.
 - **Floating action bar:** appears above/near a selection with the 4–5 most relevant actions for that object type (primary action filled amber) plus overflow (`…`).
-- **Command bar:** centred floating bar at the bottom of the viewport (`Type a command or search…` + `Space` hint); classic docked mode remains optional.
+- **Command line:** one floating card at the bottom of the viewport. From the top: the log (`F2`), what the running command wants with its options as buttons, and the input. The card border is amber while the input has focus. Log text is coloured by meaning (typed, source, problem) without changing the text that is copied.
+- **Prompt at the cursor:** one see-through line, without border or shadow: what the step wants and its values. It never repeats what the command line shows (name, icon, options, hints), except the options while the command line is hidden. It takes its light or dark colours from the drawing background, not from the theme.
 - **Result toasts:** bottom-right transient pill above the command bar (e.g. `✓ Deleted 108 objects · Undo ×`), auto-dismissing without stealing focus.
 
 ---
@@ -92,7 +96,7 @@ Always show units (styled in muted text), use fixed decimals per quantity, inclu
 ## 7. Icon Rules (Step 2)
 
 - **Format:** SVG only. All legacy raster PNGs in `resources/icons/` and generated `c3d_*` placeholders are removed once unreferenced.
-- **Geometry:** drawn on a `20 px` grid (`24×24` viewBox) with a uniform `1.5 px` stroke, round caps and joins, monochrome (`currentColor`), using amber (`@strong@`) **only** for active state.
+- **Geometry:** drawn on a `20 px` grid (`24×24` viewBox) with a uniform `1.5 px` stroke, round caps and joins. Command icons are two-tone: `currentColor` for the subject and one accent for the part the command acts on, chosen by tool family in `SvgIconEngine.cpp`. Large ribbon buttons put the icon in a tinted tile coloured by its group. Amber (`@strong@`) still marks the active state.
 - **Sizes:** `16 px` (status bar, panel headers, tree rows, title bar, inputs), `20 px` (small ribbon buttons, toolbars), `32 px` (large ribbon buttons). Must render crisply at **100%, 150%, and 200%** DPI scaling.
 - **Source & licence:** generic UI and drafting actions come from **Tabler Icons** (MIT licence; recorded in Step 2). Survey/civil domain icons (points, surface, traverse, feature line, grading, alignment, profile, parcel, pipe network) are drawn in-house to match Tabler's exact `24×24` grid and `1.5 px` stroke.
 

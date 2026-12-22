@@ -84,7 +84,7 @@ DrawingDocumentTabBar::DrawingDocumentTabBar(QWidget* parent, Kind kind) : QTabB
   setTabsClosable(kind == Kind::Document);
   setElideMode(kind == Kind::Space ? Qt::ElideNone : Qt::ElideRight);
   setUsesScrollButtons(true);
-  setFixedHeight(kind == Kind::Document ? 30 : 23);
+  setFixedHeight(kind == Kind::Document ? 30 : 24);
   if (kind == Kind::Space) setShape(QTabBar::RoundedSouth);
 }
 

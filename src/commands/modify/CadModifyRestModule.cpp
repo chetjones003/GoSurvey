@@ -286,17 +286,17 @@ StepDescriptor FilletSession::currentStep(const AppCommandState& st) const {
     std::snprintf(buf, sizeof(buf), "FILLET: radius for %d solid edge(s) <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.filletRadius));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingRadius) {
     std::snprintf(buf, sizeof(buf), "FILLET: New radius <%.3f> | ESC cancel",
                   static_cast<double>(st.filletRadius));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingTrim) {
     std::snprintf(buf, sizeof(buf), "FILLET: Trim mode [Trim/No trim] <%s> | ESC cancel",
                   st.cornerTrimMode ? "Trim" : "No trim");
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::KeywordOptions(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (phase == FilletPhase::WaitSecondEntity)
     return StepDescriptor::EntityPick("FILLET: Select second object | ESC cancel", BlankEnterPolicy::Custom);
@@ -352,7 +352,7 @@ StepDescriptor ChamferSession::currentStep(const AppCommandState& st) const {
     std::snprintf(buf, sizeof(buf), "CHAMFER: distance for %d solid edge(s) <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.chamferDist1));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingFirstValue) {
     if (st.chamferMode == 0)
@@ -361,22 +361,22 @@ StepDescriptor ChamferSession::currentStep(const AppCommandState& st) const {
     else
       std::snprintf(buf, sizeof(buf), "CHAMFER Angle: Distance <%.3f> | ESC cancel",
                     static_cast<double>(st.chamferDist1));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingSecondDist) {
     std::snprintf(buf, sizeof(buf), "CHAMFER: Second distance <%.3f> | ESC cancel",
                   static_cast<double>(st.chamferDist2));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingAngle) {
     std::snprintf(buf, sizeof(buf), "CHAMFER: Angle in degrees <%.1f> | ESC cancel",
                   static_cast<double>(st.chamferAngle));
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::Angle(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingTrim) {
     std::snprintf(buf, sizeof(buf), "CHAMFER: Trim mode [Trim/No trim] <%s> | ESC cancel",
                   st.cornerTrimMode ? "Trim" : "No trim");
-    return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
+    return StepDescriptor::KeywordOptions(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (phase == ChamferPhase::WaitSecondEntity)
     return StepDescriptor::EntityPick("CHAMFER: Select second object | ESC cancel", BlankEnterPolicy::Custom);
@@ -559,8 +559,9 @@ StepDescriptor OffsetSession::currentStep(const AppCommandState&) const {
   const char* prompt = "";
   switch (phase) {
   case OffsetPhase::WaitDistanceOrThrough:
-    prompt = "OFFSET: Type offset distance, or T for through-point mode | ESC cancel";
-    break;
+    // A typed step; a click still reaches the session, which says what it is waiting for.
+    return StepDescriptor::Distance("OFFSET: Specify offset distance or [Through] | ESC cancel",
+                                    BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   case OffsetPhase::WaitSelectEntity:
     prompt = "OFFSET: Pick line, circle, arc, ellipse, or polyline | Enter to finish | ESC cancel";
     break;

@@ -2,6 +2,7 @@
 
 #include "QtTheme.hpp"
 #include "TopographicArtwork.hpp"
+#include <QIcon>
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QDockWidget>
@@ -9,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QOperatingSystemVersion>
 #include <QPainter>
 #include <QPointer>
 #include <QToolButton>
@@ -16,10 +18,18 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <windowsx.h>
+#include <dwmapi.h>
 #endif
 
 namespace {
-constexpr int kWindowOutlineWidth = 2;
+/// Windows 11 rounds top-level windows and draws their border itself. Earlier versions cannot, so there the
+/// windows stay square and paint their own outline.
+bool SystemRoundsWindows() {
+  static const bool rounds = QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11;
+  return rounds;
+}
+
+int WindowOutlineWidth() { return SystemRoundsWindows() ? 0 : 2; }
 
 class WindowOutline final : public QWidget {
 public:
@@ -30,7 +40,7 @@ public:
 
 protected:
   void resizeEvent(QResizeEvent*) override {
-    const int edge = kWindowOutlineWidth;
+    const int edge = WindowOutlineWidth();
     setMask(QRegion(rect()) - QRegion(rect().adjusted(edge, edge, -edge, -edge)));
   }
 
@@ -38,9 +48,9 @@ protected:
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
     const bool active = window()->isActiveWindow();
     const QColor edge(QtNeutral(dark, active ? 11 : 9, active ? 13 : 10));
-    const qreal inset = kWindowOutlineWidth / 2.0;
+    const qreal inset = WindowOutlineWidth() / 2.0;
     QPainter painter(this);
-    painter.setPen(QPen(edge, kWindowOutlineWidth));
+    painter.setPen(QPen(edge, WindowOutlineWidth()));
     painter.drawRect(QRectF(rect()).adjusted(inset, inset, -inset, -inset));
   }
 };
@@ -103,11 +113,10 @@ protected:
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const bool secondary = HasSecondaryWindowChrome(m_Window);
     QLinearGradient background(0, 0, width(), height());
-    background.setColorAt(0.0, QColor(QtNeutral(dark, secondary ? 5 : 2, secondary ? 3 : 1)));
-    background.setColorAt(0.55, QColor(QtNeutral(dark, secondary ? 5 : 3, secondary ? 3 : 1)));
-    background.setColorAt(1.0, QColor(QtNeutral(dark, secondary ? 4 : 5, 2)));
+    background.setColorAt(0.0, QColor(QtNeutral(dark, 2, 1)));
+    background.setColorAt(0.55, QColor(QtNeutral(dark, 3, 1)));
+    background.setColorAt(1.0, QColor(QtNeutral(dark, 5, 2)));
     painter.fillRect(rect(), background);
     if (dark) {
       static const QPixmap terrain = [] {
@@ -124,11 +133,9 @@ protected:
         artwork.fillRect(image.rect(), fade);
         return image;
       }();
-      painter.setOpacity(secondary ? 0.45 : 1.0);
       painter.drawPixmap(width() - terrain.width() - 96, -194, terrain);
-      painter.setOpacity(1.0);
     }
-    painter.fillRect(0, height() - 1, width(), 1, QColor(QtNeutral(dark, secondary ? 7 : 5, 4)));
+    painter.fillRect(0, height() - 1, width(), 1, QColor(QtNeutral(dark, 5, 4)));
   }
 
   bool eventFilter(QObject* watched, QEvent* event) override {
@@ -181,8 +188,13 @@ void AddSecondaryTitleBar(QWidget& window) {
 
   auto* strip = new TitleStrip(window);
   auto* row = new QHBoxLayout(strip);
-  row->setContentsMargins(12, 0, 4, 0);
-  row->setSpacing(4);
+  row->setContentsMargins(10, 0, 4, 0);
+  row->setSpacing(8);
+  auto* mark = new QLabel(strip);
+  mark->setObjectName("windowBrandMark");
+  mark->setPixmap(QIcon(QCoreApplication::applicationDirPath() + "/resources/icons/app.ico").pixmap(18, 18));
+  mark->setAttribute(Qt::WA_TransparentForMouseEvents);
+  row->addWidget(mark);
   auto* title = new QLabel(strip);
   title->setObjectName("windowBrandTitle");
   title->setTextFormat(Qt::PlainText);
@@ -197,11 +209,13 @@ void AddSecondaryTitleBar(QWidget& window) {
   window.setWindowFlag(Qt::FramelessWindowHint);
   // Some dialogs rebuild their layouts when they show or when their contents change.
   // Reserve space on the widget itself so those layouts still fit under the title bar.
-  const int edge = kWindowOutlineWidth;
+  const int edge = WindowOutlineWidth();
   window.setContentsMargins(window.contentsMargins() + QMargins(edge, strip->height() + edge, edge, edge));
   strip->setGeometry(edge, edge, qMax(0, window.width() - 2 * edge), strip->height());
-  auto* outline = new WindowOutline(window);
-  outline->setGeometry(window.rect());
+  if (edge > 0) {
+    auto* outline = new WindowOutline(window);
+    outline->setGeometry(window.rect());
+  }
 }
 
 void EnableSecondaryFrame(QWidget& window) {
@@ -219,6 +233,20 @@ void EnableSecondaryFrame(QWidget& window) {
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   }
 }
+
+/// Rounded corners and a theme-coloured border for every GoSurvey window, floating panel and popup. Popups with a
+/// translucent background already paint their own rounded shape. Windows squares a maximized window by itself.
+void RoundWindowCorners(QWidget& window) {
+  if (!SystemRoundsWindows() || window.testAttribute(Qt::WA_TranslucentBackground) || !window.internalWinId()) return;
+  const HWND hwnd = reinterpret_cast<HWND>(window.internalWinId()); // NOLINT(performance-no-int-to-ptr)
+  const bool popup = window.windowType() == Qt::ToolTip || window.windowType() == Qt::Popup;
+  const DWM_WINDOW_CORNER_PREFERENCE corners = popup ? DWMWCP_ROUNDSMALL : DWMWCP_ROUND;
+  DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+  const bool dark = !qApp->property("cadLightTheme").toBool();
+  const QColor edge(QtNeutral(dark, window.isActiveWindow() ? 9 : 7));
+  const COLORREF border = RGB(edge.red(), edge.green(), edge.blue());
+  DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
+}
 #endif
 
 class WindowChromeFilter final : public QObject, public QAbstractNativeEventFilter {
@@ -231,10 +259,13 @@ public:
   bool eventFilter(QObject* watched, QEvent* event) override {
     const auto type = event->type();
     if (type != QEvent::Polish && type != QEvent::Show && type != QEvent::Resize &&
-        type != QEvent::ActivationChange)
+        type != QEvent::ActivationChange && type != QEvent::PaletteChange)
       return false;
     auto* window = qobject_cast<QWidget*>(watched);
     if (!window || !window->isWindow()) return false;
+#ifdef _WIN32
+    if (type == QEvent::Show || type == QEvent::ActivationChange || type == QEvent::PaletteChange) RoundWindowCorners(*window);
+#endif
     if (type == QEvent::Polish && !HasSecondaryWindowChrome(*window)) {
       // Other platforms keep the window manager’s native resize borders.
 #ifdef _WIN32
@@ -244,7 +275,7 @@ public:
       if (auto* strip = window->findChild<QWidget*>("editorTitleBar", Qt::FindDirectChildrenOnly)) {
         auto* outline = window->findChild<QWidget*>("secondaryWindowOutline", Qt::FindDirectChildrenOnly);
         if (type == QEvent::Resize) {
-          strip->resize(qMax(0, window->width() - 2 * kWindowOutlineWidth), strip->height());
+          strip->resize(qMax(0, window->width() - 2 * WindowOutlineWidth()), strip->height());
           if (outline) outline->setGeometry(window->rect());
         }
         if (type == QEvent::ActivationChange && outline) outline->update();

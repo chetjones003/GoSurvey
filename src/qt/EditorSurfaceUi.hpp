@@ -88,18 +88,10 @@ inline QLabel* AddBanner(QVBoxLayout* root, QWidget* parent, const QString& titl
   return banner;
 }
 
-/// The look of every surface dialog: an accent bar beside the title, flat underlined tabs, ruled group
-/// headings and a primary button, all in the topo-line amber (QtTheme.hpp, the same accent as the other Qt dialogs).
+/// The look of every surface dialog: the title in a card like the ones below it.
 inline void StyleDialog(QDialog* dialog) {
   const bool dark = dialog->palette().color(QPalette::Window).lightness() < 128;
-  const QString accent = QString::fromLatin1(QtAccentFor(dark).strong);
-  const QString cardBg = QString(QtNeutral(dark, 3, 1));
-  const QString cardBorder = QString(QtNeutral(dark, 5, 4));
-  dialog->setStyleSheet(QString(
-      "QLabel#surfaceBanner { background:%1; border:1px solid %2; border-left:3px solid %3;"
-      "  border-top-left-radius:2px; border-bottom-left-radius:2px;"
-      "  border-top-right-radius:6px; border-bottom-right-radius:6px; padding:8px 12px; }")
-                            .arg(cardBg, cardBorder, accent));
+  dialog->setStyleSheet("QLabel#surfaceBanner { " + QtCardRules(dark) + " padding:8px 12px; }");
 }
 
 }  // namespace surfaceui

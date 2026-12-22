@@ -4,6 +4,7 @@
 // `surfedit::` services in commands/CadSurfaceEdit — so
 // this file only supplies widgets. Create Surface and Surface Properties are modal; the Surfaces
 // manager (EditorSurfaceManager.cpp) and the Surface Style editor (EditorSurfaceStyles.cpp) follow.
+#include "QtTheme.hpp"
 #include "EditorWindow.hpp"
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "CadSurfaceEdit.hpp"
@@ -179,7 +180,7 @@ void EditorWindow::ShowCreateSurface() {
   auto* error = new QLabel(&dialog);
   error->setObjectName("createSurfaceError");
   error->setWordWrap(true);
-  error->setStyleSheet("color:#c54646;");
+  QtSetTone(error, "error");
   root->addWidget(error);
 
   auto* buttons = new QHBoxLayout;
@@ -315,7 +316,7 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
   auto* nameProblem = new QLabel(nameBox);
   nameProblem->setObjectName("surfacePropsNameProblem");
   nameProblem->setWordWrap(true);
-  nameProblem->setStyleSheet("color:#c54646;");
+  QtSetTone(nameProblem, "error");
   nameForm->addRow(nameProblem);
   infoLayout->addWidget(nameBox);
   auto* styleBox = new QGroupBox("Default styles", info);

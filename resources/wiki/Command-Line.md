@@ -9,7 +9,7 @@ states what it wants, what it did, and why it refused.
 
 | Form | How to get it | What it looks like |
 |---|---|---|
-| **Floating bar** *(default)* | Default | A translucent bar near the bottom of the viewport, with a fading history tail |
+| **Floating bar** *(default)* | Default | A card near the bottom of the viewport, with the last few messages above it |
 | **Classic dock** | **View → Classic command dock** | A docked panel at the bottom of the window |
 
 | Key | Effect |
@@ -31,11 +31,11 @@ registered command.
 
 | Part | What it shows |
 |---|---|
-| **Log** | Everything the program has said. In the floating bar the recent tail is fully opaque and **fades when idle**; `F2` shows the whole thing |
-| **Input** | Where you type. A badge before it names the running command (`COMMAND` when none runs), and the placeholder says what the current step takes, for example *Pick or type a point, or an option* |
-| **Prompt line** | Above the input while a command runs: what the step wants, its default in `<…>`, and its options in the accent colour. Options are **clickable links** that submit that option. The log keeps the command's full wording |
+| **Log** | Everything the program has said. The last few messages sit above the bar and **fade when idle**; `F2` opens the whole log inside the bar. What you typed is in the accent colour and a problem is in red. Drag the **Command log** header to change its height |
+| **Input** | Where you type. The running command's icon and name stand before it (`>_` when none runs), and the placeholder says what the current step takes, for example *Pick or type a point, or an option* |
+| **Prompt line** | Above the input while a command runs: what the step wants, its default in `<…>`, and its options as **buttons**: click one to submit it. The letters to type instead are in the accent colour. The log keeps the command's full wording |
 
-**Right-click the log ▸ Copy log to clipboard** to take a session record away with you — useful
+Choose **Copy all** in the log's header to take a session record away with you — useful
 when reporting a problem.
 
 ---
@@ -49,8 +49,7 @@ Command names are **not case-sensitive**.
 
 ### Autocomplete
 
-Typing opens a suggestion popup **at the crosshair**, not at the command bar, so your eyes stay on
-the drawing.
+Typing opens a list of suggestions above the command bar.
 
 | Key | Effect |
 |---|---|
@@ -60,7 +59,8 @@ the drawing.
 | Click a row | Run it directly |
 | `Esc` | Dismiss the popup |
 
-Each row shows the command **name in capitals**, its icon, and a one-line description.
+Each row shows the command **name in capitals**, its icon, and a one-line description. When a short name
+matched, it follows in brackets: typing `li` lists **LIST (LI)**.
 
 Matching is **prefix-based** and ranked, so the obvious answer comes first:
 
@@ -138,7 +138,8 @@ quoted.
 
 ## Dynamic input
 
-While a point is expected, two live fields follow the crosshair showing world X and Y. `Tab` moves
+A quiet line beside the crosshair says what the step wants. While a point is expected, it also holds two live
+fields showing world X and Y. `Tab` moves
 between them, typing locks a field, `Enter` or a click commits. Prompts expecting a bearing, angle,
 distance, or option show a single field. See [[Coordinate Input]].
 

@@ -180,37 +180,8 @@ QString AdjustmentChromeStyle(bool dark) {
     QTabWidget#adjustmentContextTabs QTabBar, QTabWidget#adjustmentWorkspace QTabBar, QTabWidget#adjustmentResults QTabBar {
       background: transparent;
     }
-    QTabWidget#adjustmentContextTabs QTabBar::tab, QTabWidget#adjustmentWorkspace QTabBar::tab {
-      background: @n3@; color: @n13@; border: 1px solid @n5@; border-radius: 5px;
-      padding: 4px 13px; margin-right: 4px; font-size: 11px; font-weight: 500;
-    }
-    QTabWidget#adjustmentContextTabs QTabBar::tab:hover:!selected, QTabWidget#adjustmentWorkspace QTabBar::tab:hover:!selected {
-      background: @n4@; color: @n18@; border-color: @n6@;
-    }
-    QTabWidget#adjustmentContextTabs QTabBar::tab:selected, QTabWidget#adjustmentWorkspace QTabBar::tab:selected {
-      background: @n5@; color: @n19@; border: 1px solid @n7@; border-bottom: 2px solid @strong@; font-weight: 600;
-    }
-    QTabWidget#adjustmentResults QTabBar::tab {
-      background: transparent; color: @n13@; border: 1px solid transparent; border-radius: 5px;
-      padding: 3px 11px; margin-right: 3px; font-size: 11px; font-weight: 500;
-    }
-    QTabWidget#adjustmentResults QTabBar::tab:hover:!selected {
-      background: @n4@; color: @n18@; border-color: @n6@;
-    }
-    QTabWidget#adjustmentResults QTabBar::tab:selected {
-      background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600;
-    }
     QScrollArea#adjustmentSettingsPane { background: transparent; border: 0; }
     QScrollArea#adjustmentSettingsPane > QWidget > QWidget { background: transparent; }
-    QGroupBox {
-      background: @n3@; border: 1px solid @n5@; border-radius: 6px;
-      margin-top: 12px; padding: 14px 10px 8px 10px;
-    }
-    QGroupBox::title {
-      subcontrol-origin: margin; subcontrol-position: top left; left: 10px;
-      padding: 1px 8px; color: @n19@; font-size: 10.5px; font-weight: 600;
-      background: @n4@; border: 1px solid @n6@; border-radius: 4px;
-    }
     QLabel#adjustmentFiles, QLabel#adjustmentSummary { color: @n17@; font-size: 11px; background: transparent; }
     QLabel#adjustmentReportHeading { color: @n19@; font-size: 11.5px; font-weight: 600; background: transparent; }
     QLabel#adjustmentResidualNote {
@@ -256,12 +227,12 @@ QString AdjustmentChromeStyle(bool dark) {
     QStatusBar::item { border: 0; }
     QStatusBar QLabel { color: @n14@; font-size: 11px; }
     QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    QScrollBar::handle:vertical { background: rgba(130,148,162,85); min-height: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:vertical:hover { background: rgba(164,182,196,150); }
+    QScrollBar::handle:vertical { background: rgba(134,140,150,85); min-height: 28px; border-radius: 3px; margin: 0; }
+    QScrollBar::handle:vertical:hover { background: rgba(168,174,184,150); }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; height: 0; }
     QScrollBar:horizontal { background: transparent; height: 7px; margin: 0 4px 2px 4px; }
-    QScrollBar::handle:horizontal { background: rgba(130,148,162,85); min-width: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:horizontal:hover { background: rgba(164,182,196,150); }
+    QScrollBar::handle:horizontal { background: rgba(134,140,150,85); min-width: 28px; border-radius: 3px; margin: 0; }
+    QScrollBar::handle:horizontal:hover { background: rgba(168,174,184,150); }
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; width: 0; }
   )") : QString::fromLatin1(R"(
     QMainWindow { background: @n2@; color: @n19@; }
@@ -283,37 +254,8 @@ QString AdjustmentChromeStyle(bool dark) {
     QTabWidget#adjustmentContextTabs QTabBar, QTabWidget#adjustmentWorkspace QTabBar, QTabWidget#adjustmentResults QTabBar {
       background: transparent;
     }
-    QTabWidget#adjustmentContextTabs QTabBar::tab, QTabWidget#adjustmentWorkspace QTabBar::tab {
-      background: @n2@; color: @n14@; border: 1px solid @n4@; border-radius: 5px;
-      padding: 4px 13px; margin-right: 4px; font-size: 11px; font-weight: 500;
-    }
-    QTabWidget#adjustmentContextTabs QTabBar::tab:hover:!selected, QTabWidget#adjustmentWorkspace QTabBar::tab:hover:!selected {
-      background: @n3@; color: @n18@; border-color: @n5@;
-    }
-    QTabWidget#adjustmentContextTabs QTabBar::tab:selected, QTabWidget#adjustmentWorkspace QTabBar::tab:selected {
-      background: @n1@; color: @n20@; border: 1px solid @n5@; border-bottom: 2px solid @strong@; font-weight: 600;
-    }
-    QTabWidget#adjustmentResults QTabBar::tab {
-      background: transparent; color: @n13@; border: 1px solid transparent; border-radius: 5px;
-      padding: 3px 11px; margin-right: 3px; font-size: 11px; font-weight: 500;
-    }
-    QTabWidget#adjustmentResults QTabBar::tab:hover:!selected {
-      background: @n2@; color: @n19@; border-color: @n4@;
-    }
-    QTabWidget#adjustmentResults QTabBar::tab:selected {
-      background: @selection@; color: @onTint@; border: 1px solid @strong@; font-weight: 600;
-    }
     QScrollArea#adjustmentSettingsPane { background: transparent; border: 0; }
     QScrollArea#adjustmentSettingsPane > QWidget > QWidget { background: transparent; }
-    QGroupBox {
-      background: @n1@; border: 1px solid @n4@; border-radius: 6px;
-      margin-top: 12px; padding: 14px 10px 8px 10px;
-    }
-    QGroupBox::title {
-      subcontrol-origin: margin; subcontrol-position: top left; left: 10px;
-      padding: 1px 8px; color: @n19@; font-size: 10.5px; font-weight: 600;
-      background: @n2@; border: 1px solid @n4@; border-radius: 4px;
-    }
     QLabel#adjustmentFiles, QLabel#adjustmentSummary { color: @n16@; font-size: 11px; background: transparent; }
     QLabel#adjustmentReportHeading { color: @n19@; font-size: 11.5px; font-weight: 600; background: transparent; }
     QLabel#adjustmentResidualNote {
@@ -359,12 +301,12 @@ QString AdjustmentChromeStyle(bool dark) {
     QStatusBar::item { border: 0; }
     QStatusBar QLabel { color: @n15@; font-size: 11px; }
     QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    QScrollBar::handle:vertical { background: rgba(100,114,128,85); min-height: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:vertical:hover { background: rgba(80,94,108,145); }
+    QScrollBar::handle:vertical { background: rgba(108,112,122,85); min-height: 28px; border-radius: 3px; margin: 0; }
+    QScrollBar::handle:vertical:hover { background: rgba(88,92,102,145); }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; height: 0; }
     QScrollBar:horizontal { background: transparent; height: 7px; margin: 0 4px 2px 4px; }
-    QScrollBar::handle:horizontal { background: rgba(100,114,128,85); min-width: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:horizontal:hover { background: rgba(80,94,108,145); }
+    QScrollBar::handle:horizontal { background: rgba(108,112,122,85); min-width: 28px; border-radius: 3px; margin: 0; }
+    QScrollBar::handle:horizontal:hover { background: rgba(88,92,102,145); }
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; width: 0; }
   )");
   style.replace("@checkmark@", QCoreApplication::applicationDirPath() + "/resources/icons/checkmark_white.svg");

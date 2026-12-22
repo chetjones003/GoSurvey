@@ -16,7 +16,7 @@ struct TerrainContour {
 };
 
 inline QPen ContourPen(bool amber) {
-  QPen pen(amber ? QColor(205, 119, 39, 139) : QColor(42, 98, 123, 168),
+  QPen pen(amber ? QColor(205, 119, 39, 139) : QColor(82, 92, 116, 168),
            amber ? 1.2 : 1.0);
   pen.setCosmetic(true);
   return pen;

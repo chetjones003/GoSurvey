@@ -99,8 +99,8 @@ QIcon MakeToolIcon(ToolGlyph glyph, bool dark) {
   QIcon icon;
   const QColor normal = (glyph == ToolGlyph::Delete)
                             ? (dark ? QColor(232, 122, 114) : QColor(186, 56, 48))
-                            : (dark ? QColor(220, 227, 234) : QColor(42, 50, 60));
-  const QColor disabled = dark ? QColor(QtNeutral(true, 11)) : QColor(168, 176, 186);
+                            : (QColor(QtNeutral(dark, 18)));
+  const QColor disabled = QColor(QtNeutral(dark, 11, 8));
   icon.addPixmap(drawVariant(normal), QIcon::Normal, QIcon::Off);
   icon.addPixmap(drawVariant(disabled), QIcon::Disabled, QIcon::Off);
   return icon;
@@ -301,14 +301,14 @@ class LabelStylePreviewWidget : public QWidget {
     painter.setRenderHint(QPainter::TextAntialiasing, true);
 
     const QRect r = rect();
-    painter.fillRect(r, QColor(22, 27, 34));
+    painter.fillRect(r, QtDefaultModelBackground());
 
     // Projected 3D ground grid on Z = 0 plane.
     constexpr int kExtent = 240;
     constexpr int kStep = 30;
     for (int g = -kExtent; g <= kExtent; g += kStep) {
       const bool major = (g == 0);
-      painter.setPen(QPen(major ? QColor(48, 58, 72) : QColor(33, 40, 50), major ? 1.1 : 1.0));
+      painter.setPen(QPen(major ? QColor(QtNeutral(true, 6)) : QColor(QtNeutral(true, 4)), major ? 1.1 : 1.0));
       painter.drawLine(Project(g, -kExtent, 0.0), Project(g, kExtent, 0.0));
       painter.drawLine(Project(-kExtent, g, 0.0), Project(kExtent, g, 0.0));
     }
@@ -352,10 +352,10 @@ class LabelStylePreviewWidget : public QWidget {
       const QPointF pos = Project(wx, wy, wz);
       if (tilted) {
         const QPointF ground = Project(wx, wy, 0.0);
-        painter.setPen(QPen(QColor(115, 130, 148, 130), 1.0, Qt::DashLine));
+        painter.setPen(QPen(QColor(120, 126, 136, 130), 1.0, Qt::DashLine));
         painter.drawLine(ground, pos);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(115, 130, 148, 150));
+        painter.setBrush(QColor(120, 126, 136, 150));
         painter.drawEllipse(ground, 2.2, 2.2);
       }
 
@@ -419,7 +419,7 @@ class LabelStylePreviewWidget : public QWidget {
         painter.translate(topLeftLocal);
         const double pad = std::clamp(static_cast<double>(part.borderGapIn) * pxPerIn, 2.5, 12.0);
         const QRectF box(-pad, -pad * 0.45, bounds.width() + pad * 2.0, bounds.height() + pad * 0.9);
-        if (part.backgroundMask) painter.fillRect(box, QColor(22, 27, 34, 240));
+        if (part.backgroundMask) painter.fillRect(box, QtDefaultModelBackground());
         if (part.borderVisible) {
           painter.setPen(QPen(partColor, 1.0));
           painter.drawRect(box);
@@ -444,21 +444,21 @@ class LabelStylePreviewWidget : public QWidget {
     // Interactive ViewCube reset button in top-right corner.
     const QRectF topBadge = ViewCubeRect();
     const bool isTop = m_Camera->IsTopView();
-    painter.setPen(QPen(m_HoverCube ? accentHighlight : QColor(74, 84, 98), 1.1));
-    painter.setBrush(m_HoverCube ? QColor(68, 78, 92, 235) : QColor(48, 56, 66, 215));
+    painter.setPen(QPen(m_HoverCube ? accentHighlight : QColor(QtNeutral(true, 8)), 1.1));
+    painter.setBrush(QColor(QtNeutral(true, m_HoverCube ? 7 : 5)));
     painter.drawRoundedRect(topBadge, 4.0, 4.0);
     QFont badgeFont = font();
     badgeFont.setPointSize(7);
     badgeFont.setBold(true);
     painter.setFont(badgeFont);
-    painter.setPen(m_HoverCube ? QColor(255, 240, 220) : QColor(214, 222, 232));
+    painter.setPen(m_HoverCube ? QColor(255, 240, 220) : QColor(QtNeutral(true, 17)));
     painter.drawText(topBadge, Qt::AlignCenter, isTop ? QStringLiteral("TOP") : QStringLiteral("3D"));
 
     // Bottom overlay: WCS on left, subtle navigation hint on right.
     QFont hudFont = font();
     hudFont.setPointSize(7);
     painter.setFont(hudFont);
-    painter.setPen(QColor(112, 124, 138));
+    painter.setPen(QColor(QtNeutral(true, 10)));
     painter.drawText(r.adjusted(10, 0, -10, -8), Qt::AlignLeft | Qt::AlignBottom, QStringLiteral("WCS"));
     painter.drawText(r.adjusted(10, 0, -10, -8), Qt::AlignRight | Qt::AlignBottom,
                      QStringLiteral("Drag: Pan  •  Right-drag: Orbit  •  Wheel: Zoom"));
@@ -467,7 +467,7 @@ class LabelStylePreviewWidget : public QWidget {
       QFont hintFont = font();
       hintFont.setPointSize(9);
       painter.setFont(hintFont);
-      painter.setPen(QColor(154, 166, 180));
+      painter.setPen(QColor(QtNeutral(true, 13)));
       painter.drawText(r, Qt::AlignCenter, QStringLiteral("Label visibility is False"));
     }
   }
@@ -793,7 +793,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
 
   auto* validationLabel = new QLabel(infoCard);
   validationLabel->setObjectName(QStringLiteral("lscValidationLabel"));
-  validationLabel->setStyleSheet(QStringLiteral("color:#e06c5c; font-size:11px;"));
+  QtSetTone(validationLabel, "error");
   validationLabel->setVisible(false);
   infoForm->addRow(QString(), validationLabel);
 
@@ -1165,7 +1165,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
       row->setFlags(Qt::ItemIsEnabled);
       row->setSizeHint(0, QSize(0, 27));
       row->setSizeHint(1, QSize(0, 27));
-      row->setForeground(1, dark ? QColor(200, 212, 224) : QColor(42, 52, 64));
+      row->setForeground(1, QColor(QtNeutral(dark, 16)));
     };
     auto* infoCat = AddCategoryRow(summaryTree, QStringLiteral("Information"), dark);
     addSummaryRow(infoCat, QStringLiteral("Name"), Utf8(working.name));

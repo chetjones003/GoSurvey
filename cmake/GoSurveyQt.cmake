@@ -105,14 +105,14 @@ if(_qt_frontend_prebuilt)
   gosurvey_import_prebuilt_app_lib(gosurvey_qt_frontend
     LINK
       gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg OpenGL::GL
-      glew_static pdfium Windowscodecs winhttp bcrypt ws2_32 advapi32
+      glew_static pdfium Windowscodecs dwmapi winhttp bcrypt ws2_32 advapi32
     DEFINITIONS NOMINMAX QT_NO_KEYWORDS)
 else()
 add_library(gosurvey_qt_frontend STATIC ${GOSURVEY_QT_FRONTEND_SOURCES})
 target_include_directories(gosurvey_qt_frontend PRIVATE src/qt/include src/telemetry)
 target_link_libraries(gosurvey_qt_frontend PUBLIC
   gosurvey_domain gosurvey_qt_text gosurvey_build_commit Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg OpenGL::GL
-  glew_static pdfium Windowscodecs winhttp bcrypt ws2_32 advapi32)
+  glew_static pdfium Windowscodecs dwmapi winhttp bcrypt ws2_32 advapi32)
 target_compile_definitions(gosurvey_qt_frontend PUBLIC NOMINMAX QT_NO_KEYWORDS)
 target_compile_options(gosurvey_qt_frontend PRIVATE /utf-8)
 gosurvey_target_warnings(gosurvey_qt_frontend)

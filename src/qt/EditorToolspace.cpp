@@ -1399,13 +1399,13 @@ QString ToolspaceStyleSheet(bool dark) {
       margin: 4px 1px 4px 0;
     }
     QTreeView[toolspaceTree="true"] QScrollBar::handle:vertical {
-      background: rgba(130, 148, 162, 85);
+      background: rgba(134,140,150, 85);
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QTreeView[toolspaceTree="true"] QScrollBar::handle:vertical:hover {
-      background: rgba(164, 182, 196, 150);
+      background: rgba(168,174,184, 150);
     }
     QTreeView[toolspaceTree="true"] QScrollBar::add-line:vertical,
     QTreeView[toolspaceTree="true"] QScrollBar::sub-line:vertical,
@@ -1583,13 +1583,13 @@ QString ToolspaceStyleSheet(bool dark) {
       margin: 4px 1px 4px 0;
     }
     QTreeView[toolspaceTree="true"] QScrollBar::handle:vertical {
-      background: rgba(100, 114, 128, 80);
+      background: rgba(108,112,122, 80);
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QTreeView[toolspaceTree="true"] QScrollBar::handle:vertical:hover {
-      background: rgba(80, 94, 108, 145);
+      background: rgba(88,92,102, 145);
     }
     QTreeView[toolspaceTree="true"] QScrollBar::add-line:vertical,
     QTreeView[toolspaceTree="true"] QScrollBar::sub-line:vertical,

@@ -1,3 +1,4 @@
+#include "QtTheme.hpp"
 #include "EditorWindow.hpp"
 #include <GoSurvey/Qt/QtTheme.hpp>
 
@@ -217,7 +218,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   zoneDatum->setObjectName("projectZoneDatum");
   auto* zoneError = new QLabel(unitsPage);
   zoneError->setObjectName("projectZoneError");
-  zoneError->setStyleSheet("color:#b23b35;");
+  QtSetTone(zoneError, "error");
   zoneError->setWordWrap(true);
   AddLabeledControl(coordinateGrid, unitsPage, 1, "Category", category);
   AddLabeledControl(coordinateGrid, unitsPage, 2, "Available coordinate systems", system);
@@ -487,7 +488,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
 
   auto* validation = new QLabel(&dialog);
   validation->setObjectName("projectSettingsValidation");
-  validation->setStyleSheet("color:#ad3e36;");
+  QtSetTone(validation, "error");
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   auto* applyButton = buttons->addButton("Apply", QDialogButtonBox::ApplyRole);
   applyButton->setObjectName("projectSettingsApply");

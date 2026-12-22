@@ -169,14 +169,15 @@ stand; a tilted dimension goes into a block laid flat.
 Creates a parallel copy at a distance. Works on **lines, circles, arcs, ellipses, and polylines**.
 
 ```
-OFFSET: Pick line, circle, arc, ellipse, or polyline | ESC cancel
-OFFSET: Type distance then pick side — or through-click (line / circle / arc) | ESC cancel
+OFFSET: Specify offset distance or [Through] | ESC cancel
+OFFSET: Pick line, circle, arc, ellipse, or polyline | Enter to finish | ESC cancel
 OFFSET: Pick side of object (polyline/ellipse use closest edge) | ESC cancel
 ```
 
-1. **Pick the object.**
-2. Either **type a positive distance** and then click the side to offset toward, or **click a
-   through-point** the offset must pass through (lines, circles, and arcs only).
+1. **Type a positive distance**, or choose **Through** (`T`) to click a point the offset must pass through
+   (lines, circles, and arcs only).
+2. **Pick the object.**
+3. **Click the side** to offset toward, or the through-point.
 
 Circles and arcs offset **concentrically**. Polylines and ellipses offset as a whole, using the
 closest edge to decide the side.

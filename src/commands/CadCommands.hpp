@@ -2221,6 +2221,7 @@ std::vector<std::string> FuzzyCommandMatches(const std::string& query, int maxRe
 struct CommandSuggestion {
   std::string name;         ///< primary command name, uppercased (e.g. "LINE")
   std::string description;  ///< short human description shown in parentheses
+  std::string alias;        ///< the alias the query matched, uppercased; empty when the name matched
   bool exactMatch = false;  ///< query exactly names the primary command or one of its aliases
 };
 

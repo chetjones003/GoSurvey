@@ -167,33 +167,10 @@ QTableWidget* MakeTable(QWidget* parent, const char* name, const QStringList& he
   return table;
 }
 
-// The look of the scale dialogs, using the application graphite palette.
+// The application stylesheet does the rest; these dialogs also fill their default button outside a button box.
 QString DialogStyle() {
-  const bool dark = !qApp->property("cadLightTheme").toBool();
-  QString style = QString(
-      "QRadioButton::indicator{width:14px;height:14px;border-radius:8px;border:2px solid @n8/6@;background:@n3/1@;}"
-      "QRadioButton::indicator:checked{border:2px solid @strong@;background:qradialgradient(cx:0.5,cy:0.5,radius:0.5,fx:0.5,fy:0.5,"
-      "stop:0 @strong@,stop:0.5 @strong@,stop:0.6 @n3/1@,stop:1 @n3/1@);}"
-      "QCheckBox::indicator{width:15px;height:15px;border:2px solid @n8/6@;border-radius:3px;background:@n3/1@;}"
-      "QCheckBox::indicator:checked{background:@strong@;border-color:@strong@;image:url(@checkmark@);}"
-      "QDialog{background:@n4/2@;} QLabel{color:@n19@;} QLabel:disabled{color:@n13/12@;} QCheckBox,QRadioButton{color:@n19@;}"
-      "QGroupBox{background:@n5/3@;border:1px solid @n6/5@;border-radius:8px;margin-top:14px;padding:5px;color:@n19@;}"
-      "QGroupBox::title{subcontrol-origin:margin;left:12px;padding:0 6px;color:@strong@;font-weight:600;}"
-      "QPushButton{background:@n5/3@;border:1px solid @n6@;border-radius:5px;padding:3px 10px;color:@n19@;}"
-      "QPushButton:hover{background:@n6/4@;} QPushButton:disabled{color:@n11/12@;background:@n4/2@;}"
-      "QPushButton:default{background:@fill@;color:white;border-color:@strong@;font-weight:600;}"
-      "QLineEdit,QDoubleSpinBox,QSpinBox,QComboBox{background:@n3/1@;border:1px solid @n6@;border-radius:4px;padding:1px 5px;color:@n20/19@;}"
-      "QLineEdit:focus,QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus{border:1px solid @strong@;}"
-      "QComboBox QAbstractItemView{background:@n3/1@;color:@n20/19@;selection-background-color:@fill@;}"
-      "QTableWidget{background:@n4/2@;alternate-background-color:@n5/3@;border:1px solid @n6/5@;color:@n17@;"
-      "selection-background-color:@tint@;selection-color:white;}"
-      "QHeaderView::section{background:@n5/3@;color:@n19@;padding:3px 8px;border:0;border-right:1px solid @n6@;font-weight:600;}"
-      "QTabWidget::pane{border:1px solid @n6/5@;background:@n4/2@;} QTabBar::tab{padding:3px 10px;background:@n4/3@;color:@n17@;"
-      "border-top-left-radius:6px;border-top-right-radius:6px;margin-right:2px;}"
-      "QTabBar::tab:selected{background:@n5/3@;color:@n20/19@;border-bottom:2px solid @strong@;font-weight:600;}");
-  style.replace("@checkmark@", QCoreApplication::applicationDirPath() + "/resources/icons/checkmark_white.svg");
-  style += QtInputSubcontrolStyle(dark);
-  return QtApplyTheme(style, dark);
+  return QtApplyTheme("QPushButton:default{background:@fill@;color:white;border-color:@strong@;font-weight:600;}",
+                      !qApp->property("cadLightTheme").toBool());
 }
 
 void StyleDialog(QDialog& dialog, QVBoxLayout* layout) {
