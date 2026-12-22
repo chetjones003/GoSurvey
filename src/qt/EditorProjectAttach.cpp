@@ -4,7 +4,7 @@
 // shared `RequestProjectAttach` queues `projectAttachPrompt`. This file asks the question and hands the
 // answer to `CompleteProjectAttach`, which copies or links the file and goes on with the attach that
 // asked. The file rules and the follow-up live in commands/ProjectFiles, shared with the Qt application.
-#include "FullPrecisionSpinBox.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "EditorWindow.hpp"
 #include "QtTheme.hpp"
 #include "ProjectFiles.hpp"

@@ -9,7 +9,7 @@
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
-#include "FullPrecisionSpinBox.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "SurfaceStyle.hpp"
 #include <GoSurvey/Terrain/surfacestats.hpp>
 #include "GoSurvey/Survey/SurveyPointStyleEdit.hpp"

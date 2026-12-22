@@ -1,6 +1,5 @@
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
-#include "FullPrecisionSpinBox.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "GoSurvey/Qt/PdfWindow.hpp"
 #include "PdfPlot.hpp"
@@ -25,6 +24,7 @@
 #include "GoSurvey/Document/PlotScales.hpp"
 #include "StylePreview.hpp"
 #include "StyleEditors.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include <QDialog>
 #include <QApplication>
 #include <QDialogButtonBox>

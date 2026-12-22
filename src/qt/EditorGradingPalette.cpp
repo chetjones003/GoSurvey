@@ -1,5 +1,5 @@
 #include "EditorWindow.hpp"
-#include "FullPrecisionSpinBox.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 
 #include <QComboBox>
 #include <QDialog>
