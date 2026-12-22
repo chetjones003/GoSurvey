@@ -50,6 +50,9 @@ struct GradingPlanCounts {
 /// ADR-0019: writes the trial \p move back to the drawing as one undo step: raises the baselines and the other
 /// source lines, rewrites each re-run daylight line, and replaces the group at \p groupIx, storing \p settings on it.
 /// Changes nothing, and says why in \p log, when the trial fails or a source line has changed since \p plan was made.
+/// With \p drainage (ADR-0020), writes its regraded trial instead: the infills' spots, their own boundary lines and new
+/// ridge and valley feature lines.
+struct GradingDrainageOutcome;
 bool ApplyGradingOptimization(AppCommandState& st, size_t groupIx, const GradingOptimizationPlan& plan,
                               const GradingMove& move, const CadGradingOptimizeSettings& settings,
-                              std::vector<std::string>& log);
+                              std::vector<std::string>& log, const GradingDrainageOutcome* drainage = nullptr);

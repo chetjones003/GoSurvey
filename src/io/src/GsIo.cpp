@@ -1349,8 +1349,11 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
           return std::isfinite(v) && (allowZero ? v >= 0.0 : v > 0.0);
         };
         if (!g.is_object() || !positive("toleranceFt3", false) || !positive("pondingMinDepthFt", true) ||
-            !positive("searchSeconds", false) ||
-            (g.contains("rigid") && !g["rigid"].is_boolean())) {
+            !positive("searchSeconds", false) || !positive("drainageSpacingFt", false) ||
+            !positive("drainageSmoothness", true) ||
+            (g.contains("drainageSmoothness") && g["drainageSmoothness"].get<double>() > 1.0) ||
+            (g.contains("rigid") && !g["rigid"].is_boolean()) ||
+            (g.contains("drainage") && !g["drainage"].is_boolean())) {
           log.push_back("Invalid grading optimization settings in drawing.");
           return false;
         }
@@ -1370,6 +1373,49 @@ bool ValidateDocumentJson(const json& doc, std::vector<std::string>& log) {
         if (row.contains("infill") && !row["infill"].is_boolean()) {
           log.push_back("Invalid grading group member in drawing.");
           return false;
+        }
+        if (row.contains("spots")) {
+          const auto& spots = row["spots"];
+          if (!row.value("infill", false) || !spots.is_array() || spots.size() % 3 != 0 ||
+              !std::all_of(spots.begin(), spots.end(), [](const json& v) {
+                return v.is_number() && std::isfinite(v.get<double>());
+              })) {
+            log.push_back("Invalid grading spot elevations in drawing.");
+            return false;
+          }
+        }
+        if (row.contains("outlets")) {
+          const auto& outlets = row["outlets"];
+          if (!row.value("infill", false) || !outlets.is_array() ||
+              !std::all_of(outlets.begin(), outlets.end(), [](const json& outlet) {
+                return outlet.is_array() && outlet.size() == 4 &&
+                       std::all_of(outlet.begin(), outlet.end(), [](const json& v) {
+                         return v.is_number() && std::isfinite(v.get<double>());
+                       });
+              })) {
+            log.push_back("Invalid grading outlets in drawing.");
+            return false;
+          }
+        }
+        if (row.contains("breaklines") || row.contains("breaklineIds") || row.contains("valleyLines")) {
+          const json* lines = row.contains("breaklines") ? &row["breaklines"] : nullptr;
+          const json* ids = row.contains("breaklineIds") ? &row["breaklineIds"] : nullptr;
+          const bool ok =
+              row.value("infill", false) && lines && ids && lines->is_array() && ids->is_array() &&
+              lines->size() == ids->size() &&
+              (!row.contains("valleyLines") ||
+               (row["valleyLines"].is_number_unsigned() && row["valleyLines"].get<size_t>() <= ids->size())) &&
+              std::all_of(ids->begin(), ids->end(), [](const json& v) { return v.is_number_unsigned(); }) &&
+              std::all_of(lines->begin(), lines->end(), [](const json& line) {
+                return line.is_array() && line.size() >= 6 && line.size() % 3 == 0 &&
+                       std::all_of(line.begin(), line.end(), [](const json& v) {
+                         return v.is_number() && std::isfinite(v.get<double>());
+                       });
+              });
+          if (!ok) {
+            log.push_back("Invalid grading ridge or valley lines in drawing.");
+            return false;
+          }
         }
         CadGradingGroupMember::Mode mode{};
         CadGradingGroupMember::Edge edge{};

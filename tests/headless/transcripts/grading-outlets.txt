@@ -1,0 +1,72 @@
+# Issue #1784: the member has a one-way fall to its west edge. An unmarked edge does not drain.
+NEW
+CMD FEATURELINE Lot Edge
+CMD 0,0,100
+CMD 20,0,102
+CMD 20,20,102
+CMD 0,20,100
+CMD CLOSE
+ESC
+CMD SELECT
+ESC
+BOX -5 -5 25 25 WINDOW
+CMD GRADINGINFILL Lot
+CMD SELECT
+ESC
+
+CMD GRADINGGROUP Lot, Flow 15 8, Lot Edge
+EXPECT LOG "flow is blocked without reaching a drain or marked outlet"
+CMD GRADINGGROUP Lot, Outlet 0 0 0 20, Lot Edge
+CMD GRADINGGROUP Lot, Flow, Lot Edge
+EXPECT LOG "estimated drainage area for outlet 1: 400.0000 ft2"
+EXPECT LOG "estimated blocked area: 0.0000 ft2"
+CMD GRADINGGROUP Lot, Unoutlet 0 0 0 20, Lot Edge
+CMD GRADINGGROUP Lot, Outlet 0 6 0 10, Lot Edge
+CMD GRADINGGROUP Lot, Flow 15 8, Lot Edge
+EXPECT LOG "flow reaches outlet 1"
+CMD GRADINGGROUP Lot, Flow 15 15, Lot Edge
+EXPECT LOG "flow is blocked without reaching a drain or marked outlet"
+CMD GRADINGGROUP Lot, Outlet 2 2 3 3, Lot Edge
+EXPECT LOG "an edge outlet must lie on one member edge"
+
+CMD GRADINGGROUP Lot, Outlet 8 15, Lot Edge
+CMD GRADINGGROUP Lot, Flow 15 15, Lot Edge
+EXPECT LOG "flow reaches outlet 2"
+SAVEAS %OUT%/grading-outlets.dwg
+NEW
+OPEN %OUT%/grading-outlets.dwg
+CMD GRADINGGROUP Lot, Flow 15 15, Lot Edge
+EXPECT LOG "flow reaches outlet 2"
+CMD GRADINGGROUP Lot, Unoutlet 10 0, Lot Edge
+EXPECT LOG "no outlet at that position"
+CMD GRADINGGROUP Lot, Unoutlet 0 10 0 6, Lot Edge
+CMD GRADINGGROUP Lot, Flow 15 8, Lot Edge
+EXPECT LOG "flow is blocked without reaching a drain or marked outlet"
+CMD DRAIN Inlet, 8, 8
+CMD GRADINGGROUP Lot, Flow 15 8, Lot Edge
+EXPECT LOG "flow reaches drain "Inlet""
+CHECK ALL
+
+# Typing a state-plane point establishes a local origin in this previously small drawing.
+CMD GRADINGGROUP Lot, Spot 10 10 101, Lot Edge
+CMD GRADINGGROUP Lot, Outlet 0 6 0 10, Lot Edge
+CMD GRADINGGROUP Lot, Lock 0 0
+CMD GRADINGRULE Lot, Elevation, 10, 10, 101
+CMD LINE
+CMD 2000000,500000
+ESC
+EXPECT LOG "origin shifted for precision"
+CMD SURFACEREBUILD Lot
+CMD GRADINGGROUP Lot, Flow, Lot Edge
+EXPECT LOG "estimated drainage area for outlet 2: 125.0000 ft2"
+CMD GRADINGGROUP Lot, List
+EXPECT LOG "spot: 10.0000, 10.0000, 101.0000"
+EXPECT LOG "outlet 2: 0.0000, 6.0000 to 0.0000, 10.0000"
+EXPECT LOG "  lock: "Lot Edge" vertex at 0.0000, 0.0000, elevation 100.0000"
+CMD GRADINGRULE Lot, List
+EXPECT LOG "  2. Must - Elevation 101.0000 at (10.0000, 10.0000)"
+CMD DRAIN Inlet, 8, 8, Rim 500
+CMD GRADINGGROUP Lot, Flow 15 8, Lot Edge
+EXPECT LOG "drain "Inlet" is excluded because its rim does not meet the grade"
+EXPECT LOG "flow reaches outlet 2"
+CHECK ALL

@@ -36,6 +36,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -101,6 +102,7 @@ struct Hooks {
 struct ShownAnswer {
   std::shared_ptr<const GradingOptimizationPicture> picture;
   GradingAnswer answer;
+  std::shared_ptr<const GradingDrainedAnswer> drained;  ///< ADR-0020: set when Drainage regraded it
 };
 
 class GradingOptimizerWindow final : public QDialog {
@@ -220,6 +222,25 @@ private:
     form->addRow("Target within ±", m_ToleranceYd3);
     form->addRow("Report water deeper than", m_PondingFt);
     form->addRow("Search for at most", m_Seconds);
+    // ADR-0020: after the search, regrade each Auto infill point by point so every point drains.
+    m_Drainage = new QCheckBox("Regrade infills so every point drains", inputs);
+    m_Drainage->setToolTip("After the search, regrade each infill whose mode is Auto point by point, so water from "
+                           "every point reaches a drain or a marked outlet, with the net still on target.\nApply "
+                           "writes the points as spot elevations and draws the valleys and ridges as feature lines.");
+    form->addRow(m_Drainage);
+    m_SpacingFt = new QDoubleSpinBox(inputs);
+    m_SpacingFt->setRange(1.0, 1000.0);
+    m_SpacingFt->setDecimals(1);
+    m_SpacingFt->setValue(10.0);
+    m_SpacingFt->setSuffix(" ft");
+    m_SpacingFt->setToolTip("How far apart the regraded points are. Closer points follow the ground better and take "
+                            "longer.");
+    m_Smooth = new QSlider(Qt::Horizontal, inputs);
+    m_Smooth->setRange(0, 100);
+    m_Smooth->setValue(50);
+    m_Smooth->setToolTip("Left: least earthwork. Right: the smoothest surface, with no washboard ridges.");
+    form->addRow("Point spacing", m_SpacingFt);
+    form->addRow("Smoothness", m_Smooth);
     leftBox->addWidget(inputs);
 
     // The three best answers, to flip between before Apply.
@@ -317,6 +338,15 @@ private:
     connect(m_ToleranceYd3, &QDoubleSpinBox::valueChanged, this, [this] { Rerun(); });
     connect(m_PondingFt, &QDoubleSpinBox::valueChanged, this, [this] { Rerun(); });
     connect(m_Seconds, &QDoubleSpinBox::valueChanged, this, [this] { Rerun(); });
+    connect(m_Drainage, &QCheckBox::toggled, this, [this](bool on) {
+      m_SpacingFt->setEnabled(on);
+      m_Smooth->setEnabled(on);
+      Rerun();
+    });
+    connect(m_SpacingFt, &QDoubleSpinBox::valueChanged, this, [this] { Rerun(); });
+    connect(m_Smooth, &QSlider::valueChanged, this, [this] { Rerun(); });
+    m_SpacingFt->setEnabled(false);
+    m_Smooth->setEnabled(false);
     connect(m_AnswerGroup, &QButtonGroup::idClicked, this, [this](int id) { ShowAnswer(id); });
     connect(m_Run, &QPushButton::clicked, this, [this] { Start(); });
     connect(m_Stop, &QPushButton::clicked, this, [this] {
@@ -555,11 +585,17 @@ private:
     const CadSurface* surface = GroupSurface();
     if (!surface) return;
     const CadGradingOptimizeSettings& g = surface->gradingOptimize;
-    const QSignalBlocker b1(m_Redaylight), b2(m_ToleranceYd3), b3(m_PondingFt), b4(m_Seconds);
+    const QSignalBlocker b1(m_Redaylight), b2(m_ToleranceYd3), b3(m_PondingFt), b4(m_Seconds), b5(m_Drainage),
+        b6(m_SpacingFt), b7(m_Smooth);
     m_Redaylight->setChecked(!g.rigid);
     m_ToleranceYd3->setValue(g.toleranceFt3 / kCubicFeetPerCubicYard);
     m_PondingFt->setValue(g.pondingMinDepthFt);
     m_Seconds->setValue(g.searchSeconds);
+    m_Drainage->setChecked(g.drainage);
+    m_SpacingFt->setValue(g.drainageSpacingFt);
+    m_Smooth->setValue(static_cast<int>(std::lround(g.drainageSmoothness * 100.0)));
+    m_SpacingFt->setEnabled(g.drainage);
+    m_Smooth->setEnabled(g.drainage);
   }
 
   void SyncWithDrawing() {
@@ -608,7 +644,7 @@ private:
     const int row = m_Rules->currentRow();
     if (row < 0 || static_cast<size_t>(row) >= m_RuleRows.size()) return nullptr;
     const GradingRuleStatus& r = m_RuleRows[static_cast<size_t>(row)];
-    if (r.number <= 0) return nullptr;  // a drain's own rule: change the drain instead
+    if (r.number <= 0) return nullptr;  // a drain's own rule or the Drainage default: change the drain or add a rule
     return &r;
   }
 
@@ -663,6 +699,9 @@ private:
     s.pondingMinDepthFt = m_PondingFt->value();
     s.rigid = !m_Redaylight->isChecked();
     s.searchSeconds = m_Seconds->value();
+    s.drainage = m_Drainage->isChecked();
+    s.drainageSpacingFt = m_SpacingFt->value();
+    s.drainageSmoothness = m_Smooth->value() / 100.0;
     return s;
   }
 
@@ -689,6 +728,7 @@ private:
     m_Scene.ponding = {};
     m_Scene.haveVolumes = false;
     m_Scene.moveNote.clear();
+    m_Scene.answerLines.clear();
     m_Scene.finished = false;
     m_Apply->setEnabled(false);
     m_Progress->setValue(0);
@@ -738,7 +778,7 @@ private:
     }
     // ADR-0019: every trial moves the units by their modes and locks, from sources resolved here on the UI thread.
     std::shared_ptr<const GradingOptimizationPlan> plan =
-        PrepareGradingOptimizationPlan(m_State, in.groupName, !m_Redaylight->isChecked(), &why);
+        PrepareGradingOptimizationPlan(m_State, in.groupName, !m_Redaylight->isChecked(), &why, m_Drainage->isChecked());
     if (!plan) {
       refuse(why);
       return;
@@ -802,14 +842,41 @@ private:
           SearchGradingGroup(*plan, *in.ground, in.targetNetFt3, settings, &m_StopSearch, onCandidate);
       // The kept answers, judged on the fine raster as GRADINGOPTIMIZE reports them, and pictured.
       std::vector<ShownAnswer> shown;
-      for (GradingAnswer& a : result.answers) {
+      for (size_t n = 0; n < result.answers.size(); ++n) {
+        GradingAnswer& a = result.answers[n];
         if (m_Abort.load()) return;
+        if (settings.drainage) {  // ADR-0020: the answer as Apply would write it, regraded point by point
+          if (!shown.empty() && m_StopSearch.load()) break;
+          QMetaObject::invokeMethod(
+              this, [this, id, n] { OnDraining(id, n); }, Qt::QueuedConnection);
+          auto drained = std::make_shared<const GradingDrainedAnswer>(
+              DrainGradingAnswer(*plan, *in.ground, a, in.targetNetFt3, settings, &m_StopSearch));
+          if (m_Abort.load()) return;
+          if (!shown.empty() && m_StopSearch.load() && !drained->ran) break;
+          std::shared_ptr<const GradingOptimizationPicture> pic;
+          if (drained->ran) {
+            a = drained->answer;
+            if (auto p = GoSurvey::Terrain::RepictureGradingDesign(*base, drained->tin->vertsXyz, drained->tin->indices,
+                                                                   &m_Abort);
+                p.cols > 0)
+              pic = std::make_shared<const GradingOptimizationPicture>(std::move(p));
+          }
+          shown.push_back({drained->ran ? pic : picture(a.move), a, drained});
+          continue;
+        }
         bool ok = false;
         std::string why;
         GradingAnswer fine = JudgeGradingAnswer(*plan, *in.ground, a.move, settings.pondingMinDepthFt,
                                                 GoSurvey::Terrain::kGradingOptimizationPictureCells, &ok, &why);
         if (ok) a.rules = fine.rules;
-        shown.push_back({picture(a.move), a});
+        shown.push_back({picture(a.move), a, nullptr});
+      }
+      if (settings.drainage) {
+        std::stable_sort(shown.begin(), shown.end(), [](const ShownAnswer& a, const ShownAnswer& b) {
+          return GradingDrainedBetter(*a.drained, *b.drained);
+        });
+        result.answers.clear();
+        for (const auto& s : shown) result.answers.push_back(s.answer);
       }
       QMetaObject::invokeMethod(this, [this, id, result, shown] { OnFinished(id, result, shown); },
                                 Qt::QueuedConnection);
@@ -841,6 +908,12 @@ private:
       ShowStatus("Searching… tried " + QString::number(m_Scene.candidates.size()) + " answers; the views show the latest.",
                  false);
     m_Chart->update();
+  }
+
+  void OnDraining(int id, size_t n) {
+    if (id != m_RunId) return;
+    if (!m_StopSearch.load())
+      ShowStatus("Regrading answer " + QString::number(n + 1) + " point by point so every point drains…", false);
   }
 
   void OnFinished(int id, const GradingSearchResult& result, const std::vector<ShownAnswer>& shown) {
@@ -885,7 +958,12 @@ private:
     m_Scene.shownAnswer = n;
     if (QAbstractButton* b = m_AnswerGroup->button(n)) b->setChecked(true);
     m_Scene.moved = s.picture;
-    ShowFigures(s.answer, true);
+    m_Scene.answerLines.clear();
+    if (s.drained) {
+      for (const auto& v : s.drained->valleys) m_Scene.answerLines.push_back({SceneLine::Kind::Valley, v});
+      for (const auto& r : s.drained->ridges) m_Scene.answerLines.push_back({SceneLine::Kind::Ridge, r});
+    }
+    ShowFigures(s.answer, true, s.drained.get());
     ShowRules(s.answer.rules, true);
     ShowMemberMoves(DescribeGradingMemberMoves(*m_Searched.plan, s.answer.move, m_State.displayLinearPrecision));
 
@@ -896,7 +974,21 @@ private:
                                                      QString::number(m_Answers.size()) + ": "
                                                : QString();
     const QString result = m_Result.cancelled ? "Stopped early. " : QString();
-    if (s.answer.changeFt == 0.0)
+    if (s.drained && !s.drained->ran)
+      ShowStatus(result + which + QString::fromStdString(s.drained->report.empty() ? std::string() : s.drained->report.front()),
+                 true);
+    else if (s.drained && !s.drained->meetsNet)
+      ShowStatus(result + which + "the drainage answer misses the net target.", true);
+    else if (s.drained && brokenMust > 0)
+      ShowStatus(result + which + "the regraded group breaks " + QString::number(brokenMust) +
+                     " Must rule(s) (see Rules). You can still apply it.",
+                 true);
+    else if (s.drained)
+      ShowStatus(result + which + "regraded so " + QString::number(s.drained->draining) + " of " +
+                     QString::number(s.drained->points) + " points drain; it moves " +
+                     Yd3(s.answer.cutFt3 + s.answer.fillFt3, m_Scene.precision) + " of earth. Apply to write it.",
+                 s.drained->draining < s.drained->points);
+    else if (s.answer.changeFt == 0.0)
       ShowStatus(result + which + "the group already meets the target as drawn. Nothing to apply.", false);
     else if (brokenMust > 0)
       ShowStatus(result + which + "no answer keeps every Must rule; this one breaks " + QString::number(brokenMust) +
@@ -908,16 +1000,18 @@ private:
                      ". Apply to move the group.",
                  broken > 0);
     const QString blocked = ApplyBlockedReason();
-    if (s.answer.changeFt != 0.0 && !blocked.isEmpty()) ShowStatus(m_Status->text() + " " + blocked, true);
-    m_Apply->setEnabled(s.answer.changeFt != 0.0 && blocked.isEmpty());
+    if ((s.answer.changeFt != 0.0 || s.drained) && !blocked.isEmpty()) ShowStatus(m_Status->text() + " " + blocked, true);
+    const bool changes = s.drained ? s.drained->ran && s.drained->meetsNet : s.answer.changeFt != 0.0;
+    m_Apply->setEnabled(changes && blocked.isEmpty());
     m_Apply->setToolTip(brokenMust > 0 ? "Apply this answer although it breaks a Must rule. One undo puts it back."
                                        : "Move the group by this answer. One undo puts it back.");
     if (m_Apply->isEnabled()) m_Apply->setFocus();
     RepaintViews();
   }
 
-  // The figures for answer \p a; the drainage is checked only for a settled answer.
-  void ShowFigures(const GradingAnswer& a, bool settled) {
+  // The figures for answer \p a; the drainage is checked only for a settled answer, and with \p drained it is how
+  // many of the regraded points drain.
+  void ShowFigures(const GradingAnswer& a, bool settled, const GradingDrainedAnswer* drained = nullptr) {
     const int vp = m_Scene.precision;
     m_Scene.haveVolumes = true;
     m_Scene.cutFt3 = a.cutFt3;
@@ -951,6 +1045,14 @@ private:
     }
     m_Scene.ponding = GoSurvey::Terrain::FindGradingPonding(*m_Scene.moved, 0.0, m_PondingFt->value(),
                                                             GradingDrainOutletsXy(m_State));
+    if (drained && drained->ran) {
+      const bool all = drained->draining == drained->points;
+      m_TileDrainage.value->setText(QString::number(drained->draining) + " of " + QString::number(drained->points));
+      m_TileDrainage.value->setStyleSheet(all ? QString() : warn);
+      m_TileDrainage.note->setText("points drain · " + QString::number(drained->valleys.size()) + " valley(s), " +
+                                   QString::number(drained->ridges.size()) + " ridge(s)");
+      return;
+    }
     const bool wet = !m_Scene.ponding.ponds.empty();
     m_TileDrainage.value->setText(wet ? "Holds water" : "Drains");
     m_TileDrainage.value->setStyleSheet(wet ? warn : QString());
@@ -967,7 +1069,7 @@ private:
       const GradingRuleStatus& r = rules[i];
       QString status = "—";
       if (judged) status = r.met ? QString("met") : "broken: " + QString::fromStdString(r.detail);
-      const QStringList cells = {r.number > 0 ? QString::number(r.number) : QString("drain"),
+      const QStringList cells = {r.number > 0 ? QString::number(r.number) : QString(r.type == "Drain rim" ? "drain" : "default"),
                                  QString::fromStdString(r.type),  QString::fromStdString(r.appliesTo),
                                  QString::fromStdString(r.value), r.must ? QString("Must") : QString("Should"),
                                  status};
@@ -992,6 +1094,12 @@ private:
       m_Scene.markers.push_back({Marker::Kind::Drain, d.x, d.y, 0.0, QString::fromStdString(d.name)});
       if (d.fixedRim) m_Scene.markers.push_back({Marker::Kind::Lock, d.x, d.y, 0.0, QString()});
     }
+    m_Scene.ruleLines.clear();
+    for (const CadGradingGroupMember& m : group->gradingMembers)
+      for (const auto& o : m.outlets) {
+        if (o[0] == o[2] && o[1] == o[3]) m_Scene.markers.push_back({Marker::Kind::Outlet, o[0], o[1], 0.0, "outlet"});
+        else m_Scene.ruleLines.push_back({SceneLine::Kind::Outlet, {o[0], o[1], 0.0, o[2], o[3], 0.0}});
+      }
     for (const CadGradingRule& r : EffectiveGradingRules(*group)) {
       if (r.kind != CadGradingRule::Kind::Fall) continue;
       double tx = r.x1, ty = r.y1;
@@ -1063,8 +1171,9 @@ private:
       return;
     }
     m_Log.push_back("Command: GRADINGOPTIMIZE (Grading Optimization window, answer " + std::to_string(n + 1) + ")");
+    const auto& drained = m_Answers[static_cast<size_t>(n)].drained;
     FinishGradingOptimization(m_State, Group().toStdString(), *m_Searched.plan, *m_Searched.in.ground, m_Result,
-                              static_cast<size_t>(n), Settings(), false, m_Log);
+                              static_cast<size_t>(n), Settings(), false, m_Log, drained ? drained->outcome.get() : nullptr);
     if (m_Hooks.refresh) m_Hooks.refresh();
     close();
   }
@@ -1151,6 +1260,9 @@ private:
   QDoubleSpinBox* m_ToleranceYd3 = nullptr;
   QDoubleSpinBox* m_PondingFt = nullptr;
   QDoubleSpinBox* m_Seconds = nullptr;
+  QCheckBox* m_Drainage = nullptr;
+  QDoubleSpinBox* m_SpacingFt = nullptr;
+  QSlider* m_Smooth = nullptr;
   QButtonGroup* m_AnswerGroup = nullptr;
   Tile m_TileWork, m_TileNet, m_TileCut, m_TileFill, m_TileRules, m_TileDrainage;
   QTabWidget* m_SideTabs = nullptr;

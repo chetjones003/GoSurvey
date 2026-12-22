@@ -66,6 +66,8 @@ void RepeatLastCommand(AppCommandState& st, std::vector<std::string>& log);
 
 /// Removes selected entities from the drawing and clears selection. No-op if selection empty.
 void EraseCadAnnotationAtIndex(AppCommandState& st, size_t annIndex);
+/// Removes feature line \p fi with its vertices, flags and attributes; later lines move down one slot.
+void EraseFeatureLineByIndex(AppCommandState& st, int fi);
 void DeleteSelectedSurveyPoints(AppCommandState& st, std::vector<std::string>& log);
 void SyncSurveyPointLinkedMtextSelection(AppCommandState& st, int surveyPointIndex);
 void ApplyLinkedSurveyForAnnotationPick(AppCommandState& st, int annIndex, bool keyShift);

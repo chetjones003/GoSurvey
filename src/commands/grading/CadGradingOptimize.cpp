@@ -2,6 +2,7 @@
 
 #include "CadCommandsInternal.hpp"
 #include "grading/CadGradingDaylight.hpp"
+#include "grading/CadGradingPlanInternal.hpp"
 #include "grading/CadGradingSyntax.hpp"
 #include "surface/CadSurfaceInternal.hpp"
 
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -32,7 +34,7 @@ Solved Solve(const AppCommandState& st, const std::string& groundName, const std
   Solved s;
   std::string why;
   if (!PrepareGradingOptimization(st, groundName, groupName, targetNetYd3, &s.in, &why) ||
-      !(s.plan = PrepareGradingOptimizationPlan(st, groupName, settings.rigid, &why))) {
+      !(s.plan = PrepareGradingOptimizationPlan(st, groupName, settings.rigid, &why, settings.drainage))) {
     s.search.message = why;
     return s;
   }
@@ -59,13 +61,33 @@ void ReportRules(const std::vector<GradingRuleStatus>& statuses, std::vector<std
     }
     ++broken;
     if (s.must) ++brokenMust;
-    const std::string which = s.number > 0 ? "rule " + std::to_string(s.number) : std::string("drain rule");
+    // Rules the user did not number: a drain's rim, or the Drainage default.
+    const std::string which = s.number > 0 ? "rule " + std::to_string(s.number)
+                                           : std::string(s.type == "Drain rim" ? "drain rule" : "default rule");
     log.push_back(std::string("GRADINGOPTIMIZE - ") + (s.must ? "Must " : "Should ") + which + " broken: " + s.label +
                   " (" + s.detail + ").");
   }
   if (statuses.empty()) return;
   log.push_back("GRADINGOPTIMIZE - rules: " + std::to_string(met) + " met, " + std::to_string(broken) + " broken" +
                 (brokenMust > 0 ? " (" + std::to_string(brokenMust) + " Must)" : std::string()) + ".");
+}
+
+// ADR-0020: how many points Drainage regraded, how many of them drain, and the lines it drew.
+void ReportDrainage(const GradingDrainageOutcome& d, const GradingOptimizationPlan& plan, std::vector<std::string>& log) {
+  for (const GradingDrainedMember& m : d.members) {
+    const std::string lines = std::to_string(m.valleys.size()) + (m.valleys.size() == 1 ? " valley, " : " valleys, ") +
+                              std::to_string(m.ridges.size()) + (m.ridges.size() == 1 ? " ridge" : " ridges");
+    log.push_back("GRADINGOPTIMIZE - drainage on \"" + plan.memberNames[m.member] + "\": " +
+                  std::to_string(m.draining) + " of " + std::to_string(m.points) + " points drain to an outlet; " +
+                  lines + ".");
+  }
+  if (d.unreachable > 0)
+    log.push_back("GRADINGOPTIMIZE - drainage: " + std::to_string(d.unreachable) +
+                  " point(s) have no path to an outlet they may use. Add a drain or an outlet.");
+  if (!d.succeeded)
+    log.push_back("GRADINGOPTIMIZE - drainage: not every condition is met" +
+                  (d.message.empty() ? std::string(".") : "; " + d.message) + " The worst miss is " +
+                  FormatLinear(d.worstMissFt, 3) + " ft.");
 }
 
 // A warning when \p design moved by \p offset leaves water standing once the drains let theirs out, or empty when it
@@ -141,15 +163,18 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
       ". The target is fill minus cut; leave it out to balance. Redaylight re-runs side slopes to the ground as the group moves; Rigid keeps every footprint where "
       "it is. Tolerance is how close to the target counts as met (default 0.01 yd3); Ponding is the shallowest water "
       "reported (default 0.05 ft). Time is how long the search may run (default 30 s); Answer <n> picks the second "
-      "or third best answer. Settings left out come from the group's last Apply.";
+      "or third best answer. Drainage then regrades each Auto infill point by point so every point drains to a drain or "
+      "an outlet; Spacing is its grid (default 10 ft) and Smooth trades a smooth surface against earthwork (0 to 1, "
+      "default 0.5). Settings left out come from the group's last Apply.";
   const std::vector<std::string> f = SplitCommaFields(args);
-  if (f.size() < 2 || f.size() > 9 || f[0].empty() || f[1].empty()) {
+  if (f.size() < 2 || f.size() > 12 || f[0].empty() || f[1].empty()) {
     log.push_back(usage);
     return;
   }
   double targetYd3 = 0.0;
   bool previewOnly = false;
   bool haveTarget = false, haveTolerance = false, havePonding = false, haveMode = false, haveTime = false;
+  bool haveDrainage = false, haveSpacing = false, haveSmooth = false;
   int answerNumber = 0;
   // Settings not typed come from the group's last Apply, so a typed rerun repeats what the window last did.
   CadGradingOptimizeSettings options;
@@ -194,20 +219,37 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
         return;
       }
       answerNumber = static_cast<int>(value);
+    } else if ((word == "drainage" || word == "drainage off") && !haveDrainage) {
+      options.drainage = word == "drainage";
+      haveDrainage = true;
+    } else if (!haveSpacing && keyed(word, "spacing", &value)) {
+      if (value < 1.0 || value > 1000.0) {
+        log.push_back("GRADINGOPTIMIZE - the drainage spacing must be from 1 to 1000 ft.");
+        return;
+      }
+      options.drainageSpacingFt = value;
+      haveSpacing = true;
+    } else if (!haveSmooth && keyed(word, "smooth", &value)) {
+      if (value < 0.0 || value > 1.0) {
+        log.push_back("GRADINGOPTIMIZE - Smooth is from 0 to 1.");
+        return;
+      }
+      options.drainageSmoothness = value;
+      haveSmooth = true;
     } else if (word == "balance" && !haveTarget) {
       haveTarget = true;
     } else if (!haveTarget && ParseFiniteNumber(f[i], &targetYd3)) {
       haveTarget = true;
     } else {
-      log.push_back("GRADINGOPTIMIZE - \"" + f[i] + "\" is not a target net volume, Preview, Rigid, Redaylight, Tolerance, Ponding, Time or "
-                    "Answer.");
+      log.push_back("GRADINGOPTIMIZE - \"" + f[i] + "\" is not a target net volume, Preview, Rigid, Redaylight, Tolerance, Ponding, Time, "
+                    "Answer, Drainage, Spacing or Smooth.");
       log.push_back(usage);
       return;
     }
   }
 
   const Solved solved = Solve(st, f[0], f[1], targetYd3, options);
-  const GradingSearchResult& r = solved.search;
+  GradingSearchResult r = solved.search;
   if (!r.succeeded) {
     log.push_back("GRADINGOPTIMIZE - nothing changed. " + r.message);
     return;
@@ -218,30 +260,125 @@ void ExecuteGradingOptimizeCommand(AppCommandState& st, const std::string& args,
                   " different answer" + (r.answers.size() == 1 ? "" : "s") + ".");
     return;
   }
-  FinishGradingOptimization(st, f[1], *solved.plan, *solved.in.ground, r, pick, options, previewOnly, log);
+  std::vector<GradingDrainedAnswer> drained;
+  if (options.drainage) {
+    for (const auto& answer : r.answers)
+      drained.push_back(DrainGradingAnswer(*solved.plan, *solved.in.ground, answer, r.targetNetFt3, options, nullptr));
+    std::stable_sort(drained.begin(), drained.end(), GradingDrainedBetter);
+    for (size_t i = 0; i < drained.size(); ++i) r.answers[i] = drained[i].answer;
+  }
+  FinishGradingOptimization(st, f[1], *solved.plan, *solved.in.ground, r, pick, options, previewOnly, log,
+                            drained.empty() ? nullptr : drained[pick].outcome.get());
+}
+
+namespace {
+
+// The drained group judged as Drainage judges it: the plan's rules and the default Valley rule.
+std::vector<GradingRuleStatus> JudgeDrained(const GradingOptimizationPlan& plan, const GradingDrainageOutcome& d,
+                                            const CadTin& ground, const CadGradingOptimizeSettings& settings) {
+  const std::vector<GradingResolvedRule> rules = GradingDrainageRules(plan);
+  return JudgeGradingTrial(plan, d.trial, ground, settings.pondingMinDepthFt,
+                           GoSurvey::Terrain::kGradingOptimizationPictureCells, &rules);
+}
+
+}  // namespace
+
+bool GradingDrainedBetter(const GradingDrainedAnswer& a, const GradingDrainedAnswer& b) {
+  if (a.ran != b.ran) return a.ran;
+  if (a.meetsNet != b.meetsNet) return a.meetsNet;
+  if (!a.meetsNet && a.netMissFt3 != b.netMissFt3) return a.netMissFt3 < b.netMissFt3;
+  if ((a.points == a.draining) != (b.points == b.draining)) return a.points == a.draining;
+  return GradingAnswerBetter(a.answer, b.answer);
+}
+
+GradingDrainedAnswer DrainGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                        const GradingAnswer& answer, double targetNetFt3,
+                                        const CadGradingOptimizeSettings& settings, const std::atomic<bool>* cancel) {
+  GradingDrainedAnswer out;
+  out.answer = answer;
+  out.outcome = std::make_shared<const GradingDrainageOutcome>(
+      DrainGradingGroup(plan, ground, answer.move, targetNetFt3, settings, cancel));
+  const auto& d = *out.outcome;
+  if (!d.ran) {
+    out.report.push_back("GRADINGOPTIMIZE - Drainage could not run: " + d.message);
+    return out;
+  }
+  out.ran = true;
+  out.netMissFt3 = std::abs(targetNetFt3 - d.volumes.netFt3);
+  out.meetsNet = d.volumes.overlapped && out.netMissFt3 <= settings.toleranceFt3;
+  out.answer.cutFt3 = d.volumes.cutFt3;
+  out.answer.fillFt3 = d.volumes.fillFt3;
+  out.answer.netFt3 = d.volumes.netFt3;
+  out.answer.rules = JudgeDrained(plan, d, ground, settings);
+  TallyGradingRules(&out.answer);
+  out.tin = d.trial.tin;
+  for (const GradingDrainedMember& m : d.members) {
+    out.valleys.insert(out.valleys.end(), m.valleys.begin(), m.valleys.end());
+    out.ridges.insert(out.ridges.end(), m.ridges.begin(), m.ridges.end());
+    out.points += m.points;
+    out.draining += m.draining;
+  }
+  ReportDrainage(d, plan, out.report);
+  return out;
 }
 
 void FinishGradingOptimization(AppCommandState& st, const std::string& groupName, const GradingOptimizationPlan& plan,
                                const CadTin& ground, const GradingSearchResult& r, size_t pick,
                                const CadGradingOptimizeSettings& options, bool previewOnly,
-                               std::vector<std::string>& log) {
+                               std::vector<std::string>& log, const GradingDrainageOutcome* prepared) {
   const int found = FindSurfaceIndex(st, groupName);
   if (found < 0 || pick >= r.answers.size()) {
     log.push_back(found < 0 ? "GRADINGOPTIMIZE - nothing changed; no grading group named \"" + groupName + "\"."
                             : std::string("GRADINGOPTIMIZE - nothing changed; that answer is not on the list."));
     return;
   }
-  const GradingAnswer& answer = r.answers[pick];
+  GradingAnswer answer = r.answers[pick];
   const int p = st.displayLinearPrecision;
   const size_t groupIx = static_cast<size_t>(found);
   const std::string groupLabel = st.drawing.cadSurfaces[groupIx].name;
+  // ADR-0020: Drainage regrades the answer's Auto infills point by point; its volumes are the ones reported.
+  std::optional<GradingDrainageOutcome> computed;
+  const GradingDrainageOutcome* drained = nullptr;
+  if (options.drainage) {
+    if (!prepared) {
+      computed = DrainGradingGroup(plan, ground, answer.move, r.targetNetFt3, options, nullptr);
+      prepared = &*computed;
+    }
+    drained = prepared;
+    if (!drained->ran) {
+      log.push_back("GRADINGOPTIMIZE - nothing changed; Drainage could not run: " + drained->message);
+      return;
+    }
+    answer.cutFt3 = drained->volumes.cutFt3;
+    answer.fillFt3 = drained->volumes.fillFt3;
+    answer.netFt3 = drained->volumes.netFt3;
+    if (!previewOnly && (!drained->volumes.overlapped ||
+                         std::abs(r.targetNetFt3 - answer.netFt3) > options.toleranceFt3)) {
+      log.push_back("GRADINGOPTIMIZE - nothing changed; the drainage answer misses the net target.");
+      ReportDrainage(*drained, plan, log);
+      return;
+    }
+  }
   // One unit that only shifts is one number, said as before; anything else is said unit by unit.
   double dz = 0.0;
   const bool shift = GradingMoveIsShift(plan, answer.move, &dz);
-  const bool still = shift ? dz == 0.0 : answer.changeFt == 0.0;
-  const std::string moveText = shift ? std::string(dz > 0.0 ? "raise" : "lower") + " by " +
-                                           FormatLinear(std::abs(dz), p) + " ft"
-                                     : std::string("move");
+  const bool still = !drained && (shift ? dz == 0.0 : answer.changeFt == 0.0);
+  const auto judge = [&] {
+    return drained ? JudgeDrained(plan, *drained, ground, options)
+                   : JudgeGradingPlanAt(plan, answer.move, ground, options.pondingMinDepthFt);
+  };
+  // What the answer does, as an order and as done: "raise by 0.5 ft", "move", and with Drainage "... and regrade".
+  std::string doing, done;
+  if (!shift) {
+    doing = "move", done = "moved";
+  } else if (dz != 0.0) {
+    const std::string by = " by " + FormatLinear(std::abs(dz), p) + " ft";
+    doing = (dz > 0.0 ? "raise" : "lower") + by, done = (dz > 0.0 ? "raised" : "lowered") + by;
+  }
+  if (drained) {
+    doing = doing.empty() ? "regrade" : doing + " and regrade";
+    done = done.empty() ? "regraded" : done + " and regraded";
+  }
   const bool customTolerance =
       std::abs(options.toleranceFt3 - GoSurvey::Terrain::kGradingOptimizationToleranceFt3) > 1e-9;
   const std::string volumes = VolumesText(answer, p) + " (target " + FormatVolumeYd3(r.targetNetFt3, p) +
@@ -255,12 +392,14 @@ void FinishGradingOptimization(AppCommandState& st, const std::string& groupName
   };
   if (previewOnly || still) {
     log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
-                  (still ? std::string("already meets the target: ") : moveText + ": ") + volumes +
+                  (still ? std::string("already meets the target: ") : doing + ": ") + volumes +
                   (previewOnly && !still ? " Preview only; nothing changed." : ""));
     describe();
-    ReportRules(JudgeGradingPlanAt(plan, answer.move, ground, options.pondingMinDepthFt), log);
+    if (drained) ReportDrainage(*drained, plan, log);
+    ReportRules(judge(), log);
     // Members move differently (Fixed, re-run slopes), so measure the moved group itself.
-    if (const auto design = BuildMovedGradingGroup(plan, answer.move, nullptr))
+    if (const std::shared_ptr<const CadTin> design =
+            drained ? drained->trial.tin : BuildMovedGradingGroup(plan, answer.move, nullptr))
       if (const std::string warning = PondingWarning(st, ground, *design, 0.0, options.pondingMinDepthFt);
           !warning.empty())
         log.push_back(warning);
@@ -273,14 +412,11 @@ void FinishGradingOptimization(AppCommandState& st, const std::string& groupName
   }
 
   // ADR-0019: an answer that breaks a rule may still be applied; the report says which and by how much.
-  const std::vector<GradingRuleStatus> statuses =
-      JudgeGradingPlanAt(plan, answer.move, ground, options.pondingMinDepthFt);
-  if (!ApplyGradingOptimization(st, groupIx, plan, answer.move, options, log)) return;
-  log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " +
-                (shift ? std::string(dz > 0.0 ? "raised" : "lowered") + moveText.substr(moveText.find(' '))
-                       : std::string("moved")) +
-                ": " + volumes);
+  const std::vector<GradingRuleStatus> statuses = judge();
+  if (!ApplyGradingOptimization(st, groupIx, plan, answer.move, options, log, drained)) return;
+  log.push_back("GRADINGOPTIMIZE - \"" + groupLabel + "\" " + done + ": " + volumes);
   describe();
+  if (drained) ReportDrainage(*drained, plan, log);
   ReportRules(statuses, log);
   const GradingPlanCounts counts = CountGradingPlan(plan);
   const auto plural = [](int n, const char* one, const char* many) {

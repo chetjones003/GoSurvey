@@ -1,0 +1,180 @@
+# Issue #1784 / ADR-0020 - Drainage regrades an Auto infill point by point so every point drains.
+#
+# Part 1: the ground is flat at 100. The pad (20,20)-(60,60) is drawn flat at 100 with a drain in its middle at
+# (40,40). Flat, it holds water everywhere; regraded at a 10 ft spacing, every point falls to the drain and the net
+# stays balanced.
+
+NEW
+
+CMD SURFACECREATE Existing Ground
+CMD SURFACEADDPOINT Existing Ground, 0, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 100, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 100, 100, 100
+CMD SURFACEADDPOINT Existing Ground, 0, 100, 100
+CMD SURFACEREBUILD Existing Ground
+
+CMD FEATURELINE Pad
+CMD 20,20,100
+CMD 60,20,100
+CMD 60,60,100
+CMD 20,60,100
+CMD CLOSE
+ESC
+CMD SELECT
+ESC
+BOX 10 10 70 70 WINDOW
+EXPECT SELECTED 1
+CMD GRADINGINFILL Lot
+CMD SELECT
+ESC
+CMD DRAIN Inlet, 40, 40
+CHECK ALL
+
+# Rigid can regrade the interior while preserving all four vertices of the source feature line.
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Rigid, Drainage, Spacing 10, Tolerance 100
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" regraded:"
+EXPECT VERTEX FEATURELINE 0 0 20 20 100
+EXPECT VERTEX FEATURELINE 0 1 60 20 100
+EXPECT VERTEX FEATURELINE 0 2 60 60 100
+EXPECT VERTEX FEATURELINE 0 3 20 60 100
+UNDO
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Preview, Time 600, Drainage, Spacing 10
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" regrade: cut 0.8356 yd3, fill 0.8342 yd3, net -0.0014 yd3 (target 0.0000 yd3). Preview only; nothing changed."
+EXPECT LOG "GRADINGOPTIMIZE - drainage on "Pad": 19 of 19 points drain to an outlet; 0 valleys, 0 ridges."
+EXPECT LOG "GRADINGOPTIMIZE - rules: 2 met, 0 broken."
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Spacing 0.5
+EXPECT LOG "GRADINGOPTIMIZE - the drainage spacing must be from 1 to 1000 ft."
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Smooth 2
+EXPECT LOG "GRADINGOPTIMIZE - Smooth is from 0 to 1."
+CHECK ALL
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 10
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" regraded: cut 0.8356 yd3, fill 0.8342 yd3, net -0.0014 yd3 (target 0.0000 yd3)."
+CMD GRADINGGROUP Lot, Flow 25 25, Pad
+EXPECT LOG "flow reaches drain "Inlet""
+CMD GRADINGGROUP Lot, Flow 58 31, Pad
+EXPECT LOG "flow reaches drain "Inlet""
+SAVEAS %OUT%/grading-drainage.dwg
+NEW
+OPEN %OUT%/grading-drainage.dwg
+CMD GRADINGGROUP Lot, Flow 33 57, Pad
+EXPECT LOG "flow reaches drain "Inlet""
+CHECK ALL
+
+# A second drain near the north-east corner takes that corner's water, until a drainage area sends the whole pad to
+# Inlet.
+CMD DRAIN Corner, 52, 52
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 10
+CMD GRADINGGROUP Lot, Flow 56 56, Pad
+EXPECT LOG "flow reaches drain "Corner""
+CMD GRADINGGROUP Lot, Area Nowhere, Pad
+EXPECT LOG "GRADINGGROUP - no drain is named "Nowhere"."
+CMD GRADINGGROUP Lot, Area Inlet
+EXPECT LOG "GRADINGGROUP - usage: "
+CMD GRADINGGROUP Lot, Unarea Inlet, Pad
+EXPECT LOG "GRADINGGROUP - there is no drainage area where "Pad" drains to "Inlet"."
+CMD GRADINGGROUP Lot, Area Inlet, Pad
+EXPECT LOG "GRADINGGROUP - "Lot": "Pad" drains to "Inlet"."
+# The existing slope still leads to Corner, now a forbidden outlet for this area.
+CMD GRADINGGROUP Lot, Flow 56 56, Pad
+EXPECT LOG "flow is blocked without reaching a drain or marked outlet."
+CMD GRADINGGROUP Lot, Flow, Pad
+EXPECT LOG "estimated drainage area for drain "Corner": 0.0000 ft2."
+EXPECT NOLOG "estimated blocked area: 0.0000 ft2."
+CMD GRADINGRULE Lot, Flow, Pad
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 1, Drainage Off, Preview
+EXPECT LOG "Must rule 2 broken: Water on "Pad" reaches an outlet"
+UNDO
+SAVEAS %OUT%/grading-drainage-area.dwg
+NEW
+OPEN %OUT%/grading-drainage-area.dwg
+CMD GRADINGGROUP Lot, List
+EXPECT LOG "  area: "Pad" drains to "Inlet""
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 10
+EXPECT LOG "GRADINGOPTIMIZE - drainage on "Pad": "
+EXPECT NOLOG "no path to an outlet"
+CMD GRADINGGROUP Lot, Flow 56 56, Pad
+EXPECT NOLOG "flow reaches drain "Corner""
+EXPECT NOLOG "flow is blocked"
+CMD GRADINGGROUP Lot, Unarea inlet, Pad
+EXPECT LOG "GRADINGGROUP - removed the drainage area where "Pad" drains to "Inlet"."
+UNDO
+CMD GRADINGGROUP Lot, Unarea Inlet, Pad
+EXPECT NOLOG "there is no drainage area"
+CHECK ALL
+
+# Part 2: a 120 x 80 lot on a ramp, with a sumped drain at its east end and an outlet on its west edge. Every point
+# drains to one or the other; the split between them is a ridge, and the solve draws it and the valley as feature
+# lines. A rerun replaces them rather than adding more.
+
+NEW
+
+CMD SURFACECREATE Existing Ground
+CMD SURFACEADDPOINT Existing Ground, 0, 0, 100
+CMD SURFACEADDPOINT Existing Ground, 200, 0, 104
+CMD SURFACEADDPOINT Existing Ground, 200, 200, 104
+CMD SURFACEADDPOINT Existing Ground, 0, 200, 100
+CMD SURFACEREBUILD Existing Ground
+
+CMD FEATURELINE Lot Edge
+CMD 20,20,101
+CMD 140,20,101
+CMD 140,100,101
+CMD 20,100,101
+CMD CLOSE
+ESC
+CMD SELECT
+ESC
+BOX 10 10 150 110 WINDOW
+EXPECT SELECTED 1
+CMD GRADINGINFILL Lot
+CMD SELECT
+ESC
+CMD DRAIN East Inlet, 120, 60, Sump 0.5 4
+CMD GRADINGGROUP Lot, Outlet 20 50 20 70, Lot Edge
+CHECK ALL
+
+# A later, weaker Valley rule must not undo the 1% fall required by the stronger rule.
+CMD GRADINGRULE Lot, Valley, 1
+CMD GRADINGRULE Lot, Valley, 0.5
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 1, Drainage, Spacing 5, Preview
+EXPECT LOG "439 of 439 points drain to an outlet; 1 valley, 1 ridge."
+EXPECT NOLOG "Valleys fall at least 1.00% ("
+UNDO
+UNDO
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 5, Smooth 0.5
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" raised by 0.6009 ft and regraded: cut 26.3164 yd3, fill 26.3090 yd3, net -0.0073 yd3 (target 0.0000 yd3)."
+EXPECT LOG "GRADINGOPTIMIZE - drainage on "Lot Edge": 439 of 439 points drain to an outlet; 1 valley, 1 ridge."
+CMD GRADINGGROUP Lot, Flow, Lot Edge
+EXPECT LOG "GRADINGGROUP - estimated blocked area: 0.0000 ft2."
+CMD FEATURELINELIST
+EXPECT LOG "Feature line 1: "Lot Edge" — 6 vertices (4 PI, 2 elevation point(s)), closed"
+EXPECT LOG "Feature line 3: "Lot Edge Ridge 1""
+CHECK ALL
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" moved and regraded: "
+EXPECT NOLOG "drainage: not every condition is met"
+CMD FEATURELINELIST
+EXPECT LOG "Feature line 3: "Lot Edge Ridge 1" — 36 vertices (36 PI, 0 elevation point(s)), entity id 7"
+EXPECT NOLOG "Feature line 4:"
+CHECK ALL
+
+# Flow and Valley rules judge the regraded lot: all of it reaches an outlet, and its valley falls.
+CMD GRADINGRULE Lot, Valley, 0
+EXPECT LOG "GRADINGRULE - the least a valley may fall is a percentage above 0."
+CMD GRADINGRULE Lot, Flow
+EXPECT LOG "GRADINGRULE - that rule takes 1 value(s)."
+CMD GRADINGRULE Lot, Flow, Lot Edge
+EXPECT LOG "added rule 2, Must - Water on "Lot Edge" reaches an outlet."
+CMD GRADINGRULE Lot, Valley
+EXPECT LOG "added rule 3, Must - Valleys fall at least 0.50%."
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 5, Preview
+EXPECT LOG "GRADINGOPTIMIZE - rules: 3 met, 0 broken."
+CHECK ALL
+
+CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage Off, Preview
+EXPECT LOG "GRADINGOPTIMIZE - rules: "
+CHECK ALL

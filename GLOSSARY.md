@@ -95,6 +95,28 @@ nothing meets it; the result says so and Apply is still allowed. Locks are not r
 **Ponding**: Water standing in a low area with no way out, at least 0.05 ft deep, on or against a grading group.
 Grading Optimization warns about it; a drain rule counts it as broken.
 
+**Spot elevation**: A finished elevation set at a point inside an infill, away from its boundary. The group
+surface passes through it, it moves with its member, and it can be edited by hand.
+_Avoid_: survey point (a field shot, not a design grade).
+
+**Outlet**: A place where water may leave a pad or lot: a marked stretch of one infill edge, or a **shed point**
+anywhere on the infill, such as a natural low spot that sheds by sheet flow. No edge is an outlet unless it is
+marked. Drains whose rims meet the grade are destinations too.
+
+**Flow**: The steepest-descent path water takes from a point over the grading group, along valleys where faces
+meet, to an outlet or drain. Flow that reaches neither is **blocked**.
+
+**Drainage regrade**: Grading Optimization's `Drainage` option: after members move, each Auto infill is regraded
+point by point, on a lattice at a set spacing, so every point drains to an outlet with the net still on target.
+_Avoid_: point drainage, level C (the issue's working names).
+
+**Drainage area**: A closed feature line, or an infill's own boundary, whose points the drainage regrade sends to
+one named drain and nowhere else. Without one, each point drains to the nearest outlet it can reach.
+
+**Valley line** / **Ridge line**: Feature lines the drainage regrade draws on an infill. A valley is where flow
+from a large share of the infill gathers on its way to an outlet; a ridge is where neighbouring points drain to
+different outlets.
+
 ## PDF underlays
 
 **OCR confidence** is the recognizer’s estimate of how clearly a scanned glyph matches a printed character. A low-confidence coordinate digit prevents a scanned row from becoming a candidate.

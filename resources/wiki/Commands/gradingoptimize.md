@@ -48,6 +48,9 @@ stays open beside the drawing, so you can pick points and edit rules while it ru
    **Target within ±** sets how close to the target counts as met (default 0.01 yd³).
    **Report water deeper than** sets the shallowest standing water the window warns about (default
    0.05 ft). **Search for at most** sets the time limit (default 30 s).
+   **Regrade infills so every point drains** turns on [Drainage](#drainage): once the search settles,
+   each kept answer is regraded point by point. **Point spacing** and **Smoothness** set its spacing
+   and how much a smooth surface matters against earthwork.
 4. The search starts on its own and the views show its best answer as it goes. Change an input or a
    rule and it starts again. **Stop** keeps the best answers found so far; **Run again** repeats it.
 5. Pick **1 · best**, **2** or **3** to show an answer, then click **Apply** to move the group. One
@@ -81,7 +84,11 @@ What the window shows:
   a Should rule. The line is the best so far, and the kept answers are numbered.
 - **Drainage**: whether water would stand on the answer. Low areas that touch the group and hold
   water at least the ponding depth show in the water colour, with the deepest one described. It is
-  a warning, not a refusal: sometimes holding water is the plan.
+  a warning, not a refusal: sometimes holding water is the plan. With Drainage on, it shows how many
+  of the regraded points drain and how many valleys and ridges were drawn.
+- **Outlets, valleys and ridges**: marked edge outlets are drawn as thick water-coloured lines and
+  shed points as small triangles. With Drainage on, the answer's valleys are drawn in the water
+  colour and its ridges as dashed lines, on the plan and in the 3D view.
 
 ## Typed form
 
@@ -96,12 +103,16 @@ What the window shows:
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Ponding <ft>` | Warn only about water at least this deep (default 0.05) |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Time <s>` | Let the search run up to this many seconds (default 30, at most 3600) |
 | `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Answer <n>` | Use the second or third best answer instead of the best |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Drainage` | Also regrade each Auto infill point by point so every point drains (see below) |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Drainage Off` | Move members only (the default) |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Drainage, Spacing <ft>` | Space the regraded points this far apart (default 10, 1 to 1000) |
+| `GRADINGOPTIMIZE <ground>, <group>[, <net yd3>], Drainage, Smooth <0-1>` | Prefer a smoother surface over less earthwork (default 0.5) |
 
 With one member that only shifts, the report says "raise by" or "lower by" as one number. Otherwise
 it lists each member: `"West": raise 0.4982 ft, tilted 5.00% falling toward 180 deg`, where the
 direction is the plan bearing measured counter-clockwise from east.
 
-Rigid or Redaylight, the tolerance, the ponding depth and the time limit are saved with the group when you apply,
+Rigid or Redaylight, the tolerance, the ponding depth, the time limit and Drainage with its spacing and smoothness are saved with the group when you apply,
 and a later run that leaves them out uses the saved ones. The window opens with them too.
 
 The target is met within the tolerance, 0.01 yd3 unless you set another. GoSurvey refuses, and changes nothing, when the group is not
@@ -118,6 +129,31 @@ When the result holds water, the command adds a warning with the number of low a
 deepest one's depth and area. Water shallower than the ponding depth (0.05 ft unless you set
 another) is a puddle and is not reported. Water is taken to leave the site 20% of the group's size beyond its
 edges; a low area farther out than that, or in the ground away from the group, is not reported.
+
+## Drainage
+
+Moving whole members cannot shape the inside of a pad or lot, so a flat infill still holds water
+wherever its edge does not fall to a drain. With `Drainage`, after the search picks each member's
+move, GoSurvey regrades every infill whose mode is Auto ([[Commands/gradinggroup]]) point by point
+so every point drains to an outlet: a [[Commands/drain]] on it, or an edge or shed point marked with
+`GRADINGGROUP <group>, Outlet`.
+
+- The points sit on a triangular lattice at the spacing you set, plus the infill's boundary
+  vertices, drains, sump rims, outlets and spot elevations. Only their elevations change.
+- Water falls at least 0.5% along every path to an outlet unless a `Valley` rule sets another, and
+  no triangle is left flatter than half that. Slope, Depth, Elevation, Range and Same rules
+  ([[Commands/gradingrule]]) are kept as the regrade's conditions.
+- Apply requires the net to meet the target tolerance. The report says how many points drain and how many valleys
+  and ridges it drew: `drainage on "Lot Edge": 433 of 433 points drain to an outlet; 1 valley,
+  1 ridge.` When not every condition can be met, it names the worst miss and still shows the
+  closest answer it found. Answers outside the net tolerance are available for preview only.
+
+Apply writes the regraded points as the infill's spot elevations, moves its boundary vertices, and
+draws each valley and ridge as a feature line named after the infill (`Lot Edge Valley 1`,
+`Lot Edge Ridge 1`). They are ordinary feature lines, built into the group: edit one and refresh
+the infill with [[Commands/gradinginfill]] to keep the change. Running again replaces them. An
+infill whose boundary is shared with a grading keeps its boundary as drawn and only its inside is
+regraded.
 
 ## What Apply changes
 

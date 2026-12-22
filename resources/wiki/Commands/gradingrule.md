@@ -30,6 +30,8 @@ grading's baseline. Points are typed in drawing coordinates. Slopes and grades a
 | `Cross, <feature line>, <max %>` | The grade square to the line, measured 1 ft either side, is no steeper than that. A grade break within that foot reads as steep |
 | `Same, <x1>, <y1>, <x2>, <y2>` | The grade is the same at both points |
 | `Drain` | No low area on the group holds water. Water that reaches a [[Commands/drain]] drains away |
+| `Flow, <member>` | Water from every part of the member reaches a drain or a marked outlet ([[Commands/gradinggroup]]). Measured as the share of its area that drains nowhere |
+| `Valley[, <min %>]` | Every valley line the Drainage regrade drew falls at least that much, 0.5% unless you set another. It also sets the least fall the regrade gives every flow path. A Drainage run judges a Must Valley rule at 0.5% until you add your own |
 
 A Fall rule lets its member tilt even when its mode is Auto and it is drawn flat. Must rules can
 still break when nothing meets them all; the optimizer then picks the answer that breaks the fewest,

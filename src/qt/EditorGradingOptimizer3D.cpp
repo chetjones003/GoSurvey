@@ -553,6 +553,15 @@ private:
       return std::isfinite(G.mz[k]) ? double(G.mz[k]) : double(G.gz[k]);
     };
     const auto& pic = *m_Scene.picture;
+    for (const auto* lines : {&m_Scene.ruleLines, &m_Scene.answerLines})
+      for (const SceneLine& line : *lines) {
+        QPolygonF at;
+        for (size_t v = 0; v + 2 < line.xyz.size(); v += 3) {
+          const double z = surfaceZ(line.xyz[v], line.xyz[v + 1]);
+          if (std::isfinite(z)) at << screen(line.xyz[v], line.xyz[v + 1], z);
+        }
+        DrawSceneLine(g, line.kind, at, onDark);
+      }
     for (const Marker& mk : m_Scene.markers) {
       if (mk.x < pic.x0 || mk.x > pic.x1 || mk.y < pic.y0 || mk.y > pic.y1) continue;
       const double z = surfaceZ(mk.x, mk.y);

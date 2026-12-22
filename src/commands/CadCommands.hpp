@@ -1749,7 +1749,7 @@ struct GradingMove {
 /// Builds the plan for \p groupName, or returns null with the reason in \p why (no such group, every member Fixed or
 /// held). \p rigid is the v1 behaviour: only the group's strips move and every footprint stays.
 [[nodiscard]] std::shared_ptr<const GradingOptimizationPlan> PrepareGradingOptimizationPlan(
-    const AppCommandState& st, const std::string& groupName, bool rigid, std::string* why);
+    const AppCommandState& st, const std::string& groupName, bool rigid, std::string* why, bool drainage = false);
 /// ADR-0019: what a Grading Optimization run reads from the drawing, as text: the surfaces, every group's members,
 /// modes, edges, locks and rules, the drains, and the elevations of the groups' source lines. A change in it means a
 /// search must start again.
@@ -1834,10 +1834,29 @@ struct GradingMemberRow {
 [[nodiscard]] std::vector<GradingMemberRow> GradingGroupMemberRows(const AppCommandState& st, const CadSurface& group);
 /// ADR-0019: previews or applies answer \p pick of \p search and reports it as GRADINGOPTIMIZE does. Apply is one
 /// undo step; the typed command and the window both finish here.
+struct GradingDrainageOutcome;
 void FinishGradingOptimization(AppCommandState& st, const std::string& groupName, const GradingOptimizationPlan& plan,
                                const CadTin& ground, const GradingSearchResult& search, size_t pick,
                                const CadGradingOptimizeSettings& settings, bool previewOnly,
-                               std::vector<std::string>& log);
+                               std::vector<std::string>& log, const GradingDrainageOutcome* prepared = nullptr);
+/// ADR-0020: \p answer with the group's Auto infills regraded so every point drains, as GRADINGOPTIMIZE's Drainage
+/// option makes it: its volumes and rules, the regraded group, and the valleys and ridges it drew.
+struct GradingDrainedAnswer {
+  bool ran = false;                    ///< false: nothing was regraded, and report says why
+  bool meetsNet = false;
+  double netMissFt3 = 0.0;
+  GradingAnswer answer;                ///< the move as given, with the regraded group's volumes and rules
+  std::shared_ptr<const CadTin> tin;   ///< the regraded group
+  std::shared_ptr<const GradingDrainageOutcome> outcome;
+  std::vector<std::vector<double>> valleys, ridges;  ///< drawing-local XYZ polylines
+  int points = 0, draining = 0;        ///< interior points traced, and how many of them reach an outlet
+  std::vector<std::string> report;     ///< what GRADINGOPTIMIZE says about it
+};
+[[nodiscard]] bool GradingDrainedBetter(const GradingDrainedAnswer& a, const GradingDrainedAnswer& b);
+[[nodiscard]] GradingDrainedAnswer DrainGradingAnswer(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                                      const GradingAnswer& answer, double targetNetFt3,
+                                                      const CadGradingOptimizeSettings& settings,
+                                                      const std::atomic<bool>* cancel);
 /// The plan's rules, with their columns but not yet judged (every one counts as met).
 [[nodiscard]] std::vector<GradingRuleStatus> UnjudgedGradingRules(const GradingOptimizationPlan& plan);
 /// The group surface moved by \p move, or null with why.

@@ -7,7 +7,10 @@
 
 #include <GoSurvey/Terrain/gradingrules.hpp>
 
+#include <GoSurvey/Terrain/surfacevolume.hpp>
+
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -25,7 +28,7 @@ struct RedaylightTarget {
 /// A rule resolved against the drawing when the plan is made, so a worker can judge trials without it.
 struct GradingResolvedRule {
   CadGradingRule rule;
-  int number = 0;               ///< 1-based, as GRADINGRULE lists it; 0 for a drain's implicit range rule
+  int number = 0;               ///< 1-based, as GRADINGRULE lists it; 0 for a drain rim rule or the Drainage default
   std::string label;            ///< e.g. "Slope of \"Pad Edge\" 1.00% to 5.00%"
   std::string type, appliesTo, value;  ///< the label in columns
   std::vector<size_t> membersA, membersB;  ///< member indices the rule measures
@@ -91,7 +94,40 @@ struct GradingOptimizationPlan {
   std::vector<double> drainXy;  ///< every drain, drawing-local x,y pairs: water that reaches one drains away
   int heldMembers = 0;  ///< not Fixed, but held still by a vertex lock or a Fixed-rim drain
   std::vector<CadDrain> drains;  ///< the drawing's drains: each trial sinks their sumps into the moved group
+  /// ADR-0020: the group's drainage areas, resolved: points inside \ref ring drain only to drains[drain].
+  struct DrainArea {
+    std::vector<std::pair<double, double>> ring;  ///< drawing-local plan vertices of the closed line
+    size_t drain = 0;
+  };
+  std::vector<DrainArea> drainAreas;
+  /// ADR-0020, parallel to members: an infill whose mode is Auto, which Drainage may regrade point by point.
+  std::vector<bool> drainable;
+  /// Parallel to members: the infill's own boundary line, which Drainage may regrade vertex by vertex (0: none, the
+  /// boundary is another member's line or Rigid keeps every line), and the line as drawn when the plan was made.
+  std::vector<std::uint64_t> ringLine;
+  std::vector<std::vector<double>> ringLineXyz;
+  std::vector<std::array<double, 2>> lockXy;  ///< every locked vertex, drawing-local
+  std::vector<std::string> memberNames;       ///< parallel to members: the name of the line each is built from
 };
+
+/// Resolves the group's live drainage-area lines and drain names. Returns the first stale area's diagnostic.
+[[nodiscard]] std::string ResolveGradingDrainageAreas(const AppCommandState& st, const CadSurface& group,
+                                                      std::vector<GradingOptimizationPlan::DrainArea>* areas);
+
+/// The drain assigned at (x, y), including the area's boundary. The first assignment takes precedence.
+[[nodiscard]] std::optional<size_t> AssignedGradingDrain(
+    const std::vector<GradingOptimizationPlan::DrainArea>& areas, double x, double y);
+
+/// The built TIN triangles inside a grading member's strips.
+[[nodiscard]] std::vector<std::uint32_t> GradingMemberTriangles(const CadTin& tin,
+                                                               const CadGradingGroupMember& member);
+
+/// Whether a drain can act as an outlet at the built surface's elevation.
+[[nodiscard]] bool GradingDrainMeetsRim(const CadDrain& drain, double elevation);
+
+/// Whether the traced outlet can take water from (x, y). A marked outlet has no drain index.
+[[nodiscard]] bool GradingOutletAllowed(const std::vector<GradingOptimizationPlan::DrainArea>& areas,
+                                        double x, double y, std::optional<size_t> drain);
 
 /// One trial: the group's members moved by an offset, the rebuilt daylight lines and the surface they build.
 struct MoveTrial {
@@ -120,10 +156,19 @@ bool RunTrial(const GradingOptimizationPlan& plan, const GradingMove& move, Move
 /// Whether (x, y) lies on member \p m's footprint: inside any of its strips, each a ring of XYZ (even-odd).
 [[nodiscard]] bool MemberCovers(const CadGradingGroupMember& m, double x, double y);
 
-/// Judges \p trial against the plan's rules; the drain rule samples ponding on a raster of \p pictureCells.
+/// Judges \p trial against \p rules, the plan's own when null; the drain rule samples ponding on a raster of
+/// \p pictureCells.
 [[nodiscard]] std::vector<GradingRuleStatus> JudgeGradingTrial(const GradingOptimizationPlan& plan, const MoveTrial& trial,
                                                                const CadTin& ground, double pondingMinDepthFt,
-                                                               int pictureCells);
+                                                               int pictureCells,
+                                                               const std::vector<GradingResolvedRule>* rules = nullptr);
+
+/// Counts \p answer's broken Must and Should rules and sums their severity, as the search ranks it.
+void TallyGradingRules(GradingAnswer* answer);
+
+/// ADR-0020: the plan's rules as Drainage judges them: with a Must Valley rule at the default 0.5% when the group has
+/// none of its own.
+[[nodiscard]] std::vector<GradingResolvedRule> GradingDrainageRules(const GradingOptimizationPlan& plan);
 
 /// For each member, the first member of the feature it belongs to: an infill on a grading's baseline or daylight line,
 /// the grading itself, and gradings built on another's daylight line all move as one. \p defs is parallel to the
@@ -156,3 +201,45 @@ enum class GradingLineMatch {
 /// Resolves \p group's rules (and the drawing's drain ranges) into \p plan. \p defs is parallel to the members.
 void ResolveGradingRules(const AppCommandState& st, const CadSurface& group,
                          const std::vector<const CadGradingDefinition*>& defs, GradingOptimizationPlan* plan);
+
+/// Replaces feature line \p li's vertices in place, keeping its slot, id and attributes. The vertex and flag arrays
+/// are cut on different strides, so both are spliced together and every later line's offset moves by the change in
+/// count.
+void ReplaceFeatureLineVertices(AppCommandState& st, size_t li, const std::vector<double>& xyz,
+                                const std::vector<uint8_t>& elevPt, bool closed);
+
+/// ADR-0020: one infill regraded point by point.
+struct GradingDrainedMember {
+  size_t member = 0;
+  std::vector<double> ring;   ///< its boundary, drawing-local XYZ, with the ends of its edge outlets inserted
+  std::vector<double> spots;  ///< its interior points, drawing-local XYZ
+  std::vector<std::vector<double>> valleys, ridges;  ///< open drawing-local XYZ polylines along the solved surface
+  int points = 0;    ///< boundary and interior points traced on the built surface
+  int draining = 0;  ///< of them, the ones whose water reaches a drain or an outlet
+};
+
+/// Level C on top of a level B answer: the moved group with its Auto infills regraded so every point drains.
+struct GradingDrainageOutcome {
+  bool ran = false;        ///< false: nothing was regraded, and message says why
+  bool succeeded = false;  ///< every condition met and every traced point drains
+  std::string message;
+  std::vector<GradingDrainedMember> members;
+  MoveTrial trial;         ///< the answer's trial with the regraded infills, built
+  SurfaceVolumeResult volumes;
+  int unreachable = 0;     ///< points with no path to an outlet they may use
+  double worstMissFt = 0.0;
+};
+
+/// Regrades \p plan's drainable infills on top of \p move so every point drains to an outlet, then holds the group's
+/// net at \p targetNetFt3 (ADR-0020). \p cancel stops it between solves.
+[[nodiscard]] GradingDrainageOutcome DrainGradingGroup(const GradingOptimizationPlan& plan, const CadTin& ground,
+                                                       const GradingMove& move, double targetNetFt3,
+                                                       const CadGradingOptimizeSettings& settings,
+                                                       const std::atomic<bool>* cancel);
+
+/// Writes \p outcome's ridge and valley lines into the drawing as feature lines named after their infill, removing
+/// the ones an earlier run left on \p group's members, and returns the new ids per drained member (parallel to
+/// outcome.members). Part of Apply's undo step.
+std::vector<std::vector<std::uint64_t>> WriteGradingDrainageLines(AppCommandState& st, const CadSurface& group,
+                                                                  const GradingOptimizationPlan& plan,
+                                                                  const GradingDrainageOutcome& outcome);

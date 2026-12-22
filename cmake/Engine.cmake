@@ -138,6 +138,7 @@ gosurvey_library(gosurvey_terrain GoSurvey::Terrain INCLUDE src/terrain/include
     src/terrain/src/AlignmentFeatureLine.cpp
     src/terrain/src/contourgen.cpp
     src/terrain/src/daylight.cpp
+    src/terrain/src/gradingdrainage.cpp
     src/terrain/src/gradingoptimize.cpp
     src/terrain/src/gradingrules.cpp
     src/terrain/src/gridsurface.cpp
@@ -311,6 +312,7 @@ set(GOSURVEY_DOMAIN_SOURCES
   src/commands/grading/CadGradingCommands.cpp
   src/commands/grading/CadGradingDaylight.cpp
   src/commands/grading/CadGradingDrain.cpp
+  src/commands/grading/CadGradingDrainage.cpp
   src/commands/grading/CadGradingOptimize.cpp
   src/commands/grading/CadGradingOptimizePlan.cpp
   src/commands/grading/CadGradingRules.cpp
@@ -476,6 +478,7 @@ set_source_files_properties(
   src/commands/blocks/CadBlockEditorCommands.cpp
   src/commands/grading/CadGradingCommands.cpp
   src/commands/grading/CadGradingDrain.cpp
+  src/commands/grading/CadGradingDrainage.cpp
   src/commands/grading/CadGradingOptimize.cpp
   src/commands/grading/CadGradingOptimizePlan.cpp
   src/commands/layers/CadLayerStyleCommands.cpp

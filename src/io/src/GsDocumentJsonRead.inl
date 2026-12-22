@@ -1807,6 +1807,15 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           (void)ParseGradingEdgeWord(row.value("edge", std::string()), &member.edge);
           member.strips = std::make_shared<const std::vector<std::vector<double>>>(
               row["strips"].get<std::vector<std::vector<double>>>());
+          if (row.contains("spots"))
+            member.spots = std::make_shared<const std::vector<double>>(row["spots"].get<std::vector<double>>());
+          if (row.contains("outlets")) member.outlets = row["outlets"].get<std::vector<std::array<double, 4>>>();
+          if (row.contains("breaklines")) {
+            member.breaklines = std::make_shared<const std::vector<std::vector<double>>>(
+                row["breaklines"].get<std::vector<std::vector<double>>>());
+            member.breaklineIds = row["breaklineIds"].get<std::vector<std::uint64_t>>();
+            member.valleyLines = row.value("valleyLines", static_cast<size_t>(0));
+          }
           s.gradingMembers.push_back(std::move(member));
         }
         if (el.contains("gradingOptimize") && el["gradingOptimize"].is_object()) {
@@ -1816,6 +1825,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           settings.pondingMinDepthFt = g.value("pondingMinDepthFt", settings.pondingMinDepthFt);
           settings.rigid = g.value("rigid", settings.rigid);
           settings.searchSeconds = g.value("searchSeconds", settings.searchSeconds);
+          settings.drainage = g.value("drainage", settings.drainage);
+          settings.drainageSpacingFt = g.value("drainageSpacingFt", settings.drainageSpacingFt);
+          settings.drainageSmoothness = g.value("drainageSmoothness", settings.drainageSmoothness);
         }
         if (el.contains("gradingLocks") && el["gradingLocks"].is_array())
           for (const auto& row : el["gradingLocks"]) {
@@ -1828,6 +1840,17 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
             }
             s.gradingLocks.push_back(
                 {row["lineId"].get<std::uint64_t>(), row["x"].get<double>(), row["y"].get<double>()});
+          }
+        if (el.contains("gradingAreas") && el["gradingAreas"].is_array())
+          for (const auto& row : el["gradingAreas"]) {
+            const bool ok = row.is_object() && row.contains("lineId") && row["lineId"].is_number_unsigned() &&
+                            row.contains("drain") && row["drain"].is_string() &&
+                            !row["drain"].get<std::string>().empty();
+            if (!ok) {
+              log.push_back("GRADINGGROUP - a saved drainage area of a grading group is malformed and was not loaded.");
+              continue;
+            }
+            s.gradingAreas.push_back({row["lineId"].get<std::uint64_t>(), row["drain"].get<std::string>()});
           }
         if (el.contains("gradingRules") && el["gradingRules"].is_array()) {
           s.gradingRulesSet = true;

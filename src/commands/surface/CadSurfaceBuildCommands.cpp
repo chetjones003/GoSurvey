@@ -1214,6 +1214,49 @@ void TickVolumeDashboard(AppCommandState& st) {
   dash.job = std::move(job);
 }
 
+namespace {
+
+bool OnGradingEdge(double x, double y, double ax, double ay, double bx, double by) {
+  const double dx = bx - ax, dy = by - ay;
+  const double length = dx * dx + dy * dy;
+  const double t = length > 0.0 ? std::clamp(((x - ax) * dx + (y - ay) * dy) / length, 0.0, 1.0) : 0.0;
+  return std::hypot(x - (ax + t * dx), y - (ay + t * dy)) <= kTinPlanEpsilon;
+}
+
+}  // namespace
+
+bool GradingMemberContainsSpot(const CadGradingGroupMember& member, double x, double y) {
+  if (!member.infill || !member.strips) return false;
+  for (const auto& strip : *member.strips) {
+    if (strip.size() < 9 || strip.size() % 3 != 0) continue;
+    std::vector<std::pair<double, double>> ring;
+    ring.reserve(strip.size() / 3);
+    for (size_t i = 0; i < strip.size(); i += 3) ring.emplace_back(strip[i], strip[i + 1]);
+    if (!TinPointInPolygon(x, y, ring)) continue;
+    for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+      const auto [ax, ay] = ring[j];
+      const auto [bx, by] = ring[i];
+      if (OnGradingEdge(x, y, ax, ay, bx, by)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool GradingMemberContainsOutlet(const CadGradingGroupMember& member, const std::array<double, 4>& outlet) {
+  if (!member.infill || !member.strips) return false;
+  const auto [x1, y1, x2, y2] = outlet;
+  if (x1 == x2 && y1 == y2 && GradingMemberContainsSpot(member, x1, y1)) return true;
+  for (const auto& strip : *member.strips) {
+    if (strip.size() < 9 || strip.size() % 3 != 0) continue;
+    for (size_t i = 0, j = strip.size() - 3; i < strip.size(); j = i, i += 3) {
+      const double ax = strip[j], ay = strip[j + 1], bx = strip[i], by = strip[i + 1];
+      if (OnGradingEdge(x1, y1, ax, ay, bx, by) && OnGradingEdge(x2, y2, ax, ay, bx, by)) return true;
+    }
+  }
+  return false;
+}
+
 bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members, SurfaceBuildInputs& in,
                               std::string* why) {
   const auto refuse = [why](std::string reason) {
@@ -1242,6 +1285,24 @@ bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members,
       AppendChainConstraints(chain, true, in.constraints, &in.constraintSourceIds, member.gradingId);
       in.cullLoops.push_back(std::move(loop));
     }
+    if (member.breaklines)  // ADR-0020: ridge and valley lines hold the regraded surface's folds
+      for (const auto& line : *member.breaklines) {
+        if (line.size() < 6 || line.size() % 3 != 0 ||
+            !std::all_of(line.begin(), line.end(), [](double v) { return std::isfinite(v); }))
+          return refuse("invalid grading ridge or valley line");
+        ResolvedChain chain;
+        for (size_t v = 0; v < line.size(); v += 3) chain.verts.push_back({line[v] + in.originX, line[v + 1] + in.originY, line[v + 2]});
+        AppendChainConstraints(chain, false, in.constraints, &in.constraintSourceIds, member.gradingId);
+      }
+    if (!member.spots) continue;
+    const auto& spots = *member.spots;
+    if (spots.size() % 3 != 0 || !std::all_of(spots.begin(), spots.end(), [](double v) { return std::isfinite(v); }))
+      return refuse("invalid grading spot elevations");
+    for (size_t i = 0; i < spots.size(); i += 3) {
+      if (!GradingMemberContainsSpot(member, spots[i], spots[i + 1]))
+        return refuse("a spot must be strictly inside the member");
+      in.pts.push_back({spots[i] + in.originX, spots[i + 1] + in.originY, spots[i + 2]});
+    }
   }
   if (!TinFindCrossingConflicts(in.constraints).empty())
     return refuse("grading strips cross at different elevations");
@@ -1249,7 +1310,6 @@ bool AppendGradingGroupInputs(const std::vector<CadGradingGroupMember>& members,
 }
 
 void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& in) {
-  constexpr int kRimPoints = 16;  ///< points on the sump's rim circle
   std::vector<const CadDrain*> sumps;
   for (const CadDrain& d : drains)
     if (d.sumpDepthFt > 0.0 && d.sumpRadiusFt > 0.0) sumps.push_back(&d);
@@ -1309,6 +1369,9 @@ void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& i
   }
   in.constraints = std::move(split);
   if (!in.constraintSourceIds.empty()) in.constraintSourceIds = std::move(splitIds);
+  // Explicit grading spots describe the grade a sump is cut into, as the breaklines do (ADR-0020), so they sink with
+  // it. A generated sump point at a spot would compete with it.
+  const auto authoredSpots = in.pts.size();
   for (TinInputPoint& p : in.pts) p.z -= dip(p.x, p.y);
   const auto onNode = [&nodes](double x, double y) {
     return std::any_of(nodes.begin(), nodes.end(), [x, y](const std::array<double, 2>& n) {
@@ -1318,12 +1381,17 @@ void SinkGradingSumps(const std::vector<CadDrain>& drains, SurfaceBuildInputs& i
   // Each sump's drain and rim, unless a breakline vertex already stands there and carries the sunk grade.
   const auto add = [&](double x, double y) {
     double z = 0.0;
-    if (!onNode(x, y) && grade.elevationAt(x - in.originX, y - in.originY, &z)) in.pts.push_back({x, y, z - dip(x, y)});
+    const bool atSpot = std::any_of(in.pts.begin(), in.pts.begin() + static_cast<std::ptrdiff_t>(authoredSpots),
+                                    [x, y](const TinInputPoint& p) {
+                                      return std::abs(p.x - x) <= kTinPlanEpsilon && std::abs(p.y - y) <= kTinPlanEpsilon;
+                                    });
+    if (!atSpot && !onNode(x, y) && grade.elevationAt(x - in.originX, y - in.originY, &z))
+      in.pts.push_back({x, y, z - dip(x, y)});
   };
-  const double turn = 2.0 * std::acos(-1.0) / kRimPoints;
+  const double turn = 2.0 * std::acos(-1.0) / kGradingSumpRimPoints;
   for (const Sump& s : on) {
     add(s.x, s.y);
-    for (int k = 0; k < kRimPoints; ++k) add(s.x + s.radius * std::cos(k * turn), s.y + s.radius * std::sin(k * turn));
+    for (int k = 0; k < kGradingSumpRimPoints; ++k) add(s.x + s.radius * std::cos(k * turn), s.y + s.radius * std::sin(k * turn));
   }
 }
 

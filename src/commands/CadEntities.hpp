@@ -1834,6 +1834,15 @@ struct CadGradingGroupMember {
   enum class Edge : std::uint8_t { Slope, Hard };
   Mode mode = Mode::Auto;
   Edge edge = Edge::Slope;
+  /// Editable spot elevations inside an infill, as drawing-local XYZ triples.
+  std::shared_ptr<const std::vector<double>> spots;
+  /// Marked runoff exits as drawing-local XY endpoint pairs. A shed point has coincident endpoints.
+  std::vector<std::array<double, 4>> outlets;
+  /// Issue #1784 / ADR-0020: ridge and valley feature lines inside an infill, baked as open drawing-local XYZ
+  /// polylines like the strips; breaklineIds is parallel and names the drawing's lines a refresh re-reads.
+  std::shared_ptr<const std::vector<std::vector<double>>> breaklines;
+  std::vector<std::uint64_t> breaklineIds;
+  size_t valleyLines = 0;  ///< the first valleyLines of breaklines are valleys; the rest are ridges
 };
 
 /// Issue #1783 / ADR-0019: a drain, a point the finished grade must meet at its rim. Grading Optimization holds a
@@ -1858,6 +1867,13 @@ struct CadGradingVertexLock {
   double x = 0.0, y = 0.0;  ///< drawing-local
 };
 
+/// Issue #1784 / ADR-0020: a drainage area. Drainage regrades the points inside closed feature line \ref lineId to
+/// drain only to drain \ref drain; naming a member's own boundary sends the whole member there.
+struct CadGradingDrainageArea {
+  std::uint64_t lineId = 0;
+  std::string drain;
+};
+
 /// Issue #1783 / ADR-0019: a rule Grading Optimization judges each answer by. A Must rule has to hold; a Should rule
 /// is kept when it can be. Members and lines are named by feature line id; points are drawing-local.
 struct CadGradingRule {
@@ -1872,6 +1888,8 @@ struct CadGradingRule {
     Cross,      ///< the grade square to feature line a is no steeper than v1 percent
     Same,       ///< the grade at (x1, y1) and at (x2, y2) is the same
     Drain,      ///< no low area on the group holds water (the ponding check); drains let water out
+    Flow,       ///< issue #1784: water from every point of member a reaches a drain or a marked outlet
+    Valley,     ///< issue #1784: every ridge-and-valley valley line falls at least v1 percent
   };
   Kind kind = Kind::Drain;
   bool must = true;
@@ -1910,7 +1928,8 @@ inline constexpr CadGradingRuleKindName kGradingRuleKindNames[] = {
     {CadGradingRule::Kind::Elevation, "elevation"}, {CadGradingRule::Kind::Range, "range"},
     {CadGradingRule::Kind::Below, "below"}, {CadGradingRule::Kind::Depth, "depth"},
     {CadGradingRule::Kind::Grade, "grade"}, {CadGradingRule::Kind::Cross, "cross"},
-    {CadGradingRule::Kind::Same, "same"}, {CadGradingRule::Kind::Drain, "drain"}};
+    {CadGradingRule::Kind::Same, "same"}, {CadGradingRule::Kind::Drain, "drain"},
+    {CadGradingRule::Kind::Flow, "flow"}, {CadGradingRule::Kind::Valley, "valley"}};
 
 // Each table lists every value of its enum, in the enum's order, so a value is its own index.
 constexpr bool GradingWordTablesInEnumOrder() {
@@ -1925,7 +1944,7 @@ constexpr bool GradingWordTablesInEnumOrder() {
 static_assert(GradingWordTablesInEnumOrder(), "grading word tables must list each enum in its order");
 static_assert(std::size(kGradingModeNames) == static_cast<size_t>(CadGradingGroupMember::Mode::ShiftTilt) + 1);
 static_assert(std::size(kGradingEdgeNames) == static_cast<size_t>(CadGradingGroupMember::Edge::Hard) + 1);
-static_assert(std::size(kGradingRuleKindNames) == static_cast<size_t>(CadGradingRule::Kind::Drain) + 1);
+static_assert(std::size(kGradingRuleKindNames) == static_cast<size_t>(CadGradingRule::Kind::Valley) + 1);
 
 inline const CadGradingModeName& GradingModeName(CadGradingGroupMember::Mode mode) {
   return kGradingModeNames[static_cast<size_t>(mode)];
@@ -1959,6 +1978,10 @@ struct CadGradingOptimizeSettings {
   double pondingMinDepthFt = GoSurvey::Terrain::kPondingMinDepthFt;           ///< shallower water is a puddle
   bool rigid = false;  ///< true: every member keeps its footprint and no source line moves
   double searchSeconds = GoSurvey::Terrain::kGradingSearchSeconds;  ///< the search keeps its best answer after this
+  /// Issue #1784 / ADR-0020: after the search, regrade each Auto infill point by point so every point drains.
+  bool drainage = false;
+  double drainageSpacingFt = 10.0;   ///< the grid of interior points
+  double drainageSmoothness = 0.5;   ///< 0 to 1: a smooth surface against less earthwork
 };
 
 /// A named TIN surface (REQ-068).
@@ -1980,6 +2003,7 @@ struct CadSurface {
   std::vector<CadGradingGroupMember> gradingMembers;
   CadGradingOptimizeSettings gradingOptimize;  ///< meaningful only on a grading group
   std::vector<CadGradingVertexLock> gradingLocks;  ///< issue #1783: locked vertices, only on a grading group
+  std::vector<CadGradingDrainageArea> gradingAreas;  ///< issue #1784: drainage areas, only on a grading group
   /// Issue #1783: the group's rules. Until GRADINGRULE first edits them (gradingRulesSet), a group has one: Must drain.
   std::vector<CadGradingRule> gradingRules;
   bool gradingRulesSet = false;

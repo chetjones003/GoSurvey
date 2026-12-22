@@ -83,11 +83,7 @@ GradingAnswer Judge(const GradingOptimizationPlan& plan, const CadTin& ground, c
   answer.fillFt3 = v.fillFt3;
   answer.netFt3 = v.netFt3;
   answer.rules = JudgeGradingTrial(plan, trial, ground, pondingMinDepthFt, pictureCells);
-  for (const GradingRuleStatus& s : answer.rules) {
-    if (s.met) continue;
-    ++(s.must ? answer.mustBroken : answer.shouldBroken);
-    (s.must ? answer.mustSeverity : answer.shouldSeverity) += Capped(s.severity);
-  }
+  TallyGradingRules(&answer);
   // How far from the drawn design: a unit pinned by a Fixed rim has moved even at no shape and no offset.
   answer.changeFt =
       RmsMove(plan, UnitMoves(plan, move), std::vector<std::array<double, 3>>(plan.units.size(), {0.0, 0.0, 0.0}));
@@ -235,6 +231,15 @@ GradingSearchResult SearchGradingGroup(const GradingOptimizationPlan& plan, cons
     }
   }
   result.cancelled = result.cancelled || (cancel && cancel->load());
+  if (!haveBest && settings.drainage && !result.cancelled) {
+    bool ok = false;
+    auto start = JudgeGradingAnswer(plan, ground, {}, settings.pondingMinDepthFt, kSearchPictureCells, &ok, &lastWhy);
+    if (ok) {
+      result.succeeded = true;
+      result.answers.push_back(std::move(start));
+      return result;
+    }
+  }
   if (!haveBest) {
     result.message = result.cancelled ? std::string("Stopped before any answer was found.")
                                       : (lastWhy.empty() ? std::string("No move reaches the target.") : lastWhy);
@@ -304,4 +309,14 @@ std::vector<std::string> DescribeGradingMemberMoves(const GradingOptimizationPla
                                                                                  : "stays put: held");
   }
   return out;
+}
+
+void TallyGradingRules(GradingAnswer* answer) {
+  answer->mustBroken = answer->shouldBroken = 0;
+  answer->mustSeverity = answer->shouldSeverity = 0.0;
+  for (const GradingRuleStatus& s : answer->rules) {
+    if (s.met) continue;
+    ++(s.must ? answer->mustBroken : answer->shouldBroken);
+    (s.must ? answer->mustSeverity : answer->shouldSeverity) += Capped(s.severity);
+  }
 }

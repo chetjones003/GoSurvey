@@ -1,6 +1,7 @@
 #include <GoSurvey/Terrain/watershed.hpp>
 
 #include <GoSurvey/Terrain/surfaceanalysis.hpp>
+#include <GoSurvey/Terrain/surfacevolume.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
 
 #include <algorithm>
@@ -405,6 +406,202 @@ WaterDropResult ComputeWaterDrop(const std::vector<double>& vertsXyz,
       d.terminal = DrainKind::Depression;
   }
   return d;
+}
+
+namespace {
+
+constexpr double kRunoffEventTolerance = 1e-7;
+
+double SegmentFraction(double x, double y, double ax, double ay, double bx, double by) {
+  const double dx = bx - ax, dy = by - ay;
+  const double lengthSq = dx * dx + dy * dy;
+  return lengthSq == 0.0 ? 0.0 : std::clamp(((x - ax) * dx + (y - ay) * dy) / lengthSq, 0.0, 1.0);
+}
+
+bool OnRunoffSegment(double x, double y, double ax, double ay, double bx, double by, double tolerance) {
+  const double t = SegmentFraction(x, y, ax, ay, bx, by);
+  return std::hypot((x - ax) - (bx - ax) * t, (y - ay) - (by - ay) * t) <= tolerance;
+}
+
+std::optional<size_t> FirstRunoffOutlet(double x, double y, double nextX, double nextY,
+                                       const std::vector<GradingRunoffOutlet>& outlets,
+                                       const std::vector<bool>& allowed) {
+  std::optional<size_t> hit;
+  double earliest = std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i < outlets.size(); ++i) {
+    if (!allowed.empty() && !allowed[i]) continue;
+    const auto& o = outlets[i];
+    if (OnRunoffSegment(x, y, o.x1, o.y1, o.x2, o.y2, kTinPlanEpsilon)) return i;
+    double t = 0.0;
+    const auto accept = [&](double candidate) {
+      if (candidate <= 1.0 && candidate < earliest) {
+        earliest = candidate;
+        hit = i;
+      }
+    };
+    if (RayHitsSeg(x, y, nextX - x, nextY - y, o.x1, o.y1, o.x2, o.y2, &t)) accept(t);
+    // A point outlet, or the start of a collinear edge outlet, may lie along this flow segment.
+    if (OnRunoffSegment(o.x1, o.y1, x, y, nextX, nextY, kTinPlanEpsilon))
+      accept(SegmentFraction(o.x1, o.y1, x, y, nextX, nextY));
+    if (OnRunoffSegment(o.x2, o.y2, x, y, nextX, nextY, kTinPlanEpsilon))
+      accept(SegmentFraction(o.x2, o.y2, x, y, nextX, nextY));
+  }
+  return hit;
+}
+
+struct RunoffStep {
+  double x = 0.0, y = 0.0;
+  double grade = 0.0;
+};
+
+// A computed exit may round a fraction past the shared edge. The interpolation still belongs to
+// that edge, so test signed perpendicular distances before evaluating the face's plane.
+bool RunoffElevation(const AnalysisTriangle& p, double x, double y, double& z) {
+  const double ux = p.x1 - p.x0, uy = p.y1 - p.y0;
+  const double vx = p.x2 - p.x0, vy = p.y2 - p.y0;
+  const double det = ux * vy - uy * vx;
+  if (det == 0.0) return false;
+  const double dx = x - p.x0, dy = y - p.y0;
+  const double u = dx * vy - dy * vx, v = ux * dy - uy * dx;
+  const double sign = std::copysign(1.0, det);
+  if (sign * u < -kRunoffEventTolerance * std::hypot(vx, vy) ||
+      sign * v < -kRunoffEventTolerance * std::hypot(ux, uy) ||
+      sign * (det - u - v) < -kRunoffEventTolerance * std::hypot(vx - ux, vy - uy)) return false;
+  z = p.z0 + (u * (p.z1 - p.z0) + v * (p.z2 - p.z0)) / det;
+  return std::isfinite(z);
+}
+
+void ConsiderRunoffTriangle(const AnalysisTriangle& p, double x, double y, double z, RunoffStep& best) {
+  const auto consider = [&](double nx, double ny, double nz) {
+    const double distance = std::hypot(nx - x, ny - y);
+    if (distance <= kRunoffEventTolerance) return;
+    const double grade = (z - nz) / distance;
+    if (grade > best.grade) best = {nx, ny, grade};
+  };
+  double dx = 0.0, dy = 0.0;
+  bool followFace = TriangleDownhillDirection(p, 0.0, &dx, &dy);
+  const double elevations[] = {p.z0, p.z1, p.z2};
+  for (int e = 0; e < 3; ++e) {
+    const int b = (e + 1) % 3;
+    double ax = 0, ay = 0, bx = 0, by = 0, cx = 0, cy = 0;
+    CornerXY(p, e, &ax, &ay);
+    CornerXY(p, b, &bx, &by);
+    if (!OnRunoffSegment(x, y, ax, ay, bx, by, kRunoffEventTolerance)) continue;
+    // At a valley, an incident face may fall back toward the edge. In that case the edge's
+    // grade is a candidate, and the face's outward direction is unavailable.
+    consider(ax, ay, elevations[e]);
+    consider(bx, by, elevations[b]);
+    CornerXY(p, (e + 2) % 3, &cx, &cy);
+    const double ex = bx - ax, ey = by - ay;
+    const double inside = ex * (cy - ay) - ey * (cx - ax);
+    if (std::copysign(1.0, inside) * (ex * dy - ey * dx) < -kRunoffEventTolerance * std::hypot(ex, ey))
+      followFace = false;
+  }
+  if (!followFace) return;
+  const int exit = ExitEdgeFrom(p, x, y, dx, dy);
+  if (exit < 0) return;
+  double hx = 0.0, hy = 0.0, hz = 0.0;
+  HitOnEdge(p, exit, x, y, dx, dy, &hx, &hy);
+  if (RunoffElevation(p, hx, hy, hz)) consider(hx, hy, hz);
+}
+
+class RunoffTin {
+public:
+  RunoffTin(const std::vector<double>& verts, const std::vector<std::uint32_t>& indices)
+      : grid_(BuildTinSpatialIndex(verts, indices)), triangles_(indices.size() / 3) {
+    for (size_t i = 0; i < triangles_.size(); ++i) (void)LoadTri(verts, indices, static_cast<int>(i), &triangles_[i]);
+  }
+
+  GradingRunoffResult Trace(double x, double y, const std::vector<GradingRunoffOutlet>& outlets,
+                            const GradingRunoffFilter& accepts) const {
+    GradingRunoffResult result;
+    result.outside = true;
+    if (grid_.empty() || !std::isfinite(x) || !std::isfinite(y)) return result;
+    std::vector<bool> allowed;
+    if (accepts) {
+      allowed.reserve(outlets.size());
+      for (size_t i = 0; i < outlets.size(); ++i) allowed.push_back(accepts(x, y, i));
+    }
+    // A point can sit on a grid boundary. Look in each bucket touching the event tolerance.
+    const auto cell = [this](double coord, double minimum, int count) {
+      return static_cast<int>(std::clamp((coord - minimum) / grid_.cellSize, 0.0, static_cast<double>(count - 1)));
+    };
+    for (size_t steps = 0; steps <= triangles_.size() * 3 && steps < kMaxWalk; ++steps) {
+      const int x0 = cell(x - kRunoffEventTolerance, grid_.minX, grid_.cols);
+      const int x1 = cell(x + kRunoffEventTolerance, grid_.minX, grid_.cols);
+      const int y0 = cell(y - kRunoffEventTolerance, grid_.minY, grid_.rows);
+      const int y1 = cell(y + kRunoffEventTolerance, grid_.minY, grid_.rows);
+      RunoffStep best{x, y, kRunoffEventTolerance};
+      bool covered = false;
+      for (int row = y0; row <= y1; ++row)
+        for (int col = x0; col <= x1; ++col)
+          for (const auto triangle : grid_.cells[static_cast<size_t>(row) * grid_.cols + col]) {
+            const auto& p = triangles_[triangle].plane;
+            double z = 0.0;
+            if (!RunoffElevation(p, x, y, z)) continue;
+            covered = true;
+            ConsiderRunoffTriangle(p, x, y, z, best);
+          }
+      if (!covered) break;
+      result.outside = false;
+      result.outlet = FirstRunoffOutlet(x, y, best.x, best.y, outlets, allowed);
+      if (result.outlet || best.grade <= kRunoffEventTolerance) break;
+      x = best.x;
+      y = best.y;
+    }
+    return result;
+  }
+
+  const std::vector<TriGeom>& Triangles() const { return triangles_; }
+
+private:
+  TinSpatialIndex grid_;
+  std::vector<TriGeom> triangles_;
+};
+
+}  // namespace
+
+GradingRunoffResult TraceGradingRunoff(
+    const std::vector<double>& verts, const std::vector<std::uint32_t>& indices,
+    double x, double y, const std::vector<GradingRunoffOutlet>& outlets, const GradingRunoffFilter& accepts) {
+  return RunoffTin(verts, indices).Trace(x, y, outlets, accepts);
+}
+
+std::vector<GradingRunoffResult> TraceGradingRunoffPoints(
+    const std::vector<double>& verts, const std::vector<std::uint32_t>& indices,
+    const std::vector<double>& xy, const std::vector<GradingRunoffOutlet>& outlets,
+    const GradingRunoffFilter& accepts) {
+  const RunoffTin tin(verts, indices);
+  std::vector<GradingRunoffResult> out;
+  out.reserve(xy.size() / 2);
+  for (size_t i = 0; i + 1 < xy.size(); i += 2) out.push_back(tin.Trace(xy[i], xy[i + 1], outlets, accepts));
+  return out;
+}
+
+GradingRunoffAreas EstimateGradingRunoffAreas(
+    const std::vector<double>& verts, const std::vector<std::uint32_t>& indices,
+    const std::vector<GradingRunoffOutlet>& outlets,
+    const GradingRunoffFilter& accepts) {
+  const RunoffTin tin(verts, indices);
+  GradingRunoffAreas areas;
+  areas.outletFt2.resize(outlets.size());
+  for (const auto& triangle : tin.Triangles()) {
+    if (!(triangle.area2d > 0.0)) continue;
+    const auto& p = triangle.plane;
+    // Midpoint subdivision makes four triangles of equal area. One sample at each centroid.
+    const double sx[] = {triangle.cx, (triangle.cx + p.x0) / 2.0, (triangle.cx + p.x1) / 2.0,
+                         (triangle.cx + p.x2) / 2.0};
+    const double sy[] = {triangle.cy, (triangle.cy + p.y0) / 2.0, (triangle.cy + p.y1) / 2.0,
+                         (triangle.cy + p.y2) / 2.0};
+    for (size_t i = 0; i < 4; ++i) {
+      const auto flow = tin.Trace(sx[i], sy[i], outlets, accepts);
+      if (flow.outlet)
+        areas.outletFt2[*flow.outlet] += triangle.area2d / 4.0;
+      else
+        areas.blockedFt2 += triangle.area2d / 4.0;
+    }
+  }
+  return areas;
 }
 
 CatchmentResult ComputeCatchment(const std::vector<double>& vertsXyz,

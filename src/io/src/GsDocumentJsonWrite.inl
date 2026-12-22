@@ -1457,6 +1457,13 @@ json BuildRoot(const AppCommandState& st) {
           json row = {{"gradingId", member.gradingId},
                       {"strips", member.strips ? json(*member.strips) : json::array()}};
           if (member.infill) row["infill"] = true;
+          if (member.spots && !member.spots->empty()) row["spots"] = *member.spots;
+          if (!member.outlets.empty()) row["outlets"] = member.outlets;
+          if (member.breaklines && !member.breaklines->empty()) {
+            row["breaklines"] = *member.breaklines;
+            row["breaklineIds"] = member.breaklineIds;
+            if (member.valleyLines > 0) row["valleyLines"] = member.valleyLines;
+          }
           // ADR-0019: written only when not the default, so older groups keep their exact bytes.
           if (member.mode != CadGradingGroupMember::Mode::Auto) row["mode"] = GradingModeName(member.mode).word;
           if (member.edge != CadGradingGroupMember::Edge::Slope) row["edge"] = GradingEdgeName(member.edge).word;
@@ -1465,16 +1472,31 @@ json BuildRoot(const AppCommandState& st) {
         const CadGradingOptimizeSettings defaults;
         const CadGradingOptimizeSettings& g = s.gradingOptimize;
         if (g.toleranceFt3 != defaults.toleranceFt3 || g.pondingMinDepthFt != defaults.pondingMinDepthFt ||
-            g.rigid != defaults.rigid || g.searchSeconds != defaults.searchSeconds)
+            g.rigid != defaults.rigid || g.searchSeconds != defaults.searchSeconds ||
+            g.drainage != defaults.drainage || g.drainageSpacingFt != defaults.drainageSpacingFt ||
+            g.drainageSmoothness != defaults.drainageSmoothness) {
           o["gradingOptimize"] = {{"toleranceFt3", g.toleranceFt3},
                                   {"pondingMinDepthFt", g.pondingMinDepthFt},
                                   {"rigid", g.rigid},
                                   {"searchSeconds", g.searchSeconds}};
+          // Issue #1784: written only when not the default, so level B groups keep their exact bytes.
+          if (g.drainage != defaults.drainage || g.drainageSpacingFt != defaults.drainageSpacingFt ||
+              g.drainageSmoothness != defaults.drainageSmoothness) {
+            o["gradingOptimize"]["drainage"] = g.drainage;
+            o["gradingOptimize"]["drainageSpacingFt"] = g.drainageSpacingFt;
+            o["gradingOptimize"]["drainageSmoothness"] = g.drainageSmoothness;
+          }
+        }
         if (!s.gradingLocks.empty()) {
           json locks = json::array();
           for (const CadGradingVertexLock& lock : s.gradingLocks)
             locks.push_back({{"lineId", lock.lineId}, {"x", lock.x}, {"y", lock.y}});
           o["gradingLocks"] = std::move(locks);
+        }
+        if (!s.gradingAreas.empty()) {
+          json areas = json::array();
+          for (const CadGradingDrainageArea& a : s.gradingAreas) areas.push_back({{"lineId", a.lineId}, {"drain", a.drain}});
+          o["gradingAreas"] = std::move(areas);
         }
         // Issue #1783: written only once GRADINGRULE has edited them; until then a group has Must drain alone.
         if (s.gradingRulesSet) {
