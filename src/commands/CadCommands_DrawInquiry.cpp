@@ -290,12 +290,14 @@ void PlacePointsAlong(AppCommandState& st, const PathSample& path, const std::ve
 [[nodiscard]] double ShoelaceArea(const std::vector<spline::Vec3>& pts) {
   if (pts.size() < 3)
     return 0.0;
+  // Measured from the first corner, so large coordinates do not swamp a small area.
+  const spline::Vec3 o = pts.front();
   double a = 0.0;
   const size_t n = pts.size();
   for (size_t i = 0; i < n; ++i) {
     const spline::Vec3& p = pts[i];
     const spline::Vec3& q = pts[(i + 1) % n];
-    a += p.x * q.y - q.x * p.y;
+    a += (p.x - o.x) * (q.y - o.y) - (q.x - o.x) * (p.y - o.y);
   }
   return std::fabs(a) * 0.5;
 }
@@ -327,7 +329,7 @@ void ReportArea(AppCommandState& st, double area, double peri, std::vector<std::
 template <typename VT>
 void ListPolylineCsr(const std::string& layer, const char* space, const std::vector<VT>& verts,
                      const std::vector<int>& offsets, const std::vector<uint8_t>& closedFlags, int index, int prec,
-                     std::vector<std::string>& log) {
+                     std::vector<std::string>& log, double originX = 0.0, double originY = 0.0) {
   assert(space != nullptr);
   if (index < 0 || static_cast<size_t>(index) + 1 >= offsets.size())
     return;
@@ -342,10 +344,10 @@ void ListPolylineCsr(const std::string& layer, const char* space, const std::vec
   const size_t b = static_cast<size_t>(v1 - 1) * 3;
   char buf[256];
   std::snprintf(buf, sizeof(buf), "POLYLINE  layer %s  %s  %d vertices  %s  (%s,%s) to (%s,%s)", layer.c_str(), space,
-                nVert, closed ? "closed" : "open", FormatLinear(static_cast<double>(verts[a]), prec).c_str(),
-                FormatLinear(static_cast<double>(verts[a + 1]), prec).c_str(),
-                FormatLinear(static_cast<double>(verts[b]), prec).c_str(),
-                FormatLinear(static_cast<double>(verts[b + 1]), prec).c_str());
+                nVert, closed ? "closed" : "open", FormatLinear(static_cast<double>(verts[a]) + originX, prec).c_str(),
+                FormatLinear(static_cast<double>(verts[a + 1]) + originY, prec).c_str(),
+                FormatLinear(static_cast<double>(verts[b]) + originX, prec).c_str(),
+                FormatLinear(static_cast<double>(verts[b + 1]) + originY, prec).c_str());
   log.push_back(buf);
 }
 
@@ -359,20 +361,21 @@ void ListSplineEntity(const std::string& layer, const char* space, const CadSpli
 }
 
 void ListLeaderEntity(const std::string& layer, const char* space, const CadMultileader& ml, int prec,
-                      std::vector<std::string>& log) {
+                      std::vector<std::string>& log, double originX = 0.0, double originY = 0.0) {
   assert(space != nullptr);
   double lx = 0.0, ly = 0.0, lz = 0.0;
   if (ml.pathXyz.size() >= 3)
     CadMultileaderLandingLocal(ml, &lx, &ly, &lz);
   char buf[256];
   std::snprintf(buf, sizeof(buf), "LEADER  layer %s  %s  %zu path points  landing (%s,%s)", layer.c_str(), space,
-                ml.pathXyz.size() / 3, FormatLinear(static_cast<double>(lx), prec).c_str(),
-                FormatLinear(static_cast<double>(ly), prec).c_str());
+                ml.pathXyz.size() / 3, FormatLinear(lx + originX, prec).c_str(),
+                FormatLinear(ly + originY, prec).c_str());
   log.push_back(buf);
 }
 
 void ListModelEntity(const AppCommandState& st, const SelectedEntity& e, std::vector<std::string>& log) {
   const int prec = LinearPrecision(st);
+  const double ox = CadCoord::WorldOriginX(st), oy = CadCoord::WorldOriginY(st);  // coordinates as typed, not as stored
   const EntityAttributes* at = CadEntityAttrsForSelected(st, e);
   const std::string layer = (at && !at->layer.empty()) ? at->layer : "0";
   using T = SelectedEntity::Type;
@@ -383,10 +386,10 @@ void ListModelEntity(const AppCommandState& st, const SelectedEntity& e, std::ve
     const CadLineRecord ln = st.drawing.line(li);
     char buf[256];
     std::snprintf(buf, sizeof(buf), "LINE  layer %s  model  (%s,%s) to (%s,%s)", layer.c_str(),
-                  FormatLinear(ln.x0, prec).c_str(),
-                  FormatLinear(ln.y0, prec).c_str(),
-                  FormatLinear(ln.x1, prec).c_str(),
-                  FormatLinear(ln.y1, prec).c_str());
+                  FormatLinear(ln.x0 + ox, prec).c_str(),
+                  FormatLinear(ln.y0 + oy, prec).c_str(),
+                  FormatLinear(ln.x1 + ox, prec).c_str(),
+                  FormatLinear(ln.y1 + oy, prec).c_str());
     log.push_back(buf);
     return;
   }
@@ -397,15 +400,15 @@ void ListModelEntity(const AppCommandState& st, const SelectedEntity& e, std::ve
     const CadCircleRecord c = st.drawing.circle(ci);
     char buf[192];
     std::snprintf(buf, sizeof(buf), "CIRCLE  layer %s  model  center (%s,%s)  radius %s", layer.c_str(),
-                  FormatLinear(c.cx, prec).c_str(),
-                  FormatLinear(c.cy, prec).c_str(),
+                  FormatLinear(c.cx + ox, prec).c_str(),
+                  FormatLinear(c.cy + oy, prec).c_str(),
                   FormatLinear(c.r, prec).c_str());
     log.push_back(buf);
     return;
   }
   if (e.type == T::Polyline) {
     ListPolylineCsr(layer, "model", st.drawing.userPolylineVerts, st.drawing.userPolylineOffsets, st.drawing.userPolylineClosed, e.index, prec,
-                    log);
+                    log, ox, oy);
     return;
   }
   if (e.type == T::Alignment) {  // REQ-480
@@ -430,7 +433,7 @@ void ListModelEntity(const AppCommandState& st, const SelectedEntity& e, std::ve
     const CadPoint& p = st.drawing.cadPoints[static_cast<size_t>(e.index)];
     char buf[192];
     std::snprintf(buf, sizeof(buf), "POINT  layer %s  model  (%s,%s,%s)", layer.c_str(),
-                  FormatLinear(p.x, prec).c_str(), FormatLinear(p.y, prec).c_str(),
+                  FormatLinear(p.x + ox, prec).c_str(), FormatLinear(p.y + oy, prec).c_str(),
                   FormatLinear(p.z, prec).c_str());
     log.push_back(buf);
     return;
@@ -438,7 +441,7 @@ void ListModelEntity(const AppCommandState& st, const SelectedEntity& e, std::ve
   if (e.type == T::Multileader) {
     if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadMultileaders.size())
       return;
-    ListLeaderEntity(layer, "model", st.drawing.cadMultileaders[static_cast<size_t>(e.index)], prec, log);
+    ListLeaderEntity(layer, "model", st.drawing.cadMultileaders[static_cast<size_t>(e.index)], prec, log, ox, oy);
     return;
   }
   log.push_back("LIST — " + layer + "  model  type " + std::to_string(static_cast<int>(e.type)));

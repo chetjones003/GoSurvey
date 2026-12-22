@@ -52,3 +52,17 @@ TEST_CASE("Swept angle folds to [0,180] and ignores quadrant", "[angle]") {
     s.type = AngleDisplayType::Surveyor;  // falls back to DMS for a swept angle
     REQUIRE(FormatSweptAngle(30.0, s) == std::string("30") + DEG + "00'00.0\"");
 }
+
+TEST_CASE("Angles carry instead of printing 60 seconds or 360 degrees", "[angleformat][issue1906]") {
+    AngleDisplaySettings s;
+    REQUIRE(FormatBearing(179.99999, s) == std::string("180") + DEG + "00'00.0\"");
+    REQUIRE(FormatBearing(359.99999, s) == std::string("0") + DEG + "00'00.0\"");
+    s.type = AngleDisplayType::DecimalDegrees;
+    s.precision = 4;
+    REQUIRE(FormatBearing(359.99999, s) == std::string("0.0000") + DEG);
+    REQUIRE(FormatBearing(359.9999, s) == std::string("359.9999") + DEG);
+    s.type = AngleDisplayType::Surveyor;
+    s.precision = 0;
+    REQUIRE(FormatBearing(359.99999999999, s) == FormatBearing(0.0, s));
+    REQUIRE(FormatBearing(180.00000000001, s) == FormatBearing(180.0, s));
+}

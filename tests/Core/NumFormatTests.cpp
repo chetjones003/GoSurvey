@@ -29,3 +29,13 @@ TEST_CASE("Out-of-range precision is clamped, not crashed", "[numformat]") {
     REQUIRE(DisplayPrecisionClamp(99) == 12);
     REQUIRE(FormatLinear(1.0, 99) == FormatLinear(1.0, 12));
 }
+
+TEST_CASE("Halves round as by hand, however the value was computed", "[numformat][issue1906]") {
+    REQUIRE(FormatLinear(23.245, 2) == "23.25");
+    REQUIRE(FormatLinear(23.244999999999891, 2) == "23.25");  // 1023.245 - 1000
+    REQUIRE(FormatLinear(-23.245, 2) == "-23.25");
+    REQUIRE(FormatLinear(23.2449, 2) == "23.24");
+    REQUIRE(FormatLinear(0.5, 0) == "1");
+    REQUIRE(FormatLinear(-0.00001, 4) == "0.0000");
+    REQUIRE(FormatLinear(0.123456789012, 12) == "0.123456789012");
+}

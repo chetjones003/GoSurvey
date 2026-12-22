@@ -176,12 +176,10 @@ std::string TraverseFormatBearing(double bearingDeg) {
     double b = std::fmod(bearingDeg, 360.0);
     if (b < 0.0)
         b += 360.0;
-    int d = static_cast<int>(b);
-    double mf = (b - d) * 60.0;
-    int m = static_cast<int>(mf);
-    double sf = (mf - m) * 60.0;
+    // Whole tenths of a second, so seconds carry and never print as 60.0.
+    const int tenths = static_cast<int>(std::lround(b * 36000.0)) % 12960000;
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%03d\xc2\xb0%02d'%04.1f\"", d, m, sf);
+    std::snprintf(buf, sizeof(buf), "%03d\xc2\xb0%02d'%04.1f\"", tenths / 36000, tenths / 600 % 60, (tenths % 600) / 10.0);
     return std::string(buf);
 }
 

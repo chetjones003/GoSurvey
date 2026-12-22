@@ -882,6 +882,8 @@ struct AppCommandState {
   /// ADR-0012: Active command session holding the command's own phase and scratch state.
   /// Dropped automatically on completion, Esc, or tool reset.
   std::unique_ptr<stepengine::CommandSession> activeSession;
+  /// A large coordinate was typed mid-command; the drawing origin shifts once that command ends (issue #1906).
+  bool originShiftWaiting = false;
 
   template <typename T>
   [[nodiscard]] T* sessionAs() {

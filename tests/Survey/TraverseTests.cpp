@@ -2911,3 +2911,9 @@ TEST_CASE("Each report export produces a valid, non-empty file", "[req423]") {
     std::filesystem::remove(rtfPath);
     std::filesystem::remove(pdfPath);
 }
+
+TEST_CASE("A traverse bearing never prints 60 seconds", "[traverse][issue1906]") {
+    CHECK(TraverseFormatBearing(179.999999) == "180\xC2\xB0" "00'00.0\"");
+    CHECK(TraverseFormatBearing(359.999999) == "000\xC2\xB0" "00'00.0\"");
+    CHECK(TraverseFormatBearing(44.0 + 11.0 / 60.0 + 35.0 / 3600.0) == "044\xC2\xB0" "11'35.0\"");
+}

@@ -79,7 +79,7 @@ endif()
 option(GOSURVEY_BUILD_FULL_TESTS "Build and run every Catch2 test file and headless transcript" OFF)
 if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
   file(GLOB_RECURSE _full_tests CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/tests/*.cpp")
-  list(FILTER _full_tests EXCLUDE REGEX "^tests/headless/|PublicConsumer[.]cpp$")
+  list(FILTER _full_tests EXCLUDE REGEX "^tests/(headless|qt)/|PublicConsumer[.]cpp$")
   add_executable(GoSurveyFullTests ${_full_tests})
   target_include_directories(GoSurveyFullTests PRIVATE
     src src/commands src/io/src src/network/include src/pdf src/platform src/qt src/survey src/telemetry src/util
@@ -97,6 +97,18 @@ if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
   gosurvey_copy_pdfium(GoSurveyFullTests)
   gosurvey_tool_output_dir(GoSurveyFullTests)
   add_dependencies(GoSurveyFullTests GoSurveyQt)
+  # The real editor window, off screen, for what only the window shows.
+  add_executable(GoSurveyQtTests tests/qt/PropertiesPanelMeasurementTests.cpp)
+  target_include_directories(GoSurveyQtTests PRIVATE src src/commands src/qt src/qt/include)
+  target_link_libraries(GoSurveyQtTests PRIVATE gosurvey_qt_frontend GoSurvey::Engine GoSurvey::OcrFontRaster Catch2::Catch2WithMain)
+  target_compile_definitions(GoSurveyQtTests PRIVATE GOSURVEY_DEFAULT_TEMPLATE="${CMAKE_SOURCE_DIR}/resources/default-template.gst")
+  target_compile_options(GoSurveyQtTests PRIVATE /utf-8)
+  gosurvey_target_warnings(GoSurveyQtTests TEST)
+  gosurvey_tool_output_dir(GoSurveyQtTests)
+  add_test(NAME qt.properties-panel COMMAND GoSurveyQtTests)
+  set_tests_properties(qt.properties-panel PROPERTIES TIMEOUT 300
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${GOSURVEY_QT_ROOT_DIR}/plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${GOSURVEY_QT_BIN};PATH=path_list_prepend:$<TARGET_FILE_DIR:GoSurveyQt>")
   add_test(NAME unit.full
     COMMAND powershell -NoProfile -ExecutionPolicy Bypass
       -File "${CMAKE_SOURCE_DIR}/tools/run-catch-test-shard.ps1"

@@ -233,7 +233,7 @@ TEST_CASE("DIMLINEAR and DIMALIGNED keep double measurement precision at large s
   st.drawing.activeDimensionStyle.unitPrecision = 2;
   st.drawing.dimensionStyles = {st.drawing.activeDimensionStyle};
   CadDimRefreshMeasurementText(&linH, st.drawing.activeDimensionStyle, angle);
-  CHECK(linH.text == "1000000.02");  // 1000000.025 exact rounds half-to-even in %.2f
+  CHECK(linH.text == "1000000.03");  // the same length as `aligned` below, so the same text (issue #1906)
   CHECK(CadAnnotationResolvedText(st, aligned) == "1000000.03");
 }
 

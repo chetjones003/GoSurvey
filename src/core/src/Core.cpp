@@ -35,9 +35,16 @@ std::string DisplayFloatFmt(int precision) {
   return GoSurvey::Core::detail::BuildFloatFormat(DisplayPrecisionClamp(precision));
 }
 
+double DisplayRounded(double value, int precision) {
+  const double step = std::pow(10.0, -DisplayPrecisionClamp(precision));
+  const double nudged = value + std::copysign(std::min(1e-8, 0.01 * step), value);
+  return std::fabs(nudged) < 0.5 * step ? 0.0 : nudged;
+}
+
 std::string FormatLinear(double value, int precision) {
   char buffer[64];
-  std::snprintf(buffer, sizeof(buffer), DisplayFloatFmt(precision).c_str(), value);
+  std::snprintf(buffer, sizeof(buffer), DisplayFloatFmt(precision).c_str(),
+                DisplayRounded(value, precision));
   return buffer;
 }
 
@@ -54,18 +61,14 @@ double Normalize360(double degrees) {
 std::string FormatDms(double degrees, int secDecimals, bool wrap360) {
   secDecimals = std::clamp(secDecimals, 0, 6);
   degrees = Normalize360(degrees);
-  int integerDegrees = static_cast<int>(std::floor(degrees + 1e-9));
-  double minutesFloat = (degrees - integerDegrees) * 60.0;
-  if (minutesFloat < 0.0) minutesFloat = 0.0;
-  int integerMinutes = static_cast<int>(std::floor(minutesFloat + 1e-9));
-  double seconds = (minutesFloat - integerMinutes) * 60.0;
-  if (seconds < 0.0) seconds = 0.0;
-  const double rollover = 60.0 - 0.5 * std::pow(10.0, -secDecimals);
-  if (integerMinutes >= 60) { integerMinutes = 0; integerDegrees = wrap360 ? (integerDegrees + 1) % 360 : integerDegrees + 1; }
-  if (seconds >= rollover) {
-    seconds = 0.0;
-    if (++integerMinutes >= 60) { integerMinutes = 0; integerDegrees = wrap360 ? (integerDegrees + 1) % 360 : integerDegrees + 1; }
-  }
+  // Whole units of the last shown place, so seconds carry into minutes and degrees and never print as 60.
+  const double perSecond = std::pow(10.0, secDecimals);
+  double units = std::floor(DisplayRounded(degrees * 3600.0 * perSecond, 0) + 0.5);
+  if (wrap360 && units >= 360.0 * 3600.0 * perSecond) units -= 360.0 * 3600.0 * perSecond;
+  const int integerDegrees = static_cast<int>(std::floor(units / (3600.0 * perSecond)));
+  units -= integerDegrees * 3600.0 * perSecond;
+  const int integerMinutes = static_cast<int>(std::floor(units / (60.0 * perSecond)));
+  const double seconds = (units - integerMinutes * 60.0 * perSecond) / perSecond;
   char format[24];
   const int secondsWidth = secDecimals == 0 ? 2 : secDecimals + 3;
   std::snprintf(format, sizeof(format), "%%d\xc2\xb0%%02d'%%0%d.%df\"", secondsWidth, secDecimals);
@@ -78,14 +81,17 @@ std::string FormatDecimalDeg(double degrees, int decimals) {
   decimals = std::clamp(decimals, 0, 8);
   const std::string format = GoSurvey::Core::detail::BuildFloatFormat(decimals);
   char buffer[48];
-  std::snprintf(buffer, sizeof(buffer), format.c_str(), degrees);
+  std::snprintf(buffer, sizeof(buffer), format.c_str(), DisplayRounded(degrees, decimals));
   return std::string(buffer) + "\xc2\xb0";
 }
 
 }  // namespace anglefmt_detail
 
 std::string FormatBearing(double canonicalCwNorthDeg, const AngleDisplaySettings& settings) {
-  const double bearing = anglefmt_detail::Normalize360(canonicalCwNorthDeg);
+  double bearing = anglefmt_detail::Normalize360(canonicalCwNorthDeg);
+  // A course along an axis reads as that axis however its angle was computed: 359.9999999999 is north.
+  if (const double quarter = std::round(bearing / 90.0) * 90.0; std::fabs(bearing - quarter) < 1e-9)
+    bearing = quarter >= 360.0 ? 0.0 : quarter;
   if (settings.type == AngleDisplayType::Surveyor) {
     if (bearing <= 90.0) return "N " + anglefmt_detail::FormatDms(bearing, settings.precision, false) + " E";
     if (bearing <= 180.0) return "S " + anglefmt_detail::FormatDms(180.0 - bearing, settings.precision, false) + " E";
@@ -94,8 +100,11 @@ std::string FormatBearing(double canonicalCwNorthDeg, const AngleDisplaySettings
   }
   const double measured = anglefmt_detail::Normalize360(
       settings.clockwise ? (bearing - settings.baseDeg) : (settings.baseDeg - bearing));
-  if (settings.type == AngleDisplayType::DecimalDegrees)
-    return anglefmt_detail::FormatDecimalDeg(measured, settings.precision);
+  if (settings.type == AngleDisplayType::DecimalDegrees) {
+    const int decimals = std::clamp(settings.precision, 0, 8);
+    const bool fullTurn = DisplayRounded(measured, decimals) >= 360.0 - 0.5 * std::pow(10.0, -decimals);
+    return anglefmt_detail::FormatDecimalDeg(fullTurn ? 0.0 : measured, decimals);  // never "360.0000"
+  }
   return anglefmt_detail::FormatDms(measured, settings.precision, true);
 }
 

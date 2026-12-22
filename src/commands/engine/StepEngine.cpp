@@ -331,6 +331,7 @@ void SubmitCommandLine(AppCommandState& st, const std::string& rawLine,
     return;
   // Hold a raw pointer only until after the call; the session may replace or end itself.
   CommandSession* session = st.activeSession.get();
+  session->hasInput = true;
   const std::size_t markBefore = log.size();
   const char* fallback = session->unparsedFallback();
   StepSubmitResult res = StepSubmitResult::Handled;
@@ -359,6 +360,7 @@ void SubmitViewportPick(AppCommandState& st, const StepPickInput& pick,
   if (!st.activeSession)
     return;
   CommandSession* session = st.activeSession.get();
+  session->hasInput = true;
   session->onViewportPick(st, pick, log);
 }
 
@@ -751,6 +753,14 @@ void MaybeEstablishDocumentOriginFromTypedPoint(AppCommandState& st, const std::
                                                 std::vector<std::string>& log) {
   if (st.drawing.worldDocumentOriginX != 0.0 || st.drawing.worldDocumentOriginY != 0.0)
     return;
+  // A command or grip in progress holds its earlier points in the current frame, and moving the frame under
+  // it would leave them behind (issue #1906). Storage is double, so the shift can wait for the command to end.
+  const bool holdsPoints = st.entityGripMoveActive || (st.activeSession && st.activeSession->hasInput);
+  if (!holdsPoints && st.originShiftWaiting && !st.activeSession) {
+    st.originShiftWaiting = false;
+    if (CadCoord::MaybeRebaseLargeCoordinates(st, &log))
+      return;
+  }
   double wx = 0.;
   double wy = 0.;
   if (!ParseWorldPointD(line, &wx, &wy, /*allowRelative=*/false, 0., 0.))
@@ -760,6 +770,10 @@ void MaybeEstablishDocumentOriginFromTypedPoint(AppCommandState& st, const std::
     return;
   if (mag > CadCoord::kMaxEstablishableOriginMagnitude)
     return;
+  if (holdsPoints) {
+    st.originShiftWaiting = true;
+    return;
+  }
   CadCoord::ApplyDocumentOriginRebase(st, wx, wy, &log);
 }
 } // namespace

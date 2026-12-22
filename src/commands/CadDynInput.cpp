@@ -5,6 +5,7 @@
 #include "CadCommands.hpp"
 #include "engine/StepEngine.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
@@ -230,14 +231,12 @@ double ShownValue(const Group& g, const Live& live, int slot) {
 
 std::string ShownText(const Group& g, const Live& live, int slot, int decimals) {
   double v = ShownValue(g, live, slot);
-  const double half = 0.5 * std::pow(10.0, -decimals);
   if (IsPolar(g.mode) && slot == 1) {
     v = std::fmod(450.0 - v, 360.0);
-    if (v >= 360.0 - half)
+    if (DisplayRounded(v, decimals) >= 360.0 - 0.5 * std::pow(10.0, -decimals))
       v = 0.0;
   }
-  if (std::fabs(v) < half)
-    v = 0.0;
+  v = DisplayRounded(v, decimals);
   char buf[400];
   std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
   return buf;

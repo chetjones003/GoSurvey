@@ -297,6 +297,7 @@ void EditorWindow::RefreshProperties() {
   for (int i : st.selectedViewports) mix(static_cast<std::uint64_t>(i) + 4099);
   mix(static_cast<std::uint64_t>(st.activeSpaceIndex + 2)); mix(static_cast<std::uint64_t>(st.floatingViewportIndex + 2));
   mix(st.cadGpuRevision); mix(static_cast<std::uint64_t>(st.displayLinearPrecision));
+  mix(static_cast<std::uint64_t>(st.angleDisplayType)); mix(static_cast<std::uint64_t>(st.angleDisplayPrecision)); mix(st.angleDisplayClockwise ? 1u : 0u); mix(std::hash<double>{}(st.angleDisplayBaseDeg));
   mix(qApp->property("cadLightTheme").toBool() ? 1u : 0u);
   mix(static_cast<std::uint64_t>(std::llround(st.drawing.worldDocumentOriginX * 1000))); mix(static_cast<std::uint64_t>(std::llround(st.drawing.worldDocumentOriginY * 1000)));
   mix(st.drawing.annotationScales.size());
@@ -1045,7 +1046,7 @@ void EditorWindow::RefreshProperties() {
     }
     const QString linUnit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(st.drawing.drawingInsUnits));
     const auto withUnit = [&](double val) {
-      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 8));
+      const QString s = QLocale().toString(DisplayRounded(val, st.displayLinearPrecision), 'f', std::clamp(st.displayLinearPrecision, 0, 8));
       return linUnit.isEmpty() ? s : s + QStringLiteral(" ") + linUnit;
     };
     const double dx = v.x1 - v.x0, dy = v.y1 - v.y0, dz = v.z1 - v.z0;
@@ -1077,7 +1078,7 @@ void EditorWindow::RefreshProperties() {
         : linUnit == QStringLiteral("in") ? QStringLiteral("sq in")
         : linUnit.isEmpty() ? QString() : linUnit + QString::fromUtf8("\xC2\xB2");
     const auto withUnit = [&](double val, const QString& u) {
-      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 8));
+      const QString s = QLocale().toString(DisplayRounded(val, st.displayLinearPrecision), 'f', std::clamp(st.displayLinearPrecision, 0, 8));
       return u.isEmpty() ? s : s + QStringLiteral(" ") + u;
     };
     auto* derived = section("Derived", "propertiesDerived");
