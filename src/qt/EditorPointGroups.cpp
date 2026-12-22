@@ -96,7 +96,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   identityLayout->addWidget(name);
   auto* validation = new QLabel(&dialog);
   validation->setObjectName("pointGroupValidation");
-  validation->setStyleSheet("color:#bd6b24;");
+  QtSetTone(validation, "warning");
   validation->setWordWrap(true);
   identityLayout->addWidget(validation);
   editorColumn->addWidget(identity);
@@ -120,13 +120,13 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   form->addRow("Raw description wildcard", rawDescriptions);
   auto* wildcardHelp = new QLabel("Ranges include both endpoints. Wildcards use * for any run and ? for one character; matching ignores case.", &dialog);
   wildcardHelp->setWordWrap(true);
-  wildcardHelp->setStyleSheet("color:#78899a;");
+  QtSetTone(wildcardHelp, "secondary");
   rulesLayout->addLayout(form);
   rulesLayout->addWidget(wildcardHelp);
   auto* ruleHint = new QLabel(&dialog);
   ruleHint->setObjectName("pointGroupRuleHint");
   ruleHint->setWordWrap(true);
-  ruleHint->setStyleSheet("color:#78899a;");
+  QtSetTone(ruleHint, "secondary");
   rulesLayout->addWidget(ruleHint);
   auto* picks = new QHBoxLayout;
   auto* addSelection = new QPushButton("＋  Add current selection", &dialog);
@@ -140,7 +140,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   auto* pickedIds = new QLabel(&dialog);
   pickedIds->setObjectName("pointGroupPickedIds");
   pickedIds->setWordWrap(true);
-  pickedIds->setStyleSheet("color:#78899a;");
+  QtSetTone(pickedIds, "secondary");
   rulesLayout->addWidget(pickedIds);
   editorColumn->addWidget(rules);
   editorColumn->addStretch();
@@ -158,8 +158,6 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
   const QString okBadge = dark
       ? QStringLiteral("QLabel { background:#2a5644; color:#8ee0b5; border:1px solid #38755c; border-radius:6px; font-weight:600; }")
       : QStringLiteral("QLabel { background:#e6f4ee; color:#18553e; border:1px solid #a9d5c2; border-radius:6px; font-weight:600; }");
-  const QString mutedHint = QtApplyTheme(QStringLiteral("color:@n12@;"), dark);
-  const QString warnHint = QtApplyTheme(dark ? QStringLiteral("color:@link@;") : QStringLiteral("color:@fill@;"), dark);
 
   auto* matchCount = new QLabel(&dialog);
   matchCount->setObjectName("pointGroupMatchCount");
@@ -263,7 +261,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
         memberPreview->addItem(QString("… %1 more").arg(members.size() - 12));
       if (group.rule.empty()) {
         ruleHint->setText("An empty rule matches nothing, not every point.");
-        ruleHint->setStyleSheet(mutedHint);
+        QtSetTone(ruleHint, "secondary");
       } else {
         std::vector<std::string> badTokens;
         (void)ParseIdRanges(group.rule.idRangesText, &badTokens);
@@ -271,7 +269,7 @@ void ShowPointGroupManager(QWidget* parent, AppCommandState& state, std::vector<
         for (const auto& token : badTokens)
           warning += (warning.isEmpty() ? "Ignored invalid point number: \"" : ", \"") + FromUtf8(token) + "\"";
         ruleHint->setText(warning);
-        ruleHint->setStyleSheet(warning.isEmpty() ? mutedHint : warnHint);
+        QtSetTone(ruleHint, warning.isEmpty() ? "secondary" : "warning");
       }
     }
 

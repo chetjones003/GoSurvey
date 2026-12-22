@@ -106,9 +106,7 @@ LockChoice AskLockedProject(QWidget* parent, const QString& projectName, const g
     value->setMinimumHeight(24);
     if (primary) {
       value->setDefault(true);
-      value->setStyleSheet(QString("QPushButton { background:%1; color:white; font-weight:600; padding:3px 10px; "
-                                   "border:0; border-radius:4px; } QPushButton:hover { background:%2; }")
-                               .arg(QtAccentFor(dark).fill, QtAccentFor(dark).fillHover));
+      value->setProperty("primaryAction", true);
     }
     return value;
   };
@@ -305,11 +303,11 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
   auto refreshAlignment = [&] {
     if (!plan.conversion.Needed()) {
       alignment->setText("This drawing already matches the project's coordinate system and units.");
-      alignment->setStyleSheet("color:#67bd86;");
+      QtSetTone(alignment, "good");
     } else if (plan.converted) {
       alignment->setText(QString("Converted copy to the project's coordinate system and units. Estimated leftover error at the drawing extents: %1 m.")
           .arg(plan.conversion.residualMeters, 0, 'f', 4));
-      alignment->setStyleSheet("color:#67bd86;");
+      QtSetTone(alignment, "good");
     } else {
       QString text = "The drawing differs from the project:";
       if (plan.conversion.unitsDiffer) text += "\n• Linear units differ";
@@ -323,7 +321,7 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
         text += QString("\n\nEstimated leftover error at the drawing extents: %1 m (maximum allowed 0.02 m).")
             .arg(plan.conversion.residualMeters, 0, 'f', 4);
       }
-      alignment->setText(text); alignment->setStyleSheet("color:#e9bd66;");
+      alignment->setText(text); QtSetTone(alignment, "warning");
     }
   };
   align->addWidget(alignment);
@@ -393,7 +391,7 @@ void EditorWindow::ShowAddDrawing(std::uint32_t projectUid, const QString& selec
   };
 
   auto* validation = new QLabel(&dialog); validation->setObjectName("addDrawingValidation");
-  validation->setStyleSheet("color:#ed9a8f;"); validation->setWordWrap(true); root->addWidget(validation);
+  QtSetTone(validation, "error"); validation->setWordWrap(true); root->addWidget(validation);
   auto* buttons = new QDialogButtonBox(&dialog); buttons->setObjectName("addDrawingButtons");
   auto* back = buttons->addButton("Back", QDialogButtonBox::ButtonRole::ResetRole);
   auto* cancel = buttons->addButton(QDialogButtonBox::Cancel);
@@ -545,7 +543,7 @@ void EditorWindow::ShowProjectPack(std::uint32_t uid) {
   auto* acceptIssues = new QCheckBox("Pack anyway, with the problems above", &dialog); acceptIssues->setObjectName("projectPackAnyway"); layout->addWidget(acceptIssues);
   auto* summary = new QLabel(&dialog); summary->setObjectName("projectPackSummary"); summary->setWordWrap(true); layout->addWidget(summary);
   auto* omitClouds = new QCheckBox("Leave point clouds out of the pack", &dialog); omitClouds->setObjectName("projectPackExcludeClouds"); layout->addWidget(omitClouds);
-  auto* error = new QLabel(&dialog); error->setObjectName("projectPackError"); error->setWordWrap(true); error->setStyleSheet("color:#c5544f"); layout->addWidget(error);
+  auto* error = new QLabel(&dialog); error->setObjectName("projectPackError"); error->setWordWrap(true); QtSetTone(error, "error"); layout->addWidget(error);
   gspack::PackPlan plan; std::string planError;
   if (!FlushProjectPointDb(*session, m_Log)) {
     QMessageBox::warning(this, "Pack Project", "The project's shared point database could not be saved. No pack was created.");

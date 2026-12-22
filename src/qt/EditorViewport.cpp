@@ -832,9 +832,9 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f;
       tuning.paperInk = true;
     } else if (!qApp->property("cadLightTheme").toBool()) {
-      tuning.gridR = 0.12f;
-      tuning.gridG = 0.20f;
-      tuning.gridB = 0.20f;
+      tuning.gridR = 0.17f;
+      tuning.gridG = 0.185f;
+      tuning.gridB = 0.21f;
       tuning.gridA = 0.40f;
     }
     if (m_State.viewportSectionClip) {

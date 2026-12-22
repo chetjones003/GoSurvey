@@ -2,8 +2,7 @@
 
 ![GoSurvey start screen](wiki-img:01-main-window.png)
 
-*The start screen when GoSurvey opens: ribbon on top, recent drawings in the centre, account and
-feedback on the right, and the status bar along the bottom.*
+*The start screen when GoSurvey opens: the actions on the left, and your recent drawings and projects as cards.*
 
 The window is laid out top to bottom: **title bar**, **ribbon**, **drawing tabs**, **drawing
 viewport** (with the **Properties / Reports** panel docked left), **command line**, and the
@@ -15,7 +14,7 @@ one before entering drawing commands.
 ## Start page
 
 Choose **New drawing**, **Open drawing**, **New project**, or **Open project** to get
-to work. Recent drawings open from preview cards. Use the search box to filter by
+to work. Recent drawings and recent projects open from cards. Use the search box to filter by
 name or path, or switch to the list view to scan drawing details. **Getting started**
 walks through a first drawing. **User guide** opens the documentation index.
 
@@ -112,8 +111,7 @@ or click the arrow at the right of the tabs. Only the tabs stay. Click a tab, or
 Above the viewport. Each tab is an independent document — geometry, layers, survey points, paper
 layouts, plot scale, and undo history are all per-tab. Switching tabs switches all of it.
 
-The Qt **Start** and drawing tabs have trapezoid outlines with gaps between them. The active tab
-uses a lighter fill and an amber edge. **Start** cannot be closed; each drawing has its own close
+The active tab is raised, with an amber line under it. **Start** cannot be closed; each drawing has its own close
 button, and **+** opens a new drawing. Long names are shortened to keep the close button visible;
 scroll buttons appear when the open drawings do not fit.
 
@@ -129,7 +127,7 @@ The drawing area. A CAD crosshair replaces the mouse pointer inside it. Set its 
 ![Main window with a drawing open](wiki-img:01b-main-window-drawing.png)
 
 *Model space with a survey drawing loaded: ribbon on top, Properties docked left, the floating
-command bar over the viewport, the ViewCube top right, Toolspace on the right, and the status bar
+command line over the viewport while `LINE` runs, Toolspace on the right, and the status bar
 along the bottom.*
 
 | Input | Action |
@@ -157,7 +155,8 @@ and the view eases to that orientation rather than jumping. See [[Views and Navi
 
 Docked on the left, two tabs.
 
-**Properties** shows and edits the current selection:
+**Properties** shows and edits the current selection. A card at the top names what is selected, and the
+properties are grouped in sections below it:
 
 - **General** — layer, colour, linetype, lineweight, transparency, plot style. With nothing
   selected it shows the **current text style** and the **default text height (in)** used for new
@@ -182,11 +181,11 @@ Full detail: [[Properties]]
 
 By default a **floating bar** near the bottom of the viewport, with:
 
-- a **log** of everything the program has told you (it fades when idle),
+- the last few **messages** above it (they fade when idle),
 - an **input box** with fuzzy autocomplete,
-- a **hint line** showing what is valid at the current step, with clickable `[OPTION]` links.
+- a **prompt line** saying what the current step wants, with its options as buttons.
 
-`F2` opens the full-height console view. `Ctrl+9` hides and restores the bar. The classic docked
+`F2` opens the command log inside the bar. `Ctrl+9` hides and restores the bar. The classic docked
 panel is available from **View → Classic command dock**.
 
 **Pressing Enter submits the command input from anywhere** — you never have to click into the box

@@ -161,7 +161,7 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfRibbon QToolButton:disabled { color: @n11@; background: transparent; border-color: transparent; }
     #pdfRibbon QWidget[ribbonPanel="true"] { background: transparent; border-right: 1px solid @n5@; }
     #pdfRibbon QLabel, #pdfRibbon QCheckBox { color: @n18@; font-size: 11px; }
-    #pdfRibbon QSpinBox, #pdfRibbon QDoubleSpinBox, #pdfRibbon QComboBox { background: @n3@; border: 1px solid @n5@; border-radius: 4px; padding: 0 20px 0 6px; min-height: 18px; font-size: 11px; color: @n19@; }
+    #pdfRibbon QSpinBox, #pdfRibbon QDoubleSpinBox, #pdfRibbon QComboBox { background: @n3@; border: 1px solid @n5@; border-radius: 4px; padding: 0 2px 0 6px; min-height: 18px; font-size: 11px; color: @n19@; }
     #pdfRibbon QSpinBox:hover, #pdfRibbon QDoubleSpinBox:hover, #pdfRibbon QComboBox:hover { background: @n4@; border-color: @n7@; }
     #pdfRibbon QSpinBox:focus, #pdfRibbon QDoubleSpinBox:focus, #pdfRibbon QComboBox:focus, #pdfRibbon QComboBox:on { border-color: @strong@; }
     #pdfRibbon QPushButton { background: @n4@; border: 1px solid @n6@; border-radius: 5px; padding: 2px 10px; color: @n18@; font-size: 11px; font-weight: 500; }
@@ -175,8 +175,8 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfSidePanel, #pdfSidePages { background: @n3@; }
     #pdfThumbnailList { background: @n3@; color: @n17@; border: 0; padding: 4px; outline: 0; selection-background-color: transparent; selection-color: @n20@; }
     #pdfThumbnailList QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    #pdfThumbnailList QScrollBar::handle:vertical { background: rgba(130,148,162,85); min-height: 28px; border-radius: 3px; }
-    #pdfThumbnailList QScrollBar::handle:vertical:hover { background: rgba(164,182,196,150); }
+    #pdfThumbnailList QScrollBar::handle:vertical { background: @scroll@; min-height: 28px; border-radius: 3px; }
+    #pdfThumbnailList QScrollBar::handle:vertical:hover { background: @scrollHover@; }
     #pdfThumbnailList QScrollBar::add-line:vertical, #pdfThumbnailList QScrollBar::sub-line:vertical, #pdfThumbnailList QScrollBar::add-page:vertical, #pdfThumbnailList QScrollBar::sub-page:vertical { background: transparent; height: 0; }
     #pdfToolChest, #pdfProperties { background: @n3@; }
     #pdfToolChest QToolButton { color: @n18@; font-size: 11px; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; background: transparent; text-align: left; }
@@ -213,7 +213,7 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfRibbon QToolButton:disabled { color: @n9@; background: transparent; border-color: transparent; }
     #pdfRibbon QWidget[ribbonPanel="true"] { background: transparent; border-right: 1px solid @n3@; }
     #pdfRibbon QLabel, #pdfRibbon QCheckBox { color: @n18@; font-size: 11px; }
-    #pdfRibbon QSpinBox, #pdfRibbon QDoubleSpinBox, #pdfRibbon QComboBox { background: @n1@; border: 1px solid @n5@; border-radius: 4px; padding: 0 20px 0 6px; min-height: 18px; font-size: 11px; color: @n19@; }
+    #pdfRibbon QSpinBox, #pdfRibbon QDoubleSpinBox, #pdfRibbon QComboBox { background: @n1@; border: 1px solid @n5@; border-radius: 4px; padding: 0 2px 0 6px; min-height: 18px; font-size: 11px; color: @n19@; }
     #pdfRibbon QSpinBox:hover, #pdfRibbon QDoubleSpinBox:hover, #pdfRibbon QComboBox:hover { background: @n1@; border-color: @n8@; }
     #pdfRibbon QSpinBox:focus, #pdfRibbon QDoubleSpinBox:focus, #pdfRibbon QComboBox:focus, #pdfRibbon QComboBox:on { border-color: @strong@; }
     #pdfRibbon QPushButton { background: @n1@; border: 1px solid @n5@; border-radius: 5px; padding: 2px 10px; color: @n18@; font-size: 11px; font-weight: 500; }
@@ -227,8 +227,8 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfSidePanel, #pdfSidePages { background: @n1@; }
     #pdfThumbnailList { background: @n1@; color: @n18@; border: 0; padding: 4px; outline: 0; selection-background-color: transparent; selection-color: @n20@; }
     #pdfThumbnailList QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    #pdfThumbnailList QScrollBar::handle:vertical { background: rgba(100,114,128,85); min-height: 28px; border-radius: 3px; }
-    #pdfThumbnailList QScrollBar::handle:vertical:hover { background: rgba(80,94,108,145); }
+    #pdfThumbnailList QScrollBar::handle:vertical { background: @scroll@; min-height: 28px; border-radius: 3px; }
+    #pdfThumbnailList QScrollBar::handle:vertical:hover { background: @scrollHover@; }
     #pdfThumbnailList QScrollBar::add-line:vertical, #pdfThumbnailList QScrollBar::sub-line:vertical, #pdfThumbnailList QScrollBar::add-page:vertical, #pdfThumbnailList QScrollBar::sub-page:vertical { background: transparent; height: 0; }
     #pdfToolChest, #pdfProperties { background: @n1@; }
     #pdfToolChest QToolButton { color: @n18@; font-size: 11px; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; background: transparent; text-align: left; }

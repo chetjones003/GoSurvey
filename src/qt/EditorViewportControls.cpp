@@ -4,6 +4,7 @@
 
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
+#include <GoSurvey/Qt/PropertiesSection.hpp>
 #include "QtTheme.hpp"
 
 #include <QAction>
@@ -60,9 +61,10 @@ void EditorViewport::BuildViewControls() {
   row->setContentsMargins(0, 0, 0, 0);
   row->setSpacing(2);
   m_ViewControls->setStyleSheet(
-      "QToolButton { color:#bcc6d3; background:transparent; border:1px solid transparent; border-radius:3px; padding:1px 5px; }"
-      "QToolButton:hover, QToolButton:pressed { color:#ffffff; background:#2b3238; border-color:#4a545b; }"
-      "QToolButton::menu-indicator { image:none; }");
+      // Drawn over the model background, which is dark in both appearances.
+      QtApplyTheme("QToolButton { color:@n15@; background:transparent; border:1px solid transparent; border-radius:5px; padding:1px 5px; }"
+                   "QToolButton:hover, QToolButton:pressed { color:@n20@; background:@n5@; border-color:@n7@; }"
+                   "QToolButton::menu-indicator { image:none; }", true));
   const auto add = [&](const char* objectName, const char* tip) {
     auto* button = new QToolButton(m_ViewControls);
     button->setObjectName(objectName);
@@ -168,17 +170,18 @@ bool EditorWindow::FillViewportProperties(QWidget* body, QVBoxLayout* root) {
   const Viewport first = all[static_cast<std::size_t>(chosen.front())];
   const bool editable = !ActiveDrawingReadOnly();
 
-  auto* heading = new QLabel(chosen.size() == 1 ? QString("Viewport") : QString("Viewports (%1)").arg(chosen.size()), body);
-  heading->setObjectName("propertiesSectionHeading");
-  QFont bold = heading->font();
-  bold.setBold(true);
-  heading->setFont(bold);
-  heading->setStyleSheet(QtPropertiesSectionHeadingStyle(!qApp->property("cadLightTheme").toBool()));
-  root->addWidget(heading);
+  SetPropertiesSummary(body, "viewport-rect", chosen.size() == 1 ? "Viewport" : "Viewports",
+                       chosen.size() == 1 ? QString("1 viewport selected") : QString("%1 viewports selected").arg(chosen.size()));
   auto* form = new QFormLayout;
-  form->setContentsMargins(3, 2, 2, 2);
-  form->setVerticalSpacing(2);
-  root->addLayout(form);
+  form->setContentsMargins(0, 0, 0, 0);
+  form->setVerticalSpacing(5);
+  form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+  AddPropertiesSection(body, root, "Viewport", "propertiesViewport", "viewport-rect")->addLayout(form);
+  const auto addRow = [body, form](const char* label, QWidget* field) {
+    auto* caption = new QLabel(label, body);
+    caption->setObjectName("propertiesRowLabel");
+    form->addRow(caption, field);
+  };
 
   // One undo step for every viewport it changes; the panel is rebuilt after the field's own signal.
   const auto apply = [this, layoutIndex, chosen](const char* what, std::function<void(Viewport&)> set) {
@@ -192,12 +195,12 @@ bool EditorWindow::FillViewportProperties(QWidget* body, QVBoxLayout* root) {
   };
   const auto combo = [&](const char* label, const char* objectName, const QStringList& items, int current,
                          std::function<void(int)> picked) {
-    auto* box = new QComboBox(body);
+    auto* box = new ElidedComboBox(body);
     box->setObjectName(objectName);
     box->addItems(items);
     box->setCurrentIndex(current);
     box->setEnabled(editable);
-    form->addRow(label, box);
+    addRow(label, box);
     connect(box, &QComboBox::activated, box, std::move(picked));
   };
   const auto number = [&](const char* label, const char* objectName, double value, bool enabled, const char* what,
@@ -206,7 +209,7 @@ bool EditorWindow::FillViewportProperties(QWidget* body, QVBoxLayout* root) {
     edit->setObjectName(objectName);
     edit->setAlignment(Qt::AlignRight);
     edit->setEnabled(enabled && editable);
-    form->addRow(label, edit);
+    addRow(label, edit);
     const QString shown = edit->text();
     connect(edit, &QLineEdit::editingFinished, edit, [this, edit, shown, what, least, set, apply] {
       if (edit->text().trimmed() == shown) return;
@@ -225,7 +228,7 @@ bool EditorWindow::FillViewportProperties(QWidget* body, QVBoxLayout* root) {
     box->setObjectName(objectName);
     box->setChecked(on);
     box->setEnabled(editable);
-    form->addRow(label, box);
+    addRow(label, box);
     connect(box, &QCheckBox::clicked, box, [apply, what, field](bool checked) {
       apply(what, [field, checked](Viewport& vp) { vp.*field = checked; });
     });

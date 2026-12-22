@@ -1,3 +1,4 @@
+#include "QtTheme.hpp"
 #include "StyleEditors.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 
@@ -896,7 +897,7 @@ bool EditTableStyleDialog(QWidget* parent, CadTableStyle* style, bool create, co
   auto* previewBox = new QVBoxLayout; previewBox->addWidget(cellPreview); Group("Cell style preview", right, previewBox);
   AddButtons(&dialog, root);
   b.onChange = [&] {
-    QPixmap pixmap(360, 160); pixmap.fill(QColor("#202830")); QPainter p(&pixmap);
+    QPixmap pixmap(360, 160); pixmap.fill(QtDefaultModelBackground()); QPainter p(&pixmap);
     p.setPen(ResolveColor(b.Value("Data.borderColor"))); p.drawRect(10, 10, 339, 139);
     for (int row = 1; row < 4; ++row) p.drawLine(10, 10 + row * 35, 349, 10 + row * 35);
     for (int col = 1; col < 3; ++col) p.drawLine(10 + col * 113, 45, 10 + col * 113, 149);
@@ -905,7 +906,7 @@ bool EditTableStyleDialog(QWidget* parent, CadTableStyle* style, bool create, co
     p.setPen(ResolveColor(b.Value("Data.textColor"))); p.drawText(QRect(10, 80, 339, 69), Qt::AlignCenter, "Data                     Data                     Data");
     p.end(); preview->setPixmap(pixmap.scaled(360, 300, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     const QString kind = cell->currentText();
-    QPixmap sample(340, 80); sample.fill(QColor("#202830")); QPainter painter(&sample);
+    QPixmap sample(340, 80); sample.fill(QtDefaultModelBackground()); QPainter painter(&sample);
     painter.setPen(ResolveColor(b.Value(kind + ".borderColor"))); painter.drawRect(60, 10, 220, 60);
     painter.drawLine(170, 10, 170, 70); painter.drawLine(60, 40, 280, 40);
     painter.setPen(ResolveColor(b.Value(kind + ".textColor"))); painter.drawText(QRect(60, 10, 110, 30), Qt::AlignCenter, kind);

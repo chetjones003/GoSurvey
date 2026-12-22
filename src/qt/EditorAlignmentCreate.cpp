@@ -1,4 +1,5 @@
 #include "EditorAlignmentCreate.hpp"
+#include "QtTheme.hpp"
 
 #include "CadCommands.hpp"
 #include "EditorViewport.hpp"
@@ -297,7 +298,7 @@ CreateAlignmentCommands RunCreateAlignmentDialog(QWidget* parent, const AppComma
   column->addWidget(tabs, 1);
   f.error = new QLabel(&dialog);
   f.error->setObjectName("createAlignmentError");
-  f.error->setStyleSheet("color: #d9534f;");
+  QtSetTone(f.error, "error");
   f.error->setWordWrap(true);
   column->addWidget(f.error);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |

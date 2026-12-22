@@ -98,15 +98,13 @@ constexpr ExportFormatRow kExportFormats[] = {
 QString CountText(qint64 count) { return QLocale().toString(count); }
 
 QString PointCloudErrorStyle(bool dark) {
-  return dark ? QStringLiteral("color:#ff8f8f;") : QStringLiteral("color:#b33128;");
+  return QString("color:%1;").arg(QtErrorText(dark));
 }
 QString PointCloudNoteStyle(bool dark) {
   return QtApplyTheme(QStringLiteral("color:@n13@;"), dark);
 }
 QString PointCloudDialogStyle(bool dark) {
-  return QtApplyTheme(QStringLiteral("QFrame#pointCloudCard { background:@n3/1@; border:1px solid @n5/4@; border-left:3px solid @strong@; "
-                       "border-top-left-radius:2px; border-bottom-left-radius:2px; border-top-right-radius:6px; border-bottom-right-radius:6px; }"),
-      dark);
+  return "QFrame#pointCloudCard { " + QtCardRules(dark) + " }";
 }
 }  // namespace
 

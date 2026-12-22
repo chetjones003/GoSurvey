@@ -54,6 +54,8 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QStyle>
+#include <QStyleOptionToolButton>
+#include <QStylePainter>
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolBar>
@@ -81,7 +83,7 @@ QString Text(const char* text) { return QString::fromUtf8(text); }
 QString RibbonIconPath(QString icon) {
   if (!icon.endsWith(".svg", Qt::CaseInsensitive) && !icon.endsWith(".png", Qt::CaseInsensitive))
     icon += ".svg";
-  return icon;
+  return "ribbon:" + icon;
 }
 bool NeedsNativeDialog(const QString& command) {
   static const QSet<QString> pending = {"@pointGroups", "@volumes",
@@ -272,7 +274,7 @@ static void PaintDimStylePreview(QPainter& painter, const DimensionStyle& sty) {
 
 static QIcon RibbonDimStylePreviewIcon(const DimensionStyle& sty) {
   QPixmap pixmap = NewStylePreviewPixmap();
-  pixmap.fill(QColor(QStringLiteral("#1e2630")));
+  pixmap.fill(QtDefaultModelBackground());
   QPainter painter(&pixmap);
   PaintDimStylePreview(painter, sty);
   painter.end();
@@ -320,7 +322,7 @@ static void PaintMleaderStylePreview(QPainter& painter, const MultileaderStyle& 
 
 static QIcon RibbonMleaderStylePreviewIcon(const MultileaderStyle& sty, const QString& styleLabel) {
   QPixmap pixmap = NewStylePreviewPixmap();
-  pixmap.fill(QColor(QStringLiteral("#1e2630")));
+  pixmap.fill(QtDefaultModelBackground());
   QPainter painter(&pixmap);
   PaintMleaderStylePreview(painter, sty, styleLabel);
   painter.end();
@@ -330,7 +332,7 @@ static QIcon RibbonMleaderStylePreviewIcon(const MultileaderStyle& sty, const QS
 // Table style thumbnail: the style's own colours, column set and a few rows of made-up cell data.
 static QIcon RibbonTableStylePreviewIcon(const CadTableStyle& sty) {
   QPixmap pixmap = NewStylePreviewPixmap();
-  pixmap.fill(QColor(QStringLiteral("#1e2630")));
+  pixmap.fill(QtDefaultModelBackground());
   QPainter painter(&pixmap);
   painter.setRenderHint(QPainter::Antialiasing, false);
   painter.setRenderHint(QPainter::TextAntialiasing, true);
@@ -415,7 +417,7 @@ static QIcon RibbonStylePreviewIcon(const RibbonStyleGalleryModel& data, const Q
     font = data.previewFont(entry);
   const QColor ink = data.previewColor ? data.previewColor(entry) : RibbonStyleInk(std::string());
   QPixmap pixmap = NewStylePreviewPixmap();
-  pixmap.fill(QColor(QStringLiteral("#1e2630")));
+  pixmap.fill(QtDefaultModelBackground());
   QPainter painter(&pixmap);
   painter.setRenderHint(QPainter::TextAntialiasing, true);
   painter.setPen(ink);
@@ -463,14 +465,14 @@ static void ApplyRibbonStyleGalleryPopupChrome(QMenu* menu, QWidget* host, QScro
       ? QStringLiteral(
             "QScrollArea{background:@n1@;border:0;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:2px 0;}"
-            "QScrollBar::handle:vertical{background:rgba(100,114,128,85);min-height:24px;border-radius:3px;}"
-            "QScrollBar::handle:vertical:hover{background:rgba(80,94,108,145);}"
+            "QScrollBar::handle:vertical{background:@scroll@;min-height:24px;border-radius:3px;}"
+            "QScrollBar::handle:vertical:hover{background:@scrollHover@;}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;height:0;}")
       : QStringLiteral(
             "QScrollArea{background:@n3@;border:0;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:2px 0;}"
-            "QScrollBar::handle:vertical{background:rgba(130,148,162,90);min-height:24px;border-radius:3px;}"
-            "QScrollBar::handle:vertical:hover{background:rgba(164,182,196,155);}"
+            "QScrollBar::handle:vertical{background:@scroll@;min-height:24px;border-radius:3px;}"
+            "QScrollBar::handle:vertical:hover{background:@scrollHover@;}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;height:0;}"),
       !light));
 }
@@ -499,10 +501,35 @@ static void SyncRibbonStyleGalleryButton(QToolButton* button, const QString& cur
   button->setToolTip(label);
 }
 
+// Style sheets cannot left-align a QToolButton's text, and the pickers sit beside drop-downs that are left-aligned.
+/// Draws a ribbon button's background, and its menu arrow when `option` has one; the button draws its own text and icon.
+static void DrawRibbonButtonFrame(QStylePainter& painter, QStyleOptionToolButton option) {
+  option.text.clear();
+  option.icon = QIcon();
+  painter.drawComplexControl(QStyle::CC_ToolButton, option);
+}
+
+class RibbonStyleGalleryButton final : public QToolButton {
+ public:
+  using QToolButton::QToolButton;
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QStylePainter painter(this);
+    QStyleOptionToolButton option;
+    initStyleOption(&option);
+    DrawRibbonButtonFrame(painter, option);
+    const bool dark = !qApp->property("cadLightTheme").toBool();
+    painter.setPen(QColor(isEnabled() ? QtNeutral(dark, 19) : QtNeutral(dark, 11, 9)));
+    painter.setFont(font());
+    painter.drawText(rect().adjusted(8, 0, -20, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
+  }
+};
+
 static QToolButton* CreateRibbonStyleGallery(QWidget* panel, const QString& objectName,
                                              EditorWindow* window,
                                              const std::function<RibbonStyleGalleryModel()>& model) {
-  auto* button = new QToolButton(panel);
+  auto* button = new RibbonStyleGalleryButton(panel);
   button->setObjectName(objectName);
   if (objectName == QStringLiteral("ribbonTextStyleGallery"))
     button->setAccessibleName(QStringLiteral("Text style"));
@@ -788,11 +815,59 @@ static void SyncRibbonHatchPatternButton(QToolButton* button, const std::vector<
 // Expanded panels use three short rows. At smaller widths whole panels become native
 // menus containing the very same actions, so resizing never clips or loses a command.
 constexpr int kRibbonTabBarHeight = 26;
-constexpr int kRibbonPanelHeight = 84;
-constexpr int kRibbonPageHeight = 86;
-constexpr int kRibbonHeight = kRibbonTabBarHeight + kRibbonPageHeight;
+constexpr int kRibbonPanelHeight = 86;
+constexpr int kRibbonPageMargin = 4;  // the tray showing around the cards, on every side
+constexpr int kRibbonPageHeight = kRibbonPanelHeight + 2 * kRibbonPageMargin;
+// The tray's 1 px border is outside its page, and its top edge overlaps the tab bar by 1 px.
+constexpr int kRibbonHeight = kRibbonTabBarHeight + kRibbonPageHeight + 1;
 constexpr int kRibbonCompactHeaderHeight = 24;
 constexpr int kRibbonCaptionBottomSpace = 2;
+constexpr int kRibbonPanelGap = 5;
+constexpr int kRibbonLargeIcon = 32;
+constexpr int kRibbonLargeIconTop = 4;   // from the top of the card
+constexpr int kRibbonLargeTextTop = 38;  // from the top of the card
+constexpr int kRibbonPanelTopMargin = 2;
+
+/// A large ribbon button, or a whole panel collapsed to one. Qt centres the icon and text together, so one-line and
+/// two-line names would put their icons at different heights; this one pins both to the same lines on every card.
+class RibbonLargeButton final : public QToolButton {
+ public:
+  RibbonLargeButton(QWidget* parent, int cardOffset) : QToolButton(parent), m_CardOffset(cardOffset) {}
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QStylePainter painter(this);
+    QStyleOptionToolButton option;
+    initStyleOption(&option);
+    const bool hasMenu = option.features.testFlag(QStyleOptionToolButton::HasMenu);
+    option.features &= ~QStyleOptionToolButton::HasMenu;
+    DrawRibbonButtonFrame(painter, option);
+
+    const bool dark = !qApp->property("cadLightTheme").toBool();
+    const bool hot = option.state.testFlag(QStyle::State_MouseOver) || isDown();
+    const QIcon::Mode mode = !isEnabled() ? QIcon::Disabled : hot ? QIcon::Active : QIcon::Normal;
+    const int arrowRoom = hasMenu && popupMode() == QToolButton::MenuButtonPopup ? 12 : 0;
+    const QRect body = rect().adjusted(0, 0, -arrowRoom, 0);
+    const QSize icon = iconSize();
+    this->icon().paint(&painter, QRect(QPoint(body.center().x() + 1 - icon.width() / 2, kRibbonLargeIconTop - m_CardOffset), icon),
+                       Qt::AlignCenter, mode);
+    const QColor ink(!isEnabled() ? QtNeutral(dark, 11, 9) : hot ? QtNeutral(dark, 20) : QtNeutral(dark, 18));
+    painter.setPen(ink);
+    painter.setFont(font());
+    painter.drawText(body.adjusted(2, kRibbonLargeTextTop - m_CardOffset, -2, 0),
+                     Qt::AlignHCenter | Qt::AlignTop | Qt::TextShowMnemonic, text());
+    if (!hasMenu) return;
+    // The arrow of a collapsed panel sits on the caption line of the panels beside it.
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(QColor(QtNeutral(dark, isEnabled() ? (hot ? 19 : 13) : 9)), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    const QPointF tip = m_CardOffset == 0 ? QPointF(width() / 2.0, height() - 8)
+                            : QPointF(width() - 7, kRibbonLargeIconTop - m_CardOffset + icon.height() / 2.0 + 2);
+    painter.drawPolyline(QPolygonF{tip + QPointF(-3.5, -3.5), tip, tip + QPointF(3.5, -3.5)});
+  }
+
+ private:
+  int m_CardOffset;  // how far below the top of its card this button starts
+};
 
 static QIcon RibbonMinimizeIcon(bool minimized, bool dark) {
   constexpr int kLogical = 12;
@@ -874,7 +949,7 @@ class RibbonTabBar final : public QTabBar {
 
     const bool dark = !qApp->property("cadLightTheme").toBool();
     const QColor accent(QtAccentFor(dark).strong);
-    const QColor paneTop = QColor(QtNeutral(dark, 4, 1));
+    const QColor paneTop = QColor(QtNeutral(dark, 2, 3));
     const QColor paneBorder = QColor(QtNeutral(dark, 6, 4));
     const QColor textActive = QColor(QtNeutral(dark, 19, 20));
     const QColor textInactive = QColor(QtNeutral(dark, 13, 14));
@@ -903,8 +978,17 @@ class RibbonTabBar final : public QTabBar {
         p.save();
         p.setClipRect(QRectF(raw.left(), raw.top(), raw.width(), raw.height()));
         const QRectF tabBox(r.left(), r.top(), r.width(), r.height() + 6.0);
+        // Lit from the crown bar down into the ribbon.
+        QLinearGradient lit(tabBox.topLeft(), QPointF(tabBox.left(), raw.bottom()));
+        QColor glow(QtAccentFor(true).strong);  // the bright amber in both appearances
+        glow.setAlpha(dark ? 105 : 130);
+        lit.setColorAt(0, glow);
+        glow.setAlpha(0);
+        lit.setColorAt(1, glow);
         p.setBrush(contextual ? ctxSelectedFill : paneTop);
         p.setPen(QPen(contextual ? ctxPillBorder : paneBorder, 1.0));
+        p.drawRoundedRect(tabBox, 6.0, 6.0);
+        p.setBrush(lit);
         p.drawRoundedRect(tabBox, 6.0, 6.0);
         // Signature topo-amber crown bar along the top edge.
         const qreal inset = contextual ? 5.0 : 8.0;
@@ -989,10 +1073,11 @@ class RibbonPage final : public QWidget {
 public:
   explicit RibbonPage(QWidget* parent) : QWidget(parent) {
     setMinimumWidth(0); setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); setFixedHeight(kRibbonPageHeight);
-    m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(3, 1, 3, 1); m_Row->setSpacing(2);
-    m_More = new QToolButton(this); m_More->setObjectName("ribbonMore"); m_More->setText("More");
-    m_More->setIcon(CadCommandIcon("layers.svg")); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(51, 77);
+    m_Row = new QHBoxLayout(this); m_Row->setContentsMargins(kRibbonPageMargin, kRibbonPageMargin, kRibbonPageMargin, kRibbonPageMargin); m_Row->setSpacing(kRibbonPanelGap);
+    m_More = new RibbonLargeButton(this, 0); m_More->setObjectName("ribbonMore"); m_More->setText("More");
+    m_More->setIcon(CadCommandIcon("ribbon:layers.svg")); m_More->setProperty("cadIcon", "ribbon:layers.svg");
+    m_More->setIconSize(QSize(kRibbonLargeIcon, kRibbonLargeIcon)); m_More->setProperty("ribbonCard", true); m_More->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    m_More->setPopupMode(QToolButton::InstantPopup); m_More->setAutoRaise(true); m_More->setFixedSize(56, kRibbonPanelHeight);
     m_Overflow = new QMenu(m_More); m_More->setMenu(m_Overflow); m_More->hide();
     m_Row->addWidget(m_More); m_Row->addStretch();
   }
@@ -1002,12 +1087,12 @@ public:
       panel->setFixedSize(panel->sizeHint().width() + 8, kRibbonPanelHeight);
     else
       panel->setFixedSize(panel->minimumWidth(), kRibbonPanelHeight);
-    auto* collapsed = new QToolButton(this); collapsed->setObjectName("collapsed_" + panel->objectName());
+    auto* collapsed = new RibbonLargeButton(this, 0); collapsed->setObjectName("collapsed_" + panel->objectName());
     const QString label = TwoLineTitle(title);
     collapsed->setText(QString(label).replace('&', "&&")); collapsed->setToolTip(title); collapsed->setAccessibleName(title); collapsed->setAutoRaise(true);
     const int collapsedWidth = qRound((fontMetrics().size(0, label).width() + 12) * 1.1);
-    collapsed->setFixedSize(std::clamp(collapsedWidth, 51, 121), 77);
-    collapsed->setIconSize(QSize(22, 22)); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    collapsed->setFixedSize(std::clamp(collapsedWidth, 56, 121), kRibbonPanelHeight);
+    collapsed->setIconSize(QSize(kRibbonLargeIcon, kRibbonLargeIcon)); collapsed->setProperty("ribbonCard", true); collapsed->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     // Make the full collapsed panel button open its menu; a split button leaves the
     // tiny, style-dependent arrow as the only reliable target at minimum width.
     collapsed->setPopupMode(QToolButton::InstantPopup);
@@ -1081,13 +1166,13 @@ public:
     std::vector<bool> shown, expanded;
     int used = 0;
     const auto place = [&](int reserve) {
-      used = 6 + reserve;
+      used = 2 * kRibbonPageMargin - kRibbonPanelGap + reserve; // no gap follows the last panel
       shown.assign(panelCount, false);
       expanded.assign(panelCount, false);
       for (const int i : m_PriorityOrder) {
         if (!PanelHasStyleGallery(m_Panels[i].expanded))
           continue;
-        const int cost = m_Panels[i].expanded->width() + 2;
+        const int cost = m_Panels[i].expanded->width() + kRibbonPanelGap;
         if (used + cost <= width()) {
           shown[i] = expanded[i] = true;
           used += cost;
@@ -1096,7 +1181,7 @@ public:
       for (const int i : m_PriorityOrder) {
         if (shown[i])
           continue;
-        const int cost = m_Panels[i].collapsed->width() + 2;
+        const int cost = m_Panels[i].collapsed->width() + kRibbonPanelGap;
         if (used + cost <= width()) {
           shown[i] = true;
           used += cost;
@@ -1105,7 +1190,7 @@ public:
     };
     place(0);
     if (std::find(shown.begin(), shown.end(), false) != shown.end())
-      place(m_More->width() + 2);
+      place(m_More->width() + kRibbonPanelGap);
     std::vector<int> overflowPanels;
     for (int i = 0; i < static_cast<int>(m_Panels.size()); ++i) {
       if (!shown[i]) overflowPanels.push_back(i);
@@ -1266,7 +1351,7 @@ namespace {
 QPixmap ScaledStylePreview(QSize size, qreal dpr, const std::function<void(QPainter&)>& paint) {
   QPixmap pixmap(size * dpr);
   pixmap.setDevicePixelRatio(dpr);
-  pixmap.fill(QColor(QStringLiteral("#1e2630")));
+  pixmap.fill(QtDefaultModelBackground());
   QPainter painter(&pixmap);
   painter.scale(size.width() / static_cast<qreal>(kStylePreviewPixmapWidth),
                 size.height() / static_cast<qreal>(kStylePreviewPixmapHeight));
@@ -1285,7 +1370,7 @@ QPixmap DimStylePreviewPixmap(const DimensionStyle& style, QSize size, qreal dpr
     return ScaledStylePreview(size, dpr, [&](QPainter& p) { PaintDimStylePreview(p, style); });
   QPixmap pixmap(size * dpr);
   pixmap.setDevicePixelRatio(dpr);
-  pixmap.fill(QColor("#202830"));
+  pixmap.fill(QtDefaultModelBackground());
   QPainter p(&pixmap);
   p.setRenderHint(QPainter::Antialiasing);
   p.scale(size.width() / 380.0, size.height() / 250.0);
@@ -1330,7 +1415,7 @@ QPixmap MleaderStylePreviewPixmap(const MultileaderStyle& style, const QString& 
 }
 
 QPixmap TextStylePreviewPixmap(const TextStyle& style, QSize size, qreal dpr) {
-  QPixmap pixmap(size * dpr); pixmap.setDevicePixelRatio(dpr); pixmap.fill(QColor("#202830"));
+  QPixmap pixmap(size * dpr); pixmap.setDevicePixelRatio(dpr); pixmap.fill(QtDefaultModelBackground());
   QPainter p(&pixmap); p.setRenderHint(QPainter::Antialiasing);
   const std::string sample = "AaBbYyZz 0123456789";
   const float capHeight = std::min<float>(size.height() * .45f, size.width() / 18.f);
@@ -1397,7 +1482,7 @@ void EditorWindow::BuildRibbonPages() {
     if (name == "PdfCtx") panels = {"Adjust", "Clipping", "Options", "Import"};
     for (const auto& panelName : panels) {
       auto* panel = new QWidget(page); panel->setObjectName("ribbonPanel_" + name + "_" + panelName);
-      auto* column = new QVBoxLayout(panel); column->setContentsMargins(6, 2, 6, kRibbonCaptionBottomSpace); column->setSpacing(1);
+      auto* column = new QVBoxLayout(panel); column->setContentsMargins(6, kRibbonPanelTopMargin, 6, kRibbonCaptionBottomSpace); column->setSpacing(1);
       auto* grid = new QGridLayout; grid->setContentsMargins(0, 0, 0, 0); grid->setHorizontalSpacing(3); grid->setVerticalSpacing(1);
       column->addLayout(grid, 1); int col = 0, row = 0; QList<QAction*> actions;
       for (const auto& item : qtribbon::kButtons) {
@@ -1413,13 +1498,13 @@ void EditorWindow::BuildRibbonPages() {
           action->setCheckable(true);
         connect(action, &QAction::triggered, this, [this, id = Text(item.id)] { RunRibbonAction(id); });
         actions.append(action);
-        auto* button = new QToolButton(panel); button->setObjectName("tool_" + Text(item.id).mid(2)); button->setDefaultAction(action);
+        QToolButton* button = item.large ? new RibbonLargeButton(panel, kRibbonPanelTopMargin) : new QToolButton(panel); button->setObjectName("tool_" + Text(item.id).mid(2)); button->setDefaultAction(action);
         button->setAutoRaise(true); button->setAttribute(Qt::WA_AlwaysShowToolTips); button->setAccessibleName(Text(item.label).replace('\n', ' '));
         button->setToolButtonStyle(item.large ? Qt::ToolButtonTextUnderIcon : Qt::ToolButtonTextBesideIcon);
-        button->setIconSize(item.large ? QSize(32, 32) : QSize(20, 20));
+        button->setIconSize(item.large ? QSize(kRibbonLargeIcon, kRibbonLargeIcon) : QSize(20, 20));
         if (item.large) {
           if (row) { ++col; row = 0; }
-          button->setMinimumWidth(52); button->setFixedHeight(62); grid->addWidget(button, 0, col++, 3, 1);
+          button->setMinimumWidth(52); button->setFixedHeight(68); grid->addWidget(button, 0, col++, 3, 1);
         } else {
           button->setFixedHeight(20); grid->addWidget(button, row++, col);
           if (row == 3) { row = 0; ++col; }
@@ -1497,7 +1582,7 @@ void EditorWindow::BuildRibbonPages() {
         grid->addWidget(result, 0, col++, 1, 1); return result;
       };
       if (name == "Home" && panelName == "Layers") {
-        auto* layer = combo("ribbonLayer", {}); layer->setMinimumWidth(180); layer->setMaximumWidth(220); layer->setFixedHeight(24); layer->view()->setMinimumWidth(260);
+        auto* layer = combo("ribbonLayer", {}); layer->setMinimumWidth(180); layer->setMaximumWidth(220); layer->setFixedHeight(22); layer->view()->setMinimumWidth(260);
         connect(layer, &QComboBox::textActivated, this, [this](const QString& value) { CadRibbonPickLayer(m_State, value.toUtf8().toStdString(), m_Log); Refresh(); });
         auto* togglesRow = new QWidget(panel);
         auto* toggles = new QHBoxLayout(togglesRow);
@@ -1539,8 +1624,13 @@ void EditorWindow::BuildRibbonPages() {
         for (int i = 2; i < color->count(); ++i) color->setItemIcon(i, RibbonLayerSwatchIcon(QColor(color->itemText(i))));
         connect(color, &QComboBox::textActivated, this, [this](const QString& value) { CadRibbonPickColor(m_State, value.toUtf8().toStdString(), m_Log); Refresh(); });
         toggles->addWidget(color, 1);
-        grid->addWidget(togglesRow, 1, col - 1, 1, 1);
-        grid->setVerticalSpacing(4);
+        // Two rows centred beside the three-row Layers button.
+        auto* selectors = new QWidget(panel);
+        auto* rows = new QVBoxLayout(selectors);
+        rows->setContentsMargins(4, 0, 0, 0); rows->setSpacing(6);
+        grid->removeWidget(layer);
+        rows->addStretch(); rows->addWidget(layer); rows->addWidget(togglesRow); rows->addStretch();
+        grid->addWidget(selectors, 0, col - 1, 3, 1);
       }
       if (name == "View" && panelName == "View") {
         auto* style = combo("ribbonVisualStyle", {"2D Wireframe", "Hidden", "Shaded"});
@@ -1797,7 +1887,7 @@ void EditorWindow::BuildRibbonPages() {
   }
   auto* layerButton = layerPage->findChild<QToolButton*>("collapsed_ribbonPanel_Home_Layers");
   if (auto* layers = layerPage->findChild<QWidget*>("ribbonPanel_Home_Layers"))
-    shared->setFixedWidth(layers->width() + 12); // 12: what Fit() keeps around one expanded panel
+    shared->setFixedWidth(layers->width() + 2 * kRibbonPageMargin); // what Fit() keeps around one expanded panel
   if (!layerButton) {
     qFatal("Ribbon Layers panel was not constructed");
     return;
@@ -2089,7 +2179,14 @@ void EditorWindow::RefreshRibbon() {
       color->setIcon(QIcon(chip)); color->setText(RibbonFriendlyColorName(swatch));
     }
   }
-  if (auto* combo = findChild<QComboBox*>("ribbonColor")) { const QSignalBlocker block(combo); const auto selected = CadSelectionColor(m_State); combo->setCurrentText(Text((selected.empty() ? m_State.drawing.currentColor : selected).c_str())); }
+  if (auto* combo = findChild<QComboBox*>("ribbonColor")) { const QSignalBlocker block(combo); const auto selected = CadSelectionColor(m_State);
+    // A true colour that has a plain name is shown by it, with its swatch, not as "#FF0000".
+    QString shown = Text((selected.empty() ? m_State.drawing.currentColor : selected).c_str());
+    if (const QColor hex(shown); shown.startsWith('#') && hex.isValid())
+      if (const QString friendly = RibbonFriendlyColorName(hex); friendly != "Custom") shown = friendly;
+    combo->setCurrentIndex(combo->findText(shown, Qt::MatchFixedString));
+    combo->setEditText(shown);
+  }
   if (auto* textGallery = findChild<QToolButton*>(QStringLiteral("ribbonTextStyleGallery"))) {
     SyncRibbonStyleGalleryButton(textGallery, Text(m_State.drawing.activeTextStyleName.c_str()));
     QStringList entries;

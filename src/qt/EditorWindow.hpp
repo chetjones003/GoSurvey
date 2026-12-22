@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include <QMainWindow>
 #include <QColor>
 #include <QPoint>
@@ -123,6 +124,8 @@ private:
   void PlaceDynamicInput();
   /// The command line's prompt: the active step's prompt read the same way as the cursor's, options clickable.
   void RefreshCommandBarPrompt(const QString& hint);
+  /// The artwork for a command, for CadCommandIcon: its ribbon icon where it has one, else one for its kind of work.
+  QString CommandIconName(const QString& command, const QString& description = {});
   void ResetDraftingInput();
   void UpdateDraftingInputFromCommandLine(const QString& text);
   void UpdateCommandLineFromDraftingInput();
@@ -219,7 +222,7 @@ private:
   void CreateStartPage(std::filesystem::path dataDir);
   static bool HasVisibleDrawingPreview(const QImage& image);
   void RefreshRecentDrawings();
-  void RefreshRecentProjects();
+  void RefreshRecentProjects(bool keepPictures = false);
   void MaybeAutoOpenWhatsNew();
   void ShowPdf();
   void ShowPdfSplit();
@@ -356,17 +359,16 @@ private:
   QWidget* m_RecentTiles = nullptr;
   QWidget* m_ProjectTiles = nullptr;
   QLineEdit* m_RecentSearch = nullptr;
+  std::vector<std::pair<std::filesystem::path, QImage>> m_ProjectPictures;  ///< a picture for each recent project, by its file
   QPlainTextEdit* m_Transcript = nullptr;
   QLineEdit* m_Command = nullptr;
   QListView* m_CommandSuggestions = nullptr;
   QStandardItemModel* m_CommandSuggestionModel = nullptr;
   FloatingCommandBar* m_CommandBar = nullptr;
   QFrame* m_DynamicInput = nullptr;
-  QLabel* m_DynamicCommand = nullptr;  ///< the command's name, the same badge for every command
   QLabel* m_DynamicPrompt = nullptr;
   QWidget* m_DynamicFieldRow = nullptr;
-  QLabel* m_DynamicOptions = nullptr;  ///< the prompt's keyword options
-  QLabel* m_DynamicNotes = nullptr;    ///< the prompt's key hints and remarks
+  QWidget* m_DynamicOptions = nullptr;  ///< the prompt's keyword options, while the command line is hidden
   QLabel* m_DynamicAlignment = nullptr;  ///< REQ-501.2: station / offset / bearing near an alignment
   /// The dynamic input is showing for a command (its fields take typing and Enter). During a grip drag with no command
   /// it may show only the alignment readout, and then takes no input.
@@ -379,6 +381,7 @@ private:
   bool m_WikiLoaded = false;
   CadDynInputPrompt m_DynamicGeometry;
   QString m_DynamicHint;
+  QHash<QString, QString> m_CommandIconNames;
   QString m_DynamicPromptKey;  ///< the prompt the card's lines were last read from
   QString m_DynamicDefault;    ///< that prompt's blank-Enter default
   ray3d::Vec3 m_DynamicCursor{};

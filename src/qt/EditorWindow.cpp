@@ -1,3 +1,4 @@
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
 #include "EditorViewFrameDialog.hpp"  // REQ-517.1
 #include "EditorSheetsDialog.hpp"  // REQ-518.1
@@ -5,7 +6,6 @@
 #include "EditorSectionSheetsDialog.hpp"  // REQ-519.3
 #include "DrawingDocumentTabBar.hpp"
 #include "StylePreview.hpp"
-#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorChrome.hpp"
 #include "QtAppearance.hpp"
 #include <QActionGroup>
@@ -142,7 +142,7 @@ protected:
   void paintEvent(QPaintEvent*) override {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(QColor("#9aabb8"), 1.6, Qt::SolidLine, Qt::RoundCap));
+    painter.setPen(QPen(QColor(QtNeutral(!qApp->property("cadLightTheme").toBool(), 12, 9)), 1.6, Qt::SolidLine, Qt::RoundCap));
     for (int offset : {0, 5, 10})
       painter.drawLine(width() - 4 - offset, height() - 3,
                        width() - 3, height() - 4 - offset);
@@ -741,7 +741,7 @@ void EditorWindow::showEvent(QShowEvent* event) {
   if (auto* grip = findChild<QSizeGrip*>("editorResizeGrip"))
     grip->setVisible(!isMaximized() && !isFullScreen());
   if (statusBar() != nullptr && statusBar()->layout() != nullptr)
-    statusBar()->layout()->setContentsMargins(2, 1, 2, 1);
+    statusBar()->layout()->setContentsMargins(2, 0, 2, 2); // QStatusBar pads its own top by more than its bottom
   m_Tabs->updateGeometry();
   if (centralWidget()->layout()) centralWidget()->layout()->activate();
   m_Tabs->update();
@@ -1776,20 +1776,19 @@ void EditorWindow::ShowWhatsNew() {
   dialog->setWindowTitle("What's New in GoSurvey");
   dialog->resize(680, 500);
   auto* layout = new QVBoxLayout(dialog);
-  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setContentsMargins(14, 12, 14, 12);
   layout->setSpacing(8);
-  auto* heading = new QLabel("What's New", dialog);
+  auto* heading = new QLabel("What's new in " + QString::fromUtf8(GOSURVEY_VERSION_FULL), dialog);
   heading->setObjectName("whatsNewHeading");
-  QFont headingFont = heading->font();
-  headingFont.setPointSize(14);
-  headingFont.setBold(true);
-  heading->setFont(headingFont);
+  heading->setProperty("dialogTitle", true);
   layout->addWidget(heading);
-  auto* version = new QLabel("GoSurvey " + QString::fromUtf8(GOSURVEY_VERSION_FULL), dialog);
-  version->setObjectName("whatsNewVersion");
-  version->setStyleSheet("color:#62758a;");
-  layout->addWidget(version);
-  auto* browser = new QTextBrowser(dialog);
+  auto* card = new QFrame(dialog);
+  card->setProperty("card", true);
+  auto* cardLayout = new QVBoxLayout(card);
+  cardLayout->setContentsMargins(6, 6, 6, 6);
+  auto* browser = new QTextBrowser(card);
+  // The card is the frame; the text keeps only a focus outline, for keyboard scrolling.
+  browser->setStyleSheet("QTextBrowser { background:transparent; border-color:transparent; }");
   browser->setObjectName("whatsNewReleaseNotes");
   browser->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   QFile markdown(QtAsset("whats-new.md"));
@@ -1797,6 +1796,9 @@ void EditorWindow::ShowWhatsNew() {
   QStringList imageNames;
   if (markdown.open(QIODevice::ReadOnly)) {
     notes = QString::fromUtf8(markdown.readAll());
+    // The dialog's title already names the product and this version.
+    notes.remove(QRegularExpression(R"(^\s*# [^\n]*\n)"));
+    notes.remove(QRegularExpression(R"(^\s*## New in )" + QRegularExpression::escape(GOSURVEY_VERSION_FULL) + R"(\s*\n)"));
     // QTextBrowser has no handler for the Markdown's custom `whats-new:` image URLs.
     const QRegularExpression imageUrl(R"(whats-new:([A-Za-z0-9_.-]+))");
     auto match = imageUrl.globalMatch(notes);
@@ -1820,7 +1822,8 @@ void EditorWindow::ShowWhatsNew() {
   }
   browser->document()->markContentsDirty(0, browser->document()->characterCount());
   browser->setOpenExternalLinks(true);
-  layout->addWidget(browser, 1);
+  cardLayout->addWidget(browser);
+  layout->addWidget(card, 1);
   auto* releases = new QLabel(
       "<a href=\"https://github.com/chetjones003/GoSurvey/releases\">View all GoSurvey releases</a>", dialog);
   releases->setObjectName("whatsNewReleasesLink");

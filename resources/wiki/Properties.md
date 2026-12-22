@@ -23,8 +23,8 @@ The panel shows the settings that new objects will inherit:
 
 ## General section
 
-Present for every selected object. The panel header reports what is selected — `Selected: 1
-object(s)` — and names the type below it.
+Present for every selected object. The card at the top names the type and says how many objects are
+selected, for example **Line**, *1 object selected*.
 
 | Field | Notes |
 |---|---|
@@ -174,11 +174,10 @@ Hatch pattern, colour, transparency, layer, angle, and scale are edited from the
 ## Multiple selection
 
 **Several objects of one type** — the shared fields are shown. Where values differ the field reads
-`(mixed)` and the header says *Mixed — enter applies to all*. Typing a value applies it to every
-selected object.
+`*varies*` (lists read `(varies)`). Typing a value applies it to every selected object.
 
-**A mixed-type selection** — a summary is shown instead of editable geometry, for example
-`(Mixed: Line 4, Circle 2, Ann 1, PDF 0)`, along with the General section, which still applies to
+**A mixed-type selection** — the card reads **Mixed selection** and counts each type instead of
+showing editable geometry, for example *Line 4, Circle 2, Text 1*, along with the General section, which still applies to
 all of them.
 
 ---

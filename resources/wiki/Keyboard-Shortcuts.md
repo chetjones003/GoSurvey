@@ -52,7 +52,7 @@ The status bar carries the same toggles, plus **GRID**, **POLAR** *(not yet func
 | `Tab` | Complete to the highlighted suggestion |
 | `↑` / `↓` | Move the autocomplete highlight |
 | `Esc` | Dismiss the autocomplete popup |
-| `F2` | Toggle the full-height console (floating bar only) |
+| `F2` | Open and close the command log (floating bar only) |
 | `Ctrl+9` | Hide and restore the command bar (floating bar only) |
 
 ---
@@ -98,7 +98,6 @@ Active only while the in-drawing rich-text editor is open.
 | **Double-click MTEXT** | Open the rich-text editor |
 | **Right-click the OSNAP button** | Snap-type checklist |
 | **Right-click a layout tab** | Rename · Move or Copy… · Page Setup Manager… · Viewports… · Delete |
-| **Right-click the command log** | Copy log to clipboard |
 
 ---
 

@@ -32,12 +32,12 @@ Palette ThemePalette() {
   const bool dark = IsDark();
   const QtAccent& a = QtAccentFor(dark);
   if (dark)
-    return {QColor("#1b1f22"), QColor("#2c3338"), QColor("#e6e9eb"), QColor("#8f9aa1"), QColor(a.strong),
+    return {QColor(QtNeutral(dark, 2)), QColor(QtNeutral(dark, 5)), QColor(QtNeutral(dark, 18)), QColor(QtNeutral(dark, 12)), QColor(a.strong),
             QColor(a.warn),    QColor("#e5573f"), QColor("#3f8fe0"), QColor("#d9d3c3"), QColor("#9c7a52"),
-            QColor(a.strong),  QColor("#7d878d"), QColor("#3fd0e0")};
-  return {QColor("#fbfaf7"), QColor("#e3e0d8"), QColor("#22272b"), QColor("#66717a"), QColor(a.strong),
+            QColor(a.strong),  QColor(QtNeutral(dark, 10)), QColor("#3fd0e0")};
+  return {QColor(QtNeutral(dark, 1)), QColor(QtNeutral(dark, 3)), QColor(QtNeutral(dark, 19)), QColor(QtNeutral(dark, 12)), QColor(a.strong),
           QColor(a.warn),    QColor("#c8402a"), QColor("#2a72c0"), QColor("#efe9da"), QColor("#8a6a44"),
-          QColor(a.strong),  QColor("#9aa3a9"), QColor("#0f9fb3")};
+          QColor(a.strong),  QColor(QtNeutral(dark, 8)), QColor("#0f9fb3")};
 }
 
 QColor Mix(const QColor& a, const QColor& b, double t) {

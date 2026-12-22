@@ -32,7 +32,6 @@
 #include <QStatusBar>
 #include <QTextEdit>
 #include <QTextBrowser>
-#include <QTextDocumentFragment>
 #include <QStyle>
 #include <QRegularExpression>
 #include <QUrl>
@@ -72,13 +71,15 @@ HelpHoverTopic HelpTopicForWidget(QWidget* widget) {
 
 namespace {
 
-/// The widest the dynamic input's text lines grow before they wrap.
-constexpr int kDynamicPromptWidth = 380;
+/// The widest the prompt at the cursor grows: a glance beside the command line, which holds the whole of it,
+/// and a readable line when the command line is hidden.
+constexpr int kDynamicPromptWidth = 190;
+constexpr int kDynamicPromptWidthAlone = 340;
 
-struct DynamicPromptView { QString command, instruction, defaultValue; QStringList options, notes; };
+struct DynamicPromptView { QString command, instruction, defaultValue; std::vector<PromptChip> options; QStringList notes; };
 
 DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackCommand, const QString& keyColor,
-                                    bool links = false, bool pointEntry = false) {
+                                    bool pointEntry) {
   auto data = GoSurvey::UI::ReadStepPrompt(raw.toStdString(), fallbackCommand.toStdString());
   GoSurvey::UI::FillStepPromptInstruction(data, pointEntry);
   DynamicPromptView view{QString::fromStdString(data.command), QString::fromStdString(data.instruction),
@@ -91,11 +92,8 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
     const QString description = QString::fromStdString(option.description);
     suffix = suffix.toHtmlEscaped();
     if (!description.isEmpty()) suffix += " " + description.toHtmlEscaped();
-    const QString shortcut = QString::fromStdString(option.shortcut).toHtmlEscaped();
-    const QString style = QString("color:%1; font-weight:700; text-decoration:none;").arg(keyColor);
-    const QString key = links ? QString("<a href=\"%1\" style=\"%2\">%3</a>").arg(shortcut, style, emphasis)
-                              : QString("<span style=\"%1\">%2</span>").arg(style, emphasis);
-    view.options << key + suffix;
+    view.options.push_back({QString("<span style=\"color:%1; font-weight:700;\">%2</span>%3").arg(keyColor, emphasis, suffix),
+                            QString::fromStdString(option.shortcut)});
   }
   for (const auto& note : data.notes) {
     const QString key = QString::fromStdString(note.key).toHtmlEscaped();
@@ -103,6 +101,27 @@ DynamicPromptView ReadDynamicPrompt(const QString& raw, const QString& fallbackC
     view.notes << (key.isEmpty() ? text : QString("<b>%1</b>%2").arg(key, text.isEmpty() ? QString() : " " + text));
   }
   return view;
+}
+
+/// The strip at the cursor: faint and mostly see-through, so it never competes with the drawing under it. It lies on
+/// the drawing, not on the window, so it is dark over a dark drawing in either theme.
+QString DynamicInputStyle(bool dark) {
+  return QtApplyTheme(QString::fromLatin1(R"(
+    #dynamicInput { background:%1; border:0; border-radius:5px; }
+    #dynamicInput QLabel { color:@n15/14@; background:transparent; font-size:11px; }
+    #dynamicInput #dynamicFieldLabel { color:@n12@; font-size:10px; font-weight:600; }
+    #dynamicInput #dynamicFieldLabel[axis="X"] { color:%2; }
+    #dynamicInput #dynamicFieldLabel[axis="Y"] { color:%3; }
+    #dynamicInput #dynamicFieldLabel[axis="Z"] { color:%4; }
+    #dynamicInput #promptChip { color:@n17/16@; background:transparent; border:1px solid @n8/6@; border-radius:4px; padding:0 5px 1px 5px; }
+    #dynamicInput QLineEdit { color:@n19@; background:transparent; border:0; border-bottom:1px solid transparent; border-radius:0; min-height:16px; padding:0 2px; font-size:11px; selection-background-color:@fill@; }
+    #dynamicInput QLineEdit[live="true"] { color:@n17/16@; }
+    #dynamicInput QLineEdit[live="false"] { border-bottom-color:@n9/7@; }
+    #dynamicInput QLineEdit[locked="true"] { color:@link@; border-bottom-color:@strong@; font-weight:600; }
+    #dynamicInput QLineEdit:focus { border-bottom-color:@strong@; }
+    #dynamicInput[readoutOnly="true"] { background:@n19/2@; border:1px solid @n15/6@; border-radius:4px; }
+    #dynamicInput[readoutOnly="true"] #dynamicAlignmentReadout { color:@n1/19@; border:none; padding:1px 4px; }
+)").arg(dark ? "rgba(24,27,32,190)" : "rgba(246,248,251,205)", QtAxisInk('X', dark), QtAxisInk('Y', dark), QtAxisInk('Z', dark)), dark);
 }
 
 /// True for a default short enough to name in the input's placeholder (`5.000`, `World`), not a
@@ -154,28 +173,24 @@ void EditorWindow::BuildDraftingInput() {
   m_DynamicInput = new QFrame(m_Viewport);
   m_DynamicInput->setObjectName("dynamicInput");
   auto* layout = new QVBoxLayout(m_DynamicInput);
-  layout->setContentsMargins(8, 6, 8, 7); layout->setSpacing(5);
-  // The header names the command and says what it wants, the same way for every command.
-  auto* header = new QHBoxLayout; header->setSpacing(7); layout->addLayout(header);
-  m_DynamicCommand = new QLabel(m_DynamicInput);
-  m_DynamicCommand->setObjectName("dynamicCommand");
-  header->addWidget(m_DynamicCommand, 0, Qt::AlignTop);
+  layout->setContentsMargins(6, 1, 6, 2); layout->setSpacing(2);
+  // One quiet line: what the step wants and its values. The command line names the command and holds the rest.
+  auto* line = new QHBoxLayout; line->setSpacing(7); layout->addLayout(line);
+  layout->setAlignment(line, Qt::AlignLeft);
   m_DynamicPrompt = new QLabel(m_DynamicInput);
   m_DynamicPrompt->setObjectName("dynamicPrompt");
-  m_DynamicPrompt->setTextFormat(Qt::RichText);
-  m_DynamicPrompt->setWordWrap(true); m_DynamicPrompt->setMaximumWidth(kDynamicPromptWidth);
-  header->addWidget(m_DynamicPrompt, 1);
+  m_DynamicPrompt->setTextFormat(Qt::PlainText);
+  line->addWidget(m_DynamicPrompt);
   m_DynamicFieldRow = new QWidget(m_DynamicInput);
   auto* row = new QHBoxLayout(m_DynamicFieldRow);
-  row->setContentsMargins(0, 0, 0, 0); row->setSpacing(4);
-  layout->addWidget(m_DynamicFieldRow);
+  row->setContentsMargins(0, 0, 0, 0); row->setSpacing(2);
+  line->addWidget(m_DynamicFieldRow);
   for (int i = 0; i < 3; ++i) {
     m_DynamicLabels[i] = new QLabel(m_DynamicInput);
     m_DynamicLabels[i]->setObjectName("dynamicFieldLabel");
     m_DynamicFields[i] = new QLineEdit(m_DynamicInput);
     m_DynamicFields[i]->setObjectName(QString("dynamicField%1").arg(i));
-    m_DynamicFields[i]->setMinimumWidth(65); m_DynamicFields[i]->setMaximumWidth(145);
-    if (i > 0) row->addSpacing(6);
+    if (i > 0) row->addSpacing(5);
     row->addWidget(m_DynamicLabels[i]); row->addWidget(m_DynamicFields[i]);
     connect(m_DynamicFields[i], &QLineEdit::textEdited, this, [this, i](const QString& text) {
       if (m_DynamicGeometry.pointEntry) {
@@ -194,14 +209,10 @@ void EditorWindow::BuildDraftingInput() {
     });
     connect(m_DynamicFields[i], &QLineEdit::returnPressed, this, [this] { SubmitDraftingInput(); });
   }
-  row->addStretch(1);  // the fields stay at the left when the header is the wider line
-  for (auto** label : {&m_DynamicOptions, &m_DynamicNotes}) {
-    *label = new QLabel(m_DynamicInput);
-    (*label)->setTextFormat(Qt::RichText);
-    layout->addWidget(*label);
-  }
+  m_DynamicOptions = new QWidget(m_DynamicInput);
+  new WrapLayout(m_DynamicOptions, kDynamicPromptWidthAlone);
+  layout->addWidget(m_DynamicOptions);
   m_DynamicOptions->setObjectName("dynamicOptions");
-  m_DynamicNotes->setObjectName("dynamicNotes");
   // REQ-501.2: the alignment readout is a line of the same dynamic input, not a second cursor UI.
   m_DynamicAlignment = new QLabel(m_DynamicInput);
   m_DynamicAlignment->setObjectName("dynamicAlignmentReadout");
@@ -341,6 +352,12 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
   m_DynamicInput->setVisible(showCommandInput || showReadout);
   m_DynamicAlignment->setVisible(showReadout);
   if (showReadout && m_DynamicAlignment->text() != readout) m_DynamicAlignment->setText(readout);
+  const bool onPaper = m_State.activeSpaceIndex >= 0;  // a sheet and its viewports are white
+  const bool dark = !onPaper && m_Viewport->ModelBackgroundColor().lightness() < 128;
+  if (const QVariant shown = m_DynamicInput->property("onDark"); !shown.isValid() || shown.toBool() != dark) {
+    m_DynamicInput->setProperty("onDark", dark);
+    m_DynamicInput->setStyleSheet(DynamicInputStyle(dark));
+  }
   // Civil 3D shows the readout alone as a light tooltip in both themes; inside a command's card it is a line.
   if (m_DynamicInput->property("readoutOnly").toBool() != !showCommandInput) {
     m_DynamicInput->setProperty("readoutOnly", !showCommandInput);
@@ -350,50 +367,40 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
   }
   if (!showCommandInput && !showReadout) return;
   if (!showCommandInput) {  // a grip drag with no command: the readout alone, beside the cursor
-    for (QWidget* part : std::initializer_list<QWidget*>{m_DynamicCommand, m_DynamicPrompt, m_DynamicFieldRow,
-                                                          m_DynamicOptions, m_DynamicNotes})
+    for (QWidget* part : std::initializer_list<QWidget*>{m_DynamicPrompt, m_DynamicFieldRow, m_DynamicOptions})
       part->hide();
     m_DynamicPromptKey.clear();  // the card's lines come back with the next command
     m_DynamicInput->adjustSize();
     PlaceDynamicInput();
     return;
   }
-  const bool dark = !qApp->property("cadLightTheme").toBool();
-  const QString muted = MutedTextColor(dark);
-  const QString separator = OptionSeparator(dark);
+  // The command line shows the options; with it hidden (Ctrl+9) they have to be here.
+  const bool alone = m_CommandBar->isHidden();
   // This runs on every cursor move; read the prompt and size its lines only when the prompt changes.
   const QString command = QString::fromLatin1(AppCommandState::KindName(m_State.active));
   const QString promptKey = m_DynamicHint + QChar(0x1f) + command + QChar(0x1f) + QChar(dark ? 'd' : 'l') +
-                            QChar(prompt.pointEntry ? 'p' : 'v') + QString::number(m_Viewport->width());
-  // A wrapped label sizes itself narrower than its text; wrap only a line that will not fit in \p width.
-  const auto fit = [](QLabel* label, const QString& html, int width) {
-    label->setVisible(!html.isEmpty());
-    if (label->text() != html) label->setText(html);
-    QFont bold = label->font(); bold.setBold(true);
-    const bool wrap =
-        QFontMetrics(bold).horizontalAdvance(QTextDocumentFragment::fromHtml(html).toPlainText()) + 6 > width;
-    label->setWordWrap(wrap);
-    if (wrap) label->setFixedWidth(width);
-    else { label->setMinimumWidth(0); label->setMaximumWidth(QWIDGETSIZE_MAX); }
-  };
+                            QChar(prompt.pointEntry ? 'p' : 'v') + QChar(alone ? 'a' : 'b') + QString::number(m_Viewport->width());
   if (promptKey != m_DynamicPromptKey) {
     m_DynamicPromptKey = promptKey;
-    m_DynamicPrompt->show();
     DynamicPromptView view = ReadDynamicPrompt(m_DynamicHint, command, QtAccentFor(dark).strong,
-                                               /*links=*/false, prompt.pointEntry);
+                                               prompt.pointEntry);
     m_DynamicDefault = view.defaultValue;
-    m_DynamicCommand->setVisible(!view.command.isEmpty());
-    m_DynamicCommand->setText(view.command);
-    // The card stays inside a narrow viewport: its lines take what is left after its frame and margins,
-    // and the instruction what is left beside the badge.
-    const QMargins frame = m_DynamicInput->layout()->contentsMargins();
-    const int lineWidth = std::clamp(m_Viewport->width() - frame.left() - frame.right() - 4, 120, kDynamicPromptWidth);
-    const int badge = view.command.isEmpty() ? 0 : m_DynamicCommand->sizeHint().width() + 7;
-    fit(m_DynamicPrompt, view.instruction.toHtmlEscaped() + (view.defaultValue.isEmpty() ? QString()
-        : QString("&nbsp;<span style=\"color:%1; font-weight:400;\">&lt;%2&gt;</span>").arg(muted, view.defaultValue.toHtmlEscaped())),
-        std::max(120, lineWidth - badge));
-    fit(m_DynamicOptions, view.options.join(separator), lineWidth);
-    fit(m_DynamicNotes, view.notes.join(separator), lineWidth);
+    const int width = std::clamp(m_Viewport->width() - 16, 120, alone ? kDynamicPromptWidthAlone : kDynamicPromptWidth);
+    m_DynamicPrompt->ensurePolished();
+    m_DynamicPrompt->setText(m_DynamicPrompt->fontMetrics().elidedText(view.instruction, Qt::ElideRight, width));
+    m_DynamicPrompt->setVisible(!view.instruction.isEmpty());
+    auto* options = static_cast<WrapLayout*>(m_DynamicOptions->layout());
+    options->Clear();
+    options->SetPreferredWidth(width);
+    if (alone) {
+      for (const PromptChip& chip : view.options) {
+        auto* label = new PromptChipLabel(chip, m_DynamicOptions);
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        options->addWidget(label);
+        label->show();
+      }
+    }
+    m_DynamicOptions->setVisible(alone && !view.options.empty());
   }
   // Every prompt that takes a typed value shows its box at the cursor, not only point prompts.
   const auto stepKind = m_State.activeSession ? m_State.activeSession->currentStep(m_State).kind
@@ -412,12 +419,18 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
   if (m_Viewport->draftCorner || previousCorner) m_Viewport->update();
   for (int i = 0; i < 3; ++i) {
     auto* edit = m_DynamicFields[i];
-    const QString valueLabel = stepKind == stepengine::StepKind::Distance ? QString("Distance")
-        : stepKind == stepengine::StepKind::Angle ? QString("Angle") : QString();
     edit->setVisible(i < count);
-    m_DynamicLabels[i]->setVisible(i < count && (prompt.pointEntry || !valueLabel.isEmpty()));
+    m_DynamicLabels[i]->setVisible(i < count && prompt.pointEntry);
     if (i >= count) continue;
     // A live value follows the cursor and reads quieter than one the user typed, which is held.
+    // A coordinate's name is in its axis colour, as in Properties. Another value is named by the prompt beside it.
+    const QString labelText = prompt.pointEntry ? QString::fromUtf8(dyninput::Label(m_DynamicGroup, i).c_str()) : QString();
+    const QString axis = prompt.pointEntry && labelText.size() <= 2 ? labelText.right(1) : QString();
+    m_DynamicLabels[i]->setText(labelText);
+    if (m_DynamicLabels[i]->property("axis").toString() != axis) {
+      m_DynamicLabels[i]->setProperty("axis", axis);
+      m_DynamicLabels[i]->style()->unpolish(m_DynamicLabels[i]); m_DynamicLabels[i]->style()->polish(m_DynamicLabels[i]);
+    }
     const bool locked = prompt.pointEntry && m_DynamicGroup.f[i].locked;
     const bool following = prompt.pointEntry && !locked;
     if (edit->property("locked").toBool() != locked || edit->property("live").toBool() != following) {
@@ -427,9 +440,7 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
     const QString placeholder = prompt.pointEntry ? QString() : m_DynamicDefault;
     if (edit->placeholderText() != placeholder) edit->setPlaceholderText(placeholder);
     QString text = m_Command->text();
-    if (!prompt.pointEntry) m_DynamicLabels[i]->setText(valueLabel);
     if (prompt.pointEntry) {
-      m_DynamicLabels[i]->setText(QString::fromUtf8(dyninput::Label(m_DynamicGroup, i).c_str()));
       const auto& field = m_DynamicGroup.f[i];
       double value = dyninput::ShownValue(m_DynamicGroup, live, i);
       if (dyninput::IsPolar(m_DynamicGroup.mode) && i == 1) value = std::fmod(450.0 - value, 360.0);
@@ -440,9 +451,12 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
       const QSignalBlocker block(edit); edit->setText(text);
       if (edit->hasFocus() && prompt.pointEntry && !m_DynamicGroup.f[i].locked) edit->selectAll();
     }
-    edit->setFixedWidth(std::clamp(edit->fontMetrics().horizontalAdvance(text.isEmpty() ? placeholder : text) + 22,
-                                   prompt.pointEntry ? 65 : 90, 145));
+    edit->setFixedWidth(std::clamp(edit->fontMetrics().horizontalAdvance(text.isEmpty() ? placeholder : text) + 10,
+                                   prompt.pointEntry ? 30 : 48, 145));
   }
+  // The card may have just been shown: size it from the lines and widths set above, not from what they were before.
+  m_DynamicFieldRow->layout()->activate();
+  m_DynamicInput->layout()->activate();
   m_DynamicInput->adjustSize();
   PlaceDynamicInput();
 }
@@ -452,11 +466,13 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
 void EditorWindow::PlaceDynamicInput() {
   const QPoint cursor = m_Viewport->CursorPosition();
   const QSize card = m_DynamicInput->size();
-  int x = cursor.x() + 20;
-  if (x + card.width() > m_Viewport->width()) x = cursor.x() - 20 - card.width();
-  int y = cursor.y() + 24;
-  const int bottom = m_Viewport->height() - 85;
-  if (y + card.height() > bottom) y = cursor.y() - 24 - card.height();
+  int x = cursor.x() + 18;
+  if (x + card.width() > m_Viewport->width()) x = cursor.x() - 18 - card.width();
+  int y = cursor.y() + 18;
+  const QRect bar = m_CommandBar && !m_CommandBar->isHidden() ? m_CommandBar->geometry() : QRect();
+  const bool overBar = bar.isValid() && bar.top() > m_Viewport->height() / 2 && x < bar.right() && x + card.width() > bar.left();
+  const int bottom = overBar ? bar.top() - 10 : m_Viewport->height() - 10;
+  if (y + card.height() > bottom) y = cursor.y() - 18 - card.height();
   m_DynamicInput->move(std::clamp(x, 0, std::max(0, m_Viewport->width() - card.width())),
                        std::clamp(y, 0, std::max(0, bottom - card.height())));
   m_DynamicInput->raise();
@@ -469,16 +485,16 @@ void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
   const auto setPlaceholder = [this](const QString& text) {
     if (m_Command->placeholderText() != text) m_Command->setPlaceholderText(text);
   };
+  const QString icon = running.isEmpty() ? QString() : CommandIconName(running);
   if (hint.trimmed().isEmpty()) {
-    m_CommandBar->SetPrompt(running, {});
+    m_CommandBar->SetPrompt({running, icon, {}, {}, {}});
     setPlaceholder(running.isEmpty() ? QString("Type a command") : pointEntry ? QString("Pick or type a point")
                                                                               : QString("Type a value"));
     return;
   }
-  // The same reading as the cursor's prompt, with each option a link that submits it.
+  // The same reading as the cursor's prompt, with each option a button that submits it.
   const bool dark = !qApp->property("cadLightTheme").toBool();
-  DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong,
-                                             /*links=*/true, pointEntry);
+  DynamicPromptView view = ReadDynamicPrompt(hint, running, QtAccentFor(dark).strong, pointEntry);
   using stepengine::StepKind;
   const StepKind kind = m_State.activeSession ? m_State.activeSession->currentStep(m_State).kind : StepKind::Custom;
   QString wanted = pointEntry ? "Pick or type a point"
@@ -489,17 +505,15 @@ void EditorWindow::RefreshCommandBarPrompt(const QString& hint) {
       : kind == StepKind::SelectObjects ? "Select objects"
       : kind == StepKind::EntityPick ? "Pick an object"
       : "Type a value";
-  if (!view.options.isEmpty() && kind != StepKind::KeywordOptions) wanted += ", or an option";
+  if (!view.options.empty() && kind != StepKind::KeywordOptions) wanted += ", or an option";
   if (IsShortDefault(view.defaultValue)) wanted += " — Enter keeps " + view.defaultValue;
   setPlaceholder(wanted);
   QString html = "<b>" + view.instruction.toHtmlEscaped() + "</b>";
   if (!view.defaultValue.isEmpty())
     html += QString("&nbsp;<span style=\"color:%1;\">&lt;%2&gt;</span>").arg(MutedTextColor(dark), view.defaultValue.toHtmlEscaped());
-  if (!view.options.isEmpty()) html += "&nbsp;&nbsp;&nbsp;&nbsp;" + view.options.join(OptionSeparator(dark));
-  if (!view.notes.isEmpty())
-    html += QString("&nbsp;&nbsp;&nbsp;&nbsp;<span style=\"color:%1;\">%2</span>")
-                .arg(MutedTextColor(dark), view.notes.join(OptionSeparator(dark)));
-  m_CommandBar->SetPrompt(view.command, html);
+  const QString notes = view.notes.isEmpty() ? QString()
+      : QString("<span style=\"color:%1;\">%2</span>").arg(MutedTextColor(dark), view.notes.join(OptionSeparator(dark)));
+  m_CommandBar->SetPrompt({view.command, icon, html, view.options, notes});
 }
 
 bool EditorWindow::SubmitDraftingInput(bool click) {
@@ -565,6 +579,9 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       (QApplication::activePopupWidget() && !ownSuggestionsPopup)) return false;
   if (event->type() != QEvent::KeyPress && event->type() != QEvent::ShortcutOverride) return false;
   auto* key = static_cast<QKeyEvent*>(event);
+  if (widget->objectName() == "promptChip" &&
+      (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter || key->key() == Qt::Key_Space))
+    return false;  // the focused option button picks itself
   bool editing = false;
   for (auto* focus = widget; focus; focus = focus->parentWidget()) {
     const auto* line = qobject_cast<QLineEdit*>(focus);
@@ -767,7 +784,6 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
 }
 
 void EditorWindow::ShowPolarSettings() {
-  const bool dark = palette().color(QPalette::Window).lightness() < 128;
   QDialog dialog(this); dialog.setObjectName("polarSettingsDialog"); dialog.setWindowTitle("Polar tracking angles");
   dialog.setMinimumWidth(360);
   auto* layout = new QVBoxLayout(&dialog);
@@ -788,7 +804,7 @@ void EditorWindow::ShowPolarSettings() {
   QStringList angles; for (double value : m_State.polarExtraAnglesDeg) angles << QString::number(value, 'g', 17);
   extras->setText(angles.join(", ")); extras->setPlaceholderText("e.g. 12.5, 67.5"); form->addRow("Additional angles", extras);
   auto* error = new QLabel(&dialog); error->setObjectName("polarSettingsError"); error->setWordWrap(true);
-  error->setStyleSheet(dark ? "color:#ff8f8f;" : "color:#b33128;"); layout->addWidget(error);
+  QtSetTone(error, "error"); layout->addWidget(error);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog); layout->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {

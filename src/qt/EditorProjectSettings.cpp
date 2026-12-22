@@ -1,5 +1,5 @@
-#include "EditorWindow.hpp"
 #include <GoSurvey/Qt/QtTheme.hpp>
+#include "EditorWindow.hpp"
 
 #include "ProjectSettings.hpp"
 #include <GoSurvey/Survey/CoordinateSystems.hpp>
@@ -170,7 +170,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
       : "Changes stay staged until you choose Apply or OK.", impact);
   saveNote->setObjectName("projectSettingsSaveNote");
   saveNote->setWordWrap(true);
-  saveNote->setStyleSheet(session->readOnly ? "color:#d98b82;" : QString("color:%1;").arg(secondaryText));
+  QtSetTone(saveNote, session->readOnly ? "warning" : "secondary");
   impactLayout->addSpacing(8);
   impactLayout->addWidget(saveNote);
   impactLayout->addStretch();
@@ -217,7 +217,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
   zoneDatum->setObjectName("projectZoneDatum");
   auto* zoneError = new QLabel(unitsPage);
   zoneError->setObjectName("projectZoneError");
-  zoneError->setStyleSheet("color:#b23b35;");
+  QtSetTone(zoneError, "error");
   zoneError->setWordWrap(true);
   AddLabeledControl(coordinateGrid, unitsPage, 1, "Category", category);
   AddLabeledControl(coordinateGrid, unitsPage, 2, "Available coordinate systems", system);
@@ -487,7 +487,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
 
   auto* validation = new QLabel(&dialog);
   validation->setObjectName("projectSettingsValidation");
-  validation->setStyleSheet("color:#ad3e36;");
+  QtSetTone(validation, "error");
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
   auto* applyButton = buttons->addButton("Apply", QDialogButtonBox::ApplyRole);
   applyButton->setObjectName("projectSettingsApply");

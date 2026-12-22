@@ -1,3 +1,4 @@
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "GoSurvey/Qt/PdfWindow.hpp"
@@ -6,7 +7,6 @@
 #include "DwgIo.hpp"
 #include "GsIo.hpp"
 #include "Project.hpp"
-#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorViewport.hpp"
 #include "EditorPointGroups.hpp"
 #include "EditorAlignmentLayout.hpp"
@@ -407,7 +407,7 @@ void EditorWindow::ShowSettings() {
   layout->addWidget(updatesHeading);
   auto *versionLabel = new QLabel(QString("Version ") + GOSURVEY_VERSION_FULL, dialog);
   versionLabel->setObjectName("updateVersionLabel");
-  versionLabel->setStyleSheet("color:#777f89;");
+  QtSetTone(versionLabel, "secondary");
   layout->addWidget(versionLabel);
   auto *checkEnabled = new QCheckBox("Check for updates on startup", dialog);
   checkEnabled->setObjectName("updateCheckEnabled");
@@ -917,7 +917,7 @@ void EditorWindow::ShowSettings() {
   auto saveStatus = new QLabel(dialog);
   saveStatus->setObjectName("settingsSaveStatus");
   saveStatus->setWordWrap(true);
-  saveStatus->setStyleSheet("color:#c54646;");
+  QtSetTone(saveStatus, "error");
   outer->addWidget(saveStatus);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel, dialog);
   buttons->button(QDialogButtonBox::Ok)->setObjectName("settingsOk");
@@ -1066,7 +1066,7 @@ void EditorWindow::ShowSurveyPointDisplay() {
       defaults = previousDefaults;
     status->setText(saved ? "Preferences saved." :
         "Preferences could not be saved. Check folder permissions and try again. Your current display changes are still active.");
-    status->setStyleSheet(saved ? "color:#8fca9a;" : "color:#f0ad79;");
+    QtSetTone(status, saved ? "good" : "warning");
     status->setMinimumHeight(status->heightForWidth(status->width()));
     dialog->resize(dialog->width(), std::max(dialog->height(), dialog->sizeHint().height()));
     dialog->layout()->activate();
@@ -1250,7 +1250,8 @@ void EditorWindow::ServiceUiRequests() {
     preview->setSelectionMode(QAbstractItemView::NoSelection);
     preview->horizontalHeader()->hide();
     preview->verticalHeader()->hide();
-    preview->setStyleSheet("QTableWidget{background:#202830;color:#e8a61a;border:1px solid #87939b;gridline-color:#e85b24;font:14px monospace;} QTableWidget::item{border:1px solid #e85b24;padding:4px;}");
+    // Drawn as in a drawing, so dark in both appearances.
+    preview->setStyleSheet(QtApplyTheme("QTableWidget{background:@n1@;color:#e8a61a;border:1px solid @n10@;gridline-color:#e85b24;font:14px monospace;} QTableWidget::item{border:1px solid #e85b24;padding:4px;}", true));
     left->addWidget(preview, 1);
     QObject::connect(previewCheck, &QCheckBox::toggled, preview, &QWidget::setVisible);
     auto* right = new QVBoxLayout;
@@ -1327,9 +1328,9 @@ void EditorWindow::ServiceUiRequests() {
         auto* item = new QTableWidgetItem(value);
         item->setTextAlignment(Qt::AlignCenter);
         const QString cellType = cellStyle->currentText();
-        if (cellType == "Title") item->setBackground(QColor("#202830"));
-        else if (cellType == "Header") item->setBackground(QColor("#293239"));
-        else item->setBackground(QColor("#202830"));
+        if (cellType == "Title") item->setBackground(QtDefaultModelBackground());
+        else if (cellType == "Header") item->setBackground(QColor(QtNeutral(true, 4)));
+        else item->setBackground(QtDefaultModelBackground());
         item->setForeground(QColor("#ef5424"));
         preview->setItem(row, col, item);
       };
@@ -1693,9 +1694,7 @@ void EditorWindow::ShowViewManager() {
   auto* current = new QLabel(&dialog);
   current->setObjectName("viewManagerCurrentView");
   const bool darkViews = palette().color(QPalette::Window).lightness() < 128;
-  current->setStyleSheet(darkViews
-      ? QtApplyTheme("background:@n3@;color:@n19@;border:1px solid @n5@;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", true)
-      : QtApplyTheme("background:@n1@;color:@n19@;border:1px solid @n4@;border-left:3px solid @strong@;padding:7px 10px;font-weight:600;border-top-left-radius:2px;border-bottom-left-radius:2px;border-top-right-radius:6px;border-bottom-right-radius:6px;", false));
+  current->setStyleSheet(QtCardRules(darkViews) + QtApplyTheme("color:@n19@; padding:7px 10px; font-weight:600;", darkViews));
   layout->addWidget(current);
 
   auto* tabs = new QTabWidget(&dialog);
@@ -2085,7 +2084,7 @@ void EditorWindow::ShowUnits() {
   auto* zoneCode = new QLineEdit(zoneGroup); zoneCode->setObjectName("drawingZoneCode");
   auto* zoneDetails = new QLabel(zoneGroup); zoneDetails->setObjectName("drawingZoneDetails"); zoneDetails->setWordWrap(true);
   auto* zoneError = new QLabel(unitsPage); zoneError->setObjectName("drawingZoneError");
-  zoneError->setWordWrap(true); zoneError->setStyleSheet("color:#b23b35;");
+  zoneError->setWordWrap(true); QtSetTone(zoneError, "error");
   zoneError->setText(coordinateSystemsAvailable ? QString() : QString::fromUtf8(geo::DictionaryError().c_str()));
   zoneError->setVisible(!coordinateSystemsAvailable);
   zoneGroup->setEnabled(coordinateSystemsAvailable);
@@ -2304,11 +2303,11 @@ void EditorWindow::ShowTableStyles() {
   spec.names = [this] { QStringList names; for (const auto& style : m_State.drawing.tableStyles) names << QString::fromUtf8(style.name.c_str()); return names; };
   spec.current = [this] { return QString::fromUtf8(m_State.tablePendingStyle.empty() ? "Standard" : m_State.tablePendingStyle.c_str()); };
   spec.preview = [this](const QString& name, QSize size, qreal dpr) {
-    QPixmap pixmap(size * dpr); pixmap.setDevicePixelRatio(dpr); pixmap.fill(QColor("#202830"));
+    QPixmap pixmap(size * dpr); pixmap.setDevicePixelRatio(dpr); pixmap.fill(QtDefaultModelBackground());
     QPainter painter(&pixmap);
     const auto* style = CadTableFindStyle(m_State.drawing.tableStyles, name.toUtf8().toStdString());
     if (!style) return pixmap;
-    painter.setPen(QColor("#d9e0e5"));
+    painter.setPen(QColor(QtNeutral(true, 17)));
     const QRectF frame(15, 15, size.width() - 30, size.height() - 30);
     painter.drawRect(frame);
     for (int row = 1; row < 4; ++row) painter.drawLine(QPointF(frame.left(), frame.top() + frame.height() * row / 4), QPointF(frame.right(), frame.top() + frame.height() * row / 4));

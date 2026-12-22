@@ -626,7 +626,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     if (!opened.doc) {
       page->setRange(1, 1);
       status->setText(QString("Unable to open PDF: %1").arg(QString::fromUtf8(opened.error.c_str())));
-      status->setStyleSheet("color:#c74747;");
+      QtSetTone(status, "error");
       gridPlaceholder->setText("No page preview is available.");
       gridPlaceholder->show();
       gridLayout->addWidget(gridPlaceholder, 0, 0, 1, kPdfAttachThumbGridColumns);
@@ -636,7 +636,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     page->setRange(1, std::max(1, document->PageCount()));
     page->setValue(std::clamp(m_State.pdfAttachSelectedPage + 1, 1, page->maximum()));
     status->setText(QString("%1 page%2").arg(document->PageCount()).arg(document->PageCount() == 1 ? "" : "s"));
-    status->setStyleSheet({});
+    QtSetTone(status, "");
     syncSelectedThumb(page->value() - 1);
     startStripThumbLoad();
   };
@@ -652,14 +652,14 @@ void EditorWindow::ShowPdfAttachDialog() {
     if (!document) {
       if (pathEdit->text().trimmed().isEmpty()) {
         status->setText("Choose a PDF file before attaching.");
-        status->setStyleSheet("color:#c74747;");
+        QtSetTone(status, "error");
       }
       return;
     }
     const QByteArray utf8 = pathEdit->text().trimmed().toUtf8();
     if (page->value() < 1 || page->value() > document->PageCount() || scale->value() <= 0) {
       status->setText("Choose a readable PDF page and a positive scale before attaching.");
-      status->setStyleSheet("color:#c74747;");
+      QtSetTone(status, "error");
       return;
     }
     std::snprintf(m_State.pdfAttachFilePath, sizeof(m_State.pdfAttachFilePath), "%s", utf8.constData());
@@ -682,7 +682,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     }
     if (m_Log.size() > logSize) {
       status->setText(QString::fromUtf8(m_Log.back().c_str()));
-      status->setStyleSheet("color:#c74747;");
+      QtSetTone(status, "error");
       return;
     }
     StartPdfAttachBuild(m_State, m_Log);
@@ -711,7 +711,7 @@ void EditorWindow::ShowPdfAttachDialog() {
     m_State.pdfAttachAsync.reset();
     if (!built) {
       status->setText("The selected page could not be rasterized. Check the file and try again.");
-      status->setStyleSheet("color:#c74747;");
+      QtSetTone(status, "error");
       if (auto* ps = m_State.sessionAs<stepengine::PdfAttachSession>())
         ps->phase = stepengine::PdfAttachPhase::WaitDialog;
       attach->setEnabled(true);

@@ -522,13 +522,13 @@ bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::st
   if (!LooksLikeAlignmentStationSnapInput(raw))
     return false;
   if (lx == nullptr || ly == nullptr) {
-    st.alignmentStationSnapRejectReason = "STATION snap â€” internal error (null output).";
+    st.alignmentStationSnapRejectReason = "STATION snap — internal error (null output).";
     return false;
   }
   std::string trimmed = StringUtil::trimCopy(raw);
   const std::string low = Lower(trimmed);
   if (low.size() < 7) {
-    st.alignmentStationSnapRejectReason = "STATION snap â€” usage: STATION 12+45.32 (displayed station on an alignment).";
+    st.alignmentStationSnapRejectReason = "STATION snap — usage: STATION 12+45.32 (displayed station on an alignment).";
     return false;
   }
   size_t i = 7;
@@ -540,17 +540,17 @@ bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::st
     ++i;
   const std::string staText = StringUtil::trimCopy(trimmed.substr(i));
   if (staText.empty()) {
-    st.alignmentStationSnapRejectReason = "STATION snap â€” missing station value (try 12+45.32).";
+    st.alignmentStationSnapRejectReason = "STATION snap — missing station value (try 12+45.32).";
     return false;
   }
   double displayed = 0.0;
   if (!ParseSta(st, staText, &displayed)) {
-    st.alignmentStationSnapRejectReason = "STATION snap â€” \"" + staText + "\" is not a station.";
+    st.alignmentStationSnapRejectReason = "STATION snap — \"" + staText + "\" is not a station.";
     return false;
   }
   if (!ResolveAlignmentStationSnapPoint(st, displayed, baseLocalX, baseLocalY, lx, ly)) {
     st.alignmentStationSnapRejectReason =
-        "STATION snap â€” station " + StaFmt(st, displayed) + " is not on any alignment.";
+        "STATION snap — station " + StaFmt(st, displayed) + " is not on any alignment.";
     return false;
   }
   st.objectSnapStationDisplayedValid = true;

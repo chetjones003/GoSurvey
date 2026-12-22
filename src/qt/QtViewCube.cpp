@@ -106,7 +106,7 @@ void DrawLensCollar(QPainter& painter, const viewcube::Scene& s, const viewcube:
 
   // Dark-glass collar body matching the gimbal's optics.
   painter.setPen(Qt::NoPen);
-  painter.setBrush(QColor(16, 24, 30, 232));
+  painter.setBrush(QColor(20, 23, 30, 232));
   painter.drawPath(fullCollar);
 
   // Warm-amber highlight fill on whichever radial segment is hovered.
@@ -128,14 +128,14 @@ void DrawLensCollar(QPainter& painter, const viewcube::Scene& s, const viewcube:
     const double rad = deg * kDeg;
     return QPointF(c.x() + std::cos(rad) * r, c.y() - std::sin(rad) * r);
   };
-  painter.setPen(QPen(QColor(84, 114, 134, 140), 1.0));
+  painter.setPen(QPen(QColor(106, 110, 119, 140), 1.0));
   painter.drawLine(radialPoint(Scene::kCollarSplit1Deg, rIn), radialPoint(Scene::kCollarSplit1Deg, rOut));
   painter.drawLine(radialPoint(Scene::kCollarSplit2Deg, rIn), radialPoint(Scene::kCollarSplit2Deg, rOut));
 
   // Crisp machined outer/inner collar border.
   painter.setBrush(Qt::NoBrush);
   painter.setPen(QPen(collarHot ? QColor(accent.red(), accent.green(), accent.blue(), 175)
-                                : QColor(84, 114, 134, 180),
+                                : QColor(106, 110, 119, 180),
                       1.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
   painter.drawPath(fullCollar);
 
@@ -161,7 +161,7 @@ FaceVisual VisualForFace(int face) {
     case 3: return {"N", QColor("#4fd1a5")};  // BACK (+Y North) — Surveyor Emerald
     case 4: return {"W", QColor("#5ea8ff")};  // LEFT (-X West) — Precision Sky
     case 5: return {"E", QColor("#5ea8ff")};  // RIGHT (+X East) — Precision Sky
-    default: return {"?", QColor("#98a6b0")};
+    default: return {"?", QColor("#a0a4ac")};
   }
 }
 
@@ -213,7 +213,7 @@ void DrawHorizonTicks(QPainter& painter, const QPolygonF& ring, const QPointF& c
     const QPointF inner = p - dir * (tickLen / len);
     const QColor col = belowHorizon
         ? (cardinal ? QColor(214, 134, 108, 175) : QColor(166, 104, 86, 100))
-        : (cardinal ? QColor(128, 154, 172, 170) : QColor(88, 110, 126, 95));
+        : (cardinal ? QColor(146, 150, 160, 170) : QColor(103, 107, 116, 95));
     painter.setPen(QPen(col, cardinal ? 1.2 : 0.85));
     painter.drawLine(inner, p);
   }
@@ -247,10 +247,10 @@ void DrawGroundPlaneDisc(QPainter& painter, const QPolygonF& ring, const QPointF
   for (const QPointF& p : ring) innerDisc << (center + (p - center) * 0.96);
 
   painter.setPen(Qt::NoPen);
-  painter.setBrush(belowHorizon ? QColor(88, 46, 36, 105) : QColor(34, 54, 68, 115));
+  painter.setBrush(belowHorizon ? QColor(88, 46, 36, 105) : QColor(48, 51, 60, 115));
   painter.drawPolygon(innerDisc);
 
-  QPen rimPen(belowHorizon ? QColor(214, 126, 98, 195) : QColor(84, 114, 134, 185), belowHorizon ? 1.25 : 1.15);
+  QPen rimPen(belowHorizon ? QColor(214, 126, 98, 195) : QColor(106, 110, 119, 185), belowHorizon ? 1.25 : 1.15);
   if (belowHorizon) rimPen.setStyle(Qt::DashLine);
   painter.setPen(rimPen);
   painter.setBrush(Qt::NoBrush);
@@ -275,14 +275,14 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   const double bezelR = static_cast<double>(scene.bezelRadius);
   const double haloR = bezelR * 1.10;
   QRadialGradient bg(center, haloR);
-  bg.setColorAt(0.0, QColor(14, 21, 27, 180));
-  bg.setColorAt(0.78, QColor(14, 21, 27, 120));
-  bg.setColorAt(1.0, QColor(14, 21, 27, 0));
+  bg.setColorAt(0.0, QColor(17, 20, 27, 180));
+  bg.setColorAt(0.78, QColor(17, 20, 27, 120));
+  bg.setColorAt(1.0, QColor(17, 20, 27, 0));
   painter.setPen(Qt::NoPen);
   painter.setBrush(bg);
   painter.drawEllipse(center, haloR, haloR);
 
-  painter.setPen(QPen(QColor(78, 104, 122, 95), 1.0));
+  painter.setPen(QPen(QColor(96, 100, 110, 95), 1.0));
   painter.setBrush(Qt::NoBrush);
   painter.drawEllipse(center, bezelR, bezelR);
 
@@ -290,8 +290,8 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   for (const auto& p : scene.ring) ring << ToQt(p);
 
   // 2. Subtle vertical meridian rings.
-  DrawGreatCircle(painter, scene, gimbalR, 0, QColor(88, 114, 132, 38));
-  DrawGreatCircle(painter, scene, gimbalR, 1, QColor(88, 114, 132, 38));
+  DrawGreatCircle(painter, scene, gimbalR, 0, QColor(106, 110, 120, 38));
+  DrawGreatCircle(painter, scene, gimbalR, 1, QColor(106, 110, 120, 38));
 
   // 3. Paint the 6 orbital nodes from scene.nodes (exact same coordinates as viewcube::HitTest).
   auto drawNode = [&](const viewcube::AxisNode& node, bool behindGround) {
@@ -327,11 +327,11 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
       painter.drawEllipse(screen, auraR, auraR);
 
       const QColor fill = isHot ? amber : vis.color;
-      painter.setPen(QPen(isHot ? QColor("#fff2de") : QColor(14, 21, 27, 210), isHot ? 1.5 : 1.0));
+      painter.setPen(QPen(isHot ? QColor("#fff2de") : QColor(17, 20, 27, 210), isHot ? 1.5 : 1.0));
       painter.setBrush(fill);
       painter.drawEllipse(screen, orbR, orbR);
       DrawTextCentered(painter, screen, QString::fromLatin1(vis.shortLabel),
-                       QColor("#0e151b"), isHot ? 8.0 : 7.4, QFont::Bold, 0.2);
+                       QColor("#12141a"), isHot ? 8.0 : 7.4, QFont::Bold, 0.2);
     } else {
       QColor rim = vis.color;
       rim.setAlpha(static_cast<int>((frontFacing ? 195 : 125) * dimFactor));
@@ -359,8 +359,8 @@ void PaintViewCube(QPainter& painter, const viewcube::Scene& scene, const viewcu
   const auto drawHub = [&] {
     if (hubDrawn) return;
     hubDrawn = true;
-    painter.setPen(QPen(QColor(150, 172, 188, 210), 1.1));
-    painter.setBrush(QColor(16, 23, 29, 240));
+    painter.setPen(QPen(QColor(164, 168, 179, 210), 1.1));
+    painter.setBrush(QColor(19, 22, 30, 240));
     painter.drawEllipse(center, 3.2, 3.2);
     painter.setPen(Qt::NoPen);
     painter.setBrush(belowHorizon ? QColor("#e07a5f") : amber);

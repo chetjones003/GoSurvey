@@ -5,6 +5,7 @@
 #include "EditorWindow.hpp"
 #include <GoSurvey/Qt/WindowChrome.hpp>
 #include <QApplication>
+#include <QClipboard>
 #include <QMetaObject>
 #include <QLabel>
 #include <QLineEdit>
@@ -21,6 +22,7 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStyle>
+#include <QTextBlock>
 #include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
@@ -147,7 +149,7 @@ namespace {
 
 /// The command line's small controls, drawn in one weight and the theme's quiet text colour so they read
 /// as a set.
-enum class CommandBarGlyphKind { DragGrip, OptionsMenu, HistoryShow, HistoryHide, ResizeGrip };
+enum class CommandBarGlyphKind { DragGrip, OptionsMenu, HistoryShow, HistoryHide, ResizeGrip, Prompt };
 
 QPixmap CommandBarGlyph(CommandBarGlyphKind kind, qreal dpr) {
   const bool light = qApp->property("cadLightTheme").toBool();
@@ -181,6 +183,11 @@ QPixmap CommandBarGlyph(CommandBarGlyphKind kind, qreal dpr) {
     painter.drawLine(QPointF(6.5, 4), QPointF(6.5, 12));
     painter.drawLine(QPointF(9.5, 4), QPointF(9.5, 12));
     break;
+  case CommandBarGlyphKind::Prompt:
+    painter.setPen(QPen(QColor(QtAccentFor(!light).strong), 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPolyline(QPolygonF{QPointF(3, 4), QPointF(7.5, 8), QPointF(3, 12)});
+    painter.drawLine(QPointF(9.5, 12), QPointF(14, 12));
+    break;
   }
   return pixmap;
 }
@@ -191,69 +198,100 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   setObjectName("floatingCommandBar"); setAttribute(Qt::WA_StyledBackground);
   setMouseTracking(true);
   setCursor(Qt::ArrowCursor);
-  auto* layout = new QVBoxLayout(this); layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(3);
-  m_Transcript = new QPlainTextEdit(this); m_Transcript->setObjectName("commandConsole");
-  m_Transcript->setReadOnly(true); m_Transcript->setMaximumBlockCount(5000); m_Transcript->setLineWrapMode(QPlainTextEdit::WidgetWidth); m_Transcript->setFixedHeight(150);
-  m_Transcript->setCursor(Qt::IBeamCursor);
-  QFont transcriptFont("Cascadia Mono"); transcriptFont.setFamilies({"Cascadia Mono", "Consolas"}); transcriptFont.setPointSize(9);
-  m_Transcript->setFont(transcriptFont); m_Transcript->hide(); layout->addWidget(m_Transcript);
-  m_Recent = new QLabel(this); m_Recent->setObjectName("commandRecent"); m_Recent->setTextFormat(Qt::PlainText);
+  auto* layout = new QVBoxLayout(this); layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(5);
+  // The last few messages, above the command line; they fade away.
+  m_Recent = new QLabel(this); m_Recent->setObjectName("commandRecent"); m_Recent->setTextFormat(Qt::RichText);
   m_Recent->setWordWrap(true);
-  m_Recent->setToolTip("Recent command message. Expand command history or press F2 to view the full transcript.");
+  m_Recent->setToolTip("Recent messages. Press F2 for the full command log.");
   m_Recent->setCursor(Qt::ArrowCursor);
-  m_Recent->setAutoFillBackground(true);
-  m_Recent->setMaximumHeight(70); m_Recent->hide(); layout->addWidget(m_Recent);
+  m_Recent->setAttribute(Qt::WA_NoMousePropagation);
+  m_Recent->setMaximumHeight(72); m_Recent->hide(); layout->addWidget(m_Recent);
   auto* opacity = new QGraphicsOpacityEffect(m_Recent); opacity->setOpacity(1); m_Recent->setGraphicsEffect(opacity);
   m_Fade = new QPropertyAnimation(opacity, "opacity", this); m_Fade->setDuration(1000); m_Fade->setStartValue(1.0); m_Fade->setEndValue(0.0);
   connect(m_Fade, &QPropertyAnimation::finished, this, [this] { m_Recent->hide(); Place(); });
-  auto* bar = new QFrame(this); bar->setObjectName("commandRow"); bar->setAutoFillBackground(true);
-  bar->setCursor(Qt::ArrowCursor);
-  bar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);  // never stretched by the lines above
-  auto* barLayout = new QVBoxLayout(bar); barLayout->setContentsMargins(0, 0, 0, 0); barLayout->setSpacing(0);
-  // The active step's prompt sits in the same card as the input it is asking for.
-  m_Hint = new QLabel(bar); m_Hint->setObjectName("commandHint");
-  m_Hint->setCursor(Qt::ArrowCursor);
-  m_Hint->setWordWrap(true);
-  m_Hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  m_Hint->setTextFormat(Qt::RichText); m_Hint->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
-  // The hint is a link-bearing overlay above the viewport. Keep the complete press/release sequence
-  // with the label, including clicks on link glyphs, so the viewport cannot also treat it as a pick.
-  m_Hint->setAttribute(Qt::WA_NoMousePropagation);
-  connect(m_Hint, &QLabel::linkActivated, this, [this](const QString& shortcut) { if (optionSelected) optionSelected(shortcut); });
-  m_Hint->hide(); barLayout->addWidget(m_Hint);
-  auto* row = new QHBoxLayout; row->setContentsMargins(4, 4, 6, 4); row->setSpacing(5); barLayout->addLayout(row);
-  auto* grip = new QLabel(bar); grip->setFixedSize(16, 24); grip->setAlignment(Qt::AlignCenter); grip->setToolTip("Drag horizontally to move the command line"); grip->setCursor(Qt::SizeHorCursor);
+
+  // One card: the log (F2), what the running command asks for, and the input.
+  m_Card = new QFrame(this); m_Card->setObjectName("commandRow");
+  m_Card->setCursor(Qt::ArrowCursor);
+  m_Card->setAttribute(Qt::WA_NoMousePropagation);  // a click between the controls is not a pick in the drawing
+  m_Card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);  // never stretched by the lines above
+  auto* card = new QVBoxLayout(m_Card); card->setContentsMargins(0, 0, 0, 0); card->setSpacing(0);
+
+  m_LogPanel = new QWidget(m_Card); m_LogPanel->setObjectName("commandLogPanel"); m_LogPanel->setAttribute(Qt::WA_StyledBackground);
+  auto* logLayout = new QVBoxLayout(m_LogPanel); logLayout->setContentsMargins(0, 0, 0, 0); logLayout->setSpacing(0);
+  m_LogHeader = new QWidget(m_LogPanel); m_LogHeader->setObjectName("commandLogHeader"); m_LogHeader->setAttribute(Qt::WA_StyledBackground);
+  m_LogHeader->installEventFilter(this);
+  auto* logHeader = new QHBoxLayout(m_LogHeader); logHeader->setContentsMargins(10, 4, 6, 3); logHeader->setSpacing(6);
+  auto* logTitle = new QLabel("Command log", m_LogHeader); logTitle->setObjectName("commandLogTitle"); logHeader->addWidget(logTitle);
+  logHeader->addStretch(1);
+  auto* copy = new QToolButton(m_LogHeader); copy->setObjectName("commandLogCopy"); copy->setText("Copy all");
+  copy->setToolTip("Copy the whole log to the clipboard"); copy->setCursor(Qt::ArrowCursor); logHeader->addWidget(copy);
+  connect(copy, &QToolButton::clicked, this, [this] { QApplication::clipboard()->setText(m_Transcript->toPlainText()); });
+  logLayout->addWidget(m_LogHeader);
+  m_Transcript = new QPlainTextEdit(m_LogPanel); m_Transcript->setObjectName("commandConsole");
+  m_Transcript->setReadOnly(true); m_Transcript->setMaximumBlockCount(5000); m_Transcript->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+  m_Transcript->setCursor(Qt::IBeamCursor); m_Transcript->setFrameShape(QFrame::NoFrame);
+  QFont transcriptFont("Cascadia Mono"); transcriptFont.setFamilies({"Cascadia Mono", "Consolas"}); transcriptFont.setPointSize(9);
+  m_Transcript->setFont(transcriptFont); logLayout->addWidget(m_Transcript);
+  m_LogColors = new LogHighlighter(m_Transcript->document());
+  m_LogPanel->hide(); card->addWidget(m_LogPanel);
+
+  m_PromptRow = new QWidget(m_Card); m_PromptRow->setObjectName("commandHint"); m_PromptRow->setAttribute(Qt::WA_StyledBackground);
+  m_PromptLayout = new WrapLayout(m_PromptRow); m_PromptLayout->setContentsMargins(10, 7, 10, 6);
+  m_PromptRow->hide(); card->addWidget(m_PromptRow);
+
+  auto* row = new QHBoxLayout; row->setContentsMargins(4, 4, 6, 4); row->setSpacing(4); card->addLayout(row);
+  auto* grip = new QLabel(m_Card); grip->setFixedSize(16, 24); grip->setAlignment(Qt::AlignCenter); grip->setToolTip("Drag horizontally to move the command line"); grip->setCursor(Qt::SizeHorCursor);
   m_Grip = grip; grip->setObjectName("commandDragGrip"); row->addWidget(grip); grip->installEventFilter(this);
-  auto* options = new QToolButton(bar); options->setObjectName("commandOptions"); options->setIconSize(QSize(16, 16));
+  // Idle it is a prompt sign; while a command runs it is that command's icon and name, as on the cursor.
+  m_Icon = new QLabel(m_Card); m_Icon->setObjectName("commandIcon"); m_Icon->setFixedSize(20, 24); m_Icon->setAlignment(Qt::AlignCenter); row->addWidget(m_Icon);
+  m_Badge = new QLabel(m_Card); m_Badge->setObjectName("commandBadge"); m_Badge->hide(); row->addWidget(m_Badge);
+  m_Input = new QLineEdit(m_Card); m_Input->setObjectName("commandInput"); m_Input->setPlaceholderText("Type a command"); row->addWidget(m_Input, 1);
+  m_Input->installEventFilter(this);
+  auto* history = new QToolButton(m_Card); history->setObjectName("commandHistoryToggle"); history->setIconSize(QSize(16, 16)); history->setFixedSize(24, 24); history->setAutoRaise(true); history->setToolTip("Command log (F2)");
+  connect(history, &QToolButton::clicked, this, [this] { ToggleConsole(); }); row->addWidget(history);
+  auto* options = new QToolButton(m_Card); options->setObjectName("commandOptions"); options->setIconSize(QSize(16, 16));
   options->setFixedSize(24, 24); options->setAutoRaise(true); options->setAccessibleName("Command line options");
   options->setToolTip("Command line options");
-  auto* menu = new QMenu(options); menu->addAction("Command history (F2)", this, [this] { ToggleConsole(); });
+  auto* menu = new QMenu(options); menu->addAction("Command log (F2)", this, [this] { ToggleConsole(); });
   menu->addAction("Hide command line (Ctrl+9)", this, [this] { ToggleVisible(); });
   options->setMenu(menu); options->setPopupMode(QToolButton::InstantPopup); row->addWidget(options);
-  // Idle it reads COMMAND; while a command runs it is that command's badge, as on the cursor.
-  m_Badge = new QLabel("COMMAND", bar); m_Badge->setObjectName("commandBadge"); m_Badge->setProperty("active", false);
-  row->addWidget(m_Badge);
-  m_Input = new QLineEdit(bar); m_Input->setObjectName("commandInput"); m_Input->setPlaceholderText("Type a command"); row->addWidget(m_Input, 1);
-  auto inputPalette = m_Input->palette(); inputPalette.setColor(QPalette::PlaceholderText, QColor("#737373")); m_Input->setPalette(inputPalette);
-  auto* history = new QToolButton(bar); history->setObjectName("commandHistoryToggle"); history->setIconSize(QSize(16, 16)); history->setFixedSize(24, 24); history->setAutoRaise(true); history->setToolTip("Expand command history (F2)");
-  connect(history, &QToolButton::clicked, this, [this] { ToggleConsole(); }); row->addWidget(history);
-  auto* size = new QLabel(bar); size->setFixedSize(14, 24); size->setAlignment(Qt::AlignCenter); size->setToolTip("Drag to resize command line"); size->setCursor(Qt::SizeHorCursor);
+  auto* size = new QLabel(m_Card); size->setFixedSize(14, 24); size->setAlignment(Qt::AlignCenter); size->setToolTip("Drag to resize command line"); size->setCursor(Qt::SizeHorCursor);
   m_SizeGrip = size; size->setObjectName("commandResizeGrip"); row->addWidget(size); size->installEventFilter(this);
-  layout->addWidget(bar);
+  layout->addWidget(m_Card);
   RefreshGlyphs();
+  RefreshLogHeader();
   QSettings settings; m_PreferredWidth = settings.value("editor/commandWidth", 680).toInt(); m_Anchor = settings.value("editor/commandAnchor", 0.5).toDouble();
+  m_LogHeight = settings.value("editor/commandLogHeight", 190).toInt();
   viewport->installEventFilter(this);
   auto* fade = new QTimer(this); fade->setSingleShot(true); fade->setInterval(8000); fade->setObjectName("recentCommandTimer");
   connect(fade, &QTimer::timeout, m_Fade, [this] { m_Fade->start(); });
   Place(); show();
+  new CardShadow(this);
 }
 
 void FloatingCommandBar::Place() {
+  // Read before any resize: a new width wraps the lines again and moves the end of the log.
+  auto* logScroll = m_Transcript->verticalScrollBar();
+  const bool atNewest = logScroll->value() == logScroll->maximum();
   const int availableWidth = std::max(1, parentWidget()->width() - 24);
-  const bool compactHistory = m_AdaptiveFullWidth && m_Transcript->isVisible();
+  const bool compactHistory = m_AdaptiveFullWidth && !m_LogPanel->isHidden();
   const int width = compactHistory ? std::min(380, availableWidth) : m_AdaptiveFullWidth ? availableWidth :
       std::clamp(m_PreferredWidth, std::min(320, availableWidth), availableWidth);
-  setFixedWidth(width); layout()->activate();
+  setFixedWidth(width);
+  // The log leaves room for the prompt, the input and some drawing above them.
+  const int logHeight = m_AdaptiveFullWidth ? 84 : std::clamp(m_LogHeight, 84, std::max(84, parentWidget()->height() - 220));
+  // Whole lines only: the log scrolls by lines, so a remainder would show as a cut or an empty last line.
+  constexpr int kLogPadding = 10;  // #commandConsole, top and bottom
+  const QTextBlock firstBlock = m_Transcript->document()->firstBlock();
+  const qreal laidOut = firstBlock.layout()->lineCount() > 0 ? firstBlock.layout()->lineAt(0).height() : 0.0;
+  const int line = std::max(1, laidOut > 0 ? qCeil(laidOut) : QFontMetrics(m_Transcript->font()).lineSpacing());
+  // One pixel spare: a page that fits its lines exactly counts as one line too short.
+  const int chrome = kLogPadding + 2 * qCeil(m_Transcript->document()->documentMargin()) + 1;
+  m_Transcript->setFixedHeight(chrome + std::max(1, (logHeight - chrome) / line) * line);
+  // The nested layouts keep the heights of the last width and prompt until told otherwise.
+  m_LogPanel->layout()->invalidate(); m_PromptLayout->invalidate(); m_Card->layout()->invalidate(); layout()->invalidate();
+  layout()->activate();
   if (!m_Recent->isHidden()) {
     UpdateRecentMessage(width);
     layout()->activate();
@@ -269,50 +307,56 @@ void FloatingCommandBar::Place() {
          std::max(0, parentWidget()->height() - height - 6));
   }
   raise();
+  if (atNewest) {
+    // Again once the lines have wrapped to the new width.
+    logScroll->setValue(logScroll->maximum());
+    QTimer::singleShot(0, logScroll, [logScroll] { logScroll->setValue(logScroll->maximum()); });
+  }
 }
 
 void FloatingCommandBar::UpdateRecentMessage(int width) {
   if (m_Lines.isEmpty()) return;
-  const QString history = m_AdaptiveFullWidth ? m_Lines.constLast() : m_Lines.join('\n');
-  m_Recent->setText(history);
-  if (m_Recent->heightForWidth(width) <= m_Recent->maximumHeight()) return;
-
-  // Use the label's actual insets and keep complete wrapped lines from the end of the history.
-  const QMargins insets = m_Recent->contentsMargins();
-  const int textWidth = std::max(1, width - insets.left() - insets.right());
-  const QStringList messages = history.split('\n');
-  QStringList rows;
-  for (const QString& message : messages) {
-    if (message.isEmpty()) {
-      rows.append(QString());
+  const LogColors colors = LogColors::Current();
+  const auto fits = [&](const QStringList& lines) {
+    QStringList rows;
+    // One reply can hold several lines; each is a row here, as it is in the full log.
+    for (const QString& reply : lines)
+      for (const QString& line : reply.split('\n', Qt::SkipEmptyParts)) rows << "<div>" + LogLineHtml(line, colors) + "</div>";
+    m_Recent->setText(rows.join(QString()));
+    return m_Recent->heightForWidth(width) <= m_Recent->maximumHeight();
+  };
+  // A running command keeps every reply to the last entry: a refusal can come before the next request.
+  const bool running = !m_Badge->isHidden();
+  QStringList lines = m_AdaptiveFullWidth && !running ? QStringList{m_Lines.constLast()} : m_Lines;
+  while (!fits(lines)) {
+    if (lines.size() > 1) {
+      lines.removeFirst();
       continue;
     }
-    QTextLayout textLayout(message, m_Recent->font());
-    QTextOption options;
-    options.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    textLayout.setTextOption(options);
-    textLayout.beginLayout();
-    for (auto line = textLayout.createLine(); line.isValid(); line = textLayout.createLine()) {
-      line.setLineWidth(textWidth);
-      rows.append(message.mid(line.textStart(), line.textLength()).trimmed());
+    // One message too long for the strip: show its start; the log holds the rest.
+    const QString whole = lines.constFirst();
+    const auto start = [&whole](qsizetype length) { return QStringList{whole.left(length).trimmed() + QChar(0x2026)}; };
+    qsizetype shown = 0, tooLong = whole.size();
+    while (tooLong - shown > 1) {
+      const qsizetype middle = (shown + tooLong) / 2;
+      (fits(start(middle)) ? shown : tooLong) = middle;
     }
-    textLayout.endLayout();
-  }
-  const int maxRows = std::max(1, m_Recent->maximumHeight() / m_Recent->fontMetrics().lineSpacing());
-  rows = rows.mid(std::max<qsizetype>(0, rows.size() - maxRows));
-  m_Recent->setText(rows.join('\n'));
-  while (rows.size() > 1 && m_Recent->heightForWidth(width) > m_Recent->maximumHeight()) {
-    rows.removeFirst();
-    m_Recent->setText(rows.join('\n'));
+    fits(start(shown));
+    return;
   }
 }
 void FloatingCommandBar::SetAdaptiveFullWidth(bool enabled) {
   if (m_AdaptiveFullWidth == enabled) return;
   m_AdaptiveFullWidth = enabled;
-  m_Transcript->setFixedHeight(enabled ? 84 : 150);
   m_Grip->setVisible(!enabled);
   m_SizeGrip->setVisible(!enabled);
+  RefreshLogHeader();
   Place();
+}
+/// The compact log of a narrow window has one height, so its header does not offer to change it.
+void FloatingCommandBar::RefreshLogHeader() {
+  m_LogHeader->setCursor(m_AdaptiveFullWidth ? Qt::ArrowCursor : Qt::SizeVerCursor);
+  m_LogHeader->setToolTip(m_AdaptiveFullWidth ? QString() : QString("Drag to change the height of the log"));
 }
 void FloatingCommandBar::Append(const QString& line) {
   if (line.startsWith("Block library — loaded ") && m_Transcript->toPlainText().contains(line))
@@ -325,15 +369,20 @@ void FloatingCommandBar::Append(const QString& line) {
     Place();
     return;
   }
-  m_Lines.append(line); while (m_Lines.size() > 3) m_Lines.removeFirst();
-  m_Recent->setVisible(!m_Transcript->isVisible());
+  if (!m_Badge->isHidden() && ReadLogLine(line).entered) {
+    m_Lines.clear();  // the running command's replies start again after each entry
+  } else if (m_Lines.isEmpty() || m_Lines.constLast() != line) {
+    m_Lines.append(line);
+    while (m_Lines.size() > 3) m_Lines.removeFirst();
+  }
+  m_Recent->setVisible(m_LogPanel->isHidden() && !m_Lines.isEmpty());
   findChild<QTimer*>("recentCommandTimer")->start(); Place();
 }
 void FloatingCommandBar::ToggleConsole() {
   if (isHidden()) show();
-  m_Transcript->setVisible(m_Transcript->isHidden()); m_Recent->hide(); Place();
+  m_LogPanel->setVisible(m_LogPanel->isHidden()); m_Recent->hide(); Place();
   RefreshGlyphs();
-  if (m_Transcript->isVisible()) {
+  if (!m_LogPanel->isHidden()) {
     m_Transcript->ensureCursorVisible();
     QTimer::singleShot(0, m_Transcript, [this] {
       m_Transcript->verticalScrollBar()->setValue(m_Transcript->verticalScrollBar()->maximum());
@@ -342,18 +391,27 @@ void FloatingCommandBar::ToggleConsole() {
 }
 void FloatingCommandBar::ToggleVisible() { setVisible(isHidden()); if (isVisible()) { Place(); m_Input->setFocus(); } }
 void FloatingCommandBar::RefreshGlyphs() {
-  if (!m_Grip || !m_SizeGrip || !m_Transcript) return;  // a style change during construction
+  if (!m_Grip || !m_SizeGrip || !m_LogPanel) return;  // a style change during construction
   const qreal dpr = devicePixelRatioF();
   static_cast<QLabel*>(m_Grip)->setPixmap(CommandBarGlyph(CommandBarGlyphKind::DragGrip, dpr));
   static_cast<QLabel*>(m_SizeGrip)->setPixmap(CommandBarGlyph(CommandBarGlyphKind::ResizeGrip, dpr));
   findChild<QToolButton*>("commandOptions")->setIcon(QIcon(CommandBarGlyph(CommandBarGlyphKind::OptionsMenu, dpr)));
   findChild<QToolButton*>("commandHistoryToggle")->setIcon(QIcon(CommandBarGlyph(
-      m_Transcript->isHidden() ? CommandBarGlyphKind::HistoryShow : CommandBarGlyphKind::HistoryHide, dpr)));
+      m_LogPanel->isHidden() ? CommandBarGlyphKind::HistoryShow : CommandBarGlyphKind::HistoryHide, dpr)));
+  RefreshCommandIcon();
+}
+
+void FloatingCommandBar::RefreshCommandIcon() {
+  m_Icon->setPixmap(m_IconName.isEmpty() ? CommandBarGlyph(CommandBarGlyphKind::Prompt, devicePixelRatioF())
+                                         : CadCommandIcon("ribbon:" + m_IconName).pixmap(18, 18));
 }
 
 void FloatingCommandBar::changeEvent(QEvent* event) {
   // A theme switch restyles the bar; its drawn glyphs take the new theme's colour with it.
-  if (event->type() == QEvent::StyleChange) RefreshGlyphs();
+  if (event->type() == QEvent::StyleChange) {
+    RefreshGlyphs();
+    if (m_LogColors) m_LogColors->RefreshTheme();
+  }
   QFrame::changeEvent(event);
 }
 
@@ -363,18 +421,44 @@ bool FloatingCommandBar::event(QEvent* event) {
   return QFrame::event(event);
 }
 
-void FloatingCommandBar::SetPrompt(const QString& command, const QString& html) {
-  const bool active = !command.isEmpty();
-  const QString badge = active ? command : QString("COMMAND");
-  if (m_Badge->text() != badge) m_Badge->setText(badge);
-  if (m_Badge->property("active").toBool() != active) {
-    m_Badge->setProperty("active", active);
-    m_Badge->style()->unpolish(m_Badge); m_Badge->style()->polish(m_Badge);
+/// A command that starts logs what was typed and what it asks for; the prompt row says both, so the strip need not.
+void FloatingCommandBar::DropOpeningRequest() {
+  for (qsizetype i = m_Lines.size() - 1; i >= 0; --i) {
+    if (!ReadLogLine(m_Lines.at(i)).entered) continue;
+    m_Lines.remove(0, i + 1);
+    break;
   }
-  if (m_Hint->text() == html) return;
-  m_Hint->setText(html); m_Hint->setVisible(!html.isEmpty());
-  // Both layouts cache the card's wrapped height; without this the bar keeps the old prompt's height.
-  m_Hint->parentWidget()->layout()->invalidate(); m_Hint->parentWidget()->updateGeometry();
+  static const QRegularExpression request(QStringLiteral("^[A-Z0-9][A-Z0-9 ]* (?:\\x{2014}|-) (?:specify|select|pick|click|enter|type)\\b"));
+  if (!m_Lines.isEmpty() && request.match(m_Lines.constLast()).hasMatch()) m_Lines.removeLast();
+  if (m_Lines.isEmpty()) m_Recent->hide();
+}
+
+void FloatingCommandBar::SetPrompt(const Prompt& prompt) {
+  QStringList parts{prompt.command, prompt.icon, prompt.instruction, prompt.notes};
+  for (const PromptChip& chip : prompt.options) parts << chip.html << chip.shortcut;
+  const QString key = parts.join(QChar(0x1f));
+  if (key == m_PromptKey) return;
+  m_PromptKey = key;
+  if (!prompt.command.isEmpty() && prompt.command != m_Badge->text()) DropOpeningRequest();
+  m_Badge->setText(prompt.command);
+  m_Badge->setVisible(!prompt.command.isEmpty());
+  m_IconName = prompt.icon;
+  RefreshCommandIcon();
+  m_PromptLayout->Clear();
+  const auto add = [this](QWidget* widget) { m_PromptLayout->addWidget(widget); widget->show(); };
+  const auto addText = [&](const char* name, const QString& html) {
+    if (html.isEmpty()) return;
+    auto* label = new PromptText(html, m_PromptRow);
+    label->setObjectName(name);
+    label->setTextFormat(Qt::RichText);
+    label->setWordWrap(true);
+    add(label);
+  };
+  addText("commandInstruction", prompt.instruction);
+  for (const PromptChip& chip : prompt.options)
+    add(new PromptChipLabel(chip, m_PromptRow, [this, shortcut = chip.shortcut] { if (optionSelected) optionSelected(shortcut); }));
+  addText("commandNotes", prompt.notes);
+  m_PromptRow->setVisible(m_PromptLayout->count() > 0);
   Place();
 }
 // An ignored Return from QLineEdit must stop here rather than reaching the viewport's
@@ -398,6 +482,25 @@ void FloatingCommandBar::mouseMoveEvent(QMouseEvent* event) {
 
 bool FloatingCommandBar::eventFilter(QObject* watched, QEvent* event) {
   if (watched == parentWidget() && event->type() == QEvent::Resize) Place();
+  if (watched == m_Input && (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut)) {
+    // The whole card shows the focus; the input has no box of its own inside it.
+    m_Card->setProperty("focused", event->type() == QEvent::FocusIn);
+    m_Card->style()->unpolish(m_Card); m_Card->style()->polish(m_Card);
+  }
+  if (watched == m_LogHeader && !m_AdaptiveFullWidth) {
+    auto* mouse = static_cast<QMouseEvent*>(event);
+    if (event->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+      m_Dragging = true; m_DragStart = mouse->globalPosition().toPoint(); m_StartLogHeight = m_Transcript->height(); return true;
+    }
+    if (event->type() == QEvent::MouseMove && m_Dragging) {
+      m_LogHeight = std::max(84, m_StartLogHeight + m_DragStart.y() - mouse->globalPosition().toPoint().y());
+      Place(); return true;
+    }
+    if (event->type() == QEvent::MouseButtonRelease && m_Dragging) {
+      m_Dragging = false; m_LogHeight = m_Transcript->height();
+      QSettings settings; settings.setValue("editor/commandLogHeight", m_LogHeight); return true;
+    }
+  }
   if (watched == m_Grip || watched == m_SizeGrip) {
     if (event->type() == QEvent::MouseButtonPress) {
       auto* mouse = static_cast<QMouseEvent*>(event); if (mouse->button() != Qt::LeftButton) return false;

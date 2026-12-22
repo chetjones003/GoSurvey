@@ -2,8 +2,8 @@
 // The Qt chrome theme: every colour the Dark (Graphite) and Classic Light appearances use comes from this file, so
 // retheming means editing the tables below (#1820).
 //
-// - Neutral scale: 20 graphite steps per appearance, evenly spaced in perceived (OKLab) lightness. Step 1 is the
-//   deepest background (near-black in Dark, white in Light); step 20 is the strongest text (white in Dark, near-black
+// - Neutral scale: 20 near-neutral grey steps with a slight blue cast per appearance, in even perceived (OKLab) lightness order. Step 1 is the
+//   deepest background (near-black in Dark, pale blue-grey in Light); step 20 is the strongest text (white in Dark, near-black
 //   in Light). Backgrounds sit at the low steps, borders in the middle and text at the high steps.
 // - Accent: REQ-436 / D-2026-10-21-f, the topo-line amber (hue ~30 degrees, the colour of the amber contours in
 //   TopographicArtwork.hpp). Dark and Light share the hue and differ in lightness so text and controls stay readable.
@@ -17,21 +17,23 @@
 #include <QtGlobal>
 #include <QRegularExpression>
 #include <QString>
+#include <QStyle>
+#include <QWidget>
 
 constexpr int kQtNeutralSteps = 20;
 
 inline QColor QtDefaultModelBackground() {
-  return QColor(0x1b, 0x21, 0x28);
+  return QColor(0x14, 0x17, 0x1c);
 }
 
 /// Step `step` (1..20) of the neutral scale.
 inline const char* QtNeutral(bool dark, int step) {
   static const char* const kDark[kQtNeutralSteps] = {
-      "#1b2025", "#222930", "#29323a", "#323c46", "#3b4752", "#465460", "#51606d", "#5e6c77", "#6a7885", "#768591",
-      "#82919c", "#8e9da9", "#99a9b6", "#a6b5c1", "#b5c1cb", "#c4cdd3", "#cfdae2", "#dee6ed", "#edf3f8", "#ffffff"};
+      "#13161b", "#191c22", "#1f2329", "#272b32", "#30353d", "#3c4149", "#4a4f58", "#595e68", "#696f79", "#787e88",
+      "#868c96", "#939aa4", "#a0a7b1", "#aeb4be", "#bbc1cb", "#c7cdd6", "#d4d9e2", "#e0e5ed", "#eef2f8", "#ffffff"};
   static const char* const kLight[kQtNeutralSteps] = {
-      "#ffffff", "#eff2f5", "#dfe5eb", "#cfd8e1", "#c1cad5", "#b3bec8", "#a4b1be", "#97a4b2", "#8c97a2", "#7f8b98",
-      "#757f88", "#667380", "#5d6771", "#4e5c69", "#44515d", "#384652", "#2f3b45", "#25303b", "#1e262e", "#141c24"};
+      "#eff2f7", "#e5e9ef", "#d9dee5", "#cdd2da", "#bdc3cc", "#afb5bf", "#a2a8b2", "#959ba5", "#888e98", "#7a808a",
+      "#6d737c", "#60666f", "#555b64", "#4c525b", "#424851", "#3d434b", "#333840", "#292d35", "#20242b", "#171a20"};
   Q_ASSERT(step >= 1 && step <= kQtNeutralSteps);
   const int index = step < 1 ? 0 : step > kQtNeutralSteps ? kQtNeutralSteps - 1 : step - 1;
   return dark ? kDark[index] : kLight[index];
@@ -60,16 +62,22 @@ struct QtAccent {
 };
 
 inline const QtAccent& QtAccentFor(bool dark) {
-  static const QtAccent kDark{"#f29b44", "#a95a08", "#b5600a", "#8e4b06", "#734d1d", "#455158", "#8a6238",
-                              "#f5b06a", "#ffd0a0", "#a2b3be", "#f2d04c", "#624422", "#745027", "#ffe5c4"};
+  static const QtAccent kDark{"#f29b44", "#a95a08", "#b5600a", "#8e4b06", "#5e411c", "#4c4f56", "#8a6238",
+                              "#f5b06a", "#ffd0a0", "#adb0b8", "#f2d04c", "#523a20", "#634622", "#ffe5c4"};
   static const QtAccent kLight{"#9d5407", "#a95a08", "#8f4c06", "#7d4205", "#f5d5ae", "#fbebd7", "#d9a468",
-                               "#9d5407", "#7a4204", "#4f5963", "#7a5800", "#f8e5cd", "#f4dcbe", "#7c4205"};
+                               "#9d5407", "#7a4204", "#55585f", "#7a5800", "#f8e5cd", "#f4dcbe", "#7c4205"};
   return dark ? kDark : kLight;
+}
+
+/// A scrollbar thumb: see-through, so it sits on any surface.
+inline const char* QtScrollThumb(bool dark, bool hover) {
+  if (dark) return hover ? "rgba(174,180,190,155)" : "rgba(134,140,150,88)";
+  return hover ? "rgba(85,91,100,150)" : "rgba(109,115,124,88)";
 }
 
 /// Resolves theme tokens in a stylesheet so literal CSS blocks stay readable: the accent tokens `@strong@`, `@fill@`,
 /// `@fillHover@`, `@fillPressed@`, `@tint@`, `@hoverTint@`, `@edge@`, `@link@`, `@linkHover@`, `@quiet@`, `@warn@`, `@selection@`,
-/// `@selectionHover@` and `@onTint@`, and the neutral tokens `@n<step>@` and `@n<darkStep>/<lightStep>@`.
+/// `@selectionHover@` and `@onTint@`, the scrollbar thumb `@scroll@` and `@scrollHover@`, and the neutral tokens `@n<step>@` and `@n<darkStep>/<lightStep>@`.
 inline QString QtApplyTheme(QString qss, bool dark) {
   const QtAccent& a = QtAccentFor(dark);
   qss.replace("@strong@", a.strong).replace("@fillHover@", a.fillHover).replace("@fillPressed@", a.fillPressed)
@@ -77,7 +85,8 @@ inline QString QtApplyTheme(QString qss, bool dark) {
       .replace("@tint@", a.tint).replace("@hoverTint@", a.hoverTint).replace("@edge@", a.edge)
       .replace("@linkHover@", a.linkHover).replace("@link@", a.link).replace("@quiet@", a.quiet)
       .replace("@warn@", a.warn).replace("@selectionHover@", a.selectionHover)
-      .replace("@selection@", a.selection).replace("@onTint@", a.onTint);
+      .replace("@selection@", a.selection).replace("@onTint@", a.onTint)
+      .replace("@scrollHover@", QtScrollThumb(dark, true)).replace("@scroll@", QtScrollThumb(dark, false));
   static const QRegularExpression neutral(QStringLiteral(R"(@n(\d+)(?:/(\d+))?@)"));
   QString out;
   out.reserve(qss.size());
@@ -92,6 +101,37 @@ inline QString QtApplyTheme(QString qss, bool dark) {
   }
   out += QStringView(qss).mid(last);
   return out;
+}
+
+/// The raised card used by the ribbon panels, Properties sections, group boxes and dialog cards, so they all match.
+inline QString QtCardRules(bool dark) {
+  return QtApplyTheme(QStringLiteral("background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 @n5/1@,stop:1 @n4/1@); "
+                                     "border:1px solid @n6/4@; border-top-color:@n7/4@; border-radius:6px;"), dark);
+}
+
+/// The text colour of the X, Y or Z axis.
+inline const char* QtAxisInk(char axis, bool dark) {
+  return axis == 'X' ? (dark ? "#ff9c94" : "#a8322c") : axis == 'Y' ? (dark ? "#8fdba9" : "#1f7440") : (dark ? "#93c6fa" : "#1c60a8");
+}
+
+/// The X, Y or Z badge joined to the left end of a coordinate field, in the axis colour.
+inline QString QtAxisBadgeRules(char axis, bool dark) {
+  const char* tint = axis == 'X' ? "240,115,110" : axis == 'Y' ? "108,201,138" : "98,174,245";
+  return QString("background:rgba(%1,%2); color:%3; border:1px solid %4; border-right:0; "
+                 "border-top-left-radius:5px; border-bottom-left-radius:5px; font-size:10px; font-weight:700;")
+      .arg(tint, dark ? "0.20" : "0.16", QtAxisInk(axis, dark), QtNeutral(dark, 6, 4));
+}
+
+/// Text that reports an error.
+inline const char* QtErrorText(bool dark) { return dark ? "#ff8a80" : "#b42318"; }
+
+/// Gives a label a status colour from the theme ("secondary", "warning", "error" or "good"; "" for plain text). The colours
+/// are rules in the application stylesheet, so the label follows a change of appearance.
+inline void QtSetTone(QWidget* label, const char* tone) {
+  if (label->property("tone").toString() == QLatin1String(tone)) return;
+  label->setProperty("tone", QString::fromLatin1(tone));
+  label->style()->unpolish(label);
+  label->style()->polish(label);
 }
 
 inline QString QtInputSubcontrolStyle(bool dark) {
@@ -126,5 +166,5 @@ inline QString QtTabCloseButtonStyle(bool dark) {
 }
 
 inline QString QtPropertiesSectionHeadingStyle(bool dark) {
-  return QtApplyTheme("background:transparent; color:@n12@; font-size:11px; font-weight:600; letter-spacing:1px; border:0; border-bottom:1px solid @n5/3@; padding:6px 9px 5px 9px;", dark);
+  return QtApplyTheme("background:transparent; color:@n17/16@; font-size:11px; font-weight:600; border:0; padding:0;", dark);
 }

@@ -6,6 +6,7 @@
 #include "EditorWindow.hpp"
 #include "EditorChrome.hpp"
 #include "EditorViewport.hpp"
+#include <GoSurvey/Qt/PropertiesSection.hpp>
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include "TopographicArtwork.hpp"
 #include <QApplication>
@@ -38,6 +39,7 @@
 #include <QFocusEvent>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QLabel>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -351,13 +353,13 @@ void EditorWindow::RefreshProperties() {
       margin: 4px 1px 4px 0;
     }
     QScrollArea#propertiesPanel QScrollBar::handle:vertical {
-      background: rgba(130, 148, 162, 85);
+      background: @scroll@;
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QScrollArea#propertiesPanel QScrollBar::handle:vertical:hover {
-      background: rgba(164, 182, 196, 150);
+      background: @scrollHover@;
     }
     QScrollArea#propertiesPanel QScrollBar::add-line:vertical,
     QScrollArea#propertiesPanel QScrollBar::sub-line:vertical,
@@ -380,13 +382,13 @@ void EditorWindow::RefreshProperties() {
       margin: 4px 1px 4px 0;
     }
     QScrollArea#propertiesPanel QScrollBar::handle:vertical {
-      background: rgba(100, 114, 128, 80);
+      background: @scroll@;
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QScrollArea#propertiesPanel QScrollBar::handle:vertical:hover {
-      background: rgba(80, 94, 108, 145);
+      background: @scrollHover@;
     }
     QScrollArea#propertiesPanel QScrollBar::add-line:vertical,
     QScrollArea#propertiesPanel QScrollBar::sub-line:vertical,
@@ -396,221 +398,30 @@ void EditorWindow::RefreshProperties() {
       height: 0;
     }
   )"), darkTheme));
-  body->setStyleSheet(QtApplyTheme(darkTheme ? QString::fromLatin1(R"(
-    #propertiesBody QFrame[propertiesSection="true"] {
-      background: rgba(51, 61, 70, 228);
-      border: 1px solid @n5@;
-      border-radius: 6px;
+  body->setStyleSheet(QtApplyTheme(QString::fromLatin1(R"(
+    #propertiesSummaryCard, #propertiesBody QFrame[propertiesSection="true"] { %1 }
+    #propertiesSectionHeader { background:transparent; border-bottom:1px solid @n6/3@; }
+    #propertiesSummary { color:@n20/19@; font-size:14px; font-weight:600; background:transparent; }
+    #propertiesSummaryDetail { color:@n13/12@; font-size:11px; background:transparent; }
+    #propertiesRowLabel { color:@n14/13@; font-size:11px; background:transparent; }
+    #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox, #propertiesBody QComboBox {
+      min-height:20px; padding:1px 7px; border:1px solid @n6/4@; border-radius:5px;
+      background:@n2/1@; color:@n19@; font-size:11px;
     }
-    #propertiesBody QLabel#propertiesSummary {
-      color: @n19@;
-      font-size: 13px;
-      font-weight: 600;
-      padding: 8px 10px;
-      background: @n4@;
-      border: 1px solid @n5@;
-      border-radius: 6px;
-    }
-    #propertiesBody QLabel#propertiesSummary[propertiesPopulated="true"] {
-      background: rgba(242, 155, 68, 0.14);
-      border: 1px solid rgba(242, 155, 68, 0.35);
-      color: @n20@;
-    }
-    #propertiesBody QLabel#propertiesEmptyState {
-      color: @n11@;
-      font-size: 11px;
-      font-style: italic;
-      padding: 10px 10px;
-      background: @n3@;
-      border: 1px dashed @n5@;
-      border-radius: 5px;
-    }
-    #propertiesBody QLabel#propertiesRowLabel {
-      color: @n12@;
-      font-size: 11px;
-    }
-    #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox {
-      min-height: 23px;
-      padding: 1px 7px;
-      border: 1px solid @n5@;
-      border-radius: 5px;
-      background: @n2@;
-      color: @n19@;
-      font-size: 11px;
-    }
-    #propertiesBody QComboBox {
-      min-height: 23px;
-      padding: 1px 22px 1px 7px;
-      border: 1px solid @n5@;
-      border-radius: 5px;
-      background: @n2@;
-      color: @n19@;
-      font-size: 11px;
-    }
-    #propertiesBody QComboBox::drop-down {
-      width: 20px;
-      border: 0;
-      background: transparent;
-    }
-    #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover {
-      border-color: @n7@;
-      background: @n2@;
-    }
-    #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QComboBox:on, #propertiesBody QAbstractSpinBox:focus {
-      border: 1px solid @strong@;
-      background: @n2@;
-    }
-    #propertiesBody QPlainTextEdit {
-      border: 1px solid @n5@;
-      border-radius: 5px;
-      background: @n2@;
-      color: @n19@;
-      padding: 4px 6px;
-      font-size: 11px;
-    }
-    #propertiesBody QPlainTextEdit:focus {
-      border: 1px solid @strong@;
-    }
-    #propertiesBody QPushButton {
-      background: @n4@;
-      color: @n18@;
-      border: 1px solid @n5@;
-      border-radius: 5px;
-      padding: 4px 8px;
-      min-height: 24px;
-      font-size: 11px;
-      font-weight: 500;
-    }
-    #propertiesBody QPushButton:hover {
-      background: @n5@;
-      border-color: @edge@;
-      color: @n19@;
-    }
-    #propertiesBody QPushButton:pressed {
-      background: @tint@;
-      border-color: @strong@;
-    }
-    #propertiesBody QPushButton#propertiesSelectInDrawingAction {
-      background: rgba(242, 155, 68, 34);
-      color: @onTint@;
-      border: 1px solid rgba(242, 155, 68, 105);
-      font-weight: 600;
-    }
-    #propertiesBody QPushButton#propertiesSelectInDrawingAction:hover {
-      background: rgba(242, 155, 68, 56);
-      border-color: @strong@;
-      color: #fff4e6;
-    }
-  )") : QString::fromLatin1(R"(
-    #propertiesBody QFrame[propertiesSection="true"] {
-      background: @n1@;
-      border: 1px solid @n3@;
-      border-radius: 6px;
-    }
-    #propertiesBody QLabel#propertiesSummary {
-      color: @n19@;
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 6px 9px;
-      background: @n2@;
-      border: 1px solid @n3@;
-      border-radius: 5px;
-    }
-    #propertiesBody QLabel#propertiesSummary[propertiesPopulated="true"] {
-      background: #fbf0e3;
-      border: 1px solid #dfba8d;
-      border-left: 3px solid @strong@;
-      color: #241b12;
-    }
-    #propertiesBody QLabel#propertiesEmptyState {
-      color: @n12@;
-      font-size: 11px;
-      font-style: italic;
-      padding: 10px 10px;
-      background: @n2@;
-      border: 1px dashed @n4@;
-      border-radius: 5px;
-    }
-    #propertiesBody QLabel#propertiesRowLabel {
-      color: @n13@;
-      font-size: 11px;
-    }
-    #propertiesBody QLineEdit, #propertiesBody QAbstractSpinBox {
-      min-height: 23px;
-      padding: 1px 7px;
-      border: 1px solid @n4@;
-      border-radius: 5px;
-      background: @n1@;
-      color: @n19@;
-      font-size: 11px;
-    }
-    #propertiesBody QComboBox {
-      min-height: 23px;
-      padding: 1px 22px 1px 7px;
-      border: 1px solid @n4@;
-      border-radius: 5px;
-      background: @n1@;
-      color: @n19@;
-      font-size: 11px;
-    }
-    #propertiesBody QComboBox::drop-down {
-      width: 20px;
-      border: 0;
-      background: transparent;
-    }
-    #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover {
-      border-color: @n8@;
-      background: @n1@;
-    }
-    #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QComboBox:on, #propertiesBody QAbstractSpinBox:focus {
-      border: 1px solid @strong@;
-      background: @n1@;
-    }
-    #propertiesBody QPlainTextEdit {
-      border: 1px solid @n4@;
-      border-radius: 5px;
-      background: @n1@;
-      color: @n19@;
-      padding: 4px 6px;
-      font-size: 11px;
-    }
-    #propertiesBody QPlainTextEdit:focus {
-      border: 1px solid @strong@;
-      background: @n1@;
-    }
-    #propertiesBody QPushButton {
-      background: @n1@;
-      color: @n18@;
-      border: 1px solid @n4@;
-      border-radius: 5px;
-      padding: 4px 8px;
-      min-height: 24px;
-      font-size: 11px;
-      font-weight: 500;
-    }
-    #propertiesBody QPushButton:hover {
-      background: @hoverTint@;
-      border-color: @edge@;
-      color: @n19@;
-    }
-    #propertiesBody QPushButton:pressed {
-      background: @tint@;
-      border-color: @strong@;
-    }
-    #propertiesBody QPushButton#propertiesSelectInDrawingAction {
-      background: @selection@;
-      color: @linkHover@;
-      border: 1px solid @edge@;
-      font-weight: 600;
-    }
-    #propertiesBody QPushButton#propertiesSelectInDrawingAction:hover {
-      background: @selectionHover@;
-      border-color: @strong@;
-    }
-  )"), darkTheme));
+    #propertiesBody QComboBox { padding-right:2px; }
+    #propertiesBody QComboBox::drop-down { width:20px; border:0; background:transparent; }
+    #propertiesBody QLineEdit[propertiesAxisField="true"] { border-top-left-radius:0; border-bottom-left-radius:0; }
+    #propertiesBody QLineEdit:hover, #propertiesBody QComboBox:hover, #propertiesBody QAbstractSpinBox:hover { border-color:@n8@; }
+    #propertiesBody QLineEdit:focus, #propertiesBody QComboBox:focus, #propertiesBody QComboBox:on, #propertiesBody QAbstractSpinBox:focus { border-color:@strong@; }
+    #propertiesBody QLineEdit:disabled, #propertiesBody QComboBox:disabled, #propertiesBody QAbstractSpinBox:disabled { color:@n11@; background:@n4/2@; border-color:@n5/3@; }
+    #propertiesBody QLabel[propertiesReadOnly="true"] { color:@n17@; font-size:11px; font-weight:500; background:transparent; border:0; border-bottom:1px solid @n6/3@; padding:3px 7px 3px 2px; }
+    #propertiesBody QPlainTextEdit { border:1px solid @n6/4@; border-radius:5px; background:@n2/1@; color:@n19@; padding:4px 6px; font-size:11px; }
+    #propertiesBody QPlainTextEdit:focus { border-color:@strong@; }
+    #propertiesBody QPushButton { border-radius:5px; padding:1px 8px; min-height:20px; font-size:11px; }
+  )").arg(QtCardRules(darkTheme)), darkTheme));
   auto* root = new QVBoxLayout(body);
-  root->setContentsMargins(8, 10, 8, 10);
-  root->setSpacing(7);
+  root->setContentsMargins(8, 8, 8, 10);
+  root->setSpacing(6);
   const int precision = st.displayLinearPrecision;
   auto fmt = [precision](double v) { return QString::fromStdString(FormatLinear(v, precision)); };
 
@@ -651,7 +462,6 @@ void EditorWindow::RefreshProperties() {
   const int total = static_cast<int>(effectiveSelection.size()) + nSectionPlane;
   const int displayTotal = total + nSurveyPts;
   const bool onlySurveyPoints = (total == 0 && nSurveyPts > 0);
-  body->setProperty("propertiesPopulated", displayTotal > 0);
   const auto typeName = [](SelectedEntity::Type type) -> const char* {
     switch (type) {
       case SelectedEntity::Type::Solid: return "3D solid";
@@ -675,16 +485,42 @@ void EditorWindow::RefreshProperties() {
       default: return "Object";
     }
   };
-  QString summary;
-  if (displayTotal == 0) summary = "No selection";
-  else if (onlySurveyPoints) {
-    summary = nSurveyPts == 1
-        ? QString("Selected: 1 object — Survey Point")
-        : QString("Selected: %1 objects — Survey Points").arg(nSurveyPts);
-  } else {
+  // The icon that stands for a type on the ribbon, so the panel and the tool that draws it look related.
+  const auto typeIcon = [](SelectedEntity::Type type) -> const char* {
+    switch (type) {
+      case SelectedEntity::Type::LineSeg: return "draw-line";
+      case SelectedEntity::Type::Circle: return "draw-circle";
+      case SelectedEntity::Type::Arc: return "draw-arc";
+      case SelectedEntity::Type::Ellipse: return "draw-ellipse";
+      case SelectedEntity::Type::Polyline: return "draw-polyline";
+      case SelectedEntity::Type::Spline: return "draw-spline";
+      case SelectedEntity::Type::Annotation: return "mtext";
+      case SelectedEntity::Type::Multileader: return "multileader";
+      case SelectedEntity::Type::Table: return "table";
+      case SelectedEntity::Type::FilledRegion: return "draw-hatch";
+      case SelectedEntity::Type::Alignment: return "alignment";
+      case SelectedEntity::Type::FeatureLine: return "feature-line";
+      case SelectedEntity::Type::Surface: return "surface-tin";
+      case SelectedEntity::Type::PipeRun: return "pipe-network";
+      case SelectedEntity::Type::PositionMarker: return "location";
+      case SelectedEntity::Type::Point: return "param-point";
+      case SelectedEntity::Type::PointCloud: return "survey-points";
+      case SelectedEntity::Type::BlockRef: return "block-insert";
+      case SelectedEntity::Type::PdfUnderlay: return "file-pdf";
+      default: return "solid-box";
+    }
+  };
+  QString title = "No selection";
+  QString detail = "Click an object in the drawing to see and change its properties.";
+  QString icon = "select";
+  if (displayTotal > 0) {
+    detail = displayTotal == 1 ? QString("1 object selected") : QString("%1 objects selected").arg(displayTotal);
     const int kinds = (nLine > 0) + (nCirc > 0) + (nText > 0) + (nOther > 0) + (nSectionPlane > 0) + (nSurveyPts > 0);
-    QString what;
-    if (kinds > 1) {
+    if (!effectiveSelection.empty()) icon = typeIcon(effectiveSelection.front().type);
+    if (onlySurveyPoints) {
+      title = nSurveyPts == 1 ? "Survey point" : "Survey points";
+      icon = "survey-point-single";
+    } else if (kinds > 1) {
       QStringList parts;
       if (nSurveyPts) parts << QString("Survey point %1").arg(nSurveyPts);
       if (nLine) parts << QString("Line %1").arg(nLine);
@@ -692,32 +528,27 @@ void EditorWindow::RefreshProperties() {
       if (nText) parts << QString("Text %1").arg(nText);
       if (nOther) parts << QString("Other %1").arg(nOther);
       if (nSectionPlane) parts << "Section plane";
-      what = "Mixed: " + parts.join(", ");
+      title = "Mixed selection";
+      detail += "\n" + parts.join(", ");
+      icon = "select";
     }
-    else if (nLine) what = nLine == 1 ? "Line" : QString("%1 lines").arg(nLine);
-    else if (nCirc) what = nCirc == 1 ? "Circle" : QString("%1 circles").arg(nCirc);
-    else if (nText) what = nText == 1 ? "Text" : QString("%1 annotations").arg(nText);
-    else if (nSectionPlane && total == 1) what = "Section plane";
-    else if (nSurface == nOther) what = nSurface == 1 ? QString("TIN Surface") : QString("%1 surfaces").arg(nSurface);
-    else if (nAlignment == nOther) what = nAlignment == 1 ? QString("Alignment") : QString("%1 alignments").arg(nAlignment);
+    else if (nLine) title = nLine == 1 ? "Line" : "Lines";
+    else if (nCirc) title = nCirc == 1 ? "Circle" : "Circles";
+    else if (nText) title = nText == 1 ? "Text" : "Annotations";
+    else if (nSectionPlane && total == 1) { title = "Section plane"; icon = "section-plane"; }
     else if (!effectiveSelection.empty()) {
       const auto type = effectiveSelection.front().type;
       const bool sameType = std::all_of(effectiveSelection.begin(), effectiveSelection.end(),
                                        [type](const SelectedEntity& e) { return e.type == type; });
-      what = sameType ? QString::fromLatin1(typeName(type)) : QStringLiteral("Mixed object types");
-    } else what = "Objects";
-    summary = QString("Selected: %1 object%2 — %3").arg(displayTotal).arg(displayTotal == 1 ? "" : "s").arg(what);
+      title = sameType ? QString::fromLatin1(typeName(type)) : QStringLiteral("Mixed selection");
+      if (!sameType) icon = "select";
+    }
   }
-  auto* header = new QLabel(summary, body);
-  header->setObjectName("propertiesSummary");
-  header->setProperty("propertiesPopulated", displayTotal > 0);
-  header->setWordWrap(true);
-  root->addWidget(header);
+  AddPropertiesSummary(body, root, icon, title, detail);
   auto* note = new QLabel(m_PropertiesNote, body);
   note->setObjectName("propertiesNote");
   note->setWordWrap(true);
-  const bool darkAppearance = !qApp->property("cadLightTheme").toBool();
-  note->setStyleSheet(QString("color:%1;").arg(darkAppearance ? "#ff7b72" : "#b42318"));
+  QtSetTone(note, "error");
   note->setVisible(!m_PropertiesNote.isEmpty());
   root->addWidget(note);
 
@@ -729,10 +560,6 @@ void EditorWindow::RefreshProperties() {
     return;
   }
   if (total == 0 && st.selectedSurveyPointIndices.empty()) {
-    auto* emptyState = new QLabel("Select an object in the drawing area to view its properties.", body);
-    emptyState->setObjectName("propertiesEmptyState");
-    emptyState->setWordWrap(true);
-    root->addWidget(emptyState);
     auto* selectInDrawing = new QPushButton("Select in drawing area", body);
     selectInDrawing->setObjectName("propertiesSelectInDrawingAction");
     selectInDrawing->setCursor(Qt::PointingHandCursor);
@@ -753,24 +580,14 @@ void EditorWindow::RefreshProperties() {
 
   // --- section / row builders -------------------------------------------------------------------
   auto section = [&](const QString& title, const char* name) {
-    auto* box = new QFrame(body);
-    box->setObjectName(name);
-    box->setProperty("propertiesSection", true);
-    auto* layout = new QVBoxLayout(box);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    auto* heading = new QLabel(title.toUpper(), box);
-    heading->setObjectName("propertiesSectionHeading");
-    heading->setStyleSheet(QtPropertiesSectionHeadingStyle(!qApp->property("cadLightTheme").toBool()));
-    layout->addWidget(heading);
-    auto* rows = new QWidget(box);
-    rows->setAttribute(Qt::WA_TranslucentBackground);
-    auto* grid = new QVBoxLayout(rows);
-    grid->setContentsMargins(7, 8, 7, 9);
-    grid->setSpacing(5);
-    layout->addWidget(rows);
-    root->addWidget(box);
-    return grid;
+    static const QHash<QString, QString> kIcons = {
+        {"propertiesGeneral", "layers"},           {"propertiesAnnotationScale", "scale-list"},
+        {"propertiesGeometry", "param-xy"},        {"propertiesDerived", "measure-distance"},
+        {"propertiesObjectDetails", "properties"}, {"propertiesSectionPlane", "section-plane"},
+        {"propertiesGrading", "grading"},          {"propertiesSurface", "surface-tin"},
+        {"propertiesSpline", "draw-spline"},       {"propertiesAlignment", "alignment"},
+        {"propertiesSurveyPointStyles", "text"},   {"propertiesSurveyPoint", "survey-point-single"}};
+    return AddPropertiesSection(body, root, title, name, kIcons.value(name, "properties"));
   };
   auto addRow = [&](QVBoxLayout* grid, const QString& label, QWidget* field, char axis = 0) {
     auto* row = new QWidget(grid->parentWidget());
@@ -787,19 +604,12 @@ void EditorWindow::RefreshProperties() {
     fieldRow->setContentsMargins(0, 0, 0, 0); fieldRow->setSpacing(4);
     if (axis) {  // X/Y/Z badge on coordinate fields, as in the 0.7.4 panel (REQ-081)
       auto* badge = new QLabel(QString(QChar(axis)), row);
-      badge->setAlignment(Qt::AlignCenter); badge->setFixedWidth(16); badge->setFixedHeight(18);
-      badge->setProperty("propertiesAxisBadge", QString(QChar(axis)));
-      const char* background = axis == 'X' ? (darkTheme ? "#663f3c" : QtNeutral(darkTheme, 2))
-          : axis == 'Y' ? (darkTheme ? "#3d5e4b" : QtNeutral(darkTheme, 2))
-                        : (darkTheme ? "#394e69" : QtNeutral(darkTheme, 2));
-      const char* color = axis == 'X' ? (darkTheme ? "#ff9c91" : "#8f3b35")
-          : axis == 'Y' ? (darkTheme ? "#92d9a6" : "#356648")
-                        : (darkTheme ? "#9bc2ff" : "#3b5c83");
-      const char* edge = axis == 'X' ? (darkTheme ? "#7b4d49" : "#e1c6c3")
-          : axis == 'Y' ? (darkTheme ? "#497055" : "#c5d8ca")
-                        : (darkTheme ? "#465f7d" : QtNeutral(darkTheme, 5));
-      badge->setStyleSheet(QString("background:%1; color:%2; border:1px solid %3; border-radius:3px; font-weight:600;")
-                               .arg(background, color, edge));
+      badge->setAlignment(Qt::AlignCenter);
+      badge->setFixedWidth(18);
+      // Joined to the left edge of its field: one control, not two.
+      badge->setStyleSheet(QtAxisBadgeRules(axis, darkTheme));
+      field->setProperty("propertiesAxisField", true);
+      fieldRow->setSpacing(0);
       fieldRow->addWidget(badge);
     }
     field->setMinimumWidth(0);
@@ -838,13 +648,8 @@ void EditorWindow::RefreshProperties() {
     text->setProperty("propertiesReadOnly", true);
     text->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     text->setMinimumHeight(24);
-    text->setMargin(5);
     text->setTextInteractionFlags(Qt::TextSelectableByMouse);
     text->setToolTip("Calculated value · read-only");
-    text->setStyleSheet(QString("QLabel { color:%1; background:%2; border:1px solid %3; border-radius:6px; font-weight:500; }")
-        .arg(QtNeutral(darkTheme, 17),
-             QtNeutral(darkTheme, 4, 2),
-             QtNeutral(darkTheme, 5, 3)));
     addRow(grid, label, text);
   };
 
@@ -906,7 +711,7 @@ void EditorWindow::RefreshProperties() {
           if (const auto* style = MultileaderStyles::Find(st.drawing.multileaderStyles, leader.styleName))
             currentStyle = style->textFont;
         }
-        auto* style = new QComboBox(body);
+        auto* style = new ElidedComboBox(body);
         style->setObjectName("propTextStyle");
         int current = 0;
         for (size_t i = 0; i < st.drawing.textStyles.size(); ++i) {
@@ -936,7 +741,7 @@ void EditorWindow::RefreshProperties() {
         });
       }
       if (dimension) {
-        auto* style = new QComboBox(body);
+        auto* style = new ElidedComboBox(body);
         style->setObjectName("propDimensionStyle");
         int current = 0;
         for (size_t i = 0; i < st.drawing.dimensionStyles.size(); ++i) {
@@ -966,7 +771,7 @@ void EditorWindow::RefreshProperties() {
   if (effectiveSelection.size() == 1 && effectiveSelection.front().type == SelectedEntity::Type::Multileader) {
     const int leaderIndex = effectiveSelection.front().index;
     if (leaderIndex >= 0 && leaderIndex < static_cast<int>(st.drawing.cadMultileaders.size())) {
-      auto* style = new QComboBox(body);
+      auto* style = new ElidedComboBox(body);
       style->setObjectName("propMultileaderStyle");
       int current = 0;
       for (size_t i = 0; i < st.drawing.multileaderStyles.size(); ++i) {
@@ -993,7 +798,7 @@ void EditorWindow::RefreshProperties() {
     }
   }
   auto pickCombo = [&](const char* name, const QStringList& items, int current, bool mixed, std::function<void(int)> chosen) {
-    auto* combo = new QComboBox(body);
+    auto* combo = new ElidedComboBox(body);
     combo->setObjectName(name);
     if (mixed) combo->addItem("(varies)");
     combo->addItems(items);
@@ -1007,7 +812,7 @@ void EditorWindow::RefreshProperties() {
   {
     QStringList layers;
     for (const auto& layer : st.drawing.drawingLayerTable) layers.append(Text(layer.name));
-    auto* layer = new QComboBox(body);
+    auto* layer = new ElidedComboBox(body);
     layer->setObjectName("propLayer");
     layer->setView(new QListView(layer));
     layer->setMaxVisibleItems(14);
@@ -1889,7 +1694,7 @@ void EditorWindow::RefreshProperties() {
       spRawCodes.append(Text(point.rawDescription));
     }
     const auto makeStyleCombo = [&](const char* objectName, const QStringList& choices, const QString& current) {
-      auto* combo = new QComboBox(body);
+      auto* combo = new ElidedComboBox(body);
       combo->setObjectName(objectName);
       combo->setView(new QListView(combo));
       combo->setMaxVisibleItems(16);
@@ -2050,6 +1855,10 @@ void EditorWindow::RefreshProperties() {
       rows->addWidget(points);
     }
   }
+  // Some object types have no rows for a section: no card then, rather than an empty one.
+  for (auto* card : body->findChildren<QFrame*>(QString(), Qt::FindDirectChildrenOnly))
+    if (card->property("propertiesSection").toBool() && card->layout()->itemAt(1)->widget()->layout()->count() == 0)
+      card->hide();
   root->addStretch(1);
 
   if (auto* old = m_PropertiesScroll->takeWidget()) old->deleteLater();

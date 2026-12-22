@@ -13,12 +13,14 @@
 #include "UserPrefs.hpp"
 #include "Version.hpp"
 #include "update/UpdateService.hpp"
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPalette>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -40,12 +42,7 @@ QPushButton* AddButton(QHBoxLayout* row, QWidget* parent, const char* name, cons
   button->setMinimumHeight(24);
   if (primary) {
     button->setDefault(true);
-    const bool dark = parent->palette().color(QPalette::Window).lightness() < 128;
-    button->setStyleSheet(QString(
-        "QPushButton { background:%1; color:white; font-weight:600; padding:3px 10px; "
-        "border:0; border-radius:4px; } QPushButton:hover { background:%2; }"
-        "QPushButton:disabled { background:palette(mid); }")
-                              .arg(QtAccentFor(dark).fill, QtAccentFor(dark).fillHover));
+    button->setProperty("primaryAction", true);
   }
   row->addWidget(button);
   return button;
@@ -116,22 +113,30 @@ void EditorWindow::ShowUpdateDialog() {
   dialog->setWindowTitle("Software Update");
   dialog->setWindowModality(Qt::ApplicationModal);
   dialog->setWindowFlag(Qt::WindowCloseButtonHint, false);
-  auto* content = new QWidget(dialog);
-  auto* layout = new QVBoxLayout(content);
-  layout->setContentsMargins(10, 8, 10, 8);
-  layout->setSpacing(6);
+  dialog->setFixedWidth(600);
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(16, 14, 16, 14);
+  layout->setSpacing(10);
+  auto* titleRow = new QHBoxLayout();
+  titleRow->setSpacing(12);
+  auto* logo = new QLabel(dialog);
+  logo->setPixmap(QIcon(QtAsset("icons/app.ico")).pixmap(44, 44));
+  titleRow->addWidget(logo, 0, Qt::AlignTop);
+  auto* titles = new QVBoxLayout();
+  titles->setSpacing(2);
+  titleRow->addLayout(titles, 1);
+  layout->addLayout(titleRow);
   auto* headline = new QLabel(dialog);
   headline->setObjectName("updateHeadline");
-  QFont headlineFont = headline->font();
-  headlineFont.setPointSize(15);
-  headlineFont.setBold(true);
-  headline->setFont(headlineFont);
+  headline->setProperty("dialogTitle", true);
   headline->setWordWrap(true);
-  layout->addWidget(headline);
+  titles->addWidget(headline);
   auto* detail = new QLabel(dialog);
   detail->setObjectName("updateDetail");
   detail->setWordWrap(true);
-  layout->addWidget(detail);
+  QtSetTone(detail, "secondary");
+  titles->addWidget(detail);
+  titles->addStretch();
   // REQ-078: compatibility comes BEFORE the release notes. A warning placed under a scrolling
   // notes box is a warning nobody reads, and this is the one thing here that can cost the user
   // their work.
@@ -139,21 +144,35 @@ void EditorWindow::ShowUpdateDialog() {
   compatibility->setObjectName("updateCompatibility");
   compatibility->setWordWrap(true);
   layout->addWidget(compatibility);
-  auto* migrationNotice = new QLabel(dialog);
+  auto* migrationCard = new QFrame(dialog);
+  migrationCard->setProperty("card", true);
+  auto* migrationLayout = new QVBoxLayout(migrationCard);
+  migrationLayout->setContentsMargins(12, 9, 12, 10);
+  auto* migrationNotice = new QLabel(migrationCard);
   migrationNotice->setObjectName("updateMigrationNotice");
   migrationNotice->setWordWrap(true);
   migrationNotice->setTextFormat(Qt::RichText);
-  migrationNotice->setStyleSheet(
-      "border: 1px solid palette(mid); border-radius: 6px; padding: 3px;");
-  layout->addWidget(migrationNotice);
-  auto* notesCaption = new QLabel("What's new:", dialog);
+  migrationLayout->addWidget(migrationNotice);
+  layout->addWidget(migrationCard);
+  auto* notesCard = new QFrame(dialog);
+  notesCard->setProperty("card", true);
+  auto* notesLayout = new QVBoxLayout(notesCard);
+  notesLayout->setContentsMargins(6, 9, 6, 6);
+  notesLayout->setSpacing(4);
+  auto* notesCaption = new QLabel("What's new", notesCard);
   notesCaption->setObjectName("updateNotesCaption");
-  layout->addWidget(notesCaption);
-  auto* notes = new QTextBrowser(dialog);
+  notesCaption->setProperty("cardTitle", true);
+  notesCaption->setIndent(6);
+  notesLayout->addWidget(notesCaption);
+  auto* notes = new QTextBrowser(notesCard);
   notes->setObjectName("updateNotes");
+  // The card is the frame; the text keeps only a focus outline, for keyboard scrolling.
+  notes->setStyleSheet("QTextBrowser { background:transparent; border-color:transparent; }");
   notes->setOpenExternalLinks(true);
   notes->setMinimumHeight(240);
-  layout->addWidget(notes, 1);
+  notes->document()->setIndentWidth(18);
+  notesLayout->addWidget(notes, 1);
+  layout->addWidget(notesCard, 1);
   auto* progress = new QProgressBar(dialog);
   progress->setObjectName("updateProgress");
   layout->addWidget(progress);
@@ -165,19 +184,19 @@ void EditorWindow::ShowUpdateDialog() {
   auto* footnote = new QLabel(dialog);
   footnote->setObjectName("updateFootnote");
   footnote->setWordWrap(true);
-  footnote->setStyleSheet("color:#777f89;");
+  QtSetTone(footnote, "secondary");
   layout->addWidget(footnote);
 
   auto* row = new QHBoxLayout();
   row->setSpacing(6);
-  auto* updateNow = AddButton(row, dialog, "updateNowButton", "Update Now", true);
-  auto* remindLater = AddButton(row, dialog, "updateRemindButton", "Remind Me Later", false);
   auto* skipVersion = AddButton(row, dialog, "updateSkipButton", "Skip This Version", false);
+  row->addStretch();
+  auto* remindLater = AddButton(row, dialog, "updateRemindButton", "Remind Me Later", false);
   auto* cancelDownload = AddButton(row, dialog, "updateCancelButton", "Cancel", false);
-  auto* install = AddButton(row, dialog, "updateInstallButton", "Install and Restart", true);
   auto* notNow = AddButton(row, dialog, "updateNotNowButton", "Not Now", false);
   auto* closeFailure = AddButton(row, dialog, "updateCloseButton", "Close", false);
-  row->addStretch();
+  auto* updateNow = AddButton(row, dialog, "updateNowButton", "Update Now", true);
+  auto* install = AddButton(row, dialog, "updateInstallButton", "Install and Restart", true);
   layout->addLayout(row);
 
   connect(updateNow, &QPushButton::clicked, dialog, [this] { update::BeginDownload(*m_Update); });
@@ -211,8 +230,8 @@ void EditorWindow::ShowUpdateDialog() {
     m_Update->phase = Phase::Idle;
   });
 
-  auto refresh = [this, dialog, headline, detail, compatibility, migrationNotice, notesCaption,
-                  notes, progress, error, footnote, updateNow, remindLater, skipVersion,
+  auto refresh = [this, dialog, headline, detail, compatibility, migrationNotice, migrationCard,
+                  notesCard, notes, progress, error, footnote, updateNow, remindLater, skipVersion,
                   cancelDownload, install, notNow, closeFailure] {
     const auto& state = *m_Update;
     const QString version = QString::fromUtf8(state.available.version.c_str());
@@ -229,22 +248,22 @@ void EditorWindow::ShowUpdateDialog() {
     QString title;
     QString sub;
     if (offering) {
-      title = "GoSurvey " + version + " is available.";
+      title = "GoSurvey " + version + " is available";
       sub = "You are running " + running + ".";
     } else if (downloading) {
       title = "Downloading GoSurvey " + version + "...";
     } else if (ready) {
-      title = "GoSurvey " + version + " is ready to install.";
+      title = "GoSurvey " + version + " is ready to install";
       sub = "The installer will close GoSurvey, update it, and start it again.";
     } else {
-      title = "The update could not be completed.";
+      title = "The update could not be completed";
     }
     headline->setText(title);
     detail->setText(sub);
     detail->setVisible(!sub.isEmpty());
 
     QString warning;
-    QString warningStyle;
+    const char* warningTone = "secondary";
     if (offering) {
       switch (update::ClassifyCompatibility(state.available, kGsFormatVersion)) {
         case update::CompatibilityRisk::Breaking:
@@ -255,7 +274,7 @@ void EditorWindow::ShowUpdateDialog() {
             warning += "\n" + QString::fromUtf8(state.available.compatibilityWarning.c_str());
           warning += "\nBack up your drawings before continuing. If you are unsure, choose "
                      "Remind Me Later and check the release notes first.";
-          warningStyle = "color:#c54646; font-weight:600;";
+          warningTone = "error";
           break;
         case update::CompatibilityRisk::ForwardOnly:
           // Routine and expected, so stated plainly rather than alarmingly.
@@ -267,7 +286,7 @@ void EditorWindow::ShowUpdateDialog() {
           break;
       }
     }
-    compatibility->setStyleSheet(warningStyle);
+    QtSetTone(compatibility, warningTone);
     compatibility->setText(warning);
     compatibility->setVisible(!warning.isEmpty());
 
@@ -277,15 +296,19 @@ void EditorWindow::ShowUpdateDialog() {
         "<code>%LOCALAPPDATA%\\Programs\\GoSurvey</code>. Windows will ask once to remove the "
         "Program Files copy. Your settings and user data stay in place; future updates will not "
         "need elevation.");
-    migrationNotice->setVisible(m_Update->requiresPerUserMigration);
+    migrationCard->setVisible(m_Update->requiresPerUserMigration);
 
     // Set the notes only when the offer changes: re-setting every tick would reset the scroll
     // position under a user who is reading them.
     const bool showNotes = offering && !state.available.notes.empty();
-    notesCaption->setVisible(showNotes);
-    notes->setVisible(showNotes);
+    notesCard->setVisible(showNotes);
     if (showNotes && notes->property("shownVersion").toString() != version) {
-      notes->setMarkdown(QString::fromUtf8(state.available.notes.c_str()));
+      QString text = QString::fromUtf8(state.available.notes.c_str()).trimmed();
+      // The headline above already names the version, so a leading heading that only repeats it is dropped.
+      const QString firstLine = text.section('\n', 0, 0);
+      if (firstLine.startsWith('#') && QString(firstLine).remove(QRegularExpression("[#\\sv]")) == version)
+        text = text.section('\n', 1);
+      notes->setMarkdown(text);
       notes->setProperty("shownVersion", version);
     }
 
@@ -329,31 +352,11 @@ void EditorWindow::ShowUpdateDialog() {
     // the bottom of the screen. Only on a size change, so a dragged dialog stays put.
     if (dialog->size() != before) MoveToOpeningPlace(*dialog);
   };
-  // A navy banner carries the branding; the content sits beneath it.
-  dialog->setFixedWidth(600);
-  auto* outer = new QVBoxLayout(dialog);
-  outer->setContentsMargins(0, 0, 0, 0);
-  outer->setSpacing(0);
-  auto* banner = new QWidget(dialog);
-  banner->setFixedHeight(44);
-  const bool darkAppearance = palette().color(QPalette::Window).lightness() < 128;
-  banner->setStyleSheet(darkAppearance
-      ? QtApplyTheme("QWidget { background:@n5@; border-bottom:2px solid @strong@; }", true)
-      : "QWidget { background:#243a53; }");
-  auto* bannerLayout = new QHBoxLayout(banner);
-  bannerLayout->setContentsMargins(10, 6, 10, 6);
-  auto* logo = new QLabel(banner);
-  logo->setPixmap(QIcon(QtAsset("icons/app.ico")).pixmap(28, 28));
-  bannerLayout->addWidget(logo);
-  auto* bannerText = new QLabel("GoSurvey Software Update", banner);
-  bannerText->setStyleSheet("color:#f4f7fb; font-size:15px; font-weight:700;");
-  bannerLayout->addWidget(bannerText, 1);
-  outer->addWidget(banner);
-  outer->addWidget(content, 1);
   auto* timer = new QTimer(dialog);
   timer->setInterval(100);
   connect(timer, &QTimer::timeout, dialog, refresh);
   timer->start();
   refresh();
+  if (updateNow->isVisibleTo(dialog)) updateNow->setFocus(); // not the notes, which would open outlined
   dialog->show();
 }

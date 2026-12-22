@@ -34,19 +34,6 @@ QFont ReportFont() {
   return font;
 }
 
-void StylePrimary(QPushButton* button) {
-  const bool dark = button->palette().color(QPalette::Window).lightness() < 128;
-  QPalette palette = button->palette();
-  palette.setColor(QPalette::Button, QColor(QtAccentFor(dark).fill));
-  palette.setColor(QPalette::ButtonText, Qt::white);
-  button->setPalette(palette);
-  button->setStyleSheet(QString(
-      "QPushButton#failureReportSend { background-color:%1; font-weight:600; "
-      "padding:3px 10px; border:0; border-radius:4px; } "
-      "QPushButton#failureReportSend:hover { background-color:%2; }")
-                            .arg(QtAccentFor(dark).fill, QtAccentFor(dark).fillHover));
-}
-
 }  // namespace
 
 QDialog* CreateFailureReportDialog(const QString& title, const QString& report, QWidget* parent,
@@ -64,7 +51,6 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   const QString textColor = qApp->palette().color(QPalette::WindowText).name();
   const QString muted = QtNeutral(darkAppearance, 15, 13);
   const QString edge = QtNeutral(darkAppearance, 7, 5);
-  const QString buttonSurface = qApp->palette().color(QPalette::Button).name();
   dialog->setStyleSheet(QString("QDialog#failureReport { background:%1; color:%2; }").arg(window, textColor));
 
   auto* outer = new QVBoxLayout(dialog);
@@ -74,8 +60,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   auto* banner = new QFrame(dialog);
   banner->setObjectName("failureReportHeader");
   banner->setStyleSheet(QtApplyTheme(QString(
-      "QFrame#failureReportHeader { background:%1; border-bottom:1px solid %2; "
-      "border-left:4px solid @strong@; }").arg(QtNeutral(darkAppearance, 4, 2),
+      "QFrame#failureReportHeader { background:%1; border-bottom:1px solid %2; }").arg(QtNeutral(darkAppearance, 4, 2),
                                                     QtNeutral(darkAppearance, 6, 3)),
       darkAppearance));
   auto* bannerLayout = new QHBoxLayout(banner);
@@ -125,9 +110,7 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   layout->setSpacing(8);
   auto* explanation = new QFrame(content);
   explanation->setObjectName("failureReportNextSteps");
-  explanation->setStyleSheet(QString("QFrame#failureReportNextSteps { background:%1; border:1px solid %2; "
-                                     "border-radius:6px; }")
-                                 .arg(QtNeutral(darkAppearance, 5, 2), edge));
+  explanation->setStyleSheet("QFrame#failureReportNextSteps { " + QtCardRules(darkAppearance) + " }");
   auto* explanationLayout = new QVBoxLayout(explanation);
   explanationLayout->setContentsMargins(8, 6, 8, 6);
   explanationLayout->setSpacing(4);
@@ -148,11 +131,8 @@ QDialog* CreateFailureReportDialog(const QString& title, const QString& report, 
   auto* row = new QHBoxLayout();
   row->setSpacing(6);
   row->addStretch();
-  close->setStyleSheet(QString("QPushButton { background:%1; color:%2; padding:3px 10px; "
-                                "border:1px solid %3; border-radius:4px; }")
-                           .arg(buttonSurface, textColor, edge));
   row->addWidget(close);
-  StylePrimary(send);
+  send->setProperty("primaryAction", true);
   row->addWidget(send);
   layout->addLayout(row);
   outer->addWidget(content, 1);
