@@ -782,33 +782,33 @@ void EditorViewport::ShowObjectHoverCard() {
         field(tr("Layer"), text(alignment.layer));
       }
     } else {
-      const char* kindLabel = nullptr;
+      QString kindLabel;
       switch (hit.type) {
-        case SelectedEntity::Type::LineSeg: kindLabel = "Line"; break;
-        case SelectedEntity::Type::Polyline: kindLabel = "Polyline"; break;
-        case SelectedEntity::Type::Circle: kindLabel = "Circle"; break;
-        case SelectedEntity::Type::Arc: kindLabel = "Arc"; break;
-        case SelectedEntity::Type::Ellipse: kindLabel = "Ellipse"; break;
-        case SelectedEntity::Type::Spline: kindLabel = "Spline"; break;
-        case SelectedEntity::Type::FilledRegion: kindLabel = "Hatch"; break;
-        case SelectedEntity::Type::BlockRef: kindLabel = "Block"; break;
-        case SelectedEntity::Type::Solid: kindLabel = "3D Solid"; break;
-        case SelectedEntity::Type::Surface: kindLabel = "Surface"; break;
-        case SelectedEntity::Type::PipeRun: kindLabel = "Pipe"; break;
-        case SelectedEntity::Type::Annotation: kindLabel = "Annotation"; break;
-        case SelectedEntity::Type::Multileader: kindLabel = "Multileader"; break;
+        case SelectedEntity::Type::LineSeg: kindLabel = tr("Line"); break;
+        case SelectedEntity::Type::Polyline: kindLabel = tr("Polyline"); break;
+        case SelectedEntity::Type::Circle: kindLabel = tr("Circle"); break;
+        case SelectedEntity::Type::Arc: kindLabel = tr("Arc"); break;
+        case SelectedEntity::Type::Ellipse: kindLabel = tr("Ellipse"); break;
+        case SelectedEntity::Type::Spline: kindLabel = tr("Spline"); break;
+        case SelectedEntity::Type::FilledRegion: kindLabel = tr("Hatch"); break;
+        case SelectedEntity::Type::BlockRef: kindLabel = tr("Block"); break;
+        case SelectedEntity::Type::Solid: kindLabel = tr("3D Solid"); break;
+        case SelectedEntity::Type::Surface: kindLabel = tr("Surface"); break;
+        case SelectedEntity::Type::PipeRun: kindLabel = tr("Pipe"); break;
+        case SelectedEntity::Type::Annotation: kindLabel = tr("Annotation"); break;
+        case SelectedEntity::Type::Multileader: kindLabel = tr("Multileader"); break;
         default: break;
       }
-      if (kindLabel) {
+      if (!kindLabel.isEmpty()) {
         QString layerName;
         if (const auto* attrs = CadEditableAttrsForSelected(m_State, hit))
           layerName = text(attrs->layer);
         const QString lineHtml = layerName.isEmpty()
             ? QStringLiteral("<span style='color:%1; font-size:11.5px; font-weight:600;'>%2</span>")
-                .arg(foreground, QString::fromLatin1(kindLabel).toHtmlEscaped())
+                .arg(foreground, kindLabel.toHtmlEscaped())
             : QStringLiteral("<span style='color:%1; font-size:11.5px; font-weight:600;'>%2</span>"
                              "<span style='color:%3; font-size:11.5px;'> · %4</span>")
-                .arg(foreground, QString::fromLatin1(kindLabel).toHtmlEscaped(), secondary, layerName.toHtmlEscaped());
+                .arg(foreground, kindLabel.toHtmlEscaped(), secondary, layerName.toHtmlEscaped());
         card += QStringLiteral("<tr><td colspan='2'>%1</td></tr>").arg(lineHtml);
       }
     }
@@ -983,6 +983,41 @@ void EditorViewport::SetOrientation(float azimuth, float elevation) {
   update();
 }
 
+void EditorViewport::SyncCameraTransition() {
+  // Smoothly animate command-driven Zoom Extents / Zoom Window camera jumps without changing engine commands.
+  const bool sameContext = m_LastCameraValid &&
+      m_LastCameraDocIdx == m_State.activeDrawingIdx &&
+      m_LastCameraSpaceIdx == m_State.activeSpaceIndex;
+  const bool userDragging = m_NavDragRecordedHistory ||
+      (QApplication::mouseButtons() & Qt::MiddleButton) != 0;
+  if (!sameContext || userDragging) {
+    if (m_PanZoomAnimActive) CancelPanZoomAnimation(false);
+  } else if (m_State.viewportZoom > 0.f && m_LastCameraZoom > 0.0) {
+    const double curZoom = static_cast<double>(m_State.viewportZoom);
+    const double zoomRatio = curZoom > m_LastCameraZoom ? curZoom / m_LastCameraZoom : m_LastCameraZoom / curZoom;
+    const double panDelta = std::hypot(m_State.viewportPanX - m_LastCameraPanX, m_State.viewportPanY - m_LastCameraPanY);
+    const double viewSpan = 100.0 / std::max(curZoom, 1e-6);
+    if (zoomRatio > 1.08 || panDelta > viewSpan * 0.08) {
+      const double targetX = m_State.viewportPanX;
+      const double targetY = m_State.viewportPanY;
+      const double targetZ = m_State.viewportPanZ;
+      const double targetZoom = curZoom;
+      m_State.viewportPanX = m_LastCameraPanX;
+      m_State.viewportPanY = m_LastCameraPanY;
+      m_State.viewportPanZ = m_LastCameraPanZ;
+      m_State.viewportZoom = static_cast<float>(m_LastCameraZoom);
+      StartPanZoomAnimation(targetX, targetY, targetZ, targetZoom, 0.22);
+    }
+  }
+  m_LastCameraValid = true;
+  m_LastCameraDocIdx = m_State.activeDrawingIdx;
+  m_LastCameraSpaceIdx = m_State.activeSpaceIndex;
+  m_LastCameraPanX = m_State.viewportPanX;
+  m_LastCameraPanY = m_State.viewportPanY;
+  m_LastCameraPanZ = m_State.viewportPanZ;
+  m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
+}
+
 void EditorViewport::StartPanZoomAnimation(double targetPanX, double targetPanY, double targetPanZ,
                                            double targetZoom, double durationSec) {
   if (!std::isfinite(targetPanX) || !std::isfinite(targetPanY) || !std::isfinite(targetPanZ) ||
@@ -998,6 +1033,13 @@ void EditorViewport::StartPanZoomAnimation(double targetPanX, double targetPanY,
   m_PanZoomDuration = std::max(0.05, durationSec);
   m_PanZoomElapsed = 0.0;
   m_PanZoomAnimActive = true;
+  m_LastCameraValid = true;
+  m_LastCameraDocIdx = m_State.activeDrawingIdx;
+  m_LastCameraSpaceIdx = m_State.activeSpaceIndex;
+  m_LastCameraPanX = m_State.viewportPanX;
+  m_LastCameraPanY = m_State.viewportPanY;
+  m_LastCameraPanZ = m_State.viewportPanZ;
+  m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
   StartViewAnimationClock();
 }
 
@@ -1019,26 +1061,48 @@ void EditorViewport::StepViewAnimation() {
   if (m_State.viewAnimActive)
     CadTickViewAnimation(m_State, static_cast<float>(dt));
   if (m_PanZoomAnimActive) {
-    m_PanZoomElapsed += dt;
-    const double u = std::clamp(m_PanZoomElapsed / m_PanZoomDuration, 0.0, 1.0);
-    if (u >= 1.0) {
-      m_State.viewportPanX = m_PanZoomTargetX;
-      m_State.viewportPanY = m_PanZoomTargetY;
-      m_State.viewportPanZ = m_PanZoomTargetZ;
-      m_State.viewportZoom = static_cast<float>(m_PanZoomTargetZoom);
-      m_PanZoomAnimActive = false;
+    // Validate ownership before writing camera state so external doc/space switches, drags, or zoom commands
+    // that happened before this timeout are never overwritten by a stale animation.
+    const bool sameContext = m_LastCameraValid &&
+        m_LastCameraDocIdx == m_State.activeDrawingIdx &&
+        m_LastCameraSpaceIdx == m_State.activeSpaceIndex;
+    const bool userDragging = m_NavDragRecordedHistory ||
+        (QApplication::mouseButtons() & Qt::MiddleButton) != 0;
+    const double curZoom = static_cast<double>(m_State.viewportZoom);
+    const bool cameraUnchanged =
+        std::abs(m_State.viewportPanX - m_LastCameraPanX) <= 1e-9 &&
+        std::abs(m_State.viewportPanY - m_LastCameraPanY) <= 1e-9 &&
+        std::abs(m_State.viewportPanZ - m_LastCameraPanZ) <= 1e-9 &&
+        std::abs(curZoom - m_LastCameraZoom) <= std::max(1e-7, m_LastCameraZoom * 1e-5);
+    if (!sameContext || userDragging || !cameraUnchanged) {
+      CancelPanZoomAnimation(false);
     } else {
-      const double ease = 1.0 - std::pow(1.0 - u, 3.0);  // cubic ease-out
-      const double logZoom = std::log(m_PanZoomStartZoom) + (std::log(m_PanZoomTargetZoom) - std::log(m_PanZoomStartZoom)) * ease;
-      m_State.viewportPanX = m_PanZoomStartX + (m_PanZoomTargetX - m_PanZoomStartX) * ease;
-      m_State.viewportPanY = m_PanZoomStartY + (m_PanZoomTargetY - m_PanZoomStartY) * ease;
-      m_State.viewportPanZ = m_PanZoomStartZ + (m_PanZoomTargetZ - m_PanZoomStartZ) * ease;
-      m_State.viewportZoom = static_cast<float>(std::clamp(std::exp(logZoom), 1e-8, 1e8));
+      m_PanZoomElapsed += dt;
+      const double u = std::clamp(m_PanZoomElapsed / m_PanZoomDuration, 0.0, 1.0);
+      if (u >= 1.0) {
+        m_State.viewportPanX = m_PanZoomTargetX;
+        m_State.viewportPanY = m_PanZoomTargetY;
+        m_State.viewportPanZ = m_PanZoomTargetZ;
+        m_State.viewportZoom = static_cast<float>(m_PanZoomTargetZoom);
+        m_PanZoomAnimActive = false;
+      } else {
+        const double ease = 1.0 - std::pow(1.0 - u, 3.0);  // cubic ease-out
+        const double logRatio = std::log(m_PanZoomTargetZoom) - std::log(m_PanZoomStartZoom);
+        const double logZoom = std::log(m_PanZoomStartZoom) + logRatio * ease;
+        // Interpolate pan by the inverse-zoom change so cursor-anchored wheel zooms stay locked under the cursor.
+        const double panEase = std::abs(logRatio) < 1e-12
+            ? ease
+            : std::expm1(-logRatio * ease) / std::expm1(-logRatio);
+        m_State.viewportPanX = m_PanZoomStartX + (m_PanZoomTargetX - m_PanZoomStartX) * panEase;
+        m_State.viewportPanY = m_PanZoomStartY + (m_PanZoomTargetY - m_PanZoomStartY) * panEase;
+        m_State.viewportPanZ = m_PanZoomStartZ + (m_PanZoomTargetZ - m_PanZoomStartZ) * panEase;
+        m_State.viewportZoom = static_cast<float>(std::clamp(std::exp(logZoom), 1e-8, 1e8));
+      }
+      m_LastCameraPanX = m_State.viewportPanX;
+      m_LastCameraPanY = m_State.viewportPanY;
+      m_LastCameraPanZ = m_State.viewportPanZ;
+      m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
     }
-    m_LastCameraPanX = m_State.viewportPanX;
-    m_LastCameraPanY = m_State.viewportPanY;
-    m_LastCameraPanZ = m_State.viewportPanZ;
-    m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
   }
   if (!m_State.viewAnimActive && !m_PanZoomAnimActive) m_ViewAnimTimer.stop();
   update();

@@ -560,42 +560,7 @@ void EditorViewport::paintGL() {
 }
 
 void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QElapsedTimer& frameTimer) {
-  // Smoothly animate command-driven Zoom Extents / Zoom Window camera jumps without changing engine commands.
-  if (!thumbnail && m_Ready) {
-    const bool sameContext = m_LastCameraValid &&
-        m_LastCameraDocIdx == m_State.activeDrawingIdx &&
-        m_LastCameraSpaceIdx == m_State.activeSpaceIndex;
-    const bool userDragging = m_NavDragRecordedHistory ||
-        (QApplication::mouseButtons() & Qt::MiddleButton) != 0 ||
-        m_State.active == AppCommandState::Kind::Pan ||
-        m_State.active == AppCommandState::Kind::Orbit;
-    if (!sameContext || userDragging) {
-      if (m_PanZoomAnimActive) CancelPanZoomAnimation(false);
-    } else if (m_State.viewportZoom > 0.f && m_LastCameraZoom > 0.0) {
-      const double curZoom = static_cast<double>(m_State.viewportZoom);
-      const double zoomRatio = curZoom > m_LastCameraZoom ? curZoom / m_LastCameraZoom : m_LastCameraZoom / curZoom;
-      const double panDelta = std::hypot(m_State.viewportPanX - m_LastCameraPanX, m_State.viewportPanY - m_LastCameraPanY);
-      const double viewSpan = 100.0 / std::max(curZoom, 1e-6);
-      if (zoomRatio > 1.08 || panDelta > viewSpan * 0.08) {
-        const double targetX = m_State.viewportPanX;
-        const double targetY = m_State.viewportPanY;
-        const double targetZ = m_State.viewportPanZ;
-        const double targetZoom = curZoom;
-        m_State.viewportPanX = m_LastCameraPanX;
-        m_State.viewportPanY = m_LastCameraPanY;
-        m_State.viewportPanZ = m_LastCameraPanZ;
-        m_State.viewportZoom = static_cast<float>(m_LastCameraZoom);
-        StartPanZoomAnimation(targetX, targetY, targetZ, targetZoom, 0.22);
-      }
-    }
-    m_LastCameraValid = true;
-    m_LastCameraDocIdx = m_State.activeDrawingIdx;
-    m_LastCameraSpaceIdx = m_State.activeSpaceIndex;
-    m_LastCameraPanX = m_State.viewportPanX;
-    m_LastCameraPanY = m_State.viewportPanY;
-    m_LastCameraPanZ = m_State.viewportPanZ;
-    m_LastCameraZoom = static_cast<double>(m_State.viewportZoom);
-  }
+  if (!thumbnail && m_Ready) SyncCameraTransition();
   // On a layout the sheet is drawn; editing inside one of its viewports draws the live model over that
   // viewport as well.
   const bool sheet = m_State.activeSpaceIndex >= 0 &&

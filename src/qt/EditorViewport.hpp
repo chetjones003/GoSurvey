@@ -105,6 +105,7 @@ private:
   bool SelectViewportFrameAt(QPointF point, bool toggle);
   void StartViewAnimationClock();
   void StepViewAnimation();
+  void SyncCameraTransition();
   void StartPanZoomAnimation(double targetPanX, double targetPanY, double targetPanZ, double targetZoom, double durationSec);
   void CancelPanZoomAnimation(bool snapToTarget = false);
   void Cleanup();
