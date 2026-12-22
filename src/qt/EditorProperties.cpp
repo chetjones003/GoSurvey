@@ -6,7 +6,7 @@
 #include "EditorWindow.hpp"
 #include "EditorChrome.hpp"
 #include "EditorViewport.hpp"
-#include "PropertiesSection.hpp"
+#include <GoSurvey/Qt/PropertiesSection.hpp>
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include "TopographicArtwork.hpp"
 #include <QApplication>

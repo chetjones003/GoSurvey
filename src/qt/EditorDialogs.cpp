@@ -1,4 +1,4 @@
-#include "QtTheme.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 #include "GoSurvey/Qt/PdfWindow.hpp"
@@ -7,7 +7,6 @@
 #include "DwgIo.hpp"
 #include "GsIo.hpp"
 #include "Project.hpp"
-#include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorViewport.hpp"
 #include "EditorPointGroups.hpp"
 #include "EditorAlignmentLayout.hpp"

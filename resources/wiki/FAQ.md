@@ -188,8 +188,8 @@ drawing instead. The undo history log is at `%APPDATA%\GoSurvey\history.log`.
 
 ### The program says something I do not understand. Where do I look?
 
-Press `F2` for the full command console and scroll back. GoSurvey does not fail silently — the
-reason is in the log. If it still does not help, press `F2`, choose **Copy all** in the command log's header and
+Press `F2` for the full command log and scroll back. GoSurvey does not fail silently — the
+reason is in the log. If it still does not help, choose **Copy all** in the command log's header and
 [open an issue](https://github.com/chetjones003/GoSurvey/issues).
 
 ---

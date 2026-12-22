@@ -319,7 +319,9 @@ void FloatingCommandBar::UpdateRecentMessage(int width) {
   const LogColors colors = LogColors::Current();
   const auto fits = [&](const QStringList& lines) {
     QStringList rows;
-    for (const QString& line : lines) rows << "<div>" + LogLineHtml(line, colors) + "</div>";
+    // One reply can hold several lines; each is a row here, as it is in the full log.
+    for (const QString& reply : lines)
+      for (const QString& line : reply.split('\n', Qt::SkipEmptyParts)) rows << "<div>" + LogLineHtml(line, colors) + "</div>";
     m_Recent->setText(rows.join(QString()));
     return m_Recent->heightForWidth(width) <= m_Recent->maximumHeight();
   };

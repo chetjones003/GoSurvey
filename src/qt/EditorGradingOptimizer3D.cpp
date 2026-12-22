@@ -10,7 +10,7 @@
 #include <GoSurvey/Renderer/Camera.hpp>
 #include <GoSurvey/Renderer/ViewportRenderer.hpp>
 
-#include "QtTheme.hpp"
+#include <GoSurvey/Qt/QtTheme.hpp>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QOpenGLTextureBlitter>

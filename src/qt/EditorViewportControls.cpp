@@ -4,7 +4,7 @@
 
 #include "EditorViewport.hpp"
 #include "EditorWindow.hpp"
-#include "PropertiesSection.hpp"
+#include <GoSurvey/Qt/PropertiesSection.hpp>
 #include "QtTheme.hpp"
 
 #include <QAction>

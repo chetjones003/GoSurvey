@@ -1,7 +1,7 @@
 # Inquiry Commands
 
 Three commands that measure and report rather than change the drawing. Results go to the command
-log, so scroll it (or press `F2` for the console) to read them.
+log, so scroll it (or press `F2` for the full log) to read them.
 
 ---
 

@@ -186,7 +186,7 @@ Press `F2` for the full command log and scroll back — most of the answers belo
 ## Still stuck
 
 1. Press `F2` and read the log from the point where things went wrong.
-2. **Press `F2` and choose Copy all in the command log's header.**
+2. **Choose Copy all in the command log's header.**
 3. [Open an issue](https://github.com/chetjones003/GoSurvey/issues) with the log, the version from
    **Settings → System**, and what you were doing.
 

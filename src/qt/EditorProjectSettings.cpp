@@ -1,6 +1,5 @@
-#include "QtTheme.hpp"
-#include "EditorWindow.hpp"
 #include <GoSurvey/Qt/QtTheme.hpp>
+#include "EditorWindow.hpp"
 
 #include "ProjectSettings.hpp"
 #include <GoSurvey/Survey/CoordinateSystems.hpp>

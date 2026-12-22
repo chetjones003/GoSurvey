@@ -1,4 +1,3 @@
-#include "QtTheme.hpp"
 #include "EditorPointGroups.hpp"
 #include <GoSurvey/Qt/QtTheme.hpp>
 
