@@ -413,6 +413,6 @@ void HandlePadSolidText(AppCommandState& st, const std::string& line, std::vecto
 void HandlePadSolidPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void ExecutePadSolidCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecuteExtractCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
-void CommitDesignateAt(AppCommandState& st, float wx, float wy, bool isBoundary, std::vector<std::string>& log);
+void CommitDesignateAt(AppCommandState& st, double wx, double wy, bool isBoundary, std::vector<std::string>& log);
 void RunSurfaceAddFile(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void RunSurfaceImportFile(AppCommandState& st, const std::string& args, std::vector<std::string>& log);

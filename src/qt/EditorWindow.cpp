@@ -608,10 +608,10 @@ void EditorWindow::ShowViewportsManager() {
     annotationScale->setEnabled(writable && hasViewport && scaleIndex >= 0);
     int drawingScaleIndex = -1;
     if (hasViewport) {
-      const float actual = viewports[static_cast<size_t>(selected)].scaleModelPerPaperIn;
+      const double actual = viewports[static_cast<size_t>(selected)].scaleModelPerPaperIn;
       for (int i = 0; i < static_cast<int>(m_State.drawing.annotationScales.size()); ++i) {
-        const float ratio = CadAnnotationScaleModelUnitsPerPlottedInch(m_State.drawing.annotationScales[static_cast<size_t>(i)]);
-        if (std::fabs(actual - ratio) <= std::max(1.e-5f, std::fabs(ratio) * 1.e-5f)) {
+        const double ratio = CadAnnotationScaleModelUnitsPerPlottedInch(m_State.drawing.annotationScales[static_cast<size_t>(i)]);
+        if (std::fabs(actual - ratio) <= std::max(1.e-5, std::fabs(ratio) * 1.e-5)) {
           drawingScaleIndex = i;
           break;
         }
@@ -657,10 +657,10 @@ void EditorWindow::ShowViewportsManager() {
     const QSignalBlocker drawingScaleBlock(drawingScale);
     int drawingScaleIndex = -1;
     if (hasViewport) {
-      const float actual = viewports[static_cast<size_t>(rowIndex)].scaleModelPerPaperIn;
+      const double actual = viewports[static_cast<size_t>(rowIndex)].scaleModelPerPaperIn;
       for (int i = 0; i < static_cast<int>(m_State.drawing.annotationScales.size()); ++i) {
-        const float ratio = CadAnnotationScaleModelUnitsPerPlottedInch(m_State.drawing.annotationScales[static_cast<size_t>(i)]);
-        if (std::fabs(actual - ratio) <= std::max(1.e-5f, std::fabs(ratio) * 1.e-5f)) { drawingScaleIndex = i; break; }
+        const double ratio = CadAnnotationScaleModelUnitsPerPlottedInch(m_State.drawing.annotationScales[static_cast<size_t>(i)]);
+        if (std::fabs(actual - ratio) <= std::max(1.e-5, std::fabs(ratio) * 1.e-5)) { drawingScaleIndex = i; break; }
       }
     }
     drawingScale->setCurrentIndex(drawingScaleIndex);

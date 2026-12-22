@@ -882,7 +882,7 @@ bool HandlePressPullTextInput(const std::string& lineIn, AppCommandState& st,
   return true;
 }
 
-void SubmitPressPullViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitPressPullViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   (void)wx;
   (void)wy;
   auto* pp = st.sessionAs<stepengine::PressPullSession>();
@@ -1191,7 +1191,7 @@ void CadFilletSolidEdges(AppCommandState& st, const std::string& args,
     return;
   }
   if (CadApplyFilletToSelectedEdges(st, radius, log))
-    st.filletRadius = static_cast<float>(radius);  // remembered, as the 2D fillet's radius is
+    st.filletRadius = radius;  // remembered, as the 2D fillet's radius is
 }
 
 // --- CHAMFER on a solid EDGE (REQ-331, command half; issue #148 acceptance 5) ---------------------
@@ -1304,7 +1304,7 @@ void CadChamferSolidEdges(AppCommandState& st, const std::string& args,
     return;
   }
   if (CadApplyChamferToSelectedEdges(st, distance, log))
-    st.chamferDist1 = static_cast<float>(distance);  // remembered, as the 2D chamfer's distance is
+    st.chamferDist1 = distance;  // remembered, as the 2D chamfer's distance is
 }
 
 bool CadSubObjectFaceGrip(const AppCommandState& st, const SelectedSubObject& ref,
@@ -1522,7 +1522,7 @@ bool HandleSliceTextInput(const std::string& lineIn, AppCommandState& st, std::v
   return true;
 }
 
-void SubmitSliceViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitSliceViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ss = st.sessionAs<stepengine::SliceSession>();
   if (!ss)
     return;

@@ -41,7 +41,7 @@ inline double NormalizeTwoPi(double a) {
 }
 
 // Even-odd point-in-polygon over an ordered loop (flat x,y pairs).
-inline bool LoopContains(const std::vector<float>& loop, double px, double py) {
+inline bool LoopContains(const std::vector<double>& loop, double px, double py) {
   const size_t n = loop.size() / 2;
   if (n < 3) return false;
   bool in = false;
@@ -54,7 +54,7 @@ inline bool LoopContains(const std::vector<float>& loop, double px, double py) {
   return in;
 }
 
-inline double LoopAreaAbs(const std::vector<float>& loop) {
+inline double LoopAreaAbs(const std::vector<double>& loop) {
   const size_t n = loop.size() / 2;
   if (n < 3) return 0.0;
   double a = 0.0;
@@ -161,13 +161,13 @@ struct Graph {
 
   // Walk one face by always taking the tightest clockwise turn, until the starting half-edge comes round
   // again. A face may touch a node twice (two loops joined at a corner), so only the half-edge ends it.
-  std::vector<float> Trace(int from, int to) const {
+  std::vector<double> Trace(int from, int to) const {
     const size_t guard = edges.size() * 2 + 16;
-    std::vector<float> loop;
+    std::vector<double> loop;
     int u = from, v = to;
     for (size_t step = 0; step < guard; ++step) {
-      loop.push_back(static_cast<float>(nodeX[static_cast<size_t>(u)]));
-      loop.push_back(static_cast<float>(nodeY[static_cast<size_t>(u)]));
+      loop.push_back(nodeX[static_cast<size_t>(u)]);
+      loop.push_back(nodeY[static_cast<size_t>(u)]);
       const double base = std::atan2(nodeY[static_cast<size_t>(u)] - nodeY[static_cast<size_t>(v)],
                                      nodeX[static_cast<size_t>(u)] - nodeX[static_cast<size_t>(v)]);
       const auto& cand = out[static_cast<size_t>(v)];
@@ -265,7 +265,7 @@ inline Graph BuildGraph(const std::vector<Seg>& rawSegs, double tol) {
 }
 
 // One trace over an already-chosen segment set: the face containing (px,py), or empty.
-inline std::vector<float> TraceInSegments(const std::vector<Seg>& rawSegs, double px, double py, double tol) {
+inline std::vector<double> TraceInSegments(const std::vector<Seg>& rawSegs, double px, double py, double tol) {
   const Graph g = BuildGraph(rawSegs, tol);
   const std::vector<double>& nodeX = g.nodeX;
   const std::vector<double>& nodeY = g.nodeY;
@@ -284,11 +284,11 @@ inline std::vector<float> TraceInSegments(const std::vector<Seg>& rawSegs, doubl
   }
   std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.xHit < b.xHit; });
 
-  std::vector<float> best;
+  std::vector<double> best;
   double bestArea = 1e300;
   for (const Cand& c : cands) {
     for (int dir = 0; dir < 2; ++dir) {
-      std::vector<float> loop = dir == 0 ? g.Trace(c.a, c.b) : g.Trace(c.b, c.a);
+      std::vector<double> loop = dir == 0 ? g.Trace(c.a, c.b) : g.Trace(c.b, c.a);
       if (loop.size() < 6 || !LoopContains(loop, px, py)) continue;
       const double area = LoopAreaAbs(loop);
       if (area > 1e-12 && area < bestArea) {
@@ -306,7 +306,7 @@ inline std::vector<float> TraceInSegments(const std::vector<Seg>& rawSegs, doubl
 // Traces the smallest enclosing loop around (px,py). On success writes the ordered loop (flat x,y, not
 // repeating the first point) to *outLoop and returns true.
 inline bool TraceEnclosingLoop(const std::vector<Seg>& segs, double px, double py,
-                               std::vector<float>* outLoop) {
+                               std::vector<double>* outLoop) {
   using namespace detail;
   if (!outLoop || segs.empty())
     return false;
@@ -337,7 +337,7 @@ inline bool TraceEnclosingLoop(const std::vector<Seg>& segs, double px, double p
         window.push_back(s);
     if (window.size() != lastCount || whole) {
       lastCount = window.size();
-      std::vector<float> loop = TraceInSegments(window, px, py, tol);
+      std::vector<double> loop = TraceInSegments(window, px, py, tol);
       if (!loop.empty()) {
         bool inside = true;
         for (size_t i = 0; i + 1 < loop.size() && inside; i += 2)
@@ -356,9 +356,9 @@ inline bool TraceEnclosingLoop(const std::vector<Seg>& segs, double px, double p
 // Outlines of the closed linework lying wholly inside \p outer (a TraceEnclosingLoop result over the same
 // \p segs): the holes the fill must leave open. Only the outermost islands are returned, as AutoCAD's
 // Outer island detection does. Linework joined to the outer loop is part of it, never an island.
-inline std::vector<std::vector<float>> TraceIslands(const std::vector<Seg>& segs, const std::vector<float>& outer) {
+inline std::vector<std::vector<double>> TraceIslands(const std::vector<Seg>& segs, const std::vector<double>& outer) {
   using namespace detail;
-  std::vector<std::vector<float>> islands;
+  std::vector<std::vector<double>> islands;
   if (outer.size() < 6)
     return islands;
   const double tol = SnapTolerance(segs);
@@ -407,12 +407,12 @@ inline std::vector<std::vector<float>> TraceIslands(const std::vector<Seg>& segs
     const auto& edges = g.out[static_cast<size_t>(left)];
     const auto first = std::max_element(edges.begin(), edges.end(),
                                         [](const HalfEdge& a, const HalfEdge& b) { return a.angle < b.angle; });
-    std::vector<float> loop = g.Trace(left, first->to);
+    std::vector<double> loop = g.Trace(left, first->to);
     if (loop.size() >= 6 && LoopAreaAbs(loop) > 1e-12)
       islands.push_back(std::move(loop));
   }
 
-  std::vector<std::vector<float>> outermost;
+  std::vector<std::vector<double>> outermost;
   for (size_t i = 0; i < islands.size(); ++i) {
     bool nested = false;
     for (size_t j = 0; j < islands.size() && !nested; ++j)

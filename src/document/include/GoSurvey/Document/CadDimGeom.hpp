@@ -11,9 +11,8 @@
 /// box (AnnotationBounds.hpp) is built from it, and tests and the paper-viewport overlay need it
 /// without linking the command layer.
 
-template <typename FrameScalar>
-inline bool CadDimAlignedGeometry(const CadAnnotation& a, FrameScalar* sx1, FrameScalar* sy1, FrameScalar* sx2, FrameScalar* sy2, FrameScalar* tx,
-                                  FrameScalar* ty, FrameScalar* nx, FrameScalar* ny, double* measLen) {
+inline bool CadDimAlignedGeometry(const CadAnnotation& a, double* sx1, double* sy1, double* sx2, double* sy2, double* tx,
+                                  double* ty, double* nx, double* ny, double* measLen) {
   if (!sx1 || !sy1 || !sx2 || !sy2 || !tx || !ty || !nx || !ny || !measLen)
     return false;
   if (a.kind != CadAnnotation::Kind::DimAligned)
@@ -36,24 +35,15 @@ inline bool CadDimAlignedGeometry(const CadAnnotation& a, FrameScalar* sx1, Fram
   const double dmy = cmy + n0y * a.dimSignedOffset;
   const double t1 = (x1 - dmx) * vx + (y1 - dmy) * vy;
   const double t2 = (x2 - dmx) * vx + (y2 - dmy) * vy;
-  *sx1 = static_cast<FrameScalar>(dmx + vx * t1);
-  *sy1 = static_cast<FrameScalar>(dmy + vy * t1);
-  *sx2 = static_cast<FrameScalar>(dmx + vx * t2);
-  *sy2 = static_cast<FrameScalar>(dmy + vy * t2);
-  *tx = static_cast<FrameScalar>(vx);
-  *ty = static_cast<FrameScalar>(vy);
-  *nx = static_cast<FrameScalar>(n0x);
-  *ny = static_cast<FrameScalar>(n0y);
+  *sx1 = dmx + vx * t1;
+  *sy1 = dmy + vy * t1;
+  *sx2 = dmx + vx * t2;
+  *sy2 = dmy + vy * t2;
+  *tx = vx;
+  *ty = vy;
+  *nx = n0x;
+  *ny = n0y;
   *measLen = len;
-  return true;
-}
-
-inline bool CadDimAlignedGeometry(const CadAnnotation& a, float* sx1, float* sy1, float* sx2, float* sy2, float* tx,
-                                  float* ty, float* nx, float* ny, float* measLen) {
-  double len = 0.0;
-  if (!measLen || !CadDimAlignedGeometry(a, sx1, sy1, sx2, sy2, tx, ty, nx, ny, &len))
-    return false;
-  *measLen = static_cast<float>(len);
   return true;
 }
 
@@ -85,9 +75,8 @@ inline void CadDimLinearAxis(double r, double* ux, double* uy) {
   *uy = std::sin(r);
 }
 
-template <typename FrameScalar>
-inline bool CadDimLinearGeometry(const CadAnnotation& a, FrameScalar* sx1, FrameScalar* sy1, FrameScalar* sx2, FrameScalar* sy2, FrameScalar* tx,
-                                 FrameScalar* ty, FrameScalar* nx, FrameScalar* ny, double* measLen) {
+inline bool CadDimLinearGeometry(const CadAnnotation& a, double* sx1, double* sy1, double* sx2, double* sy2, double* tx,
+                                 double* ty, double* nx, double* ny, double* measLen) {
   if (!sx1 || !sy1 || !sx2 || !sy2 || !tx || !ty || !nx || !ny || !measLen)
     return false;
   if (a.kind != CadAnnotation::Kind::DimLinear)
@@ -107,30 +96,21 @@ inline bool CadDimLinearGeometry(const CadAnnotation& a, FrameScalar* sx1, Frame
   const double lx = cmx + nX * a.dimSignedOffset, ly = cmy + nY * a.dimSignedOffset;  // on the dimension line
   const double t1 = (x1 - cmx) * ux + (y1 - cmy) * uy;
   const double t2 = (x2 - cmx) * ux + (y2 - cmy) * uy;
-  *sx1 = static_cast<FrameScalar>(lx + ux * t1);
-  *sy1 = static_cast<FrameScalar>(ly + uy * t1);
-  *sx2 = static_cast<FrameScalar>(lx + ux * t2);
-  *sy2 = static_cast<FrameScalar>(ly + uy * t2);
+  *sx1 = lx + ux * t1;
+  *sy1 = ly + uy * t1;
+  *sx2 = lx + ux * t2;
+  *sy2 = ly + uy * t2;
   const double sgn = along >= 0.0 ? 1.0 : -1.0;
-  *tx = static_cast<FrameScalar>(ux * sgn);
-  *ty = static_cast<FrameScalar>(uy * sgn);
-  *nx = static_cast<FrameScalar>(nX);
-  *ny = static_cast<FrameScalar>(nY);
+  *tx = ux * sgn;
+  *ty = uy * sgn;
+  *nx = nX;
+  *ny = nY;
   *measLen = span;
   return true;
 }
 
-inline bool CadDimLinearGeometry(const CadAnnotation& a, float* sx1, float* sy1, float* sx2, float* sy2, float* tx,
-                                 float* ty, float* nx, float* ny, float* measLen) {
-  double span = 0.0;
-  if (!measLen || !CadDimLinearGeometry(a, sx1, sy1, sx2, sy2, tx, ty, nx, ny, &span))
-    return false;
-  *measLen = static_cast<float>(span);
-  return true;
-}
-
-inline bool CadDimAnyGeometry(const CadAnnotation& a, float* sx1, float* sy1, float* sx2, float* sy2, float* tx,
-                              float* ty, float* nx, float* ny, double* measLen) {
+inline bool CadDimAnyGeometry(const CadAnnotation& a, double* sx1, double* sy1, double* sx2, double* sy2, double* tx,
+                              double* ty, double* nx, double* ny, double* measLen) {
   if (a.kind == CadAnnotation::Kind::DimAligned)
     return CadDimAlignedGeometry(a, sx1, sy1, sx2, sy2, tx, ty, nx, ny, measLen);
   if (a.kind == CadAnnotation::Kind::DimLinear)
@@ -138,18 +118,8 @@ inline bool CadDimAnyGeometry(const CadAnnotation& a, float* sx1, float* sy1, fl
   return false;
 }
 
-inline bool CadDimAnyGeometry(const CadAnnotation& a, float* sx1, float* sy1, float* sx2, float* sy2, float* tx,
-                              float* ty, float* nx, float* ny, float* measLen) {
-  double len = 0.0;
-  if (!measLen || !CadDimAnyGeometry(a, sx1, sy1, sx2, sy2, tx, ty, nx, ny, &len))
-    return false;
-  *measLen = static_cast<float>(len);
-  return true;
-}
-
-template <typename FrameScalar>
-inline bool CadDimAngularComputeFrame(const CadAnnotation& a, FrameScalar* a1Out, FrameScalar* a2Out,
-                                      FrameScalar* sweepOut, FrameScalar* bisx, FrameScalar* bisy,
+inline bool CadDimAngularComputeFrame(const CadAnnotation& a, double* a1Out, double* a2Out,
+                                      double* sweepOut, double* bisx, double* bisy,
                                       double* thetaInterior) {
   if (!a1Out || !a2Out || !sweepOut || !bisx || !bisy || !thetaInterior)
     return false;
@@ -188,20 +158,11 @@ inline bool CadDimAngularComputeFrame(const CadAnnotation& a, FrameScalar* a1Out
     bx = -bx;
     by = -by;
   }
-  *a1Out = static_cast<FrameScalar>(a1);
-  *a2Out = static_cast<FrameScalar>(a2);
-  *sweepOut = static_cast<FrameScalar>(sweep);
-  *bisx = static_cast<FrameScalar>(bx);
-  *bisy = static_cast<FrameScalar>(by);
+  *a1Out = a1;
+  *a2Out = a2;
+  *sweepOut = sweep;
+  *bisx = bx;
+  *bisy = by;
   *thetaInterior = theta;
   return theta > 1.e-7;
-}
-
-inline bool CadDimAngularComputeFrame(const CadAnnotation& a, float* a1Out, float* a2Out, float* sweepOut, float* bisx,
-                                      float* bisy, float* thetaInterior) {
-  double theta = 0.0;
-  if (!thetaInterior || !CadDimAngularComputeFrame(a, a1Out, a2Out, sweepOut, bisx, bisy, &theta))
-    return false;
-  *thetaInterior = static_cast<float>(theta);
-  return true;
 }

@@ -142,13 +142,13 @@ bool CadPipePaletteArmPart(AppCommandState& st, const CadBlockLibraryEntry& entr
   // instead — and on a part it does not even belong to, refuse the snap outright.
   st.insertBlockConnectorName[0] = '\0';
   st.insertBlockSpecifyConnectorSnap = false;  // the palette drives the snap itself, per click
-  st.insertBlockRotXDeg = 0.f;
-  st.insertBlockRotYDeg = 0.f;
-  st.insertBlockSx = 1.f;
-  st.insertBlockSy = 1.f;
-  st.insertBlockSz = 1.f;
+  st.insertBlockRotXDeg = 0.0;
+  st.insertBlockRotYDeg = 0.0;
+  st.insertBlockSx = 1.0;
+  st.insertBlockSy = 1.0;
+  st.insertBlockSz = 1.0;
   st.insertBlockUniformScale = true;
-  st.insertBlockRotDeg = 0.f;
+  st.insertBlockRotDeg = 0.0;
   st.insertBlockDialogOpen = false;
   st.insertBlockPipeSpliceArmed = true;
   stepengine::BeginSession(

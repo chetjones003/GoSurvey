@@ -19,8 +19,8 @@ inline void ClearEntityGripInteraction(AppCommandState& st) {
   st.entityGripMoveActive = false;
   st.entityGripEntityIndex = -1;
   st.entityGripWhich = -1;
-  st.entityGripDownWorldX = 0.f;
-  st.entityGripDownWorldY = 0.f;
+  st.entityGripDownWorldX = 0.0;
+  st.entityGripDownWorldY = 0.0;
   st.entityGripTypedDistanceValid = false;
   st.entityGripLengthenMode = false;
 }
@@ -159,8 +159,8 @@ inline void RestoreEntityGripOriginal(AppCommandState& st) {
 ///        orbited: the ray crosses the work plane at one XY and an elevated entity at another, so
 ///        the plan test would measure to the wrong place. Null (the default) keeps the exact
 ///        pre-3D behaviour, which is what plan view continues to use.
-bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float tolWorld, SelectedEntity* out,
-                          float* outDistSq, const ray3d::Ray* pickRay = nullptr,
+bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, double tolWorld, SelectedEntity* out,
+                          double* outDistSq, const ray3d::Ray* pickRay = nullptr,
                           std::vector<CadPickCandidate>* allCandidates = nullptr);
 /// From a non-empty candidate list, pick the entity nearest the camera (ray mode) or highest Z (plan).
 bool PickCadEntityByDepth(const std::vector<CadPickCandidate>& candidates, SelectedEntity* out,
@@ -192,7 +192,7 @@ bool PickCadEntityByDepth(const std::vector<CadPickCandidate>& candidates, Selec
 ///
 /// \p outMiss receives how far the ray passes from the hit: zero on a face, the cursor's distance
 /// from the edge or vertex otherwise. \p skipSolids is passed to \ref PickSubObjectAcrossSolids.
-[[nodiscard]] bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
+[[nodiscard]] bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, double tolWorld,
                                           SelectedEntity* out, double* outRayT = nullptr,
                                           double* outMiss = nullptr,
                                           const std::vector<int>* skipSolids = nullptr);
@@ -222,11 +222,11 @@ struct ViewportPickRequest {
   ray3d::Ray eyeRay{};
   bool eyeRayValid = false;
   /// Linework tolerance: the hover's tight one or the click's wider one.
-  float lineTol = 0.f;
+  double lineTol = 0.0;
   /// For the text / table tolerance (pixel aperture → world).
   float orthoHalfH = 50.f;
-  float viewportHeightPx = 700.f;
-  float viewportWidthPx = 0.f;
+  double viewportHeightPx = 700.0;
+  double viewportWidthPx = 0.0;
   double screenX = 0.0, screenY = 0.0;
   bool modelSpace = true;
   /// A survey point is under the cursor: solids yield to it, as they always have.
@@ -243,7 +243,7 @@ struct SurveyLabelLeader {
 // Returns projected points when given a camera, or plan coordinates for a world-space fence.
 std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
     const AppCommandState& st, const SurveyPoint& point, const CadAnnotation& label,
-    double modelUnitsPerPlottedInch, const Camera* camera, float width, float height);
+    double modelUnitsPerPlottedInch, const Camera* camera, double width, double height);
 
 struct ViewportPickResult {
   ViewportPickFamily family = ViewportPickFamily::None;
@@ -260,7 +260,7 @@ struct ViewportPickResult {
 /// Finds the closest visible survey point whose drawn marker (custom shape, overlays, or marker
 /// block) lies within \p tolWorld of the cursor. Matches \c DrawQtSurveyPoints visibility and
 /// marker geometry so hover and click hit-testing agree with what is drawn on screen.
-[[nodiscard]] int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, float tolWorld,
+[[nodiscard]] int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, double tolWorld,
                                          const ray3d::Ray* orbitRay = nullptr, float orthoHalfH = 50.f,
                                          double* outDistSq = nullptr,
                                          std::vector<int>* outCandidates = nullptr,
@@ -286,4 +286,4 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
 /// nearest inside the wide one. A linework answer carries the WIDE query's visible candidates, as
 /// the disambiguation popup always has.
 ViewportPickResult ResolveViewportClickPick(const AppCommandState& st, const ViewportPickRequest& rq,
-                                            float hoverLineTol);
+                                            double hoverLineTol);

@@ -143,7 +143,7 @@ private:
   struct InPlaceFrame {
     QPointF topLeft;
     double fontPx = 0, widthPx = 0, heightWorld = 0, pxPerWorld = 0;
-    float unitsPerInch = 1.f;
+    double unitsPerInch = 1.0;
     std::string family, styleName;
     int attach = 1;
     bool annotative = false, paper = false;
@@ -418,7 +418,7 @@ private:
   struct TextEditChoices {
     std::string styleName;
     double heightWorld = 0, widthWorld = 0;
-    float unitsPerInch = 1.f;
+    double unitsPerInch = 1.0;
     int attach = 0;
     bool annotativeSet = false, annotative = false;
   } m_TextEdit;

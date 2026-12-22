@@ -31,8 +31,8 @@ class PdfAttachSession final : public CommandSession {
 class PaperRectViewportSession final : public CommandSession {
  public:
   int phase = 0;       ///< 0 = need first corner, 1 = need second
-  float firstXIn = 0.f;
-  float firstYIn = 0.f;
+  double firstXIn = 0.0;
+  double firstYIn = 0.0;
   int mode = 0;        ///< REQ-490: 0 = rectangle, 1 = awaiting closed polyline Object pick
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::PaperRectViewport; }

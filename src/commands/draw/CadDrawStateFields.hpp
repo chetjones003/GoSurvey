@@ -31,10 +31,10 @@
   /// widget only takes ActiveID for the duration of a drag-select, exactly as a stock widget does.
   bool mtextEditFocused = false;
   bool mtextEditMouseSelecting = false;
-  float mtextEditScrollY = 0.f;       ///< px scrolled when the text outgrows the box's height cap
+  double mtextEditScrollY = 0.0;       ///< px scrolled when the text outgrows the box's height cap
   std::vector<std::string> mtextEditUndo;  ///< in-editor Ctrl+Z snapshots (drawing undo is separate)
   std::vector<std::string> mtextEditRedo;
-  float mtextEditLastHeight = 0.f;    ///< height the wrapped layout used last frame (positions the box)
+  double mtextEditLastHeight = 0.0;    ///< height the wrapped layout used last frame (positions the box)
   /// Fix a word typed with Caps Lock inverted ("hELLO" → "Hello") when it is finished. Persisted.
   bool mtextEditAutocorrectCapsLock = false;
   // Find and Replace (the Options menu). Buffers are small fixed arrays to match the other UI text fields.
@@ -71,7 +71,7 @@
   /// Elevation the anchor was committed at (REQ-058). Recorded per-vertex rather than taken from
   /// the work plane at commit time, because a line's two ends can legitimately differ: the anchor
   /// may have snapped to something on the datum while the far end snaps to something elevated.
-  float anchorZ = 0.f;
+  double anchorZ = 0.0;
   /// From UI — ortho constrains LINE segment picks / typed ortho distances toward cursor.
   bool orthoMode = false;
   /// POLAR tracking (issue #154, REQ-154). Mutually exclusive with \ref orthoMode, as in AutoCAD:
@@ -83,8 +83,8 @@
   std::vector<double> polarExtraAnglesDeg;
   /// Last drawing viewport cursor (world), updated each frame for LINE ortho distance entry.
   std::string alignmentCursorReadout;  ///< REQ-501.2: station/offset/bearing under the cursor; UI-only, never saved
-  float uiCursorWorldX = 0.f;
-  float uiCursorWorldY = 0.f;
+  double uiCursorWorldX = 0.0;
+  double uiCursorWorldY = 0.0;
   /// Drawing viewport pan/zoom (local coordinates; pan is view center in storage space).
   double viewportPanX = 0.;
   double viewportPanY = 0.;
@@ -120,9 +120,9 @@
   /// a hard jump makes it easy to lose track of which way the model turned. Orbiting by hand
   /// cancels any animation in flight so the drag is never fighting an interpolation.
   bool  viewAnimActive = false;
-  float viewAnimFromAz = 0.f, viewAnimFromEl = 90.f, viewAnimFromRoll = 0.f;
-  float viewAnimToAz = 0.f, viewAnimToEl = 90.f, viewAnimToRoll = 0.f;
-  float viewAnimT = 0.f;  ///< 0..1 progress.
+  double viewAnimFromAz = 0.0, viewAnimFromEl = 90.0, viewAnimFromRoll = 0.0;
+  double viewAnimToAz = 0.0, viewAnimToEl = 90.0, viewAnimToRoll = 0.0;
+  double viewAnimT = 0.0;  ///< 0..1 progress.
 
   /// The active User Coordinate System (REQ-058 / ADR-025 (e); REQ-154, GitHub #126).
   ///
@@ -161,7 +161,7 @@
   // stepengine::PlanSession (src/commands/ucs/CadUcsViewSessions.hpp).
   /// Elevation of the cursor's work-plane intersection, published alongside the existing
   /// \c uiCursorWorldX/Y so readouts and future 3D-aware commands can see it.
-  float uiCursorWorldZ = 0.f;
+  double uiCursorWorldZ = 0.0;
 
   /// The Z of the point CURRENTLY being resolved, when that point carries its own (REQ-154).
   ///
@@ -176,7 +176,7 @@
   /// later command. Under a flat UCS the published value equals the origin's Z, so this channel
   /// changes nothing there.
   bool  resolvedPointZValid = false;
-  float resolvedPointZ = 0.f;
+  double resolvedPointZ = 0.0;
   /// The published Z was TYPED (`x,y,z`, REQ-354), not read off the work plane — so the next typed
   /// point without a Z clears it instead of inheriting it.
   bool  resolvedPointZTyped = false;
@@ -205,4 +205,4 @@
   /// every hover (about 30 ms for 5,000 inserts; issue #1700 phase 4). 64-bit for the same reason as
   /// \ref entityIdSweepRevision; reset with it when the drawing is swapped or cleared.
   mutable std::uint64_t offsetPickTolGeomRevision = kEntityIdSweepNever;
-  mutable float offsetPickTolGeom = 1e-3f;
+  mutable double offsetPickTolGeom = 1e-3;

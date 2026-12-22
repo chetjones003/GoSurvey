@@ -7,10 +7,10 @@
 #include <cmath>
 #include <string>
 
-float SurveyPointCrossHalfWorldFromPaper(float crossSpanPlottedInches, float modelUnitsPerPlottedInch) {
-  const float mup = std::max(modelUnitsPerPlottedInch, 1.e-6f);
-  const float span = std::max(crossSpanPlottedInches, 1.e-6f);
-  return 0.5f * span * mup;
+double SurveyPointCrossHalfWorldFromPaper(float crossSpanPlottedInches, float modelUnitsPerPlottedInch) {
+  const double mup = std::max(modelUnitsPerPlottedInch, 1.e-6f);
+  const double span = std::max(crossSpanPlottedInches, 1.e-6f);
+  return 0.5 * span * mup;
 }
 
 double SurveyPointMarkerHalfWorld(const SurveyPointStyleDefinition* style, float defaultSpanPlottedInches,
@@ -25,16 +25,16 @@ double SurveyPointMarkerHalfWorld(const SurveyPointStyleDefinition* style, float
   return std::isfinite(half) ? std::max(half, 0.0) : 0.0;
 }
 
-void AppendSurveyPointCrossVertices(double easting, double northing, double elevationZ, float halfExtentWorld,
+void AppendSurveyPointCrossVertices(double easting, double northing, double elevationZ, double halfExtentWorld,
                                     std::vector<float>* outLines, const MarkerBillboardBasis& basis) {
-  if (!outLines || halfExtentWorld <= 0.f)
+  if (!outLines || halfExtentWorld <= 0.0)
     return;
-  const float s = halfExtentWorld;
+  const double s = halfExtentWorld;
   // Offsets are in the marker's own plane (u across, v up), mapped into world through the basis.
   // With the default basis this reduces to the previous world-XY arithmetic exactly. The point
   // coordinates stay double through the offset math; only the final GPU-buffer push narrows to
   // float, matching the single narrowing point established in Phase D (ADR-054 (b)).
-  auto emit = [&](float u, float v) {
+  auto emit = [&](double u, double v) {
     outLines->push_back(static_cast<float>(easting + static_cast<double>(basis.rightX * u + basis.upX * v)));
     outLines->push_back(static_cast<float>(northing + static_cast<double>(basis.rightY * u + basis.upY * v)));
     outLines->push_back(static_cast<float>(elevationZ + static_cast<double>(basis.rightZ * u + basis.upZ * v)));
@@ -45,7 +45,7 @@ void AppendSurveyPointCrossVertices(double easting, double northing, double elev
   emit(s, -s);
 }
 
-void AppendAllSurveyPointMarkers(float crossHalfWorld, const std::vector<SurveyPoint>& pts,
+void AppendAllSurveyPointMarkers(double crossHalfWorld, const std::vector<SurveyPoint>& pts,
                                  std::vector<float>* outLines, const MarkerBillboardBasis& basis) {
   if (!outLines || pts.empty())
     return;
@@ -54,7 +54,7 @@ void AppendAllSurveyPointMarkers(float crossHalfWorld, const std::vector<SurveyP
   // markers stably ordered. Depth testing is off, so Z never ordered anything (draw order does);
   // once the view could tilt, that constant simply pinned every marker to the datum while its own
   // snap, hover ring and ID label had moved to the real elevation.
-  const float h = std::max(crossHalfWorld, 1.e-8f);
+  const double h = std::max(crossHalfWorld, 1.0e-8);
   for (const auto& p : pts)
     AppendSurveyPointCrossVertices(p.easting, p.northing, p.elevation, h, outLines, basis);
 }
@@ -182,49 +182,49 @@ void AssignDefaultComponentLayout(std::vector<SurveyPointLabelComponent>& comps)
     comps[0].anchorComponent = "<Feature>";
     comps[0].anchorPoint = "Middle Right";
     comps[0].attachment = "Middle Left";
-    comps[0].xOffsetInches = 0.05f;
-    comps[0].yOffsetInches = 0.0f;
+    comps[0].xOffsetInches = 0.05;
+    comps[0].yOffsetInches = 0.0;
     return;
   }
   if (comps.size() == 2) {
     comps[0].anchorComponent = "<Feature>";
     comps[0].anchorPoint = "Middle Right";
     comps[0].attachment = "Bottom Left";
-    comps[0].xOffsetInches = 0.05f;
-    comps[0].yOffsetInches = 0.012f;
+    comps[0].xOffsetInches = 0.05;
+    comps[0].yOffsetInches = 0.012;
 
     comps[1].anchorComponent = comps[0].name;
     comps[1].anchorPoint = "Bottom Left";
     comps[1].attachment = "Top Left";
-    comps[1].xOffsetInches = 0.0f;
-    comps[1].yOffsetInches = -0.024f;
+    comps[1].xOffsetInches = 0.0;
+    comps[1].yOffsetInches = -0.024;
     return;
   }
   // 3+ components: middle component anchors to <Feature>, top anchors above it, bottom anchors below it.
   comps[1].anchorComponent = "<Feature>";
   comps[1].anchorPoint = "Middle Right";
   comps[1].attachment = "Middle Left";
-  comps[1].xOffsetInches = 0.05f;
-  comps[1].yOffsetInches = 0.0f;
+  comps[1].xOffsetInches = 0.05;
+  comps[1].yOffsetInches = 0.0;
 
   comps[0].anchorComponent = comps[1].name;
   comps[0].anchorPoint = "Top Left";
   comps[0].attachment = "Bottom Left";
-  comps[0].xOffsetInches = 0.0f;
-  comps[0].yOffsetInches = 0.02f;
+  comps[0].xOffsetInches = 0.0;
+  comps[0].yOffsetInches = 0.02;
 
   comps[2].anchorComponent = comps[1].name;
   comps[2].anchorPoint = "Bottom Left";
   comps[2].attachment = "Top Left";
-  comps[2].xOffsetInches = 0.0f;
-  comps[2].yOffsetInches = -0.02f;
+  comps[2].xOffsetInches = 0.0;
+  comps[2].yOffsetInches = -0.02;
 
   for (std::size_t i = 3; i < comps.size(); ++i) {
     comps[i].anchorComponent = comps[i - 1].name;
     comps[i].anchorPoint = "Bottom Left";
     comps[i].attachment = "Top Left";
-    comps[i].xOffsetInches = 0.0f;
-    comps[i].yOffsetInches = -0.02f;
+    comps[i].xOffsetInches = 0.0;
+    comps[i].yOffsetInches = -0.02;
   }
 }
 
@@ -281,7 +281,7 @@ void PlaceBoxAtAttachment(double attachX, double attachY, double width, double h
   }
 }
 
-void DefaultMeasureLabelIn(const std::string& text, float heightIn, double* outW, double* outH) {
+void DefaultMeasureLabelIn(const std::string& text, double heightIn, double* outW, double* outH) {
   const double h = std::max(static_cast<double>(heightIn), 0.02);
   std::size_t lines = 1;
   std::size_t maxLineChars = 0;
@@ -499,7 +499,7 @@ std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     std::string text;
     double w = 0.0;
     double h = 0.0;
-    float heightIn = 0.10f;
+    double heightIn = 0.10;
     int state = 0;  // 0=unvisited, 1=visiting, 2=done
     SurveyPointLabelPlacedPart placed;
   };
@@ -510,7 +510,7 @@ std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     std::string evaluated =
         FormatSurveyPointLabelExpression(p, comp.contents, defaultPrecision, worldOriginX, worldOriginY, format);
     if (evaluated.empty()) continue;
-    const float hIn = draggedMode && style.draggedTextHeightInches > 0.f
+    const double hIn = draggedMode && style.draggedTextHeightInches > 0.0
                           ? style.draggedTextHeightInches
                           : (comp.textHeightPlottedInches > 0.f ? comp.textHeightPlottedInches
                              : (style.textHeightPlottedInches > 0.f ? style.textHeightPlottedInches : 0.10f));
@@ -589,7 +589,7 @@ std::vector<SurveyPointLabelPlacedPart> LayoutSurveyPointLabelComponents(
     part.attachX = attachX;
     part.attachY = attachY;
     part.textHeightIn = e.heightIn;
-    part.rotationDeg = static_cast<float>(rotation);
+    part.rotationDeg = rotation;
     part.color = !comp.color.empty() ? comp.color : style.color;
     part.borderVisible = comp.borderVisible || (draggedMode && style.draggedBorderVisible);
     part.backgroundMask = comp.backgroundMask;

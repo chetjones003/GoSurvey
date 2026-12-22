@@ -43,7 +43,7 @@ TEST_CASE("SolveFilletCenter: radius too large for the picked segments - picks t
   c2.isLine = true;
   c2.ax = 0.f; c2.ay = 50.f; c2.bx = 8.f; c2.by = 20.f;
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.f, cy = 0.f;
   const bool ok = SolveFilletCenter(c1, c2, 20.f, -4.f, 35.f, 4.f, 35.f, &cx, &cy);
   REQUIRE(ok);
   // The correct candidate is on the kept side of BOTH legs (i.e. FilletPointOnKeptSide holds for
@@ -79,11 +79,11 @@ TEST_CASE("SolveFilletCenter: oblique (non-axis-aligned) lines land the tangent 
   c2.ax = -32.806365966796875f; c2.ay = 37.98614501953125f;
   c2.bx = -17.294519424438477f; c2.by = -4.195207595825195f;
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.f, cy = 0.f;
   const bool ok = SolveFilletCenter(c1, c2, 0.5f, -44.f, 15.f, -25.f, 17.f, &cx, &cy);
   REQUIRE(ok);
 
-  float t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
+  double t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
   FilletTangentPointOnLine(c1, cx, cy, &t1x, &t1y);
   FilletTangentPointOnLine(c2, cx, cy, &t2x, &t2y);
 
@@ -120,13 +120,13 @@ TEST_CASE("SolveFilletCenter: perpendicular lines, radius 3, picks disambiguate 
   line2.isLine = true;
   line2.ax = 0.f; line2.ay = 0.f; line2.bx = 0.f; line2.by = -10.f;
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.f, cy = 0.f;
   const bool ok = SolveFilletCenter(line1, line2, 3.f, -5.f, 0.f, 0.f, -5.f, &cx, &cy);
   REQUIRE(ok);
   CHECK(cx == Approx(-3.0).margin(1e-3));
   CHECK(cy == Approx(-3.0).margin(1e-3));
 
-  float t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
+  double t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
   FilletTangentPointOnLine(line1, cx, cy, &t1x, &t1y);
   FilletTangentPointOnLine(line2, cx, cy, &t2x, &t2y);
   CHECK(t1x == Approx(-3.0).margin(1e-3));
@@ -144,13 +144,13 @@ TEST_CASE("SolveFilletCenter: radius 0 collapses to the lines' own intersection,
   line2.isLine = true;
   line2.ax = 0.f; line2.ay = 0.f; line2.bx = 0.f; line2.by = -10.f;
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.f, cy = 0.f;
   const bool ok = SolveFilletCenter(line1, line2, 0.f, -5.f, 0.f, 0.f, -5.f, &cx, &cy);
   REQUIRE(ok);
   CHECK(cx == Approx(0.0).margin(1e-3));
   CHECK(cy == Approx(0.0).margin(1e-3));
 
-  float t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
+  double t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
   FilletTangentPointOnLine(line1, cx, cy, &t1x, &t1y);
   FilletTangentPointOnLine(line2, cx, cy, &t2x, &t2y);
   CHECK(t1x == Approx(0.0).margin(1e-3));
@@ -172,13 +172,13 @@ TEST_CASE("SolveFilletCenter: line above a circle, external tangency in the gap 
   circle.isLine = false;
   circle.cx = 0.f; circle.cy = 0.f; circle.r = 4.f;
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.f, cy = 0.f;
   const bool ok = SolveFilletCenter(line, circle, 3.f, 2.f, 10.f, 1.f, 4.f, &cx, &cy);
   REQUIRE(ok);
   CHECK(cx == Approx(0.0).margin(1e-2));
   CHECK(cy == Approx(7.0).margin(1e-2));
 
-  float tLx = 0.f, tLy = 0.f, tCx = 0.f, tCy = 0.f;
+  double tLx = 0.f, tLy = 0.f, tCx = 0.f, tCy = 0.f;
   FilletTangentPointOnLine(line, cx, cy, &tLx, &tLy);
   FilletTangentPointOnCircle(circle, cx, cy, &tCx, &tCy);
   CHECK(tLx == Approx(0.0).margin(1e-2));
@@ -199,13 +199,13 @@ TEST_CASE("SolveFilletCenter: two circles, external tangency in the gap between 
   c2.isLine = false;
   c2.cx = 0.f; c2.cy = 0.f; c2.r = 3.f;
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.f, cy = 0.f;
   const bool ok = SolveFilletCenter(c1, c2, 2.f, 1.f, 7.f, 1.f, 3.f, &cx, &cy);
   REQUIRE(ok);
   CHECK(cx == Approx(0.0).margin(1e-2));
   CHECK(cy == Approx(5.0).margin(1e-2));
 
-  float t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
+  double t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
   FilletTangentPointOnCircle(c1, cx, cy, &t1x, &t1y);
   FilletTangentPointOnCircle(c2, cx, cy, &t2x, &t2y);
   CHECK(t1x == Approx(0.0).margin(1e-2));
@@ -252,7 +252,7 @@ TEST_CASE("FilletParallelSemicircle: anchors on the near-pick endpoint, projects
   // Line1 along y=0 from (0,0) to (10,0); Line2 along y=6 from (0,6) to (10,6). Pick near (2,0) on
   // line1 -> anchor should be whichever endpoint of line1 is nearer, (0,0). Perpendicular
   // projection of (0,0) onto line2 (y=6) is (0,6).
-  float ax = 0.f, ay = 0.f, px = 0.f, py = 0.f;
+  double ax = 0.f, ay = 0.f, px = 0.f, py = 0.f;
   FilletParallelSemicircle(0.f, 0.f, 10.f, 0.f, 0.f, 6.f, 10.f, 6.f, 2.f, 0.f, &ax, &ay, &px, &py);
   CHECK(ax == Approx(0.0).margin(1e-4));
   CHECK(ay == Approx(0.0).margin(1e-4));

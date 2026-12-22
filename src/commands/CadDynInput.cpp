@@ -65,7 +65,7 @@ bool HasLetter(const std::string& s) {
 
 std::string Fmt(double v) {
   char buf[64];
-  std::snprintf(buf, sizeof buf, "%.6f", v);
+  std::snprintf(buf, sizeof buf, "%.12f", v);  // issue #1906: six decimals moved a typed point
   return buf;
 }
 
@@ -226,6 +226,21 @@ bool BackspaceAtEmpty(Group& g, int slot) {
 double ShownValue(const Group& g, const Live& live, int slot) {
   const double v = live.v[slot];
   return g.mode == Mode::Dimensions ? std::fabs(v) : v;
+}
+
+std::string ShownText(const Group& g, const Live& live, int slot, int decimals) {
+  double v = ShownValue(g, live, slot);
+  const double half = 0.5 * std::pow(10.0, -decimals);
+  if (IsPolar(g.mode) && slot == 1) {
+    v = std::fmod(450.0 - v, 360.0);
+    if (v >= 360.0 - half)
+      v = 0.0;
+  }
+  if (std::fabs(v) < half)
+    v = 0.0;
+  char buf[400];
+  std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
+  return buf;
 }
 
 bool DimensionsDelta(const Group& g, const Live& live, double* dx, double* dy) {

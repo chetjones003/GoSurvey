@@ -69,7 +69,7 @@ EntityAttributes WaterDropEntityAttrs(const AppCommandState& st) {
   return a;
 }
 
-void AppendYellowLineSegs(AppCommandState& st, const std::vector<float>& glLines) {
+void AppendYellowLineSegs(AppCommandState& st, const std::vector<double>& glLines) {
   const EntityAttributes a = WaterDropEntityAttrs(st);
   for (size_t i = 0; i + 5 < glLines.size(); i += 6) {
     st.drawing.pushLine(CadLineRecord{glLines[i + 0], glLines[i + 1], glLines[i + 2], glLines[i + 3], glLines[i + 4],
@@ -116,22 +116,22 @@ void RunWaterDropAt(AppCommandState& st, size_t si, double x, double y, std::vec
   }
   // Do not run WatershedCacheOf here: that fills basin outlines (TIN-looking edges) as a side
   // effect of a drop. WATERSHED is the command that asks for basins.
-  std::vector<float> lifted = d.pathXyz;
+  std::vector<double> lifted = d.pathXyz;
   for (size_t i = 2; i < lifted.size(); i += 3)
-    lifted[i] += 0.15f;
+    lifted[i] += 0.15;
   PushUndoSnapshot(st, "WATERDROP");
   st.lastWaterDropPathXyz = lifted;
   AppendXyzPathAsPolyline(st, lifted, false);
   if (!st.drawing.userPolylineAttrs.empty())
     st.drawing.userPolylineAttrs.back() = WaterDropEntityAttrs(st);
-  std::vector<float> arrows;
+  std::vector<double> arrows;
   AppendPathFlowArrows(lifted, &arrows);
   AppendYellowLineSegs(st, arrows);
   BumpCadGpuCache(st);
   const int p = st.displayLinearPrecision;
   const size_t n = d.pathXyz.size();
-  const float ex = n >= 3 ? d.pathXyz[n - 3] : 0.f;
-  const float ey = n >= 3 ? d.pathXyz[n - 2] : 0.f;
+  const double ex = n >= 3 ? d.pathXyz[n - 3] : 0.0;
+  const double ey = n >= 3 ? d.pathXyz[n - 2] : 0.0;
   log.push_back("WATERDROP — \"" + s.name + "\": " + DrainKindLabel(d.terminal) + " drain at " +
                 FormatLinear(static_cast<double>(ex), p) + ", " + FormatLinear(static_cast<double>(ey), p) +
                 " (" + std::to_string(static_cast<int>(n / 3)) + " vertices).");
@@ -247,7 +247,7 @@ void RunCatchmentCommand(AppCommandState& st, const std::string& args, std::vect
     }
     PushUndoSnapshot(st, "CATCHMENT EXTRACT");
     // Boundary is GL_LINES pairs, not a ring — bake as open segments joined in order of first points.
-    std::vector<float> verts;
+    std::vector<double> verts;
     for (size_t i = 0; i + 5 < st.lastCatchmentPathXyz.size(); i += 6) {
       if (verts.empty()) {
         verts.push_back(st.lastCatchmentPathXyz[i]);

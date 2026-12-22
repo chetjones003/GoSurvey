@@ -15,21 +15,21 @@
 #include <cmath>
 
 void PushRubberSegViewRel(std::vector<float>& o, double x0, double y0, double x1, double y1, double /*anchorX*/,
-                          double /*anchorY*/, float z0, float z1) {
+                          double /*anchorY*/, double z0, double z1) {
   o.push_back(static_cast<float>(x0));
   o.push_back(static_cast<float>(y0));
-  o.push_back(z0);
+  o.push_back(static_cast<float>(z0));
   o.push_back(static_cast<float>(x1));
   o.push_back(static_cast<float>(y1));
-  o.push_back(z1);
+  o.push_back(static_cast<float>(z1));
 }
 
-void AppendWorldRectRubberViewRel(std::vector<float>& o, float xa, float ya, float xb, float yb, double anchorX,
-                                  double anchorY, float z) {
-  const float mnX = std::min(xa, xb);
-  const float mxX = std::max(xa, xb);
-  const float mnY = std::min(ya, yb);
-  const float mxY = std::max(ya, yb);
+void AppendWorldRectRubberViewRel(std::vector<float>& o, double xa, double ya, double xb, double yb, double anchorX,
+                                  double anchorY, double z) {
+  const double mnX = std::min(xa, xb);
+  const double mxX = std::max(xa, xb);
+  const double mnY = std::min(ya, yb);
+  const double mxY = std::max(ya, yb);
   PushRubberSegViewRel(o, mnX, mnY, mxX, mnY, anchorX, anchorY, z, z);
   PushRubberSegViewRel(o, mxX, mnY, mxX, mxY, anchorX, anchorY, z, z);
   PushRubberSegViewRel(o, mxX, mxY, mnX, mxY, anchorX, anchorY, z, z);
@@ -93,8 +93,8 @@ void AppendSolidBaseProfile(const AppCommandState& cmd, std::vector<float>& out)
   const ray3d::Vec3 b = ss->solidBase;
 
   auto seg = [&](const ray3d::Vec3& p, const ray3d::Vec3& q) {
-    PushRubberSegViewRel(out, p.x, p.y, q.x, q.y, 0., 0., static_cast<float>(p.z),
-                         static_cast<float>(q.z));
+    PushRubberSegViewRel(out, p.x, p.y, q.x, q.y, 0., 0., p.z,
+                         static_cast<double>(q.z));
   };
   auto inPlane = [&](double u, double v) {
     return ray3d::Add(b, ray3d::Add(ray3d::Scale(f.xAxis, u), ray3d::Scale(f.yAxis, v)));
@@ -150,8 +150,8 @@ void AppendSolidBaseProfile(const AppCommandState& cmd, std::vector<float>& out)
 void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, bool orthoEnabled,
                                double /*viewAnchorX*/, double /*viewAnchorY*/, float orthoHalfH, int fbHeightPx,
                                std::vector<float>& rubberLines) {
-  const float curXf = static_cast<float>(curX);
-  const float curYf = static_cast<float>(curY);
+  const double curXf = curX;
+  const double curYf = curY;
   // Preview the same dimension geometry the command will commit. Keeping this in the shared draft
   // pass ensures cursor movement, snap results, and rubber-band rendering use the same point.
   CadAnnotation dimensionDraft;
@@ -202,7 +202,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   // segment genuinely spans two elevations. ARC and ELLIPSE are planar entities committed at ONE
   // elevation (CadArc::z / CadEllipse::z), and their draft state keeps no Z for the first pick, so
   // both ends of their construction rubber sit on the plane the entity will land on.
-  const float zc = CadCommitElevation(cmd);
+  const double zc = CadCommitElevation(cmd);
   // Whether the work plane is world XY (REQ-312). Under it, every construction rubber keeps the
   // single-elevation behaviour above; off it, a pick's own Z is the only thing that says where on
   // the plane it sat.
@@ -265,7 +265,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       // double, like the commit path (ADR-054), so an ORTHO lock previews on the anchor's own axis.
       double lx = curX;
       double ly = curY;
-      float lz = zc;
+      double lz = zc;
       if (ls->angle.lockActive)
         ApplySegmentAngleLockToWorldPick(cmd.anchorX, cmd.anchorY, ls->angle.lockUx, ls->angle.lockUy, &lx, &ly,
                                          false);
@@ -288,10 +288,10 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     const auto& d = pls->draftVerts;
     // REQ-316 / ADR-047: preview an arc-mode segment as a curve, not a chord — both the segments
     // already committed to the draft and the one being rubber-banded to the cursor.
-    auto pushMaybeArc = [&](double x0, double y0, double x1, double y1, double z0, double z1, float bulge) {
-      const BulgeArcSpan a = (bulge != 0.f) ? BulgeArc(x0, y0, x1, y1, static_cast<double>(bulge)) : BulgeArcSpan{};
+    auto pushMaybeArc = [&](double x0, double y0, double x1, double y1, double z0, double z1, double bulge) {
+      const BulgeArcSpan a = (bulge != 0.0) ? BulgeArc(x0, y0, x1, y1, static_cast<double>(bulge)) : BulgeArcSpan{};
       if (!a.valid) {
-        PushRubberSegViewRel(rubberLines, x0, y0, x1, y1, 0., 0., static_cast<float>(z0), static_cast<float>(z1));
+        PushRubberSegViewRel(rubberLines, x0, y0, x1, y1, 0., 0., z0, z1);
         return;
       }
       constexpr double kPi = 3.14159265358979323846;
@@ -301,13 +301,13 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
         const double u = a.startAngle + a.sweep * (static_cast<double>(s) / n);
         const double qx = a.cx + a.radius * std::cos(u);
         const double qy = a.cy + a.radius * std::sin(u);
-        PushRubberSegViewRel(rubberLines, px, py, qx, qy, 0., 0., static_cast<float>(z0), static_cast<float>(z1));
+        PushRubberSegViewRel(rubberLines, px, py, qx, qy, 0., 0., z0, z1);
         px = qx;
         py = qy;
       }
     };
     for (size_t i = 0, seg = 0; i + 5 < d.size(); i += 3, ++seg) {
-      const float b = seg < pls->draftBulge.size() ? pls->draftBulge[seg] : 0.f;
+      const double b = seg < pls->draftBulge.size() ? pls->draftBulge[seg] : 0.0;
       pushMaybeArc(d[i], d[i + 1], d[i + 3], d[i + 4], d[i + 2], d[i + 5], b);
     }
 
@@ -324,7 +324,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       PushRubberSegViewRel(rubberLines, cmd.anchorX, cmd.anchorY, lx, ly, 0., 0., cmd.anchorZ,
                            zc);
     } else {
-      float lz = zc;
+      double lz = zc;
       if (pls->angle.lockActive)
         ApplySegmentAngleLockToWorldPick(cmd.anchorX, cmd.anchorY, pls->angle.lockUx, pls->angle.lockUy, &lx, &ly,
                                          false);
@@ -334,8 +334,8 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
                                       cmd.uiCursorWorldZ, &lz);
       // REQ-316 / ADR-047: in ARC mode the rubber-band to the cursor previews the pending arc,
       // computed by the SAME function the commit uses so what is drawn is what will be committed.
-      const float pendBulge =
-          pls->arcMode ? CadPolylineDraftBulgeForNextPoint(cmd, lx, ly) : 0.f;
+      const double pendBulge =
+          pls->arcMode ? CadPolylineDraftBulgeForNextPoint(cmd, lx, ly) : 0.0;
       pushMaybeArc(cmd.anchorX, cmd.anchorY, lx, ly, cmd.anchorZ, lz, pendBulge);
     }
   }
@@ -355,14 +355,14 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     if (!d.empty()) {
       const double ax = d[d.size() - 3];
       const double ay = d[d.size() - 2];
-      const float az = static_cast<float>(d[d.size() - 1]);
+      const double az = d[d.size() - 1];
       if (fls->pendingPoint) {
         PushRubberSegViewRel(rubberLines, ax, ay, fls->pendingX, fls->pendingY,
                              0., 0., az, fls->pendingDefaultZ);
       } else {
         double lx = curX;
         double ly = curY;
-        float lz = zc;
+        double lz = zc;
         ApplyOrthoConstrainFromAnchor(cmd, ax, ay, &lx, &ly, orthoEnabled, az, cmd.uiCursorWorldZ, &lz);
         PushRubberSegViewRel(rubberLines, ax, ay, lx, ly, 0., 0., az, lz);
       }
@@ -374,7 +374,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   // square to the axes, which is what ORTHO is for.
   if (const auto* rs = cmd.sessionAs<stepengine::RectSession>();
       rs && rs->phase == stepengine::RectPhase::WaitSecondCorner) {
-    float xs[4], ys[4];
+    double xs[4], ys[4];
     double length = 0.0, width = 0.0;
     (void)stepengine::CadRectCorners(cmd, rs->x1, rs->y1, curXf, curYf, xs, ys, &length, &width);
     for (int i = 0; i < 4; ++i) {
@@ -444,11 +444,11 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       // Two picks so far, so the preview is the circle on the diameter between them: centre at their
       // midpoint IN SPACE, radius the distance from there to the cursor. Routed through the rim-pick
       // solver, which is where the work-plane normal and the 3D radius come from.
-      const float mx = (cs->c3p1x + curXf) * 0.5f;
-      const float my = (cs->c3p1y + curYf) * 0.5f;
-      const float mz = (cs->c3p1z + zc) * 0.5f;
+      const double mx = (cs->c3p1x + curXf) * 0.5;
+      const double my = (cs->c3p1y + curYf) * 0.5;
+      const double mz = (cs->c3p1z + zc) * 0.5;
       const CadCircleSolution s = CadSolveCircleFromRimPick(cmd, mx, my, mz, curXf, curYf, zc);
-      if (s.r > 1e-6f)
+      if (s.r > 1e-6)
         AppendCircleSolutionRubber(rubberLines, s, orthoHalfH, fbHeightPx, cmd.displayArcCircleSmoothness);
     } else if (cs->phase == CP::ThreeP_WaitP3) {
       CadCircleSolution s;
@@ -474,8 +474,8 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   if (const auto* mts = cmd.sessionAs<stepengine::MtextSession>()) {
     using MPtxt = stepengine::MtextPhase;
     if (mts->phase == MPtxt::WaitCorner2) {
-      float lx = curXf;
-      float ly = curYf;
+      double lx = curXf;
+      double ly = curYf;
       // A box needs both coordinates; ORTHO constrains segments, not opposite corners.
       AppendWorldRectRubberViewRel(rubberLines, mts->x1, mts->y1, lx, ly, 0., 0., zc);
     } else if (mts->phase == MPtxt::WaitString)
@@ -491,11 +491,11 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   // converted down here rather than the rubber being built in world and converted wholesale.
   if (const auto* us = cmd.sessionAs<stepengine::UcsSession>()) {
     using UPh = stepengine::UcsPhase;
-    auto localOf = [&](const ray3d::Vec3& world, float* lx, float* ly) {
+    auto localOf = [&](const ray3d::Vec3& world, double* lx, double* ly) {
       CadCoord::LocalFromWorld(cmd, world.x, world.y, lx, ly);
     };
     if (us->phase == UPh::WaitXAxisPoint || us->phase == UPh::WaitXyPoint) {
-      float ox = 0.f, oy = 0.f;
+      double ox = 0.0, oy = 0.0;
       localOf(us->pendingOrigin, &ox, &oy);
       if (us->phase == UPh::WaitXAxisPoint) {
         // One rubber: origin to cursor, which IS the X axis being defined.
@@ -510,21 +510,21 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
         // that swings as the cursor slides parallel to X while the committed frame does not move at
         // all, and would give no hint that crossing the axis flips the frame over. Projecting out
         // the perpendicular makes the preview flip exactly when the result flips.
-        float xx = 0.f, xy = 0.f;
+        double xx = 0.0, xy = 0.0;
         localOf(us->pendingXAxisPoint, &xx, &xy);
-        const float axx = xx - ox, axy = xy - oy;
-        const float alen = std::hypot(axx, axy);
+        const double axx = xx - ox, axy = xy - oy;
+        const double alen = std::hypot(axx, axy);
         PushRubberSegViewRel(rubberLines, ox, oy, xx, xy, 0., 0., zc, zc);
-        if (alen > 1e-9f) {
-          const float ux = axx / alen, uy = axy / alen;
-          const float vx = curXf - ox, vy = curYf - oy;
+        if (alen > 1e-9) {
+          const double ux = axx / alen, uy = axy / alen;
+          const double vx = curXf - ox, vy = curYf - oy;
           // Component of the cursor offset perpendicular to X: this is +Y, sign included.
-          const float dot = vx * ux + vy * uy;
-          float px = vx - dot * ux, py = vy - dot * uy;
-          const float plen = std::hypot(px, py);
+          const double dot = vx * ux + vy * uy;
+          double px = vx - dot * ux, py = vy - dot * uy;
+          const double plen = std::hypot(px, py);
           // Dead on the axis defines no plane, so nothing is drawn rather than an arbitrary arm —
           // the same case FromThreePoints refuses as collinear.
-          if (plen > 1e-6f) {
+          if (plen > 1e-6) {
             px /= plen;
             py /= plen;
             // Same length as the X arm, so the two read as one frame rather than as a long axis and
@@ -537,12 +537,12 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       // `2P`: nothing to draw until the first point is down, then the rubber IS the direction whose
       // angle is being measured.
       if (us->phase == UPh::WaitRotationAngleP2) {
-        float bx = 0.f, by = 0.f;
+        double bx = 0.0, by = 0.0;
         localOf(us->angleBasePoint, &bx, &by);
         PushRubberSegViewRel(rubberLines, bx, by, curXf, curYf, 0., 0., zc, zc);
       }
     } else if (us->phase == UPh::WaitZAxisPoint) {
-      float ox = 0.f, oy = 0.f;
+      double ox = 0.0, oy = 0.0;
       localOf(us->pendingOrigin, &ox, &oy);
       PushRubberSegViewRel(rubberLines, ox, oy, curXf, curYf, 0., 0., zc, zc);
     }
@@ -550,18 +550,18 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
 
   if (const auto* pdfSess = cmd.sessionAs<stepengine::PdfAttachSession>();
       pdfSess && pdfSess->phase == stepengine::PdfAttachPhase::WaitInsertPoint &&
-      cmd.pdfAttachPreviewReady && cmd.pdfAttachPreview.pageWidthPts > 0.f &&
-      cmd.pdfAttachPreview.pageHeightPts > 0.f) {
-    const float cosR = std::cos(cmd.pdfAttachRotDeg * 3.14159265f / 180.f);
-    const float sinR = std::sin(cmd.pdfAttachRotDeg * 3.14159265f / 180.f);
-    const float W = cmd.pdfAttachPreview.pageWidthPts * cmd.pdfAttachScale;
-    const float H = cmd.pdfAttachPreview.pageHeightPts * cmd.pdfAttachScale;
-    const float corners[4][2] = {{0.f, 0.f}, {W, 0.f}, {W, H}, {0.f, H}};
-    float xs[4]{};
-    float ys[4]{};
+      cmd.pdfAttachPreviewReady && cmd.pdfAttachPreview.pageWidthPts > 0.0 &&
+      cmd.pdfAttachPreview.pageHeightPts > 0.0) {
+    const double cosR = std::cos(cmd.pdfAttachRotDeg * 3.14159265 / 180.0);
+    const double sinR = std::sin(cmd.pdfAttachRotDeg * 3.14159265 / 180.0);
+    const double W = cmd.pdfAttachPreview.pageWidthPts * cmd.pdfAttachScale;
+    const double H = cmd.pdfAttachPreview.pageHeightPts * cmd.pdfAttachScale;
+    const double corners[4][2] = {{0.0, 0.0}, {W, 0.0}, {W, H}, {0.0, H}};
+    double xs[4]{};
+    double ys[4]{};
     for (int i = 0; i < 4; ++i) {
-      const float px = corners[i][0];
-      const float py = corners[i][1];
+      const double px = corners[i][0];
+      const double py = corners[i][1];
       xs[i] = curXf + px * cosR - py * sinR;
       ys[i] = curYf + px * sinR + py * cosR;
     }
@@ -579,12 +579,12 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     ray3d::Vec3 prev = CurvePointAt(ring, 7.0 * px, 0.0);
     for (int i = 1; i <= 16; ++i) {
       const ray3d::Vec3 q = CurvePointAt(ring, 7.0 * px, 6.283185307179586 * i / 16.0);
-      PushRubberSegViewRel(rubberLines, prev.x, prev.y, q.x, q.y, 0., 0., static_cast<float>(prev.z),
-                           static_cast<float>(q.z));
+      PushRubberSegViewRel(rubberLines, prev.x, prev.y, q.x, q.y, 0., 0., prev.z,
+                           static_cast<double>(q.z));
       prev = q;
     }
     const ray3d::Vec3 tip = ray3d::Add(p, ray3d::Scale(ring.zAxis, 18.0 * px));
-    PushRubberSegViewRel(rubberLines, p.x, p.y, tip.x, tip.y, 0., 0., static_cast<float>(p.z), static_cast<float>(tip.z));
+    PushRubberSegViewRel(rubberLines, p.x, p.y, tip.x, tip.y, 0., 0., p.z, tip.z);
   };
   const auto blockPorts = [&](const CadBlockRef& ref) {
     std::vector<CadBlockWorldConnection> ports;
@@ -617,7 +617,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     using IPh = stepengine::InsertBlockPhase;
     if (is->phase == IPh::WaitInsertPoint || is->phase == IPh::WaitScale || is->phase == IPh::WaitConnectorTarget ||
         is->phase == IPh::WaitRotation || is->phase == IPh::WaitAlignFace) {
-      float pickZ = zc;
+      double pickZ = zc;
       if (is->phase == IPh::WaitInsertPoint || is->phase == IPh::WaitScale || is->phase == IPh::WaitConnectorTarget) {
         pickZ = cmd.uiCursorWorldZ;
         if (cmd.viewportSnapPickValid)
@@ -625,9 +625,9 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       }
       // Drag indicator from the fixed insertion point to the cursor during scale/rotation/align picks.
       if (is->phase != IPh::WaitInsertPoint && is->phase != IPh::WaitConnectorTarget) {
-        float lx = curXf;
-        float ly = curYf;
-        float lz = pickZ;
+        double lx = curXf;
+        double ly = curYf;
+        double lz = pickZ;
         ApplyOrthoConstrainFromAnchor(cmd, cmd.insertBlockX, cmd.insertBlockY, &lx, &ly, orthoEnabled,
                                       cmd.insertBlockZ, cmd.uiCursorWorldZ, &lz);
         PushRubberSegViewRel(rubberLines, cmd.insertBlockX, cmd.insertBlockY, lx, ly, 0., 0.,
@@ -668,7 +668,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       if (brep::TessellateEdges(ghost, kSolidChordToleranceFt, &segs, &why)) {
         for (std::size_t i = 0; i + 5 < segs.size(); i += 6)
           PushRubberSegViewRel(rubberLines, segs[i], segs[i + 1], segs[i + 3], segs[i + 4], 0., 0.,
-                               static_cast<float>(segs[i + 2]), static_cast<float>(segs[i + 5]));
+                               static_cast<double>(segs[i + 2]), segs[i + 5]);
       }
     }
     const int picking = CadSolidCurrentPickParam(cmd);
@@ -688,8 +688,8 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
         tip = ray3d::Add(b, ray3d::Add(ray3d::Scale(f.xAxis, ss->solidPickA),
                                        ray3d::Scale(f.yAxis, ss->solidPickB)));
       }
-      PushRubberSegViewRel(rubberLines, b.x, b.y, tip.x, tip.y, 0., 0., static_cast<float>(b.z),
-                           static_cast<float>(tip.z));
+      PushRubberSegViewRel(rubberLines, b.x, b.y, tip.x, tip.y, 0., 0., b.z,
+                           static_cast<double>(tip.z));
     }
   }
 
@@ -703,7 +703,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
         if (brep::TessellateEdges(g, kSolidChordToleranceFt, &segs, &why)) {
           for (std::size_t i = 0; i + 5 < segs.size(); i += 6)
             PushRubberSegViewRel(rubberLines, segs[i], segs[i + 1], segs[i + 3], segs[i + 4], 0., 0.,
-                                 static_cast<float>(segs[i + 2]), static_cast<float>(segs[i + 5]));
+                                 static_cast<double>(segs[i + 2]), segs[i + 5]);
         }
       }
     }
@@ -711,7 +711,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       const ucs::Ucs& pl = es->profiles.front().plane;
       const ray3d::Vec3 tip = ray3d::Add(pl.origin, ray3d::Scale(pl.zAxis, es->heightPick));
       PushRubberSegViewRel(rubberLines, pl.origin.x, pl.origin.y, tip.x, tip.y, 0., 0.,
-                           static_cast<float>(pl.origin.z), static_cast<float>(tip.z));
+                           static_cast<double>(pl.origin.z), tip.z);
     }
   }
 
@@ -724,7 +724,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       if (brep::TessellateEdges(ghost, kSolidChordToleranceFt, &segs, &why)) {
         for (std::size_t i = 0; i + 5 < segs.size(); i += 6)
           PushRubberSegViewRel(rubberLines, segs[i], segs[i + 1], segs[i + 3], segs[i + 4], 0., 0.,
-                               static_cast<float>(segs[i + 2]), static_cast<float>(segs[i + 5]));
+                               static_cast<double>(segs[i + 2]), segs[i + 5]);
       }
     }
     ray3d::Vec3 anchor{};
@@ -740,7 +740,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     if (haveAxis) {
       const ray3d::Vec3 tip = ray3d::Add(anchor, ray3d::Scale(axis, pps->distPick));
       PushRubberSegViewRel(rubberLines, anchor.x, anchor.y, tip.x, tip.y, 0., 0.,
-                           static_cast<float>(anchor.z), static_cast<float>(tip.z));
+                           static_cast<double>(anchor.z), tip.z);
     }
   }
 
@@ -748,8 +748,8 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     if (rvs->axisStartSet && rvs->phase != stepengine::RevolvePhase::WaitAxisStart) {
       const ray3d::Vec3& a = rvs->axisStart;
       const ray3d::Vec3& b = rvs->axisEnd;
-      PushRubberSegViewRel(rubberLines, a.x, a.y, b.x, b.y, 0., 0., static_cast<float>(a.z),
-                           static_cast<float>(b.z));
+      PushRubberSegViewRel(rubberLines, a.x, a.y, b.x, b.y, 0., 0., a.z,
+                           static_cast<double>(b.z));
     }
     if (rvs->phase == stepengine::RevolvePhase::WaitAngle) {
       std::vector<brep::Solid> ghosts;
@@ -760,7 +760,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
           if (brep::TessellateEdges(g, kSolidChordToleranceFt, &segs, &why)) {
             for (std::size_t i = 0; i + 5 < segs.size(); i += 6)
               PushRubberSegViewRel(rubberLines, segs[i], segs[i + 1], segs[i + 3], segs[i + 4], 0., 0.,
-                                   static_cast<float>(segs[i + 2]), static_cast<float>(segs[i + 5]));
+                                   static_cast<double>(segs[i + 2]), segs[i + 5]);
           }
         }
       }
@@ -776,7 +776,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       if (brep::TessellateEdges(g, kSolidChordToleranceFt, &segs, &why)) {
         for (std::size_t i = 0; i + 5 < segs.size(); i += 6)
           PushRubberSegViewRel(rubberLines, segs[i], segs[i + 1], segs[i + 3], segs[i + 4], 0., 0.,
-                               static_cast<float>(segs[i + 2]), static_cast<float>(segs[i + 5]));
+                               static_cast<double>(segs[i + 2]), segs[i + 5]);
       }
     }
   }
@@ -790,7 +790,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       if (brep::TessellateEdges(g, kSolidChordToleranceFt, &segs, &why)) {
         for (std::size_t i = 0; i + 5 < segs.size(); i += 6)
           PushRubberSegViewRel(rubberLines, segs[i], segs[i + 1], segs[i + 3], segs[i + 4], 0., 0.,
-                               static_cast<float>(segs[i + 2]), static_cast<float>(segs[i + 5]));
+                               static_cast<double>(segs[i + 2]), segs[i + 5]);
       }
     }
   }
@@ -798,8 +798,8 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   if (const auto* sls = cmd.sessionAs<stepengine::SliceSession>()) {
     using SP = stepengine::SlicePhase;
     auto seg = [&](const ray3d::Vec3& a, const ray3d::Vec3& b) {
-      PushRubberSegViewRel(rubberLines, a.x, a.y, b.x, b.y, 0., 0., static_cast<float>(a.z),
-                           static_cast<float>(b.z));
+      PushRubberSegViewRel(rubberLines, a.x, a.y, b.x, b.y, 0., 0., a.z,
+                           static_cast<double>(b.z));
     };
     if (sls->phase == SP::WaitP3 || sls->phase == SP::WaitKeepSide)
       seg(sls->p1, sls->p2);
@@ -820,15 +820,15 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
       if (brep::TessellateEdges(ghost, kSolidChordToleranceFt, &segs, &why)) {
         for (std::size_t i = 0; i + 5 < segs.size(); i += 6)
           PushRubberSegViewRel(rubberLines, segs[i], segs[i + 1], segs[i + 3], segs[i + 4], 0., 0.,
-                               static_cast<float>(segs[i + 2]), static_cast<float>(segs[i + 5]));
+                               static_cast<double>(segs[i + 2]), segs[i + 5]);
       }
     }
   }
 
   if (const auto* rcs = cmd.sessionAs<stepengine::RevcloudSession>();
       rcs && rcs->phase == stepengine::RevcloudPhase::WaitNextPoint) {
-    const float rz = static_cast<float>(rcs->z);
-    std::vector<float> bulge;
+    const double rz = rcs->z;
+    std::vector<double> bulge;
     const std::vector<double> xy = CadRevcloudPreviewPolyline(cmd, curX, curY, &bulge);
     if (xy.empty()) {
       const auto& dr = rcs->draft;
@@ -868,13 +868,13 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
     double gz = static_cast<double>(CadCommitElevation(cmd));
     const std::size_t n = prs->draftVerts.size();
     if (n >= 3) {
-      const float lastX = static_cast<float>(prs->draftVerts[n - 3]);
-      const float lastY = static_cast<float>(prs->draftVerts[n - 2]);
-      const float lastZ = static_cast<float>(prs->draftVerts[n - 1]);
-      float wx = static_cast<float>(curX);
-      float wy = static_cast<float>(curY);
-      float wz = static_cast<float>(gz);
-      const float targetZ = static_cast<float>(gz);
+      const double lastX = prs->draftVerts[n - 3];
+      const double lastY = prs->draftVerts[n - 2];
+      const double lastZ = prs->draftVerts[n - 1];
+      double wx = curX;
+      double wy = curY;
+      double wz = gz;
+      const double targetZ = gz;
       if (!cmd.viewportSnapPickValid)
         ApplyPipeRunCompassFromAnchor(cmd, lastX, lastY, &wx, &wy, /*compass=*/true, lastZ, targetZ, &wz);
       gx = static_cast<double>(wx);
@@ -904,7 +904,7 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
         if (brep::TessellateEdges(*gs, kSolidChordToleranceFt, &segs, &why)) {
           for (std::size_t i = 0; i + 5 < segs.size(); i += 6)
             PushRubberSegViewRel(rubberLines, segs[i], segs[i + 1], segs[i + 3], segs[i + 4], 0., 0.,
-                                 static_cast<float>(segs[i + 2]), static_cast<float>(segs[i + 5]));
+                                 static_cast<double>(segs[i + 2]), segs[i + 5]);
         }
       }
     }
@@ -923,13 +923,13 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
                                     ? static_cast<std::size_t>(hs->hoverRegion.loopStart[k + 1]) : v.size() / 3;
         for (std::size_t i = first, j = end - 1; i < end; j = i++)
           PushRubberSegViewRel(rubberLines, v[j * 3], v[j * 3 + 1], v[i * 3], v[i * 3 + 1], 0., 0.,
-                               static_cast<float>(v[j * 3 + 2]), static_cast<float>(v[i * 3 + 2]));
+                               static_cast<double>(v[j * 3 + 2]), v[i * 3 + 2]);
       }
       const std::vector<double>& p = hs->hoverPattern;
       if (p.size() <= 20000u * 6u)
         for (std::size_t i = 0; i + 5 < p.size(); i += 6)
           PushRubberSegViewRel(rubberLines, p[i], p[i + 1], p[i + 3], p[i + 4], 0., 0.,
-                               static_cast<float>(p[i + 2]), static_cast<float>(p[i + 5]));
+                               static_cast<double>(p[i + 2]), p[i + 5]);
     }
   }
 
@@ -938,6 +938,6 @@ void AppendCadDraftRubberLines(AppCommandState& cmd, double curX, double curY, b
   // no local pick state at all.
   if (const auto* ec = cmd.sessionAs<stepengine::ExtractCenterlineSession>(); ec && ec->hoverValid) {
     PushRubberSegViewRel(rubberLines, ec->p0X, ec->p0Y, ec->p1X, ec->p1Y, 0., 0.,
-                         static_cast<float>(ec->p0Z), static_cast<float>(ec->p1Z));
+                         static_cast<double>(ec->p0Z), ec->p1Z);
   }
 }

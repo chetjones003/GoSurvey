@@ -937,7 +937,7 @@ void EditorWindow::ShowFeatureLineElevations() {
     bool applied = false;
     if (ok && std::isfinite(value) && value >= std::numeric_limits<float>::lowest() &&
         value <= std::numeric_limits<float>::max()) {
-      if (item->column() == 1) applied = SetFeatureLinePointElevation(m_State, fl, point, static_cast<float>(value), m_Log);
+      if (item->column() == 1) applied = SetFeatureLinePointElevation(m_State, fl, point, value, m_Log);
       else if (item->column() == 3) applied = SetFeatureLineGradeBack(m_State, fl, point, value, m_Log);
       else if (item->column() == 4) applied = SetFeatureLineGradeAhead(m_State, fl, point, value, m_Log);
     }
@@ -957,7 +957,7 @@ void EditorWindow::ShowFeatureLineElevations() {
     bool ok = false; const double delta = QInputDialog::getDouble(this, "Raise / lower elevations", "Elevation change", 0.0, -1.0e9, 1.0e9, 3, &ok);
     if (!ok || !ensureCurrent()) return;
     const int featureIndex = FindEntityIndexById(m_State.drawing.featureLineAttrs, feature->currentData().toULongLong());
-    const bool changed = featureIndex >= 0 && RaiseFeatureLineElevations(m_State, featureIndex + 1, static_cast<float>(delta), m_Log);
+    const bool changed = featureIndex >= 0 && RaiseFeatureLineElevations(m_State, featureIndex + 1, delta, m_Log);
     if (changed) Refresh();
     fill();
     status->setText(changed ? "Feature line elevations adjusted." : featureIndex < 0
@@ -992,7 +992,7 @@ void EditorWindow::ShowFeatureLineElevations() {
     form.addRow(&buttons);
     if (input.exec() != QDialog::Accepted || !ensureCurrent()) return;
     const bool changed = InsertFeatureLineElevationPoint(m_State, featureIndex + 1, station.value(),
-                                                        static_cast<float>(elevation.value()), m_Log);
+                                                        elevation.value(), m_Log);
     if (changed) Refresh();
     fill();
     status->setText(changed ? "Elevation point inserted." :

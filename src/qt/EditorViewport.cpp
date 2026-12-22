@@ -66,7 +66,7 @@ namespace {
 // The camera a sheet viewport looks at the model through.
 static Camera PaperViewportCamera(const Viewport& viewport, const DrawingContent& drawing) {
   Camera camera = Camera::Plan(viewport.modelCenterX - drawing.worldDocumentOriginX,
-      viewport.modelCenterY - drawing.worldDocumentOriginY, viewport.safeScale() * viewport.paperHIn * 0.5f);
+      viewport.modelCenterY - drawing.worldDocumentOriginY, static_cast<float>(viewport.safeScale() * viewport.paperHIn * 0.5));
   camera.azimuthDeg = viewport.camAzimuthDeg;
   camera.elevationDeg = viewport.camElevationDeg;
   camera.rollDeg = viewport.camRollDeg;
@@ -151,7 +151,7 @@ static void AppendDashedPreviewSegment(std::vector<float>& lines, double ax, dou
 
 static void AppendHighlightFloatVerts(const std::vector<float>& batch, std::vector<double>* out) {
   out->reserve(out->size() + batch.size());
-  for (float v : batch)
+  for (double v : batch)
     out->push_back(static_cast<double>(v));
 }
 
@@ -163,7 +163,7 @@ static bool SelectionIncludesPdfUnderlay(const AppCommandState& st, int index) {
   return false;
 }
 
-static void AppendModifyPdfGhostPreviews(const AppCommandState& st, float curX, float curY,
+static void AppendModifyPdfGhostPreviews(const AppCommandState& st, double curX, double curY,
                                          std::vector<PdfAttachment>* ghosts) {
   assert(ghosts != nullptr);
   if (ghosts == nullptr)
@@ -364,12 +364,12 @@ bool EditorViewport::DrawPaperViewportClipMask(const QPainterPath& path, int fra
     return false;
   std::vector<float> vertices;
   const QList<QPolygonF> polygons = path.toFillPolygons();
-  const float dpr = static_cast<float>(devicePixelRatioF());
+  const double dpr = devicePixelRatioF();
   auto pushPoint = [&](const QPointF& point) {
-    const float x = static_cast<float>(point.x()) * dpr;
-    const float y = static_cast<float>(point.y()) * dpr;
-    vertices.push_back(2.f * x / static_cast<float>(framebufferWidth) - 1.f);
-    vertices.push_back(1.f - 2.f * y / static_cast<float>(framebufferHeight));
+    const double x = static_cast<double>(point.x()) * dpr;
+    const double y = point.y() * dpr;
+    vertices.push_back(static_cast<float>(2.0 * x / framebufferWidth - 1.0));
+    vertices.push_back(static_cast<float>(1.0 - 2.0 * y / framebufferHeight));
   };
   for (QPolygonF polygon : polygons) {
     if (polygon.size() > 1 && QLineF(polygon.front(), polygon.back()).length() < 1.e-4)
@@ -549,7 +549,7 @@ void EditorViewport::paintGL() {
       !m_State.pendingThumbnailPath.empty()) {
     // Render the capture first, then repaint the live view before the widget presents the frame.
     float thumbnailZoom = m_State.viewportZoom;
-    const auto camera = RecentDrawingCamera(m_State, static_cast<float>(w) / h, &thumbnailZoom);
+    const auto camera = RecentDrawingCamera(m_State, static_cast<float>(w) / static_cast<float>(h), &thumbnailZoom);
     const QScopedValueRollback<double> panX(m_State.viewportPanX, camera.targetX);
     const QScopedValueRollback<double> panY(m_State.viewportPanY, camera.targetY);
     const QScopedValueRollback<double> panZ(m_State.viewportPanZ, camera.targetZ);
@@ -590,8 +590,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     const Camera paperCamera = CadSheetCamera(m_State);
     auto paperPoint = [&](double x, double y) {
-      float sx = 0.f, sy = 0.f;
-      paperCamera.WorldToScreen(x, y, 0.f, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+      double sx = 0.0, sy = 0.0;
+      paperCamera.WorldToScreen(x, y, 0.f, width(), height(), &sx, &sy);
       return QPointF(sx, sy);
     };
     RefreshSolidDisplayGeometry(m_State);  // a drawing opened on a layout has built none yet
@@ -675,7 +675,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       tuning.bgR = paper ? 0.957f : 0.09f; tuning.bgG = paper ? 0.957f : 0.105f; tuning.bgB = paper ? 0.949f : 0.12f;
       m_Renderer->SetSize(viewW, viewH);
       m_Renderer->RenderScene(camera, viewW, viewH, m_State.drawing.userLinesFlat, m_State.drawing.userCirclesCxCyZR,
-          m_State.cadGpuCacheRevision + m_RenderRevision, {}, nullptr, 6.f, nullptr, nullptr, nullptr, nullptr,
+          m_State.cadGpuCacheRevision + m_RenderRevision, {}, nullptr, 6.0, nullptr, nullptr, nullptr, nullptr,
           nullptr, nullptr, nullptr, &m_State.drawing.userLineAttrs, &m_State.drawing.userCircleAttrs, &ext, false,
           &m_State.drawing.drawingLayerTable, tuning, &m_State.drawing.pdfAttachments, -1, &m_State.drawing.cadFilledRegions,
           &m_State.drawing.cadFilledRegionAttrs, &m_State.drawing.cadMeshes, &m_State.drawing.cadMeshAttrs,
@@ -716,31 +716,31 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         m_PointerInside && trimHover &&
         trimHover->phase == stepengine::TrimPhase::CuttingLine_WaitP1 &&
         InModel()) {
-      const float x = static_cast<float>(m_Cursor.x), y = static_cast<float>(m_Cursor.y);
+      const double x = m_Cursor.x, y = m_Cursor.y;
       CadTrimAppendCutLineRemovedPreview(m_State, x, y, x, y, x, y, &trimRemovalLines);
     }
     if (const auto* trimQuick = m_State.sessionAs<stepengine::TrimSession>(); m_PointerInside && trimQuick && InModel()) {
-      const auto ray = camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
-          static_cast<float>(width()), static_cast<float>(height()));
+      const auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
+          width(), height());
       CadTrimAppendQuickPreview(m_State, m_Cursor.x, m_Cursor.y, CadViewIsPlan(m_State) ? nullptr : &ray, &trimRemovalLines);
       if (trimQuick->phase == stepengine::TrimPhase::Quick && trimQuick->fence)
-        AppendDashedPreviewSegment(rubber, static_cast<float>(trimQuick->fenceX), static_cast<float>(trimQuick->fenceY), 0.f,
-            static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y), 0.f, camera.orthoHalfH, h);
+        AppendDashedPreviewSegment(rubber, trimQuick->fenceX, trimQuick->fenceY, 0.0,
+            static_cast<double>(m_Cursor.x), m_Cursor.y, 0.f, camera.orthoHalfH, h);
     }
     if (const auto* trimSess = m_State.sessionAs<stepengine::TrimSession>();
         trimSess && trimSess->phase == stepengine::TrimPhase::CuttingLine_WaitP2 &&
         InModel()) {
-      float p2x = static_cast<float>(m_Cursor.x);
-      float p2y = static_cast<float>(m_Cursor.y);
-      float p2z = m_State.viewportSnapPickValid ? static_cast<float>(m_State.viewportSnapPickLocalZ)
+      double p2x = m_Cursor.x;
+      double p2y = m_Cursor.y;
+      double p2z = m_State.viewportSnapPickValid ? static_cast<double>(m_State.viewportSnapPickLocalZ)
                                                 : m_State.uiCursorWorldZ;
       const bool trim3d = !CadViewIsPlan(m_State);
       if (trim3d) {
         ApplyOrthoConstrainFromAnchor(m_State, trimSess->cutInfP1x, trimSess->cutInfP1y,
             &p2x, &p2y, m_State.orthoMode, trimSess->cutInfP1z, p2z, &p2z);
       } else if (m_State.orthoMode) {
-        const float dx = p2x - trimSess->cutInfP1x;
-        const float dy = p2y - trimSess->cutInfP1y;
+        const double dx = p2x - trimSess->cutInfP1x;
+        const double dy = p2y - trimSess->cutInfP1y;
         if (std::fabs(dx) >= std::fabs(dy)) p2y = trimSess->cutInfP1y;
         else p2x = trimSess->cutInfP1x;
       }
@@ -752,11 +752,11 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
             {p2x, p2y, p2z}, &trimRemovalLines);
       } else {
         CadTrimAppendCutLineRemovedPreview(m_State, trimSess->cutInfP1x, trimSess->cutInfP1y,
-            p2x, p2y, .5f * (trimSess->cutInfP1x + p2x),
-            .5f * (trimSess->cutInfP1y + p2y), &trimRemovalLines);
+            p2x, p2y, .5 * (trimSess->cutInfP1x + p2x),
+            .5 * (trimSess->cutInfP1y + p2y), &trimRemovalLines);
       }
     }
-    BuildTransformPreview(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
+    BuildTransformPreview(m_State, m_Cursor.x, m_Cursor.y,
         &preview, &previewCircles, camera.orthoHalfH, h);
     BuildSelectionHighlight(m_State, &highlight, &highlightCircles);
     CadGizmoOverlay gizmoOverlay;
@@ -824,10 +824,10 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     tuning.visualStyle = EffectiveVisualStyle(m_State);
     tuning.smoothLineDisplay = m_State.gfxSmoothLineDisplay;
     const QColor background = ModelBackgroundColor();
-    tuning.bgR = static_cast<float>(background.redF());
-    tuning.bgG = static_cast<float>(background.greenF());
-    tuning.bgB = static_cast<float>(background.blueF());
-    tuning.paperInk = background.lightnessF() > 0.65f;
+    tuning.bgR = background.redF();
+    tuning.bgG = background.greenF();
+    tuning.bgB = background.blueF();
+    tuning.paperInk = background.lightnessF() > 0.65;
     if (editing) {  // the viewport's paper
       tuning.bgR = 0.957f; tuning.bgG = 0.957f; tuning.bgB = 0.949f;
       tuning.paperInk = true;
@@ -866,7 +866,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       m_RasterDrapeRevision = m_State.cadGpuCacheRevision;
       m_RasterDrapeRenderRevision = m_RenderRevision;
       for (const CadRasterImage& image : m_State.drawing.cadRasterImages) {
-        if (image.surfaceId == 0 || image.id == 0 || image.width <= 0.f || image.height <= 0.f) continue;
+        if (image.surfaceId == 0 || image.id == 0 || image.width <= 0.0 || image.height <= 0.0) continue;
         const CadLayerRow* imageLayer = FindDrawingLayerRowCi(m_State, image.layer);
         if (imageLayer && (!imageLayer->on || imageLayer->frozen)) continue;
         const auto surfaceIt = std::find_if(m_State.drawing.cadSurfaceAttrs.begin(), m_State.drawing.cadSurfaceAttrs.end(),
@@ -970,13 +970,13 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         pdfForRender.push_back(PdfRenderCopy(attachment));
       if (placingPdf) {
         PdfAttachment ghost = PdfRenderCopy(m_State.pdfAttachPreview);
-        ghost.insertX = static_cast<float>(m_Cursor.x);
-        ghost.insertY = static_cast<float>(m_Cursor.y);
+        ghost.insertX = m_Cursor.x;
+        ghost.insertY = m_Cursor.y;
         ghost.scale = m_State.pdfAttachScale;
         ghost.rotationDeg = m_State.pdfAttachRotDeg;
         pdfForRender.push_back(std::move(ghost));
       }
-      AppendModifyPdfGhostPreviews(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
+      AppendModifyPdfGhostPreviews(m_State, m_Cursor.x, m_Cursor.y,
                                    &pdfForRender);
       pdfAttachments = &pdfForRender;
     }
@@ -1023,8 +1023,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
   if (sheet) {
     const auto& layout = m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)];
     auto project = [&](double x, double y) {
-      float sx = 0, sy = 0;
-      overlayCamera.WorldToScreen(x, y, 0, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+      double sx = 0, sy = 0;
+      overlayCamera.WorldToScreen(x, y, 0, width(), height(), &sx, &sy);
       return QPointF(sx, sy);
     };
     const QPointF p0 = project(0, 0), p1 = project(layout.sheetWidthIn(), layout.sheetHeightIn());
@@ -1074,7 +1074,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
           inkPainter.setWindow(0, 0, w, h);
           inkPainter.setViewport(qRound(whole.left()) - area.left(), qRound(whole.top()) - area.top(), w, h);
           DrawQtViewportAnnotations(inkPainter, m_State, viewport, PaperViewportCamera(viewport, m_State.drawing),
-                                    static_cast<float>(w), static_cast<float>(h), m_AnnotationText,
+                                    w, h, m_AnnotationText,
                                     &viewport == editing ? preview : nullptr);
         }
         painter.drawImage(area.topLeft(), ink);
@@ -1223,9 +1223,9 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         const std::size_t b = static_cast<std::size_t>(ib) * 3;
         if (b + 1 >= layout.paperPolyVerts.size())
           break;
-        const float bulge = static_cast<std::size_t>(ia) < layout.paperPolyVertsBulge.size()
+        const double bulge = static_cast<std::size_t>(ia) < layout.paperPolyVertsBulge.size()
                                 ? layout.paperPolyVertsBulge[static_cast<std::size_t>(ia)]
-                                : 0.f;
+                                : 0.0;
         ForEachBulgeChord(layout.paperPolyVerts[a], layout.paperPolyVerts[a + 1], layout.paperPolyVerts[b],
                           layout.paperPolyVerts[b + 1], bulge, 16, [&](double, double, double bx, double by) {
                             polyline << project(bx, by);
@@ -1257,8 +1257,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         painter.drawLine(project(s.x0, s.y0), project(s.x1, s.y1));
       }
     }
-    const float pxPerInch = static_cast<float>(std::hypot(p1.x() - p0.x(), p1.y() - p0.y()) /
-        std::max(std::hypot(layout.sheetWidthIn(), layout.sheetHeightIn()), 1.e-6f));
+    const double pxPerInch = static_cast<double>(std::hypot(p1.x() - p0.x(), p1.y() - p0.y()) /
+        std::max(std::hypot(layout.sheetWidthIn(), layout.sheetHeightIn()), 1.0e-6));
     auto drawSheetMtext = [&](const CadAnnotation& a, bool behind = false) {
       painter.save();
       painter.translate(project(std::min(a.boxMinX, a.boxMaxX), std::max(a.boxMinY, a.boxMaxY)));
@@ -1272,8 +1272,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       DrawQtPaperTable(painter, m_State, layout.paperTables[i], attrs, project(0, 0), pxPerInch);
     }
     for (const auto& leader : layout.paperMultileaders) {  // issue #768: leader paths + label
-      const float arrowIn = std::max(m_State.drawing.activeMultileaderStyle.arrowSizeInches, 0.01f);
-      auto drawPath = [&](const std::vector<float>& pts) {
+      const double arrowIn = std::max(m_State.drawing.activeMultileaderStyle.arrowSizeInches, 0.01);
+      auto drawPath = [&](const std::vector<double>& pts) {
         for (std::size_t i = 0; i + 5 < pts.size(); i += 3)
           painter.drawLine(project(pts[i], pts[i + 1]), project(pts[i + 3], pts[i + 4]));
         const CadLeaderArrowHead arrow = CadMultileaderArrow(leader, pts, arrowIn);
@@ -1309,7 +1309,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       const QColor ink = pen.color();
       const QPointF origin = project(annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMinX : annotation.insX,
                                       annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMaxY : annotation.insY);
-      const float fontPx = std::clamp(annotation.plottedHeightInches * pxPerInch, 1.f, 160.f);
+      const float fontPx = static_cast<float>(std::clamp(annotation.plottedHeightInches * pxPerInch, 1.0, 160.0));
       if (annotation.kind == CadAnnotation::Kind::Table && annotation.tableCols > 0) {
         const QRectF box(project(annotation.boxMinX, annotation.boxMinY), project(annotation.boxMaxX, annotation.boxMaxY));
         const int rows = std::max(1, static_cast<int>((annotation.tableCells.size() + annotation.tableCols - 1) / annotation.tableCols));
@@ -1367,20 +1367,20 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     painter.save();
     if (editing) painter.setClipRect(ViewportScreenRect(*editing));
     if (!editing)
-      DrawQtModelAnnotations(painter, m_State, static_cast<float>(width()), static_cast<float>(height()),
+      DrawQtModelAnnotations(painter, m_State, width(), height(),
                              m_AnnotationText, preview);
-    DrawQtSurveyPoints(painter, m_State, static_cast<float>(width()), static_cast<float>(height()), preview);
+    DrawQtSurveyPoints(painter, m_State, width(), height(), preview);
     painter.restore();
   }
   if (thumbnail) {
-    CaptureRecentDrawingThumbnail(painter, w, h, paperSpace ? QColor::fromRgbF(.09, .105, .12) : ModelBackgroundColor());
+    CaptureRecentDrawingThumbnail(painter, w, h, paperSpace ? QColor::fromRgbF(.09f, .105f, .12f) : ModelBackgroundColor());
     return;
   }
   if (!paperSpace) {
     painter.save();
     if (editing) painter.setClipRect(ViewportScreenRect(*editing));
-    DrawQtTransformAnnotationPreviews(painter, m_State, static_cast<float>(m_Cursor.x),
-        static_cast<float>(m_Cursor.y), static_cast<float>(width()), static_cast<float>(height()));
+    DrawQtTransformAnnotationPreviews(painter, m_State, m_Cursor.x,
+        m_Cursor.y, width(), height());
     const Camera gripCamera = CadViewCamera(m_State);
     // Objects picked for Create Alignment from Objects are highlighted, not offered for grip editing (as Civil 3D).
     const bool pickingSources = m_State.active == AppCommandState::Kind::AlignmentFromObjects;
@@ -1426,9 +1426,9 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
               }
             }
             CadForEachPolylineArcMidGrip(m_State, selected.index,
-                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); gripShapes.push_back(1); });
+                [&](int, double x, double y, double z) { grips.push_back({x, y, z}); gripShapes.push_back(1); });
             CadForEachPolylineEdgeMidGrip(m_State, selected.index,  // issue #1624: edge stretch grips
-                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); gripShapes.push_back(1); });
+                [&](int, double x, double y, double z) { grips.push_back({x, y, z}); gripShapes.push_back(1); });
           }
           break;
         }
@@ -1489,7 +1489,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
             if (defIndex >= 0) {
               const auto& def = m_State.drawing.blockDefs[static_cast<std::size_t>(defIndex)];
               for (int grip = 0; grip < CadBlockDynGripCount(def); ++grip) {
-                float x = 0.f, y = 0.f, z = 0.f;
+                double x = 0.0, y = 0.0, z = 0.0;
                 if (CadBlockDynGripShownOnInsert(grip) && CadBlockDynGripWorld(def, ref, grip, &x, &y, &z))
                   grips.push_back({x, y, z});
               }
@@ -1504,7 +1504,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
             if (ann.kind == CadAnnotation::Kind::Text || CadMtextHasFrameGrips(ann)) {
               if (m_State.mtextRichEditorOpen && !m_State.mtextRichEditorPaper &&
                   m_State.mtextRichEditorAnnIndex == selected.index) break;
-              float x = ann.insX, y = ann.insY;
+              double x = ann.insX, y = ann.insY;
               if (CadMtextHasFrameGrips(ann)) CadMtextInsertionFromBox(ann, &x, &y);
               grips.push_back(CadAnnotationPlaneToLocal(ann, x, y));
             } else if (ann.kind == CadAnnotation::Kind::Mtext || ann.kind == CadAnnotation::Kind::Table) {
@@ -1512,7 +1512,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
                        {ann.boxMaxX, ann.boxMaxY, 0}, {ann.boxMinX, ann.boxMaxY, 0}};
               if (ann.surveyPointLabelForId >= 0) grips.push_back({ann.insX, ann.insY, 0});
             } else if (ann.kind == CadAnnotation::Kind::DimAligned || ann.kind == CadAnnotation::Kind::DimLinear) {
-              float sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
+              double sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
               if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length)) {
                 double labelX = 0.0, labelY = 0.0;  // the label as drawn (issue #1676)
                 CadDimModelSpaceLabelPosition(m_State, ann, &labelX, &labelY);
@@ -1533,9 +1533,9 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       // its first grip would be.
       if (CadEntityGripEditLocked(m_State, selected, nullptr)) {
         if (grips.empty()) continue;
-        float x = 0.f, y = 0.f;
+        double x = 0.0, y = 0.0;
         gripCamera.WorldToScreen(grips.front().x, grips.front().y, grips.front().z,
-            static_cast<float>(width()), static_cast<float>(height()), &x, &y);
+            width(), height(), &x, &y);
         if (std::isfinite(x) && std::isfinite(y)) PaintLockedObjectBadge(painter, x, y);
         continue;
       }
@@ -1553,8 +1553,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
           std::array<QPointF, 3> s{};
           const std::array<alignment::Point2, 3> w{cd.pc, cd.pi, cd.pt};
           for (std::size_t k = 0; k < w.size(); ++k) {
-            float sx = 0.f, sy = 0.f;
-            gripCamera.WorldToScreen(w[k].x, w[k].y, 0.0, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+            double sx = 0.0, sy = 0.0;
+            gripCamera.WorldToScreen(w[k].x, w[k].y, 0.0, width(), height(), &sx, &sy);
             s[k] = QPointF(sx, sy);
           }
           painter.drawPolyline(s.data(), static_cast<int>(s.size()));
@@ -1567,9 +1567,9 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       const QColor halo = darkTheme ? QColor(10, 15, 20, 220) : QColor(255, 255, 255, 220);
       painter.setRenderHint(QPainter::Antialiasing, true);
       for (std::size_t i = 0; i < grips.size(); ++i) {
-        float fx = 0.f, fy = 0.f;
+        double fx = 0.0, fy = 0.0;
         gripCamera.WorldToScreen(grips[i].x, grips[i].y, grips[i].z,
-            static_cast<float>(width()), static_cast<float>(height()), &fx, &fy);
+            width(), height(), &fx, &fy);
         if (!std::isfinite(fx) || !std::isfinite(fy)) continue;
         const qreal x = std::floor(fx) + 0.5;
         const qreal y = std::floor(fy) + 0.5;
@@ -1676,9 +1676,9 @@ void EditorViewport::CaptureRecentDrawingThumbnail(QPainter& painter, int width,
   const auto fileName = thumbs::ThumbFileName(path);
   const auto thumbnailPath = (thumbnailDir / fileName).u8string();
   RenderTuning tuning;
-  tuning.bgR = static_cast<float>(background.redF());
-  tuning.bgG = static_cast<float>(background.greenF());
-  tuning.bgB = static_cast<float>(background.blueF());
+  tuning.bgR = background.redF();
+  tuning.bgG = background.greenF();
+  tuning.bgB = background.blueF();
   bool saved = false;
   painter.beginNativePainting();
   {
@@ -1719,7 +1719,7 @@ QColor EditorViewport::ModelBackgroundColor() const {
 
 // REQ-450: crosshair arms plus a central pickbox; an object-selection step keeps the pickbox only.
 void EditorViewport::DrawCursor(QPainter& painter) {
-  const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, static_cast<float>(width()), static_cast<float>(height()));
+  const ViewportCursorShape shape = ViewportCursorShapeFor(m_State, width(), height());
   const QColor color = QColor::fromRgbF(std::clamp(m_State.viewportCrosshairR, 0.f, 1.f),
                                         std::clamp(m_State.viewportCrosshairG, 0.f, 1.f),
                                         std::clamp(m_State.viewportCrosshairB, 0.f, 1.f));
@@ -1731,9 +1731,9 @@ void EditorViewport::DrawCursor(QPainter& painter) {
   double y = std::floor(m_Last.y()) + 0.5;
   if ((m_Snap.valid || m_Tracking.valid) && (m_SurveyPointGripDrag || !ViewportIsObjectSelectionStep(m_State))) {
     const Camera camera = CadViewCamera(m_State);
-    float sx = 0.f, sy = 0.f;
+    double sx = 0.0, sy = 0.0;
     camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z,
-        static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+        width(), height(), &sx, &sy);
     if (std::isfinite(sx) && std::isfinite(sy)) {
       x = std::floor(static_cast<double>(sx)) + 0.5;
       y = std::floor(static_cast<double>(sy)) + 0.5;
@@ -1775,15 +1775,15 @@ void EditorViewport::leaveEvent(QEvent* event) {
 }
 
 bool EditorViewport::WorldPoint(QPointF point, ray3d::Vec3& world) const {
-  const auto ray = CadViewCamera(m_State).ScreenRay(static_cast<float>(point.x()),
-      static_cast<float>(point.y()), static_cast<float>(width()), static_cast<float>(height()));
+  const auto ray = CadViewCamera(m_State).ScreenRay(point.x(),
+      point.y(), width(), height());
   return ray3d::RayPlaneIntersect(ray, CadActiveWorkPlane(m_State), &world);
 }
 
 QRectF EditorViewport::ViewportScreenRect(const Viewport& viewport) const {
   const Camera camera = CadSheetCamera(m_State);
-  float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
-  const float w = static_cast<float>(width()), h = static_cast<float>(height());
+  double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
+  const double w = width(), h = height();
   camera.WorldToScreen(viewport.paperXIn, viewport.paperYIn, 0.f, w, h, &ax, &ay);
   camera.WorldToScreen(viewport.paperXIn + viewport.paperWIn, viewport.paperYIn + viewport.paperHIn, 0.f, w, h, &bx, &by);
   return QRectF(QPointF(ax, ay), QPointF(bx, by)).normalized();
@@ -1802,8 +1802,8 @@ bool EditorViewport::SheetTextAt(QPointF point) const {
   PaperEntityRef picked;
   return WorldPoint(point, at) &&
          PickPaperEntityAt(m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)],
-                           static_cast<float>(at.x), static_cast<float>(at.y),
-                           CadViewCamera(m_State).orthoHalfH * 8.f / static_cast<float>(std::max(1, height())), &picked) &&
+                           static_cast<double>(at.x), at.y,
+                           CadViewCamera(m_State).orthoHalfH * 8.f / std::max(1, height()), &picked) &&
          picked.type == PaperEntityRef::Type::Text;
 }
 
@@ -1818,8 +1818,8 @@ bool EditorViewport::ViewPoint(QPointF point, ray3d::Vec3& world) const {
 }
 
 bool EditorViewport::CameraPoint(const Camera& camera, QPointF point, ray3d::Vec3& world) const {
-  const auto ray = camera.ScreenRay(static_cast<float>(point.x()), static_cast<float>(point.y()),
-      static_cast<float>(width()), static_cast<float>(height()));
+  const auto ray = camera.ScreenRay(point.x(), point.y(),
+      width(), height());
   return ray3d::RayPlaneIntersect(ray, {{camera.targetX, camera.targetY, camera.targetZ}, camera.ForwardWorld()}, &world);
 }
 
@@ -1916,8 +1916,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
              (m_State.active == AppCommandState::Kind::None && ViewPoint(m_Last, m_Cursor)))) {
     const ray3d::Vec3 rawCursor = m_Cursor;
     const Camera camera = CadViewCamera(m_State);
-    auto ray = camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
-        static_cast<float>(width()), static_cast<float>(height()));
+    auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
+        width(), height());
     const auto overrideKind = static_cast<CadSnap::Kind>(m_State.objectSnapKindOverrideKind);
     const auto* onlyKind = m_State.objectSnapKindOverrideValid ? &overrideKind : nullptr;
     const bool gripActive = m_State.entityGripMoveActive || m_State.dimGripMoveActive || m_State.mtextGripMoveActive;
@@ -1935,22 +1935,22 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
                                 // HATCH picks an area: a snap would move the pick onto its boundary.
                                 m_State.active != AppCommandState::Kind::Hatch;
     m_Snap = midCmdUsesSnap ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State,
-        true, CadSnap::WorldToleranceFromPixels(static_cast<float>(std::max(1, height())),
+        true, CadSnap::WorldToleranceFromPixels(std::max(1, height()),
             camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f), exclude,
         &ray, onlyKind) : CadSnap::Hit{};
     if (gripActive && !objectSelectionStep) {
-      const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), m_Last.x(), m_Last.y()};
+      const CadSnap::GripSnapView view{camera, width(), height(), m_Last.x(), m_Last.y()};
       const CadSnap::Hit gripSnap = CadSnap::FindGripSnap(m_Cursor.x, m_Cursor.y, m_State,
-          camera.orthoHalfH * m_State.objectSnapAperturePx / static_cast<float>(std::max(1, height())), {}, &view);
+          camera.orthoHalfH * m_State.objectSnapAperturePx / std::max(1, height()), {}, &view);
       if (gripSnap.valid && (!m_Snap.valid || CadSnap::Priority(gripSnap.kind) > CadSnap::Priority(m_Snap.kind)))
         m_Snap = gripSnap;
     }
     // The pick lands where the cursor showed it: on a tracking path when it was locked to one.
     ApplyObjectTracking(midCmdUsesSnap, CadSnap::WorldToleranceFromPixels(
-        static_cast<float>(std::max(1, height())), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
+        std::max(1, height()), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
     if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
     else if (m_State.entityGripMoveActive && !m_Tracking.valid) {
-      float orthoX = static_cast<float>(m_Cursor.x), orthoY = static_cast<float>(m_Cursor.y);
+      double orthoX = m_Cursor.x, orthoY = m_Cursor.y;
       ApplyOrthoConstrainFromAnchor(m_State, m_State.entityGripAnchorX, m_State.entityGripAnchorY,
           &orthoX, &orthoY, m_State.orthoMode);
       m_Cursor.x = orthoX; m_Cursor.y = orthoY;
@@ -1961,10 +1961,10 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     m_State.viewportSnapPickLocalY = m_Cursor.y;
     m_State.viewportSnapPickLocalZ = m_Cursor.z;
     m_State.resolvedPointZValid = true;
-    m_State.resolvedPointZ = static_cast<float>(m_Cursor.z);
-    m_State.uiCursorWorldX = static_cast<float>(CadCoord::WorldXFromLocal(m_State, m_Cursor.x));
-    m_State.uiCursorWorldY = static_cast<float>(CadCoord::WorldYFromLocal(m_State, m_Cursor.y));
-    m_State.uiCursorWorldZ = static_cast<float>(m_Cursor.z);
+    m_State.resolvedPointZ = m_Cursor.z;
+    m_State.uiCursorWorldX = CadCoord::WorldXFromLocal(m_State, m_Cursor.x);
+    m_State.uiCursorWorldY = CadCoord::WorldYFromLocal(m_State, m_Cursor.y);
+    m_State.uiCursorWorldZ = m_Cursor.z;
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
     if (cursorChanged) cursorChanged(m_Cursor.x, m_Cursor.y, m_Cursor.z);
     if (midCmdUsesSnap) {  // a pick spends the tracking points; the next point starts clean
@@ -2003,9 +2003,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     const auto route = ViewportClickRouteFor(m_State);
     if (route == ViewportClickRoute::SelectionBox && stepengine::ActiveIsZoomRegionBox(m_State) &&
         !m_State.selBoxWaitingSecond) {
-      m_State.uiCursorWorldZ = static_cast<float>(rawCursor.z);
-      BeginSelectionBoxCorner(m_State, static_cast<float>(rawCursor.x), static_cast<float>(rawCursor.y),
-          static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()));
+      m_State.uiCursorWorldZ = rawCursor.z;
+      BeginSelectionBoxCorner(m_State, rawCursor.x, rawCursor.y,
+          m_Last.x(), m_Last.y());
       if (changed) changed();
       update();
       event->accept();
@@ -2016,8 +2016,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         m_State.active == AppCommandState::Kind::SectionPlane) {
       const auto* sp = m_State.sessionAs<stepengine::SectionPlaneSession>();
       if (sp && sp->phase == stepengine::SectionPlanePhase::WaitThroughPoint) {
-        SubmitSectionPlanePointPick(m_State, static_cast<float>(m_Cursor.x),
-            static_cast<float>(m_Cursor.y), m_Log);
+        SubmitSectionPlanePointPick(m_State, m_Cursor.x,
+            m_Cursor.y, m_Log);
         overlayHandled = true;
       } else {
         solidpick::Tolerance faceTol;
@@ -2031,13 +2031,13 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         (m_State.gizmoDragActive || !(event->modifiers() & Qt::ControlModifier))) {
       overlayHandled = SubmitGizmoClick(m_State, ray,
           static_cast<double>(CadSnap::WorldToleranceFromPixels(
-              static_cast<float>(height()), camera.orthoHalfH, kGizmoHandleGrabPx)), m_Log);
+              height(), camera.orthoHalfH, kGizmoHandleGrabPx)), m_Log);
     }
     if (!overlayHandled && route == ViewportClickRoute::IdleSelection &&
         !(event->modifiers() & Qt::ControlModifier)) {
       overlayHandled = SubmitSectionPlaneClick(m_State, ray,
           static_cast<double>(CadSnap::WorldToleranceFromPixels(
-              static_cast<float>(height()), camera.orthoHalfH, kGizmoHandleGrabPx)), m_Log);
+              height(), camera.orthoHalfH, kGizmoHandleGrabPx)), m_Log);
     }
     if (overlayHandled || route == ViewportClickRoute::GizmoHandlePick ||
         route == ViewportClickRoute::SubObjectFacePick) {
@@ -2053,12 +2053,12 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       if (annotationIndex >= 0 && static_cast<std::size_t>(annotationIndex) < m_State.drawing.cadAnnotations.size()) {
         CadAnnotation& annotation = m_State.drawing.cadAnnotations[static_cast<std::size_t>(annotationIndex)];
         auto screenDistanceSq = [&](double x, double y) {
-          float sx = 0.f, sy = 0.f;
+          double sx = 0.0, sy = 0.0;
           // Where its grips are drawn: in its own plane (issue #1700); a box drawn on the datum stays there.
           const bool inPlane = annotation.kind == CadAnnotation::Kind::Text || CadMtextHasFrameGrips(annotation) ||
               annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear;
           const ray3d::Vec3 q = inPlane ? CadAnnotationPlaneToLocal(annotation, x, y) : ray3d::Vec3{x, y, 0.0};
-          camera.WorldToScreen(q.x, q.y, q.z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+          camera.WorldToScreen(q.x, q.y, q.z, width(), height(), &sx, &sy);
           return std::pow(sx - m_Last.x(), 2) + std::pow(sy - m_Last.y(), 2);
         };
         double downX = m_Cursor.x, downY = m_Cursor.y;  // the press, in the annotation's plane coordinates
@@ -2068,10 +2068,10 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         } else if (annotation.kind == CadAnnotation::Kind::Text || annotation.kind == CadAnnotation::Kind::Mtext ||
                    annotation.kind == CadAnnotation::Kind::Table) {
           const bool insertionOnly = annotation.kind == CadAnnotation::Kind::Text || CadMtextHasFrameGrips(annotation);
-          float xs[] = {annotation.boxMinX, annotation.boxMaxX, annotation.boxMaxX, annotation.boxMinX, annotation.insX};
-          float ys[] = {annotation.boxMinY, annotation.boxMinY, annotation.boxMaxY, annotation.boxMaxY, annotation.insY};
+          double xs[] = {annotation.boxMinX, annotation.boxMaxX, annotation.boxMaxX, annotation.boxMinX, annotation.insX};
+          double ys[] = {annotation.boxMinY, annotation.boxMinY, annotation.boxMaxY, annotation.boxMaxY, annotation.insY};
           if (CadMtextHasFrameGrips(annotation)) CadMtextInsertionFromBox(annotation, &xs[4], &ys[4]);
-          const float moveX = xs[4], moveY = ys[4];
+          const double moveX = xs[4], moveY = ys[4];
           int grip = -1;
           double nearest = 100.0;
           for (int i = 0; !insertionOnly && i < 4; ++i) {
@@ -2091,7 +2091,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             m_State.mtextGripOrigBoxMinX = annotation.boxMinX; m_State.mtextGripOrigBoxMaxX = annotation.boxMaxX;
             m_State.mtextGripOrigBoxMinY = annotation.boxMinY; m_State.mtextGripOrigBoxMaxY = annotation.boxMaxY;
             m_State.mtextGripAnnotationIndex = annotationIndex; m_State.mtextGripCorner = grip;
-            m_State.mtextGripDownWorldX = static_cast<float>(downX); m_State.mtextGripDownWorldY = static_cast<float>(downY);
+            m_State.mtextGripDownWorldX = downX; m_State.mtextGripDownWorldY = downY;
             if (grip < 4) {
               const int opposite[] = {2, 3, 0, 1};
               m_State.mtextGripFixedCornerX = xs[opposite[grip]]; m_State.mtextGripFixedCornerY = ys[opposite[grip]];
@@ -2104,7 +2104,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             if (changed) changed(); update(); return;
           }
         } else if (annotation.kind == CadAnnotation::Kind::DimAligned || annotation.kind == CadAnnotation::Kind::DimLinear) {
-          float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, measure = 0.f;
+          double sx1 = 0.0, sy1 = 0.0, sx2 = 0.0, sy2 = 0.0, tx = 0.0, ty = 0.0, nx = 0.0, ny = 0.0, measure = 0.0;
           if (CadDimAnyGeometry(annotation, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &measure)) {
             double labelX = 0.0, labelY = 0.0;  // the label as drawn (issue #1676)
             CadDimModelSpaceLabelPosition(m_State, annotation, &labelX, &labelY);
@@ -2121,10 +2121,10 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
               m_State.dimGripOrigSignedOffset = annotation.dimSignedOffset;
               m_State.dimGripOrigExt1X = annotation.dimExt1X; m_State.dimGripOrigExt1Y = annotation.dimExt1Y;
               m_State.dimGripOrigExt2X = annotation.dimExt2X; m_State.dimGripOrigExt2Y = annotation.dimExt2Y;
-              m_State.dimGripOrigInsX = static_cast<float>(labelX); m_State.dimGripOrigInsY = static_cast<float>(labelY);
+              m_State.dimGripOrigInsX = labelX; m_State.dimGripOrigInsY = labelY;
               m_State.dimGripOrigTextUserPlaced = annotation.dimTextUserPlaced;
               m_State.dimGripDragNx = nx; m_State.dimGripDragNy = ny;
-              const float dmx = .5f * (sx1 + sx2), dmy = .5f * (sy1 + sy2);
+              const double dmx = .5 * (sx1 + sx2), dmy = .5 * (sy1 + sy2);
               m_State.dimGripTextAlongN = (annotation.insX - dmx) * nx + (annotation.insY - dmy) * ny;
               m_State.dimGripTextAlongT = (annotation.insX - dmx) * tx + (annotation.insY - dmy) * ty;
               m_State.dimGripDownWorldX = downX; m_State.dimGripDownWorldY = downY;
@@ -2139,8 +2139,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     const std::size_t labelLogBefore = m_Log.size();
     if (m_State.active == AppCommandState::Kind::None && !(event->modifiers() & Qt::ShiftModifier) &&
         !projectReadOnly() &&
-        TryBeginAlignmentLabelDrag(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-                                   camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())), &m_Log)) {
+        TryBeginAlignmentLabelDrag(m_State, m_Cursor.x, m_Cursor.y,
+                                   camera.orthoHalfH * 12.f / std::max(1, height()), &m_Log)) {
       m_GripMovedWithButton = false;  // REQ-492.5: a station label was grabbed, so the drag moves it
       if (changed) changed();
       update();
@@ -2155,8 +2155,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         !(event->modifiers() & Qt::ShiftModifier)) {
       const bool readOnly = projectReadOnly();
       const std::size_t logBefore = m_Log.size();
-      if (!readOnly && TryBeginEntityGripAtLocal(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-          camera.orthoHalfH * 12.f / static_cast<float>(std::max(1, height())), &m_Log)) {
+      if (!readOnly && TryBeginEntityGripAtLocal(m_State, m_Cursor.x, m_Cursor.y,
+          camera.orthoHalfH * 12.f / std::max(1, height()), &m_Log)) {
         m_GripMovedWithButton = false;
         if (changed) changed();
         update();
@@ -2169,7 +2169,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       }
     }
     if (m_State.showCreatePointsWindow && m_State.active == AppCommandState::Kind::None) {
-      const float pickTol = camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height()));
+      const double pickTol = camera.orthoHalfH * 16.f / std::max(1, height());
       const int hit = PickClosestSurveyPoint(m_State, rawCursor.x, rawCursor.y, pickTol,
           CadViewIsPlan(m_State) ? nullptr : &ray, camera.orthoHalfH);
       if (hit >= 0) {
@@ -2201,9 +2201,9 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         m_SelectionBeforeBox.clear();
         m_SurveySelectionBeforeBox.clear();
       } else if (SubmitViewportSelectionAccumulateClick(
-                     m_State, rawCursor.x, rawCursor.y, static_cast<float>(m_Last.x()),
-                     static_cast<float>(m_Last.y()), shift, ctrl, CadViewIsPlan(m_State) ? nullptr : &ray,
-                     static_cast<float>(width()), static_cast<float>(height()), camera.orthoHalfH, m_Log)) {
+                     m_State, rawCursor.x, rawCursor.y, m_Last.x(),
+                     m_Last.y(), shift, ctrl, CadViewIsPlan(m_State) ? nullptr : &ray,
+                     width(), height(), camera.orthoHalfH, m_Log)) {
         m_State.selBoxWaitingSecond = false;
         m_LeftDragSelection = false;
       } else if (m_State.selBoxWaitingSecond) {
@@ -2219,8 +2219,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
             CadViewIsPlan(m_State) ? nullptr : &ray);
         m_LeftDragSelection = false;
       } else {
-        BeginSelectionBoxCorner(m_State, static_cast<float>(rawCursor.x), static_cast<float>(rawCursor.y),
-            static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()));
+        BeginSelectionBoxCorner(m_State, rawCursor.x, rawCursor.y,
+            m_Last.x(), m_Last.y());
         m_SelectionPress = m_Last;
         m_LeftDragSelection = true;
       }
@@ -2241,12 +2241,12 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       request.rawX = m_Cursor.x; request.rawY = m_Cursor.y;
       request.orbitRay = CadViewIsPlan(m_State) ? nullptr : &ray;
       request.eyeRay = ray; request.eyeRayValid = true;
-      request.lineTol = camera.orthoHalfH * 16.f / static_cast<float>(std::max(1, height()));
+      request.lineTol = camera.orthoHalfH * 16.f / std::max(1, height());
       request.orthoHalfH = camera.orthoHalfH; request.viewportHeightPx = static_cast<float>(height());
       request.viewportWidthPx = static_cast<float>(width());
       request.screenX = m_Last.x(); request.screenY = m_Last.y();
       request.modelSpace = InModel();
-      const ViewportPickResult hit = ResolveViewportClickPick(m_State, request, request.lineTol * .5f);
+      const ViewportPickResult hit = ResolveViewportClickPick(m_State, request, request.lineTol * .5);
       if (hit.family != ViewportPickFamily::None) {
         SelectedEntity picked = hit.entity;
         if (hit.family == ViewportPickFamily::SurveyPoint && hit.surveyPointCandidates.size() > 1 &&
@@ -2342,8 +2342,8 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
         m_SurveySelectionBeforeBox = m_State.selectedSurveyPointIndices;
         m_HasSelectionBoxSnapshot = true;
         // The box opens on the press: a drag ends it on the release, a click waits for the second corner.
-        BeginSelectionBoxCorner(m_State, static_cast<float>(rawCursor.x), static_cast<float>(rawCursor.y),
-            static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()));
+        BeginSelectionBoxCorner(m_State, rawCursor.x, rawCursor.y,
+            m_Last.x(), m_Last.y());
         m_SelectionPress = m_Last;
         m_LeftDragSelection = true;
       }
@@ -2427,8 +2427,8 @@ void EditorViewport::mouseDoubleClickEvent(QMouseEvent* event) {
   }
   if (event->button() == Qt::LeftButton && m_State.active == AppCommandState::Kind::None) {
     const auto camera = CadViewCamera(m_State);
-    const auto ray = camera.ScreenRay(static_cast<float>(event->position().x()),
-        static_cast<float>(event->position().y()), static_cast<float>(width()), static_cast<float>(height()));
+    const auto ray = camera.ScreenRay(event->position().x(),
+        event->position().y(), width(), height());
     ray3d::Vec3 point;
     if (WorldPoint(event->position(), point) || ViewPoint(event->position(), point)) {
       const bool paper = m_State.activeSpaceIndex >= 0 &&
@@ -2438,11 +2438,11 @@ void EditorViewport::mouseDoubleClickEvent(QMouseEvent* event) {
       if (paper) {
         PaperEntityRef picked;
         const auto& layout = m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)];
-        if (PickPaperEntityAt(layout, static_cast<float>(point.x), static_cast<float>(point.y),
+        if (PickPaperEntityAt(layout, point.x, point.y,
             camera.orthoHalfH * 8.f / std::max(1, height()), &picked) && picked.type == PaperEntityRef::Type::Text)
           index = picked.index;
-      } else index = PickCadAnnotationAt(static_cast<float>(point.x), static_cast<float>(point.y), m_State,
-          camera.orthoHalfH, static_cast<float>(height()), &ray);
+      } else index = PickCadAnnotationAt(point.x, point.y, m_State,
+          camera.orthoHalfH, height(), &ray);
       if (index >= 0) {
         const auto& annotation = paper ? m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)].paperTexts[index]
                                        : m_State.drawing.cadAnnotations[index];
@@ -2472,8 +2472,8 @@ void EditorViewport::mouseDoubleClickEvent(QMouseEvent* event) {
   }
   // REQ-476 (D-2026-10-30-b): a double-click on a model-space table cell edits its text, as the paper cell does.
   if (InModel()) {
-    const float wx = static_cast<float>(m_Cursor.x);
-    const float wy = static_cast<float>(m_Cursor.y);
+    const double wx = m_Cursor.x;
+    const double wy = m_Cursor.y;
     for (int ti = static_cast<int>(m_State.drawing.cadTables.size()) - 1; ti >= 0; --ti) {
       const CadTable& table = m_State.drawing.cadTables[static_cast<std::size_t>(ti)];
       if (!m_State.hiddenEntityIds.empty() && static_cast<std::size_t>(ti) < m_State.drawing.cadTableAttrs.size() &&
@@ -2592,14 +2592,14 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
         !InFloatingModelSpace(m_State);
     if (paperTrimHover) {
       const auto& layout = m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)];
-      m_State.paperHoverValid = PickPaperEntityAt(layout, static_cast<float>(m_Cursor.x),
-          static_cast<float>(m_Cursor.y), camera.orthoHalfH * 8.f /
-              static_cast<float>(std::max(1, height())), &m_State.paperHover);
+      m_State.paperHoverValid = PickPaperEntityAt(layout, m_Cursor.x,
+          m_Cursor.y, camera.orthoHalfH * 8.f /
+              std::max(1, height()), &m_State.paperHover);
     } else {
       m_State.paperHoverValid = false;
     }
-    auto ray = camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
-        static_cast<float>(width()), static_cast<float>(height()));
+    auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
+        width(), height());
     const bool sectionGripDrag = m_State.sectionPlaneGripDrag >= 0;
     const auto overrideKind = static_cast<CadSnap::Kind>(m_State.objectSnapKindOverrideKind);
     const auto* onlyKind = m_State.objectSnapKindOverrideValid ? &overrideKind : nullptr;
@@ -2620,16 +2620,16 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     m_Snap = textMoveGrip ? FindGripMoveSnap(m_Last, m_Cursor,
         {true, SelectedEntity::Type::Annotation, m_State.mtextGripAnnotationIndex}) : midCmdUsesSnap
         ? CadSnap::FindBest(m_Cursor.x, m_Cursor.y, m_State, true,
-            CadSnap::WorldToleranceFromPixels(static_cast<float>(std::max(1, height())),
+            CadSnap::WorldToleranceFromPixels(std::max(1, height()),
                 camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f), {},
             &ray, onlyKind, &m_TrackHint)
         : CadSnap::Hit{};
     if (!midCmdUsesSnap || textMoveGrip) m_TrackHint = {};
     if (!textMoveGrip && !objectSelectionStep &&
         (!m_State.selection.empty() || !m_State.selectedSurveyPointIndices.empty()) && !m_State.selBoxWaitingSecond) {
-      const CadSnap::GripSnapView view{camera, static_cast<float>(width()), static_cast<float>(height()), m_Last.x(), m_Last.y()};
+      const CadSnap::GripSnapView view{camera, width(), height(), m_Last.x(), m_Last.y()};
       const CadSnap::Hit gripSnap = CadSnap::FindGripSnap(m_Cursor.x, m_Cursor.y, m_State,
-          camera.orthoHalfH * m_State.objectSnapAperturePx / static_cast<float>(std::max(1, height())), {}, &view);
+          camera.orthoHalfH * m_State.objectSnapAperturePx / std::max(1, height()), {}, &view);
       if (gripSnap.valid && (!m_Snap.valid || CadSnap::Priority(gripSnap.kind) > CadSnap::Priority(m_Snap.kind)))
         m_Snap = gripSnap;
     }
@@ -2640,7 +2640,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       auto hoverType = m_GripMenuType;
       auto hoverPoint = m_GripMenuPoint;
       const auto consider = [&](const SelectedEntity& selected, const ray3d::Vec3& point, int which) {
-        float sx = 0, sy = 0;
+        double sx = 0, sy = 0;
         camera.WorldToScreen(point.x, point.y, point.z, width(), height(), &sx, &sy);
         const double d2 = std::pow(sx - m_Last.x(), 2) + std::pow(sy - m_Last.y(), 2);
         if (std::isfinite(d2) && d2 <= nearest) {
@@ -2691,10 +2691,10 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
             const auto point = m_State.drawing.vertex(vi);
             consider(selected, {point.x, point.y, point.z}, vi - first);
           }
-          CadForEachPolylineArcMidGrip(m_State, selected.index, [&](int seg, float x, float y, float z) {
+          CadForEachPolylineArcMidGrip(m_State, selected.index, [&](int seg, double x, double y, double z) {
             consider(selected, {x, y, z}, kPolyBulgeGripBase + seg);
           });
-          CadForEachPolylineEdgeMidGrip(m_State, selected.index, [&](int seg, float x, float y, float z) {
+          CadForEachPolylineEdgeMidGrip(m_State, selected.index, [&](int seg, double x, double y, double z) {
             consider(selected, {x, y, z}, kPolyEdgeGripBase + seg);
           });
         }
@@ -2714,7 +2714,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       m_State.gripMenuHoverDwell.armed = false;
     }
     ApplyObjectTracking(midCmdUsesSnap && !textMoveGrip, CadSnap::WorldToleranceFromPixels(
-        static_cast<float>(std::max(1, height())), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
+        std::max(1, height()), camera.orthoHalfH, m_State.objectSnapAperturePx * 0.5f));
     ArmTrackingDwell();
     if (m_Snap.valid) m_Cursor = {m_Snap.x, m_Snap.y, m_Snap.z};
     m_State.viewportSnapPickValid = m_Snap.valid;
@@ -2722,13 +2722,13 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     m_State.viewportSnapPickLocalY = m_Cursor.y;
     m_State.viewportSnapPickLocalZ = m_Cursor.z;
     if (m_Snap.valid) m_State.viewportSnapPickKind = static_cast<int>(m_Snap.kind);
-    m_State.uiCursorWorldX = static_cast<float>(CadCoord::WorldXFromLocal(m_State, m_Cursor.x));
-    m_State.uiCursorWorldY = static_cast<float>(CadCoord::WorldYFromLocal(m_State, m_Cursor.y));
-    m_State.uiCursorWorldZ = static_cast<float>(m_Cursor.z);
+    m_State.uiCursorWorldX = CadCoord::WorldXFromLocal(m_State, m_Cursor.x);
+    m_State.uiCursorWorldY = CadCoord::WorldYFromLocal(m_State, m_Cursor.y);
+    m_State.uiCursorWorldZ = m_Cursor.z;
     SyncSelectionBoxAnchor();
-    if (m_State.selBoxWaitingSecond && InModel()) UpdateSelectionBoxPreview(m_State, static_cast<float>(m_Cursor.x),
-        static_cast<float>(m_Cursor.y), m_Last.x() >= m_State.selBoxAnchorScreenX,
-        CadViewIsPlan(m_State) ? nullptr : &camera, static_cast<float>(width()), static_cast<float>(height()));
+    if (m_State.selBoxWaitingSecond && InModel()) UpdateSelectionBoxPreview(m_State, m_Cursor.x,
+        m_Cursor.y, m_Last.x() >= m_State.selBoxAnchorScreenX,
+        CadViewIsPlan(m_State) ? nullptr : &camera, width(), height());
     const auto route = ViewportClickRouteFor(m_State);
     if (sectionGripDrag && InModel()) {
       const bool namedFeature = m_Snap.valid &&
@@ -2740,7 +2740,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
                !(event->modifiers() & Qt::ControlModifier)) {
       UpdateSectionPlaneGripHover(m_State, ray,
           static_cast<double>(CadSnap::WorldToleranceFromPixels(
-              static_cast<float>(height()), camera.orthoHalfH, kGizmoHandleGrabPx)));
+              height(), camera.orthoHalfH, kGizmoHandleGrabPx)));
     } else if (m_State.sectionPlaneGripHover >= 0 && !sectionGripDrag) {
       m_State.sectionPlaneGripHover = -1;
     }
@@ -2751,7 +2751,7 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
       if (m_State.gizmoDragActive) UpdateGizmoDrag(m_State, ray);
       else UpdateGizmoHover(m_State, ray,
           static_cast<double>(CadSnap::WorldToleranceFromPixels(
-              static_cast<float>(height()), camera.orthoHalfH, kGizmoHandleGrabPx)));
+              height(), camera.orthoHalfH, kGizmoHandleGrabPx)));
     } else if (m_State.gizmoHoverAxis >= 0 && !m_State.gizmoDragActive) {
       m_State.gizmoHoverAxis = -1;
     }
@@ -2766,8 +2766,8 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
         (event->modifiers() & Qt::ControlModifier) && InModel()) {
       m_State.viewportHoverEntityValid = false;
       m_State.viewportHoverSurveyPointIndex = -1;
-      const auto ray = camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
-          static_cast<float>(width()), static_cast<float>(height()));
+      const auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
+          width(), height());
       solidpick::Tolerance tolerance;
       tolerance.vertex = static_cast<double>(CadOffsetEntityPickTolWorld(m_State));
       tolerance.edge = tolerance.vertex;
@@ -2778,13 +2778,13 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
                !m_State.entityGripMoveActive && !m_State.selBoxWaitingSecond) {
       // Idle, or a command asking "which objects?": pre-highlight what a click would take.
       m_State.subObjectHoverValid = false;
-      const auto ray = camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
-          static_cast<float>(width()), static_cast<float>(height()));
+      const auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
+          width(), height());
       ViewportPickRequest request;
       request.rawX = m_Cursor.x; request.rawY = m_Cursor.y;
       request.orbitRay = CadViewIsPlan(m_State) ? nullptr : &ray;
       request.eyeRay = ray; request.eyeRayValid = true;
-      request.lineTol = camera.orthoHalfH * 8.f / static_cast<float>(std::max(1, height()));
+      request.lineTol = camera.orthoHalfH * 8.f / std::max(1, height());
       request.orthoHalfH = camera.orthoHalfH; request.viewportHeightPx = static_cast<float>(height());
       request.viewportWidthPx = static_cast<float>(width());
       request.screenX = m_Last.x(); request.screenY = m_Last.y();
@@ -2804,13 +2804,13 @@ void EditorViewport::mouseMoveEvent(QMouseEvent* event) {
     }
     if (m_State.entityGripMoveActive) {
       if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
-      ApplyEntityGripPoint(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y),
-                           static_cast<float>(m_Cursor.z));
+      ApplyEntityGripPoint(m_State, m_Cursor.x, m_Cursor.y,
+                           static_cast<double>(m_Cursor.z));
       BumpCadGpuCache(m_State);
     }
     if (m_State.alignLabelDragActive) {  // REQ-492.5: the label follows the cursor
       if (event->buttons() & Qt::LeftButton) m_GripMovedWithButton = true;
-      ApplyAlignmentLabelDrag(m_State, static_cast<float>(m_Cursor.x), static_cast<float>(m_Cursor.y));
+      ApplyAlignmentLabelDrag(m_State, m_Cursor.x, m_Cursor.y);
     }
     DragAnnotationGrip((event->buttons() & Qt::LeftButton) != 0);
     m_State.alignmentCursorReadout = AlignmentCursorReadout(m_State, m_Cursor.x, m_Cursor.y, camera.orthoHalfH * 0.1);
@@ -2860,8 +2860,8 @@ void EditorViewport::keyPressEvent(QKeyEvent* event) {
   else if (event->key() == Qt::Key_Control && m_State.active == AppCommandState::Kind::None &&
            InModel()) {
     const Camera camera = CadViewCamera(m_State);
-    const auto ray = camera.ScreenRay(static_cast<float>(m_Last.x()), static_cast<float>(m_Last.y()),
-        static_cast<float>(width()), static_cast<float>(height()));
+    const auto ray = camera.ScreenRay(m_Last.x(), m_Last.y(),
+        width(), height());
     solidpick::Tolerance tolerance;
     tolerance.vertex = static_cast<double>(CadOffsetEntityPickTolWorld(m_State));
     tolerance.edge = tolerance.vertex;
@@ -2948,8 +2948,8 @@ bool EditorViewport::SelectViewportFrameAt(QPointF point, bool toggle) {
   const auto& layout = m_State.drawing.paperLayouts[static_cast<std::size_t>(m_State.activeSpaceIndex)];
   const Camera camera = CadViewCamera(m_State);
   const auto project = [&](double x, double y) {
-    float sx = 0.f, sy = 0.f;
-    camera.WorldToScreen(x, y, 0.f, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+    double sx = 0.0, sy = 0.0;
+    camera.WorldToScreen(x, y, 0.f, width(), height(), &sx, &sy);
     return QPointF(sx, sy);
   };
   QPainterPathStroker reach;
@@ -2978,7 +2978,7 @@ bool EditorViewport::OverViewCube(QPointF point) const {
 }
 
 viewcube::Scene EditorViewport::CubeScene() const {
-  const viewcube::Point origin = viewcube::OriginFor(static_cast<float>(width()));
+  const viewcube::Point origin = viewcube::OriginFor(width());
   return viewcube::BuildScene(CadViewCamera(m_State), origin.x, origin.y, CadUcsViewAzimuthOffsetDeg(m_State));
 }
 

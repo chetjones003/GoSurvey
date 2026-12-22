@@ -319,15 +319,15 @@ TEST_CASE("FEATURELINE keeps clicked points exact near 5,000 ft", "[draft][preci
 }
 
 TEST_CASE("FEATURELINE refuses a typed point past the storable range", "[draft][precision][featureline]") {
-  // A double carries a typed 1e300 to the draft; the float parse used to stop it (issue #122).
+  // The shared point parser refuses what the viewport cannot draw (issues #122, #1906).
   AppCommandState st = Drawing();
   std::vector<std::string> log;
   Submit(st, "FEATURELINE", log);
   Submit(st, "5280.4321,4975.1234,100", log);
   Submit(st, "1e300,0,50", log);  // refused, and its Z with it
-  CHECK(log.back() == "FEATURELINE rejected — a point is not a finite, storable coordinate.");
+  CHECK(log.back().rfind("FEATURELINE — click a point, or type", 0) == 0);  // asks again
   Submit(st, "E 1e300,0", log);   // refused before the elevation prompt, and its E with it
-  CHECK(log.back() == "FEATURELINE rejected — a point is not a finite, storable coordinate.");
+  CHECK(log.back().rfind("FEATURELINE — click a point, or type", 0) == 0);  // asks again
   Submit(st, "5288.1311,4975.1234", log);
   Submit(st, "", log);  // default elevation: the previous vertex's
   Submit(st, "END", log);

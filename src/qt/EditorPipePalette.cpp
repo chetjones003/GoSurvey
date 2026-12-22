@@ -198,12 +198,12 @@ bool ServicePipeFittingThumbnails(AppCommandState& cmd, ViewportRenderer& render
     std::vector<CadBlockWorldSeg> segs;
     CadBlockCollectWorldLines(*defs, ref, EntityAttributes{}, &segs);
     for (const CadBlockWorldSeg& s : segs) {
-      edgeVerts.push_back(s.x0);
-      edgeVerts.push_back(s.y0);
-      edgeVerts.push_back(s.z0);
-      edgeVerts.push_back(s.x1);
-      edgeVerts.push_back(s.y1);
-      edgeVerts.push_back(s.z1);
+      edgeVerts.push_back(static_cast<float>(s.x0));
+      edgeVerts.push_back(static_cast<float>(s.y0));
+      edgeVerts.push_back(static_cast<float>(s.z0));
+      edgeVerts.push_back(static_cast<float>(s.x1));
+      edgeVerts.push_back(static_cast<float>(s.y1));
+      edgeVerts.push_back(static_cast<float>(s.z1));
     }
 
     std::vector<float> ports;
@@ -211,9 +211,9 @@ bool ServicePipeFittingThumbnails(AppCommandState& cmd, ViewportRenderer& render
     for (const CadBlockConnection& c : def.connections) {
       float rgba[4];
       PortRoleColor(c.role, rgba);
-      ports.push_back(c.x);
-      ports.push_back(c.y);
-      ports.push_back(c.z);
+      ports.push_back(static_cast<float>(c.x));
+      ports.push_back(static_cast<float>(c.y));
+      ports.push_back(static_cast<float>(c.z));
       ports.insert(ports.end(), rgba, rgba + 4);
     }
 

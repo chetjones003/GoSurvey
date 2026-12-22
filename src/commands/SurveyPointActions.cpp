@@ -60,14 +60,14 @@ void FillSurveyPointTable(const AppCommandState& st, CadTable& table, const CadT
 /// Places split segment \p k (0-based) after the \p segments before it. A set made by
 /// ADDPOINTTABLE tiles by its stack settings; an imported one continues its last two segments' spacing.
 void PlaceSplitSegment(CadTable& table, std::size_t k, const std::vector<const CadTable*>& segments,
-                       float maxWidth, float maxHeight) {
+                       double maxWidth, double maxHeight) {
   const CadPointTableSplit& split = table.pointSplit;
   const CadTable& first = *segments.front();
   if (split.stack > 0) {
     const std::size_t stack = k / static_cast<std::size_t>(split.stack), tile = k % static_cast<std::size_t>(split.stack);
     const auto column = split.tileAcross ? tile : stack, row = split.tileAcross ? stack : tile;
-    table.insX = first.insX + static_cast<float>(column) * (maxWidth + split.gap);
-    table.insY = first.insY - static_cast<float>(row) * (maxHeight + split.gap);
+    table.insX = first.insX + static_cast<double>(column) * (maxWidth + split.gap);
+    table.insY = first.insY - static_cast<double>(row) * (maxHeight + split.gap);
     return;
   }
   const CadTable& last = *segments.back();
@@ -139,7 +139,7 @@ void RefreshSurveyPointTableValues(AppCommandState& st) {
     for (std::size_t index : segments)
       FillSurveyPointTable(st, st.drawing.cadTables[index], *style, ids, points);
     if (segments.size() == originalCount) continue;
-    float maxWidth = 0.f, maxHeight = 0.f;
+    double maxWidth = 0.0, maxHeight = 0.0;
     for (std::size_t index : segments) {
       maxWidth = std::max(maxWidth, st.drawing.cadTables[index].width);
       maxHeight = std::max(maxHeight, st.drawing.cadTables[index].height);
@@ -799,22 +799,22 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
   if (a.kind != CadAnnotation::Kind::Mtext)
     return;
 
-  const float mup = std::max(AnnotativeModelUnitsPerPlottedInch(
+  const double mup = std::max<double>(AnnotativeModelUnitsPerPlottedInch(
       a, nullptr, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
-      st.currentAnnotationScaleIndex), 1.e-6f);
-  const float hWorld = CadAnnotationHeightWorld(a, mup);
-  const float worldPerLayoutPx = hWorld / kSurveyLabelLayoutCapPixels;
-  float pw = kSurveyLabelLayoutCapPixels * 0.8f;
-  float ph = kSurveyLabelLayoutCapPixels * 1.22f;
+      st.currentAnnotationScaleIndex), 1.0e-6);
+  const double hWorld = CadAnnotationHeightWorld(a, mup);
+  const double worldPerLayoutPx = hWorld / kSurveyLabelLayoutCapPixels;
+  float pw = static_cast<float>(kSurveyLabelLayoutCapPixels * 0.8);
+  float ph = static_cast<float>(kSurveyLabelLayoutCapPixels * 1.22);
   if (st.measureAnnotationText)
     st.measureAnnotationText(kSurveyLabelLayoutCapPixels, a.text, a.fontFamily, &pw, &ph);
 
-  const float bw = pw * worldPerLayoutPx;
-  const float bh = ph * worldPerLayoutPx;
+  const double bw = pw * worldPerLayoutPx;
+  const double bh = ph * worldPerLayoutPx;
 
-  const float minDim = std::max(0.04f * hWorld, 1.e-4f * mup);
-  const float bwClamped = std::max(bw, minDim);
-  const float bhClamped = std::max(bh, minDim);
+  const double minDim = std::max(0.04 * hWorld, 1.0e-4 * mup);
+  const double bwClamped = std::max(bw, minDim);
+  const double bhClamped = std::max(bh, minDim);
 
   const SurveyPointLabelStyleDefinition* namedStyle = nullptr;
   for (const auto& candidate : st.drawing.surveyPointLabelStyles) {
@@ -834,7 +834,7 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
                                       : st.drawing.display.surveyPointCrossSpanPlottedInches);
     SurveyPointLabelMeasureFn measureIn;
     if (st.measureAnnotationText) {
-      measureIn = [&](const std::string& text, float heightIn, double* outW, double* outH) {
+      measureIn = [&](const std::string& text, double heightIn, double* outW, double* outH) {
         const std::string& font = namedStyle->fontFamily.empty() ? a.fontFamily : namedStyle->fontFamily;
         float pwPart = 0.f, phPart = 0.f;
         st.measureAnnotationText(kSurveyLabelLayoutCapPixels, text, font, &pwPart, &phPart);
@@ -859,31 +859,31 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
         uMaxY = std::max(uMaxY, part.maxY);
       }
       const double padIn = 0.015;
-      const float bwStyle = std::max(static_cast<float>((uMaxX - uMinX + 2.0 * padIn) * mup), minDim);
-      const float bhStyle = std::max(static_cast<float>((uMaxY - uMinY + 2.0 * padIn) * mup), minDim);
+      const double bwStyle = std::max((uMaxX - uMinX + 2.0 * padIn) * mup, minDim);
+      const double bhStyle = std::max((uMaxY - uMinY + 2.0 * padIn) * mup, minDim);
       if (a.surveyLabelHasUserOffset) {
-        const float ax = static_cast<float>(p.easting) + a.surveyLabelUserOffsetEast;
-        const float cy = static_cast<float>(p.northing) + a.surveyLabelUserOffsetNorth;
+        const double ax = static_cast<double>(p.easting) + a.surveyLabelUserOffsetEast;
+        const double cy = static_cast<double>(p.northing) + a.surveyLabelUserOffsetNorth;
         a.boxMinX = ax;
         a.boxMaxX = ax + bwStyle;
-        a.boxMaxY = cy + bhStyle * 0.5f;
-        a.boxMinY = cy - bhStyle * 0.5f;
+        a.boxMaxY = cy + bhStyle * 0.5;
+        a.boxMinY = cy - bhStyle * 0.5;
       } else {
-        a.boxMinX = static_cast<float>(p.easting + (uMinX - padIn) * mup);
-        a.boxMaxX = static_cast<float>(p.easting + (uMaxX + padIn) * mup);
-        a.boxMinY = static_cast<float>(p.northing + (uMinY - padIn) * mup);
-        a.boxMaxY = static_cast<float>(p.northing + (uMaxY + padIn) * mup);
+        a.boxMinX = p.easting + (uMinX - padIn) * mup;
+        a.boxMaxX = p.easting + (uMaxX + padIn) * mup;
+        a.boxMinY = p.northing + (uMinY - padIn) * mup;
+        a.boxMaxY = p.northing + (uMaxY + padIn) * mup;
       }
       a.insX = a.boxMinX;
       a.insY = a.boxMinY;
-      a.insZ = static_cast<float>(p.elevation);
+      a.insZ = p.elevation;
       return;
     }
   }
 
-  const float offsetE = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetEast
+  const double offsetE = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetEast
                                                     : st.drawing.display.surveyLabelOffsetEastPlottedIn * mup;
-  const float offsetN = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetNorth
+  const double offsetN = a.surveyLabelHasUserOffset ? a.surveyLabelUserOffsetNorth
                                                     : st.drawing.display.surveyLabelOffsetNorthPlottedIn * mup;
   // X anchors the box's LEFT edge; Y centres the box on the point.
   //
@@ -896,19 +896,19 @@ void RepositionSurveyLabelMtextForPoint(AppCommandState& st, size_t pointIndex) 
   // Annotation boxes are a float store (CadAnnotation, not one of the four core coordinate stores
   // widened by Phase A) — narrow the double survey-point coordinate here, at this established
   // boundary, per ADR-054 (b).
-  const float ax = static_cast<float>(p.easting) + offsetE;
-  const float cy = static_cast<float>(p.northing) + offsetN;
+  const double ax = static_cast<double>(p.easting) + offsetE;
+  const double cy = static_cast<double>(p.northing) + offsetN;
   a.boxMinX = ax;
   a.boxMaxX = ax + bwClamped;
-  a.boxMaxY = cy + bhClamped * 0.5f;
-  a.boxMinY = cy - bhClamped * 0.5f;
+  a.boxMaxY = cy + bhClamped * 0.5;
+  a.boxMinY = cy - bhClamped * 0.5;
   a.insX = a.boxMinX;
   a.insY = a.boxMinY;
   // The label sits at its POINT's elevation (REQ-057/058). Without this, insZ keeps its 0 default —
   // and insZ is absolute (ADR-025 D2), so every label was pinned to the datum while its point moved
   // to real elevation, which is exactly what an orbit made visible. The draw path already reads
   // insZ everywhere; this assignment was the only thing missing.
-  a.insZ = static_cast<float>(p.elevation);
+  a.insZ = p.elevation;
 }
 
 static int ResettableSurveyLabel(const AppCommandState& st, int index) {
@@ -938,7 +938,7 @@ void ResetSelectedSurveyLabelPositions(AppCommandState& st) {
     if (labelIndex < 0) continue;
     auto& label = st.drawing.cadAnnotations[static_cast<size_t>(labelIndex)];
     label.surveyLabelHasUserOffset = false;
-    label.surveyLabelUserOffsetEast = label.surveyLabelUserOffsetNorth = 0.f;
+    label.surveyLabelUserOffsetEast = label.surveyLabelUserOffsetNorth = 0.0;
     RepositionSurveyLabelMtextForPoint(st, static_cast<size_t>(index));
   }
   BumpCadGpuCache(st);
@@ -1017,11 +1017,11 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
     BumpCadGpuCache(st);
     return;
   }
-  float labelHeightIn = std::max(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04f);
+  double labelHeightIn = std::max<double>(st.drawing.display.surveyPointLabelPlottedHeightInches, 0.04);
   std::string labelFont;
   std::string labelColor;
   std::string labelLayer;
-  float labelRotationRad = 0.f;
+  double labelRotationRad = 0.0;
   if (useNamedStyle) {
     if (namedStyle->textHeightPlottedInches > 0.f)
       labelHeightIn = std::max(namedStyle->textHeightPlottedInches, 0.02f);
@@ -1030,7 +1030,7 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
         if (!comp.visible) continue;
         if (comp.textHeightPlottedInches > 0.f)
           labelHeightIn = std::max(comp.textHeightPlottedInches, 0.02f);
-        labelRotationRad = static_cast<float>(comp.rotationDeg * 3.14159265358979323846 / 180.0);
+        labelRotationRad = comp.rotationDeg * 3.14159265358979323846 / 180.0;
         if (!comp.color.empty() && comp.color != "ByBlock" && comp.color != "ByLayer")
           labelColor = comp.color;
         break;

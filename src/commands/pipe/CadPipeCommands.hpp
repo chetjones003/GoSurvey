@@ -22,7 +22,7 @@ void ChoosePipeRunNominalSize(AppCommandState& st, const std::string& size);
 /// if not consumed.
 bool HandlePipeRunTextInput(const std::string& line, AppCommandState& st, std::vector<std::string>& log);
 /// Handle a viewport click: the run's start point, or a further vertex.
-void SubmitPipeRunViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitPipeRunViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Reset the draft path, keeping the remembered nominal size and pressure class.
 void CancelPipeRunCommand(AppCommandState& st);
 
@@ -55,7 +55,7 @@ bool CadPipeFitNamedAtPick(AppCommandState& st, int runIdx, const std::string& b
                            const ray3d::Vec3& pick, std::vector<std::string>& log);
 /// Handle a viewport click: the station point to splice the fitting in at. Always ends the command,
 /// success or refusal — there is nothing left to pick after one point.
-void SubmitPipeFitViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitPipeFitViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Handle one typed line as a station point (`X,Y,Z`). \neturn false if not consumed.
 bool HandlePipeFitTextInput(const std::string& line, AppCommandState& st, std::vector<std::string>& log);
 
@@ -63,7 +63,7 @@ bool HandlePipeFitTextInput(const std::string& line, AppCommandState& st, std::v
 /// Open PIPESPLIT: requires exactly one `CadPipeRun` selected; refuses immediately otherwise.
 void StartPipeSplitCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Handle a viewport click: the station point to split at. Always ends the command.
-void SubmitPipeSplitViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitPipeSplitViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Handle one typed line as a station point (`X,Y,Z`). \neturn false if not consumed.
 bool HandlePipeSplitTextInput(const std::string& line, AppCommandState& st, std::vector<std::string>& log);
 /// Merge the two selected `CadPipeRun`s into one — they must share the same nominal size and

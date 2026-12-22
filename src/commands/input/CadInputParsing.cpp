@@ -39,8 +39,8 @@ double MathAngleRadFromBearingCwNorthDegD(double bearingDegClockwiseFromNorth) {
   return std::atan2(std::cos(br), std::sin(br));
 }
 
-float MathAngleRadFromBearingCwNorthDeg(float bearingDegClockwiseFromNorth) {
-  return static_cast<float>(MathAngleRadFromBearingCwNorthDegD(static_cast<double>(bearingDegClockwiseFromNorth)));
+double MathAngleRadFromBearingCwNorthDeg(double bearingDegClockwiseFromNorth) {
+  return MathAngleRadFromBearingCwNorthDegD(static_cast<double>(bearingDegClockwiseFromNorth));
 }
 
 double BearingCwNorthDegFromMathAngleRadD(double mathAngleRadFromEastCcw) {
@@ -52,17 +52,16 @@ double BearingCwNorthDegFromMathAngleRadD(double mathAngleRadFromEastCcw) {
   return out;
 }
 
-float BearingCwNorthDegFromMathAngleRad(float mathAngleRadFromEastCcw) {
-  return static_cast<float>(BearingCwNorthDegFromMathAngleRadD(static_cast<double>(mathAngleRadFromEastCcw)));
+double BearingCwNorthDegFromMathAngleRad(double mathAngleRadFromEastCcw) {
+  return BearingCwNorthDegFromMathAngleRadD(static_cast<double>(mathAngleRadFromEastCcw));
 }
 
 
-bool ParseAngleDegrees(const std::string& raw, float* degreesOut) {
+bool ParseAngleDegrees(const std::string& raw, double* degreesOut) {
   return ParseAngleDegreesInternal(raw, degreesOut);
 }
 
-// Parse a typed world point in DOUBLE (REQ-101). This is the real implementation; the float overload
-// below narrows its result.
+// Parse a typed world point in DOUBLE (REQ-101).
 //
 // The precision this preserves is not academic. A typed easting is a decimal string, and narrowing it
 // to `float` before the document origin has been subtracted quantizes it at the magnitude of the
@@ -101,7 +100,7 @@ bool ParseWorldPointD(const std::string& raw, double* ox, double* oy, bool allow
   return ParseTwoDoubles(s, ox, oy);
 }
 
-bool ParseWorldPoint(const std::string& raw, float* ox, float* oy, bool allowRelative, float baseX, float baseY) {
+bool ParseWorldPoint(const std::string& raw, double* ox, double* oy, bool allowRelative, double baseX, double baseY) {
   if (!ox || !oy)
     return false;
   double wx = 0.;
@@ -110,8 +109,8 @@ bool ParseWorldPoint(const std::string& raw, float* ox, float* oy, bool allowRel
     return false;
   // Narrowing can overflow to infinity where the double did not, so the finiteness guarantee has to be
   // re-checked at the narrower type rather than inherited from the call above.
-  const float fx = static_cast<float>(wx);
-  const float fy = static_cast<float>(wy);
+  const double fx = wx;
+  const double fy = wy;
   if (!std::isfinite(fx) || !std::isfinite(fy))
     return false;
   *ox = fx;
@@ -174,11 +173,11 @@ static bool PeelOptionalPointZ(const std::string& raw, std::string* outXy, doubl
 // lifts it dz from the base — the caller's \p baseWorldZ when it has one (LINE's anchor), the work
 // plane otherwise. The Z reaches the ~29 commit sites the way a tilted plane's already does, through
 // resolvedPointZ, and it beats a leftover mouse snap: the user just typed it.
-// The double-output core (issue #1668). Dimension points are stored in double, and a float local
+// The double-output core (issue #1668). Points are stored in double; a float local
 // coordinate near 5,000 ft is only good to ~0.0005 ft — a minute of arc over a 1 ft ray.
 static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, double* lx, double* ly,
                                   double* outWorldZ, bool allowRelative, double baseLocalX, double baseLocalY,
-                                  const float* baseWorldZ, bool requireFloatOutput) {
+                                  const double* baseWorldZ) {
   if (!lx || !ly)
     return false;
   // A Z typed for an EARLIER point describes that point, not this one — including as the base of
@@ -189,9 +188,9 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
     st.resolvedPointZTyped = false;
   }
   {
-    float sx = 0.f, sy = 0.f;  // station snaps resolve in float; they land on alignment geometry
+    double sx = 0.0, sy = 0.0;
     if (TryParseAlignmentStationSnapStoragePoint(st, raw, &sx, &sy, outWorldZ, allowRelative,
-                                                 static_cast<float>(baseLocalX), static_cast<float>(baseLocalY))) {
+                                                 static_cast<double>(baseLocalX), baseLocalY)) {
       *lx = sx;
       *ly = sy;
       return true;
@@ -210,9 +209,9 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
 
   double baseWx = 0.0, baseWy = 0.0;
   CadCoord::WorldFromLocal(st, baseLocalX, baseLocalY, &baseWx, &baseWy);
-  const auto validLocal = [requireFloatOutput](double value) {
-    return std::isfinite(value) &&
-           (!requireFloatOutput || std::abs(value) <= std::numeric_limits<float>::max());
+  // The viewport draws from single-precision buffers, so a value past their range is not a coordinate.
+  const auto validLocal = [](double value) {
+    return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max();
   };
 
   if (!ucs::IsWorld(st.activeUcs)) {
@@ -247,7 +246,7 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
     // origin's Z already describes every point on it, so leaving the channel untouched there keeps
     // the pre-UCS path exactly as it was.
     st.resolvedPointZValid = true;
-    st.resolvedPointZ = static_cast<float>(world.z);
+    st.resolvedPointZ = world.z;
     st.resolvedPointZTyped = hasZ;
     if (hasZ)
       st.viewportSnapPickValid = false;
@@ -267,10 +266,10 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
     return false;
   if (hasZ) {
     const double z = relText ? baseZ + typedZ : typedZ;
-    if (!std::isfinite(z) || !std::isfinite(static_cast<float>(z)))
+    if (!validLocal(z))
       return false;
     st.resolvedPointZValid = true;
-    st.resolvedPointZ = static_cast<float>(z);
+    st.resolvedPointZ = z;
     st.resolvedPointZTyped = true;
     st.viewportSnapPickValid = false;
     if (outWorldZ)
@@ -282,28 +281,23 @@ static bool ParseStoragePointCore(AppCommandState& st, const std::string& raw, d
   return true;
 }
 
-bool ParseStoragePointZ(AppCommandState& st, const std::string& raw, float* lx, float* ly, double* outWorldZ,
-                        bool allowRelative, float baseLocalX, float baseLocalY, const float* baseWorldZ) {
+bool ParseStoragePointZ(AppCommandState& st, const std::string& raw, double* lx, double* ly, double* outWorldZ,
+                        bool allowRelative, double baseLocalX, double baseLocalY, const double* baseWorldZ) {
   if (!lx || !ly)
     return false;
   double x = 0.0, y = 0.0;
-  if (!ParseStoragePointCore(st, raw, &x, &y, outWorldZ, allowRelative, baseLocalX, baseLocalY, baseWorldZ, true))
+  if (!ParseStoragePointCore(st, raw, &x, &y, outWorldZ, allowRelative, baseLocalX, baseLocalY, baseWorldZ))
     return false;
-  *lx = static_cast<float>(x);
-  *ly = static_cast<float>(y);
+  *lx = x;
+  *ly = y;
   return true;
-}
-
-bool ParseStoragePoint(AppCommandState& st, const std::string& raw, double* lx, double* ly, bool allowRelative,
-                       double baseLocalX, double baseLocalY, const float* baseWorldZ) {
-  return ParseStoragePointCore(st, raw, lx, ly, nullptr, allowRelative, baseLocalX, baseLocalY, baseWorldZ, false);
 }
 
 // The 38 existing call sites keep this two-coordinate signature: they ask "where is this point?",
 // and the Z of the answer is published through AppCommandState rather than threaded through every
 // one of them (see resolvedPointZ for why that is the seam).
-bool ParseStoragePoint(AppCommandState& st, const std::string& raw, float* lx, float* ly, bool allowRelative,
-                       float baseLocalX, float baseLocalY, const float* baseWorldZ) {
+bool ParseStoragePoint(AppCommandState& st, const std::string& raw, double* lx, double* ly, bool allowRelative,
+                       double baseLocalX, double baseLocalY, const double* baseWorldZ) {
   return ParseStoragePointZ(st, raw, lx, ly, nullptr, allowRelative, baseLocalX, baseLocalY, baseWorldZ);
 }
 
@@ -325,7 +319,7 @@ static ray3d::Vec3 ApproximateOnWorkPlaneFromXy(const ucs::Ucs& frame, double x,
 // extraAnglesDeg, measured in frame's XY plane from its +X. Callers decide their own gate (POLAR's
 // st.polarMode, PIPERUN's st.pipeRunCompassOn) and pass the already-checked increment/extra angles.
 static void SnapPointToAngleSet(const ucs::Ucs& frame, double anchorX, double anchorY, double* wx, double* wy,
-                                float anchorZ, float targetZ, float* wz, double incrementDeg,
+                                double anchorZ, double targetZ, double* wz, double incrementDeg,
                                 const std::vector<double>& extraAnglesDeg) {
   // Prefer the REAL, already-resolved elevation of each point (issue #371) over solving the plane
   // equation for Z, which only has a real answer while the plane is close to horizontal.
@@ -342,30 +336,19 @@ static void SnapPointToAngleSet(const ucs::Ucs& frame, double anchorX, double an
   *wx = snapped.x;
   *wy = snapped.y;
   if (wz && std::isfinite(snapped.z))
-    *wz = static_cast<float>(snapped.z);
+    *wz = snapped.z;
 }
 
 void ApplyPolarConstrainFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx,
-                                   double* wy, bool polar, float anchorZ, float targetZ, float* wz) {
+                                   double* wy, bool polar, double anchorZ, double targetZ, double* wz) {
   if (!polar || !st.polarMode || !wx || !wy)
     return;
   SnapPointToAngleSet(CadActiveUcsStorage(st), anchorX, anchorY, wx, wy, anchorZ, targetZ, wz,
                       st.polarIncrementDeg, st.polarExtraAnglesDeg);
 }
 
-void ApplyPolarConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
-                                   bool polar, float anchorZ, float targetZ, float* wz) {
-  if (!wx || !wy)
-    return;
-  double x = *wx, y = *wy;
-  ApplyPolarConstrainFromAnchor(st, static_cast<double>(anchorX), static_cast<double>(anchorY), &x, &y, polar,
-                                anchorZ, targetZ, wz);
-  *wx = static_cast<float>(x);
-  *wy = static_cast<float>(y);
-}
-
-void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
-                                   bool compass, float anchorZ, float targetZ, float* wz) {
+void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx, double* wy,
+                                   bool compass, double anchorZ, double targetZ, double* wz) {
   if (!compass || !st.pipeRunCompassOn || !wx || !wy)
     return;
   const ucs::Ucs frame = CadActiveUcsStorage(st);
@@ -386,11 +369,11 @@ void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, float anchorX, flo
   const ray3d::Vec3 flatTarget = ucs::PlaneToWorld(anchoredFrame, flatUv);  // offset 0: exactly on plane
   double fwx = flatTarget.x;
   double fwy = flatTarget.y;
-  float fwz = static_cast<float>(flatTarget.z);
+  double fwz = flatTarget.z;
   SnapPointToAngleSet(frame, anchorX, anchorY, &fwx, &fwy, anchorZ, fwz, &fwz, st.polarIncrementDeg,
                       st.polarExtraAnglesDeg);
-  *wx = static_cast<float>(fwx);
-  *wy = static_cast<float>(fwy);
+  *wx = fwx;
+  *wy = fwy;
   if (wz)
     *wz = fwz;
 }
@@ -402,19 +385,8 @@ bool OrthoUsesFlatWorldAxes(const AppCommandState& st) {
   return CadUcsIsWorld(st) && CadViewIsPlan(st);
 }
 
-void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
-                                   bool ortho, float anchorZ, float targetZ, float* wz) {
-  if (!wx || !wy)
-    return;
-  double x = *wx, y = *wy;
-  ApplyOrthoConstrainFromAnchor(st, static_cast<double>(anchorX), static_cast<double>(anchorY), &x, &y, ortho,
-                                anchorZ, targetZ, wz);
-  *wx = static_cast<float>(x);
-  *wy = static_cast<float>(y);
-}
-
 void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx,
-                                   double* wy, bool ortho, float anchorZ, float targetZ, float* wz) {
+                                   double* wy, bool ortho, double anchorZ, double targetZ, double* wz) {
   if (!ortho || !wx || !wy) {
     // ORTHO and POLAR are mutually exclusive; when ORTHO is off, POLAR (if on) constrains instead.
     ApplyPolarConstrainFromAnchor(st, anchorX, anchorY, wx, wy, !ortho, anchorZ, targetZ, wz);
@@ -459,7 +431,7 @@ void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, double anchorX, do
   // elevation. Report it through wz so a caller that commits or previews Z independently (via
   // CadCommitElevation / uiCursorWorldZ) can pick up the lock instead of silently overwriting it.
   if (wz)
-    *wz = static_cast<float>(constrained.z);
+    *wz = constrained.z;
 }
 
 void ApplySegmentAngleLockToWorldPick(double anchorX, double anchorY, double lockUx, double lockUy, double* wx,
@@ -474,18 +446,6 @@ void ApplySegmentAngleLockToWorldPick(double anchorX, double anchorY, double loc
   *wx = anchorX + t * lockUx;
   *wy = anchorY + t * lockUy;
 }
-
-void ApplySegmentAngleLockToWorldPick(float anchorX, float anchorY, float lockUx, float lockUy, float* wx, float* wy,
-                                      bool forwardOnly) {
-  if (!wx || !wy)
-    return;
-  double x = *wx, y = *wy;
-  ApplySegmentAngleLockToWorldPick(static_cast<double>(anchorX), static_cast<double>(anchorY),
-                                   static_cast<double>(lockUx), static_cast<double>(lockUy), &x, &y, forwardOnly);
-  *wx = static_cast<float>(x);
-  *wy = static_cast<float>(y);
-}
-
 
 void CancelSegmentAnglePick(AppCommandState& st, std::vector<std::string>* log) {
   auto* ang = stepengine::ActiveSegmentAngleState(st);
@@ -614,7 +574,7 @@ bool OrthoUcsDirectDistancePoint(AppCommandState& st, double dist, double* outX,
   const ray3d::Vec3 result = ray3d::Add(anchorPt, ray3d::Scale(unit, dist));
   *outX = result.x;
   *outY = result.y;
-  st.resolvedPointZ = static_cast<float>(result.z);
+  st.resolvedPointZ = result.z;
   st.resolvedPointZValid = true;
   // This Z is authoritative for the point about to commit — a stale mouse snap from before the
   // distance was typed must not override it (REQ-047's "object snap overrides ORTHO" is about a
@@ -623,7 +583,7 @@ bool OrthoUcsDirectDistancePoint(AppCommandState& st, double dist, double* outX,
   return true;
 }
 
-bool ParseSingleFloatToken(const std::string& raw, float* out) {
+bool ParseSingleFloatToken(const std::string& raw, double* out) {
   std::istringstream iss(raw);
   iss >> std::ws;
   if (!(iss >> *out))

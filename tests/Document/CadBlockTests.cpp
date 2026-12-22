@@ -215,8 +215,8 @@ TEST_CASE("Linear stretch dynamic grip updates block geometry (issue #618 inc4)"
   REQUIRE(segs.size() == 1);
   CHECK(segs[0].x1 == Catch::Approx(4.f).margin(0.01f));
 
-  float gx = 0.f;
-  float gy = 0.f;
+  double gx = 0.f;
+  double gy = 0.f;
   REQUIRE(CadBlockDynGripWorld(def, r, 1, &gx, &gy, nullptr));
   CadBlockApplyDynGripDrag(&r, def, 1, gx + 2.f, gy);
   segs.clear();
@@ -288,7 +288,7 @@ TEST_CASE("Matchline dynamics stretch the negative end and flip labels", "[issue
   std::vector<CadBlockWorldSeg> segs;
   CadBlockCollectWorldLines(defs, r, EntityAttributes{}, &segs);
   REQUIRE(segs.size() == 2);
-  float yMin = 0.f, yMax = 0.f;
+  double yMin = 0.f, yMax = 0.f;
   CadBlockLineYExtent(def, &yMin, &yMax);
   CHECK(yMin == Catch::Approx(-2.f));
 
@@ -391,19 +391,19 @@ TEST_CASE("CadBlockSnapInsertToConnection coincides ports and anti-aligns normal
   xf.sx = xf.sy = xf.sz = 1.f;
   CadBlockSnapInsertToConnection(src, 10.f, 20.f, 5.f, 0.f, 0.f, 1.f, &xf);
 
-  float wx = 0.f;
-  float wy = 0.f;
-  float wz = 0.f;
+  double wx = 0.f;
+  double wy = 0.f;
+  double wz = 0.f;
   CadBlockXformPoint(xf, src.x, src.y, src.z, &wx, &wy, &wz);
   CHECK(wx == Catch::Approx(10.f).margin(0.002));
   CHECK(wy == Catch::Approx(20.f).margin(0.002));
   CHECK(wz == Catch::Approx(5.f).margin(0.002));
 
-  float dx = 0.f;
-  float dy = 0.f;
-  float dz = 0.f;
+  double dx = 0.f;
+  double dy = 0.f;
+  double dz = 0.f;
   CadBlockXformDirection(xf, src.nx, src.ny, src.nz, &dx, &dy, &dz);
-  const float dot = dx * 0.f + dy * 0.f + dz * 1.f;
+  const double dot = dx * 0.f + dy * 0.f + dz * 1.f;
   CHECK(dot == Catch::Approx(-1.f).margin(0.01));
 }
 
@@ -429,7 +429,7 @@ TEST_CASE("CadBlockBakeBasePoint shifts connection points", "[issue475][block][c
 TEST_CASE("CadBlockSetLocalZAxis orients local +Z to the target normal", "[issue475][block][orient]") {
   CadBlockXform xf;
   CadBlockSetLocalZAxis(&xf, 1.f, 0.f, 0.f);
-  float wx = 0.f, wy = 0.f, wz = 0.f;
+  double wx = 0.f, wy = 0.f, wz = 0.f;
   CadBlockXformPoint(xf, 0.f, 0.f, 1.f, &wx, &wy, &wz);
   CHECK(wx == Catch::Approx(1.f).margin(1e-3));
   CHECK(std::fabs(wy) < 1e-3f);

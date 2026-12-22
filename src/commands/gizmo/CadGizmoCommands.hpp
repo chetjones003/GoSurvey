@@ -110,7 +110,7 @@ inline void CadGizmoPlaneAxes(int plane, int* a, int* b) {
 /// Handle length in drawing units for the current view - \ref kGizmoHandleLenPx converted through
 /// the same ortho half-height \ref CadViewCamera builds its projection from, so the handle is the
 /// stated pixel length on screen and a transcript with no window still gets a definite answer.
-[[nodiscard]] float CadGizmoHandleLenWorld(const AppCommandState& st);
+[[nodiscard]] double CadGizmoHandleLenWorld(const AppCommandState& st);
 
 /// True when a gizmo should be drawn at all: \ref CadGizmoModeFor is not \c None and an anchor
 /// resolves. REQ-060's third acceptance bullet ("no gizmo when the selection is empty") is this.

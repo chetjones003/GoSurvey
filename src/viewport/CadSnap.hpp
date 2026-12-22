@@ -81,8 +81,8 @@ struct Hit {
 };
 
 /// Converts a pixel radius on the viewport image to world-space XY tolerance (vertical basis).
-[[nodiscard]] float WorldToleranceFromPixels(float viewportHeightPx, float orthoHalfHeightWorld,
-                                             float pixels);
+[[nodiscard]] double WorldToleranceFromPixels(double viewportHeightPx, float orthoHalfHeightWorld,
+                                             double pixels);
 
 /// Object snaps from committed geometry — plus, while a POLYLINE draft is open, its own starting
 /// vertex as an Endpoint candidate (REQ-118), which is the one candidate not yet in any store.
@@ -112,7 +112,7 @@ struct SnapExclude {
 /// acquires while the cursor is over the object. It never moves the cursor; only the returned snap
 /// does, and a centre is returned only when the cursor is within \p tolWorld of the centre itself.
 [[nodiscard]] Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive,
-                           float tolWorld, SnapExclude exclude = {}, const ray3d::Ray* pickRay = nullptr,
+                           double tolWorld, SnapExclude exclude = {}, const ray3d::Ray* pickRay = nullptr,
                            const Kind* onlyKind = nullptr, Hit* trackHint = nullptr);
 
 /// Object snap tracking (OTRACK, F11): the cursor on a horizontal or vertical path through an
@@ -125,7 +125,7 @@ struct TrackingHit {
   int horizontalFrom = -1;
   int verticalFrom = -1;
   /// True when the point is a feature ON the path — where it crosses an object (Intersection), or the
-  /// foot of the perpendicular from the command's reference point (Perpendicular) — named by ef kind.
+  /// foot of the perpendicular from the command's reference point (Perpendicular) — named by \ref kind.
   bool onFeature = false;
   Kind kind = Kind::Intersection;
 };
@@ -141,7 +141,7 @@ struct TrackingHit {
 
 struct GripSnapView {
   const Camera& camera;
-  float width, height;
+  double width, height;
   double cursorX, cursorY;
 };
 
@@ -151,7 +151,7 @@ std::optional<ray3d::Vec3> SurveyLabelGripPosition(const AppCommandState& cmd, i
 
 /// Grip-only snap: checks grip points of all selected entities (CAD, MTEXT, survey points).
 /// Returns Kind::Grip. No glyph is drawn for this kind. Works regardless of OSNAP toggle.
-[[nodiscard]] Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld,
+[[nodiscard]] Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, double tolWorld,
                                SnapExclude exclude = {}, const GripSnapView* view = nullptr);
 
 /// True when perpendicular snap has a command reference (same rules as object snap).

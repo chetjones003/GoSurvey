@@ -47,7 +47,7 @@ enum class TextField : std::uint8_t {
 /// The smallest radius a circle keeps — the 0.7.4 panel floors a typed radius at this value.
 inline constexpr double kMinCircleRadius = 1e-6;
 /// What a non-positive plotted text height becomes — the 0.7.4 panel's reset value.
-inline constexpr float kDefaultPlottedTextHeightInches = 0.0625f;
+inline constexpr double kDefaultPlottedTextHeightInches = 0.0625;
 
 [[nodiscard]] Outcome SetLineField(AppCommandState& st, int lineIndex, LineField field, double value);
 [[nodiscard]] Outcome SetCircleField(AppCommandState& st, int circleIndex, CircleField field, double value);

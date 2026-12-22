@@ -20,6 +20,9 @@ Large state-plane coordinates are handled at full precision. GoSurvey sets an in
 automatically when a drawing first sees big numbers, and does the subtraction in double precision
 before storing, so an imported CSV point lands exactly on the matching DXF geometry.
 
+Points, distances and angles keep about 15 significant digits through every command, so two points on
+the same easting read exactly 0° or 180°.
+
 ---
 
 ## Point entry

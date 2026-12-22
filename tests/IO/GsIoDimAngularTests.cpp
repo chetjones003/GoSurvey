@@ -135,7 +135,7 @@ TEST_CASE("DIMANGULAR at state-plane-sized coordinates measures and saves exactl
   a.dimExt2Y = vy + std::sin(a2);
   a.dimSignedOffset = 0.5f;
 
-  float r1 = 0.f, r2 = 0.f, sweep = 0.f, bisx = 0.f, bisy = 0.f;
+  double r1 = 0.f, r2 = 0.f, sweep = 0.f, bisx = 0.f, bisy = 0.f;
   double theta = 0.0;
   REQUIRE(CadDimAngularComputeFrame(a, &r1, &r2, &sweep, &bisx, &bisy, &theta));
   const double arcSecondsOff = std::fabs(theta * 180.0 / kPi - 62.0) * 3600.0;
@@ -177,7 +177,7 @@ TEST_CASE("DIMLINEAR and DIMALIGNED keep double measurement precision at large s
   st.drawing.dimensionStyles = {st.drawing.activeDimensionStyle};
   const AngleDisplaySettings angle{};
 
-  float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+  double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
 
   // Horizontal DIMLINEAR: 1,000,000.025 span at large offset.
   CadAnnotation linH;
@@ -329,7 +329,7 @@ TEST_CASE("OSNAP + ROTATE + DIMANGULAR stay exact at survey-scale coordinates (i
   REQUIRE(st.drawing.cadAnnotations.size() == 1);
   const CadAnnotation& dim = st.drawing.cadAnnotations.back();
   REQUIRE(dim.kind == CadAnnotation::Kind::DimAngular);
-  float r1 = 0.f, r2 = 0.f, sweep = 0.f, bisx = 0.f, bisy = 0.f;
+  double r1 = 0.f, r2 = 0.f, sweep = 0.f, bisx = 0.f, bisy = 0.f;
   double theta = 0.0;
   REQUIRE(CadDimAngularComputeFrame(dim, &r1, &r2, &sweep, &bisx, &bisy, &theta));
   const double arcSecondsOff = std::fabs(theta * 180.0 / kPi - 62.0) * 3600.0;

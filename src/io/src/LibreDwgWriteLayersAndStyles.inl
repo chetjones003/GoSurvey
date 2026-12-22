@@ -201,7 +201,7 @@ struct TableWriter {
       if (annotative) WriteAnnotativeStyleEed(dwg, ds->parent);
       ds->DIMTXT = static_cast<double>(style.textSizeInches) * mup;
       ds->DIMASZ = static_cast<double>(style.arrowSizeInches) * mup;
-      ds->DIMDEC = std::clamp(style.unitPrecision, 0, 8);
+      ds->DIMDEC = static_cast<BITCODE_BS>(std::clamp(style.unitPrecision, 0, 8));
       ds->DIMSCALE = 1.0;
       ds->DIMLUNIT = static_cast<BITCODE_BS>(style.unitFormat == DimUnitFormat::Architectural ? 4 :
                                              style.unitFormat == DimUnitFormat::Engineering ? 3 :
@@ -250,7 +250,7 @@ struct TableWriter {
       if (style.props.count("fractionFormat")) ds->DIMFRAC = static_cast<BITCODE_BS>(StyleOptionIndex({"Horizontal", "Diagonal", "Not stacked"}, StyleProperty(style.props, "fractionFormat")));
       if (style.props.count("arcSymbol")) ds->DIMARCSYM = static_cast<BITCODE_BS>(StyleOptionIndex({"Preceding dimension text", "Above dimension text", "None"}, StyleProperty(style.props, "arcSymbol")));
       if (style.props.count("angularFormat")) ds->DIMAUNIT = static_cast<BITCODE_BS>(StyleOptionIndex({"Decimal Degrees", "Degrees Minutes Seconds", "Gradians", "Radians", "Surveyor's Units"}, StyleProperty(style.props, "angularFormat")));
-      if (style.props.count("angularPrecision")) ds->DIMADEC = StyleAngularPrecisionValue(StyleProperty(style.props, "angularPrecision"));
+      if (style.props.count("angularPrecision")) ds->DIMADEC = static_cast<BITCODE_BS>(StyleAngularPrecisionValue(StyleProperty(style.props, "angularPrecision")));
       if (style.props.count("angZeroLeading")) ds->DIMAZIN = static_cast<BITCODE_BS>((ds->DIMAZIN & ~1) | (StyleFlag(style.props, "angZeroLeading") ? 1 : 0));
       if (style.props.count("angZeroTrailing")) ds->DIMAZIN = static_cast<BITCODE_BS>((ds->DIMAZIN & ~2) | (StyleFlag(style.props, "angZeroTrailing") ? 2 : 0));
       if (style.props.count("textPlacementFit")) ds->DIMTMOVE = static_cast<BITCODE_BS>(StyleOptionIndex({"Beside the dimension line", "Over dimension line, with leader", "Over dimension line, without leader"}, StyleProperty(style.props, "textPlacementFit")));
@@ -278,9 +278,9 @@ struct TableWriter {
         ds->DIMLIM = method == "Limits";
         if (method == "Symmetrical") ds->DIMTM = ds->DIMTP;
       }
-      if (style.props.count("tolPrecision")) ds->DIMTDEC = StylePrecision(StyleProperty(style.props, "tolPrecision"));
-      if (style.props.count("altPrecision")) ds->DIMALTD = StylePrecision(StyleProperty(style.props, "altPrecision"));
-      if (style.props.count("altTolPrecision")) ds->DIMALTTD = StylePrecision(StyleProperty(style.props, "altTolPrecision"));
+      if (style.props.count("tolPrecision")) ds->DIMTDEC = static_cast<BITCODE_BS>(StylePrecision(StyleProperty(style.props, "tolPrecision")));
+      if (style.props.count("altPrecision")) ds->DIMALTD = static_cast<BITCODE_BS>(StylePrecision(StyleProperty(style.props, "altPrecision")));
+      if (style.props.count("altTolPrecision")) ds->DIMALTTD = static_cast<BITCODE_BS>(StylePrecision(StyleProperty(style.props, "altTolPrecision")));
       if (style.props.count("altFormat")) {
         const auto format = StyleProperty(style.props, "altFormat");
         ds->DIMALTU = format == "Engineering" ? 3 : format == "Architectural" ? 4 : format == "Fractional" ? 5 : 2;
@@ -384,7 +384,7 @@ struct TableWriter {
     }
   }
 
-  void BuildTableStyleTable(const AppCommandState& state, float unitsPerInch) {
+  void BuildTableStyleTable(const AppCommandState& state, double unitsPerInch) {
     if (dwg->header.version < R_2004) return;
     const double mup = std::max<double>(unitsPerInch, 1.e-6);
     const std::initializer_list<const char*> alignments = {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"};

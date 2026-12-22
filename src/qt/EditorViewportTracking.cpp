@@ -34,7 +34,7 @@ constexpr double kGuideOnLinePx = 1.5;
 // Object snap tracking (OTRACK). Runs after the object snap: a real snap in the aperture wins, and the
 // tracking paths only steer a cursor that nothing snapped. The points last until the next pick or the
 // end of the command.
-void EditorViewport::ApplyObjectTracking(bool snapping, float tolWorld) {
+void EditorViewport::ApplyObjectTracking(bool snapping, double tolWorld) {
   m_Tracking = {};
   if (!snapping || !m_State.objectSnapTracking || m_TrackCommand != m_State.active) {
     m_TrackPoints.clear();
@@ -62,8 +62,8 @@ bool EditorViewport::CursorLeftTrackPoints() const {
   double left = std::numeric_limits<double>::infinity(), top = left;
   double right = -left, bottom = -left;
   for (const ray3d::Vec3& p : m_TrackPoints) {
-    float sx = 0.f, sy = 0.f;
-    camera.WorldToScreen(p.x, p.y, p.z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+    double sx = 0.0, sy = 0.0;
+    camera.WorldToScreen(p.x, p.y, p.z, width(), height(), &sx, &sy);
     if (!std::isfinite(sx) || !std::isfinite(sy)) return false;
     left = std::min(left, static_cast<double>(sx)); right = std::max(right, static_cast<double>(sx));
     top = std::min(top, static_cast<double>(sy)); bottom = std::max(bottom, static_cast<double>(sy));
@@ -96,9 +96,9 @@ void EditorViewport::ArmTrackingDwell() {
   if (!target) {
     m_TrackDwellTimer.stop();
     if (m_TrackDwellArmed) {
-      float sx = 0.f, sy = 0.f;
+      double sx = 0.0, sy = 0.0;
       CadViewCamera(m_State).WorldToScreen(m_TrackDwellPoint.x, m_TrackDwellPoint.y, m_TrackDwellPoint.z,
-          static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+          width(), height(), &sx, &sy);
       const double away = std::hypot(sx - m_Last.x(), sy - m_Last.y());
       if (!std::isfinite(away) || away > 2.0 * static_cast<double>(m_State.objectSnapAperturePx))
         m_TrackDwellArmed = false;
@@ -146,8 +146,8 @@ void EditorViewport::DrawObjectTracking(QPainter& painter) {
   if (!m_State.objectSnapTracking || (m_TrackPoints.empty() && !m_TrackHint.valid)) return;
   const Camera camera = CadViewCamera(m_State);
   const auto screen = [&](double x, double y, double z, QPointF* out) {
-    float sx = 0.f, sy = 0.f;
-    camera.WorldToScreen(x, y, z, static_cast<float>(width()), static_cast<float>(height()), &sx, &sy);
+    double sx = 0.0, sy = 0.0;
+    camera.WorldToScreen(x, y, z, width(), height(), &sx, &sy);
     *out = QPointF(sx, sy);
     return std::isfinite(sx) && std::isfinite(sy);
   };
@@ -223,15 +223,15 @@ void EditorViewport::DrawConstraintGuide(QPainter& painter) {
   if (!m_State.polarMode && !pipeCompass && !m_State.orthoMode) return;
   const std::optional<ray3d::Vec3> anchor = DraftAnchor();
   if (!anchor) return;
-  const float ax = static_cast<float>(anchor->x), ay = static_cast<float>(anchor->y);
-  const float az = static_cast<float>(anchor->z);
-  float x = static_cast<float>(m_Cursor.x), y = static_cast<float>(m_Cursor.y), z = static_cast<float>(m_Cursor.z);
+  const double ax = anchor->x, ay = anchor->y;
+  const double az = anchor->z;
+  double x = m_Cursor.x, y = m_Cursor.y, z = m_Cursor.z;
   if (pipeCompass) ApplyPipeRunCompassFromAnchor(m_State, ax, ay, &x, &y, true, az, z, &z);
   else if (m_State.polarMode) ApplyPolarConstrainFromAnchor(m_State, ax, ay, &x, &y, true, az, z, &z);
   else ApplyOrthoConstrainFromAnchor(m_State, ax, ay, &x, &y, true, az, z, &z);
   const Camera camera = CadViewCamera(m_State);
-  const float w = static_cast<float>(width()), h = static_cast<float>(height());
-  float sx0 = 0.f, sy0 = 0.f, sx1 = 0.f, sy1 = 0.f;
+  const double w = width(), h = height();
+  double sx0 = 0.0, sy0 = 0.0, sx1 = 0.0, sy1 = 0.0;
   camera.WorldToScreen(anchor->x, anchor->y, anchor->z, w, h, &sx0, &sy0);
   camera.WorldToScreen(x, y, z, w, h, &sx1, &sy1);
   const QPointF from(sx0, sy0), to(sx1, sy1);
@@ -241,7 +241,7 @@ void EditorViewport::DrawConstraintGuide(QPainter& painter) {
   const QPointF reach = along * (std::hypot(w, h) / length);
   painter.save();
   painter.setPen(QPen(QColor("#78eb8c"), 1, Qt::DashLine));
-  float cursorX = 0.f, cursorY = 0.f;
+  double cursorX = 0.0, cursorY = 0.0;
   camera.WorldToScreen(m_Cursor.x, m_Cursor.y, m_Cursor.z, w, h, &cursorX, &cursorY);
   if (m_Snap.valid && !AlongGuide(from, to, QPointF(cursorX, cursorY))) {
     // An object snap off the guide overrides the constraint and the rubber band leaves the guide, so

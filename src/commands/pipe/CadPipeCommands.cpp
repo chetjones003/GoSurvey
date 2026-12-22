@@ -235,13 +235,13 @@ bool TryPlanAutoFitBend(AppCommandState& st, CadPipePartType elbowType, const st
                   "\"'s two connection ports are collinear; keeping a smooth bend here.");
     return false;
   }
-  float wx = 0.f, wy = 0.f, wz = 0.f;
+  double wx = 0.0, wy = 0.0, wz = 0.0;
   CadBlockXformPoint(xf, nearC->x, nearC->y, nearC->z, &wx, &wy, &wz);
-  xf.x = static_cast<float>(nearPoint.x) - wx;
-  xf.y = static_cast<float>(nearPoint.y) - wy;
-  xf.z = static_cast<float>(nearPoint.z) - wz;
+  xf.x = static_cast<double>(nearPoint.x) - wx;
+  xf.y = static_cast<double>(nearPoint.y) - wy;
+  xf.z = static_cast<double>(nearPoint.z) - wz;
 
-  float fx = 0.f, fy = 0.f, fz = 0.f;
+  double fx = 0.0, fy = 0.0, fz = 0.0;
   CadBlockXformPoint(xf, farC->x, farC->y, farC->z, &fx, &fy, &fz);
 
   out->blockName = blockName;
@@ -469,15 +469,15 @@ bool TryPlanBranchTee(AppCommandState& st, const std::vector<BranchLeg>& legs,
   }
 
   const ray3d::Vec3 nearPointA = ray3d::Add(node, ray3d::Scale(legA.dir, cutA));
-  float wx = 0.f, wy = 0.f, wz = 0.f;
+  double wx = 0.0, wy = 0.0, wz = 0.0;
   CadBlockXformPoint(xf, inletC->x, inletC->y, inletC->z, &wx, &wy, &wz);
-  xf.x = static_cast<float>(nearPointA.x) - wx;
-  xf.y = static_cast<float>(nearPointA.y) - wy;
-  xf.z = static_cast<float>(nearPointA.z) - wz;
+  xf.x = static_cast<double>(nearPointA.x) - wx;
+  xf.y = static_cast<double>(nearPointA.y) - wy;
+  xf.z = static_cast<double>(nearPointA.z) - wz;
 
-  float ox = 0.f, oy = 0.f, oz = 0.f;
+  double ox = 0.0, oy = 0.0, oz = 0.0;
   CadBlockXformPoint(xf, outletC->x, outletC->y, outletC->z, &ox, &oy, &oz);
-  float bx = 0.f, by = 0.f, bz = 0.f;
+  double bx = 0.0, by = 0.0, bz = 0.0;
   CadBlockXformPoint(xf, branchC->x, branchC->y, branchC->z, &bx, &by, &bz);
   // farPointB/farPointC are trusted straight from the fitting's own solved geometry — the same
   // "the model decides, not an idealized guess" reasoning `PlannedElbow::farPoint` already uses for
@@ -967,14 +967,14 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
     const double dist = std::strtod(line.c_str(), &distEnd);
     if (distEnd && *distEnd == '\0' && !line.empty() && std::isfinite(dist) && dist > 0.0) {
       const size_t n = ps->draftVerts.size();
-      const float lastX = static_cast<float>(ps->draftVerts[n - 3]);
-      const float lastY = static_cast<float>(ps->draftVerts[n - 2]);
-      const float lastZ = static_cast<float>(ps->draftVerts[n - 1]);
+      const double lastX = ps->draftVerts[n - 3];
+      const double lastY = ps->draftVerts[n - 2];
+      const double lastZ = ps->draftVerts[n - 1];
       // Prefer a live object-snap point over the raw cursor (document-local, like the draft verts).
-      float wx = st.viewportSnapPickValid ? static_cast<float>(st.viewportSnapPickLocalX) : static_cast<float>(st.uiCursorWorldX - st.drawing.worldDocumentOriginX);
-      float wy = st.viewportSnapPickValid ? static_cast<float>(st.viewportSnapPickLocalY) : static_cast<float>(st.uiCursorWorldY - st.drawing.worldDocumentOriginY);
-      float wz = lastZ;
-      const float targetZ = static_cast<float>(CadCommitElevation(st));
+      double wx = st.viewportSnapPickValid ? static_cast<double>(st.viewportSnapPickLocalX) : static_cast<double>(st.uiCursorWorldX - st.drawing.worldDocumentOriginX);
+      double wy = st.viewportSnapPickValid ? static_cast<double>(st.viewportSnapPickLocalY) : static_cast<double>(st.uiCursorWorldY - st.drawing.worldDocumentOriginY);
+      double wz = lastZ;
+      const double targetZ = CadCommitElevation(st);
       // A live object snap sets the direction exactly, as it does for a click; only a free cursor
       // is locked to the compass.
       if (st.viewportSnapPickValid || !st.pipeRunCompassOn)
@@ -1009,7 +1009,7 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
   return true;
 }
 
-void SubmitPipeRunViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitPipeRunViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ps = st.sessionAs<stepengine::PipeRunSession>();
   if (!ps)
     return;
@@ -1025,12 +1025,12 @@ void SubmitPipeRunViewportPick(AppCommandState& st, float wx, float wy, std::vec
     return;
   }
   const size_t n = ps->draftVerts.size();
-  float wz = static_cast<float>(CadCommitElevation(st));
+  double wz = CadCommitElevation(st);
   if (ps->phase == PRP::WaitNextPoint && n >= 3 && !st.viewportSnapPickValid) {
-    const float lastX = static_cast<float>(ps->draftVerts[n - 3]);
-    const float lastY = static_cast<float>(ps->draftVerts[n - 2]);
-    const float lastZ = static_cast<float>(ps->draftVerts[n - 1]);
-    const float targetZ = wz;
+    const double lastX = ps->draftVerts[n - 3];
+    const double lastY = ps->draftVerts[n - 2];
+    const double lastZ = ps->draftVerts[n - 1];
+    const double targetZ = wz;
     ApplyPipeRunCompassFromAnchor(st, lastX, lastY, &wx, &wy, /*compass=*/true, lastZ, targetZ, &wz);
   }
   const ray3d::Vec3 pt{static_cast<double>(wx), static_cast<double>(wy), static_cast<double>(wz)};
@@ -1316,10 +1316,10 @@ bool TrySplicePipeFitNamed(AppCommandState& st, int runIdx, const std::string& b
   const ray3d::Vec3 nearPoint = ray3d::Sub(station, ray3d::Scale(segDir, cutA));
   CadBlockXform xf;
   xf.sx = xf.sy = xf.sz = CadBlockInsertUnitsScale(st, def);
-  CadBlockSnapInsertToConnection(*inletC, static_cast<float>(nearPoint.x), static_cast<float>(nearPoint.y),
-                                 static_cast<float>(nearPoint.z), static_cast<float>(segDir.x),
-                                 static_cast<float>(segDir.y), static_cast<float>(segDir.z), &xf);
-  float ox = 0.f, oy = 0.f, oz = 0.f;
+  CadBlockSnapInsertToConnection(*inletC, nearPoint.x, nearPoint.y,
+                                 static_cast<double>(nearPoint.z), segDir.x,
+                                 static_cast<double>(segDir.y), segDir.z, &xf);
+  double ox = 0.0, oy = 0.0, oz = 0.0;
   CadBlockXformPoint(xf, outletC->x, outletC->y, outletC->z, &ox, &oy, &oz);
   const ray3d::Vec3 farPoint{ox, oy, oz};
 
@@ -1476,7 +1476,7 @@ void StartPipeFitCommand(AppCommandState& st, const std::string& partTypeTok, st
   log.push_back("PIPEFIT - pick a point on the selected run, or ESC to cancel.");
 }
 
-void SubmitPipeFitViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitPipeFitViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* pf = st.sessionAs<stepengine::PipeFitSession>();
   if (!pf)
     return;
@@ -1602,7 +1602,7 @@ bool TrySplitPipeRun(AppCommandState& st, int runIdx, const ray3d::Vec3& pick, s
 
 } // namespace
 
-void SubmitPipeSplitViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitPipeSplitViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ps = st.sessionAs<stepengine::PipeSplitSession>();
   if (!ps)
     return;

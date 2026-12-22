@@ -18,7 +18,7 @@ struct QuickTrimPlan {
 /// What trimming at the pick would remove. \p onlyCutters limits what cuts; null means every visible object
 /// cuts and an object nothing crosses is erased. False when there is nothing to trim, with the reason in
 /// \p why (empty when nothing is under the pick).
-bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, float tol, const ray3d::Ray* ray,
+bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, double tol, const ray3d::Ray* ray,
                       const std::vector<SelectedEntity>* onlyCutters, QuickTrimPlan* out, std::string* why);
 /// Carry \p plan out. The caller takes the undo snapshot and bumps the geometry.
 bool CadQuickTrimApply(AppCommandState& st, const QuickTrimPlan& plan);

@@ -68,7 +68,7 @@ void EndSession(AppCommandState& st) {
   st.active = CadCommandKind::None;
   st.selBoxWaitingSecond = false;
   st.resolvedPointZValid = false;
-  st.resolvedPointZ = 0.f;
+  st.resolvedPointZ = 0.0;
   st.resolvedPointZTyped = false;
 }
 
@@ -80,7 +80,7 @@ void ResetActiveSession(AppCommandState& st) {
   st.active = CadCommandKind::None;
   st.selBoxWaitingSecond = false;
   st.resolvedPointZValid = false;
-  st.resolvedPointZ = 0.f;
+  st.resolvedPointZ = 0.0;
   st.resolvedPointZTyped = false;
 }
 
@@ -94,7 +94,7 @@ bool CancelActiveSession(AppCommandState& st, std::vector<std::string>& log) {
   ResetSegmentAngleLock(st);
   st.selBoxWaitingSecond = false;
   st.resolvedPointZValid = false;
-  st.resolvedPointZ = 0.f;
+  st.resolvedPointZ = 0.0;
   st.resolvedPointZTyped = false;
   st.copySurveyDupModalOpen = false;
   st.copySurveyDupModalOpenRequested = false;
@@ -111,10 +111,10 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
                         bool fenceLeftToRightWindowMode, bool includeSurvey,
                         std::vector<std::string>& log) {
   if (PaperLayout* paper = ActivePaperGeometryTarget(st)) {
-    const float mnX = std::min(st.selBoxAnchorX, static_cast<float>(wx));
-    const float mxX = std::max(st.selBoxAnchorX, static_cast<float>(wx));
-    const float mnY = std::min(st.selBoxAnchorY, static_cast<float>(wy));
-    const float mxY = std::max(st.selBoxAnchorY, static_cast<float>(wy));
+    const double mnX = std::min(st.selBoxAnchorX, wx);
+    const double mxX = std::max(st.selBoxAnchorX, wx);
+    const double mnY = std::min(st.selBoxAnchorY, wy);
+    const double mxY = std::max(st.selBoxAnchorY, wy);
     std::vector<PaperEntityRef> hits;
     SelectPaperEntitiesInBox(*paper, mnX, mnY, mxX, mxY, fenceLeftToRightWindowMode, hits,
                              &st.drawing.blockDefs);
@@ -153,7 +153,7 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
   const Camera boxSelCamValue = CadViewCamera(st);
   const Camera* const boxSelCam = CadViewIsPlan(st) ? nullptr : &boxSelCamValue;
   ComputeSelectionFromRect(st, st.selBoxAnchorX, st.selBoxAnchorY, st.selBoxAnchorZ,
-                           static_cast<float>(wx), static_cast<float>(wy), st.uiCursorWorldZ,
+                           static_cast<double>(wx), wy, st.uiCursorWorldZ,
                            windowSelectionSubtract, fenceLeftToRightWindowMode, includeSurvey,
                            boxSelCam, st.uiViewportWidthPx, st.uiViewportHeightPx);
   st.selBoxWaitingSecond = false;
@@ -222,8 +222,8 @@ CadDynInputPrompt ActiveDynInputPromptFor(const AppCommandState& st) {
       p.baseWorld = dyn.basePoint;
     } else {
       double wx = 0.0, wy = 0.0;
-      CadCoord::WorldFromLocal(st, static_cast<float>(dyn.basePoint.x),
-                               static_cast<float>(dyn.basePoint.y), &wx, &wy);
+      CadCoord::WorldFromLocal(st, dyn.basePoint.x,
+                               static_cast<double>(dyn.basePoint.y), &wx, &wy);
       p.baseWorld = ray3d::Vec3{wx, wy, dyn.basePoint.z};
     }
   }
@@ -294,7 +294,7 @@ bool ParseAngleToken(const std::string& raw, double* outDegrees, double* outRadi
   const std::string s = StringUtil::trimCopy(raw);
   if (s.empty())
     return false;
-  float deg = 0.f;
+  double deg = 0.0;
   if (!ParseAngleDegreesInternal(s, &deg) || !std::isfinite(deg))
     return false;
   if (outDegrees)
@@ -548,12 +548,12 @@ StepSubmitResult ScriptedStepSession::onText(AppCommandState& st, const std::str
     return StepSubmitResult::Handled;
 
   case StepKind::Point: {
-    float lx = 0.f, ly = 0.f, lz = 0.f;
+    double lx = 0.0, ly = 0.0, lz = 0.0;
     bool consumed = false;
     if (!ResolveTypedModifyPoint(st, trimmedLine, s.allowRelativePoint && s.hasPointBase,
-                                 static_cast<float>(s.pointBaseLocal.x),
-                                 static_cast<float>(s.pointBaseLocal.y),
-                                 static_cast<float>(s.pointBaseLocal.z), s.verbUpper.c_str(), &lx,
+                                 static_cast<double>(s.pointBaseLocal.x),
+                                 static_cast<double>(s.pointBaseLocal.y),
+                                 static_cast<double>(s.pointBaseLocal.z), s.verbUpper.c_str(), &lx,
                                  &ly, &lz, &consumed, log)) {
       return consumed ? StepSubmitResult::Handled : StepSubmitResult::Unparsed;
     }
@@ -737,7 +737,7 @@ void SubmitViewportPick(AppCommandState& st, double localX, double localY, std::
   }
   if (st.active == AppCommandState::Kind::None && st.activeSpaceIndex != kModelSpaceIndex &&
       !InFloatingModelSpace(st) &&
-      HandlePaperModifyPick(st, static_cast<float>(localX), static_cast<float>(localY), log)) {
+      HandlePaperModifyPick(st, localX, localY, log)) {
     return;
   }
   if (st.active == AppCommandState::Kind::None && st.selBoxWaitingSecond) {
@@ -791,20 +791,20 @@ void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st,
 
     // Grip stretch, direct-distance entry (REQ-047).
     if (st.entityGripMoveActive) {
-      float gripDist = 0.f;
+      double gripDist = 0.0;
       if (ParseSingleFloatToken(line, &gripDist)) {
-        if (std::fabs(gripDist) < 1e-20f) {
+        if (std::fabs(gripDist) < 1e-20) {
           log.push_back("Grip — distance must be non-zero.");
           return;
         }
-        float ux = 0.f;
-        float uy = 0.f;
+        double ux = 0.0;
+        double uy = 0.0;
         if (st.entityGripLengthenMode) {
           ux = st.entityGripLengthenDirX;
           uy = st.entityGripLengthenDirY;
         } else {
-          float cursorLocalX = 0.f;
-          float cursorLocalY = 0.f;
+          double cursorLocalX = 0.0;
+          double cursorLocalY = 0.0;
           CadCoord::LocalFromWorld(st, static_cast<double>(st.uiCursorWorldX),
                                    static_cast<double>(st.uiCursorWorldY), &cursorLocalX, &cursorLocalY);
           if (!OrthoUnitTowardPoint(st.entityGripAnchorX, st.entityGripAnchorY, cursorLocalX,
@@ -825,7 +825,7 @@ void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st,
         else
           std::snprintf(gripMsg, sizeof(gripMsg), "Grip stretched %.6g %s.",
                         static_cast<double>(std::fabs(gripDist)),
-                        ux > 0.f ? "right" : (ux < 0.f ? "left" : (uy > 0.f ? "up" : "down")));
+                        ux > 0.0 ? "right" : (ux < 0.0 ? "left" : (uy > 0.0 ? "up" : "down")));
         log.push_back(gripMsg);
         ClearEntityGripInteraction(st);
         BumpCadGpuCache(st);

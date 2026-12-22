@@ -26,7 +26,7 @@ using SnapKind = CadSnap::Kind;
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr float kTol = 0.5f;
+constexpr double kTol = 0.5;
 
 CadSnap::Hit Snap(AppCommandState& st, double x, double y, SnapKind kind, CadSnap::SnapExclude exclude = {}) {
   return CadSnap::FindBest(x, y, st, true, kTol, exclude, nullptr, &kind);
@@ -81,11 +81,11 @@ void AddBlockRef(AppCommandState& st) {
 
 void AddMultileader(AppCommandState& st) {
   CadMultileader ml;
-  ml.pathXyz = {16.f, 12.f, 0.f, 19.f, 14.f, 0.f};
-  ml.label.boxMinX = 19.4f;
-  ml.label.boxMaxX = 21.f;
-  ml.label.boxMinY = 13.8f;
-  ml.label.boxMaxY = 14.2f;
+  ml.pathXyz = {16.0, 12.0, 0.0, 19.0, 14.0, 0.0};
+  ml.label.boxMinX = 19.4;
+  ml.label.boxMaxX = 21.0;
+  ml.label.boxMinY = 13.8;
+  ml.label.boxMaxY = 14.2;
   st.drawing.cadMultileaders.push_back(ml);
   st.drawing.cadMultileaderAttrs.push_back(EntityAttributes{});
 }
@@ -131,14 +131,14 @@ TEST_CASE("A running Center snap stacks a cylinder exactly on the front rim cent
   const double x = frame.origin.x + 0.0007;
   const double y = frame.origin.y - 0.0007;
   const ray3d::Ray ray{{x, y, 20.0}, {0.0, 0.0, -1.0}};
-  const auto hit = CadSnap::FindBest(x, y, st, true, 0.01f, {}, &ray);
+  const auto hit = CadSnap::FindBest(x, y, st, true, 0.01, {}, &ray);
   CheckHit(hit, SnapKind::Center, frame.origin.x, frame.origin.y, frame.origin.z + 4.0);
   const ray3d::Ray rimRay{{frame.origin.x + 2.0, frame.origin.y, 20.0}, ray.dir};
   const auto center = SnapKind::Center;
-  CheckHit(CadSnap::FindBest(rimRay.origin.x, rimRay.origin.y, st, true, 0.01f, {}, &rimRay, &center),
+  CheckHit(CadSnap::FindBest(rimRay.origin.x, rimRay.origin.y, st, true, 0.01, {}, &rimRay, &center),
            center, hit.x, hit.y, hit.z);
   st.objectSnap3dEnabled = false;
-  CheckHit(CadSnap::FindBest(x, y, st, true, 0.01f, {}, &ray), SnapKind::Center, hit.x, hit.y, hit.z);
+  CheckHit(CadSnap::FindBest(x, y, st, true, 0.01, {}, &ray), SnapKind::Center, hit.x, hit.y, hit.z);
 
   st.viewportSnapPickValid = true;
   st.viewportSnapPickLocalZ = hit.z;
@@ -170,11 +170,11 @@ TEST_CASE("A one-shot Center snap acquires a frustum centre from its rim", "[sna
   const auto towardCamera = ray3d::Normalize({0.0, -1.0, 2.0});
   const ray3d::Ray ray{ray3d::Add(rim, ray3d::Scale(towardCamera, 10.0)), ray3d::Scale(towardCamera, -1.0)};
   const auto center = SnapKind::Center;
-  CheckHit(CadSnap::FindBest(rim.x, rim.y, st, true, 0.00001f, {}, &ray, &center), center, 16.0, 12.0, 7.0);
-  CHECK_FALSE(CadSnap::FindBest(rim.x, rim.y, st, true, 0.01f, {}, &ray).valid);
-  CHECK_FALSE(CadSnap::FindBest(16.0, 12.5, st, true, 0.01f, {}, nullptr, &center).valid);
+  CheckHit(CadSnap::FindBest(rim.x, rim.y, st, true, 0.00001, {}, &ray, &center), center, 16.0, 12.0, 7.0);
+  CHECK_FALSE(CadSnap::FindBest(rim.x, rim.y, st, true, 0.01, {}, &ray).valid);
+  CHECK_FALSE(CadSnap::FindBest(16.0, 12.5, st, true, 0.01, {}, nullptr, &center).valid);
   st.hiddenEntityIds = {42};
-  CHECK_FALSE(CadSnap::FindBest(rim.x, rim.y, st, true, 0.01f, {}, &ray, &center).valid);
+  CHECK_FALSE(CadSnap::FindBest(rim.x, rim.y, st, true, 0.01, {}, &ray, &center).valid);
 }
 
 TEST_CASE("Snap: hovering a circle's outline hints its centre for tracking without snapping to it",
@@ -266,8 +266,8 @@ TEST_CASE("Snap: an arc offers its ends, the quadrants inside its sweep and its 
   a.cy = 12.0;
   a.z = 3.0;
   a.r = 2.0;
-  a.startRad = 0.f;
-  a.sweepRad = static_cast<float>(0.5 * kPi);
+  a.startRad = 0.0;
+  a.sweepRad = 0.5 * kPi;
   st.drawing.userArcs.push_back(a);
   st.drawing.userArcAttrs.push_back(EntityAttributes{});
   CheckHit(Snap(st, 18.1, 12.1, SnapKind::Endpoint), SnapKind::Endpoint, 18.0, 12.0, 3.0);
@@ -287,9 +287,9 @@ TEST_CASE("Snap: an ellipse offers its centre only near the centre", "[snap][iss
   el.cx = 16.0;
   el.cy = 12.0;
   el.z = 3.0;
-  el.majVx = 3.f;
-  el.majVy = 0.f;
-  el.ratio = 0.5f;
+  el.majVx = 3.0;
+  el.majVy = 0.0;
+  el.ratio = 0.5;
   st.drawing.userEllipses.push_back(el);
   st.drawing.userEllAttrs.push_back(EntityAttributes{});
   CheckHit(Snap(st, 16.2, 12.2, SnapKind::Center), SnapKind::Center, 16.0, 12.0, 3.0);
@@ -304,8 +304,8 @@ TEST_CASE("Snap: a closed polyline offers its vertices, edge midpoints and geome
   for (const CadPolyVertex& v : {CadPolyVertex{0.0, 0.0, 1.0}, CadPolyVertex{4.0, 0.0, 1.0},
                                  CadPolyVertex{4.0, 4.0, 1.0}, CadPolyVertex{0.0, 4.0, 1.0}})
     st.drawing.pushVertex(v);
-  st.drawing.userPolylineVertsBulge = {0.f, 0.f, 0.f, 0.f};
-  st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+  st.drawing.userPolylineVertsBulge = {0.0, 0.0, 0.0, 0.0};
+  st.drawing.userPolylineVertsNormal = {0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0};
   st.drawing.userPolylineClosed = {1};
   st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
   CheckHit(Snap(st, 3.9, 0.1, SnapKind::Endpoint), SnapKind::Endpoint, 4.0, 0.0, 1.0);
@@ -321,8 +321,8 @@ TEST_CASE("Snap: a bulged polyline segment offers midpoints along its true arc",
   st.drawing.userPolylineOffsets = {0, 2};
   st.drawing.pushVertex(CadPolyVertex{0.0, 0.0, 0.0});
   st.drawing.pushVertex(CadPolyVertex{4.0, 0.0, 0.0});
-  st.drawing.userPolylineVertsBulge = {1.f, 0.f};  // a semicircle of radius 2 about (2, 0)
-  st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+  st.drawing.userPolylineVertsBulge = {1.0, 0.0};  // a semicircle of radius 2 about (2, 0)
+  st.drawing.userPolylineVertsNormal = {0.0, 0.0, 1.0, 0.0, 0.0, 1.0};
   st.drawing.userPolylineClosed = {0};
   st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
   const CadSnap::Hit h = Snap(st, 2.0, -2.0, SnapKind::Midpoint);  // the bulge swings below the chord
@@ -430,7 +430,7 @@ TEST_CASE("Snap: Nearest lands only on the drawn path", "[snap][issue1700]") {
     a.cx = 0.0;
     a.cy = 0.0;
     a.r = 500.0;
-    a.sweepRad = static_cast<float>(kPi);
+    a.sweepRad = kPi;
     st.drawing.userArcs.push_back(a);
     st.drawing.userArcAttrs.push_back(EntityAttributes{});
     CHECK_FALSE(Snap(st, 0.0, 499.5, SnapKind::Nearest).valid);
@@ -454,11 +454,11 @@ TEST_CASE("Snap: a flat elliptical arc offers midpoints only along the part it i
   CadEllipse el;
   el.cx = 0.0;
   el.cy = 0.0;
-  el.majVx = 4.f;
-  el.majVy = 0.f;
-  el.ratio = 0.5f;
-  el.startRad = 0.f;
-  el.sweepRad = static_cast<float>(0.5 * kPi);  // the first quadrant only
+  el.majVx = 4.0;
+  el.majVy = 0.0;
+  el.ratio = 0.5;
+  el.startRad = 0.0;
+  el.sweepRad = 0.5 * kPi;  // the first quadrant only
   st.drawing.userEllipses.push_back(el);
   st.drawing.userEllAttrs.push_back(EntityAttributes{});
   CHECK(Snap(st, 2.8, 1.4, SnapKind::Midpoint).valid);         // on the drawn quarter
@@ -471,7 +471,7 @@ namespace {
 
 SelectedEntity::Type PickedType(AppCommandState& st, double x, double y, int* index = nullptr) {
   SelectedEntity e{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, x, y, kTol, &e, &d2))
     return static_cast<SelectedEntity::Type>(255);
   if (index)
@@ -492,7 +492,7 @@ TEST_CASE("Pick: each kind is hit near its drawn path and missed away from it", 
   a.cx = 60.0;
   a.cy = 12.0;
   a.r = 2.0;
-  a.sweepRad = static_cast<float>(0.5 * kPi);  // the quarter from (62,12) to (60,14)
+  a.sweepRad = 0.5 * kPi;  // the quarter from (62,12) to (60,14)
   st.drawing.userArcs.push_back(a);
   st.drawing.userArcAttrs.push_back(EntityAttributes{});
   st.drawing.cadPoints.push_back(CadPoint{80.0, 12.0, 0.0});
@@ -522,8 +522,8 @@ TEST_CASE("Pick: a bulged polyline is hit on its arc, not its chord", "[snap][pi
   st.drawing.userPolylineOffsets = {0, 2};
   st.drawing.pushVertex(CadPolyVertex{0.0, 0.0, 0.0});
   st.drawing.pushVertex(CadPolyVertex{4.0, 0.0, 0.0});
-  st.drawing.userPolylineVertsBulge = {1.f, 0.f};  // a semicircle of radius 2 about (2, 0), below
-  st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+  st.drawing.userPolylineVertsBulge = {1.0, 0.0};  // a semicircle of radius 2 about (2, 0), below
+  st.drawing.userPolylineVertsNormal = {0.0, 0.0, 1.0, 0.0, 0.0, 1.0};
   st.drawing.userPolylineClosed = {0};
   st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
   CHECK(PickedType(st, 2.0, -2.1) == SelectedEntity::Type::Polyline);
@@ -541,8 +541,8 @@ TEST_CASE("Snap: Intersection uses each kind's exact path and skips hidden objec
     st.drawing.userPolylineOffsets = {0, 2};
     st.drawing.pushVertex(CadPolyVertex{-3.0, 0.0, 0.0});
     st.drawing.pushVertex(CadPolyVertex{3.0, 0.0, 0.0});
-    st.drawing.userPolylineVertsBulge = {1.f, 0.f};  // radius 3 about the origin, swinging below
-    st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+    st.drawing.userPolylineVertsBulge = {1.0, 0.0};  // radius 3 about the origin, swinging below
+    st.drawing.userPolylineVertsNormal = {0.0, 0.0, 1.0, 0.0, 0.0, 1.0};
     st.drawing.userPolylineClosed = {0};
     st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
     const double x = std::sqrt(9.0 - 4.0);  // where y = -2 meets the radius-3 circle
@@ -550,10 +550,10 @@ TEST_CASE("Snap: Intersection uses each kind's exact path and skips hidden objec
   }
   SECTION("an elliptical arc meets the line only where it is drawn") {
     CadEllipse el;
-    el.majVx = 4.f;
-    el.ratio = 0.75f;  // minor 3: crosses y = -2 at x = +/-4*sqrt(1 - 4/9)
-    el.startRad = 0.f;
-    el.sweepRad = static_cast<float>(kPi);  // the upper half only, so it never reaches y = -2
+    el.majVx = 4.0;
+    el.ratio = 0.75;  // minor 3: crosses y = -2 at x = +/-4*sqrt(1 - 4/9)
+    el.startRad = 0.0;
+    el.sweepRad = kPi;  // the upper half only, so it never reaches y = -2
     st.drawing.userEllipses.push_back(el);
     st.drawing.userEllAttrs.push_back(EntityAttributes{});
     const double x = 4.0 * std::sqrt(1.0 - 4.0 / 9.0);
@@ -574,8 +574,8 @@ TEST_CASE("Pick: ellipses, splines, tables and Position Markers", "[snap][pick][
   using T = SelectedEntity::Type;
   SECTION("an ellipse on its curve") {
     CadEllipse el;
-    el.majVx = 4.f;
-    el.ratio = 0.5f;
+    el.majVx = 4.0;
+    el.ratio = 0.5;
     st.drawing.userEllipses.push_back(el);
     st.drawing.userEllAttrs.push_back(EntityAttributes{});
     CHECK(PickedType(st, 0.0, 2.1) == T::Ellipse);
@@ -593,10 +593,10 @@ TEST_CASE("Pick: ellipses, splines, tables and Position Markers", "[snap][pick][
   }
   SECTION("a table anywhere inside it") {
     CadTable t;
-    t.insX = 16.f;
-    t.insY = 12.f;
-    t.width = 4.f;
-    t.height = 2.f;
+    t.insX = 16.0;
+    t.insY = 12.0;
+    t.width = 4.0;
+    t.height = 2.0;
     t.cols = 2;
     t.cells = {"A", "B"};
     st.drawing.cadTables.push_back(t);
@@ -624,7 +624,7 @@ TEST_CASE("Pick: an orbited click measures from the cursor ray", "[snap][pick][i
   ray.dir = ray3d::Normalize(ray3d::Vec3{0.0, 10.0, -10.0});  // through (5, 0, 50)
   const ray3d::Vec3 onPlane = ray.at(-ray.origin.z / ray.dir.z);
   SelectedEntity e{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   REQUIRE(PickClosestCadEntity(st, onPlane.x, onPlane.y, kTol, &e, &d2, &ray));
   CHECK(e.type == SelectedEntity::Type::LineSeg);
   CHECK(d2 == Approx(0.0).margin(1e-9));
@@ -636,8 +636,8 @@ TEST_CASE("Pick: two equally near objects resolve in the order they always did",
   st.drawing.userPolylineOffsets = {0, 2};
   st.drawing.pushVertex(CadPolyVertex{0.0, 0.0, 0.0});
   st.drawing.pushVertex(CadPolyVertex{4.0, 0.0, 0.0});
-  st.drawing.userPolylineVertsBulge = {0.f, 0.f};
-  st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+  st.drawing.userPolylineVertsBulge = {0.0, 0.0};
+  st.drawing.userPolylineVertsNormal = {0.0, 0.0, 1.0, 0.0, 0.0, 1.0};
   st.drawing.userPolylineClosed = {0};
   st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
   st.drawing.cadPoints.push_back(CadPoint{0.0, 0.0, 0.0});  // on the polyline's first vertex
@@ -662,9 +662,9 @@ TEST_CASE("Snap: the object being dragged still meets others at an intersection"
 namespace {
 
 /// Box-select from (x0,y0) to (x1,y1) on a fresh selection; returns how many objects it picked.
-size_t BoxSelect(AppCommandState& st, float x0, float y0, float x1, float y1, bool window) {
+size_t BoxSelect(AppCommandState& st, double x0, double y0, double x1, double y1, bool window) {
   st.selection.clear();
-  ComputeSelectionFromRect(st, x0, y0, 0.f, x1, y1, 0.f, /*subtract=*/false, window);
+  ComputeSelectionFromRect(st, x0, y0, 0.0, x1, y1, 0.0, /*subtract=*/false, window);
   return st.selection.size();
 }
 
@@ -681,27 +681,27 @@ TEST_CASE("Box select: each kind by window (all inside) and crossing (any touchi
   SECTION("a circle, exactly in plan") {
     st.drawing.pushCircle(CadCircleRecord{0.0, 0.0, 0.0, 2.0});
     st.drawing.userCircleAttrs.push_back(EntityAttributes{});
-    CHECK(BoxSelect(st, -2.1f, -2.1f, 2.1f, 2.1f, true) == 1);
-    CHECK(BoxSelect(st, -1.f, -1.f, 1.f, 1.f, false) == 0);  // inside the hollow circle
-    CHECK(BoxSelect(st, 1.5f, -0.5f, 3.f, 0.5f, false) == 1);
+    CHECK(BoxSelect(st, -2.1, -2.1, 2.1, 2.1, true) == 1);
+    CHECK(BoxSelect(st, -1.0, -1.0, 1.0, 1.0, false) == 0);  // inside the hollow circle
+    CHECK(BoxSelect(st, 1.5, -0.5, 3.0, 0.5, false) == 1);
   }
   SECTION("an arc by the curve it draws") {
     CadArc a;
     a.r = 2.0;
-    a.sweepRad = static_cast<float>(kPi);  // the upper half
+    a.sweepRad = kPi;  // the upper half
     st.drawing.userArcs.push_back(a);
     st.drawing.userArcAttrs.push_back(EntityAttributes{});
-    CHECK(BoxSelect(st, -2.1f, -0.1f, 2.1f, 2.1f, true) == 1);
-    CHECK(BoxSelect(st, -1.f, -2.f, 1.f, -1.f, false) == 0);  // under it, where its circle would be
+    CHECK(BoxSelect(st, -2.1, -0.1, 2.1, 2.1, true) == 1);
+    CHECK(BoxSelect(st, -1.0, -2.0, 1.0, -1.0, false) == 0);  // under it, where its circle would be
   }
   SECTION("a point, a table and an insert") {
     st.drawing.cadPoints.push_back(CadPoint{5.0, 6.0, 0.0});
     st.drawing.cadPointAttrs.push_back(EntityAttributes{});
     CadTable t;
-    t.insX = 16.f;
-    t.insY = 12.f;
-    t.width = 4.f;
-    t.height = 2.f;
+    t.insX = 16.0;
+    t.insY = 12.0;
+    t.width = 4.0;
+    t.height = 2.0;
     t.cols = 2;
     t.cells = {"A", "B"};
     st.drawing.cadTables.push_back(t);
@@ -718,34 +718,34 @@ TEST_CASE("Box select: a window must enclose a polyline's bulge too", "[snap][se
   st.drawing.userPolylineOffsets = {0, 2};
   st.drawing.pushVertex(CadPolyVertex{0.0, 0.0, 0.0});
   st.drawing.pushVertex(CadPolyVertex{4.0, 0.0, 0.0});
-  st.drawing.userPolylineVertsBulge = {1.f, 0.f};  // swings down to y = -2
-  st.drawing.userPolylineVertsNormal = {0.f, 0.f, 1.f, 0.f, 0.f, 1.f};
+  st.drawing.userPolylineVertsBulge = {1.0, 0.0};  // swings down to y = -2
+  st.drawing.userPolylineVertsNormal = {0.0, 0.0, 1.0, 0.0, 0.0, 1.0};
   st.drawing.userPolylineClosed = {0};
   st.drawing.userPolylineAttrs.push_back(EntityAttributes{});
-  CHECK(BoxSelect(st, -0.5f, -1.f, 4.5f, 1.f, true) == 0);   // both vertices inside, the arc is not
-  CHECK(BoxSelect(st, -0.5f, -2.5f, 4.5f, 1.f, true) == 1);
-  CHECK(BoxSelect(st, 1.5f, -2.5f, 2.5f, -1.5f, false) == 1);  // a crossing box on the bulge alone
+  CHECK(BoxSelect(st, -0.5, -1.0, 4.5, 1.0, true) == 0);   // both vertices inside, the arc is not
+  CHECK(BoxSelect(st, -0.5, -2.5, 4.5, 1.0, true) == 1);
+  CHECK(BoxSelect(st, 1.5, -2.5, 2.5, -1.5, false) == 1);  // a crossing box on the bulge alone
 }
 
 TEST_CASE("Box select: a tilted circle is selected by the rim it draws, even in plan", "[snap][select][issue1700]") {
   AppCommandState st;
   st.drawing.pushCircle(CadCircleRecord{0.0, 0.0, 0.0, 2.0});
   st.drawing.userCircleAttrs.push_back(EntityAttributes{});
-  st.drawing.userCircleNormals = {1.f, 0.f, 0.f};  // standing up: in plan it is the segment x = 0
-  CHECK(BoxSelect(st, -0.1f, -2.1f, 0.1f, 2.1f, true) == 1);
-  CHECK(BoxSelect(st, 1.5f, -0.5f, 2.5f, 0.5f, false) == 0);  // where a flat circle's rim would be
+  st.drawing.userCircleNormals = {1.0, 0.0, 0.0};  // standing up: in plan it is the segment x = 0
+  CHECK(BoxSelect(st, -0.1, -2.1, 0.1, 2.1, true) == 1);
+  CHECK(BoxSelect(st, 1.5, -0.5, 2.5, 0.5, false) == 0);  // where a flat circle's rim would be
 }
 
 TEST_CASE("Box select: ellipses, inserts and a circle drawn with a -Z normal", "[snap][select][issue1700]") {
   AppCommandState st;
   SECTION("an ellipse by its curve") {
     CadEllipse el;
-    el.majVx = 4.f;
-    el.ratio = 0.5f;
+    el.majVx = 4.0;
+    el.ratio = 0.5;
     st.drawing.userEllipses.push_back(el);
     st.drawing.userEllAttrs.push_back(EntityAttributes{});
-    CHECK(BoxSelect(st, -4.1f, -2.1f, 4.1f, 2.1f, true) == 1);
-    CHECK(BoxSelect(st, -1.f, -1.f, 1.f, 1.f, false) == 0);  // inside the hollow oval
+    CHECK(BoxSelect(st, -4.1, -2.1, 4.1, 2.1, true) == 1);
+    CHECK(BoxSelect(st, -1.0, -1.0, 1.0, 1.0, false) == 0);  // inside the hollow oval
   }
   SECTION("an insert by its block's box") {
     AddBlockRef(st);  // content from (16,12) to (20,14)
@@ -756,11 +756,11 @@ TEST_CASE("Box select: ellipses, inserts and a circle drawn with a -Z normal", "
   SECTION("a -Z circle keeps the exact plan test") {
     st.drawing.pushCircle(CadCircleRecord{0.0, 0.0, 0.0, 1000.0});
     st.drawing.userCircleAttrs.push_back(EntityAttributes{});
-    st.drawing.userCircleNormals = {0.f, 0.f, -1.f};
+    st.drawing.userCircleNormals = {0.0, 0.0, -1.0};
     // A crossing box just touching the rim between two of a 48-chord rim's vertices.
-    const float a = static_cast<float>(1000.0 * std::cos(3.75 * kPi / 180.0));
-    CHECK(BoxSelect(st, a - 1.f, 999.f * std::sin(3.75f * static_cast<float>(kPi) / 180.f) - 1.f, a + 5.f,
-                    999.f * std::sin(3.75f * static_cast<float>(kPi) / 180.f) + 1.f, false) == 1);
+    const double a = 1000.0 * std::cos(3.75 * kPi / 180.0);
+    CHECK(BoxSelect(st, a - 1.0, 999.0 * std::sin(3.75 * static_cast<double>(kPi) / 180.0) - 1.0, a + 5.0,
+                    999.0 * std::sin(3.75 * static_cast<double>(kPi) / 180.0) + 1.0, false) == 1);
   }
 }
 
@@ -768,26 +768,26 @@ TEST_CASE("Box select: a point at survey coordinates is tested without float rou
   AppCommandState st;
   st.drawing.cadPoints.push_back(CadPoint{500000.01, 5.0, 0.0});  // rounds to 500000 as a float
   st.drawing.cadPointAttrs.push_back(EntityAttributes{});
-  CHECK(BoxSelect(st, 499999.f, 0.f, 500000.f, 10.f, true) == 0);
-  CHECK(BoxSelect(st, 499999.f, 0.f, 500000.f, 10.f, false) == 0);
+  CHECK(BoxSelect(st, 499999.0, 0.0, 500000.0, 10.0, true) == 0);
+  CHECK(BoxSelect(st, 499999.0, 0.0, 500000.0, 10.0, false) == 0);
 }
 
 TEST_CASE("Box select finds a mirrored PDF underlay where its page is drawn", "[pdf][select][issue1700]") {
   AppCommandState st;
   PdfAttachment pdf;
   pdf.filePath = "test.pdf";
-  pdf.insertX = 16.f;
-  pdf.insertY = 12.f;
-  pdf.pageWidthPts = 4.f;
-  pdf.pageHeightPts = 3.f;
+  pdf.insertX = 16.0;
+  pdf.insertY = 12.0;
+  pdf.pageWidthPts = 4.0;
+  pdf.pageHeightPts = 3.0;
   pdf.mirrored = true;  // the page runs left of its insertion: x in [12, 16]
   st.drawing.pdfAttachments.push_back(pdf);
   double px = 0.0, py = 0.0;
   PdfWorldToPage(pdf, 13.0, 13.0, &px, &py);  // inside the drawn page
   CHECK(px == Catch::Approx(3.0));
   CHECK(py == Catch::Approx(1.0));
-  CHECK(BoxSelect(st, 11.5f, 11.5f, 16.5f, 15.5f, true) == 1);
-  CHECK(BoxSelect(st, 16.5f, 11.5f, 20.5f, 15.5f, false) == 0);  // where an unmirrored page would be
+  CHECK(BoxSelect(st, 11.5, 11.5, 16.5, 15.5, true) == 1);
+  CHECK(BoxSelect(st, 16.5, 11.5, 20.5, 15.5, false) == 0);  // where an unmirrored page would be
 }
 
 TEST_CASE("Box select: a text standing upright is found where it shows in a side view (issue #1700)",
@@ -799,25 +799,25 @@ TEST_CASE("Box select: a text standing upright is found where it shows in a side
   CadAnnotation u;
   u.kind = CadAnnotation::Kind::Text;
   u.text = "AB";
-  u.plottedHeightInches = 1.f;
-  u.insX = 12.f;
-  u.insY = -16.f;
-  u.rotationRad = static_cast<float>(-3.14159265358979323846 / 2.0);
-  u.nx = 1.f;
-  u.ny = 0.f;
-  u.nz = 0.f;
+  u.plottedHeightInches = 1.0;
+  u.insX = 12.0;
+  u.insY = -16.0;
+  u.rotationRad = -3.14159265358979323846 / 2.0;
+  u.nx = 1.0;
+  u.ny = 0.0;
+  u.nz = 0.0;
   st.drawing.cadAnnotations.push_back(u);
   st.drawing.cadAnnotationAttrs.push_back(EntityAttributes{});
-  for (const float azimuth : {0.f, 90.f}) {
+  for (const double azimuth : {0.0, 90.0}) {
     INFO("azimuth " << azimuth);
-    Camera cam = Camera::Plan(0.0, 12.5, 10.f);
+    Camera cam = Camera::Plan(0.0, 12.5, 10.0);
     cam.targetZ = -16.5;
     cam.azimuthDeg = azimuth;
     cam.elevationDeg = 0.f;
     st.selection.clear();
     // A small crossing box around the middle of the text, as seen from the side.
-    ComputeSelectionFromRect(st, -0.2f, 12.3f, -16.7f, 0.2f, 12.7f, -16.3f, /*subtract=*/false,
-                             /*windowMode=*/false, false, &cam, 1000.f, 1000.f);
+    ComputeSelectionFromRect(st, -0.2, 12.3, -16.7, 0.2, 12.7, -16.3, /*subtract=*/false,
+                             /*windowMode=*/false, false, &cam, 1000.0, 1000.0);
     CHECK(st.selection.size() == 1);
   }
 }

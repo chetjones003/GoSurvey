@@ -324,8 +324,8 @@ size_t SurfaceCacheArrowSegCount(const AppCommandState& st) {
 ///
 /// Both sides are reduced to a sorted multiset of segments, so traversal order and which contour a
 /// segment came from are deliberately not part of the comparison; only the geometry is. Equality is
-/// EXACT, not toleranced: both sides are float copies of the same doubles out of one pure function,
-/// so anything other than bit equality means they did not come from the same generation.
+/// EXACT, not toleranced: the display buffer is a float copy of the same doubles the polylines store,
+/// so once the stored side is narrowed the same way, anything other than bit equality means they did not come from the same generation.
 ///
 /// **Assumes every polyline in the drawing came from EXTRACT** — true in the transcript that uses it,
 /// which starts from a drawing with none.
@@ -602,7 +602,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       } else if (key == "ENTER") {
         const CadDynInputPrompt dp = CadDynInputPromptFor(run.st);
         double cwx = 0.0, cwy = 0.0;
-        CadCoord::WorldFromLocal(run.st, static_cast<float>(run.hoverX), static_cast<float>(run.hoverY), &cwx, &cwy);
+        CadCoord::WorldFromLocal(run.st, run.hoverX, run.hoverY, &cwx, &cwy);
         const double cwz = ucs::WorkPlaneZAt(CadActiveWorkPlane(run.st), run.hoverX, run.hoverY);
         const dyninput::Live live = CadDynInputLive(run.st, dp, run.dyn.mode, cwx, cwy, cwz);
         const std::string text = dyninput::Compose(run.dyn, live, dp.directDistance);
@@ -660,14 +660,14 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // CLICK asks ViewportClickRouteFor the same question DrawDrawingViewport asks, then acts on the
     // answer. A command the UI does not route now fails its transcript instead of quietly passing.
     std::istringstream is(rest);
-    float x = 0.f;
-    float y = 0.f;
+    double x = 0.0;
+    double y = 0.0;
     if (!(is >> x >> y)) {
       Fail(run, "parse", "CLICK expects two world coordinates, got: " + rest, sourceLine);
       return false;
     }
     // An optional third coordinate: see the solid-pick note below for what it is for.
-    float clickZ = 0.f;
+    double clickZ = 0.0;
     bool clickHasZ = false;
     {
       const std::streampos save = is.tellg();
@@ -692,7 +692,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
           ucs::UcsToWorld(run.st.activeUcs, {static_cast<double>(x), static_cast<double>(y), 0.0});
       CadCoord::LocalFromWorld(run.st, world.x, world.y, &x, &y);
       run.st.resolvedPointZValid = true;
-      run.st.resolvedPointZ = static_cast<float>(world.z);
+      run.st.resolvedPointZ = world.z;
     }
     std::string mod;
     bool windowSelectionSubtract = false;
@@ -737,7 +737,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
           // Off plan view a height IS pickable, and it needs the ray the camera would cast. Aimed
           // at the cursor point itself, which is what the viewport's own ray does.
           const Camera cam = CadViewCamera(run.st);
-          float sx = 0.f, sy = 0.f;
+          double sx = 0.0, sy = 0.0;
           cam.WorldToScreen(static_cast<double>(x), static_cast<double>(y), z, run.st.uiViewportWidthPx,
                             run.st.uiViewportHeightPx, &sx, &sy);
           camRay = cam.ScreenRay(sx, sy, run.st.uiViewportWidthPx, run.st.uiViewportHeightPx);
@@ -753,7 +753,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
         // performs for an orbited/ortho non-plan view — mirrors the CadResolveSolidPick ray build
         // just above, aimed at (x, y, clickZ) instead of the work plane's own Z.
         const Camera cam = CadViewCamera(run.st);
-        float sx = 0.f, sy = 0.f;
+        double sx = 0.0, sy = 0.0;
         cam.WorldToScreen(static_cast<double>(x), static_cast<double>(y), static_cast<double>(clickZ),
                           run.st.uiViewportWidthPx, run.st.uiViewportHeightPx, &sx, &sy);
         const ray3d::Ray camRay = cam.ScreenRay(sx, sy, run.st.uiViewportWidthPx, run.st.uiViewportHeightPx);
@@ -783,7 +783,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
         run.st.uiViewportHeightPx = 700.f;
       }
       const Camera cam = CadViewCamera(run.st);
-      float sx = 0.f, sy = 0.f;
+      double sx = 0.0, sy = 0.0;
       cam.WorldToScreen(static_cast<double>(x), static_cast<double>(y), aimZ,
                         run.st.uiViewportWidthPx, run.st.uiViewportHeightPx, &sx, &sy);
       const ray3d::Ray faceRay = cam.ScreenRay(sx, sy, run.st.uiViewportWidthPx, run.st.uiViewportHeightPx);
@@ -825,7 +825,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     case ViewportClickRoute::TrimPick:
       // Same fixed world tolerance TRIMPICK uses, and for the same reason (no viewport height to
       // derive one from). CLICK subsumes TRIMPICK; TRIMPICK stays for the transcripts using it.
-      SubmitTrimViewportPick(run.st, x, y, 1.f, run.log);
+      SubmitTrimViewportPick(run.st, x, y, 1.0, run.log);
       break;
     case ViewportClickRoute::HatchPick:
       // HATCH (REQ-043): route through HatchSession::onViewportPick so trace, commit, and session
@@ -836,10 +836,10 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       // PDFATTACH's insertion point is a plain coordinate, handed to the same entry point the GUI
       // uses. No snapping is applied here for the same reason PICK applies none: a transcript has no
       // viewport from which to derive a screen-space tolerance.
-      SubmitPdfAttachInsertPoint(run.st, static_cast<float>(x), static_cast<float>(y), run.log);
+      SubmitPdfAttachInsertPoint(run.st, x, y, run.log);
       break;
     case ViewportClickRoute::InsertBlockPick:
-      SubmitInsertBlockPick(run.st, x, y, clickHasZ ? clickZ : 0.f, run.log);
+      SubmitInsertBlockPick(run.st, x, y, clickHasZ ? clickZ : 0.0, run.log);
       break;
     // 3DMOVE / 3DROTATE / 3DSCALE past their selection step (GitHub issue #564): the click goes to
     // `SubmitGizmoClick` along the camera's ray at (x, y, z), as the viewport sends it. GIZMO
@@ -850,7 +850,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
         run.st.uiViewportHeightPx = 700.f;
       }
       const Camera gCam = CadViewCamera(run.st);
-      float gsx = 0.f, gsy = 0.f;
+      double gsx = 0.0, gsy = 0.0;
       gCam.WorldToScreen(static_cast<double>(x), static_cast<double>(y),
                          static_cast<double>(clickHasZ ? clickZ : 0.f), run.st.uiViewportWidthPx,
                          run.st.uiViewportHeightPx, &gsx, &gsy);
@@ -882,7 +882,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // `SubmitViewportSelectionAccumulateClick` with the camera's ray, the cursor on the work plane and
     // the screen-derived tolerances a 1200 x 700 viewport gives.
     std::istringstream is(rest);
-    float cx = 0.f, cy = 0.f, cz = 0.f;
+    double cx = 0.0, cy = 0.0, cz = 0.0;
     if (!(is >> cx >> cy >> cz)) {
       Fail(run, "parse", "SELECTCLICK expects <x> <y> <z> [SHIFT], got: " + rest, sourceLine);
       return false;
@@ -909,7 +909,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // What the viewport publishes each frame, and every command-side pick tolerance reads.
     run.st.viewportLastSurveyLayoutOrthoHalfH = cam.orthoHalfH;
     run.st.viewportLastSurveyLayoutHeightPx = run.st.uiViewportHeightPx;
-    float sx = 0.f, sy = 0.f;
+    double sx = 0.0, sy = 0.0;
     cam.WorldToScreen(static_cast<double>(cx), static_cast<double>(cy), static_cast<double>(cz),
                       run.st.uiViewportWidthPx, run.st.uiViewportHeightPx, &sx, &sy);
     const ray3d::Ray ray = cam.ScreenRay(sx, sy, run.st.uiViewportWidthPx, run.st.uiViewportHeightPx);
@@ -918,7 +918,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       Fail(run, "state", "SELECTCLICK: the cursor ray misses the work plane", sourceLine);
       return false;
     }
-    run.st.uiCursorWorldZ = static_cast<float>(cursor.z);
+    run.st.uiCursorWorldZ = cursor.z;
     const bool plan = CadViewIsPlan(run.st);
     if (!SubmitViewportSelectionAccumulateClick(run.st, cursor.x, cursor.y, sx, sy, shift, false,
                                                 plan ? nullptr : &ray, run.st.uiViewportWidthPx,
@@ -941,7 +941,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // CLICK builds one for a prompted solid — so what is tested is the pick the user gets, not a
     // synthetic axis-aligned ray no viewport would ever produce.
     std::istringstream is(rest);
-    float sx = 0.f, sy = 0.f, sz = 0.f;
+    double sx = 0.0, sy = 0.0, sz = 0.0;
     if (!(is >> sx >> sy >> sz)) {
       Fail(run, "parse",
            "SUBOBJECT expects <x> <y> <z> [<vertexTol> <edgeTol>] [SHIFT], got: " + rest, sourceLine);
@@ -956,7 +956,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // geometry it is actually distinguishing, and makes REQ-318's "a zero tolerance means that kind
     // is never reported" expressible here as well as in the unit tests.
     bool haveTol = false;
-    float tolV = 0.f, tolE = 0.f;
+    double tolV = 0.0, tolE = 0.0;
     {
       const std::streampos save = is.tellg();
       if (is >> tolV >> tolE) {
@@ -984,7 +984,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       run.st.uiViewportHeightPx = 700.f;
     }
     const Camera subCam = CadViewCamera(run.st);
-    float ssx = 0.f, ssy = 0.f;
+    double ssx = 0.0, ssy = 0.0;
     subCam.WorldToScreen(static_cast<double>(sx), static_cast<double>(sy), static_cast<double>(sz),
                          run.st.uiViewportWidthPx, run.st.uiViewportHeightPx, &ssx, &ssy);
     const ray3d::Ray subRay =
@@ -1031,7 +1031,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       Fail(run, "parse", "GIZMO: unknown form " + what + " (expected GRAB, DROP or CANCEL)", sourceLine);
       return false;
     }
-    float gx = 0.f, gy = 0.f, gz = 0.f;
+    double gx = 0.0, gy = 0.0, gz = 0.0;
     if (!(is >> gx >> gy >> gz)) {
       Fail(run, "parse", "GIZMO " + what + " expects <x> <y> <z>, got: " + rest, sourceLine);
       return false;
@@ -1044,7 +1044,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       run.st.uiViewportHeightPx = 700.f;
     }
     const Camera gizCam = CadViewCamera(run.st);
-    float gsx = 0.f, gsy = 0.f;
+    double gsx = 0.0, gsy = 0.0;
     gizCam.WorldToScreen(static_cast<double>(gx), static_cast<double>(gy), static_cast<double>(gz),
                          run.st.uiViewportWidthPx, run.st.uiViewportHeightPx, &gsx, &gsy);
     const ray3d::Ray gizRay =
@@ -1079,7 +1079,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     //
     // Default is CROSSING (touching selects), which is what the drag direction decides in the GUI.
     std::istringstream is(rest);
-    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
     if (!(is >> x0 >> y0 >> x1 >> y1)) {
       Fail(run, "parse", "BOX expects four world coordinates, got: " + rest, sourceLine);
       return false;
@@ -1107,8 +1107,8 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // so leaving them at zero would build the bug into the test.
     {
       const ray3d::Plane wp = CadActiveWorkPlane(run.st);
-      auto planeZ = [&](float x, float y) {
-        return static_cast<float>(
+      auto planeZ = [&](double x, double y) {
+        return static_cast<double>(
             ucs::WorkPlaneZAt(wp, static_cast<double>(x), static_cast<double>(y)));
       };
       run.st.selBoxAnchorZ = planeZ(x0, y0);
@@ -1128,8 +1128,8 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // task that owns TRIM. Until then this verb hands the click to the same entry point the GUI
     // calls, exactly as BOX above arms the selection-box fields the viewport would arm.
     std::istringstream is(rest);
-    float x = 0.f;
-    float y = 0.f;
+    double x = 0.0;
+    double y = 0.0;
     if (!(is >> x >> y)) {
       Fail(run, "parse", "TRIMPICK expects two world coordinates, got: " + rest, sourceLine);
       return false;
@@ -1140,7 +1140,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     }
     // The GUI derives this from the viewport height and the snap aperture; a transcript has no
     // viewport, so it uses a fixed world tolerance. Picks in transcripts are placed ON the object.
-    SubmitTrimViewportPick(run.st, x, y, 1.f, run.log);
+    SubmitTrimViewportPick(run.st, x, y, 1.0, run.log);
   } else if (verb == "CLIPCOPY") {
     // CLIPCOPY — copy the current selection to the clipboard.
     //
@@ -1188,7 +1188,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       return false;
     }
     std::istringstream is(rest);
-    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
     if (!(is >> x0 >> y0 >> x1 >> y1)) {
       Fail(run, "parse", "VIEWPORT expects four paper-inch coordinates, got: " + rest, sourceLine);
       return false;
@@ -1222,8 +1222,8 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // PROJECTION there (REQ-058). A defect that only appears off plan view had no failing test
     // available to it, which is exactly how the Z = 0 fence projection survived.
     std::istringstream is(rest);
-    float az = 0.f;
-    float el = 90.f;
+    double az = 0.0;
+    double el = 90.0;
     if (!(is >> az >> el)) {
       Fail(run, "parse", "VIEWANGLES expects <azimuthDeg> <elevationDeg>", sourceLine);
       return false;
@@ -1300,13 +1300,13 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // time a click has landed the value is committed and the rubber is gone. This resolves the pick
     // exactly as the viewport does each frame and stops there.
     std::istringstream is(rest);
-    float hx = 0.f;
-    float hy = 0.f;
+    double hx = 0.0;
+    double hy = 0.0;
     if (!(is >> hx >> hy)) {
       Fail(run, "parse", "HOVER expects <x> <y> [z]", sourceLine);
       return false;
     }
-    float hz = 0.f;
+    double hz = 0.0;
     bool hasHz = false;
     if (is >> hz)
       hasHz = true;
@@ -1318,7 +1318,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     const ray3d::Ray* hrayPtr = nullptr;
     if (!CadViewIsPlan(run.st) && run.st.uiViewportWidthPx > 0.f) {
       const Camera hcam = CadViewCamera(run.st);
-      float hsx = 0.f, hsy = 0.f;
+      double hsx = 0.0, hsy = 0.0;
       hcam.WorldToScreen(static_cast<double>(hx), static_cast<double>(hy), hzWorld,
                          run.st.uiViewportWidthPx, run.st.uiViewportHeightPx, &hsx, &hsy);
       hray = hcam.ScreenRay(hsx, hsy, run.st.uiViewportWidthPx, run.st.uiViewportHeightPx);
@@ -1336,8 +1336,8 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // happens once the view is orbited. For the solid commands that is not a nicety — a HEIGHT is
     // read off the cursor RAY, and in plan view there is no ray and no height to read.
     std::istringstream is(rest);
-    float az = 0.f;
-    float el = 90.f;
+    double az = 0.0;
+    double el = 90.0;
     if (!(is >> az >> el)) {
       Fail(run, "parse", "VIEWANGLES expects <azimuthDeg> <elevationDeg>", sourceLine);
       return false;
@@ -1430,8 +1430,8 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
     // look completely plausible on screen.
     if (what.rfind("BREAKSPAN", 0) == 0) {
       std::istringstream is(Trim(rest).substr(std::string("BREAKSPAN").size()));
-      float x = 0.f;
-      float y = 0.f;
+      double x = 0.0;
+      double y = 0.0;
       if (!(is >> x >> y)) {
         Fail(run, "parse", "DUMP BREAKSPAN expects two world coordinates, got: " + rest, sourceLine);
         return false;
@@ -1441,22 +1441,22 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       // markers' decoration in the total.
       std::vector<float> span;
       std::vector<float> markers;
-      BuildBreakRemovalPreview(run.st, x, y, -1.f, &span, &markers);
+      BuildBreakRemovalPreview(run.st, x, y, -1.0, &span, &markers);
       const size_t nSeg = span.size() / 6;
       double total = 0.0;
       for (size_t s = 0; s < nSeg; ++s) {
         const float* v = &span[s * 6];
         total += std::hypot(static_cast<double>(v[3] - v[0]), static_cast<double>(v[4] - v[1]));
       }
+      const auto shown = [](double v) { return std::fabs(v) < 5e-4 ? 0.0 : v; };  // never "-0.000"
       char buf[256];
       if (nSeg == 0) {
         std::snprintf(buf, sizeof(buf), "[dump] breakspan: 0 segments (nothing removed)");
       } else {
         std::snprintf(buf, sizeof(buf),
                       "[dump] breakspan: %zu segments, from %.3f,%.3f to %.3f,%.3f, length %.3f", nSeg,
-                      static_cast<double>(span[0]), static_cast<double>(span[1]),
-                      static_cast<double>(span[(nSeg - 1) * 6 + 3]),
-                      static_cast<double>(span[(nSeg - 1) * 6 + 4]), total);
+                      shown(span[0]), shown(span[1]), shown(span[(nSeg - 1) * 6 + 3]),
+                      shown(span[(nSeg - 1) * 6 + 4]), total);
       }
       run.log.push_back(buf);
       char buf2[192];
@@ -1523,7 +1523,7 @@ bool ExecuteStep(Run& run, const std::string& raw, int sourceLine) {
       std::snprintf(buf, sizeof buf,
                     "[dump] %d | dx=%+.4f dy=%+.4f | w=%.4f h=%.4f | \"%s\"", p.id,
                     static_cast<double>(a.boxMinX - p.easting),
-                    static_cast<double>(0.5f * (a.boxMinY + a.boxMaxY) - p.northing),
+                    static_cast<double>(0.5 * (a.boxMinY + a.boxMaxY) - p.northing),
                     static_cast<double>(a.boxMaxX - a.boxMinX),
                     static_cast<double>(a.boxMaxY - a.boxMinY), a.text.c_str());
       run.log.push_back(buf);

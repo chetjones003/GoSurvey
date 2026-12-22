@@ -69,7 +69,7 @@ void StartPdfAttachBuild(AppCommandState& cmd, std::vector<std::string>& log) {
   log.push_back("PDFATTACH — rasterizing, please wait...");
 }
 
-void SubmitPdfAttachInsertPoint(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitPdfAttachInsertPoint(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   const auto* sess = st.sessionAs<stepengine::PdfAttachSession>();
   if (!sess || sess->phase != stepengine::PdfAttachPhase::WaitInsertPoint)
     return;

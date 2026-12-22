@@ -10,7 +10,7 @@ void ToggleModelPaperSpace(AppCommandState& cmd);
 /// Append a default viewport (centered on the model) to layout \p layoutIdx; returns its index (REQ-027).
 int  AddViewport(AppCommandState& cmd, int layoutIdx);
 /// Append a viewport with an explicit paper-inch rect (corners may be unordered); returns its index.
-int  AddViewportRect(AppCommandState& cmd, int layoutIdx, float x0In, float y0In, float x1In, float y1In);
+int  AddViewportRect(AppCommandState& cmd, int layoutIdx, double x0In, double y0In, double x1In, double y1In);
 /// Delete viewport \p vpIdx from layout \p layoutIdx, fixing up the selection.
 void DeleteViewport(AppCommandState& cmd, int layoutIdx, int vpIdx);
 /// Start the rectangular-viewport command (REQ-033); requires an active paper layout.
@@ -24,7 +24,7 @@ void ClearViewportSelection(AppCommandState& cmd);
 /// Delete all selected viewports in the active layout.
 void DeleteSelectedViewports(AppCommandState& cmd, std::vector<std::string>& log);
 /// Move (or, if \p copy, duplicate) the selected viewports by a paper-inch delta.
-void TranslateSelectedViewports(AppCommandState& cmd, float dxIn, float dyIn, bool copy,
+void TranslateSelectedViewports(AppCommandState& cmd, double dxIn, double dyIn, bool copy,
                                 std::vector<std::string>& log);
 /// Begin a two-click MOVE/COPY of the selected viewports (paper-inch base → destination).
 void StartPaperMoveCopyViewports(AppCommandState& cmd, bool copy, std::vector<std::string>& log);
@@ -44,7 +44,7 @@ bool IsLayerFrozenInViewport(const Viewport& vp, const std::string& layerName);
 /// viewport if inside one (REQ-036), else the single selected viewport in the active paper layout,
 /// else nullptr (no current viewport → VP controls disabled).
 Viewport* CurrentViewport(AppCommandState& st);
-/// The visual style the user is working in: the current viewport's own (ef CurrentViewport), else model space's.
+/// The visual style the user is working in: the current viewport's own (\ref CurrentViewport), else model space's.
 VisualStyle EffectiveVisualStyle(const AppCommandState& st);
 /// Begin VPFREEZE / VPTHAW: pick entities in the current (floating) viewport to freeze/thaw their layers.
 void StartVpFreezeCommand(AppCommandState& st, std::vector<std::string>& log);
@@ -63,7 +63,7 @@ void CadSyncFloatingView(AppCommandState& cmd);
 /// arms the grip drag and stores originals (for the floating viewport, where the screen-space grab cannot be
 /// used through the viewport transform). Returns true if a grip was grabbed. Grips of objects on locked layers
 /// are skipped (issue #1805); when one was the nearest and nothing else was grabbed, \p log says why.
-bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float tolWorld,
+bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, double tolWorld,
                                std::vector<std::string>* log = nullptr);
 
 /// REQ-037 / ADR-009: the active layout's paper-space geometry store a draw/edit command writes to,
@@ -79,43 +79,43 @@ void ClearPaperEntitySelection(AppCommandState& st);
 void AppendScratchToPaperLayout(PaperLayout& L, const AppCommandState& scratch);
 
 /// Topmost paper entity (text over line) within \p tolIn of (x,y) in paper inches; false if none.
-bool PickPaperEntityAt(const PaperLayout& L, float x, float y, float tolIn, PaperEntityRef* out,
+bool PickPaperEntityAt(const PaperLayout& L, double x, double y, double tolIn, PaperEntityRef* out,
                        const std::vector<CadBlockDefinition>* blockDefs = nullptr);
 void TogglePaperEntitySelection(AppCommandState& st, PaperEntityRef ref, bool additive);
 void DeleteSelectedPaperEntities(AppCommandState& st, std::vector<std::string>& log);
-void TranslateSelectedPaperEntities(AppCommandState& st, float dxIn, float dyIn, bool copy,
+void TranslateSelectedPaperEntities(AppCommandState& st, double dxIn, double dyIn, bool copy,
                                     std::vector<std::string>& log, bool pushUndo = true);
 /// #764 - paper-space SCALE: uniform scale of the selected paper entities about a point (paper inches).
-void ScaleSelectedPaperEntities(AppCommandState& st, float baseX, float baseY, float factor,
+void ScaleSelectedPaperEntities(AppCommandState& st, double baseX, double baseY, double factor,
                                 std::vector<std::string>& log);
 /// Destination step of paper MOVE/COPY (click or typed): applies the (dx, dy) displacement in paper
 /// inches to the selected paper entities and viewports, then ends the gesture.
-void FinishPaperMoveCopy(AppCommandState& st, float dxIn, float dyIn, std::vector<std::string>& log);
+void FinishPaperMoveCopy(AppCommandState& st, double dxIn, double dyIn, std::vector<std::string>& log);
 /// Second-point step of paper MIRROR (click or typed). Refuses a zero-length mirror line.
-void FinishPaperMirror(AppCommandState& st, float x2In, float y2In, std::vector<std::string>& log);
-void RotateSelectedPaperEntities(AppCommandState& st, float baseX, float baseY, float angRad,
+void FinishPaperMirror(AppCommandState& st, double x2In, double y2In, std::vector<std::string>& log);
+void RotateSelectedPaperEntities(AppCommandState& st, double baseX, double baseY, double angRad,
                                  std::vector<std::string>& log, bool pushUndo = true);
 /// REQ-103 MIRROR, pure-paper-space path. Always duplicates and keeps the source (see the
 /// definition's comment for why there is no erase-source toggle here).
-void MirrorSelectedPaperEntities(AppCommandState& st, float x0In, float y0In, float x1In, float y1In,
+void MirrorSelectedPaperEntities(AppCommandState& st, double x0In, double y0In, double x1In, double y1In,
                                  std::vector<std::string>& log);
 /// REQ-103 LENGTHEN, pure-paper-space path. Single pick, single apply (no erase/duplicate step) —
 /// see the definition's comment for the mode/value simplification.
-bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, float pickXIn, float pickYIn,
+bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, double pickXIn, double pickYIn,
                                 std::vector<std::string>& log);
 /// REQ-103 EXTEND, pure-paper-space path — unlike LENGTHEN's, needs no typed value, so it is built
 /// (not simplified away) as a real two-phase pick flow; see `paperExtendPhase`'s comment.
-bool ApplyExtendToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, float pickXIn, float pickYIn,
+bool ApplyExtendToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, double pickXIn, double pickYIn,
                               std::vector<std::string>& log);
 /// REQ-103 BREAK, pure-paper-space path — a pure two-phase click flow like paper EXTEND, needing no
 /// typed value; see `paperBreakPhase`'s comment. `p1` is the already-resolved first break point
 /// (from the entity-selecting pick); this call resolves the second point at (pickXIn,pickYIn) itself.
 bool ApplyBreakToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, const BreakPoint& p1,
-                             float pickXIn, float pickYIn, std::vector<std::string>& log);
+                             double pickXIn, double pickYIn, std::vector<std::string>& log);
 /// REQ-103 STRETCH on the active sheet: each selected object goes through Document's per-kind STRETCH
 /// with the selection's crossing box as the window (the same AutoCAD rules as model space, every
 /// kind included); with no box the objects move whole.
-void ApplyStretchToPaperSelection(AppCommandState& st, float dxIn, float dyIn,
+void ApplyStretchToPaperSelection(AppCommandState& st, double dxIn, double dyIn,
                                   std::vector<std::string>& log);
 /// REQ-103 FILLET, pure-paper-space path (step 6a) — full parity with model space, a two-phase
 /// click flow like paper EXTEND/BREAK needing no typed value at the pick itself (radius/trim mode
@@ -125,33 +125,33 @@ void ApplyStretchToPaperSelection(AppCommandState& st, float dxIn, float dyIn,
 /// adjacent segments) / Case B (two different curves, or a polyline's own end segment) split as the
 /// model-space path, including the parallel-lines-semicircle special case.
 bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first, int firstPolySeg,
-                                float firstPickX, float firstPickY, const PaperEntityRef& second,
-                                int secondPolySeg, float pickX, float pickY, std::vector<std::string>& log);
+                                double firstPickX, double firstPickY, const PaperEntityRef& second,
+                                int secondPolySeg, double pickX, double pickY, std::vector<std::string>& log);
 /// Paper-space equivalent of the model-space `FilletEligibility` (CadCommands.cpp) — is `ref`
 /// (picked at pickX,pickY) an eligible FILLET curve, and if it's a Polyline, which edge (0-based)?
 /// Declared here (not just in the .cpp) so CadUi.cpp's paper click block can resolve BOTH picks the
 /// same way it already calls `PickPaperEntityAt`.
-bool PaperFilletEligibility(const PaperLayout& L, const PaperEntityRef& ref, float pickX, float pickY,
+bool PaperFilletEligibility(const PaperLayout& L, const PaperEntityRef& ref, double pickX, double pickY,
                             int* outPolySeg, std::vector<std::string>& log);
 /// REQ-103 CHAMFER, pure-paper-space path (step 6b) — same shape as `ApplyFilletToPaperEntities`.
 bool ApplyChamferToPaperEntities(AppCommandState& st, const PaperEntityRef& first, int firstPolySeg,
-                                 float firstPickX, float firstPickY, const PaperEntityRef& second,
-                                 int secondPolySeg, float pickX, float pickY, std::vector<std::string>& log);
+                                 double firstPickX, double firstPickY, const PaperEntityRef& second,
+                                 int secondPolySeg, double pickX, double pickY, std::vector<std::string>& log);
 /// Paper-space equivalent of the model-space `ChamferEligibility` (CadCommands.cpp) — same shape as
 /// `PaperFilletEligibility`, minus the Arc case (CHAMFER has none).
-bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, float pickX, float pickY,
+bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, double pickX, double pickY,
                              int* outPolySeg, std::vector<std::string>& log);
 /// Projects (px,py) onto model-space entity \p e, filling \p out — "the closest point ON this
 /// entity", which \c PickClosestCadEntity does not answer (it names the entity and a distance).
 /// BREAK's second pick commits this point, and BREAK's live preview must resolve the cursor
 /// through the very same call or it previews a span other than the one about to be removed
 /// (TASK-101). Declared here for the same reason \c ClosestPointOnPaperEntity below is.
-bool ClosestPointOnEntity(const AppCommandState& st, const SelectedEntity& e, float px, float py,
+bool ClosestPointOnEntity(const AppCommandState& st, const SelectedEntity& e, double px, double py,
                           BreakPoint* out);
 /// Paper-space equivalent of \c ClosestPointOnEntity (CadCommands.cpp) — projects (px,py) onto
 /// paper entity \p ref, filling \p out. Declared here (not just in the .cpp) so CadUi.cpp's paper
 /// click block can resolve BREAK's first point the same way it already calls \c PickPaperEntityAt.
-bool ClosestPointOnPaperEntity(const PaperLayout& L, const PaperEntityRef& ref, float px, float py,
+bool ClosestPointOnPaperEntity(const PaperLayout& L, const PaperEntityRef& ref, double px, double py,
                                BreakPoint* out);
 /// Enter floating model space for viewport \p vpIdx of layout \p layoutIdx (edit the model through it).
 void EnterFloatingModelSpace(AppCommandState& cmd, int layoutIdx, int vpIdx, std::vector<std::string>& log);

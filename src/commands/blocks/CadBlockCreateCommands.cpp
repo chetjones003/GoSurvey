@@ -26,9 +26,9 @@ void StartBlockCreateDialog(AppCommandState& st, std::vector<std::string>& log) 
   st.blockCreateDialogOpen = true;
   st.blockCreateAwaitingBasePoint = false;
   st.blockCreateName[0] = '\0';
-  st.blockCreateBaseX = 0.f;
-  st.blockCreateBaseY = 0.f;
-  st.blockCreateBaseZ = 0.f;
+  st.blockCreateBaseX = 0.0;
+  st.blockCreateBaseY = 0.0;
+  st.blockCreateBaseZ = 0.0;
   st.blockCreateSpecifyBase = true;
   st.blockCreateConvertMode = 1;
   st.blockCreateDescription[0] = '\0';
@@ -51,9 +51,9 @@ static bool CommitBlockCreateFromState(AppCommandState& st, std::vector<std::str
     log.push_back("BLOCK \u2014 select geometry first, then run BLOCK.");
     return false;
   }
-  float bx = st.blockCreateBaseX;
-  float by = st.blockCreateBaseY;
-  float bz = st.blockCreateBaseZ;
+  double bx = st.blockCreateBaseX;
+  double by = st.blockCreateBaseY;
+  double bz = st.blockCreateBaseZ;
   std::string mode = "convert";
   if (st.blockCreateConvertMode == 0) mode = "retain";
   else if (st.blockCreateConvertMode == 2) mode = "delete";
@@ -97,11 +97,11 @@ static bool CommitBlockCreateFromState(AppCommandState& st, std::vector<std::str
   return true;
 }
 
-void SubmitBlockCreateBasePointPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
-  SubmitBlockCreateBasePointPick(st, wx, wy, 0.f, log);
+void SubmitBlockCreateBasePointPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
+  SubmitBlockCreateBasePointPick(st, wx, wy, 0.0, log);
 }
 
-void SubmitBlockCreateBasePointPick(AppCommandState& st, float wx, float wy, float wz, std::vector<std::string>& log) {
+void SubmitBlockCreateBasePointPick(AppCommandState& st, double wx, double wy, double wz, std::vector<std::string>& log) {
   if (!st.blockCreateAwaitingBasePoint)
     return;
   st.blockCreateBaseX = wx;

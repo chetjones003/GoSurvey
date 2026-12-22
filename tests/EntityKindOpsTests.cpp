@@ -1890,7 +1890,7 @@ TEST_CASE("DIMLINEAR Rotated (R) places a rotated linear dimension, as AutoCAD d
   const CadAnnotation& d = st.drawing.cadAnnotations[0];
   REQUIRE(d.kind == CadAnnotation::Kind::DimLinear);
   CHECK(d.dimLinearRotationRad == Catch::Approx(30.0 * (kPi / 180.0)));
-  float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+  double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
   double meas = 0.0;
   REQUIRE(CadDimLinearGeometry(d, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
   CHECK(meas == Catch::Approx(10.0 * std::cos(30.0 * (kPi / 180.0)) + 4.0 * std::sin(30.0 * (kPi / 180.0))));
@@ -1920,7 +1920,7 @@ TEST_CASE("PDF underlay MIRROR follows AutoCAD: reflected insertion, negated X s
   // Expected values: AutoCAD 2025 accoreconsole, PDFUNDERLAY at (16,12), scale 1 (oracle pdf-mirror-*).
   struct Case {
     const char* name;
-    float rotationDeg;
+    double rotationDeg;
     const char* p1;
     const char* p2;
     double x, y, rot;

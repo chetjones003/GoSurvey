@@ -49,7 +49,7 @@ bool SubmitFeatureLineVertex(AppCommandState& st, double x, double y, bool isEle
     return false;
   }
 
-  float vz = CadCommitElevation(st);
+  double vz = CadCommitElevation(st);
   if (st.polylineTypedZValid) {
     vz = st.polylineTypedZRelative ? st.anchorZ + st.polylineTypedZ : st.polylineTypedZ;
     st.polylineTypedZValid = false;
@@ -79,11 +79,11 @@ bool SubmitFeatureLinePoint(AppCommandState& st, double x, double y, std::vector
     return false;
   }
 
-  float defZ = CadWorkPlaneElevation(st);
+  double defZ = CadWorkPlaneElevation(st);
   if (st.viewportSnapPickValid)
-    defZ = static_cast<float>(st.viewportSnapPickLocalZ);
+    defZ = st.viewportSnapPickLocalZ;
   else if (s->draftVerts.size() >= 3)
-    defZ = static_cast<float>(s->draftVerts[s->draftVerts.size() - 1]);
+    defZ = s->draftVerts[s->draftVerts.size() - 1];
 
   s->pendingPoint = true;
   s->pendingX = x;
@@ -98,7 +98,7 @@ bool SubmitFeatureLinePoint(AppCommandState& st, double x, double y, std::vector
   return true;
 }
 
-void CommitFeatureLinePendingPoint(AppCommandState& st, float z, std::vector<std::string>& log) {
+void CommitFeatureLinePendingPoint(AppCommandState& st, double z, std::vector<std::string>& log) {
   auto* s = st.sessionAs<stepengine::FeatureLineSession>();
   if (!s || !s->pendingPoint)
     return;
@@ -207,7 +207,7 @@ bool BuildFeatureLineElevTable(const AppCommandState& st, int fi, std::vector<Fe
     r.isElevationPoint = (static_cast<size_t>(v0)+ i) < st.drawing.featureLineElevPt.size() &&
                          st.drawing.featureLineElevPt[(static_cast<size_t>(v0)+ i)] != 0;
     r.station = station;
-    r.elevation = static_cast<float>(pz(i));
+    r.elevation = pz(i);
     r.lengthAhead = next >= 0 ? planLen(i, next) : 0.0;
     r.gradeAheadPct = (next >= 0 && r.lengthAhead > kFeatureLinePlanEps)
                           ? (static_cast<double>(pz(next)) - pz(i)) / r.lengthAhead * 100.0
@@ -274,7 +274,7 @@ bool EditFeatureLineElevations(AppCommandState& st, int flNumber, int pointNumbe
 } // namespace
 
 /// REQ-088: set one point's elevation outright.
-bool SetFeatureLinePointElevation(AppCommandState& st, int flNumber, int pointNumber, float elevation,
+bool SetFeatureLinePointElevation(AppCommandState& st, int flNumber, int pointNumber, double elevation,
                                   std::vector<std::string>& log) {
   return EditFeatureLineElevations(
       st, flNumber, pointNumber, true, "Feature line elevation", log,
@@ -318,7 +318,7 @@ bool SetFeatureLineGradeAhead(AppCommandState& st, int flNumber, int pointNumber
         }
         commit();
         FeatureLineZ(st, v0, next) =
-            static_cast<float>(static_cast<double>(FeatureLineZ(st, v0, i)) +
+            static_cast<double>(static_cast<double>(FeatureLineZ(st, v0, i)) +
                                gradePct / 100.0 * rows[static_cast<size_t>(i)].lengthAhead);
         char buf[200];
         std::snprintf(buf, sizeof(buf),
@@ -356,7 +356,7 @@ bool SetFeatureLineGradeBack(AppCommandState& st, int flNumber, int pointNumber,
           return false;
         }
         commit();
-        FeatureLineZ(st, v0, i) = static_cast<float>(
+        FeatureLineZ(st, v0, i) = static_cast<double>(
             static_cast<double>(FeatureLineZ(st, v0, prev)) + gradePct / 100.0 * lenBack);
         char buf[200];
         std::snprintf(buf, sizeof(buf),
@@ -369,7 +369,7 @@ bool SetFeatureLineGradeBack(AppCommandState& st, int flNumber, int pointNumber,
 }
 
 /// REQ-088: "Points may be raised or lowered as a set by a delta." A negative delta lowers.
-bool RaiseFeatureLineElevations(AppCommandState& st, int flNumber, float delta,
+bool RaiseFeatureLineElevations(AppCommandState& st, int flNumber, double delta,
                                 std::vector<std::string>& log) {
   return EditFeatureLineElevations(
       st, flNumber, 0, false, "Feature line raise/lower", log, [&](int /*fi*/, int v0, int n, const auto& commit) {
@@ -378,7 +378,7 @@ bool RaiseFeatureLineElevations(AppCommandState& st, int flNumber, float delta,
           FeatureLineZ(st, v0, i) += delta;
         char buf[160];
         std::snprintf(buf, sizeof(buf), "FLELEV — feature line %d: all %d point(s) %s %.3f.",
-                      flNumber, n, delta < 0.f ? "lowered by" : "raised by",
+                      flNumber, n, delta < 0.0 ? "lowered by" : "raised by",
                       std::fabs(static_cast<double>(delta)));
         log.push_back(buf);
         return true;
@@ -391,7 +391,7 @@ bool RaiseFeatureLineElevations(AppCommandState& st, int flNumber, float delta,
 /// exactly on the line by construction — which is why ADR-035 (b)'s drift risk does not arise here.
 /// It carries the elevation-point flag, so it is not a PI: it changes the surface without changing
 /// the plan shape, which is REQ-088's fourth acceptance condition.
-bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double station, float elevation,
+bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double station, double elevation,
                                      std::vector<std::string>& log) {
   return EditFeatureLineElevations(
       st, flNumber, 0, false, "Insert elevation point", log, [&](int fi, int v0, int n, const auto& commit) {

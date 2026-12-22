@@ -8,8 +8,8 @@ inline bool CadViewIsSheet(const AppCommandState& st) {
 /// The camera a layout's sheet is looked at with, in paper inches, whether or not a viewport is being edited.
 inline Camera CadSheetCamera(const AppCommandState& st) {
   Camera c = Camera::Plan(st.viewportPanX, st.viewportPanY, (1.f / std::max(st.viewportZoom, 1.e-9f)) * 50.f);
-  c.nearZ = -100000.f;
-  c.farZ = 100000.f;
+  c.nearZ = -100000.0;
+  c.farZ = 100000.0;
   return c;
 }
 
@@ -110,7 +110,7 @@ inline const DimensionStyle& CadDimensionStyleForAnnotation(const AppCommandStat
 
 /// Duration of a ViewCube orientation change, in seconds. Short enough not to feel sluggish, long
 /// enough to read the rotation — REQ-059 requires the view to settle within 0.5 s.
-inline constexpr float kViewAnimSeconds = 0.28f;
+inline constexpr double kViewAnimSeconds = 0.28;
 
 /// Begin easing the view to \p az / \p el (REQ-059). Azimuth travels the SHORT way around, so a
 /// move from 350° to 45° turns 55° forward rather than 305° backward.
@@ -124,34 +124,35 @@ inline void CadStartViewAnimation(AppCommandState& st, float az, float el, float
   // Roll wraps like azimuth, so ease it the short way too (#153). Callers that do not pass a roll
   // get 0 here, which returns a rolled view to upright — the correct move for every non-PLAN caller.
   st.viewAnimToRoll = st.viewportRollDeg + Camera::ShortestAzimuthDelta(st.viewportRollDeg, roll);
-  st.viewAnimT = 0.f;
+  st.viewAnimT = 0.0;
   st.viewAnimActive = true;
 }
 
 /// Advance an in-flight view animation by \p dtSeconds. No-op when nothing is animating.
-inline void CadTickViewAnimation(AppCommandState& st, float dtSeconds) {
+inline void CadTickViewAnimation(AppCommandState& st, double dtSeconds) {
   if (!st.viewAnimActive)
     return;
-  st.viewAnimT += (dtSeconds > 0.f ? dtSeconds : 0.f) / kViewAnimSeconds;
-  if (st.viewAnimT >= 1.f) {
-    st.viewAnimT = 1.f;
+  st.viewAnimT += (dtSeconds > 0.0 ? dtSeconds : 0.0) / kViewAnimSeconds;
+  if (st.viewAnimT >= 1.0) {
+    st.viewAnimT = 1.0;
     st.viewAnimActive = false;
   }
-  const float t = st.viewAnimT;
-  const float e = t * t * (3.f - 2.f * t);  // smoothstep: eases in and out, no overshoot
-  float az = st.viewAnimFromAz + (st.viewAnimToAz - st.viewAnimFromAz) * e;
-  while (az < 0.f)
-    az += 360.f;
-  while (az >= 360.f)
-    az -= 360.f;
-  st.viewportAzimuthDeg = az;
-  st.viewportElevationDeg = st.viewAnimFromEl + (st.viewAnimToEl - st.viewAnimFromEl) * e;
-  float roll = st.viewAnimFromRoll + (st.viewAnimToRoll - st.viewAnimFromRoll) * e;
-  while (roll < 0.f)
-    roll += 360.f;
-  while (roll >= 360.f)
-    roll -= 360.f;
-  st.viewportRollDeg = roll;
+  const double t = st.viewAnimT;
+  const double e = t * t * (3.0 - 2.0 * t);  // smoothstep: eases in and out, no overshoot
+  double az = st.viewAnimFromAz + (st.viewAnimToAz - st.viewAnimFromAz) * e;
+  while (az < 0.0)
+    az += 360.0;
+  while (az >= 360.0)
+    az -= 360.0;
+  st.viewportAzimuthDeg = static_cast<float>(az);
+  st.viewportElevationDeg =
+      static_cast<float>(st.viewAnimFromEl + (st.viewAnimToEl - st.viewAnimFromEl) * e);
+  double roll = st.viewAnimFromRoll + (st.viewAnimToRoll - st.viewAnimFromRoll) * e;
+  while (roll < 0.0)
+    roll += 360.0;
+  while (roll >= 360.0)
+    roll -= 360.0;
+  st.viewportRollDeg = static_cast<float>(roll);
 }
 
 /// Elevation at which newly drawn geometry lands — the active work plane's Z (REQ-058 / REQ-154).
@@ -167,10 +168,10 @@ inline void CadTickViewAnimation(AppCommandState& st, float dtSeconds) {
 /// Under any UCS parallel to world XY — every pre-UCS drawing, and every UCS that is a rotation
 /// about Z — the two agree by construction, so this is a strict superset of what ELEV did rather
 /// than a change to it.
-inline float CadWorkPlaneElevation(const AppCommandState& st) {
+inline double CadWorkPlaneElevation(const AppCommandState& st) {
   if (st.resolvedPointZValid)
     return st.resolvedPointZ;
-  return static_cast<float>(st.activeUcs.origin.z);
+  return st.activeUcs.origin.z;
 }
 
 /// Elevation a click should COMMIT at: the snapped point's own Z when an object snap is active,
@@ -180,8 +181,8 @@ inline float CadWorkPlaneElevation(const AppCommandState& st) {
 /// the end of a line lying on the datum gives you that endpoint even when ELEV is set well above
 /// it. Without the override, snapped geometry would be silently lifted to the current elevation
 /// and would not touch the thing it was snapped to.
-inline float CadCommitElevation(const AppCommandState& st) {
-  return st.viewportSnapPickValid ? static_cast<float>(st.viewportSnapPickLocalZ) : CadWorkPlaneElevation(st);
+inline double CadCommitElevation(const AppCommandState& st) {
+  return st.viewportSnapPickValid ? static_cast<double>(st.viewportSnapPickLocalZ) : CadWorkPlaneElevation(st);
 }
 
 /// True when the active UCS is the World Coordinate System — the default, and what the status bar
@@ -255,20 +256,20 @@ inline bool CadWorkPlaneIsWorldXy(const AppCommandState& st) {
 /// of it small. The planar maths the draw commands use (circumcircle, swept angle) runs in float,
 /// and at state-plane magnitude a float has a quarter-foot of resolution - the same REQ-101
 /// narrowing hazard the document origin exists to avoid, arriving through a different door.
-inline ucs::Ucs CadWorkPlaneAnchoredAt(const AppCommandState& st, float ox, float oy, float oz) {
+inline ucs::Ucs CadWorkPlaneAnchoredAt(const AppCommandState& st, double ox, double oy, double oz) {
   return ucs::WithOrigin(CadActiveUcsStorage(st),
                          {static_cast<double>(ox), static_cast<double>(oy), static_cast<double>(oz)});
 }
 
 /// The normal of the plane a new curve commits into: the active UCS's Z axis (REQ-312).
-inline void CadActiveDrawPlaneNormal(const AppCommandState& st, float* nx, float* ny, float* nz) {
+inline void CadActiveDrawPlaneNormal(const AppCommandState& st, double* nx, double* ny, double* nz) {
   const ucs::Ucs u = st.activeUcs;  // a translation cannot rotate a basis, so storage vs world is moot
   if (nx)
-    *nx = static_cast<float>(u.zAxis.x);
+    *nx = u.zAxis.x;
   if (ny)
-    *ny = static_cast<float>(u.zAxis.y);
+    *ny = u.zAxis.y;
   if (nz)
-    *nz = static_cast<float>(u.zAxis.z);
+    *nz = u.zAxis.z;
 }
 
 /// A circle solved from picks: where its centre is, how big it is, and which way its plane faces.
@@ -277,13 +278,13 @@ inline void CadActiveDrawPlaneNormal(const AppCommandState& st, float* nx, float
 /// be computed WITHOUT committing it -- the rubber-band preview needs exactly that, and computing it
 /// a second way in the preview is how a preview comes to show a shape the commit does not produce.
 struct CadCircleSolution {
-  float cx = 0.f;
-  float cy = 0.f;
-  float cz = 0.f;
-  float r = 0.f;
-  float nx = kFlatNormalX;
-  float ny = kFlatNormalY;
-  float nz = kFlatNormalZ;
+  double cx = 0.0;
+  double cy = 0.0;
+  double cz = 0.0;
+  double r = 0.0;
+  double nx = kFlatNormalX;
+  double ny = kFlatNormalY;
+  double nz = kFlatNormalZ;
 };
 
 /// CIRCLE centre-and-radius: the circle a centre pick and a rim pick define on the work plane.
@@ -291,15 +292,15 @@ struct CadCircleSolution {
 /// On a flat work plane this is the pre-REQ-312 arithmetic to the bit. On a tilted one the rim pick
 /// is displaced in Z as well, so the radius is the 3D distance to it -- its XY projection is short
 /// by cos(tilt), and on a vertical plane it collapses to nothing at all.
-[[nodiscard]] CadCircleSolution CadSolveCircleFromRimPick(const AppCommandState& st, float cx, float cy, float cz,
-                                                          float px, float py, float pz);
+[[nodiscard]] CadCircleSolution CadSolveCircleFromRimPick(const AppCommandState& st, double cx, double cy, double cz,
+                                                          double px, double py, double pz);
 
 /// CIRCLE 3P: the circle through three picks on the active work plane.
 ///
 /// False when the picks are collinear -- in the plane, which on a tilted plane is not the same
 /// question as collinear in the XY projection.
-[[nodiscard]] bool CadSolveCircleThreePoints(const AppCommandState& st, float ax, float ay, float az, float bx,
-                                             float by, float bz, float cx, float cy, float cz,
+[[nodiscard]] bool CadSolveCircleThreePoints(const AppCommandState& st, double ax, double ay, double az, double bx,
+                                             double by, double bz, double cx, double cy, double cz,
                                              CadCircleSolution* out);
 
 /// ARC 3P: the arc through three picks on the active work plane, angles measured in the arc's own
@@ -307,8 +308,8 @@ struct CadCircleSolution {
 ///
 /// False when the picks are collinear. \p out is left untouched on failure. The caller decides what
 /// a failure means -- the commit reports it and resets the draft, the preview just draws nothing.
-[[nodiscard]] bool CadSolveArcThreePoints(const AppCommandState& st, float ax, float ay, float az, float bx,
-                                          float by, float bz, float cx, float cy, float cz, CadArc* out);
+[[nodiscard]] bool CadSolveArcThreePoints(const AppCommandState& st, double ax, double ay, double az, double bx,
+                                          double by, double bz, double cx, double cy, double cz, CadArc* out);
 
 /// The **camera-azimuth offset** that squares the view with the active UCS's north (REQ-059).
 ///
@@ -317,7 +318,7 @@ struct CadCircleSolution {
 /// screen-up clockwise (measured against `Camera`, see `ucs::PlanViewAngles`). Handing the ViewCube
 /// the un-negated angle makes its compass square up the wrong way — visibly, but only under a
 /// rotated UCS, which is exactly the case nobody exercises by accident.
-inline float CadUcsViewAzimuthOffsetDeg(const AppCommandState& st) {
+inline double CadUcsViewAzimuthOffsetDeg(const AppCommandState& st) {
   return -ucs::AzimuthAboutWorldZDeg(st.activeUcs);
 }
 

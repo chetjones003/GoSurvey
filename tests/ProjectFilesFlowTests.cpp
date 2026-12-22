@@ -213,7 +213,7 @@ TEST_CASE("req379 saving records the drawing's clouds and PDFs; opening finds th
   att.texW = 150;
   st.drawing.pdfAttachments.push_back(att);
 
-  SyncProjectFilesOnSave(st, 1, dwg.u8string(), log);
+  SyncProjectFilesOnSave(st, 1, dwg.u8string(), st.drawing, log);
   gsproj::Project onDisk;
   std::string err;
   REQUIRE(gsproj::Load(s.project.file, &onDisk, &err));  // written to the .gsproj, not just memory
@@ -354,7 +354,7 @@ TEST_CASE("req379 a missing tracked PDF or cloud is reported and the drawing sti
   PdfAttachment att;
   att.filePath = pdf.u8string();
   st.drawing.pdfAttachments.push_back(att);
-  SyncProjectFilesOnSave(st, 1, dwg.u8string(), log);
+  SyncProjectFilesOnSave(st, 1, dwg.u8string(), st.drawing, log);
 
   fs::remove(cloud);
   fs::remove(pdf);
@@ -384,7 +384,7 @@ TEST_CASE("req380 a point cloud left out of a pack opens as unavailable, not as 
   WriteText(cloud, "scan");
   WriteText(dwg, "drawing");
   st.drawing.cadPointClouds.push_back(Cloud(cloud.u8string()));
-  SyncProjectFilesOnSave(st, 1, dwg.u8string(), log);
+  SyncProjectFilesOnSave(st, 1, dwg.u8string(), st.drawing, log);
 
   // The pack was opened without the cloud: it is recorded as left out and is not on disk.
   fs::remove(cloud);
@@ -421,19 +421,19 @@ TEST_CASE("req379 a standalone drawing, a read-only project and a drawing outsid
   standalone.drawingTabs.resize(2);
   standalone.activeDrawingIdx = 1;
   standalone.drawing.cadPointClouds.push_back(Cloud(cloud.u8string()));
-  SyncProjectFilesOnSave(standalone, 1, (root.path / "a.dwg").u8string(), log);  // must not crash or write
+  SyncProjectFilesOnSave(standalone, 1, (root.path / "a.dwg").u8string(), standalone.drawing, log);  // must not crash or write
   CHECK(standalone.openProjects.empty());
 
   AppCommandState ro;
   auto& rs = OpenProjectTab(ro, root.path / "ro", /*readOnly=*/true);
   ro.drawing.cadPointClouds.push_back(Cloud(cloud.u8string()));
-  SyncProjectFilesOnSave(ro, 1, (rs.project.Folder() / "Drawings" / "a.dwg").u8string(), log);
+  SyncProjectFilesOnSave(ro, 1, (rs.project.Folder() / "Drawings" / "a.dwg").u8string(), ro.drawing, log);
   CHECK(rs.project.items.empty());
 
   AppCommandState st;
   auto& s = OpenProjectTab(st, root.path / "proj");
   st.drawing.cadPointClouds.push_back(Cloud(cloud.u8string()));
-  SyncProjectFilesOnSave(st, 1, (root.path / "elsewhere.dwg").u8string(), log);  // not inside the project
+  SyncProjectFilesOnSave(st, 1, (root.path / "elsewhere.dwg").u8string(), st.drawing, log);  // not inside the project
   CHECK(s.project.items.empty());
 }
 
@@ -524,7 +524,7 @@ TEST_CASE("req379 Copy Links In repoints open drawings so the next save does not
 
   const std::string egDwg = (s.project.Folder() / "Drawings" / "EG.dwg").u8string();
   WriteText(fs::u8path(egDwg), "dwg");
-  SyncProjectFilesOnSave(st, 1, egDwg, log);
+  SyncProjectFilesOnSave(st, 1, egDwg, st.drawing, log);
   REQUIRE(ProjectHealthFor(st, 7).linked.size() == 3);
 
   size_t converted = 0;
@@ -553,7 +553,7 @@ TEST_CASE("req379 Copy Links In repoints open drawings so the next save does not
   CHECK(fs::u8path(st.drawing.cadRasterImages[0].path) == fs::u8path(rasterCopy));
 
   // The point of the fix: saving afterwards must not turn the copies back into links.
-  SyncProjectFilesOnSave(st, 1, egDwg, log);
+  SyncProjectFilesOnSave(st, 1, egDwg, st.drawing, log);
   CHECK(ProjectHealthFor(st, 7).linked.empty());
   gsproj::Project onDisk;
   std::string err;

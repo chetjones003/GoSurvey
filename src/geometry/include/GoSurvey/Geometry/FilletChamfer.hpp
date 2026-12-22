@@ -33,12 +33,12 @@
 /// be found so the arc can be extended (not just trimmed within its existing span) to reach it.
 struct FilletCurve {
   bool isLine = true;
-  float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
-  float cx = 0.f, cy = 0.f, r = 0.f;
+  double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
+  double cx = 0.0, cy = 0.0, r = 0.0;
   // issue #373: a Line's own Z at each endpoint, in WORLD space (unused for Arc/Circle). Only
   // consulted by the two-line 3D fillet path — every other consumer keeps working entirely in
   // whatever 2D frame it was already given (world XY, or a projected plane's own 2D coordinates).
-  float az0 = 0.f, az1 = 0.f;
+  double az0 = 0.0, az1 = 0.0;
 };
 
 /// A curveisect::Seg standing in for curve `(ax,ay)-(bx,by)`'s INFINITE extension. curveisect has no
@@ -46,7 +46,7 @@ struct FilletCurve {
 /// long finite query segment stands in instead, EXTEND's own `FindExtendLineTarget` technique,
 /// extended in BOTH directions here (a fillet's tangent point may lie beyond either original
 /// endpoint, unlike EXTEND's forward-only ray).
-inline curveisect::Seg FilletLongLine(float ax, float ay, float bx, float by) {
+inline curveisect::Seg FilletLongLine(double ax, double ay, double bx, double by) {
   // Double precision throughout, matching curveisect::Vec2's own double storage — computing the
   // huge offset in float32 (the original bug, found via a real user report) loses ~0.01-0.05 units
   // of precision at typical drawing scales (a ~1e6-unit offset leaves float32 only ~7 significant
@@ -68,29 +68,29 @@ inline curveisect::Seg FilletLongLine(float ax, float ay, float bx, float by) {
 /// which curveisect's Seg-based functions still need for a Line vs Circle/Conic (no infinite-line
 /// primitive exists there) but which two genuinely infinite lines never need at all: this is exact
 /// regardless of the drawing's coordinate scale. False only when the two lines are parallel.
-inline bool FilletLineLineIntersectInf(float ax, float ay, float bx, float by, float cx, float cy, float dx,
-                                       float dy, float* outX, float* outY) {
+inline bool FilletLineLineIntersectInf(double ax, double ay, double bx, double by, double cx, double cy, double dx,
+                                       double dy, double* outX, double* outY) {
   const double rx = static_cast<double>(bx) - ax, ry = static_cast<double>(by) - ay;
   const double sx = static_cast<double>(dx) - cx, sy = static_cast<double>(dy) - cy;
   const double det = rx * sy - ry * sx;
   if (std::fabs(det) < 1e-9 * std::max(1.0, std::hypot(rx, ry) * std::hypot(sx, sy)))
     return false;
   const double t = ((static_cast<double>(cx) - ax) * sy - (static_cast<double>(cy) - ay) * sx) / det;
-  *outX = static_cast<float>(ax + t * rx);
-  *outY = static_cast<float>(ay + t * ry);
+  *outX = ax + t * rx;
+  *outY = ay + t * ry;
   return true;
 }
 
 /// Every real candidate fillet-arc center for `c1`/`c2` offset by `radius` (up to 4 for two lines,
 /// up to 8 for a line+arc or two arcs — see the section comment above for the construction).
-inline void FilletCandidateCenters(const FilletCurve& c1, const FilletCurve& c2, float radius,
+inline void FilletCandidateCenters(const FilletCurve& c1, const FilletCurve& c2, double radius,
                                    std::vector<curveisect::Vec2>* out) {
-  auto lineOffsetVariant = [](const FilletCurve& c, float signedR, float* ax, float* ay, float* bx,
-                              float* by) {
-    const float vx = c.bx - c.ax, vy = c.by - c.ay;
-    const float len = std::hypot(vx, vy);
-    float nx = 0.f, ny = 1.f;
-    if (len > 1e-12f) {
+  auto lineOffsetVariant = [](const FilletCurve& c, double signedR, double* ax, double* ay, double* bx,
+                              double* by) {
+    const double vx = c.bx - c.ax, vy = c.by - c.ay;
+    const double len = std::hypot(vx, vy);
+    double nx = 0.0, ny = 1.0;
+    if (len > 1e-12) {
       nx = -vy / len;
       ny = vx / len;
     }
@@ -99,25 +99,25 @@ inline void FilletCandidateCenters(const FilletCurve& c1, const FilletCurve& c2,
     *bx = c.bx + nx * signedR;
     *by = c.by + ny * signedR;
   };
-  auto lineOffsetVariantSeg = [](const FilletCurve& c, float signedR) -> curveisect::Seg {
-    const float vx = c.bx - c.ax, vy = c.by - c.ay;
-    const float len = std::hypot(vx, vy);
-    float nx = 0.f, ny = 1.f;
-    if (len > 1e-12f) {
+  auto lineOffsetVariantSeg = [](const FilletCurve& c, double signedR) -> curveisect::Seg {
+    const double vx = c.bx - c.ax, vy = c.by - c.ay;
+    const double len = std::hypot(vx, vy);
+    double nx = 0.0, ny = 1.0;
+    if (len > 1e-12) {
       nx = -vy / len;
       ny = vx / len;
     }
     return FilletLongLine(c.ax + nx * signedR, c.ay + ny * signedR, c.bx + nx * signedR, c.by + ny * signedR);
   };
-  const float signs[2] = {1.f, -1.f};
+  const double signs[2] = {1.0, -1.0};
   if (c1.isLine && c2.isLine) {
-    for (float s1 : signs) {
-      float a1x = 0.f, a1y = 0.f, b1x = 0.f, b1y = 0.f;
+    for (double s1 : signs) {
+      double a1x = 0.0, a1y = 0.0, b1x = 0.0, b1y = 0.0;
       lineOffsetVariant(c1, radius * s1, &a1x, &a1y, &b1x, &b1y);
-      for (float s2 : signs) {
-        float a2x = 0.f, a2y = 0.f, b2x = 0.f, b2y = 0.f;
+      for (double s2 : signs) {
+        double a2x = 0.0, a2y = 0.0, b2x = 0.0, b2y = 0.0;
         lineOffsetVariant(c2, radius * s2, &a2x, &a2y, &b2x, &b2y);
-        float ix = 0.f, iy = 0.f;
+        double ix = 0.0, iy = 0.0;
         if (FilletLineLineIntersectInf(a1x, a1y, b1x, b1y, a2x, a2y, b2x, b2y, &ix, &iy))
           out->push_back({ix, iy});
       }
@@ -125,14 +125,14 @@ inline void FilletCandidateCenters(const FilletCurve& c1, const FilletCurve& c2,
     return;
   }
   if (!c1.isLine && !c2.isLine) {
-    for (float s1 : signs) {
-      const float r1 = c1.r + radius * s1;
-      if (r1 < 1e-6f)
+    for (double s1 : signs) {
+      const double r1 = c1.r + radius * s1;
+      if (r1 < 1e-6)
         continue;
       const curveisect::Conic k1 = curveisect::MakeCircle(c1.cx, c1.cy, r1);
-      for (float s2 : signs) {
-        const float r2 = c2.r + radius * s2;
-        if (r2 < 1e-6f)
+      for (double s2 : signs) {
+        const double r2 = c2.r + radius * s2;
+        if (r2 < 1e-6)
           continue;
         const curveisect::Conic k2 = curveisect::MakeCircle(c2.cx, c2.cy, r2);
         std::vector<curveisect::Hit2> hits;
@@ -145,11 +145,11 @@ inline void FilletCandidateCenters(const FilletCurve& c1, const FilletCurve& c2,
   }
   const FilletCurve& lineC = c1.isLine ? c1 : c2;
   const FilletCurve& circC = c1.isLine ? c2 : c1;
-  for (float sL : signs) {
+  for (double sL : signs) {
     const curveisect::Seg l = lineOffsetVariantSeg(lineC, radius * sL);
-    for (float sC : signs) {
-      const float rC = circC.r + radius * sC;
-      if (rC < 1e-6f)
+    for (double sC : signs) {
+      const double rC = circC.r + radius * sC;
+      if (rC < 1e-6)
         continue;
       const curveisect::Conic k = curveisect::MakeCircle(circC.cx, circC.cy, rC);
       std::vector<curveisect::Hit2> hits;
@@ -173,7 +173,7 @@ inline void FilletCandidateCenters(const FilletCurve& c1, const FilletCurve& c2,
 /// version misread as "overshoot" and refused a legitimate, correctly-sized fillet — caught by a
 /// regression test built from the same user report this whole check exists for, using a SECOND
 /// radius on the identical geometry that should have succeeded and didn't.
-inline bool FilletPointWithinSpan(float nearX, float nearY, float farX, float farY, float ptX, float ptY) {
+inline bool FilletPointWithinSpan(double nearX, double nearY, double farX, double farY, double ptX, double ptY) {
   const double dx = static_cast<double>(farX) - nearX, dy = static_cast<double>(farY) - nearY;
   const double len2 = dx * dx + dy * dy;
   if (len2 < 1e-12)
@@ -189,7 +189,7 @@ inline bool FilletPointWithinSpan(float nearX, float nearY, float farX, float fa
 /// as `pick - c.ax,ay}` projected the same way. Used to filter fillet-center candidates (below) to
 /// the one actually consistent with both picks, not merely the one nearest them — see that
 /// function's own comment for why nearest-to-pick alone is not enough.
-inline bool FilletPointOnKeptSide(const FilletCurve& c, float pickX, float pickY, float ptX, float ptY) {
+inline bool FilletPointOnKeptSide(const FilletCurve& c, double pickX, double pickY, double ptX, double ptY) {
   const double ux = static_cast<double>(c.bx) - c.ax, uy = static_cast<double>(c.by) - c.ay;
   const double pickProj = (static_cast<double>(pickX) - c.ax) * ux + (static_cast<double>(pickY) - c.ay) * uy;
   const double ptProj = (static_cast<double>(ptX) - c.ax) * ux + (static_cast<double>(ptY) - c.ay) * uy;
@@ -216,8 +216,8 @@ inline bool FilletPointOnKeptSide(const FilletCurve& c, float pickX, float pickY
 ///
 /// False if no real candidate exists at all (parallel/collinear lines, arcs too far apart for the
 /// radius, etc.) — REQ-201, the caller states the reason.
-inline bool SolveFilletCenter(const FilletCurve& c1, const FilletCurve& c2, float radius, float pick1X,
-                              float pick1Y, float pick2X, float pick2Y, float* outCx, float* outCy) {
+inline bool SolveFilletCenter(const FilletCurve& c1, const FilletCurve& c2, double radius, double pick1X,
+                              double pick1Y, double pick2X, double pick2Y, double* outCx, double* outCy) {
   std::vector<curveisect::Vec2> cands;
   FilletCandidateCenters(c1, c2, radius, &cands);
   if (cands.empty())
@@ -243,7 +243,7 @@ inline bool SolveFilletCenter(const FilletCurve& c1, const FilletCurve& c2, floa
   if (c1.isLine && c2.isLine) {
     std::vector<size_t> keptIdx;
     for (size_t i : allIdx) {
-      const float cx = static_cast<float>(cands[i].x), cy = static_cast<float>(cands[i].y);
+      const double cx = cands[i].x, cy = cands[i].y;
       if (FilletPointOnKeptSide(c1, pick1X, pick1Y, cx, cy) && FilletPointOnKeptSide(c2, pick2X, pick2Y, cx, cy))
         keptIdx.push_back(i);
     }
@@ -251,8 +251,8 @@ inline bool SolveFilletCenter(const FilletCurve& c1, const FilletCurve& c2, floa
   } else {
     bestI = pickBest(allIdx);
   }
-  *outCx = static_cast<float>(cands[bestI].x);
-  *outCy = static_cast<float>(cands[bestI].y);
+  *outCx = cands[bestI].x;
+  *outCy = cands[bestI].y;
   return true;
 }
 
@@ -260,15 +260,15 @@ inline bool SolveFilletCenter(const FilletCurve& c1, const FilletCurve& c2, floa
 /// foot of the perpendicular onto its infinite extension (OFFSET's own `ClosestPointOnSegment`
 /// clamps to [0,1], wrong here: the tangent point routinely lies beyond the curve's current drawn
 /// extent, which is exactly what the trim/extend step afterward corrects).
-inline void FilletTangentPointOnLine(const FilletCurve& c, float centerX, float centerY, float* tx, float* ty) {
-  const float vx = c.bx - c.ax, vy = c.by - c.ay;
-  const float len2 = vx * vx + vy * vy;
-  if (len2 < 1e-18f) {
+inline void FilletTangentPointOnLine(const FilletCurve& c, double centerX, double centerY, double* tx, double* ty) {
+  const double vx = c.bx - c.ax, vy = c.by - c.ay;
+  const double len2 = vx * vx + vy * vy;
+  if (len2 < 1e-18) {
     *tx = c.ax;
     *ty = c.ay;
     return;
   }
-  const float t = ((centerX - c.ax) * vx + (centerY - c.ay) * vy) / len2;
+  const double t = ((centerX - c.ax) * vx + (centerY - c.ay) * vy) / len2;
   *tx = c.ax + t * vx;
   *ty = c.ay + t * vy;
 }
@@ -276,10 +276,10 @@ inline void FilletTangentPointOnLine(const FilletCurve& c, float centerX, float 
 /// The point where the fillet arc centered at (centerX,centerY) touches Arc/Circle `c` — guaranteed
 /// by \ref FilletCandidateCenters's own construction to already lie exactly on `c`'s own circle,
 /// along the ray from `c`'s center through the fillet center.
-inline void FilletTangentPointOnCircle(const FilletCurve& c, float centerX, float centerY, float* tx, float* ty) {
-  const float dx = centerX - c.cx, dy = centerY - c.cy;
-  const float d = std::hypot(dx, dy);
-  if (d < 1e-9f) {
+inline void FilletTangentPointOnCircle(const FilletCurve& c, double centerX, double centerY, double* tx, double* ty) {
+  const double dx = centerX - c.cx, dy = centerY - c.cy;
+  const double d = std::hypot(dx, dy);
+  if (d < 1e-9) {
     *tx = c.cx + c.r;
     *ty = c.cy;
     return;
@@ -289,10 +289,10 @@ inline void FilletTangentPointOnCircle(const FilletCurve& c, float centerX, floa
 }
 
 /// CCW angular travel in [0, 2*pi) from angle `from` to angle `to`.
-inline float FilletCcwAngleDelta(float from, float to) {
-  constexpr float kTwoPi = 6.28318530717958647692f;
-  float d = std::fmod(to - from, kTwoPi);
-  if (d < 0.f)
+inline double FilletCcwAngleDelta(double from, double to) {
+  constexpr double kTwoPi = 6.28318530717958647692;
+  double d = std::fmod(to - from, kTwoPi);
+  if (d < 0.0)
     d += kTwoPi;
   return d;
 }
@@ -304,12 +304,12 @@ inline float FilletCcwAngleDelta(float from, float to) {
 /// EXTEND's own `FindExtendArcTarget` (additive, extend-only by construction), this computes the
 /// length directly from the FIXED endpoint, so it is correct whether the fillet shortens or extends
 /// the arc — verified against hand-computed cases in tests/FilletGeomTests.cpp before being trusted.
-inline float FilletArcTangentPointToNewLength(float cx, float cy, float r, float startRad, float sweepRad,
-                                              bool nearFirst, float targetX, float targetY) {
-  const float thetaT = std::atan2(targetY - cy, targetX - cx);
-  const float fixedAngle = nearFirst ? (startRad + sweepRad) : startRad;
-  const bool ccw = (sweepRad >= 0.f);
-  float newAbsSweep;
+inline double FilletArcTangentPointToNewLength(double cx, double cy, double r, double startRad, double sweepRad,
+                                              bool nearFirst, double targetX, double targetY) {
+  const double thetaT = std::atan2(targetY - cy, targetX - cx);
+  const double fixedAngle = nearFirst ? (startRad + sweepRad) : startRad;
+  const bool ccw = (sweepRad >= 0.0);
+  double newAbsSweep;
   if (nearFirst)
     newAbsSweep = ccw ? FilletCcwAngleDelta(thetaT, fixedAngle) : FilletCcwAngleDelta(fixedAngle, thetaT);
   else
@@ -320,13 +320,13 @@ inline float FilletArcTangentPointToNewLength(float cx, float cy, float r, float
 /// True when two lines' directions are parallel within tolerance — detects FILLET's documented
 /// AutoCAD special case (two parallel lines get a semicircle regardless of the current radius
 /// setting; see spec/requirements.md REQ-103 FILLET acceptance).
-inline bool FilletLinesAreParallel(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy) {
-  const float v1x = bx - ax, v1y = by - ay, v2x = dx - cx, v2y = dy - cy;
-  const float len1 = std::hypot(v1x, v1y), len2 = std::hypot(v2x, v2y);
-  if (len1 < 1e-9f || len2 < 1e-9f)
+inline bool FilletLinesAreParallel(double ax, double ay, double bx, double by, double cx, double cy, double dx, double dy) {
+  const double v1x = bx - ax, v1y = by - ay, v2x = dx - cx, v2y = dy - cy;
+  const double len1 = std::hypot(v1x, v1y), len2 = std::hypot(v2x, v2y);
+  if (len1 < 1e-9 || len2 < 1e-9)
     return false;
-  const float cross = (v1x / len1) * (v2y / len2) - (v1y / len1) * (v2x / len2);
-  return std::fabs(cross) < 1e-4f;
+  const double cross = (v1x / len1) * (v2y / len2) - (v1y / len1) * (v2x / len2);
+  return std::fabs(cross) < 1e-4;
 }
 
 /// FILLET's documented AutoCAD special case: two parallel, non-collinear lines get connected by a
@@ -336,21 +336,21 @@ inline bool FilletLinesAreParallel(float ax, float ay, float bx, float by, float
 /// extension (`projX,projY`) — guaranteeing exact tangency to both lines, with the radius that falls
 /// out equal to exactly half the true perpendicular distance between them, matching AutoCAD's own
 /// documented "radius = half the distance" rule.
-inline void FilletParallelSemicircle(float l1ax, float l1ay, float l1bx, float l1by, float l2ax, float l2ay,
-                                     float l2bx, float l2by, float pick1X, float pick1Y, float* anchorX,
-                                     float* anchorY, float* projX, float* projY) {
-  const float d0 = (pick1X - l1ax) * (pick1X - l1ax) + (pick1Y - l1ay) * (pick1Y - l1ay);
-  const float d1 = (pick1X - l1bx) * (pick1X - l1bx) + (pick1Y - l1by) * (pick1Y - l1by);
+inline void FilletParallelSemicircle(double l1ax, double l1ay, double l1bx, double l1by, double l2ax, double l2ay,
+                                     double l2bx, double l2by, double pick1X, double pick1Y, double* anchorX,
+                                     double* anchorY, double* projX, double* projY) {
+  const double d0 = (pick1X - l1ax) * (pick1X - l1ax) + (pick1Y - l1ay) * (pick1Y - l1ay);
+  const double d1 = (pick1X - l1bx) * (pick1X - l1bx) + (pick1Y - l1by) * (pick1Y - l1by);
   *anchorX = (d0 <= d1) ? l1ax : l1bx;
   *anchorY = (d0 <= d1) ? l1ay : l1by;
-  const float vx = l2bx - l2ax, vy = l2by - l2ay;
-  const float len2 = vx * vx + vy * vy;
-  if (len2 < 1e-18f) {
+  const double vx = l2bx - l2ax, vy = l2by - l2ay;
+  const double len2 = vx * vx + vy * vy;
+  if (len2 < 1e-18) {
     *projX = l2ax;
     *projY = l2ay;
     return;
   }
-  const float t = ((*anchorX - l2ax) * vx + (*anchorY - l2ay) * vy) / len2;
+  const double t = ((*anchorX - l2ax) * vx + (*anchorY - l2ay) * vy) / len2;
   *projX = l2ax + t * vx;
   *projY = l2ay + t * vy;
 }
@@ -366,18 +366,18 @@ inline void FilletParallelSemicircle(float l1ax, float l1ay, float l1bx, float l
 /// Distance/Distance mode: the chamfer point on curve `c` (a Line/Polyline-segment `FilletCurve`),
 /// `dist` from the already-known intersection point `(px,py)`, signed toward whichever side
 /// `pickX,pickY` is on (the side the user's pick indicates should be kept).
-inline void ChamferPointAtDistance(const FilletCurve& c, float px, float py, float dist, float pickX,
-                                   float pickY, float* outX, float* outY) {
-  const float dx = c.bx - c.ax, dy = c.by - c.ay;
-  const float len = std::hypot(dx, dy);
-  if (len < 1e-9f) {
+inline void ChamferPointAtDistance(const FilletCurve& c, double px, double py, double dist, double pickX,
+                                   double pickY, double* outX, double* outY) {
+  const double dx = c.bx - c.ax, dy = c.by - c.ay;
+  const double len = std::hypot(dx, dy);
+  if (len < 1e-9) {
     *outX = px;
     *outY = py;
     return;
   }
-  const float ux = dx / len, uy = dy / len;
-  const float side = (pickX - px) * ux + (pickY - py) * uy;
-  const float sign = (side >= 0.f) ? 1.f : -1.f;
+  const double ux = dx / len, uy = dy / len;
+  const double side = (pickX - px) * ux + (pickY - py) * uy;
+  const double sign = (side >= 0.0) ? 1.0 : -1.0;
   *outX = px + ux * dist * sign;
   *outY = py + uy * dist * sign;
 }
@@ -390,27 +390,27 @@ inline void ChamferPointAtDistance(const FilletCurve& c, float px, float py, flo
 /// whichever intersection lands nearer `otherPickX,otherPickY` is kept, the same "nearest to the
 /// pick" disambiguation `SolveFilletCenter` and every other REQ-103 ambiguity resolution already
 /// use. False if neither rotation intersects `other` at all (parallel to it in both senses).
-inline bool ChamferRayIntersect(const FilletCurve& c, float fromX, float fromY, float pickX, float pickY,
-                                float angleRad, const FilletCurve& other, float otherPickX, float otherPickY,
-                                float* outX, float* outY) {
-  const float dx = c.bx - c.ax, dy = c.by - c.ay;
-  const float len = std::hypot(dx, dy);
-  if (len < 1e-9f)
+inline bool ChamferRayIntersect(const FilletCurve& c, double fromX, double fromY, double pickX, double pickY,
+                                double angleRad, const FilletCurve& other, double otherPickX, double otherPickY,
+                                double* outX, double* outY) {
+  const double dx = c.bx - c.ax, dy = c.by - c.ay;
+  const double len = std::hypot(dx, dy);
+  if (len < 1e-9)
     return false;
-  float ux = dx / len, uy = dy / len;
-  const float side = (pickX - fromX) * ux + (pickY - fromY) * uy;
-  if (side < 0.f) {
+  double ux = dx / len, uy = dy / len;
+  const double side = (pickX - fromX) * ux + (pickY - fromY) * uy;
+  if (side < 0.0) {
     ux = -ux;
     uy = -uy;
   }
   const curveisect::Seg otherLong = FilletLongLine(other.ax, other.ay, other.bx, other.by);
   bool found = false;
-  float bestX = 0.f, bestY = 0.f;
+  double bestX = 0.0, bestY = 0.0;
   double bestD = -1.0;
-  for (float s : {1.f, -1.f}) {
-    const float rot = angleRad * s;
-    const float rx = ux * std::cos(rot) - uy * std::sin(rot);
-    const float ry = ux * std::sin(rot) + uy * std::cos(rot);
+  for (double s : {1.0, -1.0}) {
+    const double rot = angleRad * s;
+    const double rx = ux * std::cos(rot) - uy * std::sin(rot);
+    const double ry = ux * std::sin(rot) + uy * std::cos(rot);
     // Double precision (see FilletLongLine's own comment) — the original float32 version of this
     // exact "extend by 1e6" computation is what a real user report traced FILLET's endpoint-vs-arc
     // gap back to.
@@ -424,8 +424,8 @@ inline bool ChamferRayIntersect(const FilletCurve& c, float fromX, float fromY, 
       if (!found || d < bestD) {
         found = true;
         bestD = d;
-        bestX = static_cast<float>(h.p.x);
-        bestY = static_cast<float>(h.p.y);
+        bestX = h.p.x;
+        bestY = h.p.y;
       }
     }
   }

@@ -39,21 +39,21 @@ void SamplePlanBulgeChain(const double* xyz, std::size_t vertexCount, bool close
   }
 }
 
-bool SegIntersectsAABB(float x0, float y0, float x1, float y1, float mnX, float mxX, float mnY, float mxY) {
-  auto ins = [&](float x, float y) { return x >= mnX && x <= mxX && y >= mnY && y <= mxY; };
+bool SegIntersectsAABB(double x0, double y0, double x1, double y1, double mnX, double mxX, double mnY, double mxY) {
+  auto ins = [&](double x, double y) { return x >= mnX && x <= mxX && y >= mnY && y <= mxY; };
   if (ins(x0, y0) || ins(x1, y1))
     return true;
-  auto edgeHit = [&](float ex0, float ey0, float ex1, float ey1) {
-    float dxs = x1 - x0;
-    float dys = y1 - y0;
-    float dxe = ex1 - ex0;
-    float dye = ey1 - ey0;
-    float denom = dxs * dye - dys * dxe;
-    if (std::fabs(denom) < 1e-12f)
+  auto edgeHit = [&](double ex0, double ey0, double ex1, double ey1) {
+    double dxs = x1 - x0;
+    double dys = y1 - y0;
+    double dxe = ex1 - ex0;
+    double dye = ey1 - ey0;
+    double denom = dxs * dye - dys * dxe;
+    if (std::fabs(denom) < 1e-12)
       return false;
-    float t = ((ex0 - x0) * dye - (ey0 - y0) * dxe) / denom;
-    float u = ((ex0 - x0) * dys - (ey0 - y0) * dxs) / denom;
-    return t >= 0.f && t <= 1.f && u >= 0.f && u <= 1.f;
+    double t = ((ex0 - x0) * dye - (ey0 - y0) * dxe) / denom;
+    double u = ((ex0 - x0) * dys - (ey0 - y0) * dxs) / denom;
+    return t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0;
   };
   if (edgeHit(mnX, mnY, mxX, mnY))
     return true;
@@ -66,38 +66,38 @@ bool SegIntersectsAABB(float x0, float y0, float x1, float y1, float mnX, float 
   return false;
 }
 
-bool CircleIntersectsAABB(float cx, float cy, float r, float mnX, float mxX, float mnY, float mxY) {
-  if (r <= 0.f)
+bool CircleIntersectsAABB(double cx, double cy, double r, double mnX, double mxX, double mnY, double mxY) {
+  if (r <= 0.0)
     return false;
   // Crossing fence: use the circle *curve* (circumference), not the filled disk. The old disk test
   // selected circles whenever the box lay inside the disk (closest point in rect to center < r),
   // even when the box never touched the visible circle.
-  const float qx = std::clamp(cx, mnX, mxX);
-  const float qy = std::clamp(cy, mnY, mxY);
-  const float dx0 = cx - qx;
-  const float dy0 = cy - qy;
-  const float dMinSq = dx0 * dx0 + dy0 * dy0;
-  auto cornerDsq = [&](float x, float y) {
-    const float dx = cx - x;
-    const float dy = cy - y;
+  const double qx = std::clamp(cx, mnX, mxX);
+  const double qy = std::clamp(cy, mnY, mxY);
+  const double dx0 = cx - qx;
+  const double dy0 = cy - qy;
+  const double dMinSq = dx0 * dx0 + dy0 * dy0;
+  auto cornerDsq = [&](double x, double y) {
+    const double dx = cx - x;
+    const double dy = cy - y;
     return dx * dx + dy * dy;
   };
-  float dMaxSq = cornerDsq(mnX, mnY);
+  double dMaxSq = cornerDsq(mnX, mnY);
   dMaxSq = std::max(dMaxSq, cornerDsq(mxX, mnY));
   dMaxSq = std::max(dMaxSq, cornerDsq(mxX, mxY));
   dMaxSq = std::max(dMaxSq, cornerDsq(mnX, mxY));
-  const float r2 = r * r;
-  const float tol = 1e-5f * (std::fabs(r2) + 1.f);
+  const double r2 = r * r;
+  const double tol = 1e-5 * (std::fabs(r2) + 1.0);
   return dMinSq <= r2 + tol && r2 <= dMaxSq + tol;
 }
 
-bool CircleFullyInsideRect(float cx, float cy, float r, float mnX, float mxX, float mnY, float mxY) {
-  if (r <= 0.f)
+bool CircleFullyInsideRect(double cx, double cy, double r, double mnX, double mxX, double mnY, double mxY) {
+  if (r <= 0.0)
     return false;
   return cx - r >= mnX && cx + r <= mxX && cy - r >= mnY && cy + r <= mxY;
 }
 
-bool PointInsideClosedRect(float x, float y, float mnX, float mxX, float mnY, float mxY) {
+bool PointInsideClosedRect(double x, double y, double mnX, double mxX, double mnY, double mxY) {
   return x >= mnX && x <= mxX && y >= mnY && y <= mxY;
 }
 
@@ -114,13 +114,13 @@ void WorldToViewRelativeFloat(double worldX, double worldY, double anchorX, doub
 }
 
 void CirclePointViewRel(double localCx, double localCy, double anchorX, double anchorY, double r, double angleRad,
-                        float* relX, float* relY) {
+                        double* relX, double* relY) {
   const double rcx = localCx - anchorX;
   const double rcy = localCy - anchorY;
   const double c = std::cos(angleRad);
   const double s = std::sin(angleRad);
-  *relX = static_cast<float>(rcx + r * c);
-  *relY = static_cast<float>(rcy + r * s);
+  *relX = rcx + r * c;
+  *relY = rcy + r * s;
 }
 
 int CircleTessellationSegmentCount(double radiusWorld, double orthoHalfHeightWorld, int framebufferHeightPx,
@@ -250,7 +250,7 @@ void AppendLineSeg3(std::vector<float>& out, double x0, double y0, double z, dou
 }
 
 void AppendArcLineSegments(std::vector<float>& out, double cx, double cy, double r, double startRad, double sweepRad,
-                           int segments, float z) {
+                           int segments, double z) {
   if (r <= 1e-12 || segments < 1)
     return;
   for (int i = 0; i < segments; ++i) {
@@ -269,7 +269,7 @@ void AppendArcLineSegments(std::vector<float>& out, double cx, double cy, double
 }
 
 void AppendEllipseLineSegments(std::vector<float>& out, double cx, double cy, double majVx, double majVy, double ratio,
-                               int segments, float z) {
+                               int segments, double z) {
   const double ma = std::hypot(majVx, majVy);
   if (ma < 1e-12 || segments < 1)
     return;
@@ -315,7 +315,7 @@ double RevisionCloudArcPerChord() {
 }
 
 bool BuildRevisionCloud(const std::vector<double>& xyIn, double arcLength, bool reverse,
-                        std::vector<double>* outXy, std::vector<float>* outBulge, std::string* why) {
+                        std::vector<double>* outXy, std::vector<double>* outBulge, std::string* why) {
   auto fail = [&](const char* msg) {
     if (why)
       *why = msg;
@@ -376,7 +376,7 @@ bool BuildRevisionCloud(const std::vector<double>& xyIn, double arcLength, bool 
   }
 
   std::vector<double> oxy;
-  std::vector<float> ob;
+  std::vector<double> ob;
   oxy.reserve(static_cast<std::size_t>(total) * 2);
   ob.reserve(static_cast<std::size_t>(total));
   for (std::size_t i = 0; i < n; ++i) {
@@ -385,7 +385,7 @@ bool BuildRevisionCloud(const std::vector<double>& xyIn, double arcLength, bool 
       const double t = static_cast<double>(s) / counts[i];
       oxy.push_back(xy[2 * i] + (xy[2 * j] - xy[2 * i]) * t);
       oxy.push_back(xy[2 * i + 1] + (xy[2 * j + 1] - xy[2 * i + 1]) * t);
-      ob.push_back(static_cast<float>(bulge));
+      ob.push_back(bulge);
     }
   }
   if (outXy)

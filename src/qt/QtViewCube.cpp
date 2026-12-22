@@ -198,7 +198,7 @@ void DrawGreatCircle(QPainter& painter, const viewcube::Scene& s, double radius,
 }
 
 void DrawHorizonTicks(QPainter& painter, const QPolygonF& ring, const QPointF& center, bool belowHorizon) {
-  const int n = ring.size();
+  const int n = static_cast<int>(ring.size());
   if (n < 12) return;
   constexpr int kTicks = 36;
   for (int i = 0; i < kTicks; ++i) {

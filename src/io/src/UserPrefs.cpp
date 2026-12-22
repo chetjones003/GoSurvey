@@ -190,15 +190,15 @@ void ApplyUserPrefsSettings(AppCommandState& st, const nlohmann::json& s) {
   // --- FILLET/CHAMFER (REQ-103 step 6): app-level, not per-drawing — same shape as trimState above
   // (D-2026-08-24-g: a generalized "registry" was considered and explicitly declined) ---
   if (s.contains("filletRadius") && s["filletRadius"].is_number())
-    st.filletRadius = std::max(0.f, s["filletRadius"].get<float>());
+    st.filletRadius = std::max(0.0, s["filletRadius"].get<double>());
   if (s.contains("cornerTrimMode") && s["cornerTrimMode"].is_number_integer())
     st.cornerTrimMode = std::clamp(s["cornerTrimMode"].get<int>(), 0, 1);
   if (s.contains("chamferDist1") && s["chamferDist1"].is_number())
-    st.chamferDist1 = std::max(0.f, s["chamferDist1"].get<float>());
+    st.chamferDist1 = std::max(0.0, s["chamferDist1"].get<double>());
   if (s.contains("chamferDist2") && s["chamferDist2"].is_number())
-    st.chamferDist2 = std::max(0.f, s["chamferDist2"].get<float>());
+    st.chamferDist2 = std::max(0.0, s["chamferDist2"].get<double>());
   if (s.contains("chamferAngle") && s["chamferAngle"].is_number())
-    st.chamferAngle = std::clamp(s["chamferAngle"].get<float>(), 0.01f, 179.99f);
+    st.chamferAngle = std::clamp(s["chamferAngle"].get<double>(), 0.01, 179.99);
   if (s.contains("chamferMode") && s["chamferMode"].is_number_integer())
     st.chamferMode = std::clamp(s["chamferMode"].get<int>(), 0, 1);
 

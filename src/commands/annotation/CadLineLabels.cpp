@@ -162,12 +162,12 @@ bool ViewPolyline(const AppCommandState& st, int pl, PolylineView* out) {
 }
 
 /// Segment \p segment of \p view. False when there is no such segment; \p bulge is non-zero when it is an arc.
-bool PolylineSegment(const AppCommandState& st, const PolylineView& view, int segment, Segment* out, float* bulge) {
+bool PolylineSegment(const AppCommandState& st, const PolylineView& view, int segment, Segment* out, double* bulge) {
   if (segment < 0 || segment >= view.segments) return false;
   const auto& d = st.drawing;
   const std::size_t v0 = static_cast<std::size_t>(view.begin + segment);
   const std::size_t v1 = static_cast<std::size_t>(view.begin + (segment + 1) % view.count);
-  *bulge = v0 < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[v0] : 0.f;
+  *bulge = v0 < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[v0] : 0.0;
   std::copy(&d.userPolylineVerts[v0 * 3], &d.userPolylineVerts[v0 * 3] + 3, out->a);
   std::copy(&d.userPolylineVerts[v1 * 3], &d.userPolylineVerts[v1 * 3] + 3, out->b);
   return true;
@@ -179,11 +179,11 @@ int NearestSegment(const AppCommandState& st, const PolylineView& view, double x
   double bestD2 = 0.0;
   for (int i = 0; i < view.segments; ++i) {
     Segment s;
-    float bulge = 0.f;
+    double bulge = 0.0;
     if (!PolylineSegment(st, view, i, &s, &bulge)) continue;
     double d2 = 0.0;
     const BulgeArcSpan span =
-        bulge != 0.f ? BulgeArc(s.a[0], s.a[1], s.b[0], s.b[1], static_cast<double>(bulge)) : BulgeArcSpan{};
+        bulge != 0.0 ? BulgeArc(s.a[0], s.a[1], s.b[0], s.b[1], static_cast<double>(bulge)) : BulgeArcSpan{};
     if (span.valid) {
       d2 = PointArcDistanceSq(x, y, span);
     } else {
@@ -231,8 +231,8 @@ bool ResolveSegment(const AppCommandState& st, const LineRef& ref, CadLineLabelL
   if (!ViewPolyline(st, ref.index, &view)) return false;
   if (link.vertexCount != 0 && link.vertexCount != view.count) link.segment = NearestSegment(st, view, x, y);
   link.vertexCount = view.count;
-  float bulge = 0.f;
-  return PolylineSegment(st, view, link.segment, out, &bulge) && bulge == 0.f;
+  double bulge = 0.0;
+  return PolylineSegment(st, view, link.segment, out, &bulge) && bulge == 0.0;
 }
 
 /// The text of part \p part of a label: a one-line style has only part 0; an "over" style has its top
@@ -264,23 +264,23 @@ Placed PlaceLabel(const AppCommandState& st, CadAnnotation& label, const Segment
   CadAnnotation placed = label;
   placed.kind = CadAnnotation::Kind::Mtext;
   placed.text = text;
-  placed.rotationRad = static_cast<float>(angle);
-  const float h = std::max(CadAnnotationHeightWorld(placed, st.drawing.modelUnitsPerPlottedInch), 1.e-6f);
+  placed.rotationRad = angle;
+  const double h = std::max<double>(CadAnnotationHeightWorld(placed, st.drawing.modelUnitsPerPlottedInch), 1.e-6f);
   // Part 0 stands on the line (bottom centre), part 1 hangs under it (top centre), a little clear of it.
   const bool under = link.part == 1;
   placed.mtextAttach = under ? 2 : 8;
   const double lift = (under ? -0.5 : 0.5) * h;
-  placed.insX = static_cast<float>(s.a[0] + t * dx - lift * std::sin(angle));
-  placed.insY = static_cast<float>(s.a[1] + t * dy + lift * std::cos(angle));
-  placed.insZ = static_cast<float>(s.a[2] + t * (s.b[2] - s.a[2]));
+  placed.insX = s.a[0] + t * dx - lift * std::sin(angle);
+  placed.insY = s.a[1] + t * dy + lift * std::cos(angle);
+  placed.insZ = s.a[2] + t * (s.b[2] - s.a[2]);
   // A frame wide enough never to wrap: the text is centred in it.
-  float width = (static_cast<float>(text.size()) + 2.f) * h;
+  double width = (static_cast<double>(text.size()) + 2.0) * h;
   if (st.measureAnnotationText) {
     float pw = 0.f, ph = 0.f;
     st.measureAnnotationText(100.f, text, placed.fontFamily, &pw, &ph);
-    if (pw > 0.f) width = std::max(width, pw * h / 100.f + 2.f * h);
+    if (pw > 0.0) width = std::max(width, pw * h / 100.0 + 2.0 * h);
   }
-  CadMtextPlaceFrame(placed, width, 1.667f * h);
+  CadMtextPlaceFrame(placed, width, 1.667 * h);
   link.placed = true;
   link.placedX = placed.insX;
   link.placedY = placed.insY;
@@ -338,7 +338,7 @@ bool AddLineLabelAt(AppCommandState& st, double localX, double localY, int style
     return false;
   }
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, localX, localY, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
     log.push_back("ADDLINELABELS - nothing under the cursor; pick a line or a polyline segment.");
     return false;
@@ -376,8 +376,8 @@ bool AddLineLabelAt(AppCommandState& st, double localX, double localY, int style
   Segment s;
   if (it != byId.end() && it->second.polyline) {
     PolylineView view;
-    float bulge = 0.f;
-    if (ViewPolyline(st, it->second.index, &view) && PolylineSegment(st, view, link.segment, &s, &bulge) && bulge != 0.f) {
+    double bulge = 0.0;
+    if (ViewPolyline(st, it->second.index, &view) && PolylineSegment(st, view, link.segment, &s, &bulge) && bulge != 0.0) {
       log.push_back("ADDLINELABELS - that segment is an arc; curve labels are not available yet. Pick a straight segment.");
       return false;
     }

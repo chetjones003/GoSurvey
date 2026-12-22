@@ -20,7 +20,7 @@ bool SurveyCsvImportFile(AppCommandState& st, std::vector<std::string>& log);
 struct SurveyFilePoint {
   double easting = 0.0;
   double northing = 0.0;
-  float  elevation = 0.f;
+  double  elevation = 0.0;
 };
 
 bool SurveyCsvReadPointsOnly(const char* pathUtf8, SurveyCsvLayout layout, bool skipFirstRow,

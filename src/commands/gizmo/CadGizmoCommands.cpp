@@ -270,32 +270,32 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
         if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
                                        a.kind == CadAnnotation::Kind::DimAngular)) {  // its box where it stands (issue #1700)
           CadAnnotation inPlane = a;
-          inPlane.nx = 0.f;
-          inPlane.ny = 0.f;
-          inPlane.nz = 1.f;
-          float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+          inPlane.nx = 0.0;
+          inPlane.ny = 0.0;
+          inPlane.nz = 1.0;
+          double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
           CadAnnotationRoughBounds(inPlane, st.drawing.modelUnitsPerPlottedInch, &x0, &y0, &x1, &y1);
           for (const ray3d::Vec3& p : {CadAnnotationPlaneToLocal(a, x0, y0), CadAnnotationPlaneToLocal(a, x1, y0),
                                        CadAnnotationPlaneToLocal(a, x1, y1), CadAnnotationPlaneToLocal(a, x0, y1),
                                        CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y),
                                        CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y)})
-            grow(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+            grow(p.x, p.y, p.z);
           if (a.kind == CadAnnotation::Kind::DimAngular) {  // and its vertex
             const ray3d::Vec3 v = CadAnnotationPlaneToLocal(a, a.dimAngVertexX, a.dimAngVertexY);
-            grow(static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z));
+            grow(v.x, v.y, v.z);
           }
           break;
         }
         if (CadAnnotationTilted(a)) {  // its quad where it stands (issue #1700)
-          float xs[4], ys[4];
+          double xs[4], ys[4];
           CadTextAnnotationQuad(a, CadAnnotationHeightWorld(a, st.drawing.modelUnitsPerPlottedInch), xs, ys);
           ray3d::Vec3 q[4];
           CadAnnotationQuadToLocal(a, xs, ys, q);
           for (const ray3d::Vec3& p : q)
-            grow(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+            grow(p.x, p.y, p.z);
           break;
         }
-        float mnx = 0.f, mny = 0.f, mxx = 0.f, mxy = 0.f;
+        double mnx = 0.0, mny = 0.0, mxx = 0.0, mxy = 0.0;
         CadAnnotationRoughBounds(a, st.drawing.modelUnitsPerPlottedInch, &mnx, &mny, &mxx, &mxy);
         grow(mnx, mny, a.insZ);
         grow(mxx, mxy, a.insZ);
@@ -309,11 +309,11 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
           grow(t.insX, t.insY, t.insZ);
           break;
         }
-        const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
-        const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+        const double w = std::max(t.width, 1.0e-3), h = std::max(t.height, 1.0e-3);
+        const double lx[4] = {0.0, w, w, 0.0}, ly[4] = {0.0, 0.0, h, h};
         for (int c = 0; c < 4; ++c) {
           const ray3d::Vec3 q = CadTableLocalToPoint3(t, lx[c], ly[c]);
-          grow(static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z));
+          grow(q.x, q.y, q.z);
         }
       }
       break;
@@ -331,7 +331,7 @@ bool CadGizmoAnchorWorld(const AppCommandState& st, ray3d::Vec3* out) {
     case T::BlockRef:
       if (k < st.drawing.cadBlockRefs.size()) {
         const CadBlockRef& br = st.drawing.cadBlockRefs[k];
-        float mnx = 0.f, mny = 0.f, mxx = 0.f, mxy = 0.f;
+        double mnx = 0.0, mny = 0.0, mxx = 0.0, mxy = 0.0;
         CadBlockWorldAabb(st.drawing.blockDefs, br, &mnx, &mny, &mxx, &mxy);
         grow(mnx, mny, br.xf.z);
         grow(mxx, mxy, br.xf.z);
@@ -708,8 +708,8 @@ static bool CommitGizmoDragImpl(AppCommandState& st, std::vector<std::string>& l
   }
   if (!onFace && op == CadGizmoOp::Scale) {
     PushUndoSnapshot(st, "Scale");
-    ApplyUniformScaleAboutBase(st, static_cast<float>(anchor.x), static_cast<float>(anchor.y),
-                               static_cast<float>(anchor.z), static_cast<float>(dist), log);
+    ApplyUniformScaleAboutBase(st, anchor.x, anchor.y,
+                               static_cast<double>(anchor.z), dist, log);
     char sbuf[128];
     std::snprintf(sbuf, sizeof(sbuf), "Gizmo scale: %.4f about the selection centre.", dist);
     log.push_back(sbuf);
@@ -760,8 +760,8 @@ static bool CommitGizmoDragImpl(AppCommandState& st, std::vector<std::string>& l
   // coordinates agreeing within REQ-101" holds because there is one implementation, not because two
   // agree today.
   PushUndoSnapshot(st, "Move");
-  ApplyTranslationToSelection(st, static_cast<float>(moveVec.x), static_cast<float>(moveVec.y),
-                              static_cast<float>(moveVec.z), log);
+  ApplyTranslationToSelection(st, moveVec.x, moveVec.y,
+                              static_cast<double>(moveVec.z), log);
   char buf[128];
   if (axis >= kGizmoPlaneHandleFirst) {
     const int p = axis - kGizmoPlaneHandleFirst;
@@ -1025,11 +1025,11 @@ bool HandleGizmoCommandTextInput(const std::string& lineIn, AppCommandState& st,
       log.push_back(CadGizmoCommandPromptText(st));
       return true;
     }
-    float bx = 0.f;
-    float by = 0.f;
-    float bz = 0.f;
+    double bx = 0.0;
+    double by = 0.0;
+    double bz = 0.0;
     bool consumed = false;
-    if (!ResolveTypedModifyPoint(st, line, false, 0.f, 0.f, 0.f, verb.c_str(), &bx, &by, &bz,
+    if (!ResolveTypedModifyPoint(st, line, false, 0.0, 0.0, 0.0, verb.c_str(), &bx, &by, &bz,
                                  &consumed, log)) {
       if (!consumed)
         log.push_back(verb + " — could not read '" + line + "' as a point. " +

@@ -839,7 +839,7 @@ TEST_CASE("INSERT connector snap places the fitting port on the target", "[issue
   CHECK(world[0].x == Catch::Approx(0.f).margin(0.002));
   CHECK(world[0].y == Catch::Approx(0.f).margin(0.002));
   CHECK(world[0].z == Catch::Approx(0.f).margin(0.002));
-  const float dot = world[0].nx * 0.f + world[0].ny * 0.f + world[0].nz * 1.f;
+  const double dot = world[0].nx * 0.f + world[0].ny * 0.f + world[0].nz * 1.f;
   CHECK(dot == Catch::Approx(-1.f).margin(0.02));
 }
 
@@ -2459,7 +2459,7 @@ TEST_CASE("PickClosestCadEntity finds a block reference made entirely of solid g
   // On the box's top-face edge (y=1, x in [-1,1], z=4) but far from the insertion origin (0,0) —
   // exactly the point the old origin-only fallback would miss by a wide margin.
   SelectedEntity hit{};
-  float distSq = 0.f;
+  double distSq = 0.f;
   REQUIRE(PickClosestCadEntity(st, 0.0, 1.0, 0.01f, &hit, &distSq));
   CHECK(hit.type == SelectedEntity::Type::BlockRef);
   CHECK(hit.index == 0);
@@ -2862,7 +2862,7 @@ TEST_CASE("A flange imported from SAT gets its ports from its faces (issue #1624
   const CadBlockConnection& weld = d.connections[0];
   const CadBlockConnection& face = d.connections[1];
   CHECK(weld.nx * face.nx + weld.ny * face.ny + weld.nz * face.nz == Catch::Approx(-1.0f).margin(1e-4));
-  const float dx = weld.x - face.x, dy = weld.y - face.y, dz = weld.z - face.z;
+  const double dx = weld.x - face.x, dy = weld.y - face.y, dz = weld.z - face.z;
   CHECK(dx * weld.nx + dy * weld.ny + dz * weld.nz == Catch::Approx(0.25f).margin(1e-3));
   CHECK(std::sqrt(dx * dx + dy * dy + dz * dz) == Catch::Approx(0.25f).margin(1e-3));
 }

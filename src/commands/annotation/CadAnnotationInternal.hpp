@@ -20,16 +20,16 @@ static double CadDimAngularPickRadius(double vx, double vy, double bisx, double 
 }
 
 
-static void CadDimAlignedPlaceTextBeyondDimLine(float chordMidX, float chordMidY, float dimMidX, float dimMidY,
-                                                float n0x, float n0y, float hWorld, float* outIx, float* outIy) {
-  const float dOff = (dimMidX - chordMidX) * n0x + (dimMidY - chordMidY) * n0y;
-  float s = 1.f;
-  if (dOff > 1.e-8f)
-    s = 1.f;
-  else if (dOff < -1.e-8f)
-    s = -1.f;
+static void CadDimAlignedPlaceTextBeyondDimLine(double chordMidX, double chordMidY, double dimMidX, double dimMidY,
+                                                double n0x, double n0y, double hWorld, double* outIx, double* outIy) {
+  const double dOff = (dimMidX - chordMidX) * n0x + (dimMidY - chordMidY) * n0y;
+  double s = 1.0;
+  if (dOff > 1.0e-8)
+    s = 1.0;
+  else if (dOff < -1.0e-8)
+    s = -1.0;
   // Slightly more than half the annotation height so the label clears the dim line but still reads "just above" it.
-  const float lift = 1.08f * hWorld;
+  const double lift = 1.08 * hWorld;
   *outIx = dimMidX + n0x * (s * lift);
   *outIy = dimMidY + n0y * (s * lift);
 }
@@ -64,7 +64,7 @@ static inline void CommitDimAngularAt(AppCommandState& st, double wx, double wy,
   const double rMax = std::max(1.e-4, 0.92 * leg);
   const double rMin = std::max(1.e-4, 0.02 * leg);
   d.dimSignedOffset = CadDimAngularPickRadius(vx, vy, bisx, bisy, wx, wy, rMin, rMax);
-  d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.e-6f);
+  d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.0e-6);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
   d.text = FormatSweptAngle(theta * (180.0 / 3.14159265358979323846), CadAngleDisplaySettings(st));
   CadDimAngularSyncTextPlacement(&d, st.drawing.modelUnitsPerPlottedInch);
@@ -122,7 +122,7 @@ static inline void CommitDimAlignedAt(AppCommandState& st, double lx, double ly,
   ann.rotationRad = CadDimReadableTextRotation(std::atan2(vy, vx));
   DimensionStyles::BakeTextOntoDimension(ann, st.drawing.activeDimensionStyle);
   CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(st, ann), CadAngleDisplaySettings(st));
-  const float hWorld = CadAnnotationHeightWorld(ann, st.drawing.modelUnitsPerPlottedInch);
+  const double hWorld = CadAnnotationHeightWorld(ann, st.drawing.modelUnitsPerPlottedInch);
   CadDimAlignedPlaceTextBeyondDimLine(cmx, cmy, dmx, dmy, n0x, n0y, hWorld, &ann.insX, &ann.insY);
   EntityAttributes at = MakeNewEntityAttrs(st);
   const std::string preferredLayer = at.layer;
@@ -178,7 +178,7 @@ static inline void CommitDimLinearAt(AppCommandState& st, double lx, double ly, 
   ann.rotationRad = CadDimReadableTextRotation(std::atan2(uy, ux));
   DimensionStyles::BakeTextOntoDimension(ann, st.drawing.activeDimensionStyle);
   CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(st, ann), CadAngleDisplaySettings(st));
-  const float hWorld = CadAnnotationHeightWorld(ann, st.drawing.modelUnitsPerPlottedInch);
+  const double hWorld = CadAnnotationHeightWorld(ann, st.drawing.modelUnitsPerPlottedInch);
   CadDimAlignedPlaceTextBeyondDimLine(cmx, cmy, dmx, dmy, n0x, n0y, hWorld, &ann.insX, &ann.insY);
   EntityAttributes at = MakeNewEntityAttrs(st);
   const std::string preferredLayer = at.layer;

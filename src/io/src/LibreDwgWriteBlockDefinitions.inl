@@ -31,7 +31,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
   for (size_t i = 0; i < nC; ++i) {
     const CadCircleRecord rec = content.circle(i);
     dwg_point_3d c{rec.cx, rec.cy, rec.cz};
-    float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+    double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
     CircleNormalAt(content.userCircleNormals, i, &nx, &ny, &nz);
     dwg_point_3d ext{0.0, 0.0, 1.0};
     if (!IsFlatNormal(nx, ny, nz)) {
@@ -118,8 +118,8 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
     std::vector<double> bulges(static_cast<size_t>(nv), 0.0);
     for (int v = 0; v < nv; ++v) {
       const size_t vi = static_cast<size_t>(a + v);
-      const float bg = vi < content.userPolylineVertsBulge.size() ? content.userPolylineVertsBulge[vi] : 0.f;
-      if (bg == 0.f)
+      const double bg = vi < content.userPolylineVertsBulge.size() ? content.userPolylineVertsBulge[vi] : 0.0;
+      if (bg == 0.0)
         continue;
       bulges[static_cast<size_t>(v)] = static_cast<double>(bg);
       anyBulge = true;
@@ -151,7 +151,7 @@ void WriteBlockDefinitionGeometry(Dwg_Object_BLOCK_HEADER* blkhdr,
           wire += ch;
       }
       const double bw = std::max(1.0, static_cast<double>(std::fabs(an.boxMaxX - an.boxMinX)));
-      float insX = an.insX, insY = an.insY;  // issue #1667: the attachment point of the rotated frame
+      double insX = an.insX, insY = an.insY;  // issue #1667: the attachment point of the rotated frame
       CadMtextInsertionFromBox(an, &insX, &insY); p.x = insX; p.y = insY;
       if (Dwg_Entity_MTEXT* e = dwg_add_MTEXT(blkhdr, &p, bw, wire.c_str())) {
         e->linespace_factor = std::clamp(an.mtextBaselineSpacing * 0.6, 0.25, 4.0);  // always: see the model writer
@@ -255,7 +255,7 @@ Dwg_Object_BLOCK_HEADER* EnsureStyledSurveyPointBlockDef(
     if (style.markerType == 2 && !style.markerBlockName.empty()) {
       CadBlockRef reference;
       reference.defName = style.markerBlockName;
-      float minX = 0, minY = 0, maxX = 0, maxY = 0;
+      double minX = 0, minY = 0, maxX = 0, maxY = 0;
       CadBlockWorldAabb(state.drawing.blockDefs, reference, &minX, &minY, &maxX, &maxY);
       const double span = std::max(maxX - minX, maxY - minY);
       const double scale = style.markerSizeType == 3 ? 1.0 : span > 1.e-12 ? 2 * radius / span : 1.0;
@@ -369,7 +369,7 @@ Dwg_Object_BLOCK_HEADER* WriteDimAnonymousBlock(Dwg_Data* dwg, int* anonCounter,
   dwg_add_BLOCK(bh, name.c_str());
   // A tilted dimension's strokes are in its plane's coordinates (issue #1700): placed where they stand.
   const bool tilted = plane != nullptr && CadAnnotationTilted(*plane);
-  auto w = [&](float lx, float ly, dwg_point_3d* p) {
+  auto w = [&](double lx, double ly, dwg_point_3d* p) {
     if (tilted) {
       const ray3d::Vec3 q = CadAnnotationPlaneToLocal(*plane, lx, ly);
       p->x = q.x + originX;

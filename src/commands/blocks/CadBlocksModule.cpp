@@ -80,7 +80,7 @@ StepSubmitResult InsertBlockSession::onText(AppCommandState& st, const std::stri
   }
   if (phase == IPh::WaitRotation) {
     if (trimmedLine.find(',') == std::string::npos) {
-      float ang = 0.f;
+      double ang = 0.0;
       if (ParseAngleDegrees(trimmedLine, &ang)) {
         st.insertBlockRotDeg = ang;
         CadBlocksPlacePendingInsert(st, log);
@@ -89,11 +89,11 @@ StepSubmitResult InsertBlockSession::onText(AppCommandState& st, const std::stri
     }
   }
   if (phase == IPh::WaitInsertPoint) {
-    float px = 0.f;
-    float py = 0.f;
-    float wz = 0.f;
+    double px = 0.0;
+    double py = 0.0;
+    double wz = 0.0;
     bool consumed = false;
-    if (!ResolveTypedModifyPoint(st, trimmedLine, true, 0.f, 0.f, 0.f, "INSERT", &px, &py, &wz,
+    if (!ResolveTypedModifyPoint(st, trimmedLine, true, 0.0, 0.0, 0.0, "INSERT", &px, &py, &wz,
                                  &consumed, log)) {
       if (consumed)
         return StepSubmitResult::Handled;
@@ -111,8 +111,8 @@ StepSubmitResult InsertBlockSession::onText(AppCommandState& st, const std::stri
     SubmitInsertBlockPick(st, px, py, wz, log);
     return StepSubmitResult::Handled;
   }
-  float px = 0.f;
-  float py = 0.f;
+  double px = 0.0;
+  double py = 0.0;
   if (!ParseStoragePoint(st, trimmedLine, &px, &py, /*allowRelative=*/true, st.insertBlockX,
                          st.insertBlockY)) {
     log.push_back("INSERT — type X,Y or pick in the viewport.");
@@ -127,10 +127,10 @@ void InsertBlockSession::onViewportPick(AppCommandState& st, const StepPickInput
   using IPh = InsertBlockPhase;
   if (phase == IPh::WaitInsertPoint || phase == IPh::WaitScale ||
       phase == IPh::WaitRotation || phase == IPh::WaitAlignFace) {
-    float wz = CadCommitElevation(st);
+    double wz = CadCommitElevation(st);
     if (st.viewportSnapPickValid)
       wz = st.viewportSnapPickLocalZ;
-    SubmitInsertBlockPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), wz,
+    SubmitInsertBlockPick(st, pick.localX, pick.localY, wz,
                           log);
   }
 }

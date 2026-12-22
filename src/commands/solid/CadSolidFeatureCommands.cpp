@@ -229,7 +229,7 @@ bool HandleExtrudeTextInput(const std::string& lineIn, AppCommandState& st, std:
   return true;
 }
 
-void SubmitExtrudeViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitExtrudeViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   (void)wx;
   (void)wy;
   auto* es = st.sessionAs<stepengine::ExtrudeSession>();
@@ -368,15 +368,15 @@ namespace {
     for (std::size_t k = 0; k < segCount; ++k) {
       const std::size_t k1 = (k + 1) % pts.size();
       const std::size_t vi = static_cast<std::size_t>(vB) + k;
-      const float bulge =
-          vi < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[vi] : 0.f;
+      const double bulge =
+          vi < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[vi] : 0.0;
       brep::SweepSegment seg;
-      if (std::fabs(bulge) > 1e-6f) {
+      if (std::fabs(bulge) > 1e-6) {
         // REQ-325 / ADR-053: this segment's own plane, when it is not flat +Z — same construction
         // issue #373's 3D FILLET solve and REQ-325 increments 1-3 already use. Before this, ANY
         // bulge segment spanning a change in elevation was refused outright ("not a planar arc"),
         // even a genuinely tilted-but-planar one from JOIN.
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         if (vi * 3 + 2 < st.drawing.userPolylineVertsNormal.size()) {
           nx = st.drawing.userPolylineVertsNormal[vi * 3];
           ny = st.drawing.userPolylineVertsNormal[vi * 3 + 1];
@@ -412,7 +412,7 @@ namespace {
           const double thetaB = std::atan2(eLocal.y, eLocal.x);
           constexpr double kTwoPi = 6.28318530717958647692;
           double sweep = thetaB - thetaA;
-          if (bulge >= 0.f) {
+          if (bulge >= 0.0) {
             while (sweep < 0.0) sweep += kTwoPi;
           } else {
             while (sweep > 0.0) sweep -= kTwoPi;
@@ -449,7 +449,7 @@ namespace {
     if (sel.index < 0 || static_cast<std::size_t>(sel.index) >= st.drawing.userArcs.size())
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<std::size_t>(sel.index)];
-    if (!(a.r > 0.0f) || !(std::fabs(a.sweepRad) > 1e-6f))
+    if (!(a.r > 0.0) || !(std::fabs(a.sweepRad) > 1e-6))
       return false;
     ucs::Ucs frame;
     if (!ucs::FromNormal(ray3d::Vec3{a.cx, a.cy, a.z}, ray3d::Vec3{a.nx, a.ny, a.nz}, &frame))
@@ -839,9 +839,9 @@ bool HandleRevolveTextInput(const std::string& lineIn, AppCommandState& st, std:
   if (rvs->phase == RP::WaitAxisStart || rvs->phase == RP::WaitAxisEnd) {
     if (line.empty())
       return true;
-    float lx = 0.f, ly = 0.f;
+    double lx = 0.0, ly = 0.0;
     double wz = 0.0;
-    if (!ParseStoragePointZ(st, line, &lx, &ly, &wz, /*allowRelative=*/false, 0.f, 0.f)) {
+    if (!ParseStoragePointZ(st, line, &lx, &ly, &wz, /*allowRelative=*/false, 0.0, 0.0)) {
       log.push_back("REVOLVE — could not read the point. Use X,Y or X,Y,Z.");
       return true;
     }
@@ -873,7 +873,7 @@ bool HandleRevolveTextInput(const std::string& lineIn, AppCommandState& st, std:
   return true;
 }
 
-void SubmitRevolveViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitRevolveViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* rvs = st.sessionAs<stepengine::RevolveSession>();
   if (!rvs)
     return;

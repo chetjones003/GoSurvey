@@ -94,21 +94,21 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     // REQ-316 / ADR-047: keep the polyline store's bulge array in step. Bulge is preserved verbatim
     // (the import transform here is rigid + uniform, which maps circular arcs to circular arcs).
     if (anyBulge && st.drawing.userPolylineVertsBulge.size() < st.drawing.vertexCount())
-      st.drawing.userPolylineVertsBulge.resize(st.drawing.vertexCount(), 0.0f);
+      st.drawing.userPolylineVertsBulge.resize(st.drawing.vertexCount(), 0.0);
     for (const ImportPolyVert& p : pts) {
       double ox = 0, oy = 0;
       xf.apply(p.x, p.y, &ox, &oy);
       UpdateCoordMag(coordMagMax, ox, oy);
       st.drawing.pushVertex(CadPolyVertex{ox - st.drawing.worldDocumentOriginX, oy - st.drawing.worldDocumentOriginY, p.z});
       if (anyBulge || !st.drawing.userPolylineVertsBulge.empty())
-        st.drawing.userPolylineVertsBulge.push_back(static_cast<float>(p.bulge));
+        st.drawing.userPolylineVertsBulge.push_back(p.bulge);
     }
     // The plane of the curved segments, per vertex. The array is per VERTEX and must stay that way
     // (`docinvariants`): once anything in the drawing is tilted it is kept full length, with +Z for
     // every flat vertex. A drawing with nothing tilted keeps it empty, exactly as before.
-    const bool tiltedPlane = !IsFlatNormal(static_cast<float>(planeNormal.x),
-                                           static_cast<float>(planeNormal.y),
-                                           static_cast<float>(planeNormal.z));
+    const bool tiltedPlane = !IsFlatNormal(planeNormal.x,
+                                           static_cast<double>(planeNormal.y),
+                                           static_cast<double>(planeNormal.z));
     if (tiltedPlane || !st.drawing.userPolylineVertsNormal.empty())
       SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
     if (tiltedPlane) {
@@ -125,9 +125,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         const size_t k = first + i * 3;
         if (k + 2 >= st.drawing.userPolylineVertsNormal.size())
           break;
-        st.drawing.userPolylineVertsNormal[k] = static_cast<float>(n.x);
-        st.drawing.userPolylineVertsNormal[k + 1] = static_cast<float>(n.y);
-        st.drawing.userPolylineVertsNormal[k + 2] = static_cast<float>(n.z);
+        st.drawing.userPolylineVertsNormal[k] = n.x;
+        st.drawing.userPolylineVertsNormal[k + 1] = n.y;
+        st.drawing.userPolylineVertsNormal[k + 2] = n.z;
       }
     }
     st.drawing.userPolylineOffsets.push_back(baseVert + static_cast<int>(pts.size()));
@@ -138,7 +138,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
   // Map a model-space (insertion, height, rotation) triple through the active INSERT transform into the
   // document's local frame, producing the annotation fields. plottedHeightInches is set so that
   // CadAnnotationHeightWorld(...) reproduces the model height (round-trips DXF group 40 exactly).
-  struct AnnXf { double insX, insY; float plottedH; float rotWorld; double scaleX, scaleY; };
+  struct AnnXf { double insX, insY; double plottedH; double rotWorld; double scaleX, scaleY; };
   // A TEXT or MTEXT in a tilted plane (issue #1700), read at the top level: \p ocsX, \p ocsY and
   // \p elev are its group 10/20/30 in its OCS (TEXT) and \p normal its group 210. Sets \p an's plane,
   // its plane coordinates (of the drawing's local storage) and its elevation. False when the
@@ -153,10 +153,10 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       return false;
     const ray3d::Vec3 world = ucs::UcsToWorld(ocs, {ocsX, ocsY, elev});
     const ray3d::Vec3 local{world.x - st.drawing.worldDocumentOriginX, world.y - st.drawing.worldDocumentOriginY, world.z};
-    an.nx = static_cast<float>(ocs.zAxis.x);
-    an.ny = static_cast<float>(ocs.zAxis.y);
-    an.nz = static_cast<float>(ocs.zAxis.z);
-    an.insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+    an.nx = ocs.zAxis.x;
+    an.ny = ocs.zAxis.y;
+    an.nz = ocs.zAxis.z;
+    an.insZ = ray3d::Dot(local, ocs.zAxis);
     const ucs::Point2D q = CadAnnotationLocalToPlane(an, local);
     *planeX = q.x;
     *planeY = q.y;
@@ -175,8 +175,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     AnnXf r;
     r.insX = ox - st.drawing.worldDocumentOriginX;
     r.insY = oy - st.drawing.worldDocumentOriginY;
-    r.plottedH = static_cast<float>((hModel * scaleY) / mup);
-    r.rotWorld = static_cast<float>(std::atan2(cdy, cdx));
+    r.plottedH = (hModel * scaleY) / mup;
+    r.rotWorld = std::atan2(cdy, cdx);
     r.scaleX = scaleX;
     r.scaleY = scaleY;
     return r;
@@ -205,18 +205,18 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
     el.cx = ocx - st.drawing.worldDocumentOriginX;
     el.cy = ocy - st.drawing.worldDocumentOriginY;
     el.z = cz;
-    el.nx = static_cast<float>(nx);
-    el.ny = static_cast<float>(ny);
-    el.nz = static_cast<float>(nz);
+    el.nx = nx;
+    el.ny = ny;
+    el.nz = nz;
     // The major axis, turned from world into the ellipse's own plane — the inverse of what the
     // writer does, through the same `CurvePlane` frame, so the round trip closes.
     const ucs::Ucs plane = CurvePlane(el);
     const ucs::Point2D centre2d = ucs::WorldToPlane(plane, ray3d::Vec3{ocx, ocy, cz});
     const ucs::Point2D major2d =
         ucs::WorldToPlane(plane, ray3d::Vec3{ocx + majx, ocy + majy, cz + majz});
-    el.majVx = static_cast<float>(major2d.x - centre2d.x);
-    el.majVy = static_cast<float>(major2d.y - centre2d.y);
-    el.ratio = static_cast<float>(ratio);
+    el.majVx = major2d.x - centre2d.x;
+    el.majVy = major2d.y - centre2d.y;
+    el.ratio = ratio;
     st.drawing.userEllipses.push_back(el);
     st.drawing.userEllAttrs.push_back(at);
   };
@@ -247,12 +247,12 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       CadEllipse el{};
       el.cx = ocx - st.drawing.worldDocumentOriginX;
       el.cy = ocy - st.drawing.worldDocumentOriginY;
-      el.majVx = static_cast<float>(majx);
-      el.majVy = static_cast<float>(majy);
-      el.ratio = static_cast<float>(ratio);
-      el.z = static_cast<float>(cz);
-      el.startRad = static_cast<float>(t0);
-      el.sweepRad = static_cast<float>(spanFull);
+      el.majVx = majx;
+      el.majVy = majy;
+      el.ratio = ratio;
+      el.z = cz;
+      el.startRad = t0;
+      el.sweepRad = spanFull;
       st.drawing.userEllipses.push_back(el);
       st.drawing.userEllAttrs.push_back(at);
       return;
@@ -266,10 +266,10 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       el.cx = ocx - st.drawing.worldDocumentOriginX;
       el.cy = ocy - st.drawing.worldDocumentOriginY;
       // Groups 11/21 are a VECTOR from the centre, not a point, so they take no origin shift.
-      el.majVx = static_cast<float>(majx);
-      el.majVy = static_cast<float>(majy);
-      el.ratio = static_cast<float>(ratio);
-      el.z = static_cast<float>(cz);  // group 30 (REQ-057), unrebased
+      el.majVx = majx;
+      el.majVy = majy;
+      el.ratio = ratio;
+      el.z = cz;  // group 30 (REQ-057), unrebased
       st.drawing.userEllipses.push_back(el);
       st.drawing.userEllAttrs.push_back(at);
       return;
@@ -317,8 +317,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       // Group 30 (REQ-057) is unrebased; the centre X/Y rebase onto the drawing origin.
       st.drawing.pushCircle(CadCircleRecord{ocx - st.drawing.worldDocumentOriginX, ocy - st.drawing.worldDocumentOriginY, cz, rad});
       st.drawing.userCircleAttrs.push_back(at);
-      PushCircleNormal(st.drawing.userCircleNormals, static_cast<float>(nx), static_cast<float>(ny),
-                       static_cast<float>(nz));  // REQ-312: group 210
+      PushCircleNormal(st.drawing.userCircleNormals, nx, ny,
+                       static_cast<double>(nz));  // REQ-312: group 210
       return;
     }
     // Under a non-identity INSERT transform the circle loses its identity and becomes segments (see
@@ -371,12 +371,12 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       arc.cx = ocx - st.drawing.worldDocumentOriginX;
       arc.cy = ocy - st.drawing.worldDocumentOriginY;
       arc.r = rad;
-      arc.startRad = static_cast<float>(a0);
-      arc.sweepRad = static_cast<float>(sweep);
+      arc.startRad = a0;
+      arc.sweepRad = sweep;
       arc.z = cz;  // group 30 (REQ-057), unrebased
-      arc.nx = static_cast<float>(nx);  // REQ-312: group 210
-      arc.ny = static_cast<float>(ny);
-      arc.nz = static_cast<float>(nz);
+      arc.nx = nx;  // REQ-312: group 210
+      arc.ny = ny;
+      arc.nz = nz;
       st.drawing.userArcs.push_back(arc);
       st.drawing.userArcAttrs.push_back(at);
       return;
@@ -490,9 +490,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
                                 : ocs.zAxis;
       const double len = ray3d::Length(n);
       if (len > 1e-12 && std::isfinite(len)) {
-        region.nx = static_cast<float>(n.x / len);
-        region.ny = static_cast<float>(n.y / len);
-        region.nz = static_cast<float>(n.z / len);
+        region.nx = n.x / len;
+        region.ny = n.y / len;
+        region.nz = n.z / len;
       }
     }
     auto pushVertWorld = [&](double mx, double my) {
@@ -833,8 +833,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         // tessellated — the LWPOLYLINE keeps its identity and its arcs (REQ-053 / REQ-204).
         std::vector<ImportPolyVert> pts;
         pts.reserve(lw.vx.size());
-        const bool lwFlat = IsFlatNormal(static_cast<float>(lwNx), static_cast<float>(lwNy),
-                                         static_cast<float>(lwNz));
+        const bool lwFlat = IsFlatNormal(lwNx, lwNy,
+                                         static_cast<double>(lwNz));
         bool ocsOk = true;
         for (int a = 0; a < nv; ++a) {
           const double vx = lw.vx[static_cast<size_t>(a)];
@@ -915,7 +915,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         continue;
       }
       if (rad > 1e-9) {
-        float startRadF = 0.f, sweepRadF = 0.f;
+        double startRadF = 0.0, sweepRadF = 0.0;
         DxfArcAnglesFromDegrees(a0deg, a1deg, &startRadF, &sweepRadF);
         appendArcXF(w.x, w.y, rad, static_cast<double>(startRadF), static_cast<double>(sweepRadF), at,
                     w.z, nx, ny, nz);  // group 30 (REQ-057)
@@ -1012,7 +1012,7 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       if (ratio <= 1e-12) ratio = 1e-12;
       // Group 210 names the ellipse's plane and 31 gives the major axis its own Z (GitHub #531).
       // Absent or +Z is the flat case every file wrote before, byte-identical through this path.
-      if (IsFlatNormal(static_cast<float>(enx), static_cast<float>(eny), static_cast<float>(enz)) &&
+      if (IsFlatNormal(enx, eny, enz) &&
           std::fabs(mz) <= 1e-12) {
         appendEllipseXF(cx, cy, mx, my, ratio, t0, t1, base.makeAttr(layerRgb, plotStyleNamesByHandle), cz);  // group 30 (REQ-057)
       } else {
@@ -1125,9 +1125,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         bool attrItalic = false;
         resolveStyle(styleName, &attrStyle, &ad.fontFamily, &attrItalic);
         ad.attrs = base.makeAttr(layerRgb, plotStyleNamesByHandle);
-        ad.localX = static_cast<float>(a.insX);
-        ad.localY = static_cast<float>(a.insY);
-        ad.height = (a.plottedH > 1.e-6f) ? a.plottedH : 0.125f;
+        ad.localX = a.insX;
+        ad.localY = a.insY;
+        ad.height = (a.plottedH > 1.0e-6) ? a.plottedH : 0.125;
         ad.rotationRad = a.rotWorld;
         ad.invisible = (attrFlags & 1) != 0;
         ad.constant = (attrFlags & 2) != 0;
@@ -1163,8 +1163,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       else if (valign == 3) baseY = a.insY - worldH;        // top
       CadAnnotation an;
       an.kind = CadAnnotation::Kind::Text;
-      an.insX = static_cast<float>(a.insX);
-      an.insY = static_cast<float>(baseY);
+      an.insX = a.insX;
+      an.insY = baseY;
       an.plottedHeightInches = a.plottedH;
       an.rotationRad = a.rotWorld;
       an.text = txt;
@@ -1184,9 +1184,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         double planeBase = planeY;
         if (valign == 2)      planeBase = planeY - 0.5 * worldH;
         else if (valign == 3) planeBase = planeY - worldH;
-        an.insX = static_cast<float>(planeX);
-        an.insY = static_cast<float>(planeBase);
-        an.rotationRad = static_cast<float>(rot * kDegToRad);
+        an.insX = planeX;
+        an.insY = planeBase;
+        an.rotationRad = rot * kDegToRad;
       }
       st.drawing.cadAnnotations.push_back(an);
       st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
@@ -1276,8 +1276,8 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
       an.styleName = styleRef;
       an.ovHeight = true;
       // Issue #1667: the insertion is the group-71 attachment point; the frame turns with the text.
-      an.insX = static_cast<float>(a.insX);
-      an.insY = static_cast<float>(a.insY);
+      an.insX = a.insX;
+      an.insY = a.insY;
       // A tilted MTEXT (issue #1700): group 10 and the X direction (11) are in world coordinates and
       // group 210 names its plane; the insertion and direction are read in that plane.
       if (std::isfinite(mtextNormal.x) && std::isfinite(mtextNormal.y) && std::isfinite(mtextNormal.z) &&
@@ -1285,21 +1285,21 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         ucs::Ucs ocs;
         if (ucs::FromNormal({0.0, 0.0, 0.0}, mtextNormal, &ocs)) {
           const ray3d::Vec3 local{ix - st.drawing.worldDocumentOriginX, iy - st.drawing.worldDocumentOriginY, iz};
-          an.nx = static_cast<float>(ocs.zAxis.x);
-          an.ny = static_cast<float>(ocs.zAxis.y);
-          an.nz = static_cast<float>(ocs.zAxis.z);
-          an.insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+          an.nx = ocs.zAxis.x;
+          an.ny = ocs.zAxis.y;
+          an.nz = ocs.zAxis.z;
+          an.insZ = ray3d::Dot(local, ocs.zAxis);
           const ucs::Point2D q = CadAnnotationLocalToPlane(an, local);
-          an.insX = static_cast<float>(q.x);
-          an.insY = static_cast<float>(q.y);
+          an.insX = q.x;
+          an.insY = q.y;
           const ray3d::Vec3 d{dirX, dirY, dirZ};
           if (haveDir && ray3d::Length(d) > 1e-12)
-            an.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, ocs.yAxis), ray3d::Dot(d, ocs.xAxis)));
+            an.rotationRad = std::atan2(ray3d::Dot(d, ocs.yAxis), ray3d::Dot(d, ocs.xAxis));
           else if (haveRot)
-            an.rotationRad = static_cast<float>(rot * kDegToRad);
+            an.rotationRad = rot * kDegToRad;
         }
       }
-      CadMtextPlaceFrame(an, static_cast<float>(boxW), static_cast<float>(boxH));
+      CadMtextPlaceFrame(an, boxW, boxH);
       st.drawing.cadAnnotations.push_back(an);
       st.drawing.cadAnnotationAttrs.push_back(base.makeAttr(layerRgb, plotStyleNamesByHandle));
       i = j;
@@ -1506,9 +1506,9 @@ void ParseEntityRegion(const std::vector<DxfPair>& t, size_t entBegin, size_t en
         ref.xf.x = worldInsert.x - st.drawing.worldDocumentOriginX;
         ref.xf.y = worldInsert.y - st.drawing.worldDocumentOriginY;
         ref.xf.z = worldInsert.z;
-        ref.xf.sx = static_cast<float>(sx);
-        ref.xf.sy = static_cast<float>(sy);
-        ref.xf.sz = static_cast<float>(sz);
+        ref.xf.sx = sx;
+        ref.xf.sy = sy;
+        ref.xf.sz = sz;
         // The ATTRIBs that follow it up to SEQEND are its attribute values (issue #1732).
         CadBlockXform fileXf = ref.xf;
         fileXf.x = worldInsert.x;

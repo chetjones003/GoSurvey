@@ -83,10 +83,10 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
       static_cast<std::uint64_t>(data.num_cols) * data.num_rows > 1'000'000)
     return false;
   table.cols = static_cast<int>(data.num_cols);
-  table.width = 0.f;
-  table.height = 0.f;
+  table.width = 0.0;
+  table.height = 0.0;
   for (BITCODE_BL col = 0; col < data.num_cols; ++col) {
-    const auto width = static_cast<float>(data.cols[col].width);
+    const auto width = static_cast<double>(data.cols[col].width);
     if (!std::isfinite(width) || width <= 0)
       return false;
     table.columnWeights.push_back(width);
@@ -94,7 +94,7 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
   }
   for (BITCODE_BL r = 0; r < data.num_rows; ++r) {
     const auto& row = data.rows[r];
-    const auto height = static_cast<float>(row.height);
+    const auto height = static_cast<double>(row.height);
     if (!std::isfinite(height) || height <= 0 || row.num_cells != data.num_cols || row.cells == nullptr)
       return false;
     table.rowWeights.push_back(height);
@@ -118,7 +118,7 @@ static bool ReadDwgModernTableCells(Dwg_Data* dwg, const Dwg_Entity_TABLE& nativ
           : cell.cellstyle.content_format.text_height > 0.0 ? cell.cellstyle.content_format.text_height
           : row.cellstyle.content_format.text_height;
       table.cellTextHeightsInches.push_back(std::isfinite(textHeight) && textHeight > 0.0
-          ? static_cast<float>(textHeight / std::max(modelUnitsPerPlottedInch, 1.e-6f)) : 0.f);
+          ? textHeight / std::max<double>(modelUnitsPerPlottedInch, 1.e-6) : 0.0);
     }
   }
   if (native.fdata.num_merged_cells == 1 && native.fdata.merged_cells != nullptr) {
@@ -338,7 +338,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       ucs::Ucs ocs;
       const ray3d::Vec3 n{e->extrusion.x, e->extrusion.y, e->extrusion.z};
       if (std::isfinite(n.x) && std::isfinite(n.y) && std::isfinite(n.z) &&
-          !IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)) &&
+          !IsFlatNormal(n.x, n.y, n.z) &&
           ucs::FromNormal({0.0, 0.0, 0.0}, n, &ocs)) {
         const ray3d::Vec3 w = ucs::UcsToWorld(ocs, {e->ins_pt.x, e->ins_pt.y, e->elevation});
         const ray3d::Vec3 d = ray3d::Add(ray3d::Scale(ocs.xAxis, std::cos(e->rotation)), ray3d::Scale(ocs.yAxis, std::sin(e->rotation)));
@@ -388,7 +388,7 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
     LocalText(st, x, y, e->ins_pt.z, e->text_height * hs, rot + xf.ang, text,
               CadAnnotation::Kind::Mtext, at, annotative, ent, dwg, &xf, frame, sourceMup);
     const double factor = e->linespace_factor >= 0.25 && e->linespace_factor <= 4.0 ? e->linespace_factor : 1.0;
-    st.drawing.cadAnnotations.back().mtextBaselineSpacing = static_cast<float>(factor * (5.0 / 3.0));
+    st.drawing.cadAnnotations.back().mtextBaselineSpacing = factor * (5.0 / 3.0);
     st.drawing.cadAnnotations.back().mtextExactSpacing = e->linespace_style == 2;
     if (xf.isIdentity() && keepsTiltedText && !st.drawing.cadAnnotations.empty())  // a tilted MTEXT (#1700)
       (void)PlaceTiltedImportedText(st, &st.drawing.cadAnnotations.back(), e->extrusion,
@@ -502,45 +502,45 @@ void ImportObject(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* obj, const Xf2
       }
       double ix = tab->ins_pt.x, iy = tab->ins_pt.y;
       xf.apply(ix, iy, &ix, &iy);
-      table.insX = static_cast<float>(ix - st.drawing.worldDocumentOriginX);
-      table.insY = static_cast<float>(iy - st.drawing.worldDocumentOriginY);
-      table.insZ = static_cast<float>(tab->ins_pt.z);
+      table.insX = ix - st.drawing.worldDocumentOriginX;
+      table.insY = iy - st.drawing.worldDocumentOriginY;
+      table.insZ = tab->ins_pt.z;
       const auto& horizontal = modern ? tab->hor_dir : tab->horiz_direction;
-      table.rotationRad = static_cast<float>((modern && std::hypot(horizontal.x, horizontal.y) > 1e-12
+      table.rotationRad = static_cast<double>((modern && std::hypot(horizontal.x, horizontal.y) > 1e-12
                                                   ? std::atan2(horizontal.y, horizontal.x)
                                                   : tab->rotation) + xf.ang);
       const ray3d::Vec3 tn{tab->extrusion.x, tab->extrusion.y, tab->extrusion.z};
       ucs::Ucs tocs;
       if (xf.isIdentity() && depth == 0 && scaleContext.modelSpace && std::isfinite(tn.x) && std::isfinite(tn.y) &&
           std::isfinite(tn.z) &&
-          !IsFlatNormal(static_cast<float>(tn.x), static_cast<float>(tn.y), static_cast<float>(tn.z)) &&
+          !IsFlatNormal(tn.x, tn.y, tn.z) &&
           ucs::FromNormal({0.0, 0.0, 0.0}, tn, &tocs)) {
         // A tilted TABLE (issue #1700): its insertion (group 10) is in the OCS of group 210 and its
         // rows run along group 11, a world direction; read at the top level of model space only.
         const ray3d::Vec3 w = ucs::UcsToWorld(tocs, {tab->ins_pt.x, tab->ins_pt.y, tab->ins_pt.z});
         const ray3d::Vec3 local{w.x - st.drawing.worldDocumentOriginX, w.y - st.drawing.worldDocumentOriginY, w.z};
         const ray3d::Vec3 q = ucs::WorldToUcs(tocs, local);
-        table.nx = static_cast<float>(tocs.zAxis.x);
-        table.ny = static_cast<float>(tocs.zAxis.y);
-        table.nz = static_cast<float>(tocs.zAxis.z);
-        table.insX = static_cast<float>(q.x);
-        table.insY = static_cast<float>(q.y);
-        table.insZ = static_cast<float>(q.z);
+        table.nx = tocs.zAxis.x;
+        table.ny = tocs.zAxis.y;
+        table.nz = tocs.zAxis.z;
+        table.insX = q.x;
+        table.insY = q.y;
+        table.insZ = q.z;
         const ray3d::Vec3 d{horizontal.x, horizontal.y, horizontal.z};
         if (ray3d::Length(d) > 1e-12)
-          table.rotationRad = static_cast<float>(std::atan2(ray3d::Dot(d, tocs.yAxis), ray3d::Dot(d, tocs.xAxis)));
+          table.rotationRad = std::atan2(ray3d::Dot(d, tocs.yAxis), ray3d::Dot(d, tocs.xAxis));
       }
       if (tab->col_widths != nullptr && tab->num_cols > 0) {
         double sum = 0.0;
         for (BITCODE_BL c = 0; c < tab->num_cols; ++c)
           sum += tab->col_widths[c];
-        table.width = static_cast<float>(std::max(sum, 1.0));
+        table.width = std::max(sum, 1.0);
       }
       if (tab->row_heights != nullptr && tab->num_rows > 0) {
         double sum = 0.0;
         for (BITCODE_BL r = 0; r < tab->num_rows; ++r)
           sum += tab->row_heights[r];
-        table.height = static_cast<float>(std::max(sum, 1.0));
+        table.height = std::max(sum, 1.0);
       }
       const unsigned long nCells = tab->num_cells;
       table.cells.reserve(static_cast<size_t>(nCells));

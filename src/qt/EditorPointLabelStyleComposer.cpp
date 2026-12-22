@@ -371,9 +371,9 @@ class LabelStylePreviewWidget : public QWidget {
       const double pxPerIn = 140.0 * zoomScale;
       const double markerHalfIn = worldArm / pxPerIn;
       const QString fontName = m_Style.fontFamily.empty() ? QStringLiteral("Segoe UI") : Utf8(m_Style.fontFamily);
-      auto measureIn = [&](const std::string& partText, float heightIn, double* outW, double* outH) {
+      auto measureIn = [&](const std::string& partText, double heightIn, double* outW, double* outH) {
         QFont f(fontName);
-        const double px = std::clamp(static_cast<double>(heightIn) * pxPerIn, 9.0, 42.0);
+        const double px = std::clamp(heightIn * pxPerIn, 9.0, 42.0);
         f.setPixelSize(static_cast<int>(std::lround(px)));
         const QFontMetricsF fm(f);
         const QRectF bounds = fm.boundingRect(QRectF(0, 0, 500, 240), Qt::AlignLeft | Qt::AlignTop, Utf8(partText));
@@ -740,7 +740,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   if (working.orientationReference.empty()) working.orientationReference = "Object";
   if (working.leaderColor.empty()) working.leaderColor = "ByBlock";
   if (working.draggedTextHeightInches <= 0.f)
-    working.draggedTextHeightInches = working.textHeightPlottedInches > 0.f ? working.textHeightPlottedInches : 0.10f;
+    working.draggedTextHeightInches = working.textHeightPlottedInches > 0.f ? working.textHeightPlottedInches : 0.10;
 
   // Track the currently saved name so repeated Apply clicks update the same entry cleanly.
   std::string committedName = originalName;
@@ -1335,14 +1335,14 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
       comp.anchorComponent = working.components.back().name;
       comp.anchorPoint = "Bottom Left";
       comp.attachment = "Top Left";
-      comp.xOffsetInches = 0.0f;
-      comp.yOffsetInches = -0.02f;
+      comp.xOffsetInches = 0.0;
+      comp.yOffsetInches = -0.02;
     } else {
       comp.anchorComponent = "<Feature>";
       comp.anchorPoint = "Middle Right";
       comp.attachment = "Middle Left";
-      comp.xOffsetInches = 0.05f;
-      comp.yOffsetInches = 0.0f;
+      comp.xOffsetInches = 0.05;
+      comp.yOffsetInches = 0.0;
     }
     working.components.push_back(std::move(comp));
     activeComponent = static_cast<int>(working.components.size()) - 1;
@@ -1438,7 +1438,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   });
   QObject::connect(compRotSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
     if (auto* cur = currentComp()) {
-      cur->rotationDeg = static_cast<float>(val);
+      cur->rotationDeg = val;
       refreshPreviews();
     }
   });
@@ -1450,13 +1450,13 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   });
   QObject::connect(compXOffSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
     if (auto* cur = currentComp()) {
-      cur->xOffsetInches = static_cast<float>(val);
+      cur->xOffsetInches = val;
       refreshPreviews();
     }
   });
   QObject::connect(compYOffSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
     if (auto* cur = currentComp()) {
-      cur->yOffsetInches = static_cast<float>(val);
+      cur->yOffsetInches = val;
       refreshPreviews();
     }
   });
@@ -1484,14 +1484,14 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
   });
   QObject::connect(compGapSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
     if (auto* cur = currentComp()) {
-      cur->borderGapInches = static_cast<float>(val);
+      cur->borderGapInches = val;
       refreshPreviews();
     }
   });
 
   // --- Wire Dragged State signals ---
   QObject::connect(arrowSizeSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
-    working.leaderArrowSizeInches = static_cast<float>(val);
+    working.leaderArrowSizeInches = val;
     refreshPreviews();
   });
   QObject::connect(leaderVisCombo, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, [&](int idx) {
@@ -1511,7 +1511,7 @@ bool RunPointLabelStyleComposerDialog(EditorWindow* window, AppCommandState& sta
     refreshPreviews();
   });
   QObject::connect(draggedHeightSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), &dialog, [&](double val) {
-    working.draggedTextHeightInches = static_cast<float>(val);
+    working.draggedTextHeightInches = val;
     refreshPreviews();
   });
 

@@ -20,7 +20,7 @@ TEST_CASE("ChamferPointAtDistance: signs toward whichever side the pick is on", 
   c.isLine = true;
   c.ax = 0.f; c.ay = 0.f; c.bx = 10.f; c.by = 0.f;
 
-  float x = 0.f, y = 0.f;
+  double x = 0.f, y = 0.f;
   ChamferPointAtDistance(c, 5.f, 0.f, 3.f, 8.f, 0.f, &x, &y);  // pick toward b (+x)
   CHECK(x == Approx(8.0).margin(1e-4));
   CHECK(y == Approx(0.0).margin(1e-4));
@@ -43,7 +43,7 @@ TEST_CASE("ChamferRayIntersect: 45-degree ray picks the rotation nearer the othe
   other.ax = 20.f; other.ay = -10.f; other.bx = 20.f; other.by = 10.f;
 
   constexpr float kPi = 3.14159265358979323846f;
-  float x = 0.f, y = 0.f;
+  double x = 0.f, y = 0.f;
   const bool ok = ChamferRayIntersect(c, 5.f, 0.f, 8.f, 0.f, kPi * 0.25f, other, 20.f, 5.f, &x, &y);
   REQUIRE(ok);
   CHECK(x == Approx(20.0).margin(1e-2));
@@ -65,7 +65,7 @@ TEST_CASE("ChamferRayIntersect: no intersection when the ray direction is parall
   other.isLine = true;
   other.ax = 0.f; other.ay = 5.f; other.bx = 10.f; other.by = 5.f;  // parallel to c
 
-  float x = 0.f, y = 0.f;
+  double x = 0.f, y = 0.f;
   // angle 0: ray stays along c's own direction (horizontal), never reaches the parallel `other`.
   const bool ok = ChamferRayIntersect(c, 5.f, 0.f, 8.f, 0.f, 0.f, other, 5.f, 5.f, &x, &y);
   CHECK_FALSE(ok);

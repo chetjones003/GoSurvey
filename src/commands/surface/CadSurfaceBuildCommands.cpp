@@ -495,7 +495,7 @@ bool BuildCorridorSurface(AppCommandState& st, CadSurface& surface, std::vector<
       continue;
     kept.push_back(fl);
     for (const auto& v : chain.verts)
-      in.pts.push_back({v[0], v[1], static_cast<float>(v[2])});
+      in.pts.push_back({v[0], v[1], v[2]});
     AppendChainConstraints(chain, /*forceClosed=*/false, in.constraints, &in.constraintSourceIds, fl.entityId);
   }
   surface.corridorFeatureLines = std::move(kept);
@@ -1445,7 +1445,7 @@ SurfaceBuildInputs ResolveSurfaceInputs(AppCommandState& st, CadSurface& surface
     for (int pi : ResolvePointGroup(st, st.drawing.pointGroups[static_cast<size_t>(gi)], &log)) {
       const SurveyPoint& p = st.drawing.surveyPoints[static_cast<size_t>(pi)];
       in.pts.push_back({p.easting + st.drawing.worldDocumentOriginX, p.northing + st.drawing.worldDocumentOriginY,
-                        static_cast<float>(p.elevation)});
+                        static_cast<double>(p.elevation)});
     }
   }
   (void)unresolvedGroups;

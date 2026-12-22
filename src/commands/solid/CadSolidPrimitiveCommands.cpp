@@ -1129,7 +1129,7 @@ bool HandlePolysolidTextInput(const std::string& lineIn, AppCommandState& st,
   return true;
 }
 
-void SubmitPolysolidViewportPick(AppCommandState& st, float wx, float wy,
+void SubmitPolysolidViewportPick(AppCommandState& st, double wx, double wy,
                                  std::vector<std::string>& log) {
   auto* ps = st.sessionAs<stepengine::PolysolidSession>();
   if (!ps)
@@ -1167,10 +1167,10 @@ namespace {
 
 } // namespace
 
-void CadPolysolidConvertObjectAt(AppCommandState& st, float wx, float wy,
+void CadPolysolidConvertObjectAt(AppCommandState& st, double wx, double wy,
                                  std::vector<std::string>& log) {
   SelectedEntity hit;
-  const float tol = CadOffsetEntityPickTolWorld(st);
+  const double tol = CadOffsetEntityPickTolWorld(st);
   if (!PickClosestCadEntity(st, wx, wy, tol, &hit, nullptr)) {
     log.push_back("POLYSOLID - nothing there. Pick a line, arc, circle or polyline (Esc cancels).");
     return;
@@ -1253,7 +1253,7 @@ void CadPolysolidConvertObjectAt(AppCommandState& st, float wx, float wy,
     break;
   }
   case T::Circle: {
-    float cnx = 0.f, cny = 0.f, cnz = 1.f;
+    double cnx = 0.0, cny = 0.0, cnz = 1.0;
     CircleNormalAt(st.drawing.userCircleNormals, i, &cnx, &cny, &cnz);
     const ray3d::Vec3 n = ray3d::Normalize(ray3d::Vec3{cnx, cny, cnz});
     if (std::fabs(std::fabs(ray3d::Dot(n, frame.zAxis)) - 1.0) > 1e-6) {

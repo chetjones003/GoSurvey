@@ -110,8 +110,8 @@ bool BuildChain(const AppCommandState& st, const SelectedEntity& e, Chain* out, 
         *why = "a polyline with tilted arcs cannot be trimmed";
         return false;
       }
-      const float bulge = a < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[a] : 0.f;
-      const BulgeArcSpan arc = std::fabs(bulge) > 1e-6f ? BulgeArc(A.x, A.y, B.x, B.y, bulge) : BulgeArcSpan{};
+      const double bulge = a < st.drawing.userPolylineVertsBulge.size() ? st.drawing.userPolylineVertsBulge[a] : 0.0;
+      const BulgeArcSpan arc = std::fabs(bulge) > 1e-6 ? BulgeArc(A.x, A.y, B.x, B.y, bulge) : BulgeArcSpan{};
       if (arc.valid) {
         Piece p;
         p.curve = true;
@@ -365,7 +365,7 @@ void AppendPolyline(AppCommandState& st, const std::vector<OutVertex>& verts, co
   SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
   for (const OutVertex& v : verts) {
     st.drawing.pushVertex(CadPolyVertex{v.p.x, v.p.y, v.p.z});
-    st.drawing.userPolylineVertsBulge.push_back(static_cast<float>(v.bulge));
+    st.drawing.userPolylineVertsBulge.push_back(v.bulge);
   }
   st.drawing.userPolylineOffsets.push_back(st.drawing.userPolylineOffsets.back() + static_cast<int>(verts.size()));
   SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
@@ -382,7 +382,7 @@ EntityAttributes AttrsOf(const AppCommandState& st, const SelectedEntity& e) {
 
 } // namespace
 
-bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, float tol, const ray3d::Ray* ray,
+bool CadQuickTrimPlan(const AppCommandState& st, double wx, double wy, double tol, const ray3d::Ray* ray,
                       const std::vector<SelectedEntity>* onlyCutters, QuickTrimPlan* out, std::string* why) {
   *out = QuickTrimPlan{};
   why->clear();
@@ -485,8 +485,8 @@ bool CadQuickTrimApply(AppCommandState& st, const QuickTrimPlan& plan) {
     a.cy = c.cy;
     a.z = c.cz;
     a.r = static_cast<decltype(a.r)>(c.r);
-    a.startRad = static_cast<float>(std::fmod(plan.hi, 1.0) * kTwoPi);
-    a.sweepRad = static_cast<float>((1.0 - (plan.hi - plan.lo)) * kTwoPi);
+    a.startRad = std::fmod(plan.hi, 1.0) * kTwoPi;
+    a.sweepRad = (1.0 - (plan.hi - plan.lo)) * kTwoPi;
     if (!doc::EraseEntity(st.drawing, EntityRef{EntityKind::Circle, plan.target.index}))
       return false;
     st.drawing.userArcs.push_back(a);
@@ -500,10 +500,10 @@ bool CadQuickTrimApply(AppCommandState& st, const QuickTrimPlan& plan) {
     const double start = arc ? st.drawing.userArcs[i].startRad : st.drawing.userEllipses[i].startRad;
     const double sweep = arc ? st.drawing.userArcs[i].sweepRad : st.drawing.userEllipses[i].sweepRad;
     const auto set = [&](std::size_t index, double from, double to) {
-      float& s = arc ? st.drawing.userArcs[index].startRad : st.drawing.userEllipses[index].startRad;
-      float& w = arc ? st.drawing.userArcs[index].sweepRad : st.drawing.userEllipses[index].sweepRad;
-      s = static_cast<float>(start + sweep * from);
-      w = static_cast<float>(sweep * (to - from));
+      double& s = arc ? st.drawing.userArcs[index].startRad : st.drawing.userEllipses[index].startRad;
+      double& w = arc ? st.drawing.userArcs[index].sweepRad : st.drawing.userEllipses[index].sweepRad;
+      s = start + sweep * from;
+      w = sweep * (to - from);
     };
     if (chain.closed) {
       set(i, plan.hi, plan.lo + 1.0);

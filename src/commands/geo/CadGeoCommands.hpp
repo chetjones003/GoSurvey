@@ -66,12 +66,12 @@ bool RemoveCapturedMapAreas(AppCommandState& st, std::vector<std::string>& log);
 bool SetGeographicMarker(AppCommandState& st, double localX, double localY, double northDeg,
                          std::vector<std::string>& log);
 /// A Position Marker's circle radius in drawing units: \ref kPositionMarkerPlottedRadiusIn × scale.
-[[nodiscard]] float PositionMarkerRadiusWorld(const AppCommandState& st);
+[[nodiscard]] double PositionMarkerRadiusWorld(const AppCommandState& st);
 /// Moves a marker and its label together.
 /// LOCAL box around marker \p i's circle and label (box select, zoom).
-void CadPositionMarkerLocalBox(const AppCommandState& st, size_t i, float* mnX, float* mnY, float* mxX, float* mxY);
+void CadPositionMarkerLocalBox(const AppCommandState& st, size_t i, double* mnX, double* mnY, double* mxX, double* mxY);
 /// True when (x, y) LOCAL is within \p tolWorld of marker \p i's circle or on its label box.
-[[nodiscard]] bool CadPositionMarkerHit(const AppCommandState& st, size_t i, double x, double y, float tolWorld,
+[[nodiscard]] bool CadPositionMarkerHit(const AppCommandState& st, size_t i, double x, double y, double tolWorld,
                                         double* distSq);
 /// Opens the MTEXT editor on marker \p markerIndex's label; \p justPlaced makes the commit join the
 /// placement's undo step.
@@ -92,9 +92,9 @@ using GoSurvey::Document::CadMultileaderHit;
 void StartMleaderCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartMleaderAddLeaderCommand(AppCommandState& st, std::vector<std::string>& log);
 void RemoveLeaderFromSelectedMultileader(AppCommandState& st, std::vector<std::string>& log);
-void CommitMleaderAddLeaderAt(AppCommandState& st, float tipX, float tipY, std::vector<std::string>& log);
+void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std::vector<std::string>& log);
 void ResetMleaderDraft(AppCommandState& st);
-void CommitMleaderLandingAt(AppCommandState& st, float landX, float landY, std::vector<std::string>& log);
+void CommitMleaderLandingAt(AppCommandState& st, double landX, double landY, std::vector<std::string>& log);
 void FinishMleaderCommand(AppCommandState& st, std::vector<std::string>& log);
 void AbandonJustPlacedMultileader(AppCommandState& st);
 void StartGeoMarkPointCommand(AppCommandState& st, std::vector<std::string>& log);

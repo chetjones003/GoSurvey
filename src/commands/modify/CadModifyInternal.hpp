@@ -40,16 +40,16 @@ ray3d::Vec3 CadRotateAxisUnit(const AppCommandState& st);
 /// MIRROR's reflection across the plane through (\p x0..\p z1) perpendicular to the work plane.
 /// Invalid when the two points coincide, or (\p outLineAlongUcsZ) when the line runs along the
 /// tilted UCS Z axis. Shared by the commit and the preview (issue #1700).
-GoSurvey::Document::SimilarityTransform CadMirrorTransform(const AppCommandState& st, float x0, float y0, float z0,
-                                                           float x1, float y1, float z1, bool* outLineAlongUcsZ);
+GoSurvey::Document::SimilarityTransform CadMirrorTransform(const AppCommandState& st, double x0, double y0, double z0,
+                                                           double x1, double y1, double z1, bool* outLineAlongUcsZ);
 
 // --- STRETCH (REQ-103), defined in CadCurveEditCommands.cpp ---------------------------------------
 
 /// STRETCH's crossing window [\p mnX,\p mxX]x[\p mnY,\p mxY] and displacement. The window is in plan,
 /// or (\p rectInUcsPlane) in the active work plane's own 2D frame. Shared by the commit and the
 /// preview (issue #1700).
-GoSurvey::Document::StretchWindow CadStretchWindow(const AppCommandState& st, float dx, float dy, float dz, float mnX,
-                                                   float mxX, float mnY, float mxY, bool rectInUcsPlane);
+GoSurvey::Document::StretchWindow CadStretchWindow(const AppCommandState& st, double dx, double dy, double dz, double mnX,
+                                                   double mxX, double mnY, double mxY, bool rectInUcsPlane);
 
 /// STRETCH feature line \p fi of \p d: each vertex inside the window moves (REQ-087).
 bool CadStretchFeatureLine(DrawingContent& d, int fi, const GoSurvey::Document::StretchWindow& w);
@@ -143,9 +143,9 @@ static void AppendFeatureLineCopy(AppCommandState& st, int fi, int v0, int v1, X
   const int baseVert = st.drawing.featureLineOffsets.back();
   for (int vi = v0; vi < v1; ++vi) {
     const size_t b = static_cast<size_t>(vi) * 3;
-    float x = static_cast<float>(st.drawing.featureLineVerts[b]);
-    float y = static_cast<float>(st.drawing.featureLineVerts[b + 1]);
-    const float z = static_cast<float>(st.drawing.featureLineVerts[b + 2]);
+    double x = st.drawing.featureLineVerts[b];
+    double y = st.drawing.featureLineVerts[b + 1];
+    const double z = st.drawing.featureLineVerts[b + 2];
     xform(&x, &y);
     st.drawing.featureLineVerts.push_back(x);
     st.drawing.featureLineVerts.push_back(y);
@@ -200,7 +200,7 @@ static void TransformSelectedAlignments(AppCommandState& st, AlignFn fn, bool du
   }
 }
 
-static inline void FinalizeCopyTranslation(AppCommandState& st, float dx, float dy, float dz,
+static inline void FinalizeCopyTranslation(AppCommandState& st, double dx, double dy, double dz,
                                     std::vector<std::string>& log) {
   st.pendingSurveyDupIsRotate = false;
   TransformSelection(st, GoSurvey::Document::SimilarityTransform::Translation({dx, dy, dz}),
@@ -233,7 +233,7 @@ static inline void RefuseArrayUnsupportedFromSelection(AppCommandState& st, std:
   }
 }
 
-static bool ComputeSelectionCentroidWorld(const AppCommandState& st, float* outCx, float* outCy) {
+static bool ComputeSelectionCentroidWorld(const AppCommandState& st, double* outCx, double* outCy) {
   if (!outCx || !outCy)
     return false;
   double accx = 0.0;
@@ -339,46 +339,46 @@ static bool ComputeSelectionCentroidWorld(const AppCommandState& st, float* outC
   }
   if (n <= 0)
     return false;
-  *outCx = static_cast<float>(accx / static_cast<double>(n));
-  *outCy = static_cast<float>(accy / static_cast<double>(n));
+  *outCx = accx / static_cast<double>(n);
+  *outCy = accy / static_cast<double>(n);
   return true;
 }
 
-static void ComputeMaxSelectionDistanceFromPoint(const AppCommandState& st, float bx, float by, float* outMax) {
+static void ComputeMaxSelectionDistanceFromPoint(const AppCommandState& st, double bx, double by, double* outMax) {
   if (!outMax)
     return;
-  float m = 0.f;
+  double m = 0.0;
   for (const auto& e : st.selection) {
     if (e.type == SelectedEntity::Type::LineSeg) {
       const size_t k = static_cast<size_t>(e.index);
       if (k < st.drawing.lineCount()) {
         const CadLineRecord ln = st.drawing.line(k);
         for (const auto [x, y] : {std::pair<double, double>{ln.x0, ln.y0}, std::pair<double, double>{ln.x1, ln.y1}}) {
-          m = static_cast<float>(std::max<double>(m, std::hypot(static_cast<float>(x) - bx, static_cast<float>(y) - by)));
+          m = std::max<double>(m, std::hypot(static_cast<double>(x) - bx, static_cast<double>(y) - by));
         }
       }
     } else if (e.type == SelectedEntity::Type::Circle) {
       const size_t ci = static_cast<size_t>(e.index);
       if (ci < st.drawing.circleCount()) {
         const CadCircleRecord c = st.drawing.circle(ci);
-        const float cx = static_cast<float>(c.cx);
-        const float cy = static_cast<float>(c.cy);
-        const float r = static_cast<float>(c.r);
-        m = static_cast<float>(std::max<double>(m, std::hypot(cx - bx, cy - by) + r));
+        const double cx = c.cx;
+        const double cy = c.cy;
+        const double r = c.r;
+        m = std::max<double>(m, std::hypot(cx - bx, cy - by) + r);
       }
     } else if (e.type == SelectedEntity::Type::Arc) {
       const size_t k = static_cast<size_t>(e.index);
       if (k < st.drawing.userArcs.size()) {
         const CadArc& a = st.drawing.userArcs[k];
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.cx - bx, a.cy - by) + a.r));
+        m = std::max<double>(m, std::hypot(a.cx - bx, a.cy - by) + a.r);
       }
     } else if (e.type == SelectedEntity::Type::Ellipse) {
       const size_t k = static_cast<size_t>(e.index);
       if (k < st.drawing.userEllipses.size()) {
         const CadEllipse& el = st.drawing.userEllipses[k];
-        const float ma = std::hypot(el.majVx, el.majVy);
-        const float mb = ma * el.ratio;
-        m = static_cast<float>(std::max<double>(m, std::hypot(el.cx - bx, el.cy - by) + std::max(ma, mb)));
+        const double ma = std::hypot(el.majVx, el.majVy);
+        const double mb = ma * el.ratio;
+        m = std::max<double>(m, std::hypot(el.cx - bx, el.cy - by) + std::max(ma, mb));
       }
     } else if (e.type == SelectedEntity::Type::Polyline) {
       const int pi = e.index;
@@ -387,9 +387,9 @@ static void ComputeMaxSelectionDistanceFromPoint(const AppCommandState& st, floa
       const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
       const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
       for (int vi = v0; vi < v1; ++vi) {
-        const float x = static_cast<float>(st.drawing.vertex(vi).x);
-        const float y = static_cast<float>(st.drawing.vertex(vi).y);
-        m = static_cast<float>(std::max<double>(m, std::hypot(x - bx, y - by)));
+        const double x = st.drawing.vertex(vi).x;
+        const double y = st.drawing.vertex(vi).y;
+        m = std::max<double>(m, std::hypot(x - bx, y - by));
       }
     } else if (e.type == SelectedEntity::Type::Annotation) {
       const size_t k = static_cast<size_t>(e.index);
@@ -397,42 +397,42 @@ static void ComputeMaxSelectionDistanceFromPoint(const AppCommandState& st, floa
         continue;
       const CadAnnotation& a = st.drawing.cadAnnotations[k];
       if (a.kind == CadAnnotation::Kind::Mtext) {
-        float xs[4] = {a.boxMinX, a.boxMaxX, a.boxMaxX, a.boxMinX};
-        float ys[4] = {a.boxMinY, a.boxMinY, a.boxMaxY, a.boxMaxY};
+        double xs[4] = {a.boxMinX, a.boxMaxX, a.boxMaxX, a.boxMinX};
+        double ys[4] = {a.boxMinY, a.boxMinY, a.boxMaxY, a.boxMaxY};
         for (int i = 0; i < 4; ++i)
-          m = static_cast<float>(std::max<double>(m, std::hypot(xs[i] - bx, ys[i] - by)));
+          m = std::max<double>(m, std::hypot(xs[i] - bx, ys[i] - by));
       } else if (a.kind == CadAnnotation::Kind::DimAligned || a.kind == CadAnnotation::Kind::DimLinear) {
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.dimExt1X - bx, a.dimExt1Y - by)));
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.dimExt2X - bx, a.dimExt2Y - by)));
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.insX - bx, a.insY - by)));
+        m = std::max<double>(m, std::hypot(a.dimExt1X - bx, a.dimExt1Y - by));
+        m = std::max<double>(m, std::hypot(a.dimExt2X - bx, a.dimExt2Y - by));
+        m = std::max<double>(m, std::hypot(a.insX - bx, a.insY - by));
       } else if (a.kind == CadAnnotation::Kind::DimAngular) {
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.dimAngVertexX - bx, a.dimAngVertexY - by)));
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.dimExt1X - bx, a.dimExt1Y - by)));
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.dimExt2X - bx, a.dimExt2Y - by)));
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.insX - bx, a.insY - by)));
+        m = std::max<double>(m, std::hypot(a.dimAngVertexX - bx, a.dimAngVertexY - by));
+        m = std::max<double>(m, std::hypot(a.dimExt1X - bx, a.dimExt1Y - by));
+        m = std::max<double>(m, std::hypot(a.dimExt2X - bx, a.dimExt2Y - by));
+        m = std::max<double>(m, std::hypot(a.insX - bx, a.insY - by));
       }       else
-        m = static_cast<float>(std::max<double>(m, std::hypot(a.insX - bx, a.insY - by)));
+        m = std::max<double>(m, std::hypot(a.insX - bx, a.insY - by));
     } else if (e.type == SelectedEntity::Type::Table) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadTables.size())
         continue;
       const CadTable& t = st.drawing.cadTables[k];
       for (int i = 0; i < 4; ++i) {
-        float cx = 0.f, cy = 0.f;
+        double cx = 0.0, cy = 0.0;
         CadTableWorldCorner(t, i, &cx, &cy);
-        m = static_cast<float>(std::max<double>(m, std::hypot(cx - bx, cy - by)));
+        m = std::max<double>(m, std::hypot(cx - bx, cy - by));
       }
     } else if (e.type == SelectedEntity::Type::PdfUnderlay) {
       const size_t k = static_cast<size_t>(e.index);
       if (k < st.drawing.pdfAttachments.size()) {
         const PdfAttachment& patt = st.drawing.pdfAttachments[k];
-        if (patt.pageWidthPts > 0.f && patt.pageHeightPts > 0.f) {
+        if (patt.pageWidthPts > 0.0 && patt.pageHeightPts > 0.0) {
           const double lcx[4] = {0.0, patt.pageWidthPts, patt.pageWidthPts, 0.0};
           const double lcy[4] = {0.0, 0.0, patt.pageHeightPts, patt.pageHeightPts};
           for (int ci = 0; ci < 4; ++ci) {
             double wx = 0.0, wy = 0.0;
             PdfPageToWorld(patt, lcx[ci], lcy[ci], &wx, &wy);
-            m = static_cast<float>(std::max<double>(m, std::hypot(wx - bx, wy - by)));
+            m = std::max<double>(m, std::hypot(wx - bx, wy - by));
           }
         }
       }
@@ -441,28 +441,28 @@ static void ComputeMaxSelectionDistanceFromPoint(const AppCommandState& st, floa
   // Feature lines (REQ-087) — farthest vertex, as for a polyline.
   ForEachSelectedFeatureLine(st, [&](int /*fi*/, int v0, int v1) {
     for (int vi = v0; vi < v1; ++vi) {
-      const float x = static_cast<float>(st.drawing.featureLineVerts[static_cast<size_t>(vi) * 3]);
-      const float y = static_cast<float>(st.drawing.featureLineVerts[static_cast<size_t>(vi) * 3 + 1]);
-      m = static_cast<float>(std::max<double>(m, std::hypot(x - bx, y - by)));
+      const double x = st.drawing.featureLineVerts[static_cast<size_t>(vi) * 3];
+      const double y = st.drawing.featureLineVerts[static_cast<size_t>(vi) * 3 + 1];
+      m = std::max<double>(m, std::hypot(x - bx, y - by));
     }
   });
   for (int si : st.selectedSurveyPointIndices) {
     if (si >= 0 && static_cast<size_t>(si) < st.drawing.surveyPoints.size()) {
       const SurveyPoint& sp = st.drawing.surveyPoints[static_cast<size_t>(si)];
-      m = static_cast<float>(std::max<double>(m, std::hypot(sp.easting - bx, sp.northing - by)));
+      m = std::max<double>(m, std::hypot(sp.easting - bx, sp.northing - by));
     }
   }
   *outMax = m;
 }
 
-static inline float ComputeScaleReferenceDistance(const AppCommandState& st, float bx, float by) {
-  float cx = 0.f, cy = 0.f;
+static inline double ComputeScaleReferenceDistance(const AppCommandState& st, double bx, double by) {
+  double cx = 0.0, cy = 0.0;
   const bool haveC = ComputeSelectionCentroidWorld(st, &cx, &cy);
-  const float dCent = haveC ? std::hypot(cx - bx, cy - by) : 0.f;
-  float dMax = 0.f;
+  const double dCent = haveC ? std::hypot(cx - bx, cy - by) : 0.0;
+  double dMax = 0.0;
   ComputeMaxSelectionDistanceFromPoint(st, bx, by, &dMax);
-  const float ref = std::max(dCent, 0.25f * std::max(dMax, 1e-6f));
-  return std::max(ref, 1e-6f);
+  const double ref = std::max(dCent, 0.25 * std::max(dMax, 1e-6));
+  return std::max(ref, 1e-6);
 }
 
 
@@ -474,7 +474,7 @@ static inline void SetArrayAnchorFromSelection(AppCommandState& st) {
     return;
   ComputeSelectionCentroidWorld(st, &arr->anchorX, &arr->anchorY);
   ray3d::Vec3 anchor3{};
-  arr->anchorZ = CadGizmoAnchorWorld(st, &anchor3) ? static_cast<float>(anchor3.z)
+  arr->anchorZ = CadGizmoAnchorWorld(st, &anchor3) ? static_cast<double>(anchor3.z)
                                                    : CadCommitElevation(st);
 }
 
@@ -484,7 +484,7 @@ static inline void SetArrayAnchorFromPaperSelection(AppCommandState& st) {
     return;
   PaperLayout* layout = ActivePaperGeometryTarget(st);
   if (!layout || st.selectedPaperEntities.empty()) {
-    arr->anchorX = arr->anchorY = 0.f;
+    arr->anchorX = arr->anchorY = 0.0;
     return;
   }
   const PaperEntityRef ref = st.selectedPaperEntities.front();
@@ -492,8 +492,8 @@ static inline void SetArrayAnchorFromPaperSelection(AppCommandState& st) {
   case PaperEntityRef::Type::Line: {
     const size_t i = static_cast<size_t>(ref.index) * 6;
     if (i + 4 < layout->paperLines.size()) {
-      arr->anchorX = (layout->paperLines[i] + layout->paperLines[i + 3]) * .5f;
-      arr->anchorY = (layout->paperLines[i + 1] + layout->paperLines[i + 4]) * .5f;
+      arr->anchorX = (layout->paperLines[i] + layout->paperLines[i + 3]) * .5;
+      arr->anchorY = (layout->paperLines[i + 1] + layout->paperLines[i + 4]) * .5;
       return;
     }
     break;
@@ -535,7 +535,7 @@ static inline void SetArrayAnchorFromPaperSelection(AppCommandState& st) {
   case PaperEntityRef::Type::Block:
     if (ref.index >= 0 && static_cast<size_t>(ref.index) < layout->paperBlockRefs.size()) {
       const auto& b = layout->paperBlockRefs[static_cast<size_t>(ref.index)];
-      arr->anchorX = static_cast<float>(b.xf.x); arr->anchorY = static_cast<float>(b.xf.y); return;
+      arr->anchorX = b.xf.x; arr->anchorY = b.xf.y; return;
     }
     break;
   case PaperEntityRef::Type::Leader:
@@ -554,7 +554,7 @@ static inline void SetArrayAnchorFromPaperSelection(AppCommandState& st) {
   case PaperEntityRef::Type::Point:
     break;
   }
-  arr->anchorX = arr->anchorY = 0.f;
+  arr->anchorX = arr->anchorY = 0.0;
 }
 
 static void CadResolvePickOnWorkPlaneAnchored(const AppCommandState& st, double wx, double wy,
@@ -582,19 +582,6 @@ static void CadResolvePickOnWorkPlaneAnchored(const AppCommandState& st, double 
     *outZ = hit.z;
 }
 
-static inline void CadResolvePickOnWorkPlaneAnchored(const AppCommandState& st, float wx, float wy,
-                                           const ray3d::Ray* pickRay, float ax, float ay, float az,
-                                           float* outX, float* outY, float* outZ) {
-  double ox = 0.0, oy = 0.0, oz = 0.0;
-  CadResolvePickOnWorkPlaneAnchored(st, static_cast<double>(wx), static_cast<double>(wy), pickRay,
-                                    static_cast<double>(ax), static_cast<double>(ay), static_cast<double>(az),
-                                    &ox, &oy, &oz);
-  *outX = static_cast<float>(ox);
-  *outY = static_cast<float>(oy);
-  if (outZ)
-    *outZ = static_cast<float>(oz);
-}
-
 static void FinishArrayCommand(AppCommandState& st, std::vector<std::string>& log, int instanceCount,
                                const char* shapeDesc) {
   stepengine::EndSession(st);
@@ -603,15 +590,15 @@ static void FinishArrayCommand(AppCommandState& st, std::vector<std::string>& lo
 }
 
 static void ArrayCellWorldDelta(const AppCommandState& st, const stepengine::ArraySession& arr,
-                                float colOffset, float rowOffset,
-                                float* dx, float* dy, float* dz, float levelOffset = 0.f) {
+                                double colOffset, double rowOffset,
+                                double* dx, double* dy, double* dz, double levelOffset = 0.0) {
   const ucs::Ucs frame = CadWorkPlaneAnchoredAt(st, arr.anchorX, arr.anchorY, arr.anchorZ);
   const ray3d::Vec3 local{static_cast<double>(colOffset), static_cast<double>(rowOffset),
                           static_cast<double>(levelOffset)};
   const ray3d::Vec3 world = ucs::UcsVectorToWorld(frame, local);
-  *dx = static_cast<float>(world.x);
-  *dy = static_cast<float>(world.y);
-  *dz = static_cast<float>(world.z);
+  *dx = world.x;
+  *dy = world.y;
+  *dz = world.z;
 }
 
 static inline void CommitArrayRectangular(AppCommandState& st, std::vector<std::string>& log) {
@@ -621,9 +608,9 @@ static inline void CommitArrayRectangular(AppCommandState& st, std::vector<std::
   const int cols = std::max(arr->cols, 1);
   const int rows = std::max(arr->rows, 1);
   const int levels = std::max(arr->levels, 1);
-  const float colSpacing = arr->colSpacing;
-  const float rowSpacing = arr->rowSpacing;
-  const float levelSpacing = arr->levelSpacing;
+  const double colSpacing = arr->colSpacing;
+  const double rowSpacing = arr->rowSpacing;
+  const double levelSpacing = arr->levelSpacing;
   const bool onPaper = arr->onPaper;
   PushUndoSnapshot(st, "Array-Rectangular");
   if (onPaper) {
@@ -634,8 +621,8 @@ static inline void CommitArrayRectangular(AppCommandState& st, std::vector<std::
         if (r == 0 && c == 0)
           continue;
         st.selectedPaperEntities = source;
-        TranslateSelectedPaperEntities(st, static_cast<float>(c) * colSpacing,
-                                       static_cast<float>(r) * rowSpacing, true, transformLog, false);
+        TranslateSelectedPaperEntities(st, static_cast<double>(c) * colSpacing,
+                                       static_cast<double>(r) * rowSpacing, true, transformLog, false);
       }
     }
     st.selectedPaperEntities = source;
@@ -648,10 +635,10 @@ static inline void CommitArrayRectangular(AppCommandState& st, std::vector<std::
       for (int c = 0; c < cols; ++c) {
         if (lv == 0 && r == 0 && c == 0)
           continue;
-        float dx = 0.f, dy = 0.f, dz = 0.f;
-        ArrayCellWorldDelta(st, *arr, static_cast<float>(c) * colSpacing,
-                            static_cast<float>(r) * rowSpacing, &dx, &dy, &dz,
-                            static_cast<float>(lv) * levelSpacing);
+        double dx = 0.0, dy = 0.0, dz = 0.0;
+        ArrayCellWorldDelta(st, *arr, static_cast<double>(c) * colSpacing,
+                            static_cast<double>(r) * rowSpacing, &dx, &dy, &dz,
+                            static_cast<double>(lv) * levelSpacing);
         TransformSelection(st, GoSurvey::Document::SimilarityTransform::Translation({dx, dy, dz}),
                            GoSurvey::Document::EntityOp::Array, "ARRAY", /*duplicate=*/true, log);
       }

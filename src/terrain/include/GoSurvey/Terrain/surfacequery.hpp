@@ -48,7 +48,7 @@ private:
 class GridSurfaceQuery final : public ISurfaceQuery {
 public:
   GridSurfaceQuery(double originX, double originY, double spacingX, double spacingY, int cols, int rows,
-                   const std::vector<float>& z);
+                   const std::vector<double>& z);
   [[nodiscard]] bool elevationAt(double x, double y, double* outZ) const override;
   [[nodiscard]] bool slopePercentAt(double x, double y, double* outPct) const override;
   [[nodiscard]] bool slopeAngleDegAt(double x, double y, double* outDeg) const override;
@@ -57,7 +57,7 @@ public:
 private:
   double originX_ = 0.0, originY_ = 0.0, spacingX_ = 1.0, spacingY_ = 1.0;
   int cols_ = 0, rows_ = 0;
-  const std::vector<float>* z_ = nullptr;
+  const std::vector<double>* z_ = nullptr;
   [[nodiscard]] bool sampleCell(double x, double y, double* z00, double* z10, double* z01, double* z11,
                                 double* fx, double* fy) const;
 };

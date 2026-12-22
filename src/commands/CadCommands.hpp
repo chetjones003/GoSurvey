@@ -236,7 +236,7 @@ struct SelectedSubObject {
 /// `theta` (the raw pick angle) instead for their click-order removal math. `segIndex`: Polyline
 /// only — which edge (0-based) the point lands on.
 struct BreakPoint {
-  float x = 0.f, y = 0.f;
+  double x = 0.0, y = 0.0;
   /// Elevation at the cut, interpolated along the segment the cut fell on.
   ///
   /// A break, fillet or chamfer creates a vertex that did not exist before, so its Z has to come
@@ -244,9 +244,9 @@ struct BreakPoint {
   /// landed, so the honest answer is the linear interpolation between that segment's endpoints —
   /// exact on a level segment and correct on a sloped one. Before this field existed the answer was
   /// `0.f`, which is what flattened polylines to datum (issue 01).
-  float z = 0.f;
-  float param = 0.f;
-  float theta = 0.f;
+  double z = 0.0;
+  double param = 0.0;
+  double theta = 0.0;
   int segIndex = -1;
 };
 
@@ -320,20 +320,20 @@ void CadDimLinearApplyHVHotkey(AppCommandState& st, bool vertical, std::vector<s
 /// Live DIMLINEAR preview (\p st.active == DimLinear, \p st.dimPhase == WaitDimLinePt).
 bool CadDimLinearBuildDraft(AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 /// Format a positive angle (radians) as \c D°M'S" with decimal seconds (survey style).
-std::string CadFormatAngleDegMinSecFromRad(float angleRad);
+std::string CadFormatAngleDegMinSecFromRad(double angleRad);
 /// Whole-circle bearing in **degrees** clockwise from north (e.g. from \ref BearingCwNorthDegFromMathAngleRad) as
 /// \c D°M'S" with decimal seconds; normalized to \c [0,360).
-std::string CadFormatBearingCwNorthDegMinSec(float bearingDegClockwiseFromNorth);
+std::string CadFormatBearingCwNorthDegMinSec(double bearingDegClockwiseFromNorth);
 /// Live DIMANGULAR preview (\p st.active == DimAngular, \p dimAngularPhase == WaitArc).
 bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
 /// After vertex / ray / radius edits, re-place label along the angle bisector.
-void CadDimAngularSyncTextPlacement(CadAnnotation* ann, float modelUnitsPerPlottedInch);
+void CadDimAngularSyncTextPlacement(CadAnnotation* ann, double modelUnitsPerPlottedInch);
 /// Issue #1676: where a dimension's label is drawn in model space at the current annotation scale —
 /// the stored insertion point once the user has placed it, otherwise just beyond the dimension line
 /// at the current text height. Grips and label drags start from here.
 void CadDimModelSpaceLabelPosition(const AppCommandState& st, const CadAnnotation& a, double* x, double* y);
 /// After editing extension points or dimension offset, restore text from fixed (normal, tangent) offsets vs dim mid.
-void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, float alongN, float alongT);
+void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, double alongN, double alongT);
 /// Recompute dimension text from current geometry (linear / aligned / angular).
 void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& style, const AngleDisplaySettings& angle);
 
@@ -350,15 +350,15 @@ SelectedEntity::Type SelectionTypeForEntityKind(EntityKind kind);
 double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a);
 /// The height \p a is drawn at in model units: its style, and the current annotation scale when it
 /// is annotative (what a mirrored TEXT is re-placed by, issue #1700).
-float CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a);
+double CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a);
 /// A dimension whose size changed re-measures and re-places its text from its style.
 /// \p unitsPerPlottedInch is the space the dimension is drawn in: 0 (the default) for model space's
 /// drawing scale, 1 for a paper sheet, whose geometry is in plotted inches.
 void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch = 0.0);
 /// REQ-103 STRETCH, model-space apply: each selected entity's points inside the window move by
 /// (dx,dy,dz). See the definition (CadCurveEditCommands.cpp) for the per-kind rule.
-void ApplyStretchToSelection(AppCommandState& st, float dx, float dy, float dz, float mnX, float mxX,
-                             float mnY, float mxY, bool rectInUcsPlane, std::vector<std::string>& log);
+void ApplyStretchToSelection(AppCommandState& st, double dx, double dy, double dz, double mnX, double mxX,
+                             double mnY, double mxY, bool rectInUcsPlane, std::vector<std::string>& log);
 
 // Optional batched polylines / arcs / ellipses for the viewport (nullptr = none).
 struct CadExtendedGeometryInput {
@@ -372,7 +372,7 @@ struct CadExtendedGeometryInput {
   /// states: it is exactly "the extra per-entity data the renderer needs". Null, or shorter than
   /// the circle store, means the missing entries are flat -- which is what every circle that
   /// predates REQ-312 is.
-  const std::vector<float>* circleNormals = nullptr;
+  const std::vector<double>* circleNormals = nullptr;
   const std::vector<CadEllipse>* ellipses = nullptr;
   const std::vector<EntityAttributes>* ellAttrs = nullptr;
   /// REQ-443 splines (NURBS curves), tessellated by the renderer to the view.
@@ -399,11 +399,11 @@ struct CadExtendedGeometryInput {
   const std::vector<EntityAttributes>* polylineAttrs = nullptr;
   /// REQ-316 / ADR-047: per-vertex bulge (parallel to polylineVerts, one per vertex). Null or
   /// empty means every polyline segment is straight — the pre-ADR-047 behaviour.
-  const std::vector<float>* polylineBulge = nullptr;
+  const std::vector<double>* polylineBulge = nullptr;
   /// REQ-325 / ADR-053: per-vertex curve-plane normal (stride 3, parallel to polylineVerts). Null
   /// or empty means every curved segment is flat (world +Z) — the pre-ADR-053 behaviour, and what
   /// every polyline that predates it still is.
-  const std::vector<float>* polylineNormal = nullptr;
+  const std::vector<double>* polylineNormal = nullptr;
   // Feature lines (REQ-087). Same four arrays, same shape — the renderer draws both through one
   // function, so a feature line cannot render differently from a polyline by accident.
   const std::vector<double>* featureLineVerts = nullptr;
@@ -513,18 +513,18 @@ inline bool CadRightClickHoldIsMenu(double heldMs, int thresholdMs) {
 /// Visible text footprint using the frontend's font measurement when available.
 /// \p measure false skips the renderer measurement and returns the cheap estimated quad, for rejecting
 /// far-away text before paying for a Qt layout (hover picks run this for every annotation).
-void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a, float* xs, float* ys,
+void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a, double* xs, double* ys,
                                bool measure = true);
 /// Frame scale an MTEXT is drawn at in model space (issue #1667): the annotation-scale factor for an
 /// annotative MTEXT, else 1. See CadMtextDisplayFactor.
-float CadMtextModelDisplayFactor(const AppCommandState& st, const CadAnnotation& a);
+double CadMtextModelDisplayFactor(const AppCommandState& st, const CadAnnotation& a);
 /// The four corners of MTEXT \p a as drawn in model space — top-left, top-right, bottom-right,
 /// bottom-left — rotated with the text and scaled for an annotative MTEXT. Grips and outlines use these.
-void CadMtextDrawnCorners(const AppCommandState& st, const CadAnnotation& a, float xs[4], float ys[4]);
+void CadMtextDrawnCorners(const AppCommandState& st, const CadAnnotation& a, double xs[4], double ys[4]);
 /// MTEXT auto-height (issue #1667): the height of \p a's laid-out content at its frame width, in the stored
 /// frame's units (the drawing scale). Uses AppCommandState::measureMtextHeight when \p useFrontend and it is
 /// installed, else a word-wrap estimate. -1 when it cannot be measured.
-float CadMtextContentHeight(const AppCommandState& st, const CadAnnotation& a, bool useFrontend = true);
+double CadMtextContentHeight(const AppCommandState& st, const CadAnnotation& a, bool useFrontend = true);
 /// Sets \p a's frame height to its content height, keeping the insertion point and width, as AutoCAD
 /// sizes an MTEXT. Survey-point labels and non-MTEXT are untouched.
 void CadMtextFitHeight(const AppCommandState& st, CadAnnotation& a, bool useFrontend = true);
@@ -534,22 +534,22 @@ void CadMtextFitHeight(const AppCommandState& st, CadAnnotation& a, bool useFron
 }
 /// The grips of a frame-gripped MTEXT: the four drawn corners (as \ref CadMtextDrawnCorners), then the
 /// insertion point at index 4. Viewport grips, grip hit-testing and grip snapping all use these.
-void CadMtextGripPoints(const AppCommandState& st, const CadAnnotation& a, float xs[5], float ys[5]);
+void CadMtextGripPoints(const AppCommandState& st, const CadAnnotation& a, double xs[5], double ys[5]);
 /// Grip resize (issue #1667): the drawn corner opposite the dragged one stays at (\p fixedX, \p fixedY)
 /// and the dragged one follows (\p cursorX, \p cursorY), measured along the text's own axes, so a
 /// rotated MTEXT keeps its rotation and attachment. \p displayFactor comes from CadMtextModelDisplayFactor.
-void CadMtextResizeFromGrip(CadAnnotation& a, float displayFactor, float fixedX, float fixedY, float cursorX,
-                            float cursorY);
+void CadMtextResizeFromGrip(CadAnnotation& a, double displayFactor, double fixedX, double fixedY, double cursorX,
+                            double cursorY);
 // CadAnnotationHeightWorld and CadAnnotationRoughBounds are Document's (AnnotationBounds.hpp).
 
 /// Top-most annotation under point; -1 if none. Uses pixel tolerance from viewport half-height.
 /// \param ray When non-null (an orbited view), each annotation is tested where the camera ray meets
 ///        ITS OWN plane (z = insZ) rather than at \p wx, \p wy on the work plane (GitHub issue #564
 ///        §2). Null keeps the plan-view test exactly.
-int PickCadAnnotationAt(float wx, float wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
-                        float viewportHeightPx, const ray3d::Ray* ray = nullptr);
-int PickCadTableAt(float wx, float wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
-                   float viewportHeightPx);
+int PickCadAnnotationAt(double wx, double wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
+                        double viewportHeightPx, const ray3d::Ray* ray = nullptr);
+int PickCadTableAt(double wx, double wy, const AppCommandState& cmd, float orthoHalfHeightWorld,
+                   double viewportHeightPx);
 void OpenTableCellEditor(AppCommandState& st, int tableIndex, int cellIndex);
 void CommitTableCellEditor(AppCommandState& st, std::vector<std::string>& log);
 void CancelTableCellEditor(AppCommandState& st);
@@ -557,14 +557,14 @@ void MigrateLegacyAnnotationTables(AppCommandState& st);
 
 /// ROTATE live preview angle (rad) about the base point: the angle a pick at the cursor would commit
 /// (RotateSession::onViewportPick), measured in the work plane.
-bool CadRotatePreviewTheta(const AppCommandState& cmd, float curX, float curY, double* outThetaRad);
+bool CadRotatePreviewTheta(const AppCommandState& cmd, double curX, double curY, double* outThetaRad);
 /// \c Kind::Scale, \c modifyPhase == NeedDestination — live scale from cursor (see \ref AppCommandState::scalePhase).
-bool CadScalePreviewFactor(const AppCommandState& cmd, float curX, float curY, float* outScale);
+bool CadScalePreviewFactor(const AppCommandState& cmd, double curX, double curY, double* outScale);
 
 /// The annotations a pick at the cursor would leave under the active MOVE/COPY, PASTE, ARRAY, SCALE,
 /// MIRROR or ROTATE step: ghost text for the viewport overlay, from the same scratch copy the
 /// wireframe preview draws (\ref BuildCadTransformPreviewScratch, issue #1700).
-void CadAnnotationCollectTransformPreviews(const AppCommandState& cmd, float curX, float curY,
+void CadAnnotationCollectTransformPreviews(const AppCommandState& cmd, double curX, double curY,
                                            std::vector<CadAnnotation>* out);
 
 
@@ -606,8 +606,8 @@ struct CadClipboard {
 /// REQ-316 / ADR-047: keep the parallel per-vertex polyline bulge array the right length for the
 /// vertex list (3 floats per vertex). Entries added here default to 0 (a straight segment). Call
 /// after any operation that changes a polyline's vertex count without maintaining bulges itself.
-inline void SyncPolylineBulge(std::vector<float>& bulge, std::size_t vertsFloatCount) {
-  bulge.resize(vertsFloatCount / 3, 0.0f);
+inline void SyncPolylineBulge(std::vector<double>& bulge, std::size_t vertsFloatCount) {
+  bulge.resize(vertsFloatCount / 3, 0.0);
 }
 
 /// REQ-325 / ADR-053: keep the parallel per-vertex polyline curve-plane-normal array the right
@@ -615,14 +615,14 @@ inline void SyncPolylineBulge(std::vector<float>& bulge, std::size_t vertsFloatC
 /// (a flat/straight segment's normal is never consulted, but a uniform default keeps every entry
 /// a valid unit vector for docinvariants). Called at every site \ref SyncPolylineBulge already is —
 /// the two arrays' lengths must never drift apart, the same reason bulge itself is synced there.
-inline void SyncPolylineNormal(std::vector<float>& normal, std::size_t vertsFloatCount) {
+inline void SyncPolylineNormal(std::vector<double>& normal, std::size_t vertsFloatCount) {
   const std::size_t n = vertsFloatCount / 3;
   const std::size_t oldN = normal.size() / 3;
   normal.resize(n * 3);
   for (std::size_t i = oldN; i < n; ++i) {
-    normal[i * 3] = 0.f;
-    normal[i * 3 + 1] = 0.f;
-    normal[i * 3 + 2] = 1.f;
+    normal[i * 3] = 0.0;
+    normal[i * 3 + 1] = 0.0;
+    normal[i * 3 + 2] = 1.0;
   }
 }
 
@@ -689,7 +689,7 @@ struct ViewHistoryEntry {
   int floatingIndex = -1;
   double vpModelCenterX = 0.0;
   double vpModelCenterY = 0.0;
-  float vpScaleModelPerPaperIn = 1.f;
+  double vpScaleModelPerPaperIn = 1.0;
   double panX = 0.0;
   double panY = 0.0;
   double panZ = 0.0;
@@ -1159,7 +1159,7 @@ struct AppCommandState {
   /// Last ortho half-height / viewport height / MUP used for survey MTEXT auto-layout (re-run when zoom/size/MUP changes).
   float surveyLabelLayoutCacheHalfH = -1.f;
   float surveyLabelLayoutCacheVpHeightPx = -1.f;
-  float surveyLabelLayoutCacheMup = -1.f;
+  double surveyLabelLayoutCacheMup = -1.0;
   /// Viewport screen-size clamps for TEXT annotation rendering (from paper height × MUP).
   float viewportTextMinPx = 8.f;
   float viewportTextMaxPx = 160.f;
@@ -1416,17 +1416,17 @@ struct AppCommandState {
                              // ellipse(0=center/1=major/2=minor)
 
   // Originals for RMB cancel.
-  float entityGripOrigX0 = 0.f, entityGripOrigY0 = 0.f, entityGripOrigX1 = 0.f, entityGripOrigY1 = 0.f; // line
-  float entityGripOrigCx = 0.f, entityGripOrigCy = 0.f, entityGripOrigR = 0.f; // circle/arc
-  float entityGripOrigStartRad = 0.f, entityGripOrigSweepRad = 0.f; // arc
+  double entityGripOrigX0 = 0.0, entityGripOrigY0 = 0.0, entityGripOrigX1 = 0.0, entityGripOrigY1 = 0.0; // line
+  double entityGripOrigCx = 0.0, entityGripOrigCy = 0.0, entityGripOrigR = 0.0; // circle/arc
+  double entityGripOrigStartRad = 0.0, entityGripOrigSweepRad = 0.0; // arc
 
   // Polyline: moved vertex index (into vertex accessors, not the flat array).
   int entityGripOrigPolylineXIdx = -1;
-  float entityGripOrigPolyVertX = 0.f, entityGripOrigPolyVertY = 0.f;
+  double entityGripOrigPolyVertX = 0.0, entityGripOrigPolyVertY = 0.0;
   /// REQ-316 / ADR-047: for an arc-segment (bulge) grip drag — the global vertex index whose bulge
   /// is being dragged, and its value before the drag, so RMB / Esc restores it.
   int entityGripOrigPolyBulgeVi = -1;
-  float entityGripOrigPolyBulge = 0.f;
+  double entityGripOrigPolyBulge = 0.0;
   /// Issue #1624: a polyline vertex the grip menu's Add Vertex inserted (global vertex index), being placed
   /// by this drag. RMB / Esc removes it again.
   int entityGripInsertedPolyVertex = -1;
@@ -1443,8 +1443,8 @@ struct AppCommandState {
   std::vector<GripCompanion> entityGripCompanions;
 
   // Ellipse originals.
-  float entityGripOrigEllMajVx = 0.f, entityGripOrigEllMajVy = 0.f;
-  float entityGripOrigEllRatio = 0.f;
+  double entityGripOrigEllMajVx = 0.0, entityGripOrigEllMajVy = 0.0;
+  double entityGripOrigEllRatio = 0.0;
 
   /// REQ-443: the whole spline as it was when a grip drag began, so RMB / Esc restores it exactly (a Fit
   /// spline's control points are re-derived on every drag step, so there is no single coordinate to put back).
@@ -1457,24 +1457,24 @@ struct AppCommandState {
   int alignLabelDragAlignment = -1;
   int alignLabelDragIndex = -1;
   alignment::StationOffsetLabel alignLabelDragOriginal;
-  float entityGripOrigEllCx = 0.f, entityGripOrigEllCy = 0.f;
-  float entityGripDownWorldX = 0.f; // reserved
-  float entityGripDownWorldY = 0.f; // reserved
+  double entityGripOrigEllCx = 0.0, entityGripOrigEllCy = 0.0;
+  double entityGripDownWorldX = 0.0; // reserved
+  double entityGripDownWorldY = 0.0; // reserved
 
   /// Base of the active grip stretch, in local storage coordinates: the grip's position when it was armed.
   /// ORTHO snaps the dragged point onto the H/V line through it, and a typed distance runs along that axis
   /// (REQ-047). Set when the grip is armed; only meaningful while \c entityGripMoveActive.
-  float entityGripAnchorX = 0.f;
-  float entityGripAnchorY = 0.f;
+  double entityGripAnchorX = 0.0;
+  double entityGripAnchorY = 0.0;
   /// A distance typed on the command line while a grip is armed pins the grip that far along the ORTHO axis
   /// the crosshair indicates, so the cursor stops driving it until the drag is committed or canceled.
   bool  entityGripTypedDistanceValid = false;
-  float entityGripTypedX = 0.f;
-  float entityGripTypedY = 0.f;
+  double entityGripTypedX = 0.0;
+  double entityGripTypedY = 0.0;
   /// Distance from \c entityGripAnchor to the (ORTHO-constrained, snap-aware) point the grip is currently
   /// being dragged to. Written by the viewport drag each frame so the cursor's dynamic-input box can show
   /// the live stretch distance (REQ-024).
-  float entityGripLiveDistance = 0.f;
+  double entityGripLiveDistance = 0.0;
 
   // --- Grip hover menu (REQ-356): Lengthen/Stretch for a line-endpoint grip ---
   /// Set when the drag was armed via the hover menu's "Lengthen" item rather than a plain click-drag:
@@ -1483,8 +1483,8 @@ struct AppCommandState {
   bool entityGripLengthenMode = false;
   /// Unit vector from the FIXED endpoint toward the grip being dragged, at the moment "Lengthen" was
   /// chosen — the line's own angle, frozen for the rest of this drag.
-  float entityGripLengthenDirX = 0.f;
-  float entityGripLengthenDirY = 0.f;
+  double entityGripLengthenDirX = 0.0;
+  double entityGripLengthenDirY = 0.0;
   /// Dwell timer + identity for the grip hover menu: which selected line-endpoint grip (if any) the
   /// cursor is currently resting on, used to open the Lengthen/Stretch popup after ~0.5s and to reset
   /// the timer the instant the hovered grip changes (REQ-356).
@@ -1517,7 +1517,7 @@ GOSURVEY_STATIC_ASSERT_DOUBLE_STORE(DrawingContent, userCirclesCxCyZR);
 GOSURVEY_STATIC_ASSERT_DOUBLE_STORE(DrawingContent, userPolylineVerts);
 #undef GOSURVEY_STATIC_ASSERT_DOUBLE_STORE
 
-inline float DefaultAnnotationTextHeightWorld(const AppCommandState& st) {
+inline double DefaultAnnotationTextHeightWorld(const AppCommandState& st) {
   return st.drawing.defaultPlottedTextHeightInches * st.drawing.modelUnitsPerPlottedInch;
 }
 
@@ -1540,10 +1540,10 @@ inline void CadForEachPolylineArcMidGrip(const AppCommandState& st, int pi, F&& 
     const int vb = (s == (v1 - v0) - 1) ? v0 : v0 + s + 1;  // wrap on the closing segment
     if (static_cast<std::size_t>(vb) * 3 + 2 >= st.drawing.userPolylineVerts.size())
       break;
-    const float bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
+    const double bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
                             ? st.drawing.userPolylineVertsBulge[static_cast<std::size_t>(va)]
-                            : 0.f;
-    if (bulge == 0.f)
+                            : 0.0;
+    if (bulge == 0.0)
       continue;
     const std::size_t A = static_cast<std::size_t>(va), B = static_cast<std::size_t>(vb);
     const BulgeArcSpan arc = BulgeArc(st.drawing.vertex(A).x, st.drawing.vertex(A).y,
@@ -1552,8 +1552,8 @@ inline void CadForEachPolylineArcMidGrip(const AppCommandState& st, int pi, F&& 
     if (!arc.valid)
       continue;
     const double mid = arc.startAngle + arc.sweep * 0.5;
-    fn(s, static_cast<float>(arc.cx + arc.radius * std::cos(mid)),
-       static_cast<float>(arc.cy + arc.radius * std::sin(mid)), st.drawing.vertex(A).z);
+    fn(s, arc.cx + arc.radius * std::cos(mid),
+       static_cast<double>(arc.cy + arc.radius * std::sin(mid)), st.drawing.vertex(A).z);
   }
 }
 
@@ -1574,16 +1574,16 @@ inline void CadForEachPolylineEdgeMidGrip(const AppCommandState& st, int pi, F&&
     const int vb = (s == (v1 - v0) - 1) ? v0 : v0 + s + 1;
     if (static_cast<std::size_t>(vb) >= st.drawing.vertexCount() || static_cast<std::size_t>(va) >= st.drawing.vertexCount())
       break;
-    const float bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
-                            ? st.drawing.userPolylineVertsBulge[static_cast<std::size_t>(va)] : 0.f;
-    if (bulge != 0.f)
+    const double bulge = static_cast<std::size_t>(va) < st.drawing.userPolylineVertsBulge.size()
+                            ? st.drawing.userPolylineVertsBulge[static_cast<std::size_t>(va)] : 0.0;
+    if (bulge != 0.0)
       continue;
     const auto a = st.drawing.vertex(static_cast<std::size_t>(va));
     const auto b = st.drawing.vertex(static_cast<std::size_t>(vb));
     if (a.x == b.x && a.y == b.y)  // vertical in plan (3D polyline): the grip would sit on both vertex grips
       continue;
-    fn(s, static_cast<float>(0.5 * (a.x + b.x)), static_cast<float>(0.5 * (a.y + b.y)),
-       static_cast<float>(0.5 * (a.z + b.z)));
+    fn(s, 0.5 * (a.x + b.x), 0.5 * (a.y + b.y),
+       static_cast<double>(0.5 * (a.z + b.z)));
   }
 }
 
@@ -1940,7 +1940,7 @@ bool HandleSectionPlaneTextInput(const std::string& line, AppCommandState& st,
 
 /// The viewport click that answers SECTIONPLANE's point prompts, in plan-space world coordinates —
 /// the same shape of entry point `SECTION` uses for its own three points.
-void SubmitSectionPlanePointPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitSectionPlanePointPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 /// Track the cursor while SECTIONPLANE is asking for its through point, so the plane can be drawn
 /// where it would land (REQ-342, 2026-09-18). Resolves the ray exactly as the click does — on the
@@ -2000,7 +2000,7 @@ void StartZoomExtentsCommand(AppCommandState& st, std::vector<std::string>& log)
 /// coordinates (REQ-312 plane convention) - the same commit the CIRCLE command uses, exposed for
 /// REQ-399's bare northing/easting candidates (the CIRCLE command's own commit function has internal
 /// linkage inside CadCommands.cpp, so this is a thin externally-visible forwarder, not a rename).
-void CommitCircleExternal(AppCommandState& st, float cx, float cy, float cz, float r, float nx, float ny, float nz,
+void CommitCircleExternal(AppCommandState& st, double cx, double cy, double cz, double r, double nx, double ny, double nz,
                           std::vector<std::string>& log);
 void StartZoomWindowCommand(AppCommandState& st, std::vector<std::string>& log);
 /// PAN command (REQ-045): enters interactive pan mode — left-drag pans the active view (hand cursor);
@@ -2119,7 +2119,7 @@ struct SubObjectHoverRow {
 /// Move the armed grip to (x, y) in local storage coordinates — the one place grip geometry is written, so
 /// the mouse drag and command-line distance entry cannot drift apart. No-op when no grip is armed.
 /// Callers own the undo snapshot and \ref BumpCadGpuCache.
-void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z);
+void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z);
 
 void SelectSimilarToCurrentSelection(AppCommandState& st, std::vector<std::string>* log);
 
@@ -2145,15 +2145,15 @@ void ClearSelection(AppCommandState& st);
 /// selection to that point only. Shift+click toggles membership (add if absent, remove if present).
 void ApplySurveyPointClickSelection(AppCommandState& st, int surveyPointIndex, bool shiftModifier,
                                     std::vector<std::string>* log);
-void BeginSelectionBoxCorner(AppCommandState& st, float wx, float wy, float anchorScreenX, float anchorScreenY);
+void BeginSelectionBoxCorner(AppCommandState& st, double wx, double wy, double anchorScreenX, double anchorScreenY);
 
 /// REQ-370 live preview: refreshes `st.selBoxPreview` with what releasing the selection box at
 /// (\p wx, \p wy) would add to the selection, using the very hit test the click uses
 /// (`ComputeSelectionFromRect`), so the lit objects are the selected objects. `st.selection` and the
 /// survey-point selection are left exactly as they were. Recomputed only when an input changed. Pass
 /// \p cam null in plan view, like the click does. Clears the preview when no box is open.
-void UpdateSelectionBoxPreview(AppCommandState& st, float wx, float wy, bool windowMode, const Camera* cam,
-                               float vpW, float vpH);
+void UpdateSelectionBoxPreview(AppCommandState& st, double wx, double wy, bool windowMode, const Camera* cam,
+                               double vpW, double vpH);
 
 void CancelActiveCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Clears Shift+RMB one-shot snap (call on pick submit, cancel, reset, clear geometry).
@@ -2168,7 +2168,7 @@ bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::
 /// point were (x,y). 0 in LINE mode; in ARC mode the arc is tangent to the previous segment unless
 /// a radius or included angle was typed. Shared by the vertex-commit path and the live preview so
 /// the drawn arc matches the committed one exactly.
-float CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y);
+double CadPolylineDraftBulgeForNextPoint(const AppCommandState& st, double x, double y);
 
 /// Viewport left-click during active commands.
 ///
@@ -2198,9 +2198,9 @@ void SubmitViewportPick(AppCommandState& st, double localX, double localY, std::
 /// toggled; false when a box corner was armed instead (or when \p beginBoxOnMiss is false and the
 /// click missed).
 bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocalX, double rawLocalY,
-                                            float anchorScreenX, float anchorScreenY, bool shiftModifier,
+                                            double anchorScreenX, double anchorScreenY, bool shiftModifier,
                                             bool ctrlModifier, const ray3d::Ray* pickRay,
-                                            float viewportWidthPx, float viewportHeightPx, float orthoHalfH,
+                                            double viewportWidthPx, double viewportHeightPx, float orthoHalfH,
                                             std::vector<std::string>& log, bool beginBoxOnMiss = true);
 
 void ProcessCommandLineSubmit(char* cmdBuf, int cmdBufSize, AppCommandState& st, std::vector<std::string>& log);
@@ -2307,5 +2307,5 @@ bool ComputeWorldExtents3d(const AppCommandState& st, ray3d::Vec3* outMin, ray3d
 /// feet off screen in a state-plane drawing with no solids (code review on #478, finding 8).
 bool ComputeSectionClipIndicatorBounds(const AppCommandState& st, ray3d::Vec3* outMin, ray3d::Vec3* outMax);
 
-bool ComputeCircumcircle(float ax, float ay, float bx, float by, float cx, float cy, float* ox, float* oy,
-                         float* r);
+bool ComputeCircumcircle(double ax, double ay, double bx, double by, double cx, double cy, double* ox, double* oy,
+                         double* r);

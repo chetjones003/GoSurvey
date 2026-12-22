@@ -427,17 +427,17 @@ BITCODE_RC LineweightDwgIndexFromMm(float mm, bool layerRow) {
 
 float Transparency01FromEntityColor(const Dwg_Color& c) {
   if ((c.flag & 0x20) == 0)
-    return -1.f;
+    return -1.0;
   const BITCODE_RC alpha = c.alpha_type == 3 ? c.alpha : static_cast<BITCODE_RC>(c.alpha_raw & 0xFFu);
   if (alpha <= 0)
-    return -1.f;
+    return -1.0;
   return static_cast<float>(alpha) / 255.f;
 }
 
 void ApplyEntityEncTransparency(Dwg_Color* color, float transparency01) {
   if (color == nullptr || transparency01 <= 1.e-5f)
     return;
-  const float t = std::clamp(transparency01, 0.f, 1.f);
+  const double t = std::clamp(transparency01, 0.f, 1.f);
   const BITCODE_RC alpha = static_cast<BITCODE_RC>(static_cast<int>(t * 255.f + 0.5f));
   if (alpha == 0)
     return;
@@ -456,9 +456,9 @@ EntityAttributes AttrFromEnt(Dwg_Data* dwg, const Dwg_Object_Entity* ent) {
                        : ent->plotstyle_flags == 1 ? "ByBlock" : "ByLayer";
     a.linetype = EntityLinetypeName(dwg, ent);
     a.lineweightMm = LineweightMmFromDwgIndex(ent->linewt);
-    const float tr = Transparency01FromEntityColor(ent->color);
-    if (tr >= 0.f)
-      a.transparency = tr;
+    const double tr = Transparency01FromEntityColor(ent->color);
+    if (tr >= 0.0)
+      a.transparency = static_cast<float>(tr);
   }
   return a;
 }
@@ -488,8 +488,8 @@ void LocalCircle(AppCommandState& st, double cx, double cy, double r, double z, 
                  double nx = 0.0, double ny = 0.0, double nz = 1.0) {
   st.drawing.pushCircle(CadCircleRecord{cx - st.drawing.worldDocumentOriginX, cy - st.drawing.worldDocumentOriginY, z, r});
   st.drawing.userCircleAttrs.push_back(at);
-  PushCircleNormal(st.drawing.userCircleNormals, static_cast<float>(nx), static_cast<float>(ny),
-                   static_cast<float>(nz));
+  PushCircleNormal(st.drawing.userCircleNormals, nx, ny,
+                   static_cast<double>(nz));
 }
 
 template <class T>
@@ -517,9 +517,9 @@ void LocalArc(AppCommandState& st, double cx, double cy, double r, double a0, do
   arc.r = r;
   ArcFromAngles(a0, a1, &arc.startRad, &arc.sweepRad);
   arc.z = z;
-  arc.nx = static_cast<float>(nx);
-  arc.ny = static_cast<float>(ny);
-  arc.nz = static_cast<float>(nz);
+  arc.nx = nx;
+  arc.ny = ny;
+  arc.nz = nz;
   st.drawing.userArcs.push_back(arc);
   st.drawing.userArcAttrs.push_back(at);
 }
@@ -553,7 +553,7 @@ void LocalPolyline(AppCommandState& st, const std::vector<double>& xyz, bool clo
     const size_t tail = st.drawing.userPolylineVertsBulge.size() >= nv ? st.drawing.userPolylineVertsBulge.size() - nv : 0;
     if (bulge)
       for (size_t i = 0; i < nv && i < bulge->size(); ++i)
-        st.drawing.userPolylineVertsBulge[tail + i] = static_cast<float>((*bulge)[i]);
+        st.drawing.userPolylineVertsBulge[tail + i] = (*bulge)[i];
   }
   auto& normals = st.drawing.userPolylineVertsNormal;
   const bool tilted = !DwgExtrusionIsFlat(normal.x, normal.y, normal.z);
@@ -561,9 +561,9 @@ void LocalPolyline(AppCommandState& st, const std::vector<double>& xyz, bool clo
     SyncPolylineNormal(normals, st.drawing.userPolylineVerts.size());
   if (tilted) {
     for (size_t k = normals.size() - nv * 3; k < normals.size(); k += 3) {
-      normals[k] = static_cast<float>(normal.x);
-      normals[k + 1] = static_cast<float>(normal.y);
-      normals[k + 2] = static_cast<float>(normal.z);
+      normals[k] = normal.x;
+      normals[k + 1] = normal.y;
+      normals[k + 2] = normal.z;
     }
   }
 }
@@ -588,12 +588,12 @@ static void MergeDefaultMtextContextIntoAnnotation(const Dwg_Data* dwg, const Dw
   xf.apply(ctx->ins_pt.x, ctx->ins_pt.y, &wx, &wy);
   // Issue #1667: the context gives insertion, direction and attachment. Its DXF 40 is the BOX height, not
   // the text height, so the entity's text height and frame size are kept and re-placed around it.
-  const float w = CadMtextFrameWidth(*a), h = CadMtextFrameHeight(*a);
-  a->insX = static_cast<float>(wx - st.drawing.worldDocumentOriginX);
-  a->insY = static_cast<float>(wy - st.drawing.worldDocumentOriginY);
-  a->insZ = static_cast<float>(ctx->ins_pt.z);
+  const double w = CadMtextFrameWidth(*a), h = CadMtextFrameHeight(*a);
+  a->insX = wx - st.drawing.worldDocumentOriginX;
+  a->insY = wy - st.drawing.worldDocumentOriginY;
+  a->insZ = ctx->ins_pt.z;
   if (std::hypot(ctx->x_axis_dir.x, ctx->x_axis_dir.y) > 1e-12)
-    a->rotationRad = static_cast<float>(std::atan2(ctx->x_axis_dir.y, ctx->x_axis_dir.x) + xf.ang);
+    a->rotationRad = std::atan2(ctx->x_axis_dir.y, ctx->x_axis_dir.x) + xf.ang;
   if (ctx->attachment >= 1 && ctx->attachment <= 9)
     a->mtextAttach = static_cast<int>(ctx->attachment);
   CadMtextPlaceFrame(*a, w, h);
@@ -615,9 +615,9 @@ static void MergeDefaultTextContextIntoAnnotation(const Dwg_Data* dwg, const Dwg
   double wx = 0.0;
   double wy = 0.0;
   xf.apply(ctx->ins_pt.x, ctx->ins_pt.y, &wx, &wy);
-  a->insX = static_cast<float>(wx - st.drawing.worldDocumentOriginX);
-  a->insY = static_cast<float>(wy - st.drawing.worldDocumentOriginY);
-  a->rotationRad = static_cast<float>(ctx->rotation + xf.ang);
+  a->insX = wx - st.drawing.worldDocumentOriginX;
+  a->insY = wy - st.drawing.worldDocumentOriginY;
+  a->rotationRad = ctx->rotation + xf.ang;
   DwgImportNoteDefaultContextMerged();
 }
 
@@ -642,8 +642,8 @@ void LocalText(AppCommandState& st, double x, double y, double z, double height,
   const double mup = std::max(static_cast<double>(st.drawing.modelUnitsPerPlottedInch), 1e-6);
   // Issue #1685: an annotative object's size is stored at the file's annotation scale.
   const double sourceMup = annotative && annotativeSourceMup > 0.0 ? annotativeSourceMup : mup;
-  a.plottedHeightInches = static_cast<float>(height / sourceMup);
-  a.rotationRad = static_cast<float>(rotRad);
+  a.plottedHeightInches = height / sourceMup;
+  a.rotationRad = rotRad;
   a.text = text;
   a.annotative = annotative;
   if (kind == CadAnnotation::Kind::Mtext) {
@@ -653,8 +653,8 @@ void LocalText(AppCommandState& st, double x, double y, double z, double height,
     if (sourceMup != mup || frame.definedHeight > 0.0) {
       const double toDrawingScale = mup / sourceMup;
       const double frameHeight = frame.definedHeight > 0.0 ? frame.definedHeight : CadMtextFrameHeight(a);
-      CadMtextPlaceFrame(a, static_cast<float>(CadMtextFrameWidth(a) * toDrawingScale),
-                         static_cast<float>(frameHeight * toDrawingScale));
+      CadMtextPlaceFrame(a, CadMtextFrameWidth(a) * toDrawingScale,
+                         static_cast<double>(frameHeight * toDrawingScale));
     }
   }
   if (ownerEnt != nullptr)
@@ -677,25 +677,25 @@ static bool PlaceTiltedImportedText(const AppCommandState& st, CadAnnotation* a,
                                     const ray3d::Vec3& worldIns, const ray3d::Vec3& worldDir) {
   const ray3d::Vec3 n{extrusion.x, extrusion.y, extrusion.z};
   if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z) ||
-      IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)))
+      IsFlatNormal(n.x, n.y, n.z))
     return false;
   ucs::Ucs ocs;
   if (!ucs::FromNormal({0.0, 0.0, 0.0}, n, &ocs))
     return false;
   const bool mtext = a->kind == CadAnnotation::Kind::Mtext;
-  const float w = mtext ? CadMtextFrameWidth(*a) : 0.f;
-  const float h = mtext ? CadMtextFrameHeight(*a) : 0.f;
+  const double w = mtext ? CadMtextFrameWidth(*a) : 0.0;
+  const double h = mtext ? CadMtextFrameHeight(*a) : 0.0;
   const ray3d::Vec3 local{worldIns.x - st.drawing.worldDocumentOriginX, worldIns.y - st.drawing.worldDocumentOriginY,
                           worldIns.z};
-  a->nx = static_cast<float>(ocs.zAxis.x);
-  a->ny = static_cast<float>(ocs.zAxis.y);
-  a->nz = static_cast<float>(ocs.zAxis.z);
-  a->insZ = static_cast<float>(ray3d::Dot(local, ocs.zAxis));
+  a->nx = ocs.zAxis.x;
+  a->ny = ocs.zAxis.y;
+  a->nz = ocs.zAxis.z;
+  a->insZ = ray3d::Dot(local, ocs.zAxis);
   const ucs::Point2D q = CadAnnotationLocalToPlane(*a, local);
-  a->insX = static_cast<float>(q.x);
-  a->insY = static_cast<float>(q.y);
+  a->insX = q.x;
+  a->insY = q.y;
   if (ray3d::Length(worldDir) > 1e-12)
-    a->rotationRad = static_cast<float>(std::atan2(ray3d::Dot(worldDir, ocs.yAxis), ray3d::Dot(worldDir, ocs.xAxis)));
+    a->rotationRad = std::atan2(ray3d::Dot(worldDir, ocs.yAxis), ray3d::Dot(worldDir, ocs.xAxis));
   if (mtext)
     CadMtextPlaceFrame(*a, w, h);
   return true;
@@ -1006,9 +1006,9 @@ void ImportAnnotationScales(AppCommandState& st, Dwg_Data* dwg) {
     entry.name = LayoutNameFromT(dwg, sc->name);
     if (entry.name.rfind(kViewportZoomScaleDwgPrefix, 0) == 0)
       continue;
-    entry.paperUnits = static_cast<float>(sc->paper_units);
-    entry.drawingUnits = static_cast<float>(sc->drawing_units);
-    if (entry.name.empty() || entry.paperUnits <= 0.f || entry.drawingUnits <= 0.f)
+    entry.paperUnits = sc->paper_units;
+    entry.drawingUnits = sc->drawing_units;
+    if (entry.name.empty() || entry.paperUnits <= 0.0 || entry.drawingUnits <= 0.0)
       continue;
     st.drawing.annotationScales.push_back(std::move(entry));
   }
@@ -1032,9 +1032,9 @@ void ImportViewportZoomScales(AppCommandState& st, Dwg_Data* dwg) {
     if (entry.name.rfind(kViewportZoomScaleDwgPrefix, 0) != 0)
       continue;
     entry.name = entry.name.substr(prefixLen);
-    entry.paperUnits = static_cast<float>(sc->paper_units);
-    entry.drawingUnits = static_cast<float>(sc->drawing_units);
-    if (entry.name.empty() || entry.paperUnits <= 0.f || entry.drawingUnits <= 0.f)
+    entry.paperUnits = sc->paper_units;
+    entry.drawingUnits = sc->drawing_units;
+    if (entry.name.empty() || entry.paperUnits <= 0.0 || entry.drawingUnits <= 0.0)
       continue;
     st.drawing.viewportZoomScales.push_back(std::move(entry));
   }

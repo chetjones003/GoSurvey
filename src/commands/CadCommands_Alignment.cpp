@@ -347,7 +347,7 @@ bool ChooseBestFitScale(const alignment::Alignment& a, alignment::ViewFrameSetti
                         const std::vector<CadAnnotationScale>& scales, std::string& why) {
   std::vector<const CadAnnotationScale*> byDetail;
   for (const CadAnnotationScale& candidate : scales)
-    if (candidate.paperUnits > 0.f && candidate.drawingUnits > 0.f) byDetail.push_back(&candidate);
+    if (candidate.paperUnits > 0.0 && candidate.drawingUnits > 0.0) byDetail.push_back(&candidate);
   auto groundPerInch = [](const CadAnnotationScale* c) { return static_cast<double>(c->drawingUnits) / c->paperUnits; };
   std::sort(byDetail.begin(), byDetail.end(), [&groundPerInch](const CadAnnotationScale* p, const CadAnnotationScale* q) {
     return groundPerInch(p) < groundPerInch(q);  // most detailed (smallest ground per inch) first
@@ -444,7 +444,7 @@ void RunCreateViewFrames(AppCommandState& st, const std::string& args, std::vect
   // Landscape: the longer side of the sheet runs along the alignment (a plan sheet's usual orientation).
   s.sheetWidthIn = std::max(sheet->widthIn, sheet->heightIn);
   s.sheetHeightIn = std::min(sheet->widthIn, sheet->heightIn);
-  s.groundPerInch = scale != nullptr && scale->paperUnits > 0.f ? static_cast<double>(scale->drawingUnits) / scale->paperUnits : 0.0;
+  s.groundPerInch = scale != nullptr && scale->paperUnits > 0.0 ? static_cast<double>(scale->drawingUnits) / scale->paperUnits : 0.0;
   s.overlap = overlap;
   s.placement = placement;
   s.sheetName = sheet->name;
@@ -561,8 +561,8 @@ bool TitleBlockBorder(const AppCommandState& tb, Box* out) {
 void CopyTitleBlockOntoSheet(PaperLayout& sheet, const AppCommandState& tb, double dx, double dy) {
   for (size_t i = 0; i < tb.drawing.lineCount(); ++i) {
     const CadLineRecord ln = tb.drawing.line(i);
-    sheet.paperLines.insert(sheet.paperLines.end(), {static_cast<float>(ln.x0 + dx), static_cast<float>(ln.y0 + dy), 0.f,
-                                                     static_cast<float>(ln.x1 + dx), static_cast<float>(ln.y1 + dy), 0.f});
+    sheet.paperLines.insert(sheet.paperLines.end(), {ln.x0 + dx, ln.y0 + dy, 0.0,
+                                                     static_cast<double>(ln.x1 + dx), ln.y1 + dy, 0.0});
     EntityAttributes attr = i < tb.drawing.userLineAttrs.size() ? tb.drawing.userLineAttrs[i] : EntityAttributes{};
     attr.id = 0;  // the sheet's own copy takes a fresh identity when it is saved
     sheet.paperLineAttrs.push_back(attr);
@@ -571,10 +571,10 @@ void CopyTitleBlockOntoSheet(PaperLayout& sheet, const AppCommandState& tb, doub
   for (size_t p = 0; p + 1 < tb.drawing.userPolylineOffsets.size(); ++p) {
     for (int v = tb.drawing.userPolylineOffsets[p]; v < tb.drawing.userPolylineOffsets[p + 1]; ++v) {
       const size_t vi = static_cast<size_t>(v);
-      sheet.paperPolyVerts.push_back(static_cast<float>(tb.drawing.vertex(vi).x + dx));
-      sheet.paperPolyVerts.push_back(static_cast<float>(tb.drawing.vertex(vi).y + dy));
-      sheet.paperPolyVerts.push_back(0.f);
-      sheet.paperPolyVertsBulge.push_back(vi < tb.drawing.userPolylineVertsBulge.size() ? tb.drawing.userPolylineVertsBulge[vi] : 0.f);
+      sheet.paperPolyVerts.push_back(tb.drawing.vertex(vi).x + dx);
+      sheet.paperPolyVerts.push_back(tb.drawing.vertex(vi).y + dy);
+      sheet.paperPolyVerts.push_back(0.0);
+      sheet.paperPolyVertsBulge.push_back(vi < tb.drawing.userPolylineVertsBulge.size() ? tb.drawing.userPolylineVertsBulge[vi] : 0.0);
     }
     sheet.paperPolyClosed.push_back(p < tb.drawing.userPolylineClosed.size() ? tb.drawing.userPolylineClosed[p] : 0);
     EntityAttributes attr = p < tb.drawing.userPolylineAttrs.size() ? tb.drawing.userPolylineAttrs[p] : EntityAttributes{};
@@ -587,14 +587,14 @@ void CopyTitleBlockOntoSheet(PaperLayout& sheet, const AppCommandState& tb, doub
   for (const CadAnnotation& src : tb.drawing.cadAnnotations) {
     if (src.kind != CadAnnotation::Kind::Text && src.kind != CadAnnotation::Kind::Mtext) continue;
     CadAnnotation a = src;
-    a.insX = static_cast<float>(src.insX + dx);
-    a.insY = static_cast<float>(src.insY + dy);
-    a.insZ = 0.f;
+    a.insX = src.insX + dx;
+    a.insY = src.insY + dy;
+    a.insZ = 0.0;
     if (src.kind == CadAnnotation::Kind::Mtext) {
-      a.boxMinX = static_cast<float>(src.boxMinX + dx);
-      a.boxMaxX = static_cast<float>(src.boxMaxX + dx);
-      a.boxMinY = static_cast<float>(src.boxMinY + dy);
-      a.boxMaxY = static_cast<float>(src.boxMaxY + dy);
+      a.boxMinX = src.boxMinX + dx;
+      a.boxMaxX = src.boxMaxX + dx;
+      a.boxMinY = src.boxMinY + dy;
+      a.boxMaxY = src.boxMaxY + dy;
     }
     a.styleName.clear();
     a.dimensionStyleName.clear();
@@ -679,8 +679,8 @@ double FieldColumnLeftOnSheet(const SheetTitleBlock& tb) {
 
 // One straight line of native paper-space geometry (REQ-037), in sheet inches.
 void AddSheetLine(PaperLayout& sheet, double ax, double ay, double bx, double by) {
-  sheet.paperLines.insert(sheet.paperLines.end(), {static_cast<float>(ax), static_cast<float>(ay), 0.f,
-                                                    static_cast<float>(bx), static_cast<float>(by), 0.f});
+  sheet.paperLines.insert(sheet.paperLines.end(), {ax, ay, 0.0,
+                                                    static_cast<double>(bx), by, 0.0});
   sheet.paperLineAttrs.push_back(EntityAttributes{});
 }
 
@@ -688,9 +688,9 @@ void AddSheetLine(PaperLayout& sheet, double ax, double ay, double bx, double by
 void AddSheetText(PaperLayout& sheet, const std::string& text, double insX, double insY, double heightIn) {
   CadAnnotation a;
   a.kind = CadAnnotation::Kind::Text;
-  a.insX = static_cast<float>(insX);
-  a.insY = static_cast<float>(insY);
-  a.plottedHeightInches = static_cast<float>(heightIn);
+  a.insX = insX;
+  a.insY = insY;
+  a.plottedHeightInches = heightIn;
   a.text = text;
   sheet.paperTexts.push_back(std::move(a));
   sheet.paperTextAttrs.push_back(EntityAttributes{});
@@ -702,13 +702,13 @@ Viewport SheetViewportForFrame(const alignment::Alignment& a, const alignment::V
                                const alignment::ViewFrameSettings& s, const Box& inner) {
   const alignment::Point2 t = a.GetTangentAtStation(f.centreStation);
   Viewport vp;
-  vp.paperXIn = static_cast<float>(inner.minX);
-  vp.paperYIn = static_cast<float>(inner.minY);
-  vp.paperWIn = static_cast<float>(inner.width());
-  vp.paperHIn = static_cast<float>(inner.height());
+  vp.paperXIn = inner.minX;
+  vp.paperYIn = inner.minY;
+  vp.paperWIn = inner.width();
+  vp.paperHIn = inner.height();
   vp.modelCenterX = (f.corner[0].x + f.corner[2].x) * 0.5;
   vp.modelCenterY = (f.corner[0].y + f.corner[2].y) * 0.5;
-  vp.scaleModelPerPaperIn = static_cast<float>(s.groundPerInch);
+  vp.scaleModelPerPaperIn = s.groundPerInch;
   vp.annotationScaleName = s.scaleName;
   vp.camRollDeg = Camera::RollToPlaceUp(0.f, 90.f, ray3d::Vec3{-t.y, t.x, 0.0});
   vp.locked = true;  // REQ-518.11: a locked sheet viewport keeps its model view when the sheet is navigated
@@ -753,7 +753,7 @@ void AddSheetFields(PaperLayout& sheet, const alignment::Alignment& a, const ali
 // the view roll so it points north on the sheet. The arrow is paper lines and its N is paper text.
 void AddNorthArrow(PaperLayout& sheet, const Viewport& vp, double cx, double cy) {
   const double r = 0.4;
-  float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+  double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
   ModelToPaperInThroughCamera(vp, vp.modelCenterX, vp.modelCenterY, 0.0, &x0, &y0);
   ModelToPaperInThroughCamera(vp, vp.modelCenterX, vp.modelCenterY + 1.0, 0.0, &x1, &y1);
   double dx = x1 - x0, dy = y1 - y0;
@@ -766,8 +766,8 @@ void AddNorthArrow(PaperLayout& sheet, const Viewport& vp, double cx, double cy)
     dy /= len;
   }
   auto segment = [&sheet](double ax, double ay, double bx, double by) {
-    sheet.paperLines.insert(sheet.paperLines.end(), {static_cast<float>(ax), static_cast<float>(ay), 0.f,
-                                                      static_cast<float>(bx), static_cast<float>(by), 0.f});
+    sheet.paperLines.insert(sheet.paperLines.end(), {ax, ay, 0.0,
+                                                      static_cast<double>(bx), by, 0.0});
     sheet.paperLineAttrs.push_back(EntityAttributes{});
   };
   const double tipX = cx + dx * r, tipY = cy + dy * r;
@@ -918,8 +918,8 @@ void RunCreateSheets(AppCommandState& st, const std::string& args, std::vector<s
     PaperLayout sheet;
     sheet.name = name;
     sheet.landscape = true;
-    sheet.portraitWidthIn = static_cast<float>(kSheetH);  // landscape: width = portrait height
-    sheet.portraitHeightIn = static_cast<float>(kSheetW);
+    sheet.portraitWidthIn = kSheetH;  // landscape: width = portrait height
+    sheet.portraitHeightIn = kSheetW;
     sheet.presetIdx = archD;
     CopyTitleBlockOntoSheet(sheet, titleBlock, dx, dy);
     sheet.viewports.assign(1, SheetViewportForFrame(*a, fr, sized.settings, inner));
@@ -1187,8 +1187,8 @@ void RunCreateSectionSheets(AppCommandState& st, const std::string& args, std::v
     PaperLayout sheet;
     sheet.name = name;
     sheet.landscape = true;
-    sheet.portraitWidthIn = static_cast<float>(kSheetH);  // landscape: width = portrait height
-    sheet.portraitHeightIn = static_cast<float>(kSheetW);
+    sheet.portraitWidthIn = kSheetH;  // landscape: width = portrait height
+    sheet.portraitHeightIn = kSheetW;
     sheet.presetIdx = ArchDPresetIndex();
     CopyTitleBlockOntoSheet(sheet, tb.state, tb.dx, tb.dy);
 

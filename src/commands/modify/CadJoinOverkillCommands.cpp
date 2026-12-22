@@ -151,59 +151,59 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
   // rebuilt polyline was written flat at datum, so joining two lines surveyed at 286 ft produced a
   // polyline at 0 - a silent loss of the one quantity that was actually measured in the field.
   struct Edge {
-    float x0, y0, x1, y1;
-    float z0 = 0.f, z1 = 0.f;  // issue #373: JOIN must respect Z, not just plan position
+    double x0, y0, x1, y1;
+    double z0 = 0.0, z1 = 0.0;  // issue #373: JOIN must respect Z, not just plan position
     int lineIx;
     int polyIx;
-    float bulge = 0.f;  // REQ-316 / ADR-047: bulge traversing x0,y0 -> x1,y1 (0 = straight)
+    double bulge = 0.0;  // REQ-316 / ADR-047: bulge traversing x0,y0 -> x1,y1 (0 = straight)
     // REQ-325 / ADR-053: the plane the bulge is measured in — world +Z for every straight edge and
     // every flat arc, an arc's own nx,ny,nz when it is tilted. Meaningless when bulge == 0.
-    float nx = 0.f, ny = 0.f, nz = 1.f;
+    double nx = 0.0, ny = 0.0, nz = 1.0;
     int arcIx = -1;
   };
   std::vector<Edge> edges;
-  float tol = 1e-3f;
+  double tol = 1e-3;
   double mnX = 0.;
   double mxX = 0.;
   double mnY = 0.;
   double mxY = 0.;
   if (ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY))
-    tol = std::max(1e-5f, static_cast<float>(1e-4 * std::max(mxX - mnX, mxY - mnY)));
+    tol = std::max(1e-5, 1e-4 * std::max(mxX - mnX, mxY - mnY));
 
-  auto readLine = [&](int idx, float* x0, float* y0, float* z0, float* x1, float* y1, float* z1) -> bool {
+  auto readLine = [&](int idx, double* x0, double* y0, double* z0, double* x1, double* y1, double* z1) -> bool {
     const size_t k = static_cast<size_t>(idx);
     if (k >= st.drawing.lineCount())
       return false;
-    *x0 = static_cast<float>(st.drawing.line(k).x0);
-    *y0 = static_cast<float>(st.drawing.line(k).y0);
-    *z0 = static_cast<float>(st.drawing.line(k).z0);
-    *x1 = static_cast<float>(st.drawing.line(k).x1);
-    *y1 = static_cast<float>(st.drawing.line(k).y1);
-    *z1 = static_cast<float>(st.drawing.line(k).z1);
+    *x0 = st.drawing.line(k).x0;
+    *y0 = st.drawing.line(k).y0;
+    *z0 = st.drawing.line(k).z0;
+    *x1 = st.drawing.line(k).x1;
+    *y1 = st.drawing.line(k).y1;
+    *z1 = st.drawing.line(k).z1;
     return true;
   };
 
-  auto polyBulgeAt = [&](int vi) -> float {
+  auto polyBulgeAt = [&](int vi) -> double {
     return static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
                ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)]
-               : 0.f;
+               : 0.0;
   };
   // REQ-325 / ADR-053: a Polyline's own curved segment already carries a plane (e.g. re-joining a
   // polyline a previous JOIN gave a tilted arc) — read it instead of assuming world +Z.
-  auto polyNormalAt = [&](int vi, float* nx, float* ny, float* nz) {
+  auto polyNormalAt = [&](int vi, double* nx, double* ny, double* nz) {
     const size_t k = static_cast<size_t>(vi) * 3;
     if (k + 2 < st.drawing.userPolylineVertsNormal.size()) {
       *nx = st.drawing.userPolylineVertsNormal[k];
       *ny = st.drawing.userPolylineVertsNormal[k + 1];
       *nz = st.drawing.userPolylineVertsNormal[k + 2];
     } else {
-      *nx = 0.f; *ny = 0.f; *nz = 1.f;
+      *nx = 0.0; *ny = 0.0; *nz = 1.0;
     }
   };
 
   for (const auto& se : st.selection) {
     if (se.type == ST::LineSeg && se.index >= 0) {
-      float x0 = 0.f, y0 = 0.f, z0 = 0.f, x1 = 0.f, y1 = 0.f, z1 = 0.f;
+      double x0 = 0.0, y0 = 0.0, z0 = 0.0, x1 = 0.0, y1 = 0.0, z1 = 0.0;
       if (!readLine(se.index, &x0, &y0, &z0, &x1, &y1, &z1))
         continue;
       Edge e{};
@@ -226,10 +226,10 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
       const ucs::Ucs plane = CurvePlane(a);
       const ray3d::Vec3 p0 = CurvePointAt(plane, a.r, a.startRad);
       const ray3d::Vec3 p1 = CurvePointAt(plane, a.r, a.startRad + a.sweepRad);
-      const float bulge = std::tan(a.sweepRad * 0.25f);
+      const double bulge = std::tan(a.sweepRad * 0.25);
       Edge e{};
-      e.x0 = static_cast<float>(p0.x); e.y0 = static_cast<float>(p0.y); e.z0 = static_cast<float>(p0.z);
-      e.x1 = static_cast<float>(p1.x); e.y1 = static_cast<float>(p1.y); e.z1 = static_cast<float>(p1.z);
+      e.x0 = p0.x; e.y0 = p0.y; e.z0 = p0.z;
+      e.x1 = p1.x; e.y1 = p1.y; e.z1 = p1.z;
       e.lineIx = -1; e.polyIx = -1; e.bulge = bulge;
       e.nx = a.nx; e.ny = a.ny; e.nz = a.nz;
       e.arcIx = static_cast<int>(k);
@@ -243,12 +243,12 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
       const bool closed =
           static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
       for (int vi = v0; vi + 1 < v1; ++vi) {
-        const float ax = static_cast<float>(st.drawing.vertex(vi).x);
-        const float ay = static_cast<float>(st.drawing.vertex(vi).y);
-        const float az = static_cast<float>(st.drawing.vertex(vi).z);
-        const float bx = static_cast<float>(st.drawing.vertex(static_cast<size_t>(vi + 1)).x);
-        const float by = static_cast<float>(st.drawing.vertex(static_cast<size_t>(vi + 1)).y);
-        const float bz = static_cast<float>(st.drawing.vertex(static_cast<size_t>(vi + 1)).z);
+        const double ax = st.drawing.vertex(vi).x;
+        const double ay = st.drawing.vertex(vi).y;
+        const double az = st.drawing.vertex(vi).z;
+        const double bx = st.drawing.vertex(static_cast<size_t>(vi + 1)).x;
+        const double by = st.drawing.vertex(static_cast<size_t>(vi + 1)).y;
+        const double bz = st.drawing.vertex(static_cast<size_t>(vi + 1)).z;
         Edge e{};
         e.x0 = ax; e.y0 = ay; e.x1 = bx; e.y1 = by; e.z0 = az; e.z1 = bz;
         e.lineIx = -1; e.polyIx = pi; e.bulge = polyBulgeAt(vi);
@@ -256,12 +256,12 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
         edges.push_back(e);
       }
       if (closed && v1 - v0 >= 2) {
-        const float ax = static_cast<float>(st.drawing.vertex(static_cast<size_t>(v1 - 1)).x);
-        const float ay = static_cast<float>(st.drawing.vertex(static_cast<size_t>(v1 - 1)).y);
-        const float az = static_cast<float>(st.drawing.vertex(static_cast<size_t>(v1 - 1)).z);
-        const float bx = static_cast<float>(st.drawing.vertex(v0).x);
-        const float by = static_cast<float>(st.drawing.vertex(v0).y);
-        const float bz = static_cast<float>(st.drawing.vertex(v0).z);
+        const double ax = st.drawing.vertex(static_cast<size_t>(v1 - 1)).x;
+        const double ay = st.drawing.vertex(static_cast<size_t>(v1 - 1)).y;
+        const double az = st.drawing.vertex(static_cast<size_t>(v1 - 1)).z;
+        const double bx = st.drawing.vertex(v0).x;
+        const double by = st.drawing.vertex(v0).y;
+        const double bz = st.drawing.vertex(v0).z;
         Edge e{};
         e.x0 = ax; e.y0 = ay; e.x1 = bx; e.y1 = by; e.z0 = az; e.z1 = bz;
         e.lineIx = -1; e.polyIx = pi; e.bulge = polyBulgeAt(v1 - 1);
@@ -294,10 +294,10 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
   // issue #373: two endpoints only coincide when they share the same 3D position, not just the
   // same plan (X/Y) position — otherwise a vertical run sharing a plan location at a different
   // elevation gets fused with the wrong endpoint and its vertices are discarded.
-  auto nearPt = [&](float ax, float ay, float az, float bx, float by, float bz) {
-    const float dx = ax - bx;
-    const float dy = ay - by;
-    const float dz = az - bz;
+  auto nearPt = [&](double ax, double ay, double az, double bx, double by, double bz) {
+    const double dx = ax - bx;
+    const double dy = ay - by;
+    const double dz = az - bz;
     return dx * dx + dy * dy + dz * dz <= tol * tol;
   };
   for (int i = 0; i < n; ++i) {
@@ -366,7 +366,7 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
       bool badTiltedArc = false;
       for (int ej : comp) {
         const Edge& E = edges[static_cast<size_t>(ej)];
-        if (E.bulge == 0.f || IsFlatNormal(E.nx, E.ny, E.nz) || E.arcIx < 0)
+        if (E.bulge == 0.0 || IsFlatNormal(E.nx, E.ny, E.nz) || E.arcIx < 0)
           continue;
         if (static_cast<size_t>(E.arcIx) >= st.drawing.userArcs.size()) {
           badTiltedArc = true;
@@ -405,7 +405,7 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
       }
     }
 
-    struct Pt3 { float x, y, z; };
+    struct Pt3 { double x, y, z; };
     std::unordered_map<int, Pt3> rep;
     for (int ej : comp) {
       const Edge& E = edges[static_cast<size_t>(ej)];
@@ -497,9 +497,9 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
     if (pathVerts.size() < 2)
       continue;
 
-    std::vector<float> pv;
-    std::vector<float> pvBulge;  // REQ-316 / ADR-047: bulge of the segment leaving each vertex
-    std::vector<float> pvNormal;  // REQ-325 / ADR-053: plane of that same leaving segment, 3 per vertex
+    std::vector<double> pv;
+    std::vector<double> pvBulge;  // REQ-316 / ADR-047: bulge of the segment leaving each vertex
+    std::vector<double> pvNormal;  // REQ-325 / ADR-053: plane of that same leaving segment, 3 per vertex
     for (size_t i = 0; i < pathVerts.size(); ++i) {
       const int cid = clusters[static_cast<size_t>(pathVerts[i])];
       const auto& pt = rep[cid];
@@ -510,8 +510,8 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
       // negated when that edge is traversed against its stored x0->x1 direction. A curve's PLANE is
       // not sign-sensitive the way its bulge is — traversing an arc backwards reverses which way it
       // bows (the bulge sign) but not which plane it lies in — so the normal carries straight across.
-      float leave = 0.f;
-      float leaveNx = 0.f, leaveNy = 0.f, leaveNz = 1.f;
+      double leave = 0.0;
+      double leaveNx = 0.0, leaveNy = 0.0, leaveNz = 1.0;
       if (i + 1 < pathVerts.size()) {
         const int e = pathEdges[i + 1];
         if (e >= 0) {
@@ -531,9 +531,9 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
     if (closed && pv.size() >= 9) {
       // Drop the repeated closing vertex; its leaving-bulge (the closing segment) moves onto the
       // last kept vertex, which is where userPolylineClosed expects the closing arc.
-      const float closeBulge = pvBulge[pvBulge.size() - 2];  // edge from vert n-2 -> repeated last
+      const double closeBulge = pvBulge[pvBulge.size() - 2];  // edge from vert n-2 -> repeated last
       const size_t closeN = pvNormal.size() - 6;  // the same edge's normal, 3 floats back from last
-      const float closeNx = pvNormal[closeN], closeNy = pvNormal[closeN + 1], closeNz = pvNormal[closeN + 2];
+      const double closeNx = pvNormal[closeN], closeNy = pvNormal[closeN + 1], closeNz = pvNormal[closeN + 2];
       pv.resize(pv.size() - 3);
       pvBulge.resize(pvBulge.size() - 1);
       pvNormal.resize(pvNormal.size() - 3);
@@ -561,8 +561,8 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
     // segment is actually curved, so a straight-only JOIN keeps its export byte-stable.
     {
       bool anyArc = false;
-      for (float b : pvBulge)
-        if (b != 0.f) { anyArc = true; break; }
+      for (double b : pvBulge)
+        if (b != 0.0) { anyArc = true; break; }
       if (anyArc || !st.drawing.userPolylineVertsBulge.empty()) {
         SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
         const size_t tail = st.drawing.userPolylineVertsBulge.size() >= static_cast<size_t>(nv)
@@ -656,14 +656,14 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
     AppCommandState cleanup;
     cleanup.activeSpaceIndex = kModelSpaceIndex;
     cleanup.drawing.userLinesFlat.reserve(layout->paperLines.size());
-    for (float value : layout->paperLines)
+    for (double value : layout->paperLines)
       cleanup.drawing.userLinesFlat.push_back(value);
     cleanup.drawing.userLineAttrs = layout->paperLineAttrs;
     cleanup.drawing.userArcs = layout->paperArcs;
     cleanup.drawing.userArcAttrs = layout->paperArcAttrs;
     cleanup.drawing.userPolylineOffsets = layout->paperPolyOffsets;
     cleanup.drawing.userPolylineVerts.reserve(layout->paperPolyVerts.size());
-    for (float value : layout->paperPolyVerts)
+    for (double value : layout->paperPolyVerts)
       cleanup.drawing.userPolylineVerts.push_back(value);
     cleanup.drawing.userPolylineClosed = layout->paperPolyClosed;
     cleanup.drawing.userPolylineVertsBulge = layout->paperPolyVertsBulge;
@@ -678,7 +678,7 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
     layout->paperLines.clear();
     layout->paperLines.reserve(cleanup.drawing.userLinesFlat.size());
     for (double value : cleanup.drawing.userLinesFlat)
-      layout->paperLines.push_back(static_cast<float>(value));
+      layout->paperLines.push_back(value);
     layout->paperLineAttrs = std::move(cleanup.drawing.userLineAttrs);
     layout->paperArcs = std::move(cleanup.drawing.userArcs);
     layout->paperArcAttrs = std::move(cleanup.drawing.userArcAttrs);
@@ -686,7 +686,7 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
     layout->paperPolyVerts.clear();
     layout->paperPolyVerts.reserve(cleanup.drawing.userPolylineVerts.size());
     for (double value : cleanup.drawing.userPolylineVerts)
-      layout->paperPolyVerts.push_back(static_cast<float>(value));
+      layout->paperPolyVerts.push_back(value);
     layout->paperPolyClosed = std::move(cleanup.drawing.userPolylineClosed);
     layout->paperPolyVertsBulge = std::move(cleanup.drawing.userPolylineVertsBulge);
     layout->paperPolyAttrs = std::move(cleanup.drawing.userPolylineAttrs);
@@ -695,7 +695,7 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
     for (size_t i = 0; i < cleanup.drawing.circleCount(); ++i) {
       const CadCircleRecord c = cleanup.drawing.circle(i);
       layout->paperCircles.insert(layout->paperCircles.end(),
-                                  {static_cast<float>(c.cx), static_cast<float>(c.cy), static_cast<float>(c.r)});
+                                  {c.cx, c.cy, c.r});
     }
     st.selectedPaperEntities.clear();
     BumpCadGpuCache(st);
@@ -713,13 +713,13 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
   }
   PushUndoSnapshot(st, "Overkill");
   // ── tolerance ────────────────────────────────────────────────────────────
-  float tol = 1e-3f;
+  double tol = 1e-3;
   {
     double mnX = 0., mxX = 0., mnY = 0., mxY = 0.;
     if (ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY))
-      tol = std::max(1e-6f, static_cast<float>(1e-4 * std::max(mxX - mnX, mxY - mnY)));
+      tol = std::max(1e-6, 1e-4 * std::max(mxX - mnX, mxY - mnY));
   }
-  const float tolSq = tol * tol;
+  const double tolSq = tol * tol;
   int nRemoved = 0;
 
   // =========================================================================
@@ -750,7 +750,7 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
       const size_t before = segs.size();
       segs.erase(std::remove_if(segs.begin(), segs.end(),
                                 [&](const LSeg& s) {
-                                  const float dx = static_cast<float>(s.x1 - s.x0), dy = static_cast<float>(s.y1 - s.y0);
+                                  const double dx = s.x1 - s.x0, dy = s.y1 - s.y0;
                                   return dx * dx + dy * dy < tolSq;
                                 }),
                  segs.end());
@@ -760,8 +760,8 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
     // Canonicalize direction so that any reversed duplicate looks identical:
     // ensure dx > 0, or (dx ≈ 0 and dy > 0), by swapping P0↔P1 if needed.
     for (auto& s : segs) {
-      const float dx = static_cast<float>(s.x1 - s.x0), dy = static_cast<float>(s.y1 - s.y0);
-      if (dx < 0.f || (std::fabs(dx) < 1e-12f && dy < 0.f)) {
+      const double dx = s.x1 - s.x0, dy = s.y1 - s.y0;
+      if (dx < 0.0 || (std::fabs(dx) < 1e-12 && dy < 0.0)) {
         std::swap(s.x0, s.x1);
         std::swap(s.y0, s.y1);
         std::swap(s.z0, s.z1);  // the elevations belong to the endpoints, so they swap with them
@@ -783,13 +783,13 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
         for (size_t j = i + 1; j < segs.size(); ++j) {
           if (segs[j].x0 - segs[i].x0 > tol) break; // no more same-x0 candidates
           if (dead[j]) continue;
-          const float dx0 = static_cast<float>(segs[j].x0 - segs[i].x0), dy0 = static_cast<float>(segs[j].y0 - segs[i].y0);
-          const float dx1 = static_cast<float>(segs[j].x1 - segs[i].x1), dy1 = static_cast<float>(segs[j].y1 - segs[i].y1);
+          const double dx0 = segs[j].x0 - segs[i].x0, dy0 = segs[j].y0 - segs[i].y0;
+          const double dx1 = segs[j].x1 - segs[i].x1, dy1 = segs[j].y1 - segs[i].y1;
           // Elevation counts (issue 01). Two segments identical in plan but at different heights are
           // different objects - a fence line and the contour beneath it - and treating them as
           // duplicates silently deleted one of them. AutoCAD exposes this as an explicit "Ignore Z"
           // option; that option is not built here, and this is the safe default of the two.
-          const float dz0 = static_cast<float>(segs[j].z0 - segs[i].z0), dz1 = static_cast<float>(segs[j].z1 - segs[i].z1);
+          const double dz0 = segs[j].z0 - segs[i].z0, dz1 = segs[j].z1 - segs[i].z1;
           if (dx0 * dx0 + dy0 * dy0 < tolSq && dx1 * dx1 + dy1 * dy1 < tolSq &&
               std::fabs(dz0) <= tol && std::fabs(dz1) <= tol) {
             dead[j] = true;
@@ -824,28 +824,28 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
       auto unite = [&](int a, int b) { par[find(a)] = find(b); };
 
       for (int i = 0; i < n; ++i) {
-        const float dxi = static_cast<float>(segs[i].x1 - segs[i].x0);
-        const float dyi = static_cast<float>(segs[i].y1 - segs[i].y0);
-        const float li  = std::sqrt(dxi * dxi + dyi * dyi);
-        if (li < 1e-12f) continue;
-        const float uxi = dxi / li, uyi = dyi / li;
+        const double dxi = segs[i].x1 - segs[i].x0;
+        const double dyi = segs[i].y1 - segs[i].y0;
+        const double li  = std::sqrt(dxi * dxi + dyi * dyi);
+        if (li < 1e-12) continue;
+        const double uxi = dxi / li, uyi = dyi / li;
 
         for (int j = i + 1; j < n; ++j) {
           if (find(i) == find(j)) continue; // already same group
 
-          const float dxj = static_cast<float>(segs[j].x1 - segs[j].x0);
-          const float dyj = static_cast<float>(segs[j].y1 - segs[j].y0);
-          const float lj  = std::sqrt(dxj * dxj + dyj * dyj);
-          if (lj < 1e-12f) continue;
-          const float uxj = dxj / lj, uyj = dyj / lj;
+          const double dxj = segs[j].x1 - segs[j].x0;
+          const double dyj = segs[j].y1 - segs[j].y0;
+          const double lj  = std::sqrt(dxj * dxj + dyj * dyj);
+          if (lj < 1e-12) continue;
+          const double uxj = dxj / lj, uyj = dyj / lj;
 
           // (a) Parallel?
-          if (std::fabs(uxi * uyj - uyi * uxj) > 0.001f) continue;
+          if (std::fabs(uxi * uyj - uyi * uxj) > 0.001) continue;
 
           // (b) Collinear? — perpendicular distance from j.P0 to line through i
           {
-            const float vx = static_cast<float>(segs[j].x0 - segs[i].x0);
-            const float vy = static_cast<float>(segs[j].y0 - segs[i].y0);
+            const double vx = segs[j].x0 - segs[i].x0;
+            const double vy = segs[j].y0 - segs[i].y0;
             if (std::fabs(vx * uyi - vy * uxi) > tol) continue;
           }
 
@@ -855,15 +855,15 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
           // Each segment defines a linear z along the shared axis; they may merge only where those
           // agree, which is exact for the level case and correct for two pieces of one slope.
           {
-            auto zAlong = [&](int s, float t) {
-              const float ta = static_cast<float>((segs[s].x0 - segs[i].x0) * uxi + (segs[s].y0 - segs[i].y0) * uyi);
-              const float tb = static_cast<float>((segs[s].x1 - segs[i].x0) * uxi + (segs[s].y1 - segs[i].y0) * uyi);
-              const float span = tb - ta;
-              const float f = (std::fabs(span) > 1e-9f) ? ((t - ta) / span) : 0.f;
+            auto zAlong = [&](int s, double t) {
+              const double ta = (segs[s].x0 - segs[i].x0) * uxi + (segs[s].y0 - segs[i].y0) * uyi;
+              const double tb = (segs[s].x1 - segs[i].x0) * uxi + (segs[s].y1 - segs[i].y0) * uyi;
+              const double span = tb - ta;
+              const double f = (std::fabs(span) > 1e-9) ? ((t - ta) / span) : 0.0;
               return segs[s].z0 + (segs[s].z1 - segs[s].z0) * f;
             };
-            const float tj0 = static_cast<float>((segs[j].x0 - segs[i].x0) * uxi + (segs[j].y0 - segs[i].y0) * uyi);
-            const float tj1 = static_cast<float>((segs[j].x1 - segs[i].x0) * uxi + (segs[j].y1 - segs[i].y0) * uyi);
+            const double tj0 = (segs[j].x0 - segs[i].x0) * uxi + (segs[j].y0 - segs[i].y0) * uyi;
+            const double tj1 = (segs[j].x1 - segs[i].x0) * uxi + (segs[j].y1 - segs[i].y0) * uyi;
             if (std::fabs(zAlong(i, tj0) - segs[j].z0) > tol ||
                 std::fabs(zAlong(i, tj1) - segs[j].z1) > tol)
               continue;
@@ -871,10 +871,10 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
 
           // (c) Overlap or touch along uxi,uyi?
           {
-            const float tj0 = static_cast<float>((segs[j].x0 - segs[i].x0) * uxi + (segs[j].y0 - segs[i].y0) * uyi);
-            const float tj1 = static_cast<float>((segs[j].x1 - segs[i].x0) * uxi + (segs[j].y1 - segs[i].y0) * uyi);
-            const float jMin = std::min(tj0, tj1);
-            const float jMax = std::max(tj0, tj1);
+            const double tj0 = (segs[j].x0 - segs[i].x0) * uxi + (segs[j].y0 - segs[i].y0) * uyi;
+            const double tj1 = (segs[j].x1 - segs[i].x0) * uxi + (segs[j].y1 - segs[i].y0) * uyi;
+            const double jMin = std::min(tj0, tj1);
+            const double jMax = std::max(tj0, tj1);
             if (jMax < -tol || jMin > li + tol) continue;
           }
 
@@ -979,11 +979,11 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
   // =========================================================================
   {
     const size_t nC = st.drawing.circleCount();
-    struct Circ { double cx, cy, z, r; float nx, ny, nz; EntityAttributes attr; };
+    struct Circ { double cx, cy, z, r; double nx, ny, nz; EntityAttributes attr; };
     std::vector<Circ> cs;
     cs.reserve(nC);
     for (size_t i = 0; i < nC; ++i) {
-      float cnx = 0.f, cny = 0.f, cnz = 1.f;
+      double cnx = 0.0, cny = 0.0, cnz = 1.0;
       CircleNormalAt(st.drawing.userCircleNormals, i, &cnx, &cny, &cnz);
       const CadCircleRecord c = st.drawing.circle(i);
       cs.push_back({ c.cx, c.cy, c.cz, c.r, cnx, cny, cnz,
@@ -1048,26 +1048,26 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
 
     // 3b — exact duplicate arcs
     // Normalize startRad to [0, 2π) for comparison
-    constexpr float kTwoPi = 2.f * 3.14159265358979f;
-    auto normAngle = [&](float a) -> float {
+    constexpr double kTwoPi = 2.0 * 3.14159265358979;
+    auto normAngle = [&](double a) -> double {
       a = std::fmod(a, kTwoPi);
-      if (a < 0.f) a += kTwoPi;
+      if (a < 0.0) a += kTwoPi;
       return a;
     };
-    constexpr float kAngTol = 1e-4f; // ≈ 0.006°
+    constexpr double kAngTol = 1e-4; // ≈ 0.006°
     for (size_t i = 0; i < nA; ++i) {
       if (dead[i]) continue;
       const CadArc& a = st.drawing.userArcs[i];
-      const float aStart = normAngle(a.startRad);
+      const double aStart = normAngle(a.startRad);
       for (size_t j = i + 1; j < nA; ++j) {
         if (dead[j]) continue;
         const CadArc& b = st.drawing.userArcs[j];
         const double dxC = a.cx - b.cx, dyC = a.cy - b.cy, drR = a.r - b.r;
         if (dxC * dxC + dyC * dyC >= tolSq || drR * drR >= tolSq) continue;
-        const float dStart = std::fabs(aStart - normAngle(b.startRad));
-        const float dSweep = std::fabs(a.sweepRad - b.sweepRad);
+        const double dStart = std::fabs(aStart - normAngle(b.startRad));
+        const double dSweep = std::fabs(a.sweepRad - b.sweepRad);
         // Handle 0 vs 2π wrap for start angle
-        const float dStartW = std::min(dStart, std::fabs(dStart - kTwoPi));
+        const double dStartW = std::min(dStart, std::fabs(dStart - kTwoPi));
         if (dStartW < kAngTol && dSweep < kAngTol) { dead[j] = true; ++nRemoved; }
       }
     }
@@ -1114,8 +1114,8 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
       clean.reserve(verts.size());
       clean.push_back(verts[0]);
       for (size_t k = 1; k < verts.size(); ++k) {
-        const float dx = verts[k].x - clean.back().x;
-        const float dy = verts[k].y - clean.back().y;
+        const double dx = verts[k].x - clean.back().x;
+        const double dy = verts[k].y - clean.back().y;
         if (dx * dx + dy * dy >= tolSq)
           clean.push_back(verts[k]);
         else
@@ -1124,8 +1124,8 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
       // For closed polylines, also remove zero-length wrap (last vertex ≈ first)
       if (closed) {
         while (clean.size() >= 2) {
-          const float dx = clean.back().x - clean.front().x;
-          const float dy = clean.back().y - clean.front().y;
+          const double dx = clean.back().x - clean.front().x;
+          const double dy = clean.back().y - clean.front().y;
           if (dx * dx + dy * dy < tolSq) { clean.pop_back(); ++nRemoved; }
           else break;
         }
@@ -1139,7 +1139,7 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
       const int delta = nNew - (v1 - v0);
       st.drawing.eraseVertexRange(static_cast<size_t>(v0), static_cast<size_t>(v1));
 
-      std::vector<float> newV;
+      std::vector<double> newV;
       newV.reserve(static_cast<size_t>(nNew) * 3);
       for (const auto& p : clean) { newV.push_back(p.x); newV.push_back(p.y); newV.push_back(p.z); }
       st.drawing.userPolylineVerts.insert(

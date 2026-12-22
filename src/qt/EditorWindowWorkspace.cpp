@@ -712,7 +712,7 @@ bool EditorWindow::eventFilter(QObject* watched, QEvent* event) {
         });
       }
       m_Command->setFocus(Qt::OtherFocusReason);
-      QKeyEvent input(key->type(), key->key(), key->modifiers(), key->text(), key->isAutoRepeat(), key->count());
+      QKeyEvent input(key->type(), key->key(), key->modifiers(), key->text(), key->isAutoRepeat(), static_cast<quint16>(key->count()));
       QApplication::sendEvent(m_Command, &input);
       key->accept();
       return true;

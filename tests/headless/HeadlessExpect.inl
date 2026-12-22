@@ -70,7 +70,7 @@
       // through is still float-in, so widening the collection alone would buy no precision and
       // would only move the narrowing one line further down. The casts are explicit so that is a
       // stated limit of the oracle rather than an accident of the store's type.
-      std::vector<std::array<float, 3>> verts;
+      std::vector<std::array<double, 3>> verts;
       std::string why;
       if (kind == "LINE") {
         const size_t base = static_cast<size_t>(ei) * 6;
@@ -78,8 +78,8 @@
           why = "no line at index " + std::to_string(ei) + " (there are " +
                 std::to_string(run.st.drawing.userLinesFlat.size() / 6) + ")";
         else
-          verts = {{{static_cast<float>(run.st.drawing.userLinesFlat[base]), static_cast<float>(run.st.drawing.userLinesFlat[base + 1]), static_cast<float>(run.st.drawing.userLinesFlat[base + 2])}},
-                   {{static_cast<float>(run.st.drawing.userLinesFlat[base + 3]), static_cast<float>(run.st.drawing.userLinesFlat[base + 4]), static_cast<float>(run.st.drawing.userLinesFlat[base + 5])}}};
+          verts = {{{run.st.drawing.userLinesFlat[base], run.st.drawing.userLinesFlat[base + 1], run.st.drawing.userLinesFlat[base + 2]}},
+                   {{run.st.drawing.userLinesFlat[base + 3], run.st.drawing.userLinesFlat[base + 4], run.st.drawing.userLinesFlat[base + 5]}}};
       } else if (kind == "POLYLINE") {
         const size_t n = PolylineCountOf(run.st);
         if (ei < 0 || static_cast<size_t>(ei) >= n)
@@ -90,9 +90,9 @@
           for (int v = b; v < e; ++v) {
             const size_t o = static_cast<size_t>(v) * 3;
             if (o + 2 < run.st.drawing.userPolylineVerts.size())
-              verts.push_back({{static_cast<float>(run.st.drawing.userPolylineVerts[o]),
-                                static_cast<float>(run.st.drawing.userPolylineVerts[o + 1]),
-                                static_cast<float>(run.st.drawing.userPolylineVerts[o + 2])}});
+              verts.push_back({{run.st.drawing.userPolylineVerts[o],
+                                static_cast<double>(run.st.drawing.userPolylineVerts[o + 1]),
+                                static_cast<double>(run.st.drawing.userPolylineVerts[o + 2])}});
           }
         }
       } else if (kind == "CIRCLE") {
@@ -101,15 +101,15 @@
           why = "no circle at index " + std::to_string(ei) + " (there are " +
                 std::to_string(run.st.drawing.userCirclesCxCyZR.size() / 4) + ")";
         else  // centre + elevation; the radius is not a coordinate
-          verts = {{{static_cast<float>(run.st.drawing.userCirclesCxCyZR[base]), static_cast<float>(run.st.drawing.userCirclesCxCyZR[base + 1]),
-                     static_cast<float>(run.st.drawing.userCirclesCxCyZR[base + 2])}}};
+          verts = {{{run.st.drawing.userCirclesCxCyZR[base], run.st.drawing.userCirclesCxCyZR[base + 1],
+                     static_cast<double>(run.st.drawing.userCirclesCxCyZR[base + 2])}}};
       } else if (kind == "ARC") {
         if (ei < 0 || static_cast<size_t>(ei) >= run.st.drawing.userArcs.size())
           why = "no arc at index " + std::to_string(ei) + " (there are " +
                 std::to_string(run.st.drawing.userArcs.size()) + ")";
         else {
           const CadArc& a = run.st.drawing.userArcs[static_cast<size_t>(ei)];
-          verts = {{{static_cast<float>(a.cx), static_cast<float>(a.cy), static_cast<float>(a.z)}}};
+          verts = {{{a.cx, a.cy, a.z}}};
         }
       } else if (kind == "FEATURELINE") {
         const auto& offsets = run.st.drawing.featureLineOffsets;
@@ -120,9 +120,9 @@
           for (int v = offsets[static_cast<size_t>(ei)]; v < offsets[static_cast<size_t>(ei) + 1]; ++v) {
             const size_t o = static_cast<size_t>(v) * 3;
             if (o + 2 < run.st.drawing.featureLineVerts.size())
-              verts.push_back({{static_cast<float>(run.st.drawing.featureLineVerts[o]),
-                                static_cast<float>(run.st.drawing.featureLineVerts[o + 1]),
-                                static_cast<float>(run.st.drawing.featureLineVerts[o + 2])}});
+              verts.push_back({{run.st.drawing.featureLineVerts[o],
+                                static_cast<double>(run.st.drawing.featureLineVerts[o + 1]),
+                                static_cast<double>(run.st.drawing.featureLineVerts[o + 2])}});
           }
         }
       } else {
@@ -948,10 +948,10 @@
       double gy1 = 0.;
       double gx2 = 0.;
       double gy2 = 0.;
-      CadCoord::WorldFromLocal(run.st, static_cast<float>(run.st.drawing.userLinesFlat[base]),
-                                static_cast<float>(run.st.drawing.userLinesFlat[base + 1]), &gx1, &gy1);
-      CadCoord::WorldFromLocal(run.st, static_cast<float>(run.st.drawing.userLinesFlat[base + 3]),
-                                static_cast<float>(run.st.drawing.userLinesFlat[base + 4]), &gx2, &gy2);
+      CadCoord::WorldFromLocal(run.st, run.st.drawing.userLinesFlat[base],
+                                static_cast<double>(run.st.drawing.userLinesFlat[base + 1]), &gx1, &gy1);
+      CadCoord::WorldFromLocal(run.st, run.st.drawing.userLinesFlat[base + 3],
+                                static_cast<double>(run.st.drawing.userLinesFlat[base + 4]), &gx2, &gy2);
       const double got[6] = {gx1, gy1, static_cast<double>(run.st.drawing.userLinesFlat[base + 2]),
                              gx2, gy2, static_cast<double>(run.st.drawing.userLinesFlat[base + 5])};
       const char* names[6] = {"x1", "y1", "z1", "x2", "y2", "z2"};
@@ -1115,8 +1115,8 @@
         return false;
       }
       double gx = 0., gy = 0.;
-      CadCoord::WorldFromLocal(run.st, static_cast<float>(run.st.drawing.userPolylineVerts[gv]),
-                                static_cast<float>(run.st.drawing.userPolylineVerts[gv + 1]), &gx, &gy);
+      CadCoord::WorldFromLocal(run.st, run.st.drawing.userPolylineVerts[gv],
+                                static_cast<double>(run.st.drawing.userPolylineVerts[gv + 1]), &gx, &gy);
       const double got[3] = {gx, gy, static_cast<double>(run.st.drawing.userPolylineVerts[gv + 2])};
       const char* names[3] = {"x", "y", "z"};
       for (int k = 0; k < 3; ++k) {
@@ -1142,8 +1142,8 @@
         return false;
       }
       SelectedEntity hit{};
-      float d2 = 0.f;
-      const bool got = PickClosestCadEntity(run.st, px, py, static_cast<float>(tol), &hit, &d2, nullptr);
+      double d2 = 0.0;
+      const bool got = PickClosestCadEntity(run.st, px, py, tol, &hit, &d2, nullptr);
       const std::string gotType =
           !got ? "NONE"
                : (hit.type == SelectedEntity::Type::LineSeg     ? "LINE"
@@ -1213,11 +1213,11 @@
       }
       double gcx = 0.;
       double gcy = 0.;
-      CadCoord::WorldFromLocal(run.st, static_cast<float>(run.st.drawing.userCirclesCxCyZR[base]),
-                               static_cast<float>(run.st.drawing.userCirclesCxCyZR[base + 1]), &gcx, &gcy);
-      float nx = 0.f;
-      float ny = 0.f;
-      float nz = 1.f;
+      CadCoord::WorldFromLocal(run.st, run.st.drawing.userCirclesCxCyZR[base],
+                               static_cast<double>(run.st.drawing.userCirclesCxCyZR[base + 1]), &gcx, &gcy);
+      double nx = 0.0;
+      double ny = 0.0;
+      double nz = 1.0;
       CircleNormalAt(run.st.drawing.userCircleNormals, static_cast<size_t>(idx), &nx, &ny, &nz);
       const double got[7] = {gcx,
                              gcy,
@@ -1275,8 +1275,8 @@
       double sy = 0.;
       double ex = 0.;
       double ey = 0.;
-      CadCoord::WorldFromLocal(run.st, static_cast<float>(s.x), static_cast<float>(s.y), &sx, &sy);
-      CadCoord::WorldFromLocal(run.st, static_cast<float>(e.x), static_cast<float>(e.y), &ex, &ey);
+      CadCoord::WorldFromLocal(run.st, s.x, s.y, &sx, &sy);
+      CadCoord::WorldFromLocal(run.st, e.x, e.y, &ex, &ey);
       const double got[6] = {sx, sy, s.z, ex, ey, e.z};
       const char* names[6] = {"sx", "sy", "sz", "ex", "ey", "ez"};
       for (int k = 0; k < 6; ++k) {
@@ -1304,9 +1304,9 @@
       // The width check is a vacuity guard, in the spirit of EXPECT DIFFERENTFILE: six boxes of
       // identical size would satisfy an equal-offsets test perfectly while proving nothing, because
       // the text never varied. Offsets equal AND widths varying is what has content.
-      float dx0 = 0.f;
-      float dy0 = 0.f;
-      float w0 = 0.f;
+      double dx0 = 0.0;
+      double dy0 = 0.0;
+      double w0 = 0.0;
       bool first = true;
       bool widthVaries = false;
       long labels = 0;
@@ -1315,11 +1315,11 @@
         if (aix < 0)
           continue;
         const CadAnnotation& a = run.st.drawing.cadAnnotations[static_cast<size_t>(aix)];
-        const float dx = a.boxMinX - static_cast<float>(p.easting);
-        const float dy = 0.5f * (a.boxMinY + a.boxMaxY) - static_cast<float>(p.northing);
-        const float w = a.boxMaxX - a.boxMinX;
+        const double dx = a.boxMinX - static_cast<double>(p.easting);
+        const double dy = 0.5 * (a.boxMinY + a.boxMaxY) - static_cast<double>(p.northing);
+        const double w = a.boxMaxX - a.boxMinX;
         ++labels;
-        if (dx < 0.f) {
+        if (dx < 0.0) {
           Fail(run, "expect",
                "LABELANCHOR: point " + std::to_string(p.id) + " starts west of its own marker (dx=" +
                    std::to_string(dx) + ")",
@@ -1335,7 +1335,7 @@
         }
         // Tolerance is a whisker: these offsets are the SAME arithmetic on the same two floats for
         // every point, so anything beyond rounding means the text moved the anchor.
-        constexpr float kTol = 1.e-3f;
+        constexpr double kTol = 1.0e-3;
         if (std::fabs(dx - dx0) > kTol || std::fabs(dy - dy0) > kTol) {
           Fail(run, "expect",
                "LABELANCHOR: point " + std::to_string(p.id) + " anchors at (" + std::to_string(dx) +

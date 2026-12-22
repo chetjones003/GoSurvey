@@ -197,7 +197,7 @@ const TextStyle* ActiveTextStyle(const AppCommandState& st) {
 void SetActiveTextStyle(AppCommandState& st, const std::string& name) {
   st.drawing.activeTextStyleName = name;
   if (const TextStyle* s = ActiveTextStyle(st))
-    st.drawing.defaultPlottedTextHeightInches = std::max(s->heightInches, 1.e-6f);
+    st.drawing.defaultPlottedTextHeightInches = std::max(s->heightInches, 1.0e-6);
 }
 
 // Stamp the active text style onto a freshly built user TEXT/MTEXT (REQ-044 create path). Font/oblique/
@@ -503,10 +503,10 @@ void SyncCurrentAnnotationScaleIndex(AppCommandState& st) {
   if (st.drawing.annotationScales.empty())
     return;
   int best = 0;
-  float bestDiff = 1.e30f;
+  double bestDiff = 1.0e30;
   for (int i = 0; i < static_cast<int>(st.drawing.annotationScales.size()); ++i) {
-    const float m = CadAnnotationScaleModelUnitsPerPlottedInch(st.drawing.annotationScales[static_cast<size_t>(i)]);
-    const float d = std::fabs(m - st.drawing.modelUnitsPerPlottedInch);
+    const double m = CadAnnotationScaleModelUnitsPerPlottedInch(st.drawing.annotationScales[static_cast<size_t>(i)]);
+    const double d = std::fabs(m - st.drawing.modelUnitsPerPlottedInch);
     if (d < bestDiff) {
       bestDiff = d;
       best = i;
@@ -653,7 +653,7 @@ struct DxfLwPair {
 };
 
 static const DxfLwPair kDxfLwTable[] = {
-    {0, 0.f},     {5, 0.05f},   {9, 0.09f},   {13, 0.13f},  {15, 0.15f},  {18, 0.18f},  {20, 0.20f},
+    {0, 0.0f},     {5, 0.05f},   {9, 0.09f},   {13, 0.13f},  {15, 0.15f},  {18, 0.18f},  {20, 0.20f},
     {25, 0.25f},  {30, 0.30f},  {35, 0.35f},  {40, 0.40f},  {50, 0.50f},  {53, 0.53f},  {60, 0.60f},
     {70, 0.70f},  {80, 0.80f},  {90, 0.90f},  {100, 1.00f}, {106, 1.06f}, {120, 1.20f}, {140, 1.40f},
     {158, 1.58f}, {200, 2.00f}, {211, 2.11f},
@@ -663,9 +663,9 @@ int CadDxfLineweightEnum370FromMm(float mm) {
   if (mm < 0.f)
     return -1;
   int best = 18;
-  float bestD = 1e9f;
+  double bestD = 1e9;
   for (const auto& e : kDxfLwTable) {
-    const float d = std::fabs(e.mm - mm);
+    const double d = std::fabs(e.mm - mm);
     if (d < bestD) {
       bestD = d;
       best = e.code;
@@ -676,10 +676,10 @@ int CadDxfLineweightEnum370FromMm(float mm) {
 
 float CadDxfLineweightMmFromEnum370(int code) {
   if (code < 0)
-    return -1.f;
+    return -1.0;
   for (const auto& e : kDxfLwTable) {
     if (e.code == code)
       return e.mm;
   }
-  return -1.f;
+  return -1.0;
 }

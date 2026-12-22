@@ -133,7 +133,7 @@ protected:
     if ((event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0 &&
         !event->text().isEmpty() && property("textUppercase").toBool()) {
       QKeyEvent uppercase(event->type(), event->key(), event->modifiers(), event->text().toUpper(),
-                          event->isAutoRepeat(), event->count());
+                          event->isAutoRepeat(), static_cast<quint16>(event->count()));
       QTextEdit::keyPressEvent(&uppercase);
       return;
     }
@@ -176,13 +176,13 @@ bool EditorWindow::InPlaceTextFrame(InPlaceFrame* out) const {
   if (!target) return false;
   CadAnnotation a = *target;
   if (const auto* style = TextStyles::Find(st.drawing.textStyles, a.styleName)) {
-    const float height = a.plottedHeightInches;
+    const double height = a.plottedHeightInches;
     TextStyles::RebakeAnnotation(a, *style);
     if (style->heightInches == 0) a.plottedHeightInches = height;
   }
-  if (m_TextEdit.heightWorld > 0) a.plottedHeightInches = static_cast<float>(m_TextEdit.heightWorld / m_TextEdit.unitsPerInch);
+  if (m_TextEdit.heightWorld > 0) a.plottedHeightInches = m_TextEdit.heightWorld / m_TextEdit.unitsPerInch;
   const bool paper = st.mtextRichEditorPaper;
-  float unitsPerInch = 1.f;
+  double unitsPerInch = 1.0;
   if (!paper) {
     unitsPerInch = AnnotativeModelUnitsPerPlottedInch(a, nullptr, st.drawing.modelUnitsPerPlottedInch,
                                                        &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
@@ -200,7 +200,7 @@ bool EditorWindow::InPlaceTextFrame(InPlaceFrame* out) const {
   const bool mtext = a.kind == CadAnnotation::Kind::Mtext;
   if (mtext && m_TextEdit.widthWorld > 0) {
     CadMtextSyncInsertion(a);
-    CadMtextPlaceFrame(a, static_cast<float>(m_TextEdit.widthWorld), CadMtextFrameHeight(a));
+    CadMtextPlaceFrame(a, m_TextEdit.widthWorld, CadMtextFrameHeight(a));
   }
   const double baselineLift = paper ? 0.0 : textWorld;
   const double x = mtext ? a.boxMinX : a.insX - baselineLift * std::sin(a.rotationRad);
@@ -361,14 +361,14 @@ void EditorWindow::CloseInPlaceTextEditor(bool commit) {
       }
       if (m_TextEdit.annotativeSet) annotation->annotative = m_TextEdit.annotative;
       if (m_TextEdit.heightWorld > 0) {
-        annotation->plottedHeightInches = static_cast<float>(m_TextEdit.heightWorld / m_TextEdit.unitsPerInch);
+        annotation->plottedHeightInches = m_TextEdit.heightWorld / m_TextEdit.unitsPerInch;
         annotation->ovHeight = true;
       }
       if (m_TextEdit.attach > 0 && annotation->kind == CadAnnotation::Kind::Mtext) annotation->mtextAttach = m_TextEdit.attach;
       if (m_TextEdit.widthWorld > 0 && annotation->kind == CadAnnotation::Kind::Mtext) {  // the ruler's width
-        const float shown = m_State.mtextRichEditorPaper ? 1.f : CadMtextModelDisplayFactor(m_State, *annotation);
+        const double shown = m_State.mtextRichEditorPaper ? 1.f : CadMtextModelDisplayFactor(m_State, *annotation);
         CadMtextSyncInsertion(*annotation);
-        CadMtextPlaceFrame(*annotation, static_cast<float>(m_TextEdit.widthWorld / std::max(shown, 1e-6f)),
+        CadMtextPlaceFrame(*annotation, m_TextEdit.widthWorld / std::max(shown, 1e-6),
                            CadMtextFrameHeight(*annotation));
       }
       if (annotation->kind == CadAnnotation::Kind::Mtext && !m_State.mtextRichEditorPaper) CadMtextFitHeight(m_State, *annotation);

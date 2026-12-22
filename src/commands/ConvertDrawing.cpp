@@ -10,13 +10,13 @@
 
 namespace {
 
-constexpr float kFlatTol = 1e-6f;
+constexpr double kFlatTol = 1e-6;
 
 /// The plane of an arc / ellipse / bulge segment is "flat" when its normal is +Z, so a turn about the
 /// vertical axis turns its angles by exactly the turn.
-bool NormalIsPlusZ(float nx, float ny, float nz) { return std::fabs(nx) < kFlatTol && std::fabs(ny) < kFlatTol && nz > 0.f; }
+bool NormalIsPlusZ(double nx, double ny, double nz) { return std::fabs(nx) < kFlatTol && std::fabs(ny) < kFlatTol && nz > 0.0; }
 
-bool NormalIsVertical(float nx, float ny) { return std::fabs(nx) < kFlatTol && std::fabs(ny) < kFlatTol; }
+bool NormalIsVertical(double nx, double ny) { return std::fabs(nx) < kFlatTol && std::fabs(ny) < kFlatTol; }
 
 struct Xf {
   double s, c, sn, sz;
@@ -77,7 +77,7 @@ void MoveArcs(std::vector<CadArc>& arcs, const Xf& f, double rotationRad) {
     f.Z(&a.z);
     a.r *= f.s;
     if (f.Turns() && NormalIsVertical(a.nx, a.ny))  // seen from the normal, a turn about +Z is a turn about N·sign(nz)
-      a.startRad += static_cast<float>(a.nz >= 0.f ? rotationRad : -rotationRad);
+      a.startRad += a.nz >= 0.0 ? rotationRad : -rotationRad;
   }
 }
 
@@ -87,8 +87,8 @@ void MoveEllipses(std::vector<CadEllipse>& ellipses, const Xf& f) {
     f.Z(&e.z);
     double mx = 0.0, my = 0.0;  // the major axis is a vector: scaled and turned, not shifted
     f.P(e.majVx, e.majVy, &mx, &my);
-    e.majVx = static_cast<float>(mx);
-    e.majVy = static_cast<float>(my);
+    e.majVx = mx;
+    e.majVy = my;
   }
 }
 
@@ -107,7 +107,7 @@ void MoveFilledRegions(std::vector<CadFilledRegion>& regions, const Xf& f, doubl
     const bool tilted = !hatchgeom::IsFlat(r);
     ray3d::Vec3 dir = hatchgeom::PatternDirection(r);  // before the boundary moves
     MovePolylineVerts(r.vertsXyz, f);
-    r.patternScale *= static_cast<float>(f.s);
+    r.patternScale *= f.s;
     if (!tilted) {
       r.patternAngleDeg = hatchgeom::StoredPatternAngleDeg(static_cast<double>(r.patternAngleDeg) + rotationRad * 180.0 / kPi);
       continue;
@@ -120,9 +120,9 @@ void MoveFilledRegions(std::vector<CadFilledRegion>& regions, const Xf& f, doubl
     const double len = ray3d::Length(n);
     if (!(len > 1e-12) || !std::isfinite(len))
       continue;
-    r.nx = static_cast<float>(n.x / len);
-    r.ny = static_cast<float>(n.y / len);
-    r.nz = static_cast<float>(n.z / len);
+    r.nx = n.x / len;
+    r.ny = n.y / len;
+    r.nz = n.z / len;
     ucs::Ucs after;
     if (!f.Turns() && f.sz == f.s)
       continue;  // nothing turned: the angle keeps its value
@@ -137,14 +137,14 @@ void MoveAnnotations(std::vector<CadAnnotation>& annotations, const Xf& f, doubl
       continue;  // a point's label is rebuilt from the point
     f.Z(&a.insZ);
     if (a.kind == CadAnnotation::Kind::Mtext) {  // issue #1667: the frame turns and scales about its insertion
-      CadMtextTransform(a, [&](float* x, float* y) { f.Pt(x, y); }, static_cast<float>(rotationRad),
-                        static_cast<float>(f.s));
+      CadMtextTransform(a, [&](double* x, double* y) { f.Pt(x, y); }, rotationRad,
+                        static_cast<double>(f.s));
       continue;
     }
     f.Pt(&a.insX, &a.insY);
-    a.rotationRad += static_cast<float>(rotationRad);
-    float xs[4] = {a.boxMinX, a.boxMaxX, a.boxMaxX, a.boxMinX};
-    float ys[4] = {a.boxMinY, a.boxMinY, a.boxMaxY, a.boxMaxY};
+    a.rotationRad += rotationRad;
+    double xs[4] = {a.boxMinX, a.boxMaxX, a.boxMaxX, a.boxMinX};
+    double ys[4] = {a.boxMinY, a.boxMinY, a.boxMaxY, a.boxMaxY};
     for (int k = 0; k < 4; ++k)
       f.Pt(&xs[k], &ys[k]);
     a.boxMinX = *std::min_element(xs, xs + 4);
@@ -171,9 +171,9 @@ void MoveTables(std::vector<CadTable>& tables, const Xf& f, double rotationRad) 
   for (CadTable& tb : tables) {
     f.Pt(&tb.insX, &tb.insY);
     f.Z(&tb.insZ);
-    tb.rotationRad += static_cast<float>(rotationRad);
-    tb.width *= static_cast<float>(f.s);
-    tb.height *= static_cast<float>(f.s);
+    tb.rotationRad += rotationRad;
+    tb.width *= f.s;
+    tb.height *= f.s;
   }
 }
 
@@ -181,10 +181,10 @@ void MoveBlockRefs(std::vector<CadBlockRef>& refs, const Xf& f, double rotationR
   for (CadBlockRef& b : refs) {
     f.Pt(&b.xf.x, &b.xf.y);
     f.Z(&b.xf.z);
-    b.xf.sx *= static_cast<float>(f.s);
-    b.xf.sy *= static_cast<float>(f.s);
-    b.xf.sz *= static_cast<float>(f.sz);
-    b.xf.rotZ += static_cast<float>(rotationRad);
+    b.xf.sx *= f.s;
+    b.xf.sy *= f.s;
+    b.xf.sz *= f.sz;
+    b.xf.rotZ += rotationRad;
   }
 }
 
@@ -232,7 +232,7 @@ std::vector<std::string> UnconvertibleKinds(const AppCommandState& st, bool rota
       if (!NormalIsPlusZ(e.nx, e.ny, e.nz))
         ++tiltedArcs;
     for (size_t i = 0; i < st.drawing.userPolylineVertsBulge.size(); ++i) {
-      if (st.drawing.userPolylineVertsBulge[i] == 0.f || i * 3 + 2 >= st.drawing.userPolylineVertsNormal.size())
+      if (st.drawing.userPolylineVertsBulge[i] == 0.0 || i * 3 + 2 >= st.drawing.userPolylineVertsNormal.size())
         continue;
       if (!NormalIsPlusZ(st.drawing.userPolylineVertsNormal[i * 3], st.drawing.userPolylineVertsNormal[i * 3 + 1],
                          st.drawing.userPolylineVertsNormal[i * 3 + 2]))

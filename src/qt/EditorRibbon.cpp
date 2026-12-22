@@ -1055,8 +1055,8 @@ static void FinalizeAnnotateStylePanel(QWidget* panel, int galleryColumn) {
 
 // Splits a collapsed panel's title over two lines at the space nearest its middle, so its button stays narrow.
 static QString TwoLineTitle(QString title) {
-  int split = -1;
-  for (int i = title.indexOf(' '); i >= 0; i = title.indexOf(' ', i + 1))
+  qsizetype split = -1;
+  for (qsizetype i = title.indexOf(' '); i >= 0; i = title.indexOf(' ', i + 1))
     if (split < 0 || std::abs(2 * i - title.size()) < std::abs(2 * split - title.size())) split = i;
   if (split >= 0) title[split] = '\n';
   return title;
@@ -2301,16 +2301,16 @@ void EditorWindow::EditRibbonHatch(const QString& field, const QString& value) {
       if (field == "pattern") region.patternName = value.toUtf8().toStdString();
       else if (field == "layer") attrs.layer = value.toUtf8().toStdString();
       else if (field == "color") attrs.color = value.toStdString();
-      else if (field == "angle") region.patternAngleDeg = value.toFloat();
-      else if (field == "scale") region.patternScale = value.toFloat();
+      else if (field == "angle") region.patternAngleDeg = value.toDouble();
+      else if (field == "scale") region.patternScale = value.toDouble();
       else if (field == "transparency") attrs.transparency = value.toFloat();
     }
     BumpCadGpuCache(m_State);
   } else {
     if (field == "pattern") m_State.hatchPatternName = value.toUtf8().toStdString();
     else if (field == "layer") m_State.hatchLayer = value.toUtf8().toStdString();
-    else if (field == "angle") m_State.hatchAngleDeg = value.toFloat();
-    else if (field == "scale") m_State.hatchScale = value.toFloat();
+    else if (field == "angle") m_State.hatchAngleDeg = value.toDouble();
+    else if (field == "scale") m_State.hatchScale = value.toDouble();
     else if (field == "transparency") m_State.hatchTransparency01 = value.toFloat();
     else if (field == "color") { const QColor color(value); m_State.hatchColorRgb[0] = color.redF(); m_State.hatchColorRgb[1] = color.greenF(); m_State.hatchColorRgb[2] = color.blueF(); }
   }
@@ -2540,11 +2540,11 @@ void EditorWindow::RunRibbonAction(const QString& id) {
           v[i] = fields[i].trimmed().toDouble(&parsed);
           valid = parsed && std::isfinite(v[i]);
         }
-        const float localX = valid ? static_cast<float>(v[0] - m_State.drawing.worldDocumentOriginX) : 0.f;
-        const float localY = valid ? static_cast<float>(v[1] - m_State.drawing.worldDocumentOriginY) : 0.f;
-        const float width = static_cast<float>(v[2]);
-        const float height = static_cast<float>(v[3]);
-        const float rotation = static_cast<float>(v[4] * (3.14159265358979323846 / 180.0));
+        const double localX = valid ? v[0] - m_State.drawing.worldDocumentOriginX : 0.0;
+        const double localY = valid ? v[1] - m_State.drawing.worldDocumentOriginY : 0.0;
+        const double width = v[2];
+        const double height = v[3];
+        const double rotation = v[4] * (3.14159265358979323846 / 180.0);
         if (!valid || !std::isfinite(localX) || !std::isfinite(localY) ||
             !std::isfinite(width) || !std::isfinite(height) || !std::isfinite(rotation) ||
             width <= 0.f || height <= 0.f) {

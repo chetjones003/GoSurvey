@@ -31,9 +31,9 @@ struct CadTableStyle {
   std::string name;
   bool point = false;
   bool headerRow = true;
-  float textHeightInches = 0.125f;
-  float columnWidthInches = 1.5f;
-  float rowHeightInches = 0.375f;
+  double textHeightInches = 0.125;
+  double columnWidthInches = 1.5;
+  double rowHeightInches = 0.375;
   std::vector<CadPointTableColumn> pointColumns;
   // Civil source column expressions remain drawing-owned, including fields that do not yet
   // have a GoSurvey point-column enum (latitude/longitude and custom formatted expressions).
@@ -45,8 +45,8 @@ struct CadTableStyle {
   std::string textStyleName;
   std::string headerTextStyleName;
   std::string titleTextStyleName;
-  float headerTextHeightInches = 0.125f;
-  float titleTextHeightInches = 0.125f;
+  double headerTextHeightInches = 0.125;
+  double titleTextHeightInches = 0.125;
   std::string dataTextColor;
   std::string headerTextColor;
   std::string titleTextColor;
@@ -166,10 +166,10 @@ inline void CadTableApplyStyleSize(CadTable* t, const CadTableStyle& style, int 
                                    float modelUnitsPerPlottedInch) {
   if (!t || rows <= 0 || cols <= 0)
     return;
-  const float mupi = modelUnitsPerPlottedInch > 1.e-6f ? modelUnitsPerPlottedInch : 1.f;
+  const double mupi = modelUnitsPerPlottedInch > 1.e-6f ? modelUnitsPerPlottedInch : 1.f;
   t->cols = cols;
-  t->width = static_cast<float>(cols) * style.columnWidthInches * mupi;
-  t->height = static_cast<float>(rows) * style.rowHeightInches * mupi;
+  t->width = static_cast<double>(cols) * style.columnWidthInches * mupi;
+  t->height = static_cast<double>(rows) * style.rowHeightInches * mupi;
   t->plottedHeightInches = style.textHeightInches;
   t->styleName = style.name;
   t->cells.assign(static_cast<size_t>(rows) * static_cast<size_t>(cols), std::string());
@@ -177,15 +177,15 @@ inline void CadTableApplyStyleSize(CadTable* t, const CadTableStyle& style, int 
 
 /// Index of the cell under world point (\p wx, \p wy), or -1 when the point is outside the table
 /// or the table has invalid dimensions. Outer edges are included; a merged title row maps to cell 0.
-inline int CadTableCellAtWorld(const CadTable& t, float wx, float wy) {
+inline int CadTableCellAtWorld(const CadTable& t, double wx, double wy) {
   const int rows = CadTableRowCount(t);
   // A tilted table's cells are edited in plan (issue #1700): it has no plan inverse.
-  if (t.cols <= 0 || rows <= 0 || t.width <= 0.f || t.height <= 0.f || CadTableTilted(t))
+  if (t.cols <= 0 || rows <= 0 || t.width <= 0.0 || t.height <= 0.0 || CadTableTilted(t))
     return -1;
-  float lx = 0.f;
-  float ly = 0.f;
+  double lx = 0.0;
+  double ly = 0.0;
   CadTableWorldToLocal(t, wx, wy, &lx, &ly);
-  if (lx < 0.f || ly < 0.f || lx > t.width || ly > t.height)
+  if (lx < 0.0 || ly < 0.0 || lx > t.width || ly > t.height)
     return -1;
   int c = 0, r = 0;
   while (c + 1 < t.cols && lx >= CadTableBandBoundary(t.columnWeights, t.cols, c + 1, t.width)) ++c;
@@ -223,28 +223,28 @@ inline void CadPointTableReplaceDataRows(CadTable* t, const CadTableStyle& style
   const std::size_t newRows = header + dataCells.size() / cols;
   if (newRows != oldRows) {
     if (t->rowWeights.size() == oldRows) {
-      float oldSum = 0.f;
-      for (float weight : t->rowWeights) oldSum += weight;
-      const float dataWeight = oldRows > header ? t->rowWeights.back()
-          : t->rowWeights[header - 1] * style.textHeightInches / std::max(style.headerTextHeightInches, 1.e-6f);
+      double oldSum = 0.0;
+      for (double weight : t->rowWeights) oldSum += weight;
+      const double dataWeight = oldRows > header ? t->rowWeights.back()
+          : t->rowWeights[header - 1] * style.textHeightInches / std::max(style.headerTextHeightInches, 1.0e-6);
       t->rowWeights.resize(newRows, dataWeight);
-      float newSum = 0.f;
-      for (float weight : t->rowWeights) newSum += weight;
-      if (oldSum > 0.f) t->height *= newSum / oldSum;
+      double newSum = 0.0;
+      for (double weight : t->rowWeights) newSum += weight;
+      if (oldSum > 0.0) t->height *= newSum / oldSum;
     } else {
-      t->height *= static_cast<float>(newRows) / static_cast<float>(oldRows);
+      t->height *= static_cast<double>(newRows) / static_cast<double>(oldRows);
     }
     if (t->rowTextHeightsInches.size() == oldRows) t->rowTextHeightsInches.resize(newRows, style.textHeightInches);
-    if (t->cellTextHeightsInches.size() == oldRows * cols) t->cellTextHeightsInches.resize(newRows * cols, 0.f);
+    if (t->cellTextHeightsInches.size() == oldRows * cols) t->cellTextHeightsInches.resize(newRows * cols, 0.0);
   }
   t->cells.resize(header * cols);
   t->cells.insert(t->cells.end(), dataCells.begin(), dataCells.end());
   if (style.civilStyleName.empty() && style.columnWidths.empty()) {
-    const float mupi = modelUnitsPerPlottedInch > 1.e-6f ? modelUnitsPerPlottedInch : 1.f;
+    const double mupi = modelUnitsPerPlottedInch > 1.e-6f ? modelUnitsPerPlottedInch : 1.f;
     CadTableFitColumnWeightsFromContent(t, mupi);
-    float sum = 0.f;
-    for (float weight : t->columnWeights) sum += weight;
-    t->width = std::max(static_cast<float>(cols) * style.columnWidthInches * mupi, sum);
+    double sum = 0.0;
+    for (double weight : t->columnWeights) sum += weight;
+    t->width = std::max(static_cast<double>(cols) * style.columnWidthInches * mupi, sum);
   }
 }
 

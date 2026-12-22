@@ -4,8 +4,8 @@
 ///
 /// Plain free functions per entity kind taking a `SimilarityTransform` in `double`, plus exact 3D
 /// bounding boxes, duplication (for COPY = duplicate-then-transform), and store-wide kind/attribute
-/// iteration. Computations run in `double`; float storage fields (normals, arc angles, bulges) are
-/// rounded once on write.
+/// iteration. Everything runs and is stored in `double`, except imported mesh vertices and normals,
+/// which are rounded once on write.
 ///
 /// Covers every kind Document owns. Kinds owned by other systems (feature lines, surfaces, point
 /// clouds, plus survey points, alignments and PDF underlays) are added by Commands through those
@@ -43,8 +43,8 @@ inline constexpr double kTwoPi = 2.0 * kPi;
 
 /// Snaps a normal that is already within `1e-12` of world `+Z` to exact `(0, 0, 1)` when the input
 /// was flat, so flat entities stay bit-identical through plan transforms and save/reload (REQ-312).
-inline void StoreUnitNormal(const ray3d::Vec3& n, bool wasFlat, float* outNx, float* outNy,
-                            float* outNz) {
+inline void StoreUnitNormal(const ray3d::Vec3& n, bool wasFlat, double* outNx, double* outNy,
+                            double* outNz) {
   if (wasFlat && std::fabs(n.x) <= 1e-12 && std::fabs(n.y) <= 1e-12 &&
       std::fabs(n.z - 1.0) <= 1e-12) {
     *outNx = kFlatNormalX;
@@ -52,12 +52,12 @@ inline void StoreUnitNormal(const ray3d::Vec3& n, bool wasFlat, float* outNx, fl
     *outNz = kFlatNormalZ;
     return;
   }
-  *outNx = static_cast<float>(n.x);
-  *outNy = static_cast<float>(n.y);
-  *outNz = static_cast<float>(n.z);
+  *outNx = n.x;
+  *outNy = n.y;
+  *outNz = n.z;
 }
 
-inline void SyncPolylineNormalVec(std::vector<float>& normals, std::size_t vertexCount) {
+inline void SyncPolylineNormalVec(std::vector<double>& normals, std::size_t vertexCount) {
   const std::size_t want = vertexCount * 3;
   if (normals.size() > want) {
     normals.resize(want);
@@ -116,11 +116,11 @@ inline void ExpandBoundsWithArc3d(EntityBounds3d& b, const ucs::Ucs& plane, doub
 
 /// Exact 3D AABB of a single polyline segment `a -> b` carrying DXF \p bulge in plane normal `(nx,ny,nz)`.
 inline void ExpandBoundsWithPolylineSegment(EntityBounds3d& out, const ray3d::Vec3& a,
-                                            const ray3d::Vec3& b, float bulge, float nx, float ny,
-                                            float nz) {
+                                            const ray3d::Vec3& b, double bulge, double nx, double ny,
+                                            double nz) {
   out.expand(a);
   out.expand(b);
-  if (!(std::fabs(bulge) > 1e-12f) || !std::isfinite(bulge))
+  if (!(std::fabs(bulge) > 1e-12) || !std::isfinite(bulge))
     return;
   if (IsFlatNormal(nx, ny, nz)) {
     const BulgeArcSpan span = BulgeArc(a.x, a.y, b.x, b.y, static_cast<double>(bulge));
@@ -292,14 +292,14 @@ inline bool TransformCircle(CadEntityStore& store, std::size_t index, const Simi
   store.setCircle(index, CadCircleRecord{nc.x, nc.y, nc.z, c.r * xf.scale()});
 
   if (!xf.isIdentityRotation()) {
-    float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+    double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
     CircleNormalAt(store.userCircleNormals, index, &nx, &ny, &nz);
     const bool wasFlat = IsFlatNormal(nx, ny, nz);
     const ray3d::Vec3 nn =
         xf.applyUnitDirection({static_cast<double>(nx), static_cast<double>(ny),
                                static_cast<double>(nz)});
     if (ray3d::Length(nn) > 0.5) {
-      float outNx = kFlatNormalX, outNy = kFlatNormalY, outNz = kFlatNormalZ;
+      double outNx = kFlatNormalX, outNy = kFlatNormalY, outNz = kFlatNormalZ;
       entityops_detail::StoreUnitNormal(nn, wasFlat, &outNx, &outNy, &outNz);
       if (index >= store.userCircleNormals.size() / 3 && !IsFlatNormal(outNx, outNy, outNz))
         EnsureCircleNormals(store.userCircleNormals, store.circleCount());
@@ -345,7 +345,7 @@ inline bool TransformArc(CadEntityStore& store, std::size_t index, const Similar
     const ray3d::Vec3 anchorMapped = xf.applyPoint(anchorWorld);
     const ucs::Point2D local = ucs::WorldToPlane(CurvePlane(a), anchorMapped);
     if (std::hypot(local.x, local.y) > 1e-12)
-      a.startRad = static_cast<float>(std::atan2(local.y, local.x));
+      a.startRad = std::atan2(local.y, local.x);
   }
   return true;
 }
@@ -367,7 +367,7 @@ inline bool TransformPolyline(CadEntityStore& store, std::size_t index,
   if (!xf.isPlanarZ()) {
     for (int vi = v0; vi < v1; ++vi) {
       const std::size_t k = static_cast<std::size_t>(vi);
-      if (k < store.userPolylineVertsBulge.size() && store.userPolylineVertsBulge[k] != 0.f)
+      if (k < store.userPolylineVertsBulge.size() && store.userPolylineVertsBulge[k] != 0.0)
         return false;
     }
   }
@@ -377,7 +377,7 @@ inline bool TransformPolyline(CadEntityStore& store, std::size_t index,
     const ray3d::Vec3 p = xf.applyPoint({v.x, v.y, v.z});
     store.setVertex(k, CadPolyVertex{p.x, p.y, p.z});
     if (xf.isReflection() && k < store.userPolylineVertsBulge.size() &&
-        store.userPolylineVertsBulge[k] != 0.f) {
+        store.userPolylineVertsBulge[k] != 0.0) {
       store.userPolylineVertsBulge[k] = -store.userPolylineVertsBulge[k];
     }
   }
@@ -400,25 +400,25 @@ inline bool TransformPolyline(CadDrawingEntityStore& store, std::size_t index,
     const ray3d::Vec3 p = xf.applyPoint({v.x, v.y, v.z});
     store.setVertex(k, CadPolyVertex{p.x, p.y, p.z});
 
-    const float bulge =
-        k < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[k] : 0.f;
-    if (xf.isReflection() && k < store.userPolylineVertsBulge.size() && bulge != 0.f)
+    const double bulge =
+        k < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[k] : 0.0;
+    if (xf.isReflection() && k < store.userPolylineVertsBulge.size() && bulge != 0.0)
       store.userPolylineVertsBulge[k] = -bulge;
 
     if (updateNormals) {
       const bool haveNormal = k < store.userPolylineVertsNormal.size() / 3;
       const std::size_t nk = k * 3;
-      const float nx = haveNormal ? store.userPolylineVertsNormal[nk + 0] : kFlatNormalX;
-      const float ny = haveNormal ? store.userPolylineVertsNormal[nk + 1] : kFlatNormalY;
-      const float nz = haveNormal ? store.userPolylineVertsNormal[nk + 2] : kFlatNormalZ;
+      const double nx = haveNormal ? store.userPolylineVertsNormal[nk + 0] : kFlatNormalX;
+      const double ny = haveNormal ? store.userPolylineVertsNormal[nk + 1] : kFlatNormalY;
+      const double nz = haveNormal ? store.userPolylineVertsNormal[nk + 2] : kFlatNormalZ;
       const bool wasFlat = IsFlatNormal(nx, ny, nz);
       // Straight segments never consult their normal (cadblock.hpp), so only transform normals
       // that carry a bulge or are already tilted.
-      if (bulge != 0.f || !wasFlat) {
+      if (bulge != 0.0 || !wasFlat) {
         const ray3d::Vec3 nn = xf.applyUnitDirection(
             {static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz)});
         if (ray3d::Length(nn) > 0.5) {
-          float outNx = kFlatNormalX, outNy = kFlatNormalY, outNz = kFlatNormalZ;
+          double outNx = kFlatNormalX, outNy = kFlatNormalY, outNz = kFlatNormalZ;
           entityops_detail::StoreUnitNormal(nn, wasFlat, &outNx, &outNy, &outNz);
           if (!haveNormal && !IsFlatNormal(outNx, outNy, outNz))
             entityops_detail::SyncPolylineNormalVec(store.userPolylineVertsNormal,
@@ -480,7 +480,7 @@ inline bool TransformPoint(CadDrawingEntityStore& store, std::size_t index,
   const double r = std::fabs(c.r);
   if (!(r > 1e-12) || !std::isfinite(r))
     return b;
-  float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+  double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
   CircleNormalAt(store.userCircleNormals, index, &nx, &ny, &nz);
   const ray3d::Vec3 n =
       ray3d::Normalize({static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz)});
@@ -531,8 +531,8 @@ inline bool TransformPoint(CadDrawingEntityStore& store, std::size_t index,
     const std::size_t ib = static_cast<std::size_t>(v0 + ((s + 1) % nv));
     const CadPolyVertex va = store.vertex(ia);
     const CadPolyVertex vb = store.vertex(ib);
-    const float bulge =
-        ia < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[ia] : 0.f;
+    const double bulge =
+        ia < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[ia] : 0.0;
     entityops_detail::ExpandBoundsWithPolylineSegment(
         b, {va.x, va.y, va.z}, {vb.x, vb.y, vb.z}, bulge, kFlatNormalX, kFlatNormalY, kFlatNormalZ);
   }
@@ -558,9 +558,9 @@ inline bool TransformPoint(CadDrawingEntityStore& store, std::size_t index,
     const std::size_t ib = static_cast<std::size_t>(v0 + ((s + 1) % nv));
     const CadPolyVertex va = store.vertex(ia);
     const CadPolyVertex vb = store.vertex(ib);
-    const float bulge =
-        ia < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[ia] : 0.f;
-    float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+    const double bulge =
+        ia < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[ia] : 0.0;
+    double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
     if (ia < store.userPolylineVertsNormal.size() / 3) {
       nx = store.userPolylineVertsNormal[ia * 3 + 0];
       ny = store.userPolylineVertsNormal[ia * 3 + 1];
@@ -655,7 +655,7 @@ inline bool TransformPoint(CadDrawingEntityStore& store, std::size_t index,
   if (index >= n0)
     return {};
   const CadCircleRecord c = store.circle(index);
-  float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+  double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
   CircleNormalAt(store.userCircleNormals, index, &nx, &ny, &nz);
   entityops_detail::PadAttrs(store.userCircleAttrs, n0);
   EnsureCircleNormals(store.userCircleNormals, n0);
@@ -690,11 +690,11 @@ inline bool TransformPoint(CadDrawingEntityStore& store, std::size_t index,
     return {};
 
   std::vector<CadPolyVertex> verts;
-  std::vector<float> bulges;
+  std::vector<double> bulges;
   verts.reserve(static_cast<std::size_t>(nv));
   const bool keepBulge = !store.userPolylineVertsBulge.empty();
   if (keepBulge) {
-    store.userPolylineVertsBulge.resize(vertsBefore, 0.f);
+    store.userPolylineVertsBulge.resize(vertsBefore, 0.0);
     bulges.reserve(static_cast<std::size_t>(nv));
   }
   for (int vi = v0; vi < v1; ++vi) {
@@ -728,7 +728,7 @@ inline bool TransformPoint(CadDrawingEntityStore& store, std::size_t index,
     return {};
   const std::size_t vertsBefore = store.vertexCount();
   const bool keepNormal = !store.userPolylineVertsNormal.empty();
-  std::vector<float> copiedNormals;
+  std::vector<double> copiedNormals;
   if (keepNormal) {
     entityops_detail::SyncPolylineNormalVec(store.userPolylineVertsNormal, vertsBefore);
     copiedNormals.reserve(static_cast<std::size_t>(v1 - v0) * 3);
@@ -834,7 +834,7 @@ struct PlanarParts {
 
 /// True when a direction reads forwards: rightwards, or straight up. Straight down reads backwards.
 [[nodiscard]] inline bool ReadsForwards(double x, double y) {
-  // A component this small is zero: text angles are stored as floats, so 90 degrees reads back as
+  // A component this small is zero: drawings saved while text angles were floats hold 90 degrees as
   // 1.5707964, whose cosine is -4.4e-8.
   constexpr double kZero = 1e-6;
   return x > kZero || (x >= -kZero && y > 0.0);
@@ -910,26 +910,26 @@ inline void MapXyzTriplets(const SimilarityTransform& xf, Vec& xyz) {
 /// top for bottom, it swaps rows. Either way the frame lands on the mirror image of the old one.
 inline void TransformMtextFrame(CadAnnotation& a, const SimilarityTransform& xf, const PlanarParts& p,
                                 double ucsAngle) {
-  const float s = static_cast<float>(p.scale);
+  const double s = p.scale;
   if (!p.reflected) {
-    CadMtextTransform(a, [&](float* x, float* y) { MapPlanPoint(xf, x, y); },
-                      static_cast<float>(p.angle), s);
+    CadMtextTransform(a, [&](double* x, double* y) { MapPlanPoint(xf, x, y); },
+                      static_cast<double>(p.angle), s);
     return;
   }
-  const float w = CadMtextFrameWidth(a) * s;
-  const float h = CadMtextFrameHeight(a) * s;
+  const double w = CadMtextFrameWidth(a) * s;
+  const double h = CadMtextFrameHeight(a) * s;
   CadMtextSyncInsertion(a);
   MapPlanPoint(xf, &a.insX, &a.insY);
   const double a0 = static_cast<double>(a.rotationRad);
   const bool endForEnd = MirrorFlipsTextEndForEnd(p, a0, ucsAngle);
-  a.rotationRad = static_cast<float>(endForEnd ? MirroredReadableAngle(p, a0) : CadAngNormalizeMinusPiToPi(p.angle - a0));
+  a.rotationRad = endForEnd ? MirroredReadableAngle(p, a0) : CadAngNormalizeMinusPiToPi(p.angle - a0);
   a.mtextAttach = endForEnd ? MirroredMtextAttachment(a.mtextAttach) : MirroredMtextAttachmentRows(a.mtextAttach);
   CadMtextPlaceFrame(a, w, h);
 }
 
-inline void ScalePlottedHeight(float* plottedHeightInches, double s) {
+inline void ScalePlottedHeight(double* plottedHeightInches, double s) {
   if (s != 1.0)
-    *plottedHeightInches = std::max(static_cast<float>(*plottedHeightInches * s), 1.e-6f);
+    *plottedHeightInches = std::max(*plottedHeightInches * s, 1.0e-6);
 }
 
 /// AutoCAD 2025 (tools/autocad-transform-oracle/): a linear dimension's angle (group 50) turns with
@@ -959,7 +959,7 @@ inline void TransformDimLinear(CadAnnotation& a, const SimilarityTransform& xf) 
     t -= kPi;
   while (t <= -kPi / 2.0 + 1e-9)
     t += kPi;
-  a.rotationRad = static_cast<float>(t);
+  a.rotationRad = t;
 }
 
 inline void TransformDimAligned(CadAnnotation& a, const SimilarityTransform& xf, const PlanarParts& p) {
@@ -972,7 +972,7 @@ inline void TransformDimAligned(CadAnnotation& a, const SimilarityTransform& xf,
   a.dimSignedOffset *= p.reflected ? -p.scale : p.scale;
   const double vx = a.dimExt2X - a.dimExt1X, vy = a.dimExt2Y - a.dimExt1Y;
   if (std::hypot(vx, vy) >= 1.e-8)
-    a.rotationRad = CadDimReadableTextRotation(static_cast<float>(std::atan2(vy, vx)));
+    a.rotationRad = CadDimReadableTextRotation(std::atan2(vy, vx));
 }
 
 inline void TransformDimAngular(CadAnnotation& a, const SimilarityTransform& xf, const PlanarParts& p) {
@@ -985,8 +985,8 @@ inline void TransformDimAngular(CadAnnotation& a, const SimilarityTransform& xf,
 
 /// Any other annotation kind: the insertion and the four box corners map, and the box is refitted.
 inline void TransformAnnotationBox(CadAnnotation& a, const SimilarityTransform& xf) {
-  float xs[4] = {a.boxMinX, a.boxMaxX, a.boxMaxX, a.boxMinX};
-  float ys[4] = {a.boxMinY, a.boxMinY, a.boxMaxY, a.boxMaxY};
+  double xs[4] = {a.boxMinX, a.boxMaxX, a.boxMaxX, a.boxMinX};
+  double ys[4] = {a.boxMinY, a.boxMinY, a.boxMaxY, a.boxMaxY};
   for (int i = 0; i < 4; ++i)
     MapPlanPoint(xf, &xs[i], &ys[i]);
   a.boxMinX = *std::min_element(xs, xs + 4);
@@ -1019,8 +1019,8 @@ inline void BlockEulerFromMatrix(const double m[3][3], CadBlockXform* x) {
   } else {
     a = std::atan2(m[2][1], m[1][1]);  // gimbal lock: fold the Z turn into X
   }
-  x->rotX = static_cast<float>(a);
-  x->rotY = static_cast<float>(b);
+  x->rotX = a;
+  x->rotY = b;
   x->rotZ = c;
 }
 
@@ -1164,8 +1164,8 @@ inline bool TransformEllipse(CadEntityStore& store, std::size_t index, const Sim
   if (ray3d::Length(n2) > 0.5)
     entityops_detail::StoreUnitNormal(n2, wasFlat, &e.nx, &e.ny, &e.nz);
   const ucs::Ucs plane = CurvePlane(e);
-  e.majVx = static_cast<float>(ray3d::Dot(u2, plane.xAxis));
-  e.majVy = static_cast<float>(ray3d::Dot(u2, plane.yAxis));
+  e.majVx = ray3d::Dot(u2, plane.xAxis);
+  e.majVy = ray3d::Dot(u2, plane.yAxis);
   if (xf.isReflection() && !EllipseIsFullTurn(e))
     e.startRad = -(e.startRad + e.sweepRad);
   return true;
@@ -1212,7 +1212,7 @@ namespace entityops_detail {
 /// MIRRTEXT 0 flip measured in the plane, so ROTATE3D 90 about Y takes 30-degree TEXT at (16,12)
 /// to normal (1,0,0), insertion (12,-16) and 300 degrees, as AutoCAD stores groups 210, 10 and 50.
 /// Returns the planar similarity; \p a then holds its new normal and elevation.
-[[nodiscard]] inline SimilarityTransform PlaneMove(float* nx, float* ny, float* nz, float* insZ, const ucs::Ucs& u0,
+[[nodiscard]] inline SimilarityTransform PlaneMove(double* nx, double* ny, double* nz, double* insZ, const ucs::Ucs& u0,
                                                    const SimilarityTransform& xf);
 
 [[nodiscard]] inline SimilarityTransform PlaneMoveOfText(CadAnnotation& a, const SimilarityTransform& xf) {
@@ -1221,7 +1221,7 @@ namespace entityops_detail {
 
 /// \ref PlaneMoveOfText for anything that keeps a plane normal, an elevation along it and plane
 /// coordinates in the Arbitrary Axis frame \p u0 (a tilted table, issue #1700).
-[[nodiscard]] inline SimilarityTransform PlaneMove(float* nx, float* ny, float* nz, float* insZ, const ucs::Ucs& u0,
+[[nodiscard]] inline SimilarityTransform PlaneMove(double* nx, double* ny, double* nz, double* insZ, const ucs::Ucs& u0,
                                                    const SimilarityTransform& xf) {
   const ray3d::Vec3 o0 = ray3d::Scale(u0.zAxis, static_cast<double>(*insZ));  // the plane's origin point
   ray3d::Vec3 n1 = xf.applyUnitDirection(u0.zAxis);
@@ -1236,15 +1236,15 @@ namespace entityops_detail {
   const SimilarityTransform s2 =
       PlanarSimilarity(ray3d::Dot(ex, u1.xAxis), ray3d::Dot(ey, u1.xAxis), ray3d::Dot(ex, u1.yAxis), ray3d::Dot(ey, u1.yAxis),
                        ray3d::Dot(o1, u1.xAxis), ray3d::Dot(o1, u1.yAxis));
-  *nx = static_cast<float>(n1.x);
-  *ny = static_cast<float>(n1.y);
-  *nz = static_cast<float>(n1.z);
+  *nx = n1.x;
+  *ny = n1.y;
+  *nz = n1.z;
   if (n1.x == 0.0 && n1.y == 0.0 && n1.z == 1.0) {
-    *nx = 0.f;
-    *ny = 0.f;
-    *nz = 1.f;
+    *nx = 0.0;
+    *ny = 0.0;
+    *nz = 1.0;
   }
-  *insZ = static_cast<float>(ray3d::Dot(o1, u1.zAxis));
+  *insZ = ray3d::Dot(o1, u1.zAxis);
   return s2;
 }
 
@@ -1261,11 +1261,11 @@ inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index,
   if (CadAnnotationTilted(a0) || !xf.isPlanarZ()) {
     // Out of plan (issue #1700): move the plane, then apply the plane's own planar move, below.
     const SimilarityTransform s2 = entityops_detail::PlaneMoveOfText(a0, xf);
-    const float elevation = a0.insZ;
-    const float n[3] = {a0.nx, a0.ny, a0.nz};
-    a0.nx = 0.f;  // in its own plane's coordinates the text is in plan: the planar branch below
-    a0.ny = 0.f;
-    a0.nz = 1.f;
+    const double elevation = a0.insZ;
+    const double n[3] = {a0.nx, a0.ny, a0.nz};
+    a0.nx = 0.0;  // in its own plane's coordinates the text is in plan: the planar branch below
+    a0.ny = 0.0;
+    a0.nz = 1.0;
     const bool ok = TransformAnnotation(store, index, s2, ctx);
     CadAnnotation& a = store.cadAnnotations[index];
     a.insZ = elevation;
@@ -1289,7 +1289,7 @@ inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index,
       const double rot = static_cast<double>(a.rotationRad);
       double fx = a.insX, fy = a.insY;
       if (entityops_detail::MirrorFlipsTextEndForEnd(p, rot)) {
-        const double w = ctx.textWidth ? ctx.textWidth(a) : CadTextEstimatedWidth(a.text, static_cast<float>(h));
+        const double w = ctx.textWidth ? ctx.textWidth(a) : CadTextEstimatedWidth(a.text, h);
         fx += w * std::cos(rot);
         fy += w * std::sin(rot);
       } else {
@@ -1297,12 +1297,12 @@ inline bool TransformAnnotation(CadDrawingEntityStore& store, std::size_t index,
         fy += h * std::cos(rot);
       }
       MapPlanPoint(xf, &fx, &fy);
-      a.insX = static_cast<float>(fx);
-      a.insY = static_cast<float>(fy);
-      a.rotationRad = static_cast<float>(entityops_detail::MirroredTextAngle(p, rot));
+      a.insX = fx;
+      a.insY = fy;
+      a.rotationRad = entityops_detail::MirroredTextAngle(p, rot);
     } else {
       MapPlanPoint(xf, &a.insX, &a.insY);
-      a.rotationRad = static_cast<float>(static_cast<double>(a.rotationRad) + p.angle);
+      a.rotationRad = static_cast<double>(a.rotationRad) + p.angle;
     }
     break;
   case CadAnnotation::Kind::Mtext:
@@ -1352,28 +1352,28 @@ inline bool TransformTable(CadDrawingEntityStore& store, std::size_t index, cons
     if (turnsBack) {
       // Its rows would read more than 90 degrees from before (in the drawing, not in its plane's frame,
       // which may turn too): turned end for end, its insertion the mirror image of its top-right corner.
-      float trx = 0.f, try_ = 0.f;
-      CadTableLocalToPlane(t, std::max(t.width, 1.e-3f), 0.f, &trx, &try_);
+      double trx = 0.0, try_ = 0.0;
+      CadTableLocalToPlane(t, std::max(t.width, 1.0e-3), 0.0, &trx, &try_);
       entityops_detail::MapPlanPoint(pxf, &trx, &try_);
       t.insX = trx;
       t.insY = try_;
-      t.rotationRad = static_cast<float>(entityops_detail::MirroredReadableAngle(p, before));
+      t.rotationRad = entityops_detail::MirroredReadableAngle(p, before);
     } else {
       // Otherwise it keeps its mirrored direction and its rows run the other way from its insertion.
       // Exactly 90 degrees is here: AutoCAD's own answer there is rounding noise.
       entityops_detail::MapPlanPoint(pxf, &t.insX, &t.insY);
-      t.rotationRad = static_cast<float>(CadAngNormalizeMinusPiToPi(mirrored));
+      t.rotationRad = CadAngNormalizeMinusPiToPi(mirrored);
       t.localYFlipped = !t.localYFlipped;
     }
   } else {
     entityops_detail::MapPlanPoint(pxf, &t.insX, &t.insY);
-    t.rotationRad = static_cast<float>(static_cast<double>(t.rotationRad) + p.angle);
+    t.rotationRad = static_cast<double>(t.rotationRad) + p.angle;
   }
   if (p.scale != 1.0) {
-    const float s = static_cast<float>(p.scale);
-    t.width = std::max(t.width * s, 1.e-3f);
-    t.height = std::max(t.height * s, 1.e-3f);
-    t.plottedHeightInches = std::max(t.plottedHeightInches * s, 1.e-6f);
+    const double s = p.scale;
+    t.width = std::max(t.width * s, 1.0e-3);
+    t.height = std::max(t.height * s, 1.0e-3);
+    t.plottedHeightInches = std::max(t.plottedHeightInches * s, 1.0e-6);
   }
   return true;
 }
@@ -1386,7 +1386,7 @@ inline bool TransformBlockRef(CadDrawingEntityStore& store, std::size_t index, c
     return false;
   CadBlockXform& x = store.cadBlockRefs[index].xf;
   entityops_detail::MapPoint3(xf, &x.x, &x.y, &x.z);
-  if (xf.isPlanarZ() && x.rotX == 0.f && x.rotY == 0.f) {
+  if (xf.isPlanarZ() && x.rotX == 0.0 && x.rotY == 0.0) {
     const entityops_detail::PlanarParts p = entityops_detail::DecomposePlanar(xf);
     if (p.reflected) {
       // M(phi) * Rz(r) = Rz(2*phi + pi - r) * diag(-1, 1).
@@ -1412,9 +1412,9 @@ inline bool TransformBlockRef(CadDrawingEntityStore& store, std::size_t index, c
   }
   if (xf.scale() != 1.0) {
     const double s = xf.scale();
-    x.sx = static_cast<float>(static_cast<double>(x.sx) * s);
-    x.sy = static_cast<float>(static_cast<double>(x.sy) * s);
-    x.sz = static_cast<float>(static_cast<double>(x.sz) * s);
+    x.sx = static_cast<double>(x.sx) * s;
+    x.sy = static_cast<double>(x.sy) * s;
+    x.sz = static_cast<double>(x.sz) * s;
   }
   return true;
 }
@@ -1448,7 +1448,7 @@ inline bool TransformFilledRegion(CadDrawingEntityStore& store, std::size_t inde
     }
   }
   if (xf.scale() != 1.0)
-    fr.patternScale = static_cast<float>(static_cast<double>(fr.patternScale) * xf.scale());
+    fr.patternScale = static_cast<double>(fr.patternScale) * xf.scale();
   return true;
 }
 
@@ -1544,7 +1544,7 @@ inline bool TransformMultileader(CadDrawingEntityStore& store, std::size_t index
   CadMultileader& ml = store.cadMultileaders[index];
   const entityops_detail::PlanarParts p = entityops_detail::DecomposePlanar(xf);
   entityops_detail::MapXyzTriplets(xf, ml.pathXyz);
-  for (std::vector<float>& branch : ml.extraLeaderPaths)
+  for (std::vector<double>& branch : ml.extraLeaderPaths)
     entityops_detail::MapXyzTriplets(xf, branch);
   if (CadAnnotationTilted(ml.label) || !xf.isPlanarZ()) {
     // The plane moves; in its own coordinates the label takes the plane's planar move.
@@ -1556,7 +1556,7 @@ inline bool TransformMultileader(CadDrawingEntityStore& store, std::size_t index
   }
   entityops_detail::ScalePlottedHeight(&ml.label.plottedHeightInches, p.scale);
   if (p.scale != 1.0) {
-    const float s = static_cast<float>(p.scale);
+    const double s = p.scale;
     ml.arrowSizeWorld *= s;
     ml.labelWidthWorld *= s;
     ml.labelHeightWorld *= s;
@@ -1573,7 +1573,7 @@ inline bool TransformPositionMarker(CadDrawingEntityStore& store, std::size_t in
   const ray3d::Vec3 d = ray3d::Sub(xf.applyPoint(p0), p0);
   // Add the double displacement to each stored value and round once, so a label at state-plane
   // coordinates stays with its marker even when the move brings it near the origin.
-  const auto add = [](float* v, double delta) { *v = static_cast<float>(static_cast<double>(*v) + delta); };
+  const auto add = [](double* v, double delta) { *v = static_cast<double>(static_cast<double>(*v) + delta); };
   m.x += d.x;
   m.y += d.y;
   add(&m.z, d.z);
@@ -1655,9 +1655,9 @@ inline bool TransformPositionMarker(CadDrawingEntityStore& store, std::size_t in
   if (index >= store.cadTables.size())
     return b;
   const CadTable& t = store.cadTables[index];
-  const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
-  const float lx[4] = {0.f, w, w, 0.f};
-  const float ly[4] = {0.f, 0.f, h, h};
+  const double w = std::max(t.width, 1.0e-3), h = std::max(t.height, 1.0e-3);
+  const double lx[4] = {0.0, w, w, 0.0};
+  const double ly[4] = {0.0, 0.0, h, h};
   for (int i = 0; i < 4; ++i)
     b.expand(CadTableLocalToPoint3(t, lx[i], ly[i]));
   return b;
@@ -1669,8 +1669,8 @@ struct EntityBoundsContext {
   /// The drawing scale, in model units per plotted inch: it sets annotation text height.
   float modelUnitsPerPlottedInch = 1.f;
   /// A Position Marker's circle radius in world units; it follows the annotation scale.
-  float positionMarkerRadius = 0.f;
-  float annotationFactor = 1.f;
+  double positionMarkerRadius = 0.0;
+  double annotationFactor = 1.0;
 };
 
 /// The annotation's plan box (\ref CadAnnotationRoughBounds) at its insertion elevation.
@@ -1681,9 +1681,9 @@ struct EntityBoundsContext {
     return b;
   const CadAnnotation& stored = store.cadAnnotations[index];
   const bool text = stored.kind == CadAnnotation::Kind::Text || stored.kind == CadAnnotation::Kind::Mtext;
-  const float factor = text && stored.annotative ? ctx.annotationFactor : 1.f;
+  const double factor = text && stored.annotative ? ctx.annotationFactor : 1.0;
   const CadAnnotation a = stored.surveyPointLabelForId >= 0 ? stored : CadMtextScaledFrame(stored, factor);
-  const float textMup = ctx.modelUnitsPerPlottedInch * factor;
+  const double textMup = ctx.modelUnitsPerPlottedInch * factor;
   if (CadAnnotationTilted(a) && (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
                                  a.kind == CadAnnotation::Kind::DimAngular)) {
     // A tilted dimension (issue #1700): its box in its own plane, where its corners stand, and its
@@ -1693,10 +1693,10 @@ struct EntityBoundsContext {
     b.expand(CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y));
     b.expand(CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y));
     CadAnnotation inPlane = a;
-    inPlane.nx = 0.f;
-    inPlane.ny = 0.f;
-    inPlane.nz = 1.f;
-    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    inPlane.nx = 0.0;
+    inPlane.ny = 0.0;
+    inPlane.nz = 1.0;
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
     CadAnnotationRoughBounds(inPlane, ctx.modelUnitsPerPlottedInch, &x0, &y0, &x1, &y1);
     b.expand(CadAnnotationPlaneToLocal(a, x0, y0));
     b.expand(CadAnnotationPlaneToLocal(a, x1, y0));
@@ -1705,7 +1705,7 @@ struct EntityBoundsContext {
     return b;
   }
   if (CadAnnotationTilted(a)) {  // the text's quad where it stands in its own plane (issue #1700)
-    float xs[4], ys[4];
+    double xs[4], ys[4];
     CadTextAnnotationQuad(a, CadAnnotationHeightWorld(a, textMup), xs, ys);
     ray3d::Vec3 q[4];
     CadAnnotationQuadToLocal(a, xs, ys, q);
@@ -1713,7 +1713,7 @@ struct EntityBoundsContext {
       b.expand(p);
     return b;
   }
-  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
   CadAnnotationRoughBounds(a, textMup, &mnX, &mnY, &mxX, &mxY);
   b.expand({mnX, mnY, a.insZ});
   b.expand({mxX, mxY, a.insZ});
@@ -1727,7 +1727,7 @@ struct EntityBoundsContext {
   if (index >= store.cadBlockRefs.size())
     return b;
   const CadBlockRef& ref = store.cadBlockRefs[index];
-  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
   CadBlockWorldAabb(store.blockDefs, ref, &mnX, &mnY, &mxX, &mxY);
   b.expand({mnX, mnY, ref.xf.z});
   b.expand({mxX, mxY, ref.xf.z});
@@ -1755,7 +1755,7 @@ struct EntityBoundsContext {
   if (index >= store.cadMultileaders.size())
     return b;
   const CadMultileader& ml = store.cadMultileaders[index];
-  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
   CadMultileaderLocalBox(ml, &mnX, &mnY, &mxX, &mxY, ctx.annotationFactor);
   double mnZ = ml.label.insZ, mxZ = ml.label.insZ;
   if (CadAnnotationTilted(ml.label)) {  // the label's frame where it stands (issue #1700)
@@ -1767,14 +1767,14 @@ struct EntityBoundsContext {
       mxZ = std::max(mxZ, v.z);
     }
   }
-  const auto growZ = [&](const std::vector<float>& path) {
+  const auto growZ = [&](const std::vector<double>& path) {
     for (std::size_t i = 2; i < path.size(); i += 3) {
       mnZ = std::min(mnZ, static_cast<double>(path[i]));
       mxZ = std::max(mxZ, static_cast<double>(path[i]));
     }
   };
   growZ(ml.pathXyz);
-  for (const std::vector<float>& branch : ml.extraLeaderPaths)
+  for (const std::vector<double>& branch : ml.extraLeaderPaths)
     growZ(branch);
   b.expand({mnX, mnY, mnZ});
   b.expand({mxX, mxY, mxZ});
@@ -1788,7 +1788,7 @@ struct EntityBoundsContext {
   if (index >= store.cadPositionMarkers.size())
     return b;
   const CadPositionMarker& m = store.cadPositionMarkers[index];
-  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
   CadPositionMarkerBox(m, ctx.positionMarkerRadius, &mnX, &mnY, &mxX, &mxY);
   b.expand({mnX, mnY, m.z});
   b.expand({mxX, mxY, m.z});
@@ -2040,7 +2040,7 @@ template <class T>
     if (ix >= src.circleCount())
       return {};
     const std::size_t n0 = dst.circleCount();
-    float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+    double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
     CircleNormalAt(src.userCircleNormals, ix, &nx, &ny, &nz);
     entityops_detail::PadAttrs(dst.userCircleAttrs, n0);
     EnsureCircleNormals(dst.userCircleNormals, n0);
@@ -2069,7 +2069,7 @@ template <class T>
     const bool bulges = !src.userPolylineVertsBulge.empty() || !dst.userPolylineVertsBulge.empty();
     const bool normals = !src.userPolylineVertsNormal.empty() || !dst.userPolylineVertsNormal.empty();
     if (bulges)
-      dst.userPolylineVertsBulge.resize(vertsBefore, 0.f);
+      dst.userPolylineVertsBulge.resize(vertsBefore, 0.0);
     if (normals)
       entityops_detail::SyncPolylineNormalVec(dst.userPolylineVertsNormal, vertsBefore);
     for (int vi = v0; vi < v1; ++vi) {
@@ -2077,7 +2077,7 @@ template <class T>
       dst.pushVertex(src.vertex(k));
       if (bulges)
         dst.userPolylineVertsBulge.push_back(k < src.userPolylineVertsBulge.size() ? src.userPolylineVertsBulge[k]
-                                                                                  : 0.f);
+                                                                                  : 0.0);
       if (normals) {
         const bool has = k * 3 + 2 < src.userPolylineVertsNormal.size();
         dst.userPolylineVertsNormal.push_back(has ? src.userPolylineVertsNormal[k * 3] : kFlatNormalX);

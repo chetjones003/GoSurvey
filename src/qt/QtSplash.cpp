@@ -369,7 +369,7 @@ QPixmap Scene::Frame(qint64 elapsedMs, double progress, const QString& label) co
 
   painter.setPen(Neutral(17));
   painter.setFont(SplashFont(13));
-  painter.drawText(kLeft, kBarTop - 13, label);
+  painter.drawText(kLeft, static_cast<int>(kBarTop) - 13, label);
   painter.setPen(Qt::NoPen);
   const QRectF track(kLeft, kBarTop, kCardWidth - 2 * kLeft, kBarHeight);
   painter.setBrush(Neutral(7));

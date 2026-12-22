@@ -18,25 +18,20 @@ bool TryParseSegmentAngleLockCommand(AppCommandState& st, const std::string& lin
 ///
 /// A third number is the point's Z (REQ-354): `x,y,z`, or `@dx,dy,dz` measured from \p baseWorldZ
 /// (the work plane when null). It is published through AppCommandState::resolvedPointZ.
-bool ParseStoragePoint(AppCommandState& st, const std::string& raw, float* lx, float* ly, bool allowRelative,
-                       float baseLocalX, float baseLocalY, const float* baseWorldZ = nullptr);
-
-/// \ref ParseStoragePoint into a double store (issue #1668): the local coordinate is never narrowed
-/// to float, for values kept in double such as dimension definition points.
 bool ParseStoragePoint(AppCommandState& st, const std::string& raw, double* lx, double* ly, bool allowRelative,
-                       double baseLocalX, double baseLocalY, const float* baseWorldZ = nullptr);
+                       double baseLocalX, double baseLocalY, const double* baseWorldZ = nullptr);
 
 /// \ref ParseStoragePoint, additionally reporting the resolved point's world Z. Callers that are
 /// about to commit geometry want this: on a tilted UCS the work plane's elevation varies across it,
 /// so the point's own Z is the only correct answer (see AppCommandState::resolvedPointZ).
-bool ParseStoragePointZ(AppCommandState& st, const std::string& raw, float* lx, float* ly, double* outWorldZ,
-                        bool allowRelative, float baseLocalX, float baseLocalY, const float* baseWorldZ = nullptr);
+bool ParseStoragePointZ(AppCommandState& st, const std::string& raw, double* lx, double* ly, double* outWorldZ,
+                        bool allowRelative, double baseLocalX, double baseLocalY, const double* baseWorldZ = nullptr);
 
 /// Split a typed point into its two numbers and whether it carried a leading `@`, without deciding
 /// which frame those numbers are in. That separation is what lets one parser serve both frames.
 bool ParsePointComponents(const std::string& raw, double* a, double* b, bool* isRelative, bool allowRelative);
 
-bool ParseWorldPoint(const std::string& raw, float* ox, float* oy, bool allowRelative, float baseX, float baseY);
+bool ParseWorldPoint(const std::string& raw, double* ox, double* oy, bool allowRelative, double baseX, double baseY);
 
 /// Double-precision form, and the real implementation — the float overload above narrows its result.
 /// Prefer this wherever the value is destined for the local storage frame: narrowing before the
@@ -66,18 +61,10 @@ bool ParseWorldPointD(const std::string& raw, double* ox, double* oy, bool allow
 /// pass \p wz and use the value it comes back with instead of re-deriving Z from the raw cursor, or
 /// the lock silently fails to reach the render or the committed geometry even though \p wx / \p wy
 /// report a locked point.
-void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
-                                   bool ortho, float anchorZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float targetZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float* wz = nullptr);
-/// The double form LINE/POLYLINE drafting uses (ADR-054): the point and anchor keep full precision,
-/// so an ORTHO-locked axis is the anchor's exact coordinate and an unconstrained pick passes through
-/// unchanged. The float form above forwards to it.
-void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx,
-                                   double* wy, bool ortho, float anchorZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float targetZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float* wz = nullptr);
-
+void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx, double* wy,
+                                   bool ortho, double anchorZ = std::numeric_limits<double>::quiet_NaN(),
+                                   double targetZ = std::numeric_limits<double>::quiet_NaN(),
+                                   double* wz = nullptr);
 /// POLAR tracking (issue #154, REQ-154): snap the world pick onto the nearest polar ray around the
 /// anchor, measured in the active UCS's XY plane from +X. No-op unless \p polar and
 /// \ref AppCommandState::polarMode. Called from \ref ApplyOrthoConstrainFromAnchor; exposed for the
@@ -85,32 +72,24 @@ void ApplyOrthoConstrainFromAnchor(const AppCommandState& st, double anchorX, do
 ///
 /// \p anchorZ / \p targetZ — see \ref ApplyOrthoConstrainFromAnchor; the same edge-on-plane caveat
 /// applies here.
-void ApplyPolarConstrainFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
-                                   bool polar, float anchorZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float targetZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float* wz = nullptr);
-void ApplyPolarConstrainFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx,
-                                   double* wy, bool polar, float anchorZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float targetZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float* wz = nullptr);
-
+void ApplyPolarConstrainFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx, double* wy,
+                                   bool polar, double anchorZ = std::numeric_limits<double>::quiet_NaN(),
+                                   double targetZ = std::numeric_limits<double>::quiet_NaN(),
+                                   double* wz = nullptr);
 /// Piping ortho/polar compass (REQ-346): the PIPERUN counterpart of \ref ApplyPolarConstrainFromAnchor,
 /// snapping the next-vertex pick onto the nearest preset angle ray from the run's last committed
 /// vertex. Reuses REQ-108's own angle set (\ref AppCommandState::polarIncrementDeg /
 /// \c polarExtraAnglesDeg) rather than a second, piping-only list — deliberate, per D-2026-09-17-a —
 /// but is gated on its own toggle, \ref AppCommandState::pipeRunCompassOn, so turning it off does not
 /// touch ordinary POLAR tracking in other commands. No-op unless \p compass and \c pipeRunCompassOn.
-void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, float anchorX, float anchorY, float* wx, float* wy,
-                                   bool compass, float anchorZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float targetZ = std::numeric_limits<float>::quiet_NaN(),
-                                   float* wz = nullptr);
+void ApplyPipeRunCompassFromAnchor(const AppCommandState& st, double anchorX, double anchorY, double* wx, double* wy,
+                                   bool compass, double anchorZ = std::numeric_limits<double>::quiet_NaN(),
+                                   double targetZ = std::numeric_limits<double>::quiet_NaN(),
+                                   double* wz = nullptr);
 
 /// Snap pick onto anchor + t*(ux,uy). Negative \p t allowed unless \p forwardOnly.
-void ApplySegmentAngleLockToWorldPick(float anchorX, float anchorY, float lockUx, float lockUy, float* wx, float* wy,
+void ApplySegmentAngleLockToWorldPick(double anchorX, double anchorY, double lockUx, double lockUy, double* wx, double* wy,
                                       bool forwardOnly);
-void ApplySegmentAngleLockToWorldPick(double anchorX, double anchorY, double lockUx, double lockUy, double* wx,
-                                      double* wy, bool forwardOnly);
-
 /// True when ORTHO can compare plain world X/Y deltas: the World UCS in plan view. Any other UCS, or
 /// an orbited view, needs the screen-aware UCS path (\ref OrthoUcsDirectDistancePoint for typed
 /// distances).
@@ -132,15 +111,15 @@ bool OrthoUnitTowardUiCursorFromAnchor(const AppCommandState& st, double* ux, do
 bool OrthoUcsDirectDistancePoint(AppCommandState& st, double dist, double* outX, double* outY);
 
 /// Trimmed input parses as exactly one float (allows negative).
-bool ParseSingleFloatToken(const std::string& raw, float* out);
+bool ParseSingleFloatToken(const std::string& raw, double* out);
 
 /// Parse decimal degrees or `NdNmNs` / `NdNm` (e.g. 45d30m10s). Returns false if invalid.
-bool ParseAngleDegrees(const std::string& raw, float* degreesOut);
+bool ParseAngleDegrees(const std::string& raw, double* degreesOut);
 
 /// App angle convention: **north (+Y) = 0°, clockwise positive** (survey bearing).
-float MathAngleRadFromBearingCwNorthDeg(float bearingDegClockwiseFromNorth);
+double MathAngleRadFromBearingCwNorthDeg(double bearingDegClockwiseFromNorth);
 double MathAngleRadFromBearingCwNorthDegD(double bearingDegClockwiseFromNorth);
-float BearingCwNorthDegFromMathAngleRad(float mathAngleRadFromEastCcw);
+double BearingCwNorthDegFromMathAngleRad(double mathAngleRadFromEastCcw);
 double BearingCwNorthDegFromMathAngleRadD(double mathAngleRadFromEastCcw);
 
 /// Rotation (rad, CCW from +X / math \c atan2(dy,dx)) mapping reference segment ref1→ref2 onto new1→new2.

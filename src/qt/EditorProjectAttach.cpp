@@ -664,10 +664,10 @@ void EditorWindow::ShowPdfAttachDialog() {
     }
     std::snprintf(m_State.pdfAttachFilePath, sizeof(m_State.pdfAttachFilePath), "%s", utf8.constData());
     m_State.pdfAttachSelectedPage = page->value() - 1;
-    m_State.pdfAttachInsertX = static_cast<float>(x->value());
-    m_State.pdfAttachInsertY = static_cast<float>(y->value());
-    m_State.pdfAttachScale = static_cast<float>(scale->value());
-    m_State.pdfAttachRotDeg = static_cast<float>(rotation->value());
+    m_State.pdfAttachInsertX = x->value();
+    m_State.pdfAttachInsertY = y->value();
+    m_State.pdfAttachScale = scale->value();
+    m_State.pdfAttachRotDeg = rotation->value();
     m_State.pdfAttachRasterDpi = static_cast<float>(dpi->value());
     m_State.pdfAttachSpecifyInsert = specifyInsert->isChecked();
     m_State.pdfAttachSpecifyScale = specifyScale->isChecked();

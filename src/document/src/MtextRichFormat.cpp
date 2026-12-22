@@ -36,9 +36,9 @@ void BuildRuns(const std::string& wire, std::vector<RichRun>* outRuns) {
 }
 
 
-std::string Number(float v) {
+std::string Number(double v) {
   char buf[32];
-  std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
+  std::snprintf(buf, sizeof(buf), "%g", v);
   return buf;
 }
 

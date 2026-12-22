@@ -21,7 +21,7 @@ uint64_t DxfPaperLayoutEntityCount(const PaperLayout& L) {
   uint64_t nLeaderParts = 0;
   for (const CadMultileader& ml : L.paperMultileaders) {
     nLeaderParts += ml.pathXyz.size() / 3 + 1;
-    for (const std::vector<float>& branch : ml.extraLeaderPaths)
+    for (const std::vector<double>& branch : ml.extraLeaderPaths)
       nLeaderParts += branch.size() / 3;
   }
   // A table is written as its outline and dividers (LINEs) plus one text per cell.
@@ -198,9 +198,9 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     for (int vi = a; vi < b; ++vi) {
       rec.vertices.push_back({num(L.paperPolyVerts[static_cast<size_t>(vi) * 3]),
                               num(L.paperPolyVerts[static_cast<size_t>(vi) * 3 + 1])});
-      const float bg = static_cast<size_t>(vi) < L.paperPolyVertsBulge.size() ? L.paperPolyVertsBulge[static_cast<size_t>(vi)]
-                                                                             : 0.f;
-      rec.bulges.push_back(bg == 0.f ? std::string("0") : num(bg));
+      const double bg = static_cast<size_t>(vi) < L.paperPolyVertsBulge.size() ? L.paperPolyVertsBulge[static_cast<size_t>(vi)]
+                                                                             : 0.0;
+      rec.bulges.push_back(bg == 0.0 ? std::string("0") : num(bg));
     }
     std::vector<DxfOutPair> v;
     DxfAppendLwPolylineRecord(rec, &v);
@@ -250,7 +250,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     flat(v);
     flush(v);
   }
-  const auto exactText = [](float v) {  // a normal is an angle: every digit counts (REQ-312)
+  const auto exactText = [](double v) {  // a normal is an angle: every digit counts (REQ-312)
     return DxfFormatDouble(static_cast<double>(v));
   };
   for (size_t i = 0; i < L.paperTexts.size(); ++i) {
@@ -264,7 +264,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       begin(v, "MTEXT", c);
       v.push_back({100, "AcDbMText"});
       // The insertion is the attachment point on the frame (group 71), as in model space.
-      float insX = an.insX, insY = an.insY;
+      double insX = an.insX, insY = an.insY;
       if (an.boxMaxX > an.boxMinX && an.boxMaxY > an.boxMinY)
         CadMtextInsertionFromBox(an, &insX, &insY);
       const bool tilted = !textFromTop && CadAnnotationTilted(an);  // in a block definition (issue #1700)
@@ -309,7 +309,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       // axis; a block's TEXT (textFromTop false) keeps the baseline already.
       CadAnnotation base = an;
       if (textFromTop)
-        CadPaperTextBaselineShift(base, static_cast<float>(h), false);
+        CadPaperTextBaselineShift(base, h, false);
       rec.x = num(base.insX);
       rec.y = num(base.insY);
       rec.z = textFromTop ? std::string("0.0") : num(base.insZ);
@@ -422,7 +422,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
       for (const Viewport::ClipVertex& point : gv.clipBoundary) {
         boundary.push_back({10, num(point.xIn)});
         boundary.push_back({20, num(point.yIn)});
-        if (point.bulge != 0.f)
+        if (point.bulge != 0.0)
           boundary.push_back({42, num(point.bulge)});
       }
       flat(boundary);
@@ -480,28 +480,28 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     for (size_t ti = 0; ti < L.paperTables.size(); ++ti) {
       const CadTable& tb = L.paperTables[ti];
       const EntityAttributes at = attrAt(L.paperTableAttrs, ti);
-      auto seg = [&](float ax, float ay, float bx, float by) {
-        parts.paperLines.insert(parts.paperLines.end(), {ax, ay, 0.f, bx, by, 0.f});
+      auto seg = [&](double ax, double ay, double bx, double by) {
+        parts.paperLines.insert(parts.paperLines.end(), {ax, ay, 0.0, bx, by, 0.0});
         parts.paperLineAttrs.push_back(at);
       };
-      float cx[4], cy[4];
+      double cx[4], cy[4];
       for (int c = 0; c < 4; ++c)
         CadTableWorldCorner(tb, c, &cx[c], &cy[c]);
       for (int c = 0; c < 4; ++c)
         seg(cx[c], cy[c], cx[(c + 1) % 4], cy[(c + 1) % 4]);
-      const float tw = std::max(tb.width, 1.e-3f), th = std::max(tb.height, 1.e-3f);
+      const double tw = std::max<double>(tb.width, 1.0e-3), th = std::max<double>(tb.height, 1.0e-3);
       const int rows = CadTableRowCount(tb);
       for (int c = 1; c < tb.cols; ++c) {
-        float ax, ay, bx, by;
-        const float lx = tw * static_cast<float>(c) / static_cast<float>(tb.cols);
-        CadTableLocalToWorld(tb, lx, 0.f, &ax, &ay);
+        double ax, ay, bx, by;
+        const double lx = tw * static_cast<double>(c) / static_cast<double>(tb.cols);
+        CadTableLocalToWorld(tb, lx, 0.0, &ax, &ay);
         CadTableLocalToWorld(tb, lx, th, &bx, &by);
         seg(ax, ay, bx, by);
       }
       for (int r = 1; r < rows; ++r) {
-        float ax, ay, bx, by;
-        const float ly = th * static_cast<float>(r) / static_cast<float>(rows);
-        CadTableLocalToWorld(tb, 0.f, ly, &ax, &ay);
+        double ax, ay, bx, by;
+        const double ly = th * static_cast<double>(r) / static_cast<double>(rows);
+        CadTableLocalToWorld(tb, 0.0, ly, &ax, &ay);
         CadTableLocalToWorld(tb, tw, ly, &bx, &by);
         seg(ax, ay, bx, by);
       }
@@ -518,7 +518,7 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
         const CadTableCellRect local = CadTableLocalCellRect(tb, static_cast<int>(ci));
         if (local.x1 <= local.x0 || local.y1 <= local.y0)
           continue;
-        CadTableCellPlanTextTop(tb, local, 0.02f, &cell.insX, &cell.insY, &cell.rotationRad);
+        CadTableCellPlanTextTop(tb, local, 0.02, &cell.insX, &cell.insY, &cell.rotationRad);
         parts.paperTexts.push_back(std::move(cell));
         parts.paperTextAttrs.push_back(at);
       }
@@ -526,14 +526,14 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     for (size_t mi = 0; mi < L.paperMultileaders.size(); ++mi) {
       const CadMultileader& ml = L.paperMultileaders[mi];
       const EntityAttributes at = attrAt(L.paperMultileaderAttrs, mi);
-      auto addPath = [&](const std::vector<float>& pts) {
+      auto addPath = [&](const std::vector<double>& pts) {
         for (size_t k = 0; k + 5 < pts.size(); k += 3) {
-          parts.paperLines.insert(parts.paperLines.end(), {pts[k], pts[k + 1], 0.f, pts[k + 3], pts[k + 4], 0.f});
+          parts.paperLines.insert(parts.paperLines.end(), {pts[k], pts[k + 1], 0.0, pts[k + 3], pts[k + 4], 0.0});
           parts.paperLineAttrs.push_back(at);
         }
       };
       addPath(ml.pathXyz);
-      for (const std::vector<float>& branch : ml.extraLeaderPaths)
+      for (const std::vector<double>& branch : ml.extraLeaderPaths)
         addPath(branch);
       parts.paperTexts.push_back(ml.label);
       parts.paperTextAttrs.push_back(at);
@@ -556,23 +556,18 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   PaperLayout block;
   block.name = "";
   const CadBlockContent& src = def.content;
-  auto toFloat = [](const std::vector<double>& in, std::vector<float>* out) {
-    out->reserve(in.size());
-    for (double v : in)
-      out->push_back(static_cast<float>(v));
-  };
-  toFloat(src.userLinesFlat, &block.paperLines);
+  block.paperLines = src.userLinesFlat;
   block.paperLineAttrs = src.userLineAttrs;
   for (size_t circleIndex = 0; circleIndex < src.circleCount(); ++circleIndex) {
     const CadCircleRecord c = src.circle(circleIndex);
-    float nx = 0.f, ny = 0.f, nz = 1.f;
+    double nx = 0.0, ny = 0.0, nz = 1.0;
     CircleNormalAt(src.userCircleNormals, circleIndex, &nx, &ny, &nz);
     if (std::fabs(c.cz) > 1e-6 || !IsFlatNormal(nx, ny, nz)) {
       ++*unsupportedCount;  // Paper-space circle codec is planar; do not flatten elevated or tilted circles.
       continue;
     }
-    block.paperCircles.insert(block.paperCircles.end(), {static_cast<float>(c.cx), static_cast<float>(c.cy),
-                                                          static_cast<float>(c.r)});
+    block.paperCircles.insert(block.paperCircles.end(), {c.cx, c.cy,
+                                                          static_cast<double>(c.r)});
     const size_t attrIndex = circleIndex;
     block.paperCircleAttrs.push_back(attrIndex < src.userCircleAttrs.size() ? src.userCircleAttrs[attrIndex]
                                                                        : EntityAttributes{});
@@ -582,7 +577,7 @@ std::vector<DxfOutPair> DxfBlockDefinitionEntityPairs(const AppCommandState& st,
   block.paperEllipses = src.userEllipses;
   block.paperEllAttrs = src.userEllAttrs;
   block.paperPolyOffsets = src.userPolylineOffsets;
-  toFloat(src.userPolylineVerts, &block.paperPolyVerts);
+  block.paperPolyVerts = src.userPolylineVerts;
   block.paperPolyVertsBulge = src.userPolylineVertsBulge;
   block.paperPolyClosed = src.userPolylineClosed;
   block.paperPolyAttrs = src.userPolylineAttrs;

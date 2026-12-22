@@ -576,7 +576,7 @@ TEST_CASE("DWG import maps POINT LEADER SOLID 3DFACE and mesh (REQ-170, issue #6
   CHECK(st.drawing.cadMultileaders[0].labelHeightWorld == Catch::Approx(0.25f));
   // The label reads along +Y from its middle-right insertion: in plan it covers x 7.875..8.125,
   // y 5..8. It is kept as its MTEXT frame (3 x 0.25), which every transform reads.
-  float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+  double mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
   CadMultileaderLabelPlanBox(st.drawing.cadMultileaders[0], &mnX, &mnY, &mxX, &mxY);
   CHECK(mnX == Catch::Approx(7.875f));
   CHECK(mnY == Catch::Approx(5.0f));

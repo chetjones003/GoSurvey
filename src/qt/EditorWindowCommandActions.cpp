@@ -387,7 +387,7 @@ void EditorWindow::ShowPageSetupEditor(int targetIndex) {
   auto* customWidth = new QDoubleSpinBox(&dialog); customWidth->setRange(0.1, 1e5); customWidth->setDecimals(3); customWidth->setSuffix(" in"); customWidth->setValue(draft.portraitWidthIn); form->addRow("Custom width", customWidth);
   auto* customHeight = new QDoubleSpinBox(&dialog); customHeight->setRange(0.1, 1e5); customHeight->setDecimals(3); customHeight->setSuffix(" in"); customHeight->setValue(draft.portraitHeightIn); form->addRow("Custom height", customHeight);
   auto* fit = new QCheckBox("Fit to paper", &dialog); fit->setChecked(draft.fitToPaper); form->addRow("Plot scale", fit);
-  auto* scale = new QDoubleSpinBox(&dialog); scale->setRange(0.0001, 1e9); scale->setDecimals(4); scale->setValue(std::max(0.0001f, draft.scaleModelPerPaperIn)); form->addRow("Plot ratio (1 : N)", scale);
+  auto* scale = new QDoubleSpinBox(&dialog); scale->setRange(0.0001, 1e9); scale->setDecimals(4); scale->setValue(std::max(0.0001, draft.scaleModelPerPaperIn)); form->addRow("Plot ratio (1 : N)", scale);
   auto* offsetX = new QDoubleSpinBox(&dialog); offsetX->setRange(-1e6, 1e6); offsetX->setDecimals(3); offsetX->setValue(draft.offsetXIn); form->addRow("Offset X (in)", offsetX);
   auto* offsetY = new QDoubleSpinBox(&dialog); offsetY->setRange(-1e6, 1e6); offsetY->setDecimals(3); offsetY->setValue(draft.offsetYIn); form->addRow("Offset Y (in)", offsetY);
   auto* center = new QCheckBox("Center the plot", &dialog); center->setChecked(draft.centerPlot); form->addRow("Placement", center);
@@ -424,9 +424,9 @@ void EditorWindow::ShowPageSetupEditor(int targetIndex) {
   if (dialog.exec() != QDialog::Accepted || !writable) { ShowPageSetupManager(layoutIndex); return; }
   const int preset = paper->currentData().toInt(); draft.presetIdx = preset;
   if (preset >= 0 && preset < kPaperSizePresetCount) { draft.portraitWidthIn = kPaperSizePresets[preset].widthIn; draft.portraitHeightIn = kPaperSizePresets[preset].heightIn; }
-  else { draft.portraitWidthIn = static_cast<float>(customWidth->value()); draft.portraitHeightIn = static_cast<float>(customHeight->value()); }
-  draft.landscape = orientation->currentIndex() == 1; draft.fitToPaper = fit->isChecked(); draft.scaleModelPerPaperIn = static_cast<float>(scale->value());
-  draft.offsetXIn = static_cast<float>(offsetX->value()); draft.offsetYIn = static_cast<float>(offsetY->value()); draft.centerPlot = center->isChecked();
+  else { draft.portraitWidthIn = customWidth->value(); draft.portraitHeightIn = customHeight->value(); }
+  draft.landscape = orientation->currentIndex() == 1; draft.fitToPaper = fit->isChecked(); draft.scaleModelPerPaperIn = scale->value();
+  draft.offsetXIn = offsetX->value(); draft.offsetYIn = offsetY->value(); draft.centerPlot = center->isChecked();
   draft.plotStyleTablePath = plotStylePath->text().trimmed().toUtf8().toStdString();
   if (saved) m_State.drawing.savedPageSetups[static_cast<size_t>(targetIndex)] = draft;
   else {
@@ -674,11 +674,11 @@ bool EditorWindow::CreatePdfCoordinate(const pdfview::CoordCandidate& c) {
     }
     m_Log.push_back("Extract Coordinates — survey point " + std::to_string(id) + " created.");
   } else {
-    const float radius = SurveyPointCrossHalfWorldFromPaper(m_State.drawing.display.surveyPointCrossSpanPlottedInches,
+    const double radius = SurveyPointCrossHalfWorldFromPaper(m_State.drawing.display.surveyPointCrossSpanPlottedInches,
                                                               m_State.drawing.modelUnitsPerPlottedInch);
-    CommitCircleExternal(m_State, static_cast<float>(c.easting - m_State.drawing.worldDocumentOriginX),
-                         static_cast<float>(c.northing - m_State.drawing.worldDocumentOriginY),
-                         static_cast<float>(c.elevation.value_or(0.0)), radius, 0.f, 0.f, 1.f, m_Log);
+    CommitCircleExternal(m_State, c.easting - m_State.drawing.worldDocumentOriginX,
+                         c.northing - m_State.drawing.worldDocumentOriginY,
+                         c.elevation.value_or(0.0), radius, 0.0, 0.0, 1.0, m_Log);
   }
   return true;
 }

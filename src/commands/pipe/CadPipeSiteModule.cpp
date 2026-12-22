@@ -41,7 +41,7 @@ StepSubmitResult RevcloudSession::onBlankEnter(AppCommandState& st, std::vector<
 
 void RevcloudSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                      std::vector<std::string>& log) {
-  SubmitRevcloudViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitRevcloudViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void RevcloudSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -85,7 +85,7 @@ StepSubmitResult PipeRunSession::onBlankEnter(AppCommandState& st, std::vector<s
 
 void PipeRunSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  SubmitPipeRunViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitPipeRunViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void PipeRunSession::onCancel(AppCommandState& st, std::vector<std::string>& log) {
@@ -114,7 +114,7 @@ StepSubmitResult PipeFitSession::onText(AppCommandState& st, const std::string& 
 
 void PipeFitSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  SubmitPipeFitViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitPipeFitViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void PipeFitSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -138,7 +138,7 @@ StepSubmitResult PipeSplitSession::onText(AppCommandState& st, const std::string
 
 void PipeSplitSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                       std::vector<std::string>& log) {
-  SubmitPipeSplitViewportPick(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  SubmitPipeSplitViewportPick(st, pick.localX, pick.localY, log);
 }
 
 void PipeSplitSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
@@ -178,7 +178,7 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
       log.push_back(buf);
       return StepSubmitResult::Handled;
     }
-    CommitFeatureLinePendingPoint(st, static_cast<float>(zv), log);
+    CommitFeatureLinePendingPoint(st, zv, log);
     return StepSubmitResult::Handled;
   }
 
@@ -222,7 +222,7 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
         log.push_back("FEATURELINE — elevation must be a number: X,Y,Z or @dx,dy,dz.");
         return StepSubmitResult::Handled;
       }
-      st.polylineTypedZ = static_cast<float>(zv);
+      st.polylineTypedZ = zv;
       st.polylineTypedZRelative = !flText.empty() && flText[0] == '@';
       st.polylineTypedZValid = true;
       flText = flText.substr(0, c2);
@@ -501,7 +501,7 @@ void RunFlElev(AppCommandState& st, const std::string& args, std::vector<std::st
       return;
     }
     if (sub == "set")
-      SetFeatureLinePointElevation(st, flNum, pt, static_cast<float>(val), log);
+      SetFeatureLinePointElevation(st, flNum, pt, val, log);
     else if (sub == "gradeahead")
       SetFeatureLineGradeAhead(st, flNum, pt, val, log);
     else
@@ -514,7 +514,7 @@ void RunFlElev(AppCommandState& st, const std::string& args, std::vector<std::st
       log.push_back("FLELEV — RAISE needs a delta (negative lowers).");
       return;
     }
-    RaiseFeatureLineElevations(st, flNum, static_cast<float>(d), log);
+    RaiseFeatureLineElevations(st, flNum, d, log);
     return;
   }
   if (sub == "insert") {
@@ -523,7 +523,7 @@ void RunFlElev(AppCommandState& st, const std::string& args, std::vector<std::st
       log.push_back("FLELEV — INSERT needs a station and an elevation.");
       return;
     }
-    InsertFeatureLineElevationPoint(st, flNum, station, static_cast<float>(elev), log);
+    InsertFeatureLineElevationPoint(st, flNum, station, elev, log);
     return;
   }
   log.push_back("FLELEV — unknown option \"" + sub +

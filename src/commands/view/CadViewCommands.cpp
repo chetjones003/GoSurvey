@@ -204,7 +204,7 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   for (size_t mi = 0; mi < st.drawing.cadPositionMarkers.size(); ++mi) {  // REQ-359: marker + label
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadPositionMarkerAttrs, mi))
       continue;
-    float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+    double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
     CadPositionMarkerLocalBox(st, mi, &mnX, &mnY, &mxX, &mxY);
     consider(mnX, mnY);
     consider(mxX, mxY);
@@ -212,7 +212,7 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   for (size_t li = 0; li < st.drawing.cadMultileaders.size(); ++li) {  // REQ-367: path + label
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadMultileaderAttrs, li))
       continue;
-    float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+    double mnX = 0.0, mnY = 0.0, mxX = 0.0, mxY = 0.0;
     CadMultileaderLocalBox(st.drawing.cadMultileaders[li], &mnX, &mnY, &mxX, &mxY);
     consider(mnX, mnY);
     consider(mxX, mxY);
@@ -222,10 +222,10 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadAnnotationAttrs, ai))
       continue;
     const CadAnnotation& a = st.drawing.cadAnnotations[ai];
-    float amnX = 0.f;
-    float amnY = 0.f;
-    float amxX = 0.f;
-    float amxY = 0.f;
+    double amnX = 0.0;
+    double amnY = 0.0;
+    double amxX = 0.0;
+    double amxY = 0.0;
     CadAnnotationRoughBounds(a, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
     consider(static_cast<double>(amnX), static_cast<double>(amnY));
     consider(static_cast<double>(amxX), static_cast<double>(amxY));
@@ -234,7 +234,7 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   for (size_t ti = 0; ti < st.drawing.cadTables.size(); ++ti) {
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadTableAttrs, ti))
       continue;
-    float tmnX = 0.f, tmnY = 0.f, tmxX = 0.f, tmxY = 0.f;
+    double tmnX = 0.0, tmnY = 0.0, tmxX = 0.0, tmxY = 0.0;
     CadTableWorldAabb(st.drawing.cadTables[ti], &tmnX, &tmnY, &tmxX, &tmxY);
     consider(static_cast<double>(tmnX), static_cast<double>(tmnY));
     consider(static_cast<double>(tmxX), static_cast<double>(tmxY));
@@ -243,7 +243,7 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
   for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
     if (EntityHiddenInViewport(vpFilter, st.drawing.cadBlockRefAttrs, bi))
       continue;
-    float bmnX = 0.f, bmnY = 0.f, bmxX = 0.f, bmxY = 0.f;
+    double bmnX = 0.0, bmnY = 0.0, bmxX = 0.0, bmxY = 0.0;
     CadBlockWorldAabb(st.drawing.blockDefs, st.drawing.cadBlockRefs[bi], &bmnX, &bmnY, &bmxX, &bmxY);
     consider(static_cast<double>(bmnX), static_cast<double>(bmnY));
     consider(static_cast<double>(bmxX), static_cast<double>(bmxY));
@@ -286,12 +286,12 @@ bool ComputeWorldExtents(const AppCommandState& st, double* outMnX, double* outM
     // DxfIo.cpp (issue #113). Without it a `ratio` like 0.3333333 loses ~3e-7 on write and
     // moves the extents by ~1e-5; the header then describes a different drawing than the
     // entity records, and the rebase on import shifts every coordinate by a float spacing.
-    const float qMajVx =
-        static_cast<float>(std::stod(std::to_string(static_cast<double>(el.majVx))));
-    const float qMajVy =
-        static_cast<float>(std::stod(std::to_string(static_cast<double>(el.majVy))));
-    const float qRatio =
-        static_cast<float>(std::stod(std::to_string(static_cast<double>(el.ratio))));
+    const double qMajVx =
+        static_cast<double>(std::stod(std::to_string(static_cast<double>(el.majVx))));
+    const double qMajVy =
+        static_cast<double>(std::stod(std::to_string(static_cast<double>(el.majVy))));
+    const double qRatio =
+        static_cast<double>(std::stod(std::to_string(static_cast<double>(el.ratio))));
     const double ma = std::hypot(static_cast<double>(qMajVx), static_cast<double>(qMajVy));
     if (ma < 1e-12)
       continue;
@@ -1096,7 +1096,7 @@ bool ApplyProjectionValue(AppCommandState& st, const std::string& raw, std::vect
 /// REQ-201 wants it refused with the previous value intact. Non-finite input is caught by the same
 /// bound test, which is why it is written as a positive range check.
 bool ApplyFovValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log) {
-  float v = 0.f;
+  double v = 0.0;
   if (!ParseOneFloat(raw, &v) || !std::isfinite(v) || !(v >= kMinFovDeg && v <= kMaxFovDeg)) {
     char buf[128];
     std::snprintf(buf, sizeof(buf), "FOV - enter an angle between %.0f and %.0f degrees.",
@@ -1104,7 +1104,7 @@ bool ApplyFovValue(AppCommandState& st, const std::string& raw, std::vector<std:
     log.push_back(buf);
     return false;
   }
-  st.viewportFovDeg = v;
+  st.viewportFovDeg = static_cast<float>(v);
   char buf[128];
   std::snprintf(buf, sizeof(buf), "FOV = %.4g degrees.", static_cast<double>(st.viewportFovDeg));
   log.push_back(buf);
@@ -1142,7 +1142,7 @@ bool ViewHistoryEntriesMatch(const ViewHistoryEntry& a, const ViewHistoryEntry& 
   if (!SameHistoryTarget(a, b))
     return false;
   constexpr double kPanTol = 1e-6;
-  constexpr float kAngTol = 1e-3f;
+  constexpr double kAngTol = 1e-3;
   if (std::fabs(a.azimuthDeg - b.azimuthDeg) > kAngTol ||
       std::fabs(a.elevationDeg - b.elevationDeg) > kAngTol ||
       std::fabs(a.rollDeg - b.rollDeg) > kAngTol)
@@ -1344,7 +1344,7 @@ bool ApplyFrameRectToFloatingViewport(AppCommandState& st, Viewport& vp, double 
                                       double mnY, double mxY) {
   double cx = 0.0;
   double cy = 0.0;
-  float scale = vp.scaleModelPerPaperIn;
+  double scale = vp.scaleModelPerPaperIn;
   if (!zoomframing::FrameWorldRectInViewport(mnX, mxX, mnY, mxY, vp.paperWIn, vp.paperHIn, &cx, &cy, &scale))
     return false;
   PushViewHistory(st);
@@ -1361,7 +1361,7 @@ bool ApplyFrameRectToFloatingViewport(AppCommandState& st, Viewport& vp, double 
 /// targetZ = 0 and size the view height to cover the box's full Z extent with the standard margin.
 bool ApplyFrameBox3dToFloatingViewport(AppCommandState& st, Viewport& vp, const ray3d::Vec3& bmn,
                                        const ray3d::Vec3& bmx) {
-  if (!std::isfinite(vp.paperWIn) || !std::isfinite(vp.paperHIn) || vp.paperWIn <= 0.f || vp.paperHIn <= 0.f)
+  if (!std::isfinite(vp.paperWIn) || !std::isfinite(vp.paperHIn) || vp.paperWIn <= 0.0 || vp.paperHIn <= 0.0)
     return false;
   const double mn3[3] = {std::min(bmn.x, bmx.x), std::min(bmn.y, bmx.y), std::min(bmn.z, bmx.z)};
   const double mx3[3] = {std::max(bmn.x, bmx.x), std::max(bmn.y, bmx.y), std::max(bmn.z, bmx.z)};
@@ -1388,7 +1388,7 @@ bool ApplyFrameBox3dToFloatingViewport(AppCommandState& st, Viewport& vp, const 
   if (!std::isfinite(target[0]) || !std::isfinite(target[1]))
     return false;
 
-  const double aspect = static_cast<double>(std::max(vp.paperWIn / vp.paperHIn, 1e-6f));
+  const double aspect = static_cast<double>(std::max<double>(vp.paperWIn / vp.paperHIn, 1e-6f));
   const double keep = 1.0 - static_cast<double>(zoomframing::kMarginFraction);
   const double minHalf = 0.5 * zoomframing::kMinFrameSpan;
   const double tanHalf =
@@ -1421,7 +1421,7 @@ bool ApplyFrameBox3dToFloatingViewport(AppCommandState& st, Viewport& vp, const 
   PushViewHistory(st);
   vp.modelCenterX = target[0] + st.drawing.worldDocumentOriginX;
   vp.modelCenterY = target[1] + st.drawing.worldDocumentOriginY;
-  vp.scaleModelPerPaperIn = static_cast<float>(std::clamp(scale, 1.e-6, 1.e9));
+  vp.scaleModelPerPaperIn = std::clamp(scale, 1.e-6, 1.e9);
   BumpCadGpuCache(st);
   return true;
 }
@@ -1558,7 +1558,7 @@ bool ApplyZoomScale(AppCommandState& st, double factor, bool isXp, std::vector<s
       return false;
     }
     PushViewHistory(st);
-    vp->scaleModelPerPaperIn = static_cast<float>(std::clamp(newScale, 1.e-6, 1.e9));
+    vp->scaleModelPerPaperIn = std::clamp(newScale, 1.e-6, 1.e9);
     BumpCadGpuCache(st);
     char buf[160];
     std::snprintf(buf, sizeof(buf), "Zoom scale applied in viewport (%.6gXP, scale %.6g model units/in).",
@@ -1582,7 +1582,7 @@ bool ApplyZoomScale(AppCommandState& st, double factor, bool isXp, std::vector<s
       return false;
     }
     PushViewHistory(st);
-    vp->scaleModelPerPaperIn = static_cast<float>(std::clamp(newScale, 1.e-6, 1.e9));
+    vp->scaleModelPerPaperIn = std::clamp(newScale, 1.e-6, 1.e9);
     BumpCadGpuCache(st);
     char buf[160];
     std::snprintf(buf, sizeof(buf), "Zoom scale %.6gX applied in viewport (scale %.6g model units/in).",
@@ -1631,7 +1631,7 @@ bool ApplyZoomCenter(AppCommandState& st, const ray3d::Vec3& centerLocal, double
       if (isMagnification) {
         newScale = newScale / value;
       } else {
-        if (!(vp->paperHIn > 0.f)) {
+        if (!(vp->paperHIn > 0.0)) {
           log.push_back("ZOOM CENTER — viewport height is not valid.");
           return false;
         }
@@ -1645,7 +1645,7 @@ bool ApplyZoomCenter(AppCommandState& st, const ray3d::Vec3& centerLocal, double
     PushViewHistory(st);
     vp->modelCenterX = centerLocal.x + st.drawing.worldDocumentOriginX;
     vp->modelCenterY = centerLocal.y + st.drawing.worldDocumentOriginY;
-    vp->scaleModelPerPaperIn = static_cast<float>(std::clamp(newScale, 1.e-6, 1.e9));
+    vp->scaleModelPerPaperIn = std::clamp(newScale, 1.e-6, 1.e9);
     BumpCadGpuCache(st);
     log.push_back("Zoom center applied in viewport.");
     return true;
@@ -1797,7 +1797,7 @@ bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::v
     }
     ray3d::Vec3 p1{};
     if (ParseZoomPointToken(st, in, &p1, /*requireComma=*/true)) {
-      BeginSelectionBoxCorner(st, static_cast<float>(p1.x), static_cast<float>(p1.y), 0.f, 0.f);
+      BeginSelectionBoxCorner(st, p1.x, p1.y, 0.0, 0.0);
       sess->phase = ZPh::WaitWindowCorners;
       log.push_back("ZOOM WINDOW — specify opposite corner (click or type X,Y):");
       return true;
@@ -1828,7 +1828,7 @@ bool ProcessZoomCommandLine(AppCommandState& st, const std::string& line, std::v
       }
       ray3d::Vec3 p1{};
       if (ParseZoomPointToken(st, in, &p1)) {
-        BeginSelectionBoxCorner(st, static_cast<float>(p1.x), static_cast<float>(p1.y), 0.f, 0.f);
+        BeginSelectionBoxCorner(st, p1.x, p1.y, 0.0, 0.0);
         log.push_back("ZOOM WINDOW — specify opposite corner (click or type X,Y):");
         return true;
       }

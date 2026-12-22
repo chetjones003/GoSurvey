@@ -93,47 +93,48 @@ SurveyMarkerPickInfo ResolveSurveyMarkerPickInfo(const AppCommandState& st, cons
                            : SurveyPointMarkerVisible(point, st.drawing.surveyPointStyles);
   if (!info.markerVisible)
     return info;
-  const float pointMup = ModelObjectUnitsPerPlottedInch(
+  const double pointMup = ModelObjectUnitsPerPlottedInch(
       info.style == nullptr || info.style->annotative, st.activeSpaceIndex == kModelSpaceIndex,
       st.drawing.modelUnitsPerPlottedInch, st.drawing.annotationScales, st.currentAnnotationScaleIndex);
-  info.arm = SurveyPointMarkerHalfWorld(info.style, st.drawing.display.surveyPointCrossSpanPlottedInches, pointMup, orthoHalfH);
+  info.arm = SurveyPointMarkerHalfWorld(info.style, st.drawing.display.surveyPointCrossSpanPlottedInches, static_cast<float>(pointMup),
+                                        orthoHalfH);
   return info;
 }
 
 CadBlockRef BuildSurveyMarkerBlockRef(const AppCommandState& st, const SurveyPointStyleDefinition& style, double span) {
   CadBlockRef reference;
   reference.defName = style.markerBlockName;
-  float minX = 0.f, minY = 0.f, maxX = 0.f, maxY = 0.f;
+  double minX = 0.0, minY = 0.0, maxX = 0.0, maxY = 0.0;
   CadBlockWorldAabb(st.drawing.blockDefs, reference, &minX, &minY, &maxX, &maxY);
   const double extent = std::max(static_cast<double>(maxX - minX), static_cast<double>(maxY - minY));
   const double scale = style.markerSizeType == 3u ? 1.0 : (extent > 1e-12 ? span / extent : 1.0);
-  reference.xf.rotZ = static_cast<float>(style.markerRotationRad);
-  reference.xf.sx = static_cast<float>(scale * (style.markerSizeType == 3u ? style.markerFixedScale[0] : 1.0));
-  reference.xf.sy = static_cast<float>(scale * (style.markerSizeType == 3u ? style.markerFixedScale[1] : 1.0));
-  reference.xf.sz = static_cast<float>(scale * (style.markerSizeType == 3u ? style.markerFixedScale[2] : 1.0));
+  reference.xf.rotZ = style.markerRotationRad;
+  reference.xf.sx = scale * (style.markerSizeType == 3u ? style.markerFixedScale[0] : 1.0);
+  reference.xf.sy = scale * (style.markerSizeType == 3u ? style.markerFixedScale[1] : 1.0);
+  reference.xf.sz = scale * (style.markerSizeType == 3u ? style.markerFixedScale[2] : 1.0);
   return reference;
 }
 
 void PositionSurveyMarkerBlock(CadBlockRef& ref, const SurveyPoint& point, const SurveyPointStyleDefinition& style) {
-  ref.xf.x = static_cast<float>(point.easting);
-  ref.xf.y = static_cast<float>(point.northing);
-  ref.xf.z = static_cast<float>(style.markerDisplay3dType == 1u ? style.markerElevation : point.elevation);
+  ref.xf.x = point.easting;
+  ref.xf.y = point.northing;
+  ref.xf.z = style.markerDisplay3dType == 1u ? style.markerElevation : point.elevation;
 }
 
 struct SurveyMarkerBlockPickGeometry {
   CadBlockRef reference;
-  float minX = 0.f, minY = 0.f, maxX = 0.f, maxY = 0.f;
+  double minX = 0.0, minY = 0.0, maxX = 0.0, maxY = 0.0;
 };
 
 double SurveyPointMarkerDistSq(const AppCommandState& st, const SurveyPoint& point,
-                               const SurveyMarkerPickInfo& info, double rawX, double rawY, float tolWorld,
+                               const SurveyMarkerPickInfo& info, double rawX, double rawY, double tolWorld,
                                const ray3d::Ray* orbitRay, const Camera* cam,
                                std::unordered_map<const SurveyPointStyleDefinition*, SurveyMarkerBlockPickGeometry>& blocks) {
   constexpr double kInf = std::numeric_limits<double>::infinity();
   if (!info.markerVisible)
     return kInf;
   const bool useRay = orbitRay != nullptr && orbitRay->valid() && cam != nullptr;
-  const double tol = static_cast<double>(std::max(tolWorld, 0.f));
+  const double tol = static_cast<double>(std::max(tolWorld, 0.0));
 
   if (info.explicitGeometry && info.style->markerType == 2u && !info.style->markerBlockName.empty()) {
     // Marker scale and rotation are constant for a style within this pick request.
@@ -144,10 +145,10 @@ double SurveyPointMarkerDistSq(const AppCommandState& st, const SurveyPoint& poi
       CadBlockWorldAabb(st.drawing.blockDefs, block.reference, &block.minX, &block.minY, &block.maxX, &block.maxY);
     }
     if (!useRay) {
-      const double x = static_cast<float>(point.easting);
-      const double y = static_cast<float>(point.northing);
+      const double x = point.easting;
+      const double y = point.northing;
       // Allow for rounding when the block's local bounds are translated to drawing coordinates.
-      const double pad = tol + 4.0 * std::numeric_limits<float>::epsilon() *
+      const double pad = tol + 4.0 * std::numeric_limits<double>::epsilon() *
           std::max({std::fabs(x), std::fabs(y), std::fabs(static_cast<double>(block.minX)),
                     std::fabs(static_cast<double>(block.maxX)), std::fabs(static_cast<double>(block.minY)),
                     std::fabs(static_cast<double>(block.maxY))});
@@ -252,13 +253,13 @@ double SurveyPointMarkerDistSq(const AppCommandState& st, const SurveyPoint& poi
 
 }  // namespace
 
-int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, float tolWorld,
+int PickClosestSurveyPoint(const AppCommandState& st, double rawX, double rawY, double tolWorld,
                            const ray3d::Ray* orbitRay, float orthoHalfH, double* outDistSq,
                            std::vector<int>* outCandidates, std::vector<double>* outCandidateDistances) {
   if (outCandidateDistances) outCandidateDistances->clear();
   if (outCandidates)
     outCandidates->clear();
-  if (st.drawing.surveyPoints.empty() || !(tolWorld > 0.f) || !std::isfinite(tolWorld))
+  if (st.drawing.surveyPoints.empty() || !(tolWorld > 0.0) || !std::isfinite(tolWorld))
     return -1;
   const bool useRay = orbitRay != nullptr && orbitRay->valid();
   const Camera cam = CadViewCamera(st);
@@ -322,25 +323,25 @@ bool CadEntityGripEditLocked(const AppCommandState& st, const SelectedEntity& e,
   return true;
 }
 
-bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float tolWorld, std::vector<std::string>* log) {
+bool TryBeginEntityGripAtLocal(AppCommandState& cmd, double lx, double ly, double tolWorld, std::vector<std::string>* log) {
   // REQ-036: grab the nearest grip of a selected entity within tolWorld of (lx,ly) in LOCAL coords. Mirrors
   // the model-space grab but with a world-distance hit test (the model path uses a screen-space test, which
   // does not work through the floating viewport transform). On a hit, arms the grip drag + stores originals.
   if (cmd.selection.empty())
     return false;
-  float bestD2 = tolWorld * tolWorld;
+  double bestD2 = tolWorld * tolWorld;
   int bestWhich = -1;
   SelectedEntity bestSel{};
-  float bestGripX = 0.f, bestGripY = 0.f;
+  double bestGripX = 0.0, bestGripY = 0.0;
   // Issue #1805: a grip of an object on a locked layer is never grabbed, so Stretch and Lengthen (and every
   // other grip drag) leave it alone. The nearest such grip is remembered only to say why nothing happened.
   bool selLocked = false;
-  float lockedD2 = bestD2;
+  double lockedD2 = bestD2;
   SelectedEntity lockedSel{};
   bool lockedHit = false;
-  auto tryGrip = [&](const SelectedEntity& sel, float gx, float gy, int which) {
-    const float dx = lx - gx, dy = ly - gy;
-    const float d2 = dx * dx + dy * dy;
+  auto tryGrip = [&](const SelectedEntity& sel, double gx, double gy, int which) {
+    const double dx = lx - gx, dy = ly - gy;
+    const double d2 = dx * dx + dy * dy;
     if (selLocked) {
       if (d2 < lockedD2) {
         lockedD2 = d2;
@@ -364,8 +365,8 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
       const size_t li = static_cast<size_t>(sel.index);
       if (li < cmd.drawing.lineCount()) {
         const CadLineRecord ln = cmd.drawing.line(li);
-        tryGrip(sel, static_cast<float>(ln.x0), static_cast<float>(ln.y0), 0);
-        tryGrip(sel, static_cast<float>(ln.x1), static_cast<float>(ln.y1), 1);
+        tryGrip(sel, ln.x0, ln.y0, 0);
+        tryGrip(sel, ln.x1, ln.y1, 1);
       }
       break;
     }
@@ -373,13 +374,13 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
       const size_t ci = static_cast<size_t>(sel.index);
       if (ci < cmd.drawing.circleCount()) {
         const CadCircleRecord c = cmd.drawing.circle(ci);
-        const float cx = static_cast<float>(c.cx), cy = static_cast<float>(c.cy), r = static_cast<float>(c.r);
+        const double cx = c.cx, cy = c.cy, r = c.r;
         tryGrip(sel, cx, cy, 0);
         if (CircleHasRadiusGrip(cmd, ci)) {
           for (int q = 1; q <= 4; ++q) {  // issue #1624: the four quadrant grips, as AutoCAD shows them
             double gx = 0.0, gy = 0.0;
             CadCircleGripPoint(cx, cy, r, q, &gx, &gy);
-            tryGrip(sel, static_cast<float>(gx), static_cast<float>(gy), q);
+            tryGrip(sel, gx, gy, q);
           }
         }
       }
@@ -394,12 +395,12 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
           const size_t xIdx = (static_cast<size_t>(startV)+ vi);
           if (xIdx >= cmd.drawing.vertexCount())
             break;
-          tryGrip(sel, static_cast<float>(cmd.drawing.vertex(xIdx).x), static_cast<float>(cmd.drawing.vertex(xIdx).y), vi);
+          tryGrip(sel, cmd.drawing.vertex(xIdx).x, cmd.drawing.vertex(xIdx).y, vi);
         }
-        CadForEachPolylineArcMidGrip(cmd, sel.index, [&](int seg, float mx, float my, float) {
+        CadForEachPolylineArcMidGrip(cmd, sel.index, [&](int seg, double mx, double my, double) {
           tryGrip(sel, mx, my, kPolyBulgeGripBase + seg);  // REQ-316 / ADR-047
         });
-        CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int seg, float mx, float my, float) {
+        CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int seg, double mx, double my, double) {
           tryGrip(sel, mx, my, kPolyEdgeGripBase + seg);  // issue #1624: stretch the edge
         });
       }
@@ -408,10 +409,10 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
     case SelectedEntity::Type::Arc: {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.userArcs.size()) {
         const CadArc& a = cmd.drawing.userArcs[static_cast<size_t>(sel.index)];
-        const float endRad = a.startRad + a.sweepRad;
-        tryGrip(sel, static_cast<float>(a.cx), static_cast<float>(a.cy), 0);
-        tryGrip(sel, static_cast<float>(a.cx + a.r * std::cos(a.startRad)), static_cast<float>(a.cy + a.r * std::sin(a.startRad)), 1);
-        tryGrip(sel, static_cast<float>(a.cx + a.r * std::cos(endRad)), static_cast<float>(a.cy + a.r * std::sin(endRad)), 2);
+        const double endRad = a.startRad + a.sweepRad;
+        tryGrip(sel, a.cx, a.cy, 0);
+        tryGrip(sel, a.cx + a.r * std::cos(a.startRad), a.cy + a.r * std::sin(a.startRad), 1);
+        tryGrip(sel, a.cx + a.r * std::cos(endRad), a.cy + a.r * std::sin(endRad), 2);
       }
       break;
     }
@@ -426,7 +427,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
           ray3d::Vec3 g[3];
           EllipseGripPoints(el, g);
           for (int gi = 0; gi < 3; ++gi)
-            tryGrip(sel, static_cast<float>(g[gi].x), static_cast<float>(g[gi].y), gi);
+            tryGrip(sel, g[gi].x, g[gi].y, gi);
         }
       }
       break;
@@ -441,7 +442,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
           for (int g = 0; g < nG; ++g) {
             if (!CadBlockDynGripShownOnInsert(g))
               continue;
-            float gx = 0.f, gy = 0.f, gz = 0.f;
+            double gx = 0.0, gy = 0.0, gz = 0.0;
             if (CadBlockDynGripWorld(def, r, g, &gx, &gy, &gz))
               tryGrip(sel, gx, gy, g);
           }
@@ -454,7 +455,7 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
         const CadSpline& sp = cmd.drawing.cadSplines[static_cast<size_t>(sel.index)];
         for (size_t i = 0; i < spline::EditablePointCount(sp); ++i) {
           const spline::Vec3 v = spline::EditablePoint(sp, i);
-          tryGrip(sel, static_cast<float>(v.x), static_cast<float>(v.y), static_cast<int>(i));
+          tryGrip(sel, v.x, v.y, static_cast<int>(i));
         }
       }
       break;
@@ -462,14 +463,14 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
     case SelectedEntity::Type::Point: {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.cadPoints.size()) {
         const CadPoint& p = cmd.drawing.cadPoints[static_cast<size_t>(sel.index)];
-        tryGrip(sel, static_cast<float>(p.x), static_cast<float>(p.y), 0);
+        tryGrip(sel, p.x, p.y, 0);
       }
       break;
     }
     case SelectedEntity::Type::Alignment: {  // REQ-487.1: start, tangent ends, curve radius grips
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.alignments.size()) {
         for (const alignment::Grip& g : alignment::GripPoints(cmd.drawing.alignments[static_cast<size_t>(sel.index)]))
-          tryGrip(sel, static_cast<float>(g.point.x), static_cast<float>(g.point.y), g.which);
+          tryGrip(sel, g.point.x, g.point.y, g.which);
       }
       break;
     }
@@ -509,17 +510,17 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
   switch (bestSel.type) {  // store originals for RMB / Esc cancel
   case SelectedEntity::Type::LineSeg: {
     const CadLineRecord ln = cmd.drawing.line(static_cast<size_t>(bestSel.index));
-    cmd.entityGripOrigX0 = static_cast<float>(ln.x0);
-    cmd.entityGripOrigY0 = static_cast<float>(ln.y0);
-    cmd.entityGripOrigX1 = static_cast<float>(ln.x1);
-    cmd.entityGripOrigY1 = static_cast<float>(ln.y1);
+    cmd.entityGripOrigX0 = ln.x0;
+    cmd.entityGripOrigY0 = ln.y0;
+    cmd.entityGripOrigX1 = ln.x1;
+    cmd.entityGripOrigY1 = ln.y1;
     break;
   }
   case SelectedEntity::Type::Circle: {
     const CadCircleRecord c = cmd.drawing.circle(static_cast<size_t>(bestSel.index));
-    cmd.entityGripOrigCx = static_cast<float>(c.cx);
-    cmd.entityGripOrigCy = static_cast<float>(c.cy);
-    cmd.entityGripOrigR = static_cast<float>(c.r);
+    cmd.entityGripOrigCx = c.cx;
+    cmd.entityGripOrigCy = c.cy;
+    cmd.entityGripOrigR = c.r;
     break;
   }
   case SelectedEntity::Type::Polyline: {
@@ -541,29 +542,29 @@ bool TryBeginEntityGripAtLocal(AppCommandState& cmd, float lx, float ly, float t
       const int va = startV + (bestWhich - kPolyBulgeGripBase);
       cmd.entityGripOrigPolyBulgeVi = va;
       cmd.entityGripOrigPolyBulge = static_cast<size_t>(va) < cmd.drawing.userPolylineVertsBulge.size()
-                                        ? cmd.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] : 0.f;
+                                        ? cmd.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] : 0.0;
       cmd.entityGripOrigPolylineXIdx = -1;
       break;
     }
     const size_t xIdx = (static_cast<size_t>(startV)+ bestWhich);
     cmd.entityGripOrigPolylineXIdx = static_cast<int>(xIdx);
-    cmd.entityGripOrigPolyVertX = static_cast<float>(cmd.drawing.vertex(xIdx).x);
-    cmd.entityGripOrigPolyVertY = static_cast<float>(cmd.drawing.vertex(xIdx).y);
+    cmd.entityGripOrigPolyVertX = cmd.drawing.vertex(xIdx).x;
+    cmd.entityGripOrigPolyVertY = cmd.drawing.vertex(xIdx).y;
     break;
   }
   case SelectedEntity::Type::Arc: {
     const CadArc& a = cmd.drawing.userArcs[static_cast<size_t>(bestSel.index)];
-    cmd.entityGripOrigCx = static_cast<float>(a.cx);
-    cmd.entityGripOrigCy = static_cast<float>(a.cy);
-    cmd.entityGripOrigR = static_cast<float>(a.r);
+    cmd.entityGripOrigCx = a.cx;
+    cmd.entityGripOrigCy = a.cy;
+    cmd.entityGripOrigR = a.r;
     cmd.entityGripOrigStartRad = a.startRad;
     cmd.entityGripOrigSweepRad = a.sweepRad;
     break;
   }
   case SelectedEntity::Type::Ellipse: {
     const CadEllipse& el = cmd.drawing.userEllipses[static_cast<size_t>(bestSel.index)];
-    cmd.entityGripOrigEllCx = static_cast<float>(el.cx);
-    cmd.entityGripOrigEllCy = static_cast<float>(el.cy);
+    cmd.entityGripOrigEllCx = el.cx;
+    cmd.entityGripOrigEllCy = el.cy;
     cmd.entityGripOrigEllMajVx = el.majVx;
     cmd.entityGripOrigEllMajVy = el.majVy;
     cmd.entityGripOrigEllRatio = el.ratio;
@@ -647,7 +648,7 @@ namespace { EntityAttributes SelectSimilarAttrsOf(const AppCommandState&, const 
 
 std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
     const AppCommandState& st, const SurveyPoint& point, const CadAnnotation& label,
-    double mup, const Camera* camera, float width, float height) {
+    double mup, const Camera* camera, double width, double height) {
   if (!label.surveyLabelHasUserOffset) return std::nullopt;
   const auto& styles = st.drawing.surveyPointLabelStyles;
   const auto style = std::find_if(styles.begin(), styles.end(),
@@ -660,7 +661,7 @@ std::optional<SurveyLabelLeader> BuildSurveyLabelLeader(
   if (!(std::hypot(point.easting - edgeX, point.northing - edgeY) > .05 * mup)) return std::nullopt;
   const auto project = [&](double x, double y, double z) -> ray3d::Vec3 {
     if (!camera) return {x, y, 0};
-    float sx = 0, sy = 0;
+    double sx = 0, sy = 0;
     camera->WorldToScreen(x, y, z, width, height, &sx, &sy);
     return {sx, sy, 0};
   };
@@ -707,9 +708,9 @@ static bool SurveyLeaderLabelVisible(const AppCommandState& st, const SurveyPoin
   return static_cast<size_t>(index) >= attrs.size() || SurveyLayerVisible(st, attrs[index].layer);
 }
 
-void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za, float xb, float yb,
-                              float zb, bool subtract, bool windowMode, bool includeSurveyPoints,
-                              const Camera* cam, float vpW, float vpH) {
+void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double za, double xb, double yb,
+                              double zb, bool subtract, bool windowMode, bool includeSurveyPoints,
+                              const Camera* cam, double vpW, double vpH) {
   // Under an orbited camera a screen rectangle is NOT a world-axis-aligned rectangle — it projects
   // to a rotated quad — so testing world bounds against a world AABB selects the wrong objects
   // (REQ-058). When \p cam is supplied the whole test moves to SCREEN space: the drag corners and
@@ -724,7 +725,7 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
   // and circles / arcs / ellipses along the curve itself (2026-09-03 — a curve inside a box is a
   // bad approximation in both directions, and it was selecting circles a fence never touched).
   const bool proj = cam != nullptr && vpW > 0.f && vpH > 0.f;
-  auto SP = [&](float wx, float wy, float wz, float* sx, float* sy) {
+  auto SP = [&](double wx, double wy, double wz, double* sx, double* sy) {
     if (!proj) {
       *sx = wx;
       *sy = wy;
@@ -733,19 +734,19 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     cam->WorldToScreen(static_cast<double>(wx), static_cast<double>(wy), static_cast<double>(wz), vpW, vpH, sx, sy);
   };
   // A world box -> the screen box that bounds its projected corners.
-  auto SPBox = [&](float bx0, float by0, float bx1, float by1, float* o0x, float* o0y, float* o1x, float* o1y) {
+  auto SPBox = [&](double bx0, double by0, double bx1, double by1, double* o0x, double* o0y, double* o1x, double* o1y) {
     if (!proj) {
       *o0x = bx0; *o0y = by0; *o1x = bx1; *o1y = by1;
       return;
     }
     // Inputs are copied BEFORE anything is written: callers pass the same variables as in and out
     // to transform a box in place, so writing first would clobber the corners still to be read.
-    const float cxs[4] = {bx0, bx1, bx0, bx1};
-    const float cys[4] = {by0, by0, by1, by1};
-    float lo0x = 1e30f, lo0y = 1e30f, lo1x = -1e30f, lo1y = -1e30f;
+    const double cxs[4] = {bx0, bx1, bx0, bx1};
+    const double cys[4] = {by0, by0, by1, by1};
+    double lo0x = 1e30, lo0y = 1e30, lo1x = -1e30, lo1y = -1e30;
     for (int i = 0; i < 4; ++i) {
-      float ax, ay;
-      SP(cxs[i], cys[i], 0.f, &ax, &ay);
+      double ax, ay;
+      SP(cxs[i], cys[i], 0.0, &ax, &ay);
       lo0x = std::min(lo0x, ax); lo1x = std::max(lo1x, ax);
       lo0y = std::min(lo0y, ay); lo1y = std::max(lo1y, ay);
     }
@@ -758,11 +759,11 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     SP(xa, ya, za, &xa, &ya);
     SP(xb, yb, zb, &xb, &yb);
   }
-  float mnX = std::min(xa, xb);
-  float mxX = std::max(xa, xb);
-  float mnY = std::min(ya, yb);
-  float mxY = std::max(ya, yb);
-  const float expand = 1e-4f;
+  double mnX = std::min(xa, xb);
+  double mxX = std::max(xa, xb);
+  double mnY = std::min(ya, yb);
+  double mxY = std::max(ya, yb);
+  const double expand = 1e-4;
   if (mxX - mnX < expand) {
     mnX -= expand;
     mxX += expand;
@@ -786,15 +787,15 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
   auto CurveHitsRect = [&](const std::vector<ray3d::Vec3>& pts) -> bool {
     if (pts.size() < 2)
       return false;
-    float px = 0.f;
-    float py = 0.f;
-    SP(static_cast<float>(pts[0].x), static_cast<float>(pts[0].y), static_cast<float>(pts[0].z), &px, &py);
+    double px = 0.0;
+    double py = 0.0;
+    SP(pts[0].x, pts[0].y, pts[0].z, &px, &py);
     if (windowMode && !PointInsideClosedRect(px, py, mnX, mxX, mnY, mxY))
       return false;
     for (size_t i = 1; i < pts.size(); ++i) {
-      float qx = 0.f;
-      float qy = 0.f;
-      SP(static_cast<float>(pts[i].x), static_cast<float>(pts[i].y), static_cast<float>(pts[i].z), &qx, &qy);
+      double qx = 0.0;
+      double qy = 0.0;
+      SP(pts[i].x, pts[i].y, pts[i].z, &qx, &qy);
       if (windowMode) {
         if (!PointInsideClosedRect(qx, qy, mnX, mxX, mnY, mxY))
           return false;
@@ -827,20 +828,20 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     case Form::Point: {
       if (!proj)  // plan: compare the point's own doubles, as a point always was (no float rounding)
         return sh.a.x >= mnX && sh.a.x <= mxX && sh.a.y >= mnY && sh.a.y <= mxY;
-      float px = 0.f, py = 0.f;
-      SP(static_cast<float>(sh.a.x), static_cast<float>(sh.a.y), static_cast<float>(sh.a.z), &px, &py);
+      double px = 0.0, py = 0.0;
+      SP(sh.a.x, sh.a.y, sh.a.z, &px, &py);
       return PointInsideClosedRect(px, py, mnX, mxX, mnY, mxY);
     }
     case Form::Box: {
-      float bmnX = static_cast<float>(sh.a.x), bmnY = static_cast<float>(sh.a.y);
-      float bmxX = static_cast<float>(sh.b.x), bmxY = static_cast<float>(sh.b.y);
+      double bmnX = sh.a.x, bmnY = sh.a.y;
+      double bmxX = sh.b.x, bmxY = sh.b.y;
       SPBox(bmnX, bmnY, bmxX, bmxY, &bmnX, &bmnY, &bmxX, &bmxY);  // screen space when orbited
       return windowMode ? (bmnX >= mnX && bmxX <= mxX && bmnY >= mnY && bmxY <= mxY)
                         : !(bmxX < mnX || bmnX > mxX || bmxY < mnY || bmnY > mxY);
     }
     case Form::PlanCircle: {
-      const float cx = static_cast<float>(sh.a.x), cy = static_cast<float>(sh.a.y);
-      const float r = static_cast<float>(sh.radius);
+      const double cx = sh.a.x, cy = sh.a.y;
+      const double r = sh.radius;
       return windowMode ? CircleFullyInsideRect(cx, cy, r, mnX, mxX, mnY, mxY)
                         : CircleIntersectsAABB(cx, cy, r, mnX, mxX, mnY, mxY);
     }
@@ -906,31 +907,31 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     return !strokes.empty();
   };
   const auto textHitsRect = [&](const CadAnnotation& annotation) {
-    float xs[4], ys[4];
+    double xs[4], ys[4];
     // Cheap reject: either selection mode needs the text to overlap the rectangle, and the padded
     // estimate contains the measured quad, so skip the Qt layout for text nowhere near it.
     // The quad's corners where they stand: at insZ in plan, in the text's own plane when tilted
     // (issue #1700).
-    float zs[4];
+    double zs[4];
     const auto place = [&]() {
       ray3d::Vec3 q[4];
       CadAnnotationQuadToLocal(annotation, xs, ys, q);
       for (int i = 0; i < 4; ++i) {
-        xs[i] = static_cast<float>(q[i].x);
-        ys[i] = static_cast<float>(q[i].y);
-        zs[i] = static_cast<float>(q[i].z);
+        xs[i] = q[i].x;
+        ys[i] = q[i].y;
+        zs[i] = q[i].z;
       }
     };
     CadAnnotationTextPickQuad(st, annotation, xs, ys, /*measure=*/false);
     place();
     // The padded box is the quad's in 3D, Z included: a text standing up spans Z, not plan.
-    const float bx0 = *std::min_element(xs, xs + 4), bx1 = *std::max_element(xs, xs + 4);
-    const float by0 = *std::min_element(ys, ys + 4), by1 = *std::max_element(ys, ys + 4);
-    const float bz0 = *std::min_element(zs, zs + 4), bz1 = *std::max_element(zs, zs + 4);
-    const float pad = std::max({bx1 - bx0, by1 - by0, bz1 - bz0});
-    float emnX = 1e30f, emnY = 1e30f, emxX = -1e30f, emxY = -1e30f;
+    const double bx0 = *std::min_element(xs, xs + 4), bx1 = *std::max_element(xs, xs + 4);
+    const double by0 = *std::min_element(ys, ys + 4), by1 = *std::max_element(ys, ys + 4);
+    const double bz0 = *std::min_element(zs, zs + 4), bz1 = *std::max_element(zs, zs + 4);
+    const double pad = std::max({bx1 - bx0, by1 - by0, bz1 - bz0});
+    double emnX = 1e30, emnY = 1e30, emxX = -1e30, emxY = -1e30;
     for (int k = 0; k < 8; ++k) {
-      float sx = 0.f, sy = 0.f;
+      double sx = 0.0, sy = 0.0;
       SP((k & 1) ? bx1 + pad : bx0 - pad, (k & 2) ? by1 + pad : by0 - pad, (k & 4) ? bz1 + pad : bz0 - pad, &sx, &sy);
       emnX = std::min(emnX, sx);
       emxX = std::max(emxX, sx);
@@ -945,18 +946,18 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     bool hit = CurveHitsRect(curvePts);
     if (!windowMode && !hit) {
       // A crossing rectangle wholly within the text box touches its interior, not its edges.
-      const float cx = .5f * (mnX + mxX), cy = .5f * (mnY + mxY);
-      float sign = 0.f;
+      const double cx = .5 * (mnX + mxX), cy = .5 * (mnY + mxY);
+      double sign = 0.0;
       bool inside = true;
       for (int i = 0; i < 4; ++i) SP(xs[i], ys[i], zs[i], &xs[i], &ys[i]);
       for (int i = 0; i < 4; ++i) {
         const int j = (i + 1) % 4;
-        const float cross = (xs[j] - xs[i]) * (cy - ys[i]) - (ys[j] - ys[i]) * (cx - xs[i]);
-        if (std::fabs(cross) < 1.e-8f) continue;
-        if (sign && sign * cross < 0.f) { inside = false; break; }
+        const double cross = (xs[j] - xs[i]) * (cy - ys[i]) - (ys[j] - ys[i]) * (cx - xs[i]);
+        if (std::fabs(cross) < 1.0e-8) continue;
+        if (sign && sign * cross < 0.0) { inside = false; break; }
         sign = cross;
       }
-      hit = inside && sign != 0.f;
+      hit = inside && sign != 0.0;
     }
     return hit;
   };
@@ -1020,7 +1021,7 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       const auto at = [&](double x, double y) { return CadAnnotationPlaneToLocal(annotation, x, y); };
       for (const CadDimWorldSeg& s : dim.segs)
         strokes.emplace_back(at(s.x0, s.y0), at(s.x1, s.y1));
-      float xs[4], ys[4];
+      double xs[4], ys[4];
       ray3d::Vec3 q[4];
       CadAnnotationTextPickQuad(st, annotation, xs, ys);
       CadAnnotationQuadToLocal(annotation, xs, ys, q);
@@ -1028,7 +1029,7 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
         strokes.emplace_back(q[i], q[(i + 1) % 4]);
       hit = strokesHitRect(strokes);
     } else {
-      float amnX, amnY, amxX, amxY;
+      double amnX, amnY, amxX, amxY;
       CadAnnotationRoughBounds(annotation, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
       SPBox(amnX, amnY, amxX, amxY, &amnX, &amnY, &amxX, &amxY);
       hit = windowMode ? amnX >= mnX && amxX <= mxX && amnY >= mnY && amxY <= mxY
@@ -1084,10 +1085,10 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     if (!SurfaceVisible(st, si))
       continue;
     const CadTin& t = *st.drawing.cadSurfaces[si].tin;
-    float smnX = 0.f, smxX = 0.f, smnY = 0.f, smxY = 0.f;
+    double smnX = 0.0, smxX = 0.0, smnY = 0.0, smxY = 0.0;
     bool first = true;
     for (size_t v = 0; v + 2 < t.vertsXyz.size(); v += 3) {
-      const float vx = static_cast<float>(t.vertsXyz[v]), vy = static_cast<float>(t.vertsXyz[v + 1]);
+      const double vx = t.vertsXyz[v], vy = t.vertsXyz[v + 1];
       if (first) {
         smnX = smxX = vx;
         smnY = smxY = vy;
@@ -1131,11 +1132,11 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     const auto& mesh = st.drawing.cadMeshes[mi];
     if (!mesh || mesh->vertsXyz.size() < 3)
       continue;
-    float bx0 = 1e30f, by0 = 1e30f, bx1 = -1e30f, by1 = -1e30f;
+    double bx0 = 1e30, by0 = 1e30, bx1 = -1e30, by1 = -1e30;
     for (size_t v = 0; v + 2 < mesh->vertsXyz.size(); v += 3) {
-      float sx = 0.f, sy = 0.f;
-      SP(static_cast<float>(mesh->vertsXyz[v]), static_cast<float>(mesh->vertsXyz[v + 1]),
-         static_cast<float>(mesh->vertsXyz[v + 2]), &sx, &sy);
+      double sx = 0.0, sy = 0.0;
+      SP(mesh->vertsXyz[v], mesh->vertsXyz[v + 1],
+         static_cast<double>(mesh->vertsXyz[v + 2]), &sx, &sy);
       bx0 = std::min(bx0, sx); bx1 = std::max(bx1, sx);
       by0 = std::min(by0, sy); by1 = std::max(by1, sy);
     }
@@ -1157,12 +1158,12 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
     if (!pc || pc->pointsXyz.size() < 3)
       continue;
     const std::vector<double>& P = pc->pointsXyz;
-    float pmnX = static_cast<float>(P[0]), pmxX = pmnX, pmnY = static_cast<float>(P[1]), pmxY = pmnY;
+    double pmnX = P[0], pmxX = pmnX, pmnY = P[1], pmxY = pmnY;
     for (size_t v = 0; v + 2 < P.size(); v += 3) {
-      pmnX = std::min(pmnX, static_cast<float>(P[v]));
-      pmxX = std::max(pmxX, static_cast<float>(P[v]));
-      pmnY = std::min(pmnY, static_cast<float>(P[v + 1]));
-      pmxY = std::max(pmxY, static_cast<float>(P[v + 1]));
+      pmnX = std::min(pmnX, P[v]);
+      pmxX = std::max(pmxX, P[v]);
+      pmnY = std::min(pmnY, P[v + 1]);
+      pmxY = std::max(pmxY, P[v + 1]);
     }
     SPBox(pmnX, pmnY, pmxX, pmxY, &pmnX, &pmnY, &pmxX, &pmxY);  // screen space when orbited
     const bool hit = windowMode ? (pmnX >= mnX && pmxX <= mxX && pmnY >= mnY && pmxY <= mxY)
@@ -1188,17 +1189,17 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       const SurveyMarkerPickInfo info = ResolveSurveyMarkerPickInfo(st, sp, planView, boxOrthoHalfH);
       // The point's elevation IS its Z (REQ-057), so an orbited box-select tests it where it is
       // actually drawn rather than at its plan position.
-      float spx, spy;
-      SP(static_cast<float>(sp.easting), static_cast<float>(sp.northing), static_cast<float>(sp.elevation), &spx,
+      double spx, spy;
+      SP(sp.easting, sp.northing, sp.elevation, &spx,
          &spy);
       bool hitPoint = info.markerVisible && PointInsideClosedRect(spx, spy, mnX, mxX, mnY, mxY);
       // Crossing box: also hit when the box touches any drawn marker arm/overlay/block stroke,
       // not only when it encloses the single center coordinate.
       if (!hitPoint && !windowMode && info.markerVisible) {
         auto markerSegHits = [&](double x0, double y0, double z0, double x1, double y1, double z1) {
-          float sx0 = 0.f, sy0 = 0.f, sx1 = 0.f, sy1 = 0.f;
-          SP(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(z0), &sx0, &sy0);
-          SP(static_cast<float>(x1), static_cast<float>(y1), static_cast<float>(z1), &sx1, &sy1);
+          double sx0 = 0.0, sy0 = 0.0, sx1 = 0.0, sy1 = 0.0;
+          SP(x0, y0, z0, &sx0, &sy0);
+          SP(x1, y1, z1, &sx1, &sy1);
           return SegIntersectsAABB(sx0, sy0, sx1, sy1, mnX, mxX, mnY, mxY);
         };
         if (info.explicitGeometry && info.style->markerType == 2u && !info.style->markerBlockName.empty()) {
@@ -1247,8 +1248,8 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
             hitPoint = testLocalSeg(0.0, -arm, 0.0, arm);
           if (!hitPoint && (overlay & 1u) != 0u) {
             if (!proj) {
-              hitPoint = CircleIntersectsAABB(static_cast<float>(sp.easting), static_cast<float>(sp.northing),
-                                              static_cast<float>(arm), mnX, mxX, mnY, mxY);
+              hitPoint = CircleIntersectsAABB(sp.easting, sp.northing,
+                                              static_cast<double>(arm), mnX, mxX, mnY, mxY);
             } else {
               constexpr int kSegs = 16;
               constexpr double kTwoPi = 6.28318530717958647692;
@@ -1270,10 +1271,10 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
       if (lix >= 0) {
         const CadAnnotation& lab = st.drawing.cadAnnotations[static_cast<size_t>(lix)];
         if (lab.kind == CadAnnotation::Kind::Mtext && lab.surveyPointLabelForId == sp.id) {
-          float amnX = 0.f;
-          float amnY = 0.f;
-          float amxX = 0.f;
-          float amxY = 0.f;
+          double amnX = 0.0;
+          double amnY = 0.0;
+          double amxX = 0.0;
+          double amxY = 0.0;
           CadAnnotationRoughBounds(lab, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
           SPBox(amnX, amnY, amxX, amxY, &amnX, &amnY, &amxX, &amxY);  // screen space when orbited
           if (windowMode)
@@ -1307,18 +1308,18 @@ void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za,
   // PDF underlays: hit if the rotated bounding box intersects/is-contained-by the selection rect.
   for (int pi = 0; pi < static_cast<int>(st.drawing.pdfAttachments.size()); ++pi) {
     const PdfAttachment& patt = st.drawing.pdfAttachments[static_cast<size_t>(pi)];
-    if (patt.pageWidthPts <= 0.f || patt.pageHeightPts <= 0.f)
+    if (patt.pageWidthPts <= 0.0 || patt.pageHeightPts <= 0.0)
       continue;
-    float cx[4], cy[4];
+    double cx[4], cy[4];
     const double pgx[4] = {0.0, patt.pageWidthPts, patt.pageWidthPts, 0.0};
     const double pgy[4] = {0.0, 0.0, patt.pageHeightPts, patt.pageHeightPts};
     for (int k = 0; k < 4; ++k) {
       double wx = 0.0, wy = 0.0;
       PdfPageToWorld(patt, pgx[k], pgy[k], &wx, &wy);
-      cx[k] = static_cast<float>(wx);
-      cy[k] = static_cast<float>(wy);
+      cx[k] = wx;
+      cy[k] = wy;
     }
-    float pmnX = cx[0], pmxX = cx[0], pmnY = cy[0], pmxY = cy[0];
+    double pmnX = cx[0], pmxX = cx[0], pmnY = cy[0], pmxY = cy[0];
     for (int k = 1; k < 4; ++k) {
       pmnX = std::min(pmnX, cx[k]); pmxX = std::max(pmxX, cx[k]);
       pmnY = std::min(pmnY, cy[k]); pmxY = std::max(pmxY, cy[k]);
@@ -1420,7 +1421,7 @@ void ClearCadSelection(AppCommandState& st) {
 }
 
 
-void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
+void ApplyEntityGripPoint(AppCommandState& st, double x, double y, double z) {
   if (!st.entityGripMoveActive)
     return;
   const int idx = st.entityGripEntityIndex;
@@ -1449,15 +1450,15 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
       return;
     const size_t k = static_cast<size_t>(idx);
     if (st.entityGripLengthenMode) {
-      const float x0 = static_cast<float>(st.drawing.line(k).x0);
-      const float y0 = static_cast<float>(st.drawing.line(k).y0);
-      const float x1 = static_cast<float>(st.drawing.line(k).x1);
-      const float y1 = static_cast<float>(st.drawing.line(k).y1);
-      const float fixedX = st.entityGripWhich == 0 ? x1 : x0;
-      const float fixedY = st.entityGripWhich == 0 ? y1 : y0;
-      float along = (x - fixedX) * st.entityGripLengthenDirX + (y - fixedY) * st.entityGripLengthenDirY;
-      if (!(along > 1e-6f) || !std::isfinite(along))
-        along = 1e-6f;
+      const double x0 = st.drawing.line(k).x0;
+      const double y0 = st.drawing.line(k).y0;
+      const double x1 = st.drawing.line(k).x1;
+      const double y1 = st.drawing.line(k).y1;
+      const double fixedX = st.entityGripWhich == 0 ? x1 : x0;
+      const double fixedY = st.entityGripWhich == 0 ? y1 : y0;
+      double along = (x - fixedX) * st.entityGripLengthenDirX + (y - fixedY) * st.entityGripLengthenDirY;
+      if (!(along > 1e-6) || !std::isfinite(along))
+        along = 1e-6;
       x = fixedX + st.entityGripLengthenDirX * along;
       y = fixedY + st.entityGripLengthenDirY * along;
     }
@@ -1520,7 +1521,7 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
                                        static_cast<double>(x), static_cast<double>(y),
                                        st.drawing.vertex(vb).x,
                                        st.drawing.vertex(vb).y);
-      st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] = static_cast<float>(b);
+      st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] = b;
       return;
     }
     const int globalV = startV + st.entityGripWhich;
@@ -1561,10 +1562,10 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
       a.cy = y;
     } else if (st.entityGripWhich == 1) {
       a.r = std::hypot(x - a.cx, y - a.cy);
-      a.startRad = static_cast<float>(std::atan2(y - a.cy, x - a.cx));
+      a.startRad = std::atan2(y - a.cy, x - a.cx);
     } else if (st.entityGripWhich == 2) {
       a.r = std::hypot(x - a.cx, y - a.cy);
-      a.sweepRad = static_cast<float>(std::atan2(y - a.cy, x - a.cx) - a.startRad);
+      a.sweepRad = std::atan2(y - a.cy, x - a.cx) - a.startRad;
     }
     return;
   }
@@ -1577,13 +1578,13 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
         el.cx = x;
         el.cy = y;
       } else if (st.entityGripWhich == 1) {
-        el.majVx = static_cast<float>(x - el.cx);
-        el.majVy = static_cast<float>(y - el.cy);
+        el.majVx = x - el.cx;
+        el.majVy = y - el.cy;
       } else if (st.entityGripWhich == 2) {
-        const float majLen2 = el.majVx * el.majVx + el.majVy * el.majVy;
-        if (majLen2 < 1e-12f)
+        const double majLen2 = el.majVx * el.majVx + el.majVy * el.majVy;
+        if (majLen2 < 1e-12)
           return;
-        el.ratio = static_cast<float>(std::clamp<double>(((x - el.cx) * -el.majVy + (y - el.cy) * el.majVx) / majLen2, 0.0, 1.0));
+        el.ratio = std::clamp<double>(((x - el.cx) * -el.majVy + (y - el.cy) * el.majVx) / majLen2, 0.0, 1.0);
       }
       return;
     }
@@ -1603,13 +1604,13 @@ void ApplyEntityGripPoint(AppCommandState& st, float x, float y, float z) {
       } else if (st.entityGripWhich == 1) {
         if (std::hypot(p.x, p.y) < 1e-12)
           return;
-        el.majVx = static_cast<float>(p.x);
-        el.majVy = static_cast<float>(p.y);
+        el.majVx = p.x;
+        el.majVy = p.y;
       } else if (st.entityGripWhich == 2) {
         const double majLen2 = static_cast<double>(el.majVx) * el.majVx + static_cast<double>(el.majVy) * el.majVy;
         if (majLen2 < 1e-12)
           return;
-        el.ratio = static_cast<float>(std::clamp(
+        el.ratio = static_cast<double>(std::clamp(
             (p.x * -static_cast<double>(el.majVy) + p.y * static_cast<double>(el.majVx)) / majLen2, 0.0, 1.0));
       }
     }
@@ -1645,13 +1646,13 @@ bool PolylineClosed(const AppCommandState& st, int pi) {
 
 /// Insert (x, y, z) as local vertex \p local of polyline \p pi with bulge \p bulge, keeping every
 /// per-vertex array (bulge, normal) aligned with the vertices and shifting later polylines' offsets.
-void InsertPolylineVertex(AppCommandState& st, int pi, int local, double x, double y, double z, float bulge) {
+void InsertPolylineVertex(AppCommandState& st, int pi, int local, double x, double y, double z, double bulge) {
   auto& d = st.drawing;
   SyncPolylineBulge(d.userPolylineVertsBulge, d.userPolylineVerts.size());
   SyncPolylineNormal(d.userPolylineVertsNormal, d.userPolylineVerts.size());
   const int g = d.userPolylineOffsets[static_cast<size_t>(pi)] + local;
   const int neighbour = std::max(d.userPolylineOffsets[static_cast<size_t>(pi)], g - 1);
-  const float n[3] = {d.userPolylineVertsNormal[static_cast<size_t>(neighbour) * 3],
+  const double n[3] = {d.userPolylineVertsNormal[static_cast<size_t>(neighbour) * 3],
                       d.userPolylineVertsNormal[static_cast<size_t>(neighbour) * 3 + 1],
                       d.userPolylineVertsNormal[static_cast<size_t>(neighbour) * 3 + 2]};
   d.userPolylineVerts.insert(d.userPolylineVerts.begin() + static_cast<std::ptrdiff_t>(g) * 3, {x, y, z});
@@ -1704,26 +1705,26 @@ bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::v
   const int va = v0 + seg;
   const CadPolyVertex a = st.drawing.vertex(static_cast<size_t>(va));
   double x = a.x, y = a.y, z = a.z;
-  float newBulge = 0.f;
-  const float oldBulge = st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)];
+  double newBulge = 0.0;
+  const double oldBulge = st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)];
   if (!extend) {
     const CadPolyVertex b = st.drawing.vertex(static_cast<size_t>(seg + 1 < n ? va + 1 : v0));
     x = 0.5 * (a.x + b.x);
     y = 0.5 * (a.y + b.y);
     z = 0.5 * (a.z + b.z);
-    if (oldBulge != 0.f) {  // an arc is split at its apex into two arcs of half the sweep
+    if (oldBulge != 0.0) {  // an arc is split at its apex into two arcs of half the sweep
       const BulgeArcSpan arc = BulgeArc(a.x, a.y, b.x, b.y, static_cast<double>(oldBulge));
       if (arc.valid) {
         const double mid = arc.startAngle + arc.sweep * 0.5;
         x = arc.cx + arc.radius * std::cos(mid);
         y = arc.cy + arc.radius * std::sin(mid);
-        newBulge = static_cast<float>(std::tan(std::atan(static_cast<double>(oldBulge)) * 0.5));
+        newBulge = std::tan(std::atan(static_cast<double>(oldBulge)) * 0.5);
         st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)] = newBulge;
       }
     }
   }
   const int local = seg + 1;
-  InsertPolylineVertex(st, pi, local, x, y, z, extend ? 0.f : newBulge);
+  InsertPolylineVertex(st, pi, local, x, y, z, extend ? 0.0 : newBulge);
   BumpCadGpuCache(st);
   // Arm a drag that places the new vertex, exactly as grabbing its grip would.
   st.entityGripCompanions.clear();
@@ -1731,13 +1732,13 @@ bool CadGripMenuAddPolylineVertex(AppCommandState& st, int pi, int which, std::v
   st.entityGripType = SelectedEntity::Type::Polyline;
   st.entityGripEntityIndex = pi;
   st.entityGripWhich = local;
-  st.entityGripAnchorX = static_cast<float>(x);
-  st.entityGripAnchorY = static_cast<float>(y);
+  st.entityGripAnchorX = x;
+  st.entityGripAnchorY = y;
   st.entityGripTypedDistanceValid = false;
   st.entityGripLengthenMode = false;
   st.entityGripOrigPolylineXIdx = v0 + local;
-  st.entityGripOrigPolyVertX = static_cast<float>(x);
-  st.entityGripOrigPolyVertY = static_cast<float>(y);
+  st.entityGripOrigPolyVertX = x;
+  st.entityGripOrigPolyVertY = y;
   st.entityGripOrigPolyBulgeVi = va;  // restored with the vertex removal on RMB / Esc
   st.entityGripOrigPolyBulge = oldBulge;
   st.entityGripInsertedPolyVertex = v0 + local;
@@ -1764,7 +1765,7 @@ bool CadGripMenuRemovePolylineVertex(AppCommandState& st, int pi, int which, std
   const bool closed = PolylineClosed(st, pi);
   const int prev = which > 0 ? which - 1 : (closed ? n - 1 : -1);
   if (prev >= 0 && static_cast<size_t>(v0 + prev) < bulges.size())
-    bulges[static_cast<size_t>(v0 + prev)] = 0.f;
+    bulges[static_cast<size_t>(v0 + prev)] = 0.0;
   CadPolylineEraseVertex(st, pi, which);
   return true;
 }
@@ -2153,13 +2154,13 @@ bool PickCadEntityByDepth(const std::vector<CadPickCandidate>& candidates, Selec
   return true;
 }
 
-bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float tolWorld, SelectedEntity* out,
-                          float* outDistSq, const ray3d::Ray* pickRay,
+bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, double tolWorld, SelectedEntity* out,
+                          double* outDistSq, const ray3d::Ray* pickRay,
                           std::vector<CadPickCandidate>* allCandidates) {
   // \p outDistSq is optional: a caller that wants only the entity passes null. Rejecting null
   // here is what made every `UCS Object` pick answer "no object found at that point" - the
   // option could not succeed anywhere, at any zoom, on any drawing, under a green suite.
-  float unusedDistSq = 0.f;
+  double unusedDistSq = 0.0;
   if (!out)
     return false;
   if (!outDistSq)
@@ -2366,7 +2367,7 @@ bool PickClosestCadEntity(const AppCommandState& st, double wx, double wy, float
       c.depthKey = CadEntityPickDepthAtPick(st, c.entity, wx, wy, pickRay);
   }
   *out = bestE;
-  *outDistSq = static_cast<float>(best);
+  *outDistSq = best;
   return true;
 }
 
@@ -2387,7 +2388,7 @@ int PickFilledRegionAt(const AppCommandState& st, double wxIn, double wyIn, cons
     if (ray) {
       // Orbited (issue #564 §2): where the ray meets this region's own plane.
       const auto& v = st.drawing.cadFilledRegions[i].vertsXyz;
-      float fx = 0.f, fy = 0.f;
+      double fx = 0.0, fy = 0.0;
       if (v.size() < 3 || !RayAtElevation(*ray, static_cast<double>(v[2]), &fx, &fy))
         continue;
       wx = fx;
@@ -2408,7 +2409,7 @@ int PickFilledRegionAt(const AppCommandState& st, double wxIn, double wyIn, cons
 static int PickPdfUnderlayAt(const AppCommandState& st, double localX, double localY) {
   for (int pi = static_cast<int>(st.drawing.pdfAttachments.size()) - 1; pi >= 0; --pi) {
     const PdfAttachment& att = st.drawing.pdfAttachments[static_cast<std::size_t>(pi)];
-    if (att.pageWidthPts <= 0.f || att.pageHeightPts <= 0.f)
+    if (att.pageWidthPts <= 0.0 || att.pageHeightPts <= 0.0)
       continue;
     double px = 0.0, py = 0.0;
     PdfWorldToPage(att, localX, localY, &px, &py);
@@ -2431,7 +2432,7 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   SelectedEntity solidE{};
   double tSolid = 0.0;
   double solidMiss = 0.0;  // how far the cursor is from the solid's edge or vertex (0 on a face)
-  float solidTol = 0.f;  // computed once: it sweeps the drawing's extents
+  double solidTol = 0.0;  // computed once: it sweeps the drawing's extents
   if (rq.modelSpace && rq.eyeRayValid && edLen > 1e-12 && !rq.surveyPointUnderCursor &&
       (!st.drawing.cadSolids.empty() || !st.pipeRunWorldSolids.empty())) {
     solidTol = CadOffsetEntityPickTolWorld(st);
@@ -2467,7 +2468,7 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   // 2. Tables, then text — their long-standing precedence over linework, unless an opaque solid is
   //    in front of them. Tables carry no elevation of their own and are drawn at Z = 0.
   if (rq.modelSpace) {
-    const int tbl = PickCadTableAt(static_cast<float>(rq.rawX), static_cast<float>(rq.rawY), st, rq.orthoHalfH,
+    const int tbl = PickCadTableAt(rq.rawX, rq.rawY, st, rq.orthoHalfH,
                                    rq.viewportHeightPx);
     if (tbl >= 0 && !hiddenAtZ(0.0)) {
       r.family = ViewportPickFamily::Table;
@@ -2475,7 +2476,7 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
       r.entity.index = tbl;
       return r;
     }
-    const int ann = PickCadAnnotationAt(static_cast<float>(rq.rawX), static_cast<float>(rq.rawY), st,
+    const int ann = PickCadAnnotationAt(rq.rawX, rq.rawY, st,
                                         rq.orthoHalfH, rq.viewportHeightPx, rq.orbitRay);
     if (ann >= 0 && !hiddenAtZ(static_cast<double>(st.drawing.cadAnnotations[static_cast<size_t>(ann)].insZ))) {
       r.family = ViewportPickFamily::Annotation;
@@ -2542,7 +2543,7 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
   }
 
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   std::vector<CadPickCandidate> cands;
   bool lineWinner = false;
   double lineBestDistSq = std::numeric_limits<double>::infinity();
@@ -2646,7 +2647,7 @@ ViewportPickResult ResolveViewportPick(const AppCommandState& st, const Viewport
 }
 
 ViewportPickResult ResolveViewportClickPick(const AppCommandState& st, const ViewportPickRequest& rq,
-                                            float hoverLineTol) {
+                                            double hoverLineTol) {
   ViewportPickRequest tight = rq;
   tight.lineTol = hoverLineTol;
   ViewportPickResult near = ResolveViewportPick(st, tight);
@@ -2661,8 +2662,8 @@ ViewportPickResult ResolveViewportClickPick(const AppCommandState& st, const Vie
 }
 
 
-void BeginSelectionBoxCorner(AppCommandState& st, float wx, float wy, float anchorScreenX,
-                             float anchorScreenY) {
+void BeginSelectionBoxCorner(AppCommandState& st, double wx, double wy, double anchorScreenX,
+                             double anchorScreenY) {
   AbortMtextGripInteraction(st);
   ClearDimGripInteraction(st);
   st.selBoxAnchorX = wx;
@@ -2679,8 +2680,8 @@ void BeginSelectionBoxCorner(AppCommandState& st, float wx, float wy, float anch
   st.selBoxWaitingSecond = true;
 }
 
-void UpdateSelectionBoxPreview(AppCommandState& st, float wx, float wy, bool windowMode, const Camera* cam,
-                               float vpW, float vpH) {
+void UpdateSelectionBoxPreview(AppCommandState& st, double wx, double wy, bool windowMode, const Camera* cam,
+                               double vpW, double vpH) {
   if (!st.selBoxWaitingSecond) {
     st.selBoxPreview.clear();
     st.selBoxPreviewKeyValid = false;
@@ -2731,9 +2732,9 @@ static void ToggleAccumulateSelectedEntity(AppCommandState& st, const SelectedEn
 }
 
 bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocalX, double rawLocalY,
-                                            float anchorScreenX, float anchorScreenY, bool shiftModifier,
+                                            double anchorScreenX, double anchorScreenY, bool shiftModifier,
                                             bool ctrlModifier, const ray3d::Ray* pickRay,
-                                            float viewportWidthPx, float viewportHeightPx, float orthoHalfH,
+                                            double viewportWidthPx, double viewportHeightPx, float orthoHalfH,
                                             std::vector<std::string>& log, bool beginBoxOnMiss) {
   using K = AppCommandState::Kind;
   const bool modelSpace = st.activeSpaceIndex == kModelSpaceIndex || InFloatingModelSpace(st);
@@ -2827,7 +2828,7 @@ bool SubmitViewportSelectionAccumulateClick(AppCommandState& st, double rawLocal
   }
   if (!beginBoxOnMiss)
     return false;
-  BeginSelectionBoxCorner(st, static_cast<float>(rawLocalX), static_cast<float>(rawLocalY), anchorScreenX,
+  BeginSelectionBoxCorner(st, rawLocalX, rawLocalY, anchorScreenX,
                           anchorScreenY);
   return false;
 }

@@ -330,7 +330,7 @@ TEST_CASE("Angular dimension translations preserve the definition points and mea
     CHECK(result.dimExt1Y == dim.dimExt1Y + dy);
     CHECK(result.dimExt2X == dim.dimExt2X + dx);
     CHECK(result.dimExt2Y == dim.dimExt2Y + dy);
-    float ray1, ray2, sweep, bisectorX, bisectorY;
+    double ray1, ray2, sweep, bisectorX, bisectorY;
     double angle;
     REQUIRE(CadDimAngularComputeFrame(result, &ray1, &ray2, &sweep, &bisectorX, &bisectorY, &angle));
     CHECK(angle == Catch::Approx(std::atan2(1.5, 1.0)).epsilon(1e-12));
@@ -473,7 +473,7 @@ TEST_CASE("MOVE's preview draws tables, multileaders, points and Position Marker
   Picture committed;
   const CadTable& t = st.drawing.cadTables[0];
   for (int c = 0; c < 4; ++c) {
-    float x = 0.f, y = 0.f;
+    double x = 0.f, y = 0.f;
     CadTableWorldCorner(t, c, &x, &y);
     committed.vertices.push_back({x, y, t.insZ});
   }

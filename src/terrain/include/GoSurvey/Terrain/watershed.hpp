@@ -32,7 +32,7 @@ struct WaterDropResult {
   bool ok = false;
   bool outside = false;
   DrainKind terminal = DrainKind::Boundary;
-  std::vector<float> pathXyz;  ///< Interleaved x,y,z along the fall line.
+  std::vector<double> pathXyz;  ///< Interleaved x,y,z along the fall line.
 };
 
 struct CatchmentResult {
@@ -97,10 +97,10 @@ void AppendWatershedBasinOutlines(const WatershedResult& w, const std::vector<do
 
 /// Border of the catchment triangle set. `GL_LINES`.
 void AppendCatchmentBoundary(const CatchmentResult& c, const std::vector<double>& vertsXyz,
-                             const std::vector<std::uint32_t>& indices, std::vector<float>* out);
+                             const std::vector<std::uint32_t>& indices, std::vector<double>* out);
 
 /// Path as `GL_LINES` segments (skip if fewer than two vertices).
-void AppendPathAsLines(const std::vector<float>& pathXyz, std::vector<float>* out);
+void AppendPathAsLines(const std::vector<double>& pathXyz, std::vector<double>* out);
 
 /// Simple downhill chevrons along \p pathXyz (`GL_LINES`, two segments per arrow).
-void AppendPathFlowArrows(const std::vector<float>& pathXyz, std::vector<float>* out);
+void AppendPathFlowArrows(const std::vector<double>& pathXyz, std::vector<double>* out);

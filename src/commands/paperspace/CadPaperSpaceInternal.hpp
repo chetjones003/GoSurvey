@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include "CadCoordinateFrame.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -24,30 +25,30 @@ static inline bool AddViewportFromPaperPolyline(AppCommandState& cmd, int layout
   }
   Viewport viewport;
   viewport.clipBoundary.reserve(static_cast<size_t>(end - begin));
-  float minX = std::numeric_limits<float>::infinity(), minY = minX;
-  float maxX = -minX, maxY = -minX;
+  double minX = std::numeric_limits<double>::infinity(), minY = minX;
+  double maxX = -minX, maxY = -minX;
   double twiceArea = 0.0;
   for (int i = begin; i < end; ++i) {
     const size_t p = static_cast<size_t>(i) * 3;
-    const float x = layout.paperPolyVerts[p], y = layout.paperPolyVerts[p + 1];
+    const double x = layout.paperPolyVerts[p], y = layout.paperPolyVerts[p + 1];
     const size_t next = static_cast<size_t>(i + 1 < end ? i + 1 : begin) * 3;
-    const float nx = layout.paperPolyVerts[next], ny = layout.paperPolyVerts[next + 1];
-    const float bulge = static_cast<size_t>(i) < layout.paperPolyVertsBulge.size()
-                            ? layout.paperPolyVertsBulge[static_cast<size_t>(i)] : 0.f;
+    const double nx = layout.paperPolyVerts[next], ny = layout.paperPolyVerts[next + 1];
+    const double bulge = static_cast<size_t>(i) < layout.paperPolyVertsBulge.size()
+                            ? layout.paperPolyVertsBulge[static_cast<size_t>(i)] : 0.0;
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(bulge)) {
       log.push_back("MVIEW Object — the polyline boundary contains a non-finite coordinate.");
       return false;
     }
     viewport.clipBoundary.push_back({x, y, bulge});
     ForEachBulgeChord(x, y, nx, ny, bulge, 32, [&](double ax, double ay, double bx, double by) {
-      minX = std::min(minX, static_cast<float>((std::min)(ax, bx)));
-      minY = std::min(minY, static_cast<float>((std::min)(ay, by)));
-      maxX = std::max(maxX, static_cast<float>((std::max)(ax, bx)));
-      maxY = std::max(maxY, static_cast<float>((std::max)(ay, by)));
+      minX = std::min(minX, (std::min)(ax, bx));
+      minY = std::min(minY, (std::min)(ay, by));
+      maxX = std::max(maxX, (std::max)(ax, bx));
+      maxY = std::max(maxY, (std::max)(ay, by));
       twiceArea += ax * by - ay * bx;
     });
   }
-  if (maxX - minX < 1.e-4f || maxY - minY < 1.e-4f || std::fabs(twiceArea) < 1.e-8) {
+  if (maxX - minX < 1.0e-4 || maxY - minY < 1.0e-4 || std::fabs(twiceArea) < 1.e-8) {
     log.push_back("MVIEW Object — the polyline boundary has no usable area.");
     return false;
   }
@@ -85,25 +86,25 @@ static inline bool CreateMviewPreset(AppCommandState& st, const std::string& opt
     return true;
   }
   PaperLayout& layout = st.drawing.paperLayouts[static_cast<size_t>(st.activeSpaceIndex)];
-  const float width = layout.sheetWidthIn(), height = layout.sheetHeightIn();
-  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.f || height <= 0.f) {
+  const double width = layout.sheetWidthIn(), height = layout.sheetHeightIn();
+  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0) {
     log.push_back("MVIEW — the active layout has invalid paper dimensions.");
     return false;
   }
-  std::vector<std::array<float, 4>> rects;
-  if (option == "fit") rects.push_back({0.f, 0.f, width, height});
+  std::vector<std::array<double, 4>> rects;
+  if (option == "fit") rects.push_back({0.0, 0.0, width, height});
   else if (option == "2") {
-    rects.push_back({0.f, 0.f, width * .5f, height});
-    rects.push_back({width * .5f, 0.f, width, height});
+    rects.push_back({0.0, 0.0, width * .5, height});
+    rects.push_back({width * .5, 0.0, width, height});
   } else if (option == "3") {
-    rects.push_back({0.f, 0.f, width * .5f, height});
-    rects.push_back({width * .5f, height * .5f, width, height});
-    rects.push_back({width * .5f, 0.f, width, height * .5f});
+    rects.push_back({0.0, 0.0, width * .5, height});
+    rects.push_back({width * .5, height * .5, width, height});
+    rects.push_back({width * .5, 0.0, width, height * .5});
   } else if (option == "4") {
-    rects.push_back({0.f, 0.f, width * .5f, height * .5f});
-    rects.push_back({width * .5f, 0.f, width, height * .5f});
-    rects.push_back({0.f, height * .5f, width * .5f, height});
-    rects.push_back({width * .5f, height * .5f, width, height});
+    rects.push_back({0.0, 0.0, width * .5, height * .5});
+    rects.push_back({width * .5, 0.0, width, height * .5});
+    rects.push_back({0.0, height * .5, width * .5, height});
+    rects.push_back({width * .5, height * .5, width, height});
   } else {
     log.push_back("MVIEW — option must be Fit, 2, 3, 4, or Object.");
     return false;
@@ -124,7 +125,7 @@ static inline bool CreateMviewPreset(AppCommandState& st, const std::string& opt
 }
 
 
-static bool HandlePaperModifyPick(AppCommandState& st, float x, float y, std::vector<std::string>& log);
+static bool HandlePaperModifyPick(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 
 static bool HasPaperModifyPhase(const AppCommandState& st);
 
@@ -138,16 +139,15 @@ static bool HasPaperModifyPhase(const AppCommandState& st);
 // handlers cannot see them. Paper points are plain paper inches (no document origin, no UCS), and `@dx,dy`
 // is relative to the previous point, as in model space. Returns true when it consumed the line; text that is
 // not a point (a command name) falls through to normal dispatch, as it always did mid-gesture.
-static bool ParsePaperPoint(const std::string& line, bool allowRelative, float baseX, float baseY, float* x,
-                            float* y) {
+static bool ParsePaperPoint(const std::string& line, bool allowRelative, double baseX, double baseY, double* x,
+                            double* y) {
   double px = 0., py = 0.;
   if (!ParseWorldPointD(line, &px, &py, allowRelative, static_cast<double>(baseX), static_cast<double>(baseY)))
     return false;
-  if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(static_cast<float>(px)) ||
-      !std::isfinite(static_cast<float>(py)))
+  if (!CadCoord::IsStorablePoint(px, py))
     return false;
-  *x = static_cast<float>(px);
-  *y = static_cast<float>(py);
+  *x = px;
+  *y = py;
   return true;
 }
 
@@ -180,9 +180,9 @@ static inline bool HandlePaperPhaseText(AppCommandState& st, const std::string& 
       return false;
     }
     if (st.paperStretchPhase) {
-      float x = 0.f, y = 0.f;
-      const float bx = st.paperStretchPhase == 2 ? st.paperStretchBaseXIn : 0.f;
-      const float by = st.paperStretchPhase == 2 ? st.paperStretchBaseYIn : 0.f;
+      double x = 0.0, y = 0.0;
+      const double bx = st.paperStretchPhase == 2 ? st.paperStretchBaseXIn : 0.0;
+      const double by = st.paperStretchPhase == 2 ? st.paperStretchBaseYIn : 0.0;
       if (!ParsePaperPoint(line, st.paperStretchPhase == 2, bx, by, &x, &y)) return false;
       if (st.paperStretchPhase == 1) {
         st.paperStretchBaseXIn = x; st.paperStretchBaseYIn = y; st.paperStretchPhase = 2;
@@ -201,11 +201,11 @@ static inline bool HandlePaperPhaseText(AppCommandState& st, const std::string& 
   // A gesture left half-finished by a space switch must not swallow typed model-space points.
   if (st.activeSpaceIndex == kModelSpaceIndex || InFloatingModelSpace(st))
     return false;
-  float x = 0.f, y = 0.f;
+  double x = 0.0, y = 0.0;
   if (move) {
     const char* name = st.paperMoveIsCopy ? "COPY" : "MOVE";
     if (st.paperMovePhase == 1) {
-      if (!ParsePaperPoint(line, false, 0.f, 0.f, &x, &y)) {
+      if (!ParsePaperPoint(line, false, 0.0, 0.0, &x, &y)) {
         return false;
       }
       st.paperMoveBaseXIn = x;
@@ -222,7 +222,7 @@ static inline bool HandlePaperPhaseText(AppCommandState& st, const std::string& 
   }
   if (rot) {
     if (st.paperRotatePhase == 1) {
-      if (!ParsePaperPoint(line, false, 0.f, 0.f, &x, &y)) {
+      if (!ParsePaperPoint(line, false, 0.0, 0.0, &x, &y)) {
         return false;
       }
       st.paperRotateBaseXIn = x;
@@ -241,7 +241,7 @@ static inline bool HandlePaperPhaseText(AppCommandState& st, const std::string& 
   }
   if (mir) {
     if (st.paperMirrorPhase == 1) {
-      if (!ParsePaperPoint(line, false, 0.f, 0.f, &x, &y)) {
+      if (!ParsePaperPoint(line, false, 0.0, 0.0, &x, &y)) {
         return false;
       }
       st.paperMirrorP1XIn = x;
@@ -258,7 +258,7 @@ static inline bool HandlePaperPhaseText(AppCommandState& st, const std::string& 
   }
   // SCALE
   if (st.paperScalePhase == 1) {
-    if (!ParsePaperPoint(line, false, 0.f, 0.f, &x, &y)) {
+    if (!ParsePaperPoint(line, false, 0.0, 0.0, &x, &y)) {
       return false;
     }
     st.paperScaleBaseXIn = x;
@@ -269,15 +269,15 @@ static inline bool HandlePaperPhaseText(AppCommandState& st, const std::string& 
     return true;
   }
   // A point first: ParseOneFloat would read the "3" of "3,4" as a factor.
-  float factor = 0.f;
+  double factor = 0.0;
   if (ParsePaperPoint(line, true, st.paperScaleBaseXIn, st.paperScaleBaseYIn, &x, &y)) {
     factor = std::hypot(x - st.paperScaleBaseXIn, y - st.paperScaleBaseYIn);
-    if (!(factor > 1e-6f)) {
+    if (!(factor > 1e-6)) {
       log.push_back("SCALE — that point is on the base point; pick a different point or type a factor.");
       return true;
     }
   } else if (ParseOneFloat(line, &factor)) {
-    if (!(factor > 0.f) || !std::isfinite(factor)) {
+    if (!(factor > 0.0) || !std::isfinite(factor)) {
       log.push_back("SCALE — scale factor must be a positive finite number.");
       return true;
     }
@@ -296,13 +296,13 @@ static bool HasPaperModifyPhase(const AppCommandState& st) {
 
 // REQ-972: paper modify commands keep their phases in AppCommandState while active is None, so
 
-static inline bool HandlePaperModifyPick(AppCommandState& st, float x, float y, std::vector<std::string>& log) {
+static inline bool HandlePaperModifyPick(AppCommandState& st, double x, double y, std::vector<std::string>& log) {
   if (!HasPaperModifyPhase(st) || st.activeSpaceIndex < 0 ||
       static_cast<size_t>(st.activeSpaceIndex) >= st.drawing.paperLayouts.size() || InFloatingModelSpace(st))
     return false;
   PaperLayout& layout = st.drawing.paperLayouts[static_cast<size_t>(st.activeSpaceIndex)];
   PaperEntityRef hit{};
-  const bool picked = PickPaperEntityAt(layout, x, y, std::max(0.12f, CadOffsetEntityPickTolWorld(st)), &hit);
+  const bool picked = PickPaperEntityAt(layout, x, y, std::max(0.12, CadOffsetEntityPickTolWorld(st)), &hit);
   auto isCurve = [](const PaperEntityRef& ref) {
     return ref.type == PaperEntityRef::Type::Line || ref.type == PaperEntityRef::Type::Circle ||
            ref.type == PaperEntityRef::Type::Arc || ref.type == PaperEntityRef::Type::Ellipse ||
@@ -375,8 +375,8 @@ static inline bool HandlePaperModifyPick(AppCommandState& st, float x, float y, 
     int& phase = fillet ? st.paperFilletPhase : st.paperChamferPhase;
     PaperEntityRef& first = fillet ? st.paperFilletFirstEntity : st.paperChamferFirstEntity;
     int& firstSegment = fillet ? st.paperFilletFirstPolySeg : st.paperChamferFirstPolySeg;
-    float& firstX = fillet ? st.paperFilletFirstPickX : st.paperChamferFirstPickX;
-    float& firstY = fillet ? st.paperFilletFirstPickY : st.paperChamferFirstPickY;
+    double& firstX = fillet ? st.paperFilletFirstPickX : st.paperChamferFirstPickX;
+    double& firstY = fillet ? st.paperFilletFirstPickY : st.paperChamferFirstPickY;
     if (phase == 1) {
       first = hit; firstSegment = segment; firstX = x; firstY = y; phase = 2;
       log.push_back(fillet ? "FILLET — select second object:" : "CHAMFER — select second object:");

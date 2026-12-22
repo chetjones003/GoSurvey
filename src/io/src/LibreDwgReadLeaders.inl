@@ -1,8 +1,8 @@
 static void AppendLocalPathPoint(CadMultileader& m, const AppCommandState& st, double wx, double wy,
                                  double z) {
-  m.pathXyz.push_back(static_cast<float>(wx - st.drawing.worldDocumentOriginX));
-  m.pathXyz.push_back(static_cast<float>(wy - st.drawing.worldDocumentOriginY));
-  m.pathXyz.push_back(static_cast<float>(z));
+  m.pathXyz.push_back(wx - st.drawing.worldDocumentOriginX);
+  m.pathXyz.push_back(wy - st.drawing.worldDocumentOriginY);
+  m.pathXyz.push_back(z);
 }
 
 [[nodiscard]] bool ImportEedMarksAnnotative(const Dwg_Data* dwg, const Dwg_Object_Entity* ent);
@@ -157,20 +157,20 @@ static bool ImportLeaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Ent
     CadAnnotation& an = m.label;
     an.kind = CadAnnotation::Kind::Mtext;
     an.mtextAttach = mt->attachment >= 1 && mt->attachment <= 9 ? mt->attachment : 1;
-    an.insX = static_cast<float>(x - st.drawing.worldDocumentOriginX);
-    an.insY = static_cast<float>(y - st.drawing.worldDocumentOriginY);
-    an.insZ = static_cast<float>(mt->ins_pt.z);
+    an.insX = x - st.drawing.worldDocumentOriginX;
+    an.insY = y - st.drawing.worldDocumentOriginY;
+    an.insZ = mt->ins_pt.z;
     an.text = AcadMtextToRichWire(FromT(dwg, mt->text), mt->text_height);
     an.ovHeight = an.ovFont = true;
     an.fontFamily = ImportTextStyleFontFamily(dwg, mt->style);
     const double leaderDx = ld->points[1].x - ld->points[0].x;
     const double leaderDy = ld->points[1].y - ld->points[0].y;
-    m.arrowSizeWorld = static_cast<float>(
+    m.arrowSizeWorld = static_cast<double>(
         LeaderArrowSizeWorld(dwg, ld, scaleContext) * xf.scaleAlong(leaderDx, leaderDy));
     // The path is stored from arrow tip to the text-side landing. AutoCAD draws the hookline
     // outward from that landing, so its outer endpoint must precede the original landing in this
     // path order. See Autodesk's LEADER DXF groups 74/75/211 and DIMASZ behavior.
-    if (ld->hookline_on != 0 && m.arrowSizeWorld > 0.0f && m.pathXyz.size() >= 3) {
+    if (ld->hookline_on != 0 && m.arrowSizeWorld > 0.0 && m.pathXyz.size() >= 3) {
       double originX = 0.0, originY = 0.0, directionX = 0.0, directionY = 0.0;
       xf.apply(0.0, 0.0, &originX, &originY);
       xf.apply(ld->x_direction.x, ld->x_direction.y, &directionX, &directionY);
@@ -183,10 +183,10 @@ static bool ImportLeaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Ent
         const double direction = outsideTextDirection * (ld->hookline_dir != 0 ? 1.0 : -1.0);
         const size_t last = m.pathXyz.size() - 3;
         m.pathXyz.insert(
-            m.pathXyz.begin() + static_cast<std::vector<float>::difference_type>(last),
-            {static_cast<float>(m.pathXyz[last] +
+            m.pathXyz.begin() + static_cast<std::vector<double>::difference_type>(last),
+            {static_cast<double>(m.pathXyz[last] +
                                 direction * directionX / directionLength * m.arrowSizeWorld),
-             static_cast<float>(m.pathXyz[last + 1] +
+             static_cast<double>(m.pathXyz[last + 1] +
                                 direction * directionY / directionLength * m.arrowSizeWorld),
              m.pathXyz[last + 2]});
       }
@@ -200,12 +200,12 @@ static bool ImportLeaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Ent
     const double height = static_cast<double>(mt->text_height);
     const double widthScale = std::hypot(xf.sx * mt->x_axis_dir.x, xf.sy * mt->x_axis_dir.y);
     const double heightScale = std::hypot(xf.sx * -mt->x_axis_dir.y, xf.sy * mt->x_axis_dir.x);
-    m.labelWidthWorld = static_cast<float>(width * widthScale);
-    m.labelHeightWorld = static_cast<float>(height * heightScale);
+    m.labelWidthWorld = width * widthScale;
+    m.labelHeightWorld = height * heightScale;
     double dirX0 = 0.0, dirY0 = 0.0, dirX1 = 0.0, dirY1 = 0.0;
     xf.apply(0.0, 0.0, &dirX0, &dirY0);
     xf.apply(mt->x_axis_dir.x, mt->x_axis_dir.y, &dirX1, &dirY1);
-    an.rotationRad = static_cast<float>(std::atan2(dirY1 - dirY0, dirX1 - dirX0));
+    an.rotationRad = std::atan2(dirY1 - dirY0, dirX1 - dirX0);
     m.annotative = ImportEedMarksAnnotative(dwg, ann->tio.entity) ||
                    (dwg->header.version >= R_2018 && mt->is_not_annotative == 0);
     ImportAnnotativeVisibilityFromEntityEed(ld->parent, &m.annotativeVisibleScaleNames);
@@ -304,7 +304,7 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
       node.lines[0].points == nullptr)
     return false;
 
-  auto importLeaderNodePath = [&](const Dwg_LEADER_Node& lnode, std::vector<float>* out) {
+  auto importLeaderNodePath = [&](const Dwg_LEADER_Node& lnode, std::vector<double>* out) {
     if (lnode.num_lines < 1 || lnode.lines == nullptr || lnode.lines[0].num_points < 1 ||
         (lnode.lines[0].num_points < 2 && !lnode.has_lastleaderlinepoint) ||
         lnode.lines[0].points == nullptr)
@@ -313,16 +313,16 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
     for (BITCODE_BL pi = 0; pi < seg.num_points; ++pi) {
       double wx = 0.0, wy = 0.0;
       xf.apply(seg.points[pi].x, seg.points[pi].y, &wx, &wy);
-      out->push_back(static_cast<float>(wx - st.drawing.worldDocumentOriginX));
-      out->push_back(static_cast<float>(wy - st.drawing.worldDocumentOriginY));
-      out->push_back(static_cast<float>(seg.points[pi].z));
+      out->push_back(wx - st.drawing.worldDocumentOriginX);
+      out->push_back(wy - st.drawing.worldDocumentOriginY);
+      out->push_back(seg.points[pi].z);
     }
     if (lnode.has_lastleaderlinepoint != 0) {
       double wx = 0.0, wy = 0.0;
       xf.apply(lnode.lastleaderlinepoint.x, lnode.lastleaderlinepoint.y, &wx, &wy);
-      out->push_back(static_cast<float>(wx - st.drawing.worldDocumentOriginX));
-      out->push_back(static_cast<float>(wy - st.drawing.worldDocumentOriginY));
-      out->push_back(static_cast<float>(lnode.lastleaderlinepoint.z));
+      out->push_back(wx - st.drawing.worldDocumentOriginX);
+      out->push_back(wy - st.drawing.worldDocumentOriginY);
+      out->push_back(lnode.lastleaderlinepoint.z);
     }
   };
 
@@ -336,7 +336,7 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
   if (m.pathXyz.size() < 6)
     return false;
   for (BITCODE_BL li = 1; li < ml->ctx.num_leaders; ++li) {
-    std::vector<float> branch;
+    std::vector<double> branch;
     importLeaderNodePath(ml->ctx.leaders[li], &branch);
     if (branch.size() >= 6)
       m.extraLeaderPaths.push_back(std::move(branch));
@@ -348,9 +348,9 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
   CadAnnotation& an = m.label;
   an.kind = CadAnnotation::Kind::Mtext;
   an.mtextAttach = txt.alignment >= 1 && txt.alignment <= 9 ? txt.alignment : 1;
-  an.insX = static_cast<float>(lx - st.drawing.worldDocumentOriginX);
-  an.insY = static_cast<float>(ly - st.drawing.worldDocumentOriginY);
-  an.insZ = static_cast<float>(txt.location.z);
+  an.insX = lx - st.drawing.worldDocumentOriginX;
+  an.insY = ly - st.drawing.worldDocumentOriginY;
+  an.insZ = txt.location.z;
   const double th = ml->ctx.text_height > 1e-9 ? ml->ctx.text_height : 0.18;
   an.text = AcadMtextToRichWire(FromT(dwg, txt.default_text), th);
   an.ovHeight = an.ovFont = true;
@@ -371,12 +371,12 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
   const BITCODE_3BD& nextPoint = firstLine.num_points > 1 ? firstLine.points[1] : node.lastleaderlinepoint;
   const double leaderDx = nextPoint.x - firstLine.points[0].x;
   const double leaderDy = nextPoint.y - firstLine.points[0].y;
-  m.arrowSizeWorld = static_cast<float>((ml->ctx.arrow_size > 1e-9 ? ml->ctx.arrow_size : ml->arrow_size) *
+  m.arrowSizeWorld = static_cast<double>((ml->ctx.arrow_size > 1e-9 ? ml->ctx.arrow_size : ml->arrow_size) *
                                         xf.scaleAlong(leaderDx, leaderDy));
   double dirX0 = 0.0, dirY0 = 0.0, dirX1 = 0.0, dirY1 = 0.0;
   xf.apply(0.0, 0.0, &dirX0, &dirY0);
   xf.apply(txt.direction.x, txt.direction.y, &dirX1, &dirY1);
-  an.rotationRad = static_cast<float>(std::atan2(dirY1 - dirY0, dirX1 - dirX0));
+  an.rotationRad = std::atan2(dirY1 - dirY0, dirX1 - dirX0);
   double localWidth = std::max(static_cast<double>(txt.width), th * 4.0);
   if (paperSpace && !(txt.width > 0.0)) {
     // A zero width disables automatic wrapping. Size the display frame from the explicit lines.
@@ -385,23 +385,23 @@ static bool ImportMultileaderEntity(AppCommandState& st, Dwg_Data* dwg, const Dw
     std::istringstream lines(plain);
     for (std::string line; std::getline(lines, line);) {
       const double width = font && font->valid() ? Shx::MeasureWidthPx(*font, line, static_cast<float>(th))
-          : CadTableEstimatedTextWidth(line, static_cast<float>(th));
+          : CadTableEstimatedTextWidth(line, th);
       localWidth = std::max(localWidth, width + th);
     }
   }
   const double widthScale = std::hypot(xf.sx * txt.direction.x, xf.sy * txt.direction.y);
   const double heightScale = std::hypot(xf.sx * -txt.direction.y, xf.sy * txt.direction.x);
-  m.labelWidthWorld = static_cast<float>(localWidth * widthScale);
-  m.labelHeightWorld = static_cast<float>(th * heightScale);
+  m.labelWidthWorld = localWidth * widthScale;
+  m.labelHeightWorld = th * heightScale;
   const BITCODE_3BD& n = txt.normal;
   if (topLevelModel && std::isfinite(n.x) && std::isfinite(n.y) && std::isfinite(n.z) &&
-      !IsFlatNormal(static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z))) {
+      !IsFlatNormal(n.x, n.y, n.z)) {
     // A label in a tilted plane (issue #1700): its location and reading direction are world points
     // and its normal is the content's; it is read into its own plane, its frame in plane coordinates.
     // At the top level nothing scales it, so its size is the file's (the plan scales above measure
     // only the direction's plan part, which is zero for a label reading along Z).
-    m.labelWidthWorld = static_cast<float>(localWidth);
-    m.labelHeightWorld = static_cast<float>(th);
+    m.labelWidthWorld = localWidth;
+    m.labelHeightWorld = th;
     CadMtextPlaceFrame(an, m.labelWidthWorld, m.labelHeightWorld);
     if (!PlaceTiltedImportedText(st, &an, n, {txt.location.x, txt.location.y, txt.location.z},
                                  {txt.direction.x, txt.direction.y, txt.direction.z}))

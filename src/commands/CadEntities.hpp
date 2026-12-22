@@ -214,9 +214,9 @@ struct EntityAttributes {
 struct TextStyle {
   std::string name;            ///< Unique within the drawing; "Standard" always exists and is not deletable.
   std::string fontFamily;  ///< "" = app default (`romans.shx`); TrueType family or SHX file name.
-  float heightInches = 0.125f; ///< Plotted text height in inches (model height = this × drawing scale).
-  float widthFactor = 1.f;     ///< STYLE width factor (1 = normal); retained in drawing data embedded in DWG.
-  float obliqueDeg = 0.f;      ///< Slant angle in degrees (>0 shears glyph tops to the right).
+  double heightInches = 0.125; ///< Plotted text height in inches (model height = this × drawing scale).
+  double widthFactor = 1.0;     ///< STYLE width factor (1 = normal); retained in drawing data embedded in DWG.
+  double obliqueDeg = 0.0;      ///< Slant angle in degrees (>0 shears glyph tops to the right).
   bool bold = false;
   bool italic = false;
   /// Remaining Text Style settings (annotative, upside down, backwards, vertical, big font, ...), keyed by name.
@@ -410,7 +410,7 @@ struct CadLineLabelLink {
   /// The insertion the label was last given. Any other insertion means it was moved, and its new place
   /// along the line is kept.
   bool placed = false;
-  float placedX = 0.f, placedY = 0.f;
+  double placedX = 0.0, placedY = 0.0;
 
   [[nodiscard]] bool operator==(const CadLineLabelLink& o) const {
     return lineId == o.lineId && groupId == o.groupId && segment == o.segment && param == o.param &&
@@ -425,28 +425,28 @@ struct CadLineLabelLink {
 struct CadAnnotation {
   enum class Kind { Text = 0, Mtext = 1, DimAligned = 2, DimLinear = 3, DimAngular = 4, Table = 5 };
   Kind kind = Kind::Text;
-  float insX = 0.f;
-  float insY = 0.f;
+  double insX = 0.0;
+  double insY = 0.0;
   /// Elevation of the insertion point (REQ-057 / ADR-025). **Absolute**, not offset by
   /// \c worldDocumentOrigin — the local-storage rebase is X/Y-only (ADR-025 D2, see
   /// CadCoordinateFrame.hpp). Always 0 for paper-space text: a sheet is 2D (ADR-025 (g)).
-  float insZ = 0.f;
+  double insZ = 0.0;
   /// Text height in plotted inches (constant on sheet); model height = this × drawing scale.
-  float plottedHeightInches = 0.125f;
+  double plottedHeightInches = 0.125;
   /// CCW from +X (math \c atan2); UI shows clockwise-from-north via \c BearingCwNorthDegFromMathAngleRad.
-  float rotationRad = 0.f;
+  double rotationRad = 0.0;
   /// TEXT, MTEXT and dimensions (issue #1700): the normal of the plane it lies in, AutoCAD's group 210.
   /// +Z for text in plan, which is every text before tilting existed. A tilted text keeps its
   /// insertion, its MTEXT box and \ref rotationRad in that plane's own coordinates (the Arbitrary
   /// Axis frame, \c ucs::FromNormal, as AutoCAD keeps TEXT groups 10 and 50), and \ref insZ is its
   /// elevation along the normal. \ref CadAnnotationPlaneToLocal maps a plane point into the drawing.
-  float nx = 0.f, ny = 0.f, nz = 1.f;
+  double nx = 0.0, ny = 0.0, nz = 1.0;
   std::string text;
-  float boxMinX = 0.f, boxMinY = 0.f, boxMaxX = 0.f, boxMaxY = 0.f;
+  double boxMinX = 0.0, boxMinY = 0.0, boxMaxX = 0.0, boxMaxY = 0.0;
   /// MTEXT attachment point (DXF group 71): 1=top-left … 5=middle-center … 9=bottom-right.
   /// Drives in-box justification when rendering; default 1 keeps legacy top-left behavior.
   int mtextAttach = 1;
-  float mtextBaselineSpacing = 1.4f;  // Baseline distance as a multiple of cap height.
+  double mtextBaselineSpacing = 1.4;  // Baseline distance as a multiple of cap height.
   /// AutoCAD's "Exactly" line spacing: the pitch holds even where a line's text is taller (else "At least").
   bool mtextExactSpacing = false;
   /// Typeface for TEXT (and the base font for MTEXT runs without a [[font:…]] override): a TrueType
@@ -467,7 +467,7 @@ struct CadAnnotation {
   std::string dimensionTextOverride;
   /// Oblique (slant) angle in degrees — effective value (from the style unless \c ovOblique). SHX strokes
   /// shear faithfully; TTF approximates (the UI font renderer has no glyph shear).
-  float obliqueDeg = 0.f;
+  double obliqueDeg = 0.0;
   /// Per-property override flags: when set, this annotation's own field wins over its style and a style
   /// edit does not re-bake that property (ADR-020).
   bool ovFont = false, ovHeight = false, ovOblique = false, ovBold = false, ovItalic = false;
@@ -513,8 +513,8 @@ struct CadAnnotation {
   CadLineLabelLink lineLabel;
   /// When true, the label was manually dragged and these world-unit offsets from the point override the global defaults.
   bool surveyLabelHasUserOffset = false;
-  float surveyLabelUserOffsetEast = 0.f;
-  float surveyLabelUserOffsetNorth = 0.f;
+  double surveyLabelUserOffsetEast = 0.0;
+  double surveyLabelUserOffsetNorth = 0.0;
   /// REQ-148: Kind::Table — column count and row-major cell strings.
   int tableCols = 0;
   std::vector<std::string> tableCells;
@@ -523,15 +523,15 @@ struct CadAnnotation {
 /// A multileader callout (REQ-367 / issue #619): leader path in LOCAL XYZ (triplets) plus MTEXT at the
 /// landing. v1 is DWG import/export and display; the MLEADER command is a follow-up increment.
 struct CadMultileader {
-  std::vector<float> pathXyz; ///< tip → … → landing, local storage (Z absolute like CadAnnotation::insZ).
+  std::vector<double> pathXyz; ///< tip → … → landing, local storage (Z absolute like CadAnnotation::insZ).
   /// Additional arrow branches sharing the same landing / label (Add Leader).
-  std::vector<std::vector<float>> extraLeaderPaths;
+  std::vector<std::vector<double>> extraLeaderPaths;
   /// Arrowhead length in drawing units, read from the active DWG MLeader context.
-  float arrowSizeWorld = 0.f;
+  double arrowSizeWorld = 0.0;
   /// Associated MTEXT reference rectangle, measured in its text coordinate system (before rotation).
   /// Zero means derive the dimensions from the embedded annotation's existing world-space bounds.
-  float labelWidthWorld = 0.f;
-  float labelHeightWorld = 0.f;
+  double labelWidthWorld = 0.0;
+  double labelHeightWorld = 0.0;
   /// When true, label height follows viewport/paper scale (issue #622); otherwise model plot scale only.
   bool annotative = false;
   /// When non-empty, draw only at these SCALE dictionary names; empty = every scale (issue #622).
@@ -544,7 +544,7 @@ struct CadMultileader {
   CadAnnotation label;        ///< Kind::Mtext at the text side of the landing.
 };
 
-inline void CadMultileaderLandingLocal(const CadMultileader& ml, float* x, float* y, float* z) {
+inline void CadMultileaderLandingLocal(const CadMultileader& ml, double* x, double* y, double* z) {
   assert(x != nullptr && y != nullptr && z != nullptr);
   assert(ml.pathXyz.size() >= 3);
   const size_t n = ml.pathXyz.size();
@@ -562,30 +562,30 @@ inline int CadMultileaderBranchCount(const CadMultileader& ml) {
 /// plane, for a multileader tipped out of plan).
 struct CadLeaderArrowHead {
   bool valid = false;
-  float tipX = 0.f;
-  float tipY = 0.f;
-  float tipZ = 0.f;
-  float b1x = 0.f;
-  float b1y = 0.f;
-  float b1z = 0.f;
-  float b2x = 0.f;
-  float b2y = 0.f;
-  float b2z = 0.f;
+  double tipX = 0.0;
+  double tipY = 0.0;
+  double tipZ = 0.0;
+  double b1x = 0.0;
+  double b1y = 0.0;
+  double b1z = 0.0;
+  double b2x = 0.0;
+  double b2y = 0.0;
+  double b2z = 0.0;
 };
 
-[[nodiscard]] inline CadLeaderArrowHead CadMultileaderArrow(const CadMultileader& ml, const std::vector<float>& pathXyz,
-                                                           float size) {
+[[nodiscard]] inline CadLeaderArrowHead CadMultileaderArrow(const CadMultileader& ml, const std::vector<double>& pathXyz,
+                                                           double size) {
   assert(std::isfinite(size));
   CadLeaderArrowHead a;
-  if (!ml.showArrow || !(size > 0.f) || pathXyz.size() < 6)
+  if (!ml.showArrow || !(size > 0.0) || pathXyz.size() < 6)
     return a;
   assert(pathXyz.size() % 3 == 0);
-  const float x0 = pathXyz[0];
-  const float y0 = pathXyz[1];
-  const float z0 = pathXyz[2];
-  const float dx = pathXyz[3] - x0;
-  const float dy = pathXyz[4] - y0;
-  if (!(ml.label.nx == 0.f && ml.label.ny == 0.f && ml.label.nz == 1.f)) {
+  const double x0 = pathXyz[0];
+  const double y0 = pathXyz[1];
+  const double z0 = pathXyz[2];
+  const double dx = pathXyz[3] - x0;
+  const double dy = pathXyz[4] - y0;
+  if (!(ml.label.nx == 0.0 && ml.label.ny == 0.0 && ml.label.nz == 1.0)) {
     // A multileader tipped out of plan (issue #1700): the arrowhead lies in its plane, the label's.
     const ray3d::Vec3 d{dx, dy, static_cast<double>(pathXyz[5]) - z0};
     const ray3d::Vec3 n{ml.label.nx, ml.label.ny, ml.label.nz};
@@ -600,23 +600,23 @@ struct CadLeaderArrowHead {
     a.tipX = x0;
     a.tipY = y0;
     a.tipZ = z0;
-    a.b1x = static_cast<float>(b1.x);
-    a.b1y = static_cast<float>(b1.y);
-    a.b1z = static_cast<float>(b1.z);
-    a.b2x = static_cast<float>(b2.x);
-    a.b2y = static_cast<float>(b2.y);
-    a.b2z = static_cast<float>(b2.z);
+    a.b1x = b1.x;
+    a.b1y = b1.y;
+    a.b1z = b1.z;
+    a.b2x = b2.x;
+    a.b2y = b2.y;
+    a.b2z = b2.z;
     return a;
   }
-  const float len = std::hypot(dx, dy);
-  if (!(len > 1e-8f))
+  const double len = std::hypot(dx, dy);
+  if (!(len > 1e-8))
     return a;
-  const float ux = dx / len;
-  const float uy = dy / len;
-  const float px = -uy;
-  const float py = ux;
-  const float along = size;
-  const float half = size * 0.35f;
+  const double ux = dx / len;
+  const double uy = dy / len;
+  const double px = -uy;
+  const double py = ux;
+  const double along = size;
+  const double half = size * 0.35;
   a.valid = true;
   a.tipX = x0;
   a.tipY = y0;
@@ -639,7 +639,7 @@ struct CadPositionMarker {
   double x = 0.0;
   double y = 0.0;
   /// Elevation, absolute (the local rebase is X/Y-only, as CadAnnotation::insZ).
-  float z = 0.f;
+  double z = 0.0;
   /// Latitude / longitude (degrees, the zone's datum) when it was placed. Informational: the label
   /// is what the user wrote, and a later zone change does not rewrite either.
   double latitudeDeg = 0.0;
@@ -649,7 +649,7 @@ struct CadPositionMarker {
 };
 
 /// Radius of a Position Marker's circle in plotted inches; the model size is this × drawing scale.
-inline constexpr float kPositionMarkerPlottedRadiusIn = 0.1f;
+inline constexpr double kPositionMarkerPlottedRadiusIn = 0.1;
 
 [[nodiscard]] inline bool CadAnnotationHasTextBox(CadAnnotation::Kind k) {
   return k == CadAnnotation::Kind::Mtext || k == CadAnnotation::Kind::Table;
@@ -663,7 +663,7 @@ inline constexpr float kPositionMarkerPlottedRadiusIn = 0.1f;
 /// layer in the UI. A hit test that answered differently depending on which Autodesk fonts happen to
 /// be installed would be worse than one that is consistently approximate. Named and shared so model
 /// space and paper space cannot drift apart about how wide a string is, which is what they had done.
-inline constexpr float kCadTextAdvanceFactor = 0.55f;
+inline constexpr double kCadTextAdvanceFactor = 0.55;
 
 /// UTF-8 code points in \p s — the count that decides how wide a string DRAWS.
 ///
@@ -687,8 +687,8 @@ inline constexpr float kCadTextAdvanceFactor = 0.55f;
 /// be clickable; that is an APERTURE, and both pick sites already apply one — `PickPaperEntityAt`
 /// expands by `tolIn` and `PickCadAnnotationAt` by `tol`. Keeping it here applied it a second time,
 /// to the box fence as well, where it has no business.
-[[nodiscard]] inline float CadTextEstimatedWidth(const std::string& text, float h) {
-  return kCadTextAdvanceFactor * h * std::max(1.f, static_cast<float>(CadTextGlyphCount(text)));
+[[nodiscard]] inline double CadTextEstimatedWidth(const std::string& text, double h) {
+  return kCadTextAdvanceFactor * h * std::max<double>(1.0, static_cast<double>(CadTextGlyphCount(text)));
 }
 
 /// True for a TEXT, MTEXT or dimension lying out of plan (issue #1700): its coordinates (insertion,
@@ -697,7 +697,7 @@ inline constexpr float kCadTextAdvanceFactor = 0.55f;
   return (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ||
           a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned ||
           a.kind == CadAnnotation::Kind::DimAngular) &&
-         !(a.nx == 0.f && a.ny == 0.f && a.nz == 1.f);
+         !(a.nx == 0.0 && a.ny == 0.0 && a.nz == 1.0);
 }
 
 /// The axes of \p a's plane (the Arbitrary Axis frame of its normal; world axes in plan), through the
@@ -749,8 +749,8 @@ inline constexpr float kCadTextAdvanceFactor = 0.55f;
 
 /// A drawing move (\p dx, \p dy, \p dz) in \p a's plane coordinates: the change to its insertion and
 /// box (x, y) and elevation (z). The move itself in plan.
-inline void CadAnnotationPlaneDelta(const CadAnnotation& a, float dx, float dy, float dz, float* px, float* py,
-                                    float* pz) {
+inline void CadAnnotationPlaneDelta(const CadAnnotation& a, double dx, double dy, double dz, double* px, double* py,
+                                    double* pz) {
   if (!CadAnnotationTilted(a)) {
     *px = dx;
     *py = dy;
@@ -759,9 +759,9 @@ inline void CadAnnotationPlaneDelta(const CadAnnotation& a, float dx, float dy, 
   }
   const ucs::Ucs u = CadAnnotationPlaneAxes(a);
   const ray3d::Vec3 d{dx, dy, dz};
-  *px = static_cast<float>(ray3d::Dot(d, u.xAxis));
-  *py = static_cast<float>(ray3d::Dot(d, u.yAxis));
-  *pz = static_cast<float>(ray3d::Dot(d, u.zAxis));
+  *px = ray3d::Dot(d, u.xAxis);
+  *py = ray3d::Dot(d, u.yAxis);
+  *pz = ray3d::Dot(d, u.zAxis);
 }
 
 /// Moves \p a by (\p px, \p py) in its plane's coordinates and \p pz along its normal (a plan move
@@ -790,7 +790,7 @@ inline void CadAnnotationShiftInPlane(CadAnnotation& a, double px, double py, do
 
 /// The four corners of a text quad (plane coordinates, as \ref CadTextAnnotationQuad gives them) in
 /// the drawing, and their plan box. In plan the corners are the quad at insZ.
-inline void CadAnnotationQuadToLocal(const CadAnnotation& a, const float* xs, const float* ys, ray3d::Vec3* out) {
+inline void CadAnnotationQuadToLocal(const CadAnnotation& a, const double* xs, const double* ys, ray3d::Vec3* out) {
   for (int i = 0; i < 4; ++i)
     out[i] = CadAnnotationPlaneToLocal(a, xs[i], ys[i]);
 }
@@ -807,17 +807,17 @@ inline void CadAnnotationQuadToLocal(const CadAnnotation& a, const float* xs, co
 /// space"). Paper space had its own copy, and it differed in three ways that all reached the user:
 /// it ignored the stored box an MTEXT actually occupies, it ignored `rotationRad` so a rotated
 /// string's box stayed axis-aligned at the wrong place, and it used a different advance factor.
-inline void CadTextAnnotationQuad(const CadAnnotation& a, float heightUnits, float* xs, float* ys,
-                                  float naturalWidth = -1.f, float naturalHeight = -1.f,
+inline void CadTextAnnotationQuad(const CadAnnotation& a, double heightUnits, double* xs, double* ys,
+                                  double naturalWidth = -1.0, double naturalHeight = -1.0,
                                   bool textBaseline = true) {
   const bool box = CadAnnotationHasTextBox(a.kind);
-  const float x = box ? std::min(a.boxMinX, a.boxMaxX) : a.insX;
-  const float y = box ? std::max(a.boxMinY, a.boxMaxY) : a.insY;
-  const float w = box ? std::fabs(a.boxMaxX - a.boxMinX) : naturalWidth >= 0.f ? naturalWidth : CadTextEstimatedWidth(a.text, heightUnits);
-  const float h = box ? std::fabs(a.boxMaxY - a.boxMinY) : naturalHeight >= 0.f ? naturalHeight : heightUnits;
-  const float c = std::cos(a.rotationRad), s = std::sin(a.rotationRad);
-  const float top = a.kind == CadAnnotation::Kind::Text && textBaseline ? heightUnits : 0.f;
-  const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {top, top, top - h, top - h};
+  const double x = box ? std::min(a.boxMinX, a.boxMaxX) : a.insX;
+  const double y = box ? std::max(a.boxMinY, a.boxMaxY) : a.insY;
+  const double w = box ? std::fabs(a.boxMaxX - a.boxMinX) : naturalWidth >= 0.0 ? naturalWidth : CadTextEstimatedWidth(a.text, heightUnits);
+  const double h = box ? std::fabs(a.boxMaxY - a.boxMinY) : naturalHeight >= 0.0 ? naturalHeight : heightUnits;
+  const double c = std::cos(a.rotationRad), s = std::sin(a.rotationRad);
+  const double top = a.kind == CadAnnotation::Kind::Text && textBaseline ? heightUnits : 0.0;
+  const double lx[4] = {0.0, w, w, 0.0}, ly[4] = {top, top, top - h, top - h};
   for (int i = 0; i < 4; ++i) {
     xs[i] = x + lx[i] * c - ly[i] * s;
     ys[i] = y + lx[i] * s + ly[i] * c;
@@ -827,18 +827,18 @@ inline void CadTextAnnotationQuad(const CadAnnotation& a, float heightUnits, flo
 /// The four corners of an MTEXT frame where it stands (issue #1700): its stored box turned by its
 /// angle, in its own plane when tilted, in the drawing's local coordinates.
 inline void CadAnnotationFrameCornersLocal(const CadAnnotation& a, ray3d::Vec3* out) {
-  float xs[4], ys[4];
-  CadTextAnnotationQuad(a, 0.f, xs, ys);
+  double xs[4], ys[4];
+  CadTextAnnotationQuad(a, 0.0, xs, ys);
   CadAnnotationQuadToLocal(a, xs, ys, out);
 }
 
 /// A model or block TEXT keeps AutoCAD's insertion, its baseline (DWG/DXF group 10). A sheet TEXT
 /// keeps its top-left (see \ref CadTextAnnotationQuad), one height \p h up its own Y axis from the
 /// baseline. \p toTop true moves a sheet TEXT read as a baseline to its top-left; false moves back.
-inline void CadPaperTextBaselineShift(CadAnnotation& a, float h, bool toTop) {
+inline void CadPaperTextBaselineShift(CadAnnotation& a, double h, bool toTop) {
   if (a.kind != CadAnnotation::Kind::Text)
     return;
-  const float d = toTop ? h : -h;
+  const double d = toTop ? h : -h;
   a.insX -= d * std::sin(a.rotationRad);
   a.insY += d * std::cos(a.rotationRad);
 }
@@ -849,23 +849,23 @@ inline void CadPaperTextBaselineShift(CadAnnotation& a, float h, bool toTop) {
 /// top-left corner in world coordinates and the box spans are the frame width and height. The renderer,
 /// the picker and \ref CadTextAnnotationQuad already read it that way; every edit goes through these
 /// helpers so insertion, box and rotation cannot drift apart again.
-[[nodiscard]] inline float CadMtextFrameWidth(const CadAnnotation& a) { return std::fabs(a.boxMaxX - a.boxMinX); }
-[[nodiscard]] inline float CadMtextFrameHeight(const CadAnnotation& a) { return std::fabs(a.boxMaxY - a.boxMinY); }
+[[nodiscard]] inline double CadMtextFrameWidth(const CadAnnotation& a) { return std::fabs(a.boxMaxX - a.boxMinX); }
+[[nodiscard]] inline double CadMtextFrameHeight(const CadAnnotation& a) { return std::fabs(a.boxMaxY - a.boxMinY); }
 
 /// Offset from the frame's top-left corner to attachment point \p attach, in the text frame (x along
 /// the text, y up), for a \p w × \p h frame.
-inline void CadMtextAttachmentOffset(int attach, float w, float h, float* lx, float* ly) {
+inline void CadMtextAttachmentOffset(int attach, double w, double h, double* lx, double* ly) {
   const int k = std::clamp(attach, 1, 9) - 1, column = k % 3, row = k / 3;
-  *lx = column == 0 ? 0.f : column == 1 ? 0.5f * w : w;
-  *ly = row == 0 ? 0.f : row == 1 ? -0.5f * h : -h;
+  *lx = column == 0 ? 0.0 : column == 1 ? 0.5 * w : w;
+  *ly = row == 0 ? 0.0 : row == 1 ? -0.5 * h : -h;
 }
 
 /// The attachment point the box implies — the insertion point as it should be stored.
-inline void CadMtextInsertionFromBox(const CadAnnotation& a, float* x, float* y) {
-  float lx = 0.f, ly = 0.f;
+inline void CadMtextInsertionFromBox(const CadAnnotation& a, double* x, double* y) {
+  double lx = 0.0, ly = 0.0;
   CadMtextAttachmentOffset(a.mtextAttach, CadMtextFrameWidth(a), CadMtextFrameHeight(a), &lx, &ly);
-  const float c = std::cos(a.rotationRad), s = std::sin(a.rotationRad);
-  const float left = std::min(a.boxMinX, a.boxMaxX), top = std::max(a.boxMinY, a.boxMaxY);
+  const double c = std::cos(a.rotationRad), s = std::sin(a.rotationRad);
+  const double left = std::min(a.boxMinX, a.boxMaxX), top = std::max(a.boxMinY, a.boxMaxY);
   *x = left + lx * c - ly * s;
   *y = top + lx * s + ly * c;
 }
@@ -877,13 +877,13 @@ inline void CadMtextSyncInsertion(CadAnnotation& a) {
 }
 
 /// Rebuilds the box from the insertion point, attachment and rotation for a \p w × \p h frame.
-inline void CadMtextPlaceFrame(CadAnnotation& a, float w, float h) {
-  w = std::max(0.f, w);
-  h = std::max(0.f, h);
-  float lx = 0.f, ly = 0.f;
+inline void CadMtextPlaceFrame(CadAnnotation& a, double w, double h) {
+  w = std::max(0.0, w);
+  h = std::max(0.0, h);
+  double lx = 0.0, ly = 0.0;
   CadMtextAttachmentOffset(a.mtextAttach, w, h, &lx, &ly);
-  const float c = std::cos(a.rotationRad), s = std::sin(a.rotationRad);
-  const float left = a.insX - (lx * c - ly * s), top = a.insY - (lx * s + ly * c);
+  const double c = std::cos(a.rotationRad), s = std::sin(a.rotationRad);
+  const double left = a.insX - (lx * c - ly * s), top = a.insY - (lx * s + ly * c);
   a.boxMinX = left;
   a.boxMaxX = left + w;
   a.boxMaxY = top;
@@ -936,22 +936,22 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
     }
     if (a.dimensionTextOverride.empty())
       a.dimensionTextOverride = a.text;  // its true angle, not the one it shows in plan
-    a.nx = 0.f;
-    a.ny = 0.f;
-    a.nz = 1.f;
+    a.nx = 0.0;
+    a.ny = 0.0;
+    a.nz = 1.0;
     a.dimAngVertexX = v.x;
     a.dimAngVertexY = v.y;
     a.dimExt1X = e1.x;
     a.dimExt1Y = e1.y;
     a.dimExt2X = e2.x;
     a.dimExt2Y = e2.y;
-    a.insX = static_cast<float>(label.x);
-    a.insY = static_cast<float>(label.y);
-    a.insZ = static_cast<float>(v.z);
+    a.insX = label.x;
+    a.insY = label.y;
+    a.insZ = v.z;
     const double r = std::hypot(arc.x - v.x, arc.y - v.y);
     if (r > 1e-9)
       a.dimSignedOffset = r;
-    a.rotationRad = 0.f;  // angular text is horizontal (REQ-477)
+    a.rotationRad = 0.0;  // angular text is horizontal (REQ-477)
     return;
   }
   if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
@@ -972,19 +972,19 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
     const double mx = 0.5 * (a.dimExt1X + a.dimExt2X), my = 0.5 * (a.dimExt1Y + a.dimExt2Y);
     const ray3d::Vec3 line0 = plan(mx - uy * a.dimSignedOffset, my + ux * a.dimSignedOffset);
     const ray3d::Vec3 line1 = plan(mx - uy * a.dimSignedOffset + ux, my + ux * a.dimSignedOffset + uy);
-    a.nx = 0.f;
-    a.ny = 0.f;
-    a.nz = 1.f;
+    a.nx = 0.0;
+    a.ny = 0.0;
+    a.nz = 1.0;
     a.dimExt1X = e1.x;
     a.dimExt1Y = e1.y;
     a.dimExt2X = e2.x;
     a.dimExt2Y = e2.y;
-    a.insX = static_cast<float>(label.x);
-    a.insY = static_cast<float>(label.y);
-    a.insZ = static_cast<float>(label.z);
+    a.insX = label.x;
+    a.insY = label.y;
+    a.insZ = label.z;
     // The label reads along the direction it shows from above.
     if (std::hypot(labelAlong.x - label.x, labelAlong.y - label.y) > 1e-9)
-      a.rotationRad = static_cast<float>(std::atan2(labelAlong.y - label.y, labelAlong.x - label.x));
+      a.rotationRad = std::atan2(labelAlong.y - label.y, labelAlong.x - label.x);
     // The measured value stays the dimension's true length, not the shorter span it shows in plan.
     if (a.dimensionTextOverride.empty())
       a.dimensionTextOverride = a.text;
@@ -1020,19 +1020,19 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
   const bool mtext = a.kind == CadAnnotation::Kind::Mtext;
   if (mtext)
     CadMtextSyncInsertion(a);
-  const float w = mtext ? CadMtextFrameWidth(a) : 0.f;
-  const float h = mtext ? CadMtextFrameHeight(a) : 0.f;
+  const double w = mtext ? CadMtextFrameWidth(a) : 0.0;
+  const double h = mtext ? CadMtextFrameHeight(a) : 0.0;
   const double r = static_cast<double>(a.rotationRad);
   const ray3d::Vec3 p = CadAnnotationPlaneToLocal(a, a.insX, a.insY);
   const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, a.insX + std::cos(r), a.insY + std::sin(r));
   const double dx = q.x - p.x, dy = q.y - p.y;
-  a.nx = 0.f;
-  a.ny = 0.f;
-  a.nz = 1.f;
-  a.insX = static_cast<float>(p.x);
-  a.insY = static_cast<float>(p.y);
-  a.insZ = static_cast<float>(p.z);
-  a.rotationRad = std::hypot(dx, dy) > 1e-9 ? static_cast<float>(std::atan2(dy, dx)) : 0.f;
+  a.nx = 0.0;
+  a.ny = 0.0;
+  a.nz = 1.0;
+  a.insX = p.x;
+  a.insY = p.y;
+  a.insZ = p.z;
+  a.rotationRad = std::hypot(dx, dy) > 1e-9 ? static_cast<double>(std::atan2(dy, dx)) : 0.0;
   if (mtext)
     CadMtextPlaceFrame(a, w, h);
 }
@@ -1042,14 +1042,14 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
 /// it, and an MTEXT's frame starts where its top-left corner shows.
 [[nodiscard]] inline bool CadAnnotationFlattenShown(CadAnnotation& a) {
   const bool mtext = a.kind == CadAnnotation::Kind::Mtext;
-  const bool behind = CadAnnotationTilted(a) && a.nz < 0.f && (mtext || a.kind == CadAnnotation::Kind::Text);
-  const float w = CadMtextFrameWidth(a), h = CadMtextFrameHeight(a);
+  const bool behind = CadAnnotationTilted(a) && a.nz < 0.0 && (mtext || a.kind == CadAnnotation::Kind::Text);
+  const double w = CadMtextFrameWidth(a), h = CadMtextFrameHeight(a);
   const ray3d::Vec3 corner = CadAnnotationPlaneToLocal(a, std::min(a.boxMinX, a.boxMaxX), std::max(a.boxMinY, a.boxMaxY));
   CadAnnotationFlattenToPlan(a);
   if (behind && mtext) {
-    a.boxMinX = static_cast<float>(corner.x);
+    a.boxMinX = corner.x;
     a.boxMaxX = a.boxMinX + w;
-    a.boxMaxY = static_cast<float>(corner.y);
+    a.boxMaxY = corner.y;
     a.boxMinY = a.boxMaxY - h;
   }
   return behind;
@@ -1058,8 +1058,8 @@ inline void CadAnnotationFlattenToPlan(CadAnnotation& a) {
 /// Applies a similarity transform to an MTEXT: \p mapPoint moves its insertion point, the frame turns by
 /// \p addRotationRad and its width/height scale by \p sizeScale (> 0). Attachment is preserved.
 template <class MapPoint>
-inline void CadMtextTransform(CadAnnotation& a, MapPoint&& mapPoint, float addRotationRad, float sizeScale) {
-  const float w = CadMtextFrameWidth(a) * sizeScale, h = CadMtextFrameHeight(a) * sizeScale;
+inline void CadMtextTransform(CadAnnotation& a, MapPoint&& mapPoint, double addRotationRad, double sizeScale) {
+  const double w = CadMtextFrameWidth(a) * sizeScale, h = CadMtextFrameHeight(a) * sizeScale;
   CadMtextSyncInsertion(a);
   mapPoint(&a.insX, &a.insY);
   a.rotationRad += addRotationRad;
@@ -1087,29 +1087,29 @@ inline void CadMtextPlaceImportedFrame(CadAnnotation& a, double textHeight, int 
       : plausible(extentsWidth, estimatedWidth) ? std::max(extentsWidth, estimatedWidth) : estimatedWidth;
   const double height = plausible(extentsHeight, estimatedHeight) ? extentsHeight : estimatedHeight;
   a.mtextAttach = std::clamp(attachment, 1, 9);
-  CadMtextPlaceFrame(a, static_cast<float>(width), static_cast<float>(height));
+  CadMtextPlaceFrame(a, width, height);
 }
 
 /// A copy of MTEXT \p a with its frame scaled by \p factor about the insertion point — how an annotative
 /// MTEXT occupies the drawing at an annotation scale other than the drawing scale. Identity for
 /// anything but MTEXT, or a factor of 1.
-[[nodiscard]] inline CadAnnotation CadMtextScaledFrame(const CadAnnotation& a, float factor) {
-  if (a.kind != CadAnnotation::Kind::Mtext || !(factor > 0.f) || std::fabs(factor - 1.f) < 1.e-6f) return a;
+[[nodiscard]] inline CadAnnotation CadMtextScaledFrame(const CadAnnotation& a, double factor) {
+  if (a.kind != CadAnnotation::Kind::Mtext || !(factor > 0.0) || std::fabs(factor - 1.0) < 1.0e-6) return a;
   CadAnnotation out = a;
-  CadMtextTransform(out, [](float*, float*) {}, 0.f, factor);
+  CadMtextTransform(out, [](double*, double*) {}, 0.0, factor);
   return out;
 }
 
-inline void CadTextAnnotationBounds(const CadAnnotation& a, float heightUnits, float* mnX, float* mnY,
-                                    float* mxX, float* mxY, bool textBaseline = true) {
-  float xs[4], ys[4];
-  CadTextAnnotationQuad(a, heightUnits, xs, ys, -1.f, -1.f, textBaseline);
+inline void CadTextAnnotationBounds(const CadAnnotation& a, double heightUnits, double* mnX, double* mnY,
+                                    double* mxX, double* mxY, bool textBaseline = true) {
+  double xs[4], ys[4];
+  CadTextAnnotationQuad(a, heightUnits, xs, ys, -1.0, -1.0, textBaseline);
   if (CadAnnotationTilted(a)) {  // the plan box of the quad where it stands (issue #1700)
     ray3d::Vec3 q[4];
     CadAnnotationQuadToLocal(a, xs, ys, q);
     for (int i = 0; i < 4; ++i) {
-      xs[i] = static_cast<float>(q[i].x);
-      ys[i] = static_cast<float>(q[i].y);
+      xs[i] = q[i].x;
+      ys[i] = q[i].y;
     }
   }
   *mnX = *mxX = xs[0]; *mnY = *mxY = ys[0];
@@ -1126,11 +1126,10 @@ struct CadArc {
   double cx = 0.0;
   double cy = 0.0;
   double r = 0.0;
-  /// Angles stay `float` (REQ-101 governs *coordinates*; an arc's endpoint error is r·Δθ, and a
-  /// `float` radian ≈ 1e-7 rad keeps that well inside ±0.002 ft at any realistic radius). Keeping
-  /// them `float` also preserves the DXF writer's byte-stable angle round-trip (issue #111).
-  float startRad = 0.f;
-  float sweepRad = 0.f;
+  /// Angles are `double` like the coordinates (issue #1906): an arc's endpoint is center + r·angle, so
+  /// a rounded angle moves the endpoint and every bearing or snap taken from it.
+  double startRad = 0.0;
+  double sweepRad = 0.0;
   /// Elevation of the arc plane (REQ-057 / ADR-025). Absolute (ADR-025 D2), always 0 in paper
   /// space (ADR-025 (g)). On a tilted arc this is the CENTRE point of the plane, not an
   /// elevation every point on the arc shares.
@@ -1142,9 +1141,9 @@ struct CadArc {
   /// plane `ucs::FromNormal({cx, cy, z}, {nx, ny, nz})` gives -- the Arbitrary Axis Algorithm, so a
   /// DXF consumer that rebuilds the frame from group 210 lands on the same points. Paper space is
   /// 2D (ADR-025 (g)) and stays +Z there.
-  float nx = 0.f;
-  float ny = 0.f;
-  float nz = 1.f;
+  double nx = 0.0;
+  double ny = 0.0;
+  double nz = 1.0;
 };
 
 /// A pipe run's path (GitHub issue #486 increment B1 / REQ-345): an ordered polyline of vertices
@@ -1212,29 +1211,29 @@ struct CadPipingSystem {
 // ---------------------------------------------------------------------------------------------
 
 /// World +Z: the plane every arc and circle lay in before REQ-312, and the default for a new one.
-inline constexpr float kFlatNormalX = 0.f;
-inline constexpr float kFlatNormalY = 0.f;
-inline constexpr float kFlatNormalZ = 1.f;
+inline constexpr double kFlatNormalX = 0.0;
+inline constexpr double kFlatNormalY = 0.0;
+inline constexpr double kFlatNormalZ = 1.0;
 
 /// True when a normal is world +Z exactly.
 ///
 /// Exact comparison, deliberately. This is the test that decides whether `internal document payload` writes a normal key
 /// at all, and a legacy drawing has to re-save byte-identically -- a tolerance here would let a
 /// normal that is 1e-9 off +Z re-save as flat, which is a silent edit to the user's file.
-[[nodiscard]] inline bool IsFlatNormal(float nx, float ny, float nz) {
+[[nodiscard]] inline bool IsFlatNormal(double nx, double ny, double nz) {
   return nx == kFlatNormalX && ny == kFlatNormalY && nz == kFlatNormalZ;
 }
 
 /// Append one circle's normal. Call wherever a quad is appended to the circle store.
-inline void PushCircleNormal(std::vector<float>& normals, float nx = kFlatNormalX,
-                             float ny = kFlatNormalY, float nz = kFlatNormalZ) {
+inline void PushCircleNormal(std::vector<double>& normals, double nx = kFlatNormalX,
+                             double ny = kFlatNormalY, double nz = kFlatNormalZ) {
   normals.push_back(nx);
   normals.push_back(ny);
   normals.push_back(nz);
 }
 
 /// Erase circle \p index's normal. Call wherever a quad is erased from the circle store.
-inline void EraseCircleNormal(std::vector<float>& normals, size_t index) {
+inline void EraseCircleNormal(std::vector<double>& normals, size_t index) {
   if (index * 3 + 3 > normals.size())
     return;
   const auto begin = normals.begin() + static_cast<std::ptrdiff_t>(index * 3);
@@ -1246,8 +1245,8 @@ inline void EraseCircleNormal(std::vector<float>& normals, size_t index) {
 /// A short side-car is a defect, and `docinvariants` reports it loudly (REQ-204). Returning the
 /// flat default here means a READ never faults on one, so the invariant check stays the thing that
 /// tells you about it rather than a crash somewhere unrelated.
-inline void CircleNormalAt(const std::vector<float>& normals, size_t index, float* nx, float* ny,
-                           float* nz) {
+inline void CircleNormalAt(const std::vector<double>& normals, size_t index, double* nx, double* ny,
+                           double* nz) {
   const bool have = index * 3 + 3 <= normals.size();
   if (nx)
     *nx = have ? normals[index * 3 + 0] : kFlatNormalX;
@@ -1258,8 +1257,8 @@ inline void CircleNormalAt(const std::vector<float>& normals, size_t index, floa
 }
 
 /// True when circle \p index lies in a plane parallel to world XY.
-[[nodiscard]] inline bool CircleIsFlat(const std::vector<float>& normals, size_t index) {
-  float nx = 0.f, ny = 0.f, nz = 1.f;
+[[nodiscard]] inline bool CircleIsFlat(const std::vector<double>& normals, size_t index) {
+  double nx = 0.0, ny = 0.0, nz = 1.0;
   CircleNormalAt(normals, index, &nx, &ny, &nz);
   return IsFlatNormal(nx, ny, nz);
 }
@@ -1268,7 +1267,7 @@ inline void CircleNormalAt(const std::vector<float>& normals, size_t index, floa
 ///
 /// The migration path for a `internal document payload` written before REQ-312, and the repair a loader applies before
 /// the document is handed to anything that reads a normal.
-inline void EnsureCircleNormals(std::vector<float>& normals, size_t circleCount) {
+inline void EnsureCircleNormals(std::vector<double>& normals, size_t circleCount) {
   const size_t want = circleCount * 3;
   if (normals.size() > want) {
     normals.resize(want);
@@ -1288,13 +1287,13 @@ inline void EnsureCircleNormals(std::vector<float>& normals, size_t circleCount)
 ///
 /// World +Z is a fixed point of both, which is why nothing needed either of these until arcs and
 /// circles could tilt.
-inline void RotateNormalAboutZ(float rad, float* nx, float* ny) {
+inline void RotateNormalAboutZ(double rad, double* nx, double* ny) {
   if (!nx || !ny)
     return;
-  const float c = std::cos(rad);
-  const float s = std::sin(rad);
-  const float dx = *nx;
-  const float dy = *ny;
+  const double c = std::cos(rad);
+  const double s = std::sin(rad);
+  const double dx = *nx;
+  const double dy = *ny;
   *nx = c * dx - s * dy;
   *ny = s * dx + c * dy;
 }
@@ -1421,7 +1420,7 @@ inline void CadReanchorArcStart(CadArc* a, const ray3d::Vec3& anchorWorld) {
   if (!a || IsFlatNormal(a->nx, a->ny, a->nz))
     return;
   const ucs::Point2D p = ucs::WorldToPlane(CurvePlane(*a), anchorWorld);
-  a->startRad = static_cast<float>(std::atan2(p.y, p.x));
+  a->startRad = std::atan2(p.y, p.x);
 }
 
 /// The world point at \p angleRad on \p a, through the arc's own plane.
@@ -1450,15 +1449,14 @@ inline void CurveEndpointsWorld(const CadArc& a, ray3d::Vec3* outStart, ray3d::V
 struct CadEllipse {
   double cx = 0.0;
   double cy = 0.0;
-  /// Major-axis vector and ratio stay `float` — a direction and a shape ratio, not coordinates
-  /// (see \ref CadArc angle note). Keeps the DXF ellipse round-trip byte-stable (issue #113).
+  /// Major-axis vector (its length is the semi-major axis) and the minor/major ratio.
   ///
   /// Read in the ellipse's OWN plane (\ref CurvePlane), the way \ref CadArc::startRad is: for the
   /// flat case that plane's axes ARE world X and Y, so this is the same pair of numbers it has
   /// always been, and a flat ellipse is bit-identical through save and reload (GitHub #531).
-  float majVx = 1.f;
-  float majVy = 0.f;
-  float ratio = 0.5f;
+  double majVx = 1.0;
+  double majVy = 0.0;
+  double ratio = 0.5;
   /// Elevation of the ellipse's CENTRE (REQ-057 / ADR-025) — absolute (ADR-025 D2), always 0 in
   /// paper space (ADR-025 (g)). Same rationale as \ref CadArc::z; on a tilted ellipse it is the
   /// centre's own height, not one every point shares.
@@ -1468,18 +1466,18 @@ struct CadEllipse {
   /// onto the world X and Y axes exactly, so nothing flat moves. A tilted ellipse lies in
   /// `ucs::FromNormal({cx, cy, z}, {nx, ny, nz})`: the Arbitrary Axis Algorithm, so a DXF consumer
   /// rebuilding the frame from group 210 lands on the same points. Paper space stays flat.
-  float nx = 0.f;
-  float ny = 0.f;
-  float nz = 1.f;
+  double nx = 0.0;
+  double ny = 0.0;
+  double nz = 1.0;
   /// The span actually drawn, measured in the ellipse's own parametrisation from its major axis
   /// (GitHub #520 follow-up: a tilted cut that runs off the end of a pipe is an elliptical ARC plus
   /// a chord). A full turn — `startRad = 0`, `sweepRad = 2*pi` — is every ellipse that existed
   /// before this field, so nothing closed moves, and `EllipseIsFullTurn` is the one test for it.
   ///
-  /// Angles stay `float` for the reason \ref CadArc's do, and are the same pair DXF states in groups
+  /// The same pair DXF states in groups
   /// 41 and 42.
-  float startRad = 0.f;
-  float sweepRad = 6.28318530717958647692f;
+  double startRad = 0.0;
+  double sweepRad = 6.28318530717958647692;
 };
 
 /// The plane an ellipse lies in (GitHub #531) — the same frame, at its centre.
@@ -1790,7 +1788,7 @@ struct FeatureLineElevRow {
   int    vertexIndex = 0;             ///< 0-based index within this feature line
   bool   isElevationPoint = false;    ///< a flagged vertex rather than a PI (ADR-035 (a))
   double station = 0.0;               ///< cumulative PLAN distance from the first point
-  float  elevation = 0.f;
+  double  elevation = 0.0;
   double lengthAhead = 0.0;           ///< plan distance to the next point; 0 at an open line's end
 
   /// Grade over the segment behind / ahead, as a percentage: rise / plan-run x 100, matching what
@@ -2012,7 +2010,7 @@ struct CadSurface {
   std::string description;
   double gridOriginX = 0.0, gridOriginY = 0.0, gridSpacingX = 1.0, gridSpacingY = 1.0;
   int gridCols = 0, gridRows = 0;
-  std::vector<float> gridZ;
+  std::vector<double> gridZ;
   std::vector<std::pair<double, double>> swappedEdgePicks;
   std::vector<std::pair<double, double>> deletedEdgePicks;
   /// REQ-144: extra vertices in the local frame (world = local + origin), stored as x,y,z triples.
@@ -2113,8 +2111,8 @@ struct CadSurface {
 /// plotted inch for that scale name (same units as the drawing's INSUNITS vs paper inches).
 struct CadAnnotationScale {
   std::string name;
-  float paperUnits = 1.f;
-  float drawingUnits = 1.f;
+  double paperUnits = 1.0;
+  double drawingUnits = 1.0;
 };
 
 /// AutoCAD LIGHT entity preserved from DWG import (REQ-385 / issue #624). GoSurvey does not evaluate
@@ -2157,9 +2155,9 @@ struct CadDwgImportedSun {
   bool isDst = false;
 };
 
-[[nodiscard]] inline float CadAnnotationScaleModelUnitsPerPlottedInch(const CadAnnotationScale& s) {
-  if (s.paperUnits <= 0.f)
-    return 0.f;
+[[nodiscard]] inline double CadAnnotationScaleModelUnitsPerPlottedInch(const CadAnnotationScale& s) {
+  if (s.paperUnits <= 0.0)
+    return 0.0;
   return s.drawingUnits / s.paperUnits;
 }
 
@@ -2167,8 +2165,8 @@ struct CadDwgImportedSun {
 [[nodiscard]] inline std::string CadAnnotationScaleStatusLabel(const CadAnnotationScale& s) {
   if (!s.name.empty())
     return s.name;
-  const float mup = CadAnnotationScaleModelUnitsPerPlottedInch(s);
-  if (mup <= 0.f)
+  const double mup = CadAnnotationScaleModelUnitsPerPlottedInch(s);
+  if (mup <= 0.0)
     return "Scale";
   char buf[64];
   std::snprintf(buf, sizeof(buf), "1:%.4g", mup);
@@ -2190,14 +2188,14 @@ struct CadFilledRegion {
   /// line pattern name ("ANSI31", "ANSI37", "NET") rendered as a clipped line family driven by angle + scale.
   /// Legacy/imported solid fills deserialize with an empty pattern, so they read back as SOLID.
   std::string patternName;
-  float patternAngleDeg = 0.f;   ///< Extra rotation added to the pattern's base direction(s).
-  float patternScale = 1.f;      ///< Multiplies the line spacing (larger = sparser).
+  double patternAngleDeg = 0.0;   ///< Extra rotation added to the pattern's base direction(s).
+  double patternScale = 1.0;      ///< Multiplies the line spacing (larger = sparser).
   /// The hatch's plane normal, AutoCAD HATCH group 210 (issue #1700). +Z for every flat hatch, which
   /// is every hatch drawn in plan. A tilted hatch lays its pattern out in its own OCS (the Arbitrary
   /// Axis Algorithm frame), where \ref patternAngleDeg is measured, as AutoCAD does.
-  float nx = 0.f;
-  float ny = 0.f;
-  float nz = 1.f;
+  double nx = 0.0;
+  double ny = 0.0;
+  double nz = 1.0;
   /// When true, pattern spacing follows viewport scale (issue #622).
   bool annotative = false;
   /// When non-empty, draw only at these SCALE dictionary names; empty = every scale (issue #622).

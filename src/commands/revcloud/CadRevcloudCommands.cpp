@@ -22,13 +22,13 @@ namespace {
 
 /// Add the finished cloud to the polyline store. The caller owns the undo snapshot.
 void AppendRevcloudPolyline(AppCommandState& st, const std::vector<double>& xy,
-                            const std::vector<float>& bulge, double z) {
+                            const std::vector<double>& bulge, double z) {
   const int n = static_cast<int>(bulge.size());
   if (st.drawing.userPolylineOffsets.empty())
     st.drawing.userPolylineOffsets.push_back(0);
   const int baseVert = st.drawing.userPolylineOffsets.back();
   for (int i = 0; i < n; ++i) {
-    st.drawing.pushVertex(CadPolyVertex{static_cast<float>(xy[static_cast<std::size_t>(i) * 2]), static_cast<float>(xy[static_cast<std::size_t>(i) * 2 + 1]), static_cast<float>(z)});
+    st.drawing.pushVertex(CadPolyVertex{xy[static_cast<std::size_t>(i) * 2], xy[static_cast<std::size_t>(i) * 2 + 1], z});
   }
   st.drawing.userPolylineOffsets.push_back(baseVert + n);
   SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
@@ -47,7 +47,7 @@ void AppendRevcloudPolyline(AppCommandState& st, const std::vector<double>& xy,
 bool CommitRevcloud(AppCommandState& st, const std::vector<double>& corners, double z,
                     const SelectedEntity* replace, std::vector<std::string>& log) {
   std::vector<double> xy;
-  std::vector<float> bulge;
+  std::vector<double> bulge;
   std::string why;
   if (!BuildRevisionCloud(corners, st.revcloudArcLength, st.revcloudReverse, &xy, &bulge, &why)) {
     log.push_back("REVCLOUD - " + why + ".");
@@ -106,7 +106,7 @@ void StartRevcloudCommand(AppCommandState& st, std::vector<std::string>& log) {
 }
 
 std::vector<double> CadRevcloudPreviewPolyline(const AppCommandState& st, double curX, double curY,
-                                               std::vector<float>* outBulge) {
+                                               std::vector<double>* outBulge) {
   const auto* s = st.sessionAs<stepengine::RevcloudSession>();
   if (!s)
     return {};
@@ -114,7 +114,7 @@ std::vector<double> CadRevcloudPreviewPolyline(const AppCommandState& st, double
   corners.push_back(curX);
   corners.push_back(curY);
   std::vector<double> xy;
-  std::vector<float> bulge;
+  std::vector<double> bulge;
   if (corners.size() < 6 || !BuildRevisionCloud(corners, st.revcloudArcLength, st.revcloudReverse, &xy, &bulge, nullptr))
     return {};
   if (outBulge)
@@ -132,9 +132,9 @@ bool RevcloudCornersFromObject(const AppCommandState& st, const SelectedEntity& 
   using T = SelectedEntity::Type;
   const std::size_t i = static_cast<std::size_t>(hit.index);
   if (hit.type == T::Circle) {
-    float nx = 0.f, ny = 0.f, nz = 1.f;
+    double nx = 0.0, ny = 0.0, nz = 1.0;
     CircleNormalAt(st.drawing.userCircleNormals, i, &nx, &ny, &nz);
-    if (std::fabs(nx) > 1e-6f || std::fabs(ny) > 1e-6f) {
+    if (std::fabs(nx) > 1e-6 || std::fabs(ny) > 1e-6) {
       log.push_back("REVCLOUD - that circle is not flat in the XY plane; a cloud can only follow a flat shape.");
       return false;
     }
@@ -169,7 +169,7 @@ bool RevcloudCornersFromObject(const AppCommandState& st, const SelectedEntity& 
   *z = st.drawing.vertex(a).z;
   for (int v = a; v < b; ++v) {
     const std::size_t at = static_cast<std::size_t>(v);
-    if (static_cast<std::size_t>(v) < st.drawing.userPolylineVertsBulge.size() && st.drawing.userPolylineVertsBulge[at] != 0.f) {
+    if (static_cast<std::size_t>(v) < st.drawing.userPolylineVertsBulge.size() && st.drawing.userPolylineVertsBulge[at] != 0.0) {
       log.push_back("REVCLOUD - that polyline has curved segments; a cloud can only follow straight edges.");
       return false;
     }
@@ -183,7 +183,7 @@ bool RevcloudCornersFromObject(const AppCommandState& st, const SelectedEntity& 
   return true;
 }
 
-void ConvertRevcloudObjectAt(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void ConvertRevcloudObjectAt(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   SelectedEntity hit;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, nullptr)) {
     log.push_back("REVCLOUD - nothing there. Pick a closed polyline, rectangle or circle (Esc cancels).");
@@ -356,7 +356,7 @@ bool HandleRevcloudTextInput(const std::string& lineIn, AppCommandState& st, std
   return true;
 }
 
-void SubmitRevcloudViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitRevcloudViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* s = st.sessionAs<stepengine::RevcloudSession>();
   if (!s)
     return;

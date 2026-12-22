@@ -791,7 +791,7 @@ void HandlePadSolidPick(AppCommandState& st, double wx, double wy, std::vector<s
   if (!ps)
     return;
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2) ||
       hit.type != SelectedEntity::Type::Polyline) {
     log.push_back("PADSOLID - that is not a closed polyline. Pick the ring that bounds the pad.");
@@ -1005,10 +1005,10 @@ void ExecuteExtractCommand(AppCommandState& st, const std::string& args, std::ve
                 "surface: rebuilding or erasing it leaves them unchanged.");
 }
 
-bool AttachModelRasterImage(AppCommandState& st, const std::string& path, float x, float y,
-                            float width, float height, float rotationRad, std::vector<std::string>& log) {
+bool AttachModelRasterImage(AppCommandState& st, const std::string& path, double x, double y,
+                            double width, double height, double rotationRad, std::vector<std::string>& log) {
   if (path.empty() || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
-      !std::isfinite(height) || !std::isfinite(rotationRad) || width <= 0.f || height <= 0.f) {
+      !std::isfinite(height) || !std::isfinite(rotationRad) || width <= 0.0 || height <= 0.0) {
     log.push_back("IMAGEATTACH — path and finite placement with positive width and height are required; no image was added.");
     return false;
   }
@@ -1016,7 +1016,7 @@ bool AttachModelRasterImage(AppCommandState& st, const std::string& path, float 
   std::string why;
   double localX = 0.0, localY = 0.0;
   CadCoord::LocalFromWorld(st, x, y, &localX, &localY);
-  if (!MakeSheetRasterImage(path, static_cast<float>(localX), static_cast<float>(localY),
+  if (!MakeSheetRasterImage(path, localX, localY,
                             width, height, rotationRad, &image, &why)) {
     log.push_back("IMAGEATTACH — image \"" + path + "\" could not be read (" + why + "); no image was added.");
     return false;

@@ -167,14 +167,15 @@ void CollectCovering(const std::vector<double>& verts, const std::vector<std::ui
   }
 }
 
-void PushSeg(std::vector<float>* out, double x0, double y0, double z0, double x1, double y1,
+template <class T>
+void PushSeg(std::vector<T>* out, double x0, double y0, double z0, double x1, double y1,
              double z1) {
-  out->push_back(static_cast<float>(x0));
-  out->push_back(static_cast<float>(y0));
-  out->push_back(static_cast<float>(z0));
-  out->push_back(static_cast<float>(x1));
-  out->push_back(static_cast<float>(y1));
-  out->push_back(static_cast<float>(z1));
+  out->push_back(static_cast<T>(x0));
+  out->push_back(static_cast<T>(y0));
+  out->push_back(static_cast<T>(z0));
+  out->push_back(static_cast<T>(x1));
+  out->push_back(static_cast<T>(y1));
+  out->push_back(static_cast<T>(z1));
 }
 
 } // namespace
@@ -354,9 +355,9 @@ WaterDropResult ComputeWaterDrop(const std::vector<double>& vertsXyz,
   BuildNeighbors(indices, nTri, &neigh);
   int prev = -1;
   double px = x, py = y, pz = z;
-  d.pathXyz.push_back(static_cast<float>(px));
-  d.pathXyz.push_back(static_cast<float>(py));
-  d.pathXyz.push_back(static_cast<float>(pz));
+  d.pathXyz.push_back(px);
+  d.pathXyz.push_back(py);
+  d.pathXyz.push_back(pz);
   for (int step = 0; step < nTri + 4 && step < kMaxWalk; ++step) {
     TriGeom g;
     if (!LoadTri(vertsXyz, indices, t, &g))
@@ -378,9 +379,9 @@ WaterDropResult ComputeWaterDrop(const std::vector<double>& vertsXyz,
     const std::uint32_t ib = indices[static_cast<size_t>(t) * 3 + 1];
     const std::uint32_t ic = indices[static_cast<size_t>(t) * 3 + 2];
     (void)TinTriangleElevationAt(vertsXyz, ia, ib, ic, hx, hy, &hz);
-    d.pathXyz.push_back(static_cast<float>(hx));
-    d.pathXyz.push_back(static_cast<float>(hy));
-    d.pathXyz.push_back(static_cast<float>(hz));
+    d.pathXyz.push_back(hx);
+    d.pathXyz.push_back(hy);
+    d.pathXyz.push_back(hz);
     const int nb = neigh[static_cast<size_t>(t) * 3 + static_cast<size_t>(e)];
     if (nb < 0) {
       d.terminal = DrainKind::Boundary;
@@ -771,7 +772,7 @@ void AppendWatershedBasinOutlines(const WatershedResult& w, const std::vector<do
 }
 
 void AppendCatchmentBoundary(const CatchmentResult& c, const std::vector<double>& vertsXyz,
-                             const std::vector<std::uint32_t>& indices, std::vector<float>* out) {
+                             const std::vector<std::uint32_t>& indices, std::vector<double>* out) {
   if (!out || !c.ok || c.outside)
     return;
   std::vector<char> inSet(indices.size() / 3, 0);
@@ -804,7 +805,7 @@ void AppendCatchmentBoundary(const CatchmentResult& c, const std::vector<double>
   }
 }
 
-void AppendPathAsLines(const std::vector<float>& pathXyz, std::vector<float>* out) {
+void AppendPathAsLines(const std::vector<double>& pathXyz, std::vector<double>* out) {
   if (!out || pathXyz.size() < 6)
     return;
   const int n = static_cast<int>(pathXyz.size() / 3);
@@ -815,16 +816,16 @@ void AppendPathAsLines(const std::vector<float>& pathXyz, std::vector<float>* ou
   }
 }
 
-void AppendPathFlowArrows(const std::vector<float>& pathXyz, std::vector<float>* out) {
+void AppendPathFlowArrows(const std::vector<double>& pathXyz, std::vector<double>* out) {
   if (!out || pathXyz.size() < 6)
     return;
   const auto push = [&](double x0, double y0, double z0, double x1, double y1, double z1) {
-    out->push_back(static_cast<float>(x0));
-    out->push_back(static_cast<float>(y0));
-    out->push_back(static_cast<float>(z0));
-    out->push_back(static_cast<float>(x1));
-    out->push_back(static_cast<float>(y1));
-    out->push_back(static_cast<float>(z1));
+    out->push_back(x0);
+    out->push_back(y0);
+    out->push_back(z0);
+    out->push_back(x1);
+    out->push_back(y1);
+    out->push_back(z1);
   };
   const int n = static_cast<int>(pathXyz.size() / 3);
   double total = 0.0;

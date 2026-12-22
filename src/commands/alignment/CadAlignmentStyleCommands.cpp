@@ -1078,8 +1078,8 @@ void RunAlignmentStationLabel(AppCommandState& st, const std::string& args, std:
 // it live, release commits one undo step, Esc or a cancel puts it back.
 // ======================================================================================================
 
-bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float tolWorld, std::vector<std::string>* log) {
-  float bestD2 = tolWorld * tolWorld;
+bool TryBeginAlignmentLabelDrag(AppCommandState& st, double lx, double ly, double tolWorld, std::vector<std::string>* log) {
+  double bestD2 = tolWorld * tolWorld;
   int bestA = -1, bestL = -1;
   for (size_t ai = 0; ai < st.drawing.alignments.size(); ++ai) {
     const alignment::Alignment& a = st.drawing.alignments[ai];
@@ -1088,7 +1088,7 @@ bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float t
           alignment::PlaceStationOffsetLabel(a, a.stationLabels[li], st.displayLinearPrecision);
       if (!p.onAlignment) continue;
       const double dx = lx - p.point.x, dy = ly - p.point.y;
-      const float d2 = static_cast<float>(dx * dx + dy * dy);
+      const double d2 = dx * dx + dy * dy;
       if (d2 <= bestD2) {
         bestD2 = d2;
         bestA = static_cast<int>(ai);
@@ -1108,7 +1108,7 @@ bool TryBeginAlignmentLabelDrag(AppCommandState& st, float lx, float ly, float t
   return true;
 }
 
-void ApplyAlignmentLabelDrag(AppCommandState& st, float lx, float ly) {
+void ApplyAlignmentLabelDrag(AppCommandState& st, double lx, double ly) {
   if (!st.alignLabelDragActive) return;
   if (st.alignLabelDragAlignment < 0 || static_cast<size_t>(st.alignLabelDragAlignment) >= st.drawing.alignments.size()) return;
   alignment::Alignment& a = st.drawing.alignments[static_cast<size_t>(st.alignLabelDragAlignment)];

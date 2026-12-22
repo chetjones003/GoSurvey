@@ -151,7 +151,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
                 v.clipBoundary.clear();
                 break;
               }
-              const float x = item[0].get<float>(), y = item[1].get<float>(), bulge = item[2].get<float>();
+              const double x = item[0].get<double>(), y = item[1].get<double>(), bulge = item[2].get<double>();
               if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(bulge)) {
                 v.clipBoundary.clear();
                 break;
@@ -235,7 +235,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       if (o.contains("paperLines") && o["paperLines"].is_array()) {
         for (const auto& f : o["paperLines"]) {
           if (f.is_number())
-            l.paperLines.push_back(f.get<float>());
+            l.paperLines.push_back(f.get<double>());
         }
         if (l.paperLines.size() % 6 != 0)  // drop a trailing partial segment
           l.paperLines.resize(l.paperLines.size() - (l.paperLines.size() % 6));
@@ -268,7 +268,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         if (o.contains("paperCircles") && o["paperCircles"].is_array()) {
           for (const auto& f : o["paperCircles"])
             if (f.is_number())
-              l.paperCircles.push_back(f.get<float>());
+              l.paperCircles.push_back(f.get<double>());
           if (l.paperCircles.size() % 3 != 0)
             l.paperCircles.resize(l.paperCircles.size() - (l.paperCircles.size() % 3));
         }
@@ -292,11 +292,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
               continue;
             CadRasterImage im;
             im.path = io["path"].get<std::string>();
-            im.insX = io.value("insX", 0.f);
-            im.insY = io.value("insY", 0.f);
-            im.width = io.value("width", 0.f);
-            im.height = io.value("height", 0.f);
-            im.rotationRad = io.value("rotationRad", 0.f);
+            im.insX = io.value("insX", 0.0);
+            im.insY = io.value("insY", 0.0);
+            im.width = io.value("width", 0.0);
+            im.height = io.value("height", 0.0);
+            im.rotationRad = io.value("rotationRad", 0.0);
             im.pixelW = io.value("pixelW", 0);
             im.pixelH = io.value("pixelH", 0);
             l.paperImages.push_back(im);
@@ -310,11 +310,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         if (o.contains("paperPolyVerts") && o["paperPolyVerts"].is_array())
           for (const auto& v : o["paperPolyVerts"])
             if (v.is_number())
-              l.paperPolyVerts.push_back(v.get<float>());
+              l.paperPolyVerts.push_back(v.get<double>());
         if (o.contains("paperPolyVertsBulge") && o["paperPolyVertsBulge"].is_array())
           for (const auto& v : o["paperPolyVertsBulge"])
             if (v.is_number())
-              l.paperPolyVertsBulge.push_back(v.get<float>());
+              l.paperPolyVertsBulge.push_back(v.get<double>());
         if (o.contains("paperPolyClosed") && o["paperPolyClosed"].is_array())
           for (const auto& v : o["paperPolyClosed"])
             if (v.is_number())
@@ -333,7 +333,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
           readAttrs("paperPolyAttrs", l.paperPolyAttrs);
           l.paperPolyClosed.resize(static_cast<size_t>(std::max(0, nPoly)));
           l.paperPolyAttrs.resize(static_cast<size_t>(std::max(0, nPoly)));
-          l.paperPolyVertsBulge.resize(l.paperPolyVerts.size() / 3, 0.f);
+          l.paperPolyVertsBulge.resize(l.paperPolyVerts.size() / 3, 0.0);
         }
         if (o.contains("paperFilledRegions") && o["paperFilledRegions"].is_array())
           for (const auto& el : o["paperFilledRegions"])
@@ -436,7 +436,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       st.drawing.savedPageSetups.push_back(ps);
     }
   }
-  st.drawing.defaultPlottedTextHeightInches = doc.value("defaultPlottedTextHeightInches", 0.125f);
+  st.drawing.defaultPlottedTextHeightInches = doc.value("defaultPlottedTextHeightInches", 0.125);
   if (doc.contains("currentLayer") && doc["currentLayer"].is_string())
     st.drawing.currentLayer = doc["currentLayer"].get<std::string>();
   else
@@ -458,9 +458,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       TextStyle s;
       s.name         = o.value("name", std::string());
       s.fontFamily   = o.value("fontFamily", std::string());
-      s.heightInches = o.value("heightInches", 0.125f);
-      s.widthFactor  = o.value("widthFactor", 1.f);
-      s.obliqueDeg   = o.value("obliqueDeg", 0.f);
+      s.heightInches = o.value("heightInches", 0.125);
+      s.widthFactor  = o.value("widthFactor", 1.0);
+      s.obliqueDeg   = o.value("obliqueDeg", 0.0);
       if (o.contains("props") && o["props"].is_object()) {
         for (const auto& property : o["props"].items())
           if (property.value().is_string()) s.props[property.key()] = property.value().get<std::string>();
@@ -479,9 +479,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   // file that carries styles the active style drives the new-text height.
   if (!hadTextStyles) {
     if (TextStyle* standard = TextStyles::Find(st.drawing.textStyles, TextStyles::kStandardName))
-      standard->heightInches = std::max(st.drawing.defaultPlottedTextHeightInches, 1.e-6f);
+      standard->heightInches = std::max<double>(st.drawing.defaultPlottedTextHeightInches, 1.0e-6);
   } else if (const TextStyle* active = TextStyles::Find(st.drawing.textStyles, st.drawing.activeTextStyleName)) {
-    st.drawing.defaultPlottedTextHeightInches = std::max(active->heightInches, 1.e-6f);
+    st.drawing.defaultPlottedTextHeightInches = std::max<double>(active->heightInches, 1.0e-6);
   }
 
   // Named surface styles (REQ-070 / ADR-036 (d)). Read tolerantly, every field with a default: a file
@@ -878,7 +878,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   st.drawing.userCircleNormals.clear();
   if (doc.contains("circlesN") && doc["circlesN"].is_array())
     for (const auto& v : doc["circlesN"])
-      st.drawing.userCircleNormals.push_back(v.get<float>());
+      st.drawing.userCircleNormals.push_back(v.get<double>());
   // Short, long or absent, the side-car ends up matching the circle count, so `docinvariants`
   // cannot fire on a freshly loaded document (REQ-204).
   EnsureCircleNormals(st.drawing.userCircleNormals, st.drawing.circleCount());
@@ -912,7 +912,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   st.drawing.userPolylineVertsBulge.clear();
   if (doc.contains("polylineVertsBulge"))
     for (const auto& v : doc["polylineVertsBulge"])
-      st.drawing.userPolylineVertsBulge.push_back(v.get<float>());
+      st.drawing.userPolylineVertsBulge.push_back(v.get<double>());
   if (!st.drawing.userPolylineVertsBulge.empty())
     SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
   // REQ-325 / ADR-053, same guarded shape: a file without the key loads with the array EMPTY, which
@@ -920,7 +920,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
   st.drawing.userPolylineVertsNormal.clear();
   if (doc.contains("polylineVertsNormal"))
     for (const auto& v : doc["polylineVertsNormal"])
-      st.drawing.userPolylineVertsNormal.push_back(v.get<float>());
+      st.drawing.userPolylineVertsNormal.push_back(v.get<double>());
   if (!st.drawing.userPolylineVertsNormal.empty())
     SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());
   st.drawing.userPolylineClosed.clear();
@@ -1064,7 +1064,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       CadPositionMarker m;
       m.x = o.value("x", 0.0);
       m.y = o.value("y", 0.0);
-      m.z = o.value("z", 0.f);
+      m.z = o.value("z", 0.0);
       m.latitudeDeg = o.value("lat", 0.0);
       m.longitudeDeg = o.value("lon", 0.0);
       if (o.contains("label") && o["label"].is_object())
@@ -1092,7 +1092,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       if (o.contains("path") && o["path"].is_array()) {
         for (const auto& v : o["path"])
           if (v.is_number())
-            ml.pathXyz.push_back(static_cast<float>(v.get<double>()));
+            ml.pathXyz.push_back(v.get<double>());
       }
       ml.annotative = o.value("annotative", false);
       ml.splinePath = o.value("splinePath", false);
@@ -1104,10 +1104,10 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         for (const auto& branch : o["extraPaths"]) {
           if (!branch.is_array())
             continue;
-          std::vector<float> path;
+          std::vector<double> path;
           for (const auto& v : branch)
             if (v.is_number())
-              path.push_back(static_cast<float>(v.get<double>()));
+              path.push_back(v.get<double>());
           if (path.size() >= 6)
             ml.extraLeaderPaths.push_back(std::move(path));
         }
@@ -1913,7 +1913,7 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       s.gridCols = el.value("gridCols", 0);
       s.gridRows = el.value("gridRows", 0);
       if (el.contains("gridZ") && el["gridZ"].is_array())
-        s.gridZ = el["gridZ"].get<std::vector<float>>();
+        s.gridZ = el["gridZ"].get<std::vector<double>>();
       if (el.contains("swappedEdgePicks") && el["swappedEdgePicks"].is_array()) {
         for (const auto& sp : el["swappedEdgePicks"]) {
           if (!sp.is_object())
@@ -2086,11 +2086,11 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
       image.surfaceId = item.value("surfaceId", std::uint64_t{0});
       image.path = item["path"].get<std::string>();
       image.layer = item.value("layer", std::string("0"));
-      image.insX = item.value("insX", 0.f);
-      image.insY = item.value("insY", 0.f);
-      image.width = item.value("width", 0.f);
-      image.height = item.value("height", 0.f);
-      image.rotationRad = item.value("rotationRad", 0.f);
+      image.insX = item.value("insX", 0.0);
+      image.insY = item.value("insY", 0.0);
+      image.width = item.value("width", 0.0);
+      image.height = item.value("height", 0.0);
+      image.rotationRad = item.value("rotationRad", 0.0);
       image.pixelW = item.value("pixelW", 0);
       image.pixelH = item.value("pixelH", 0);
       st.drawing.cadRasterImages.push_back(std::move(image));
@@ -2143,17 +2143,17 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         if (el.contains("pattern"))  // absent → solid (ADR-018; legacy fills read back as SOLID)
           fr.patternName = el["pattern"].get<std::string>();
         if (el.contains("patAngle"))
-          fr.patternAngleDeg = el["patAngle"].get<float>();
+          fr.patternAngleDeg = el["patAngle"].get<double>();
         if (el.contains("patScale"))
-          fr.patternScale = el["patScale"].get<float>();
+          fr.patternScale = el["patScale"].get<double>();
         fr.annotative = el.value("annotative", false);
         if (el.contains("annotativeVisibleScaleNames") && el["annotativeVisibleScaleNames"].is_array())
           fr.annotativeVisibleScaleNames = el["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
         if (const auto nIt = el.find("normal");
             nIt != el.end() && nIt->is_array() && nIt->size() == 3 && (*nIt)[0].is_number() &&
             (*nIt)[1].is_number() && (*nIt)[2].is_number()) {
-          const float nx = (*nIt)[0].get<float>(), ny = (*nIt)[1].get<float>(), nz = (*nIt)[2].get<float>();
-          if (std::isfinite(nx) && std::isfinite(ny) && std::isfinite(nz) && nx * nx + ny * ny + nz * nz > 0.25f) {
+          const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
+          if (std::isfinite(nx) && std::isfinite(ny) && std::isfinite(nz) && nx * nx + ny * ny + nz * nz > 0.25) {
             fr.nx = nx;
             fr.ny = ny;
             fr.nz = nz;
@@ -2161,9 +2161,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
         } else if (ray3d::Vec3 n; hatchgeom::BoundaryPlaneNormal(fr, &n) && std::fabs(n.z) < 1.0 - 1e-9) {
           // Saved before hatches had a plane (issue #1700), after ROTATE3D stood one up: its
           // boundary still says which plane it is in.
-          fr.nx = static_cast<float>(n.x);
-          fr.ny = static_cast<float>(n.y);
-          fr.nz = static_cast<float>(n.z);
+          fr.nx = n.x;
+          fr.ny = n.y;
+          fr.nz = n.z;
         }
       } else if (el.is_array()) {
         // Legacy pre-multi-loop form: a bare flat XY array = one loop. Expand to XYZ at Z = 0.
@@ -2190,9 +2190,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
     for (const auto& el : doc["annotationScales"]) {
       CadAnnotationScale s;
       s.name = el.value("name", std::string{});
-      s.paperUnits = el.value("paperUnits", 1.f);
-      s.drawingUnits = el.value("drawingUnits", 1.f);
-      if (!s.name.empty() && s.paperUnits > 0.f && s.drawingUnits > 0.f)
+      s.paperUnits = el.value("paperUnits", 1.0);
+      s.drawingUnits = el.value("drawingUnits", 1.0);
+      if (!s.name.empty() && s.paperUnits > 0.0 && s.drawingUnits > 0.0)
         st.drawing.annotationScales.push_back(std::move(s));
     }
     st.currentAnnotationScaleIndex = doc.value("currentAnnotationScaleIndex", -1);
@@ -2206,9 +2206,9 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
     for (const auto& el : doc["viewportZoomScales"]) {
       CadAnnotationScale s;
       s.name = el.value("name", std::string{});
-      s.paperUnits = el.value("paperUnits", 1.f);
-      s.drawingUnits = el.value("drawingUnits", 1.f);
-      if (!s.name.empty() && s.paperUnits > 0.f && s.drawingUnits > 0.f)
+      s.paperUnits = el.value("paperUnits", 1.0);
+      s.drawingUnits = el.value("drawingUnits", 1.0);
+      if (!s.name.empty() && s.paperUnits > 0.0 && s.drawingUnits > 0.0)
         st.drawing.viewportZoomScales.push_back(std::move(s));
     }
     st.currentViewportZoomScaleIndex = doc.value("currentViewportZoomScaleIndex", -1);

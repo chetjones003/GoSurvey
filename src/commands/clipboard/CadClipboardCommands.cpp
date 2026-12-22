@@ -53,7 +53,7 @@ static void CommitPasteIntoModel(AppCommandState& st, double dx, double dy) {
     const CadCircleRecord c = cb.content.circle(i);
     st.drawing.pushCircle(CadCircleRecord{c.cx + dx, c.cy + dy, c.cz, c.r});
     st.drawing.userCircleAttrs.push_back(cb.content.userCircleAttrs[i]);
-    float pnx = 0.f, pny = 0.f, pnz = 1.f;
+    double pnx = 0.0, pny = 0.0, pnz = 1.0;
     CircleNormalAt(cb.content.userCircleNormals, i, &pnx, &pny, &pnz);
     PushCircleNormal(st.drawing.userCircleNormals, pnx, pny, pnz);
     st.selection.push_back({ST::Circle, static_cast<int>(st.drawing.userCircleAttrs.size()) - 1});
@@ -101,7 +101,7 @@ static void CommitPasteIntoModel(AppCommandState& st, double dx, double dy) {
       st.drawing.pushVertex(CadPolyVertex{cb.content.vertex(vi).x + dx, cb.content.vertex(vi).y + dy, cb.content.vertex(vi).z});
       st.drawing.userPolylineVertsBulge.push_back(vi < static_cast<int>(cb.content.userPolylineVertsBulge.size())  // REQ-316 / ADR-047
                                               ? cb.content.userPolylineVertsBulge[static_cast<size_t>(vi)]
-                                              : 0.0f);
+                                              : 0.0);
     }
     if (st.drawing.userPolylineOffsets.empty())
       st.drawing.userPolylineOffsets.push_back(baseVert);
@@ -116,8 +116,8 @@ static void CommitPasteIntoModel(AppCommandState& st, double dx, double dy) {
     a.surveyPointLabelForId = -1;  // strip survey link so pasted labels are independent
     a.surveyLabelHasUserOffset = false;
     // The paste offset in the text's own plane coordinates (the offset itself in plan; issue #1700).
-    float pdx = 0.f, pdy = 0.f, pdz = 0.f;
-    CadAnnotationPlaneDelta(a, static_cast<float>(dx), static_cast<float>(dy), 0.f, &pdx, &pdy, &pdz);
+    double pdx = 0.0, pdy = 0.0, pdz = 0.0;
+    CadAnnotationPlaneDelta(a, dx, dy, 0.0, &pdx, &pdy, &pdz);
     if (CadAnnotationTilted(a)) {
       // The paste offset in its own plane, for its insertion, box and a dimension's points alike.
       CadAnnotationShiftInPlane(a, pdx, pdy, pdz);
@@ -156,7 +156,7 @@ static void CommitPasteIntoModel(AppCommandState& st, double dx, double dy) {
   }
   for (size_t i = 0; i < cb.content.cadBlockRefs.size(); ++i) {
     CadBlockRef r = cb.content.cadBlockRefs[i];
-    CadBlockTranslate(&r, dx, dy, 0.f);
+    CadBlockTranslate(&r, dx, dy, 0.0);
     st.drawing.cadBlockRefs.push_back(std::move(r));
     st.drawing.cadBlockRefAttrs.push_back(cb.content.cadBlockRefAttrs[i]);
     st.selection.push_back({ST::BlockRef, static_cast<int>(st.drawing.cadBlockRefs.size()) - 1});
@@ -179,7 +179,7 @@ static void CommitPasteIntoModel(AppCommandState& st, double dx, double dy) {
 // Paste clipboard geometry into a PAPER layout's store with (dx, dy) applied (paper inches). Builds
 // st.selectedPaperEntities (REQ-038 #5). Returns the count of non-text annotations skipped (paper holds
 // only Text/Mtext). Caller pushes the undo snapshot. ADR-013: cross-space is an explicit 1:1 transfer.
-static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, float dy) {
+static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, double dx, double dy) {
   const CadClipboard& cb = st.clipboard;
   using PT = PaperEntityRef::Type;
   st.selectedPaperEntities.clear();
@@ -187,12 +187,12 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
 
   for (size_t i = 0; i < cb.content.lineCount(); ++i) {
     const CadLineRecord ln = cb.content.line(i);
-    L.paperLines.push_back(static_cast<float>(ln.x0 + dx));
-    L.paperLines.push_back(static_cast<float>(ln.y0 + dy));
-    L.paperLines.push_back(static_cast<float>(ln.z0));
-    L.paperLines.push_back(static_cast<float>(ln.x1 + dx));
-    L.paperLines.push_back(static_cast<float>(ln.y1 + dy));
-    L.paperLines.push_back(static_cast<float>(ln.z1));
+    L.paperLines.push_back(ln.x0 + dx);
+    L.paperLines.push_back(ln.y0 + dy);
+    L.paperLines.push_back(ln.z0);
+    L.paperLines.push_back(ln.x1 + dx);
+    L.paperLines.push_back(ln.y1 + dy);
+    L.paperLines.push_back(ln.z1);
     L.paperLineAttrs.push_back(cb.content.userLineAttrs[i]);
     st.selectedPaperEntities.push_back({PT::Line, static_cast<int>(L.paperLines.size() / 6) - 1});
   }
@@ -201,9 +201,9 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
   // deliberate and visible, rather than silently keeping an elevation paper cannot represent.
   for (size_t i = 0; i < cb.content.circleCount(); ++i) {
     const CadCircleRecord c = cb.content.circle(i);
-    L.paperCircles.push_back(static_cast<float>(c.cx + dx));
-    L.paperCircles.push_back(static_cast<float>(c.cy + dy));
-    L.paperCircles.push_back(static_cast<float>(c.r));  // radius — the Z is discarded at the sheet
+    L.paperCircles.push_back(c.cx + dx);
+    L.paperCircles.push_back(c.cy + dy);
+    L.paperCircles.push_back(c.r);  // radius — the Z is discarded at the sheet
     L.paperCircleAttrs.push_back(cb.content.userCircleAttrs[i]);
     st.selectedPaperEntities.push_back({PT::Circle, static_cast<int>(L.paperCircles.size() / 3) - 1});
   }
@@ -232,11 +232,11 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
       continue;
     const int baseVert = L.paperPolyOffsets.empty() ? 0 : L.paperPolyOffsets.back();
     for (int vi = v0; vi < v1; ++vi) {
-      L.paperPolyVerts.push_back(static_cast<float>(cb.content.vertex(vi).x + dx));
-      L.paperPolyVerts.push_back(static_cast<float>(cb.content.vertex(vi).y + dy));
-      L.paperPolyVerts.push_back(static_cast<float>(cb.content.vertex(vi).z));
+      L.paperPolyVerts.push_back(cb.content.vertex(vi).x + dx);
+      L.paperPolyVerts.push_back(cb.content.vertex(vi).y + dy);
+      L.paperPolyVerts.push_back(cb.content.vertex(vi).z);
       L.paperPolyVertsBulge.push_back(static_cast<size_t>(vi) < cb.content.userPolylineVertsBulge.size() ? cb.content.userPolylineVertsBulge[static_cast<size_t>(vi)]
-                                                                                       : 0.f);
+                                                                                       : 0.0);
     }
     if (L.paperPolyOffsets.empty())
       L.paperPolyOffsets.push_back(baseVert);
@@ -276,7 +276,7 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
     for (size_t v = 0; v + 2 < fr.vertsXyz.size(); v += 3) {
       fr.vertsXyz[v] += dx;
       fr.vertsXyz[v + 1] += dy;
-      fr.vertsXyz[v + 2] = 0.f;  // landing on a sheet: paper space is 2D (ADR-025 (g))
+      fr.vertsXyz[v + 2] = 0.0;  // landing on a sheet: paper space is 2D (ADR-025 (g))
     }
     // ... so the hatch lies in the sheet's plane (issue #1700). Its pattern angle keeps its value, as
     // a change of normal without a turn keeps AutoCAD's group 52: seen from above, a tilted
@@ -289,7 +289,7 @@ static int CommitPasteIntoPaper(AppCommandState& st, PaperLayout& L, float dx, f
   }
   for (size_t i = 0; i < cb.content.cadBlockRefs.size(); ++i) {
     CadBlockRef r = cb.content.cadBlockRefs[i];
-    CadBlockTranslate(&r, dx, dy, 0.f);
+    CadBlockTranslate(&r, dx, dy, 0.0);
     L.paperBlockRefs.push_back(std::move(r));
     L.paperBlockRefAttrs.push_back(i < cb.content.cadBlockRefAttrs.size() ? cb.content.cadBlockRefAttrs[i] : EntityAttributes{});
     st.selectedPaperEntities.push_back({PT::Block, static_cast<int>(L.paperBlockRefs.size()) - 1});
@@ -336,7 +336,7 @@ static void CommitPasteFromClipboard(AppCommandState& st, double dx, double dy, 
   ClearEntityIdsFrom(st.clipboard.content.cadBlockRefAttrs, 0);
   if (PaperLayout* L = ActivePaperGeometryTarget(st)) {
     st.selection.clear();  // crossing into paper: model selection no longer applies
-    const int skipped = CommitPasteIntoPaper(st, *L, static_cast<float>(dx), static_cast<float>(dy));
+    const int skipped = CommitPasteIntoPaper(st, *L, dx, dy);
     if (skipped > 0)
       log.push_back("PASTE — " + std::to_string(skipped) +
                     " object(s) skipped (paper space does not store dimensions).");
@@ -491,8 +491,8 @@ void ResolveClipboardPastePointConflict(AppCommandState& st, AppCommandState::Po
 // Append filled regions fully enclosed by [mnX,mxX]×[mnY,mxY] to the clipboard (REQ-038 addendum). Fills are
 // not an independently selectable entity, so a copy carries the fills inside the selection's bounding box.
 static void CopyEnclosedFilledRegions(CadClipboard& cb, const std::vector<CadFilledRegion>& regions,
-                                      const std::vector<EntityAttributes>& attrs, float mnX, float mnY, float mxX,
-                                      float mxY, const std::set<int>* skipIdx = nullptr) {
+                                      const std::vector<EntityAttributes>& attrs, double mnX, double mnY, double mxX,
+                                      double mxY, const std::set<int>* skipIdx = nullptr) {
   if (mnX > mxX)
     return;
   for (size_t i = 0; i < regions.size(); ++i) {
@@ -527,8 +527,8 @@ static void CopyPaperSelectionToClipboard(AppCommandState& st, PaperLayout& L, s
   cb = CadClipboard{};
   TagClipboardOrigin(st);  // REQ-383
   cb.fromPaper = true;
-  float mnX = 1e30f, mnY = 1e30f, mxX = -1e30f, mxY = -1e30f;
-  auto expandBbox = [&](float x, float y) {
+  double mnX = 1e30, mnY = 1e30, mxX = -1e30, mxY = -1e30;
+  auto expandBbox = [&](double x, double y) {
     mnX = std::min(mnX, x); mnY = std::min(mnY, y);
     mxX = std::max(mxX, x); mxY = std::max(mxY, y);
   };
@@ -564,7 +564,7 @@ static void CopyPaperSelectionToClipboard(AppCommandState& st, PaperLayout& L, s
         break;
       cb.content.userArcs.push_back(L.paperArcs[static_cast<size_t>(r.index)]);
       cb.content.userArcAttrs.push_back(attrAt(L.paperArcAttrs, r.index));
-      expandBbox(static_cast<float>(L.paperArcs[static_cast<size_t>(r.index)].cx), static_cast<float>(L.paperArcs[static_cast<size_t>(r.index)].cy));
+      expandBbox(L.paperArcs[static_cast<size_t>(r.index)].cx, L.paperArcs[static_cast<size_t>(r.index)].cy);
       break;
     }
     case PaperRef::Type::Ellipse: {
@@ -572,7 +572,7 @@ static void CopyPaperSelectionToClipboard(AppCommandState& st, PaperLayout& L, s
         break;
       cb.content.userEllipses.push_back(L.paperEllipses[static_cast<size_t>(r.index)]);
       cb.content.userEllAttrs.push_back(attrAt(L.paperEllAttrs, r.index));
-      expandBbox(static_cast<float>(L.paperEllipses[static_cast<size_t>(r.index)].cx), static_cast<float>(L.paperEllipses[static_cast<size_t>(r.index)].cy));
+      expandBbox(L.paperEllipses[static_cast<size_t>(r.index)].cx, L.paperEllipses[static_cast<size_t>(r.index)].cy);
       break;
     }
     case PaperRef::Type::Polyline: {
@@ -590,7 +590,7 @@ static void CopyPaperSelectionToClipboard(AppCommandState& st, PaperLayout& L, s
         cb.content.pushVertex(CadPolyVertex{L.paperPolyVerts[(static_cast<size_t>(vi)* 3 + 0)], L.paperPolyVerts[(static_cast<size_t>(vi)* 3 + 1)], L.paperPolyVerts[(static_cast<size_t>(vi)* 3 + 2)]});
         cb.content.userPolylineVertsBulge.push_back(static_cast<size_t>(vi) < L.paperPolyVertsBulge.size()
                                        ? L.paperPolyVertsBulge[static_cast<size_t>(vi)]
-                                       : 0.f);
+                                       : 0.0);
         expandBbox(L.paperPolyVerts[(static_cast<size_t>(vi)* 3 + 0)], L.paperPolyVerts[(static_cast<size_t>(vi)* 3 + 1)]);
       }
       cb.content.userPolylineOffsets.push_back(baseVert + (v1 - v0));
@@ -612,7 +612,7 @@ static void CopyPaperSelectionToClipboard(AppCommandState& st, PaperLayout& L, s
       cb.content.cadSplines.push_back(L.paperSplines[static_cast<size_t>(r.index)]);
       cb.content.cadSplineAttrs.push_back(attrAt(L.paperSplineAttrs, r.index));
       for (const auto& v : L.paperSplines[static_cast<size_t>(r.index)].ctrl)
-        expandBbox(static_cast<float>(v.x), static_cast<float>(v.y));
+        expandBbox(v.x, v.y);
       break;
     }
     case PaperRef::Type::Point: {
@@ -621,7 +621,7 @@ static void CopyPaperSelectionToClipboard(AppCommandState& st, PaperLayout& L, s
       const CadPoint& p = L.paperPoints[static_cast<size_t>(r.index)];
       cb.content.cadPoints.push_back(p);
       cb.content.cadPointAttrs.push_back(attrAt(L.paperPointAttrs, r.index));
-      expandBbox(static_cast<float>(p.x), static_cast<float>(p.y));
+      expandBbox(p.x, p.y);
       break;
     }
     default:
@@ -630,11 +630,11 @@ static void CopyPaperSelectionToClipboard(AppCommandState& st, PaperLayout& L, s
   }
   CopyEnclosedFilledRegions(cb, L.paperFilledRegions, L.paperFilledRegionAttrs, mnX, mnY, mxX, mxY);
   if (mnX > mxX) {
-    cb.basePtX = 0.f;
-    cb.basePtY = 0.f;
+    cb.basePtX = 0.0;
+    cb.basePtY = 0.0;
   } else {
-    cb.basePtX = (mnX + mxX) * 0.5f;
-    cb.basePtY = (mnY + mxY) * 0.5f;
+    cb.basePtX = (mnX + mxX) * 0.5;
+    cb.basePtY = (mnY + mxY) * 0.5;
   }
   log.push_back("COPYCLIP — " + std::to_string(st.selectedPaperEntities.size()) + " paper object(s) copied to clipboard.");
 }
@@ -688,8 +688,8 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
       cb.content.pushLine(st.drawing.line(k));
       cb.content.userLineAttrs.push_back(static_cast<size_t>(e.index) < st.drawing.userLineAttrs.size()
                                  ? st.drawing.userLineAttrs[static_cast<size_t>(e.index)] : EntityAttributes{});
-      expandBbox(static_cast<float>(st.drawing.line(k).x0), static_cast<float>(st.drawing.line(k).y0));
-      expandBbox(static_cast<float>(st.drawing.line(k).x1), static_cast<float>(st.drawing.line(k).y1));
+      expandBbox(st.drawing.line(k).x0, st.drawing.line(k).y0);
+      expandBbox(st.drawing.line(k).x1, st.drawing.line(k).y1);
     } else if (e.type == SelectedEntity::Type::Circle) {
       const size_t ci = static_cast<size_t>(e.index);
       if (ci >= st.drawing.circleCount())
@@ -697,24 +697,24 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
       cb.content.pushCircle(st.drawing.circle(ci));  // z survives a model copy
       cb.content.userCircleAttrs.push_back(static_cast<size_t>(e.index) < st.drawing.userCircleAttrs.size()
                                    ? st.drawing.userCircleAttrs[static_cast<size_t>(e.index)] : EntityAttributes{});
-      float ccx = 0.f, ccy = 0.f, ccz = 1.f;
+      double ccx = 0.0, ccy = 0.0, ccz = 1.0;
       CircleNormalAt(st.drawing.userCircleNormals, static_cast<size_t>(e.index), &ccx, &ccy, &ccz);
       PushCircleNormal(cb.content.userCircleNormals, ccx, ccy, ccz);
-      expandBbox(static_cast<float>(st.drawing.circle(ci).cx), static_cast<float>(st.drawing.circle(ci).cy));
+      expandBbox(st.drawing.circle(ci).cx, st.drawing.circle(ci).cy);
     } else if (e.type == SelectedEntity::Type::Arc) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.userArcs.size())
         continue;
       cb.content.userArcs.push_back(st.drawing.userArcs[k]);
       cb.content.userArcAttrs.push_back(k < st.drawing.userArcAttrs.size() ? st.drawing.userArcAttrs[k] : EntityAttributes{});
-      expandBbox(static_cast<float>(st.drawing.userArcs[k].cx), static_cast<float>(st.drawing.userArcs[k].cy));
+      expandBbox(st.drawing.userArcs[k].cx, st.drawing.userArcs[k].cy);
     } else if (e.type == SelectedEntity::Type::Ellipse) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.userEllipses.size())
         continue;
       cb.content.userEllipses.push_back(st.drawing.userEllipses[k]);
       cb.content.userEllAttrs.push_back(k < st.drawing.userEllAttrs.size() ? st.drawing.userEllAttrs[k] : EntityAttributes{});
-      expandBbox(static_cast<float>(st.drawing.userEllipses[k].cx), static_cast<float>(st.drawing.userEllipses[k].cy));
+      expandBbox(st.drawing.userEllipses[k].cx, st.drawing.userEllipses[k].cy);
     } else if (e.type == SelectedEntity::Type::Spline) {  // REQ-443
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadSplines.size()) continue;
@@ -722,13 +722,13 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
       cb.content.cadSplineAttrs.push_back(k < st.drawing.cadSplineAttrs.size() ? st.drawing.cadSplineAttrs[k] : EntityAttributes{});
       std::vector<spline::Vec3> points;
       spline::Tessellate(st.drawing.cadSplines[k], kSplineSampleTolerance, &points);
-      for (const auto& p : points) expandBbox(static_cast<float>(p.x), static_cast<float>(p.y));
+      for (const auto& p : points) expandBbox(p.x, p.y);
     } else if (e.type == SelectedEntity::Type::Point) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadPoints.size()) continue;
       cb.content.cadPoints.push_back(st.drawing.cadPoints[k]);
       cb.content.cadPointAttrs.push_back(k < st.drawing.cadPointAttrs.size() ? st.drawing.cadPointAttrs[k] : EntityAttributes{});
-      expandBbox(static_cast<float>(st.drawing.cadPoints[k].x), static_cast<float>(st.drawing.cadPoints[k].y));
+      expandBbox(st.drawing.cadPoints[k].x, st.drawing.cadPoints[k].y);
     } else if (e.type == SelectedEntity::Type::Polyline) {
       const int pi = e.index;
       if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
@@ -745,9 +745,9 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
         cb.content.pushVertex(CadPolyVertex{st.drawing.vertex(vi).x, st.drawing.vertex(vi).y, st.drawing.vertex(vi).z});
         cb.content.userPolylineVertsBulge.push_back(vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())  // REQ-316 / ADR-047
                                         ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)]
-                                        : 0.0f);
-        expandBbox(static_cast<float>(st.drawing.vertex(vi).x),
-                   static_cast<float>(st.drawing.vertex(vi).y));
+                                        : 0.0);
+        expandBbox(st.drawing.vertex(vi).x,
+                   static_cast<double>(st.drawing.vertex(vi).y));
       }
       cb.content.userPolylineOffsets.push_back(baseVert + nv);
       uint8_t cl = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size()
@@ -765,7 +765,7 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
       // Where it stands: a tilted text keeps plane coordinates (issue #1700).
       const CadAnnotation& copied = st.drawing.cadAnnotations[k];
       const ray3d::Vec3 at = CadAnnotationPlaneToLocal(copied, copied.insX, copied.insY);
-      expandBbox(static_cast<float>(at.x), static_cast<float>(at.y));
+      expandBbox(at.x, at.y);
     } else if (e.type == SelectedEntity::Type::Table) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadTables.size())
@@ -775,7 +775,7 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
       // Where its insertion stands: a tilted table keeps plane coordinates (issue #1700).
       const CadTable& copiedTable = st.drawing.cadTables[k];
       const ray3d::Vec3 tableAt = CadTablePlaneToLocal(copiedTable, copiedTable.insX, copiedTable.insY);
-      expandBbox(static_cast<float>(tableAt.x), static_cast<float>(tableAt.y));
+      expandBbox(tableAt.x, tableAt.y);
     } else if (e.type == SelectedEntity::Type::BlockRef) {
       const size_t k = static_cast<size_t>(e.index);
       if (k >= st.drawing.cadBlockRefs.size())
@@ -793,7 +793,7 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
       cb.content.cadFilledRegionAttrs.push_back(k < st.drawing.cadFilledRegionAttrs.size() ? st.drawing.cadFilledRegionAttrs[k]
                                                                         : EntityAttributes{});
       for (size_t v = 0; v + 2 < fr.vertsXyz.size(); v += 3)
-        expandBbox(static_cast<float>(fr.vertsXyz[v]), static_cast<float>(fr.vertsXyz[v + 1]));
+        expandBbox(fr.vertsXyz[v], fr.vertsXyz[v + 1]);
     }
   }
   for (const int index : st.selectedSurveyPointIndices) {
@@ -810,8 +810,8 @@ void CopySelectionToClipboard(AppCommandState& st, std::vector<std::string>& log
   CadBlockCaptureReferencedDefs(st.drawing.blockDefs, cb.content.cadBlockRefs, cb.content.blockDefs);
 
   if (mnX > mxX) {
-    cb.basePtX = 0.f;
-    cb.basePtY = 0.f;
+    cb.basePtX = 0.0;
+    cb.basePtY = 0.0;
   } else {
     cb.basePtX = (mnX + mxX) * 0.5;
     cb.basePtY = (mnY + mxY) * 0.5;

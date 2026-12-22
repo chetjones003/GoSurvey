@@ -87,18 +87,18 @@ class AdjustmentReportHighlighter final : public QSyntaxHighlighter {
       format.setForeground(QColor(QtAccentFor(dark).link));
       format.setFontWeight(QFont::DemiBold);
       format.setFontPointSize(qApp->font().pointSizeF() + 1.0);
-      setFormat(0, text.size(), format);
+      setFormat(0, static_cast<int>(text.size()), format);
       return;
     }
     if (line.startsWith("===") || line.startsWith("---")) {
       format.setForeground(qApp->palette().color(QPalette::Mid));
-      setFormat(0, text.size(), format);
+      setFormat(0, static_cast<int>(text.size()), format);
       return;
     }
     if (line.startsWith("Kind") && line.contains("StdResid")) {
       format.setForeground(qApp->palette().color(QPalette::Text));
       format.setFontWeight(QFont::DemiBold);
-      setFormat(0, text.size(), format);
+      setFormat(0, static_cast<int>(text.size()), format);
     }
   }
 };

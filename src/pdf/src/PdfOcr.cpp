@@ -374,7 +374,7 @@ double EstimateSlope(const std::vector<Box>& boxes, int w, int h, int cap,
         sxx += x * x;
         sxy += x * y;
       }
-      const double n = end - first;
+      const double n = static_cast<double>(end - first);
       covariance += sxy - sx * sy / n;
       variance += sxx - sx * sx / n;
       first = end;

@@ -27,7 +27,7 @@ inline void BakeTextOntoDimension(CadAnnotation& a, const DimensionStyle& sty) {
       a.kind != CadAnnotation::Kind::DimAngular)
     return;
   a.fontFamily = sty.textFont;
-  a.plottedHeightInches = std::max(sty.textSizeInches, 1.e-6f);
+  a.plottedHeightInches = std::max(sty.textSizeInches, 1.0e-6);
 }
 
 // Format a linear measurement according to the style's units (scale + precision + format).

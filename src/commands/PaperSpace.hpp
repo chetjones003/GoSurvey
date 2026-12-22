@@ -40,16 +40,16 @@ constexpr int kModelSpaceIndex = -1;
 // layout via PaperLayout::landscape.
 struct PaperSizePreset {
   const char* name;
-  float widthIn;
-  float heightIn;
+  double widthIn;
+  double heightIn;
 };
 
 inline const PaperSizePreset kPaperSizePresets[] = {
-    {"ANSI A (8.5\" x 11\")", 8.5f, 11.f},  {"ANSI B (11\" x 17\")", 11.f, 17.f},
-    {"ANSI C (17\" x 22\")", 17.f, 22.f},   {"ANSI D (22\" x 34\")", 22.f, 34.f},
-    {"ANSI E (34\" x 44\")", 34.f, 44.f},   {"ARCH A (9\" x 12\")", 9.f, 12.f},
-    {"ARCH B (12\" x 18\")", 12.f, 18.f},   {"ARCH C (18\" x 24\")", 18.f, 24.f},
-    {"ARCH D (24\" x 36\")", 24.f, 36.f},   {"ARCH E (36\" x 48\")", 36.f, 48.f},
+    {"ANSI A (8.5\" x 11\")", 8.5, 11.0},  {"ANSI B (11\" x 17\")", 11.0, 17.0},
+    {"ANSI C (17\" x 22\")", 17.0, 22.0},   {"ANSI D (22\" x 34\")", 22.0, 34.0},
+    {"ANSI E (34\" x 44\")", 34.0, 44.0},   {"ARCH A (9\" x 12\")", 9.0, 12.0},
+    {"ARCH B (12\" x 18\")", 12.0, 18.0},   {"ARCH C (18\" x 24\")", 18.0, 24.0},
+    {"ARCH D (24\" x 36\")", 24.0, 36.0},   {"ARCH E (36\" x 48\")", 36.0, 48.0},
 };
 constexpr int kPaperSizePresetCount = static_cast<int>(sizeof(kPaperSizePresets) / sizeof(kPaperSizePresets[0]));
 constexpr int kDefaultPaperPresetIdx = 1;  // ANSI B (11" x 17")
@@ -57,20 +57,20 @@ constexpr int kDefaultPaperPresetIdx = 1;  // ANSI B (11" x 17")
 // A viewport (REQ-027): a rectangular window on a paper layout showing model space at a
 // given scale and center. Rect is in paper inches with the sheet's lower-left at (0,0).
 struct Viewport {
-  float paperXIn = 1.f;   // lower-left of the viewport rect, paper inches
-  float paperYIn = 1.f;
-  float paperWIn = 10.f;  // rect size, paper inches
-  float paperHIn = 7.5f;
+  double paperXIn = 1.0;   // lower-left of the viewport rect, paper inches
+  double paperYIn = 1.0;
+  double paperWIn = 10.0;  // rect size, paper inches
+  double paperHIn = 7.5;
   struct ClipVertex {
-    float xIn = 0.f;
-    float yIn = 0.f;
-    float bulge = 0.f;
+    double xIn = 0.0;
+    double yIn = 0.0;
+    double bulge = 0.0;
   };
   // REQ-490: optional copied paper-space clipping boundary. Empty keeps the rectangular fast path.
   std::vector<ClipVertex> clipBoundary;
   double modelCenterX = 0.0;  // World model-space point shown at the viewport's center.
   double modelCenterY = 0.0;
-  float scaleModelPerPaperIn = 50.f;  // model units per paper inch (AutoCAD viewport scale)
+  double scaleModelPerPaperIn = 50.0;  // model units per paper inch (AutoCAD viewport scale)
   // Independent annotative scale selection (REQ-113 / issue #1013). Empty on legacy/imported state
   // means use the existing zoom-derived scale until the user or a new viewport supplies a choice.
   std::string annotationScaleName;
@@ -108,7 +108,7 @@ struct Viewport {
   // only the per-viewport *active frame*. Persisted additively in internal document payload (GsIo).
   ucs::Ucs activeUcs;
 
-  float safeScale() const { return scaleModelPerPaperIn > 1.e-6f ? scaleModelPerPaperIn : 1.e-6f; }
+  double safeScale() const { return scaleModelPerPaperIn > 1.0e-6 ? scaleModelPerPaperIn : 1.0e-6; }
 
   // REQ-061: true when the camera is the historical straight-down orthographic plan view. Callers
   // keep the exact pre-change 2D path (ModelToPaperIn, circle marker, uniform px/model) on this.
@@ -123,25 +123,25 @@ struct Viewport {
 // ViewCube home — azimuth 45 deg, elevation atan(1/sqrt(2)) ~= 35.264 deg.
 struct ViewportStandardView {
   const char* name;
-  float azimuthDeg;
-  float elevationDeg;
+  double azimuthDeg;
+  double elevationDeg;
 };
 inline const ViewportStandardView kViewportStandardViews[] = {
-    {"Plan (Top)", 0.f, 90.f},   {"Bottom", 0.f, -90.f},        {"Front", 0.f, 0.f},
-    {"Back", 180.f, 0.f},        {"Left", 90.f, 0.f},          {"Right", 270.f, 0.f},
-    {"SW Isometric", 45.f, 35.26439f},  {"SE Isometric", 315.f, 35.26439f},
-    {"NE Isometric", 225.f, 35.26439f}, {"NW Isometric", 135.f, 35.26439f},
+    {"Plan (Top)", 0.0, 90.0},   {"Bottom", 0.0, -90.0},        {"Front", 0.0, 0.0},
+    {"Back", 180.0, 0.0},        {"Left", 90.0, 0.0},          {"Right", 270.0, 0.0},
+    {"SW Isometric", 45.0, 35.26439},  {"SE Isometric", 315.0, 35.26439},
+    {"NE Isometric", 225.0, 35.26439}, {"NW Isometric", 135.0, 35.26439},
 };
 constexpr int kViewportStandardViewCount =
     static_cast<int>(sizeof(kViewportStandardViews) / sizeof(kViewportStandardViews[0]));
 
 // Pure transform (REQ-027): a model-space point → paper-space inches within \p vp.
-inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outPaperX, float* outPaperY) {
-  const float s = vp.safeScale();
-  const float cx = vp.paperXIn + vp.paperWIn * 0.5f;
-  const float cy = vp.paperYIn + vp.paperHIn * 0.5f;
-  *outPaperX = cx + static_cast<float>((mx - vp.modelCenterX) / static_cast<double>(s));
-  *outPaperY = cy + static_cast<float>((my - vp.modelCenterY) / static_cast<double>(s));
+inline void ModelToPaperIn(const Viewport& vp, double mx, double my, double* outPaperX, double* outPaperY) {
+  const double s = vp.safeScale();
+  const double cx = vp.paperXIn + vp.paperWIn * 0.5;
+  const double cy = vp.paperYIn + vp.paperHIn * 0.5;
+  *outPaperX = cx + static_cast<double>((mx - vp.modelCenterX) / static_cast<double>(s));
+  *outPaperY = cy + static_cast<double>((my - vp.modelCenterY) / static_cast<double>(s));
 }
 
 /// REQ-050: the model-units-per-plotted-inch that a **plain MTEXT** is sized by when it is drawn
@@ -157,8 +157,8 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 /// space and another through a 1:50 viewport — and no test could see it, because the rule lived inside
 /// a draw call. Anything that sizes MTEXT through a viewport calls this, so a regression in it is a
 /// failing test rather than a screenshot someone has to notice.
-[[nodiscard]] inline float MtextScaleThroughViewport(const CadAnnotation& a, const Viewport& vp,
-                                                     float drawingModelUnitsPerPlottedInch) {
+[[nodiscard]] inline double MtextScaleThroughViewport(const CadAnnotation& a, const Viewport& vp,
+                                                     double drawingModelUnitsPerPlottedInch) {
   // REQ-050 keeps single-line TEXT (and every non-MTEXT kind) on the drawing plot scale. Gate here
   // so a later caller cannot size TEXT off the viewport by accident.
   if (a.surveyPointLabelForId >= 0)
@@ -172,14 +172,14 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 
 /// Closest SCALE-list entry to a model-units-per-plotted-inch value (issue #622).
 [[nodiscard]] inline int CadAnnotationScaleIndexClosestToMup(const std::vector<CadAnnotationScale>& scales,
-                                                             float modelUnitsPerPlottedInch) {
+                                                             double modelUnitsPerPlottedInch) {
   if (scales.empty() || modelUnitsPerPlottedInch <= 0.f)
     return -1;
   int best = 0;
-  float bestDiff = 1.e30f;
+  double bestDiff = 1.0e30;
   for (int i = 0; i < static_cast<int>(scales.size()); ++i) {
-    const float m = CadAnnotationScaleModelUnitsPerPlottedInch(scales[static_cast<size_t>(i)]);
-    const float d = std::fabs(m - modelUnitsPerPlottedInch);
+    const double m = CadAnnotationScaleModelUnitsPerPlottedInch(scales[static_cast<size_t>(i)]);
+    const double d = std::fabs(m - modelUnitsPerPlottedInch);
     if (d < bestDiff) {
       bestDiff = d;
       best = i;
@@ -191,7 +191,7 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 /// Active SCALE dictionary name for display: viewport scale on a layout sheet, else CANNOSCALE index.
 [[nodiscard]] inline std::string CadActiveAnnotationScaleName(const std::vector<CadAnnotationScale>* scales,
                                                               int currentScaleIndex, const Viewport* vp,
-                                                              float drawingModelUnitsPerPlottedInch) {
+                                                              double drawingModelUnitsPerPlottedInch) {
   if (scales == nullptr || scales->empty())
     return {};
   int ix = currentScaleIndex;
@@ -210,13 +210,13 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
   return (*scales)[static_cast<size_t>(ix)].name;
 }
 
-[[nodiscard]] inline float ViewportAnnotationScaleModelUnitsPerPaperInch(
+[[nodiscard]] inline double ViewportAnnotationScaleModelUnitsPerPaperInch(
     const Viewport& vp, const std::vector<CadAnnotationScale>* scales) {
   if (scales != nullptr && !vp.annotationScaleName.empty()) {
     for (const CadAnnotationScale& scale : *scales)
       if (scale.name == vp.annotationScaleName) {
-        const float mup = CadAnnotationScaleModelUnitsPerPlottedInch(scale);
-        if (mup > 0.f)
+        const double mup = CadAnnotationScaleModelUnitsPerPlottedInch(scale);
+        if (mup > 0.0)
           return mup;
       }
   }
@@ -227,7 +227,7 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 [[nodiscard]] inline bool CadAnnotativeVisibleAtActiveScale(
     bool annotative, const std::vector<std::string>& visibleAtScaleNames,
     const std::vector<CadAnnotationScale>* scales, int currentScaleIndex, const Viewport* vp,
-    float drawingModelUnitsPerPlottedInch) {
+    double drawingModelUnitsPerPlottedInch) {
   if (!annotative || visibleAtScaleNames.empty())
     return true;
   if (scales == nullptr || scales->empty())
@@ -244,13 +244,13 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 }
 
 /// Model-space CANNOSCALE stand-in: current annotation scale entry, else drawing plot scale (issue #622).
-[[nodiscard]] inline float ModelSpaceAnnotativeModelUnitsPerPlottedInch(
-    float drawingModelUnitsPerPlottedInch, const std::vector<CadAnnotationScale>* scales, int currentScaleIndex) {
+[[nodiscard]] inline double ModelSpaceAnnotativeModelUnitsPerPlottedInch(
+    double drawingModelUnitsPerPlottedInch, const std::vector<CadAnnotationScale>* scales, int currentScaleIndex) {
   if (scales != nullptr && currentScaleIndex >= 0 &&
       currentScaleIndex < static_cast<int>(scales->size())) {
-    const float m =
+    const double m =
         CadAnnotationScaleModelUnitsPerPlottedInch((*scales)[static_cast<size_t>(currentScaleIndex)]);
-    if (m > 0.f)
+    if (m > 0.0)
       return m;
   }
   return drawingModelUnitsPerPlottedInch;
@@ -258,7 +258,7 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 
 /// Plotted-inch scale for a drawing object (D-2026-11-06-a). In model space an annotative object takes the
 /// current annotation scale; everything else, and everything in paper space, keeps the drawing plot scale.
-[[nodiscard]] inline float ModelObjectUnitsPerPlottedInch(bool annotative, bool modelSpace, float drawingMup,
+[[nodiscard]] inline double ModelObjectUnitsPerPlottedInch(bool annotative, bool modelSpace, double drawingMup,
                                                           const std::vector<CadAnnotationScale>& scales,
                                                           int currentScaleIndex) {
   if (!annotative || !modelSpace)
@@ -268,8 +268,8 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 
 /// Issue #622: annotative TEXT/MTEXT/dimensions use the viewport's scale on a layout sheet, or the
 /// current annotation scale in model space. Non-annotative objects keep the drawing plot scale.
-[[nodiscard]] inline float AnnotativeModelUnitsPerPlottedInch(
-    const CadAnnotation& a, const Viewport* vp, float drawingModelUnitsPerPlottedInch,
+[[nodiscard]] inline double AnnotativeModelUnitsPerPlottedInch(
+    const CadAnnotation& a, const Viewport* vp, double drawingModelUnitsPerPlottedInch,
     const std::vector<CadAnnotationScale>* scales = nullptr, int currentScaleIndex = -1) {
   if (!a.annotative)
     return drawingModelUnitsPerPlottedInch;
@@ -278,12 +278,12 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
   return ModelSpaceAnnotativeModelUnitsPerPlottedInch(drawingModelUnitsPerPlottedInch, scales, currentScaleIndex);
 }
 
-[[nodiscard]] inline float AnnotativeDisplayScaleFactor(
-    const Viewport* vp, float drawingModelUnitsPerPlottedInch,
+[[nodiscard]] inline double AnnotativeDisplayScaleFactor(
+    const Viewport* vp, double drawingModelUnitsPerPlottedInch,
     const std::vector<CadAnnotationScale>* scales = nullptr, int currentScaleIndex = -1) {
   if (drawingModelUnitsPerPlottedInch <= 0.f)
-    return 1.f;
-  const float activeMup = vp != nullptr ? ViewportAnnotationScaleModelUnitsPerPaperInch(*vp, scales)
+    return 1.0;
+  const double activeMup = vp != nullptr ? ViewportAnnotationScaleModelUnitsPerPaperInch(*vp, scales)
                                         : ModelSpaceAnnotativeModelUnitsPerPlottedInch(drawingModelUnitsPerPlottedInch,
                                                                                        scales, currentScaleIndex);
   return activeMup / drawingModelUnitsPerPlottedInch;
@@ -291,63 +291,63 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 
 /// Frame scale of an MTEXT as drawn (issue #1667): an annotative MTEXT's box is stored at the drawing
 /// scale and follows the active annotation scale like its text height; anything else is 1.
-[[nodiscard]] inline float CadMtextDisplayFactor(
-    const CadAnnotation& a, const Viewport* vp, float drawingModelUnitsPerPlottedInch,
+[[nodiscard]] inline double CadMtextDisplayFactor(
+    const CadAnnotation& a, const Viewport* vp, double drawingModelUnitsPerPlottedInch,
     const std::vector<CadAnnotationScale>* scales = nullptr, int currentScaleIndex = -1) {
-  if (!a.annotative || a.kind != CadAnnotation::Kind::Mtext) return 1.f;
-  const float sourceMup = a.surveyPointLabelForId >= 0
+  if (!a.annotative || a.kind != CadAnnotation::Kind::Mtext) return 1.0;
+  const double sourceMup = a.surveyPointLabelForId >= 0
       ? ModelSpaceAnnotativeModelUnitsPerPlottedInch(drawingModelUnitsPerPlottedInch, scales, currentScaleIndex)
       : drawingModelUnitsPerPlottedInch;
-  const float f = AnnotativeDisplayScaleFactor(vp, sourceMup, scales, currentScaleIndex);
-  return f > 0.f && std::isfinite(f) ? f : 1.f;
+  const double f = AnnotativeDisplayScaleFactor(vp, sourceMup, scales, currentScaleIndex);
+  return f > 0.0 && std::isfinite(f) ? f : 1.0;
 }
 
 /// \p a as it occupies the drawing: an annotative MTEXT's frame scaled by \ref CadMtextDisplayFactor.
 [[nodiscard]] inline CadAnnotation CadAnnotationAsDrawn(
-    const CadAnnotation& a, const Viewport* vp, float drawingModelUnitsPerPlottedInch,
+    const CadAnnotation& a, const Viewport* vp, double drawingModelUnitsPerPlottedInch,
     const std::vector<CadAnnotationScale>* scales = nullptr, int currentScaleIndex = -1) {
   return CadMtextScaledFrame(a, CadMtextDisplayFactor(a, vp, drawingModelUnitsPerPlottedInch, scales, currentScaleIndex));
 }
 
 /// Copy of \p fr with patternScale adjusted for annotative display (issue #622).
 [[nodiscard]] inline CadFilledRegion FilledRegionForAnnotativeDraw(
-    const CadFilledRegion& fr, const Viewport* vp, float drawingModelUnitsPerPlottedInch,
+    const CadFilledRegion& fr, const Viewport* vp, double drawingModelUnitsPerPlottedInch,
     const std::vector<CadAnnotationScale>* scales = nullptr, int currentScaleIndex = -1) {
   CadFilledRegion out = fr;
   if (!fr.annotative)
     return out;
-  const float factor = AnnotativeDisplayScaleFactor(vp, drawingModelUnitsPerPlottedInch, scales, currentScaleIndex);
-  if (factor > 0.f && std::fabs(factor - 1.f) > 1.e-6f)
+  const double factor = AnnotativeDisplayScaleFactor(vp, drawingModelUnitsPerPlottedInch, scales, currentScaleIndex);
+  if (factor > 0.0 && std::fabs(factor - 1.0) > 1.0e-6)
     out.patternScale = fr.patternScale * factor;
   return out;
 }
 
 /// Annotative block INSERT: viewport on a layout sheet, or model tab with a current annotation scale.
 [[nodiscard]] inline CadBlockRef CadBlockRefForAnnotativeDisplay(
-    const CadBlockRef& ref, const Viewport* vp, float drawingModelUnitsPerPlottedInch,
+    const CadBlockRef& ref, const Viewport* vp, double drawingModelUnitsPerPlottedInch,
     const std::vector<CadAnnotationScale>* scales = nullptr, int currentScaleIndex = -1) {
   if (!ref.annotative)
     return ref;
-  const float factor = AnnotativeDisplayScaleFactor(vp, drawingModelUnitsPerPlottedInch, scales, currentScaleIndex);
-  if (factor <= 0.f || std::fabs(factor - 1.f) < 1.e-6f)
+  const double factor = AnnotativeDisplayScaleFactor(vp, drawingModelUnitsPerPlottedInch, scales, currentScaleIndex);
+  if (factor <= 0.0 || std::fabs(factor - 1.0) < 1.0e-6)
     return ref;
   return CadBlockRefForAnnotativeViewport(ref, factor);
 }
 
 /// Block INSERT drawn through a layout viewport; annotative refs scale about the insertion point.
 [[nodiscard]] inline CadBlockRef CadBlockRefForViewportDraw(const CadBlockRef& ref, const Viewport& vp,
-                                                              float drawingModelUnitsPerPlottedInch) {
+                                                              double drawingModelUnitsPerPlottedInch) {
   return CadBlockRefForAnnotativeDisplay(ref, &vp, drawingModelUnitsPerPlottedInch, nullptr, -1);
 }
 
 /// Height on the sheet (paper inches) of \p a when it is plotted through \p vp.
 /// Plain MTEXT is \c plottedHeightInches (REQ-050 constant plotted height). TEXT, dimensions, and
 /// survey-label MTEXT convert model height through the viewport scale, matching the on-screen overlay.
-[[nodiscard]] inline float AnnotationPlottedHeightThroughViewport(const CadAnnotation& a, const Viewport& vp,
-                                                                  float drawingModelUnitsPerPlottedInch) {
-  const float mup = MtextScaleThroughViewport(a, vp, drawingModelUnitsPerPlottedInch);
-  const float s = vp.safeScale();
-  if (s <= 0.f)
+[[nodiscard]] inline double AnnotationPlottedHeightThroughViewport(const CadAnnotation& a, const Viewport& vp,
+                                                                  double drawingModelUnitsPerPlottedInch) {
+  const double mup = MtextScaleThroughViewport(a, vp, drawingModelUnitsPerPlottedInch);
+  const double s = vp.safeScale();
+  if (s <= 0.0)
     return a.plottedHeightInches;
   return a.plottedHeightInches * mup / s;
 }
@@ -357,13 +357,13 @@ inline void ModelToPaperIn(const Viewport& vp, double mx, double my, float* outP
 /// The Qt viewport uses these fields rather than inlining the drawing scale or font resolution.
 struct ViewportTextOverlayPlan {
   bool skipHidden = false;
-  float modelUnitsPerPlottedInch = 50.f;
+  double modelUnitsPerPlottedInch = 50.0;
   std::string fontFamily;
 };
 
 [[nodiscard]] inline ViewportTextOverlayPlan PlanViewportTextOverlay(const CadAnnotation& a, bool entityHidden,
                                                                     const Viewport& vp,
-                                                                    float drawingModelUnitsPerPlottedInch) {
+                                                                    double drawingModelUnitsPerPlottedInch) {
   ViewportTextOverlayPlan p;
   p.skipHidden = entityHidden;
   p.modelUnitsPerPlottedInch = MtextScaleThroughViewport(a, vp, drawingModelUnitsPerPlottedInch);
@@ -441,14 +441,14 @@ inline const std::string* ViewportLayerColorOverride(const Viewport& vp, const s
 struct PageSetup {
   std::string name = "Standard";
   int   presetIdx = kDefaultPaperPresetIdx;  // index into kPaperSizePresets, or -1 = custom
-  float portraitWidthIn = kPaperSizePresets[kDefaultPaperPresetIdx].widthIn;
-  float portraitHeightIn = kPaperSizePresets[kDefaultPaperPresetIdx].heightIn;
+  double portraitWidthIn = kPaperSizePresets[kDefaultPaperPresetIdx].widthIn;
+  double portraitHeightIn = kPaperSizePresets[kDefaultPaperPresetIdx].heightIn;
   bool  landscape = true;
   bool  fitToPaper = false;
-  float scaleModelPerPaperIn = 1.f;  // plot ratio N for "1 : N" (when not fit-to-paper); name kept for persistence (REQ-445)
+  double scaleModelPerPaperIn = 1.0;  // plot ratio N for "1 : N" (when not fit-to-paper); name kept for persistence (REQ-445)
   int   plotArea = 0;                // 0 = Layout (only option for now)
-  float offsetXIn = 0.f;
-  float offsetYIn = 0.f;
+  double offsetXIn = 0.0;
+  double offsetYIn = 0.0;
   bool  centerPlot = false;
   /// Optional path to an existing CTB or STB file. Empty preserves current plot appearance.
   std::string plotStyleTablePath;
@@ -462,9 +462,9 @@ struct CadRasterImage {
   std::uint64_t surfaceId = 0;                 ///< nonzero when draped on a TIN
   std::string layer = "0";                    ///< model-space layer (REQ-511)
   std::string path;                          ///< file path as attached
-  float insX = 0.f, insY = 0.f;              ///< insertion point (lower-left corner), paper inches
-  float width = 0.f, height = 0.f;           ///< size on the sheet, paper inches
-  float rotationRad = 0.f;                   ///< CCW from +X
+  double insX = 0.0, insY = 0.0;              ///< insertion point (lower-left corner), paper inches
+  double width = 0.0, height = 0.0;           ///< size on the sheet, paper inches
+  double rotationRad = 0.0;                   ///< CCW from +X
   int pixelW = 0, pixelH = 0;                ///< pixel size of the image file
 };
 
@@ -473,8 +473,8 @@ struct PaperLayout {
   /// Optional path to an existing CTB or STB file; empty means current plot appearance (REQ-485).
   std::string plotStyleTablePath;
   // Portrait dimensions in inches (width <= height); orientation chooses how they map to the sheet.
-  float portraitWidthIn = kPaperSizePresets[kDefaultPaperPresetIdx].widthIn;
-  float portraitHeightIn = kPaperSizePresets[kDefaultPaperPresetIdx].heightIn;
+  double portraitWidthIn = kPaperSizePresets[kDefaultPaperPresetIdx].widthIn;
+  double portraitHeightIn = kPaperSizePresets[kDefaultPaperPresetIdx].heightIn;
   bool landscape = true;
   int presetIdx = kDefaultPaperPresetIdx;  // index into kPaperSizePresets, or -1 = custom
   std::vector<Viewport> viewports;         // REQ-027
@@ -483,13 +483,13 @@ struct PaperLayout {
   // (sheet origin at 0,0), separate from model space and from viewport content. Owned by this layout.
   //   paperLines: flat (x0,y0,z0, x1,y1,z1) per segment, z = 0 on the sheet; paperLineAttrs is parallel.
   //   paperTexts: CadAnnotation with insX/insY in paper inches (kind Text/Mtext); paperTextAttrs parallel.
-  std::vector<float>            paperLines;
+  std::vector<double>            paperLines;
   std::vector<EntityAttributes> paperLineAttrs;
   std::vector<CadAnnotation>    paperTexts;
   std::vector<EntityAttributes> paperTextAttrs;
   // Full primitive store (REQ-038, ADR-013): mirrors the model arrays exactly so clipboard paste can route
   // model↔paper. Coordinates are paper inches. Each vector is parallel to its *Attrs vector.
-  std::vector<float>            paperCircles;     ///< flat cx,cy,r triples
+  std::vector<double>            paperCircles;     ///< flat cx,cy,r triples
   std::vector<EntityAttributes> paperCircleAttrs;
   std::vector<CadArc>           paperArcs;
   std::vector<EntityAttributes> paperArcAttrs;
@@ -499,8 +499,8 @@ struct PaperLayout {
   std::vector<CadRasterImage>   paperImages;
   std::vector<EntityAttributes> paperImageAttrs;
   std::vector<int>              paperPolyOffsets;  ///< vertex-offset table (starts with 0); empty = no polylines
-  std::vector<float>            paperPolyVerts;    ///< flat x,y,z triples
-  std::vector<float>            paperPolyVertsBulge;  ///< REQ-456 PEDIT Fit: one bulge per vertex, like model
+  std::vector<double>            paperPolyVerts;    ///< flat x,y,z triples
+  std::vector<double>            paperPolyVertsBulge;  ///< REQ-456 PEDIT Fit: one bulge per vertex, like model
   std::vector<uint8_t>          paperPolyClosed;
   std::vector<EntityAttributes> paperPolyAttrs;
   std::vector<CadFilledRegion>  paperFilledRegions;     ///< Solid fills on the sheet, paper inches (REQ-038 addendum)
@@ -520,10 +520,10 @@ struct PaperLayout {
   // Current page-setup plot fields (the layout's own setup). Paper size/orientation above are part of it.
   std::string pageSetupName;               // name of the applied named setup, or "" = <None>
   bool  fitToPaper = false;
-  float scaleModelPerPaperIn = 1.f;
+  double scaleModelPerPaperIn = 1.0;
   int   plotArea = 0;
-  float offsetXIn = 0.f;
-  float offsetYIn = 0.f;
+  double offsetXIn = 0.0;
+  double offsetYIn = 0.0;
   bool  centerPlot = false;
   // Saved paper-space view for this layout (so each layout keeps its own pan/zoom; fit to sheet on first entry).
   double viewPanX = 0.0;
@@ -531,8 +531,8 @@ struct PaperLayout {
   float  viewZoom = 1.f;
   bool   viewInit = false;
 
-  float sheetWidthIn() const { return landscape ? portraitHeightIn : portraitWidthIn; }
-  float sheetHeightIn() const { return landscape ? portraitWidthIn : portraitHeightIn; }
+  double sheetWidthIn() const { return landscape ? portraitHeightIn : portraitWidthIn; }
+  double sheetHeightIn() const { return landscape ? portraitWidthIn : portraitHeightIn; }
 };
 
 /// A text a block insert shows (issue #1732), the attributes it is drawn with, and its insert's index.
@@ -605,12 +605,12 @@ struct CadBlockShownText {
 // Object snapping for native paper-space geometry (REQ-037, paper-only). Returns the nearest snap point —
 // a paper line's endpoint or midpoint, or a text insertion point — within \p tolIn of (px,py), all in paper
 // inches. False (and outputs untouched) when nothing is in range. Pure + header-only so it is unit-testable.
-inline bool SnapPaperInchPoint(const PaperLayout& L, float px, float py, float tolIn, float* outX, float* outY) {
-  float best2 = tolIn * tolIn;
+inline bool SnapPaperInchPoint(const PaperLayout& L, double px, double py, double tolIn, double* outX, double* outY) {
+  double best2 = tolIn * tolIn;
   bool found = false;
-  auto consider = [&](float x, float y) {
-    const float dx = px - x, dy = py - y;
-    const float d2 = dx * dx + dy * dy;
+  auto consider = [&](double x, double y) {
+    const double dx = px - x, dy = py - y;
+    const double d2 = dx * dx + dy * dy;
     if (d2 <= best2) {
       best2 = d2;
       *outX = x;
@@ -621,13 +621,13 @@ inline bool SnapPaperInchPoint(const PaperLayout& L, float px, float py, float t
   for (size_t i = 0; i + 5 < L.paperLines.size(); i += 6) {
     consider(L.paperLines[i], L.paperLines[i + 1]);                                      // endpoint 1
     consider(L.paperLines[i + 3], L.paperLines[i + 4]);                                  // endpoint 2
-    consider((L.paperLines[i] + L.paperLines[i + 3]) * 0.5f,
-             (L.paperLines[i + 1] + L.paperLines[i + 4]) * 0.5f);                        // midpoint
+    consider((L.paperLines[i] + L.paperLines[i + 3]) * 0.5,
+             (L.paperLines[i + 1] + L.paperLines[i + 4]) * 0.5);                        // midpoint
   }
   for (const CadAnnotation& a : L.paperTexts)
     consider(a.insX, a.insY);  // text insertion point
   for (size_t i = 0; i + 2 < L.paperCircles.size(); i += 3) {
-    const float cx = L.paperCircles[i], cy = L.paperCircles[i + 1], r = L.paperCircles[i + 2];
+    const double cx = L.paperCircles[i], cy = L.paperCircles[i + 1], r = L.paperCircles[i + 2];
     consider(cx, cy);                                            // center
     consider(cx + r, cy); consider(cx - r, cy);                 // east / west quadrants
     consider(cx, cy + r); consider(cx, cy - r);                 // north / south quadrants
@@ -648,24 +648,24 @@ inline bool SnapPaperInchPoint(const PaperLayout& L, float px, float py, float t
       consider(ml.pathXyz[0], ml.pathXyz[1]);                                      // arrow tip
       consider(ml.pathXyz[ml.pathXyz.size() - 3], ml.pathXyz[ml.pathXyz.size() - 2]);  // landing
     }
-    for (const std::vector<float>& branch : ml.extraLeaderPaths)
+    for (const std::vector<double>& branch : ml.extraLeaderPaths)
       if (branch.size() >= 3)
         consider(branch[0], branch[1]);                                            // extra arrow tip
   }
   for (const CadTable& tb : L.paperTables)
     for (int c = 0; c < 4; ++c) {
-      float x = 0.f, y = 0.f;
+      double x = 0.0, y = 0.0;
       CadTableWorldCorner(tb, c, &x, &y);
       consider(x, y);                                                              // table corners
     }
   for (const CadSpline& sp : L.paperSplines) {
     if (!sp.ctrl.empty())
-      consider(static_cast<float>(sp.ctrl.front().x), static_cast<float>(sp.ctrl.front().y));
+      consider(sp.ctrl.front().x, sp.ctrl.front().y);
     if (sp.ctrl.size() > 1)
-      consider(static_cast<float>(sp.ctrl.back().x), static_cast<float>(sp.ctrl.back().y));
+      consider(sp.ctrl.back().x, sp.ctrl.back().y);
   }
   for (const CadPoint& p : L.paperPoints)
-    consider(static_cast<float>(p.x), static_cast<float>(p.y));
+    consider(p.x, p.y);
   return found;
 }
 
@@ -688,8 +688,8 @@ inline bool SnapPaperInchPoint(const PaperLayout& L, float px, float py, float t
 //
 // Height only ever comes from `plottedHeightInches` here: paper inches ARE plotted inches (ADR-025 (g)), so
 // unlike model space there is no drawing scale to divide by.
-inline void PaperTextBoundsIn(const CadAnnotation& a, float* x0, float* y0, float* x1, float* y1) {
-  CadTextAnnotationBounds(a, std::max(0.01f, a.plottedHeightInches), x0, y0, x1, y1, /*textBaseline=*/false);
+inline void PaperTextBoundsIn(const CadAnnotation& a, double* x0, double* y0, double* x1, double* y1) {
+  CadTextAnnotationBounds(a, std::max(0.01, a.plottedHeightInches), x0, y0, x1, y1, /*textBaseline=*/false);
 }
 
 // SelectPaperEntitiesInBox is in paperspace/PaperEntityStore.hpp (issue #1700 phase 6).

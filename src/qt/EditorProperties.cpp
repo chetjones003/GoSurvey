@@ -848,7 +848,7 @@ void EditorWindow::RefreshProperties() {
     colors.append(kNamedColors[i].storage);
       if (!general.colorMixed && CadColorStorageMatches(general.color, kNamedColors[i].storage)) colorIndex = i;
     }
-    if (!general.colorMixed && colorIndex < 0 && !general.color.empty()) { colors.append(Text(general.color)); colorIndex = colors.size() - 1; }
+    if (!general.colorMixed && colorIndex < 0 && !general.color.empty()) { colors.append(Text(general.color)); colorIndex = static_cast<int>(colors.size()) - 1; }
     colors.append("More colors...");
     auto* color = pickCombo("propColor", colors, colorIndex, general.colorMixed, [this, finish, colors, general](int index) {
       std::string storage = colors.at(index).toStdString();
@@ -891,7 +891,7 @@ void EditorWindow::RefreshProperties() {
       linetypes.append(kEntityLinetypeLabels[i]);
       if (!general.linetypeMixed && CadCanonicalLinetypeNameForDxf(general.linetype) == CadCanonicalLinetypeNameForDxf(kEntityLinetypeStorage[i])) linetypeIndex = i;
     }
-    if (!general.linetypeMixed && linetypeIndex < 0 && !general.linetype.empty()) { linetypes.append(Text(general.linetype)); linetypeIndex = linetypes.size() - 1; }
+    if (!general.linetypeMixed && linetypeIndex < 0 && !general.linetype.empty()) { linetypes.append(Text(general.linetype)); linetypeIndex = static_cast<int>(linetypes.size()) - 1; }
     addRow(generalRows, "Linetype", pickCombo("propLinetype", linetypes, linetypeIndex, general.linetypeMixed, [this, finish](int index) {
       if (index < kEntityLinetypeCount) (void)CadApplyLinetypeToSelection(m_State, kEntityLinetypeStorage[index]);
       finish({});

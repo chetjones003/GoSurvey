@@ -62,7 +62,7 @@ TEST_CASE("Filled region degeneracy guard is 9 floats, not 6", "[zstore]") {
   tri.loopStart = {0};
   REQUIRE(tri.vertsXyz.size() == 9);
   REQUIRE(tri.loopCount(0) == 3);
-  float a = 0, b = 0, c = 0, d = 0;
+  double a = 0, b = 0, c = 0, d = 0;
   REQUIRE(hatchgeom::OuterBounds(tri, &a, &b, &c, &d));
 
   CadFilledRegion two;
@@ -83,7 +83,7 @@ TEST_CASE("Elevation does not change plan-view containment or bounds", "[zstore]
   REQUIRE_FALSE(hatchgeom::ContainsPoint(high, 11.0, 5.0));
   REQUIRE(hatchgeom::OuterAreaAbs(high) == hatchgeom::OuterAreaAbs(flat));
 
-  float mnX = 0, mnY = 0, mxX = 0, mxY = 0;
+  double mnX = 0, mnY = 0, mxX = 0, mxY = 0;
   REQUIRE(hatchgeom::OuterBounds(high, &mnX, &mnY, &mxX, &mxY));
   REQUIRE(mnX == 0.f);
   REQUIRE(mnY == 0.f);
@@ -161,7 +161,7 @@ TEST_CASE("Paper circles are stride 3 - a sheet has no elevation", "[zstore][pap
   REQUIRE(hits[0].index == 0);  // reads 4 as the stride and this becomes 1, or nothing at all
 
   // The centre of circle 1 snaps — proving the second circle starts at float index 3, not 4.
-  float sx = 0.f, sy = 0.f;
+  double sx = 0.f, sy = 0.f;
   REQUIRE(SnapPaperInchPoint(L, 8.02f, 9.02f, 0.25f, &sx, &sy));
   REQUIRE(sx == 8.f);
   REQUIRE(sy == 9.f);

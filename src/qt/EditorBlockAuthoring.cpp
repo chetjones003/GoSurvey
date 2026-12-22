@@ -504,9 +504,9 @@ void EditorWindow::ShowConnectionModes() {
           table->item(row, column)->setText(QString::number(mode.engagementLength, 'g', 8));
           return;
         }
-        if (mode.engagementLength == static_cast<float>(value)) return;
+        if (mode.engagementLength == value) return;
         RecordConnectionEdit(m_State, "Edit connection mode engagement");
-        mode.engagementLength = static_cast<float>(value);
+        mode.engagementLength = value;
       } else if (column == 4) {
         if (mode.compatibilityTag == text.toUtf8().toStdString()) return;
         RecordConnectionEdit(m_State, "Edit connection mode compatibility tag");

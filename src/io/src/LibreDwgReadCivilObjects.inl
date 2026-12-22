@@ -7,9 +7,9 @@ void ImportSurfaceElevationLabel(AppCommandState& st, const CadPoint& point, con
                                  std::string_view labelStyleName) {
   constexpr double kMarkerRadius = 1.0, kCrossHalfLength = 2.0, kTextOffset = 2.5;
   constexpr int kMtextAttachMiddleLeft = 4;
-  constexpr float kTextHeightModel = 2.0f;
+  constexpr double kTextHeightModel = 2.0;
   const SurveyPointLabelStyleDefinition* style = FindSurveyLabelStyle(st, labelStyleName);
-  const float textHeight = kTextHeightModel;
+  const double textHeight = kTextHeightModel;
   LocalCircle(st, point.x, point.y, kMarkerRadius, point.z, at);
   LocalLine(st, point.x - kCrossHalfLength, point.y, point.z, point.x + kCrossHalfLength, point.y, point.z, at);
   LocalLine(st, point.x, point.y - kCrossHalfLength, point.z, point.x, point.y + kCrossHalfLength, point.z, at);
@@ -82,8 +82,8 @@ double ContourDirectionAt(const AppCommandState& st, double worldX, double world
 void ImportCivilContourLabels(AppCommandState& st, Dwg_Data* dwg,
                               std::unordered_map<std::string, int>* skipHist) {
   const SurveyPointLabelStyleDefinition* style = FindSurveyLabelStyle(st, "Standard");
-  constexpr float kTextHeightModel = 1.6f;
-  const float textHeight = kTextHeightModel;
+  constexpr double kTextHeightModel = 1.6;
+  const double textHeight = kTextHeightModel;
   constexpr int kMtextAttachMiddleCenter = 5;
   for (BITCODE_BL i = 0; i < dwg->num_objects; ++i) {
     Dwg_Object& object = dwg->object[i];
@@ -264,9 +264,9 @@ std::unordered_map<uint64_t, std::string> ImportCivilPointLabelStyles(
           const double toInches = st.drawing.drawingInsUnits == 0
               ? 12.0
               : static_cast<double>(CadBlockUnitsScale(CadDrawingInsUnitsName(st.drawing.drawingInsUnits), "inches"));
-          const float paperInches = static_cast<float>(*height * toInches);
+          const double paperInches = *height * toInches;
           if (style.textHeightPlottedInches <= 0.f || paperInches < style.textHeightPlottedInches)
-            style.textHeightPlottedInches = paperInches;
+            style.textHeightPlottedInches = static_cast<float>(paperInches);
         }
       }
       if (style.fontFamily.empty()) {
@@ -531,9 +531,9 @@ void ImportCivilPointTableStyles(AppCommandState& st, Dwg_Data* dwg, std::vector
     if (CadTableFindStyle(st.drawing.tableStyles, style.name)) style.name += " (Civil Point)";
     style.point = true;
     style.title = libredwgcad_detail::DecodeDwgString(record->title.c_str(), true);
-    style.textHeightInches = static_cast<float>(record->dataTextHeight * 12.0);
-    style.headerTextHeightInches = static_cast<float>(record->headerTextHeight * 12.0);
-    style.titleTextHeightInches = static_cast<float>(record->titleTextHeight * 12.0);
+    style.textHeightInches = record->dataTextHeight * 12.0;
+    style.headerTextHeightInches = record->headerTextHeight * 12.0;
+    style.titleTextHeightInches = record->titleTextHeight * 12.0;
     const auto displayColor = [&](std::size_t index) {
       if (index >= libredwgcivil::kTableStyleDisplayCount) return std::string{};
       return CivilComponentColor(record->displayComponents[index].color);
@@ -638,25 +638,25 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
   table.styleName = target->name;
   table.plottedHeightInches = target->textHeightInches;
   if (const auto* text = TextStyles::Find(st.drawing.textStyles, target->textStyleName)) table.fontFamily = text->fontFamily;
-  table.insX = static_cast<float>(segment->transform[3] - st.drawing.worldDocumentOriginX);
-  table.insY = static_cast<float>(segment->transform[7] - st.drawing.worldDocumentOriginY);
-  table.insZ = static_cast<float>(segment->transform[11]);
-  table.rotationRad = static_cast<float>(std::atan2(segment->transform[4], segment->transform[0]));
+  table.insX = segment->transform[3] - st.drawing.worldDocumentOriginX;
+  table.insY = segment->transform[7] - st.drawing.worldDocumentOriginY;
+  table.insZ = segment->transform[11];
+  table.rotationRad = std::atan2(segment->transform[4], segment->transform[0]);
   // An aligned proxy frame can supply the table's dimensions. A rotated Civil table can
   // contain a small axis-aligned proxy box near its insertion, independent of its real grid.
   const auto preview = libredwgcivil::DecodeProxyGraphicPolylines(object.tio.entity->preview,
                                                                  object.tio.entity->preview_size);
   bool hasFrame = false;
-  table.width = table.height = 0.f;
+  table.width = table.height = 0.0;
   if (preview && preview->size() == 1 && preview->front().size() == 5) {
     const auto& frame = preview->front();
     hasFrame = std::hypot(frame[3].x - segment->transform[3], frame[3].y - segment->transform[7]) < 1.e-3 &&
                std::abs(std::remainder(std::atan2(frame[2].y - frame[3].y, frame[2].x - frame[3].x) -
                                       table.rotationRad, 2 * kPi)) < 1.e-5;
     if (hasFrame) {
-      table.width = static_cast<float>(std::hypot(frame[2].x - frame[3].x, frame[2].y - frame[3].y));
-      table.height = static_cast<float>(std::hypot(frame[0].x - frame[3].x, frame[0].y - frame[3].y));
-      hasFrame = table.width > 0.f && table.height > 0.f;
+      table.width = std::hypot(frame[2].x - frame[3].x, frame[2].y - frame[3].y);
+      table.height = std::hypot(frame[0].x - frame[3].x, frame[0].y - frame[3].y);
+      hasFrame = table.width > 0.0 && table.height > 0.0;
     }
   }
   table.mergeTitleRow = true;
@@ -687,16 +687,16 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
   table.cells.insert(table.cells.end(), cells.begin(), cells.end());
   // Preserve the source's frame and the title/data cap heights. Civil's table rows have
   // three text heights of leading; the header absorbs its source frame's remaining height.
-  const float dataHeight = target->textHeightInches * st.drawing.modelUnitsPerPlottedInch;
-  const float titleHeight = target->titleTextHeightInches * st.drawing.modelUnitsPerPlottedInch;
-  const float dataRows = static_cast<float>(end - segment->firstRow);
-  const float sourceHeader = table.height - titleHeight * 3.f - dataRows * dataHeight * 3.f;
-  const float headerBand = hasFrame && sourceHeader > 0.f ? sourceHeader
+  const double dataHeight = target->textHeightInches * st.drawing.modelUnitsPerPlottedInch;
+  const double titleHeight = target->titleTextHeightInches * st.drawing.modelUnitsPerPlottedInch;
+  const double dataRows = static_cast<double>(end - segment->firstRow);
+  const double sourceHeader = table.height - titleHeight * 3.0 - dataRows * dataHeight * 3.0;
+  const double headerBand = hasFrame && sourceHeader > 0.0 ? sourceHeader
       : target->headerTextHeightInches * st.drawing.modelUnitsPerPlottedInch * 3.f;
-  table.rowWeights = {titleHeight * 3.f, headerBand};
+  table.rowWeights = {titleHeight * 3.0, headerBand};
   table.rowTextHeightsInches = {target->titleTextHeightInches, target->headerTextHeightInches};
   for (std::size_t row = segment->firstRow; row < end; ++row) {
-    table.rowWeights.push_back(dataHeight * 3.f);
+    table.rowWeights.push_back(dataHeight * 3.0);
     table.rowTextHeightsInches.push_back(target->textHeightInches);
   }
   if (!style->columns.empty()) {
@@ -705,20 +705,20 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
     for (const auto& column : style->columns) widthSum += column.width;
     if (widthSum > 1.e-9) {
       for (const auto& column : style->columns)
-        table.columnWeights.push_back(static_cast<float>(column.width));
+        table.columnWeights.push_back(column.width);
     }
   }
   if (auto* font = Shx::Resolve(table.fontFamily); font && font->valid()) {
-    table.columnWeights.assign(static_cast<std::size_t>(table.cols), 0.f);
+    table.columnWeights.assign(static_cast<std::size_t>(table.cols), 0.0);
     for (int row = 0; row < CadTableRowCount(table); ++row) {
-      const float cap = table.rowTextHeightsInches[static_cast<std::size_t>(row)] * st.drawing.modelUnitsPerPlottedInch;
-      float rowHeight = cap * 3.f;
+      const double cap = table.rowTextHeightsInches[static_cast<std::size_t>(row)] * st.drawing.modelUnitsPerPlottedInch;
+      double rowHeight = cap * 3.0;
       for (int column = 0; column < table.cols; ++column) {
         const auto& text = table.cells[static_cast<std::size_t>(row * table.cols + column)];
-        const auto ink = Shx::MeasureInkExtent(*font, text, cap);
-        rowHeight = std::max(rowHeight, ink.y + 2.f * cap);
+        const auto ink = Shx::MeasureInkExtent(*font, text, static_cast<float>(cap));
+        rowHeight = std::max(rowHeight, ink.y + 2.0 * cap);
         if (row != 0) table.columnWeights[static_cast<std::size_t>(column)] =
-            std::max(table.columnWeights[static_cast<std::size_t>(column)], ink.x + 2.f * cap);
+            std::max(table.columnWeights[static_cast<std::size_t>(column)], ink.x + 2.0 * cap);
       }
       table.rowWeights[static_cast<std::size_t>(row)] = rowHeight;
     }
@@ -730,9 +730,9 @@ bool ImportCivilPointTable(AppCommandState& st, Dwg_Data* dwg, const Dwg_Object&
     CadTableFitColumnWeightsFromContent(&table, st.drawing.modelUnitsPerPlottedInch);
   }
   CadTableExpandWidthForColumnWeights(&table);
-  if (!hasFrame || sourceHeader <= 0.f) {
-    table.height = 0.f;
-    for (float height : table.rowWeights) table.height += height;
+  if (!hasFrame || sourceHeader <= 0.0) {
+    table.height = 0.0;
+    for (double height : table.rowWeights) table.height += height;
   }
   st.drawing.cadTables.push_back(std::move(table));
   st.drawing.cadTableAttrs.push_back(AttrFromEnt(dwg, object.tio.entity));

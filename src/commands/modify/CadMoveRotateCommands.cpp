@@ -49,7 +49,7 @@ using GoSurvey::Document::SimilarityTransform;
 
 // Public API (declared in `CadCommands.hpp`): REQ-060 requires that a gizmo drag and the equivalent
 // typed command produce the same coordinates, so both call this.
-void ApplyTranslationToSelection(AppCommandState& st, float dx, float dy, float dz,
+void ApplyTranslationToSelection(AppCommandState& st, double dx, double dy, double dz,
                                 std::vector<std::string>& log) {
   TransformSelection(st, SimilarityTransform::Translation({dx, dy, dz}), EntityOp::Move, "MOVE",
                      /*duplicate=*/false, log);
@@ -98,14 +98,6 @@ bool ParseAngleDegreesInternal(const std::string& raw, double* degreesOut) {
   if (!(std::istringstream(low) >> deg))
     return false;
   *degreesOut = neg ? -deg : deg;
-  return true;
-}
-
-bool ParseAngleDegreesInternal(const std::string& raw, float* degreesOut) {
-  double deg = 0.0;
-  if (!ParseAngleDegreesInternal(raw, &deg))
-    return false;
-  *degreesOut = static_cast<float>(deg);
   return true;
 }
 

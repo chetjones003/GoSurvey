@@ -48,9 +48,9 @@ static void CollectCutSegments(const AppCommandState& st, const SelectedEntity& 
     if (ci >= st.drawing.circleCount())
       return;
     const CadCircleRecord cc = st.drawing.circle(ci);
-    const float cx = static_cast<float>(cc.cx);
-    const float cy = static_cast<float>(cc.cy);
-    const float r = static_cast<float>(cc.r);
+    const double cx = cc.cx;
+    const double cy = cc.cy;
+    const double r = cc.r;
     constexpr int n = 48;
     const double dcx = static_cast<double>(cx);
     const double dcy = static_cast<double>(cy);
@@ -64,7 +64,7 @@ static void CollectCutSegments(const AppCommandState& st, const SelectedEntity& 
       double x = 0.;
       double y = 0.;
       CirclePointWorld(dcx, dcy, dr, t, &x, &y);
-      out->push_back({static_cast<float>(px), static_cast<float>(py), static_cast<float>(x), static_cast<float>(y)});
+      out->push_back({px, py, x, y});
       px = x;
       py = y;
     }
@@ -88,7 +88,7 @@ static void CollectCutSegments(const AppCommandState& st, const SelectedEntity& 
       double x = 0.;
       double y = 0.;
       CirclePointWorld(dcx, dcy, dr, ang, &x, &y);
-      out->push_back({static_cast<float>(px), static_cast<float>(py), static_cast<float>(x), static_cast<float>(y)});
+      out->push_back({px, py, x, y});
       px = x;
       py = y;
     }
@@ -119,7 +119,7 @@ static void CollectCutSegments(const AppCommandState& st, const SelectedEntity& 
       const double s = std::sin(ang);
       const double x = ecx + ux * (ma * c) + pxv * (mb * s);
       const double y = ecy + uy * (ma * c) + pyv * (mb * s);
-      out->push_back({static_cast<float>(px), static_cast<float>(py), static_cast<float>(x), static_cast<float>(y)});
+      out->push_back({px, py, x, y});
       px = x;
       py = y;
     }
@@ -134,17 +134,17 @@ static void CollectCutSegments(const AppCommandState& st, const SelectedEntity& 
     const bool closed =
         static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
     for (int vi = v0; vi + 1 < v1; ++vi) {
-      const float ax = static_cast<float>(st.drawing.vertex(vi).x);
-      const float ay = static_cast<float>(st.drawing.vertex(vi).y);
-      const float bx = static_cast<float>(st.drawing.vertex(static_cast<size_t>(vi + 1)).x);
-      const float by = static_cast<float>(st.drawing.vertex(static_cast<size_t>(vi + 1)).y);
+      const double ax = st.drawing.vertex(vi).x;
+      const double ay = st.drawing.vertex(vi).y;
+      const double bx = st.drawing.vertex(static_cast<size_t>(vi + 1)).x;
+      const double by = st.drawing.vertex(static_cast<size_t>(vi + 1)).y;
       out->push_back({ax, ay, bx, by});
     }
     if (closed && v1 - v0 >= 2) {
-      const float ax = static_cast<float>(st.drawing.vertex(static_cast<size_t>(v1 - 1)).x);
-      const float ay = static_cast<float>(st.drawing.vertex(static_cast<size_t>(v1 - 1)).y);
-      const float bx = static_cast<float>(st.drawing.vertex(v0).x);
-      const float by = static_cast<float>(st.drawing.vertex(v0).y);
+      const double ax = st.drawing.vertex(static_cast<size_t>(v1 - 1)).x;
+      const double ay = st.drawing.vertex(static_cast<size_t>(v1 - 1)).y;
+      const double bx = st.drawing.vertex(v0).x;
+      const double by = st.drawing.vertex(v0).y;
       out->push_back({ax, ay, bx, by});
     }
   }
@@ -161,10 +161,10 @@ static void AppendPolylineCutEdgesExcept(const AppCommandState& st, int pi, int 
   auto pushEdge = [&](int vi) {
     if (vi == skipEdgeVi)
       return;
-    const float ax = static_cast<float>(st.drawing.vertex(vi).x);
-    const float ay = static_cast<float>(st.drawing.vertex(vi).y);
-    const float bx = static_cast<float>(st.drawing.vertex(static_cast<size_t>(vi + 1)).x);
-    const float by = static_cast<float>(st.drawing.vertex(static_cast<size_t>(vi + 1)).y);
+    const double ax = st.drawing.vertex(vi).x;
+    const double ay = st.drawing.vertex(vi).y;
+    const double bx = st.drawing.vertex(static_cast<size_t>(vi + 1)).x;
+    const double by = st.drawing.vertex(static_cast<size_t>(vi + 1)).y;
     out->push_back({ax, ay, bx, by});
   };
   for (int vi = v0; vi + 1 < v1; ++vi)
@@ -172,10 +172,10 @@ static void AppendPolylineCutEdgesExcept(const AppCommandState& st, int pi, int 
   if (closed && v1 - v0 >= 2) {
     const int closingVi = v1 - 1;
     if (closingVi != skipEdgeVi) {
-      const float ax = static_cast<float>(st.drawing.vertex(closingVi).x);
-      const float ay = static_cast<float>(st.drawing.vertex(closingVi).y);
-      const float bx = static_cast<float>(st.drawing.vertex(v0).x);
-      const float by = static_cast<float>(st.drawing.vertex(v0).y);
+      const double ax = st.drawing.vertex(closingVi).x;
+      const double ay = st.drawing.vertex(closingVi).y;
+      const double bx = st.drawing.vertex(v0).x;
+      const double by = st.drawing.vertex(v0).y;
       out->push_back({ax, ay, bx, by});
     }
   }
@@ -247,14 +247,14 @@ static void BuildTrimCutSegments(const AppCommandState& st, const std::vector<Se
 }
 
 /// Drawing edge (line or poly segment) whose geometry passes closest to the user-drawn segment \p u1–\p u2.
-static bool PickTrimTargetClosestToDrawnSegment(const AppCommandState& st, float u1x, float u1y, float u2x, float u2y,
-                                                 float tolWorld, TrimTargetEdge* outRef, double* ax, double* ay,
-                                                 double* bx, double* by, float* outDistSq) {
+static bool PickTrimTargetClosestToDrawnSegment(const AppCommandState& st, double u1x, double u1y, double u2x, double u2y,
+                                                 double tolWorld, TrimTargetEdge* outRef, double* ax, double* ay,
+                                                 double* bx, double* by, double* outDistSq) {
   if (!outRef || !ax || !ay || !bx || !by || !outDistSq)
     return false;
-  const float tol2 = tolWorld * tolWorld;
+  const double tol2 = tolWorld * tolWorld;
   bool any = false;
-  float best = 0.f;
+  double best = 0.0;
   TrimTargetEdge bestR{};
   double bax = 0.0, bay = 0.0, bbx = 0.0, bby = 0.0;
 
@@ -262,10 +262,10 @@ static bool PickTrimTargetClosestToDrawnSegment(const AppCommandState& st, float
     for (size_t li = 0; li < st.drawing.lineCount(); ++li) {
       const CadLineRecord ln = st.drawing.line(li);
       const double x0 = ln.x0, y0 = ln.y0, x1 = ln.x1, y1 = ln.y1;
-      const float d2 = CadCmdGeom::MinDistSqSegSeg(u1x, u1y, u2x, u2y, x0, y0, x1, y1);
+      const double d2 = CadCmdGeom::MinDistSqSegSeg(u1x, u1y, u2x, u2y, x0, y0, x1, y1);
       if (d2 > tol2)
         continue;
-      if (!any || d2 < best - 1e-18f) {
+      if (!any || d2 < best - 1e-18) {
         any = true;
         best = d2;
         bestR.kind = TrimTargetEdge::Line;
@@ -290,10 +290,10 @@ static bool PickTrimTargetClosestToDrawnSegment(const AppCommandState& st, float
       const double y0 = st.drawing.vertex(vi).y;
       const double x1 = st.drawing.vertex(static_cast<size_t>(vi + 1)).x;
       const double y1 = st.drawing.vertex(static_cast<size_t>(vi + 1)).y;
-      const float d2 = CadCmdGeom::MinDistSqSegSeg(u1x, u1y, u2x, u2y, x0, y0, x1, y1);
+      const double d2 = CadCmdGeom::MinDistSqSegSeg(u1x, u1y, u2x, u2y, x0, y0, x1, y1);
       if (d2 > tol2)
         return;
-      if (!any || d2 < best - 1e-18f) {
+      if (!any || d2 < best - 1e-18) {
         any = true;
         best = d2;
         bestR.kind = TrimTargetEdge::Poly;
@@ -468,18 +468,18 @@ static bool TrimSegmentToCuttingEdges(AppCommandState& st, const TrimTargetEdge&
 }
 
 
-static void ExecuteDrawnSegmentTrimOnce(AppCommandState& st, float p1x, float p1y, float p2x, float p2y,
-                                        float tolWorld, std::vector<std::string>& log) {
-  float matchTol = std::max(tolWorld * 4.f, 1e-6f);
+static void ExecuteDrawnSegmentTrimOnce(AppCommandState& st, double p1x, double p1y, double p2x, double p2y,
+                                        double tolWorld, std::vector<std::string>& log) {
+  double matchTol = std::max(tolWorld * 4.0, 1e-6);
   double mnX = 0.;
   double mxX = 0.;
   double mnY = 0.;
   double mxY = 0.;
   if (ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY))
-    matchTol = std::max(matchTol, static_cast<float>(2e-5 * std::max(mxX - mnX, mxY - mnY)));
+    matchTol = std::max(matchTol, 2e-5 * std::max(mxX - mnX, mxY - mnY));
   TrimTargetEdge tgt{};
   double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
-  float dEdge = 0.f;
+  double dEdge = 0.0;
   if (!PickTrimTargetClosestToDrawnSegment(st, p1x, p1y, p2x, p2y, matchTol, &tgt, &ax, &ay, &bx, &by, &dEdge)) {
     log.push_back("TRIM — no segment close enough to your line (draw along the edge to shorten).");
     return;
@@ -490,8 +490,8 @@ static void ExecuteDrawnSegmentTrimOnce(AppCommandState& st, float p1x, float p1
     log.push_back("TRIM — nothing crosses that segment.");
     return;
   }
-  const float pmx = (p1x + p2x) * 0.5f;
-  const float pmy = (p1y + p2y) * 0.5f;
+  const double pmx = (p1x + p2x) * 0.5;
+  const double pmy = (p1y + p2y) * 0.5;
   PushUndoSnapshot(st, "Trim");
   if (!TrimSegmentToCuttingEdges(st, tgt, ax, ay, bx, by, pmx, pmy, cuts, true, p1x, p1y, p2x, p2y, log))
     return;
@@ -561,10 +561,10 @@ static bool CutterCurvePlaneAndConic(const AppCommandState& st, const SelectedEn
     if (ci >= st.drawing.circleCount())
       return false;
     const CadCircleRecord cc = st.drawing.circle(ci);
-    const float r = static_cast<float>(cc.r);
-    if (!(r > 1e-9f))
+    const double r = cc.r;
+    if (!(r > 1e-9))
       return false;
-    float nx = 0.f, ny = 0.f, nz = 1.f;
+    double nx = 0.0, ny = 0.0, nz = 1.0;
     CircleNormalAt(st.drawing.userCircleNormals, ci, &nx, &ny, &nz);
     *outPlane = CurvePlane(cc.cx, cc.cy, cc.cz, nx, ny, nz);
     *outConic = curveisect::MakeCircle(0.0, 0.0, r);
@@ -574,7 +574,7 @@ static bool CutterCurvePlaneAndConic(const AppCommandState& st, const SelectedEn
     if (c.index < 0 || static_cast<size_t>(c.index) >= st.drawing.userArcs.size())
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(c.index)];
-    if (!(a.r > 1e-9f))
+    if (!(a.r > 1e-9))
       return false;
     *outPlane = CurvePlane(a);
     *outConic = curveisect::MakeArc(0.0, 0.0, a.r, a.startRad, a.sweepRad);
@@ -733,13 +733,13 @@ static void Apply3DTrimCut(AppCommandState& st, const SelectedEntity& hit, bool 
       log.push_back("TRIM — nothing to trim at pick.");
       return;
     }
-    st.drawing.vertexComponent(vk, CadVertexComponent::X) = static_cast<float>(cut.x);
-    st.drawing.vertexComponent(vk, CadVertexComponent::Y) = static_cast<float>(cut.y);
-    st.drawing.vertexComponent(vk, CadVertexComponent::Z) = static_cast<float>(cut.z);
+    st.drawing.vertexComponent(vk, CadVertexComponent::X) = cut.x;
+    st.drawing.vertexComponent(vk, CadVertexComponent::Y) = cut.y;
+    st.drawing.vertexComponent(vk, CadVertexComponent::Z) = cut.z;
   } else {
-    st.drawing.lineComponent(tk, trimA ? CadLineComponent::X0 : CadLineComponent::X1) = static_cast<float>(cut.x);
-    st.drawing.lineComponent(tk, trimA ? CadLineComponent::Y0 : CadLineComponent::Y1) = static_cast<float>(cut.y);
-    st.drawing.lineComponent(tk, trimA ? CadLineComponent::Z0 : CadLineComponent::Z1) = static_cast<float>(cut.z);
+    st.drawing.lineComponent(tk, trimA ? CadLineComponent::X0 : CadLineComponent::X1) = cut.x;
+    st.drawing.lineComponent(tk, trimA ? CadLineComponent::Y0 : CadLineComponent::Y1) = cut.y;
+    st.drawing.lineComponent(tk, trimA ? CadLineComponent::Z0 : CadLineComponent::Z1) = cut.z;
     const CadLineRecord cutLine = st.drawing.line(tk);
     const double newLen = ray3d::Length(ray3d::Sub(
         ray3d::Vec3{cutLine.x1, cutLine.y1, cutLine.z1}, ray3d::Vec3{cutLine.x0, cutLine.y0, cutLine.z0}));
@@ -768,7 +768,7 @@ static void Apply3DTrimCut(AppCommandState& st, const SelectedEntity& hit, bool 
 /// intersection" rule — since a closest-approach solve for a line against a curved cutting edge has
 /// no closed form and stays deferred. Returns true once the pick has been fully handled (trimmed or
 /// refused with a log message) so the caller must not also run the 2D path.
-static bool Try3DLineTrim(AppCommandState& st, double wx, double wy, float tolWorld,
+static bool Try3DLineTrim(AppCommandState& st, double wx, double wy, double tolWorld,
                           const ray3d::Ray& pickRay, std::vector<std::string>& log) {
   auto typeName = [](SelectedEntity::Type t) -> const char* {
     switch (t) {
@@ -787,10 +787,10 @@ static bool Try3DLineTrim(AppCommandState& st, double wx, double wy, float tolWo
   };
 
   SelectedEntity hit{};
-  float hd2 = 0.f;
+  double hd2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, tolWorld, &hit, &hd2, &pickRay)) {
     SelectedEntity under{};
-    float ud2 = 0.f;
+    double ud2 = 0.0;
     if (PickClosestCadEntity(st, wx, wy, tolWorld, &under, &ud2, &pickRay) &&
         under.type == SelectedEntity::Type::FeatureLine)
       log.push_back("TRIM — 1 feature line ignored: trimming one has no defined elevation for the "
@@ -912,7 +912,7 @@ struct DrawnLineTrimSolution {
 /// lines) receives the same refusal messages the 2D path emits. Returns false with nothing written
 /// to \p out when there is no trim to make.
 static bool Solve3DDrawnLineTrim(const AppCommandState& st, const ray3d::Vec3& f0, const ray3d::Vec3& f1,
-                                 float tolWorld, DrawnLineTrimSolution* out, std::vector<std::string>* log) {
+                                 double tolWorld, DrawnLineTrimSolution* out, std::vector<std::string>* log) {
   auto note = [&](const char* m) {
     if (log)
       log->push_back(m);
@@ -1060,7 +1060,7 @@ static bool Solve3DDrawnLineTrim(const AppCommandState& st, const ray3d::Vec3& f
 /// byte-identical 2D path — \ref SubmitTrimViewportPick only routes here when a valid pick ray is
 /// supplied.
 static void Try3DDrawnLineTrim(AppCommandState& st, const ray3d::Vec3& f0, const ray3d::Vec3& f1,
-                               float tolWorld, std::vector<std::string>& log) {
+                               double tolWorld, std::vector<std::string>& log) {
   DrawnLineTrimSolution s;
   if (!Solve3DDrawnLineTrim(st, f0, f1, tolWorld, &s, &log))
     return;

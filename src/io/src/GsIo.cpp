@@ -534,8 +534,8 @@ json CadBlockContentToJson(const CadBlockContent& c) {
   o["polyVerts"] = c.userPolylineVerts;
   {
     bool anyBulge = false;
-    for (float b : c.userPolylineVertsBulge)
-      if (b != 0.0f) { anyBulge = true; break; }
+    for (double b : c.userPolylineVertsBulge)
+      if (b != 0.0) { anyBulge = true; break; }
     if (anyBulge)
       o["polyVertsBulge"] = c.userPolylineVertsBulge;  // REQ-316 / ADR-047, additive
   }
@@ -612,7 +612,7 @@ CadBlockContent CadBlockContentFromJson(const json& o) {
   if (o.contains("circleVis") && o["circleVis"].is_array())
     c.circleVis = o["circleVis"].get<std::vector<std::string>>();
   if (o.contains("circleNormals") && o["circleNormals"].is_array())
-    c.userCircleNormals = o["circleNormals"].get<std::vector<float>>();   // REQ-312
+    c.userCircleNormals = o["circleNormals"].get<std::vector<double>>();   // REQ-312
   EnsureCircleNormals(c.userCircleNormals, c.circleCount());   // absent or short → flat default
 
   if (o.contains("arcs") && o["arcs"].is_array())
@@ -630,7 +630,7 @@ CadBlockContent CadBlockContentFromJson(const json& o) {
   if (o.contains("polyVerts") && o["polyVerts"].is_array())
     c.userPolylineVerts = o["polyVerts"].get<std::vector<double>>();
   if (o.contains("polyVertsBulge") && o["polyVertsBulge"].is_array())  // REQ-316 / ADR-047
-    c.userPolylineVertsBulge = o["polyVertsBulge"].get<std::vector<float>>();
+    c.userPolylineVertsBulge = o["polyVertsBulge"].get<std::vector<double>>();
   if (o.contains("polyClosed") && o["polyClosed"].is_array())
     for (const auto& v : o["polyClosed"])
       c.userPolylineClosed.push_back(static_cast<std::uint8_t>(std::clamp(v.get<int>(), 0, 1)));
@@ -801,11 +801,11 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       a.tag = aj.value("tag", "");
       a.prompt = aj.value("prompt", "");
       a.defaultValue = aj.value("defaultValue", "");
-      a.localX = aj.value("localX", 0.f);
-      a.localY = aj.value("localY", 0.f);
-      a.localZ = aj.value("localZ", 0.f);
-      a.height = aj.value("height", 0.125f);
-      a.rotationRad = aj.value("rotationRad", 0.f);
+      a.localX = aj.value("localX", 0.0);
+      a.localY = aj.value("localY", 0.0);
+      a.localZ = aj.value("localZ", 0.0);
+      a.height = aj.value("height", 0.125);
+      a.rotationRad = aj.value("rotationRad", 0.0);
       a.invisible = aj.value("invisible", false);
       a.constant = aj.value("constant", false);
       if (aj.contains("attrs"))
@@ -819,7 +819,7 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       CadBlockParameter p;
       p.name = pj.value("name", "");
       p.kind = static_cast<CadBlockParamKind>(pj.value("kind", 0));
-      p.value = pj.value("value", 0.f);
+      p.value = pj.value("value", 0.0);
       d.parameters.push_back(std::move(p));
     }
   }
@@ -828,11 +828,11 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
       CadBlockAction a;
       a.kind = static_cast<CadBlockActionKind>(aj.value("kind", 0));
       a.paramName = aj.value("paramName", "");
-      a.originX = aj.value("originX", 0.f);
-      a.originY = aj.value("originY", 0.f);
-      a.dirX = aj.value("dirX", 1.f);
-      a.dirY = aj.value("dirY", 0.f);
-      a.threshold = aj.value("threshold", 0.f);
+      a.originX = aj.value("originX", 0.0);
+      a.originY = aj.value("originY", 0.0);
+      a.dirX = aj.value("dirX", 1.0);
+      a.dirY = aj.value("dirY", 0.0);
+      a.threshold = aj.value("threshold", 0.0);
       a.applyTo = aj.value("applyTo", "");
       a.labelGroup = aj.value("labelGroup", "");
       d.actions.push_back(std::move(a));
@@ -845,16 +845,16 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
     for (const auto& cj : o["connections"]) {
       CadBlockConnection c;
       c.name = cj.value("name", "");
-      c.x = cj.value("x", 0.f);
-      c.y = cj.value("y", 0.f);
-      c.z = cj.value("z", 0.f);
-      c.nx = cj.value("nx", 0.f);
-      c.ny = cj.value("ny", 0.f);
-      c.nz = cj.value("nz", 1.f);
+      c.x = cj.value("x", 0.0);
+      c.y = cj.value("y", 0.0);
+      c.z = cj.value("z", 0.0);
+      c.nx = cj.value("nx", 0.0);
+      c.ny = cj.value("ny", 0.0);
+      c.nz = cj.value("nz", 1.0);
       c.nominalSize = cj.value("nominalSize", "");
       c.role = ParseCadBlockConnectionRole(cj.value("role", std::string()));
       c.compatibilityTag = cj.value("compatibilityTag", "");
-      c.engagementLength = cj.value("engagementLength", 0.f);
+      c.engagementLength = cj.value("engagementLength", 0.0);
       if (cj.contains("modes") && cj["modes"].is_array()) {
         for (const auto& mj : cj["modes"]) {
           CadBlockConnectionMode m;
@@ -862,7 +862,7 @@ CadBlockDefinition CadBlockDefFromJson(const json& o) {
           m.target = ParseCadConnectionModeTarget(mj.value("target", std::string()));
           m.role = ParseCadBlockConnectionRole(mj.value("role", std::string()));
           m.compatibilityTag = mj.value("compatibilityTag", "");
-          m.engagementLength = mj.value("engagementLength", 0.f);
+          m.engagementLength = mj.value("engagementLength", 0.0);
           m.isDefault = mj.value("isDefault", false);
           c.modes.push_back(std::move(m));
         }
@@ -932,14 +932,14 @@ CadBlockRef CadBlockRefFromJson(const json& o) {
       v.value = e.value("value", "");
       if (e.contains("at") && e["at"].is_array() && e["at"].size() == 8) {
         v.placed = true;
-        v.localX = e["at"][0].get<float>();
-        v.localY = e["at"][1].get<float>();
-        v.localZ = e["at"][2].get<float>();
-        v.height = e["at"][3].get<float>();
-        v.rotationRad = e["at"][4].get<float>();
-        v.nx = e["at"][5].get<float>();
-        v.ny = e["at"][6].get<float>();
-        v.nz = e["at"][7].get<float>();
+        v.localX = e["at"][0].get<double>();
+        v.localY = e["at"][1].get<double>();
+        v.localZ = e["at"][2].get<double>();
+        v.height = e["at"][3].get<double>();
+        v.rotationRad = e["at"][4].get<double>();
+        v.nx = e["at"][5].get<double>();
+        v.ny = e["at"][6].get<double>();
+        v.nz = e["at"][7].get<double>();
       }
       v.ownLook = e.value("ownLook", false);
       if (v.ownLook) {
@@ -955,7 +955,7 @@ CadBlockRef CadBlockRefFromJson(const json& o) {
     for (const auto& e : o["paramState"]) {
       CadBlockParameter p;
       p.name = e.value("name", "");
-      p.value = e.value("value", 0.f);
+      p.value = e.value("value", 0.0);
       r.paramState.push_back(std::move(p));
     }
   }
@@ -999,7 +999,7 @@ void CadArcToJson(const CadArc& a, json& o) {
   o["sweepRad"] = a.sweepRad;
   // Additive, and omitted when flat (REQ-057 / ADR-025): a drawing with no elevations still
   // serializes byte-identically to a pre-3D one, and older builds ignore the key.
-  if (a.z != 0.f)
+  if (a.z != 0.0)
     o["z"] = a.z;
   // The plane normal (REQ-312, D-2026-08-31-f), under the same rule and for the same reason: it is
   // world +Z on every arc that predates the field and on every arc in a flat drawing, so omitting
@@ -1036,7 +1036,7 @@ void CadEllipseToJson(const CadEllipse& e, json& o) {
   o["majVx"] = e.majVx;
   o["majVy"] = e.majVy;
   o["ratio"] = e.ratio;
-  if (e.z != 0.f)  // additive, omitted when flat — see CadArcToJson
+  if (e.z != 0.0)  // additive, omitted when flat — see CadArcToJson
     o["z"] = e.z;
   // Additive and omitted when flat, exactly as a tilted arc's is (REQ-312 / GitHub #531): a drawing
   // with no tilted ellipse re-saves byte-identically, and a pre-#531 file loads with world +Z.

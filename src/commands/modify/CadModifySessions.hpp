@@ -49,9 +49,9 @@ class MoveCopySession final : public CommandSession {
 
   bool isCopy = false;
   ModifyPhase phase = ModifyPhase::PickSelection;
-  float baseX = 0.f;
-  float baseY = 0.f;
-  float baseZ = 0.f;
+  double baseX = 0.0;
+  double baseY = 0.0;
+  double baseZ = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override {
     return isCopy ? CadCommandKind::Copy : CadCommandKind::Move;
@@ -74,13 +74,13 @@ class StretchSession final : public CommandSession {
   StretchSession() = default;
 
   ModifyPhase phase = ModifyPhase::PickSelection;
-  float baseX = 0.f;
-  float baseY = 0.f;
-  float baseZ = 0.f;
-  float rectMnX = 0.f;
-  float rectMxX = 0.f;
-  float rectMnY = 0.f;
-  float rectMxY = 0.f;
+  double baseX = 0.0;
+  double baseY = 0.0;
+  double baseZ = 0.0;
+  double rectMnX = 0.0;
+  double rectMxX = 0.0;
+  double rectMnY = 0.0;
+  double rectMxY = 0.0;
   bool rectInUcsPlane = false;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Stretch; }
@@ -98,10 +98,10 @@ class StretchSession final : public CommandSession {
 /// Active session for interactive PASTE destination placement.
 class PasteSession final : public CommandSession {
  public:
-  PasteSession(float bx, float by) : baseX(bx), baseY(by) {}
+  PasteSession(double bx, double by) : baseX(bx), baseY(by) {}
 
-  float baseX = 0.f;
-  float baseY = 0.f;
+  double baseX = 0.0;
+  double baseY = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Paste; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -119,14 +119,14 @@ class ScaleSession final : public CommandSession {
 
   ModifyPhase phase = ModifyPhase::PickSelection;
   ScalePhase scalePhase = ScalePhase::FactorPick;
-  float baseX = 0.f;
-  float baseY = 0.f;
-  float baseZ = 0.f;
-  float refDist = 1.f;
-  float refP1X = 0.f;
-  float refP1Y = 0.f;
-  float newLenP1X = 0.f;
-  float newLenP1Y = 0.f;
+  double baseX = 0.0;
+  double baseY = 0.0;
+  double baseZ = 0.0;
+  double refDist = 1.0;
+  double refP1X = 0.0;
+  double refP1Y = 0.0;
+  double newLenP1X = 0.0;
+  double newLenP1Y = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Scale; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -177,12 +177,12 @@ class MirrorSession final : public CommandSession {
   explicit MirrorSession(MirrorPhase initialPhase) : phase(initialPhase) {}
 
   MirrorPhase phase = MirrorPhase::PickSelection;
-  float p1X = 0.f;
-  float p1Y = 0.f;
-  float p1Z = 0.f;
-  float p2X = 0.f;
-  float p2Y = 0.f;
-  float p2Z = 0.f;
+  double p1X = 0.0;
+  double p1Y = 0.0;
+  double p1Z = 0.0;
+  double p2X = 0.0;
+  double p2Y = 0.0;
+  double p2Z = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Mirror; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;

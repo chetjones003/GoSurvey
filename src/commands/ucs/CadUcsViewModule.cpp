@@ -67,7 +67,7 @@ void UcsSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                 std::vector<std::string>& log) {
   double ucsWx = 0.0;
   double ucsWy = 0.0;
-  CadCoord::WorldFromLocal(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY),
+  CadCoord::WorldFromLocal(st, pick.localX, pick.localY,
                            &ucsWx, &ucsWy);
   ProcessUcsViewportPick(st, {ucsWx, ucsWy, static_cast<double>(CadCommitElevation(st))}, log,
                          pick.pickRay);

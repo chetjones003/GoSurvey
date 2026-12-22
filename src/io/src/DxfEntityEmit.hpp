@@ -135,10 +135,10 @@ inline void DxfAppendTextRecord(const DxfTextRecord& r, std::vector<DxfOutPair>*
 inline bool DxfTransparency440(float transparency01, int* packedOut) {
   if (transparency01 <= 1.e-5f)
     return false;
-  float t = transparency01;
-  if (t < 0.f) t = 0.f;
-  if (t > 1.f) t = 1.f;
-  const unsigned char b = static_cast<unsigned char>(static_cast<int>(t * 255.f + 0.5f));
+  double t = transparency01;
+  if (t < 0.0) t = 0.0;
+  if (t > 1.0) t = 1.0;
+  const unsigned char b = static_cast<unsigned char>(static_cast<int>(t * 255.0 + 0.5));
   if (packedOut)
     *packedOut = static_cast<int>(0x02000000u | static_cast<unsigned int>(b));
   return true;

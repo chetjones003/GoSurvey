@@ -96,7 +96,7 @@ json BuildRoot(const AppCommandState& st) {
       o["heightInches"] = s.heightInches;
       if (!s.props.empty()) o["props"] = s.props;
       o["widthFactor"] = s.widthFactor;
-      if (s.obliqueDeg != 0.f) o["obliqueDeg"] = s.obliqueDeg;
+      if (s.obliqueDeg != 0.0) o["obliqueDeg"] = s.obliqueDeg;
       if (s.bold)   o["bold"] = true;
       if (s.italic) o["italic"] = true;
       styles.push_back(std::move(o));
@@ -650,13 +650,13 @@ json BuildRoot(const AppCommandState& st) {
       cxyr.push_back(c.cy);
       cxyr.push_back(c.r);  // radius
       cz.push_back(c.cz);   // z
-      anyZ = anyZ || c.cz != 0.f;
+      anyZ = anyZ || c.cz != 0.0;
       // The plane normal (REQ-312), in an additive "circlesN" of 3 floats per circle — the same
       // shape and the same bargain as "circlesZ" above. Omitted when every circle is flat, which is
       // every drawing that predates the field, so those still save byte-identically.
-      float nx = kFlatNormalX;
-      float ny = kFlatNormalY;
-      float nz = kFlatNormalZ;
+      double nx = kFlatNormalX;
+      double ny = kFlatNormalY;
+      double nz = kFlatNormalZ;
       CircleNormalAt(st.drawing.userCircleNormals, ci, &nx, &ny, &nz);
       cn.push_back(nx);
       cn.push_back(ny);
@@ -713,8 +713,8 @@ json BuildRoot(const AppCommandState& st) {
   // is actually curved, so a drawing with no arcs re-saves byte-identically to a pre-ADR-047 file.
   {
     bool anyBulge = false;
-    for (float b : st.drawing.userPolylineVertsBulge)
-      if (b != 0.0f) { anyBulge = true; break; }
+    for (double b : st.drawing.userPolylineVertsBulge)
+      if (b != 0.0) { anyBulge = true; break; }
     if (anyBulge)
       doc["polylineVertsBulge"] = st.drawing.userPolylineVertsBulge;
   }
@@ -898,7 +898,7 @@ json BuildRoot(const AppCommandState& st) {
       o["annotativeVisibleScaleNames"] = ml.annotativeVisibleScaleNames;
     if (!ml.extraLeaderPaths.empty()) {
       json extras = json::array();
-      for (const std::vector<float>& branch : ml.extraLeaderPaths)
+      for (const std::vector<double>& branch : ml.extraLeaderPaths)
         extras.push_back(branch);
       o["extraPaths"] = std::move(extras);
     }
@@ -992,7 +992,7 @@ json BuildRoot(const AppCommandState& st) {
       xy.push_back(fr.vertsXyz[i + 0]);
       xy.push_back(fr.vertsXyz[i + 1]);
       zs.push_back(fr.vertsXyz[i + 2]);
-      anyZ = anyZ || fr.vertsXyz[i + 2] != 0.f;
+      anyZ = anyZ || fr.vertsXyz[i + 2] != 0.0;
     }
     o["verts"] = std::move(xy);
     if (anyZ)
@@ -1781,9 +1781,9 @@ json BuildRoot(const AppCommandState& st) {
         item["orientationReference"] = style.orientationReference;
       if (!style.planReadable) item["planReadable"] = false;
       if (!style.leaderVisible) item["leaderVisible"] = false;
-      if (std::fabs(style.leaderArrowSizeInches - 0.10f) > 1e-6f) item["leaderArrowSizeInches"] = style.leaderArrowSizeInches;
+      if (std::fabs(style.leaderArrowSizeInches - 0.10) > 1e-6) item["leaderArrowSizeInches"] = style.leaderArrowSizeInches;
       if (!style.leaderColor.empty() && style.leaderColor != "ByBlock") item["leaderColor"] = style.leaderColor;
-      if (std::fabs(style.draggedTextHeightInches - 0.10f) > 1e-6f) item["draggedTextHeightInches"] = style.draggedTextHeightInches;
+      if (std::fabs(style.draggedTextHeightInches - 0.10) > 1e-6) item["draggedTextHeightInches"] = style.draggedTextHeightInches;
       if (style.draggedBorderVisible) item["draggedBorderVisible"] = true;
       if (!style.components.empty()) {
         json comps = json::array();

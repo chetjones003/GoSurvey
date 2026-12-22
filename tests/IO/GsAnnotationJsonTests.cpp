@@ -144,7 +144,7 @@ TEST_CASE("Dimension text and arrows follow the same annotation scale; model ove
   a.dimSignedOffset = 20.f;
   a.dimTextUserPlaced = false;
 
-  const auto sizesAt = [&](int scaleIndex, float* text, float* arrowLen, float* labelLift) {
+  const auto sizesAt = [&](int scaleIndex, double* text, double* arrowLen, double* labelLift) {
     CadDimStrokeParams p;
     p.modelUnitsPerPlottedInch = CadDimModelUnitsPerPlottedInch(a, &style, 120.f, &scales, scaleIndex, nullptr, true);
     p.arrowSizeInches = style.arrowSizeInches;
@@ -158,7 +158,7 @@ TEST_CASE("Dimension text and arrows follow the same annotation scale; model ove
     *arrowLen = std::hypot(0.5f * (t.x1 + t.x2) - t.x0, 0.5f * (t.y1 + t.y2) - t.y0);
     *labelLift = s.labelY - a.dimSignedOffset;  // horizontal dimension: the label sits above the line
   };
-  float text10 = 0, arrow10 = 0, lift10 = 0, text40 = 0, arrow40 = 0, lift40 = 0;
+  double text10 = 0, arrow10 = 0, lift10 = 0, text40 = 0, arrow40 = 0, lift40 = 0;
   sizesAt(0, &text10, &arrow10, &lift10);
   sizesAt(1, &text40, &arrow40, &lift40);
   CHECK(text10 == Catch::Approx(12.0));           // 0.1 in at 1" = 10'
@@ -318,7 +318,7 @@ TEST_CASE("A vertical DIMLINEAR with no vertical span stays degenerate at any co
   d.dimLinearRotationRad = 1.57079632679489661923;
   d.dimExt1X = 0.0;
   d.dimExt2X = 1000000000.0;  // the same Y: nothing to measure vertically
-  float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+  double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
   double meas = 0.0;
   CHECK_FALSE(CadDimLinearGeometry(d, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
   d.dimExt2Y = 3.0;  // a real vertical span measures exactly
