@@ -220,7 +220,6 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   m_LogPanel = new QWidget(m_Card); m_LogPanel->setObjectName("commandLogPanel"); m_LogPanel->setAttribute(Qt::WA_StyledBackground);
   auto* logLayout = new QVBoxLayout(m_LogPanel); logLayout->setContentsMargins(0, 0, 0, 0); logLayout->setSpacing(0);
   m_LogHeader = new QWidget(m_LogPanel); m_LogHeader->setObjectName("commandLogHeader"); m_LogHeader->setAttribute(Qt::WA_StyledBackground);
-  m_LogHeader->setCursor(Qt::SizeVerCursor); m_LogHeader->setToolTip("Drag to change the height of the log");
   m_LogHeader->installEventFilter(this);
   auto* logHeader = new QHBoxLayout(m_LogHeader); logHeader->setContentsMargins(10, 4, 6, 3); logHeader->setSpacing(6);
   auto* logTitle = new QLabel("Command log", m_LogHeader); logTitle->setObjectName("commandLogTitle"); logHeader->addWidget(logTitle);
@@ -261,6 +260,7 @@ FloatingCommandBar::FloatingCommandBar(QWidget* viewport) : QFrame(viewport) {
   m_SizeGrip = size; size->setObjectName("commandResizeGrip"); row->addWidget(size); size->installEventFilter(this);
   layout->addWidget(m_Card);
   RefreshGlyphs();
+  RefreshLogHeader();
   QSettings settings; m_PreferredWidth = settings.value("editor/commandWidth", 680).toInt(); m_Anchor = settings.value("editor/commandAnchor", 0.5).toDouble();
   m_LogHeight = settings.value("editor/commandLogHeight", 190).toInt();
   viewport->installEventFilter(this);
@@ -323,14 +323,9 @@ void FloatingCommandBar::UpdateRecentMessage(int width) {
     m_Recent->setText(rows.join(QString()));
     return m_Recent->heightForWidth(width) <= m_Recent->maximumHeight();
   };
-  // A running command states its own prompt just below: show only its newest message, and not one that repeats the prompt.
+  // A running command keeps every reply to the last entry: a refusal can come before the next request.
   const bool running = !m_Badge->isHidden();
-  static const QRegularExpression request(QStringLiteral("^[A-Z][A-Z0-9 ]* (?:\\x{2014}|-) (?:specify|select|pick|click|next|enter|type)\\b"));
-  if (running && request.match(m_Lines.constLast()).hasMatch()) {
-    m_Recent->hide();
-    return;
-  }
-  QStringList lines = m_AdaptiveFullWidth || running ? QStringList{m_Lines.constLast()} : m_Lines;
+  QStringList lines = m_AdaptiveFullWidth && !running ? QStringList{m_Lines.constLast()} : m_Lines;
   while (!fits(lines)) {
     if (lines.size() > 1) {
       lines.removeFirst();
@@ -353,7 +348,13 @@ void FloatingCommandBar::SetAdaptiveFullWidth(bool enabled) {
   m_AdaptiveFullWidth = enabled;
   m_Grip->setVisible(!enabled);
   m_SizeGrip->setVisible(!enabled);
+  RefreshLogHeader();
   Place();
+}
+/// The compact log of a narrow window has one height, so its header does not offer to change it.
+void FloatingCommandBar::RefreshLogHeader() {
+  m_LogHeader->setCursor(m_AdaptiveFullWidth ? Qt::ArrowCursor : Qt::SizeVerCursor);
+  m_LogHeader->setToolTip(m_AdaptiveFullWidth ? QString() : QString("Drag to change the height of the log"));
 }
 void FloatingCommandBar::Append(const QString& line) {
   if (line.startsWith("Block library — loaded ") && m_Transcript->toPlainText().contains(line))
@@ -366,8 +367,13 @@ void FloatingCommandBar::Append(const QString& line) {
     Place();
     return;
   }
-  m_Lines.append(line); while (m_Lines.size() > 3) m_Lines.removeFirst();
-  m_Recent->setVisible(m_LogPanel->isHidden());
+  if (!m_Badge->isHidden() && ReadLogLine(line).entered) {
+    m_Lines.clear();  // the running command's replies start again after each entry
+  } else if (m_Lines.isEmpty() || m_Lines.constLast() != line) {
+    m_Lines.append(line);
+    while (m_Lines.size() > 3) m_Lines.removeFirst();
+  }
+  m_Recent->setVisible(m_LogPanel->isHidden() && !m_Lines.isEmpty());
   findChild<QTimer*>("recentCommandTimer")->start(); Place();
 }
 void FloatingCommandBar::ToggleConsole() {
@@ -413,12 +419,25 @@ bool FloatingCommandBar::event(QEvent* event) {
   return QFrame::event(event);
 }
 
+/// A command that starts logs what was typed and what it asks for; the prompt row says both, so the strip need not.
+void FloatingCommandBar::DropOpeningRequest() {
+  for (qsizetype i = m_Lines.size() - 1; i >= 0; --i) {
+    if (!ReadLogLine(m_Lines.at(i)).entered) continue;
+    m_Lines.remove(0, i + 1);
+    break;
+  }
+  static const QRegularExpression request(QStringLiteral("^[A-Z0-9][A-Z0-9 ]* (?:\\x{2014}|-) (?:specify|select|pick|click|enter|type)\\b"));
+  if (!m_Lines.isEmpty() && request.match(m_Lines.constLast()).hasMatch()) m_Lines.removeLast();
+  if (m_Lines.isEmpty()) m_Recent->hide();
+}
+
 void FloatingCommandBar::SetPrompt(const Prompt& prompt) {
   QStringList parts{prompt.command, prompt.icon, prompt.instruction, prompt.notes};
   for (const PromptChip& chip : prompt.options) parts << chip.html << chip.shortcut;
   const QString key = parts.join(QChar(0x1f));
   if (key == m_PromptKey) return;
   m_PromptKey = key;
+  if (!prompt.command.isEmpty() && prompt.command != m_Badge->text()) DropOpeningRequest();
   m_Badge->setText(prompt.command);
   m_Badge->setVisible(!prompt.command.isEmpty());
   m_IconName = prompt.icon;

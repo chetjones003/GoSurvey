@@ -175,8 +175,8 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfSidePanel, #pdfSidePages { background: @n3@; }
     #pdfThumbnailList { background: @n3@; color: @n17@; border: 0; padding: 4px; outline: 0; selection-background-color: transparent; selection-color: @n20@; }
     #pdfThumbnailList QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    #pdfThumbnailList QScrollBar::handle:vertical { background: rgba(134,140,150,85); min-height: 28px; border-radius: 3px; }
-    #pdfThumbnailList QScrollBar::handle:vertical:hover { background: rgba(168,174,184,150); }
+    #pdfThumbnailList QScrollBar::handle:vertical { background: @scroll@; min-height: 28px; border-radius: 3px; }
+    #pdfThumbnailList QScrollBar::handle:vertical:hover { background: @scrollHover@; }
     #pdfThumbnailList QScrollBar::add-line:vertical, #pdfThumbnailList QScrollBar::sub-line:vertical, #pdfThumbnailList QScrollBar::add-page:vertical, #pdfThumbnailList QScrollBar::sub-page:vertical { background: transparent; height: 0; }
     #pdfToolChest, #pdfProperties { background: @n3@; }
     #pdfToolChest QToolButton { color: @n18@; font-size: 11px; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; background: transparent; text-align: left; }
@@ -227,8 +227,8 @@ inline QString WindowStyleSheet(bool dark) {
     #pdfSidePanel, #pdfSidePages { background: @n1@; }
     #pdfThumbnailList { background: @n1@; color: @n18@; border: 0; padding: 4px; outline: 0; selection-background-color: transparent; selection-color: @n20@; }
     #pdfThumbnailList QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    #pdfThumbnailList QScrollBar::handle:vertical { background: rgba(108,112,122,85); min-height: 28px; border-radius: 3px; }
-    #pdfThumbnailList QScrollBar::handle:vertical:hover { background: rgba(88,92,102,145); }
+    #pdfThumbnailList QScrollBar::handle:vertical { background: @scroll@; min-height: 28px; border-radius: 3px; }
+    #pdfThumbnailList QScrollBar::handle:vertical:hover { background: @scrollHover@; }
     #pdfThumbnailList QScrollBar::add-line:vertical, #pdfThumbnailList QScrollBar::sub-line:vertical, #pdfThumbnailList QScrollBar::add-page:vertical, #pdfThumbnailList QScrollBar::sub-page:vertical { background: transparent; height: 0; }
     #pdfToolChest, #pdfProperties { background: @n1@; }
     #pdfToolChest QToolButton { color: @n18@; font-size: 11px; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; background: transparent; text-align: left; }

@@ -18,7 +18,7 @@ from pathlib import Path
 
 STEPS = 20
 ACCENT_TOKENS = ("strong", "fill", "fillHover", "tint", "hoverTint", "edge", "link", "linkHover", "quiet", "warn",
-                 "selection", "selectionHover", "onTint")
+                 "selection", "selectionHover", "onTint", "scroll", "scrollHover")
 TOKEN = re.compile(r"@(n(\d+)(?:/(\d+))?|" + "|".join(ACCENT_TOKENS) + r")@")
 NEUTRAL_CALL = re.compile(r"\bQtNeutral\(\s*[^,()]+(?:\([^()]*\))?[^,()]*,\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)")
 THEME_HEADER = "src/qt/QtTheme.hpp"

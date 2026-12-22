@@ -15,10 +15,10 @@ states what it wants, what it did, and why it refused.
 | Key | Effect |
 |---|---|
 | `F1` | Open the in-app user manual — contextual to what you are typing or hovering |
-| `F2` | Toggle the full-height **console** view (floating bar only) |
+| `F2` | Open and close the **command log** (floating bar only) |
 | `Ctrl+9` | Hide and restore the bar (floating bar only) |
 
-`Esc` never closes the console — it is reserved for cancelling commands.
+`Esc` never closes the log — it is reserved for cancelling commands.
 
 ![In-app user manual (F1)](wiki-img:20-in-app-wiki.png)
 
@@ -31,7 +31,7 @@ registered command.
 
 | Part | What it shows |
 |---|---|
-| **Log** | Everything the program has said. The last few messages sit above the bar and **fade when idle**; `F2` opens the whole log inside the bar. What you typed is in the accent colour and a problem is in red. Drag the **Command log** header to change its height |
+| **Log** | Everything the program has said. The last few messages sit above the bar and **fade when idle**; `F2` opens the whole log inside the bar. What you typed is in the accent colour and a problem is in red. Drag the **Command log** header to change its height (in a window too narrow for the side panels, the log is a small card of fixed height) |
 | **Input** | Where you type. The running command's icon and name stand before it (`>_` when none runs), and the placeholder says what the current step takes, for example *Pick or type a point, or an option* |
 | **Prompt line** | Above the input while a command runs: what the step wants, its default in `<…>`, and its options as **buttons**: click one to submit it. The letters to type instead are in the accent colour. The log keeps the command's full wording |
 
@@ -111,7 +111,7 @@ Once a command is running, the input takes its arguments rather than command nam
 | Blank **Enter** | Accept the default, or keep the current value at a system-variable prompt |
 | `Esc` | Cancel |
 
-The hint line always names the options that are valid **right now**, and you can click them instead
+The prompt line always names the options that are valid **right now**, and you can click them instead
 of typing.
 
 Full coordinate and angle syntax: [[Coordinate Input]]
@@ -179,7 +179,7 @@ reference.
 | A command reports `finish or cancel the active command first` | Another command is running | Press `Esc` and retry |
 | The autocomplete popup blocks a click in the drawing | Clicks that land on the popup are ignored by the viewport, by design | `Esc` to dismiss it |
 | The log scrolled past the message I needed | The floating bar shows only a tail | `F2` for the full console |
-| I cannot find what a command wants | The hint line under the input says, at every step | Read it, and click the `[OPTION]` links |
+| I cannot find what a command wants | The prompt line above the input says, at every step | Read it, and click the option buttons |
 
 ---
 

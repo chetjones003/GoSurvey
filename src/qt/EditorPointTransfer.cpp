@@ -66,13 +66,13 @@ QString SurveyReportsStyleSheet(bool dark) {
       margin: 4px 2px 4px 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:vertical {
-      background: rgba(134,140,150, 85);
+      background: @scroll@;
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:vertical:hover {
-      background: rgba(168,174,184, 150);
+      background: @scrollHover@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::add-line:vertical,
     QPlainTextEdit[surveyReportView="true"] QScrollBar::sub-line:vertical,
@@ -87,13 +87,13 @@ QString SurveyReportsStyleSheet(bool dark) {
       margin: 0 4px 2px 4px;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:horizontal {
-      background: rgba(134,140,150, 85);
+      background: @scroll@;
       min-width: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:horizontal:hover {
-      background: rgba(168,174,184, 150);
+      background: @scrollHover@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::add-line:horizontal,
     QPlainTextEdit[surveyReportView="true"] QScrollBar::sub-line:horizontal,
@@ -219,13 +219,13 @@ QString SurveyReportsStyleSheet(bool dark) {
       margin: 4px 2px 4px 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:vertical {
-      background: rgba(108,112,122, 85);
+      background: @scroll@;
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:vertical:hover {
-      background: rgba(88,92,102, 145);
+      background: @scrollHover@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::add-line:vertical,
     QPlainTextEdit[surveyReportView="true"] QScrollBar::sub-line:vertical,
@@ -240,13 +240,13 @@ QString SurveyReportsStyleSheet(bool dark) {
       margin: 0 4px 2px 4px;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:horizontal {
-      background: rgba(108,112,122, 85);
+      background: @scroll@;
       min-width: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::handle:horizontal:hover {
-      background: rgba(88,92,102, 145);
+      background: @scrollHover@;
     }
     QPlainTextEdit[surveyReportView="true"] QScrollBar::add-line:horizontal,
     QPlainTextEdit[surveyReportView="true"] QScrollBar::sub-line:horizontal,

@@ -225,7 +225,14 @@ QString EditorWindow::CommandIconName(const QString& command, const QString& des
       {"BSAVE", "file-save.svg"}, {"BSAVEAS", "file-save-as.svg"}};
   QString icon = semanticIconNames.value(name);
   if (icon.isEmpty()) icon = resourceIcons.value(NormalizedCommandIconName(name));
-  if (icon.isEmpty()) icon = "commands/" + GeneratedCommandIconFamily(name, description) + ".svg";
+  if (icon.isEmpty()) {
+    // The family is read from the description too, so a running command, which has only its name, looks its own up.
+    QString about = description;
+    if (about.isEmpty())
+      if (const auto known = FuzzyCommandSuggestions(name.toUtf8().toStdString(), 1); !known.empty() && known.front().exactMatch)
+        about = QString::fromUtf8(known.front().description.c_str());
+    icon = "commands/" + GeneratedCommandIconFamily(name, about) + ".svg";
+  }
   m_CommandIconNames.insert(name, icon);
   return icon;
 }

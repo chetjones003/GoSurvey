@@ -465,14 +465,14 @@ static void ApplyRibbonStyleGalleryPopupChrome(QMenu* menu, QWidget* host, QScro
       ? QStringLiteral(
             "QScrollArea{background:@n1@;border:0;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:2px 0;}"
-            "QScrollBar::handle:vertical{background:rgba(108,112,122,85);min-height:24px;border-radius:3px;}"
-            "QScrollBar::handle:vertical:hover{background:rgba(88,92,102,145);}"
+            "QScrollBar::handle:vertical{background:@scroll@;min-height:24px;border-radius:3px;}"
+            "QScrollBar::handle:vertical:hover{background:@scrollHover@;}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;height:0;}")
       : QStringLiteral(
             "QScrollArea{background:@n3@;border:0;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:2px 0;}"
-            "QScrollBar::handle:vertical{background:rgba(134,140,150,90);min-height:24px;border-radius:3px;}"
-            "QScrollBar::handle:vertical:hover{background:rgba(168,174,184,155);}"
+            "QScrollBar::handle:vertical{background:@scroll@;min-height:24px;border-radius:3px;}"
+            "QScrollBar::handle:vertical:hover{background:@scrollHover@;}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;height:0;}"),
       !light));
 }
@@ -502,6 +502,13 @@ static void SyncRibbonStyleGalleryButton(QToolButton* button, const QString& cur
 }
 
 // Style sheets cannot left-align a QToolButton's text, and the pickers sit beside drop-downs that are left-aligned.
+/// Draws a ribbon button's background, and its menu arrow when `option` has one; the button draws its own text and icon.
+static void DrawRibbonButtonFrame(QStylePainter& painter, QStyleOptionToolButton option) {
+  option.text.clear();
+  option.icon = QIcon();
+  painter.drawComplexControl(QStyle::CC_ToolButton, option);
+}
+
 class RibbonStyleGalleryButton final : public QToolButton {
  public:
   using QToolButton::QToolButton;
@@ -511,8 +518,7 @@ class RibbonStyleGalleryButton final : public QToolButton {
     QStylePainter painter(this);
     QStyleOptionToolButton option;
     initStyleOption(&option);
-    option.text.clear();
-    painter.drawComplexControl(QStyle::CC_ToolButton, option);
+    DrawRibbonButtonFrame(painter, option);
     const bool dark = !qApp->property("cadLightTheme").toBool();
     painter.setPen(QColor(isEnabled() ? QtNeutral(dark, 19) : QtNeutral(dark, 11, 9)));
     painter.setFont(font());
@@ -834,10 +840,8 @@ class RibbonLargeButton final : public QToolButton {
     QStyleOptionToolButton option;
     initStyleOption(&option);
     const bool hasMenu = option.features.testFlag(QStyleOptionToolButton::HasMenu);
-    option.text.clear();
-    option.icon = QIcon();
     option.features &= ~QStyleOptionToolButton::HasMenu;
-    painter.drawComplexControl(QStyle::CC_ToolButton, option);
+    DrawRibbonButtonFrame(painter, option);
 
     const bool dark = !qApp->property("cadLightTheme").toBool();
     const bool hot = option.state.testFlag(QStyle::State_MouseOver) || isDown();

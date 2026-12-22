@@ -353,13 +353,13 @@ void EditorWindow::RefreshProperties() {
       margin: 4px 1px 4px 0;
     }
     QScrollArea#propertiesPanel QScrollBar::handle:vertical {
-      background: rgba(134,140,150, 85);
+      background: @scroll@;
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QScrollArea#propertiesPanel QScrollBar::handle:vertical:hover {
-      background: rgba(168,174,184, 150);
+      background: @scrollHover@;
     }
     QScrollArea#propertiesPanel QScrollBar::add-line:vertical,
     QScrollArea#propertiesPanel QScrollBar::sub-line:vertical,
@@ -382,13 +382,13 @@ void EditorWindow::RefreshProperties() {
       margin: 4px 1px 4px 0;
     }
     QScrollArea#propertiesPanel QScrollBar::handle:vertical {
-      background: rgba(108,112,122, 80);
+      background: @scroll@;
       min-height: 28px;
       border-radius: 3px;
       margin: 0;
     }
     QScrollArea#propertiesPanel QScrollBar::handle:vertical:hover {
-      background: rgba(88,92,102, 145);
+      background: @scrollHover@;
     }
     QScrollArea#propertiesPanel QScrollBar::add-line:vertical,
     QScrollArea#propertiesPanel QScrollBar::sub-line:vertical,

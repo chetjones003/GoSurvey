@@ -69,9 +69,15 @@ inline const QtAccent& QtAccentFor(bool dark) {
   return dark ? kDark : kLight;
 }
 
+/// A scrollbar thumb: see-through, so it sits on any surface.
+inline const char* QtScrollThumb(bool dark, bool hover) {
+  if (dark) return hover ? "rgba(174,180,190,155)" : "rgba(134,140,150,88)";
+  return hover ? "rgba(85,91,100,150)" : "rgba(109,115,124,88)";
+}
+
 /// Resolves theme tokens in a stylesheet so literal CSS blocks stay readable: the accent tokens `@strong@`, `@fill@`,
 /// `@fillHover@`, `@fillPressed@`, `@tint@`, `@hoverTint@`, `@edge@`, `@link@`, `@linkHover@`, `@quiet@`, `@warn@`, `@selection@`,
-/// `@selectionHover@` and `@onTint@`, and the neutral tokens `@n<step>@` and `@n<darkStep>/<lightStep>@`.
+/// `@selectionHover@` and `@onTint@`, the scrollbar thumb `@scroll@` and `@scrollHover@`, and the neutral tokens `@n<step>@` and `@n<darkStep>/<lightStep>@`.
 inline QString QtApplyTheme(QString qss, bool dark) {
   const QtAccent& a = QtAccentFor(dark);
   qss.replace("@strong@", a.strong).replace("@fillHover@", a.fillHover).replace("@fillPressed@", a.fillPressed)
@@ -79,7 +85,8 @@ inline QString QtApplyTheme(QString qss, bool dark) {
       .replace("@tint@", a.tint).replace("@hoverTint@", a.hoverTint).replace("@edge@", a.edge)
       .replace("@linkHover@", a.linkHover).replace("@link@", a.link).replace("@quiet@", a.quiet)
       .replace("@warn@", a.warn).replace("@selectionHover@", a.selectionHover)
-      .replace("@selection@", a.selection).replace("@onTint@", a.onTint);
+      .replace("@selection@", a.selection).replace("@onTint@", a.onTint)
+      .replace("@scrollHover@", QtScrollThumb(dark, true)).replace("@scroll@", QtScrollThumb(dark, false));
   static const QRegularExpression neutral(QStringLiteral(R"(@n(\d+)(?:/(\d+))?@)"));
   QString out;
   out.reserve(qss.size());

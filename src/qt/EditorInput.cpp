@@ -32,7 +32,6 @@
 #include <QStatusBar>
 #include <QTextEdit>
 #include <QTextBrowser>
-#include <QTextDocumentFragment>
 #include <QStyle>
 #include <QRegularExpression>
 #include <QUrl>
@@ -353,7 +352,8 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
   m_DynamicInput->setVisible(showCommandInput || showReadout);
   m_DynamicAlignment->setVisible(showReadout);
   if (showReadout && m_DynamicAlignment->text() != readout) m_DynamicAlignment->setText(readout);
-  const bool dark = CadViewIsSheet(m_State) || m_Viewport->ModelBackgroundColor().lightness() < 128;
+  const bool onPaper = m_State.activeSpaceIndex >= 0;  // a sheet and its viewports are white
+  const bool dark = !onPaper && m_Viewport->ModelBackgroundColor().lightness() < 128;
   if (const QVariant shown = m_DynamicInput->property("onDark"); !shown.isValid() || shown.toBool() != dark) {
     m_DynamicInput->setProperty("onDark", dark);
     m_DynamicInput->setStyleSheet(DynamicInputStyle(dark));
@@ -579,6 +579,9 @@ bool EditorWindow::DraftingInputEvent(QObject* watched, QEvent* event) {
       (QApplication::activePopupWidget() && !ownSuggestionsPopup)) return false;
   if (event->type() != QEvent::KeyPress && event->type() != QEvent::ShortcutOverride) return false;
   auto* key = static_cast<QKeyEvent*>(event);
+  if (widget->objectName() == "promptChip" &&
+      (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter || key->key() == Qt::Key_Space))
+    return false;  // the focused option button picks itself
   bool editing = false;
   for (auto* focus = widget; focus; focus = focus->parentWidget()) {
     const auto* line = qobject_cast<QLineEdit*>(focus);
@@ -781,7 +784,6 @@ void EditorWindow::ShowSnapOverride(const QPoint& position) {
 }
 
 void EditorWindow::ShowPolarSettings() {
-  const bool dark = palette().color(QPalette::Window).lightness() < 128;
   QDialog dialog(this); dialog.setObjectName("polarSettingsDialog"); dialog.setWindowTitle("Polar tracking angles");
   dialog.setMinimumWidth(360);
   auto* layout = new QVBoxLayout(&dialog);
@@ -802,7 +804,7 @@ void EditorWindow::ShowPolarSettings() {
   QStringList angles; for (double value : m_State.polarExtraAnglesDeg) angles << QString::number(value, 'g', 17);
   extras->setText(angles.join(", ")); extras->setPlaceholderText("e.g. 12.5, 67.5"); form->addRow("Additional angles", extras);
   auto* error = new QLabel(&dialog); error->setObjectName("polarSettingsError"); error->setWordWrap(true);
-  error->setStyleSheet(dark ? "color:#ff8f8f;" : "color:#b33128;"); layout->addWidget(error);
+  QtSetTone(error, "error"); layout->addWidget(error);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog); layout->addWidget(buttons);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {

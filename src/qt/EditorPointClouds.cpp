@@ -98,7 +98,7 @@ constexpr ExportFormatRow kExportFormats[] = {
 QString CountText(qint64 count) { return QLocale().toString(count); }
 
 QString PointCloudErrorStyle(bool dark) {
-  return dark ? QStringLiteral("color:#ff8a80;") : QStringLiteral("color:#b42318;");
+  return QString("color:%1;").arg(QtErrorText(dark));
 }
 QString PointCloudNoteStyle(bool dark) {
   return QtApplyTheme(QStringLiteral("color:@n13@;"), dark);

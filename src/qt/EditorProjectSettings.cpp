@@ -171,7 +171,7 @@ void EditorWindow::ShowProjectSettings(std::uint32_t projectUid) {
       : "Changes stay staged until you choose Apply or OK.", impact);
   saveNote->setObjectName("projectSettingsSaveNote");
   saveNote->setWordWrap(true);
-  saveNote->setStyleSheet(session->readOnly ? "color:#d98b82;" : QString("color:%1;").arg(secondaryText));
+  QtSetTone(saveNote, session->readOnly ? "warning" : "secondary");
   impactLayout->addSpacing(8);
   impactLayout->addWidget(saveNote);
   impactLayout->addStretch();

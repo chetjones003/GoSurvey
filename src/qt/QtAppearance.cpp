@@ -74,7 +74,7 @@ QString DialogStyle(bool dark) {
     QLabel[tone="warning"] { color:@warn@; }
     QLabel[tone="error"] { color:%2; }
     QLabel[tone="good"] { color:%3; }
-)").arg(QtCardRules(dark), QtErrorText(dark), dark ? "#7fd6a0" : "#1e7d32"), dark);
+)").arg(QtCardRules(dark), QtErrorText(dark), dark ? "#7fd1a0" : "#1e7e45"), dark);
 }
 
 /// The command line and its log: a raised card as in the ribbon, floating over the drawing.
@@ -225,8 +225,8 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QComboBox QAbstractItemView::item:hover { background:rgba(34, 37, 45,10); color:@n20@; }
     QComboBox QAbstractItemView::item:selected { background:@selection@; color:@n19@; border:1px solid @edge@; }
     QComboBox QAbstractItemView QScrollBar:vertical { background:transparent; width:7px; margin:4px 1px 4px 0; }
-    QComboBox QAbstractItemView QScrollBar::handle:vertical { background:rgba(108, 112, 122,85); min-height:24px; border-radius:3px; margin:0; }
-    QComboBox QAbstractItemView QScrollBar::handle:vertical:hover { background:rgba(88, 92, 102,145); }
+    QComboBox QAbstractItemView QScrollBar::handle:vertical { background:@scroll@; min-height:24px; border-radius:3px; margin:0; }
+    QComboBox QAbstractItemView QScrollBar::handle:vertical:hover { background:@scrollHover@; }
     QComboBox QAbstractItemView QScrollBar::add-line:vertical, QComboBox QAbstractItemView QScrollBar::sub-line:vertical, QComboBox QAbstractItemView QScrollBar::add-page:vertical, QComboBox QAbstractItemView QScrollBar::sub-page:vertical { background:transparent; height:0; }
     QLineEdit:focus, QAbstractSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border:1px solid @strong@; }
     QTextEdit[readOnly="true"]:focus, QPlainTextEdit[readOnly="true"]:focus, QTableWidget:focus, QTableView:focus, QTreeView:focus, QListWidget:focus { border:1px solid @n9@; }
@@ -254,12 +254,12 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QSlider::sub-page:horizontal { background:@strong@; border-radius:2px; }
     QSlider::handle:horizontal { width:12px; height:12px; margin:-4px 0; border-radius:6px; background:@n1@; border:2px solid @strong@; }
     QScrollBar:vertical { background:transparent; width:8px; margin:2px 1px; }
-    QScrollBar::handle:vertical { background:rgba(112, 116, 126,90); min-height:28px; border-radius:3px; margin:0; }
-    QScrollBar::handle:vertical:hover { background:rgba(90, 94, 104,155); }
+    QScrollBar::handle:vertical { background:@scroll@; min-height:28px; border-radius:3px; margin:0; }
+    QScrollBar::handle:vertical:hover { background:@scrollHover@; }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; height:0; }
     QScrollBar:horizontal { background:transparent; height:8px; margin:1px 2px; }
-    QScrollBar::handle:horizontal { background:rgba(112, 116, 126,90); min-width:28px; border-radius:3px; margin:0; }
-    QScrollBar::handle:horizontal:hover { background:rgba(90, 94, 104,155); }
+    QScrollBar::handle:horizontal { background:@scroll@; min-width:28px; border-radius:3px; margin:0; }
+    QScrollBar::handle:horizontal:hover { background:@scrollHover@; }
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background:transparent; width:0; }
     QSplitter::handle { background:@n4@; }
     QStatusBar { background:@n2@; border-top:1px solid @n5@; padding:0 10px 0 4px; min-height:28px; }
@@ -377,8 +377,8 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QComboBox QAbstractItemView::item:hover { background:rgba(255,255,255,14); color:@n19@; }
     QComboBox QAbstractItemView::item:selected { background:@selection@; color:#fff8f0; border:1px solid @edge@; }
     QComboBox QAbstractItemView QScrollBar:vertical { background:transparent; width:7px; margin:4px 1px 4px 0; }
-    QComboBox QAbstractItemView QScrollBar::handle:vertical { background:rgba(141, 145, 155,90); min-height:24px; border-radius:3px; margin:0; }
-    QComboBox QAbstractItemView QScrollBar::handle:vertical:hover { background:rgba(175, 179, 190,155); }
+    QComboBox QAbstractItemView QScrollBar::handle:vertical { background:@scroll@; min-height:24px; border-radius:3px; margin:0; }
+    QComboBox QAbstractItemView QScrollBar::handle:vertical:hover { background:@scrollHover@; }
     QComboBox QAbstractItemView QScrollBar::add-line:vertical, QComboBox QAbstractItemView QScrollBar::sub-line:vertical, QComboBox QAbstractItemView QScrollBar::add-page:vertical, QComboBox QAbstractItemView QScrollBar::sub-page:vertical { background:transparent; height:0; }
     QLineEdit:focus, QAbstractSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border:1px solid @strong@; }
     QTextEdit[readOnly="true"]:focus, QPlainTextEdit[readOnly="true"]:focus, QTableWidget:focus, QTableView:focus, QTreeView:focus, QListWidget:focus { border:1px solid @n9@; }
@@ -406,12 +406,12 @@ void ApplyQtAppearance(QApplication& app, bool light) {
     QSlider::sub-page:horizontal { background:@strong@; border-radius:2px; }
     QSlider::handle:horizontal { width:12px; height:12px; margin:-4px 0; border-radius:6px; background:@n19@; border:2px solid @strong@; }
     QScrollBar:vertical { background:transparent; width:8px; margin:2px 1px; }
-    QScrollBar::handle:vertical { background:rgba(141, 145, 155,88); min-height:28px; border-radius:3px; margin:0; }
-    QScrollBar::handle:vertical:hover { background:rgba(175, 179, 190,155); }
+    QScrollBar::handle:vertical { background:@scroll@; min-height:28px; border-radius:3px; margin:0; }
+    QScrollBar::handle:vertical:hover { background:@scrollHover@; }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; height:0; }
     QScrollBar:horizontal { background:transparent; height:8px; margin:1px 2px; }
-    QScrollBar::handle:horizontal { background:rgba(141, 145, 155,88); min-width:28px; border-radius:3px; margin:0; }
-    QScrollBar::handle:horizontal:hover { background:rgba(175, 179, 190,155); }
+    QScrollBar::handle:horizontal { background:@scroll@; min-width:28px; border-radius:3px; margin:0; }
+    QScrollBar::handle:horizontal:hover { background:@scrollHover@; }
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background:transparent; width:0; }
     QSplitter::handle { background:@n5@; }
     QStatusBar { background:@n3@; border-top:1px solid @n5@; padding:0 10px 0 4px; min-height:28px; }

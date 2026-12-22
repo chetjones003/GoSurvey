@@ -29,6 +29,7 @@
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -584,7 +585,11 @@ void EditorWindow::CreateStartPage(std::filesystem::path dataDir) {
   m_ProjectTiles->setObjectName("recentProjectTiles");
   bodyLayout->addWidget(m_ProjectTiles);
   bodyLayout->addStretch(1);
-  connect(m_RecentSearch, &QLineEdit::textChanged, this, [this] { RefreshRecentDrawings(); RefreshRecentProjects(); });
+  auto* searchPause = new QTimer(m_RecentSearch);
+  searchPause->setSingleShot(true);
+  searchPause->setInterval(150);
+  connect(m_RecentSearch, &QLineEdit::textChanged, searchPause, qOverload<>(&QTimer::start));
+  connect(searchPause, &QTimer::timeout, this, [this] { RefreshRecentDrawings(); RefreshRecentProjects(true); });
 
   pageScroll->setWidget(body);
   page->addWidget(pageScroll, 1);
@@ -755,7 +760,7 @@ void EditorWindow::RefreshRecentDrawings() {
   static_cast<RecentShelf*>(m_RecentTiles)->SetCardView(!m_RecentListView);
 }
 
-void EditorWindow::RefreshRecentProjects() {
+void EditorWindow::RefreshRecentProjects(bool keepPictures) {
   if (!m_ProjectTiles) return;
   if (auto* old = m_ProjectTiles->layout()) {
     while (auto* item = old->takeAt(0)) {
@@ -785,17 +790,18 @@ void EditorWindow::RefreshRecentProjects() {
     seeAll->setVisible(entries.size() > projectLimit && query.isEmpty());
   if (!m_ShowAllProjects && query.isEmpty() && entries.size() > projectLimit) entries.resize(projectLimit);
   // A project card shows the project's most recently opened drawing that has a picture.
-  std::vector<std::pair<std::filesystem::path, QImage>> pictures;
-  if (!m_RecentListView) {
+  // Finding them walks the folders above each drawing, which a search as you type must not repeat.
+  if (!m_RecentListView && !keepPictures) {
+    m_ProjectPictures.clear();
     for (const auto& drawing : recent::Load(m_StartDataDirectory / "gosurvey-recent.json")) {
       const auto found = gsproj::FindProjectFor(std::filesystem::u8path(drawing.path));
       if (found.state != gsproj::FindState::Found) continue;
       QImage image = LoadThumbnail(m_StartDataDirectory, drawing);
-      if (HasVisibleDrawingPreview(image)) pictures.emplace_back(found.file, std::move(image));
+      if (HasVisibleDrawingPreview(image)) m_ProjectPictures.emplace_back(found.file, std::move(image));
     }
   }
   const auto projectPicture = [&](const QString& path) {
-    for (const auto& [file, image] : pictures) {
+    for (const auto& [file, image] : m_ProjectPictures) {
       std::error_code ec;
       if (std::filesystem::equivalent(file, std::filesystem::path(path.toStdWString()), ec) && !ec) return image;
     }

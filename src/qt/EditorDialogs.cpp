@@ -1251,7 +1251,8 @@ void EditorWindow::ServiceUiRequests() {
     preview->setSelectionMode(QAbstractItemView::NoSelection);
     preview->horizontalHeader()->hide();
     preview->verticalHeader()->hide();
-    preview->setStyleSheet("QTableWidget{background:#14171c;color:#e8a61a;border:1px solid #787e88;gridline-color:#e85b24;font:14px monospace;} QTableWidget::item{border:1px solid #e85b24;padding:4px;}");
+    // Drawn as in a drawing, so dark in both appearances.
+    preview->setStyleSheet(QtApplyTheme("QTableWidget{background:@n1@;color:#e8a61a;border:1px solid @n10@;gridline-color:#e85b24;font:14px monospace;} QTableWidget::item{border:1px solid #e85b24;padding:4px;}", true));
     left->addWidget(preview, 1);
     QObject::connect(previewCheck, &QCheckBox::toggled, preview, &QWidget::setVisible);
     auto* right = new QVBoxLayout;

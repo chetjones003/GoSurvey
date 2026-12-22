@@ -146,8 +146,6 @@ void AdjustmentCodeEdit::SetPalette(const AdjustmentEditorPalette& palette) {
     return QColor::fromRgbF(blend(from.redF(), to.redF()), blend(from.greenF(), to.greenF()), blend(from.blueF(), to.blueF()));
   };
   const QString border = QString(QtNeutral(dark, 5, 4));
-  const QString scrollHandle = dark ? QStringLiteral("rgba(134,140,150,85)") : QStringLiteral("rgba(108,112,122,85)");
-  const QString scrollHover = dark ? QStringLiteral("rgba(168,174,184,150)") : QStringLiteral("rgba(88,92,102,145)");
   setStyleSheet(QString(
       "QPlainTextEdit { background:%1; color:%2; selection-background-color:%3; selection-color:%2; "
       "border:1px solid %4; border-radius:6px; padding:2px; }"
@@ -163,7 +161,7 @@ void AdjustmentCodeEdit::SetPalette(const AdjustmentEditorPalette& palette) {
       "QPlainTextEdit QScrollBar::add-page:horizontal, QPlainTextEdit QScrollBar::sub-page:horizontal { background:transparent; width:0; }")
                     .arg(palette.background.name(), palette.text.name(),
                          mix(palette.background, palette.keyword, 0.32f).name(),
-                         border, scrollHandle, scrollHover));
+                         border, QtScrollThumb(dark, false), QtScrollThumb(dark, true)));
   static_cast<AdjustmentHighlighter*>(m_Highlighter)->SetColors(palette);
   m_Gutter->update();
   viewport()->update();

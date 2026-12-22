@@ -7,7 +7,7 @@ Extends the existing single-table theme (`src/qt/QtTheme.hpp`, [ADR-0017](../adr
 
 ---
 
-## 1. Type Scale (3 sizes)
+## 1. Type Scale (3 sizes and one micro label)
 
 Font family: `Segoe UI` (fallbacks `Inter`, `Arial`). Use tabular figures (`tabular-nums`) for all coordinates, counts, and table numbers.
 
@@ -15,14 +15,15 @@ Font family: `Segoe UI` (fallbacks `Inter`, `Arial`). Use tabular figures (`tabu
 | --- | --- | --- | --- |
 | **Caption** | `11 px` | 500–600 | Ribbon group labels, uppercase panel section headers (`0.08em` tracking), table headers, status bar text & coordinates, keycaps |
 | **Body** | `12 px` | 400–600 | Buttons, ribbon items, inputs, dropdowns, tabs, tree/table rows, tooltips, toasts |
-| **Title** | `13 px` | 600–700 | Panel/dock titles, selection header card title, document title, dialog headings *(Start page hero headings may step up to `16 px`)* |
+| **Title** | `13 px` | 600–700 | Panel/dock titles, selection header card title, document title, dialog headings *(Start page headings may step up to `16 px`, a dialog's one large title to `17 px`, and the Properties selection title to `14 px`)* |
+| **Micro** | `10 px` | 600–700 | Labels inside a control only: ribbon panel captions, axis badges and the field names at the cursor |
 
 ---
 
 ## 2. Spacing & Corner Radius
 
-- **4 px spacing grid:** use multiples of `4 px` (`4`, `8`, `12`, `16`). `CompactStyle` keeps `4 px` layout spacing and `6 px` dialog/panel margins where #1734 density requires it. Icon-to-label gap: `6–8 px`.
-- **One corner radius (`6 px`):** buttons, inputs, dropdowns, tabs, panels, cards, popups, tooltips, toasts, and floating bars all use `6 px`. The floating command line uses `8 px`.
+- **4 px spacing grid:** use multiples of `4 px` (`4`, `8`, `12`, `16`). `CompactStyle` keeps `4 px` layout spacing, `6 px` panel margins and a `10 px` margin at a dialog's own edge. Icon-to-label gap: `6–8 px`.
+- **One corner radius (`6 px`):** buttons, inputs, dropdowns, tabs, panels, cards, popups, tooltips, toasts, and floating bars all use `6 px`. Large cards (start page tiles, the ribbon tray, the floating command line) use `7–8 px`, and controls nested in a card `5 px`, so the corners stay concentric.
 - **Windows** have the rounded corners Windows 11 gives them, custom-framed windows included.
   - *Exception:* micro-elements only (checkbox indicators, colour swatches, scrollbar thumbs, keycaps) use `3 px`; circular dots and radio indicators use `50%`.
 

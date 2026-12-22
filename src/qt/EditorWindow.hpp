@@ -222,7 +222,7 @@ private:
   void CreateStartPage(std::filesystem::path dataDir);
   static bool HasVisibleDrawingPreview(const QImage& image);
   void RefreshRecentDrawings();
-  void RefreshRecentProjects();
+  void RefreshRecentProjects(bool keepPictures = false);
   void MaybeAutoOpenWhatsNew();
   void ShowPdf();
   void ShowPdfSplit();
@@ -359,6 +359,7 @@ private:
   QWidget* m_RecentTiles = nullptr;
   QWidget* m_ProjectTiles = nullptr;
   QLineEdit* m_RecentSearch = nullptr;
+  std::vector<std::pair<std::filesystem::path, QImage>> m_ProjectPictures;  ///< a picture for each recent project, by its file
   QPlainTextEdit* m_Transcript = nullptr;
   QLineEdit* m_Command = nullptr;
   QListView* m_CommandSuggestions = nullptr;

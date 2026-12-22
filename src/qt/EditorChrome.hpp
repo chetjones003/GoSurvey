@@ -42,6 +42,8 @@ private:
   void UpdateRecentMessage(int width);
   void RefreshGlyphs();
   void RefreshCommandIcon();
+  void RefreshLogHeader();
+  void DropOpeningRequest();
   QLineEdit* m_Input;
   QPlainTextEdit* m_Transcript = nullptr;
   QWidget* m_LogPanel = nullptr;

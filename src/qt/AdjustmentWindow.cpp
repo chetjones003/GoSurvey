@@ -227,12 +227,12 @@ QString AdjustmentChromeStyle(bool dark) {
     QStatusBar::item { border: 0; }
     QStatusBar QLabel { color: @n14@; font-size: 11px; }
     QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    QScrollBar::handle:vertical { background: rgba(134,140,150,85); min-height: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:vertical:hover { background: rgba(168,174,184,150); }
+    QScrollBar::handle:vertical { background: @scroll@; min-height: 28px; border-radius: 3px; margin: 0; }
+    QScrollBar::handle:vertical:hover { background: @scrollHover@; }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; height: 0; }
     QScrollBar:horizontal { background: transparent; height: 7px; margin: 0 4px 2px 4px; }
-    QScrollBar::handle:horizontal { background: rgba(134,140,150,85); min-width: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:horizontal:hover { background: rgba(168,174,184,150); }
+    QScrollBar::handle:horizontal { background: @scroll@; min-width: 28px; border-radius: 3px; margin: 0; }
+    QScrollBar::handle:horizontal:hover { background: @scrollHover@; }
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; width: 0; }
   )") : QString::fromLatin1(R"(
     QMainWindow { background: @n2@; color: @n19@; }
@@ -301,12 +301,12 @@ QString AdjustmentChromeStyle(bool dark) {
     QStatusBar::item { border: 0; }
     QStatusBar QLabel { color: @n15@; font-size: 11px; }
     QScrollBar:vertical { background: transparent; width: 7px; margin: 4px 2px 4px 0; }
-    QScrollBar::handle:vertical { background: rgba(108,112,122,85); min-height: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:vertical:hover { background: rgba(88,92,102,145); }
+    QScrollBar::handle:vertical { background: @scroll@; min-height: 28px; border-radius: 3px; margin: 0; }
+    QScrollBar::handle:vertical:hover { background: @scrollHover@; }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; height: 0; }
     QScrollBar:horizontal { background: transparent; height: 7px; margin: 0 4px 2px 4px; }
-    QScrollBar::handle:horizontal { background: rgba(108,112,122,85); min-width: 28px; border-radius: 3px; margin: 0; }
-    QScrollBar::handle:horizontal:hover { background: rgba(88,92,102,145); }
+    QScrollBar::handle:horizontal { background: @scroll@; min-width: 28px; border-radius: 3px; margin: 0; }
+    QScrollBar::handle:horizontal:hover { background: @scrollHover@; }
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; width: 0; }
   )");
   style.replace("@checkmark@", QCoreApplication::applicationDirPath() + "/resources/icons/checkmark_white.svg");
