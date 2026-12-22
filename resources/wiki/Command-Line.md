@@ -178,7 +178,7 @@ reference.
 | `F3` / `F8` do not fire while I type | They should — they are mode keys and work during typing | If they still do not, check that the window has focus |
 | A command reports `finish or cancel the active command first` | Another command is running | Press `Esc` and retry |
 | The autocomplete popup blocks a click in the drawing | Clicks that land on the popup are ignored by the viewport, by design | `Esc` to dismiss it |
-| The log scrolled past the message I needed | The floating bar shows only a tail | `F2` for the full console |
+| The log scrolled past the message I needed | The floating bar shows only a tail | `F2` for the full log |
 | I cannot find what a command wants | The prompt line above the input says, at every step | Read it, and click the option buttons |
 
 ---

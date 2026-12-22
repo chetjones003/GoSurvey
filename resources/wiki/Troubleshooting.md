@@ -1,7 +1,7 @@
 # Troubleshooting
 
 **Read the command log first.** GoSurvey states what it wants, what it did, and why it refused.
-Press `F2` for the full console and scroll back — most of the answers below are already in there.
+Press `F2` for the full command log and scroll back — most of the answers below are already in there.
 
 ---
 
