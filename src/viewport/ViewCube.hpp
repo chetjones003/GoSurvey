@@ -60,15 +60,30 @@ struct CompassLabel {
   bool behind = false; ///< On the far side of the cube: painted before the faces so the cube hides it.
 };
 
+struct AxisNode {
+  int face = 0;         ///< Index into kFaces.
+  Point at;             ///< Projected screen centre of the orbital node.
+  float depth = 0.f;    ///< Positive = closer to eye.
+  float nz = 0.f;       ///< World Z component of this axis (+1 top, -1 bottom, 0 horizontal).
+  bool positive = false;
+};
+
 struct Scene {
   float originX = 0.f, originY = 0.f, sizePx = kSizePx;
   Point center;
-  float ringRadius = 0.f, arrowRadius = 0.f, arrowBand = 0.f;
-  Point home;
+  float ringRadius = 0.f, gimbalRadius = 0.f, bezelRadius = 0.f, arrowRadius = 0.f, arrowBand = 0.f;
+  Point home, turnCcw, turnCw;
   float homeRadius = 0.f;
+  // Curved concentric lens collar wrapped around the bottom 124° arc of the gimbal: [ CCW | Home | CW ].
+  float collarInnerRadius = 0.f, collarOuterRadius = 0.f;
+  static constexpr float kCollarStartDeg = 208.f;
+  static constexpr float kCollarSplit1Deg = 249.f;
+  static constexpr float kCollarSplit2Deg = 291.f;
+  static constexpr float kCollarEndDeg = 332.f;
   static constexpr int kRingSegments = 48;
   Point ring[kRingSegments];   ///< Compass ring, tilted with the camera.
   QuadFace quads[6];           ///< Sorted far to near, so painting in order is correct.
+  AxisNode nodes[6];           ///< 6 orbital axis nodes sorted far to near (shared by Paint & HitTest).
   CompassLabel compass[4];
   float ucsAzimuthOffsetDeg = 0.f;
   float cameraAzimuthDeg = 0.f, cameraElevationDeg = 90.f;
@@ -130,14 +145,24 @@ inline float WrapDeg(float deg) {
   s.ucsAzimuthOffsetDeg = ucsAzimuthOffsetDeg;
   s.cameraAzimuthDeg = cam.azimuthDeg; s.cameraElevationDeg = cam.elevationDeg;
   const float cx = originX + sizePx * 0.5f;
-  const float cy = originY + sizePx * 0.55f;  // low enough that the arrow tips clear the top edge
+  const float cy = originY + sizePx * 0.45f;
   s.center = {cx, cy};
-  s.ringRadius = sizePx * 0.37f;
-  s.arrowRadius = s.ringRadius * kArrowRingScale;
-  s.arrowBand = s.ringRadius * 0.20f;
-  const float cubeScale = sizePx * 0.155f;
-  s.homeRadius = sizePx * 0.075f;
-  s.home = {originX + s.homeRadius + 4.f, originY + s.homeRadius + 4.f};
+  s.ringRadius = sizePx * 0.315f;
+  s.gimbalRadius = std::max(24.f, s.ringRadius * 0.68f);
+  s.bezelRadius = s.ringRadius * 1.04f;
+  s.collarInnerRadius = s.bezelRadius;
+  s.collarOuterRadius = s.collarInnerRadius + 19.5f;
+  s.arrowRadius = (s.collarInnerRadius + s.collarOuterRadius) * 0.5f;
+  s.arrowBand = (s.collarOuterRadius - s.collarInnerRadius) * 0.5f;
+  const float cubeScale = sizePx * 0.150f;
+  auto collarMidAt = [&](float deg) -> Point {
+    const float rad = deg * kDeg;
+    return {cx + std::cos(rad) * s.arrowRadius, cy - std::sin(rad) * s.arrowRadius};
+  };
+  s.turnCw = collarMidAt((Scene::kCollarStartDeg + Scene::kCollarSplit1Deg) * 0.5f);
+  s.home = collarMidAt((Scene::kCollarSplit1Deg + Scene::kCollarSplit2Deg) * 0.5f);
+  s.turnCcw = collarMidAt((Scene::kCollarSplit2Deg + Scene::kCollarEndDeg) * 0.5f);
+  s.homeRadius = s.arrowBand;
 
   float R[16];
   cam.ViewRotation(R);
@@ -182,6 +207,21 @@ inline float WrapDeg(float deg) {
   std::sort(quads, quads + 6, [](const QuadFace& a, const QuadFace& b) { return a.depth < b.depth; });
   std::copy(quads, quads + 6, s.quads);
 
+  // 6 orbital axis nodes projected with the exact same view rotation, sorted far to near.
+  AxisNode nodes[6];
+  for (int i = 0; i < 6; ++i) {
+    const Face& f = kFaces[i];
+    AxisNode& n = nodes[i];
+    n.face = i;
+    n.nz = f.nz;
+    n.positive = (f.nx + f.ny + f.nz) > 0.f;
+    n.at.x = cx + (R[0] * f.nx + R[4] * f.ny + R[8] * f.nz) * s.gimbalRadius;
+    n.at.y = cy - (R[1] * f.nx + R[5] * f.ny + R[9] * f.nz) * s.gimbalRadius;
+    n.depth = R[2] * f.nx + R[6] * f.ny + R[10] * f.nz;
+  }
+  std::sort(nodes, nodes + 6, [](const AxisNode& a, const AxisNode& b) { return a.depth < b.depth; });
+  std::copy(nodes, nodes + 6, s.nodes);
+
   // Compass letters on the ring; when two collapse onto one spot (edge-on) the nearer one wins.
   const char* const names[4] = {"N", "E", "S", "W"};
   struct Item { CompassLabel label; float depth = 0.f; } items[4];
@@ -211,25 +251,27 @@ struct Hit {
   int face = -1;  ///< Index into kFaces when part == Face.
 };
 
-/// Which control sits under (\p x, \p y). Home and the arrows win over the cube they overlap.
+/// Which control sits under (\p x, \p y). Curved collar segments win over orbital nodes.
 [[nodiscard]] inline Hit HitTest(const Scene& s, double px, double py) {
   const float x = static_cast<float>(px), y = static_cast<float>(py);
   if (!Contains(s, x, y)) return {};
-  const float hdx = x - s.home.x, hdy = y - s.home.y;
-  const float homeReach = s.homeRadius * 1.7f;
-  if (hdx * hdx + hdy * hdy <= homeReach * homeReach) return {Part::Home, -1};
-  // The arrows are concentric with the ring, so the hit region is an annulus split by bearing.
-  const float dx = x - s.center.x, dy = s.center.y - y;
-  const float dist = std::sqrt(dx * dx + dy * dy);
-  if (dist > s.arrowRadius - s.arrowBand && dist < s.arrowRadius + s.arrowBand) {
+  const float dx = x - s.center.x, dy = s.center.y - y;  // math Y-up for polar bearing
+  const float dist = std::hypot(dx, dy);
+  if (dist >= s.collarInnerRadius - 1.5f && dist <= s.collarOuterRadius + 2.5f) {
     const float deg = detail::WrapDeg(std::atan2(dy, dx) / detail::kDeg);
-    const float ccwNear = kArrowMidDeg + kArrowGapDeg;
-    const float cwNear = kArrowMidDeg - kArrowGapDeg;
-    if (deg > ccwNear - kArrowHitPadDeg && deg < ccwNear + kArrowSpanDeg + kArrowHitPadDeg) return {Part::TurnCcw, -1};
-    if (deg < cwNear + kArrowHitPadDeg && deg > cwNear - kArrowSpanDeg - kArrowHitPadDeg) return {Part::TurnCw, -1};
+    if (deg >= Scene::kCollarStartDeg && deg <= Scene::kCollarEndDeg) {
+      if (deg < Scene::kCollarSplit1Deg) return {Part::TurnCw, -1};   // left button rotates scene left
+      if (deg <= Scene::kCollarSplit2Deg) return {Part::Home, -1};
+      return {Part::TurnCcw, -1};                                     // right button rotates scene right
+    }
   }
-  for (int i = 5; i >= 0; --i)
-    if (s.quads[i].visible && detail::PointInQuad(s.quads[i].pts, x, y)) return {Part::Face, s.quads[i].face};
+  // Test the 6 orbital axis nodes near-to-far so clicking any visible orb hits that exact orientation.
+  constexpr float kNodeHitRadius = 12.5f;
+  for (int i = 5; i >= 0; --i) {
+    const float ndx = x - s.nodes[i].at.x, ndy = y - s.nodes[i].at.y;
+    if (ndx * ndx + ndy * ndy <= kNodeHitRadius * kNodeHitRadius)
+      return {Part::Face, s.nodes[i].face};
+  }
   return {};
 }
 

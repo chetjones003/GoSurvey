@@ -345,7 +345,6 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   // restore SetLineWidth(kLwMain)). Thinned to match AutoCAD's default look.
   constexpr GLfloat kLwMain = 1.f;
   constexpr GLfloat kLwHiLine = 2.65f;
-  constexpr GLfloat kLwHiCirc = 2.45f;
   constexpr GLfloat kLwSurvey = 1.65f;
   constexpr GLfloat kLwSnap = 1.35f;
   constexpr GLfloat kLwGizmo = 1.1f;
@@ -1961,16 +1960,28 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   depthForOverlay();
   clipForOverlay();  // REQ-341: UI is never clipped away — the TIN surface passes below turn it back on
 
-  // --- Hover highlight (subtle blue stroke drawn before selection so selection always wins) ---
+  // --- Hover highlight (3-layer soft warm amber glow + crisp light-amber core, drawn before selection) ---
   if (hoverLines && !hoverLines->empty() && hoverLines->size() % 6 == 0) {
     std::vector<float> hvLineRel;
     ConvertLineVertsWorldToView(*hoverLines, viewAnchorX, viewAnchorY, &hvLineRel);
     glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-    glUniform4f(locCol, 0.82f, 0.92f, 1.f, 1.f);  // REQ-370 hover + box preview: bluish white
-    SetLineWidth(kLwHiLine * 0.72f);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hvLineRel.size() * sizeof(float)), hvLineRel.data(),
                  GL_STREAM_DRAW);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_LINE_SMOOTH);
+    glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+    glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.06f);  // #f29b44 outer whisper halo
+    SetLineWidth(7.5f);
     DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.15f);  // #f29b44 inner soft glow
+    SetLineWidth(4.0f);
+    DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    glUniform4f(locCol, 1.0f, 0.831f, 0.620f, 1.0f);     // #ffd49e crisp hover core
+    SetLineWidth(1.6f);
+    DrawLines(0, static_cast<GLsizei>(hvLineRel.size() / 3));
+    glDisable(GL_LINE_SMOOTH);
+    glDisable(GL_BLEND);
     SetLineWidth(kLwMain);
   }
   if (hoverCircles && !hoverCircles->empty() && hoverCircles->size() % 4 == 0) {
@@ -1979,19 +1990,28 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       const float hr = (*hoverCircles)[i + 3];
       const int hvSegs = CircleTessellationSegmentCount(static_cast<double>(hr), static_cast<double>(halfH), fbHeight,
                                                         tuning.arcCircleSmoothnessCap);
-      // [i+2] is the circle's elevation. The old literal was a depth-order bias from the flat
-      // renderer; depth testing is off (draw order decides), so it only ever misplaced the ring
-      // once the view could tilt.
       AppendCircleLineApprox(hvCircGeom, (*hoverCircles)[i], (*hoverCircles)[i + 1], hr, hvSegs,
                              (*hoverCircles)[i + 2], viewAnchorX, viewAnchorY);
     }
     if (!hvCircGeom.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.82f, 0.92f, 1.f, 1.f);  // REQ-370 hover + box preview: bluish white
-      SetLineWidth(kLwHiCirc * 0.72f);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hvCircGeom.size() * sizeof(float)), hvCircGeom.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glEnable(GL_LINE_SMOOTH);
+      glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.06f);
+      SetLineWidth(7.5f);
       DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.15f);
+      SetLineWidth(4.0f);
+      DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      glUniform4f(locCol, 1.0f, 0.831f, 0.620f, 1.0f);
+      SetLineWidth(1.6f);
+      DrawLines(0, static_cast<GLsizei>(hvCircGeom.size() / 3));
+      glDisable(GL_LINE_SMOOTH);
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }
@@ -2095,11 +2115,23 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     ConvertLineVertsWorldToView(clipped, viewAnchorX, viewAnchorY, &hlLineRel);
     if (!hlLineRel.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.30f, 0.58f, 1.f, 1.f);  // REQ-370 selected: blue tint
-      SetLineWidth(kLwHiLine);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hlLineRel.size() * sizeof(float)), hlLineRel.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glEnable(GL_LINE_SMOOTH);
+      glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.07f);  // #f29b44 outer whisper halo
+      SetLineWidth(9.0f);
       DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.18f);  // #f29b44 inner soft glow
+      SetLineWidth(5.0f);
+      DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      glUniform4f(locCol, 1.0f, 0.745f, 0.420f, 1.0f);     // #ffbe6b crisp luminous amber core
+      SetLineWidth(2.0f);
+      DrawLines(0, static_cast<GLsizei>(hlLineRel.size() / 3));
+      glDisable(GL_LINE_SMOOTH);
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }
@@ -2114,11 +2146,23 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     }
     if (!hlCircGeom.empty()) {
       glUniformMatrix4fv(locMvp, 1, GL_FALSE, mvp);
-      glUniform4f(locCol, 0.30f, 0.58f, 1.f, 1.f);  // REQ-370 selected: blue tint
-      SetLineWidth(kLwHiCirc);
       glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hlCircGeom.size() * sizeof(float)), hlCircGeom.data(),
                    GL_STREAM_DRAW);
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glEnable(GL_LINE_SMOOTH);
+      glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.07f);
+      SetLineWidth(9.0f);
       DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      glUniform4f(locCol, 0.949f, 0.608f, 0.267f, 0.18f);
+      SetLineWidth(5.0f);
+      DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      glUniform4f(locCol, 1.0f, 0.745f, 0.420f, 1.0f);
+      SetLineWidth(2.0f);
+      DrawLines(0, static_cast<GLsizei>(hlCircGeom.size() / 3));
+      glDisable(GL_LINE_SMOOTH);
+      glDisable(GL_BLEND);
       SetLineWidth(kLwMain);
     }
   }

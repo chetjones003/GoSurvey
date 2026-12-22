@@ -212,7 +212,7 @@ EditorViewport::EditorViewport(AppCommandState& state, std::vector<std::string>&
   m_ObjectHoverCard->setAttribute(Qt::WA_TransparentForMouseEvents);
   m_ObjectHoverCard->setTextFormat(Qt::RichText);
   m_ObjectHoverCard->setWordWrap(true);
-  m_ObjectHoverCard->setMinimumWidth(230);
+  m_ObjectHoverCard->setMinimumWidth(0);
   m_ObjectHoverCard->setMaximumWidth(350);
   auto* hoverShadow = new QGraphicsDropShadowEffect(m_ObjectHoverCard);
   hoverShadow->setBlurRadius(12);
@@ -560,6 +560,7 @@ void EditorViewport::paintGL() {
 }
 
 void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QElapsedTimer& frameTimer) {
+  if (!thumbnail && m_Ready) SyncCameraTransition();
   // On a layout the sheet is drawn; editing inside one of its viewports draws the live model over that
   // viewport as well.
   const bool sheet = m_State.activeSpaceIndex >= 0 &&
@@ -1419,13 +1420,15 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
             const int last = m_State.drawing.userPolylineOffsets[static_cast<std::size_t>(selected.index + 1)];
             for (int vertex = first; vertex < last; ++vertex) {
               const std::size_t k = static_cast<std::size_t>(vertex);
-              if (k < m_State.drawing.vertexCount())
+              if (k < m_State.drawing.vertexCount()) {
                 grips.push_back({m_State.drawing.vertex(k).x, m_State.drawing.vertex(k).y, m_State.drawing.vertex(k).z});
+                gripShapes.push_back(0);  // square corner grip
+              }
             }
             CadForEachPolylineArcMidGrip(m_State, selected.index,
-                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); });
+                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); gripShapes.push_back(1); });
             CadForEachPolylineEdgeMidGrip(m_State, selected.index,  // issue #1624: edge stretch grips
-                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); });
+                [&](int, float x, float y, float z) { grips.push_back({x, y, z}); gripShapes.push_back(1); });
           }
           break;
         }
@@ -1557,11 +1560,19 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
           painter.drawPolyline(s.data(), static_cast<int>(s.size()));
         }
       }
+      const bool darkTheme = !qApp->property("cadLightTheme").toBool();
+      const QColor amber = darkTheme ? QColor("#f29b44") : QColor("#b5600a");
+      const QColor amberRim = darkTheme ? QColor("#ffe2be") : QColor("#ffffff");
+      const QColor hotFill = QColor("#ff7b29");
+      const QColor halo = darkTheme ? QColor(10, 15, 20, 220) : QColor(255, 255, 255, 220);
+      painter.setRenderHint(QPainter::Antialiasing, true);
       for (std::size_t i = 0; i < grips.size(); ++i) {
-        float x = 0.f, y = 0.f;
+        float fx = 0.f, fy = 0.f;
         gripCamera.WorldToScreen(grips[i].x, grips[i].y, grips[i].z,
-            static_cast<float>(width()), static_cast<float>(height()), &x, &y);
-        if (!std::isfinite(x) || !std::isfinite(y)) continue;
+            static_cast<float>(width()), static_cast<float>(height()), &fx, &fy);
+        if (!std::isfinite(fx) || !std::isfinite(fy)) continue;
+        const qreal x = std::floor(fx) + 0.5;
+        const qreal y = std::floor(fy) + 0.5;
         const int gripId = i < gripIds.size() ? gripIds[i] : static_cast<int>(i);
         const int shape = i < gripShapes.size() ? gripShapes[i] : 0;
         const bool entityHot = m_State.entityGripMoveActive && m_State.entityGripType == selected.type &&
@@ -1572,15 +1583,34 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
             m_State.mtextGripAnnotationIndex == selected.index &&
             m_State.mtextGripCorner == (grips.size() == 1 ? 4 : static_cast<int>(i));
         const bool hot = entityHot || dimHot || mtextHot;
-        painter.setPen(QPen(Qt::white, 1));
-        painter.setBrush(hot ? QColor("#f57842") : QColor("#3b82f6"));
         if (shape == 1) {
-          painter.drawEllipse(QPointF(x, y), 4.5, 4.5);
+          // Round midpoint grip: dark separation halo + crisp solid amber disc with warm rim.
+          const qreal r = hot ? 4.5 : 3.5;
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(halo);
+          painter.drawEllipse(QPointF(x, y), r + 1.6, r + 1.6);
+          painter.setPen(QPen(hot ? Qt::white : amberRim, 1.1));
+          painter.setBrush(hot ? hotFill : amber);
+          painter.drawEllipse(QPointF(x, y), r, r);
         } else if (shape == 2) {
-          const std::array<QPointF, 3> tri{QPointF(x, y - 6), QPointF(x - 5.5, y + 4), QPointF(x + 5.5, y + 4)};
+          // Triangle PI grip: dark halo + solid amber triangle with bright rim.
+          const std::array<QPointF, 3> outerTri{QPointF(x, y - 7.5), QPointF(x - 7.0, y + 5.2), QPointF(x + 7.0, y + 5.2)};
+          const std::array<QPointF, 3> tri{QPointF(x, y - 5.5), QPointF(x - 5.2, y + 3.8), QPointF(x + 5.2, y + 3.8)};
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(halo);
+          painter.drawPolygon(outerTri.data(), static_cast<int>(outerTri.size()));
+          painter.setPen(QPen(hot ? Qt::white : amberRim, 1.1));
+          painter.setBrush(hot ? hotFill : amber);
           painter.drawPolygon(tri.data(), static_cast<int>(tri.size()));
         } else {
-          painter.drawRect(QRectF(x - 4, y - 4, 8, 8));
+          // Pixel-snapped square corner/endpoint grip: dark halo + solid amber square + bright warm rim.
+          const qreal half = hot ? 5.0 : 4.0;
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(halo);
+          painter.drawRoundedRect(QRectF(x - half - 1.5, y - half - 1.5, (half + 1.5) * 2.0, (half + 1.5) * 2.0), 2.5, 2.5);
+          painter.setPen(QPen(hot ? Qt::white : amberRim, 1.15));
+          painter.setBrush(hot ? hotFill : amber);
+          painter.drawRoundedRect(QRectF(x - half, y - half, half * 2.0, half * 2.0), 1.5, 1.5);
         }
       }
     }
@@ -2910,14 +2940,7 @@ void EditorViewport::RefreshCommandCursor() {
 
 void EditorViewport::StartViewAnimationClock() {
   m_ViewAnimClock.start();
-  m_ViewAnimTimer.start();
-}
-
-void EditorViewport::StepViewAnimation() {
-  if (!m_State.viewAnimActive) { m_ViewAnimTimer.stop(); return; }
-  CadTickViewAnimation(m_State, static_cast<float>(m_ViewAnimClock.restart()) / 1000.f);
-  if (!m_State.viewAnimActive) m_ViewAnimTimer.stop();
-  update();
+  if (!m_ViewAnimTimer.isActive()) m_ViewAnimTimer.start();
 }
 
 // A click on a viewport's frame selects it; Shift adds or removes it. Any other click on the sheet clears them.
