@@ -503,7 +503,7 @@ static bool UcsFromObjectPick(const AppCommandState& st, const ray3d::Vec3& pick
       const ray3d::Vec3 c = storageToWorld(e.cx, e.cy, e.z);
       // The ellipse's own major axis beats the pick direction here: it is an intrinsic property of
       // the entity, so the resulting frame does not depend on where the user happened to click.
-      if (!UcsAlignedToDirection(c, ray3d::Vec3{static_cast<double>(e.majVx), static_cast<double>(e.majVy), 0.0},
+      if (!UcsAlignedToDirection(c, ucs::UcsVectorToWorld(CurvePlane(e), {e.majVx, e.majVy, 0.0}),
                                  out)) {
         log.push_back("UCS Object - that ellipse has no major axis to align to.");
         return false;

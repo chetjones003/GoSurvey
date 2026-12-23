@@ -17,7 +17,7 @@ std::vector<double> FeatureLineStations(const Alignment& a, double interval, dou
   }
   // A station every `interval` along the alignment, when an interval is given.
   if (interval > 0.0 && std::isfinite(interval)) {
-    for (double s = 0.0; s < length; s += interval) out.push_back(s);
+    for (int k = 0; k * interval < length; ++k) out.push_back(k * interval);
   }
   // Each curve is subdivided so the chord between neighbours sits within the tolerance of the arc (REQ-498.1).
   for (size_t i = 0; i < a.Entities().size(); ++i) {

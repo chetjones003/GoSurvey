@@ -402,10 +402,12 @@ TEST_CASE("A profile round a curve breaks at every line it bows over", "[handmat
     }
   const TinSurfaceQuery ask(xyz, faces);
   Tally breaks("breaks");
-  for (int k = 0; k < 120; ++k) {
-    const double r = k < 60 ? 9.752 + 0.3006 * k : 10.002 + 0.3 * (k - 60), cx = 30.0;
+  for (int k = 0; k < 180; ++k) {
+    // The last sixty are placed so that only the bow of a piece reaches the next cell of the triangle index.
+    const double r = k < 60 ? 9.752 + 0.3006 * k : k < 120 ? 10.002 + 0.3 * (k - 60) : 6.031 + 0.0015 * (k - 120), cx = 30.0;
+    const double south = k < 120 ? 0.25 : 1.0;
     alignment::Alignment a;
-    REQUIRE(a.AppendTangent({cx - r, 0.25}, 0.0, 1e-3));
+    REQUIRE(a.AppendTangent({cx - r, south}, 0.0, 1e-3));
     REQUIRE(a.AppendCurveByDelta(r, kPi, true));
     std::vector<alignment::GroundPoint> samples;
     std::string err;
@@ -413,7 +415,7 @@ TEST_CASE("A profile round a curve breaks at every line it bows over", "[handmat
     alignment::AddGroundBreaks(a, xyz, faces, [&](double x, double y, double* z) { return ask.elevationAt(x, y, z); }, &samples);
     std::vector<double> want;
     for (const double row : rows) {
-      const double up = (row - 0.251) / r;
+      const double up = (row - south - 1e-3) / r;
       if (up > 0.0 && up < 1.0) want.insert(want.end(), {1e-3 + r * std::asin(up), 1e-3 + r * (kPi - std::asin(up))});
     }
     for (int i = 0; i <= kAcross; ++i)

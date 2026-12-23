@@ -7,7 +7,7 @@ Reports mass properties for every solid in the drawing, at unit density (mass = 
 
 For each solid the command log lists:
 
-- volume, surface area and centroid
+- volume, surface area and centroid, in drawing (world) coordinates
 - inertia tensor about the centroid and about the world origin
 - principal moments and principal axes
 

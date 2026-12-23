@@ -520,8 +520,9 @@ void CadReportSolids(const AppCommandState& st, std::vector<std::string>& log) {
     log.push_back(buf);
     if (mp.valid && mp.centroidValid) {
       char cbuf[220];
-      PrintRounded(cbuf, sizeof(cbuf), "       centroid (%.4f, %.4f, %.4f)", mp.centroid.x,
-                    mp.centroid.y, mp.centroid.z);
+      PrintRounded(cbuf, sizeof(cbuf), "       centroid (%.4f, %.4f, %.4f)",
+                    CadCoord::WorldXFromLocal(st, mp.centroid.x), CadCoord::WorldYFromLocal(st, mp.centroid.y),
+                    mp.centroid.z);
       log.push_back(cbuf);
     }
     if (mp.valid && mp.inertiaValid) {
@@ -591,9 +592,12 @@ void CadReportMassProperties(const AppCommandState& st, std::vector<std::string>
       continue;
     }
     char vbuf[320];
-    PrintRounded(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid (%.6f, %.6f, %.6f)%s",
-                  mp.volume, mp.surfaceArea, mp.centroid.x, mp.centroid.y, mp.centroid.z,
-                  mp.centroidValid ? "" : " — centroid unavailable");
+    if (mp.centroidValid)
+      PrintRounded(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid (%.6f, %.6f, %.6f)", mp.volume,
+                    mp.surfaceArea, CadCoord::WorldXFromLocal(st, mp.centroid.x),
+                    CadCoord::WorldYFromLocal(st, mp.centroid.y), mp.centroid.z);
+    else
+      PrintRounded(vbuf, sizeof(vbuf), "       volume %.6f  area %.6f  centroid unavailable", mp.volume, mp.surfaceArea);
     log.push_back(vbuf);
     if (!mp.inertiaValid) {
       log.push_back("       inertia about centroid: unavailable (face shape not covered in this increment).");
@@ -605,7 +609,8 @@ void CadReportMassProperties(const AppCommandState& st, std::vector<std::string>
                   mp.Ixx, mp.Iyy, mp.Izz, mp.Ixy, mp.Ixz, mp.Iyz);
     log.push_back(ibuf);
     // Also show tensor about world origin as a demonstration of parallel-axis.
-    const brep::InertiaTensor Io = brep::InertiaAboutPoint(mp, ray3d::Vec3{0, 0, 0});
+    const brep::InertiaTensor Io = brep::InertiaAboutPoint(
+        mp, ray3d::Vec3{-CadCoord::WorldOriginX(st), -CadCoord::WorldOriginY(st), 0});
     char obuf[420];
     PrintRounded(obuf, sizeof(obuf),
                   "       inertia about world origin: Ixx %.6f Iyy %.6f Izz %.6f Ixy %.6f Ixz %.6f Iyz %.6f",

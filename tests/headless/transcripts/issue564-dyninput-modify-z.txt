@@ -59,9 +59,8 @@ DYN 2
 DYNKEY ENTER
 DYN @10,0
 DYNKEY ENTER
-# A relative point with no dz lands on the work plane exactly as before this change; what matters
-# here is that the Z typed for the first point does not ride along into the second.
-EXPECT LINEXYZ 3 0 30 2 10 30 0
+# A relative point with no dz is level with the point it is measured from, as in AutoCAD (issue #1908).
+EXPECT LINEXYZ 3 0 30 2 10 30 2
 ESC
 
 # --- PIPERUN: point prompts get the same boxes (it had a single field), and `@` is relative to the

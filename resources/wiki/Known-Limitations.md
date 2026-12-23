@@ -63,10 +63,6 @@ available (issue #1019). `POINT` is a CAD marker, not a survey point — use `CR
   shows too large by the drawing scale. Import the block again to correct it.
 - A block's text is picked by its linework or insertion point, not by the text itself.
 
-### Inquiry
-
-`MASSPROP`. `AREA`, `DIST`, and `LIST` are available (issue #1019 for AREA and LIST).
-
 ### View
 
 `DVIEW` · multiple model-space viewports · isometric view

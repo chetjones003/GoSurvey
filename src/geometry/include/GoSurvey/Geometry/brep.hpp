@@ -1133,7 +1133,7 @@ struct MassProperties {
   ///
   /// **`centroidValid` is a SECOND flag on purpose, and can be false while \ref valid is true.**
   /// The centroid's integrator covers fewer face shapes than the volume's in this increment: a face
-  /// carrying a general trim loop, a `Nurbs` surface, a hole, or a boundary edge that is an
+  /// carrying a general trim loop, a `Nurbs` surface, a hole in a curved face, or a boundary edge that is an
   /// `Ellipse` or an `Intersection` curve makes the centroid unavailable while leaving the volume
   /// and surface area exactly as trustworthy as they were. One flag would have forced a choice
   /// between suppressing two good figures and reporting a third that was not computed.

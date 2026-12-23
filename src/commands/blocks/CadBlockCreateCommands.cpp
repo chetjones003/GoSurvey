@@ -61,14 +61,10 @@ static bool CommitBlockCreateFromState(AppCommandState& st, std::vector<std::str
   CadBlockDefinition def;
   def.name = name;
   def.description = StringUtil::trimCopy(std::string(st.blockCreateDescription));
-  def.baseX = bx;
-  def.baseY = by;
-  def.baseZ = bz;
   std::string unitStr = StringUtil::trimCopy(std::string(st.blockCreateUnits));
   if (unitStr.empty()) unitStr = CadDrawingInsUnitsName(st.drawing.drawingInsUnits);
   def.units = unitStr;
   CaptureSelectionInto(st, &def.content, bx, by, bz, &log, "BLOCK");
-  CadBlockBakeBasePoint(&def);
   for (const CadBlockNested& n : def.content.nested) {
     if (CadBlockWouldCycle(st.drawing.blockDefs, def.name, n.defName)) {
       log.push_back("BLOCK \u2014 refused: nested block would create a circular reference.");

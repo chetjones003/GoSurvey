@@ -8,6 +8,7 @@
 #include "CadCommandsInternal.hpp"
 #include <GoSurvey/Document/EntityKindEdit.hpp>
 #include <GoSurvey/Document/EntityKindSnap.hpp>
+#include <GoSurvey/Document/cadblockentities.hpp>
 #include <GoSurvey/Geometry/curveintersect.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
@@ -191,14 +192,14 @@ struct Cutters {
   std::vector<TiltedCutter> tilted;
 };
 
-void CollectTilted(const AppCommandState& st, EntityKind kind, std::size_t i, Cutters* out) {
-  if (kind == EntityKind::Circle && !CircleIsFlat(st.drawing.userCircleNormals, i)) {
-    const CadCircleRecord c = st.drawing.circle(i);
+void CollectTilted(const CadDrawingEntityStore& d, EntityKind kind, std::size_t i, Cutters* out) {
+  if (kind == EntityKind::Circle && !CircleIsFlat(d.userCircleNormals, i)) {
+    const CadCircleRecord c = d.circle(i);
     double nx = 0.0, ny = 0.0, nz = 1.0;
-    CircleNormalAt(st.drawing.userCircleNormals, i, &nx, &ny, &nz);
+    CircleNormalAt(d.userCircleNormals, i, &nx, &ny, &nz);
     out->tilted.push_back({CurvePlane(c.cx, c.cy, c.cz, nx, ny, nz), curveisect::MakeCircle(0.0, 0.0, c.r)});
   } else if (kind == EntityKind::Arc) {
-    const CadArc& a = st.drawing.userArcs[i];
+    const CadArc& a = d.userArcs[i];
     if (!IsFlatNormal(a.nx, a.ny, a.nz))
       out->tilted.push_back({CurvePlane(a), curveisect::MakeArc(0.0, 0.0, a.r, a.startRad, a.sweepRad)});
   }
@@ -209,7 +210,6 @@ void CollectCutters(const AppCommandState& st, const SelectedEntity& target, con
   std::vector<doc::EntitySnapChord> chords;
   std::vector<doc::EntityIntersectionCurve> curves;
   std::vector<ray3d::Vec3> pts;
-  std::vector<CadBlockWorldSeg> blockSegs;
   doc::ForEachDocumentKind([&](EntityKind kind) {
     if (kind != EntityKind::Line && kind != EntityKind::Polyline && kind != EntityKind::Circle &&
         kind != EntityKind::Arc && kind != EntityKind::Ellipse && kind != EntityKind::Spline &&
@@ -235,13 +235,24 @@ void CollectCutters(const AppCommandState& st, const SelectedEntity& target, con
           continue;
       }
       if (kind == EntityKind::BlockRef) {
-        blockSegs.clear();
-        const EntityAttributes refAttr = attrs && i < attrs->size() ? (*attrs)[i] : EntityAttributes{};
-        CadBlockCollectWorldLines(st.drawing.blockDefs, st.drawing.cadBlockRefs[i], refAttr, &blockSegs);
-        for (const CadBlockWorldSeg& s : blockSegs) {
-          const CadLayerRow* layer = FindDrawingLayerRowCi(st, s.attr.layer);
-          if (!layer || (layer->on && !layer->frozen))
-            out->segs.push_back({{s.x0, s.y0, s.z0}, {s.x1, s.y1, s.z1}});
+        CadDrawingEntityStore inside;
+        CadBlockCollectWorldEntities(st.drawing.blockDefs, st.drawing.cadBlockRefs[i],
+                                     attrs && i < attrs->size() ? (*attrs)[i] : EntityAttributes{}, &inside);
+        for (const EntityKind part : {EntityKind::Line, EntityKind::Polyline, EntityKind::Circle, EntityKind::Arc, EntityKind::Ellipse}) {
+          const std::vector<EntityAttributes>& partAttrs = *doc::EntityAttrsForKind(inside, part);
+          for (std::size_t k = 0; k < partAttrs.size(); ++k) {
+            const CadLayerRow* layer = FindDrawingLayerRowCi(st, partAttrs[k].layer);
+            if (layer && (!layer->on || layer->frozen))
+              continue;
+            chords.clear();
+            curves.clear();
+            doc::CollectEntityIntersectionShapes(inside, EntityRef{part, static_cast<int>(k)}, &chords, &curves);
+            for (const doc::EntitySnapChord& c : chords)
+              out->segs.push_back({c.a, c.b});
+            for (const doc::EntityIntersectionCurve& c : curves)
+              out->conics.push_back(c.k);
+            CollectTilted(inside, part, k, out);
+          }
         }
         continue;
       }
@@ -259,7 +270,7 @@ void CollectCutters(const AppCommandState& st, const SelectedEntity& target, con
         out->segs.push_back({c.a, c.b});
       for (const doc::EntityIntersectionCurve& k : curves)
         out->conics.push_back(k.k);
-      CollectTilted(st, kind, i, out);
+      CollectTilted(st.drawing, kind, i, out);
     }
   });
 }

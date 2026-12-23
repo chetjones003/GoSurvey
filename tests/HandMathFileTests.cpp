@@ -20,6 +20,7 @@
 #include "HandMathJob.hpp"
 #include "HandMathShapes.hpp"
 #include "LandXmlIo.hpp"
+#include "SurveyCsv.hpp"
 
 namespace {
 
@@ -270,6 +271,81 @@ TEST_CASE("Tilted, upside-down and tall ellipses survive a DWG and a DXF", "[han
       };
       CHECK(apart(0.5, 0.5) < 1e-8);
       CHECK(std::min(apart(0.0, 0.0) + apart(0.25, 0.25), apart(0.0, 1.0) + apart(0.25, 0.75)) < 1e-8);
+    }
+  }
+}
+
+TEST_CASE("Point files are read as written and written back rounded the way it is done by hand", "[handmath][files][csv][issue1908]") {
+  const Folder folder;
+  // Hundred-thousandths, so four places have to be rounded; every other one is a dead half.
+  struct Shot { long long e, n, z; };
+  std::vector<Shot> shots;
+  long long number = 0;
+  for (const handmath::Course& c : handmath::kCourses) {
+    const long long k = ++number % 2 ? 5 : (number * 37) % 100;
+    shots.push_back({c.e * 100 + k, -(c.n * 100 + k), (c.dE % 5000000) * 100 + k});
+  }
+  shots.push_back({5, -5, 4});        // 0.0001, -0.0001, 0.0000
+  shots.push_back({-4, 99995, -1});   // no minus sign on a zero; the carry runs up to 1.0000
+  const auto five = [](long long v) {
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%s%lld.%05lld", v < 0 ? "-" : "", std::llabs(v) / 100000, std::llabs(v) % 100000);
+    return std::string(buf);
+  };
+  const auto four = [](long long v) {  // half up, away from zero
+    const long long r = (std::llabs(v) + 5) / 10;
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%s%lld.%04lld", v < 0 && r ? "-" : "", r / 10000, r % 10000);
+    return std::string(buf);
+  };
+  for (const int layout : {0, 1, 2, 3}) {
+    const bool numbered = layout < 2, northFirst = layout == 0 || layout == 2;
+    std::string given, want;
+    for (size_t i = 0; i < shots.size(); ++i) {
+      const Shot& s = shots[i];
+      const std::string id = numbered ? std::to_string(i + 1) + "," : "", tail = numbered ? ",PIN\n" : "\n";
+      const long long first = northFirst ? s.n : s.e, second = northFirst ? s.e : s.n;
+      given += id + five(first) + "," + five(second) + "," + five(s.z) + tail;
+      want += id + four(first) + "," + four(second) + "," + four(s.z) + tail;
+    }
+    for (const double origin : {0.0, 13400000.0}) {
+      INFO("layout " << layout << ", origin " << origin);
+      AppCommandState st;
+      st.documents.resize(2);
+      st.activeDrawingIdx = 1;
+      st.drawing.worldDocumentOriginX = origin;
+      st.drawing.worldDocumentOriginY = origin / 2;
+      const std::string in = (folder.path / "in.csv").string(), out = (folder.path / "out.csv").string();
+      std::ofstream(in, std::ios::binary | std::ios::trunc) << given;
+      std::snprintf(st.surveyImportCsvPath, sizeof(st.surveyImportCsvPath), "%s", in.c_str());
+      std::snprintf(st.surveyExportCsvPath, sizeof(st.surveyExportCsvPath), "%s", out.c_str());
+      st.surveyImportCsvLayoutIdx = st.surveyExportCsvLayoutIdx = layout;
+      st.surveyImportCsvSkipFirstRow = st.surveyExportCsvWriteHeader = false;
+      std::vector<std::string> log;
+      REQUIRE(SurveyCsvImportFile(st, log));
+      REQUIRE(st.drawing.surveyPoints.size() == shots.size());
+      handmath::Tally place("points read");
+      for (size_t i = 0; i < shots.size(); ++i) {
+        const SurveyPoint& p = st.drawing.surveyPoints[i];
+        const std::string what = "point " + std::to_string(i + 1);
+        place.Near(p.easting + st.drawing.worldDocumentOriginX, shots[i].e / 1e5, 1e-8, what + " E");
+        place.Near(p.northing + st.drawing.worldDocumentOriginY, shots[i].n / 1e5, 1e-8, what + " N");
+        place.Near(p.elevation, shots[i].z / 1e5, 1e-10, what + " Z");
+      }
+      place.Finish(600);
+      REQUIRE(SurveyCsvExportFile(st, log));
+      std::ifstream file(out, std::ios::binary);
+      const std::string got((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+      size_t at = 0, wrong = 0;
+      std::string firstWrong;
+      for (size_t from = 0; from < want.size(); from = want.find('\n', from) + 1) {
+        const std::string a = want.substr(from, want.find('\n', from) - from), b = at < got.size() ? got.substr(at, got.find('\n', at) - at) : "";
+        if (a != b && wrong++ == 0) firstWrong = "wrote " + b + ", by hand " + a;
+        at += b.size() + 1;
+      }
+      INFO(wrong << " lines wrong; " << firstWrong);
+      CHECK(wrong == 0);
+      CHECK(at == got.size());
     }
   }
 }

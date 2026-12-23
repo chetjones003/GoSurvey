@@ -232,8 +232,9 @@ const char* Name(How h) { return h == How::Chosen ? "chosen edges" : h == How::C
 struct Place {
   bool paper;
   double e, n, tolerance;
+  bool block = false;  ///< What cuts is inside a block.
 };
-const Place kPlaces[] = {{false, 0, 0, 1e-8}, {false, 2103403.776, 13402957.25, 2e-5}, {true, 0, 0, 1e-8}};
+const Place kPlaces[] = {{false, 0, 0, 1e-8}, {false, 2103403.776, 13402957.25, 2e-5}, {true, 0, 0, 1e-8}, {false, 0, 0, 1e-8, true}};
 
 /// Where the pick's object heads there, to draw a trim line along it.
 void Along(const Shape& s, double x, double y, double* dx, double* dy) {
@@ -286,6 +287,14 @@ void Run(const Case& c, How how, bool backwards, const Place& place, Tally& tall
     return k;
   };
   for (const Shape& s : c.cutters) edges.push_back(t.Draw(s));
+  if (place.block) {
+    for (size_t i = 0; i < edges.size(); ++i) t.st.selection.push_back({edges[i].first, index(i)});
+    char line[] = "BLOCK EDGES, 12.5, -7.25";
+    ProcessCommandLineSubmit(line, sizeof(line), t.st, t.log);
+    REQUIRE(t.st.drawing.cadBlockRefs.size() == 1);
+    t.st.selection.clear();
+    edges = {{SelectedEntity::Type::BlockRef, PaperEntityRef::Type::Line}};
+  }
   const std::vector<Shape> before = t.All();
   const size_t circlesBefore = place.paper ? t.Sheet().paperCircles.size() / 3 : t.st.drawing.circleCount();
   const double x = c.x + place.e, y = c.y + place.n;
@@ -346,7 +355,7 @@ void Run(const Case& c, How how, bool backwards, const Place& place, Tally& tall
     return;
   }
   tally.Off(std::fabs(circles - (c.given[0].kind == 'C' ? 1.0 : 0.0)), 0.0, what + ", circles used up");
-  for (const Shape& s : c.cutters)
+  for (const Shape& s : place.block ? std::vector<Shape>{} : c.cutters)
     for (const Shape& d : Drawn(s))
       if (d.kind != 'C') want.push_back(d);
   Compare(tally, got, want, place.tolerance, what);
@@ -354,11 +363,12 @@ void Run(const Case& c, How how, bool backwards, const Place& place, Tally& tall
 
 void RunAll(bool trim, How how, int atLeast) {
   for (const Place& place : kPlaces) {
-    Tally tally(std::string(trim ? "TRIM, " : "EXTEND, ") + Name(how) + (place.paper ? ", sheet" : place.e ? ", far from the origin" : ", model"));
+    if (place.block && !trim) continue;  // EXTEND does not look inside blocks
+    Tally tally(std::string(trim ? "TRIM, " : "EXTEND, ") + Name(how) + (place.paper ? ", sheet" : place.block ? ", by a block" : place.e ? ", far from the origin" : ", model"));
     for (const Case& c : TheKey().cases)
       if (c.trim == trim)
         for (const bool backwards : {false, true}) Run(c, how, backwards, place, tally);
-    tally.Finish(atLeast);
+    tally.Finish(place.block ? atLeast * 3 / 4 : atLeast);  // the cutters inside a block are not looked at
   }
 }
 

@@ -1008,22 +1008,6 @@ inline void BlockRotationMatrix(const CadBlockXform& x, double m[3][3]) {
   m[2][0] = sa * sc - ca * sb * cc;  m[2][1] = sa * cc + ca * sb * sc;  m[2][2] = ca * cb;
 }
 
-/// Euler angles of a proper rotation \p m in the \ref BlockRotationMatrix convention.
-inline void BlockEulerFromMatrix(const double m[3][3], CadBlockXform* x) {
-  const double sb = std::clamp(m[0][2], -1.0, 1.0);
-  const double b = std::asin(sb);
-  double a = 0.0, c = 0.0;
-  if (std::fabs(sb) < 1.0 - 1e-12) {
-    a = std::atan2(-m[1][2], m[2][2]);
-    c = std::atan2(-m[0][1], m[0][0]);
-  } else {
-    a = std::atan2(m[2][1], m[1][1]);  // gimbal lock: fold the Z turn into X
-  }
-  x->rotX = a;
-  x->rotY = b;
-  x->rotZ = c;
-}
-
 /// Exact 3D AABB of the elliptical span `C + U cos t + V sin t` for t in [start, start + sweep].
 inline void ExpandBoundsWithEllipse3d(EntityBounds3d& b, const ray3d::Vec3& c, const ray3d::Vec3& u,
                                       const ray3d::Vec3& v, double start, double sweep) {
@@ -1408,7 +1392,7 @@ inline bool TransformBlockRef(CadDrawingEntityStore& store, std::size_t index, c
         m[i][0] = -m[i][0];
       x.sx = -x.sx;
     }
-    entityops_detail::BlockEulerFromMatrix(m, &x);
+    cadblock_detail::EulerXYZFromMatrix(m, &x);
   }
   if (xf.scale() != 1.0) {
     const double s = xf.scale();
