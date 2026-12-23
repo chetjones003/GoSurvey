@@ -391,6 +391,19 @@ TEST_CASE("Shift+click in TRIM extends to where hand math does", "[handmath][tri
   RunAll(false, How::Click, 1500);
 }
 
+TEST_CASE("EXTEND never carries an arc round onto itself", "[handmath][trims][issue1908]") {
+  // Three quarters of a circle of 10, ending at (0,-10). What it can meet before its own start lies between 270 and 360
+  // degrees; a line across it at 135 degrees is met only after a full turn.
+  constexpr double kPi = 3.14159265358979323846;
+  for (const bool ahead : {true, false}) {
+    Table t(false, 0, 0);
+    t.Draw({'A', false, {0, 0, 10, 0, 1.5 * kPi}, {}});
+    t.Draw({'L', false, ahead ? std::vector<double>{5, -5, 9, -9} : std::vector<double>{-5, 5, -9, 9}, {}});
+    CadExtendEntityAt(t.st, -0.5, -std::sqrt(100 - 0.25), t.log);
+    CHECK(std::fabs(t.st.drawing.userArcs.at(0).sweepRad - (ahead ? 1.75 : 1.5) * kPi) < 1e-12);
+  }
+}
+
 TEST_CASE("TRIM ends exactly on a spline", "[handmath][trims][issue1908]") {
   for (const bool arc : {false, true}) {
     Table t(false, 0, 0);

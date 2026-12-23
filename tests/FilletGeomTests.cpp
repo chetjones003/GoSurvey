@@ -111,3 +111,11 @@ TEST_CASE("FILLET: parallel lines get a half circle that bulges away from them",
   CHECK(SolveParallelCap(a, Line(20, 3, 30, 3), {9, 0}, &c) == FilletFit::TooLarge);
   CHECK(SolveParallelCap(a, Line(2, 0, 14, 0), {1, 0}, &c) == FilletFit::NoCorner);
 }
+
+TEST_CASE("FILLET: a pick just off a line's end is brought back onto the line", "[fillet][req103]") {
+  // A line 10 long whose corner is 5 past its end. Picked at 16 it is still the drawn part, from 0 to 10, that is kept.
+  const FilletCurve line = Line(0, 0, 10, 0);
+  CHECK(FilletPickSense(line, {15, 0}, {16, 0}) == -1.0);
+  CHECK(FilletPickSense(line, {-5, 0}, {-6, 0}) == 1.0);
+  CHECK(FilletPickSense(line, {4, 0}, {3, 1}) == -1.0);
+}
