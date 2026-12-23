@@ -300,12 +300,11 @@
     std::weak_ptr<const CadTin> builtFrom;
     WatershedResult analysis;
     std::vector<float> basinOutlines;
-    std::vector<float> waterDropLines;
-    std::vector<float> catchmentLines;
   };
   std::vector<SurfaceWatershedCacheEntry> surfaceWatershedCache;
   std::vector<double> lastWaterDropPathXyz;
   std::vector<double> lastCatchmentPathXyz;
+  std::vector<std::vector<double>> lastCatchmentRings;  ///< The same outline as closed rings, for CATCHMENT EXTRACT.
   /// GL_LINES preview rebuilt each display pass from the last* paths. Not tied to TIN identity, so
   /// a REQ-069 rebuild cannot erase a water-drop the user just computed (REQ-133).
   std::vector<float> waterDropPreviewLines;

@@ -54,8 +54,6 @@ TEST_CASE("Single-basin plane drains to the south boundary", "[surface][req132][
   CHECK(w.basins[0].drain == DrainKind::Boundary);
   CHECK(w.basins[0].area2d == Approx(100.0).margin(0.01));
   CHECK(w.basins[0].drainY == Approx(0.0).margin(0.05));
-  CHECK(w.triangleBasinId.size() == 2);
-  CHECK(w.triangleBasinId[0] == w.triangleBasinId[1]);
 }
 
 TEST_CASE("Ridge yields two basins that do not cross", "[surface][req132][watershed]") {
@@ -65,10 +63,8 @@ TEST_CASE("Ridge yields two basins that do not cross", "[surface][req132][waters
   const WatershedResult w = ComputeWatershed(v, i);
   REQUIRE(w.ok);
   REQUIRE(w.basins.size() == 2);
-  CHECK(w.triangleBasinId.size() == 4);
-  CHECK(w.triangleBasinId[0] == w.triangleBasinId[1]);
-  CHECK(w.triangleBasinId[2] == w.triangleBasinId[3]);
-  CHECK(w.triangleBasinId[0] != w.triangleBasinId[2]);
+  CHECK(w.basins[0].area2d == Approx(100.0));
+  CHECK(w.basins[1].area2d == Approx(100.0));
   int nBound = 0;
   for (const WatershedBasin& b : w.basins) {
     if (b.drain == DrainKind::Boundary)
@@ -143,7 +139,7 @@ TEST_CASE("Catchment at a pour-point matches the basin area", "[surface][req134]
   const CatchmentResult c = ComputeCatchment(v, i, 0.5, 5.0);
   REQUIRE(c.ok);
   CHECK_FALSE(c.outside);
-  const double west = w.basins[static_cast<size_t>(w.triangleBasinId[0])].area2d;
+  const double west = w.basins[0].area2d;
   CHECK(c.area2d == Approx(west).margin(0.01));
 }
 

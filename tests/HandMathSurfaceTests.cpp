@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <GoSurvey/Geometry/brep.hpp>
+#include <GoSurvey/Survey/AlignmentGroundModel.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 #include <GoSurvey/Terrain/surfacestats.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
@@ -20,9 +21,13 @@
 
 #include "CadCommands.hpp"
 #include "HandMath.hpp"
+#include "HandMathJob.hpp"
 
 namespace {
 
+using handmath::After;
+using handmath::Job;
+using handmath::Tally;
 using handmath::Typed;
 
 struct Mark { double station, z; };
@@ -86,84 +91,6 @@ const std::vector<Ground>& Grounds() {
   return all;
 }
 
-struct Tally {
-  const char* name;
-  int checked = 0, wrong = 0;
-  double worst = 0.0;
-  std::string first;
-  explicit Tally(const char* n) : name(n) {}
-  bool Near(double got, double want, double tolerance, const std::string& where) {
-    ++checked;
-    const double off = std::fabs(got - want);
-    worst = std::max(worst, std::isnan(off) ? HUGE_VAL : off / tolerance);
-    if (off <= tolerance) return true;
-    char buf[200];
-    std::snprintf(buf, sizeof(buf), "\n  %s: got %.10f, by hand %.10f", where.c_str(), got, want);
-    if (wrong++ < 4) first += buf;
-    return false;
-  }
-  void Finish(int atLeast) const {
-    INFO(name << ": wrong " << wrong << " of " << checked << ", worst " << worst << " of the tolerance" << first);
-    CHECK(wrong == 0);
-    CHECK(checked >= atLeast);
-  }
-};
-
-/// The number after \p label in \p text, or NaN.
-double After(const std::string& text, const std::string& label) {
-  const size_t at = text.find(label);
-  return at == std::string::npos ? NAN : std::strtod(text.c_str() + at + label.size(), nullptr);
-}
-
-struct Job {
-  AppCommandState st;
-  std::vector<std::string> log;
-  long long ox = 0, oy = 0;  // the drawing's origin, thousandths
-
-  double X(long long mils) const { return static_cast<double>(mils - ox) / 1000.0; }
-  double Y(long long mils) const { return static_cast<double>(mils - oy) / 1000.0; }
-
-  std::string Run(const std::string& text) {
-    char buf[256];
-    std::snprintf(buf, sizeof(buf), "%s", text.c_str());
-    log.clear();
-    ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
-    std::string all;
-    for (const std::string& l : log) all += l + "\n";
-    return all;
-  }
-
-  explicit Job(const Ground& g) {
-    st.displayLinearPrecision = 8;
-    if (g.shots[0][0] > 1000000000) {
-      ox = g.shots[0][0] / 1000000 * 1000000;
-      oy = g.shots[0][1] / 1000000 * 1000000;
-    }
-    st.drawing.worldDocumentOriginX = static_cast<double>(ox) / 1000.0;
-    st.drawing.worldDocumentOriginY = static_cast<double>(oy) / 1000.0;
-    CadSurface s;
-    s.name = "Ground";
-    for (const auto& p : g.shots)
-      s.addedPointXyz.insert(s.addedPointXyz.end(), {X(p[0]), Y(p[1]), static_cast<double>(p[2]) / 1000.0});
-    if (g.breakline[0] >= 0) {
-      const auto &a = g.shots[static_cast<size_t>(g.breakline[0])], &b = g.shots[static_cast<size_t>(g.breakline[1])];
-      st.drawing.pushLine(CadLineRecord{X(a[0]), Y(a[1]), static_cast<double>(a[2]) / 1000.0, X(b[0]), Y(b[1]),
-                                        static_cast<double>(b[2]) / 1000.0});
-      EntityAttributes attrs;
-      attrs.id = 700;
-      st.drawing.userLineAttrs.push_back(attrs);
-      CadSurfaceBreakline line;
-      line.entityId = 700;
-      s.breaklines.push_back(line);
-    }
-    st.drawing.cadSurfaces.push_back(std::move(s));
-    st.drawing.cadSurfaceAttrs.resize(1);
-    st.drawing.cadSurfaceAttrs[0].id = 900;
-    Run("SURFACEREBUILD");
-  }
-  const CadTin* Tin() const { return st.drawing.cadSurfaces[0].tin.get(); }
-};
-
 std::string Where(size_t surface, size_t item) { return "surface " + std::to_string(surface) + " item " + std::to_string(item); }
 
 /// How far a height can move when a coordinate 13.4 million feet out moves by a double's last place there (2e-9 ft).
@@ -175,7 +102,7 @@ TEST_CASE("Surfaces have the hand-math triangles, areas and grades", "[handmath]
   Tally area("areas"), grade("grades"), shown("SURFACESTATS");
   for (size_t i = 0; i < Grounds().size(); ++i) {
     const Ground& g = Grounds()[i];
-    Job job(g);
+    Job job(g.shots, g.breakline);
     REQUIRE(job.Tin());
     const SurfaceStats s = ComputeSurfaceStats(job.Tin()->vertsXyz, job.Tin()->indices, 0);
     INFO("surface " << i);
@@ -229,7 +156,7 @@ TEST_CASE("Spot elevations, grades and falls match hand math", "[handmath][surfa
   int off = 0;
   for (size_t i = 0; i < Grounds().size(); ++i) {
     const Ground& g = Grounds()[i];
-    Job job(g);
+    Job job(g.shots, g.breakline);
     REQUIRE(job.Tin());
     const TinSurfaceQuery ask(job.Tin()->vertsXyz, job.Tin()->indices);
     const double tolerance = HeightTolerance(g);
@@ -306,7 +233,7 @@ TEST_CASE("Contours run where hand math puts them", "[handmath][surfaces][issue1
   Tally length("length"), centre("centre");
   for (size_t i = 0; i < Grounds().size(); ++i) {
     const Ground& g = Grounds()[i];
-    Job job(g);
+    Job job(g.shots, g.breakline);
     REQUIRE(job.Tin());
     auto& d = job.st.drawing;
     REQUIRE_FALSE(d.surfaceStyles.empty());
@@ -360,7 +287,7 @@ TEST_CASE("Profiles hold every break in the ground", "[handmath][surfaces][issue
   Tally marks("breaks"), heights("heights between"), range("printed range");
   for (size_t i = 0; i < Grounds().size(); ++i) {
     const Ground& g = Grounds()[i];
-    Job job(g);
+    Job job(g.shots, g.breakline);
     REQUIRE(job.Tin());
     for (size_t k = 0; k < g.paths.size(); ++k) {
       const Path& p = g.paths[k];
@@ -418,7 +345,7 @@ TEST_CASE("Lines of sight stop where hand math says", "[handmath][surfaces][issu
   int clear = 0;
   for (size_t i = 0; i < Grounds().size(); ++i) {
     const Ground& g = Grounds()[i];
-    Job job(g);
+    Job job(g.shots, g.breakline);
     REQUIRE(job.Tin());
     for (size_t k = 0; k < g.sights.size(); ++k) {
       const Sight& s = g.sights[k];
@@ -439,6 +366,63 @@ TEST_CASE("Lines of sight stop where hand math says", "[handmath][surfaces][issu
   }
   place.Finish(24);
   CHECK(clear >= 40);
+}
+
+TEST_CASE("A ridge a thousandth of a foot over the line of sight hides the target", "[handmath][surfaces][issue1908]") {
+  // Level ground with a ridge across the middle, looked over from 10 ft up at each end.
+  const int none[2] = {-1, -1};
+  for (const long long ridge : {9999LL, 10001LL}) {
+    std::vector<std::vector<long long>> shots;
+    for (const long long y : {0LL, 50000LL})
+      for (const long long x : {0LL, 20000LL, 50000LL, 80000LL, 100000LL}) shots.push_back({x, y, x == 50000 ? ridge : 0});
+    Job job(shots, none);
+    REQUIRE(job.Tin());
+    const std::string said = job.Run("SURFACEVISIBILITY Ground, LOS, 10, 25, 10, 90, 25, 10");
+    INFO(ridge << " " << said);
+    CHECK((said.find("target is obstructed") != std::string::npos) == (ridge > 10000));
+    CHECK((said.find("target is visible") != std::string::npos) == (ridge < 10000));
+  }
+}
+
+TEST_CASE("A profile round a curve breaks at every line it bows over", "[handmath][surfaces][issue1908]") {
+  // Ground in 1 ft squares and a half circle: it meets the line x = i where i = cx - r cos(s / r), y = j where j = r sin(s / r).
+  constexpr int kAcross = 60, kUp = 30;
+  constexpr double kPi = 3.14159265358979323846;
+  std::vector<double> xyz;
+  std::vector<std::uint32_t> faces;
+  for (int j = 0; j <= kUp; ++j)
+    for (int i = 0; i <= kAcross; ++i) xyz.insert(xyz.end(), {1.0 * i, 1.0 * j, (i * 7 + j * 5) % 4 * 0.5});
+  for (std::uint32_t j = 0; j < kUp; ++j)
+    for (std::uint32_t i = 0; i < kAcross; ++i) {
+      const std::uint32_t a = j * (kAcross + 1) + i, b = a + 1, c = a + kAcross + 1, d = c + 1;
+      faces.insert(faces.end(), {a, b, d, a, d, c});
+    }
+  const TinSurfaceQuery ask(xyz, faces);
+  Tally breaks("breaks");
+  for (int k = 0; k < 60; ++k) {
+    const double r = 10.002 + 0.3 * k, cx = 30.0;  // some tops are just over a line
+    alignment::Alignment a;
+    REQUIRE(a.AppendTangent({cx - r, 0.25}, 0.0, 1e-3));
+    REQUIRE(a.AppendCurveByDelta(r, kPi, true));
+    std::vector<alignment::GroundPoint> samples;
+    std::string err;
+    REQUIRE(alignment::SampleGround(a, ask, 1000.0, 1000, &samples, &err));
+    alignment::AddGroundBreaks(a, xyz, faces, [&](double x, double y, double* z) { return ask.elevationAt(x, y, z); }, &samples);
+    std::vector<double> want;
+    for (int j = 1; j <= kUp; ++j) {
+      const double up = (j - 0.251) / r;
+      if (up < 1.0) want.insert(want.end(), {1e-3 + r * std::asin(up), 1e-3 + r * (kPi - std::asin(up))});
+    }
+    for (int i = 0; i <= kAcross; ++i)
+      if (std::fabs(cx - i) < r) want.push_back(1e-3 + r * std::acos((cx - i) / r));
+    for (const double station : want) {
+      double best = HUGE_VAL;
+      for (const alignment::GroundPoint& p : samples)
+        if (p.hasGround) best = std::min(best, std::fabs(p.internalStation - a.StartStation() - station));
+      breaks.Near(best, 0.0, 1e-6, "radius " + std::to_string(r) + " station " + std::to_string(station));
+    }
+  }
+  breaks.Finish(3000);
 }
 
 TEST_CASE("PADSOLID gives the hand-math cut and fill, and solids to match", "[handmath][surfaces][padsolid][issue1908]") {
