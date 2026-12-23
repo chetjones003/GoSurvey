@@ -71,7 +71,7 @@ void CurveRows(const TableInput& in, AlignmentTableText* out) {
     Row(out, {in.tags[static_cast<size_t>(i)], Sta(in.a, in.a.EntityStartStation(i), in.station),
               Sta(in.a, in.a.EntityEndStation(i), in.station), Lin(in.precision, cd.radius),
               FormatCurveAngle(cd.delta / kDegToRad, in.angles), Lin(in.precision, cd.arcLength),
-              Lin(in.precision, cd.tangentLength), Lin(in.precision, cd.chord), Dir(in.a.Entities()[static_cast<size_t>(i)])});
+              CurveTangentText(cd, in.precision), Lin(in.precision, cd.chord), Dir(in.a.Entities()[static_cast<size_t>(i)])});
   }
 }
 
@@ -214,7 +214,7 @@ std::vector<std::string> CurveLabelLines(const CurveData& c, int linearPrecision
   // \xCE\x94 is the Greek capital delta in UTF-8, as the spec writes it. Feet, as the spec example reads (REQ-492.3);
   // metric label units are a later format setting, not this slice.
   return {"R = " + Lin(linearPrecision, c.radius) + "'", "\xCE\x94 = " + FormatCurveAngle(c.delta / kDegToRad, angles),
-          "L = " + Lin(linearPrecision, c.arcLength) + "'", "T = " + Lin(linearPrecision, c.tangentLength) + "'"};
+          "L = " + Lin(linearPrecision, c.arcLength) + "'", "T = " + CurveTangentText(c, linearPrecision, "'")};
 }
 
 std::string CurveLabelText(const CurveData& c, int linearPrecision, const AngleDisplaySettings& angles) {

@@ -2009,9 +2009,10 @@ inline void CadBlockSetLocalZAxis(CadBlockXform* xf, double nx, double ny, doubl
 /// nested blocks', with the composed transform that carries it into the drawing. The definition's
 /// solid is NOT transformed here: a caller that only needs to measure it can transform points instead
 /// of copying and rotating the whole B-rep (issue #1800). The order is the order
-/// \ref CadBlockCollectWorldSolids produces its solids in.
+/// \ref CadBlockCollectWorldSolids produces its solids in. Solids that would lean are left out and added to \p leaning.
 template <class Fn>
-inline void CadBlockForEachSolid(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef, Fn&& fn) {
+inline void CadBlockForEachSolid(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef, Fn&& fn,
+                                 int* leaning = nullptr) {
   const int root = CadBlockFindDef(defs, rootRef.defName);
   if (root < 0)
     return;
@@ -2029,6 +2030,8 @@ inline void CadBlockForEachSolid(const std::vector<CadBlockDefinition>& defs, co
     for (size_t si = 0; si < c.cadSolids.size(); ++si)
       if (c.cadSolids[si] && !fr.leans)  // a solid cannot lean, any more than it can stretch unevenly
         fn(c, si, fr.xf);
+      else if (c.cadSolids[si] && leaning != nullptr)
+        ++*leaning;
     for (const CadBlockNested& child : c.nested) {
       if (n >= kCadBlockMaxNest)
         break;
@@ -2038,6 +2041,16 @@ inline void CadBlockForEachSolid(const std::vector<CadBlockDefinition>& defs, co
       stack[static_cast<size_t>(n++)] = CadBlockChildFrame(fr, child, ci);
     }
   }
+}
+
+/// How many of the solids \p ref places, nested ones too, cannot be shown because the insert stretches them unevenly
+/// or turns them inside out (see \ref CadBlockTransformSolid).
+[[nodiscard]] inline int CadBlockHiddenSolids(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& ref) {
+  int hidden = 0, leaning = 0;
+  CadBlockForEachSolid(defs, ref, [&](const CadBlockContent&, size_t, const CadBlockXform& xf) {
+    hidden += !CadBlockXformScaleIsUniform(xf) || !(xf.sx > 0.0);
+  }, &leaning);
+  return hidden + leaning;
 }
 
 inline void CadBlockCollectWorldSolids(const std::vector<CadBlockDefinition>& defs, const CadBlockRef& rootRef,

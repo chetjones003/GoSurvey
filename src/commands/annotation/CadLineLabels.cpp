@@ -86,14 +86,17 @@ double DirectionDeg(const AppCommandState& st, const double a[3], const double b
   if (!ga.ok || !gb.ok) return plain;
   const double gridAz = AzimuthDeg(gb.x - ga.x, gb.y - ga.y);
   if (north == North::Grid) return gridAz;
-  // True north at the midpoint, seen in the grid: step a little north in latitude and back to grid.
+  // True north at the midpoint, seen in the grid: from as far south of it to as far north. The step is long
+  // enough (0.7 mile) to bury the last figures of the zone conversion, and even, so the meridian's bend cancels.
+  constexpr double kStepDeg = 0.01;
   const std::string& zone = st.drawing.drawingSettings.zoneCode;
   const double me = 0.5 * (ga.x + gb.x), mn = 0.5 * (ga.y + gb.y);
   const geo::GeoResult ll = geo::GridToLatLong(zone, me, mn);
   if (!ll.ok) return gridAz;
-  const geo::GeoResult up = geo::LatLongToGrid(zone, ll.x, ll.y + 1.e-4);
-  if (!up.ok) return gridAz;
-  return Normalize360(gridAz - AzimuthDeg(up.x - me, up.y - mn));
+  const geo::GeoResult up = geo::LatLongToGrid(zone, ll.x, ll.y + kStepDeg);
+  const geo::GeoResult down = geo::LatLongToGrid(zone, ll.x, ll.y - kStepDeg);
+  if (!up.ok || !down.ok) return gridAz;
+  return Normalize360(gridAz - AzimuthDeg(up.x - down.x, up.y - down.y));
 }
 
 std::string DistanceText(const AppCommandState& st, double length) {

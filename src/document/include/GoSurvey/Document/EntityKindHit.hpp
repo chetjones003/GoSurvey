@@ -196,7 +196,7 @@ inline double CurveDistSq(const At& at, const EntityHitProbe& probe) {
   return best;
 }
 
-/// ef CurveDistSq of an arc in the plane through \p centre facing \p normal.
+/// \ref CurveDistSq of an arc in the plane through \p centre facing \p normal.
 inline double PlaneArcDistSq(const ray3d::Vec3& centre, const ray3d::Vec3& normal, double r, double start, double sweep,
                              const EntityHitProbe& probe) {
   ucs::Ucs plane;

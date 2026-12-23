@@ -303,6 +303,18 @@ TEST_CASE("Hand math: a .gstrav keeps the curvature choice and per-leg weights",
   const LsaResult a = ComputeTraverseLeastSquares(td, w), b = ComputeTraverseLeastSquares(back, w);
   REQUIRE(a.ok);
   CHECK(a.adjEasting == b.adjEasting);
+  // Saved in a drawing in metres and opened in one in feet, the lengths on the ground stay what they were.
+  td.metersPerUnit = 1.0;
+  REQUIRE(traverseio::Save(path, td, w, err));
+  TraverseData feet;
+  REQUIRE(traverseio::Load(path, feet, w, err));
+  CHECK((feet.unitKnown && feet.metersPerUnit == 1.0));
+  CHECK(std::fabs(TraverseConvertImportedUnits(feet, 0.3048) - 1.0 / 0.3048) < 1e-15);
+  CHECK(std::fabs(feet.legs[1].slopeDist * 0.3048 - td.legs[1].slopeDist) < 1e-12 * td.legs[1].slopeDist);
+  // A job from before the unit was saved says so, and nothing is guessed.
+  TraverseData old;
+  REQUIRE(traverseio::Load(WriteFile("old.gstrav", "{\"format\": \"gstrav\", \"version\": 1}"), old, w, err));
+  CHECK_FALSE(old.unitKnown);
 }
 
 TEST_CASE("Hand math: field files give the same traverse as typing it", "[handmath][traverse][io]") {

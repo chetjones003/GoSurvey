@@ -66,7 +66,7 @@ bool ParseAngleDegreesInternal(const std::string& raw, double* degreesOut) {
     ++at;
   // The marks that may follow each part, so 12d5s is not read as 12 degrees 5 minutes.
   static constexpr const char* kMarks[3][4] = {
-      {"Â°", "d", ":", "-"}, {"â²", "'", "m", ":"}, {"â³", "\"", "s", "''"}};
+      {"\xC2\xB0", "d", ":", "-"}, {"\xE2\x80\xB2", "'", "m", ":"}, {"\xE2\x80\xB3", "\"", "s", "''"}};
   double parts[3] = {};
   int count = 0;
   bool wholeSoFar = true;

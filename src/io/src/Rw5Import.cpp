@@ -140,9 +140,11 @@ bool Rw5Import(const char* path, TraverseData& td, std::string& errorMsg) {
 
         if (code == "MO") {
             std::string un;
-            metric = FindFieldStr(fields, "UN", &un) && un == "1";
-            toFeet = metric ? 1.0 / 0.3048 : 1.0;
-            metersPerFoot = un == "2" ? 1200.0 / 3937.0 : 0.3048;
+            if (FindFieldStr(fields, "UN", &un)) {  // without it the units already in force stay
+                metric = un == "1";
+                toFeet = metric ? 1.0 / 0.3048 : 1.0;
+                metersPerFoot = un == "2" ? 1200.0 / 3937.0 : 0.3048;
+            }
             // Settings that change what the numbers mean, which this importer cannot honour: stop
             // rather than read the file wrongly without saying so.
             double value = 0.0;

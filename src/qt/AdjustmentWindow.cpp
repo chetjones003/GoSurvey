@@ -1036,6 +1036,17 @@ bool AdjustmentWindow::LoadFile(const QString& path, QString& reason) {
     else error = file.errorString().toUtf8().toStdString();
   }
   if (!ok) { reason = QString::fromUtf8(error.c_str()); return false; }
+  // A job saved in another drawing's unit comes in as this drawing's, the same lengths on the ground.
+  if (suffix == "gstrav" && data.unitKnown) {
+    const double factor = TraverseConvertImportedUnits(data, MetersPerTraverseUnit(m_State));
+    for (double* length : {&weights.sigmaDistConstFt, &weights.sigmaVertConstFt, &weights.sigmaLevelFt, &weights.centeringInstrumentFt,
+                           &weights.centeringTargetFt, &weights.centeringVerticalFt})
+      *length *= factor;
+    if (factor != 1.0)
+      m_Log.push_back("TRAVERSE — the job was saved in another unit; its lengths were converted to this drawing's (1 unit = " +
+                      FormatLinear(factor, 6) + " here).");
+  }
+  data.unitKnown = true;
   m_Data = data; m_Weights = weights;
   m_SyncingOptions = true;
   m_CurvRefr->setChecked(data.applyCurvRefCorr);
@@ -1087,7 +1098,11 @@ int AdjustmentWindow::ImportFiles(const QStringList& paths, QStringList& failure
       continue;
     }
 
-    TraverseConvertImportedUnits(imported, MetersPerTraverseUnit(m_State));
+    const double drawingUnit = MetersPerTraverseUnit(m_State);
+    TraverseConvertImportedUnits(imported, drawingUnit);
+    if (!(drawingUnit > 0.0))
+      m_Log.push_back("TRAVERSE — this drawing has no unit, so the traverse's lengths are in feet. Set one with UNITS before "
+                      "importing to get them in that unit.");
     const std::size_t importedLegs = imported.legs.size();
     TraverseAppendImported(m_Data, std::move(imported));
     m_Data.importedFiles.push_back(utf8.toStdString());

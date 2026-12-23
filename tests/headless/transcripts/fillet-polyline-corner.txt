@@ -71,7 +71,7 @@ EXPECT POLYLINES 1
 EXPECT ARCS 0
 CHECK ALL
 
-UNDO
+# Nothing changed, so there is nothing to undo.
 
 # Picking two NON-adjacent segments (or the same segment twice) must refuse, not silently misapply.
 # A third vertex makes seg0/seg1 adjacent (shared at the origin) but there is no seg2 to be

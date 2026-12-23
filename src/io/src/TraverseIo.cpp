@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <fstream>
 
 namespace traverseio {
@@ -180,6 +181,7 @@ bool Save(const std::string& path, const TraverseData& td, const LsaWeights& wei
   j["applyScaleFactor"] = td.applyScaleFactor;
   j["scaleFactorKind"] = static_cast<int>(td.scaleFactorKind);
   j["scaleFactor"] = td.scaleFactor;
+  j["metersPerUnit"] = td.metersPerUnit;
 
   json sideShots = json::array();
   for (const TraverseSideShot& shot : td.sideShots) {
@@ -319,6 +321,9 @@ bool Load(const std::string& path, TraverseData& td, LsaWeights& weights, std::s
   out.applyScaleFactor = j.value("applyScaleFactor", false);
   out.scaleFactorKind = static_cast<TraverseData::ScaleFactorKind>(j.value("scaleFactorKind", 0));
   out.scaleFactor = j.value("scaleFactor", 1.0);
+  const double metersPerUnit = j.value("metersPerUnit", 0.0);
+  out.unitKnown = std::isfinite(metersPerUnit) && metersPerUnit > 0.0;
+  if (out.unitKnown) out.metersPerUnit = metersPerUnit;
 
   if (j.contains("sideShots") && j["sideShots"].is_array()) {
     for (const json& sj : j["sideShots"]) {

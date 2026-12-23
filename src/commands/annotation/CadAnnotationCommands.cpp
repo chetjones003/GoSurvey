@@ -107,49 +107,54 @@ bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double 
   return true;
 }
 
+namespace {
+/// Two points straight above or beside each other have only one distance to dimension.
+void DimLinearOnlySpan(const stepengine::DimSession& ds, bool* onlyVertical, bool* onlyHorizontal) {
+  const double dxSpan = std::fabs(ds.e2x - ds.e1x);
+  const double dySpan = std::fabs(ds.e2y - ds.e1y);
+  const double spanTol =
+      std::max(1e-8, 1e-12 * std::max(std::max(std::fabs(ds.e1x), std::fabs(ds.e1y)),
+                                      std::max(std::fabs(ds.e2x), std::fabs(ds.e2y))));
+  *onlyVertical = dxSpan <= spanTol && dySpan > spanTol;
+  *onlyHorizontal = dySpan <= spanTol && dxSpan > spanTol;
+}
+}  // namespace
+
 void CadDimLinearUpdateDraftOrientation(AppCommandState& st, double cursorWx, double cursorWy) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!ds || !ds->linear || ds->phase != stepengine::DimPhase::WaitDimLinePt || ds->linearRotated)
     return;
-  const double cmx = 0.5 * (ds->e1x + ds->e2x);
-  const double cmy = 0.5 * (ds->e1y + ds->e2y);
-  const double chord = std::hypot(ds->e2x - ds->e1x, ds->e2y - ds->e1y);
-  const double unlockTol = 1.e-3 * std::max(1.0, chord);
-
-  const double dxSpan = std::fabs(ds->e2x - ds->e1x);
-  const double dySpan = std::fabs(ds->e2y - ds->e1y);
-  const double spanTol =
-      std::max(1e-8, 1e-12 * std::max(std::max(std::fabs(ds->e1x), std::fabs(ds->e1y)),
-                                        std::max(std::fabs(ds->e2x), std::fabs(ds->e2y))));
-  const bool mustVertical = dxSpan <= spanTol && dySpan > spanTol;
-  const bool mustHorizontal = dySpan <= spanTol && dxSpan > spanTol;
-  if (mustVertical || mustHorizontal) {
-    ds->linearDraftVertical = mustVertical;
-    ds->linearOrientUserLock = false;
+  bool onlyVertical = false, onlyHorizontal = false;
+  DimLinearOnlySpan(*ds, &onlyVertical, &onlyHorizontal);
+  if (onlyVertical || onlyHorizontal) {
+    ds->linearDraftVertical = onlyVertical;
     return;
   }
-
-  if (ds->linearOrientUserLock) {
-    if (std::hypot(cursorWx - ds->lockCursorWx, cursorWy - ds->lockCursorWy) > unlockTol)
-      ds->linearOrientUserLock = false;
-  }
-  if (!ds->linearOrientUserLock) {
-    const double adx = std::fabs(cursorWx - cmx);
-    const double ady = std::fabs(cursorWy - cmy);
-    ds->linearDraftVertical = adx > ady;
-  }
+  if (ds->linearOrientUserLock)
+    return;  // a typed H or V holds wherever the crosshair goes, as in AutoCAD
+  const double cmx = 0.5 * (ds->e1x + ds->e2x);
+  const double cmy = 0.5 * (ds->e1y + ds->e2y);
+  ds->linearDraftVertical = std::fabs(cursorWx - cmx) > std::fabs(cursorWy - cmy);
 }
 
 void CadDimLinearApplyHVHotkey(AppCommandState& st, bool vertical, std::vector<std::string>& log) {
   auto* ds = st.sessionAs<stepengine::DimSession>();
   if (!ds || !ds->linear || ds->phase != stepengine::DimPhase::WaitDimLinePt)
     return;
-  ds->linearDraftVertical = vertical;
-  ds->linearOrientUserLock = true;
-  ds->lockCursorWx = st.uiCursorWorldX;
-  ds->lockCursorWy = st.uiCursorWorldY;
-  log.push_back(vertical ? "DIMLINEAR — vertical span (V). Move crosshair to unlock orientation."
-                         : "DIMLINEAR — horizontal span (H). Move crosshair to unlock orientation.");
+  ds->linearRotated = false;  // H and V replace an angle given with R
+  ds->awaitingRotationAngle = false;
+  bool onlyVertical = false, onlyHorizontal = false;
+  DimLinearOnlySpan(*ds, &onlyVertical, &onlyHorizontal);
+  if (vertical ? onlyHorizontal : onlyVertical) {
+    ds->linearDraftVertical = onlyVertical;
+    log.push_back(vertical ? "DIMLINEAR — the points have the same Y, so there is no vertical distance; the dimension stays horizontal."
+                           : "DIMLINEAR — the points have the same X, so there is no horizontal distance; the dimension stays vertical.");
+  } else {
+    ds->linearDraftVertical = vertical;
+    ds->linearOrientUserLock = true;
+    log.push_back(vertical ? "DIMLINEAR — vertical (V) until you place it; H or R changes it."
+                           : "DIMLINEAR — horizontal (H) until you place it; V or R changes it.");
+  }
   BumpCadGpuCache(st);
 }
 

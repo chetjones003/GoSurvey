@@ -1234,7 +1234,6 @@ StepSubmitResult DimSession::onText(AppCommandState& st, const std::string& trim
     return StepSubmitResult::Handled;
   }
   if (linear && phase == DimPhase::WaitDimLinePt && (dimLow == "h" || dimLow == "v")) {
-    linearRotated = false;
     CadDimLinearApplyHVHotkey(st, dimLow == "v", log);
     return StepSubmitResult::Handled;
   }

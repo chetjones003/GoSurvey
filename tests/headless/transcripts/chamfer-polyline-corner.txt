@@ -68,7 +68,7 @@ EXPECT POLYLINES 1
 EXPECT LINES 0
 CHECK ALL
 
-UNDO
+# Nothing changed, so there is nothing to undo.
 
 # Identical segment picked twice must refuse, not silently misapply.
 CMD CHAMFER

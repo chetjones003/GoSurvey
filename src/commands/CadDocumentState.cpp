@@ -475,7 +475,7 @@ static bool OnlyAUnitIsLeft(std::istringstream& iss) {
   const std::string unit = StringUtil::toLowerAsciiCopy(rest);
   iss.clear();
   std::string more;
-  return (unit.empty() || unit == "'" || unit == "ft" || unit == "%" || unit == "Â°") && !(iss >> more);
+  return (unit.empty() || unit == "'" || unit == "ft" || unit == "%" || unit == "\xC2\xB0") && !(iss >> more);
 }
 
 bool ParseTwoDoubles(std::string s, double* x, double* y) {

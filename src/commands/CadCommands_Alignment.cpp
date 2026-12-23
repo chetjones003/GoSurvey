@@ -233,7 +233,7 @@ void RunAlignmentList(AppCommandState& st, const std::string& args, std::vector<
         (void)a.CurveDataFor(ii, &cd);
         row += std::string("Curve ") + (e.right ? "right" : "left") + "  R " + Lin(st, cd.radius) + "  delta " +
                FormatCurveAngle(cd.delta / kDegToRad, CadAngleDisplaySettings(st)) + "  L " + Lin(st, cd.arcLength) +
-               "  T " + Lin(st, cd.tangentLength) + "  C " + Lin(st, cd.chord);
+               "  T " + alignment::CurveTangentText(cd, st.displayLinearPrecision) + "  C " + Lin(st, cd.chord);
       } else {
         alignment::SpiralData sd;
         (void)alignment::SpiralDataFor(ii, a, &sd);

@@ -284,13 +284,13 @@ void ReduceLegFromSets(TraverseLeg& leg) {
 }
 
 
-void TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit) {
-    if (!(metersPerUnit > 0.0)) return;
+double TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit) {
+    if (!(metersPerUnit > 0.0)) return 1.0;
     auto isFoot = [](double m) { return std::abs(m - 0.3048) < 1e-5; };  // international or US survey
     const double f = !td.importedFromMetric && isFoot(td.metersPerUnit) && isFoot(metersPerUnit)
                          ? 1.0 : td.metersPerUnit / metersPerUnit;
     td.metersPerUnit = metersPerUnit;
-    if (f == 1.0) return;
+    if (f == 1.0) return f;
     auto scale = [f](auto&... v) { ((v *= f), ...); };
     scale(td.startEasting, td.startNorthing, td.startElevation, td.endEasting, td.endNorthing, td.endElevation);
     for (TraverseLeg& leg : td.legs) {
@@ -306,6 +306,7 @@ void TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit) {
               st.elevation.value, st.elevation.stdError);
     for (NetworkDistObs& d : td.networkDists) scale(d.distance, d.stdError);
     for (NetworkElevDiffObs& d : td.networkElevDiffs) scale(d.deltaZ, d.stdError);
+    return f;
 }
 
 

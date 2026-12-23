@@ -407,6 +407,8 @@ struct TraverseData {
     /// Length of one traverse unit in metres. Every distance and coordinate here is in that unit; the
     /// earth's radius (curvature) and GPS baselines (metres) are converted with it.
     double metersPerUnit = 0.3048;
+    /// \ref metersPerUnit came with the data: false when a .gstrav was saved before its unit was kept.
+    bool unitKnown = true;
     /// The source file was in metres, so its feet are exact conversions rather than numbers as written.
     bool importedFromMetric = false;
     double refractionCoeff = 0.14;///< Refraction coefficient k (typical range -2..+2); 0.14 = average conditions.
@@ -434,8 +436,9 @@ struct TraverseData {
 };
 
 /// Converts an imported traverse from its own unit to one of \p metersPerUnit metres. Feet written in a
-/// file stay exactly as written in a drawing in feet, whichever foot either one uses.
-void TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit);
+/// file stay exactly as written in a drawing in feet, whichever foot either one uses. Returns what the lengths
+/// were multiplied by.
+double TraverseConvertImportedUnits(TraverseData& td, double metersPerUnit);
 
 /// Mean of circle readings in degrees [0, 360). Readings either side of 0 average across it.
 double TraverseMeanCircleDeg(const std::vector<double>& readingsDeg);

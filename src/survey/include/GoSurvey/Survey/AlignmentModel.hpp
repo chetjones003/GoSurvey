@@ -443,6 +443,8 @@ struct StationFormat {
 
 // --- Curve helpers (closed forms; shared with tests and the layout editor) ---
 [[nodiscard]] CurveData ComputeCurveData(Point2 pc, double startAzimuth, double radius, double arcLength, bool right);
+/// The tangent length as printed, followed by `unit`, or "none" for a turn of 180 degrees or more (no `hasPI`).
+[[nodiscard]] std::string CurveTangentText(const CurveData& curve, int linearPrecision, const char* unit = "");
 
 /// Derived clothoid values (REQ-481.3). `A` is √(R·Ls) when one side is tangent; deflection θ = Ls/(2R) in that case.
 struct SpiralData {

@@ -177,8 +177,8 @@ DIMLINEAR — distance between extension points along the dimension line; third 
 1. **First extension point**
 2. **Second extension point**
 3. **Dimension line position** — a live dimension preview follows the cursor. Moving the cursor chooses
-   the orientation. Typing **`H`** locks it horizontal and **`V`** locks it vertical; moving the cursor
-   again unlocks.
+   the orientation. Typing **`H`** locks it horizontal and **`V`** locks it vertical, wherever the
+   cursor goes, until you place the dimension, type the other letter, or type `R`.
    Typing **`R`** (Rotated) asks for the **angle of the dimension line**; the dimension then measures
    the distance along that angle, wherever you place the line.
 

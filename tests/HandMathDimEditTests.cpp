@@ -129,12 +129,7 @@ TEST_CASE("Dimensions read what hand math gives after every edit", "[handmath][d
     if (c.kind == 'V') s.Cmds({"DIMANGULAR", Typed(p[6], p[7]), Typed(p[0], p[1]), Typed(p[2], p[3]), Typed(p[4], p[5])});
     else if (c.kind == 'A') s.Cmds({"DIMALIGNED", Typed(p[0], p[1]), Typed(p[2], p[3]), Typed(p[4], p[5])});
     else {
-      // H and V hold while the crosshair stays put, so it waits at the spot the line goes through.
-      const std::vector<std::string> start = {"DIMLINEAR", Typed(p[0], p[1]), Typed(p[2], p[3])};
-      s.Cmds(start, false);
-      s.st.uiCursorWorldX = static_cast<double>(p[4]) / 1000.0 - s.st.drawing.worldDocumentOriginX;
-      s.st.uiCursorWorldY = static_cast<double>(p[5]) / 1000.0 - s.st.drawing.worldDocumentOriginY;
-      s.Cmds({c.kind == 'U' ? "V" : "H", Typed(p[4], p[5])});
+      s.Cmds({"DIMLINEAR", Typed(p[0], p[1]), Typed(p[2], p[3]), c.kind == 'U' ? "V" : "H", Typed(p[4], p[5])});
     }
     REQUIRE(s.st.drawing.cadAnnotations.size() == 1);
     // The command keeps an arc inside the arms; the key's goes through the spot picked.
@@ -156,6 +151,49 @@ TEST_CASE("Dimensions read what hand math gives after every edit", "[handmath][d
   lines.Finish(400);
   texts.Finish(240);
   CHECK(over180 >= 40);
+}
+
+TEST_CASE("DIMLINEAR's H and V hold wherever the crosshair goes", "[handmath][dims][issue1908]") {
+  // 300 across and 40 up. Off to the side the crosshair alone picks vertical, above it picks horizontal.
+  const auto text = [](std::vector<std::string> options, const char* spot, bool crosshairMoves) {
+    Sheet s;
+    s.Cmds({"DIMLINEAR", "0,0", "300,40"}, false);
+    for (const std::string& option : options) {
+      s.Cmds({option}, false);
+      for (double at : {-900.0, 900.0}) {  // the preview is what watches the crosshair
+        CadAnnotation draft;
+        if (crosshairMoves) CadDimLinearBuildDraft(s.st, at, 21.0, &draft);
+        if (crosshairMoves) CadDimLinearBuildDraft(s.st, 151.0, at, &draft);
+      }
+    }
+    s.Cmds({spot});
+    return s.Dim().text;
+  };
+  for (const bool moves : {false, true}) {
+    CHECK(text({}, "900,20", moves) == "40.0000");
+    CHECK(text({}, "150,900", moves) == "300.0000");
+    CHECK(text({"H"}, "900,20", moves) == "300.0000");
+    CHECK(text({"V"}, "150,900", moves) == "40.0000");
+    CHECK(text({"H", "V"}, "150,900", moves) == "40.0000");
+    CHECK(text({"V", "H"}, "900,20", moves) == "300.0000");
+    CHECK(text({"R", "90", "H"}, "900,20", moves) == "300.0000");
+    CHECK(text({"H", "R", "90"}, "150,900", moves) == "40.0000");
+  }
+  // The keyboard shortcut in the drawing window calls this directly; it must drop a rotated angle too.
+  Sheet s;
+  s.Cmds({"DIMLINEAR", "0,0", "300,40", "R", "90"}, false);
+  CadDimLinearApplyHVHotkey(s.st, false, s.log);
+  s.Cmds({"900,20"});
+  CHECK(s.Dim().text == "300.0000");
+  // Points straight above each other have only a vertical distance, and the next dimension starts unlocked.
+  Sheet up;
+  up.Cmds({"DIMLINEAR", "10,0", "10,40", "H", "50,20"});
+  CHECK(up.Dim().text == "40.0000");
+  Sheet twice;
+  twice.Cmds({"DIMLINEAR", "0,0", "300,40", "H", "900,20", "0,0", "300,40", "900,20"});
+  REQUIRE(twice.st.drawing.cadAnnotations.size() == 2);
+  CHECK(twice.st.drawing.cadAnnotations[0].text == "300.0000");
+  CHECK(twice.st.drawing.cadAnnotations[1].text == "40.0000");
 }
 
 TEST_CASE("DIMANGULAR measures the side of the arms the arc is put on", "[handmath][dims][issue1908]") {

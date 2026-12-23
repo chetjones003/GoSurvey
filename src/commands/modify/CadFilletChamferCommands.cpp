@@ -269,15 +269,18 @@ static bool CutPolylineCorner(AppCommandState& st, PaperLayout* sheet, bool fill
     return v;
   };
   const PolyVert v1 = cutAt(made.cut[0], far1), v2 = cutAt(made.cut[1], far2);
-  const bool sharp = CornerIsSharp(st, fillet);
+  if (CornerIsSharp(st, fillet)) {  // the segments already meet at a point
+    log.push_back(cmd + (fillet ? "polyline corner trimmed to a point (radius 0)." : "polyline corner trimmed to a point (distance 0)."));
+    return true;
+  }
 
   PushUndoSnapshot(st, std::string(fillet ? "Fillet" : "Chamfer") + (sheet ? " paper geometry" : ""));
-  if (!sharp && !st.cornerTrimMode) {
+  if (!st.cornerTrimMode) {
     if (fillet)
       AddCornerArc(st, sheet, PlanCornerArc(made, 0.5 * (v1.z + v2.z)));
     else
       AddCornerLine(st, sheet, {v1.x, v1.y, v1.z}, {v2.x, v2.y, v2.z});
-  } else if (!sharp) {
+  } else {
     PolyVert arrive = firstArrives ? v1 : v2, leave = firstArrives ? v2 : v1;
     const double bulge = fillet ? std::tan((firstArrives ? made.sweepRad : -made.sweepRad) * 0.25) : 0.0;
     const auto meets = [&p](const PolyVert& v, size_t i) { return std::hypot(v.x - p[i].x, v.y - p[i].y) <= 2.0 * kFilletLeastKept; };
@@ -298,9 +301,7 @@ static bool CutPolylineCorner(AppCommandState& st, PaperLayout* sheet, bool fill
       ReplacePolylineVerts(st, first.index, p);
   }
   BumpCadGpuCache(st);
-  log.push_back(cmd + (!sharp   ? fillet ? "polyline corner filleted." : "polyline corner chamfered."
-                       : fillet ? "polyline corner trimmed to a point (radius 0)."
-                                : "polyline corner trimmed to a point (distance 0)."));
+  log.push_back(cmd + (fillet ? "polyline corner filleted." : "polyline corner chamfered."));
   return true;
 }
 

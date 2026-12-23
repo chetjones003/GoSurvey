@@ -137,6 +137,13 @@ TEST_CASE("Rw5Import: MO declaring meters (UN1) converts every length to feet", 
     REQUIRE(Rw5Import(path.c_str(), td, err));
     CHECK(td.startEasting == Approx(1000.0 / 0.3048).margin(1e-9));
     CHECK(td.legs[0].slopeDist == Approx(100.0 / 0.3048).margin(1e-9));
+
+    // A later MO that does not mention units leaves them alone.
+    std::string twice = text;
+    twice.insert(twice.find("TR,"), "MO,AD0,SF1.00000000\n");
+    TraverseData again;
+    REQUIRE(Rw5Import(WriteRw5Fixture("meters-twice.rw5", twice).c_str(), again, err));
+    CHECK(again.legs[0].slopeDist == Approx(100.0 / 0.3048).margin(1e-9));
 }
 
 TEST_CASE("Rw5Import: GPS/GNSS records are a defined gap", "[rw5][REQ-407]") {

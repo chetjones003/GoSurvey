@@ -441,18 +441,24 @@ TEST_CASE("Typed numbers and angles are read whole or refused, never cut short",
     return -std::atan2(l.y1, l.x1) * 180.0 / 3.14159265358979323846;
   };
   const double exact = 12.0 + 34.0 / 60.0 + 56.7 / 3600.0;
-  for (const char* typed : {"12d34m56.7s", "12d34'56.7\"", "12Â°" "34'56.7\"", "12-34-56.7", "12 34 56.7", "12:34:56.7", "12D34M56.7S",
-                            "12Â° 34â² 56.7â³"}) {
+  for (const char* typed : {"12d34m56.7s", "12d34'56.7\"", "12\xC2\xB0" "34'56.7\"", "12-34-56.7", "12 34 56.7", "12:34:56.7", "12D34M56.7S",
+                            "12\xC2\xB0 34\xE2\x80\xB2 56.7\xE2\x80\xB3"}) {
     INFO(typed);
     CHECK(std::fabs(turned(typed) - exact) < 1e-12);
     CHECK(std::fabs(turned("-" + std::string(typed)) + exact) < 1e-12);
   }
   CHECK(std::fabs(turned("12d30") - 12.5) < 1e-12);
   CHECK(std::fabs(turned("12-30") - 12.5) < 1e-12);
-  CHECK(std::fabs(turned("12.5Â°") - 12.5) < 1e-12);
+  CHECK(std::fabs(turned("12.5\xC2\xB0") - 12.5) < 1e-12);
   for (const char* refused : {"12-34-56-7", "12d60m00s", "12d5s", "12.5d30", "12x", "12-", "d", "12d34m56s7"}) {
     INFO(refused);
     CHECK(turned(refused) == 0.0);
+  }
+  {  // An angle typed at CHAMFER takes a degree sign too.
+    AppCommandState st;
+    std::vector<std::string> log;
+    for (const char* line : {"CHAMFER", "A", "10", "30\xC2\xB0"}) Cmd(st, log, line);
+    CHECK(std::fabs(st.chamferAngle - 30.0) < 1e-12);
   }
   // SCALE by a typed point is a distance, not its easting; text that is neither is refused.
   const auto scaled = [](const std::vector<std::string>& lines) {

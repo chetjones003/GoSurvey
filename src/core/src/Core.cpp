@@ -101,7 +101,7 @@ double Normalize360(double degrees) {
 
 std::string FormatDms(double degrees, int secDecimals, bool wrap360) {
   secDecimals = std::clamp(secDecimals, 0, 6);
-  degrees = Normalize360(degrees);
+  if (wrap360) degrees = Normalize360(degrees);
   // Whole units of the last shown place, so seconds carry into minutes and degrees and never print as 60.
   const double perSecond = std::pow(10.0, secDecimals);
   double units = std::floor(DisplayRounded(degrees * 3600.0 * perSecond, 0) + 0.5);

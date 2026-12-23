@@ -322,6 +322,8 @@ bool JobXmlImport(const char* path, TraverseData& td, std::string& errorMsg) {
                 obs.targetHeight = it->second.height;
                 obs.hasTargetHeight = it->second.hasHeight;
             }
+            // Trimble corrects only the reduced coordinates of a JobXML file; its observations, averaged (MTA)
+            // ones too, still want the prism constant and ppm.
             obs.sd *= 1.0 + stationRecs[stationId].ppm * 1e-6;
             obs.va = 90.0;
             obs.hasVa = ChildDouble(obsNode, "VerticalCircle", &obs.va);

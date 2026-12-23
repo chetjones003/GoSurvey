@@ -110,7 +110,7 @@ void AppendEntityTextBlock(const Alignment& a, int entityIndex, const AlignmentR
     lines->push_back("Radius: " + Lin(fmt.linearPrecision, cd.radius));
     lines->push_back("Delta: " + FormatCurveAngle(cd.delta / kDegToRad, fmt.angles));
     lines->push_back("Length: " + Lin(fmt.linearPrecision, cd.arcLength));
-    lines->push_back("Tangent length: " + Lin(fmt.linearPrecision, cd.tangentLength));
+    lines->push_back("Tangent length: " + CurveTangentText(cd, fmt.linearPrecision, "'"));
     lines->push_back("Chord: " + Lin(fmt.linearPrecision, cd.chord));
     lines->push_back("Direction: " + std::string(e.right ? "Right" : "Left"));
     return;
@@ -250,7 +250,8 @@ SheetGrid::Grid BuildAlignmentReportCsv(const Alignment& a, const AlignmentRepor
       PushCsvNumber(&row, cd.radius);
       PushCsvNumber(&row, cd.delta / kDegToRad);
       PushCsvNumber(&row, cd.arcLength);
-      PushCsvNumber(&row, cd.tangentLength);
+      if (cd.hasPI) PushCsvNumber(&row, cd.tangentLength);
+      else PushCsvEmpty(&row);
       PushCsvNumber(&row, cd.chord);
       for (int n = 0; n < 4; ++n) PushCsvEmpty(&row);  // spiral_a .. end_radius (4 columns)
       PushCsvText(&row, e.right ? "Right" : "Left");

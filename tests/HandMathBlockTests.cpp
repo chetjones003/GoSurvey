@@ -455,3 +455,39 @@ TEST_CASE("Fittings meet the port they are joined to from any direction", "[hand
     }
   place.Finish(1000);
 }
+
+TEST_CASE("INSERT says when a block's solids cannot be shown", "[handmath][blocks][issue1908]") {
+  // OUTER holds a box and, turned 30 degrees, INNER, which holds another. A solid can neither stretch unevenly nor lean.
+  const auto hidden = [](const char* scales) {
+    AppCommandState st;
+    brep::Solid box;
+    brep::Problem why = brep::Problem::Ok;
+    REQUIRE(brep::MakeBox({}, 4, 5, 6, &box, &why));
+    CadBlockDefinition inner, outer;
+    inner.name = "INNER", outer.name = "OUTER";
+    for (CadBlockDefinition* d : {&inner, &outer}) {
+      d->content.cadSolids.push_back(std::make_shared<const brep::Solid>(box));
+      d->content.cadSolidAttrs.push_back({});
+    }
+    CadBlockNested child;
+    child.defName = "INNER";
+    child.xf.rotZ = 0.5235987755982988;
+    outer.content.nested.push_back(child);
+    st.drawing.blockDefs = {inner, outer};
+    std::vector<std::string> log;
+    char line[96];
+    std::snprintf(line, sizeof(line), "INSERT OUTER, 0, 0, %s", scales);
+    ProcessCommandLineSubmit(line, sizeof(line), st, log);
+    REQUIRE(st.drawing.cadBlockRefs.size() == 1);
+    std::vector<CadBlockWorldSolid> shown;
+    CadBlockCollectWorldSolids(st.drawing.blockDefs, st.drawing.cadBlockRefs[0], {}, &shown);
+    int told = 0;
+    for (const std::string& l : log)
+      if (l.find("cannot be shown") != std::string::npos) told = std::atoi(l.c_str() + l.find_first_of("0123456789"));
+    CHECK(static_cast<int>(shown.size()) + told == 2);
+    return told;
+  };
+  CHECK(hidden("2, 2, 0, 2") == 0);
+  CHECK(hidden("2, 1, 0, 1") == 2);
+  CHECK(hidden("-1, 1, 0, 1") == 2);
+}

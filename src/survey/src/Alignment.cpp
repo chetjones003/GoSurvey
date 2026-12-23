@@ -672,6 +672,10 @@ CurveData ComputeCurveData(Point2 pc, double startAzimuth, double radius, double
   return d;
 }
 
+std::string CurveTangentText(const CurveData& curve, int linearPrecision, const char* unit) {
+  return curve.hasPI ? FormatLinear(curve.tangentLength, linearPrecision) + unit : "none";
+}
+
 bool Alignment::CurveDataFor(int entityIndex, CurveData* out) const {
   if (entityIndex < 0 || static_cast<size_t>(entityIndex) >= entities_.size()) return false;
   const Entity& e = entities_[static_cast<size_t>(entityIndex)];

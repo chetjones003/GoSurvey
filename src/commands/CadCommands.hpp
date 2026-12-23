@@ -316,7 +316,7 @@ bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double 
 /// Updates \p st.dimLinearDraftVertical from cursor vs chord midpoint unless user locked with H/V.
 void CadDimLinearUpdateDraftOrientation(AppCommandState& st, double cursorWx, double cursorWy);
 /// \p vertical true = measure |ΔY| (vertical dimension line); false = measure |ΔX| (horizontal dim line).
-/// Locks orientation until the crosshair moves enough to clear the user lock.
+/// Holds until the dimension is placed, as in AutoCAD; the other letter or R changes it.
 void CadDimLinearApplyHVHotkey(AppCommandState& st, bool vertical, std::vector<std::string>& log);
 /// Live DIMLINEAR preview (\p st.active == DimLinear, \p st.dimPhase == WaitDimLinePt).
 bool CadDimLinearBuildDraft(AppCommandState& st, double cursorWx, double cursorWy, CadAnnotation* out);
