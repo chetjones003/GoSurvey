@@ -189,7 +189,8 @@ def aim(at):
 
 def poses():
     shots = re.search(r"kCorners\[\] = \{(.*?)\};", SOURCE, re.S).group(1)
-    face1 = [aim((float(x), float(y))) for x, y in re.findall(r"ArtworkPoint\((\d+), (\d+)\)", shots)]
+    face1 = [aim((float(x), float(y))) for x, y in re.findall(r"ArtworkPoint\(([\d.]+), ([\d.]+)\)", shots)]
+    assert len(face1) == shots.count("ArtworkPoint("), "a corner in QtSplash.cpp was not understood"
     stops = [pose for heading, tilt in face1 for pose in ((heading, tilt), (heading + 180, 180 - tilt))] + face1[:1]
     path = []
     for start, end in zip(stops, stops[1:]):

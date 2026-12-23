@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRectF>
+#include <QtMath>
 #include <QPolygonF>
 #include <algorithm>
 #include <cmath>
@@ -230,7 +231,7 @@ QPixmap TransparentCard(qreal dpr) {
   return card;
 }
 
-/// Lights the artwork's linework inside a ring that grows from the station's foot, flattened to lie on the ground.
+/// Lights the artwork's linework inside a ring that grows from below the station, flattened to lie on the ground.
 void DrawScanWave(QPainter& painter, const QPixmap& glow, qreal dpr, double phase, double strength) {
   if (phase <= 0 || phase >= 1) return;
   constexpr double kReach = 760;
@@ -290,7 +291,9 @@ void DrawBeam(QPainter& painter, double time) {
 
 /// The angle and distance just measured, on a dark plate so they read over the artwork.
 void DrawReadout(QPainter& painter, int corner, bool face2, double opacity) {
-  painter.setFont(SplashFont(11, QFont::DemiBold));
+  QFont font = SplashFont(11, QFont::DemiBold);
+  font.setFeature("tnum", 1);  // digits of equal width, so the two faces line up
+  painter.setFont(font);
   const QString angle = AngleText(corner, face2);
   const QString distance = DistanceText(corner, face2);
   const QFontMetricsF metrics(painter.font());
@@ -300,7 +303,7 @@ void DrawReadout(QPainter& painter, int corner, bool face2, double opacity) {
                             2 * kLineHeight + 6));
   painter.setPen(Qt::NoPen);
   painter.setBrush(Neutral(1, qRound(205 * opacity)));
-  painter.drawRoundedRect(plate, 4, 4);
+  painter.drawRoundedRect(plate, 6, 6);
   const QRectF line(plate.x() + 6, plate.y() + 3, plate.width() - 12, kLineHeight);
   painter.setPen(Neutral(20, qRound(255 * opacity)));
   painter.drawText(line, Qt::AlignLeft | Qt::AlignVCenter, angle);
@@ -351,7 +354,7 @@ void DrawSurvey(QPainter& painter, double time, bool animated) {
     painter.setFont(SplashFont(10, QFont::DemiBold));
     painter.drawText(QRectF(centre.x() - 40, centre.y() - 13, 80, 13), Qt::AlignCenter, "LOT 14");
     painter.setPen(Amber(filled));
-    painter.setFont(SplashFont(9));
+    painter.setFont(SplashFont(10));
     painter.drawText(QRectF(centre.x() - 40, centre.y() - 1, 80, 12), Qt::AlignCenter, AreaText());
   }
   for (int i = 0; i < kCornerCount; ++i) {
@@ -400,8 +403,9 @@ Scene::Scene(const QPixmap& artwork, const QImage& glow, const QImage& station, 
     m_Glow.setDevicePixelRatio(m_Dpr);
   }
 
-  if (!station.isNull()) {
-    const QSizeF sheet(kSheetColumns * kCellWidth, kSheetRows * kCellHeight);
+  // A sheet of any other size was made for other poses than these.
+  const QSizeF sheet(kSheetColumns * kCellWidth, kSheetRows * kCellHeight);
+  if (station.size() == sheet.toSize()) {
     m_Station = station.convertToFormat(QImage::Format_ARGB32_Premultiplied)
                     .scaled((sheet * kArtworkScale * m_Dpr).toSize(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
   }
