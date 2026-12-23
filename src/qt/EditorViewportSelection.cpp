@@ -503,7 +503,8 @@ void EditorViewport::DragAnnotationGrip(bool leftHeld) {
     }
     CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(m_State, ann), CadAngleDisplaySettings(m_State));
     double sx1=0, sy1=0, sx2=0, sy2=0, tx=0, ty=0, nx=0, ny=0, length=0;
-    if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length)) ann.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
+    if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &length))
+      ann.rotationRad = CadDimTextRotationAlong(std::atan2(ty, tx), ann.rotationRad);
     BumpCadGpuCache(m_State);
   }
 }

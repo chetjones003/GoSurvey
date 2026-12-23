@@ -78,9 +78,24 @@ void ClearPaperEntitySelection(AppCommandState& st);
 /// by the DWG and DXF readers. Paper POINT and SPLINE come through the same scratch (REQ-456).
 void AppendScratchToPaperLayout(PaperLayout& L, const AppCommandState& scratch);
 
+/// The attributes of paper object \p r, or nullptr when it has none.
+const EntityAttributes* PaperEntityAttrs(const PaperLayout& L, PaperEntityRef r);
+EntityAttributes* PaperEntityAttrs(PaperLayout& L, PaperEntityRef r);
+/// The editable text of a sheet TEXT or MTEXT, or a multileader's label; nullptr for every other object.
+CadAnnotation* PaperEntityText(PaperLayout& L, PaperEntityRef r);
+/// True unless layer \p name ("0" when empty) is off or frozen.
+bool SheetLayerShown(const AppCommandState& st, const std::string& name);
+/// False when paper object \p r is on a layer that is off or frozen, so nothing is drawn to pick.
+bool PaperEntityLayerShown(const AppCommandState& st, const PaperLayout& L, PaperEntityRef r);
+/// Click on the open sheet (paper inches): selects the topmost shown object, or adds/removes it with
+/// \p additive. An additive click on empty sheet keeps the selection; a plain one clears it.
+/// Returns true when an object was hit.
+bool ClickPaperEntity(AppCommandState& st, double x, double y, double tolIn, bool additive);
+
 /// Topmost paper entity (text over line) within \p tolIn of (x,y) in paper inches; false if none.
 bool PickPaperEntityAt(const PaperLayout& L, double x, double y, double tolIn, PaperEntityRef* out,
-                       const std::vector<CadBlockDefinition>* blockDefs = nullptr);
+                       const std::vector<CadBlockDefinition>* blockDefs = nullptr,
+                       const std::function<bool(PaperEntityRef)>& accept = {});
 void TogglePaperEntitySelection(AppCommandState& st, PaperEntityRef ref, bool additive);
 void DeleteSelectedPaperEntities(AppCommandState& st, std::vector<std::string>& log);
 void TranslateSelectedPaperEntities(AppCommandState& st, double dxIn, double dyIn, bool copy,

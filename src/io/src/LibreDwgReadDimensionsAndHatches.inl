@@ -1,3 +1,28 @@
+// A 2-line angular DIMENSION as the vertex, extension points and arc point of a 3-point one: the angle its arc
+// point lies in. An extension point sits on the arc where the arc meets its line. False when the lines are parallel.
+bool TwoLineAngularAsThreePoint(const Dwg_Entity_DIMENSION_ANG2LN& dim, BITCODE_3BD* vertex, BITCODE_3BD* ext1,
+                                BITCODE_3BD* ext2) {
+  // Group 13-14 is the first line, 15-10 the second (LibreDWG's xline2end), 16 the arc point (its def_pt).
+  const BITCODE_3BD &a0 = dim.xline1start_pt, &a1 = dim.xline1end_pt, &b0 = dim.xline2start_pt, &b1 = dim.xline2end_pt;
+  const double ux = a1.x - a0.x, uy = a1.y - a0.y, vx = b1.x - b0.x, vy = b1.y - b0.y;
+  const double lu = std::hypot(ux, uy), lv = std::hypot(vx, vy), cross = ux * vy - uy * vx;
+  if (!(lu > 1e-9) || !(lv > 1e-9) || !(std::fabs(cross) > 1e-9 * lu * lv)) return false;
+  const double t = ((b0.x - a0.x) * vy - (b0.y - a0.y) * vx) / cross;
+  *vertex = {a0.x + t * ux, a0.y + t * uy, a0.z};
+  const double px = dim.def_pt.x - vertex->x, py = dim.def_pt.y - vertex->y, radius = std::hypot(px, py);
+  if (!(radius > 1e-9)) return false;
+  const auto extension = [&](const BITCODE_3BD& p0, const BITCODE_3BD& p1, double dx, double dy) {
+    const double s0 = (p0.x - vertex->x) * dx + (p0.y - vertex->y) * dy, s1 = (p1.x - vertex->x) * dx + (p1.y - vertex->y) * dy;
+    double along = std::clamp(radius, std::min(s0, s1), std::max(s0, s1));
+    if (!(along > 1e-9)) along = radius;  // the line lies wholly on the vertex's other side
+    return BITCODE_3BD{vertex->x + along * dx, vertex->y + along * dy, a0.z};
+  };
+  const double su = (px * vy - py * vx) * cross < 0.0 ? -1.0 : 1.0, sv = (ux * py - uy * px) * cross < 0.0 ? -1.0 : 1.0;
+  *ext1 = extension(a0, a1, su * ux / lu, su * uy / lu);
+  *ext2 = extension(b0, b1, sv * vx / lv, sv * vy / lv);
+  return true;
+}
+
 // REQ-366 statement 3: Aligned / Linear (rotated or orthogonal) / 3-point Angular read back into
 // the matching CadAnnotation::Kind, points and measured value from the DIMENSION's OWN fields (not
 // the *D block). Returns false if the geometry is degenerate (e.g. coincident extension points),
@@ -58,11 +83,24 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
         styleObject->tio.object->tio.DIMSTYLE)
       a.dimensionStyleName = FromT(dwg, styleObject->tio.object->tio.DIMSTYLE->name);
   }
+  // Text along its line reads upright in the UCS the dimension was drawn in, whose X axis group 51 gives (negated).
+  const double ucsX = std::isfinite(common->horiz_dir) && a.nz == 1.0 && xf.isIdentity() ? -common->horiz_dir : 0.0;
+  const auto alongLine = [&](double angle) { return ucsX + CadDimReadableTextRotation(angle - ucsX); };
   double tmx = 0.0, tmy = 0.0;
   xf.apply(textMidIn->x, textMidIn->y, &tmx, &tmy);
   a.insX = tmx - st.drawing.worldDocumentOriginX;
   a.insY = tmy - st.drawing.worldDocumentOriginY;
   a.dimTextUserPlaced = true;  // issue #1676: keep the file's text position as drawn
+  // Text somebody moved with "add leader" stands on its landing: only the drawn block says where.
+  if ((common->flag1 & 1) == 0 && xf.isIdentity() && common->block != nullptr && a.nz == 1.0) {
+    Dwg_Object* block = dwg_resolve_handle_silent(dwg, common->block->absolute_ref);
+    for (Dwg_Object* e = block ? get_first_owned_entity(block) : nullptr; e != nullptr; e = get_next_owned_entity(block, e))
+      if (e->fixedtype == DWG_TYPE_MTEXT && e->tio.entity->tio.MTEXT->attachment == 5) {
+        a.insX = e->tio.entity->tio.MTEXT->ins_pt.x - st.drawing.worldDocumentOriginX;
+        a.insY = e->tio.entity->tio.MTEXT->ins_pt.y - st.drawing.worldDocumentOriginY;
+        break;
+      }
+  }
   if (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR) {
     if (xline1 == nullptr || xline2 == nullptr)
       return false;
@@ -90,7 +128,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       // The label follows the dimension line, as the DIM commands set it (DIMTIH may still turn it level).
       double gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0, gmeas = 0;
       if (CadDimAlignedGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
-        a.rotationRad = CadDimReadableTextRotation(std::atan2(gty, gtx));
+        a.rotationRad = alongLine(std::atan2(gty, gtx));
     } else {
       a.kind = CadAnnotation::Kind::DimLinear;
       // AutoCAD's rotated linear dimension: the dimension line's angle (group 50), turned through
@@ -114,7 +152,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       double gmeas = 0.0;
       if (!CadDimLinearGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
         return false;  // no measurable span along the stored angle
-      a.rotationRad = CadDimReadableTextRotation(std::atan2(gty, gtx));
+      a.rotationRad = alongLine(std::atan2(gty, gtx));
     }
   } else if (ty == DWG_TYPE_DIMENSION_ANG3PT) {
     if (centerOrDefPt == nullptr || xline1 == nullptr || xline2 == nullptr)
@@ -220,8 +258,15 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
         endLoop();
         continue;
       }
-      for (BITCODE_BL vi = 0; vi < path.num_segs_or_paths; ++vi)
-        pushWorld(path.polyline_paths[vi].point.x, path.polyline_paths[vi].point.y);
+      for (BITCODE_BL vi = 0; vi < path.num_segs_or_paths; ++vi) {
+        const Dwg_HATCH_PolylinePath& a = path.polyline_paths[vi];
+        const Dwg_HATCH_PolylinePath& b = path.polyline_paths[(vi + 1) % path.num_segs_or_paths];
+        if (path.bulges_present && std::isfinite(a.bulge) && std::fabs(a.bulge) > 1e-9)  // an arc edge: its chords' starts
+          ForEachBulgeChord(a.point.x, a.point.y, b.point.x, b.point.y, a.bulge, 24,
+                            [&](double x, double y, double, double) { pushWorld(x, y); });
+        else
+          pushWorld(a.point.x, a.point.y);
+      }
     } else if (path.segs != nullptr) {
       for (BITCODE_BL si = 0; si < path.num_segs_or_paths; ++si) {
         const Dwg_HATCH_PathSeg& seg = path.segs[si];

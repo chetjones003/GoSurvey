@@ -118,6 +118,9 @@ void FinishSelectionBox(AppCommandState& st, double wx, double wy, bool windowSe
     std::vector<PaperEntityRef> hits;
     SelectPaperEntitiesInBox(*paper, mnX, mnY, mxX, mxY, fenceLeftToRightWindowMode, hits,
                              &st.drawing.blockDefs);
+    hits.erase(std::remove_if(hits.begin(), hits.end(),
+                              [&](const PaperEntityRef& hit) { return !PaperEntityLayerShown(st, *paper, hit); }),
+               hits.end());
     if (windowSelectionSubtract) {
       st.selectedPaperEntities.erase(
           std::remove_if(st.selectedPaperEntities.begin(), st.selectedPaperEntities.end(),

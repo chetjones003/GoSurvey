@@ -366,6 +366,7 @@ inline double BlockRefDistSq(const CadDrawingEntityStore& store, std::size_t bi,
   const EntityAttributes attrs = bi < store.cadBlockRefAttrs.size() ? store.cadBlockRefAttrs[bi] : EntityAttributes{};
   std::vector<CadBlockWorldSeg> segs;
   CadBlockCollectWorldLines(store.blockDefs, br, attrs, &segs);
+  CadBlockAppendFillEdges(store.blockDefs, br, attrs, &segs);
   double d2 = probe.d2Segment(br.xf.x, br.xf.y, br.xf.z, br.xf.x, br.xf.y, br.xf.z);
   for (const CadBlockWorldSeg& s : segs)
     d2 = std::min(d2, probe.d2Segment(s.x0, s.y0, s.z0, s.x1, s.y1, s.z1));

@@ -187,7 +187,8 @@ void ImportPlantParts(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* mspace,
 static bool ScratchHasBlockGeometry(const AppCommandState& s) {
   return !s.drawing.userLinesFlat.empty() || !s.drawing.userCirclesCxCyZR.empty() || !s.drawing.userArcs.empty() ||
          !s.drawing.userEllipses.empty() || s.drawing.userPolylineOffsets.size() >= 2 || !s.drawing.cadAnnotations.empty() ||
-         !s.drawing.cadMeshes.empty() || !s.drawing.cadSolids.empty() || !s.drawing.cadBlockRefs.empty();
+         !s.drawing.cadMeshes.empty() || !s.drawing.cadSolids.empty() || !s.drawing.cadBlockRefs.empty() ||
+         !s.drawing.cadFilledRegions.empty();
 }
 
 static void CaptureScratchIntoBlockContent(const AppCommandState& st, CadBlockContent* c) {
@@ -215,6 +216,8 @@ static void CaptureScratchIntoBlockContent(const AppCommandState& st, CadBlockCo
   c->cadMeshAttrs = st.drawing.cadMeshAttrs;
   c->cadSolids = st.drawing.cadSolids;
   c->cadSolidAttrs = st.drawing.cadSolidAttrs;
+  c->cadFilledRegions = st.drawing.cadFilledRegions;
+  c->cadFilledRegionAttrs = st.drawing.cadFilledRegionAttrs;
   for (size_t refIndex = 0; refIndex < st.drawing.cadBlockRefs.size(); ++refIndex) {
     const CadBlockRef& r = st.drawing.cadBlockRefs[refIndex];
     CadBlockNested n;

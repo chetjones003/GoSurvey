@@ -294,6 +294,11 @@ struct LabelStyleRecord {
 [[nodiscard]] std::optional<std::u16string> DecodeLabelTextContent(
     const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart);
 
+/// Packed Civil color (method in the top byte) of a revision-1214 label text component: ByLayer,
+/// ByBlock or an ACI color. A true color is not recognized and reads as the next stored color, ByLayer.
+[[nodiscard]] std::optional<uint32_t> DecodeLabelTextColor(
+    const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart);
+
 /// Text height stored in drawing feet for revision-1214 label text components.
 [[nodiscard]] std::optional<double> DecodeLabelTextHeight(
     const unsigned char* bytes, std::size_t bitCount, std::size_t stringStart);

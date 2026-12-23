@@ -69,6 +69,8 @@ void CadBlockCaptureDrawing(const AppCommandState& st, CadBlockContent* c) {
   c->lineVis.assign(st.drawing.userLineAttrs.size(), "");
   c->circleVis.assign(st.drawing.userCircleAttrs.size(), "");
   EnsureCircleNormals(c->userCircleNormals, st.drawing.circleCount());
+  c->cadFilledRegions = st.drawing.cadFilledRegions;
+  c->cadFilledRegionAttrs = st.drawing.cadFilledRegionAttrs;
   for (const CadBlockRef& r : st.drawing.cadBlockRefs) {
     CadBlockNested n;
     n.defName = r.defName;
@@ -95,9 +97,10 @@ void LoadBlockPrimitivesIntoDrawing(AppCommandState& st, const CadBlockContent& 
   st.drawing.cadAnnotationAttrs.resize(st.drawing.cadAnnotations.size());
   st.drawing.cadMeshAttrs.resize(st.drawing.cadMeshes.size());
   st.drawing.cadSolidAttrs.resize(st.drawing.cadSolids.size());
+  st.drawing.cadFilledRegions = c.cadFilledRegions;
+  st.drawing.cadFilledRegionAttrs = c.cadFilledRegionAttrs;
+  st.drawing.cadFilledRegionAttrs.resize(st.drawing.cadFilledRegions.size());
   // Hide everything that is not the block being edited.
-  st.drawing.cadFilledRegions.clear();
-  st.drawing.cadFilledRegionAttrs.clear();
   st.drawing.cadSurfaces.clear();
   st.drawing.cadSurfaceAttrs.clear();
   st.drawing.cadTables.clear();
@@ -137,7 +140,8 @@ void LoadBlockPrimitivesIntoDrawing(AppCommandState& st, const CadBlockContent& 
 bool DrawingHasCaptureableGeometry(const AppCommandState& st) {
   return !st.drawing.userLinesFlat.empty() || !st.drawing.userCirclesCxCyZR.empty() || !st.drawing.userArcs.empty() ||
          !st.drawing.userEllipses.empty() || st.drawing.userPolylineOffsets.size() >= 2 || !st.drawing.cadAnnotations.empty() ||
-         !st.drawing.cadMeshes.empty() || !st.drawing.cadSolids.empty() || !st.importedDxfAttrDefs.empty();
+         !st.drawing.cadMeshes.empty() || !st.drawing.cadSolids.empty() || !st.drawing.cadFilledRegions.empty() ||
+         !st.importedDxfAttrDefs.empty();
 }
 
 std::string FileStemUtf8(const char* pathUtf8) {
@@ -1273,6 +1277,7 @@ void AppendInsertBlockGhostRubber(const AppCommandState& st, const CadBlockXform
   ghost.xf = xf;
   std::vector<CadBlockWorldSeg> segs;
   CadBlockCollectWorldLines(st.drawing.blockDefs, ghost, EntityAttributes{}, &segs);
+  CadBlockAppendFillEdges(st.drawing.blockDefs, ghost, EntityAttributes{}, &segs);
   for (const CadBlockWorldSeg& s : segs)
     PushRubberSegViewRel(rubberLines, s.x0, s.y0, s.x1, s.y1, 0., 0., s.z0, s.z1);
 

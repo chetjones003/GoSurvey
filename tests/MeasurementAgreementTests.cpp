@@ -184,7 +184,8 @@ TEST_CASE("A drawn line reads its hand-math answer everywhere", "[precision][han
 
 TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue1906]") {
   Tally aligned("DIMALIGNED"), horizontal("DIMLINEAR horizontal"), vertical("DIMLINEAR vertical"), angular("DIMANGULAR"),
-      feetInches("DIMALIGNED feet-inches"), area("AREA");
+      feetInches("DIMALIGNED feet-inches"),
+      architectural("DIMALIGNED architectural"), fractional("DIMALIGNED fractional"), area("AREA");
   for (size_t i = 1; i < std::size(handmath::kCourses); ++i) {
     const Course& c = handmath::kCourses[i];
     const auto point = [&](long long dE, long long dN) { return Typed(c.e + dE) + "," + Typed(c.n + dN); };
@@ -197,6 +198,9 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
         Run r;
         r.st.drawing.activeDimensionStyle.unitPrecision = places;
         r.st.drawing.activeDimensionStyle.unitFormat = format;
+        if (format == DimUnitFormat::Architectural || format == DimUnitFormat::Engineering)
+          r.st.drawing.activeDimensionStyle.unitScale = 12.0;  // the drawing is in feet, these formats take inches
+        r.st.drawing.activeDimensionStyle.props["zeroInches"] = "0";  // the expected text spells them out
         r.st.drawing.dimensionStyles.assign(1, r.st.drawing.activeDimensionStyle);
         r.st.angleDisplayType = 0;
         r.st.angleDisplayPrecision = places;
@@ -223,8 +227,26 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
         char inches[64];
         std::snprintf(inches, sizeof(inches), "%.*f\"]", places, static_cast<double>(units % (12 * unit)) / static_cast<double>(unit));
         const long long feet = units / (12 * unit);
-        feetInches.Has(c, dim({"DIMALIGNED", From(c), To(c), point(c.dE / 2 - c.dN, c.dN / 2 + c.dE)}, DimUnitFormat::Architectural),
+        feetInches.Has(c, dim({"DIMALIGNED", From(c), To(c), point(c.dE / 2 - c.dN, c.dN / 2 + c.dE)}, DimUnitFormat::Engineering),
                        feet ? "[" + std::to_string(feet) + "'-" + inches : "[" + std::string(inches));
+        // Halves, quarters, ... to 1/2^places, rounded half up in whole thousandths and reduced.
+        const long long den = 1LL << places;
+        const auto parts = [&](long long thousandths) { return (2 * thousandths * den + 1000) / 2000; };
+        const auto fraction = [&](long long n) {
+          long long top = n % den, bottom = den;
+          while (top && top % 2 == 0) top /= 2, bottom /= 2;
+          const std::string part = top ? std::to_string(top) + "/" + std::to_string(bottom) : std::string();
+          if (!top) return std::to_string(n / den);
+          return n / den ? std::to_string(n / den) + " " + part : part;
+        };
+        const auto labelled = [&](DimUnitFormat format) {
+          return dim({"DIMALIGNED", From(c), To(c), point(c.dE / 2 - c.dN, c.dN / 2 + c.dE)}, format);
+        };
+        const long long inchParts = parts(mils), foot = 12 * den;
+        architectural.Has(c, labelled(DimUnitFormat::Architectural),
+                          "[" + (inchParts >= foot ? std::to_string(inchParts / foot) + "'-" : std::string()) +
+                              fraction(inchParts % foot) + "\"]");
+        fractional.Has(c, labelled(DimUnitFormat::Fractional), "[" + fraction(parts(mils / 12)) + "]");
       }
     }
     Run r;
@@ -239,5 +261,5 @@ TEST_CASE("Dimensions and AREA match hand math", "[precision][handmath][issue190
     const double feet = std::strtod(c.distance, nullptr) + std::strtod(Previous(i).distance, nullptr);
     area.Has(c, std::fabs(shown - exact) <= 0.00051 + 4e-9 * feet ? "ok" : line, "ok");
   }
-  for (const Tally* t : {&aligned, &horizontal, &vertical, &angular, &feetInches, &area}) t->Finish();
+  for (const Tally* t : {&aligned, &horizontal, &vertical, &angular, &feetInches, &architectural, &fractional, &area}) t->Finish();
 }

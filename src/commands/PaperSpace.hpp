@@ -374,7 +374,7 @@ struct ViewportTextOverlayPlan {
 // Per-viewport layer freeze (REQ-028): toggle and query frozen layers for a viewport.
 inline void ToggleFrozenLayerInViewport(Viewport& vp, const std::string& layerName) {
   for (size_t i = 0; i < vp.frozenLayers.size(); ++i) {
-    if (vp.frozenLayers[i] == layerName) {
+    if (CadBlockEqCi(vp.frozenLayers[i], layerName)) {
       vp.frozenLayers.erase(vp.frozenLayers.begin() + static_cast<std::ptrdiff_t>(i));
       return;
     }
@@ -384,7 +384,7 @@ inline void ToggleFrozenLayerInViewport(Viewport& vp, const std::string& layerNa
 
 inline bool IsLayerFrozenInViewport(const Viewport& vp, const std::string& layerName) {
   for (const auto& fl : vp.frozenLayers) {
-    if (fl == layerName)
+    if (CadBlockEqCi(fl, layerName))
       return true;
   }
   return false;
@@ -399,7 +399,7 @@ inline void FreezeLayerInViewport(Viewport& vp, const std::string& layerName) {
 
 inline void ThawLayerInViewport(Viewport& vp, const std::string& layerName) {
   for (size_t i = 0; i < vp.frozenLayers.size(); ++i) {
-    if (vp.frozenLayers[i] == layerName) {
+    if (CadBlockEqCi(vp.frozenLayers[i], layerName)) {
       vp.frozenLayers.erase(vp.frozenLayers.begin() + static_cast<std::ptrdiff_t>(i));
       return;
     }
@@ -410,7 +410,7 @@ inline void ThawLayerInViewport(Viewport& vp, const std::string& layerName) {
 // (CadLayerRow::color encoding) within a viewport. Query returns nullptr when the layer has no override.
 inline void SetViewportLayerColor(Viewport& vp, const std::string& layerName, const std::string& colorStorage) {
   for (size_t i = 0; i < vp.vpColorLayers.size(); ++i) {
-    if (vp.vpColorLayers[i] == layerName) {
+    if (CadBlockEqCi(vp.vpColorLayers[i], layerName)) {
       vp.vpColorValues[i] = colorStorage;
       return;
     }
@@ -421,7 +421,7 @@ inline void SetViewportLayerColor(Viewport& vp, const std::string& layerName, co
 
 inline void ClearViewportLayerColor(Viewport& vp, const std::string& layerName) {
   for (size_t i = 0; i < vp.vpColorLayers.size(); ++i) {
-    if (vp.vpColorLayers[i] == layerName) {
+    if (CadBlockEqCi(vp.vpColorLayers[i], layerName)) {
       vp.vpColorLayers.erase(vp.vpColorLayers.begin() + static_cast<std::ptrdiff_t>(i));
       vp.vpColorValues.erase(vp.vpColorValues.begin() + static_cast<std::ptrdiff_t>(i));
       return;
@@ -431,7 +431,7 @@ inline void ClearViewportLayerColor(Viewport& vp, const std::string& layerName) 
 
 inline const std::string* ViewportLayerColorOverride(const Viewport& vp, const std::string& layerName) {
   for (size_t i = 0; i < vp.vpColorLayers.size() && i < vp.vpColorValues.size(); ++i)
-    if (vp.vpColorLayers[i] == layerName)
+    if (CadBlockEqCi(vp.vpColorLayers[i], layerName))
       return &vp.vpColorValues[i];
   return nullptr;
 }
