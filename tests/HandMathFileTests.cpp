@@ -260,6 +260,7 @@ TEST_CASE("Tilted, upside-down and tall ellipses survive a DWG and a DXF", "[han
       const CadEllipse &a = st.drawing.userEllipses[i], &b = back.drawing.userEllipses[i];
       const bool whole = EllipseIsFullTurn(a);
       CHECK(EllipseIsFullTurn(b) == whole);
+      CHECK(b.ratio <= 1.0);  // DWG and DXF allow no other, whatever GoSurvey can read back
       CHECK(std::fabs(std::fabs(b.sweepRad) - std::fabs(a.sweepRad)) < 1e-9);
       const auto at = [&](const DrawingContent& d, const CadEllipse& e, double angle) {
         const ray3d::Vec3 p = EllipseWorldPointAt(e, angle);

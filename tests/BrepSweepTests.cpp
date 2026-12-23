@@ -296,6 +296,15 @@ TEST_CASE("Each face of a cone standing on its tip lies between its own edges", 
     if (f.surface.kind != brep::SurfaceKind::Cone) continue;
     ++cones;
     int onStart = 0, onEnd = 0;
+    // The rim passes through the middle of the face, not round the other side.
+    for (const brep::EdgeUse& use : f.loops.at(0).uses) {
+      const brep::Edge& e = rev.edges.at(use.edge);
+      if (e.kind != brep::CurveKind::Arc) continue;
+      const Vec3 half = ray3d::Add(ray3d::Scale(e.frame.xAxis, 3 * std::cos(e.sweep / 2)), ray3d::Scale(e.frame.yAxis, 3 * std::sin(e.sweep / 2)));
+      const double middle = 0.5 * (f.uStart + f.uEnd);
+      CHECK(std::fabs(ray3d::Dot(half, f.surface.frame.xAxis) - 3 * std::cos(middle)) < 1e-9);
+      CHECK(std::fabs(ray3d::Dot(half, f.surface.frame.yAxis) - 3 * std::sin(middle)) < 1e-9);
+    }
     for (const brep::EdgeUse& use : f.loops.at(0).uses)
       for (const int v : {rev.edges.at(use.edge).v0, rev.edges.at(use.edge).v1}) {
         const Vec3 d = ray3d::Sub(rev.vertices.at(v).p, f.surface.frame.origin);
