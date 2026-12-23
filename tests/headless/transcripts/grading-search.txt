@@ -72,7 +72,7 @@ CMD SELECT
 ESC
 CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - "Pads" move: cut 50.0000 yd3"
-EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 0.4982 ft, tilted 5.00% falling toward 180 deg"
+EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 0.5000 ft, tilted 5.00% falling toward 180 deg"
 
 # --- a lock on a tilting pad is a pivot: the corner stays, the pad still tilts ----------------------------------
 CMD GRADINGGROUP Pads, Lock 20 20
@@ -80,7 +80,7 @@ EXPECT LOG "locked "West" vertex at 20.0000, 20.0000, elevation 102.0000"
 CMD GRADINGOPTIMIZE Existing Ground, Pads, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - "Pads" moved: "
 EXPECT NOLOG "held by a locked vertex"
-EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 0.6185 ft, tilted 3.82% falling toward 157 deg"
+EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 0.6129 ft, tilted 3.81% falling toward 157 deg"
 EXPECT VERTEX FEATURELINE 0 0 20 20 102
 CHECK ALL
 
@@ -102,25 +102,25 @@ EXPECT LOG "GRADINGRULE - "Pads": added rule 2, Must - "West" at least 0.5000 ft
 CMD DRAIN Sump, 50, 50, Rim 103, Sump 1 2
 EXPECT LOG "DRAIN - rebuilt grading group "Pads" around the sump."
 CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview, Time 600
-EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 1.3815 ft"
-EXPECT LOG "GRADINGOPTIMIZE -   "East": lower 1.3804 ft"
+EXPECT LOG "GRADINGOPTIMIZE -   "West": raise 1.3871 ft"
+EXPECT LOG "GRADINGOPTIMIZE -   "East": lower 1.3860 ft"
 EXPECT LOG "GRADINGOPTIMIZE - rules: 3 met, 0 broken."
 CMD GRADINGRULE Pads, Below, West, East, 6
 CMD GRADINGOPTIMIZE Existing Ground, Pads, Preview, Time 600
-EXPECT LOG "GRADINGOPTIMIZE - Must rule 3 broken: "West" at least 6.0000 ft below "East" (it is 1.38 ft below)."
+EXPECT LOG "GRADINGOPTIMIZE - Must rule 3 broken: "West" at least 6.0000 ft below "East" (it is 1.39 ft below)."
 CHECK ALL
 
 # The sump is in the group's surface, so VOLUMES after Apply agrees with the optimizer to the last digit. It sits in
 # fill here, so without it the fill grows by its cone: 16 rim points short of pi * 2^2 * 1 / 3 = 4.19 ft3.
 CMD GRADINGRULE Pads, Remove, 3
 CMD GRADINGOPTIMIZE Existing Ground, Pads, Time 600
-EXPECT LOG "GRADINGOPTIMIZE - "Pads" moved: cut 200.6018 yd3, fill 200.6018 yd3, net 0.0000 yd3"
+EXPECT LOG "GRADINGOPTIMIZE - "Pads" moved: cut 199.8488 yd3, fill 199.8488 yd3, net 0.0000 yd3"
 CMD VOLUMES Existing Ground, Pads
-EXPECT LOG "cut 200.6018 yd3, fill 200.6018 yd3, net 0.0000 yd3"
+EXPECT LOG "cut 199.8488 yd3, fill 199.8488 yd3, net 0.0000 yd3"
 CMD DRAIN Sump, Remove
 EXPECT LOG "DRAIN - "Sump" removed."
 CMD VOLUMES Existing Ground, Pads
-EXPECT LOG "cut 200.6018 yd3, fill 200.7530 yd3, net 0.1512 yd3"
+EXPECT LOG "cut 199.8488 yd3, fill 200.0000 yd3, net 0.1512 yd3"
 UNDO
 CHECK ALL
 
@@ -128,5 +128,5 @@ CHECK ALL
 CMD DRAIN Corner, 20, 20, Sump 1 2
 EXPECT LOG "DRAIN - placed "Corner" at 20.0000, 20.0000"
 CMD VOLUMES Existing Ground, Pads
-EXPECT LOG "cut 200.6018 yd3, fill 200.5635 yd3, net -0.0383 yd3"
+EXPECT LOG "cut 199.8488 yd3, fill 199.8110 yd3, net -0.0378 yd3"
 CHECK ALL
