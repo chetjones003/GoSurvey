@@ -241,10 +241,15 @@ inline ArcStretchResult StretchArc(CadArc& arc, const std::function<bool(const r
   const bool endIn = contains({ex, ey, z});
   if (!startIn && !endIn)
     return ArcStretchResult::Unchanged;  // nothing to move, as in AutoCAD
+  if (startIn && endIn) {
+    arc.cx += dx;
+    arc.cy += dy;
+    return ArcStretchResult::MovedWhole;
+  }
   if (!RecomputeArcFromEndpoints(arc, startIn ? sx + dx : sx, startIn ? sy + dy : sy, endIn ? ex + dx : ex,
                                  endIn ? ey + dy : ey, log))
     return ArcStretchResult::Unchanged;
-  return startIn && endIn ? ArcStretchResult::MovedWhole : ArcStretchResult::Refit;
+  return ArcStretchResult::Refit;
 }
 
 namespace entityedit_detail {

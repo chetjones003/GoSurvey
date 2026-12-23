@@ -53,7 +53,6 @@ available (issue #1019). `POINT` is a CAD marker, not a survey point — use `CR
 
 ### Modifying
 
-`MIRROR` · `STRETCH` · `EXTEND` · `BREAK` · `FILLET` · `CHAMFER` · `ARRAY` · `EXPLODE` · `LENGTHEN` ·
 `ALIGN` exists but is the **coordinate-transformation** command, not AutoCAD's align
 
 ### Blocks

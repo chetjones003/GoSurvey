@@ -301,9 +301,12 @@ TEST_CASE("STRETCH gives a full-circle arc a pure Z move, and a refused arc refi
   full.cy = 12.0;
   full.r = 1.0;
   full.sweepRad = 6.28318530717958647692f;
-  CadArc sliver = full;  // both endpoints inside, but the sweep is too small to refit
-  sliver.sweepRad = 1e-6f;
-  s.userArcs = {full, sliver};
+  CadArc half = full;  // only its start is inside, and it is dragged on to its end
+  half.cx = 28.0;
+  half.r = 10.0;
+  half.startRad = 3.14159265358979323846;
+  half.sweepRad = 3.14159265358979323846;
+  s.userArcs = {full, half};
   s.userArcAttrs.resize(2);
   doc::StretchWindow w = OracleWindow();
   w.delta = {0.0, 0.0, 5.0};
@@ -312,12 +315,12 @@ TEST_CASE("STRETCH gives a full-circle arc a pure Z move, and a refused arc refi
   CHECK(s.userArcs[0].z == Catch::Approx(5.0));
 
   std::vector<std::string> log;
-  w.delta = {5.0, 3.0, 2.0};
+  w.delta = {20.0, 0.0, 2.0};
   CHECK_FALSE(doc::StretchEntity(s, {EntityKind::Arc, 1}, w, &log));
-  CHECK(s.userArcs[1].cx == Catch::Approx(18.0));
+  CHECK(s.userArcs[1].cx == Catch::Approx(28.0));
   CHECK(s.userArcs[1].z == Catch::Approx(0.0));
   REQUIRE(log.size() == 1);
-  CHECK(log[0].find("degenerate sweep") != std::string::npos);
+  CHECK(log[0].find("coincide") != std::string::npos);
 }
 
 TEST_CASE("STRETCH reports a multileader changed when only an extra branch moves", "[document][entitykindedit]") {

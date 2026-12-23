@@ -213,6 +213,8 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
       if (k >= st.drawing.userArcs.size())
         continue;
       const CadArc& a = st.drawing.userArcs[k];
+      if (std::fabs(a.sweepRad) > 6.28318530717958647692 - 1e-6)
+        continue;  // a full turn has no ends to meet anything
       // REQ-325 / ADR-053: an arc's true 3D endpoints are only ever `a.cx + r*cos/sin(angle)` when
       // it is flat — that formula assumes world X/Y are the arc's own in-plane axes, which is exactly
       // what a tilted arc's Arbitrary-Axis-Algorithm frame (`CurvePlane`) does NOT agree with. Using
@@ -402,7 +404,10 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
 
     struct Pt3 { double x, y, z; };
     std::unordered_map<int, Pt3> rep;
-    for (int ej : comp) {
+    // A corner a line or polyline gave is kept to the last digit; an arc's end is worked out from its angle.
+    std::vector<int> drawnFirst = comp;
+    std::stable_partition(drawnFirst.begin(), drawnFirst.end(), [&](int ej) { return edges[static_cast<size_t>(ej)].arcIx < 0; });
+    for (int ej : drawnFirst) {
       const Edge& E = edges[static_cast<size_t>(ej)];
       const int k0 = clusterOf(2 * ej);
       const int k1 = clusterOf(2 * ej + 1);
@@ -640,10 +645,10 @@ void ExecuteJoinSelection(AppCommandState& st, std::vector<std::string>& log) {
 //   • Lines: delete zero-length, exact duplicates, merge collinear overlapping
 //            / contiguous segments into the shortest covering segment.
 //   • Circles: delete exact duplicates (same center + radius).
-//   • Arcs: delete arcs whose circle matches an existing full circle; delete
-//           exact duplicate arcs (same center/radius/start/sweep).
+//   • Arcs: delete arcs that lie on an existing full circle; delete arcs
+//           with the same ends and middle as another.
 //   • Polylines: remove zero-length (coincident) vertex steps.
-// Tolerance is auto-derived from drawing extents (1e-4 × span, min 1e-6).
+// Tolerance is a fixed 1e-4.
 // =============================================================================
 void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
   if (PaperLayout* layout = ActivePaperGeometryTarget(st)) {
@@ -714,257 +719,94 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
   int nRemoved = 0;
 
   // =========================================================================
-  // 1. LINE SEGMENTS
+  // 1. LINE SEGMENTS — in space, so elevation counts (issue 01): a fence line and the contour beneath it are two
+  //    objects. A line that is kept is not touched: same place in the list, same direction, same ends.
   // =========================================================================
   {
-    // z0/z1 are load-bearing (issue 01). This working record used to be XY-only, and because the
-    // write-back below CLEARS and rebuilds userLinesFlat, every line was re-emitted at datum whether
-    // or not it was ever a removal candidate - which is how "OVERKILL - nothing to clean up" and
-    // "every elevation in the drawing destroyed" happened in the same run.
-    // The coordinates are `double` per ADR-054 Phase A; Z rides in the same width as X and Y.
-    struct LSeg { double x0 = 0, y0 = 0, x1 = 0, y1 = 0; double z0 = 0, z1 = 0; EntityAttributes attr; };
-
-    // Snapshot into a working vector that carries attrs
-    const size_t nL = st.drawing.lineCount();
+    using namespace ray3d;
+    struct LSeg { Vec3 a, b; EntityAttributes attr; bool dead = false; };
     std::vector<LSeg> segs;
-    segs.reserve(nL);
-    for (size_t i = 0; i < nL; ++i) {
-      const size_t k = i;
-      segs.push_back({ st.drawing.line(k).x0,     st.drawing.line(k).y0,
-                       st.drawing.line(k).x1, st.drawing.line(k).y1,
-                       st.drawing.line(k).z0, st.drawing.line(k).z1,
-                       i < st.drawing.userLineAttrs.size() ? st.drawing.userLineAttrs[i] : MakeNewEntityAttrs(st) });
+    segs.reserve(st.drawing.lineCount());
+    for (size_t i = 0; i < st.drawing.lineCount(); ++i) {
+      const CadLineRecord ln = st.drawing.line(i);
+      LSeg s{{ln.x0, ln.y0, ln.z0}, {ln.x1, ln.y1, ln.z1},
+             i < st.drawing.userLineAttrs.size() ? st.drawing.userLineAttrs[i] : MakeNewEntityAttrs(st)};
+      s.dead = Length(Sub(s.b, s.a)) < tol;
+      nRemoved += s.dead ? 1 : 0;
+      segs.push_back(std::move(s));
     }
 
-    // ── 1a. Zero-length segments ──────────────────────────────────────────
-    {
-      const size_t before = segs.size();
-      segs.erase(std::remove_if(segs.begin(), segs.end(),
-                                [&](const LSeg& s) {
-                                  const double dx = s.x1 - s.x0, dy = s.y1 - s.y0;
-                                  return dx * dx + dy * dy < tolSq;
-                                }),
-                 segs.end());
-      nRemoved += static_cast<int>(before - segs.size());
+    // Longest first: every shorter line that lies on it and touches it, or touches one already taken in, joins it.
+    // Each is measured against the long line itself, so a chain of slight bends is never straightened.
+    std::vector<size_t> order(segs.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+      return Length(Sub(segs[a].b, segs[a].a)) > Length(Sub(segs[b].b, segs[b].a)) + tol;
+    });
+    std::vector<Vec3> low(segs.size()), high(segs.size());  // the box of each line
+    for (size_t i = 0; i < segs.size(); ++i) {
+      const Vec3 &a = segs[i].a, &b = segs[i].b;
+      low[i] = {std::min(a.x, b.x) - tol, std::min(a.y, b.y) - tol, std::min(a.z, b.z) - tol};
+      high[i] = {std::max(a.x, b.x) + tol, std::max(a.y, b.y) + tol, std::max(a.z, b.z) + tol};
     }
-
-    // Canonicalize direction so that any reversed duplicate looks identical:
-    // ensure dx > 0, or (dx ≈ 0 and dy > 0), by swapping P0↔P1 if needed.
-    for (auto& s : segs) {
-      const double dx = s.x1 - s.x0, dy = s.y1 - s.y0;
-      if (dx < 0.0 || (std::fabs(dx) < 1e-12 && dy < 0.0)) {
-        std::swap(s.x0, s.x1);
-        std::swap(s.y0, s.y1);
-        std::swap(s.z0, s.z1);  // the elevations belong to the endpoints, so they swap with them
-      }
-    }
-
-    // ── 1b. Exact duplicates ─────────────────────────────────────────────
-    // Sort by (x0, y0, x1, y1); compare adjacent clusters within tol.
-    {
-      std::sort(segs.begin(), segs.end(), [](const LSeg& a, const LSeg& b) {
-        if (a.x0 != b.x0) return a.x0 < b.x0;
-        if (a.y0 != b.y0) return a.y0 < b.y0;
-        if (a.x1 != b.x1) return a.x1 < b.x1;
-        return a.y1 < b.y1;
-      });
-      std::vector<bool> dead(segs.size(), false);
-      for (size_t i = 0; i + 1 < segs.size(); ++i) {
-        if (dead[i]) continue;
-        for (size_t j = i + 1; j < segs.size(); ++j) {
-          if (segs[j].x0 - segs[i].x0 > tol) break; // no more same-x0 candidates
-          if (dead[j]) continue;
-          const double dx0 = segs[j].x0 - segs[i].x0, dy0 = segs[j].y0 - segs[i].y0;
-          const double dx1 = segs[j].x1 - segs[i].x1, dy1 = segs[j].y1 - segs[i].y1;
-          // Elevation counts (issue 01). Two segments identical in plan but at different heights are
-          // different objects - a fence line and the contour beneath it - and treating them as
-          // duplicates silently deleted one of them. AutoCAD exposes this as an explicit "Ignore Z"
-          // option; that option is not built here, and this is the safe default of the two.
-          const double dz0 = segs[j].z0 - segs[i].z0, dz1 = segs[j].z1 - segs[i].z1;
-          if (dx0 * dx0 + dy0 * dy0 < tolSq && dx1 * dx1 + dy1 * dy1 < tolSq &&
-              std::fabs(dz0) <= tol && std::fabs(dz1) <= tol) {
-            dead[j] = true;
-            ++nRemoved;
+    for (size_t oi = 0; oi < order.size(); ++oi) {
+      LSeg& longest = segs[order[oi]];
+      if (longest.dead)
+        continue;
+      const Vec3 from = longest.a, dir = Scale(Sub(longest.b, longest.a), 1.0 / Length(Sub(longest.b, longest.a)));
+      struct Lies { double t0, t1; size_t index; };
+      std::vector<Lies> on;
+      double t0 = 0.0, t1 = Length(Sub(longest.b, longest.a));
+      const auto along = [&](const Vec3& p) { return Dot(Sub(p, from), dir); };
+      const auto off = [&](const Vec3& p) { return Length(Sub(Sub(p, from), Scale(dir, along(p)))); };
+      const auto reaches = [&](size_t k) {  // could it touch the endless line at all?
+        double lo = -std::numeric_limits<double>::max(), hi = -lo;
+        const double f[3] = {from.x, from.y, from.z}, d[3] = {dir.x, dir.y, dir.z};
+        const double l[3] = {low[k].x, low[k].y, low[k].z}, h[3] = {high[k].x, high[k].y, high[k].z};
+        for (int c = 0; c < 3; ++c) {
+          if (std::fabs(d[c]) < 1e-15) {
+            if (f[c] < l[c] || f[c] > h[c]) return false;
+            continue;
           }
+          const double u = (l[c] - f[c]) / d[c], v = (h[c] - f[c]) / d[c];
+          lo = std::max(lo, std::min(u, v));
+          hi = std::min(hi, std::max(u, v));
         }
-      }
-      std::vector<LSeg> kept;
-      kept.reserve(segs.size());
-      for (size_t i = 0; i < segs.size(); ++i)
-        if (!dead[i]) kept.push_back(std::move(segs[i]));
-      segs = std::move(kept);
-    }
-
-    // ── 1c. Collinear overlap / contiguous merge ──────────────────────────
-    // Two segments are merged when they are:
-    //   (a) parallel (|sin angle| < 0.001, ≈ 0.06°), AND
-    //   (b) collinear (perpendicular distance < tol), AND
-    //   (c) overlapping or touching (1-D intervals on shared axis overlap or touch within tol).
-    // Union-Find groups them; within each group, project onto canonical direction,
-    // merge the 1-D interval cover, and emit the minimal set of segments.
-    {
-      const int n = static_cast<int>(segs.size());
-      std::vector<int> par(static_cast<size_t>(n));
-      std::iota(par.begin(), par.end(), 0);
-
-      // Iterative union-find with path halving
-      auto find = [&](int x) {
-        while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; }
-        return x;
+        return lo <= hi;
       };
-      auto unite = [&](int a, int b) { par[find(a)] = find(b); };
-
-      for (int i = 0; i < n; ++i) {
-        const double dxi = segs[i].x1 - segs[i].x0;
-        const double dyi = segs[i].y1 - segs[i].y0;
-        const double li  = std::sqrt(dxi * dxi + dyi * dyi);
-        if (li < 1e-12) continue;
-        const double uxi = dxi / li, uyi = dyi / li;
-
-        for (int j = i + 1; j < n; ++j) {
-          if (find(i) == find(j)) continue; // already same group
-
-          const double dxj = segs[j].x1 - segs[j].x0;
-          const double dyj = segs[j].y1 - segs[j].y0;
-          const double lj  = std::sqrt(dxj * dxj + dyj * dyj);
-          if (lj < 1e-12) continue;
-          const double uxj = dxj / lj, uyj = dyj / lj;
-
-          // (a) Parallel?
-          if (std::fabs(uxi * uyj - uyi * uxj) > 0.001) continue;
-
-          // (b) Collinear? — every end of the shorter one within tol of the longer one's line. Checking one end
-          // would straighten a slight bend at a shared corner.
-          {
-            const LSeg &longer = li >= lj ? segs[i] : segs[j], &shorter = li >= lj ? segs[j] : segs[i];
-            const double ux = li >= lj ? uxi : uxj, uy = li >= lj ? uyi : uyj;
-            const auto off = [&](double x, double y) { return std::fabs((x - longer.x0) * uy - (y - longer.y0) * ux); };
-            if (off(shorter.x0, shorter.y0) > tol || off(shorter.x1, shorter.y1) > tol) continue;
-          }
-
-          // (d) Same elevation profile? Two collinear segments at different heights are different
-          // objects and must not merge into one (issue 01) - the merged output can hold only one
-          // elevation per endpoint, so merging across a height difference would invent geometry.
-          // Each segment defines a linear z along the shared axis; they may merge only where those
-          // agree, which is exact for the level case and correct for two pieces of one slope.
-          {
-            auto zAlong = [&](int s, double t) {
-              const double ta = (segs[s].x0 - segs[i].x0) * uxi + (segs[s].y0 - segs[i].y0) * uyi;
-              const double tb = (segs[s].x1 - segs[i].x0) * uxi + (segs[s].y1 - segs[i].y0) * uyi;
-              const double span = tb - ta;
-              const double f = (std::fabs(span) > 1e-9) ? ((t - ta) / span) : 0.0;
-              return segs[s].z0 + (segs[s].z1 - segs[s].z0) * f;
-            };
-            const double tj0 = (segs[j].x0 - segs[i].x0) * uxi + (segs[j].y0 - segs[i].y0) * uyi;
-            const double tj1 = (segs[j].x1 - segs[i].x0) * uxi + (segs[j].y1 - segs[i].y0) * uyi;
-            if (std::fabs(zAlong(i, tj0) - segs[j].z0) > tol ||
-                std::fabs(zAlong(i, tj1) - segs[j].z1) > tol)
-              continue;
-          }
-
-          // (c) Overlap or touch along uxi,uyi?
-          {
-            const double tj0 = (segs[j].x0 - segs[i].x0) * uxi + (segs[j].y0 - segs[i].y0) * uyi;
-            const double tj1 = (segs[j].x1 - segs[i].x0) * uxi + (segs[j].y1 - segs[i].y0) * uyi;
-            const double jMin = std::min(tj0, tj1);
-            const double jMax = std::max(tj0, tj1);
-            if (jMax < -tol || jMin > li + tol) continue;
-          }
-
-          unite(i, j);
-        }
-      }
-
-      // Group segments by their union-find root
-      std::unordered_map<int, std::vector<int>> groups;
-      groups.reserve(static_cast<size_t>(n));
-      for (int i = 0; i < n; ++i)
-        groups[find(i)].push_back(i);
-
-      std::vector<LSeg> result;
-      result.reserve(static_cast<size_t>(n));
-
-      for (auto& [root, members] : groups) {
-        (void)root;
-        if (members.size() == 1) {
-          result.push_back(std::move(segs[static_cast<size_t>(members[0])]));
+      for (size_t oj = oi + 1; oj < order.size(); ++oj) {
+        const LSeg& s = segs[order[oj]];
+        if (s.dead || !reaches(order[oj]) || off(s.a) > tol || off(s.b) > tol)
           continue;
-        }
-
-        // Pick canonical direction from the longest member
-        int best = members[0];
-        double bestLen = 0.0;
-        for (int idx : members) {
-          const double dx = segs[idx].x1 - segs[idx].x0, dy = segs[idx].y1 - segs[idx].y0;
-          const double l = std::sqrt(dx * dx + dy * dy);
-          if (l > bestLen) { bestLen = l; best = idx; }
-        }
-        const double dxb = segs[best].x1 - segs[best].x0;
-        const double dyb = segs[best].y1 - segs[best].y0;
-        const double lb  = std::sqrt(dxb * dxb + dyb * dyb);
-        if (lb < 1e-12) { nRemoved += static_cast<int>(members.size()); continue; }
-        const double ux = dxb / lb, uy = dyb / lb;
-        const double ox = segs[best].x0, oy = segs[best].y0;
-
-        // Project each member's endpoints onto the canonical axis
-        struct Iv { double t0, t1; int idx; };
-        std::vector<Iv> ivs;
-        ivs.reserve(members.size());
-        for (int idx : members) {
-          const double ta = (segs[idx].x0 - ox) * ux + (segs[idx].y0 - oy) * uy;
-          const double tb = (segs[idx].x1 - ox) * ux + (segs[idx].y1 - oy) * uy;
-          ivs.push_back({ std::min(ta, tb), std::max(ta, tb), idx });
-        }
-        std::sort(ivs.begin(), ivs.end(), [](const Iv& a, const Iv& b) { return a.t0 < b.t0; });
-
-        // Sweep through intervals and merge overlapping/touching ones
-        struct Mv { double t0, t1; int idx; }; // idx carries representative attrs
-        std::vector<Mv> merged;
-        merged.reserve(ivs.size());
-        for (const auto& iv : ivs) {
-          if (merged.empty() || iv.t0 > merged.back().t1 + tol)
-            merged.push_back({ iv.t0, iv.t1, iv.idx });
-          else if (iv.t1 > merged.back().t1)
-            merged.back().t1 = iv.t1;
-        }
-
-        // members.size() originals → merged.size() outputs; log net removal
-        nRemoved += static_cast<int>(members.size()) - static_cast<int>(merged.size());
-
-        for (const auto& m : merged) {
-          LSeg nl;
-          nl.x0   = ox + ux * m.t0;  nl.y0 = oy + uy * m.t0;
-          nl.x1   = ox + ux * m.t1;  nl.y1 = oy + uy * m.t1;
-          // Every member of this group shares one elevation profile along the axis - test (d) above
-          // is what guarantees it - so the representative's profile describes the merged span too.
-          {
-            const LSeg& r = segs[static_cast<size_t>(m.idx)];
-            const double ra = (r.x0 - ox) * ux + (r.y0 - oy) * uy;
-            const double rb = (r.x1 - ox) * ux + (r.y1 - oy) * uy;
-            const double span = rb - ra;
-            auto zAt = [&](double t) {
-              const double f = (std::fabs(span) > 1e-9) ? ((t - ra) / span) : 0.0;
-              return r.z0 + (r.z1 - r.z0) * f;
-            };
-            nl.z0 = zAt(m.t0);
-            nl.z1 = zAt(m.t1);
-          }
-          nl.attr = segs[static_cast<size_t>(m.idx)].attr;
-          result.push_back(std::move(nl));
-        }
+        on.push_back({std::min(along(s.a), along(s.b)), std::max(along(s.a), along(s.b)), order[oj]});
       }
-
-      segs = std::move(result);
+      std::sort(on.begin(), on.end(), [](const Lies& a, const Lies& b) { return a.t0 < b.t0; });
+      // The ends of the result are ends that were drawn, not points worked out along the line.
+      const auto take = [&](const Lies& l) {
+        LSeg& s = segs[l.index];
+        const bool forward = along(s.a) <= along(s.b);
+        if (l.t0 < t0 - tol) { t0 = l.t0; longest.a = forward ? s.a : s.b; }
+        if (l.t1 > t1 + tol) { t1 = l.t1; longest.b = forward ? s.b : s.a; }
+        s.dead = true;
+        ++nRemoved;
+      };
+      for (bool more = true; more;) {
+        more = false;
+        for (const Lies& l : on)
+          if (!segs[l.index].dead && l.t0 <= t1 + tol && l.t1 >= t0 - tol) {
+            take(l);
+            more = true;
+          }
+      }
     }
 
-    // Write back
     st.drawing.userLinesFlat.clear();
     st.drawing.userLineAttrs.clear();
-    st.drawing.userLineAttrs.reserve(segs.size());
-    for (const auto& s : segs) {
-      st.drawing.pushLine(CadLineRecord{s.x0, s.y0, s.z0, s.x1, s.y1, s.z1});
-      st.drawing.userLineAttrs.push_back(s.attr);
-    }
+    for (const LSeg& s : segs)
+      if (!s.dead) {
+        st.drawing.pushLine(CadLineRecord{s.a.x, s.a.y, s.a.z, s.b.x, s.b.y, s.b.z});
+        st.drawing.userLineAttrs.push_back(s.attr);
+      }
   }
 
   // =========================================================================
@@ -1019,49 +861,47 @@ void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log) {
   // =========================================================================
   // 3. ARCS
   //   3a. Delete arcs whose (center, radius) matches an existing full circle.
-  //   3b. Delete exact duplicate arcs (same center/radius/startRad/sweepRad).
+  //   3b. Delete exact duplicate arcs.
   // =========================================================================
   {
     const size_t nA = st.drawing.userArcs.size();
     const size_t nC = st.drawing.circleCount();
     std::vector<bool> dead(nA, false);
 
+    // Three points say whether two arcs are one, in space and whichever way they were drawn: an angle does not, since
+    // on a 5000 ft curve a ten-thousandth of a radian is half a foot.
+    using Three = std::array<ray3d::Vec3, 3>;
+    const auto apart = [](const ray3d::Vec3& p, const ray3d::Vec3& q) { return ray3d::Length(ray3d::Sub(p, q)); };
+    std::vector<Three> at;
+    for (const CadArc& a : st.drawing.userArcs) {
+      const ucs::Ucs plane = CurvePlane(a);
+      at.push_back({CurvePointAt(plane, a.r, a.startRad), CurvePointAt(plane, a.r, a.startRad + 0.5 * a.sweepRad),
+                    CurvePointAt(plane, a.r, a.startRad + a.sweepRad)});
+    }
+
     // 3a — arcs over full circles
     for (size_t i = 0; i < nA; ++i) {
-      if (dead[i]) continue;
       const CadArc& a = st.drawing.userArcs[i];
-      for (size_t c = 0; c < nC; ++c) {
+      for (size_t c = 0; c < nC && !dead[i]; ++c) {
         const CadCircleRecord cc = st.drawing.circle(c);
-        const double dx = a.cx - cc.cx;
-        const double dy = a.cy - cc.cy;
-        const double dr = a.r  - cc.r;
-        if (dx * dx + dy * dy < tolSq && dr * dr < tolSq) { dead[i] = true; ++nRemoved; break; }
+        double nx = 0.0, ny = 0.0, nz = 1.0;
+        CircleNormalAt(st.drawing.userCircleNormals, c, &nx, &ny, &nz);
+        const bool samePlane = std::fabs(a.nx * nx + a.ny * ny + a.nz * nz) > 1.0 - 1e-12;
+        if (samePlane && apart({a.cx, a.cy, a.z}, {cc.cx, cc.cy, cc.cz}) < tol && std::fabs(a.r - cc.r) < tol) {
+          dead[i] = true;
+          ++nRemoved;
+        }
       }
     }
 
-    // 3b — exact duplicate arcs
-    // Normalize startRad to [0, 2π) for comparison
-    constexpr double kTwoPi = 2.0 * 3.14159265358979;
-    auto normAngle = [&](double a) -> double {
-      a = std::fmod(a, kTwoPi);
-      if (a < 0.0) a += kTwoPi;
-      return a;
-    };
-    constexpr double kAngTol = 1e-4; // ≈ 0.006°
+    // 3b — the same arc twice
     for (size_t i = 0; i < nA; ++i) {
       if (dead[i]) continue;
-      const CadArc& a = st.drawing.userArcs[i];
-      const double aStart = normAngle(a.startRad);
       for (size_t j = i + 1; j < nA; ++j) {
-        if (dead[j]) continue;
-        const CadArc& b = st.drawing.userArcs[j];
-        const double dxC = a.cx - b.cx, dyC = a.cy - b.cy, drR = a.r - b.r;
-        if (dxC * dxC + dyC * dyC >= tolSq || drR * drR >= tolSq) continue;
-        const double dStart = std::fabs(aStart - normAngle(b.startRad));
-        const double dSweep = std::fabs(a.sweepRad - b.sweepRad);
-        // Handle 0 vs 2π wrap for start angle
-        const double dStartW = std::min(dStart, std::fabs(dStart - kTwoPi));
-        if (dStartW < kAngTol && dSweep < kAngTol) { dead[j] = true; ++nRemoved; }
+        if (dead[j] || apart(at[i][1], at[j][1]) >= tol) continue;
+        const bool forward = apart(at[i][0], at[j][0]) < tol && apart(at[i][2], at[j][2]) < tol;
+        const bool backward = apart(at[i][0], at[j][2]) < tol && apart(at[i][2], at[j][0]) < tol;
+        if (forward || backward) { dead[j] = true; ++nRemoved; }
       }
     }
 

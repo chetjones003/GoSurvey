@@ -343,6 +343,7 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
   };
   std::vector<OutLine> outLines;
   std::vector<OutArc> outArcs;
+  int leveledArcs = 0;
 
   const int np = static_cast<int>(st.drawing.userPolylineOffsets.size()) - 1;
 
@@ -387,12 +388,9 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
     }
     CadArc arc{};
     if (IsFlatNormal(nx, ny, nz)) {
-      // A flat-normal bulge whose ends sit at different elevations is inconsistent data (a flat arc
-      // lies in one Z plane) — keep the true 3D endpoints as a straight segment rather than pick one.
-      if (std::fabs(A.z - B.z) > 1e-6) {
-        pushLine(A, B, at);
-        return;
-      }
+      // An ARC is level, so one on a slope keeps its true shape in plan at its start's elevation, and says so.
+      if (std::fabs(A.z - B.z) > 1e-6)
+        ++leveledArcs;
       const BulgeArcSpan s = BulgeArc(A.x, A.y, B.x, B.y, static_cast<double>(bulge));
       if (!s.valid) {
         pushLine(A, B, at);
@@ -464,7 +462,7 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
     }
     const bool closed = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
                         st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    if (closed && v1 - v0 >= 3) {
+    if (closed) {
       // A closed polyline may or may not already repeat its first vertex at the end; only add the
       // implied closing segment when the last vertex is genuinely distinct from the first.
       const ray3d::Vec3 last = vertAt(v1 - 1);
@@ -476,6 +474,10 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
       }
     }
   }
+
+  if (leveledArcs > 0)
+    log.push_back("EXPLODE — " + std::to_string(leveledArcs) + (leveledArcs == 1 ? " arc" : " arcs") +
+                  " on a slope made level at the start's elevation: an arc has one elevation.");
 
   // Erase the source polylines high index first, so each removal leaves the lower ones addressable.
   for (int i = static_cast<int>(polyIdx.size()) - 1; i >= 0; --i)

@@ -335,6 +335,13 @@ TEST_CASE("Corners of sloped lines match AutoCAD and stay on the lines", "[handm
   CHECK(std::fabs(b.z0 - 5.942204943) < 1e-9);
   REQUIRE(f.st.drawing.userArcs.size() == 1);
   CHECK(std::fabs(std::fabs(f.st.drawing.userArcs[0].sweepRad) - (3.734463508 - 2.330531416)) < 1e-9);
+  // The arc's own ends, in its tilted plane, are where the two lines now stop.
+  const CadArc& arc = f.st.drawing.userArcs[0];
+  const ray3d::Vec3 from = CurvePointAt(CurvePlane(arc), arc.r, arc.startRad);
+  const ray3d::Vec3 to = CurvePointAt(CurvePlane(arc), arc.r, arc.startRad + arc.sweepRad);
+  const ray3d::Vec3 ends[2] = {{a.x1, a.y1, a.z1}, {b.x0, b.y0, b.z0}};
+  const auto gap = [](const ray3d::Vec3& p, const ray3d::Vec3& q) { return ray3d::Length(ray3d::Sub(p, q)); };
+  CHECK(std::min(gap(from, ends[0]) + gap(to, ends[1]), gap(from, ends[1]) + gap(to, ends[0])) < 1e-9);
   Table c = draw("D", 3, 4);
   a = c.st.drawing.line(0), b = c.st.drawing.line(1);
   REQUIRE(c.st.drawing.lineCount() == 3);

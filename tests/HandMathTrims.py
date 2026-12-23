@@ -271,31 +271,35 @@ def kept(c, own=False):
     return [({"C": "A"}.get(kind, kind), [on(p, lo), on(p, (lo + hi) / 2), on(p, hi)]) for lo, hi in parts]
 
 
+def read(text):
+    """One line of AutoCAD's list, in the same form as kept()."""
+    kind, *rest = text.split()
+    v = [(p.partition("=")[0], [D(x) for x in p.partition("=")[2].split(",") if x]) for p in rest]
+    one = dict(v)
+    if kind == "@LINE":
+        a, b = one["10"], one["11"]
+        return "L", [a[:2], [(x + y) / 2 for x, y in zip(a, b)][:2], b[:2]]
+    if kind == "@LWPOLYLINE":
+        at, sizes = [x for k, x in v if k == "10"], [x[0] for k, x in v if k == "42"]
+        return "P", [(*a, s) for a, s in zip(at, sizes)], one["70"][0]
+    if kind == "@ELLIPSE":
+        u, ratio, (t0,), (t1,) = one["11"], one["40"][0], one["41"], one["42"]
+        w = (-u[1] * ratio, u[0] * ratio)
+    else:
+        r = one["40"][0]
+        u, w, t0, t1 = (r, D(0)), (D(0), r), one.get("50", [D(0)])[0], one.get("51", [TURN - D("1e-40")])[0]
+    k = ("K", one["10"][:2], u[:2], w, t0, turn(t1 - t0 - TINY) + TINY)
+    return "E" if kind == "@ELLIPSE" else "A", [on(k, D(f) / 2) for f in range(3)]
+
+
 def autocad():
-    """What AutoCAD left of the object, in the same form. Cutters are erased before it is listed."""
+    """What AutoCAD left of the object. Cutters are erased before it is listed."""
     out = []
     for text in pathlib.Path(__file__).with_name("HandMathTrimsAutoCAD.txt").read_text().split("\n"):
         if text.startswith("@@"):
             out.append([])
         elif text.startswith("@"):
-            kind, *rest = text.split()
-            v = [(p.partition("=")[0], [D(x) for x in p.partition("=")[2].split(",") if x]) for p in rest]
-            one = dict(v)
-            if kind == "@LINE":
-                a, b = one["10"], one["11"]
-                out[-1].append(("L", [a[:2], [(x + y) / 2 for x, y in zip(a, b)][:2], b[:2]]))
-            elif kind == "@LWPOLYLINE":
-                at, sizes = [x for k, x in v if k == "10"], [x[0] for k, x in v if k == "42"]
-                out[-1].append(("P", [(*a, s) for a, s in zip(at, sizes)], one["70"][0]))
-            else:
-                if kind == "@ELLIPSE":
-                    u, ratio, (t0,), (t1,) = one["11"], one["40"][0], one["41"], one["42"]
-                    w = (-u[1] * ratio, u[0] * ratio)
-                else:
-                    r = one["40"][0]
-                    u, w, t0, t1 = (r, D(0)), (D(0), r), one.get("50", [D(0)])[0], one.get("51", [TURN - D("1e-40")])[0]
-                k = ("K", one["10"][:2], u[:2], w, t0, turn(t1 - t0 - TINY) + TINY)
-                out[-1].append(({"@ELLIPSE": "E"}.get(kind, "A"), [on(k, D(f) / 2) for f in range(3)]))
+            out[-1].append(read(text))
     return out
 
 
