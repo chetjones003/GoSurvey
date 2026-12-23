@@ -3,9 +3,9 @@
 Run: python tools/gen_splash_station.py   (needs numpy and Pillow; a few minutes)
 
 The instrument is a signed-distance model, ray-marched with a parallel camera tilted down 15 degrees. Units are pixels
-of qt-splash-bg.png. The sheet is a grid of cells in the order the animation plays them: at each point a flop from
-face 1 to face 2, then a flop back to face 1 at the next point, and at the end back to the first. The points and the
-layout constants are read from src/qt/QtSplash.cpp, so rerun this after changing them there.
+of qt-splash-bg.png. The sheet is a grid of cells in the order the animation plays them: from the parked pose, which
+faces the viewer, to each shot in turn and back. The shots and the layout constants are read from src/qt/QtSplash.cpp,
+so rerun this after changing them there.
 """
 import re
 import sys
@@ -28,7 +28,8 @@ def point(name):
 
 
 CAMERA = np.arcsin(constant("kCameraTiltSin"))
-FLOP_FRAMES, COLUMNS = int(constant("kFlopFrames")), int(constant("kSheetColumns"))
+PARK_FRAMES, TURN_FRAMES = int(constant("kParkFrames")), int(constant("kTurnFrames"))
+COLUMNS = int(constant("kSheetColumns"))
 CELL_W, CELL_H = int(constant("kCellWidth")), int(constant("kCellHeight"))
 AXIS_X, AXIS_Y = point("kCellAxis")  # the cell pixel of the vertical axis at the bottom of the body
 PIVOT = 119  # height of the telescope's axis
@@ -188,13 +189,15 @@ def aim(at):
 
 
 def poses():
-    shots = re.search(r"kCorners\[\] = \{(.*?)\};", SOURCE, re.S).group(1)
-    face1 = [aim((float(x), float(y))) for x, y in re.findall(r"ArtworkPoint\(([\d.]+), ([\d.]+)\)", shots)]
-    assert len(face1) == shots.count("ArtworkPoint("), "a corner in QtSplash.cpp was not understood"
-    stops = [pose for heading, tilt in face1 for pose in ((heading, tilt), (heading + 180, 180 - tilt))] + face1[:1]
+    listed = re.search(r"kShots\[\] = \{(.*?)\};", SOURCE, re.S).group(1)
+    shots = [aim((float(x), float(y))) for x, y in re.findall(r"ArtworkPoint\(([\d.]+), ([\d.]+)\)", listed)]
+    assert len(shots) == listed.count("ArtworkPoint("), "a shot in QtSplash.cpp was not understood"
+    parked = (180, 0)
+    stops = [parked] + [(heading % 360, tilt) for heading, tilt in shots] + [parked]
     path = []
-    for start, end in zip(stops, stops[1:]):
-        path += [tuple(np.array(start) + (np.array(end) - start) * k / FLOP_FRAMES) for k in range(FLOP_FRAMES)]
+    for i, (start, end) in enumerate(zip(stops, stops[1:])):
+        frames = PARK_FRAMES if i in (0, len(shots)) else TURN_FRAMES
+        path += [tuple(np.array(start) + (np.array(end) - start) * k / frames) for k in range(frames)]
     return path
 
 
