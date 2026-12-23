@@ -191,8 +191,10 @@ inline bool SetEndSegmentLength(PolyVerts* p, bool first, double length) {
   const BulgePoint q = first ? PointOnBulgeSegment(b.x, b.y, a.x, a.y, -a.bulge, part)
                              : PointOnBulgeSegment(a.x, a.y, b.x, b.y, a.bulge, part);
   a.bulge = BulgePart(a.bulge, part);
-  (first ? a : b).x = q.x;
-  (first ? a : b).y = q.y;
+  PolyVert &moving = first ? a : b, &fixed = first ? b : a;
+  moving.x = q.x;
+  moving.y = q.y;
+  moving.z = fixed.z + (moving.z - fixed.z) * part;  // runs on at the segment's own grade
   return true;
 }
 

@@ -410,18 +410,20 @@ TEST_CASE("OFFSET refuses a distance the shape cannot take", "[handmath][edits][
   CHECK(run(curb, false, "25", 50, 1) == 1);
   // A pick beyond a sharp corner is on its outside, whichever of the two lines it is nearer to.
   const std::vector<Corner> sharp = {{0, 0, 0}, {100, 0, 0}, {0, 5, 0}};
-  AppCommandState st;
-  std::vector<std::string> log;
-  st.documents.resize(2);
-  st.activeDrawingIdx = 1;
-  auto& d = st.drawing;
-  AddPolyline(&d.userPolylineVerts, &d.userPolylineVertsBulge, &d.userPolylineOffsets, &d.userPolylineClosed, &d.userPolylineAttrs, sharp, false);
-  Cmd(st, log, "OFFSET");
-  Cmd(st, log, "1");
-  SubmitViewportPick(st, 50, 0, log);
-  SubmitViewportPick(st, 110, 0.2, log);
-  REQUIRE(d.userPolylineOffsets.size() == 3);
-  CHECK(std::fabs(d.vertex(3).y + 1.0) < 1e-12);
+  for (const double y : {0.2, -0.25, -1.0}) {
+    AppCommandState st;
+    std::vector<std::string> log;
+    st.documents.resize(2);
+    st.activeDrawingIdx = 1;
+    auto& d = st.drawing;
+    AddPolyline(&d.userPolylineVerts, &d.userPolylineVertsBulge, &d.userPolylineOffsets, &d.userPolylineClosed, &d.userPolylineAttrs, sharp, false);
+    Cmd(st, log, "OFFSET");
+    Cmd(st, log, "1");
+    SubmitViewportPick(st, 50, 0, log);
+    SubmitViewportPick(st, 110, y, log);  // inside of the first line, outside of both, inside of the second
+    REQUIRE(d.userPolylineOffsets.size() == 3);
+    CHECK(std::fabs(d.vertex(3).y + 1.0) < 1e-12);
+  }
 }
 
 TEST_CASE("Typed numbers and angles are read whole or refused, never cut short", "[handmath][edits][issue1908]") {

@@ -36,687 +36,465 @@
 #include <vector>
 
 // ================================================================================================
-// FILLET (REQ-103 step 6a, TASK-102). Two picked curves (Line, non-full-circle Arc, or a Polyline
-// segment) get a tangent arc between them (SolveFilletCenter et al., GoSurvey/Geometry/FilletChamfer.hpp — inline/pure
-// so it's unit-tested independently of this command layer, tests/FilletGeomTests.cpp), then each
-// curve is trimmed/extended to its own tangent point. Two different curves (Case B) reuses
-// LENGTHEN's ApplyLengthenToLine/ToArc/ToPolylineEnd UNCHANGED, converting the known tangent point
-// into the `newLength` those functions already accept — REQ-103's own stated reuse chain. Two
-// adjacent segments of the SAME polyline (Case A) is new: it splices the shared vertex into the two
-// tangent points (or one, at radius 0) via ReplacePolylineVerts — BREAK's own CSR-shift technique —
-// and inserts a fresh Arc entity for the corner.
+// FILLET and CHAMFER join two lines, arcs or straight polyline segments at a corner (REQ-103 step 6). The geometry is
+// GoSurvey/Geometry/FilletChamfer.hpp; this file picks the objects, checks they can be cut, and writes the result. Model
+// space and paper sheets share every step.
 // ================================================================================================
 
-/// Is `e` (picked at pickX,pickY) an eligible FILLET curve, and if it's a Polyline, which edge
-/// (0-based) did the pick land nearest? Eligible: Line, non-full-circle Arc, any Polyline segment
-/// (open or closed). Circle and full-circle-sweep Arc are refused — no single tangent-side
-/// construction distinguishes a closed loop's "which side did you mean" (D-2026-08-24-g), the same
-/// reasoning LENGTHEN/EXTEND already exclude Circle for. Every other kind refused with a stated
-/// reason (REQ-201).
-static bool FilletEligibility(const AppCommandState& st, const SelectedEntity& e, double pickX, double pickY,
-                              int* outPolySeg, std::vector<std::string>& log) {
-  using T = SelectedEntity::Type;
-  constexpr double kTwoPi = 6.28318530717958647692;
-  *outPolySeg = -1;
-  switch (e.type) {
-  case T::LineSeg:
-    return true;
-  case T::Arc: {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
-      return false;
-    const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4) {
-      log.push_back("FILLET — 1 full-circle arc ignored: fillet needs a curve with a definite tangent "
-                    "side. Pick a line, non-full arc, or polyline segment.");
-      return false;
-    }
-    return true;
-  }
-  case T::Polyline: {
-    const int pi = e.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
-      return false;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    if (numVerts < 2)
-      return false;
-    const bool closed =
-        static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    const PolyVerts corners = PolylineVertsOf(st, pi);
-    BreakPoint nearest;
-    NearestOnPolyline(corners, closed, pickX, pickY, &nearest);
-    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
-      log.push_back("FILLET — that part of the polyline is an arc; only its straight parts are supported. "
-                    "Nothing changed.");
-      return false;
-    }
-    *outPolySeg = nearest.segIndex;
-    return true;
-  }
-  case T::Circle:
-    log.push_back("FILLET — 1 circle ignored: fillet needs a curve with a definite tangent side. Pick a "
-                  "line, non-full arc, or polyline segment.");
-    return false;
-  case T::Spline:
-    log.push_back("FILLET — spline entities are not supported; nothing changed.");
-    return false;
-  default:
-    log.push_back("FILLET — 1 object ignored: only a line, arc, or polyline segment can be filleted.");
-    return false;
-  }
-}
+enum class CornerKind { Other, Line, Arc, Circle, Polyline, Spline };
 
-/// Builds the pure geometry \ref FilletCurve for a picked Line/Arc/Polyline-segment (\p polySeg
-/// ignored for Line/Arc).
-static bool BuildFilletCurveFromEntity(const AppCommandState& st, const SelectedEntity& e, int polySeg,
-                                       FilletCurve* out) {
-  using T = SelectedEntity::Type;
-  if (e.type == T::LineSeg) {
-    const size_t k = static_cast<size_t>(e.index);
-    if (k >= st.drawing.lineCount())
-      return false;
-    out->isLine = true;
-    out->ax = st.drawing.line(k).x0;
-    out->ay = st.drawing.line(k).y0;
-    out->az0 = st.drawing.line(k).z0;
-    out->bx = st.drawing.line(k).x1;
-    out->by = st.drawing.line(k).y1;
-    out->az1 = st.drawing.line(k).z1;
-    return true;
-  }
-  if (e.type == T::Arc) {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
-      return false;
-    const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    out->isLine = false;
-    out->cx = a.cx;
-    out->cy = a.cy;
-    out->r = a.r;
-    return true;
-  }
-  if (e.type == T::Polyline) {
-    const int pi = e.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size() || polySeg < 0)
-      return false;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    const int viA = v0 + polySeg, viB = v0 + ((polySeg + 1) % numVerts);
-    const size_t a3 = static_cast<size_t>(viA), b3 = static_cast<size_t>(viB);
-    if (b3 >= st.drawing.vertexCount())
-      return false;
-    out->isLine = true;
-    out->ax = st.drawing.vertex(a3).x;
-    out->ay = st.drawing.vertex(a3).y;
-    out->bx = st.drawing.vertex(b3).x;
-    out->by = st.drawing.vertex(b3).y;
-    return true;
-  }
-  return false;
-}
-
-/// "Radius is too large" detection (D-2026-08-25-b, a real user-reported bug). Pick-INDEPENDENT by
-/// design — an earlier version of this check compared the tangent-point-based near/far endpoint
-/// against the PICK-based one, which sounded plausible but was a false-positive machine: any pick
-/// past a line's own midpoint (completely ordinary FILLET usage — you often click nearer the far,
-/// kept end) disagreed with a perfectly valid small-radius tangent point, which naturally sits near
-/// the corner. The correct, pick-independent signature: `e`'s two ORIGINAL endpoints are compared
-/// against `p0` (the plain radius-0 intersection of the two curves — the true corner), and whichever
-/// is FARTHER from `p0` is that curve's own "far" end. A valid fillet always moves the NEAR end
-/// (the one already close to the corner) to the tangent point; when the requested radius is too
-/// large for the curve's own length, the tangent point ends up closer to the FAR end instead, so
-/// FILLET would silently move the wrong end (or, for a short segment, barely touch the far end
-/// while leaving the actually-picked corner completely untrimmed) — exactly what a real report
-/// described ("radius 20... drew to the bottom endpoints instead of just not drawing"). Arc uses
-/// its own start/end points the same way LENGTHEN/EXTEND already do. Polyline is not checked here —
-/// Case B already restricts it to a segment's own free end (no meaningful "swap" to detect the same
-/// way), and Case A's shared-vertex splice has no near/far selection to swap in the first place.
-static bool FilletRadiusFitsCurve(const AppCommandState& st, const SelectedEntity& e, double p0x, double p0y,
-                                  double tangentX, double tangentY) {
-  using T = SelectedEntity::Type;
-  if (e.type == T::LineSeg) {
-    const size_t k = static_cast<size_t>(e.index);
-    if (k >= st.drawing.lineCount())
-      return true;  // let the mutation itself refuse for real on a bad index
-    const double x0 = st.drawing.line(k).x0, y0 = st.drawing.line(k).y0;
-    const double x1 = st.drawing.line(k).x1, y1 = st.drawing.line(k).y1;
-    const bool nearIsFirst = NearerToFirstPoint(p0x, p0y, x0, y0, x1, y1);
-    const double nearX = nearIsFirst ? x0 : x1, nearY = nearIsFirst ? y0 : y1;
-    const double farX = nearIsFirst ? x1 : x0, farY = nearIsFirst ? y1 : y0;
-    return FilletPointWithinSpan(nearX, nearY, farX, farY, tangentX, tangentY);
-  }
-  // Arc: not checked (returns true unconditionally) — the reported bug and its fix are both
-  // Line-specific; an angular equivalent of FilletPointWithinSpan is a real gap, not silently
-  // assumed safe (see TASK-102's own follow-up log for why it was deferred rather than rushed).
-  return true;
-}
-
-/// Case B: the two picked curves are different entities (or a Polyline's own end segment against a
-/// different entity). Trims/extends `e` (at `polySeg` if Polyline) to `tangentX,tangentY` by
-/// converting it into LENGTHEN's own `newLength` currency and calling ApplyLengthenToLine/ToArc/
-/// ToPolylineEnd UNCHANGED — REQ-103's own stated reuse chain, never re-derived.
-static bool ApplyFilletTrimSingle(AppCommandState& st, const SelectedEntity& e, int polySeg, double tangentX,
-                                  double tangentY, std::vector<std::string>& log) {
-  using T = SelectedEntity::Type;
-  if (e.type == T::LineSeg) {
-    const size_t k = static_cast<size_t>(e.index);
-    if (k >= st.drawing.lineCount())
-      return false;
-    const double x0 = st.drawing.line(k).x0, y0 = st.drawing.line(k).y0;
-    const double x1 = st.drawing.line(k).x1, y1 = st.drawing.line(k).y1;
-    // Which end moves is decided by nearness to the TANGENT POINT, not the pick — unlike LENGTHEN,
-    // where the pick directly names the end to change, FILLET's pick only disambiguates which
-    // corner/candidate solution to build (SolveFilletCenter); a pick anywhere along the KEPT
-    // portion of the line (which for a typical corner is most of it) must still move the
-    // corner-adjacent end, not whichever end the pick happens to be nearer to — a real bug this
-    // fixed (a pick at a line's own midpoint tied under the pick-based rule and moved the wrong,
-    // far end, refusing the trim outright; fillet-lines-basic.txt's Part B caught it).
-    const bool nearFirst = NearerToFirstPoint(tangentX, tangentY, x0, y0, x1, y1);
-    const double fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
-    const double newLength = std::hypot(tangentX - fixedX, tangentY - fixedY);
-    // pushUndo=false: HandleFilletViewportPick already pushed ONE "Fillet" snapshot covering both
-    // curves' trims plus the arc — REQ-103's "one undo step per fillet" (a real bug this fixed,
-    // caught by fillet-lines-basic.txt's UNDO/REDO round-trip: 3 pushes made 1 UNDO only partially
-    // revert, TASK-102 task log).
-    return ApplyLengthenToLine(st, e.index, nearFirst, newLength, log, false);
-  }
-  if (e.type == T::Arc) {
-    if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
-      return false;
-    const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    const double sx = a.cx + a.r * std::cos(a.startRad);
-    const double sy = a.cy + a.r * std::sin(a.startRad);
-    const double ex = a.cx + a.r * std::cos(a.startRad + a.sweepRad);
-    const double ey = a.cy + a.r * std::sin(a.startRad + a.sweepRad);
-    const bool nearFirst = NearerToFirstPoint(tangentX, tangentY, sx, sy, ex, ey);  // see the Line branch's comment
-    const double newLength =
-        FilletArcTangentPointToNewLength(a.cx, a.cy, a.r, a.startRad, a.sweepRad, nearFirst, tangentX, tangentY);
-    return ApplyLengthenToArc(st, e.index, nearFirst, newLength, log, false);
-  }
-  if (e.type == T::Polyline) {
-    const int pi = e.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size() || polySeg < 0)
-      return false;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    const int numEdges = numVerts - 1;  // Case B never reaches a closed polyline — no free end
-    const bool nearFirst = (polySeg == 0);
-    if (!nearFirst && polySeg != numEdges - 1)
-      return false;  // not an end segment — caller already refuses this before reaching here
-    const int movingVi = nearFirst ? v0 : (v1 - 1);
-    const int fixedVi = nearFirst ? (v0 + 1) : (v1 - 2);
-    const size_t mIdx = static_cast<size_t>(movingVi), fIdx = static_cast<size_t>(fixedVi);
-    if (mIdx >= st.drawing.vertexCount() || fIdx >= st.drawing.vertexCount())
-      return false;
-    const double fx = st.drawing.vertex(fIdx).x, fy = st.drawing.vertex(fIdx).y;
-    const double mx = st.drawing.vertex(mIdx).x, my = st.drawing.vertex(mIdx).y;
-    const double oldSegLen = std::hypot(mx - fx, my - fy);
-    const double newSegLen = std::hypot(tangentX - fx, tangentY - fy);
-    const double curTotal = PolylineOpenLengthOf(st, pi);
-    const double newLength = curTotal - oldSegLen + newSegLen;
-    return ApplyLengthenToPolylineEnd(st, pi, nearFirst, newLength, log, false);  // see the Line branch's comment
-  }
-  return false;
-}
-
-/// Case A: the two picked curves are adjacent segments (sharing exactly one vertex) of the SAME
-/// polyline — the classic "round this corner" case. Splices the shared vertex into the two tangent
-/// points (radius > ~0) or moves it to the single intersection point (radius ~0, vertex count
-/// unchanged), via \ref ReplacePolylineVerts, and inserts a fresh Arc entity for the corner
-/// (radius > ~0 only).
-static bool ApplyFilletPolylineCorner(AppCommandState& st, int pi, int edgeA, int edgeB, double radius,
-                                      double pick1X, double pick1Y, double pick2X, double pick2Y,
-                                      std::vector<std::string>& log) {
-  if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
-    return false;
-  const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-  const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-  const int numVerts = v1 - v0;
-  if (numVerts < 2)
-    return false;
-  const bool closed =
-      static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-  const int numEdges = closed ? numVerts : (numVerts - 1);
-  if (edgeA < 0 || edgeA >= numEdges || edgeB < 0 || edgeB >= numEdges || edgeA == edgeB)
-    return false;
-
-  auto edgeVerts = [&](int e, int* viA, int* viB) {
-    *viA = v0 + e;
-    *viB = v0 + ((e + 1) % numVerts);
-  };
-  int aVi0 = 0, aVi1 = 0, bVi0 = 0, bVi1 = 0;
-  edgeVerts(edgeA, &aVi0, &aVi1);
-  edgeVerts(edgeB, &bVi0, &bVi1);
-  int sharedVi = -1, otherAVi = -1;
-  if (aVi0 == bVi0 || aVi0 == bVi1) {
-    sharedVi = aVi0;
-    otherAVi = aVi1;
-  } else if (aVi1 == bVi0 || aVi1 == bVi1) {
-    sharedVi = aVi1;
-    otherAVi = aVi0;
-  }
-  if (sharedVi < 0) {
-    log.push_back("FILLET — those two polyline segments are not adjacent; refused.");
-    return false;
-  }
-  const int otherBVi = (bVi0 == sharedVi) ? bVi1 : bVi0;
-
-  auto readVert = [&](int vi, double* x, double* y) {
-    *x = st.drawing.vertex(vi).x;
-    *y = st.drawing.vertex(vi).y;
-  };
-  auto vertZ = [&](int vi) { return st.drawing.vertex(vi).z; };
-  // A tangent point lies ON one of the two segments meeting at the corner, so its elevation is the
-  // interpolation between that segment's ends (issue 01). Flat polylines - the ordinary case - get
-  // the shared elevation from this either way; a sloped one now gets the right answer instead of 0.
-  auto zOnSegTo = [&](int fromVi, int toVi, double px, double py) {
-    double fx = 0.0, fy = 0.0, tx = 0.0, ty = 0.0;
-    readVert(fromVi, &fx, &fy);
-    readVert(toVi, &tx, &ty);
-    const double len = std::hypot(tx - fx, ty - fy);
-    const double t = (len > 1e-9) ? (std::hypot(px - fx, py - fy) / len) : 0.0;
-    return vertZ(fromVi) + (vertZ(toVi) - vertZ(fromVi)) * t;
-  };
-  double sharedX = 0.0, sharedY = 0.0, otherAX = 0.0, otherAY = 0.0, otherBX = 0.0, otherBY = 0.0;
-  readVert(sharedVi, &sharedX, &sharedY);
-  readVert(otherAVi, &otherAX, &otherAY);
-  readVert(otherBVi, &otherBX, &otherBY);
-
-  FilletCurve curveA{};
-  curveA.isLine = true;
-  curveA.ax = otherAX;
-  curveA.ay = otherAY;
-  curveA.bx = sharedX;
-  curveA.by = sharedY;
-  FilletCurve curveB{};
-  curveB.isLine = true;
-  curveB.ax = sharedX;
-  curveB.ay = sharedY;
-  curveB.bx = otherBX;
-  curveB.by = otherBY;
-
-  double cx = 0.0, cy = 0.0;
-  if (!SolveFilletCenter(curveA, curveB, radius, pick1X, pick1Y, pick2X, pick2Y, &cx, &cy)) {
-    log.push_back("FILLET — no valid tangent arc exists for that radius at that corner; refused.");
-    return false;
-  }
-  double tAx = 0.0, tAy = 0.0, tBx = 0.0, tBy = 0.0;
-  FilletTangentPointOnLine(curveA, cx, cy, &tAx, &tAy);
-  FilletTangentPointOnLine(curveB, cx, cy, &tBx, &tBy);
-
-  const int sharedLocal = sharedVi - v0;
-  const int otherALocal = otherAVi - v0;
-  const bool aIsIncoming = (otherALocal == (sharedLocal - 1 + numVerts) % numVerts);
-  const double inTx = aIsIncoming ? tAx : tBx, inTy = aIsIncoming ? tAy : tBy;
-  const double outTx = aIsIncoming ? tBx : tAx, outTy = aIsIncoming ? tBy : tAy;
-  const bool radiusIsZero = radius < 1e-4;
-
-  const int inNeighbourVi = aIsIncoming ? otherAVi : otherBVi;
-  const int outNeighbourVi = aIsIncoming ? otherBVi : otherAVi;
-  const double inTz = zOnSegTo(sharedVi, inNeighbourVi, inTx, inTy);
-  const double outTz = zOnSegTo(sharedVi, outNeighbourVi, outTx, outTy);
-  PolyVerts newXY = PolylineVertsOf(st, pi);
-  PolyVert& out = newXY[static_cast<size_t>(sharedLocal)];  // keeps the segment that leaves the corner
-  if (radiusIsZero) {
-    out.x = cx;
-    out.y = cy;
-  } else {
-    PolyVert in;
-    in.x = inTx;
-    in.y = inTy;
-    in.z = inTz;
-    out.x = outTx;
-    out.y = outTy;
-    out.z = outTz;
-    newXY.insert(newXY.begin() + sharedLocal, in);
-  }
-
-  PushUndoSnapshot(st, "Fillet");
-  ReplacePolylineVerts(st, pi, newXY);
-  if (!radiusIsZero) {
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr double kTwoPi = 6.28318530717958647692;
-    const double thetaIn = std::atan2(inTy - cy, inTx - cx);
-    const double thetaOut = std::atan2(outTy - cy, outTx - cx);
-    double sweep = FilletCcwAngleDelta(thetaIn, thetaOut);
-    if (sweep > kPi)
-      sweep -= kTwoPi;
-    CadArc arc{};
-    arc.cx = cx;
-    arc.cy = cy;
-    arc.r = radius;
-    arc.startRad = thetaIn;
-    arc.sweepRad = sweep;
-    // CadArc holds ONE elevation - it stays parallel to XY, and a tilted arc would need a plane
-    // normal no accepted requirement asks for (REQ-057 / ADR-025). The two tangent points are equal
-    // on a level polyline, which is the ordinary case and is then exact; where they differ the
-    // midpoint is the closest a single-elevation arc can come. Before this it was 0 regardless.
-    arc.z = 0.5 * (inTz + outTz);
-    st.drawing.userArcs.push_back(arc);
-    st.drawing.userArcAttrs.push_back(MakeNewEntityAttrs(st));
-  }
-  BumpCadGpuCache(st);
-  log.push_back(radiusIsZero ? "FILLET — polyline corner trimmed to a point (radius 0)."
-                            : "FILLET — polyline corner filleted.");
-  return true;
-}
-
-/// issue #373: the 3D fillet solve's own "straight curve" — a plain Line, or a Polyline's own free
-/// end segment (Case B already restricts a Polyline to that, same as the 2D path) — reduced to its
-/// two WORLD-space 3D endpoints, plus enough to trim it back afterward. Kept separate from
-/// \ref FilletCurve, which stays the plane-local 2D shape both this and the legacy 2D solve share.
-struct Fillet3DCurve {
-  ray3d::Vec3 p0, p1;
-  bool isPolyline = false;
-  int viA = -1, viB = -1;  // Polyline only: p0's and p1's own vertex index (LOCAL store, not *3)
+/// One picked object: what it is, where it is stored, which polyline segment was picked, and where.
+struct CornerPick {
+  CornerKind kind = CornerKind::Other;
+  int index = -1;
+  int seg = -1;
+  double x = 0.0, y = 0.0;
+  ray3d::Ray ray{};  ///< the camera ray through the pick, when the view is not plan
 };
 
-/// Reads a Line or Polyline-end-segment's own two endpoints in world XYZ. False on a bad index or an
-/// entity type the 3D solve does not handle (Arc/Circle — unchanged, still 2D-only via the legacy
-/// path, matching REQ-201's "refuse rather than guess" for what is not explicitly supported).
-static bool ReadFillet3DCurve(const AppCommandState& st, const SelectedEntity& e, int polySeg, Fillet3DCurve* out) {
+static CornerPick CornerPickOf(const SelectedEntity& e, int seg, double x, double y) {
   using T = SelectedEntity::Type;
-  if (e.type == T::LineSeg) {
-    const size_t k = static_cast<size_t>(e.index);
-    if (k >= st.drawing.lineCount())
-      return false;
-    out->p0 = {st.drawing.line(k).x0, st.drawing.line(k).y0, st.drawing.line(k).z0};
-    out->p1 = {st.drawing.line(k).x1, st.drawing.line(k).y1, st.drawing.line(k).z1};
-    out->isPolyline = false;
-    return true;
-  }
-  if (e.type == T::Polyline) {
-    const int pi = e.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size() || polySeg < 0)
-      return false;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    const int viA = v0 + polySeg, viB = v0 + ((polySeg + 1) % numVerts);
-    const size_t a3 = static_cast<size_t>(viA), b3 = static_cast<size_t>(viB);
-    if (b3 >= st.drawing.vertexCount())
-      return false;
-    out->p0 = {st.drawing.vertex(a3).x, st.drawing.vertex(a3).y, st.drawing.vertex(a3).z};
-    out->p1 = {st.drawing.vertex(b3).x, st.drawing.vertex(b3).y, st.drawing.vertex(b3).z};
-    out->isPolyline = true;
-    out->viA = viA;
-    out->viB = viB;
-    return true;
-  }
-  return false;
+  const CornerKind kind = e.type == T::LineSeg    ? CornerKind::Line
+                          : e.type == T::Arc      ? CornerKind::Arc
+                          : e.type == T::Circle   ? CornerKind::Circle
+                          : e.type == T::Polyline ? CornerKind::Polyline
+                          : e.type == T::Spline   ? CornerKind::Spline
+                                                  : CornerKind::Other;
+  return {kind, e.index, seg, x, y, {}};
 }
 
-/// issue #373: FILLET between two Line/Polyline-end-segment curves whose four endpoints are not all
-/// flat at world Z=0. Two curves that share SOME plane (even a tilted/vertical one) get a real
-/// tangent arc, solved by reusing the exact same 2D machinery (\ref SolveFilletCenter, \ref
-/// FilletTangentPointOnLine, \ref FilletParallelSemicircle) every OTHER fillet already goes through
-/// — just fed that plane's own projected 2D coordinates instead of world XY — then mapped back to
-/// world XYZ. Two curves with no common plane at all (true skew lines) are refused by name (REQ-201):
-/// there is no single correct arc for them, and guessing one silently would be worse than refusing.
-static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1, int polySeg1,
-                                   const SelectedEntity& e2, int polySeg2, double pick1X, double pick1Y,
-                                   const ray3d::Ray& pick1Ray, double pick2X, double pick2Y,
-                                   const ray3d::Ray* pick2Ray, std::vector<std::string>& log) {
-  Fillet3DCurve curve1, curve2;
-  if (!ReadFillet3DCurve(st, e1, polySeg1, &curve1) || !ReadFillet3DCurve(st, e2, polySeg2, &curve2))
+static CornerPick CornerPickOf(const PaperEntityRef& e, int seg, double x, double y) {
+  using T = PaperEntityRef::Type;
+  const CornerKind kind = e.type == T::Line       ? CornerKind::Line
+                          : e.type == T::Arc      ? CornerKind::Arc
+                          : e.type == T::Circle   ? CornerKind::Circle
+                          : e.type == T::Polyline ? CornerKind::Polyline
+                                                  : CornerKind::Other;
+  return {kind, e.index, seg, x, y, {}};
+}
+
+/// Reads the drawing a corner is cut in: the model, or one paper sheet when \c sheet is set.
+struct CornerSource {
+  const CadDrawingEntityStore* model = nullptr;
+  const PaperLayout* sheet = nullptr;
+
+  [[nodiscard]] bool Holds(const CornerPick& p) const {
+    if (p.index < 0)
+      return false;
+    const size_t i = static_cast<size_t>(p.index);
+    switch (p.kind) {
+    case CornerKind::Line:
+      return sheet ? i * 6 + 5 < sheet->paperLines.size() : i < model->lineCount();
+    case CornerKind::Arc:
+      return i < (sheet ? sheet->paperArcs : model->userArcs).size();
+    case CornerKind::Polyline: {
+      const std::vector<int>& offsets = sheet ? sheet->paperPolyOffsets : model->userPolylineOffsets;
+      return i + 1 < offsets.size() && offsets[i + 1] - offsets[i] >= 2;
+    }
+    default:
+      return false;
+    }
+  }
+  [[nodiscard]] CadLineRecord Line(int index) const {
+    const size_t i = static_cast<size_t>(index), k = i * 6;
+    if (!sheet)
+      return model->line(i);
+    const std::vector<double>& l = sheet->paperLines;
+    return {l[k], l[k + 1], l[k + 2], l[k + 3], l[k + 4], l[k + 5]};
+  }
+  [[nodiscard]] const CadArc& Arc(int index) const {
+    return (sheet ? sheet->paperArcs : model->userArcs)[static_cast<size_t>(index)];
+  }
+  [[nodiscard]] PolyVerts Corners(int index) const {
+    if (sheet)
+      return PaperPolylineVertsOf(*sheet, index);
+    return ReadPolyVerts(model->userPolylineVerts, model->userPolylineVertsBulge, model->userPolylineVertsNormal,
+                         model->userPolylineOffsets[static_cast<size_t>(index)],
+                         model->userPolylineOffsets[static_cast<size_t>(index) + 1]);
+  }
+  [[nodiscard]] bool Closed(int index) const {
+    const auto& closed = sheet ? sheet->paperPolyClosed : model->userPolylineClosed;
+    return static_cast<size_t>(index) < closed.size() && closed[static_cast<size_t>(index)] != 0;
+  }
+};
+
+/// Can the picked object take a corner? Finds the polyline segment under the pick; refusals say why (REQ-201).
+static bool CornerEligible(const CornerSource& from, bool fillet, CornerPick* pick, std::vector<std::string>& log) {
+  const std::string cmd = fillet ? "FILLET — " : "CHAMFER — ";
+  const char* const choose = fillet ? "Pick a line, non-full arc, or polyline segment." : "Pick a line or polyline segment.";
+  const char* const needs = fillet ? "fillet needs a curve with a definite tangent side. "
+                                   : "chamfer connects two straight curves only, measured by distance/angle from their intersection. ";
+  switch (pick->kind) {
+  case CornerKind::Line:
+    return from.Holds(*pick);
+  case CornerKind::Arc: {
+    if (!from.Holds(*pick))
+      return false;
+    const CadArc& a = from.Arc(pick->index);
+    if (!fillet || std::fabs(std::fabs(a.sweepRad) - kFilletTwoPi) < 1e-4) {
+      log.push_back(cmd + (fillet ? "1 full-circle arc ignored: " : "1 arc ignored: ") + needs + choose);
+      return false;
+    }
+    if (!IsFlatNormal(a.nx, a.ny, a.nz)) {
+      log.push_back(cmd + "that arc is tilted out of plan; nothing changed.");
+      return false;
+    }
+    return true;
+  }
+  case CornerKind::Polyline: {
+    if (!from.Holds(*pick))
+      return false;
+    const PolyVerts corners = from.Corners(pick->index);
+    BreakPoint nearest;
+    NearestOnPolyline(corners, from.Closed(pick->index), pick->x, pick->y, &nearest);
+    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
+      log.push_back(cmd + "that part of the polyline is an arc; only its straight parts are supported. Nothing changed.");
+      return false;
+    }
+    pick->seg = nearest.segIndex;
+    return true;
+  }
+  case CornerKind::Circle:
+    log.push_back(cmd + "1 circle ignored: " + needs + choose);
     return false;
-  const ray3d::Vec3 a0 = curve1.p0, a1 = curve1.p1, b0 = curve2.p0, b1 = curve2.p1;
-
-  ucs::Ucs frame{};
-  ray3d::Vec3 offPlanePt = b1;
-  bool haveFrame = ucs::FromThreePoints(a0, a1, b0, &frame);
-  if (!haveFrame) {
-    haveFrame = ucs::FromThreePoints(a0, a1, b1, &frame);
-    offPlanePt = b0;
+  case CornerKind::Spline:
+    log.push_back(cmd + "spline entities are not supported; nothing changed.");
+    return false;
+  default:
+    log.push_back(cmd + "1 object ignored: only a line, " + (fillet ? "arc, " : "") + "or polyline segment can be " +
+                  (fillet ? "filleted." : "chamfered."));
+    return false;
   }
-  if (!haveFrame) {
-    log.push_back("FILLET — the two lines are degenerate; refused.");
-    return true;
-  }
+}
 
-  double tol = 1e-3;
-  {
-    double mnX = 0., mxX = 0., mnY = 0., mxY = 0.;
-    if (ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY))
-      tol = std::max(1e-5, 1e-4 * std::max(mxX - mnX, mxY - mnY));
+/// Solves the corner with the command's current settings. False, with the reason logged, when it cannot be cut.
+static bool SolveCorner(const AppCommandState& st, bool fillet, const FilletCurve& c1, const FilletCurve& c2,
+                        const FilletPoint& pick1, const FilletPoint& pick2, bool capParallel, FilletCorner* out,
+                        std::vector<std::string>& log) {
+  FilletFit fit = FilletFit::NoCorner;
+  if (fillet) {
+    const bool parallel = c1.isLine && c2.isLine && FilletLinesAreParallel(c1, c2);
+    fit = !parallel ? SolveFillet(c1, c2, st.filletRadius, pick1, pick2, out)
+          : capParallel ? SolveParallelCap(c1, c2, pick1, out)
+                        : FilletFit::NoCorner;
+    if (parallel && fit == FilletFit::NoCorner)
+      log.push_back(capParallel ? "FILLET — the two lines coincide; refused."
+                                : "FILLET — those two segments run in line; there is no corner to round; refused.");
+    else if (parallel && fit == FilletFit::TooLarge)
+      log.push_back("FILLET — the second line does not run alongside the picked end of the first; refused.");
+    else if (fit == FilletFit::NoCorner)
+      log.push_back("FILLET — no valid tangent arc exists for that radius; refused.");
+    else if (fit == FilletFit::TooLarge)
+      log.push_back("FILLET — radius " + std::to_string(st.filletRadius) + " is too large for the selected objects; refused.");
+    return fit == FilletFit::Ok;
   }
-  if (std::fabs(ucs::SignedDistanceToPlane(frame, offPlanePt)) > tol) {
-    log.push_back("FILLET — the two lines do not share a plane (non-coplanar 3D lines are not "
-                  "supported); refused.");
-    return true;
+  if (FilletCrossings(c1, c2).empty()) {
+    log.push_back("CHAMFER — those two curves are parallel; no corner exists; refused.");
+    return false;
   }
+  double dist2 = st.chamferDist2;
+  if (st.chamferMode != 0 &&
+      !ChamferSecondDistance(c1, c2, st.chamferDist1, st.chamferAngle * kFilletTwoPi / 360.0, pick1, pick2, &dist2)) {
+    log.push_back("CHAMFER — that angle does not reach the second curve; refused.");
+    return false;
+  }
+  fit = SolveChamfer(c1, c2, st.chamferDist1, dist2, pick1, pick2, out);
+  if (fit != FilletFit::Ok)
+    log.push_back("CHAMFER — that distance is too large for the selected objects; refused.");
+  return fit == FilletFit::Ok;
+}
 
-  const ucs::Point2D pa0 = ucs::WorldToPlane(frame, a0);
-  const ucs::Point2D pa1 = ucs::WorldToPlane(frame, a1);
-  const ucs::Point2D pb0 = ucs::WorldToPlane(frame, b0);
-  const ucs::Point2D pb1 = ucs::WorldToPlane(frame, b1);
-  FilletCurve c1{}, c2{};
-  c1.isLine = true;
-  c1.ax = pa0.x;
-  c1.ay = pa0.y;
-  c1.bx = pa1.x;
-  c1.by = pa1.y;
-  c2.isLine = true;
-  c2.ax = pb0.x;
-  c2.ay = pb0.y;
-  c2.bx = pb1.x;
-  c2.by = pb1.y;
+/// True when the settings ask for a plain corner: radius 0, or no chamfer distance.
+static bool CornerIsSharp(const AppCommandState& st, bool fillet) {
+  return fillet ? st.filletRadius <= 0.0 : st.chamferDist1 <= 0.0 && (st.chamferMode != 0 || st.chamferDist2 <= 0.0);
+}
 
-  // The 2D pick points only disambiguate which candidate solution to use; the nearest point on
-  // each line (in its own WORLD XY projection) is guaranteed to lie on that line, hence exactly on
-  // the shared plane — project that instead of the raw 2D pick.
-  auto nearestOnLine = [](const ray3d::Vec3& p0, const ray3d::Vec3& p1, double px, double py) -> ray3d::Vec3 {
-    const double vx = p1.x - p0.x, vy = p1.y - p0.y;
-    const double len2 = vx * vx + vy * vy;
-    if (len2 < 1e-18)
-      return p0;
-    const double t = ((px - p0.x) * vx + (py - p0.y) * vy) / len2;
-    return {p0.x + t * vx, p0.y + t * vy, p0.z + t * (p1.z - p0.z)};
+static void AddCornerArc(AppCommandState& st, PaperLayout* sheet, const CadArc& arc) {
+  (sheet ? sheet->paperArcs : st.drawing.userArcs).push_back(arc);
+  (sheet ? sheet->paperArcAttrs : st.drawing.userArcAttrs).push_back(MakeNewEntityAttrs(st));
+}
+
+static void AddCornerLine(AppCommandState& st, PaperLayout* sheet, const ray3d::Vec3& a, const ray3d::Vec3& b) {
+  if (sheet) {
+    sheet->paperLines.insert(sheet->paperLines.end(), {a.x, a.y, a.z, b.x, b.y, b.z});
+    sheet->paperLineAttrs.push_back(MakeNewEntityAttrs(st));
+  } else {
+    st.drawing.pushLine(CadLineRecord{a.x, a.y, a.z, b.x, b.y, b.z});
+    st.drawing.userLineAttrs.push_back(MakeNewEntityAttrs(st));
+  }
+}
+
+static CadArc PlanCornerArc(const FilletCorner& c, double z) {
+  CadArc arc{};
+  arc.cx = c.cx, arc.cy = c.cy, arc.r = c.r, arc.z = z;
+  arc.startRad = c.startRad, arc.sweepRad = c.sweepRad;
+  return arc;
+}
+
+/// Two adjoining segments of one polyline. The corner becomes part of the polyline: an arc segment for FILLET, a straight
+/// one for CHAMFER, so its area and length stay one object's. With trimming off the arc or line is drawn separately.
+static bool CutPolylineCorner(AppCommandState& st, PaperLayout* sheet, bool fillet, const CornerPick& first,
+                              const CornerPick& second, std::vector<std::string>& log) {
+  const std::string cmd = fillet ? "FILLET — " : "CHAMFER — ";
+  const CornerSource from{&st.drawing, sheet};
+  PolyVerts p = from.Corners(first.index);
+  const size_t n = p.size(), e1 = static_cast<size_t>(first.seg), e2 = static_cast<size_t>(second.seg);
+  const bool firstArrives = (e1 + 1) % n == e2;
+  if (!firstArrives && (e2 + 1) % n != e1) {
+    log.push_back(cmd + "those two polyline segments are not adjacent; refused.");
+    return false;
+  }
+  const size_t at = firstArrives ? e2 : e1, before = (at + n - 1) % n, after = (at + 1) % n;
+  const PolyVert corner = p[at];
+  // Each leg keeps its far end. A corner may use a leg up exactly (two rounded corners often meet), so the legs are
+  // solved a hair long and a cut that lands on the far corner is moved onto it.
+  const auto leg = [&](size_t far) {
+    const double len = std::hypot(p[far].x - corner.x, p[far].y - corner.y), k = len > 0.0 ? 2.0 * kFilletLeastKept / len : 0.0;
+    FilletCurve c;
+    c.ax = p[far].x + (p[far].x - corner.x) * k, c.ay = p[far].y + (p[far].y - corner.y) * k;
+    c.bx = corner.x, c.by = corner.y;
+    return c;
   };
-  // issue #373: a pick projected exactly ONTO its own line (nearestOnLine) throws away the one
-  // thing that tells two mathematically valid tangent arcs apart — which side of the line the user
-  // actually clicked on. A point exactly on the line is equidistant from both perpendicular offset
-  // candidates, so SolveFilletCenter's nearest-to-pick tie-break degenerates to iteration order (a
-  // real report: a small-radius fillet rounding the OUTSIDE of a corner instead of the inside).
-  // Whenever the click's own camera ray is available (any orbited/non-plan view), intersecting it
-  // with THIS fillet's own plane gives the exact point the user pointed at, off-line component
-  // included — nearestOnLine stays the fallback for a flat plan-view pick (where wx,wy already IS
-  // the true in-plane point) or the rare case a ray misses the plane edge-on.
-  const ray3d::Plane solvePlane{frame.origin, frame.zAxis};
-  ray3d::Vec3 pickPt1{};
-  const bool haveRayPick1 = pick1Ray.valid() && ray3d::RayPlaneIntersect(pick1Ray, solvePlane, &pickPt1);
-  ray3d::Vec3 pickPt2{};
-  const bool haveRayPick2 =
-      pick2Ray && pick2Ray->valid() && ray3d::RayPlaneIntersect(*pick2Ray, solvePlane, &pickPt2);
-  const ucs::Point2D pp1 =
-      ucs::WorldToPlane(frame, haveRayPick1 ? pickPt1 : nearestOnLine(a0, a1, pick1X, pick1Y));
-  const ucs::Point2D pp2 =
-      ucs::WorldToPlane(frame, haveRayPick2 ? pickPt2 : nearestOnLine(b0, b1, pick2X, pick2Y));
-
-  // issue #373: trims either curve kind back to a plane-local 2D tangent point. A Line moves
-  // whichever of its OWN two endpoints sits nearer the tangent point (same rule the 2D path uses);
-  // a Polyline moves its already-known free-end vertex (\ref ReadFillet3DCurve) — there is no
-  // "nearer of two ends" choice there, since the other end is a shared interior vertex Case B never
-  // lets this touch.
-  auto trimCurveTo3D = [&](const SelectedEntity& e, const Fillet3DCurve& curve, double tx2d, double ty2d) -> bool {
-    const ray3d::Vec3 t3d = ucs::PlaneToWorld(frame, ucs::Point2D{tx2d, ty2d});
-    if (curve.isPolyline) {
-      if (curve.viA < 0 || curve.viB < 0)
-        return false;
-      // Which vertex moves is decided by nearness to the TANGENT POINT, the same rule the Line
-      // branch below uses (and for the same reason: a single-segment open polyline's one edge is
-      // simultaneously its own "first" and "last", so polySeg alone cannot say which end is free —
-      // only the corner this fillet is actually rounding can).
-      const ucs::Point2D pp0 = ucs::WorldToPlane(frame, curve.p0);
-      const ucs::Point2D pp1b = ucs::WorldToPlane(frame, curve.p1);
-      const double d0 = (tx2d - static_cast<double>(pp0.x)) * (tx2d - static_cast<double>(pp0.x)) +
-                       (ty2d - static_cast<double>(pp0.y)) * (ty2d - static_cast<double>(pp0.y));
-      const double d1 = (tx2d - static_cast<double>(pp1b.x)) * (tx2d - static_cast<double>(pp1b.x)) +
-                       (ty2d - static_cast<double>(pp1b.y)) * (ty2d - static_cast<double>(pp1b.y));
-      const bool nearFirst = d0 <= d1;
-      const int movingVi = nearFirst ? curve.viA : curve.viB;
-      const size_t k = static_cast<size_t>(movingVi);
-      if (k >= st.drawing.vertexCount())
-        return false;
-      const ray3d::Vec3 fixed = nearFirst ? curve.p1 : curve.p0;
-      const double newLen = ray3d::Length(ray3d::Sub(t3d, fixed));
-      if (!(newLen > 1e-6)) {
-        log.push_back("FILLET — that would collapse a polyline segment to zero length; refused.");
-        return false;
-      }
-      st.drawing.vertexComponent(k, CadVertexComponent::X) = t3d.x;
-      st.drawing.vertexComponent(k, CadVertexComponent::Y) = t3d.y;
-      st.drawing.vertexComponent(k, CadVertexComponent::Z) = t3d.z;
-      return true;
-    }
-    const size_t k = static_cast<size_t>(e.index);
-    if (k >= st.drawing.lineCount())
-      return false;
-    const ucs::Point2D pp0 = ucs::WorldToPlane(frame, curve.p0);
-    const ucs::Point2D pp1b = ucs::WorldToPlane(frame, curve.p1);
-    const double d0 = (tx2d - static_cast<double>(pp0.x)) * (tx2d - static_cast<double>(pp0.x)) +
-                     (ty2d - static_cast<double>(pp0.y)) * (ty2d - static_cast<double>(pp0.y));
-    const double d1 = (tx2d - static_cast<double>(pp1b.x)) * (tx2d - static_cast<double>(pp1b.x)) +
-                     (ty2d - static_cast<double>(pp1b.y)) * (ty2d - static_cast<double>(pp1b.y));
-    const bool nearFirst = d0 <= d1;
-    const double newLen =
-        static_cast<double>(ray3d::Length(ray3d::Sub(t3d, nearFirst ? curve.p1 : curve.p0)));
-    if (!(newLen > 1e-6)) {
-      log.push_back("FILLET — that would collapse a line to zero length; refused.");
-      return false;
-    }
-    if (nearFirst) {
-      st.drawing.lineComponent(k, CadLineComponent::X0) = t3d.x;
-      st.drawing.lineComponent(k, CadLineComponent::Y0) = t3d.y;
-      st.drawing.lineComponent(k, CadLineComponent::Z0) = t3d.z;
-    } else {
-      st.drawing.lineComponent(k, CadLineComponent::X1) = t3d.x;
-      st.drawing.lineComponent(k, CadLineComponent::Y1) = t3d.y;
-      st.drawing.lineComponent(k, CadLineComponent::Z1) = t3d.z;
-    }
-    return true;
+  const size_t far1 = firstArrives ? before : after, far2 = firstArrives ? after : before;
+  const FilletCurve c1 = leg(far1), c2 = leg(far2);
+  FilletCorner made;
+  if (!SolveCorner(st, fillet, c1, c2, {c1.ax, c1.ay}, {c2.ax, c2.ay}, false, &made, log))
+    return false;
+  const auto cutAt = [&](const FilletCut& cut, size_t far) {
+    PolyVert v;
+    const double len = std::hypot(p[far].x - corner.x, p[far].y - corner.y);
+    v.x = cut.x, v.y = cut.y;
+    v.z = corner.z + (p[far].z - corner.z) * (len > 0.0 ? std::hypot(cut.x - corner.x, cut.y - corner.y) / len : 0.0);
+    return v;
   };
+  const PolyVert v1 = cutAt(made.cut[0], far1), v2 = cutAt(made.cut[1], far2);
+  const bool sharp = CornerIsSharp(st, fillet);
 
-  // Builds the ARC — but its startRad/sweepRad must be measured in the arc's own CANONICAL frame,
-  // `ucs::FromNormal(centre, normal)` (REQ-312, CadEntities.hpp's own CurvePlane), not in whatever
-  // ad-hoc frame this function's own 2D solve happened to use. FromThreePoints' X axis runs along
-  // curve1's own direction — a choice made for the solve's convenience — while FromNormal's X axis
-  // is the deterministic Arbitrary Axis Algorithm from the normal alone; the two agree only by
-  // accident (a real bug this fixed, caught by a non-90-degree corner: the semicircle special case's
-  // exact 180-degree sweep hid it, since a reflection through the centre lands on the same point in
-  // ANY consistently-handed frame sharing that centre and normal, but a partial sweep does not).
-  auto addArc3D = [&](const ray3d::Vec3& c3d, const ray3d::Vec3& startWorld, const ray3d::Vec3& endWorld,
-                      double r) -> bool {
-    ucs::Ucs canon{};
-    if (!ucs::FromNormal(c3d, frame.zAxis, &canon)) {
-      log.push_back("FILLET — could not orient the fillet arc's plane; refused.");
-      return false;
-    }
-    const ucs::Point2D sLocal = ucs::WorldToPlane(canon, startWorld);
-    const ucs::Point2D eLocal = ucs::WorldToPlane(canon, endWorld);
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr double kTwoPi = 6.28318530717958647692;
-    const double thetaA = std::atan2(sLocal.y, sLocal.x);
-    const double thetaB = std::atan2(eLocal.y, eLocal.x);
-    double sweep = FilletCcwAngleDelta(thetaA, thetaB);
-    if (sweep > kPi)
-      sweep -= kTwoPi;
-    CadArc arc{};
-    arc.cx = c3d.x;
-    arc.cy = c3d.y;
-    arc.z = c3d.z;
-    arc.r = r;
-    arc.startRad = thetaA;
-    arc.sweepRad = sweep;
-    arc.nx = frame.zAxis.x;
-    arc.ny = frame.zAxis.y;
-    arc.nz = frame.zAxis.z;
-    st.drawing.userArcs.push_back(arc);
-    st.drawing.userArcAttrs.push_back(MakeNewEntityAttrs(st));
-    return true;
-  };
-
-  if (FilletLinesAreParallel(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by)) {
-    double anchorX = 0.0, anchorY = 0.0, projX = 0.0, projY = 0.0;
-    FilletParallelSemicircle(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by, pp1.x, pp1.y, &anchorX,
-                             &anchorY, &projX, &projY);
-    const double semiR = 0.5 * std::hypot(projX - anchorX, projY - anchorY);
-    if (semiR < 1e-4) {
-      log.push_back("FILLET — the two lines coincide; refused.");
-      return true;
-    }
-    PushUndoSnapshot(st, "Fillet");
-    const bool ok = !st.cornerTrimMode || trimCurveTo3D(e2, curve2, projX, projY);
-    if (ok) {
-      const double cx = 0.5 * (anchorX + projX), cy = 0.5 * (anchorY + projY);
-      const ray3d::Vec3 c3d = ucs::PlaneToWorld(frame, ucs::Point2D{cx, cy});
-      const ray3d::Vec3 startWorld = ucs::PlaneToWorld(frame, ucs::Point2D{anchorX, anchorY});
-      const ray3d::Vec3 endWorld = ucs::PlaneToWorld(frame, ucs::Point2D{projX, projY});
-      if (addArc3D(c3d, startWorld, endWorld, semiR)) {
-        BumpCadGpuCache(st);
-        log.push_back("FILLET — parallel 3D lines connected by a semicircle (radius set by the gap "
-                      "between them, not the current FILLET radius).");
-      }
-    }
-    return true;
+  PushUndoSnapshot(st, std::string(fillet ? "Fillet" : "Chamfer") + (sheet ? " paper geometry" : ""));
+  if (!sharp && !st.cornerTrimMode) {
+    if (fillet)
+      AddCornerArc(st, sheet, PlanCornerArc(made, 0.5 * (v1.z + v2.z)));
+    else
+      AddCornerLine(st, sheet, {v1.x, v1.y, v1.z}, {v2.x, v2.y, v2.z});
+  } else if (!sharp) {
+    PolyVert arrive = firstArrives ? v1 : v2, leave = firstArrives ? v2 : v1;
+    const double bulge = fillet ? std::tan((firstArrives ? made.sweepRad : -made.sweepRad) * 0.25) : 0.0;
+    const auto meets = [&p](const PolyVert& v, size_t i) { return std::hypot(v.x - p[i].x, v.y - p[i].y) <= 2.0 * kFilletLeastKept; };
+    const bool noArrive = meets(arrive, before), noLeave = meets(leave, after);
+    PolyVert& arcFrom = noArrive ? p[before] : arrive;
+    arcFrom.bulge = bulge, arcFrom.nx = 0.0, arcFrom.ny = 0.0, arcFrom.nz = 1.0;
+    p[at].x = leave.x, p[at].y = leave.y, p[at].z = leave.z;  // still the start of the segment that leaves the corner
+    const auto spot = p.begin() + static_cast<std::ptrdiff_t>(at);
+    if (noLeave && noArrive)
+      p.erase(spot);
+    else if (noLeave)
+      *spot = arrive;
+    else if (!noArrive)
+      p.insert(spot, arrive);
+    if (sheet)
+      ReplacePaperPolylineVerts(sheet, first.index, p);
+    else
+      ReplacePolylineVerts(st, first.index, p);
   }
-
-  double cx = 0.0, cy = 0.0;
-  if (!SolveFilletCenter(c1, c2, st.filletRadius, pp1.x, pp1.y, pp2.x, pp2.y, &cx, &cy)) {
-    log.push_back("FILLET — no valid tangent arc exists for that radius; refused.");
-    return true;
-  }
-  double t1x = 0.0, t1y = 0.0, t2x = 0.0, t2y = 0.0;
-  FilletTangentPointOnLine(c1, cx, cy, &t1x, &t1y);
-  FilletTangentPointOnLine(c2, cx, cy, &t2x, &t2y);
-
-  // "Radius too large" check (D-2026-08-25-b), the 3D counterpart of the 2D path's own
-  // FilletRadiusFitsCurve: the plain radius-0 intersection (p0) is the TRUE corner, and a valid
-  // tangent point must stay within each line's own span measured from whichever original endpoint
-  // sits nearer p0 out to the far one — going past the far endpoint means the requested radius needs
-  // more line than either curve actually has. Checked in the same plane-local 2D coordinates
-  // everything else in this function already uses, so the existing (curve-agnostic) helpers apply
-  // unchanged.
-  double p0x = 0.0, p0y = 0.0;
-  const bool haveP0 = SolveFilletCenter(c1, c2, 0.0, pp1.x, pp1.y, pp2.x, pp2.y, &p0x, &p0y);
-  if (haveP0) {
-    const bool near1First = NearerToFirstPoint(p0x, p0y, c1.ax, c1.ay, c1.bx, c1.by);
-    const bool near2First = NearerToFirstPoint(p0x, p0y, c2.ax, c2.ay, c2.bx, c2.by);
-    const bool fits1 = FilletPointWithinSpan(near1First ? c1.ax : c1.bx, near1First ? c1.ay : c1.by,
-                                             near1First ? c1.bx : c1.ax, near1First ? c1.by : c1.ay, t1x, t1y);
-    const bool fits2 = FilletPointWithinSpan(near2First ? c2.ax : c2.bx, near2First ? c2.ay : c2.by,
-                                             near2First ? c2.bx : c2.ax, near2First ? c2.by : c2.ay, t2x, t2y);
-    if (!fits1 || !fits2) {
-      log.push_back("FILLET — radius " + std::to_string(st.filletRadius) +
-                    " is too large for the selected objects; refused.");
-      return true;
-    }
-  }
-
-  PushUndoSnapshot(st, "Fillet");
-  bool ok1 = true, ok2 = true;
-  if (st.cornerTrimMode) {
-    ok1 = trimCurveTo3D(e1, curve1, t1x, t1y);
-    ok2 = trimCurveTo3D(e2, curve2, t2x, t2y);
-  }
-  if (ok1 && ok2) {
-    const bool radiusIsZero = st.filletRadius < 1e-4;
-    bool arcOk = true;
-    if (!radiusIsZero) {
-      const ray3d::Vec3 c3d = ucs::PlaneToWorld(frame, ucs::Point2D{cx, cy});
-      const ray3d::Vec3 startWorld = ucs::PlaneToWorld(frame, ucs::Point2D{t1x, t1y});
-      const ray3d::Vec3 endWorld = ucs::PlaneToWorld(frame, ucs::Point2D{t2x, t2y});
-      arcOk = addArc3D(c3d, startWorld, endWorld, st.filletRadius);
-    }
-    if (arcOk) {
-      BumpCadGpuCache(st);
-      log.push_back(radiusIsZero ? "FILLET — corner trimmed to a point (radius 0)."
-                                 : "FILLET — 3D corner filleted.");
-    }
-  }
+  BumpCadGpuCache(st);
+  log.push_back(cmd + (!sharp   ? fillet ? "polyline corner filleted." : "polyline corner chamfered."
+                       : fillet ? "polyline corner trimmed to a point (radius 0)."
+                                : "polyline corner trimmed to a point (distance 0)."));
   return true;
+}
+
+/// One side of a corner between two objects: its ends in the drawing and its shape in the plane the corner is solved in.
+struct CornerSide {
+  bool straight = true;
+  ray3d::Vec3 a, b;
+  FilletCurve curve;
+
+  /// The spot on this side at \p cut, at the elevation of the line there.
+  [[nodiscard]] ray3d::Vec3 World(const FilletCut& cut, bool tilted) const {
+    if (!straight)
+      return {cut.x, cut.y, a.z};
+    const FilletPoint u = FilletLineDirection(curve);
+    const double t = FilletAlong(u, curve.ax, curve.ay, cut.x, cut.y) / std::hypot(curve.bx - curve.ax, curve.by - curve.ay);
+    const ray3d::Vec3 on{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+    return tilted ? on : ray3d::Vec3{cut.x, cut.y, on.z};
+  }
+};
+
+/// Two different objects: each is cut or run on to the corner, and the arc or chamfer line is added between them.
+static bool CutCornerBetween(AppCommandState& st, PaperLayout* sheet, bool fillet, const CornerPick& first,
+                             const CornerPick& second, std::vector<std::string>& log) {
+  const std::string cmd = fillet ? "FILLET — " : "CHAMFER — ";
+  const CornerSource from{&st.drawing, sheet};
+  const CornerPick* const picks[2] = {&first, &second};
+  CornerSide sides[2];
+  for (int i = 0; i < 2; ++i) {
+    const CornerPick& pick = *picks[i];
+    CornerSide& side = sides[i];
+    if (!from.Holds(pick)) {
+      log.push_back(cmd + "could not resolve the picked geometry; refused.");
+      return false;
+    }
+    if (pick.kind == CornerKind::Arc) {
+      const CadArc& arc = from.Arc(pick.index);
+      side.straight = side.curve.isLine = false;
+      side.a.z = side.b.z = arc.z;
+      side.curve.cx = arc.cx, side.curve.cy = arc.cy, side.curve.r = arc.r;
+      side.curve.startRad = arc.startRad, side.curve.sweepRad = arc.sweepRad;
+      continue;
+    }
+    if (pick.kind == CornerKind::Line) {
+      const CadLineRecord l = from.Line(pick.index);
+      side.a = {l.x0, l.y0, l.z0}, side.b = {l.x1, l.y1, l.z1};
+    } else {
+      if (from.Closed(pick.index)) {
+        log.push_back(cmd + "a closed polyline has no free end; only an adjacent segment of the SAME polyline can be " +
+                      (fillet ? "filleted" : "chamfered") + " against it.");
+        return false;
+      }
+      const PolyVerts p = from.Corners(pick.index);
+      const size_t seg = static_cast<size_t>(pick.seg);
+      if (pick.seg < 0 || seg + 1 >= p.size() || (seg != 0 && seg + 2 != p.size())) {
+        log.push_back(cmd + "only a polyline's own first or last segment can be " + (fillet ? "filleted" : "chamfered") +
+                      " against a different object; an interior segment shares its vertex with a neighbor that would be "
+                      "silently disturbed.");
+        return false;
+      }
+      side.a = {p[seg].x, p[seg].y, p[seg].z}, side.b = {p[seg + 1].x, p[seg + 1].y, p[seg + 1].z};
+    }
+    side.curve.ax = side.a.x, side.curve.ay = side.a.y, side.curve.bx = side.b.x, side.curve.by = side.b.y;
+  }
+
+  // Lines at one elevation are solved in plan. Lines in 3D are solved in the plane they share (issue #373).
+  CornerSide &s1 = sides[0], &s2 = sides[1];
+  FilletPoint at[2] = {{first.x, first.y}, {second.x, second.y}};
+  const bool tilted = s1.straight && s2.straight && !(s1.a.z == s1.b.z && s2.a.z == s2.b.z && s1.a.z == s2.a.z);
+  ucs::Ucs frame{};
+  if (tilted) {
+    const auto off = [&s1](const ray3d::Vec3& p) {
+      return ray3d::Length(ray3d::Cross(ray3d::Sub(s1.b, s1.a), ray3d::Sub(p, s1.a)));
+    };
+    const bool useA = off(s2.a) > off(s2.b);
+    if (!ucs::FromThreePoints(s1.a, s1.b, useA ? s2.a : s2.b, &frame)) {
+      log.push_back(cmd + "the two lines are degenerate; refused.");
+      return false;
+    }
+    if (std::fabs(ucs::SignedDistanceToPlane(frame, useA ? s2.b : s2.a)) > 1e-3) {
+      log.push_back(cmd + "the two lines do not share a plane (non-coplanar 3D lines are not supported); refused.");
+      return false;
+    }
+    for (int i = 0; i < 2; ++i) {
+      CornerSide& side = sides[i];
+      const ucs::Point2D a = ucs::WorldToPlane(frame, side.a), b = ucs::WorldToPlane(frame, side.b);
+      side.curve.ax = a.x, side.curve.ay = a.y, side.curve.bx = b.x, side.curve.by = b.y;
+      // What the camera ray hits in the lines' plane; a plan pick is dropped onto its own line instead.
+      ray3d::Vec3 spot = side.a;
+      if (!picks[i]->ray.valid() || !ray3d::RayPlaneIntersect(picks[i]->ray, ray3d::Plane{frame.origin, frame.zAxis}, &spot)) {
+        const double dx = side.b.x - side.a.x, dy = side.b.y - side.a.y, len2 = dx * dx + dy * dy;
+        const double t = len2 > 0.0 ? ((picks[i]->x - side.a.x) * dx + (picks[i]->y - side.a.y) * dy) / len2 : 0.0;
+        spot = {side.a.x + t * dx, side.a.y + t * dy, side.a.z + t * (side.b.z - side.a.z)};
+      }
+      const ucs::Point2D p = ucs::WorldToPlane(frame, spot);
+      at[i] = {p.x, p.y};
+    }
+  }
+
+  FilletCorner made;
+  if (!SolveCorner(st, fillet, s1.curve, s2.curve, at[0], at[1], true, &made, log))
+    return false;
+  CadArc newArcs[2];
+  for (int i = 0; i < 2 && st.cornerTrimMode; ++i) {
+    const FilletCut& cut = made.cut[i];
+    if (picks[i]->kind == CornerKind::Polyline) {
+      const size_t seg = static_cast<size_t>(picks[i]->seg), n = from.Corners(picks[i]->index).size();
+      if (n > 2 && cut.movesFirst != (seg == 0)) {
+        log.push_back(cmd + "that would cut off the rest of the polyline; pick the side of the corner that joins it; refused.");
+        return false;
+      }
+    } else if (picks[i]->kind == CornerKind::Arc) {
+      CadArc& arc = newArcs[i] = from.Arc(picks[i]->index);
+      const double sense = arc.sweepRad < 0.0 ? -1.0 : 1.0, angle = std::atan2(cut.y - arc.cy, cut.x - arc.cx);
+      const double lo = cut.movesFirst ? angle : arc.startRad, hi = cut.movesFirst ? arc.startRad + arc.sweepRad : angle;
+      arc.startRad = lo;
+      arc.sweepRad = sense * (sense > 0.0 ? FilletCcwAngleDelta(lo, hi) : FilletCcwAngleDelta(hi, lo));
+      if (arc.r * std::min(std::fabs(arc.sweepRad), kFilletTwoPi - std::fabs(arc.sweepRad)) < kFilletLeastKept) {
+        log.push_back(cmd + "nothing would be left of the arc; refused.");
+        return false;
+      }
+    }
+  }
+
+  PushUndoSnapshot(st, std::string(fillet ? "Fillet" : "Chamfer") + (sheet ? " paper geometry" : ""));
+  const ray3d::Vec3 ends[2] = {s1.World(made.cut[0], tilted), s2.World(made.cut[1], tilted)};
+  for (int i = 0; i < 2 && st.cornerTrimMode; ++i) {
+    const CornerPick& pick = *picks[i];
+    const bool movesFirst = made.cut[i].movesFirst;
+    const ray3d::Vec3& to = ends[i];
+    if (pick.kind == CornerKind::Arc) {
+      (sheet ? sheet->paperArcs : st.drawing.userArcs)[static_cast<size_t>(pick.index)] = newArcs[i];
+    } else if (pick.kind == CornerKind::Polyline) {
+      PolyVerts p = from.Corners(pick.index);
+      PolyVert& v = movesFirst ? p.front() : p.back();
+      v.x = to.x, v.y = to.y, v.z = to.z;
+      if (sheet)
+        ReplacePaperPolylineVerts(sheet, pick.index, p);
+      else
+        ReplacePolylineVerts(st, pick.index, p);
+    } else if (sheet) {
+      const size_t k = static_cast<size_t>(pick.index) * 6 + (movesFirst ? 0 : 3);
+      sheet->paperLines[k] = to.x, sheet->paperLines[k + 1] = to.y, sheet->paperLines[k + 2] = to.z;
+    } else {
+      const size_t k = static_cast<size_t>(pick.index);
+      using C = CadLineComponent;
+      st.drawing.lineComponent(k, movesFirst ? C::X0 : C::X1) = to.x;
+      st.drawing.lineComponent(k, movesFirst ? C::Y0 : C::Y1) = to.y;
+      st.drawing.lineComponent(k, movesFirst ? C::Z0 : C::Z1) = to.z;
+    }
+  }
+
+  const bool cap = fillet && s1.straight && s2.straight && FilletLinesAreParallel(s1.curve, s2.curve);
+  const bool sharp = CornerIsSharp(st, fillet) && !cap;
+  if (!sharp && !fillet) {
+    AddCornerLine(st, sheet, ends[0], ends[1]);
+  } else if (!sharp && !tilted) {
+    AddCornerArc(st, sheet, PlanCornerArc(made, 0.5 * (ends[0].z + ends[1].z)));
+  } else if (!sharp) {
+    // The arc's angles are measured in its own canonical frame, FromNormal (REQ-312), not in the solve's.
+    const ray3d::Vec3 centre = ucs::PlaneToWorld(frame, ucs::Point2D{made.cx, made.cy});
+    ucs::Ucs own{};
+    if (ucs::FromNormal(centre, frame.zAxis, &own)) {
+      CadArc arc = PlanCornerArc(made, centre.z);
+      const ucs::Point2D start = ucs::WorldToPlane(own, ends[0]);
+      arc.cx = centre.x, arc.cy = centre.y;
+      arc.startRad = std::atan2(start.y, start.x);
+      arc.nx = frame.zAxis.x, arc.ny = frame.zAxis.y, arc.nz = frame.zAxis.z;
+      AddCornerArc(st, sheet, arc);
+    }
+  }
+  BumpCadGpuCache(st);
+  if (cap)
+    log.push_back(std::string("FILLET — parallel ") + (tilted ? "3D " : "") +
+                  "lines connected by a semicircle (radius set by the gap between them, not the current FILLET radius).");
+  else if (sharp)
+    log.push_back(cmd + "corner trimmed to a point (" + (fillet ? "radius" : "distance") + " 0).");
+  else
+    log.push_back(cmd + (!fillet ? "corner chamfered." : tilted ? "3D corner filleted." : "corner filleted."));
+  return true;
+}
+
+static bool CutCorner(AppCommandState& st, PaperLayout* sheet, bool fillet, const CornerPick& first, const CornerPick& second,
+                      std::vector<std::string>& log) {
+  const std::string cmd = fillet ? "FILLET — " : "CHAMFER — ";
+  if (first.kind != second.kind || first.index != second.index)
+    return CutCornerBetween(st, sheet, fillet, first, second, log);
+  if (first.kind != CornerKind::Polyline) {
+    log.push_back(cmd + "select two different objects.");
+    return false;
+  }
+  if (first.seg == second.seg) {
+    log.push_back(cmd + "select two different segments.");
+    return false;
+  }
+  return CutPolylineCorner(st, sheet, fillet, first, second, log);
 }
 
 static std::string FilletPromptSuffix(const AppCommandState& st) {
@@ -757,190 +535,27 @@ void HandleFilletViewportPick(AppCommandState& st, double wx, double wy, std::ve
     log.push_back("FILLET — no object at pick.");
     return;
   }
-  int polySeg = -1;
-  if (!FilletEligibility(st, hit, wx, wy, &polySeg, log))
+  CornerPick pick = CornerPickOf(hit, -1, wx, wy);
+  if (!CornerEligible({&st.drawing, nullptr}, true, &pick, log))
     return;
+  if (pickRay)
+    pick.ray = *pickRay;
 
   if (sess->phase == FP::WaitFirstEntity) {
     sess->firstEntity = hit;
-    sess->firstPolySeg = polySeg;
+    sess->firstPolySeg = pick.seg;
     sess->firstPickX = wx;
     sess->firstPickY = wy;
-    sess->firstPickRay = pickRay ? *pickRay : ray3d::Ray{};
+    sess->firstPickRay = pick.ray;
     sess->phase = FP::WaitSecondEntity;
     log.push_back("FILLET — select second object:");
     return;
   }
-
-  const bool sameEntity = (hit.type == sess->firstEntity.type && hit.index == sess->firstEntity.index);
-  if (sameEntity && hit.type != SelectedEntity::Type::Polyline) {
-    log.push_back("FILLET — select two different objects.");
-    return;
-  }
-  if (sameEntity && polySeg == sess->firstPolySeg) {
-    log.push_back("FILLET — select two different segments.");
-    return;
-  }
-
-  if (sameEntity) {
-    ApplyFilletPolylineCorner(st, hit.index, sess->firstPolySeg, polySeg, st.filletRadius,
-                              sess->firstPickX, sess->firstPickY, wx, wy, log);
-  } else {
-    auto polylineIsEndSegmentOnly = [&](const SelectedEntity& e, int seg) -> bool {
-      if (e.type != SelectedEntity::Type::Polyline)
-        return true;
-      const int pi = e.index;
-      if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
-        return false;
-      const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-      const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-      const bool closed =
-          static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-      if (closed) {
-        log.push_back("FILLET — a closed polyline has no free end; only an adjacent segment of the SAME "
-                      "polyline can be filleted against it.");
-        return false;
-      }
-      const int numEdges = (v1 - v0) - 1;
-      if (seg != 0 && seg != numEdges - 1) {
-        log.push_back("FILLET — only a polyline's own first or last segment can be filleted against a "
-                      "different object; an interior segment shares its vertex with a neighbor that "
-                      "would be silently disturbed.");
-        return false;
-      }
-      return true;
-    };
-    if (!polylineIsEndSegmentOnly(sess->firstEntity, sess->firstPolySeg) ||
-        !polylineIsEndSegmentOnly(hit, polySeg)) {
-      return;
-    }
-
-    auto isFilletStraightType = [](SelectedEntity::Type t) {
-      return t == SelectedEntity::Type::LineSeg || t == SelectedEntity::Type::Polyline;
-    };
-    if (isFilletStraightType(sess->firstEntity.type) && isFilletStraightType(hit.type)) {
-      Fillet3DCurve probe1, probe2;
-      const bool haveCurves = ReadFillet3DCurve(st, sess->firstEntity, sess->firstPolySeg, &probe1) &&
-                              ReadFillet3DCurve(st, hit, polySeg, &probe2);
-      auto flatZero = [](const ray3d::Vec3& p0, const ray3d::Vec3& p1) {
-        return p0.z == 0.0 && p1.z == 0.0;
-      };
-      if (haveCurves &&
-          (!flatZero(probe1.p0, probe1.p1) || !flatZero(probe2.p0, probe2.p1))) {
-        HandleFillet3DLineLine(st, sess->firstEntity, sess->firstPolySeg, hit, polySeg,
-                               sess->firstPickX, sess->firstPickY, sess->firstPickRay, wx, wy,
-                               pickRay, log);
-        sess->phase = FP::WaitFirstEntity;
-        sess->firstEntity = SelectedEntity{};
-        sess->firstPolySeg = -1;
-        log.push_back("FILLET — select first object or [Radius/Trim] " + FilletPromptSuffix(st) + ". ESC cancels.");
-        return;
-      }
-    }
-
-    FilletCurve c1{}, c2{};
-    if (!BuildFilletCurveFromEntity(st, sess->firstEntity, sess->firstPolySeg, &c1) ||
-        !BuildFilletCurveFromEntity(st, hit, polySeg, &c2)) {
-      log.push_back("FILLET — could not resolve the picked geometry; refused.");
-      return;
-    }
-
-    if (c1.isLine && c2.isLine &&
-        FilletLinesAreParallel(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by)) {
-      double anchorX = 0.0, anchorY = 0.0, projX = 0.0, projY = 0.0;
-      FilletParallelSemicircle(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by, sess->firstPickX,
-                               sess->firstPickY, &anchorX, &anchorY, &projX, &projY);
-      const double semiR = 0.5 * std::hypot(projX - anchorX, projY - anchorY);
-      if (semiR < 1e-4) {
-        log.push_back("FILLET — the two lines coincide; refused.");
-      } else {
-        PushUndoSnapshot(st, "Fillet");
-        const bool ok = !st.cornerTrimMode || ApplyFilletTrimSingle(st, hit, polySeg, projX, projY, log);
-        if (ok) {
-          const double cx = 0.5 * (anchorX + projX), cy = 0.5 * (anchorY + projY);
-          CadArc arc{};
-          arc.cx = cx;
-          arc.cy = cy;
-          arc.r = semiR;
-          arc.startRad = std::atan2(anchorY - cy, anchorX - cx);
-          arc.sweepRad = 3.14159265358979323846;
-          {
-            BreakPoint ba{}, bb{};
-            const double za = ClosestPointOnEntity(st, sess->firstEntity, anchorX, anchorY, &ba) ? ba.z : 0.0;
-            const double zb = ClosestPointOnEntity(st, hit, projX, projY, &bb) ? bb.z : 0.0;
-            arc.z = 0.5 * (za + zb);
-          }
-          st.drawing.userArcs.push_back(arc);
-          st.drawing.userArcAttrs.push_back(MakeNewEntityAttrs(st));
-          BumpCadGpuCache(st);
-          log.push_back("FILLET — parallel lines connected by a semicircle (radius set by the gap "
-                        "between them, not the current FILLET radius).");
-        }
-      }
-    } else {
-      double cx = 0.0, cy = 0.0;
-      if (!SolveFilletCenter(c1, c2, st.filletRadius, sess->firstPickX, sess->firstPickY, wx, wy, &cx,
-                             &cy)) {
-        log.push_back("FILLET — no valid tangent arc exists for that radius; refused.");
-      } else {
-        double t1x = 0.0, t1y = 0.0, t2x = 0.0, t2y = 0.0;
-        if (c1.isLine)
-          FilletTangentPointOnLine(c1, cx, cy, &t1x, &t1y);
-        else
-          FilletTangentPointOnCircle(c1, cx, cy, &t1x, &t1y);
-        if (c2.isLine)
-          FilletTangentPointOnLine(c2, cx, cy, &t2x, &t2y);
-        else
-          FilletTangentPointOnCircle(c2, cx, cy, &t2x, &t2y);
-
-        double p0x = 0.0, p0y = 0.0;
-        const bool haveP0 = SolveFilletCenter(c1, c2, 0.0, sess->firstPickX, sess->firstPickY, wx, wy, &p0x,
-                                              &p0y);
-        if (haveP0 &&
-            (!FilletRadiusFitsCurve(st, sess->firstEntity, p0x, p0y, t1x, t1y) ||
-             !FilletRadiusFitsCurve(st, hit, p0x, p0y, t2x, t2y))) {
-          log.push_back("FILLET — radius " + std::to_string(st.filletRadius) +
-                        " is too large for the selected objects; refused.");
-        } else {
-          PushUndoSnapshot(st, "Fillet");
-          bool ok1 = true, ok2 = true;
-          if (st.cornerTrimMode) {
-            ok1 = ApplyFilletTrimSingle(st, sess->firstEntity, sess->firstPolySeg, t1x, t1y, log);
-            ok2 = ApplyFilletTrimSingle(st, hit, polySeg, t2x, t2y, log);
-          }
-          if (ok1 && ok2) {
-            const bool radiusIsZero = st.filletRadius < 1e-4;
-            if (!radiusIsZero) {
-              constexpr double kPi = 3.14159265358979323846;
-              constexpr double kTwoPi = 6.28318530717958647692;
-              const double thetaA = std::atan2(t1y - cy, t1x - cx);
-              const double thetaB = std::atan2(t2y - cy, t2x - cx);
-              double sweep = FilletCcwAngleDelta(thetaA, thetaB);
-              if (sweep > kPi)
-                sweep -= kTwoPi;
-              CadArc arc{};
-              arc.cx = cx;
-              arc.cy = cy;
-              arc.r = st.filletRadius;
-              arc.startRad = thetaA;
-              arc.sweepRad = sweep;
-              {
-                BreakPoint bt1{}, bt2{};
-                const double za = ClosestPointOnEntity(st, sess->firstEntity, t1x, t1y, &bt1) ? bt1.z : 0.0;
-                const double zb = ClosestPointOnEntity(st, hit, t2x, t2y, &bt2) ? bt2.z : 0.0;
-                arc.z = 0.5 * (za + zb);
-              }
-              st.drawing.userArcs.push_back(arc);
-              st.drawing.userArcAttrs.push_back(MakeNewEntityAttrs(st));
-            }
-            BumpCadGpuCache(st);
-            log.push_back(radiusIsZero ? "FILLET — corner trimmed to a point (radius 0)."
-                                       : "FILLET — corner filleted.");
-          }
-        }
-      }
-    }
-  }
+  CornerPick first = CornerPickOf(sess->firstEntity, sess->firstPolySeg, sess->firstPickX, sess->firstPickY);
+  first.ray = sess->firstPickRay;
+  const bool sameObject = first.kind == pick.kind && first.index == pick.index;
+  if (!CutCorner(st, nullptr, true, first, pick, log) && sameObject && first.seg == pick.seg)
+    return;  // the second pick is still wanted
 
   sess->phase = FP::WaitFirstEntity;
   sess->firstEntity = SelectedEntity{};
@@ -1044,652 +659,20 @@ bool HandleFilletText(AppCommandState& st, const std::string& lineIn, std::vecto
   return false;
 }
 
-// ------------------------------------------------------------------------------------------------
-// FILLET, pure-paper-space path (step 6a) — full parity with model space (Q3, D-2026-08-24-g).
-// Mirrors the model-space functions above one-for-one against PaperLayout's stores instead of
-// AppCommandState's — the same unavoidable duplication MIRROR/EXTEND/BREAK's own paper paths
-// already accept (this codebase's two-store convention, no shared entity representation).
-// ------------------------------------------------------------------------------------------------
-
 bool PaperFilletEligibility(const PaperLayout& L, const PaperEntityRef& ref, double pickX, double pickY,
                             int* outPolySeg, std::vector<std::string>& log) {
-  using T = PaperEntityRef::Type;
-  constexpr double kTwoPi = 6.28318530717958647692;
-  *outPolySeg = -1;
-  switch (ref.type) {
-  case T::Line:
-    return true;
-  case T::Arc: {
-    if (ref.index < 0 || static_cast<size_t>(ref.index) >= L.paperArcs.size())
-      return false;
-    const CadArc& a = L.paperArcs[static_cast<size_t>(ref.index)];
-    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4) {
-      log.push_back("FILLET — 1 full-circle arc ignored: fillet needs a curve with a definite tangent "
-                    "side. Pick a line, non-full arc, or polyline segment.");
-      return false;
-    }
-    return true;
-  }
-  case T::Polyline: {
-    const int pi = ref.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L.paperPolyOffsets.size())
-      return false;
-    const int v0 = L.paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L.paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    if (numVerts < 2)
-      return false;
-    const bool closed =
-        static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)];
-    const PolyVerts corners = PaperPolylineVertsOf(L, pi);
-    BreakPoint nearest;
-    NearestOnPolyline(corners, closed, pickX, pickY, &nearest);
-    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
-      log.push_back("FILLET — that part of the polyline is an arc; only its straight parts are supported. "
-                    "Nothing changed.");
-      return false;
-    }
-    *outPolySeg = nearest.segIndex;
-    return true;
-  }
-  case T::Circle:
-    log.push_back("FILLET — 1 circle ignored: fillet needs a curve with a definite tangent side. Pick a "
-                  "line, non-full arc, or polyline segment.");
-    return false;
-  default:
-    log.push_back("FILLET — 1 object ignored: only a line, arc, or polyline segment can be filleted.");
-    return false;
-  }
-}
-
-static bool BuildFilletCurveFromPaperEntity(const PaperLayout& L, const PaperEntityRef& ref, int polySeg,
-                                            FilletCurve* out) {
-  using T = PaperEntityRef::Type;
-  if (ref.type == T::Line) {
-    const size_t k = static_cast<size_t>(ref.index) * 6;
-    if (k + 5 >= L.paperLines.size())
-      return false;
-    out->isLine = true;
-    out->ax = L.paperLines[k];
-    out->ay = L.paperLines[k + 1];
-    out->bx = L.paperLines[k + 3];
-    out->by = L.paperLines[k + 4];
-    return true;
-  }
-  if (ref.type == T::Arc) {
-    if (ref.index < 0 || static_cast<size_t>(ref.index) >= L.paperArcs.size())
-      return false;
-    const CadArc& a = L.paperArcs[static_cast<size_t>(ref.index)];
-    out->isLine = false;
-    out->cx = a.cx;
-    out->cy = a.cy;
-    out->r = a.r;
-    return true;
-  }
-  if (ref.type == T::Polyline) {
-    const int pi = ref.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L.paperPolyOffsets.size() || polySeg < 0)
-      return false;
-    const int v0 = L.paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L.paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    const int viA = v0 + polySeg, viB = v0 + ((polySeg + 1) % numVerts);
-    const size_t a3 = static_cast<size_t>(viA) * 3, b3 = static_cast<size_t>(viB) * 3;
-    if (b3 + 1 >= L.paperPolyVerts.size())
-      return false;
-    out->isLine = true;
-    out->ax = L.paperPolyVerts[a3];
-    out->ay = L.paperPolyVerts[a3 + 1];
-    out->bx = L.paperPolyVerts[b3];
-    out->by = L.paperPolyVerts[b3 + 1];
-    return true;
-  }
-  return false;
-}
-
-/// Paper-space equivalent of the model-space `FilletRadiusFitsCurve` — see its own comment
-/// (D-2026-08-25-b) for the full "radius is too large" reasoning.
-static bool PaperFilletRadiusFitsCurve(const PaperLayout& L, const PaperEntityRef& ref, double p0x, double p0y,
-                                       double tangentX, double tangentY) {
-  using T = PaperEntityRef::Type;
-  if (ref.type == T::Line) {
-    const size_t k = static_cast<size_t>(ref.index) * 6;
-    if (k + 5 >= L.paperLines.size())
-      return true;
-    const double x0 = L.paperLines[k], y0 = L.paperLines[k + 1];
-    const double x1 = L.paperLines[k + 3], y1 = L.paperLines[k + 4];
-    const bool nearIsFirst = NearerToFirstPoint(p0x, p0y, x0, y0, x1, y1);
-    const double nearX = nearIsFirst ? x0 : x1, nearY = nearIsFirst ? y0 : y1;
-    const double farX = nearIsFirst ? x1 : x0, farY = nearIsFirst ? y1 : y0;
-    return FilletPointWithinSpan(nearX, nearY, farX, farY, tangentX, tangentY);
-  }
-  // Arc: see the model-space FilletRadiusFitsCurve's own comment — not checked here either.
-  return true;
-}
-
-/// Case B, paper store: reuses `ApplyLengthToPaperEntityMutation` — the shared paper mutation
-/// LENGTHEN/EXTEND already established — by converting the known tangent point into its `newLen`
-/// currency. That function pushes no undo snapshot itself (unlike its model-space counterparts), so
-/// there is no double-push to guard against here, unlike the model-space `ApplyFilletTrimSingle`.
-static bool ApplyFilletTrimSingleToPaperEntity(PaperLayout* L, const PaperEntityRef& ref, int polySeg,
-                                               double tangentX, double tangentY) {
-  using T = PaperEntityRef::Type;
-  if (ref.type == T::Line) {
-    const size_t k = static_cast<size_t>(ref.index) * 6;
-    if (k + 5 >= L->paperLines.size())
-      return false;
-    const double x0 = L->paperLines[k], y0 = L->paperLines[k + 1];
-    const double x1 = L->paperLines[k + 3], y1 = L->paperLines[k + 4];
-    const bool nearFirst = NearerToFirstPoint(tangentX, tangentY, x0, y0, x1, y1);  // nearest-to-TANGENT, not pick
-    const double fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
-    const double newLen = std::hypot(tangentX - fixedX, tangentY - fixedY);
-    ApplyLengthToPaperEntityMutation(L, ref, nearFirst, 0.0, newLen);
-    return true;
-  }
-  if (ref.type == T::Arc) {
-    if (ref.index < 0 || static_cast<size_t>(ref.index) >= L->paperArcs.size())
-      return false;
-    const CadArc& a = L->paperArcs[static_cast<size_t>(ref.index)];
-    const double sx = a.cx + a.r * std::cos(a.startRad), sy = a.cy + a.r * std::sin(a.startRad);
-    const double ex = a.cx + a.r * std::cos(a.startRad + a.sweepRad);
-    const double ey = a.cy + a.r * std::sin(a.startRad + a.sweepRad);
-    const bool nearFirst = NearerToFirstPoint(tangentX, tangentY, sx, sy, ex, ey);
-    const double newLen =
-        FilletArcTangentPointToNewLength(a.cx, a.cy, a.r, a.startRad, a.sweepRad, nearFirst, tangentX, tangentY);
-    ApplyLengthToPaperEntityMutation(L, ref, nearFirst, 0.0, newLen);
-    return true;
-  }
-  if (ref.type == T::Polyline) {
-    const int pi = ref.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L->paperPolyOffsets.size() || polySeg < 0)
-      return false;
-    const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    const int numEdges = numVerts - 1;  // Case B never reaches a closed polyline — no free end
-    const bool nearFirst = (polySeg == 0);
-    if (!nearFirst && polySeg != numEdges - 1)
-      return false;
-    const int movingVi = nearFirst ? v0 : (v1 - 1);
-    const int fixedVi = nearFirst ? (v0 + 1) : (v1 - 2);
-    const size_t mIdx = static_cast<size_t>(movingVi) * 3, fIdx = static_cast<size_t>(fixedVi) * 3;
-    if (mIdx + 1 >= L->paperPolyVerts.size() || fIdx + 1 >= L->paperPolyVerts.size())
-      return false;
-    const double fx = L->paperPolyVerts[fIdx], fy = L->paperPolyVerts[fIdx + 1];
-    const double mx = L->paperPolyVerts[mIdx], my = L->paperPolyVerts[mIdx + 1];
-    const double oldSegLen = std::hypot(mx - fx, my - fy);
-    const double newSegLen = std::hypot(tangentX - fx, tangentY - fy);
-    double curTotal = 0.0;
-    for (int vi = v0; vi + 1 < v1; ++vi) {
-      const size_t a = static_cast<size_t>(vi) * 3, b = (static_cast<size_t>(vi)+ 1) * 3;
-      curTotal += std::hypot(L->paperPolyVerts[b] - L->paperPolyVerts[a], L->paperPolyVerts[b + 1] - L->paperPolyVerts[a + 1]);
-    }
-    const double newLen = curTotal - oldSegLen + newSegLen;
-    ApplyLengthToPaperEntityMutation(L, ref, nearFirst, curTotal, newLen);
-    return true;
-  }
-  return false;
-}
-
-/// Case A, paper store: same-polyline adjacent segments — the paper equivalent of
-/// `ApplyFilletPolylineCorner`, using `ReplacePaperPolylineVerts` (BREAK's own paper CSR-shift
-/// helper) in place of the model store's `ReplacePolylineVerts`.
-static bool ApplyFilletPolylineCornerPaper(AppCommandState& st, PaperLayout* L, int pi, int edgeA, int edgeB,
-                                           double radius, double pick1X, double pick1Y, double pick2X, double pick2Y,
-                                           std::vector<std::string>& log) {
-  if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L->paperPolyOffsets.size())
-    return false;
-  const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-  const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-  const int numVerts = v1 - v0;
-  if (numVerts < 2)
-    return false;
-  const bool closed =
-      static_cast<size_t>(pi) < L->paperPolyClosed.size() && L->paperPolyClosed[static_cast<size_t>(pi)];
-  const int numEdges = closed ? numVerts : (numVerts - 1);
-  if (edgeA < 0 || edgeA >= numEdges || edgeB < 0 || edgeB >= numEdges || edgeA == edgeB)
-    return false;
-
-  auto edgeVerts = [&](int e, int* viA, int* viB) {
-    *viA = v0 + e;
-    *viB = v0 + ((e + 1) % numVerts);
-  };
-  int aVi0 = 0, aVi1 = 0, bVi0 = 0, bVi1 = 0;
-  edgeVerts(edgeA, &aVi0, &aVi1);
-  edgeVerts(edgeB, &bVi0, &bVi1);
-  int sharedVi = -1, otherAVi = -1;
-  if (aVi0 == bVi0 || aVi0 == bVi1) {
-    sharedVi = aVi0;
-    otherAVi = aVi1;
-  } else if (aVi1 == bVi0 || aVi1 == bVi1) {
-    sharedVi = aVi1;
-    otherAVi = aVi0;
-  }
-  if (sharedVi < 0) {
-    log.push_back("FILLET — those two polyline segments are not adjacent; refused.");
-    return false;
-  }
-  const int otherBVi = (bVi0 == sharedVi) ? bVi1 : bVi0;
-
-  auto readVert = [&](int vi, double* x, double* y) {
-    *x = L->paperPolyVerts[static_cast<size_t>(vi) * 3];
-    *y = L->paperPolyVerts[static_cast<size_t>(vi) * 3 + 1];
-  };
-  double sharedX = 0.0, sharedY = 0.0, otherAX = 0.0, otherAY = 0.0, otherBX = 0.0, otherBY = 0.0;
-  readVert(sharedVi, &sharedX, &sharedY);
-  readVert(otherAVi, &otherAX, &otherAY);
-  readVert(otherBVi, &otherBX, &otherBY);
-
-  FilletCurve curveA{};
-  curveA.isLine = true;
-  curveA.ax = otherAX;
-  curveA.ay = otherAY;
-  curveA.bx = sharedX;
-  curveA.by = sharedY;
-  FilletCurve curveB{};
-  curveB.isLine = true;
-  curveB.ax = sharedX;
-  curveB.ay = sharedY;
-  curveB.bx = otherBX;
-  curveB.by = otherBY;
-
-  double cx = 0.0, cy = 0.0;
-  if (!SolveFilletCenter(curveA, curveB, radius, pick1X, pick1Y, pick2X, pick2Y, &cx, &cy)) {
-    log.push_back("FILLET — no valid tangent arc exists for that radius at that corner; refused.");
-    return false;
-  }
-  double tAx = 0.0, tAy = 0.0, tBx = 0.0, tBy = 0.0;
-  FilletTangentPointOnLine(curveA, cx, cy, &tAx, &tAy);
-  FilletTangentPointOnLine(curveB, cx, cy, &tBx, &tBy);
-
-  const int sharedLocal = sharedVi - v0;
-  const int otherALocal = otherAVi - v0;
-  const bool aIsIncoming = (otherALocal == (sharedLocal - 1 + numVerts) % numVerts);
-  const double inTx = aIsIncoming ? tAx : tBx, inTy = aIsIncoming ? tAy : tBy;
-  const double outTx = aIsIncoming ? tBx : tAx, outTy = aIsIncoming ? tBy : tAy;
-  const bool radiusIsZero = radius < 1e-4;
-
-  PolyVerts newXY = PaperPolylineVertsOf(*L, pi);
-  PolyVert& out = newXY[static_cast<size_t>(sharedLocal)];  // keeps the segment that leaves the corner
-  if (radiusIsZero) {
-    out.x = cx;
-    out.y = cy;
-  } else {
-    PolyVert in;
-    in.x = inTx;
-    in.y = inTy;
-    out.x = outTx;
-    out.y = outTy;
-    newXY.insert(newXY.begin() + sharedLocal, in);
-  }
-
-  PushUndoSnapshot(st, "Fillet paper geometry");
-  ReplacePaperPolylineVerts(L, pi, newXY);
-  if (!radiusIsZero) {
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr double kTwoPi = 6.28318530717958647692;
-    const double thetaIn = std::atan2(inTy - cy, inTx - cx);
-    const double thetaOut = std::atan2(outTy - cy, outTx - cx);
-    double sweep = FilletCcwAngleDelta(thetaIn, thetaOut);
-    if (sweep > kPi)
-      sweep -= kTwoPi;
-    CadArc arc{};
-    arc.cx = cx;
-    arc.cy = cy;
-    arc.r = radius;
-    arc.startRad = thetaIn;
-    arc.sweepRad = sweep;
-    L->paperArcs.push_back(arc);
-    L->paperArcAttrs.push_back(MakeNewEntityAttrs(st));
-  }
-  BumpCadGpuCache(st);
-  log.push_back(radiusIsZero ? "FILLET — polyline corner trimmed to a point (radius 0)."
-                            : "FILLET — polyline corner filleted.");
-  return true;
+  CornerPick pick = CornerPickOf(ref, -1, pickX, pickY);
+  const bool ok = CornerEligible({nullptr, &L}, true, &pick, log);
+  *outPolySeg = pick.seg;
+  return ok;
 }
 
 bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first, int firstPolySeg,
                                 double firstPickX, double firstPickY, const PaperEntityRef& second,
                                 int secondPolySeg, double pickX, double pickY, std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
-  if (!L)
-    return false;
-
-  const bool sameEntity = (second.type == first.type && second.index == first.index);
-  if (sameEntity && second.type != PaperEntityRef::Type::Polyline) {
-    log.push_back("FILLET — select two different objects.");
-    return false;
-  }
-  if (sameEntity && secondPolySeg == firstPolySeg) {
-    log.push_back("FILLET — select two different segments.");
-    return false;
-  }
-
-  if (sameEntity)
-    return ApplyFilletPolylineCornerPaper(st, L, second.index, firstPolySeg, secondPolySeg, st.filletRadius,
-                                          firstPickX, firstPickY, pickX, pickY, log);
-
-  auto polylineIsEndSegmentOnly = [&](const PaperEntityRef& ref, int seg) -> bool {
-    if (ref.type != PaperEntityRef::Type::Polyline)
-      return true;
-    const int pi = ref.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L->paperPolyOffsets.size())
-      return false;
-    const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < L->paperPolyClosed.size() && L->paperPolyClosed[static_cast<size_t>(pi)];
-    if (closed) {
-      log.push_back("FILLET — a closed polyline has no free end; only an adjacent segment of the SAME "
-                    "polyline can be filleted against it.");
-      return false;
-    }
-    const int numEdges = (v1 - v0) - 1;
-    if (seg != 0 && seg != numEdges - 1) {
-      log.push_back("FILLET — only a polyline's own first or last segment can be filleted against a "
-                    "different object; an interior segment shares its vertex with a neighbor that would "
-                    "be silently disturbed.");
-      return false;
-    }
-    return true;
-  };
-  if (!polylineIsEndSegmentOnly(first, firstPolySeg) || !polylineIsEndSegmentOnly(second, secondPolySeg))
-    return false;
-
-  FilletCurve c1{}, c2{};
-  if (!BuildFilletCurveFromPaperEntity(*L, first, firstPolySeg, &c1) ||
-      !BuildFilletCurveFromPaperEntity(*L, second, secondPolySeg, &c2)) {
-    log.push_back("FILLET — could not resolve the picked geometry; refused.");
-    return false;
-  }
-
-  if (c1.isLine && c2.isLine && FilletLinesAreParallel(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by)) {
-    double anchorX = 0.0, anchorY = 0.0, projX = 0.0, projY = 0.0;
-    FilletParallelSemicircle(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by, firstPickX, firstPickY,
-                             &anchorX, &anchorY, &projX, &projY);
-    const double semiR = 0.5 * std::hypot(projX - anchorX, projY - anchorY);
-    if (semiR < 1e-4) {
-      log.push_back("FILLET — the two lines coincide; refused.");
-      return false;
-    }
-    PushUndoSnapshot(st, "Fillet paper geometry");
-    if (st.cornerTrimMode)
-      ApplyFilletTrimSingleToPaperEntity(L, second, secondPolySeg, projX, projY);
-    const double cx = 0.5 * (anchorX + projX), cy = 0.5 * (anchorY + projY);
-    CadArc arc{};
-    arc.cx = cx;
-    arc.cy = cy;
-    arc.r = semiR;
-    arc.startRad = std::atan2(anchorY - cy, anchorX - cx);
-    arc.sweepRad = 3.14159265358979323846;
-    L->paperArcs.push_back(arc);
-    L->paperArcAttrs.push_back(MakeNewEntityAttrs(st));
-    BumpCadGpuCache(st);
-    log.push_back("FILLET — parallel lines connected by a semicircle (radius set by the gap between "
-                  "them, not the current FILLET radius).");
-    return true;
-  }
-
-  double cx = 0.0, cy = 0.0;
-  if (!SolveFilletCenter(c1, c2, st.filletRadius, firstPickX, firstPickY, pickX, pickY, &cx, &cy)) {
-    log.push_back("FILLET — no valid tangent arc exists for that radius; refused.");
-    return false;
-  }
-  double t1x = 0.0, t1y = 0.0, t2x = 0.0, t2y = 0.0;
-  if (c1.isLine)
-    FilletTangentPointOnLine(c1, cx, cy, &t1x, &t1y);
-  else
-    FilletTangentPointOnCircle(c1, cx, cy, &t1x, &t1y);
-  if (c2.isLine)
-    FilletTangentPointOnLine(c2, cx, cy, &t2x, &t2y);
-  else
-    FilletTangentPointOnCircle(c2, cx, cy, &t2x, &t2y);
-
-  // See the model-space call site's own comment for why this needs a fresh radius-0 solve rather
-  // than the offset candidate `cx,cy` above.
-  double p0x = 0.0, p0y = 0.0;
-  const bool haveP0 = SolveFilletCenter(c1, c2, 0.0, firstPickX, firstPickY, pickX, pickY, &p0x, &p0y);
-  if (haveP0 && (!PaperFilletRadiusFitsCurve(*L, first, p0x, p0y, t1x, t1y) ||
-                !PaperFilletRadiusFitsCurve(*L, second, p0x, p0y, t2x, t2y))) {
-    log.push_back("FILLET — radius " + std::to_string(st.filletRadius) +
-                  " is too large for the selected objects; refused.");
-    return false;
-  }
-
-  PushUndoSnapshot(st, "Fillet paper geometry");
-  if (st.cornerTrimMode) {
-    ApplyFilletTrimSingleToPaperEntity(L, first, firstPolySeg, t1x, t1y);
-    ApplyFilletTrimSingleToPaperEntity(L, second, secondPolySeg, t2x, t2y);
-  }
-  const bool radiusIsZero = st.filletRadius < 1e-4;
-  if (!radiusIsZero) {
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr double kTwoPi = 6.28318530717958647692;
-    const double thetaA = std::atan2(t1y - cy, t1x - cx);
-    const double thetaB = std::atan2(t2y - cy, t2x - cx);
-    double sweep = FilletCcwAngleDelta(thetaA, thetaB);
-    if (sweep > kPi)
-      sweep -= kTwoPi;
-    CadArc arc{};
-    arc.cx = cx;
-    arc.cy = cy;
-    arc.r = st.filletRadius;
-    arc.startRad = thetaA;
-    arc.sweepRad = sweep;
-    L->paperArcs.push_back(arc);
-    L->paperArcAttrs.push_back(MakeNewEntityAttrs(st));
-  }
-  BumpCadGpuCache(st);
-  log.push_back(radiusIsZero ? "FILLET — corner trimmed to a point (radius 0)." : "FILLET — corner filleted.");
-  return true;
-}
-
-// ================================================================================================
-// CHAMFER (REQ-103 step 6b, TASK-103). Reuses almost everything FILLET (step 6a, above) already
-// built: `BuildFilletCurveFromEntity`/`ApplyFilletTrimSingle` unchanged (both dispatch by entity
-// type and simply never see an Arc, since CHAMFER refuses it upstream), the same Case A/B split,
-// the same `cornerTrimMode` toggle, `SolveFilletCenter(c1,c2,0.f,...)` for the two curves'
-// intersection point (FILLET's own radius-0 path). Only the corner-point construction is new
-// (`ChamferPointAtDistance`/`ChamferRayIntersect`, GoSurvey/Geometry/FilletChamfer.hpp) and the connector is an
-// ordinary Line, not an Arc.
-// ================================================================================================
-
-constexpr double kChamferDegToRad = 0.01745329251994329577;
-
-/// Is `e` (picked at pickX,pickY) an eligible CHAMFER curve, and if it's a Polyline, which edge?
-/// Eligible: Line, any Polyline segment (open or closed). Arc/Circle refused — chamfer connects two
-/// straight curves only, measured by distance/angle from their intersection; no standard
-/// chamfer-to-arc geometry exists (matching AutoCAD's own restriction). Every other kind refused
-/// with a stated reason (REQ-201).
-static bool ChamferEligibility(const AppCommandState& st, const SelectedEntity& e, double pickX, double pickY,
-                               int* outPolySeg, std::vector<std::string>& log) {
-  using T = SelectedEntity::Type;
-  *outPolySeg = -1;
-  switch (e.type) {
-  case T::LineSeg:
-    return true;
-  case T::Polyline: {
-    const int pi = e.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
-      return false;
-    const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-    const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    if (numVerts < 2)
-      return false;
-    const bool closed =
-        static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-    const PolyVerts corners = PolylineVertsOf(st, pi);
-    BreakPoint nearest;
-    NearestOnPolyline(corners, closed, pickX, pickY, &nearest);
-    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
-      log.push_back("CHAMFER — that part of the polyline is an arc; only its straight parts are supported. "
-                    "Nothing changed.");
-      return false;
-    }
-    *outPolySeg = nearest.segIndex;
-    return true;
-  }
-  case T::Arc:
-    log.push_back("CHAMFER — 1 arc ignored: chamfer connects two straight curves only, measured by "
-                  "distance/angle from their intersection — no standard chamfer-to-arc geometry "
-                  "exists. Pick a line or polyline segment.");
-    return false;
-  case T::Circle:
-    log.push_back("CHAMFER — 1 circle ignored: chamfer connects two straight curves only. Pick a "
-                  "line or polyline segment.");
-    return false;
-  default:
-    log.push_back("CHAMFER — 1 object ignored: only a line or polyline segment can be chamfered.");
-    return false;
-  }
-}
-
-/// Resolves the current mode+values into the two chamfer points for curves `c1`/`c2`, whose
-/// intersection is `(px,py)`. Distance/Distance: each point is its own curve's persisted distance
-/// from the intersection. Distance/Angle: curve 1's point is `chamferDist1` from the intersection;
-/// curve 2's point is where curve 1's kept direction, rotated by `chamferAngle`, meets curve 2.
-/// False (REQ-201, caller states the reason) only in Distance/Angle mode when neither rotation
-/// sense reaches curve 2 at all.
-static bool ChamferResolvePoints(const AppCommandState& st, const FilletCurve& c1, const FilletCurve& c2, double px,
-                                 double py, double pick1X, double pick1Y, double pick2X, double pick2Y, double* out1X,
-                                 double* out1Y, double* out2X, double* out2Y) {
-  ChamferPointAtDistance(c1, px, py, st.chamferDist1, pick1X, pick1Y, out1X, out1Y);
-  if (st.chamferMode == 0) {
-    ChamferPointAtDistance(c2, px, py, st.chamferDist2, pick2X, pick2Y, out2X, out2Y);
-    return true;
-  }
-  return ChamferRayIntersect(c1, *out1X, *out1Y, pick1X, pick1Y, st.chamferAngle * kChamferDegToRad, c2, pick2X,
-                             pick2Y, out2X, out2Y);
-}
-
-/// Case A: adjacent segments of the SAME polyline — the CHAMFER equivalent of
-/// `ApplyFilletPolylineCorner`. Splices the shared vertex into the two chamfer points (or one, if
-/// both distances/the single Distance/Angle distance are ~0) and inserts a fresh Line connector
-/// (radius-0-equivalent case: none).
-static bool ApplyChamferPolylineCorner(AppCommandState& st, int pi, int edgeA, int edgeB, double pick1X,
-                                       double pick1Y, double pick2X, double pick2Y, std::vector<std::string>& log) {
-  if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
-    return false;
-  const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-  const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-  const int numVerts = v1 - v0;
-  if (numVerts < 2)
-    return false;
-  const bool closed =
-      static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-  const int numEdges = closed ? numVerts : (numVerts - 1);
-  if (edgeA < 0 || edgeA >= numEdges || edgeB < 0 || edgeB >= numEdges || edgeA == edgeB)
-    return false;
-
-  auto edgeVerts = [&](int e, int* viA, int* viB) {
-    *viA = v0 + e;
-    *viB = v0 + ((e + 1) % numVerts);
-  };
-  int aVi0 = 0, aVi1 = 0, bVi0 = 0, bVi1 = 0;
-  edgeVerts(edgeA, &aVi0, &aVi1);
-  edgeVerts(edgeB, &bVi0, &bVi1);
-  int sharedVi = -1, otherAVi = -1;
-  if (aVi0 == bVi0 || aVi0 == bVi1) {
-    sharedVi = aVi0;
-    otherAVi = aVi1;
-  } else if (aVi1 == bVi0 || aVi1 == bVi1) {
-    sharedVi = aVi1;
-    otherAVi = aVi0;
-  }
-  if (sharedVi < 0) {
-    log.push_back("CHAMFER — those two polyline segments are not adjacent; refused.");
-    return false;
-  }
-  const int otherBVi = (bVi0 == sharedVi) ? bVi1 : bVi0;
-
-  auto readVert = [&](int vi, double* x, double* y) {
-    *x = st.drawing.vertex(vi).x;
-    *y = st.drawing.vertex(vi).y;
-  };
-  auto vertZ = [&](int vi) { return st.drawing.vertex(vi).z; };
-  // Same rule as FILLET's corner (issue 01): a chamfer endpoint sits on one of the two segments
-  // meeting at the corner, so its elevation interpolates along that segment.
-  auto zOnSegTo = [&](int fromVi, int toVi, double qx, double qy) {
-    double fx = 0.0, fy = 0.0, tx = 0.0, ty = 0.0;
-    readVert(fromVi, &fx, &fy);
-    readVert(toVi, &tx, &ty);
-    const double len = std::hypot(tx - fx, ty - fy);
-    const double t = (len > 1e-9) ? (std::hypot(qx - fx, qy - fy) / len) : 0.0;
-    return vertZ(fromVi) + (vertZ(toVi) - vertZ(fromVi)) * t;
-  };
-  double sharedX = 0.0, sharedY = 0.0, otherAX = 0.0, otherAY = 0.0, otherBX = 0.0, otherBY = 0.0;
-  readVert(sharedVi, &sharedX, &sharedY);
-  readVert(otherAVi, &otherAX, &otherAY);
-  readVert(otherBVi, &otherBX, &otherBY);
-
-  FilletCurve curveA{};
-  curveA.isLine = true;
-  curveA.ax = otherAX;
-  curveA.ay = otherAY;
-  curveA.bx = sharedX;
-  curveA.by = sharedY;
-  FilletCurve curveB{};
-  curveB.isLine = true;
-  curveB.ax = sharedX;
-  curveB.ay = sharedY;
-  curveB.bx = otherBX;
-  curveB.by = otherBY;
-
-  double px = 0.0, py = 0.0;
-  if (!SolveFilletCenter(curveA, curveB, 0.0, pick1X, pick1Y, pick2X, pick2Y, &px, &py)) {
-    log.push_back("CHAMFER — those two segments are parallel; no corner exists; refused.");
-    return false;
-  }
-  double dAx = 0.0, dAy = 0.0, dBx = 0.0, dBy = 0.0;
-  if (!ChamferResolvePoints(st, curveA, curveB, px, py, pick1X, pick1Y, pick2X, pick2Y, &dAx, &dAy, &dBx, &dBy)) {
-    log.push_back("CHAMFER — that angle does not reach the second segment; refused.");
-    return false;
-  }
-
-  const int sharedLocal = sharedVi - v0;
-  const int otherALocal = otherAVi - v0;
-  const bool aIsIncoming = (otherALocal == (sharedLocal - 1 + numVerts) % numVerts);
-  const double inX = aIsIncoming ? dAx : dBx, inY = aIsIncoming ? dAy : dBy;
-  const double outX = aIsIncoming ? dBx : dAx, outY = aIsIncoming ? dBy : dAy;
-  const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4)
-                                              : (st.chamferDist1 < 1e-4);
-
-  const int inNeighbourVi = aIsIncoming ? otherAVi : otherBVi;
-  const int outNeighbourVi = aIsIncoming ? otherBVi : otherAVi;
-  const double inZ = zOnSegTo(sharedVi, inNeighbourVi, inX, inY);
-  const double outZ = zOnSegTo(sharedVi, outNeighbourVi, outX, outY);
-  PolyVerts newXY = PolylineVertsOf(st, pi);
-  PolyVert& out = newXY[static_cast<size_t>(sharedLocal)];  // keeps the segment that leaves the corner
-  if (bothZero) {
-    out.x = px;
-    out.y = py;
-  } else {
-    PolyVert in;
-    in.x = inX;
-    in.y = inY;
-    in.z = inZ;
-    out.x = outX;
-    out.y = outY;
-    out.z = outZ;
-    newXY.insert(newXY.begin() + sharedLocal, in);
-  }
-
-  PushUndoSnapshot(st, "Chamfer");
-  ReplacePolylineVerts(st, pi, newXY);
-  if (!bothZero) {
-    const size_t li = st.drawing.lineCount();
-    // The chamfer segment joins two points that have real elevations, so it is built at them.
-    // It used to be born at datum while the polyline it connects kept its height - a corner whose
-    // two ends were at grade and whose connector was hundreds of feet below (issue 01).
-    st.drawing.pushLine(CadLineRecord{inX, inY, inZ, outX, outY, outZ});
-    st.drawing.userLineAttrs.push_back(MakeNewEntityAttrs(st));
-    (void)li;
-  }
-  BumpCadGpuCache(st);
-  log.push_back(bothZero ? "CHAMFER — polyline corner trimmed to a point (distance 0)."
-                        : "CHAMFER — polyline corner chamfered.");
-  return true;
+  return L && CutCorner(st, L, true, CornerPickOf(first, firstPolySeg, firstPickX, firstPickY),
+                        CornerPickOf(second, secondPolySeg, pickX, pickY), log);
 }
 
 static std::string ChamferPromptSuffix(const AppCommandState& st) {
@@ -1730,102 +713,23 @@ void HandleChamferViewportPick(AppCommandState& st, double wx, double wy, std::v
     log.push_back("CHAMFER — no object at pick.");
     return;
   }
-  int polySeg = -1;
-  if (!ChamferEligibility(st, hit, wx, wy, &polySeg, log))
+  CornerPick pick = CornerPickOf(hit, -1, wx, wy);
+  if (!CornerEligible({&st.drawing, nullptr}, false, &pick, log))
     return;
 
   if (sess->phase == CP::WaitFirstEntity) {
     sess->firstEntity = hit;
-    sess->firstPolySeg = polySeg;
+    sess->firstPolySeg = pick.seg;
     sess->firstPickX = wx;
     sess->firstPickY = wy;
     sess->phase = CP::WaitSecondEntity;
     log.push_back("CHAMFER — select second object:");
     return;
   }
-
-  const bool sameEntity = (hit.type == sess->firstEntity.type && hit.index == sess->firstEntity.index);
-  if (sameEntity && hit.type != SelectedEntity::Type::Polyline) {
-    log.push_back("CHAMFER — select two different objects.");
-    return;
-  }
-  if (sameEntity && polySeg == sess->firstPolySeg) {
-    log.push_back("CHAMFER — select two different segments.");
-    return;
-  }
-
-  if (sameEntity) {
-    ApplyChamferPolylineCorner(st, hit.index, sess->firstPolySeg, polySeg, sess->firstPickX,
-                               sess->firstPickY, wx, wy, log);
-  } else {
-    auto polylineIsEndSegmentOnly = [&](const SelectedEntity& e, int seg) -> bool {
-      if (e.type != SelectedEntity::Type::Polyline)
-        return true;
-      const int pi = e.index;
-      if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
-        return false;
-      const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-      const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-      const bool closed =
-          static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-      if (closed) {
-        log.push_back("CHAMFER — a closed polyline has no free end; only an adjacent segment of the "
-                      "SAME polyline can be chamfered against it.");
-        return false;
-      }
-      const int numEdges = (v1 - v0) - 1;
-      if (seg != 0 && seg != numEdges - 1) {
-        log.push_back("CHAMFER — only a polyline's own first or last segment can be chamfered against "
-                      "a different object; an interior segment shares its vertex with a neighbor that "
-                      "would be silently disturbed.");
-        return false;
-      }
-      return true;
-    };
-    if (!polylineIsEndSegmentOnly(sess->firstEntity, sess->firstPolySeg) ||
-        !polylineIsEndSegmentOnly(hit, polySeg)) {
-      return;
-    }
-
-    FilletCurve c1{}, c2{};
-    if (!BuildFilletCurveFromEntity(st, sess->firstEntity, sess->firstPolySeg, &c1) ||
-        !BuildFilletCurveFromEntity(st, hit, polySeg, &c2)) {
-      log.push_back("CHAMFER — could not resolve the picked geometry; refused.");
-      return;
-    }
-
-    double px = 0.0, py = 0.0;
-    if (!SolveFilletCenter(c1, c2, 0.0, sess->firstPickX, sess->firstPickY, wx, wy, &px, &py)) {
-      log.push_back("CHAMFER — those two curves are parallel; no corner exists; refused.");
-    } else {
-      double d1x = 0.0, d1y = 0.0, d2x = 0.0, d2y = 0.0;
-      if (!ChamferResolvePoints(st, c1, c2, px, py, sess->firstPickX, sess->firstPickY, wx, wy, &d1x, &d1y,
-                                &d2x, &d2y)) {
-        log.push_back("CHAMFER — that angle does not reach the second curve; refused.");
-      } else {
-        PushUndoSnapshot(st, "Chamfer");
-        bool ok1 = true, ok2 = true;
-        if (st.cornerTrimMode) {
-          ok1 = ApplyFilletTrimSingle(st, sess->firstEntity, sess->firstPolySeg, d1x, d1y, log);
-          ok2 = ApplyFilletTrimSingle(st, hit, polySeg, d2x, d2y, log);
-        }
-        if (ok1 && ok2) {
-          const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4)
-                                                       : (st.chamferDist1 < 1e-4);
-          if (!bothZero) {
-            BreakPoint bz1{}, bz2{};
-            const double z1 = ClosestPointOnEntity(st, sess->firstEntity, d1x, d1y, &bz1) ? bz1.z : 0.0;
-            const double z2 = ClosestPointOnEntity(st, hit, d2x, d2y, &bz2) ? bz2.z : 0.0;
-            st.drawing.pushLine(CadLineRecord{d1x, d1y, z1, d2x, d2y, z2});
-            st.drawing.userLineAttrs.push_back(MakeNewEntityAttrs(st));
-          }
-          BumpCadGpuCache(st);
-          log.push_back(bothZero ? "CHAMFER — corner trimmed to a point (distance 0)."
-                                 : "CHAMFER — corner chamfered.");
-        }
-      }
-    }
-  }
+  const CornerPick first = CornerPickOf(sess->firstEntity, sess->firstPolySeg, sess->firstPickX, sess->firstPickY);
+  const bool sameObject = first.kind == pick.kind && first.index == pick.index;
+  if (!CutCorner(st, nullptr, false, first, pick, log) && sameObject && first.seg == pick.seg)
+    return;  // the second pick is still wanted
 
   sess->phase = CP::WaitFirstEntity;
   sess->firstEntity = SelectedEntity{};
@@ -1963,251 +867,18 @@ bool HandleChamferText(AppCommandState& st, const std::string& lineIn, std::vect
   return false;
 }
 
-// ------------------------------------------------------------------------------------------------
-// CHAMFER, pure-paper-space path (step 6b) — full parity with model space. Mirrors paper FILLET's
-// own shape exactly, minus the Arc branch (CHAMFER refuses it) and the parallel-lines special case
-// (CHAMFER has none — a real, stated asymmetry, not an oversight).
-// ------------------------------------------------------------------------------------------------
-
 bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, double pickX, double pickY,
                              int* outPolySeg, std::vector<std::string>& log) {
-  using T = PaperEntityRef::Type;
-  *outPolySeg = -1;
-  switch (ref.type) {
-  case T::Line:
-    return true;
-  case T::Polyline: {
-    const int pi = ref.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L.paperPolyOffsets.size())
-      return false;
-    const int v0 = L.paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L.paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const int numVerts = v1 - v0;
-    if (numVerts < 2)
-      return false;
-    const bool closed =
-        static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)];
-    const PolyVerts corners = PaperPolylineVertsOf(L, pi);
-    BreakPoint nearest;
-    NearestOnPolyline(corners, closed, pickX, pickY, &nearest);
-    if (corners[static_cast<size_t>(nearest.segIndex)].bulge != 0.0) {
-      log.push_back("CHAMFER — that part of the polyline is an arc; only its straight parts are supported. "
-                    "Nothing changed.");
-      return false;
-    }
-    *outPolySeg = nearest.segIndex;
-    return true;
-  }
-  case T::Arc:
-    log.push_back("CHAMFER — 1 arc ignored: chamfer connects two straight curves only. Pick a line "
-                  "or polyline segment.");
-    return false;
-  case T::Circle:
-    log.push_back("CHAMFER — 1 circle ignored: chamfer connects two straight curves only. Pick a "
-                  "line or polyline segment.");
-    return false;
-  default:
-    log.push_back("CHAMFER — 1 object ignored: only a line or polyline segment can be chamfered.");
-    return false;
-  }
-}
-
-/// Case A, paper store: same-polyline adjacent segments — the paper equivalent of
-/// `ApplyChamferPolylineCorner`.
-static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L, int pi, int edgeA, int edgeB,
-                                            double pick1X, double pick1Y, double pick2X, double pick2Y,
-                                            std::vector<std::string>& log) {
-  if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L->paperPolyOffsets.size())
-    return false;
-  const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-  const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-  const int numVerts = v1 - v0;
-  if (numVerts < 2)
-    return false;
-  const bool closed =
-      static_cast<size_t>(pi) < L->paperPolyClosed.size() && L->paperPolyClosed[static_cast<size_t>(pi)];
-  const int numEdges = closed ? numVerts : (numVerts - 1);
-  if (edgeA < 0 || edgeA >= numEdges || edgeB < 0 || edgeB >= numEdges || edgeA == edgeB)
-    return false;
-
-  auto edgeVerts = [&](int e, int* viA, int* viB) {
-    *viA = v0 + e;
-    *viB = v0 + ((e + 1) % numVerts);
-  };
-  int aVi0 = 0, aVi1 = 0, bVi0 = 0, bVi1 = 0;
-  edgeVerts(edgeA, &aVi0, &aVi1);
-  edgeVerts(edgeB, &bVi0, &bVi1);
-  int sharedVi = -1, otherAVi = -1;
-  if (aVi0 == bVi0 || aVi0 == bVi1) {
-    sharedVi = aVi0;
-    otherAVi = aVi1;
-  } else if (aVi1 == bVi0 || aVi1 == bVi1) {
-    sharedVi = aVi1;
-    otherAVi = aVi0;
-  }
-  if (sharedVi < 0) {
-    log.push_back("CHAMFER — those two polyline segments are not adjacent; refused.");
-    return false;
-  }
-  const int otherBVi = (bVi0 == sharedVi) ? bVi1 : bVi0;
-
-  auto readVert = [&](int vi, double* x, double* y) {
-    *x = L->paperPolyVerts[static_cast<size_t>(vi) * 3];
-    *y = L->paperPolyVerts[static_cast<size_t>(vi) * 3 + 1];
-  };
-  double sharedX = 0.0, sharedY = 0.0, otherAX = 0.0, otherAY = 0.0, otherBX = 0.0, otherBY = 0.0;
-  readVert(sharedVi, &sharedX, &sharedY);
-  readVert(otherAVi, &otherAX, &otherAY);
-  readVert(otherBVi, &otherBX, &otherBY);
-
-  FilletCurve curveA{};
-  curveA.isLine = true;
-  curveA.ax = otherAX;
-  curveA.ay = otherAY;
-  curveA.bx = sharedX;
-  curveA.by = sharedY;
-  FilletCurve curveB{};
-  curveB.isLine = true;
-  curveB.ax = sharedX;
-  curveB.ay = sharedY;
-  curveB.bx = otherBX;
-  curveB.by = otherBY;
-
-  double px = 0.0, py = 0.0;
-  if (!SolveFilletCenter(curveA, curveB, 0.0, pick1X, pick1Y, pick2X, pick2Y, &px, &py)) {
-    log.push_back("CHAMFER — those two segments are parallel; no corner exists; refused.");
-    return false;
-  }
-  double dAx = 0.0, dAy = 0.0, dBx = 0.0, dBy = 0.0;
-  if (!ChamferResolvePoints(st, curveA, curveB, px, py, pick1X, pick1Y, pick2X, pick2Y, &dAx, &dAy, &dBx, &dBy)) {
-    log.push_back("CHAMFER — that angle does not reach the second segment; refused.");
-    return false;
-  }
-
-  const int sharedLocal = sharedVi - v0;
-  const int otherALocal = otherAVi - v0;
-  const bool aIsIncoming = (otherALocal == (sharedLocal - 1 + numVerts) % numVerts);
-  const double inX = aIsIncoming ? dAx : dBx, inY = aIsIncoming ? dAy : dBy;
-  const double outX = aIsIncoming ? dBx : dAx, outY = aIsIncoming ? dBy : dAy;
-  const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4)
-                                              : (st.chamferDist1 < 1e-4);
-
-  PolyVerts newXY = PaperPolylineVertsOf(*L, pi);
-  PolyVert& out = newXY[static_cast<size_t>(sharedLocal)];  // keeps the segment that leaves the corner
-  if (bothZero) {
-    out.x = px;
-    out.y = py;
-  } else {
-    PolyVert in;
-    in.x = inX;
-    in.y = inY;
-    out.x = outX;
-    out.y = outY;
-    newXY.insert(newXY.begin() + sharedLocal, in);
-  }
-
-  PushUndoSnapshot(st, "Chamfer paper geometry");
-  ReplacePaperPolylineVerts(L, pi, newXY);
-  if (!bothZero) {
-    const size_t k = L->paperLines.size();
-    L->paperLines.push_back(inX);
-    L->paperLines.push_back(inY);
-    L->paperLines.push_back(0.0);
-    L->paperLines.push_back(outX);
-    L->paperLines.push_back(outY);
-    L->paperLines.push_back(0.0);
-    L->paperLineAttrs.push_back(MakeNewEntityAttrs(st));
-    (void)k;
-  }
-  BumpCadGpuCache(st);
-  log.push_back(bothZero ? "CHAMFER — polyline corner trimmed to a point (distance 0)."
-                        : "CHAMFER — polyline corner chamfered.");
-  return true;
+  CornerPick pick = CornerPickOf(ref, -1, pickX, pickY);
+  const bool ok = CornerEligible({nullptr, &L}, false, &pick, log);
+  *outPolySeg = pick.seg;
+  return ok;
 }
 
 bool ApplyChamferToPaperEntities(AppCommandState& st, const PaperEntityRef& first, int firstPolySeg,
-                                 double firstPickX, double firstPickY, const PaperEntityRef& second,
-                                 int secondPolySeg, double pickX, double pickY, std::vector<std::string>& log) {
+                                double firstPickX, double firstPickY, const PaperEntityRef& second,
+                                int secondPolySeg, double pickX, double pickY, std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
-  if (!L)
-    return false;
-
-  const bool sameEntity = (second.type == first.type && second.index == first.index);
-  if (sameEntity && second.type != PaperEntityRef::Type::Polyline) {
-    log.push_back("CHAMFER — select two different objects.");
-    return false;
-  }
-  if (sameEntity && secondPolySeg == firstPolySeg) {
-    log.push_back("CHAMFER — select two different segments.");
-    return false;
-  }
-
-  if (sameEntity)
-    return ApplyChamferPolylineCornerPaper(st, L, second.index, firstPolySeg, secondPolySeg, firstPickX,
-                                           firstPickY, pickX, pickY, log);
-
-  auto polylineIsEndSegmentOnly = [&](const PaperEntityRef& ref, int seg) -> bool {
-    if (ref.type != PaperEntityRef::Type::Polyline)
-      return true;
-    const int pi = ref.index;
-    if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L->paperPolyOffsets.size())
-      return false;
-    const int v0 = L->paperPolyOffsets[static_cast<size_t>(pi)];
-    const int v1 = L->paperPolyOffsets[(static_cast<size_t>(pi)+ 1)];
-    const bool closed =
-        static_cast<size_t>(pi) < L->paperPolyClosed.size() && L->paperPolyClosed[static_cast<size_t>(pi)];
-    if (closed) {
-      log.push_back("CHAMFER — a closed polyline has no free end; only an adjacent segment of the SAME "
-                    "polyline can be chamfered against it.");
-      return false;
-    }
-    const int numEdges = (v1 - v0) - 1;
-    if (seg != 0 && seg != numEdges - 1) {
-      log.push_back("CHAMFER — only a polyline's own first or last segment can be chamfered against a "
-                    "different object; an interior segment shares its vertex with a neighbor that would "
-                    "be silently disturbed.");
-      return false;
-    }
-    return true;
-  };
-  if (!polylineIsEndSegmentOnly(first, firstPolySeg) || !polylineIsEndSegmentOnly(second, secondPolySeg))
-    return false;
-
-  FilletCurve c1{}, c2{};
-  if (!BuildFilletCurveFromPaperEntity(*L, first, firstPolySeg, &c1) ||
-      !BuildFilletCurveFromPaperEntity(*L, second, secondPolySeg, &c2)) {
-    log.push_back("CHAMFER — could not resolve the picked geometry; refused.");
-    return false;
-  }
-
-  double px = 0.0, py = 0.0;
-  if (!SolveFilletCenter(c1, c2, 0.0, firstPickX, firstPickY, pickX, pickY, &px, &py)) {
-    log.push_back("CHAMFER — those two curves are parallel; no corner exists; refused.");
-    return false;
-  }
-  double d1x = 0.0, d1y = 0.0, d2x = 0.0, d2y = 0.0;
-  if (!ChamferResolvePoints(st, c1, c2, px, py, firstPickX, firstPickY, pickX, pickY, &d1x, &d1y, &d2x, &d2y)) {
-    log.push_back("CHAMFER — that angle does not reach the second curve; refused.");
-    return false;
-  }
-
-  PushUndoSnapshot(st, "Chamfer paper geometry");
-  if (st.cornerTrimMode) {
-    ApplyFilletTrimSingleToPaperEntity(L, first, firstPolySeg, d1x, d1y);
-    ApplyFilletTrimSingleToPaperEntity(L, second, secondPolySeg, d2x, d2y);
-  }
-  const bool bothZero =
-      (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4) : (st.chamferDist1 < 1e-4);
-  if (!bothZero) {
-    L->paperLines.push_back(d1x);
-    L->paperLines.push_back(d1y);
-    L->paperLines.push_back(0.0);
-    L->paperLines.push_back(d2x);
-    L->paperLines.push_back(d2y);
-    L->paperLines.push_back(0.0);
-    L->paperLineAttrs.push_back(MakeNewEntityAttrs(st));
-  }
-  BumpCadGpuCache(st);
-  log.push_back(bothZero ? "CHAMFER — corner trimmed to a point (distance 0)." : "CHAMFER — corner chamfered.");
-  return true;
+  return L && CutCorner(st, L, false, CornerPickOf(first, firstPolySeg, firstPickX, firstPickY),
+                        CornerPickOf(second, secondPolySeg, pickX, pickY), log);
 }

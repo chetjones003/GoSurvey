@@ -59,13 +59,12 @@ static inline bool ApplyLengthenToLine(AppCommandState& st, int index, bool near
   // caught by fillet-lines-basic.txt's own UNDO/REDO round-trip, TASK-102 task log).
   if (pushUndo)
     PushUndoSnapshot(st, "Lengthen");
-  if (nearFirst) {
-    st.drawing.lineComponent(k, CadLineComponent::X0) = newX;
-    st.drawing.lineComponent(k, CadLineComponent::Y0) = newY;
-  } else {
-    st.drawing.lineComponent(k, CadLineComponent::X1) = newX;
-    st.drawing.lineComponent(k, CadLineComponent::Y1) = newY;
-  }
+  // The end runs on along the line itself, so a sloped line keeps its grade.
+  const double z0 = st.drawing.line(k).z0, z1 = st.drawing.line(k).z1;
+  const double fixedZ = nearFirst ? z1 : z0, newZ = fixedZ + ((nearFirst ? z0 : z1) - fixedZ) * (newLength / curLen);
+  st.drawing.lineComponent(k, nearFirst ? CadLineComponent::X0 : CadLineComponent::X1) = newX;
+  st.drawing.lineComponent(k, nearFirst ? CadLineComponent::Y0 : CadLineComponent::Y1) = newY;
+  st.drawing.lineComponent(k, nearFirst ? CadLineComponent::Z0 : CadLineComponent::Z1) = newZ;
   return true;
 }
 

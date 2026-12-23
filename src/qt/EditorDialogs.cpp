@@ -582,8 +582,10 @@ void EditorWindow::ShowSettings() {
     return field;
   };
   auto floatField = [&](QFormLayout *form, const char *name, const QString &title, auto *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
-    auto *field = new QDoubleSpinBox(dialog);
-    field->setObjectName(name); field->setRange(lo, hi); field->setDecimals(decimals);
+    // OK writes back what the box holds, so a box for a full-precision setting must not round it.
+    constexpr bool exact = std::is_same_v<std::remove_pointer_t<decltype(value)>, double>;
+    QDoubleSpinBox *field = exact ? new FullPrecisionSpinBox(dialog) : new QDoubleSpinBox(dialog);
+    field->setObjectName(name); field->setRange(lo, hi); field->setDecimals(exact ? 12 : decimals);
     field->setMinimumHeight(24);
     field->setSingleStep(step); field->setSuffix(suffix); field->setValue(static_cast<double>(*value));
     field->setKeyboardTracking(false);

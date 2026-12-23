@@ -482,7 +482,8 @@ TEST_CASE("Rounding, chamfering and cleaning up leave other arcs alone", "[handm
       t.Near(r.Away(0, {118.75, 75.0}), 0.0, 1e-9, what + ": middle of the curved side");
       int arcs = 0;
       for (const Run::Leg& leg : legs) arcs += leg.a.bulge != 0.0;
-      t.Near(arcs, 1.0, 0.0, what + ": arcs");
+      t.Near(arcs, chamfer ? 1.0 : 2.0, 0.0, what + ": arcs");
+      if (!chamfer) t.Near(r.Away(0, {10.0 - std::sqrt(50.0), 10.0 - std::sqrt(50.0)}), 0.0, 1e-9, "FILLET: middle of the rounded corner");
       NeighbourUntouched(r, 1, &t, what);
       // The corner at the curved side is refused, not bent.
       Run no(paper);
