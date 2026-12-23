@@ -49,12 +49,12 @@ EXPECT LOG "GRADINGINFILL - added/refreshed 1 boundary member(s) in "Pad"."
 CMD SELECT
 ESC
 CMD VOLUMES Existing Ground, Pad
-EXPECT LOG "net -620.5454 yd3"
+EXPECT LOG "net -620.6114 yd3"
 CHECK ALL
 
 # --- Rigid and re-daylight answer differently: re-run slopes change the footprint, so less lift is needed ---
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Rigid, Preview
-EXPECT LOG ""Pad" raise by 0.9788 ft"
+EXPECT LOG ""Pad" raise by 0.9789 ft"
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview
 EXPECT LOG ""Pad" raise by 0.9163 ft"
 EXPECT LOG "Preview only; nothing changed."
@@ -70,7 +70,7 @@ EXPECT ELEVATION FEATURELINE 0 104.9163
 # 104.9163 - t/3 = 102 - 0.05 t / sqrt(2) gives t = 9.787, so x = y = 40 - t / sqrt(2) = 33.0795.
 EXPECT VERTEX FEATURELINE 1 0 33.079468 33.079468 101.653973
 CMD VOLUMES Existing Ground, Pad
-EXPECT NOLOG "net -620.5454 yd3"
+EXPECT NOLOG "net -620.6114 yd3"
 CHECK ALL
 
 # A balanced group finds nothing more to move.

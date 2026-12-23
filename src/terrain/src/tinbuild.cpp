@@ -826,6 +826,59 @@ bool TinElevationAt(const std::vector<double>& vertsXyz, const std::vector<std::
   return false;
 }
 
+std::vector<TinConstraint> TinRingAtDatum(const std::vector<std::pair<double, double>>& ring) {
+  std::vector<TinConstraint> out;
+  for (size_t i = 0; i < ring.size(); ++i) {
+    const auto& a = ring[i];
+    const auto& b = ring[(i + 1) % ring.size()];
+    out.push_back({a.first, a.second, 0.0, b.first, b.second, 0.0});
+  }
+  return out;
+}
+
+std::vector<TinConstraint> TinRingOnSurface(const TinBuildResult& tin, const std::vector<std::pair<double, double>>& ring) {
+  std::vector<TinConstraint> out;
+  const std::vector<double>& v = tin.vertsXyz;
+  for (size_t t = 0; t + 2 < tin.indices.size(); t += 3) {
+    const double* p[3] = {&v[tin.indices[t] * 3], &v[tin.indices[t + 1] * 3], &v[tin.indices[t + 2] * 3]};
+    const double area2 = TinOrient2D(p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1]);
+    if (!(area2 > 0.0))
+      continue;
+    const auto [minX, maxX] = std::minmax({p[0][0], p[1][0], p[2][0]});
+    const auto [minY, maxY] = std::minmax({p[0][1], p[1][1], p[2][1]});
+    for (size_t i = 0; i < ring.size(); ++i) {
+      const double ax = ring[i].first, ay = ring[i].second;
+      const double bx = ring[(i + 1) % ring.size()].first, by = ring[(i + 1) % ring.size()].second;
+      if (std::max(ax, bx) < minX || std::min(ax, bx) > maxX || std::max(ay, by) < minY || std::min(ay, by) > maxY)
+        continue;
+      // Clip the ring's edge to the triangle, corner weights running evenly along it.
+      double first = 0.0, last = 1.0, wa[3], wb[3];
+      for (int k = 0; k < 3; ++k) {
+        const double *q = p[(k + 1) % 3], *r = p[(k + 2) % 3];
+        wa[k] = TinOrient2D(q[0], q[1], r[0], r[1], ax, ay) / area2;
+        wb[k] = TinOrient2D(q[0], q[1], r[0], r[1], bx, by) / area2;
+        if (wa[k] < 0.0 && wb[k] < 0.0)
+          last = -1.0;
+        else if (wa[k] < 0.0)
+          first = std::max(first, wa[k] / (wa[k] - wb[k]));
+        else if (wb[k] < 0.0)
+          last = std::min(last, wa[k] / (wa[k] - wb[k]));
+      }
+      if ((last - first) * std::hypot(bx - ax, by - ay) < 1.0e-6)
+        continue;
+      const auto z = [&](double s) {
+        double sum = p[0][2];
+        for (int k = 1; k < 3; ++k)
+          sum += (wa[k] + s * (wb[k] - wa[k])) * (p[k][2] - p[0][2]);
+        return sum;
+      };
+      const auto along = [](double from, double to, double s) { return s == 1.0 ? to : from + s * (to - from); };
+      out.push_back({along(ax, bx, first), along(ay, by, first), z(first), along(ax, bx, last), along(ay, by, last), z(last)});
+    }
+  }
+  return out;
+}
+
 void TinCullByBoundaries(std::vector<std::uint32_t>& indices, const std::vector<double>& vertsXyz,
                          const std::vector<TinBoundaryLoop>& loops) {
   if (loops.empty() || indices.size() < 3)

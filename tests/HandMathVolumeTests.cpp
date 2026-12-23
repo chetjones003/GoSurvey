@@ -1,0 +1,247 @@
+// Cut and fill held to hand math (issue #1908). HandMathVolumes.py works the answers in exact fractions and
+// HandMathVolumes.ps1 checks them from cross-sections; nothing here shares math with the app.
+#include <catch2/catch_test_macros.hpp>
+
+#include <GoSurvey/Terrain/surfacestats.hpp>
+#include <GoSurvey/Terrain/surfacevolume.hpp>
+#include <GoSurvey/Terrain/tinvolume.hpp>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "CadCommands.hpp"
+
+namespace {
+
+struct Mesh {
+  std::vector<double> xyz;
+  std::vector<std::uint32_t> faces;
+};
+
+struct Pair {
+  Mesh base, other;
+  std::vector<std::pair<double, double>> ring;
+  double common = 0.0, cutArea = 0.0, fillArea = 0.0, cut = 0.0, fill = 0.0;
+};
+
+std::vector<Pair> Pairs() {
+  std::vector<Pair> all;
+  const auto point = [](Mesh& m, long long x, long long y, long long z) {
+    m.xyz.insert(m.xyz.end(), {static_cast<double>(x) / 1000.0, static_cast<double>(y) / 1000.0, static_cast<double>(z) / 1000.0});
+  };
+#define PAIR() all.emplace_back();
+#define BASE_POINT(x, y, z) point(all.back().base, x, y, z);
+#define OTHER_POINT(x, y, z) point(all.back().other, x, y, z);
+#define BASE_FACE(a, b, c) all.back().base.faces.insert(all.back().base.faces.end(), {a, b, c});
+#define OTHER_FACE(a, b, c) all.back().other.faces.insert(all.back().other.faces.end(), {a, b, c});
+#define RING(x, y) all.back().ring.push_back({static_cast<double>(x) / 1000.0, static_cast<double>(y) / 1000.0});
+#define ANSWER(common_, cutArea_, fillArea_, cut_, fill_) \
+  all.back().common = common_, all.back().cutArea = cutArea_, all.back().fillArea = fillArea_, all.back().cut = cut_, \
+  all.back().fill = fill_;
+#include "HandMathVolumes.inc"
+#undef PAIR
+#undef BASE_POINT
+#undef OTHER_POINT
+#undef BASE_FACE
+#undef OTHER_FACE
+#undef RING
+#undef ANSWER
+  return all;
+}
+
+struct Tally {
+  const char* name;
+  int checked = 0, wrong = 0;
+  double worst = 0.0;
+  std::string first;
+  explicit Tally(const char* n) : name(n) {}
+  void Near(double got, double want, double tolerance, size_t pair) {
+    ++checked;
+    const double off = std::fabs(got - want);
+    worst = std::max(worst, std::isnan(off) ? HUGE_VAL : off / tolerance);
+    if (off <= tolerance) return;
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "\n  pair %zu: got %.9f, by hand %.9f", pair, got, want);
+    if (wrong++ < 3) first += buf;
+  }
+  void Finish(int atLeast) const {
+    INFO(name << ": wrong " << wrong << " of " << checked << ", worst " << worst << " of the tolerance" << first);
+    CHECK(wrong == 0);
+    CHECK(checked >= atLeast);
+  }
+};
+
+/// Coordinates three million feet out are doubles good to about 5e-10 ft, and that moves every boundary and height.
+double AreaTolerance(const Pair& p) { return 2e-8 * std::sqrt(p.common) + 1e-12 * p.common; }
+double VolumeTolerance(const Pair& p) { return 2e-8 * (p.common + std::sqrt(p.common) * (p.cut + p.fill) / p.common); }
+
+}  // namespace
+
+TEST_CASE("Cut and fill between two surfaces match hand math", "[handmath][volumes][issue1908]") {
+  Tally common("common area"), cutArea("cut area"), fillArea("fill area"), cut("cut"), fill("fill"), net("net"), swapped("swapped"),
+      map("cut/fill map");
+  const std::vector<Pair> pairs = Pairs();
+  for (size_t i = 0; i < pairs.size(); ++i) {
+    const Pair& p = pairs[i];
+    std::vector<float> cutMap, fillMap;
+    const auto* ring = p.ring.empty() ? nullptr : &p.ring;
+    const SurfaceVolumeResult r =
+        ComputeSurfaceVolume(p.base.xyz, p.base.faces, p.other.xyz, p.other.faces, &cutMap, &fillMap, ring);
+    REQUIRE(r.overlapped);
+    const double at = AreaTolerance(p), vt = VolumeTolerance(p);
+    common.Near(r.commonAreaFt2, p.common, at, i);
+    cutArea.Near(r.cutAreaFt2, p.cutArea, at, i);
+    fillArea.Near(r.fillAreaFt2, p.fillArea, at, i);
+    cut.Near(r.cutFt3, p.cut, vt, i);
+    fill.Near(r.fillFt3, p.fill, vt, i);
+    net.Near(r.netFt3, p.fill - p.cut, 2.0 * vt, i);
+    const SurfaceVolumeResult back = ComputeSurfaceVolume(p.other.xyz, p.other.faces, p.base.xyz, p.base.faces, nullptr, nullptr, ring);
+    swapped.Near(back.fillFt3, p.cut, vt, i);
+    swapped.Near(back.cutFt3, p.fill, vt, i);
+    if (p.base.xyz[0] > 10000.0) continue;  // the map is drawn in floats near the drawing's origin
+    const auto drawn = [](const std::vector<float>& t) {
+      double area = 0.0;
+      for (size_t k = 0; k + 8 < t.size(); k += 9)
+        area += 0.5 * std::fabs((static_cast<double>(t[k + 3]) - t[k]) * (static_cast<double>(t[k + 7]) - t[k + 1]) -
+                                (static_cast<double>(t[k + 4]) - t[k + 1]) * (static_cast<double>(t[k + 6]) - t[k]));
+      return area;
+    };
+    map.Near(drawn(cutMap), p.cutArea, 1e-5 * p.common, i);
+    map.Near(drawn(fillMap), p.fillArea, 1e-5 * p.common, i);
+  }
+  for (const Tally* t : {&common, &cutArea, &fillArea, &cut, &fill, &net}) t->Finish(40);
+  swapped.Finish(80);
+  map.Finish(40);
+}
+
+TEST_CASE("A volume surface holds the hand-math cut and fill", "[handmath][volumes][issue1908]") {
+  Tally area("area"), cut("cut"), fill("fill");
+  const std::vector<Pair> pairs = Pairs();
+  for (size_t i = 0; i < pairs.size(); ++i) {
+    const Pair& p = pairs[i];
+    if (!p.ring.empty()) continue;
+    const TinBuildResult tin = BuildTinVolumeSurface(p.base.xyz, p.base.faces, p.other.xyz, p.other.faces, 0.0, 0.0);
+    REQUIRE(tin.ok());
+    const SurfaceStats s = ComputeSurfaceStats(tin.vertsXyz, tin.indices, 0, true);
+    // Its corners are shared to a millionth of a foot.
+    area.Near(s.area2d, p.common, 1e-5 * std::sqrt(p.common), i);
+    cut.Near(s.volumeCutFt3, p.cut, 1e-5 * std::sqrt(p.common) + 1e-7 * (p.cut + p.fill), i);
+    fill.Near(s.volumeFillFt3, p.fill, 1e-5 * std::sqrt(p.common) + 1e-7 * (p.cut + p.fill), i);
+  }
+  for (const Tally* t : {&area, &cut, &fill}) t->Finish(30);
+}
+
+TEST_CASE("VOLUMES prints the hand-math yardage, clipped by curves too", "[handmath][volumes][issue1908]") {
+  for (const double origin : {0.0, 2000000.0}) {
+    AppCommandState st;
+    st.displayLinearPrecision = 4;
+    st.drawing.worldDocumentOriginX = origin;
+    std::vector<std::string> log;
+    const auto surface = [&](const char* name, std::vector<double> xyz, std::vector<std::uint32_t> faces) {
+      auto tin = std::make_shared<CadTin>();
+      tin->vertsXyz = std::move(xyz);
+      tin->indices = std::move(faces);
+      CadSurface s;
+      s.name = name;
+      s.tin = tin;
+      st.drawing.cadSurfaces.push_back(std::move(s));
+    };
+    surface("Ground", {-200, -200, 100, 400, -200, 100, 400, 400, 100, -200, 400, 100}, {0, 1, 2, 0, 2, 3});
+    surface("Five Up", {-200, -200, 105, 400, -200, 105, 400, 400, 105, -200, 400, 105}, {0, 1, 2, 0, 2, 3});
+    // A 100 x 60 pad 5 ft up with 3:1 slopes, so its toe is 130 x 90: 5/6 x (6000 + 4 x 115 x 75 + 11700) = 43,500 ft3.
+    surface("Pad", {0, 0, 105, 100, 0, 105, 100, 60, 105, 0, 60, 105, -15, -15, 100, 115, -15, 100, 115, 75, 100, -15, 75, 100},
+            {0, 1, 2, 0, 2, 3, 4, 5, 1, 4, 1, 0, 5, 6, 2, 5, 2, 1, 6, 7, 3, 6, 3, 2, 7, 4, 0, 7, 0, 3});
+    const auto run = [&](const std::string& text) {
+      char buf[128];
+      std::snprintf(buf, sizeof(buf), "%s", text.c_str());
+      ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
+      return log.back();
+    };
+    const std::string quotes = "\"Ground\" (base) vs \"";
+    CHECK(run("VOLUMES Ground, Pad") == "VOLUMES \xE2\x80\x94 " + quotes +
+          "Pad\" (comparison): cut 0.0000 yd3, fill 1611.1111 yd3, net 1611.1111 yd3, "
+          "cut area 0.0000 ft2, fill area 11700.0000 ft2, common area 11700.0000 ft2.");
+    // Clips: a circle of R 50 drawn as two half-circle arcs, then a 100 x 50 slot with round ends of R 25.
+    const auto clip = [&](std::vector<double> xyz, std::vector<double> bulges) {
+      auto& d = st.drawing;
+      if (d.userPolylineOffsets.empty()) d.userPolylineOffsets.push_back(0);
+      d.userPolylineVerts.insert(d.userPolylineVerts.end(), xyz.begin(), xyz.end());
+      d.userPolylineVertsBulge.insert(d.userPolylineVertsBulge.end(), bulges.begin(), bulges.end());
+      for (size_t k = 0; k < bulges.size(); ++k) d.userPolylineVertsNormal.insert(d.userPolylineVertsNormal.end(), {0.0, 0.0, 1.0});
+      d.userPolylineOffsets.push_back(static_cast<int>(d.userPolylineVerts.size() / 3));
+      d.userPolylineClosed.push_back(1);
+      EntityAttributes attrs;
+      attrs.id = 500 + d.userPolylineAttrs.size();
+      d.userPolylineAttrs.push_back(attrs);
+    };
+    clip({0, 0, 0, 100, 0, 0}, {1.0, 1.0});
+    clip({0, 0, 0, 100, 0, 0, 100, 50, 0, 0, 50, 0}, {0.0, 1.0, 0.0, 1.0});
+    // 5 x pi x 50^2 = 39,269.9082 ft3; 5 x (5000 + pi x 25^2) = 34,817.4770 ft3.
+    CHECK(run("VOLUMES Ground, Five Up, 500") == "VOLUMES \xE2\x80\x94 " + quotes +
+          "Five Up\" (comparison): cut 0.0000 yd3, fill 1454.4410 yd3, net 1454.4410 yd3, "
+          "cut area 0.0000 ft2, fill area 7853.9816 ft2, common area 7853.9816 ft2.");
+    CHECK(run("VOLUMES Five Up, Ground, 501").find("cut 1289.5362 yd3, fill 0.0000 yd3, net -1289.5362 yd3, cut area 6963.4954 ft2") !=
+          std::string::npos);
+  }
+}
+
+TEST_CASE("A flat boundary trims a surface without pulling it down", "[handmath][volumes][issue1908]") {
+  for (const double origin : {0.0, 2000000.0}) {
+    AppCommandState st;
+    st.displayLinearPrecision = 4;
+    st.drawing.worldDocumentOriginX = origin;
+    std::vector<std::string> log;
+    const auto run = [&](const std::string& text) {
+      char buf[128];
+      std::snprintf(buf, sizeof(buf), "%s", text.c_str());
+      ProcessCommandLineSubmit(buf, sizeof(buf), st, log);
+      return log.back();
+    };
+    // Shots every 30 ft on a hillside rising 2% to the east, and a stray low shot outside the boundary.
+    CadSurface hill, level;
+    hill.name = "Hill";
+    level.name = "Level";
+    for (int i = -4; i <= 8; ++i)
+      for (int j = -6; j <= 6; ++j) {
+        const double x = 30.0 * i + (j % 3), y = 30.0 * j + (i % 2);
+        hill.addedPointXyz.insert(hill.addedPointXyz.end(), {x, y, i == -4 && j == -6 ? 20.0 : 100.0 + 0.02 * x});
+        level.addedPointXyz.insert(level.addedPointXyz.end(), {x, y, 90.0});
+      }
+    auto& d = st.drawing;
+    d.cadSurfaces = {hill, level};
+    d.cadSurfaceAttrs.resize(2);
+    d.cadSurfaceAttrs[0].id = 900;
+    d.cadSurfaceAttrs[1].id = 901;
+    d.userPolylineOffsets = {0, 2};  // a circle of R 50 about 50,0, drawn at elevation 0
+    d.userPolylineVerts = {0, 0, 0, 100, 0, 0};
+    d.userPolylineVertsBulge = {1.0, 1.0};
+    d.userPolylineVertsNormal = {0, 0, 1, 0, 0, 1};
+    d.userPolylineClosed = {1};
+    d.userPolylineAttrs.resize(1);
+    d.userPolylineAttrs[0].id = 500;
+    for (const CadBoundaryKind kind : {CadBoundaryKind::Outer, CadBoundaryKind::Clip, CadBoundaryKind::Hide}) {
+      d.cadSurfaces[0].boundaries = {CadSurfaceBoundary{500, kind, ""}};
+      run("SURFACEREBUILD");
+      REQUIRE(d.cadSurfaces[0].tin);
+      const std::string shown = run("VOLUMES Hill, Level");
+      INFO(shown);
+      const SurfaceStats s = ComputeSurfaceStats(d.cadSurfaces[0].tin->vertsXyz, d.cadSurfaces[0].tin->indices, 0);
+      if (kind == CadBoundaryKind::Hide) {
+        const SurfaceStats whole = ComputeSurfaceStats(d.cadSurfaces[1].tin->vertsXyz, d.cadSurfaces[1].tin->indices, 0);
+        CHECK(std::fabs(whole.area2d - s.area2d - 7853.98163397448) < 1e-5);
+        continue;
+      }
+      // The ground's average height over a circle is its height at the centre, 101: 11 x pi x 50^2 = 86,393.7980 ft3.
+      CHECK(shown.find("cut 3199.7703 yd3, fill 0.0000 yd3") != std::string::npos);
+      CHECK(shown.find("common area 7853.9816 ft2") != std::string::npos);
+      CHECK(std::fabs(s.minZ - 100.0) < 1e-3);  // not 20, and not 0; the ring stands off a curve by 0.0007
+      CHECK(std::fabs(s.maxZ - 102.0) < 1e-3);
+      CHECK(std::fabs(s.meanSlopePct - 2.0) < 1e-6);
+    }
+  }
+}

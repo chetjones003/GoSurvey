@@ -145,7 +145,7 @@ UNDO
 UNDO
 
 CMD GRADINGOPTIMIZE Existing Ground, Lot, Time 600, Drainage, Spacing 5, Smooth 0.5
-EXPECT LOG "GRADINGOPTIMIZE - "Lot" raised by 0.6009 ft and regraded: cut 26.3164 yd3, fill 26.3090 yd3, net -0.0073 yd3 (target 0.0000 yd3)."
+EXPECT LOG "GRADINGOPTIMIZE - "Lot" raised by 0.6009 ft and regraded: cut 33.1906 yd3, fill 33.1883 yd3, net -0.0023 yd3 (target 0.0000 yd3)."
 EXPECT LOG "GRADINGOPTIMIZE - drainage on "Lot Edge": 439 of 439 points drain to an outlet; 1 valley, 1 ridge."
 CMD GRADINGGROUP Lot, Flow, Lot Edge
 EXPECT LOG "GRADINGGROUP - estimated blocked area: 0.0000 ft2."

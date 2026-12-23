@@ -90,7 +90,7 @@ EXPECT LOG "GRADINGRULE - that rule takes 0 value(s)."
 # The Fall rule tilts the pad toward (100, 0), and a tilt within 30 deg of it cannot keep (50, 50) and (150, 150)
 # level, so the search turns the tilt as far as the Fall rule lets it and breaks the Same rule by the least it can.
 CMD GRADINGOPTIMIZE Existing Ground, Pad, Preview, Time 600
-EXPECT LOG "GRADINGOPTIMIZE -   "Pad Edge": raise 0.9160 ft, tilted 0.02% falling toward 299 deg"
+EXPECT LOG "GRADINGOPTIMIZE -   "Pad Edge": raise 0.9159 ft, tilted 0.02% falling toward 299 deg"
 EXPECT LOG "GRADINGOPTIMIZE - Must rule 2 broken: Slope of "Pad Edge" 1.00% to 5.00% (slopes run 0.02% to 0.02%)."
 EXPECT LOG "GRADINGOPTIMIZE - Should rule 3 broken: Slope of "Pad Edge Daylight" 0.00% to 40.00% (slopes run 43.07% to 70.73%)."
 EXPECT NOLOG "rule 4 broken"

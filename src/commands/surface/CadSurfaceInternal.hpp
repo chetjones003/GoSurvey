@@ -40,6 +40,7 @@ struct SurfaceBuildInputs {
   std::vector<TinConstraint> constraints;
   std::vector<std::uint64_t> constraintSourceIds;  ///< Stable source entity ID parallel to each constraint.
   std::vector<TinBoundaryLoop> cullLoops;
+  std::vector<std::vector<std::pair<double, double>>> flatRings;  ///< Boundaries drawn with no elevation.
   double originX = 0.0, originY = 0.0;
   /// A linked point file could not be read (REQ-086). The build is ABANDONED rather than run on what
   /// is left: a surface whose file went missing must keep its last good triangulation, not quietly
