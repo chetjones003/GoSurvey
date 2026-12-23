@@ -490,8 +490,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
   }
   for (const CadEllipse& el : st.drawing.userEllipses) {
     // Swept from the ellipse THIS FILE STATES — `DxfEllipseToWrite` is the single answer to
-    // which that is (issue #113). The in-memory `ratio`/`majV` do not survive six decimals,
-    // so a header swept from them describes a drawing the entity records below do not contain.
+    // which that is (issue #113), so the header and the entity records below cannot disagree.
     const DxfEllipseAsWritten ew = DxfEllipseToWrite(el);
     const double ma = std::hypot(static_cast<double>(ew.majVx), static_cast<double>(ew.majVy));
     if (ma < 1e-12)

@@ -36,6 +36,12 @@ static bool ParseBearingCwNorthStringWithOptionalDelta(const std::string& raw, d
     }
   }
 
+  // 45-30-15 is degrees, minutes and seconds; 45-30 stays a bearing less an adjustment.
+  if (!hasDelta && std::count(work.begin() + 1, work.end(), '-') == 2 && work.find('+') == std::string::npos &&
+      ParseAngleDegreesInternal(work, &bear)) {
+    *bearingCombinedDegOut = NormalizeBearingDegreesCwNorth(bear);
+    return true;
+  }
   if (!hasDelta) {
     for (size_t k = 1; k < work.size(); ++k) {
       if (work[k] != '+' && work[k] != '-')

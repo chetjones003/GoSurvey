@@ -765,6 +765,10 @@ StepSubmitResult AlignSession::onBlankEnter(AppCommandState& st, std::vector<std
     }
     return StepSubmitResult::Handled;
   }
+  if (phase == AlignPhase::PickDst) {
+    log.push_back("ALIGN — pick or type the destination for pair " + std::to_string(st.alignControlPts.size()) + " first.");
+    return StepSubmitResult::Handled;
+  }
   ExecuteAlignCommand(st, log);
   return st.active == CadCommandKind::None ? StepSubmitResult::Finished : StepSubmitResult::Handled;
 }

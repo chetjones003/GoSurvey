@@ -103,6 +103,12 @@ TEST_CASE("Cut and fill between two surfaces match hand math", "[handmath][volum
     const SurfaceVolumeResult back = ComputeSurfaceVolume(p.other.xyz, p.other.faces, p.base.xyz, p.base.faces, nullptr, nullptr, ring);
     swapped.Near(back.fillFt3, p.cut, vt, i);
     swapped.Near(back.cutFt3, p.fill, vt, i);
+    // An imported surface may list its triangles' corners clockwise.
+    std::vector<std::uint32_t> clockwise = p.base.faces;
+    for (size_t k = 0; k + 2 < clockwise.size(); k += 3) std::swap(clockwise[k + 1], clockwise[k + 2]);
+    const SurfaceVolumeResult turned = ComputeSurfaceVolume(p.base.xyz, clockwise, p.other.xyz, p.other.faces, nullptr, nullptr, ring);
+    swapped.Near(turned.cutFt3, p.cut, vt, i);
+    swapped.Near(turned.fillFt3, p.fill, vt, i);
     if (p.base.xyz[0] > 10000.0) continue;  // the map is drawn in floats near the drawing's origin
     const auto drawn = [](const std::vector<float>& t) {
       double area = 0.0;
@@ -115,7 +121,7 @@ TEST_CASE("Cut and fill between two surfaces match hand math", "[handmath][volum
     map.Near(drawn(fillMap), p.fillArea, 1e-5 * p.common, i);
   }
   for (const Tally* t : {&common, &cutArea, &fillArea, &cut, &fill, &net}) t->Finish(40);
-  swapped.Finish(80);
+  swapped.Finish(160);
   map.Finish(40);
 }
 

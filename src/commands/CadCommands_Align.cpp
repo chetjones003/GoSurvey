@@ -23,70 +23,41 @@
 // ALIGN — 2D Helmert (similarity) transformation
 // ---------------------------------------------------------------------------
 
-// Solves the 4×4 normal equations A^T A p = A^T b via Gaussian elimination.
-// Returns false if the system is singular (< 2 control pairs or degenerate).
-static bool SolveHelmert4x4(
-    const std::vector<AppCommandState::AlignControlPt>& pts,
-    double* outA, double* outB, double* outTx, double* outTy)
-{
-  // Build M = A^T A (symmetric 4×4) and rhs = A^T b (4×1)
-  // Using analytic structure:
-  //   M[0][0] = Σ(xi²+yi²), M[0][1]=0, M[0][2]=Σxi, M[0][3]=Σyi
-  //   M[1][1] = M[0][0],    M[1][2]=-Σyi, M[1][3]=Σxi
-  //   M[2][2] = n,           M[2][3]=0
-  //   M[3][3] = n
-  double sr2 = 0, sx = 0, sy = 0, sX = 0, sY = 0, sxX_yY = 0, smyX_xY = 0;
-  const int n = static_cast<int>(pts.size());
+// The least-squares fit X' = a*x - b*y + tx, Y' = b*x + a*y + ty. Worked about the two sets' centroids: squares of
+// whole state-plane coordinates would use up the digits the fit needs (issue #1908).
+// Returns false if the sources coincide.
+static bool SolveHelmert(const std::vector<AppCommandState::AlignControlPt>& pts, double* outA, double* outB,
+                         double* outTx, double* outTy) {
+  const double n = static_cast<double>(pts.size());
+  double cx = 0.0, cy = 0.0, cX = 0.0, cY = 0.0;
   for (const auto& p : pts) {
-    const double xi = p.srcX, yi = p.srcY, Xi = p.dstX, Yi = p.dstY;
-    sr2    += xi * xi + yi * yi;
-    sx     += xi;
-    sy     += yi;
-    sX     += Xi;
-    sY     += Yi;
-    sxX_yY  += xi * Xi + yi * Yi;
-    smyX_xY += -yi * Xi + xi * Yi;
+    cx += p.srcX / n;
+    cy += p.srcY / n;
+    cX += p.dstX / n;
+    cY += p.dstY / n;
   }
-
-  // Augmented matrix [M | rhs], 4 rows × 5 cols
-  double m[4][5] = {
-    { sr2,  0.0,   sx,  sy,  sxX_yY  },
-    { 0.0,  sr2,  -sy,  sx,  smyX_xY },
-    {  sx,  -sy,  static_cast<double>(n), 0.0, sX },
-    {  sy,   sx,  0.0,  static_cast<double>(n), sY },
-  };
-
-  // Gaussian elimination with partial pivoting
-  for (int col = 0; col < 4; ++col) {
-    int pivot = col;
-    for (int row = col + 1; row < 4; ++row)
-      if (std::fabs(m[row][col]) > std::fabs(m[pivot][col]))
-        pivot = row;
-    if (std::fabs(m[pivot][col]) < 1e-12)
-      return false;
-    if (pivot != col)
-      for (int k = 0; k <= 4; ++k)
-        std::swap(m[pivot][k], m[col][k]);
-    const double inv = 1.0 / m[col][col];
-    for (int row = col + 1; row < 4; ++row) {
-      const double f = m[row][col] * inv;
-      for (int k = col; k <= 4; ++k)
-        m[row][k] -= f * m[col][k];
-    }
+  double spread = 0.0, dot = 0.0, cross = 0.0;
+  for (const auto& p : pts) {
+    const double x = p.srcX - cx, y = p.srcY - cy, X = p.dstX - cX, Y = p.dstY - cY;
+    spread += x * x + y * y;
+    dot += x * X + y * Y;
+    cross += x * Y - y * X;
   }
-  // Back-substitution
-  double sol[4];
-  for (int row = 3; row >= 0; --row) {
-    sol[row] = m[row][4];
-    for (int k = row + 1; k < 4; ++k)
-      sol[row] -= m[row][k] * sol[k];
-    sol[row] /= m[row][row];
-  }
-  *outA  = sol[0];
-  *outB  = sol[1];
-  *outTx = sol[2];
-  *outTy = sol[3];
+  if (!(spread > 1e-12))
+    return false;
+  *outA = dot / spread;
+  *outB = cross / spread;
+  if (std::hypot(*outA, *outB) < 1e-12)  // the destinations coincide: a zero scale would crush the drawing
+    return false;
+  *outTx = cX - (*outA * cx - *outB * cy);
+  *outTy = cY - (*outB * cx + *outA * cy);
   return true;
+}
+
+// How far the fit turns the drawing, clockwise, 0 to 360.
+static double ClockwiseTurnDeg(double a, double b) {
+  const double deg = -std::atan2(b, a) * (180.0 / 3.14159265358979323846);
+  return deg < 0.0 ? deg + 360.0 : deg + 0.0;
 }
 
 // Applies X' = a*x - b*y + tx, Y' = b*x + a*y + ty to a 2D point.
@@ -307,6 +278,14 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, double a, double b, d
   BumpCadGpuCache(st);
 }
 
+// The shift between typed coordinates; \p tx, \p ty act on coordinates stored relative to the drawing's origin.
+static void WorldTranslation(const AppCommandState& st, double a, double b, double tx, double ty, double* outX,
+                             double* outY) {
+  const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
+  *outX = tx + ox - (a * ox - b * oy);
+  *outY = ty + oy - (b * ox + a * oy);
+}
+
 void StartAlignCommand(AppCommandState& st, std::vector<std::string>& log) {
   CancelActiveCommand(st, log);
   st.alignControlPts.clear();
@@ -345,12 +324,13 @@ void RecalcAlignResult(AppCommandState& st) {
     res.scale = 1.0;
     res.rotationCwNorthDeg = 0.0;
   } else {
-    if (!SolveHelmert4x4(st.alignControlPts, &res.a, &res.b, &res.tx, &res.ty))
+    if (!SolveHelmert(st.alignControlPts, &res.a, &res.b, &res.tx, &res.ty))
       return;
     res.valid = true;
     res.scale = std::sqrt(res.a * res.a + res.b * res.b);
-    res.rotationCwNorthDeg = BearingCwNorthDegFromMathAngleRad(std::atan2(res.b, res.a));
+    res.rotationCwNorthDeg = ClockwiseTurnDeg(res.a, res.b);
   }
+  WorldTranslation(st, res.a, res.b, res.tx, res.ty, &res.worldTx, &res.worldTy);
   double sumSqRes = 0.0;
   for (const auto& cp : st.alignControlPts) {
     const double predX = res.a * cp.srcX - res.b * cp.srcY + res.tx;
@@ -387,7 +367,7 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
     tx = cdx - (a * csx - b * csy);
     ty = cdy - (b * csx + a * csy);
   }
-  const double appliedRotDeg = BearingCwNorthDegFromMathAngleRad(std::atan2(b, a));
+  const double appliedRotDeg = ClockwiseTurnDeg(a, b);
 
   // Identify source and destination survey points BEFORE the transform.
   constexpr double kMatchTol = 0.01;
@@ -439,7 +419,10 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
   }
   BumpCadGpuCache(st);
 
-  // Build report.
+  // Build report, in the coordinates the user types.
+  double worldTx = 0.0, worldTy = 0.0;
+  WorldTranslation(st, a, b, tx, ty, &worldTx, &worldTy);
+  const double originX = st.drawing.worldDocumentOriginX, originY = st.drawing.worldDocumentOriginY;
   const int n = res.nPairs;
   char buf[256];
   std::string report;
@@ -449,8 +432,8 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
   std::snprintf(buf, sizeof(buf), "Scale (solved): %.8f%s\n", static_cast<double>(res.scale),
                 applyScale ? "" : "  [not applied — rotation+translation only]");                                    report += buf;
   report += "Rotation:       " + CadFormatBearingCwNorthDegMinSec(appliedRotDeg) + "\n";
-  std::snprintf(buf, sizeof(buf), "Translation X:  %.6f\n", static_cast<double>(tx));                               report += buf;
-  std::snprintf(buf, sizeof(buf), "Translation Y:  %.6f\n", static_cast<double>(ty));                               report += buf;
+  std::snprintf(buf, sizeof(buf), "Translation X:  %.6f\n", worldTx);                               report += buf;
+  std::snprintf(buf, sizeof(buf), "Translation Y:  %.6f\n", worldTy);                               report += buf;
   std::snprintf(buf, sizeof(buf), "Point error:    %.6f  (avg. distance each src maps from its dst)\n\n",
                 static_cast<double>(res.rms));                                                                       report += buf;
   report += "  Pair   Src Easting      Src Northing     Dst Easting      Dst Northing     Point Error\n";
@@ -459,8 +442,8 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
     const auto& cp    = st.alignControlPts[static_cast<size_t>(i)];
     const double resid = i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<size_t>(i)] : 0.0;
     std::snprintf(buf, sizeof(buf), "  %4d   %14.4f   %14.4f   %14.4f   %14.4f   %.6f\n",
-                  i + 1, static_cast<double>(cp.srcX), static_cast<double>(cp.srcY),
-                         static_cast<double>(cp.dstX), static_cast<double>(cp.dstY),
+                  i + 1, cp.srcX + originX, cp.srcY + originY,
+                         cp.dstX + originX, cp.dstY + originY,
                          static_cast<double>(resid));
     report += buf;
   }

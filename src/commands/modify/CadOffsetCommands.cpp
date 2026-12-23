@@ -168,19 +168,6 @@ static double OfsSignedSideCircle(double cx, double cy, double r, double px, dou
   return d - r;
 }
 
-static bool OfsLineLineIntersectInf(double ax, double ay, double bx, double by, double cx, double cy, double dx, double dy,
-                                    double* ox, double* oy) {
-  const double rx = bx - ax, ry = by - ay;
-  const double sx = dx - cx, sy = dy - cy;
-  const double det = rx * sy - ry * sx;
-  if (std::fabs(det) < 1e-12 * std::max(1.0, std::hypot(rx, ry) * std::hypot(sx, sy)))
-    return false;
-  const double t = ((cx - ax) * sy - (cy - ay) * sx) / det;
-  *ox = ax + t * rx;
-  *oy = ay + t * ry;
-  return true;
-}
-
 static bool TryOffsetSignedDFromCursor(const AppCommandState& st, double px, double py, double* signedDOut) {
   using OP = stepengine::OffsetPhase;
   using T = SelectedEntity::Type;
@@ -226,63 +213,13 @@ static bool TryOffsetSignedDFromCursor(const AppCommandState& st, double px, dou
     case T::Ellipse:
     case T::Polyline: {
       if (e.type == T::Polyline) {
-        const int pi = e.index;
-        if (pi >= 0 && (static_cast<size_t>(pi)+ 1) < st.drawing.userPolylineOffsets.size()) {
-          const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-          const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-          double best = 1e30;
-          double bestS = 1.0;
-          for (int vi = v0; vi + 1 < v1; ++vi) {
-            const double ax = st.drawing.vertex(vi).x;
-            const double ay = st.drawing.vertex(vi).y;
-            const double bx = st.drawing.vertex(static_cast<size_t>(vi + 1)).x;
-            const double by = st.drawing.vertex(static_cast<size_t>(vi + 1)).y;
-            double qx = 0.0, qy = 0.0;
-            OfsClosestPtSeg(ax, ay, bx, by, px, py, &qx, &qy);
-            const double sd = OfsSignedSideLine(ax, ay, bx, by, px, py);
-            const double dx = px - qx;
-            const double dy = py - qy;
-            const double dist2 = dx * dx + dy * dy;
-            if (dist2 < best) {
-              best = dist2;
-              bestS = sd >= 0.0 ? 1.0 : -1.0;
-            }
-          }
-          sgn = bestS;
-        }
+        if (e.index < 0 || static_cast<size_t>(e.index) + 1 >= st.drawing.userPolylineOffsets.size())
+          return false;
+        const bool closed = static_cast<size_t>(e.index) < st.drawing.userPolylineClosed.size() &&
+                            st.drawing.userPolylineClosed[static_cast<size_t>(e.index)] != 0;
+        sgn = pathoffset::PolylineSide(PolylineVertsOf(st, e.index), closed, px, py);
       } else if (e.index >= 0 && static_cast<size_t>(e.index) < st.drawing.userEllipses.size()) {
-        const CadEllipse& el = st.drawing.userEllipses[static_cast<size_t>(e.index)];
-        const double ma = std::hypot(el.majVx, el.majVy);
-        if (ma >= 1e-8) {
-          const double ux = el.majVx / ma;
-          const double uy = el.majVy / ma;
-          const double pxn = -uy;
-          const double pyn = ux;
-          const double mb = ma * el.ratio;
-          constexpr double twopi = 6.28318530718;
-          double best = 1e30;
-          double bx = el.cx, by = el.cy;
-          for (int i = 0; i <= 48; ++i) {
-            const double ang = twopi * static_cast<double>(i) / 48.0;
-            const double c0 = std::cos(ang);
-            const double s0 = std::sin(ang);
-            const double ex = el.cx + ux * (ma * c0) + pxn * (mb * s0);
-            const double ey = el.cy + uy * (ma * c0) + pyn * (mb * s0);
-            const double dx = px - ex;
-            const double dy = py - ey;
-            const double dist2 = dx * dx + dy * dy;
-            if (dist2 < best) {
-              best = dist2;
-              bx = ex;
-              by = ey;
-            }
-          }
-          const double ox = bx - el.cx;
-          const double oy = by - el.cy;
-          const double inX = px - el.cx;
-          const double inY = py - el.cy;
-          sgn = (inX * ox + inY * oy) >= 0.0 ? 1.0 : -1.0;
-        }
+        sgn = pathoffset::EllipseSide(st.drawing.userEllipses[static_cast<size_t>(e.index)], px, py);
       }
       break;
     }
@@ -335,103 +272,37 @@ static void AppendArcPreviewStrip(double z, const CadArc& a, std::vector<float>*
                         static_cast<double>(a.startRad), static_cast<double>(a.sweepRad), 56, z);
 }
 
-static void AppendEllipsePreviewStrip(double z, const CadEllipse& el, std::vector<float>* lines) {
-  AppendEllipseLineSegments(*lines, static_cast<double>(el.cx), static_cast<double>(el.cy),
-                            static_cast<double>(el.majVx), static_cast<double>(el.majVy),
-                            static_cast<double>(el.ratio), 56, z);
+static void AppendPreviewLeg(std::vector<float>* lines, double x0, double y0, double x1, double y1, double z) {
+  for (const double v : {x0, y0, z, x1, y1, z})
+    lines->push_back(static_cast<float>(v));
+}
+
+static void AppendEllipseOffsetPreview(const CadEllipse& e, double signedD, double z, std::vector<float>* lines) {
+  spline::Spline parallel;
+  std::string why;
+  if (!pathoffset::OffsetEllipse(e, signedD, &parallel, &why))
+    return;
+  std::vector<spline::Vec3> points;
+  spline::Tessellate(parallel, 0.01, &points);
+  for (size_t i = 0; i + 1 < points.size(); ++i)
+    AppendPreviewLeg(lines, points[i].x, points[i].y, points[i + 1].x, points[i + 1].y, z);
 }
 
 static void AppendPolylineOffsetPreview(const AppCommandState& st, int pi, double signedD, double z,
                                         std::vector<float>* lines) {
-  if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
+  if (pi < 0 || (static_cast<size_t>(pi) + 1) >= st.drawing.userPolylineOffsets.size())
     return;
-  const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
-  const int v1 = st.drawing.userPolylineOffsets[(static_cast<size_t>(pi)+ 1)];
-  const int nv = v1 - v0;
-  if (nv < 2)
+  const bool closed = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
+                      st.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0;
+  PolyVerts moved;
+  std::string why;
+  if (!pathoffset::OffsetPolyline(PolylineVertsOf(st, pi), closed, signedD, &moved, &why))
     return;
-  const bool closed =
-      static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
-
-  std::vector<std::pair<double, double>> v;
-  v.reserve(static_cast<size_t>(nv));
-  for (int i = v0; i < v1; ++i)
-    v.push_back({st.drawing.vertex(i).x, st.drawing.vertex(i).y});
-
-  const int n = static_cast<int>(v.size());
-  const int nEdges = closed ? n : n - 1;
-  if (nEdges < 1)
-    return;
-
-  std::vector<std::pair<double, double>> pa(static_cast<size_t>(nEdges)), pb(static_cast<size_t>(nEdges));
-  for (int ei = 0; ei < nEdges; ++ei) {
-    const int ia = ei;
-    const int ib = closed ? (ei + 1) % n : ei + 1;
-    const double ax = v[static_cast<size_t>(ia)].first;
-    const double ay = v[static_cast<size_t>(ia)].second;
-    const double bx = v[static_cast<size_t>(ib)].first;
-    const double by = v[static_cast<size_t>(ib)].second;
-    double nx = 0.0, ny = 0.0;
-    OfsUnitLeftNormal(ax, ay, bx, by, &nx, &ny);
-    pa[static_cast<size_t>(ei)] = {ax + nx * signedD, ay + ny * signedD};
-    pb[static_cast<size_t>(ei)] = {bx + nx * signedD, by + ny * signedD};
-  }
-
-  std::vector<std::pair<double, double>> out;
-  if (!closed) {
-    if (nEdges == 1) {
-      out.push_back(pa[0]);
-      out.push_back(pb[0]);
-    } else {
-      out.push_back(pa[0]);
-      for (int ei = 0; ei < nEdges - 1; ++ei) {
-        const auto& a0 = pa[static_cast<size_t>(ei)];
-        const auto& b0 = pb[static_cast<size_t>(ei)];
-        const auto& a1 = pa[(static_cast<size_t>(ei)+ 1)];
-        const auto& b1 = pb[(static_cast<size_t>(ei)+ 1)];
-        double ix = 0.0, iy = 0.0;
-        if (OfsLineLineIntersectInf(a0.first, a0.second, b0.first, b0.second, a1.first, a1.second, b1.first, b1.second,
-                                    &ix, &iy))
-          out.push_back({ix, iy});
-        else {
-          out.push_back({0.5 * (b0.first + a1.first), 0.5 * (b0.second + a1.second)});
-        }
-      }
-      out.push_back(pb[(static_cast<size_t>(nEdges)- 1)]);
-    }
-  } else {
-    out.resize(static_cast<size_t>(nEdges));
-    for (int ei = 0; ei < nEdges; ++ei) {
-      const int en = (ei + 1) % nEdges;
-      const auto& a0 = pa[static_cast<size_t>(ei)];
-      const auto& b0 = pb[static_cast<size_t>(ei)];
-      const auto& a1 = pa[static_cast<size_t>(en)];
-      const auto& b1 = pb[static_cast<size_t>(en)];
-      double ix = 0.0, iy = 0.0;
-      if (OfsLineLineIntersectInf(a0.first, a0.second, b0.first, b0.second, a1.first, a1.second, b1.first, b1.second,
-                                  &ix, &iy))
-        out[static_cast<size_t>(ei)] = {ix, iy};
-      else
-        out[static_cast<size_t>(ei)] = {0.5 * (b0.first + a1.first), 0.5 * (b0.second + a1.second)};
-    }
-  }
-  if (out.size() < 2)
-    return;
-  for (size_t i = 0; i + 1 < out.size(); ++i) {
-    lines->push_back(static_cast<float>(out[i].first));
-    lines->push_back(static_cast<float>(out[i].second));
-    lines->push_back(static_cast<float>(z));
-    lines->push_back(static_cast<float>(out[i + 1].first));
-    lines->push_back(static_cast<float>(out[i + 1].second));
-    lines->push_back(static_cast<float>(z));
-  }
-  if (closed && out.size() >= 2) {
-    lines->push_back(static_cast<float>(out.back().first));
-    lines->push_back(static_cast<float>(out.back().second));
-    lines->push_back(static_cast<float>(z));
-    lines->push_back(static_cast<float>(out[0].first));
-    lines->push_back(static_cast<float>(out[0].second));
-    lines->push_back(static_cast<float>(z));
+  for (size_t i = 0; i < PolySegmentCount(moved, closed); ++i) {
+    const PolyVert &a = moved[i], &b = moved[(i + 1) % moved.size()];
+    ForEachBulgeChord(a.x, a.y, b.x, b.y, a.bulge, 56, [&](double x0, double y0, double x1, double y1) {
+      AppendPreviewLeg(lines, x0, y0, x1, y1, z);
+    });
   }
 }
 
@@ -509,15 +380,7 @@ void CadOffsetAppendLivePreview(const AppCommandState& cmd, double cursorWx, dou
   case T::Ellipse: {
     if (e.index < 0 || static_cast<size_t>(e.index) >= cmd.drawing.userEllipses.size())
       return;
-    const CadEllipse& el0 = cmd.drawing.userEllipses[static_cast<size_t>(e.index)];
-    const double ma = std::hypot(el0.majVx, el0.majVy);
-    if (ma < 1e-8 || ma + signedD <= 1e-6)
-      return;
-    CadEllipse el = el0;
-    const double f = (ma + signedD) / ma;
-    el.majVx *= f;
-    el.majVy *= f;
-    AppendEllipsePreviewStrip(zl, el, previewLines);
+    AppendEllipseOffsetPreview(cmd.drawing.userEllipses[static_cast<size_t>(e.index)], signedD, zl, previewLines);
     break;
   }
   case T::Polyline:

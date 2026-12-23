@@ -249,11 +249,13 @@ TEST_CASE("DIVIDE and MEASURE place points where hand math puts them", "[handmat
     Tally divide("DIVIDE"), measure("MEASURE");
     for (size_t i = 0; i < shapes.size(); ++i) {
       const Shape& s = shapes[i];
-      const auto place = [&](const char* command, const std::string& value, const std::vector<Spot>& want, Tally* tally) {
+      const auto place = [&](const char* command, const std::string& value, const std::vector<Spot>& want, Tally* tally,
+                             bool fromEnd = false) {
         Run r(paper);
         r.Add(s.corners, s.closed);
         r.Cmd(command);
-        r.Pick({s.corners[0].x, s.corners[0].y});  // at its start, so an open path is measured from there
+        const Corner& near = fromEnd ? s.corners.back() : s.corners[0];
+        r.Pick({near.x, near.y});  // an open path is measured from the end that is picked
         r.Cmd(value);
         const std::vector<Spot> got = r.Points();
         tally->Near(static_cast<double>(got.size()), static_cast<double>(want.size()), 0.0, Name(i) + ": number of points");
@@ -262,6 +264,7 @@ TEST_CASE("DIVIDE and MEASURE place points where hand math puts them", "[handmat
       };
       place("DIVIDE", std::to_string(s.parts), s.divided, &divide);
       place("MEASURE", handmath::Typed(s.step), s.measured, &measure);
+      if (!s.closed) place("DIVIDE", std::to_string(s.parts), {s.divided.rbegin(), s.divided.rend()}, &divide, true);
     }
     divide.Finish(1000);
     measure.Finish(980);
@@ -315,6 +318,8 @@ TEST_CASE("PEDIT keeps every arc where it was", "[handmath][areas][issue1908]") 
       Run dense = edit({"S"});
       SamePath(dense, 0, s, &spline, Name(i));
       spline.Near(static_cast<double>(dense.Offsets()[1]), static_cast<double>(2 * n - 1), 0.0, Name(i) + ": corners");
+      for (size_t k = 0; k + 1 < n && 2 * k + 1 < dense.Verts().size() / 3; ++k)
+        spline.At(dense.Verts()[6 * k + 3], dense.Verts()[6 * k + 4], s.middles[k], 1e-7, Name(i) + ": new corner half way");
       NeighbourUntouched(dense, 1, &next, Name(i) + " densified");
 
       char at[80];  // typed exactly on the first segment
