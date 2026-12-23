@@ -114,7 +114,7 @@ TEST_CASE("A symbol file reads as a block named for the file without touching th
   REQUIRE(CadBlockFindDef(library, "Ring Cross") >= 0);
   const CadBlockDefinition& symbol = library[static_cast<std::size_t>(CadBlockFindDef(library, "Ring Cross"))];
   CHECK(CadBlockListedAsSymbol(symbol));
-  float minX = 0, minY = 0, maxX = 0, maxY = 0;
+  double minX = 0, minY = 0, maxX = 0, maxY = 0;
   CadBlockRef ref;
   ref.defName = symbol.name;
   CadBlockWorldAabb(library, ref, &minX, &minY, &maxX, &maxY);

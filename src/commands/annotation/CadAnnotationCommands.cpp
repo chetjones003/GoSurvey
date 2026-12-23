@@ -37,32 +37,32 @@
 #include <utility>
 #include <vector>
 
-void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, float alongN, float alongT) {
+void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, double alongN, double alongT) {
   if (!ann)
     return;
   if (ann->kind == CadAnnotation::Kind::DimAngular) {
-    const float vx = ann->dimAngVertexX, vy = ann->dimAngVertexY;
-    float a1 = 0.f, a2 = 0.f, sweep = 0.f, theta = 0.f, bisx = 0.f, bisy = 0.f;
+    const double vx = ann->dimAngVertexX, vy = ann->dimAngVertexY;
+    double a1 = 0.0, a2 = 0.0, sweep = 0.0, theta = 0.0, bisx = 0.0, bisy = 0.0;
     if (!CadDimAngularComputeFrame(*ann, &a1, &a2, &sweep, &bisx, &bisy, &theta))
       return;
-    const float R = std::max(ann->dimSignedOffset, 1.e-6);
-    const float mid = a1 + 0.5f * sweep;
-    const float mx = vx + std::cos(mid) * R;
-    const float my = vy + std::sin(mid) * R;
-    const float tx = -std::sin(mid);
-    const float ty = std::cos(mid);
+    const double R = std::max(ann->dimSignedOffset, 1.e-6);
+    const double mid = a1 + 0.5 * sweep;
+    const double mx = vx + std::cos(mid) * R;
+    const double my = vy + std::sin(mid) * R;
+    const double tx = -std::sin(mid);
+    const double ty = std::cos(mid);
     ann->insX = mx + bisx * alongN + tx * alongT;
     ann->insY = my + bisy * alongN + ty * alongT;
-    ann->rotationRad = 0.f;  // angular text is horizontal (REQ-477, issue #804)
+    ann->rotationRad = 0.0;  // angular text is horizontal (REQ-477, issue #804)
     return;
   }
   if (ann->kind != CadAnnotation::Kind::DimAligned && ann->kind != CadAnnotation::Kind::DimLinear)
     return;
-  float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
+  double sx1 = 0.0, sy1 = 0.0, sx2 = 0.0, sy2 = 0.0, tx = 0.0, ty = 0.0, nx = 0.0, ny = 0.0, ml = 0.0;
   if (!CadDimAnyGeometry(*ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &ml))
     return;
-  const float dmx = 0.5f * (sx1 + sx2);
-  const float dmy = 0.5f * (sy1 + sy2);
+  const double dmx = 0.5 * (sx1 + sx2);
+  const double dmy = 0.5 * (sy1 + sy2);
   ann->insX = dmx + nx * alongN + tx * alongT;
   ann->insY = dmy + ny * alongN + ty * alongT;
 }
@@ -96,11 +96,11 @@ bool CadDimAlignedBuildDraft(const AppCommandState& st, double cursorWx, double 
   d.dimExt2X = x2;
   d.dimExt2Y = y2;
   d.dimSignedOffset = dOff;
-  d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.e-6f);
+  d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.0e-6);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
   d.text = DimensionStyles::FormatLinearDim(static_cast<double>(len), st.drawing.activeDimensionStyle);
   d.rotationRad = CadDimReadableTextRotation(std::atan2(vy, vx));
-  const float hWorld = CadAnnotationHeightWorld(d, st.drawing.modelUnitsPerPlottedInch);
+  const double hWorld = CadAnnotationHeightWorld(d, st.drawing.modelUnitsPerPlottedInch);
   CadDimAlignedPlaceTextBeyondDimLine(cmx, cmy, dmx, dmy, n0x, n0y, hWorld, &d.insX, &d.insY);
   *out = std::move(d);
   return true;
@@ -181,18 +181,18 @@ bool CadDimLinearBuildDraft(AppCommandState& st, double cursorWx, double cursorW
   d.dimExt2Y = y2;
   d.dimSignedOffset = dOff;
   d.dimLinearRotationRad = ang;
-  d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.e-6f);
+  d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.0e-6);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
   d.text = DimensionStyles::FormatLinearDim(static_cast<double>(meas), st.drawing.activeDimensionStyle);
-  float tx = static_cast<float>(ux), ty = static_cast<float>(uy);
+  double tx = ux, ty = uy;
   d.rotationRad = CadDimReadableTextRotation(std::atan2(ty, tx));
-  const float hWorld = CadAnnotationHeightWorld(d, st.drawing.modelUnitsPerPlottedInch);
+  const double hWorld = CadAnnotationHeightWorld(d, st.drawing.modelUnitsPerPlottedInch);
   CadDimAlignedPlaceTextBeyondDimLine(cmx, cmy, dmx, dmy, n0x, n0y, hWorld, &d.insX, &d.insY);
   *out = std::move(d);
   return true;
 }
 
-std::string CadFormatAngleDegMinSecFromRad(float angleRad) {
+std::string CadFormatAngleDegMinSecFromRad(double angleRad) {
   double deg = static_cast<double>(angleRad) * (180.0 / 3.14159265358979323846);
   if (deg < 0.0)
     deg = -deg;
@@ -223,7 +223,7 @@ std::string CadFormatAngleDegMinSecFromRad(float angleRad) {
   return std::string(buf);
 }
 
-std::string CadFormatBearingCwNorthDegMinSec(float bearingDegClockwiseFromNorth) {
+std::string CadFormatBearingCwNorthDegMinSec(double bearingDegClockwiseFromNorth) {
   double deg = std::fmod(static_cast<double>(bearingDegClockwiseFromNorth), 360.0);
   if (deg < 0.0)
     deg += 360.0;
@@ -256,7 +256,7 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
   if (!ann || !ann->dimensionTextOverride.empty())
     return;
   if (ann->kind == CadAnnotation::Kind::DimAligned || ann->kind == CadAnnotation::Kind::DimLinear) {
-    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
+    double sx1 = 0.0, sy1 = 0.0, sx2 = 0.0, sy2 = 0.0, tx = 0.0, ty = 0.0, nx = 0.0, ny = 0.0;
     double ml = 0.0;
     if (!CadDimAnyGeometry(*ann, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &ml))
       return;
@@ -264,7 +264,7 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
     // formatting the commit path uses, so moving a dimension never changes its number.
     ann->text = DimensionStyles::FormatLinearDim(ml, style);
   } else if (ann->kind == CadAnnotation::Kind::DimAngular) {
-    float a1 = 0.f, a2 = 0.f, sweep = 0.f, bisx = 0.f, bisy = 0.f;
+    double a1 = 0.0, a2 = 0.0, sweep = 0.0, bisx = 0.0, bisy = 0.0;
     double theta = 0.0;
     if (!CadDimAngularComputeFrame(*ann, &a1, &a2, &sweep, &bisx, &bisy, &theta))
       return;
@@ -272,22 +272,22 @@ void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& styl
   }
 }
 
-void CadDimAngularSyncTextPlacement(CadAnnotation* ann, float mupi) {
+void CadDimAngularSyncTextPlacement(CadAnnotation* ann, double mupi) {
   if (!ann || ann->kind != CadAnnotation::Kind::DimAngular)
     return;
-  const float vx = ann->dimAngVertexX, vy = ann->dimAngVertexY;
-  float a1 = 0.f, a2 = 0.f, sweep = 0.f, theta = 0.f, bisx = 0.f, bisy = 0.f;
+  const double vx = ann->dimAngVertexX, vy = ann->dimAngVertexY;
+  double a1 = 0.0, a2 = 0.0, sweep = 0.0, theta = 0.0, bisx = 0.0, bisy = 0.0;
   if (!CadDimAngularComputeFrame(*ann, &a1, &a2, &sweep, &bisx, &bisy, &theta))
     return;
-  const float R = std::max(ann->dimSignedOffset, 1.e-6);
-  const float mid = a1 + 0.5f * sweep;
-  const float mx = vx + std::cos(mid) * R;
-  const float my = vy + std::sin(mid) * R;
-  const float hWorld = CadAnnotationHeightWorld(*ann, mupi);
-  const float lift = 1.12f * hWorld;
+  const double R = std::max(ann->dimSignedOffset, 1.e-6);
+  const double mid = a1 + 0.5 * sweep;
+  const double mx = vx + std::cos(mid) * R;
+  const double my = vy + std::sin(mid) * R;
+  const double hWorld = CadAnnotationHeightWorld(*ann, mupi);
+  const double lift = 1.12 * hWorld;
   ann->insX = mx + bisx * lift;
   ann->insY = my + bisy * lift;
-  ann->rotationRad = 0.f;  // angular text is horizontal (REQ-477, issue #804)
+  ann->rotationRad = 0.0;  // angular text is horizontal (REQ-477, issue #804)
 }
 
 void CadDimModelSpaceLabelPosition(const AppCommandState& st, const CadAnnotation& a, double* x, double* y) {
@@ -331,7 +331,7 @@ bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double 
   const double rMax = std::max(1.e-4, 0.92 * leg);
   const double rMin = std::max(1.e-4, 0.02 * leg);
   d.dimSignedOffset = CadDimAngularPickRadius(vx, vy, bisx, bisy, cursorWx, cursorWy, rMin, rMax);
-  d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.e-6f);
+  d.plottedHeightInches = std::max(st.drawing.activeDimensionStyle.textSizeInches, 1.0e-6);
   d.fontFamily = st.drawing.activeDimensionStyle.textFont;
   d.text = FormatSweptAngle(theta * (180.0 / 3.14159265358979323846), CadAngleDisplaySettings(st));
   CadDimAngularSyncTextPlacement(&d, st.drawing.modelUnitsPerPlottedInch);
@@ -343,7 +343,7 @@ bool CadDimAngularBuildDraft(const AppCommandState& st, double cursorWx, double 
 namespace {
 
 /// \p a as it is drawn (style, annotation scale) and the height it is drawn at, in model units.
-CadAnnotation DrawnAnnotation(const AppCommandState& st, const CadAnnotation& a, bool measure, float* h) {
+CadAnnotation DrawnAnnotation(const AppCommandState& st, const CadAnnotation& a, bool measure, double* h) {
   // MTEXT occupies its content-fitted frame, at the current annotation scale when annotative (issue #1667).
   CadAnnotation fitted = a;
   CadMtextFitHeight(st, fitted, measure);
@@ -351,7 +351,7 @@ CadAnnotation DrawnAnnotation(const AppCommandState& st, const CadAnnotation& a,
       &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
   const auto* style = TextStyles::IsStyleableText(a) ? TextStyles::Find(st.drawing.textStyles, a.styleName) : nullptr;
   if (style) TextStyles::RebakeAnnotation(effective, *style);
-  const float mup = AnnotativeModelUnitsPerPlottedInch(effective, nullptr, st.drawing.modelUnitsPerPlottedInch,
+  const double mup = AnnotativeModelUnitsPerPlottedInch(effective, nullptr, st.drawing.modelUnitsPerPlottedInch,
       &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
   *h = CadAnnotationHeightWorld(effective, mup);
   return effective;
@@ -359,53 +359,55 @@ CadAnnotation DrawnAnnotation(const AppCommandState& st, const CadAnnotation& a,
 
 }  // namespace
 
-float CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a) {
-  float h = 0.f;
+double CadAnnotationDrawnTextHeight(const AppCommandState& st, const CadAnnotation& a) {
+  double h = 0.0;
   (void)DrawnAnnotation(st, a, /*measure=*/false, &h);
   return h;
 }
 
-void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a, float* xs, float* ys,
+void CadAnnotationTextPickQuad(const AppCommandState& st, const CadAnnotation& a, double* xs, double* ys,
                                bool measure) {
-  float h = 0.f;
+  double h = 0.0;
   CadAnnotation effective = DrawnAnnotation(st, a, measure, &h);
   const auto* style = TextStyles::IsStyleableText(a) ? TextStyles::Find(st.drawing.textStyles, a.styleName) : nullptr;
-  float w = -1.f, measuredHeight = -1.f;
+  double w = -1.0, measuredHeight = -1.0;
   const auto measureText = st.measureDrawnText ? st.measureDrawnText : st.measureAnnotationText;
   if (measure && effective.kind == CadAnnotation::Kind::Text && measureText) {
     // Use the renderer's fixed layout size, then scale back into drawing coordinates.
-    measureText(100.f, CadAnnotationResolvedText(st, effective), effective.fontFamily, &w, &measuredHeight);
-    w *= h / 100.f; measuredHeight *= h / 100.f;
+    float layoutW = -1.f, layoutH = -1.f;
+    measureText(100.f, CadAnnotationResolvedText(st, effective), effective.fontFamily, &layoutW, &layoutH);
+    w = layoutW; measuredHeight = layoutH;
+    w *= h / 100.0; measuredHeight *= h / 100.0;
     if (style) w *= style->widthFactor;
-    if (!std::isfinite(w) || !std::isfinite(measuredHeight)) w = measuredHeight = -1.f;
+    if (!std::isfinite(w) || !std::isfinite(measuredHeight)) w = measuredHeight = -1.0;
   }
   CadTextAnnotationQuad(effective, h, xs, ys, w, measuredHeight);
 }
 
-float CadMtextModelDisplayFactor(const AppCommandState& st, const CadAnnotation& a) {
+double CadMtextModelDisplayFactor(const AppCommandState& st, const CadAnnotation& a) {
   return CadMtextDisplayFactor(a, nullptr, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
                                st.currentAnnotationScaleIndex);
 }
 
-float CadMtextContentHeight(const AppCommandState& st, const CadAnnotation& a, bool useFrontend) {
-  if (a.kind != CadAnnotation::Kind::Mtext) return -1.f;
+double CadMtextContentHeight(const AppCommandState& st, const CadAnnotation& a, bool useFrontend) {
+  if (a.kind != CadAnnotation::Kind::Mtext) return -1.0;
   CadAnnotation effective = a;  // the style-resolved font and height the renderer draws with
   if (const auto* style = TextStyles::Find(st.drawing.textStyles, a.styleName)) {
     TextStyles::RebakeAnnotation(effective, *style);
     if (style->heightInches == 0) effective.plottedHeightInches = a.plottedHeightInches;
   }
   // The stored frame is at the drawing scale (annotative frames scale with their text), so measure there.
-  const float textWorld = CadAnnotationHeightWorld(effective, st.drawing.modelUnitsPerPlottedInch);
-  const float width = CadMtextFrameWidth(a);
-  if (!(textWorld > 0.f) || !std::isfinite(textWorld)) return -1.f;
+  const double textWorld = CadAnnotationHeightWorld(effective, st.drawing.modelUnitsPerPlottedInch);
+  const double width = CadMtextFrameWidth(a);
+  if (!(textWorld > 0.0) || !std::isfinite(textWorld)) return -1.0;
   std::string wire = CadAnnotationResolvedText(st, effective);
   if (effective.bold) wire = "[[b]]" + wire + "[[/b]]";
   if (effective.italic) wire = "[[i]]" + wire + "[[/i]]";
   if (effective.underline) wire = "[[u]]" + wire + "[[/u]]";
-  float height = -1.f;
+  double height = -1.0;
   if (useFrontend && st.measureMtextHeight) {
     constexpr float kPx = 100.f;
-    height = st.measureMtextHeight(kPx, wire, effective.fontFamily, width / textWorld * kPx) * textWorld / kPx;
+    height = st.measureMtextHeight(kPx, wire, effective.fontFamily, static_cast<float>(width / textWorld * kPx)) * textWorld / kPx;
   } else {  // headless: greedy word wrap on the estimated advance, SHX line pitch
     std::size_t lines = 0;
     std::istringstream paragraphs(MtextRichFlattenToPlain(wire));
@@ -419,49 +421,49 @@ float CadMtextContentHeight(const AppCommandState& st, const CadAnnotation& a, b
         else line = candidate;
       }
     }
-    height = textWorld * (1.3f + 1.4f * static_cast<float>(std::max<std::size_t>(lines, 1) - 1));
+    height = textWorld * (1.3 + 1.4 * static_cast<double>(std::max<std::size_t>(lines, 1) - 1));
   }
-  return std::isfinite(height) && height > 0.f ? height : -1.f;
+  return std::isfinite(height) && height > 0.0 ? height : -1.0;
 }
 
 void CadMtextFitHeight(const AppCommandState& st, CadAnnotation& a, bool useFrontend) {
   if (a.kind != CadAnnotation::Kind::Mtext || a.surveyPointLabelForId >= 0) return;
-  const float height = CadMtextContentHeight(st, a, useFrontend);
-  if (!(height > 0.f)) return;
-  const float width = CadMtextFrameWidth(a);
+  const double height = CadMtextContentHeight(st, a, useFrontend);
+  if (!(height > 0.0)) return;
+  const double width = CadMtextFrameWidth(a);
   CadMtextSyncInsertion(a);
   CadMtextPlaceFrame(a, width, height);
 }
 
-void CadMtextDrawnCorners(const AppCommandState& st, const CadAnnotation& a, float xs[4], float ys[4]) {
+void CadMtextDrawnCorners(const AppCommandState& st, const CadAnnotation& a, double xs[4], double ys[4]) {
   CadAnnotation fitted = a;  // grips enclose the text even when a stored height predates auto-height
   CadMtextFitHeight(st, fitted);
   const CadAnnotation drawn = CadMtextScaledFrame(fitted, CadMtextModelDisplayFactor(st, fitted));
-  CadTextAnnotationQuad(drawn, 0.f, xs, ys);
+  CadTextAnnotationQuad(drawn, 0.0, xs, ys);
 }
 
-void CadMtextGripPoints(const AppCommandState& st, const CadAnnotation& a, float xs[5], float ys[5]) {
+void CadMtextGripPoints(const AppCommandState& st, const CadAnnotation& a, double xs[5], double ys[5]) {
   CadMtextDrawnCorners(st, a, xs, ys);
   CadMtextInsertionFromBox(a, &xs[4], &ys[4]);
 }
 
-void CadMtextResizeFromGrip(CadAnnotation& a, float displayFactor, float fixedX, float fixedY, float cursorX,
-                            float cursorY) {
-  const float c = std::cos(a.rotationRad), s = std::sin(a.rotationRad);
-  const float dx = cursorX - fixedX, dy = cursorY - fixedY;
-  const float du = dx * c + dy * s;   // along the text
-  const float dv = -dx * s + dy * c;  // text "up"
-  const float w = std::fabs(du), h = std::fabs(dv);
-  if (!(w > 1.e-6f) || !(h > 1.e-6f) || !std::isfinite(w) || !std::isfinite(h)) return;
+void CadMtextResizeFromGrip(CadAnnotation& a, double displayFactor, double fixedX, double fixedY, double cursorX,
+                            double cursorY) {
+  const double c = std::cos(a.rotationRad), s = std::sin(a.rotationRad);
+  const double dx = cursorX - fixedX, dy = cursorY - fixedY;
+  const double du = dx * c + dy * s;   // along the text
+  const double dv = -dx * s + dy * c;  // text "up"
+  const double w = std::fabs(du), h = std::fabs(dv);
+  if (!(w > 1.0e-6) || !(h > 1.0e-6) || !std::isfinite(w) || !std::isfinite(h)) return;
   // Top-left of the new drawn frame: the leftmost, topmost of the two corners in the text's frame.
-  const float leftU = std::min(0.f, du), topV = std::max(0.f, dv);
-  const float left = fixedX + leftU * c - topV * s, top = fixedY + leftU * s + topV * c;
+  const double leftU = std::min(0.0, du), topV = std::max(0.0, dv);
+  const double left = fixedX + leftU * c - topV * s, top = fixedY + leftU * s + topV * c;
   a.boxMinX = left; a.boxMaxX = left + w;
   a.boxMaxY = top; a.boxMinY = top - h;
   // The insertion is the fixed point of the annotative scaling, so it reads the same off the drawn
   // frame; the stored frame is the drawn one at the drawing scale.
   CadMtextSyncInsertion(a);
-  const float f = displayFactor > 0.f && std::isfinite(displayFactor) ? displayFactor : 1.f;
+  const double f = displayFactor > 0.0 && std::isfinite(displayFactor) ? displayFactor : 1.0;
   CadMtextPlaceFrame(a, w / f, h / f);
 }
 
@@ -641,8 +643,8 @@ void CommitMtextRichEditor(AppCommandState& st, std::vector<std::string>& log) {
       // Issue #1667: the insertion is the attachment point (top-left), and an annotative MTEXT stores
       // the box the user dragged at the drawing scale, so it draws exactly there at the current scale.
       CadMtextSyncInsertion(ann);
-      const float factor = CadMtextModelDisplayFactor(st, ann);
-      if (std::fabs(factor - 1.f) > 1.e-6f) CadMtextTransform(ann, [](float*, float*) {}, 0.f, 1.f / factor);
+      const double factor = CadMtextModelDisplayFactor(st, ann);
+      if (std::fabs(factor - 1.0) > 1.0e-6) CadMtextTransform(ann, [](double*, double*) {}, 0.0, 1.0 / factor);
       CadMtextFitHeight(st, ann);  // the dragged width wraps; the height follows the text, as in AutoCAD
       st.drawing.cadAnnotations.push_back(std::move(ann));
       st.drawing.cadAnnotationAttrs.push_back(MakeNewEntityAttrs(st));

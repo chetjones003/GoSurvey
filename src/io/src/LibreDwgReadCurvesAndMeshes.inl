@@ -128,9 +128,9 @@ static bool Import3DFaceAsMesh(AppCommandState& st, Dwg_Data* dwg, Dwg_Object_En
     mesh->vertsXyz.push_back(static_cast<float>(wx - st.drawing.worldDocumentOriginX));
     mesh->vertsXyz.push_back(static_cast<float>(wy - st.drawing.worldDocumentOriginY));
     mesh->vertsXyz.push_back(static_cast<float>(p.z));
-    mesh->normalsXyz.push_back(0.f);
-    mesh->normalsXyz.push_back(0.f);
-    mesh->normalsXyz.push_back(1.f);
+    mesh->normalsXyz.push_back(0.0);
+    mesh->normalsXyz.push_back(0.0);
+    mesh->normalsXyz.push_back(1.0);
   };
   addVert(f->corner1);
   addVert(f->corner2);
@@ -204,9 +204,9 @@ static bool ImportPolylineMesh(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* o
     mesh->vertsXyz.push_back(static_cast<float>(wx - st.drawing.worldDocumentOriginX));
     mesh->vertsXyz.push_back(static_cast<float>(wy - st.drawing.worldDocumentOriginY));
     mesh->vertsXyz.push_back(static_cast<float>(p.z));
-    mesh->normalsXyz.push_back(0.f);
-    mesh->normalsXyz.push_back(0.f);
-    mesh->normalsXyz.push_back(1.f);
+    mesh->normalsXyz.push_back(0.0);
+    mesh->normalsXyz.push_back(0.0);
+    mesh->normalsXyz.push_back(1.0);
   }
   auto idx = [&](int mi, int ni) { return static_cast<std::uint32_t>(mi * n + ni); };
   for (int mi = 0; mi + 1 < m; ++mi) {
@@ -322,9 +322,9 @@ static bool ImportPolylinePFace(AppCommandState& st, Dwg_Data* dwg, Dwg_Object* 
     mesh->vertsXyz.push_back(static_cast<float>(wx - st.drawing.worldDocumentOriginX));
     mesh->vertsXyz.push_back(static_cast<float>(wy - st.drawing.worldDocumentOriginY));
     mesh->vertsXyz.push_back(static_cast<float>(p.z));
-    mesh->normalsXyz.push_back(0.f);
-    mesh->normalsXyz.push_back(0.f);
-    mesh->normalsXyz.push_back(1.f);
+    mesh->normalsXyz.push_back(0.0);
+    mesh->normalsXyz.push_back(0.0);
+    mesh->normalsXyz.push_back(1.0);
   }
   auto addTri = [&](int i0, int i1, int i2) {
     if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= nv || i1 >= nv || i2 >= nv)

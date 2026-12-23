@@ -14,8 +14,8 @@ static void CommitPolylineDraft(AppCommandState& st, bool closed, std::vector<st
 /// On a flat work plane this is the pre-REQ-312 arithmetic to the bit. On a tilted one the rim pick
 /// is displaced in Z as well, so the radius is the 3D distance to it — its XY projection is short by
 /// cos(tilt), and on a vertical plane it collapses to nothing at all.
-static inline void CommitCircleFromRimPick(AppCommandState& st, float cx, float cy, float cz, float px, float py,
-                                    float pz, std::vector<std::string>& log) {
+static inline void CommitCircleFromRimPick(AppCommandState& st, double cx, double cy, double cz, double px, double py,
+                                    double pz, std::vector<std::string>& log) {
   const CadCircleSolution s = CadSolveCircleFromRimPick(st, cx, cy, cz, px, py, pz);
   CommitCircle(st, s.cx, s.cy, s.cz, s.r, s.nx, s.ny, s.nz, log);
 }
@@ -24,8 +24,8 @@ static inline void CommitCircleFromRimPick(AppCommandState& st, float cx, float 
 ///
 /// Returns false when the picks are collinear — in the plane, which on a tilted plane is not the
 /// same question as collinear in the XY projection.
-static bool CommitCircleThreePoints(AppCommandState& st, float ax, float ay, float az, float bx, float by,
-                                    float bz, float cx, float cy, float cz, std::vector<std::string>& log) {
+static bool CommitCircleThreePoints(AppCommandState& st, double ax, double ay, double az, double bx, double by,
+                                    double bz, double cx, double cy, double cz, std::vector<std::string>& log) {
   CadCircleSolution s;
   if (!CadSolveCircleThreePoints(st, ax, ay, az, bx, by, bz, cx, cy, cz, &s))
     return false;
@@ -55,8 +55,8 @@ static inline void ComputeArcSweepRad(double ox, double oy, double ax, double ay
   *sweepRad = sweep;
 }
 
-static inline void CommitArcThreePoints(AppCommandState& st, float ax, float ay, float az, float bx, float by, float bz,
-                                 float cx, float cy, float cz, std::vector<std::string>& log) {
+static inline void CommitArcThreePoints(AppCommandState& st, double ax, double ay, double az, double bx, double by, double bz,
+                                 double cx, double cy, double cz, std::vector<std::string>& log) {
   CadArc arc{};
   if (!CadSolveArcThreePoints(st, ax, ay, az, bx, by, bz, cx, cy, cz, &arc)) {
     // One message for both refusals the solver can make: three picks that do not define an arc,
@@ -73,10 +73,10 @@ static inline void CommitArcThreePoints(AppCommandState& st, float ax, float ay,
     // store. arc.z stays 0 (ADR-025 (g): always 0 in paper space), matching the shape
     // CommitPolylineDraft uses for POLYLINE (issue #84/#86). A sheet has no work plane, so the
     // normal stays world +Z there too.
-    arc.z = 0.f;
-    arc.nx = 0.f;
-    arc.ny = 0.f;
-    arc.nz = 1.f;
+    arc.z = 0.0;
+    arc.nx = 0.0;
+    arc.ny = 0.0;
+    arc.nz = 1.0;
     L->paperArcs.push_back(arc);
     L->paperArcAttrs.push_back(MakeNewEntityAttrs(st));
   } else {
@@ -168,8 +168,8 @@ static inline bool HandleSplineTextInput(const std::string& lineIn, AppCommandSt
     }
     return true;
   }
-  float x = 0.f, y = 0.f;
-  if (!ParseStoragePoint(st, line, &x, &y, false, 0.f, 0.f)) {
+  double x = 0.0, y = 0.0;
+  if (!ParseStoragePoint(st, line, &x, &y, false, 0.0, 0.0)) {
     log.push_back("SPLINE — enter a point as X,Y, or choose CV, Fit, Close, End or Undo.");
     return true;
   }
@@ -179,18 +179,18 @@ static inline bool HandleSplineTextInput(const std::string& lineIn, AppCommandSt
 }
 
 
-static inline void FinishEllipseFromRatio(AppCommandState& st, float ratio, std::vector<std::string>& log) {
+static inline void FinishEllipseFromRatio(AppCommandState& st, double ratio, std::vector<std::string>& log) {
   auto* es = st.sessionAs<stepengine::EllipseSession>();
   if (!es || es->phase != stepengine::EllipsePhase::WaitRatio)
     return;
-  if (ratio <= 1e-8f || ratio > 1.f + 1e-4f) {
+  if (ratio <= 1e-8 || ratio > 1.0 + 1e-4) {
     log.push_back("ELLIPSE — ratio must be in (0, 1].");
     return;
   }
-  const float vx0 = es->majEx - es->cx;
-  const float vy0 = es->majEy - es->cy;
-  const float ma = std::hypot(vx0, vy0);
-  if (ma < 1e-8f) {
+  const double vx0 = es->majEx - es->cx;
+  const double vy0 = es->majEy - es->cy;
+  const double ma = std::hypot(vx0, vy0);
+  if (ma < 1e-8) {
     log.push_back("ELLIPSE — major axis too short.");
     return;
   }
@@ -203,10 +203,10 @@ static inline void FinishEllipseFromRatio(AppCommandState& st, float ratio, std:
 
   const bool tilted = !ActivePaperGeometryTarget(st) && !CadWorkPlaneIsWorldXy(st);
   if (tilted) {
-    float nx = 0.f, ny = 0.f, nz = 1.f;
+    double nx = 0.0, ny = 0.0, nz = 1.0;
     CadActiveDrawPlaneNormal(st, &nx, &ny, &nz);
     if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz) ||
-        (nx * nx + ny * ny + nz * nz) < 1e-12f) {
+        (nx * nx + ny * ny + nz * nz) < 1e-12) {
       log.push_back("ELLIPSE rejected — the work plane is not a valid plane.");
       return;
     }
@@ -226,8 +226,8 @@ static inline void FinishEllipseFromRatio(AppCommandState& st, float ratio, std:
       return;
     }
     ell.z = es->cz;
-    ell.majVx = static_cast<float>(mvx);
-    ell.majVy = static_cast<float>(mvy);
+    ell.majVx = mvx;
+    ell.majVy = mvy;
     ell.nx = nx;
     ell.ny = ny;
     ell.nz = nz;
@@ -281,8 +281,8 @@ static void CommitPolylineDraft(AppCommandState& st, bool closed, std::vector<st
     st.drawing.userPolylineClosed.push_back(static_cast<uint8_t>(closed ? 1 : 0));
     st.drawing.userPolylineAttrs.push_back(MakeNewEntityAttrs(st));
     bool draftHasArc = false;
-    for (float b : pl->draftBulge)
-      if (b != 0.f) { draftHasArc = true; break; }
+    for (double b : pl->draftBulge)
+      if (b != 0.0) { draftHasArc = true; break; }
     if (draftHasArc || !st.drawing.userPolylineVertsBulge.empty()) {
       SyncPolylineBulge(st.drawing.userPolylineVertsBulge, st.drawing.userPolylineVerts.size());
       SyncPolylineNormal(st.drawing.userPolylineVertsNormal, st.drawing.userPolylineVerts.size());

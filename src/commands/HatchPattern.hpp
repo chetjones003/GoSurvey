@@ -120,10 +120,10 @@ inline void EmitDashed(double px, double nx, double ny, double dx, double dy, do
 inline int BuildSegments(const CadFilledRegion& fr, const hatchpat::Def& def, std::vector<double>* outSegs) {
   if (!outSegs || fr.isSolid() || fr.loopStart.empty() || fr.vertsXyz.size() < 9 || def.lines.empty())
     return 0;
-  float mnX = 0, mnY = 0, mxX = 0, mxY = 0;
+  double mnX = 0, mnY = 0, mxX = 0, mxY = 0;
   if (!hatchgeom::OuterBounds(fr, &mnX, &mnY, &mxX, &mxY))
     return 0;
-  const double scale = std::max(0.01f, fr.patternScale);
+  const double scale = std::max<double>(0.01, fr.patternScale);
   constexpr double kDeg = 3.14159265358979323846 / 180.0;
   const double rot = fr.patternAngleDeg * kDeg;
   const double cr = std::cos(rot), sr = std::sin(rot);

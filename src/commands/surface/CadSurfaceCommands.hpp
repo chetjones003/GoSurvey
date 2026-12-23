@@ -77,7 +77,7 @@ void BuildSurfaceHoverRows(const AppCommandState& st, double x, double y,
                            std::vector<SurfaceHoverRow>* out);
 
 /// REQ-127: interpolated Z of the last covering visible surface at plan (x,y), or false if none.
-[[nodiscard]] bool SurfaceSnapElevation(const AppCommandState& st, double x, double y, float* outZ);
+[[nodiscard]] bool SurfaceSnapElevation(const AppCommandState& st, double x, double y, double* outZ);
 
 /// Index of the surface named \p name (case-insensitive), or -1 (REQ-068).
 ///
@@ -92,8 +92,8 @@ bool MoveSelectedBlockRefsToSurface(AppCommandState& st, size_t surfaceIndex, st
 /// REQ-508: select viewport triangle detail for one surface; records one undoable drawing change.
 bool SetSurfaceDisplayLod(AppCommandState& st, size_t surfaceIndex, bool reduced);
 /// REQ-511: add a readable model-space image attachment with stable identity and drawing placement.
-bool AttachModelRasterImage(AppCommandState& st, const std::string& path, float x, float y,
-                            float width, float height, float rotationRad, std::vector<std::string>& log);
+bool AttachModelRasterImage(AppCommandState& st, const std::string& path, double x, double y,
+                            double width, double height, double rotationRad, std::vector<std::string>& log);
 /// REQ-511: associate a model-space image with a built TIN for clipped terrain draping.
 bool SetModelRasterDrape(AppCommandState& st, size_t imageIndex, size_t surfaceIndex,
                          std::vector<std::string>& log);

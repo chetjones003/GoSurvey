@@ -393,7 +393,7 @@ void CommitStationOffsetPick(AppCommandState& st, double lx, double ly, std::vec
   if (!sess) return;
   assert(std::isfinite(lx) && std::isfinite(ly));
   double wx = 0.0, wy = 0.0;
-  CadCoord::WorldFromLocal(st, static_cast<float>(lx), static_cast<float>(ly), &wx, &wy);
+  CadCoord::WorldFromLocal(st, lx, ly, &wx, &wy);
   std::array<char, 64> sx{}, sy{};
   std::snprintf(sx.data(), sx.size(), "%.17g", wx);
   std::snprintf(sy.data(), sy.size(), "%.17g", wy);
@@ -469,8 +469,8 @@ std::string AlignmentCursorReadout(const AppCommandState& st, double lx, double 
   return ReadoutText(st, *best, bestSo);
 }
 
-bool ResolveAlignmentStationSnapPoint(const AppCommandState& st, double displayed, float preferLocalX,
-                                      float preferLocalY, float* outLx, float* outLy) {
+bool ResolveAlignmentStationSnapPoint(const AppCommandState& st, double displayed, double preferLocalX,
+                                      double preferLocalY, double* outLx, double* outLy) {
   if (outLx == nullptr || outLy == nullptr)
     return false;
   const alignment::Alignment* bestAl = nullptr;
@@ -482,8 +482,8 @@ bool ResolveAlignmentStationSnapPoint(const AppCommandState& st, double displaye
     const std::vector<double> raws = a.RawStationsForDisplayed(displayed);
     for (const double raw : raws) {
       const alignment::Point2 p = a.GetPointAtStation(raw);
-      float lx = 0.f;
-      float ly = 0.f;
+      double lx = 0.0;
+      double ly = 0.0;
       double wx = 0.0;
       double wy = 0.0;
       CadCoord::WorldFromLocal(st, p.x, p.y, &wx, &wy);
@@ -515,9 +515,9 @@ bool LooksLikeAlignmentStationSnapInput(const std::string& raw) {
   return low.rfind("station", 0) == 0;
 }
 
-bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::string& raw, float* lx, float* ly,
-                                              double* outWorldZ, bool /*allowRelative*/, float baseLocalX,
-                                              float baseLocalY) {
+bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::string& raw, double* lx, double* ly,
+                                              double* outWorldZ, bool /*allowRelative*/, double baseLocalX,
+                                              double baseLocalY) {
   st.alignmentStationSnapRejectReason.clear();
   if (!LooksLikeAlignmentStationSnapInput(raw))
     return false;
@@ -558,7 +558,7 @@ bool TryParseAlignmentStationSnapStoragePoint(AppCommandState& st, const std::st
   if (outWorldZ != nullptr)
     *outWorldZ = static_cast<double>(CadWorkPlaneElevation(st));
   st.resolvedPointZValid = true;
-  st.resolvedPointZ = static_cast<float>(CadWorkPlaneElevation(st));
+  st.resolvedPointZ = CadWorkPlaneElevation(st);
   st.resolvedPointZTyped = false;
   st.viewportSnapPickValid = false;
   return true;

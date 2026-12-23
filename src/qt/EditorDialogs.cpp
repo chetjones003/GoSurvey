@@ -24,6 +24,7 @@
 #include "GoSurvey/Document/PlotScales.hpp"
 #include "StylePreview.hpp"
 #include "StyleEditors.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include <QDialog>
 #include <QApplication>
 #include <QDialogButtonBox>
@@ -251,7 +252,7 @@ void RunStyleManager(QWidget* parent, const StyleManagerSpec& spec) {
     const auto update = [&] {
       const auto left = spec.properties(first->currentText()), right = spec.properties(second->currentText());
       QMap<QString, QString> keys = left; for (auto it = right.begin(); it != right.end(); ++it) keys.insert(it.key(), it.value());
-      values->setRowCount(keys.size()); int row = 0;
+      values->setRowCount(static_cast<int>(keys.size())); int row = 0;
       for (auto it = keys.begin(); it != keys.end(); ++it, ++row) {
         const QString a = left.value(it.key()), b = right.value(it.key());
         values->setItem(row, 0, new QTableWidgetItem(it.key()));
@@ -580,7 +581,7 @@ void EditorWindow::ShowSettings() {
     stageField(value, field, &QSpinBox::value, &QSpinBox::setValue);
     return field;
   };
-  auto floatField = [&](QFormLayout *form, const char *name, const QString &title, float *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
+  auto floatField = [&](QFormLayout *form, const char *name, const QString &title, auto *value, double lo, double hi, double step, int decimals, const QString &suffix = {}) {
     auto *field = new QDoubleSpinBox(dialog);
     field->setObjectName(name); field->setRange(lo, hi); field->setDecimals(decimals);
     field->setMinimumHeight(24);
@@ -686,9 +687,9 @@ void EditorWindow::ShowSettings() {
   clockwise->setChecked(m_State.angleDisplayClockwise);
   displayForm->addRow(new QLabel(QString(), dialog), clockwise);
   commits->push_back([this, clockwise] { m_State.angleDisplayClockwise = clockwise->isChecked(); });
-  auto *angleBase = new QDoubleSpinBox(dialog);
+  auto *angleBase = new FullPrecisionSpinBox(dialog);
   angleBase->setObjectName("settingsAngleBase");
-  angleBase->setRange(0.0, 360.0); angleBase->setDecimals(4); angleBase->setSuffix(" deg");
+  angleBase->setRange(0.0, 360.0); angleBase->setSuffix(" deg");
   angleBase->setMinimumHeight(24);
   angleBase->setValue(m_State.angleDisplayBaseDeg);
   displayForm->addRow("Zero direction (clockwise from north)", angleBase);
@@ -1147,8 +1148,8 @@ void EditorWindow::ShowAlignResultsDialog() {
     table->setRowCount(static_cast<int>(m_State.alignControlPts.size()));
     for (int i = 0; i < static_cast<int>(m_State.alignControlPts.size()); ++i) {
       const auto& cp = m_State.alignControlPts[static_cast<std::size_t>(i)];
-      const float resid =
-          res.valid && i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<std::size_t>(i)] : 0.f;
+      const double resid =
+          res.valid && i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<std::size_t>(i)] : 0.0;
       auto* remove = new QPushButton("-", table);
       remove->setObjectName(QString("alignResultsRemove_%1").arg(i));
       remove->setFixedWidth(28);
@@ -1355,8 +1356,8 @@ void EditorWindow::ServiceUiRequests() {
       m_State.tablePendingStyle = style->currentText().toUtf8().toStdString();
       m_State.tablePendingCols = columns->value();
       m_State.tablePendingRows = rows->value() + 2;  // title, header, and requested data rows
-      m_State.tablePendingColumnWidthInches = static_cast<float>(columnWidth->value());
-      m_State.tablePendingRowHeightInches = static_cast<float>(rowHeight->value());
+      m_State.tablePendingColumnWidthInches = columnWidth->value();
+      m_State.tablePendingRowHeightInches = rowHeight->value();
       if (auto* ts = m_State.sessionAs<stepengine::TableSession>())
         ts->stage = 3;
       m_Log.push_back("TABLE — specify the insertion point (upper-left corner):");
@@ -1870,7 +1871,7 @@ void EditorWindow::ShowCreatePoints() {
   connect(number, &QSpinBox::valueChanged, dialog, [this](int n) { m_State.drawing.createPointsNextId = n; });
   connect(layer, &QLineEdit::textEdited, dialog, [this](const QString& s) { m_State.drawing.createPointsOpts.layer = s.trimmed().toUtf8().toStdString(); });
   connect(description, &QPlainTextEdit::textChanged, dialog, [this, description] { m_State.drawing.createPointsOpts.defaultDescription = description->toPlainText().toUtf8().toStdString(); });
-  connect(elevation, &QDoubleSpinBox::valueChanged, dialog, [this](double z) { m_State.drawing.createPointsOpts.defaultElevation = static_cast<float>(z); });
+  connect(elevation, &QDoubleSpinBox::valueChanged, dialog, [this](double z) { m_State.drawing.createPointsOpts.defaultElevation = z; });
   connect(duplicates, &QComboBox::currentIndexChanged, dialog, [this](int index) { m_State.drawing.createPointsOpts.duplicatePolicy = SurveyDuplicatePolicy(index); });
   connect(sequential, &QCheckBox::toggled, dialog, [this](bool enabled) { m_State.drawing.createPointsOpts.sequentialNumbering = enabled; });
   connect(step, &QSpinBox::valueChanged, dialog, [this](int n) { m_State.drawing.createPointsOpts.pointNumberOffset = n; });
@@ -2062,7 +2063,7 @@ void EditorWindow::ShowUnits() {
   connect(scale, qOverload<int>(&QComboBox::currentIndexChanged), dialog, [scale, customScale](int index) {
     const bool custom = index >= 0 && scale->currentData().toInt() == -1;
     customScale->setEnabled(custom);
-    if (!custom && index >= 0) customScale->setValue(scale->currentData().toFloat());
+    if (!custom && index >= 0) customScale->setValue(scale->currentData().toDouble());
   });
   auto* scaleRow = new QWidget(unitsPage); auto* scaleRowLayout = new QHBoxLayout(scaleRow); scaleRowLayout->setContentsMargins(0,0,0,0);
   scaleRowLayout->addWidget(scale, 1); scaleRowLayout->addWidget(customScale);
@@ -2434,8 +2435,8 @@ void EditorWindow::ShowPageSetupManager(int layoutIndex) {
         ? m_State.drawing.savedPageSetups[static_cast<size_t>(selected - 1)] : PageSetupFromLayout(layout, "");
     const QString paper = value.presetIdx >= 0 && value.presetIdx < kPaperSizePresetCount
         ? QString::fromUtf8(kPaperSizePresets[value.presetIdx].name) : "Custom";
-    const float width = value.landscape ? std::max(value.portraitWidthIn, value.portraitHeightIn) : std::min(value.portraitWidthIn, value.portraitHeightIn);
-    const float height = value.landscape ? std::min(value.portraitWidthIn, value.portraitHeightIn) : std::max(value.portraitWidthIn, value.portraitHeightIn);
+    const double width = value.landscape ? std::max(value.portraitWidthIn, value.portraitHeightIn) : std::min(value.portraitWidthIn, value.portraitHeightIn);
+    const double height = value.landscape ? std::min(value.portraitWidthIn, value.portraitHeightIn) : std::max(value.portraitWidthIn, value.portraitHeightIn);
     details->setText(QString("Device\nGoSurvey PDF (vector)\n\nPaper\n%1\n%2 × %3 in · %4\n\nPlot area\nLayout\n\nScale\n%5")
         .arg(paper).arg(width, 0, 'f', 2).arg(height, 0, 'f', 2).arg(value.landscape ? "Landscape" : "Portrait")
         .arg(value.fitToPaper ? "Fit to paper" : "1 : " + QString::number(value.scaleModelPerPaperIn, 'g', 5)));

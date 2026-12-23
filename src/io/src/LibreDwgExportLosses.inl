@@ -64,7 +64,7 @@ std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st,
   size_t nRotatedText = 0;
   for (const CadAnnotation& a : st.drawing.cadAnnotations)
     if ((a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext) &&
-        std::fabs(a.rotationRad) > 1e-6f)
+        std::fabs(a.rotationRad) > 1e-6)
       ++nRotatedText;
   add("rotated text/mtext label(s) (rotation not written)", nRotatedText);
 
@@ -103,13 +103,13 @@ std::vector<DwgExportLoss> ComputeDwgExportLossesImpl(const AppCommandState& st,
     const int b = st.drawing.userPolylineOffsets[i + 1];
     if (b - a < 2)
       continue;
-    const float z0 = st.drawing.vertex(a).z;
+    const double z0 = st.drawing.vertex(a).z;
     bool is3d = false, anyBulge = false;
     for (int vi = a; vi < b; ++vi) {
-      if (vi > a && std::fabs(st.drawing.vertex(vi).z - z0) > 1e-4f)
+      if (vi > a && std::fabs(st.drawing.vertex(vi).z - z0) > 1e-4)
         is3d = true;
       if (static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size() &&
-          st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.f)
+          st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0)
         anyBulge = true;
     }
     if (is3d && anyBulge)

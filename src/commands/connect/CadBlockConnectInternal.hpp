@@ -2,6 +2,7 @@
 #pragma once
 #include "CadBlocks.hpp"
 #include "CadCommands.hpp"
+#include "CadCoordinateFrame.hpp"
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <cctype>
 #include <cmath>
@@ -71,16 +72,16 @@ std::vector<std::string> SplitCommaRest(std::istream& in) {
   return f;
 }
 
-// Parse a float without throwing. Returns false (and leaves out untouched) when
-// the token is not a complete, finite number — callers report a usage error instead of
+// Parse a number without throwing. Returns false (and leaves out untouched) when
+// the token is not a complete number of storable size — callers report a usage error instead of
 // letting std::invalid_argument/out_of_range escape the command dispatcher.
-bool TryParseF(const std::string& s, float& out) {
+bool TryParseF(const std::string& s, double& out) {
   try {
     size_t used = 0;
-    const float v = std::stof(s, &used);
+    const double v = std::stod(s, &used);
     while (used < s.size() && std::isspace(static_cast<unsigned char>(s[used])))
       ++used;
-    if (used != s.size() || !std::isfinite(v))
+    if (used != s.size() || !CadCoord::IsStorableMagnitude(v))
       return false;
     out = v;
     return true;

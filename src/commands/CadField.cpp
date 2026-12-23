@@ -76,9 +76,9 @@ double PolylineSignedAreaPlan(const AppCommandState& st, int pi) {
     const double y0 = st.drawing.vertex(A).y;
     const double x1 = st.drawing.vertex(B).x;
     const double y1 = st.drawing.vertex(B).y;
-    const float bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
+    const double bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
                             ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)]
-                            : 0.f;
+                            : 0.0;
     if (std::fabs(static_cast<double>(bulge)) < 1e-12) {
       area += 0.5 * (x0 * y1 - x1 * y0);
       continue;
@@ -110,9 +110,9 @@ double PolylinePathLength(const AppCommandState& st, int pi) {
     const size_t B = static_cast<size_t>(vb);
     if (B >= st.drawing.vertexCount())
       break;
-    const float bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
+    const double bulge = static_cast<size_t>(va) < st.drawing.userPolylineVertsBulge.size()
                             ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(va)]
-                            : 0.f;
+                            : 0.0;
     total += BulgeSegmentLength(st.drawing.vertex(A).x, st.drawing.vertex(A).y,
                                 st.drawing.vertex(B).x, st.drawing.vertex(B).y,
                                 static_cast<double>(bulge));
@@ -477,7 +477,7 @@ CadFieldContext CadFieldContextFromState(const AppCommandState& st) {
 
 std::string CadAnnotationResolvedText(const AppCommandState& st, const CadAnnotation& ann) {
   if ((ann.kind == CadAnnotation::Kind::DimLinear || ann.kind == CadAnnotation::Kind::DimAligned) && !ann.dimensionStyleName.empty()) {
-    float x1=0, y1=0, x2=0, y2=0, tx=0, ty=0, nx=0, ny=0;
+    double x1=0, y1=0, x2=0, y2=0, tx=0, ty=0, nx=0, ny=0;
     double measured = 0.0;  // issue #1668: keep measurement in double for display precision
     if (CadDimAnyGeometry(ann, &x1, &y1, &x2, &y2, &tx, &ty, &nx, &ny, &measured))
       {

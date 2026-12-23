@@ -182,7 +182,7 @@ bool PickSubObjectAcrossSolids(const AppCommandState& st, const ray3d::Ray& ray,
 /// system (FILLET/CHAMFER/PRESSPULL edge-and-face picking): a pipe run's derived solid was never
 /// meant to be sub-object-edited, only selected/highlighted/erased/reported, the same boundary
 /// `Type::Solid` itself states on its own doc comment.
-static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
+static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray& ray, double tolWorld,
                                      SelectedEntity* out, double* outRayT, double* outMiss) {
   if (!out)
     return false;
@@ -228,7 +228,7 @@ static bool PickClosestPipeRunEntity(const AppCommandState& st, const ray3d::Ray
   return true;
 }
 
-bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, float tolWorld,
+bool PickClosestSolidEntity(const AppCommandState& st, const ray3d::Ray& ray, double tolWorld,
                             SelectedEntity* out, double* outRayT, double* outMiss,
                             const std::vector<int>* skipSolids) {
   if (!out)
@@ -391,7 +391,7 @@ void MixXform(Fnv1a& h, const CadBlockXform& xf) {
 /// What every insert's world solids are built from on the definitions' side: each definition's
 /// name, its solids by identity, the attributes they resolve from, and the nested blocks that place
 /// more of them. A solid is immutable (invariant §11.5), so its pointer stands for its geometry —
-/// as long as the solid stays alive, which is why ef AppCommandState::blockRefDefSolidsHeld keeps
+/// as long as the solid stays alive, which is why \ref AppCommandState::blockRefDefSolidsHeld keeps
 /// every solid hashed here: a freed solid's address could be handed to its replacement, and the
 /// signature would then miss the redefinition. This used to be each definition's solid COUNT, which
 /// missed a redefinition that kept the count.
@@ -678,7 +678,7 @@ void ExpandTessellation(const brep::Tessellation& t, std::vector<float>* verts, 
     } else {
       normals->push_back(0.f);
       normals->push_back(0.f);
-      normals->push_back(1.f);
+      normals->push_back(1.0);
     }
   }
 }
@@ -851,7 +851,7 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
     mix(reinterpret_cast<std::uintptr_t>(it->triVerts.data()));
     mix(it->triVerts.size());
     mix(it->edgeVerts.size());
-    for (float c : vs.rgba) {
+    for (double c : vs.rgba) {
       std::uint32_t bits;
       std::memcpy(&bits, &c, sizeof(bits));
       mix(bits);
@@ -878,7 +878,7 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
     mix(reinterpret_cast<std::uintptr_t>(it->triVerts.data()));
     mix(it->triVerts.size());
     mix(it->edgeVerts.size());
-    for (float c : vs.rgba) {
+    for (double c : vs.rgba) {
       std::uint32_t bits;
       std::memcpy(&bits, &c, sizeof(bits));
       mix(bits);
@@ -905,7 +905,7 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
     mix(reinterpret_cast<std::uintptr_t>(it->triVerts.data()));
     mix(it->triVerts.size());
     mix(it->edgeVerts.size());
-    for (float c : vs.rgba) {
+    for (double c : vs.rgba) {
       std::uint32_t bits;
       std::memcpy(&bits, &c, sizeof(bits));
       mix(bits);
@@ -921,7 +921,7 @@ void RefreshSolidDisplayGeometry(AppCommandState& st) {
   st.solidDisplayAssemblySig = sig;
 
   st.solidDisplayGeometry.solids.clear();
-  const auto quant = [](float v) { return static_cast<int>(std::lround(v * 4096.f)); };
+  const auto quant = [](double v) { return static_cast<int>(std::lround(v * 4096.0)); };
   for (const VisibleSolid& vs : visible) {
     CadSolidDisplayBatch* dst = nullptr;
     for (CadSolidDisplayBatch& b : st.solidDisplayGeometry.solids) {

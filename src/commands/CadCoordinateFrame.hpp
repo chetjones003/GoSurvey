@@ -27,12 +27,11 @@ constexpr double kMaxEstablishableOriginMagnitude = 1.0e9;
 /// Upper bound on the magnitude of a coordinate a command's commit path will write into the
 /// geometry stores. This is NOT `kMaxEstablishableOriginMagnitude`: a coordinate between that and
 /// here (e.g. an easting of 1e12) is a legitimate value that the load-time normalization (REQ-079)
-/// still rebases into a precise local frame. What is refused here is a magnitude past which
-/// `float` squared-distance math itself overflows — `x*x` exceeds `FLT_MAX` (~3.4e38) once `|x|`
-/// exceeds ~1.8e19, so OFFSET's signed-side projection produced inf and wrote `-nan(ind)` into
-/// `userLinesFlat` (issue #122, REQ-204 `finite-coords`). 1e18 sits an order of magnitude below
-/// that overflow point and ~1e6× above any real or stress-test coordinate, so nothing legitimate
-/// is refused; what is caught is reported (REQ-201) rather than propagating as inf/NaN.
+/// still rebases into a precise local frame. What is refused here is a magnitude the single-precision
+/// viewport buffers cannot work with — `x*x` exceeds `FLT_MAX` (~3.4e38) once `|x|` exceeds ~1.8e19
+/// (issue #122, REQ-204 `finite-coords`). 1e18 sits an order of magnitude below that overflow point
+/// and ~1e6× above any real or stress-test coordinate, so nothing legitimate is refused; what is
+/// caught is reported (REQ-201) rather than drawn as inf/NaN.
 constexpr double kMaxStorableCoordinateMagnitude = 1.0e18;
 
 /// True when a drafted point may be committed: both coordinates finite and within
@@ -42,33 +41,20 @@ inline bool IsStorablePoint(double x, double y) {
          std::fabs(y) <= kMaxStorableCoordinateMagnitude;
 }
 
+/// True when a derived size (a radius, a text extent) may be stored: finite and within
+/// \ref kMaxStorableCoordinateMagnitude.
+inline bool IsStorableMagnitude(double v) {
+  return std::isfinite(v) && std::fabs(v) <= kMaxStorableCoordinateMagnitude;
+}
+
 inline double WorldOriginX(const AppCommandState& st) { return st.drawing.worldDocumentOriginX; }
 inline double WorldOriginY(const AppCommandState& st) { return st.drawing.worldDocumentOriginY; }
 
-void LocalFromWorld(const AppCommandState& st, double wx, double wy, float* lx, float* ly);
-/// `double`-output overload for a full-precision store (survey points, Phase F) — see the
-/// `WorldXFromLocal`/`WorldYFromLocal` `double` overloads above for why a separate overload rather
-/// than narrowing through the `float*` one.
-inline void LocalFromWorld(const AppCommandState& st, double wx, double wy, double* lx, double* ly) {
-  if (!lx || !ly)
-    return;
-  *lx = wx - st.drawing.worldDocumentOriginX;
-  *ly = wy - st.drawing.worldDocumentOriginY;
-}
+void LocalFromWorld(const AppCommandState& st, double wx, double wy, double* lx, double* ly);
 void WorldFromLocal(const AppCommandState& st, double lx, double ly, double* wx, double* wy);
 
-inline float WorldXFromLocal(const AppCommandState& st, float lx) {
-  return static_cast<float>(lx + st.drawing.worldDocumentOriginX);
-}
-
-inline float WorldYFromLocal(const AppCommandState& st, float ly) {
-  return static_cast<float>(ly + st.drawing.worldDocumentOriginY);
-}
-
-/// `double` overloads for callers carrying a full-precision coordinate (survey points, Phase F) —
-/// the `float` overloads above stay for callers still on `float` storage (viewport cursor, other
-/// still-`float` entity fields); narrowing through them would throw away the very precision REQ-101
-/// widened `SurveyPoint::easting/northing` to keep.
+/// Coordinates are `double` on every path from the keyboard or cursor to the entity stores; there are
+/// deliberately no `float` overloads here for a caller to fall into (issue #1906, ADR-054).
 inline double WorldXFromLocal(const AppCommandState& st, double lx) { return lx + st.drawing.worldDocumentOriginX; }
 
 inline double WorldYFromLocal(const AppCommandState& st, double ly) { return ly + st.drawing.worldDocumentOriginY; }

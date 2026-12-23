@@ -43,7 +43,7 @@ struct DimensionStyle {
   std::string name = "Standard";
 
   // Text
-  float textSizeInches = 0.10f;
+  double textSizeInches = 0.10;
   std::string textFont;                  // empty = app default
   std::string textColor = "ByLayer";     // ByLayer / #RRGGBB / named
   DimTextAlign textAlign = DimTextAlign::Center;
@@ -57,7 +57,7 @@ struct DimensionStyle {
   std::string extLineType = "Continuous";
 
   // Arrows
-  float arrowSizeInches = 0.10f;
+  double arrowSizeInches = 0.10;
   DimArrowType arrowType = DimArrowType::ClosedFilled;
   std::string arrowColor = "ByLayer";
 

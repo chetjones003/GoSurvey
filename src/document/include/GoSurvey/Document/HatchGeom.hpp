@@ -42,11 +42,11 @@ inline double WrapPatternAngleDeg(double deg) {
   return a;
 }
 
-/// The float a pattern angle is stored as, in (-180, 180] after the narrowing too (a value just
-/// above -180 rounds to -180.f, which AutoCAD writes as 180).
-inline float StoredPatternAngleDeg(double deg) {
-  const float f = static_cast<float>(WrapPatternAngleDeg(deg));
-  return f <= -180.f ? 180.f : f;
+/// The pattern angle to store, in (-180, 180]. One within 1e-6 degrees of -180 is rounding noise on a
+/// half turn, which AutoCAD writes as 180.
+inline double StoredPatternAngleDeg(double deg) {
+  const double f = WrapPatternAngleDeg(deg);
+  return f <= -180.0 + 1.0e-6 ? 180.0 : f;
 }
 
 /// The pattern direction of \p fr in world: its angle measured from its OCS X axis (plan X when flat).
@@ -152,17 +152,17 @@ inline double OuterAreaAbs(const CadFilledRegion& fr) {
 }
 
 /// Outer-loop axis-aligned bounds. Returns false (and leaves outputs untouched) for a degenerate region.
-inline bool OuterBounds(const CadFilledRegion& fr, float* mnX, float* mnY, float* mxX, float* mxY) {
+inline bool OuterBounds(const CadFilledRegion& fr, double* mnX, double* mnY, double* mxX, double* mxY) {
   if (fr.loopStart.empty())
     return false;
   const int begin = fr.loopStart[0];
   const int cnt = fr.loopCount(0);
   if (cnt < 3)
     return false;
-  float lmnX = 1e30f, lmxX = -1e30f, lmnY = 1e30f, lmxY = -1e30f;
+  double lmnX = 1e30, lmxX = -1e30, lmnY = 1e30, lmxY = -1e30;
   for (int v = 0; v < cnt; ++v) {
-    const float x = fr.vertsXyz[static_cast<std::size_t>(begin + v) * 3];
-    const float y = fr.vertsXyz[static_cast<std::size_t>(begin + v) * 3 + 1];
+    const double x = fr.vertsXyz[static_cast<std::size_t>(begin + v) * 3];
+    const double y = fr.vertsXyz[static_cast<std::size_t>(begin + v) * 3 + 1];
     lmnX = std::fmin(lmnX, x); lmxX = std::fmax(lmxX, x);
     lmnY = std::fmin(lmnY, y); lmxY = std::fmax(lmxY, y);
   }
@@ -173,7 +173,7 @@ inline bool OuterBounds(const CadFilledRegion& fr, float* mnX, float* mnY, float
 /// Translate every loop vertex by (dx,dy,dz). REQ-320 item 1 names "a filled region's vertices"
 /// among the entity kinds a 3D translate must carry; \p dz defaults to 0 so every 2D-only caller
 /// (MIRROR, ARRAY, STRETCH, and anything predating REQ-320) is unaffected.
-inline void Translate(CadFilledRegion& fr, float dx, float dy, float dz = 0.f) {
+inline void Translate(CadFilledRegion& fr, double dx, double dy, double dz = 0.0) {
   for (std::size_t v = 0; v + 2 < fr.vertsXyz.size(); v += 3) {
     fr.vertsXyz[v] += dx;
     fr.vertsXyz[v + 1] += dy;

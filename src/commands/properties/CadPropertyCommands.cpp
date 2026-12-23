@@ -754,8 +754,8 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
   using QI = AppCommandState::QsInclude;
   using T  = SelectedEntity::Type;
 
-  float numVal = 0.f;
-  try { numVal = std::stof(cmd.qsValueBuf); } catch (...) { // NOLINT(bugprone-empty-catch) - non-numeric input; numVal stays 0, string comparison below still applies
+  double numVal = 0.0;
+  try { numVal = std::stod(cmd.qsValueBuf); } catch (...) { // NOLINT(bugprone-empty-catch) - non-numeric input; numVal stays 0, string comparison below still applies
   }
   const std::string strVal = cmd.qsValueBuf;
 
@@ -767,13 +767,15 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
     default:             return false;
     }
   };
-  auto matchNum = [&](float prop) -> bool {
+  // Within 1e-5 of the typed value counts as equal for every operator, so exactly one of Less than,
+  // Equals and Greater than holds: a computed length of 4.9999999999 is not "less than 5".
+  auto matchNum = [&](double prop) -> bool {
     switch (cmd.qsOperator) {
     case QO::SelectAll:     return true;
-    case QO::Equals:        return std::fabs(prop - numVal) < 1e-5f;
-    case QO::NotEquals:     return std::fabs(prop - numVal) >= 1e-5f;
-    case QO::LessThan:      return prop < numVal;
-    case QO::GreaterThan:   return prop > numVal;
+    case QO::Equals:        return std::fabs(prop - numVal) < 1e-5;
+    case QO::NotEquals:     return std::fabs(prop - numVal) >= 1e-5;
+    case QO::LessThan:      return prop < numVal - 1e-5;
+    case QO::GreaterThan:   return prop > numVal + 1e-5;
     }
     return false;
   };
@@ -879,7 +881,7 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
       } else if (e.type == T::Spline && e.index >= 0 && static_cast<size_t>(e.index) < cmd.drawing.cadSplines.size()) {
         len = spline::Length(cmd.drawing.cadSplines[static_cast<size_t>(e.index)]);
       }
-      return matchNum(static_cast<float>(len));
+      return matchNum(len);
     }
     case QP::Radius: {
       double r = 0.0;
@@ -889,7 +891,7 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
       } else if (e.type == T::Arc && (size_t)e.index < cmd.drawing.userArcs.size()) {
         r = cmd.drawing.userArcs[(size_t)e.index].r;
       }
-      return matchNum(static_cast<float>(r));
+      return matchNum(r);
     }
     case QP::Closed:
       if (e.type == T::Polyline && (size_t)e.index < cmd.drawing.userPolylineClosed.size()) {
@@ -928,13 +930,13 @@ void ExecuteQuickSelect(AppCommandState& cmd, std::vector<std::string>& log) {
     const SurveyPoint& sp = cmd.drawing.surveyPoints[(size_t)spi];
     switch (cmd.qsProperty) {
     case QP::Layer:       return matchStr(sp.layer);
-    case QP::Id:          return matchNum(static_cast<float>(sp.id));
+    case QP::Id:          return matchNum(sp.id);
     // ADR-054 Phase F made these `double` on SurveyPoint; `matchNum` compares against the float
     // parsed from the QUICKSELECT dialog's text box, so the narrowing is at the comparison and is
     // upstream's own (#447/#461), carried across the relocation rather than reverted by it.
-    case QP::Elevation:   return matchNum(static_cast<float>(sp.elevation));
-    case QP::Easting:     return matchNum(static_cast<float>(sp.easting));
-    case QP::Northing:    return matchNum(static_cast<float>(sp.northing));
+    case QP::Elevation:   return matchNum(sp.elevation);
+    case QP::Easting:     return matchNum(sp.easting);
+    case QP::Northing:    return matchNum(sp.northing);
     case QP::Description: return matchStr(sp.description);
     default:              return cmd.qsOperator == QO::SelectAll;
     }

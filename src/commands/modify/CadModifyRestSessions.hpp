@@ -87,18 +87,18 @@ class ArraySession final : public CommandSession {
   ArrayPhase phase = ArrayPhase::PickSelection;
   int cols = 0;
   int rows = 0;
-  float colSpacing = 0.f;
-  float rowSpacing = 0.f;
+  double colSpacing = 0.0;
+  double rowSpacing = 0.0;
   int levels = 1;
-  float levelSpacing = 0.f;
-  float anchorX = 0.f;
-  float anchorY = 0.f;
-  float anchorZ = 0.f;
-  float centerX = 0.f;
-  float centerY = 0.f;
-  float centerZ = 0.f;
+  double levelSpacing = 0.0;
+  double anchorX = 0.0;
+  double anchorY = 0.0;
+  double anchorZ = 0.0;
+  double centerX = 0.0;
+  double centerY = 0.0;
+  double centerZ = 0.0;
   int itemCount = 0;
-  float fillAngleDeg = 360.f;
+  double fillAngleDeg = 360.0;
   bool rotateItems = true;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Array; }
@@ -122,7 +122,7 @@ class LengthenSession final : public CommandSession {
   LengthenPhase phase = LengthenPhase::WaitSelectOrMode;
   SelectedEntity pendingEntity{};
   bool pendingNearFirst = false;
-  float pendingCurrentLength = 0.f;
+  double pendingCurrentLength = 0.0;
   bool pendingApplyOnValue = false;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Lengthen; }
@@ -183,8 +183,8 @@ class FilletSession final : public CommandSession {
   FilletPhase phase = FilletPhase::WaitFirstEntity;
   SelectedEntity firstEntity{};
   int firstPolySeg = -1;
-  float firstPickX = 0.f;
-  float firstPickY = 0.f;
+  double firstPickX = 0.0;
+  double firstPickY = 0.0;
   ray3d::Ray firstPickRay{};
   bool textAwaitingRadius = false;
   bool textAwaitingTrim = false;
@@ -211,8 +211,8 @@ class ChamferSession final : public CommandSession {
   ChamferPhase phase = ChamferPhase::WaitFirstEntity;
   SelectedEntity firstEntity{};
   int firstPolySeg = -1;
-  float firstPickX = 0.f;
-  float firstPickY = 0.f;
+  double firstPickX = 0.0;
+  double firstPickY = 0.0;
   bool textAwaitingFirstValue = false;
   bool textAwaitingSecondDist = false;
   bool textAwaitingAngle = false;
@@ -243,12 +243,12 @@ class TrimSession final : public CommandSession {
   /// Quick: a first fence point has been picked in empty space; the next click trims what the fence crosses.
   bool fence = false;
   double fenceX = 0.0, fenceY = 0.0;
-  float cutInfP1x = 0.f;
-  float cutInfP1y = 0.f;
-  float cutInfP1z = 0.f;
-  float cutInfP2x = 0.f;
-  float cutInfP2y = 0.f;
-  float cutInfP2z = 0.f;
+  double cutInfP1x = 0.0;
+  double cutInfP1y = 0.0;
+  double cutInfP1z = 0.0;
+  double cutInfP2x = 0.0;
+  double cutInfP2y = 0.0;
+  double cutInfP2z = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Trim; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -283,7 +283,7 @@ class OffsetSession final : public CommandSession {
   SelectedEntity entity{};
   bool hoverHighlightValid = false;
   SelectedEntity hoverEntity{};
-  float typedDistance = 0.f;
+  double typedDistance = 0.0;
   bool throughMode = false;
   int paperLayoutIndex = -1;
 

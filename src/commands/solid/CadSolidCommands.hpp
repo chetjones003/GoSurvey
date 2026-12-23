@@ -121,7 +121,7 @@ void CancelPressPullCommand(AppCommandState& st);
 
 /// A viewport click during PRESSPULL: confirms the target (SelectTarget) or commits at the
 /// cursor-resolved distance (WaitDistance).
-void SubmitPressPullViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitPressPullViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 /// Resolve what the cursor is currently worth as a push/pull distance and publish it on \p st as
 /// `pressPullDistPickValid` / `pressPullDistPick`. The same closest-approach-between-cursor-ray-and-
@@ -294,9 +294,9 @@ void StartPolysolidCommand(AppCommandState& st, std::vector<std::string>& log);
 bool HandlePolysolidTextInput(const std::string& line, AppCommandState& st,
                               std::vector<std::string>& log);
 /// Handle a viewport click: a path point, or — at the `O`bject prompt — the entity to sweep along.
-void SubmitPolysolidViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitPolysolidViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Convert the Line / Arc / Circle / Polyline under (\p wx, \p wy) into a wall, or say why not.
-void CadPolysolidConvertObjectAt(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void CadPolysolidConvertObjectAt(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Reset the path, keeping the remembered height, width and justification.
 void CancelPolysolidCommand(AppCommandState& st);
 /// The frame a polysolid is built in: the active UCS anchored at the first picked point. Exposed so
@@ -345,7 +345,7 @@ void CancelExtrudeCommand(AppCommandState& st);
 
 /// A viewport click during EXTRUDE: confirms the selection (SelectProfiles) or commits the solid at
 /// the cursor-resolved height (WaitHeight).
-void SubmitExtrudeViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitExtrudeViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 /// Resolve what the cursor is currently worth as an extrusion height and publish it on \p st as
 /// `extrudeHeightPickValid` / `extrudeHeightPick`. Domain logic, not viewport logic — it is the
@@ -418,7 +418,7 @@ void CancelRevolveCommand(AppCommandState& st);
 [[nodiscard]] std::string CadRevolvePromptText(const AppCommandState& st);
 [[nodiscard]] bool HandleRevolveTextInput(const std::string& line, AppCommandState& st,
                                           std::vector<std::string>& log);
-void SubmitRevolveViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitRevolveViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 /// The candidate solids the running REVOLVE command describes at \p angleDeg — for the live ghost
 /// and the commit. False (and \p out cleared) until a profile and both axis points are set.
@@ -458,7 +458,7 @@ void CancelSliceCommand(AppCommandState& st);
 [[nodiscard]] std::string CadSlicePromptText(const AppCommandState& st);
 [[nodiscard]] bool HandleSliceTextInput(const std::string& line, AppCommandState& st,
                                         std::vector<std::string>& log);
-void SubmitSliceViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitSliceViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 // SECTION (REQ-335 increment 2) — the same five entry points as SLICE above, because it is the same
 // gesture: choose solids, then define a plane. Increment 1 had none of these; it read the current
@@ -468,7 +468,7 @@ void CancelSectionCommand(AppCommandState& st);
 [[nodiscard]] std::string CadSectionPromptText(const AppCommandState& st);
 [[nodiscard]] bool HandleSectionTextInput(const std::string& line, AppCommandState& st,
                                           std::vector<std::string>& log);
-void SubmitSectionViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void SubmitSectionViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 
 // --- The section plane as a manipulable object (REQ-343, GitHub issue #479 acceptance 4-7) -----
 

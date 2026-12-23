@@ -54,9 +54,9 @@ struct DocumentDiagnosticSnapshot {
   };
 
   std::vector<double> userLinesFlat, userCirclesCxCyZR, userPolylineVerts, featureLineVerts;
-  std::vector<float> userCircleNormals;
-  std::vector<float> userPolylineVertsBulge;
-  std::vector<float> userPolylineVertsNormal;
+  std::vector<double> userCircleNormals;
+  std::vector<double> userPolylineVertsBulge;
+  std::vector<double> userPolylineVertsNormal;
   std::vector<int> userPolylineOffsets, featureLineOffsets;
   std::vector<Arc> userArcs;
   std::vector<Ellipse> userEllipses;

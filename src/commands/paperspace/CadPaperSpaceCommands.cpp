@@ -91,15 +91,15 @@ void DeletePaperLayout(AppCommandState& cmd, int idx) {
 }
 
 static void FitViewToSheet(AppCommandState& cmd, const PaperLayout& pl) {
-  const float sw = std::max(pl.sheetWidthIn(), 0.01f);
-  const float sh = std::max(pl.sheetHeightIn(), 0.01f);
+  const double sw = std::max(pl.sheetWidthIn(), 0.01);
+  const double sh = std::max(pl.sheetHeightIn(), 0.01);
   float aspect = 1.9f;
   if (cmd.viewportLastFbW > 0 && cmd.viewportLastFbH > 0)
     aspect = static_cast<float>(cmd.viewportLastFbW) / static_cast<float>(cmd.viewportLastFbH);
-  constexpr float margin = 1.15f;
+  constexpr double margin = 1.15;
   // Visible world (paper inches): height = 100/zoom, width = 100*aspect/zoom. Pick the binding fit.
-  const float zoomH = 100.f / (sh * margin);
-  const float zoomW = 100.f * aspect / (sw * margin);
+  const float zoomH = static_cast<float>(100.0 / (sh * margin));
+  const float zoomW = static_cast<float>(100.0 * aspect / (sw * margin));
   cmd.viewportZoom = std::min(zoomH, zoomW);
   cmd.viewportPanX = static_cast<double>(sw) * 0.5;  // pan = view center; center on the sheet
   cmd.viewportPanY = static_cast<double>(sh) * 0.5;
@@ -176,13 +176,13 @@ int AddViewport(AppCommandState& cmd, int layoutIdx) {
   if (layoutIdx < 0 || static_cast<size_t>(layoutIdx) >= cmd.drawing.paperLayouts.size())
     return -1;
   PaperLayout& L = cmd.drawing.paperLayouts[static_cast<size_t>(layoutIdx)];
-  const float sw = L.sheetWidthIn();
-  const float sh = L.sheetHeightIn();
+  const double sw = L.sheetWidthIn();
+  const double sh = L.sheetHeightIn();
   Viewport vp;
-  vp.paperWIn = sw * 0.7f;
-  vp.paperHIn = sh * 0.7f;
-  vp.paperXIn = (sw - vp.paperWIn) * 0.5f;
-  vp.paperYIn = (sh - vp.paperHIn) * 0.5f;
+  vp.paperWIn = sw * 0.7;
+  vp.paperHIn = sh * 0.7;
+  vp.paperXIn = (sw - vp.paperWIn) * 0.5;
+  vp.paperYIn = (sh - vp.paperHIn) * 0.5;
   // worldDocumentOrigin is ~the model centroid (the load/import rebase centers on it), so it makes a
   // sensible default viewport center; scale defaults to the drawing's plot scale.
   vp.modelCenterX = cmd.drawing.worldDocumentOriginX;
@@ -199,15 +199,15 @@ int AddViewport(AppCommandState& cmd, int layoutIdx) {
   return idx;
 }
 
-int AddViewportRect(AppCommandState& cmd, int layoutIdx, float x0In, float y0In, float x1In, float y1In) {
+int AddViewportRect(AppCommandState& cmd, int layoutIdx, double x0In, double y0In, double x1In, double y1In) {
   if (layoutIdx < 0 || static_cast<size_t>(layoutIdx) >= cmd.drawing.paperLayouts.size())
     return -1;
   PaperLayout& L = cmd.drawing.paperLayouts[static_cast<size_t>(layoutIdx)];
   Viewport vp;
   vp.paperXIn = std::min(x0In, x1In);
   vp.paperYIn = std::min(y0In, y1In);
-  vp.paperWIn = std::max(0.1f, std::fabs(x1In - x0In));
-  vp.paperHIn = std::max(0.1f, std::fabs(y1In - y0In));
+  vp.paperWIn = std::max(0.1, std::fabs(x1In - x0In));
+  vp.paperHIn = std::max(0.1, std::fabs(y1In - y0In));
   vp.modelCenterX = cmd.drawing.worldDocumentOriginX;
   vp.modelCenterY = cmd.drawing.worldDocumentOriginY;
   vp.scaleModelPerPaperIn = cmd.drawing.modelUnitsPerPlottedInch > 1.e-6f ? cmd.drawing.modelUnitsPerPlottedInch : 50.f;
@@ -305,7 +305,7 @@ void DeleteSelectedViewports(AppCommandState& cmd, std::vector<std::string>& log
   log.push_back("DELETE — removed " + std::to_string(n) + " viewport(s).");
 }
 
-void TranslateSelectedViewports(AppCommandState& cmd, float dxIn, float dyIn, bool copy,
+void TranslateSelectedViewports(AppCommandState& cmd, double dxIn, double dyIn, bool copy,
                                 std::vector<std::string>& log) {
   if (cmd.activeSpaceIndex < 0 || static_cast<size_t>(cmd.activeSpaceIndex) >= cmd.drawing.paperLayouts.size() ||
       cmd.selectedViewports.empty())
@@ -352,7 +352,7 @@ void StartPaperMoveCopyViewports(AppCommandState& cmd, bool copy, std::vector<st
   log.push_back(std::string(copy ? "COPY" : "MOVE") + " — specify base point (click or type X,Y). ESC to cancel.");
 }
 
-void FinishPaperMoveCopy(AppCommandState& st, float dxIn, float dyIn, std::vector<std::string>& log) {
+void FinishPaperMoveCopy(AppCommandState& st, double dxIn, double dyIn, std::vector<std::string>& log) {
   if (!st.selectedPaperEntities.empty())
     TranslateSelectedPaperEntities(st, dxIn, dyIn, st.paperMoveIsCopy, log);  // REQ-037
   if (!st.selectedViewports.empty())
@@ -360,8 +360,8 @@ void FinishPaperMoveCopy(AppCommandState& st, float dxIn, float dyIn, std::vecto
   st.paperMovePhase = 0;
 }
 
-void FinishPaperMirror(AppCommandState& st, float x2In, float y2In, std::vector<std::string>& log) {
-  if (std::hypot(x2In - st.paperMirrorP1XIn, y2In - st.paperMirrorP1YIn) < 1e-6f)
+void FinishPaperMirror(AppCommandState& st, double x2In, double y2In, std::vector<std::string>& log) {
+  if (std::hypot(x2In - st.paperMirrorP1XIn, y2In - st.paperMirrorP1YIn) < 1e-6)
     log.push_back("MIRROR — mirror line needs two distinct points; click again.");
   else
     MirrorSelectedPaperEntities(st, st.paperMirrorP1XIn, st.paperMirrorP1YIn, x2In, y2In, log);
@@ -473,9 +473,9 @@ void ClearPaperEntitySelection(AppCommandState& st) {
 void AppendScratchToPaperLayout(PaperLayout& L, const AppCommandState& scratch) {
   for (size_t i = 0; i < scratch.drawing.circleCount(); ++i) {
     const CadCircleRecord c = scratch.drawing.circle(i);
-    L.paperCircles.push_back(static_cast<float>(c.cx));
-    L.paperCircles.push_back(static_cast<float>(c.cy));
-    L.paperCircles.push_back(static_cast<float>(c.r));
+    L.paperCircles.push_back(c.cx);
+    L.paperCircles.push_back(c.cy);
+    L.paperCircles.push_back(c.r);
   }
   L.paperCircleAttrs.insert(L.paperCircleAttrs.end(), scratch.drawing.userCircleAttrs.begin(), scratch.drawing.userCircleAttrs.end());
   L.paperArcs.insert(L.paperArcs.end(), scratch.drawing.userArcs.begin(), scratch.drawing.userArcs.end());
@@ -489,12 +489,12 @@ void AppendScratchToPaperLayout(PaperLayout& L, const AppCommandState& scratch) 
     const int b = scratch.drawing.userPolylineOffsets[p + 1];
     for (int v = a; v < b; ++v) {
       const size_t base = static_cast<size_t>(v);
-      L.paperPolyVerts.push_back(static_cast<float>(scratch.drawing.vertex(base).x));
-      L.paperPolyVerts.push_back(static_cast<float>(scratch.drawing.vertex(base).y));
-      L.paperPolyVerts.push_back(static_cast<float>(scratch.drawing.vertex(base).z));
-      const float bg = static_cast<size_t>(v) < scratch.drawing.userPolylineVertsBulge.size()
+      L.paperPolyVerts.push_back(scratch.drawing.vertex(base).x);
+      L.paperPolyVerts.push_back(scratch.drawing.vertex(base).y);
+      L.paperPolyVerts.push_back(scratch.drawing.vertex(base).z);
+      const double bg = static_cast<size_t>(v) < scratch.drawing.userPolylineVertsBulge.size()
                            ? scratch.drawing.userPolylineVertsBulge[static_cast<size_t>(v)]
-                           : 0.f;
+                           : 0.0;
       L.paperPolyVertsBulge.push_back(bg);
     }
     L.paperPolyOffsets.push_back(L.paperPolyOffsets.back() + (b - a));
@@ -527,7 +527,7 @@ void AppendScratchToPaperLayout(PaperLayout& L, const AppCommandState& scratch) 
   L.paperSplineAttrs.insert(L.paperSplineAttrs.end(), scratch.drawing.cadSplineAttrs.begin(), scratch.drawing.cadSplineAttrs.end());
 }
 
-bool PickPaperEntityAt(const PaperLayout& L, float x, float y, float tolIn, PaperRef* out,
+bool PickPaperEntityAt(const PaperLayout& L, double x, double y, double tolIn, PaperRef* out,
                        const std::vector<CadBlockDefinition>* blockDefs) {
   assert(out != nullptr);
   // Kinds are tried in their priority order and, within a kind, newest first (topmost wins); the
@@ -537,8 +537,8 @@ bool PickPaperEntityAt(const PaperLayout& L, float x, float y, float tolIn, Pape
   for (int bi = static_cast<int>(L.paperBlockRefs.size()) - 1; bi >= 0; --bi) {
     const CadBlockRef& br = L.paperBlockRefs[static_cast<size_t>(bi)];
     bool hit = blockDefs && CadBlockHitWorld(*blockDefs, br, x, y, tolIn);
-    const float dx = x - br.xf.x;
-    const float dy = y - br.xf.y;
+    const double dx = x - br.xf.x;
+    const double dy = y - br.xf.y;
     if (!hit)
       hit = (dx * dx + dy * dy) <= tolIn * tolIn;
     if (hit) {
@@ -569,7 +569,7 @@ bool PickPaperEntityAt(const PaperLayout& L, float x, float y, float tolIn, Pape
     return true;
   // Text draws on top of the linework below it.
   for (int ti = static_cast<int>(L.paperTexts.size()) - 1; ti >= 0; --ti) {
-    float bx0, by0, bx1, by1;
+    double bx0, by0, bx1, by1;
     PaperTextBoundsIn(L.paperTexts[static_cast<size_t>(ti)], &bx0, &by0, &bx1, &by1);
     if (x >= bx0 - tolIn && x <= bx1 + tolIn && y >= by0 - tolIn && y <= by1 + tolIn) {
       *out = {PaperRef::Type::Text, ti};
@@ -702,16 +702,16 @@ void WritePaperEntityBack(const CadDrawingEntityStore& s, PaperLayout* L, const 
   switch (r.type) {
   case PaperRef::Type::Line: {
     const CadLineRecord ln = s.line(0);
-    const float v[6] = {static_cast<float>(ln.x0), static_cast<float>(ln.y0), static_cast<float>(ln.z0),
-                        static_cast<float>(ln.x1), static_cast<float>(ln.y1), static_cast<float>(ln.z1)};
+    const double v[6] = {ln.x0, ln.y0, ln.z0,
+                        static_cast<double>(ln.x1), ln.y1, ln.z1};
     std::copy(v, v + 6, L->paperLines.begin() + static_cast<std::ptrdiff_t>(i * 6));
     return;
   }
   case PaperRef::Type::Circle: {
     const CadCircleRecord c = s.circle(0);
-    L->paperCircles[i * 3] = static_cast<float>(c.cx);
-    L->paperCircles[i * 3 + 1] = static_cast<float>(c.cy);
-    L->paperCircles[i * 3 + 2] = static_cast<float>(c.r);
+    L->paperCircles[i * 3] = c.cx;
+    L->paperCircles[i * 3 + 1] = c.cy;
+    L->paperCircles[i * 3 + 2] = c.r;
     return;
   }
   case PaperRef::Type::Arc:      L->paperArcs[i] = s.userArcs[0]; return;
@@ -721,9 +721,9 @@ void WritePaperEntityBack(const CadDrawingEntityStore& s, PaperLayout* L, const 
     for (int k = 0; k < s.userPolylineOffsets[1]; ++k) {
       const CadPolyVertex pv = s.vertex(static_cast<size_t>(k));
       const size_t at = static_cast<size_t>(v0 + k);
-      L->paperPolyVerts[at * 3] = static_cast<float>(pv.x);
-      L->paperPolyVerts[at * 3 + 1] = static_cast<float>(pv.y);
-      L->paperPolyVerts[at * 3 + 2] = static_cast<float>(pv.z);
+      L->paperPolyVerts[at * 3] = pv.x;
+      L->paperPolyVerts[at * 3 + 1] = pv.y;
+      L->paperPolyVerts[at * 3 + 2] = pv.z;
       if (at < L->paperPolyVertsBulge.size())
         L->paperPolyVertsBulge[at] = s.userPolylineVertsBulge[static_cast<size_t>(k)];
     }
@@ -763,11 +763,11 @@ PaperRef AppendPaperEntity(const CadDrawingEntityStore& s, PaperLayout* L, const
   pad(L->paperPointAttrs, L->paperPoints.size());
   switch (r.type) {
   case PaperRef::Type::Line:
-    L->paperLines.insert(L->paperLines.end(), 6, 0.f);
+    L->paperLines.insert(L->paperLines.end(), 6, 0.0);
     L->paperLineAttrs.push_back(attrs);
     break;
   case PaperRef::Type::Circle:
-    L->paperCircles.insert(L->paperCircles.end(), 3, 0.f);
+    L->paperCircles.insert(L->paperCircles.end(), 3, 0.0);
     L->paperCircleAttrs.push_back(attrs);
     break;
   case PaperRef::Type::Arc:
@@ -782,8 +782,8 @@ PaperRef AppendPaperEntity(const CadDrawingEntityStore& s, PaperLayout* L, const
     if (L->paperPolyOffsets.empty())
       L->paperPolyOffsets.push_back(0);
     const int n = s.userPolylineOffsets[1];
-    L->paperPolyVerts.insert(L->paperPolyVerts.end(), static_cast<size_t>(n) * 3, 0.f);
-    L->paperPolyVertsBulge.resize(L->paperPolyVerts.size() / 3, 0.f);
+    L->paperPolyVerts.insert(L->paperPolyVerts.end(), static_cast<size_t>(n) * 3, 0.0);
+    L->paperPolyVertsBulge.resize(L->paperPolyVerts.size() / 3, 0.0);
     L->paperPolyOffsets.push_back(L->paperPolyOffsets.back() + n);
     L->paperPolyClosed.push_back(s.userPolylineClosed[0]);
     L->paperPolyAttrs.push_back(attrs);
@@ -903,7 +903,7 @@ void TransformSelectedPaper(AppCommandState& st, PaperLayout* L, const GoSurvey:
 
 }  // namespace
 
-void TranslateSelectedPaperEntities(AppCommandState& st, float dxIn, float dyIn, bool copy,
+void TranslateSelectedPaperEntities(AppCommandState& st, double dxIn, double dyIn, bool copy,
                                     std::vector<std::string>& log, bool pushUndo) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L || st.selectedPaperEntities.empty())
@@ -916,7 +916,7 @@ void TranslateSelectedPaperEntities(AppCommandState& st, float dxIn, float dyIn,
   log.push_back(copy ? "COPY — duplicated paper object(s)." : "MOVE — moved paper object(s).");
 }
 
-void RotateSelectedPaperEntities(AppCommandState& st, float baseX, float baseY, float angRad,
+void RotateSelectedPaperEntities(AppCommandState& st, double baseX, double baseY, double angRad,
                                  std::vector<std::string>& log, bool pushUndo) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L || st.selectedPaperEntities.empty())
@@ -935,7 +935,7 @@ void RotateSelectedPaperEntities(AppCommandState& st, float baseX, float baseY, 
 /// surface to ask a Y/N question through — the same reason paper ROTATE has no copy mode at all.
 /// Recorded as a scoped simplification in TASK-094, not a silent gap: extending paper space with an
 /// erase-source toggle is separate future scope if a user asks for it.
-void MirrorSelectedPaperEntities(AppCommandState& st, float x0In, float y0In, float x1In, float y1In,
+void MirrorSelectedPaperEntities(AppCommandState& st, double x0In, double y0In, double x1In, double y1In,
                                  std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L || st.selectedPaperEntities.empty())
@@ -1135,7 +1135,7 @@ int CopyPaperLayout(AppCommandState& cmd, int layoutIdx, const std::string& requ
 /// (issue #1700 phase 6) with the selection's crossing box as the window, so a paper insert,
 /// multileader, spline or table stretches by the same AutoCAD rules as in model space. With no box
 /// (a click selection) the objects move whole, exactly as MOVE moves them.
-void ApplyStretchToPaperSelection(AppCommandState& st, float dxIn, float dyIn, std::vector<std::string>& log) {
+void ApplyStretchToPaperSelection(AppCommandState& st, double dxIn, double dyIn, std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L || st.selectedPaperEntities.empty())
     return;
@@ -1145,11 +1145,11 @@ void ApplyStretchToPaperSelection(AppCommandState& st, float dxIn, float dyIn, s
     TransformSelectedPaper(st, L, GoSurvey::Document::SimilarityTransform::Translation({dxIn, dyIn, 0.0}), false,
                            "STRETCH", log);
   } else {
-    const float mnX = st.paperSelBoxLastMnXIn, mxX = st.paperSelBoxLastMxXIn;
-    const float mnY = st.paperSelBoxLastMnYIn, mxY = st.paperSelBoxLastMxYIn;
+    const double mnX = st.paperSelBoxLastMnXIn, mxX = st.paperSelBoxLastMxXIn;
+    const double mnY = st.paperSelBoxLastMnYIn, mxY = st.paperSelBoxLastMxYIn;
     GoSurvey::Document::StretchWindow w;
     w.contains = [&](const ray3d::Vec3& p) {
-      return PointInsideClosedRect(static_cast<float>(p.x), static_cast<float>(p.y), mnX, mxX, mnY, mxY);
+      return PointInsideClosedRect(p.x, p.y, mnX, mxX, mnY, mxY);
     };
     w.delta = {dxIn, dyIn, 0.0};
     for (const PaperRef& r : st.selectedPaperEntities) {
@@ -1168,12 +1168,12 @@ void ApplyStretchToPaperSelection(AppCommandState& st, float dxIn, float dyIn, s
 // #764 — paper-space SCALE: uniform scale of the selected paper entities about (baseX, baseY), all in
 // paper inches. Model-space SCALE only ever sees the model selection, so before this a paper SCALE
 // restarted at "click objects" and changed nothing on the sheet. Viewports are not scaled here.
-void ScaleSelectedPaperEntities(AppCommandState& st, float baseX, float baseY, float factor,
+void ScaleSelectedPaperEntities(AppCommandState& st, double baseX, double baseY, double factor,
                                 std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L || st.selectedPaperEntities.empty())
     return;
-  if (!(factor > 0.f) || !std::isfinite(factor)) {
+  if (!(factor > 0.0) || !std::isfinite(factor)) {
     log.push_back("SCALE — scale factor must be a positive finite number.");
     return;
   }
@@ -1339,7 +1339,7 @@ namespace {
 /// Accepts "1:N" / "N:1" ratio notation (model:paper, matching the scale list's own sense) or a
 /// bare positive number read directly as model units per plotted inch. Returns false if \p raw
 /// parses as neither.
-bool ParseTypedVpScale(const std::string& raw, int insUnits, float& outMup) {
+bool ParseTypedVpScale(const std::string& raw, int insUnits, double& outMup) {
   const std::string s = StringUtil::trimCopy(raw);
   if (s.empty())
     return false;
@@ -1351,7 +1351,7 @@ bool ParseTypedVpScale(const std::string& raw, int insUnits, float& outMup) {
       if (paperPart <= 0.0 || modelPart <= 0.0)
         return false;
       const double ratio = modelPart / paperPart;  // model units per one paper unit
-      outMup = static_cast<float>(PlotScaleUnitsAreMetric(insUnits)
+      outMup = static_cast<double>(PlotScaleUnitsAreMetric(insUnits)
                                        ? MetricPlotScaleUnitsPerInch(insUnits) * ratio
                                        : (insUnits == 1 ? 12.0 : 1.0) * ratio);
       return true;
@@ -1359,7 +1359,7 @@ bool ParseTypedVpScale(const std::string& raw, int insUnits, float& outMup) {
     const double v = std::stod(s);
     if (v <= 0.0)
       return false;
-    outMup = static_cast<float>(v);
+    outMup = v;
     return true;
   } catch (const std::exception&) {
     return false;
@@ -1386,7 +1386,7 @@ void HandleVpscaleCommand(const std::string& args, AppCommandState& st, std::vec
                   ". Usage: VPSCALE 1:20, or VPSCALE 50.");
     return;
   }
-  float mup = 0.f;
+  double mup = 0.0;
   if (!ParseTypedVpScale(typed, st.drawing.drawingInsUnits, mup)) {
     log.push_back("VPSCALE - could not read \"" + typed + "\" as a scale. Use 1:N (e.g. 1:20) or a "
                   "plain number of model units per plotted inch.");
@@ -1414,8 +1414,8 @@ void HandleVpMatchScaleCommand(const std::string& args, AppCommandState& st, std
     log.push_back("VPMATCHSCALE - unknown drawing scale \"" + name + "\".");
     return;
   }
-  const float modelPerPaperIn = CadAnnotationScaleModelUnitsPerPlottedInch(*scaleIt);
-  if (!(modelPerPaperIn > 1.e-6f) || !std::isfinite(modelPerPaperIn)) {
+  const double modelPerPaperIn = CadAnnotationScaleModelUnitsPerPlottedInch(*scaleIt);
+  if (!(modelPerPaperIn > 1.0e-6) || !std::isfinite(modelPerPaperIn)) {
     log.push_back("VPMATCHSCALE - drawing scale \"" + name + "\" has an invalid ratio.");
     return;
   }

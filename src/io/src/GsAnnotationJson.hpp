@@ -50,7 +50,7 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["kind"] = AnnotationKindTag(a.kind);
   o["insX"] = a.insX;
   o["insY"] = a.insY;
-  if (a.insZ != 0.f)
+  if (a.insZ != 0.0)
     o["insZ"] = a.insZ;
   o["plottedHeightInches"] = a.plottedHeightInches;
   o["rotationRad"] = a.rotationRad;
@@ -63,7 +63,7 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   o["boxMaxY"] = a.boxMaxY;
   if (a.kind == CadAnnotation::Kind::Mtext && a.mtextAttach != 1)
     o["mtextAttach"] = a.mtextAttach;
-  if (a.kind == CadAnnotation::Kind::Mtext && a.mtextBaselineSpacing != 1.4f)
+  if (a.kind == CadAnnotation::Kind::Mtext && a.mtextBaselineSpacing != 1.4)
     o["mtextBaselineSpacing"] = a.mtextBaselineSpacing;
   if (a.kind == CadAnnotation::Kind::Mtext && a.mtextExactSpacing)
     o["mtextExactSpacing"] = true;
@@ -80,7 +80,7 @@ inline void CadAnnotationToJson(const CadAnnotation& a, nlohmann::json& o) {
   if (!a.dimensionStyleName.empty())
     o["dimensionStyleName"] = a.dimensionStyleName;
   if (!a.dimensionTextOverride.empty()) o["dimensionTextOverride"] = a.dimensionTextOverride;
-  if (a.obliqueDeg != 0.f)
+  if (a.obliqueDeg != 0.0)
     o["obliqueDeg"] = a.obliqueDeg;
   if (a.ovFont)
     o["ovFont"] = true;
@@ -155,9 +155,9 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
     const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
     const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
     if (std::isfinite(len) && len > 0.5 && len < 2.0) {
-      a.nx = static_cast<float>(nx / len);
-      a.ny = static_cast<float>(ny / len);
-      a.nz = static_cast<float>(nz / len);
+      a.nx = nx / len;
+      a.ny = ny / len;
+      a.nz = nz / len;
     }
   }
   a.text = o.value("text", a.text);
@@ -166,8 +166,8 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
   a.boxMaxX = o.value("boxMaxX", a.boxMaxX);
   a.boxMaxY = o.value("boxMaxY", a.boxMaxY);
   a.mtextAttach = o.value("mtextAttach", a.mtextAttach);
-  const float spacing = o.value("mtextBaselineSpacing", a.mtextBaselineSpacing);
-  if (std::isfinite(spacing) && spacing > 0.f) a.mtextBaselineSpacing = spacing;
+  const double spacing = o.value("mtextBaselineSpacing", a.mtextBaselineSpacing);
+  if (std::isfinite(spacing) && spacing > 0.0) a.mtextBaselineSpacing = spacing;
   a.mtextExactSpacing = o.value("mtextExactSpacing", false);
   a.fontFamily = o.value("fontFamily", a.fontFamily);
   a.bold = o.value("bold", a.bold);
@@ -244,7 +244,7 @@ inline CadAnnotation CadAnnotationFromJson(const nlohmann::json& o) {
 inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
   o["insX"] = t.insX;
   o["insY"] = t.insY;
-  if (t.insZ != 0.f)
+  if (t.insZ != 0.0)
     o["insZ"] = t.insZ;
   o["width"] = t.width;
   o["height"] = t.height;
@@ -297,9 +297,9 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
     const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
     const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
     if (std::isfinite(len) && len > 0.5 && len < 2.0) {
-      t.nx = static_cast<float>(nx / len);
-      t.ny = static_cast<float>(ny / len);
-      t.nz = static_cast<float>(nz / len);
+      t.nx = nx / len;
+      t.ny = ny / len;
+      t.nz = nz / len;
     }
   }
   t.localYFlipped = o.value("localYFlipped", t.localYFlipped);
@@ -325,8 +325,8 @@ inline void CadTableToJson(const CadTable& t, nlohmann::json& o) {
     t.pointSplit.maxRows = std::max(0, split->value("maxRows", 0));
     t.pointSplit.stack = std::max(0, split->value("stack", 0));
     t.pointSplit.tileAcross = split->value("tileAcross", true);
-    const float gap = split->value("gap", 0.f);
-    t.pointSplit.gap = std::isfinite(gap) ? std::max(0.f, gap) : 0.f;
+    const double gap = split->value("gap", 0.0);
+    t.pointSplit.gap = std::isfinite(gap) ? std::max(0.0, gap) : 0.0;
   }
   t.surveyPointPrecision = o.value("surveyPointPrecision", t.surveyPointPrecision);
   t.surfaceLegendForId = o.value("surfaceLegendForId", t.surfaceLegendForId);

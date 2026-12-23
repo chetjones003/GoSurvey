@@ -93,10 +93,10 @@ class PolylineSession final : public CommandSession {
   double firstY = 0.0;
   std::uint32_t draftSegments = 0;
   std::vector<double> draftVerts;  ///< x,y,z per vertex; double like userPolylineVerts (ADR-054)
-  std::vector<float> draftBulge;
+  std::vector<double> draftBulge;
   bool arcMode = false;
-  float arcRadius = 0.f;
-  float arcAngleDeg = 0.f;
+  double arcRadius = 0.0;
+  double arcAngleDeg = 0.0;
   bool arcAngleValid = false;
   SegmentAngleState angle;
 
@@ -115,9 +115,9 @@ class CircleSession final : public CommandSession {
  public:
   CircleStyle style = CircleStyle::CenterRadius;
   CirclePhase phase = CirclePhase::WaitCenterOrMode;
-  float cx = 0.f, cy = 0.f, cz = 0.f;
-  float c3p1x = 0.f, c3p1y = 0.f, c3p1z = 0.f;
-  float c3p2x = 0.f, c3p2y = 0.f, c3p2z = 0.f;
+  double cx = 0.0, cy = 0.0, cz = 0.0;
+  double c3p1x = 0.0, c3p1y = 0.0, c3p1z = 0.0;
+  double c3p2x = 0.0, c3p2y = 0.0, c3p2z = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Circle; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -135,8 +135,8 @@ class CircleSession final : public CommandSession {
 class ArcSession final : public CommandSession {
  public:
   ArcPhase phase = ArcPhase::WaitStart;
-  float ax = 0.f, ay = 0.f, az = 0.f;
-  float bx = 0.f, by = 0.f, bz = 0.f;
+  double ax = 0.0, ay = 0.0, az = 0.0;
+  double bx = 0.0, by = 0.0, bz = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Arc; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -151,8 +151,8 @@ class ArcSession final : public CommandSession {
 class EllipseSession final : public CommandSession {
  public:
   EllipsePhase phase = EllipsePhase::WaitCenter;
-  float cx = 0.f, cy = 0.f, cz = 0.f;
-  float majEx = 0.f, majEy = 0.f, majEz = 0.f;
+  double cx = 0.0, cy = 0.0, cz = 0.0;
+  double majEx = 0.0, majEy = 0.0, majEz = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Ellipse; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -167,7 +167,7 @@ class EllipseSession final : public CommandSession {
 class RectSession final : public CommandSession {
  public:
   RectPhase phase = RectPhase::WaitFirstCorner;
-  float x1 = 0.f, y1 = 0.f;
+  double x1 = 0.0, y1 = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Rect; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -182,8 +182,8 @@ class RectSession final : public CommandSession {
 /// The rectangle RECT draws between two opposite corners, as counter-clockwise storage-space corners,
 /// with its sides along the active UCS axes (a drawing under the WCS, a paper sheet and a tilted work
 /// plane use the storage axes). The commit and the preview both read this. False when it has no area.
-[[nodiscard]] bool CadRectCorners(const AppCommandState& st, float x1, float y1, float x2, float y2, float outX[4],
-                                  float outY[4], double* length, double* width);
+[[nodiscard]] bool CadRectCorners(const AppCommandState& st, double x1, double y1, double x2, double y2, double outX[4],
+                                  double outY[4], double* length, double* width);
 
 class SplineSession final : public CommandSession {
  public:
@@ -222,12 +222,12 @@ class HatchSession final : public CommandSession {
 
 class TextSession final : public CommandSession {
  public:
-  explicit TextSession(float defaultHeight = 1.f) : heightDraft(defaultHeight) {}
+  explicit TextSession(double defaultHeight = 1.0) : heightDraft(defaultHeight) {}
 
   TextCmdPhase phase = TextCmdPhase::WaitInsertion;
-  float insX = 0.f, insY = 0.f;
-  float heightDraft = 1.f;
-  float rotDraft = 0.f;
+  double insX = 0.0, insY = 0.0;
+  double heightDraft = 1.0;
+  double rotDraft = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Text; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -242,8 +242,8 @@ class TextSession final : public CommandSession {
 class MtextSession final : public CommandSession {
  public:
   MtextPhase phase = MtextPhase::WaitCorner1;
-  float x1 = 0.f, y1 = 0.f;
-  float x2 = 0.f, y2 = 0.f;
+  double x1 = 0.0, y1 = 0.0;
+  double x2 = 0.0, y2 = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Mtext; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -259,7 +259,7 @@ class MtextSession final : public CommandSession {
 class MleaderSession final : public CommandSession {
  public:
   MleaderPhase phase = MleaderPhase::WaitArrowTip;
-  float tipX = 0.f, tipY = 0.f, tipZ = 0.f;
+  double tipX = 0.0, tipY = 0.0, tipZ = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Mleader; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;
@@ -299,7 +299,7 @@ class DimSession final : public CommandSession {
   double e2x = 0.0, e2y = 0.0;
   bool linearDraftVertical = false;
   bool linearOrientUserLock = false;
-  float lockCursorWx = 0.f, lockCursorWy = 0.f;
+  double lockCursorWx = 0.0, lockCursorWy = 0.0;
   /// DIMLINEAR Rotated (AutoCAD's R option): a fixed angle for the dimension line, in radians.
   bool linearRotated = false;
   double linearRotationRad = 0.0;
@@ -315,7 +315,7 @@ class DimSession final : public CommandSession {
     e1x = e1y = e2x = e2y = 0.0;
     linearDraftVertical = false;
     linearOrientUserLock = false;
-    lockCursorWx = lockCursorWy = 0.f;
+    lockCursorWx = lockCursorWy = 0.0;
     linearRotated = false;
     linearRotationRad = 0.0;
     awaitingRotationAngle = false;
@@ -388,7 +388,7 @@ class DistSession final : public CommandSession {
  public:
   DistPhase phase = DistPhase::WaitFrom;
   double fromX = 0.0, fromY = 0.0;  ///< local; double so DIST reads the true distance (ADR-054)
-  float fromZ = 0.f;
+  double fromZ = 0.0;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::Dist; }
   [[nodiscard]] StepDescriptor currentStep(const AppCommandState& st) const override;

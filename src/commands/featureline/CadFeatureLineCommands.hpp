@@ -11,7 +11,7 @@ bool SubmitFeatureLineVertex(AppCommandState& st, double x, double y, bool isEle
 bool SubmitFeatureLinePoint(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 
 /// Resolve the point held by \ref SubmitFeatureLinePoint at elevation \p z and add it to the draft.
-void CommitFeatureLinePendingPoint(AppCommandState& st, float z, std::vector<std::string>& log);
+void CommitFeatureLinePendingPoint(AppCommandState& st, double z, std::vector<std::string>& log);
 
 /// Commit the feature-line draft into the store as one entity. \p closed joins last vertex to first.
 void CommitFeatureLineDraft(AppCommandState& st, bool closed, std::vector<std::string>& log);
@@ -30,7 +30,7 @@ bool BuildFeatureLineElevTable(const AppCommandState& st, int fi, std::vector<Fe
 void SampleFeatureLinePath(const DrawingContent& drawing, size_t lineIndex,
                            std::vector<ray3d::Vec3>& path);
 
-bool SetFeatureLinePointElevation(AppCommandState& st, int flNumber, int pointNumber, float elevation,
+bool SetFeatureLinePointElevation(AppCommandState& st, int flNumber, int pointNumber, double elevation,
                                   std::vector<std::string>& log);
 /// Sets the grade of the segment AHEAD, which moves the NEXT point and leaves this one alone.
 bool SetFeatureLineGradeAhead(AppCommandState& st, int flNumber, int pointNumber, double gradePct,
@@ -39,10 +39,10 @@ bool SetFeatureLineGradeAhead(AppCommandState& st, int flNumber, int pointNumber
 bool SetFeatureLineGradeBack(AppCommandState& st, int flNumber, int pointNumber, double gradePct,
                              std::vector<std::string>& log);
 /// Raises (or, with a negative delta, lowers) every point of the feature line as a set.
-bool RaiseFeatureLineElevations(AppCommandState& st, int flNumber, float delta,
+bool RaiseFeatureLineElevations(AppCommandState& st, int flNumber, double delta,
                                 std::vector<std::string>& log);
 /// Adds an elevation point at plan \p station, interpolating its position so it lies ON the line.
-bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double station, float elevation,
+bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double station, double elevation,
                                      std::vector<std::string>& log);
 /// Removes an elevation point. Refuses a PI — that is geometry editing, not an elevation edit.
 bool DeleteFeatureLineElevationPoint(AppCommandState& st, int flNumber, int pointNumber,

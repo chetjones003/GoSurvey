@@ -6,7 +6,7 @@
 /// without a GL context or the GUI stack, which is the standing lesson of TASK-035 §11 and the same
 /// reason `curveintersect`, `gltfimport` and `benchscene` live here.
 ///
-/// **Predicates run in `double`, storage stays `float`** (ADR-028 (d)). Orientation and in-circle
+/// **Predicates and storage are both `double`** (ADR-028 (d), ADR-054). Orientation and in-circle
 /// are the classic float-instability case: a sign flip does not produce a slightly wrong triangle,
 /// it produces a wrong *topology* — a visibly bad face, or an edge-flip loop that never terminates.
 /// REQ-101's ±0.01 ft leaves no margin to absorb that, so coordinates are widened at the predicate

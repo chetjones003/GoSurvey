@@ -19,10 +19,10 @@ namespace stepengine {
 
 namespace {
 
-void FinishScaleTransform(AppCommandState& st, float bx, float by, float bz, float scaleFactor,
+void FinishScaleTransform(AppCommandState& st, double bx, double by, double bz, double scaleFactor,
                           std::vector<std::string>& log) {
   PushUndoSnapshot(st, "Scale");
-  const float s = std::max(scaleFactor, 1e-6f);
+  const double s = std::max(scaleFactor, 1e-6);
   ApplyUniformScaleAboutBase(st, bx, by, bz, s, log);
   EndSession(st);
   log.push_back("SCALE complete.");
@@ -109,9 +109,9 @@ StepSubmitResult MoveCopySession::onText(AppCommandState& st, const std::string&
                                          std::vector<std::string>& log) {
   const char* verb = isCopy ? "COPY" : "MOVE";
   if (phase == ModifyPhase::NeedBase) {
-    float bx = 0.f, by = 0.f, bwz = 0.f;
+    double bx = 0.0, by = 0.0, bwz = 0.0;
     bool consumed = false;
-    if (!ResolveTypedModifyPoint(st, trimmedLine, false, 0.f, 0.f, 0.f, verb, &bx, &by, &bwz, &consumed, log))
+    if (!ResolveTypedModifyPoint(st, trimmedLine, false, 0.0, 0.0, 0.0, verb, &bx, &by, &bwz, &consumed, log))
       return consumed ? StepSubmitResult::Handled : StepSubmitResult::Unparsed;
     baseX = bx;
     baseY = by;
@@ -122,13 +122,13 @@ StepSubmitResult MoveCopySession::onText(AppCommandState& st, const std::string&
     return StepSubmitResult::Handled;
   }
   if (phase == ModifyPhase::NeedDestination) {
-    float px = 0.f, py = 0.f, dwz = 0.f;
+    double px = 0.0, py = 0.0, dwz = 0.0;
     bool consumed = false;
     if (!ResolveTypedModifyPoint(st, trimmedLine, true, baseX, baseY, baseZ, verb, &px, &py, &dwz, &consumed, log))
       return consumed ? StepSubmitResult::Handled : StepSubmitResult::Unparsed;
-    const float dx = px - baseX;
-    const float dy = py - baseY;
-    const float dz = dwz - baseZ;
+    const double dx = px - baseX;
+    const double dy = py - baseY;
+    const double dz = dwz - baseZ;
     PushUndoSnapshot(st, isCopy ? "Copy" : "Move");
     if (isCopy) {
       FinalizeCopyTranslation(st, dx, dy, dz, log);
@@ -152,17 +152,17 @@ void MoveCopySession::onViewportPick(AppCommandState& st, const StepPickInput& p
     return;
   }
   if (phase == ModifyPhase::NeedBase) {
-    baseX = static_cast<float>(pick.localX);
-    baseY = static_cast<float>(pick.localY);
+    baseX = pick.localX;
+    baseY = pick.localY;
     baseZ = CadCommitElevation(st);
     phase = ModifyPhase::NeedDestination;
     log.push_back(isCopy ? "COPY — destination:" : "MOVE — destination:");
     return;
   }
   if (phase == ModifyPhase::NeedDestination) {
-    const float dx = static_cast<float>(pick.localX - baseX);
-    const float dy = static_cast<float>(pick.localY - baseY);
-    const float dz = CadCommitElevation(st) - baseZ;
+    const double dx = pick.localX - baseX;
+    const double dy = pick.localY - baseY;
+    const double dz = CadCommitElevation(st) - baseZ;
     PushUndoSnapshot(st, isCopy ? "Copy" : "Move");
     if (isCopy) {
       FinalizeCopyTranslation(st, dx, dy, dz, log);
@@ -204,9 +204,9 @@ StepDescriptor StretchSession::currentStep(const AppCommandState&) const {
 StepSubmitResult StretchSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                         std::vector<std::string>& log) {
   if (phase == ModifyPhase::NeedBase) {
-    float bx = 0.f, by = 0.f, bwz = 0.f;
+    double bx = 0.0, by = 0.0, bwz = 0.0;
     bool consumed = false;
-    if (!ResolveTypedModifyPoint(st, trimmedLine, false, 0.f, 0.f, 0.f, "STRETCH", &bx, &by, &bwz, &consumed, log))
+    if (!ResolveTypedModifyPoint(st, trimmedLine, false, 0.0, 0.0, 0.0, "STRETCH", &bx, &by, &bwz, &consumed, log))
       return consumed ? StepSubmitResult::Handled : StepSubmitResult::Unparsed;
     baseX = bx;
     baseY = by;
@@ -216,14 +216,14 @@ StepSubmitResult StretchSession::onText(AppCommandState& st, const std::string& 
     return StepSubmitResult::Handled;
   }
   if (phase == ModifyPhase::NeedDestination) {
-    float px = 0.f, py = 0.f, dwz = 0.f;
+    double px = 0.0, py = 0.0, dwz = 0.0;
     bool consumed = false;
     if (!ResolveTypedModifyPoint(st, trimmedLine, true, baseX, baseY, baseZ, "STRETCH", &px, &py, &dwz, &consumed,
                                  log))
       return consumed ? StepSubmitResult::Handled : StepSubmitResult::Unparsed;
-    const float dx = px - baseX;
-    const float dy = py - baseY;
-    const float dz = dwz - baseZ;
+    const double dx = px - baseX;
+    const double dy = py - baseY;
+    const double dz = dwz - baseZ;
     PushUndoSnapshot(st, "Stretch");
     ApplyStretchToSelection(st, dx, dy, dz, rectMnX, rectMxX, rectMnY, rectMxY, rectInUcsPlane, log);
     phase = ModifyPhase::NeedBase;
@@ -237,16 +237,16 @@ void StretchSession::onViewportPick(AppCommandState& st, const StepPickInput& pi
                                     std::vector<std::string>& log) {
   if (phase == ModifyPhase::PickSelection) {
     if (st.selBoxWaitingSecond) {
-      const float ax = st.selBoxAnchorX;
-      const float ay = st.selBoxAnchorY;
-      const float az = st.selBoxAnchorZ;
+      const double ax = st.selBoxAnchorX;
+      const double ay = st.selBoxAnchorY;
+      const double az = st.selBoxAnchorZ;
       FinishSelectionBox(st, pick.localX, pick.localY, pick.windowSelectionSubtract,
                          pick.fenceLeftToRightWindowMode, true, log);
       if (CadWorkPlaneIsWorldXy(st)) {
-        rectMnX = static_cast<float>(std::min<double>(ax, pick.localX));
-        rectMxX = static_cast<float>(std::max<double>(ax, pick.localX));
-        rectMnY = static_cast<float>(std::min<double>(ay, pick.localY));
-        rectMxY = static_cast<float>(std::max<double>(ay, pick.localY));
+        rectMnX = std::min<double>(ax, pick.localX);
+        rectMxX = std::max<double>(ax, pick.localX);
+        rectMnY = std::min<double>(ay, pick.localY);
+        rectMxY = std::max<double>(ay, pick.localY);
         rectInUcsPlane = false;
       } else {
         const ucs::Ucs frame = CadActiveUcsStorage(st);
@@ -254,10 +254,10 @@ void StretchSession::onViewportPick(AppCommandState& st, const StepPickInput& pi
             frame, {static_cast<double>(ax), static_cast<double>(ay), static_cast<double>(az)});
         const ucs::Point2D c2 = ucs::WorldToPlane(
             frame, {pick.localX, pick.localY, static_cast<double>(st.uiCursorWorldZ)});
-        rectMnX = static_cast<float>(std::min(c1.x, c2.x));
-        rectMxX = static_cast<float>(std::max(c1.x, c2.x));
-        rectMnY = static_cast<float>(std::min(c1.y, c2.y));
-        rectMxY = static_cast<float>(std::max(c1.y, c2.y));
+        rectMnX = std::min(c1.x, c2.x);
+        rectMxX = std::max(c1.x, c2.x);
+        rectMnY = std::min(c1.y, c2.y);
+        rectMxY = std::max(c1.y, c2.y);
         rectInUcsPlane = true;
       }
       if (st.selection.empty() && st.selectedSurveyPointIndices.empty()) {
@@ -270,17 +270,17 @@ void StretchSession::onViewportPick(AppCommandState& st, const StepPickInput& pi
     return;
   }
   if (phase == ModifyPhase::NeedBase) {
-    baseX = static_cast<float>(pick.localX);
-    baseY = static_cast<float>(pick.localY);
+    baseX = pick.localX;
+    baseY = pick.localY;
     baseZ = CadCommitElevation(st);
     phase = ModifyPhase::NeedDestination;
     log.push_back("STRETCH — destination:");
     return;
   }
   if (phase == ModifyPhase::NeedDestination) {
-    const float dx = static_cast<float>(pick.localX - baseX);
-    const float dy = static_cast<float>(pick.localY - baseY);
-    const float dz = CadCommitElevation(st) - baseZ;
+    const double dx = pick.localX - baseX;
+    const double dy = pick.localY - baseY;
+    const double dz = CadCommitElevation(st) - baseZ;
     PushUndoSnapshot(st, "Stretch");
     ApplyStretchToSelection(st, dx, dy, dz, rectMnX, rectMxX, rectMnY, rectMxY, rectInUcsPlane, log);
     phase = ModifyPhase::NeedBase;
@@ -303,8 +303,8 @@ StepDescriptor PasteSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult PasteSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                       std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     CommitClipboardPasteAt(st, px, py, log);
     return StepSubmitResult::Handled;
   }
@@ -363,8 +363,8 @@ StepSubmitResult ScaleSession::onBlankEnter(AppCommandState& st, std::vector<std
 StepSubmitResult ScaleSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                       std::vector<std::string>& log) {
   if (phase == ModifyPhase::NeedBase) {
-    float px = 0.f, py = 0.f;
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f))
+    double px = 0.0, py = 0.0;
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0))
       return StepSubmitResult::Unparsed;
     baseX = px;
     baseY = py;
@@ -388,25 +388,25 @@ StepSubmitResult ScaleSession::onText(AppCommandState& st, const std::string& tr
       log.push_back("SCALE ref — first point of reference length:");
       return StepSubmitResult::Handled;
     }
-    float sf = 0.f;
+    double sf = 0.0;
     if (ParseOneFloat(trimmedLine, &sf)) {
-      if (!(sf > 0.f) || !std::isfinite(sf)) {
+      if (!(sf > 0.0) || !std::isfinite(sf)) {
         log.push_back("SCALE — scale factor must be a positive finite number.");
         return StepSubmitResult::Unparsed;
       }
       FinishScaleTransform(st, baseX, baseY, baseZ, sf, log);
       return StepSubmitResult::Handled;
     }
-    float px = 0.f, py = 0.f;
+    double px = 0.0, py = 0.0;
     if (!ParseStoragePoint(st, trimmedLine, &px, &py, true, baseX, baseY))
       return StepSubmitResult::Unparsed;
-    const float d = std::hypot(px - baseX, py - baseY);
-    FinishScaleTransform(st, baseX, baseY, baseZ, d / std::max(refDist, 1e-20f), log);
+    const double d = std::hypot(px - baseX, py - baseY);
+    FinishScaleTransform(st, baseX, baseY, baseZ, d / std::max(refDist, 1e-20), log);
     return StepSubmitResult::Handled;
   }
   case ScalePhase::Ref_WaitP1: {
-    float px = 0.f, py = 0.f;
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f))
+    double px = 0.0, py = 0.0;
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0))
       return StepSubmitResult::Unparsed;
     refP1X = px;
     refP1Y = py;
@@ -415,11 +415,11 @@ StepSubmitResult ScaleSession::onText(AppCommandState& st, const std::string& tr
     return StepSubmitResult::Handled;
   }
   case ScalePhase::Ref_WaitP2: {
-    float px = 0.f, py = 0.f;
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f))
+    double px = 0.0, py = 0.0;
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0))
       return StepSubmitResult::Unparsed;
-    const float refLen = std::hypot(px - refP1X, py - refP1Y);
-    if (!(refLen > 1e-8f) || !std::isfinite(refLen)) {
+    const double refLen = std::hypot(px - refP1X, py - refP1Y);
+    if (!(refLen > 1e-8) || !std::isfinite(refLen)) {
       log.push_back("SCALE ref — reference length is too small; pick two distinct points.");
       return StepSubmitResult::Unparsed;
     }
@@ -429,17 +429,17 @@ StepSubmitResult ScaleSession::onText(AppCommandState& st, const std::string& tr
     return StepSubmitResult::Handled;
   }
   case ScalePhase::NewLength_WaitTypedOrP1: {
-    float L = 0.f;
+    double L = 0.0;
     if (ParseOneFloat(trimmedLine, &L)) {
-      if (!(L > 0.f) || !std::isfinite(L)) {
+      if (!(L > 0.0) || !std::isfinite(L)) {
         log.push_back("SCALE ref — new length must be a positive finite number.");
         return StepSubmitResult::Unparsed;
       }
-      FinishScaleTransform(st, baseX, baseY, baseZ, L / std::max(refDist, 1e-20f), log);
+      FinishScaleTransform(st, baseX, baseY, baseZ, L / std::max(refDist, 1e-20), log);
       return StepSubmitResult::Handled;
     }
-    float px = 0.f, py = 0.f;
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f))
+    double px = 0.0, py = 0.0;
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0))
       return StepSubmitResult::Unparsed;
     newLenP1X = px;
     newLenP1Y = py;
@@ -448,15 +448,15 @@ StepSubmitResult ScaleSession::onText(AppCommandState& st, const std::string& tr
     return StepSubmitResult::Handled;
   }
   case ScalePhase::NewLength_WaitP2: {
-    float px = 0.f, py = 0.f;
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f))
+    double px = 0.0, py = 0.0;
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0))
       return StepSubmitResult::Unparsed;
-    const float newLen = std::hypot(px - newLenP1X, py - newLenP1Y);
-    if (!(newLen > 1e-8f) || !std::isfinite(newLen)) {
+    const double newLen = std::hypot(px - newLenP1X, py - newLenP1Y);
+    if (!(newLen > 1e-8) || !std::isfinite(newLen)) {
       log.push_back("SCALE ref — new length is too small; pick two distinct points.");
       return StepSubmitResult::Unparsed;
     }
-    FinishScaleTransform(st, baseX, baseY, baseZ, newLen / std::max(refDist, 1e-20f), log);
+    FinishScaleTransform(st, baseX, baseY, baseZ, newLen / std::max(refDist, 1e-20), log);
     return StepSubmitResult::Handled;
   }
   }
@@ -472,8 +472,8 @@ void ScaleSession::onViewportPick(AppCommandState& st, const StepPickInput& pick
     return;
   }
   if (phase == ModifyPhase::NeedBase) {
-    baseX = static_cast<float>(pick.localX);
-    baseY = static_cast<float>(pick.localY);
+    baseX = pick.localX;
+    baseY = pick.localY;
     baseZ = CadCommitElevation(st);
     refDist = ComputeScaleReferenceDistance(st, baseX, baseY);
     scalePhase = ScalePhase::FactorPick;
@@ -486,20 +486,20 @@ void ScaleSession::onViewportPick(AppCommandState& st, const StepPickInput& pick
   if (phase == ModifyPhase::NeedDestination) {
     switch (scalePhase) {
     case ScalePhase::FactorPick: {
-      const float d = static_cast<float>(std::hypot(pick.localX - baseX, pick.localY - baseY));
-      const float s = std::max(d / std::max(refDist, 1e-20f), 1e-6f);
+      const double d = std::hypot(pick.localX - baseX, pick.localY - baseY);
+      const double s = std::max(d / std::max(refDist, 1e-20), 1e-6);
       FinishScaleTransform(st, baseX, baseY, baseZ, s, log);
       return;
     }
     case ScalePhase::Ref_WaitP1:
-      refP1X = static_cast<float>(pick.localX);
-      refP1Y = static_cast<float>(pick.localY);
+      refP1X = pick.localX;
+      refP1Y = pick.localY;
       scalePhase = ScalePhase::Ref_WaitP2;
       log.push_back("SCALE ref — second point of reference length:");
       return;
     case ScalePhase::Ref_WaitP2: {
-      const float refLen = static_cast<float>(std::hypot(pick.localX - refP1X, pick.localY - refP1Y));
-      if (!(refLen > 1e-8f) || !std::isfinite(refLen)) {
+      const double refLen = std::hypot(pick.localX - refP1X, pick.localY - refP1Y);
+      if (!(refLen > 1e-8) || !std::isfinite(refLen)) {
         log.push_back("SCALE ref — reference length is too small; pick two distinct points.");
         return;
       }
@@ -509,18 +509,18 @@ void ScaleSession::onViewportPick(AppCommandState& st, const StepPickInput& pick
       return;
     }
     case ScalePhase::NewLength_WaitTypedOrP1:
-      newLenP1X = static_cast<float>(pick.localX);
-      newLenP1Y = static_cast<float>(pick.localY);
+      newLenP1X = pick.localX;
+      newLenP1Y = pick.localY;
       scalePhase = ScalePhase::NewLength_WaitP2;
       log.push_back("SCALE ref — second point of new length segment:");
       return;
     case ScalePhase::NewLength_WaitP2: {
-      const float newLen = static_cast<float>(std::hypot(pick.localX - newLenP1X, pick.localY - newLenP1Y));
-      if (!(newLen > 1e-8f) || !std::isfinite(newLen)) {
+      const double newLen = std::hypot(pick.localX - newLenP1X, pick.localY - newLenP1Y);
+      if (!(newLen > 1e-8) || !std::isfinite(newLen)) {
         log.push_back("SCALE ref — new length is too small; pick two distinct points.");
         return;
       }
-      FinishScaleTransform(st, baseX, baseY, baseZ, newLen / std::max(refDist, 1e-20f), log);
+      FinishScaleTransform(st, baseX, baseY, baseZ, newLen / std::max(refDist, 1e-20), log);
       return;
     }
     }
@@ -783,8 +783,8 @@ StepSubmitResult MirrorSession::onBlankEnter(AppCommandState& st, std::vector<st
 StepSubmitResult MirrorSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                        std::vector<std::string>& log) {
   if (phase == MirrorPhase::NeedP1) {
-    float px = 0.f, py = 0.f;
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f))
+    double px = 0.0, py = 0.0;
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0))
       return StepSubmitResult::Unparsed;
     p1X = px;
     p1Y = py;
@@ -794,10 +794,10 @@ StepSubmitResult MirrorSession::onText(AppCommandState& st, const std::string& t
     return StepSubmitResult::Handled;
   }
   if (phase == MirrorPhase::NeedP2) {
-    float px = 0.f, py = 0.f;
+    double px = 0.0, py = 0.0;
     if (!ParseStoragePoint(st, trimmedLine, &px, &py, true, p1X, p1Y))
       return StepSubmitResult::Unparsed;
-    if (std::hypot(px - p1X, py - p1Y) < 1e-8f) {
+    if (std::hypot(px - p1X, py - p1Y) < 1e-8) {
       log.push_back("MIRROR — mirror line needs two distinct points; try again.");
       return StepSubmitResult::Unparsed;
     }
@@ -834,8 +834,8 @@ void MirrorSession::onViewportPick(AppCommandState& st, const StepPickInput& pic
     return;
   }
   if (phase == MirrorPhase::NeedP1) {
-    p1X = static_cast<float>(pick.localX);
-    p1Y = static_cast<float>(pick.localY);
+    p1X = pick.localX;
+    p1Y = pick.localY;
     p1Z = CadCommitElevation(st);
     phase = MirrorPhase::NeedP2;
     log.push_back("MIRROR — specify second point of mirror line:");
@@ -843,9 +843,9 @@ void MirrorSession::onViewportPick(AppCommandState& st, const StepPickInput& pic
   }
   if (phase == MirrorPhase::NeedP2) {
     // ORTHO locks the mirror line, as it does in the preview.
-    float px = static_cast<float>(pick.localX), py = static_cast<float>(pick.localY), pz = CadCommitElevation(st);
+    double px = pick.localX, py = pick.localY, pz = CadCommitElevation(st);
     ApplyOrthoConstrainFromAnchor(st, p1X, p1Y, &px, &py, st.orthoMode, p1Z, pz, &pz);
-    if (std::hypot(px - p1X, py - p1Y) < 1e-8f) {
+    if (std::hypot(px - p1X, py - p1Y) < 1e-8) {
       log.push_back("MIRROR — mirror line needs two distinct points; try again.");
       return;
     }

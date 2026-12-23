@@ -147,9 +147,9 @@ void ImportDxfBlockDefinitions(const std::vector<DxfPair>& t,
       double value = 0.0;
       if (!ParseDouble(t[k].value, &value))
         continue;
-      if (t[k].code == 10) def.baseX = static_cast<float>(value);
-      else if (t[k].code == 20) def.baseY = static_cast<float>(value);
-      else if (t[k].code == 30) def.baseZ = static_cast<float>(value);
+      if (t[k].code == 10) def.baseX = value;
+      else if (t[k].code == 20) def.baseY = value;
+      else if (t[k].code == 30) def.baseZ = value;
     }
     AppCommandState scratch;
     scratch.drawing.worldDocumentOriginX = 0.0;
@@ -425,15 +425,15 @@ void ImportDxfTableStyles(const std::vector<DxfPair>& t, AppCommandState& st) {
         const FlatCell& cell = cells[n];
         const std::string kind = n == 0 ? "Data" : n == 1 ? "Title" : "Header";
         const double heightD = cell.textHeight / mup;
-        const float height = static_cast<float>(heightD);
+        const double height = heightD;
         if (kind == "Title") {
           style.titleTextHeightInches = height;
         } else if (kind == "Header") {
           style.headerTextHeightInches = height;
         } else {
           style.textHeightInches = height;
-          style.rowHeightInches = std::max(style.textHeightInches * 1.6f,
-              static_cast<float>((vertMargin * 2.0 + cell.textHeight) / mup));
+          style.rowHeightInches = std::max<double>(style.textHeightInches * 1.6,
+              static_cast<double>((vertMargin * 2.0 + cell.textHeight) / mup));
         }
         const std::string textColor = colorFromDxf(cell.textColorAci, cell.hasTextColorRgb, cell.textColorRgb);
         if (kind == "Title") { style.titleTextStyleName = cell.textStyle; style.titleTextColor = textColor; }

@@ -75,8 +75,8 @@ static constexpr double kDistVerticalRunFt = 0.01;
 /// \p lx1,ly1 and \p lx2,ly2 are LOCAL X/Y (the same frame CommitIdPointAt's lx/ly parameters are
 /// in), converted to world here; \p wz1,wz2 are already WORLD Z (as returned by
 /// CadCommitElevation), matching CommitIdPointAt's convention.
-static inline void CommitDistSecondPoint(AppCommandState& st, double lx1, double ly1, float wz1, double lx2, double ly2,
-                                   float wz2, std::vector<std::string>& log) {
+static inline void CommitDistSecondPoint(AppCommandState& st, double lx1, double ly1, double wz1, double lx2, double ly2,
+                                   double wz2, std::vector<std::string>& log) {
   double wx1 = 0., wy1 = 0., wx2 = 0., wy2 = 0.;
   CadCoord::WorldFromLocal(st, lx1, ly1, &wx1, &wy1);
   CadCoord::WorldFromLocal(st, lx2, ly2, &wx2, &wy2);

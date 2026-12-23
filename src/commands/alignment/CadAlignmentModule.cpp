@@ -95,9 +95,9 @@ StepDescriptor StationOffsetPickSession::currentStep(const AppCommandState&) con
 StepSubmitResult StationOffsetPickSession::onText(AppCommandState& st,
                                                   const std::string& trimmedLine,
                                                   std::vector<std::string>& log) {
-  float px = 0.f;
-  float py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0;
+  double py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("GETSTATIONOFFSET - pick in the viewport or type X,Y; ESC ends.");
     return StepSubmitResult::Handled;
   }

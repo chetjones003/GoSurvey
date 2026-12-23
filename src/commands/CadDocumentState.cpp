@@ -8,6 +8,7 @@
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <sstream>
@@ -45,7 +46,7 @@ void FillEmptyDrawingContentTables(DrawingContent& c) {
   if (TextStyles::Find(c.textStyles, c.activeTextStyleName) == nullptr) {
     c.activeTextStyleName = TextStyles::kStandardName;
     if (const TextStyle* s = TextStyles::Find(c.textStyles, c.activeTextStyleName))
-      c.defaultPlottedTextHeightInches = std::max(s->heightInches, 1.e-6f);
+      c.defaultPlottedTextHeightInches = std::max(s->heightInches, 1.0e-6);
   }
 }
 
@@ -72,7 +73,7 @@ void RestoreGeometrySnapshot(AppCommandState& st, const DrawingGeometrySnapshot&
     std::vector<std::string> ignored;
     ExitFloatingModelSpace(st, ignored);
   }
-  const float previousPlotScale = st.drawing.modelUnitsPerPlottedInch;
+  const double previousPlotScale = st.drawing.modelUnitsPerPlottedInch;
   st.drawing = snap.content;
   FillEmptyDrawingContentTables(st.drawing);
   st.pipeRunWorldSolidsSig = 0;
@@ -442,11 +443,11 @@ void ResetAllCadDraftTools(AppCommandState& st) {
   st.sectionPlaneGripDrag = static_cast<int>(SectionPlaneGrip::None);
   st.sectionPlaneGripHover = static_cast<int>(SectionPlaneGrip::None);
   st.resolvedPointZValid = false;
-  st.resolvedPointZ = 0.f;
+  st.resolvedPointZ = 0.0;
   st.resolvedPointZTyped = false;
   st.polylineTypedZValid = false;
   st.polylineTypedZRelative = false;
-  st.polylineTypedZ = 0.f;
+  st.polylineTypedZ = 0.0;
   CloseMtextRichEditorUi(st);
   ClearDimGripInteraction(st);
   AbortMtextGripInteraction(st);
@@ -478,9 +479,10 @@ bool ParseTwoDoubles(std::string s, double* x, double* y) {
   return true;
 }
 
-bool ParseOneFloat(const std::string& s, float* v) {
+bool ParseOneFloat(const std::string& s, double* v) {
   std::istringstream iss(StringUtil::trimCopy(s));
-  return static_cast<bool>(iss >> *v);
+  // Refuses a number no viewport buffer can hold, as reading it into a float used to.
+  return static_cast<bool>(iss >> *v) && std::fabs(*v) <= std::numeric_limits<float>::max();
 }
 
 bool ActiveProjectPointsReadOnly(const AppCommandState& st) {

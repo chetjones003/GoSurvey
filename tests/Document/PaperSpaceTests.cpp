@@ -95,7 +95,7 @@ TEST_CASE("MVIEW Object copies the closed boundary and undo/redo restores the vi
   layout.paperPolyClosed = {1};
   layout.paperPolyVerts = {0.f, 0.f, 0.f, 4.f, 0.f, 0.f, 2.f, 3.f, 0.f};
   layout.paperPolyVertsBulge = {0.5f, 0.f, 0.f};
-  const std::vector<float> source = layout.paperPolyVerts;
+  const std::vector<double> source = layout.paperPolyVerts;
   std::vector<std::string> log;
   SubmitText(state, "MVIEW", log);
   SubmitText(state, "Object", log);
@@ -403,7 +403,7 @@ TEST_CASE("Viewport model->paper transform", "[paperspace]") {
   vp.modelCenterY = 500.0;
   vp.scaleModelPerPaperIn = 50.f;  // 50 model units per paper inch
 
-  float px = 0.f, py = 0.f;
+  double px = 0.f, py = 0.f;
   ModelToPaperIn(vp, 1000.0, 500.0, &px, &py);  // model center → rect center
   REQUIRE(px == 7.f);   // 2 + 10/2
   REQUIRE(py == 4.f);   // 1 + 6/2
@@ -418,7 +418,7 @@ TEST_CASE("Viewport safeScale clamps non-positive scale", "[paperspace]") {
   Viewport vp;
   vp.scaleModelPerPaperIn = 0.f;
   REQUIRE(vp.safeScale() > 0.f);
-  float px = 0.f, py = 0.f;
+  double px = 0.f, py = 0.f;
   ModelToPaperIn(vp, 5.0, 5.0, &px, &py);  // must be finite (no div-by-zero)
   REQUIRE(std::isfinite(px));
   REQUIRE(std::isfinite(py));
@@ -536,7 +536,7 @@ TEST_CASE("Per-viewport color override is independent per viewport (REQ-046)", "
 TEST_CASE("Paper-space object snap finds endpoints, midpoints, text (REQ-037)", "[paperspace]") {
   PaperLayout L;
   // One paper line from (0,0) to (10,0): endpoints (0,0),(10,0) and midpoint (5,0).
-  const float seg[6] = {0.f, 0.f, 0.f, 10.f, 0.f, 0.f};
+  const double seg[6] = {0.f, 0.f, 0.f, 10.f, 0.f, 0.f};
   L.paperLines.assign(seg, seg + 6);
   CadAnnotation t;
   t.insX = 3.f;
@@ -544,7 +544,7 @@ TEST_CASE("Paper-space object snap finds endpoints, midpoints, text (REQ-037)", 
   t.text = "TB";
   L.paperTexts.push_back(t);
 
-  float sx = 0.f, sy = 0.f;
+  double sx = 0.f, sy = 0.f;
 
   // Near an endpoint → snaps to it.
   REQUIRE(SnapPaperInchPoint(L, 0.1f, 0.05f, 0.5f, &sx, &sy));
@@ -573,7 +573,7 @@ TEST_CASE("Paper-space object snap finds endpoints, midpoints, text (REQ-037)", 
 TEST_CASE("Paper-space object snap finds new primitive key points (REQ-038)", "[paperspace]") {
   PaperLayout L;
   // Circle center (20,20), r=5 → center + 4 quadrants.
-  const float circ[3] = {20.f, 20.f, 5.f};
+  const double circ[3] = {20.f, 20.f, 5.f};
   L.paperCircles.assign(circ, circ + 3);
   // Arc center (0,0), r=10, start 0, sweep +90° → start point (10,0), end point (0,10), center (0,0).
   CadArc a;
@@ -584,7 +584,7 @@ TEST_CASE("Paper-space object snap finds new primitive key points (REQ-038)", "[
   L.paperPolyVerts = {40.f, 5.f, 0.f, 45.f, 5.f, 0.f};
   L.paperPolyClosed = {0};
 
-  float sx = 0.f, sy = 0.f;
+  double sx = 0.f, sy = 0.f;
   // Circle east quadrant (25,20).
   REQUIRE(SnapPaperInchPoint(L, 24.9f, 20.1f, 0.5f, &sx, &sy));
   REQUIRE(sx == Catch::Approx(25.f));
@@ -612,7 +612,7 @@ TEST_CASE("Paper text bounds anchor at the top-left insertion (REQ-039)", "[pape
   // the same width on a sheet as it does in the model — REQ-039's parity, in the one place it was
   // measurably absent.
   t.text = "AB";
-  float x0, y0, x1, y1;
+  double x0, y0, x1, y1;
   PaperTextBoundsIn(t, &x0, &y0, &x1, &y1);
   REQUIRE(x0 == Catch::Approx(3.f));
   REQUIRE(y1 == Catch::Approx(4.f));        // top edge at the insertion Y
@@ -626,13 +626,13 @@ TEST_CASE("Paper text bounds anchor at the top-left insertion (REQ-039)", "[pape
 TEST_CASE("Paper box-select selects each type by window/crossing rules (REQ-039)", "[paperspace]") {
   PaperLayout L;
   // Line from (1,1) to (3,3) — extent [1,3]x[1,3].
-  const float seg[6] = {1.f, 1.f, 0.f, 3.f, 3.f, 0.f};
+  const double seg[6] = {1.f, 1.f, 0.f, 3.f, 3.f, 0.f};
   L.paperLines.assign(seg, seg + 6);
   // Text at top-left (5,6), h=0.5 → bounds [5,5.3]x[5.5,6].
   CadAnnotation t; t.insX = 5.f; t.insY = 6.f; t.plottedHeightInches = 0.5f; t.text = "T";
   L.paperTexts.push_back(t);
   // Circle center (10,10) r=2 → bbox [8,12]x[8,12].
-  const float circ[3] = {10.f, 10.f, 2.f};
+  const double circ[3] = {10.f, 10.f, 2.f};
   L.paperCircles.assign(circ, circ + 3);
   // Arc center (20,20) r=3 → bbox [17,23]x[17,23].
   CadArc a; a.cx = 20.f; a.cy = 20.f; a.r = 3.f; a.startRad = 0.f; a.sweepRad = 1.f;
@@ -713,7 +713,7 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
 
   SECTION("line: a diagonal is not selected from the corner of its bounding square") {
     PaperLayout L;
-    const float seg[6] = {0.f, 0.f, 0.f, 10.f, 10.f, 0.f};  // (0,0)-(10,10)
+    const double seg[6] = {0.f, 0.f, 0.f, 10.f, 10.f, 0.f};  // (0,0)-(10,10)
     L.paperLines.assign(seg, seg + 6);
     std::vector<PaperEntityRef> out;
     // Inside the bbox [0,10]^2, ~5 in clear of the line y = x.
@@ -733,7 +733,7 @@ TEST_CASE("Paper box-select tests the object, not a box round it (REQ-039, TASK-
 
   SECTION("circle: not from the enclosing square's corner, not from the hollow middle") {
     PaperLayout L;
-    const float circ[3] = {0.f, 0.f, 10.f};
+    const double circ[3] = {0.f, 0.f, 10.f};
     L.paperCircles.assign(circ, circ + 3);
     std::vector<PaperEntityRef> out;
     // |(7.5,7.5)| = 10.6 > 10 - the whole box is outside the circle.
@@ -878,7 +878,7 @@ TEST_CASE("Paper text bounds: the box it occupies, not a guess at the insertion 
     a.text = "a paragraph of wrapped text";
     a.boxMinX = 10.f; a.boxMaxX = 14.f;   // the rectangle the renderer wraps, anchors and clips to
     a.boxMinY = 20.f; a.boxMaxY = 23.f;
-    float x0, y0, x1, y1;
+    double x0, y0, x1, y1;
     PaperTextBoundsIn(a, &x0, &y0, &x1, &y1);
     REQUIRE(x0 == Catch::Approx(10.f));
     REQUIRE(y0 == Catch::Approx(20.f));
@@ -893,7 +893,7 @@ TEST_CASE("Paper text bounds: the box it occupies, not a guess at the insertion 
     a.text = "cells";
     a.boxMinX = 1.f; a.boxMaxX = 6.f;
     a.boxMinY = 2.f; a.boxMaxY = 5.f;
-    float x0, y0, x1, y1;
+    double x0, y0, x1, y1;
     PaperTextBoundsIn(a, &x0, &y0, &x1, &y1);
     REQUIRE(x0 == Catch::Approx(1.f));
     REQUIRE(y0 == Catch::Approx(2.f));
@@ -907,7 +907,7 @@ TEST_CASE("Paper text bounds: the box it occupies, not a guess at the insertion 
     a.text = "x";
     a.boxMinX = 14.f; a.boxMaxX = 10.f;   // reversed corners
     a.boxMinY = 23.f; a.boxMaxY = 20.f;
-    float x0, y0, x1, y1;
+    double x0, y0, x1, y1;
     PaperTextBoundsIn(a, &x0, &y0, &x1, &y1);
     REQUIRE(x0 == Catch::Approx(10.f));
     REQUIRE(y0 == Catch::Approx(20.f));
@@ -923,7 +923,7 @@ TEST_CASE("Paper text bounds: the box it occupies, not a guess at the insertion 
     a.plottedHeightInches = 1.f;
     a.text = "ABCD";                       // 4 glyphs -> w = 0.55 * 1 * 4 = 2.2
     a.rotationRad = 1.5707963267948966f;   // 90 deg CCW
-    float x0, y0, x1, y1;
+    double x0, y0, x1, y1;
     PaperTextBoundsIn(a, &x0, &y0, &x1, &y1);
     // Unrotated the box is [0,2.2] x [-1,0]. Turned a quarter turn about the insertion point it
     // becomes [0,1] x [0,2.2] — the string now runs UP the sheet, and the box has to run up with it.
@@ -940,13 +940,13 @@ TEST_CASE("Paper text bounds: the box it occupies, not a guess at the insertion 
     a.insY = 0.f;
     a.plottedHeightInches = 1.f;
     a.text = "\xC3\xA9\xC3\xA9\xC3\xA9";   // "eee" with acute accents: 3 characters, 6 BYTES
-    float x0, y0, x1, y1;
+    double x0, y0, x1, y1;
     PaperTextBoundsIn(a, &x0, &y0, &x1, &y1);
     REQUIRE(x1 - x0 == Catch::Approx(0.55f * 3.f));   // not 6 characters' worth
     // The same three characters written in ASCII must measure the same.
     CadAnnotation b = a;
     b.text = "eee";
-    float bx0, by0, bx1, by1;
+    double bx0, by0, bx1, by1;
     PaperTextBoundsIn(b, &bx0, &by0, &bx1, &by1);
     REQUIRE(x1 - x0 == Catch::Approx(bx1 - bx0));
   }
@@ -958,7 +958,7 @@ TEST_CASE("Paper text bounds: the box it occupies, not a guess at the insertion 
     a.insY = 0.f;
     a.plottedHeightInches = 1.f;
     a.text = "A";
-    float x0, y0, x1, y1;
+    double x0, y0, x1, y1;
     PaperTextBoundsIn(a, &x0, &y0, &x1, &y1);
     // Was floored at 2*h in model space, which reported an extent three times the glyph. A pick
     // aperture belongs to the pick (PickPaperEntityAt already expands by tolIn), not to the extent —
@@ -1117,7 +1117,7 @@ TEST_CASE("Paper ARRAY rectangular copies are isolated and undo as one operation
   CHECK(state.drawing.paperLayouts[1].paperLines == sibling.paperLines);
   CHECK(state.drawing.userLinesFlat == std::vector<double>{10.0, 0.0, 0.0, 11.0, 0.0, 0.0});
   REQUIRE(DoUndo(state, log));
-  CHECK(state.drawing.paperLayouts[0].paperLines == std::vector<float>{0.f, 0.f, 0.f, 1.f, 0.f, 0.f});
+  CHECK(state.drawing.paperLayouts[0].paperLines == std::vector<double>{0.f, 0.f, 0.f, 1.f, 0.f, 0.f});
   CHECK(state.drawing.paperLayouts[1].paperLines == sibling.paperLines);
   CHECK(state.drawing.userLinesFlat == std::vector<double>{10.0, 0.0, 0.0, 11.0, 0.0, 0.0});
 }
@@ -1146,7 +1146,7 @@ TEST_CASE("Paper ARRAY polar copies selected geometry without changing the sourc
   CHECK(state.drawing.paperLayouts[0].paperLines[18] == Catch::Approx(0.f).margin(1.e-5f));
   CHECK(state.drawing.paperLayouts[0].paperLines[19] == Catch::Approx(-1.f));
   REQUIRE(DoUndo(state, log));
-  CHECK(state.drawing.paperLayouts[0].paperLines == std::vector<float>{1.f, 0.f, 0.f, 2.f, 0.f, 0.f});
+  CHECK(state.drawing.paperLayouts[0].paperLines == std::vector<double>{1.f, 0.f, 0.f, 2.f, 0.f, 0.f});
 }
 
 TEST_CASE("Paper OVERKILL cleans only the active layout and undo restores it (REQ-483)",
@@ -1157,7 +1157,7 @@ TEST_CASE("Paper OVERKILL cleans only the active layout and undo restores it (RE
       1.f, 0.f, 0.f, 0.f, 0.f, 0.f,
       3.f, 3.f, 0.f, 3.f, 3.f, 0.f,
   };
-  const std::vector<float> original = state.drawing.paperLayouts[0].paperLines;
+  const std::vector<double> original = state.drawing.paperLayouts[0].paperLines;
   PaperLayout sibling;
   sibling.paperLines = original;
   state.drawing.paperLayouts.push_back(sibling);

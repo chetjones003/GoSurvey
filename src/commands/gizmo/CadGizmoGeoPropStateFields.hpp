@@ -120,8 +120,8 @@
 
   /// Two-click axis-aligned box (world XY): first corner placed, waiting second.
   bool selBoxWaitingSecond = false;
-  float selBoxAnchorX = 0.f;
-  float selBoxAnchorY = 0.f;
+  double selBoxAnchorX = 0.0;
+  double selBoxAnchorY = 0.0;
   /// Elevation of the fence's first corner — the WORK PLANE's Z there, not the datum.
   ///
   /// Carried because a fence is projected to screen under an orbited camera, and a projection needs
@@ -130,11 +130,11 @@
   /// invisible on the world XY plane at elevation zero — but as soon as the work plane is TILTED by
   /// a UCS, or merely raised by `ELEV`, the corners project to pixels the mouse is nowhere near, and
   /// the box both draws and selects in the wrong place (user report, 2026-09-01).
-  float selBoxAnchorZ = 0.f;
+  double selBoxAnchorZ = 0.0;
   /// Viewport-image XY (Drawing1 content coords) at fence first corner — compares with second-click mx for
   /// window vs crossing mode.
-  float selBoxAnchorScreenX = 0.f;
-  float selBoxAnchorScreenY = 0.f;
+  double selBoxAnchorScreenX = 0.0;
+  double selBoxAnchorScreenY = 0.0;
   /// REQ-370: what releasing the box now would select (live preview). Filled by
   /// `UpdateSelectionBoxPreview`; `selBoxPreviewKey` is the input set it was computed from, so an
   /// idle cursor costs one comparison per frame instead of a whole-drawing hit test.
@@ -146,15 +146,15 @@
   int mtextGripAnnotationIndex = -1;
   /// 0–3 = MTEXT box corners; 4 = survey-linked label center (move whole box).
   int mtextGripCorner = -1;
-  float mtextGripFixedCornerX = 0.f;
-  float mtextGripFixedCornerY = 0.f;
+  double mtextGripFixedCornerX = 0.0;
+  double mtextGripFixedCornerY = 0.0;
   /// True after first click on an MTEXT box grip until second click commits (or RMB / ESC cancels).
   bool mtextGripMoveActive = false;
-  float mtextGripOrigBoxMinX = 0.f, mtextGripOrigBoxMaxX = 0.f, mtextGripOrigBoxMinY = 0.f,
-      mtextGripOrigBoxMaxY = 0.f;
+  double mtextGripOrigBoxMinX = 0.0, mtextGripOrigBoxMaxX = 0.0, mtextGripOrigBoxMinY = 0.0,
+      mtextGripOrigBoxMaxY = 0.0;
   /// World pick at MTEXT grip mousedown (whole-label drag uses delta from here).
-  float mtextGripDownWorldX = 0.f;
-  float mtextGripDownWorldY = 0.f;
+  double mtextGripDownWorldX = 0.0;
+  double mtextGripDownWorldY = 0.0;
 
   /// Aligned dimension grip drag (viewport): which grip on \ref dimGripAnnotationIndex.
   int dimGripAnnotationIndex = -1;
@@ -163,11 +163,11 @@
   double dimGripDownWorldY = 0.0;
   double dimGripOrigSignedOffset = 0.0;
   double dimGripOrigExt1X = 0.0, dimGripOrigExt1Y = 0.0, dimGripOrigExt2X = 0.0, dimGripOrigExt2Y = 0.0;  // issue #1668
-  double dimGripOrigInsX = 0.0, dimGripOrigInsY = 0.f;
+  double dimGripOrigInsX = 0.0, dimGripOrigInsY = 0.0;
   bool dimGripOrigTextUserPlaced = false;  // issue #1676: CancelGripEdit restores auto-placement
-  float dimGripDragNx = 0.f, dimGripDragNy = 0.f;
+  double dimGripDragNx = 0.0, dimGripDragNy = 0.0;
   /// True after first click on a dim grip until second click commits (or RMB cancels).
   bool dimGripMoveActive = false;
   /// Text position vs dimension mid in local (N,T) frame at grip pick — reapplied after ext / dim-line edits.
-  float dimGripTextAlongN = 0.f;
-  float dimGripTextAlongT = 0.f;
+  double dimGripTextAlongN = 0.0;
+  double dimGripTextAlongT = 0.0;

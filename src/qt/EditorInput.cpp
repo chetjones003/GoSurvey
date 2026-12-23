@@ -442,10 +442,8 @@ void EditorWindow::RefreshDraftingInput(const std::optional<QString>& hint) {
     QString text = m_Command->text();
     if (prompt.pointEntry) {
       const auto& field = m_DynamicGroup.f[i];
-      double value = dyninput::ShownValue(m_DynamicGroup, live, i);
-      if (dyninput::IsPolar(m_DynamicGroup.mode) && i == 1) value = std::fmod(450.0 - value, 360.0);
       text = field.locked ? QString::fromUtf8(field.text.c_str())
-                          : QString::number(value, 'f', m_State.displayLinearPrecision);
+                          : QString::fromStdString(dyninput::ShownText(m_DynamicGroup, live, i, m_State.displayLinearPrecision));
     }
     if (edit->text() != text) {
       const QSignalBlocker block(edit); edit->setText(text);

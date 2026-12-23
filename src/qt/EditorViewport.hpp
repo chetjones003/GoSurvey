@@ -92,7 +92,7 @@ private:
   void DrawObjectTracking(QPainter& painter);
   void DrawConstraintGuide(QPainter& painter);
   [[nodiscard]] std::optional<ray3d::Vec3> DraftAnchor() const;
-  void ApplyObjectTracking(bool snapping, float tolWorld);
+  void ApplyObjectTracking(bool snapping, double tolWorld);
   [[nodiscard]] bool CursorLeftTrackPoints() const;
   void ArmTrackingDwell();
   void ToggleTrackPoint();

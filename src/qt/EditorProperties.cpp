@@ -297,6 +297,7 @@ void EditorWindow::RefreshProperties() {
   for (int i : st.selectedViewports) mix(static_cast<std::uint64_t>(i) + 4099);
   mix(static_cast<std::uint64_t>(st.activeSpaceIndex + 2)); mix(static_cast<std::uint64_t>(st.floatingViewportIndex + 2));
   mix(st.cadGpuRevision); mix(static_cast<std::uint64_t>(st.displayLinearPrecision));
+  mix(static_cast<std::uint64_t>(st.angleDisplayType)); mix(static_cast<std::uint64_t>(st.angleDisplayPrecision)); mix(st.angleDisplayClockwise ? 1u : 0u); mix(std::hash<double>{}(st.angleDisplayBaseDeg));
   mix(qApp->property("cadLightTheme").toBool() ? 1u : 0u);
   mix(static_cast<std::uint64_t>(std::llround(st.drawing.worldDocumentOriginX * 1000))); mix(static_cast<std::uint64_t>(std::llround(st.drawing.worldDocumentOriginY * 1000)));
   mix(st.drawing.annotationScales.size());
@@ -848,7 +849,7 @@ void EditorWindow::RefreshProperties() {
     colors.append(kNamedColors[i].storage);
       if (!general.colorMixed && CadColorStorageMatches(general.color, kNamedColors[i].storage)) colorIndex = i;
     }
-    if (!general.colorMixed && colorIndex < 0 && !general.color.empty()) { colors.append(Text(general.color)); colorIndex = colors.size() - 1; }
+    if (!general.colorMixed && colorIndex < 0 && !general.color.empty()) { colors.append(Text(general.color)); colorIndex = static_cast<int>(colors.size()) - 1; }
     colors.append("More colors...");
     auto* color = pickCombo("propColor", colors, colorIndex, general.colorMixed, [this, finish, colors, general](int index) {
       std::string storage = colors.at(index).toStdString();
@@ -891,7 +892,7 @@ void EditorWindow::RefreshProperties() {
       linetypes.append(kEntityLinetypeLabels[i]);
       if (!general.linetypeMixed && CadCanonicalLinetypeNameForDxf(general.linetype) == CadCanonicalLinetypeNameForDxf(kEntityLinetypeStorage[i])) linetypeIndex = i;
     }
-    if (!general.linetypeMixed && linetypeIndex < 0 && !general.linetype.empty()) { linetypes.append(Text(general.linetype)); linetypeIndex = linetypes.size() - 1; }
+    if (!general.linetypeMixed && linetypeIndex < 0 && !general.linetype.empty()) { linetypes.append(Text(general.linetype)); linetypeIndex = static_cast<int>(linetypes.size()) - 1; }
     addRow(generalRows, "Linetype", pickCombo("propLinetype", linetypes, linetypeIndex, general.linetypeMixed, [this, finish](int index) {
       if (index < kEntityLinetypeCount) (void)CadApplyLinetypeToSelection(m_State, kEntityLinetypeStorage[index]);
       finish({});
@@ -1045,7 +1046,7 @@ void EditorWindow::RefreshProperties() {
     }
     const QString linUnit = QString::fromUtf8(CadDrawingInsUnitsAbbrev(st.drawing.drawingInsUnits));
     const auto withUnit = [&](double val) {
-      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 8));
+      const QString s = QLocale().toString(DisplayRounded(val, st.displayLinearPrecision), 'f', std::clamp(st.displayLinearPrecision, 0, 8));
       return linUnit.isEmpty() ? s : s + QStringLiteral(" ") + linUnit;
     };
     const double dx = v.x1 - v.x0, dy = v.y1 - v.y0, dz = v.z1 - v.z0;
@@ -1077,7 +1078,7 @@ void EditorWindow::RefreshProperties() {
         : linUnit == QStringLiteral("in") ? QStringLiteral("sq in")
         : linUnit.isEmpty() ? QString() : linUnit + QString::fromUtf8("\xC2\xB2");
     const auto withUnit = [&](double val, const QString& u) {
-      const QString s = QLocale().toString(val, 'f', std::clamp(st.displayLinearPrecision, 0, 8));
+      const QString s = QLocale().toString(DisplayRounded(val, st.displayLinearPrecision), 'f', std::clamp(st.displayLinearPrecision, 0, 8));
       return u.isEmpty() ? s : s + QStringLiteral(" ") + u;
     };
     auto* derived = section("Derived", "propertiesDerived");

@@ -92,7 +92,7 @@ static bool CommitPaperTrimGeometry(AppCommandState& st, const AppCommandState& 
   for (size_t i = 0; i < staged.drawing.circleCount(); ++i) {
     const CadCircleRecord c = staged.drawing.circle(i);
     layout->paperCircles.insert(layout->paperCircles.end(),
-                                {static_cast<float>(c.cx), static_cast<float>(c.cy), static_cast<float>(c.r)});
+                                {c.cx, c.cy, c.r});
   }
   layout->paperCircleAttrs = staged.drawing.userCircleAttrs;
   layout->paperArcs = staged.drawing.userArcs;
@@ -103,12 +103,12 @@ static bool CommitPaperTrimGeometry(AppCommandState& st, const AppCommandState& 
   return true;
 }
 
-static float TrimWorldTolFromPixels(float viewportHeightPx, float orthoHalfHeightWorld, float pixels) {
+static double TrimWorldTolFromPixels(float viewportHeightPx, float orthoHalfHeightWorld, double pixels) {
   return pixels * ((2.f * orthoHalfHeightWorld) / std::max(viewportHeightPx, 1.f));
 }
 
 // One click in Quick TRIM, on the model or on a staged copy of a sheet (\p st). True when geometry changed.
-static bool QuickTrimClick(AppCommandState& st, stepengine::TrimSession& trim, double wx, double wy, float tol,
+static bool QuickTrimClick(AppCommandState& st, stepengine::TrimSession& trim, double wx, double wy, double tol,
                            const ray3d::Ray* ray, const std::function<void()>& beforeChange,
                            std::vector<std::string>& log) {
   QuickTrimPlan plan;
@@ -136,7 +136,7 @@ static bool QuickTrimClick(AppCommandState& st, stepengine::TrimSession& trim, d
   int done = 0;
   // The objects renumber as they are trimmed, so each crossing is picked again where the fence met it.
   for (const ray3d::Vec3& h : hits) {
-    if (!CadQuickTrimPlan(st, h.x, h.y, 1.e-3f, nullptr, nullptr, &plan, &why))
+    if (!CadQuickTrimPlan(st, h.x, h.y, 1.0e-3, nullptr, nullptr, &plan, &why))
       continue;
     if (done == 0)
       beforeChange();
@@ -148,7 +148,7 @@ static bool QuickTrimClick(AppCommandState& st, stepengine::TrimSession& trim, d
   return done > 0;
 }
 
-static bool SubmitPaperTrimPick(AppCommandState& st, stepengine::TrimSession& trim, float x, float y, float tol,
+static bool SubmitPaperTrimPick(AppCommandState& st, stepengine::TrimSession& trim, double x, double y, double tol,
                                 std::vector<std::string>& log) {
   using TP = stepengine::TrimPhase;
   PaperLayout* layout = ActivePaperGeometryTarget(st);
@@ -170,18 +170,18 @@ static bool SubmitPaperTrimPick(AppCommandState& st, stepengine::TrimSession& tr
   }
 
   if (trim.phase == TP::CuttingLine_WaitP1) {
-    trim.cutInfP1x = x; trim.cutInfP1y = y; trim.cutInfP1z = 0.f;
+    trim.cutInfP1x = x; trim.cutInfP1y = y; trim.cutInfP1z = 0.0;
     trim.phase = TP::CuttingLine_WaitP2;
     log.push_back("TRIM — second point: finishes trim on nearest paper edge along your line.");
     return true;
   }
   if (trim.phase == TP::CuttingLine_WaitP2) {
-    float x2 = x, y2 = y;
+    double x2 = x, y2 = y;
     if (st.orthoMode) {
       if (std::fabs(x2 - trim.cutInfP1x) >= std::fabs(y2 - trim.cutInfP1y)) y2 = trim.cutInfP1y;
       else x2 = trim.cutInfP1x;
     }
-    if (std::hypot(x2 - trim.cutInfP1x, y2 - trim.cutInfP1y) < 1e-9f) {
+    if (std::hypot(x2 - trim.cutInfP1x, y2 - trim.cutInfP1y) < 1e-9) {
       log.push_back("TRIM — line too short.");
       return false;
     }
@@ -242,7 +242,7 @@ static bool SubmitPaperTrimPick(AppCommandState& st, stepengine::TrimSession& tr
 
 }  // namespace
 
-bool SubmitTrimViewportPick(AppCommandState& st, float wx, float wy, float tolWorld,
+bool SubmitTrimViewportPick(AppCommandState& st, double wx, double wy, double tolWorld,
                             std::vector<std::string>& log, const ray3d::Ray* pickRay, bool extend) {
   ClearPendingOneShotObjectSnap(st);
   auto* trim = st.sessionAs<stepengine::TrimSession>();
@@ -265,36 +265,36 @@ bool SubmitTrimViewportPick(AppCommandState& st, float wx, float wy, float tolWo
   }
 
   const bool trim3d = pickRay && pickRay->valid();
-  const float commitZ = st.viewportSnapPickValid ? static_cast<float>(st.viewportSnapPickLocalZ) : static_cast<float>(st.uiCursorWorldZ);
+  const double commitZ = st.viewportSnapPickValid ? static_cast<double>(st.viewportSnapPickLocalZ) : static_cast<double>(st.uiCursorWorldZ);
 
   if (trim->phase == TP::CuttingLine_WaitP1) {
     trim->cutInfP1x = wx;
     trim->cutInfP1y = wy;
-    trim->cutInfP1z = trim3d ? commitZ : 0.f;
+    trim->cutInfP1z = trim3d ? commitZ : 0.0;
     trim->phase = TP::CuttingLine_WaitP2;
     log.push_back("TRIM — second point: finishes trim on nearest edge along your line (dashed preview).");
     return true;
   }
 
   if (trim->phase == TP::CuttingLine_WaitP2) {
-    float p2x = wx;
-    float p2y = wy;
-    float p2z = trim3d ? commitZ : 0.f;
+    double p2x = wx;
+    double p2y = wy;
+    double p2z = trim3d ? commitZ : 0.0;
     if (trim3d) {
       ApplyOrthoConstrainFromAnchor(st, trim->cutInfP1x, trim->cutInfP1y, &p2x, &p2y, st.orthoMode,
                                     trim->cutInfP1z, p2z, &p2z);
     } else if (st.orthoMode) {
-      const float dx = p2x - trim->cutInfP1x;
-      const float dy = p2y - trim->cutInfP1y;
+      const double dx = p2x - trim->cutInfP1x;
+      const double dy = p2y - trim->cutInfP1y;
       if (std::fabs(dx) >= std::fabs(dy))
         p2y = trim->cutInfP1y;
       else
         p2x = trim->cutInfP1x;
     }
-    const float ddx = p2x - trim->cutInfP1x;
-    const float ddy = p2y - trim->cutInfP1y;
-    const float ddz = p2z - trim->cutInfP1z;
-    if (ddx * ddx + ddy * ddy + ddz * ddz < 1e-18f) {
+    const double ddx = p2x - trim->cutInfP1x;
+    const double ddy = p2y - trim->cutInfP1y;
+    const double ddz = p2z - trim->cutInfP1z;
+    if (ddx * ddx + ddy * ddy + ddz * ddz < 1e-18) {
       log.push_back("TRIM — line too short.");
       return false;
     }
@@ -313,7 +313,7 @@ bool SubmitTrimViewportPick(AppCommandState& st, float wx, float wy, float tolWo
 
   if (trim->phase == TP::SelectCuttingEdges) {
     SelectedEntity hit{};
-    float d2 = 0.f;
+    double d2 = 0.0;
     if (!PickClosestCadEntity(st, wx, wy, tolWorld, &hit, &d2, pickRay)) {
       log.push_back("TRIM — no object at pick.");
       return false;
@@ -411,29 +411,29 @@ void CadTrimAppendQuickPreview(const AppCommandState& st, double x, double y, co
   constexpr size_t kMaxPreviewed = 64;
   const std::vector<ray3d::Vec3> hits = CadQuickTrimFenceHits(st, trim->fenceX, trim->fenceY, x, y);
   for (size_t i = 0; i < std::min(hits.size(), kMaxPreviewed); ++i)
-    if (CadQuickTrimPlan(st, hits[i].x, hits[i].y, 1.e-3f, nullptr, nullptr, &plan, &why))
+    if (CadQuickTrimPlan(st, hits[i].x, hits[i].y, 1.0e-3, nullptr, nullptr, &plan, &why))
       append();
 }
 
-void CadTrimAppendCutLineRemovedPreview(const AppCommandState& st, float fenceP1x, float fenceP1y, float fenceP2x,
-                                        float fenceP2y, float pickPreviewX, float pickPreviewY,
+void CadTrimAppendCutLineRemovedPreview(const AppCommandState& st, double fenceP1x, double fenceP1y, double fenceP2x,
+                                        double fenceP2y, double pickPreviewX, double pickPreviewY,
                                         std::vector<float>* previewLinesOut) {
   if (!previewLinesOut)
     return;
-  float matchTol = std::max(TrimWorldTolFromPixels(st.viewportLastSurveyLayoutHeightPx,
+  double matchTol = std::max(TrimWorldTolFromPixels(st.viewportLastSurveyLayoutHeightPx,
                                                    st.viewportLastSurveyLayoutOrthoHalfH,
                                                    st.objectSnapAperturePx) * 4.f,
-                            1e-6f);
+                            1e-6);
   double mnX = 0., mxX = 0., mnY = 0., mxY = 0.;
   if (ComputeWorldExtents(st, &mnX, &mxX, &mnY, &mxY))
-    matchTol = std::max(matchTol, static_cast<float>(2e-5 * std::max(mxX - mnX, mxY - mnY)));
+    matchTol = std::max(matchTol, 2e-5 * std::max(mxX - mnX, mxY - mnY));
   // A zero-length fence is a hover over one segment: use the ordinary pick tolerance.
   if (fenceP1x == fenceP2x && fenceP1y == fenceP2y)
     matchTol = CadHoverEntityPickTolWorld(st);
 
   TrimTargetEdge tgt{};
   double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
-  float dEdge = 0.f;
+  double dEdge = 0.0;
   if (!PickTrimTargetClosestToDrawnSegment(st, fenceP1x, fenceP1y, fenceP2x, fenceP2y, matchTol, &tgt, &ax, &ay,
                                            &bx, &by, &dEdge))
     return;
@@ -459,17 +459,17 @@ void CadTrimAppendCutLineRemovedPreview(const AppCommandState& st, float fenceP1
   const double sy = trimA ? iy : by;
   previewLinesOut->push_back(static_cast<float>(rx));
   previewLinesOut->push_back(static_cast<float>(ry));
-  previewLinesOut->push_back(0.f);
+  previewLinesOut->push_back(0.0);
   previewLinesOut->push_back(static_cast<float>(sx));
   previewLinesOut->push_back(static_cast<float>(sy));
-  previewLinesOut->push_back(0.f);
+  previewLinesOut->push_back(0.0);
 }
 
 void CadTrimAppendCutLineRemovedPreview3D(const AppCommandState& st, const ray3d::Vec3& f0, const ray3d::Vec3& f1,
                                           std::vector<float>* previewLinesOut) {
   if (!previewLinesOut)
     return;
-  const float tolWorld = TrimWorldTolFromPixels(
+  const double tolWorld = TrimWorldTolFromPixels(
       st.viewportLastSurveyLayoutHeightPx, st.viewportLastSurveyLayoutOrthoHalfH, st.objectSnapAperturePx);
   DrawnLineTrimSolution s;
   if (!Solve3DDrawnLineTrim(st, f0, f1, tolWorld, &s, nullptr))

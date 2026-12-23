@@ -20,7 +20,7 @@
 /// A daylight target surface, owned so a worker can query it after the drawing moves on.
 struct RedaylightTarget {
   std::shared_ptr<const CadTin> tin;
-  std::vector<float> gridZ;
+  std::vector<double> gridZ;
   std::unique_ptr<ISurfaceQuery> query;
   DaylightSearch search;
 };

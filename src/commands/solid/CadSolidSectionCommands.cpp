@@ -117,25 +117,25 @@ static void CadSectionSolidsByPlane(AppCommandState& st, const std::vector<int>&
       const ucs::Point2D major2d = ucs::WorldToPlane(
           plane, ray3d::Add(c.ellipseArc.centre, ray3d::Scale(c.ellipseArc.majorDir, c.ellipseArc.majorSemi)));
       CadEllipse el{};
-      float lx = 0.f, ly = 0.f;
+      double lx = 0.0, ly = 0.0;
       CadCoord::LocalFromWorld(st, c.ellipseArc.centre.x, c.ellipseArc.centre.y, &lx, &ly);
       el.cx = static_cast<double>(lx);
       el.cy = static_cast<double>(ly);
       el.z = c.ellipseArc.centre.z;
-      el.majVx = static_cast<float>(major2d.x - centre2d.x);
-      el.majVy = static_cast<float>(major2d.y - centre2d.y);
-      el.ratio = static_cast<float>(c.ellipseArc.minorSemi / std::max(c.ellipseArc.majorSemi, 1e-12));
-      el.nx = static_cast<float>(c.ellipseArc.normal.x);
-      el.ny = static_cast<float>(c.ellipseArc.normal.y);
-      el.nz = static_cast<float>(c.ellipseArc.normal.z);
-      el.startRad = static_cast<float>(c.ellipseArc.startParam);
-      el.sweepRad = static_cast<float>(c.ellipseArc.sweep);
+      el.majVx = major2d.x - centre2d.x;
+      el.majVy = major2d.y - centre2d.y;
+      el.ratio = c.ellipseArc.minorSemi / std::max(c.ellipseArc.majorSemi, 1e-12);
+      el.nx = c.ellipseArc.normal.x;
+      el.ny = c.ellipseArc.normal.y;
+      el.nz = c.ellipseArc.normal.z;
+      el.startRad = c.ellipseArc.startParam;
+      el.sweepRad = c.ellipseArc.sweep;
       st.drawing.userEllipses.push_back(el);
       st.drawing.userEllAttrs.push_back(MakeNewEntityAttrs(st));
-      float ax = 0.f, ay = 0.f, bx = 0.f, by = 0.f;
+      double ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
       CadCoord::LocalFromWorld(st, c.ellipseArc.chordA.x, c.ellipseArc.chordA.y, &ax, &ay);
       CadCoord::LocalFromWorld(st, c.ellipseArc.chordB.x, c.ellipseArc.chordB.y, &bx, &by);
-      st.drawing.pushLine(CadLineRecord{ax, ay, static_cast<float>(c.ellipseArc.chordA.z), bx, by, static_cast<float>(c.ellipseArc.chordB.z)});
+      st.drawing.pushLine(CadLineRecord{ax, ay, c.ellipseArc.chordA.z, bx, by, c.ellipseArc.chordB.z});
       st.drawing.userLineAttrs.push_back(MakeNewEntityAttrs(st));
       made += 2;
       continue;
@@ -149,17 +149,17 @@ static void CadSectionSolidsByPlane(AppCommandState& st, const std::vector<int>&
       const ucs::Point2D centre2d = ucs::WorldToPlane(plane, c.ellipse.centre);
       const ucs::Point2D major2d = ucs::WorldToPlane(
           plane, ray3d::Add(c.ellipse.centre, ray3d::Scale(c.ellipse.majorDir, c.ellipse.majorSemi)));
-      float lx = 0.f, ly = 0.f;
+      double lx = 0.0, ly = 0.0;
       CadCoord::LocalFromWorld(st, c.ellipse.centre.x, c.ellipse.centre.y, &lx, &ly);
       el.cx = static_cast<double>(lx);
       el.cy = static_cast<double>(ly);
       el.z = c.ellipse.centre.z;
-      el.majVx = static_cast<float>(major2d.x - centre2d.x);
-      el.majVy = static_cast<float>(major2d.y - centre2d.y);
-      el.ratio = static_cast<float>(c.ellipse.minorSemi / std::max(c.ellipse.majorSemi, 1e-12));
-      el.nx = static_cast<float>(c.ellipse.normal.x);
-      el.ny = static_cast<float>(c.ellipse.normal.y);
-      el.nz = static_cast<float>(c.ellipse.normal.z);
+      el.majVx = major2d.x - centre2d.x;
+      el.majVy = major2d.y - centre2d.y;
+      el.ratio = c.ellipse.minorSemi / std::max(c.ellipse.majorSemi, 1e-12);
+      el.nx = c.ellipse.normal.x;
+      el.ny = c.ellipse.normal.y;
+      el.nz = c.ellipse.normal.z;
       st.drawing.userEllipses.push_back(el);
       st.drawing.userEllAttrs.push_back(MakeNewEntityAttrs(st));
       ++made;
@@ -167,24 +167,24 @@ static void CadSectionSolidsByPlane(AppCommandState& st, const std::vector<int>&
     }
     for (const brep::Path& loop : c.loops) {
       // The Path is 2D in its own plane; the polyline store is world XYZ.
-      std::vector<float> xyz;
-      std::vector<float> bulges;
+      std::vector<double> xyz;
+      std::vector<double> bulges;
       const ray3d::Vec3 p0 = ucs::PlaneToWorld(c.plane, loop.start);
-      xyz.push_back(static_cast<float>(p0.x));
-      xyz.push_back(static_cast<float>(p0.y));
-      xyz.push_back(static_cast<float>(p0.z));
+      xyz.push_back(p0.x);
+      xyz.push_back(p0.y);
+      xyz.push_back(p0.z);
       // A closed path's last segment returns to `start`, so its END is not a new vertex — but its
       // BULGE belongs to the closing span and has to be carried, or a circular section would come
       // back as a half-circle and a straight chord.
       for (std::size_t i = 0; i + 1 < loop.segs.size(); ++i) {
         const ray3d::Vec3 w = ucs::PlaneToWorld(c.plane, loop.segs[i].end);
-        xyz.push_back(static_cast<float>(w.x));
-        xyz.push_back(static_cast<float>(w.y));
-        xyz.push_back(static_cast<float>(w.z));
+        xyz.push_back(w.x);
+        xyz.push_back(w.y);
+        xyz.push_back(w.z);
       }
       bulges.reserve(loop.segs.size());
       for (const brep::PathSeg& sg : loop.segs)
-        bulges.push_back(static_cast<float>(std::tan(sg.sweep * 0.25)));
+        bulges.push_back(std::tan(sg.sweep * 0.25));
 
       const int before = static_cast<int>(st.drawing.userPolylineOffsets.empty() ? 0 : st.drawing.userPolylineOffsets.back());
       if (AppendXyzPathAsPolyline(st, xyz, /*closed=*/true) != 1) {
@@ -207,9 +207,9 @@ static void CadSectionSolidsByPlane(AppCommandState& st, const std::vector<int>&
         const std::size_t k = (static_cast<std::size_t>(before) + i) * 3;
         if (k + 2 >= st.drawing.userPolylineVertsNormal.size())
           break;
-        st.drawing.userPolylineVertsNormal[k] = static_cast<float>(c.plane.zAxis.x);
-        st.drawing.userPolylineVertsNormal[k + 1] = static_cast<float>(c.plane.zAxis.y);
-        st.drawing.userPolylineVertsNormal[k + 2] = static_cast<float>(c.plane.zAxis.z);
+        st.drawing.userPolylineVertsNormal[k] = c.plane.zAxis.x;
+        st.drawing.userPolylineVertsNormal[k + 1] = c.plane.zAxis.y;
+        st.drawing.userPolylineVertsNormal[k + 2] = c.plane.zAxis.z;
       }
       ++made;
     }
@@ -378,7 +378,7 @@ bool HandleSectionTextInput(const std::string& lineIn, AppCommandState& st, std:
   return true;
 }
 
-void SubmitSectionViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitSectionViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* ss = st.sessionAs<stepengine::SectionSession>();
   if (!ss)
     return;
@@ -935,7 +935,7 @@ void ClearSectionPlanePreview(AppCommandState& st) {
     sp->previewValid = false;
 }
 
-void SubmitSectionPlanePointPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void SubmitSectionPlanePointPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* sp = st.sessionAs<stepengine::SectionPlaneSession>();
   if (!sp)
     return;

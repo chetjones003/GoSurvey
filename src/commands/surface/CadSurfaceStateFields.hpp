@@ -248,7 +248,7 @@
     std::vector<float> minorContours;  ///< Minor levels, excluding those that are also major.
     std::vector<float> majorContours;
     struct ContourLabel {
-      float x = 0.f, y = 0.f, z = 0.f;
+      double x = 0.0, y = 0.0, z = 0.0;
       double level = 0.0;
     };
     std::vector<ContourLabel> contourLabels;
@@ -304,8 +304,8 @@
     std::vector<float> catchmentLines;
   };
   std::vector<SurfaceWatershedCacheEntry> surfaceWatershedCache;
-  std::vector<float> lastWaterDropPathXyz;
-  std::vector<float> lastCatchmentPathXyz;
+  std::vector<double> lastWaterDropPathXyz;
+  std::vector<double> lastCatchmentPathXyz;
   /// GL_LINES preview rebuilt each display pass from the last* paths. Not tied to TIN identity, so
   /// a REQ-069 rebuild cannot erase a water-drop the user just computed (REQ-133).
   std::vector<float> waterDropPreviewLines;
@@ -337,14 +337,14 @@
   float hatchColorRgb[3] = {0.78f, 0.78f, 0.78f};
   float hatchTransparency01 = 0.f;
   std::string hatchLayer;            ///< empty → current layer (MakeNewEntityAttrs default)
-  float hatchAngleDeg = 0.f;
-  float hatchScale = 1.f;
+  double hatchAngleDeg = 0.0;
+  double hatchScale = 1.0;
   std::string hatchPatternName;      ///< "" or "SOLID" = solid fill; e.g. "ANSI31" for a line pattern
   /// The parsed hatch-pattern library (acadiso.pat), loaded once by the frontend with
-  /// ef SetHatchPatternLibrary. Shared by the pattern renderer and the ribbon's pattern gallery.
+  /// \ref SetHatchPatternLibrary. Shared by the pattern renderer and the ribbon's pattern gallery.
   std::vector<hatchpat::Def> hatchPatternLibrary;
   std::uint64_t hatchPatternLibrarySig = 0;
-  /// Pattern linework per filled region; see ef RefreshHatchDisplayGeometry.
+  /// Pattern linework per filled region; see \ref RefreshHatchDisplayGeometry.
   CadHatchDisplayGeometry hatchDisplayGeometry;
   std::uint64_t hatchDisplayRevisionSeen = ~0ull;
 

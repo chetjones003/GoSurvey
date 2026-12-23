@@ -14,10 +14,10 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
         std::abs(e->VIEWCTR.y - e->center.y) < 1.e-6 && std::abs(e->VIEWSIZE - e->height) < 1.e-6;
     if (paperView) return;
     Viewport vp;
-    vp.paperWIn = static_cast<float>(e->width);
-    vp.paperHIn = static_cast<float>(e->height);
-    vp.paperXIn = static_cast<float>(e->center.x - e->width * 0.5);
-    vp.paperYIn = static_cast<float>(e->center.y - e->height * 0.5);
+    vp.paperWIn = e->width;
+    vp.paperHIn = e->height;
+    vp.paperXIn = e->center.x - e->width * 0.5;
+    vp.paperYIn = e->center.y - e->height * 0.5;
     if (e->clip_boundary != nullptr) {
       Dwg_Object* clipObj = dwg_resolve_handle_silent(dwg, e->clip_boundary->absolute_ref);
       if (clipObj != nullptr && clipObj->fixedtype == DWG_TYPE_LWPOLYLINE && clipObj->tio.entity != nullptr &&
@@ -30,14 +30,14 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
             const double bulge = clip->bulges != nullptr && i < clip->num_bulges ? clip->bulges[i] : 0.0;
             const double x = clip->points[i].x, y = clip->points[i].y;
             if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(bulge)) { valid = false; break; }
-            vp.clipBoundary.push_back({static_cast<float>(x), static_cast<float>(y), static_cast<float>(bulge)});
+            vp.clipBoundary.push_back({x, y, bulge});
           }
           if (!valid) vp.clipBoundary.clear();
         }
       }
     }
     if (e->height > 1.e-6)
-      vp.scaleModelPerPaperIn = static_cast<float>(e->VIEWSIZE / e->height);
+      vp.scaleModelPerPaperIn = e->VIEWSIZE / e->height;
     vp.modelCenterX = e->view_target.x;
     vp.modelCenterY = e->view_target.y;
     if (!at.layer.empty() && at.layer != "0")
@@ -164,12 +164,12 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
   }
   if (ty == DWG_TYPE_LINE && ent->tio.LINE != nullptr) {
     const Dwg_Entity_LINE* e = ent->tio.LINE;
-    L.paperLines.push_back(static_cast<float>(e->start.x));
-    L.paperLines.push_back(static_cast<float>(e->start.y));
-    L.paperLines.push_back(static_cast<float>(e->start.z));
-    L.paperLines.push_back(static_cast<float>(e->end.x));
-    L.paperLines.push_back(static_cast<float>(e->end.y));
-    L.paperLines.push_back(static_cast<float>(e->end.z));
+    L.paperLines.push_back(e->start.x);
+    L.paperLines.push_back(e->start.y);
+    L.paperLines.push_back(e->start.z);
+    L.paperLines.push_back(e->end.x);
+    L.paperLines.push_back(e->end.y);
+    L.paperLines.push_back(e->end.z);
     L.paperLineAttrs.push_back(at);
     return;
   }
@@ -192,13 +192,13 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
     im.path = FromT(dwg, def->file_path);
     im.pixelW = static_cast<int>(std::lround(def->image_size.x > 0.0 ? def->image_size.x : e->image_size.x));
     im.pixelH = static_cast<int>(std::lround(def->image_size.y > 0.0 ? def->image_size.y : e->image_size.y));
-    im.insX = static_cast<float>(e->pt0.x);
-    im.insY = static_cast<float>(e->pt0.y);
+    im.insX = e->pt0.x;
+    im.insY = e->pt0.y;
     const double pw = static_cast<double>(std::max(im.pixelW, 1));
     const double ph = static_cast<double>(std::max(im.pixelH, 1));
-    im.width = static_cast<float>(std::hypot(e->uvec.x, e->uvec.y) * pw);
-    im.height = static_cast<float>(std::hypot(e->vvec.x, e->vvec.y) * ph);
-    im.rotationRad = static_cast<float>(std::atan2(e->uvec.y, e->uvec.x));
+    im.width = std::hypot(e->uvec.x, e->uvec.y) * pw;
+    im.height = std::hypot(e->vvec.x, e->vvec.y) * ph;
+    im.rotationRad = std::atan2(e->uvec.y, e->uvec.x);
     if (!std::filesystem::exists(std::filesystem::u8path(im.path))) {
       NoteSkip(skipHist, "sheet IMAGE unloaded: its file is missing (REQ-457)");
       return;
@@ -230,7 +230,7 @@ static void ImportPaperEntity(PaperLayout& L, AppCommandState& st, Dwg_Data* dwg
     ent->entmode = savedEntMode;
     // A sheet TEXT keeps its top-left; the file has its baseline (paper inches: 1 unit per inch).
     for (CadAnnotation& an : scratch.drawing.cadAnnotations)
-      CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.f), true);
+      CadPaperTextBaselineShift(an, CadAnnotationHeightWorld(an, 1.0), true);
     AppendScratchToPaperLayout(L, scratch);
     return;
   }
@@ -277,13 +277,13 @@ static void ImportPaperLayoutsFromDwg(AppCommandState& st, Dwg_Data* dwg,
       if (std::isfinite(rw) && std::isfinite(rh) && rw > 1.0 && rh > 1.0) {
         const bool rotated = (ps.plot_rotation_mode & 1) != 0;
         const double sheetW = rotated ? rh : rw, sheetH = rotated ? rw : rh;
-        pl.portraitWidthIn = static_cast<float>(std::min(sheetW, sheetH));
-        pl.portraitHeightIn = static_cast<float>(std::max(sheetW, sheetH));
+        pl.portraitWidthIn = std::min(sheetW, sheetH);
+        pl.portraitHeightIn = std::max(sheetW, sheetH);
         pl.landscape = sheetW > sheetH;
         pl.presetIdx = -1;
         for (int pi = 0; pi < kPaperSizePresetCount; ++pi)
-          if (std::fabs(kPaperSizePresets[pi].widthIn - pl.portraitWidthIn) < 0.02f &&
-              std::fabs(kPaperSizePresets[pi].heightIn - pl.portraitHeightIn) < 0.02f)
+          if (std::fabs(kPaperSizePresets[pi].widthIn - pl.portraitWidthIn) < 0.02 &&
+              std::fabs(kPaperSizePresets[pi].heightIn - pl.portraitHeightIn) < 0.02)
             pl.presetIdx = pi;
       }
     }

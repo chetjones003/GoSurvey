@@ -45,7 +45,7 @@ constexpr double kDegToRad = kPi / 180.0;
 /// The ONE definition of that conversion. The reader uses it to build an arc; the writer uses it to
 /// know what the reader will build (issue #111). Two copies of this would be two answers to "what
 /// arc does this file describe", which is the whole defect.
-void DxfArcAnglesFromDegrees(double a0deg, double a1deg, float* startRad, float* sweepRad) {
+void DxfArcAnglesFromDegrees(double a0deg, double a1deg, double* startRad, double* sweepRad) {
   double sweep = a1deg - a0deg;
   // DXF has no way to state a zero-length arc: a full circle written as an ARC has group 51 equal to
   // group 50, so an end that does not differ from the start means one full turn, by convention.
@@ -57,8 +57,8 @@ void DxfArcAnglesFromDegrees(double a0deg, double a1deg, float* startRad, float*
     sweep -= 360.0;
   if (sweep < 1e-9)
     sweep = 360.0;
-  *startRad = static_cast<float>(a0deg * kDegToRad);
-  *sweepRad = static_cast<float>(sweep * kDegToRad);
+  *startRad = a0deg * kDegToRad;
+  *sweepRad = sweep * kDegToRad;
 }
 
 /// The arc a DXF file can actually state, for an arc GoSurvey holds in memory.
@@ -76,8 +76,8 @@ void DxfArcAnglesFromDegrees(double a0deg, double a1deg, float* startRad, float*
 struct DxfArcAsWritten {
   std::string startDeg;
   std::string endDeg;
-  float startRad = 0.f;
-  float sweepRad = 0.f;
+  double startRad = 0.0;
+  double sweepRad = 0.0;
 };
 
 /// The WORLD point a curve's group 10/20/30 names, given its group 210 (REQ-312).
@@ -91,6 +91,9 @@ struct DxfArcAsWritten {
 /// `ucs::FromNormal` IS that algorithm (REQ-311), and for a +Z normal it returns the world axes
 /// exactly, so a flat entity's OCS point is its world point unchanged.
 ///
+/// The projection through the frame leaves noise of a few 1e-10 ft at state-plane magnitude, which
+/// would make each export differ from the last; rounding to 1e-8 ft removes it (issue #188).
+///
 /// False for a degenerate 210, which is a malformed file. The caller reports it rather than
 /// adopting a garbage frame.
 [[nodiscard]] bool DxfOcsToWorld(double x, double y, double z, double nx, double ny, double nz,
@@ -98,8 +101,14 @@ struct DxfArcAsWritten {
   ucs::Ucs frame;
   if (!ucs::FromNormal({0.0, 0.0, 0.0}, {nx, ny, nz}, &frame))
     return false;
-  if (out)
-    *out = ucs::UcsToWorld(frame, {x, y, z});
+  if (out) {
+    const bool flat = nx == 0.0 && ny == 0.0 && nz > 0.0;
+    const auto snap = [flat](double v) {
+      return !flat && std::fabs(v) < 1.0e7 ? std::round(v * 1.0e8) / 1.0e8 : v;
+    };
+    const ray3d::Vec3 w = ucs::UcsToWorld(frame, {x, y, z});
+    *out = {snap(w.x), snap(w.y), snap(w.z)};
+  }
   return true;
 }
 
@@ -141,12 +150,12 @@ struct DxfArcAsWritten {
   // The general CAD-block matrix helper decomposes Rz * Ry * Rx and is not the inverse here.
   const double cy = std::hypot(m[0][0], m[0][1]);
   if (cy > 1e-6) {
-    out->rotX = static_cast<float>(std::atan2(-m[1][2], m[2][2]));
-    out->rotY = static_cast<float>(std::atan2(m[0][2], cy));
+    out->rotX = std::atan2(-m[1][2], m[2][2]);
+    out->rotY = std::atan2(m[0][2], cy);
     out->rotZ = std::atan2(-m[0][1], m[0][0]);
   } else {
-    out->rotX = 0.f;
-    out->rotY = static_cast<float>(std::copysign(kPi / 2.0, m[0][2]));
+    out->rotX = 0.0;
+    out->rotY = std::copysign(kPi / 2.0, m[0][2]);
     out->rotZ = std::atan2(m[1][0], m[1][1]);
   }
   return true;
@@ -159,10 +168,10 @@ struct DxfArcAsWritten {
   if (insertOcs == nullptr || nx == nullptr || ny == nullptr || nz == nullptr || rotationRad == nullptr)
     return false;
   CadBlockXform rotation = xf;
-  rotation.sx = rotation.sy = rotation.sz = 1.f;
-  float xx = 0.f, xy = 0.f, xz = 0.f, zx = 0.f, zy = 0.f, zz = 0.f;
-  CadBlockXformDirection(rotation, 1.f, 0.f, 0.f, &xx, &xy, &xz);
-  CadBlockXformDirection(rotation, 0.f, 0.f, 1.f, &zx, &zy, &zz);
+  rotation.sx = rotation.sy = rotation.sz = 1.0;
+  double xx = 0.0, xy = 0.0, xz = 0.0, zx = 0.0, zy = 0.0, zz = 0.0;
+  CadBlockXformDirection(rotation, 1.0, 0.0, 0.0, &xx, &xy, &xz);
+  CadBlockXformDirection(rotation, 0.0, 0.0, 1.0, &zx, &zy, &zz);
   const ray3d::Vec3 normal = ray3d::Normalize({static_cast<double>(zx), static_cast<double>(zy),
                                                static_cast<double>(zz)});
   if (ray3d::Length(normal) < 0.5 || !DxfWorldToOcs(wx, wy, wz, normal.x, normal.y, normal.z, insertOcs))
@@ -202,12 +211,10 @@ DxfArcAsWritten DxfArcToWrite(const CadArc& arc) {
 
   DxfArcAsWritten w;
 
-  // (1) `ccwStart` is a DOUBLE sum of two floats whenever the sweep is negative — a value no
-  //     `CadArc` can hold. Emitting it means the reader stores a neighbouring float and the very
-  //     next export states a different angle. Narrow it first, so the file states an angle that
-  //     survives the trip.
-  const float startHeld = static_cast<float>(normDeg(ccwStart) * kDegToRad);
-  const double startDegVal = normDeg(static_cast<double>(startHeld));
+  // (1) Take the start through radians once, as the reader will, so the file states an angle that
+  //     survives the trip and the next export states the same one.
+  const double startHeld = normDeg(ccwStart) * kDegToRad;
+  const double startDegVal = normDeg(startHeld);
   w.startDeg = DxfFormatDouble(startDegVal);
 
   // (2) The reader derives the sweep as `group 51 - group 50`. State the end as the
@@ -224,23 +231,23 @@ DxfArcAsWritten DxfArcToWrite(const CadArc& arc) {
 
 /// The ellipse a DXF file can actually state, for an ellipse GoSurvey holds in memory.
 ///
-/// `DxfFormatDouble` round-trips every finite float exactly, so normalizing non-finite values and
+/// `DxfFormatDouble` round-trips every finite value, so normalizing non-finite values and
 /// -0.0 to 0.0 matches what the writer emits without a redundant string round trip (issue #113, #1811).
-inline float DxfQuantizeFloat(float v) {
-  return !std::isfinite(v) || v == 0.f ? 0.f : v;
+inline double DxfStatedValue(double v) {
+  return !std::isfinite(v) || v == 0.0 ? 0.0 : v;
 }
 
 struct DxfEllipseAsWritten {
-  float majVx = 0.f;
-  float majVy = 0.f;
-  float ratio = 0.f;
+  double majVx = 0.0;
+  double majVy = 0.0;
+  double ratio = 0.0;
 };
 
 DxfEllipseAsWritten DxfEllipseToWrite(const CadEllipse& el) {
   DxfEllipseAsWritten w{};
-  w.majVx = DxfQuantizeFloat(el.majVx);
-  w.majVy = DxfQuantizeFloat(el.majVy);
-  w.ratio = DxfQuantizeFloat(el.ratio);
+  w.majVx = DxfStatedValue(el.majVx);
+  w.majVy = DxfStatedValue(el.majVy);
+  w.ratio = DxfStatedValue(el.ratio);
   return w;
 }
 

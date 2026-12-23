@@ -64,8 +64,8 @@ inline EntityRef CopyPaperEntityInto(const PaperLayout& L, const PaperEntityRef&
       s->pushVertex(CadPolyVertex{L.paperPolyVerts[k], L.paperPolyVerts[k + 1], L.paperPolyVerts[k + 2]});
       s->userPolylineVertsBulge.push_back(static_cast<size_t>(v) < L.paperPolyVertsBulge.size()
                                               ? L.paperPolyVertsBulge[static_cast<size_t>(v)]
-                                              : 0.f);
-      s->userPolylineVertsNormal.insert(s->userPolylineVertsNormal.end(), {0.f, 0.f, 1.f});
+                                              : 0.0);
+      s->userPolylineVertsNormal.insert(s->userPolylineVertsNormal.end(), {0.0, 0.0, 1.0});
     }
     s->userPolylineClosed.push_back(static_cast<uint8_t>(i < L.paperPolyClosed.size() ? L.paperPolyClosed[i] : 0u));
     s->userPolylineAttrs.push_back(EntityAttributes{});
@@ -115,11 +115,11 @@ inline EntityRef CopyPaperEntityInto(const PaperLayout& L, const PaperEntityRef&
 /// those that touch it. Each kind is tested by its Document select shape (its drawn path, an exact
 /// circle, a box or a point). Text is tested by its sheet text box, an insert by its block's extent
 /// (from \p blockDefs, or its insertion point without them), and a multileader by its paths and label.
-inline void SelectPaperEntitiesInBox(const PaperLayout& L, float bx0, float by0, float bx1, float by1,
+inline void SelectPaperEntitiesInBox(const PaperLayout& L, double bx0, double by0, double bx1, double by1,
                                      bool windowMode, std::vector<PaperEntityRef>& out,
                                      const std::vector<CadBlockDefinition>* blockDefs = nullptr) {
   using T = PaperEntityRef::Type;
-  const auto boxSel = [&](float ex0, float ey0, float ex1, float ey1) {
+  const auto boxSel = [&](double ex0, double ey0, double ex1, double ey1) {
     return windowMode ? (ex0 >= bx0 && ex1 <= bx1 && ey0 >= by0 && ey1 <= by1)
                       : (ex0 <= bx1 && ex1 >= bx0 && ey0 <= by1 && ey1 >= by0);
   };
@@ -127,13 +127,13 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, float bx0, float by0,
     if (pts.empty())
       return false;
     if (pts.size() == 1)
-      return PointInsideClosedRect(static_cast<float>(pts[0].x), static_cast<float>(pts[0].y), bx0, bx1, by0, by1);
+      return PointInsideClosedRect(pts[0].x, pts[0].y, bx0, bx1, by0, by1);
     for (std::size_t k = 0; k < pts.size(); ++k) {
-      const float x = static_cast<float>(pts[k].x), y = static_cast<float>(pts[k].y);
+      const double x = pts[k].x, y = pts[k].y;
       if (window) {
         if (!PointInsideClosedRect(x, y, bx0, bx1, by0, by1))
           return false;
-      } else if (k > 0 && SegIntersectsAABB(static_cast<float>(pts[k - 1].x), static_cast<float>(pts[k - 1].y), x, y,
+      } else if (k > 0 && SegIntersectsAABB(pts[k - 1].x, pts[k - 1].y, x, y,
                                             bx0, bx1, by0, by1)) {
         return true;
       }
@@ -152,12 +152,12 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, float bx0, float by0,
     switch (shape.form) {
     case Form::None:       return false;
     case Form::Path:       return pathHits(shape.path, windowMode);
-    case Form::Point:      return PointInsideClosedRect(static_cast<float>(shape.a.x), static_cast<float>(shape.a.y), bx0, bx1, by0, by1);
-    case Form::Box:        return boxSel(static_cast<float>(shape.a.x), static_cast<float>(shape.a.y),
-                                         static_cast<float>(shape.b.x), static_cast<float>(shape.b.y));
+    case Form::Point:      return PointInsideClosedRect(shape.a.x, shape.a.y, bx0, bx1, by0, by1);
+    case Form::Box:        return boxSel(shape.a.x, shape.a.y,
+                                         static_cast<double>(shape.b.x), shape.b.y);
     case Form::PlanCircle: {
-      const float cx = static_cast<float>(shape.a.x), cy = static_cast<float>(shape.a.y);
-      const float r = static_cast<float>(shape.radius);
+      const double cx = shape.a.x, cy = shape.a.y;
+      const double r = shape.radius;
       return windowMode ? CircleFullyInsideRect(cx, cy, r, bx0, bx1, by0, by1)
                         : CircleIntersectsAABB(cx, cy, r, bx0, bx1, by0, by1);
     }
@@ -173,7 +173,7 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, float bx0, float by0,
   };
   each(T::Line, L.paperLines.size() / 6);
   for (int ti = 0; ti < static_cast<int>(L.paperTexts.size()); ++ti) {
-    float tx0, ty0, tx1, ty1;
+    double tx0, ty0, tx1, ty1;
     PaperTextBoundsIn(L.paperTexts[static_cast<std::size_t>(ti)], &tx0, &ty0, &tx1, &ty1);
     if (boxSel(tx0, ty0, tx1, ty1))
       out.push_back({T::Text, ti});
@@ -184,7 +184,7 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, float bx0, float by0,
   each(T::Polyline, L.paperPolyOffsets.empty() ? 0 : L.paperPolyOffsets.size() - 1);
   for (int bi = 0; bi < static_cast<int>(L.paperBlockRefs.size()); ++bi) {
     const CadBlockRef& br = L.paperBlockRefs[static_cast<std::size_t>(bi)];
-    float mnX = static_cast<float>(br.xf.x), mnY = static_cast<float>(br.xf.y), mxX = mnX, mxY = mnY;
+    double mnX = br.xf.x, mnY = br.xf.y, mxX = mnX, mxY = mnY;
     if (blockDefs)
       CadBlockWorldAabb(*blockDefs, br, &mnX, &mnY, &mxX, &mxY);
     if (boxSel(mnX, mnY, mxX, mxY))
@@ -196,7 +196,7 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, float bx0, float by0,
     // every part inside.
     const CadMultileader& ml = L.paperMultileaders[static_cast<std::size_t>(mi)];
     bool allIn = true, touch = false;
-    const auto path = [&](const std::vector<float>& xyz) {
+    const auto path = [&](const std::vector<double>& xyz) {
       chain.clear();
       for (std::size_t k = 0; k + 2 < xyz.size(); k += 3)
         chain.push_back({xyz[k], xyz[k + 1], 0.0});
@@ -206,9 +206,9 @@ inline void SelectPaperEntitiesInBox(const PaperLayout& L, float bx0, float by0,
       allIn = allIn && pathHits(chain, /*window=*/true);
     };
     path(ml.pathXyz);
-    for (const std::vector<float>& branch : ml.extraLeaderPaths)
+    for (const std::vector<double>& branch : ml.extraLeaderPaths)
       path(branch);
-    float lx0 = 0.f, ly0 = 0.f, lx1 = 0.f, ly1 = 0.f;  // the label's frame, turned by its angle
+    double lx0 = 0.0, ly0 = 0.0, lx1 = 0.0, ly1 = 0.0;  // the label's frame, turned by its angle
     CadMultileaderLabelPlanBox(ml, &lx0, &ly0, &lx1, &ly1);
     if (lx0 <= bx1 && lx1 >= bx0 && ly0 <= by1 && ly1 >= by0)
       touch = true;

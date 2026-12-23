@@ -291,7 +291,7 @@ const CadTableStyle* AlignmentTableStyle(const AppCommandState& st, const std::s
 
 /// Adds one drawing TABLE holding `text` with its top-left at drawing-local (lx, ly); returns its stable id.
 std::uint64_t InsertAlignmentCadTable(AppCommandState& st, const alignment::AlignmentTableText& text,
-                                      const CadTableStyle* style, double lx, double ly, float* width) {
+                                      const CadTableStyle* style, double lx, double ly, double* width) {
   assert(text.cols > 0);
   assert(width != nullptr);
   CadTable tbl;
@@ -305,8 +305,8 @@ std::uint64_t InsertAlignmentCadTable(AppCommandState& st, const alignment::Alig
     if (const TextStyle* ts = TextStyles::Find(st.drawing.textStyles, style->textStyleName)) tbl.fontFamily = ts->fontFamily;
   }
   CadTableFitToContent(&tbl, st.drawing.modelUnitsPerPlottedInch);
-  tbl.insX = static_cast<float>(lx);
-  tbl.insY = static_cast<float>(ly) + tbl.height;  // top-left, body below it, as VOLTABLE places its table
+  tbl.insX = lx;
+  tbl.insY = static_cast<double>(ly) + tbl.height;  // top-left, body below it, as VOLTABLE places its table
   tbl.insZ = CadCommitElevation(st);
   *width = tbl.width;
   st.drawing.cadTables.push_back(std::move(tbl));
@@ -354,7 +354,7 @@ void RunAlignmentTable(AppCommandState& st, const std::string& args, std::vector
   for (int part = 0; part < parts && part < 10000; ++part) {
     const int first = part * opt.splitRows;
     const int count = part + 1 < parts ? opt.splitRows : 0;  // the last part takes the rest, so it can grow
-    float width = 0.0f;
+    double width = 0.0;
     const alignment::AlignmentTableText slice = parts > 1 ? alignment::SliceTableRows(text, first, count) : text;
     const std::uint64_t id = InsertAlignmentCadTable(st, slice, style, lx, ly, &width);
     a->tables.push_back({id, kind, opt.dynamic, parts > 1 ? first : 0, parts > 1 ? count : 0});

@@ -153,7 +153,7 @@ QTableWidgetItem* Cell(const QString& text, Qt::Alignment alignment = Qt::AlignR
 }
 
 QTableWidget* MakeTable(QWidget* parent, const char* name, const QStringList& headers) {
-  auto* table = new QTableWidget(0, headers.size() + 1, parent); // the extra, empty last column takes the spare width
+  auto* table = new QTableWidget(0, static_cast<int>(headers.size()) + 1, parent); // the extra, empty last column takes the spare width
   table->setObjectName(name);
   table->setHorizontalHeaderLabels(QStringList(headers) << QString());
   table->setAlternatingRowColors(true);
@@ -163,7 +163,7 @@ QTableWidget* MakeTable(QWidget* parent, const char* name, const QStringList& he
   table->setSelectionMode(QAbstractItemView::SingleSelection);
   table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-  table->horizontalHeader()->setSectionResizeMode(headers.size(), QHeaderView::Stretch);
+  table->horizontalHeader()->setSectionResizeMode(static_cast<int>(headers.size()), QHeaderView::Stretch);
   return table;
 }
 

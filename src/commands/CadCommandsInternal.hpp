@@ -115,10 +115,10 @@ bool ParseSolidBasePoint(AppCommandState& st, const std::string& raw, ray3d::Vec
   // Read in the UCS, the whole point goes to the UCS-aware parser — after the checks above, so a
   // tilted UCS reports a mistyped point the same way the World UCS does.
   const bool wholeInUcs = zInUcs && !ucs::IsWorld(st.activeUcs);
-  float lx = 0.f;
-  float ly = 0.f;
+  double lx = 0.0;
+  double ly = 0.0;
   double worldZ = 0.0;
-  if (!ParseStoragePointZ(st, wholeInUcs ? trimmed : xy, &lx, &ly, &worldZ, /*allowRelative=*/false, 0.f, 0.f)) {
+  if (!ParseStoragePointZ(st, wholeInUcs ? trimmed : xy, &lx, &ly, &worldZ, /*allowRelative=*/false, 0.0, 0.0)) {
     log.push_back(std::string(verbUpper) + " — could not read the base point. Use X,Y or X,Y,Z.");
     return false;
   }
@@ -362,7 +362,7 @@ void AppendVolumeTableItemValue(const SurfaceVolumeResult& r, int p, std::vector
 
 namespace {
 
-int AppendXyzPathAsPolyline(AppCommandState& st, const std::vector<float>& xyz, bool closed) {
+int AppendXyzPathAsPolyline(AppCommandState& st, const std::vector<double>& xyz, bool closed) {
   const int n = static_cast<int>(xyz.size() / 3);
   if (n < 2)
     return 0;
@@ -510,9 +510,8 @@ void StartSectionClipCommand(AppCommandState& st, std::vector<std::string>& log)
 #include <set>
 
 bool ParseTwoDoubles(std::string s, double* x, double* y);
-bool ParseOneFloat(const std::string& s, float* v);
+bool ParseOneFloat(const std::string& s, double* v);
 bool ParseAngleDegreesInternal(const std::string& raw, double* degreesOut);
-bool ParseAngleDegreesInternal(const std::string& raw, float* degreesOut);
 void ExecuteGradingGroupCommand(AppCommandState& st, const std::string& args, std::vector<std::string>& log);
 void ExecuteGradingInfillCommand(AppCommandState& st, const std::string& name, std::vector<std::string>& log);
 /// Issue #813: `GRADINGOPTIMIZE <ground>, <grading group>[, <target net yd3>][, Preview]`. Raises or lowers every
@@ -532,19 +531,19 @@ void CollectSelectedPointCloudsForExport(AppCommandState& st, std::set<int>& res
 const char* PointCloudExportCommandName(PointCloudExportFormat format);
 bool ApplyCrosshair3dValue(AppCommandState& st, const std::string& raw, std::vector<std::string>& log);
 const char* ProjectionName(Camera::Projection p);
-void CommitCircle(AppCommandState& st, float cx, float cy, float cz, float r, float nx, float ny, float nz, std::vector<std::string>& log);
+void CommitCircle(AppCommandState& st, double cx, double cy, double cz, double r, double nx, double ny, double nz, std::vector<std::string>& log);
 void ExecuteCenterMarkFromSelection(AppCommandState& st, std::vector<std::string>& log);
 void ExecuteCenterlineFromSelection(AppCommandState& st, std::vector<std::string>& log);
 bool HandleCircleTextInput(const std::string& lineIn, AppCommandState& st, std::vector<std::string>& log);
 void SampleEllipseWorld(std::vector<ray3d::Vec3>& out, const CadEllipse& e, int segments);
-void ComputeSelectionFromRect(AppCommandState& st, float xa, float ya, float za, float xb, float yb, float zb, bool subtract, bool windowMode, bool includeSurveyPoints = false, const Camera* cam = nullptr, float vpW = 0.f, float vpH = 0.f);
+void ComputeSelectionFromRect(AppCommandState& st, double xa, double ya, double za, double xb, double yb, double zb, bool subtract, bool windowMode, bool includeSurveyPoints = false, const Camera* cam = nullptr, double vpW = 0.0, double vpH = 0.0);
 namespace CadCmdGeom {
-float DistSqPointSegment(float px, float py, float ax, float ay, float bx, float by);
-float MinDistSqSegSeg(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy);
+double DistSqPointSegment(double px, double py, double ax, double ay, double bx, double by);
+double MinDistSqSegSeg(double ax, double ay, double bx, double by, double cx, double cy, double dx, double dy);
 } // namespace CadCmdGeom
 bool HandleArrayText(AppCommandState& st, const std::string& lineIn, std::vector<std::string>& log);
 bool HandleLengthenText(AppCommandState& st, const std::string& lineIn, std::vector<std::string>& log);
-void FinishMirrorTransform(AppCommandState& st, float x0, float y0, float z0, float x1, float y1, float z1,
+void FinishMirrorTransform(AppCommandState& st, double x0, double y0, double z0, double x1, double y1, double z1,
                            bool eraseSource, std::vector<std::string>& log);
 
 using PaperRef = PaperEntityRef;
@@ -561,20 +560,20 @@ static inline void ResetPaperModifyDrafts(AppCommandState& st) {
   st.paperChamferAwaitingAngle = st.paperChamferAwaitingTrim = false;
 }
 
-static inline bool RayAtElevation(const ray3d::Ray& ray, double z, float* x, float* y) {
+static inline bool RayAtElevation(const ray3d::Ray& ray, double z, double* x, double* y) {
   if (std::fabs(ray.dir.z) < 1e-12)
     return false;
   const double t = (z - ray.origin.z) / ray.dir.z;
-  *x = static_cast<float>(ray.origin.x + t * ray.dir.x);
-  *y = static_cast<float>(ray.origin.y + t * ray.dir.y);
+  *x = ray.origin.x + t * ray.dir.x;
+  *y = ray.origin.y + t * ray.dir.y;
   return true;
 }
 
-static bool PeelTypedElevation(const std::string& raw, std::string* outXy, float* outZ, bool* outHasZ,
+static bool PeelTypedElevation(const std::string& raw, std::string* outXy, double* outZ, bool* outHasZ,
                                const char* verbUpper, std::vector<std::string>& log) {
   const std::string trimmed = StringUtil::trimCopy(raw);
   *outXy = trimmed;
-  *outZ = 0.f;
+  *outZ = 0.0;
   *outHasZ = false;
   const size_t c1 = trimmed.find(',');
   const size_t c2 = (c1 == std::string::npos) ? std::string::npos : trimmed.find(',', c1 + 1);
@@ -591,7 +590,7 @@ static bool PeelTypedElevation(const std::string& raw, std::string* outXy, float
     log.push_back(std::string(verbUpper) + " - elevation must be a number: X,Y,Z.");
     return false;
   }
-  *outZ = static_cast<float>(zv);
+  *outZ = zv;
   *outHasZ = true;
   *outXy = trimmed.substr(0, c2);
   return true;
@@ -611,12 +610,12 @@ static bool PeelTypedElevation(const std::string& raw, std::string* outXy, float
 /// elevation field is reported and the phase holds (\p outConsumed true); an unparseable point is
 /// left for the caller's "unknown command" fallthrough (\p outConsumed false).
 static inline bool ResolveTypedModifyPoint(AppCommandState& st, const std::string& raw, bool allowRelative,
-                                    float baseLocalX, float baseLocalY, float baseWorldZ,
-                                    const char* verbUpper, float* outLocalX, float* outLocalY,
-                                    float* outWorldZ, bool* outConsumed, std::vector<std::string>& log) {
+                                    double baseLocalX, double baseLocalY, double baseWorldZ,
+                                    const char* verbUpper, double* outLocalX, double* outLocalY,
+                                    double* outWorldZ, bool* outConsumed, std::vector<std::string>& log) {
   *outConsumed = false;
   std::string xy;
-  float z = 0.f;
+  double z = 0.0;
   bool hasZ = false;
   if (!PeelTypedElevation(raw, &xy, &z, &hasZ, verbUpper, log)) {
     *outConsumed = true;  // reported by name; stay in the phase
@@ -625,8 +624,8 @@ static inline bool ResolveTypedModifyPoint(AppCommandState& st, const std::strin
   const bool relative = !xy.empty() && xy[0] == '@';
 
   if (CadWorkPlaneIsWorldXy(st)) {
-    float px = 0.f;
-    float py = 0.f;
+    double px = 0.0;
+    double py = 0.0;
     if (!ParseStoragePoint(st, xy, &px, &py, allowRelative, baseLocalX, baseLocalY))
       return false;
     *outLocalX = px;
@@ -646,8 +645,8 @@ static inline bool ResolveTypedModifyPoint(AppCommandState& st, const std::strin
     // in-plane parser (2D, no elevation change). A stated increment-1 limitation: explicit numeric
     // coordinates get the full 3D UCS treatment, the surveyor's bearing entry keeps working in the
     // work plane as it does today.
-    float px = 0.f;
-    float py = 0.f;
+    double px = 0.0;
+    double py = 0.0;
     if (!ParseStoragePoint(st, xy, &px, &py, allowRelative, baseLocalX, baseLocalY))
       return false;
     *outLocalX = px;
@@ -676,9 +675,9 @@ static inline bool ResolveTypedModifyPoint(AppCommandState& st, const std::strin
   CadCoord::LocalFromWorld(st, world.x, world.y, outLocalX, outLocalY);
   if (!std::isfinite(*outLocalX) || !std::isfinite(*outLocalY))
     return false;
-  *outWorldZ = static_cast<float>(world.z);
+  *outWorldZ = world.z;
   st.resolvedPointZValid = true;
-  st.resolvedPointZ = static_cast<float>(world.z);
+  st.resolvedPointZ = world.z;
   return true;
 }
 

@@ -8,10 +8,10 @@
 /// Active multileader style for new MLEADER callouts (issue #619).
 struct MultileaderStyle {
   std::string name = "Standard";
-  float textSizeInches = 0.10f;
+  double textSizeInches = 0.10;
   std::string textFont;  ///< empty = app / active text style default
-  float arrowSizeInches = 0.10f;
-  float landingGapInches = 0.05f;
+  double arrowSizeInches = 0.10;
+  double landingGapInches = 0.05;
   bool annotativeDefault = false;
   /// Leader format / structure / content settings of the Modify Multileader Style window, keyed by name.
   std::map<std::string, std::string> props;

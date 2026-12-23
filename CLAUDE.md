@@ -88,6 +88,7 @@ files via `cmd.exe /c`. Report test failures explicitly; never call a partial pa
 | `-DGOSURVEY_FAST_DEV_BUILD=ON\|OFF` | `OFF` | Opt-in unoptimised Release build (`/Od /Ob0`) for faster local cold compiles. Release defaults to `/O2 /Ob2` so shipped installers and benchmarks run optimised code. Prebuilt app-lib fingerprints include the optimisation flags, so `ON` builds app libs from source rather than mixing `/O2` and `/Od`. |
 | `-DGOSURVEY_BUILD_APP=ON\|OFF` | `ON` | Controls building `GoSurvey.exe` and Qt6 deployment. Set `OFF` for ~6s kernel/geometry-only builds and unit tests without Qt6. |
 | `-DGOSURVEY_BUILD_HEADLESS=ON\|OFF` | `OFF` | Set `ON` to also build `gosurvey_headless` and `GsJsonDwgFixture` for headless transcript/fuzz runs. |
+| `-DGOSURVEY_BUILD_FULL_TESTS=ON\|OFF` | `OFF` | Set `ON` to build every Catch2 test file (`unit.full`) instead of only the fast set. With `-DGOSURVEY_BUILD_HEADLESS=ON` it also runs every headless transcript. Use it for a change that reaches across systems. |
 | `-DGOSURVEY_UNITY_BUILD=ON\|OFF` | `ON` | Batches translation units into unity files for fast cold compiles. Set `OFF` to verify per-TU include hygiene. |
 | `-DGOSURVEY_USE_LLD=ON\|OFF` | `ON` | Uses `lld-link` and `llvm-lib` on Ninja builds for much faster linking. Set `OFF` to force MSVC `link.exe`/`lib.exe`. |
 | `-DGOSURVEY_USE_PCH=ON\|OFF` | `ON` | Enables precompiled headers (`OFF` checks every file compiles standalone without PCH). |

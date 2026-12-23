@@ -9,15 +9,15 @@ void AppendCircleLineApprox(std::vector<float>& out, float cx, float cy, float r
   for (int i = 0; i < segments; ++i) {
     const double t0 = kTwoPi * static_cast<double>(i) / static_cast<double>(segments);
     const double t1 = kTwoPi * static_cast<double>(i + 1) / static_cast<double>(segments);
-    float rx = 0.f;
-    float ry = 0.f;
+    double rx = 0.0;
+    double ry = 0.0;
     CirclePointViewRel(dcx, dcy, viewAnchorX, viewAnchorY, dr, t0, &rx, &ry);
-    out.push_back(rx);
-    out.push_back(ry);
+    out.push_back(static_cast<float>(rx));
+    out.push_back(static_cast<float>(ry));
     out.push_back(z);
     CirclePointViewRel(dcx, dcy, viewAnchorX, viewAnchorY, dr, t1, &rx, &ry);
-    out.push_back(rx);
-    out.push_back(ry);
+    out.push_back(static_cast<float>(rx));
+    out.push_back(static_cast<float>(ry));
     out.push_back(z);
   }
 }
@@ -77,12 +77,12 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
     // REQ-316 / ADR-047: a segment whose leaving vertex carries a non-zero bulge is a circular arc,
     // expanded here into a fan of chord points so the existing linetype-chain path draws it as a
     // curve. Feature-line arcs are horizontal in plan with endpoint elevations.
-    const std::vector<float>* B =
+    const std::vector<double>* B =
         (V == eg.polylineVerts && eg.polylineBulge && !eg.polylineBulge->empty()) ? eg.polylineBulge : nullptr;
     const CadFeatureLineInfo* featureLine = V == eg.featureLineVerts && eg.featureLineInfo &&
         static_cast<size_t>(pi) < eg.featureLineInfo->size() ? &(*eg.featureLineInfo)[pi] : nullptr;
     // REQ-325 / ADR-053: a polyline arc may be in an inclined plane.
-    const std::vector<float>* N =
+    const std::vector<double>* N =
         (V == eg.polylineVerts && eg.polylineNormal && !eg.polylineNormal->empty()) ? eg.polylineNormal : nullptr;
     std::vector<float> xy;
     std::vector<float> zs;
@@ -100,7 +100,7 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
       const int vi = v0 + k;
       const double wx0 = static_cast<double>((*V)[static_cast<size_t>(vi * 3 + 0)]);
       const double wy0 = static_cast<double>((*V)[static_cast<size_t>(vi * 3 + 1)]);
-      const float z0 = (*V)[static_cast<size_t>(vi * 3 + 2)];  // absolute, not view-relative (ADR-025 D2)
+      const float z0 = static_cast<float>((*V)[static_cast<size_t>(vi * 3 + 2)]);  // absolute, not view-relative (ADR-025 D2)
       pushViewRel(wx0, wy0, z0);
       if (k >= lastK)
         continue;
@@ -111,12 +111,12 @@ void AppendChainEdgesVc(std::vector<float>& out, const CadExtendedGeometryInput&
       const int nk = (k + 1) % nv;
       const double wx1 = static_cast<double>((*V)[static_cast<size_t>((v0 + nk) * 3 + 0)]);
       const double wy1 = static_cast<double>((*V)[static_cast<size_t>((v0 + nk) * 3 + 1)]);
-      const float z1 = (*V)[static_cast<size_t>((v0 + nk) * 3 + 2)];
+      const float z1 = static_cast<float>((*V)[static_cast<size_t>((v0 + nk) * 3 + 2)]);
       float nx = 0.f, ny = 0.f, nz = 1.f;
       if (N && static_cast<size_t>(vi) * 3 + 2 < N->size()) {
-        nx = (*N)[static_cast<size_t>(vi) * 3];
-        ny = (*N)[static_cast<size_t>(vi) * 3 + 1];
-        nz = (*N)[static_cast<size_t>(vi) * 3 + 2];
+        nx = static_cast<float>((*N)[static_cast<size_t>(vi) * 3]);
+        ny = static_cast<float>((*N)[static_cast<size_t>(vi) * 3 + 1]);
+        nz = static_cast<float>((*N)[static_cast<size_t>(vi) * 3 + 2]);
       }
       constexpr double kPi = 3.14159265358979323846;
       if (IsFlatNormal(nx, ny, nz)) {
@@ -207,7 +207,7 @@ void AppendArcVcDashed(std::vector<float>& out, const CadArc& a, int n, float z,
 void AppendEllipseVcDashed(std::vector<float>& out, const CadEllipse& el, int n, float z, float dashPatScale,
                            const EntityAttributes& attr, const CadLayerRow* lr, float defR, float defG, float defB,
                            double viewAnchorX, double viewAnchorY, float clipHalfExtent = 0.f) {
-  const float ma = std::hypot(el.majVx, el.majVy);
+  const float ma = static_cast<float>(std::hypot(el.majVx, el.majVy));
   if (ma < 1e-8f || n < 3)
     return;
   float rgba[4];
@@ -275,11 +275,11 @@ void AppendSplineVcDashed(std::vector<float>& out, const CadSpline& sp, double c
                                zs.data(), clipHalfExtent);
 }
 
-void AppendCircleVcDashed(std::vector<float>& out, float cx, float cy, float r, int segments, float z,
+void AppendCircleVcDashed(std::vector<float>& out, double cx, double cy, double r, int segments, double z,
                           float dashPatScale, const EntityAttributes& attr, const CadLayerRow* lr, float defR,
-                          float defG, float defB, double viewAnchorX, double viewAnchorY, float nx = kFlatNormalX,
-                          float ny = kFlatNormalY, float nz = kFlatNormalZ, float clipHalfExtent = 0.f) {
-  if (r <= 1e-6f || segments < 1)
+                          float defG, float defB, double viewAnchorX, double viewAnchorY, double nx = kFlatNormalX,
+                          double ny = kFlatNormalY, double nz = kFlatNormalZ, float clipHalfExtent = 0.f) {
+  if (r <= 1e-6 || segments < 1)
     return;
   float rgba[4];
   ResolveEntityRgbaForViewport(attr, lr, defR, defG, defB, rgba);
@@ -303,18 +303,18 @@ void AppendCircleVcDashed(std::vector<float>& out, float cx, float cy, float r, 
       xy[static_cast<size_t>(i * 2 + 1)] = static_cast<float>(p.y - viewAnchorY);
       zs[static_cast<size_t>(i)] = static_cast<float>(p.z);
     }
-    CadTessellateLinetypeChainVc(xy.data(), segments + 1, z, true, lt, dashPatScale, rgba, &out, zs.data(), clipHalfExtent);
+    CadTessellateLinetypeChainVc(xy.data(), segments + 1, static_cast<float>(z), true, lt, dashPatScale, rgba, &out, zs.data(), clipHalfExtent);
     return;
   }
   for (int i = 0; i <= segments; ++i) {
     const double t = kTwoPi * static_cast<double>(i) / static_cast<double>(segments);
-    float rx = 0.f;
-    float ry = 0.f;
+    double rx = 0.0;
+    double ry = 0.0;
     CirclePointViewRel(dcx, dcy, viewAnchorX, viewAnchorY, dr, t, &rx, &ry);
-    xy[static_cast<size_t>(i * 2)] = rx;
-    xy[static_cast<size_t>(i * 2 + 1)] = ry;
+    xy[static_cast<size_t>(i * 2)] = static_cast<float>(rx);
+    xy[static_cast<size_t>(i * 2 + 1)] = static_cast<float>(ry);
   }
-  CadTessellateLinetypeChainVc(xy.data(), segments + 1, z, true, lt, dashPatScale, rgba, &out, nullptr, clipHalfExtent);
+  CadTessellateLinetypeChainVc(xy.data(), segments + 1, static_cast<float>(z), true, lt, dashPatScale, rgba, &out, nullptr, clipHalfExtent);
 }
 
 /// A snap glyph's drawing frame: the point it marks, plus the camera's right/up axes in world
@@ -473,7 +473,7 @@ void BuildSnapOverlayLines(const CadSnap::Hit& snap, const Camera& cam, float ha
   // geometry passes, so draw order already puts it over coincident lines and circles. A world-Z
   // nudge bought nothing there — and under an orbited camera it projected to a visible on-screen
   // gap between the marker and both the geometry and the point a click commits (#372).
-  f.cz = snap.z;
+  f.cz = static_cast<float>(snap.z);
   // Screen-facing, not work-plane-aligned (REQ-058 / GAP-2). In plan view right/up are world +X/+Y,
   // so every glyph below is built from exactly the offsets it used before.
   f.right = cam.RightWorld();

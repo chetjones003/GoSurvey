@@ -242,15 +242,15 @@ void RenameBlockInDrawingContent(DrawingContent& content, std::string_view oldNa
 
 } // namespace
 
-int PickCadBlockRefAt(float wx, float wy, const AppCommandState& st, float orthoHalfHeightWorld) {
-  const float tol = std::max(orthoHalfHeightWorld * 0.02f, 1.e-4f);
+int PickCadBlockRefAt(double wx, double wy, const AppCommandState& st, float orthoHalfHeightWorld) {
+  const double tol = std::max(orthoHalfHeightWorld * 0.02f, 1.e-4f);
   int best = -1;
-  float bestD = 1.e30f;
+  double bestD = 1.0e30;
   for (int i = 0; i < static_cast<int>(st.drawing.cadBlockRefs.size()); ++i) {
     if (CadBlockHitWorld(st.drawing.blockDefs, st.drawing.cadBlockRefs[static_cast<size_t>(i)], wx, wy, tol)) {
-      const float dx = wx - st.drawing.cadBlockRefs[static_cast<size_t>(i)].xf.x;
-      const float dy = wy - st.drawing.cadBlockRefs[static_cast<size_t>(i)].xf.y;
-      const float d = dx * dx + dy * dy;
+      const double dx = wx - st.drawing.cadBlockRefs[static_cast<size_t>(i)].xf.x;
+      const double dy = wy - st.drawing.cadBlockRefs[static_cast<size_t>(i)].xf.y;
+      const double d = dx * dx + dy * dy;
       if (d < bestD) {
         bestD = d;
         best = i;
@@ -297,7 +297,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BLOCK — name \"" + f[0] + "\" is already used.");
       return true;
     }
-    float bx = 0.f, by = 0.f, bz = 0.f;
+    double bx = 0.0, by = 0.0, bz = 0.0;
     if (!TryParseF(f[1], bx) || !TryParseF(f[2], by) ||
         (f.size() == 5 && !TryParseF(f[4], bz))) {
       log.push_back("BLOCK — base point must be numbers.");
@@ -357,7 +357,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       return true;
     }
     CadBlockXform xf;
-    float x = 0.f, y = 0.f, z = 0.f, rotationDeg = 0.f;
+    double x = 0.0, y = 0.0, z = 0.0, rotationDeg = 0.0;
     if (!TryParseF(f[1], x) || !TryParseF(f[2], y) ||
         (f.size() >= 5 && (!TryParseF(f[3], xf.sx) || !TryParseF(f[4], xf.sy))) ||
         (f.size() >= 6 && !TryParseF(f[5], rotationDeg)) ||
@@ -560,7 +560,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BLOCKREDEF — no block named \"" + f[0] + "\".");
       return true;
     }
-    float bx = 0.f, by = 0.f, bz = 0.f;
+    double bx = 0.0, by = 0.0, bz = 0.0;
     if (!TryParseF(f[1], bx) || !TryParseF(f[2], by)) {
       log.push_back("BLOCKREDEF — base point must be numbers.");
       return true;
@@ -579,9 +579,9 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     }
     PushUndoSnapshot(st, "Blockredef");
     st.drawing.blockDefs[static_cast<size_t>(di)].content = std::move(c);
-    st.drawing.blockDefs[static_cast<size_t>(di)].baseX = 0.f;
-    st.drawing.blockDefs[static_cast<size_t>(di)].baseY = 0.f;
-    st.drawing.blockDefs[static_cast<size_t>(di)].baseZ = 0.f;
+    st.drawing.blockDefs[static_cast<size_t>(di)].baseX = 0.0;
+    st.drawing.blockDefs[static_cast<size_t>(di)].baseY = 0.0;
+    st.drawing.blockDefs[static_cast<size_t>(di)].baseZ = 0.0;
     BumpCadGpuCache(st);
     log.push_back("BLOCKREDEF — updated \"" + f[0] + "\". References keep their transforms.");
     return true;
@@ -943,7 +943,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("BSETPARAM — usage: BSETPARAM <name>, <value> (selected references).");
       return true;
     }
-    float v = 0.f;
+    double v = 0.0;
     if (!TryParseF(f[1], v)) {
       log.push_back("BSETPARAM — value must be a number.");
       return true;
@@ -982,7 +982,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
     const int di = CadBlockFindDef(st.drawing.blockDefs, st.blockEditorName);
     if (di < 0)
       return true;
-    float x1 = 0.f, y1 = 0.f, x2 = 0.f, y2 = 0.f;
+    double x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0;
     if (!TryParseF(f[1], x1) || !TryParseF(f[2], y1) || !TryParseF(f[3], x2) ||
         !TryParseF(f[4], y2)) {
       log.push_back("BEDITADD — x1, y1, x2, y2 must be numbers.");
@@ -1141,7 +1141,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
   if (tok == "blocklib" || tok == "blockbrowser") {
     log.push_back("BLOCKLIB — drawing library:");
     for (const CadBlockDefinition& d : st.drawing.blockDefs) {
-      float mnX = 0, mnY = 0, mxX = 0, mxY = 0;
+      double mnX = 0, mnY = 0, mxX = 0, mxY = 0;
       CadBlockRef preview;
       preview.defName = d.name;
       CadBlockWorldAabb(st.drawing.blockDefs, preview, &mnX, &mnY, &mxX, &mxY);
@@ -1310,7 +1310,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("MKLINE — usage: MKLINE <x0>, <y0>, <x1>, <y1>.");
       return true;
     }
-    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
     if (!TryParseF(f[0], x0) || !TryParseF(f[1], y0) ||
         !TryParseF(f[2], x1) || !TryParseF(f[3], y1)) {
       log.push_back("MKLINE — coordinates must be numbers.");
@@ -1355,7 +1355,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("MOVESEL — usage: MOVESEL <dx>, <dy>.");
       return true;
     }
-    float dx = 0.f, dy = 0.f;
+    double dx = 0.0, dy = 0.0;
     if (!TryParseF(f[0], dx) || !TryParseF(f[1], dy)) {
       log.push_back("MOVESEL — offsets must be numbers.");
       return true;
@@ -1366,7 +1366,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
         continue;
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
         continue;
-      CadBlockTranslate(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], dx, dy, 0.f);
+      CadBlockTranslate(&st.drawing.cadBlockRefs[static_cast<size_t>(e.index)], dx, dy, 0.0);
     }
     BumpCadGpuCache(st);
     log.push_back("MOVESEL — done.");
@@ -1379,7 +1379,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("COPYSEL — usage: COPYSEL <dx>, <dy>.");
       return true;
     }
-    float dx = 0.f, dy = 0.f;
+    double dx = 0.0, dy = 0.0;
     if (!TryParseF(f[0], dx) || !TryParseF(f[1], dy)) {
       log.push_back("COPYSEL — offsets must be numbers.");
       return true;
@@ -1394,7 +1394,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.cadBlockRefs.size())
         continue;
       CadBlockRef c = st.drawing.cadBlockRefs[static_cast<size_t>(e.index)];
-      CadBlockTranslate(&c, dx, dy, 0.f);
+      CadBlockTranslate(&c, dx, dy, 0.0);
       extra.push_back(std::move(c));
       EntityAttributes a = NewBlockAttr(st);
       if (static_cast<size_t>(e.index) < st.drawing.cadBlockRefAttrs.size())
@@ -1417,12 +1417,12 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("ROTATESEL — usage: ROTATESEL <baseX>, <baseY>, <deg>.");
       return true;
     }
-    float bx = 0.f, by = 0.f, degrees = 0.f;
+    double bx = 0.0, by = 0.0, degrees = 0.0;
     if (!TryParseF(f[0], bx) || !TryParseF(f[1], by) || !TryParseF(f[2], degrees)) {
       log.push_back("ROTATESEL — values must be numbers.");
       return true;
     }
-    const float rad = degrees * 0.01745329252f;
+    const double rad = degrees * 0.017453292519943296;
     PushUndoSnapshot(st, "Rotatesel");
     for (const SelectedEntity& e : st.selection) {
       if (e.type != SelectedEntity::Type::BlockRef)
@@ -1442,7 +1442,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("SCALESEL — usage: SCALESEL <baseX>, <baseY>, <factor>.");
       return true;
     }
-    float bx = 0.f, by = 0.f, sc = 0.f;
+    double bx = 0.0, by = 0.0, sc = 0.0;
     if (!TryParseF(f[0], bx) || !TryParseF(f[1], by) || !TryParseF(f[2], sc)) {
       log.push_back("SCALESEL — values must be numbers.");
       return true;
@@ -1466,7 +1466,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       log.push_back("MIRRORSEL — usage: MIRRORSEL <x0>, <y0>, <x1>, <y1>.");
       return true;
     }
-    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
     if (!TryParseF(f[0], x0) || !TryParseF(f[1], y0) ||
         !TryParseF(f[2], x1) || !TryParseF(f[3], y1)) {
       log.push_back("MIRRORSEL — coordinates must be numbers.");
@@ -1501,8 +1501,8 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
 
   if (tok == "pasteblock") {
     const std::vector<std::string> f = SplitCommaRest(args);
-    float dx = 0.f;
-    float dy = 0.f;
+    double dx = 0.0;
+    double dy = 0.0;
     if (!f.empty() && (f.size() != 2 || !TryParseF(f[0], dx) || !TryParseF(f[1], dy))) {
       log.push_back("PASTEBLOCK — offsets must be numbers.");
       return true;
@@ -1538,7 +1538,7 @@ bool CadBlocksTryIdleCommand(AppCommandState& st, const std::string& plotTok, st
       st.drawing.blockDefs.push_back(std::move(def));
     for (size_t i = 0; i < refs.size(); ++i) {
       CadBlockRef& r = refs[i];
-      CadBlockTranslate(&r, dx, dy, 0.f);
+      CadBlockTranslate(&r, dx, dy, 0.0);
       // REQ-076: a paste gets new entity ids, so the copied source's id is cleared on both sheet and model.
       EntityAttributes a = i < st.clipboard.content.cadBlockRefAttrs.size() ? st.clipboard.content.cadBlockRefAttrs[i]
                            : paperTarget != nullptr              ? EntityAttributes{}

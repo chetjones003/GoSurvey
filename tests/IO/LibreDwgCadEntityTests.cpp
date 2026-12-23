@@ -275,7 +275,7 @@ TEST_CASE("DWG import reads a tilted CIRCLE's extrusion and OCS centre (issue #4
   CHECK(in.drawing.userCirclesCxCyZR[0] + in.drawing.worldDocumentOriginX == Catch::Approx(7.0).margin(1e-4));
   CHECK(in.drawing.userCirclesCxCyZR[1] + in.drawing.worldDocumentOriginY == Catch::Approx(-3.0).margin(1e-4));
   CHECK(in.drawing.userCirclesCxCyZR[2] == Catch::Approx(12.0).margin(1e-4));
-  float nx = 0, ny = 0, nz = 0;
+  double nx = 0, ny = 0, nz = 0;
   CircleNormalAt(in.drawing.userCircleNormals, 0, &nx, &ny, &nz);
   CHECK(nx == Catch::Approx(0.6f).margin(1e-6));
   CHECK(ny == Catch::Approx(0.0f).margin(1e-6));
@@ -376,7 +376,7 @@ TEST_CASE("DWG round-trips a tilted CIRCLE via GoSurvey export/import (issue #43
   CHECK(in.drawing.userCirclesCxCyZR[0] + in.drawing.worldDocumentOriginX == Catch::Approx(20.f).margin(0.01));
   CHECK(in.drawing.userCirclesCxCyZR[1] + in.drawing.worldDocumentOriginY == Catch::Approx(30.f).margin(0.01));
   CHECK(in.drawing.userCirclesCxCyZR[2] == Catch::Approx(15.f).margin(0.01));
-  float nx = 0, ny = 0, nz = 0;
+  double nx = 0, ny = 0, nz = 0;
   CircleNormalAt(in.drawing.userCircleNormals, 0, &nx, &ny, &nz);
   CHECK(nx == Catch::Approx(0.6f).margin(1e-5));
   CHECK(ny == Catch::Approx(0.0f).margin(1e-5));

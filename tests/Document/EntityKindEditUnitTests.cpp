@@ -54,7 +54,7 @@ TEST_CASE("ErasePolyline removes one polyline and its per-vertex side-cars", "[d
   REQUIRE(s.userPolylineOffsets == std::vector<int>{0, 2, 4});
   CHECK(s.vertexCount() == 4);
   CHECK(s.vertex(2).x == Catch::Approx(9.0));
-  CHECK(s.userPolylineVertsBulge == std::vector<float>{0.1f, 0.1f, 0.3f, 0.3f});
+  CHECK(s.userPolylineVertsBulge == std::vector<double>{0.1f, 0.1f, 0.3f, 0.3f});
   CHECK(s.userPolylineVertsNormal.size() == 12);
   CHECK(s.userPolylineClosed == std::vector<uint8_t>{0, 0});
   REQUIRE(s.userPolylineAttrs.size() == 2);

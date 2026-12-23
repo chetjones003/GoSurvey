@@ -10,6 +10,7 @@
 #include <vector>
 
 namespace {
+void AppendSeg(std::vector<float>* out, double ax, double ay, double az, double bx, double by, double bz);
 
 // Component comp (0-2 = x, y, z) of endpoint (0 = start, 1 = end) of a line segment.
 double LineEndComp(const CadLineRecord& l, int endpoint, int comp) {
@@ -25,7 +26,7 @@ int g_previewFbHeightPx = 0;
 int g_previewSmoothnessCap = 20000;
 
 /// Segment count for a curve of radius \p r at the current preview zoom.
-[[nodiscard]] int previewCurveSegments(float r, int fallbackN) {
+[[nodiscard]] int previewCurveSegments(double r, int fallbackN) {
   if (g_previewOrthoHalfH > 0.f && g_previewFbHeightPx > 0)
     return std::max(8, CircleTessellationSegmentCount(static_cast<double>(r),
                                                       static_cast<double>(g_previewOrthoHalfH),
@@ -33,7 +34,7 @@ int g_previewSmoothnessCap = 20000;
   return fallbackN;
 }
 
-void appendArcPolylineStrip(std::vector<float>* out, float z, const CadArc& a, int fallbackN) {
+void appendArcPolylineStrip(std::vector<float>* out, double z, const CadArc& a, int fallbackN) {
   const int n = previewCurveSegments(a.r, fallbackN);
   // A tilted arc (REQ-312) is walked in its own plane; every sample then carries its own Z, which
   // the flat AppendArcLineSegments cannot express -- it takes one elevation for the whole strip.
@@ -54,13 +55,13 @@ void appendArcPolylineStrip(std::vector<float>* out, float z, const CadArc& a, i
 /// choice arcs have always made -- they have no circle buffer either and have always previewed as
 /// strips. Adding a fifth to seventh float to the quad would touch every producer and consumer of
 /// four separate preview buffers to carry a value that is +Z in every drawing that exists.
-void appendPreviewCircle(std::vector<float>* prevLines, std::vector<float>* prevCircles, float cx, float cy,
-                         float z, float r, float nx, float ny, float nz) {
+void appendPreviewCircle(std::vector<float>* prevLines, std::vector<float>* prevCircles, double cx, double cy,
+                         double z, double r, double nx, double ny, double nz) {
   if (IsFlatNormal(nx, ny, nz)) {
-    prevCircles->push_back(cx);
-    prevCircles->push_back(cy);
-    prevCircles->push_back(z);
-    prevCircles->push_back(r);
+    prevCircles->push_back(static_cast<float>(cx));
+    prevCircles->push_back(static_cast<float>(cy));
+    prevCircles->push_back(static_cast<float>(z));
+    prevCircles->push_back(static_cast<float>(r));
     return;
   }
   constexpr double kTwoPiD = 6.283185307179586;
@@ -80,7 +81,7 @@ void appendPreviewCircle(std::vector<float>* prevLines, std::vector<float>* prev
 /// Highlighting is not cosmetic here: the selection highlight is how you confirm you picked the
 /// thing you meant. Drawn flat and whole it contradicted the curve on screen — the section would
 /// select, then light up as a full oval lying on the datum.
-void appendEllipsePolylineStrip(std::vector<float>* out, float z, const CadEllipse& el, int fallbackN) {
+void appendEllipsePolylineStrip(std::vector<float>* out, double z, const CadEllipse& el, int fallbackN) {
   int n = fallbackN;
   if (g_previewOrthoHalfH > 0.f && g_previewFbHeightPx > 0) {
     // Ellipses scale with the major semi-axis — the worst-case chord — as the renderer does.
@@ -141,18 +142,18 @@ void appendCommittedPolylineStrip(std::vector<float>* out, const DrawingContent&
       static_cast<size_t>(pi) < d.userPolylineClosed.size() && d.userPolylineClosed[static_cast<size_t>(pi)];
   auto emit = [&](int a, int b) {
     const size_t A = static_cast<size_t>(a), B = static_cast<size_t>(b);
-    const float za = d.vertex(A).z;
+    const double za = d.vertex(A).z;
     // REQ-316 / ADR-047: a curved segment is traced as an arc, not a chord, so the selection /
     // hover highlight follows the shape the renderer drew.
-    const float bulge =
-        static_cast<size_t>(a) < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[static_cast<size_t>(a)] : 0.f;
-    if (bulge == 0.f) {
-      out->push_back(d.vertex(A).x);
-      out->push_back(d.vertex(A).y);
-      out->push_back(za);
-      out->push_back(d.vertex(B).x);
-      out->push_back(d.vertex(B).y);
-      out->push_back(d.vertex(B).z);
+    const double bulge =
+        static_cast<size_t>(a) < d.userPolylineVertsBulge.size() ? d.userPolylineVertsBulge[static_cast<size_t>(a)] : 0.0;
+    if (bulge == 0.0) {
+      out->push_back(static_cast<float>(d.vertex(A).x));
+      out->push_back(static_cast<float>(d.vertex(A).y));
+      out->push_back(static_cast<float>(za));
+      out->push_back(static_cast<float>(d.vertex(B).x));
+      out->push_back(static_cast<float>(d.vertex(B).y));
+      out->push_back(static_cast<float>(d.vertex(B).z));
       return;
     }
     // REQ-325 / ADR-053: this segment's own plane, when it is not flat +Z — the same construction
@@ -160,7 +161,7 @@ void appendCommittedPolylineStrip(std::vector<float>* out, const DrawingContent&
     // polySegD2 already use, so a tilted curve's highlight traces the curve actually drawn instead
     // of a flat approximation sitting somewhere else entirely (a real report: a joined polyline's
     // tilted arc segment never lit up yellow when the polyline was selected).
-    float nx = 0.f, ny = 0.f, nz = 1.f;
+    double nx = 0.0, ny = 0.0, nz = 1.0;
     // Three floats per vertex, parallel to the vertices (cadblock.hpp).
     if (const size_t nk = A * 3; nk + 2 < d.userPolylineVertsNormal.size()) {
       nx = d.userPolylineVertsNormal[nk];
@@ -182,42 +183,42 @@ void appendCommittedPolylineStrip(std::vector<float>* out, const DrawingContent&
       arc = BulgeArc(0.0, 0.0, p1Local.x, p1Local.y, static_cast<double>(bulge));
     }
     if (!arc.valid) {
-      out->push_back(d.vertex(A).x);
-      out->push_back(d.vertex(A).y);
-      out->push_back(za);
-      out->push_back(d.vertex(B).x);
-      out->push_back(d.vertex(B).y);
-      out->push_back(d.vertex(B).z);
+      out->push_back(static_cast<float>(d.vertex(A).x));
+      out->push_back(static_cast<float>(d.vertex(A).y));
+      out->push_back(static_cast<float>(za));
+      out->push_back(static_cast<float>(d.vertex(B).x));
+      out->push_back(static_cast<float>(d.vertex(B).y));
+      out->push_back(static_cast<float>(d.vertex(B).z));
       return;
     }
     constexpr double kPi = 3.14159265358979323846;
     const int n = std::clamp(static_cast<int>(std::ceil(std::fabs(arc.sweep) / (kPi / 24.0))), 2, 96);
-    auto sampleWorld = [&](double u, float* ox, float* oy, float* oz) {
+    auto sampleWorld = [&](double u, double* ox, double* oy, double* oz) {
       const double lx = arc.cx + arc.radius * std::cos(u);
       const double ly = arc.cy + arc.radius * std::sin(u);
       if (flat) {
-        *ox = static_cast<float>(lx);
-        *oy = static_cast<float>(ly);
+        *ox = lx;
+        *oy = ly;
         *oz = za;
         return;
       }
       const ray3d::Vec3 wp = ucs::PlaneToWorld(plane, ucs::Point2D{lx, ly});
-      *ox = static_cast<float>(wp.x);
-      *oy = static_cast<float>(wp.y);
-      *oz = static_cast<float>(wp.z);
+      *ox = wp.x;
+      *oy = wp.y;
+      *oz = wp.z;
     };
-    float px = 0.f, py = 0.f, pz = 0.f;
+    double px = 0.0, py = 0.0, pz = 0.0;
     sampleWorld(arc.startAngle, &px, &py, &pz);
     for (int s = 1; s <= n; ++s) {
       const double u = arc.startAngle + arc.sweep * (static_cast<double>(s) / n);
-      float qx = 0.f, qy = 0.f, qz = 0.f;
+      double qx = 0.0, qy = 0.0, qz = 0.0;
       sampleWorld(u, &qx, &qy, &qz);
-      out->push_back(px);
-      out->push_back(py);
-      out->push_back(pz);
-      out->push_back(qx);
-      out->push_back(qy);
-      out->push_back(qz);
+      out->push_back(static_cast<float>(px));
+      out->push_back(static_cast<float>(py));
+      out->push_back(static_cast<float>(pz));
+      out->push_back(static_cast<float>(qx));
+      out->push_back(static_cast<float>(qy));
+      out->push_back(static_cast<float>(qz));
       px = qx;
       py = qy;
       pz = qz;
@@ -243,9 +244,9 @@ void appendFeatureLineStrip(std::vector<float>* out, const DrawingContent& d, in
   std::vector<ray3d::Vec3> path;
   SampleFeatureLinePath(d, static_cast<size_t>(fi), path);
   const auto emit = [&](const ray3d::Vec3& point) {
-    float x = static_cast<float>(point.x), y = static_cast<float>(point.y);
+    double x = point.x, y = point.y;
     xf(&x, &y);
-    out->insert(out->end(), {x, y, static_cast<float>(point.z)});
+    out->insert(out->end(), {static_cast<float>(x), static_cast<float>(y), static_cast<float>(point.z)});
   };
   for (size_t i = 1; i < path.size(); ++i) {
     emit(path[i - 1]);
@@ -257,17 +258,17 @@ void appendFeatureLineStrip(std::vector<float>* out, const DrawingContent& d, in
 
 /// A small X drawn at a break point, sized from the current view so it stays the same apparent size
 /// at any zoom. Falls back to a fixed world size when the view is unknown (headless, first frame).
-void appendBreakPointMarker(std::vector<float>* out, float x, float y, float z, float orthoHalfH) {
-  const float h = (orthoHalfH > 0.f) ? orthoHalfH * 0.012f : 1.f;
-  out->push_back(x - h); out->push_back(y - h); out->push_back(z);
-  out->push_back(x + h); out->push_back(y + h); out->push_back(z);
-  out->push_back(x - h); out->push_back(y + h); out->push_back(z);
-  out->push_back(x + h); out->push_back(y - h); out->push_back(z);
+void appendBreakPointMarker(std::vector<float>* out, double x, double y, double z, float orthoHalfH) {
+  const double h = (orthoHalfH > 0.f) ? orthoHalfH * 0.012f : 1.f;
+  out->push_back(static_cast<float>(x - h)); out->push_back(static_cast<float>(y - h)); out->push_back(static_cast<float>(z));
+  out->push_back(static_cast<float>(x + h)); out->push_back(static_cast<float>(y + h)); out->push_back(static_cast<float>(z));
+  out->push_back(static_cast<float>(x - h)); out->push_back(static_cast<float>(y + h)); out->push_back(static_cast<float>(z));
+  out->push_back(static_cast<float>(x + h)); out->push_back(static_cast<float>(y - h)); out->push_back(static_cast<float>(z));
 }
 
-void appendPreviewSegment(std::vector<float>* out, float x0, float y0, float x1, float y1, float z) {
-  out->push_back(x0); out->push_back(y0); out->push_back(z);
-  out->push_back(x1); out->push_back(y1); out->push_back(z);
+void appendPreviewSegment(std::vector<float>* out, double x0, double y0, double x1, double y1, double z) {
+  out->push_back(static_cast<float>(x0)); out->push_back(static_cast<float>(y0)); out->push_back(static_cast<float>(z));
+  out->push_back(static_cast<float>(x1)); out->push_back(static_cast<float>(y1)); out->push_back(static_cast<float>(z));
 }
 
 /// REQ-103 BREAK, live preview (TASK-101). Appends the material a break at (p1,p2) would REMOVE.
@@ -284,7 +285,7 @@ void appendPreviewSegment(std::vector<float>* out, float x0, float y0, float x1,
 ///     is the complementary span running forward from point 1 to point 2.
 void appendBreakRemovedSpan(std::vector<float>* out, const AppCommandState& cmd, const SelectedEntity& e,
                             const BreakPoint& p1, const BreakPoint& p2) {
-  constexpr float kTwoPi = 6.28318530717958647692f;
+  constexpr double kTwoPi = 6.28318530717958647692;
   switch (e.type) {
   case SelectedEntity::Type::LineSeg: {
     const size_t li = static_cast<size_t>(e.index);
@@ -306,8 +307,8 @@ void appendBreakRemovedSpan(std::vector<float>* out, const AppCommandState& cmd,
     removed.z = cmd.drawing.circle(ci).cz;
     removed.r = cmd.drawing.circle(ci).r;
     removed.startRad = p1.theta;
-    float sweep = std::fmod(p2.theta - p1.theta, kTwoPi);
-    if (sweep < 0.f)
+    double sweep = std::fmod(p2.theta - p1.theta, kTwoPi);
+    if (sweep < 0.0)
       sweep += kTwoPi;  // a repeated pick leaves sweep 0 — "break at point" removes nothing
     removed.sweepRad = sweep;
     appendArcPolylineStrip(out, removed.z, removed, 64);
@@ -318,16 +319,16 @@ void appendBreakRemovedSpan(std::vector<float>* out, const AppCommandState& cmd,
       return;
     const CadArc& src = cmd.drawing.userArcs[static_cast<size_t>(e.index)];
     CadArc removed = src;
-    if (std::fabs(std::fabs(src.sweepRad) - kTwoPi) < 1e-4f) {
+    if (std::fabs(std::fabs(src.sweepRad) - kTwoPi) < 1e-4) {
       // A full sweep is a closed loop: it follows the Circle rule, not the arc-parameter one.
       removed.startRad = p1.theta;
-      float sweep = std::fmod(p2.theta - p1.theta, kTwoPi);
-      if (sweep < 0.f)
+      double sweep = std::fmod(p2.theta - p1.theta, kTwoPi);
+      if (sweep < 0.0)
         sweep += kTwoPi;
       removed.sweepRad = sweep;
     } else {
-      const float sgn = src.sweepRad >= 0.f ? 1.f : -1.f;
-      const float nearP = std::min(p1.param, p2.param), farP = std::max(p1.param, p2.param);
+      const double sgn = src.sweepRad >= 0.0 ? 1.0 : -1.0;
+      const double nearP = std::min(p1.param, p2.param), farP = std::max(p1.param, p2.param);
       const double r = std::max(src.r, 1e-9);
       removed.startRad = src.startRad + sgn * (nearP / r);
       removed.sweepRad = sgn * ((farP - nearP) / r);
@@ -348,9 +349,9 @@ void appendBreakRemovedSpan(std::vector<float>* out, const AppCommandState& cmd,
     auto vy = [&](int i) { return cmd.drawing.vertex(static_cast<size_t>(v0 + i)).y; };
     const bool closed = static_cast<size_t>(pi) < cmd.drawing.userPolylineClosed.size() &&
                         cmd.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0u;
-    constexpr float kZ = 0.f;  // ReplacePolylineVerts writes z 0; the preview matches it
+    constexpr double kZ = 0.0;  // ReplacePolylineVerts writes z 0; the preview matches it
 
-    std::vector<std::pair<float, float>> span;
+    std::vector<std::pair<double, double>> span;
     if (!closed) {
       const bool p1First = p1.param <= p2.param;
       const BreakPoint& nearBp = p1First ? p1 : p2;
@@ -361,28 +362,28 @@ void appendBreakRemovedSpan(std::vector<float>* out, const AppCommandState& cmd,
       span.push_back({farBp.x, farBp.y});
     } else {
       // Ring parameters, exactly as ApplyBreakToClosedPolyline builds them.
-      std::vector<float> vparam(static_cast<size_t>(n));
-      float ringLen = 0.f;
+      std::vector<double> vparam(static_cast<size_t>(n));
+      double ringLen = 0.0;
       for (int i = 0; i < n; ++i) {
         vparam[static_cast<size_t>(i)] = ringLen;
         const int j = (i + 1) % n;
         ringLen += std::hypot(vx(j) - vx(i), vy(j) - vy(i));
       }
-      if (ringLen < 1e-9f)
+      if (ringLen < 1e-9)
         return;
       // Forward FROM p1 — the complement of the span the commit keeps.
-      auto rot = [&](float param) {
-        float d = std::fmod(param - p1.param, ringLen);
-        if (d < 0.f)
+      auto rot = [&](double param) {
+        double d = std::fmod(param - p1.param, ringLen);
+        if (d < 0.0)
           d += ringLen;
         return d;
       };
-      const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4f;
-      const float p2Rot = samePoint ? 0.f : rot(p2.param);
+      const bool samePoint = std::hypot(p1.x - p2.x, p1.y - p2.y) < 1e-4;
+      const double p2Rot = samePoint ? 0.0 : rot(p2.param);
       span.push_back({p1.x, p1.y});
       for (int i = 0; i < n; ++i) {
-        const float r = rot(vparam[static_cast<size_t>(i)]);
-        if (r > 1e-6f && r < p2Rot - 1e-6f)
+        const double r = rot(vparam[static_cast<size_t>(i)]);
+        if (r > 1e-6 && r < p2Rot - 1e-6)
           span.push_back({vx(i), vy(i)});
       }
       span.push_back({p2.x, p2.y});
@@ -396,7 +397,7 @@ void appendBreakRemovedSpan(std::vector<float>* out, const AppCommandState& cmd,
   }
 }
 
-void BuildBreakRemovalPreview(const AppCommandState& cmd, float curX, float curY, float orthoHalfHeightWorld,
+void BuildBreakRemovalPreview(const AppCommandState& cmd, double curX, double curY, float orthoHalfHeightWorld,
                               std::vector<float>* outSpan, std::vector<float>* outMarkers) {
   if (outSpan)
     outSpan->clear();
@@ -414,7 +415,7 @@ void BuildBreakRemovalPreview(const AppCommandState& cmd, float curX, float curY
   std::vector<float>* span = outSpan ? outSpan : &localSpan;
   appendBreakRemovedSpan(span, cmd, brk->entity, brk->p1, p2);
   if (outMarkers) {
-    const float mz = span->size() >= 3 ? (*span)[2] : 0.f;
+    const double mz = span->size() >= 3 ? (*span)[2] : 0.0;
     appendBreakPointMarker(outMarkers, brk->p1.x, brk->p1.y, mz, orthoHalfHeightWorld);
     appendBreakPointMarker(outMarkers, p2.x, p2.y, mz, orthoHalfHeightWorld);
   }
@@ -425,7 +426,7 @@ static void AppendTransformPreview(const AppCommandState& cmd, const CadTransfor
 static void AppendScratchCopies(const AppCommandState& cmd, const CadTransformPreviewScratch& scratch,
                                 std::vector<float>* prevLines, std::vector<float>* prevCircles);
 
-void BuildTransformPreview(const AppCommandState& cmd, float curX, float curY, std::vector<float>* prevLines,
+void BuildTransformPreview(const AppCommandState& cmd, double curX, double curY, std::vector<float>* prevLines,
                            std::vector<float>* prevCircles, float orthoHalfHeightWorld, int framebufferHeightPx) {
   prevLines->clear();
   prevCircles->clear();
@@ -490,7 +491,7 @@ void BuildTransformPreview(const AppCommandState& cmd, float curX, float curY, s
   }
   if (const auto* ms = cmd.sessionAs<stepengine::MirrorSession>();
       ms && (ms->phase == MirP::NeedP2 || ms->phase == MirP::NeedEraseAnswer)) {
-    float x1 = ms->p2X, y1 = ms->p2Y, z1 = ms->p2Z;
+    double x1 = ms->p2X, y1 = ms->p2Y, z1 = ms->p2Z;
     if (ms->phase == MirP::NeedP2) {
       // The endpoint CadActiveTransformPreviewPlan reflects across (MirrorSession::onViewportPick).
       x1 = curX;
@@ -499,7 +500,7 @@ void BuildTransformPreview(const AppCommandState& cmd, float curX, float curY, s
       ApplyOrthoConstrainFromAnchor(cmd, ms->p1X, ms->p1Y, &x1, &y1, cmd.orthoMode, ms->p1Z, z1, &z1);
     }
     // The mirror line itself, so the user sees what they are reflecting across.
-    prevLines->insert(prevLines->end(), {ms->p1X, ms->p1Y, ms->p1Z, x1, y1, z1});
+    AppendSeg(prevLines, ms->p1X, ms->p1Y, ms->p1Z, x1, y1, z1);
   }
   if (CadTransformPreviewPlan plan; CadActiveTransformPreviewPlan(cmd, curX, curY, &plan)) {
     AppendTransformPreview(cmd, plan, prevLines, prevCircles);
@@ -522,22 +523,22 @@ void BuildTransformPreview(const AppCommandState& cmd, float curX, float curY, s
       if (li >= cmd.drawing.lineCount())
         return;
       const CadLineRecord seg = cmd.drawing.line(li);
-      const float x0 = static_cast<float>(seg.x0), y0 = static_cast<float>(seg.y0), z0 = static_cast<float>(seg.z0);
-      const float x1 = static_cast<float>(seg.x1), y1 = static_cast<float>(seg.y1), z1 = static_cast<float>(seg.z1);
-      const float fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0, fixedZ = nearFirst ? z1 : z0;
-      const float movingZ = nearFirst ? z0 : z1;
-      const float dx = (nearFirst ? x0 : x1) - fixedX, dy = (nearFirst ? y0 : y1) - fixedY;
-      const float curLen = std::hypot(dx, dy);
-      if (curLen < 1e-9f)
+      const double x0 = seg.x0, y0 = seg.y0, z0 = seg.z0;
+      const double x1 = seg.x1, y1 = seg.y1, z1 = seg.z1;
+      const double fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0, fixedZ = nearFirst ? z1 : z0;
+      const double movingZ = nearFirst ? z0 : z1;
+      const double dx = (nearFirst ? x0 : x1) - fixedX, dy = (nearFirst ? y0 : y1) - fixedY;
+      const double curLen = std::hypot(dx, dy);
+      if (curLen < 1e-9)
         return;
-      const float ux = dx / curLen, uy = dy / curLen;
-      const float proj = std::max((curX - fixedX) * ux + (curY - fixedY) * uy, 1e-6f);
-      prevLines->push_back(fixedX);
-      prevLines->push_back(fixedY);
-      prevLines->push_back(fixedZ);
-      prevLines->push_back(fixedX + ux * proj);
-      prevLines->push_back(fixedY + uy * proj);
-      prevLines->push_back(movingZ);
+      const double ux = dx / curLen, uy = dy / curLen;
+      const double proj = std::max((curX - fixedX) * ux + (curY - fixedY) * uy, 1e-6);
+      prevLines->push_back(static_cast<float>(fixedX));
+      prevLines->push_back(static_cast<float>(fixedY));
+      prevLines->push_back(static_cast<float>(fixedZ));
+      prevLines->push_back(static_cast<float>(fixedX + ux * proj));
+      prevLines->push_back(static_cast<float>(fixedY + uy * proj));
+      prevLines->push_back(static_cast<float>(movingZ));
       return;
     }
     if (e.type == SelectedEntity::Type::Polyline) {
@@ -553,36 +554,36 @@ void BuildTransformPreview(const AppCommandState& cmd, float curX, float curY, s
       const size_t mIdx = static_cast<size_t>(movingVi), fIdx = static_cast<size_t>(fixedVi);
       if (mIdx >= cmd.drawing.vertexCount() || fIdx >= cmd.drawing.vertexCount())
         return;
-      const float fx = cmd.drawing.vertex(fIdx).x, fy = cmd.drawing.vertex(fIdx).y;
-      const float mz = cmd.drawing.vertex(mIdx).z;
-      const float mx = cmd.drawing.vertex(mIdx).x, my = cmd.drawing.vertex(mIdx).y;
-      const float segLen = std::hypot(mx - fx, my - fy);
-      if (segLen < 1e-9f)
+      const double fx = cmd.drawing.vertex(fIdx).x, fy = cmd.drawing.vertex(fIdx).y;
+      const double mz = cmd.drawing.vertex(mIdx).z;
+      const double mx = cmd.drawing.vertex(mIdx).x, my = cmd.drawing.vertex(mIdx).y;
+      const double segLen = std::hypot(mx - fx, my - fy);
+      if (segLen < 1e-9)
         return;
-      const float ux = (mx - fx) / segLen, uy = (my - fy) / segLen;
-      const float proj = std::max((curX - fx) * ux + (curY - fy) * uy, 1e-6f);
-      prevLines->push_back(fx);
-      prevLines->push_back(fy);
-      prevLines->push_back(cmd.drawing.vertex(fIdx).z);
-      prevLines->push_back(fx + ux * proj);
-      prevLines->push_back(fy + uy * proj);
-      prevLines->push_back(mz);
+      const double ux = (mx - fx) / segLen, uy = (my - fy) / segLen;
+      const double proj = std::max((curX - fx) * ux + (curY - fy) * uy, 1e-6);
+      prevLines->push_back(static_cast<float>(fx));
+      prevLines->push_back(static_cast<float>(fy));
+      prevLines->push_back(static_cast<float>(cmd.drawing.vertex(fIdx).z));
+      prevLines->push_back(static_cast<float>(fx + ux * proj));
+      prevLines->push_back(static_cast<float>(fy + uy * proj));
+      prevLines->push_back(static_cast<float>(mz));
       return;
     }
     if (e.type == SelectedEntity::Type::Arc) {
       if (e.index < 0 || static_cast<size_t>(e.index) >= cmd.drawing.userArcs.size())
         return;
       CadArc a = cmd.drawing.userArcs[static_cast<size_t>(e.index)];
-      if (a.r < 1e-6f)
+      if (a.r < 1e-6)
         return;
-      const float pickAngle = std::atan2(curY - a.cy, curX - a.cx);
-      const float fixedAngle = nearFirst ? (a.startRad + a.sweepRad) : a.startRad;
-      float delta = pickAngle - fixedAngle;
-      constexpr float kPi = 3.14159265358979323846f;
-      while (delta > kPi) delta -= 2.f * kPi;
-      while (delta < -kPi) delta += 2.f * kPi;
-      const float newAbsSweep = std::fabs(delta);
-      const float deltaTheta = std::copysign(newAbsSweep - std::fabs(a.sweepRad), a.sweepRad);
+      const double pickAngle = std::atan2(curY - a.cy, curX - a.cx);
+      const double fixedAngle = nearFirst ? (a.startRad + a.sweepRad) : a.startRad;
+      double delta = pickAngle - fixedAngle;
+      constexpr double kPi = 3.14159265358979323846;
+      while (delta > kPi) delta -= 2.0 * kPi;
+      while (delta < -kPi) delta += 2.0 * kPi;
+      const double newAbsSweep = std::fabs(delta);
+      const double deltaTheta = std::copysign(newAbsSweep - std::fabs(a.sweepRad), a.sweepRad);
       if (nearFirst) {
         a.startRad -= deltaTheta;
         a.sweepRad += deltaTheta;
@@ -602,7 +603,7 @@ void BuildTransformPreview(const AppCommandState& cmd, float curX, float curY, s
 /// testing is off, so draw ORDER decides occlusion and the Z is free to mean elevation.
 template<typename LineVert>
 static void AppendFloatLineBatch(const std::vector<float>& batch, std::vector<LineVert>* out) {
-  for (float v : batch)
+  for (double v : batch)
     out->push_back(static_cast<LineVert>(v));
 }
 
@@ -633,9 +634,9 @@ static void AppendEntityWireframe(const AppCommandState& cmd, const DrawingConte
       return;
     // Through the same emitter the previews use, so a selected tilted circle is highlighted on the
     // plane it is drawn on rather than ringed flat beside itself (REQ-312).
-    float cnx = kFlatNormalX;
-    float cny = kFlatNormalY;
-    float cnz = kFlatNormalZ;
+    double cnx = kFlatNormalX;
+    double cny = kFlatNormalY;
+    double cnz = kFlatNormalZ;
     CircleNormalAt(d.userCircleNormals, ci, &cnx, &cny, &cnz);
     std::vector<float> strip;
     appendPreviewCircle(&strip, hlCircles, d.circle(ci).cx, d.circle(ci).cy,
@@ -649,10 +650,10 @@ static void AppendEntityWireframe(const AppCommandState& cmd, const DrawingConte
     for (size_t i = 1; i < pts.size(); ++i) {
       hlLines->push_back(static_cast<float>(pts[i - 1].x));
       hlLines->push_back(static_cast<float>(pts[i - 1].y));
-      hlLines->push_back(0.f);
+      hlLines->push_back(0.0);
       hlLines->push_back(static_cast<float>(pts[i].x));
       hlLines->push_back(static_cast<float>(pts[i].y));
-      hlLines->push_back(0.f);
+      hlLines->push_back(0.0);
     }
   } else if (e.type == SelectedEntity::Type::Arc) {
     const size_t k = static_cast<size_t>(e.index);
@@ -681,7 +682,7 @@ static void AppendEntityWireframe(const AppCommandState& cmd, const DrawingConte
     // select and move correctly while giving the user nothing on screen to confirm what was
     // selected. Identity transform — the highlight traces the committed geometry where it is.
     std::vector<float> strip;
-    appendFeatureLineStrip(&strip, d, e.index, [](float*, float*) {});
+    appendFeatureLineStrip(&strip, d, e.index, [](double*, double*) {});
     AppendFloatLineBatch(strip, hlLines);
   } else if (e.type == SelectedEntity::Type::Surface) {
     // REQ-068 / ADR-036 (b). The highlight traces the surface's BORDER, not its 600k triangle edges.
@@ -871,7 +872,7 @@ void AppendSeg(std::vector<float>* out, double ax, double ay, double az, double 
 }
 
 /// An XYZ path as segments. Spline-fit leaders are drawn through their path points.
-void AppendPathSegs(std::vector<float>* out, const std::vector<float>& xyz) {
+void AppendPathSegs(std::vector<float>* out, const std::vector<double>& xyz) {
   for (std::size_t i = 0; i + 5 < xyz.size(); i += 3)
     AppendSeg(out, xyz[i], xyz[i + 1], xyz[i + 2], xyz[i + 3], xyz[i + 4], xyz[i + 5]);
 }
@@ -895,8 +896,8 @@ void AppendOverlayKindPreview(const AppCommandState& cmd, const DrawingContent& 
       return;
     const CadTable& t = d.cadTables[k];
     // The corners where they stand: in the table's plane when tilted (issue #1700).
-    const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
-    const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+    const double w = std::max(t.width, 1.0e-3), h = std::max(t.height, 1.0e-3);
+    const double lx[4] = {0.0, w, w, 0.0}, ly[4] = {0.0, 0.0, h, h};
     ray3d::Vec3 q[4];
     for (int c = 0; c < 4; ++c)
       q[c] = CadTableLocalToPoint3(t, lx[c], ly[c]);
@@ -907,7 +908,7 @@ void AppendOverlayKindPreview(const AppCommandState& cmd, const DrawingContent& 
       return;
     const CadMultileader& ml = d.cadMultileaders[k];
     AppendPathSegs(lines, ml.pathXyz);
-    for (const std::vector<float>& path : ml.extraLeaderPaths)
+    for (const std::vector<double>& path : ml.extraLeaderPaths)
       AppendPathSegs(lines, path);
   } else if (e.type == SelectedEntity::Type::Point) {
     if (k >= d.cadPoints.size())
@@ -921,8 +922,8 @@ void AppendOverlayKindPreview(const AppCommandState& cmd, const DrawingContent& 
     const CadPositionMarker& m = d.cadPositionMarkers[k];
     const double r = kPositionMarkerPlottedRadiusIn * plotted;
     std::vector<float> strip;
-    appendPreviewCircle(&strip, circles, static_cast<float>(m.x), static_cast<float>(m.y), m.z,
-                        static_cast<float>(r), kFlatNormalX, kFlatNormalY, kFlatNormalZ);
+    appendPreviewCircle(&strip, circles, m.x, m.y, m.z,
+                        static_cast<double>(r), kFlatNormalX, kFlatNormalY, kFlatNormalZ);
     lines->insert(lines->end(), strip.begin(), strip.end());
     AppendCross(lines, m.x, m.y, m.z, r);
   }
@@ -1198,9 +1199,9 @@ void BuildSubObjectFaceGhost(const AppCommandState& cmd, std::vector<float>* pre
       std::vector<float> seg;
       AppendSolidEdge(*sp, sp->edges[static_cast<size_t>(use.edge)], &seg);
       for (size_t i = 0; i + 2 < seg.size(); i += 3) {
-        preview->push_back(seg[i] + static_cast<float>(delta.x));
-        preview->push_back(seg[i + 1] + static_cast<float>(delta.y));
-        preview->push_back(seg[i + 2] + static_cast<float>(delta.z));
+        preview->push_back(static_cast<float>(seg[i] + static_cast<double>(delta.x)));
+        preview->push_back(static_cast<float>(seg[i + 1] + static_cast<double>(delta.y)));
+        preview->push_back(static_cast<float>(seg[i + 2] + static_cast<double>(delta.z)));
       }
     }
   }

@@ -1,6 +1,6 @@
 static bool AppendDwgAnnotationScaleObject(Dwg_Data* dwg, const CadAnnotationScale& entry,
                                          BITCODE_HV* outHandle = nullptr) {
-  if (dwg == nullptr || entry.name.empty() || entry.paperUnits <= 0.f || entry.drawingUnits <= 0.f)
+  if (dwg == nullptr || entry.name.empty() || entry.paperUnits <= 0.0 || entry.drawingUnits <= 0.0)
     return false;
   const int classNumber = EnsureDwgScaleClassNumber(dwg);
   if (classNumber < 0)
@@ -193,7 +193,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     dwg_point_3d c{};
     const CadCircleRecord rec = st.drawing.circle(i);
     world(rec.cx, rec.cy, rec.cz, &c);
-    float nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
+    double nx = kFlatNormalX, ny = kFlatNormalY, nz = kFlatNormalZ;
     CircleNormalAt(st.drawing.userCircleNormals, i, &nx, &ny, &nz);
     const bool circFlat = IsFlatNormal(nx, ny, nz);
     dwg_point_3d ext{0.0, 0.0, 1.0};
@@ -291,7 +291,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         return false;
       for (int vi = vStart; vi <= vEndIncl; ++vi)
         if (static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size() &&
-            st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.f && (runClosed || vi != vEndIncl))
+            st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0 && (runClosed || vi != vEndIncl))
           return false;
       std::vector<ray3d::Vec3> ocs;
       double size = 0.0;
@@ -385,16 +385,16 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       std::vector<double> bulges(static_cast<size_t>(runNv), 0.0);
       for (int v = 0; v < runNv; ++v) {
         const int vi = vStart + v;
-        const float b2 = static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
+        const double b2 = static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
                              ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)]
-                             : 0.f;
-        if (b2 == 0.f)
+                             : 0.0;
+        if (b2 == 0.0)
           continue;
         // A run's LAST vertex may be the split point that fed a tilted edge to
         // emitSyntheticArc above (its own stored normal is still tilted) — its bulge describes
         // the segment that got pulled out as that ARC, not a segment left inside this flat run.
         // Writing it would tell a reader this run curves onward to a point that does not exist.
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         const size_t nk = static_cast<size_t>(vi) * 3;
         if (nk + 2 < st.drawing.userPolylineVertsNormal.size()) {
           nx = st.drawing.userPolylineVertsNormal[nk];
@@ -453,27 +453,27 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       }
     };
 
-    auto normalAt = [&](int vi, float* nx, float* ny, float* nz) {
+    auto normalAt = [&](int vi, double* nx, double* ny, double* nz) {
       const size_t k = static_cast<size_t>(vi) * 3;
       if (k + 2 < st.drawing.userPolylineVertsNormal.size()) {
         *nx = st.drawing.userPolylineVertsNormal[k];
         *ny = st.drawing.userPolylineVertsNormal[k + 1];
         *nz = st.drawing.userPolylineVertsNormal[k + 2];
       } else {
-        *nx = 0.f;
-        *ny = 0.f;
-        *nz = 1.f;
+        *nx = 0.0;
+        *ny = 0.0;
+        *nz = 1.0;
       }
     };
-    auto bulgeAt = [&](int vi) -> float {
+    auto bulgeAt = [&](int vi) -> double {
       return static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
                  ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)]
-                 : 0.f;
+                 : 0.0;
     };
     auto isTiltedEdge = [&](int vi) {
-      float nx = 0.f, ny = 0.f, nz = 1.f;
+      double nx = 0.0, ny = 0.0, nz = 1.0;
       normalAt(vi, &nx, &ny, &nz);
-      return bulgeAt(vi) != 0.f && !IsFlatNormal(nx, ny, nz);
+      return bulgeAt(vi) != 0.0 && !IsFlatNormal(nx, ny, nz);
     };
 
     bool hasTilted = false;
@@ -495,7 +495,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       if (!isTiltedEdge(vi))
         continue;
       emitPolylineRun(runStart, vi, false);
-      float nx = 0.f, ny = 0.f, nz = 1.f;
+      double nx = 0.0, ny = 0.0, nz = 1.0;
       normalAt(vi, &nx, &ny, &nz);
       const ray3d::Vec3 pA{st.drawing.vertex(vi).x,
                            st.drawing.vertex(vi).y,
@@ -512,7 +512,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     }
     if (closed && nv >= 2 && isTiltedEdge(b - 1)) {
       emitPolylineRun(runStart, b - 1, false);
-      float nx = 0.f, ny = 0.f, nz = 1.f;
+      double nx = 0.0, ny = 0.0, nz = 1.0;
       normalAt(b - 1, &nx, &ny, &nz);
       const ray3d::Vec3 pA{st.drawing.vertex(static_cast<size_t>((b - 1))).x,
                            st.drawing.vertex(static_cast<size_t>((b - 1))).y,
@@ -547,7 +547,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     }
     // Issue #1685: AutoCAD reads an annotative object's height and frame at CANNOSCALE, which is written as
     // the active annotation scale, so annotative TEXT/MTEXT is written as it is drawn at that scale.
-    const float writtenMup = AnnotativeModelUnitsPerPlottedInch(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
+    const double writtenMup = AnnotativeModelUnitsPerPlottedInch(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
                                                                &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
     const double h = CadAnnotationHeightWorld(original, writtenMup);
     const CadAnnotation an = CadAnnotationAsDrawn(original, nullptr, st.drawing.modelUnitsPerPlottedInch,
@@ -559,7 +559,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       // row = (attach-1)/3), so a GoSurvey DWG and its DXF sibling place the box identically.
       // Issue #1667: on the rotated frame, not its unrotated box.
       const int attach = std::clamp(an.mtextAttach, 1, 9);
-      float insXl = 0.f, insYl = 0.f;
+      double insXl = 0.0, insYl = 0.0;
       CadMtextInsertionFromBox(an, &insXl, &insYl);
       dwg_point_3d p{};
       const bool tilted = CadAnnotationTilted(an);

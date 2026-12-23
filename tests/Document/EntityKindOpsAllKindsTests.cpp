@@ -578,7 +578,7 @@ TEST_CASE("Dimensions follow AutoCAD under ROTATE, SCALE and MIRROR", "[document
     CheckVecNear(CadAnnotationPlaneToLocal(a, a.dimExt1X, a.dimExt1Y), {0.0, 12.0, -16.0}, 1e-4);
     CheckVecNear(CadAnnotationPlaneToLocal(a, a.dimExt2X, a.dimExt2Y), {0.0, 12.0, -20.0}, 1e-4);
     CheckAngleNear(a.dimLinearRotationRad, 4.71239, 1e-4);
-    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
+    double sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
     double meas = 0.0;
     REQUIRE(CadDimLinearGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
     CHECK(meas == Catch::Approx(4.0));
@@ -695,7 +695,7 @@ TEST_CASE("Dimensions follow AutoCAD under ROTATE, SCALE and MIRROR", "[document
     CheckAngleNear(a.dimLinearRotationRad, 30.0 * kDeg);  // group 50 = 0.523599
     CheckVecNear({a.dimExt1X, a.dimExt1Y, 0.0}, {7.85641, 18.3923, 0.0});   // group 13
     CheckVecNear({a.dimExt2X, a.dimExt2Y, 0.0}, {11.3205, 20.3923, 0.0});   // group 14
-    float sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
+    double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
     double meas = 0.0;
     REQUIRE(CadDimLinearGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
     CHECK(meas == Catch::Approx(4.0));                                       // group 42
@@ -795,7 +795,7 @@ TEST_CASE("A mirrored TABLE turns end for end or runs its rows up, as AutoCAD 20
     // Either way the table covers the mirror image of its old outline, and the same mirror undoes it.
     const doc::EntityBounds3d got = doc::EntityBounds(store, {EntityKind::Table, 0}, {});
     doc::EntityBounds3d want;
-    const float lx[4] = {0.f, 5.f, 5.f, 0.f}, ly[4] = {0.f, 0.f, 2.f, 2.f};
+    const double lx[4] = {0.f, 5.f, 5.f, 0.f}, ly[4] = {0.f, 0.f, 2.f, 2.f};
     for (int k = 0; k < 4; ++k)
       want.expand(mirror.applyPoint(CadTableLocalToPoint3(t, lx[k], ly[k])));
     CheckVecNear(got.min, want.min, 1e-3);
@@ -1201,7 +1201,7 @@ TEST_CASE("A tilted TABLE under MIRROR3D turns by its rows' direction in the dra
     CheckVecNear(ray3d::Sub(CadTableLocalToPoint3(m, 1.f, 0.f), CadTableLocalToPoint3(m, 0.f, 0.f)), r.dir, 1e-3);
     CHECK(m.localYFlipped == r.up);
     doc::EntityBounds3d want;
-    const float lx[4] = {0.f, 5.f, 5.f, 0.f}, ly[4] = {0.f, 0.f, 2.f, 2.f};
+    const double lx[4] = {0.f, 5.f, 5.f, 0.f}, ly[4] = {0.f, 0.f, 2.f, 2.f};
     for (int k = 0; k < 4; ++k)
       want.expand(mirror.applyPoint(CadTableLocalToPoint3(before, lx[k], ly[k])));
     const doc::EntityBounds3d got = doc::EntityBounds(store, ref, {});
@@ -1213,7 +1213,7 @@ TEST_CASE("A tilted TABLE under MIRROR3D turns by its rows' direction in the dra
 TEST_CASE("A cell's text starts at the corner of its cell its text reads from, at any angle (issue #1700)",
           "[document][table][issue1700]") {
   const auto at = [](const CadTable& t, int cell) {
-    float x = 0.f, y = 0.f, rot = 0.f;
+    double x = 0.f, y = 0.f, rot = 0.f;
     CadTableCellPlanTextTop(t, CadTableLocalCellRect(t, cell), 0.f, &x, &y, &rot);
     return ray3d::Vec3{x, y, rot};
   };
@@ -1276,7 +1276,7 @@ TEST_CASE("Dimensions under ROTATE3D and MIRROR3D: every measured point matches 
     CheckVecNear(at(a, a.dimExt1X, a.dimExt1Y), {20.0, 12.0, 10.0}, 1e-3);
     CheckVecNear(at(a, a.dimExt2X, a.dimExt2Y), {16.0, 16.0, 10.0}, 1e-3);
     CheckVecNear(at(a, a.dimAngVertexX, a.dimAngVertexY), {16.0, 12.0, 10.0}, 1e-3);
-    float a1 = 0.f, a2 = 0.f, sweep = 0.f, bx = 0.f, by = 0.f;
+    double a1 = 0.f, a2 = 0.f, sweep = 0.f, bx = 0.f, by = 0.f;
     double theta = 0.0;
     REQUIRE(CadDimAngularComputeFrame(a, &a1, &a2, &sweep, &bx, &by, &theta));
     CHECK(theta == Catch::Approx(1.5708).margin(1e-4));
@@ -1294,7 +1294,7 @@ TEST_CASE("Dimensions under ROTATE3D and MIRROR3D: every measured point matches 
     CheckAngleNear(a.dimLinearRotationRad, 3.14159, 1e-4);
     CheckVecNear(at(a, a.dimExt1X, a.dimExt1Y), {16.0, 12.0, 10.0}, 1e-3);
     CheckVecNear(at(a, a.dimExt2X, a.dimExt2Y), {20.0, 12.0, 10.0}, 1e-3);
-    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
+    double sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
     double meas = 0.0;
     REQUIRE(CadDimLinearGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
     CHECK(meas == Catch::Approx(4.0));
@@ -1311,7 +1311,7 @@ TEST_CASE("Dimensions under ROTATE3D and MIRROR3D: every measured point matches 
     const CadAnnotation a = run(ali, rotX30);  // ali-rot3dX30
     CheckVecNear(at(a, a.dimExt1X, a.dimExt1Y), {16.0, 10.3923, 6.0}, 1e-3);
     CheckVecNear(at(a, a.dimExt2X, a.dimExt2Y), {20.0, 12.9904, 7.5}, 1e-3);
-    float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
+    double sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, tx = 0.f, ty = 0.f, nx = 0.f, ny = 0.f;
     double meas = 0.0;
     REQUIRE(CadDimAlignedGeometry(a, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas));
     CHECK(meas == Catch::Approx(5.0));
@@ -1885,7 +1885,7 @@ TEST_CASE("EntityBounds boxes annotations, inserts, multileaders and Position Ma
   SECTION("an annotation takes the hit-testing box at its elevation, sized by the drawing scale") {
     const doc::EntityBounds3d b = doc::EntityBounds(store, {EntityKind::Annotation, 0}, ctx);
     REQUIRE(b.valid);
-    float mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
+    double mnX = 0.f, mnY = 0.f, mxX = 0.f, mxY = 0.f;
     CadAnnotationRoughBounds(text, 2.f, &mnX, &mnY, &mxX, &mxY);
     CheckVecNear(b.min, {mnX, mnY, 3.0});
     CheckVecNear(b.max, {mxX, mxY, 3.0});

@@ -94,9 +94,9 @@ void AppendContourLinesFrom(const ContourResult& r, std::vector<float>* out) {
     const int begin = r.offsets[static_cast<size_t>(c)];
     const int end = r.offsets[static_cast<size_t>(c) + 1];
     const auto emit = [&](int v) {
-      out->push_back(r.vertsXyz[static_cast<size_t>(v) * 3 + 0]);
-      out->push_back(r.vertsXyz[static_cast<size_t>(v) * 3 + 1]);
-      out->push_back(r.vertsXyz[static_cast<size_t>(v) * 3 + 2]);
+      out->push_back(static_cast<float>(r.vertsXyz[static_cast<size_t>(v) * 3 + 0]));
+      out->push_back(static_cast<float>(r.vertsXyz[static_cast<size_t>(v) * 3 + 1]));
+      out->push_back(static_cast<float>(r.vertsXyz[static_cast<size_t>(v) * 3 + 2]));
     };
     for (int v = begin; v + 1 < end; ++v) {
       emit(v);
@@ -545,7 +545,10 @@ void RefreshSurfaceDisplayGeometry(AppCommandState& st) {
   }
 
   st.waterDropPreviewLines.clear();
-  st.catchmentPreviewLines = st.lastCatchmentPathXyz;
+  st.catchmentPreviewLines.clear();
+  st.catchmentPreviewLines.reserve(st.lastCatchmentPathXyz.size());
+  for (const double v : st.lastCatchmentPathXyz)
+    st.catchmentPreviewLines.push_back(static_cast<float>(v));
 
   // Assemble what the renderer is handed. Cheap by construction: the batches BORROW the buffers
   // above (see SurfaceDisplayBatch), so this pass copies pointers and colours, never vertices, and
@@ -746,13 +749,13 @@ void BuildSurfaceHoverRows(const AppCommandState& st, double x, double y,
   }
 }
 
-bool SurfaceSnapElevation(const AppCommandState& st, double x, double y, float* outZ) {
+bool SurfaceSnapElevation(const AppCommandState& st, double x, double y, double* outZ) {
   if (!outZ)
     return false;
   const std::vector<SurfaceCoverage> cov = SurfacesCovering(st, x, y);
   if (cov.empty())
     return false;
-  *outZ = static_cast<float>(cov.back().z);
+  *outZ = cov.back().z;
   return true;
 }
 

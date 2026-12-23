@@ -21,9 +21,9 @@
 
 namespace CadSnap {
 
-float WorldToleranceFromPixels(float viewportHeightPx, float orthoHalfHeightWorld, float pixels) {
-  const float vph = std::max(viewportHeightPx, 1.f);
-  const float worldPerPixel = (2.f * orthoHalfHeightWorld) / vph;
+double WorldToleranceFromPixels(double viewportHeightPx, float orthoHalfHeightWorld, double pixels) {
+  const double vph = std::max(viewportHeightPx, 1.0);
+  const double worldPerPixel = (2.0 * orthoHalfHeightWorld) / vph;
   return pixels * worldPerPixel;
 }
 
@@ -721,7 +721,7 @@ void AppendAlignmentQuadrantCandidates(SnapPickAccum* acc, double wx, double wy,
 }
 } // namespace
 
-Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, float tolWorld,
+Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, double tolWorld,
              SnapExclude exclude, const ray3d::Ray* pickRay, const Kind* onlyKind, Hit* trackHint) {
   SnapPickAccum acc{};
   if (trackHint)
@@ -1023,9 +1023,9 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       // Same size as the drawn marker: annotative markers follow the current annotation scale (D-2026-11-06-a).
       const SurveyPointStyleDefinition* markerStyle = FindSurveyPointStyle(cmd.drawing.surveyPointStyles, sp.styleName);
       const double arm = SurveyPointCrossHalfWorldFromPaper(cmd.drawing.display.surveyPointCrossSpanPlottedInches,
-          ModelObjectUnitsPerPlottedInch(markerStyle == nullptr || markerStyle->annotative,
+          static_cast<float>(ModelObjectUnitsPerPlottedInch(markerStyle == nullptr || markerStyle->annotative,
               cmd.activeSpaceIndex == kModelSpaceIndex, cmd.drawing.modelUnitsPerPlottedInch, cmd.drawing.annotationScales,
-              cmd.currentAnnotationScaleIndex));
+              cmd.currentAnnotationScaleIndex)));
       // Exact centre: needed when the cursor sits on the point node (ALIGN / IMPORT workflows)
       // even if it is not over the plotted X arms.
       Consider(&acc, wx, wy, ex, ey, Kind::SurveyCenter, tolWorld, ez);
@@ -1286,7 +1286,7 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
   }
 
   if (wantSurface) {
-    float z = 0.f;
+    double z = 0.0;
     if (SurfaceSnapElevation(cmd, wx, wy, &z))
       Consider(&acc, wx, wy, wx, wy, Kind::Surface, tolWorld, z);
   }
@@ -1445,23 +1445,24 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       auto pdfToLocal = [&](double px, double py, double* lx, double* ly) { PdfPageToWorld(att, px, py, lx, ly); };
       double pdfCurXd = 0.0, pdfCurYd = 0.0;
       PdfWorldToPage(att, wx, wy, &pdfCurXd, &pdfCurYd);
-      const float pdfCurX   = static_cast<float>(pdfCurXd);
-      const float pdfCurY   = static_cast<float>(pdfCurYd);
-      const float pdfTol    = (sc > 1e-9) ? static_cast<float>(static_cast<double>(tolWorld) / sc) : 0.f;
+      const double pdfCurX   = pdfCurXd;
+      const double pdfCurY   = pdfCurYd;
+      const double pdfTol    = (sc > 1e-9) ? static_cast<double>(static_cast<double>(tolWorld) / sc) : 0.0;
 
       // ---- Calm snap (REQ-391): same SnapPoints + SnapIndex path as the PDF viewer ----
-      const bool useCalmSnap = sd.snapCalmIndex.Size() > 0 && pdfTol > 0.f;
-      const float calmMerge  = 0.6f * pdfTol;
+      const bool useCalmSnap = sd.snapCalmIndex.Size() > 0 && pdfTol > 0.0;
+      const double calmMerge  = 0.6 * pdfTol;
       if (useCalmSnap && (wantEndpoint || wantCenter)) {
         const bool linesOk   = att.snapLines && wantEndpoint;
         const bool circlesOk = att.snapCircles && wantCenter;
         if (linesOk || circlesOk) {
           pdfview::SnapIndex::Pt hit{};
           float weight = 0.f;
-          if (sd.snapCalmIndex.Nearest(pdfCurX, pdfCurY, pdfTol, hit, calmMerge, &weight, linesOk, circlesOk)) {
+          if (sd.snapCalmIndex.Nearest(static_cast<float>(pdfCurX), static_cast<float>(pdfCurY),
+                                         static_cast<float>(pdfTol), hit, static_cast<float>(calmMerge), &weight, linesOk, circlesOk)) {
             double lx = 0.0, ly = 0.0;
             pdfToLocal(hit.first, hit.second, &lx, &ly);
-            if (weight >= 3.5f && circlesOk)
+            if (weight >= 3.5 && circlesOk)
               Consider(&acc, wx, wy, lx, ly, Kind::Center, tolWorld);
             else if (linesOk)
               Consider(&acc, wx, wy, lx, ly, Kind::Endpoint, tolWorld);
@@ -1477,12 +1478,12 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         const bool hasMask = !sd.snapVisMask.empty();
         constexpr int MW = PdfAttachment::kVisMaskW;
         constexpr int MH = PdfAttachment::kVisMaskH;
-        auto visOk = [&](float pdfX, float pdfY) -> bool {
-          if (!hasMask || att.pageWidthPts <= 0.f || att.pageHeightPts <= 0.f)
+        auto visOk = [&](double pdfX, double pdfY) -> bool {
+          if (!hasMask || att.pageWidthPts <= 0.0 || att.pageHeightPts <= 0.0)
             return true;
           // Map PDF coords (y-up, origin BL) to mask coords (row 0 = top of page).
           const int cx = std::clamp(static_cast<int>(pdfX / att.pageWidthPts  * MW), 0, MW - 1);
-          const int cy = std::clamp(static_cast<int>((1.f - pdfY / att.pageHeightPts) * MH), 0, MH - 1);
+          const int cy = std::clamp(static_cast<int>((1.0 - pdfY / att.pageHeightPts) * MH), 0, MH - 1);
           auto cellForeground = [&](int mx, int my) -> bool {
             if (mx < 0 || mx >= MW || my < 0 || my >= MH)
               return false;
@@ -1521,8 +1522,8 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
               const uint32_t start = grid.offsets[cellIdx];
               const uint32_t end   = grid.offsets[cellIdx + 1];
               for (uint32_t k = start; k < end; ++k) {
-                const float epdfX = grid.pts[static_cast<size_t>(k) * 2];
-                const float epdfY = grid.pts[static_cast<size_t>(k) * 2 + 1];
+                const double epdfX = grid.pts[static_cast<size_t>(k) * 2];
+                const double epdfY = grid.pts[static_cast<size_t>(k) * 2 + 1];
                 if (!visOk(epdfX, epdfY)) continue; // blank area → skip
                 double lx = 0.0, ly = 0.0;
                 pdfToLocal(epdfX, epdfY, &lx, &ly);
@@ -1549,10 +1550,10 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
         const auto& SL = sd.snapLinesFlat;
         for (size_t i = 0; i + 3 < SL.size(); i += 4) {
           // Cheap PDF-space bbox reject — avoids pdfToLocal for distant lines.
-          const float bxMin = std::min(SL[i], SL[i + 2]);
-          const float bxMax = std::max(SL[i], SL[i + 2]);
-          const float byMin = std::min(SL[i + 1], SL[i + 3]);
-          const float byMax = std::max(SL[i + 1], SL[i + 3]);
+          const double bxMin = std::min(SL[i], SL[i + 2]);
+          const double bxMax = std::max(SL[i], SL[i + 2]);
+          const double byMin = std::min(SL[i + 1], SL[i + 3]);
+          const double byMax = std::max(SL[i + 1], SL[i + 3]);
           if (pdfCurX < bxMin - pdfTol || pdfCurX > bxMax + pdfTol ||
               pdfCurY < byMin - pdfTol || pdfCurY > byMax + pdfTol)
             continue;
@@ -1568,10 +1569,10 @@ Hit FindBest(double wx, double wy, AppCommandState& cmd, bool commandActive, flo
       if (att.snapLines && havePerpRef) {
         const auto& SL = sd.snapLinesFlat;
         for (size_t i = 0; i + 3 < SL.size(); i += 4) {
-          const float bxMin = std::min(SL[i], SL[i + 2]);
-          const float bxMax = std::max(SL[i], SL[i + 2]);
-          const float byMin = std::min(SL[i + 1], SL[i + 3]);
-          const float byMax = std::max(SL[i + 1], SL[i + 3]);
+          const double bxMin = std::min(SL[i], SL[i + 2]);
+          const double bxMax = std::max(SL[i], SL[i + 2]);
+          const double byMin = std::min(SL[i + 1], SL[i + 3]);
+          const double byMax = std::max(SL[i + 1], SL[i + 3]);
           if (pdfCurX < bxMin - pdfTol || pdfCurX > bxMax + pdfTol ||
               pdfCurY < byMin - pdfTol || pdfCurY > byMax + pdfTol)
             continue;
@@ -1638,7 +1639,7 @@ std::optional<ray3d::Vec3> SurveyLabelGripPosition(const AppCommandState& cmd, i
   const auto& label = drawing.cadAnnotations[static_cast<size_t>(index)];
   if (label.surveyLabelHasUserOffset) {
     const ray3d::Vec3 anchor{label.boxMinX, .5 * (label.boxMinY + label.boxMaxY), label.insZ};
-    float anchorX = 0, anchorY = 0;
+    double anchorX = 0, anchorY = 0;
     view.camera.WorldToScreen(anchor.x, anchor.y, anchor.z, view.width, view.height, &anchorX, &anchorY);
     if (std::hypot(anchorX - markerX, anchorY - markerY) >= 14) return anchor;
   }
@@ -1651,7 +1652,7 @@ std::optional<ray3d::Vec3> SurveyLabelGripPosition(const AppCommandState& cmd, i
   return grip;
 }
 
-Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorld, SnapExclude exclude,
+Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, double tolWorld, SnapExclude exclude,
                  const GripSnapView* view) {
   SnapPickAccum acc{};
   const double tol2 = static_cast<double>(tolWorld) * static_cast<double>(tolWorld);
@@ -1708,7 +1709,7 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
           const CadPolyVertex v = cmd.drawing.vertex(xIdx);
           gripCandidate(v.x, v.y, v.z);
         }
-        CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int, float x, float y, float z) { gripCandidate(x, y, z); });
+        CadForEachPolylineEdgeMidGrip(cmd, sel.index, [&](int, double x, double y, double z) { gripCandidate(x, y, z); });
       }
     } else if (sel.type == SelectedEntity::Type::Arc) {
       if (sel.index >= 0 && static_cast<size_t>(sel.index) < cmd.drawing.userArcs.size()) {
@@ -1733,7 +1734,7 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
         const CadAnnotation& a = cmd.drawing.cadAnnotations[static_cast<size_t>(sel.index)];
         if (a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext) {
           if (a.kind == CadAnnotation::Kind::Mtext && a.surveyPointLabelForId >= 0) continue;
-          float x = a.insX, y = a.insY;
+          double x = a.insX, y = a.insY;
           if (a.kind == CadAnnotation::Kind::Mtext) CadMtextInsertionFromBox(a, &x, &y);
           const ray3d::Vec3 q = CadAnnotationPlaneToLocal(a, x, y);
           gripCandidate(q.x, q.y, q.z);
@@ -1753,7 +1754,7 @@ Hit FindGripSnap(double wx, double wy, const AppCommandState& cmd, float tolWorl
 
   if (view && view->width > 0 && view->height > 0 && view->camera.orthoHalfH > 0) {
     const auto screenDistance = [&](double x, double y, double z) {
-      float sx = 0, sy = 0;
+      double sx = 0, sy = 0;
       view->camera.WorldToScreen(x, y, z, view->width, view->height, &sx, &sy);
       return std::hypot(sx - view->cursorX, sy - view->cursorY);
     };

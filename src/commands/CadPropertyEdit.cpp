@@ -79,12 +79,12 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
   using F = TextField;
   switch (field) {
   case F::InsertionX: {
-    const float next = static_cast<float>(value - st.drawing.worldDocumentOriginX);
+    const double next = value - st.drawing.worldDocumentOriginX;
     double curX = ann.insX, curY = ann.insY;
     const bool isDim = CadAnnotationIsDimension(ann);
     if (isDim && !ann.dimTextUserPlaced)
       CadDimModelSpaceLabelPosition(st, ann, &curX, &curY);
-    if (next == static_cast<float>(curX))
+    if (next == static_cast<double>(curX))
       return {};
     PushUndoSnapshot(st, "Edit text X");
     if (isMtext) {  // the box travels with its insertion point
@@ -92,7 +92,7 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
       ann.boxMaxX += next - ann.insX;
     }
     if (isDim && !ann.dimTextUserPlaced) {  // issue #1676: lock Y to its drawn position before moving X
-      ann.insY = static_cast<float>(curY);
+      ann.insY = curY;
       ann.dimTextUserPlaced = true;
     }
     ann.insX = next;
@@ -100,12 +100,12 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
     return {Result::Applied, {}};
   }
   case F::InsertionY: {
-    const float next = static_cast<float>(value - st.drawing.worldDocumentOriginY);
+    const double next = value - st.drawing.worldDocumentOriginY;
     double curX = ann.insX, curY = ann.insY;
     const bool isDim = CadAnnotationIsDimension(ann);
     if (isDim && !ann.dimTextUserPlaced)
       CadDimModelSpaceLabelPosition(st, ann, &curX, &curY);
-    if (next == static_cast<float>(curY))
+    if (next == static_cast<double>(curY))
       return {};
     PushUndoSnapshot(st, "Edit text Y");
     if (isMtext) {
@@ -113,7 +113,7 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
       ann.boxMaxY += next - ann.insY;
     }
     if (isDim && !ann.dimTextUserPlaced) {  // issue #1676: lock X to its drawn position before moving Y
-      ann.insX = static_cast<float>(curX);
+      ann.insX = curX;
       ann.dimTextUserPlaced = true;
     }
     ann.insY = next;
@@ -121,16 +121,16 @@ Outcome SetTextNumber(AppCommandState& st, int annotationIndex, TextField field,
     return {Result::Applied, {}};
   }
   case F::InsertionZ:
-    return Store(st, ann.insZ, static_cast<float>(value), "Edit text Z");
+    return Store(st, ann.insZ, static_cast<double>(value), "Edit text Z");
   case F::PlottedHeightInches:
     if (value > 0.0)
-      return Store(st, ann.plottedHeightInches, static_cast<float>(value), "Edit text height");
+      return Store(st, ann.plottedHeightInches, static_cast<double>(value), "Edit text height");
     return Store(st, ann.plottedHeightInches, kDefaultPlottedTextHeightInches, "Edit text height",
                  "A text height must be positive; it was reset to 0.0625 in.");
   case F::RotationBearingDeg:
     if (!isText && !isMtext)
       return Rejected("Only text has a rotation.");
-    return Store(st, ann.rotationRad, MathAngleRadFromBearingCwNorthDeg(static_cast<float>(value)),
+    return Store(st, ann.rotationRad, MathAngleRadFromBearingCwNorthDeg(value),
                  "Edit text rotation");
   case F::DimTextHeightModel:
   case F::DimArrowSizeModel: {
@@ -162,7 +162,7 @@ Outcome SetTextContent(AppCommandState& st, int annotationIndex, const std::stri
 DimDerivedSizes ReadDimensionSizes(const AppCommandState& st, const CadAnnotation& ann) {
   DimDerivedSizes out;
   const DimensionStyle& dimStyle = CadDimensionStyleForAnnotation(st, ann);
-  const float dimMup = CadDimModelUnitsPerPlottedInch(
+  const double dimMup = CadDimModelUnitsPerPlottedInch(
       ann, &dimStyle, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
       st.currentAnnotationScaleIndex, nullptr, true);
   out.textHeightModel = CadDimTextHeightWorld(ann, &dimStyle, dimMup);

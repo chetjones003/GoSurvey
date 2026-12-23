@@ -96,7 +96,7 @@ bool TinSurfaceQuery::aspectDegAt(double x, double y, double* outDeg) const {
 }
 
 GridSurfaceQuery::GridSurfaceQuery(double originX, double originY, double spacingX, double spacingY, int cols,
-                                   int rows, const std::vector<float>& z)
+                                   int rows, const std::vector<double>& z)
     : originX_(originX), originY_(originY), spacingX_(spacingX), spacingY_(spacingY), cols_(cols), rows_(rows),
       z_(&z) {}
 

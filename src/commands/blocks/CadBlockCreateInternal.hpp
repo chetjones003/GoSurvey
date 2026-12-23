@@ -31,7 +31,7 @@ void NoteRecent(AppCommandState& st, const std::string& name) {
 
 /// Copies the selection into \p c relative to the base point. A tilted TEXT or MTEXT keeps its
 /// plane; a tilted dimension (issue #1700) goes in laid flat, and \p log, when given, says how many.
-void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float bx, float by, float bz,
+void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, double bx, double by, double bz,
                           std::vector<std::string>* log = nullptr, const char* commandName = "BLOCK") {
   assert(c != nullptr);
   if (log) {
@@ -77,7 +77,7 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       if (static_cast<size_t>(e.index) < st.drawing.userCircleAttrs.size())
         a = st.drawing.userCircleAttrs[static_cast<size_t>(e.index)];
       c->userCircleAttrs.push_back(a);
-      float bnx = 0.f, bny = 0.f, bnz = 1.f;
+      double bnx = 0.0, bny = 0.0, bnz = 1.0;
       CircleNormalAt(st.drawing.userCircleNormals, static_cast<size_t>(e.index), &bnx, &bny, &bnz);
       PushCircleNormal(c->userCircleNormals, bnx, bny, bnz);
       c->circleVis.push_back("");
@@ -88,7 +88,7 @@ void CaptureSelectionInto(const AppCommandState& st, CadBlockContent* c, float b
       if (!IsPlainText(t))
         CadAnnotationFlattenToPlan(t);  // a block's dimensions are in plan (issue #1700)
       // Everything it keeps, an MTEXT's frame and a dimension's points too, moves to the block's base point.
-      float px = 0.f, py = 0.f, pz = 0.f;
+      double px = 0.0, py = 0.0, pz = 0.0;
       CadAnnotationPlaneDelta(t, -bx, -by, -bz, &px, &py, &pz);
       CadAnnotationShiftInPlane(t, px, py, pz);
       c->cadAnnotations.push_back(std::move(t));

@@ -582,8 +582,8 @@ void UpdateExtractCenterlineHover(AppCommandState& st, const ray3d::Ray& ray) {
                            : "no visible point cloud";
     return;
   }
-  const float tol = CadHoverEntityPickTolWorld(st);
-  const double gate = std::max(static_cast<double>(tol), radius);
+  const double tol = CadHoverEntityPickTolWorld(st);
+  const double gate = std::max(tol, radius);
   if (bestD2 > gate * gate) {
     // nothing close enough to the cursor to be "hovering a cloud" at all
     sess->hoverDiag = "nearest scan point is " + std::to_string(std::sqrt(bestD2)) +

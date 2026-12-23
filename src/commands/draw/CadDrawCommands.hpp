@@ -2,7 +2,7 @@
 void StartRectCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Store the rectangle spanned by the two corners as a 4-vertex closed polyline, ending the command.
 /// Degenerate corners (zero width or height) are rejected and the command restarts at the first corner.
-void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2, std::vector<std::string>& log);
+void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2, std::vector<std::string>& log);
 void StartTextCommand(AppCommandState& st, std::vector<std::string>& log);
 void StartMtextCommand(AppCommandState& st, std::vector<std::string>& log);
 void OpenMtextRichEditorForPlacement(AppCommandState& st, std::vector<std::string>* log);
@@ -35,11 +35,11 @@ bool CadHatchCommitRegion(AppCommandState& st, CadFilledRegion region, std::vect
 ///        its own plane (the elevation of its first vertex) — issue #564 §2.
 int PickFilledRegionAt(const AppCommandState& st, double wx, double wy, const ray3d::Ray* ray = nullptr);
 
-/// Parse a .pat file's text into ef AppCommandState::hatchPatternLibrary. A changed library invalidates
+/// Parse a .pat file's text into \ref AppCommandState::hatchPatternLibrary. A changed library invalidates
 /// every cached pattern; the same text again changes nothing.
 void SetHatchPatternLibrary(AppCommandState& st, const std::string& patSource);
 
-/// Bring ef AppCommandState::hatchDisplayGeometry up to date with the drawing's filled regions. Called
+/// Bring \ref AppCommandState::hatchDisplayGeometry up to date with the drawing's filled regions. Called
 /// once a frame with the viewport's render revision; with the same revision it returns at once. Otherwise
 /// only a region whose boundary or pattern settings changed has its pattern re-clipped, so editing one
 /// hatch never rebuilds the others.

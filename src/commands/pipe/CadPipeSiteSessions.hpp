@@ -102,7 +102,7 @@ struct FeatureLineSession final : CommandSession {
   bool pendingPoint = false;
   double pendingX = 0.0;
   double pendingY = 0.0;
-  float pendingDefaultZ = 0.f;
+  double pendingDefaultZ = 0.0;
   bool nextIsElevPoint = false;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::FeatureLine; }

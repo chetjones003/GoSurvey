@@ -339,6 +339,9 @@ enum class StepSubmitResult : std::uint8_t {
 struct CommandSession {
   virtual ~CommandSession() = default;
 
+  /// Something was typed or picked, so the session may hold points in the drawing's local frame (issue #1906).
+  bool hasInput = false;
+
   [[nodiscard]] virtual CadCommandKind kind() const = 0;
   [[nodiscard]] virtual StepDescriptor currentStep(const AppCommandState& st) const = 0;
 

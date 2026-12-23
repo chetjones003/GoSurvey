@@ -150,15 +150,15 @@ void ViewportRenderer::DrawSolidFilledRegions(const SolidFillPassInput& in) {
       if (cnt < 3)
         continue;
       for (int v = 1; v + 1 < cnt; ++v) {
-        fan.push_back(vx(begin) - static_cast<float>(in.viewAnchorX));
-        fan.push_back(vy(begin) - static_cast<float>(in.viewAnchorY));
-        fan.push_back(vz(begin));
-        fan.push_back(vx(begin + v) - static_cast<float>(in.viewAnchorX));
-        fan.push_back(vy(begin + v) - static_cast<float>(in.viewAnchorY));
-        fan.push_back(vz(begin + v));
-        fan.push_back(vx(begin + v + 1) - static_cast<float>(in.viewAnchorX));
-        fan.push_back(vy(begin + v + 1) - static_cast<float>(in.viewAnchorY));
-        fan.push_back(vz(begin + v + 1));
+        fan.push_back(static_cast<float>(vx(begin) - in.viewAnchorX));
+        fan.push_back(static_cast<float>(vy(begin) - in.viewAnchorY));
+        fan.push_back(static_cast<float>(vz(begin)));
+        fan.push_back(static_cast<float>(vx(begin + v) - in.viewAnchorX));
+        fan.push_back(static_cast<float>(vy(begin + v) - in.viewAnchorY));
+        fan.push_back(static_cast<float>(vz(begin + v)));
+        fan.push_back(static_cast<float>(vx(begin + v + 1) - in.viewAnchorX));
+        fan.push_back(static_cast<float>(vy(begin + v + 1) - in.viewAnchorY));
+        fan.push_back(static_cast<float>(vz(begin + v + 1)));
       }
       for (int v = 0; v < cnt; ++v) {
         mnx = std::min(mnx, static_cast<double>(vx(begin + v)));
@@ -225,7 +225,7 @@ void ViewportRenderer::DrawSolidFilledRegions(const SolidFillPassInput& in) {
         cq[k][1] = static_cast<float>(w.y - in.viewAnchorY);
         cq[k][2] = static_cast<float>(w.z);
       }
-      qn[0] = fr.nx; qn[1] = fr.ny; qn[2] = fr.nz;
+      qn[0] = static_cast<float>(fr.nx); qn[1] = static_cast<float>(fr.ny); qn[2] = static_cast<float>(fr.nz);
     }
 
     if (in.shadeSurfaces) {

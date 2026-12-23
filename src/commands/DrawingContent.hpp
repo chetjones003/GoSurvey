@@ -182,7 +182,7 @@ struct DrawingContent : CadDrawingEntityStore {
   /// Active text style for new TEXT/MTEXT (the STYLE dropdown). Empty resolves to "Standard".
   std::string activeTextStyleName = "Standard";
   /// Text height for new TEXT, synced to the active text style (REQ-044), in plotted inches.
-  float defaultPlottedTextHeightInches = 0.125f;
+  double defaultPlottedTextHeightInches = 0.125;
   /// Named surface styles (REQ-070 / ADR-036 (d)) — undoable for the same reason textStyles is.
   ///
   /// The generated contours and borders these describe are **not** here and never will be: they live

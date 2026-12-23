@@ -39,18 +39,18 @@
 using GoSurvey::Document::EntityOp;
 using GoSurvey::Document::SimilarityTransform;
 
-void ApplyUniformScaleAboutBase(AppCommandState& st, float bx, float by, float bz, float sc,
+void ApplyUniformScaleAboutBase(AppCommandState& st, double bx, double by, double bz, double sc,
                                 std::vector<std::string>& log) {
   // SCALE is uniform in X, Y and Z about the base point, in plan view too, as AutoCAD's is (issue
   // #1577). REQ-060's gizmo calls this as well, so the two cannot disagree.
-  if (!(sc > 0.f) || !std::isfinite(sc))
+  if (!(sc > 0.0) || !std::isfinite(sc))
     return;
   TransformSelection(st, SimilarityTransform::UniformScale({bx, by, bz}, sc), EntityOp::Scale, "SCALE",
                      /*duplicate=*/false, log);
 }
 
 
-bool CadRotatePreviewTheta(const AppCommandState& cmd, float curX, float curY, double* outThetaRad) {
+bool CadRotatePreviewTheta(const AppCommandState& cmd, double curX, double curY, double* outThetaRad) {
   const auto* rs = cmd.sessionAs<stepengine::RotateSession>();
   if (!rs || !outThetaRad)
     return false;
@@ -81,7 +81,7 @@ bool CadRotatePreviewTheta(const AppCommandState& cmd, float curX, float curY, d
   return true;
 }
 
-bool CadScalePreviewFactor(const AppCommandState& cmd, float curX, float curY, float* outScale) {
+bool CadScalePreviewFactor(const AppCommandState& cmd, double curX, double curY, double* outScale) {
   const auto* ss = cmd.sessionAs<stepengine::ScaleSession>();
   if (!ss || !outScale)
     return false;
@@ -89,21 +89,21 @@ bool CadScalePreviewFactor(const AppCommandState& cmd, float curX, float curY, f
     return false;
   using SP = stepengine::ScalePhase;
   if (ss->scalePhase == SP::FactorPick) {
-    const float d = std::hypot(curX - ss->baseX, curY - ss->baseY);
-    const float s = d / std::max(ss->refDist, 1e-20f);
-    *outScale = std::max(s, 1e-6f);
+    const double d = std::hypot(curX - ss->baseX, curY - ss->baseY);
+    const double s = d / std::max(ss->refDist, 1e-20);
+    *outScale = std::max(s, 1e-6);
     return true;
   }
   if (ss->scalePhase == SP::NewLength_WaitP2) {
-    const float d = std::hypot(curX - ss->newLenP1X, curY - ss->newLenP1Y);
-    const float s = d / std::max(ss->refDist, 1e-20f);
-    *outScale = std::max(s, 1e-6f);
+    const double d = std::hypot(curX - ss->newLenP1X, curY - ss->newLenP1Y);
+    const double s = d / std::max(ss->refDist, 1e-20);
+    *outScale = std::max(s, 1e-6);
     return true;
   }
   return false;
 }
 
-void CadAnnotationCollectTransformPreviews(const AppCommandState& cmd, float curX, float curY,
+void CadAnnotationCollectTransformPreviews(const AppCommandState& cmd, double curX, double curY,
                                            std::vector<CadAnnotation>* out) {
   if (!out)
     return;

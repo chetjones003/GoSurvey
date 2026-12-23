@@ -8,17 +8,17 @@ void StartLengthenCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Model-space + floating-model-space viewport-pick handler for LENGTHEN. Non-static (unlike most
 /// of its cluster) purely so SubmitViewportPickImpl — inside an anonymous namespace that spans
 /// this function's definition — can see it via this header; not intended for cross-TU use.
-void HandleLengthenViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void HandleLengthenViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void StartExtendCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Model-space + floating-model-space viewport-pick handler for EXTEND. Non-static (unlike most of
 /// its cluster) for the same anonymous-namespace/global-scope reason `HandleLengthenViewportPick`
 /// is — `SubmitViewportPickImpl` needs to see it via this header.
-void HandleExtendViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void HandleExtendViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 void StartBreakCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Model-space + floating-model-space viewport-pick handler for BREAK. Non-static for the same
 /// anonymous-namespace/global-scope reason `HandleLengthenViewportPick`/`HandleExtendViewportPick`
 /// are — `SubmitViewportPickImpl` needs to see it via this header.
-void HandleBreakViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void HandleBreakViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// REQ-103 step 5. Model-space branch always forces a fresh box-select (\c ModifyPhase::PickSelection),
 /// even if \c st.selection is already non-empty, since STRETCH's box rectangle must be captured
 /// together with the selection (unlike MOVE/COPY/ROTATE/SCALE, which happily reuse a pre-existing
@@ -29,7 +29,7 @@ void StartFilletCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Model-space + floating-model-space viewport-pick handler for FILLET. Non-static for the same
 /// anonymous-namespace/global-scope reason `HandleLengthenViewportPick`/`HandleExtendViewportPick`/
 /// `HandleBreakViewportPick` are — `SubmitViewportPickImpl` needs to see it via this header.
-void HandleFilletViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log,
+void HandleFilletViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log,
                               const ray3d::Ray* pickRay = nullptr);
 /// Typed command-line handling for FILLET's R(adius)/T(rim) sub-commands (REQ-103 step 6a) — the
 /// mode-letter shape LENGTHEN's own `HandleLengthenText` established, simplified: FILLET has no
@@ -48,7 +48,7 @@ bool HandleFilletText(AppCommandState& st, const std::string& lineIn, std::vecto
 void StartChamferCommand(AppCommandState& st, std::vector<std::string>& log);
 /// Model-space + floating-model-space viewport-pick handler for CHAMFER. Non-static for the same
 /// anonymous-namespace/global-scope reason `HandleFilletViewportPick` is.
-void HandleChamferViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void HandleChamferViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Typed command-line handling for CHAMFER's D(istance)/A(ngle)/T(rim) sub-commands (REQ-103 step
 /// 6b) — same shape as `HandleFilletText`, **including what its return value means**: true when the
 /// input was understood (a refused distance included), false only when it was not.
@@ -85,16 +85,16 @@ int ExplodeSelectedPolylines(AppCommandState& st, std::vector<std::string>& log)
 void ExecuteOverkill(AppCommandState& st, std::vector<std::string>& log);
 /// TRIM — pick cutting edges, Enter, trim clicks; or \p L then two points: draws the segment to trim (nearest edge),
 /// trims once at nearest crossing (fence disambiguates), then TRIM ends.
-bool SubmitTrimViewportPick(AppCommandState& st, float wx, float wy, float tolWorld, std::vector<std::string>& log,
+bool SubmitTrimViewportPick(AppCommandState& st, double wx, double wy, double tolWorld, std::vector<std::string>& log,
                             const ray3d::Ray* pickRay = nullptr, bool extend = false);
 /// What a click (or an open fence) in TRIM would remove at (x, y), as line segments.
 void CadTrimAppendQuickPreview(const AppCommandState& st, double x, double y, const ray3d::Ray* ray,
                                std::vector<float>* out);
 /// EXTEND the object at (wx, wy) to the nearest visible object, at the end nearest the pick.
-void CadExtendEntityAt(AppCommandState& st, float wx, float wy, std::vector<std::string>& log);
+void CadExtendEntityAt(AppCommandState& st, double wx, double wy, std::vector<std::string>& log);
 /// Preview for TRIM \p L rubber phase; pass the drawn segment midpoint as \p pickPreview (same side rule as commit).
-void CadTrimAppendCutLineRemovedPreview(const AppCommandState& st, float fenceP1x, float fenceP1y, float fenceP2x,
-                                        float fenceP2y, float pickPreviewX, float pickPreviewY,
+void CadTrimAppendCutLineRemovedPreview(const AppCommandState& st, double fenceP1x, double fenceP1y, double fenceP2x,
+                                        double fenceP2y, double pickPreviewX, double pickPreviewY,
                                         std::vector<float>* previewLinesOut);
 /// issue #399 increment 4: the orbited-view / non-world-UCS counterpart. Given the drawn trim
 /// segment in true 3D (\p f0 -> \p f1, real elevations), appends the portion the commit would remove
@@ -104,12 +104,12 @@ void CadTrimAppendCutLineRemovedPreview3D(const AppCommandState& st, const ray3d
                                           std::vector<float>* previewLinesOut);
 
 /// World pick tolerance for OFFSET entity selection (geometry scale + screen aperture).
-[[nodiscard]] float CadOffsetEntityPickTolWorld(const AppCommandState& st);
+[[nodiscard]] double CadOffsetEntityPickTolWorld(const AppCommandState& st);
 /// Tight world pick tolerance for the idle hover highlight: fixed small pixel aperture so the cursor must
 /// visually touch the stroke at any zoom level.
-[[nodiscard]] float CadHoverEntityPickTolWorld(const AppCommandState& st);
+[[nodiscard]] double CadHoverEntityPickTolWorld(const AppCommandState& st);
 /// Live offset preview from cursor (through mode or typed distance + side); clears vectors first.
-void CadOffsetAppendLivePreview(const AppCommandState& cmd, float cursorWx, float cursorWy,
+void CadOffsetAppendLivePreview(const AppCommandState& cmd, double cursorWx, double cursorWy,
                                 std::vector<float>* previewLines, std::vector<float>* previewCircles);
 
 /// Translate the whole selection by (\p dx, \p dy, \p dz) in WCS (REQ-322). Surfaces are dropped by
@@ -119,7 +119,7 @@ void CadOffsetAppendLivePreview(const AppCommandState& cmd, float cursorWx, floa
 /// acceptance is that a gizmo drag and the typed command agree, and the only way to make that a
 /// property rather than a hope is for both to call this. A test that asserts the agreement has to be
 /// able to name it too.
-void ApplyTranslationToSelection(AppCommandState& st, float dx, float dy, float dz,
+void ApplyTranslationToSelection(AppCommandState& st, double dx, double dy, double dz,
                                  std::vector<std::string>& log);
 
 /// Rotate the whole selection by \p rad about the axis through (\p bx, \p by, \p bz) parallel to the
@@ -143,7 +143,7 @@ void ApplyRotationAboutAxis(AppCommandState& st, const ray3d::Vec3& axisPoint,
 ///
 /// Uniform in X, Y and Z about the base point, as AutoCAD's SCALE is (issue #1577). Declared for the
 /// same reason as \ref ApplyRotationAboutUcsZ: the scale gizmo calls it too.
-void ApplyUniformScaleAboutBase(AppCommandState& st, float bx, float by, float bz, float sc,
+void ApplyUniformScaleAboutBase(AppCommandState& st, double bx, double by, double bz, double sc,
                                 std::vector<std::string>& log);
 
 // --- The transform preview (ADR-0011 / issue #1700 phase 3) -------------------------------------
@@ -163,7 +163,7 @@ struct CadTransformPreviewPlan {
 
 /// The plan for the active MOVE/COPY, PASTE, ARRAY, SCALE, MIRROR or ROTATE step if the cursor at
 /// (\p curX, \p curY) were picked. False when no such step is waiting for that pick.
-bool CadActiveTransformPreviewPlan(const AppCommandState& cmd, float curX, float curY, CadTransformPreviewPlan* plan);
+bool CadActiveTransformPreviewPlan(const AppCommandState& cmd, double curX, double curY, CadTransformPreviewPlan* plan);
 
 /// The plan for an armed gizmo drag (the same transform `CommitGizmoDrag` applies). False when no
 /// whole-object drag is armed, or it would change nothing.
@@ -199,7 +199,7 @@ void BuildCadTransformPreviewScratch(const AppCommandState& cmd, const CadTransf
 /// the selection copied into \p out and stretched by the commit's own window and per-kind STRETCH
 /// (issue #1700 phase 4). False when no STRETCH is waiting for its destination. Copies the kinds the
 /// wireframe draws; PDF underlays and survey points are not copied.
-bool BuildCadStretchPreviewScratch(const AppCommandState& cmd, float curX, float curY,
+bool BuildCadStretchPreviewScratch(const AppCommandState& cmd, double curX, double curY,
                                    CadTransformPreviewScratch* out);
 
 /// True when the commit would transform a selected entry of type \p type by \p xf under \p op.

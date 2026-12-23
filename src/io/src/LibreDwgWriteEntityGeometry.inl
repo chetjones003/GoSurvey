@@ -92,7 +92,7 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
                                    const AppCommandState& st, const CadFilledRegion& fr,
                                    const EntityAttributes* at, double ox, double oy, bool r2018Write,
                                    DwgExportAnnotContext& annotCtx) {
-  auto world = [&](float lx, float ly, double z, dwg_point_3d* p) {
+  auto world = [&](double lx, double ly, double z, dwg_point_3d* p) {
     p->x = static_cast<double>(lx) + ox;
     p->y = static_cast<double>(ly) + oy;
     p->z = z;
@@ -113,7 +113,7 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
   double hatchElev = 0.0;
   if (hatchTilted) {
     dwg_point_3d w0{};
-    world(static_cast<float>(fr.vertsXyz[0]), static_cast<float>(fr.vertsXyz[1]), fr.vertsXyz[2], &w0);
+    world(fr.vertsXyz[0], fr.vertsXyz[1], fr.vertsXyz[2], &w0);
     hatchElev = ray3d::Dot({w0.x, w0.y, w0.z}, hatchOcs.zAxis);
   }
   std::vector<Dwg_Object*> pathObjs;
@@ -130,7 +130,7 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     for (int v = 0; v < cnt; ++v) {
       const size_t k = static_cast<size_t>(begin + v) * 3;
       dwg_point_3d wp{};
-      world(static_cast<float>(fr.vertsXyz[k]), static_cast<float>(fr.vertsXyz[k + 1]),
+      world(fr.vertsXyz[k], fr.vertsXyz[k + 1],
             fr.vertsXyz[k + 2], &wp);
       if (hatchTilted) {  // the boundary in the hatch's OCS (issue #1700)
         const ucs::Point2D q = ucs::WorldToPlane(hatchOcs, {wp.x, wp.y, wp.z});
@@ -180,7 +180,7 @@ static bool WriteFilledRegionHatch(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
   }
   if (!solid) {
     hatch->angle = static_cast<double>(fr.patternAngleDeg) * (kPi / 180.0);
-    hatch->scale_spacing = fr.patternScale > 0.f ? static_cast<double>(fr.patternScale) : 1.0;
+    hatch->scale_spacing = fr.patternScale > 0.0 ? static_cast<double>(fr.patternScale) : 1.0;
     hatch->is_solid_fill = 0;
   }
   if (r2018Write && fr.annotative && hatch->paths != nullptr) {
@@ -202,7 +202,7 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
                                    const EntityAttributes* at, double ox, double oy, bool r2018Write,
                                    bool nativeMultileaderExport, float modelUnitsPerPlottedInch,
                                    DwgExportAnnotContext& annotCtx) {
-  auto world = [&](float lx, float ly, double z, dwg_point_3d* p) {
+  auto world = [&](double lx, double ly, double z, dwg_point_3d* p) {
     p->x = static_cast<double>(lx) + ox;
     p->y = static_cast<double>(ly) + oy;
     p->z = z;
@@ -219,7 +219,7 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
   const ray3d::Vec3 labelDir = ray3d::Add(ray3d::Scale(labelPlane.xAxis, std::cos(static_cast<double>(an.rotationRad))),
                                           ray3d::Scale(labelPlane.yAxis, std::sin(static_cast<double>(an.rotationRad))));
   dwg_point_3d tp{};
-  world(static_cast<float>(labelAt.x), static_cast<float>(labelAt.y), static_cast<float>(labelAt.z), &tp);
+  world(labelAt.x, labelAt.y, labelAt.z, &tp);
   std::string wire;
   for (char ch : MtextRichFlattenToPlain(an.text)) {
     if (ch == '\n')
@@ -227,20 +227,20 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
     else if (ch != '\r')
       wire += ch;
   }
-  const double width = std::max(1.0, static_cast<double>(ml.labelWidthWorld > 0.f
+  const double width = std::max(1.0, static_cast<double>(ml.labelWidthWorld > 0.0
                                                               ? ml.labelWidthWorld
                                                               : std::fabs(an.boxMaxX - an.boxMinX)));
   // Multileader geometry is already stored in drawing units. Its world height must remain the
   // source of truth here; the nested label's plotted-height default is for ordinary annotations
   // and would rescale a native MLEADER (for example, 2 units became 6.25 at a 50-unit plot scale).
-  const double textH = static_cast<double>(ml.labelHeightWorld > 0.f
+  const double textH = static_cast<double>(ml.labelHeightWorld > 0.0
                                                ? ml.labelHeightWorld
                                                : CadAnnotationHeightWorld(an, modelUnitsPerPlottedInch));
   const size_t nPt = ml.pathXyz.size() / 3;
   if (nativeMultileaderExport && nPt >= 2) {
     std::vector<std::vector<dwg_point_3d>> branchPtsStorage;
     std::vector<dwg_mleader_branch> branches;
-    auto appendBranch = [&](const std::vector<float>& path) {
+    auto appendBranch = [&](const std::vector<double>& path) {
       const size_t n = path.size() / 3;
       if (n < 2)
         return;
@@ -254,7 +254,7 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       branches.push_back(b);
     };
     appendBranch(ml.pathXyz);
-    for (const std::vector<float>& extra : ml.extraLeaderPaths)
+    for (const std::vector<double>& extra : ml.extraLeaderPaths)
       appendBranch(extra);
     if (!branches.empty()) {
       dwg_point_3d dir{labelDir.x, labelDir.y, labelDir.z};
@@ -273,7 +273,7 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
         const BITCODE_BL styleId = tw.MleaderStyleObjId(ml.styleName);
         if (styleId >= 0) mld->mleaderstyle = tw.RefObjId(styleId);
         mld->is_annotative = ml.annotative ? 1 : 0;
-        if (ml.arrowSizeWorld > 0.f) {
+        if (ml.arrowSizeWorld > 0.0) {
           mld->arrow_size = ml.arrowSizeWorld;
           mld->ctx.arrow_size = ml.arrowSizeWorld;
         }
@@ -306,7 +306,7 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
       world(ml.pathXyz[j * 3], ml.pathXyz[j * 3 + 1], ml.pathXyz[j * 3 + 2], &pts[j]);
     }
     BITCODE_H arrowDimStyleRef = nullptr;
-    if (ml.arrowSizeWorld > 0.f) {
+    if (ml.arrowSizeWorld > 0.0) {
       // R2000+ LEADER records do not encode per-entity DIMASZ. Give this fallback leader a
       // dedicated referenced DIMSTYLE so its explicit world-size override survives old-format DWG.
       std::string name = "GoSurvey_LeaderArrow_" + std::to_string(dwg->num_objects);
@@ -324,7 +324,7 @@ static void WriteMultileaderEntity(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, 
         dwg_add_LEADER(hdr, static_cast<unsigned>(nPt), pts.data(), mt, 0);
     if (ld != nullptr) {
       ld->arrowhead_on = 1;
-      if (ml.arrowSizeWorld > 0.f) ld->dimasz = ml.arrowSizeWorld;
+      if (ml.arrowSizeWorld > 0.0) ld->dimasz = ml.arrowSizeWorld;
       if (arrowDimStyleRef != nullptr) ld->dimstyle = arrowDimStyleRef;
       apply(ld->parent, at);
     } else {
@@ -350,7 +350,7 @@ static void WriteSplineEntities(TableWriter& tw, Dwg_Object_BLOCK_HEADER* hdr, c
     seed.reserve(source.size());
     for (const auto& p : source) {
       dwg_point_3d wp{};
-      world(static_cast<float>(p.x), static_cast<float>(p.y), p.z, &wp);
+      world(p.x, p.y, p.z, &wp);
       seed.push_back(wp);
     }
     auto* knots = static_cast<BITCODE_BD*>(std::calloc(s.knots.size(), sizeof(BITCODE_BD)));
@@ -365,7 +365,7 @@ static void WriteSplineEntities(TableWriter& tw, Dwg_Object_BLOCK_HEADER* hdr, c
     std::copy(s.knots.begin(), s.knots.end(), knots);
     for (size_t k = 0; k < s.fit.size(); ++k) {
       dwg_point_3d wp{};
-      world(static_cast<float>(s.fit[k].x), static_cast<float>(s.fit[k].y), s.fit[k].z, &wp);
+      world(s.fit[k].x, s.fit[k].y, s.fit[k].z, &wp);
       fit[k].x = wp.x;
       fit[k].y = wp.y;
       fit[k].z = wp.z;
@@ -395,7 +395,7 @@ static void WriteSplineEntities(TableWriter& tw, Dwg_Object_BLOCK_HEADER* hdr, c
     e->ctrl_pts = ctrl;
     for (size_t k = 0; k < s.ctrl.size(); ++k) {
       dwg_point_3d wp{};
-      world(static_cast<float>(s.ctrl[k].x), static_cast<float>(s.ctrl[k].y), s.ctrl[k].z, &wp);
+      world(s.ctrl[k].x, s.ctrl[k].y, s.ctrl[k].z, &wp);
       e->ctrl_pts[k].parent = e;
       e->ctrl_pts[k].x = wp.x;
       e->ctrl_pts[k].y = wp.y;
@@ -451,12 +451,12 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
   dwg_point_3d textMid{};
   world(strokes.ok ? strokes.labelX : an.insX, strokes.ok ? strokes.labelY : an.insY, an.insZ, &textMid);
   Dwg_DIMENSION_common* common = nullptr;
-  float lineTextRotation = NAN;  // an aligned or linear dimension's default label rotation, along its line
+  double lineTextRotation = NAN;  // an aligned or linear dimension's default label rotation, along its line
   if (an.kind == CadAnnotation::Kind::DimAligned) {
     double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
     double meas = 0.0;
     if (CadDimAlignedGeometry(an, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas)) {
-      lineTextRotation = CadDimReadableTextRotation(static_cast<float>(std::atan2(ty, tx)));
+      lineTextRotation = CadDimReadableTextRotation(std::atan2(ty, tx));
       dwg_point_3d p1{}, p2{};
       world(an.dimExt1X, an.dimExt1Y, an.insZ, &p1);
       world(an.dimExt2X, an.dimExt2Y, an.insZ, &p2);
@@ -475,7 +475,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
     double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0, tx = 0, ty = 0, nx = 0, ny = 0;
     double meas = 0.0;
     if (CadDimLinearGeometry(an, &sx1, &sy1, &sx2, &sy2, &tx, &ty, &nx, &ny, &meas)) {
-      lineTextRotation = CadDimReadableTextRotation(static_cast<float>(std::atan2(ty, tx)));
+      lineTextRotation = CadDimReadableTextRotation(std::atan2(ty, tx));
       dwg_point_3d p1{}, p2{}, pd{};
       world(an.dimExt1X, an.dimExt1Y, an.insZ, &p1);
       world(an.dimExt2X, an.dimExt2Y, an.insZ, &p2);
@@ -522,7 +522,7 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
         dwg, AcadMtextWireFromRich(SanitizeDwgTextSymbols(an.dimensionTextOverride), an.fontFamily, 0.0).c_str());
     // DXF 53 turns the text away from its default. A label along its line (as the DIM commands and the import
     // set it) is the default, written as 0, so an unturned dimension round-trips unchanged.
-    constexpr float kSameRotationRad = 1e-4f;  // float label rotation against the double geometry's
+    constexpr double kSameRotationRad = 1e-4;  // float label rotation against the double geometry's
     const bool defaultRotation =
         std::isfinite(lineTextRotation) && std::fabs(an.rotationRad - lineTextRotation) < kSameRotationRad;
     common->text_rotation = defaultRotation ? 0.0 : static_cast<double>(an.rotationRad);

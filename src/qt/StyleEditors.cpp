@@ -320,10 +320,10 @@ void DimStore(DimensionStyle& s, const QString& key, const QString& value) {
   else if (key == "arrow1") {
     for (int i = 0; i <= static_cast<int>(DimArrowType::None); ++i)
       if (value == DimArrowTypeName(static_cast<DimArrowType>(i))) s.arrowType = static_cast<DimArrowType>(i);
-  } else if (key == "arrowSize") s.arrowSizeInches = value.toFloat();
+  } else if (key == "arrowSize") s.arrowSizeInches = value.toDouble();
   else if (key == "textStyle") s.textFont = value == "Standard" ? std::string() : S(value);
   else if (key == "textColor") s.textColor = S(value);
-  else if (key == "textHeight") s.textSizeInches = value.toFloat();
+  else if (key == "textHeight") s.textSizeInches = value.toDouble();
   else if (key == "textVertical") s.textAlign = value == "Above" ? DimTextAlign::Above : value == "Outside" ? DimTextAlign::Beside : DimTextAlign::Center;
   else if (key == "unitFormat") {
     for (int i = 0; i <= static_cast<int>(DimUnitFormat::Fractional); ++i)
@@ -703,8 +703,8 @@ bool EditTextStyleDialog(QWidget* parent, TextStyle* style, bool create) {
   AddButtons(&dialog, root);
   const auto rebuild = [&] {
     TextStyle result = original;
-    result.fontFamily = S(b.Value("font")); result.heightInches = b.Value("height").toFloat();
-    result.widthFactor = b.Value("width").toFloat(); result.obliqueDeg = b.Value("oblique").toFloat();
+    result.fontFamily = S(b.Value("font")); result.heightInches = b.Value("height").toDouble();
+    result.widthFactor = b.Value("width").toDouble(); result.obliqueDeg = b.Value("oblique").toDouble();
     result.bold = b.Value("face").contains("Bold"); result.italic = b.Value("face").contains("Italic");
     for (auto it = b.readers.begin(); it != b.readers.end(); ++it)
       if (it.key() != "name" && it.key() != "font" && it.key() != "height" && it.key() != "width" && it.key() != "oblique" && it.key() != "face")
@@ -815,8 +815,8 @@ bool EditMultileaderStyleDialog(QWidget* parent, MultileaderStyle* style, bool c
   const auto rebuild = [&] {
     MultileaderStyle result = original;
     for (auto it = b.readers.begin(); it != b.readers.end(); ++it) result.props[S(it.key())] = S(it.value()());
-    result.textSizeInches = b.Value("textHeight").toFloat(); result.arrowSizeInches = b.Value("arrowSize").toFloat();
-    result.landingGapInches = b.Value("landingGap").toFloat(); result.annotativeDefault = b.Checked("annotative");
+    result.textSizeInches = b.Value("textHeight").toDouble(); result.arrowSizeInches = b.Value("arrowSize").toDouble();
+    result.landingGapInches = b.Value("landingGap").toDouble(); result.annotativeDefault = b.Checked("annotative");
     result.textFont = S(b.Value("textStyle"));
     if (!b.Checked("maxPointsEnabled")) result.props["maxPoints"] = "0";
     if (create) result.name = S(b.Value("name").trimmed());
@@ -917,11 +917,11 @@ bool EditTableStyleDialog(QWidget* parent, CadTableStyle* style, bool create, co
   if (dialog.exec() != QDialog::Accepted) return false;
   CadTableStyle edited = original;
   for (auto it = b.readers.begin(); it != b.readers.end(); ++it) edited.props[S(it.key())] = S(it.value()());
-  edited.textHeightInches = b.Value("Data.textHeight").toFloat(); edited.headerTextHeightInches = b.Value("Header.textHeight").toFloat(); edited.titleTextHeightInches = b.Value("Title.textHeight").toFloat();
+  edited.textHeightInches = b.Value("Data.textHeight").toDouble(); edited.headerTextHeightInches = b.Value("Header.textHeight").toDouble(); edited.titleTextHeightInches = b.Value("Title.textHeight").toDouble();
   edited.textStyleName = S(b.Value("Data.textStyle")); edited.headerTextStyleName = S(b.Value("Header.textStyle")); edited.titleTextStyleName = S(b.Value("Title.textStyle"));
   edited.dataTextColor = S(b.Value("Data.textColor")); edited.headerTextColor = S(b.Value("Header.textColor")); edited.titleTextColor = S(b.Value("Title.textColor"));
   edited.gridLineColor = S(b.Value("Data.borderColor")); edited.borderColor = S(b.Value("Title.borderColor"));
-  edited.columnWidthInches = b.Value("columnWidth").toFloat(); edited.rowHeightInches = b.Value("rowHeight").toFloat();
+  edited.columnWidthInches = b.Value("columnWidth").toDouble(); edited.rowHeightInches = b.Value("rowHeight").toDouble();
   if (create) edited.name = S(b.Value("name").trimmed());
   if (edited.name.empty()) return false;
   *style = std::move(edited); return true;

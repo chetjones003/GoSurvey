@@ -941,7 +941,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           float* o = &cpuPointCloudVerts_[v * 7];
           o[0] = rx;
           o[1] = ry;
-          const float z = pc->pointsXyz[v * 3 + 2];
+          const float z = static_cast<float>(pc->pointsXyz[v * 3 + 2]);
           o[2] = z;  // Z is absolute (ADR-025 D2)
           float rgb[3];
           ResolvePointCloudVertexColor(colorScheme, haveColor,
@@ -1508,8 +1508,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
       // Clip square about the view anchor, in double. The drift budget keeps the view inside it for the
       // life of the cache, and a scale change rebuilds the cache, so nothing visible is lost.
       const double lineClipR = 2.0 * std::max(halfWd, halfHd);
-      auto appendUserLineSeg = [&](const EntityAttributes& attr, double x0, double y0, float z0, double x1, double y1,
-                                   float z1, float dr, float dg, float db) {
+      auto appendUserLineSeg = [&](const EntityAttributes& attr, double x0, double y0, double z0, double x1, double y1,
+                                   double z1, float dr, float dg, float db) {
         if (CadEntityIdHidden(hiddenIds, attr.id))  // REQ-084 (d)
           return;
         // Clip in double BEFORE narrowing. A segment with one far-off endpoint otherwise reaches the GPU as
@@ -1532,7 +1532,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
                                  &ry0);
         WorldToViewRelativeFloat(static_cast<double>(x1), static_cast<double>(y1), viewAnchorX, viewAnchorY, &rx1,
                                  &ry1);
-        CadTessellateLinetypeSegmentVc(rx0, ry0, z0, rx1, ry1, z1, lt, dashPatScale, rgba, &cpuVcLines_);
+        CadTessellateLinetypeSegmentVc(rx0, ry0, static_cast<float>(z0), rx1, ry1, static_cast<float>(z1), lt, dashPatScale, rgba, &cpuVcLines_);
         lineVertTotal = static_cast<int>(cpuVcLines_.size() / 7);
       };
 
@@ -1582,7 +1582,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
                                                   arcCap));
             // The arc's own elevation, not 0 — a curve drawn on an ELEV work plane must render on
             // that plane, exactly as line segments already do (REQ-058).
-            AppendArcVcDashed(cpuVcLines_, (*extended->arcs)[i], arcSegs, a.z, dashPatScale, attr, lr, kLineDefaultR,
+            AppendArcVcDashed(cpuVcLines_, (*extended->arcs)[i], arcSegs, static_cast<float>(a.z), dashPatScale, attr, lr, kLineDefaultR,
                               kLineDefaultG, kLineDefaultB, viewAnchorX, viewAnchorY, static_cast<float>(lineClipR));
             lineVertTotal = static_cast<int>(cpuVcLines_.size() / 7);
           }
@@ -1606,7 +1606,7 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
             const int ellSegs = std::max(
                 16, CircleTessellationSegmentCount(majLen, static_cast<double>(halfH), fbHeight,
                                                    tuning.arcCircleSmoothnessCap));
-            AppendEllipseVcDashed(cpuVcLines_, (*extended->ellipses)[i], ellSegs, e.z, dashPatScale, attr, lr,
+            AppendEllipseVcDashed(cpuVcLines_, (*extended->ellipses)[i], ellSegs, static_cast<float>(e.z), dashPatScale, attr, lr,
                                    kLineDefaultR, kLineDefaultG, kLineDefaultB, viewAnchorX, viewAnchorY, static_cast<float>(lineClipR));
             lineVertTotal = static_cast<int>(cpuVcLines_.size() / 7);
           }
@@ -1857,14 +1857,14 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
           const int vb = static_cast<int>(cpuVcCircles_.size() / 7);
           const float lwMm = EffectiveEntityLineweightMm(attr, lr);
           maybeSplitCirc(vb, LineweightMmToDevicePx(lwMm));
-          const float cr = circlesCxCyZR[ci * 4 + 3];
-          const int circSegs = CircleTessellationSegmentCount(static_cast<double>(cr), static_cast<double>(halfH),
+          const double cr = circlesCxCyZR[ci * 4 + 3];
+          const int circSegs = CircleTessellationSegmentCount(cr, static_cast<double>(halfH),
                                                               fbHeight, tuning.arcCircleSmoothnessCap);
           // The circle's plane (REQ-312). Absent side-car means flat, which is every circle drawn
           // before the normal existed.
-          float cnx = kFlatNormalX;
-          float cny = kFlatNormalY;
-          float cnz = kFlatNormalZ;
+          double cnx = kFlatNormalX;
+          double cny = kFlatNormalY;
+          double cnz = kFlatNormalZ;
           if (extended && extended->circleNormals)
             CircleNormalAt(*extended->circleNormals, ci, &cnx, &cny, &cnz);
           AppendCircleVcDashed(cpuVcCircles_, circlesCxCyZR[ci * 4], circlesCxCyZR[ci * 4 + 1], cr,

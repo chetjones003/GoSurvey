@@ -21,10 +21,10 @@
 
 bool SubmitLineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
 bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<std::string>& log);
-void CommitRectangle(AppCommandState& st, float x1, float y1, float x2, float y2,
+void CommitRectangle(AppCommandState& st, double x1, double y1, double x2, double y2,
                      std::vector<std::string>& log);
-void CommitMleaderLandingAt(AppCommandState& st, float landX, float landY, std::vector<std::string>& log);
-void CommitMleaderAddLeaderAt(AppCommandState& st, float tipX, float tipY, std::vector<std::string>& log);
+void CommitMleaderLandingAt(AppCommandState& st, double landX, double landY, std::vector<std::string>& log);
+void CommitMleaderAddLeaderAt(AppCommandState& st, double tipX, double tipY, std::vector<std::string>& log);
 void AbandonJustPlacedMultileader(AppCommandState& st);
 void HandlePointCommandText(const std::string& lineIn, AppCommandState& st, std::vector<std::string>& log);
 void HandleLeaderCommandText(const std::string& lineIn, AppCommandState& st, std::vector<std::string>& log);
@@ -60,11 +60,11 @@ bool ParseDistanceToken(const std::string& raw, double* out) {
   return true;
 }
 
-bool ParseSingleFloatTokenLocal(const std::string& raw, float* out) {
+bool ParseSingleFloatTokenLocal(const std::string& raw, double* out) {
   double v = 0.0;
   if (!ParseDistanceToken(raw, &v))
     return false;
-  *out = static_cast<float>(v);
+  *out = v;
   return true;
 }
 
@@ -334,7 +334,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
       char* zEnd = nullptr;
       const double zv = std::strtod(zText.c_str(), &zEnd);
       if (!zText.empty() && zEnd && *zEnd == '\0' && std::isfinite(zv)) {
-        st.polylineTypedZ = static_cast<float>(zv);
+        st.polylineTypedZ = zv;
         st.polylineTypedZRelative = !trimmedLine.empty() && trimmedLine[0] == '@';
         st.polylineTypedZValid = true;
         pointText = trimmedLine.substr(0, c2);
@@ -353,7 +353,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
     }
     if (low == "line") {
       arcMode = false;
-      arcRadius = 0.f;
+      arcRadius = 0.0;
       arcAngleValid = false;
       log.push_back("POLYLINE — line mode.");
       return StepSubmitResult::Handled;
@@ -362,9 +362,9 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
                     (low.size() > 1 && low[0] == 'r' &&
                      (std::isdigit(static_cast<unsigned char>(low[1])) || low[1] == '-' || low[1] == '.')))) {
       const size_t sp = low.find_first_of(" 0123456789-.");
-      float rv = 0.f;
+      double rv = 0.0;
       if (sp != std::string::npos && ParseSingleFloatTokenLocal(StringUtil::trimCopy(trimmedLine.substr(sp)), &rv) &&
-          rv > 1e-9f) {
+          rv > 1e-9) {
         arcRadius = rv;
         arcAngleValid = false;
         log.push_back("POLYLINE arc — radius set; pick the arc end point.");
@@ -375,12 +375,12 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
     }
     if (arcMode && (low.rfind("cangle", 0) == 0 || low.rfind("ca ", 0) == 0)) {
       const size_t sp = low.find_first_of(" 0123456789-.");
-      float av = 0.f;
+      double av = 0.0;
       if (sp != std::string::npos && ParseSingleFloatTokenLocal(StringUtil::trimCopy(trimmedLine.substr(sp)), &av) &&
-          std::fabs(av) > 1e-6f) {
+          std::fabs(av) > 1e-6) {
         arcAngleDeg = av;
         arcAngleValid = true;
-        arcRadius = 0.f;
+        arcRadius = 0.0;
         log.push_back("POLYLINE arc — included angle set; pick the arc end point.");
       } else {
         log.push_back("POLYLINE arc — CANGLE <degrees>.");
@@ -398,7 +398,7 @@ StepSubmitResult PolylineSession::onText(AppCommandState& st, const std::string&
     if (!draftBulge.empty())
       draftBulge.pop_back();
     if (!draftBulge.empty())
-      draftBulge.back() = 0.f;
+      draftBulge.back() = 0.0;
     if (draftSegments > 0)
       --draftSegments;
     const size_t n = draftVerts.size();
@@ -517,7 +517,7 @@ void PolylineSession::onCancel(AppCommandState&, std::vector<std::string>& log) 
 void PolylineSession::onReset(AppCommandState& st) {
   st.polylineTypedZValid = false;
   st.polylineTypedZRelative = false;
-  st.polylineTypedZ = 0.f;
+  st.polylineTypedZ = 0.0;
 }
 
 // ============================================================================
@@ -561,8 +561,8 @@ StepSubmitResult CircleSession::onBlankEnter(AppCommandState&, std::vector<std::
 
 void CircleSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                    std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   switch (phase) {
   case CirclePhase::WaitCenterOrMode:
     cx = wx;
@@ -618,8 +618,8 @@ StepDescriptor ArcSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult ArcSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                     std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     StepPickInput p;
     p.localX = px;
     p.localY = py;
@@ -635,8 +635,8 @@ StepSubmitResult ArcSession::onBlankEnter(AppCommandState&, std::vector<std::str
 
 void ArcSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                 std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   switch (phase) {
   case ArcPhase::WaitStart:
     ax = wx;
@@ -682,7 +682,7 @@ StepDescriptor EllipseSession::currentStep(const AppCommandState&) const {
 StepSubmitResult EllipseSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                         std::vector<std::string>& log) {
   if (phase == EllipsePhase::WaitRatio) {
-    float ratio = 0.5f;
+    double ratio = 0.5;
     if (!trimmedLine.empty() && !ParseSingleFloatTokenLocal(trimmedLine, &ratio)) {
       log.push_back("ELLIPSE — enter one number for minor/major ratio (0-1], or blank for 0.5.");
       return StepSubmitResult::Handled;
@@ -690,8 +690,8 @@ StepSubmitResult EllipseSession::onText(AppCommandState& st, const std::string& 
     FinishEllipseFromRatio(st, ratio, log);
     return st.active == CadCommandKind::None ? StepSubmitResult::Finished : StepSubmitResult::Handled;
   }
-  float px = 0.f, py = 0.f;
-  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     StepPickInput p;
     p.localX = px;
     p.localY = py;
@@ -703,7 +703,7 @@ StepSubmitResult EllipseSession::onText(AppCommandState& st, const std::string& 
 
 StepSubmitResult EllipseSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
   if (phase == EllipsePhase::WaitRatio) {
-    FinishEllipseFromRatio(st, 0.5f, log);
+    FinishEllipseFromRatio(st, 0.5, log);
     return st.active == CadCommandKind::None ? StepSubmitResult::Finished : StepSubmitResult::Handled;
   }
   return StepSubmitResult::Handled;
@@ -711,8 +711,8 @@ StepSubmitResult EllipseSession::onBlankEnter(AppCommandState& st, std::vector<s
 
 void EllipseSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   switch (phase) {
   case EllipsePhase::WaitCenter:
     cx = wx;
@@ -764,7 +764,7 @@ StepDescriptor RectSession::currentStep(const AppCommandState& st) const {
 StepSubmitResult RectSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                      std::vector<std::string>& log) {
   const bool second = (phase == RectPhase::WaitSecondCorner);
-  float px = 0.f, py = 0.f;
+  double px = 0.0, py = 0.0;
   if (ParseStoragePoint(st, trimmedLine, &px, &py, second, x1, y1)) {
     if (second) {
       CommitRectangle(st, x1, y1, px, py, log);
@@ -789,8 +789,8 @@ StepSubmitResult RectSession::onBlankEnter(AppCommandState&, std::vector<std::st
 
 void RectSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                  std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   if (phase == RectPhase::WaitFirstCorner) {
     x1 = wx;
     y1 = wy;
@@ -894,8 +894,8 @@ StepDescriptor TextSession::currentStep(const AppCommandState&) const {
 static StepSubmitResult HandleTextSessionInput(TextSession& sess, AppCommandState& st,
                                                const std::string& line, std::vector<std::string>& log) {
   if (sess.phase == TextCmdPhase::WaitInsertion) {
-    float px = 0.f, py = 0.f;
-    if (!ParseStoragePoint(st, line, &px, &py, false, 0.f, 0.f)) {
+    double px = 0.0, py = 0.0;
+    if (!ParseStoragePoint(st, line, &px, &py, false, 0.0, 0.0)) {
       log.push_back("TEXT — type insertion X,Y or click in viewport.");
       return StepSubmitResult::Handled;
     }
@@ -911,7 +911,7 @@ static StepSubmitResult HandleTextSessionInput(TextSession& sess, AppCommandStat
     if (tr.empty())
       sess.heightDraft = paperText ? st.drawing.defaultPlottedTextHeightInches : DefaultAnnotationTextHeightWorld(st);
     else if (!ParseSingleFloatTokenLocal(tr, &sess.heightDraft) || !std::isfinite(sess.heightDraft) ||
-             sess.heightDraft <= 0.f) {
+             sess.heightDraft <= 0.0) {
       log.push_back("TEXT — invalid height.");
       return StepSubmitResult::Handled;
     }
@@ -921,7 +921,7 @@ static StepSubmitResult HandleTextSessionInput(TextSession& sess, AppCommandStat
   }
   if (sess.phase == TextCmdPhase::WaitRotation) {
     const std::string tr = StringUtil::trimCopy(line);
-    float deg = 90.f;
+    double deg = 90.0;
     if (!tr.empty() && (!ParseAngleDegrees(tr, &deg) || !std::isfinite(deg))) {
       log.push_back("TEXT — could not parse angle.");
       return StepSubmitResult::Handled;
@@ -940,18 +940,18 @@ static StepSubmitResult HandleTextSessionInput(TextSession& sess, AppCommandStat
   ann.text = line;
   if (!ann.text.empty()) {
     const bool paperTarget = ActivePaperGeometryTarget(st) != nullptr;
-    const float plottedHeightInches =
+    const double plottedHeightInches =
         paperTarget ? sess.heightDraft
                     : sess.heightDraft / std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
-    const float insZ = paperTarget ? 0.f : CadCommitElevation(st);
+    const double insZ = paperTarget ? 0.0 : CadCommitElevation(st);
     ann.plottedHeightInches = plottedHeightInches;
-    float rbMnX = 0.f, rbMnY = 0.f, rbMxX = 0.f, rbMxY = 0.f;
+    double rbMnX = 0.0, rbMnY = 0.0, rbMxX = 0.0, rbMxY = 0.0;
     CadAnnotationRoughBounds(ann, st.drawing.modelUnitsPerPlottedInch, &rbMnX, &rbMnY, &rbMxX, &rbMxY);
     if (!std::isfinite(ann.insX) || !std::isfinite(ann.insY) || !std::isfinite(insZ) ||
         !std::isfinite(ann.rotationRad) || !std::isfinite(plottedHeightInches) ||
-        plottedHeightInches <= 0.f || !std::isfinite(rbMnX) || !std::isfinite(rbMnY) ||
-        !std::isfinite(rbMxX) || !std::isfinite(rbMxY)) {
-      log.push_back("TEXT rejected - the insertion point, elevation, rotation, or height is not a finite number.");
+        plottedHeightInches <= 0.0 || !CadCoord::IsStorablePoint(rbMnX, rbMnY) ||
+        !CadCoord::IsStorablePoint(rbMxX, rbMxY)) {
+      log.push_back("TEXT rejected - the insertion point, elevation, rotation, or height is not a finite number in the supported range.");
       EndSession(st);
       return StepSubmitResult::Finished;
     }
@@ -988,8 +988,8 @@ StepSubmitResult TextSession::onBlankEnter(AppCommandState& st, std::vector<std:
 void TextSession::onViewportPick(AppCommandState&, const StepPickInput& pick,
                                  std::vector<std::string>& log) {
   if (phase == TextCmdPhase::WaitInsertion) {
-    insX = static_cast<float>(pick.localX);
-    insY = static_cast<float>(pick.localY);
+    insX = pick.localX;
+    insY = pick.localY;
     phase = TextCmdPhase::WaitHeight;
     log.push_back("TEXT — height (Enter = plot-scale default):");
   } else {
@@ -1024,8 +1024,8 @@ StepSubmitResult MtextSession::onText(AppCommandState& st, const std::string& tr
     log.push_back("MTEXT — type in the box over the drawing; Ctrl+Enter or a click outside places it.");
     return StepSubmitResult::Handled;
   }
-  float px = 0.f, py = 0.f;
-  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     StepPickInput p;
     p.localX = px;
     p.localY = py;
@@ -1041,8 +1041,8 @@ StepSubmitResult MtextSession::onBlankEnter(AppCommandState&, std::vector<std::s
 
 void MtextSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                   std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   switch (phase) {
   case MtextPhase::WaitCorner1:
     x1 = wx;
@@ -1091,8 +1091,8 @@ StepSubmitResult MleaderSession::onText(AppCommandState& st, const std::string& 
                                         std::vector<std::string>& log) {
   if (phase == MleaderPhase::WaitLabel)
     return StepSubmitResult::Handled;
-  float px = 0.f, py = 0.f;
-  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     StepPickInput p;
     p.localX = px;
     p.localY = py;
@@ -1108,8 +1108,8 @@ StepSubmitResult MleaderSession::onBlankEnter(AppCommandState&, std::vector<std:
 
 void MleaderSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                     std::vector<std::string>& log) {
-  const float wx = static_cast<float>(pick.localX);
-  const float wy = static_cast<float>(pick.localY);
+  const double wx = pick.localX;
+  const double wy = pick.localY;
   switch (phase) {
   case MleaderPhase::WaitArrowTip:
     tipX = wx;
@@ -1147,8 +1147,8 @@ StepDescriptor MleaderAddLeaderSession::currentStep(const AppCommandState&) cons
 
 StepSubmitResult MleaderAddLeaderSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                                  std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     CommitMleaderAddLeaderAt(st, px, py, log);
     return StepSubmitResult::Finished;
   }
@@ -1161,7 +1161,7 @@ StepSubmitResult MleaderAddLeaderSession::onBlankEnter(AppCommandState&, std::ve
 
 void MleaderAddLeaderSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                              std::vector<std::string>& log) {
-  CommitMleaderAddLeaderAt(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), log);
+  CommitMleaderAddLeaderAt(st, pick.localX, pick.localY, log);
 }
 
 void MleaderAddLeaderSession::onCancel(AppCommandState&, std::vector<std::string>& log) {

@@ -69,7 +69,7 @@ inline bool IsStyleableText(const CadAnnotation& a) {
 inline void RebakeAnnotation(CadAnnotation& a, const TextStyle& s) {
   if (!a.ovFont)    a.fontFamily = s.fontFamily;
   // Native STYLE height zero means variable height, chosen on each entity.
-  if (!a.ovHeight && s.heightInches > 0.f) a.plottedHeightInches = s.heightInches;
+  if (!a.ovHeight && s.heightInches > 0.0) a.plottedHeightInches = s.heightInches;
   if (!a.ovOblique) a.obliqueDeg = s.obliqueDeg;
   if (!a.ovBold)    a.bold = s.bold;
   if (!a.ovItalic)  a.italic = s.italic;

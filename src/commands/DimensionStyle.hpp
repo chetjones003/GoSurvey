@@ -8,6 +8,7 @@
 #include <map>
 
 #include "CadEntities.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "GoSurvey/Document/styleproperty.hpp"
 #include <GoSurvey/Document/DimensionStyle.hpp>
 
@@ -27,7 +28,7 @@ inline void BakeTextOntoDimension(CadAnnotation& a, const DimensionStyle& sty) {
       a.kind != CadAnnotation::Kind::DimAngular)
     return;
   a.fontFamily = sty.textFont;
-  a.plottedHeightInches = std::max(sty.textSizeInches, 1.e-6f);
+  a.plottedHeightInches = std::max(sty.textSizeInches, 1.0e-6);
 }
 
 // Format a linear measurement according to the style's units (scale + precision + format).
@@ -39,8 +40,11 @@ inline std::string FormatLinearDimBase(double measured, const DimensionStyle& st
   switch (sty.unitFormat) {
   case DimUnitFormat::Architectural:
   case DimUnitFormat::Engineering: {
-    const int feet = static_cast<int>(std::floor(scaled + 1.e-9));
-    const double inches = (scaled - static_cast<double>(feet)) * 12.0;
+    // Rounded in inches first, so 5.9999 ft reads 6'-0.00" and never 5'-12.00".
+    const double units = std::pow(10.0, prec);
+    const double total = std::floor(DisplayRounded(scaled * 12.0 * units, 0) + 0.5);
+    const int feet = static_cast<int>(std::floor(total / (12.0 * units)));
+    const double inches = (total - feet * 12.0 * units) / units;
     if (feet == 0)
       std::snprintf(buf, sizeof(buf), "%.*f\"", prec, inches);
     else
@@ -50,7 +54,7 @@ inline std::string FormatLinearDimBase(double measured, const DimensionStyle& st
   }
   case DimUnitFormat::Fractional:
   default:
-    std::snprintf(buf, sizeof(buf), "%.*f", prec, scaled);
+    std::snprintf(buf, sizeof(buf), "%.*f", prec, DisplayRounded(scaled, prec));
     core = buf;
     break;
   }
@@ -70,7 +74,7 @@ inline std::string FormatLinearDim(double measured, const DimensionStyle& sty) {
   primary.unitSuffix.clear();
   const double roundOff = StyleNumber(sty.props, "roundOff", 0);
   if (roundOff > 0 && primary.unitScale != 0)
-    measured = std::round(measured * primary.unitScale / roundOff) * roundOff / primary.unitScale;
+    measured = std::round(DisplayRounded(measured * primary.unitScale / roundOff, 0)) * roundOff / primary.unitScale;
   auto suppress = [&](std::string value, const std::string& prefix) {
     if (StyleFlag(sty.props, prefix + "Trailing") && value.find('.') != std::string::npos) {
       while (!value.empty() && value.back() == '0') value.pop_back();
@@ -103,7 +107,7 @@ inline std::string FormatLinearDim(double measured, const DimensionStyle& sty) {
       if (format == DimUnitFormatName(static_cast<DimUnitFormat>(i))) alternate.unitFormat = static_cast<DimUnitFormat>(i);
     const double interval = StyleNumber(sty.props, "altRound", 0);
     const double alternateMeasured = interval > 0 && alternate.unitScale != 0 ?
-        std::round(measured * alternate.unitScale / interval) * interval / alternate.unitScale : measured;
+        std::round(DisplayRounded(measured * alternate.unitScale / interval, 0)) * interval / alternate.unitScale : measured;
     const std::string value = suppress(FormatLinearDimBase(alternateMeasured, alternate), "altZero");
     result += (StyleProperty(sty.props, "altPlacement") == "Below primary value" ? "\n[" : " [") +
         StyleProperty(sty.props, "altPrefix") + value + StyleProperty(sty.props, "altSuffix") + "]";

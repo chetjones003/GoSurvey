@@ -61,8 +61,8 @@
   /// that fitting alone; the others keep their solids, so they keep their tessellations too. A failed
   /// transform keeps its slot as a null, so the list lines up with the definition's solids.
   std::unordered_map<std::uint64_t, std::vector<CadSolidPtr>> blockRefWorldSolidCache;
-  /// The definitions' solids as of the last rebuild of ef blockRefWorldSolids. Their addresses are
-  /// part of ef blockRefWorldSolidsSig, so they are kept alive until the next rebuild: a freed one's
+  /// The definitions' solids as of the last rebuild of \ref blockRefWorldSolids. Their addresses are
+  /// part of \ref blockRefWorldSolidsSig, so they are kept alive until the next rebuild: a freed one's
   /// address could go to the solid that replaced it, and a redefinition would then look like no change.
   std::vector<CadSolidPtr> blockRefDefSolidsHeld;
 
@@ -81,8 +81,8 @@
   std::string tablePendingStyle;
   int tablePendingCols = 3;
   int tablePendingRows = 2;
-  float tablePendingColumnWidthInches = 1.5f;
-  float tablePendingRowHeightInches = 0.375f;
+  double tablePendingColumnWidthInches = 1.5;
+  double tablePendingRowHeightInches = 0.375;
   bool tableInsertDialogRequested = false;
   /// Civil 3D's default point table layer. Empty puts the table on the current layer.
   std::string pointTableLayer = "V-NODE-TABL";

@@ -4,6 +4,7 @@
 // shared `RequestProjectAttach` queues `projectAttachPrompt`. This file asks the question and hands the
 // answer to `CompleteProjectAttach`, which copies or links the file and goes on with the attach that
 // asked. The file rules and the follow-up live in commands/ProjectFiles, shared with the Qt application.
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "EditorWindow.hpp"
 #include "QtTheme.hpp"
 #include "ProjectFiles.hpp"
@@ -323,10 +324,9 @@ void EditorWindow::ShowPdfAttachDialog() {
 
   auto* pageButtons = new QButtonGroup(&dialog);
   pageButtons->setExclusive(true);
-  auto number = [&](const char* name, double value, int decimals, double low, double high, double step) {
-    auto* field = new QDoubleSpinBox(&dialog);
+  auto number = [&](const char* name, double value, double low, double high, double step) {
+    auto* field = new FullPrecisionSpinBox(&dialog);
     field->setObjectName(name);
-    field->setDecimals(decimals);
     field->setRange(low, high);
     field->setSingleStep(step);
     field->setValue(value);
@@ -351,9 +351,9 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* specifyInsert = new QCheckBox("Specify on-screen", &dialog);
   specifyInsert->setObjectName("pdfAttachSpecifyInsert");
   specifyInsert->setChecked(m_State.pdfAttachSpecifyInsert);
-  auto* x = number("pdfAttachX", m_State.pdfAttachInsertX, 4, -1.e9, 1.e9, 1.0);
-  auto* y = number("pdfAttachY", m_State.pdfAttachInsertY, 4, -1.e9, 1.e9, 1.0);
-  auto* z = number("pdfAttachZ", 0.0, 4, -1.e9, 1.e9, 1.0);
+  auto* x = number("pdfAttachX", m_State.pdfAttachInsertX, -1.e9, 1.e9, 1.0);
+  auto* y = number("pdfAttachY", m_State.pdfAttachInsertY, -1.e9, 1.e9, 1.0);
+  auto* z = number("pdfAttachZ", 0.0, -1.e9, 1.e9, 1.0);
   z->setEnabled(false);
   auto* insertGroup = new QGroupBox("Insertion point", settingsHost);
   auto* insertForm = new QFormLayout(insertGroup);
@@ -366,7 +366,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* specifyScale = new QCheckBox("Specify on-screen", &dialog);
   specifyScale->setObjectName("pdfAttachSpecifyScale");
   specifyScale->setChecked(m_State.pdfAttachSpecifyScale);
-  auto* scale = number("pdfAttachScale", m_State.pdfAttachScale, 6, 1.e-6, 1.e6, .1);
+  auto* scale = number("pdfAttachScale", m_State.pdfAttachScale, 1.e-6, 1.e6, .1);
   auto* scaleGroup = new QGroupBox("Scale", settingsHost);
   auto* scaleForm = new QFormLayout(scaleGroup);
   scaleForm->addRow(specifyScale);
@@ -376,7 +376,7 @@ void EditorWindow::ShowPdfAttachDialog() {
   auto* specifyRot = new QCheckBox("Specify on-screen", &dialog);
   specifyRot->setObjectName("pdfAttachSpecifyRot");
   specifyRot->setChecked(m_State.pdfAttachSpecifyRot);
-  auto* rotation = number("pdfAttachRotation", m_State.pdfAttachRotDeg, 2, -360000, 360000, 5);
+  auto* rotation = number("pdfAttachRotation", m_State.pdfAttachRotDeg, -360000, 360000, 5);
   auto* rotGroup = new QGroupBox("Rotation", settingsHost);
   auto* rotForm = new QFormLayout(rotGroup);
   rotForm->addRow(specifyRot);
@@ -389,7 +389,8 @@ void EditorWindow::ShowPdfAttachDialog() {
   details->setVisible(false);
   auto* detailsLayout = new QVBoxLayout(details);
   detailsLayout->setContentsMargins(0, 0, 0, 0);
-  auto* dpi = number("pdfAttachDpi", m_State.pdfAttachRasterDpi, 0, 72, 300, 10);
+  auto* dpi = number("pdfAttachDpi", m_State.pdfAttachRasterDpi, 72, 300, 10);
+  dpi->setDecimals(0);
   auto* snapLines = new QCheckBox("Lines", &dialog);
   snapLines->setObjectName("pdfAttachSnapLines");
   snapLines->setChecked(m_State.pdfAttachSnapLines);
@@ -664,10 +665,10 @@ void EditorWindow::ShowPdfAttachDialog() {
     }
     std::snprintf(m_State.pdfAttachFilePath, sizeof(m_State.pdfAttachFilePath), "%s", utf8.constData());
     m_State.pdfAttachSelectedPage = page->value() - 1;
-    m_State.pdfAttachInsertX = static_cast<float>(x->value());
-    m_State.pdfAttachInsertY = static_cast<float>(y->value());
-    m_State.pdfAttachScale = static_cast<float>(scale->value());
-    m_State.pdfAttachRotDeg = static_cast<float>(rotation->value());
+    m_State.pdfAttachInsertX = x->value();
+    m_State.pdfAttachInsertY = y->value();
+    m_State.pdfAttachScale = scale->value();
+    m_State.pdfAttachRotDeg = rotation->value();
     m_State.pdfAttachRasterDpi = static_cast<float>(dpi->value());
     m_State.pdfAttachSpecifyInsert = specifyInsert->isChecked();
     m_State.pdfAttachSpecifyScale = specifyScale->isChecked();

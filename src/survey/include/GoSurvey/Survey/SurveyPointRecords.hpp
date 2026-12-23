@@ -140,9 +140,9 @@ struct SurveyPointLabelStyleDefinition {
   std::vector<SurveyPointLabelComponent> components;
   /// Dragged state leader & component settings.
   bool leaderVisible = true;
-  float leaderArrowSizeInches = 0.10f;
+  double leaderArrowSizeInches = 0.10;
   std::string leaderColor = "ByBlock";
-  float draggedTextHeightInches = 0.10f;
+  double draggedTextHeightInches = 0.10;
   bool draggedBorderVisible = false;
 };
 
@@ -314,16 +314,16 @@ struct CreatePointsOptions {
   /// (REQ-361); ignored while that row is Locked.
   std::string layer;
   std::string defaultDescription;
-  float defaultElevation = 0.f;
+  double defaultElevation = 0.0;
   SurveyDuplicatePolicy duplicatePolicy = SurveyDuplicatePolicy::Notify;
 };
 
 /// Half of horizontal span of the X in world units from paper span (inches) and plot scale (MUP).
 
 // Measure at a stable cap height and convert the result to paper or model units.
-inline constexpr float kSurveyLabelLayoutCapPixels = 100.f;
+inline constexpr double kSurveyLabelLayoutCapPixels = 100.0;
 
-float SurveyPointCrossHalfWorldFromPaper(float crossSpanPlottedInches, float modelUnitsPerPlottedInch);
+double SurveyPointCrossHalfWorldFromPaper(float crossSpanPlottedInches, float modelUnitsPerPlottedInch);
 double SurveyPointMarkerHalfWorld(const SurveyPointStyleDefinition* style, float defaultSpanPlottedInches,
                                   float modelUnitsPerPlottedInch, float orthoHalfHeight);
 
@@ -334,8 +334,8 @@ double SurveyPointMarkerHalfWorld(const SurveyPointStyleDefinition* style, float
 /// The default is world +X / +Y, which is exactly plan view — so an un-plumbed caller keeps the
 /// pre-3D geometry.
 struct MarkerBillboardBasis {
-  float rightX = 1.f, rightY = 0.f, rightZ = 0.f;
-  float upX = 0.f, upY = 1.f, upZ = 0.f;
+  double rightX = 1.0, rightY = 0.0, rightZ = 0.0;
+  double upX = 0.0, upY = 1.0, upZ = 0.0;
 };
 
 /// Appends two GL_LINES segments (x,y,z triplets) forming an X centered at the point.
@@ -343,10 +343,10 @@ struct MarkerBillboardBasis {
 /// The X is built in the \p basis plane, not in world XY: it is a marker, not geometry, so it must
 /// stay readable at any orientation instead of foreshortening to an edge near a horizontal view
 /// (REQ-058 / GAP-2).
-void AppendSurveyPointCrossVertices(double easting, double northing, double elevationZ, float halfExtentWorld,
+void AppendSurveyPointCrossVertices(double easting, double northing, double elevationZ, double halfExtentWorld,
                                     std::vector<float>* outLines, const MarkerBillboardBasis& basis = {});
 
-void AppendAllSurveyPointMarkers(float crossHalfWorld, const std::vector<SurveyPoint>& pts,
+void AppendAllSurveyPointMarkers(double crossHalfWorld, const std::vector<SurveyPoint>& pts,
                                  std::vector<float>* outLines, const MarkerBillboardBasis& basis = {});
 
 /// \p worldOriginX/Y are added to the point's local easting/northing so {north}/{east} render world
@@ -400,16 +400,16 @@ struct SurveyPointLabelPlacedPart {
   double top = 0.0;
   double attachX = 0.0;
   double attachY = 0.0;
-  float textHeightIn = 0.10f;
-  float rotationDeg = 0.f;
+  double textHeightIn = 0.10;
+  double rotationDeg = 0.0;
   std::string color;
   bool borderVisible = false;
   bool backgroundMask = false;
-  float borderGapIn = 0.025f;
+  double borderGapIn = 0.025;
 };
 
 using SurveyPointLabelMeasureFn =
-    std::function<void(const std::string& text, float heightIn, double* outWidthIn, double* outHeightIn)>;
+    std::function<void(const std::string& text, double heightIn, double* outWidthIn, double* outHeightIn)>;
 
 /// Resolves every visible component's anchor, attachment, and per-part X/Y offset in paper inches
 /// relative to the survey point marker center.

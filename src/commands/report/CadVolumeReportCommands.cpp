@@ -40,7 +40,7 @@ void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std:
       tbl.fontFamily = ts->fontFamily;
     tbl.plottedHeightInches = st.drawing.defaultPlottedTextHeightInches;
     CadTableFitToContent(&tbl, st.drawing.modelUnitsPerPlottedInch);
-    tbl.insX = 0.f;
+    tbl.insX = 0.0;
     tbl.insY = tbl.height;
     tbl.insZ = CadCommitElevation(st);
     st.drawing.cadTables.push_back(std::move(tbl));
@@ -52,12 +52,12 @@ void RunVolReport(AppCommandState& st, const std::string& args, std::vector<std:
   }
   CadAnnotation ann;
   ann.kind = CadAnnotation::Kind::Mtext;
-  ann.boxMinX = 0.f;
-  ann.boxMinY = 0.f;
-  ann.boxMaxX = 40.f;
-  ann.boxMaxY = 12.f;
-  ann.insX = 0.f;
-  ann.insY = 0.f;
+  ann.boxMinX = 0.0;
+  ann.boxMinY = 0.0;
+  ann.boxMaxX = 40.0;
+  ann.boxMaxY = 12.0;
+  ann.insX = 0.0;
+  ann.insY = 0.0;
   ann.text = text;
   ann.plottedHeightInches = st.drawing.defaultPlottedTextHeightInches;
   ann.insZ = CadCommitElevation(st);

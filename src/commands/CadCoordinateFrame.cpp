@@ -11,11 +11,11 @@
 
 namespace CadCoord {
 
-void LocalFromWorld(const AppCommandState& st, double wx, double wy, float* lx, float* ly) {
+void LocalFromWorld(const AppCommandState& st, double wx, double wy, double* lx, double* ly) {
   if (!lx || !ly)
     return;
-  *lx = static_cast<float>(wx - st.drawing.worldDocumentOriginX);
-  *ly = static_cast<float>(wy - st.drawing.worldDocumentOriginY);
+  *lx = wx - st.drawing.worldDocumentOriginX;
+  *ly = wy - st.drawing.worldDocumentOriginY;
 }
 
 void WorldFromLocal(const AppCommandState& st, double lx, double ly, double* wx, double* wy) {
@@ -55,7 +55,7 @@ void ShiftAllStorageBy(AppCommandState& st, double dx, double dy) {
   }
   // Plane coordinates (issue #1700): the plan shift read in a tilted plane's axes, in double precision
   // and added to each stored value before it is rounded once, as add2 does in plan.
-  const auto addPlaneShift = [&](const ucs::Ucs& u, auto* x, auto* y, float* z) {
+  const auto addPlaneShift = [&](const ucs::Ucs& u, auto* x, auto* y, double* z) {
     const auto add = [](auto* v, double d) { *v = static_cast<std::remove_reference_t<decltype(*v)>>(static_cast<double>(*v) + d); };
     add(x, dx * u.xAxis.x + dy * u.xAxis.y);
     add(y, dx * u.yAxis.x + dy * u.yAxis.y);

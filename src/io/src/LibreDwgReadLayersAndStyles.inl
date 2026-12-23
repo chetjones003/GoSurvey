@@ -21,9 +21,9 @@ void ImportLayers(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& 
     row.plotStyleName = PlotStyleNameFromRef(dwg, ly->plotstyle);
     row.linetype = LayerLinetypeName(dwg, ly);
     row.lineweightMm = LineweightMmFromDwgIndex(ly->linewt);
-    const float layerTr = Transparency01FromEntityColor(ly->color);
-    if (layerTr >= 0.f)
-      row.transparency = layerTr;
+    const double layerTr = Transparency01FromEntityColor(ly->color);
+    if (layerTr >= 0.0)
+      row.transparency = static_cast<float>(layerTr);
     auto existing = std::find_if(st.drawing.drawingLayerTable.begin(), st.drawing.drawingLayerTable.end(),
                                 [&name](const CadLayerRow& layer) { return layer.name == name; });
     if (existing != st.drawing.drawingLayerTable.end())
@@ -117,9 +117,9 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
     const double sizeScale = annotative ? 1.0 : std::max<double>(st.drawing.modelUnitsPerPlottedInch, 1.e-6);
     ts.name = name;
     ts.fontFamily = FromT(dwg, s->font_file);
-    ts.heightInches = static_cast<float>(std::max(0.0, s->text_size / sizeScale));
-    ts.widthFactor = static_cast<float>(std::clamp(s->width_factor, 0.01, 100.0));
-    ts.obliqueDeg = static_cast<float>(s->oblique_angle * 180.0 / kPi);
+    ts.heightInches = std::max(0.0, s->text_size / sizeScale);
+    ts.widthFactor = std::clamp(s->width_factor, 0.01, 100.0);
+    ts.obliqueDeg = s->oblique_angle * 180.0 / kPi;
     ts.props["backwards"] = (s->generation & 2) ? "1" : "0";
     ts.props["upsideDown"] = (s->generation & 4) ? "1" : "0";
     ts.props["vertical"] = s->is_vertical ? "1" : "0";
@@ -159,8 +159,8 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
     style.props["annotative"] = annotative ? "1" : "0";
     style.name = FromT(dwg, ds->name);
     if (style.name.empty()) continue;
-    style.textSizeInches = static_cast<float>(std::max(0.001, ds->DIMTXT / sizeScale));
-    style.arrowSizeInches = static_cast<float>(std::max(0.001, ds->DIMASZ / sizeScale));
+    style.textSizeInches = std::max(0.001, ds->DIMTXT / sizeScale);
+    style.arrowSizeInches = std::max(0.001, ds->DIMASZ / sizeScale);
     style.unitPrecision = std::clamp<int>(ds->DIMDEC, 0, 8);
     style.unitScale = ds->DIMLFAC == 0.0 ? 1.0 : ds->DIMLFAC;
     style.unitSuffix = FromT(dwg, ds->DIMPOST);
@@ -298,9 +298,9 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
     if (style.name.empty()) continue;
     mleaderStyleNamesByHandle[o->handle.value] = style.name;
     if (MultileaderStyles::Find(st.drawing.multileaderStyles, style.name) != nullptr) continue;
-    style.textSizeInches = static_cast<float>(std::max(0.001, record->text_height / sizeScale));
-    style.arrowSizeInches = static_cast<float>(std::max(0.001, record->arrow_head_size / sizeScale));
-    style.landingGapInches = static_cast<float>(std::max(0.0, record->landing_gap / sizeScale));
+    style.textSizeInches = std::max(0.001, record->text_height / sizeScale);
+    style.arrowSizeInches = std::max(0.001, record->arrow_head_size / sizeScale);
+    style.landingGapInches = std::max(0.0, record->landing_gap / sizeScale);
     style.annotativeDefault = annotative;
     style.props["landingLength"] = std::to_string(record->landing_dist / sizeScale);
     style.props["breakSize"] = std::to_string(record->break_size / sizeScale);
@@ -376,7 +376,7 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
         const std::string kind = record.id == 1 ? "Title" : record.id == 2 ? "Header" : record.id == 3 ? "Data" : FromT(dwg, record.name);
         const auto& cell = record.cellstyle;
         const auto& format = cell.content_format;
-        const float height = static_cast<float>(format.text_height / mup);
+        const double height = format.text_height / mup;
         if (kind == "Title") style.titleTextHeightInches = height;
         else if (kind == "Header") style.headerTextHeightInches = height;
         else if (kind == "Data") style.textHeightInches = height;
@@ -427,15 +427,15 @@ void ImportStyles(AppCommandState& st, Dwg_Data* dwg) {
         const auto& row = source->rowstyles[n];
         const std::string kind = n == 0 ? "Data" : n == 1 ? "Title" : "Header";
         const double heightD = row.text_height / mup;
-        const float height = static_cast<float>(heightD);
+        const double height = heightD;
         if (kind == "Title") {
           style.titleTextHeightInches = height;
         } else if (kind == "Header") {
           style.headerTextHeightInches = height;
         } else {
           style.textHeightInches = height;
-          style.rowHeightInches = std::max(style.textHeightInches * 1.6f,
-              static_cast<float>((source->vert_cell_margin * 2.0 + row.text_height) / mup));
+          style.rowHeightInches = std::max<double>(style.textHeightInches * 1.6,
+              static_cast<double>((source->vert_cell_margin * 2.0 + row.text_height) / mup));
         }
         std::string textStyleName;
         if (row.text_style) {

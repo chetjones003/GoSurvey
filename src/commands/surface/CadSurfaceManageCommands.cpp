@@ -198,12 +198,12 @@ void RunSurfaceCreateGrid(AppCommandState& st, const std::string& args, std::vec
   s.gridSpacingY = sy;
   s.gridCols = static_cast<int>(cols);
   s.gridRows = static_cast<int>(rows);
-  s.gridZ.assign(static_cast<size_t>(s.gridCols) * static_cast<size_t>(s.gridRows), 0.f);
+  s.gridZ.assign(static_cast<size_t>(s.gridCols) * static_cast<size_t>(s.gridRows), 0.0);
   const size_t expect = s.gridZ.size();
   for (size_t i = 0; i < expect && 7 + i < f.size(); ++i) {
     double z = 0;
     if (parseD(f[7 + i], &z))
-      s.gridZ[i] = static_cast<float>(z);
+      s.gridZ[i] = z;
   }
   PushUndoSnapshot(st, "Create grid surface");
   BumpCadGpuCache(st);
@@ -447,7 +447,7 @@ void RunQuickProfile(AppCommandState& st, const std::string& args, std::vector<s
     log.push_back("QUICKPROFILE — x1, y1, x2, and y2 must be numbers.");
     return;
   }
-  float lx0 = 0.f, ly0 = 0.f, lx1 = 0.f, ly1 = 0.f;
+  double lx0 = 0.0, ly0 = 0.0, lx1 = 0.0, ly1 = 0.0;
   CadCoord::LocalFromWorld(st, w0x, w0y, &lx0, &ly0);
   CadCoord::LocalFromWorld(st, w1x, w1y, &lx1, &ly1);
   CommitQuickProfileLocal(st, st.drawing.cadSurfaces[static_cast<size_t>(si)], static_cast<double>(lx0),
@@ -1426,7 +1426,7 @@ bool MoveSelectedBlockRefsToSurface(AppCommandState& st, size_t surfaceIndex, st
   }
   PushUndoSnapshot(st, "Move blocks to surface");
   for (const auto& [index, z] : elevations)
-    st.drawing.cadBlockRefs[index].xf.z = static_cast<float>(z);
+    st.drawing.cadBlockRefs[index].xf.z = z;
   BumpCadGpuCache(st);
   log.push_back("Move to Surface — moved " + std::to_string(elevations.size()) + " block reference(s) to \"" +
                 st.drawing.cadSurfaces[surfaceIndex].name + "\".");
@@ -1876,7 +1876,7 @@ void RunSurfaceLabel(AppCommandState& st, const std::string& args, std::vector<s
   PushUndoSnapshot(st, "Surface labels");
   for (size_t i = 0; i < values.size(); ++i) {
     CadAnnotation label;
-    label.insX = static_cast<float>(anchors[i].first); label.insY = static_cast<float>(anchors[i].second);
+    label.insX = anchors[i].first; label.insY = anchors[i].second;
     label.surfaceLabelForId = st.drawing.cadSurfaceAttrs[static_cast<size_t>(si)].id;
     label.surfaceLabelKind = kind == "spot" ? 1 : kind == "slope" ? 2 : kind == "contour" ? 3 : 4;
     label.surfaceLabelValues = values[i];
@@ -2330,7 +2330,7 @@ void StartDesignateBoundaryCommand(AppCommandState& st, const std::string& surfa
 /// Shared commit for both DESIGNATEBREAKLINE and DESIGNATEBOUNDARY: pick, validate, append to the
 /// target surface's definition, and trigger the dynamic rebuild (REQ-069) — a plain BumpCadGpuCache
 /// is enough, since TickSurfaceRebuilds' dirty check is exactly "cadGpuRevision moved."
-void CommitDesignateAt(AppCommandState& st, float wx, float wy, bool isBoundary, std::vector<std::string>& log) {
+void CommitDesignateAt(AppCommandState& st, double wx, double wy, bool isBoundary, std::vector<std::string>& log) {
   const std::string cmdName = isBoundary ? "DESIGNATEBOUNDARY" : "DESIGNATEBREAKLINE";
   const auto* bndSess = isBoundary ? st.sessionAs<stepengine::DesignateBoundarySession>() : nullptr;
   const auto* blSess = !isBoundary ? st.sessionAs<stepengine::DesignateBreaklineSession>() : nullptr;
@@ -2344,7 +2344,7 @@ void CommitDesignateAt(AppCommandState& st, float wx, float wy, bool isBoundary,
     return;
   }
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
     log.push_back(cmdName + " — nothing under cursor; try again, or ESC to cancel.");
     return;  // stays active — try again, matching OFFSET's WaitSelectEntity miss behaviour

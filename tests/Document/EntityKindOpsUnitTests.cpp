@@ -607,7 +607,7 @@ TEST_CASE("CopyEntityInto copies one entity into another store", "[document][ent
   REQUIRE(dst.userPolylineOffsets == std::vector<int>{0, 3});
   CHECK(dst.vertex(0).x == 5.0);
   CHECK(dst.vertex(2).x == 7.0);
-  CHECK(dst.userPolylineVertsBulge == std::vector<float>{0.5f, 0.f, 0.f});
+  CHECK(dst.userPolylineVertsBulge == std::vector<double>{0.5f, 0.f, 0.f});
   REQUIRE(dst.userPolylineVertsNormal.size() == 9);
   CHECK(dst.userPolylineVertsNormal[1] == 1.f);  // the bulged segment's tilted plane
   CHECK(dst.userPolylineClosed == std::vector<std::uint8_t>{1});

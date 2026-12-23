@@ -12,7 +12,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     return false;
   CadAnnotation a{};
   a.insZ = common->elevation;
-  a.rotationRad = static_cast<float>(common->text_rotation);
+  a.rotationRad = common->text_rotation;
   // A linear or aligned DIMENSION in a tilted plane (issue #1700), read at the top level of model
   // space: its points (groups 13, 14, 10) are world points and its text point (11) is in the OCS of
   // group 210. They are read in that plane's coordinates, written back here as if in plan (plus the
@@ -27,7 +27,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR || ty == DWG_TYPE_DIMENSION_ANG3PT) &&
       xline1 != nullptr && xline2 != nullptr && centerOrDefPt != nullptr && std::isfinite(dn.x) &&
       std::isfinite(dn.y) && std::isfinite(dn.z) &&
-      !IsFlatNormal(static_cast<float>(dn.x), static_cast<float>(dn.y), static_cast<float>(dn.z)) &&
+      !IsFlatNormal(dn.x, dn.y, dn.z) &&
       ucs::FromNormal({0.0, 0.0, 0.0}, dn, &docs)) {
     const double ox = st.drawing.worldDocumentOriginX, oy = st.drawing.worldDocumentOriginY;
     const auto toPlane = [&](const BITCODE_3BD& w, BITCODE_3BD* out) {
@@ -47,10 +47,10 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     xline1 = &tiltX1;
     xline2 = &tiltX2;
     centerOrDefPt = &tiltDef;
-    a.nx = static_cast<float>(docs.zAxis.x);
-    a.ny = static_cast<float>(docs.zAxis.y);
-    a.nz = static_cast<float>(docs.zAxis.z);
-    a.insZ = static_cast<float>(tiltDef.z);
+    a.nx = docs.zAxis.x;
+    a.ny = docs.zAxis.y;
+    a.nz = docs.zAxis.z;
+    a.insZ = tiltDef.z;
   }
   if (common->dimstyle != nullptr) {
     Dwg_Object* styleObject = dwg_resolve_handle_silent(dwg, common->dimstyle->absolute_ref);
@@ -60,8 +60,8 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
   }
   double tmx = 0.0, tmy = 0.0;
   xf.apply(textMidIn->x, textMidIn->y, &tmx, &tmy);
-  a.insX = static_cast<float>(tmx - st.drawing.worldDocumentOriginX);
-  a.insY = static_cast<float>(tmy - st.drawing.worldDocumentOriginY);
+  a.insX = tmx - st.drawing.worldDocumentOriginX;
+  a.insY = tmy - st.drawing.worldDocumentOriginY;
   a.dimTextUserPlaced = true;  // issue #1676: keep the file's text position as drawn
   if (ty == DWG_TYPE_DIMENSION_ALIGNED || ty == DWG_TYPE_DIMENSION_LINEAR) {
     if (xline1 == nullptr || xline2 == nullptr)
@@ -88,7 +88,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       const double cmx = 0.5 * (a.dimExt1X + a.dimExt2X), cmy = 0.5 * (a.dimExt1Y + a.dimExt2Y);
       a.dimSignedOffset = (dpx - cmx) * n0x + (dpy - cmy) * n0y;
       // The label follows the dimension line, as the DIM commands set it (DIMTIH may still turn it level).
-      float gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0, gmeas = 0;
+      double gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0, gmeas = 0;
       if (CadDimAlignedGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
         a.rotationRad = CadDimReadableTextRotation(std::atan2(gty, gtx));
     } else {
@@ -110,7 +110,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
       double lux = 1.0, luy = 0.0;
       CadDimLinearAxis(a.dimLinearRotationRad, &lux, &luy);
       a.dimSignedOffset = (dpx - cmx) * -luy + (dpy - cmy) * lux;
-      float gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0;
+      double gx1 = 0, gy1 = 0, gx2 = 0, gy2 = 0, gtx = 0, gty = 0, gnx = 0, gny = 0;
       double gmeas = 0.0;
       if (!CadDimLinearGeometry(a, &gx1, &gy1, &gx2, &gy2, &gtx, &gty, &gnx, &gny, &gmeas))
         return false;  // no measurable span along the stored angle
@@ -136,7 +136,7 @@ bool ImportSupportedDimension(AppCommandState& st, Dwg_Data* dwg, const Xf2& xf,
     dpx -= st.drawing.worldDocumentOriginX;
     dpy -= st.drawing.worldDocumentOriginY;
     a.dimSignedOffset = std::hypot(dpx - a.dimAngVertexX, dpy - a.dimAngVertexY);
-    if (a.dimSignedOffset < 1e-6f)
+    if (a.dimSignedOffset < 1e-6)
       return false;
   } else {
     return false;
@@ -179,12 +179,12 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
   ucs::Ucs ocs;
   const ray3d::Vec3 extr{h->extrusion.x, h->extrusion.y, h->extrusion.z};
   const bool tilted = std::isfinite(extr.x) && std::isfinite(extr.y) && std::isfinite(extr.z) &&
-                      !IsFlatNormal(static_cast<float>(extr.x), static_cast<float>(extr.y), static_cast<float>(extr.z)) &&
+                      !IsFlatNormal(extr.x, extr.y, extr.z) &&
                       ucs::FromNormal({0.0, 0.0, 0.0}, extr, &ocs);
   if (tilted) {
-    region.nx = static_cast<float>(ocs.zAxis.x);
-    region.ny = static_cast<float>(ocs.zAxis.y);
-    region.nz = static_cast<float>(ocs.zAxis.z);
+    region.nx = ocs.zAxis.x;
+    region.ny = ocs.zAxis.y;
+    region.nz = ocs.zAxis.z;
   }
   auto pushWorld = [&](double wx, double wy) {
     double wz = elev;
@@ -259,8 +259,8 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
     region.patternName = FromT(dwg, h->name);
     if (region.patternName.empty())
       region.patternName = "ANSI31";
-    region.patternAngleDeg = static_cast<float>(h->angle * (180.0 / kPi));
-    region.patternScale = h->scale_spacing > 0.0 ? static_cast<float>(h->scale_spacing) : 1.f;
+    region.patternAngleDeg = h->angle * (180.0 / kPi);
+    region.patternScale = h->scale_spacing > 0.0 ? static_cast<double>(h->scale_spacing) : 1.0;
   }
   if (!xf.isIdentity()) {
     // Inside a turned or scaled block insert (issue #1700) the hatch's plane and its pattern turn with
@@ -285,13 +285,13 @@ bool ImportHatchEntity(AppCommandState& st, Dwg_Data* dwg, const Dwg_Entity_HATC
       const ray3d::Vec3 n{c0 * ux - s0 * uy, s0 * ux + c0 * uy, ocs.zAxis.z};
       const double len = ray3d::Length(n);
       if (len > 1e-12 && std::isfinite(len)) {
-        region.nx = static_cast<float>(n.x / len);
-        region.ny = static_cast<float>(n.y / len);
-        region.nz = static_cast<float>(n.z / len);
+        region.nx = n.x / len;
+        region.ny = n.y / len;
+        region.nz = n.z / len;
       }
     }
     if (!region.patternName.empty())  // the spacing scales with the insert, as SCALE scales it
-      region.patternScale = static_cast<float>(static_cast<double>(region.patternScale) * std::sqrt(std::fabs(xf.sx * xf.sy)));
+      region.patternScale = static_cast<double>(region.patternScale) * std::sqrt(std::fabs(xf.sx * xf.sy));
     ucs::Ucs after;
     if (!region.patternName.empty() && ray3d::Length(dir1) > 1e-12 &&
         ucs::FromNormal({0.0, 0.0, 0.0}, {region.nx, region.ny, region.nz}, &after))
@@ -330,10 +330,10 @@ void AnchorMtextBox(CadAnnotation& annotation, double textHeight, double rotatio
   const double c = std::cos(rotationRad), s = std::sin(rotationRad);
   const double cornerX = annotation.insX + left * c - top * s;
   const double cornerY = annotation.insY + left * s + top * c;
-  annotation.boxMinX = static_cast<float>(cornerX);
-  annotation.boxMaxY = static_cast<float>(cornerY);
-  annotation.boxMaxX = static_cast<float>(cornerX + width);
-  annotation.boxMinY = static_cast<float>(cornerY - height);
+  annotation.boxMinX = cornerX;
+  annotation.boxMaxY = cornerY;
+  annotation.boxMaxX = cornerX + width;
+  annotation.boxMinY = cornerY - height;
   annotation.mtextAttach = attach;
 }
 
@@ -345,9 +345,9 @@ const SurveyPointLabelStyleDefinition* FindSurveyLabelStyle(
   return nullptr;
 }
 
-float CivilLabelTextHeightWorld(const AppCommandState& st, const SurveyPointLabelStyleDefinition* style,
-                                float fallbackPaperInches) {
-  const float paperInches = style != nullptr && style->textHeightPlottedInches > 0.f ?
+double CivilLabelTextHeightWorld(const AppCommandState& st, const SurveyPointLabelStyleDefinition* style,
+                                double fallbackPaperInches) {
+  const double paperInches = style != nullptr && style->textHeightPlottedInches > 0.f ?
       style->textHeightPlottedInches : fallbackPaperInches;
   return paperInches * std::max(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
 }

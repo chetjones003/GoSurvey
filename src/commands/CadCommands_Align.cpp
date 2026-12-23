@@ -27,7 +27,7 @@
 // Returns false if the system is singular (< 2 control pairs or degenerate).
 static bool SolveHelmert4x4(
     const std::vector<AppCommandState::AlignControlPt>& pts,
-    float* outA, float* outB, float* outTx, float* outTy)
+    double* outA, double* outB, double* outTx, double* outTy)
 {
   // Build M = A^T A (symmetric 4×4) and rhs = A^T b (4×1)
   // Using analytic structure:
@@ -82,10 +82,10 @@ static bool SolveHelmert4x4(
       sol[row] -= m[row][k] * sol[k];
     sol[row] /= m[row][row];
   }
-  *outA  = static_cast<float>(sol[0]);
-  *outB  = static_cast<float>(sol[1]);
-  *outTx = static_cast<float>(sol[2]);
-  *outTy = static_cast<float>(sol[3]);
+  *outA  = sol[0];
+  *outB  = sol[1];
+  *outTx = sol[2];
+  *outTy = sol[3];
   return true;
 }
 
@@ -97,11 +97,11 @@ static inline void HelmertPt(double a, double b, double tx, double ty, T* x, T* 
   *y = static_cast<T>(b * ox + a * oy + ty);
 }
 
-static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, float tx, float ty,
+static void ApplyHelmertToAllGeometry(AppCommandState& st, double a, double b, double tx, double ty,
                                        const std::vector<SelectedEntity>* selEnts = nullptr,
                                        const std::vector<int>* selSurvey = nullptr) {
-  const float sc  = std::sqrt(a * a + b * b);
-  const float rad = std::atan2(b, a);
+  const double sc  = std::sqrt(a * a + b * b);
+  const double rad = std::atan2(b, a);
   const bool selective = selEnts != nullptr;
   std::unordered_set<int> sLines, sCircles, sArcs, sEllipses, sPolylines, sAnns, sTables;
   if (selective) {
@@ -135,7 +135,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
     HelmertPt(a, b, tx, ty, &cr.cx, &cr.cy);
     cr.r *= sc;
     st.drawing.setCircle(ci, cr);
-    float anx = 0.f, any = 0.f, anz = 1.f;   // REQ-312: the plane turns with the circle
+    double anx = 0.0, any = 0.0, anz = 1.0;   // REQ-312: the plane turns with the circle
     CircleNormalAt(st.drawing.userCircleNormals, ci, &anx, &any, &anz);
     RotateNormalAboutZ(rad, &anx, &any);
     if (ci * 3 + 2 < st.drawing.userCircleNormals.size()) {
@@ -154,7 +154,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
     // tilted arc is re-anchored to where its start actually lands rather than trusting `+= rad`,
     // which is only exact while the arc is flat (see the ROTATE / MIRROR paths).
     ray3d::Vec3 sp = CurveWorldPointOnArc(arc, static_cast<double>(arc.startRad));
-    float spx = static_cast<float>(sp.x), spy = static_cast<float>(sp.y);
+    double spx = sp.x, spy = sp.y;
     HelmertPt(a, b, tx, ty, &spx, &spy);   // Helmert is planar; the start point's Z is unchanged
     sp.x = static_cast<double>(spx);
     sp.y = static_cast<double>(spy);
@@ -169,7 +169,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
   for (size_t ei = 0; ei < st.drawing.userEllipses.size(); ++ei) {
     if (selective && !sEllipses.count(static_cast<int>(ei))) continue;
     auto& el = st.drawing.userEllipses[ei];
-    float mx = el.cx + el.majVx, my = el.cy + el.majVy;
+    double mx = el.cx + el.majVx, my = el.cy + el.majVy;
     HelmertPt(a, b, tx, ty, &el.cx, &el.cy);
     HelmertPt(a, b, tx, ty, &mx, &my);
     el.majVx = mx - el.cx;
@@ -211,8 +211,8 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
           st.drawing, ani, GoSurvey::Document::entityops_detail::PlanarSimilarity(a, -b, b, a, tx, ty));
       CadAnnotation& moved = st.drawing.cadAnnotations[ani];
       const double dz = z0 - CadAnnotationPlaneToLocal(moved, moved.insX, moved.insY).z;
-      float px = 0.f, py = 0.f, pz = 0.f;
-      CadAnnotationPlaneDelta(moved, 0.f, 0.f, static_cast<float>(dz), &px, &py, &pz);
+      double px = 0.0, py = 0.0, pz = 0.0;
+      CadAnnotationPlaneDelta(moved, 0.0, 0.0, dz, &px, &py, &pz);
       CadAnnotationShiftInPlane(moved, px, py, pz);  // a dimension's points move with its label
       continue;
     }
@@ -223,8 +223,8 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
       break;
     case CadAnnotation::Kind::Mtext:
       // Issue #1667: the frame turns and scales with the fit; the insertion is re-read from the box.
-      CadMtextTransform(ann, [&](float* x, float* y) { HelmertPt(a, b, tx, ty, x, y); }, rad, sc);
-      ann.plottedHeightInches = std::max(ann.plottedHeightInches * sc, 1e-6f);
+      CadMtextTransform(ann, [&](double* x, double* y) { HelmertPt(a, b, tx, ty, x, y); }, rad, sc);
+      ann.plottedHeightInches = std::max(ann.plottedHeightInches * sc, 1e-6);
       break;
     case CadAnnotation::Kind::Table:
       HelmertPt(a, b, tx, ty, &ann.boxMinX, &ann.boxMinY);
@@ -233,7 +233,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
       if (ann.boxMinY > ann.boxMaxY) std::swap(ann.boxMinY, ann.boxMaxY);
       ann.insX = ann.boxMinX;
       ann.insY = ann.boxMaxY;
-      ann.plottedHeightInches = std::max(ann.plottedHeightInches * sc, 1e-6f);
+      ann.plottedHeightInches = std::max(ann.plottedHeightInches * sc, 1e-6);
       break;
     case CadAnnotation::Kind::DimAligned:
     case CadAnnotation::Kind::DimLinear: {
@@ -242,10 +242,10 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
       ann.dimSignedOffset *= sc;
       if (ann.kind == CadAnnotation::Kind::DimLinear)  // its dimension line turns with the drawing
         ann.dimLinearRotationRad = CadDimLinearNormalizedAngle(ann.dimLinearRotationRad + std::atan2(b, a));
-      float sx1 = 0.f, sy1 = 0.f, sx2 = 0.f, sy2 = 0.f, ttx = 0.f, tty = 0.f, nx = 0.f, ny = 0.f, ml = 0.f;
+      double sx1 = 0.0, sy1 = 0.0, sx2 = 0.0, sy2 = 0.0, ttx = 0.0, tty = 0.0, nx = 0.0, ny = 0.0, ml = 0.0;
       if (CadDimAnyGeometry(ann, &sx1, &sy1, &sx2, &sy2, &ttx, &tty, &nx, &ny, &ml))
         ann.rotationRad = CadDimReadableTextRotation(std::atan2(tty, ttx));
-      ann.plottedHeightInches = std::max(ann.plottedHeightInches * sc, 1e-6f);
+      ann.plottedHeightInches = std::max(ann.plottedHeightInches * sc, 1e-6);
       CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(st, ann), CadAngleDisplaySettings(st));
       break;
     }
@@ -254,7 +254,7 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
       HelmertPt(a, b, tx, ty, &ann.dimExt1X, &ann.dimExt1Y);
       HelmertPt(a, b, tx, ty, &ann.dimExt2X, &ann.dimExt2Y);
       ann.dimSignedOffset *= sc;
-      ann.plottedHeightInches = std::max(ann.plottedHeightInches * sc, 1e-6f);
+      ann.plottedHeightInches = std::max(ann.plottedHeightInches * sc, 1e-6);
       CadDimAngularSyncTextPlacement(&ann, st.drawing.modelUnitsPerPlottedInch);
       CadDimRefreshMeasurementText(&ann, CadDimensionStyleForAnnotation(st, ann), CadAngleDisplaySettings(st));
       break;
@@ -272,21 +272,21 @@ static void ApplyHelmertToAllGeometry(AppCommandState& st, float a, float b, flo
       (void)GoSurvey::Document::TransformTable(
           st.drawing, ti, GoSurvey::Document::entityops_detail::PlanarSimilarity(a, -b, b, a, tx, ty));
       CadTable& moved = st.drawing.cadTables[ti];
-      CadTableTranslate(&moved, 0.f, 0.f, static_cast<float>(z0 - CadTablePlaneToLocal(moved, moved.insX, moved.insY).z));
+      CadTableTranslate(&moved, 0.0, 0.0, z0 - CadTablePlaneToLocal(moved, moved.insX, moved.insY).z);
       continue;
     }
     HelmertPt(a, b, tx, ty, &t.insX, &t.insY);
     t.rotationRad += rad;
-    t.width = std::max(t.width * sc, 1.e-3f);
-    t.height = std::max(t.height * sc, 1.e-3f);
-    t.plottedHeightInches = std::max(t.plottedHeightInches * sc, 1e-6f);
+    t.width = std::max(t.width * sc, 1.0e-3);
+    t.height = std::max(t.height * sc, 1.0e-3);
+    t.plottedHeightInches = std::max(t.plottedHeightInches * sc, 1e-6);
   }
 
   // PDF underlays
-  constexpr float kR2D = 180.f / 3.14159265f;
+  constexpr double kR2D = 180.0 / 3.14159265358979323846;
   for (auto& att : st.drawing.pdfAttachments) {
     HelmertPt(a, b, tx, ty, &att.insertX, &att.insertY);
-    att.scale      = std::max(att.scale * sc, 1e-9f);
+    att.scale      = std::max(att.scale * sc, 1e-9);
     att.rotationDeg = PdfNormalizedRotationDeg(static_cast<double>(att.rotationDeg) + rad * kR2D);
   }
 
@@ -338,12 +338,12 @@ void RecalcAlignResult(AppCommandState& st) {
     return;
   res.nPairs = static_cast<int>(n);
   if (n == 1) {
-    res.a = 1.f; res.b = 0.f;
+    res.a = 1.0; res.b = 0.0;
     res.tx = st.alignControlPts[0].dstX - st.alignControlPts[0].srcX;
     res.ty = st.alignControlPts[0].dstY - st.alignControlPts[0].srcY;
     res.valid = true;
-    res.scale = 1.f;
-    res.rotationCwNorthDeg = 0.f;
+    res.scale = 1.0;
+    res.rotationCwNorthDeg = 0.0;
   } else {
     if (!SolveHelmert4x4(st.alignControlPts, &res.a, &res.b, &res.tx, &res.ty))
       return;
@@ -351,17 +351,17 @@ void RecalcAlignResult(AppCommandState& st) {
     res.scale = std::sqrt(res.a * res.a + res.b * res.b);
     res.rotationCwNorthDeg = BearingCwNorthDegFromMathAngleRad(std::atan2(res.b, res.a));
   }
-  float sumSqRes = 0.f;
+  double sumSqRes = 0.0;
   for (const auto& cp : st.alignControlPts) {
-    const float predX = res.a * cp.srcX - res.b * cp.srcY + res.tx;
-    const float predY = res.b * cp.srcX + res.a * cp.srcY + res.ty;
-    const float rx = predX - cp.dstX;
-    const float ry = predY - cp.dstY;
-    const float r  = std::sqrt(rx * rx + ry * ry);
+    const double predX = res.a * cp.srcX - res.b * cp.srcY + res.tx;
+    const double predY = res.b * cp.srcX + res.a * cp.srcY + res.ty;
+    const double rx = predX - cp.dstX;
+    const double ry = predY - cp.dstY;
+    const double r  = std::sqrt(rx * rx + ry * ry);
     res.pairResiduals.push_back(r);
     sumSqRes += r * r;
   }
-  res.rms = std::sqrt(sumSqRes / static_cast<float>(n));
+  res.rms = std::sqrt(sumSqRes / static_cast<double>(n));
 }
 
 void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool applyScale) {
@@ -373,35 +373,35 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
   PushUndoSnapshot(st, "Align");
 
   // Compute actual transform parameters — optionally strip scale.
-  float a = res.a, b = res.b, tx = res.tx, ty = res.ty;
+  double a = res.a, b = res.b, tx = res.tx, ty = res.ty;
   if (!applyScale) {
-    const float theta = std::atan2(res.b, res.a);
+    const double theta = std::atan2(res.b, res.a);
     a = std::cos(theta);
     b = std::sin(theta);
     // Re-derive translation so centroid of sources maps to centroid of destinations.
     const int n = static_cast<int>(st.alignControlPts.size());
-    float csx = 0.f, csy = 0.f, cdx = 0.f, cdy = 0.f;
+    double csx = 0.0, csy = 0.0, cdx = 0.0, cdy = 0.0;
     for (const auto& cp : st.alignControlPts) { csx += cp.srcX; csy += cp.srcY; cdx += cp.dstX; cdy += cp.dstY; }
-    const float inv = 1.f / static_cast<float>(n);
+    const double inv = 1.0 / static_cast<double>(n);
     csx *= inv; csy *= inv; cdx *= inv; cdy *= inv;
     tx = cdx - (a * csx - b * csy);
     ty = cdy - (b * csx + a * csy);
   }
-  const float appliedRotDeg = BearingCwNorthDegFromMathAngleRad(std::atan2(b, a));
+  const double appliedRotDeg = BearingCwNorthDegFromMathAngleRad(std::atan2(b, a));
 
   // Identify source and destination survey points BEFORE the transform.
-  constexpr float kMatchTol = 0.01f;
+  constexpr double kMatchTol = 0.01;
   const int nPairs = static_cast<int>(st.alignControlPts.size());
   std::vector<int> srcIdx(static_cast<size_t>(nPairs), -1);
   std::vector<int> dstIdx(static_cast<size_t>(nPairs), -1);
   for (int i = 0; i < nPairs; ++i) {
     const auto& cp = st.alignControlPts[static_cast<size_t>(i)];
-    float bestSrc = kMatchTol * kMatchTol, bestDst = kMatchTol * kMatchTol;
+    double bestSrc = kMatchTol * kMatchTol, bestDst = kMatchTol * kMatchTol;
     for (int j = 0; j < static_cast<int>(st.drawing.surveyPoints.size()); ++j) {
-      const float ex = st.drawing.surveyPoints[static_cast<size_t>(j)].easting;
-      const float ny = st.drawing.surveyPoints[static_cast<size_t>(j)].northing;
-      const float dSrc = (ex - cp.srcX) * (ex - cp.srcX) + (ny - cp.srcY) * (ny - cp.srcY);
-      const float dDst = (ex - cp.dstX) * (ex - cp.dstX) + (ny - cp.dstY) * (ny - cp.dstY);
+      const double ex = st.drawing.surveyPoints[static_cast<size_t>(j)].easting;
+      const double ny = st.drawing.surveyPoints[static_cast<size_t>(j)].northing;
+      const double dSrc = (ex - cp.srcX) * (ex - cp.srcX) + (ny - cp.srcY) * (ny - cp.srcY);
+      const double dDst = (ex - cp.dstX) * (ex - cp.dstX) + (ny - cp.dstY) * (ny - cp.dstY);
       if (dSrc < bestSrc) { bestSrc = dSrc; srcIdx[static_cast<size_t>(i)] = j; }
       if (dDst < bestDst) { bestDst = dDst; dstIdx[static_cast<size_t>(i)] = j; }
     }
@@ -457,7 +457,7 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
   report += "  ----   -----------      ------------     -----------      ------------     -----------\n";
   for (int i = 0; i < n && i < static_cast<int>(st.alignControlPts.size()); ++i) {
     const auto& cp    = st.alignControlPts[static_cast<size_t>(i)];
-    const float resid = i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<size_t>(i)] : 0.f;
+    const double resid = i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<size_t>(i)] : 0.0;
     std::snprintf(buf, sizeof(buf), "  %4d   %14.4f   %14.4f   %14.4f   %14.4f   %.6f\n",
                   i + 1, static_cast<double>(cp.srcX), static_cast<double>(cp.srcY),
                          static_cast<double>(cp.dstX), static_cast<double>(cp.dstY),

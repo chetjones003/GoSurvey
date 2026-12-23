@@ -110,6 +110,10 @@ struct Live {
 /// What an untouched field shows for \p live: a length or width is a size, so its sign is dropped.
 [[nodiscard]] double ShownValue(const Group& g, const Live& live, int slot);
 
+/// \ref ShownValue as the field prints it: an angle as an azimuth clockwise from north in [0, 360), and
+/// never "360.0000" or "-0.0000" for a value a rounding step away from zero.
+[[nodiscard]] std::string ShownText(const Group& g, const Live& live, int slot, int decimals);
+
 /// Length / Width mode: the signed offset from the base corner. A typed size goes to the side of the
 /// base the cursor is on; a typed sign fixes the side along that axis whatever the cursor does. False
 /// outside the mode and for a box that does not hold a number.

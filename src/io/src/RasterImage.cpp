@@ -20,9 +20,9 @@ bool ProbeRasterImage(const std::string& path, int* pixelW, int* pixelH, std::st
   return true;
 }
 
-bool MakeSheetRasterImage(const std::string& path, float insX, float insY, float width, float height,
-                          float rotationRad, CadRasterImage* out, std::string* why) {
-  if (!(width > 0.f) || !(height > 0.f)) {
+bool MakeSheetRasterImage(const std::string& path, double insX, double insY, double width, double height,
+                          double rotationRad, CadRasterImage* out, std::string* why) {
+  if (!(width > 0.0) || !(height > 0.0)) {
     if (why != nullptr)
       *why = "image size must be positive";
     return false;

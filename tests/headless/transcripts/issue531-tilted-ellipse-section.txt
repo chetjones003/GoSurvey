@@ -48,12 +48,12 @@ CHECK ALL
 # slope: 30 across in Y and 30 in Z, which is 42.426 long — r / cos 45.
 EXPORT DXF %OUT%/issue531-tilted.dxf
 EXPECT FILECONTAINS %OUT%/issue531-tilted.dxf "AcDbEllipse"
-EXPECT FILECONTAINS %OUT%/issue531-tilted.dxf "-0.707107"
+EXPECT FILECONTAINS %OUT%/issue531-tilted.dxf "-0.707106"
 NEW
 IMPORT DXF %OUT%/issue531-tilted.dxf
 EXPECT ELLIPSES 1
 EXPORT DXF %OUT%/issue531-tilted2.dxf
-EXPECT FILECONTAINS %OUT%/issue531-tilted2.dxf "-0.707107"
+EXPECT FILECONTAINS %OUT%/issue531-tilted2.dxf "-0.707106"
 CHECK ALL
 
 # --- a cut that crosses an end cap is still refused, by its own name --------------------------------

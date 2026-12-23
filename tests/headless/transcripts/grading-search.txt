@@ -116,7 +116,7 @@ CMD GRADINGRULE Pads, Remove, 3
 CMD GRADINGOPTIMIZE Existing Ground, Pads, Time 600
 EXPECT LOG "GRADINGOPTIMIZE - "Pads" moved: cut 200.6018 yd3, fill 200.6018 yd3, net 0.0000 yd3"
 CMD VOLUMES Existing Ground, Pads
-EXPECT LOG "cut 200.6018 yd3, fill 200.6018 yd3, net -0.0000 yd3"
+EXPECT LOG "cut 200.6018 yd3, fill 200.6018 yd3, net 0.0000 yd3"
 CMD DRAIN Sump, Remove
 EXPECT LOG "DRAIN - "Sump" removed."
 CMD VOLUMES Existing Ground, Pads

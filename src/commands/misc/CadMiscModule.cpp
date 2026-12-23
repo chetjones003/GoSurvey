@@ -59,9 +59,9 @@ StepSubmitResult PdfAttachSession::onText(AppCommandState& st, const std::string
                                           std::vector<std::string>& log) {
   using PAP = PdfAttachPhase;
   if (phase == PAP::WaitInsertPoint) {
-    float px = 0.f;
-    float py = 0.f;
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+    double px = 0.0;
+    double py = 0.0;
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
       log.push_back("PDFATTACH — pick in viewport or type X,Y.");
       return StepSubmitResult::Handled;
     }
@@ -78,8 +78,8 @@ StepSubmitResult PdfAttachSession::onText(AppCommandState& st, const std::string
 void PdfAttachSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                       std::vector<std::string>& log) {
   if (phase == PdfAttachPhase::WaitInsertPoint) {
-    SubmitPdfAttachInsertPoint(st, static_cast<float>(pick.localX),
-                               static_cast<float>(pick.localY), log);
+    SubmitPdfAttachInsertPoint(st, pick.localX,
+                               static_cast<double>(pick.localY), log);
   }
 }
 
@@ -131,8 +131,8 @@ void PaperRectViewportSession::onViewportPick(AppCommandState& st, const StepPic
   if (mode == 1) {
     PaperRef hit{};
     const PaperLayout& layout = st.drawing.paperLayouts[static_cast<size_t>(st.activeSpaceIndex)];
-    if (!PickPaperEntityAt(layout, static_cast<float>(pick.localX), static_cast<float>(pick.localY),
-                           std::max(0.12f, CadOffsetEntityPickTolWorld(st)), &hit,
+    if (!PickPaperEntityAt(layout, pick.localX, pick.localY,
+                           std::max(0.12, CadOffsetEntityPickTolWorld(st)), &hit,
                            &st.drawing.blockDefs) ||
         hit.type != PaperRef::Type::Polyline) {
       log.push_back("MVIEW Object — pick a closed paper-space polyline.");
@@ -148,8 +148,8 @@ void PaperRectViewportSession::onViewportPick(AppCommandState& st, const StepPic
     }
     return;
   }
-  const float x = static_cast<float>(pick.localX);
-  const float y = static_cast<float>(pick.localY);
+  const double x = pick.localX;
+  const double y = pick.localY;
   if (phase == 0) {
     firstXIn = x;
     firstYIn = y;
@@ -157,12 +157,12 @@ void PaperRectViewportSession::onViewportPick(AppCommandState& st, const StepPic
     log.push_back("MVIEW — click the opposite corner, or type [Fit/2/3/4/Object].");
     return;
   }
-  if (std::fabs(x - firstXIn) < 0.1f || std::fabs(y - firstYIn) < 0.1f) {
+  if (std::fabs(x - firstXIn) < 0.1 || std::fabs(y - firstYIn) < 0.1) {
     log.push_back("MVIEW — viewport corners must be at least 0.1 in apart; pick the opposite corner again.");
     return;
   }
-  const float x0 = firstXIn;
-  const float y0 = firstYIn;
+  const double x0 = firstXIn;
+  const double y0 = firstYIn;
   PushUndoSnapshot(st, "Create MVIEW viewport");
   AddViewportRect(st, st.activeSpaceIndex, x0, y0, x, y);
   EndSession(st);
@@ -487,15 +487,15 @@ void RegisterMiscCommands(CommandRegistry& reg) {
                return;
              }
              std::istringstream iss(args);
-             float pv = 0.f;
-             if (!(iss >> pv) || pv <= 0.f) {
+             double pv = 0.0;
+             if (!(iss >> pv) || pv <= 0.0) {
                log.push_back(
                    "PLOTSCALE — usage: PLOTSCALE <model_units_per_plotted_inch> (example: 50 for 1\"=50').");
                return;
              }
              if (pv != st.drawing.modelUnitsPerPlottedInch) {
                PushUndoSnapshot(st, "PLOTSCALE");
-               SetDrawingPlotScale(st, pv);
+               SetDrawingPlotScale(st, static_cast<float>(pv));
                NoteUserPlotScale(st);
              }
              log.push_back("Plot scale: 1 plotted inch = " + std::to_string(pv) + " model units.");

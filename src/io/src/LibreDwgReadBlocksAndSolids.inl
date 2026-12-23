@@ -236,12 +236,12 @@ void ImportAttdefIntoDefinition(Dwg_Data* dwg, const Dwg_Entity_ATTDEF* ad, CadB
     return;
   d.prompt = FromT(dwg, ad->prompt);
   d.defaultValue = FromT(dwg, ad->default_value);
-  d.localX = static_cast<float>(ad->ins_pt.x - originX);
-  d.localY = static_cast<float>(ad->ins_pt.y - originY);
-  d.localZ = static_cast<float>(ad->elevation);
+  d.localX = ad->ins_pt.x - originX;
+  d.localY = ad->ins_pt.y - originY;
+  d.localZ = ad->elevation;
   // Plotted inches, as a TEXT's height (issue #1732).
-  d.height = ad->height > 0.0 ? static_cast<float>(ad->height / std::max(modelUnitsPerPlottedInch, 1e-6)) : 0.125f;
-  d.rotationRad = static_cast<float>(ad->rotation);
+  d.height = ad->height > 0.0 ? ad->height / std::max(modelUnitsPerPlottedInch, 1e-6) : 0.125;
+  d.rotationRad = ad->rotation;
   d.invisible = (ad->flags & 1) != 0;
   d.constant = (ad->flags & 2) != 0;
   if (ad->parent != nullptr) {
@@ -284,9 +284,9 @@ bool EnsureDwgBlockDefinitionImported(AppCommandState& st, Dwg_Data* dwg, Dwg_Ob
   CadBlockDefinition def;
   def.name = name;
   def.dynamicAnonymous = CadBlockNameIsDynamicAnonymous(name);
-  def.baseX = 0.f;
-  def.baseY = 0.f;
-  def.baseZ = static_cast<float>(hdr->base_pt.z);
+  def.baseX = 0.0;
+  def.baseY = 0.0;
+  def.baseZ = hdr->base_pt.z;
   for (Dwg_Object* e = get_first_owned_entity(blkHeaderObj); e != nullptr;
        e = get_next_owned_entity(blkHeaderObj, e)) {
     if (e->fixedtype == DWG_TYPE_ATTDEF && e->tio.entity != nullptr && e->tio.entity->tio.ATTDEF != nullptr)
@@ -528,9 +528,9 @@ void CollectInsertAttributes(Dwg_Data* dwg, const Dwg_Entity_INSERT* ins, double
     xf.x = ins->ins_pt.x;
     xf.y = ins->ins_pt.y;
     xf.z = ins->ins_pt.z;
-    xf.sx = ins->scale.x != 0.0 ? static_cast<float>(ins->scale.x) : 1.f;
-    xf.sy = ins->scale.y != 0.0 ? static_cast<float>(ins->scale.y) : 1.f;
-    xf.sz = ins->scale.z != 0.0 ? static_cast<float>(ins->scale.z) : 1.f;
+    xf.sx = ins->scale.x != 0.0 ? static_cast<double>(ins->scale.x) : 1.0;
+    xf.sy = ins->scale.y != 0.0 ? static_cast<double>(ins->scale.y) : 1.0;
+    xf.sz = ins->scale.z != 0.0 ? static_cast<double>(ins->scale.z) : 1.0;
     xf.rotZ = ins->rotation;
     value.ownLook = true;
     value.invisible = (at->flags & 1) != 0;
@@ -538,7 +538,7 @@ void CollectInsertAttributes(Dwg_Data* dwg, const Dwg_Entity_INSERT* ins, double
     value.attrs.id = 0;
     value.fontFamily = ImportTextStyleFontFamily(dwg, at->style);
     // An insert flipped or tilted by its extrusion is not read in that plane yet, so its attributes stay with it.
-    if (IsFlatNormal(static_cast<float>(ins->extrusion.x), static_cast<float>(ins->extrusion.y), static_cast<float>(ins->extrusion.z)))
+    if (IsFlatNormal(ins->extrusion.x, ins->extrusion.y, ins->extrusion.z))
       CadBlockAttrPlace(&value, xf, {at->ins_pt.x, at->ins_pt.y, at->elevation},
                       {at->extrusion.x, at->extrusion.y, at->extrusion.z}, at->rotation, at->height,
                         modelUnitsPerPlottedInch);
@@ -577,9 +577,9 @@ static bool ImportNamedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg_
   ref.xf.x = ins->ins_pt.x - originSubtractX;
   ref.xf.y = ins->ins_pt.y - originSubtractY;
   ref.xf.z = ins->ins_pt.z;
-  ref.xf.sx = ins->scale.x != 0.0 ? static_cast<float>(ins->scale.x) : 1.f;
-  ref.xf.sy = ins->scale.y != 0.0 ? static_cast<float>(ins->scale.y) : 1.f;
-  ref.xf.sz = ins->scale.z != 0.0 ? static_cast<float>(ins->scale.z) : 1.f;
+  ref.xf.sx = ins->scale.x != 0.0 ? static_cast<double>(ins->scale.x) : 1.0;
+  ref.xf.sy = ins->scale.y != 0.0 ? static_cast<double>(ins->scale.y) : 1.0;
+  ref.xf.sz = ins->scale.z != 0.0 ? static_cast<double>(ins->scale.z) : 1.0;
   ref.xf.rotZ = ins->rotation;
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);
@@ -629,9 +629,9 @@ static bool ImportNestedInsertAsBlockRef(AppCommandState& st, Dwg_Data* dwg, Dwg
   ref.xf.x = wx - st.drawing.worldDocumentOriginX;
   ref.xf.y = wy - st.drawing.worldDocumentOriginY;
   ref.xf.z = ins->ins_pt.z;
-  ref.xf.sx = static_cast<float>(insSx * xf.sx);
-  ref.xf.sy = static_cast<float>(insSy * xf.sy);
-  ref.xf.sz = static_cast<float>(insSz);
+  ref.xf.sx = insSx * xf.sx;
+  ref.xf.sy = insSy * xf.sy;
+  ref.xf.sz = insSz;
   ref.xf.rotZ = ins->rotation + xf.ang;
   ref.annotative = ImportEedMarksAnnotative(dwg, ent);
   ImportAnnotativeVisibilityFromEntityEed(ent, &ref.annotativeVisibleScaleNames);

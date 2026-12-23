@@ -11,7 +11,7 @@ struct CadGizmoOverlay;
 /// ellipses are tessellated at the same density the renderer uses for committed geometry. With a fixed
 /// segment count the preview's chord polygon cuts visibly inside the true curve as you zoom in, and the
 /// previewed object reads as a shrunken copy of the real one.
-void BuildTransformPreview(const AppCommandState& cmd, float cursorWorldX, float cursorWorldY,
+void BuildTransformPreview(const AppCommandState& cmd, double cursorWorldX, double cursorWorldY,
                            std::vector<float>* outPreviewLines, std::vector<float>* outPreviewCircles,
                            float orthoHalfHeightWorld, int framebufferHeightPx);
 
@@ -31,7 +31,7 @@ void BuildTransformPreview(const AppCommandState& cmd, float cursorWorldX, float
 /// Either may be null. They are separate so a transcript can assert the span's length against a
 /// hand-computed figure without the markers' decoration in the total — *which* span disappears is
 /// the part that can be silently wrong, since click order decides it on a closed entity.
-void BuildBreakRemovalPreview(const AppCommandState& cmd, float cursorWorldX, float cursorWorldY,
+void BuildBreakRemovalPreview(const AppCommandState& cmd, double cursorWorldX, double cursorWorldY,
                               float orthoHalfHeightWorld, std::vector<float>* outSpan,
                               std::vector<float>* outMarkers);
 

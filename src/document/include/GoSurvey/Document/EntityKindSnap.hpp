@@ -163,11 +163,11 @@ inline bool QuadrantDirections(const ucs::Ucs& curvePlane, const ucs::Ucs& activ
   return true;
 }
 
-[[nodiscard]] inline ucs::Ucs CircleSnapPlane(const std::vector<float>& circleNormals, std::size_t circleIdx,
+[[nodiscard]] inline ucs::Ucs CircleSnapPlane(const std::vector<double>& circleNormals, std::size_t circleIdx,
                                               double cx, double cy, double cz) {
-  float nx = kFlatNormalX;
-  float ny = kFlatNormalY;
-  float nz = kFlatNormalZ;
+  double nx = kFlatNormalX;
+  double ny = kFlatNormalY;
+  double nz = kFlatNormalZ;
   CircleNormalAt(circleNormals, circleIdx, &nx, &ny, &nz);
   return CurvePlane(cx, cy, cz, static_cast<double>(nx), static_cast<double>(ny), static_cast<double>(nz));
 }
@@ -309,14 +309,14 @@ inline void PolylineEdgeSnaps(const CadDrawingEntityStore& store, int ia, int ib
   const ray3d::Vec3 a{va.x, va.y, va.z}, b{vb.x, vb.y, vb.z};
   s.point(EntitySnapFeature::Endpoint, a);
   s.point(EntitySnapFeature::Endpoint, b);
-  const float bulge = static_cast<std::size_t>(ia) < store.userPolylineVertsBulge.size()
+  const double bulge = static_cast<std::size_t>(ia) < store.userPolylineVertsBulge.size()
                           ? store.userPolylineVertsBulge[static_cast<std::size_t>(ia)]
-                          : 0.f;
-  if (bulge == 0.f) {
+                          : 0.0;
+  if (bulge == 0.0) {
     s.segment(a, b);
     return;
   }
-  float nx = 0.f, ny = 0.f, nz = 1.f;
+  double nx = 0.0, ny = 0.0, nz = 1.0;
   if (static_cast<std::size_t>(ia) * 3 + 2 < store.userPolylineVertsNormal.size()) {
     nx = store.userPolylineVertsNormal[static_cast<std::size_t>(ia) * 3];
     ny = store.userPolylineVertsNormal[static_cast<std::size_t>(ia) * 3 + 1];
@@ -466,12 +466,12 @@ inline void MultileaderSnaps(const CadDrawingEntityStore& store, std::size_t i, 
   if (i >= store.cadMultileaders.size())
     return;
   const CadMultileader& ml = store.cadMultileaders[i];
-  const auto path = [&](const std::vector<float>& xyz) {
+  const auto path = [&](const std::vector<double>& xyz) {
     for (std::size_t k = 0; k + 2 < xyz.size(); k += 3)
       s.point(EntitySnapFeature::Endpoint, {xyz[k], xyz[k + 1], xyz[k + 2]});
   };
   path(ml.pathXyz);
-  for (const std::vector<float>& branch : ml.extraLeaderPaths)
+  for (const std::vector<double>& branch : ml.extraLeaderPaths)
     path(branch);
 }
 
@@ -607,8 +607,8 @@ inline void CollectEntityIntersectionShapes(const CadDrawingEntityStore& store, 
       const CadPolyVertex a = store.vertex(static_cast<std::size_t>(ia));
       const CadPolyVertex b = store.vertex(static_cast<std::size_t>(ib));
       const std::size_t A = static_cast<std::size_t>(ia);
-      const float bulge = A < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[A] : 0.f;
-      if (bulge == 0.f) {
+      const double bulge = A < store.userPolylineVertsBulge.size() ? store.userPolylineVertsBulge[A] : 0.0;
+      if (bulge == 0.0) {
         segs->push_back(EntitySnapChord{{a.x, a.y, a.z}, {b.x, b.y, b.z}, true});
         return;
       }
@@ -635,14 +635,14 @@ inline void CollectEntityIntersectionShapes(const CadDrawingEntityStore& store, 
   case EntityKind::Circle:
     if (store.circleStoreWellFormed() && i < store.circleCount()) {
       const CadCircleRecord c = store.circle(i);
-      if (c.r > 1.e-6f && CircleIsFlat(store.userCircleNormals, i))
+      if (c.r > 1.0e-6 && CircleIsFlat(store.userCircleNormals, i))
         curves->push_back(EntityIntersectionCurve{curveisect::MakeCircle(c.cx, c.cy, c.r), c.cz, {c.cx, c.cy, c.cz}, c.r});
     }
     return;
   case EntityKind::Arc:
     if (i < store.userArcs.size()) {
       const CadArc& a = store.userArcs[i];
-      if (a.r > 1.e-6f && IsFlatNormal(a.nx, a.ny, a.nz)) {
+      if (a.r > 1.0e-6 && IsFlatNormal(a.nx, a.ny, a.nz)) {
         EntityIntersectionCurve k{curveisect::MakeArc(a.cx, a.cy, a.r, a.startRad, a.sweepRad), a.z};
         const double t0 = static_cast<double>(a.startRad), t1 = t0 + static_cast<double>(a.sweepRad);
         ArcCullBound(a.cx, a.cy, a.r, a.sweepRad, {a.cx + a.r * std::cos(t0), a.cy + a.r * std::sin(t0), a.z},

@@ -157,9 +157,9 @@ void GenerateContours(const std::vector<double>& vertsXyz, const std::vector<std
     std::vector<std::uint8_t> visited(segs.size(), 0);
 
     const auto emit = [&](const Crossing& c) {
-      out->vertsXyz.push_back(static_cast<float>(c.x));
-      out->vertsXyz.push_back(static_cast<float>(c.y));
-      out->vertsXyz.push_back(static_cast<float>(c.z));
+      out->vertsXyz.push_back(c.x);
+      out->vertsXyz.push_back(c.y);
+      out->vertsXyz.push_back(c.z);
     };
 
     // Follows one contour from startSeg, entered at startEdge, until it closes or runs out.
@@ -256,15 +256,15 @@ void ContourLevels(double minZ, double maxZ, double interval, std::vector<double
 
 namespace {
 
-void ChaikinPassOpen(const std::vector<float>& in, std::vector<float>* out) {
+void ChaikinPassOpen(const std::vector<double>& in, std::vector<double>* out) {
   out->clear();
   const int n = static_cast<int>(in.size() / 3);
   if (n < 2)
     return;
   auto push = [&](double x, double y, double z) {
-    out->push_back(static_cast<float>(x));
-    out->push_back(static_cast<float>(y));
-    out->push_back(static_cast<float>(z));
+    out->push_back(x);
+    out->push_back(y);
+    out->push_back(z);
   };
   push(in[0], in[1], in[2]);
   for (int i = 0; i + 1 < n; ++i) {
@@ -281,7 +281,7 @@ void ChaikinPassOpen(const std::vector<float>& in, std::vector<float>* out) {
        in[static_cast<size_t>(n - 1) * 3 + 2]);
 }
 
-void ChaikinPassClosed(const std::vector<float>& in, std::vector<float>* out) {
+void ChaikinPassClosed(const std::vector<double>& in, std::vector<double>* out) {
   out->clear();
   const int n = static_cast<int>(in.size() / 3);
   if (n < 3)
@@ -291,9 +291,9 @@ void ChaikinPassClosed(const std::vector<float>& in, std::vector<float>* out) {
     return static_cast<double>(in[static_cast<size_t>(k) * 3 + static_cast<size_t>(c)]);
   };
   auto push = [&](double x, double y, double z) {
-    out->push_back(static_cast<float>(x));
-    out->push_back(static_cast<float>(y));
-    out->push_back(static_cast<float>(z));
+    out->push_back(x);
+    out->push_back(y);
+    out->push_back(z);
   };
   for (int i = 0; i < n; ++i) {
     const double ax = at(i, 0), ay = at(i, 1), az = at(i, 2);
@@ -315,13 +315,13 @@ void SmoothContoursChaikin(ContourResult* io, int passes) {
   for (int c = 0; c < io->contourCount(); ++c) {
     const int begin = io->offsets[static_cast<size_t>(c)];
     const int end = io->offsets[static_cast<size_t>(c) + 1];
-    std::vector<float> poly;
+    std::vector<double> poly;
     for (int v = begin; v < end; ++v) {
       poly.push_back(io->vertsXyz[static_cast<size_t>(v) * 3 + 0]);
       poly.push_back(io->vertsXyz[static_cast<size_t>(v) * 3 + 1]);
       poly.push_back(io->vertsXyz[static_cast<size_t>(v) * 3 + 2]);
     }
-    std::vector<float> a = std::move(poly), b;
+    std::vector<double> a = std::move(poly), b;
     for (int p = 0; p < passes; ++p) {
       if (c < static_cast<int>(io->closed.size()) && io->closed[static_cast<size_t>(c)] != 0)
         ChaikinPassClosed(a, &b);
@@ -373,9 +373,9 @@ void CollectContourLabels(const ContourResult& major, double spacingFt, std::vec
         if (t > 1.0)
           break;
         ContourLabelPoint p;
-        p.x = static_cast<float>(x0 + t * (x1 - x0));
-        p.y = static_cast<float>(y0 + t * (y1 - y0));
-        p.z = static_cast<float>(z0 + t * (z1 - z0));
+        p.x = x0 + t * (x1 - x0);
+        p.y = y0 + t * (y1 - y0);
+        p.z = z0 + t * (z1 - z0);
         p.level = level;
         out->push_back(p);
         nextAt += spacingFt;

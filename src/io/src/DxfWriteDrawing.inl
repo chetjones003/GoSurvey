@@ -383,18 +383,18 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     accExt(cx + rr, cy + rr);
   }
   for (const CadAnnotation& an : st.drawing.cadAnnotations) {
-    float amnX = 0.f, amnY = 0.f, amxX = 0.f, amxY = 0.f;
+    double amnX = 0.0, amnY = 0.0, amxX = 0.0, amxY = 0.0;
     CadAnnotationRoughBounds(an, st.drawing.modelUnitsPerPlottedInch, &amnX, &amnY, &amxX, &amxY);
     accExt(static_cast<double>(amnX), static_cast<double>(amnY));
     accExt(static_cast<double>(amxX), static_cast<double>(amxY));
   }
   for (const CadTable& t : st.drawing.cadTables) {
-    float tmnX = 0.f, tmnY = 0.f, tmxX = 0.f, tmxY = 0.f;
+    double tmnX = 0.0, tmnY = 0.0, tmxX = 0.0, tmxY = 0.0;
     CadTableWorldAabb(t, &tmnX, &tmnY, &tmxX, &tmxY);
     accExt(static_cast<double>(tmnX), static_cast<double>(tmnY));
     accExt(static_cast<double>(tmxX), static_cast<double>(tmxY));
-    const float w = std::max(t.width, 1.e-3f), h = std::max(t.height, 1.e-3f);
-    const float lx[4] = {0.f, w, w, 0.f}, ly[4] = {0.f, 0.f, h, h};
+    const double w = std::max<double>(t.width, 1.0e-3), h = std::max<double>(t.height, 1.0e-3);
+    const double lx[4] = {0.0, w, w, 0.0}, ly[4] = {0.0, 0.0, h, h};
     for (int k = 0; k < 4; ++k)  // its corners' heights: in its plane when tilted (issue #1700)
       accExtZ(CadTableLocalToPoint3(t, lx[k], ly[k]).z);
   }
@@ -1429,9 +1429,9 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     const std::string layer8 = at.layer.empty() ? std::string("0") : at.layer;
     const CadLayerRow* lyr = FindLayerRowDxfExport(st, layer8);
 
-    float cnx = kFlatNormalX;
-    float cny = kFlatNormalY;
-    float cnz = kFlatNormalZ;
+    double cnx = kFlatNormalX;
+    double cny = kFlatNormalY;
+    double cnz = kFlatNormalZ;
     CircleNormalAt(st.drawing.userCircleNormals, ci, &cnx, &cny, &cnz);
     const bool circFlat = IsFlatNormal(cnx, cny, cnz);
     const ray3d::Vec3 p10 =
@@ -1746,13 +1746,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.elevation38 = DxfFormatDouble(elev);
       bool anyBulge = false;
       for (int vi = vStart; vi <= vEndIncl && vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size()); ++vi)
-        if (st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0f) { anyBulge = true; break; }
+        if (st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0) { anyBulge = true; break; }
       if (anyBulge) {
         rec.bulges.reserve(w.size());
         for (int vi = vStart; vi <= vEndIncl; ++vi) {
-          const float b = vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())
-                              ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0f;
-          rec.bulges.push_back(b == 0.0f ? std::string("0") : DxfFormatDouble(static_cast<double>(b)));
+          const double b = vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())
+                              ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0;
+          rec.bulges.push_back(b == 0.0 ? std::string("0") : DxfFormatDouble(static_cast<double>(b)));
         }
       }
       emitLwPolylineRecord(rec);
@@ -1836,7 +1836,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
           stored = ray3d::Vec3{st.drawing.userPolylineVertsNormal[k], st.drawing.userPolylineVertsNormal[k + 1],
                                st.drawing.userPolylineVertsNormal[k + 2]};
           if (vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size()) &&
-              st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0f)
+              st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0)
             curved = true;  // an arc that turns out of the level plane (GitHub #521)
         }
         const RunPlane rp = classifyRunPlane(w, stored, curved);
@@ -1876,13 +1876,13 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       {
         bool anyBulge = false;
         for (int vi = vStart; vi <= vEndIncl && vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size()); ++vi)
-          if (st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0f) { anyBulge = true; break; }
+          if (st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] != 0.0) { anyBulge = true; break; }
         if (anyBulge) {
           rec.bulges.reserve(static_cast<size_t>(vEndIncl - vStart + 1));
           for (int vi = vStart; vi <= vEndIncl; ++vi) {
-            const float b = vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())
-                                ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0f;
-            rec.bulges.push_back(b == 0.0f ? std::string("0") : DxfFormatDouble(static_cast<double>(b)));
+            const double b = vi < static_cast<int>(st.drawing.userPolylineVertsBulge.size())
+                                ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0;
+            rec.bulges.push_back(b == 0.0 ? std::string("0") : DxfFormatDouble(static_cast<double>(b)));
           }
         }
       }
@@ -1931,7 +1931,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
 
     // REQ-325 / ADR-053 (shared helper): the same construction now lives in
     // PolylineTiltedArc.hpp so DXF and DWG cannot disagree.
-    auto buildTiltedSegmentArc = [&](int ia, int ib, float bulge, float nx, float ny, float nz,
+    auto buildTiltedSegmentArc = [&](int ia, int ib, double bulge, double nx, double ny, double nz,
                                      CadArc* out) -> bool {
       const ray3d::Vec3 pA{st.drawing.vertex(ia).x,
                            st.drawing.vertex(ia).y,
@@ -1958,24 +1958,24 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       const bool closed = static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() &&
                           st.drawing.userPolylineClosed[static_cast<size_t>(pi)] != 0;
 
-      auto normalAt = [&](int vi, float* nx, float* ny, float* nz) {
+      auto normalAt = [&](int vi, double* nx, double* ny, double* nz) {
         const size_t k = static_cast<size_t>(vi) * 3;
         if (k + 2 < st.drawing.userPolylineVertsNormal.size()) {
           *nx = st.drawing.userPolylineVertsNormal[k];
           *ny = st.drawing.userPolylineVertsNormal[k + 1];
           *nz = st.drawing.userPolylineVertsNormal[k + 2];
         } else {
-          *nx = 0.f; *ny = 0.f; *nz = 1.f;
+          *nx = 0.0; *ny = 0.0; *nz = 1.0;
         }
       };
-      auto bulgeAt = [&](int vi) -> float {
+      auto bulgeAt = [&](int vi) -> double {
         return static_cast<size_t>(vi) < st.drawing.userPolylineVertsBulge.size()
-                   ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.f;
+                   ? st.drawing.userPolylineVertsBulge[static_cast<size_t>(vi)] : 0.0;
       };
       auto isTiltedEdge = [&](int vi) {
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         normalAt(vi, &nx, &ny, &nz);
-        return bulgeAt(vi) != 0.f && !IsFlatNormal(nx, ny, nz);
+        return bulgeAt(vi) != 0.0 && !IsFlatNormal(nx, ny, nz);
       };
 
       bool hasTilted = false;
@@ -1997,12 +1997,12 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       // as the cost of the split; in this case the cost is now avoidable.
       {
         bool oneP1ane = true;
-        float n0x = 0.f, n0y = 0.f, n0z = 1.f;
+        double n0x = 0.0, n0y = 0.0, n0z = 1.0;
         normalAt(v0, &n0x, &n0y, &n0z);
         for (int vi = v0; vi < v1 && oneP1ane; ++vi) {
-          float nx = 0.f, ny = 0.f, nz = 1.f;
+          double nx = 0.0, ny = 0.0, nz = 1.0;
           normalAt(vi, &nx, &ny, &nz);
-          if (bulgeAt(vi) == 0.f)
+          if (bulgeAt(vi) == 0.0)
             continue;  // a straight segment turns in no plane of its own
           const ray3d::Vec3 a{n0x, n0y, n0z};
           const ray3d::Vec3 b{nx, ny, nz};
@@ -2029,7 +2029,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
           continue;
         emitPolylineRun(runStart, vi, false, at);
         CadArc arc{};
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         normalAt(vi, &nx, &ny, &nz);
         if (buildTiltedSegmentArc(vi, vi + 1, bulgeAt(vi), nx, ny, nz, &arc))
           emitSyntheticArc(arc, at);
@@ -2038,7 +2038,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       if (closed && v1 - v0 >= 2 && isTiltedEdge(v1 - 1)) {
         emitPolylineRun(runStart, v1 - 1, false, at);
         CadArc arc{};
-        float nx = 0.f, ny = 0.f, nz = 1.f;
+        double nx = 0.0, ny = 0.0, nz = 1.0;
         normalAt(v1 - 1, &nx, &ny, &nz);
         if (buildTiltedSegmentArc(v1 - 1, v0, bulgeAt(v1 - 1), nx, ny, nz, &arc))
           emitSyntheticArc(arc, at);
@@ -2174,7 +2174,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
         rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, annLyr),
                                                     &rec.transparency440);
         rec.x = DxfFormatDouble(worldX(cells[ci].x0));
-        rec.y = DxfFormatDouble(worldY(static_cast<float>(static_cast<double>(cells[ci].y1) - hWorld)));
+        rec.y = DxfFormatDouble(worldY(static_cast<double>(cells[ci].y1) - hWorld));
         rec.z = DxfFormatDouble(static_cast<double>(an.insZ));
         rec.height = DxfFormatDouble(hWorld);
         rec.text = sanitizeDxfText(an.tableCells[ci]);
@@ -2191,7 +2191,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       char labelHandle[24];
       std::snprintf(labelHandle, sizeof(labelHandle), "%llX",
                     static_cast<unsigned long long>(entHandle + strokes.segs.size()));
-      auto emitLine = [&](float x0, float y0, float x1, float y1) {
+      auto emitLine = [&](double x0, double y0, double x1, double y1) {
         char hb[24];
         std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
         emitPair(0, "LINE");
@@ -2264,8 +2264,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       char hb[24];
       std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
       const std::string txt = sanitizeDxfText(MtextRichFlattenToPlain(an.text));
-      const float bw =
-          std::max(1.f, std::fabs(an.boxMaxX - an.boxMinX));
+      const double bw =
+          std::max<double>(1.0, std::fabs(an.boxMaxX - an.boxMinX));
       const double rotRad = static_cast<double>(an.rotationRad);
       const double m11 = std::cos(rotRad);
       const double m21 = std::sin(rotRad);
@@ -2284,7 +2284,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       // col 0/1/2 = left/center/right (min/mid/max X), row 0/1/2 = top/middle/bottom (max/mid/min Y).
       // Issue #1667: the attachment point on the rotated frame.
       const int attach = std::clamp(an.mtextAttach, 1, 9);
-      float insXf = 0.f, insYf = 0.f;
+      double insXf = 0.0, insYf = 0.0;
       CadMtextInsertionFromBox(an, &insXf, &insYf);
       const bool tiltedMtext = CadAnnotationTilted(an);
       if (tiltedMtext) {
@@ -2377,7 +2377,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     emitPair(20, DxfFormatDouble(worldY(std::max(an.boxMinY, an.boxMaxY))));
     emitPair(30, DxfFormatDouble(static_cast<double>(an.insZ)));
     emitPair(40, DxfFormatDouble(static_cast<double>(CadAnnotationHeightWorld(an, st.drawing.modelUnitsPerPlottedInch))));
-    emitPair(41, DxfFormatDouble(static_cast<double>(std::max(1.f, std::fabs(an.boxMaxX - an.boxMinX)))));
+    emitPair(41, DxfFormatDouble(static_cast<double>(std::max<double>(1.0, std::fabs(an.boxMaxX - an.boxMinX)))));
     emitPair(71, "1");
     emitPair(72, "1");
     // The rich wire as AutoCAD codes: line breaks as \P, formatting kept (issue #1624).
@@ -2414,7 +2414,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
       rec.hasTransparency = dxfTransparency440Str(EffectiveEntityTransparency01(at, tblLyr), &rec.transparency440);
       // The baseline start: one text height down the cell from its text's top-left, at any table angle.
       const CadTableCellRect cellRect = CadTableLocalCellRect(t, static_cast<int>(ci));
-      const float downCell = static_cast<float>(t.localYFlipped ? -hWorld : hWorld);
+      const double downCell = t.localYFlipped ? -hWorld : hWorld;
       const ray3d::Vec3 cellBase = CadTableLocalToPoint3(t, cellRect.x0, CadTableCellTextTop(t, cellRect) + downCell);
       rec.x = DxfFormatDouble(worldX(cellBase.x));
       rec.y = DxfFormatDouble(worldY(cellBase.y));

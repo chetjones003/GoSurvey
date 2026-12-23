@@ -16,12 +16,12 @@
 /// "there is no direction here" cannot be mistaken for "the direction is zero". A caller that draws
 /// the zero vector draws an arrow pointing east.
 ///
-/// The arithmetic is `double` over the TIN's `float` storage, per architecture §11.8 — the same
+/// The arithmetic is `double` over the TIN's `double` storage, per architecture §11.8 — the same
 /// widening `contourgen` and `TinElevationAt` document, and for the same reason.
 
 #include <vector>
 
-/// The three corners of one triangle, widened from the TIN's float storage by the caller (§11.8).
+/// The three corners of one triangle, read from the TIN by the caller (§11.8).
 struct AnalysisTriangle {
   double x0 = 0.0, y0 = 0.0, z0 = 0.0;
   double x1 = 0.0, y1 = 0.0, z1 = 0.0;

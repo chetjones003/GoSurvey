@@ -242,12 +242,12 @@ struct ViewportCursorShape {
   float pickHalfPx = 4.f;  ///< Half the pickbox square's width.
 };
 
-inline ViewportCursorShape ViewportCursorShapeFor(const AppCommandState& cmd, float viewW, float viewH) {
+inline ViewportCursorShape ViewportCursorShapeFor(const AppCommandState& cmd, double viewW, double viewH) {
   ViewportCursorShape shape;
   shape.arms = !(ViewportIsObjectSelectionStep(cmd) || PaperIsObjectSelectionStep(cmd));
   const float pct = std::clamp(static_cast<float>(cmd.displayCrosshairSizePct), 1.f, 100.f);
   shape.fullViewport = pct == 100.f;
-  shape.armLengthPx = pct * std::min(viewW, viewH) / 100.f;
+  shape.armLengthPx = static_cast<float>(pct * std::min(viewW, viewH) / 100.0);
   shape.pickHalfPx = std::clamp(cmd.viewportCrosshairPickHalfPxX, 2.f, 20.f);
   return shape;
 }

@@ -1478,7 +1478,7 @@ void ProcessGradingCommandLine(AppCommandState& st, const std::string& line,
 
 void HandleGradingPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2) ||
       hit.type != SelectedEntity::Type::FeatureLine) {
     log.push_back("GRADING - that is not a feature line. Pick the design edge to grade from.");

@@ -14,7 +14,7 @@
 using Catch::Approx;
 
 TEST_CASE("2x2 grid bilinear at cell centre", "[req137][grid]") {
-  const std::vector<float> z{0.f, 0.f, 10.f, 10.f};
+  const std::vector<double> z{0.f, 0.f, 10.f, 10.f};
   double mid = 0.0;
   REQUIRE(GridElevationAt(0.0, 0.0, 1.0, 1.0, 2, 2, z, 0.5, 0.5, &mid));
   REQUIRE_THAT(mid, Catch::Matchers::WithinAbs(5.0, 0.01));
@@ -123,10 +123,10 @@ TEST_CASE("One-triangle stats min area equals max area", "[req140][stats]") {
 }
 
 TEST_CASE("Grid volume with no overlapping finite nodes is refused", "[req137][gridvol]") {
-  const std::vector<float> a{0.f, 0.f, 0.f, 0.f};
+  const std::vector<double> a{0.f, 0.f, 0.f, 0.f};
   const float n = std::numeric_limits<float>::quiet_NaN();
-  const std::vector<float> b{n, n, n, n};
-  std::vector<float> out;
+  const std::vector<double> b{n, n, n, n};
+  std::vector<double> out;
   std::string why;
   REQUIRE_FALSE(GridVolumeSubtract(0, 0, 1, 1, 2, 2, a, b, &out, &why));
   REQUIRE(out.empty());

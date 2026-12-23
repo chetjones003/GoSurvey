@@ -26,10 +26,10 @@ StepDescriptor SurfaceElevGradeSession::currentStep(const AppCommandState&) cons
 StepSubmitResult SurfaceElevGradeSession::onText(AppCommandState& st,
                                                  const std::string& trimmedLine,
                                                  std::vector<std::string>& log) {
-  float px = 0.f;
-  float py = 0.f;
+  double px = 0.0;
+  double py = 0.0;
   if (phase == SurfaceElevPhase::WaitFirst) {
-    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+    if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
       log.push_back("SURFELEV — type X,Y (World) or pick a point in the drawing.");
       return StepSubmitResult::Handled;
     }
@@ -38,8 +38,8 @@ StepSubmitResult SurfaceElevGradeSession::onText(AppCommandState& st,
     log.push_back("SURFELEV — second point for grade, or ESC to stop here.");
     return StepSubmitResult::Handled;
   }
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, true, static_cast<float>(fromX),
-                         static_cast<float>(fromY))) {
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, true, fromX,
+                         static_cast<double>(fromY))) {
     log.push_back("SURFELEV — type X,Y or @dx,dy from the first point.");
     return StepSubmitResult::Handled;
   }
@@ -68,8 +68,8 @@ StepDescriptor WaterDropSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult WaterDropSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                           std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("WATERDROP — type X,Y (World) or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
@@ -106,8 +106,8 @@ StepDescriptor CatchmentSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult CatchmentSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                           std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("CATCHMENT — type X,Y (World) or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
@@ -144,8 +144,8 @@ StepDescriptor SwapTinEdgeSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult SwapTinEdgeSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                             std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("SURFSWAPEDGE — type X,Y (World) or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
@@ -184,8 +184,8 @@ StepDescriptor AddTinPointSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult AddTinPointSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                             std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("SURFACEADDPOINT — type X,Y (World) or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
@@ -225,8 +225,8 @@ StepDescriptor DelTinPointSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult DelTinPointSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                             std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("SURFACEDELPOINT — type X,Y (World) or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
@@ -268,8 +268,8 @@ StepDescriptor MoveTinPointSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult MoveTinPointSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                              std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("SURFACEMOVEPOINT — type X,Y (World) or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
@@ -323,8 +323,8 @@ StepDescriptor DelTinLineSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult DelTinLineSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                            std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("SURFDELLINE — type X,Y (World) or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
@@ -365,8 +365,8 @@ StepDescriptor QuickProfileSession::currentStep(const AppCommandState&) const {
 
 StepSubmitResult QuickProfileSession::onText(AppCommandState& st, const std::string& trimmedLine,
                                              std::vector<std::string>& log) {
-  float px = 0.f, py = 0.f;
-  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.f, 0.f)) {
+  double px = 0.0, py = 0.0;
+  if (!ParseStoragePoint(st, trimmedLine, &px, &py, false, 0.0, 0.0)) {
     log.push_back("QUICKPROFILE — type X,Y (World) or pick a point in the drawing.");
     return StepSubmitResult::Handled;
   }
@@ -425,7 +425,7 @@ StepSubmitResult DesignateBreaklineSession::onText(AppCommandState&, const std::
 
 void DesignateBreaklineSession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                                std::vector<std::string>& log) {
-  CommitDesignateAt(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), false,
+  CommitDesignateAt(st, pick.localX, pick.localY, false,
                     log);
 }
 
@@ -447,7 +447,7 @@ StepSubmitResult DesignateBoundarySession::onText(AppCommandState&, const std::s
 
 void DesignateBoundarySession::onViewportPick(AppCommandState& st, const StepPickInput& pick,
                                               std::vector<std::string>& log) {
-  CommitDesignateAt(st, static_cast<float>(pick.localX), static_cast<float>(pick.localY), true,
+  CommitDesignateAt(st, pick.localX, pick.localY, true,
                     log);
 }
 
@@ -583,16 +583,16 @@ void RegisterSurfaceCommands(CommandRegistry& reg) {
            CadCommandKind::None, false, true,
            [](AppCommandState& st, const std::string& args, std::vector<std::string>& log) {
              const std::vector<std::string> fields = SplitCommaFields(args);
-             auto number = [&](size_t i, float* out) {
+             auto number = [&](size_t i, double* out) {
                if (i >= fields.size()) return false;
                char* end = nullptr;
                const double value = std::strtod(fields[i].c_str(), &end);
                if (!end || *end != '\0' || !std::isfinite(value) || std::abs(value) > 1.e30)
                  return false;
-               *out = static_cast<float>(value);
+               *out = value;
                return true;
              };
-             float x = 0.f, y = 0.f, width = 0.f, height = 0.f, rotation = 0.f;
+             double x = 0.0, y = 0.0, width = 0.0, height = 0.0, rotation = 0.0;
              if (fields.size() != 6 || fields[0].empty() || !number(1, &x) || !number(2, &y) ||
                  !number(3, &width) || !number(4, &height) || !number(5, &rotation))
                log.push_back(
@@ -600,7 +600,7 @@ void RegisterSurfaceCommands(CommandRegistry& reg) {
              else
                AttachModelRasterImage(
                    st, fields[0], x, y, width, height,
-                   rotation * static_cast<float>(3.14159265358979323846 / 180.0), log);
+                   rotation * static_cast<double>(3.14159265358979323846 / 180.0), log);
            }});
   reg.Add({"surfdrape", "", "Drape an image onto a surface: SURFDRAPE <surface>, <image-id>",
            CadCommandKind::None, false, true,

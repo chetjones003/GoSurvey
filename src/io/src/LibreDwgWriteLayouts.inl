@@ -51,8 +51,8 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
         }
       }
     }
-    const float cx = gv.paperXIn + gv.paperWIn * 0.5f;
-    const float cy = gv.paperYIn + gv.paperHIn * 0.5f;
+    const double cx = gv.paperXIn + gv.paperWIn * 0.5;
+    const double cy = gv.paperYIn + gv.paperHIn * 0.5;
     vp->center.x = static_cast<double>(cx);
     vp->center.y = static_cast<double>(cy);
     vp->center.z = 0.0;
@@ -85,7 +85,7 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
     }
     vp->VIEWCTR.x = 0.0;
     vp->VIEWCTR.y = 0.0;
-    const float sc = gv.safeScale();
+    const double sc = gv.safeScale();
     vp->VIEWSIZE = static_cast<double>(gv.paperHIn) * static_cast<double>(sc);
     vp->LENSLENGTH = gv.camPerspective
                           ? 35.0 / (2.0 * std::tan(std::clamp(static_cast<double>(gv.camFovDeg), 1.0, 179.0) *
@@ -203,8 +203,8 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
   rest.cadAnnotationAttrs = L.paperTextAttrs;
   // A sheet TEXT keeps its top-left; the block writer writes the baseline a TEXT insertion is.
   for (CadAnnotation& an : rest.cadAnnotations)
-    CadPaperTextBaselineShift(an, std::max(an.plottedHeightInches, 1e-3f), false);
-  WriteBlockDefinitionGeometry(ps, rest, tw, 1.f);
+    CadPaperTextBaselineShift(an, std::max<double>(an.plottedHeightInches, 1e-3), false);
+  WriteBlockDefinitionGeometry(ps, rest, tw, 1.0);
   for (size_t i = 0; i < L.paperPoints.size(); ++i) {
     const CadPoint& p = L.paperPoints[i];
     dwg_point_3d pt{p.x, p.y, 0.0};
@@ -213,7 +213,7 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
   }
   // REQ-113 / REQ-443: sheet splines keep their control vertices, knots and weights (paper inches, no origin shift).
   WriteSplineEntities(tw, ps, L.paperSplines, L.paperSplineAttrs,
-                      [](float x, float y, double z, dwg_point_3d* p) {
+                      [](double x, double y, double z, dwg_point_3d* p) {
                         p->x = static_cast<double>(x);
                         p->y = static_cast<double>(y);
                         p->z = z;
@@ -310,14 +310,14 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
   const bool nativeLeaders = LibreDwgVersionFromExport(outputVersion) >= R_2010 && !flattenPaperMultileaders;
   for (size_t i = 0; i < L.paperMultileaders.size(); ++i)
     WriteMultileaderEntity(tw.dwg, ps, tw, st, L.paperMultileaders[i], AttrAt(L.paperMultileaderAttrs, i), 0.0, 0.0,
-                           false, nativeLeaders, 1.f, noAnnot);
+                           false, nativeLeaders, 1.0, noAnnot);
   const std::uint64_t psHandle = BlockHeaderObjectHandle(ps);
   for (size_t i = 0; i < L.paperTables.size(); ++i) {
     const auto* attrs = AttrAt(L.paperTableAttrs, i);
     if (!flattenPaperMultileaders && outputVersion == DwgSaveVersion::R2018 &&
-        dwg_table_export::WriteNativeTable(st, L.paperTables[i], ps, tw, attrs, 0.0, 0.0, 1.f))
+        dwg_table_export::WriteNativeTable(st, L.paperTables[i], ps, tw, attrs, 0.0, 0.0, 1.0))
       continue;
-    dwg_table_export::WriteCadTable(st, L.paperTables[i], ps, tw, attrs, fldCtx, psHandle, 0.0, 0.0, 1.f);
+    dwg_table_export::WriteCadTable(st, L.paperTables[i], ps, tw, attrs, fldCtx, psHandle, 0.0, 0.0, 1.0);
   }
 }
 

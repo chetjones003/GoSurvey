@@ -11,8 +11,8 @@
   // Paper-space MOVE/COPY of selected viewports (REQ-035): 0 idle, 1 need base, 2 need destination.
   int   paperMovePhase = 0;
   bool  paperMoveIsCopy = false;
-  float paperMoveBaseXIn = 0.f;
-  float paperMoveBaseYIn = 0.f;
+  double paperMoveBaseXIn = 0.0;
+  double paperMoveBaseYIn = 0.0;
   // REQ-307 (GitHub #106): paper-space MOVE/COPY/DELETE are pick-first by default (act on whatever
   // is already selected), but starting one with NOTHING selected now opens a real selection step
   // instead of refusing — the paper-space counterpart of REQ-121's model-space treatment. Separate
@@ -23,26 +23,26 @@
   bool  paperDeleteWaitingSelection = false;
   // Paper-space window selection box (REQ-035).
   bool  paperSelBoxActive = false;
-  float paperSelBoxX0In = 0.f;
-  float paperSelBoxY0In = 0.f;
+  double paperSelBoxX0In = 0.0;
+  double paperSelBoxY0In = 0.0;
   // Paper-space native geometry selection + edit (REQ-037, ADR-009). Indices into the ACTIVE layout's
   // paperLines (line index = segment, i.e. flat offset/6) and paperTexts. Coexists with viewport selection.
   std::vector<PaperEntityRef> selectedPaperEntities;
   // Paper-space ROTATE of selected paper entities: 0 idle, 1 need base point, 2 need rotation angle.
   int   paperRotatePhase = 0;
-  float paperRotateBaseXIn = 0.f;
-  float paperRotateBaseYIn = 0.f;
+  double paperRotateBaseXIn = 0.0;
+  double paperRotateBaseYIn = 0.0;
   // Paper-space MIRROR of selected paper entities (REQ-103): 0 idle, 1 need first mirror-line point,
   // 2 need second point (commits immediately — no erase-source prompt in paper space; see
   // MirrorSelectedPaperEntities's comment).
   // Paper-space SCALE of selected paper entities (#764): 0 idle, 1 need base point, 2 need scale factor
   // (a typed number, or a point whose distance from the base in paper inches is the factor).
   int   paperScalePhase = 0;
-  float paperScaleBaseXIn = 0.f;
-  float paperScaleBaseYIn = 0.f;
+  double paperScaleBaseXIn = 0.0;
+  double paperScaleBaseYIn = 0.0;
   int   paperMirrorPhase = 0;
-  float paperMirrorP1XIn = 0.f;
-  float paperMirrorP1YIn = 0.f;
+  double paperMirrorP1XIn = 0.0;
+  double paperMirrorP1YIn = 0.0;
   // Paper-space LENGTHEN of native paper entities (REQ-103): 0 idle, 1 waiting to pick the next
   // object. No mode/value prompt here — the pure-paper click flow has no text-entry surface (same
   // limitation MIRROR's paper path documents), so paper-space LENGTHEN reuses whatever
@@ -69,8 +69,8 @@
   // pre-selected, so STRETCH follows that same "pre-select, then invoke" convention: it requires
   // \ref selectedPaperEntities non-empty at start, same as paper ROTATE/SCALE.
   int   paperStretchPhase = 0;
-  float paperStretchBaseXIn = 0.f;
-  float paperStretchBaseYIn = 0.f;
+  double paperStretchBaseXIn = 0.0;
+  double paperStretchBaseYIn = 0.0;
   /// True iff \ref selectedPaperEntities was populated by a box-select (not a plain click) and the
   /// rect below is that box, in paper inches. Set at the end of `closePaperSelBox` regardless of
   /// which command (if any) is active; cleared by `ClearPaperEntitySelection`/
@@ -86,8 +86,8 @@
   int   paperFilletPhase = 0;
   PaperEntityRef paperFilletFirstEntity{};
   int   paperFilletFirstPolySeg = -1;
-  float paperFilletFirstPickX = 0.f;
-  float paperFilletFirstPickY = 0.f;
+  double paperFilletFirstPickX = 0.0;
+  double paperFilletFirstPickY = 0.0;
   bool  paperFilletAwaitingRadius = false;
   bool  paperFilletAwaitingTrim = false;
   // Paper-space CHAMFER of native paper entities (REQ-103 step 6b): same shape as paper FILLET
@@ -95,14 +95,14 @@
   int   paperChamferPhase = 0;
   PaperEntityRef paperChamferFirstEntity{};
   int   paperChamferFirstPolySeg = -1;
-  float paperChamferFirstPickX = 0.f;
-  float paperChamferFirstPickY = 0.f;
+  double paperChamferFirstPickX = 0.0;
+  double paperChamferFirstPickY = 0.0;
   bool  paperChamferAwaitingFirstValue = false;
   bool  paperChamferAwaitingSecondDist = false;
   bool  paperChamferAwaitingAngle = false;
   bool  paperChamferAwaitingTrim = false;
-  float paperSelBoxLastMnXIn = 0.f, paperSelBoxLastMxXIn = 0.f;
-  float paperSelBoxLastMnYIn = 0.f, paperSelBoxLastMxYIn = 0.f;
+  double paperSelBoxLastMnXIn = 0.0, paperSelBoxLastMxXIn = 0.0;
+  double paperSelBoxLastMnYIn = 0.0, paperSelBoxLastMxYIn = 0.0;
   // Floating model space (REQ-036): edit the model IN PLACE through a viewport. The active space stays
   // the paper layout (sheet + viewports stay visible); model edit/snap/draw is routed through the viewport.
   int    floatingViewportLayout = -1;   ///< paper layout of the floating viewport, or -1 if not floating.

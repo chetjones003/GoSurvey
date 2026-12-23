@@ -119,7 +119,7 @@ void FillStockVisualStyle(Dwg_Data* dwg, Dwg_Object_VISUALSTYLE* vs, const Stock
   vs->face_opacity = s.faceOpacity;
   vs->face_specular = 30.0;
   SetColor(&vs->face_mono_color, s.faceMonoColor);
-  vs->edge_model = s.edgeModel;
+  vs->edge_model = static_cast<BITCODE_BS>(s.edgeModel);
   vs->edge_style = s.edgeStyle;
   SetColor(&vs->edge_intersection_color, kEdge);
   SetColor(&vs->edge_obscured_color, s.edgeObscuredColor);

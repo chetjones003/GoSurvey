@@ -36,6 +36,8 @@ gosurvey_enable_unity(GoSurveyFastTests BATCH_SIZE 20)
 add_test(NAME unit.fast COMMAND GoSurveyFastTests)
 if(GOSURVEY_BUILD_APP)
   target_sources(GoSurveyFastTests PRIVATE
+    tests/CoordinatePrecisionTests.cpp
+    tests/DraftingPrecisionTests.cpp
     tests/SnapKindTests.cpp
     tests/TestSoundGuard.cpp
     tests/ZoomCommandTests.cpp
@@ -70,4 +72,59 @@ if(CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_BUILD_TYPE STREQUAL "Release")
     "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
     "-DFAST_DEV_BUILD=${GOSURVEY_FAST_DEV_BUILD}"
     -P "${CMAKE_SOURCE_DIR}/tests/cmake/ReleaseOptimizationFlags.cmake")
+endif()
+
+# Every test file, not only the fast set above. Opt in with -DGOSURVEY_BUILD_FULL_TESTS=ON for a change
+# that reaches across systems; add -DGOSURVEY_BUILD_HEADLESS=ON to run every transcript too.
+option(GOSURVEY_BUILD_FULL_TESTS "Build and run every Catch2 test file and headless transcript" OFF)
+if(GOSURVEY_BUILD_FULL_TESTS AND GOSURVEY_BUILD_APP)
+  file(GLOB_RECURSE _full_tests CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/tests/*.cpp")
+  list(FILTER _full_tests EXCLUDE REGEX "^tests/(headless|qt)/|PublicConsumer[.]cpp$")
+  add_executable(GoSurveyFullTests ${_full_tests})
+  target_include_directories(GoSurveyFullTests PRIVATE
+    src src/commands src/io/src src/network/include src/pdf src/platform src/qt src/survey src/telemetry src/util
+    tests third_party "${PUGIXML_INCLUDE}")
+  target_link_libraries(GoSurveyFullTests PRIVATE gosurvey_domain gosurvey_headless_seams GoSurvey::Debug
+    GoSurvey::Terrain GoSurvey::OcrFontRaster GoSurvey::IOPointCloud E57Format::E57Format LibreDWG::libredwg Catch2::Catch2WithMain)
+  target_compile_definitions(GoSurveyFullTests PRIVATE
+    NOMINMAX
+    GOSURVEY_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/samples"
+    GOSURVEY_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/samples"
+    GOSURVEY_CSMAP_DICTIONARY_DIR="$<TARGET_FILE_DIR:GoSurveyQt>/resources/csmap")
+  set_source_files_properties(tests/IO/LibreDwgCadTests.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
+  gosurvey_target_warnings(GoSurveyFullTests TEST)
+  gosurvey_enable_pch(GoSurveyFullTests)
+  gosurvey_copy_pdfium(GoSurveyFullTests)
+  gosurvey_tool_output_dir(GoSurveyFullTests)
+  add_dependencies(GoSurveyFullTests GoSurveyQt)
+  # The real editor window, off screen, for what only the window shows.
+  add_executable(GoSurveyQtTests tests/qt/PropertiesPanelMeasurementTests.cpp)
+  target_include_directories(GoSurveyQtTests PRIVATE src src/commands src/qt src/qt/include)
+  target_link_libraries(GoSurveyQtTests PRIVATE gosurvey_qt_frontend GoSurvey::Engine GoSurvey::OcrFontRaster Catch2::Catch2WithMain)
+  target_compile_definitions(GoSurveyQtTests PRIVATE GOSURVEY_DEFAULT_TEMPLATE="${CMAKE_SOURCE_DIR}/resources/default-template.gst")
+  target_compile_options(GoSurveyQtTests PRIVATE /utf-8)
+  gosurvey_target_warnings(GoSurveyQtTests TEST)
+  gosurvey_tool_output_dir(GoSurveyQtTests)
+  add_test(NAME qt.properties-panel COMMAND GoSurveyQtTests)
+  set_tests_properties(qt.properties-panel PROPERTIES TIMEOUT 300
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_PLUGIN_PATH=${GOSURVEY_QT_ROOT_DIR}/plugins"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${GOSURVEY_QT_BIN};PATH=path_list_prepend:$<TARGET_FILE_DIR:GoSurveyQt>")
+  add_test(NAME unit.full
+    COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+      -File "${CMAKE_SOURCE_DIR}/tools/run-catch-test-shard.ps1"
+      -Exe "$<TARGET_FILE:GoSurveyFullTests>" -ShardIndex 0 -ShardCount 1
+      -WorkingDirectory "$<TARGET_FILE_DIR:GoSurveyQt>"
+      -OutputDirectory "${GOSURVEY_ARTIFACT_DIR}/catch")
+  set_tests_properties(unit.full PROPERTIES TIMEOUT 1800)
+  if(TARGET gosurvey_headless)
+    file(GLOB _transcripts CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/headless/transcripts/*.txt")
+    foreach(_t IN LISTS _transcripts)
+      get_filename_component(_name "${_t}" NAME_WE)
+      if(NOT TEST headless.${_name})
+        add_test(NAME headless.${_name}
+          COMMAND gosurvey_headless run "${_t}" --out "${GOSURVEY_ARTIFACT_DIR}/headless/${_name}")
+        set_tests_properties(headless.${_name} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+      endif()
+    endforeach()
+  endif()
 endif()

@@ -30,7 +30,7 @@
   /// \ref SubmitPolylineVertex / FEATURELINE and cleared there.
   bool  polylineTypedZValid = false;
   bool  polylineTypedZRelative = false;  ///< `@dx,dy,dz` — dz is relative to the previous vertex.
-  float polylineTypedZ = 0.f;
+  double polylineTypedZ = 0.0;
 
   bool showViewPointsWindow = false;
   bool showSettingsWindow = false;
@@ -224,7 +224,7 @@
   // Display tab — Display resolution. Wired: arcCircleSmoothness caps CircleTessellationSegmentCount.
   int displayArcCircleSmoothness = 1000;       ///< Max segments per full circle (1..20000). AutoCAD VIEWRES analog.
   int displayPolylineCurveSegments = 8;        ///< Placeholder; current pipeline uses pixel-chord adaptive segments.
-  float displayRenderedObjectSmoothness = 0.5f;///< Placeholder (3D-style smoothness factor).
+  double displayRenderedObjectSmoothness = 0.5;///< Placeholder (3D-style smoothness factor).
   int displayContourLinesPerSurface = 4;       ///< Placeholder.
 
   // Display tab — Display performance. Placeholders (UI only).
@@ -240,10 +240,10 @@
   bool displayLargeToolbarButtons = false;
   bool displayResizeRibbonIcons = true;
   bool displayShowTooltips = true;
-  float displayTooltipDelaySec = 1.0f;
+  double displayTooltipDelaySec = 1.0;
   bool displayShowShortcutKeysInTooltips = true;
   bool displayShowExtendedTooltips = true;
-  float displayExtendedTooltipDelaySec = 2.0f;
+  double displayExtendedTooltipDelaySec = 2.0;
   bool displayShowRolloverTooltips = true;
   bool displayShowFileTabs = true;
 
@@ -407,7 +407,7 @@
   bool copySurveyDupModalOpenRequested = false;
   double pendingCopyDx = 0.0;
   double pendingCopyDy = 0.0;
-  float pendingCopyDz = 0.f;  // REQ-329 increment 1: COPY under a UCS carries a Z delta to survey points
+  double pendingCopyDz = 0.0;  // REQ-329 increment 1: COPY under a UCS carries a Z delta to survey points
   SurveyDuplicatePolicy copySurveyDuplicatePolicy = SurveyDuplicatePolicy::Renumber;
   /// DXF import merges its embedded survey points with existing ones. Points whose ID collides are held
   /// here (in WORLD coordinates) until the user resolves them via the conflict modal.

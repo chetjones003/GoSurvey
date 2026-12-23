@@ -29,8 +29,8 @@
 /// The rule also removes the degenerate case outright, because the below-vertex of a crossed edge is
 /// then always *strictly* below, so the interpolation denominator is never zero.
 ///
-/// The arithmetic is `double` over `float` storage, per architecture §11.8 — the same widening
-/// `TinElevationAt` documents, and for the same reason.
+/// The arithmetic is `double` throughout: EXTRACT stores these vertices in the drawing (issue #1906), as
+/// `TinElevationAt` does. Display buffers narrow them on the way to the GPU.
 
 #include <cstdint>
 #include <vector>
@@ -38,7 +38,7 @@
 /// Contours for one call, in the `userPolyline*` layout the renderer already consumes.
 struct ContourResult {
   /// Interleaved x,y,z (architecture §11.8), one triplet per contour vertex.
-  std::vector<float> vertsXyz;
+  std::vector<double> vertsXyz;
 
   /// Contour \c i owns vertex indices [`offsets[i]`, `offsets[i+1]`) — so \c offsets holds one more
   /// entry than there are contours, exactly as \c userPolylineOffsets does. Empty when there are no
@@ -100,7 +100,7 @@ void SmoothContoursChaikin(ContourResult* io, int passes);
 
 /// Positions along major-contour polylines at \p spacingFt (0 = none). Each output is x,y,z,text.
 struct ContourLabelPoint {
-  float x = 0.f, y = 0.f, z = 0.f;
+  double x = 0.0, y = 0.0, z = 0.0;
   double level = 0.0;
 };
 void CollectContourLabels(const ContourResult& major, double spacingFt, std::vector<ContourLabelPoint>* out);

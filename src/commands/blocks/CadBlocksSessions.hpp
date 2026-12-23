@@ -78,7 +78,7 @@ class BConnectSession final : public CommandSession {
   std::string name;
   std::string nominalSize;
   CadBlockConnectionRole rolePending = CadBlockConnectionRole::Inlet;
-  float engagementPending = 0.f;
+  double engagementPending = 0.0;
   std::string compatTagPending;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::BConnect; }
@@ -95,7 +95,7 @@ class BConnectEditSession final : public CommandSession {
   std::string connName;
   std::string nominalSizePending;
   CadBlockConnectionRole rolePending = CadBlockConnectionRole::Inlet;
-  float engagementPending = 0.f;
+  double engagementPending = 0.0;
   std::string compatTagPending;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::BConnectEdit; }
@@ -114,7 +114,7 @@ class BConnectModeSession final : public CommandSession {
   bool editingExisting = false;
   CadConnectionModeTarget targetPending = CadConnectionModeTarget::GenericPort;
   CadBlockConnectionRole rolePending = CadBlockConnectionRole::Inlet;
-  float engagementPending = 0.f;
+  double engagementPending = 0.0;
   std::string compatTagPending;
 
   [[nodiscard]] CadCommandKind kind() const override { return CadCommandKind::BConnectMode; }

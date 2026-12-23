@@ -172,13 +172,13 @@ void TransformPdfUnderlay(PdfAttachment& att, const doc::SimilarityTransform& xf
   MapXY(xf, &att.insertX, &att.insertY);
   if (xf.isReflection()) {
     // For a reflection the plan part maps a direction at angle a to (2*phi - a): PlanAngle is 2*phi.
-    att.rotationDeg = static_cast<float>(PlanAngle(xf) * kRadToDeg - static_cast<double>(att.rotationDeg) + 180.0);
+    att.rotationDeg = PlanAngle(xf) * kRadToDeg - static_cast<double>(att.rotationDeg) + 180.0;
     att.mirrored = !att.mirrored;
   } else {
-    att.rotationDeg = static_cast<float>(static_cast<double>(att.rotationDeg) + PlanAngle(xf) * kRadToDeg);
+    att.rotationDeg = static_cast<double>(att.rotationDeg) + PlanAngle(xf) * kRadToDeg;
   }
   att.rotationDeg = PdfNormalizedRotationDeg(att.rotationDeg);
-  att.scale = std::max(static_cast<float>(static_cast<double>(att.scale) * xf.scale()), 1e-9f);
+  att.scale = std::max(static_cast<double>(att.scale) * xf.scale(), 1e-9);
 }
 
 void TransformSelectedPdfUnderlays(AppCommandState& st, const doc::SimilarityTransform& xf, bool duplicate) {
@@ -334,7 +334,7 @@ void TransformSelectedSurveyPointsInPlace(AppCommandState& st, const doc::Simila
 
 /// The width TEXT is drawn at, measured the way picking and extents measure it.
 double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a) {
-  float xs[4] = {}, ys[4] = {};
+  double xs[4] = {}, ys[4] = {};
   CadAnnotationTextPickQuad(st, a, xs, ys, /*measure=*/true);
   return std::hypot(static_cast<double>(xs[1] - xs[0]), static_cast<double>(ys[1] - ys[0]));
 }
@@ -343,7 +343,7 @@ double MeasuredTextWidth(const AppCommandState& st, const CadAnnotation& a) {
 void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double unitsPerPlottedInch) {
   if (a.kind == CadAnnotation::Kind::DimAngular) {
     const double upi = unitsPerPlottedInch > 0.0 ? unitsPerPlottedInch : st.drawing.modelUnitsPerPlottedInch;
-    CadDimAngularSyncTextPlacement(&a, static_cast<float>(upi));
+    CadDimAngularSyncTextPlacement(&a, upi);
     CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, CadAngleDisplaySettings(st));
   } else if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
     CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
@@ -509,8 +509,8 @@ ray3d::Vec3 CadRotateAxisUnit(const AppCommandState& st) {
   return ray3d::Normalize(ray3d::Vec3{u.zAxis.x, u.zAxis.y, u.zAxis.z});
 }
 
-doc::SimilarityTransform CadMirrorTransform(const AppCommandState& st, float x0, float y0, float z0, float x1,
-                                            float y1, float z1, bool* outLineAlongUcsZ) {
+doc::SimilarityTransform CadMirrorTransform(const AppCommandState& st, double x0, double y0, double z0, double x1,
+                                            double y1, double z1, bool* outLineAlongUcsZ) {
   if (outLineAlongUcsZ)
     *outLineAlongUcsZ = false;
   // The plane that holds the picked line and stands perpendicular to the work plane: a vertical plane
@@ -533,20 +533,20 @@ namespace {
 
 constexpr int kMaxArrayPreviewInstances = 1000;
 
-void AddRectangularArrayPlan(const AppCommandState& cmd, const stepengine::ArraySession& arr, float curX, float curY,
+void AddRectangularArrayPlan(const AppCommandState& cmd, const stepengine::ArraySession& arr, double curX, double curY,
                              CadTransformPreviewPlan* plan) {
   using APh = stepengine::ArrayPhase;
   const ucs::Ucs frame = CadWorkPlaneAnchoredAt(cmd, arr.anchorX, arr.anchorY, arr.anchorZ);
   const ucs::Point2D cursorLocal = ucs::WorldToPlane(frame, ray3d::Vec3{curX, curY, cmd.uiCursorWorldZ});
   const int cols = std::max(arr.cols, 1);
-  float colSpacing = arr.colSpacing;
+  double colSpacing = arr.colSpacing;
   int rows = 1;
-  float rowSpacing = 0.f;
+  double rowSpacing = 0.0;
   if (arr.phase == APh::Rect_WaitColumnSpacing) {
-    colSpacing = static_cast<float>(cursorLocal.x);
+    colSpacing = cursorLocal.x;
   } else if (arr.phase == APh::Rect_WaitRowSpacing) {
     rows = std::max(arr.rows, 1);
-    rowSpacing = static_cast<float>(cursorLocal.y);
+    rowSpacing = cursorLocal.y;
   } else if (arr.phase != APh::Rect_WaitRows) {
     return;
   }
@@ -557,40 +557,40 @@ void AddRectangularArrayPlan(const AppCommandState& cmd, const stepengine::Array
       if (plan->instances.size() >= static_cast<size_t>(kMaxArrayPreviewInstances))
         return;
       // CommitArrayRectangular's own cell offset.
-      float dx = 0.f, dy = 0.f, dz = 0.f;
-      ArrayCellWorldDelta(cmd, arr, static_cast<float>(c) * colSpacing, static_cast<float>(r) * rowSpacing, &dx, &dy,
+      double dx = 0.0, dy = 0.0, dz = 0.0;
+      ArrayCellWorldDelta(cmd, arr, static_cast<double>(c) * colSpacing, static_cast<double>(r) * rowSpacing, &dx, &dy,
                           &dz);
       plan->instances.push_back(doc::SimilarityTransform::Translation({dx, dy, dz}));
     }
 }
 
-void AddPolarArrayPlan(const AppCommandState& cmd, const stepengine::ArraySession& arr, float curX, float curY,
+void AddPolarArrayPlan(const AppCommandState& cmd, const stepengine::ArraySession& arr, double curX, double curY,
                        CadTransformPreviewPlan* plan) {
   using APh = stepengine::ArrayPhase;
   if (arr.phase != APh::Polar_WaitAngle && arr.phase != APh::Polar_WaitRotateAnswer)
     return;
-  constexpr float kPi = 3.14159265358979323846f;
+  constexpr double kPi = 3.14159265358979323846;
   const int n = std::max(arr.itemCount, 1);
   const ray3d::Vec3 axisPoint{arr.centerX, arr.centerY, arr.centerZ};
   const ucs::Ucs ucsFrame = CadActiveUcsStorage(cmd);
   const ray3d::Vec3 axisUnit = ray3d::Normalize(ray3d::Vec3{ucsFrame.zAxis.x, ucsFrame.zAxis.y, ucsFrame.zAxis.z});
-  float fillDeg = arr.fillAngleDeg;
+  double fillDeg = arr.fillAngleDeg;
   if (arr.phase == APh::Polar_WaitAngle) {
     const ucs::Ucs centreFrame = CadWorkPlaneAnchoredAt(cmd, arr.centerX, arr.centerY, arr.centerZ);
     const ucs::Point2D lc = ucs::WorldToPlane(centreFrame, ray3d::Vec3{curX, curY, cmd.uiCursorWorldZ});
-    fillDeg = std::atan2(static_cast<float>(lc.y), static_cast<float>(lc.x)) * (180.f / kPi);
-    if (fillDeg < 0.f)
-      fillDeg += 360.f;
+    fillDeg = std::atan2(lc.y, lc.x) * (180.0 / kPi);
+    if (fillDeg < 0.0)
+      fillDeg += 360.0;
   }
   // CommitArrayPolar's own step and per-item transform.
-  const bool fullTurn = std::fabs(std::fmod(fillDeg, 360.f)) < 1e-3f;
-  const float fillRad = fillDeg * (kPi / 180.f);
-  const float step =
-      (n <= 1) ? 0.f : (fullTurn ? fillRad / static_cast<float>(n) : fillRad / static_cast<float>(n - 1));
+  const bool fullTurn = std::fabs(std::fmod(fillDeg, 360.0)) < 1e-3;
+  const double fillRad = fillDeg * (kPi / 180.0);
+  const double step =
+      (n <= 1) ? 0.0 : (fullTurn ? fillRad / static_cast<double>(n) : fillRad / static_cast<double>(n - 1));
   const int count = std::min(n, kMaxArrayPreviewInstances + 1);
   const ray3d::Vec3 anchor{arr.anchorX, arr.anchorY, arr.anchorZ};
   for (int i = 1; i < count; ++i) {
-    const float ang = step * static_cast<float>(i);
+    const double ang = step * static_cast<double>(i);
     if (arr.rotateItems) {
       plan->instances.push_back(doc::SimilarityTransform::RotationAboutAxis(axisPoint, axisUnit, ang));
     } else {
@@ -640,7 +640,7 @@ int CopyFeatureLineTransformed(DrawingContent& dst, const DrawingContent& src, i
 
 }  // namespace
 
-bool CadActiveTransformPreviewPlan(const AppCommandState& cmd, float curX, float curY, CadTransformPreviewPlan* plan) {
+bool CadActiveTransformPreviewPlan(const AppCommandState& cmd, double curX, double curY, CadTransformPreviewPlan* plan) {
   if (!plan)
     return false;
   *plan = CadTransformPreviewPlan{};
@@ -671,7 +671,7 @@ bool CadActiveTransformPreviewPlan(const AppCommandState& cmd, float curX, float
     return !plan->instances.empty();
   }
   if (const auto* ss = cmd.sessionAs<stepengine::ScaleSession>()) {
-    float sc = 1.f;
+    double sc = 1.0;
     if (ss->phase != MP::NeedDestination || !CadScalePreviewFactor(cmd, curX, curY, &sc))
       return false;
     plan->op = EntityOp::Scale;
@@ -681,7 +681,7 @@ bool CadActiveTransformPreviewPlan(const AppCommandState& cmd, float curX, float
   if (const auto* ms = cmd.sessionAs<stepengine::MirrorSession>()) {
     if (ms->phase != MirP::NeedP2 && ms->phase != MirP::NeedEraseAnswer)
       return false;
-    float x1 = ms->p2X, y1 = ms->p2Y, z1 = ms->p2Z;
+    double x1 = ms->p2X, y1 = ms->p2Y, z1 = ms->p2Z;
     if (ms->phase == MirP::NeedP2) {
       // MirrorSession::onViewportPick: ORTHO locks the line, at the commit elevation.
       x1 = curX;
@@ -729,14 +729,14 @@ bool CadGizmoDragPreviewPlan(const AppCommandState& cmd, CadTransformPreviewPlan
     // ApplyUniformScaleAboutBase takes the base point and the factor as float.
     plan->op = EntityOp::Scale;
     plan->instances.push_back(SimT::UniformScale(
-        {static_cast<float>(anchor.x), static_cast<float>(anchor.y), static_cast<float>(anchor.z)},
-        static_cast<float>(d)));
+        {anchor.x, anchor.y, anchor.z},
+        static_cast<double>(d)));
   } else {
     // ApplyTranslationToSelection takes the displacement as float.
     const ray3d::Vec3 mv = cmd.gizmoDragVec;
     plan->op = EntityOp::Move;
     plan->instances.push_back(
-        SimT::Translation({static_cast<float>(mv.x), static_cast<float>(mv.y), static_cast<float>(mv.z)}));
+        SimT::Translation({mv.x, mv.y, mv.z}));
   }
   return plan->instances.back().valid();
 }
@@ -820,7 +820,7 @@ void BuildCadTransformPreviewScratch(const AppCommandState& cmd, const CadTransf
   }
 }
 
-bool BuildCadStretchPreviewScratch(const AppCommandState& cmd, float curX, float curY,
+bool BuildCadStretchPreviewScratch(const AppCommandState& cmd, double curX, double curY,
                                    CadTransformPreviewScratch* out) {
   const auto* ss = cmd.sessionAs<stepengine::StretchSession>();
   if (!out || !ss || ss->phase != stepengine::ModifyPhase::NeedDestination)
@@ -830,9 +830,9 @@ bool BuildCadStretchPreviewScratch(const AppCommandState& cmd, float curX, float
   out->cached.clear();
   out->source = &cmd.drawing;
   // StretchSession::onViewportPick: the displacement from the base point, with the commit's elevation.
-  const float dx = curX - ss->baseX;
-  const float dy = curY - ss->baseY;
-  const float dz = CadCommitElevation(cmd) - ss->baseZ;
+  const double dx = curX - ss->baseX;
+  const double dy = curY - ss->baseY;
+  const double dz = CadCommitElevation(cmd) - ss->baseZ;
   const doc::StretchWindow w =
       CadStretchWindow(cmd, dx, dy, dz, ss->rectMnX, ss->rectMxX, ss->rectMnY, ss->rectMxY, ss->rectInUcsPlane);
   const doc::SimilarityTransform asIs = doc::SimilarityTransform::Translation({0.0, 0.0, 0.0});

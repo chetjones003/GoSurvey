@@ -53,10 +53,10 @@
 /// construction distinguishes a closed loop's "which side did you mean" (D-2026-08-24-g), the same
 /// reasoning LENGTHEN/EXTEND already exclude Circle for. Every other kind refused with a stated
 /// reason (REQ-201).
-static bool FilletEligibility(const AppCommandState& st, const SelectedEntity& e, float pickX, float pickY,
+static bool FilletEligibility(const AppCommandState& st, const SelectedEntity& e, double pickX, double pickY,
                               int* outPolySeg, std::vector<std::string>& log) {
   using T = SelectedEntity::Type;
-  constexpr float kTwoPi = 6.28318530717958647692f;
+  constexpr double kTwoPi = 6.28318530717958647692;
   *outPolySeg = -1;
   switch (e.type) {
   case T::LineSeg:
@@ -65,7 +65,7 @@ static bool FilletEligibility(const AppCommandState& st, const SelectedEntity& e
     if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4f) {
+    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4) {
       log.push_back("FILLET — 1 full-circle arc ignored: fillet needs a curve with a definite tangent "
                     "side. Pick a line, non-full arc, or polyline segment.");
       return false;
@@ -85,15 +85,15 @@ static bool FilletEligibility(const AppCommandState& st, const SelectedEntity& e
         static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
     const int numEdges = closed ? numVerts : (numVerts - 1);
     int bestSeg = 0;
-    float bestD = -1.f;
+    double bestD = -1.0;
     for (int e2 = 0; e2 < numEdges; ++e2) {
       const int viA = v0 + e2, viB = v0 + ((e2 + 1) % numVerts);
       const size_t a3 = static_cast<size_t>(viA), b3 = static_cast<size_t>(viB);
-      float qx = 0.f, qy = 0.f;
-      ClosestPointOnSegment(static_cast<float>(st.drawing.vertex(a3).x), static_cast<float>(st.drawing.vertex(a3).y), static_cast<float>(st.drawing.vertex(b3).x),
-                            static_cast<float>(st.drawing.vertex(b3).y), pickX, pickY, &qx, &qy);
-      const float d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
-      if (bestD < 0.f || d < bestD) {
+      double qx = 0.0, qy = 0.0;
+      ClosestPointOnSegment(st.drawing.vertex(a3).x, st.drawing.vertex(a3).y, st.drawing.vertex(b3).x,
+                            static_cast<double>(st.drawing.vertex(b3).y), pickX, pickY, &qx, &qy);
+      const double d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
+      if (bestD < 0.0 || d < bestD) {
         bestD = d;
         bestSeg = e2;
       }
@@ -124,12 +124,12 @@ static bool BuildFilletCurveFromEntity(const AppCommandState& st, const Selected
     if (k >= st.drawing.lineCount())
       return false;
     out->isLine = true;
-    out->ax = static_cast<float>(st.drawing.line(k).x0);
-    out->ay = static_cast<float>(st.drawing.line(k).y0);
-    out->az0 = static_cast<float>(st.drawing.line(k).z0);
-    out->bx = static_cast<float>(st.drawing.line(k).x1);
-    out->by = static_cast<float>(st.drawing.line(k).y1);
-    out->az1 = static_cast<float>(st.drawing.line(k).z1);
+    out->ax = st.drawing.line(k).x0;
+    out->ay = st.drawing.line(k).y0;
+    out->az0 = st.drawing.line(k).z0;
+    out->bx = st.drawing.line(k).x1;
+    out->by = st.drawing.line(k).y1;
+    out->az1 = st.drawing.line(k).z1;
     return true;
   }
   if (e.type == T::Arc) {
@@ -137,9 +137,9 @@ static bool BuildFilletCurveFromEntity(const AppCommandState& st, const Selected
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
     out->isLine = false;
-    out->cx = static_cast<float>(a.cx);
-    out->cy = static_cast<float>(a.cy);
-    out->r = static_cast<float>(a.r);
+    out->cx = a.cx;
+    out->cy = a.cy;
+    out->r = a.r;
     return true;
   }
   if (e.type == T::Polyline) {
@@ -154,10 +154,10 @@ static bool BuildFilletCurveFromEntity(const AppCommandState& st, const Selected
     if (b3 >= st.drawing.vertexCount())
       return false;
     out->isLine = true;
-    out->ax = static_cast<float>(st.drawing.vertex(a3).x);
-    out->ay = static_cast<float>(st.drawing.vertex(a3).y);
-    out->bx = static_cast<float>(st.drawing.vertex(b3).x);
-    out->by = static_cast<float>(st.drawing.vertex(b3).y);
+    out->ax = st.drawing.vertex(a3).x;
+    out->ay = st.drawing.vertex(a3).y;
+    out->bx = st.drawing.vertex(b3).x;
+    out->by = st.drawing.vertex(b3).y;
     return true;
   }
   return false;
@@ -179,18 +179,18 @@ static bool BuildFilletCurveFromEntity(const AppCommandState& st, const Selected
 /// its own start/end points the same way LENGTHEN/EXTEND already do. Polyline is not checked here —
 /// Case B already restricts it to a segment's own free end (no meaningful "swap" to detect the same
 /// way), and Case A's shared-vertex splice has no near/far selection to swap in the first place.
-static bool FilletRadiusFitsCurve(const AppCommandState& st, const SelectedEntity& e, float p0x, float p0y,
-                                  float tangentX, float tangentY) {
+static bool FilletRadiusFitsCurve(const AppCommandState& st, const SelectedEntity& e, double p0x, double p0y,
+                                  double tangentX, double tangentY) {
   using T = SelectedEntity::Type;
   if (e.type == T::LineSeg) {
     const size_t k = static_cast<size_t>(e.index);
     if (k >= st.drawing.lineCount())
       return true;  // let the mutation itself refuse for real on a bad index
-    const float x0 = static_cast<float>(st.drawing.line(k).x0), y0 = static_cast<float>(st.drawing.line(k).y0);
-    const float x1 = static_cast<float>(st.drawing.line(k).x1), y1 = static_cast<float>(st.drawing.line(k).y1);
+    const double x0 = st.drawing.line(k).x0, y0 = st.drawing.line(k).y0;
+    const double x1 = st.drawing.line(k).x1, y1 = st.drawing.line(k).y1;
     const bool nearIsFirst = NearerToFirstPoint(p0x, p0y, x0, y0, x1, y1);
-    const float nearX = nearIsFirst ? x0 : x1, nearY = nearIsFirst ? y0 : y1;
-    const float farX = nearIsFirst ? x1 : x0, farY = nearIsFirst ? y1 : y0;
+    const double nearX = nearIsFirst ? x0 : x1, nearY = nearIsFirst ? y0 : y1;
+    const double farX = nearIsFirst ? x1 : x0, farY = nearIsFirst ? y1 : y0;
     return FilletPointWithinSpan(nearX, nearY, farX, farY, tangentX, tangentY);
   }
   // Arc: not checked (returns true unconditionally) — the reported bug and its fix are both
@@ -203,15 +203,15 @@ static bool FilletRadiusFitsCurve(const AppCommandState& st, const SelectedEntit
 /// different entity). Trims/extends `e` (at `polySeg` if Polyline) to `tangentX,tangentY` by
 /// converting it into LENGTHEN's own `newLength` currency and calling ApplyLengthenToLine/ToArc/
 /// ToPolylineEnd UNCHANGED — REQ-103's own stated reuse chain, never re-derived.
-static bool ApplyFilletTrimSingle(AppCommandState& st, const SelectedEntity& e, int polySeg, float tangentX,
-                                  float tangentY, std::vector<std::string>& log) {
+static bool ApplyFilletTrimSingle(AppCommandState& st, const SelectedEntity& e, int polySeg, double tangentX,
+                                  double tangentY, std::vector<std::string>& log) {
   using T = SelectedEntity::Type;
   if (e.type == T::LineSeg) {
     const size_t k = static_cast<size_t>(e.index);
     if (k >= st.drawing.lineCount())
       return false;
-    const float x0 = static_cast<float>(st.drawing.line(k).x0), y0 = static_cast<float>(st.drawing.line(k).y0);
-    const float x1 = static_cast<float>(st.drawing.line(k).x1), y1 = static_cast<float>(st.drawing.line(k).y1);
+    const double x0 = st.drawing.line(k).x0, y0 = st.drawing.line(k).y0;
+    const double x1 = st.drawing.line(k).x1, y1 = st.drawing.line(k).y1;
     // Which end moves is decided by nearness to the TANGENT POINT, not the pick — unlike LENGTHEN,
     // where the pick directly names the end to change, FILLET's pick only disambiguates which
     // corner/candidate solution to build (SolveFilletCenter); a pick anywhere along the KEPT
@@ -220,8 +220,8 @@ static bool ApplyFilletTrimSingle(AppCommandState& st, const SelectedEntity& e, 
     // fixed (a pick at a line's own midpoint tied under the pick-based rule and moved the wrong,
     // far end, refusing the trim outright; fillet-lines-basic.txt's Part B caught it).
     const bool nearFirst = NearerToFirstPoint(tangentX, tangentY, x0, y0, x1, y1);
-    const float fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
-    const float newLength = std::hypot(tangentX - fixedX, tangentY - fixedY);
+    const double fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
+    const double newLength = std::hypot(tangentX - fixedX, tangentY - fixedY);
     // pushUndo=false: HandleFilletViewportPick already pushed ONE "Fillet" snapshot covering both
     // curves' trims plus the arc — REQ-103's "one undo step per fillet" (a real bug this fixed,
     // caught by fillet-lines-basic.txt's UNDO/REDO round-trip: 3 pushes made 1 UNDO only partially
@@ -232,13 +232,13 @@ static bool ApplyFilletTrimSingle(AppCommandState& st, const SelectedEntity& e, 
     if (e.index < 0 || static_cast<size_t>(e.index) >= st.drawing.userArcs.size())
       return false;
     const CadArc& a = st.drawing.userArcs[static_cast<size_t>(e.index)];
-    const float sx = static_cast<float>(a.cx + a.r * std::cos(a.startRad));
-    const float sy = static_cast<float>(a.cy + a.r * std::sin(a.startRad));
-    const float ex = static_cast<float>(a.cx + a.r * std::cos(a.startRad + a.sweepRad));
-    const float ey = static_cast<float>(a.cy + a.r * std::sin(a.startRad + a.sweepRad));
+    const double sx = a.cx + a.r * std::cos(a.startRad);
+    const double sy = a.cy + a.r * std::sin(a.startRad);
+    const double ex = a.cx + a.r * std::cos(a.startRad + a.sweepRad);
+    const double ey = a.cy + a.r * std::sin(a.startRad + a.sweepRad);
     const bool nearFirst = NearerToFirstPoint(tangentX, tangentY, sx, sy, ex, ey);  // see the Line branch's comment
-    const float newLength =
-        FilletArcTangentPointToNewLength(static_cast<float>(a.cx), static_cast<float>(a.cy), static_cast<float>(a.r), a.startRad, a.sweepRad, nearFirst, tangentX, tangentY);
+    const double newLength =
+        FilletArcTangentPointToNewLength(a.cx, a.cy, a.r, a.startRad, a.sweepRad, nearFirst, tangentX, tangentY);
     return ApplyLengthenToArc(st, e.index, nearFirst, newLength, log, false);
   }
   if (e.type == T::Polyline) {
@@ -257,12 +257,12 @@ static bool ApplyFilletTrimSingle(AppCommandState& st, const SelectedEntity& e, 
     const size_t mIdx = static_cast<size_t>(movingVi), fIdx = static_cast<size_t>(fixedVi);
     if (mIdx >= st.drawing.vertexCount() || fIdx >= st.drawing.vertexCount())
       return false;
-    const float fx = static_cast<float>(st.drawing.vertex(fIdx).x), fy = static_cast<float>(st.drawing.vertex(fIdx).y);
-    const float mx = static_cast<float>(st.drawing.vertex(mIdx).x), my = static_cast<float>(st.drawing.vertex(mIdx).y);
-    const float oldSegLen = std::hypot(mx - fx, my - fy);
-    const float newSegLen = std::hypot(tangentX - fx, tangentY - fy);
-    const float curTotal = PolylineOpenLengthOf(st, pi);
-    const float newLength = curTotal - oldSegLen + newSegLen;
+    const double fx = st.drawing.vertex(fIdx).x, fy = st.drawing.vertex(fIdx).y;
+    const double mx = st.drawing.vertex(mIdx).x, my = st.drawing.vertex(mIdx).y;
+    const double oldSegLen = std::hypot(mx - fx, my - fy);
+    const double newSegLen = std::hypot(tangentX - fx, tangentY - fy);
+    const double curTotal = PolylineOpenLengthOf(st, pi);
+    const double newLength = curTotal - oldSegLen + newSegLen;
     return ApplyLengthenToPolylineEnd(st, pi, nearFirst, newLength, log, false);  // see the Line branch's comment
   }
   return false;
@@ -273,8 +273,8 @@ static bool ApplyFilletTrimSingle(AppCommandState& st, const SelectedEntity& e, 
 /// points (radius > ~0) or moves it to the single intersection point (radius ~0, vertex count
 /// unchanged), via \ref ReplacePolylineVerts, and inserts a fresh Arc entity for the corner
 /// (radius > ~0 only).
-static bool ApplyFilletPolylineCorner(AppCommandState& st, int pi, int edgeA, int edgeB, float radius,
-                                      float pick1X, float pick1Y, float pick2X, float pick2Y,
+static bool ApplyFilletPolylineCorner(AppCommandState& st, int pi, int edgeA, int edgeB, double radius,
+                                      double pick1X, double pick1Y, double pick2X, double pick2Y,
                                       std::vector<std::string>& log) {
   if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
     return false;
@@ -310,23 +310,23 @@ static bool ApplyFilletPolylineCorner(AppCommandState& st, int pi, int edgeA, in
   }
   const int otherBVi = (bVi0 == sharedVi) ? bVi1 : bVi0;
 
-  auto readVert = [&](int vi, float* x, float* y) {
-    *x = static_cast<float>(st.drawing.vertex(vi).x);
-    *y = static_cast<float>(st.drawing.vertex(vi).y);
+  auto readVert = [&](int vi, double* x, double* y) {
+    *x = st.drawing.vertex(vi).x;
+    *y = st.drawing.vertex(vi).y;
   };
   auto vertZ = [&](int vi) { return st.drawing.vertex(vi).z; };
   // A tangent point lies ON one of the two segments meeting at the corner, so its elevation is the
   // interpolation between that segment's ends (issue 01). Flat polylines - the ordinary case - get
   // the shared elevation from this either way; a sloped one now gets the right answer instead of 0.
-  auto zOnSegTo = [&](int fromVi, int toVi, float px, float py) {
-    float fx = 0.f, fy = 0.f, tx = 0.f, ty = 0.f;
+  auto zOnSegTo = [&](int fromVi, int toVi, double px, double py) {
+    double fx = 0.0, fy = 0.0, tx = 0.0, ty = 0.0;
     readVert(fromVi, &fx, &fy);
     readVert(toVi, &tx, &ty);
-    const float len = std::hypot(tx - fx, ty - fy);
-    const float t = (len > 1e-9f) ? (std::hypot(px - fx, py - fy) / len) : 0.f;
+    const double len = std::hypot(tx - fx, ty - fy);
+    const double t = (len > 1e-9) ? (std::hypot(px - fx, py - fy) / len) : 0.0;
     return vertZ(fromVi) + (vertZ(toVi) - vertZ(fromVi)) * t;
   };
-  float sharedX = 0.f, sharedY = 0.f, otherAX = 0.f, otherAY = 0.f, otherBX = 0.f, otherBY = 0.f;
+  double sharedX = 0.0, sharedY = 0.0, otherAX = 0.0, otherAY = 0.0, otherBX = 0.0, otherBY = 0.0;
   readVert(sharedVi, &sharedX, &sharedY);
   readVert(otherAVi, &otherAX, &otherAY);
   readVert(otherBVi, &otherBX, &otherBY);
@@ -344,51 +344,51 @@ static bool ApplyFilletPolylineCorner(AppCommandState& st, int pi, int edgeA, in
   curveB.bx = otherBX;
   curveB.by = otherBY;
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.0, cy = 0.0;
   if (!SolveFilletCenter(curveA, curveB, radius, pick1X, pick1Y, pick2X, pick2Y, &cx, &cy)) {
     log.push_back("FILLET — no valid tangent arc exists for that radius at that corner; refused.");
     return false;
   }
-  float tAx = 0.f, tAy = 0.f, tBx = 0.f, tBy = 0.f;
+  double tAx = 0.0, tAy = 0.0, tBx = 0.0, tBy = 0.0;
   FilletTangentPointOnLine(curveA, cx, cy, &tAx, &tAy);
   FilletTangentPointOnLine(curveB, cx, cy, &tBx, &tBy);
 
   const int sharedLocal = sharedVi - v0;
   const int otherALocal = otherAVi - v0;
   const bool aIsIncoming = (otherALocal == (sharedLocal - 1 + numVerts) % numVerts);
-  const float inTx = aIsIncoming ? tAx : tBx, inTy = aIsIncoming ? tAy : tBy;
-  const float outTx = aIsIncoming ? tBx : tAx, outTy = aIsIncoming ? tBy : tAy;
-  const bool radiusIsZero = radius < 1e-4f;
+  const double inTx = aIsIncoming ? tAx : tBx, inTy = aIsIncoming ? tAy : tBy;
+  const double outTx = aIsIncoming ? tBx : tAx, outTy = aIsIncoming ? tBy : tAy;
+  const bool radiusIsZero = radius < 1e-4;
 
   const int inNeighbourVi = aIsIncoming ? otherAVi : otherBVi;
   const int outNeighbourVi = aIsIncoming ? otherBVi : otherAVi;
-  const float inTz = static_cast<float>(zOnSegTo(sharedVi, inNeighbourVi, inTx, inTy));
-  const float outTz = static_cast<float>(zOnSegTo(sharedVi, outNeighbourVi, outTx, outTy));
+  const double inTz = zOnSegTo(sharedVi, inNeighbourVi, inTx, inTy);
+  const double outTz = zOnSegTo(sharedVi, outNeighbourVi, outTx, outTy);
   std::vector<PolyVert> newXY;
   newXY.reserve(static_cast<size_t>(numVerts) + 1);
   for (int vi = v0; vi < v1; ++vi) {
     if (vi - v0 == sharedLocal) {
       if (radiusIsZero) {
-        newXY.push_back({cx, cy, static_cast<float>(vertZ(sharedVi))});
+        newXY.push_back({cx, cy, vertZ(sharedVi)});
       } else {
         newXY.push_back({inTx, inTy, inTz});
         newXY.push_back({outTx, outTy, outTz});
       }
     } else {
-      float x = 0.f, y = 0.f;
+      double x = 0.0, y = 0.0;
       readVert(vi, &x, &y);
-      newXY.push_back({x, y, static_cast<float>(vertZ(vi))});
+      newXY.push_back({x, y, vertZ(vi)});
     }
   }
 
   PushUndoSnapshot(st, "Fillet");
   ReplacePolylineVerts(st, pi, newXY);
   if (!radiusIsZero) {
-    constexpr float kPi = 3.14159265358979323846f;
-    constexpr float kTwoPi = 6.28318530717958647692f;
-    const float thetaIn = std::atan2(inTy - cy, inTx - cx);
-    const float thetaOut = std::atan2(outTy - cy, outTx - cx);
-    float sweep = FilletCcwAngleDelta(thetaIn, thetaOut);
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const double thetaIn = std::atan2(inTy - cy, inTx - cx);
+    const double thetaOut = std::atan2(outTy - cy, outTx - cx);
+    double sweep = FilletCcwAngleDelta(thetaIn, thetaOut);
     if (sweep > kPi)
       sweep -= kTwoPi;
     CadArc arc{};
@@ -401,7 +401,7 @@ static bool ApplyFilletPolylineCorner(AppCommandState& st, int pi, int edgeA, in
     // normal no accepted requirement asks for (REQ-057 / ADR-025). The two tangent points are equal
     // on a level polyline, which is the ordinary case and is then exact; where they differ the
     // midpoint is the closest a single-elevation arc can come. Before this it was 0 regardless.
-    arc.z = 0.5f * (inTz + outTz);
+    arc.z = 0.5 * (inTz + outTz);
     st.drawing.userArcs.push_back(arc);
     st.drawing.userArcAttrs.push_back(MakeNewEntityAttrs(st));
   }
@@ -464,8 +464,8 @@ static bool ReadFillet3DCurve(const AppCommandState& st, const SelectedEntity& e
 /// world XYZ. Two curves with no common plane at all (true skew lines) are refused by name (REQ-201):
 /// there is no single correct arc for them, and guessing one silently would be worse than refusing.
 static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1, int polySeg1,
-                                   const SelectedEntity& e2, int polySeg2, float pick1X, float pick1Y,
-                                   const ray3d::Ray& pick1Ray, float pick2X, float pick2Y,
+                                   const SelectedEntity& e2, int polySeg2, double pick1X, double pick1Y,
+                                   const ray3d::Ray& pick1Ray, double pick2X, double pick2Y,
                                    const ray3d::Ray* pick2Ray, std::vector<std::string>& log) {
   Fillet3DCurve curve1, curve2;
   if (!ReadFillet3DCurve(st, e1, polySeg1, &curve1) || !ReadFillet3DCurve(st, e2, polySeg2, &curve2))
@@ -502,20 +502,20 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
   const ucs::Point2D pb1 = ucs::WorldToPlane(frame, b1);
   FilletCurve c1{}, c2{};
   c1.isLine = true;
-  c1.ax = static_cast<float>(pa0.x);
-  c1.ay = static_cast<float>(pa0.y);
-  c1.bx = static_cast<float>(pa1.x);
-  c1.by = static_cast<float>(pa1.y);
+  c1.ax = pa0.x;
+  c1.ay = pa0.y;
+  c1.bx = pa1.x;
+  c1.by = pa1.y;
   c2.isLine = true;
-  c2.ax = static_cast<float>(pb0.x);
-  c2.ay = static_cast<float>(pb0.y);
-  c2.bx = static_cast<float>(pb1.x);
-  c2.by = static_cast<float>(pb1.y);
+  c2.ax = pb0.x;
+  c2.ay = pb0.y;
+  c2.bx = pb1.x;
+  c2.by = pb1.y;
 
   // The 2D pick points only disambiguate which candidate solution to use; the nearest point on
   // each line (in its own WORLD XY projection) is guaranteed to lie on that line, hence exactly on
   // the shared plane — project that instead of the raw 2D pick.
-  auto nearestOnLine = [](const ray3d::Vec3& p0, const ray3d::Vec3& p1, float px, float py) -> ray3d::Vec3 {
+  auto nearestOnLine = [](const ray3d::Vec3& p0, const ray3d::Vec3& p1, double px, double py) -> ray3d::Vec3 {
     const double vx = p1.x - p0.x, vy = p1.y - p0.y;
     const double len2 = vx * vx + vy * vy;
     if (len2 < 1e-18)
@@ -548,7 +548,7 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
   // a Polyline moves its already-known free-end vertex (\ref ReadFillet3DCurve) — there is no
   // "nearer of two ends" choice there, since the other end is a shared interior vertex Case B never
   // lets this touch.
-  auto trimCurveTo3D = [&](const SelectedEntity& e, const Fillet3DCurve& curve, float tx2d, float ty2d) -> bool {
+  auto trimCurveTo3D = [&](const SelectedEntity& e, const Fillet3DCurve& curve, double tx2d, double ty2d) -> bool {
     const ray3d::Vec3 t3d = ucs::PlaneToWorld(frame, ucs::Point2D{tx2d, ty2d});
     if (curve.isPolyline) {
       if (curve.viA < 0 || curve.viB < 0)
@@ -559,24 +559,24 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
       // only the corner this fillet is actually rounding can).
       const ucs::Point2D pp0 = ucs::WorldToPlane(frame, curve.p0);
       const ucs::Point2D pp1b = ucs::WorldToPlane(frame, curve.p1);
-      const float d0 = (tx2d - static_cast<float>(pp0.x)) * (tx2d - static_cast<float>(pp0.x)) +
-                       (ty2d - static_cast<float>(pp0.y)) * (ty2d - static_cast<float>(pp0.y));
-      const float d1 = (tx2d - static_cast<float>(pp1b.x)) * (tx2d - static_cast<float>(pp1b.x)) +
-                       (ty2d - static_cast<float>(pp1b.y)) * (ty2d - static_cast<float>(pp1b.y));
+      const double d0 = (tx2d - static_cast<double>(pp0.x)) * (tx2d - static_cast<double>(pp0.x)) +
+                       (ty2d - static_cast<double>(pp0.y)) * (ty2d - static_cast<double>(pp0.y));
+      const double d1 = (tx2d - static_cast<double>(pp1b.x)) * (tx2d - static_cast<double>(pp1b.x)) +
+                       (ty2d - static_cast<double>(pp1b.y)) * (ty2d - static_cast<double>(pp1b.y));
       const bool nearFirst = d0 <= d1;
       const int movingVi = nearFirst ? curve.viA : curve.viB;
       const size_t k = static_cast<size_t>(movingVi);
       if (k >= st.drawing.vertexCount())
         return false;
       const ray3d::Vec3 fixed = nearFirst ? curve.p1 : curve.p0;
-      const float newLen = static_cast<float>(ray3d::Length(ray3d::Sub(t3d, fixed)));
-      if (!(newLen > 1e-6f)) {
+      const double newLen = ray3d::Length(ray3d::Sub(t3d, fixed));
+      if (!(newLen > 1e-6)) {
         log.push_back("FILLET — that would collapse a polyline segment to zero length; refused.");
         return false;
       }
-      st.drawing.vertexComponent(k, CadVertexComponent::X) = static_cast<float>(t3d.x);
-      st.drawing.vertexComponent(k, CadVertexComponent::Y) = static_cast<float>(t3d.y);
-      st.drawing.vertexComponent(k, CadVertexComponent::Z) = static_cast<float>(t3d.z);
+      st.drawing.vertexComponent(k, CadVertexComponent::X) = t3d.x;
+      st.drawing.vertexComponent(k, CadVertexComponent::Y) = t3d.y;
+      st.drawing.vertexComponent(k, CadVertexComponent::Z) = t3d.z;
       return true;
     }
     const size_t k = static_cast<size_t>(e.index);
@@ -584,25 +584,25 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
       return false;
     const ucs::Point2D pp0 = ucs::WorldToPlane(frame, curve.p0);
     const ucs::Point2D pp1b = ucs::WorldToPlane(frame, curve.p1);
-    const float d0 = (tx2d - static_cast<float>(pp0.x)) * (tx2d - static_cast<float>(pp0.x)) +
-                     (ty2d - static_cast<float>(pp0.y)) * (ty2d - static_cast<float>(pp0.y));
-    const float d1 = (tx2d - static_cast<float>(pp1b.x)) * (tx2d - static_cast<float>(pp1b.x)) +
-                     (ty2d - static_cast<float>(pp1b.y)) * (ty2d - static_cast<float>(pp1b.y));
+    const double d0 = (tx2d - static_cast<double>(pp0.x)) * (tx2d - static_cast<double>(pp0.x)) +
+                     (ty2d - static_cast<double>(pp0.y)) * (ty2d - static_cast<double>(pp0.y));
+    const double d1 = (tx2d - static_cast<double>(pp1b.x)) * (tx2d - static_cast<double>(pp1b.x)) +
+                     (ty2d - static_cast<double>(pp1b.y)) * (ty2d - static_cast<double>(pp1b.y));
     const bool nearFirst = d0 <= d1;
-    const float newLen =
-        static_cast<float>(ray3d::Length(ray3d::Sub(t3d, nearFirst ? curve.p1 : curve.p0)));
-    if (!(newLen > 1e-6f)) {
+    const double newLen =
+        static_cast<double>(ray3d::Length(ray3d::Sub(t3d, nearFirst ? curve.p1 : curve.p0)));
+    if (!(newLen > 1e-6)) {
       log.push_back("FILLET — that would collapse a line to zero length; refused.");
       return false;
     }
     if (nearFirst) {
-      st.drawing.lineComponent(k, CadLineComponent::X0) = static_cast<float>(t3d.x);
-      st.drawing.lineComponent(k, CadLineComponent::Y0) = static_cast<float>(t3d.y);
-      st.drawing.lineComponent(k, CadLineComponent::Z0) = static_cast<float>(t3d.z);
+      st.drawing.lineComponent(k, CadLineComponent::X0) = t3d.x;
+      st.drawing.lineComponent(k, CadLineComponent::Y0) = t3d.y;
+      st.drawing.lineComponent(k, CadLineComponent::Z0) = t3d.z;
     } else {
-      st.drawing.lineComponent(k, CadLineComponent::X1) = static_cast<float>(t3d.x);
-      st.drawing.lineComponent(k, CadLineComponent::Y1) = static_cast<float>(t3d.y);
-      st.drawing.lineComponent(k, CadLineComponent::Z1) = static_cast<float>(t3d.z);
+      st.drawing.lineComponent(k, CadLineComponent::X1) = t3d.x;
+      st.drawing.lineComponent(k, CadLineComponent::Y1) = t3d.y;
+      st.drawing.lineComponent(k, CadLineComponent::Z1) = t3d.z;
     }
     return true;
   };
@@ -616,7 +616,7 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
   // exact 180-degree sweep hid it, since a reflection through the centre lands on the same point in
   // ANY consistently-handed frame sharing that centre and normal, but a partial sweep does not).
   auto addArc3D = [&](const ray3d::Vec3& c3d, const ray3d::Vec3& startWorld, const ray3d::Vec3& endWorld,
-                      float r) -> bool {
+                      double r) -> bool {
     ucs::Ucs canon{};
     if (!ucs::FromNormal(c3d, frame.zAxis, &canon)) {
       log.push_back("FILLET — could not orient the fillet arc's plane; refused.");
@@ -624,41 +624,41 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
     }
     const ucs::Point2D sLocal = ucs::WorldToPlane(canon, startWorld);
     const ucs::Point2D eLocal = ucs::WorldToPlane(canon, endWorld);
-    constexpr float kPi = 3.14159265358979323846f;
-    constexpr float kTwoPi = 6.28318530717958647692f;
-    const float thetaA = std::atan2(static_cast<float>(sLocal.y), static_cast<float>(sLocal.x));
-    const float thetaB = std::atan2(static_cast<float>(eLocal.y), static_cast<float>(eLocal.x));
-    float sweep = FilletCcwAngleDelta(thetaA, thetaB);
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const double thetaA = std::atan2(sLocal.y, sLocal.x);
+    const double thetaB = std::atan2(eLocal.y, eLocal.x);
+    double sweep = FilletCcwAngleDelta(thetaA, thetaB);
     if (sweep > kPi)
       sweep -= kTwoPi;
     CadArc arc{};
-    arc.cx = static_cast<float>(c3d.x);
-    arc.cy = static_cast<float>(c3d.y);
-    arc.z = static_cast<float>(c3d.z);
+    arc.cx = c3d.x;
+    arc.cy = c3d.y;
+    arc.z = c3d.z;
     arc.r = r;
     arc.startRad = thetaA;
     arc.sweepRad = sweep;
-    arc.nx = static_cast<float>(frame.zAxis.x);
-    arc.ny = static_cast<float>(frame.zAxis.y);
-    arc.nz = static_cast<float>(frame.zAxis.z);
+    arc.nx = frame.zAxis.x;
+    arc.ny = frame.zAxis.y;
+    arc.nz = frame.zAxis.z;
     st.drawing.userArcs.push_back(arc);
     st.drawing.userArcAttrs.push_back(MakeNewEntityAttrs(st));
     return true;
   };
 
   if (FilletLinesAreParallel(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by)) {
-    float anchorX = 0.f, anchorY = 0.f, projX = 0.f, projY = 0.f;
-    FilletParallelSemicircle(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by, static_cast<float>(pp1.x), static_cast<float>(pp1.y), &anchorX,
+    double anchorX = 0.0, anchorY = 0.0, projX = 0.0, projY = 0.0;
+    FilletParallelSemicircle(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by, pp1.x, pp1.y, &anchorX,
                              &anchorY, &projX, &projY);
-    const float semiR = 0.5f * std::hypot(projX - anchorX, projY - anchorY);
-    if (semiR < 1e-4f) {
+    const double semiR = 0.5 * std::hypot(projX - anchorX, projY - anchorY);
+    if (semiR < 1e-4) {
       log.push_back("FILLET — the two lines coincide; refused.");
       return true;
     }
     PushUndoSnapshot(st, "Fillet");
     const bool ok = !st.cornerTrimMode || trimCurveTo3D(e2, curve2, projX, projY);
     if (ok) {
-      const float cx = 0.5f * (anchorX + projX), cy = 0.5f * (anchorY + projY);
+      const double cx = 0.5 * (anchorX + projX), cy = 0.5 * (anchorY + projY);
       const ray3d::Vec3 c3d = ucs::PlaneToWorld(frame, ucs::Point2D{cx, cy});
       const ray3d::Vec3 startWorld = ucs::PlaneToWorld(frame, ucs::Point2D{anchorX, anchorY});
       const ray3d::Vec3 endWorld = ucs::PlaneToWorld(frame, ucs::Point2D{projX, projY});
@@ -671,12 +671,12 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
     return true;
   }
 
-  float cx = 0.f, cy = 0.f;
-  if (!SolveFilletCenter(c1, c2, st.filletRadius, static_cast<float>(pp1.x), static_cast<float>(pp1.y), static_cast<float>(pp2.x), static_cast<float>(pp2.y), &cx, &cy)) {
+  double cx = 0.0, cy = 0.0;
+  if (!SolveFilletCenter(c1, c2, st.filletRadius, pp1.x, pp1.y, pp2.x, pp2.y, &cx, &cy)) {
     log.push_back("FILLET — no valid tangent arc exists for that radius; refused.");
     return true;
   }
-  float t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
+  double t1x = 0.0, t1y = 0.0, t2x = 0.0, t2y = 0.0;
   FilletTangentPointOnLine(c1, cx, cy, &t1x, &t1y);
   FilletTangentPointOnLine(c2, cx, cy, &t2x, &t2y);
 
@@ -687,8 +687,8 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
   // more line than either curve actually has. Checked in the same plane-local 2D coordinates
   // everything else in this function already uses, so the existing (curve-agnostic) helpers apply
   // unchanged.
-  float p0x = 0.f, p0y = 0.f;
-  const bool haveP0 = SolveFilletCenter(c1, c2, 0.f, static_cast<float>(pp1.x), static_cast<float>(pp1.y), static_cast<float>(pp2.x), static_cast<float>(pp2.y), &p0x, &p0y);
+  double p0x = 0.0, p0y = 0.0;
+  const bool haveP0 = SolveFilletCenter(c1, c2, 0.0, pp1.x, pp1.y, pp2.x, pp2.y, &p0x, &p0y);
   if (haveP0) {
     const bool near1First = NearerToFirstPoint(p0x, p0y, c1.ax, c1.ay, c1.bx, c1.by);
     const bool near2First = NearerToFirstPoint(p0x, p0y, c2.ax, c2.ay, c2.bx, c2.by);
@@ -710,7 +710,7 @@ static bool HandleFillet3DLineLine(AppCommandState& st, const SelectedEntity& e1
     ok2 = trimCurveTo3D(e2, curve2, t2x, t2y);
   }
   if (ok1 && ok2) {
-    const bool radiusIsZero = st.filletRadius < 1e-4f;
+    const bool radiusIsZero = st.filletRadius < 1e-4;
     bool arcOk = true;
     if (!radiusIsZero) {
       const ray3d::Vec3 c3d = ucs::PlaneToWorld(frame, ucs::Point2D{cx, cy});
@@ -749,7 +749,7 @@ void StartFilletCommand(AppCommandState& st, std::vector<std::string>& log) {
   log.push_back("FILLET — select first object or [Radius/Trim] " + FilletPromptSuffix(st) + ". ESC cancels.");
 }
 
-void HandleFilletViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log,
+void HandleFilletViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log,
                               const ray3d::Ray* pickRay) {
   auto* sess = st.sessionAs<stepengine::FilletSession>();
   if (!sess)
@@ -760,7 +760,7 @@ void HandleFilletViewportPick(AppCommandState& st, float wx, float wy, std::vect
     return;
   }
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2, pickRay)) {
     log.push_back("FILLET — no object at pick.");
     return;
@@ -855,28 +855,28 @@ void HandleFilletViewportPick(AppCommandState& st, float wx, float wy, std::vect
 
     if (c1.isLine && c2.isLine &&
         FilletLinesAreParallel(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by)) {
-      float anchorX = 0.f, anchorY = 0.f, projX = 0.f, projY = 0.f;
+      double anchorX = 0.0, anchorY = 0.0, projX = 0.0, projY = 0.0;
       FilletParallelSemicircle(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by, sess->firstPickX,
                                sess->firstPickY, &anchorX, &anchorY, &projX, &projY);
-      const float semiR = 0.5f * std::hypot(projX - anchorX, projY - anchorY);
-      if (semiR < 1e-4f) {
+      const double semiR = 0.5 * std::hypot(projX - anchorX, projY - anchorY);
+      if (semiR < 1e-4) {
         log.push_back("FILLET — the two lines coincide; refused.");
       } else {
         PushUndoSnapshot(st, "Fillet");
         const bool ok = !st.cornerTrimMode || ApplyFilletTrimSingle(st, hit, polySeg, projX, projY, log);
         if (ok) {
-          const float cx = 0.5f * (anchorX + projX), cy = 0.5f * (anchorY + projY);
+          const double cx = 0.5 * (anchorX + projX), cy = 0.5 * (anchorY + projY);
           CadArc arc{};
           arc.cx = cx;
           arc.cy = cy;
           arc.r = semiR;
           arc.startRad = std::atan2(anchorY - cy, anchorX - cx);
-          arc.sweepRad = 3.14159265358979323846f;
+          arc.sweepRad = 3.14159265358979323846;
           {
             BreakPoint ba{}, bb{};
-            const float za = ClosestPointOnEntity(st, sess->firstEntity, anchorX, anchorY, &ba) ? ba.z : 0.f;
-            const float zb = ClosestPointOnEntity(st, hit, projX, projY, &bb) ? bb.z : 0.f;
-            arc.z = 0.5f * (za + zb);
+            const double za = ClosestPointOnEntity(st, sess->firstEntity, anchorX, anchorY, &ba) ? ba.z : 0.0;
+            const double zb = ClosestPointOnEntity(st, hit, projX, projY, &bb) ? bb.z : 0.0;
+            arc.z = 0.5 * (za + zb);
           }
           st.drawing.userArcs.push_back(arc);
           st.drawing.userArcAttrs.push_back(MakeNewEntityAttrs(st));
@@ -886,12 +886,12 @@ void HandleFilletViewportPick(AppCommandState& st, float wx, float wy, std::vect
         }
       }
     } else {
-      float cx = 0.f, cy = 0.f;
+      double cx = 0.0, cy = 0.0;
       if (!SolveFilletCenter(c1, c2, st.filletRadius, sess->firstPickX, sess->firstPickY, wx, wy, &cx,
                              &cy)) {
         log.push_back("FILLET — no valid tangent arc exists for that radius; refused.");
       } else {
-        float t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
+        double t1x = 0.0, t1y = 0.0, t2x = 0.0, t2y = 0.0;
         if (c1.isLine)
           FilletTangentPointOnLine(c1, cx, cy, &t1x, &t1y);
         else
@@ -901,8 +901,8 @@ void HandleFilletViewportPick(AppCommandState& st, float wx, float wy, std::vect
         else
           FilletTangentPointOnCircle(c2, cx, cy, &t2x, &t2y);
 
-        float p0x = 0.f, p0y = 0.f;
-        const bool haveP0 = SolveFilletCenter(c1, c2, 0.f, sess->firstPickX, sess->firstPickY, wx, wy, &p0x,
+        double p0x = 0.0, p0y = 0.0;
+        const bool haveP0 = SolveFilletCenter(c1, c2, 0.0, sess->firstPickX, sess->firstPickY, wx, wy, &p0x,
                                               &p0y);
         if (haveP0 &&
             (!FilletRadiusFitsCurve(st, sess->firstEntity, p0x, p0y, t1x, t1y) ||
@@ -917,13 +917,13 @@ void HandleFilletViewportPick(AppCommandState& st, float wx, float wy, std::vect
             ok2 = ApplyFilletTrimSingle(st, hit, polySeg, t2x, t2y, log);
           }
           if (ok1 && ok2) {
-            const bool radiusIsZero = st.filletRadius < 1e-4f;
+            const bool radiusIsZero = st.filletRadius < 1e-4;
             if (!radiusIsZero) {
-              constexpr float kPi = 3.14159265358979323846f;
-              constexpr float kTwoPi = 6.28318530717958647692f;
-              const float thetaA = std::atan2(t1y - cy, t1x - cx);
-              const float thetaB = std::atan2(t2y - cy, t2x - cx);
-              float sweep = FilletCcwAngleDelta(thetaA, thetaB);
+              constexpr double kPi = 3.14159265358979323846;
+              constexpr double kTwoPi = 6.28318530717958647692;
+              const double thetaA = std::atan2(t1y - cy, t1x - cx);
+              const double thetaB = std::atan2(t2y - cy, t2x - cx);
+              double sweep = FilletCcwAngleDelta(thetaA, thetaB);
               if (sweep > kPi)
                 sweep -= kTwoPi;
               CadArc arc{};
@@ -934,9 +934,9 @@ void HandleFilletViewportPick(AppCommandState& st, float wx, float wy, std::vect
               arc.sweepRad = sweep;
               {
                 BreakPoint bt1{}, bt2{};
-                const float za = ClosestPointOnEntity(st, sess->firstEntity, t1x, t1y, &bt1) ? bt1.z : 0.f;
-                const float zb = ClosestPointOnEntity(st, hit, t2x, t2y, &bt2) ? bt2.z : 0.f;
-                arc.z = 0.5f * (za + zb);
+                const double za = ClosestPointOnEntity(st, sess->firstEntity, t1x, t1y, &bt1) ? bt1.z : 0.0;
+                const double zb = ClosestPointOnEntity(st, hit, t2x, t2y, &bt2) ? bt2.z : 0.0;
+                arc.z = 0.5 * (za + zb);
               }
               st.drawing.userArcs.push_back(arc);
               st.drawing.userArcAttrs.push_back(MakeNewEntityAttrs(st));
@@ -973,7 +973,7 @@ bool HandleFilletText(AppCommandState& st, const std::string& lineIn, std::vecto
   if (sess && sess->solidAwaitingRadius) {
     double want = static_cast<double>(st.filletRadius);
     if (!line.empty()) {
-      float v = 0.f;
+      double v = 0.0;
       if (!ParseOneFloat(line, &v) || !std::isfinite(v)) {
         log.push_back("FILLET - radius must be a number. Type one, or ESC to cancel:");
         return false;
@@ -984,13 +984,13 @@ bool HandleFilletText(AppCommandState& st, const std::string& lineIn, std::vecto
       log.push_back("FILLET - specify a different radius, or ESC to cancel:");
       return true;
     }
-    st.filletRadius = static_cast<float>(want);
+    st.filletRadius = want;
     stepengine::EndSession(st);
     return true;
   }
   if (awaitingRadius) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v >= 0.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v >= 0.0) || !std::isfinite(v)) {
       log.push_back("FILLET — radius must be a non-negative finite number.");
       return false;
     }
@@ -1017,7 +1017,7 @@ bool HandleFilletText(AppCommandState& st, const std::string& lineIn, std::vecto
     double want = static_cast<double>(st.filletRadius);
     bool answered = line.empty();
     if (!line.empty()) {
-      float v = 0.f;
+      double v = 0.0;
       if (ParseOneFloat(line, &v) && std::isfinite(v)) {
         want = static_cast<double>(v);
         answered = true;
@@ -1028,7 +1028,7 @@ bool HandleFilletText(AppCommandState& st, const std::string& lineIn, std::vecto
         log.push_back("FILLET - specify a different radius, or ESC to cancel:");
         return true;
       }
-      st.filletRadius = static_cast<float>(want);
+      st.filletRadius = want;
       stepengine::EndSession(st);
       return true;
     }
@@ -1059,10 +1059,10 @@ bool HandleFilletText(AppCommandState& st, const std::string& lineIn, std::vecto
 // already accept (this codebase's two-store convention, no shared entity representation).
 // ------------------------------------------------------------------------------------------------
 
-bool PaperFilletEligibility(const PaperLayout& L, const PaperEntityRef& ref, float pickX, float pickY,
+bool PaperFilletEligibility(const PaperLayout& L, const PaperEntityRef& ref, double pickX, double pickY,
                             int* outPolySeg, std::vector<std::string>& log) {
   using T = PaperEntityRef::Type;
-  constexpr float kTwoPi = 6.28318530717958647692f;
+  constexpr double kTwoPi = 6.28318530717958647692;
   *outPolySeg = -1;
   switch (ref.type) {
   case T::Line:
@@ -1071,7 +1071,7 @@ bool PaperFilletEligibility(const PaperLayout& L, const PaperEntityRef& ref, flo
     if (ref.index < 0 || static_cast<size_t>(ref.index) >= L.paperArcs.size())
       return false;
     const CadArc& a = L.paperArcs[static_cast<size_t>(ref.index)];
-    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4f) {
+    if (std::fabs(std::fabs(a.sweepRad) - kTwoPi) < 1e-4) {
       log.push_back("FILLET — 1 full-circle arc ignored: fillet needs a curve with a definite tangent "
                     "side. Pick a line, non-full arc, or polyline segment.");
       return false;
@@ -1091,15 +1091,15 @@ bool PaperFilletEligibility(const PaperLayout& L, const PaperEntityRef& ref, flo
         static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)];
     const int numEdges = closed ? numVerts : (numVerts - 1);
     int bestSeg = 0;
-    float bestD = -1.f;
+    double bestD = -1.0;
     for (int e2 = 0; e2 < numEdges; ++e2) {
       const int viA = v0 + e2, viB = v0 + ((e2 + 1) % numVerts);
       const size_t a3 = static_cast<size_t>(viA) * 3, b3 = static_cast<size_t>(viB) * 3;
-      float qx = 0.f, qy = 0.f;
+      double qx = 0.0, qy = 0.0;
       ClosestPointOnSegment(L.paperPolyVerts[a3], L.paperPolyVerts[a3 + 1], L.paperPolyVerts[b3],
                             L.paperPolyVerts[b3 + 1], pickX, pickY, &qx, &qy);
-      const float d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
-      if (bestD < 0.f || d < bestD) {
+      const double d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
+      if (bestD < 0.0 || d < bestD) {
         bestD = d;
         bestSeg = e2;
       }
@@ -1136,9 +1136,9 @@ static bool BuildFilletCurveFromPaperEntity(const PaperLayout& L, const PaperEnt
       return false;
     const CadArc& a = L.paperArcs[static_cast<size_t>(ref.index)];
     out->isLine = false;
-    out->cx = static_cast<float>(a.cx);
-    out->cy = static_cast<float>(a.cy);
-    out->r = static_cast<float>(a.r);
+    out->cx = a.cx;
+    out->cy = a.cy;
+    out->r = a.r;
     return true;
   }
   if (ref.type == T::Polyline) {
@@ -1164,18 +1164,18 @@ static bool BuildFilletCurveFromPaperEntity(const PaperLayout& L, const PaperEnt
 
 /// Paper-space equivalent of the model-space `FilletRadiusFitsCurve` — see its own comment
 /// (D-2026-08-25-b) for the full "radius is too large" reasoning.
-static bool PaperFilletRadiusFitsCurve(const PaperLayout& L, const PaperEntityRef& ref, float p0x, float p0y,
-                                       float tangentX, float tangentY) {
+static bool PaperFilletRadiusFitsCurve(const PaperLayout& L, const PaperEntityRef& ref, double p0x, double p0y,
+                                       double tangentX, double tangentY) {
   using T = PaperEntityRef::Type;
   if (ref.type == T::Line) {
     const size_t k = static_cast<size_t>(ref.index) * 6;
     if (k + 5 >= L.paperLines.size())
       return true;
-    const float x0 = L.paperLines[k], y0 = L.paperLines[k + 1];
-    const float x1 = L.paperLines[k + 3], y1 = L.paperLines[k + 4];
+    const double x0 = L.paperLines[k], y0 = L.paperLines[k + 1];
+    const double x1 = L.paperLines[k + 3], y1 = L.paperLines[k + 4];
     const bool nearIsFirst = NearerToFirstPoint(p0x, p0y, x0, y0, x1, y1);
-    const float nearX = nearIsFirst ? x0 : x1, nearY = nearIsFirst ? y0 : y1;
-    const float farX = nearIsFirst ? x1 : x0, farY = nearIsFirst ? y1 : y0;
+    const double nearX = nearIsFirst ? x0 : x1, nearY = nearIsFirst ? y0 : y1;
+    const double farX = nearIsFirst ? x1 : x0, farY = nearIsFirst ? y1 : y0;
     return FilletPointWithinSpan(nearX, nearY, farX, farY, tangentX, tangentY);
   }
   // Arc: see the model-space FilletRadiusFitsCurve's own comment — not checked here either.
@@ -1187,31 +1187,31 @@ static bool PaperFilletRadiusFitsCurve(const PaperLayout& L, const PaperEntityRe
 /// currency. That function pushes no undo snapshot itself (unlike its model-space counterparts), so
 /// there is no double-push to guard against here, unlike the model-space `ApplyFilletTrimSingle`.
 static bool ApplyFilletTrimSingleToPaperEntity(PaperLayout* L, const PaperEntityRef& ref, int polySeg,
-                                               float tangentX, float tangentY) {
+                                               double tangentX, double tangentY) {
   using T = PaperEntityRef::Type;
   if (ref.type == T::Line) {
     const size_t k = static_cast<size_t>(ref.index) * 6;
     if (k + 5 >= L->paperLines.size())
       return false;
-    const float x0 = L->paperLines[k], y0 = L->paperLines[k + 1];
-    const float x1 = L->paperLines[k + 3], y1 = L->paperLines[k + 4];
+    const double x0 = L->paperLines[k], y0 = L->paperLines[k + 1];
+    const double x1 = L->paperLines[k + 3], y1 = L->paperLines[k + 4];
     const bool nearFirst = NearerToFirstPoint(tangentX, tangentY, x0, y0, x1, y1);  // nearest-to-TANGENT, not pick
-    const float fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
-    const float newLen = std::hypot(tangentX - fixedX, tangentY - fixedY);
-    ApplyLengthToPaperEntityMutation(L, ref, nearFirst, 0.f, newLen);
+    const double fixedX = nearFirst ? x1 : x0, fixedY = nearFirst ? y1 : y0;
+    const double newLen = std::hypot(tangentX - fixedX, tangentY - fixedY);
+    ApplyLengthToPaperEntityMutation(L, ref, nearFirst, 0.0, newLen);
     return true;
   }
   if (ref.type == T::Arc) {
     if (ref.index < 0 || static_cast<size_t>(ref.index) >= L->paperArcs.size())
       return false;
     const CadArc& a = L->paperArcs[static_cast<size_t>(ref.index)];
-    const float sx = static_cast<float>(a.cx + a.r * std::cos(a.startRad)), sy = static_cast<float>(a.cy + a.r * std::sin(a.startRad));
-    const float ex = static_cast<float>(a.cx + a.r * std::cos(a.startRad + a.sweepRad));
-    const float ey = static_cast<float>(a.cy + a.r * std::sin(a.startRad + a.sweepRad));
+    const double sx = a.cx + a.r * std::cos(a.startRad), sy = a.cy + a.r * std::sin(a.startRad);
+    const double ex = a.cx + a.r * std::cos(a.startRad + a.sweepRad);
+    const double ey = a.cy + a.r * std::sin(a.startRad + a.sweepRad);
     const bool nearFirst = NearerToFirstPoint(tangentX, tangentY, sx, sy, ex, ey);
-    const float newLen =
-        FilletArcTangentPointToNewLength(static_cast<float>(a.cx), static_cast<float>(a.cy), static_cast<float>(a.r), a.startRad, a.sweepRad, nearFirst, tangentX, tangentY);
-    ApplyLengthToPaperEntityMutation(L, ref, nearFirst, 0.f, newLen);
+    const double newLen =
+        FilletArcTangentPointToNewLength(a.cx, a.cy, a.r, a.startRad, a.sweepRad, nearFirst, tangentX, tangentY);
+    ApplyLengthToPaperEntityMutation(L, ref, nearFirst, 0.0, newLen);
     return true;
   }
   if (ref.type == T::Polyline) {
@@ -1230,16 +1230,16 @@ static bool ApplyFilletTrimSingleToPaperEntity(PaperLayout* L, const PaperEntity
     const size_t mIdx = static_cast<size_t>(movingVi) * 3, fIdx = static_cast<size_t>(fixedVi) * 3;
     if (mIdx + 1 >= L->paperPolyVerts.size() || fIdx + 1 >= L->paperPolyVerts.size())
       return false;
-    const float fx = L->paperPolyVerts[fIdx], fy = L->paperPolyVerts[fIdx + 1];
-    const float mx = L->paperPolyVerts[mIdx], my = L->paperPolyVerts[mIdx + 1];
-    const float oldSegLen = std::hypot(mx - fx, my - fy);
-    const float newSegLen = std::hypot(tangentX - fx, tangentY - fy);
-    float curTotal = 0.f;
+    const double fx = L->paperPolyVerts[fIdx], fy = L->paperPolyVerts[fIdx + 1];
+    const double mx = L->paperPolyVerts[mIdx], my = L->paperPolyVerts[mIdx + 1];
+    const double oldSegLen = std::hypot(mx - fx, my - fy);
+    const double newSegLen = std::hypot(tangentX - fx, tangentY - fy);
+    double curTotal = 0.0;
     for (int vi = v0; vi + 1 < v1; ++vi) {
       const size_t a = static_cast<size_t>(vi) * 3, b = (static_cast<size_t>(vi)+ 1) * 3;
       curTotal += std::hypot(L->paperPolyVerts[b] - L->paperPolyVerts[a], L->paperPolyVerts[b + 1] - L->paperPolyVerts[a + 1]);
     }
-    const float newLen = curTotal - oldSegLen + newSegLen;
+    const double newLen = curTotal - oldSegLen + newSegLen;
     ApplyLengthToPaperEntityMutation(L, ref, nearFirst, curTotal, newLen);
     return true;
   }
@@ -1250,7 +1250,7 @@ static bool ApplyFilletTrimSingleToPaperEntity(PaperLayout* L, const PaperEntity
 /// `ApplyFilletPolylineCorner`, using `ReplacePaperPolylineVerts` (BREAK's own paper CSR-shift
 /// helper) in place of the model store's `ReplacePolylineVerts`.
 static bool ApplyFilletPolylineCornerPaper(AppCommandState& st, PaperLayout* L, int pi, int edgeA, int edgeB,
-                                           float radius, float pick1X, float pick1Y, float pick2X, float pick2Y,
+                                           double radius, double pick1X, double pick1Y, double pick2X, double pick2Y,
                                            std::vector<std::string>& log) {
   if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L->paperPolyOffsets.size())
     return false;
@@ -1286,11 +1286,11 @@ static bool ApplyFilletPolylineCornerPaper(AppCommandState& st, PaperLayout* L, 
   }
   const int otherBVi = (bVi0 == sharedVi) ? bVi1 : bVi0;
 
-  auto readVert = [&](int vi, float* x, float* y) {
+  auto readVert = [&](int vi, double* x, double* y) {
     *x = L->paperPolyVerts[static_cast<size_t>(vi) * 3];
     *y = L->paperPolyVerts[static_cast<size_t>(vi) * 3 + 1];
   };
-  float sharedX = 0.f, sharedY = 0.f, otherAX = 0.f, otherAY = 0.f, otherBX = 0.f, otherBY = 0.f;
+  double sharedX = 0.0, sharedY = 0.0, otherAX = 0.0, otherAY = 0.0, otherBX = 0.0, otherBY = 0.0;
   readVert(sharedVi, &sharedX, &sharedY);
   readVert(otherAVi, &otherAX, &otherAY);
   readVert(otherBVi, &otherBX, &otherBY);
@@ -1308,23 +1308,23 @@ static bool ApplyFilletPolylineCornerPaper(AppCommandState& st, PaperLayout* L, 
   curveB.bx = otherBX;
   curveB.by = otherBY;
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.0, cy = 0.0;
   if (!SolveFilletCenter(curveA, curveB, radius, pick1X, pick1Y, pick2X, pick2Y, &cx, &cy)) {
     log.push_back("FILLET — no valid tangent arc exists for that radius at that corner; refused.");
     return false;
   }
-  float tAx = 0.f, tAy = 0.f, tBx = 0.f, tBy = 0.f;
+  double tAx = 0.0, tAy = 0.0, tBx = 0.0, tBy = 0.0;
   FilletTangentPointOnLine(curveA, cx, cy, &tAx, &tAy);
   FilletTangentPointOnLine(curveB, cx, cy, &tBx, &tBy);
 
   const int sharedLocal = sharedVi - v0;
   const int otherALocal = otherAVi - v0;
   const bool aIsIncoming = (otherALocal == (sharedLocal - 1 + numVerts) % numVerts);
-  const float inTx = aIsIncoming ? tAx : tBx, inTy = aIsIncoming ? tAy : tBy;
-  const float outTx = aIsIncoming ? tBx : tAx, outTy = aIsIncoming ? tBy : tAy;
-  const bool radiusIsZero = radius < 1e-4f;
+  const double inTx = aIsIncoming ? tAx : tBx, inTy = aIsIncoming ? tAy : tBy;
+  const double outTx = aIsIncoming ? tBx : tAx, outTy = aIsIncoming ? tBy : tAy;
+  const bool radiusIsZero = radius < 1e-4;
 
-  std::vector<std::pair<float, float>> newXY;
+  std::vector<std::pair<double, double>> newXY;
   newXY.reserve(static_cast<size_t>(numVerts) + 1);
   for (int vi = v0; vi < v1; ++vi) {
     if (vi - v0 == sharedLocal) {
@@ -1335,7 +1335,7 @@ static bool ApplyFilletPolylineCornerPaper(AppCommandState& st, PaperLayout* L, 
         newXY.push_back({outTx, outTy});
       }
     } else {
-      float x = 0.f, y = 0.f;
+      double x = 0.0, y = 0.0;
       readVert(vi, &x, &y);
       newXY.push_back({x, y});
     }
@@ -1344,11 +1344,11 @@ static bool ApplyFilletPolylineCornerPaper(AppCommandState& st, PaperLayout* L, 
   PushUndoSnapshot(st, "Fillet paper geometry");
   ReplacePaperPolylineVerts(L, pi, newXY);
   if (!radiusIsZero) {
-    constexpr float kPi = 3.14159265358979323846f;
-    constexpr float kTwoPi = 6.28318530717958647692f;
-    const float thetaIn = std::atan2(inTy - cy, inTx - cx);
-    const float thetaOut = std::atan2(outTy - cy, outTx - cx);
-    float sweep = FilletCcwAngleDelta(thetaIn, thetaOut);
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const double thetaIn = std::atan2(inTy - cy, inTx - cx);
+    const double thetaOut = std::atan2(outTy - cy, outTx - cx);
+    double sweep = FilletCcwAngleDelta(thetaIn, thetaOut);
     if (sweep > kPi)
       sweep -= kTwoPi;
     CadArc arc{};
@@ -1367,8 +1367,8 @@ static bool ApplyFilletPolylineCornerPaper(AppCommandState& st, PaperLayout* L, 
 }
 
 bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first, int firstPolySeg,
-                                float firstPickX, float firstPickY, const PaperEntityRef& second,
-                                int secondPolySeg, float pickX, float pickY, std::vector<std::string>& log) {
+                                double firstPickX, double firstPickY, const PaperEntityRef& second,
+                                int secondPolySeg, double pickX, double pickY, std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L)
     return false;
@@ -1422,24 +1422,24 @@ bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first
   }
 
   if (c1.isLine && c2.isLine && FilletLinesAreParallel(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by)) {
-    float anchorX = 0.f, anchorY = 0.f, projX = 0.f, projY = 0.f;
+    double anchorX = 0.0, anchorY = 0.0, projX = 0.0, projY = 0.0;
     FilletParallelSemicircle(c1.ax, c1.ay, c1.bx, c1.by, c2.ax, c2.ay, c2.bx, c2.by, firstPickX, firstPickY,
                              &anchorX, &anchorY, &projX, &projY);
-    const float semiR = 0.5f * std::hypot(projX - anchorX, projY - anchorY);
-    if (semiR < 1e-4f) {
+    const double semiR = 0.5 * std::hypot(projX - anchorX, projY - anchorY);
+    if (semiR < 1e-4) {
       log.push_back("FILLET — the two lines coincide; refused.");
       return false;
     }
     PushUndoSnapshot(st, "Fillet paper geometry");
     if (st.cornerTrimMode)
       ApplyFilletTrimSingleToPaperEntity(L, second, secondPolySeg, projX, projY);
-    const float cx = 0.5f * (anchorX + projX), cy = 0.5f * (anchorY + projY);
+    const double cx = 0.5 * (anchorX + projX), cy = 0.5 * (anchorY + projY);
     CadArc arc{};
     arc.cx = cx;
     arc.cy = cy;
     arc.r = semiR;
     arc.startRad = std::atan2(anchorY - cy, anchorX - cx);
-    arc.sweepRad = 3.14159265358979323846f;
+    arc.sweepRad = 3.14159265358979323846;
     L->paperArcs.push_back(arc);
     L->paperArcAttrs.push_back(MakeNewEntityAttrs(st));
     BumpCadGpuCache(st);
@@ -1448,12 +1448,12 @@ bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first
     return true;
   }
 
-  float cx = 0.f, cy = 0.f;
+  double cx = 0.0, cy = 0.0;
   if (!SolveFilletCenter(c1, c2, st.filletRadius, firstPickX, firstPickY, pickX, pickY, &cx, &cy)) {
     log.push_back("FILLET — no valid tangent arc exists for that radius; refused.");
     return false;
   }
-  float t1x = 0.f, t1y = 0.f, t2x = 0.f, t2y = 0.f;
+  double t1x = 0.0, t1y = 0.0, t2x = 0.0, t2y = 0.0;
   if (c1.isLine)
     FilletTangentPointOnLine(c1, cx, cy, &t1x, &t1y);
   else
@@ -1465,8 +1465,8 @@ bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first
 
   // See the model-space call site's own comment for why this needs a fresh radius-0 solve rather
   // than the offset candidate `cx,cy` above.
-  float p0x = 0.f, p0y = 0.f;
-  const bool haveP0 = SolveFilletCenter(c1, c2, 0.f, firstPickX, firstPickY, pickX, pickY, &p0x, &p0y);
+  double p0x = 0.0, p0y = 0.0;
+  const bool haveP0 = SolveFilletCenter(c1, c2, 0.0, firstPickX, firstPickY, pickX, pickY, &p0x, &p0y);
   if (haveP0 && (!PaperFilletRadiusFitsCurve(*L, first, p0x, p0y, t1x, t1y) ||
                 !PaperFilletRadiusFitsCurve(*L, second, p0x, p0y, t2x, t2y))) {
     log.push_back("FILLET — radius " + std::to_string(st.filletRadius) +
@@ -1479,13 +1479,13 @@ bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first
     ApplyFilletTrimSingleToPaperEntity(L, first, firstPolySeg, t1x, t1y);
     ApplyFilletTrimSingleToPaperEntity(L, second, secondPolySeg, t2x, t2y);
   }
-  const bool radiusIsZero = st.filletRadius < 1e-4f;
+  const bool radiusIsZero = st.filletRadius < 1e-4;
   if (!radiusIsZero) {
-    constexpr float kPi = 3.14159265358979323846f;
-    constexpr float kTwoPi = 6.28318530717958647692f;
-    const float thetaA = std::atan2(t1y - cy, t1x - cx);
-    const float thetaB = std::atan2(t2y - cy, t2x - cx);
-    float sweep = FilletCcwAngleDelta(thetaA, thetaB);
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const double thetaA = std::atan2(t1y - cy, t1x - cx);
+    const double thetaB = std::atan2(t2y - cy, t2x - cx);
+    double sweep = FilletCcwAngleDelta(thetaA, thetaB);
     if (sweep > kPi)
       sweep -= kTwoPi;
     CadArc arc{};
@@ -1512,14 +1512,14 @@ bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first
 // ordinary Line, not an Arc.
 // ================================================================================================
 
-constexpr float kChamferDegToRad = 0.01745329251994329577f;
+constexpr double kChamferDegToRad = 0.01745329251994329577;
 
 /// Is `e` (picked at pickX,pickY) an eligible CHAMFER curve, and if it's a Polyline, which edge?
 /// Eligible: Line, any Polyline segment (open or closed). Arc/Circle refused — chamfer connects two
 /// straight curves only, measured by distance/angle from their intersection; no standard
 /// chamfer-to-arc geometry exists (matching AutoCAD's own restriction). Every other kind refused
 /// with a stated reason (REQ-201).
-static bool ChamferEligibility(const AppCommandState& st, const SelectedEntity& e, float pickX, float pickY,
+static bool ChamferEligibility(const AppCommandState& st, const SelectedEntity& e, double pickX, double pickY,
                                int* outPolySeg, std::vector<std::string>& log) {
   using T = SelectedEntity::Type;
   *outPolySeg = -1;
@@ -1539,15 +1539,15 @@ static bool ChamferEligibility(const AppCommandState& st, const SelectedEntity& 
         static_cast<size_t>(pi) < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[static_cast<size_t>(pi)];
     const int numEdges = closed ? numVerts : (numVerts - 1);
     int bestSeg = 0;
-    float bestD = -1.f;
+    double bestD = -1.0;
     for (int e2 = 0; e2 < numEdges; ++e2) {
       const int viA = v0 + e2, viB = v0 + ((e2 + 1) % numVerts);
       const size_t a3 = static_cast<size_t>(viA), b3 = static_cast<size_t>(viB);
-      float qx = 0.f, qy = 0.f;
-      ClosestPointOnSegment(static_cast<float>(st.drawing.vertex(a3).x), static_cast<float>(st.drawing.vertex(a3).y), static_cast<float>(st.drawing.vertex(b3).x),
-                            static_cast<float>(st.drawing.vertex(b3).y), pickX, pickY, &qx, &qy);
-      const float d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
-      if (bestD < 0.f || d < bestD) {
+      double qx = 0.0, qy = 0.0;
+      ClosestPointOnSegment(st.drawing.vertex(a3).x, st.drawing.vertex(a3).y, st.drawing.vertex(b3).x,
+                            static_cast<double>(st.drawing.vertex(b3).y), pickX, pickY, &qx, &qy);
+      const double d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
+      if (bestD < 0.0 || d < bestD) {
         bestD = d;
         bestSeg = e2;
       }
@@ -1576,9 +1576,9 @@ static bool ChamferEligibility(const AppCommandState& st, const SelectedEntity& 
 /// curve 2's point is where curve 1's kept direction, rotated by `chamferAngle`, meets curve 2.
 /// False (REQ-201, caller states the reason) only in Distance/Angle mode when neither rotation
 /// sense reaches curve 2 at all.
-static bool ChamferResolvePoints(const AppCommandState& st, const FilletCurve& c1, const FilletCurve& c2, float px,
-                                 float py, float pick1X, float pick1Y, float pick2X, float pick2Y, float* out1X,
-                                 float* out1Y, float* out2X, float* out2Y) {
+static bool ChamferResolvePoints(const AppCommandState& st, const FilletCurve& c1, const FilletCurve& c2, double px,
+                                 double py, double pick1X, double pick1Y, double pick2X, double pick2Y, double* out1X,
+                                 double* out1Y, double* out2X, double* out2Y) {
   ChamferPointAtDistance(c1, px, py, st.chamferDist1, pick1X, pick1Y, out1X, out1Y);
   if (st.chamferMode == 0) {
     ChamferPointAtDistance(c2, px, py, st.chamferDist2, pick2X, pick2Y, out2X, out2Y);
@@ -1592,8 +1592,8 @@ static bool ChamferResolvePoints(const AppCommandState& st, const FilletCurve& c
 /// `ApplyFilletPolylineCorner`. Splices the shared vertex into the two chamfer points (or one, if
 /// both distances/the single Distance/Angle distance are ~0) and inserts a fresh Line connector
 /// (radius-0-equivalent case: none).
-static bool ApplyChamferPolylineCorner(AppCommandState& st, int pi, int edgeA, int edgeB, float pick1X,
-                                       float pick1Y, float pick2X, float pick2Y, std::vector<std::string>& log) {
+static bool ApplyChamferPolylineCorner(AppCommandState& st, int pi, int edgeA, int edgeB, double pick1X,
+                                       double pick1Y, double pick2X, double pick2Y, std::vector<std::string>& log) {
   if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= st.drawing.userPolylineOffsets.size())
     return false;
   const int v0 = st.drawing.userPolylineOffsets[static_cast<size_t>(pi)];
@@ -1628,22 +1628,22 @@ static bool ApplyChamferPolylineCorner(AppCommandState& st, int pi, int edgeA, i
   }
   const int otherBVi = (bVi0 == sharedVi) ? bVi1 : bVi0;
 
-  auto readVert = [&](int vi, float* x, float* y) {
-    *x = static_cast<float>(st.drawing.vertex(vi).x);
-    *y = static_cast<float>(st.drawing.vertex(vi).y);
+  auto readVert = [&](int vi, double* x, double* y) {
+    *x = st.drawing.vertex(vi).x;
+    *y = st.drawing.vertex(vi).y;
   };
   auto vertZ = [&](int vi) { return st.drawing.vertex(vi).z; };
   // Same rule as FILLET's corner (issue 01): a chamfer endpoint sits on one of the two segments
   // meeting at the corner, so its elevation interpolates along that segment.
-  auto zOnSegTo = [&](int fromVi, int toVi, float qx, float qy) {
-    float fx = 0.f, fy = 0.f, tx = 0.f, ty = 0.f;
+  auto zOnSegTo = [&](int fromVi, int toVi, double qx, double qy) {
+    double fx = 0.0, fy = 0.0, tx = 0.0, ty = 0.0;
     readVert(fromVi, &fx, &fy);
     readVert(toVi, &tx, &ty);
-    const float len = std::hypot(tx - fx, ty - fy);
-    const float t = (len > 1e-9f) ? (std::hypot(qx - fx, qy - fy) / len) : 0.f;
+    const double len = std::hypot(tx - fx, ty - fy);
+    const double t = (len > 1e-9) ? (std::hypot(qx - fx, qy - fy) / len) : 0.0;
     return vertZ(fromVi) + (vertZ(toVi) - vertZ(fromVi)) * t;
   };
-  float sharedX = 0.f, sharedY = 0.f, otherAX = 0.f, otherAY = 0.f, otherBX = 0.f, otherBY = 0.f;
+  double sharedX = 0.0, sharedY = 0.0, otherAX = 0.0, otherAY = 0.0, otherBX = 0.0, otherBY = 0.0;
   readVert(sharedVi, &sharedX, &sharedY);
   readVert(otherAVi, &otherAX, &otherAY);
   readVert(otherBVi, &otherBX, &otherBY);
@@ -1661,12 +1661,12 @@ static bool ApplyChamferPolylineCorner(AppCommandState& st, int pi, int edgeA, i
   curveB.bx = otherBX;
   curveB.by = otherBY;
 
-  float px = 0.f, py = 0.f;
-  if (!SolveFilletCenter(curveA, curveB, 0.f, pick1X, pick1Y, pick2X, pick2Y, &px, &py)) {
+  double px = 0.0, py = 0.0;
+  if (!SolveFilletCenter(curveA, curveB, 0.0, pick1X, pick1Y, pick2X, pick2Y, &px, &py)) {
     log.push_back("CHAMFER — those two segments are parallel; no corner exists; refused.");
     return false;
   }
-  float dAx = 0.f, dAy = 0.f, dBx = 0.f, dBy = 0.f;
+  double dAx = 0.0, dAy = 0.0, dBx = 0.0, dBy = 0.0;
   if (!ChamferResolvePoints(st, curveA, curveB, px, py, pick1X, pick1Y, pick2X, pick2Y, &dAx, &dAy, &dBx, &dBy)) {
     log.push_back("CHAMFER — that angle does not reach the second segment; refused.");
     return false;
@@ -1675,29 +1675,29 @@ static bool ApplyChamferPolylineCorner(AppCommandState& st, int pi, int edgeA, i
   const int sharedLocal = sharedVi - v0;
   const int otherALocal = otherAVi - v0;
   const bool aIsIncoming = (otherALocal == (sharedLocal - 1 + numVerts) % numVerts);
-  const float inX = aIsIncoming ? dAx : dBx, inY = aIsIncoming ? dAy : dBy;
-  const float outX = aIsIncoming ? dBx : dAx, outY = aIsIncoming ? dBy : dAy;
-  const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4f && st.chamferDist2 < 1e-4f)
-                                              : (st.chamferDist1 < 1e-4f);
+  const double inX = aIsIncoming ? dAx : dBx, inY = aIsIncoming ? dAy : dBy;
+  const double outX = aIsIncoming ? dBx : dAx, outY = aIsIncoming ? dBy : dAy;
+  const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4)
+                                              : (st.chamferDist1 < 1e-4);
 
   const int inNeighbourVi = aIsIncoming ? otherAVi : otherBVi;
   const int outNeighbourVi = aIsIncoming ? otherBVi : otherAVi;
-  const float inZ = static_cast<float>(zOnSegTo(sharedVi, inNeighbourVi, inX, inY));
-  const float outZ = static_cast<float>(zOnSegTo(sharedVi, outNeighbourVi, outX, outY));
+  const double inZ = zOnSegTo(sharedVi, inNeighbourVi, inX, inY);
+  const double outZ = zOnSegTo(sharedVi, outNeighbourVi, outX, outY);
   std::vector<PolyVert> newXY;
   newXY.reserve(static_cast<size_t>(numVerts) + 1);
   for (int vi = v0; vi < v1; ++vi) {
     if (vi - v0 == sharedLocal) {
       if (bothZero) {
-        newXY.push_back({px, py, static_cast<float>(vertZ(sharedVi))});
+        newXY.push_back({px, py, vertZ(sharedVi)});
       } else {
         newXY.push_back({inX, inY, inZ});
         newXY.push_back({outX, outY, outZ});
       }
     } else {
-      float x = 0.f, y = 0.f;
+      double x = 0.0, y = 0.0;
       readVert(vi, &x, &y);
-      newXY.push_back({x, y, static_cast<float>(vertZ(vi))});
+      newXY.push_back({x, y, vertZ(vi)});
     }
   }
 
@@ -1745,13 +1745,13 @@ void StartChamferCommand(AppCommandState& st, std::vector<std::string>& log) {
                ". ESC cancels.");
 }
 
-void HandleChamferViewportPick(AppCommandState& st, float wx, float wy, std::vector<std::string>& log) {
+void HandleChamferViewportPick(AppCommandState& st, double wx, double wy, std::vector<std::string>& log) {
   auto* sess = st.sessionAs<stepengine::ChamferSession>();
   if (!sess)
     return;
   using CP = stepengine::ChamferPhase;
   SelectedEntity hit{};
-  float d2 = 0.f;
+  double d2 = 0.0;
   if (!PickClosestCadEntity(st, wx, wy, CadOffsetEntityPickTolWorld(st), &hit, &d2)) {
     log.push_back("CHAMFER — no object at pick.");
     return;
@@ -1820,11 +1820,11 @@ void HandleChamferViewportPick(AppCommandState& st, float wx, float wy, std::vec
       return;
     }
 
-    float px = 0.f, py = 0.f;
-    if (!SolveFilletCenter(c1, c2, 0.f, sess->firstPickX, sess->firstPickY, wx, wy, &px, &py)) {
+    double px = 0.0, py = 0.0;
+    if (!SolveFilletCenter(c1, c2, 0.0, sess->firstPickX, sess->firstPickY, wx, wy, &px, &py)) {
       log.push_back("CHAMFER — those two curves are parallel; no corner exists; refused.");
     } else {
-      float d1x = 0.f, d1y = 0.f, d2x = 0.f, d2y = 0.f;
+      double d1x = 0.0, d1y = 0.0, d2x = 0.0, d2y = 0.0;
       if (!ChamferResolvePoints(st, c1, c2, px, py, sess->firstPickX, sess->firstPickY, wx, wy, &d1x, &d1y,
                                 &d2x, &d2y)) {
         log.push_back("CHAMFER — that angle does not reach the second curve; refused.");
@@ -1836,12 +1836,12 @@ void HandleChamferViewportPick(AppCommandState& st, float wx, float wy, std::vec
           ok2 = ApplyFilletTrimSingle(st, hit, polySeg, d2x, d2y, log);
         }
         if (ok1 && ok2) {
-          const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4f && st.chamferDist2 < 1e-4f)
-                                                       : (st.chamferDist1 < 1e-4f);
+          const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4)
+                                                       : (st.chamferDist1 < 1e-4);
           if (!bothZero) {
             BreakPoint bz1{}, bz2{};
-            const float z1 = ClosestPointOnEntity(st, sess->firstEntity, d1x, d1y, &bz1) ? bz1.z : 0.f;
-            const float z2 = ClosestPointOnEntity(st, hit, d2x, d2y, &bz2) ? bz2.z : 0.f;
+            const double z1 = ClosestPointOnEntity(st, sess->firstEntity, d1x, d1y, &bz1) ? bz1.z : 0.0;
+            const double z2 = ClosestPointOnEntity(st, hit, d2x, d2y, &bz2) ? bz2.z : 0.0;
             st.drawing.pushLine(CadLineRecord{d1x, d1y, z1, d2x, d2y, z2});
             st.drawing.userLineAttrs.push_back(MakeNewEntityAttrs(st));
           }
@@ -1879,7 +1879,7 @@ bool HandleChamferText(AppCommandState& st, const std::string& lineIn, std::vect
   if (sess && sess->solidAwaitingDistance) {
     double want = static_cast<double>(st.chamferDist1);
     if (!line.empty()) {
-      float v = 0.f;
+      double v = 0.0;
       if (!ParseOneFloat(line, &v) || !std::isfinite(v)) {
         log.push_back("CHAMFER - distance must be a number. Type one, or ESC to cancel:");
         return false;
@@ -1890,13 +1890,13 @@ bool HandleChamferText(AppCommandState& st, const std::string& lineIn, std::vect
       log.push_back("CHAMFER - specify a different distance, or ESC to cancel:");
       return true;
     }
-    st.chamferDist1 = static_cast<float>(want);
+    st.chamferDist1 = want;
     stepengine::EndSession(st);
     return true;
   }
   if (awaitingFirst) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v >= 0.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v >= 0.0) || !std::isfinite(v)) {
       log.push_back("CHAMFER — must be a non-negative finite number.");
       return false;
     }
@@ -1912,8 +1912,8 @@ bool HandleChamferText(AppCommandState& st, const std::string& lineIn, std::vect
     return true;
   }
   if (awaitingSecond) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !(v >= 0.f) || !std::isfinite(v)) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !(v >= 0.0) || !std::isfinite(v)) {
       log.push_back("CHAMFER — must be a non-negative finite number.");
       return false;
     }
@@ -1923,8 +1923,8 @@ bool HandleChamferText(AppCommandState& st, const std::string& lineIn, std::vect
     return true;
   }
   if (awaitingAngle) {
-    float v = 0.f;
-    if (!ParseOneFloat(line, &v) || !std::isfinite(v) || v <= 0.f || v >= 180.f) {
+    double v = 0.0;
+    if (!ParseOneFloat(line, &v) || !std::isfinite(v) || v <= 0.0 || v >= 180.0) {
       log.push_back("CHAMFER — angle must be a finite number strictly between 0 and 180 degrees.");
       return false;
     }
@@ -1951,7 +1951,7 @@ bool HandleChamferText(AppCommandState& st, const std::string& lineIn, std::vect
     double want = static_cast<double>(st.chamferDist1);
     bool answered = line.empty();
     if (!line.empty()) {
-      float v = 0.f;
+      double v = 0.0;
       if (ParseOneFloat(line, &v) && std::isfinite(v)) {
         want = static_cast<double>(v);
         answered = true;
@@ -1962,7 +1962,7 @@ bool HandleChamferText(AppCommandState& st, const std::string& lineIn, std::vect
         log.push_back("CHAMFER - specify a different distance, or ESC to cancel:");
         return true;
       }
-      st.chamferDist1 = static_cast<float>(want);
+      st.chamferDist1 = want;
       stepengine::EndSession(st);
       return true;
     }
@@ -1995,7 +1995,7 @@ bool HandleChamferText(AppCommandState& st, const std::string& lineIn, std::vect
 // (CHAMFER has none — a real, stated asymmetry, not an oversight).
 // ------------------------------------------------------------------------------------------------
 
-bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, float pickX, float pickY,
+bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, double pickX, double pickY,
                              int* outPolySeg, std::vector<std::string>& log) {
   using T = PaperEntityRef::Type;
   *outPolySeg = -1;
@@ -2015,15 +2015,15 @@ bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, fl
         static_cast<size_t>(pi) < L.paperPolyClosed.size() && L.paperPolyClosed[static_cast<size_t>(pi)];
     const int numEdges = closed ? numVerts : (numVerts - 1);
     int bestSeg = 0;
-    float bestD = -1.f;
+    double bestD = -1.0;
     for (int e2 = 0; e2 < numEdges; ++e2) {
       const int viA = v0 + e2, viB = v0 + ((e2 + 1) % numVerts);
       const size_t a3 = static_cast<size_t>(viA) * 3, b3 = static_cast<size_t>(viB) * 3;
-      float qx = 0.f, qy = 0.f;
+      double qx = 0.0, qy = 0.0;
       ClosestPointOnSegment(L.paperPolyVerts[a3], L.paperPolyVerts[a3 + 1], L.paperPolyVerts[b3],
                             L.paperPolyVerts[b3 + 1], pickX, pickY, &qx, &qy);
-      const float d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
-      if (bestD < 0.f || d < bestD) {
+      const double d = (qx - pickX) * (qx - pickX) + (qy - pickY) * (qy - pickY);
+      if (bestD < 0.0 || d < bestD) {
         bestD = d;
         bestSeg = e2;
       }
@@ -2048,7 +2048,7 @@ bool PaperChamferEligibility(const PaperLayout& L, const PaperEntityRef& ref, fl
 /// Case A, paper store: same-polyline adjacent segments — the paper equivalent of
 /// `ApplyChamferPolylineCorner`.
 static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L, int pi, int edgeA, int edgeB,
-                                            float pick1X, float pick1Y, float pick2X, float pick2Y,
+                                            double pick1X, double pick1Y, double pick2X, double pick2Y,
                                             std::vector<std::string>& log) {
   if (pi < 0 || (static_cast<size_t>(pi)+ 1) >= L->paperPolyOffsets.size())
     return false;
@@ -2084,11 +2084,11 @@ static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L,
   }
   const int otherBVi = (bVi0 == sharedVi) ? bVi1 : bVi0;
 
-  auto readVert = [&](int vi, float* x, float* y) {
+  auto readVert = [&](int vi, double* x, double* y) {
     *x = L->paperPolyVerts[static_cast<size_t>(vi) * 3];
     *y = L->paperPolyVerts[static_cast<size_t>(vi) * 3 + 1];
   };
-  float sharedX = 0.f, sharedY = 0.f, otherAX = 0.f, otherAY = 0.f, otherBX = 0.f, otherBY = 0.f;
+  double sharedX = 0.0, sharedY = 0.0, otherAX = 0.0, otherAY = 0.0, otherBX = 0.0, otherBY = 0.0;
   readVert(sharedVi, &sharedX, &sharedY);
   readVert(otherAVi, &otherAX, &otherAY);
   readVert(otherBVi, &otherBX, &otherBY);
@@ -2106,12 +2106,12 @@ static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L,
   curveB.bx = otherBX;
   curveB.by = otherBY;
 
-  float px = 0.f, py = 0.f;
-  if (!SolveFilletCenter(curveA, curveB, 0.f, pick1X, pick1Y, pick2X, pick2Y, &px, &py)) {
+  double px = 0.0, py = 0.0;
+  if (!SolveFilletCenter(curveA, curveB, 0.0, pick1X, pick1Y, pick2X, pick2Y, &px, &py)) {
     log.push_back("CHAMFER — those two segments are parallel; no corner exists; refused.");
     return false;
   }
-  float dAx = 0.f, dAy = 0.f, dBx = 0.f, dBy = 0.f;
+  double dAx = 0.0, dAy = 0.0, dBx = 0.0, dBy = 0.0;
   if (!ChamferResolvePoints(st, curveA, curveB, px, py, pick1X, pick1Y, pick2X, pick2Y, &dAx, &dAy, &dBx, &dBy)) {
     log.push_back("CHAMFER — that angle does not reach the second segment; refused.");
     return false;
@@ -2120,12 +2120,12 @@ static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L,
   const int sharedLocal = sharedVi - v0;
   const int otherALocal = otherAVi - v0;
   const bool aIsIncoming = (otherALocal == (sharedLocal - 1 + numVerts) % numVerts);
-  const float inX = aIsIncoming ? dAx : dBx, inY = aIsIncoming ? dAy : dBy;
-  const float outX = aIsIncoming ? dBx : dAx, outY = aIsIncoming ? dBy : dAy;
-  const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4f && st.chamferDist2 < 1e-4f)
-                                              : (st.chamferDist1 < 1e-4f);
+  const double inX = aIsIncoming ? dAx : dBx, inY = aIsIncoming ? dAy : dBy;
+  const double outX = aIsIncoming ? dBx : dAx, outY = aIsIncoming ? dBy : dAy;
+  const bool bothZero = (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4)
+                                              : (st.chamferDist1 < 1e-4);
 
-  std::vector<std::pair<float, float>> newXY;
+  std::vector<std::pair<double, double>> newXY;
   newXY.reserve(static_cast<size_t>(numVerts) + 1);
   for (int vi = v0; vi < v1; ++vi) {
     if (vi - v0 == sharedLocal) {
@@ -2136,7 +2136,7 @@ static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L,
         newXY.push_back({outX, outY});
       }
     } else {
-      float x = 0.f, y = 0.f;
+      double x = 0.0, y = 0.0;
       readVert(vi, &x, &y);
       newXY.push_back({x, y});
     }
@@ -2148,10 +2148,10 @@ static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L,
     const size_t k = L->paperLines.size();
     L->paperLines.push_back(inX);
     L->paperLines.push_back(inY);
-    L->paperLines.push_back(0.f);
+    L->paperLines.push_back(0.0);
     L->paperLines.push_back(outX);
     L->paperLines.push_back(outY);
-    L->paperLines.push_back(0.f);
+    L->paperLines.push_back(0.0);
     L->paperLineAttrs.push_back(MakeNewEntityAttrs(st));
     (void)k;
   }
@@ -2162,8 +2162,8 @@ static bool ApplyChamferPolylineCornerPaper(AppCommandState& st, PaperLayout* L,
 }
 
 bool ApplyChamferToPaperEntities(AppCommandState& st, const PaperEntityRef& first, int firstPolySeg,
-                                 float firstPickX, float firstPickY, const PaperEntityRef& second,
-                                 int secondPolySeg, float pickX, float pickY, std::vector<std::string>& log) {
+                                 double firstPickX, double firstPickY, const PaperEntityRef& second,
+                                 int secondPolySeg, double pickX, double pickY, std::vector<std::string>& log) {
   PaperLayout* L = ActivePaperGeometryTarget(st);
   if (!L)
     return false;
@@ -2216,12 +2216,12 @@ bool ApplyChamferToPaperEntities(AppCommandState& st, const PaperEntityRef& firs
     return false;
   }
 
-  float px = 0.f, py = 0.f;
-  if (!SolveFilletCenter(c1, c2, 0.f, firstPickX, firstPickY, pickX, pickY, &px, &py)) {
+  double px = 0.0, py = 0.0;
+  if (!SolveFilletCenter(c1, c2, 0.0, firstPickX, firstPickY, pickX, pickY, &px, &py)) {
     log.push_back("CHAMFER — those two curves are parallel; no corner exists; refused.");
     return false;
   }
-  float d1x = 0.f, d1y = 0.f, d2x = 0.f, d2y = 0.f;
+  double d1x = 0.0, d1y = 0.0, d2x = 0.0, d2y = 0.0;
   if (!ChamferResolvePoints(st, c1, c2, px, py, firstPickX, firstPickY, pickX, pickY, &d1x, &d1y, &d2x, &d2y)) {
     log.push_back("CHAMFER — that angle does not reach the second curve; refused.");
     return false;
@@ -2233,14 +2233,14 @@ bool ApplyChamferToPaperEntities(AppCommandState& st, const PaperEntityRef& firs
     ApplyFilletTrimSingleToPaperEntity(L, second, secondPolySeg, d2x, d2y);
   }
   const bool bothZero =
-      (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4f && st.chamferDist2 < 1e-4f) : (st.chamferDist1 < 1e-4f);
+      (st.chamferMode == 0) ? (st.chamferDist1 < 1e-4 && st.chamferDist2 < 1e-4) : (st.chamferDist1 < 1e-4);
   if (!bothZero) {
     L->paperLines.push_back(d1x);
     L->paperLines.push_back(d1y);
-    L->paperLines.push_back(0.f);
+    L->paperLines.push_back(0.0);
     L->paperLines.push_back(d2x);
     L->paperLines.push_back(d2y);
-    L->paperLines.push_back(0.f);
+    L->paperLines.push_back(0.0);
     L->paperLineAttrs.push_back(MakeNewEntityAttrs(st));
   }
   BumpCadGpuCache(st);

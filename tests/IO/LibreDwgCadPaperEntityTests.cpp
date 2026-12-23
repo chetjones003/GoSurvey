@@ -1358,7 +1358,7 @@ TEST_CASE("Write the clipped paper viewport oracle fixture (issue #1016)", "[.][
 // after an edit (the refresh path used to drop the active style's unit scale).
 TEST_CASE("Dimension text rotation is normalised so text reads upright (REQ-477)", "[dim][issue804]") {
   REQUIRE(CadDimReadableTextRotation(0.f) == Catch::Approx(0.f));
-  REQUIRE(CadDimReadableTextRotation(3.14159265f) == Catch::Approx(0.f));
+  REQUIRE(CadDimReadableTextRotation(3.14159265358979323846) == Catch::Approx(0.f));
   REQUIRE(CadDimReadableTextRotation(-1.57079633f) == Catch::Approx(1.57079633f));
   REQUIRE(CadDimReadableTextRotation(-2.35619449f) == Catch::Approx(0.78539816f));
   REQUIRE(CadDimReadableTextRotation(0.78539816f) == Catch::Approx(0.78539816f));
