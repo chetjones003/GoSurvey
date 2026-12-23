@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -966,10 +967,10 @@ bool CadApplyPushPull(AppCommandState& st, const SelectedSubObject& ref, double 
   const brep::MassProperties mp = brep::ComputeMassProperties(*replaced);
   char msg[240];
   if (mp.valid)
-    std::snprintf(msg, sizeof(msg), "PRESSPULL - face %d of solid %d moved %.4f; volume now %.4f.",
+    PrintRounded(msg, sizeof(msg), "PRESSPULL - face %d of solid %d moved %.4f; volume now %.4f.",
                   ref.index, ref.solidIndex + 1, distance, mp.volume);
   else
-    std::snprintf(msg, sizeof(msg), "PRESSPULL - face %d of solid %d moved %.4f.", ref.index,
+    PrintRounded(msg, sizeof(msg), "PRESSPULL - face %d of solid %d moved %.4f.", ref.index,
                   ref.solidIndex + 1, distance);
   log.push_back(msg);
   return true;
@@ -1004,7 +1005,7 @@ bool CadCommitSolidEdit(AppCommandState& st, const SelectedSubObject& ref, brep:
   const brep::MassProperties mp = brep::ComputeMassProperties(*replaced);
   char msg[240];
   if (mp.valid)
-    std::snprintf(msg, sizeof(msg), "%s - %s %d of solid %d moved; volume now %.4f.", verb,
+    PrintRounded(msg, sizeof(msg), "%s - %s %d of solid %d moved; volume now %.4f.", verb,
                   whatMoved, ref.index, ref.solidIndex + 1, mp.volume);
   else
     std::snprintf(msg, sizeof(msg), "%s - %s %d of solid %d moved.", verb, whatMoved, ref.index,
@@ -1129,11 +1130,11 @@ bool CadApplyFilletToSelectedEdges(AppCommandState& st, double radius,
   const brep::MassProperties mp = brep::ComputeMassProperties(*replaced);
   char msg[256];
   if (mp.valid)
-    std::snprintf(msg, sizeof(msg),
+    PrintRounded(msg, sizeof(msg),
                   "FILLET - %d edge(s) of solid %d rounded at radius %.4f; volume now %.4f.",
                   static_cast<int>(edges.size()), solidIndex + 1, radius, mp.volume);
   else
-    std::snprintf(msg, sizeof(msg), "FILLET - %d edge(s) of solid %d rounded at radius %.4f.",
+    PrintRounded(msg, sizeof(msg), "FILLET - %d edge(s) of solid %d rounded at radius %.4f.",
                   static_cast<int>(edges.size()), solidIndex + 1, radius);
   log.push_back(msg);
   return true;
@@ -1151,7 +1152,7 @@ void CadFilletReportEdgeSelection(AppCommandState& st, std::vector<std::string>&
     return;
   }
   char buf[192];
-  std::snprintf(buf, sizeof(buf),
+  PrintRounded(buf, sizeof(buf),
                 "FILLET - %d solid edge(s) selected. Ctrl+click more, or type a radius <%.4f> and "
                 "Enter to round them.",
                 static_cast<int>(st.subObjectSelection.size()),
@@ -1175,7 +1176,7 @@ void CadFilletSolidEdges(AppCommandState& st, const std::string& args,
   if (text.empty()) {
     stepengine::BeginSession(st, std::make_unique<stepengine::FilletSession>(true), true);
     char buf[160];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "FILLET - %d edge(s) selected. Specify fillet radius <%.4f>, Enter to accept, "
                   "ESC to cancel:",
                   static_cast<int>(st.subObjectSelection.size()),
@@ -1248,11 +1249,11 @@ bool CadApplyChamferToSelectedEdges(AppCommandState& st, double distance,
   const brep::MassProperties mp = brep::ComputeMassProperties(*replaced);
   char msg[256];
   if (mp.valid)
-    std::snprintf(msg, sizeof(msg),
+    PrintRounded(msg, sizeof(msg),
                   "CHAMFER - %d edge(s) of solid %d bevelled at distance %.4f; volume now %.4f.",
                   static_cast<int>(edges.size()), solidIndex + 1, distance, mp.volume);
   else
-    std::snprintf(msg, sizeof(msg), "CHAMFER - %d edge(s) of solid %d bevelled at distance %.4f.",
+    PrintRounded(msg, sizeof(msg), "CHAMFER - %d edge(s) of solid %d bevelled at distance %.4f.",
                   static_cast<int>(edges.size()), solidIndex + 1, distance);
   log.push_back(msg);
   return true;
@@ -1267,7 +1268,7 @@ void CadChamferReportEdgeSelection(AppCommandState& st, std::vector<std::string>
     return;
   }
   char buf[200];
-  std::snprintf(buf, sizeof(buf),
+  PrintRounded(buf, sizeof(buf),
                 "CHAMFER - %d solid edge(s) selected. Ctrl+click more, or type a distance <%.4f> "
                 "and Enter to bevel them.",
                 static_cast<int>(st.subObjectSelection.size()),
@@ -1288,7 +1289,7 @@ void CadChamferSolidEdges(AppCommandState& st, const std::string& args,
   if (text.empty()) {
     stepengine::BeginSession(st, std::make_unique<stepengine::ChamferSession>(true), true);
     char buf[176];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "CHAMFER - %d edge(s) selected. Specify chamfer distance <%.4f>, Enter to accept, "
                   "ESC to cancel:",
                   static_cast<int>(st.subObjectSelection.size()),

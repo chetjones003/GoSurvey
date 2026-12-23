@@ -6,6 +6,7 @@
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <algorithm>
@@ -106,14 +107,14 @@ void PlanSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 
 StepDescriptor ElevSession::currentStep(const AppCommandState& st) const {
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "ELEV: New default elevation <%.4f> — [W]orld = Z 0 | ESC cancel",
+  PrintRounded(buf, sizeof(buf), "ELEV: New default elevation <%.4f> — [W]orld = Z 0 | ESC cancel",
                 static_cast<double>(CadWorkPlaneElevation(st)));
   return StepDescriptor::Custom(buf, StepClickRoute::Ignore, BlankEnterPolicy::Custom);
 }
 
 StepSubmitResult ElevSession::onBlankEnter(AppCommandState& st, std::vector<std::string>& log) {
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "Elevation unchanged (%.4f).",
+  PrintRounded(buf, sizeof(buf), "Elevation unchanged (%.4f).",
                 static_cast<double>(CadWorkPlaneElevation(st)));
   log.push_back(buf);
   return StepSubmitResult::Finished;
@@ -428,7 +429,7 @@ void RegisterUcsViewCommands(CommandRegistry& reg) {
                ApplyFovValue(st, fovArg, log);
              } else {
                char buf[160];
-               std::snprintf(buf, sizeof(buf), "FOV = %.4g degrees. Usage: FOV <%.0f-%.0f>.",
+               PrintRounded(buf, sizeof(buf), "FOV = %.4g degrees. Usage: FOV <%.0f-%.0f>.",
                              static_cast<double>(st.viewportFovDeg),
                              static_cast<double>(kMinFovDeg), static_cast<double>(kMaxFovDeg));
                log.push_back(buf);

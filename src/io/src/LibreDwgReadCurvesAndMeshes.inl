@@ -31,57 +31,6 @@ static bool ImportSpline(AppCommandState& st, const Dwg_Entity_SPLINE* sp, const
   return true;
 }
 
-static void EllipseParamPoint(const Dwg_Entity_ELLIPSE* e, double t, double* outX, double* outY,
-                              double* outZ) {
-  const double mx = e->sm_axis.x;
-  const double my = e->sm_axis.y;
-  const double mlen = std::hypot(mx, my);
-  if (mlen < 1.e-12) {
-    *outX = e->center.x;
-    *outY = e->center.y;
-    *outZ = e->center.z;
-    return;
-  }
-  const double minX = -my / mlen * mlen * e->axis_ratio;
-  const double minY = mx / mlen * mlen * e->axis_ratio;
-  *outX = e->center.x + std::cos(t) * mx + std::sin(t) * minX;
-  *outY = e->center.y + std::cos(t) * my + std::sin(t) * minY;
-  *outZ = e->center.z;
-}
-
-// REQ-170, issue #613: partial elliptical arcs become an open polyline approximation.
-static bool ImportTrimmedEllipseAsPolyline(AppCommandState& st, const Dwg_Entity_ELLIPSE* e, const Xf2& xf,
-                                           const EntityAttributes& at) {
-  if (e == nullptr)
-    return false;
-  double a0 = e->start_angle;
-  double a1 = e->end_angle;
-  while (a1 < a0)
-    a1 += 2.0 * kPi;
-  double span = a1 - a0;
-  while (span > 2.0 * kPi)
-    span -= 2.0 * kPi;
-  if (span < 1.e-9)
-    return false;
-  const int nseg = std::max(8, static_cast<int>(std::ceil(span / (kPi / 12.0))));
-  std::vector<double> xyz;
-  xyz.reserve(static_cast<size_t>(nseg + 1) * 3);
-  for (int i = 0; i <= nseg; ++i) {
-    const double t = a0 + span * (static_cast<double>(i) / static_cast<double>(nseg));
-    double px = 0.0, py = 0.0, pz = 0.0;
-    EllipseParamPoint(e, t, &px, &py, &pz);
-    double wx = 0.0, wy = 0.0;
-    xf.apply(px, py, &wx, &wy);
-    xyz.push_back(wx);
-    xyz.push_back(wy);
-    xyz.push_back(pz);
-  }
-  if (xyz.size() < 6)
-    return false;
-  LocalPolyline(st, xyz, false, at);
-  return true;
-}
-
 static bool CornersEqual2d(const BITCODE_2RD& a, const BITCODE_2RD& b) {
   return std::fabs(a.x - b.x) < 1.e-9 && std::fabs(a.y - b.y) < 1.e-9;
 }

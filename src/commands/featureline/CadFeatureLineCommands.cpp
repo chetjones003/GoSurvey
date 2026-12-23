@@ -1,6 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "engine/StepEngine.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
 
 #include <algorithm>
@@ -63,7 +64,7 @@ bool SubmitFeatureLineVertex(AppCommandState& st, double x, double y, bool isEle
   st.anchorY = y;
   st.anchorZ = vz;
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "FEATURELINE %s %zu at elevation %.3f.",
+  PrintRounded(buf, sizeof(buf), "FEATURELINE %s %zu at elevation %.3f.",
                 isElevPoint ? "elevation point" : "PI",
                 s->draftElevPt.size(), static_cast<double>(vz));
   log.push_back(buf);
@@ -91,7 +92,7 @@ bool SubmitFeatureLinePoint(AppCommandState& st, double x, double y, std::vector
   s->pendingDefaultZ = defZ;
 
   char buf[192];
-  std::snprintf(buf, sizeof(buf), "FEATURELINE — elevation for %s %zu <%.3f>:",
+  PrintRounded(buf, sizeof(buf), "FEATURELINE — elevation for %s %zu <%.3f>:",
                 s->nextIsElevPoint ? "elevation point" : "point",
                 s->draftElevPt.size() + 1, static_cast<double>(defZ));
   log.push_back(buf);
@@ -282,7 +283,7 @@ bool SetFeatureLinePointElevation(AppCommandState& st, int flNumber, int pointNu
         commit();
         FeatureLineZ(st, v0, pointNumber - 1) = elevation;
         char buf[160];
-        std::snprintf(buf, sizeof(buf), "FLELEV — feature line %d point %d elevation %.3f.",
+        PrintRounded(buf, sizeof(buf), "FLELEV — feature line %d point %d elevation %.3f.",
                       flNumber, pointNumber, static_cast<double>(elevation));
         log.push_back(buf);
         return true;
@@ -321,7 +322,7 @@ bool SetFeatureLineGradeAhead(AppCommandState& st, int flNumber, int pointNumber
             static_cast<double>(static_cast<double>(FeatureLineZ(st, v0, i)) +
                                gradePct / 100.0 * rows[static_cast<size_t>(i)].lengthAhead);
         char buf[200];
-        std::snprintf(buf, sizeof(buf),
+        PrintRounded(buf, sizeof(buf),
                       "FLELEV — feature line %d grade ahead of point %d = %.2f%%; point %d is now %.3f.",
                       flNumber, pointNumber, gradePct, next + 1,
                       static_cast<double>(FeatureLineZ(st, v0, next)));
@@ -359,7 +360,7 @@ bool SetFeatureLineGradeBack(AppCommandState& st, int flNumber, int pointNumber,
         FeatureLineZ(st, v0, i) = static_cast<double>(
             static_cast<double>(FeatureLineZ(st, v0, prev)) + gradePct / 100.0 * lenBack);
         char buf[200];
-        std::snprintf(buf, sizeof(buf),
+        PrintRounded(buf, sizeof(buf),
                       "FLELEV — feature line %d grade back of point %d = %.2f%%; point %d is now %.3f.",
                       flNumber, pointNumber, gradePct, pointNumber,
                       static_cast<double>(FeatureLineZ(st, v0, i)));
@@ -377,7 +378,7 @@ bool RaiseFeatureLineElevations(AppCommandState& st, int flNumber, double delta,
         for (int i = 0; i < n; ++i)
           FeatureLineZ(st, v0, i) += delta;
         char buf[160];
-        std::snprintf(buf, sizeof(buf), "FLELEV — feature line %d: all %d point(s) %s %.3f.",
+        PrintRounded(buf, sizeof(buf), "FLELEV — feature line %d: all %d point(s) %s %.3f.",
                       flNumber, n, delta < 0.0 ? "lowered by" : "raised by",
                       std::fabs(static_cast<double>(delta)));
         log.push_back(buf);
@@ -418,7 +419,7 @@ bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double s
         if (seg < 0 || along <= kFeatureLinePlanEps) {
           const double total = rows.back().station + rows.back().lengthAhead;
           char buf[200];
-          std::snprintf(buf, sizeof(buf),
+          PrintRounded(buf, sizeof(buf),
                         "FLELEV — station %.3f is not inside a segment (the feature line runs 0.000 "
                         "to %.3f, and a station AT an existing point would add nothing).",
                         station, total);
@@ -462,7 +463,7 @@ bool InsertFeatureLineElevationPoint(AppCommandState& st, int flNumber, double s
           st.drawing.featureLineOffsets[k] += 1;
 
         char buf[200];
-        std::snprintf(buf, sizeof(buf),
+        PrintRounded(buf, sizeof(buf),
                       "FLELEV — feature line %d: elevation point added at station %.3f, elevation "
                       "%.3f (now point %d of %d).",
                       flNumber, station, static_cast<double>(elevation), seg + 2, n + 1);

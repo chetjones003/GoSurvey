@@ -221,7 +221,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     }
   }
   for (size_t i = 0; i < st.drawing.userArcs.size(); ++i) {
-    const CadArc& arc = st.drawing.userArcs[i];
+    const CadArc arc = ArcForExchange(st.drawing.userArcs[i]);
     dwg_point_3d c{};
     world(arc.cx, arc.cy, arc.z, &c);
     const double a0 = static_cast<double>(arc.startRad);
@@ -421,7 +421,8 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       regEnt(lw, atPtr);
     };
 
-    auto emitSyntheticArc = [&](const CadArc& arc) {
+    auto emitSyntheticArc = [&](const CadArc& drawn) {
+      const CadArc arc = ArcForExchange(drawn);
       dwg_point_3d c{};
       world(arc.cx, arc.cy, arc.z, &c);
       const double a0 = static_cast<double>(arc.startRad);
@@ -890,26 +891,18 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     }
   }
   for (size_t i = 0; i < st.drawing.userEllipses.size(); ++i) {
-    const CadEllipse& el = st.drawing.userEllipses[i];
+    const CadEllipse el = EllipseForExchange(st.drawing.userEllipses[i]);
     dwg_point_3d c{};
     world(el.cx, el.cy, el.z, &c);
     const double majLen =
         std::hypot(static_cast<double>(el.majVx), static_cast<double>(el.majVy));
     if (majLen < 1e-12)
       continue;
-    double ratio = static_cast<double>(el.ratio);
-    if (ratio <= 0.0 || ratio > 1.0)
-      ratio = 1.0;
-    Dwg_Entity_ELLIPSE* e = dwg_add_ELLIPSE(hdr, &c, majLen, ratio);
+    Dwg_Entity_ELLIPSE* e = dwg_add_ELLIPSE(hdr, &c, majLen, el.ratio);
     if (e == nullptr)
       continue;
     apply(e->parent, AttrAt(st.drawing.userEllAttrs, i));
-    e->sm_axis.x = static_cast<double>(el.majVx);
-    e->sm_axis.y = static_cast<double>(el.majVy);
-    e->sm_axis.z = 0.0;
-    e->axis_ratio = ratio;
-    e->start_angle = 0.0;
-    e->end_angle = 2.0 * kPi;
+    SetDwgEllipse(e, el);
   }
   // REQ-443 / #803: model-space splines in world coordinates (document origin shift).
   WriteSplineEntities(tw, hdr, st.drawing.cadSplines, st.drawing.cadSplineAttrs, world);

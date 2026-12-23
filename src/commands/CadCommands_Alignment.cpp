@@ -947,7 +947,7 @@ void RunCreateSheets(AppCommandState& st, const std::string& args, std::vector<s
   }
   BumpCadGpuCache(st);
   char resize[320];
-  std::snprintf(resize, sizeof(resize),
+  PrintRounded(resize, sizeof(resize),
                 " The view frames of \"%s\" were resized to the usable area inside the margin, %.2f x %.2f in at the "
                 "same scale: %zu frame(s), was %zu (REQ-518, D-2026-11-08-f).",
                 a->name.c_str(), inner.width(), inner.height(), sized.frames.size(), framesBefore);

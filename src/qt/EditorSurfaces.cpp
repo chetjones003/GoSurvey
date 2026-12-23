@@ -6,6 +6,7 @@
 // manager (EditorSurfaceManager.cpp) and the Surface Style editor (EditorSurfaceStyles.cpp) follow.
 #include "QtTheme.hpp"
 #include "EditorWindow.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Qt/EditorToolspace.hpp>
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
@@ -494,14 +495,14 @@ void EditorWindow::ShowSurfaceProperties(int surfaceIndex) {
     add("Edges", QString::number(stats.uniqueEdges));
     add("Breakline edges", QString::number(stats.breaklineEdges));
     // Statistics are in the drawing's local frame; show world coordinates, as Civil 3D does.
-    add("X range", QString("%1 to %2").arg(stats.minX + m_State.drawing.worldDocumentOriginX, 0, 'f', 3).arg(stats.maxX + m_State.drawing.worldDocumentOriginX, 0, 'f', 3));
-    add("Y range", QString("%1 to %2").arg(stats.minY + m_State.drawing.worldDocumentOriginY, 0, 'f', 3).arg(stats.maxY + m_State.drawing.worldDocumentOriginY, 0, 'f', 3));
-    add("Elevation", QString("%1 to %2").arg(stats.minZ, 0, 'f', 3).arg(stats.maxZ, 0, 'f', 3));
-    add("2D area", QString::number(stats.area2d, 'f', 3));
-    add("3D area", QString::number(stats.area3d, 'f', 3));
-    add("Slope", QString("%1% to %2% (mean %3%)").arg(stats.minSlopePct, 0, 'f', 2).arg(stats.maxSlopePct, 0, 'f', 2).arg(stats.meanSlopePct, 0, 'f', 2));
-    add("Slope (deg)", QString("%1 to %2 (mean %3)").arg(stats.minSlopeDeg, 0, 'f', 2).arg(stats.maxSlopeDeg, 0, 'f', 2).arg(stats.meanSlopeDeg, 0, 'f', 2));
-    if (s.isVolumeSurface()) add("Volume (ft3)", QString("cut %1  fill %2").arg(stats.volumeCutFt3, 0, 'f', 3).arg(stats.volumeFillFt3, 0, 'f', 3));
+    add("X range", QString("%1 to %2").arg(QString::fromStdString(FormatLinear(stats.minX + m_State.drawing.worldDocumentOriginX, 3))).arg(QString::fromStdString(FormatLinear(stats.maxX + m_State.drawing.worldDocumentOriginX, 3))));
+    add("Y range", QString("%1 to %2").arg(QString::fromStdString(FormatLinear(stats.minY + m_State.drawing.worldDocumentOriginY, 3))).arg(QString::fromStdString(FormatLinear(stats.maxY + m_State.drawing.worldDocumentOriginY, 3))));
+    add("Elevation", QString("%1 to %2").arg(QString::fromStdString(FormatLinear(stats.minZ, 3))).arg(QString::fromStdString(FormatLinear(stats.maxZ, 3))));
+    add("2D area", QString::fromStdString(FormatLinear(stats.area2d, 3)));
+    add("3D area", QString::fromStdString(FormatLinear(stats.area3d, 3)));
+    add("Slope", QString("%1% to %2% (mean %3%)").arg(QString::fromStdString(FormatLinear(stats.minSlopePct, 2))).arg(QString::fromStdString(FormatLinear(stats.maxSlopePct, 2))).arg(QString::fromStdString(FormatLinear(stats.meanSlopePct, 2))));
+    add("Slope (deg)", QString("%1 to %2 (mean %3)").arg(QString::fromStdString(FormatLinear(stats.minSlopeDeg, 2))).arg(QString::fromStdString(FormatLinear(stats.maxSlopeDeg, 2))).arg(QString::fromStdString(FormatLinear(stats.meanSlopeDeg, 2))));
+    if (s.isVolumeSurface()) add(QString("Volume (%1)").arg(QString(AreaUnitLabel(m_State.drawing.drawingInsUnits)).replace('2', '3')), QString("cut %1  fill %2").arg(QString::fromStdString(FormatLinear(stats.volumeCutFt3, 3))).arg(QString::fromStdString(FormatLinear(stats.volumeFillFt3, 3))));
   };
   // Analysis edits apply immediately and undoably (as in 0.7.4); they may copy a shared style, which
   // moves this surface to the copy, so the staged style follows when the user had not changed it.
@@ -877,9 +878,9 @@ void EditorWindow::ShowFeatureLineElevations() {
     table->setRowCount(static_cast<int>(rows.size()));
     for (size_t r = 0; r < rows.size(); ++r) {
       const auto& row = rows[r];
-      const QStringList values{QString::number(row.station, 'f', 3), QString::number(row.elevation, 'f', 3),
-          QString::number(row.lengthAhead, 'f', 3), std::isnan(row.gradeBackPct) ? QString("—") : QString::number(row.gradeBackPct, 'f', 3),
-          std::isnan(row.gradeAheadPct) ? QString("—") : QString::number(row.gradeAheadPct, 'f', 3),
+      const QStringList values{QString::fromStdString(FormatLinear(row.station, 3)), QString::fromStdString(FormatLinear(row.elevation, 3)),
+          QString::fromStdString(FormatLinear(row.lengthAhead, 3)), std::isnan(row.gradeBackPct) ? QString("—") : QString::fromStdString(FormatLinear(row.gradeBackPct, 3)),
+          std::isnan(row.gradeAheadPct) ? QString("—") : QString::fromStdString(FormatLinear(row.gradeAheadPct, 3)),
           row.isElevationPoint ? QString("Elevation point") : QString("PI")};
       for (int c = 0; c < table->columnCount(); ++c) {
         auto* item = new QTableWidgetItem(values[c]);
@@ -904,8 +905,8 @@ void EditorWindow::ShowFeatureLineElevations() {
     }
     table->setCurrentCell(std::clamp(previousRow, 0, table->rowCount() - 1),
                           previousColumn < 0 ? 1 : previousColumn);
-    summary->setText(QString("%1 points  ·  Plan length %2").arg(rows.size()).arg(
-        rows.back().station + rows.back().lengthAhead, 0, 'f', 3));
+    summary->setText(QString("%1 points  ·  Plan length %2").arg(rows.size()).arg(QString::fromStdString(FormatLinear(
+        rows.back().station + rows.back().lengthAhead, 3))));
     status->setText("Double-click a bold value or press F2 to edit.");
     updateActions();
   };

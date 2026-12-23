@@ -75,7 +75,7 @@ bool InternalStationOnAlignment(const AppCommandState& st, const alignment::Alig
 // The grade as a percent, two decimals (rise over run x 100).
 std::string GradePercent(double grade) {
   char buf[32];
-  std::snprintf(buf, sizeof(buf), "%.2f%%", grade * 100.0);
+  PrintRounded(buf, sizeof(buf), "%.2f%%", grade * 100.0);
   return buf;
 }
 

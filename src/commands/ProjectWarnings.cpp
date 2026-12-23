@@ -1,3 +1,4 @@
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/Units.hpp>
 
 #include "ProjectWarnings.hpp"
@@ -257,7 +258,7 @@ PasteCheck CheckClipboardPaste(const AppCommandState& st) {
     pc.canConvert = plan.ok;
     if (plan.ok) {
       char buf[96];
-      std::snprintf(buf, sizeof buf, " The leftover error after converting is %.4f m.", plan.residualMeters);
+      PrintRounded(buf, sizeof buf, " The leftover error after converting is %.4f m.", plan.residualMeters);
       pc.text += " Convert moves them into this drawing's coordinate system and units, keeping their place on the ground." +
                  std::string(buf);
     } else {
@@ -312,7 +313,7 @@ bool ConvertClipboardForPaste(AppCommandState& st, std::vector<std::string>& log
   cb.srcZone = st.drawing.drawingSettings.zoneCode;
   cb.srcMetersPerUnit = MetersPerUnitOf(st);
   char buf[96];
-  std::snprintf(buf, sizeof buf, " (leftover error %.4f m).", plan.residualMeters);
+  PrintRounded(buf, sizeof buf, " (leftover error %.4f m).", plan.residualMeters);
   std::string what = plan.zoneDiffers ? "coordinate system" : "unit";
   if (plan.zoneDiffers && plan.unitsDiffer)
     what += " and unit";

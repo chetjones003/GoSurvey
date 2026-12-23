@@ -17,7 +17,7 @@ constexpr double kDegToRad = kPi / 180.0;
 
 std::string FormatFixed4(double v) {
   std::array<char, 32> text{};
-  std::snprintf(text.data(), text.size(), "%.4f", v);
+  PrintRounded(text.data(), text.size(), "%.4f", v);
   return text.data();
 }
 

@@ -7,6 +7,7 @@
 // there; the Helmert solver and the geometry-walk helper are file-local statics.
 
 #include "CadCommands.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Document/CadDimGeom.hpp>
 #include "CadDimStroke.hpp"
 #include "GoSurvey/Survey/SurveyPointRecords.hpp"
@@ -429,19 +430,19 @@ void ApplyAlignCommand(AppCommandState& st, std::vector<std::string>& log, bool 
   report += "HELMERT TRANSFORMATION REPORT\n";
   report += "==============================\n";
   std::snprintf(buf, sizeof(buf), "Control pairs:  %d\n", n);                                                        report += buf;
-  std::snprintf(buf, sizeof(buf), "Scale (solved): %.8f%s\n", static_cast<double>(res.scale),
+  PrintRounded(buf, sizeof(buf), "Scale (solved): %.8f%s\n", static_cast<double>(res.scale),
                 applyScale ? "" : "  [not applied — rotation+translation only]");                                    report += buf;
   report += "Rotation:       " + CadFormatBearingCwNorthDegMinSec(appliedRotDeg) + "\n";
-  std::snprintf(buf, sizeof(buf), "Translation X:  %.6f\n", worldTx);                               report += buf;
-  std::snprintf(buf, sizeof(buf), "Translation Y:  %.6f\n", worldTy);                               report += buf;
-  std::snprintf(buf, sizeof(buf), "Point error:    %.6f  (avg. distance each src maps from its dst)\n\n",
+  PrintRounded(buf, sizeof(buf), "Translation X:  %.6f\n", worldTx);                               report += buf;
+  PrintRounded(buf, sizeof(buf), "Translation Y:  %.6f\n", worldTy);                               report += buf;
+  PrintRounded(buf, sizeof(buf), "Point error:    %.6f  (avg. distance each src maps from its dst)\n\n",
                 static_cast<double>(res.rms));                                                                       report += buf;
   report += "  Pair   Src Easting      Src Northing     Dst Easting      Dst Northing     Point Error\n";
   report += "  ----   -----------      ------------     -----------      ------------     -----------\n";
   for (int i = 0; i < n && i < static_cast<int>(st.alignControlPts.size()); ++i) {
     const auto& cp    = st.alignControlPts[static_cast<size_t>(i)];
     const double resid = i < static_cast<int>(res.pairResiduals.size()) ? res.pairResiduals[static_cast<size_t>(i)] : 0.0;
-    std::snprintf(buf, sizeof(buf), "  %4d   %14.4f   %14.4f   %14.4f   %14.4f   %.6f\n",
+    PrintRounded(buf, sizeof(buf), "  %4d   %14.4f   %14.4f   %14.4f   %14.4f   %.6f\n",
                   i + 1, cp.srcX + originX, cp.srcY + originY,
                          cp.dstX + originX, cp.dstY + originY,
                          static_cast<double>(resid));

@@ -1,4 +1,5 @@
 #include "GoSurvey/Survey/TraverseCalc.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include "GoSurvey/Survey/EcefTransform.hpp"
 
@@ -186,13 +187,13 @@ std::string TraverseFormatBearing(double bearingDeg) {
     // Whole tenths of a second, so seconds carry and never print as 60.0.
     const int tenths = static_cast<int>(std::lround(b * 36000.0)) % 12960000;
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%03d\xc2\xb0%02d'%04.1f\"", tenths / 36000, tenths / 600 % 60, (tenths % 600) / 10.0);
+    PrintRounded(buf, sizeof(buf), "%03d\xc2\xb0%02d'%04.1f\"", tenths / 36000, tenths / 600 % 60, (tenths % 600) / 10.0);
     return std::string(buf);
 }
 
 std::string TraverseFormatDist(double val) {
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.4f", val);
+    PrintRounded(buf, sizeof(buf), "%.4f", val);
     return std::string(buf);
 }
 

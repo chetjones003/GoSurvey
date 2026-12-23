@@ -1567,9 +1567,7 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
 
   // Ellipses (#63), dropped the same way and by the same omission. Group 11/21/31 is the major-axis
   // ENDPOINT RELATIVE TO THE CENTRE — a vector, not a point — so it takes no document-origin shift,
-  // unlike the centre above. `CadEllipse` holds no parameter range, so every ellipse it can describe
-  // is a full one: 41/42 span exactly one turn. A trimmed ELLIPSE read from another program is
-  // tessellated on import and never reaches this store (TASK-114 DEBT-1).
+  // unlike the centre above. `DxfEllipseToWrite` states its span.
   for (size_t ei = 0; ei < st.drawing.userEllipses.size(); ++ei) {
     char hb[24];
     std::snprintf(hb, sizeof(hb), "%llX", static_cast<unsigned long long>(entHandle++));
@@ -1620,13 +1618,8 @@ bool ExportDxfFile_Impl(const AppCommandState& st, const char* pathUtf8, std::ve
     // closed ellipse, which is what every ellipse was before an elliptical ARC could exist
     // (GitHub #520 follow-up). Written from the entity rather than assumed, or the arc of a cut that
     // runs off a pipe's end would export as the whole ellipse it was cut from.
-    if (EllipseIsFullTurn(el)) {
-      emitPair(41, "0.0");
-      emitPair(42, DxfFormatDouble(2.0 * kPi));
-    } else {
-      emitPair(41, DxfFormatDouble(static_cast<double>(el.startRad)));
-      emitPair(42, DxfFormatDouble(static_cast<double>(el.startRad) + static_cast<double>(el.sweepRad)));
-    }
+    emitPair(41, DxfFormatDouble(ewEmit.from));
+    emitPair(42, DxfFormatDouble(ewEmit.to));
   }
 
   // Polylines — including every RECT, which is stored as a 4-vertex closed polyline (REQ-053). Before this

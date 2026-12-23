@@ -1,4 +1,5 @@
 #include "SurveyCsv.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include "CadCommands.hpp"
 #include "CadCoordinateFrame.hpp"
@@ -295,7 +296,7 @@ ParseOutcome ParseDataRow(const std::vector<std::string>& cells, SurveyCsvLayout
 }
 
 void AppendSurveyExportCoord(std::ostringstream& oss, double v) {
-  oss << std::fixed << std::setprecision(4) << v;
+  oss << std::fixed << std::setprecision(4) << DisplayRounded(v, 4);
 }
 
 std::string HeaderLine(SurveyCsvLayout layout) {

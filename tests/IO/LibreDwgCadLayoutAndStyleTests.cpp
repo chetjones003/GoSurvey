@@ -473,8 +473,9 @@ TEST_CASE("R2018 DWG round-trips model-space visual style on VPORT *Active (REQ-
   CHECK(in.drawing.display.viewportVisualStyle == VisualStyle::Hidden);
 }
 
-// REQ-170, issue #613: SPLINE and trimmed ELLIPSE import as polylines instead of being skipped.
-TEST_CASE("DWG import maps SPLINE and trimmed ELLIPSE to polylines (REQ-170, issue #613)",
+// REQ-170, issue #613: a trimmed ELLIPSE is not skipped, and stays what it is: chords in place of it
+// read short (issue #1908). A SPLINE holding only its fit points, as here, is still counted as skipped.
+TEST_CASE("DWG import keeps a trimmed ELLIPSE (REQ-170, issue #613)",
           "[dwg][libredwg][req170][issue613]") {
   ScratchDir dir("open-spline-ellipse");
   const auto p = (dir.path / "spline-ellipse.dwg").string();
@@ -504,8 +505,12 @@ TEST_CASE("DWG import maps SPLINE and trimmed ELLIPSE to polylines (REQ-170, iss
   AppCommandState st;
   std::vector<std::string> log;
   REQUIRE(ImportDwgFile(st, p.c_str(), log));
-  REQUIRE(st.drawing.userPolylineOffsets.size() >= 2);
-  CHECK(st.drawing.userPolylineVerts.size() >= 12);
+  REQUIRE(st.drawing.userEllipses.size() == 1);
+  const CadEllipse& e = st.drawing.userEllipses[0];
+  CHECK(e.majVx == Catch::Approx(5.0).margin(1e-12));
+  CHECK(e.ratio == Catch::Approx(0.5).margin(1e-12));
+  CHECK(e.startRad == Catch::Approx(0.0).margin(1e-12));
+  CHECK(e.sweepRad == Catch::Approx(1.5707963267948966).margin(1e-12));
 }
 
 TEST_CASE("DWG import maps POINT LEADER SOLID 3DFACE and mesh (REQ-170, issue #613)",

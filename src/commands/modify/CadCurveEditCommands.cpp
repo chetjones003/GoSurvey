@@ -5,6 +5,7 @@
 #include "modify/CadCurveEditInternal.hpp"
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Document/EntityKindSnap.hpp>
 #include <GoSurvey/Geometry/curveintersect.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
@@ -393,7 +394,7 @@ static void LengthenBeginValuePromptForPick(AppCommandState& st, stepengine::Len
     break;
   }
   char buf[224];
-  std::snprintf(buf, sizeof(buf), "LENGTHEN — current length %.3f. %s — %s",
+  PrintRounded(buf, sizeof(buf), "LENGTHEN — current length %.3f. %s — %s",
                 static_cast<double>(curLen), LengthenModeName(st.lengthenMode), prompt);
   log.push_back(buf);
 }
@@ -818,7 +819,7 @@ bool ApplyLengthenToPaperEntity(AppCommandState& st, const PaperEntityRef& ref, 
     // pick cannot be completed here. It can still be worth something: eligibility now runs FIRST,
     // so the pick at least reports what the object measures instead of being a bare refusal.
     char buf[224];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "LENGTHEN — current length %.3f in. No %s value set yet; type DE/P/T on the "
                   "model-space command line first, then pick here again.",
                   static_cast<double>(curLen), LengthenModeName(st.lengthenMode));

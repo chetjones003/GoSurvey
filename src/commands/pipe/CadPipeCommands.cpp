@@ -3,6 +3,7 @@
 #include "engine/StepEngine.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
 #include "CadBlocks.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <sstream>
 
@@ -95,7 +96,7 @@ std::string CadPipeRunPromptText(const AppCommandState& st) {
   if (phase == PRP::WaitWallThickness) {
     double sch40 = 0.0;
     if (CadPipeStandardWallThicknessInches(st.pipeRunNominalSize, &sch40))
-      std::snprintf(buf, sizeof(buf),
+      PrintRounded(buf, sizeof(buf),
                     "PIPERUN [%s%s] - wall thickness in inches <%.3f, schedule 40>, Enter to accept:",
                     st.pipeRunNominalSize.c_str(), classSuffix.c_str(), sch40);
     else
@@ -104,11 +105,11 @@ std::string CadPipeRunPromptText(const AppCommandState& st) {
     return buf;
   }
   if (phase == PRP::WaitFirstPoint) {
-    std::snprintf(buf, sizeof(buf), "PIPERUN [%s%s wall %.3fin] - start point, or ESC to cancel:",
+    PrintRounded(buf, sizeof(buf), "PIPERUN [%s%s wall %.3fin] - start point, or ESC to cancel:",
                   st.pipeRunNominalSize.c_str(), classSuffix.c_str(), st.pipeRunWallThicknessIn);
     return buf;
   }
-  std::snprintf(buf, sizeof(buf), "PIPERUN [%s%s wall %.3fin] - next point (compass %s), or Undo/End/Compass, Enter to finish:",
+  PrintRounded(buf, sizeof(buf), "PIPERUN [%s%s wall %.3fin] - next point (compass %s), or Undo/End/Compass, Enter to finish:",
                 st.pipeRunNominalSize.c_str(), classSuffix.c_str(), st.pipeRunWallThicknessIn,
                 st.pipeRunCompassOn ? "on" : "off");
   return buf;
@@ -903,7 +904,7 @@ bool HandlePipeRunTextInput(const std::string& lineIn, AppCommandState& st, std:
     }
     if (!(wallIn < odIn * 0.5)) {
       char msg[192];
-      std::snprintf(msg, sizeof(msg),
+      PrintRounded(msg, sizeof(msg),
                     "PIPERUN - a %.3fin wall leaves no bore in %s pipe (OD %.3fin); it must be under "
                     "%.3fin.",
                     wallIn, st.pipeRunNominalSize.c_str(), odIn, odIn * 0.5);
@@ -1766,7 +1767,7 @@ void HandlePipePropCommand(const std::string& args, AppCommandState& st, std::ve
   }
   if (wallGiven && (!std::isfinite(wallIn) || !(wallIn > 0.0) || !(wallIn < odFeet * 6.0))) {
     char msg[192];
-    std::snprintf(msg, sizeof(msg),
+    PrintRounded(msg, sizeof(msg),
                   "PIPEPROP - a %.3fin wall leaves no bore in %s pipe (OD %.3fin); it must be over 0 "
                   "and under %.3fin.",
                   wallIn, sizeTok.c_str(), odFeet * 12.0, odFeet * 6.0);

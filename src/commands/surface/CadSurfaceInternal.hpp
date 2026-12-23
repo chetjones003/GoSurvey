@@ -1,5 +1,6 @@
 #include "CadCommandsInternal.hpp"
 #include "GoSurvey/Survey/AlignmentGroundModel.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Terrain/contourgen.hpp>
 #include <GoSurvey/Terrain/surfacequery.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
@@ -281,7 +282,7 @@ static inline void ReportSurfaceGradeTo(AppCommandState& st, double x, double y,
                     FormatLinear(run, p).c_str(), FormatLinear(rise, p).c_str());
     } else {
       // Both conventions, because both are used: percent for the grade, run:rise for the slope.
-      std::snprintf(buf, sizeof(buf), "SURFELEV — %s: grade %.2f%%  slope %.2f:1  horiz %s  vert %s",
+      PrintRounded(buf, sizeof(buf), "SURFELEV — %s: grade %.2f%%  slope %.2f:1  horiz %s  vert %s",
                     name.c_str(), slopePct, run / std::abs(rise), FormatLinear(run, p).c_str(),
                     FormatLinear(rise, p).c_str());
     }

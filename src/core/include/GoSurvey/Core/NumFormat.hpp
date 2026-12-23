@@ -1,6 +1,11 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdio>
 #include <string>
+#include <tuple>
+#include <type_traits>
 
 /// Centralized display formatting for user-facing coordinate/length readouts.
 /// Pure and UI/GL-free (ADR-002) so it is unit-testable in the Domain test
@@ -22,6 +27,28 @@
 
 /// Format one linear/coordinate value at the given display precision.
 [[nodiscard]] std::string FormatLinear(double value, int precision);
+
+/// The decimals printf format \p fmt gives each of its \p count arguments ("%.3f" is 3), or -1 for one that is not a
+/// plain fixed-decimal number.
+void PrintedDecimals(const char* fmt, int* decimals, std::size_t count);
+
+/// snprintf for measurements: every "%.Nf" value goes through \ref DisplayRounded first, so a sentence says 100.063 for
+/// 100.0625 just as a panel does.
+template <class... Args>
+int PrintRounded(char* buf, std::size_t size, const char* fmt, Args... args) {
+  std::array<int, sizeof...(Args)> decimals{};
+  PrintedDecimals(fmt, decimals.data(), decimals.size());
+  std::size_t next = 0;
+  const auto ready = [&](auto value) {
+    const int places = decimals[next++];
+    if constexpr (std::is_floating_point_v<decltype(value)>)
+      return places < 0 ? static_cast<double>(value) : DisplayRounded(static_cast<double>(value), places);
+    else
+      return value;
+  };
+  const std::tuple<decltype(ready(args))...> shown{ready(args)...};  // braces: in the order of the arguments
+  return std::apply([&](const auto&... value) { return std::snprintf(buf, size, fmt, value...); }, shown);
+}
 
 /// Earthwork display unit (REQ-073): 1 yd³ = 27 ft³. Compute stays in cubic feet.
 inline constexpr double kCubicFeetPerCubicYard = 27.0;

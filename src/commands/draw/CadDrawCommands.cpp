@@ -1,6 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "draw/CadDrawInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Document/HatchGeom.hpp>
 #include "HatchPattern.hpp"
 #include <GoSurvey/Geometry/HatchBoundary.hpp>
@@ -828,7 +829,7 @@ void StartElevCommand(AppCommandState& st, std::vector<std::string>& log) {
   ClearPendingViewportZoom(st);
   stepengine::BeginSession(st, std::make_unique<stepengine::ElevSession>(), /*recordAsLastCommand=*/false);
   char buf[160];
-  std::snprintf(buf, sizeof(buf), "Specify new default elevation <%.4f>:  (W = back to world Z 0)",
+  PrintRounded(buf, sizeof(buf), "Specify new default elevation <%.4f>:  (W = back to world Z 0)",
                 static_cast<double>(CadWorkPlaneElevation(st)));
   log.push_back(buf);
 }
@@ -846,7 +847,7 @@ bool ApplyElevValue(AppCommandState& st, double z, std::vector<std::string>& log
   raised.origin.z = z;
   SetActiveUcs(st, raised, log);
   char buf[128];
-  std::snprintf(buf, sizeof(buf), "Elevation = %.4f — new geometry is drawn on this plane.", z);
+  PrintRounded(buf, sizeof(buf), "Elevation = %.4f — new geometry is drawn on this plane.", z);
   log.push_back(buf);
   return true;
 }
@@ -1003,7 +1004,7 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
     pl->phase = stepengine::PolylinePhase::NeedNextPoint;
     if (pl->draft3d) {
       char buf[96];
-      std::snprintf(buf, sizeof(buf), "3DPOLY first vertex at elevation %.3f.", static_cast<double>(vz));
+      PrintRounded(buf, sizeof(buf), "3DPOLY first vertex at elevation %.3f.", static_cast<double>(vz));
       log.push_back(buf);
     }
     log.push_back(std::string(who) +
@@ -1039,7 +1040,7 @@ bool SubmitPolylineVertex(AppCommandState& st, double x, double y, std::vector<s
   st.anchorY = y;
   if (pl->draft3d) {
     char buf[96];
-    std::snprintf(buf, sizeof(buf), "3DPOLY vertex added at elevation %.3f.", static_cast<double>(vz));
+    PrintRounded(buf, sizeof(buf), "3DPOLY vertex added at elevation %.3f.", static_cast<double>(vz));
     log.push_back(buf);
   } else {
     log.push_back("POLYLINE vertex added.");

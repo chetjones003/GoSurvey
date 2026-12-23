@@ -8,6 +8,7 @@
 
 #include "CadCommands.hpp"
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Survey/LocalGridTransform.hpp>
 
 #include <algorithm>
@@ -32,7 +33,7 @@ std::string FormatDms(double deg, char pos, char neg) {
   const long long m = rem / (60LL * static_cast<long long>(kSecScale));
   const double sec = static_cast<double>(rem % (60LL * static_cast<long long>(kSecScale))) / kSecScale;
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "%lld\xC2\xB0%02lld'%08.5f\"%c", d, m, sec, hemi);
+  PrintRounded(buf, sizeof(buf), "%lld\xC2\xB0%02lld'%08.5f\"%c", d, m, sec, hemi);
   return buf;
 }
 
@@ -497,7 +498,7 @@ void ApplyDwgGeoData(AppCommandState& st, const DwgGeoData& g, std::vector<std::
   ds.transform = t;
 
   char buf[200];
-  std::snprintf(buf, sizeof(buf), "GEODATA — geographic marker at %.3f, %.3f, north %.4f\xC2\xB0 from the X axis.",
+  PrintRounded(buf, sizeof(buf), "GEODATA — geographic marker at %.3f, %.3f, north %.4f\xC2\xB0 from the X axis.",
                 g.designX, g.designY, north);
   log.push_back(buf);
   if (code.empty())
@@ -656,7 +657,7 @@ bool SetGeographicMarker(AppCommandState& st, double localX, double localY, doub
   st.drawing.drawingSettings.markerNorthDeg = north;
   BumpCadGpuCache(st);
   char buf[160];
-  std::snprintf(buf, sizeof(buf), "Geographic marker — design point set; north is %.4f\xC2\xB0 from the X axis.", north);
+  PrintRounded(buf, sizeof(buf), "Geographic marker — design point set; north is %.4f\xC2\xB0 from the X axis.", north);
   log.push_back(buf);
   return true;
 }

@@ -1,3 +1,4 @@
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Qt/QtTheme.hpp>
 #include "EditorWindow.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
@@ -1123,7 +1124,7 @@ void EditorWindow::ShowAlignResultsDialog() {
 
   const int linearPrecision = m_State.displayLinearPrecision;
   auto formatLinear = [linearPrecision](double value) {
-    return QString::number(value, 'f', linearPrecision);
+    return QString::fromStdString(FormatLinear(value, linearPrecision));
   };
   std::function<void()> refreshUi;
   refreshUi = [&] {

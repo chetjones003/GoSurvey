@@ -5,6 +5,7 @@
 #include "ProjectFiles.hpp"
 #include "QtTheme.hpp"
 #include "GoSurvey/Survey/TraverseReport.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/Units.hpp>
 #include <QAction>
 #include <QColor>
@@ -775,15 +776,15 @@ void AdjustmentWindow::RefreshFilesAndSummary() {
   const int stations = static_cast<int>(ids.size());
   QStringList lines{QString("Stations: %1").arg(stations)};
   if (data.closureValid) {
-    lines << QString("Misclosure: %1").arg(data.closureLinear, 0, 'f', 4);
-    lines << (data.closureLinear > 1e-6 ? QString("Precision: 1:%1").arg(data.closurePrecision, 0, 'f', 0)
+    lines << QString("Misclosure: %1").arg(QString::fromStdString(FormatLinear(data.closureLinear, 4)));
+    lines << (data.closureLinear > 1e-6 ? QString("Precision: 1:%1").arg(QString::fromStdString(FormatLinear(data.closurePrecision, 0)))
                                         : QString("Precision: perfect"));
   } else {
     lines << "No closure (open traverse or not computed).";
   }
   const auto& result = m_State.traverseLsaResult;
   if (m_State.traverseLsaComputed && result.ok) {
-    lines << QString("Std dev of unit weight: %1").arg(result.refStdDev, 0, 'f', 4);
+    lines << QString("Std dev of unit weight: %1").arg(QString::fromStdString(FormatLinear(result.refStdDev, 4)));
     lines << QString("Redundancy: %1").arg(result.redundancy);
   } else if (m_State.traverseLsaComputed) {
     lines << "LSA: " + QString::fromUtf8(result.message.c_str());
@@ -944,7 +945,7 @@ void AdjustmentWindow::RefreshOptionsBar() {
       m_ScaleKind->currentIndex() == 1 ? TraverseData::ScaleFactorKind::GridOnly : TraverseData::ScaleFactorKind::Combined, &factor);
   if (reason.empty()) {
     m_ScaleReadout->setStyleSheet({});
-    m_ScaleReadout->setText(QString("k = %1").arg(factor, 0, 'f', 6));
+    m_ScaleReadout->setText(QString("k = %1").arg(QString::fromStdString(FormatLinear(factor, 6))));
   } else {
     m_ScaleReadout->setStyleSheet("color:" + QString(QtAccentFor(!qApp->property("cadLightTheme").toBool()).warn) + ";");
     m_ScaleReadout->setText("(" + QString::fromUtf8(reason.c_str()) + ")");
@@ -1194,9 +1195,9 @@ void AdjustmentWindow::PresentResult() {
   m_Coordinates->setRowCount(static_cast<int>(result.stationIds.size()));
   for (int row = 0; row < static_cast<int>(result.stationIds.size()); ++row) {
     const QStringList cells = {QString::number(result.stationIds[row]),
-        QString::number(result.adjEasting[row], 'f', 6), QString::number(result.adjNorthing[row], 'f', 6),
+        QString::fromStdString(FormatLinear(result.adjEasting[row], 6)), QString::fromStdString(FormatLinear(result.adjNorthing[row], 6)),
         TraverseAdjustmentHasElevations(result) && row < static_cast<int>(result.adjElevation.size()) ?
-          QString::number(result.adjElevation[row], 'f', 6) : "--"};
+          QString::fromStdString(FormatLinear(result.adjElevation[row], 6)) : "--"};
     for (int col = 0; col < cells.size(); ++col) m_Coordinates->setItem(row, col, new QTableWidgetItem(cells[col]));
   }
   m_Residuals->setRowCount(static_cast<int>(result.measResiduals.size()));

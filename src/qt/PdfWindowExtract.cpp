@@ -1,4 +1,5 @@
 #include "PdfWindow.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "EditorWindow.hpp"
 #include "PdfCanvas.hpp"
 #include "PdfRibbon.hpp"
@@ -301,7 +302,7 @@ void PdfWindow::ShowExtractReview() {
     QString sourceDisplay = QString::fromUtf8(c.sourceText.c_str());
     sourceDisplay.replace('\n', "  | ");
     const auto displayValue = [scanned](double value) {
-      return scanned ? QString::number(value, 'g', 16) : QString::number(value, 'f', 3);
+      return scanned ? QString::number(value, 'g', 16) : QString::fromStdString(FormatLinear(value, 3));
     };
     const QString elevation = c.elevation ? displayValue(*c.elevation) : "—";
     const QString description = c.description.empty() ? "—" : QString::fromUtf8(c.description.c_str());

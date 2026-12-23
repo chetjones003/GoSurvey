@@ -1,4 +1,5 @@
 #include "EditorWindow.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "ProjectPoints.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "io/src/ProjectPointDb.hpp"
@@ -28,11 +29,19 @@ public:
   PointCoordinateDelegate(const AppCommandState& state, QObject* parent)
       : QStyledItemDelegate(parent), m_State(state) {}
   QString displayText(const QVariant& value, const QLocale&) const override {
-    return QString::number(value.toDouble(), 'f', m_State.surveyPointDisplayPrecision);
+    return QString::fromStdString(FormatLinear(value.toDouble(), m_State.surveyPointDisplayPrecision));
   }
 private:
   const AppCommandState& m_State;
 };
+// What a cell holds and the filter searches: 3403.776, not the 3403.7759999999998 the computer keeps. Nine decimals lose
+// nothing a survey holds, and a cell is only stored when its text is changed.
+QString PointCellText(double value) {
+  QString text = QString::fromStdString(FormatLinear(value, 9));
+  while (text.endsWith('0')) text.chop(1);
+  if (text.endsWith('.')) text.chop(1);
+  return text;
+}
 double PointGridNow() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -121,8 +130,8 @@ void EditorWindow::ShowPoints(bool database) {
           group = QString::fromUtf8(candidate.name.c_str()); break;
         }
       }
-      const QStringList values{QString::number(point.id), QString::number(point.northing, 'g', 17),
-          QString::number(point.easting, 'g', 17), QString::number(point.elevation, 'g', 17),
+      const QStringList values{QString::number(point.id), PointCellText(point.northing),
+          PointCellText(point.easting), PointCellText(point.elevation),
           QString::fromUtf8(point.description.c_str()), QString::fromUtf8(point.layer.c_str()),
           visible ? "Yes" : "No", QString::fromUtf8(source.c_str()), group};
       for (int column = 0; column < values.size(); ++column) {

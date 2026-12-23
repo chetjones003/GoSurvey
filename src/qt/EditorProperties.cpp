@@ -1057,7 +1057,7 @@ void EditorWindow::RefreshProperties() {
     if (dz != 0.0) {
       readOnly(derived, "Length (slope)", withUnit(std::sqrt(dx * dx + dy * dy + dz * dz)), "propDerivedSlope");
       readOnly(derived, "Rise", withUnit(dz), "propDerivedRise");
-      if (horizontal > 1e-6) readOnly(derived, "Grade", QString::asprintf("%.2f%%", dz / horizontal * 100.0), "propDerivedGrade");
+      if (horizontal > 1e-6) readOnly(derived, "Grade", QString::fromStdString(FormatLinear(dz / horizontal * 100.0, 2)) + "%", "propDerivedGrade");
     }
     readOnly(derived, "Rotation rel. north", bearing(dx, dy), "propDerivedBearing");
   } else if (circles.size() == 1 && static_cast<size_t>(circles[0].index) < circleCount) {
@@ -1403,7 +1403,9 @@ void EditorWindow::RefreshProperties() {
       } else if (e.type == SelectedEntity::Type::PositionMarker && valid(st.drawing.cadPositionMarkers.size())) {
         const auto& marker = st.drawing.cadPositionMarkers[static_cast<size_t>(i)];
         readOnly(details, "Position", fmt(marker.x + ox) + ", " + fmt(marker.y + oy) + ", " + fmt(marker.z), "propPositionMarkerPosition");
-        readOnly(details, "Latitude / longitude", fmt(marker.latitudeDeg) + ", " + fmt(marker.longitudeDeg), "propPositionMarkerLatLong");
+        // Degrees, not drawing units: two decimals of a degree would be off by thousands of feet.
+        readOnly(details, "Latitude / longitude", QString::number(marker.latitudeDeg, 'f', 9) + ", " + QString::number(marker.longitudeDeg, 'f', 9),
+                 "propPositionMarkerLatLong");
         readOnly(details, "Label", Text(marker.label.text), "propPositionMarkerLabel");
       }
     }

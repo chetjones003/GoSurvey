@@ -12,6 +12,7 @@
 // Breakline and boundary types the engine does not have are NOT listed at all (REQ-084: no control that
 // cannot act), so only Standard breaklines are offered.
 #include "QtTheme.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "EditorWindow.hpp"
 #include "CadSurfaceEdit.hpp"
 #include "EditorSurfaceUi.hpp"
@@ -357,7 +358,7 @@ void EditorWindow::ShowSurfaceManager() {
     } else {
       QString text = QString("%1 points, %2 triangles.").arg(s.vertexCount()).arg(s.triangleCount());
       double lo = 0.0, hi = 0.0;
-      if (surfedit::ElevationRange(s, &lo, &hi)) text += QString("\nElevation %1 to %2 (%3 range).").arg(lo, 0, 'f', 2).arg(hi, 0, 'f', 2).arg(hi - lo, 0, 'f', 2);
+      if (surfedit::ElevationRange(s, &lo, &hi)) text += QString("\nElevation %1 to %2 (%3 range).").arg(QString::fromStdString(FormatLinear(lo, 2))).arg(QString::fromStdString(FormatLinear(hi, 2))).arg(QString::fromStdString(FormatLinear(hi - lo, 2)));
       builtLabel->setText(text);
       QString watershed;
       const std::uint64_t sid = m_State.drawing.cadSurfaceAttrs[static_cast<size_t>(state->selected)].id;
@@ -366,7 +367,7 @@ void EditorWindow::ShowSurfaceManager() {
         watershed = QString("Watershed: %1 basin(s).").arg(entry.analysis.basins.size());
         for (const WatershedBasin& b : entry.analysis.basins) {
           const char* kind = b.drain == DrainKind::Depression ? "depression" : b.drain == DrainKind::Flat ? "flat" : "boundary";
-          watershed += QString("\n  #%1 %2  area %3").arg(b.id).arg(kind).arg(b.area2d, 0, 'f', 2);
+          watershed += QString("\n  #%1 %2  area %3").arg(b.id).arg(kind).arg(QString::fromStdString(FormatLinear(b.area2d, 2)));
         }
         break;
       }

@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "engine/StepEngine.hpp"
 
 #include <algorithm>
@@ -80,7 +81,7 @@ bool CadIsSolidPrimitiveVerb(const std::string& verb) { return FindSolidVerb(ver
 std::string SolidCreatedMessage(brep::PrimitiveKind kind, const brep::MassProperties& mp) {
   char msg[240];
   if (mp.valid) {
-    std::snprintf(msg, sizeof(msg), "%s created — volume %.4f, surface area %.4f.",
+    PrintRounded(msg, sizeof(msg), "%s created — volume %.4f, surface area %.4f.",
                   brep::PrimitiveKindName(kind), mp.volume, mp.surfaceArea);
   } else {
     std::snprintf(msg, sizeof(msg),

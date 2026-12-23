@@ -2,6 +2,7 @@
 #include "CadBlocks.hpp"
 #include "CadCoordinateFrame.hpp"
 #include "GoSurvey/Document/cadpiperun.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Geometry/meshgeom.hpp>
 #include <GoSurvey/Geometry/spline.hpp>
 #include <GoSurvey/Terrain/tinbuild.hpp>
@@ -1091,7 +1092,7 @@ bool ApplyFovValue(AppCommandState& st, const std::string& raw, std::vector<std:
   double v = 0.0;
   if (!ParseOneFloat(raw, &v) || !std::isfinite(v) || !(v >= kMinFovDeg && v <= kMaxFovDeg)) {
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "FOV - enter an angle between %.0f and %.0f degrees.",
+    PrintRounded(buf, sizeof(buf), "FOV - enter an angle between %.0f and %.0f degrees.",
                   static_cast<double>(kMinFovDeg), static_cast<double>(kMaxFovDeg));
     log.push_back(buf);
     return false;

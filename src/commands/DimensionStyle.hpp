@@ -72,6 +72,7 @@ inline std::string FormatLinearDimBase(double measured, const DimensionStyle& st
 inline std::string FormatLinearDim(double measured, const DimensionStyle& sty) {
   DimensionStyle primary = sty;
   primary.unitSuffix.clear();
+  const double exact = measured;  // alternate units are worked from this, not from a rounded length, as in AutoCAD
   const double roundOff = StyleNumber(sty.props, "roundOff", 0);
   if (roundOff > 0 && primary.unitScale != 0)
     measured = std::round(DisplayRounded(measured * primary.unitScale / roundOff, 0)) * roundOff / primary.unitScale;
@@ -107,7 +108,7 @@ inline std::string FormatLinearDim(double measured, const DimensionStyle& sty) {
       if (format == DimUnitFormatName(static_cast<DimUnitFormat>(i))) alternate.unitFormat = static_cast<DimUnitFormat>(i);
     const double interval = StyleNumber(sty.props, "altRound", 0);
     const double alternateMeasured = interval > 0 && alternate.unitScale != 0 ?
-        std::round(DisplayRounded(measured * alternate.unitScale / interval, 0)) * interval / alternate.unitScale : measured;
+        std::round(DisplayRounded(exact * alternate.unitScale / interval, 0)) * interval / alternate.unitScale : exact;
     const std::string value = suppress(FormatLinearDimBase(alternateMeasured, alternate), "altZero");
     result += (StyleProperty(sty.props, "altPlacement") == "Below primary value" ? "\n[" : " [") +
         StyleProperty(sty.props, "altPrefix") + value + StyleProperty(sty.props, "altSuffix") + "]";
@@ -118,12 +119,19 @@ inline std::string FormatLinearDim(double measured, const DimensionStyle& sty) {
     const auto point = precision.find('.');
     const int decimals = point == std::string::npos ? 0 : std::clamp(static_cast<int>(precision.size() - point - 1), 0, 8);
     const double upper = StyleNumber(sty.props, "tolUpper", 0), lower = StyleNumber(sty.props, "tolLower", 0);
-    char tolerance[128];
-    if (method == "Symmetrical") std::snprintf(tolerance, sizeof(tolerance), " \xc2\xb1%.*f", decimals, upper);
-    else if (method == "Deviation") std::snprintf(tolerance, sizeof(tolerance), " +%.*f/-%.*f", decimals, upper, decimals, lower);
-    else std::snprintf(tolerance, sizeof(tolerance), "%.*f\n%.*f", decimals, measured * sty.unitScale + upper, decimals, measured * sty.unitScale - lower);
-    if (method == "Limits") result = prefix + tolerance + sty.unitSuffix;
-    else result += tolerance;
+    const double above = DisplayRounded(upper, decimals), below = DisplayRounded(lower, decimals);
+    char tolerance[128] = "";
+    if (method == "Symmetrical") std::snprintf(tolerance, sizeof(tolerance), " \xc2\xb1%.*f", decimals, above);
+    else if (method == "Deviation") std::snprintf(tolerance, sizeof(tolerance), " +%.*f/-%.*f", decimals, above, decimals, below);
+    if (method == "Limits") {
+      DimensionStyle limit = primary;
+      limit.unitScale = 1.0;
+      limit.unitPrecision = decimals;
+      const double length = measured * sty.unitScale;
+      result = prefix + FormatLinearDimBase(length + upper, limit) + "\n" + FormatLinearDimBase(length - lower, limit) + sty.unitSuffix;
+    } else {
+      result += tolerance;
+    }
   }
   return result;
 }

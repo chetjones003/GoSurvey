@@ -9,6 +9,7 @@
 #include "engine/StepEngine.hpp"
 #include "CadCoordinateFrame.hpp"
 
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 #include <algorithm>
 #include <cmath>
@@ -276,20 +277,20 @@ void BreakSession::onCancel(AppCommandState&, std::vector<std::string>& log) {
 StepDescriptor FilletSession::currentStep(const AppCommandState& st) const {
   char buf[160];
   if (CadSubObjectSelectionIsAllEdges(st)) {
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "FILLET: %d solid edge(s) | Ctrl+click more, radius <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.filletRadius));
     return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
   }
   if (solidAwaitingRadius) {
-    std::snprintf(buf, sizeof(buf), "FILLET: radius for %d solid edge(s) <%.4f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "FILLET: radius for %d solid edge(s) <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.filletRadius));
     return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingRadius) {
-    std::snprintf(buf, sizeof(buf), "FILLET: New radius <%.3f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "FILLET: New radius <%.3f> | ESC cancel",
                   static_cast<double>(st.filletRadius));
     return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
@@ -300,7 +301,7 @@ StepDescriptor FilletSession::currentStep(const AppCommandState& st) const {
   }
   if (phase == FilletPhase::WaitSecondEntity)
     return StepDescriptor::EntityPick("FILLET: Select second object | ESC cancel", BlankEnterPolicy::Custom);
-  std::snprintf(buf, sizeof(buf), "FILLET: Select first object or [Radius/Trim] <R=%.3f, %s> | ESC cancel",
+  PrintRounded(buf, sizeof(buf), "FILLET: Select first object or [Radius/Trim] <R=%.3f, %s> | ESC cancel",
                 static_cast<double>(st.filletRadius), st.cornerTrimMode ? "Trim" : "No trim");
   return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
 }
@@ -342,34 +343,34 @@ void FilletSession::onCancel(AppCommandState&, std::vector<std::string>&) {
 StepDescriptor ChamferSession::currentStep(const AppCommandState& st) const {
   char buf[160];
   if (CadSubObjectSelectionIsAllEdges(st)) {
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "CHAMFER: %d solid edge(s) | Ctrl+click more, distance <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.chamferDist1));
     return StepDescriptor::EntityPick(buf, BlankEnterPolicy::Custom);
   }
   if (solidAwaitingDistance) {
-    std::snprintf(buf, sizeof(buf), "CHAMFER: distance for %d solid edge(s) <%.4f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "CHAMFER: distance for %d solid edge(s) <%.4f> | ESC cancel",
                   static_cast<int>(st.subObjectSelection.size()),
                   static_cast<double>(st.chamferDist1));
     return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingFirstValue) {
     if (st.chamferMode == 0)
-      std::snprintf(buf, sizeof(buf), "CHAMFER Distance: First distance <%.3f> | ESC cancel",
+      PrintRounded(buf, sizeof(buf), "CHAMFER Distance: First distance <%.3f> | ESC cancel",
                     static_cast<double>(st.chamferDist1));
     else
-      std::snprintf(buf, sizeof(buf), "CHAMFER Angle: Distance <%.3f> | ESC cancel",
+      PrintRounded(buf, sizeof(buf), "CHAMFER Angle: Distance <%.3f> | ESC cancel",
                     static_cast<double>(st.chamferDist1));
     return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingSecondDist) {
-    std::snprintf(buf, sizeof(buf), "CHAMFER: Second distance <%.3f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "CHAMFER: Second distance <%.3f> | ESC cancel",
                   static_cast<double>(st.chamferDist2));
     return StepDescriptor::Distance(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
   if (textAwaitingAngle) {
-    std::snprintf(buf, sizeof(buf), "CHAMFER: Angle in degrees <%.1f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "CHAMFER: Angle in degrees <%.1f> | ESC cancel",
                   static_cast<double>(st.chamferAngle));
     return StepDescriptor::Angle(buf, BlankEnterPolicy::Custom, StepClickRoute::RawEntityPick);
   }
@@ -381,12 +382,12 @@ StepDescriptor ChamferSession::currentStep(const AppCommandState& st) const {
   if (phase == ChamferPhase::WaitSecondEntity)
     return StepDescriptor::EntityPick("CHAMFER: Select second object | ESC cancel", BlankEnterPolicy::Custom);
   if (st.chamferMode == 0)
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "CHAMFER: Select first object or [Distance/Angle/Trim] <D1=%.3f, D2=%.3f, %s> | ESC cancel",
                   static_cast<double>(st.chamferDist1), static_cast<double>(st.chamferDist2),
                   st.cornerTrimMode ? "Trim" : "No trim");
   else
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "CHAMFER: Select first object or [Distance/Angle/Trim] <D=%.3f, A=%.1f, %s> | ESC cancel",
                   static_cast<double>(st.chamferDist1), static_cast<double>(st.chamferAngle),
                   st.cornerTrimMode ? "Trim" : "No trim");

@@ -174,8 +174,8 @@ void DxfAppendPaperLayoutEntities(const AppCommandState& st, const PaperLayout& 
     v.push_back({31, "0.0"});
     flat(v);
     v.push_back({40, num(ew.ratio)});
-    v.push_back({41, "0.0"});
-    v.push_back({42, num(2.0 * kPiD)});
+    v.push_back({41, num(ew.from)});
+    v.push_back({42, num(ew.to)});
     flush(v);
   }
   const size_t nPoly = L.paperPolyOffsets.size() > 0 ? L.paperPolyOffsets.size() - 1 : 0;

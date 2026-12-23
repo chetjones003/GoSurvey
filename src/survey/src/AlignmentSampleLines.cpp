@@ -1,4 +1,5 @@
 #include "GoSurvey/Survey/AlignmentSampleLines.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 
 #include "GoSurvey/Survey/AlignmentViewFrames.hpp"
 
@@ -48,7 +49,7 @@ bool ComputeSampleLines(const Alignment& a, const SampleLineSettings& s, const S
   if (startInternal < a.StartStation() - kRangeEps || endInternal > a.EndStation() + kRangeEps) {
     if (why != nullptr) {
       char range[160];
-      std::snprintf(range, sizeof(range), "the station range is outside the alignment (%.3f to %.3f)", a.StartStation(),
+      PrintRounded(range, sizeof(range), "the station range is outside the alignment (%.3f to %.3f)", a.StartStation(),
                     a.EndStation());
       *why = range;
     }

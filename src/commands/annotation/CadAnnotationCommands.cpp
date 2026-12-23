@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "engine/StepEngine.hpp"
 #include "annotation/CadAnnotationInternal.hpp"
 #include "CadCoordinateFrame.hpp"
@@ -219,7 +220,7 @@ std::string CadFormatAngleDegMinSecFromRad(double angleRad) {
     }
   }
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "%d\xc2\xb0%d'%.1f\"", id, im, static_cast<double>(sec));
+  PrintRounded(buf, sizeof(buf), "%d\xc2\xb0%d'%.1f\"", id, im, static_cast<double>(sec));
   return std::string(buf);
 }
 
@@ -248,7 +249,7 @@ std::string CadFormatBearingCwNorthDegMinSec(double bearingDegClockwiseFromNorth
     }
   }
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "%d\xc2\xb0%d'%.1f\"", id, im, static_cast<double>(sec));
+  PrintRounded(buf, sizeof(buf), "%d\xc2\xb0%d'%.1f\"", id, im, static_cast<double>(sec));
   return std::string(buf);
 }
 

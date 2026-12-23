@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include <GoSurvey/Core/AngleFormat.hpp>
 #include <GoSurvey/Core/NumFormat.hpp>
@@ -39,6 +40,35 @@ double DisplayRounded(double value, int precision) {
   const double step = std::pow(10.0, -DisplayPrecisionClamp(precision));
   const double nudged = value + std::copysign(std::min(1e-8, 0.01 * step), value);
   return std::fabs(nudged) < 0.5 * step ? 0.0 : nudged;
+}
+
+void PrintedDecimals(const char* fmt, int* decimals, std::size_t count) {
+  std::fill(decimals, decimals + count, -1);
+  std::size_t arg = 0;
+  for (const char* p = fmt; *p && arg < count; ++p) {
+    if (*p != '%') continue;
+    if (*++p == '%') continue;
+    p += std::strspn(p, "-+ #0123456789");
+    if (*p == '*') {
+      ++arg;
+      ++p;
+    }
+    int places = -1;
+    if (*p == '.') {
+      ++p;
+      if (*p == '*') {  // decimals passed as an argument: the caller rounds
+        ++arg;
+        ++p;
+      } else {
+        places = 0;
+        for (; std::isdigit(static_cast<unsigned char>(*p)); ++p) places = places * 10 + (*p - '0');
+      }
+    }
+    p += std::strspn(p, "hlLqjzt");
+    if (!*p) return;
+    // Past 8 decimals the nudge would be as large as the digits asked for.
+    if (arg < count) decimals[arg++] = *p == 'f' && places <= 8 ? places : -1;
+  }
 }
 
 std::string FormatLinear(double value, int precision) {

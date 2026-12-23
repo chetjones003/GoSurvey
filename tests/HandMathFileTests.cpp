@@ -1,0 +1,275 @@
+// Every shape in the answer keys, saved to each format GoSurvey writes and opened again: still where it was and still the
+// hand-math length (issue #1908). HandMathFiles.ps1 has AutoCAD open the same files and measure them; set
+// GOSURVEY_HANDMATH_FILES to a folder to keep them for it.
+#include <catch2/catch_test_macros.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "CadCommands.hpp"
+#include "CadPropertyEdit.hpp"
+#include "DwgIo.hpp"
+#include "DxfIo.hpp"
+#include "HandMath.hpp"
+#include "HandMathJob.hpp"
+#include "HandMathShapes.hpp"
+#include "LandXmlIo.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+
+struct Folder {
+  fs::path path;
+  bool keep = false;
+  Folder() {
+#pragma warning(suppress : 4996)
+    if (const char* given = std::getenv("GOSURVEY_HANDMATH_FILES")) {
+      path = given;
+      keep = true;
+    } else {
+      path = fs::temp_directory_path() / ("gosurvey-handmath-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    }
+    fs::create_directories(path);
+  }
+  ~Folder() {
+    std::error_code ec;
+    if (!keep) fs::remove_all(path, ec);
+  }
+};
+
+/// Takes GoSurvey's own copy of the drawing off the end of a DWG, leaving what any other program reads.
+void LeaveOnlyDwg(const std::string& path) {
+  std::string bytes, own;
+  {
+    std::ifstream in(path, std::ios::binary);
+    bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  }
+  REQUIRE(TryGoSurveyDwgPayloadFromBytes(bytes, own));
+  std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes.substr(0, bytes.find(own));
+}
+
+struct Course3d { double x0, y0, z0, x1, y1, z1; };
+
+/// Everything in one drawing: the shapes, a line for each course in the key, and a survey point at each line's end.
+void Fill(AppCommandState& st, double originE, double originN) {
+  DrawingContent& d = st.drawing;
+  d.worldDocumentOriginX = originE;
+  d.worldDocumentOriginY = originN;
+  handmath::AddShapes(d);
+  std::uint64_t id = 90000;
+  int number = 0;
+  for (const handmath::Course& c : handmath::kCourses) {
+    const double z = static_cast<double>(c.dN % 7919) / 1000.0;
+    d.pushLine(CadLineRecord{static_cast<double>(c.e) / 1000.0 - originE, static_cast<double>(c.n) / 1000.0 - originN, z,
+                             static_cast<double>(c.e + c.dE) / 1000.0 - originE, static_cast<double>(c.n + c.dN) / 1000.0 - originN, -z});
+    d.userLineAttrs.push_back(handmath::Attrs(++id));
+    SurveyPoint p;
+    p.id = ++number;
+    p.easting = static_cast<double>(c.e + c.dE) / 1000.0 - originE;
+    p.northing = static_cast<double>(c.n + c.dN) / 1000.0 - originN;
+    p.elevation = z;
+    p.layer = "0";
+    d.surveyPoints.push_back(p);
+  }
+}
+
+/// How far any corner, centre, size or length in \p after has moved from \p before, in world coordinates.
+void Compare(const AppCommandState& before, const AppCommandState& after, const std::string& format) {
+  INFO(format);
+  const DrawingContent &a = before.drawing, &b = after.drawing;
+  const double ax = a.worldDocumentOriginX, ay = a.worldDocumentOriginY, bx = b.worldDocumentOriginX, by = b.worldDocumentOriginY;
+  handmath::Tally place("positions"), size("sizes"), length("lengths");
+  // 13.4 million feet is held to 2e-9; two subtractions of an origin can add as much again.
+  const double here = 1e-8;
+  const auto at = [&](double x0, double y0, double x1, double y1, const std::string& what) {
+    place.Near(x1 + bx, x0 + ax, here, what + " E");
+    place.Near(y1 + by, y0 + ay, here, what + " N");
+  };
+  REQUIRE(b.lineCount() == a.lineCount());
+  for (size_t i = 0; i < a.lineCount(); ++i) {
+    const CadLineRecord p = a.line(i), q = b.line(i);
+    const std::string what = "line " + std::to_string(i);
+    at(p.x0, p.y0, q.x0, q.y0, what);
+    at(p.x1, p.y1, q.x1, q.y1, what);
+    place.Near(q.z0, p.z0, 1e-9, what + " Z");
+    place.Near(q.z1, p.z1, 1e-9, what + " Z");
+  }
+  REQUIRE(b.circleCount() == a.circleCount());
+  for (size_t i = 0; i < a.circleCount(); ++i) {
+    const CadCircleRecord p = a.circle(i), q = b.circle(i);
+    at(p.cx, p.cy, q.cx, q.cy, "circle " + std::to_string(i));
+    size.Near(q.r, p.r, 1e-9, "circle " + std::to_string(i));
+  }
+  REQUIRE(b.userArcs.size() == a.userArcs.size());
+  for (size_t i = 0; i < a.userArcs.size(); ++i) {
+    const CadArc &p = a.userArcs[i], &q = b.userArcs[i];
+    at(p.cx, p.cy, q.cx, q.cy, "arc " + std::to_string(i));
+    size.Near(q.r, p.r, 1e-9, "arc radius " + std::to_string(i));
+    size.Near(std::fabs(q.sweepRad), std::fabs(p.sweepRad), 1e-12, "arc turn " + std::to_string(i));
+  }
+  REQUIRE(b.userEllipses.size() == a.userEllipses.size());
+  for (size_t i = 0; i < a.userEllipses.size(); ++i) {
+    const CadEllipse &p = a.userEllipses[i], &q = b.userEllipses[i];
+    at(p.cx, p.cy, q.cx, q.cy, "ellipse " + std::to_string(i));
+    size.Near(q.majVx, p.majVx, 1e-9, "ellipse axis " + std::to_string(i));
+    size.Near(q.majVy, p.majVy, 1e-9, "ellipse axis " + std::to_string(i));
+    size.Near(q.ratio, p.ratio, 1e-12, "ellipse ratio " + std::to_string(i));
+  }
+  REQUIRE(b.userPolylineOffsets == a.userPolylineOffsets);
+  CHECK(b.userPolylineClosed == a.userPolylineClosed);
+  for (size_t i = 0; i + 2 < a.userPolylineVerts.size(); i += 3) {
+    at(a.userPolylineVerts[i], a.userPolylineVerts[i + 1], b.userPolylineVerts[i], b.userPolylineVerts[i + 1], "corner " + std::to_string(i / 3));
+    size.Near(b.userPolylineVertsBulge[i / 3], a.userPolylineVertsBulge[i / 3], 1e-12, "bulge " + std::to_string(i / 3));
+  }
+  REQUIRE(b.cadSplines.size() == a.cadSplines.size());
+  using T = SelectedEntity::Type;
+  const auto lengths = [&](T type, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+      const SelectedEntity e{type, static_cast<int>(i)};
+      const double want = *propedit::PlanLength(a, e);
+      length.Near(propedit::PlanLength(b, e).value_or(NAN), want, 1e-7 + 1e-12 * want, "length " + std::to_string(static_cast<int>(type)) + "/" + std::to_string(i));
+    }
+  };
+  lengths(T::Arc, a.userArcs.size());
+  lengths(T::Ellipse, a.userEllipses.size());
+  lengths(T::Spline, a.cadSplines.size());
+  lengths(T::Polyline, a.userPolylineClosed.size());
+  place.Finish(4000);
+  size.Finish(500);
+  length.Finish(300);
+}
+
+void ComparePoints(const AppCommandState& before, const AppCommandState& after, const std::string& format, double tolerance) {
+  INFO(format);
+  handmath::Tally place("survey points");
+  REQUIRE(after.drawing.surveyPoints.size() == before.drawing.surveyPoints.size());
+  for (const SurveyPoint& p : before.drawing.surveyPoints) {
+    const SurveyPoint* found = nullptr;
+    for (const SurveyPoint& q : after.drawing.surveyPoints)
+      if (q.id == p.id) found = &q;
+    REQUIRE(found);
+    const std::string what = "point " + std::to_string(p.id);
+    place.Near(found->easting + after.drawing.worldDocumentOriginX, p.easting + before.drawing.worldDocumentOriginX, tolerance, what + " E");
+    place.Near(found->northing + after.drawing.worldDocumentOriginY, p.northing + before.drawing.worldDocumentOriginY, tolerance, what + " N");
+    place.Near(found->elevation, p.elevation, 1e-9, what + " Z");
+  }
+  place.Finish(600);
+}
+
+}  // namespace
+
+TEST_CASE("Drawings opened again from any format are where they were", "[handmath][files][issue1908]") {
+  const Folder folder;
+  for (const double origin : {0.0, 13400000.0}) {
+    AppCommandState st;
+    Fill(st, origin, origin == 0.0 ? 0.0 : 7100000.0);
+    const std::string tag = origin == 0.0 ? "-0" : "-far";
+    std::vector<std::string> log;
+    {
+      const std::string path = (folder.path / ("shapes" + tag + ".dxf")).string();
+      REQUIRE(ExportDxfFile(st, path.c_str(), log));
+      AppCommandState back;
+      REQUIRE(ImportDxfFile(back, path.c_str(), log));
+      Compare(st, back, "DXF" + tag);
+    }
+    size_t count = 0;
+    const DwgExportFormatRow* rows = DwgExportFormatRows(&count);
+    int saved = 0;
+    for (size_t i = 0; i < count; ++i) {
+      if (!rows[i].selectable) continue;
+      ++saved;
+      const std::string path = (folder.path / ("shapes" + tag + "-" + rows[i].acTag + ".dwg")).string();
+      st.dwgExportVersion = rows[i].version;
+      REQUIRE(ExportDwgFile(st, path.c_str(), log));
+      AppCommandState own, plain;
+      REQUIRE(ImportDwgFile(own, path.c_str(), log));
+      Compare(st, own, std::string("GoSurvey ") + rows[i].acTag + tag);
+      ComparePoints(st, own, std::string("GoSurvey ") + rows[i].acTag + tag, 1e-8);
+      // To other programs a survey point is a block with its marker drawn in it, so the shapes go alone.
+      AppCommandState shapes;
+      shapes.drawing = st.drawing;
+      shapes.drawing.surveyPoints.clear();
+      shapes.dwgExportVersion = rows[i].version;
+      REQUIRE(ExportDwgFile(shapes, path.c_str(), log));
+      LeaveOnlyDwg(path);
+      // The 2013 file GoSurvey writes opens in neither AutoCAD nor here without its own copy (issue #993, not a matter of math).
+      if (rows[i].version == DwgSaveVersion::R2013) continue;
+      REQUIRE(ImportDwgFile(plain, path.c_str(), log));
+      Compare(st, plain, std::string("DWG ") + rows[i].acTag + tag);
+    }
+    CHECK(saved >= 5);
+    {
+      const std::string path = (folder.path / ("points" + tag + ".xml")).string();
+      REQUIRE(ExportLandXmlFile(st, path.c_str(), log));
+      AppCommandState back;
+      REQUIRE(ImportLandXmlFile(back, path.c_str(), log));
+      ComparePoints(st, back, "LandXML" + tag, 1e-8);
+    }
+  }
+}
+
+TEST_CASE("Tilted, upside-down and tall ellipses survive a DWG and a DXF", "[handmath][files][issue1908]") {
+  const Folder folder;
+  AppCommandState st;
+  const auto add = [&](double nx, double ny, double nz, double ratio, double start, double sweep) {
+    CadEllipse e;
+    const double n = std::sqrt(nx * nx + ny * ny + nz * nz);
+    e.cx = 1000.0 + 50.0 * static_cast<double>(st.drawing.userEllipses.size());
+    e.cy = 2000.0;
+    e.z = 12.5;
+    e.nx = nx / n, e.ny = ny / n, e.nz = nz / n;
+    e.majVx = 12.0, e.majVy = 5.0, e.ratio = ratio;
+    e.startRad = start, e.sweepRad = sweep;
+    st.drawing.userEllipses.push_back(e);
+    st.drawing.userEllAttrs.push_back(handmath::Attrs(st.drawing.userEllipses.size()));
+  };
+  constexpr double kTurn = 6.28318530717958647692;
+  add(0, 0, 1, 0.5, 0.0, kTurn);
+  add(0, 0, 1, 0.5, 0.3, -1.9);
+  add(0, 0, 1, 2.5, 0.3, 1.9);
+  add(0, 0, 1, 2.5, 0.3, -1.9);
+  add(3, 2, 6, 0.5, 0.0, kTurn);
+  add(3, 2, 6, 0.5, 5.0, 2.5);
+  add(3, 2, 6, 0.4, 5.0, -2.5);
+  add(0, 0, -1, 0.5, 0.4, 1.1);
+  add(1, 0, 0, 1.6, 0.4, 1.1);
+  std::vector<std::string> log;
+  for (const char* name : {"tilted.dwg", "tilted.dxf"}) {
+    INFO(name);
+    const std::string path = (folder.path / name).string();
+    AppCommandState back;
+    if (path.back() == 'g') {
+      REQUIRE(ExportDwgFile(st, path.c_str(), log));
+      LeaveOnlyDwg(path);
+      REQUIRE(ImportDwgFile(back, path.c_str(), log));
+    } else {
+      REQUIRE(ExportDxfFile(st, path.c_str(), log));
+      REQUIRE(ImportDxfFile(back, path.c_str(), log));
+    }
+    REQUIRE(back.drawing.userEllipses.size() == st.drawing.userEllipses.size());
+    for (size_t i = 0; i < st.drawing.userEllipses.size(); ++i) {
+      INFO("ellipse " << i);
+      const CadEllipse &a = st.drawing.userEllipses[i], &b = back.drawing.userEllipses[i];
+      const bool whole = EllipseIsFullTurn(a);
+      CHECK(EllipseIsFullTurn(b) == whole);
+      CHECK(std::fabs(std::fabs(b.sweepRad) - std::fabs(a.sweepRad)) < 1e-9);
+      const auto at = [&](const DrawingContent& d, const CadEllipse& e, double angle) {
+        const ray3d::Vec3 p = EllipseWorldPointAt(e, angle);
+        return ray3d::Vec3{p.x + d.worldDocumentOriginX, p.y + d.worldDocumentOriginY, p.z};
+      };
+      // The same two ends, either way round, and the same middle.
+      const auto apart = [&](double s, double t) {
+        return ray3d::Length(ray3d::Sub(at(st.drawing, a, a.startRad + s * a.sweepRad), at(back.drawing, b, b.startRad + t * b.sweepRad)));
+      };
+      CHECK(apart(0.5, 0.5) < 1e-8);
+      CHECK(std::min(apart(0.0, 0.0) + apart(0.25, 0.25), apart(0.0, 1.0) + apart(0.25, 0.75)) < 1e-8);
+    }
+  }
+}

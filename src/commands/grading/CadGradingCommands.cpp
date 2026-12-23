@@ -105,7 +105,7 @@ bool ParseSlopeRun(const std::string& text, double* outRun) {
 /// Both of REQ-074's conventions from the one run, so a slope can never be described two ways.
 std::string FormatSlope(double run) {
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "%.4g:1 (%.2f%%)", run, SlopePercentFromRun(run));
+  PrintRounded(buf, sizeof(buf), "%.4g:1 (%.2f%%)", run, SlopePercentFromRun(run));
   return std::string(buf);
 }
 

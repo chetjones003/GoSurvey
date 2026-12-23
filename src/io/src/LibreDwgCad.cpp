@@ -24,6 +24,7 @@
 #include <GoSurvey/Document/CadDimGeom.hpp>
 #include "CadDimStroke.hpp"
 #include "PolylineTiltedArc.hpp"
+#include "CurveExchange.hpp"
 #include "DxfColors.hpp"
 #include "GoSurvey/Document/MtextRichFormat.hpp"
 #include "DwgIo.hpp"
@@ -302,6 +303,22 @@ struct Xf2 {
            std::fabs(sx - 1.0) < 1e-9 && std::fabs(sy - 1.0) < 1e-9;
   }
 };
+
+/// Gives \p e the shape, plane and span of \p el, which \ref EllipseForExchange has been through (issue #1908).
+void SetDwgEllipse(Dwg_Entity_ELLIPSE* e, const CadEllipse& el) {
+  const ucs::Ucs plane = CurvePlane(el);
+  const ray3d::Vec3 major = ray3d::Add(ray3d::Scale(plane.xAxis, el.majVx), ray3d::Scale(plane.yAxis, el.majVy));
+  e->sm_axis.x = major.x;
+  e->sm_axis.y = major.y;
+  e->sm_axis.z = major.z;
+  e->extrusion.x = plane.zAxis.x;
+  e->extrusion.y = plane.zAxis.y;
+  e->extrusion.z = plane.zAxis.z;
+  e->axis_ratio = el.ratio;
+  const bool whole = EllipseIsFullTurn(el);
+  e->start_angle = whole ? 0.0 : el.startRad;
+  e->end_angle = whole ? 2.0 * kPi : el.startRad + el.sweepRad;
+}
 
 // REQ-312 / GitHub issue #435: DWG equivalent of DxfOcsToWorld / DxfExtrusionIsFlat.
 [[nodiscard]] inline bool DwgExtrusionIsFlat(double nx, double ny, double nz) {

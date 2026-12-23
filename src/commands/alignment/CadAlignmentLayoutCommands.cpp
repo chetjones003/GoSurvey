@@ -1051,7 +1051,7 @@ namespace {
 
 std::string FormatWorldNumber(double v) {
   std::array<char, 40> b{};
-  std::snprintf(b.data(), b.size(), "%.10f", v);
+  PrintRounded(b.data(), b.size(), "%.10f", v);
   assert(std::isfinite(v));
   assert(b[0] != '\0');
   return b.data();

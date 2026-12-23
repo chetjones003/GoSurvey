@@ -1,4 +1,5 @@
 #include "CadCommandsInternal.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include "CadColor.hpp"
 #include "CadLinetype.hpp"
 #include "CadPropertyEdit.hpp"
@@ -452,7 +453,7 @@ bool ChPropApplyValue(AppCommandState& st, const std::string& value, std::vector
     }
     changed = CadApplyLineweightToSelection(st, mm, &skipped);
     char buf[32];
-    std::snprintf(buf, sizeof(buf), mm < 0.f ? "ByLayer" : "%.2f mm", mm);
+    PrintRounded(buf, sizeof(buf), mm < 0.f ? "ByLayer" : "%.2f mm", mm);
     what = std::string("lineweight ") + buf;
     break;
   }

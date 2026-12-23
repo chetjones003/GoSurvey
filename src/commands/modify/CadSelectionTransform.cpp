@@ -344,7 +344,7 @@ void RefreshScaledDimension(const AppCommandState& st, CadAnnotation& a, double 
   if (a.kind == CadAnnotation::Kind::DimAngular) {
     const double upi = unitsPerPlottedInch > 0.0 ? unitsPerPlottedInch : st.drawing.modelUnitsPerPlottedInch;
     CadDimAngularSyncTextPlacement(&a, upi);
-    CadDimRefreshMeasurementText(&a, st.drawing.activeDimensionStyle, CadAngleDisplaySettings(st));
+    CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
   } else if (a.kind == CadAnnotation::Kind::DimLinear || a.kind == CadAnnotation::Kind::DimAligned) {
     CadDimRefreshMeasurementText(&a, CadDimensionStyleForAnnotation(st, a), CadAngleDisplaySettings(st));
   }

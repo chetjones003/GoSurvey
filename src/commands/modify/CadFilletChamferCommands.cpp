@@ -1,6 +1,7 @@
 #include "CadCommandsInternal.hpp"
 #include "modify/CadCurveEditInternal.hpp"
 #include "CadCoordinateFrame.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Geometry/FilletChamfer.hpp>
 #include <GoSurvey/Geometry/curveintersect.hpp>
 #include <GoSurvey/Geometry/geom2d.hpp>
@@ -499,7 +500,7 @@ static bool CutCorner(AppCommandState& st, PaperLayout* sheet, bool fillet, cons
 
 static std::string FilletPromptSuffix(const AppCommandState& st) {
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "<R=%.3f, %s>", static_cast<double>(st.filletRadius),
+  PrintRounded(buf, sizeof(buf), "<R=%.3f, %s>", static_cast<double>(st.filletRadius),
                st.cornerTrimMode ? "Trim" : "No trim");
   return buf;
 }
@@ -678,10 +679,10 @@ bool ApplyFilletToPaperEntities(AppCommandState& st, const PaperEntityRef& first
 static std::string ChamferPromptSuffix(const AppCommandState& st) {
   char buf[128];
   if (st.chamferMode == 0)
-    std::snprintf(buf, sizeof(buf), "<D1=%.3f, D2=%.3f, %s>", static_cast<double>(st.chamferDist1),
+    PrintRounded(buf, sizeof(buf), "<D1=%.3f, D2=%.3f, %s>", static_cast<double>(st.chamferDist1),
                  static_cast<double>(st.chamferDist2), st.cornerTrimMode ? "Trim" : "No trim");
   else
-    std::snprintf(buf, sizeof(buf), "<D=%.3f, A=%.1f, %s>", static_cast<double>(st.chamferDist1),
+    PrintRounded(buf, sizeof(buf), "<D=%.3f, A=%.1f, %s>", static_cast<double>(st.chamferDist1),
                  static_cast<double>(st.chamferAngle), st.cornerTrimMode ? "Trim" : "No trim");
   return buf;
 }

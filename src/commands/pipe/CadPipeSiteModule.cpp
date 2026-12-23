@@ -6,6 +6,7 @@
 #include "surface/CadSurfaceInternal.hpp"
 #include "engine/CommandRegistry.hpp"
 #include "engine/StepEngine.hpp"
+#include <GoSurvey/Core/NumFormat.hpp>
 #include <GoSurvey/Core/StringUtil.hpp>
 
 #include <cctype>
@@ -150,7 +151,7 @@ void PipeSplitSession::onCancel(AppCommandState&, std::vector<std::string>& log)
 StepDescriptor FeatureLineSession::currentStep(const AppCommandState&) const {
   if (pendingPoint) {
     char buf[192];
-    std::snprintf(buf, sizeof(buf), "FEATURELINE: Elevation for %s %zu <%.3f> | ESC cancel",
+    PrintRounded(buf, sizeof(buf), "FEATURELINE: Elevation for %s %zu <%.3f> | ESC cancel",
                   nextIsElevPoint ? "elevation point" : "point",
                   draftElevPt.size() + 1,
                   static_cast<double>(pendingDefaultZ));
@@ -172,7 +173,7 @@ StepSubmitResult FeatureLineSession::onText(AppCommandState& st, const std::stri
     const double zv = std::strtod(trimmedLine.c_str(), &zEnd);
     if (!zEnd || *zEnd != '\0' || !std::isfinite(zv)) {
       char buf[192];
-      std::snprintf(buf, sizeof(buf),
+      PrintRounded(buf, sizeof(buf),
                     "FEATURELINE — elevation must be a number. Type one, or Enter for <%.3f>:",
                     static_cast<double>(pendingDefaultZ));
       log.push_back(buf);
@@ -269,7 +270,7 @@ void FeatureLineSession::onViewportPick(AppCommandState& st, const StepPickInput
     pendingX = pick.localX;
     pendingY = pick.localY;
     char buf[192];
-    std::snprintf(buf, sizeof(buf),
+    PrintRounded(buf, sizeof(buf),
                   "FEATURELINE — point moved. Elevation for %s %zu <%.3f>:",
                   nextIsElevPoint ? "elevation point" : "point",
                   draftElevPt.size() + 1,
@@ -407,7 +408,7 @@ void RunFeatureLineList(AppCommandState& st, const std::string&, std::vector<std
       if (base + 2 >= st.drawing.featureLineVerts.size())
         break;
       char buf[160];
-      std::snprintf(buf, sizeof(buf), "  %s %d: %.3f, %.3f, elevation %.3f",
+      PrintRounded(buf, sizeof(buf), "  %s %d: %.3f, %.3f, elevation %.3f",
                     (static_cast<size_t>(v) < st.drawing.featureLineElevPt.size() &&
                      st.drawing.featureLineElevPt[v])
                         ? "elev pt"
@@ -468,14 +469,14 @@ void RunFlElev(AppCommandState& st, const std::string& args, std::vector<std::st
       const auto gradeText = [](double pct, char* buf, size_t cap) -> const char* {
         if (std::isnan(pct))
           return "-";
-        std::snprintf(buf, cap, "%.2f%%", pct);
+        PrintRounded(buf, cap, "%.2f%%", pct);
         return buf;
       };
       char gbBuf[16], gaBuf[16];
       const char* gb = gradeText(r.gradeBackPct, gbBuf, sizeof(gbBuf));
       const char* ga = gradeText(r.gradeAheadPct, gaBuf, sizeof(gaBuf));
       char buf[256];
-      std::snprintf(buf, sizeof(buf), "  %2d  %-7s  %9.3f  %11.3f  %13.3f  %11s  %12s",
+      PrintRounded(buf, sizeof(buf), "  %2d  %-7s  %9.3f  %11.3f  %13.3f  %11s  %12s",
                     r.vertexIndex + 1, r.isElevationPoint ? "elev pt" : "PI", r.station,
                     static_cast<double>(r.elevation), r.lengthAhead, gb, ga);
       log.push_back(buf);
