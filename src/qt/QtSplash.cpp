@@ -1,5 +1,6 @@
 #include "QtSplash.hpp"
 #include "QtTheme.hpp"
+#include <GoSurvey/Core/AngleFormat.hpp>
 #include <QColor>
 #include <QFont>
 #include <QFontMetrics>
@@ -143,12 +144,11 @@ double HeadingTo(const QPointF& at) {
   return degrees < 0 ? degrees + 360 : degrees;
 }
 
-QString AngleText(double degrees) {
-  const int seconds = qRound(degrees * 3600) % (360 * 3600);
-  return QStringLiteral("Hz: %1°%2'%3\"")
-      .arg(seconds / 3600)
-      .arg(seconds / 60 % 60, 2, 10, QLatin1Char('0'))
-      .arg(seconds % 60, 2, 10, QLatin1Char('0'));
+QString AngleText(double heading) {
+  AngleDisplaySettings wholeSeconds;
+  wholeSeconds.type = AngleDisplayType::DegMinSec;
+  wholeSeconds.precision = 0;
+  return "Hz: " + QString::fromStdString(FormatBearing(heading, wholeSeconds));
 }
 
 QString DistanceText(const QPointF& at) {
@@ -180,6 +180,7 @@ constexpr double kShotEvery = 0.6;
 constexpr double kBeamTime = 0.2;
 constexpr double kLineTime = 0.32;
 constexpr double kTurnTime = 0.3;  // the station settles on a point just before its beam leaves
+constexpr double kSettleTime = 0.02;
 constexpr double kParkedHeading = 180;  // facing the viewer, where the loop starts and ends
 constexpr double kParkStart = 6.2;
 constexpr double kParkEnd = 7.7;
@@ -198,7 +199,7 @@ double ShotTime(int shot) { return kFirstShot + shot * kShotEvery; }
 double HeadingAt(double time) {
   double heading = kParkedHeading;
   for (int i = 0; i < static_cast<int>(std::size(kShots)); ++i) {
-    const double arrive = ShotTime(i) - .02;
+    const double arrive = ShotTime(i) - kSettleTime;
     heading += (HeadingTo(kShots[i].at) - heading) * Ramp(time, arrive - kTurnTime, arrive);
   }
   return heading + (kParkedHeading - heading) * Ramp(time, kParkStart, kParkEnd);
@@ -209,6 +210,8 @@ QPointF LensAt(double heading) {
   const double angle = heading * kPi / 180;
   return kTelescope + QPointF(std::sin(angle), -std::cos(angle) * kForeshortening) * kLensReach;
 }
+
+bool FacesViewer(double heading) { return heading > 90 && heading < 270; }
 
 QColor Amber(double opacity) {
   QColor color(QtAccentFor(true).strong);
@@ -270,7 +273,7 @@ void DrawHalo(QPainter& painter, const QPointF& at, double radius, double opacit
 void DrawBeam(QPainter& painter, double time) {
   for (int i = 0; i < static_cast<int>(std::size(kShots)); ++i) {
     const double since = time - ShotTime(i);
-    const double beam = 1 - Ramp(since, kBeamTime + .02, kShotEvery - kTurnTime);
+    const double beam = 1 - Ramp(since, kBeamTime + .01, kShotEvery - kTurnTime - kSettleTime);
     if (since <= 0 || beam <= 0) continue;
     const QPointF lens = LensAt(HeadingTo(kShots[i].at));
     const QPointF tip = lens + (kShots[i].at - lens) * Ramp(since, 0, kBeamTime);
@@ -300,7 +303,7 @@ void DrawReadout(QPainter& painter, const Shot& shot, double opacity) {
 }
 
 /// The survey itself: lots, boundary lines and measured points.
-void DrawSurvey(QPainter& painter, double time) {
+void DrawSurvey(QPainter& painter, double time, bool animated) {
   const double shown = 1 - Ramp(time, kFadeStart, kFadeEnd);
   const auto lotClosed = [](const Lot& lot) { return ShotTime(lot.first + lot.count - 1) + kBeamTime + 2 * kLineTime; };
   for (const Lot& lot : kLots) {
@@ -329,7 +332,7 @@ void DrawSurvey(QPainter& painter, double time) {
     }
     // A light runs round the closed boundary.
     const double lap = (time - closed - .2) / 1.5;
-    if (lap > 0 && lap < 1) {
+    if (animated && lap > 0 && lap < 1) {
       double length = 0;
       for (int i = 0; i < lot.count; ++i) length += QLineF(corners[i], corners[(i + 1) % lot.count]).length();
       double along = Ramp(lap, 0, 1) * length;
@@ -482,10 +485,10 @@ QPixmap Scene::Frame(qint64 elapsedMs, double progress, const QString& label) co
   painter.resetTransform();
   painter.drawPixmap(0, 0, m_Shade);
   painter.setTransform(push);
-  DrawSurvey(painter, time);
+  DrawSurvey(painter, time, m_Animated);
   // The lens is on the far side of the instrument when it faces away from the viewer.
-  const double heading = HeadingAt(time);
-  const bool facesViewer = std::cos(heading * kPi / 180) < 0;
+  const double heading = m_Animated ? HeadingAt(time) : HeadingTo(std::end(kShots)[-1].at);
+  const bool facesViewer = FacesViewer(heading);
   if (!facesViewer) DrawBeam(painter, time);
   DrawStation(painter, heading);
   if (facesViewer) DrawBeam(painter, time);
