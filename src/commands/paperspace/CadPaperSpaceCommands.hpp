@@ -83,9 +83,9 @@ const EntityAttributes* PaperEntityAttrs(const PaperLayout& L, PaperEntityRef r)
 EntityAttributes* PaperEntityAttrs(PaperLayout& L, PaperEntityRef r);
 /// The editable text of a sheet TEXT or MTEXT, or a multileader's label; nullptr for every other object.
 CadAnnotation* PaperEntityText(PaperLayout& L, PaperEntityRef r);
-/// False when paper object \p r is on a layer that is off or frozen, so nothing is drawn to pick.
 /// True unless layer \p name ("0" when empty) is off or frozen.
 bool SheetLayerShown(const AppCommandState& st, const std::string& name);
+/// False when paper object \p r is on a layer that is off or frozen, so nothing is drawn to pick.
 bool PaperEntityLayerShown(const AppCommandState& st, const PaperLayout& L, PaperEntityRef r);
 /// Click on the open sheet (paper inches): selects the topmost shown object, or adds/removes it with
 /// \p additive. An additive click on empty sheet keeps the selection; a plain one clears it.
