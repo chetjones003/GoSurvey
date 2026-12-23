@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>

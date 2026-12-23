@@ -6,8 +6,10 @@
 #include "CadCommands.hpp"
 #include "CadField.hpp"
 #include "CadPropertyEdit.hpp"
+#include "DxfIo.hpp"
 #include "GsIo.hpp"
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -155,6 +157,55 @@ TEST_CASE("Feet-and-inch styles from before the scale change keep reading the sa
   CHECK(back.drawing.activeDimensionStyle.unitScale == 12.0);
   REQUIRE(back.drawing.dimensionStyles.size() == 1);
   CHECK(back.drawing.dimensionStyles[0].unitScale == 12.0);
+
+  // Whatever its scale, round-off, alternate units or drawing unit, an older style's dimension reads as it did.
+  struct Old {
+    DimUnitFormat format;
+    double scale;
+    std::map<std::string, std::string> props;
+    const char* reads;  // for a length of 10
+  };
+  const Old cases[] = {
+      {DimUnitFormat::Engineering, 2.0, {}, "20'"},
+      {DimUnitFormat::Engineering, 1.0, {{"roundOff", "4"}}, "12'"},
+      {DimUnitFormat::Architectural, 1.0, {{"altEnabled", "1"}, {"altMultiplier", "0.3048"}}, "10' [3.05]"},
+      {DimUnitFormat::Decimal, 1.0, {{"altEnabled", "1"}, {"altFormat", "Engineering"}, {"altMultiplier", "0.5"}}, "10.00 [5']"},
+      {DimUnitFormat::Decimal, 1.0, {{"altFormat", "Engineering"}}, "10.00"},
+  };
+  for (const Old& old : cases) {
+    CAPTURE(old.reads);
+    AppCommandState from;
+    from.drawing.drawingInsUnits = 1;
+    DimensionStyle s = DimensionStyles::Default();
+    s.name = "Old";
+    s.unitFormat = old.format;
+    s.unitScale = old.scale;
+    s.props = old.props;
+    from.drawing.dimensionStyles = {s};  // the active style is the default one
+    std::string text = SerializeGoSurveyJson(from);
+    REQUIRE(text.find(key) != std::string::npos);
+    text.replace(text.find(key), key.size(), "unused");
+    REQUIRE(LoadGoSurveyFromJsonUtf8(back, text, log));
+    const DimensionStyle* read = DimensionStyles::Find(back.drawing.dimensionStyles, "Old");
+    REQUIRE(read != nullptr);
+    CHECK(DimensionStyles::FormatLinearDim(10.0, *read) == old.reads);
+  }
+}
+
+TEST_CASE("Alternate units stack their fraction, whatever the primary format", "[dimstyle]") {
+  AppCommandState st;
+  DimensionStyle& style = st.drawing.activeDimensionStyle;
+  style.name = "Both";
+  style.props["altEnabled"] = "1";
+  style.props["altFormat"] = "Architectural";
+  style.props["altMultiplier"] = "12";
+  st.drawing.dimensionStyles = {style};
+  CadAnnotation dim;
+  dim.kind = CadAnnotation::Kind::DimLinear;
+  dim.dimensionStyleName = style.name;
+  dim.dimExt2X = 0.5 + 0.25 / 12.0;
+  dim.dimSignedOffset = 1.0;
+  CHECK(CadAnnotationResolvedText(st, dim) == "0.52 [6[[stack]]1/4[[/stack]]\"]");
 }
 
 TEST_CASE("A feet-and-inch dimension stacks its fraction, and plain text keeps the fraction apart", "[dimstyle]") {
@@ -209,4 +260,29 @@ TEST_CASE("A field shows a survey point's world coordinates", "[field]") {
   CHECK(shown("Easting") == "2100512.17");
   CHECK(shown("Northing") == "500417.33");
   CHECK(shown("Elevation") == "24.65");
+}
+
+TEST_CASE("A layer's Plot flag survives a DXF save", "[dxf][io]") {
+  AppCommandState st;
+  CadLayerRow frames;
+  frames.name = "Frames";
+  frames.on = true;
+  frames.plottable = false;
+  st.drawing.drawingLayerTable.push_back(frames);
+  st.drawing.userLinesFlat = {0.0, 0.0, 0.0, 1.0, 1.0, 0.0};
+  st.drawing.userLineAttrs.resize(1);
+  st.drawing.userLineAttrs[0].layer = "Frames";
+  const std::string path = (std::filesystem::temp_directory_path() / "gosurvey-plot-flag.dxf").string();
+  std::vector<std::string> log;
+  REQUIRE(ExportDxfFile(st, path.c_str(), log));
+  AppCommandState back;
+  REQUIRE(ImportDxfFile(back, path.c_str(), log));
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  bool found = false;
+  for (const CadLayerRow& row : back.drawing.drawingLayerTable) {
+    CHECK(row.plottable == (row.name != "Frames"));
+    found |= row.name == "Frames";
+  }
+  CHECK(found);
 }

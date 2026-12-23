@@ -2236,4 +2236,5 @@ struct CadHatchDisplayGeometry {
   std::uint64_t revision = 1;
   /// The lines of hatches drawn on a sheet, by the same fingerprint; see \ref CachedHatchPatternLines.
   std::unordered_map<std::uint64_t, std::vector<double>> byKey;
+  std::size_t byKeyLimit = 512;
 };

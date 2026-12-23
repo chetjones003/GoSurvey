@@ -702,21 +702,35 @@ void ApplyDocumentFromJson(AppCommandState& st, const json& doc, std::vector<std
 
   // Dimension style (issue #99). Missing section -> default.
   {
-    // Architectural and Engineering once took a length to be in feet, at scale 1. AutoCAD takes inches, and so do
-    // they now: an older style gets the scale that keeps its dimensions reading the same.
-    const bool feetInchesFromFeet = !doc.contains("dimensionFeetInchesFrom") && st.drawing.drawingInsUnits != 1;
+    // Architectural and Engineering once multiplied a scaled length by 12, taking it for feet. AutoCAD takes it for
+    // inches, and so do they now: an older style gets that 12 in its own settings, so its dimensions read the same.
+    const bool feetInchesFromFeet = !doc.contains("dimensionFeetInchesFrom");
     const auto upgradeFeetInches = [&](DimensionStyle& s) {
       if (!feetInchesFromFeet)
         return;
-      const bool inches = s.unitFormat == DimUnitFormat::Architectural || s.unitFormat == DimUnitFormat::Engineering;
-      if (inches && s.unitScale == 1.0) {
-        s.unitScale = 12.0;
-        return;
+      const auto multiply = [&](const char* key, double fallback, double by) {
+        const double value = StyleNumber(s.props, key, fallback) * by;
+        if (value == 0.0)
+          return;
+        char text[32];
+        const auto end = std::to_chars(text, text + sizeof(text), value);
+        s.props[key].assign(text, end.ptr);
+      };
+      const std::string altFormat = StyleFlag(s.props, "altEnabled") ? StyleProperty(s.props, "altFormat", "Decimal") : "";
+      const bool altInches = altFormat == "Architectural" || altFormat == "Engineering";
+      const bool inches = DimensionStyles::IsFeetInches(s.unitFormat);
+      if (inches) {
+        s.unitScale *= 12.0;
+        multiply("roundOff", 0.0, 12.0);
+        if (StyleProperty(s.props, "tolMethod") == "Limits") {  // added to the scaled length
+          multiply("tolUpper", 0.0, 12.0);
+          multiply("tolLower", 0.0, 12.0);
+        }
       }
-      const std::string alternate = StyleProperty(s.props, "altFormat");
-      if (!inches && s.unitScale == 1.0 && StyleNumber(s.props, "altMultiplier", 0.0) == 1.0 &&
-          (alternate == "Architectural" || alternate == "Engineering"))
-        s.props["altMultiplier"] = "12";
+      if (altInches)
+        multiply("altRound", 0.0, 12.0);
+      if (!altFormat.empty() && altInches != inches)  // the multiplier applies to the primary's scaled length
+        multiply("altMultiplier", 25.4, altInches ? 12.0 : 1.0 / 12.0);
     };
     DimensionStyle ds = DimensionStyles::Default();
     if (doc.contains("dimensionStyle") && doc["dimensionStyle"].is_object()) {

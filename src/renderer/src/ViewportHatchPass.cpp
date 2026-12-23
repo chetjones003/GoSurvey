@@ -280,14 +280,26 @@ void ViewportRenderer::DrawSolidFilledRegions(const SolidFillPassInput& in) {
 void ViewportRenderer::RefreshBlockFills(const CadExtendedGeometryInput& extended,
                                          const std::vector<CadLayerRow>* drawingLayers,
                                          const std::vector<std::string>& frozenLayers, std::uint32_t revision) {
-  if (revision == blockFillRevision_ && frozenLayers == blockFillFrozenLayers_)
-    return;
+  const double scale = AnnotativeDisplayScaleFactor(extended.annotativeViewport, extended.drawingModelUnitsPerPlottedInch,
+                                                    extended.annotationScales, extended.currentAnnotationScaleIndex);
+  const std::string scaleName = CadActiveAnnotationScaleName(extended.annotationScales, extended.currentAnnotationScaleIndex,
+                                                             extended.annotativeViewport,
+                                                             extended.drawingModelUnitsPerPlottedInch);
+  constexpr std::size_t kMaxSets = 32;
+  if (revision != blockFillRevision_ || blockFillSets_.size() > kMaxSets)
+    blockFillSets_.clear();
   blockFillRevision_ = revision;
-  blockFillFrozenLayers_ = frozenLayers;
-  blockFills_.clear();
-  blockFillAttrs_.clear();
-  blockFillPatterns_.segments.clear();
-  ++blockFillPatterns_.revision;
+  const auto kept = std::find_if(blockFillSets_.begin(), blockFillSets_.end(), [&](const BlockFills& set) {
+    return set.annotationScale == scale && set.scaleName == scaleName && set.frozenLayers == frozenLayers;
+  });
+  blockFillSet_ = static_cast<std::size_t>(kept - blockFillSets_.begin());
+  if (kept != blockFillSets_.end())
+    return;
+  BlockFills& set = blockFillSets_.emplace_back();
+  set.frozenLayers = frozenLayers;
+  set.annotationScale = scale;
+  set.scaleName = scaleName;
+  set.patterns.revision = ++blockFillSerial_;
   if (std::none_of(extended.blockDefs->begin(), extended.blockDefs->end(),
                    [](const CadBlockDefinition& def) { return !def.content.cadFilledRegions.empty(); }))
     return;
@@ -321,11 +333,11 @@ void ViewportRenderer::RefreshBlockFills(const CadExtendedGeometryInput& extende
       const CadLayerRow* layer = row(attrs[i].layer);
       if (layer != nullptr && (!layer->on || layer->frozen))
         continue;
-      std::vector<double>& lines = blockFillPatterns_.segments.emplace_back();
+      std::vector<double>& lines = set.patterns.segments.emplace_back();
       if (!fills[i].isSolid() && extended.hatchPatternLibrary != nullptr)
-        BuildHatchPatternLines(*extended.hatchPatternLibrary, fills[i], &lines);
-      blockFills_.push_back(std::move(fills[i]));
-      blockFillAttrs_.push_back(std::move(attrs[i]));
+        hatchpattern::BuildLines(*extended.hatchPatternLibrary, fills[i], &lines);
+      set.regions.push_back(std::move(fills[i]));
+      set.attrs.push_back(std::move(attrs[i]));
     }
   }
 }
@@ -343,8 +355,10 @@ void ViewportRenderer::DrawHatchPatterns(const HatchPassInput& in) {
   if (extended && extended->hatchDisplay && in.filledRegions &&
       extended->hatchDisplay->segments.size() == in.filledRegions->size())
     sources.push_back({extended->hatchDisplay, in.filledRegions, in.filledRegionAttrs});
-  if (extended && extended->blockRefs && extended->blockDefs)
-    sources.push_back({&blockFillPatterns_, &blockFills_, &blockFillAttrs_});
+  if (extended && extended->blockRefs && extended->blockDefs) {
+    const BlockFills& set = blockFillSets_[blockFillSet_];
+    sources.push_back({&set.patterns, &set.regions, &set.attrs});
+  }
   if (!sources.empty()) {
     // What the buffer depends on beyond the geometry revision: which hatches show, and in what colour.
     struct HatchDraw { const std::vector<double>* segments; float rgba[4]; };

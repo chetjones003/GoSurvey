@@ -42,7 +42,7 @@ bool ImportDxfFile_Impl(AppCommandState& st, const char* pathUtf8, std::vector<s
   ResetCadToolStateToIdle(st);
   ClearCadGeometry(st);  // zeroes the document origin and drops all annotations (incl. survey labels)
   ImportDxfBlockDefinitions(pairs, blockDefs, st, layerRgb, plotStyleNamesByHandle, textStyles, log);
-  ApplyDxfLayerPlotStyles(pairs, plotStyleNamesByHandle, st);
+  ApplyDxfLayerPlotSettings(pairs, plotStyleNamesByHandle, st);
   ImportDxfTableStyles(pairs, st);
   st.selectedSurveyPointIndices.clear();
   const bool hadExistingPoints = !st.drawing.surveyPoints.empty();

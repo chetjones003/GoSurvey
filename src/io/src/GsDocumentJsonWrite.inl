@@ -298,8 +298,8 @@ json BuildRoot(const AppCommandState& st) {
       if (!ds.unitSuffix.empty()) o["unitSuffix"] = ds.unitSuffix;
       if (!ds.props.empty()) o["props"] = ds.props;
       doc["dimensionStyle"] = std::move(o);
-      doc["dimensionFeetInchesFrom"] = "inches";  // what Architectural and Engineering take a scaled length to be
     }
+    doc["dimensionFeetInchesFrom"] = "inches";  // what Architectural and Engineering take a scaled length to be
     json all = json::array();
     std::vector<DimensionStyle> styles =
         st.drawing.dimensionStyles.empty() ? DimensionStyles::DefaultStyles() : st.drawing.dimensionStyles;

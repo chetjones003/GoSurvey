@@ -518,37 +518,22 @@ void EditorWindow::RefreshProperties() {
     }
   };
   using SheetType = PaperEntityRef::Type;
-  const auto sheetTypeName = [](SheetType type) -> const char* {
+  struct SheetKind { const char *name, *icon; };
+  const auto sheetKind = [](SheetType type) -> SheetKind {
     switch (type) {
-      case SheetType::Line: return "Line";
-      case SheetType::Text: return "Text";
-      case SheetType::Circle: return "Circle";
-      case SheetType::Arc: return "Arc";
-      case SheetType::Ellipse: return "Ellipse";
-      case SheetType::Polyline: return "Polyline";
-      case SheetType::Block: return "Block reference";
-      case SheetType::Leader: return "Multileader";
-      case SheetType::Table: return "Table";
-      case SheetType::Spline: return "Spline";
-      case SheetType::Point: return "CAD point";
+      case SheetType::Line: return {"Line", "draw-line"};
+      case SheetType::Text: return {"Text", "mtext"};
+      case SheetType::Circle: return {"Circle", "draw-circle"};
+      case SheetType::Arc: return {"Arc", "draw-arc"};
+      case SheetType::Ellipse: return {"Ellipse", "draw-ellipse"};
+      case SheetType::Polyline: return {"Polyline", "draw-polyline"};
+      case SheetType::Block: return {"Block reference", "block-insert"};
+      case SheetType::Leader: return {"Multileader", "multileader"};
+      case SheetType::Table: return {"Table", "table"};
+      case SheetType::Spline: return {"Spline", "draw-spline"};
+      case SheetType::Point: return {"CAD point", "param-point"};
     }
-    return "Object";
-  };
-  const auto sheetTypeIcon = [](SheetType type) -> const char* {
-    switch (type) {
-      case SheetType::Line: return "draw-line";
-      case SheetType::Text: return "mtext";
-      case SheetType::Circle: return "draw-circle";
-      case SheetType::Arc: return "draw-arc";
-      case SheetType::Ellipse: return "draw-ellipse";
-      case SheetType::Polyline: return "draw-polyline";
-      case SheetType::Block: return "block-insert";
-      case SheetType::Leader: return "multileader";
-      case SheetType::Table: return "table";
-      case SheetType::Spline: return "draw-spline";
-      case SheetType::Point: return "param-point";
-    }
-    return "select";
+    return {"Object", "select"};
   };
   QString title = "No selection";
   QString detail = "Click an object in the drawing to see and change its properties.";
@@ -559,8 +544,8 @@ void EditorWindow::RefreshProperties() {
       const auto sheetType = sheetSelection.front().type;
       const bool same = std::all_of(sheetSelection.begin(), sheetSelection.end(),
                                     [&](const PaperEntityRef& r) { return r.type == sheetType; });
-      title = same ? QString::fromLatin1(sheetTypeName(sheetType)) : QStringLiteral("Mixed selection");
-      icon = same ? sheetTypeIcon(sheetType) : "select";
+      title = same ? QString::fromLatin1(sheetKind(sheetType).name) : QStringLiteral("Mixed selection");
+      icon = same ? sheetKind(sheetType).icon : "select";
     }
     const int kinds = (nLine > 0) + (nCirc > 0) + (nText > 0) + (nOther > 0) + (nSectionPlane > 0) + (nSurveyPts > 0);
     if (!effectiveSelection.empty()) icon = typeIcon(effectiveSelection.front().type);

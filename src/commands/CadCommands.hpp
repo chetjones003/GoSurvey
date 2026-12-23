@@ -7,7 +7,7 @@
 #include <memory>
 
 #include "CadEntities.hpp"
-#include "HatchPat.hpp"
+#include "HatchPattern.hpp"
 #include "engine/CommandSession.hpp"
 #include "engine/StepEngine.hpp"
 #include "modify/CadModifySessions.hpp"

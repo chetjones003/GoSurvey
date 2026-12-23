@@ -1436,8 +1436,8 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
     DrawSolidFilledRegions(fills);
     if (extended && extended->blockRefs && extended->blockDefs) {
       RefreshBlockFills(*extended, drawingLayers, frozenLayers, cadGpuRevision);
-      fills.filledRegions = &blockFills_;
-      fills.filledRegionAttrs = &blockFillAttrs_;
+      fills.filledRegions = &blockFillSets_[blockFillSet_].regions;
+      fills.filledRegionAttrs = &blockFillSets_[blockFillSet_].attrs;
       DrawSolidFilledRegions(fills);
     }
   }

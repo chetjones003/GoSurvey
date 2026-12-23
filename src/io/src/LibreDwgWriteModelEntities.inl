@@ -541,7 +541,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     const EntityAttributes* at = AttrAt(st.drawing.cadAnnotationAttrs, i);
     if (CadAnnotationIsDimension(original)) {
       WriteDimensionAnnotation(dwg, hdr, tw, st, original, at, st.drawing.worldDocumentOriginX,
-                               st.drawing.worldDocumentOriginY, r2018Write, annotCtx, dimState);
+                               st.drawing.worldDocumentOriginY, /*onSheet=*/false, r2018Write, annotCtx, dimState);
       ++dimsWritten;
       continue;
     }

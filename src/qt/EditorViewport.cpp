@@ -1084,62 +1084,11 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       }
       painter.restore();
     }
-    // Sheet hatches (issue #768), under the linework like the plot does: one even-odd path, or the pattern's lines.
-    const auto drawFill = [&](const CadFilledRegion& fill, const EntityAttributes* attrs) {
-      QPainterPath path;
-      path.setFillRule(Qt::OddEvenFill);
-      for (std::size_t lp = 0; lp < fill.loopStart.size(); ++lp) {
-        const int begin = fill.loopStart[lp], count = fill.loopCount(lp);
-        if (count < 3) continue;
-        QPolygonF loop;
-        for (int k = 0; k < count; ++k) {
-          const std::size_t vi = static_cast<std::size_t>(begin + k) * 3;
-          if (vi + 1 < fill.vertsXyz.size()) loop << project(fill.vertsXyz[vi], fill.vertsXyz[vi + 1]);
-        }
-        path.addPolygon(loop);
-        path.closeSubpath();
-      }
-      constexpr float gray = 217.f / 255.f;
-      float rgba[4] = {gray, gray, gray, 1.f};
-      if (attrs != nullptr) {
-        const EntityAttributes& attr = *attrs;
-        const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, attr.layer.empty() ? "0" : attr.layer);
-        ResolveEntityRgbaForViewport(attr, layer, gray, gray, gray, rgba);
-        if (CadColorIsPaperBlack(CadColorEffectiveStorage(attr.color, layer ? layer->color : "White")))
-          rgba[0] = rgba[1] = rgba[2] = 0.f;
-      }
-      if (!fill.isSolid()) {
-        const std::vector<double>& lines = CachedHatchPatternLines(m_State, fill);
-        QVector<QLineF> drawn;
-        for (std::size_t k = 0; k + 5 < lines.size(); k += 6)
-          drawn.append(QLineF(project(lines[k], lines[k + 1]), project(lines[k + 3], lines[k + 4])));
-        painter.setPen(QPen(QColor::fromRgbF(rgba[0], rgba[1], rgba[2], rgba[3]), 0));
-        painter.drawLines(drawn);
-        return;
-      }
-      painter.setPen(Qt::NoPen);
-      painter.setBrush(QColor::fromRgbF(rgba[0], rgba[1], rgba[2], rgba[3]));
-      painter.drawPath(path);
-    };
-    for (std::size_t fi = 0; fi < layout.paperFilledRegions.size(); ++fi)
-      drawFill(layout.paperFilledRegions[fi], fi < layout.paperFilledRegionAttrs.size() ? &layout.paperFilledRegionAttrs[fi] : nullptr);
-    const auto sheetLayerShown = [&](const std::string& name) {
-      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
-      return layer == nullptr || (layer->on && !layer->frozen);
-    };
+    DrawQtSheetHatches(painter, m_State, layout, project);
     const auto sheetLayerFrozen = [&](const std::string& name) {  // a frozen insert hides its whole block
       const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
       return layer != nullptr && layer->frozen;
     };
-    for (std::size_t bi = 0; bi < layout.paperBlockRefs.size(); ++bi) {
-      const EntityAttributes insert = bi < layout.paperBlockRefAttrs.size() ? layout.paperBlockRefAttrs[bi] : EntityAttributes{};
-      if (sheetLayerFrozen(insert.layer)) continue;
-      std::vector<CadFilledRegion> fills;
-      std::vector<EntityAttributes> attrs;
-      CadBlockCollectWorldFills(m_State.drawing.blockDefs, layout.paperBlockRefs[bi], insert, &fills, &attrs);
-      for (std::size_t fi = 0; fi < fills.size(); ++fi)
-        if (sheetLayerShown(attrs[fi].layer)) drawFill(fills[fi], &attrs[fi]);
-    }
     painter.setBrush(Qt::NoBrush);
     std::set<std::pair<PaperEntityRef::Type, int>> selectedOnSheet;
     if (!thumbnail)
@@ -1330,7 +1279,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         CadBlockSheetTexts(m_State.drawing.blockDefs, layout, m_State.drawing.modelUnitsPerPlottedInch);
     for (std::size_t ti = 0; ti < layout.paperTexts.size() + sheetBlockTexts.size(); ++ti) {
       const CadBlockShownText* blockText = ti < layout.paperTexts.size() ? nullptr : &sheetBlockTexts[ti - layout.paperTexts.size()];
-      if (blockText && (!sheetLayerShown(blockText->attr.layer) || sheetLayerFrozen(blockText->insertLayer))) continue;
+      if (blockText && (!SheetLayerShown(m_State, blockText->attr.layer) || sheetLayerFrozen(blockText->insertLayer))) continue;
       if (!blockText && m_State.mtextRichEditorOpen && m_State.mtextRichEditorPaper &&
           m_State.mtextRichEditorAnnIndex == static_cast<int>(ti)) continue;  // shown by the in-place editor
       CadAnnotation annotation = blockText ? blockText->text : layout.paperTexts[ti];
@@ -1345,6 +1294,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       const QPointF origin = project(annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMinX : annotation.insX,
                                       annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMaxY : annotation.insY);
       const float fontPx = static_cast<float>(std::clamp(annotation.plottedHeightInches * pxPerInch, 1.0, 160.0));
+      if (DrawQtPaperDimension(painter, m_State, annotation, ink, project(0, 0), pxPerInch)) continue;
       if (annotation.kind == CadAnnotation::Kind::Table && annotation.tableCols > 0) {
         const QRectF box(project(annotation.boxMinX, annotation.boxMinY), project(annotation.boxMaxX, annotation.boxMaxY));
         const int rows = std::max(1, static_cast<int>((annotation.tableCells.size() + annotation.tableCols - 1) / annotation.tableCols));

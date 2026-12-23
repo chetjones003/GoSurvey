@@ -58,6 +58,14 @@ bool LayerFrozen(const AppCommandState& st, const std::string& name) {
   return row != nullptr && row->frozen;
 }
 
+/// A dimension's font: its own when overridden, else its style's text style's, as on screen.
+std::string DimensionFontFamily(const AppCommandState& st, const CadAnnotation& a, const DimensionStyle& style) {
+  if (a.ovFont || style.textFont.empty())
+    return a.fontFamily;
+  const TextStyle* textStyle = TextStyles::Find(st.drawing.textStyles, style.textFont);
+  return textStyle ? textStyle->fontFamily : style.textFont;
+}
+
 // The sheet content that the placement rules (REQ-445) fit, centre and measure: viewport frames, lines, circles, arcs,
 // ellipses, filled regions, block references, polylines (with their bulge arcs), splines, points, multileaders, text
 // and tables. Only entities the draw loop plots count, so an entity on a non-plottable layer is skipped as it is when
@@ -955,7 +963,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         return;
       }
       std::vector<double> lines;
-      if (!BuildHatchPatternLines(st.hatchPatternLibrary, fr, &lines)) {
+      if (!hatchpattern::BuildLines(st.hatchPatternLibrary, fr, &lines)) {
         unknownHatchPatterns.insert(fr.patternName);
         return;
       }
@@ -1463,11 +1471,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           lab.py -= 0.5 * lab.Hin * std::cos(lab.rot);
           lab.text = std::move(label);
           lab.rich = true;  // its fractions stack
-          lab.fontFamily = ann.fontFamily;
-          if (!ann.ovFont && !dimensionStyle.textFont.empty()) {  // the style's text style sets it, as on screen
-            const TextStyle* textStyle = TextStyles::Find(st.drawing.textStyles, dimensionStyle.textFont);
-            lab.fontFamily = textStyle ? textStyle->fontFamily : dimensionStyle.textFont;
-          }
+          lab.fontFamily = DimensionFontFamily(st, ann, dimensionStyle);
           lab.rgb = curColor;
           lab.clip = &vpRect;
           lab.widthKey = curWidthKey;
@@ -1719,7 +1723,8 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       for (size_t ti = 0; ti < st.drawing.cadTables.size(); ++ti) {
         const double viewFactor = st.drawing.cadTables[ti].surveyPointDataRows
             ? AnnotativeDisplayScaleFactor(&vp, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales) : 1.0;
-        const CadTable tbl = CadTableAsDrawn(st.drawing.cadTables[ti], viewFactor);
+        CadTable scaledTable;
+        const CadTable& tbl = CadTableAsDrawn(st.drawing.cadTables[ti], viewFactor, scaledTable);
         const EntityAttributes* ta =
             (ti < st.drawing.cadTableAttrs.size()) ? &st.drawing.cadTableAttrs[ti] : nullptr;
         const std::string layer = ta ? (ta->layer.empty() ? std::string("0") : ta->layer) : std::string("0");
@@ -2214,6 +2219,31 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           down += lineH;
         }
       };
+      // A dimension drawn on the sheet itself: its lines, arrowheads and current value, in the color set for it.
+      const auto plotSheetDimension = [&](const CadAnnotation& a) {
+        const DimensionStyle& style = CadDimensionStyleForAnnotation(st, a);
+        const CadDimStrokeParams params =  // a sheet is in plotted inches
+            CadDimStrokeParamsFor(a, style, 1.0, nullptr, -1, nullptr, false, st.viewportDimArrowScale);
+        CadDimWorldStrokes strokes;
+        if (!CadDimBuildWorldStrokes(a, params, &strokes))
+          return;
+        for (const CadDimWorldSeg& seg : strokes.segs)
+          addChain({{seg.x0, seg.y0}, {seg.x1, seg.y1}}, false, noClip);
+        for (const auto& arrow : strokes.arrows)
+          fillArrow({{{arrow.x0, arrow.y0}, {arrow.x1, arrow.y1}, {arrow.x2, arrow.y2}}}, noClip);
+        VpDimLabel lab;
+        lab.text = CadAnnotationResolvedText(st, a);
+        lab.rich = true;  // its fractions stack
+        lab.Hin = CadDimTextHeightWorld(a, &style, params.modelUnitsPerPlottedInch);
+        lab.rot = strokes.labelRotRad;
+        lab.baseline = true;  // centred on its point, as on screen
+        lab.align = 0.5;
+        lab.px = strokes.labelX + 0.5 * lab.Hin * std::sin(lab.rot);
+        lab.py = strokes.labelY - 0.5 * lab.Hin * std::cos(lab.rot);
+        lab.fontFamily = DimensionFontFamily(st, a, style);
+        lab.rgb = curColor;
+        plotLabel(lab);
+      };
       // Sheet texts first, then each sheet multileader's label (issue #768), then the texts of its block
       // inserts: all take the same plotting path.
       std::vector<CadAnnotation> insertTexts;
@@ -2239,7 +2269,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         const CadAnnotation& a = isInsertText ? insertTexts[ti - nPaperTexts - nLeaderLabels]
                                  : isLeaderLabel ? L.paperMultileaders[ti - nPaperTexts].label
                                                  : L.paperTexts[ti];
-        if (a.text.empty())
+        if (a.text.empty() && !CadAnnotationIsDimension(a))
           continue;
         const size_t insertIndex = isInsertText ? ti - nPaperTexts - nLeaderLabels : 0;
         const bool behind = isInsertText && insertIndex < insertTextBehind.size() && insertTextBehind[insertIndex];
@@ -2254,6 +2284,10 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         curColor = rgb;
         setLineStyle(at, at ? at->layer : std::string("0"));  // SHX strokes take the lineweight, never a dash
         curLinetype.clear();
+        if (CadAnnotationIsDimension(a)) {
+          plotSheetDimension(a);
+          continue;
+        }
         VpDimLabel lab;
         lab.rgb = curColor;
         lab.text = a.text;
@@ -2286,7 +2320,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         FPDF_ClosePage(page);
         closeFonts();
         FPDF_CloseDocument(doc);
-        log.push_back("PLOT — failed to clip viewport text.");
+        log.push_back("PLOT — failed to clip viewport contents.");
         return false;
       }
     }

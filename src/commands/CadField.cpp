@@ -488,10 +488,13 @@ CadFieldContext CadFieldContextFromState(const AppCommandState& st) {
 }
 
 namespace {
-/// \p number's fraction stacked, as an Architectural or Fractional style shows it unless it says "Not stacked":
-/// 11 3/4" is 11 with 3 over 4 beside it.
+/// \p number's fractions stacked, as an Architectural or Fractional style, or one with such alternate units, shows
+/// them unless it says "Not stacked": 11 3/4" is 11 with 3 over 4 beside it.
 std::string StackDimensionFraction(const std::string& number, const DimensionStyle& style) {
-  if (style.unitFormat != DimUnitFormat::Architectural && style.unitFormat != DimUnitFormat::Fractional) return number;
+  const std::string alternate = StyleFlag(style.props, "altEnabled") ? StyleProperty(style.props, "altFormat") : "";
+  if (style.unitFormat != DimUnitFormat::Architectural && style.unitFormat != DimUnitFormat::Fractional &&
+      alternate != "Architectural" && alternate != "Fractional")
+    return number;
   const std::string format = StyleProperty(style.props, "fractionFormat", "Horizontal");
   if (format == "Not stacked") return number;
   const auto digit = [&](std::size_t i) { return i < number.size() && number[i] >= '0' && number[i] <= '9'; };
@@ -529,10 +532,7 @@ std::string CadAnnotationResolvedText(const AppCommandState& st, const CadAnnota
         const std::string number = StackDimensionFraction(
             DimensionStyles::FormatLinearDim(measured, CadDimensionStyleForAnnotation(st, ann)),
             CadDimensionStyleForAnnotation(st, ann));
-        if (ann.dimensionTextOverride.empty()) return number;
-        std::string text = ann.dimensionTextOverride;
-        if (const auto placeholder = text.find("<>"); placeholder != std::string::npos) text.replace(placeholder, 2, number);
-        return text;
+        return DimensionStyles::DimLabelText(ann.dimensionTextOverride, number);
       }
   }
   return CadFieldEvaluateWire(st, ann.text, CadFieldContextFromState(st));

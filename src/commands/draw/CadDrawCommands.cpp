@@ -1070,24 +1070,17 @@ std::uint64_t HatchPatternKey(std::uint64_t librarySig, const CadFilledRegion& r
 }
 } // namespace
 
-bool BuildHatchPatternLines(const std::vector<hatchpat::Def>& library, const CadFilledRegion& region,
-                            std::vector<double>* out) {
-  const hatchpat::Def* pattern = hatchpat::Find(library, region.patternName);
-  if (pattern == nullptr)
-    return false;
-  hatchpattern::BuildSegmentsInPlane(region, *pattern, out);
-  return true;
-}
-
 const std::vector<double>& CachedHatchPatternLines(AppCommandState& st, const CadFilledRegion& region) {
   auto& kept = st.hatchDisplayGeometry.byKey;
   const std::uint64_t key = HatchPatternKey(st.hatchPatternLibrarySig, region);
   if (const auto found = kept.find(key); found != kept.end())
     return found->second;
-  if (kept.size() >= 512)  // edited hatches leave their old lines behind
+  if (kept.size() >= st.hatchDisplayGeometry.byKeyLimit) {  // edited hatches leave their old lines behind
     kept.clear();
+    st.hatchDisplayGeometry.byKeyLimit *= 2;  // so a sheet with more hatches than this keeps them all
+  }
   std::vector<double>& lines = kept[key];
-  BuildHatchPatternLines(st.hatchPatternLibrary, region, &lines);
+  hatchpattern::BuildLines(st.hatchPatternLibrary, region, &lines);
   return lines;
 }
 
@@ -1118,7 +1111,7 @@ void RefreshHatchDisplayGeometry(AppCommandState& st, std::uint64_t renderRevisi
     cache.keys[i] = key;
     cache.segments[i].clear();
     if (key != 0)
-      BuildHatchPatternLines(st.hatchPatternLibrary, region, &cache.segments[i]);
+      hatchpattern::BuildLines(st.hatchPatternLibrary, region, &cache.segments[i]);
     changed = true;
   }
   if (changed) ++cache.revision;

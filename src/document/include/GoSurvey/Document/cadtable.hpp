@@ -135,9 +135,6 @@ struct CadTable {
   return rect;
 }
 
-/// The table-local Y of cell \p r's top edge as the cell's text reads, and of its bottom edge. Rows run
-/// down from the top edge, or up from it when \ref CadTable::localYFlipped (AutoCAD's flow direction
-/// "up", which MIRROR gives; issue #1700): the text still reads upright.
 /// The plotted text height of cell \p index: its own, then its row's, then \p styleHeight.
 [[nodiscard]] inline double CadTableCellTextHeight(const CadTable& t, std::size_t index, double styleHeight) {
   if (index < t.cellTextHeightsInches.size() && t.cellTextHeightsInches[index] > 0.0)
@@ -155,6 +152,9 @@ struct CadTable {
   return own >= 1 && own <= 9 ? kNames[own - 1] : styleAlignment;
 }
 
+/// The table-local Y of cell \p r's top edge as the cell's text reads, and of its bottom edge. Rows run
+/// down from the top edge, or up from it when \ref CadTable::localYFlipped (AutoCAD's flow direction
+/// "up", which MIRROR gives; issue #1700): the text still reads upright.
 [[nodiscard]] inline double CadTableCellTextTop(const CadTable& t, const CadTableCellRect& r) {
   return t.localYFlipped ? r.y1 : r.y0;
 }
@@ -163,13 +163,15 @@ struct CadTable {
 }
 
 /// \p t as a view at \p factor times the drawing's scale shows it, grown from its insertion. A Civil point table
-/// keeps its plotted size in every viewport, as Civil labels do; any other table is drawn as it is.
-[[nodiscard]] inline CadTable CadTableAsDrawn(CadTable t, double factor) {
-  if (t.surveyPointDataRows && factor > 0.0 && std::isfinite(factor)) {
-    t.width *= factor;
-    t.height *= factor;
-  }
-  return t;
+/// keeps its plotted size in every viewport, as Civil labels do; any other table is drawn as it is. \p scaled holds
+/// the resized copy, when there has to be one.
+[[nodiscard]] inline const CadTable& CadTableAsDrawn(const CadTable& t, double factor, CadTable& scaled) {
+  if (!t.surveyPointDataRows || factor == 1.0 || !(factor > 0.0) || !std::isfinite(factor))
+    return t;
+  scaled = t;
+  scaled.width *= factor;
+  scaled.height *= factor;
+  return scaled;
 }
 
 /// True when \p t is tipped out of plan (issue #1700).

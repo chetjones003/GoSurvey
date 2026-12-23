@@ -24,11 +24,15 @@ On **Primary Units**, the **Unit format** decides how a length reads and what **
 
 Architectural and Engineering read a length as inches, as AutoCAD does, so a drawing in feet needs a
 **Scale factor** of 12. GoSurvey fills it in when you choose one of these formats and puts it back to 1
-when you leave them; a scale you typed yourself stays. Drawings saved by earlier versions with a scale
-of 1 are given 12 when they open, so their dimensions read the same. To get inches in **Fractional**, set **Scale factor** to 12 and **Suffix** to `"`. Fractions are reduced, so
-`4/8` reads `1/2`, and are drawn on one line. **Fraction format** is saved for AutoCAD.
+when you leave them; a scale you typed yourself stays. **Alternate Units** follow the same rules, with
+**Multiplier for alt units**. Drawings saved by earlier versions get the 12 when they open, so their
+dimensions read the same. To get inches in **Fractional**, set **Scale factor** to 12 and **Suffix** to `"`.
 
-Existing dimensions that use the style change when you choose **OK**.
+Fractions are reduced, so `4/8` reads `1/2`. **Fraction format** draws them stacked, diagonal or on one
+line. Text styles that use a TrueType font always show them on one line.
+
+Existing dimensions that use the style change when you choose **OK**. Changing where the style puts its
+text also moves back the labels you had dragged; **Undo** restores them.
 
 ![Modify Dimension Style](wiki-img:commands/modify-dimension-style-lines.png)
 

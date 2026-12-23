@@ -253,7 +253,7 @@ inline bool CadDimBuildLinearStrokes(const CadAnnotation& a, const CadDimStrokeP
       const auto option = StyleProperty(p.style->props, "fitOption");
       if (option == "Arrows" || option == "Both text and arrows") {
         const std::string text = MtextRichFlattenToPlain(
-            a.dimensionTextOverride.empty() ? DimensionStyles::FormatLinearDim(meas, *p.style) : a.dimensionTextOverride);
+            DimensionStyles::DimLabelText(a.dimensionTextOverride, DimensionStyles::FormatLinearDim(meas, *p.style)));
         const double textRoom = CadTableEstimatedTextWidth(text, CadDimTextHeightWorld(a, p.style, p.modelUnitsPerPlottedInch)) +
                                 2.0 * StyleNumber(p.style->props, "textOffset", .0625) * mup;
         outside = firstLength + secondLength + textRoom > dlen;

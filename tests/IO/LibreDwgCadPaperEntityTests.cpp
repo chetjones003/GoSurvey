@@ -964,6 +964,8 @@ TEST_CASE("DWG writes and reads a sheet dimension natively (REQ-113, issue #1010
   const auto p = (dir.path / "sheet-dim.dwg").string();
   AppCommandState st;
   OneLine(st);
+  st.drawing.modelUnitsPerPlottedInch = 50.f;  // neither the model's scale nor its origin moves a sheet's dimension
+  st.drawing.worldDocumentOriginX = 1000.0;
   PaperLayout sheet;
   sheet.name = "Sheet D";
   CadAnnotation lin;
@@ -998,6 +1000,8 @@ TEST_CASE("DWG writes and reads a sheet dimension natively (REQ-113, issue #1010
     CHECK(a.dimExt1X == Catch::Approx(2.0).margin(1e-3));
     CHECK(a.dimExt2X == Catch::Approx(10.0).margin(1e-3));
     CHECK(a.text.find("8") != std::string::npos);
+    CHECK(a.insX == Catch::Approx(6.0).margin(1e-3));
+    CHECK(a.insY == Catch::Approx(4.15).margin(0.15));
   }
   CHECK(dims == 1);
 }

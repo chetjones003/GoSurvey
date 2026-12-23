@@ -1772,3 +1772,25 @@ TEST_CASE("A patterned hatch on a sheet plots its lines, not a solid", "[plot][h
   CHECK(std::any_of(unknown.log.begin(), unknown.log.end(),
                     [](const std::string& line) { return line.find("NOSUCH") != std::string::npos; }));
 }
+
+TEST_CASE("A dimension on a sheet plots its lines, arrowheads and value", "[plot][sheet]") {
+  AppCommandState st = HatchSheet();
+  PaperLayout& layout = st.drawing.paperLayouts[0];
+  layout.viewports.clear();
+  CadAnnotation dim;
+  dim.kind = CadAnnotation::Kind::DimLinear;
+  dim.dimExt1X = 2.0;
+  dim.dimExt1Y = 3.0;
+  dim.dimExt2X = 6.0;
+  dim.dimExt2Y = 3.0;
+  dim.dimSignedOffset = 1.0;
+  dim.text = "4.00";
+  layout.paperTexts.push_back(dim);
+  layout.paperTextAttrs.resize(1);
+  const HatchPlot plot = PlotHatches(st, "sheet-dim");
+  CHECK(plot.fills >= 2);  // the arrowheads
+  CHECK_FALSE(plot.strokes.empty());
+  CHECK_THAT(plot.inkIn.left, WithinAbs(2.0, 0.1));
+  CHECK_THAT(plot.inkIn.right, WithinAbs(6.0, 0.1));
+  CHECK(plot.inkIn.top > 4.0 - 0.1);
+}

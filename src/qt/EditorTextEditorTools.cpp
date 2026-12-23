@@ -224,8 +224,11 @@ void EditorWindow::RunTextEditorTool(const QString& id, bool on) {
     }
     const int basePx = edit->document()->defaultFont().pixelSize();
     format([&](QTextCharFormat& f) {
+      if (QtRunStacked(f) == on) return;
       QtSetRunStack(f, on);
-      QtSetRunFactor(f, 'h', on ? 0.7 : 1.0, basePx);  // the fraction size AutoCAD's Stack button gives
+      constexpr double kStackHeight = 0.7;  // of the text beside it, as AutoCAD's Stack button gives
+      const double height = QtRunFactor(f, 'h') * (on ? kStackHeight : 1.0 / kStackHeight);
+      QtSetRunFactor(f, 'h', std::fabs(height - 1.0) < 1.0e-9 ? 1.0 : height, basePx);
     });
   } else if (id == "upper") ChangeText(edit, [](const QString& s) { return s.toUpper(); });
   else if (id == "lower") ChangeText(edit, [](const QString& s) { return s.toLower(); });

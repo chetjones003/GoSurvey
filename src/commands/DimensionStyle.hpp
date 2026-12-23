@@ -107,6 +107,17 @@ inline std::string FormatLinearDimBase(double measured, const DimensionStyle& st
   return core + sty.unitSuffix;
 }
 
+inline bool IsFeetInches(DimUnitFormat format) {
+  return format == DimUnitFormat::Architectural || format == DimUnitFormat::Engineering;
+}
+
+/// \p text, a dimension's own text, with \p number where it says <>; \p number alone when it has none.
+inline std::string DimLabelText(std::string text, const std::string& number) {
+  if (text.empty()) return number;
+  if (const auto at = text.find("<>"); at != std::string::npos) text.replace(at, 2, number);
+  return text;
+}
+
 inline std::string FormatLinearDim(double measured, const DimensionStyle& sty) {
   DimensionStyle primary = sty;
   primary.unitSuffix.clear();

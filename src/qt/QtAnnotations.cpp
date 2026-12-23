@@ -1427,6 +1427,123 @@ void DrawQtPaperTable(QPainter& painter, const AppCommandState& state, const Cad
   painter.restore();
 }
 
+namespace {
+constexpr float kNoLayerGray = 217.f / 255.f;
+
+QColor SheetHatchColor(const AppCommandState& state, const EntityAttributes* attrs) {
+  float rgba[4] = {kNoLayerGray, kNoLayerGray, kNoLayerGray, 1.f};
+  if (attrs != nullptr) {
+    const CadLayerRow* layer = FindDrawingLayerRowCi(state, attrs->layer.empty() ? "0" : attrs->layer);
+    ResolveEntityRgbaForViewport(*attrs, layer, kNoLayerGray, kNoLayerGray, kNoLayerGray, rgba);
+    if (CadColorIsPaperBlack(CadColorEffectiveStorage(attrs->color, layer ? layer->color : "White")))
+      rgba[0] = rgba[1] = rgba[2] = 0.f;
+  }
+  return QColor::fromRgbF(rgba[0], rgba[1], rgba[2], rgba[3]);
+}
+
+void DrawSheetHatch(QPainter& painter, AppCommandState& state, const CadFilledRegion& fill, const EntityAttributes* attrs,
+               const std::function<QPointF(double, double)>& project) {
+  if (attrs != nullptr && !SheetLayerShown(state, attrs->layer)) return;
+  const QColor color = SheetHatchColor(state, attrs);
+  if (!fill.isSolid()) {
+    const std::vector<double>& lines = CachedHatchPatternLines(state, fill);
+    QVector<QLineF> drawn;
+    drawn.reserve(static_cast<qsizetype>(lines.size() / 6));
+    for (std::size_t k = 0; k + 5 < lines.size(); k += 6)
+      drawn.append(QLineF(project(lines[k], lines[k + 1]), project(lines[k + 3], lines[k + 4])));
+    painter.setPen(QPen(color, 0));
+    painter.drawLines(drawn);
+    return;
+  }
+  QPainterPath path;  // one even-odd path, so holes stay open
+  path.setFillRule(Qt::OddEvenFill);
+  for (std::size_t lp = 0; lp < fill.loopStart.size(); ++lp) {
+    const int begin = fill.loopStart[lp], count = fill.loopCount(lp);
+    if (count < 3) continue;
+    QPolygonF loop;
+    for (int k = 0; k < count; ++k) {
+      const std::size_t vi = static_cast<std::size_t>(begin + k) * 3;
+      if (vi + 1 < fill.vertsXyz.size()) loop << project(fill.vertsXyz[vi], fill.vertsXyz[vi + 1]);
+    }
+    path.addPolygon(loop);
+    path.closeSubpath();
+  }
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(color);
+  painter.drawPath(path);
+}
+}  // namespace
+
+void DrawQtSheetHatches(QPainter& painter, AppCommandState& state, const PaperLayout& layout,
+                        const std::function<QPointF(double, double)>& project) {
+  for (std::size_t i = 0; i < layout.paperFilledRegions.size(); ++i)
+    DrawSheetHatch(painter, state, layout.paperFilledRegions[i],
+              i < layout.paperFilledRegionAttrs.size() ? &layout.paperFilledRegionAttrs[i] : nullptr, project);
+  if (std::none_of(state.drawing.blockDefs.begin(), state.drawing.blockDefs.end(),
+                   [](const CadBlockDefinition& def) { return !def.content.cadFilledRegions.empty(); }))
+    return;
+  for (std::size_t i = 0; i < layout.paperBlockRefs.size(); ++i) {
+    const EntityAttributes insert = i < layout.paperBlockRefAttrs.size() ? layout.paperBlockRefAttrs[i] : EntityAttributes{};
+    const CadLayerRow* layer = FindDrawingLayerRowCi(state, insert.layer.empty() ? "0" : insert.layer);
+    if (layer != nullptr && layer->frozen) continue;  // a frozen insert hides its whole block
+    std::vector<CadFilledRegion> fills;
+    std::vector<EntityAttributes> attrs;
+    CadBlockCollectWorldFills(state.drawing.blockDefs, layout.paperBlockRefs[i], insert, &fills, &attrs);
+    for (std::size_t k = 0; k < fills.size(); ++k) DrawSheetHatch(painter, state, fills[k], &attrs[k], project);
+  }
+}
+
+bool DrawQtPaperDimension(QPainter& painter, const AppCommandState& state, const CadAnnotation& annotation, const QColor& ink,
+                          const QPointF& paperOrigin, double pixelsPerInch) {
+  if (!CadAnnotationIsDimension(annotation)) return false;
+  const DimensionStyle& style = CadDimensionStyleForAnnotation(state, annotation);
+  const CadDimStrokeParams parameters =  // a sheet is in plotted inches
+      CadDimStrokeParamsFor(annotation, style, 1.0, nullptr, -1, nullptr, false, state.viewportDimArrowScale);
+  CadDimWorldStrokes strokes;
+  if (!CadDimBuildWorldStrokes(annotation, parameters, &strokes)) return true;
+  const auto at = [&](double x, double y) { return paperOrigin + QPointF(x * pixelsPerInch, -y * pixelsPerInch); };
+  const auto pen = [&](const std::string& color, const char* weight) {
+    QPen own = AnnotationStylePen(color == "ByLayer" ? "" : color, StyleProperty(style.props, weight), nullptr, ink, false);
+    if (own.color().red() > 220 && own.color().green() > 220 && own.color().blue() > 220) own.setColor(QColor("#20252a"));
+    return own;
+  };
+  painter.save();
+  painter.setBrush(Qt::NoBrush);
+  for (const CadDimWorldSeg& segment : strokes.segs) {
+    painter.setPen(segment.kind == CadDimWorldSeg::Kind::Extension ? pen(style.extLineColor, "extLineWeight")
+                   : segment.kind == CadDimWorldSeg::Kind::Arrow   ? pen(style.arrowColor, "dimLineWeight")
+                                                                   : pen(style.dimLineColor, "dimLineWeight"));
+    painter.drawLine(at(segment.x0, segment.y0), at(segment.x1, segment.y1));
+  }
+  const QPen arrowPen = pen(style.arrowColor, "");
+  painter.setPen(arrowPen);
+  painter.setBrush(arrowPen.color());
+  for (const auto& arrow : strokes.arrows)
+    painter.drawPolygon(QPolygonF{at(arrow.x0, arrow.y0), at(arrow.x1, arrow.y1), at(arrow.x2, arrow.y2)});
+  // The label, laid out as one MTEXT line centred on its point.
+  CadAnnotation label = annotation;
+  label.kind = CadAnnotation::Kind::Mtext;
+  label.text = CadAnnotationResolvedText(state, annotation);
+  label.plottedHeightInches = CadDimTextHeightWorld(annotation, &style, parameters.modelUnitsPerPlottedInch);
+  label.mtextAttach = 5;  // middle center
+  const double frame = 100.0 * label.plottedHeightInches;  // wide enough that no label wraps
+  label.boxMinX = -0.5 * frame;
+  label.boxMaxX = 0.5 * frame;
+  label.boxMinY = label.boxMaxY = 0.0;
+  if (!annotation.ovFont && !style.textFont.empty()) {
+    const TextStyle* textStyle = TextStyles::Find(state.drawing.textStyles, style.textFont);
+    label.fontFamily = textStyle ? textStyle->fontFamily : style.textFont;
+  }
+  painter.setPen(pen(style.textColor, ""));
+  painter.setBrush(Qt::NoBrush);
+  painter.translate(at(strokes.labelX, strokes.labelY));
+  painter.rotate(-strokes.labelRotRad * 180.0 / 3.14159265358979323846);
+  painter.translate(label.boxMinX * pixelsPerInch, 0.0);
+  DrawQtPaperAnnotationText(painter, label, pixelsPerInch);
+  painter.restore();
+  return true;
+}
+
 static void DrawAnnotations(QPainter& painter, const AppCommandState& state, double width, double height,
                             const Camera& camera, const Viewport* vp, QtAnnotationTextCache* surveyLabels,
                             const SurveyPointMovePreview* preview) {
@@ -2124,7 +2241,8 @@ static void DrawAnnotations(QPainter& painter, const AppCommandState& state, dou
   for (std::size_t ti = 0; ti < state.drawing.cadTables.size(); ++ti) {
     const double viewFactor = vp != nullptr && state.drawing.cadTables[ti].surveyPointDataRows
         ? AnnotativeDisplayScaleFactor(vp, state.drawing.modelUnitsPerPlottedInch, &state.drawing.annotationScales) : 1.0;
-    const CadTable table = CadTableAsDrawn(state.drawing.cadTables[ti], viewFactor);
+    CadTable scaledTable;
+    const CadTable& table = CadTableAsDrawn(state.drawing.cadTables[ti], viewFactor, scaledTable);
     const EntityAttributes* attrs = ti < state.drawing.cadTableAttrs.size() ? &state.drawing.cadTableAttrs[ti] : nullptr;
     if (attrs && CadEntityIdHidden(&state.hiddenEntityIds, attrs->id))
       continue;

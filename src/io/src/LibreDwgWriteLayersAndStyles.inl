@@ -661,7 +661,7 @@ std::string SanitizeDwgTextSymbols(const std::string& s) {
 std::string DwgMtextWire(const std::string& text, const std::string& baseFont) {
   std::string wire = AcadMtextWireFromRich(SanitizeDwgTextSymbols(text), baseFont, 0.0);
   for (size_t at = 0; (at = wire.find("^I", at)) != std::string::npos; ++at)
-    wire.replace(at, 2, "	");
+    wire.replace(at, 2, "\t");
   return wire;
 }
 

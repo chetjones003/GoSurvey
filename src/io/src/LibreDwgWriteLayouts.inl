@@ -330,7 +330,7 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
     for (size_t i = 0; i < L.paperTexts.size(); ++i) {
       const CadAnnotation& an = L.paperTexts[i];
       if (CadAnnotationIsDimension(an))
-        WriteDimensionAnnotation(tw.dwg, ps, tw, st, an, AttrAt(L.paperTextAttrs, i), 0.0, 0.0, r2018Write,
+        WriteDimensionAnnotation(tw.dwg, ps, tw, st, an, AttrAt(L.paperTextAttrs, i), 0.0, 0.0, /*onSheet=*/true, r2018Write,
                                  dimAnnot, dimState);
     }
   }

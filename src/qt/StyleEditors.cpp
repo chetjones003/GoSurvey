@@ -1,5 +1,6 @@
 #include "QtTheme.hpp"
 #include "StyleEditors.hpp"
+#include "GoSurvey/Qt/FullPrecisionSpinBox.hpp"
 #include "GoSurvey/Qt/WindowPlacement.hpp"
 
 #include "CadColor.hpp"
@@ -52,6 +53,8 @@ const QStringList kDecimalPrecision = {"0", "0.0", "0.00", "0.000", "0.0000", "0
 const QStringList kAngularFormats = {"Decimal Degrees", "Degrees Minutes Seconds", "Gradians", "Radians", "Surveyor's Units"};
 const QStringList kAngularPrecision = {"0", "0.0", "0.00", "0.000", "0.0000", "0d", "0d00'", "0d00'00\"", "0d00'00.0\"", "0d00'00.00\""};
 const QStringList kUnitFormats = {"Decimal", "Architectural", "Engineering", "Fractional"};
+
+constexpr double kAltMultiplier = 25.4;  // inches to millimeters
 
 // The formats that read a length as inches and show it in feet and inches.
 bool IsFeetInches(const QString& format) { return format == "Architectural" || format == "Engineering"; }
@@ -193,7 +196,7 @@ class Binder {
   }
 
   QDoubleSpinBox* Double(QWidget* parent, const QString& key, double def, double min, double max, int decimals = 4, double step = 0.01) {
-    auto* box = new QDoubleSpinBox(parent);
+    QDoubleSpinBox* box = decimals > 6 ? new FullPrecisionSpinBox(parent) : new QDoubleSpinBox(parent);
     box->setObjectName(key);
     box->setRange(min, max);
     box->setDecimals(decimals);
@@ -580,7 +583,7 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
     const auto add = [&](const QString& label, QWidget* w) { alt->addRow(label, w); altWidgets.push_back(w); };
     add("Unit format:", b.Combo(dialog, "altFormat", kUnitFormats, "Decimal"));
     add("Precision", b.Precision(dialog, "altPrecision", "altFormat", "0.00"));
-    add("Multiplier for alt units:", b.Double(dialog, "altMultiplier", 25.4, 0.000001, 1000000.0));
+    add("Multiplier for alt units:", b.Double(dialog, "altMultiplier", kAltMultiplier, 0.000001, 1000000.0, 8));
     add("Round distances  to:", b.Double(dialog, "altRound", 0.0, 0.0, 1000.0));
     add("Prefix:", b.Text(dialog, "altPrefix", ""));
     add("Suffix:", b.Text(dialog, "altSuffix", ""));
@@ -675,13 +678,28 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
   double inchesPerUnit = GoSurvey::Core::MetersPerInsUnit(insUnits, false) / 0.0254;
   inchesPerUnit = inchesPerUnit > 0.0 ? std::round(inchesPerUnit * 1.0e6) / 1.0e6 : 12.0;
   auto* unitFormat = dialog->findChild<QComboBox*>("unitFormat");
+  auto* altFormat = dialog->findChild<QComboBox*>("altFormat");
+  auto* altEnabled = dialog->findChild<QCheckBox*>("altEnabled");
   auto* scaleFactor = dialog->findChild<QDoubleSpinBox*>("scaleFactor");
+  auto* altMultiplier = dialog->findChild<QDoubleSpinBox*>("altMultiplier");
+  const auto same = [](double a, double b) { return std::fabs(a - b) < 1.0e-6; };
   QObject::connect(unitFormat, &QComboBox::currentTextChanged, dialog,
-                   [scaleFactor, inchesPerUnit, wasInches = IsFeetInches(unitFormat->currentText())](const QString& format) mutable {
+                   [=, wasInches = IsFeetInches(unitFormat->currentText())](const QString& format) mutable {
                      const bool inches = IsFeetInches(format);
                      if (inches == std::exchange(wasInches, inches)) return;
-                     if (std::fabs(scaleFactor->value() - (inches ? 1.0 : inchesPerUnit)) < 1.0e-6)
-                       scaleFactor->setValue(inches ? inchesPerUnit : 1.0);
+                     const double before = inches ? 1.0 : inchesPerUnit, after = inches ? inchesPerUnit : 1.0;
+                     if (!same(scaleFactor->value(), before)) return;
+                     scaleFactor->setValue(after);
+                     if (altEnabled->isChecked())  // it multiplies the scaled length, so its reading stays
+                       altMultiplier->setValue(altMultiplier->value() * before / after);
+                   });
+  QObject::connect(altFormat, &QComboBox::currentTextChanged, dialog,
+                   [=, wasInches = IsFeetInches(altFormat->currentText())](const QString& format) mutable {
+                     const bool inches = IsFeetInches(format);
+                     if (inches == std::exchange(wasInches, inches)) return;
+                     const double toInches = inchesPerUnit / scaleFactor->value();
+                     if (same(altMultiplier->value(), inches ? kAltMultiplier : toInches))
+                       altMultiplier->setValue(inches ? toInches : kAltMultiplier);
                    });
   b.onChange = refreshPreview;
   b.RefreshEnabled();

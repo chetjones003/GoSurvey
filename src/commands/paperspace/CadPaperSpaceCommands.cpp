@@ -569,10 +569,14 @@ CadAnnotation* PaperEntityText(PaperLayout& L, PaperRef r) {
   return a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ? &a : nullptr;
 }
 
+bool SheetLayerShown(const AppCommandState& st, const std::string& name) {
+  const CadLayerRow* layer = FindDrawingLayerRowCi(st, name.empty() ? std::string("0") : name);
+  return layer == nullptr || (layer->on && !layer->frozen);
+}
+
 bool PaperEntityLayerShown(const AppCommandState& st, const PaperLayout& L, PaperRef r) {
   const EntityAttributes* attrs = PaperEntityAttrs(L, r);
-  const CadLayerRow* layer = FindDrawingLayerRowCi(st, attrs && !attrs->layer.empty() ? attrs->layer : std::string("0"));
-  return layer == nullptr || (layer->on && !layer->frozen);
+  return SheetLayerShown(st, attrs ? attrs->layer : std::string());
 }
 
 bool ClickPaperEntity(AppCommandState& st, double x, double y, double tolIn, bool additive) {

@@ -451,7 +451,8 @@ static void WriteSplineEntities(TableWriter& tw, Dwg_Object_BLOCK_HEADER* hdr, c
 }
 
 // REQ-366 / REQ-113 (issue #1010): one dimension (aligned, linear or angular) as a native DWG DIMENSION with its
-// anonymous block. Shared by model space and sheets; \p ox / \p oy shift local -> world (0 on a sheet).
+// anonymous block. Shared by model space and sheets; \p ox / \p oy shift local -> world (0 on a sheet, which is in
+// plotted inches whatever the model's scale).
 struct DimWriteState {
   Dwg_Object_DIMSTYLE* dimStyle = nullptr;  ///< DIMSTYLE created lazily on the first dimension
   int anonCounter = 0;                       ///< last "*D<n>" anonymous block number tried
@@ -459,7 +460,7 @@ struct DimWriteState {
 
 static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr, TableWriter& tw,
                                      const AppCommandState& st, const CadAnnotation& an,
-                                     const EntityAttributes* at, double ox, double oy, bool r2018Write,
+                                     const EntityAttributes* at, double ox, double oy, bool onSheet, bool r2018Write,
                                      DwgExportAnnotContext& annotCtx, DimWriteState& ds) {
   // A tilted dimension's points are in its plane's coordinates (issue #1700): AutoCAD keeps the
   // extension and dimension-line points (groups 13, 14, 10) in world coordinates, so they are placed
@@ -483,14 +484,13 @@ static void WriteDimensionAnnotation(Dwg_Data* dwg, Dwg_Object_BLOCK_HEADER* hdr
   };
   const DimensionStyle& style = CadDimensionStyleForAnnotation(st, an);
   const CadDimStrokeParams sp = CadDimStrokeParamsFor(  // issue #1676
-      an, style, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales, st.currentAnnotationScaleIndex,
-      nullptr, true, st.viewportDimArrowScale);
+      an, style, onSheet ? 1.0 : st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
+      st.currentAnnotationScaleIndex, nullptr, !onSheet, st.viewportDimArrowScale);
   CadDimWorldStrokes strokes;
   CadDimBuildWorldStrokes(an, sp, &strokes);
   const double labelH = std::max(static_cast<double>(CadDimTextHeightWorld(an, &style, sp.modelUnitsPerPlottedInch)), 1e-3);
   Dwg_Object_BLOCK_HEADER* anonBlk = WriteDimAnonymousBlock(
-      dwg, &ds.anonCounter, strokes, static_cast<double>(an.insZ), st.drawing.worldDocumentOriginX,
-      st.drawing.worldDocumentOriginY, CadAnnotationResolvedText(st, an), labelH, &an,
+      dwg, &ds.anonCounter, strokes, static_cast<double>(an.insZ), ox, oy, CadAnnotationResolvedText(st, an), labelH, &an,
       style.textFont.empty() ? nullptr : dwg_find_tablehandle(dwg, style.textFont.c_str(), "STYLE"));
   dwg_point_3d textMid{};
   world(strokes.ok ? strokes.labelX : an.insX, strokes.ok ? strokes.labelY : an.insY, an.insZ, &textMid);
