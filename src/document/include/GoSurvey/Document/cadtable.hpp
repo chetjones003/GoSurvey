@@ -59,9 +59,11 @@ struct CadTable {
   std::vector<double> rowWeights;
   std::vector<double> rowTextHeightsInches;
   std::vector<double> cellTextHeightsInches;  // Optional native cell overrides in row-major order.
+  std::vector<int> cellAlignments;            // The same for alignment: 1 (top left) to 9 (bottom right), 0 = the style's.
   bool mergeTitleRow = false;
   /// A table imported from a native AutoCAD DWG. Preserve its editable identity when writing R2018.
   bool nativeDwgTable = false;
+  double styleMarginScale = 1.0;  // The style's cell margins times this: a DWG's sheet table takes them in sheet units.
   bool centerText = false;
   /// When true, data rows are filled from survey points; cell text must not be edited in place.
   bool surveyPointDataRows = false;
@@ -136,11 +138,38 @@ struct CadTable {
 /// The table-local Y of cell \p r's top edge as the cell's text reads, and of its bottom edge. Rows run
 /// down from the top edge, or up from it when \ref CadTable::localYFlipped (AutoCAD's flow direction
 /// "up", which MIRROR gives; issue #1700): the text still reads upright.
+/// The plotted text height of cell \p index: its own, then its row's, then \p styleHeight.
+[[nodiscard]] inline double CadTableCellTextHeight(const CadTable& t, std::size_t index, double styleHeight) {
+  if (index < t.cellTextHeightsInches.size() && t.cellTextHeightsInches[index] > 0.0)
+    return t.cellTextHeightsInches[index];
+  const std::size_t row = t.cols > 0 ? index / static_cast<std::size_t>(t.cols) : 0;
+  return row < t.rowTextHeightsInches.size() && t.rowTextHeightsInches[row] > 0.0 ? t.rowTextHeightsInches[row]
+                                                                                  : styleHeight;
+}
+
+/// The alignment of cell \p index: its own, then \p styleAlignment.
+[[nodiscard]] inline std::string CadTableCellAlignment(const CadTable& t, std::size_t index, const std::string& styleAlignment) {
+  static constexpr const char* kNames[] = {"Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center",
+                                           "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"};
+  const int own = index < t.cellAlignments.size() ? t.cellAlignments[index] : 0;
+  return own >= 1 && own <= 9 ? kNames[own - 1] : styleAlignment;
+}
+
 [[nodiscard]] inline double CadTableCellTextTop(const CadTable& t, const CadTableCellRect& r) {
   return t.localYFlipped ? r.y1 : r.y0;
 }
 [[nodiscard]] inline double CadTableCellTextBottom(const CadTable& t, const CadTableCellRect& r) {
   return t.localYFlipped ? r.y0 : r.y1;
+}
+
+/// \p t as a view at \p factor times the drawing's scale shows it, grown from its insertion. A Civil point table
+/// keeps its plotted size in every viewport, as Civil labels do; any other table is drawn as it is.
+[[nodiscard]] inline CadTable CadTableAsDrawn(CadTable t, double factor) {
+  if (t.surveyPointDataRows && factor > 0.0 && std::isfinite(factor)) {
+    t.width *= factor;
+    t.height *= factor;
+  }
+  return t;
 }
 
 /// True when \p t is tipped out of plan (issue #1700).

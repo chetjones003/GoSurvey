@@ -39,6 +39,14 @@ int PickFilledRegionAt(const AppCommandState& st, double wx, double wy, const ra
 /// every cached pattern; the same text again changes nothing.
 void SetHatchPatternLibrary(AppCommandState& st, const std::string& patSource);
 
+/// The lines of \p region's pattern, x0,y0,z0,x1,y1,z1 each, in the region's own plane. False when the library has no
+/// such pattern.
+bool BuildHatchPatternLines(const std::vector<hatchpat::Def>& library, const CadFilledRegion& region,
+                            std::vector<double>* out);
+
+/// The same lines, built once and kept, for a painter that draws the region every frame.
+const std::vector<double>& CachedHatchPatternLines(AppCommandState& st, const CadFilledRegion& region);
+
 /// Bring \ref AppCommandState::hatchDisplayGeometry up to date with the drawing's filled regions. Called
 /// once a frame with the viewport's render revision; with the same revision it returns at once. Otherwise
 /// only a region whose boundary or pattern settings changed has its pattern re-clipped, so editing one

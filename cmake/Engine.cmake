@@ -84,7 +84,7 @@ gosurvey_enable_unity(gosurvey_geometry BATCH_SIZE 8)
 
 # --- Domain -------------------------------------------------------------------------------------
 gosurvey_library(gosurvey_document GoSurvey::Document INCLUDE src/document/include
-  SOURCES src/document/src/MtextRichFormat.cpp
+  SOURCES src/document/src/MtextRichFormat.cpp src/document/src/MtextStrokeLayout.cpp
   DEPS GoSurvey::Geometry GoSurvey::Math GoSurvey::Core GoSurvey::Events)
 
 gosurvey_library(gosurvey_survey GoSurvey::Survey INCLUDE src/survey/include

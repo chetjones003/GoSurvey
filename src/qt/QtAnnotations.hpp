@@ -30,7 +30,7 @@ struct CadTable;
 struct EntityAttributes;
 /// Draw a table in paper inches using the same cells, styling and text layout as model space.
 void DrawQtPaperTable(QPainter& painter, const AppCommandState& state, const CadTable& table,
-                      const EntityAttributes* attrs, const QPointF& paperOrigin, double pixelsPerInch);
+                      const EntityAttributes* attrs, const QPointF& paperOrigin, double pixelsPerInch, bool selected);
 struct Viewport;
 struct Camera;
 struct SurveyPointMovePreview {

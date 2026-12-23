@@ -661,7 +661,7 @@ static const DxfLwPair kDxfLwTable[] = {
 
 int CadDxfLineweightEnum370FromMm(float mm) {
   if (mm < 0.f)
-    return -1;
+    return mm == kLineweightByBlockMm ? -2 : -1;
   int best = 18;
   double bestD = 1e9;
   for (const auto& e : kDxfLwTable) {

@@ -576,7 +576,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       const CadFieldContext fctx = CadFieldContextFromState(st);
       const std::string fieldText = CadFieldTextForDwgExport(
           st, an.text, fctx, fldCtx.enabled);
-      std::string wire = AcadMtextWireFromRich(SanitizeDwgTextSymbols(fieldText), an.fontFamily, h);
+      std::string wire = DwgMtextWire(fieldText, an.fontFamily);
       Dwg_Entity_MTEXT* e = dwg_add_MTEXT(hdr, &p, bw, wire.c_str());
       if (e != nullptr) {
         e->text_height = h;
@@ -616,7 +616,7 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         if (fldCtx.enabled && e->parent != nullptr && CadTextContainsFieldCodes(an.text)) {
           const std::string nativeWire = DwgExportPrepareAnnotationFieldText(
               &fldCtx, dwg, st, an.text, fctx, e->parent, blockOwnerHandle);
-          std::string nativeFlat = AcadMtextWireFromRich(SanitizeDwgTextSymbols(nativeWire), an.fontFamily, h);
+          std::string nativeFlat = DwgMtextWire(nativeWire, an.fontFamily);
           if (!nativeFlat.empty())
             e->text = dwg_add_u8_input(dwg, nativeFlat.c_str());
         }
@@ -719,6 +719,9 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
     if (def.dynamicAnonymous)
       bh->anonymous = 1;
     dwg_add_BLOCK(bh, def.name.c_str());
+    for (size_t i = 0; i < def.content.cadFilledRegions.size(); ++i)  // first, so they lie under the linework
+      WriteFilledRegionHatch(dwg, bh, tw, st, def.content.cadFilledRegions[i],
+                             AttrAt(def.content.cadFilledRegionAttrs, i), 0.0, 0.0, r2018Write, annotCtx);
     WriteBlockDefinitionGeometry(bh, def.content, tw, st.drawing.modelUnitsPerPlottedInch);
     for (const CadBlockAttrDef& ad : def.attrDefs) {
       if (ad.tag.empty())
@@ -798,13 +801,20 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
       auto resolve = [&]() { return dwg->object[id].tio.entity->tio.INSERT; };
       const bool labelsVisible = SurveyPointLabelVisible(point, st.drawing.surveyPointStyles) &&
                                 SurveyPointNamedLabelVisible(point, st.drawing.surveyPointLabelStyles);
+      // Other CAD programs show only what the point's label style shows.
+      using Label = SurveyPointLabelStyle;
+      const Label shows = point.labelSuppressed ? Label::None : point.labelStyle;
+      const int hideNumber = labelsVisible && shows != Label::None && shows != Label::DescOnly &&
+                             shows != Label::NorthEast && shows != Label::ElevOnly && shows != Label::ElevDesc ? 0 : 1;
+      const int hideDescription = labelsVisible && (shows == Label::NumberDesc || shows == Label::DescOnly ||
+                                  shows == Label::NumberElevDesc || shows == Label::ElevDesc) ? 0 : 1;
       const double textHeight = std::max(radius * .8, 1.e-6);
-      if (auto* attr = dwg_add_ATTRIB(resolve(), textHeight, labelsVisible ? 0 : 1,
+      if (auto* attr = dwg_add_ATTRIB(resolve(), textHeight, hideNumber,
                                      &position, "NUMBER", std::to_string(point.id).c_str()))
-        attr->flags = labelsVisible ? 0 : 1;
-      if (auto* attr = dwg_add_ATTRIB(resolve(), textHeight, labelsVisible ? 0 : 1, &position, "DESCRIPTION",
+        attr->flags = static_cast<BITCODE_RC>(hideNumber);
+      if (auto* attr = dwg_add_ATTRIB(resolve(), textHeight, hideDescription, &position, "DESCRIPTION",
           point.description.empty() ? point.rawDescription.c_str() : point.description.c_str()))
-        attr->flags = labelsVisible ? 0 : 1;
+        attr->flags = static_cast<BITCODE_RC>(hideDescription);
       // LibreDWG's ATTRIB helper overwrites block_header with the owner space. Restore the marker.
       resolve()->block_header = dwg_add_handleref(dwg, 5, block->second, nullptr);
       EntityAttributes attrs;
@@ -813,6 +823,11 @@ void FillFromState(const AppCommandState& st, Dwg_Data* dwg, Dwg_Object_BLOCK_HE
         const auto& component = style->displayComponents[0];
         if (!component.layer.empty() && component.layer != "0") attrs.layer = component.layer;
         attrs.color = style->color;
+        if (attrs.color == "ByBlock") {  // the point's own color; its marker can be on another layer
+          const CadLayerRow* pointLayer = FindDrawingLayerRowCi(st, point.layer);
+          attrs.color = !point.color.empty() && point.color != "ByLayer" ? point.color
+                        : pointLayer != nullptr ? pointLayer->color : std::string("White");
+        }
         attrs.linetype = component.linetype;
       }
       apply(resolve()->parent, &attrs);

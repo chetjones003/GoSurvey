@@ -20,7 +20,8 @@
 /// whichever way the number was computed. Never returns a value that prints as "-0.00".
 [[nodiscard]] double DisplayRounded(double value, int precision);
 
-/// Format one linear/coordinate value at the given display precision.
+/// Format one linear/coordinate value at the given display precision. Survey coordinates and elevations use this
+/// too, so their halves round up, unlike Civil 3D's point tables: a decision of the owner, docs/adr/0022-survey-coordinates-round-halves-up.md.
 [[nodiscard]] std::string FormatLinear(double value, int precision);
 
 /// Earthwork display unit (REQ-073): 1 yd³ = 27 ft³. Compute stays in cubic feet.

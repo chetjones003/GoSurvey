@@ -336,6 +336,7 @@ void CadDimModelSpaceLabelPosition(const AppCommandState& st, const CadAnnotatio
 void CadDimAlignedApplyInsFromLocalOffset(CadAnnotation* ann, double alongN, double alongT);
 /// Recompute dimension text from current geometry (linear / aligned / angular).
 void CadDimRefreshMeasurementText(CadAnnotation* ann, const DimensionStyle& style, const AngleDisplaySettings& angle);
+[[nodiscard]] std::string CadAnnotationResolvedText(const AppCommandState& st, const CadAnnotation& ann);
 
 // CadArc and CadEllipse are defined in CadEntities.hpp (shared with PaperSpace.hpp, ADR-013).
 
@@ -427,6 +428,8 @@ struct CadExtendedGeometryInput {
   int currentAnnotationScaleIndex = -1;
   /// Patterned hatch linework, parallel to the filled regions handed to the renderer (REQ-043).
   const CadHatchDisplayGeometry* hatchDisplay = nullptr;
+  /// The patterns of hatches inside block inserts, which the renderer lays out itself.
+  const std::vector<hatchpat::Def>* hatchPatternLibrary = nullptr;
 };
 
 /// True when a CSR chain store (polylines, feature lines) holds at least one entity.

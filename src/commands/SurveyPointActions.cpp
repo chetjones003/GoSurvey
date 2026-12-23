@@ -1049,6 +1049,11 @@ void EnsureSurveyPointLabelMtext(AppCommandState& st, size_t pointIndex, std::ve
       labelLayer = CivilSurveyLabelLayer(p, *namedStyle, marker);
       if (labelColor == "ByLayer")
         labelColor = CivilSurveyLabelColor(*namedStyle, marker);
+      if (labelColor == "ByBlock") {  // the point's own color, whatever layer the label is on
+        labelColor = p.color.empty() ? "ByLayer" : p.color;
+        const CadLayerRow* pointLayer = FindDrawingLayerRowCi(st, p.layer);
+        if (labelColor == "ByLayer" && pointLayer != nullptr && labelLayer != p.layer) labelColor = pointLayer->color;
+      }
     }
   }
   const int existing = FindSurveyLabelAnnIndex(st, p);

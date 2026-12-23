@@ -527,8 +527,71 @@ void AppendScratchToPaperLayout(PaperLayout& L, const AppCommandState& scratch) 
   L.paperSplineAttrs.insert(L.paperSplineAttrs.end(), scratch.drawing.cadSplineAttrs.begin(), scratch.drawing.cadSplineAttrs.end());
 }
 
+namespace {
+
+const std::vector<EntityAttributes>& PaperAttrsOf(const PaperLayout& L, PaperRef::Type t) {
+  switch (t) {
+  case PaperRef::Type::Line:     return L.paperLineAttrs;
+  case PaperRef::Type::Circle:   return L.paperCircleAttrs;
+  case PaperRef::Type::Arc:      return L.paperArcAttrs;
+  case PaperRef::Type::Ellipse:  return L.paperEllAttrs;
+  case PaperRef::Type::Polyline: return L.paperPolyAttrs;
+  case PaperRef::Type::Text:     return L.paperTextAttrs;
+  case PaperRef::Type::Block:    return L.paperBlockRefAttrs;
+  case PaperRef::Type::Leader:   return L.paperMultileaderAttrs;
+  case PaperRef::Type::Table:    return L.paperTableAttrs;
+  case PaperRef::Type::Spline:   return L.paperSplineAttrs;
+  case PaperRef::Type::Point:    return L.paperPointAttrs;
+  }
+  return L.paperLineAttrs;
+}
+
+}  // namespace
+
+const EntityAttributes* PaperEntityAttrs(const PaperLayout& L, PaperRef r) {
+  const std::vector<EntityAttributes>& attrs = PaperAttrsOf(L, r.type);
+  return r.index >= 0 && static_cast<size_t>(r.index) < attrs.size() ? &attrs[static_cast<size_t>(r.index)] : nullptr;
+}
+
+EntityAttributes* PaperEntityAttrs(PaperLayout& L, PaperRef r) {
+  return const_cast<EntityAttributes*>(PaperEntityAttrs(static_cast<const PaperLayout&>(L), r));
+}
+
+CadAnnotation* PaperEntityText(PaperLayout& L, PaperRef r) {
+  if (r.index < 0)
+    return nullptr;
+  const size_t i = static_cast<size_t>(r.index);
+  if (r.type == PaperRef::Type::Leader)
+    return i < L.paperMultileaders.size() ? &L.paperMultileaders[i].label : nullptr;
+  if (r.type != PaperRef::Type::Text || i >= L.paperTexts.size())
+    return nullptr;
+  CadAnnotation& a = L.paperTexts[i];
+  return a.kind == CadAnnotation::Kind::Text || a.kind == CadAnnotation::Kind::Mtext ? &a : nullptr;
+}
+
+bool PaperEntityLayerShown(const AppCommandState& st, const PaperLayout& L, PaperRef r) {
+  const EntityAttributes* attrs = PaperEntityAttrs(L, r);
+  const CadLayerRow* layer = FindDrawingLayerRowCi(st, attrs && !attrs->layer.empty() ? attrs->layer : std::string("0"));
+  return layer == nullptr || (layer->on && !layer->frozen);
+}
+
+bool ClickPaperEntity(AppCommandState& st, double x, double y, double tolIn, bool additive) {
+  const PaperLayout* L = ActivePaperGeometryTarget(st);
+  if (!L)
+    return false;
+  PaperRef hit;
+  const bool found = PickPaperEntityAt(*L, x, y, tolIn, &hit, &st.drawing.blockDefs,
+                                       [&](PaperRef r) { return PaperEntityLayerShown(st, *L, r); });
+  if (found)
+    TogglePaperEntitySelection(st, hit, additive);
+  else if (!additive)
+    ClearPaperEntitySelection(st);
+  return found;
+}
+
 bool PickPaperEntityAt(const PaperLayout& L, double x, double y, double tolIn, PaperRef* out,
-                       const std::vector<CadBlockDefinition>* blockDefs) {
+                       const std::vector<CadBlockDefinition>* blockDefs,
+                       const std::function<bool(PaperRef)>& accept) {
   assert(out != nullptr);
   // Kinds are tried in their priority order and, within a kind, newest first (topmost wins); the
   // first one within the aperture is the pick. Inserts are tested against their block content and
@@ -541,7 +604,7 @@ bool PickPaperEntityAt(const PaperLayout& L, double x, double y, double tolIn, P
     const double dy = y - br.xf.y;
     if (!hit)
       hit = (dx * dx + dy * dy) <= tolIn * tolIn;
-    if (hit) {
+    if (hit && (!accept || accept({PaperRef::Type::Block, bi}))) {
       *out = {PaperRef::Type::Block, bi};
       return true;
     }
@@ -556,6 +619,8 @@ bool PickPaperEntityAt(const PaperLayout& L, double x, double y, double tolIn, P
   const auto pickKind = [&](PaperRef::Type type, size_t n) {
     for (int i = static_cast<int>(n) - 1; i >= 0; --i) {
       const PaperRef r{type, i};
+      if (accept && !accept(r))
+        continue;
       const EntityRef ref = CopyPaperEntityInto(L, r, &scratch);
       if (ref.valid() && GoSurvey::Document::EntityHitDistSq(scratch, ref, probe, ctx) <= tol2) {
         *out = r;
@@ -569,6 +634,8 @@ bool PickPaperEntityAt(const PaperLayout& L, double x, double y, double tolIn, P
     return true;
   // Text draws on top of the linework below it.
   for (int ti = static_cast<int>(L.paperTexts.size()) - 1; ti >= 0; --ti) {
+    if (accept && !accept({PaperRef::Type::Text, ti}))
+      continue;
     double bx0, by0, bx1, by1;
     PaperTextBoundsIn(L.paperTexts[static_cast<size_t>(ti)], &bx0, &by0, &bx1, &by1);
     if (x >= bx0 - tolIn && x <= bx1 + tolIn && y >= by0 - tolIn && y <= by1 + tolIn) {
@@ -830,23 +897,6 @@ PaperRef AppendPaperEntity(const CadDrawingEntityStore& s, PaperLayout* L, const
   }
   WritePaperEntityBack(s, L, out);
   return out;
-}
-
-const std::vector<EntityAttributes>& PaperAttrsOf(const PaperLayout& L, PaperRef::Type t) {
-  switch (t) {
-  case PaperRef::Type::Line:     return L.paperLineAttrs;
-  case PaperRef::Type::Circle:   return L.paperCircleAttrs;
-  case PaperRef::Type::Arc:      return L.paperArcAttrs;
-  case PaperRef::Type::Ellipse:  return L.paperEllAttrs;
-  case PaperRef::Type::Polyline: return L.paperPolyAttrs;
-  case PaperRef::Type::Text:     return L.paperTextAttrs;
-  case PaperRef::Type::Block:    return L.paperBlockRefAttrs;
-  case PaperRef::Type::Leader:   return L.paperMultileaderAttrs;
-  case PaperRef::Type::Table:    return L.paperTableAttrs;
-  case PaperRef::Type::Spline:   return L.paperSplineAttrs;
-  case PaperRef::Type::Point:    return L.paperPointAttrs;
-  }
-  return L.paperLineAttrs;
 }
 
 /// Apply \p xf to every selected paper object through Document's per-kind operation, in place, or

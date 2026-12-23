@@ -1430,9 +1430,16 @@ void ViewportRenderer::RenderScene(const Camera& cam, int fbWidth, int fbHeight,
   // --- Solid-filled regions (ADR-011): ViewportHatchPass.cpp.
   {
     const ray3d::Vec3 fwd = cam.ForwardWorld();
-    DrawSolidFilledRegions(SolidFillPassInput{extended, filledRegions, filledRegionAttrs, drawingLayers, mvp, locMvp,
-                                              locCol, viewAnchorX, viewAnchorY, fwd.x, fwd.y, fwd.z, depthOn,
-                                              shadeSurfaces, kShadedAmbient});
+    SolidFillPassInput fills{extended, filledRegions, filledRegionAttrs, drawingLayers, mvp, locMvp,
+                             locCol, viewAnchorX, viewAnchorY, fwd.x, fwd.y, fwd.z, depthOn,
+                             shadeSurfaces, kShadedAmbient};
+    DrawSolidFilledRegions(fills);
+    if (extended && extended->blockRefs && extended->blockDefs) {
+      RefreshBlockFills(*extended, drawingLayers, frozenLayers, cadGpuRevision);
+      fills.filledRegions = &blockFills_;
+      fills.filledRegionAttrs = &blockFillAttrs_;
+      DrawSolidFilledRegions(fills);
+    }
   }
 
   // --- Patterned hatches (REQ-043): ViewportHatchPass.cpp.

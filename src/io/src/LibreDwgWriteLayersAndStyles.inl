@@ -147,9 +147,10 @@ struct TableWriter {
       ly->off = row.on ? 0 : 1;
       ly->frozen = row.frozen ? 1 : 0;
       ly->locked = row.locked ? 1 : 0;
+      ly->plotflag = row.plottable ? 1 : 0;
       ly->linewt = LineweightDwgIndexFromMm(row.lineweightMm, /*layerRow=*/true);
       ly->flag0 = static_cast<BITCODE_BS>((row.frozen ? 1 : 0) | (row.on ? 0 : 2) |
-                                         (row.locked ? 8 : 0) | 16 |
+                                         (row.locked ? 8 : 0) | (row.plottable ? 16 : 0) |
                                          static_cast<BITCODE_BS>((ly->linewt & 0x1F) << 5));
       if (Dwg_Object* lt = EnsureLtype(row.linetype))
         ly->ltype = Ref(lt);
@@ -654,6 +655,14 @@ std::string SanitizeDwgTextSymbols(const std::string& s) {
     ++i;
   }
   return out;
+}
+
+/// \p text as a DWG's MTEXT holds it. A DWG keeps a list's tab as the character itself; only DXF spells it ^I.
+std::string DwgMtextWire(const std::string& text, const std::string& baseFont) {
+  std::string wire = AcadMtextWireFromRich(SanitizeDwgTextSymbols(text), baseFont, 0.0);
+  for (size_t at = 0; (at = wire.find("^I", at)) != std::string::npos; ++at)
+    wire.replace(at, 2, "	");
+  return wire;
 }
 
 const EntityAttributes* AttrAt(const std::vector<EntityAttributes>& v, size_t i) {

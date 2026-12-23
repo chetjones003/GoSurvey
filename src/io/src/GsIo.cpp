@@ -476,6 +476,101 @@ void EntityAttrArrayFromJson(const json& o, const char* key, std::vector<EntityA
       v.push_back(EntityAttributesFromJson(e));
 }
 
+json FilledRegionToJson(const CadFilledRegion& fr) {
+  json o;
+  // The in-memory store is interleaved XYZ (ADR-025 (a)), but the ON-DISK schema keeps the
+  // long-standing XY "verts" array and adds Z as an additive "vertsZ" sidecar (the ADR-020 (d)
+  // tolerant-key pattern, no kGsFormatVersion bump). That is deliberate and is NOT a §11.8
+  // violation — §11.8 governs in-memory geometry stores, not the wire format. Splitting here
+  // buys both directions: an older build still reads "verts" and gets correct flat geometry,
+  // and a newer build reads the Z back. "vertsZ" is omitted entirely when every Z is 0, so
+  // existing drawings continue to serialize byte-identically.
+  json xy = json::array();
+  json zs = json::array();
+  bool anyZ = false;
+  for (size_t i = 0; i + 2 < fr.vertsXyz.size(); i += 3) {
+    xy.push_back(fr.vertsXyz[i + 0]);
+    xy.push_back(fr.vertsXyz[i + 1]);
+    zs.push_back(fr.vertsXyz[i + 2]);
+    anyZ = anyZ || fr.vertsXyz[i + 2] != 0.0;
+  }
+  o["verts"] = std::move(xy);
+  if (anyZ)
+    o["vertsZ"] = std::move(zs);
+  o["loops"] = fr.loopStart;
+  if (!fr.patternName.empty()) {  // omit for solid fills so legacy files stay byte-identical (ADR-018)
+    o["pattern"] = fr.patternName;
+    o["patAngle"] = fr.patternAngleDeg;
+    o["patScale"] = fr.patternScale;
+  }
+  if (fr.annotative)
+    o["annotative"] = true;
+  if (!fr.annotativeVisibleScaleNames.empty())
+    o["annotativeVisibleScaleNames"] = fr.annotativeVisibleScaleNames;
+  if (!hatchgeom::IsFlat(fr))  // omitted in plan, so a flat drawing's file is unchanged
+    o["normal"] = {fr.nx, fr.ny, fr.nz};
+  return o;
+}
+
+CadFilledRegion FilledRegionFromJson(const json& el) {
+  CadFilledRegion fr;
+  // Current form: {verts, loops}. Legacy form (pre-multi-loop): a bare flat vertex array = one loop.
+  if (el.is_object()) {
+    // "verts" is XY on disk; "vertsZ" is the additive per-vertex Z sidecar (REQ-057 /
+    // ADR-025 (a)). Absent or short → Z = 0, which is exactly how every pre-3D drawing
+    // loads: flat, and rendering identically to before.
+    if (el.contains("verts")) {
+      const auto& pv = el["verts"];
+      const bool hasZ = el.contains("vertsZ");
+      const auto& pz = hasZ ? el["vertsZ"] : pv;  // pz unread unless hasZ
+      size_t vi = 0;
+      for (size_t i = 0; i + 1 < pv.size(); i += 2, ++vi) {
+        fr.vertsXyz.push_back(pv[i + 0].get<double>());
+        fr.vertsXyz.push_back(pv[i + 1].get<double>());
+        fr.vertsXyz.push_back(hasZ && vi < pz.size() ? pz[vi].get<double>() : 0.0);
+      }
+    }
+    if (el.contains("loops"))
+      for (const auto& v : el["loops"])
+        fr.loopStart.push_back(v.get<int>());
+    if (el.contains("pattern"))  // absent → solid (ADR-018; legacy fills read back as SOLID)
+      fr.patternName = el["pattern"].get<std::string>();
+    if (el.contains("patAngle"))
+      fr.patternAngleDeg = el["patAngle"].get<double>();
+    if (el.contains("patScale"))
+      fr.patternScale = el["patScale"].get<double>();
+    fr.annotative = el.value("annotative", false);
+    if (el.contains("annotativeVisibleScaleNames") && el["annotativeVisibleScaleNames"].is_array())
+      fr.annotativeVisibleScaleNames = el["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
+    if (const auto nIt = el.find("normal");
+        nIt != el.end() && nIt->is_array() && nIt->size() == 3 && (*nIt)[0].is_number() &&
+        (*nIt)[1].is_number() && (*nIt)[2].is_number()) {
+      const double nx = (*nIt)[0].get<double>(), ny = (*nIt)[1].get<double>(), nz = (*nIt)[2].get<double>();
+      if (std::isfinite(nx) && std::isfinite(ny) && std::isfinite(nz) && nx * nx + ny * ny + nz * nz > 0.25) {
+        fr.nx = nx;
+        fr.ny = ny;
+        fr.nz = nz;
+      }
+    } else if (ray3d::Vec3 n; hatchgeom::BoundaryPlaneNormal(fr, &n) && std::fabs(n.z) < 1.0 - 1e-9) {
+      // Saved before hatches had a plane (issue #1700), after ROTATE3D stood one up: its
+      // boundary still says which plane it is in.
+      fr.nx = n.x;
+      fr.ny = n.y;
+      fr.nz = n.z;
+    }
+  } else if (el.is_array()) {
+    // Legacy pre-multi-loop form: a bare flat XY array = one loop. Expand to XYZ at Z = 0.
+    for (size_t i = 0; i + 1 < el.size(); i += 2) {
+      fr.vertsXyz.push_back(el[i + 0].get<double>());
+      fr.vertsXyz.push_back(el[i + 1].get<double>());
+      fr.vertsXyz.push_back(0.0);
+    }
+  }
+  if (fr.loopStart.empty() && fr.vertsXyz.size() >= 9)  // >= 3 vertices × 3 floats
+    fr.loopStart.push_back(0);
+  return fr;
+}
+
 json CadBlockContentToJson(const CadBlockContent& c) {
   json o;
   o["lines"] = c.userLinesFlat;
@@ -593,6 +688,15 @@ json CadBlockContentToJson(const CadBlockContent& c) {
   json textAttrs;
   EntityAttrArrayToJson(c.cadAnnotationAttrs, textAttrs);
   o["textAttrs"] = std::move(textAttrs);
+  if (!c.cadFilledRegions.empty()) {
+    json fills = json::array();
+    for (const CadFilledRegion& fr : c.cadFilledRegions)
+      fills.push_back(FilledRegionToJson(fr));
+    o["filledRegions"] = std::move(fills);
+    json fillAttrs;
+    EntityAttrArrayToJson(c.cadFilledRegionAttrs, fillAttrs);
+    o["filledRegionAttrs"] = std::move(fillAttrs);
+  }
   return o;
 }
 
@@ -671,6 +775,11 @@ CadBlockContent CadBlockContentFromJson(const json& o) {
       c.cadAnnotations.push_back(CadAnnotationFromJson(t));
   }
   EntityAttrArrayFromJson(o, "textAttrs", c.cadAnnotationAttrs);
+  if (o.contains("filledRegions") && o["filledRegions"].is_array())
+    for (const auto& el : o["filledRegions"])
+      c.cadFilledRegions.push_back(FilledRegionFromJson(el));
+  EntityAttrArrayFromJson(o, "filledRegionAttrs", c.cadFilledRegionAttrs);
+  c.cadFilledRegionAttrs.resize(c.cadFilledRegions.size());
   return c;
 }
 
@@ -1147,6 +1256,69 @@ SurveyLabelStyleTemplates SurveyLabelTemplatesFromJson(const json& o) {
 
 // The solid `internal document payload` encoding lives in BrepJson.hpp (namespace `gsio`) so it is linkable without the
 // command layer this file drags in. `gsio::SolidToJson` / `gsio::SolidFromJson` are used below.
+
+/// A multileader in the space that owns it: model units in model space, paper inches on a sheet.
+static json CadMultileaderToJson(const CadMultileader& ml) {
+  json o;
+  o["path"] = ml.pathXyz;
+  o["arrowSizeWorld"] = ml.arrowSizeWorld;
+  o["labelWidthWorld"] = ml.labelWidthWorld;
+  o["labelHeightWorld"] = ml.labelHeightWorld;
+  if (ml.annotative)
+    o["annotative"] = true;
+  if (ml.splinePath)
+    o["splinePath"] = true;
+  if (!ml.showArrow)
+    o["showArrow"] = false;
+  if (!ml.styleName.empty())
+    o["styleName"] = ml.styleName;
+  if (!ml.annotativeVisibleScaleNames.empty())
+    o["annotativeVisibleScaleNames"] = ml.annotativeVisibleScaleNames;
+  if (!ml.extraLeaderPaths.empty()) {
+    json extras = json::array();
+    for (const std::vector<double>& branch : ml.extraLeaderPaths)
+      extras.push_back(branch);
+    o["extraPaths"] = std::move(extras);
+  }
+  json label;
+  CadAnnotationToJson(ml.label, label);
+  o["label"] = std::move(label);
+  return o;
+}
+
+static CadMultileader CadMultileaderFromJson(const json& o) {
+  CadMultileader ml;
+  ml.arrowSizeWorld = o.value("arrowSizeWorld", ml.arrowSizeWorld);
+  ml.labelWidthWorld = o.value("labelWidthWorld", ml.labelWidthWorld);
+  ml.labelHeightWorld = o.value("labelHeightWorld", ml.labelHeightWorld);
+  if (o.contains("path") && o["path"].is_array()) {
+    for (const auto& v : o["path"])
+      if (v.is_number())
+        ml.pathXyz.push_back(v.get<double>());
+  }
+  ml.annotative = o.value("annotative", false);
+  ml.splinePath = o.value("splinePath", false);
+  ml.showArrow = o.value("showArrow", true);
+  ml.styleName = o.value("styleName", std::string("Standard"));
+  if (o.contains("annotativeVisibleScaleNames") && o["annotativeVisibleScaleNames"].is_array())
+    ml.annotativeVisibleScaleNames = o["annotativeVisibleScaleNames"].get<std::vector<std::string>>();
+  if (o.contains("extraPaths") && o["extraPaths"].is_array()) {
+    for (const auto& branch : o["extraPaths"]) {
+      if (!branch.is_array())
+        continue;
+      std::vector<double> path;
+      for (const auto& v : branch)
+        if (v.is_number())
+          path.push_back(v.get<double>());
+      if (path.size() >= 6)
+        ml.extraLeaderPaths.push_back(std::move(path));
+    }
+  }
+  if (o.contains("label") && o["label"].is_object())
+    ml.label = CadAnnotationFromJson(o["label"]);
+  ml.label.kind = CadAnnotation::Kind::Mtext;
+  return ml;
+}
 
 // REQ-443 / REQ-113 (issue #1010): spline <-> trailer JSON, shared by the model-space and sheet stores.
 static json CadSplineToJson(const CadSpline& s) {

@@ -1,5 +1,6 @@
 #include "PdfPlot.hpp"
 
+#include "PolylineTiltedArc.hpp"
 #include "GoSurvey/Pdf/PdfDocument.hpp"       // pdfview::PdfiumMutex — the viewer renders on a worker thread (REQ-387)
 
 #include "CadCommands.hpp"
@@ -38,6 +39,7 @@
 #include <locale>
 #include <map>
 #include <sstream>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -45,6 +47,9 @@
 namespace fs = std::filesystem;
 
 namespace {
+
+/// Half the size of the dot a PDMODE 0 point plots as.
+constexpr double kPlotDotHalfInches = 0.0025;
 
 constexpr double kPtPerIn = 72.0;  // PDF user space is points (1/72 inch), origin bottom-left, Y up.
 
@@ -156,6 +161,7 @@ plotsheet::Extent SheetContentExtent(const AppCommandState& st, const PaperLayou
       continue;
     std::vector<CadBlockWorldSeg> segs;
     CadBlockCollectWorldLines(st.drawing.blockDefs, L.paperBlockRefs[bi], attr, &segs);
+    CadBlockAppendFillEdges(st.drawing.blockDefs, L.paperBlockRefs[bi], attr, &segs);
     for (const CadBlockWorldSeg& s : segs) {
       if (!plottable(s.attr.layer.empty() ? std::string("0") : s.attr.layer))
         continue;
@@ -177,7 +183,7 @@ plotsheet::Extent SheetContentExtent(const AppCommandState& st, const PaperLayou
     if (!onPlottableLayer(L.paperPointAttrs, pi))
       continue;
     std::vector<CadPointStroke> strokes;
-    CadPointDisplayStrokes(L.paperPoints[pi], st.drawing.pdMode, pointHalfSize, &strokes);
+    CadPointDisplayStrokes(L.paperPoints[pi], st.drawing.pdMode, pointHalfSize, &strokes, kPlotDotHalfInches);
     for (const CadPointStroke& s : strokes) {
       e.Add(s.x0, s.y0);
       e.Add(s.x1, s.y1);
@@ -402,6 +408,27 @@ bool ClipSeg(double xmin, double ymin, double xmax, double ymax, double& x0, dou
   return false;
 }
 
+/// \p text broken at spaces into lines that \p fits accepts; a single word too long for a line stays whole.
+void WrapPlainTextLine(const std::string& text, const std::function<bool(const std::string&)>& fits, std::vector<std::string>* lines) {
+  std::string line;
+  size_t at = 0;
+  while (at < text.size()) {
+    const size_t word = text.find_first_not_of(' ', at);
+    if (word == std::string::npos)
+      break;
+    const size_t end = (std::min)(text.find(' ', word), text.size());
+    const std::string grown = line + text.substr(at, end - at);
+    if (!line.empty() && !fits(grown)) {
+      lines->push_back(std::move(line));
+      line = text.substr(word, end - word);
+    } else {
+      line = grown;
+    }
+    at = end;
+  }
+  lines->push_back(std::move(line));
+}
+
 void SplitPlainTextLines(const std::string& plain, std::vector<std::string>* lines) {
   if (!lines)
     return;
@@ -520,6 +547,9 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         FPDFFont_Close(f);
     fontCache.clear();
   };
+  std::set<std::string> unknownHatchPatterns;
+  std::unordered_map<int, size_t> pointIndexById;
+  for (size_t i = 0; i < st.drawing.surveyPoints.size(); ++i) pointIndexById.try_emplace(st.drawing.surveyPoints[i].id, i);
 
   for (int li : layoutIndices) {
     if (li < 0 || static_cast<size_t>(li) >= st.drawing.paperLayouts.size())
@@ -638,10 +668,17 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       std::string text;
       std::string fontFamily;
       uint32_t rgb = 0;
+      uint32_t widthKey = 0;  ///< Stroke text's lineweight, its object's own (REQ-446).
       const PlotRect* clip = nullptr;
       bool baseline = false;  ///< (px, py) is the baseline start, not the text's top-left.
       bool behind = false;    ///< Seen from behind: its glyphs run up instead of down (issue #1732).
       double align = 0.0;      ///< How much of its width the text lies back of (px, py): 0, 0.5 or 1.
+      bool rich = false;       ///< A line whose stacked fractions show, in a stroke font.
+      bool underline = false;  ///< A line of text underlined from end to end (AutoCAD's %%u).
+      bool mtext = false;      ///< Laid out in a frame whose top-left is (px, py); the fields below apply.
+      double boxW = 0.0, boxH = 0.0, spacing = 1.4, oblique = 0.0;
+      int attach = 1;
+      bool wrap = true;  ///< False for a point label, which keeps its own line breaks.
     };
     std::vector<VpDimLabel> vpDimLabels;
     std::vector<PlotRect> viewportClips;
@@ -685,42 +722,265 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       fillPolygon({tri[0], tri[1], tri[2]}, clip, curColor);
     };
 
-    for (const Viewport& vp : L.viewports) {
-      if (!vp.on || vp.hidePlot) continue;  // REQ-482: off/hidden viewports contribute no model output.
-      // Per-viewport layer color override → packed 0xRRGGBB (0 = no override → black).
-      // REQ-046/048: plot stroke color as packed 0xRRGGBB. A per-viewport VP Color override wins;
-      // otherwise the entity's TRUE color (entity color, else layer color) — full-color plot (ADR-007
-      // amended). \p entityColor is "ByLayer" for entities with none (e.g. survey points).
-      auto resolveRgb = [&](const std::string& layer, const std::string& entityColor,
-                            const std::string& entityPlotStyle = "Normal", bool applyTable = false,
-                            bool ownColor = false) -> uint32_t {  // ownColor: a style's explicit colour, which VP Color leaves
-        float rgba[4] = {0.f, 0.f, 0.f, 1.f};
-        if (const std::string* ov = ownColor ? nullptr : ViewportLayerColorOverride(vp, layer)) {
-          ResolveStoredColorForViewport(*ov, 0.f, 0.f, 0.f, 0.f, rgba);
-        } else {
-          std::string col = entityColor;
-          if (col.empty() || col == "ByLayer") {
-            const CadLayerRow* lr = FindDrawingLayerRowCi(st, layer);
-            col = (lr && !lr->color.empty() && lr->color != "ByLayer") ? lr->color : "White";
-          }
-          ResolveStoredColorForViewport(col, 0.f, 0.f, 0.f, 0.f, rgba);
+    // Per-viewport layer color override → packed 0xRRGGBB (0 = no override → black).
+    // REQ-046/048: plot stroke color as packed 0xRRGGBB. A per-viewport VP Color override wins (\p vp, or nullptr on the sheet);
+    // otherwise the entity's TRUE color (entity color, else layer color) — full-color plot (ADR-007
+    // amended). \p entityColor is "ByLayer" for entities with none (e.g. survey points).
+    const auto plotRgb = [&](const Viewport* vp, const std::string& layer, const std::string& entityColor,
+                          const std::string& entityPlotStyle, bool applyTable,
+                          bool ownColor) -> uint32_t {  // ownColor: a style's explicit colour, which VP Color leaves
+      float rgba[4] = {0.f, 0.f, 0.f, 1.f};
+      if (const std::string* ov = ownColor || vp == nullptr ? nullptr : ViewportLayerColorOverride(*vp, layer)) {
+        ResolveStoredColorForViewport(*ov, 0.f, 0.f, 0.f, 0.f, rgba);
+      } else {
+        std::string col = entityColor;
+        if (col.empty() || col == "ByLayer") {
+          const CadLayerRow* lr = FindDrawingLayerRowCi(st, layer);
+          col = (lr && !lr->color.empty() && lr->color != "ByLayer") ? lr->color : "White";
         }
+        ResolveStoredColorForViewport(col, 0.f, 0.f, 0.f, 0.f, rgba);
+      }
+      uint32_t rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
+                     static_cast<uint32_t>(rgba[2] * 255.f);
+      if (pagePlotStyles != nullptr && applyTable) {
+        const CadLayerRow* lr = FindDrawingLayerRowCi(st, layer);
+        const std::string styleName = (entityPlotStyle.empty() || entityPlotStyle == "ByLayer")
+                                          ? (lr ? lr->plotStyleName : std::string("Normal")) : entityPlotStyle;
+        int aci = 7;
+        const std::string effective = CadColorEffectiveStorage(entityColor, lr ? lr->color : "White");
+        (void)CadColorTryGetAci(effective, &aci);
+        rgb = plotstyle::ApplyColor(*pagePlotStyles, plotstyle::Find(*pagePlotStyles, aci, styleName), rgb);
+      } else if (pagePlotStyles == nullptr) {
+        AdaptWhiteBlackToBackground(&rgba[0], &rgba[1], &rgba[2], true);  // REQ-048 legacy no-table behavior
+        rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
+              static_cast<uint32_t>(rgba[2] * 255.f);
+      }
+      return rgb;
+    };
+    // A table as its style gives it, in a viewport (\p vp) or on the sheet (nullptr). \p toSheet maps its points to
+    // paper inches, \p tableMup is its units per plotted inch, and \p textScale the sheet size of an inch of its text.
+    const auto plotTable = [&](const CadTable& tbl, const EntityAttributes* ta, const Viewport* vp, double tableMup,
+                               double textScale, const PlotRect* clip, const auto& toSheet) {
+      if (tbl.cols <= 0)
+        return;
+      const std::string layer = ta && !ta->layer.empty() ? ta->layer : std::string("0");
+      const double inset = vp ? 0.0 : 0.02;  // keeps the glyphs of a sheet table off its cell borders
+      const int rows = CadTableRowCount(tbl);
+      const CadTableStyle* tableStyle = CadTableFindStyle(st.drawing.tableStyles, tbl.styleName);
+      const std::map<std::string, std::string> noProperties;
+      const auto& properties = tableStyle ? tableStyle->props : noProperties;
+      curColor = (ta) ? plotRgb(vp, layer, ta->color, "Normal", false, false) : plotRgb(vp, layer, "ByLayer", "Normal", false, false);
+      setLineStyle(ta, layer);
+      const auto at = [&](double lx, double ly) {
+        const ray3d::Vec3 q = CadTableLocalToPoint3(tbl, lx, ly);
+        return toSheet(q.x, q.y, q.z);
+      };
+      const std::string own = ta ? ta->color : std::string("ByLayer");
+      const auto styled = [&](const std::string& color) { return color.empty() || color == "ByBlock" ? own : color; };
+      const auto styleRgb = [&](const std::string& color, const std::string& plotStyle, bool table) {
+        return plotRgb(vp, layer, styled(color), plotStyle, table, !color.empty() && color != "ByBlock" && color != "ByLayer");
+      };
+      const auto cellKind = [&](size_t ci) -> std::string {
+        const size_t row = ci / static_cast<size_t>(tbl.cols);
+        return row == 0 && tbl.mergeTitleRow ? "Title" : row == (tbl.mergeTitleRow ? 1u : 0u) ? "Header" : "Data";
+      };
+      // Each cell's fill and border as its style gives them, as the screen draws them.
+      for (size_t ci = 0; ci < static_cast<size_t>(rows * tbl.cols); ++ci) {
+        const CadTableCellRect cell = CadTableLocalCellRect(tbl, static_cast<int>(ci));
+        if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0)
+          continue;
+        const std::vector<std::array<double, 2>> box{at(cell.x0, cell.y0), at(cell.x1, cell.y0), at(cell.x1, cell.y1), at(cell.x0, cell.y1)};
+        const std::string kind = cellKind(ci);
+        const std::string fill = StyleProperty(properties, kind + ".fillColor", "None");
+        if (fill != "None") {
+          float rgba[4] = {0.f, 0.f, 0.f, 1.f};  // a fill keeps its colour; only ink turns dark on the sheet
+          const CadLayerRow* lr = FindDrawingLayerRowCi(st, layer);
+          ResolveStoredColorForViewport(CadColorEffectiveStorage(styled(fill), lr ? lr->color : "White"), 0.f, 0.f, 0.f, 0.f, rgba);
+          fillPolygon(box, clip, (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
+                                        static_cast<uint32_t>(rgba[2] * 255.f));
+        }
+        if (!StyleFlag(properties, kind + ".bordersVisible", true))
+          continue;
+        curColor = styleRgb(StyleProperty(properties, kind + ".borderColor"), "Normal", false);
+        addChain(box, true, clip);
+      }
+      if (tableStyle != nullptr && !tableStyle->borderColor.empty()) {
+        curColor = styleRgb(tableStyle->borderColor, "Normal", false);
+        addChain({at(0.0, 0.0), at(tbl.width, 0.0), at(tbl.width, tbl.height), at(0.0, tbl.height)}, true, clip);
+      }
+      for (size_t ci = 0; ci < tbl.cells.size() && ci < static_cast<size_t>(rows * tbl.cols); ++ci) {
+        const CadTableCellRect local = CadTableLocalCellRect(tbl, static_cast<int>(ci));
+        if (local.x1 <= local.x0 || local.y1 <= local.y0 || tbl.cells[ci].empty())
+          continue;
+        const size_t row = ci / static_cast<size_t>(tbl.cols);
+        const std::string kind = cellKind(ci);
+        // A cell's own height, then its row's, then its style's: the order the screen uses.
+        const double heightIn =
+            CadTableCellTextHeight(tbl, ci, StyleNumber(properties, kind + ".textHeight", tbl.plottedHeightInches));
+        const double Hm = (std::max)(heightIn * tableMup, 1.0e-5);
+        const std::string alignment = CadTableCellAlignment(
+            tbl, ci, StyleProperty(properties, kind + ".alignment", CadTableDefaultTextAlignment(tbl, row)));
+        const double marginX = static_cast<double>(StyleNumber(properties, kind + ".horizontalMargin", inset)) * tbl.styleMarginScale * tableMup;
+        const double marginY = static_cast<double>(StyleNumber(properties, kind + ".verticalMargin", inset)) * tbl.styleMarginScale * tableMup;
+        const double cellW = local.x1 - local.x0, cellH = local.y1 - local.y0;
+        const bool center = alignment.find("Center") != std::string::npos, right = alignment.find("Right") != std::string::npos;
+        const double along = center ? 0.5 * cellW : right ? cellW - marginX : marginX;
+        const double down = alignment.find("Middle") != std::string::npos   ? 0.5 * (cellH + Hm)
+                           : alignment.find("Bottom") != std::string::npos ? cellH - marginY
+                                                                           : marginY + Hm;
+        // The baseline's start in the table's own plane, seen as the grid is.
+        VpDimLabel tlab;
+        const double textTop = CadTableCellTextTop(tbl, local), textBottom = CadTableCellTextBottom(tbl, local);
+        const double base = textTop + (textBottom - textTop) * down / cellH;
+        const auto start = at(local.x0 + along, base), cellLeft = at(local.x0, base), cellRight = at(local.x1, base);
+        const double cpx = start[0], cpy = start[1];
+        tlab.rot = std::atan2(cellRight[1] - cellLeft[1], cellRight[0] - cellLeft[0]);
+        tlab.px = cpx;
+        tlab.py = cpy;
+        tlab.baseline = true;
+        tlab.align = center ? 0.5 : right ? 1.0 : 0.0;
+        tlab.Hin = std::max<double>(0.01, heightIn * textScale);
+        tlab.text = MtextRichFlattenToPlain(tbl.cells[ci]);
+        const auto* cellStyle = TextStyles::Find(st.drawing.textStyles, StyleProperty(properties, kind + ".textStyle"));
+        tlab.fontFamily = cellStyle ? cellStyle->fontFamily : tbl.fontFamily;
+        const std::string textColor = !tableStyle ? std::string() : kind == "Title" ? tableStyle->titleTextColor
+                                      : kind == "Header" ? tableStyle->headerTextColor : tableStyle->dataTextColor;
+        tlab.rgb = styleRgb(textColor, ta ? ta->plotStyleName : std::string("Normal"), true);
+        tlab.clip = clip;
+        if (tbl.nativeDwgTable && !tbl.surveyPointDataRows && textBottom > textTop) {  // wraps in its cell, as AutoCAD's does
+          const double perUnit = textScale / tableMup;
+          const auto corner = at(local.x0 + marginX, textTop + marginY);
+          tlab.mtext = true;
+          tlab.spacing = 5.0 / 3.0;
+          tlab.px = corner[0];
+          tlab.py = corner[1];
+          tlab.text = tbl.cells[ci];
+          tlab.boxW = (std::max)(cellW - 2.0 * marginX, 1.0e-6) * perUnit;
+          tlab.boxH = (std::max)(cellH - 2.0 * marginY, 1.0e-6) * perUnit;
+          tlab.attach = 1 + 3 * (alignment.find("Middle") != std::string::npos ? 1 : alignment.find("Bottom") != std::string::npos ? 2 : 0) +
+                        (center ? 1 : right ? 2 : 0);
+        }
+        tlab.widthKey = curWidthKey;
+        vpDimLabels.push_back(std::move(tlab));
+      }
+    };
+
+    // Hatches: a solid one is one PDF path, all its loops closed and filled even-odd, so concave outlines and
+    // island holes come out right. A fill carries its true color, but index color 7 is black on paper.
+    struct FillColor {
+      uint32_t rgb = 0xd8d8d8u;
+      unsigned int alpha = 255u;
+    };
+    // \p vp is the viewport the fill is seen through, for its layer color; null on the sheet.
+    auto fillColor = [&](const EntityAttributes* attrs, const Viewport* vp) -> FillColor {
+      float rgba[4] = {0.85f, 0.85f, 0.85f, 1.f};  // on-screen default when a region has no attrs
+      if (attrs != nullptr) {
+        const EntityAttributes& fa = *attrs;
+        const CadLayerRow* layer = FindDrawingLayerRowCi(st, fa.layer.empty() ? "0" : fa.layer);
+        std::string col = fa.color;
+        if (col.empty() || col == "ByLayer") {
+          col = (layer && !layer->color.empty() && layer->color != "ByLayer") ? layer->color : "White";
+        }
+        if (const std::string* own = vp ? ViewportLayerColorOverride(*vp, fa.layer.empty() ? "0" : fa.layer) : nullptr)
+          col = *own;
+        ResolveStoredColorForViewport(col, EffectiveEntityTransparency01(fa, layer), 0.f, 0.f, 0.f, rgba);
+        const unsigned int alpha =
+            std::isfinite(rgba[3])
+                ? static_cast<unsigned int>(std::clamp(static_cast<int>(std::lround(rgba[3] * 255.f)), 0, 255))
+                : 255u;
         uint32_t rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
                        static_cast<uint32_t>(rgba[2] * 255.f);
-        if (pagePlotStyles != nullptr && applyTable) {
-          const CadLayerRow* lr = FindDrawingLayerRowCi(st, layer);
-          const std::string styleName = (entityPlotStyle.empty() || entityPlotStyle == "ByLayer")
-                                            ? (lr ? lr->plotStyleName : std::string("Normal")) : entityPlotStyle;
+        if (CadColorIsPaperBlack(col))
+          rgb = 0x000000u;
+        if (pagePlotStyles != nullptr) {
+          const std::string styleName = (fa.plotStyleName.empty() || fa.plotStyleName == "ByLayer")
+                                            ? (layer ? layer->plotStyleName : std::string("Normal")) : fa.plotStyleName;
           int aci = 7;
-          const std::string effective = CadColorEffectiveStorage(entityColor, lr ? lr->color : "White");
-          (void)CadColorTryGetAci(effective, &aci);
+          (void)CadColorTryGetAci(CadColorEffectiveStorage(fa.color, layer ? layer->color : "White"), &aci);
           rgb = plotstyle::ApplyColor(*pagePlotStyles, plotstyle::Find(*pagePlotStyles, aci, styleName), rgb);
-        } else if (pagePlotStyles == nullptr) {
-          AdaptWhiteBlackToBackground(&rgba[0], &rgba[1], &rgba[2], true);  // REQ-048 legacy no-table behavior
-          rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
-                static_cast<uint32_t>(rgba[2] * 255.f);
         }
-        return rgb;
+        return {rgb, alpha};
+      }
+      const uint32_t rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) |
+                           (static_cast<uint32_t>(rgba[1] * 255.f) << 8) | static_cast<uint32_t>(rgba[2] * 255.f);
+      return {rgb, 255u};
+    };
+    // \p fr's boundary as a filled PDF path. \p toSheet maps a point of it to paper inches.
+    const auto makeFill = [&](const CadFilledRegion& fr, const FillColor& fc, const auto& toSheet) {
+      FPDF_PAGEOBJECT fillObj = nullptr;
+      for (size_t lp = 0; lp < fr.loopStart.size(); ++lp) {
+        const int begin = fr.loopStart[lp];
+        const int cnt = fr.loopCount(lp);
+        if (cnt < 3)
+          continue;
+        for (int k = 0; k < cnt; ++k) {
+          const size_t vi = static_cast<size_t>(begin + k) * 3;
+          const std::array<double, 2> at = toSheet(fr.vertsXyz[vi], fr.vertsXyz[vi + 1], fr.vertsXyz[vi + 2]);
+          const float px = static_cast<float>(tr.X(at[0]) * kPtPerIn), py = static_cast<float>(tr.Y(at[1]) * kPtPerIn);
+          if (!fillObj)
+            fillObj = FPDFPageObj_CreateNewPath(px, py);  // the first subpath starts here
+          else if (k == 0)
+            FPDFPath_MoveTo(fillObj, px, py);
+          else
+            FPDFPath_LineTo(fillObj, px, py);
+          if (!fillObj)
+            return fillObj;
+        }
+        FPDFPath_Close(fillObj);
+      }
+      if (fillObj) {
+        FPDFPageObj_SetFillColor(fillObj, (fc.rgb >> 16) & 0xffu, (fc.rgb >> 8) & 0xffu, fc.rgb & 0xffu, fc.alpha);
+        FPDFPath_SetDrawMode(fillObj, FPDF_FILLMODE_ALTERNATE, /*stroke=*/0);
+      }
+      return fillObj;
+    };
+    // One hatch, on the sheet or through a viewport (\p vp, \p clip): filled, or its pattern's lines. A fill that has
+    // to be cut to the viewport goes to \p toClip, any other straight to the page.
+    const auto plotHatch = [&](const CadFilledRegion& fr, const EntityAttributes* attrs, const Viewport* vp,
+                               const PlotRect* clip, std::vector<FPDF_PAGEOBJECT>* toClip, const auto& toSheet) {
+      if (fr.loopStart.empty() || fr.vertsXyz.size() < 9)  // < 3 vertices × 3 floats
+        return;
+      const std::string layer = attrs == nullptr || attrs->layer.empty() ? std::string("0") : attrs->layer;
+      if (attrs != nullptr && (!plottable(layer) || (vp != nullptr && IsLayerFrozenInViewport(*vp, layer))))
+        return;
+      const FillColor fc = fillColor(attrs, vp);
+      if (fr.isSolid()) {
+        FPDF_PAGEOBJECT fill = makeFill(fr, fc, toSheet);
+        if (!fill)
+          return;
+        if (clip != nullptr)
+          toClip->push_back(fill);
+        else
+          FPDFPage_InsertObject(page, fill);
+        return;
+      }
+      std::vector<double> lines;
+      if (!BuildHatchPatternLines(st.hatchPatternLibrary, fr, &lines)) {
+        unknownHatchPatterns.insert(fr.patternName);
+        return;
+      }
+      setLineStyle(attrs, layer);
+      curLinetype.clear();  // the pattern has its own dashes
+      curColor = fc.rgb;
+      for (size_t k = 0; k + 5 < lines.size(); k += 6)
+        addChain({toSheet(lines[k], lines[k + 1], lines[k + 2]), toSheet(lines[k + 3], lines[k + 4], lines[k + 5])}, false,
+                 clip);
+    };
+    // The PDF that holds \p clip's outline, for \ref InsertClippedPlotObjects.
+    const auto clipPdfFor = [&](const PlotRect& clip) {
+      std::vector<std::array<double, 2>> polygon;
+      for (const auto& point : clip.polygon)
+        polygon.push_back({tr.X(point[0]) * kPtPerIn, tr.Y(point[1]) * kPtPerIn});
+      return PlotClipPdf(tr.X(clip.x0) * kPtPerIn, tr.Y(clip.y0) * kPtPerIn, tr.X(clip.x1) * kPtPerIn,
+                         tr.Y(clip.y1) * kPtPerIn, polygon);
+    };
+    bool textClipFailed = false;
+
+    for (const Viewport& vp : L.viewports) {
+      if (!vp.on || vp.hidePlot) continue;  // REQ-482: off/hidden viewports contribute no model output.
+      auto resolveRgb = [&](const std::string& layer, const std::string& entityColor, const std::string& entityPlotStyle = "Normal",
+                            bool applyTable = false, bool ownColor = false) {
+        return plotRgb(&vp, layer, entityColor, entityPlotStyle, applyTable, ownColor);
       };
       const double vx0 = vp.paperXIn, vy0 = vp.paperYIn;
       const double vx1 = vp.paperXIn + vp.paperWIn, vy1 = vp.paperYIn + vp.paperHIn;
@@ -786,6 +1046,52 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         emitModelChain({{w0x, w0y, w0z}, {w1x, w1y, w1z}}, false);
       };
 
+      const auto blockLayerFrozen = [&](const std::string& name) {
+        const std::string layer = name.empty() ? std::string("0") : name;
+        const CadLayerRow* row = FindDrawingLayerRowCi(st, layer);
+        return (row != nullptr && row->frozen) || IsLayerFrozenInViewport(vp, layer);
+      };
+      // An insert on a frozen layer hides its whole block, as in AutoCAD; one switched off only its own layer's.
+      const auto insertHidden = [&](const CadBlockRef& ref, const EntityAttributes& insert) {
+        return CadEntityIdHidden(&st.hiddenEntityIds, insert.id) || blockLayerFrozen(insert.layer) ||
+               !CadAnnotativeVisibleAtActiveScale(ref.annotative, ref.annotativeVisibleScaleNames, &st.drawing.annotationScales,
+                                                  st.currentAnnotationScaleIndex, &vp, st.drawing.modelUnitsPerPlottedInch);
+      };
+      const auto insertInView = [&](const CadBlockRef& ref) {
+        return CadBlockRefForAnnotativeDisplay(ref, &vp, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
+                                               st.currentAnnotationScaleIndex);
+      };
+      // Hatches first, so they sit under the linework.
+      {
+        const auto throughView = [&](double x, double y, double z) {
+          std::array<double, 2> p{};
+          m2pz(x + oX, y + oY, z, &p[0], &p[1]);
+          return p;
+        };
+        std::vector<FPDF_PAGEOBJECT> toClip;
+        for (size_t fi = 0; fi < st.drawing.cadFilledRegions.size(); ++fi) {
+          const CadFilledRegion& fr = st.drawing.cadFilledRegions[fi];
+          const EntityAttributes* a = fi < st.drawing.cadFilledRegionAttrs.size() ? &st.drawing.cadFilledRegionAttrs[fi] : nullptr;
+          if ((a && CadEntityIdHidden(&st.hiddenEntityIds, a->id)) ||
+              !CadAnnotativeVisibleAtActiveScale(fr.annotative, fr.annotativeVisibleScaleNames, &st.drawing.annotationScales,
+                                                 st.currentAnnotationScaleIndex, &vp, st.drawing.modelUnitsPerPlottedInch))
+            continue;
+          plotHatch(fr, a, &vp, &vpRect, &toClip, throughView);
+        }
+        for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
+          const CadBlockRef& ref = st.drawing.cadBlockRefs[bi];
+          const EntityAttributes insert = bi < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[bi] : EntityAttributes{};
+          if (insertHidden(ref, insert))
+            continue;
+          std::vector<CadFilledRegion> fills;
+          std::vector<EntityAttributes> attrs;
+          CadBlockCollectWorldFills(st.drawing.blockDefs, insertInView(ref), insert, &fills, &attrs);
+          for (size_t fi = 0; fi < fills.size(); ++fi)
+            plotHatch(fills[fi], &attrs[fi], &vp, &vpRect, &toClip, throughView);
+        }
+        if (!toClip.empty() && !InsertClippedPlotObjects(doc, page, toClip, wPts, hPts, clipPdfFor(vpRect)))
+          textClipFailed = true;
+      }
       // Lines (REQ-028: also skip layers frozen in THIS viewport, matching the on-screen viewport render).
       for (size_t idx = 0; idx < st.drawing.lineCount(); ++idx) {
         const CadLineRecord ln = st.drawing.line(idx);
@@ -813,32 +1119,46 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         const int end = (pi + 1 < st.drawing.userPolylineOffsets.size())
                             ? st.drawing.userPolylineOffsets[pi + 1]
                             : static_cast<int>(st.drawing.vertexCount());
+        const int count = end - start;
+        const bool closed = pi < st.drawing.userPolylineClosed.size() && st.drawing.userPolylineClosed[pi] != 0;
+        const int edges = closed ? count : count - 1;
+        const auto& bulges = st.drawing.userPolylineVertsBulge;
+        const auto& normals = st.drawing.userPolylineVertsNormal;
+        // The chords of consecutive edges join end to end, the closing edge last, so the polyline is one dashed chain.
         std::vector<std::array<double, 3>> w;
-        for (int k = start; k < end; ++k) {
-          const size_t b = static_cast<size_t>(k);
-          w.push_back({st.drawing.vertex(b).x + oX, st.drawing.vertex(b).y + oY, st.drawing.vertex(b).z});
+        for (int s = 0; s < edges; ++s) {
+          const size_t ia = static_cast<size_t>(start + s), ib = static_cast<size_t>(start + (s + 1) % count);
+          const auto a = st.drawing.vertex(ia), b = st.drawing.vertex(ib);
+          if (w.empty())
+            w.push_back({a.x + oX, a.y + oY, a.z});
+          // An arc edge curves in its own plane, which need not be the plan.
+          const double bulge = ia < bulges.size() ? static_cast<double>(bulges[ia]) : 0.0;
+          const ray3d::Vec3 normal = ia * 3 + 2 < normals.size()
+                                         ? ray3d::Vec3{normals[ia * 3], normals[ia * 3 + 1], normals[ia * 3 + 2]}
+                                         : ray3d::Vec3{0.0, 0.0, 1.0};
+          CadArc arc;
+          ucs::Ucs plane{};
+          if (bulge != 0.0 && BuildTiltedPolylineSegmentArc({a.x, a.y, a.z}, {b.x, b.y, b.z}, bulge, normal, &arc) &&
+              ucs::FromNormal({arc.cx, arc.cy, arc.z}, normal, &plane)) {
+            constexpr int kChords = 64;
+            for (int k = 1; k < kChords; ++k) {
+              const double t = arc.startRad + arc.sweepRad * k / kChords;
+              const ray3d::Vec3 q = ucs::PlaneToWorld(plane, ucs::Point2D{arc.r * std::cos(t), arc.r * std::sin(t)});
+              w.push_back({q.x + oX, q.y + oY, q.z});
+            }
+          }
+          w.push_back({b.x + oX, b.y + oY, b.z});
         }
         emitModelChain(w, false);
       }
-      const auto blockLayerFrozen = [&](const std::string& name) {
-        const std::string layer = name.empty() ? std::string("0") : name;
-        const CadLayerRow* row = FindDrawingLayerRowCi(st, layer);
-        return (row != nullptr && row->frozen) || IsLayerFrozenInViewport(vp, layer);
-      };
       // Block inserts (issue #1732): the segments the screen draws, at this viewport's annotation scale.
       for (size_t bi = 0; bi < st.drawing.cadBlockRefs.size(); ++bi) {
         const CadBlockRef& ref = st.drawing.cadBlockRefs[bi];
         const EntityAttributes insert = bi < st.drawing.cadBlockRefAttrs.size() ? st.drawing.cadBlockRefAttrs[bi] : EntityAttributes{};
-        // An insert on a frozen layer hides its whole block, as in AutoCAD; one switched off only its own layer's.
-        if (CadEntityIdHidden(&st.hiddenEntityIds, insert.id) || blockLayerFrozen(insert.layer) ||
-            !CadAnnotativeVisibleAtActiveScale(ref.annotative, ref.annotativeVisibleScaleNames, &st.drawing.annotationScales,
-                                               st.currentAnnotationScaleIndex, &vp, st.drawing.modelUnitsPerPlottedInch))
+        if (insertHidden(ref, insert))
           continue;
         std::vector<CadBlockWorldSeg> segs;
-        CadBlockCollectWorldLines(st.drawing.blockDefs,
-                                  CadBlockRefForAnnotativeDisplay(ref, &vp, st.drawing.modelUnitsPerPlottedInch,
-                                                                  &st.drawing.annotationScales, st.currentAnnotationScaleIndex),
-                                  insert, &segs);
+        CadBlockCollectWorldLines(st.drawing.blockDefs, insertInView(ref), insert, &segs);
         for (const CadBlockWorldSeg& s : segs) {
           const std::string layer = s.attr.layer.empty() ? std::string("0") : s.attr.layer;
           if (!plottable(layer) || IsLayerFrozenInViewport(vp, layer))
@@ -944,7 +1264,8 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
             m2pz(point.x + oX, point.y + oY, point.z, &x, &y);
             point = {x, y, 0.0};
           }
-          CadPointDisplayStrokes(point, st.drawing.pdMode, halfSize, &strokes);
+          CadPointDisplayStrokes(point, st.drawing.pdMode, halfSize, &strokes,
+                                 kPlotDotHalfInches * (paperSized ? 1.0 : vp.safeScale()));
           for (const CadPointStroke& s : strokes) {
             if (paperSized)
               addChain({{s.x0, s.y0},
@@ -954,12 +1275,27 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           }
         }
       }
+      // A Civil 3D point style has its own plan and 3D settings: a view looking straight down is plan however
+      // it is twisted, as on screen.
+      const size_t markerComponent = std::fabs(std::sin(vp.camElevationDeg * 3.14159265358979323846 / 180.0)) > .999 ? 0 : 2;
+      const size_t labelComponent = markerComponent + 1;
       // Survey-point crosses (fixed 0.05-inch size on the sheet).
       for (const SurveyPoint& sp : st.drawing.surveyPoints) {
-        if (!plottable(sp.layer) || IsLayerFrozenInViewport(vp, sp.layer))
+        if (!plottable(sp.layer) || IsLayerFrozenInViewport(vp, sp.layer) || sp.styleName == "<none>")
           continue;
-        curColor = resolveRgb(sp.layer, "ByLayer");
-        setLineStyle(nullptr, sp.layer);
+        const auto* pointStyle = FindSurveyPointStyle(st.drawing.surveyPointStyles, sp.styleName);
+        const auto* component = pointStyle != nullptr && pointStyle->hasExplicitMarkerGeometry
+                                    ? &pointStyle->displayComponents[markerComponent] : nullptr;
+        const std::string& markerLayer =
+            component != nullptr && !component->layer.empty() && component->layer != "0" ? component->layer : sp.layer;
+        if (!(component != nullptr && markerComponent != 0 ? component->visible
+                                                           : SurveyPointMarkerVisible(sp, st.drawing.surveyPointStyles)) ||
+            !plottable(markerLayer) || IsLayerFrozenInViewport(vp, markerLayer))
+          continue;
+        curColor = component == nullptr ? resolveRgb(sp.layer, "ByLayer")
+                   : component->color == "ByBlock" ? resolveRgb(sp.layer, sp.color)
+                                                   : resolveRgb(markerLayer, component->color);
+        setLineStyle(nullptr, markerLayer);
         double pcx, pcy;
         m2p(static_cast<double>(sp.easting) + oX, static_cast<double>(sp.northing) + oY, &pcx, &pcy);
         constexpr double hc = 0.05;
@@ -1103,7 +1439,8 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         }
         double lpx = 0.0, lpy = 0.0;
         plan(strokes.labelX, strokes.labelY, &lpx, &lpy);
-        if (!ann.text.empty()) {
+        // The style's current units, as on screen: ann.text is the value when the dimension was last measured.
+        if (std::string label = CadAnnotationResolvedText(st, ann); !label.empty()) {
           VpDimLabel lab;
           lab.px = lpx;
           lab.py = lpy;
@@ -1124,45 +1461,42 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           lab.align = 0.5;
           lab.px += 0.5 * lab.Hin * std::sin(lab.rot);
           lab.py -= 0.5 * lab.Hin * std::cos(lab.rot);
-          lab.text = ann.text;
+          lab.text = std::move(label);
+          lab.rich = true;  // its fractions stack
           lab.fontFamily = ann.fontFamily;
+          if (!ann.ovFont && !dimensionStyle.textFont.empty()) {  // the style's text style sets it, as on screen
+            const TextStyle* textStyle = TextStyles::Find(st.drawing.textStyles, dimensionStyle.textFont);
+            lab.fontFamily = textStyle ? textStyle->fontFamily : dimensionStyle.textFont;
+          }
           lab.rgb = curColor;
           lab.clip = &vpRect;
+          lab.widthKey = curWidthKey;
           vpDimLabels.push_back(std::move(lab));
         }
       }
-      // An MTEXT frame's lines, aligned in it by its attachment, along its own axes: \p Hm the text height in
+      // An MTEXT in its frame, along its own axes: \p Hm the text height in
       // model units, \p Hin in sheet inches.
       const auto plotViewportMtext = [&](const CadAnnotation& ann, double Hm, double Hin, uint32_t rgb, bool behind = false) {
-        std::vector<std::string> lines;
-        SplitPlainTextLines(MtextRichFlattenToPlain(ann.text), &lines);
-        const int attach = std::clamp(ann.mtextAttach, 1, 9) - 1, column = attach % 3, row = attach / 3;
-        const double pitch = Hm * ann.mtextBaselineSpacing, frameW = CadMtextFrameWidth(ann), frameH = CadMtextFrameHeight(ann);
         const double left = (std::min)(ann.boxMinX, ann.boxMaxX), top = (std::max)(ann.boxMinY, ann.boxMaxY);
-        const double cr = std::cos(ann.rotationRad), sr = std::sin(ann.rotationRad);
-        const double lx = 0.5 * static_cast<double>(column) * frameW;
-        double down = Hm + 0.5 * static_cast<double>(row) * (frameH - Hm - pitch * static_cast<double>(lines.size() - 1));  // a bottom line's baseline is on the frame's bottom
-        for (const std::string& ln : lines) {
-          double lpx = 0.0, lpy = 0.0;
-          const double drop = behind ? -down : down;
-          m2p(static_cast<double>(left + lx * cr + drop * sr) + oX, static_cast<double>(top + lx * sr - drop * cr) + oY, &lpx, &lpy);
-          down += pitch;
-          if (ln.empty())
-            continue;
-          VpDimLabel lab;
-          lab.px = lpx;
-          lab.py = lpy;
-          lab.rot = sheetAngle(left + oX, top + oY, ann.rotationRad);
-          lab.behind = behind;
-          lab.baseline = true;
-          lab.align = 0.5 * static_cast<double>(column);
-          lab.Hin = Hin;
-          lab.text = ln;
-          lab.fontFamily = ann.fontFamily;
-          lab.rgb = rgb;
-          lab.clip = &vpRect;
-          vpDimLabels.push_back(std::move(lab));
-        }
+        const double perUnit = Hin / Hm;
+        VpDimLabel lab;
+        m2p(left + oX, top + oY, &lab.px, &lab.py);
+        lab.rot = sheetAngle(left + oX, top + oY, ann.rotationRad);
+        lab.behind = behind;
+        lab.mtext = true;
+        lab.Hin = Hin;
+        lab.boxW = CadMtextFrameWidth(ann) * perUnit;
+        lab.boxH = CadMtextFrameHeight(ann) * perUnit;
+        lab.spacing = ann.mtextBaselineSpacing;
+        lab.oblique = ann.obliqueDeg;
+        lab.attach = ann.mtextAttach;
+        lab.wrap = ann.surveyPointLabelForId < 0;
+        lab.text = ann.text;
+        lab.fontFamily = ann.fontFamily;
+        lab.rgb = rgb;
+        lab.clip = &vpRect;
+        lab.widthKey = curWidthKey;
+        vpDimLabels.push_back(std::move(lab));
       };
       // Multileaders: their leaders, arrowheads and labels, where they show from above.
       for (size_t mi = 0; mi < st.drawing.cadMultileaders.size(); ++mi) {
@@ -1247,6 +1581,36 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           CadBlockShownTexts(st.drawing.blockDefs, st.drawing.cadBlockRefs, st.drawing.cadBlockRefAttrs, &vp,
                              st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales, st.currentAnnotationScaleIndex);
       const size_t ownTexts = st.drawing.cadAnnotations.size();
+      // A Civil 3D point label shows by its label style's layer and its point style's label display, as on screen.
+      const auto pointLabelShown = [&](int id) {
+        const auto found = pointIndexById.find(id);
+        if (found == pointIndexById.end())
+          return true;
+        const SurveyPoint& point = st.drawing.surveyPoints[found->second];
+        if (!plottable(point.layer) || IsLayerFrozenInViewport(vp, point.layer))
+          return false;
+        for (const auto& style : st.drawing.surveyPointLabelStyles) {
+          if (style.name != point.labelStyleName || style.civilTextContents.empty())
+            continue;
+          const auto* marker = FindSurveyPointStyle(st.drawing.surveyPointStyles, point.styleName);
+          const std::string labelLayer = CivilSurveyLabelLayer(point, style, marker, labelComponent);
+          return plottable(labelLayer) && !IsLayerFrozenInViewport(vp, labelLayer) &&
+                 (!marker || !marker->hasExplicitMarkerGeometry || marker->displayComponents[labelComponent].visible);
+        }
+        return true;
+      };
+      // A label whose style says ByBlock takes its point's color, as on screen.
+      const auto pointColoringLabel = [&](int id) -> const SurveyPoint* {
+        const auto found = pointIndexById.find(id);
+        if (found == pointIndexById.end())
+          return nullptr;
+        const SurveyPoint& point = st.drawing.surveyPoints[found->second];
+        for (const auto& style : st.drawing.surveyPointLabelStyles)
+          if (style.name == point.labelStyleName && !style.civilTextContents.empty())
+            return CivilSurveyLabelColor(style, FindSurveyPointStyle(st.drawing.surveyPointStyles, point.styleName),
+                                         labelComponent) == "ByBlock" ? &point : nullptr;
+        return nullptr;
+      };
       for (size_t ai = 0; ai < ownTexts + blockTexts.size(); ++ai) {
         const CadBlockShownText* blockText = ai >= ownTexts ? &blockTexts[ai - ownTexts] : nullptr;
         if (blockText && (CadEntityIdHidden(&st.hiddenEntityIds, blockText->attr.id) || blockLayerFrozen(blockText->insertLayer)))
@@ -1280,6 +1644,9 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         const std::string layer = aa ? (aa->layer.empty() ? std::string("0") : aa->layer) : std::string("0");
         if (!plottable(layer) || IsLayerFrozenInViewport(vp, layer))
           continue;
+        if (ann.surveyPointLabelForId >= 0 && !pointLabelShown(ann.surveyPointLabelForId))
+          continue;
+        setLineStyle(aa, layer);
         if (ann.kind == CadAnnotation::Kind::Table && ann.tableCols > 0) {
           std::vector<CadTableCellRect> cells;
           CadTableLayoutCells(ann.boxMinX, ann.boxMinY, ann.boxMaxX, ann.boxMaxY, ann.tableCols, ann.tableCells,
@@ -1314,6 +1681,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
             tlab.fontFamily = ann.fontFamily;
             tlab.rgb = (aa) ? resolveRgb(layer, aa->color, aa->plotStyleName, true) : resolveRgb(layer, "ByLayer", "Normal", true);
             tlab.clip = &vpRect;
+            tlab.widthKey = curWidthKey;
             vpDimLabels.push_back(std::move(tlab));
           }
           continue;
@@ -1322,10 +1690,13 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           const double Hm = CadAnnotationHeightWorld(
               ann, AnnotativeModelUnitsPerPlottedInch(ann, &vp, st.drawing.modelUnitsPerPlottedInch,
                                                       &st.drawing.annotationScales, st.currentAnnotationScaleIndex));
+          const SurveyPoint* colorPoint = ann.surveyPointLabelForId >= 0 ? pointColoringLabel(ann.surveyPointLabelForId) : nullptr;
+          const std::string plotStyle = aa ? aa->plotStyleName : std::string("Normal");
           plotViewportMtext(CadAnnotationAsDrawn(ann, &vp, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales,
                                                  st.currentAnnotationScaleIndex),
                             Hm, std::max<double>(0.01, Hm / vp.safeScale()),
-                            (aa) ? resolveRgb(layer, aa->color, aa->plotStyleName, true) : resolveRgb(layer, "ByLayer", "Normal", true), behind);
+                            colorPoint ? resolveRgb(colorPoint->layer, colorPoint->color, plotStyle, true)
+                                       : resolveRgb(layer, aa ? aa->color : std::string("ByLayer"), plotStyle, true), behind);
           continue;
         }
         double lpx = 0.0, lpy = 0.0;
@@ -1336,106 +1707,30 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         lab.rot = sheetAngle(ann.insX + oX, ann.insY + oY, ann.rotationRad);
         lab.behind = behind;
         lab.baseline = ann.kind == CadAnnotation::Kind::Text;  // a model TEXT's insertion is its baseline
+        lab.underline = ann.kind == CadAnnotation::Kind::Text && ann.underline;
         lab.Hin = std::max<double>(0.01, AnnotationPlottedHeightThroughViewport(ann, vp, st.drawing.modelUnitsPerPlottedInch));
         lab.text = ann.text;
         lab.fontFamily = ann.fontFamily;
         lab.rgb = (aa) ? resolveRgb(layer, aa->color, aa->plotStyleName, true) : resolveRgb(layer, "ByLayer", "Normal", true);
         lab.clip = &vpRect;
+        lab.widthKey = curWidthKey;
         vpDimLabels.push_back(std::move(lab));
       }
       for (size_t ti = 0; ti < st.drawing.cadTables.size(); ++ti) {
-        const CadTable& tbl = st.drawing.cadTables[ti];
+        const double viewFactor = st.drawing.cadTables[ti].surveyPointDataRows
+            ? AnnotativeDisplayScaleFactor(&vp, st.drawing.modelUnitsPerPlottedInch, &st.drawing.annotationScales) : 1.0;
+        const CadTable tbl = CadTableAsDrawn(st.drawing.cadTables[ti], viewFactor);
         const EntityAttributes* ta =
             (ti < st.drawing.cadTableAttrs.size()) ? &st.drawing.cadTableAttrs[ti] : nullptr;
         const std::string layer = ta ? (ta->layer.empty() ? std::string("0") : ta->layer) : std::string("0");
         if (!plottable(layer) || IsLayerFrozenInViewport(vp, layer))
           continue;
-        const int rows = CadTableRowCount(tbl);
-        const CadTableStyle* tableStyle = CadTableFindStyle(st.drawing.tableStyles, tbl.styleName);
-        const std::map<std::string, std::string> noProperties;
-        const auto& properties = tableStyle ? tableStyle->props : noProperties;
-        curColor = (ta) ? resolveRgb(layer, ta->color) : resolveRgb(layer, "ByLayer");
-        setLineStyle(ta, layer);
-        const auto at = [&](double lx, double ly) {
-          const ray3d::Vec3 q = CadTableLocalToPoint3(tbl, lx, ly);
+        const double mup = (std::max)(static_cast<double>(st.drawing.modelUnitsPerPlottedInch) * viewFactor, 1.e-6);
+        plotTable(tbl, ta, &vp, mup, mup / vp.safeScale(), &vpRect, [&](double x, double y, double z) {
           std::array<double, 2> out{};
-          m2pz(q.x + oX, q.y + oY, q.z, &out[0], &out[1]);
+          m2pz(x + oX, y + oY, z, &out[0], &out[1]);
           return out;
-        };
-        const std::string own = ta ? ta->color : std::string("ByLayer");
-        const auto styled = [&](const std::string& color) { return color.empty() || color == "ByBlock" ? own : color; };
-        const auto styleRgb = [&](const std::string& color, const std::string& plotStyle, bool table) {
-          return resolveRgb(layer, styled(color), plotStyle, table, !color.empty() && color != "ByBlock" && color != "ByLayer");
-        };
-        const auto cellKind = [&](size_t ci) -> std::string {
-          const size_t row = ci / static_cast<size_t>(tbl.cols);
-          return row == 0 && tbl.mergeTitleRow ? "Title" : row == (tbl.mergeTitleRow ? 1u : 0u) ? "Header" : "Data";
-        };
-        // Each cell's fill and border as its style gives them, as the screen draws them.
-        for (size_t ci = 0; ci < static_cast<size_t>(rows * tbl.cols); ++ci) {
-          const CadTableCellRect cell = CadTableLocalCellRect(tbl, static_cast<int>(ci));
-          if (cell.x1 <= cell.x0 || cell.y1 <= cell.y0)
-            continue;
-          const std::vector<std::array<double, 2>> box{at(cell.x0, cell.y0), at(cell.x1, cell.y0), at(cell.x1, cell.y1), at(cell.x0, cell.y1)};
-          const std::string kind = cellKind(ci);
-          const std::string fill = StyleProperty(properties, kind + ".fillColor", "None");
-          if (fill != "None") {
-            float rgba[4] = {0.f, 0.f, 0.f, 1.f};  // a fill keeps its colour; only ink turns dark on the sheet
-            const CadLayerRow* lr = FindDrawingLayerRowCi(st, layer);
-            ResolveStoredColorForViewport(CadColorEffectiveStorage(styled(fill), lr ? lr->color : "White"), 0.f, 0.f, 0.f, 0.f, rgba);
-            fillPolygon(box, &vpRect, (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
-                                          static_cast<uint32_t>(rgba[2] * 255.f));
-          }
-          if (!StyleFlag(properties, kind + ".bordersVisible", true))
-            continue;
-          curColor = styleRgb(StyleProperty(properties, kind + ".borderColor"), "Normal", false);
-          addChain(box, true, &vpRect);
-        }
-        if (tableStyle != nullptr && !tableStyle->borderColor.empty()) {
-          curColor = styleRgb(tableStyle->borderColor, "Normal", false);
-          addChain({at(0.0, 0.0), at(tbl.width, 0.0), at(tbl.width, tbl.height), at(0.0, tbl.height)}, true, &vpRect);
-        }
-        const double tableMup = (std::max)(st.drawing.modelUnitsPerPlottedInch, 1.e-6f);
-        for (size_t ci = 0; ci < tbl.cells.size() && ci < static_cast<size_t>(rows * tbl.cols); ++ci) {
-          const CadTableCellRect local = CadTableLocalCellRect(tbl, static_cast<int>(ci));
-          if (local.x1 <= local.x0 || local.y1 <= local.y0 || tbl.cells[ci].empty())
-            continue;
-          const size_t row = ci / static_cast<size_t>(tbl.cols);
-          const std::string kind = cellKind(ci);
-          const double rowHeight = ci < tbl.cellTextHeightsInches.size() && tbl.cellTextHeightsInches[ci] > 0.0
-              ? tbl.cellTextHeightsInches[ci]
-              : row < tbl.rowTextHeightsInches.size() ? tbl.rowTextHeightsInches[row] : tbl.plottedHeightInches;
-          const double Hm = (std::max)(static_cast<double>(StyleNumber(properties, kind + ".textHeight", rowHeight)) * tableMup, 1.0e-5);
-          const std::string alignment = StyleProperty(properties, kind + ".alignment", CadTableDefaultTextAlignment(tbl, row));
-          const double marginX = static_cast<double>(StyleNumber(properties, kind + ".horizontalMargin", 0)) * tableMup;
-          const double marginY = static_cast<double>(StyleNumber(properties, kind + ".verticalMargin", 0)) * tableMup;
-          const double cellW = local.x1 - local.x0, cellH = local.y1 - local.y0;
-          const bool center = alignment.find("Center") != std::string::npos, right = alignment.find("Right") != std::string::npos;
-          const double along = center ? 0.5 * cellW : right ? cellW - marginX : marginX;
-          const double down = alignment.find("Middle") != std::string::npos   ? 0.5 * (cellH + Hm)
-                             : alignment.find("Bottom") != std::string::npos ? cellH - marginY
-                                                                             : marginY + Hm;
-          // The baseline's start in the table's own plane, seen as the grid is.
-          VpDimLabel tlab;
-          const double textTop = CadTableCellTextTop(tbl, local), textBottom = CadTableCellTextBottom(tbl, local);
-          const double base = textTop + (textBottom - textTop) * down / cellH;
-          const auto start = at(local.x0 + along, base), cellLeft = at(local.x0, base), cellRight = at(local.x1, base);
-          const double cpx = start[0], cpy = start[1];
-          tlab.rot = std::atan2(cellRight[1] - cellLeft[1], cellRight[0] - cellLeft[0]);
-          tlab.px = cpx;
-          tlab.py = cpy;
-          tlab.baseline = true;
-          tlab.align = center ? 0.5 : right ? 1.0 : 0.0;
-          tlab.Hin = std::max<double>(0.01, Hm / vp.safeScale());
-          tlab.text = MtextRichFlattenToPlain(tbl.cells[ci]);
-          const auto* cellStyle = TextStyles::Find(st.drawing.textStyles, StyleProperty(properties, kind + ".textStyle"));
-          tlab.fontFamily = cellStyle ? cellStyle->fontFamily : tbl.fontFamily;
-          const std::string textColor = !tableStyle ? std::string() : kind == "Title" ? tableStyle->titleTextColor
-                                        : kind == "Header" ? tableStyle->headerTextColor : tableStyle->dataTextColor;
-          tlab.rgb = styleRgb(textColor, ta ? ta->plotStyleName : std::string("Normal"), true);
-          tlab.clip = &vpRect;
-          vpDimLabels.push_back(std::move(tlab));
-        }
+        });
       }
       // Viewport border — only if the viewport's layer is plottable. Always black.
       if (plottable(vp.layer)) {
@@ -1477,79 +1772,19 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         setLineStyle(a, a ? a->layer : std::string("0"));
       };
 
-      // Solid sheet fills (REQ-049 — closes the ADR-011 plot gap). Every native filled region plots as a
-      // solid fill in its resolved entity/layer color and opacity, matching the on-screen paper overlay (which
-      // scanline-fills every region regardless of pattern). One PDF path per region, all loops closed and
-      // filled even-odd so concave outlines and island holes render correctly. Inserted first so fills sit
-      // under the linework, as on screen. No REQ-048 white/black adaptation here — fills carry their true
-      // color (the overlay does not adapt them either).
-      struct FillColor {
-        uint32_t rgb = 0xd8d8d8u;
-        unsigned int alpha = 255u;
-      };
-      auto fillColor = [&](size_t fi) -> FillColor {
-        float rgba[4] = {0.85f, 0.85f, 0.85f, 1.f};  // on-screen default when a region has no attrs
-        if (fi < L.paperFilledRegionAttrs.size()) {
-          const EntityAttributes& fa = L.paperFilledRegionAttrs[fi];
-          const CadLayerRow* layer = FindDrawingLayerRowCi(st, fa.layer.empty() ? "0" : fa.layer);
-          std::string col = fa.color;
-          if (col.empty() || col == "ByLayer") {
-            col = (layer && !layer->color.empty() && layer->color != "ByLayer") ? layer->color : "White";
-          }
-          ResolveStoredColorForViewport(col, EffectiveEntityTransparency01(fa, layer), 0.f, 0.f, 0.f, rgba);
-          const unsigned int alpha =
-              std::isfinite(rgba[3])
-                  ? static_cast<unsigned int>(std::clamp(static_cast<int>(std::lround(rgba[3] * 255.f)), 0, 255))
-                  : 255u;
-          uint32_t rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) | (static_cast<uint32_t>(rgba[1] * 255.f) << 8) |
-                         static_cast<uint32_t>(rgba[2] * 255.f);
-          if (pagePlotStyles != nullptr) {
-            const std::string styleName = (fa.plotStyleName.empty() || fa.plotStyleName == "ByLayer")
-                                              ? (layer ? layer->plotStyleName : std::string("Normal")) : fa.plotStyleName;
-            int aci = 7;
-            (void)CadColorTryGetAci(CadColorEffectiveStorage(fa.color, layer ? layer->color : "White"), &aci);
-            rgb = plotstyle::ApplyColor(*pagePlotStyles, plotstyle::Find(*pagePlotStyles, aci, styleName), rgb);
-          }
-          return {rgb, alpha};
-        }
-        const uint32_t rgb = (static_cast<uint32_t>(rgba[0] * 255.f) << 16) |
-                             (static_cast<uint32_t>(rgba[1] * 255.f) << 8) | static_cast<uint32_t>(rgba[2] * 255.f);
-        return {rgb, 255u};
-      };
-      for (size_t fi = 0; fi < L.paperFilledRegions.size(); ++fi) {
-        const CadFilledRegion& fr = L.paperFilledRegions[fi];
-        if (fr.loopStart.empty() || fr.vertsXyz.size() < 9)  // < 3 vertices × 3 floats
+      // Sheet hatches (REQ-049), first so they sit under the linework, as on screen.
+      const auto onSheet = [](double x, double y, double) { return std::array<double, 2>{x, y}; };
+      for (size_t fi = 0; fi < L.paperFilledRegions.size(); ++fi)
+        plotHatch(L.paperFilledRegions[fi], sheetAttr(L.paperFilledRegionAttrs, fi), nullptr, noClip, nullptr, onSheet);
+      for (size_t bi = 0; bi < L.paperBlockRefs.size(); ++bi) {
+        const EntityAttributes* a = sheetAttr(L.paperBlockRefAttrs, bi);
+        if (a && LayerFrozen(st, a->layer))
           continue;
-        if (fi < L.paperFilledRegionAttrs.size() && !plottable(L.paperFilledRegionAttrs[fi].layer))
-          continue;
-        FPDF_PAGEOBJECT fillObj = nullptr;
-        for (size_t lp = 0; lp < fr.loopStart.size(); ++lp) {
-          const int begin = fr.loopStart[lp];
-          const int cnt = fr.loopCount(lp);
-          if (cnt < 3)
-            continue;
-          for (int k = 0; k < cnt; ++k) {
-            const size_t vi = static_cast<size_t>(begin + k);
-            // Paper fills are 2D (ADR-025 (g)) — Z is ignored here, the sheet has no depth.
-            const double vx = tr.X(fr.vertsXyz[vi * 3]) * kPtPerIn, vy = tr.Y(fr.vertsXyz[vi * 3 + 1]) * kPtPerIn;
-            if (!fillObj) {
-              fillObj = FPDFPageObj_CreateNewPath(static_cast<float>(vx), static_cast<float>(vy));  // first subpath starts here (implicit MoveTo)
-              if (!fillObj) break;
-            } else if (k == 0) {
-              FPDFPath_MoveTo(fillObj, static_cast<float>(vx), static_cast<float>(vy));             // start of a subsequent loop
-            } else {
-              FPDFPath_LineTo(fillObj, static_cast<float>(vx), static_cast<float>(vy));
-            }
-          }
-          if (fillObj)
-            FPDFPath_Close(fillObj);
-        }
-        if (!fillObj)
-          continue;
-        const FillColor fc = fillColor(fi);
-        FPDFPageObj_SetFillColor(fillObj, (fc.rgb >> 16) & 0xffu, (fc.rgb >> 8) & 0xffu, fc.rgb & 0xffu, fc.alpha);
-        FPDFPath_SetDrawMode(fillObj, FPDF_FILLMODE_ALTERNATE, /*stroke=*/0);
-        FPDFPage_InsertObject(page, fillObj);
+        std::vector<CadFilledRegion> fills;
+        std::vector<EntityAttributes> attrs;
+        CadBlockCollectWorldFills(st.drawing.blockDefs, L.paperBlockRefs[bi], a ? *a : EntityAttributes{}, &fills, &attrs);
+        for (size_t fi = 0; fi < fills.size(); ++fi)
+          plotHatch(fills[fi], &attrs[fi], nullptr, noClip, nullptr, onSheet);
       }
 
       // Lines.
@@ -1646,7 +1881,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           if (a && !plottable(a->layer)) continue;
           curColor = a ? sheetRgb(a->layer, a->color) : 0x000000u;
           sheetStyle(a);
-          CadPointDisplayStrokes(L.paperPoints[pi], st.drawing.pdMode, halfSize, &strokes);
+          CadPointDisplayStrokes(L.paperPoints[pi], st.drawing.pdMode, halfSize, &strokes, kPlotDotHalfInches);
           for (const CadPointStroke& s : strokes)
             addChain({{s.x0, s.y0},
                       {s.x1, s.y1}},
@@ -1717,32 +1952,12 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         }
       }
 
-      // Table outlines and grid lines (issue #768). The cell texts plot with the sheet text below.
+      // Tables (issue #768), in paper inches: their cells' text plots with the viewports' labels below.
       for (size_t tbi = 0; tbi < L.paperTables.size(); ++tbi) {
-        const CadTable& tb = L.paperTables[tbi];
         const EntityAttributes* ta = sheetAttr(L.paperTableAttrs, tbi);
-        if (ta && !plottable(ta->layer)) continue;
-        curColor = ta ? sheetRgb(ta->layer, ta->color) : 0x000000u;
-        sheetStyle(ta);
-        double cx[4], cy[4];
-        for (int c = 0; c < 4; ++c) CadTableWorldCorner(tb, c, &cx[c], &cy[c]);
-        addChain({{cx[0], cy[0]}, {cx[1], cy[1]}, {cx[2], cy[2]}, {cx[3], cy[3]}}, /*closed=*/true, noClip);
-        const double tw = std::max(tb.width, 1.0e-3), th = std::max(tb.height, 1.0e-3);
-        for (int c = 1; c < tb.cols; ++c) {
-          double ax, ay, bx, by;
-          const double lx = tw * static_cast<double>(c) / static_cast<double>(tb.cols);
-          CadTableLocalToWorld(tb, lx, 0.0, &ax, &ay);
-          CadTableLocalToWorld(tb, lx, th, &bx, &by);
-          addChain({{ax, ay}, {bx, by}}, false, noClip);
-        }
-        const int rows = CadTableRowCount(tb);
-        for (int r = 1; r < rows; ++r) {
-          double ax, ay, bx, by;
-          const double ly = th * static_cast<double>(r) / static_cast<double>(rows);
-          CadTableLocalToWorld(tb, 0.0, ly, &ax, &ay);
-          CadTableLocalToWorld(tb, tw, ly, &bx, &by);
-          addChain({{ax, ay}, {bx, by}}, false, noClip);
-        }
+        if (!ta || plottable(ta->layer))
+          plotTable(L.paperTables[tbi], ta, nullptr, 1.0, 1.0, noClip,
+                    [](double x, double y, double) { return std::array<double, 2>{x, y}; });
       }
 
       struct ClippedObjects {
@@ -1751,7 +1966,6 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       };
       ClippedObjects batch;
       const PlotRect* batchClip = nullptr;
-      bool textClipFailed = false;
       const auto flushClippedObjects = [&] {
         if (batch.objects.empty())
           return;
@@ -1764,11 +1978,7 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           flushClippedObjects();
         if (batch.objects.empty()) {
           batchClip = &clip;
-          std::vector<std::array<double, 2>> polygon;
-          for (const auto& point : clip.polygon)
-            polygon.push_back({tr.X(point[0]) * kPtPerIn, tr.Y(point[1]) * kPtPerIn});
-          batch.clipPdf = PlotClipPdf(tr.X(clip.x0) * kPtPerIn, tr.Y(clip.y0) * kPtPerIn,
-                                     tr.X(clip.x1) * kPtPerIn, tr.Y(clip.y1) * kPtPerIn, polygon);
+          batch.clipPdf = clipPdfFor(clip);
         }
         batch.objects.push_back(object);
       };
@@ -1777,55 +1987,35 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
       // font module (ADR-022); TrueType families embed as real PDF text objects (or a logged base-14
       // substitute). Paper inches, +y up; single-line insertion = top-left (baseline one cap-height below);
       // MTEXT honors its attachment point (see below).
-      auto emitShxLine = [&](Shx::Font& font, const std::string& s, double baseX, double baseY, double H, double rot,
-                             bool behind, const PlotRect* clip = nullptr) {
-        const double sc = H / font.capHeight();
-        const double cr = std::cos(rot), sr = std::sin(rot);
-        double penX = 0.0;
+      // Stroked ink in paper inches, cut to a viewport's rectangle when it has one.
+      const auto emitInk = [&](const std::vector<std::array<double, 4>>& segs, const PlotRect* clip) {
+        if (!clip) {
+          for (const auto& g : segs) addSeg(g[0], g[1], g[2], g[3]);
+          return;
+        }
         FPDF_PAGEOBJECT path = nullptr;
         plotsheet::Extent ink;
-        for (unsigned char ch : s) {
-          if (ch == '\n') continue;
-          const Shx::Glyph* g = font.glyph(ch);
-          if (!g) continue;
-          for (const auto& stroke : g->strokes) {
-            for (size_t k = 0; k + 1 < stroke.size(); ++k) {
-              auto mp = [&](const Shx::Vec2& p, double* ox, double* oy) {
-                const double gx = (penX + p.x) * sc, gy = behind ? -p.y * sc : p.y * sc;
-                *ox = baseX + gx * cr - gy * sr;
-                *oy = baseY + gx * sr + gy * cr;
-              };
-              double x0, y0, x1, y1;
-              mp(stroke[k], &x0, &y0);
-              mp(stroke[k + 1], &x1, &y1);
-              if (!clip) {
-                addSeg(x0, y0, x1, y1);
-              } else {
-                ink.Add(x0, y0);
-                ink.Add(x1, y1);
-                const double px0 = tr.X(x0) * kPtPerIn, py0 = tr.Y(y0) * kPtPerIn;
-                if (!path)
-                  path = FPDFPageObj_CreateNewPath(static_cast<float>(px0), static_cast<float>(py0));
-                else
-                  FPDFPath_MoveTo(path, static_cast<float>(px0), static_cast<float>(py0));
-                if (path)
-                  FPDFPath_LineTo(path, static_cast<float>(tr.X(x1) * kPtPerIn), static_cast<float>(tr.Y(y1) * kPtPerIn));
-              }
-            }
-          }
-          penX += g->advance;
-        }
-        if (path) {
-          FPDFPageObj_SetStrokeColor(path, (curColor >> 16) & 0xffu, (curColor >> 8) & 0xffu, curColor & 0xffu, 255u);
-          FPDFPageObj_SetStrokeWidth(path, static_cast<float>(curWidthKey) / 100.f);
-          FPDFPath_SetDrawMode(path, 0, 1);
-          const double radius = static_cast<double>(curWidthKey) / (200.0 * kPtPerIn * tr.k);
-          if (ink.x1 + radius >= clip->x0 && ink.x0 - radius <= clip->x1 &&
-              ink.y1 + radius >= clip->y0 && ink.y0 - radius <= clip->y1)
-            queueClippedObject(*clip, path);
+        for (const auto& g : segs) {
+          ink.Add(g[0], g[1]);
+          ink.Add(g[2], g[3]);
+          const auto x0 = static_cast<float>(tr.X(g[0]) * kPtPerIn), y0 = static_cast<float>(tr.Y(g[1]) * kPtPerIn);
+          if (!path)
+            path = FPDFPageObj_CreateNewPath(x0, y0);
           else
-            FPDFPageObj_Destroy(path);
+            FPDFPath_MoveTo(path, x0, y0);
+          if (path)
+            FPDFPath_LineTo(path, static_cast<float>(tr.X(g[2]) * kPtPerIn), static_cast<float>(tr.Y(g[3]) * kPtPerIn));
         }
+        if (!path)
+          return;
+        FPDFPageObj_SetStrokeColor(path, (curColor >> 16) & 0xffu, (curColor >> 8) & 0xffu, curColor & 0xffu, 255u);
+        FPDFPageObj_SetStrokeWidth(path, static_cast<float>(curWidthKey) / 100.f);
+        FPDFPath_SetDrawMode(path, 0, 1);
+        const double radius = static_cast<double>(curWidthKey) / (200.0 * kPtPerIn * tr.k);
+        if (ink.x1 + radius >= clip->x0 && ink.x0 - radius <= clip->x1 && ink.y1 + radius >= clip->y0 && ink.y0 - radius <= clip->y1)
+          queueClippedObject(*clip, path);
+        else
+          FPDFPageObj_Destroy(path);
       };
       // TrueType text (REQ-049): each line becomes a real PDF text object in the embedded font (or a base-14
       // substitute), sized so the cap height ≈ the plotted text height, positioned/rotated by matrix and
@@ -1901,31 +2091,134 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
         FPDFPageObj_Destroy(to);
         return w;
       };
-      // Sheet texts first, then each sheet multileader's label, then each sheet table's cell texts
-      // (issue #768): all take the same plotting path.
-      std::vector<CadAnnotation> tableCellTexts;
-      std::vector<const EntityAttributes*> tableCellAttrs;
-      std::vector<bool> tableCellBehind;  // a mirrored block's text (issue #1732)
-      for (size_t tbi = 0; tbi < L.paperTables.size(); ++tbi) {
-        const CadTable& tb = L.paperTables[tbi];
-        const EntityAttributes* ta = sheetAttr(L.paperTableAttrs, tbi);
-        std::vector<CadTableCellRect> cells;
-        CadTableLayoutWorldCells(tb, &cells);
-        for (size_t ci = 0; ci < cells.size() && ci < tb.cells.size(); ++ci) {
-          CadAnnotation cell;
-          cell.kind = CadAnnotation::Kind::Text;
-          cell.text = tb.cells[ci];
-          cell.fontFamily = tb.fontFamily;
-          cell.plottedHeightInches = tb.plottedHeightInches;
-          const CadTableCellRect local = CadTableLocalCellRect(tb, static_cast<int>(ci));
-          if (local.x1 <= local.x0 || local.y1 <= local.y0)
+      const auto measureFallback = [&](char32_t code, double capHeight) {
+        return measureTtfWidthIn(plotFont("Arial"), plotfont::CodepointToUtf8(code), capHeight) + 0.1 * capHeight;
+      };
+      // \p lay's strokes with its frame's corner at (\p x, \p y) of the sheet, \p rot its angle. Runs keep their own
+      // colour unless a plot style table decides the page's ink.
+      const auto emitStrokes = [&](Shx::Font& font, const mtextstroke::StrokeLayout& lay, const std::string& wire, double H,
+                                   double x, double y, double dx, double dy, double rot, bool behind, const PlotRect* clip) {
+        std::vector<MtextRichSpan> spans;
+        MtextRichBuildSpans(wire, &spans);
+        const uint32_t baseColor = curColor;
+        const double cr = std::cos(rot), sr = std::sin(rot);
+        const auto toSheet = [&](double lx, double ly) {
+          const double u = lx + dx, v = behind ? -(ly + dy) : ly + dy;
+          return std::array<double, 2>{x + u * cr + v * sr, y + u * sr - v * cr};
+        };
+        std::map<uint32_t, std::vector<std::array<double, 4>>> ink;
+        const auto runColor = [&](int run) {
+          if (pagePlotStyles != nullptr || run < 0 || static_cast<size_t>(run) >= spans.size() || !spans[static_cast<size_t>(run)].hasColor)
+            return baseColor;
+          const uint32_t c = spans[static_cast<size_t>(run)].color;
+          float r = static_cast<float>((c >> 16) & 0xffu) / 255.f, g = static_cast<float>((c >> 8) & 0xffu) / 255.f,
+                b = static_cast<float>(c & 0xffu) / 255.f;
+          AdaptWhiteBlackToBackground(&r, &g, &b, true);
+          return (static_cast<uint32_t>(r * 255.f) << 16) | (static_cast<uint32_t>(g * 255.f) << 8) | static_cast<uint32_t>(b * 255.f);
+        };
+        const auto line = [&](uint32_t color, double x0, double y0, double x1, double y1) {
+          const auto p = toSheet(x0, y0), q = toSheet(x1, y1);
+          ink[color].push_back({p[0], p[1], q[0], q[1]});
+        };
+        for (const mtextstroke::StrokeItem& item : lay.items) {
+          double scale = 1.0;
+          const Shx::Glyph* glyph = mtextstroke::StrokeGlyph(font, item.code, scale);
+          const uint32_t color = runColor(item.run);
+          if (!glyph) {  // no stroke font has it: an outline glyph, as on screen
+            const auto p = toSheet(item.x, item.y);
+            emitTtfLine(plotFont("Arial"), plotfont::CodepointToUtf8(item.code), p[0], p[1], item.sy * font.capHeight(), rot, color, behind, clip);
             continue;
-          // A small inset keeps the glyphs off the cell border.
-          CadTableCellPlanTextTop(tb, local, 0.02, &cell.insX, &cell.insY, &cell.rotationRad);
-          tableCellTexts.push_back(std::move(cell));
-          tableCellAttrs.push_back(ta);
+          }
+          const auto at = [&](const Shx::Vec2& v) {
+            return std::array<double, 2>{item.x + (v.x * item.sx + item.shear * v.y * item.sy) * scale, item.y - v.y * item.sy * scale};
+          };
+          for (const auto& stroke : glyph->strokes)
+            for (size_t k = 0; k + 1 < stroke.size(); ++k) {
+              const auto a = at(stroke[k]), b = at(stroke[k + 1]);
+              line(color, a[0], a[1], b[0], b[1]);
+            }
         }
-      }
+        for (const mtextstroke::StrokeDeco& deco : lay.decos) {
+          if (deco.run < 0 || static_cast<size_t>(deco.run) >= spans.size())
+            continue;
+          const MtextRichSpan& span = spans[static_cast<size_t>(deco.run)];
+          const double h = H * span.heightFactor;
+          const uint32_t color = runColor(deco.run);
+          if (span.underline) line(color, deco.x0, deco.y + h * 0.2, deco.x1, deco.y + h * 0.2);
+          if (span.overline) line(color, deco.x0, deco.y - h * 1.2, deco.x1, deco.y - h * 1.2);
+          if (span.strike) line(color, deco.x0, deco.y - h * 0.5, deco.x1, deco.y - h * 0.5);
+        }
+        for (const mtextstroke::StrokeBar& bar : lay.bars) line(baseColor, bar.x0, bar.y0, bar.x1, bar.y1);
+        for (const auto& [color, segs] : ink) {
+          curColor = color;
+          emitInk(segs, clip);
+        }
+        curColor = baseColor;
+      };
+      // One label: an MTEXT in its frame, or a line of text. An SHX font plots as the strokes the screen draws; any
+      // other embeds as text (or a base-14 substitute).
+      const auto plotLabel = [&](const VpDimLabel& lab) {
+        if (lab.text.empty())
+          return;
+        curColor = lab.rgb;
+        const double H = lab.Hin < 0.01 ? 0.01 : lab.Hin;
+        const double cr = std::cos(lab.rot), sr = std::sin(lab.rot);
+        Shx::Font* sfont = cadfont::IsShxFontName(lab.fontFamily) ? Shx::Resolve(lab.fontFamily) : nullptr;
+        std::string wire = lab.mtext || lab.rich ? lab.text : MtextRichFlattenToPlain(lab.text);
+        if (lab.underline)
+          wire = "[[u]]" + wire + "[[/u]]";
+        const int column = lab.mtext ? (std::clamp(lab.attach, 1, 9) - 1) % 3 : 0, row = lab.mtext ? (std::clamp(lab.attach, 1, 9) - 1) / 3 : 0;
+        if (sfont && sfont->valid()) {
+          double boxW = lab.mtext ? lab.boxW : 0.0;
+          if (lab.mtext && !lab.wrap) {  // as wide as its longest line, so it never breaks
+            for (const auto& deco : mtextstroke::LayoutStrokeMtext(*sfont, H, wire, 0.0, 1, lab.oblique, measureFallback).decos)
+              boxW = (std::max)(boxW, deco.x1 + 1.0e-6);
+          }
+          const auto lay = mtextstroke::LayoutStrokeMtext(*sfont, H, wire, boxW, lab.mtext ? lab.attach : 1, lab.oblique, measureFallback, lab.spacing);
+          double dx = 0.0, dy = 0.5 * static_cast<double>(row) * (lab.boxH - lay.height);
+          if (!lab.mtext) {
+            double width = 0.0;
+            for (const auto& deco : lay.decos) width = (std::max)(width, deco.x1);
+            dx = -lab.align * width;
+            dy = lab.baseline ? -H : 0.0;
+          }
+          emitStrokes(*sfont, lay, wire, H, lab.px, lab.py, dx, dy, lab.rot, lab.behind, lab.clip);
+          return;
+        }
+        FPDF_FONT tfont = plotFont(lab.fontFamily);
+        if (!tfont)
+          return;
+        std::vector<std::string> lines;
+        SplitPlainTextLines(MtextRichFlattenToPlain(wire), &lines);
+        if (lab.mtext && lab.wrap && lab.boxW > 0.0) {
+          std::vector<std::string> wrapped;
+          for (const std::string& text : lines)
+            WrapPlainTextLine(text, [&](const std::string& t) { return measureTtfWidthIn(tfont, t, H) <= lab.boxW; }, &wrapped);
+          lines = std::move(wrapped);
+        }
+        const double lineH = H * lab.spacing;
+        // The baseline of the top line; a bottom attachment puts the last one on the frame's bottom, as AutoCAD.
+        double down = lab.mtext ? H + 0.5 * static_cast<double>(row) * (lab.boxH - H - static_cast<double>(lines.size() - 1) * lineH)
+                      : lab.baseline ? 0.0 : H;
+        for (const std::string& ln : lines) {
+          const double share = lab.mtext ? 0.5 * static_cast<double>(column) : lab.align;
+          const double along = share == 0.0 ? 0.0 : share * ((lab.mtext ? lab.boxW : 0.0) - measureTtfWidthIn(tfont, ln, H));
+          const double drop = lab.behind ? -down : down;
+          emitTtfLine(tfont, ln, lab.px + along * cr + drop * sr, lab.py + along * sr - drop * cr, H, lab.rot, lab.rgb, lab.behind, lab.clip);
+          if (lab.underline) {
+            const double under = lab.behind ? -(down + 0.2 * H) : down + 0.2 * H;
+            const double x = lab.px + along * cr + under * sr, y = lab.py + along * sr - under * cr;
+            const double width = measureTtfWidthIn(tfont, ln, H);
+            emitInk({{x, y, x + width * cr, y + width * sr}}, lab.clip);
+          }
+          down += lineH;
+        }
+      };
+      // Sheet texts first, then each sheet multileader's label (issue #768), then the texts of its block
+      // inserts: all take the same plotting path.
+      std::vector<CadAnnotation> insertTexts;
+      std::vector<const EntityAttributes*> insertTextAttrs;
+      std::vector<bool> insertTextBehind;  // a mirrored block's text (issue #1732)
       const size_t nPaperTexts = L.paperTexts.size();
       const size_t nLeaderLabels = L.paperMultileaders.size();
       std::vector<CadBlockShownText> sheetBlockTexts =  // issue #1732; each text style sets its font, as on screen
@@ -1935,99 +2228,58 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
           t.text.fontFamily = style->fontFamily;
         if (LayerFrozen(st, t.insertLayer))
           continue;
-        tableCellTexts.push_back(std::move(t.text));
-        tableCellAttrs.push_back(&t.attr);
-        tableCellBehind.resize(tableCellTexts.size(), false);
-        tableCellBehind.back() = t.behind;
+        insertTexts.push_back(std::move(t.text));
+        insertTextAttrs.push_back(&t.attr);
+        insertTextBehind.resize(insertTexts.size(), false);
+        insertTextBehind.back() = t.behind;
       }
-      for (size_t ti = 0; ti < nPaperTexts + nLeaderLabels + tableCellTexts.size(); ++ti) {
+      for (size_t ti = 0; ti < nPaperTexts + nLeaderLabels + insertTexts.size(); ++ti) {
         const bool isLeaderLabel = ti >= nPaperTexts && ti < nPaperTexts + nLeaderLabels;
-        const bool isCellText = ti >= nPaperTexts + nLeaderLabels;
-        const CadAnnotation& a = isCellText ? tableCellTexts[ti - nPaperTexts - nLeaderLabels]
+        const bool isInsertText = ti >= nPaperTexts + nLeaderLabels;
+        const CadAnnotation& a = isInsertText ? insertTexts[ti - nPaperTexts - nLeaderLabels]
                                  : isLeaderLabel ? L.paperMultileaders[ti - nPaperTexts].label
                                                  : L.paperTexts[ti];
         if (a.text.empty())
           continue;
-        const size_t cellIndex = isCellText ? ti - nPaperTexts - nLeaderLabels : 0;
-        const bool behind = isCellText && cellIndex < tableCellBehind.size() && tableCellBehind[cellIndex];
+        const size_t insertIndex = isInsertText ? ti - nPaperTexts - nLeaderLabels : 0;
+        const bool behind = isInsertText && insertIndex < insertTextBehind.size() && insertTextBehind[insertIndex];
         const EntityAttributes* at =
-            isCellText ? tableCellAttrs[ti - nPaperTexts - nLeaderLabels]
+            isInsertText ? insertTextAttrs[ti - nPaperTexts - nLeaderLabels]
             : isLeaderLabel ? sheetAttr(L.paperMultileaderAttrs, ti - nPaperTexts)
                             : sheetAttr(L.paperTextAttrs, ti);
         if (at && !plottable(at->layer))
           continue;
         uint32_t rgb = at ? sheetRgb(at->layer, at->color) : 0x000000u;
         const double H = a.plottedHeightInches < 0.01 ? 0.01 : a.plottedHeightInches;  // avoid win max macro
-        const bool wantShx = cadfont::PreferShxStrokes(a.fontFamily, a.text);
-        Shx::Font* sfont = wantShx ? Shx::Resolve(a.fontFamily) : nullptr;
-        const bool shx = wantShx && sfont && sfont->valid();
-        FPDF_FONT tfont = shx ? nullptr : plotFont(a.fontFamily);  // embedded TTF (or base-14 substitute)
-        if (!shx && !tfont)
-          continue;
-        curColor = rgb;  // stroke color for the SHX branch
+        curColor = rgb;
         setLineStyle(at, at ? at->layer : std::string("0"));  // SHX strokes take the lineweight, never a dash
-        rgb = curColor;
         curLinetype.clear();
-        auto emitLine = [&](const std::string& s, double bx, double by, double rot) {
-          if (shx)
-            emitShxLine(*sfont, s, bx, by, H, rot, behind);
-          else
-            emitTtfLine(tfont, s, bx, by, H, rot, rgb, behind);
-        };
+        VpDimLabel lab;
+        lab.rgb = curColor;
+        lab.text = a.text;
+        lab.fontFamily = a.fontFamily;
+        lab.Hin = H;
+        lab.rot = a.rotationRad;
+        lab.behind = behind;
+        lab.underline = a.kind == CadAnnotation::Kind::Text && a.underline;
+        lab.oblique = a.obliqueDeg;
+        lab.px = a.insX;  // a sheet TEXT's insertion is its top-left
+        lab.py = a.insY;
         if (a.kind == CadAnnotation::Kind::Mtext) {
-          const std::string plain = MtextRichFlattenToPlain(a.text);
-          const double lineH = H * a.mtextBaselineSpacing;
-          std::vector<std::string> lines;
-          SplitPlainTextLines(plain, &lines);
-          // Honor MTEXT attachment (group 71) exactly like the on-screen paper overlay: col 0/1/2 =
-          // left/center/right, row 0/1/2 = top/middle/bottom. Without this, center/middle title-block values
-          // (e.g. "DRY COOLER") plot at the box's top-left and collide with their labels.
-          const int attach = std::clamp(a.mtextAttach, 1, 9) - 1, acol = attach % 3, arow = attach / 3;
-          const double boxW = CadMtextFrameWidth(a), boxH = CadMtextFrameHeight(a);
-          const double left = (std::min)(a.boxMinX, a.boxMaxX), top = (std::max)(a.boxMinY, a.boxMaxY);
-          const double cr = std::cos(a.rotationRad), sr = std::sin(a.rotationRad);  // the frame's own axes
-          auto lineWidthIn = [&](const std::string& s) -> double {
-            if (s.empty()) return 0.0;
-            return shx ? Shx::MeasureWidthPx(*sfont, s, static_cast<float>(H)) : measureTtfWidthIn(tfont, s, H);
-          };
-          // The baseline of the top line, one cap-height below the top of the block of lines.
-          double down = H + 0.5 * static_cast<double>(arow) * (boxH - H - static_cast<double>(lines.size() - 1) * lineH);  // as AutoCAD: the last baseline on the bottom
-          for (const std::string& ln : lines) {
-            if (!ln.empty()) {
-              const double lx = 0.5f * static_cast<double>(acol) * (boxW - lineWidthIn(ln));
-              const double drop = behind ? -down : down;
-              emitLine(ln, left + lx * cr + drop * sr, top + lx * sr - drop * cr, a.rotationRad);
-            }
-            down += lineH;
-          }
-        } else {
-          // A sheet TEXT's insertion is its top-left: its baseline is one height down its own Y axis.
-          const double drop = behind ? -H : H;
-          emitLine(a.text, a.insX + drop * std::sin(a.rotationRad), a.insY - drop * std::cos(a.rotationRad), a.rotationRad);
+          lab.mtext = true;
+          lab.px = (std::min)(a.boxMinX, a.boxMaxX);
+          lab.py = (std::max)(a.boxMinY, a.boxMaxY);
+          lab.boxW = CadMtextFrameWidth(a);
+          lab.boxH = CadMtextFrameHeight(a);
+          lab.spacing = a.mtextBaselineSpacing;
+          lab.attach = a.mtextAttach;
         }
+        plotLabel(lab);
       }
-      setDefaultStyle();  // viewport dimension and table labels carry no lineweight of their own
+      curLinetype.clear();
       for (const VpDimLabel& lab : vpDimLabels) {
-        if (lab.text.empty())
-          continue;
-        curColor = lab.rgb;
-        const double H = lab.Hin < 0.01 ? 0.01 : lab.Hin;
-        const bool wantShx = cadfont::PreferShxStrokes(lab.fontFamily, lab.text);
-        Shx::Font* sfont = wantShx ? Shx::Resolve(lab.fontFamily) : nullptr;
-        const bool shx = wantShx && sfont && sfont->valid();
-        FPDF_FONT tfont = shx ? nullptr : plotFont(lab.fontFamily);
-        if (!shx && !tfont)
-          continue;
-        double baseX = lab.px, baseY = lab.baseline ? lab.py : lab.py - H;
-        if (lab.align > 0.0) {
-          const double back = lab.align * (shx ? Shx::MeasureWidthPx(*sfont, lab.text, static_cast<float>(H)) : measureTtfWidthIn(tfont, lab.text, H));
-          baseX -= back * std::cos(lab.rot);
-          baseY -= back * std::sin(lab.rot);
-        }
-        if (shx)
-          emitShxLine(*sfont, lab.text, baseX, baseY, H, lab.rot, lab.behind, lab.clip);
-        else
-          emitTtfLine(tfont, lab.text, baseX, baseY, H, lab.rot, lab.rgb, lab.behind, lab.clip);
+        curWidthKey = lab.widthKey;
+        plotLabel(lab);
       }
       flushClippedObjects();
       if (textClipFailed) {
@@ -2090,6 +2342,8 @@ bool PlotLayoutsToPdf(AppCommandState& st, const std::vector<int>& layoutIndices
     log.push_back("PLOT — failed to write the PDF.");
     return false;
   }
+  for (const std::string& name : unknownHatchPatterns)
+    log.push_back("PLOT — hatch pattern '" + name + "' is not in the pattern library; those hatches were not plotted.");
   log.push_back("PLOT — wrote " + std::to_string(pages) + " page(s) to " + pathUtf8);
   return true;
 }

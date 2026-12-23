@@ -542,6 +542,7 @@ void EditorWindow::CancelDraftingInput() {
     ClearSelection(m_State);
     ClearPendingViewportZoom(m_State);
     if (CadViewIsSheet(m_State)) {
+      ClearPaperEntitySelection(m_State);
       m_State.selectedViewports.clear();
       m_State.selectedViewportIndex = m_State.selectedViewportLayout = -1;
     }

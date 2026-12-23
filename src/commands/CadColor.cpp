@@ -76,6 +76,11 @@ bool CadColorIsByBlock(std::string_view storage) {
   return storage == "ByBlock";
 }
 
+bool CadColorIsPaperBlack(const std::string& storage) {
+  int aci = 0;
+  return !storage.empty() && storage.front() != '#' && CadColorTryGetAci(storage, &aci) && aci == 7;
+}
+
 bool CadColorTryGetAci(const std::string& storage, int* outAci) {
   if (outAci == nullptr || storage.empty() || CadColorIsByLayer(storage) || CadColorIsByBlock(storage))
     return false;

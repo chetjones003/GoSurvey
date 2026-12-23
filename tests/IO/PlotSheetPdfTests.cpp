@@ -33,6 +33,8 @@ namespace {
 constexpr float kSheetW = 11.f;  // a landscape 8.5 x 11 sheet is 11 x 8.5 inches
 constexpr float kSheetH = 8.5f;
 constexpr float kPt = 72.f;
+// Path bounds reach past a line by its stroke, so its measured edge is off by up to the default 0.25 mm (0.71 pt).
+constexpr double kLineEdge = 0.75;
 
 struct Bounds {
   float left = 0.f, bottom = 0.f, right = 0.f, top = 0.f;  // points
@@ -139,9 +141,9 @@ int PlotSurfaceSegmentCount(bool reducedLod, const std::string& tag) {
 TEST_CASE("Page Setup default plot leaves the line where the layout puts it (REQ-445 no regression, measured)",
           "[plot][req445]") {
   const Bounds b = PlotLineBounds({}, "default");
-  CHECK_THAT(b.left, WithinAbs(1.f * kPt, 0.5));
-  CHECK_THAT(b.right, WithinAbs(3.f * kPt, 0.5));
-  CHECK_THAT(b.bottom, WithinAbs(1.f * kPt, 0.5));
+  CHECK_THAT(b.left, WithinAbs(1.f * kPt, kLineEdge));
+  CHECK_THAT(b.right, WithinAbs(3.f * kPt, kLineEdge));
+  CHECK_THAT(b.bottom, WithinAbs(1.f * kPt, kLineEdge));
 }
 
 TEST_CASE("PDF sheet fills preserve entity and ByLayer opacity", "[plot][hatch][issue1672]") {
@@ -236,8 +238,8 @@ TEST_CASE("Page Setup offset changes the PDF output by the stated amount (REQ-44
   plotsheet::Settings s;
   s.offsetXIn = 2.f;
   const Bounds moved = PlotLineBounds(s, "offset");
-  CHECK_THAT(moved.left, WithinAbs(3.f * kPt, 0.5));
-  CHECK_THAT(moved.bottom, WithinAbs(1.f * kPt, 0.5));
+  CHECK_THAT(moved.left, WithinAbs(3.f * kPt, kLineEdge));
+  CHECK_THAT(moved.bottom, WithinAbs(1.f * kPt, kLineEdge));
 }
 
 TEST_CASE("Page Setup centre changes the PDF output to the sheet middle (REQ-445 b, measured)", "[plot][req445]") {
@@ -252,8 +254,8 @@ TEST_CASE("Page Setup fit changes the PDF output to fill the sheet (REQ-445 c, m
   plotsheet::Settings s;
   s.fitToPaper = true;
   const Bounds b = PlotLineBounds(s, "fit");
-  CHECK_THAT(b.left, WithinAbs(0.f, 0.5));
-  CHECK_THAT(b.right, WithinAbs(kSheetW * kPt, 0.5));
+  CHECK_THAT(b.left, WithinAbs(0.f, kLineEdge));
+  CHECK_THAT(b.right, WithinAbs(kSheetW * kPt, kLineEdge));
 }
 
 namespace {
@@ -475,8 +477,8 @@ TEST_CASE("Fit ignores sheet lines on a non-plottable layer (REQ-445 c, measured
   const std::vector<Bounds> paths = PlotObjectBounds(st, FPDF_PAGEOBJ_PATH, "hidden-layer");
   REQUIRE(!paths.empty());
   // Visible line only: fitted across the sheet width, so it runs from the left edge to the right edge.
-  CHECK_THAT(paths.front().left, WithinAbs(0.f, 0.5));
-  CHECK_THAT(paths.front().right, WithinAbs(kSheetW * kPt, 0.5));
+  CHECK_THAT(paths.front().left, WithinAbs(0.f, kLineEdge));
+  CHECK_THAT(paths.front().right, WithinAbs(kSheetW * kPt, kLineEdge));
 }
 
 TEST_CASE("Page Setup plot ratio changes the PDF output to the stated scale (REQ-445 d, measured)", "[plot][req445]") {
@@ -484,7 +486,7 @@ TEST_CASE("Page Setup plot ratio changes the PDF output to the stated scale (REQ
   s.plotRatio = 2.f;
   const Bounds b = PlotLineBounds(s, "ratio");
   // Half size: the 2-inch line from x = 1 to x = 3 becomes 1 inch long at x = 0.5 to x = 1.5. PDFium's path bounds
-  // include the stroke (0.5 pt) around the geometry, so the measured width is about 1 pt longer than the line.
+  // include the stroke (0.7 pt) around the geometry, so the measured width is about 1 pt longer than the line.
   CHECK_THAT(b.left, WithinAbs(0.5f * kPt, 1.0));
   CHECK_THAT(b.right - b.left, WithinAbs(1.f * kPt, 1.5));
 }
@@ -569,7 +571,7 @@ TEST_CASE("Fit measures an arc as sheet content (REQ-445 c, measured)", "[plot][
 
   const std::vector<Bounds> paths = PlotObjectBounds(st, FPDF_PAGEOBJ_PATH, "arc-fit");
   REQUIRE(!paths.empty());
-  // PDFium's path bounds include the stroke (about 0.5 pt each side), so the edges allow 1 pt.
+  // PDFium's path bounds include the stroke (about 0.7 pt), so the edges allow 1 pt.
   CHECK_THAT(paths.front().left, WithinAbs(0.f, 1.0));
   CHECK_THAT(paths.front().right, WithinAbs(kSheetW * kPt, 1.0));
 }
@@ -1034,6 +1036,11 @@ TEST_CASE("A model table plots its grid through a viewport, its text at its mode
   CHECK(text[0][0] > cx + 0.2);
   CHECK_THAT(text[1][0], WithinAbs(cx, 0.01));
   CHECK_THAT(text[1][1], WithinAbs(cy - 0.2 - 0.1, 0.01));
+
+  st.drawing.cadTables[0].surveyPointDataRows = true;  // a point table keeps its plotted size, as in Civil 3D
+  const auto pointSegs = PlottedSegments(st, "pointtablegrid");
+  CHECK(HasSegment(pointSegs, cx, cy, cx + 2.0, cy));
+  CHECK(HasSegment(pointSegs, cx, cy - 0.4, cx + 2.0, cy - 0.4));
 }
 
 TEST_CASE("A model multileader plots through a viewport: leader, arrowhead and label (issue #1700)", "[plot][issue1700]") {
@@ -1054,7 +1061,7 @@ TEST_CASE("A model multileader plots through a viewport: leader, arrowhead and l
   const double cx = vp.paperXIn + 0.5 * vp.paperWIn, cy = vp.paperYIn + 0.5 * vp.paperHIn;
   const auto segs = PlottedSegments(st, "mleader");
   CHECK(HasSegment(segs, cx, cy, cx + 1.0, cy));
-  CHECK(HasSegment(segs, cx, cy, cx + 0.2, cy + 0.07));
+  CHECK(HasSegment(segs, cx, cy, cx + 0.2, cy + 0.2 / 6.0));
   const auto text = PlottedTextBaselines(st, "mleadertext");
   REQUIRE(text.size() == 1);
   CHECK_THAT(text[0][0], WithinAbs(cx + 1.0, 0.01));
@@ -1362,4 +1369,406 @@ TEST_CASE("A block's arcs, ellipses and arc edges are drawn and plot through a v
   st.drawing.cadBlockRefs = {ref};
   st.drawing.cadBlockRefAttrs.resize(1);
   CHECK(plottedSegments("block") >= before + 2 * static_cast<int>(segs.size()));
+}
+
+// A note that runs past its frame prints over the title block, or off the page.
+TEST_CASE("A long sheet note plots wrapped inside its frame", "[plot][sheet]") {
+  for (const std::string family : {"romans.shx", "Arial"}) {
+    CAPTURE(family);
+    AppCommandState st;
+    PaperLayout sheet;
+    sheet.landscape = true;
+    sheet.portraitWidthIn = kSheetH;
+    sheet.portraitHeightIn = kSheetW;
+    CadAnnotation note;
+    note.kind = CadAnnotation::Kind::Mtext;
+    note.fontFamily = family;
+    note.text = "ALL DISTANCES SHOWN ARE GROUND DISTANCES 45Â° UNLESS OTHERWISE NOTED ON THIS SHEET";
+    note.plottedHeightInches = 0.1;
+    note.boxMinX = 1.0;
+    note.boxMaxX = 3.0;
+    note.boxMinY = 5.0;
+    note.boxMaxY = 7.0;
+    sheet.paperTexts = {note};
+    sheet.paperTextAttrs.resize(1);
+    st.drawing.paperLayouts = {sheet};
+
+    const auto path = std::filesystem::temp_directory_path() / "gosurvey-plot-wrap.pdf";
+    std::vector<std::string> log;
+    FPDF_InitLibrary();
+    REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+    FPDF_DOCUMENT document = FPDF_LoadDocument(path.string().c_str(), nullptr);
+    REQUIRE(document != nullptr);
+    FPDF_PAGE page = FPDF_LoadPage(document, 0);
+    REQUIRE(page != nullptr);
+    float left = 1.0e9f, bottom = 1.0e9f, right = 0.f, top = 0.f;
+    for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+      float l = 0.f, b = 0.f, r = 0.f, t = 0.f;
+      REQUIRE(FPDFPageObj_GetBounds(FPDFPage_GetObject(page, i), &l, &b, &r, &t));
+      left = std::min(left, l);
+      bottom = std::min(bottom, b);
+      right = std::max(right, r);
+      top = std::max(top, t);
+    }
+    FPDF_ClosePage(page);
+    FPDF_CloseDocument(document);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    CHECK(left >= 1.f * kPt - 1.f);
+    CHECK(right <= 3.f * kPt + 1.f);
+    CHECK(top <= 7.f * kPt + 2.f);
+    CHECK(top - bottom > 0.3f * kPt);  // more than one line
+  }
+}
+
+TEST_CASE("A twisted plan view plots Civil point labels by their plan setting, in the point's color", "[plot][civil3d]") {
+  AppCommandState st;
+  CadLayerRow pile, node, text;
+  pile.name = "PILE";
+  pile.color = "#FF00FF";
+  node.name = "NODE";
+  text.name = "TEXT";
+  text.color = "#FF7F7F";
+  st.drawing.drawingLayerTable = {pile, node, text};
+  SurveyPointStyleDefinition marker;
+  marker.name = "Basic";
+  marker.hasExplicitMarkerGeometry = true;
+  marker.displayComponents[0].layer = "NODE";
+  marker.displayComponents[0].color = "ByBlock";
+  marker.displayComponents[1].layer = "TEXT";
+  marker.displayComponents[3].visible = false;  // the 3D label, which a plan view must not use
+  st.drawing.surveyPointStyles = {marker};
+  SurveyPointLabelStyleDefinition label;
+  label.name = "Point Number Only";
+  label.layer = "TEXT";
+  label.color = "ByBlock";
+  label.fontFamily = "Arial";
+  label.civilTextContents = {"<[16797697(2593)]>"};
+  st.drawing.surveyPointLabelStyles = {label};
+  SurveyPoint point;
+  point.id = 5000;
+  point.layer = "PILE";
+  point.styleName = "Basic";
+  point.labelStyle = SurveyPointLabelStyle::NumberOnly;
+  point.labelStyleName = label.name;
+  st.drawing.surveyPoints = {point};
+  EnsureSurveyPointLabelMtext(st, 0, nullptr);
+
+  PaperLayout L;
+  L.name = "Sheet";
+  L.landscape = true;
+  L.portraitWidthIn = kSheetH;
+  L.portraitHeightIn = kSheetW;
+  Viewport vp;
+  vp.paperXIn = 1.f;
+  vp.paperYIn = 1.f;
+  vp.paperWIn = 8.f;
+  vp.paperHIn = 6.f;
+  vp.camRollDeg = 58.f;
+  L.viewports = {vp};
+  st.drawing.paperLayouts.push_back(L);
+
+  const std::filesystem::path path = std::filesystem::temp_directory_path() / "gosurvey-plot-civil-label.pdf";
+  // The label's text and how many magenta marker strokes the page has.
+  const auto plot = [&](int* strokes) {
+    std::vector<std::string> log;
+    FPDF_InitLibrary();
+    REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+    FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+    REQUIRE(doc != nullptr);
+    FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+    REQUIRE(page != nullptr);
+    int texts = 0;
+    *strokes = 0;
+    const auto visit = [&](FPDF_PAGEOBJECT object) {
+      unsigned int r = 0, g = 0, b = 0, a = 0;
+      if (FPDFPageObj_GetType(object) == FPDF_PAGEOBJ_TEXT) {
+        REQUIRE(FPDFPageObj_GetFillColor(object, &r, &g, &b, &a));
+        CHECK((r == 255 && g == 0 && b == 255));
+        ++texts;
+      } else if (FPDFPageObj_GetType(object) == FPDF_PAGEOBJ_PATH &&
+                 FPDFPageObj_GetStrokeColor(object, &r, &g, &b, &a) && r == 255 && g == 0 && b == 255) {
+        ++*strokes;
+      }
+    };
+    for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+      FPDF_PAGEOBJECT object = FPDFPage_GetObject(page, i);
+      visit(object);
+      if (FPDFPageObj_GetType(object) == FPDF_PAGEOBJ_FORM)
+        for (int k = 0; k < FPDFFormObj_CountObjects(object); ++k)
+          visit(FPDFFormObj_GetObject(object, static_cast<unsigned long>(k)));
+    }
+    FPDF_ClosePage(page);
+    FPDF_CloseDocument(doc);
+    return texts;
+  };
+  int strokes = 0;
+  CHECK(plot(&strokes) == 1);
+  CHECK(strokes > 0);
+  // Freezing the marker's own layer in the viewport drops the marker and keeps the label.
+  st.drawing.paperLayouts[0].viewports[0].frozenLayers = {"NODE"};
+  CHECK(plot(&strokes) == 1);
+  CHECK(strokes == 0);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+}
+
+TEST_CASE("A closed polyline plots its closing edge and its arc edges through a viewport", "[plot][viewport]") {
+  Viewport vp;
+  AppCommandState st = SheetWithViewport(&vp);  // 10 units to the inch
+  st.drawing.userPolylineOffsets = {0, 4};
+  st.drawing.userPolylineVerts = {0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 5.0, 0.0, 0.0, 5.0, 0.0};
+  st.drawing.userPolylineVertsBulge = {0.0, 0.0, 0.0, 0.0};
+  st.drawing.userPolylineClosed = {0};
+  st.drawing.userPolylineAttrs.resize(1);
+  const double cx = vp.paperXIn + 0.5 * vp.paperWIn, cy = vp.paperYIn + 0.5 * vp.paperHIn;
+  CHECK_FALSE(HasSegment(PlottedSegments(st, "openpoly"), cx, cy + 0.5, cx, cy));
+  st.drawing.userPolylineClosed = {1};
+  CHECK(HasSegment(PlottedSegments(st, "closedpoly"), cx, cy + 0.5, cx, cy));
+
+  // The closing edge as a half circle: counter-clockwise about +Z it swells to the left, about -Z to the right.
+  st.drawing.userPolylineVertsBulge = {0.0, 0.0, 0.0, 1.0};
+  for (const double nz : {1.0, -1.0}) {
+    INFO("normal " << nz);
+    st.drawing.userPolylineVertsNormal = {0, 0, nz, 0, 0, nz, 0, 0, nz, 0, 0, nz};
+    const auto segs = PlottedSegments(st, "arcpoly");
+    CHECK_FALSE(HasSegment(segs, cx, cy + 0.5, cx, cy));
+    CHECK(std::any_of(segs.begin(), segs.end(), [&](const auto& s) {
+      return std::fabs(s[2] - (cx - 0.25 * nz)) < 0.002 && std::fabs(s[3] - (cy + 0.25)) < 0.002;
+    }));
+  }
+}
+
+TEST_CASE("Underlined single-line text plots its underline in either kind of font", "[plot]") {
+  for (const char* font : {"romans.shx", "Arial"}) {
+    INFO(font);
+    AppCommandState st = LandscapeSheet();
+    CadAnnotation text;
+    text.kind = CadAnnotation::Kind::Text;
+    text.text = "TITLE";
+    text.fontFamily = font;
+    text.plottedHeightInches = 0.2;
+    text.insX = 3.f;
+    text.insY = 4.f;  // its top
+    text.underline = true;
+    st.drawing.paperLayouts[0].paperTexts = {text};
+    st.drawing.paperLayouts[0].paperTextAttrs.resize(1);
+    const auto segs = PlottedSegments(st, "underline");
+    double left = 1e9, right = -1e9;  // of the ink a fifth of the height below the baseline
+    for (const auto& s : segs)
+      if (std::fabs(s[1] - 3.76) < 0.01 && std::fabs(s[3] - 3.76) < 0.01) {
+        left = std::min(left, s[0]);
+        right = std::max(right, s[2]);
+      }
+    CHECK_THAT(left, WithinAbs(3.0, 0.05));
+    CHECK(right > 3.4);
+    CHECK(right < 4.5);
+  }
+}
+
+TEST_CASE("A solid hatch inside a block on a sheet plots filled", "[plot][block][hatch]") {
+  AppCommandState st;
+  CadBlockDefinition def;
+  def.name = "ARROW";
+  CadFilledRegion fill;
+  fill.loopStart = {0};
+  fill.vertsXyz = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 2.0, 0.0};
+  def.content.cadFilledRegions.push_back(fill);
+  st.drawing.blockDefs.push_back(def);
+  PaperLayout layout;
+  layout.name = "Sheet";
+  layout.landscape = true;
+  layout.portraitWidthIn = kSheetH;
+  layout.portraitHeightIn = kSheetW;
+  CadBlockRef ref;
+  ref.defName = "ARROW";
+  ref.xf.x = 3.0;
+  ref.xf.y = 4.0;
+  layout.paperBlockRefs.push_back(ref);
+  st.drawing.paperLayouts.push_back(layout);
+  const auto path = std::filesystem::temp_directory_path() / "gosurvey-plotsheet-block-hatch.pdf";
+  std::vector<std::string> log;
+  FPDF_InitLibrary();
+  REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), log));
+  FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+  REQUIRE(doc != nullptr);
+  FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+  REQUIRE(page != nullptr);
+  int filled = 0;
+  Bounds b;
+  for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+    FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+    int mode = 0;
+    FPDF_BOOL stroke = 0;
+    if (FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_PATH || !FPDFPath_GetDrawMode(obj, &mode, &stroke) ||
+        mode != FPDF_FILLMODE_ALTERNATE)
+      continue;
+    ++filled;
+    FPDFPageObj_GetBounds(obj, &b.left, &b.bottom, &b.right, &b.top);
+  }
+  FPDF_ClosePage(page);
+  FPDF_CloseDocument(doc);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  CHECK(filled == 1);
+  CHECK_THAT(b.right - b.left, WithinAbs(1.0 * kPt, 0.1));
+  CHECK_THAT(b.top - b.bottom, WithinAbs(2.0 * kPt, 0.1));
+}
+
+namespace {
+struct HatchPlot {
+  int fills = 0;                // filled paths, clipped ones included
+  std::vector<Bounds> strokes;  // stroked paths
+  Bounds inkIn;                 // where the page is not white, in inches
+  std::vector<std::string> log;
+};
+
+HatchPlot PlotHatches(AppCommandState& st, const std::string& tag) {
+  HatchPlot out;
+  const auto path = std::filesystem::temp_directory_path() / ("gosurvey-hatch-" + tag + ".pdf");
+  FPDF_InitLibrary();
+  REQUIRE(PlotLayoutsToPdf(st, {0}, path.string().c_str(), out.log));
+  FPDF_DOCUMENT doc = FPDF_LoadDocument(path.string().c_str(), nullptr);
+  REQUIRE(doc != nullptr);
+  FPDF_PAGE page = FPDF_LoadPage(doc, 0);
+  REQUIRE(page != nullptr);
+  const auto visit = [&](FPDF_PAGEOBJECT obj) {
+    int mode = 0;
+    FPDF_BOOL stroke = 0;
+    if (FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_PATH || !FPDFPath_GetDrawMode(obj, &mode, &stroke))
+      return;
+    if (mode != FPDF_FILLMODE_NONE)
+      ++out.fills;
+    Bounds b;
+    if (stroke && FPDFPageObj_GetBounds(obj, &b.left, &b.bottom, &b.right, &b.top))
+      out.strokes.push_back(b);
+  };
+  for (int i = 0; i < FPDFPage_CountObjects(page); ++i) {
+    FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+    if (FPDFPageObj_GetType(obj) == FPDF_PAGEOBJ_FORM)
+      for (int k = 0; k < FPDFFormObj_CountObjects(obj); ++k)
+        visit(FPDFFormObj_GetObject(obj, static_cast<unsigned long>(k)));
+    else
+      visit(obj);
+  }
+  constexpr int kDpi = 50;
+  const int w = static_cast<int>(kSheetW * kDpi), h = static_cast<int>(kSheetH * kDpi);
+  FPDF_BITMAP bitmap = FPDFBitmap_Create(w, h, 0);
+  FPDFBitmap_FillRect(bitmap, 0, 0, w, h, 0xffffffff);
+  FPDF_RenderPageBitmap(bitmap, page, 0, 0, w, h, 0, 0);
+  const auto* pixels = static_cast<const unsigned char*>(FPDFBitmap_GetBuffer(bitmap));
+  int x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x)
+      if (pixels[y * FPDFBitmap_GetStride(bitmap) + x * 4] < 128) {
+        x0 = std::min(x0, x), x1 = std::max(x1, x);
+        y0 = std::min(y0, y), y1 = std::max(y1, y);
+      }
+  FPDFBitmap_Destroy(bitmap);
+  const auto inches = [](int px) { return static_cast<float>(px) / kDpi; };
+  out.inkIn = {inches(x0), inches(h - 1 - y1), inches(x1 + 1), inches(h - y0)};
+  FPDF_ClosePage(page);
+  FPDF_CloseDocument(doc);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  return out;
+}
+
+CadFilledRegion SquareHatch(double x0, double y0, double size, const std::string& pattern) {
+  CadFilledRegion fill;
+  fill.loopStart = {0};
+  fill.vertsXyz = {x0, y0, 0.0, x0 + size, y0, 0.0, x0 + size, y0 + size, 0.0, x0, y0 + size, 0.0};
+  fill.patternName = pattern;
+  return fill;
+}
+
+// An 11 x 8.5 sheet with one 4 x 4 inch viewport at (2,2), 1:1, looking at the model origin.
+AppCommandState HatchSheet() {
+  AppCommandState st;
+  SetHatchPatternLibrary(st, "*LINES, horizontal lines\n0, 0,0.02, 0,0.04\n");
+  PaperLayout layout;
+  layout.name = "Sheet";
+  layout.landscape = true;
+  layout.portraitWidthIn = kSheetH;
+  layout.portraitHeightIn = kSheetW;
+  CadLayerRow border;  // keeps the viewport's own border off the plot
+  border.name = "BORDER";
+  border.on = true;
+  border.frozen = false;
+  border.plottable = false;
+  st.drawing.drawingLayerTable.push_back(border);
+  Viewport viewport;
+  viewport.layer = "BORDER";
+  viewport.paperXIn = 2.f;
+  viewport.paperYIn = 2.f;
+  viewport.paperWIn = 4.f;
+  viewport.paperHIn = 4.f;
+  viewport.modelCenterX = 0.0;
+  viewport.modelCenterY = 0.0;
+  viewport.scaleModelPerPaperIn = 1.f;
+  layout.viewports.push_back(viewport);
+  st.drawing.paperLayouts.push_back(layout);
+  return st;
+}
+}  // namespace
+
+TEST_CASE("A model hatch plots through a viewport, cut at its edge", "[plot][hatch][viewport]") {
+  // Model (0,0) is sheet (4,4); a 5 unit square from there runs past the viewport's edge at 6.
+  for (const bool inBlock : {false, true}) {
+    for (const std::string pattern : {"SOLID", "LINES"}) {
+      CAPTURE(inBlock, pattern);
+      AppCommandState st = HatchSheet();
+      if (inBlock) {
+        CadBlockDefinition def;
+        def.name = "PATCH";
+        def.content.cadFilledRegions.push_back(SquareHatch(0.0, 0.0, 5.0, pattern));
+        st.drawing.blockDefs.push_back(def);
+        CadBlockRef ref;
+        ref.defName = "PATCH";
+        st.drawing.cadBlockRefs.push_back(ref);
+        st.drawing.cadBlockRefAttrs.resize(1);
+      } else {
+        st.drawing.cadFilledRegions.push_back(SquareHatch(0.0, 0.0, 5.0, pattern));
+        st.drawing.cadFilledRegionAttrs.resize(1);
+        st.drawing.cadFilledRegionAttrs[0].color = "White";
+      }
+      const HatchPlot plot = PlotHatches(st, "viewport");
+      if (pattern == "SOLID")
+        CHECK(plot.fills == 1);
+      else
+        CHECK(plot.fills == 0);
+      CHECK_THAT(plot.inkIn.left, WithinAbs(4.0, 0.05));
+      CHECK_THAT(plot.inkIn.right, WithinAbs(6.0, 0.05));
+      CHECK_THAT(plot.inkIn.bottom, WithinAbs(4.0, 0.05));
+      CHECK_THAT(plot.inkIn.top, WithinAbs(6.0, 0.05));
+    }
+  }
+}
+
+TEST_CASE("A model hatch on a layer frozen in the viewport does not plot", "[plot][hatch][viewport]") {
+  AppCommandState st = HatchSheet();
+  st.drawing.cadFilledRegions.push_back(SquareHatch(0.0, 0.0, 1.0, "SOLID"));
+  st.drawing.cadFilledRegionAttrs.resize(1);
+  st.drawing.cadFilledRegionAttrs[0].layer = "FILL";
+  st.drawing.paperLayouts[0].viewports[0].frozenLayers = {"FILL"};
+  CHECK(PlotHatches(st, "frozen").fills == 0);
+}
+
+TEST_CASE("A patterned hatch on a sheet plots its lines, not a solid", "[plot][hatch]") {
+  AppCommandState st = HatchSheet();
+  PaperLayout& layout = st.drawing.paperLayouts[0];
+  layout.viewports.clear();
+  layout.paperFilledRegions.push_back(SquareHatch(1.0, 1.0, 1.0, "LINES"));
+  layout.paperFilledRegionAttrs.resize(1);
+  const HatchPlot plot = PlotHatches(st, "sheet");
+  CHECK(plot.fills == 0);
+  CHECK_FALSE(plot.strokes.empty());
+  CHECK_THAT(plot.inkIn.left, WithinAbs(1.0, 0.05));
+  CHECK_THAT(plot.inkIn.right, WithinAbs(2.0, 0.05));
+
+  layout.paperFilledRegions[0].patternName = "NOSUCH";
+  const HatchPlot unknown = PlotHatches(st, "unknown");
+  CHECK(unknown.strokes.empty());
+  CHECK(std::any_of(unknown.log.begin(), unknown.log.end(),
+                    [](const std::string& line) { return line.find("NOSUCH") != std::string::npos; }));
 }

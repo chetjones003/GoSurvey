@@ -222,7 +222,11 @@ void EditorWindow::RunTextEditorTool(const QString& id, bool on) {
       SyncTextEditorRibbon();
       return;
     }
-    format([&](QTextCharFormat& f) { QtSetRunStack(f, on); });
+    const int basePx = edit->document()->defaultFont().pixelSize();
+    format([&](QTextCharFormat& f) {
+      QtSetRunStack(f, on);
+      QtSetRunFactor(f, 'h', on ? 0.7 : 1.0, basePx);  // the fraction size AutoCAD's Stack button gives
+    });
   } else if (id == "upper") ChangeText(edit, [](const QString& s) { return s.toUpper(); });
   else if (id == "lower") ChangeText(edit, [](const QString& s) { return s.toLower(); });
   else if (id.startsWith("align")) {

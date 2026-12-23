@@ -14,6 +14,8 @@
 
 /// Writes the ACI index (1..255) when the storage maps to a palette colour
 /// (including legacy names and `#RRGGBB` via nearest-index lookup).
+/// Index color 7 (or "White"), which shows black on paper; a true-color white stays white.
+[[nodiscard]] bool CadColorIsPaperBlack(const std::string& storage);
 [[nodiscard]] bool CadColorTryGetAci(const std::string& storage, int* outAci);
 
 [[nodiscard]] std::string CadColorStorageFromAci(int aci);

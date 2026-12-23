@@ -305,6 +305,8 @@ static void ImportPaperLayoutsFromDwg(AppCommandState& st, Dwg_Data* dwg,
         ImportPaperEntity(pl, st, dwg, e, skipHist, degenerateExtrusions, scaleContext);
       }
     }
+    for (CadTable& table : pl.paperTables)  // a style's margins are the same number of units on the sheet as in the model
+      table.styleMarginScale = std::max<double>(st.drawing.modelUnitsPerPlottedInch, 1.e-6);
     st.drawing.paperLayouts.push_back(std::move(pl));
   }
 }

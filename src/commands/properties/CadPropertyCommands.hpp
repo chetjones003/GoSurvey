@@ -6,6 +6,10 @@ const EntityAttributes* CadEntityAttrsForSelected(const AppCommandState& st, con
 /// solids and pipe runs included — unlike \ref CadEntityAttrsForSelected, which isolation keeps
 /// narrower. nullptr for a type with none or an index that no longer resolves.
 const EntityAttributes* CadEditableAttrsForSelected(const AppCommandState& st, const SelectedEntity& e);
+
+/// The attributes of every selected object that carries them: the open sheet's own selection in paper space,
+/// the model selection otherwise.
+std::vector<const EntityAttributes*> CadSelectedAttrs(const AppCommandState& st);
 /// Properties / ribbon layer edit (REQ-352): moves every selected entity that carries attributes —
 /// solids and pipe runs included — to \p layer, as one undo step. A new name joins the layer
 /// table. Returns how many entities changed; nothing changed pushes no undo.

@@ -31,3 +31,11 @@ inline double CadDimReadableTextRotation(double a) {
     r += 2.0 * kHalfPi;
   return r;
 }
+/// The text rotation along a dimension line at \p lineAngle that keeps the way \p current reads: a dimension
+/// drawn in a turned UCS keeps text that reads upright there, though not in the drawing's own axes.
+inline double CadDimTextRotationAlong(double lineAngle, double current) {
+  constexpr double kPi = 3.14159265358979323846;
+  const double r = CadDimReadableTextRotation(lineAngle);
+  const bool turned = std::cos(CadDimReadableTextRotation(current) - current) < 0.0;
+  return turned && std::cos(r - current) < 0.0 ? r + (r > 0.0 ? -kPi : kPi) : r;
+}

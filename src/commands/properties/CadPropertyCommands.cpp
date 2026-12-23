@@ -61,10 +61,33 @@ auto* AttrsOfSelected(StateT& st, const SelectedEntity& e) {
   }
 }
 
+/// Calls \p fn(attributes, takesLineStyle) for each selected object: the open sheet's own selection in
+/// paper space, the model selection otherwise. Attributes are null for a type that carries none.
+template <typename StateT, typename Fn>
+void ForEachSelectedAttrs(StateT& st, Fn fn) {
+  if (auto* sheet = ActivePaperGeometryTarget(st)) {
+    using P = PaperEntityRef::Type;
+    for (const PaperEntityRef& r : st.selectedPaperEntities)
+      fn(PaperEntityAttrs(*sheet, r), r.type != P::Block && r.type != P::Leader);  // as CadLineStyleApplies
+    return;
+  }
+  for (const SelectedEntity& e : st.selection)
+    fn(AttrsOfSelected(st, e), CadLineStyleApplies(e.type));
+}
+
 } // namespace
 
 const EntityAttributes* CadEditableAttrsForSelected(const AppCommandState& st, const SelectedEntity& e) {
   return AttrsOfSelected(st, e);
+}
+
+std::vector<const EntityAttributes*> CadSelectedAttrs(const AppCommandState& st) {
+  std::vector<const EntityAttributes*> out;
+  ForEachSelectedAttrs(st, [&](const EntityAttributes* a, bool) {
+    if (a)
+      out.push_back(a);
+  });
+  return out;
 }
 
 const EntityAttributes* CadEntityAttrsForSelected(const AppCommandState& st, const SelectedEntity& e) {
@@ -89,22 +112,21 @@ int ApplyAttrFieldToSelection(AppCommandState& st, const V& value, const char* u
   EnsureAttrCounts(st);
   bool pushed = false;
   int changed = 0;
-  for (const SelectedEntity& e : st.selection) {
-    EntityAttributes* a = AttrsOfSelected(st, e);
-    if (lineStyleOnly && (!a || !CadLineStyleApplies(e.type))) {
+  ForEachSelectedAttrs(st, [&](EntityAttributes* a, bool takesLineStyle) {
+    if (lineStyleOnly && (!a || !takesLineStyle)) {
       if (skipped)
         ++*skipped;
-      continue;
+      return;
     }
     if (!a || field(*a) == value)
-      continue;
+      return;
     if (!pushed) {
       PushUndoSnapshot(st, undoLabel);
       pushed = true;
     }
     field(*a) = value;
     ++changed;
-  }
+  });
   if (changed > 0)
     BumpCadGpuCache(st);
   return changed;
@@ -131,16 +153,15 @@ int CadApplyColorToSelection(AppCommandState& st, const std::string& color) {
 
 std::string CadSelectionLayer(const AppCommandState& st) {
   std::string shared;
-  for (const SelectedEntity& e : st.selection) {
-    const EntityAttributes* a = AttrsOfSelected(st, e);
+  ForEachSelectedAttrs(st, [&](const EntityAttributes* a, bool) {
     if (!a)
-      continue;
+      return;
     const std::string layer = a->layer.empty() ? std::string("0") : a->layer;
     if (shared.empty())
       shared = layer;
     else if (shared != layer)
-      return kCadSelectionLayerVaries;
-  }
+      shared = kCadSelectionLayerVaries;
+  });
   return shared;
 }
 
@@ -206,16 +227,15 @@ int CadApplyTransparencyToSelection(AppCommandState& st, float transparency, int
 
 std::string CadSelectionColor(const AppCommandState& st) {
   std::string shared;
-  for (const SelectedEntity& e : st.selection) {
-    const EntityAttributes* a = AttrsOfSelected(st, e);
+  ForEachSelectedAttrs(st, [&](const EntityAttributes* a, bool) {
     if (!a)
-      continue;
+      return;
     const std::string color = a->color.empty() ? std::string("ByLayer") : a->color;
     if (shared.empty())
       shared = color;
     else if (!CadColorStorageMatches(shared, color))
-      return kCadSelectionColorVaries;
-  }
+      shared = kCadSelectionColorVaries;
+  });
   return shared;
 }
 

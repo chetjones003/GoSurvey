@@ -1,6 +1,8 @@
 #pragma once
 
 #include <GoSurvey/Document/CadDimGeom.hpp>
+#include <GoSurvey/Document/MtextRichFormat.hpp>
+#include <GoSurvey/Document/cadtable.hpp>
 #include "DimensionStyle.hpp"
 #include "PaperSpace.hpp"
 
@@ -246,7 +248,17 @@ inline bool CadDimBuildLinearStrokes(const CadAnnotation& a, const CadDimStrokeP
     const double firstLength = first && CadDimDirectionalArrow(p.arrowType) ? arrowLength : 0.0;
     const double secondLength = second && CadDimDirectionalArrow(secondArrow) ? arrowLength : 0.0;
     // Fit by moving directional arrows outside the extension lines, preserving their size.
-    const bool outside = firstLength + secondLength > dlen;
+    bool outside = firstLength + secondLength > dlen;
+    if (p.style && !outside) {  // or because the text needs the room, when the style moves arrows first
+      const auto option = StyleProperty(p.style->props, "fitOption");
+      if (option == "Arrows" || option == "Both text and arrows") {
+        const std::string text = MtextRichFlattenToPlain(
+            a.dimensionTextOverride.empty() ? DimensionStyles::FormatLinearDim(meas, *p.style) : a.dimensionTextOverride);
+        const double textRoom = CadTableEstimatedTextWidth(text, CadDimTextHeightWorld(a, p.style, p.modelUnitsPerPlottedInch)) +
+                                2.0 * StyleNumber(p.style->props, "textOffset", .0625) * mup;
+        outside = firstLength + secondLength + textRoom > dlen;
+      }
+    }
     if (outside) {
       // Leave a dimension-line stub one arrow length beyond each outside arrow's base.
       if (firstLength > 0.0)
@@ -354,7 +366,7 @@ inline bool CadDimBuildWorldStrokes(const CadAnnotation& a, const CadDimStrokePa
   out->ok = false;
   out->labelX = a.insX;
   out->labelY = a.insY;
-  out->labelRotRad = CadDimReadableTextRotation(a.rotationRad);
+  out->labelRotRad = a.rotationRad;  // set along the line, reading upright in the UCS it was drawn in
   // p.modelUnitsPerPlottedInch is already the dimension's own scale, Overall scale included
   // (CadDimModelUnitsPerPlottedInch, issue #1676) — callers resolve it, nothing rescales it here.
   const CadDimStrokeParams& effective = p;
@@ -367,7 +379,8 @@ inline bool CadDimBuildWorldStrokes(const CadAnnotation& a, const CadDimStrokePa
   const double h = (std::max)(CadDimTextHeightWorld(a, p.style, mup), 1.0e-6);
   // Issue #1676: a label nobody has moved sits just beyond the dimension line at the CURRENT text
   // height (the placement DIM* commits with), so a larger annotation scale lifts it clear of the line
-  // instead of growing it over the line. A styled placement below still takes precedence.
+  // instead of growing it over the line. A styled placement below still takes precedence; a label that was
+  // moved, or that a drawing file placed, stays where it is.
   if (built && !a.dimTextUserPlaced) {
     if (a.kind == CadAnnotation::Kind::DimAngular) {
       double a1 = 0, a2 = 0, sweep = 0, bx = 0, by = 0, theta = 0;
@@ -386,7 +399,7 @@ inline bool CadDimBuildWorldStrokes(const CadAnnotation& a, const CadDimStrokePa
       }
     }
   }
-  if (built && p.style) {
+  if (built && p.style && !a.dimTextUserPlaced) {
     const auto& style = *p.style;
     const double gap = static_cast<double>(StyleNumber(style.props, "textOffset", .0625)) * mup;
     const auto vertical = StyleProperty(style.props, "textVertical",
@@ -417,8 +430,8 @@ inline bool CadDimBuildWorldStrokes(const CadAnnotation& a, const CadDimStrokePa
         }
       }
     }
-    if (StyleProperty(style.props, "textAlignment") == "Horizontal") out->labelRotRad = 0;
   }
+  if (built && p.style && StyleProperty(p.style->props, "textAlignment") == "Horizontal") out->labelRotRad = 0;
   out->ok = built;
   return built;
 }

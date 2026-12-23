@@ -5,7 +5,9 @@
 #include <vector>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <numeric>
 
 #include "CadEntities.hpp"
 #include <GoSurvey/Core/NumFormat.hpp>
@@ -31,28 +33,64 @@ inline void BakeTextOntoDimension(CadAnnotation& a, const DimensionStyle& sty) {
   a.plottedHeightInches = std::max(sty.textSizeInches, 1.0e-6);
 }
 
+/// A count of 1/\p denominator parts as a whole number and a reduced fraction: 47 quarters is "11 3/4".
+inline std::string FormatFraction(long long parts, long long denominator) {
+  const std::string sign = parts < 0 ? "-" : "";
+  parts = parts < 0 ? -parts : parts;
+  const long long whole = parts / denominator;
+  const long long rest = parts % denominator;
+  if (rest == 0) return sign + std::to_string(whole);
+  const long long common = std::gcd(rest, denominator);
+  const std::string fraction = std::to_string(rest / common) + "/" + std::to_string(denominator / common);
+  return sign + (whole > 0 ? std::to_string(whole) + " " + fraction : fraction);
+}
+
 // Format a linear measurement according to the style's units (scale + precision + format).
-inline std::string FormatLinearDimBase(double measured, const DimensionStyle& sty) {
+// Architectural and Engineering read a unit as an inch, as AutoCAD does: a drawing in feet needs a scale of 12.
+// Architectural and Fractional read the precision as AutoCAD's DIMDEC does: the smallest fraction is 1/2^precision.
+// \p zeros names the style's zero suppression ("zero" or "altZero"): 0 feet and 0 inches go unless it says otherwise,
+// and an inch fraction always keeps its 0 after a foot: 1'-0 3/4".
+inline std::string FormatLinearDimBase(double measured, const DimensionStyle& sty, const std::string& zeros = "zero") {
+  const bool dropFeet = StyleFlag(sty.props, zeros + "Feet", true), dropInches = StyleFlag(sty.props, zeros + "Inches", true);
   const double scaled = measured * sty.unitScale;
   const int prec = std::clamp(sty.unitPrecision, 0, 8);
   char buf[96];
   std::string core;
   switch (sty.unitFormat) {
-  case DimUnitFormat::Architectural:
+  case DimUnitFormat::Architectural: {
+    // Rounded in fractions of an inch first, so 71.999 in reads 6'-0" and never 5'-12".
+    const long long denominator = 1LL << prec;
+    const long long parts = std::llround(DisplayRounded(scaled * static_cast<double>(denominator), 0));
+    const long long size = std::llabs(parts), foot = 12 * denominator, inches = size % foot;
+    if (size < foot && dropFeet) {
+      core = FormatFraction(parts, denominator) + "\"";
+      break;
+    }
+    core = (parts < 0 ? "-" : "") + std::to_string(size / foot) + "'";
+    if (inches != 0 || !dropInches)
+      core += "-" + std::string(inches > 0 && inches < denominator ? "0 " : "") + FormatFraction(inches, denominator) + "\"";
+    break;
+  }
   case DimUnitFormat::Engineering: {
-    // Rounded in inches first, so 5.9999 ft reads 6'-0.00" and never 5'-12.00".
+    // Rounded in inches first, so 71.999 in reads 6'-0.00" and never 5'-12.00".
     const double units = std::pow(10.0, prec);
-    const double total = std::floor(DisplayRounded(scaled * 12.0 * units, 0) + 0.5);
+    const double total = std::floor(DisplayRounded(scaled * units, 0) + 0.5);
     const int feet = static_cast<int>(std::floor(total / (12.0 * units)));
     const double inches = (total - feet * 12.0 * units) / units;
-    if (feet == 0)
+    if (feet == 0 && dropFeet)
       std::snprintf(buf, sizeof(buf), "%.*f\"", prec, inches);
+    else if (inches == 0.0 && dropInches)
+      std::snprintf(buf, sizeof(buf), "%d'", feet);
     else
       std::snprintf(buf, sizeof(buf), "%d'-%.*f\"", feet, prec, inches);
     core = buf;
     break;
   }
-  case DimUnitFormat::Fractional:
+  case DimUnitFormat::Fractional: {
+    const long long denominator = 1LL << prec;
+    core = FormatFraction(std::llround(DisplayRounded(scaled * static_cast<double>(denominator), 0)), denominator);
+    break;
+  }
   default:
     std::snprintf(buf, sizeof(buf), "%.*f", prec, DisplayRounded(scaled, prec));
     core = buf;
@@ -108,7 +146,7 @@ inline std::string FormatLinearDim(double measured, const DimensionStyle& sty) {
     const double interval = StyleNumber(sty.props, "altRound", 0);
     const double alternateMeasured = interval > 0 && alternate.unitScale != 0 ?
         std::round(DisplayRounded(measured * alternate.unitScale / interval, 0)) * interval / alternate.unitScale : measured;
-    const std::string value = suppress(FormatLinearDimBase(alternateMeasured, alternate), "altZero");
+    const std::string value = suppress(FormatLinearDimBase(alternateMeasured, alternate, "altZero"), "altZero");
     result += (StyleProperty(sty.props, "altPlacement") == "Below primary value" ? "\n[" : " [") +
         StyleProperty(sty.props, "altPrefix") + value + StyleProperty(sty.props, "altSuffix") + "]";
   }

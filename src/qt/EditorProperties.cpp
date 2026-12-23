@@ -295,6 +295,9 @@ void EditorWindow::RefreshProperties() {
   mix(st.drawing.surveyPointStyles.size());
   mix(st.drawing.surveyPointLabelStyles.size());
   for (int i : st.selectedViewports) mix(static_cast<std::uint64_t>(i) + 4099);
+  for (const PaperEntityRef& r : st.selectedPaperEntities) {
+    mix(static_cast<std::uint64_t>(r.type) + 8191); mix(static_cast<std::uint64_t>(r.index));
+  }
   mix(static_cast<std::uint64_t>(st.activeSpaceIndex + 2)); mix(static_cast<std::uint64_t>(st.floatingViewportIndex + 2));
   mix(st.cadGpuRevision); mix(static_cast<std::uint64_t>(st.displayLinearPrecision));
   mix(static_cast<std::uint64_t>(st.angleDisplayType)); mix(static_cast<std::uint64_t>(st.angleDisplayPrecision)); mix(st.angleDisplayClockwise ? 1u : 0u); mix(std::hash<double>{}(st.angleDisplayBaseDeg));
@@ -460,7 +463,10 @@ void EditorWindow::RefreshProperties() {
       if (e.type == SelectedEntity::Type::Alignment) ++nAlignment;
     }
   }
-  const int total = static_cast<int>(effectiveSelection.size()) + nSectionPlane;
+  // On a sheet the selection is the sheet's own objects.
+  const std::vector<PaperEntityRef> sheetSelection =
+      CadViewIsSheet(st) ? st.selectedPaperEntities : std::vector<PaperEntityRef>{};
+  const int total = static_cast<int>(effectiveSelection.size() + sheetSelection.size()) + nSectionPlane;
   const int displayTotal = total + nSurveyPts;
   const bool onlySurveyPoints = (total == 0 && nSurveyPts > 0);
   const auto typeName = [](SelectedEntity::Type type) -> const char* {
@@ -511,11 +517,51 @@ void EditorWindow::RefreshProperties() {
       default: return "solid-box";
     }
   };
+  using SheetType = PaperEntityRef::Type;
+  const auto sheetTypeName = [](SheetType type) -> const char* {
+    switch (type) {
+      case SheetType::Line: return "Line";
+      case SheetType::Text: return "Text";
+      case SheetType::Circle: return "Circle";
+      case SheetType::Arc: return "Arc";
+      case SheetType::Ellipse: return "Ellipse";
+      case SheetType::Polyline: return "Polyline";
+      case SheetType::Block: return "Block reference";
+      case SheetType::Leader: return "Multileader";
+      case SheetType::Table: return "Table";
+      case SheetType::Spline: return "Spline";
+      case SheetType::Point: return "CAD point";
+    }
+    return "Object";
+  };
+  const auto sheetTypeIcon = [](SheetType type) -> const char* {
+    switch (type) {
+      case SheetType::Line: return "draw-line";
+      case SheetType::Text: return "mtext";
+      case SheetType::Circle: return "draw-circle";
+      case SheetType::Arc: return "draw-arc";
+      case SheetType::Ellipse: return "draw-ellipse";
+      case SheetType::Polyline: return "draw-polyline";
+      case SheetType::Block: return "block-insert";
+      case SheetType::Leader: return "multileader";
+      case SheetType::Table: return "table";
+      case SheetType::Spline: return "draw-spline";
+      case SheetType::Point: return "param-point";
+    }
+    return "select";
+  };
   QString title = "No selection";
   QString detail = "Click an object in the drawing to see and change its properties.";
   QString icon = "select";
   if (displayTotal > 0) {
     detail = displayTotal == 1 ? QString("1 object selected") : QString("%1 objects selected").arg(displayTotal);
+    if (!sheetSelection.empty()) {
+      const auto sheetType = sheetSelection.front().type;
+      const bool same = std::all_of(sheetSelection.begin(), sheetSelection.end(),
+                                    [&](const PaperEntityRef& r) { return r.type == sheetType; });
+      title = same ? QString::fromLatin1(sheetTypeName(sheetType)) : QStringLiteral("Mixed selection");
+      icon = same ? sheetTypeIcon(sheetType) : "select";
+    }
     const int kinds = (nLine > 0) + (nCirc > 0) + (nText > 0) + (nOther > 0) + (nSectionPlane > 0) + (nSurveyPts > 0);
     if (!effectiveSelection.empty()) icon = typeIcon(effectiveSelection.front().type);
     if (onlySurveyPoints) {
@@ -1006,7 +1052,38 @@ void EditorWindow::RefreshProperties() {
   }
   const bool pure = nOther == 0 && ((lines.size() == effectiveSelection.size()) || (circles.size() == effectiveSelection.size()) || (texts.size() == effectiveSelection.size()));
   const size_t lineCount = st.drawing.lineCount(), circleCount = st.drawing.circleCount();
-  if (none && st.selectedSurveyPointIndices.empty()) {
+  if (!sheetSelection.empty()) {
+    const PaperEntityRef ref = sheetSelection.front();
+    PaperLayout* sheet = ActivePaperGeometryTarget(m_State);
+    const CadAnnotation* ann = sheet && sheetSelection.size() == 1 ? PaperEntityText(*sheet, ref) : nullptr;
+    const bool editable = !ActiveDrawingReadOnly();
+    if (ann && ref.type == PaperEntityRef::Type::Text) {
+      using F = propedit::TextField;
+      auto number = [&](const char* label, const char* name, F field, const QString& shown, char axis = 0) {
+        addRow(geometryRows, label, numberField(name, shown, [this, ref, field](double value) {
+          return propedit::SetSheetTextNumber(m_State, ref, field, value);
+        }, editable), axis);
+      };
+      number("Sheet X (in)", "propSheetTextX", F::InsertionX, QString::asprintf("%.4f", ann->insX), 'X');
+      number("Sheet Y (in)", "propSheetTextY", F::InsertionY, QString::asprintf("%.4f", ann->insY), 'Y');
+      number("Text height (in)", "propSheetTextHeight", F::PlottedHeightInches,
+             QString::asprintf("%.4f", ann->plottedHeightInches));
+    }
+    if (ann) {
+      auto* content = new ContentEdit(body);
+      content->setObjectName("propSheetTextContent");
+      content->setPlainText(Text(ann->text));
+      content->setFixedHeight(84);
+      content->setEnabled(editable);
+      const QString original = Text(ann->text);
+      content->committed = [this, content, ref, original, finish] {
+        const QString typed = content->toPlainText();
+        if (typed == original) return;
+        finish(propedit::SetSheetTextContent(m_State, ref, typed.toUtf8().toStdString()));
+      };
+      addRow(geometryRows, "Content", content);
+    }
+  } else if (none && st.selectedSurveyPointIndices.empty()) {
     for (const char* label : {"Start X", "Start Y", "End X", "End Y"}) {
       auto* dash = new QLabel(QString::fromUtf8("\xE2\x80\x94"), body);
       dash->setEnabled(false);

@@ -214,6 +214,13 @@ inline void PadAttrs(std::vector<EntityAttributes>& attrs, std::size_t count) {
   }
 }
 
+[[nodiscard]] inline std::vector<EntityAttributes>* EntityAttrsForKind(CadBlockContent& content,
+                                                                       EntityKind kind) {
+  if (kind == EntityKind::FilledRegion)
+    return &content.cadFilledRegionAttrs;
+  return EntityAttrsForKind(static_cast<CadEntityStore&>(content), kind);
+}
+
 [[nodiscard]] inline const std::vector<EntityAttributes>* EntityAttrsForKind(
     const CadEntityStore& store, EntityKind kind) {
   return EntityAttrsForKind(const_cast<CadEntityStore&>(store), kind);

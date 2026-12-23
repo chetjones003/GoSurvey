@@ -602,6 +602,14 @@ private:
     float shadedAmbient;
   };
   void DrawSolidFilledRegions(const SolidFillPassInput& in);
+  /// The hatches the block inserts place, for this pass and the pattern pass. Kept until \p revision or the frozen layers change.
+  void RefreshBlockFills(const CadExtendedGeometryInput& extended, const std::vector<CadLayerRow>* drawingLayers,
+                         const std::vector<std::string>& frozenLayers, std::uint32_t revision);
+  std::vector<CadFilledRegion> blockFills_;
+  std::vector<EntityAttributes> blockFillAttrs_;
+  CadHatchDisplayGeometry blockFillPatterns_;  ///< Parallel to \ref blockFills_; empty for a solid one.
+  std::vector<std::string> blockFillFrozenLayers_;
+  std::uint32_t blockFillRevision_ = ~0u;
   /// What the hatch pass (ViewportHatchPass.cpp) reads from the frame being rendered.
   struct HatchPassInput {
     const CadExtendedGeometryInput* extended;

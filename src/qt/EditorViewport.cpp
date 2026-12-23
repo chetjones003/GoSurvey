@@ -23,6 +23,7 @@ QString QtAsset(const QString& relative);
 #include "ThumbnailCache.hpp"
 #include "MapTileService.hpp"
 #include <array>
+#include <set>
 
 #include <QDateTime>
 #include <QKeyEvent>
@@ -602,6 +603,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     CadExtendedGeometryInput ext;
     ext.hiddenEntityIds = &m_State.hiddenEntityIds;
     ext.hatchDisplay = &m_State.hatchDisplayGeometry;
+    ext.hatchPatternLibrary = &m_State.hatchPatternLibrary;
     ext.arcs = &m_State.drawing.userArcs; ext.arcAttrs = &m_State.drawing.userArcAttrs;
     ext.circleNormals = &m_State.drawing.userCircleNormals;
     ext.ellipses = &m_State.drawing.userEllipses; ext.ellAttrs = &m_State.drawing.userEllAttrs;
@@ -791,6 +793,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     RefreshHatchDisplayGeometry(m_State, m_State.cadGpuCacheRevision + m_RenderRevision);
     CadExtendedGeometryInput ext;
     ext.hatchDisplay = &m_State.hatchDisplayGeometry;
+    ext.hatchPatternLibrary = &m_State.hatchPatternLibrary;
     ext.arcs = &m_State.drawing.userArcs; ext.arcAttrs = &m_State.drawing.userArcAttrs;
     ext.circleNormals = &m_State.drawing.userCircleNormals;
     ext.ellipses = &m_State.drawing.userEllipses; ext.ellAttrs = &m_State.drawing.userEllAttrs;
@@ -1081,9 +1084,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       }
       painter.restore();
     }
-    // Sheet fills (issue #768): one even-odd path per region, under the linework like the plot does.
-    for (std::size_t fi = 0; fi < layout.paperFilledRegions.size(); ++fi) {
-      const CadFilledRegion& fill = layout.paperFilledRegions[fi];
+    // Sheet hatches (issue #768), under the linework like the plot does: one even-odd path, or the pattern's lines.
+    const auto drawFill = [&](const CadFilledRegion& fill, const EntityAttributes* attrs) {
       QPainterPath path;
       path.setFillRule(Qt::OddEvenFill);
       for (std::size_t lp = 0; lp < fill.loopStart.size(); ++lp) {
@@ -1099,17 +1101,52 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       }
       constexpr float gray = 217.f / 255.f;
       float rgba[4] = {gray, gray, gray, 1.f};
-      if (fi < layout.paperFilledRegionAttrs.size()) {
-        const EntityAttributes& attr = layout.paperFilledRegionAttrs[fi];
+      if (attrs != nullptr) {
+        const EntityAttributes& attr = *attrs;
         const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, attr.layer.empty() ? "0" : attr.layer);
         ResolveEntityRgbaForViewport(attr, layer, gray, gray, gray, rgba);
+        if (CadColorIsPaperBlack(CadColorEffectiveStorage(attr.color, layer ? layer->color : "White")))
+          rgba[0] = rgba[1] = rgba[2] = 0.f;
+      }
+      if (!fill.isSolid()) {
+        const std::vector<double>& lines = CachedHatchPatternLines(m_State, fill);
+        QVector<QLineF> drawn;
+        for (std::size_t k = 0; k + 5 < lines.size(); k += 6)
+          drawn.append(QLineF(project(lines[k], lines[k + 1]), project(lines[k + 3], lines[k + 4])));
+        painter.setPen(QPen(QColor::fromRgbF(rgba[0], rgba[1], rgba[2], rgba[3]), 0));
+        painter.drawLines(drawn);
+        return;
       }
       painter.setPen(Qt::NoPen);
       painter.setBrush(QColor::fromRgbF(rgba[0], rgba[1], rgba[2], rgba[3]));
       painter.drawPath(path);
+    };
+    for (std::size_t fi = 0; fi < layout.paperFilledRegions.size(); ++fi)
+      drawFill(layout.paperFilledRegions[fi], fi < layout.paperFilledRegionAttrs.size() ? &layout.paperFilledRegionAttrs[fi] : nullptr);
+    const auto sheetLayerShown = [&](const std::string& name) {
+      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
+      return layer == nullptr || (layer->on && !layer->frozen);
+    };
+    const auto sheetLayerFrozen = [&](const std::string& name) {  // a frozen insert hides its whole block
+      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
+      return layer != nullptr && layer->frozen;
+    };
+    for (std::size_t bi = 0; bi < layout.paperBlockRefs.size(); ++bi) {
+      const EntityAttributes insert = bi < layout.paperBlockRefAttrs.size() ? layout.paperBlockRefAttrs[bi] : EntityAttributes{};
+      if (sheetLayerFrozen(insert.layer)) continue;
+      std::vector<CadFilledRegion> fills;
+      std::vector<EntityAttributes> attrs;
+      CadBlockCollectWorldFills(m_State.drawing.blockDefs, layout.paperBlockRefs[bi], insert, &fills, &attrs);
+      for (std::size_t fi = 0; fi < fills.size(); ++fi)
+        if (sheetLayerShown(attrs[fi].layer)) drawFill(fills[fi], &attrs[fi]);
     }
     painter.setBrush(Qt::NoBrush);
-    const auto isTrimHighlighted = [&](PaperEntityRef::Type type, int index) {
+    std::set<std::pair<PaperEntityRef::Type, int>> selectedOnSheet;
+    if (!thumbnail)
+      for (const PaperEntityRef& r : m_State.selectedPaperEntities) selectedOnSheet.emplace(r.type, r.index);
+    const auto isHighlighted = [&](PaperEntityRef::Type type, int index) {
+      if (selectedOnSheet.count({type, index}) != 0)
+        return true;
       if (m_State.paperHoverValid && m_State.paperHover.type == type && m_State.paperHover.index == index)
         return true;
       const auto* trimSess = m_State.sessionAs<stepengine::TrimSession>();
@@ -1135,7 +1172,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     };
     for (std::size_t i = 0; i + 5 < layout.paperLines.size(); i += 6) {
       const int index = static_cast<int>(i / 6);
-      painter.setPen(paperPen(attrAt(layout.paperLineAttrs, i / 6), isTrimHighlighted(PaperEntityRef::Type::Line, index)));
+      painter.setPen(paperPen(attrAt(layout.paperLineAttrs, i / 6), isHighlighted(PaperEntityRef::Type::Line, index)));
       painter.drawLine(project(layout.paperLines[i], layout.paperLines[i + 1]),
                        project(layout.paperLines[i + 3], layout.paperLines[i + 4]));
     }
@@ -1144,13 +1181,13 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       const QPointF center = project(layout.paperCircles[i], layout.paperCircles[i + 1]);
       const QPointF edge = project(layout.paperCircles[i] + layout.paperCircles[i + 2], layout.paperCircles[i + 1]);
       const double radius = QLineF(center, edge).length();
-      const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Circle, index);
+      const bool highlighted = isHighlighted(PaperEntityRef::Type::Circle, index);
       painter.setPen(paperPen(attrAt(layout.paperCircleAttrs, i / 3), highlighted));
       painter.drawEllipse(center, radius, radius);
     }
     for (std::size_t i = 0; i < layout.paperArcs.size(); ++i) {
       const auto& arc = layout.paperArcs[i];
-      const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Arc, static_cast<int>(i));
+      const bool highlighted = isHighlighted(PaperEntityRef::Type::Arc, static_cast<int>(i));
       painter.setPen(paperPen(attrAt(layout.paperArcAttrs, i), highlighted));
       QPolygonF curve;
       constexpr int samples = 48;
@@ -1163,7 +1200,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     }
     for (std::size_t i = 0; i < layout.paperEllipses.size(); ++i) {
       const auto& ellipse = layout.paperEllipses[i];
-      const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Ellipse, static_cast<int>(i));
+      const bool highlighted = isHighlighted(PaperEntityRef::Type::Ellipse, static_cast<int>(i));
       painter.setPen(paperPen(attrAt(layout.paperEllAttrs, i), highlighted));
       QPolygonF curve;
       constexpr int samples = 64;
@@ -1178,7 +1215,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       painter.drawPolyline(curve);
     }
     for (std::size_t si = 0; si < layout.paperSplines.size(); ++si) {
-      const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Spline, static_cast<int>(si));
+      const bool highlighted = isHighlighted(PaperEntityRef::Type::Spline, static_cast<int>(si));
       painter.setPen(paperPen(attrAt(layout.paperSplineAttrs, si), highlighted));
       std::vector<ray3d::Vec3> pts;
       spline::Tessellate(layout.paperSplines[si], kSplineSampleTolerance, &pts);
@@ -1193,7 +1230,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       const double halfSize = CadPointMarkerSize(m_State.drawing.pdSize, viewH);
       std::vector<CadPointStroke> strokes;
       for (std::size_t pi = 0; pi < layout.paperPoints.size(); ++pi) {
-        const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Point, static_cast<int>(pi));
+        const bool highlighted = isHighlighted(PaperEntityRef::Type::Point, static_cast<int>(pi));
         painter.setPen(paperPen(attrAt(layout.paperPointAttrs, pi), highlighted));
         CadPointDisplayStrokes(layout.paperPoints[pi], m_State.drawing.pdMode, halfSize, &strokes, 0.0);
         for (const CadPointStroke& s : strokes) {
@@ -1204,7 +1241,7 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
       }
     }
     for (std::size_t p = 0; p + 1 < layout.paperPolyOffsets.size(); ++p) {
-      const bool highlighted = isTrimHighlighted(PaperEntityRef::Type::Polyline, static_cast<int>(p));
+      const bool highlighted = isHighlighted(PaperEntityRef::Type::Polyline, static_cast<int>(p));
       painter.setPen(paperPen(attrAt(layout.paperPolyAttrs, p), highlighted));
       const int begin = layout.paperPolyOffsets[p], end = layout.paperPolyOffsets[p + 1];
       const bool closed = p < layout.paperPolyClosed.size() && layout.paperPolyClosed[p] != 0;
@@ -1235,16 +1272,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         painter.drawPolyline(polyline);
     }
     // Block inserts on the sheet (issue #1732); their texts are drawn with the sheet's own.
-    const auto sheetLayerShown = [&](const std::string& name) {
-      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
-      return layer == nullptr || (layer->on && !layer->frozen);
-    };
-    const auto sheetLayerFrozen = [&](const std::string& name) {  // a frozen insert hides its whole block
-      const CadLayerRow* layer = FindDrawingLayerRowCi(m_State, name.empty() ? std::string("0") : name);
-      return layer != nullptr && layer->frozen;
-    };
     const auto blockHighlighted = [&](int index) {
-      return isTrimHighlighted(PaperEntityRef::Type::Block, index);
+      return isHighlighted(PaperEntityRef::Type::Block, index);
     };
     for (std::size_t bi = 0; bi < layout.paperBlockRefs.size(); ++bi) {
       const bool highlighted = blockHighlighted(static_cast<int>(bi));
@@ -1269,9 +1298,14 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
     };
     for (std::size_t i = 0; i < layout.paperTables.size(); ++i) {
       const auto* attrs = i < layout.paperTableAttrs.size() ? &layout.paperTableAttrs[i] : nullptr;
-      DrawQtPaperTable(painter, m_State, layout.paperTables[i], attrs, project(0, 0), pxPerInch);
+      DrawQtPaperTable(painter, m_State, layout.paperTables[i], attrs, project(0, 0), pxPerInch,
+                       isHighlighted(PaperEntityRef::Type::Table, static_cast<int>(i)));
     }
-    for (const auto& leader : layout.paperMultileaders) {  // issue #768: leader paths + label
+    for (std::size_t li = 0; li < layout.paperMultileaders.size(); ++li) {  // issue #768: leader paths + label
+      const CadMultileader& leader = layout.paperMultileaders[li];
+      const QPen leaderPen = paperPen(attrAt(layout.paperMultileaderAttrs, li),
+                                      isHighlighted(PaperEntityRef::Type::Leader, static_cast<int>(li)));
+      if (leaderPen.style() == Qt::NoPen) continue;
       const double arrowIn = std::max(m_State.drawing.activeMultileaderStyle.arrowSizeInches, 0.01);
       auto drawPath = [&](const std::vector<double>& pts) {
         for (std::size_t i = 0; i + 5 < pts.size(); i += 3)
@@ -1279,17 +1313,17 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         const CadLeaderArrowHead arrow = CadMultileaderArrow(leader, pts, arrowIn);
         if (!arrow.valid)
           return;
-        painter.setBrush(QColor("#252a30"));
+        painter.setBrush(leaderPen.color());
         painter.drawPolygon(QPolygonF{project(arrow.tipX, arrow.tipY), project(arrow.b1x, arrow.b1y),
                                       project(arrow.b2x, arrow.b2y)});
         painter.setBrush(Qt::NoBrush);
       };
-      painter.setPen(QPen(QColor("#252a30"), 1));
+      painter.setPen(leaderPen);
       drawPath(leader.pathXyz);
       for (const auto& branch : leader.extraLeaderPaths)
         drawPath(branch);
       const auto& label = leader.label;
-      painter.setPen(QColor("#20252a"));
+      painter.setPen(leaderPen.color());
       drawSheetMtext(label);
     }
     const std::vector<CadBlockShownText> sheetBlockTexts =
@@ -1304,7 +1338,8 @@ void EditorViewport::PaintViewportFrame(int w, int h, bool thumbnail, const QEla
         if (const auto* style = TextStyles::Find(m_State.drawing.textStyles, annotation.styleName)) annotation.fontFamily = style->fontFamily;
       }
       const auto pen = paperPen(blockText ? &blockText->attr : attrAt(layout.paperTextAttrs, ti),
-                                blockText && blockHighlighted(blockText->ref));
+                                blockText ? blockHighlighted(blockText->ref)
+                                          : isHighlighted(PaperEntityRef::Type::Text, static_cast<int>(ti)));
       if (pen.style() == Qt::NoPen) continue;
       const QColor ink = pen.color();
       const QPointF origin = project(annotation.kind == CadAnnotation::Kind::Mtext ? annotation.boxMinX : annotation.insX,
@@ -1995,6 +2030,7 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
     }
     if (m_State.active == AppCommandState::Kind::None && CadViewIsSheet(m_State) &&
         SelectViewportFrameAt(m_Last, event->modifiers() & Qt::ShiftModifier)) {
+      if (!(event->modifiers() & Qt::ShiftModifier)) ClearPaperEntitySelection(m_State);
       if (changed) changed();
       update();
       event->accept();
@@ -2237,6 +2273,17 @@ void EditorViewport::mousePressEvent(QMouseEvent* event) {
       m_SurveySelectionBeforeBox.clear();
     } else {
       if (!m_State.subObjectSelection.empty()) m_State.subObjectSelection.clear();
+      // On a sheet a click takes the sheet's own objects. A command waiting for a selection collects them.
+      const bool collecting = m_State.paperMoveWaitingSelection || m_State.paperDeleteWaitingSelection ||
+                              (event->modifiers() & Qt::ShiftModifier);
+      if (CadViewIsSheet(m_State) &&
+          ClickPaperEntity(m_State, rawCursor.x, rawCursor.y, camera.orthoHalfH * 8.f / std::max(1, height()),
+                           collecting)) {
+        if (changed) changed();
+        event->accept();
+        update();
+        return;
+      }
       ViewportPickRequest request;
       request.rawX = m_Cursor.x; request.rawY = m_Cursor.y;
       request.orbitRay = CadViewIsPlan(m_State) ? nullptr : &ray;

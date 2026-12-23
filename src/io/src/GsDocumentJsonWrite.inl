@@ -298,6 +298,7 @@ json BuildRoot(const AppCommandState& st) {
       if (!ds.unitSuffix.empty()) o["unitSuffix"] = ds.unitSuffix;
       if (!ds.props.empty()) o["props"] = ds.props;
       doc["dimensionStyle"] = std::move(o);
+      doc["dimensionFeetInchesFrom"] = "inches";  // what Architectural and Engineering take a scaled length to be
     }
     json all = json::array();
     std::vector<DimensionStyle> styles =
@@ -558,19 +559,8 @@ json BuildRoot(const AppCommandState& st) {
         o["paperPolyClosed"] = std::move(pc);
         o["paperPolyAttrs"] = attrsToJson(l.paperPolyAttrs);
         json pfills = json::array();
-        for (const CadFilledRegion& fr : l.paperFilledRegions) {
-          json fo;
-          // Paper fills are 2D by definition (ADR-025 (g)) — write the XY pairs the schema has
-          // always held and no Z sidecar, so these entries stay byte-identical to older files.
-          json pv = json::array();
-          for (size_t i = 0; i + 2 < fr.vertsXyz.size(); i += 3) {
-            pv.push_back(fr.vertsXyz[i + 0]);
-            pv.push_back(fr.vertsXyz[i + 1]);
-          }
-          fo["verts"] = std::move(pv);
-          fo["loops"] = fr.loopStart;
-          pfills.push_back(std::move(fo));
-        }
+        for (const CadFilledRegion& fr : l.paperFilledRegions)
+          pfills.push_back(FilledRegionToJson(fr));
         o["paperFilledRegions"] = std::move(pfills);
         o["paperFilledRegionAttrs"] = attrsToJson(l.paperFilledRegionAttrs);
         json pbr = json::array();
@@ -600,6 +590,23 @@ json BuildRoot(const AppCommandState& st) {
           ppt.push_back({p.x, p.y, p.z});
         o["paperPoints"] = std::move(ppt);
         o["paperPointAttrs"] = attrsToJson(l.paperPointAttrs);
+        if (!l.paperMultileaders.empty()) {
+          json leaders = json::array();
+          for (const CadMultileader& ml : l.paperMultileaders)
+            leaders.push_back(CadMultileaderToJson(ml));
+          o["paperMultileaders"] = std::move(leaders);
+          o["paperMultileaderAttrs"] = attrsToJson(l.paperMultileaderAttrs);
+        }
+        if (!l.paperTables.empty()) {
+          json sheetTables = json::array();
+          for (const CadTable& t : l.paperTables) {
+            json table;
+            CadTableToJson(t, table);
+            sheetTables.push_back(std::move(table));
+          }
+          o["paperTables"] = std::move(sheetTables);
+          o["paperTableAttrs"] = attrsToJson(l.paperTableAttrs);
+        }
       }
       layouts.push_back(o);
     }
@@ -881,31 +888,7 @@ json BuildRoot(const AppCommandState& st) {
 
   json multileaders = json::array();
   for (const CadMultileader& ml : st.drawing.cadMultileaders) {
-    json o;
-    o["path"] = ml.pathXyz;
-    o["arrowSizeWorld"] = ml.arrowSizeWorld;
-    o["labelWidthWorld"] = ml.labelWidthWorld;
-    o["labelHeightWorld"] = ml.labelHeightWorld;
-    if (ml.annotative)
-      o["annotative"] = true;
-    if (ml.splinePath)
-      o["splinePath"] = true;
-    if (!ml.showArrow)
-      o["showArrow"] = false;
-    if (!ml.styleName.empty())
-      o["styleName"] = ml.styleName;
-    if (!ml.annotativeVisibleScaleNames.empty())
-      o["annotativeVisibleScaleNames"] = ml.annotativeVisibleScaleNames;
-    if (!ml.extraLeaderPaths.empty()) {
-      json extras = json::array();
-      for (const std::vector<double>& branch : ml.extraLeaderPaths)
-        extras.push_back(branch);
-      o["extraPaths"] = std::move(extras);
-    }
-    json label;
-    CadAnnotationToJson(ml.label, label);
-    o["label"] = std::move(label);
-    multileaders.push_back(std::move(o));
+    multileaders.push_back(CadMultileaderToJson(ml));
   }
   if (!multileaders.empty())
     doc["multileaders"] = std::move(multileaders);
@@ -976,41 +959,8 @@ json BuildRoot(const AppCommandState& st) {
 
   // Filled regions (ADR-011): each is {verts:[x,y,…], loops:[startPairIdx,…]} + a parallel attribute object.
   json fills = json::array();
-  for (const auto& fr : st.drawing.cadFilledRegions) {
-    json o;
-    // The in-memory store is interleaved XYZ (ADR-025 (a)), but the ON-DISK schema keeps the
-    // long-standing XY "verts" array and adds Z as an additive "vertsZ" sidecar (the ADR-020 (d)
-    // tolerant-key pattern, no kGsFormatVersion bump). That is deliberate and is NOT a §11.8
-    // violation — §11.8 governs in-memory geometry stores, not the wire format. Splitting here
-    // buys both directions: an older build still reads "verts" and gets correct flat geometry,
-    // and a newer build reads the Z back. "vertsZ" is omitted entirely when every Z is 0, so
-    // existing drawings continue to serialize byte-identically.
-    json xy = json::array();
-    json zs = json::array();
-    bool anyZ = false;
-    for (size_t i = 0; i + 2 < fr.vertsXyz.size(); i += 3) {
-      xy.push_back(fr.vertsXyz[i + 0]);
-      xy.push_back(fr.vertsXyz[i + 1]);
-      zs.push_back(fr.vertsXyz[i + 2]);
-      anyZ = anyZ || fr.vertsXyz[i + 2] != 0.0;
-    }
-    o["verts"] = std::move(xy);
-    if (anyZ)
-      o["vertsZ"] = std::move(zs);
-    o["loops"] = fr.loopStart;
-    if (!fr.patternName.empty()) {  // omit for solid fills so legacy files stay byte-identical (ADR-018)
-      o["pattern"] = fr.patternName;
-      o["patAngle"] = fr.patternAngleDeg;
-      o["patScale"] = fr.patternScale;
-    }
-    if (fr.annotative)
-      o["annotative"] = true;
-    if (!fr.annotativeVisibleScaleNames.empty())
-      o["annotativeVisibleScaleNames"] = fr.annotativeVisibleScaleNames;
-    if (!hatchgeom::IsFlat(fr))  // omitted in plan, so a flat drawing's file is unchanged
-      o["normal"] = {fr.nx, fr.ny, fr.nz};
-    fills.push_back(std::move(o));
-  }
+  for (const auto& fr : st.drawing.cadFilledRegions)
+    fills.push_back(FilledRegionToJson(fr));
   doc["filledRegions"] = std::move(fills);
 
   if (!st.drawing.linetypes.empty()) LinetypesToJson(st.drawing.linetypes, &doc["linetypes"]);

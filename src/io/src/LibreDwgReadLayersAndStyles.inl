@@ -17,6 +17,7 @@ void ImportLayers(AppCommandState& st, Dwg_Data* dwg, std::vector<std::string>& 
     row.on = ly->off == 0;
     row.frozen = ly->frozen != 0;
     row.locked = ly->locked != 0;
+    row.plottable = dwg->header.version < R_2000 || ly->plotflag != 0;  // older files have no such flag
     row.color = ColorStorage(ly->color);
     row.plotStyleName = PlotStyleNameFromRef(dwg, ly->plotstyle);
     row.linetype = LayerLinetypeName(dwg, ly);

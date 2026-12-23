@@ -1801,3 +1801,55 @@ TEST_CASE("DWG import falls back an unsupported DIMENSION subtype to a skip log,
   for (const CadAnnotation& a : in.drawing.cadAnnotations)
     CHECK_FALSE(CadAnnotationIsDimension(a));  // never mapped to a GoSurvey dimension kind
 }
+
+TEST_CASE("A 2-line angular DWG dimension opens as an angular dimension, and turned text keeps reading its way",
+          "[dwg][libredwg]") {
+  constexpr double kPi = 3.14159265358979323846;
+  ScratchDir dir("dim-ang2ln");
+  const auto p = (dir.path / "ang.dwg").string();
+  Dwg_Data* nd = dwg_new_Document(R_2000, /*imperial=*/0, /*loglevel=*/0);
+  REQUIRE(nd != nullptr);
+  Dwg_Object_BLOCK_HEADER* hdr = dwg_model_space_object(nd)->tio.object->tio.BLOCK_HEADER;
+  // Two crossing lines through (5, 5); the arc point picks the angle between +X and +Y.
+  dwg_point_3d a0{0.0, 5.0, 0.0}, a1{8.0, 5.0, 0.0}, b0{5.0, 0.0, 0.0}, b1{5.0, 15.0, 0.0}, text{8.0, 8.0, 0.0};
+  Dwg_Entity_DIMENSION_ANG2LN* angular = dwg_add_DIMENSION_ANG2LN(hdr, &b1, &a1, &b1, &text);
+  REQUIRE(angular != nullptr);
+  angular->xline1start_pt = {a0.x, a0.y, 0.0};
+  angular->xline1end_pt = {a1.x, a1.y, 0.0};
+  angular->xline2start_pt = {b0.x, b0.y, 0.0};
+  angular->xline2end_pt = {b1.x, b1.y, 0.0};
+  angular->def_pt.x = 8.0;
+  angular->def_pt.y = 9.0;  // radius 5
+  // A vertical line dimensioned in a UCS turned 58 degrees: its text runs down the drawing's page.
+  dwg_point_3d p1{20.0, 0.0, 0.0}, p2{20.0, 10.0, 0.0}, line{22.0, 0.0, 0.0};
+  const double ucsAngle = -58.0 * kPi / 180.0;
+  Dwg_Entity_DIMENSION_LINEAR* linear = dwg_add_DIMENSION_LINEAR(hdr, &p1, &p2, &line, kPi / 2.0);
+  REQUIRE(linear != nullptr);
+  linear->horiz_dir = -ucsAngle;
+  REQUIRE(dwg_write_file(p.c_str(), nd) == 0);
+  dwg_free(nd);
+  std::free(nd);
+
+  AppCommandState in;
+  std::vector<std::string> log;
+  REQUIRE(ImportDwgFile(in, p.c_str(), log));
+  REQUIRE(in.drawing.cadAnnotations.size() == 2);
+  const double ox = in.drawing.worldDocumentOriginX, oy = in.drawing.worldDocumentOriginY;
+  const CadAnnotation& ang = in.drawing.cadAnnotations[0];
+  REQUIRE(ang.kind == CadAnnotation::Kind::DimAngular);
+  CHECK(ang.dimAngVertexX + ox == Catch::Approx(5.0));
+  CHECK(ang.dimAngVertexY + oy == Catch::Approx(5.0));
+  CHECK(ang.dimSignedOffset == Catch::Approx(5.0));
+  CHECK(ang.dimExt1X + ox == Catch::Approx(8.0));   // the line stops short of the arc
+  CHECK(ang.dimExt2Y + oy == Catch::Approx(10.0));  // the line crosses the arc
+  CHECK(std::cos(in.drawing.cadAnnotations[1].rotationRad + kPi / 2.0) == Catch::Approx(1.0));
+
+  const auto again = (dir.path / "again.dwg").string();
+  REQUIRE(ExportDwgFile(in, again.c_str(), log));
+  AppCommandState back;
+  REQUIRE(ImportDwgFile(back, again.c_str(), log));
+  bool turned = false;
+  for (const CadAnnotation& a : back.drawing.cadAnnotations)
+    if (a.kind == CadAnnotation::Kind::DimLinear) turned = std::cos(a.rotationRad + kPi / 2.0) > 0.999;
+  CHECK(turned);
+}

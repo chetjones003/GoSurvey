@@ -277,46 +277,112 @@ void ViewportRenderer::DrawSolidFilledRegions(const SolidFillPassInput& in) {
   glBindVertexArray(0);
 }
 
+void ViewportRenderer::RefreshBlockFills(const CadExtendedGeometryInput& extended,
+                                         const std::vector<CadLayerRow>* drawingLayers,
+                                         const std::vector<std::string>& frozenLayers, std::uint32_t revision) {
+  if (revision == blockFillRevision_ && frozenLayers == blockFillFrozenLayers_)
+    return;
+  blockFillRevision_ = revision;
+  blockFillFrozenLayers_ = frozenLayers;
+  blockFills_.clear();
+  blockFillAttrs_.clear();
+  blockFillPatterns_.segments.clear();
+  ++blockFillPatterns_.revision;
+  if (std::none_of(extended.blockDefs->begin(), extended.blockDefs->end(),
+                   [](const CadBlockDefinition& def) { return !def.content.cadFilledRegions.empty(); }))
+    return;
+  const auto row = [&](const std::string& layer) {
+    return LookupLayerRowCi(drawingLayers, layer.empty() ? std::string("0") : layer);
+  };
+  std::vector<CadFilledRegion> fills;
+  std::vector<EntityAttributes> attrs;
+  for (std::size_t bi = 0; bi < extended.blockRefs->size(); ++bi) {
+    const CadBlockRef& ref = (*extended.blockRefs)[bi];
+    const EntityAttributes insert = extended.blockRefAttrs && bi < extended.blockRefAttrs->size()
+                                        ? (*extended.blockRefAttrs)[bi] : EntityAttributes{};
+    // An insert on a frozen layer hides its whole block, as for its linework.
+    if (const CadLayerRow* layer = row(insert.layer); layer != nullptr && layer->frozen)
+      continue;
+    if (!CadAnnotativeVisibleAtActiveScale(ref.annotative, ref.annotativeVisibleScaleNames, extended.annotationScales,
+                                           extended.currentAnnotationScaleIndex, extended.annotativeViewport,
+                                           extended.drawingModelUnitsPerPlottedInch))
+      continue;
+    fills.clear();
+    attrs.clear();
+    CadBlockCollectWorldFills(*extended.blockDefs,
+                              extended.drawingModelUnitsPerPlottedInch > 0.f
+                                  ? CadBlockRefForAnnotativeDisplay(ref, extended.annotativeViewport,
+                                                                    extended.drawingModelUnitsPerPlottedInch,
+                                                                    extended.annotationScales,
+                                                                    extended.currentAnnotationScaleIndex)
+                                  : ref,
+                              insert, &fills, &attrs);
+    for (std::size_t i = 0; i < fills.size(); ++i) {
+      const CadLayerRow* layer = row(attrs[i].layer);
+      if (layer != nullptr && (!layer->on || layer->frozen))
+        continue;
+      std::vector<double>& lines = blockFillPatterns_.segments.emplace_back();
+      if (!fills[i].isSolid() && extended.hatchPatternLibrary != nullptr)
+        BuildHatchPatternLines(*extended.hatchPatternLibrary, fills[i], &lines);
+      blockFills_.push_back(std::move(fills[i]));
+      blockFillAttrs_.push_back(std::move(attrs[i]));
+    }
+  }
+}
+
 void ViewportRenderer::DrawHatchPatterns(const HatchPassInput& in) {
   const CadExtendedGeometryInput* extended = in.extended;
-  const std::vector<CadFilledRegion>* filledRegions = in.filledRegions;
-  const std::vector<EntityAttributes>* filledRegionAttrs = in.filledRegionAttrs;
   const double panX = in.panX, panY = in.panY;
-  const CadHatchDisplayGeometry* hatchDisplay = extended ? extended->hatchDisplay : nullptr;
-  if (hatchDisplay && filledRegions && hatchDisplay->segments.size() == filledRegions->size()) {
+  // The drawing's own hatches, then the ones its block inserts place.
+  struct Source {
+    const CadHatchDisplayGeometry* display;
+    const std::vector<CadFilledRegion>* regions;
+    const std::vector<EntityAttributes>* attrs;
+  };
+  std::vector<Source> sources;
+  if (extended && extended->hatchDisplay && in.filledRegions &&
+      extended->hatchDisplay->segments.size() == in.filledRegions->size())
+    sources.push_back({extended->hatchDisplay, in.filledRegions, in.filledRegionAttrs});
+  if (extended && extended->blockRefs && extended->blockDefs)
+    sources.push_back({&blockFillPatterns_, &blockFills_, &blockFillAttrs_});
+  if (!sources.empty()) {
     // What the buffer depends on beyond the geometry revision: which hatches show, and in what colour.
-    struct HatchDraw { std::size_t index; float rgba[4]; };
+    struct HatchDraw { const std::vector<double>* segments; float rgba[4]; };
     std::vector<HatchDraw> draws;
-    std::uint64_t sig = 1469598103934665603ull ^ hatchDisplay->revision;
+    std::uint64_t sig = 1469598103934665603ull;
     const auto mix = [&sig](const void* data, std::size_t size) {
       const auto* bytes = static_cast<const unsigned char*>(data);
       for (std::size_t b = 0; b < size; ++b) { sig ^= bytes[b]; sig *= 1099511628211ull; }
     };
-    for (std::size_t fi = 0; fi < filledRegions->size(); ++fi) {
-      if (hatchDisplay->segments[fi].size() < 6)
-        continue;
-      const CadFilledRegion& fr = (*filledRegions)[fi];
-      EntityAttributes attr{};
-      if (filledRegionAttrs && fi < filledRegionAttrs->size())
-        attr = (*filledRegionAttrs)[fi];
-      if (CadEntityIdHidden(extended->hiddenEntityIds, attr.id))
-        continue;
-      const CadLayerRow* lr = LookupLayerRowCi(in.drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
-      if (lr && (!lr->on || lr->frozen))
-        continue;
-      if (extended->viewportFrozenLayers != nullptr &&
-          std::find(extended->viewportFrozenLayers->begin(), extended->viewportFrozenLayers->end(), attr.layer) !=
-              extended->viewportFrozenLayers->end())
-        continue;
-      if (!CadAnnotativeVisibleAtActiveScale(fr.annotative, fr.annotativeVisibleScaleNames, extended->annotationScales,
-                                             extended->currentAnnotationScaleIndex, extended->annotativeViewport,
-                                             extended->drawingModelUnitsPerPlottedInch))
-        continue;
-      HatchDraw draw{fi, {0.85f, 0.85f, 0.85f, 1.f}};
-      ResolveEntityRgbaForViewport(attr, lr, 0.85f, 0.85f, 0.85f, draw.rgba);
-      mix(&fi, sizeof(fi));
-      mix(draw.rgba, sizeof(draw.rgba));
-      draws.push_back(draw);
+    for (const Source& source : sources) {
+      mix(&source.display->revision, sizeof(source.display->revision));
+      for (std::size_t fi = 0; fi < source.regions->size(); ++fi) {
+        const std::vector<double>& segments = source.display->segments[fi];
+        if (segments.size() < 6)
+          continue;
+        const CadFilledRegion& fr = (*source.regions)[fi];
+        EntityAttributes attr{};
+        if (source.attrs && fi < source.attrs->size())
+          attr = (*source.attrs)[fi];
+        if (CadEntityIdHidden(extended->hiddenEntityIds, attr.id))
+          continue;
+        const CadLayerRow* lr = LookupLayerRowCi(in.drawingLayers, attr.layer.empty() ? std::string("0") : attr.layer);
+        if (lr && (!lr->on || lr->frozen))
+          continue;
+        if (extended->viewportFrozenLayers != nullptr &&
+            std::find(extended->viewportFrozenLayers->begin(), extended->viewportFrozenLayers->end(), attr.layer) !=
+                extended->viewportFrozenLayers->end())
+          continue;
+        if (!CadAnnotativeVisibleAtActiveScale(fr.annotative, fr.annotativeVisibleScaleNames, extended->annotationScales,
+                                               extended->currentAnnotationScaleIndex, extended->annotativeViewport,
+                                               extended->drawingModelUnitsPerPlottedInch))
+          continue;
+        HatchDraw draw{&segments, {0.85f, 0.85f, 0.85f, 1.f}};
+        ResolveEntityRgbaForViewport(attr, lr, 0.85f, 0.85f, 0.85f, draw.rgba);
+        mix(&fi, sizeof(fi));
+        mix(draw.rgba, sizeof(draw.rgba));
+        draws.push_back(draw);
+      }
     }
     const double hatchDriftBudget = std::max(in.halfHd * 0.5, 1.e-12);
     const bool anchorDrifted = std::fabs(panX - hatchAnchorX_) > hatchDriftBudget ||
@@ -335,7 +401,7 @@ void ViewportRenderer::DrawHatchPatterns(const HatchPassInput& in) {
       }
       hatchUpload_.clear();
       for (const HatchDraw& draw : draws) {
-        const std::vector<double>& segs = hatchDisplay->segments[draw.index];
+        const std::vector<double>& segs = *draw.segments;
         // x,y,z per point, two points per segment, in the hatch's own plane (issue #1700): every
         // point is one GL_LINES vertex.
         for (std::size_t s = 0; s + 2 < segs.size(); s += 3) {

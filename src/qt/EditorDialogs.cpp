@@ -89,6 +89,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -1379,7 +1380,7 @@ void EditorWindow::ServiceUiRequests() {
     const auto editStyle = [this](DimensionStyle* style, bool create) {
       QStringList names;
       for (const auto& text : m_State.drawing.textStyles) names << QString::fromUtf8(text.name.c_str());
-      return EditDimensionStyleDialog(this, style, create, names);
+      return EditDimensionStyleDialog(this, style, create, names, m_State.drawing.drawingInsUnits);
     };
     if (m_State.drawing.dimensionStyles.empty()) m_State.drawing.dimensionStyles = DimensionStyles::DefaultStyles();
     StyleManagerSpec spec;
@@ -1425,7 +1426,17 @@ void EditorWindow::ServiceUiRequests() {
       if (!editStyle(&edited, false)) return false;
       PushUndoSnapshot(m_State, "DIMSTY modify");
       it = std::find_if(m_State.drawing.dimensionStyles.begin(), m_State.drawing.dimensionStyles.end(), [&](const auto& s) { return s.name == n; });
-      if (it != m_State.drawing.dimensionStyles.end()) *it = edited;
+      if (it != m_State.drawing.dimensionStyles.end()) {
+        // A new text placement applies to the style's dimensions, those a file or a drag placed too.
+        const auto placement = [](const DimensionStyle& s) {
+          return std::make_tuple(s.textAlign, StyleProperty(s.props, "textVertical"), StyleProperty(s.props, "textHorizontal"),
+                                 StyleProperty(s.props, "textOffset"));
+        };
+        if (placement(*it) != placement(edited))
+          for (CadAnnotation& a : m_State.drawing.cadAnnotations)
+            if (CadAnnotationIsDimension(a) && a.dimensionStyleName == n) a.dimTextUserPlaced = false;
+        *it = edited;
+      }
       if (m_State.drawing.activeDimensionStyle.name == n) m_State.drawing.activeDimensionStyle = edited;
       return true;
     };

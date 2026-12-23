@@ -53,6 +53,22 @@ const QStringList kAngularFormats = {"Decimal Degrees", "Degrees Minutes Seconds
 const QStringList kAngularPrecision = {"0", "0.0", "0.00", "0.000", "0.0000", "0d", "0d00'", "0d00'00\"", "0d00'00.0\"", "0d00'00.00\""};
 const QStringList kUnitFormats = {"Decimal", "Architectural", "Engineering", "Fractional"};
 
+// The formats that read a length as inches and show it in feet and inches.
+bool IsFeetInches(const QString& format) { return format == "Architectural" || format == "Engineering"; }
+
+// The precision choices as the chosen unit format shows them.
+QStringList PrecisionLabels(const QString& format) {
+  const bool feet = IsFeetInches(format);
+  const bool fractions = format == "Architectural" || format == "Fractional";
+  if (!feet && !fractions) return kDecimalPrecision;
+  QStringList labels;
+  for (int i = 0; i < kDecimalPrecision.size(); ++i) {
+    const QString number = !fractions ? kDecimalPrecision[i] : i == 0 ? QString("0") : QString("0 1/%1").arg(1 << i);
+    labels << (feet ? "0'-" + number + "\"" : number);
+  }
+  return labels;
+}
+
 QColor ResolveColor(const QString& value, const QColor& fallback = QColor(255, 255, 255)) {
   if (value.isEmpty() || value == QLatin1String("None")) return fallback;
   float rgb[3] = {fallback.redF(), fallback.greenF(), fallback.blueF()};
@@ -107,6 +123,27 @@ class Binder {
     readers[key] = [box] { return box->currentText(); };
     writers[key] = [box](const QString& v) { if (box->findText(v) < 0) box->addItem(v); box->setCurrentText(v); };
     QObject::connect(box, &QComboBox::currentTextChanged, parent, [this] { Touch(); });
+    return box;
+  }
+
+  /// A precision list that reads in the units of \p formatKey: 0.00 in Decimal, 0 1/4 in Fractional. Its value stays
+  /// the decimal text at that position, which is how styles store it.
+  QComboBox* Precision(QWidget* parent, const QString& key, const QString& formatKey, const QString& def) {
+    auto* box = new QComboBox(parent);
+    box->setObjectName(key);
+    box->addItems(kDecimalPrecision);
+    const auto select = [box](const QString& v) {
+      box->setCurrentIndex(std::max(0, static_cast<int>(kDecimalPrecision.indexOf(v))));
+    };
+    select(m_Load(key, def));
+    readers[key] = [box] { return kDecimalPrecision.value(box->currentIndex()); };
+    writers[key] = select;
+    m_Updaters.push_back([this, box, formatKey] {
+      const QSignalBlocker quiet(box);
+      const QStringList labels = PrecisionLabels(Value(formatKey));
+      for (int i = 0; i < labels.size(); ++i) box->setItemText(i, labels[i]);
+    });
+    QObject::connect(box, &QComboBox::currentIndexChanged, parent, [this] { Touch(); });
     return box;
   }
 
@@ -336,7 +373,7 @@ void DimStore(DimensionStyle& s, const QString& key, const QString& value) {
 
 }  // namespace
 
-bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool create, const QStringList& textStyleNames) {
+bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool create, const QStringList& textStyleNames, int insUnits) {
   if (!style) return false;
   const DimensionStyle original = *style;
   Binder b([&original](const QString& key, const QString& def) { return DimLoad(original, key, def); });
@@ -485,7 +522,7 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
     Page page = MakePage(tabs, "Primary Units", true);
     auto* linear = Form();
     linear->addRow("Unit format:", b.Combo(dialog, "unitFormat", kUnitFormats, "Decimal"));
-    linear->addRow("Precision", b.Combo(dialog, "unitPrecision", kDecimalPrecision, "0.00"));
+    linear->addRow("Precision", b.Precision(dialog, "unitPrecision", "unitFormat", "0.00"));
     auto* fractionFormat = b.Combo(dialog, "fractionFormat", {"Horizontal", "Diagonal", "Not stacked"}, "Horizontal");
     linear->addRow("Fraction format:", fractionFormat);
     b.EnableWhen(fractionFormat, "unitFormat", [](const QString& v) { return v == "Architectural" || v == "Fractional"; });
@@ -509,9 +546,8 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
     zeros->addWidget(subFactor, 4, 0);
     zeros->addWidget(new QLabel("Sub-unit suffix:"), 5, 0);
     zeros->addWidget(subSuffix, 6, 0);
-    const auto architecturalOnly = [](const QString& v) { return v == "Architectural" || v == "Engineering"; };
-    b.EnableWhen(feet, "unitFormat", architecturalOnly);
-    b.EnableWhen(inches, "unitFormat", architecturalOnly);
+    b.EnableWhen(feet, "unitFormat", IsFeetInches);
+    b.EnableWhen(inches, "unitFormat", IsFeetInches);
     b.EnableWhen(subFactor, "zeroLeading", [](const QString& v) { return v == "1"; });
     b.EnableWhen(subSuffix, "zeroLeading", [](const QString& v) { return v == "1"; });
     auto* wrap = new QVBoxLayout;
@@ -543,7 +579,7 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
     std::vector<QWidget*> altWidgets;
     const auto add = [&](const QString& label, QWidget* w) { alt->addRow(label, w); altWidgets.push_back(w); };
     add("Unit format:", b.Combo(dialog, "altFormat", kUnitFormats, "Decimal"));
-    add("Precision", b.Combo(dialog, "altPrecision", kDecimalPrecision, "0.00"));
+    add("Precision", b.Precision(dialog, "altPrecision", "altFormat", "0.00"));
     add("Multiplier for alt units:", b.Double(dialog, "altMultiplier", 25.4, 0.000001, 1000000.0));
     add("Round distances  to:", b.Double(dialog, "altRound", 0.0, 0.0, 1000.0));
     add("Prefix:", b.Text(dialog, "altPrefix", ""));
@@ -634,6 +670,19 @@ bool EditDimensionStyleDialog(QWidget* parent, DimensionStyle* style, bool creat
   auto* toleranceScale = dialog->findChild<QDoubleSpinBox*>("tolScaling");
   QObject::connect(fractionScale, &QDoubleSpinBox::valueChanged, toleranceScale, &QDoubleSpinBox::setValue);
   QObject::connect(toleranceScale, &QDoubleSpinBox::valueChanged, fractionScale, &QDoubleSpinBox::setValue);
+  // Feet-and-inch formats take a length in inches, as AutoCAD does. Choosing one sets the scale that gives inches in
+  // this drawing's unit, and leaving it takes that scale off again. Any other scale is the user's own and stays.
+  double inchesPerUnit = GoSurvey::Core::MetersPerInsUnit(insUnits, false) / 0.0254;
+  inchesPerUnit = inchesPerUnit > 0.0 ? std::round(inchesPerUnit * 1.0e6) / 1.0e6 : 12.0;
+  auto* unitFormat = dialog->findChild<QComboBox*>("unitFormat");
+  auto* scaleFactor = dialog->findChild<QDoubleSpinBox*>("scaleFactor");
+  QObject::connect(unitFormat, &QComboBox::currentTextChanged, dialog,
+                   [scaleFactor, inchesPerUnit, wasInches = IsFeetInches(unitFormat->currentText())](const QString& format) mutable {
+                     const bool inches = IsFeetInches(format);
+                     if (inches == std::exchange(wasInches, inches)) return;
+                     if (std::fabs(scaleFactor->value() - (inches ? 1.0 : inchesPerUnit)) < 1.0e-6)
+                       scaleFactor->setValue(inches ? inchesPerUnit : 1.0);
+                   });
   b.onChange = refreshPreview;
   b.RefreshEnabled();
   refreshPreview();

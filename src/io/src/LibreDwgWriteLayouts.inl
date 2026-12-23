@@ -1,3 +1,36 @@
+// AutoCAD takes the first VIEWPORT of a layout's block as the sheet itself: its view of the paper. Without one it
+// uses the first model viewport instead, and the sheet opens looking at empty space.
+static void WriteSheetViewport(const PaperLayout& L, Dwg_Object_BLOCK_HEADER* ps, Dwg_Data* dwg,
+                               DwgExportVisualStyleContext* vsCtx) {
+  Dwg_Entity_VIEWPORT* vp = dwg_add_VIEWPORT(ps, "");
+  if (vp == nullptr)
+    return;
+  vp->center.x = vp->VIEWCTR.x = L.sheetWidthIn() * 0.5;
+  vp->center.y = vp->VIEWCTR.y = L.sheetHeightIn() * 0.5;
+  vp->width = L.sheetWidthIn() * 1.05;  // a little desk around the sheet, as AutoCAD leaves
+  vp->height = vp->VIEWSIZE = L.sheetHeightIn() * 1.05;
+  vp->on_off = 1;
+  vp->id = 1;
+  vp->status_flag = 32 | 32768 | 262144 | 524288;  // the flags AutoCAD gives it
+  vp->use_default_lights = 1;
+  vp->default_lighting_type = 1;
+  vp->ambient_color.index = 250;
+  vp->ambient_color.method = DWG_COLOR_METHOD_ACI;
+  vp->ambient_color.rgb = 0x00333333u;
+  if (vsCtx != nullptr)
+    DwgExportSetPaperViewportVisualStyle(dwg, vsCtx, vp, VisualStyle::Wireframe2D);
+}
+
+/// \p sheet with nothing annotative on it. A sheet always reads at 1:1, so its objects are written at the size they
+/// have: AutoCAD hides an annotative object that lacks the sheet's scale and resizes one that has only model scales.
+static PaperLayout SheetAtPlottedSize(PaperLayout sheet) {
+  for (CadAnnotation& text : sheet.paperTexts) text.annotative = false;
+  for (CadMultileader& leader : sheet.paperMultileaders) leader.annotative = leader.label.annotative = false;
+  for (CadFilledRegion& fill : sheet.paperFilledRegions) fill.annotative = false;
+  for (CadBlockRef& block : sheet.paperBlockRefs) block.annotative = false;
+  return sheet;
+}
+
 static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADER* ps, TableWriter& tw,
                                     const AppCommandState& st, DwgExportFieldContext* fldCtx,
                                     DwgExportVisualStyleContext* vsCtx, DwgSaveVersion outputVersion,
@@ -8,6 +41,7 @@ static void WritePaperLayoutContent(const PaperLayout& L, Dwg_Object_BLOCK_HEADE
     if (a != nullptr)
       tw.Apply(ent, *a);
   };
+  WriteSheetViewport(L, ps, tw.dwg, vsCtx);
   for (size_t i = 0; i + 5 < L.paperLines.size(); i += 6) {
     dwg_point_3d a{};
     dwg_point_3d b{};
@@ -350,8 +384,8 @@ static void FillPaperLayoutsFromState(const AppCommandState& st, Dwg_Data* dwg, 
     if (ps == nullptr)
       continue;
     SetDwgLayoutTabName(dwg, ps, L.name.empty() ? "Layout" : L.name);
-    SetDwgLayoutPaperSetup(dwg, ps, L);
-    WritePaperLayoutContent(L, ps, tw, st, fldCtx, vsCtx, outputVersion, flattenPaperMultileaders);
+    SetDwgLayoutPaperSetup(dwg, ps, L, static_cast<int>(li) + 1);
+    WritePaperLayoutContent(SheetAtPlottedSize(L), ps, tw, st, fldCtx, vsCtx, outputVersion, flattenPaperMultileaders);
     ++nWritten;
   }
   if (nWritten > 0) {

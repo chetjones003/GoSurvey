@@ -1056,7 +1056,40 @@ std::uint64_t HashBytes(std::uint64_t h, const void* data, std::size_t size) {
   for (std::size_t i = 0; i < size; ++i) { h ^= bytes[i]; h *= 1099511628211ull; }
   return h;
 }
+/// Everything a region's pattern lines come from. Never 0, which marks "no pattern".
+std::uint64_t HatchPatternKey(std::uint64_t librarySig, const CadFilledRegion& region) {
+  std::uint64_t key = HashBytes(librarySig, region.vertsXyz.data(), region.vertsXyz.size() * sizeof(double));
+  key = HashBytes(key, region.loopStart.data(), region.loopStart.size() * sizeof(int));
+  key = HashBytes(key, region.patternName.data(), region.patternName.size());
+  key = HashBytes(key, &region.patternScale, sizeof(region.patternScale));
+  key = HashBytes(key, &region.patternAngleDeg, sizeof(region.patternAngleDeg));
+  key = HashBytes(key, &region.nx, sizeof(region.nx));  // its plane (issue #1700)
+  key = HashBytes(key, &region.ny, sizeof(region.ny));
+  key = HashBytes(key, &region.nz, sizeof(region.nz));
+  return key | 1;
+}
 } // namespace
+
+bool BuildHatchPatternLines(const std::vector<hatchpat::Def>& library, const CadFilledRegion& region,
+                            std::vector<double>* out) {
+  const hatchpat::Def* pattern = hatchpat::Find(library, region.patternName);
+  if (pattern == nullptr)
+    return false;
+  hatchpattern::BuildSegmentsInPlane(region, *pattern, out);
+  return true;
+}
+
+const std::vector<double>& CachedHatchPatternLines(AppCommandState& st, const CadFilledRegion& region) {
+  auto& kept = st.hatchDisplayGeometry.byKey;
+  const std::uint64_t key = HatchPatternKey(st.hatchPatternLibrarySig, region);
+  if (const auto found = kept.find(key); found != kept.end())
+    return found->second;
+  if (kept.size() >= 512)  // edited hatches leave their old lines behind
+    kept.clear();
+  std::vector<double>& lines = kept[key];
+  BuildHatchPatternLines(st.hatchPatternLibrary, region, &lines);
+  return lines;
+}
 
 void SetHatchPatternLibrary(AppCommandState& st, const std::string& patSource) {
   const std::uint64_t sig = HashBytes(1469598103934665603ull, patSource.data(), patSource.size());
@@ -1079,22 +1112,13 @@ void RefreshHatchDisplayGeometry(AppCommandState& st, std::uint64_t renderRevisi
     const CadFilledRegion& region = regions[i];
     std::uint64_t key = 0;
     if (!region.isSolid()) {
-      key = HashBytes(st.hatchPatternLibrarySig, region.vertsXyz.data(), region.vertsXyz.size() * sizeof(double));
-      key = HashBytes(key, region.loopStart.data(), region.loopStart.size() * sizeof(int));
-      key = HashBytes(key, region.patternName.data(), region.patternName.size());
-      key = HashBytes(key, &region.patternScale, sizeof(region.patternScale));
-      key = HashBytes(key, &region.patternAngleDeg, sizeof(region.patternAngleDeg));
-      key = HashBytes(key, &region.nx, sizeof(region.nx));  // its plane (issue #1700)
-      key = HashBytes(key, &region.ny, sizeof(region.ny));
-      key = HashBytes(key, &region.nz, sizeof(region.nz));
-      key |= 1;  // never 0, which marks "no pattern"
+      key = HatchPatternKey(st.hatchPatternLibrarySig, region);
     }
     if (key == cache.keys[i]) continue;
     cache.keys[i] = key;
     cache.segments[i].clear();
     if (key != 0)
-      if (const hatchpat::Def* pattern = hatchpat::Find(st.hatchPatternLibrary, region.patternName))
-        hatchpattern::BuildSegmentsInPlane(region, *pattern, &cache.segments[i]);
+      BuildHatchPatternLines(st.hatchPatternLibrary, region, &cache.segments[i]);
     changed = true;
   }
   if (changed) ++cache.revision;
