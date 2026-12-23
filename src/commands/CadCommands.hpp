@@ -592,6 +592,7 @@ struct CadClipboard {
   std::string srcProjectFolder;         ///< UTF-8; tells apart two open projects that share a name (issue #726)
   std::string srcZone;                 ///< CS-MAP code of the source drawing; empty = none
   double      srcMetersPerUnit = 0.0;   ///< the source drawing's unit in meters; 0 = unknown
+  bool        srcTransformApplied = false;  ///< the source drawing is on ground coordinates (REQ-360), not its zone's grid
   double      srcOriginX = 0.0, srcOriginY = 0.0;  ///< the source drawing's document origin: world = local + origin
 
   bool empty() const {

@@ -182,6 +182,7 @@ void TagClipboardOrigin(AppCommandState& st) {
   cb.srcProjectFolder = s ? s->project.Folder().u8string() : std::string();
   cb.srcZone = st.drawing.drawingSettings.zoneCode;
   cb.srcMetersPerUnit = MetersPerUnitOf(st);
+  cb.srcTransformApplied = st.drawing.drawingSettings.transform.apply;
   cb.srcOriginX = st.drawing.worldDocumentOriginX;
   cb.srcOriginY = st.drawing.worldDocumentOriginY;
 }
@@ -207,7 +208,9 @@ geo::ConversionPlan PlanClipboardConversion(const AppCommandState& st, std::stri
     why = plan.error;
     return plan;
   }
-  const std::vector<std::string> blockers = UnconvertibleKinds(cb, plan.zoneDiffers);
+  std::vector<std::string> blockers = UnconvertibleKinds(cb, plan.zoneDiffers);
+  if (plan.zoneDiffers && st.drawing.drawingSettings.transform.apply && !cb.srcTransformApplied)
+    blockers.push_back("into a drawing with a ground-to-grid transformation");
   if (!blockers.empty()) {
     plan.ok = false;
     why = "Convert cannot move";

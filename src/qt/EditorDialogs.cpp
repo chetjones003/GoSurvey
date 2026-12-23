@@ -2146,7 +2146,7 @@ void EditorWindow::ShowUnits() {
   auto* transformOn = new QCheckBox("Apply transform settings", transformPage); transformOn->setChecked(staged.transform.apply);
   auto* seaLevel = new QCheckBox("Apply sea level scale factor", transformPage); seaLevel->setChecked(staged.transform.applySeaLevel);
   auto number = [transformPage](const QString& name, double value) {
-    auto* field = new QDoubleSpinBox(transformPage); field->setObjectName(name); field->setRange(-1.e12, 1.e12); field->setDecimals(8); field->setValue(value);
+    auto* field = new FullPrecisionSpinBox(transformPage); field->setObjectName(name); field->setRange(-1.e12, 1.e12); field->setDecimals(14); field->setValue(value);
     field->setMinimumWidth(90);  // five share a row; their full-range size hints would set the dialog's minimum width
     return field;
   };
